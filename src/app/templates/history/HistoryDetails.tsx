@@ -1315,6 +1315,8 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
             paybackRetryErrorDiagnostics={actions.paybackRetryErrorDiagnostics}
             onRetryPayback={actions.onRetryPayback}
             isRetryingPaybackVerification={actions.isRetryingPaybackVerification}
+            paybackVerificationRetryError={actions.paybackVerificationRetryError}
+            paybackVerificationRetryErrorId={actions.paybackVerificationRetryErrorId}
             onRetryPaybackVerification={actions.onRetryPaybackVerification}
             orderType={swapOrderType}
             solverPost={swapRowExtra?.solverPost}

@@ -2026,10 +2026,19 @@ export interface ISwapExtraInputs {
   recoveredPaybacks?: ISwapRecoveredPaybacks;
 }
 
+/** The last outcome of searching a restored private order's paybacks. */
+export type RecoveredPaybackOutcome = 'open' | 'no-paybacks' | 'partial' | 'failed';
+
 /** The search for the paybacks of a private order restored from the encrypted backup. */
 export interface ISwapRecoveredPaybacks {
   /** The paybacks already imported into the store. */
   importedNoteIds: string[];
+  /** Base-unit fill amounts for imported paybacks, keyed by note id, so resumed scans know total paid. */
+  importedAmounts?: Record<string, string>;
+  /** Highest post-`spentAt` block fully scanned and fetched. Resumed passes start after this block. */
+  scannedThroughBlock?: number;
+  /** Outcome of the most recent search when the order is not finished yet. */
+  lastOutcome?: RecoveredPaybackOutcome;
   /** The searches since the first one or since the last manual retry. */
   attempts: number;
   /** The earliest time for the next search, in unix milliseconds. */
@@ -2039,6 +2048,14 @@ export interface ISwapRecoveredPaybacks {
   /** The time the automatic searches stopped without that, in unix milliseconds. A manual retry clears it. */
   exhaustedAtMs?: number;
   /** The message of the last search that failed. */
+  lastError?: string;
+}
+
+/** Per-note retry tracking inside `ISwapPaybackVerification`. */
+export interface ISwapPaybackNoteVerification {
+  attempts: number;
+  nextAttemptAtMs: number;
+  exhaustedAtMs?: number;
   lastError?: string;
 }
 
@@ -2052,6 +2069,8 @@ export interface ISwapPaybackVerification {
   exhaustedAtMs?: number;
   /** The notes that are not verified yet. */
   noteIds: string[];
+  /** Per-note failure backoff and exhaustion state, so failing notes never starve newer fills. */
+  failedNotes?: Record<string, ISwapPaybackNoteVerification>;
   /** The message of the last import that failed. */
   lastError?: string;
 }

@@ -1160,4 +1160,44 @@ describe('SwapDetail payout this install does not hold yet', () => {
     fireEvent.click(screen.getByTestId('swap-retry-payback-verification-button'));
     expect(onRetry).toHaveBeenCalledTimes(1);
   });
+
+  it('uses a distinct button label and separate error notice alongside a stuck payout claim', () => {
+    const dualEntry: IHistoryEntry = {
+      ...entry,
+      paybackClaimStuck: { failedClaimId: 'claim-1', reason: 'other', error: 'boom' },
+      paybackVerification: { kind: 'verify', exhausted: true }
+    };
+    render(
+      <SwapDetail
+        entry={dualEntry}
+        requestedAmount={1000n}
+        requestedDecimals={8}
+        requestedScaleIsKnown
+        requestedSymbol="ETH"
+        requestedFaucetId={REQUESTED_FAUCET}
+        filledAmount={0n}
+        orderState="active"
+        trackingLoading={false}
+        settledTransactions={[]}
+        reclaimedTransactions={[]}
+        fromAccount={<span>me</span>}
+        showActions
+        offerCancelOrder={false}
+        isCancellingOrder={false}
+        cancelOrderError={null}
+        onCancelOrder={mockCancelOrder}
+        isRetryingPayback={false}
+        paybackRetryError={null}
+        onRetryPayback={jest.fn()}
+        isRetryingPaybackVerification={false}
+        paybackVerificationRetryError="verify retry failed"
+        paybackVerificationRetryErrorId="smthWentWrong"
+        onRetryPaybackVerification={onRetry}
+      />
+    );
+    expect(screen.getByTestId('swap-retry-payback-button')).toHaveTextContent('swapRetryPayback');
+    expect(screen.getByTestId('swap-retry-payback-verification-button')).toHaveTextContent('retry');
+    expect(screen.getByTestId('swap-retry-payback-verification-error')).toHaveTextContent('verify retry failed');
+    expect(screen.queryByTestId('swap-retry-payback-error')).toBeNull();
+  });
 });

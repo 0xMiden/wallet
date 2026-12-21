@@ -1,6 +1,11 @@
 import { type ITransaction, ITransactionStatus } from 'lib/miden/db/types';
 
 import { paybackVerificationOf, retrySwapPaybackVerification } from './payback-claim';
+import { grantManualSyncProbe } from '../front/sync-fuse';
+
+jest.mock('../front/sync-fuse', () => ({
+  grantManualSyncProbe: jest.fn()
+}));
 
 // The Retry's row write: the test sets the row it runs on.
 let current: ITransaction | undefined;
@@ -8,12 +13,15 @@ jest.mock('lib/miden/repo', () => ({
   transactions: {
     where: () => ({
       modify: async (fn: (row: ITransaction) => unknown) => {
-        if (current) fn(current);
-        return current ? 1 : 0;
+        if (!current) return 0;
+        const result = fn(current);
+        return result === false ? 0 : 1;
       }
     })
   }
 }));
+
+const grantProbe = jest.mocked(grantManualSyncProbe);
 
 const row = (
   extraInputs: Record<string, unknown>,
@@ -41,16 +49,53 @@ describe('paybackVerificationOf', () => {
     });
   });
 
-  it('shows the payout search of a restored private order after a search that did not finish', () => {
-    const state = { importedNoteIds: [], attempts: 1, nextAttemptAtMs: 0 };
+  it('shows the payout search of a restored private order after a partial or failed search', () => {
+    const state = { importedNoteIds: [], attempts: 1, nextAttemptAtMs: 0, lastOutcome: 'partial' as const };
     expect(paybackVerificationOf(row({ recoveredPaybacks: state }, RESTORED))).toEqual({
       kind: 'restore',
       exhausted: false
     });
-    expect(paybackVerificationOf(row({ recoveredPaybacks: { ...state, exhaustedAtMs: 1 } }, RESTORED))).toEqual({
+    expect(
+      paybackVerificationOf(row({ recoveredPaybacks: { ...state, lastOutcome: 'failed', exhaustedAtMs: 1 } }, RESTORED))
+    ).toEqual({
       kind: 'restore',
       exhausted: true
     });
+  });
+
+  it('shows nothing for an open or no-paybacks restored order', () => {
+    expect(
+      paybackVerificationOf(
+        row(
+          {
+            recoveredPaybacks: {
+              importedNoteIds: [],
+              attempts: 20,
+              nextAttemptAtMs: 0,
+              exhaustedAtMs: 1,
+              lastOutcome: 'open'
+            }
+          },
+          RESTORED
+        )
+      )
+    ).toBeUndefined();
+    expect(
+      paybackVerificationOf(
+        row(
+          {
+            recoveredPaybacks: {
+              importedNoteIds: [],
+              attempts: 20,
+              nextAttemptAtMs: 0,
+              exhaustedAtMs: 1,
+              lastOutcome: 'no-paybacks'
+            }
+          },
+          RESTORED
+        )
+      )
+    ).toBeUndefined();
   });
 
   it('shows nothing for a restored order before its first search or after a finished one', () => {
@@ -86,27 +131,52 @@ describe('paybackVerificationOf', () => {
 });
 
 describe('retrySwapPaybackVerification', () => {
+  beforeEach(() => grantProbe.mockReset());
   afterEach(() => {
     current = undefined;
   });
 
-  it('starts the verification again with a new count of attempts', async () => {
+  it('starts the verification again with a new count of attempts and grants a manual probe', async () => {
     current = row({ paybackVerification: { attempts: 10, nextAttemptAtMs: 9, noteIds: ['0xa'], exhaustedAtMs: 9 } });
     expect(await retrySwapPaybackVerification('swap-1')).toBe(true);
     expect(current.extraInputs.paybackVerification).toEqual({ noteIds: ['0xa'], attempts: 0, nextAttemptAtMs: 0 });
+    expect(grantProbe).toHaveBeenCalledWith('swap-note-verify');
   });
 
-  it('starts the search of a restored order again and keeps the imported payouts', async () => {
+  it('starts the search of a restored order again, clears cursor/outcome, keeps imported payouts, and grants a probe', async () => {
     current = row(
-      { recoveredPaybacks: { importedNoteIds: ['0xa'], attempts: 20, nextAttemptAtMs: 9, exhaustedAtMs: 9 } },
+      {
+        recoveredPaybacks: {
+          importedNoteIds: ['0xa'],
+          importedAmounts: { '0xa': '200' },
+          scannedThroughBlock: 140,
+          lastOutcome: 'failed',
+          attempts: 20,
+          nextAttemptAtMs: 9,
+          exhaustedAtMs: 9
+        }
+      },
       RESTORED
     );
     expect(await retrySwapPaybackVerification('swap-1')).toBe(true);
     expect(current.extraInputs.recoveredPaybacks).toEqual({
       importedNoteIds: ['0xa'],
+      importedAmounts: { '0xa': '200' },
       attempts: 0,
       nextAttemptAtMs: 0
     });
+    expect(grantProbe).toHaveBeenCalledWith('swap-payback-recover');
+  });
+
+  it('refuses rows that are not completed or not exhausted', async () => {
+    current = row({ paybackVerification: { attempts: 2, nextAttemptAtMs: 9, noteIds: ['0xa'] } });
+    expect(await retrySwapPaybackVerification('swap-1')).toBe(false);
+    current = row(
+      { paybackVerification: { attempts: 10, nextAttemptAtMs: 9, noteIds: ['0xa'], exhaustedAtMs: 9 } },
+      { status: ITransactionStatus.Failed }
+    );
+    expect(await retrySwapPaybackVerification('swap-1')).toBe(false);
+    expect(grantProbe).not.toHaveBeenCalled();
   });
 
   it('does nothing for a row with nothing to retry', async () => {
@@ -114,5 +184,6 @@ describe('retrySwapPaybackVerification', () => {
     expect(await retrySwapPaybackVerification('swap-1')).toBe(false);
     current = row({}, RESTORED);
     expect(await retrySwapPaybackVerification('swap-1')).toBe(false);
+    expect(grantProbe).not.toHaveBeenCalled();
   });
 });

@@ -379,19 +379,37 @@ function fillsReach(parent: PswapFields, next: PswapFields, fills: bigint[]): bo
  * attachment's scheme, but a note id commits to every scheme (miden-protocol 0.17.1 `NoteMetadata::to_metadata_word`),
  * so the note rebuilt with that word under scheme 3 keeps its id only if it carries it there.
  */
+/**
+ * Find the first PSWAP attachment word `[fill, order id, depth, 0]` for `orderId` in `attachments`.
+ */
+function findPswapAttachment(
+  attachments: readonly NoteAttachment[],
+  orderId: bigint
+): { index: number; word: Word; fill: bigint; depth: bigint } | undefined {
+  for (const [index, attachment] of attachments.entries()) {
+    const [word, ...otherWords] = attachment.toWords();
+    if (!word || otherWords.length > 0) continue;
+    const [fill, wordOrderId, depth, last] = [...word.toU64s()];
+    if (fill === undefined || depth === undefined || wordOrderId !== orderId || last !== 0n) continue;
+    return { index, word, fill, depth };
+  }
+  return undefined;
+}
+
 function paybackOf(note: Note, noteId: string, order: PswapFields): { depth: bigint; fill: bigint } | undefined {
   if (note.id().toString() !== noteId) return undefined;
   if (note.script().root().toHex() !== NoteScript.p2id().root().toHex()) return undefined;
-  for (const [index, attachment] of note.attachments().entries()) {
-    const [word, ...otherWords] = attachment.toWords();
-    const [fill, orderId, depth, last] = word ? [...word.toU64s()] : [];
-    if (!word || otherWords.length > 0 || fill === undefined || depth === undefined) continue;
-    if (orderId !== order.serial[1] || last !== 0n) continue;
-    const asPswap = note.attachments();
-    asPswap[index] = NoteAttachment.fromWord(new NoteAttachmentScheme(PSWAP_ATTACHMENT_SCHEME), word);
-    if (Note.withAttachments(note.assets(), note.metadata(), note.recipient(), asPswap).id().toString() === noteId) {
-      return { depth, fill };
-    }
+  const orderId = order.serial[1];
+  if (orderId === undefined) return undefined;
+  const attachment = findPswapAttachment(note.attachments(), orderId);
+  if (!attachment) return undefined;
+  const asPswap = note.attachments();
+  asPswap[attachment.index] = NoteAttachment.fromWord(
+    new NoteAttachmentScheme(PSWAP_ATTACHMENT_SCHEME),
+    attachment.word
+  );
+  if (Note.withAttachments(note.assets(), note.metadata(), note.recipient(), asPswap).id().toString() === noteId) {
+    return { depth: attachment.depth, fill: attachment.fill };
   }
   return undefined;
 }
@@ -592,6 +610,8 @@ export async function readPswapOrderLineage(
 const FIELD_MODULUS = 0xffff_ffff_0000_0001n;
 // The note ids one node read asks for when it looks for the paybacks of a private order.
 const PRIVATE_PAYBACK_ID_CHUNK = 50;
+// Bound total post-spend candidate notes fetched in one pass so active accounts resume via cursor instead of flooding RPC.
+const MAX_PRIVATE_PAYBACK_CANDIDATES = 200;
 
 /** One payback of a private order, rebuilt from the order note and the attachment on chain. */
 export interface RebuiltPrivatePayback {
@@ -601,6 +621,13 @@ export interface RebuiltPrivatePayback {
   depth: number;
   /** The note with its inclusion proof as `NoteFile` bytes, which an import stores as a Committed note. */
   noteFileBytes: Uint8Array;
+}
+
+export interface PrivateOrderPaybackOptions {
+  /** Resume post-`spentAt` scanning after this block (exclusive). */
+  fromBlock?: number;
+  /** Sum of already-imported payback amounts from earlier resumed passes. */
+  initialPaid?: bigint;
 }
 
 export type PrivatePaybackRead =
@@ -613,24 +640,83 @@ export type PrivatePaybackRead =
       paybacks: RebuiltPrivatePayback[];
       /** The requested amount of the order, the most its paybacks pay together. */
       requestedAmount: bigint;
-      /** False when the listing after the first fill block was cut, so a later read can find more paybacks. */
+      /** False when the listing after the first fill block was cut or failed, so a later read continues scanning. */
       listingComplete: boolean;
+      /** Highest block fully listed and fetched, for resuming the next pass without re-scanning older blocks. */
+      scannedThroughBlock?: number;
+      /** Error message when the post-`spentAt` listing failed or was cut short. */
+      listingError?: string;
     };
 
-/** The PSWAP attachment word `[fill, order id, depth, 0]` of `fetched` for `orderId`, and its position, if any. */
-function pswapAttachmentOf(
-  fetched: FetchedNote,
-  orderId: bigint
-): { index: number; word: Word; fill: bigint; depth: number } | undefined {
-  for (const [index, attachment] of fetched.attachments.entries()) {
-    const [word, ...otherWords] = attachment.toWords();
-    if (!word || otherWords.length > 0) continue;
-    const [fill, wordOrderId, depth, last] = [...word.toU64s()];
-    if (fill === undefined || depth === undefined || wordOrderId !== orderId || last !== 0n) continue;
-    if (depth < 1n || depth > BigInt(Number.MAX_SAFE_INTEGER)) continue;
-    return { index, word, fill, depth: Number(depth) };
+function readOnEndpoint<T>(
+  rpcUrl: string,
+  key: string,
+  label: string,
+  run: (rpc: RpcClient) => Promise<T>
+): Promise<T> {
+  if (getEffectiveRpcUrl() !== rpcUrl) {
+    return Promise.reject(new Error(`${label}: RPC endpoint changed during private payback read`));
   }
-  return undefined;
+  return boundedRead(`${rpcUrl} ${key}`, 1, `${label}: the previous node read has not settled`, label, run);
+}
+
+function readChainTipOnEndpoint(rpcUrl: string): Promise<number> {
+  if (getEffectiveRpcUrl() !== rpcUrl) {
+    return Promise.reject(new Error('chain tip: RPC endpoint changed during private payback read'));
+  }
+  return boundedRead(
+    `${rpcUrl} chain-tip`,
+    MAX_UNSETTLED_CHAIN_TIP_READS,
+    'chain tip: too many unsettled node reads',
+    'chain tip',
+    async rpc => (await rpc.getBlockHeaderByNumber(null, false)).blockNum()
+  );
+}
+
+/**
+ * Bounded tag listing that returns partial progress instead of throwing away blocks already read.
+ */
+async function listCommittedNoteIdsByTagBounded(
+  rpcUrl: string,
+  tag: number,
+  fromBlock: number,
+  toBlock: number
+): Promise<{ notes: { noteId: string; block: number }[]; lastBlock: number; complete: boolean; error?: string }> {
+  const found: { noteId: string; block: number }[] = [];
+  let from = fromBlock;
+  let completedThrough = fromBlock - 1;
+  try {
+    for (let call = 0; call < MAX_TAG_SYNC_CALLS; call++) {
+      const start = from;
+      const synced = await readOnEndpoint(rpcUrl, `tag:${tag}:${start}`, 'PSWAP tag sync', rpc =>
+        rpc.syncNotes(start, toBlock, [new NoteTag(tag)])
+      );
+      const notes = synced.notes();
+      if (notes.length === 0) return { notes: found, lastBlock: toBlock, complete: true };
+      let lastBlock = from;
+      for (const committed of notes) {
+        const block = committed.inclusionProof().location().blockNum();
+        lastBlock = Math.max(lastBlock, block);
+        found.push({ noteId: committed.noteId().toString(), block });
+      }
+      completedThrough = lastBlock;
+      if (lastBlock >= toBlock) return { notes: found, lastBlock, complete: true };
+      from = lastBlock + 1;
+    }
+    return {
+      notes: found,
+      lastBlock: completedThrough,
+      complete: false,
+      error: `PSWAP tag sync: more than ${MAX_TAG_SYNC_CALLS} blocks of notes under tag ${tag}`
+    };
+  } catch (error) {
+    return {
+      notes: found,
+      lastBlock: completedThrough,
+      complete: false,
+      error: error instanceof Error ? error.message : String(error)
+    };
+  }
 }
 
 /**
@@ -648,20 +734,55 @@ function rebuildPayback(
   const [creatorSuffix, creatorPrefix] = [order.storage[5], order.storage[6]];
   if (s0 === undefined || s1 === undefined || s2 === undefined || s3 === undefined) return undefined;
   if (creatorSuffix === undefined || creatorPrefix === undefined || attachment.fill <= 0n) return undefined;
-  const serial = new Word([(s0 + 1n) % FIELD_MODULUS, s1, s2, (s3 + BigInt(attachment.depth - 1)) % FIELD_MODULUS]);
-  const storage = new NoteStorage(
-    new FeltArray([new Felt(creatorSuffix), new Felt(creatorPrefix), new Felt(0n), new Felt(0n)])
-  );
-  const recipient = new NoteRecipient(serial, NoteScript.p2id(), storage);
-  const assets = new NoteAssets([new FungibleAsset(AccountId.fromHex(order.requestedFaucet), attachment.fill)]);
-  const metadata = new NoteMetadata(fetched.metadata.sender(), fetched.metadata.noteType(), fetched.metadata.tag());
-  const attachments = [...fetched.attachments];
-  attachments[attachment.index] = NoteAttachment.fromWord(
-    new NoteAttachmentScheme(PSWAP_ATTACHMENT_SCHEME),
-    attachment.word
-  );
-  const note = Note.withAttachments(assets, metadata, recipient, attachments);
-  return note.id().toString() === fetched.noteId.toString() ? note : undefined;
+  try {
+    const serial = new Word([(s0 + 1n) % FIELD_MODULUS, s1, s2, (s3 + BigInt(attachment.depth - 1)) % FIELD_MODULUS]);
+    const storage = new NoteStorage(
+      new FeltArray([new Felt(creatorSuffix), new Felt(creatorPrefix), new Felt(0n), new Felt(0n)])
+    );
+    const recipient = new NoteRecipient(serial, NoteScript.p2id(), storage);
+    const assets = new NoteAssets([new FungibleAsset(AccountId.fromHex(order.requestedFaucet), attachment.fill)]);
+    const metadata = new NoteMetadata(fetched.metadata.sender(), fetched.metadata.noteType(), fetched.metadata.tag());
+    const attachments = [...fetched.attachments];
+    attachments[attachment.index] = NoteAttachment.fromWord(
+      new NoteAttachmentScheme(PSWAP_ATTACHMENT_SCHEME),
+      attachment.word
+    );
+    const note = Note.withAttachments(assets, metadata, recipient, attachments);
+    return note.id().toString() === fetched.noteId.toString() ? note : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+async function fetchRebuiltPaybacks(
+  rpcUrl: string,
+  key: string,
+  fields: PswapFields,
+  orderId: bigint,
+  ids: readonly string[],
+  byDepth: Map<number, RebuiltPrivatePayback>
+): Promise<void> {
+  for (let start = 0; start < ids.length; start += PRIVATE_PAYBACK_ID_CHUNK) {
+    const chunk = ids.slice(start, start + PRIVATE_PAYBACK_ID_CHUNK);
+    const fetched = await readOnEndpoint(rpcUrl, key, 'private PSWAP paybacks', rpc =>
+      rpc.getNotesById(chunk.map(noteId => NoteId.fromHex(noteId)))
+    );
+    for (const entry of fetched) {
+      const found = findPswapAttachment(entry.attachments, orderId);
+      if (!found || found.depth < 1n || found.depth > BigInt(Number.MAX_SAFE_INTEGER)) continue;
+      const depth = Number(found.depth);
+      if (byDepth.has(depth)) continue;
+      const attachment = { index: found.index, word: found.word, fill: found.fill, depth };
+      const payback = rebuildPayback(fields, entry, attachment);
+      if (!payback) continue;
+      byDepth.set(depth, {
+        noteId: entry.noteId.toString(),
+        fill: attachment.fill,
+        depth,
+        noteFileBytes: NoteFile.fromInputNote(InputNote.authenticated(payback, entry.inclusionProof)).serialize()
+      });
+    }
+  }
 }
 
 /**
@@ -671,17 +792,18 @@ function rebuildPayback(
  * attachment with the order id; this read rebuilds it and keeps it only when its id is the id on chain, so a note it
  * returns is the genuine payback.
  *
- * The first payback is in the block that spent the order note. Later rounds spend remainders, which this read cannot
- * rebuild, so it lists the creator's tag from that block to the chain tip. A listing cut by its bound is reported as
- * incomplete, and the paybacks of the first block are returned all the same. It reads on RpcClients of its own and
- * takes no WASM client lock. A failed read rejects.
+ * The first payback is in the block that spent the order note, so block `spentAt` is checked first. Only when those
+ * paybacks have not yet reached `requestedAmount` does it scan later blocks up to the chain tip using a resumable
+ * block cursor. Every RPC step pins to the endpoint captured at entry so one search never mixes two nodes.
  */
 export async function readPrivateOrderPaybacks(
   orderNoteBytes: Uint8Array,
-  creatorAccountId: string
+  creatorAccountId: string,
+  options: PrivateOrderPaybackOptions = {}
 ): Promise<PrivatePaybackRead> {
   // This read can run in a realm that built no client yet, and every SDK object below needs the module's WASM.
   await ensureSdkWasmReady();
+  const rpcUrl = getEffectiveRpcUrl();
   let note: Note;
   try {
     note = Note.deserialize(orderNoteBytes);
@@ -694,59 +816,103 @@ export async function readPrivateOrderPaybacks(
   if (!fields || orderId === undefined || note.metadata().noteType() !== NoteType.Private) return { kind: 'absent' };
 
   const key = `private-order:${orderNoteId}`;
-  const fetchedOrder = await read(key, 'private PSWAP order note', rpc =>
+  const fetchedOrder = await readOnEndpoint(rpcUrl, key, 'private PSWAP order note', rpc =>
     rpc.getNotesById([NoteId.fromHex(orderNoteId)])
   );
   const orderEntry = fetchedEntry(fetchedOrder, orderNoteId);
   if (!orderEntry) return { kind: 'absent' };
-  const spentAt = await spendOf(
-    key,
-    note,
-    orderEntry.inclusionProof.location().blockNum(),
-    'private PSWAP order spend'
+  const spentAt = await readOnEndpoint(rpcUrl, key, 'private PSWAP order spend', rpc =>
+    rpc.getNullifierCommitHeight(note.nullifier(), orderEntry.inclusionProof.location().blockNum())
   );
   if (spentAt === undefined) return { kind: 'open' };
 
+  const requestedAmount = fields.storage[2] ?? 0n;
   const tag = NoteTag.withAccountTarget(walletAccountIdToSdk(creatorAccountId)).asU32();
-  const candidates = new Set((await listCommittedNoteIdsByTag(tag, spentAt, spentAt)).map(entry => entry.noteId));
+  const byDepth = new Map<number, RebuiltPrivatePayback>();
+  const startAfter = options.fromBlock !== undefined && options.fromBlock >= spentAt ? options.fromBlock : undefined;
+
+  if (startAfter === undefined) {
+    const firstBlock = await listCommittedNoteIdsByTagBounded(rpcUrl, tag, spentAt, spentAt);
+    if (!firstBlock.complete) {
+      throw new Error(firstBlock.error ?? 'Could not list the first fill block of a private order');
+    }
+    const firstIds = [...new Set(firstBlock.notes.map(entry => entry.noteId))];
+    await fetchRebuiltPaybacks(rpcUrl, key, fields, orderId, firstIds, byDepth);
+    const firstPaid = [...byDepth.values()].reduce((sum, item) => sum + item.fill, 0n);
+    if (requestedAmount > 0n && firstPaid >= requestedAmount) {
+      return {
+        kind: 'paybacks',
+        paybacks: [...byDepth.values()].sort((a, b) => a.depth - b.depth),
+        requestedAmount,
+        listingComplete: true,
+        scannedThroughBlock: spentAt
+      };
+    }
+  }
+
   let listingComplete = true;
+  let scannedThroughBlock = startAfter ?? spentAt;
+  let listingError: string | undefined;
+  const seenIds = new Set<string>();
   try {
-    const tip = await readChainTip();
-    if (tip > spentAt) {
-      for (const entry of await listCommittedNoteIdsByTag(tag, spentAt + 1, tip)) candidates.add(entry.noteId);
+    const tip = await readChainTipOnEndpoint(rpcUrl);
+    const scanFrom = (startAfter ?? spentAt) + 1;
+    if (tip >= scanFrom) {
+      const listed = await listCommittedNoteIdsByTagBounded(rpcUrl, tag, scanFrom, tip);
+      listingComplete = listed.complete;
+      listingError = listed.error;
+      const byBlock = new Map<number, string[]>();
+      for (const entry of listed.notes) {
+        if (seenIds.has(entry.noteId)) continue;
+        seenIds.add(entry.noteId);
+        const list = byBlock.get(entry.block) ?? [];
+        list.push(entry.noteId);
+        byBlock.set(entry.block, list);
+      }
+      const orderedBlocks = [...byBlock.keys()].sort((a, b) => a - b);
+      const batchIds: string[] = [];
+      let fetchedThrough = startAfter ?? spentAt;
+      for (const block of orderedBlocks) {
+        const blockIds = byBlock.get(block) ?? [];
+        if (batchIds.length > 0 && batchIds.length + blockIds.length > MAX_PRIVATE_PAYBACK_CANDIDATES) {
+          listingComplete = false;
+          listingError =
+            listingError ?? `PSWAP payback scan capped at ${MAX_PRIVATE_PAYBACK_CANDIDATES} candidate notes`;
+          break;
+        }
+        batchIds.push(...blockIds.slice(0, MAX_PRIVATE_PAYBACK_CANDIDATES - batchIds.length));
+        if (blockIds.length > MAX_PRIVATE_PAYBACK_CANDIDATES) {
+          listingComplete = false;
+          listingError =
+            listingError ?? `PSWAP payback scan capped at ${MAX_PRIVATE_PAYBACK_CANDIDATES} candidate notes`;
+          break;
+        }
+        fetchedThrough = block;
+      }
+      if (batchIds.length > 0) {
+        await fetchRebuiltPaybacks(rpcUrl, key, fields, orderId, batchIds, byDepth);
+      }
+      if (listingComplete && listed.complete) {
+        scannedThroughBlock = Math.max(scannedThroughBlock, listed.lastBlock);
+      } else {
+        scannedThroughBlock = Math.max(scannedThroughBlock, fetchedThrough);
+      }
     }
   } catch (error) {
     listingComplete = false;
+    listingError = error instanceof Error ? error.message : String(error);
     console.warn('[Swap] Could not list the later paybacks of a private order; only its first fill block is read', {
       orderNoteId,
       error
     });
   }
 
-  const byDepth = new Map<number, RebuiltPrivatePayback>();
-  const ids = [...candidates];
-  for (let start = 0; start < ids.length; start += PRIVATE_PAYBACK_ID_CHUNK) {
-    const chunk = ids.slice(start, start + PRIVATE_PAYBACK_ID_CHUNK);
-    const fetched = await read(key, 'private PSWAP paybacks', rpc =>
-      rpc.getNotesById(chunk.map(noteId => NoteId.fromHex(noteId)))
-    );
-    for (const entry of fetched) {
-      const attachment = pswapAttachmentOf(entry, orderId);
-      if (!attachment || byDepth.has(attachment.depth)) continue;
-      const payback = rebuildPayback(fields, entry, attachment);
-      if (!payback) continue;
-      byDepth.set(attachment.depth, {
-        noteId: entry.noteId.toString(),
-        fill: attachment.fill,
-        depth: attachment.depth,
-        noteFileBytes: NoteFile.fromInputNote(InputNote.authenticated(payback, entry.inclusionProof)).serialize()
-      });
-    }
-  }
   return {
     kind: 'paybacks',
     paybacks: [...byDepth.values()].sort((a, b) => a.depth - b.depth),
-    requestedAmount: fields.storage[2] ?? 0n,
-    listingComplete
+    requestedAmount,
+    listingComplete,
+    scannedThroughBlock,
+    ...(listingError !== undefined ? { listingError } : {})
   };
 }

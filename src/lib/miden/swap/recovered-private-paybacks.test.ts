@@ -12,15 +12,37 @@ import {
 } from './recovered-private-paybacks';
 import { midenClientProxy } from '../back/miden-client-proxy';
 import { type ISwapRecoveredPaybacks, type ITransaction, ITransactionStatus } from '../db/types';
-import { __resetSyncFuseStateForTests } from '../front/sync-fuse';
+import { __resetSyncFuseStateForTests, isSyncFused } from '../front/sync-fuse';
 import { readPrivateOrderPaybacks, type RebuiltPrivatePayback } from '../sdk/pswap-order-note';
+
+let mockRpcUrl = 'https://rpc-a.example';
+let mockCacheScope = 'scope-a';
+jest.mock('lib/miden-chain/effective-endpoints', () => ({
+  getEffectiveRpcUrl: () => mockRpcUrl
+}));
+jest.mock('lib/miden-chain/native-asset', () => ({
+  cacheScope: () => mockCacheScope
+}));
+
+let mockFused = false;
+jest.mock('../front/sync-fuse', () => {
+  const actual = jest.requireActual('../front/sync-fuse');
+  return {
+    ...actual,
+    isSyncFused: (key: string) => mockFused || actual.isSyncFused(key)
+  };
+});
 
 jest.mock('../back/miden-client-proxy', () => ({
   midenClientProxy: { importNoteBytes: jest.fn() }
 }));
 
+let beforeLockRun: (() => void) | undefined;
 jest.mock('../sdk/miden-client', () => ({
-  withWasmClientLock: <T>(fn: (hold: object) => Promise<T>) => fn({}),
+  withWasmClientLock: <T>(fn: (hold: object) => Promise<T>) => {
+    beforeLockRun?.();
+    return fn({});
+  },
   assertWasmHoldCurrent: () => undefined
 }));
 
@@ -32,8 +54,21 @@ const written = new Map<string, ISwapRecoveredPaybacks | undefined>();
 
 jest.mock('lib/miden/db/index-query', () => ({
   statusTypeIndexSpecs: () => [],
-  readTransactionIndexChunks: async (_table: object, _specs: object, matches: (tx: ITransaction) => boolean) =>
-    rows.filter(matches)
+  readTransactionIndexChunks: async (
+    _table: object,
+    _specs: object,
+    matches: (tx: ITransaction) => boolean,
+    options?: { limit?: number }
+  ) => {
+    const out: ITransaction[] = [];
+    for (const tx of rows) {
+      if (matches(tx)) {
+        out.push(tx);
+        if (options?.limit !== undefined && out.length >= options.limit) break;
+      }
+    }
+    return out;
+  }
 }));
 
 jest.mock('lib/miden/repo', () => ({
@@ -41,9 +76,11 @@ jest.mock('lib/miden/repo', () => ({
     where: ({ id }: { id: string }) => ({
       modify: async (fn: (tx: ITransaction) => unknown) => {
         const tx = rows.find(row => row.id === id);
-        if (!tx) return;
-        fn(tx);
+        if (!tx) return 0;
+        const result = fn(tx);
+        if (result === false) return 0;
         written.set(id, tx.extraInputs?.recoveredPaybacks);
+        return 1;
       }
     })
   }
@@ -71,7 +108,7 @@ function swapRow(
       requestedAmount: 500n,
       requestedFaucetId: 'faucet',
       orderNoteBytes: new Uint8Array([1, 2, 3]),
-      ...(state ? { recoveredPaybacks: state } : {})
+      ...(state ? { recoveredPaybacks: JSON.parse(JSON.stringify(state)) as ISwapRecoveredPaybacks } : {})
     },
     ...overrides
   };
@@ -90,6 +127,10 @@ beforeEach(() => {
   importNoteBytes.mockReset();
   importNoteBytes.mockImplementation(async () => 'imported');
   readPaybacks.mockReset();
+  mockRpcUrl = 'https://rpc-a.example';
+  mockCacheScope = 'scope-a';
+  mockFused = false;
+  beforeLockRun = undefined;
   __resetRecoveredPaybacksForTests();
   __resetSyncFuseStateForTests();
 });
@@ -139,6 +180,7 @@ describe('nextRecoveredPaybacks', () => {
       )
     ).toEqual({
       importedNoteIds: ['0xa', '0xb'],
+      lastOutcome: 'partial',
       attempts: 2,
       nextAttemptAtMs: 1_000 + 2 * RECOVERED_PAYBACK_BACKOFF_BASE_MS
     });
@@ -152,6 +194,18 @@ describe('nextRecoveredPaybacks', () => {
     );
     expect(next.finishedAtMs).toBeUndefined();
     expect(next.attempts).toBe(1);
+    expect(next.lastOutcome).toBe('partial');
+  });
+
+  it('records open and no-paybacks outcomes separately from failures', () => {
+    expect(nextRecoveredPaybacks(undefined, { kind: 'open' }, 10).lastOutcome).toBe('open');
+    expect(
+      nextRecoveredPaybacks(
+        undefined,
+        { kind: 'paybacks', importedNoteIds: [], paid: 0n, requestedAmount: 500n, listingComplete: true },
+        10
+      ).lastOutcome
+    ).toBe('no-paybacks');
   });
 
   it('records the error of a failed search and caps the backoff', () => {
@@ -162,6 +216,7 @@ describe('nextRecoveredPaybacks', () => {
     );
     expect(next).toMatchObject({
       attempts: 16,
+      lastOutcome: 'failed',
       nextAttemptAtMs: RECOVERED_PAYBACK_BACKOFF_MAX_MS,
       lastError: 'node down'
     });
@@ -185,15 +240,18 @@ describe('recoverPrivateSwapPaybacks', () => {
       kind: 'paybacks',
       paybacks: [payback('0x1', 200n, 1), payback('0x2', 300n, 2)],
       requestedAmount: 500n,
-      listingComplete: true
+      listingComplete: true,
+      scannedThroughBlock: 125
     });
 
     await recoverPrivateSwapPaybacks(ACCOUNT, 10_000);
 
-    expect(readPaybacks).toHaveBeenCalledWith(new Uint8Array([1, 2, 3]), ACCOUNT);
+    expect(readPaybacks).toHaveBeenCalledWith(new Uint8Array([1, 2, 3]), ACCOUNT, { initialPaid: 0n });
     expect(importNoteBytes.mock.calls.map(([bytes]) => bytes)).toEqual([new Uint8Array([1]), new Uint8Array([2])]);
     expect(written.get('a')).toEqual({
       importedNoteIds: ['0x1', '0x2'],
+      importedAmounts: { '0x1': '200', '0x2': '300' },
+      scannedThroughBlock: 125,
       attempts: 0,
       nextAttemptAtMs: 10_000,
       finishedAtMs: 10_000
@@ -201,7 +259,9 @@ describe('recoverPrivateSwapPaybacks', () => {
   });
 
   it('does not import a payback it imported before', async () => {
-    rows = [swapRow('a', {}, { importedNoteIds: ['0x1'], attempts: 1, nextAttemptAtMs: 0 })];
+    rows = [
+      swapRow('a', {}, { importedNoteIds: ['0x1'], importedAmounts: { '0x1': '200' }, attempts: 1, nextAttemptAtMs: 0 })
+    ];
     readPaybacks.mockResolvedValue({
       kind: 'paybacks',
       paybacks: [payback('0x1', 200n, 1), payback('0x2', 100n, 2)],
@@ -212,10 +272,47 @@ describe('recoverPrivateSwapPaybacks', () => {
     await recoverPrivateSwapPaybacks(ACCOUNT, 10_000);
 
     expect(importNoteBytes).toHaveBeenCalledTimes(1);
-    expect(written.get('a')).toMatchObject({ importedNoteIds: ['0x1', '0x2'], attempts: 2 });
+    expect(written.get('a')).toMatchObject({
+      importedNoteIds: ['0x1', '0x2'],
+      importedAmounts: { '0x1': '200', '0x2': '100' },
+      attempts: 2
+    });
   });
 
-  it('records a failed import on the row and does not reject', async () => {
+  it('preserves partial import progress when a later import fails', async () => {
+    rows = [swapRow('a')];
+    readPaybacks.mockResolvedValue({
+      kind: 'paybacks',
+      paybacks: [payback('0x1', 200n, 1), payback('0x2', 300n, 2)],
+      requestedAmount: 500n,
+      listingComplete: true
+    });
+    importNoteBytes.mockResolvedValueOnce('imported').mockRejectedValueOnce(new Error('header unavailable'));
+
+    await expect(recoverPrivateSwapPaybacks(ACCOUNT, 0)).resolves.toBeUndefined();
+
+    expect(written.get('a')).toMatchObject({
+      importedNoteIds: ['0x1'],
+      importedAmounts: { '0x1': '200' },
+      attempts: 1,
+      lastOutcome: 'failed',
+      lastError: 'header unavailable'
+    });
+  });
+
+  it('skips without RPC reads or attempt writes when the fuse is lit before the pass', async () => {
+    mockFused = true;
+    rows = [swapRow('a')];
+    expect(isSyncFused('swap-payback-recover')).toBe(true);
+
+    await recoverPrivateSwapPaybacks(ACCOUNT, 0);
+
+    expect(readPaybacks).not.toHaveBeenCalled();
+    expect(importNoteBytes).not.toHaveBeenCalled();
+    expect(written.size).toBe(0);
+  });
+
+  it('skips without counting a failure when the fuse lights while waiting for the lock', async () => {
     rows = [swapRow('a')];
     readPaybacks.mockResolvedValue({
       kind: 'paybacks',
@@ -223,11 +320,27 @@ describe('recoverPrivateSwapPaybacks', () => {
       requestedAmount: 500n,
       listingComplete: true
     });
-    importNoteBytes.mockRejectedValue(new Error('header unavailable'));
+    beforeLockRun = () => {
+      mockFused = true;
+    };
 
-    await expect(recoverPrivateSwapPaybacks(ACCOUNT, 0)).resolves.toBeUndefined();
+    await recoverPrivateSwapPaybacks(ACCOUNT, 0);
 
-    expect(written.get('a')).toMatchObject({ importedNoteIds: [], attempts: 1, lastError: 'header unavailable' });
+    expect(importNoteBytes).not.toHaveBeenCalled();
+    expect(written.size).toBe(0);
+  });
+
+  it('skips import and write when the endpoint changes mid-search', async () => {
+    rows = [swapRow('a')];
+    readPaybacks.mockImplementationOnce(async () => {
+      mockRpcUrl = 'https://rpc-b.example';
+      return { kind: 'absent' };
+    });
+
+    await recoverPrivateSwapPaybacks(ACCOUNT, 0);
+
+    expect(importNoteBytes).not.toHaveBeenCalled();
+    expect(written.size).toBe(0);
   });
 
   it('waits for an open order', async () => {
@@ -237,7 +350,11 @@ describe('recoverPrivateSwapPaybacks', () => {
     await recoverPrivateSwapPaybacks(ACCOUNT, 0);
 
     expect(importNoteBytes).not.toHaveBeenCalled();
-    expect(written.get('a')).toMatchObject({ attempts: 1, nextAttemptAtMs: RECOVERED_PAYBACK_BACKOFF_BASE_MS });
+    expect(written.get('a')).toMatchObject({
+      attempts: 1,
+      lastOutcome: 'open',
+      nextAttemptAtMs: RECOVERED_PAYBACK_BACKOFF_BASE_MS
+    });
   });
 
   it('skips orders that wait for their backoff, finished and stopped orders, and caps the orders per pass', async () => {

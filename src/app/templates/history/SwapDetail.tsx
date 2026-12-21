@@ -96,6 +96,8 @@ interface SwapDetailProps {
   onRetryPayback?: () => void;
   /** Retry for the payout notes' verification (`entry.paybackVerification`) once its automatic retry stopped. */
   isRetryingPaybackVerification?: boolean;
+  paybackVerificationRetryError?: string | null;
+  paybackVerificationRetryErrorId?: UserErrorId | null;
   onRetryPaybackVerification?: () => void;
   /** The type of the order note. Absent: the receipt shows no order type (a caller that does not know it). */
   orderType?: SwapOrderType;
@@ -319,6 +321,8 @@ export const SwapDetail: FC<SwapDetailProps> = ({
   paybackRetryErrorDiagnostics,
   onRetryPayback,
   isRetryingPaybackVerification = false,
+  paybackVerificationRetryError = null,
+  paybackVerificationRetryErrorId = null,
   onRetryPaybackVerification,
   orderType,
   solverPost,
@@ -370,6 +374,8 @@ export const SwapDetail: FC<SwapDetailProps> = ({
     offerCancelOrder ||
     reclaiming ||
     cancelOrderError !== null ||
+    paybackRetryError !== null ||
+    paybackVerificationRetryError !== null ||
     paybackStuck !== undefined ||
     paybackVerification !== undefined;
   const consumeTransactions = [...settledTransactions, ...reclaimedTransactions];
@@ -639,10 +645,27 @@ export const SwapDetail: FC<SwapDetailProps> = ({
           {paybackVerification && (
             <Notice
               tone={paybackVerification.exhausted ? 'negative' : 'warning'}
+              errorId={
+                paybackVerification.exhausted
+                  ? paybackVerification.kind === 'verify'
+                    ? 'swapPaybackUnverifiedStopped'
+                    : 'swapPaybackRestoreStopped'
+                  : null
+              }
               role={paybackVerification.exhausted ? 'alert' : 'status'}
               data-testid={PAYBACK_RECOVERY_TEST_IDS[paybackVerification.kind]}
             >
               {t(paybackRecoveryKey(paybackVerification))}
+            </Notice>
+          )}
+          {paybackVerificationRetryError && (
+            <Notice
+              tone="negative"
+              errorId={paybackVerificationRetryErrorId}
+              role="alert"
+              data-testid="swap-retry-payback-verification-error"
+            >
+              {paybackVerificationRetryError}
             </Notice>
           )}
           {paybackRetryError && (
@@ -671,7 +694,7 @@ export const SwapDetail: FC<SwapDetailProps> = ({
             <Button
               data-testid="swap-retry-payback-verification-button"
               variant={ButtonVariant.Primary}
-              title={t('swapRetryPayback')}
+              title={paybackStuck && onRetryPayback ? t('retry') : t('swapRetryPayback')}
               isLoading={isRetryingPaybackVerification}
               disabled={isRetryingPaybackVerification}
               onClick={onRetryPaybackVerification}

@@ -10,9 +10,21 @@ import {
   verifyStuckSwapNotes
 } from './unverified-swap-notes';
 import { midenClientProxy } from '../back/miden-client-proxy';
-import type { ISwapPaybackVerification } from '../db/types';
-import { __resetSyncFuseStateForTests } from '../front/sync-fuse';
+import type { ISwapPaybackVerification, ITransaction } from '../db/types';
+import { __resetSyncFuseStateForTests, isSyncFused, noteProbeFailure } from '../front/sync-fuse';
 import type { SwapNoteVerification } from '../sdk/miden-client-interface';
+
+let mockRpcUrl = 'https://rpc-a.example';
+let mockCacheScope = 'scope-a';
+jest.mock('lib/miden-chain/effective-endpoints', () => ({
+  getEffectiveRpcUrl: () => mockRpcUrl
+}));
+jest.mock('lib/miden-chain/native-asset', () => ({
+  cacheScope: () => mockCacheScope
+}));
+jest.mock('./faucet-ids', () => ({
+  normalizedFaucetId: (faucetId: string) => faucetId
+}));
 
 jest.mock('../back/miden-client-proxy', () => ({
   midenClientProxy: { verifyUnverifiedSwapNotes: jest.fn() }
@@ -22,20 +34,30 @@ jest.mock('../sdk/miden-client', () => ({
   withWasmClientLock: <T>(fn: (hold: object) => Promise<T>) => fn({})
 }));
 
-// The row writes: a record of what each pass wrote, keyed by row id.
+interface MockRow {
+  id: string;
+  type: string;
+  restoredFromBackup?: boolean;
+  extraInputs: { paybackVerification?: ISwapPaybackVerification };
+}
+
+const rows = new Map<string, MockRow>();
 const written = new Map<string, ISwapPaybackVerification | undefined>();
+let modifyError: Error | null = null;
+let modifyCalls = 0;
+
 jest.mock('lib/miden/repo', () => ({
   transactions: {
     where: ({ id }: { id: string }) => ({
-      modify: async (
-        fn: (tx: { type: string; extraInputs: { paybackVerification?: ISwapPaybackVerification } }) => unknown
-      ) => {
-        const tx: { type: string; extraInputs: { paybackVerification?: ISwapPaybackVerification } } = {
-          type: 'swap',
-          extraInputs: {}
-        };
-        fn(tx);
-        written.set(id, tx.extraInputs.paybackVerification);
+      modify: async (fn: (tx: MockRow) => unknown) => {
+        modifyCalls += 1;
+        if (modifyError) throw modifyError;
+        const row = rows.get(id);
+        if (!row) return 0;
+        const result = fn(row);
+        if (result === false) return 0;
+        written.set(id, row.extraInputs.paybackVerification);
+        return 1;
       }
     })
   }
@@ -43,19 +65,34 @@ jest.mock('lib/miden/repo', () => ({
 
 const verify = jest.mocked(midenClientProxy.verifyUnverifiedSwapNotes);
 
-const order = (
+const seedOrder = (
   id: string,
   orderId: bigint,
-  paybackVerification?: ISwapPaybackVerification
-): Pick<SwapOrder, 'id' | 'extraInputs'> => ({
-  id,
-  extraInputs: {
-    orderId,
-    requestedAmount: 1n,
-    requestedFaucetId: 'faucet',
-    ...(paybackVerification ? { paybackVerification } : {})
-  }
-});
+  paybackVerification?: ISwapPaybackVerification,
+  extra?: { restoredFromBackup?: boolean; requestedFaucetId?: string }
+): Pick<SwapOrder, 'id' | 'extraInputs'> & Partial<Pick<ITransaction, 'restoredFromBackup'>> => {
+  const row: MockRow = {
+    id,
+    type: 'swap',
+    restoredFromBackup: extra?.restoredFromBackup,
+    extraInputs: {
+      ...(paybackVerification
+        ? { paybackVerification: JSON.parse(JSON.stringify(paybackVerification)) as ISwapPaybackVerification }
+        : {})
+    }
+  };
+  rows.set(id, row);
+  return {
+    id,
+    ...(extra?.restoredFromBackup !== undefined ? { restoredFromBackup: extra.restoredFromBackup } : {}),
+    extraInputs: {
+      orderId,
+      requestedAmount: 1n,
+      requestedFaucetId: extra?.requestedFaucetId ?? 'faucet',
+      ...(paybackVerification ? { paybackVerification } : {})
+    }
+  };
+};
 
 const result = (noteId: string, orderId: string, verified: boolean): SwapNoteVerification => ({
   noteId,
@@ -74,6 +111,13 @@ describe('nextPaybackVerification', () => {
       attempts: 1,
       nextAttemptAtMs: 1_000 + SWAP_NOTE_VERIFY_BACKOFF_BASE_MS,
       noteIds: ['0xa'],
+      failedNotes: {
+        '0xa': {
+          attempts: 1,
+          nextAttemptAtMs: 1_000 + SWAP_NOTE_VERIFY_BACKOFF_BASE_MS,
+          lastError: 'header unavailable'
+        }
+      },
       lastError: 'header unavailable'
     });
   });
@@ -89,6 +133,21 @@ describe('nextPaybackVerification', () => {
     expect(next?.nextAttemptAtMs).toBe(5 + SWAP_NOTE_VERIFY_BACKOFF_MAX_MS);
     expect(next?.exhaustedAtMs).toBe(5);
   });
+
+  it('keeps state when listing is truncated even if seen notes verified', () => {
+    const previous: ISwapPaybackVerification = {
+      attempts: 2,
+      nextAttemptAtMs: 0,
+      noteIds: ['0xa', '0xb'],
+      failedNotes: {
+        '0xa': { attempts: 2, nextAttemptAtMs: 0, lastError: 'header unavailable' },
+        '0xb': { attempts: 2, nextAttemptAtMs: 0, lastError: 'header unavailable' }
+      }
+    };
+    const next = nextPaybackVerification(previous, [result('0xa', '7', true)], 10, false);
+    expect(next?.noteIds).toEqual(['0xb']);
+    expect(next?.attempts).toBe(2);
+  });
 });
 
 describe('verifyStuckSwapNotes', () => {
@@ -96,7 +155,12 @@ describe('verifyStuckSwapNotes', () => {
     __resetSwapNoteVerificationForTests();
     __resetSyncFuseStateForTests();
     verify.mockReset();
+    rows.clear();
     written.clear();
+    modifyError = null;
+    modifyCalls = 0;
+    mockRpcUrl = 'https://rpc-a.example';
+    mockCacheScope = 'scope-a';
     jest.spyOn(console, 'info').mockImplementation(() => undefined);
     jest.spyOn(console, 'warn').mockImplementation(() => undefined);
     jest.spyOn(console, 'error').mockImplementation(() => undefined);
@@ -106,52 +170,69 @@ describe('verifyStuckSwapNotes', () => {
 
   it('asks for the notes of every eligible order, at most the per-pass limit', async () => {
     verify.mockResolvedValue([]);
-    await verifyStuckSwapNotes([order('a', 7n), order('b', 9n)], 0);
-    expect(verify).toHaveBeenCalledWith(['7', '9'], SWAP_NOTE_VERIFY_NOTES_PER_PASS, expect.anything());
+    await verifyStuckSwapNotes([seedOrder('a', 7n), seedOrder('b', 9n)], 0);
+    expect(verify).toHaveBeenCalledWith(['7', '9'], SWAP_NOTE_VERIFY_NOTES_PER_PASS, expect.anything(), [], {
+      '7': ['faucet'],
+      '9': ['faucet']
+    });
   });
 
-  it('leaves out an order that waits for its backoff or whose automatic retry stopped', async () => {
+  it('skips backed-off and exhausted note ids while keeping orders eligible for newer fills', async () => {
     verify.mockResolvedValue([]);
     await verifyStuckSwapNotes(
       [
-        order('a', 7n, { attempts: 1, nextAttemptAtMs: 100, noteIds: ['0xa'] }),
-        order('b', 9n, { attempts: 10, nextAttemptAtMs: 0, exhaustedAtMs: 0, noteIds: ['0xb'] }),
-        order('c', 11n)
+        seedOrder('a', 7n, { attempts: 1, nextAttemptAtMs: 100, noteIds: ['0xa'] }),
+        seedOrder('b', 9n, { attempts: 10, nextAttemptAtMs: 0, exhaustedAtMs: 0, noteIds: ['0xb'] }),
+        seedOrder('c', 11n)
       ],
       50
     );
-    expect(verify).toHaveBeenCalledWith(['11'], SWAP_NOTE_VERIFY_NOTES_PER_PASS, expect.anything());
+    expect(verify).toHaveBeenCalledWith(
+      ['7', '9', '11'],
+      SWAP_NOTE_VERIFY_NOTES_PER_PASS,
+      expect.anything(),
+      ['0xa', '0xb'],
+      { '7': ['faucet'], '9': ['faucet'], '11': ['faucet'] }
+    );
   });
 
-  it('does nothing when no order is eligible', async () => {
-    await verifyStuckSwapNotes(
-      [order('b', 9n, { attempts: 10, nextAttemptAtMs: 0, exhaustedAtMs: 0, noteIds: [] })],
-      0
-    );
+  it('skips restored return orders', async () => {
+    verify.mockResolvedValue([]);
+    await verifyStuckSwapNotes([seedOrder('a', 7n, undefined, { restoredFromBackup: true })], 0);
     expect(verify).not.toHaveBeenCalled();
   });
 
-  it('throttles passes to the pass interval', async () => {
+  it('throttles passes to the pass interval and resets on endpoint scope change', async () => {
     verify.mockResolvedValue([]);
-    await verifyStuckSwapNotes([order('a', 7n)], 0);
-    await verifyStuckSwapNotes([order('a', 7n)], SWAP_NOTE_VERIFY_PASS_INTERVAL_MS - 1);
+    await verifyStuckSwapNotes([seedOrder('a', 7n)], 0);
+    await verifyStuckSwapNotes([seedOrder('a', 7n)], SWAP_NOTE_VERIFY_PASS_INTERVAL_MS - 1);
     expect(verify).toHaveBeenCalledTimes(1);
-    await verifyStuckSwapNotes([order('a', 7n)], SWAP_NOTE_VERIFY_PASS_INTERVAL_MS);
+    await verifyStuckSwapNotes([seedOrder('a', 7n)], SWAP_NOTE_VERIFY_PASS_INTERVAL_MS);
     expect(verify).toHaveBeenCalledTimes(2);
+    mockCacheScope = 'scope-b';
+    await verifyStuckSwapNotes([seedOrder('a', 7n)], SWAP_NOTE_VERIFY_PASS_INTERVAL_MS + 1);
+    expect(verify).toHaveBeenCalledTimes(3);
   });
 
   it('writes a failure on the order it belongs to and leaves an order with no stuck note untouched', async () => {
     verify.mockResolvedValue([result('0xa', '7', false)]);
-    await verifyStuckSwapNotes([order('a', 7n), order('b', 9n)], 0);
+    await verifyStuckSwapNotes([seedOrder('a', 7n), seedOrder('b', 9n)], 0);
     expect(written.get('a')?.attempts).toBe(1);
     expect(written.has('b')).toBe(false);
   });
 
   it('clears the state of an order whose notes no longer wait', async () => {
     verify.mockResolvedValue([]);
-    await verifyStuckSwapNotes([order('a', 7n, { attempts: 2, nextAttemptAtMs: 0, noteIds: ['0xa'] })], 0);
+    await verifyStuckSwapNotes([seedOrder('a', 7n, { attempts: 2, nextAttemptAtMs: 0, noteIds: ['0xa'] })], 0);
     expect(written.has('a')).toBe(true);
-    expect(written.get('a')).toBeUndefined();
+    expect(rows.get('a')?.extraInputs).not.toHaveProperty('paybackVerification');
+  });
+
+  it('skips Dexie write when a healthy order verifies on the first try', async () => {
+    verify.mockResolvedValue([result('0xa', '7', true)]);
+    await verifyStuckSwapNotes([seedOrder('a', 7n)], 0);
+    expect(modifyCalls).toBe(1);
+    expect(written.has('a')).toBe(false);
   });
 
   it('keeps the state when the listing was cut at the per-pass limit', async () => {
@@ -159,14 +240,56 @@ describe('verifyStuckSwapNotes', () => {
       Array.from({ length: SWAP_NOTE_VERIFY_NOTES_PER_PASS }, (_, index) => result(`0x${index}`, '9', true))
     );
     await verifyStuckSwapNotes(
-      [order('a', 7n, { attempts: 2, nextAttemptAtMs: 0, noteIds: ['0xa'] }), order('b', 9n)],
+      [seedOrder('a', 7n, { attempts: 2, nextAttemptAtMs: 0, noteIds: ['0xa'] }), seedOrder('b', 9n)],
       0
     );
+    expect(written.has('a')).toBe(false);
+    expect(rows.get('a')?.extraInputs.paybackVerification?.attempts).toBe(2);
+  });
+
+  it('does not overwrite a concurrent manual retry reset', async () => {
+    const preRead: ISwapPaybackVerification = {
+      attempts: 9,
+      nextAttemptAtMs: 0,
+      noteIds: ['0xa']
+    };
+    const order = seedOrder('a', 7n, preRead);
+    verify.mockImplementationOnce(async () => {
+      // Simulate manual retry resetting the row while verification ran.
+      rows.get('a')!.extraInputs.paybackVerification = { attempts: 0, nextAttemptAtMs: 0, noteIds: ['0xa'] };
+      return [result('0xa', '7', false)];
+    });
+    await verifyStuckSwapNotes([order], 0);
+    expect(rows.get('a')?.extraInputs.paybackVerification).toEqual({
+      attempts: 0,
+      nextAttemptAtMs: 0,
+      noteIds: ['0xa']
+    });
+  });
+
+  it('does not trip the sync fuse on empty results or local Dexie write failures', async () => {
+    verify.mockResolvedValue([result('0xa', '7', false)]);
+    modifyError = new Error('dexie disk full');
+    await expect(verifyStuckSwapNotes([seedOrder('a', 7n)], 0)).resolves.toBeUndefined();
+    expect(isSyncFused('swap-note-verify')).toBe(false);
+    noteProbeFailure('swap-note-verify', new Error('watchdog evicted'));
+    // Empty listing must not clear fuse evidence
+    verify.mockResolvedValue([]);
+    await verifyStuckSwapNotes([seedOrder('a', 7n)], SWAP_NOTE_VERIFY_PASS_INTERVAL_MS);
+    expect(verify).toHaveBeenCalledTimes(2);
+  });
+
+  it('skips writes when the endpoint changes mid-pass', async () => {
+    verify.mockImplementationOnce(async () => {
+      mockRpcUrl = 'https://rpc-b.example';
+      return [result('0xa', '7', false)];
+    });
+    await verifyStuckSwapNotes([seedOrder('a', 7n)], 0);
     expect(written.has('a')).toBe(false);
   });
 
   it('never rejects when the pass fails', async () => {
     verify.mockRejectedValueOnce(new Error('node down'));
-    await expect(verifyStuckSwapNotes([order('a', 7n)], 0)).resolves.toBeUndefined();
+    await expect(verifyStuckSwapNotes([seedOrder('a', 7n)], 0)).resolves.toBeUndefined();
   });
 });

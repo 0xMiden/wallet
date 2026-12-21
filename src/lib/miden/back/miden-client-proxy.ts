@@ -769,6 +769,15 @@ function rejectDeadlineNoKill(op_id: string, op: InFlightOp): void {
 
 const RESTORE_NOTE_CHUNK_SIZE = 32;
 
+const swapNoteVerificationsSchema = z.array(
+  z.object({
+    noteId: z.string(),
+    orderId: z.string(),
+    verified: z.boolean(),
+    error: z.string().optional()
+  })
+);
+
 function shouldDowngradeReadDeadline(op: InFlightOp): boolean {
   if (op.critical) return false;
   if (isCriticalOpInFlight()) return true;
@@ -780,7 +789,7 @@ function shouldDowngradeReadDeadline(op: InFlightOp): boolean {
   }
   return (
     !op.started &&
-    op.method === 'isOutputNoteConsumed' &&
+    (op.method === 'isOutputNoteConsumed' || op.method === 'verifyUnverifiedSwapNotes') &&
     Array.from(inFlight.values()).some(active => active.started && active.method === 'syncState')
   );
 }
@@ -2183,17 +2192,25 @@ export const midenClientProxy = {
   async verifyUnverifiedSwapNotes(
     orderIds: readonly string[],
     limit: number,
-    hold: WasmLockHold
+    hold: WasmLockHold,
+    skipNoteIds: readonly string[] = [],
+    orderRequestedFaucets?: Readonly<Record<string, readonly string[]>>
   ): Promise<SwapNoteVerification[]> {
     if (!USE_OFFSCREEN_CLIENT || !isOffscreenAvailable()) {
-      return (await getMidenClient()).verifyUnverifiedSwapNotes(orderIds, limit, hold);
+      return (await getMidenClient()).verifyUnverifiedSwapNotes(
+        orderIds,
+        limit,
+        hold,
+        skipNoteIds,
+        orderRequestedFaucets
+      );
     }
-    const resultB64 = await this.call('verifyUnverifiedSwapNotes', [[...orderIds], limit], {
-      deadlineMs: NOTE_RECOVERY_CHUNK_DEADLINE_MS
-    });
-    if (resultB64 == null) throw new Error('verifyUnverifiedSwapNotes: offscreen document returned no result');
-    const results: SwapNoteVerification[] = JSON.parse(new TextDecoder().decode(b64ToBytes(resultB64)));
-    return results;
+    const resultB64 = await this.call(
+      'verifyUnverifiedSwapNotes',
+      [[...orderIds], limit, [...skipNoteIds], orderRequestedFaucets ?? null],
+      { deadlineMs: NOTE_RECOVERY_CHUNK_DEADLINE_MS }
+    );
+    return swapNoteVerificationsSchema.parse(parseRecoveryResult('verifyUnverifiedSwapNotes', resultB64));
   },
 
   /** Pending-note recovery chunk: drain the private-note transport backlog. */

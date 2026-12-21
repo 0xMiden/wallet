@@ -66,6 +66,7 @@ import {
   onWalletStorageChanged,
   WalletStorageUnavailableError
 } from 'lib/miden/storage-health';
+import { retrySwapPaybackVerification } from 'lib/miden/swap/payback-claim';
 import { retireGuardianWritesForEndpointChange } from 'lib/miden/sync-backoff';
 import {
   getEffectiveNetworkName,
@@ -1193,6 +1194,13 @@ async function processRequest(req: WalletRequest, _port: Runtime.Port): Promise<
     case WalletMessageType.RetryDeadletteredNotesRequest: {
       const { requeued } = await Actions.retryDeadletteredNotes();
       return { type: WalletMessageType.RetryDeadletteredNotesResponse, requeued };
+    }
+    case WalletMessageType.RetrySwapPaybackVerificationRequest: {
+      const applied = await retrySwapPaybackVerification(req.transactionId);
+      if (applied) {
+        doSync(false).catch(err => console.warn('[SyncManager] Error:', err));
+      }
+      return { type: WalletMessageType.RetrySwapPaybackVerificationResponse, applied };
     }
     case WalletMessageType.ExportNoteRequest: {
       const exportedBytes = await withWasmClientLock(async hold =>

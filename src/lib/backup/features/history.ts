@@ -678,6 +678,17 @@ export async function applyHistoryRows(rows: readonly HistoryRow[]): Promise<num
       if (existing !== undefined) {
         if (existing.restoredFromBackup && !existing.recovered && !isLiveTransaction(existing)) {
           if (!restored.extraInputs?.bridgeIn) restored.backupBridgeReceipt = existing.backupBridgeReceipt;
+          if (
+            existing.type === 'swap' &&
+            restored.type === 'swap' &&
+            existing.extraInputs?.recoveredPaybacks !== undefined &&
+            restored.extraInputs?.recoveredPaybacks === undefined
+          ) {
+            restored.extraInputs = {
+              ...restored.extraInputs,
+              recoveredPaybacks: existing.extraInputs.recoveredPaybacks
+            };
+          }
           await Repo.transactions.put(restored);
           written += 1;
         } else if (

@@ -1133,10 +1133,37 @@ const DISPATCH: Record<string, DispatchFn> = {
     return new TextEncoder().encode(JSON.stringify(result));
   },
 
-  // Import the Unverified swap notes of the given orders again with their inclusion proofs (a store WRITE, in the
-  // realm that syncs and consumes). The results cross as JSON.
-  verifyUnverifiedSwapNotes: async (context, client, orderIds: string[], limit: number) => {
-    const results = await client.verifyUnverifiedSwapNotes(orderIds, limit, context.hold);
+  // Import the Unverified swap payback notes of the given orders again with their inclusion proofs (a store WRITE, in
+  // the realm that syncs and consumes). The results cross as JSON.
+  verifyUnverifiedSwapNotes: async (
+    context,
+    client,
+    orderIds: unknown,
+    limit: unknown,
+    skipNoteIds: unknown = [],
+    orderRequestedFaucets: unknown = null
+  ) => {
+    if (
+      !isStringArray(orderIds) ||
+      typeof limit !== 'number' ||
+      !Number.isFinite(limit) ||
+      limit < 0 ||
+      !isStringArray(skipNoteIds)
+    ) {
+      throw new Error('verifyUnverifiedSwapNotes: malformed payload');
+    }
+    let faucets: Record<string, string[]> | undefined;
+    if (orderRequestedFaucets !== null && orderRequestedFaucets !== undefined) {
+      if (typeof orderRequestedFaucets !== 'object' || Array.isArray(orderRequestedFaucets)) {
+        throw new Error('verifyUnverifiedSwapNotes: malformed payload');
+      }
+      faucets = {};
+      for (const [key, value] of Object.entries(orderRequestedFaucets)) {
+        if (!isStringArray(value)) throw new Error('verifyUnverifiedSwapNotes: malformed payload');
+        faucets[key] = value;
+      }
+    }
+    const results = await client.verifyUnverifiedSwapNotes(orderIds, limit, context.hold, skipNoteIds, faucets);
     return new TextEncoder().encode(JSON.stringify(results));
   },
 
@@ -2006,7 +2033,9 @@ async function handleCall(msg: OffscreenCallRequest, sendResponse: (r?: unknown)
         ? { watchdogMs: WASM_LOCK_SYNC_WATCHDOG_MS, label: 'offscreen-sync' }
         : msg.method === 'getGuardianDriftCommitment'
           ? { watchdogMs: WASM_LOCK_SYNC_WATCHDOG_MS, label: 'offscreen-guardian-drift-read' }
-          : undefined;
+          : msg.method === 'verifyUnverifiedSwapNotes'
+            ? { watchdogMs: WASM_LOCK_SYNC_WATCHDOG_MS, label: 'swap-note-verify' }
+            : undefined;
     const execute = async (hold: WasmLockHold) => {
       // Resolved INSIDE the lock, deliberately. Reading the slot before queueing
       // would pin this op to the client that was current when it arrived — and

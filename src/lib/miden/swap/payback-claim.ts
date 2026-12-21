@@ -6,6 +6,7 @@ import { isUserCancelledTransaction } from 'lib/miden/transaction/constants';
 import { holdsNotes } from 'lib/miden/transaction/verdict-rules';
 
 import { isSwapTransaction } from './classification';
+import { grantManualSyncProbe } from '../front/sync-fuse';
 
 /** Why a swap's payback claim keeps failing, as the swap row and its detail page name it. */
 export type PaybackClaimStuckReason = 'fee' | 'guardian' | 'network' | 'other';
@@ -204,42 +205,54 @@ export interface PaybackRecoveryEntry {
   exhausted: boolean;
 }
 
-/** A restored row's entry: shown only after a search that did not finish, so a new restore shows no notice. */
+/** A restored row's entry: shown only after a search that found partial fills or failed, never for open or empty orders. */
 function recoveredPaybacksOf(row: SwapTransaction): PaybackRecoveryEntry | undefined {
   const state = row.extraInputs?.recoveredPaybacks;
   if (state === undefined || state.finishedAtMs !== undefined || state.attempts === 0) return undefined;
+  if (state.lastOutcome === 'open' || state.lastOutcome === 'no-paybacks') return undefined;
   return { kind: 'restore', exhausted: state.exhaustedAtMs !== undefined };
 }
 
 /**
- * The receipt's Retry after the automatic retry of the payout notes' verification stopped. The next pass of the realm
- * that runs settlement imports the notes again, with a new count of attempts (`swap/unverified-swap-notes.ts`).
- * Returns false when the row has no verification to retry.
+ * The receipt's Retry after the automatic retry of the payout notes' verification or restored-order search stopped.
+ * Grants a manual probe through the matching fuse in this realm and resets the stopped row's counter so the next pass
+ * tries again (`swap/unverified-swap-notes.ts`, `swap/recovered-private-paybacks.ts`).
+ * Returns false when the row is not a completed swap with an exhausted recovery state.
  */
 export async function retrySwapPaybackVerification(txId: string): Promise<boolean> {
-  let applied = false;
+  let appliedKind: 'verify' | 'restore' | undefined;
   await Repo.transactions.where({ id: txId }).modify(tx => {
     // `false`, not a bare return: Dexie writes the clone again for any other value.
+    if (tx.status !== ITransactionStatus.Completed || !isSwapTransaction(tx)) return false;
     const restored = isRestoredRow(tx);
-    if (!isSwapTransaction(tx)) return false;
-    const verification = tx.extraInputs.paybackVerification;
-    const recovered = tx.extraInputs.recoveredPaybacks;
+    const verification = tx.extraInputs?.paybackVerification;
+    const recovered = tx.extraInputs?.recoveredPaybacks;
     if (restored) {
-      if (recovered === undefined) return false;
-      // The next pass of `swap/recovered-private-paybacks.ts` searches again, with a new count of searches.
+      if (recovered === undefined || recovered.exhaustedAtMs === undefined) return false;
+      // The next pass of `swap/recovered-private-paybacks.ts` searches again from the spend block, keeping imported notes.
       tx.extraInputs = {
         ...tx.extraInputs,
-        recoveredPaybacks: { importedNoteIds: recovered.importedNoteIds, attempts: 0, nextAttemptAtMs: 0 }
+        recoveredPaybacks: {
+          importedNoteIds: recovered.importedNoteIds,
+          ...(recovered.importedAmounts !== undefined ? { importedAmounts: recovered.importedAmounts } : {}),
+          attempts: 0,
+          nextAttemptAtMs: 0
+        }
       };
+      appliedKind = 'restore';
     } else {
-      if (verification === undefined) return false;
+      if (verification === undefined || verification.exhaustedAtMs === undefined) return false;
       tx.extraInputs = {
         ...tx.extraInputs,
         paybackVerification: { noteIds: verification.noteIds, attempts: 0, nextAttemptAtMs: 0 }
       };
+      appliedKind = 'verify';
     }
-    applied = true;
     return undefined;
   });
-  return applied;
+  if (appliedKind !== undefined) {
+    grantManualSyncProbe(appliedKind === 'restore' ? 'swap-payback-recover' : 'swap-note-verify');
+    return true;
+  }
+  return false;
 }

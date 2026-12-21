@@ -1768,46 +1768,97 @@ export class MidenClientInterface {
   }
 
   /**
-   * Verify the swap notes that the SDK stored as Unverified. The SDK rebuilds a private PSWAP payback or remainder
+   * Verify the swap payback notes that the SDK stored as Unverified. The SDK rebuilds a private PSWAP payback
    * from the order note and the attachment on chain (`discover_pswap_rounds`), and stores it as Unverified when the
    * sync window holds no header of its block. Nothing promotes an Unverified note later, and `getConsumableNotes`
    * reads only Committed notes, so settlement never claims it. An import of the note with its inclusion proof fetches
    * and authenticates that header and stores the note as Committed, or as consumed when the node has its nullifier.
    *
-   * Only a note whose PSWAP attachment names one of `orderIds` is imported, and at most `limit` notes per call. A trap
-   * retires the client through this hold and leaves as itself.
+   * Only a P2ID payback note (`depth >= 1`, `isStandardPayment`, and matching requested faucet when supplied) whose
+   * PSWAP attachment names one of `orderIds` and is not in `skipNoteIds` is imported, and at most `limit` notes per
+   * call. Traps retire the client through this hold; kills and `WalletStorageUnavailableError` always propagate.
    */
   async verifyUnverifiedSwapNotes(
     orderIds: readonly string[],
     limit: number,
-    hold: WasmLockHold
+    hold: WasmLockHold,
+    skipNoteIds: readonly string[] = [],
+    orderRequestedFaucets?: Readonly<Record<string, readonly string[]>>
   ): Promise<SwapNoteVerification[]> {
     const wanted = new Set(orderIds);
+    const skipped = new Set(skipNoteIds);
+    const allowedFaucets = new Map<string, Set<string>>();
+    if (orderRequestedFaucets) {
+      for (const [orderId, faucets] of Object.entries(orderRequestedFaucets)) {
+        allowedFaucets.set(
+          orderId,
+          new Set(
+            faucets.map(faucet => {
+              try {
+                return getBech32AddressFromAccountId(accountRefToSdk(faucet));
+              } catch {
+                return faucet;
+              }
+            })
+          )
+        );
+      }
+    }
     const results: SwapNoteVerification[] = [];
     try {
+      this.assertNoteImportCurrent(hold);
       const records = await this.client.notes.list({ status: 'unverified' });
-      assertWasmHoldCurrent(hold, 'after the unverified-note listing');
+      this.assertNoteImportCurrent(hold);
       for (const record of records) {
         if (results.length >= limit) break;
         const noteId = record.id()?.toString();
-        if (!noteId) continue;
+        if (!noteId || skipped.has(noteId)) continue;
         const attached = attachmentOrderAndDepth(record);
-        if (!attached || !wanted.has(attached.orderId)) continue;
+        if (!attached || attached.depth < 1 || !wanted.has(attached.orderId)) continue;
+        let isPayback = false;
         try {
-          await this.client.notes.import(NoteFile.fromInputNote(record.toInputNote()));
-          assertWasmHoldCurrent(hold, 'after the unverified swap note import');
+          const details = record.details();
+          if (isStandardPayment(details)) {
+            const expectedFaucets = allowedFaucets.get(attached.orderId);
+            if (!expectedFaucets || expectedFaucets.size === 0) {
+              isPayback = true;
+            } else {
+              const [asset, ...otherAssets] = details.assets().fungibleAssets();
+              isPayback =
+                asset !== undefined &&
+                otherAssets.length === 0 &&
+                expectedFaucets.has(getBech32AddressFromAccountId(asset.faucetId()));
+            }
+          }
+        } catch (detailError) {
+          rethrowTrapOrKill(detailError);
+          if (detailError instanceof WalletStorageUnavailableError) throw detailError;
+          isPayback = false;
+        }
+        if (!isPayback) continue;
+        let noteFile: NoteFile | undefined;
+        let primaryError = false;
+        try {
+          this.assertNoteImportCurrent(hold);
+          noteFile = readWasmHandle(record.toInputNote(), inputNote => NoteFile.fromInputNote(inputNote));
+          await this.client.notes.import(noteFile);
+          this.assertNoteImportCurrent(hold);
           const [after] = await this.client.notes.list({ ids: [noteId] });
-          assertWasmHoldCurrent(hold, 'after the verified swap note read');
+          this.assertNoteImportCurrent(hold);
           const verified = after !== undefined && (after.isAuthenticated() || after.isConsumed());
           results.push({ noteId, orderId: attached.orderId, verified });
         } catch (error) {
+          primaryError = true;
           rethrowTrapOrKill(error);
+          if (error instanceof WalletStorageUnavailableError) throw error;
           results.push({
             noteId,
             orderId: attached.orderId,
             verified: false,
             error: error instanceof Error ? error.message : String(error)
           });
+        } finally {
+          if (noteFile) this.freeBorrowedNoteFile(noteFile, hold, !primaryError);
         }
       }
     } catch (error) {

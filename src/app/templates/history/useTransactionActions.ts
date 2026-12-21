@@ -18,6 +18,9 @@ import { cancelSwapOrder } from 'lib/miden/swap/cancel-order';
 import { getPaybackClaimState, retrySwapPaybackVerification } from 'lib/miden/swap/payback-claim';
 import { ClaimFeeRefusedError } from 'lib/miden/transaction/claim-fee';
 import { retryRefusalText } from 'lib/miden/transaction/retry-refusal';
+import { isExtension } from 'lib/platform';
+import { WalletMessageType } from 'lib/shared/types';
+import { getIntercom } from 'lib/store';
 import { snapshotPendingRetry, type UiEvidenceInput } from 'lib/telemetry/ui-producer-diagnostics';
 import type { UserErrorId } from 'lib/telemetry/user-visible-error';
 import { useConfirm } from 'lib/ui/dialog';
@@ -72,6 +75,8 @@ export interface TransactionActions {
 
   /** Start the verification of a filled swap's payout notes again after its automatic retry stopped. */
   isRetryingPaybackVerification: boolean;
+  paybackVerificationRetryError: string | null;
+  paybackVerificationRetryErrorId: UserErrorId | null;
   onRetryPaybackVerification: () => void;
 }
 
@@ -105,6 +110,11 @@ export const useTransactionActions = (
     diagnostics?: Extract<UiEvidenceInput, { kind: 'history_payback_retry' }>;
   } | null>(null);
   const [isRetryingPaybackVerification, setIsRetryingPaybackVerification] = useState(false);
+  const [paybackVerificationRetryError, setPaybackVerificationRetryError] = useState<string | null>(null);
+  const [paybackVerificationRetryErrorId, setPaybackVerificationRetryErrorId] = useState<{
+    id: UserErrorId;
+    transactionId: string;
+  } | null>(null);
 
   const handleCancel = useCallback(async () => {
     setIsCancelling(true);
@@ -219,17 +229,29 @@ export const useTransactionActions = (
     }
   }, [failedPaybackClaimId, t, transaction, transactionId]);
 
-  // The row's live subscription clears the notice once the next pass verifies the notes, so this only resets the count.
+  // The row's live subscription clears the notice once the next pass verifies the notes; on extension the SW realm
+  // owns both the probe fuse and the background sync loop, so route the retry through intercom.
   const handleRetryPaybackVerification = useCallback(async () => {
     setIsRetryingPaybackVerification(true);
-    setPaybackRetryError(null);
-    setPaybackRetryErrorId(null);
+    setPaybackVerificationRetryError(null);
+    setPaybackVerificationRetryErrorId(null);
     try {
-      await retrySwapPaybackVerification(transactionId);
+      const applied = isExtension()
+        ? (
+            await getIntercom().request({
+              type: WalletMessageType.RetrySwapPaybackVerificationRequest,
+              transactionId
+            })
+          ).applied
+        : await retrySwapPaybackVerification(transactionId);
+      if (!applied) {
+        setPaybackVerificationRetryError(t('smthWentWrong'));
+        setPaybackVerificationRetryErrorId({ id: 'smthWentWrong', transactionId });
+      }
     } catch (error) {
       console.error('[HistoryDetails] Failed to retry the payout verification:', error);
-      setPaybackRetryError(t('smthWentWrong'));
-      setPaybackRetryErrorId({ id: 'smthWentWrong', transactionId });
+      setPaybackVerificationRetryError(t('smthWentWrong'));
+      setPaybackVerificationRetryErrorId({ id: 'smthWentWrong', transactionId });
     } finally {
       setIsRetryingPaybackVerification(false);
     }
@@ -321,8 +343,12 @@ export const useTransactionActions = (
       paybackRetryErrorId?.transactionId === transactionId ? paybackRetryErrorId.diagnostics : undefined,
     onRetryPayback: () => void handleRetryPayback(),
     isRetryingPaybackVerification,
+    paybackVerificationRetryError:
+      paybackVerificationRetryErrorId?.transactionId === transactionId ? paybackVerificationRetryError : null,
+    paybackVerificationRetryErrorId:
+      paybackVerificationRetryErrorId?.transactionId === transactionId ? paybackVerificationRetryErrorId.id : null,
     onRetryPaybackVerification: () => {
-      handleRetryPaybackVerification();
+      void handleRetryPaybackVerification();
     }
   };
 };

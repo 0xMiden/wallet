@@ -1,12 +1,20 @@
 import { compareAccountIds } from 'lib/miden/activity/utils';
 import { readTransactionIndexChunks, statusTypeIndexSpecs } from 'lib/miden/db/index-query';
-import { type ISwapRecoveredPaybacks, type ITransaction, ITransactionStatus } from 'lib/miden/db/types';
+import {
+  type ISwapRecoveredPaybacks,
+  type ITransaction,
+  ITransactionStatus,
+  type RecoveredPaybackOutcome
+} from 'lib/miden/db/types';
 import * as Repo from 'lib/miden/repo';
+import { monotonicNowMs } from 'lib/miden/sync-backoff';
+import { getEffectiveRpcUrl } from 'lib/miden-chain/effective-endpoints';
+import { cacheScope } from 'lib/miden-chain/native-asset';
 
 import { isSwapTransaction } from './classification';
 import { midenClientProxy } from '../back/miden-client-proxy';
 import { isSyncFused, noteProbeFailure, noteSyncSuccess, type SyncFuseKey } from '../front/sync-fuse';
-import { assertWasmHoldCurrent, withWasmClientLock } from '../sdk/miden-client';
+import { assertWasmHoldCurrent, withWasmClientLock, type WasmClientLockOptions } from '../sdk/miden-client';
 import { readPrivateOrderPaybacks, type RebuiltPrivatePayback } from '../sdk/pswap-order-note';
 import { WASM_LOCK_SYNC_WATCHDOG_MS } from '../sdk/wasm-client-poison';
 
@@ -27,7 +35,11 @@ import { WASM_LOCK_SYNC_WATCHDOG_MS } from '../sdk/wasm-client-poison';
  */
 
 const FUSE_KEY: SyncFuseKey = 'swap-payback-recover';
-const LOCK_OPTIONS = { watchdogMs: WASM_LOCK_SYNC_WATCHDOG_MS, label: 'swap-payback-recover' };
+const LOCK_OPTIONS: WasmClientLockOptions = {
+  watchdogMs: WASM_LOCK_SYNC_WATCHDOG_MS,
+  label: 'swap-payback-recover',
+  queueKind: 'note-refresh'
+};
 
 /** The most searches of one order before the automatic search stops. */
 export const RECOVERED_PAYBACK_MAX_ATTEMPTS = 20;
@@ -41,10 +53,12 @@ export const RECOVERED_PAYBACK_ORDERS_PER_PASS = 2;
 export const RECOVERED_PAYBACK_PASS_INTERVAL_MS = 60_000;
 
 let lastPassAtMs: number | null = null;
+let lastPassScope: string | null = null;
 let passInFlight = false;
 
 export function __resetRecoveredPaybacksForTests(): void {
   lastPassAtMs = null;
+  lastPassScope = null;
   passInFlight = false;
 }
 
@@ -78,109 +92,276 @@ export const maySearch = (state: ISwapRecoveredPaybacks | undefined, nowMs: numb
 
 /** The outcome of one search, as {@link nextRecoveredPaybacks} records it. */
 export type RecoveredPaybackSearch =
+  | { kind: 'skipped' }
   | { kind: 'absent' }
   | { kind: 'open' }
-  | { kind: 'paybacks'; importedNoteIds: string[]; paid: bigint; requestedAmount: bigint; listingComplete: boolean }
-  | { kind: 'failed'; error: string };
+  | {
+      kind: 'paybacks';
+      importedNoteIds: string[];
+      importedAmounts?: Record<string, string>;
+      paid: bigint;
+      requestedAmount: bigint;
+      listingComplete: boolean;
+      scannedThroughBlock?: number;
+      listingError?: string;
+    }
+  | {
+      kind: 'failed';
+      error: string;
+      importedNoteIds?: string[];
+      importedAmounts?: Record<string, string>;
+      scannedThroughBlock?: number;
+    };
+
+function mergeImported(
+  previous: ISwapRecoveredPaybacks | undefined,
+  ids: readonly string[] | undefined,
+  amounts: Readonly<Record<string, string>> | undefined
+): { importedNoteIds: string[]; importedAmounts?: Record<string, string> } {
+  const importedNoteIds = new Set(previous?.importedNoteIds ?? []);
+  if (ids) for (const noteId of ids) importedNoteIds.add(noteId);
+  const hasAmounts = previous?.importedAmounts !== undefined || amounts !== undefined;
+  const importedAmounts = hasAmounts ? { ...(previous?.importedAmounts ?? {}), ...(amounts ?? {}) } : undefined;
+  return {
+    importedNoteIds: [...importedNoteIds],
+    ...(importedAmounts !== undefined ? { importedAmounts } : {})
+  };
+}
 
 /** The state after one search of the order. */
 export function nextRecoveredPaybacks(
   previous: ISwapRecoveredPaybacks | undefined,
-  search: RecoveredPaybackSearch,
+  search: Exclude<RecoveredPaybackSearch, { kind: 'skipped' }>,
   nowMs: number
 ): ISwapRecoveredPaybacks {
-  const importedNoteIds = new Set(previous?.importedNoteIds ?? []);
-  if (search.kind === 'paybacks') for (const noteId of search.importedNoteIds) importedNoteIds.add(noteId);
-  const base = { importedNoteIds: [...importedNoteIds] };
+  const imported =
+    search.kind === 'paybacks' || search.kind === 'failed'
+      ? mergeImported(previous, search.importedNoteIds, search.importedAmounts)
+      : mergeImported(previous, undefined, undefined);
+  const scannedThroughBlock =
+    (search.kind === 'paybacks' || search.kind === 'failed') && search.scannedThroughBlock !== undefined
+      ? Math.max(previous?.scannedThroughBlock ?? 0, search.scannedThroughBlock)
+      : previous?.scannedThroughBlock;
+  const base = {
+    importedNoteIds: imported.importedNoteIds,
+    ...(imported.importedAmounts !== undefined ? { importedAmounts: imported.importedAmounts } : {}),
+    ...(scannedThroughBlock !== undefined ? { scannedThroughBlock } : {})
+  };
   // Not a private order note of this account, or no such note on the node: there is nothing to search for.
   const finished =
     search.kind === 'absent' ||
     (search.kind === 'paybacks' && search.listingComplete && search.paid >= search.requestedAmount);
   if (finished) return { ...base, attempts: previous?.attempts ?? 0, nextAttemptAtMs: nowMs, finishedAtMs: nowMs };
   const attempts = (previous?.attempts ?? 0) + 1;
+  const lastOutcome: RecoveredPaybackOutcome =
+    search.kind === 'open'
+      ? 'open'
+      : search.kind === 'failed'
+        ? 'failed'
+        : search.paid > 0n
+          ? 'partial'
+          : 'no-paybacks';
+  const lastError =
+    search.kind === 'failed' ? search.error : search.kind === 'paybacks' ? search.listingError : undefined;
   return {
     ...base,
+    lastOutcome,
     attempts,
     nextAttemptAtMs: nowMs + backoffMs(attempts),
     ...(attempts >= RECOVERED_PAYBACK_MAX_ATTEMPTS ? { exhaustedAtMs: nowMs } : {}),
-    ...(search.kind === 'failed' ? { lastError: search.error } : {})
+    ...(lastError !== undefined ? { lastError } : {})
   };
 }
 
-async function writeRecoveredPaybacks(txId: string, next: ISwapRecoveredPaybacks): Promise<void> {
-  await Repo.transactions.where({ id: txId }).modify(tx => {
-    // `false`, not a bare return: Dexie writes the clone again for any other value.
-    if (!isSwapTransaction(tx)) return false;
-    tx.extraInputs = { ...tx.extraInputs, recoveredPaybacks: next };
-    return undefined;
-  });
+function sameSnapshot(a: ISwapRecoveredPaybacks | undefined, b: ISwapRecoveredPaybacks | undefined): boolean {
+  return (
+    a?.attempts === b?.attempts &&
+    a?.nextAttemptAtMs === b?.nextAttemptAtMs &&
+    a?.finishedAtMs === b?.finishedAtMs &&
+    a?.exhaustedAtMs === b?.exhaustedAtMs
+  );
 }
 
-/** Imports `paybacks` into the store in one bounded hold, and returns the ids it imported. */
-async function importPaybacks(paybacks: readonly RebuiltPrivatePayback[]): Promise<string[]> {
-  if (paybacks.length === 0) return [];
-  if (isSyncFused(FUSE_KEY)) throw new Error('the payback import is fused');
+async function writeRecoveredPaybacks(
+  txId: string,
+  expectedPrevious: ISwapRecoveredPaybacks | undefined,
+  next: ISwapRecoveredPaybacks,
+  scope: string,
+  readOn: string
+): Promise<boolean> {
+  let wrote = false;
+  await Repo.transactions.where({ id: txId }).modify(tx => {
+    // `false`, not a bare return: Dexie writes the clone again for any other value.
+    if (cacheScope() !== scope || getEffectiveRpcUrl() !== readOn) return false;
+    if (!isSwapTransaction(tx) || (tx as ITransaction).restoredFromBackup !== true) return false;
+    const current = tx.extraInputs?.recoveredPaybacks;
+    if (!sameSnapshot(current, expectedPrevious)) return false;
+    const merged = mergeImported(current, next.importedNoteIds, next.importedAmounts);
+    tx.extraInputs = {
+      ...tx.extraInputs,
+      recoveredPaybacks: {
+        ...next,
+        importedNoteIds: merged.importedNoteIds,
+        ...(merged.importedAmounts !== undefined ? { importedAmounts: merged.importedAmounts } : {})
+      }
+    };
+    wrote = true;
+    return undefined;
+  });
+  return wrote;
+}
+
+/** Imports `paybacks` into the store in one bounded hold, preserving partial successes if a later import fails. */
+async function importPaybacks(
+  paybacks: readonly RebuiltPrivatePayback[],
+  scope: string,
+  readOn: string
+): Promise<{ skipped: boolean; ids: string[]; amounts: Record<string, string>; error?: string }> {
+  if (paybacks.length === 0) return { skipped: false, ids: [], amounts: {} };
+  if (isSyncFused(FUSE_KEY) || cacheScope() !== scope || getEffectiveRpcUrl() !== readOn) {
+    return { skipped: true, ids: [], amounts: {} };
+  }
+  const ids: string[] = [];
+  const amounts: Record<string, string> = {};
   try {
-    const imported = await withWasmClientLock(async hold => {
-      const ids: string[] = [];
+    const ran = await withWasmClientLock(async hold => {
+      if (isSyncFused(FUSE_KEY) || cacheScope() !== scope || getEffectiveRpcUrl() !== readOn) return false;
       for (const payback of paybacks) {
         assertWasmHoldCurrent(hold, 'before a recovered payback import');
+        if (cacheScope() !== scope || getEffectiveRpcUrl() !== readOn) return false;
         await midenClientProxy.importNoteBytes(payback.noteFileBytes, hold);
         ids.push(payback.noteId);
+        amounts[payback.noteId] = payback.fill.toString();
       }
-      return ids;
+      return true;
     }, LOCK_OPTIONS);
-    noteSyncSuccess(FUSE_KEY);
-    return imported;
+    if (!ran) return { skipped: true, ids, amounts };
+    if (ids.length > 0 && cacheScope() === scope && getEffectiveRpcUrl() === readOn) {
+      noteSyncSuccess(FUSE_KEY);
+    }
+    return { skipped: false, ids, amounts };
   } catch (error) {
-    noteProbeFailure(FUSE_KEY, error);
-    throw error;
+    if (cacheScope() === scope && getEffectiveRpcUrl() === readOn) {
+      noteProbeFailure(FUSE_KEY, error);
+    }
+    return {
+      skipped: false,
+      ids,
+      amounts,
+      error: error instanceof Error ? error.message : String(error)
+    };
   }
 }
 
+function sumRecordedAmounts(amounts: Readonly<Record<string, string>> | undefined): bigint {
+  if (!amounts) return 0n;
+  let sum = 0n;
+  for (const value of Object.values(amounts)) {
+    try {
+      sum += BigInt(value);
+    } catch {
+      /* ignore malformed entry */
+    }
+  }
+  return sum;
+}
+
 /** One search of `order`: the node read (no lock), then the import of the paybacks not imported yet. */
-async function searchOrder(order: RecoverablePrivateOrder, accountId: string): Promise<RecoveredPaybackSearch> {
+async function searchOrder(
+  order: RecoverablePrivateOrder,
+  accountId: string,
+  scope: string,
+  readOn: string
+): Promise<RecoveredPaybackSearch> {
   try {
-    const read = await readPrivateOrderPaybacks(order.orderNoteBytes, accountId);
+    const priorPaid = sumRecordedAmounts(order.state?.importedAmounts);
+    const read = await readPrivateOrderPaybacks(order.orderNoteBytes, accountId, {
+      ...(order.state?.scannedThroughBlock !== undefined ? { fromBlock: order.state.scannedThroughBlock } : {}),
+      initialPaid: priorPaid
+    });
+    if (cacheScope() !== scope || getEffectiveRpcUrl() !== readOn) return { kind: 'skipped' };
     if (read.kind !== 'paybacks') return read;
     const known = new Set(order.state?.importedNoteIds ?? []);
-    const imported = await importPaybacks(read.paybacks.filter(payback => !known.has(payback.noteId)));
+    const toImport = read.paybacks.filter(payback => !known.has(payback.noteId));
+    const imported = await importPaybacks(toImport, scope, readOn);
+    if (imported.skipped || cacheScope() !== scope || getEffectiveRpcUrl() !== readOn) {
+      return { kind: 'skipped' };
+    }
+    const allAmounts: Record<string, string> = { ...(order.state?.importedAmounts ?? {}) };
+    for (const payback of read.paybacks) {
+      if (known.has(payback.noteId) || imported.ids.includes(payback.noteId)) {
+        allAmounts[payback.noteId] = payback.fill.toString();
+      }
+    }
+    if (imported.error !== undefined) {
+      return {
+        kind: 'failed',
+        error: imported.error,
+        importedNoteIds: imported.ids,
+        importedAmounts: imported.amounts
+      };
+    }
+    const paid =
+      Object.keys(allAmounts).length > 0
+        ? sumRecordedAmounts(allAmounts)
+        : read.paybacks.reduce((sum, payback) => sum + payback.fill, 0n);
     return {
       kind: 'paybacks',
-      importedNoteIds: imported,
-      paid: read.paybacks.reduce((sum, payback) => sum + payback.fill, 0n),
+      importedNoteIds: imported.ids,
+      importedAmounts: allAmounts,
+      paid,
       requestedAmount: read.requestedAmount,
-      listingComplete: read.listingComplete
+      listingComplete: read.listingComplete,
+      ...(read.scannedThroughBlock !== undefined ? { scannedThroughBlock: read.scannedThroughBlock } : {}),
+      ...(read.listingError !== undefined ? { listingError: read.listingError } : {})
     };
   } catch (error) {
+    if (cacheScope() !== scope || getEffectiveRpcUrl() !== readOn) return { kind: 'skipped' };
     return { kind: 'failed', error: error instanceof Error ? error.message : String(error) };
   }
 }
 
 /**
- * Run one pass for `accountId`. It does nothing while a pass is in flight or sooner than
- * {@link RECOVERED_PAYBACK_PASS_INTERVAL_MS} after the last pass. It never rejects: a failed search is recorded on the
- * row and waits for its backoff.
+ * Run one pass for `accountId`. It does nothing while a pass is in flight, sooner than
+ * {@link RECOVERED_PAYBACK_PASS_INTERVAL_MS} after the last pass, or while the fuse is lit. It never rejects: a
+ * failed search is recorded on the row and waits for its backoff.
  */
-export async function recoverPrivateSwapPaybacks(accountId: string, nowMs: number = Date.now()): Promise<void> {
-  if (passInFlight) return;
-  if (lastPassAtMs !== null && nowMs - lastPassAtMs < RECOVERED_PAYBACK_PASS_INTERVAL_MS) return;
+export async function recoverPrivateSwapPaybacks(accountId: string, nowMs?: number): Promise<void> {
+  if (passInFlight || isSyncFused(FUSE_KEY)) return;
+  const scope = cacheScope();
+  const readOn = getEffectiveRpcUrl();
+  const throttleNow = nowMs ?? monotonicNowMs();
+  if (
+    lastPassScope === scope &&
+    lastPassAtMs !== null &&
+    throttleNow - lastPassAtMs < RECOVERED_PAYBACK_PASS_INTERVAL_MS
+  ) {
+    return;
+  }
   passInFlight = true;
-  lastPassAtMs = nowMs;
+  lastPassScope = scope;
+  lastPassAtMs = throttleNow;
+  const selectionNow = nowMs ?? Date.now();
   try {
-    const rows = await readTransactionIndexChunks(
+    const due: RecoverablePrivateOrder[] = [];
+    await readTransactionIndexChunks(
       Repo.transactions,
       statusTypeIndexSpecs([[ITransactionStatus.Completed, 'swap']]),
-      tx => recoverablePrivateOrderOf(tx, accountId) !== undefined
+      tx => {
+        const order = recoverablePrivateOrderOf(tx, accountId);
+        if (!order || !maySearch(order.state, selectionNow)) return false;
+        due.push(order);
+        return true;
+      },
+      { limit: RECOVERED_PAYBACK_ORDERS_PER_PASS }
     );
-    const due = rows
-      .flatMap(tx => recoverablePrivateOrderOf(tx, accountId) ?? [])
-      .filter(order => maySearch(order.state, nowMs))
-      .slice(0, RECOVERED_PAYBACK_ORDERS_PER_PASS);
-    for (const order of due) {
-      const search = await searchOrder(order, accountId);
-      const next = nextRecoveredPaybacks(order.state, search, nowMs);
-      await writeRecoveredPaybacks(order.id, next);
+    for (const order of due.slice(0, RECOVERED_PAYBACK_ORDERS_PER_PASS)) {
+      if (cacheScope() !== scope || getEffectiveRpcUrl() !== readOn) break;
+      const search = await searchOrder(order, accountId, scope, readOn);
+      if (search.kind === 'skipped') continue;
+      const next = nextRecoveredPaybacks(order.state, search, nowMs ?? Date.now());
+      const wrote = await writeRecoveredPaybacks(order.id, order.state, next, scope, readOn);
+      if (!wrote) continue;
       if (search.kind === 'paybacks' && search.importedNoteIds.length > 0) {
         console.info('[Swap] Imported the rebuilt paybacks of a restored private order', {
           txId: order.id,
