@@ -58,7 +58,7 @@ import {
   withTimeout
 } from './discover';
 import {
-  extractSummaryOutputNoteIds,
+  extractSummaryOutputInfo,
   fetchGuardianExecutionEnabled,
   GuardianExecutionFailedError,
   isGuardianExecutionBusyInDoubt,
@@ -948,7 +948,8 @@ export class MultisigService {
     commitmentHex: string
   ): Promise<Proposal> {
     try {
-      const creator = this.executionMode === 'guardian_executable' ? await this.getSelfExecutedMultisig() : this.multisig;
+      const creator =
+        this.executionMode === 'guardian_executable' ? await this.getSelfExecutedMultisig() : this.multisig;
       const proposal = await creator.createProposal(nonce, summaryBase64, metadata);
       await this.requireProposalIdIsCommitment(proposal, commitmentHex, hold);
       return proposal;
@@ -1463,7 +1464,6 @@ export class MultisigService {
     } = {}
   ): Promise<GuardianExecutionResult> {
     const proposalId = proposal.id;
-    const outputNoteIds = extractSummaryOutputNoteIds(proposal.txSummary);
 
     await withProposalStep('sign_lock', () =>
       withWasmClientLock(async hold => {
@@ -1545,10 +1545,17 @@ export class MultisigService {
     }, options.lockOptions);
 
     this.guardianExecutableProposalIds.delete(normalizeProposalHexWord(proposalId));
+    await refreshVerificationBaseFee().catch(() => null);
+    const { outputNoteIds, feeAmount, feeFaucetId } = extractSummaryOutputInfo(proposal.txSummary);
     console.log(
       `[Guardian] Executed proposal ${proposalId} via Guardian delegated proving (attempt=${execution.attempt ?? 'unknown'}, state=${execution.state})`
     );
-    return { execution, pendingTransactionId, outputNoteIds };
+    return {
+      execution,
+      pendingTransactionId,
+      outputNoteIds,
+      ...(feeAmount !== undefined && feeFaucetId !== undefined ? { feeAmount, feeFaucetId } : {})
+    };
   }
 
   async signAndCreateTransactionRequest(

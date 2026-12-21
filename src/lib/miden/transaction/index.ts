@@ -6119,6 +6119,10 @@ const generateGuardianTransaction = async (
       await stampPostSubmitStage(transaction.id, 'guardian-syncing');
       await stampPostSubmitStage(transaction.id, 'guardian-synced');
       const txIdHex = executed.pendingTransactionId ?? proposalResult.id;
+      const feeFields =
+        executed.feeAmount !== undefined && executed.feeFaucetId !== undefined
+          ? { feeAmount: executed.feeAmount, feeFaucetId: executed.feeFaucetId }
+          : {};
       if (transaction.type === 'send') {
         const sendTx = transaction as SendTransaction;
         const isPrivateSend = isPrivateNoteType(sendTx.noteType);
@@ -6161,6 +6165,7 @@ const generateGuardianTransaction = async (
           }
         }
         await updateTransactionStatus(sendTx.id, ITransactionStatus.Completed, {
+          ...feeFields,
           displayMessage: noteDelivery === 'undelivered' ? undeliveredDisplayMessage('Sent') : 'Sent',
           transactionId: txIdHex,
           outputNoteIds: executed.outputNoteIds,
@@ -6169,6 +6174,7 @@ const generateGuardianTransaction = async (
         });
       } else {
         await updateTransactionStatus(transaction.id, ITransactionStatus.Completed, {
+          ...feeFields,
           displayMessage: 'Received',
           transactionId: txIdHex,
           completedAt: Math.floor(Date.now() / 1000)
@@ -6196,6 +6202,10 @@ const generateGuardianTransaction = async (
       clearInMemoryClaimPacketSecretIfNeeded(transaction);
       throw error;
     }
+  } else if (transaction.type === 'send' || transaction.type === 'consume') {
+    console.log(
+      `[Guardian] Executing proposal ${proposalResult.id} via wallet-side proving (type=${transaction.type}, executionMode=${service.executionMode})`
+    );
   }
 
   let result: TransactionResult;

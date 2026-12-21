@@ -4,8 +4,11 @@ import {
   type Proposal
 } from '@openzeppelin/miden-multisig-client';
 
+import { splitExecutedOutputNotes } from 'lib/miden/activity/fee-notes';
+
 import {
   clearGuardianExecutionCache,
+  extractSummaryOutputInfo,
   fetchGuardianExecutionEnabled,
   GuardianExecutionFailedError,
   isGuardianExecutionBusyInDoubt,
@@ -15,10 +18,17 @@ import {
   withYieldedGuardianExecutionHttp
 } from './execution';
 import { MultisigService } from './index';
+import { getBech32AddressFromAccountId } from '../sdk/helpers';
 import { yieldWasmClientLock, type WasmLockHold } from '../sdk/miden-client';
 
 const mockSyncChain = jest.fn(async () => ({}));
 const mockSyncAndRecordFeeFaucet = jest.fn(async (_client: unknown, sync: () => Promise<unknown>) => sync());
+const mockTransactionSummaryDeserialize = jest.fn();
+
+jest.mock('@miden-sdk/miden-sdk/lazy', () => ({
+  ...jest.requireActual('@miden-sdk/miden-sdk/lazy'),
+  TransactionSummary: { deserialize: (...args: unknown[]) => mockTransactionSummaryDeserialize(...args) }
+}));
 
 let lockHeld = false;
 const activeHold = {} as WasmLockHold;
@@ -53,6 +63,15 @@ jest.mock('../sdk/miden-client', () => ({
   assertWasmHoldCurrent: jest.fn(),
   getCurrentWasmLockHold: jest.fn(() => (lockHeld ? activeHold : null)),
   retireWasmClientForCaughtTrap: jest.fn()
+}));
+
+jest.mock('lib/miden/activity/fee-notes', () => ({
+  splitExecutedOutputNotes: jest.fn()
+}));
+
+jest.mock('../sdk/helpers', () => ({
+  ...jest.requireActual('../sdk/helpers'),
+  getBech32AddressFromAccountId: jest.fn(() => 'mlcl1nativefee')
 }));
 
 jest.mock('../sdk/sync-and-record-fee-faucet', () => ({
@@ -292,5 +311,60 @@ describe('MultisigService.executeViaGuardian', () => {
     });
     await expect(service.executeViaGuardian(makeProposal('p2id'))).rejects.toBe(inDoubt);
     expect(multisig.discardPendingExecution).toHaveBeenCalledWith('0xabc');
+  });
+
+  it('excludes kernel fee note from outputNoteIds and extracts feeAmount and feeFaucetId', () => {
+    const free = jest.fn();
+    mockTransactionSummaryDeserialize.mockReturnValueOnce({ free });
+    (splitExecutedOutputNotes as jest.Mock).mockReturnValueOnce({
+      feeNote: {
+        id: () => ({ toString: () => '0xfee' }),
+        assets: () => ({
+          fungibleAssets: () => [{ amount: () => 12345n, faucetId: () => ({ id: 'native' }) }]
+        })
+      },
+      userNotes: [{ id: () => ({ toString: () => '0xuser' }) }]
+    });
+
+    const info = extractSummaryOutputInfo('AQID');
+    expect(splitExecutedOutputNotes).toHaveBeenCalledWith(expect.anything(), 'recorded');
+    expect(getBech32AddressFromAccountId).toHaveBeenCalled();
+    expect(info).toEqual({
+      outputNoteIds: ['0xuser'],
+      feeAmount: 12345n,
+      feeFaucetId: 'mlcl1nativefee'
+    });
+    expect(free).toHaveBeenCalledTimes(1);
+  });
+
+  it('returns fee fields from executeViaGuardian after syncChain and syncState', async () => {
+    const free = jest.fn();
+    mockTransactionSummaryDeserialize.mockReturnValueOnce({ free });
+    (splitExecutedOutputNotes as jest.Mock).mockImplementationOnce(() => {
+      lockEvents.push('extractSummaryOutputInfo');
+      return {
+        feeNote: {
+          id: () => ({ toString: () => '0xfee' }),
+          assets: () => ({
+            fungibleAssets: () => [{ amount: () => 500n, faucetId: () => ({ id: 'native' }) }]
+          })
+        },
+        userNotes: [{ id: () => ({ toString: () => '0xuser1' }) }]
+      };
+    });
+    const { service } = makeService();
+    const proposal = { ...makeProposal('p2id'), txSummary: 'AQID' };
+    const res = await service.executeViaGuardian(proposal);
+    expect(res.outputNoteIds).toEqual(['0xuser1']);
+    expect(res.feeAmount).toBe(500n);
+    expect(res.feeFaucetId).toBe('mlcl1nativefee');
+    expect(lockEvents).toEqual([
+      'signProposal:lock=true',
+      'executeDeltaProposal:lock=false',
+      'waitForGuardianExecution:lock=false',
+      'syncChain:lock=true',
+      'syncState:lock=true',
+      'extractSummaryOutputInfo'
+    ]);
   });
 });

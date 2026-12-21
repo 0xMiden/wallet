@@ -12,10 +12,13 @@ import {
   type ProposalExecutionMode
 } from '@openzeppelin/miden-multisig-client';
 
+import { splitExecutedOutputNotes } from 'lib/miden/activity/fee-notes';
 import { b64ToU8 } from 'lib/shared/helpers';
 
 import { withTimeout } from './discover';
+import { getBech32AddressFromAccountId } from '../sdk/helpers';
 import { yieldWasmClientLock, type WasmLockHold } from '../sdk/miden-client';
+import { rethrowTrapOrKill } from '../sdk/sdk-error-code';
 
 export const GUARDIAN_STATUS_TIMEOUT_MS = 5_000;
 export const GUARDIAN_EXECUTION_CACHE_TTL_MS = 60_000;
@@ -127,6 +130,14 @@ export interface GuardianExecutionResult {
   execution: ProposalExecution;
   pendingTransactionId: string | null;
   outputNoteIds: string[];
+  feeAmount?: bigint;
+  feeFaucetId?: string;
+}
+
+export interface SummaryOutputInfo {
+  outputNoteIds: string[];
+  feeAmount?: bigint;
+  feeFaucetId?: string;
 }
 
 export function isGuardianExecutionInDoubt(error: unknown): error is GuardianExecutionInDoubtError {
@@ -179,8 +190,7 @@ export async function withYieldedGuardianExecutionHttp<T>(
   const originalSign = guardian.signDeltaProposal;
 
   if (typeof originalExecute === 'function') {
-    guardian.executeDeltaProposal = (...args) =>
-      yieldWasmClientLock(() => originalExecute.apply(guardian, args), hold);
+    guardian.executeDeltaProposal = (...args) => yieldWasmClientLock(() => originalExecute.apply(guardian, args), hold);
   }
   if (typeof originalGet === 'function') {
     guardian.getDeltaProposal = (...args) => yieldWasmClientLock(() => originalGet.apply(guardian, args), hold);
@@ -198,15 +208,25 @@ export async function withYieldedGuardianExecutionHttp<T>(
   }
 }
 
-export function extractSummaryOutputNoteIds(txSummaryBase64: string): string[] {
-  if (!txSummaryBase64) return [];
+export function extractSummaryOutputInfo(txSummaryBase64: string): SummaryOutputInfo {
+  if (!txSummaryBase64) return { outputNoteIds: [] };
   let summary: TransactionSummary | undefined;
   try {
     summary = TransactionSummary.deserialize(b64ToU8(txSummaryBase64));
-    const notes = summary.outputNotes().notes();
-    return notes.map(note => note.id().toString());
-  } catch {
-    return [];
+    const { feeNote, userNotes } = splitExecutedOutputNotes(summary, 'recorded');
+    const outputNoteIds = userNotes.map(note => note.id().toString());
+    const first = feeNote?.assets()?.fungibleAssets()[0];
+    if (!first) {
+      return { outputNoteIds };
+    }
+    return {
+      outputNoteIds,
+      feeAmount: BigInt(first.amount()),
+      feeFaucetId: getBech32AddressFromAccountId(first.faucetId())
+    };
+  } catch (error) {
+    rethrowTrapOrKill(error);
+    return { outputNoteIds: [] };
   } finally {
     summary?.free?.();
   }

@@ -298,14 +298,73 @@ jobs:
         # by playwright.guardian.config.ts) is deliberate for this suite -- a
         # flake here is a bug to fix, not to paper over (design doc §11).
         # GUARDIAN_E2E_SUITE (job env) selects PR happy-path vs the full suite.
-        run: xvfb-run -a yarn playwright test --config playwright.guardian.config.ts
+        run: |
+          set -o pipefail
+          xvfb-run -a yarn playwright test --config playwright.guardian.config.ts 2>&1 | tee "${{ runner.temp }}/guardian-playwright.log"
       - name: Report Guardian execution logs
         if: always()
         working-directory: playwright/e2e/local-stack
         run: |
-          echo "=== guardian A execution log lines ==="
-          docker compose --env-file versions.env --profile guardian --profile guardian-switch -f docker-compose.local.yml logs --no-color guardian \
-            | grep -iE "prover|execution|execute_delta_proposal|committed|failed" | tail -80 || true
+          compose="docker compose --env-file versions.env --profile guardian --profile guardian-switch -f docker-compose.local.yml"
+          for pair in "guardian:A" "guardian-b:B"; do
+            svc="${pair%%:*}"
+            label="${pair##*:}"
+            echo "=== guardian ${label} (${svc}) execution summary ==="
+            logs="$($compose logs --no-color "$svc" || true)"
+            printf 'submitted=%s canonicalized=%s failed=%s\n' \
+              "$(printf '%s\n' "$logs" | grep -c 'Guardian execution submitted' || true)" \
+              "$(printf '%s\n' "$logs" | grep -c 'Canonicalizing delta' || true)" \
+              "$(printf '%s\n' "$logs" | grep -cE 'Guardian execution failed|execution_failed' || true)"
+            printf '%s\n' "$logs" | grep -iE "Guardian execution submitted|Guardian execution failed|execution_failed|request_execution|execute_delta_proposal" || true
+          done
+          echo "=== remote prover log summary ==="
+          node_logs="${RUNNER_TEMP}/miden-client/target/test-node/data/logs"
+          if [ -d "$node_logs" ]; then
+            ls -la "$node_logs" || true
+            for f in "$node_logs"/*prover*; do
+              [ -f "$f" ] || continue
+              echo "--- $(basename "$f") (lines=$(wc -l < "$f")) ---"
+              grep -icE "prove|proof|submit|tx" "$f" || true
+              tail -40 "$f" || true
+            done
+          else
+            echo "No log directory at $node_logs"
+          fi
+          echo "=== Playwright / timeline delegated vs wallet-side proving markers ==="
+          pw_log="${RUNNER_TEMP}/guardian-playwright.log"
+          if [ -f "$pw_log" ]; then
+            grep -E "prove_local|prove_delegate|Executed proposal .* via Guardian delegated proving|via wallet-side proving|in doubt|Failed to roll back" "$pw_log" | head -80 || echo "(no proving markers in Playwright stdout)"
+          fi
+          if [ -d "${GITHUB_WORKSPACE}/test-results" ]; then
+            python3 - "${GITHUB_WORKSPACE}/test-results" <<'PY'
+          import pathlib, sys
+          root = pathlib.Path(sys.argv[1])
+          total = {"delegated": 0, "wallet_side": 0, "in_doubt": 0, "rollback_fail": 0, "prove_local": 0, "prove_delegate": 0}
+          for path in sorted(root.rglob("timeline.ndjson")):
+              counts = {k: 0 for k in total}
+              for line in path.read_text(errors="replace").splitlines():
+                  if "[A-SW]" in line or "[B-SW]" in line:
+                      continue
+                  if "via Guardian delegated proving" in line:
+                      counts["delegated"] += 1
+                  if "via wallet-side proving" in line:
+                      counts["wallet_side"] += 1
+                  if "Execution request for" in line and "in doubt" in line:
+                      counts["in_doubt"] += 1
+                  if "Failed to roll back failed execution" in line:
+                      counts["rollback_fail"] += 1
+                  if "prove_local" in line:
+                      counts["prove_local"] += 1
+                  if "prove_delegate" in line:
+                      counts["prove_delegate"] += 1
+              if any(counts.values()):
+                  spec = str(path).split("/tests/")[-1].split("/timeline.ndjson")[0][:75]
+                  print(f"{spec}: {counts}")
+                  for k, v in counts.items():
+                      total[k] += v
+          print(f"TOTAL: {total}")
+          PY
+          fi
       - name: Require the Falcon key switch and recovery case
         run: >-
           node scripts/ci/require-playwright-case.mjs test-results/results.json
