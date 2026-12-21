@@ -247,6 +247,11 @@ function matchesReapSelection(row: unknown, selection: ReapSelection): boolean {
   );
 }
 
+interface ReapContext {
+  snapshot: Omit<ReapSnapshot, 'furthestStage' | 'guardianCandidate' | 'mayHaveSubmitted'>;
+  selection: ReapSelection;
+}
+
 export const cancelTransaction = async (
   transaction: Transaction,
   error: any,
@@ -255,10 +260,9 @@ export const cancelTransaction = async (
   // Names the failure report's reason in place of the one read from `error`; the stored text and every gate below
   // still follow `error`.
   reportedReason?: TransactionFailureReason,
-  reap?: ReapSnapshot,
+  reapContext?: ReapContext,
   startup?: StartupSnapshot,
-  onlyIfRow?: (row: ITransaction) => boolean,
-  reapSelection?: ReapSelection
+  onlyIfRow?: (row: ITransaction) => boolean
 ) => {
   const returnedAtMs = Date.now();
   // Refuse to downgrade a finalized transaction. A late error fired AFTER
@@ -390,11 +394,11 @@ export const cancelTransaction = async (
       ...(recentStateConflict !== undefined ? { recentStateConflict } : {}),
       submitCrossing: attemptSubmitCrossing(committed),
       reap:
-        reapSelection === undefined
-          ? reap
-          : matchesReapSelection(committed, reapSelection)
+        reapContext === undefined
+          ? undefined
+          : matchesReapSelection(committed, reapContext.selection)
             ? {
-                ...reap!,
+                ...reapContext.snapshot,
                 furthestStage: classifyReapFurthestStage(safeOwnDiagnosticData(committed, 'stageTimestamps')),
                 guardianCandidate: classifyReapGuardianCandidate(
                   safeOwnDiagnosticData(committed, 'guardianCandidate'),
@@ -403,7 +407,7 @@ export const cancelTransaction = async (
                 mayHaveSubmitted: classifyReapMayHaveSubmitted(safeOwnDiagnosticData(committed, 'mayHaveSubmitted'))
               }
             : {
-                ...reap!,
+                ...reapContext.snapshot,
                 startRelation: 'unavailable',
                 ageBucket: 'unavailable',
                 furthestStage: 'unavailable',
@@ -830,12 +834,7 @@ export const markTransactionUnconfirmed = async (
  * asymmetry is what still lets a genuine execute or prove failure rebuild its
  * request — the rebuild this guard exists to gate, not to prevent.
  */
-const cancelWhilePipelineMayStillRun = async (
-  tx: Transaction,
-  error: any,
-  reap?: ReapSnapshot,
-  selection?: ReapSelection
-) => {
+const cancelWhilePipelineMayStillRun = async (tx: Transaction, error: any, reapContext?: ReapContext) => {
   // Before the cancel, while the row is still in flight: liveness reads this end, never the source (#1081).
   await recordOutOfBandEnd(tx.id);
   // Only a `send` reaches the retry path this protects. The in-flight half of the
@@ -847,7 +846,7 @@ const cancelWhilePipelineMayStillRun = async (
     // Before the cancel: if that throws, the row is still guarded.
     await markCancelledInFlight(tx.id);
   }
-  await cancelTransaction(tx, error, undefined, undefined, undefined, reap, undefined, undefined, selection);
+  await cancelTransaction(tx, error, undefined, undefined, undefined, reapContext);
 };
 
 /**
@@ -1085,20 +1084,14 @@ export const cancelStuckTransactions = async (trigger: ReapTrigger = 'unavailabl
     // good. The attempt's out-of-band end is recorded before it (#1081).
     .map(async tx => {
       const selection = reapSelectionFor(tx);
-      const reap: ReapSnapshot = {
+      const snapshot: ReapContext['snapshot'] = {
         startRelation: classifyReapStartRelation(selection.start, SESSION_STARTED_AT),
         trigger: safeTrigger,
-        ageBucket: tx.processingStartedAt ? classifyReapAgeBucket(selection.start, nowSeconds) : 'unavailable',
-        furthestStage: classifyReapFurthestStage(safeOwnDiagnosticData(tx, 'stageTimestamps')),
-        guardianCandidate: classifyReapGuardianCandidate(
-          safeOwnDiagnosticData(tx, 'guardianCandidate'),
-          selection.attemptId
-        ),
-        mayHaveSubmitted: classifyReapMayHaveSubmitted(safeOwnDiagnosticData(tx, 'mayHaveSubmitted')),
+        ageBucket: classifyReapAgeBucket(selection.start, nowSeconds),
         age: tx.processingStartedAt ? 'past_limit' : 'missing_start',
         attempt: startedInThisRealm.has(tx.id) ? 'started_here' : 'not_started_here'
       };
-      await cancelWhilePipelineMayStillRun(tx, TRANSACTION_STUCK_ERROR, reap, selection);
+      await cancelWhilePipelineMayStillRun(tx, TRANSACTION_STUCK_ERROR, { snapshot, selection });
     });
 
   await Promise.all(cancelTransactionUpdates);
