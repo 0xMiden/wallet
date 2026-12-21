@@ -67,9 +67,13 @@ import {
   QUEUE_HIDDEN_BUCKETS,
   SUBMIT_HIDDEN_ANSWERS,
   SUBMIT_LEG_BUCKETS,
+  type BackpressureReason,
+  type DeferralCountBucket,
+  type HeadOfLineSnapshot,
   type PreflightSyncReport,
   type ProofWindowBucket,
   type QueueHiddenBucket,
+  type QueueLoopIdleReason,
   type SubmitHiddenAnswer,
   type SubmitLegBucket
 } from './terminal-report-diagnostics';
@@ -443,6 +447,14 @@ export interface TransactionFailure {
   preflightSync?: PreflightSyncReport;
   /** Closed error class when `preflightSync === 'threw'`. */
   preflightSyncErrorClass?: PreflightSyncErrorClass;
+  /** Closed subcause when `lastDeferral === 'guardian_backpressure'` on `queued_expired`. */
+  backpressureReason?: BackpressureReason;
+  /** Bucketed requeue count for this queued incarnation on `queued_expired`. */
+  deferralCount?: DeferralCountBucket;
+  /** Closed head-of-line blocker snapshot when `queueSighting` was `not_reached` or `in_progress_gate`. */
+  headOfLine?: HeadOfLineSnapshot;
+  /** Closed most recent loop idle reason when `queueSighting === 'never'` on `queued_expired`. */
+  queueLoopIdleReason?: QueueLoopIdleReason;
   /** Closed overlap state for another active local row when a submit hits `state_conflict` or `authentication_failed`. */
   concurrentActiveTx?: ConcurrentActiveTxState;
   /** Whether a recent `state_conflict` occurred on the same note or account before this submit refusal. */
@@ -1346,13 +1358,37 @@ export function reportTransactionFailure(failure: TransactionFailure): void {
         ...(txGuardianAction !== undefined ? { securityChange: txGuardianAction } : {})
       });
     }
+    const rawQueueSighting = reason === 'queued_expired' ? safeOwnDiagnosticData(failure, 'queueSighting') : undefined;
+    const effectiveQueueSighting = diagnostic(rawQueueSighting, QUEUE_SIGHTINGS, 'never');
+    const lastDeferral = reason === 'queued_expired' ? safeOwnDiagnosticData(failure, 'lastDeferral') : undefined;
+    const headOfLine =
+      reason === 'queued_expired' &&
+      (effectiveQueueSighting === 'not_reached' || effectiveQueueSighting === 'in_progress_gate')
+        ? safeOwnDiagnosticData(failure, 'headOfLine')
+        : undefined;
     annotateTerminalReport(report, {
       queueAdmissionObservation:
         reason === 'queued_expired' ? safeOwnDiagnosticData(failure, 'queueAdmissionObservation') : undefined,
-      queueSighting: reason === 'queued_expired' ? safeOwnDiagnosticData(failure, 'queueSighting') : undefined,
+      queueSighting: rawQueueSighting,
       preflightSync: reason === 'queued_expired' ? safeOwnDiagnosticData(failure, 'preflightSync') : undefined,
       preflightSyncErrorClass:
         reason === 'queued_expired' ? safeOwnDiagnosticData(failure, 'preflightSyncErrorClass') : undefined,
+      backpressureReason:
+        reason === 'queued_expired' && lastDeferral === 'guardian_backpressure'
+          ? safeOwnDiagnosticData(failure, 'backpressureReason')
+          : undefined,
+      deferralCount:
+        reason === 'queued_expired' && lastDeferral !== undefined
+          ? safeOwnDiagnosticData(failure, 'deferralCount')
+          : undefined,
+      headOfLineType: safeOwnDiagnosticData(headOfLine, 'type'),
+      headOfLineStatus: safeOwnDiagnosticData(headOfLine, 'status'),
+      headOfLineStage: safeOwnDiagnosticData(headOfLine, 'stage'),
+      headOfLineAgeBucket: safeOwnDiagnosticData(headOfLine, 'ageBucket'),
+      queueLoopIdleReason:
+        reason === 'queued_expired' && effectiveQueueSighting === 'never'
+          ? safeOwnDiagnosticData(failure, 'queueLoopIdleReason')
+          : undefined,
       queueHidden: reason === 'queued_expired' ? safeOwnDiagnosticData(failure, 'queueHidden') : undefined,
       reapStartRelation:
         reason === 'stuck_reaped'

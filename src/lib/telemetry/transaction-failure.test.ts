@@ -24,6 +24,13 @@ import { annotateCrash, snapshotCrashDiagnostics } from './crash-diagnostics';
 import { annotateKernelProgram } from './kernel-program-diagnostics';
 import assertions from './protocol-assertions.json';
 import {
+  annotateTerminalReport,
+  bucketDeferralCount,
+  headOfLineAgeBucketOf,
+  headOfLineStageOf,
+  snapshotTerminalReport
+} from './terminal-report-diagnostics';
+import {
   ACCOUNT_AUTH_CODES,
   AUTH_LAYOUTS,
   AUTH_PREPARATIONS,
@@ -2922,5 +2929,128 @@ describe('kernel-program subcause diagnostics', () => {
     expect(snapshotCrashDiagnostics(jest.mocked(captureCrash).mock.calls[0]?.[0])).not.toHaveProperty(
       'kernelProgramSubcause'
     );
+  });
+
+  it('buckets deferral counts and head-of-line ages and enforces terminal-report invariants', () => {
+    expect(bucketDeferralCount(undefined)).toBe('unavailable');
+    expect(bucketDeferralCount(0)).toBe('unavailable');
+    expect(bucketDeferralCount(-1)).toBe('unavailable');
+    expect(bucketDeferralCount(1.5)).toBe('unavailable');
+    expect(bucketDeferralCount(1)).toBe('1');
+    expect(bucketDeferralCount(2)).toBe('2_to_3');
+    expect(bucketDeferralCount(3)).toBe('2_to_3');
+    expect(bucketDeferralCount(4)).toBe('4_to_9');
+    expect(bucketDeferralCount(9)).toBe('4_to_9');
+    expect(bucketDeferralCount(10)).toBe('10_or_more');
+    expect(bucketDeferralCount(42)).toBe('10_or_more');
+
+    const nowMs = 100_000_000;
+    const atAge = (ms: number) => (nowMs - ms) / 1000;
+    expect(headOfLineAgeBucketOf(undefined, nowMs)).toBe('unavailable');
+    expect(headOfLineAgeBucketOf(-1, nowMs)).toBe('unavailable');
+    expect(headOfLineAgeBucketOf(Number.NaN, nowMs)).toBe('unavailable');
+    expect(headOfLineAgeBucketOf(atAge(-1), nowMs)).toBe('unavailable');
+    expect(headOfLineAgeBucketOf(atAge(0), nowMs)).toBe('under_30m');
+    expect(headOfLineAgeBucketOf(atAge(1_799_999), nowMs)).toBe('under_30m');
+    expect(headOfLineAgeBucketOf(atAge(1_800_000), nowMs)).toBe('30m_to_1h');
+    expect(headOfLineAgeBucketOf(atAge(3_599_999), nowMs)).toBe('30m_to_1h');
+    expect(headOfLineAgeBucketOf(atAge(3_600_000), nowMs)).toBe('1h_to_6h');
+    expect(headOfLineAgeBucketOf(atAge(21_599_999), nowMs)).toBe('1h_to_6h');
+    expect(headOfLineAgeBucketOf(atAge(21_600_000), nowMs)).toBe('6h_to_24h');
+    expect(headOfLineAgeBucketOf(atAge(86_399_999), nowMs)).toBe('6h_to_24h');
+    expect(headOfLineAgeBucketOf(atAge(86_400_000), nowMs)).toBe('over_24h');
+    expect(headOfLineAgeBucketOf(atAge(90_000_000), nowMs)).toBe('over_24h');
+
+    expect(headOfLineStageOf(undefined)).toBe('unknown');
+    expect(headOfLineStageOf('creating-proposal')).toBe('creating_proposal');
+    expect(headOfLineStageOf('signing-proposal')).toBe('signing_proposal');
+    expect(headOfLineStageOf('constructor')).toBe('unavailable');
+
+    const mixedNone = new Error('mixed-none');
+    annotateTerminalReport(mixedNone, {
+      queueSighting: 'not_reached',
+      headOfLineType: 'tx_send',
+      headOfLineStatus: 'none',
+      headOfLineStage: 'syncing',
+      headOfLineAgeBucket: 'under_30m'
+    });
+    expect(snapshotTerminalReport(mixedNone)).toEqual({ queueSighting: 'not_reached' });
+
+    const wrongSighting = new Error('wrong-sighting');
+    annotateTerminalReport(wrongSighting, {
+      queueSighting: 'selected',
+      headOfLineType: 'tx_send',
+      headOfLineStatus: 'queued',
+      headOfLineStage: 'syncing',
+      headOfLineAgeBucket: 'under_30m',
+      queueLoopIdleReason: 'lock_held'
+    });
+    expect(snapshotTerminalReport(wrongSighting)).toEqual({ queueSighting: 'selected' });
+
+    const validNever = new Error('valid-never');
+    annotateTerminalReport(validNever, {
+      queueSighting: 'never',
+      queueLoopIdleReason: 'no_prior_lap'
+    });
+    expect(snapshotTerminalReport(validNever)).toEqual({
+      queueSighting: 'never',
+      queueLoopIdleReason: 'no_prior_lap'
+    });
+
+    const hostile = {};
+    Object.defineProperty(hostile, 'backpressureReason', {
+      enumerable: true,
+      get: () => 'conflict_pending_delta'
+    });
+    const hostileErr = new Error('hostile');
+    annotateTerminalReport(hostileErr, hostile);
+    expect(snapshotTerminalReport(hostileErr)).toBeUndefined();
+  });
+
+  it('attaches queued-expired backpressure, head-of-line, and loop-idle diagnostics without mutating the message', () => {
+    jest.mocked(captureCrash).mockClear();
+    reportTransactionFailure({
+      type: 'execute',
+      stage: 'creating-proposal',
+      reason: 'queued_expired',
+      lastDeferral: 'guardian_backpressure',
+      backpressureReason: 'conflict_pending_proposal',
+      deferralCount: '2_to_3',
+      queueAge: '1h_to_6h',
+      queueSighting: 'selected',
+      preflightSync: 'returned'
+    });
+    const bpReport = jest.mocked(captureCrash).mock.calls[0]?.[0] as Error;
+    expect(bpReport.message).toContain(
+      '; last deferral guardian_backpressure; queue age 1h_to_6h; queue sighting selected; sync attempt returned; queue hidden unavailable; point pipeline; queued_expired.'
+    );
+    expect(snapshotCrashDiagnostics(bpReport)).toEqual({
+      backpressureReason: 'conflict_pending_proposal',
+      deferralCount: '2_to_3',
+      queueSighting: 'selected',
+      preflightSync: 'returned'
+    });
+
+    jest.mocked(captureCrash).mockClear();
+    reportTransactionFailure({
+      type: 'send',
+      reason: 'stuck_reaped',
+      lastDeferral: 'guardian_backpressure',
+      backpressureReason: 'conflict_pending_delta',
+      deferralCount: '1',
+      queueSighting: 'not_reached',
+      headOfLine: {
+        type: 'tx_swap',
+        status: 'generating',
+        stage: 'creating_proposal',
+        ageBucket: 'over_24h'
+      },
+      queueLoopIdleReason: 'lock_held'
+    });
+    const nonExpired = snapshotCrashDiagnostics(jest.mocked(captureCrash).mock.calls[0]?.[0]);
+    expect(nonExpired).not.toHaveProperty('backpressureReason');
+    expect(nonExpired).not.toHaveProperty('deferralCount');
+    expect(nonExpired).not.toHaveProperty('headOfLineType');
+    expect(nonExpired).not.toHaveProperty('queueLoopIdleReason');
   });
 });

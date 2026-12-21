@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.19.8 (TBD)
+
+- [FIX][all] Attach closed-enum diagnostics on `queued_expired` transaction reports for Guardian backpressure (`backpressureReason`, bucketed `deferralCount`), head-of-line queue blockers (`headOfLineType`, `headOfLineStatus`, `headOfLineStage`, `headOfLineAgeBucket`), and unsighted loop idle states (`queueLoopIdleReason`), without sending raw error text, exact counts, timestamps, durations, or identifiers.
+
 ## 1.19.7 (2026-12-21)
 
 - [FIX][all] Unblock wallet storage recovery when upgrading without a prior journal snapshot by verifying and capturing live accounts and notes or fetching verified state, route extension recovery WASM operations through the offscreen document, extend mainnet store-listing timeout to 5 seconds, and add closed-enum storage-failure and recovery diagnostics (#2715).
