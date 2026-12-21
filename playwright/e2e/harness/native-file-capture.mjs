@@ -9,8 +9,8 @@ const MAX_PACKET_BYTES = 16 * 1024 * 1024;
 const MAX_SAFE_BIGINT = BigInt(Number.MAX_SAFE_INTEGER);
 
 function toSafeNumber(value, label = 'trace value') {
-  if (value > MAX_SAFE_BIGINT) {
-    throw new Error(`Invalid ${label}: exceeds safe integer range`);
+  if (typeof value !== 'bigint' || value > MAX_SAFE_BIGINT) {
+    throw new Error(`Invalid ${label}: expected safe integer varint`);
   }
   return Number(value);
 }
@@ -47,12 +47,16 @@ function scanMessage(bytes, wanted, visit) {
     if (rawField < 1n || rawField > MAX_PROTO_FIELD_NUMBER) throw new Error('Invalid trace field');
     const field = Number(rawField);
     const wire = Number(tag.value & 7n);
+    const expectedWire = wanted.get(field);
+    if (expectedWire !== undefined && wire !== expectedWire) {
+      throw new Error('Invalid trace field wire type');
+    }
     cursor = tag.end;
 
     switch (wire) {
       case 0: {
-        const v = requireVarint(bytes, cursor, wanted.has(field));
-        if (wanted.has(field)) visit(field, v.value);
+        const v = requireVarint(bytes, cursor, expectedWire === 0);
+        if (expectedWire === 0) visit(field, v.value);
         cursor = v.end;
         break;
       }
@@ -64,7 +68,7 @@ function scanMessage(bytes, wanted, visit) {
         const byteLength = toSafeNumber(length.value, 'trace field length');
         cursor = length.end + byteLength;
         if (cursor > bytes.length) throw new Error('Incomplete trace field');
-        if (wanted.has(field)) visit(field, bytes.subarray(length.end, cursor));
+        if (expectedWire === 2) visit(field, bytes.subarray(length.end, cursor));
         break;
       }
       case 5:
@@ -98,15 +102,44 @@ async function* tracePackets(file) {
   if (carry.length) throw new Error('Incomplete Perfetto trace packet at EOF');
 }
 
-const packetFields = new Set([10, 11, 12, 33, 35, 42]);
-const internedDataFields = new Set([2]);
-const eventNameFields = new Set([2]);
-const trackEventNameFields = new Set([23]);
-const configFields = new Set([1, 8, 9]);
-const bufferConfigFields = new Set([1, 4, 8]);
-const statsFields = new Set([1, 8, 9, 10, 14, 15]);
+const packetFields = new Map([
+  [10, 0],
+  [11, 2],
+  [12, 2],
+  [33, 2],
+  [35, 2],
+  [42, 0]
+]);
+const internedDataFields = new Map([[2, 2]]);
+const eventNameFields = new Map([[2, 2]]);
+const trackEventNameFields = new Map([[23, 2]]);
+const configFields = new Map([
+  [1, 2],
+  [8, 0],
+  [9, 0]
+]);
+const bufferConfigFields = new Map([
+  [1, 0],
+  [4, 0],
+  [8, 0]
+]);
+const statsFields = new Map([
+  [1, 2],
+  [8, 0],
+  [9, 0],
+  [10, 0],
+  [14, 0],
+  [15, 0]
+]);
 // TraceStats.BufferStats counters reporting known data loss.
-const lossFields = new Set([3, 6, 9, 18, 19, 22]);
+const lossFields = new Map([
+  [3, 0],
+  [6, 0],
+  [9, 0],
+  [18, 0],
+  [19, 0],
+  [22, 0]
+]);
 
 function recordEventName(bytes, markerPrefix, markers, nativeEvents) {
   const value = bytes.toString('utf8');

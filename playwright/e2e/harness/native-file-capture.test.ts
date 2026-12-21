@@ -204,6 +204,18 @@ describe('auditNativeFileCapture', () => {
     });
   });
 
+  it('rejects wrong wire types on wanted fields', async () => {
+    const wrongField42 = encodePacket(encodeFieldBytes(42, Buffer.alloc(0)));
+    await withTempTrace(wrongField42, async file => {
+      await expect(auditNativeFileCapture(file, 'wallet.capture.run.A.')).rejects.toThrow(/wire type/i);
+    });
+    const fixed32Field3 = Buffer.concat([encodeVarint((3n << 3n) | 5n), Buffer.alloc(4)]);
+    const wrongStats = encodePacket(encodeFieldBytes(35, encodeFieldBytes(1, fixed32Field3)));
+    await withTempTrace(wrongStats, async file => {
+      await expect(auditNativeFileCapture(file, 'wallet.capture.run.A.')).rejects.toThrow(/wire type/i);
+    });
+  });
+
   it('rejects traces missing packets or stats and truncated packets', async () => {
     await withTempTrace(Buffer.alloc(0), async file => {
       await expect(auditNativeFileCapture(file, 'wallet.capture.run.A.')).rejects.toThrow(/missing/i);
