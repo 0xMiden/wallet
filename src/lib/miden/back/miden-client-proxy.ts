@@ -1160,15 +1160,13 @@ export async function handleOffscreenSubmitGate(msg: OffscreenSubmitGateRequest)
  * existing realm to acknowledge the selected store, or to have gone away.
  */
 export async function reloadOffscreenEndpointOverrides(recoveryStore?: SdkRecoveryStore): Promise<boolean> {
-  if (recoveryStore) {
-    pinnedRecoveryStore = { rpcUrl: recoveryStore.rpcUrl, usesCedarStore: recoveryStore.usesCedarStore };
-  } else {
-    pinnedRecoveryStore = undefined;
-  }
   if (!USE_OFFSCREEN_CLIENT || !isOffscreenAvailable()) return false;
-  if (!(await hasOffscreenDocument())) return false;
   await whenEndpointOverridesLoaded();
   if (recoveryStore && recoveryStore.rpcUrl !== getEffectiveRpcUrl()) throw new WalletStorageUnavailableError();
+  pinnedRecoveryStore = recoveryStore
+    ? { rpcUrl: recoveryStore.rpcUrl, usesCedarStore: recoveryStore.usesCedarStore }
+    : undefined;
+  if (!(await hasOffscreenDocument())) return false;
   const envelope: OffscreenReloadEndpointsRequest = {
     target: OFFSCREEN_TARGET,
     type: OFFSCREEN_RELOAD_ENDPOINTS,
