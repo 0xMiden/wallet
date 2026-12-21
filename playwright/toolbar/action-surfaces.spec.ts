@@ -302,7 +302,7 @@ for (const theme of ['light', 'dark'] as const) {
         frames.slice(firstAppFrame).filter(frame => !frame.wallet),
         'warm reopen keeps wallet content visible from the first rendered app frame'
       ).toEqual([]);
-      expect(settled.logos.length, 'settled Home records token logos').toBeGreaterThan(0);
+      expect(settled.logos.length, 'settled Home records token logos').toBeGreaterThanOrEqual(1);
       const settledByGroup = {
         asset: settled.logos.filter(logo => logo.group === 'asset'),
         watchlist: settled.logos.filter(logo => logo.group === 'watchlist')

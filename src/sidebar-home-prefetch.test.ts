@@ -558,3 +558,124 @@ it('does not delay handoff for undecoded remote https or protocol-relative image
     jest.useRealTimers();
   }
 });
+
+it('waits briefly for cached Home local images to decode before inserting the overlay', async () => {
+  jest.useFakeTimers();
+  const savedCreateElement = document.createElement.bind(document);
+  let resolveDecode!: () => void;
+  const decodeSpy = jest.fn(() => new Promise<void>(r => (resolveDecode = r)));
+  const createElementSpy = jest.spyOn(document, 'createElement').mockImplementation(((
+    tagName: string,
+    options?: ElementCreationOptions
+  ) => {
+    const el = savedCreateElement(tagName, options);
+    if (tagName.toLowerCase() === 'img') {
+      Object.defineProperty(el, 'complete', { value: false, configurable: true });
+      Object.defineProperty(el, 'naturalWidth', { value: 0, configurable: true });
+      (el as HTMLImageElement).decode = decodeSpy;
+    }
+    return el;
+  }) as typeof document.createElement);
+
+  globalThis.chrome = {
+    runtime: { getURL: () => origin }
+  } as unknown as typeof chrome;
+  const root = savedCreateElement('div');
+  root.id = 'root';
+  document.body.append(root);
+  const port = {
+    disconnect: jest.fn(),
+    onDisconnect: { addListener: jest.fn(), removeListener: jest.fn() },
+    onMessage: { addListener: jest.fn(), removeListener: jest.fn() }
+  } as unknown as chrome.runtime.Port;
+  window.sidebarHomeRequest = Promise.resolve({
+    port,
+    model: {
+      accountId: 'acct-1',
+      visual: {
+        tag: 'div',
+        attributes: {},
+        children: [{ tag: 'img', attributes: { src: '/misc/token-logos/default.svg' }, children: [] }]
+      }
+    }
+  });
+  try {
+    await jest.isolateModulesAsync(async () => {
+      await import('./sidebar-home-prefetch');
+      await window.sidebarHomeReady;
+    });
+    expect(decodeSpy).toHaveBeenCalledTimes(1);
+    expect(document.querySelector('[data-sidebar-cached-home]')).toBeNull();
+    expect(root.hidden).toBe(false);
+
+    resolveDecode();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(document.querySelector('[data-sidebar-cached-home]')).not.toBeNull();
+    expect(root.hidden).toBe(true);
+  } finally {
+    createElementSpy.mockRestore();
+    document.body.replaceChildren();
+    delete window.sidebarHomeReady;
+    jest.useRealTimers();
+  }
+});
+
+it('cancels pending cached Home insertion if invalidated or live Home mounts before decode completes', async () => {
+  jest.useFakeTimers();
+  const savedCreateElement = document.createElement.bind(document);
+  let resolveDecode!: () => void;
+  const createElementSpy = jest.spyOn(document, 'createElement').mockImplementation(((
+    tagName: string,
+    options?: ElementCreationOptions
+  ) => {
+    const el = savedCreateElement(tagName, options);
+    if (tagName.toLowerCase() === 'img') {
+      Object.defineProperty(el, 'complete', { value: false, configurable: true });
+      Object.defineProperty(el, 'naturalWidth', { value: 0, configurable: true });
+      (el as HTMLImageElement).decode = jest.fn(() => new Promise<void>(r => (resolveDecode = r)));
+    }
+    return el;
+  }) as typeof document.createElement);
+
+  globalThis.chrome = {
+    runtime: { getURL: () => origin }
+  } as unknown as typeof chrome;
+  const root = savedCreateElement('div');
+  root.id = 'root';
+  document.body.append(root);
+  const port = {
+    disconnect: jest.fn(),
+    onDisconnect: { addListener: jest.fn(), removeListener: jest.fn() },
+    onMessage: { addListener: jest.fn(), removeListener: jest.fn() }
+  } as unknown as chrome.runtime.Port;
+  window.sidebarHomeRequest = Promise.resolve({
+    port,
+    model: {
+      accountId: 'acct-1',
+      visual: {
+        tag: 'div',
+        attributes: {},
+        children: [{ tag: 'img', attributes: { src: '/misc/token-logos/default.svg' }, children: [] }]
+      }
+    }
+  });
+  try {
+    await jest.isolateModulesAsync(async () => {
+      await import('./sidebar-home-prefetch');
+      await window.sidebarHomeReady;
+    });
+    root.append(savedCreateElement('span'));
+    resolveDecode();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(document.querySelector('[data-sidebar-cached-home]')).toBeNull();
+    expect(root.hidden).toBe(false);
+    expect(port.disconnect).toHaveBeenCalledTimes(1);
+  } finally {
+    createElementSpy.mockRestore();
+    document.body.replaceChildren();
+    delete window.sidebarHomeReady;
+    jest.useRealTimers();
+  }
+});
