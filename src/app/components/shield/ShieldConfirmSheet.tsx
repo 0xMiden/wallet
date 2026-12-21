@@ -66,7 +66,8 @@ function formatChangeAmount(
 }
 
 function formatSuggestedClampAmount(rawAmount: string, decimals: number): string {
-  return formatUnits(BigInt(rawAmount), decimals).replace(/\.?0+$/, '') || '50';
+  const formatted = formatUnits(BigInt(rawAmount), decimals);
+  return formatted.includes('.') ? formatted.replace(/\.?0+$/, '') : formatted;
 }
 
 export const ShieldConfirmSheet: React.FC<ShieldConfirmSheetProps> = ({

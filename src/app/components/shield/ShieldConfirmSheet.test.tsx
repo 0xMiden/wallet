@@ -227,4 +227,52 @@ describe('ShieldConfirmSheet', () => {
     expect(diff).toHaveTextContent('+0.025');
     expect(diff).toHaveTextContent('-12345 units');
   });
+
+  it.each([
+    { raw: '50000000', expected: '50' },
+    { raw: '100000000', expected: '100' },
+    { raw: '12500000', expected: '12.5' },
+    { raw: '0', expected: '0' }
+  ])('prefills exact suggested clamp amount $expected for raw amount $raw', ({ raw, expected }) => {
+    const confirm: ShieldPendingConfirmView = {
+      id: `sh_cfm_clamp_${raw}`,
+      kind: 'tx',
+      origin: 'https://app.uniswap.org',
+      chainId: 8453,
+      burnerAddress: BURNER,
+      mode: 'sticky',
+      dirtyApprovals: false,
+      calls: [
+        {
+          to: USDC_TOKEN,
+          value: '0',
+          data: encodeFunctionData({ abi: erc20Abi, functionName: 'approve', args: [SPENDER, maxUint256] })
+        }
+      ],
+      simulation: {
+        ok: true,
+        gasEstimate: '100000',
+        limitedSimulation: false,
+        assetChanges: [{ token: USDC_TOKEN, amount: raw, direction: 'out', tokenType: 'erc20' }],
+        approvalChanges: []
+      },
+      detectedApprovals: [
+        {
+          callIndex: 0,
+          standard: 'erc20',
+          token: USDC_TOKEN,
+          spender: SPENDER,
+          amount: maxUint256.toString(),
+          isUnlimited: true,
+          tokenSymbol: 'USDC',
+          tokenDecimals: 6
+        }
+      ],
+      createdAt: 1_800_000_000_000
+    };
+
+    render(<ShieldConfirmSheet confirm={confirm} accountPublicKey="pk-1" actions={actions} />);
+    fireEvent.click(screen.getByTestId('shield-clamp-toggle-0'));
+    expect((screen.getByTestId('shield-clamp-input-0') as HTMLInputElement).value).toBe(expected);
+  });
 });
