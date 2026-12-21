@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test';
+import type { BrowserContext, Page } from '@playwright/test';
 import {
   decodeFunctionData,
   encodeAbiParameters,
@@ -20,7 +20,14 @@ import { createDualPaneDemoRecorder } from '../fixtures/shield-demo-recorder';
 const MULTICALL3_ADDRESS: Address = '0xca11bde05977b3631167028862be2a173976ca11';
 
 const DAPP_ORIGIN = 'https://shield-dapp-fixture.invalid';
-const BRIDGE_CONFIG_URL = 'https://raw.githubusercontent.com/0xMiden/wallet-config/main';
+const PUBLISHED_BRIDGE_CONFIG_URL = 'https://raw.githubusercontent.com/0xMiden/wallet-config/main';
+const REMOTE_CONFIG_URLS = Array.from(
+  new Set(
+    [PUBLISHED_BRIDGE_CONFIG_URL, process.env.MIDEN_REMOTE_CONFIG_URL?.trim()]
+      .filter((value): value is string => Boolean(value))
+      .map(value => value.replace(/\/+$/, ''))
+  )
+);
 const RELAY_BASE_URL = 'https://shield-relay-e2e.invalid';
 const EXECUTOR: Address = '0x00000000000000000000000000000000000000e1';
 const FEE_RECIPIENT: Address = '0x00000000000000000000000000000000000000fe';
@@ -105,6 +112,59 @@ function decodeMulticallAddress(callData: Hex): { fn: 'getEthBalance' | 'balance
   return { fn: 'other', addr: '' };
 }
 
+async function installBridgeConfigRoute(
+  extensionContext: BrowserContext,
+  docForNetwork: (network: string) => Record<string, unknown>
+): Promise<void> {
+  // Match only /<network>.json so loopback /v1/eligibility requests are never intercepted.
+  for (const baseUrl of REMOTE_CONFIG_URLS) {
+    await extensionContext.route(`${baseUrl}/*.json`, async route => {
+      const reqUrl = new URL(route.request().url());
+      const file = reqUrl.pathname.split('/').pop()?.replace('.json', '') || 'testnet';
+      await route.fulfill({
+        status: 200,
+        headers: { 'content-type': 'application/json', 'access-control-allow-origin': '*' },
+        body: JSON.stringify(docForNetwork(file))
+      });
+    });
+  }
+}
+
+async function clearStoredBridgeConfig(extensionContext: BrowserContext): Promise<void> {
+  const worker =
+    extensionContext.serviceWorkers()[0] ?? (await extensionContext.waitForEvent('serviceworker', { timeout: 30_000 }));
+  await worker.evaluate(async () => {
+    const all = await chrome.storage.local.get(null);
+    const keys = Object.keys(all).filter(key => key.startsWith('bridge_config_'));
+    if (keys.length > 0) await chrome.storage.local.remove(keys);
+  });
+}
+
+async function waitForDerivedBridgeConfigVersion(setupPage: Page, expectedVersion: number): Promise<void> {
+  await expect
+    .poll(
+      () =>
+        setupPage.evaluate(async () => {
+          const all = await chrome.storage.local.get(null);
+          const versions: number[] = [];
+          for (const [key, value] of Object.entries(all)) {
+            if (
+              key.startsWith('bridge_config_derived_v2:') &&
+              typeof value === 'object' &&
+              value !== null &&
+              'version' in value &&
+              typeof (value as { version?: unknown }).version === 'number'
+            ) {
+              versions.push((value as { version: number }).version);
+            }
+          }
+          return versions;
+        }),
+      { timeout: 15_000 }
+    )
+    .toContain(expectedVersion);
+}
+
 test.describe('Browser Burner Shield Side Panel E2E', () => {
   test.skip(({ browserName }) => browserName !== 'chromium', 'MV3 Side Panel requires Chromium');
   test.use({ extensionHeadless: true });
@@ -115,19 +175,13 @@ test.describe('Browser Burner Shield Side Panel E2E', () => {
   }) => {
     test.setTimeout(180_000);
 
-    await extensionContext.route(`${BRIDGE_CONFIG_URL}/**`, async route => {
-      const reqUrl = new URL(route.request().url());
-      const file = reqUrl.pathname.split('/').pop()?.replace('.json', '') || 'testnet';
-      await route.fulfill({
-        status: 200,
-        headers: { 'content-type': 'application/json', 'access-control-allow-origin': '*' },
-        body: JSON.stringify({ ...BRIDGE_DOC, network: file })
-      });
-    });
+    await installBridgeConfigRoute(extensionContext, network => ({ ...BRIDGE_DOC, network }));
+    await clearStoredBridgeConfig(extensionContext);
 
     const fullpageUrl = `chrome-extension://${extensionId}/fullpage.html`;
     const setupPage = await extensionContext.newPage();
     await completeSeedImportOnboarding(setupPage, fullpageUrl);
+    await waitForDerivedBridgeConfigVersion(setupPage, BRIDGE_DOC.version);
 
     const batchPendingTxHash: Hex = `0x${'1a'.repeat(32)}`;
     const batchSettledTxHash: Hex = `0x${'cc'.repeat(32)}`;
@@ -539,15 +593,12 @@ test.describe('Browser Burner Shield Side Panel E2E', () => {
     }) => {
       test.setTimeout(90_000);
 
-      await extensionContext.route(`${BRIDGE_CONFIG_URL}/**`, async route => {
-        const reqUrl = new URL(route.request().url());
-        const file = reqUrl.pathname.split('/').pop()?.replace('.json', '') || 'testnet';
-        await route.fulfill({
-          status: 200,
-          headers: { 'content-type': 'application/json', 'access-control-allow-origin': '*' },
-          body: JSON.stringify({ ...BRIDGE_DOC, network: file, features: flagCase.features })
-        });
-      });
+      await installBridgeConfigRoute(extensionContext, network => ({
+        ...BRIDGE_DOC,
+        network,
+        features: flagCase.features
+      }));
+      await clearStoredBridgeConfig(extensionContext);
 
       await extensionContext.route(`${DAPP_ORIGIN}/**`, async route => {
         await route.fulfill({
@@ -560,6 +611,7 @@ test.describe('Browser Burner Shield Side Panel E2E', () => {
       const fullpageUrl = `chrome-extension://${extensionId}/fullpage.html`;
       const setupPage = await extensionContext.newPage();
       await completeSeedImportOnboarding(setupPage, fullpageUrl);
+      await waitForDerivedBridgeConfigVersion(setupPage, BRIDGE_DOC.version);
 
       const sidePanelUrl = `chrome-extension://${extensionId}/sidepanel.html`;
       const sidePanelPopupPromise = extensionContext.waitForEvent('page', {
