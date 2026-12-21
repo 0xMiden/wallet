@@ -8183,6 +8183,26 @@ describe('actual execution producer through offscreen encoder, proxy, cancellati
 
       const readReply = await dispatchAndAwait('getAccount', [encodeArg('acct')], 'op-read-trap');
       expect(readReply.errorPreflightSyncErrorClass).toBeUndefined();
+
+      const missingEndpointsSync = await new Promise<Record<string, unknown>>(resolve => {
+        capturedListener!(
+          {
+            target: 'offscreen',
+            type: 'OFFSCREEN_CALL',
+            op_id: 'op-sync-no-endpoints',
+            method: 'syncState',
+            argsB64: [],
+            deadline_ms: 1000
+          },
+          {},
+          resp => resolve(resp as Record<string, unknown>)
+        );
+      });
+      expect(missingEndpointsSync).toMatchObject({
+        ok: false,
+        errorBeforeSubmit: true,
+        errorPreflightSyncErrorClass: 'other'
+      });
     } finally {
       G.__off.clientSyncState = previousSync;
       G.__off.clientGetAccount = previousGetAccount;

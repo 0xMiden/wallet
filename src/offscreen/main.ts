@@ -1735,7 +1735,8 @@ async function handleCall(msg: OffscreenCallRequest, sendResponse: (r?: unknown)
         ok: false,
         op_id: msg.op_id,
         error: `offscreen call '${msg.method}' carries no network state from the service worker`,
-        errorBeforeSubmit: true
+        errorBeforeSubmit: true,
+        errorPreflightSyncErrorClass: msg.method === 'syncState' ? 'other' : undefined
       });
       return;
     }
