@@ -21,7 +21,7 @@ export async function reportSdkStorageFailure(): Promise<void> {
       // The client must still stop if the background page cannot answer.
     }
   }
-  await markWalletStorageUnavailable();
+  await markWalletStorageUnavailable('sdk_indexeddb_failure');
 }
 
 export async function retainIncomingNotes(

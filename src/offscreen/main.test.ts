@@ -326,6 +326,7 @@ jest.mock('lib/miden/sdk/miden-client-interface', () => {
       }
     },
     useSdkRecoveryStore: (...args: unknown[]) => g.__off.useSdkRecoveryStore(...args),
+    clearSdkRecoveryStorePin: (...args: unknown[]) => g.__off.clearSdkRecoveryStorePin?.(...args),
     remoteProver: (...a: any[]) => g.__off.remoteProver(...a),
     // Pass-through: the wrapper's own timeout behaviour is covered in
     // miden-client-interface.test.ts. What matters here is only that the pipeline
@@ -348,6 +349,12 @@ jest.mock('lib/miden/swap/balance', () => {
 // The dry run's request preparation, which reads the account through the client, answered per test.
 jest.mock('lib/miden/sdk/custom-request', () => ({
   prepareCustomRequestBytes: (...a: any[]) => (globalThis as any).__off.prepareCustomRequestBytes(...a)
+}));
+
+jest.mock('lib/miden/sdk/storage-recovery-ops', () => ({
+  readRecoveryNoteFilesPage: (...a: any[]) => (globalThis as any).__off.readRecoveryNoteFilesPage(...a),
+  restoreVerifiedRecoveryStoreInClient: (...a: any[]) =>
+    (globalThis as any).__off.restoreVerifiedRecoveryStoreInClient(...a)
 }));
 
 // #945: every local prove in this document goes to the prove worker client, which
@@ -8555,5 +8562,303 @@ describe('actual execution producer through offscreen encoder, proxy, cancellati
       G.__off.clientConsumeNoteId = previousConsume;
       G.__off.clientGetAccount = previousGetAccount;
     }
+  });
+
+  it('dispatches storage-recovery ops with exact decoded arguments, endpoint pinning, and cedar pin adoption', async () => {
+    const expectedRpcUrl = 'https://rpc.testnet.miden.io';
+    const page = { files: ['AQID'], consumed: [['0xnote', '0xnull']], nextCursor: '0xnext' };
+    G.__off.readRecoveryNoteFilesPage = jest.fn(async () => page);
+    G.__off.restoreVerifiedRecoveryStoreInClient = jest.fn(async () => ({ verifiedAccounts: 1, verifiedNotes: 2 }));
+    G.__off.useSdkRecoveryStore = jest.fn();
+    await loadModule();
+    const dispatchAndAwait = (method: string, argsB64: string[], op_id: string, extra: Record<string, unknown> = {}) =>
+      new Promise<Record<string, unknown>>(resolve => {
+        capturedListener!(
+          {
+            target: 'offscreen',
+            type: 'OFFSCREEN_CALL',
+            op_id,
+            method,
+            argsB64,
+            deadline_ms: 1000,
+            endpoints: SW_ENDPOINTS,
+            ...extra
+          },
+          {},
+          resp => resolve(resp as Record<string, unknown>)
+        );
+      });
+
+    const badListReply = await dispatchAndAwait(
+      'listRecoveryNoteFilesPage',
+      [encodeArg(null), encodeArg([123]), encodeArg([]), encodeArg([])],
+      'op-rec-bad-list'
+    );
+    expect(badListReply.ok).toBe(false);
+    expect(badListReply.error).toContain('malformed arguments');
+
+    const okListPageReply = await dispatchAndAwait(
+      'listRecoveryNoteFilesPage',
+      [encodeArg('0xcursor'), encodeArg(['0xret']), encodeArg(['0xqid']), encodeArg(['0xqcom'])],
+      'op-rec-ok-list',
+      { recoveryUsesCedarStore: true }
+    );
+    expect(okListPageReply.ok).toBe(true);
+    expect(G.__off.useSdkRecoveryStore).toHaveBeenCalledTimes(1);
+    expect(G.__off.useSdkRecoveryStore).toHaveBeenCalledWith(expectedRpcUrl, true);
+
+    const repeatListPageReply = await dispatchAndAwait(
+      'listRecoveryNoteFilesPage',
+      [encodeArg('0xcursor'), encodeArg(['0xret']), encodeArg(['0xqid']), encodeArg(['0xqcom'])],
+      'op-rec-repeat-list',
+      { recoveryUsesCedarStore: true }
+    );
+    expect(repeatListPageReply.ok).toBe(true);
+    expect(G.__off.useSdkRecoveryStore).toHaveBeenCalledTimes(1);
+
+    const sameReloadReply = await new Promise<Record<string, unknown>>(resolve => {
+      capturedListener!(
+        {
+          target: 'offscreen',
+          type: 'OFFSCREEN_RELOAD_ENDPOINTS',
+          endpoints: SW_ENDPOINTS,
+          recoveryUsesCedarStore: true
+        },
+        {},
+        resp => resolve(resp as Record<string, unknown>)
+      );
+    });
+    expect(sameReloadReply.ok).toBe(true);
+    expect(G.__off.useSdkRecoveryStore).toHaveBeenCalledTimes(1);
+
+    const changedListPageReply = await dispatchAndAwait(
+      'listRecoveryNoteFilesPage',
+      [encodeArg('0xcursor'), encodeArg(['0xret']), encodeArg(['0xqid']), encodeArg(['0xqcom'])],
+      'op-rec-changed-list',
+      { recoveryUsesCedarStore: false }
+    );
+    expect(changedListPageReply.ok).toBe(true);
+    expect(G.__off.useSdkRecoveryStore).toHaveBeenCalledTimes(2);
+    expect(G.__off.useSdkRecoveryStore).toHaveBeenLastCalledWith(expectedRpcUrl, false);
+    expect(G.__off.readRecoveryNoteFilesPage).toHaveBeenCalledWith(
+      expect.anything(),
+      {
+        after: '0xcursor',
+        retainedIdentities: ['0xret'],
+        quarantinedIds: ['0xqid'],
+        quarantinedCommitments: ['0xqcom']
+      },
+      expect.any(Function)
+    );
+    expect(JSON.parse(Buffer.from(String(okListPageReply.resultB64), 'base64').toString('utf8'))).toEqual(page);
+
+    const removedImportReply = await dispatchAndAwait(
+      'importPublicAccountBytes',
+      [encodeArg('mtst1public'), encodeArg(expectedRpcUrl)],
+      'op-rec-removed-import'
+    );
+    expect(removedImportReply).toMatchObject({
+      ok: false,
+      error: "Unknown offscreen method 'importPublicAccountBytes'"
+    });
+
+    const badRestoreReply = await dispatchAndAwait(
+      'restoreVerifiedRecoveryStore',
+      [encodeArg([123]), encodeArg([]), encodeArg(expectedRpcUrl)],
+      'op-rec-bad-restore'
+    );
+    expect(badRestoreReply.ok).toBe(false);
+    expect(badRestoreReply.error).toContain('malformed payload');
+
+    const mismatchRestoreReply = await dispatchAndAwait(
+      'restoreVerifiedRecoveryStore',
+      [encodeArg(['AQID']), encodeArg(['BAU=']), encodeArg('https://other-endpoint.invalid')],
+      'op-rec-mismatch-restore'
+    );
+    expect(mismatchRestoreReply).toMatchObject({ ok: false, errorName: 'WalletStorageUnavailableError' });
+    expect(G.__off.restoreVerifiedRecoveryStoreInClient).not.toHaveBeenCalled();
+
+    const okRestoreReply = await dispatchAndAwait(
+      'restoreVerifiedRecoveryStore',
+      [encodeArg(['AQID']), encodeArg(['BAU=', 'Bgc=']), encodeArg(expectedRpcUrl)],
+      'op-rec-ok-restore'
+    );
+    expect(okRestoreReply.ok).toBe(true);
+    expect(G.__off.restoreVerifiedRecoveryStoreInClient).toHaveBeenCalledWith(
+      expect.anything(),
+      { accountStatesB64: ['AQID'], noteFilesB64: ['BAU=', 'Bgc='] },
+      expect.any(Function)
+    );
+    expect(JSON.parse(Buffer.from(String(okRestoreReply.resultB64), 'base64').toString('utf8'))).toEqual({
+      verifiedAccounts: 1,
+      verifiedNotes: 2
+    });
+  });
+
+  it('ignores stale recoveryPinEpoch calls and clears the pin on unpinned reload', async () => {
+    const expectedRpcUrl = 'https://rpc.testnet.miden.io';
+    G.__off.readRecoveryNoteFilesPage = jest.fn(async () => ({ files: [], consumed: [], nextCursor: null }));
+    G.__off.useSdkRecoveryStore = jest.fn();
+    G.__off.clearSdkRecoveryStorePin = jest.fn();
+    await loadModule();
+    const dispatchAndAwait = (method: string, argsB64: string[], op_id: string, extra: Record<string, unknown> = {}) =>
+      new Promise<Record<string, unknown>>(resolve => {
+        capturedListener!(
+          {
+            target: 'offscreen',
+            type: 'OFFSCREEN_CALL',
+            op_id,
+            method,
+            argsB64,
+            deadline_ms: 1000,
+            endpoints: SW_ENDPOINTS,
+            ...extra
+          },
+          {},
+          resp => resolve(resp as Record<string, unknown>)
+        );
+      });
+    const sendReload = (extra: Record<string, unknown>) =>
+      new Promise<Record<string, unknown>>(resolve => {
+        capturedListener!(
+          {
+            target: 'offscreen',
+            type: 'OFFSCREEN_RELOAD_ENDPOINTS',
+            endpoints: SW_ENDPOINTS,
+            ...extra
+          },
+          {},
+          resp => resolve(resp as Record<string, unknown>)
+        );
+      });
+
+    await sendReload({ recoveryUsesCedarStore: true, recoveryPinEpoch: 2, recoveryPinSource: 'sw-a' });
+    expect(G.__off.useSdkRecoveryStore).toHaveBeenCalledTimes(1);
+    expect(G.__off.useSdkRecoveryStore).toHaveBeenLastCalledWith(expectedRpcUrl, true);
+
+    const staleCall = await dispatchAndAwait(
+      'listRecoveryNoteFilesPage',
+      [encodeArg(null), encodeArg([]), encodeArg([]), encodeArg([])],
+      'op-stale-epoch',
+      { recoveryUsesCedarStore: false, recoveryPinEpoch: 1, recoveryPinSource: 'sw-a' }
+    );
+    expect(staleCall.ok).toBe(true);
+    expect(G.__off.useSdkRecoveryStore).toHaveBeenCalledTimes(1);
+
+    const equalEpochSameSource = await dispatchAndAwait(
+      'listRecoveryNoteFilesPage',
+      [encodeArg(null), encodeArg([]), encodeArg([]), encodeArg([])],
+      'op-equal-epoch-same-source',
+      { recoveryUsesCedarStore: false, recoveryPinEpoch: 2, recoveryPinSource: 'sw-a' }
+    );
+    expect(equalEpochSameSource.ok).toBe(true);
+    expect(G.__off.useSdkRecoveryStore).toHaveBeenCalledTimes(1);
+    const clientBuildsBeforeRestart = G.__off.getMidenClient.mock.calls.length;
+
+    // After an MV3 SW restart, a new recoveryPinSource starts at epoch 1 and must still be adopted.
+    const restartedSwCall = await dispatchAndAwait(
+      'listRecoveryNoteFilesPage',
+      [encodeArg(null), encodeArg([]), encodeArg([]), encodeArg([])],
+      'op-new-source',
+      { recoveryUsesCedarStore: false, recoveryPinEpoch: 1, recoveryPinSource: 'sw-b' }
+    );
+    expect(restartedSwCall.ok).toBe(true);
+    expect(G.__off.useSdkRecoveryStore).toHaveBeenCalledTimes(2);
+    expect(G.__off.useSdkRecoveryStore).toHaveBeenLastCalledWith(expectedRpcUrl, false);
+    expect(G.__off.getMidenClient).toHaveBeenCalledTimes(clientBuildsBeforeRestart + 1);
+
+    // Also verify a new source matching the existing pin updates its source/epoch so later calls from sw-b are ordered.
+    await sendReload({ recoveryUsesCedarStore: false, recoveryPinEpoch: 1, recoveryPinSource: 'sw-c' });
+    expect(G.__off.useSdkRecoveryStore).toHaveBeenCalledTimes(2);
+    const staleInSwC = await dispatchAndAwait(
+      'listRecoveryNoteFilesPage',
+      [encodeArg(null), encodeArg([]), encodeArg([]), encodeArg([])],
+      'op-stale-sw-c',
+      { recoveryUsesCedarStore: true, recoveryPinEpoch: 1, recoveryPinSource: 'sw-c' }
+    );
+    expect(staleInSwC.ok).toBe(true);
+    expect(G.__off.useSdkRecoveryStore).toHaveBeenCalledTimes(2);
+
+    await sendReload({ recoveryUsesCedarStore: null, recoveryPinEpoch: 2, recoveryPinSource: 'sw-c' });
+    expect(G.__off.clearSdkRecoveryStorePin).toHaveBeenCalledTimes(1);
+
+    const staleAfterUnpin = await dispatchAndAwait(
+      'listRecoveryNoteFilesPage',
+      [encodeArg(null), encodeArg([]), encodeArg([]), encodeArg([])],
+      'op-stale-after-unpin',
+      { recoveryUsesCedarStore: true, recoveryPinEpoch: 1, recoveryPinSource: 'sw-c' }
+    );
+    expect(staleAfterUnpin.ok).toBe(true);
+    expect(G.__off.useSdkRecoveryStore).toHaveBeenCalledTimes(2);
+
+    const staleReloadReply = await sendReload({
+      recoveryUsesCedarStore: true,
+      recoveryPinEpoch: 1,
+      recoveryPinSource: 'sw-c'
+    });
+    expect(staleReloadReply).toMatchObject({ ok: false, error: 'stale recovery pin epoch' });
+    expect(G.__off.useSdkRecoveryStore).toHaveBeenCalledTimes(2);
+  });
+
+  it('retries getOrCreateClient without throwing WasmClientPoisonedError when pin changes mid-build', async () => {
+    G.__off.readRecoveryNoteFilesPage = jest.fn(async () => ({ files: [], consumed: [], nextCursor: null }));
+    G.__off.useSdkRecoveryStore = jest.fn();
+    G.__off.clearSdkRecoveryStorePin = jest.fn();
+    let releaseFirstBuild!: () => void;
+    let firstBuildStarted!: () => void;
+    const firstBuildReady = new Promise<void>(resolve => {
+      firstBuildStarted = resolve;
+    });
+    const fakeClient = { notes: { listPage: async () => [] } };
+    await loadModule();
+    let builds = 0;
+    G.__off.getMidenClient = jest.fn(async () => {
+      builds++;
+      if (builds === 1) {
+        firstBuildStarted();
+        await new Promise<void>(resolve => {
+          releaseFirstBuild = resolve;
+        });
+      }
+      return fakeClient;
+    });
+
+    const callPromise = new Promise<Record<string, unknown>>(resolve => {
+      capturedListener!(
+        {
+          target: 'offscreen',
+          type: 'OFFSCREEN_CALL',
+          op_id: 'op-pin-mid-build',
+          method: 'listRecoveryNoteFilesPage',
+          argsB64: [encodeArg(null), encodeArg([]), encodeArg([]), encodeArg([])],
+          deadline_ms: 1000,
+          endpoints: SW_ENDPOINTS
+        },
+        {},
+        resp => resolve(resp as Record<string, unknown>)
+      );
+    });
+    await firstBuildReady;
+
+    await new Promise<Record<string, unknown>>(resolve => {
+      capturedListener!(
+        {
+          target: 'offscreen',
+          type: 'OFFSCREEN_RELOAD_ENDPOINTS',
+          endpoints: SW_ENDPOINTS,
+          recoveryUsesCedarStore: null,
+          recoveryPinEpoch: 1,
+          recoveryPinSource: 'sw-mid'
+        },
+        {},
+        resp => resolve(resp as Record<string, unknown>)
+      );
+    });
+    releaseFirstBuild();
+
+    const reply = await callPromise;
+    expect(reply.ok).toBe(true);
+    expect(reply.errorName).toBeUndefined();
+    expect(builds).toBe(2);
   });
 });

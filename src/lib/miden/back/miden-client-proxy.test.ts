@@ -5442,7 +5442,10 @@ describe('MidenClientProxy - the endpoint state on every offscreen message (#148
     expect(fakeChrome.runtime.sendMessage).toHaveBeenCalledWith({
       target: 'offscreen',
       type: 'OFFSCREEN_RELOAD_ENDPOINTS',
-      endpoints: { override: stored, feeFaucetId: '0xfee' }
+      endpoints: { override: stored, feeFaucetId: '0xfee' },
+      recoveryUsesCedarStore: null,
+      recoveryPinEpoch: 1,
+      recoveryPinSource: expect.any(String)
     });
   });
 
@@ -5458,7 +5461,10 @@ describe('MidenClientProxy - the endpoint state on every offscreen message (#148
     expect(fakeChrome.runtime.sendMessage).toHaveBeenCalledWith({
       target: 'offscreen',
       type: 'OFFSCREEN_RELOAD_ENDPOINTS',
-      endpoints: { override, feeFaucetId: '0xfee' }
+      endpoints: { override, feeFaucetId: '0xfee' },
+      recoveryUsesCedarStore: null,
+      recoveryPinEpoch: 1,
+      recoveryPinSource: expect.any(String)
     });
   });
 });
@@ -5499,7 +5505,10 @@ describe('MidenClientProxy — reloadOffscreenEndpointOverrides', () => {
     expect(fakeChrome.runtime.sendMessage).toHaveBeenCalledWith({
       target: 'offscreen',
       type: 'OFFSCREEN_RELOAD_ENDPOINTS',
-      endpoints: { override: null, feeFaucetId: undefined }
+      endpoints: { override: null, feeFaucetId: undefined },
+      recoveryUsesCedarStore: null,
+      recoveryPinEpoch: 1,
+      recoveryPinSource: expect.any(String)
     });
     // Reuses the document it found — never respawns the realm.
     expect(fakeChrome.offscreen.createDocument).not.toHaveBeenCalled();
@@ -5527,7 +5536,9 @@ describe('MidenClientProxy — reloadOffscreenEndpointOverrides', () => {
       target: 'offscreen',
       type: 'OFFSCREEN_RELOAD_ENDPOINTS',
       endpoints: { override: null, feeFaucetId: undefined },
-      recoveryUsesCedarStore: false
+      recoveryUsesCedarStore: false,
+      recoveryPinEpoch: 1,
+      recoveryPinSource: expect.any(String)
     });
   });
 
@@ -5551,16 +5562,17 @@ describe('MidenClientProxy — reloadOffscreenEndpointOverrides', () => {
 
   it('refuses a recovery selection when another RPC becomes effective while waiting', async () => {
     docExists = true;
-    const { reloadOffscreenEndpointOverrides } = await loadProxy(true, { overridesLoaded: false });
+    const { midenClientProxy, reloadOffscreenEndpointOverrides } = await loadProxy(true, { overridesLoaded: false });
     const endpoints = await import('lib/miden-chain/effective-endpoints');
     const { getStorageProvider } = await import('lib/platform/storage-adapter');
     const { MIDEN_NETWORK_NAME } = await import('lib/miden-chain/networks-config');
+    const originalRpcUrl = endpoints.getEffectiveRpcUrl();
     const stored = {
       ...endpoints.buildDefaultOverrideFor(MIDEN_NETWORK_NAME.DEVNET),
       rpcUrl: 'https://replacement.invalid'
     };
     await getStorageProvider().set({ [endpoints.ENDPOINT_OVERRIDE_STORAGE_KEY]: stored });
-    const recoveryStore = { rpcUrl: endpoints.getEffectiveRpcUrl(), usesCedarStore: false };
+    const recoveryStore = { rpcUrl: originalRpcUrl, usesCedarStore: true };
     const reload = reloadOffscreenEndpointOverrides(recoveryStore);
 
     await flush();
@@ -5569,6 +5581,41 @@ describe('MidenClientProxy — reloadOffscreenEndpointOverrides', () => {
       endpoints.loadEndpointOverrides(),
       expect(reload).rejects.toThrow('Wallet storage unavailable')
     ]);
+    expect(fakeChrome.runtime.sendMessage).not.toHaveBeenCalled();
+
+    // Switching back to originalRpcUrl must not resurrect the rejected pin.
+    await getStorageProvider().set({ [endpoints.ENDPOINT_OVERRIDE_STORAGE_KEY]: null });
+    await endpoints.loadEndpointOverrides();
+    expect(endpoints.getEffectiveRpcUrl()).toBe(originalRpcUrl);
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(
+      async (env: { op_id: string; recoveryUsesCedarStore?: boolean }) => {
+        expect(env.recoveryUsesCedarStore).toBeUndefined();
+        return {
+          ok: true,
+          op_id: env.op_id,
+          resultB64: Buffer.from(JSON.stringify({ files: [], consumed: [], nextCursor: null })).toString('base64'),
+          durationMs: 1
+        };
+      }
+    );
+    const callPromise = midenClientProxy.listRecoveryNoteFilesPage({
+      after: null,
+      retainedIdentities: [],
+      quarantinedIds: [],
+      quarantinedCommitments: []
+    });
+    await flush();
+    fireReady();
+    await expect(callPromise).resolves.toEqual({ files: [], consumed: [], nextCursor: null });
+  });
+
+  it('does not mutate pinnedRecoveryStore when offscreen mode is disabled', async () => {
+    docExists = true;
+    const { reloadOffscreenEndpointOverrides } = await loadProxy(false);
+    const endpoints = await import('lib/miden-chain/effective-endpoints');
+    await expect(
+      reloadOffscreenEndpointOverrides({ rpcUrl: endpoints.getEffectiveRpcUrl(), usesCedarStore: true })
+    ).resolves.toBe(false);
     expect(fakeChrome.runtime.sendMessage).not.toHaveBeenCalled();
   });
 
@@ -7036,5 +7083,285 @@ describe('MidenClientProxy - a deadline re-armed or blocked while its close wait
     expect(getterCalls).toBe(0);
     expect(getterError.message).toContain("Offscreen call 'swapTransaction' failed: kernel");
     expect(snapshotKernelProgram(getterError)).toBeUndefined();
+  });
+
+  it('routes storage-recovery note paging, public account import, and verified store restore over offscreen IPC', async () => {
+    const { midenClientProxy, reloadOffscreenEndpointOverrides } = await loadProxy(true);
+    const { encodeArg } = await import('./offscreen-codec');
+    const { getEffectiveRpcUrl } = await import('lib/miden-chain/effective-endpoints');
+    const { WalletStorageUnavailableError } = await import('../storage-health');
+    const expectedRpcUrl = getEffectiveRpcUrl();
+    const page = { files: ['AQID'], consumed: [['0xnote', '0xnull']], nextCursor: '0xnext' };
+
+    // Pin recovery store while offscreen document is absent; next OFFSCREEN_CALL must carry it and a consistent source.
+    fakeChrome.offscreen.hasDocument.mockResolvedValueOnce(false);
+    await expect(reloadOffscreenEndpointOverrides({ rpcUrl: expectedRpcUrl, usesCedarStore: true })).resolves.toBe(
+      false
+    );
+
+    let reloadSource: string | undefined;
+    fakeChrome.offscreen.hasDocument.mockResolvedValueOnce(true);
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { type: string; recoveryPinSource?: string }) => {
+      expect(env.type).toBe('OFFSCREEN_RELOAD_ENDPOINTS');
+      reloadSource = env.recoveryPinSource;
+      expect(typeof reloadSource).toBe('string');
+      expect(reloadSource!.length).toBeGreaterThan(0);
+      return { ok: true };
+    });
+    await expect(reloadOffscreenEndpointOverrides({ rpcUrl: expectedRpcUrl, usesCedarStore: true })).resolves.toBe(
+      true
+    );
+
+    // If assertLive throws before dispatch, no IPC call is sent.
+    const abortBefore = new Error('aborted before dispatch');
+    const sendCountBeforeAbort = fakeChrome.runtime.sendMessage.mock.calls.length;
+    await expect(
+      midenClientProxy.restoreVerifiedRecoveryStore({ accountStatesB64: ['AQID'], noteFilesB64: ['BAU='] }, () => {
+        throw abortBefore;
+      })
+    ).rejects.toBe(abortBefore);
+    expect(fakeChrome.runtime.sendMessage).toHaveBeenCalledTimes(sendCountBeforeAbort);
+
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(
+      async (env: {
+        op_id: string;
+        method: string;
+        argsB64: string[];
+        recoveryUsesCedarStore?: boolean;
+        recoveryPinSource?: string;
+      }) => {
+        expect(env.method).toBe('listRecoveryNoteFilesPage');
+        expect(env.recoveryUsesCedarStore).toBe(true);
+        expect(env.recoveryPinSource).toBe(reloadSource);
+        expect(env.argsB64).toEqual([
+          encodeArg(null),
+          encodeArg(['0xret']),
+          encodeArg(['0xqid']),
+          encodeArg(['0xqcom'])
+        ]);
+        return {
+          ok: true,
+          op_id: env.op_id,
+          resultB64: Buffer.from(JSON.stringify(page)).toString('base64'),
+          durationMs: 1
+        };
+      }
+    );
+    const pagePromise = midenClientProxy.listRecoveryNoteFilesPage({
+      after: null,
+      retainedIdentities: ['0xret'],
+      quarantinedIds: ['0xqid'],
+      quarantinedCommitments: ['0xqcom']
+    });
+    await flush();
+    fireReady();
+    await expect(pagePromise).resolves.toEqual(page);
+
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(
+      async (env: { op_id: string; method: string; argsB64: string[] }) => {
+        expect(env.method).toBe('restoreVerifiedRecoveryStore');
+        expect(env.argsB64).toEqual([encodeArg(['AQID']), encodeArg(['BAU=', 'Bgc=']), encodeArg(expectedRpcUrl)]);
+        return {
+          ok: true,
+          op_id: env.op_id,
+          resultB64: Buffer.from(JSON.stringify({ verifiedAccounts: 1, verifiedNotes: 2 })).toString('base64'),
+          durationMs: 1
+        };
+      }
+    );
+    const restorePromise = midenClientProxy.restoreVerifiedRecoveryStore({
+      accountStatesB64: ['AQID'],
+      noteFilesB64: ['BAU=', 'Bgc=']
+    });
+    await flush();
+    fireReady();
+    await expect(restorePromise).resolves.toEqual({ verifiedAccounts: 1, verifiedNotes: 2 });
+
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string }) => ({
+      ok: true,
+      op_id: env.op_id,
+      resultB64: Buffer.from(JSON.stringify({ verifiedAccounts: 0, verifiedNotes: 0 })).toString('base64'),
+      durationMs: 1
+    }));
+    const mismatchPromise = midenClientProxy
+      .restoreVerifiedRecoveryStore({
+        accountStatesB64: ['AQID'],
+        noteFilesB64: []
+      })
+      .catch((error: unknown) => error);
+    await flush();
+    fireReady();
+    expect(await mismatchPromise).toBeInstanceOf(WalletStorageUnavailableError);
+  });
+
+  it('runs importPublicAccountBytes directly in the caller realm without offscreen IPC', async () => {
+    const fetchMock = jest.fn();
+    jest.doMock('lib/miden/sdk/storage-recovery-ops', () => ({
+      ...jest.requireActual('lib/miden/sdk/storage-recovery-ops'),
+      fetchPublicAccountStateB64: (...args: unknown[]) => fetchMock(...args)
+    }));
+    try {
+      const { midenClientProxy } = await loadProxy(true);
+      const { getEffectiveRpcUrl } = await import('lib/miden-chain/effective-endpoints');
+      const expectedRpcUrl = getEffectiveRpcUrl();
+      fetchMock.mockResolvedValueOnce('AQID');
+      await expect(midenClientProxy.importPublicAccountBytes('mtst1public')).resolves.toBe('AQID');
+      expect(fetchMock).toHaveBeenCalledWith(expectedRpcUrl, 'mtst1public', expect.any(Function));
+      expect(fakeChrome.runtime.sendMessage).not.toHaveBeenCalled();
+
+      let live = true;
+      fetchMock.mockImplementationOnce(async () => {
+        live = false;
+        return 'AQID';
+      });
+      await expect(
+        midenClientProxy.importPublicAccountBytes('mtst1public', () => {
+          if (!live) throw new Error('stale after fetch');
+        })
+      ).rejects.toMatchObject({ message: 'stale after fetch' });
+      expect(fakeChrome.runtime.sendMessage).not.toHaveBeenCalled();
+    } finally {
+      jest.dontMock('lib/miden/sdk/storage-recovery-ops');
+    }
+  });
+
+  it('chunks large note restores across bounded calls and downgrades concurrent reads during restore', async () => {
+    const { midenClientProxy, markOpStarted } = await loadProxy(true);
+    const { encodeArg } = await import('./offscreen-codec');
+    const { getEffectiveRpcUrl } = await import('lib/miden-chain/effective-endpoints');
+    const expectedRpcUrl = getEffectiveRpcUrl();
+    const notes = Array.from({ length: 35 }, (_, i) => `n-${i}`);
+    const sent: Array<{ op_id: string; method: string; argsB64: string[] }> = [];
+    let releaseFirstChunk!: () => void;
+    let firstChunkInFlight = false;
+
+    fakeChrome.runtime.sendMessage.mockImplementation(
+      async (env: { op_id: string; method: string; argsB64: string[] }) => {
+        if (env.method === 'exportNote' || env.method === 'listRecoveryNoteFilesPage') return new Promise(() => {});
+        sent.push({ op_id: env.op_id, method: env.method, argsB64: env.argsB64 });
+        if (sent.length === 1) {
+          markOpStarted(env.op_id);
+          firstChunkInFlight = true;
+          await new Promise<void>(resolve => {
+            releaseFirstChunk = resolve;
+          });
+          firstChunkInFlight = false;
+          return {
+            ok: true,
+            op_id: env.op_id,
+            resultB64: Buffer.from(JSON.stringify({ verifiedAccounts: 1, verifiedNotes: 32 })).toString('base64'),
+            durationMs: 1
+          };
+        }
+        return {
+          ok: true,
+          op_id: env.op_id,
+          resultB64: Buffer.from(JSON.stringify({ verifiedAccounts: 0, verifiedNotes: 3 })).toString('base64'),
+          durationMs: 1
+        };
+      }
+    );
+
+    const restorePromise = midenClientProxy.restoreVerifiedRecoveryStore({
+      accountStatesB64: ['AQID'],
+      noteFilesB64: notes
+    });
+    await flush();
+    fireReady();
+    await flush();
+    expect(firstChunkInFlight).toBe(true);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.argsB64).toEqual([encodeArg(['AQID']), encodeArg(notes.slice(0, 32)), encodeArg(expectedRpcUrl)]);
+
+    // Concurrent reads (including listRecoveryNoteFilesPage) downgrade without closing offscreen while restore runs.
+    jest.useFakeTimers();
+    try {
+      const readPromise = midenClientProxy.exportNote('note-1', 'Details' as any).catch((error: unknown) => error);
+      const listPromise = midenClientProxy
+        .listRecoveryNoteFilesPage({
+          after: null,
+          retainedIdentities: [],
+          quarantinedIds: [],
+          quarantinedCommitments: []
+        })
+        .catch((error: unknown) => error);
+      await Promise.resolve();
+      await jest.advanceTimersByTimeAsync(20_000);
+      expect(((await readPromise) as Error).message).toMatch(/deadline-no-kill|aborted/i);
+      expect(((await listPromise) as Error).message).toMatch(/deadline-no-kill|aborted/i);
+      expect(fakeChrome.offscreen.closeDocument).not.toHaveBeenCalled();
+    } finally {
+      jest.useRealTimers();
+    }
+
+    releaseFirstChunk();
+    await flush();
+    await expect(restorePromise).resolves.toEqual({ verifiedAccounts: 1, verifiedNotes: 35 });
+    expect(sent.filter(call => call.method === 'restoreVerifiedRecoveryStore')).toHaveLength(2);
+    expect(sent.filter(call => call.method === 'restoreVerifiedRecoveryStore')[1]!.argsB64).toEqual([
+      encodeArg([]),
+      encodeArg(notes.slice(32)),
+      encodeArg(expectedRpcUrl)
+    ]);
+  });
+
+  it('rejects a recovery reload if superseded or RPC changes across awaits, and keeps failed unpins pending', async () => {
+    docExists = true;
+    const { midenClientProxy, reloadOffscreenEndpointOverrides } = await loadProxy(true);
+    const endpoints = await import('lib/miden-chain/effective-endpoints');
+    const { MIDEN_NETWORK_NAME } = await import('lib/miden-chain/networks-config');
+    const originalRpcUrl = endpoints.getEffectiveRpcUrl();
+
+    // Install a recovery pin, then fail an ordinary unpin while the document stays open.
+    fakeChrome.runtime.sendMessage.mockResolvedValueOnce({ ok: true });
+    await expect(reloadOffscreenEndpointOverrides({ rpcUrl: originalRpcUrl, usesCedarStore: true })).resolves.toBe(
+      true
+    );
+    fakeChrome.runtime.sendMessage.mockResolvedValueOnce({ ok: false });
+    await expect(reloadOffscreenEndpointOverrides()).resolves.toBe(false);
+
+    // Next same-RPC call must send explicit null to clear offscreen instead of resending stale true.
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(
+      async (env: { op_id: string; recoveryUsesCedarStore?: boolean | null }) => {
+        expect(env.recoveryUsesCedarStore).toBeNull();
+        return {
+          ok: true,
+          op_id: env.op_id,
+          resultB64: Buffer.from(JSON.stringify({ files: [], consumed: [], nextCursor: null })).toString('base64'),
+          durationMs: 1
+        };
+      }
+    );
+    const callPromise = midenClientProxy.listRecoveryNoteFilesPage({
+      after: null,
+      retainedIdentities: [],
+      quarantinedIds: [],
+      quarantinedCommitments: []
+    });
+    await flush();
+    fireReady();
+    await expect(callPromise).resolves.toEqual({ files: [], consumed: [], nextCursor: null });
+
+    // Changing RPC while hasOffscreenDocument() is pending must reject and send no reload.
+    const sendsBeforeRace = fakeChrome.runtime.sendMessage.mock.calls.length;
+    let resolveHasDoc!: (open: boolean) => void;
+    fakeChrome.offscreen.hasDocument.mockImplementationOnce(
+      () =>
+        new Promise<boolean>(resolve => {
+          resolveHasDoc = resolve;
+        })
+    );
+    const racingReload = reloadOffscreenEndpointOverrides({ rpcUrl: originalRpcUrl, usesCedarStore: false });
+    await flush();
+    endpoints.adoptEndpointState({
+      override: {
+        ...endpoints.buildDefaultOverrideFor(MIDEN_NETWORK_NAME.MAINNET),
+        rpcUrl: 'https://rpc.mainnet.miden.io'
+      },
+      feeFaucetId: undefined
+    });
+    resolveHasDoc(true);
+    await expect(racingReload).rejects.toThrow('Wallet storage unavailable');
+    expect(fakeChrome.runtime.sendMessage).toHaveBeenCalledTimes(sendsBeforeRace);
   });
 });

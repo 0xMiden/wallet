@@ -123,14 +123,20 @@ describe('sdkStoreNameFor', () => {
     expect(databases).toHaveBeenCalledTimes(2);
   });
 
-  it('opens the SDK default when the listing never answers', async () => {
+  it('opens the SDK default when the listing never answers within 5 seconds', async () => {
     await createStore(CEDAR_MAINNET_STORE_NAME, ['0xaccount']);
     jest.spyOn(indexedDB, 'databases').mockReturnValue(new Promise(() => undefined));
     jest.spyOn(console, 'warn').mockImplementation(() => undefined);
     jest.useFakeTimers({ doNotFake: ['setImmediate', 'nextTick', 'queueMicrotask'] });
     try {
-      const answer = sdkStoreNameFor(MAINNET_RPC);
-      await jest.advanceTimersByTimeAsync(1_000);
+      let settled = false;
+      const answer = sdkStoreNameFor(MAINNET_RPC).then(result => {
+        settled = true;
+        return result;
+      });
+      await jest.advanceTimersByTimeAsync(4_999);
+      expect(settled).toBe(false);
+      await jest.advanceTimersByTimeAsync(1);
       await expect(answer).resolves.toBeUndefined();
     } finally {
       jest.useRealTimers();
