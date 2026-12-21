@@ -1756,6 +1756,53 @@ describe('Burner Shield EIP-6963 announcer', () => {
     await expect(errReq).rejects.toMatchObject({ code: -32000, message: 'reverted', data: '0xdeadbeef' });
     expect(jest.getTimerCount()).toBe(0);
 
+    // MIDEN_PAGE_ERROR_RESPONSE path preserves code + data and clears timer.
+    const wireErrReq = announced[0]!.provider.request({ method: 'eth_sendTransaction', params: [{}] });
+    const wireErrId = lastMessage(win).reqId;
+    respond(win, wireErrId, {
+      type: 'MIDEN_PAGE_ERROR_RESPONSE',
+      error: { code: 4001, message: 'denied', data: '0xcafe' }
+    });
+    await expect(wireErrReq).rejects.toMatchObject({ code: 4001, message: 'denied', data: '0xcafe' });
+    expect(jest.getTimerCount()).toBe(0);
+
+    // Throwing native postMessage cleans up timer and pending map.
+    win.mobileApp!.postMessage.mockImplementationOnce(() => {
+      throw new Error('bridge closed');
+    });
+    await expect(announced[0]!.provider.request({ method: 'eth_chainId' })).rejects.toThrow('bridge closed');
+    expect(jest.getTimerCount()).toBe(0);
+
+    // Timeout exceeds single 300s backend confirm window and rejects with EIP-1193 code 4900.
+    const timedReq = announced[0]!.provider.request({ method: 'eth_blockNumber' });
+    let timedSettled = false;
+    timedReq.then(
+      () => {
+        timedSettled = true;
+      },
+      () => {
+        timedSettled = true;
+      }
+    );
+    jest.advanceTimersByTime(300_000);
+    await Promise.resolve();
+    expect(timedSettled).toBe(false);
+    jest.advanceTimersByTime(600_000);
+    await expect(timedReq).rejects.toMatchObject({ code: 4900, message: 'Burner Shield request timed out' });
+    expect(jest.getTimerCount()).toBe(0);
+
+    // removeListener and off return provider and detach listeners.
+    const seen: unknown[] = [];
+    const listener = (val: unknown) => seen.push(val);
+    announced[0]!.provider.on('chainChanged', listener);
+    expect(announced[0]!.provider.removeListener('chainChanged', listener)).toBe(announced[0]!.provider);
+    win.__breadShieldDispatchEvent?.('chainChanged', ['0x1']);
+    expect(seen).toEqual([]);
+    announced[0]!.provider.on('chainChanged', listener);
+    expect(announced[0]!.provider.off('chainChanged', listener)).toBe(announced[0]!.provider);
+    win.__breadShieldDispatchEvent?.('chainChanged', ['0xa']);
+    expect(seen).toEqual([]);
+
     const midenReq = win.midenWallet.requestAssets();
     const midenId = lastMessage(win).reqId;
     respond(win, midenId, { type: 'MIDEN_PAGE_RESPONSE', payload: { assets: ['M'] } });

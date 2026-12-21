@@ -135,8 +135,21 @@ describe('shieldWindowProvider (EIP-6963)', () => {
       await expect(opaqueProvider.request({ method: 'eth_chainId' })).rejects.toMatchObject({ code: 4100 });
 
       const hanging = provider.request({ method: 'eth_blockNumber' });
+      let settledEarly = false;
+      hanging.then(
+        () => {
+          settledEarly = true;
+        },
+        () => {
+          settledEarly = true;
+        }
+      );
       expect(jest.getTimerCount()).toBe(1);
+      // Must stay pending past a single 300s backend confirmation window.
       jest.advanceTimersByTime(300_000);
+      await Promise.resolve();
+      expect(settledEarly).toBe(false);
+      jest.advanceTimersByTime(600_000);
       await expect(hanging).rejects.toMatchObject({ code: 4900, message: 'Burner Shield request timed out' });
       expect(jest.getTimerCount()).toBe(0);
       expect(deleteSpy).toHaveBeenCalled();

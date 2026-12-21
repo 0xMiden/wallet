@@ -14,7 +14,9 @@ const SHIELD_PROVIDER_INFO = Object.freeze({
 });
 
 const SHIELD_EVENT_MESSAGE_TYPE = 'MIDEN_SHIELD_EVENT';
-const SHIELD_REQUEST_TIMEOUT_MS = 300_000;
+// Strictly exceeds worst-case backend confirmation (2 * CONFIRM_TIMEOUT_MS for
+// fee-change re-confirm) plus metadata/simulation/quote, opQueue wait, and submit.
+const SHIELD_REQUEST_TIMEOUT_MS = 15 * 60_000;
 
 export interface ShieldWindowProviderObject {
   readonly isBreadShield: true;

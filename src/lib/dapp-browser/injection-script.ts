@@ -654,9 +654,11 @@ export const SHIELD_INJECTION_SCRIPT = `
       const timer = setTimeout(() => {
         if (shieldPending.has(reqId)) {
           shieldPending.delete(reqId);
-          reject(new Error('Request timeout'));
+          const err = new Error('Burner Shield request timed out');
+          err.code = 4900;
+          reject(err);
         }
-      }, 300000);
+      }, 900000);
       shieldPending.set(reqId, { resolve, reject, timer });
       try {
         sendShieldToNative('MIDEN_PAGE_REQUEST', payload, reqId);
