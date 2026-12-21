@@ -744,6 +744,40 @@ describe('cancelTransaction state-conflict and preflight-sync diagnostics', () =
       expect(reportTransactionFailure).toHaveBeenLastCalledWith(
         expect.objectContaining({ recentStateConflict: 'same_note' })
       );
+
+      // Different hex prefix and case spell the same note ID.
+      const mixedUpper = {
+        id: 'norm-1',
+        type: 'consume',
+        accountId: 'mtst1qacct-norm-a',
+        status: ITransactionStatus.GeneratingTransaction,
+        stage: 'submitting',
+        initiatedAt: Math.floor(Date.now() / 1000) - 5,
+        extraInputs: { gcPurchase: { saleNoteId: '0xAABBCC' } }
+      } as unknown as Transaction;
+      const mixedLower = {
+        id: 'norm-2',
+        type: 'consume',
+        accountId: 'mtst1qacct-norm-b',
+        status: ITransactionStatus.GeneratingTransaction,
+        stage: 'submitting',
+        initiatedAt: Math.floor(Date.now() / 1000) - 4,
+        extraInputs: { gcPurchase: { saleNoteId: 'aabbcc' } }
+      } as unknown as Transaction;
+      mockRows.clear();
+      mockRows.set(mixedUpper.id, mixedUpper as unknown as Record<string, unknown>);
+      mockRows.set(mixedLower.id, mixedLower as unknown as Record<string, unknown>);
+      perf.mockReturnValue(2_200_000);
+      await cancelTransaction(mixedUpper, conflictError());
+      expect(reportTransactionFailure).toHaveBeenLastCalledWith(
+        expect.objectContaining({ concurrentActiveTx: 'same_note' })
+      );
+      mockRows.delete(mixedUpper.id);
+      perf.mockReturnValue(2_204_000);
+      await cancelTransaction(mixedLower, authError());
+      expect(reportTransactionFailure).toHaveBeenLastCalledWith(
+        expect.objectContaining({ concurrentActiveTx: 'none', recentStateConflict: 'same_note' })
+      );
     } finally {
       perf.mockRestore();
     }

@@ -8,6 +8,7 @@ import { isProofFreshnessUnknownError, isStaleProofError } from 'lib/miden/guard
 import { getGuardianCandidate, recordGuardianCandidate } from 'lib/miden/guardian/serialize';
 import { ESTIMATED_MS_PER_BLOCK } from 'lib/miden/helpers';
 import * as Repo from 'lib/miden/repo';
+import { normalizedCommitment } from 'lib/miden/sdk/note-details-commitment';
 import { monotonicNowMs } from 'lib/miden/sync-backoff';
 import { syncBeforeVerdict } from 'lib/miden/sync-lock';
 import {
@@ -514,24 +515,24 @@ const accountKeyOf = (accountId: unknown): string | undefined => {
   }
 };
 
+const pushNormalizedNoteId = (ids: string[], value: unknown): void => {
+  if (typeof value === 'string' && value.length > 0) ids.push(normalizedCommitment(value));
+};
+
 const noteIdsOf = (row: ITransaction): string[] => {
   const ids: string[] = [];
-  if (typeof row.noteId === 'string' && row.noteId.length > 0) ids.push(row.noteId);
+  pushNormalizedNoteId(ids, row.noteId);
   if (Array.isArray(row.noteIds)) {
-    for (const id of row.noteIds) {
-      if (typeof id === 'string' && id.length > 0) ids.push(id);
-    }
+    for (const id of row.noteIds) pushNormalizedNoteId(ids, id);
   }
   if (Array.isArray(row.heldNoteIds)) {
-    for (const id of row.heldNoteIds) {
-      if (typeof id === 'string' && id.length > 0) ids.push(id);
-    }
+    for (const id of row.heldNoteIds) pushNormalizedNoteId(ids, id);
   }
   if (row.type === 'consume') {
     const gcPurchase: unknown = row.extraInputs?.gcPurchase;
     const gcNoteId =
       typeof gcPurchase === 'object' && gcPurchase !== null ? Reflect.get(gcPurchase, 'saleNoteId') : undefined;
-    if (typeof gcNoteId === 'string' && gcNoteId.length > 0) ids.push(gcNoteId);
+    pushNormalizedNoteId(ids, gcNoteId);
   }
   return ids;
 };
