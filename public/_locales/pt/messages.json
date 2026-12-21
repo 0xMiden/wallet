@@ -18089,5 +18089,517 @@
         "content": "$4"
       }
     }
+  },
+  "burnerShieldSettings": {
+    "message": "Burner Shields",
+    "englishSource": "Burner Shields"
+  },
+  "dismiss": {
+    "message": "Dispensar",
+    "englishSource": "Dismiss"
+  },
+  "reject": {
+    "message": "Rejeitar",
+    "englishSource": "Reject"
+  },
+  "shieldAllBurnersTitle": {
+    "message": "Identidades burner",
+    "englishSource": "Burner identities"
+  },
+  "shieldBurnAndRetire": {
+    "message": "Resgatar e aposentar",
+    "englishSource": "Burn & Retire"
+  },
+  "shieldBurnSweepButton": {
+    "message": "Varrer e retirar",
+    "englishSource": "Burn & Sweep"
+  },
+  "shieldBurnSweepSubtitle": {
+    "message": "Retorne $site$ ($address$) para o Miden privado",
+    "englishSource": "Sweep $site$ ($address$) back to private Miden",
+    "placeholders": {
+      "site": {
+        "content": "$1"
+      },
+      "address": {
+        "content": "$2"
+      }
+    }
+  },
+  "shieldBurnSweepTitle": {
+    "message": "Resgatar para o Miden",
+    "englishSource": "Burn & Sweep to Miden"
+  },
+  "shieldBurnerActive": {
+    "message": "Ativo",
+    "englishSource": "Active"
+  },
+  "shieldBurnerAddressLabel": {
+    "message": "Endereço EVM",
+    "englishSource": "EVM Address"
+  },
+  "shieldBurnerEpochLabel": {
+    "message": "Slot de identidade",
+    "englishSource": "Identity slot"
+  },
+  "shieldBurnerRetired": {
+    "message": "Aposentado",
+    "englishSource": "Retired"
+  },
+  "shieldChainSelectAria": {
+    "message": "Selecionar rede EVM",
+    "englishSource": "Select EVM chain"
+  },
+  "shieldClampAmountRequired": {
+    "message": "Insira um valor exato positivo para confirmar a aprovação.",
+    "englishSource": "Enter a positive exact amount to clamp approval."
+  },
+  "shieldClampDecimalsUnavailable": {
+    "message": "Decimais do token indisponíveis; limite desativado para esta aprovação.",
+    "englishSource": "Token decimals unavailable; clamp disabled for this approval."
+  },
+  "shieldClampInputPlaceholder": {
+    "message": "Limite exato",
+    "englishSource": "Exact limit"
+  },
+  "shieldClampToExact": {
+    "message": "Limitar ao valor exato",
+    "englishSource": "Clamp to exact"
+  },
+  "shieldClampedBadge": {
+    "message": "Limitado",
+    "englishSource": "Clamped"
+  },
+  "shieldConfirmExpired": {
+    "message": "Esta confirmação do Burner Shield expirou ou já foi resolvida.",
+    "englishSource": "This Burner Shield confirmation expired or was already resolved."
+  },
+  "shieldConfirmKindMessage": {
+    "message": "Assinar mensagem",
+    "englishSource": "Sign message"
+  },
+  "shieldConfirmKindTx": {
+    "message": "Transação",
+    "englishSource": "Transaction"
+  },
+  "shieldConfirmKindTypedData": {
+    "message": "Assinar dados tipados",
+    "englishSource": "Sign typed data"
+  },
+  "shieldConnectAction": {
+    "message": "Burner Shield",
+    "englishSource": "Burner Shield"
+  },
+  "shieldConnectZeroFeeCta": {
+    "message": "$0 · Conectar Shield",
+    "englishSource": "$0 · Connect Shield"
+  },
+  "shieldDirtyApprovalsDescription": {
+    "message": "Este burner tem $count$ aprovações de token ativas de sessões anteriores. Alterne para um novo ou revogue antes.",
+    "englishSource": "This burner has $count$ active token approvals from past sessions. Rotate to a fresh burner or revoke existing approvals first.",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "shieldDirtyApprovalsTitle": {
+    "message": "Aprovações ativas detectadas",
+    "englishSource": "Active approvals detected"
+  },
+  "shieldDisconnectAction": {
+    "message": "Sair do Shield",
+    "englishSource": "Exit Shield"
+  },
+  "shieldExploreZonePublic": {
+    "message": "EVM pública",
+    "englishSource": "Public EVM"
+  },
+  "shieldFeeGuarantee": {
+    "message": "Taxa est. $fee$ (máx. $cap$)",
+    "englishSource": "Est. fee $fee$ (max $cap$ cap)",
+    "placeholders": {
+      "fee": {
+        "content": "$1"
+      },
+      "cap": {
+        "content": "$2"
+      }
+    }
+  },
+  "shieldFeeZeroOnRevert": {
+    "message": "Zero taxa se a transação reverter",
+    "englishSource": "Zero fee charged if transaction reverts"
+  },
+  "shieldFundAmountLabel": {
+    "message": "Valor a financiar",
+    "englishSource": "Amount to fund"
+  },
+  "shieldFundAmountPlaceholder": {
+    "message": "0.00",
+    "englishSource": "0.00"
+  },
+  "shieldFundAvailableUncapped": {
+    "message": "Disponível: $amount$ USDC",
+    "englishSource": "Available: $amount$ USDC",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "shieldFundButton": {
+    "message": "Financiar",
+    "englishSource": "Fund"
+  },
+  "shieldFundFailed": {
+    "message": "Falha ao financiar",
+    "englishSource": "Funding failed"
+  },
+  "shieldFundFeeUnavailable": {
+    "message": "Não foi possível carregar a estimativa de taxa da rede.",
+    "englishSource": "Could not load live network fee estimate."
+  },
+  "shieldFundFirstButton": {
+    "message": "Financiar primeiro",
+    "englishSource": "Fund First"
+  },
+  "shieldFundGaslessNote": {
+    "message": "Relay sem gás ativo: taxas EVM pagas com USDC do burner sem precisar de ETH nativo.",
+    "englishSource": "Gasless relay enabled: EVM transaction fees are paid from burner USDC without needing native ETH gas."
+  },
+  "shieldFundInsufficientBalance": {
+    "message": "Saldo Miden disponível insuficiente para este valor.",
+    "englishSource": "Insufficient available Miden balance for this funding amount."
+  },
+  "shieldFundNoMidenUsdc": {
+    "message": "Nenhum saldo disponível de USDCx no Miden encontrado para esta conta.",
+    "englishSource": "No available Miden USDCx balance found for this account."
+  },
+  "shieldFundRouteUnavailable": {
+    "message": "Nenhuma rota de financiamento ativa disponível para esta rede de destino.",
+    "englishSource": "No active funding route available for this destination chain."
+  },
+  "shieldFundSubmit": {
+    "message": "Financiar burner",
+    "englishSource": "Fund Burner"
+  },
+  "shieldFundSubmitted": {
+    "message": "Financiamento enviado para Miden Transit",
+    "englishSource": "Funding submitted to Miden Transit"
+  },
+  "shieldFundSubmitting": {
+    "message": "Transferindo...",
+    "englishSource": "Bridging..."
+  },
+  "shieldFundSubtitle": {
+    "message": "Enviar fundos privados do Miden para $chain$ ($address$)",
+    "englishSource": "Send private Miden funds to $chain$ ($address$)",
+    "placeholders": {
+      "chain": {
+        "content": "$1"
+      },
+      "address": {
+        "content": "$2"
+      }
+    }
+  },
+  "shieldFundTitle": {
+    "message": "Financiar Burner Shield",
+    "englishSource": "Fund Burner Shield"
+  },
+  "shieldIdleAlertText": {
+    "message": "$amount$ USDC ociosos em $site$ (24h+)",
+    "englishSource": "$amount$ USDC idle on $site$ (24h+)",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      },
+      "site": {
+        "content": "$2"
+      }
+    }
+  },
+  "shieldInventoryChain": {
+    "message": "Rede",
+    "englishSource": "Chain"
+  },
+  "shieldLimitedSimulationWarning": {
+    "message": "Simulação limitada: diferença de estado completa indisponível para esta chamada.",
+    "englishSource": "Limited simulation: full state diff unavailable for this call."
+  },
+  "shieldMessagePreviewLabel": {
+    "message": "Mensagem a assinar",
+    "englishSource": "Message to sign"
+  },
+  "shieldModeGroupLabel": {
+    "message": "Modo de identidade burner",
+    "englishSource": "Burner identity mode"
+  },
+  "shieldModeOneShot": {
+    "message": "Uso único",
+    "englishSource": "One-Shot"
+  },
+  "shieldModeSticky": {
+    "message": "Fixo",
+    "englishSource": "Sticky"
+  },
+  "shieldNftAllApprovalDesc": {
+    "message": "Concede a $spender$ permissão para transferir todos os NFTs da coleção $token$.",
+    "englishSource": "Grants $spender$ permission to transfer all NFTs in collection $token$.",
+    "placeholders": {
+      "spender": {
+        "content": "$1"
+      },
+      "token": {
+        "content": "$2"
+      }
+    }
+  },
+  "shieldNftAllApprovalTitle": {
+    "message": "Aviso: aprovação total da coleção NFT",
+    "englishSource": "Collection-wide NFT approval warning"
+  },
+  "shieldNoBurnersDescription": {
+    "message": "Conecte-se a qualquer dApp EVM com um Burner Shield descartável isolado por site.",
+    "englishSource": "Connect to any EVM dApp with a disposable Burner Shield to isolate activity per site."
+  },
+  "shieldNoBurnersTitle": {
+    "message": "Nenhum Burner Shield ainda",
+    "englishSource": "No Burner Shields yet"
+  },
+  "shieldPermit2ApprovalDesc": {
+    "message": "O Permit2 autoriza $spender$ a gastar $token$ por permissão ou assinatura off-chain.",
+    "englishSource": "Permit2 authorizes $spender$ to spend $token$ via off-chain allowance or signature.",
+    "placeholders": {
+      "spender": {
+        "content": "$1"
+      },
+      "token": {
+        "content": "$2"
+      }
+    }
+  },
+  "shieldPermit2ApprovalTitle": {
+    "message": "Aviso: aprovação Permit2",
+    "englishSource": "Permit2 approval warning"
+  },
+  "shieldPrivateTabHint": {
+    "message": "Protegido · burner EVM instantâneo $0",
+    "englishSource": "Shielded · $0 instant EVM burner"
+  },
+  "shieldRecoveryBatchHint": {
+    "message": "Verificar $sites$ x $epochs$ slots em $chain$",
+    "englishSource": "Scan $sites$ x $epochs$ slots on $chain$",
+    "placeholders": {
+      "sites": {
+        "content": "$1"
+      },
+      "epochs": {
+        "content": "$2"
+      },
+      "chain": {
+        "content": "$3"
+      }
+    }
+  },
+  "shieldRecoveryDescription": {
+    "message": "Verifique deterministicamente os slots burner EVM derivados da sua frase de recuperação.",
+    "englishSource": "Deterministically scan derived per-site EVM burner slots from your recovery phrase."
+  },
+  "shieldRecoveryScanButton": {
+    "message": "Escanear recuperação",
+    "englishSource": "Scan Recovery"
+  },
+  "shieldRecoveryScanFailed": {
+    "message": "Não foi possível verificar os slots derivados. Verifique a conexão RPC e tente novamente.",
+    "englishSource": "Could not scan derived slots. Check RPC connection and retry."
+  },
+  "shieldRecoveryScanMore": {
+    "message": "Verificar próximos $count$",
+    "englishSource": "Scan Next $count$",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "shieldRecoveryScannedSummary": {
+    "message": "$scanned$ slots verificados, encontrados $found$ com saldo/ativos",
+    "englishSource": "Scanned $scanned$ slots, found $found$ funded/active",
+    "placeholders": {
+      "scanned": {
+        "content": "$1"
+      },
+      "found": {
+        "content": "$2"
+      }
+    }
+  },
+  "shieldRecoveryScanning": {
+    "message": "Verificando...",
+    "englishSource": "Scanning..."
+  },
+  "shieldRecoveryTitle": {
+    "message": "Recuperar Burner Shields",
+    "englishSource": "Recover Burner Shields"
+  },
+  "shieldRetiredButton": {
+    "message": "Burner Shields",
+    "englishSource": "Burner Shields"
+  },
+  "shieldRetryScan": {
+    "message": "Tentar novamente",
+    "englishSource": "Retry scan"
+  },
+  "shieldRevokeAndFund": {
+    "message": "Revogar e financiar",
+    "englishSource": "Revoke & Fund"
+  },
+  "shieldRotateButton": {
+    "message": "Alternar",
+    "englishSource": "Rotate"
+  },
+  "shieldRotateToCleanBurner": {
+    "message": "Alternar para burner limpo",
+    "englishSource": "Rotate to clean burner"
+  },
+  "shieldScanningInventory": {
+    "message": "Verificando saldos do burner...",
+    "englishSource": "Scanning burner balances..."
+  },
+  "shieldSidePanelBarAria": {
+    "message": "Controle da aba ativa Burner Shield",
+    "englishSource": "Burner Shield active tab control"
+  },
+  "shieldSimulationFailed": {
+    "message": "Pode reverter",
+    "englishSource": "May revert"
+  },
+  "shieldSimulationNoBalanceChange": {
+    "message": "Nenhuma mudança no saldo de tokens detectada",
+    "englishSource": "No token balance changes detected"
+  },
+  "shieldSimulationSuccess": {
+    "message": "Simulação OK",
+    "englishSource": "Simulation OK"
+  },
+  "shieldSimulationTitle": {
+    "message": "Simulação de transação",
+    "englishSource": "Transaction simulation"
+  },
+  "shieldSimulationUnavailable": {
+    "message": "Rastro de simulação indisponível",
+    "englishSource": "Simulation trace unavailable"
+  },
+  "shieldSimulationUnavailableShort": {
+    "message": "Indisponível",
+    "englishSource": "Unavailable"
+  },
+  "shieldSiteEpochLabel": {
+    "message": "Site $site$ · Época $epoch$",
+    "englishSource": "Site $site$ · Epoch $epoch$",
+    "placeholders": {
+      "site": {
+        "content": "$1"
+      },
+      "epoch": {
+        "content": "$2"
+      }
+    }
+  },
+  "shieldSweepAction": {
+    "message": "Resgatar",
+    "englishSource": "Sweep"
+  },
+  "shieldSweepAndRotate": {
+    "message": "Resgatar e alternar",
+    "englishSource": "Sweep & Rotate"
+  },
+  "shieldSweepIlliquidBlocked": {
+    "message": "Transfira os ativos NFT/LP ou confirme o arquivamento antes de aposentar.",
+    "englishSource": "Transfer NFT/LP assets or confirm the archive override before retiring."
+  },
+  "shieldSweepIlliquidConfirmCheck": {
+    "message": "Mover este burner para Shields aposentados mesmo assim (recuperável depois)",
+    "englishSource": "Move this burner to Retired Shields anyway (I can recover these later)"
+  },
+  "shieldSweepIlliquidDesc": {
+    "message": "Detectados $nfts$ NFT(s) e $lps$ posição(ões) de LP sem conversão automática para USDC.",
+    "englishSource": "Detected $nfts$ NFT(s) and $lps$ LP position(s) that cannot auto-swap to USDC.",
+    "placeholders": {
+      "nfts": {
+        "content": "$1"
+      },
+      "lps": {
+        "content": "$2"
+      }
+    }
+  },
+  "shieldSweepIlliquidTitle": {
+    "message": "Trava de segurança NFT / LP",
+    "englishSource": "NFT / LP safety gate"
+  },
+  "shieldSweepScanFailed": {
+    "message": "Não foi possível verificar os saldos do burner. Confira a conexão e tente novamente.",
+    "englishSource": "Could not scan burner balances. Check connection and retry."
+  },
+  "shieldSweepToMiden": {
+    "message": "Resgatar para Miden",
+    "englishSource": "Sweep to Miden"
+  },
+  "shieldSweepUnswappedDesc": {
+    "message": "Detectados $tokens$ saldo(s) ERC-20 não convertidos. Transfira manualmente ou confirme para resgatar USDC.",
+    "englishSource": "Detected $tokens$ unswapped ERC-20 token balance(s). Transfer manually or confirm archive override to sweep USDC.",
+    "placeholders": {
+      "tokens": {
+        "content": "$1"
+      }
+    }
+  },
+  "shieldTypedDataPreviewLabel": {
+    "message": "Dados tipados",
+    "englishSource": "Typed data payload"
+  },
+  "shieldUnlimitedApprovalDesc": {
+    "message": "O token $token$ concede gasto ilimitado a $spender$. Limite a um valor exato.",
+    "englishSource": "Token $token$ grants unlimited spend to $spender$. Clamp to an exact amount.",
+    "placeholders": {
+      "token": {
+        "content": "$1"
+      },
+      "spender": {
+        "content": "$2"
+      }
+    }
+  },
+  "shieldUnlimitedApprovalTitle": {
+    "message": "Aviso: aprovação ilimitada",
+    "englishSource": "Unlimited approval warning"
+  },
+  "shieldZonePrivateShort": {
+    "message": "Privada",
+    "englishSource": "Private"
+  },
+  "shieldZonePublicLabel": {
+    "message": "Burner público",
+    "englishSource": "Public Burner"
+  },
+  "shieldZonePublicShort": {
+    "message": "Pública",
+    "englishSource": "Public"
+  },
+  "shieldSweepNativeDesc": {
+    "message": "Detectado um saldo diferente de zero em $symbol$. Faça a troca antes da limpeza ou confirme a substituição do arquivo para deixá-lo para trás.",
+    "englishSource": "Detected a non-zero $symbol$ balance. Swap it before sweeping or confirm the archive override to leave it behind.",
+    "placeholders": {
+      "symbol": {
+        "content": "$1"
+      }
+    }
+  },
+  "shieldSweepPendingSettlement": {
+    "message": "Realize a varredura das transações enviadas e com liquidação pendente. O “burner” permanecerá ativo até que a liquidação seja concluída.",
+    "englishSource": "Sweep submitted and pending settlement. The burner will stay active until settlement completes."
   }
 }

@@ -17,10 +17,11 @@ import {
   getEffectiveNetworkName,
   hasCustomEndpointOverride
 } from 'lib/miden-chain/effective-endpoints';
+import { useBurnerShieldEnabled } from 'lib/remote-config/use-feature-availability';
 import { onStorageCleared } from 'lib/storage-cleared';
 import { useWalletStore } from 'lib/store';
 
-import { evidenceTypes, ISSUABLE_BADGES } from './evidence';
+import { evidenceTypes, getIssuableBadges } from './evidence';
 import { createBadgeIssuer } from './issuance';
 import { mergeBadgeAwards } from './progress';
 import { BADGE_STORAGE_KEY, type BadgeId } from './types';
@@ -49,6 +50,7 @@ function verdictHold<T>(
 
 export function BadgeIssuanceManager(): null {
   const { accounts } = useMidenContext();
+  const burnerShieldEnabled = useBurnerShieldEnabled();
   const accountKey = accounts
     .map(account => account.publicKey)
     .sort()
@@ -90,10 +92,12 @@ export function BadgeIssuanceManager(): null {
       mergeAwards: mergeBadgeAwards,
       reportError: error => console.warn('[badges] completion evidence unavailable; will retry', error)
     });
-    const subscription = liveQuery(() => badgeEvidence(ISSUABLE_BADGES).primaryKeys()).subscribe({
-      next: () => void issuer.refresh(),
-      error: error => console.warn('[badges] history unavailable', error)
-    });
+    const subscription = liveQuery(() => badgeEvidence(getIssuableBadges(burnerShieldEnabled)).primaryKeys()).subscribe(
+      {
+        next: () => void issuer.refresh(),
+        error: error => console.warn('[badges] history unavailable', error)
+      }
+    );
     const stopReset = onStorageCleared(() => issuer.stop());
     const stopBalances = useWalletStore.subscribe((state, previous) => {
       if (state.balances !== previous.balances && issuer.awaitsBalance()) void issuer.refresh();
@@ -109,6 +113,6 @@ export function BadgeIssuanceManager(): null {
       stopBalances();
       clearInterval(timer);
     };
-  }, [accountKey]);
+  }, [accountKey, burnerShieldEnabled]);
   return null;
 }

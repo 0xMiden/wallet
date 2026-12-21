@@ -5,6 +5,12 @@ import { badgeCandidates } from './evidence';
 import { createBadgeIssuer, type BadgeIssuanceSource } from './issuance';
 import { readEarnedBadges, type BadgeId } from './types';
 
+let mockBurnerShieldEnabled = true;
+jest.mock('lib/remote-config/values', () => ({
+  ...jest.requireActual<typeof import('lib/remote-config/values')>('lib/remote-config/values'),
+  isBurnerShieldEnabled: () => mockBurnerShieldEnabled
+}));
+
 const CANONICAL_FAUCETS = [
   {
     hex: '0x817edea77acc5d71616e493afecea3',
@@ -641,6 +647,16 @@ describe('fully settled swap evidence', () => {
       type: 'bridged-send',
       extraInputs: { provider: 'near-intents', shieldFunding: true, oneClick: { phase: 'delivered' } }
     });
+    mockBurnerShieldEnabled = false;
+    try {
+      const disabled = harness([deliveredNearIntents]);
+      await disabled.issuer.refresh();
+      expect(disabled.awards()).toEqual([]);
+      expect(badgeCandidates([deliveredNearIntents], ['account-a'], ['miniapp-explorer'])).toEqual([]);
+    } finally {
+      mockBurnerShieldEnabled = true;
+    }
+
     const uncommitted = harness([deliveredNearIntents]);
     jest.mocked(uncommitted.source.isCommitted).mockResolvedValue(false);
     await uncommitted.issuer.refresh();
@@ -781,6 +797,28 @@ describe('fully settled swap evidence', () => {
       })
     ];
     expect(badgeCandidates(rejectedCases, ['account-a'], ['miniapp-explorer'])).toEqual([]);
+  });
+
+  it('guards mergeAwards ready predicate when burnerShield flips off before commit for miniapp-explorer', async () => {
+    const deliveredNearIntents = base({
+      type: 'bridged-send',
+      extraInputs: { provider: 'near-intents', shieldFunding: true, oneClick: { phase: 'delivered' } }
+    });
+    const h = harness([deliveredNearIntents]);
+    let capturedReady: (() => boolean) | undefined;
+    jest.mocked(h.source.mergeAwards).mockImplementationOnce(async (_badges, isCurrent) => {
+      capturedReady = isCurrent;
+      return true;
+    });
+    await h.issuer.refresh();
+    expect(capturedReady).toBeDefined();
+    expect(capturedReady!()).toBe(true);
+    try {
+      mockBurnerShieldEnabled = false;
+      expect(capturedReady!()).toBe(false);
+    } finally {
+      mockBurnerShieldEnabled = true;
+    }
   });
 
   it('matches hex and bech32 equivalent faucet IDs for first-swap and first-deposit evidence while preserving safeguards', () => {

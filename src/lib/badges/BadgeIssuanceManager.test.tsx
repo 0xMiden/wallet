@@ -29,6 +29,11 @@ import { BADGE_STORAGE_KEY, type BadgeId } from './types';
 import { __resetBadgeBackfillScanForTests } from './useBadgeBackfill';
 import { useWalletBadges } from './useWalletBadges';
 
+let mockBurnerShieldEnabled = false;
+jest.mock('lib/remote-config/use-feature-availability', () => ({
+  useBurnerShieldEnabled: () => mockBurnerShieldEnabled
+}));
+
 let mockStored: BadgeId[] = [];
 let mockSeen: unknown = null;
 let mockMainnet = true;

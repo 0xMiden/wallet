@@ -1171,6 +1171,7 @@ export const STATIC_BRIDGE_SNAPSHOT: BridgeConfigSnapshot = {
 export const useBridgeConfigSnapshot = () => STATIC_BRIDGE_SNAPSHOT;
 export const useFeatureAvailability = () => ({ status: 'ready', allowed: true });
 export const useAnyFeatureAvailability = () => ({ status: 'ready', allowed: true });
+export const useBurnerShieldEnabled = () => false;
 export const subscribeBridgeConfig = () => () => undefined;
 export const getBridgeConfigSnapshot = () => STATIC_BRIDGE_SNAPSHOT;
 export const getEffectiveNetworkName = () => 'testnet';
