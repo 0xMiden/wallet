@@ -217,6 +217,11 @@ export async function fetchPublicAccountStateB64(
   }
 }
 
+function isAlreadyConsumedError(error: unknown): boolean {
+  if (isWasmTrap(error)) return false;
+  return (error instanceof Error ? error.message : String(error ?? '')).toLowerCase().includes('already been consumed');
+}
+
 export async function restoreVerifiedRecoveryStoreInClient(
   client: MidenClient,
   input: RestoreVerifiedRecoveryStoreInput,
@@ -247,6 +252,7 @@ export async function restoreVerifiedRecoveryStoreInClient(
       noteId = readOptionalId(file.noteId());
       imported = await client.notes.import(file);
     } catch (error) {
+      if (isAlreadyConsumedError(error)) continue;
       noteError = error;
       throw error;
     } finally {

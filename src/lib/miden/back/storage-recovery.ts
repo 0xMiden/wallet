@@ -450,7 +450,7 @@ export async function rebuildWalletStorage(): Promise<WalletStorageRecoveryResul
   return inStorageTurn('miden-wallet-storage-rebuild', async () => {
     let stage: WalletStorageRecoveryStage = 'precheck';
     let hasRetainedJournal = false;
-    let reportFailure = true;
+    let reportFailure = false;
     try {
       return await withUnlocked(async ({ vault, accounts }) => {
         const rpc = getEffectiveRpcUrl();
@@ -463,9 +463,9 @@ export async function rebuildWalletStorage(): Promise<WalletStorageRecoveryResul
         const failure = await getWalletStorageFailure();
         assertCurrent();
         if (!failure) {
-          reportFailure = false;
           throw new WalletStorageUnavailableError();
         }
+        reportFailure = true;
 
         stage = 'journal_read';
         const observedGeneration = await Repo.readWalletStoreGeneration();

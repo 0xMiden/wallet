@@ -75,8 +75,10 @@ jest.mock('./miden-client-proxy', () => {
       mockReloadOffscreenClient(...args)
   };
 });
+let mockWithUnlockedError: unknown;
 jest.mock('./store', () => ({
-  withUnlocked: (run: (session: typeof mockSession) => Promise<unknown>) => run(mockSession),
+  withUnlocked: (run: (session: typeof mockSession) => Promise<unknown>) =>
+    mockWithUnlockedError !== undefined ? Promise.reject(mockWithUnlockedError) : run(mockSession),
   store: { getState: () => mockSession }
 }));
 jest.mock('../front/storage', () => ({
@@ -1483,6 +1485,52 @@ it('skips state.free on WASM trap in captureWalletAccounts and attributes getWas
   mockGetWasmOrThrow.mockRejectedValueOnce(wasmInitError);
   await expect(rebuildWalletStorage()).rejects.toBe(wasmInitError);
   expect(mockReportWalletStorageRecoveryFailed).toHaveBeenCalledWith('account_verify', true);
+});
+
+it('omits a retained note that reports already been consumed while keeping other import errors fatal', async () => {
+  jest
+    .mocked(NoteFile.deserialize)
+    .mockReset()
+    .mockReturnValueOnce({ noteType: () => 'NoteWithProof', noteId: () => 'n-spent', free: jest.fn() } as never)
+    .mockReturnValueOnce({ noteType: () => 'NoteWithProof', noteId: () => 'n-live', free: jest.fn() } as never);
+  mockClient.notes.import
+    .mockReset()
+    .mockRejectedValueOnce(new Error('note has already been consumed'))
+    .mockResolvedValueOnce('live-imported');
+  mockClient.notes.list.mockResolvedValueOnce([{ free: jest.fn() }]);
+
+  await expect(
+    recoveryOps.restoreVerifiedRecoveryStoreInClient(
+      mockClient as never,
+      { accountStatesB64: [u8ToB64(accountBytes)], noteFilesB64: [u8ToB64(noteBytes), u8ToB64(noteDetailsBytes)] },
+      () => {}
+    )
+  ).resolves.toEqual({ verifiedAccounts: 1, verifiedNotes: 1 });
+
+  jest
+    .mocked(NoteFile.deserialize)
+    .mockReset()
+    .mockReturnValueOnce({ noteType: () => 'NoteWithProof', noteId: () => 'n-fail', free: jest.fn() } as never);
+  const fatalError = new Error('constraint violation: already exists');
+  mockClient.notes.import.mockReset().mockRejectedValueOnce(fatalError);
+  await expect(
+    recoveryOps.restoreVerifiedRecoveryStoreInClient(
+      mockClient as never,
+      { accountStatesB64: [], noteFilesB64: [u8ToB64(noteBytes)] },
+      () => {}
+    )
+  ).rejects.toBe(fatalError);
+});
+
+it('does not report recovery failure when the wallet is locked before entering withUnlocked', async () => {
+  const lockedErr = Object.assign(new Error('Wallet is locked'), { reason: 'locked' });
+  mockWithUnlockedError = lockedErr;
+  try {
+    await expect(rebuildWalletStorage()).rejects.toBe(lockedErr);
+    expect(mockReportWalletStorageRecoveryFailed).not.toHaveBeenCalled();
+  } finally {
+    mockWithUnlockedError = undefined;
+  }
 });
 
 it('reports the failing stage with hasRetainedJournal true when a retained rebuild fails', async () => {
