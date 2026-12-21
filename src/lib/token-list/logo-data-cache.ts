@@ -44,13 +44,12 @@ const pendingPersistNetworks = new Set<string>();
 const persistedHydrateInFlight = new Map<string, Promise<void>>();
 const persistedHydratedNetworks = new Set<string>();
 const networkHydrateEpoch = new Map<string, number>();
-const networkKeySeq = new Map<string, Map<string, number>>();
+const networkMutatedKeys = new Map<string, Set<string>>();
 let listeners = createListenerSet();
 let hydratedWarmRef: object | null = null;
 let lastObservedNetwork: string | null = null;
 let warnLogCount = 0;
 let cacheEpoch = 0;
-let keyMutationSeq = 0;
 
 function bumpNetworkHydrateEpoch(networkName: string): void {
   networkHydrateEpoch.set(networkName, (networkHydrateEpoch.get(networkName) ?? 0) + 1);
@@ -58,17 +57,16 @@ function bumpNetworkHydrateEpoch(networkName: string): void {
 
 function markKeyMutated(networkName: string, key: string): void {
   if (!networkName || !key) return;
-  keyMutationSeq += 1;
-  let seqMap = networkKeySeq.get(networkName);
-  if (!seqMap) {
-    seqMap = new Map();
-    networkKeySeq.set(networkName, seqMap);
+  let keys = networkMutatedKeys.get(networkName);
+  if (!keys) {
+    keys = new Set();
+    networkMutatedKeys.set(networkName, keys);
   }
-  seqMap.set(key, keyMutationSeq);
+  keys.add(key);
 }
 
-function isKeyMutatedSince(networkName: string, key: string, startedSeq: number): boolean {
-  return (networkKeySeq.get(networkName)?.get(key) ?? 0) > startedSeq;
+function isKeyMutatedInEpoch(networkName: string, key: string): boolean {
+  return networkMutatedKeys.get(networkName)?.has(key) ?? false;
 }
 
 function isPersistableNetwork(networkName: string): boolean {
@@ -231,14 +229,14 @@ function isUriReferenced(uri: string): boolean {
   return false;
 }
 
-function removeFaucetEntriesForUri(uri: string): string[] {
+function removeFaucetEntriesForUri(uri: string, trackMutation = true): string[] {
   const affectedNetworks: string[] = [];
   for (const [network, entries] of faucetLogosByNetwork) {
     let removedHere = false;
     for (const [faucetId, mappedUri] of entries) {
       if (mappedUri === uri) {
         entries.delete(faucetId);
-        markKeyMutated(network, canonicalLogoFaucetKey(faucetId));
+        if (trackMutation) markKeyMutated(network, canonicalLogoFaucetKey(faucetId));
         removedHere = true;
       }
     }
@@ -248,7 +246,7 @@ function removeFaucetEntriesForUri(uri: string): string[] {
   return affectedNetworks;
 }
 
-function deleteCachedUri(uri: string): { removed: boolean; affectedNetworks: string[] } {
+function deleteCachedUri(uri: string, trackMutation = true): { removed: boolean; affectedNetworks: string[] } {
   let removed = false;
   const existing = uriToDataUrl.get(uri);
   if (existing !== undefined) {
@@ -257,12 +255,12 @@ function deleteCachedUri(uri: string): { removed: boolean; affectedNetworks: str
     removed = true;
   }
   warmHydratedUris.delete(uri);
-  const affectedNetworks = removeFaucetEntriesForUri(uri);
+  const affectedNetworks = removeFaucetEntriesForUri(uri, trackMutation);
   if (affectedNetworks.length > 0) removed = true;
   return { removed, affectedNetworks };
 }
 
-function setFaucetLogo(networkName: string, faucetId: string, uri: string): boolean {
+function setFaucetLogo(networkName: string, faucetId: string, uri: string, trackMutation = true): boolean {
   const key = logoKeyOf(faucetId);
   if (!key) return false;
   let networkMap = faucetLogosByNetwork.get(networkName);
@@ -272,7 +270,7 @@ function setFaucetLogo(networkName: string, faucetId: string, uri: string): bool
   }
   if (networkMap.get(key) === uri) return false;
   networkMap.set(key, uri);
-  markKeyMutated(networkName, key);
+  if (trackMutation) markKeyMutated(networkName, key);
   return true;
 }
 
@@ -288,12 +286,14 @@ function storeCachedLogo(
   if (!key || !isVerifiedTokenLogoUrlForFaucet(key, uri) || !isPngDataUrl(dataUrl)) {
     return { stored: false, changed: false, promoted: false };
   }
+  const trackMutation = evict || persistable;
   const existing = uriToDataUrl.get(uri);
   if (existing !== undefined) {
     if (!evict || existing === dataUrl) {
       const promoted = persistable ? warmHydratedUris.delete(uri) : false;
-      const mappingChanged = setFaucetLogo(networkName, key, uri);
-      return { stored: true, changed: evict || persistable ? mappingChanged : false, promoted };
+      if (promoted) markKeyMutated(networkName, key);
+      const mappingChanged = setFaucetLogo(networkName, key, uri, trackMutation);
+      return { stored: true, changed: trackMutation ? mappingChanged : false, promoted };
     }
     // Replace existing URI entry before checking capacity for the updated length.
     uriToDataUrl.delete(uri);
@@ -319,7 +319,8 @@ function storeCachedLogo(
   uriToDataUrl.set(uri, dataUrl);
   totalDataUrlChars += dataUrl.length;
   const promoted = persistable ? warmHydratedUris.delete(uri) : false;
-  setFaucetLogo(networkName, key, uri);
+  if (promoted) markKeyMutated(networkName, key);
+  setFaucetLogo(networkName, key, uri, trackMutation);
   return { stored: true, changed: true, promoted };
 }
 
@@ -353,7 +354,6 @@ export function hydratePersistedTokenLogos(networkName: string): Promise<void> {
 
   const startedEpoch = cacheEpoch;
   const startedNetEpoch = networkHydrateEpoch.get(networkName) ?? 0;
-  const startedMutationSeq = keyMutationSeq;
   const storageKey = sidebarTokenLogosStorageKey(networkName);
   let task!: Promise<void>;
   task = (async () => {
@@ -364,7 +364,7 @@ export function hydratePersistedTokenLogos(networkName: string): Promise<void> {
       let changed = false;
       if (validated) {
         for (const [key, logo] of Object.entries(validated)) {
-          if (isFailed(logo.uri) || isKeyMutatedSince(networkName, key, startedMutationSeq)) continue;
+          if (isFailed(logo.uri) || isKeyMutatedInEpoch(networkName, key)) continue;
           // Skip entries already populated by a fresher fetch in this realm.
           if (uriToDataUrl.has(logo.uri) && !warmHydratedUris.has(logo.uri)) {
             if (setFaucetLogo(networkName, key, logo.uri)) changed = true;
@@ -507,10 +507,11 @@ export function warmTokenLogoDataUrl(networkName: string, faucetId: string, uri:
         return undefined;
       }
       if (uriToDataUrl.get(uri) === dataUrl) {
-        if (setFaucetLogo(networkName, key, uri)) {
-          schedulePersist(networkName);
-          listeners.notify();
-        }
+        const promoted = warmHydratedUris.delete(uri);
+        if (promoted) markKeyMutated(networkName, key);
+        const mappingChanged = setFaucetLogo(networkName, key, uri);
+        if (mappingChanged || promoted) schedulePersist(networkName);
+        if (mappingChanged) listeners.notify();
         return dataUrl;
       }
       const { stored, changed, promoted } = storeCachedLogo(networkName, key, uri, dataUrl, true, true);
@@ -677,7 +678,7 @@ export function onTokenLogoCached(listener: () => void): () => void {
 
 export function clearNetworkSidebarLogos(networkName: string): void {
   bumpNetworkHydrateEpoch(networkName);
-  networkKeySeq.delete(networkName);
+  networkMutatedKeys.delete(networkName);
   pendingPersistNetworks.delete(networkName);
   const timer = persistTimers.get(networkName);
   if (timer !== undefined) {
@@ -720,9 +721,8 @@ export function clearNetworkSidebarLogos(networkName: string): void {
 
 export function clearWarmSidebarLogos(): void {
   cacheEpoch += 1;
-  keyMutationSeq = 0;
   networkHydrateEpoch.clear();
-  networkKeySeq.clear();
+  networkMutatedKeys.clear();
   pendingPersistNetworks.clear();
   clearPersistTimers();
   for (const controller of inFlightControllers.values()) controller.abort();
@@ -762,7 +762,7 @@ if (typeof window !== 'undefined' && typeof window.addEventListener === 'functio
   window.addEventListener('sidebar-warm-logos-cleared', () => {
     let removed = false;
     for (const uri of [...warmHydratedUris]) {
-      if (deleteCachedUri(uri).removed) removed = true;
+      if (deleteCachedUri(uri, false).removed) removed = true;
     }
     hydratedWarmRef = null;
     if (removed) listeners.notify();
