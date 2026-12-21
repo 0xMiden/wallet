@@ -21,7 +21,8 @@ import { Spinner } from 'components/ui/Spinner';
 import { useAccount, useMidenContext } from 'lib/miden/front';
 import { parseSerializedSpendingLimitAssessment } from 'lib/miden/spending-limits/types';
 import { MidenDAppPayload } from 'lib/miden/types';
-import { useBurnerShieldEnabled } from 'lib/remote-config/use-feature-availability';
+import { useBridgeConfigSnapshot } from 'lib/remote-config/use-feature-availability';
+import { selectBurnerShieldEnabled } from 'lib/remote-config/values';
 import { isDelegateProofEnabled } from 'lib/settings/helpers';
 import { WalletAccount } from 'lib/shared/types';
 import { useRetryableSWR } from 'lib/swr';
@@ -52,13 +53,18 @@ import { IconName } from './icons/v2';
 
 const ConfirmRouteBody: FC = () => {
   const loc = useLocation();
-  const burnerShieldEnabled = useBurnerShieldEnabled();
-  const shieldConfirmId = useMemo(
-    () => (burnerShieldEnabled ? new URLSearchParams(loc.search).get('shieldConfirm') : null),
-    [burnerShieldEnabled, loc.search]
-  );
-  if (burnerShieldEnabled && shieldConfirmId) {
-    return <ShieldConfirmStandalone confirmId={shieldConfirmId} />;
+  const bridgeSnapshot = useBridgeConfigSnapshot();
+  const burnerShieldEnabled = selectBurnerShieldEnabled(bridgeSnapshot);
+  const rawShieldConfirmId = useMemo(() => new URLSearchParams(loc.search).get('shieldConfirm'), [loc.search]);
+  if (rawShieldConfirmId && bridgeSnapshot.status !== 'ready') {
+    return (
+      <div className="flex flex-1 items-center justify-center bg-app-bg" data-testid="shield-confirm-loading">
+        <Spinner />
+      </div>
+    );
+  }
+  if (burnerShieldEnabled && rawShieldConfirmId) {
+    return <ShieldConfirmStandalone confirmId={rawShieldConfirmId} />;
   }
   return <ConfirmDAppForm />;
 };

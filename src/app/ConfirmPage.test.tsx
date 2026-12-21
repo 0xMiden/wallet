@@ -93,8 +93,17 @@ jest.mock('lib/swr', () => ({
 }));
 
 let mockBurnerShieldEnabled = false;
+let mockBridgeSnapshotStatus: 'loading' | 'ready' = 'ready';
 jest.mock('lib/remote-config/use-feature-availability', () => ({
-  useBurnerShieldEnabled: () => mockBurnerShieldEnabled
+  useBurnerShieldEnabled: () => mockBurnerShieldEnabled,
+  useBridgeConfigSnapshot: () => ({
+    status: mockBridgeSnapshotStatus,
+    network: 'mainnet',
+    config: {
+      network: 'mainnet',
+      features: { burnerShield: mockBurnerShieldEnabled }
+    }
+  })
 }));
 jest.mock('app/components/shield/ShieldConfirmSheet', () => ({
   ShieldConfirmStandalone: ({ confirmId }: { confirmId: string }) => (
@@ -1977,6 +1986,25 @@ describe('ConfirmPage opaque signature', () => {
       rerender(<ConfirmPage />);
       expect(screen.getByTestId('shield-confirm-standalone')).toHaveTextContent('cfm-1');
     } finally {
+      mockBurnerShieldEnabled = false;
+    }
+  });
+
+  it('waits on loading spinner for shieldConfirm while bridge config status is loading', () => {
+    mockBridgeSnapshotStatus = 'loading';
+    mockBurnerShieldEnabled = false;
+    (useLocation as jest.Mock).mockReturnValue({ search: '?shieldConfirm=cfm-1' });
+    try {
+      const { rerender } = render(<ConfirmPage />);
+      expect(screen.queryByTestId('shield-confirm-standalone')).toBeNull();
+      expect(screen.queryByText('notIdentified')).toBeNull();
+
+      mockBridgeSnapshotStatus = 'ready';
+      mockBurnerShieldEnabled = true;
+      rerender(<ConfirmPage />);
+      expect(screen.getByTestId('shield-confirm-standalone')).toHaveTextContent('cfm-1');
+    } finally {
+      mockBridgeSnapshotStatus = 'ready';
       mockBurnerShieldEnabled = false;
     }
   });
