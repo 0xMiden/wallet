@@ -58,8 +58,14 @@ jest.mock('../back/background-notification', () => ({
   notifyBackgroundTransactionNotConfirmed: jest.fn()
 }));
 const mockNoteDetails = jest.fn(async (): Promise<unknown[]> => []);
+const mockSyncState = jest.fn<Promise<void>, []>(async () => {
+  throw new Error('sync not stubbed');
+});
 jest.mock('../back/miden-client-proxy', () => ({
-  midenClientProxy: { getInputNoteDetails: () => mockNoteDetails() }
+  midenClientProxy: {
+    getInputNoteDetails: () => mockNoteDetails(),
+    syncState: () => mockSyncState()
+  }
 }));
 jest.mock('../sdk/miden-client', () => ({
   ...jest.requireActual('../sdk/miden-client'),
@@ -1330,4 +1336,50 @@ it('cleans restored terminal queue history without reporting it', async () => {
   await cancelStaleQueuedTransactions();
   expect(report).not.toHaveBeenCalled();
   expect(consumeQueueAdmission(waiting)).toBe('unavailable');
+});
+
+it('tags stuck reaps triggered by generateTransactionsLoop as tx_loop', async () => {
+  const stuck = row({
+    id: 'loop-reap-tx',
+    type: 'consume',
+    processingStartedAt: Math.floor(Date.now() / 1000) - MAX_WAIT_BEFORE_CANCEL - 60
+  });
+  await Repo.transactions.put(stuck);
+  await generateTransactionsLoop(async () => new Uint8Array(), false, {
+    getAccounts: async () => [],
+    getPublicKeyForCommitment: async () => '',
+    signWord: async () => ''
+  });
+  expect(report).toHaveBeenCalledWith(
+    expect.objectContaining({
+      reason: 'stuck_reaped',
+      reap: expect.objectContaining({ trigger: 'tx_loop' })
+    })
+  );
+});
+
+it('resets stale stageTimestamps when generateTransactionsLoop starts a new attempt', async () => {
+  const nowSec = Math.floor(Date.now() / 1000);
+  const queued = row({
+    id: 'stale-stamps-queued',
+    type: 'execute',
+    status: ITransactionStatus.Queued,
+    initiatedAt: nowSec,
+    processingStartedAt: undefined,
+    attemptId: undefined,
+    stage: undefined,
+    stageTimestamps: { syncing: 100, proving: 200 }
+  });
+  await Repo.transactions.put(queued);
+  mockSyncState.mockResolvedValueOnce(undefined);
+  await generateTransactionsLoop(async () => new Uint8Array(), false, {
+    getAccounts: async () => [],
+    getPublicKeyForCommitment: async () => '',
+    signWord: async () => ''
+  });
+  const stored = await Repo.transactions.get(queued.id);
+  expect(stored?.processingStartedAt).toBeDefined();
+  expect(stored?.stageTimestamps?.proving).toBeUndefined();
+  expect(typeof stored?.stageTimestamps?.syncing).toBe('number');
+  expect(stored?.stageTimestamps?.syncing).toBeGreaterThan(200);
 });
