@@ -3801,6 +3801,7 @@
   "shieldBurnerEpochLabel": "身份槽位",
   "shieldBurnerRetired": "已停用",
   "shieldChainSelectAria": "選擇 EVM 網路",
+  "shieldClampAmountRequired": "請輸入正數且精確的金額以鎖定批准。",
   "shieldClampDecimalsUnavailable": "無法獲取代幣小數位數，已停用此授權的限額修改。",
   "shieldClampInputPlaceholder": "精確限額",
   "shieldClampToExact": "限制為精確數量",
@@ -3883,5 +3884,7 @@
   "shieldUnlimitedApprovalTitle": "警告：無限額授權",
   "shieldZonePrivateShort": "隱私",
   "shieldZonePublicLabel": "公共 Burner",
-  "shieldZonePublicShort": "公共"
+  "shieldZonePublicShort": "公共",
+  "shieldSweepNativeDesc": "偵測到$symbol$餘額不為零。請在清空帳戶前進行兌換，或確認檔案覆寫設定以保留該餘額。",
+  "shieldSweepPendingSettlement": "將已提交及待結算的訂單一併清算。該「燒毀者」將保持活躍狀態，直至結算完成為止。"
 }

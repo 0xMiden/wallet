@@ -18148,8 +18148,8 @@
     "englishSource": "Select EVM chain"
   },
   "shieldClampAmountRequired": {
-    "message": "Enter a positive exact amount to clamp approval.",
-    "englishSource": "(untranslated)"
+    "message": "Saisissez un montant exact positif pour valider l’approbation.",
+    "englishSource": "Enter a positive exact amount to clamp approval."
   },
   "shieldClampDecimalsUnavailable": {
     "message": "Décimales du jeton indisponibles ; plafonnement désactivé.",
@@ -18587,8 +18587,8 @@
     "englishSource": "Public"
   },
   "shieldSweepNativeDesc": {
-    "message": "Detected a non-zero $symbol$ balance. Swap it before sweeping or confirm the archive override to leave it behind.",
-    "englishSource": "(untranslated)",
+    "message": "Solde $symbol$ non nul détecté. Effectuez un swap avant le balayage ou confirmez la dérogation d’archivage pour le laisser tel quel.",
+    "englishSource": "Detected a non-zero $symbol$ balance. Swap it before sweeping or confirm the archive override to leave it behind.",
     "placeholders": {
       "symbol": {
         "content": "$1"
@@ -18596,7 +18596,7 @@
     }
   },
   "shieldSweepPendingSettlement": {
-    "message": "Sweep submitted and pending settlement. The burner will stay active until settlement completes.",
-    "englishSource": "(untranslated)"
+    "message": "Regroupez les opérations soumises et en attente de règlement. Le « burner » restera actif jusqu’à ce que le règlement soit effectué.",
+    "englishSource": "Sweep submitted and pending settlement. The burner will stay active until settlement completes."
   }
 }

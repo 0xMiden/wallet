@@ -18144,8 +18144,8 @@
     "englishSource": "Select EVM chain"
   },
   "shieldClampAmountRequired": {
-    "message": "Enter a positive exact amount to clamp approval.",
-    "englishSource": "(untranslated)"
+    "message": "Onayı kesinleştirmek için pozitif ve tam bir tutar girin.",
+    "englishSource": "Enter a positive exact amount to clamp approval."
   },
   "shieldClampDecimalsUnavailable": {
     "message": "Token ondalık basamağı alınamadı; sınırlandırma devre dışı.",
@@ -18583,8 +18583,8 @@
     "englishSource": "Public"
   },
   "shieldSweepNativeDesc": {
-    "message": "Detected a non-zero $symbol$ balance. Swap it before sweeping or confirm the archive override to leave it behind.",
-    "englishSource": "(untranslated)",
+    "message": "$symbol$ bakiyesinde sıfırdan farklı bir değer tespit edildi. Temizlemeden önce takas edin veya arşiv geçersiz kılma işlemini onaylayarak bakiyeyi geride bırakın.",
+    "englishSource": "Detected a non-zero $symbol$ balance. Swap it before sweeping or confirm the archive override to leave it behind.",
     "placeholders": {
       "symbol": {
         "content": "$1"
@@ -18592,7 +18592,7 @@
     }
   },
   "shieldSweepPendingSettlement": {
-    "message": "Sweep submitted and pending settlement. The burner will stay active until settlement completes.",
-    "englishSource": "(untranslated)"
+    "message": "Gönderilen ve bekleyen takas işlemlerini toplu olarak aktarın. Takas işlemi tamamlanana kadar \"burner\" aktif kalacaktır.",
+    "englishSource": "Sweep submitted and pending settlement. The burner will stay active until settlement completes."
   }
 }

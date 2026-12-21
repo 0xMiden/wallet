@@ -3796,6 +3796,7 @@
   "shieldBurnerEpochLabel": "Slot tożsamości",
   "shieldBurnerRetired": "Wygaszony",
   "shieldChainSelectAria": "Wybierz sieć EVM",
+  "shieldClampAmountRequired": "Wprowadź dokładną kwotę dodatnią, aby zatwierdzić transakcję.",
   "shieldClampDecimalsUnavailable": "Brak miejsc dziesiętnych tokena; ograniczenie wyłączone.",
   "shieldClampInputPlaceholder": "Dokładny limit",
   "shieldClampToExact": "Ogranicz do dokładnej kwoty",
@@ -3878,5 +3879,7 @@
   "shieldUnlimitedApprovalTitle": "Ostrzeżenie: nielimitowana zgoda",
   "shieldZonePrivateShort": "Prywatna",
   "shieldZonePublicLabel": "Publiczny burner",
-  "shieldZonePublicShort": "Publiczna"
+  "shieldZonePublicShort": "Publiczna",
+  "shieldSweepNativeDesc": "Wykryto saldo $symbol$ niezerowe. Należy dokonać wymiany przed czyszczeniem konta lub potwierdzić nadpisanie archiwum, aby je pozostawić.",
+  "shieldSweepPendingSettlement": "Przeprowadź zlecenie typu „sweep” dla zleceń złożonych i oczekujących na rozliczenie. Urządzenie do niszczenia tokenów pozostanie aktywne do momentu zakończenia rozliczenia."
 }

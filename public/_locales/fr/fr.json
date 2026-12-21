@@ -3795,6 +3795,7 @@
   "shieldBurnerEpochLabel": "Emplacement d'identité",
   "shieldBurnerRetired": "Retiré",
   "shieldChainSelectAria": "Sélectionner une chaîne EVM",
+  "shieldClampAmountRequired": "Saisissez un montant exact positif pour valider l’approbation.",
   "shieldClampDecimalsUnavailable": "Décimales du jeton indisponibles ; plafonnement désactivé.",
   "shieldClampInputPlaceholder": "Limite exacte",
   "shieldClampToExact": "Plafonner au montant exact",
@@ -3877,5 +3878,7 @@
   "shieldUnlimitedApprovalTitle": "Avertissement : autorisation illimitée",
   "shieldZonePrivateShort": "Privée",
   "shieldZonePublicLabel": "Burner public",
-  "shieldZonePublicShort": "Publique"
+  "shieldZonePublicShort": "Publique",
+  "shieldSweepNativeDesc": "Solde $symbol$ non nul détecté. Effectuez un swap avant le balayage ou confirmez la dérogation d’archivage pour le laisser tel quel.",
+  "shieldSweepPendingSettlement": "Regroupez les opérations soumises et en attente de règlement. Le « burner » restera actif jusqu’à ce que le règlement soit effectué."
 }

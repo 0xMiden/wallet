@@ -3791,6 +3791,7 @@
   "shieldBurnerEpochLabel": "Identitäts-Slot",
   "shieldBurnerRetired": "Archiviert",
   "shieldChainSelectAria": "EVM-Chain auswählen",
+  "shieldClampAmountRequired": "Geben Sie einen positiven, genauen Betrag ein, um die Genehmigung zu bestätigen.",
   "shieldClampDecimalsUnavailable": "Token-Dezimalstellen nicht verfügbar; Begrenzung deaktiviert.",
   "shieldClampInputPlaceholder": "Genaues Limit",
   "shieldClampToExact": "Auf genauen Betrag begrenzen",
@@ -3873,5 +3874,7 @@
   "shieldUnlimitedApprovalTitle": "Warnung: Unbegrenzte Freigabe",
   "shieldZonePrivateShort": "Privat",
   "shieldZonePublicLabel": "Öffentlicher Burner",
-  "shieldZonePublicShort": "Öffentlich"
+  "shieldZonePublicShort": "Öffentlich",
+  "shieldSweepNativeDesc": "Ein $symbol$-Guthaben ungleich Null wurde festgestellt. Tauschen Sie es vor dem Sweep um oder bestätigen Sie die Archiv-Überschreibung, um es zurückzulassen.",
+  "shieldSweepPendingSettlement": "Führen Sie eingereichte und noch ausstehende Abrechnungen zusammen. Der „Burner“ bleibt aktiv, bis die Abrechnung abgeschlossen ist."
 }

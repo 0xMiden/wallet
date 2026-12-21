@@ -3801,6 +3801,7 @@
   "shieldBurnerEpochLabel": "身份槽位",
   "shieldBurnerRetired": "已停用",
   "shieldChainSelectAria": "选择 EVM 网络",
+  "shieldClampAmountRequired": "请输入一个确切的正数金额以锁定批准。",
   "shieldClampDecimalsUnavailable": "无法获取代币小数位数，已禁用此授权的限额修改。",
   "shieldClampInputPlaceholder": "精确限额",
   "shieldClampToExact": "限制为精确数量",
@@ -3883,5 +3884,7 @@
   "shieldUnlimitedApprovalTitle": "警告：无限额授权",
   "shieldZonePrivateShort": "隐私",
   "shieldZonePublicLabel": "公共 Burner",
-  "shieldZonePublicShort": "公共"
+  "shieldZonePublicShort": "公共",
+  "shieldSweepNativeDesc": "检测到$symbol$余额不为零。请在清空账户前进行兑换，或确认归档覆盖操作以保留该余额。",
+  "shieldSweepPendingSettlement": "清算已提交和待结算的订单。该“烧币者”账户将保持活跃状态，直至结算完成。"
 }

@@ -3801,6 +3801,7 @@
   "shieldBurnerEpochLabel": "ID スロット",
   "shieldBurnerRetired": "退役済み",
   "shieldChainSelectAria": "EVM チェーンを選択",
+  "shieldClampAmountRequired": "承認を確定させるには、正の正確な金額を入力してください。",
   "shieldClampDecimalsUnavailable": "トークン桁数を取得できないため、この承認の上限変更は無効です。",
   "shieldClampInputPlaceholder": "正確な上限",
   "shieldClampToExact": "正確な数量に制限",
@@ -3883,5 +3884,7 @@
   "shieldUnlimitedApprovalTitle": "警告: 無制限のトークン承認",
   "shieldZonePrivateShort": "プライベート",
   "shieldZonePublicLabel": "公開バーナー",
-  "shieldZonePublicShort": "公開"
+  "shieldZonePublicShort": "公開",
+  "shieldSweepNativeDesc": "$symbol$の残高がゼロ以外であることが検出されました。スイープを行う前にスワップするか、アーカイブのオーバーライドを確認して残高を残してください。",
+  "shieldSweepPendingSettlement": "決済済みおよび決済待ちの注文を一括処理します。バーナーは決済が完了するまでアクティブな状態を維持します。"
 }
