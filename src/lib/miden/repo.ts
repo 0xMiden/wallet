@@ -712,12 +712,12 @@ function observeWalletStorage<T>(
   try {
     // Keep the invoked promise's chain and Dexie's active transaction zone.
     return invoke().then(undefined, (error: unknown) => {
-      observeWalletStorageError(error);
+      observeWalletStorageError(error, 'dexie_storage_error');
       annotateCrash(error, { storageOwner: owner, storageOperation: operation });
       throw error;
     });
   } catch (error) {
-    observeWalletStorageError(error);
+    observeWalletStorageError(error, 'dexie_storage_error');
     annotateCrash(error, { storageOwner: owner, storageOperation: operation });
     throw error;
   }
@@ -747,12 +747,12 @@ function installWalletStorageDiagnostics(target: Dexie): void {
           const tx = down.transaction(...args);
           if (typeof (tx as IDBTransaction).addEventListener === 'function') {
             (tx as IDBTransaction).addEventListener('abort', () =>
-              observeWalletStorageError((tx as IDBTransaction).error)
+              observeWalletStorageError((tx as IDBTransaction).error, 'dexie_storage_error')
             );
           }
           return tx;
         } catch (error) {
-          observeWalletStorageError(error);
+          observeWalletStorageError(error, 'dexie_storage_error');
           annotateCrash(error, { storageOwner: owner, storageOperation: 'transaction' });
           throw error;
         }
@@ -780,7 +780,7 @@ function installWalletStorageDiagnostics(target: Dexie): void {
               (response: DBCoreMutateResponse) => {
                 // DBCore resolves partial failures; Dexie builds the public aggregate later.
                 for (const failure of Object.values(response.failures)) {
-                  observeWalletStorageError(failure);
+                  observeWalletStorageError(failure, 'dexie_storage_error');
                   annotateCrash(failure, { storageOwner: owner, storageOperation: 'mutate' });
                 }
                 return response;
@@ -795,7 +795,7 @@ function installWalletStorageDiagnostics(target: Dexie): void {
 
   const open = target.open;
   const rejectOpen = (error: unknown): never => {
-    observeWalletStorageError(error);
+    observeWalletStorageError(error, 'dexie_storage_error');
     // A failed upgrade can already identify a table through Dexie's error links.
     const existing: StorageCrashDiagnostics = snapshotCrashDiagnostics(error);
     if (existing.storageOwner === undefined || existing.storageOperation === undefined) {

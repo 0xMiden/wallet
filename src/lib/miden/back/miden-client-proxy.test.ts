@@ -7037,4 +7037,84 @@ describe('MidenClientProxy - a deadline re-armed or blocked while its close wait
     expect(getterError.message).toContain("Offscreen call 'swapTransaction' failed: kernel");
     expect(snapshotKernelProgram(getterError)).toBeUndefined();
   });
+
+  it('routes storage-recovery note paging, public account import, and verified store restore over offscreen IPC', async () => {
+    const { midenClientProxy } = await loadProxy(true);
+    const { encodeArg } = await import('./offscreen-codec');
+    const { WalletStorageUnavailableError } = await import('../storage-health');
+    const page = { files: ['AQID'], consumed: [['0xnote', '0xnull']], nextCursor: '0xnext' };
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(
+      async (env: { op_id: string; method: string; argsB64: string[] }) => {
+        expect(env.method).toBe('listRecoveryNoteFilesPage');
+        expect(env.argsB64).toEqual([
+          encodeArg(null),
+          encodeArg(64),
+          encodeArg(['0xret']),
+          encodeArg(['0xqid']),
+          encodeArg(['0xqcom'])
+        ]);
+        return {
+          ok: true,
+          op_id: env.op_id,
+          resultB64: Buffer.from(JSON.stringify(page)).toString('base64'),
+          durationMs: 1
+        };
+      }
+    );
+    const pagePromise = midenClientProxy.listRecoveryNoteFilesPage({
+      after: null,
+      limit: 64,
+      retainedIdentities: ['0xret'],
+      quarantinedIds: ['0xqid'],
+      quarantinedCommitments: ['0xqcom']
+    });
+    await flush();
+    fireReady();
+    await expect(pagePromise).resolves.toEqual(page);
+
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(
+      async (env: { op_id: string; method: string; argsB64: string[] }) => {
+        expect(env.method).toBe('importPublicAccountBytes');
+        expect(env.argsB64).toEqual([encodeArg('mtst1public')]);
+        return { ok: true, op_id: env.op_id, resultB64: 'AQID', durationMs: 1 };
+      }
+    );
+    const importPromise = midenClientProxy.importPublicAccountBytes('mtst1public');
+    await flush();
+    fireReady();
+    await expect(importPromise).resolves.toBe('AQID');
+
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string; method: string }) => {
+      expect(env.method).toBe('restoreVerifiedRecoveryStore');
+      return {
+        ok: true,
+        op_id: env.op_id,
+        resultB64: Buffer.from(JSON.stringify({ verifiedAccounts: 1, verifiedNotes: 2 })).toString('base64'),
+        durationMs: 1
+      };
+    });
+    const restorePromise = midenClientProxy.restoreVerifiedRecoveryStore({
+      accountStatesB64: ['AQID'],
+      noteFilesB64: ['BAU=', 'Bgc=']
+    });
+    await flush();
+    fireReady();
+    await expect(restorePromise).resolves.toEqual({ verifiedAccounts: 1, verifiedNotes: 2 });
+
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string }) => ({
+      ok: true,
+      op_id: env.op_id,
+      resultB64: Buffer.from(JSON.stringify({ verifiedAccounts: 0, verifiedNotes: 0 })).toString('base64'),
+      durationMs: 1
+    }));
+    const mismatchPromise = midenClientProxy
+      .restoreVerifiedRecoveryStore({
+        accountStatesB64: ['AQID'],
+        noteFilesB64: []
+      })
+      .catch((error: unknown) => error);
+    await flush();
+    fireReady();
+    expect(await mismatchPromise).toBeInstanceOf(WalletStorageUnavailableError);
+  });
 });

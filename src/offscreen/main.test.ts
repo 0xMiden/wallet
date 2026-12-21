@@ -350,6 +350,13 @@ jest.mock('lib/miden/sdk/custom-request', () => ({
   prepareCustomRequestBytes: (...a: any[]) => (globalThis as any).__off.prepareCustomRequestBytes(...a)
 }));
 
+jest.mock('lib/miden/sdk/storage-recovery-ops', () => ({
+  readRecoveryNoteFilesPage: (...a: any[]) => (globalThis as any).__off.readRecoveryNoteFilesPage(...a),
+  importPublicAccountStateB64: (...a: any[]) => (globalThis as any).__off.importPublicAccountStateB64(...a),
+  restoreVerifiedRecoveryStoreInClient: (...a: any[]) =>
+    (globalThis as any).__off.restoreVerifiedRecoveryStoreInClient(...a)
+}));
+
 // #945: every local prove in this document goes to the prove worker client, which
 // is replaced here by a fake transport. The default proof bytes are [1, 2, 3].
 const mockProveTransport = {
@@ -8555,5 +8562,75 @@ describe('actual execution producer through offscreen encoder, proxy, cancellati
       G.__off.clientConsumeNoteId = previousConsume;
       G.__off.clientGetAccount = previousGetAccount;
     }
+  });
+
+  it('dispatches storage-recovery ops through storage-recovery-ops and validates malformed arguments', async () => {
+    const page = { files: ['AQID'], consumed: [['0xnote', '0xnull']], nextCursor: null };
+    G.__off.readRecoveryNoteFilesPage = jest.fn(async () => page);
+    G.__off.importPublicAccountStateB64 = jest.fn(async () => 'AQID');
+    G.__off.restoreVerifiedRecoveryStoreInClient = jest.fn(async () => ({ verifiedAccounts: 1, verifiedNotes: 2 }));
+    await loadModule();
+    const dispatchAndAwait = (method: string, argsB64: string[], op_id: string) =>
+      new Promise<Record<string, unknown>>(resolve => {
+        capturedListener!(
+          {
+            target: 'offscreen',
+            type: 'OFFSCREEN_CALL',
+            op_id,
+            method,
+            argsB64,
+            deadline_ms: 1000,
+            endpoints: SW_ENDPOINTS
+          },
+          {},
+          resp => resolve(resp as Record<string, unknown>)
+        );
+      });
+
+    const listPageReply = await dispatchAndAwait(
+      'listRecoveryNoteFilesPage',
+      [encodeArg(null), encodeArg(0), encodeArg([]), encodeArg([]), encodeArg([])],
+      'op-rec-bad-limit'
+    );
+    expect(listPageReply.ok).toBe(false);
+    expect(listPageReply.error).toContain('malformed arguments');
+
+    const okListPageReply = await dispatchAndAwait(
+      'listRecoveryNoteFilesPage',
+      [encodeArg(null), encodeArg(64), encodeArg(['0xret']), encodeArg([]), encodeArg([])],
+      'op-rec-ok-list'
+    );
+    expect(okListPageReply.ok).toBe(true);
+    expect(JSON.parse(Buffer.from(String(okListPageReply.resultB64), 'base64').toString('utf8'))).toEqual(page);
+
+    const badImportReply = await dispatchAndAwait('importPublicAccountBytes', [encodeArg('')], 'op-rec-bad-import');
+    expect(badImportReply.ok).toBe(false);
+    expect(badImportReply.error).toContain('malformed accountId');
+
+    const okImportReply = await dispatchAndAwait(
+      'importPublicAccountBytes',
+      [encodeArg('mtst1public')],
+      'op-rec-ok-import'
+    );
+    expect(okImportReply).toMatchObject({ ok: true, resultB64: 'AQID' });
+
+    const badRestoreReply = await dispatchAndAwait(
+      'restoreVerifiedRecoveryStore',
+      [encodeArg(JSON.stringify({ accountStatesB64: [123], noteFilesB64: [] }))],
+      'op-rec-bad-restore'
+    );
+    expect(badRestoreReply.ok).toBe(false);
+    expect(badRestoreReply.error).toContain('malformed payload');
+
+    const okRestoreReply = await dispatchAndAwait(
+      'restoreVerifiedRecoveryStore',
+      [encodeArg(JSON.stringify({ accountStatesB64: ['AQID'], noteFilesB64: ['BAU=', 'Bgc='] }))],
+      'op-rec-ok-restore'
+    );
+    expect(okRestoreReply.ok).toBe(true);
+    expect(JSON.parse(Buffer.from(String(okRestoreReply.resultB64), 'base64').toString('utf8'))).toEqual({
+      verifiedAccounts: 1,
+      verifiedNotes: 2
+    });
   });
 });

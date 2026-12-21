@@ -55,6 +55,15 @@ import type {
 import type { PswapLineageDto } from 'lib/miden/sdk/pswap-lineage';
 import { reducePswapLineage } from 'lib/miden/sdk/pswap-lineage';
 import { markErrorBeforeSubmit, markLockEvictedError } from 'lib/miden/sdk/sdk-error-code';
+import {
+  importPublicAccountStateB64,
+  readRecoveryNoteFilesPage,
+  restoreVerifiedRecoveryStoreInClient,
+  type RecoveryNoteFilesPage,
+  type RecoveryNoteFilesPageQuery,
+  type RestoreVerifiedRecoveryStoreInput,
+  type RestoreVerifiedRecoveryStoreResult
+} from 'lib/miden/sdk/storage-recovery-ops';
 import { observeVaultShortfallInHold } from 'lib/miden/sdk/vault-shortfall-observer';
 import {
   WasmClientPoisonedError,
@@ -209,6 +218,17 @@ const balanceVaultSnapshotSchema = z
     vaultAssets: z.array(z.object({ faucetId: z.string().min(1), amountBaseUnits: z.string().regex(/^\d+$/) }))
   })
   .nullable();
+
+const recoveryNoteFilesPageSchema = z.object({
+  files: z.array(z.string()),
+  consumed: z.array(z.tuple([z.string(), z.string()])),
+  nextCursor: z.string().nullable()
+});
+
+const restoreVerifiedRecoveryStoreSchema = z.object({
+  verifiedAccounts: z.number().int().nonnegative(),
+  verifiedNotes: z.number().int().nonnegative()
+});
 
 /** A cancel-request build that may read its order note on the node: the read deadline plus its two 5 s node reads. */
 const NODE_NOTE_CANCEL_DEADLINE_MS = READ_DEADLINE_MS + 10_000;
@@ -1413,6 +1433,61 @@ export const midenClientProxy = {
     // is a fast, non-wedging op — the expensive DB read ran offscreen.
     await getWasmOrThrow();
     return Account.deserialize(b64ToBytes(resultB64));
+  },
+
+  async listRecoveryNoteFilesPage(
+    query: RecoveryNoteFilesPageQuery,
+    assertLive: () => void = () => {}
+  ): Promise<RecoveryNoteFilesPage> {
+    if (runsWasmInThisRealm()) {
+      const { client } = await getMidenClient();
+      assertLive();
+      return readRecoveryNoteFilesPage(client, query, assertLive);
+    }
+    const resultB64 = await this.call(
+      'listRecoveryNoteFilesPage',
+      [
+        query.after ?? null,
+        query.limit ?? 64,
+        [...query.retainedIdentities],
+        [...query.quarantinedIds],
+        [...query.quarantinedCommitments]
+      ],
+      { deadlineMs: READ_DEADLINE_MS }
+    );
+    return recoveryNoteFilesPageSchema.parse(parseRecoveryResult('listRecoveryNoteFilesPage', resultB64));
+  },
+
+  async importPublicAccountBytes(accountId: string, assertLive: () => void = () => {}): Promise<string> {
+    if (runsWasmInThisRealm()) {
+      const { client } = await getMidenClient();
+      assertLive();
+      return importPublicAccountStateB64(client, accountId, assertLive);
+    }
+    const resultB64 = await this.call('importPublicAccountBytes', [accountId], { deadlineMs: SYNC_DEADLINE_MS });
+    if (!resultB64) throw new Error('importPublicAccountBytes: offscreen document returned no account bytes');
+    return resultB64;
+  },
+
+  async restoreVerifiedRecoveryStore(
+    input: RestoreVerifiedRecoveryStoreInput,
+    assertLive: () => void = () => {}
+  ): Promise<RestoreVerifiedRecoveryStoreResult> {
+    if (runsWasmInThisRealm()) {
+      const { client } = await getMidenClient();
+      assertLive();
+      return restoreVerifiedRecoveryStoreInClient(client, input, assertLive);
+    }
+    const resultB64 = await this.call('restoreVerifiedRecoveryStore', [JSON.stringify(input)], {
+      deadlineMs: NOTE_RECOVERY_CHUNK_DEADLINE_MS
+    });
+    const parsed = restoreVerifiedRecoveryStoreSchema.parse(
+      parseRecoveryResult('restoreVerifiedRecoveryStore', resultB64)
+    );
+    if (parsed.verifiedAccounts !== input.accountStatesB64.length) {
+      throw new WalletStorageUnavailableError();
+    }
+    return parsed;
   },
 
   async getGuardianDriftCommitment(accountId: string, assertLive: AssertLive): Promise<string | null> {

@@ -1,4 +1,10 @@
 import { monotonicNowMs } from 'lib/miden/sync-backoff';
+import { isWalletStorageFailureReason, type WalletStorageFailureReason } from 'lib/telemetry/storage-recovery-contract';
+
+export {
+  WALLET_STORAGE_FAILURE_REASONS,
+  type WalletStorageFailureReason
+} from 'lib/telemetry/storage-recovery-contract';
 
 export const WALLET_STORAGE_FAILURE_KEY = 'miden_wallet_storage_failure_v1';
 
@@ -23,10 +29,14 @@ export async function getWalletStorageFailure(): Promise<string | undefined> {
   return typeof stored === 'string' ? stored : undefined;
 }
 
-export async function markWalletStorageUnavailable(): Promise<void> {
+export async function markWalletStorageUnavailable(reason: WalletStorageFailureReason = 'unknown'): Promise<void> {
+  const safeReason: WalletStorageFailureReason = isWalletStorageFailureReason(reason) ? reason : 'unknown';
   const failure = crypto.randomUUID();
   pendingFailure = failure;
   notifyWalletStorageChanged();
+  void import('lib/telemetry/storage-recovery-diagnostics')
+    .then(({ reportWalletStorageUnavailable }) => reportWalletStorageUnavailable(safeReason))
+    .catch(() => {});
   try {
     const { inStorageTurn, putToStorage } = await import('./front/storage');
     await inStorageTurn(WALLET_STORAGE_FAILURE_KEY, async () => {
@@ -50,7 +60,7 @@ export async function assertWalletStorageAvailable(): Promise<void> {
   if (await getWalletStorageFailure()) throw new WalletStorageUnavailableError();
 }
 
-export function observeWalletStorageError(error: unknown): void {
+export function observeWalletStorageError(error: unknown, reason: WalletStorageFailureReason = 'unknown'): void {
   for (let cause = error, depth = 0; typeof cause === 'object' && cause !== null && depth < 5; depth++) {
     const {
       name,
@@ -68,7 +78,7 @@ export function observeWalletStorageError(error: unknown): void {
       (name === 'UnknownError' &&
         /backing[ -]store|I\/?O error|FILE_ERROR_NO_SPACE|database.*corrupt/i.test(message ?? ''))
     ) {
-      void markWalletStorageUnavailable();
+      void markWalletStorageUnavailable(reason);
       return;
     }
     cause = next ?? inner;

@@ -13,22 +13,56 @@ import { orderFromSavedRequest } from '../transaction/pinned-replay-check';
 import { judgeSubmitEvidence } from '../transaction/reconcile-judge';
 import { NoteTypeEnum } from '../types';
 
+const mockReportWalletStorageRecoveryFailed = jest.fn();
+const mockReportWalletStorageUnavailable = jest.fn();
+let mockRunsWasmInThisRealm = true;
+const mockProxyGetAccount = jest.fn();
+const mockProxyListRecoveryNoteFilesPage = jest.fn();
+const mockProxyImportPublicAccountBytes = jest.fn();
+const mockProxyRestoreVerifiedRecoveryStore = jest.fn();
+const mockGuardianGetState = jest.fn();
+const mockGuardianSetSigner = jest.fn();
+
 jest.mock('@miden-sdk/miden-sdk/lazy', () => ({
   Account: { deserialize: jest.fn() },
   getWasmOrThrow: async () => ({}),
   NoteFile: { deserialize: jest.fn() }
 }));
+jest.mock('@openzeppelin/guardian-client', () => ({
+  GuardianHttpClient: function MockGuardianHttpClient() {
+    return {
+      setSigner: (...args: unknown[]) => mockGuardianSetSigner(...args),
+      getState: (...args: unknown[]) => mockGuardianGetState(...args)
+    };
+  }
+}));
+jest.mock('lib/secure-hot-key/commitment', () => ({
+  ...jest.requireActual('lib/secure-hot-key/commitment'),
+  commitmentFromPublicKeyHex: async () => '0xcommitment'
+}));
 jest.mock('lib/miden-chain/effective-endpoints', () => ({ getEffectiveRpcUrl: () => 'https://node.invalid' }));
+jest.mock('lib/telemetry/storage-recovery-diagnostics', () => ({
+  reportWalletStorageRecoveryFailed: (...args: unknown[]) => mockReportWalletStorageRecoveryFailed(...args),
+  reportWalletStorageUnavailable: (...args: unknown[]) => mockReportWalletStorageUnavailable(...args)
+}));
 jest.mock('lib/platform/storage-adapter', () => ({
   getStorageProvider: () => ({
     get: async (keys: string[]) => Object.fromEntries(keys.map(key => [key, mockStorage.get(key)]))
   })
 }));
-jest.mock('./miden-client-proxy', () => ({
-  midenClientProxy: { getAccount: () => mockClient.accounts.get() },
-  reloadOffscreenEndpointOverrides: (...args: Parameters<typeof mockReloadOffscreenClient>) =>
-    mockReloadOffscreenClient(...args)
-}));
+jest.mock('./miden-client-proxy', () => {
+  return {
+    runsWasmInThisRealm: () => mockRunsWasmInThisRealm,
+    midenClientProxy: {
+      getAccount: (...args: unknown[]) => mockProxyGetAccount(...args),
+      listRecoveryNoteFilesPage: (...args: unknown[]) => mockProxyListRecoveryNoteFilesPage(...args),
+      importPublicAccountBytes: (...args: unknown[]) => mockProxyImportPublicAccountBytes(...args),
+      restoreVerifiedRecoveryStore: (...args: unknown[]) => mockProxyRestoreVerifiedRecoveryStore(...args)
+    },
+    reloadOffscreenEndpointOverrides: (...args: Parameters<typeof mockReloadOffscreenClient>) =>
+      mockReloadOffscreenClient(...args)
+  };
+});
 jest.mock('./store', () => ({
   withUnlocked: (run: (session: typeof mockSession) => Promise<unknown>) => run(mockSession),
   store: { getState: () => mockSession }
@@ -37,8 +71,9 @@ jest.mock('../front/storage', () => ({
   inStorageTurn: (_key: string, run: () => Promise<unknown>) => run(),
   putToStorage: (key: string, value: unknown) => mockWriteStorage(key, value)
 }));
-jest.mock('../guardian/account', () => ({}));
-jest.mock('../guardian/native-http', () => ({}));
+jest.mock('../guardian/account', () => ({ resolveGuardianEndpoint: () => 'https://guardian.invalid' }));
+jest.mock('../guardian/native-http', () => ({ registerGuardianOrigin: jest.fn() }));
+jest.mock('../guardian/signer', () => ({ WalletSigner: jest.fn(() => ({})) }));
 jest.mock('../guardian/recovery-verification', () => ({ readAccountChainStates: jest.fn() }));
 jest.mock('../sdk/helpers', () => ({ canonicalWalletAccountId: (id: string) => id }));
 jest.mock('../note-quarantine', () => ({
@@ -59,11 +94,13 @@ jest.mock('../repo', () => ({
   readWalletStoreGeneration: jest.fn(),
   writeWalletStoreGeneration: jest.fn()
 }));
+const mockGetMidenClient = jest.fn(async () => ({ client: mockClient }));
+const mockWithWasmClientLock = jest.fn((run: (hold: number) => Promise<unknown>) => run(1));
 jest.mock('../sdk/miden-client', () => ({
   assertWasmHoldCurrent: jest.fn(),
-  getMidenClient: async () => ({ client: mockClient }),
+  getMidenClient: () => mockGetMidenClient(),
   resetMidenClient: (...args: Parameters<typeof mockResetMidenClient>) => mockResetMidenClient(...args),
-  withWasmClientLock: (run: (hold: number) => Promise<unknown>) => run(1)
+  withWasmClientLock: (run: (hold: number) => Promise<unknown>) => mockWithWasmClientLock(run)
 }));
 jest.mock('../transaction/reconcile-judge', () => ({ judgeSubmitEvidence: jest.fn() }));
 jest.mock('../transaction/pinned-replay-check', () => ({
@@ -107,7 +144,7 @@ const testAccount: WalletAccount = {
 };
 const mockSession = { accounts: [testAccount], vault: { storageJournal: mockJournal } };
 const mockClient = {
-  accounts: { insert: jest.fn(), get: jest.fn() },
+  accounts: { insert: jest.fn(), get: jest.fn(), import: jest.fn() },
   notes: { import: jest.fn(), list: jest.fn(), listPage: jest.fn() }
 };
 
@@ -130,17 +167,35 @@ let captureWalletAccounts: typeof import('./storage-recovery').captureWalletAcco
 let rebuildWalletStorage: typeof import('./storage-recovery').rebuildWalletStorage;
 let retainWalletNotes: typeof import('./storage-recovery').retainWalletNotes;
 let storageHealth: typeof import('../storage-health');
+let recoveryOps: typeof import('../sdk/storage-recovery-ops');
 
 beforeAll(() => {
   // Jest's setup imports the real repo and storage health before this suite installs its storage mocks.
   jest.isolateModules(() => {
     ({ captureWalletAccounts, rebuildWalletStorage, retainWalletNotes } = require('./storage-recovery'));
     storageHealth = require('../storage-health');
+    recoveryOps = require('../sdk/storage-recovery-ops');
   });
 });
 
 beforeEach(() => {
   jest.resetAllMocks();
+  mockRunsWasmInThisRealm = true;
+  mockSession.accounts = [testAccount];
+  mockProxyGetAccount.mockImplementation(() => mockClient.accounts.get());
+  mockProxyListRecoveryNoteFilesPage.mockImplementation(
+    (query: Parameters<typeof recoveryOps.readRecoveryNoteFilesPage>[1], assertLive: () => void) =>
+      recoveryOps.readRecoveryNoteFilesPage(mockClient as never, query, assertLive)
+  );
+  mockProxyImportPublicAccountBytes.mockImplementation((accountId: string, assertLive: () => void) =>
+    recoveryOps.importPublicAccountStateB64(mockClient as never, accountId, assertLive)
+  );
+  mockProxyRestoreVerifiedRecoveryStore.mockImplementation(
+    (input: Parameters<typeof recoveryOps.restoreVerifiedRecoveryStoreInClient>[1], assertLive: () => void) =>
+      recoveryOps.restoreVerifiedRecoveryStoreInClient(mockClient as never, input, assertLive)
+  );
+  mockWithWasmClientLock.mockImplementation((run: (hold: number) => Promise<unknown>) => run(1));
+  mockGetMidenClient.mockResolvedValue({ client: mockClient });
   mockStorage.set(storageHealth.WALLET_STORAGE_FAILURE_KEY, failureEpoch);
   mockGetQuarantinedNoteIds.mockResolvedValue(new Set());
   mockGetQuarantinedNoteCommitments.mockResolvedValue(new Set());
@@ -827,4 +882,227 @@ it('stays paused if the verified rebuild cannot be written to the recovery journ
   );
   expect(Repo.writeWalletStoreGeneration).not.toHaveBeenCalled();
   await expect(storageHealth.getWalletStorageFailure()).resolves.toBe(failureEpoch);
+});
+
+describe('rebuildWalletStorage when no prior journal exists', () => {
+  const emptyJournal = { accounts: [], notes: [], transfers: {}, limits: [] };
+
+  beforeEach(() => {
+    mockJournal.read.mockResolvedValue(undefined);
+    mockJournal.retain.mockImplementation(
+      async (update: (data: typeof emptyJournal) => typeof emptyJournal, assertCurrent: () => void) => {
+        assertCurrent();
+        return update(emptyJournal);
+      }
+    );
+  });
+
+  it('preserves live verified accounts and private notes without fetching from chain or Guardian', async () => {
+    const liveNoteBytes = Uint8Array.of(9, 10);
+    const liveNoteFile = { serialize: () => liveNoteBytes, free: jest.fn() };
+    const liveNoteRecord = {
+      detailsCommitment: () => '0xnote1',
+      id: () => 'note-id-1',
+      isConsumed: () => false,
+      recoveryNoteFile: () => liveNoteFile,
+      free: jest.fn()
+    };
+    mockClient.notes.listPage.mockResolvedValueOnce([liveNoteRecord]);
+    jest
+      .mocked(NoteFile.deserialize)
+      .mockReset()
+      .mockReturnValue({
+        noteType: () => 'NoteWithProof',
+        detailsCommitment: () => '0xnote1',
+        free: jest.fn()
+      } as unknown as NoteFile);
+    mockSpendingHistory.toArray.mockResolvedValue([]);
+    jest.mocked(Repo.readWalletStoreGeneration).mockResolvedValue(undefined);
+
+    await expect(rebuildWalletStorage()).resolves.toEqual({
+      verifiedAccounts: 1,
+      expectedAccounts: 1,
+      verifiedNotes: 1,
+      expectedNotes: 1
+    });
+
+    expect(mockResetMidenClient).toHaveBeenCalledWith({ rpcUrl: 'https://node.invalid', usesCedarStore: false });
+    expect(mockReloadOffscreenClient).toHaveBeenCalledWith({ rpcUrl: 'https://node.invalid', usesCedarStore: false });
+    expect(Repo.checkRecoveryStoreCompatibility).not.toHaveBeenCalled();
+    expect(Repo.writeWalletStoreGeneration).toHaveBeenCalledWith(expect.any(String));
+    const saved = await mockJournal.retain.mock.results[0]!.value;
+    expect(saved.accounts).toEqual([{ id: accountId, state: u8ToB64(accountBytes) }]);
+    expect(saved.notes).toEqual([u8ToB64(liveNoteBytes)]);
+    expect(saved.walletStoreGeneration).toEqual(expect.any(String));
+    expect(mockClient.accounts.import).not.toHaveBeenCalled();
+    expect(mockGuardianGetState).not.toHaveBeenCalled();
+    await expect(storageHealth.getWalletStorageFailure()).resolves.toBeUndefined();
+    expect(mockReportWalletStorageRecoveryFailed).not.toHaveBeenCalled();
+  });
+
+  it('fetches, verifies, restores, and journals a public account when the live store is empty', async () => {
+    mockSession.accounts = [{ ...testAccount, isPublic: true }];
+    mockClient.accounts.get.mockResolvedValueOnce(null).mockResolvedValueOnce(accountState);
+    mockClient.accounts.import.mockResolvedValueOnce(accountState);
+    mockSpendingHistory.toArray.mockResolvedValue([]);
+    jest.mocked(Repo.readWalletStoreGeneration).mockResolvedValue(undefined);
+
+    await expect(rebuildWalletStorage()).resolves.toEqual({
+      verifiedAccounts: 1,
+      expectedAccounts: 1,
+      verifiedNotes: 0,
+      expectedNotes: 0
+    });
+
+    expect(mockClient.accounts.import).toHaveBeenCalledWith(accountId);
+    expect(mockClient.accounts.insert).toHaveBeenCalledWith({ account: accountState, overwrite: true });
+    expect(Repo.writeWalletStoreGeneration).toHaveBeenCalledWith(expect.any(String));
+    const saved = await mockJournal.retain.mock.results[0]!.value;
+    expect(saved.accounts).toEqual([{ id: accountId, state: u8ToB64(accountBytes) }]);
+    await expect(storageHealth.getWalletStorageFailure()).resolves.toBeUndefined();
+  });
+
+  it('fetches, verifies, restores, and journals a Guardian account when the live store is empty', async () => {
+    mockSession.accounts = [{ ...testAccount, type: WalletType.Guardian, coldPublicKey: 'aa'.repeat(32) }];
+    mockClient.accounts.get.mockResolvedValueOnce(null).mockResolvedValueOnce(accountState);
+    mockGuardianGetState.mockResolvedValueOnce({ stateJson: { data: u8ToB64(accountBytes) } });
+    mockSpendingHistory.toArray.mockResolvedValue([]);
+    jest.mocked(Repo.readWalletStoreGeneration).mockResolvedValue(undefined);
+
+    await expect(rebuildWalletStorage()).resolves.toEqual({
+      verifiedAccounts: 1,
+      expectedAccounts: 1,
+      verifiedNotes: 0,
+      expectedNotes: 0
+    });
+
+    expect(mockGuardianGetState).toHaveBeenCalledWith(accountId);
+    expect(mockClient.accounts.insert).toHaveBeenCalledWith({ account: accountState, overwrite: true });
+    await expect(storageHealth.getWalletStorageFailure()).resolves.toBeUndefined();
+  });
+
+  it('fails closed for a private non-Guardian account when no journal exists and the live store is empty', async () => {
+    mockClient.accounts.get.mockResolvedValue(null);
+    jest.mocked(Repo.readWalletStoreGeneration).mockResolvedValue(undefined);
+
+    await expect(rebuildWalletStorage()).rejects.toThrow(storageHealth.WalletStorageUnavailableError);
+    expect(mockClient.accounts.insert).not.toHaveBeenCalled();
+    expect(Repo.writeWalletStoreGeneration).not.toHaveBeenCalled();
+    expect(mockJournal.retain).not.toHaveBeenCalled();
+    await expect(storageHealth.getWalletStorageFailure()).resolves.toBe(failureEpoch);
+    expect(mockReportWalletStorageRecoveryFailed).toHaveBeenCalledWith('account_fetch', false);
+  });
+
+  it('fails closed when the live store is empty and chain state is absent', async () => {
+    mockSession.accounts = [{ ...testAccount, isPublic: true }];
+    mockClient.accounts.get.mockResolvedValue(null);
+    mockClient.accounts.import.mockResolvedValueOnce({ ...accountState, isNew: () => true });
+    jest.mocked(readAccountChainStates).mockResolvedValue(new Map([[accountId, { kind: 'absent' }]]));
+
+    await expect(rebuildWalletStorage()).rejects.toThrow(storageHealth.WalletStorageUnavailableError);
+    expect(mockClient.accounts.insert).not.toHaveBeenCalled();
+    await expect(storageHealth.getWalletStorageFailure()).resolves.toBe(failureEpoch);
+    expect(mockReportWalletStorageRecoveryFailed).toHaveBeenCalledWith('account_verify', false);
+  });
+
+  it('fails closed if walletStoreGeneration changes before committing the initial journal', async () => {
+    mockClient.notes.listPage.mockResolvedValueOnce([]);
+    jest
+      .mocked(Repo.readWalletStoreGeneration)
+      .mockResolvedValueOnce(undefined)
+      .mockResolvedValueOnce('concurrent-generation');
+
+    await expect(rebuildWalletStorage()).rejects.toThrow(storageHealth.WalletStorageUnavailableError);
+    expect(mockJournal.retain).not.toHaveBeenCalled();
+    await expect(storageHealth.getWalletStorageFailure()).resolves.toBe(failureEpoch);
+  });
+
+  it('fails closed when the wallet has no accounts', async () => {
+    mockSession.accounts = [];
+
+    await expect(rebuildWalletStorage()).rejects.toThrow(storageHealth.WalletStorageUnavailableError);
+    await expect(storageHealth.getWalletStorageFailure()).resolves.toBe(failureEpoch);
+    expect(mockReportWalletStorageRecoveryFailed).toHaveBeenCalledWith('account_verify', false);
+  });
+
+  it('checks Dexie generation compatibility when observedGeneration exists without a journal', async () => {
+    mockClient.notes.listPage.mockResolvedValueOnce([]);
+    mockSpendingHistory.toArray.mockResolvedValue([]);
+    jest.mocked(Repo.readWalletStoreGeneration).mockResolvedValue('existing-gen');
+
+    await expect(rebuildWalletStorage()).resolves.toEqual({
+      verifiedAccounts: 1,
+      expectedAccounts: 1,
+      verifiedNotes: 0,
+      expectedNotes: 0
+    });
+
+    expect(Repo.checkRecoveryStoreCompatibility).toHaveBeenCalledWith(
+      [],
+      [],
+      expect.any(Function),
+      expect.any(Function),
+      expect.objectContaining({ observed: 'existing-gen', verified: 'existing-gen' })
+    );
+  });
+});
+
+it('never calls getMidenClient or withWasmClientLock directly when offscreen client mode is enabled', async () => {
+  mockRunsWasmInThisRealm = false;
+  mockJournal.read.mockResolvedValueOnce({ ...retained, notes: [] }).mockResolvedValueOnce(retained);
+  mockSpendingHistory.toArray.mockResolvedValue([]);
+  jest.mocked(Repo.readWalletStoreGeneration).mockResolvedValue(retained.walletStoreGeneration);
+  mockProxyListRecoveryNoteFilesPage.mockImplementationOnce(async () => ({
+    files: [],
+    consumed: [],
+    nextCursor: null
+  }));
+  mockProxyRestoreVerifiedRecoveryStore.mockImplementationOnce(async () => ({ verifiedAccounts: 1, verifiedNotes: 2 }));
+
+  await captureWalletAccounts(
+    mockSession.vault as unknown as Parameters<typeof captureWalletAccounts>[0],
+    mockSession.accounts,
+    () => {}
+  );
+  await expect(rebuildWalletStorage()).resolves.toEqual({
+    verifiedAccounts: 1,
+    expectedAccounts: 1,
+    verifiedNotes: 2,
+    expectedNotes: 2
+  });
+
+  expect(mockGetMidenClient).not.toHaveBeenCalled();
+  expect(mockWithWasmClientLock).not.toHaveBeenCalled();
+  expect(mockProxyListRecoveryNoteFilesPage).toHaveBeenCalledTimes(1);
+  expect(mockProxyRestoreVerifiedRecoveryStore).toHaveBeenCalledTimes(1);
+});
+
+it('reports the failing stage with hasRetainedJournal true when a retained rebuild fails', async () => {
+  mockJournal.retain.mockRejectedValueOnce(new Error('disk full'));
+
+  await expect(rebuildWalletStorage()).rejects.toThrow('disk full');
+  expect(mockReportWalletStorageRecoveryFailed).toHaveBeenCalledWith('journal_write', true);
+});
+
+it('reports generation_mismatch and account_missing_in_store during capture', async () => {
+  const flushAsync = () => new Promise(resolve => setTimeout(resolve, 0));
+  jest.mocked(Repo.readWalletStoreGeneration).mockResolvedValueOnce('other-generation');
+  await captureWalletAccounts(
+    mockSession.vault as unknown as Parameters<typeof captureWalletAccounts>[0],
+    mockSession.accounts,
+    () => {}
+  );
+  await flushAsync();
+  expect(mockReportWalletStorageUnavailable).toHaveBeenCalledWith('generation_mismatch');
+
+  mockReportWalletStorageUnavailable.mockClear();
+  jest.mocked(Repo.readWalletStoreGeneration).mockResolvedValueOnce(retained.walletStoreGeneration);
+  mockProxyGetAccount.mockResolvedValueOnce(null);
+  await captureWalletAccounts(
+    mockSession.vault as unknown as Parameters<typeof captureWalletAccounts>[0],
+    mockSession.accounts,
+    () => {}
+  );
+  await flushAsync();
+  expect(mockReportWalletStorageUnavailable).toHaveBeenCalledWith('account_missing_in_store');
 });

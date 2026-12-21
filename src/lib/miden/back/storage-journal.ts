@@ -14,7 +14,7 @@ export interface RecoveryAccount {
   state: string;
 }
 
-interface RecoveryData {
+export interface RecoveryData {
   accounts: RecoveryAccount[];
   notes: string[];
   transfers: Record<string, string>;
@@ -100,7 +100,7 @@ export class StorageJournal {
     try {
       return await inStorageTurn(TURN, () => this.current(network, headFor(network), slotsFor(network)));
     } catch (error) {
-      await markWalletStorageUnavailable();
+      await markWalletStorageUnavailable('journal_read_failed');
       throw error;
     }
   }
@@ -159,7 +159,7 @@ export class StorageJournal {
         assertSession();
       });
     } catch (error) {
-      if (markUnavailable) await markWalletStorageUnavailable();
+      if (markUnavailable) await markWalletStorageUnavailable('journal_write_failed');
       throw error;
     }
   }

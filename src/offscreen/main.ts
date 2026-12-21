@@ -126,6 +126,11 @@ import {
   type LandedTransaction,
   ApplyAfterSubmitError
 } from 'lib/miden/sdk/sdk-error-code';
+import {
+  importPublicAccountStateB64,
+  readRecoveryNoteFilesPage,
+  restoreVerifiedRecoveryStoreInClient
+} from 'lib/miden/sdk/storage-recovery-ops';
 import { readSubmitEvidence } from 'lib/miden/sdk/submit-evidence';
 import { syncAndRecordFeeFaucet } from 'lib/miden/sdk/sync-and-record-fee-faucet';
 import { observeTransactionExecutionRequest } from 'lib/miden/sdk/transaction-execution-diagnostics';
@@ -1046,6 +1051,71 @@ const DISPATCH: Record<string, DispatchFn> = {
   importNoteBytes: async (context, client, noteBytes: Uint8Array) => {
     const id = await client.importNoteBytes(noteBytes, context.hold, { opId: context.op_id });
     return new TextEncoder().encode(id);
+  },
+
+  listRecoveryNoteFilesPage: async (
+    context,
+    client,
+    after: string | null,
+    limit: number,
+    retainedIdentities: unknown,
+    quarantinedIds: unknown,
+    quarantinedCommitments: unknown
+  ) => {
+    const isStringArray = (value: unknown): value is string[] =>
+      Array.isArray(value) && value.every(entry => typeof entry === 'string');
+    if (
+      (after !== null && after !== undefined && typeof after !== 'string') ||
+      typeof limit !== 'number' ||
+      !Number.isInteger(limit) ||
+      limit < 1 ||
+      limit > 256 ||
+      !isStringArray(retainedIdentities) ||
+      !isStringArray(quarantinedIds) ||
+      !isStringArray(quarantinedCommitments)
+    ) {
+      throw new Error('listRecoveryNoteFilesPage: malformed arguments');
+    }
+    const page = await readRecoveryNoteFilesPage(
+      client.client,
+      { after: after ?? null, limit, retainedIdentities, quarantinedIds, quarantinedCommitments },
+      () => assertWasmHoldCurrent(context.hold, 'in offscreen listRecoveryNoteFilesPage')
+    );
+    return new TextEncoder().encode(JSON.stringify(page));
+  },
+
+  importPublicAccountBytes: async (context, client, accountId: string) => {
+    if (typeof accountId !== 'string' || accountId.length === 0) {
+      throw new Error('importPublicAccountBytes: malformed accountId');
+    }
+    const stateB64 = await importPublicAccountStateB64(client.client, accountId, () =>
+      assertWasmHoldCurrent(context.hold, 'in offscreen importPublicAccountBytes')
+    );
+    return b64ToBytes(stateB64);
+  },
+
+  restoreVerifiedRecoveryStore: async (context, client, payloadJson: string) => {
+    if (typeof payloadJson !== 'string') throw new Error('restoreVerifiedRecoveryStore: malformed payload');
+    const parsed: unknown = JSON.parse(payloadJson);
+    const isStringArray = (value: unknown): value is string[] =>
+      Array.isArray(value) && value.every(entry => typeof entry === 'string');
+    if (
+      !parsed ||
+      typeof parsed !== 'object' ||
+      !isStringArray(Reflect.get(parsed, 'accountStatesB64')) ||
+      !isStringArray(Reflect.get(parsed, 'noteFilesB64'))
+    ) {
+      throw new Error('restoreVerifiedRecoveryStore: malformed payload');
+    }
+    const result = await restoreVerifiedRecoveryStoreInClient(
+      client.client,
+      {
+        accountStatesB64: Reflect.get(parsed, 'accountStatesB64') as string[],
+        noteFilesB64: Reflect.get(parsed, 'noteFilesB64') as string[]
+      },
+      () => assertWasmHoldCurrent(context.hold, 'in offscreen restoreVerifiedRecoveryStore')
+    );
+    return new TextEncoder().encode(JSON.stringify(result));
   },
 
   // Pending-note recovery chunks (guardian seed recovery). Each is a short op

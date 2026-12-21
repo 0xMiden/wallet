@@ -63,6 +63,7 @@ it('refuses a failed save and preserves the last verified generation', async () 
 
   expect(await journal.read()).toMatchObject({ generation: 1, notes: ['first'] });
   expect(markWalletStorageUnavailable).toHaveBeenCalledTimes(1);
+  expect(markWalletStorageUnavailable).toHaveBeenCalledWith('journal_write_failed');
 });
 
 it.each(['wallet lock', 'RPC change'])('keeps healthy storage on %s during head readback', async transition => {

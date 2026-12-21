@@ -612,7 +612,7 @@ async function runSync(force: boolean): Promise<void> {
           );
           stillOurs('after the balance vault read');
           if (!vault && store.getState().accounts.some(entry => sameWalletAccountId(entry.publicKey, accountPubKey))) {
-            await markWalletStorageUnavailable();
+            await markWalletStorageUnavailable('account_missing_in_store');
             throw new WalletStorageUnavailableError();
           }
 
@@ -631,7 +631,7 @@ async function runSync(force: boolean): Promise<void> {
           ...(inlineWasm ? { watchdogMs: WASM_LOCK_SYNC_WATCHDOG_MS } : {})
         }
       ).catch((err: unknown) => {
-        observeWalletStorageError(err);
+        observeWalletStorageError(err, 'sdk_indexeddb_failure');
         // A zero-fill build this hold's eviction abandoned books its own key; no other failure of the read is booked.
         noteZeroFillBuildHoldFailure(notesReadHold, err);
         throw err;

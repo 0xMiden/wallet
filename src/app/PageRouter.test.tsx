@@ -36,6 +36,7 @@ import { setMidenNameDeployment } from 'lib/miden/name/deployment';
 import { TESTNET_MIDEN_NAME_DEPLOYMENT } from 'lib/miden/name/test-support/deployment';
 import { getBridgeConfigSnapshot } from 'lib/remote-config/runtime';
 import * as FeatureAvailability from 'lib/remote-config/use-feature-availability';
+import { reportUserVisibleError } from 'lib/telemetry/user-visible-error';
 import * as Woozie from 'lib/woozie';
 
 import { ONBOARDING_FINISH_BUDGET_MS, markOnboardingFinishing } from './onboarding-finish';
@@ -90,6 +91,7 @@ const mockSettingsProps = jest.fn();
 // createMap/resolve/SKIP behave exactly as in production, and stub the four
 // symbols <PageRouter/> uses that need to be driven or silenced.
 jest.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
+jest.mock('lib/telemetry/user-visible-error', () => ({ reportUserVisibleError: jest.fn() }));
 
 jest.mock('lib/woozie', () => ({
   __esModule: true,
@@ -861,6 +863,7 @@ describe('wallet storage recovery', () => {
     expect(await screen.findByText('storageRecoveryFailed')).toBeInTheDocument();
     expect(screen.queryByTestId('review-transaction')).not.toBeInTheDocument();
     expect(rebuild).toBeEnabled();
+    expect(reportUserVisibleError).toHaveBeenCalledWith('storageRecoveryFailed', 'status_screen');
   });
 
   it('keeps a locked wallet on the unlock screen', () => {
