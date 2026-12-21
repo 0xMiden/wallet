@@ -7249,7 +7249,7 @@ describe('MidenClientProxy - a deadline re-armed or blocked while its close wait
 
     // A concurrent read whose deadline expires while restoreVerifiedRecoveryStore is active must not kill offscreen.
     jest.useFakeTimers();
-    const readPromise = midenClientProxy.exportNote('note-1').catch((error: unknown) => error);
+    const readPromise = midenClientProxy.exportNote('note-1', 'Details' as any).catch((error: unknown) => error);
     await Promise.resolve();
     await jest.advanceTimersByTimeAsync(20_000);
     const readError = (await readPromise) as Error;
