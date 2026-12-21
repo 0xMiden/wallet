@@ -1,6 +1,6 @@
 [package]
 name = "miden-wallet"
-version = "1.19.6"
+version = "1.19.7"
 description = "Bread Desktop Application"
 authors = ["Demox Labs"]
 license = "MIT"
