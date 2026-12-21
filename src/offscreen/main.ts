@@ -301,14 +301,14 @@ function applyRecoveryStorePin(
   pin: boolean | null | undefined,
   epoch: number | undefined,
   source: string | undefined
-): void {
-  if (pin !== true && pin !== false && pin !== null) return;
+): boolean {
+  if (pin !== true && pin !== false && pin !== null) return true;
   const sameSource = source !== undefined && adoptedRecoveryStorePin?.source === source;
-  if (sameSource && epoch !== undefined && epoch <= adoptedRecoveryStorePin!.epoch) return;
+  if (sameSource && epoch !== undefined && epoch <= adoptedRecoveryStorePin!.epoch) return false;
   if (adoptedRecoveryStorePin?.rpcUrl === rpcUrl && adoptedRecoveryStorePin.usesCedarStore === pin) {
     if (source !== undefined) adoptedRecoveryStorePin.source = source;
     if (epoch !== undefined) adoptedRecoveryStorePin.epoch = epoch;
-    return;
+    return true;
   }
   adoptedRecoveryStorePin = {
     rpcUrl,
@@ -322,6 +322,7 @@ function applyRecoveryStorePin(
     useSdkRecoveryStore(rpcUrl, pin);
   }
   clientPromise = null;
+  return true;
 }
 
 // Telemetry reported from THIS realm has to be forwarded, and nothing else would
@@ -2007,29 +2008,24 @@ async function handleCall(msg: OffscreenCallRequest, sendResponse: (r?: unknown)
       // the poison hook had already dropped (issue #775). Same reasoning as the
       // ambient op_id below: what matters is the state at EXECUTION start.
       recordProveTiming(`call '${msg.method}' won WASM mutex; getting client`);
-      const pinBeforeCreate = adoptedRecoveryStorePin;
-      const client = await stepBeforeSubmit(getOrCreateClient);
-      if (adoptedRecoveryStorePin !== pinBeforeCreate) {
-        throw new WasmClientPoisonedError(
-          'watchdog',
-          new Error(`recovery store pin changed during client build for ${msg.op_id}`)
-        );
+      let client: MidenClientInterface | undefined;
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const pinBeforeCreate = adoptedRecoveryStorePin;
+        const candidate = await stepBeforeSubmit(getOrCreateClient);
+        if (getCurrentWasmLockHold() !== hold) {
+          console.warn(`${TAG} abandoning call '${msg.method}' whose lock hold is gone (after the client build)`);
+          throw new WasmClientPoisonedError('watchdog', new Error(`offscreen call abandoned for ${msg.op_id}`));
+        }
+        if (adoptedRecoveryStorePin === pinBeforeCreate) {
+          client = candidate;
+          break;
+        }
+      }
+      if (!client) {
+        throw markErrorBeforeSubmit(new Error(`recovery store pin changed during client build for ${msg.op_id}`));
       }
       const clientFeeScope = cacheScope();
       const clientFeeFaucetId = getEffectiveFeeFaucetId() ?? null;
-      // The client build is a parking await inside the hold — its eager genesis fetch
-      // goes to the very node a `syncState` dispatch is now bounded against (above),
-      // so an eviction here is reachable rather than theoretical. An eviction abandons
-      // this callback instead of stopping it, and what resumes would not merely call
-      // WASM unmutexed: the assignments below are AMBIENT, so a corpse would overwrite
-      // the successor's `currentOpId` and `reassertCurrentOpId`, routing the
-      // successor's mid-execute sign to the corpse's callbacks and deadline, and then
-      // clear the id on its own way out. Same guard, same reason, as the confirmation
-      // poll's — placed before the first ambient write, not just before the dispatch.
-      if (getCurrentWasmLockHold() !== hold) {
-        console.warn(`${TAG} abandoning call '${msg.method}' whose lock hold is gone (after the client build)`);
-        throw new WasmClientPoisonedError('watchdog', new Error(`offscreen call abandoned for ${msg.op_id}`));
-      }
       // Stash the ambient op_id for the duration of the WASM op so the reverse-IPC
       // sign stub (invoked mid-execute) can tag its request with this op (design
       // §2.4). Scoped tightly to the locked section: the mutex serializes ops, so
@@ -2274,12 +2270,16 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           return;
         }
         adoptEndpoints(request.endpoints);
-        applyRecoveryStorePin(
+        const pinApplied = applyRecoveryStorePin(
           getEffectiveRpcUrl(),
           request.recoveryUsesCedarStore,
           request.recoveryPinEpoch,
           request.recoveryPinSource
         );
+        if (!pinApplied) {
+          sendResponse({ ok: false, error: 'stale recovery pin epoch' } satisfies OffscreenReloadEndpointsResponse);
+          return;
+        }
         // Dropped even when the state did not change: seed removal sends this only to discard the client.
         clientPromise = null;
         const response: OffscreenReloadEndpointsResponse = { ok: true };

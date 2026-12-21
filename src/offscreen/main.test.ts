@@ -8790,5 +8790,75 @@ describe('actual execution producer through offscreen encoder, proxy, cancellati
     );
     expect(staleAfterUnpin.ok).toBe(true);
     expect(G.__off.useSdkRecoveryStore).toHaveBeenCalledTimes(2);
+
+    const staleReloadReply = await sendReload({
+      recoveryUsesCedarStore: true,
+      recoveryPinEpoch: 1,
+      recoveryPinSource: 'sw-c'
+    });
+    expect(staleReloadReply).toMatchObject({ ok: false, error: 'stale recovery pin epoch' });
+    expect(G.__off.useSdkRecoveryStore).toHaveBeenCalledTimes(2);
+  });
+
+  it('retries getOrCreateClient without throwing WasmClientPoisonedError when pin changes mid-build', async () => {
+    G.__off.readRecoveryNoteFilesPage = jest.fn(async () => ({ files: [], consumed: [], nextCursor: null }));
+    G.__off.useSdkRecoveryStore = jest.fn();
+    G.__off.clearSdkRecoveryStorePin = jest.fn();
+    let releaseFirstBuild!: () => void;
+    let firstBuildStarted!: () => void;
+    const firstBuildReady = new Promise<void>(resolve => {
+      firstBuildStarted = resolve;
+    });
+    const fakeClient = { notes: { listPage: async () => [] } };
+    await loadModule();
+    let builds = 0;
+    G.__off.getMidenClient = jest.fn(async () => {
+      builds++;
+      if (builds === 1) {
+        firstBuildStarted();
+        await new Promise<void>(resolve => {
+          releaseFirstBuild = resolve;
+        });
+      }
+      return fakeClient;
+    });
+
+    const callPromise = new Promise<Record<string, unknown>>(resolve => {
+      capturedListener!(
+        {
+          target: 'offscreen',
+          type: 'OFFSCREEN_CALL',
+          op_id: 'op-pin-mid-build',
+          method: 'listRecoveryNoteFilesPage',
+          argsB64: [encodeArg(null), encodeArg([]), encodeArg([]), encodeArg([])],
+          deadline_ms: 1000,
+          endpoints: SW_ENDPOINTS
+        },
+        {},
+        resp => resolve(resp as Record<string, unknown>)
+      );
+    });
+    await firstBuildReady;
+
+    await new Promise<Record<string, unknown>>(resolve => {
+      capturedListener!(
+        {
+          target: 'offscreen',
+          type: 'OFFSCREEN_RELOAD_ENDPOINTS',
+          endpoints: SW_ENDPOINTS,
+          recoveryUsesCedarStore: null,
+          recoveryPinEpoch: 1,
+          recoveryPinSource: 'sw-mid'
+        },
+        {},
+        resp => resolve(resp as Record<string, unknown>)
+      );
+    });
+    releaseFirstBuild();
+
+    const reply = await callPromise;
+    expect(reply.ok).toBe(true);
+    expect(reply.errorName).toBeUndefined();
+    expect(builds).toBe(2);
   });
 });

@@ -465,7 +465,12 @@ async function runSync(force: boolean): Promise<void> {
     const vault2 = await getVault();
     const accountPubKey = await vault2.getCurrentAccountPublicKey();
     const current = store.getState();
-    if (syncSucceededAt !== undefined && isUnlocked(current) && current.vault.storageJournal) {
+    if (
+      syncSucceededAt !== undefined &&
+      isUnlocked(current) &&
+      current.vault.storageJournal &&
+      !(await getWalletStorageFailure())
+    ) {
       const { captureWalletAccounts } = await import('./storage-recovery');
       const rpc = getEffectiveRpcUrl();
       try {

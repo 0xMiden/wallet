@@ -7226,20 +7226,21 @@ describe('MidenClientProxy - a deadline re-armed or blocked while its close wait
   });
 
   it('chunks large note restores across bounded calls and downgrades concurrent reads during restore', async () => {
-    const { midenClientProxy } = await loadProxy(true);
+    const { midenClientProxy, markOpStarted } = await loadProxy(true);
     const { encodeArg } = await import('./offscreen-codec');
     const { getEffectiveRpcUrl } = await import('lib/miden-chain/effective-endpoints');
     const expectedRpcUrl = getEffectiveRpcUrl();
     const notes = Array.from({ length: 35 }, (_, i) => `n-${i}`);
-    const sent: Array<{ method: string; argsB64: string[] }> = [];
+    const sent: Array<{ op_id: string; method: string; argsB64: string[] }> = [];
     let releaseFirstChunk!: () => void;
     let firstChunkInFlight = false;
 
     fakeChrome.runtime.sendMessage.mockImplementation(
       async (env: { op_id: string; method: string; argsB64: string[] }) => {
-        if (env.method === 'exportNote') return new Promise(() => {});
-        sent.push({ method: env.method, argsB64: env.argsB64 });
+        if (env.method === 'exportNote' || env.method === 'listRecoveryNoteFilesPage') return new Promise(() => {});
+        sent.push({ op_id: env.op_id, method: env.method, argsB64: env.argsB64 });
         if (sent.length === 1) {
+          markOpStarted(env.op_id);
           firstChunkInFlight = true;
           await new Promise<void>(resolve => {
             releaseFirstChunk = resolve;
@@ -7272,15 +7273,26 @@ describe('MidenClientProxy - a deadline re-armed or blocked while its close wait
     expect(sent).toHaveLength(1);
     expect(sent[0]!.argsB64).toEqual([encodeArg(['AQID']), encodeArg(notes.slice(0, 32)), encodeArg(expectedRpcUrl)]);
 
-    // A concurrent read whose deadline expires while restoreVerifiedRecoveryStore is active must not kill offscreen.
+    // Concurrent reads (including listRecoveryNoteFilesPage) downgrade without closing offscreen while restore runs.
     jest.useFakeTimers();
-    const readPromise = midenClientProxy.exportNote('note-1', 'Details' as any).catch((error: unknown) => error);
-    await Promise.resolve();
-    await jest.advanceTimersByTimeAsync(20_000);
-    const readError = (await readPromise) as Error;
-    expect(readError.message).toMatch(/deadline-no-kill|aborted/i);
-    expect(fakeChrome.offscreen.closeDocument).not.toHaveBeenCalled();
-    jest.useRealTimers();
+    try {
+      const readPromise = midenClientProxy.exportNote('note-1', 'Details' as any).catch((error: unknown) => error);
+      const listPromise = midenClientProxy
+        .listRecoveryNoteFilesPage({
+          after: null,
+          retainedIdentities: [],
+          quarantinedIds: [],
+          quarantinedCommitments: []
+        })
+        .catch((error: unknown) => error);
+      await Promise.resolve();
+      await jest.advanceTimersByTimeAsync(20_000);
+      expect(((await readPromise) as Error).message).toMatch(/deadline-no-kill|aborted/i);
+      expect(((await listPromise) as Error).message).toMatch(/deadline-no-kill|aborted/i);
+      expect(fakeChrome.offscreen.closeDocument).not.toHaveBeenCalled();
+    } finally {
+      jest.useRealTimers();
+    }
 
     releaseFirstChunk();
     await flush();
@@ -7291,5 +7303,65 @@ describe('MidenClientProxy - a deadline re-armed or blocked while its close wait
       encodeArg(notes.slice(32)),
       encodeArg(expectedRpcUrl)
     ]);
+  });
+
+  it('rejects a recovery reload if superseded or RPC changes across awaits, and keeps failed unpins pending', async () => {
+    docExists = true;
+    const { midenClientProxy, reloadOffscreenEndpointOverrides } = await loadProxy(true);
+    const endpoints = await import('lib/miden-chain/effective-endpoints');
+    const { MIDEN_NETWORK_NAME } = await import('lib/miden-chain/networks-config');
+    const originalRpcUrl = endpoints.getEffectiveRpcUrl();
+
+    // Install a recovery pin, then fail an ordinary unpin while the document stays open.
+    fakeChrome.runtime.sendMessage.mockResolvedValueOnce({ ok: true });
+    await expect(reloadOffscreenEndpointOverrides({ rpcUrl: originalRpcUrl, usesCedarStore: true })).resolves.toBe(
+      true
+    );
+    fakeChrome.runtime.sendMessage.mockResolvedValueOnce({ ok: false });
+    await expect(reloadOffscreenEndpointOverrides()).resolves.toBe(false);
+
+    // Next same-RPC call must send explicit null to clear offscreen instead of resending stale true.
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(
+      async (env: { op_id: string; recoveryUsesCedarStore?: boolean | null }) => {
+        expect(env.recoveryUsesCedarStore).toBeNull();
+        return {
+          ok: true,
+          op_id: env.op_id,
+          resultB64: Buffer.from(JSON.stringify({ files: [], consumed: [], nextCursor: null })).toString('base64'),
+          durationMs: 1
+        };
+      }
+    );
+    const callPromise = midenClientProxy.listRecoveryNoteFilesPage({
+      after: null,
+      retainedIdentities: [],
+      quarantinedIds: [],
+      quarantinedCommitments: []
+    });
+    await flush();
+    fireReady();
+    await expect(callPromise).resolves.toEqual({ files: [], consumed: [], nextCursor: null });
+
+    // Changing RPC while hasOffscreenDocument() is pending must reject and send no reload.
+    const sendsBeforeRace = fakeChrome.runtime.sendMessage.mock.calls.length;
+    let resolveHasDoc!: (open: boolean) => void;
+    fakeChrome.offscreen.hasDocument.mockImplementationOnce(
+      () =>
+        new Promise<boolean>(resolve => {
+          resolveHasDoc = resolve;
+        })
+    );
+    const racingReload = reloadOffscreenEndpointOverrides({ rpcUrl: originalRpcUrl, usesCedarStore: false });
+    await flush();
+    endpoints.adoptEndpointState({
+      override: {
+        ...endpoints.buildDefaultOverrideFor(MIDEN_NETWORK_NAME.MAINNET),
+        rpcUrl: 'https://rpc.mainnet.miden.io'
+      },
+      feeFaucetId: undefined
+    });
+    resolveHasDoc(true);
+    await expect(racingReload).rejects.toThrow('Wallet storage unavailable');
+    expect(fakeChrome.runtime.sendMessage).toHaveBeenCalledTimes(sendsBeforeRace);
   });
 });
