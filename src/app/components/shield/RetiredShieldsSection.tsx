@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 
 import { useTranslation } from 'react-i18next';
 import { getAddress } from 'viem';
@@ -39,9 +39,12 @@ export const RetiredShieldsSection: React.FC = () => {
   const [nextSiteIndex, setNextSiteIndex] = useState(0);
   const [scanError, setScanError] = useState<string | null>(null);
   const [discovered, setDiscovered] = useState<DiscoveredShieldBurner[]>([]);
-  const [sweepTarget, setSweepTarget] = useState<IShieldBurner | null>(null);
+  const [sweepTarget, setSweepTarget] = useState<{ burner: IShieldBurner; sweepOnly: boolean } | null>(null);
+  const loadSeqRef = useRef(0);
+  const scanSeqRef = useRef(0);
 
   const loadBurners = useCallback(async () => {
+    const reqSeq = (loadSeqRef.current += 1);
     if (!accountPublicKey) {
       setBurners([]);
       setLoading(false);
@@ -50,20 +53,43 @@ export const RetiredShieldsSection: React.FC = () => {
     setLoading(true);
     try {
       const list = await actions.listBurners(true);
-      setBurners(list);
+      if (loadSeqRef.current === reqSeq) {
+        setBurners(list);
+      }
     } catch {
-      setBurners([]);
+      if (loadSeqRef.current === reqSeq) {
+        setBurners([]);
+      }
     } finally {
-      setLoading(false);
+      if (loadSeqRef.current === reqSeq) {
+        setLoading(false);
+      }
     }
   }, [accountPublicKey, actions]);
 
   useEffect(() => {
     void loadBurners();
+    return () => {
+      loadSeqRef.current += 1;
+    };
   }, [loadBurners]);
+
+  useEffect(() => {
+    scanSeqRef.current += 1;
+    setDiscovered([]);
+    setScannedCount(0);
+    setNextSiteIndex(0);
+    setScanError(null);
+    setScanning(false);
+    setSweepTarget(null);
+    return () => {
+      scanSeqRef.current += 1;
+    };
+  }, [accountPublicKey]);
 
   const runRecoveryBatch = async (startSiteIndex: number, append: boolean) => {
     if (!accountPublicKey) return;
+    const reqSeq = (scanSeqRef.current += 1);
     setScanning(true);
     setScanError(null);
     try {
@@ -75,6 +101,7 @@ export const RetiredShieldsSection: React.FC = () => {
         previewAddresses: actions.previewAddresses,
         ethCall: createShieldEthCall(scanChainId)
       });
+      if (scanSeqRef.current !== reqSeq) return;
       setScannedCount(prev => (append ? prev + res.scannedCount : res.scannedCount));
       setNextSiteIndex(startSiteIndex + DEFAULT_SCAN_SITE_BATCH);
       setDiscovered(prev => {
@@ -83,9 +110,12 @@ export const RetiredShieldsSection: React.FC = () => {
         return [...prev, ...res.discovered.filter(h => !seen.has(`${h.siteIndex}-${h.epoch}`))];
       });
     } catch (err) {
+      if (scanSeqRef.current !== reqSeq) return;
       setScanError(err instanceof Error && err.message ? err.message : t('shieldRecoveryScanFailed'));
     } finally {
-      setScanning(false);
+      if (scanSeqRef.current === reqSeq) {
+        setScanning(false);
+      }
     }
   };
 
@@ -111,11 +141,13 @@ export const RetiredShieldsSection: React.FC = () => {
                 value={scanChainId}
                 disabled={scanning}
                 onChange={e => {
+                  scanSeqRef.current += 1;
                   setScanChainId(Number(e.target.value));
                   setScannedCount(0);
                   setNextSiteIndex(0);
                   setDiscovered([]);
                   setScanError(null);
+                  setScanning(false);
                 }}
                 className="rounded-lg border border-[#C7D2FE] bg-pure-white px-2 py-1 text-[11px] font-semibold text-[#1E1B4B] outline-none dark:border-[#6366F1]/45 dark:bg-[#262362] dark:text-[#EEF2FF]"
               >
@@ -186,20 +218,26 @@ export const RetiredShieldsSection: React.FC = () => {
                     onClick={() =>
                       setSweepTarget(
                         matchedBurner
-                          ? { ...matchedBurner, chainId: scanChainId }
+                          ? {
+                              burner: { ...matchedBurner, chainId: scanChainId },
+                              sweepOnly: !matchedBurner.retiredAt && matchedBurner.chainId !== scanChainId
+                            }
                           : {
-                              origin: `recovered://site-${hit.siteIndex}`,
-                              accountPublicKey: accountPublicKey ?? '',
-                              siteIndex: hit.siteIndex,
-                              epoch: hit.epoch,
-                              retry: 0,
-                              address: checksummedAddress,
-                              mode: 'sticky',
-                              chainId: scanChainId,
-                              dirtyApprovals: false,
-                              activeApprovals: [],
-                              createdAt: Date.now(),
-                              lastActiveAt: Date.now()
+                              burner: {
+                                origin: `recovered://site-${hit.siteIndex}`,
+                                accountPublicKey: accountPublicKey ?? '',
+                                siteIndex: hit.siteIndex,
+                                epoch: hit.epoch,
+                                retry: 0,
+                                address: checksummedAddress,
+                                mode: 'sticky',
+                                chainId: scanChainId,
+                                dirtyApprovals: false,
+                                activeApprovals: [],
+                                createdAt: Date.now(),
+                                lastActiveAt: Date.now()
+                              },
+                              sweepOnly: true
                             }
                       )
                     }
@@ -217,9 +255,10 @@ export const RetiredShieldsSection: React.FC = () => {
       {sweepTarget && accountPublicKey && (
         <ShieldBurnSweepModal
           accountPublicKey={accountPublicKey}
-          burner={sweepTarget}
-          chainId={sweepTarget.chainId}
+          burner={sweepTarget.burner}
+          chainId={sweepTarget.burner.chainId}
           actions={actions}
+          sweepOnly={sweepTarget.sweepOnly}
           onClose={() => setSweepTarget(null)}
           onCompleted={() => {
             setSweepTarget(null);
@@ -264,7 +303,7 @@ export const RetiredShieldsSection: React.FC = () => {
                       <button
                         type="button"
                         data-testid={`shield-sweep-item-${burner.epoch}`}
-                        onClick={() => setSweepTarget(burner)}
+                        onClick={() => setSweepTarget({ burner, sweepOnly: false })}
                         className={SHIELD_ZONE_THEME.public.subtleBtnClass}
                       >
                         {t('shieldSweepAction')}

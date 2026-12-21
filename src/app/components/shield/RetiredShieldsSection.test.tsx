@@ -60,7 +60,13 @@ const ADDR: Address = '0x4444444444444444444444444444444444444444';
 describe('RetiredShieldsSection', () => {
   const actions = {
     listBurners: jest.fn(),
-    previewAddresses: jest.fn()
+    previewAddresses: jest.fn(),
+    retireBurner: jest.fn(),
+    rotateBurner: jest.fn(),
+    submitInternalBatch: jest.fn().mockResolvedValue({
+      jobId: '0x1111111111111111111111111111111111111111111111111111111111111111',
+      txHash: '0x2222222222222222222222222222222222222222222222222222222222222222'
+    })
   };
 
   beforeEach(() => {
@@ -158,5 +164,114 @@ describe('RetiredShieldsSection', () => {
     fireEvent.click(screen.getByTestId('shield-recovery-scan-btn'));
     await waitFor(() => expect(screen.getByTestId('shield-recovery-error')).toHaveTextContent('Scan RPC timeout'));
     expect(screen.queryByTestId('shield-recovery-results')).not.toBeInTheDocument();
+  });
+
+  it('uses sweepOnly for cross-chain matched recovery hits so active burners on another chain are not retired or rotated', async () => {
+    actions.listBurners.mockResolvedValue([
+      {
+        origin: 'https://app.uniswap.org',
+        accountPublicKey: 'pk-1',
+        siteIndex: 0,
+        epoch: 0,
+        retry: 0,
+        address: ADDR,
+        mode: 'sticky',
+        chainId: 8453,
+        dirtyApprovals: false,
+        activeApprovals: [],
+        createdAt: 1_000,
+        lastActiveAt: 1_000
+      }
+    ]);
+    (scanShieldRecoveryBatch as jest.Mock).mockResolvedValue({
+      scannedCount: 30,
+      nextSiteIndex: 10,
+      discovered: [
+        {
+          siteIndex: 0,
+          epoch: 0,
+          address: ADDR,
+          nativeWei: 0n,
+          usdcBalance: 14_250_000n,
+          hasPastActivity: true
+        }
+      ]
+    });
+
+    render(<RetiredShieldsSection />);
+    await waitFor(() => expect(screen.getAllByTestId('shield-burner-card')).toHaveLength(1));
+
+    fireEvent.change(screen.getByTestId('shield-recovery-chain-select'), { target: { value: '42161' } });
+    fireEvent.click(screen.getByTestId('shield-recovery-scan-btn'));
+    await waitFor(() => expect(screen.getByTestId('shield-recovery-hit-0-0')).toBeInTheDocument());
+
+    fireEvent.click(screen.getByTestId('shield-recovery-sweep-0-0'));
+    const modal = screen.getByTestId('shield-burn-sweep-modal');
+    expect(modal).toBeInTheDocument();
+    await waitFor(() => expect(modal).toHaveTextContent('Arbitrum One'));
+    expect(screen.queryByTestId('shield-sweep-rotate-btn')).toBeNull();
+  });
+
+  it('resets recovery state on accountPublicKey change and ignores stale in-flight scan/load promises', async () => {
+    let resolveOldList: (v: unknown[]) => void = () => {};
+    let resolveOldScan: (v: unknown) => void = () => {};
+    actions.listBurners
+      .mockReturnValueOnce(
+        new Promise(res => {
+          resolveOldList = res;
+        })
+      )
+      .mockResolvedValueOnce([]);
+    (scanShieldRecoveryBatch as jest.Mock).mockReturnValueOnce(
+      new Promise(res => {
+        resolveOldScan = res;
+      })
+    );
+
+    const { rerender } = render(<RetiredShieldsSection />);
+    fireEvent.click(screen.getByTestId('shield-recovery-scan-btn'));
+
+    (useShieldTabState as jest.Mock).mockReturnValue({
+      isReady: true,
+      accountPublicKey: 'pk-2',
+      actions
+    });
+    rerender(<RetiredShieldsSection />);
+
+    resolveOldList([
+      {
+        origin: 'https://stale.example',
+        accountPublicKey: 'pk-1',
+        siteIndex: 0,
+        epoch: 0,
+        retry: 0,
+        address: ADDR,
+        mode: 'sticky',
+        chainId: 8453,
+        dirtyApprovals: false,
+        activeApprovals: [],
+        createdAt: 1_000,
+        lastActiveAt: 1_000
+      }
+    ]);
+    resolveOldScan({
+      scannedCount: 30,
+      nextSiteIndex: 10,
+      discovered: [
+        {
+          siteIndex: 0,
+          epoch: 0,
+          address: ADDR,
+          nativeWei: 0n,
+          usdcBalance: 1_000_000n,
+          hasPastActivity: true
+        }
+      ]
+    });
+
+    await waitFor(() => expect(screen.getByTestId('retired-shields-empty')).toBeInTheDocument());
+    expect(screen.queryByTestId('shield-burner-card')).toBeNull();
+    expect(screen.queryByTestId('shield-recovery-results')).toBeNull();
+    expect(screen.queryByTestId('shield-recovery-hit-0-0')).toBeNull();
   });
 });

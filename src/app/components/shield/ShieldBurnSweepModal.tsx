@@ -37,6 +37,7 @@ export interface ShieldBurnSweepModalProps {
   chainId: number;
   actions: ShieldActions;
   defaultAction?: 'retire' | 'rotate';
+  sweepOnly?: boolean;
   inventoryOverride?: ShieldBurnerInventory;
   onExecuteOverride?: (params: {
     action: 'retire' | 'rotate';
@@ -57,6 +58,7 @@ export const ShieldBurnSweepModal: React.FC<ShieldBurnSweepModalProps> = ({
   chainId,
   actions,
   defaultAction = 'retire',
+  sweepOnly = false,
   inventoryOverride,
   onExecuteOverride,
   onClose,
@@ -116,6 +118,7 @@ export const ShieldBurnSweepModal: React.FC<ShieldBurnSweepModalProps> = ({
   const hasNativeWei = (inventory?.nativeWei ?? 0n) > 0n;
   const requiresArchiveOverride = hasIlliquid || hasUnswappedErc20s || hasNativeWei;
   const isArchivedOrRecovered = burner.origin.startsWith('recovered://') || Boolean(burner.retiredAt);
+  const skipLifecycleMutation = isArchivedOrRecovered || sweepOnly;
   const canProceed =
     Boolean(inventory) &&
     safetyGate.canProceed &&
@@ -161,8 +164,8 @@ export const ShieldBurnSweepModal: React.FC<ShieldBurnSweepModalProps> = ({
               calls.map(c => ({ to: c.to, value: c.value.toString(), data: c.data })),
               { siteIndex: burner.siteIndex, epoch: burner.epoch }
             ),
-          retireBurner: isArchivedOrRecovered ? async () => burner : (_pk, origin) => actions.retireBurner(origin),
-          rotateBurner: isArchivedOrRecovered
+          retireBurner: skipLifecycleMutation ? async () => burner : (_pk, origin) => actions.retireBurner(origin),
+          rotateBurner: skipLifecycleMutation
             ? async () => burner
             : (_pk, origin, cid) => actions.rotateBurner(origin, cid)
         }
@@ -319,7 +322,7 @@ export const ShieldBurnSweepModal: React.FC<ShieldBurnSweepModalProps> = ({
       )}
 
       <div className="mt-3 flex items-center gap-2">
-        {!isArchivedOrRecovered && (
+        {!skipLifecycleMutation && (
           <button
             type="button"
             data-testid="shield-sweep-rotate-btn"
@@ -341,13 +344,13 @@ export const ShieldBurnSweepModal: React.FC<ShieldBurnSweepModalProps> = ({
           disabled={loading || submitting || Boolean(scanError) || !canProceed}
           onClick={() => void handleRun('retire')}
           className={cn(
-            defaultAction === 'retire' || isArchivedOrRecovered
+            defaultAction === 'retire' || skipLifecycleMutation
               ? SHIELD_ZONE_THEME.public.primaryBtnClass
               : SHIELD_ZONE_THEME.public.subtleBtnClass,
             'flex-1 py-2'
           )}
         >
-          {submitting ? t('processing') : isArchivedOrRecovered ? t('shieldSweepToMiden') : t('shieldBurnAndRetire')}
+          {submitting ? t('processing') : skipLifecycleMutation ? t('shieldSweepToMiden') : t('shieldBurnAndRetire')}
         </button>
       </div>
     </div>

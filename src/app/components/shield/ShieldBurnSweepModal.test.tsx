@@ -280,4 +280,38 @@ describe('ShieldBurnSweepModal', () => {
     expect(actions.retireBurner).not.toHaveBeenCalled();
     expect(actions.rotateBurner).not.toHaveBeenCalled();
   });
+
+  it('hides rotate and skips retireBurner/rotateBurner when sweepOnly is true', async () => {
+    const emptyInv: ShieldBurnerInventory = {
+      chainId: 42161,
+      burnerAddress: BURNER_ADDR,
+      nativeWei: 0n,
+      usdcBalance: 0n,
+      liquidErc20s: [],
+      nfts: [],
+      lpPositions: []
+    };
+    const onCompleted = jest.fn();
+    actions.retireBurner.mockClear();
+    actions.rotateBurner.mockClear();
+
+    render(
+      <ShieldBurnSweepModal
+        accountPublicKey="pk-1"
+        burner={burner}
+        chainId={42161}
+        actions={actions}
+        inventoryOverride={emptyInv}
+        sweepOnly
+        onCompleted={onCompleted}
+        onClose={jest.fn()}
+      />
+    );
+
+    expect(screen.queryByTestId('shield-sweep-rotate-btn')).toBeNull();
+    fireEvent.click(screen.getByTestId('shield-sweep-retire-btn'));
+    await waitFor(() => expect(onCompleted).toHaveBeenCalledTimes(1));
+    expect(actions.retireBurner).not.toHaveBeenCalled();
+    expect(actions.rotateBurner).not.toHaveBeenCalled();
+  });
 });
