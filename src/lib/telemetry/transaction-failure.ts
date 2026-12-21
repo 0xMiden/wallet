@@ -1,5 +1,6 @@
 import { isOperationAbortedError, OFFSCREEN_TRANSPORT_REASONS } from 'lib/miden/back/offscreen-codec';
 import type { ITransactionStage, ITransactionType } from 'lib/miden/db/types';
+import { classifyKernelProgramDiagnostics } from 'lib/miden/sdk/kernel-program-error';
 import {
   causeChain,
   DATA_STORE_ERROR_TEXT,
@@ -37,11 +38,7 @@ import { resolveTelemetryContext } from './context';
 import { captureCrash } from './crash';
 import { annotateCrash, errorChain, snapshotCrashDiagnostics } from './crash-diagnostics';
 import { annotateGuardianProving, snapshotGuardianProving } from './guardian-proving-diagnostics';
-import {
-  annotateKernelProgram,
-  classifyKernelProgramDiagnostics,
-  snapshotKernelProgram
-} from './kernel-program-diagnostics';
+import { annotateKernelProgram, snapshotKernelProgram } from './kernel-program-diagnostics';
 import { transferOffscreenDeadline } from './offscreen-deadline-diagnostics';
 import {
   annotateProofFreshnessUnknown,
