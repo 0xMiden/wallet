@@ -30,6 +30,29 @@ export function recordQueueLoopIdleReason(reason: QueueLoopIdleReason): void {
 export function peekQueueLoopIdleReason(): QueueLoopIdleReason {
   return lastLoopIdleReason;
 }
+/** FIFO order shared by queue queries, the processing loop, and stale-queue head-of-line checks. */
+export function compareQueuedOrder(
+  tx1: Pick<ITransaction, 'initiatedAt' | 'queuedSeq'>,
+  tx2: Pick<ITransaction, 'initiatedAt' | 'queuedSeq'>
+): number {
+  return tx1.initiatedAt - tx2.initiatedAt || (tx1.queuedSeq ?? 0) - (tx2.queuedSeq ?? 0);
+}
+/**
+ * Whether a Queued row is eligible to run at `nowSec`. When `canFinalizeSignatureSwitch` is explicitly `false`,
+ * `switch-signature-scheme` rows are excluded to match `generateTransactionsLoop`'s provider guard.
+ */
+export function isQueuedRowEligible(
+  row: Pick<ITransaction, 'status' | 'nextEligibleAt' | 'awaitingRecoverySeed'> & { type?: ITransaction['type'] },
+  nowSec: number,
+  canFinalizeSignatureSwitch?: boolean
+): boolean {
+  return (
+    row.status === 0 /* ITransactionStatus.Queued; avoid runtime value import from db/types */ &&
+    !row.awaitingRecoverySeed &&
+    (row.nextEligibleAt === undefined || row.nextEligibleAt <= nowSec) &&
+    (canFinalizeSignatureSwitch !== false || row.type !== 'switch-signature-scheme')
+  );
+}
 export type QueueAdmissionMember = Readonly<Pick<ITransaction, 'id' | 'initiatedAt' | 'queuedSeq'>>;
 type Fingerprint = { id: string; initiatedAt: number; queuedSeq: number | undefined };
 type RecordedSighting = Exclude<QueueSighting, 'never'>;

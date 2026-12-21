@@ -87,7 +87,9 @@ import {
   updateTransactionStatus
 } from './helper';
 import {
+  compareQueuedOrder,
   consumeQueueAdmission,
+  isQueuedRowEligible,
   peekQueueLoopIdleReason,
   queueSightingFor,
   type QueueAdmissionMember
@@ -1162,10 +1164,26 @@ export const cancelStuckTransactions = async () => {
 };
 
 /**
+ * Resolve a live in-progress head-of-line blocker for a queued transaction expiring outside the full stale-queue scan.
+ */
+export const resolveExpiredInProgressBlocker = async (
+  nowMs: number
+): Promise<Pick<ExpiredQueueContext, 'liveHeadOfLine' | 'inProgressReadFailed'>> => {
+  try {
+    const inProgress = await getTransactionsInProgress();
+    if (inProgress[0]) return { liveHeadOfLine: headOfLineSnapshotOf(inProgress[0], nowMs) };
+    return {};
+  } catch {
+    return { inProgressReadFailed: true };
+  }
+};
+
+/**
  * Cancel queued transactions that have been waiting too long (TTL expired)
  */
 export const cancelStaleQueuedTransactions = async (
-  onQueuedSnapshot?: (rows: readonly QueueAdmissionMember[]) => void
+  onQueuedSnapshot?: (rows: readonly QueueAdmissionMember[]) => void,
+  canFinalizeSignatureSwitch?: boolean
 ): Promise<void> => {
   const loopIdleReason = peekQueueLoopIdleReason();
   const queued = await readTransactionIndexChunks(
@@ -1178,28 +1196,22 @@ export const cancelStaleQueuedTransactions = async (
   const stale = queued.filter(tx => !tx.awaitingRecoverySeed && nowSec - tx.initiatedAt > MAX_QUEUED_AGE);
   let liveInProgressBlocker: HeadOfLineSnapshot | undefined;
   let inProgressReadFailed = false;
-  let orderedQueued: ITransaction[] = [];
   let headQueuedIndex = -1;
   let headQueuedBlocker: HeadOfLineSnapshot | undefined;
+  let queuedIndexByRow = new Map<ITransaction, number>();
   const staleWithSighting = stale.map(tx => ({ tx, sighting: queueSightingFor(tx) }));
   const staleNeedsHeadOfLine = staleWithSighting.some(
     ({ sighting }) => sighting === 'not_reached' || sighting === 'in_progress_gate'
   );
   if (staleNeedsHeadOfLine) {
-    try {
-      const inProgress = await getTransactionsInProgress();
-      if (inProgress[0]) liveInProgressBlocker = headOfLineSnapshotOf(inProgress[0], nowMs);
-    } catch {
-      inProgressReadFailed = true;
-    }
+    const inProgressResult = await resolveExpiredInProgressBlocker(nowMs);
+    liveInProgressBlocker = inProgressResult.liveHeadOfLine;
+    inProgressReadFailed = inProgressResult.inProgressReadFailed === true;
     if (!inProgressReadFailed && liveInProgressBlocker === undefined) {
-      orderedQueued = [...queued].sort(
-        (tx1, tx2) => tx1.initiatedAt - tx2.initiatedAt || (tx1.queuedSeq ?? 0) - (tx2.queuedSeq ?? 0)
-      );
-      headQueuedIndex = orderedQueued.findIndex(
-        candidate =>
-          !candidate.awaitingRecoverySeed &&
-          (candidate.nextEligibleAt === undefined || candidate.nextEligibleAt <= nowSec)
+      const orderedQueued = [...queued].sort(compareQueuedOrder);
+      queuedIndexByRow = new Map(orderedQueued.map((row, index) => [row, index]));
+      headQueuedIndex = orderedQueued.findIndex(candidate =>
+        isQueuedRowEligible(candidate, nowSec, canFinalizeSignatureSwitch)
       );
       const headQueuedRow = headQueuedIndex === -1 ? undefined : orderedQueued[headQueuedIndex];
       if (headQueuedRow) {
@@ -1209,7 +1221,7 @@ export const cancelStaleQueuedTransactions = async (
   }
   await Promise.all(
     staleWithSighting.map(({ tx, sighting }) => {
-      const txIndex = headQueuedIndex === -1 ? -1 : orderedQueued.indexOf(tx);
+      const txIndex = headQueuedIndex === -1 ? -1 : (queuedIndexByRow.get(tx) ?? -1);
       const liveHeadOfLine =
         liveInProgressBlocker ??
         (sighting === 'not_reached' && headQueuedIndex !== -1 && txIndex > headQueuedIndex

@@ -129,7 +129,8 @@ import {
   type BackpressureReason,
   type HeadOfLineStage,
   type HeadOfLineStatus,
-  type HeadOfLineType
+  type HeadOfLineType,
+  type QueueLoopIdleReason
 } from 'lib/telemetry/terminal-report-diagnostics';
 import {
   annotateTransactionExecution,
@@ -159,6 +160,7 @@ import {
   endAttemptInThisRealm,
   markStartedInThisRealm,
   MAX_QUEUED_AGE,
+  resolveExpiredInProgressBlocker,
   verifyConsumeLanded
 } from './cancel';
 import { persistedClaimFeeNotes } from './claim-fee';
@@ -234,8 +236,12 @@ import { keptLandedTransactionId, readLandedResultFields } from './landed-result
 import { recordPositionEvents } from './position-recorder';
 import { assertProposalEffectApproved } from './proposal-effect-guard';
 import {
+  compareQueuedOrder,
+  isQueuedRowEligible,
   noteQueueSighting,
+  peekQueueLoopIdleReason,
   pruneQueueAdmission,
+  queueSightingFor,
   recordQueueAdmission,
   recordQueueLoopIdleReason,
   retainQueueSightings,
@@ -970,74 +976,87 @@ const headOfLineBlockerOf = (row: ITransaction): HeadOfLineBlockerSummary => ({
   stage: headOfLineStageOf(row.stage)
 });
 
+type QueueSightingRow = QueueAdmissionMember & {
+  queueSighting?: QueueSighting;
+  queueSightingAt?: number;
+  queueSightingSeq?: number | null;
+  headOfLineType?: HeadOfLineType;
+  headOfLineStatus?: HeadOfLineStatus;
+  headOfLineStage?: HeadOfLineStage;
+};
+
+type QueueSightingUpdate = {
+  row: QueueSightingRow;
+  observation: 'not_reached' | 'in_progress_gate' | 'row_ineligible' | 'selected';
+  blocker?: HeadOfLineBlockerSummary;
+};
+
 /**
- * Remember the strongest way this lap looked at `row`, plus the last head-of-line blocker seen for
- * `not_reached` or `in_progress_gate`. The write is skipped when the row already records an equal or stronger
- * bound look (and, for blocked looks, the same blocker tuple) for this incarnation. A captured incarnation
- * cannot write onto its replacement; a failed write leaves the in-memory look in place.
+ * Persist queued sighting upgrades (and head-of-line type/status changes for `not_reached` or `in_progress_gate`)
+ * in one read-write transaction. Only rows still in `Queued` at the matching `(initiatedAt, queuedSeq)` incarnation
+ * are modified, so concurrently cancelled, expired, or retried rows are never touched. Stage-only advances on the
+ * same blocker type/status do not rewrite every queued row because expiry reads the live in-progress stage.
  */
-const persistQueueSighting = (
-  row: QueueAdmissionMember & {
-    queueSighting?: QueueSighting;
-    queueSightingAt?: number;
-    queueSightingSeq?: number | null;
-    headOfLineType?: HeadOfLineType;
-    headOfLineStatus?: HeadOfLineStatus;
-    headOfLineStage?: HeadOfLineStage;
-  },
-  observation: 'not_reached' | 'in_progress_gate' | 'row_ineligible' | 'selected',
-  blocker?: HeadOfLineBlockerSummary
-): void => {
-  const isBlockedLook = observation === 'not_reached' || observation === 'in_progress_gate';
-  const sameIncarnation = row.queueSightingAt === row.initiatedAt && row.queueSightingSeq === (row.queuedSeq ?? null);
-  const current = sameIncarnation ? row.queueSighting : undefined;
-  const upgraded = upgradedQueueSighting(current, observation);
-  const sameRankBlockerChanged =
-    isBlockedLook &&
-    blocker !== undefined &&
-    sameIncarnation &&
-    current === observation &&
-    (row.headOfLineType !== blocker.type ||
-      row.headOfLineStatus !== blocker.status ||
-      row.headOfLineStage !== blocker.stage);
-  if (!row.id || (!upgraded && !sameRankBlockerChanged)) return;
-  const initiatedAt = row.initiatedAt;
-  const queuedSeq = row.queuedSeq ?? null;
-  void Repo.transactions
-    .where({ id: row.id })
-    .modify(stored => {
-      if (stored.initiatedAt !== initiatedAt || (stored.queuedSeq ?? null) !== queuedSeq) return false;
-      const storedSameIncarnation =
-        stored.queueSightingAt === stored.initiatedAt && stored.queueSightingSeq === (stored.queuedSeq ?? null);
-      const storedCurrent = storedSameIncarnation ? stored.queueSighting : undefined;
-      const next = upgradedQueueSighting(storedCurrent, observation);
-      const updateBlocker =
-        isBlockedLook &&
-        blocker !== undefined &&
-        (next !== undefined ||
-          (storedSameIncarnation &&
-            storedCurrent === observation &&
-            (stored.headOfLineType !== blocker.type ||
-              stored.headOfLineStatus !== blocker.status ||
-              stored.headOfLineStage !== blocker.stage)));
-      if (!next && !updateBlocker) return false;
-      if (next) {
-        stored.queueSighting = next;
-        stored.queueSightingAt = initiatedAt;
-        stored.queueSightingSeq = queuedSeq;
-      }
-      if (updateBlocker && blocker !== undefined) {
-        stored.headOfLineType = blocker.type;
-        stored.headOfLineStatus = blocker.status;
-        stored.headOfLineStage = blocker.stage;
-      } else if (next === 'row_ineligible' || next === 'selected') {
-        stored.headOfLineType = undefined;
-        stored.headOfLineStatus = undefined;
-        stored.headOfLineStage = undefined;
-      }
-      return undefined;
-    })
-    .catch(() => undefined);
+const persistQueueSightings = (updates: readonly QueueSightingUpdate[]): void => {
+  const pending = updates.filter(({ row, observation, blocker }) => {
+    if (!row.id) return false;
+    const isBlockedLook = observation === 'not_reached' || observation === 'in_progress_gate';
+    const sameIncarnation = row.queueSightingAt === row.initiatedAt && row.queueSightingSeq === (row.queuedSeq ?? null);
+    const current = sameIncarnation ? row.queueSighting : undefined;
+    const upgraded = upgradedQueueSighting(current, observation);
+    const sameRankBlockerChanged =
+      isBlockedLook &&
+      blocker !== undefined &&
+      sameIncarnation &&
+      current === observation &&
+      (row.headOfLineType !== blocker.type || row.headOfLineStatus !== blocker.status);
+    return upgraded !== undefined || sameRankBlockerChanged;
+  });
+  if (pending.length === 0) return;
+  const applyAll = async (): Promise<void> => {
+    for (const { row, observation, blocker } of pending) {
+      const isBlockedLook = observation === 'not_reached' || observation === 'in_progress_gate';
+      const initiatedAt = row.initiatedAt;
+      const queuedSeq = row.queuedSeq ?? null;
+      await Repo.transactions.where({ id: row.id }).modify(stored => {
+        if (
+          stored.status !== ITransactionStatus.Queued ||
+          stored.initiatedAt !== initiatedAt ||
+          (stored.queuedSeq ?? null) !== queuedSeq
+        ) {
+          return false;
+        }
+        const storedSameIncarnation =
+          stored.queueSightingAt === stored.initiatedAt && stored.queueSightingSeq === (stored.queuedSeq ?? null);
+        const storedCurrent = storedSameIncarnation ? stored.queueSighting : undefined;
+        const next = upgradedQueueSighting(storedCurrent, observation);
+        const updateBlocker =
+          isBlockedLook &&
+          blocker !== undefined &&
+          (next !== undefined ||
+            (storedSameIncarnation &&
+              storedCurrent === observation &&
+              (stored.headOfLineType !== blocker.type || stored.headOfLineStatus !== blocker.status)));
+        if (!next && !updateBlocker) return false;
+        if (next) {
+          stored.queueSighting = next;
+          stored.queueSightingAt = initiatedAt;
+          stored.queueSightingSeq = queuedSeq;
+        }
+        if (updateBlocker && blocker !== undefined) {
+          stored.headOfLineType = blocker.type;
+          stored.headOfLineStatus = blocker.status;
+          stored.headOfLineStage = blocker.stage;
+        } else if (next === 'row_ineligible' || next === 'selected') {
+          stored.headOfLineType = undefined;
+          stored.headOfLineStatus = undefined;
+          stored.headOfLineStage = undefined;
+        }
+        return undefined;
+      });
+    }
+  };
+  void Repo.db.transaction('rw', Repo.transactions, applyAll).catch(() => undefined);
 };
 
 /** Latest pre-send sync step for this queued incarnation. A failed write does not stop the sync. */
@@ -1074,10 +1093,7 @@ export type TransactionsLoopOutcome = 'processed' | 'requeued' | 'idle' | 'faile
 export const isQueuedRowReady = (
   row: Pick<ITransaction, 'status' | 'nextEligibleAt' | 'awaitingRecoverySeed'>,
   nowSec: number
-): boolean =>
-  row.status === ITransactionStatus.Queued &&
-  loopCanPick(row) &&
-  (row.nextEligibleAt === undefined || row.nextEligibleAt <= nowSec);
+): boolean => isQueuedRowEligible(row, nowSec);
 
 /**
  * How long until the soonest of `rows` that is Queued next needs a drive, by the same rule as a requeue wake, or
@@ -1229,11 +1245,29 @@ function scheduleRequeueWake(
             // `GeneratingTransaction` between this read and the write. Failing
             // that row would report a failure for a pipeline still running, and
             // one that can still submit.
+            const strandedSighting = queueSightingFor(stranded);
+            const resolvedBlocker =
+              strandedSighting === 'not_reached' || strandedSighting === 'in_progress_gate'
+                ? await resolveExpiredInProgressBlocker(Date.now())
+                : undefined;
+            const expiredContext =
+              resolvedBlocker &&
+              (resolvedBlocker.liveHeadOfLine !== undefined ||
+                resolvedBlocker.inProgressReadFailed ||
+                strandedSighting === 'in_progress_gate')
+                ? resolvedBlocker
+                : undefined;
             const expired = await cancelTransaction(
               stranded,
               TRANSACTION_EXPIRED_ERROR,
               'Failed',
-              ITransactionStatus.Queued
+              ITransactionStatus.Queued,
+              undefined,
+              undefined,
+              undefined,
+              undefined,
+              undefined,
+              expiredContext
             );
             // Reported from the return value rather than asserted, because the
             // guard above can legitimately decline: this is the log a future
@@ -6768,17 +6802,24 @@ const generateGuardianTransaction = async (
   clearInMemoryClaimPacketSecretIfNeeded(transaction);
 };
 
+let activeLoopOutcome: QueueLoopIdleReason = 'no_prior_lap';
+const recordActiveLoopOutcome = (reason: QueueLoopIdleReason): void => {
+  activeLoopOutcome = reason;
+  recordQueueLoopIdleReason(reason);
+};
+
 export const generateTransactionsLoop = async (
   signCallback: (publicKey: string, signingInputs: string) => Promise<Uint8Array>,
   useWorker: boolean = true,
   guardianProvider: GuardianAccountProvider
 ): Promise<boolean | 'requeued' | void> => {
+  const canFinalizeSignatureSwitch = guardianProvider.finalizeSignatureSwitch !== undefined;
   await cancelStuckTransactions();
   let admissionMembers: readonly QueueAdmissionMember[] = [];
   await cancelStaleQueuedTransactions(rows => {
     admissionMembers = rows;
     pruneQueueAdmission(rows);
-  });
+  }, canFinalizeSignatureSwitch);
 
   // Import any notes needed for queued transactions.
   //
@@ -6813,12 +6854,14 @@ export const generateTransactionsLoop = async (
   const inProgressTransactions = await getTransactionsInProgress();
   if (inProgressTransactions.length > 0) {
     const blocker = inProgressTransactions[0] ? headOfLineBlockerOf(inProgressTransactions[0]) : undefined;
+    const sightingUpdates: QueueSightingUpdate[] = [];
     for (const member of admissionMembers) {
       recordQueueAdmission(member, 'in_progress_gate');
-      persistQueueSighting(member, 'in_progress_gate', blocker);
+      sightingUpdates.push({ row: member, observation: 'in_progress_gate', blocker });
     }
+    persistQueueSightings(sightingUpdates);
     retainQueueSightings(admissionMembers);
-    recordQueueLoopIdleReason('in_progress_gate');
+    recordActiveLoopOutcome('in_progress_gate');
     return;
   }
 
@@ -6835,12 +6878,10 @@ export const generateTransactionsLoop = async (
   // so the claim that funds the vault runs before the claims that must pay a fee out
   // of it, and that intent was being discarded here. `queuedSeq` breaks the tie
   // monotonically; rows predating it sort as 0, i.e. ahead, which is true of them.
-  queuedTransactions.sort(
-    (tx1, tx2) => tx1.initiatedAt - tx2.initiatedAt || (tx1.queuedSeq ?? 0) - (tx2.queuedSeq ?? 0)
-  );
+  queuedTransactions.sort(compareQueuedOrder);
   if (queuedTransactions.length === 0) {
     pruneQueueAdmission([]);
-    recordQueueLoopIdleReason('queue_empty');
+    recordActiveLoopOutcome('queue_empty');
     return;
   }
 
@@ -6852,29 +6893,31 @@ export const generateTransactionsLoop = async (
   // is nothing to do this cycle; MAX_QUEUED_AGE remains the terminal cap.
   const now = Math.floor(Date.now() / 1000);
   const examined: QueueAdmissionMember[] = [];
+  const examinedIds = new Set<string>();
+  const sightingUpdates: QueueSightingUpdate[] = [];
   const nextTransaction = queuedTransactions.find(tx => {
-    const ready =
-      isQueuedRowReady(tx, now) &&
-      (tx.type !== 'switch-signature-scheme' || guardianProvider.finalizeSignatureSwitch !== undefined);
+    const ready = isQueuedRowEligible(tx, now, canFinalizeSignatureSwitch);
     examined.push(tx);
+    examinedIds.add(tx.id);
     const observation = ready ? 'selected' : 'row_ineligible';
     recordQueueAdmission(tx, observation);
-    persistQueueSighting(tx, observation);
+    sightingUpdates.push({ row: tx, observation });
     return ready;
   });
   pruneQueueAdmission(examined);
   const selectedBlocker = nextTransaction ? headOfLineBlockerOf(nextTransaction) : undefined;
   for (const tx of queuedTransactions) {
-    if (examined.includes(tx)) continue;
+    if (examinedIds.has(tx.id)) continue;
     noteQueueSighting(tx, 'not_reached');
-    persistQueueSighting(tx, 'not_reached', selectedBlocker);
+    sightingUpdates.push({ row: tx, observation: 'not_reached', blocker: selectedBlocker });
   }
+  persistQueueSightings(sightingUpdates);
   retainQueueSightings(queuedTransactions);
   if (!nextTransaction) {
-    recordQueueLoopIdleReason('no_eligible_row');
+    recordActiveLoopOutcome('no_eligible_row');
     return;
   }
-  recordQueueLoopIdleReason('lap_selected');
+  recordActiveLoopOutcome('lap_selected');
 
   // Call safely to cancel transaction and unlock records if something goes wrong
   beginAttemptInThisRealm(nextTransaction.id);
@@ -7073,6 +7116,7 @@ export const safeGenerateTransactionsLoop = async (
       }
 
       const result = await generateTransactionsLoop(signCallback, useWorker, guardianProvider);
+      if (peekQueueLoopIdleReason() === 'lock_held') recordQueueLoopIdleReason(activeLoopOutcome);
       if (result === true) return 'processed';
       if (result === 'requeued') return 'requeued';
       return result === false ? 'failed' : 'idle';

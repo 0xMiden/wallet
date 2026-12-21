@@ -2494,6 +2494,7 @@ describe('Transaction resilience: network outage recovery (isolated)', () => {
     // ---- In-memory DB ----
     const txStore: any[] = [];
     const repoMock = {
+      db: { transaction: async (_mode: string, _table: unknown, cb: () => unknown) => cb() },
       transactions: {
         add: jest.fn(async (tx: any) => {
           txStore.push({ ...tx });

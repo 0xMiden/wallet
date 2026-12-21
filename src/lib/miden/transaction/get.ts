@@ -17,6 +17,7 @@ import {
 } from 'lib/miden/db/index-query';
 import * as Repo from 'lib/miden/repo';
 
+import { compareQueuedOrder } from './queue-admission-diagnostics';
 import { findAdoptableShortfallRow } from './rotation-funding';
 import { COMPLETED_HOLD_GRACE_SEC, isNoteHoldingRow } from './verdict-rules';
 import { compareAccountIds } from '../activity/utils';
@@ -74,14 +75,14 @@ const getTransactionsInStatuses = async (statuses: ITransactionStatus[], account
   // stable sort falls back to Dexie's primary-key order over random `uuid()`s. Without
   // this, the queue a caller reads here could be ordered differently from the order the
   // loop will actually process.
-  txs.sort((tx1, tx2) => tx1.initiatedAt - tx2.initiatedAt || (tx1.queuedSeq ?? 0) - (tx2.queuedSeq ?? 0));
+  txs.sort(compareQueuedOrder);
 
   return txs;
 };
 
 export const getTransactionsInProgress = async (): Promise<Transaction[]> => {
   const txs = await readByStatusIndex([ITransactionStatus.GeneratingTransaction]);
-  txs.sort((tx1, tx2) => tx1.initiatedAt - tx2.initiatedAt || (tx1.queuedSeq ?? 0) - (tx2.queuedSeq ?? 0));
+  txs.sort(compareQueuedOrder);
   return txs;
 };
 

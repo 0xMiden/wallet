@@ -1449,3 +1449,66 @@ it('falls back to cached or unavailable head-of-line blocker when the live in-pr
     clock.mockRestore();
   }
 });
+
+it('does not mutate a row cancelled without Retry during importAllNotes', async () => {
+  const now = Math.floor(Date.now() / 1000);
+  const waiting = row({
+    id: 'cancelled-without-retry',
+    status: ITransactionStatus.Queued,
+    initiatedAt: now - 1,
+    queuedSeq: 1
+  });
+  await Repo.transactions.put(waiting);
+  await Repo.transactions.put(row({ id: 'active-during-cancel', processingStartedAt: now }));
+  mockImportAllNotes.mockImplementationOnce(async () => {
+    await cancelTransaction(waiting, USER_CANCELLED_TRANSACTION_REASON);
+  });
+  await generateTransactionsLoop(async () => new Uint8Array(), false, {
+    getAccounts: async () => [],
+    getPublicKeyForCommitment: async () => '',
+    signWord: async () => ''
+  });
+  await new Promise<void>(resolve => setTimeout(resolve, 0));
+  const cancelled = await Repo.transactions.get(waiting.id);
+  expect(cancelled?.status).toBe(ITransactionStatus.Failed);
+  expect(cancelled?.queueSighting).toBeUndefined();
+  expect(cancelled?.headOfLineType).toBeUndefined();
+});
+
+it('skips switch-signature-scheme as a live head-of-line blocker when canFinalizeSignatureSwitch is false', async () => {
+  const now = Math.floor(Date.now() / 1000);
+  const switchRow = row({
+    id: 'hol-switch-ineligible',
+    type: 'switch-signature-scheme',
+    status: ITransactionStatus.Queued,
+    initiatedAt: now - 95_000,
+    queuedSeq: 1
+  });
+  const starved = row({
+    id: 'hol-starved-behind-switch',
+    type: 'send',
+    status: ITransactionStatus.Queued,
+    initiatedAt: now - 90_000,
+    queuedSeq: 2,
+    queueSighting: 'not_reached',
+    queueSightingAt: now - 90_000,
+    queueSightingSeq: 2,
+    headOfLineType: 'tx_swap',
+    headOfLineStatus: 'generating',
+    headOfLineStage: 'proving'
+  });
+  await Repo.transactions.bulkPut([switchRow, starved]);
+  const clock = jest.spyOn(Date, 'now').mockReturnValue(now * 1000);
+  try {
+    await cancelStaleQueuedTransactions(undefined, false);
+    const starvedReport = report.mock.calls.find(([arg]) => arg.type === 'send')?.[0];
+    expect(starvedReport?.headOfLine).toEqual({
+      type: 'tx_swap',
+      status: 'generating',
+      stage: 'proving',
+      ageBucket: 'unavailable'
+    });
+  } finally {
+    clock.mockRestore();
+  }
+});
