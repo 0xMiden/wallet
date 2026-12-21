@@ -162,15 +162,25 @@ export const INJECTION_SCRIPT = `
   }
 
   // Handle response from native app
+  const prevResponseHandler = window.__midenWalletResponse;
   window.__midenWalletResponse = function(responseStr) {
     try {
       const response = typeof responseStr === 'string' ? JSON.parse(responseStr) : responseStr;
-      if (!response || typeof response !== 'object') return;
+      if (!response || typeof response !== 'object') {
+        if (typeof prevResponseHandler === 'function') prevResponseHandler(responseStr);
+        return;
+      }
       const { type, payload, reqId, error } = response;
-      if (typeof reqId !== 'string') return;
+      if (typeof reqId !== 'string') {
+        if (typeof prevResponseHandler === 'function') prevResponseHandler(responseStr);
+        return;
+      }
 
       const pending = pendingRequests.get(reqId);
-      if (!pending) return;
+      if (!pending) {
+        if (typeof prevResponseHandler === 'function') prevResponseHandler(responseStr);
+        return;
+      }
 
       pendingRequests.delete(reqId);
 
@@ -615,12 +625,14 @@ export const SHIELD_INJECTION_SCRIPT = `
       if (response && typeof response === 'object' && typeof response.reqId === 'string') {
         const pending = shieldPending.get(response.reqId);
         if (pending) {
+          clearTimeout(pending.timer);
           shieldPending.delete(response.reqId);
           if (response.type === 'MIDEN_PAGE_ERROR_RESPONSE' || response.error) {
             const rawErr = response.error || response.payload || 'Burner Shield error';
             const msg = typeof rawErr === 'string' ? rawErr : (rawErr && rawErr.message) || 'Burner Shield error';
             const err = new Error(msg);
             if (rawErr && typeof rawErr.code === 'number') err.code = rawErr.code;
+            if (rawErr && rawErr.data !== undefined) err.data = rawErr.data;
             pending.reject(err);
           } else {
             pending.resolve(response.payload);
@@ -639,14 +651,20 @@ export const SHIELD_INJECTION_SCRIPT = `
   function request(payload) {
     return new Promise((resolve, reject) => {
       const reqId = shieldPrefix + (++shieldRequestId);
-      shieldPending.set(reqId, { resolve, reject });
-      sendShieldToNative('MIDEN_PAGE_REQUEST', payload, reqId);
-      setTimeout(() => {
+      const timer = setTimeout(() => {
         if (shieldPending.has(reqId)) {
           shieldPending.delete(reqId);
           reject(new Error('Request timeout'));
         }
       }, 300000);
+      shieldPending.set(reqId, { resolve, reject, timer });
+      try {
+        sendShieldToNative('MIDEN_PAGE_REQUEST', payload, reqId);
+      } catch (err) {
+        clearTimeout(timer);
+        shieldPending.delete(reqId);
+        reject(err);
+      }
     });
   }
 
@@ -658,14 +676,18 @@ export const SHIELD_INJECTION_SCRIPT = `
   });
   const shieldEvents = new ShieldEventEmitter();
   const shieldProvider = Object.freeze({
+    isBreadShield: true,
     on: function(event, listener) {
-      return shieldEvents.on(event, listener);
+      shieldEvents.on(event, listener);
+      return shieldProvider;
     },
     removeListener: function(event, listener) {
       shieldEvents.off(event, listener);
+      return shieldProvider;
     },
     off: function(event, listener) {
       shieldEvents.off(event, listener);
+      return shieldProvider;
     },
     request: async function(args) {
       const method = args && args.method;
@@ -704,8 +726,8 @@ export const SHIELD_INJECTION_SCRIPT = `
     window.addEventListener('eip6963:requestProvider', announceShield);
   }
   window.__breadShieldDispatchEvent = function(event, args) {
-    if (typeof event === 'string') {
-      shieldEvents.emit.apply(shieldEvents, [event].concat(Array.isArray(args) ? args : []));
+    if (typeof event === 'string' && Array.isArray(args)) {
+      shieldEvents.emit.apply(shieldEvents, [event].concat(args));
     }
   };
   announceShield();

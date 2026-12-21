@@ -105,4 +105,63 @@ describe('shieldWindowProvider (EIP-6963)', () => {
       postSpy.mockRestore();
     }
   });
+
+  it('times out hanging requests after 300s, clears timers on settle, and validates method/origin/off', async () => {
+    jest.useFakeTimers({ doNotFake: ['queueMicrotask'] });
+    const deleteSpy = jest.spyOn(Map.prototype, 'delete');
+    const postSpy = jest.spyOn(window, 'postMessage').mockImplementation((msg: any) => {
+      if (msg?.payload?.method === 'eth_chainId') {
+        queueMicrotask(() => {
+          window.dispatchEvent(
+            new MessageEvent('message', {
+              source: window,
+              data: { type: MidenPageMessageType.Response, reqId: msg.reqId, payload: { result: '0x2105' } }
+            })
+          );
+        });
+      }
+      if (msg?.payload?.method === 'eth_throwClone') {
+        throw new DOMException('clone failed', 'DataCloneError');
+      }
+    });
+
+    try {
+      const provider = createShieldWindowProvider(() => 'https://dapp.example');
+      expect(provider.isBreadShield).toBe(true);
+
+      await expect(provider.request({ method: '' })).rejects.toMatchObject({ code: -32602 });
+
+      const opaqueProvider = createShieldWindowProvider(() => 'null');
+      await expect(opaqueProvider.request({ method: 'eth_chainId' })).rejects.toMatchObject({ code: 4100 });
+
+      const hanging = provider.request({ method: 'eth_blockNumber' });
+      expect(jest.getTimerCount()).toBe(1);
+      jest.advanceTimersByTime(300_000);
+      await expect(hanging).rejects.toMatchObject({ code: 4900, message: 'Burner Shield request timed out' });
+      expect(jest.getTimerCount()).toBe(0);
+      expect(deleteSpy).toHaveBeenCalled();
+
+      await expect(provider.request({ method: 'eth_chainId' })).resolves.toBe('0x2105');
+      expect(jest.getTimerCount()).toBe(0);
+
+      await expect(provider.request({ method: 'eth_throwClone' })).rejects.toThrow('clone failed');
+      expect(jest.getTimerCount()).toBe(0);
+
+      const seen: unknown[] = [];
+      const listener = (val: unknown) => seen.push(val);
+      expect(provider.on('chainChanged', listener)).toBe(provider);
+      expect(provider.off('chainChanged', listener)).toBe(provider);
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          source: window,
+          data: { type: 'MIDEN_SHIELD_EVENT', event: 'chainChanged', args: ['0xa4b1'] }
+        })
+      );
+      expect(seen).toEqual([]);
+    } finally {
+      deleteSpy.mockRestore();
+      postSpy.mockRestore();
+      jest.useRealTimers();
+    }
+  });
 });

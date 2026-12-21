@@ -14,12 +14,14 @@ const SHIELD_PROVIDER_INFO = Object.freeze({
 });
 
 const SHIELD_EVENT_MESSAGE_TYPE = 'MIDEN_SHIELD_EVENT';
+const SHIELD_REQUEST_TIMEOUT_MS = 300_000;
 
 export interface ShieldWindowProviderObject {
   readonly isBreadShield: true;
   request(args: { method: string; params?: unknown }): Promise<unknown>;
   on(event: string, listener: (...args: unknown[]) => void): this;
   removeListener(event: string, listener: (...args: unknown[]) => void): this;
+  off(event: string, listener: (...args: unknown[]) => void): this;
 }
 
 class ShieldWindowRpcError extends Error {
@@ -56,7 +58,10 @@ function parseRpcError(payload: unknown): Error {
 
 export function createShieldWindowProvider(targetOriginResolver?: () => string): ShieldWindowProviderObject {
   const listeners = new Map<string, Set<(...args: unknown[]) => void>>();
-  const pending = new Map<string, { resolve: (v: unknown) => void; reject: (err: Error) => void }>();
+  const pending = new Map<
+    string,
+    { resolve: (v: unknown) => void; reject: (err: Error) => void; timer: ReturnType<typeof setTimeout> }
+  >();
 
   const emit = (event: string, ...args: unknown[]) => {
     const set = listeners.get(event);
@@ -84,6 +89,7 @@ export function createShieldWindowProvider(targetOriginResolver?: () => string):
       ) {
         const entry = pending.get(data.reqId);
         if (!entry) return;
+        clearTimeout(entry.timer);
         pending.delete(data.reqId);
         if (data.type === MidenPageMessageType.ErrorResponse) {
           entry.reject(parseRpcError(data.payload));
@@ -106,7 +112,7 @@ export function createShieldWindowProvider(targetOriginResolver?: () => string):
   const provider: ShieldWindowProviderObject = {
     isBreadShield: true,
     request(args) {
-      if (!args || typeof args.method !== 'string') {
+      if (!args || typeof args.method !== 'string' || !args.method) {
         return Promise.reject(new ShieldWindowRpcError(-32602, 'EIP-1193 request requires method string'));
       }
       const reqId = nextReqId();
@@ -114,9 +120,18 @@ export function createShieldWindowProvider(targetOriginResolver?: () => string):
         targetOriginResolver?.() ??
         (typeof window !== 'undefined' && window.location?.origin && window.location.origin !== 'null'
           ? window.location.origin
-          : '*');
+          : '');
+      if (!targetOrigin || targetOrigin === 'null') {
+        return Promise.reject(new ShieldWindowRpcError(4100, 'Burner Shield is unavailable on opaque origins'));
+      }
       return new Promise((resolve, reject) => {
-        pending.set(reqId, { resolve, reject });
+        const timer = setTimeout(() => {
+          const entry = pending.get(reqId);
+          if (!entry) return;
+          pending.delete(reqId);
+          entry.reject(new ShieldWindowRpcError(4900, 'Burner Shield request timed out'));
+        }, SHIELD_REQUEST_TIMEOUT_MS);
+        pending.set(reqId, { resolve, reject, timer });
         try {
           window.postMessage(
             {
@@ -127,6 +142,7 @@ export function createShieldWindowProvider(targetOriginResolver?: () => string):
             targetOrigin
           );
         } catch (err) {
+          clearTimeout(timer);
           pending.delete(reqId);
           reject(err);
         }
@@ -142,6 +158,10 @@ export function createShieldWindowProvider(targetOriginResolver?: () => string):
       return provider;
     },
     removeListener(event, listener) {
+      listeners.get(event)?.delete(listener);
+      return provider;
+    },
+    off(event, listener) {
       listeners.get(event)?.delete(listener);
       return provider;
     }

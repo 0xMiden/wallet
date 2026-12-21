@@ -1702,7 +1702,10 @@ describe('Burner Shield EIP-6963 announcer', () => {
 
     const accountEvents: unknown[] = [];
     const chainEvents: unknown[] = [];
-    announced[0]!.provider.on('accountsChanged', (accounts: unknown) => accountEvents.push(accounts));
+    expect(announced[0]!.provider.isBreadShield).toBe(true);
+    expect(announced[0]!.provider.on('accountsChanged', (accounts: unknown) => accountEvents.push(accounts))).toBe(
+      announced[0]!.provider
+    );
     announced[0]!.provider.on('chainChanged', (chainId: unknown) => chainEvents.push(chainId));
 
     expect(typeof win.__breadShieldDispatchEvent).toBe('function');
@@ -1711,7 +1714,51 @@ describe('Burner Shield EIP-6963 announcer', () => {
     win.__breadShieldDispatchEvent?.('accountsChanged', 'not-an-array');
     win.__breadShieldDispatchEvent?.(123, [['0x2222222222222222222222222222222222222222']]);
 
-    expect(accountEvents).toEqual([['0x1111111111111111111111111111111111111111'], undefined]);
+    expect(accountEvents).toEqual([['0x1111111111111111111111111111111111111111']]);
     expect(chainEvents).toEqual(['0x2105']);
+    expect(jest.getTimerCount()).toBe(0);
+  });
+
+  it('chains response handlers when SHIELD_INJECTION_SCRIPT runs before INJECTION_SCRIPT and preserves error data', async () => {
+    const win = makeWindow();
+    const listeners = new Map<string, Array<(evt: any) => void>>();
+    const addListener = (type: string, cb: (evt: any) => void) => {
+      const list = listeners.get(type) ?? [];
+      list.push(cb);
+      listeners.set(type, list);
+    };
+    win.addEventListener = addListener;
+    win.dispatchEvent = (evt: any) => {
+      for (const cb of listeners.get(evt.type) ?? []) cb(evt);
+      return true;
+    };
+    const announced: Array<{ provider: any }> = [];
+    addListener('eip6963:announceProvider', (e: any) => {
+      announced.push(e.detail);
+    });
+
+    // Reverse order: Shield script injected before main Miden script.
+    injectShield(win);
+    inject(win);
+
+    const shieldReq = announced[0]!.provider.request({ method: 'eth_chainId' });
+    const shieldId = lastMessage(win).reqId;
+    respond(win, shieldId, { type: 'MIDEN_PAGE_RESPONSE', payload: { result: '0xa4b1' } });
+    await expect(shieldReq).resolves.toBe('0xa4b1');
+    expect(jest.getTimerCount()).toBe(0);
+
+    const errReq = announced[0]!.provider.request({ method: 'eth_sendTransaction', params: [{}] });
+    const errId = lastMessage(win).reqId;
+    respond(win, errId, {
+      type: 'MIDEN_PAGE_RESPONSE',
+      payload: { error: { code: -32000, message: 'reverted', data: '0xdeadbeef' } }
+    });
+    await expect(errReq).rejects.toMatchObject({ code: -32000, message: 'reverted', data: '0xdeadbeef' });
+    expect(jest.getTimerCount()).toBe(0);
+
+    const midenReq = win.midenWallet.requestAssets();
+    const midenId = lastMessage(win).reqId;
+    respond(win, midenId, { type: 'MIDEN_PAGE_RESPONSE', payload: { assets: ['M'] } });
+    await expect(midenReq).resolves.toEqual({ assets: ['M'] });
   });
 });
