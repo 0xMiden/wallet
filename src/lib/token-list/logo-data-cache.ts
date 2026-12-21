@@ -397,37 +397,12 @@ export function hydratePersistedTokenLogos(networkName: string): Promise<void> {
           }
           const existingWarm = uriToDataUrl.get(logo.uri);
           const replaceWarm = warmHydratedUris.has(logo.uri) && existingWarm !== logo.dataUrl;
-          // Free unpromoted warm-only slots before inserting a persisted entry, never evicting promoted entries.
-          if (!uriToDataUrl.has(logo.uri) || replaceWarm) {
-            const neededDelta =
-              existingWarm !== undefined ? logo.dataUrl.length - existingWarm.length : logo.dataUrl.length;
-            while (
-              (!uriToDataUrl.has(logo.uri) && uriToDataUrl.size >= MAX_CACHED_SIDEBAR_LOGOS) ||
-              totalDataUrlChars + neededDelta > MAX_TOTAL_LOGO_DATA_URL_CHARS
-            ) {
-              const victim = warmHydratedUris.values().next().value;
-              if (victim === undefined) break;
-              if (victim === logo.uri) {
-                warmHydratedUris.delete(victim);
-                const victimBytes = uriToDataUrl.get(victim);
-                if (victimBytes !== undefined) {
-                  uriToDataUrl.delete(victim);
-                  totalDataUrlChars -= victimBytes.length;
-                }
-                continue;
-              }
-              deleteCachedUri(victim, false);
-            }
-            if (replaceWarm && existingWarm !== undefined) {
-              const postReplaceChars = totalDataUrlChars - (uriToDataUrl.has(logo.uri) ? existingWarm.length : 0);
-              if (postReplaceChars + logo.dataUrl.length <= MAX_TOTAL_LOGO_DATA_URL_CHARS) {
-                uriToDataUrl.delete(logo.uri);
-                warmHydratedUris.delete(logo.uri);
-                totalDataUrlChars = postReplaceChars;
-              } else {
-                continue;
-              }
-            }
+          if (replaceWarm && existingWarm !== undefined) {
+            const postReplaceChars = totalDataUrlChars - existingWarm.length;
+            if (postReplaceChars + logo.dataUrl.length > MAX_TOTAL_LOGO_DATA_URL_CHARS) continue;
+            uriToDataUrl.delete(logo.uri);
+            warmHydratedUris.delete(logo.uri);
+            totalDataUrlChars = postReplaceChars;
           }
           const { stored: ok, changed: entryChanged } = storeCachedLogo(
             networkName,
