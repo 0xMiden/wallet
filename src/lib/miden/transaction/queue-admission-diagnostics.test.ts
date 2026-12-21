@@ -122,6 +122,18 @@ it('tracks only closed loop idle reasons and ignores unlisted values', () => {
 it('orders queued rows, filters switch-signature-scheme when disallowed, and scopes local blocker keys', () => {
   expect(compareQueuedOrder({ initiatedAt: 10, queuedSeq: 2 }, { initiatedAt: 10, queuedSeq: 1 })).toBeGreaterThan(0);
   expect(compareQueuedOrder({ initiatedAt: 9, queuedSeq: 9 }, { initiatedAt: 10, queuedSeq: 1 })).toBeLessThan(0);
+  const a = { initiatedAt: 100, queuedSeq: 1 };
+  const b = { initiatedAt: Number.NaN, queuedSeq: 2 };
+  const c = { initiatedAt: 50, queuedSeq: 3 };
+  expect(compareQueuedOrder(a, b)).toBeLessThan(0);
+  expect(compareQueuedOrder(b, c)).toBeGreaterThan(0);
+  expect(compareQueuedOrder(a, c)).toBeGreaterThan(0);
+  expect(
+    compareQueuedOrder({ initiatedAt: Number.NaN, queuedSeq: undefined }, { initiatedAt: 1000, queuedSeq: 5 })
+  ).toBeGreaterThan(0);
+  expect(
+    compareQueuedOrder({ initiatedAt: 10, queuedSeq: Number.NaN }, { initiatedAt: 10, queuedSeq: 5 })
+  ).toBeGreaterThan(0);
   const switchRow = { status: 0 as const, type: 'switch-signature-scheme' as const };
   expect(isQueuedRowEligible(switchRow, 100, false)).toBe(false);
   expect(isQueuedRowEligible(switchRow, 100, true)).toBe(true);

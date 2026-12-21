@@ -30,12 +30,20 @@ export function recordQueueLoopIdleReason(reason: QueueLoopIdleReason): void {
 export function peekQueueLoopIdleReason(): QueueLoopIdleReason {
   return lastLoopIdleReason;
 }
+const compareFiniteFirst = (a: number, b: number): number => {
+  const aFinite = Number.isFinite(a);
+  const bFinite = Number.isFinite(b);
+  if (aFinite !== bFinite) return aFinite ? -1 : 1;
+  return aFinite ? a - b : 0;
+};
 /** FIFO order shared by queue queries, the processing loop, and stale-queue head-of-line checks. */
 export function compareQueuedOrder(
   tx1: Pick<ITransaction, 'initiatedAt' | 'queuedSeq'>,
   tx2: Pick<ITransaction, 'initiatedAt' | 'queuedSeq'>
 ): number {
-  return tx1.initiatedAt - tx2.initiatedAt || (tx1.queuedSeq ?? 0) - (tx2.queuedSeq ?? 0);
+  return (
+    compareFiniteFirst(tx1.initiatedAt, tx2.initiatedAt) || compareFiniteFirst(tx1.queuedSeq ?? 0, tx2.queuedSeq ?? 0)
+  );
 }
 /**
  * Whether a Queued row is eligible to run at `nowSec`. When `canFinalizeSignatureSwitch` is explicitly `false`,

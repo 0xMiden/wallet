@@ -996,11 +996,24 @@ type QueueSightingUpdate = {
   blocker?: HeadOfLineBlockerSummary;
 };
 
+const blockerFieldsChanged = (
+  row: QueueSightingRow,
+  observation: 'not_reached' | 'in_progress_gate',
+  blocker: HeadOfLineBlockerSummary
+): boolean => {
+  if (row.headOfLineType !== blocker.type || row.headOfLineStatus !== blocker.status) return true;
+  if (observation === 'not_reached') return row.headOfLineStage !== blocker.stage;
+  return peekHeadOfLineBlockerKey(row, observation) !== blocker.key && row.headOfLineStage !== blocker.stage;
+};
+
 /**
- * Persist queued sighting upgrades (and head-of-line type/status changes for `not_reached` or `in_progress_gate`)
+ * Persist queued sighting upgrades (and head-of-line blocker changes for `not_reached` or `in_progress_gate`)
  * in one read-write transaction. Only rows still in `Queued` at the matching `(initiatedAt, queuedSeq)` incarnation
- * are modified, so concurrently cancelled, expired, or retried rows are never touched. Stage-only advances on the
- * same blocker type/status do not rewrite every queued row because expiry reads the live in-progress stage.
+ * are modified, so concurrently cancelled, expired, or retried rows are never touched. For `not_reached`, stage
+ * changes refresh whenever the persisted stage differs; for `in_progress_gate`, intra-run stage-only advances on
+ * the same blocker are skipped to limit write churn (so its cached fallback may reflect an earlier stage if the
+ * blocker exits before expiry). Rotating blockers whose persisted `(type, status, stage)` already match refresh
+ * only the in-memory `blockerKeys` entry without issuing an IndexedDB write.
  */
 const persistQueueSightings = (updates: readonly QueueSightingUpdate[]): void => {
   const pending = updates.filter(({ row, observation, blocker }) => {
@@ -1009,15 +1022,13 @@ const persistQueueSightings = (updates: readonly QueueSightingUpdate[]): void =>
     const sameIncarnation = row.queueSightingAt === row.initiatedAt && row.queueSightingSeq === (row.queuedSeq ?? null);
     const current = sameIncarnation ? row.queueSighting : undefined;
     const upgraded = upgradedQueueSighting(current, observation);
-    const sameRankBlockerChanged =
-      isBlockedLook &&
-      blocker !== undefined &&
-      sameIncarnation &&
-      current === observation &&
-      (row.headOfLineType !== blocker.type ||
-        row.headOfLineStatus !== blocker.status ||
-        peekHeadOfLineBlockerKey(row, observation) !== blocker.key);
-    return upgraded !== undefined || sameRankBlockerChanged;
+    if (upgraded !== undefined) return true;
+    if (!isBlockedLook || blocker === undefined || !sameIncarnation || current !== observation) return false;
+    if (blockerFieldsChanged(row, observation, blocker)) return true;
+    if (observation === 'in_progress_gate' && peekHeadOfLineBlockerKey(row, observation) !== blocker.key) {
+      recordHeadOfLineBlockerKey(row, observation, blocker.key);
+    }
+    return false;
   });
   if (pending.length === 0) return;
   const committedKeys: Array<{
@@ -1049,10 +1060,19 @@ const persistQueueSightings = (updates: readonly QueueSightingUpdate[]): void =>
           (next !== undefined ||
             (storedSameIncarnation &&
               storedCurrent === observation &&
-              (stored.headOfLineType !== blocker.type ||
-                stored.headOfLineStatus !== blocker.status ||
-                peekHeadOfLineBlockerKey(stored, observation) !== blocker.key)));
-        if (!next && !updateBlocker) return false;
+              blockerFieldsChanged(stored, observation, blocker)));
+        if (!next && !updateBlocker) {
+          if (
+            observation === 'in_progress_gate' &&
+            blocker !== undefined &&
+            storedSameIncarnation &&
+            storedCurrent === observation &&
+            peekHeadOfLineBlockerKey(stored, observation) !== blocker.key
+          ) {
+            committedKeys.push({ row, observation, key: blocker.key });
+          }
+          return false;
+        }
         if (next) {
           stored.queueSighting = next;
           stored.queueSightingAt = initiatedAt;
@@ -6846,7 +6866,8 @@ const recordLastLapOutcome = (reason: QueueLoopIdleReason): void => {
 export const generateTransactionsLoop = async (
   signCallback: (publicKey: string, signingInputs: string) => Promise<Uint8Array>,
   useWorker: boolean = true,
-  guardianProvider: GuardianAccountProvider
+  guardianProvider: GuardianAccountProvider,
+  priorLoopIdleReason: QueueLoopIdleReason = lastLapOutcome
 ): Promise<boolean | 'requeued' | void> => {
   const canFinalizeSignatureSwitch = guardianProvider.finalizeSignatureSwitch !== undefined;
   await cancelStuckTransactions();
@@ -6854,7 +6875,7 @@ export const generateTransactionsLoop = async (
   await cancelStaleQueuedTransactions(rows => {
     admissionMembers = rows;
     pruneQueueAdmission(rows);
-  }, lastLapOutcome);
+  }, priorLoopIdleReason);
 
   // Import any notes needed for queued transactions.
   //
@@ -7144,13 +7165,14 @@ export const safeGenerateTransactionsLoop = async (
         recordQueueLoopIdleReason('lock_held');
         return 'idle';
       }
+      const priorIdleReason = peekQueueLoopIdleReason();
       const { getWalletStorageFailure } = await import('../storage-health');
       if (await getWalletStorageFailure()) {
         recordLastLapOutcome('storage_unavailable');
         return 'idle';
       }
 
-      const result = await generateTransactionsLoop(signCallback, useWorker, guardianProvider);
+      const result = await generateTransactionsLoop(signCallback, useWorker, guardianProvider, priorIdleReason);
       if (peekQueueLoopIdleReason() === 'lock_held') recordQueueLoopIdleReason(lastLapOutcome);
       if (result === true) return 'processed';
       if (result === 'requeued') return 'requeued';

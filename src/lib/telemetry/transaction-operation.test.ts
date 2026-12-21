@@ -35,6 +35,8 @@ describe('naming the operation a transaction row represents', () => {
     // caller can reach this through the type system, and the wallet still has to
     // survive it.
     expect(operationOfType('teleport' as ITransactionType)).toBe('tx_other');
+    expect(operationOfType('constructor' as ITransactionType)).toBe('tx_other');
+    expect(operationOfType('toString' as ITransactionType)).toBe('tx_other');
   });
 });
 
