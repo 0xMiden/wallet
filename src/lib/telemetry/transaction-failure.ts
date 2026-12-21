@@ -1,5 +1,6 @@
 import { isOperationAbortedError, OFFSCREEN_TRANSPORT_REASONS } from 'lib/miden/back/offscreen-codec';
 import type { ITransactionStage, ITransactionType } from 'lib/miden/db/types';
+import { classifyKernelProgramDiagnostics } from 'lib/miden/sdk/kernel-program-error';
 import {
   causeChain,
   DATA_STORE_ERROR_TEXT,
@@ -37,6 +38,7 @@ import { resolveTelemetryContext } from './context';
 import { captureCrash } from './crash';
 import { annotateCrash, errorChain, snapshotCrashDiagnostics } from './crash-diagnostics';
 import { annotateGuardianProving, snapshotGuardianProving } from './guardian-proving-diagnostics';
+import { annotateKernelProgram, snapshotKernelProgram } from './kernel-program-diagnostics';
 import { transferOffscreenDeadline } from './offscreen-deadline-diagnostics';
 import {
   annotateProofFreshnessUnknown,
@@ -1308,6 +1310,10 @@ export function reportTransactionFailure(failure: TransactionFailure): void {
       annotateProofFreshnessUnknown(report, snapshotProofFreshnessUnknown(failure.error));
     if (reason === 'stale_proof') annotateStaleProof(report, snapshotStaleProof(failure.error));
     annotateGuardianProving(report, snapshotGuardianProving(failure.error));
+    if (reason === undefined && identity === `${coined('transaction_execution_failed')}; cause kernel_program`) {
+      const kernelProgram = snapshotKernelProgram(failure.error) ?? classifyKernelProgramDiagnostics(failure.error);
+      if (kernelProgram !== undefined) annotateKernelProgram(report, kernelProgram);
+    }
     if (identity.startsWith('offscreen_aborted_deadline;')) transferOffscreenDeadline(failure.error, report);
     // An unknown outcome's message names these two. A refusal's cannot, or each answer would split its Sentry issue.
     const refused = parsedRefusal !== undefined;

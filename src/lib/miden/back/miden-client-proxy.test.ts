@@ -6891,4 +6891,150 @@ describe('MidenClientProxy - a deadline re-armed or blocked while its close wait
       expect(snapshotPreflightSyncError(await p)).toBeUndefined();
     }
   });
+
+  it('propagates closed errorKernelProgram only for matching write methods, op_id, generic Error, and valid tuples', async () => {
+    const { midenClientProxy } = await loadProxy(true);
+    const { snapshotKernelProgram } = await import('lib/telemetry/kernel-program-diagnostics');
+    const validPayload = { kernelProgramSubcause: 'event_summary_build', kernelProgramEvent: 'signer_request' };
+
+    for (const method of [
+      'newTransaction',
+      'sendTransaction',
+      'consumeNoteId',
+      'swapTransaction',
+      'guardianPipeline'
+    ]) {
+      fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string }) => ({
+        ok: false,
+        op_id: env.op_id,
+        error: 'failed to execute transaction: failed to execute transaction kernel program',
+        errorKernelProgram: validPayload
+      }));
+      const p = midenClientProxy.call(method, [], { deadlineMs: 1000 }).catch((e: unknown) => e);
+      await flush();
+      fireReady();
+      expect(snapshotKernelProgram(await p)).toEqual(validPayload);
+    }
+
+    const rejectedCases: Array<{ method: string; build: (op_id: string) => Record<string, unknown> }> = [
+      {
+        method: 'getAccount',
+        build: op_id => ({ ok: false, op_id, error: 'kernel', errorKernelProgram: validPayload })
+      },
+      {
+        method: 'guardianPipeline',
+        build: () => ({ ok: false, op_id: 'other-op', error: 'kernel', errorKernelProgram: validPayload })
+      },
+      {
+        method: 'guardianPipeline',
+        build: op_id => ({
+          ok: false,
+          op_id,
+          error: 'evicted',
+          errorName: 'WasmClientPoisonedError',
+          errorReason: 'watchdog',
+          errorKernelProgram: validPayload
+        })
+      },
+      {
+        method: 'guardianPipeline',
+        build: op_id => ({
+          ok: false,
+          op_id,
+          error: 'stale',
+          errorName: 'StaleProofError',
+          errorKernelProgram: validPayload
+        })
+      },
+      {
+        method: 'guardianPipeline',
+        build: op_id => ({
+          ok: false,
+          op_id,
+          error: 'custom named error',
+          errorName: 'CustomKernelError',
+          errorKernelProgram: validPayload
+        })
+      },
+      {
+        method: 'guardianPipeline',
+        build: op_id =>
+          Object.assign(Object.create({ errorName: 'InheritedError' }), {
+            ok: false,
+            op_id,
+            error: 'kernel',
+            errorKernelProgram: validPayload
+          })
+      },
+      {
+        method: 'newTransaction',
+        build: op_id => ({
+          ok: false,
+          op_id,
+          error: 'kernel',
+          errorKernelProgram: { kernelProgramSubcause: 'divide_by_zero', kernelProgramEvent: 'signer_request' }
+        })
+      },
+      {
+        method: 'consumeNoteId',
+        build: op_id => ({
+          ok: false,
+          op_id,
+          error: 'kernel',
+          errorKernelProgram: { ...validPayload, extra: 'nope' }
+        })
+      },
+      {
+        method: 'sendTransaction',
+        build: op_id =>
+          Object.assign(Object.create({ errorKernelProgram: validPayload }), {
+            ok: false,
+            op_id,
+            error: 'kernel'
+          })
+      },
+      {
+        method: 'swapTransaction',
+        build: op_id => {
+          const response = { ok: false, op_id, error: 'kernel' };
+          Object.defineProperty(response, 'errorKernelProgram', {
+            enumerable: true,
+            get: () => {
+              throw new Error('getter boom');
+            }
+          });
+          return response;
+        }
+      }
+    ];
+    for (const { method, build } of rejectedCases) {
+      fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string }) => build(env.op_id));
+      const p = midenClientProxy
+        .call(method, method === 'getAccount' ? ['acc'] : [], { deadlineMs: 1000 })
+        .catch((e: unknown) => e);
+      await flush();
+      fireReady();
+      expect(snapshotKernelProgram(await p)).toBeUndefined();
+    }
+
+    let getterCalls = 0;
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string }) => {
+      const response = { ok: false, op_id: env.op_id, error: 'kernel' };
+      Object.defineProperty(response, 'errorKernelProgram', {
+        enumerable: true,
+        get: () => {
+          getterCalls += 1;
+          return validPayload;
+        }
+      });
+      return response;
+    });
+    const getterPromise = midenClientProxy.call('swapTransaction', [], { deadlineMs: 1000 }).catch((e: unknown) => e);
+    await flush();
+    fireReady();
+    const getterError = (await getterPromise) as Error;
+    expect(getterCalls).toBe(0);
+    expect(getterError.message).toContain("Offscreen call 'swapTransaction' failed: kernel");
+    expect(snapshotKernelProgram(getterError)).toBeUndefined();
+  });
 });

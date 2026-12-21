@@ -44,6 +44,7 @@ import {
   DIAGNOSTIC_STEP_OUTCOMES,
   DIAGNOSTIC_STEPS
 } from './diagnostic-log-contract';
+import { KERNEL_PROGRAM_EVENTS, KERNEL_PROGRAM_SUBCAUSES } from './kernel-program-diagnostics';
 import {
   PROOF_FRESHNESS_ATTEMPTS,
   PROOF_FRESHNESS_ERROR_CLASSES,
@@ -286,7 +287,9 @@ it.each<[string, readonly string[]]>([
   ['submitLeg', SUBMIT_LEG_BUCKETS],
   ['stateConflictKind', STATE_CONFLICT_KINDS],
   ['concurrentActiveTx', CONCURRENT_ACTIVE_TX_STATES],
-  ['recentStateConflict', RECENT_STATE_CONFLICT_STATES]
+  ['recentStateConflict', RECENT_STATE_CONFLICT_STATES],
+  ['kernelProgramSubcause', KERNEL_PROGRAM_SUBCAUSES],
+  ['kernelProgramEvent', KERNEL_PROGRAM_EVENTS]
 ])('documents the exact closed submit report values for %s', (field, values) => {
   expect(new Set(listedAfter(crashReportPolicy(), field))).toEqual(new Set(values));
 });
@@ -303,6 +306,8 @@ it('sends the closed submit report under names and values the default scrub leav
     'concurrentActiveTx',
     'recentStateConflict',
     'preflightSyncErrorClass',
+    'kernelProgramSubcause',
+    'kernelProgramEvent',
     ...QUEUE_HIDDEN_BUCKETS,
     ...PROOF_WINDOW_BUCKETS,
     ...SUBMIT_HIDDEN_ANSWERS,
@@ -310,7 +315,9 @@ it('sends the closed submit report under names and values the default scrub leav
     ...STATE_CONFLICT_KINDS,
     ...CONCURRENT_ACTIVE_TX_STATES,
     ...RECENT_STATE_CONFLICT_STATES,
-    ...PREFLIGHT_SYNC_ERROR_CLASSES
+    ...PREFLIGHT_SYNC_ERROR_CLASSES,
+    ...KERNEL_PROGRAM_SUBCAUSES,
+    ...KERNEL_PROGRAM_EVENTS
   ];
   expect(sent.filter(text => sensitive.test(text))).toEqual([]);
 });

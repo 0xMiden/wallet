@@ -14,6 +14,7 @@
 // imports below are TYPE-ONLY — erased at compile time, so they pull no module
 // into either bundle and the zero-runtime-dependency rule still holds.
 
+import type { KernelProgramDiagnostics } from 'lib/telemetry/kernel-program-diagnostics';
 import type {
   ProofFreshnessUnknownDiagnostics,
   StaleProofDiagnostics
@@ -243,6 +244,7 @@ export type OffscreenCallResponse =
       errorStaleProof?: StaleProofDiagnostics;
       errorVaultShortfall?: VaultShortfallDiagnostics;
       errorPreflightSyncErrorClass?: PreflightSyncIpcErrorClass;
+      errorKernelProgram?: KernelProgramDiagnostics;
       errorTransactionExecution?: TransactionExecutionDiagnostics;
     };
 

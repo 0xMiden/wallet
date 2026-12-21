@@ -91,6 +91,7 @@ import { COMMIT_WAIT_POLL_INTERVAL_MS } from 'lib/miden/sdk/constants';
 import { dryRunRequest } from 'lib/miden/sdk/dry-run-request';
 import { collectInputNoteDetails } from 'lib/miden/sdk/input-note-detail';
 import { reduceInputNoteSummary } from 'lib/miden/sdk/input-note-summary';
+import { classifyKernelProgramDiagnostics } from 'lib/miden/sdk/kernel-program-error';
 import {
   installLocalProveTransport,
   proveInWorker,
@@ -147,6 +148,7 @@ import { cacheScope, setNativeAssetPublisher } from 'lib/miden-chain/native-asse
 import { withRpcTimeout } from 'lib/miden-chain/rpc-timeout';
 import { assertOneClickDeadline } from 'lib/one-click/deadline';
 import { safeOwnDiagnosticData } from 'lib/telemetry/closed-root-diagnostics';
+import { isKernelProgramOffscreenMethod } from 'lib/telemetry/kernel-program-diagnostics';
 import { snapshotProofFreshnessUnknown, snapshotStaleProof } from 'lib/telemetry/proof-freshness-diagnostics';
 import { snapshotPurchaseBuild } from 'lib/telemetry/purchase-build-diagnostics';
 import { reportProve, setOperationTransport } from 'lib/telemetry/report-operation';
@@ -2093,6 +2095,10 @@ async function handleCall(msg: OffscreenCallRequest, sendResponse: (r?: unknown)
           ? snapshotVaultShortfall(err)
           : undefined,
       errorPreflightSyncErrorClass: msg?.method === 'syncState' ? classifyPreflightSyncError(err) : undefined,
+      errorKernelProgram:
+        isKernelProgramOffscreenMethod(msg?.method) && errorName === undefined
+          ? classifyKernelProgramDiagnostics(err)
+          : undefined,
       errorTransactionExecution: snapshotTransactionExecution(err),
       // The error CLASS, for the classifications that key off it rather than off
       // a code — today `WasmClientPoisonedError` from this realm's own lock

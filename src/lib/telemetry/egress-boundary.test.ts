@@ -3682,3 +3682,46 @@ it('sends only closed state-conflict, preflight-sync, and tx_guardian subtype di
   expect(wireText()).not.toContain(privateAddress);
   expect(leaksIn(wireText())).toEqual([]);
 });
+
+it('sends only closed kernel-program subcause and event diagnostics through the Sentry envelope', async () => {
+  consentOn();
+  const privateHex = '0x' + 'fa'.repeat(32);
+  const privateAddress = 'mtst1qprivatekernel0000000000000';
+  reportTransactionFailure({
+    type: 'execute',
+    stage: 'creating-proposal',
+    error: new Error(
+      `failed to execute transaction: transaction execution failed: failed to execute transaction kernel program:\n  x error during processing of event 'miden::protocol::auth::request' (ID: 999999)\n  \`-> failed to construct transaction summary ${privateHex} ${privateAddress}`
+    )
+  });
+  reportTransactionFailure({
+    type: 'send',
+    stage: 'executing',
+    error: new Error(
+      `failed to execute transaction: transaction execution failed: failed to execute transaction kernel program:\n  x assertion failed with error message: private ${privateHex} ${privateAddress}`
+    )
+  });
+  await flushEgress();
+
+  const events = sentryEvents();
+  expect(events).toHaveLength(2);
+  const first = events[0];
+  const second = events[1];
+  if (first === undefined || second === undefined) throw new Error('Expected two Sentry events');
+  expect(objectAt(objectAt(first, 'extra'), 'walletDiagnostics')).toEqual(
+    expect.objectContaining({
+      kernelProgramSubcause: 'event_summary_build',
+      kernelProgramEvent: 'signer_request'
+    })
+  );
+  expect(objectAt(objectAt(second, 'extra'), 'walletDiagnostics')).toEqual(
+    expect.objectContaining({
+      kernelProgramSubcause: 'assertion_with_message',
+      kernelProgramEvent: 'none'
+    })
+  );
+  expect(wireText()).not.toContain(privateHex);
+  expect(wireText()).not.toContain(privateAddress);
+  expect(wireText()).not.toContain('999999');
+  expect(leaksIn(wireText())).toEqual([]);
+});

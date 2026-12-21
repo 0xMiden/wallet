@@ -29,6 +29,7 @@ import {
   snapshotGuardianProving,
   type GuardianProvingDiagnostics
 } from './guardian-proving-diagnostics';
+import { snapshotKernelProgram, type KernelProgramDiagnostics } from './kernel-program-diagnostics';
 import { snapshotOffscreenDeadlineForCrash, type OffscreenDeadlineDiagnostics } from './offscreen-deadline-diagnostics';
 import {
   snapshotProofFreshnessUnknown,
@@ -214,6 +215,7 @@ export const PAGE_VISIBILITY: readonly PageVisibility[] = ['visible', 'hidden', 
 export type CrashDiagnostics = Partial<
   ProposalCreateDiagnostics &
     GuardianProvingDiagnostics &
+    KernelProgramDiagnostics &
     OffscreenDeadlineDiagnostics &
     ProofFreshnessUnknownDiagnostics &
     StaleProofDiagnostics &
@@ -800,6 +802,8 @@ export function snapshotCrashDiagnostics(error: unknown): CrashDiagnostics {
     'hasPendingSend',
     'consumeNoteCount',
     'guardianProvingSubstep',
+    'kernelProgramSubcause',
+    'kernelProgramEvent',
     'offscreenDeadlineMethod',
     'offscreenDeadlineStage',
     'queueAdmissionObservation',
@@ -826,6 +830,7 @@ export function snapshotCrashDiagnostics(error: unknown): CrashDiagnostics {
   if (snapshot.completionStep === undefined) Object.assign(snapshot, snapshotVaultShortfall(error));
   Object.assign(snapshot, snapshotProofFreshnessUnknown(error), snapshotStaleProof(error));
   Object.assign(snapshot, snapshotGuardianProving(error));
+  Object.assign(snapshot, snapshotKernelProgram(error));
   Object.assign(snapshot, snapshotOffscreenDeadlineForCrash(error));
   Object.assign(snapshot, snapshotTerminalReport(error));
   Object.assign(snapshot, snapshotStateConflictReport(error));
