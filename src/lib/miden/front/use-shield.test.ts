@@ -439,9 +439,9 @@ describe('useShieldTabState', () => {
     await expect(result.current.actions.retireBurner('https://app.uniswap.org')).rejects.toThrow(
       'Burner Shield is disabled'
     );
-    await expect(result.current.actions.updateBurner('https://app.uniswap.org', { dirtyApprovals: true })).rejects.toThrow(
-      'Burner Shield is disabled'
-    );
+    await expect(
+      result.current.actions.updateBurner('https://app.uniswap.org', { dirtyApprovals: true })
+    ).rejects.toThrow('Burner Shield is disabled');
     await expect(result.current.actions.listBurners()).rejects.toThrow('Burner Shield is disabled');
     await expect(result.current.actions.resolveConfirm('id-1', true)).rejects.toThrow('Burner Shield is disabled');
     await expect(result.current.actions.getPendingConfirm('id-1')).rejects.toThrow('Burner Shield is disabled');

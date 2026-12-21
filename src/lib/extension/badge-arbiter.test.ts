@@ -1,9 +1,9 @@
+import { BadgeArbiter } from './badge-arbiter';
+
 const mockIsBurnerShieldEnabled = jest.fn(() => true);
 jest.mock('lib/remote-config/values', () => ({
   isBurnerShieldEnabled: () => mockIsBurnerShieldEnabled()
 }));
-
-import { BadgeArbiter } from './badge-arbiter';
 
 describe('BadgeArbiter', () => {
   const mockSetText = jest.fn();

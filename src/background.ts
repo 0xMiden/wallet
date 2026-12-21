@@ -19,10 +19,10 @@ import { ensurePlatformUnlockStartup } from 'lib/extension/platform-unlock-start
 import { isRewardsUiEnabled } from 'lib/feature-flags';
 import { start } from 'lib/miden/back/main';
 import { shieldBackRouter } from 'lib/miden/back/shield-router';
-import { isBurnerShieldEnabled } from 'lib/remote-config/values';
 import { doSync, setupSyncManager } from 'lib/miden/back/sync-manager';
 import { setupTransactionProcessor } from 'lib/miden/back/transaction-processor';
 import { failInterruptedTransactions } from 'lib/miden/transaction';
+import { isBurnerShieldEnabled } from 'lib/remote-config/values';
 import { registerChromeUpdateListener } from 'lib/update/chrome';
 
 // NOTE: onInstalled and other synchronous MV3 listeners are registered in

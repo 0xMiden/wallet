@@ -13,10 +13,10 @@
  *   CS_ENTRY=addShieldToWindow vite build --config vite.contentScripts.config.ts
  */
 import { resolve } from 'path';
-
-import { devEligibilityOpen } from './src/lib/remote-config/dev-eligibility-open';
 import { defineConfig, type Plugin } from 'vite';
 import { nodePolyfills } from 'vite-plugin-node-polyfills';
+
+import { devEligibilityOpen } from './src/lib/remote-config/dev-eligibility-open';
 
 const pkg = require('./package.json');
 const TARGET_BROWSER = process.env.TARGET_BROWSER ?? 'chrome';
