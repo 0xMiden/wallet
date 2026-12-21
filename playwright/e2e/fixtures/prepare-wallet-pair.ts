@@ -28,10 +28,14 @@ export async function prepareWalletPair<T>(
 export function canonicalizeProfilePath(profile: string): string {
   const maxSymlinkHops = 16;
   let hops = 0;
-  const input = path.isAbsolute(profile) ? profile : path.join(process.cwd(), profile);
-  const parsedRoot = path.parse(input).root;
+  const isAbs = path.isAbsolute(profile);
+  const cwd = isAbs ? '' : process.cwd();
+  const parsedRoot = path.parse(isAbs ? profile : cwd).root;
   let resolved = parsedRoot;
-  const queue = input.slice(parsedRoot.length).split(path.sep).filter(Boolean);
+  const rawParts = isAbs
+    ? profile.slice(parsedRoot.length).split(path.sep)
+    : [...cwd.slice(parsedRoot.length).split(path.sep), ...profile.split(path.sep)];
+  const queue = rawParts.filter(Boolean);
 
   while (queue.length > 0) {
     const segment = queue.shift();

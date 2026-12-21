@@ -89,6 +89,15 @@ describe('canonicalizeProfilePath', () => {
       expect(canonicalizeProfilePath(join(deepLink, 'rel-dangling', 'child'))).toBe(
         canonicalizeProfilePath(join(root, 'deep', 'missing', 'child'))
       );
+
+      const originalCwd = process.cwd();
+      process.chdir(root);
+      try {
+        expect(canonicalizeProfilePath('sub-link/../shared')).toBe(canonicalizeProfilePath(join(root, 'a', 'shared')));
+        expect(canonicalizeProfilePath('sub-link/../shared')).not.toBe(canonicalizeProfilePath(join(root, 'shared')));
+      } finally {
+        process.chdir(originalCwd);
+      }
     } finally {
       await rm(root, { recursive: true, force: true });
     }
