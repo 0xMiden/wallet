@@ -58,6 +58,7 @@ jest.mock('../sdk/miden-client', () => ({
 const mockIsGuardianAccount = jest.fn(async () => false);
 const mockService = {
   guardianEndpoint: 'https://guardian.test',
+  canExecuteViaGuardian: jest.fn(() => false),
   priorCandidateState: jest.fn(async () => 'settled'),
   createConsumeNotesProposal: jest.fn(async () => ({ id: 'prop', nonce: 7 })),
   signAndCreateTransactionRequest: jest.fn(async () => ({
