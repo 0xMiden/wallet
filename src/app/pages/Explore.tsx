@@ -16,6 +16,7 @@ import { WalletPostQuantumBadge } from 'app/templates/WalletPostQuantumBadge';
 import { AssetRow } from 'components/AssetRow';
 import { ConnectivityIssueBanner } from 'components/ConnectivityIssueBanner';
 import { Loader } from 'components/Loader';
+import { SidebarLogoWarmProvider } from 'components/TokenLogo';
 import { AccountsDrawer, AssetListItemSkeleton, BalanceCard, ErrorLine, TextAction } from 'components/ui';
 import { TokenAmount } from 'components/ui/TokenAmount';
 import { playHomeReveal, springs, useMotion, usePreset } from 'lib/animation';
@@ -69,6 +70,8 @@ import { useHideDustTokens } from 'lib/settings/dust';
 import { isAutoConsumeEnabled, isDelegateProofEnabled } from 'lib/settings/helpers';
 import { WalletAccount } from 'lib/shared/types';
 import { isWalletReadyNow, useWalletStore } from 'lib/store';
+import { onTokenLogoCached, resolveCachedLogoDataUrl, snapshotSidebarLogos } from 'lib/token-list/logo-data-cache';
+import { loadTokenLogos, onTokenListUpdated, peekTokenLogos } from 'lib/token-list/runtime';
 import type { PendingNoteValue } from 'lib/wallet-prompts';
 import { navigate } from 'lib/woozie';
 import { PendingDepositHomeRow } from 'screens/deposit-flow/PendingDepositHomeRow';
@@ -580,9 +583,13 @@ function SidebarHomePublisher({
       ) {
         return;
       }
-      const visual = captureSidebarVisual(view, chrome.runtime.getURL(''));
+      const networkName = getEffectiveNetworkName();
+      const logos = snapshotSidebarLogos(networkName, peekTokenLogos(networkName));
+      const activeDataUrls = new Set(Object.values(logos ?? {}).map(entry => entry.dataUrl));
+      const visual = captureSidebarVisual(view, chrome.runtime.getURL(''), resolveCachedLogoDataUrl, value =>
+        activeDataUrls.has(value)
+      );
       if (visual) {
-        const networkName = getEffectiveNetworkName();
         const perpsState = typeof usePerpsStore?.getState === 'function' ? usePerpsStore.getState() : undefined;
         const predState =
           typeof usePredictionsStore?.getState === 'function' ? usePredictionsStore.getState() : undefined;
@@ -610,7 +617,14 @@ function SidebarHomePublisher({
               }
             : undefined;
         try {
-          port.postMessage({ accountId, visual, vaultKey, visibilityKey, ...(strips ? { strips } : {}) });
+          port.postMessage({
+            accountId,
+            visual,
+            vaultKey,
+            visibilityKey,
+            ...(strips ? { strips } : {}),
+            ...(logos ? { logos } : {})
+          });
           published = true;
         } catch {
           handleDisconnect(port, true);
@@ -663,7 +677,7 @@ function SidebarHomePublisher({
       schedulePublish();
     };
 
-    const observer = new MutationObserver(() => {
+    const queuePublish = () => {
       if (disposed || !activePort) return;
       if (!published) {
         schedulePublish();
@@ -671,20 +685,43 @@ function SidebarHomePublisher({
       }
       clearTimeout(captureTimer);
       captureTimer = window.setTimeout(schedulePublish, SIDEBAR_CAPTURE_QUIET_MS);
-    });
+    };
+
+    const observer = new MutationObserver(queuePublish);
     observer.observe(view, {
       childList: true,
       subtree: true,
       characterData: true,
-      attributeFilter: ['data-sidebar-home-view', 'aria-hidden', 'inert']
+      attributeFilter: ['data-sidebar-home-view', 'aria-hidden', 'inert', 'src']
     });
     observer.observe(root, { attributeFilter: ['hidden'] });
+
+    const unsubscribeLogos = typeof onTokenLogoCached === 'function' ? onTokenLogoCached(queuePublish) : undefined;
+    const unsubscribeTokenList =
+      typeof onTokenListUpdated === 'function'
+        ? onTokenListUpdated(updatedNetwork => {
+            if (updatedNetwork === getEffectiveNetworkName()) queuePublish();
+          })
+        : undefined;
+    const watchTokenList = () => {
+      const activeNetwork = getEffectiveNetworkName();
+      if (peekTokenLogos(activeNetwork) === undefined && typeof loadTokenLogos === 'function') {
+        void loadTokenLogos(activeNetwork).then(
+          () => {
+            if (!disposed && getEffectiveNetworkName() === activeNetwork) queuePublish();
+          },
+          () => undefined
+        );
+      }
+    };
+    watchTokenList();
 
     const unsubscribeEndpoints =
       typeof subscribeEffectiveEndpoints === 'function'
         ? subscribeEffectiveEndpoints(() => {
             if (disposed) return;
             resetBackoff();
+            watchTokenList();
             connect();
           })
         : undefined;
@@ -693,6 +730,8 @@ function SidebarHomePublisher({
 
     return () => {
       disposed = true;
+      unsubscribeLogos?.();
+      unsubscribeTokenList?.();
       unsubscribeEndpoints?.();
       observer.disconnect();
       clearTimeout(reconnectTimer);
@@ -867,16 +906,18 @@ const HomeOverview: FC<HomeOverviewProps> = ({
         {balancesLoading ? (
           <AssetListItemSkeleton data-testid="asset-row-skeleton" />
         ) : (
-          sortedTokens.map(asset => (
-            <AssetRow
-              // Keyed by the account too, for the same reason as the total: a new account's row lands.
-              key={`${address}:${asset.tokenId}`}
-              asset={asset}
-              tokenPrices={displayQuotes}
-              liveTokenPrices={tokenPrices}
-              onClick={() => navigate(`/token-detail/${asset.tokenId}`)}
-            />
-          ))
+          <SidebarLogoWarmProvider value={true}>
+            {sortedTokens.map(asset => (
+              <AssetRow
+                // Keyed by the account too, for the same reason as the total: a new account's row lands.
+                key={`${address}:${asset.tokenId}`}
+                asset={asset}
+                tokenPrices={displayQuotes}
+                liveTokenPrices={tokenPrices}
+                onClick={() => navigate(`/token-detail/${asset.tokenId}`)}
+              />
+            ))}
+          </SidebarLogoWarmProvider>
         )}
       </div>
 
@@ -890,7 +931,9 @@ const HomeOverview: FC<HomeOverviewProps> = ({
           assetListRef={assetListRef}
         />
       )}
-      <HomeWatchlistStrip reveal={reveal} />
+      <SidebarLogoWarmProvider value={true}>
+        <HomeWatchlistStrip reveal={reveal} />
+      </SidebarLogoWarmProvider>
       <WalletPostQuantumBadge account={account} />
     </>
   );
