@@ -30,6 +30,13 @@ export interface UnsettledAccount {
   canonicalNonce?: number;
 }
 
+export interface GuardianExecutionCounts {
+  deltaPushes: number;
+  committedExecutions: number;
+  failedExecutions: number;
+  committedProposalIds: string[];
+}
+
 export interface GuardianCommitmentLedger {
   /** Records a successful answer: a push's `new_commitment`, a state read's `commitment`/`nonce`, or an execution status. */
   record(read: GuardianCommitmentRead, body: unknown): void;
@@ -39,6 +46,8 @@ export interface GuardianCommitmentLedger {
   pushedAccounts(): number;
   /** How many state reads were recorded, for failure messages. */
   stateReads(): number;
+  /** Wire-level counts separating `POST /delta` pushes from delegated execution transitions. */
+  executionCounts(): GuardianExecutionCounts;
 }
 
 const normalizeHex = (value: string): string => value.trim().toLowerCase().replace(/^0x/, '');
@@ -75,6 +84,9 @@ interface AccountCommitmentEntry {
 
 export function createGuardianCommitmentLedger(): GuardianCommitmentLedger {
   const accounts = new Map<string, AccountCommitmentEntry>();
+  const committedProposalIds = new Set<string>();
+  const failedProposalIds = new Set<string>();
+  let deltaPushes = 0;
   let stateReads = 0;
   const getOrCreate = (accountId: string): AccountCommitmentEntry => {
     const existing = accounts.get(accountId);
@@ -99,13 +111,19 @@ export function createGuardianCommitmentLedger(): GuardianCommitmentLedger {
         if (state === 'pending' || state === 'proving' || state === 'submitted') {
           if (proposalId !== undefined) entry.pendingExecutions.add(proposalId);
         } else if (state === 'committed') {
-          if (proposalId !== undefined) entry.pendingExecutions.delete(proposalId);
+          if (proposalId !== undefined) {
+            entry.pendingExecutions.delete(proposalId);
+            committedProposalIds.add(proposalId);
+          }
           const deltaNonce = numberField(body, 'delta_nonce');
           if (deltaNonce !== undefined) {
             entry.committedExecutionNonce = Math.max(entry.committedExecutionNonce ?? -1, deltaNonce);
           }
         } else if (state === 'failed') {
-          if (proposalId !== undefined) entry.pendingExecutions.delete(proposalId);
+          if (proposalId !== undefined) {
+            entry.pendingExecutions.delete(proposalId);
+            failedProposalIds.add(proposalId);
+          }
         }
         return;
       }
@@ -114,6 +132,7 @@ export function createGuardianCommitmentLedger(): GuardianCommitmentLedger {
       const entry = getOrCreate(accountId);
       if (read === 'push') {
         entry.pushed = commitment;
+        deltaPushes++;
       } else {
         entry.canonical = commitment;
         const nonce = numberField(body, 'nonce');
@@ -150,6 +169,14 @@ export function createGuardianCommitmentLedger(): GuardianCommitmentLedger {
     },
     stateReads() {
       return stateReads;
+    },
+    executionCounts() {
+      return {
+        deltaPushes,
+        committedExecutions: committedProposalIds.size,
+        failedExecutions: failedProposalIds.size,
+        committedProposalIds: [...committedProposalIds]
+      };
     }
   };
 }

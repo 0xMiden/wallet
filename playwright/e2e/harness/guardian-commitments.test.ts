@@ -374,4 +374,22 @@ describe('waitForGuardianLedgerSettled', () => {
     expect(ledger.pushedAccounts()).toBe(0);
     expect(ledger.unsettled()).toEqual([]);
   });
+
+  it('tracks deltaPushes separately from deduplicated committed and failed delegated executions', () => {
+    const ledger = createGuardianCommitmentLedger();
+    ledger.record('push', pushAnswer(BEFORE));
+    ledger.record('execution', { account_id: ACCOUNT, proposal_id: '0xAAA1', state: 'pending' });
+    ledger.record('execution', { account_id: ACCOUNT, proposal_id: '0xaaa1', state: 'committed', delta_nonce: 2 });
+    ledger.record('execution', { account_id: ACCOUNT, proposal_id: '0xAAA1', state: 'committed', delta_nonce: 2 });
+    ledger.record('execution', { account_id: ACCOUNT, proposal_id: '0xbbb2', state: 'failed' });
+    ledger.record('execution', { account_id: ACCOUNT, proposal_id: '0xBBB2', state: 'failed' });
+    ledger.record('push', pushAnswer(AFTER));
+
+    expect(ledger.executionCounts()).toEqual({
+      deltaPushes: 2,
+      committedExecutions: 1,
+      failedExecutions: 1,
+      committedProposalIds: ['aaa1']
+    });
+  });
 });
