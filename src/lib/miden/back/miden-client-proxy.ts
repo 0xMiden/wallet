@@ -484,6 +484,7 @@ type StageCallback = (stage: ITransactionStage, detail?: StageDetail) => Promise
 const opSignCallbacks = new Map<string, RawSignCallback>();
 const opRecoveryVaults = new Map<string, Vault>();
 let recoveryVaultReader: (() => Vault | null) | undefined;
+const recoveryPinSource = newOpId();
 let recoveryPinEpoch = 0;
 let pinnedRecoveryStore: { rpcUrl: string; usesCedarStore: boolean; epoch: number } | undefined;
 
@@ -940,7 +941,8 @@ async function dispatchOp(
       ...(pinnedRecoveryStore && pinnedRecoveryStore.rpcUrl === getEffectiveRpcUrl()
         ? {
             recoveryUsesCedarStore: pinnedRecoveryStore.usesCedarStore,
-            recoveryPinEpoch: pinnedRecoveryStore.epoch
+            recoveryPinEpoch: pinnedRecoveryStore.epoch,
+            recoveryPinSource
           }
         : {}),
       ...(isVaultShortfallOffscreenMethod(method)
@@ -1188,7 +1190,8 @@ export async function reloadOffscreenEndpointOverrides(recoveryStore?: SdkRecove
     type: OFFSCREEN_RELOAD_ENDPOINTS,
     endpoints: getEndpointState(),
     recoveryUsesCedarStore: recoveryStore ? recoveryStore.usesCedarStore : null,
-    recoveryPinEpoch: myEpoch
+    recoveryPinEpoch: myEpoch,
+    recoveryPinSource
   };
   try {
     const resp = (await chrome.runtime.sendMessage(envelope)) as OffscreenReloadEndpointsResponse | undefined;

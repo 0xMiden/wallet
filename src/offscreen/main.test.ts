@@ -8732,7 +8732,7 @@ describe('actual execution producer through offscreen encoder, proxy, cancellati
         );
       });
 
-    await sendReload({ recoveryUsesCedarStore: true, recoveryPinEpoch: 2 });
+    await sendReload({ recoveryUsesCedarStore: true, recoveryPinEpoch: 2, recoveryPinSource: 'sw-a' });
     expect(G.__off.useSdkRecoveryStore).toHaveBeenCalledTimes(1);
     expect(G.__off.useSdkRecoveryStore).toHaveBeenLastCalledWith(expectedRpcUrl, true);
 
@@ -8740,21 +8740,55 @@ describe('actual execution producer through offscreen encoder, proxy, cancellati
       'listRecoveryNoteFilesPage',
       [encodeArg(null), encodeArg([]), encodeArg([]), encodeArg([])],
       'op-stale-epoch',
-      { recoveryUsesCedarStore: false, recoveryPinEpoch: 1 }
+      { recoveryUsesCedarStore: false, recoveryPinEpoch: 1, recoveryPinSource: 'sw-a' }
     );
     expect(staleCall.ok).toBe(true);
     expect(G.__off.useSdkRecoveryStore).toHaveBeenCalledTimes(1);
 
-    await sendReload({ recoveryUsesCedarStore: null, recoveryPinEpoch: 3 });
+    const equalEpochSameSource = await dispatchAndAwait(
+      'listRecoveryNoteFilesPage',
+      [encodeArg(null), encodeArg([]), encodeArg([]), encodeArg([])],
+      'op-equal-epoch-same-source',
+      { recoveryUsesCedarStore: false, recoveryPinEpoch: 2, recoveryPinSource: 'sw-a' }
+    );
+    expect(equalEpochSameSource.ok).toBe(true);
+    expect(G.__off.useSdkRecoveryStore).toHaveBeenCalledTimes(1);
+    const clientBuildsBeforeRestart = G.__off.getMidenClient.mock.calls.length;
+
+    // After an MV3 SW restart, a new recoveryPinSource starts at epoch 1 and must still be adopted.
+    const restartedSwCall = await dispatchAndAwait(
+      'listRecoveryNoteFilesPage',
+      [encodeArg(null), encodeArg([]), encodeArg([]), encodeArg([])],
+      'op-new-source',
+      { recoveryUsesCedarStore: false, recoveryPinEpoch: 1, recoveryPinSource: 'sw-b' }
+    );
+    expect(restartedSwCall.ok).toBe(true);
+    expect(G.__off.useSdkRecoveryStore).toHaveBeenCalledTimes(2);
+    expect(G.__off.useSdkRecoveryStore).toHaveBeenLastCalledWith(expectedRpcUrl, false);
+    expect(G.__off.getMidenClient).toHaveBeenCalledTimes(clientBuildsBeforeRestart + 1);
+
+    // Also verify a new source matching the existing pin updates its source/epoch so later calls from sw-b are ordered.
+    await sendReload({ recoveryUsesCedarStore: false, recoveryPinEpoch: 1, recoveryPinSource: 'sw-c' });
+    expect(G.__off.useSdkRecoveryStore).toHaveBeenCalledTimes(2);
+    const staleInSwC = await dispatchAndAwait(
+      'listRecoveryNoteFilesPage',
+      [encodeArg(null), encodeArg([]), encodeArg([]), encodeArg([])],
+      'op-stale-sw-c',
+      { recoveryUsesCedarStore: true, recoveryPinEpoch: 1, recoveryPinSource: 'sw-c' }
+    );
+    expect(staleInSwC.ok).toBe(true);
+    expect(G.__off.useSdkRecoveryStore).toHaveBeenCalledTimes(2);
+
+    await sendReload({ recoveryUsesCedarStore: null, recoveryPinEpoch: 2, recoveryPinSource: 'sw-c' });
     expect(G.__off.clearSdkRecoveryStorePin).toHaveBeenCalledTimes(1);
 
     const staleAfterUnpin = await dispatchAndAwait(
       'listRecoveryNoteFilesPage',
       [encodeArg(null), encodeArg([]), encodeArg([]), encodeArg([])],
       'op-stale-after-unpin',
-      { recoveryUsesCedarStore: true, recoveryPinEpoch: 2 }
+      { recoveryUsesCedarStore: true, recoveryPinEpoch: 1, recoveryPinSource: 'sw-c' }
     );
     expect(staleAfterUnpin.ok).toBe(true);
-    expect(G.__off.useSdkRecoveryStore).toHaveBeenCalledTimes(1);
+    expect(G.__off.useSdkRecoveryStore).toHaveBeenCalledTimes(2);
   });
 });

@@ -292,22 +292,29 @@ setNativeAssetPublisher(async (id, scope) => {
 // `adoptEndpoints` installs it, and a call that carries none is refused rather than
 // run on the build's network.
 let adoptedEndpoints: EndpointState | undefined;
-let adoptedRecoveryStorePin: { rpcUrl: string; usesCedarStore: boolean | null; epoch: number } | undefined;
+let adoptedRecoveryStorePin:
+  | { rpcUrl: string; usesCedarStore: boolean | null; epoch: number; source?: string }
+  | undefined;
 
-function applyRecoveryStorePin(rpcUrl: string, pin: boolean | null | undefined, epoch: number | undefined): void {
+function applyRecoveryStorePin(
+  rpcUrl: string,
+  pin: boolean | null | undefined,
+  epoch: number | undefined,
+  source: string | undefined
+): void {
   if (pin !== true && pin !== false && pin !== null) return;
-  if (epoch !== undefined && adoptedRecoveryStorePin) {
-    if (epoch < adoptedRecoveryStorePin.epoch) return;
-    if (epoch === adoptedRecoveryStorePin.epoch) return;
-  }
+  const sameSource = source !== undefined && adoptedRecoveryStorePin?.source === source;
+  if (sameSource && epoch !== undefined && epoch <= adoptedRecoveryStorePin!.epoch) return;
   if (adoptedRecoveryStorePin?.rpcUrl === rpcUrl && adoptedRecoveryStorePin.usesCedarStore === pin) {
+    if (source !== undefined) adoptedRecoveryStorePin.source = source;
     if (epoch !== undefined) adoptedRecoveryStorePin.epoch = epoch;
     return;
   }
   adoptedRecoveryStorePin = {
     rpcUrl,
     usesCedarStore: pin,
-    epoch: epoch ?? adoptedRecoveryStorePin?.epoch ?? 0
+    epoch: epoch ?? (sameSource ? adoptedRecoveryStorePin!.epoch : 0),
+    source: source ?? adoptedRecoveryStorePin?.source
   };
   if (pin === null) clearSdkRecoveryStorePin();
   else {
@@ -1935,7 +1942,12 @@ async function handleCall(msg: OffscreenCallRequest, sendResponse: (r?: unknown)
       return;
     }
     adoptEndpoints(msg.endpoints);
-    applyRecoveryStorePin(getEffectiveRpcUrl(), msg.recoveryUsesCedarStore, msg.recoveryPinEpoch);
+    applyRecoveryStorePin(
+      getEffectiveRpcUrl(),
+      msg.recoveryUsesCedarStore,
+      msg.recoveryPinEpoch,
+      msg.recoveryPinSource
+    );
     await stepBeforeSubmit(ensureInit);
     const dispatch = DISPATCH[msg.method];
     if (!dispatch) {
@@ -2262,7 +2274,12 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           return;
         }
         adoptEndpoints(request.endpoints);
-        applyRecoveryStorePin(getEffectiveRpcUrl(), request.recoveryUsesCedarStore, request.recoveryPinEpoch);
+        applyRecoveryStorePin(
+          getEffectiveRpcUrl(),
+          request.recoveryUsesCedarStore,
+          request.recoveryPinEpoch,
+          request.recoveryPinSource
+        );
         // Dropped even when the state did not change: seed removal sends this only to discard the client.
         clientPromise = null;
         const response: OffscreenReloadEndpointsResponse = { ok: true };

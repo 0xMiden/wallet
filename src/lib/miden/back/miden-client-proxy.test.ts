@@ -5444,7 +5444,8 @@ describe('MidenClientProxy - the endpoint state on every offscreen message (#148
       type: 'OFFSCREEN_RELOAD_ENDPOINTS',
       endpoints: { override: stored, feeFaucetId: '0xfee' },
       recoveryUsesCedarStore: null,
-      recoveryPinEpoch: 1
+      recoveryPinEpoch: 1,
+      recoveryPinSource: expect.any(String)
     });
   });
 
@@ -5462,7 +5463,8 @@ describe('MidenClientProxy - the endpoint state on every offscreen message (#148
       type: 'OFFSCREEN_RELOAD_ENDPOINTS',
       endpoints: { override, feeFaucetId: '0xfee' },
       recoveryUsesCedarStore: null,
-      recoveryPinEpoch: 1
+      recoveryPinEpoch: 1,
+      recoveryPinSource: expect.any(String)
     });
   });
 });
@@ -5505,7 +5507,8 @@ describe('MidenClientProxy — reloadOffscreenEndpointOverrides', () => {
       type: 'OFFSCREEN_RELOAD_ENDPOINTS',
       endpoints: { override: null, feeFaucetId: undefined },
       recoveryUsesCedarStore: null,
-      recoveryPinEpoch: 1
+      recoveryPinEpoch: 1,
+      recoveryPinSource: expect.any(String)
     });
     // Reuses the document it found — never respawns the realm.
     expect(fakeChrome.offscreen.createDocument).not.toHaveBeenCalled();
@@ -5534,7 +5537,8 @@ describe('MidenClientProxy — reloadOffscreenEndpointOverrides', () => {
       type: 'OFFSCREEN_RELOAD_ENDPOINTS',
       endpoints: { override: null, feeFaucetId: undefined },
       recoveryUsesCedarStore: false,
-      recoveryPinEpoch: 1
+      recoveryPinEpoch: 1,
+      recoveryPinSource: expect.any(String)
     });
   });
 
@@ -7089,25 +7093,46 @@ describe('MidenClientProxy - a deadline re-armed or blocked while its close wait
     const expectedRpcUrl = getEffectiveRpcUrl();
     const page = { files: ['AQID'], consumed: [['0xnote', '0xnull']], nextCursor: '0xnext' };
 
-    // Pin recovery store while offscreen document is absent; next OFFSCREEN_CALL must carry it.
+    // Pin recovery store while offscreen document is absent; next OFFSCREEN_CALL must carry it and a consistent source.
     fakeChrome.offscreen.hasDocument.mockResolvedValueOnce(false);
     await expect(reloadOffscreenEndpointOverrides({ rpcUrl: expectedRpcUrl, usesCedarStore: true })).resolves.toBe(
       false
     );
 
+    let reloadSource: string | undefined;
+    fakeChrome.offscreen.hasDocument.mockResolvedValueOnce(true);
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { type: string; recoveryPinSource?: string }) => {
+      expect(env.type).toBe('OFFSCREEN_RELOAD_ENDPOINTS');
+      reloadSource = env.recoveryPinSource;
+      expect(typeof reloadSource).toBe('string');
+      expect(reloadSource!.length).toBeGreaterThan(0);
+      return { ok: true };
+    });
+    await expect(reloadOffscreenEndpointOverrides({ rpcUrl: expectedRpcUrl, usesCedarStore: true })).resolves.toBe(
+      true
+    );
+
     // If assertLive throws before dispatch, no IPC call is sent.
     const abortBefore = new Error('aborted before dispatch');
+    const sendCountBeforeAbort = fakeChrome.runtime.sendMessage.mock.calls.length;
     await expect(
       midenClientProxy.restoreVerifiedRecoveryStore({ accountStatesB64: ['AQID'], noteFilesB64: ['BAU='] }, () => {
         throw abortBefore;
       })
     ).rejects.toBe(abortBefore);
-    expect(fakeChrome.runtime.sendMessage).not.toHaveBeenCalled();
+    expect(fakeChrome.runtime.sendMessage).toHaveBeenCalledTimes(sendCountBeforeAbort);
 
     fakeChrome.runtime.sendMessage.mockImplementationOnce(
-      async (env: { op_id: string; method: string; argsB64: string[]; recoveryUsesCedarStore?: boolean }) => {
+      async (env: {
+        op_id: string;
+        method: string;
+        argsB64: string[];
+        recoveryUsesCedarStore?: boolean;
+        recoveryPinSource?: string;
+      }) => {
         expect(env.method).toBe('listRecoveryNoteFilesPage');
         expect(env.recoveryUsesCedarStore).toBe(true);
+        expect(env.recoveryPinSource).toBe(reloadSource);
         expect(env.argsB64).toEqual([
           encodeArg(null),
           encodeArg(['0xret']),
