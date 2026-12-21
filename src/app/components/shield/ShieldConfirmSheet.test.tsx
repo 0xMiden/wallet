@@ -396,6 +396,8 @@ describe('ShieldConfirmSheet', () => {
     fireEvent.click(screen.getByTestId('shield-clamp-toggle-0'));
     fireEvent.change(screen.getByTestId('shield-clamp-input-0'), { target: { value: '0' } });
     fireEvent.click(screen.getByTestId('shield-confirm-approve'));
-    await waitFor(() => expect(screen.getByTestId('shield-confirm-error')).toHaveTextContent('shieldClampAmountRequired'));
+    await waitFor(() =>
+      expect(screen.getByTestId('shield-confirm-error')).toHaveTextContent('shieldClampAmountRequired')
+    );
   });
 });

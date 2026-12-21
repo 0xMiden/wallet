@@ -513,8 +513,7 @@ export const ShieldConfirmStandalone: React.FC<{ confirmId: string }> = ({ confi
       .shieldListBurners(accountPublicKey, true)
       .then(list => {
         if (cancelled) return;
-        const found =
-          list.find(b => b.address.toLowerCase() === confirmView.burnerAddress.toLowerCase()) ?? null;
+        const found = list.find(b => b.address.toLowerCase() === confirmView.burnerAddress.toLowerCase()) ?? null;
         setMatchedBurner(found);
       })
       .catch(() => undefined);

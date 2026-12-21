@@ -1,7 +1,6 @@
 import { signalBadgesChanged } from 'lib/backup/adopt-signal';
 import { isStored } from 'lib/miden/back/safe-storage';
 import { fetchFromStorage, inStorageTurn, putToStorage } from 'lib/miden/front/storage';
-
 import { isBurnerShieldEnabled } from 'lib/remote-config/values';
 
 import { getIssuableBadges } from './evidence';

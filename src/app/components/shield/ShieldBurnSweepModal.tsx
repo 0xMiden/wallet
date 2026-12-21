@@ -40,10 +40,7 @@ export interface ShieldBurnSweepModalProps {
   defaultAction?: 'retire' | 'rotate';
   sweepOnly?: boolean;
   inventoryOverride?: ShieldBurnerInventory;
-  onExecuteOverride?: (params: {
-    action: 'retire' | 'rotate';
-    acknowledgeIlliquid: boolean;
-  }) => Promise<{
+  onExecuteOverride?: (params: { action: 'retire' | 'rotate'; acknowledgeIlliquid: boolean }) => Promise<{
     status: 'completed' | 'blocked_illiquid_assets' | 'pending_settlement';
     sweptUsdcAmount?: bigint;
     sweepJobId?: string;
