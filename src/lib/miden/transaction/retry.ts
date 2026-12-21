@@ -753,9 +753,16 @@ const writeRequeue = async (txId: string, plan: RequeuePlan, feeContext?: ClaimF
       // attempts had doubled (#1223).
       dbTx.requeueStreak = undefined;
       dbTx.lastDeferral = undefined;
+      dbTx.backpressureReason = undefined;
+      dbTx.deferralCount = undefined;
+      dbTx.deferralAt = undefined;
+      dbTx.deferralSeq = undefined;
       dbTx.queueSighting = undefined;
       dbTx.queueSightingAt = undefined;
       dbTx.queueSightingSeq = undefined;
+      dbTx.headOfLineType = undefined;
+      dbTx.headOfLineStatus = undefined;
+      dbTx.headOfLineStage = undefined;
       dbTx.preflightSync = undefined;
       dbTx.preflightSyncErrorClass = undefined;
       dbTx.preflightSyncAt = undefined;
