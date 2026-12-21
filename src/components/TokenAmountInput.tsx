@@ -30,6 +30,8 @@ export interface TokenAmountInputProps extends Omit<AmountInputProps, 'onValueCh
    * field in place of the "USD estimate" caption. The swap fields use it.
    */
   prominentEstimate?: boolean;
+  /** Offer the USD ⇄ token switch beside the figure. Defaults to true; Send's amount step leaves it out. */
+  showUnitToggle?: boolean;
 }
 
 /** Keeps the active denomination intent through asset and quote changes. */
@@ -47,6 +49,7 @@ const DenominatedAmountInput: React.FC<TokenAmountInputProps> = ({
   externalAsset = false,
   tokenIntentKey,
   prominentEstimate = false,
+  showUnitToggle = true,
   unfocusedDisplayValue,
   helper,
   disabled,
@@ -187,7 +190,7 @@ const DenominatedAmountInput: React.FC<TokenAmountInputProps> = ({
       }}
       helper={helper}
       unitControl={
-        symbol ? (
+        symbol && showUnitToggle ? (
           <TextAction
             disabled={disabled || loading || (!usdMode && !ready)}
             aria-label={t('amountSwitchUnit', { unit: usdMode ? symbol : 'USD' })}

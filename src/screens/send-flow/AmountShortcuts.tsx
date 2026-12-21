@@ -15,6 +15,8 @@ interface AmountShortcutsProps {
   includeMax?: boolean;
   compact?: boolean;
   className?: string;
+  /** Classes for Max alone, after `className` (Send draws Max in the text-action orange). */
+  maxClassName?: string;
   testIdPrefix?: string;
 }
 
@@ -35,18 +37,26 @@ function formatAmount(value: BigNumber, decimals: number): string {
   return trimDecimalZeros(value.toFixed(decimals, BigNumber.ROUND_DOWN));
 }
 
-export const AmountShortcuts: React.FC<AmountShortcutsProps> = ({
-  balance,
-  decimals,
-  scaleIsKnown,
-  onAmountChange,
-  disabled = false,
-  includeMax = true,
-  compact = false,
-  className,
-  testIdPrefix = 'amount-shortcut'
-}) => {
-  const { t, i18n } = useTranslation();
+export interface AmountShortcutItem {
+  id: '25' | '50' | '75' | 'max';
+  label: string;
+  /** The amount the shortcut fills in: exact, at the token's decimals, rounded down. */
+  value: string;
+}
+
+/**
+ * The shortcuts a balance offers (25%, 50%, 75% and Max), or null when it offers none: an unknown
+ * scale, no balance or nothing spendable. Shared by the chips below and Send's native keyboard row.
+ */
+export function amountShortcutItems(
+  balance: number | null,
+  decimals: number,
+  scaleIsKnown: boolean,
+  /** Read only when a label is formatted, inside its fallback, as the component did before. */
+  locale: () => string,
+  maxLabel: string,
+  includeMax = true
+): AmountShortcutItem[] | null {
   if (
     !scaleIsKnown ||
     balance === null ||
@@ -63,7 +73,7 @@ export const AmountShortcuts: React.FC<AmountShortcutsProps> = ({
 
   const percentLabel = (percent: number) => {
     try {
-      return new Intl.NumberFormat((i18n.resolvedLanguage ?? i18n.language).replace(/_/g, '-'), {
+      return new Intl.NumberFormat(locale().replace(/_/g, '-'), {
         style: 'percent',
         maximumFractionDigits: 0
       }).format(percent / 100);
@@ -72,30 +82,52 @@ export const AmountShortcuts: React.FC<AmountShortcutsProps> = ({
     }
   };
 
+  const items: AmountShortcutItem[] = PERCENTAGES.map(percent => ({
+    id: `${percent}`,
+    label: percentLabel(percent),
+    value: formatAmount(available.multipliedBy(percent).shiftedBy(-2), decimals)
+  }));
+  if (includeMax) items.push({ id: 'max', label: maxLabel, value: formatAmount(available, decimals) });
+  return items;
+}
+
+export const AmountShortcuts: React.FC<AmountShortcutsProps> = ({
+  balance,
+  decimals,
+  scaleIsKnown,
+  onAmountChange,
+  disabled = false,
+  includeMax = true,
+  compact = false,
+  className,
+  maxClassName,
+  testIdPrefix = 'amount-shortcut'
+}) => {
+  const { t, i18n } = useTranslation();
+  const items = amountShortcutItems(
+    balance,
+    decimals,
+    scaleIsKnown,
+    () => i18n.resolvedLanguage ?? i18n.language,
+    t('max'),
+    includeMax
+  );
+  if (!items) return null;
+
   return (
     <div className={`${compact ? '' : 'mt-3'} flex gap-2`} data-testid="amount-shortcuts">
-      {PERCENTAGES.map(percent => (
+      {items.map(item => (
         <Pill
-          key={percent}
-          onClick={() => onAmountChange(formatAmount(available.multipliedBy(percent).shiftedBy(-2), decimals))}
+          key={item.id}
+          onClick={() => onAmountChange(item.value)}
           disabled={disabled}
-          className={`flex-1 justify-center ${className ?? ''}`}
-          aria-label={percentLabel(percent)}
-          data-testid={`${testIdPrefix}-${percent}`}
+          className={`flex-1 justify-center ${className ?? ''} ${item.id === 'max' ? (maxClassName ?? '') : ''}`}
+          aria-label={item.id === 'max' ? undefined : item.label}
+          data-testid={`${testIdPrefix}-${item.id}`}
         >
-          {percentLabel(percent)}
+          {item.label}
         </Pill>
       ))}
-      {includeMax && (
-        <Pill
-          onClick={() => onAmountChange(formatAmount(available, decimals))}
-          disabled={disabled}
-          className={`flex-1 justify-center ${className ?? ''}`}
-          data-testid={`${testIdPrefix}-max`}
-        >
-          {t('max')}
-        </Pill>
-      )}
     </div>
   );
 };

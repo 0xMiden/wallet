@@ -22,7 +22,13 @@ jest.mock('react-i18next', () => ({
   useTranslation: () => ({
     // A fiat line names its value and a USDCx amount refusal its amount and network; other keys read as themselves.
     t: (key: string, params?: Record<string, string>) =>
-      params?.value ? `${key}:${params.value}` : params?.network ? `${key}:${params.amount}:${params.network}` : key
+      key === 'sendAmountAvailable'
+        ? `available ${params?.amount}`
+        : params?.value
+          ? `${key}:${params.value}`
+          : params?.network
+            ? `${key}:${params.amount}:${params.network}`
+            : key
   })
 }));
 jest.mock('lib/platform', () => ({
@@ -218,7 +224,7 @@ describe('SendAmount', () => {
     const props = renderAmount({ token: { ...TOKEN, decimals: 12, balance: 10000.3 } });
 
     expect(screen.getByTestId('send-amount-available')).toHaveTextContent('available 10000.2999');
-    expect(screen.getByTitle('available 10000.29999999999')).toBeVisible();
+    expect(screen.getByTitle('10000.29999999999')).toBeVisible();
 
     fireEvent.click(screen.getByTestId('send-amount-max'));
     expect(props.onAmountChange).toHaveBeenCalledWith('10000.29999999999');
@@ -279,11 +285,12 @@ describe('SendAmount', () => {
     expect(screen.queryByTestId('send-amount-held-notice')).not.toBeInTheDocument();
   });
 
-  it('draws Max and the Receive link in the Send ink, never the bare brand colour', () => {
+  it('draws Max in the text-action orange and the Receive link in the Send ink, never the bare brand colour', () => {
     renderAmount({ error: 'insufficientFeeAsset' });
 
+    // Max takes the orange text-action ink, as in the redesigned amount step.
+    expect(screen.getByTestId('send-amount-max')).toHaveClass('text-accent-tint-ink');
     // The brand #607c92 is 3.85:1 on fill: text in the Send colour takes its 4.5:1 ink.
-    expect(screen.getByTestId('send-amount-max')).toHaveClass('text-accent-send-ink');
     expect(screen.getByTestId('send-fee-notice-receive')).toHaveClass('text-accent-send-ink');
     expect(screen.getByTestId('send-amount-max')).not.toHaveClass('text-accent-send');
   });
@@ -328,7 +335,8 @@ describe('SendAmount', () => {
   it('keeps Confirm clear of the docked tab bar', () => {
     renderAmount();
 
-    const footer = screen.getByTestId('send-amount-confirm').parentElement;
+    // Continue sits in a column with the inline shortcuts; the column's parent is the flow footer.
+    const footer = screen.getByTestId('send-amount-confirm').parentElement?.parentElement;
     expect(footer?.className).toContain('var(--keyboard-height,0px)');
     expect(footer?.className).not.toContain('pb-4');
     expect(footer?.getAttribute('data-navbar-cushion')).toBe('true');
@@ -384,7 +392,7 @@ describe('SendAmount', () => {
     it("lands on the new token's Available balance instead of counting from the old one", async () => {
       const { first, frames } = await change(TOKEN_A, { ...TOKEN, id: 'b', name: 'ETH', balance: 0.25 });
 
-      expect(first).toBe('available 0.25');
+      expect(first).toBe('available 0.25 ETH');
       expect(frames.filter(frame => amountOf(frame) > 0.25)).toEqual([]);
     });
 
@@ -392,7 +400,7 @@ describe('SendAmount', () => {
       const { frames } = await change(TOKEN_A, { ...TOKEN_A, balance: 15000 });
 
       expect(frames.some(frame => amountOf(frame) > 12000 && amountOf(frame) < 15000)).toBe(true);
-      expect(frames[frames.length - 1]).toBe('available 15000');
+      expect(frames[frames.length - 1]).toBe('available 15000 MIDEN');
     });
   });
 });

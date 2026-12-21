@@ -37,7 +37,7 @@ jest.mock('framer-motion', () => ({
         {children}
       </button>
     )),
-    span: React.forwardRef(({ children, initial, animate, transition, ...props }: any, ref: any) => (
+    span: React.forwardRef(({ children, initial, animate, transition, exit, layout, ...props }: any, ref: any) => (
       <span ref={ref} {...props}>
         {children}
       </span>
@@ -48,7 +48,9 @@ jest.mock('framer-motion', () => ({
       </div>
     ))
   },
-  useReducedMotion: () => false
+  useReducedMotion: () => false,
+  // The amount field's animated figure.
+  AnimatePresence: ({ children }: any) => <>{children}</>
 }));
 
 // --- Button: forward the props SwapAmounts sets so we can drive/assert the CTA.

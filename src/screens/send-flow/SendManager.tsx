@@ -1961,4 +1961,26 @@ const NavigatorWrapper: React.FC<{ isLoading: boolean }> = props => {
   );
 };
 
-export { NavigatorWrapper as SendFlow };
+/**
+ * Tab panes stay mounted, so the form would keep its recipient and amount after the user
+ * left Send for another page. Leaving every `/send` route (the form and its review page)
+ * starts the next visit on an empty form; moving between the form and review keeps it.
+ */
+const SendFlowHost: React.FC<{ isLoading: boolean }> = props => {
+  const { pathname } = useLocation();
+  const commandDrafts = useOptionalCommandDrafts();
+  const onSendPath = pathname === '/send' || pathname.startsWith('/send/');
+  const wasOnSendPathRef = useRef(onSendPath);
+  const [visit, setVisit] = useState(0);
+  useEffect(() => {
+    const left = wasOnSendPathRef.current && !onSendPath;
+    wasOnSendPathRef.current = onSendPath;
+    // The review page clears its own draft when it closes or sends, so only the form is reset here.
+    if (!left || commandDrafts) return;
+    setVisit(current => current + 1);
+  }, [commandDrafts, onSendPath]);
+
+  return <NavigatorWrapper key={visit} {...props} />;
+};
+
+export { SendFlowHost as SendFlow };

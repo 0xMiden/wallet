@@ -33,7 +33,9 @@ import { DetailCard, DetailDisclosure, DetailRow } from 'components/ui/DetailCar
 import { Hero } from 'components/ui/Hero';
 import { Notice } from 'components/ui/Notice';
 import { Pill } from 'components/ui/Pill';
+import { Popover } from 'components/ui/Popover';
 import { Skeleton } from 'components/ui/Skeleton';
+import { SwipeToConfirm } from 'components/ui/SwipeToConfirm';
 import { TokenAmount } from 'components/ui/TokenAmount';
 import { isAgglayerFaucetAllowed } from 'lib/agglayer/allowed-faucets';
 import { initiateB2AggBridge } from 'lib/agglayer/b2agg';
@@ -66,6 +68,7 @@ import {
 } from 'lib/miden/spending-limits/types';
 import { NoteTypeEnum } from 'lib/miden/types';
 import { getEffectiveNetworkName, getEffectiveRpcUrl } from 'lib/miden-chain/effective-endpoints';
+import { hapticLight } from 'lib/mobile/haptics';
 import { useMobileBackHandler } from 'lib/mobile/useMobileBackHandler';
 import { isValidNearIntentsAddress, normalizeNearIntentsAddress } from 'lib/one-click/address';
 import { useNearIntentsConfig } from 'lib/one-click/config';
@@ -95,6 +98,7 @@ import { createLocationState, HistoryAction, navigate, Redirect, useLocation } f
 import { useOptionalCommandDrafts } from 'screens/command/command-drafts';
 import { EvmUsdValue } from 'screens/generating-transaction/EvmUsdValue';
 import { detectAddressChain, isValidRecipientAddress } from 'utils/miden';
+import { truncateAddress } from 'utils/string';
 
 import {
   getBridgeNetwork,
@@ -430,11 +434,6 @@ export const ReviewTransaction: React.FC = () => {
   const isBridge = !!to && detectAddressChain(to) !== 'miden';
   const isNearIntents = isBridge && route === 'near-intents';
   const isNewRecipient = useIsNewRecipient(publicKey, to);
-  const recipientAddress = to ? (
-    <span className="block break-all text-right font-semibold text-ink" data-testid="review-recipient-address">
-      {to}
-    </span>
-  ) : null;
   const bridgeNetworkObj = getBridgeNetwork(network);
   const sendNetwork = isSendNetworkId(network) ? getSendNetwork(network) : undefined;
   const nearIntentsConfig = useNearIntentsConfig();
@@ -591,6 +590,8 @@ export const ReviewTransaction: React.FC = () => {
   const [sharePrivately, setSharePrivately] = useState(restoredDraft?.privacy !== 'public');
   const transferType: TransferType = sharePrivately ? 'private' : 'public';
   const [showTransferType, setShowTransferType] = useState(false);
+  const [showFullAddress, setShowFullAddress] = useState(false);
+  const addressAnchorRef = useRef<HTMLButtonElement>(null);
   const transferTypeRowRef = useRef<HTMLElement>(null);
   const expirationRowRef = useRef<HTMLElement>(null);
   // Collapsed by default: the rows under it are the choices most sends never touch, and the
@@ -1794,6 +1795,37 @@ export const ReviewTransaction: React.FC = () => {
       (isNearIntents && nearIntentsQuote.status !== 'ready') ||
       recallInvalid;
     const ReviewLayout = command ? CommandSendReview : SendStepLayout;
+    // Short in the row; a tap pops the whole address up in a bubble for a last check before funds move.
+    const recipientAddressToggle = to ? (
+      <>
+        <button
+          ref={addressAnchorRef}
+          type="button"
+          aria-haspopup="dialog"
+          aria-expanded={showFullAddress}
+          aria-label={t('showFullAddress')}
+          data-testid="review-recipient-address"
+          onClick={() => {
+            hapticLight();
+            setShowFullAddress(shown => !shown);
+          }}
+          className="block min-w-0 text-right font-semibold text-ink"
+        >
+          {truncateAddress(to)}
+        </button>
+        <Popover
+          open={showFullAddress}
+          onClose={() => setShowFullAddress(false)}
+          anchorRef={addressAnchorRef}
+          align="end"
+          aria-label={t('showFullAddress')}
+          screenKey="review-recipient-address"
+          data-testid="review-recipient-address-bubble"
+        >
+          <p className="break-all p-3 text-left font-semibold text-ink select-text">{to}</p>
+        </Popover>
+      </>
+    ) : null;
     return (
       <div className={command ? 'flex flex-col' : 'flex h-full min-h-0 flex-col bg-app-bg'}>
         <NetworkModeBanner />
@@ -1855,28 +1887,46 @@ export const ReviewTransaction: React.FC = () => {
               {(scaleIsUnknown || submitError || amountExceedsPrecision || burnValidationError || recallInvalid) && (
                 <ReviewErrorMessage message={reviewError} errorId={reviewErrorId} />
               )}
-              <Button
-                type={command ? 'submit' : 'button'}
-                form={command ? formId : undefined}
-                // The CTA names the consequence of a non-default choice, so a public send is never
-                // confirmed by a button that reads like a private one.
-                title={submitTitle}
-                variant={ButtonVariant.Primary}
-                accent="send"
-                onClick={command ? undefined : onSubmit}
-                // While 1Click makes the deposit address the label names that wait instead of the spinner,
-                // which would hide the label.
-                isLoading={
-                  (isSubmitting && !requestingDepositAddress) || (command && sendAdmission?.status === 'pending')
-                }
-                // Disabled rather than merely rejected on press: the reason is known
-                // before the user reaches for the button, and letting them tap a live
-                // CTA only to be refused reads as a wallet fault rather than a
-                // deliberate refusal.
-                disabled={submitDisabled}
-                data-testid="send-review-submit"
-                className="w-full max-w-none"
-              />
+              {/* On a page a swipe sends, so a stray tap cannot move funds; Command keeps its form submit. */}
+              {!command ? (
+                <SwipeToConfirm
+                  label={
+                    requestingDepositAddress
+                      ? t('nearIntentsSendGeneratingDepositAddress')
+                      : sharePrivately
+                        ? t('swipeToSend')
+                        : t('swipeToSendPublicly')
+                  }
+                  onConfirm={() => void onSubmit()}
+                  disabled={submitDisabled}
+                  loading={isSubmitting}
+                  accent="send"
+                  data-testid="send-review-submit"
+                />
+              ) : (
+                <Button
+                  type={command ? 'submit' : 'button'}
+                  form={command ? formId : undefined}
+                  // The CTA names the consequence of a non-default choice, so a public send is never
+                  // confirmed by a button that reads like a private one.
+                  title={submitTitle}
+                  variant={ButtonVariant.Primary}
+                  accent="send"
+                  onClick={command ? undefined : onSubmit}
+                  // While 1Click makes the deposit address the label names that wait instead of the spinner,
+                  // which would hide the label.
+                  isLoading={
+                    (isSubmitting && !requestingDepositAddress) || (command && sendAdmission?.status === 'pending')
+                  }
+                  // Disabled rather than merely rejected on press: the reason is known
+                  // before the user reaches for the button, and letting them tap a live
+                  // CTA only to be refused reads as a wallet fault rather than a
+                  // deliberate refusal.
+                  disabled={submitDisabled}
+                  data-testid="send-review-submit"
+                  className="w-full max-w-none"
+                />
+              )}
             </div>
           }
         >
@@ -1901,9 +1951,13 @@ export const ReviewTransaction: React.FC = () => {
             value={<TokenAmount amount={amount} symbol={tokenLabel} formatting="exact" />}
             subtitle={
               token?.scaleIsKnown && (
-                <span className="font-heading text-base leading-[22px] font-bold">
-                  <TokenUsdValue amount={amount} decimals={token.decimals} faucetId={token.id} symbol={token.name} />
-                </span>
+                <TokenUsdValue
+                  amount={amount}
+                  decimals={token.decimals}
+                  faucetId={token.id}
+                  symbol={token.name}
+                  className="font-heading text-base leading-[22px] font-bold text-muted"
+                />
               )
             }
           />
@@ -1930,10 +1984,10 @@ export const ReviewTransaction: React.FC = () => {
                   <span data-testid="review-recipient-name" className="block font-semibold text-ink">
                     {verifiedName}
                   </span>
-                  {recipientAddress}
+                  {recipientAddressToggle}
                 </div>
               ) : (
-                recipientAddress
+                recipientAddressToggle
               )}
             </DetailRow>
             {/* A plain value with the network's mark, like every other row: a chip here read as a button. */}

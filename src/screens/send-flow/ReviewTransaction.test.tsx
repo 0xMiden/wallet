@@ -423,6 +423,19 @@ jest.mock('components/Button', () => ({
   }
 }));
 
+// The review confirms with a swipe; a keyboard press on the real control confirms too. Here it is a plain
+// button so a click stands for the completed swipe.
+jest.mock('components/ui/SwipeToConfirm', () => ({
+  SwipeToConfirm: ({ label, onConfirm, disabled, loading: _loading, accent, ...rest }: any) => {
+    if (rest['data-testid'] === 'send-review-submit') mockReviewSubmit = onConfirm;
+    return (
+      <button type="button" data-accent={accent} disabled={disabled} onClick={onConfirm} {...rest}>
+        {label}
+      </button>
+    );
+  }
+}));
+
 jest.mock('lib/biometric', () => ({
   confirmSensitiveAction: jest.fn()
 }));
@@ -1498,6 +1511,7 @@ describe('Command Send review controller', () => {
     expect(screen.getByTestId('saved-review-input')).toHaveTextContent('"kind":"never"');
     fireEvent.click(screen.getByRole('button', { name: 'Leave review' }));
     fireEvent.click(screen.getByRole('button', { name: 'Open review' }));
+    // Command keeps its button; only the standalone review confirms with a swipe.
     expect(screen.getByTestId('send-review-submit')).toHaveTextContent('sendPublicly');
     await openAdvancedOptions();
     expect(screen.queryByTestId('review-advanced-options-summary')).not.toBeInTheDocument();
@@ -2213,15 +2227,19 @@ describe('ReviewTransaction — rendering', () => {
     expect(dateTimeToRecallBlocksMock).toHaveBeenCalledWith(expect.any(Date));
   });
 
-  it('shows the full recipient address directly for addresses longer than 12 characters', async () => {
+  it('shows a shortened recipient address and the full address in a bubble on tap', async () => {
     const longRecipient = 'mtst1qp0abcdefghijklmnopqrstuvwxyz0123456789';
     setValidRoute();
     mockSearch = `amount=5&to=${longRecipient}&tokenId=${VALID_TOKEN.tokenId}`;
     render(<ReviewTransaction />);
     await flush();
     const addr = screen.getByTestId('review-recipient-address');
-    expect(addr).toHaveTextContent(longRecipient);
-    expect(addr.closest('button')).toBeNull();
+    expect(addr).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByTestId('review-recipient-address-bubble')).not.toBeInTheDocument();
+    fireEvent.click(addr);
+    await flush();
+    expect(addr).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByTestId('review-recipient-address-bubble')).toHaveTextContent(longRecipient);
   });
 
   it('renders with an undefined token when balances have not loaded (hero symbol empty)', async () => {
@@ -3333,7 +3351,7 @@ describe('ReviewTransaction — transfer type', () => {
     await flush();
 
     // Private by default: the plain CTA, no notice, a quiet summary.
-    expect(screen.getByTestId('send-review-submit').textContent).toBe('sendPayment');
+    expect(screen.getByTestId('send-review-submit').textContent).toBe('swipeToSend');
     expect(screen.queryByRole('button', { name: 'continue' })).not.toBeInTheDocument();
     expect(screen.queryByTestId('review-public-notice')).not.toBeInTheDocument();
     expect(screen.getByTestId('review-advanced-options')).toHaveAttribute('data-emphasis', 'false');
@@ -3347,7 +3365,7 @@ describe('ReviewTransaction — transfer type', () => {
     // The row and the sheet agree, the CTA says what it will do and the notice spells out the cost.
     expect(screen.getByTestId('transfer-type-drawer')).toHaveAttribute('data-value', 'public');
     expect(within(screen.getByTestId('review-row-transfer-type')).getByText('public')).toBeInTheDocument();
-    expect(screen.getByTestId('send-review-submit').textContent).toBe('sendPublicly');
+    expect(screen.getByTestId('send-review-submit').textContent).toBe('swipeToSendPublicly');
     expect(screen.queryByRole('button', { name: 'continue' })).not.toBeInTheDocument();
     expect(screen.getByTestId('review-public-notice')).toBeInTheDocument();
     expect(screen.getByTestId('review-public-notice')).toHaveAttribute('data-tone', 'warning');
@@ -3360,7 +3378,7 @@ describe('ReviewTransaction — transfer type', () => {
     expect(screen.getByTestId('review-advanced-options-summary').textContent).toMatch(/^public · In .+/);
     expect(screen.getByTestId('review-advanced-options')).toHaveAttribute('data-emphasis', 'true');
     expect(screen.getByTestId('review-public-notice')).toBeInTheDocument();
-    expect(screen.getByTestId('send-review-submit').textContent).toBe('sendPublicly');
+    expect(screen.getByTestId('send-review-submit').textContent).toBe('swipeToSendPublicly');
   });
 
   it('submits a PUBLIC note after the sheet picked Public, and a private one again after Private', async () => {
@@ -3381,7 +3399,7 @@ describe('ReviewTransaction — transfer type', () => {
 
     fireEvent.click(screen.getByTestId('transfer-type-pick-private'));
     await flush();
-    expect(screen.getByTestId('send-review-submit').textContent).toBe('sendPayment');
+    expect(screen.getByTestId('send-review-submit').textContent).toBe('swipeToSend');
     expect(screen.queryByTestId('review-public-notice')).not.toBeInTheDocument();
   });
 
@@ -3428,7 +3446,7 @@ describe('ReviewTransaction — transfer type', () => {
     expect(screen.getByTestId('review-advanced-options')).toHaveAttribute('data-open', 'false');
     expect(screen.getByTestId('review-public-notice')).toBeInTheDocument();
     expect(screen.getByTestId('review-advanced-options-summary').textContent).toMatch(/^public · In .+/);
-    expect(screen.getByTestId('send-review-submit').textContent).toBe('sendPublicly');
+    expect(screen.getByTestId('send-review-submit').textContent).toBe('swipeToSendPublicly');
   });
 });
 
@@ -5327,7 +5345,7 @@ describe('ReviewTransaction — NEAR Intents', () => {
     jest.mocked(startNearIntentsSend).mockReturnValue(pending.promise);
     render(<ReviewTransaction />);
     await flush();
-    expect(screen.getByTestId('send-review-submit')).toHaveTextContent('sendPayment');
+    expect(screen.getByTestId('send-review-submit')).toHaveTextContent('swipeToSend');
 
     await clickSubmit();
     expect(screen.getByTestId('send-review-submit')).toHaveTextContent('nearIntentsSendGeneratingDepositAddress');
@@ -5494,7 +5512,7 @@ describe('ReviewTransaction — NEAR Intents', () => {
 
     await clickSubmit();
 
-    expect(screen.getByTestId('send-review-submit')).toHaveTextContent('sendPayment');
+    expect(screen.getByTestId('send-review-submit')).toHaveTextContent('swipeToSend');
     expect(screen.getByTestId('review-error')).toHaveTextContent('oneClickSubmitFailed');
   });
 

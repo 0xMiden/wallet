@@ -1,9 +1,10 @@
-import React, { useLayoutEffect, useRef, useState } from 'react';
+import React, { useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import classNames from 'clsx';
 import CurrencyInput, { CurrencyInputOnChangeValues } from 'react-currency-input-field';
 
 import { Icon, IconName } from 'app/icons/v2';
+import { AnimatedAmountText, amountGroupSeparator, groupedAmountText } from 'components/AnimatedAmountText';
 import { ACCENT_CLASSES, FlowAccent } from 'components/flow/accent';
 import { ClearFieldButton } from 'components/ui/ClearFieldButton';
 import { Skeleton, SkeletonTone } from 'components/ui/Skeleton';
@@ -27,6 +28,16 @@ export function amountTextSize(value?: string): string {
   if (len >= 10) return 'text-4xl';
   if (len >= 7) return 'text-5xl';
   return 'text-[4rem]';
+}
+
+/** `size="hero"`: a step whose amount is the page's one subject (Send's amount step), a step up at every length. */
+export function heroAmountTextSize(value?: string): string {
+  const len = value?.length || 1;
+  if (len >= 17) return 'text-3xl';
+  if (len >= 13) return 'text-4xl';
+  if (len >= 10) return 'text-5xl';
+  if (len >= 7) return 'text-[4rem]';
+  return 'text-[5.5rem]';
 }
 
 /**
@@ -128,9 +139,9 @@ export interface AmountInputProps {
   align?: 'left' | 'center';
   /**
    * `compact` draws a smaller figure with less space above it, for a field that shares a card with other rows.
-   * Defaults to `default`, the send and swap size.
+   * Defaults to `default`, the send and swap size. `hero` draws it a step larger (`heroAmountTextSize`).
    */
-  size?: 'default' | 'compact';
+  size?: 'default' | 'compact' | 'hero';
   'aria-label'?: string;
   className?: string;
   'data-testid'?: string;
@@ -176,8 +187,27 @@ export const AmountInput: React.FC<AmountInputProps> = ({
 }) => {
   useUserVisibleError(error ? errorId : null, 'field', undefined, errorDiagnostics);
   const inputRef = useRef<HTMLInputElement>(null);
+  const groupedMeasureRef = useRef<HTMLSpanElement>(null);
   const pendingSelection = useRef<{ value: string; start: number; end: number } | null>(null);
   const [focused, setFocused] = useState(false);
+  // The animated figure (AnimatedAmountText) draws the caret, so it needs the input's selection.
+  const [caret, setCaret] = useState<number | null>(null);
+  const [rangeSelected, setRangeSelected] = useState(false);
+  const [overflowing, setOverflowing] = useState(false);
+  const locale = getCurrentLocale();
+  const group = useMemo(() => amountGroupSeparator(locale), [locale]);
+  const syncSelection = () => {
+    const input = inputRef.current;
+    const start = input?.selectionStart ?? null;
+    const end = input?.selectionEnd ?? null;
+    if (!input || document.activeElement !== input || start === null || end === null) {
+      setCaret(null);
+      setRangeSelected(false);
+      return;
+    }
+    setRangeSelected(start !== end);
+    setCaret(start === end ? start : null);
+  };
   useLayoutEffect(() => {
     const selection = pendingSelection.current;
     const input = inputRef.current;
@@ -185,9 +215,14 @@ export const AmountInput: React.FC<AmountInputProps> = ({
       input.setSelectionRange(selection.start, selection.end);
       pendingSelection.current = null;
     }
+    if (preservePrecision) syncSelection();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [value]);
   const showEstimate = unfocusedDisplayValue !== undefined && unfocusedDisplayValue !== '' && !focused;
-  const figureValue = showEstimate ? unfocusedDisplayValue : value;
+  const rawFigureValue = showEstimate ? unfocusedDisplayValue : value;
+  // The exact-precision field draws its figure grouped ("1,250"), so its size steps count the marks too.
+  const groupsFigure = preservePrecision && !showEstimate && group !== null;
+  const figureValue = groupsFigure && rawFigureValue ? groupedAmountText(rawFigureValue, group) : rawFigureValue;
   const centered = align === 'center';
   const showClear = Boolean(value) && !disabled && !loading;
   // Reserve the unit choice and clear target on narrow screens before the figure grows.
@@ -205,7 +240,9 @@ export const AmountInput: React.FC<AmountInputProps> = ({
         : figureLength >= 4
           ? 'text-4xl'
           : 'text-5xl'
-      : amountTextSize(figureValue);
+      : size === 'hero'
+        ? heroAmountTextSize(figureValue)
+        : amountTextSize(figureValue);
   const amountClasses = classNames(
     'font-heading font-extrabold leading-none',
     figureSize,
@@ -217,8 +254,24 @@ export const AmountInput: React.FC<AmountInputProps> = ({
       : value
         ? 'text-ink'
         : 'text-grey-300 placeholder-grey-300';
+  // The animated figure stands in for the input's own text and caret, except while a range is selected
+  // (the selection highlight belongs to the real text) or the text outgrows the field and scrolls.
+  const animatedFigure = preservePrecision && !showEstimate && !rangeSelected && !overflowing;
+  useLayoutEffect(() => {
+    // Measured on a hidden grouped copy: the marks make the drawn figure wider than the input's own text.
+    const input = inputRef.current;
+    const grouped = groupedMeasureRef.current;
+    if (preservePrecision) setOverflowing(!!input && !!grouped && grouped.offsetWidth > input.clientWidth + 1);
+  }, [preservePrecision, value, figureSize]);
+  const inputTextClasses = animatedFigure
+    ? classNames(
+        'text-transparent caret-transparent',
+        invalid || error ? 'placeholder-red-500' : 'placeholder-grey-300'
+      )
+    : stateClasses;
   const input = (layoutClassName: string) => {
-    const controlLayout = unfocusedDisplayValue === undefined ? layoutClassName : 'w-full min-w-0 [grid-area:1/1]';
+    const overlaid = unfocusedDisplayValue !== undefined || preservePrecision;
+    const controlLayout = overlaid ? 'w-full min-w-0 [grid-area:1/1]' : layoutClassName;
     const control = preservePrecision ? (
       <input
         ref={inputRef}
@@ -228,7 +281,7 @@ export const AmountInput: React.FC<AmountInputProps> = ({
           amountClasses,
           'bg-transparent p-0 outline-none',
           controlLayout,
-          stateClasses,
+          inputTextClasses,
           showEstimate && 'opacity-0'
         )}
         value={value ?? ''}
@@ -262,8 +315,16 @@ export const AmountInput: React.FC<AmountInputProps> = ({
           }
           onValueChange?.(normalized || undefined);
         }}
-        onFocus={() => setFocused(true)}
-        onBlur={() => setFocused(false)}
+        onFocus={() => {
+          setFocused(true);
+          syncSelection();
+        }}
+        onBlur={() => {
+          setFocused(false);
+          setCaret(null);
+          setRangeSelected(false);
+        }}
+        onSelect={syncSelection}
         placeholder={placeholder}
         maxLength={maxLength}
         enterKeyHint="done"
@@ -312,10 +373,33 @@ export const AmountInput: React.FC<AmountInputProps> = ({
         data-testid={dataTestId}
       />
     );
-    if (unfocusedDisplayValue === undefined) return control;
+    if (!overlaid) return control;
     return (
-      <span className={classNames('grid min-w-0', layoutClassName)}>
+      <span className={classNames('relative grid min-w-0 grid-cols-[minmax(0,1fr)]', layoutClassName)}>
         {control}
+        {preservePrecision && (
+          <span
+            ref={groupedMeasureRef}
+            aria-hidden="true"
+            className={classNames(amountClasses, 'invisible absolute left-0 top-0 whitespace-pre')}
+          >
+            {/* Per-character boxes, as the animated figure draws them (no kerning between them). */}
+            {Array.from(groupedAmountText(value ?? '', group)).map((char, index) => (
+              <span key={index} className="inline-block">
+                {char}
+              </span>
+            ))}
+          </span>
+        )}
+        {animatedFigure && (
+          <AnimatedAmountText
+            value={value ?? ''}
+            group={group}
+            caret={caret}
+            centerEmptyCaret={centered}
+            className={classNames(amountClasses, stateClasses, 'min-h-[1em] self-center [grid-area:1/1]')}
+          />
+        )}
         {showEstimate && (
           <span
             aria-hidden="true"
@@ -337,7 +421,12 @@ export const AmountInput: React.FC<AmountInputProps> = ({
         className={classNames(
           'flex cursor-text',
           compact ? 'mt-1' : 'mt-3',
-          centered ? classNames('items-start justify-center', amountTextSize(figureValue)) : 'items-baseline'
+          centered
+            ? classNames(
+                'items-start justify-center',
+                size === 'hero' ? heroAmountTextSize(figureValue) : amountTextSize(figureValue)
+              )
+            : 'items-baseline'
         )}
         onClick={() => inputRef.current?.focus()}
       >
@@ -363,7 +452,15 @@ export const AmountInput: React.FC<AmountInputProps> = ({
           // what it holds and the prefix + number centre as one.
           <span className="inline-grid min-w-0 grid-cols-[minmax(0,1fr)] overflow-hidden">
             <span aria-hidden="true" className={classNames(amountClasses, 'invisible whitespace-pre [grid-area:1/1]')}>
-              {figureValue || placeholder}
+              {preservePrecision
+                ? // The animated figure sets each character in its own box, which drops kerning between
+                  // them; the sizing copy is set the same way so the cell is as wide as what is drawn.
+                  Array.from(figureValue || placeholder).map((char, index) => (
+                    <span key={index} className="inline-block">
+                      {char}
+                    </span>
+                  ))
+                : figureValue || placeholder}
             </span>
             {input(CENTERED_INPUT_LAYOUT)}
           </span>
@@ -388,10 +485,10 @@ export const AmountInput: React.FC<AmountInputProps> = ({
         )}
       </div>
 
-      {secondary && <div className="pt-2">{secondary}</div>}
+      {secondary && <div className={classNames('pt-2', centered && 'text-center')}>{secondary}</div>}
 
       {error ? (
-        <div className="flex items-center gap-2 pt-2">
+        <div className={classNames('flex items-center gap-2 pt-2', centered && 'justify-center')}>
           <Icon name={IconName.InformationFill} size="xs" fill="currentColor" className="shrink-0 text-negative-ink" />
           <span className="text-negative-ink text-sm">{error}</span>
         </div>

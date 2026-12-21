@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.19.8 (TBD)
+
+- [FEAT][all] Redesign the Send amount step: an outlined recipient pill with its network in a centred header, a large animated amount whose digits rise in and thousands separators slide, an outlined token pill with the available balance, and the 25/50/75/Max shortcuts as the iOS keyboard's own accessory row; the review confirms with Swipe to send and shows the full recipient address in a bubble on tap, its USD estimate is bold, and leaving Send starts the next visit on an empty form.
+
 ## 1.19.7 (2026-12-21)
 
 - [FIX][all] Unblock wallet storage recovery when upgrading without a prior journal snapshot by verifying and capturing live accounts and notes or fetching verified state, route extension recovery WASM operations through the offscreen document, extend mainnet store-listing timeout to 5 seconds, and add closed-enum storage-failure and recovery diagnostics (#2715).
