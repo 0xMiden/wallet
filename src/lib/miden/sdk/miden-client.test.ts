@@ -393,7 +393,8 @@ describe('getMidenClient singleton', () => {
       MidenClientInterface: class {
         static create = create;
         free() {}
-      }
+      },
+      clearSdkRecoveryStorePin: jest.fn()
     }));
 
     jest.isolateModules(() => {
@@ -415,7 +416,8 @@ describe('getMidenClient singleton', () => {
       MidenClientInterface: class {
         static create = create;
         free = free;
-      }
+      },
+      clearSdkRecoveryStorePin: jest.fn()
     }));
     await jest.isolateModulesAsync(async () => {
       await run(require('./miden-client'), create, free);
@@ -868,7 +870,8 @@ describe('getMidenClient singleton', () => {
       MidenClientInterface: class {
         static create = create;
         free() {}
-      }
+      },
+      clearSdkRecoveryStorePin: jest.fn()
     }));
 
     let getMidenClient: (options?: unknown) => Promise<unknown> = async () => undefined;
@@ -897,7 +900,8 @@ describe('resetMidenClient', () => {
       MidenClientInterface: class {
         static create = create;
         free = free;
-      }
+      },
+      clearSdkRecoveryStorePin: jest.fn()
     }));
 
     await jest.isolateModulesAsync(async () => {
@@ -920,7 +924,8 @@ describe('resetMidenClient', () => {
       MidenClientInterface: class {
         static create = create;
         free() {}
-      }
+      },
+      clearSdkRecoveryStorePin: jest.fn()
     }));
 
     await jest.isolateModulesAsync(async () => {
@@ -933,9 +938,11 @@ describe('resetMidenClient', () => {
   it('leaves the client and its store choice alone if recovery waits across a network change', async () => {
     const free = jest.fn();
     const useSdkRecoveryStore = jest.fn();
+    const clearSdkRecoveryStorePin = jest.fn();
     jest.doMock('./miden-client-interface', () => ({
       MidenClientInterface: { create: jest.fn(async () => ({ free })) },
-      useSdkRecoveryStore
+      useSdkRecoveryStore,
+      clearSdkRecoveryStorePin
     }));
 
     await jest.isolateModulesAsync(async () => {
@@ -967,6 +974,27 @@ describe('resetMidenClient', () => {
       await holder;
       expect(free).not.toHaveBeenCalled();
       expect(useSdkRecoveryStore).not.toHaveBeenCalled();
+      expect(clearSdkRecoveryStorePin).not.toHaveBeenCalled();
+    });
+  });
+
+  it('clears a prior recovery store pin on an ordinary resetMidenClient()', async () => {
+    const free = jest.fn();
+    const useSdkRecoveryStore = jest.fn();
+    const clearSdkRecoveryStorePin = jest.fn();
+    jest.doMock('./miden-client-interface', () => ({
+      MidenClientInterface: { create: jest.fn(async () => ({ free })) },
+      useSdkRecoveryStore,
+      clearSdkRecoveryStorePin
+    }));
+
+    await jest.isolateModulesAsync(async () => {
+      const { getMidenClient, resetMidenClient } = await import('./miden-client');
+      await getMidenClient();
+      await resetMidenClient();
+      expect(free).toHaveBeenCalledTimes(1);
+      expect(useSdkRecoveryStore).not.toHaveBeenCalled();
+      expect(clearSdkRecoveryStorePin).toHaveBeenCalledTimes(1);
     });
   });
 
@@ -986,7 +1014,8 @@ describe('resetMidenClient', () => {
       MidenClientInterface: class {
         static create = create;
         free = free;
-      }
+      },
+      clearSdkRecoveryStorePin: jest.fn()
     }));
 
     await jest.isolateModulesAsync(async () => {
