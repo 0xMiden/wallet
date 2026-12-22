@@ -12,6 +12,7 @@ import {
   extractConsumeMetadataFromProposalNotes,
   extractNoteB64FromNoteFileBytes,
   extractSummaryOutputInfo,
+  extractSummarySubmitEvidence,
   fetchGuardianExecutionEnabled,
   getDefaultGuardianExecutionWaitMs,
   GuardianExecutionFailedError,
@@ -266,7 +267,11 @@ describe('in-doubt and not-found classifiers', () => {
       retryable: true,
       retryAfterSecs: null,
       blockingProposalId: null,
-      cause: new GuardianHttpError(409, 'execution_busy', 'GUARDIAN_EXECUTION_BUSY')
+      cause: new GuardianHttpError(
+        409,
+        'Conflict',
+        JSON.stringify({ code: 'GUARDIAN_EXECUTION_BUSY', message: 'busy', meta: { retryable: true } })
+      )
     });
     const inDoubt = new GuardianExecutionInDoubtError({
       proposalId: '0x1',
@@ -286,7 +291,11 @@ describe('in-doubt and not-found classifiers', () => {
           retryable: false,
           retryAfterSecs: null,
           blockingProposalId: null,
-          cause: new GuardianHttpError(403, 'execution_not_enabled', 'GUARDIAN_EXECUTION_NOT_ENABLED')
+          cause: new GuardianHttpError(
+            403,
+            'Forbidden',
+            JSON.stringify({ code: 'GUARDIAN_EXECUTION_NOT_ENABLED', message: 'disabled', meta: { retryable: false } })
+          )
         })
       )
     ).toBe(true);
@@ -298,7 +307,11 @@ describe('in-doubt and not-found classifiers', () => {
           retryable: true,
           retryAfterSecs: null,
           blockingProposalId: null,
-          cause: new GuardianHttpError(429, 'rate_limit_exceeded', 'GUARDIAN_RATE_LIMITED')
+          cause: new GuardianHttpError(
+            429,
+            'Too Many Requests',
+            JSON.stringify({ code: 'GUARDIAN_RATE_LIMITED', message: 'slow down', meta: { retryable: true } })
+          )
         })
       )
     ).toBe(true);
@@ -310,7 +323,11 @@ describe('in-doubt and not-found classifiers', () => {
           retryable: false,
           retryAfterSecs: null,
           blockingProposalId: null,
-          cause: new GuardianHttpError(500, 'storage_error', 'GUARDIAN_STORAGE_ERROR')
+          cause: new GuardianHttpError(
+            500,
+            'Internal Server Error',
+            JSON.stringify({ code: 'GUARDIAN_STORAGE_ERROR', message: 'storage failed', meta: { retryable: false } })
+          )
         })
       )
     ).toBe(false);
@@ -488,7 +505,11 @@ describe('MultisigService.executeViaGuardian', () => {
       retryable: true,
       retryAfterSecs: null,
       blockingProposalId: null,
-      cause: new GuardianHttpError(409, 'execution_busy', 'GUARDIAN_EXECUTION_BUSY')
+      cause: new GuardianHttpError(
+        409,
+        'Conflict',
+        JSON.stringify({ code: 'GUARDIAN_EXECUTION_BUSY', message: 'busy', meta: { retryable: true } })
+      )
     });
     const inDoubt = new GuardianExecutionInDoubtError({
       proposalId: '0xabc',
@@ -742,6 +763,62 @@ describe('MultisigService.executeViaGuardian', () => {
     });
     expect(free1).toHaveBeenCalledTimes(1);
     expect(free2).toHaveBeenCalledTimes(1);
+  });
+
+  it('extractSummarySubmitEvidence omits expirationBlock and frees WASM handles', () => {
+    const inputFree = jest.fn();
+    const summaryFree = jest.fn();
+    mockTransactionSummaryDeserialize.mockReturnValueOnce({
+      inputNotes: () => ({
+        notes: () => [{ note: () => ({ nullifier: () => ({ toHex: () => '0xNULL1' }) }) }],
+        free: inputFree
+      }),
+      blockCommitment: () => ({ toHex: () => '0xBLK1' }),
+      expirationDelta: () => 50,
+      free: summaryFree
+    });
+    (splitExecutedOutputNotes as jest.Mock).mockReturnValueOnce({
+      userNotes: [{ id: () => ({ toString: () => '0xOUT1' }) }]
+    });
+    const ev = extractSummarySubmitEvidence('AQID', 100);
+    expect(ev).toEqual({
+      outputNoteIds: ['0xout1'],
+      nullifiers: ['0xnull1'],
+      refBlockCommitment: '0xblk1',
+      refBlock: 100
+    });
+    expect(ev).not.toHaveProperty('expirationBlock');
+    expect(inputFree).toHaveBeenCalledTimes(1);
+    expect(summaryFree).toHaveBeenCalledTimes(1);
+  });
+
+  it('exportP2idNoteToBytes respects maxAttempts=1 and retires traps thrown directly by multisig', async () => {
+    const exportP2idNoteToBytes = jest.fn().mockResolvedValueOnce(new Uint8Array([1]));
+    mockNoteFileDeserialize.mockReturnValueOnce({
+      note: () => undefined,
+      inclusionProof: () => undefined,
+      free: jest.fn()
+    });
+    const { service } = makeService({ exportP2idNoteToBytes });
+    await expect(service.exportP2idNoteToBytes(makeProposal('p2id'), { maxAttempts: 1 })).resolves.toEqual(
+      new Uint8Array([1])
+    );
+    expect(exportP2idNoteToBytes).toHaveBeenCalledTimes(1);
+
+    const retireUnheld = jest.requireMock('../sdk/miden-client').retireWasmClientForUnheldTrap as jest.Mock;
+    retireUnheld.mockClear();
+    exportP2idNoteToBytes.mockRejectedValueOnce(new WebAssembly.RuntimeError('unreachable'));
+    await expect(service.exportP2idNoteToBytes(makeProposal('p2id'))).rejects.toThrow(WebAssembly.RuntimeError);
+    expect(retireUnheld).toHaveBeenCalledTimes(1);
+  });
+
+  it('exportP2idNoteFallbackB64 serializes rebuilt P2ID note and frees handle', () => {
+    const free = jest.fn();
+    const { service } = makeService({
+      rebuildP2idNote: jest.fn(() => ({ serialize: () => new Uint8Array([1, 2, 3]), free }))
+    });
+    expect(service.exportP2idNoteFallbackB64(makeProposal('p2id'))).toBe('AQID');
+    expect(free).toHaveBeenCalledTimes(1);
   });
 
   it('skips summary.free() and retires unheld client when splitExecutedOutputNotes throws a WASM trap', () => {

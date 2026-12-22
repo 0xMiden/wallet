@@ -1522,17 +1522,33 @@ export class MultisigService {
     let inDoubtError: unknown;
     let executionRequested = false;
     const readAccountSnapshot = () => {
+      let commitmentWord: { toHex?: () => string; free?: () => void } | undefined;
+      let nonceFelt: { asInt?: () => bigint; free?: () => void } | undefined;
+      let skipFree = false;
       try {
         const account = (
           this.multisig as unknown as {
-            account?: { to_commitment?: () => { toHex?: () => string }; nonce?: () => { asInt?: () => bigint } };
+            account?: {
+              to_commitment?: () => { toHex?: () => string; free?: () => void };
+              nonce?: () => { asInt?: () => bigint; free?: () => void };
+            };
           }
         ).account;
-        const commitment = account?.to_commitment?.().toHex?.().toLowerCase();
-        const nonce = account?.nonce?.().asInt?.();
+        commitmentWord = account?.to_commitment?.();
+        nonceFelt = account?.nonce?.();
+        const commitment = commitmentWord?.toHex?.().toLowerCase();
+        const nonce = nonceFelt?.asInt?.();
         return { commitment, nonce };
-      } catch {
+      } catch (error) {
+        skipFree = isWasmTrap(error);
+        retireTrapForCurrentContext(error);
+        rethrowTrapOrKill(error);
         return { commitment: undefined, nonce: undefined };
+      } finally {
+        if (!skipFree) {
+          nonceFelt?.free?.();
+          commitmentWord?.free?.();
+        }
       }
     };
     const runRequest = async () => {
@@ -1714,26 +1730,34 @@ export class MultisigService {
    * `committed`, so callers receive an authenticated `NoteFile` carrying an
    * inclusion proof whenever available.
    */
-  async exportP2idNoteToBytes(proposal: Proposal): Promise<Uint8Array> {
+  async exportP2idNoteToBytes(proposal: Proposal, options?: { maxAttempts?: number }): Promise<Uint8Array> {
     const retryDelaysMs = [500, 1000, 1500, 2000, 3000];
+    const maxAttempts = Math.max(
+      1,
+      Math.min(retryDelaysMs.length + 1, options?.maxAttempts ?? retryDelaysMs.length + 1)
+    );
     let lastBytes: Uint8Array | undefined;
     let lastError: unknown;
     let hasError = false;
-    for (let attempt = 0; attempt <= retryDelaysMs.length; attempt++) {
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+      let bytes: Uint8Array | undefined;
       try {
-        const bytes = await this.multisig.exportP2idNoteToBytes(proposal);
-        lastBytes = bytes;
-        if (inspectNoteFileBytes(bytes).authenticated) {
-          return bytes;
-        }
+        bytes = await this.multisig.exportP2idNoteToBytes(proposal);
       } catch (error) {
         if (isWasmTrap(error) || isKilledPipeline(error)) {
+          retireTrapForCurrentContext(error);
           throw error;
         }
         lastError = error;
         hasError = true;
       }
-      if (attempt < retryDelaysMs.length) {
+      if (bytes !== undefined) {
+        lastBytes = bytes;
+        if (inspectNoteFileBytes(bytes).authenticated) {
+          return bytes;
+        }
+      }
+      if (attempt < maxAttempts - 1) {
         await delay(retryDelaysMs[attempt]!);
       }
     }

@@ -445,10 +445,6 @@ export function extractSummarySubmitEvidence(txSummaryBase64: string, refBlock?:
     evidence.refBlockCommitment = summary.blockCommitment().toHex().toLowerCase();
     if (refBlock !== undefined && Number.isSafeInteger(refBlock) && refBlock >= 0) {
       evidence.refBlock = refBlock;
-      const expDelta = summary.expirationDelta();
-      if (typeof expDelta === 'number' && Number.isSafeInteger(expDelta) && expDelta > 0) {
-        evidence.expirationBlock = refBlock + expDelta;
-      }
     }
     return evidence;
   } catch (error) {

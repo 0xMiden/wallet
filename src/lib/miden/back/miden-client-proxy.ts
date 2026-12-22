@@ -1757,9 +1757,11 @@ export const midenClientProxy = {
    */
   async relayPrivateNoteFileBytes(noteFileBytes: Uint8Array, recipientAccountId: string): Promise<void> {
     await withWasmClientLock(
-      async () => {
+      async hold => {
         const midenClient = await getMidenClient();
-        await midenClient.relayPrivateNoteFileBytes(noteFileBytes, recipientAccountId);
+        const assertLive = () => assertWasmHoldCurrent(hold, 'note-delivery-push: relayPrivateNoteFileBytes');
+        assertLive();
+        await midenClient.relayPrivateNoteFileBytes(noteFileBytes, recipientAccountId, assertLive);
       },
       { watchdogMs: WASM_LOCK_SYNC_WATCHDOG_MS, label: 'note-delivery-push' }
     );
@@ -1767,9 +1769,11 @@ export const midenClientProxy = {
 
   async relayPrivateNoteB64(noteB64: string, recipientAccountId: string): Promise<Uint8Array> {
     return withWasmClientLock(
-      async () => {
+      async hold => {
         const midenClient = await getMidenClient();
-        return midenClient.relayPrivateNoteB64(noteB64, recipientAccountId);
+        const assertLive = () => assertWasmHoldCurrent(hold, 'note-delivery-push: relayPrivateNoteB64');
+        assertLive();
+        return midenClient.relayPrivateNoteB64(noteB64, recipientAccountId, assertLive);
       },
       { watchdogMs: WASM_LOCK_SYNC_WATCHDOG_MS, label: 'note-delivery-push' }
     );

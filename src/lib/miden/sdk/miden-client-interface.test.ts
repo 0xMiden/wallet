@@ -1116,6 +1116,58 @@ describe('MidenClientInterface', () => {
     expect(fileFree).toHaveBeenCalledTimes(1);
   });
 
+  it('relayPrivateNoteB64 fetches inclusion proof, calls assertLive after RPC, relays, and returns NoteFile bytes', async () => {
+    const fakeMidenClient = buildFakeMidenClient();
+    const noteFree = jest.fn();
+    const proofFree = jest.fn();
+    const inputFree = jest.fn();
+    const fileFree = jest.fn();
+    const note = { id: () => ({ toString: () => 'note-b64' }), free: noteFree };
+    const inclusionProof = { free: proofFree };
+    const inputNote = { free: inputFree };
+    const serialized = new Uint8Array([11, 12, 13]);
+    const noteFile = { serialize: () => serialized, free: fileFree };
+    const acct = { id: 'recipient' };
+    const events: string[] = [];
+    const getNotesById = jest.fn(async () => {
+      events.push('rpc');
+      return [{ noteId: 'note-b64', inclusionProof }];
+    });
+    const assertLive = jest.fn(() => {
+      events.push('assertLive');
+    });
+
+    jest.doMock('@miden-sdk/miden-sdk/lazy', () => ({
+      Note: { deserialize: jest.fn(() => note) },
+      InputNote: { authenticated: jest.fn(() => inputNote) },
+      NoteFile: { fromInputNote: jest.fn(() => noteFile) },
+      RpcClient: jest.fn(() => ({ getNotesById })),
+      Endpoint: jest.fn((url: string) => ({ url }))
+    }));
+    jest.doMock('./helpers', () => ({
+      ...jest.requireActual('./helpers'),
+      accountRefToSdk: jest.fn(() => acct)
+    }));
+
+    const { MidenClientInterface } = await import('./miden-client-interface');
+    const client = MidenClientInterface.fromClient(fakeMidenClient as any, 'testnet');
+
+    await expect(client.relayPrivateNoteB64('AQID', 'recipient-bech32', assertLive)).resolves.toEqual(serialized);
+    expect(events).toEqual(['assertLive', 'rpc', 'assertLive']);
+    expect(fakeMidenClient.notes.sendPrivate).toHaveBeenCalledWith({ note, to: acct, inclusionProof });
+    expect(fileFree).toHaveBeenCalledTimes(1);
+    expect(inputFree).toHaveBeenCalledTimes(1);
+    expect(proofFree).toHaveBeenCalledTimes(1);
+    expect(noteFree).toHaveBeenCalledTimes(1);
+
+    getNotesById.mockRejectedValueOnce(new Error('timeout'));
+    await expect(client.relayPrivateNoteB64('AQID', 'recipient-bech32')).rejects.toThrow(
+      'Delegated note proof lookup failed: timeout'
+    );
+    getNotesById.mockResolvedValueOnce([]);
+    await expect(client.relayPrivateNoteB64('AQID', 'recipient-bech32')).rejects.toThrow('missing an inclusion proof');
+  });
+
   it('executes new transaction and returns TransactionResult', async () => {
     const fakeMidenClient = buildFakeMidenClient();
 

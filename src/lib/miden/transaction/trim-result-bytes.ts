@@ -57,6 +57,8 @@ const isTerminal = (tx: ITransaction): boolean =>
  */
 const needsDelegatedOutputNotesFallback = (tx: ITransaction, nowSeconds: number): boolean =>
   tx.type === 'send' &&
+  tx.noteDelivery !== undefined &&
+  tx.noteDelivery !== 'confirmed' &&
   !tx.delegatedNoteFileBytes &&
   tx.delegatedOutputNotes?.length === 1 &&
   !delegatedNoteDeliveryDone(tx, nowSeconds);

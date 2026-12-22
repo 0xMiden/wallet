@@ -42,7 +42,12 @@ export const classifyRelayFailure = (error: unknown): RelayFailureClass => {
     has('missing full note data')
   )
     return 'storeLoss';
-  if (has('output note has no inclusion proof') || has('missing an inclusion proof')) return 'noteLocal';
+  if (
+    has('output note has no inclusion proof') ||
+    has('missing an inclusion proof') ||
+    has('Delegated note proof lookup failed:')
+  )
+    return 'noteLocal';
   const code = statusCodeOf(parts);
   return code && NOTE_LOCAL_CODES.includes(code) ? 'noteLocal' : 'outage';
 };

@@ -562,16 +562,35 @@ describe('runTrimTick', () => {
         resultBytes: undefined,
         delegatedNoteFileBytes: noteBytes,
         noteDelivery: 'undelivered'
+      }),
+      row(4, {
+        completedAt: tenMinExpired,
+        resultBytes: undefined,
+        delegatedOutputNotes: ['AQID']
+      }),
+      row(5, {
+        completedAt: tenMinExpired,
+        resultBytes: undefined,
+        delegatedOutputNotes: ['AQID'],
+        noteDelivery: 'undelivered'
       })
     ]);
 
     await runTrimTick(() => nowSec * 1000);
 
-    const [active, confirmed, expired] = await Repo.transactions.bulkGet(['tx-00001', 'tx-00002', 'tx-00003']);
+    const [active, confirmed, expired, publicSend, privateFallback] = await Repo.transactions.bulkGet([
+      'tx-00001',
+      'tx-00002',
+      'tx-00003',
+      'tx-00004',
+      'tx-00005'
+    ]);
     expect(active).not.toHaveProperty('delegatedOutputNotes');
     expect(active?.delegatedNoteFileBytes).toEqual(noteBytes);
     expect(confirmed).not.toHaveProperty('delegatedOutputNotes');
     expect(confirmed).not.toHaveProperty('delegatedNoteFileBytes');
     expect(expired).not.toHaveProperty('delegatedNoteFileBytes');
+    expect(publicSend).not.toHaveProperty('delegatedOutputNotes');
+    expect(privateFallback?.delegatedOutputNotes).toEqual(['AQID']);
   });
 });

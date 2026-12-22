@@ -83,18 +83,7 @@ export class GuardianHttpClient {
   getStatus = jest.fn();
 }
 
-export class GuardianHttpError extends Error {
-  readonly status: number;
-  readonly code: string | null;
-  readonly rawCode: string | null;
-  constructor(status: number, code: string | null = null, rawCode: string | null = code, message?: string) {
-    super(message ?? rawCode ?? code ?? `HTTP ${status}`);
-    this.name = 'GuardianHttpError';
-    this.status = status;
-    this.code = code;
-    this.rawCode = rawCode;
-  }
-}
+export { GuardianHttpError } from '@openzeppelin/guardian-client';
 
 export class GuardianExecutionInDoubtError extends Error {
   readonly proposalId: string;

@@ -2501,7 +2501,8 @@ export class MidenClientInterface {
    * `output_notes` store. `notes.sendPrivate` borrows all three handles, so
    * they are freed in `finally` unless the call trapped or was killed.
    */
-  async relayPrivateNoteFileBytes(noteFileBytes: Uint8Array, to: string): Promise<void> {
+  async relayPrivateNoteFileBytes(noteFileBytes: Uint8Array, to: string, assertLive?: () => void): Promise<void> {
+    assertLive?.();
     const noteFile = NoteFile.deserialize(noteFileBytes);
     let note: Note | undefined;
     let inclusionProof: NoteInclusionProof | undefined;
@@ -2515,6 +2516,7 @@ export class MidenClientInterface {
       if (!inclusionProof) {
         throw new Error('Cannot relay private note: NoteFile is missing an inclusion proof');
       }
+      assertLive?.();
       await this.client.notes.sendPrivate({
         note,
         to: accountRefToSdk(to),
@@ -2537,7 +2539,8 @@ export class MidenClientInterface {
    * `Note`, relay it privately, and return the authenticated `NoteFile` bytes
    * so subsequent verification pushes skip the RPC lookup.
    */
-  async relayPrivateNoteB64(noteB64: string, to: string): Promise<Uint8Array> {
+  async relayPrivateNoteB64(noteB64: string, to: string, assertLive?: () => void): Promise<Uint8Array> {
+    assertLive?.();
     let note: Note | undefined;
     let inputNote: InputNote | undefined;
     let noteFile: NoteFile | undefined;
@@ -2548,9 +2551,17 @@ export class MidenClientInterface {
       const noteId = note.id();
       const expectedId = noteId.toString();
       const rpc = new RpcClient(new Endpoint(getEffectiveRpcUrl()));
-      const fetched = await withRpcTimeout(() => rpc.getNotesById([noteId]), 'relayDelegatedPrivateNote', {
-        retries: 0
-      });
+      let fetched;
+      try {
+        fetched = await withRpcTimeout(() => rpc.getNotesById([noteId]), 'relayDelegatedPrivateNote', {
+          retries: 0
+        });
+      } catch (rpcError) {
+        if (isWasmTrap(rpcError) || isKilledPipeline(rpcError)) throw rpcError;
+        const msg = rpcError instanceof Error ? rpcError.message : String(rpcError);
+        throw new Error(`Delegated note proof lookup failed: ${msg}`, { cause: rpcError });
+      }
+      assertLive?.();
       const entry = fetched.find(item => String(item.noteId) === expectedId);
       inclusionProof = entry?.inclusionProof;
       if (!inclusionProof) {

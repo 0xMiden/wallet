@@ -195,6 +195,7 @@ function resetControl() {
     inlineSendPrivateNote: jest.fn(async () => {}),
     inlineRelayPrivateNoteById: jest.fn(async () => {}),
     inlineRelayPrivateNoteFileBytes: jest.fn(async () => {}),
+    inlineRelayPrivateNoteB64: jest.fn(async () => new Uint8Array([9, 9])),
     inlineIsOutputNoteConsumed: jest.fn(async () => false),
     inlineExportNote: jest.fn(async () => new Uint8Array([1, 2, 3])),
     inlineGetInputNoteDetails: jest.fn(async () => [{ __inlineDetail: true }]),
@@ -282,6 +283,7 @@ function resetControl() {
       sendPrivateNote: (...a: any[]) => G.__px.inlineSendPrivateNote(...a),
       relayPrivateNoteById: (...a: any[]) => G.__px.inlineRelayPrivateNoteById(...a),
       relayPrivateNoteFileBytes: (...a: any[]) => G.__px.inlineRelayPrivateNoteFileBytes(...a),
+      relayPrivateNoteB64: (...a: any[]) => G.__px.inlineRelayPrivateNoteB64(...a),
       isOutputNoteConsumed: (...a: any[]) => G.__px.inlineIsOutputNoteConsumed(...a),
       exportNote: (...a: any[]) => G.__px.inlineExportNote(...a),
       getInputNoteDetails: (...a: any[]) => G.__px.inlineGetInputNoteDetails(...a),
@@ -867,7 +869,29 @@ describe('MidenClientProxy — slice-7b sendPrivateNote (private-note relay)', (
       label: 'note-delivery-push'
     });
     expect(G.__px.getMidenClient).toHaveBeenCalledTimes(1);
-    expect(G.__px.inlineRelayPrivateNoteFileBytes).toHaveBeenCalledWith(bytes, 'mtst1qrecipient');
+    expect(G.__px.inlineRelayPrivateNoteFileBytes).toHaveBeenCalledWith(bytes, 'mtst1qrecipient', expect.any(Function));
+    expect(fakeChrome.runtime.sendMessage).not.toHaveBeenCalled();
+  });
+
+  it('flag OFF → relayPrivateNoteFileBytes and relayPrivateNoteB64 run inline under withWasmClientLock', async () => {
+    const { midenClientProxy } = await loadProxy(false);
+    const bytes = new Uint8Array([4, 5, 6]);
+    await midenClientProxy.relayPrivateNoteFileBytes(bytes, 'mtst1qrecipient');
+    expect(G.__px.inlineRelayPrivateNoteFileBytes).toHaveBeenCalledWith(bytes, 'mtst1qrecipient', expect.any(Function));
+    const auth = await midenClientProxy.relayPrivateNoteB64('AQID', 'mtst1qrecipient');
+    expect(auth).toEqual(new Uint8Array([9, 9]));
+    expect(G.__px.inlineRelayPrivateNoteB64).toHaveBeenCalledWith('AQID', 'mtst1qrecipient', expect.any(Function));
+  });
+
+  it('flag ON → relayPrivateNoteB64 pushes on the SW client under withWasmClientLock and returns NoteFile bytes', async () => {
+    const { midenClientProxy } = await loadProxy(true);
+    const auth = await midenClientProxy.relayPrivateNoteB64('AQID', 'mtst1qrecipient');
+    expect(auth).toEqual(new Uint8Array([9, 9]));
+    expect(G.__px.withWasmClientLock).toHaveBeenCalledWith(expect.any(Function), {
+      watchdogMs: WASM_LOCK_SYNC_WATCHDOG_MS,
+      label: 'note-delivery-push'
+    });
+    expect(G.__px.inlineRelayPrivateNoteB64).toHaveBeenCalledWith('AQID', 'mtst1qrecipient', expect.any(Function));
     expect(fakeChrome.runtime.sendMessage).not.toHaveBeenCalled();
   });
 

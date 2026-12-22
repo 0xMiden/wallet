@@ -2564,7 +2564,7 @@ describe('generateTransaction - Guardian routing', () => {
     );
 
     expect(multisigService.exportP2idNoteToBytes).toHaveBeenCalledWith(proposal);
-    expect(relayPrivateNoteFileBytes).toHaveBeenCalledWith(noteFileBytes, 'recipient');
+    expect(relayPrivateNoteFileBytes).toHaveBeenCalledWith(noteFileBytes, 'recipient', expect.any(Function));
     expect(relayPrivateNoteById).not.toHaveBeenCalled();
     expect(txStore.find(t => t.id === txId)).toMatchObject({
       status: ITransactionStatus.Completed,

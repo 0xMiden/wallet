@@ -20,6 +20,7 @@ describe('classifyRelayFailure', () => {
     ['output note has no details to relay (recipient unknown): the note record is missing its details', 'storeLoss'],
     ['output note has no inclusion proof; sync past the block that committed it', 'noteLocal'],
     ['Cannot relay private note: NoteFile is missing an inclusion proof', 'noteLocal'],
+    ['Delegated note proof lookup failed: RPC timeout', 'noteLocal'],
     ['Cannot relay private note: NoteFile is missing full note data', 'storeLoss'],
     [
       SEND + 'note transport is disabled; enable it in the client configuration to send or receive notes via P2P',

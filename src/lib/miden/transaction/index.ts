@@ -6383,7 +6383,9 @@ const generateGuardianTransaction = async (
         let delegatedOutputNotes: string[] | undefined;
         if (noteId && typeof service.exportP2idNoteToBytes === 'function') {
           try {
-            noteFileBytes = await service.exportP2idNoteToBytes(proposalResult);
+            noteFileBytes = isPrivateSend
+              ? await service.exportP2idNoteToBytes(proposalResult)
+              : await service.exportP2idNoteToBytes(proposalResult, { maxAttempts: 1 });
             const inspected = inspectNoteFileBytes(noteFileBytes);
             if (inspected.noteB64 !== undefined) {
               delegatedOutputNotes = [inspected.noteB64];
