@@ -1,4 +1,4 @@
-import { TransactionSummary } from '@miden-sdk/miden-sdk/lazy';
+import { NoteFile, TransactionSummary } from '@miden-sdk/miden-sdk/lazy';
 import type { GuardianHttpClient, ProposalExecution, StatusResponse } from '@openzeppelin/guardian-client';
 import {
   GuardianExecutionInDoubtError,
@@ -13,12 +13,12 @@ import {
 } from '@openzeppelin/miden-multisig-client';
 
 import { splitExecutedOutputNotes } from 'lib/miden/activity/fee-notes';
-import { b64ToU8 } from 'lib/shared/helpers';
+import { b64ToU8, u8ToB64 } from 'lib/shared/helpers';
 
 import { withTimeout } from './discover';
 import { getBech32AddressFromAccountId } from '../sdk/helpers';
 import { yieldWasmClientLock, type WasmLockHold } from '../sdk/miden-client';
-import { rethrowTrapOrKill } from '../sdk/sdk-error-code';
+import { isWasmTrap, rethrowTrapOrKill } from '../sdk/sdk-error-code';
 
 export const GUARDIAN_STATUS_TIMEOUT_MS = 5_000;
 export const GUARDIAN_EXECUTION_CACHE_TTL_MS = 60_000;
@@ -229,6 +229,27 @@ export function extractSummaryOutputInfo(txSummaryBase64: string): SummaryOutput
     return { outputNoteIds: [] };
   } finally {
     summary?.free?.();
+  }
+}
+
+export function extractNoteB64FromNoteFileBytes(noteFileBytes: Uint8Array): string | undefined {
+  let noteFile: NoteFile | undefined;
+  let note: ReturnType<NoteFile['note']>;
+  let skipFree = false;
+  try {
+    noteFile = NoteFile.deserialize(noteFileBytes);
+    note = noteFile.note();
+    if (!note) return undefined;
+    return u8ToB64(note.serialize());
+  } catch (error) {
+    skipFree = isWasmTrap(error);
+    rethrowTrapOrKill(error);
+    return undefined;
+  } finally {
+    if (!skipFree) {
+      note?.free?.();
+      noteFile?.free?.();
+    }
   }
 }
 

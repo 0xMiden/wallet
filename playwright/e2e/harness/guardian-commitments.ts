@@ -75,8 +75,10 @@ function numberField(body: unknown, key: string): number | undefined {
 
 interface AccountCommitmentEntry {
   pushed?: string;
+  pushedNonce?: number;
   canonical?: string;
   pendingExecutions: Set<string>;
+  observedPush: boolean;
   observedExecution: boolean;
   committedExecutionNonce?: number;
   canonicalNonce?: number;
@@ -93,6 +95,7 @@ export function createGuardianCommitmentLedger(): GuardianCommitmentLedger {
     if (existing) return existing;
     const created: AccountCommitmentEntry = {
       pendingExecutions: new Set(),
+      observedPush: false,
       observedExecution: false
     };
     accounts.set(accountId, created);
@@ -118,6 +121,11 @@ export function createGuardianCommitmentLedger(): GuardianCommitmentLedger {
           const deltaNonce = numberField(body, 'delta_nonce');
           if (deltaNonce !== undefined) {
             entry.committedExecutionNonce = Math.max(entry.committedExecutionNonce ?? -1, deltaNonce);
+            // A committed delegated execution strictly ahead of an earlier POST /delta means that push is no longer pending.
+            if (entry.pushed !== undefined && entry.pushedNonce !== undefined && deltaNonce > entry.pushedNonce) {
+              entry.pushed = undefined;
+              entry.pushedNonce = undefined;
+            }
           }
         } else if (state === 'failed') {
           if (proposalId !== undefined) {
@@ -131,13 +139,26 @@ export function createGuardianCommitmentLedger(): GuardianCommitmentLedger {
       if (commitment === undefined) return;
       const entry = getOrCreate(accountId);
       if (read === 'push') {
+        entry.observedPush = true;
         entry.pushed = commitment;
+        entry.pushedNonce = numberField(body, 'nonce');
         deltaPushes++;
       } else {
         entry.canonical = commitment;
         const nonce = numberField(body, 'nonce');
         if (nonce !== undefined) {
           entry.canonicalNonce = Math.max(entry.canonicalNonce ?? -1, nonce);
+        }
+        // Clear a settled push so a later delegated execution advancing canonical state does not leave the old push looking unsettled.
+        if (
+          entry.pushed !== undefined &&
+          (entry.canonical === entry.pushed ||
+            (entry.pushedNonce !== undefined &&
+              entry.canonicalNonce !== undefined &&
+              entry.canonicalNonce > entry.pushedNonce))
+        ) {
+          entry.pushed = undefined;
+          entry.pushedNonce = undefined;
         }
         stateReads++;
       }
@@ -165,7 +186,7 @@ export function createGuardianCommitmentLedger(): GuardianCommitmentLedger {
       });
     },
     pushedAccounts() {
-      return [...accounts.values()].filter(entry => entry.pushed !== undefined || entry.observedExecution).length;
+      return [...accounts.values()].filter(entry => entry.observedPush || entry.observedExecution).length;
     },
     stateReads() {
       return stateReads;

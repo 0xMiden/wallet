@@ -62,7 +62,7 @@ const isTrimmable = (tx: ITransaction, cutoffSeconds: number): boolean => {
   // demoted row keeps the one its earlier Completed write left - `markBridgedSendFailed` stamps
   // none. A Completed-only rule would pin both forever.
   if (!isTerminal(tx)) return false;
-  if (!tx.resultBytes) return false;
+  if (!tx.resultBytes && tx.delegatedOutputNotes === undefined) return false;
   // No `?? initiatedAt` fallback: the only production path here is `where('completedAt')`, and
   // IndexedDB omits records whose index key is undefined, so a row without one is unreachable.
   // `<`, matching the query's `.below()` (upper-open) exactly, so the predicate and the query are
@@ -223,6 +223,7 @@ const runTrimPass = async (now: number): Promise<TrimPassResult> => {
       // records the release, which is how waitForTransactionCompletion tells an expired result from
       // one that was never stored. The db suite asserts both.
       delete ref.value.resultBytes;
+      delete ref.value.delegatedOutputNotes;
       ref.value.resultReleasedAt = releasedAt;
       rewardsNeutralRows.add(ref.value);
       trimmed++;

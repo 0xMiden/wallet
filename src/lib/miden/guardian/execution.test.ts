@@ -8,6 +8,7 @@ import { splitExecutedOutputNotes } from 'lib/miden/activity/fee-notes';
 
 import {
   clearGuardianExecutionCache,
+  extractNoteB64FromNoteFileBytes,
   extractSummaryOutputInfo,
   fetchGuardianExecutionEnabled,
   GuardianExecutionFailedError,
@@ -398,5 +399,30 @@ describe('MultisigService.executeViaGuardian', () => {
     expect(firstFileFree).toHaveBeenCalledTimes(1);
     expect(secondProofFree).toHaveBeenCalledTimes(1);
     expect(secondFileFree).toHaveBeenCalledTimes(1);
+  });
+
+  it('extractNoteB64FromNoteFileBytes returns base64 note bytes, ignores missing note, and frees handles', () => {
+    const noteFree = jest.fn();
+    const fileFree = jest.fn();
+    mockNoteFileDeserialize.mockReturnValueOnce({
+      note: () => ({ serialize: () => new Uint8Array([1, 2, 3]), free: noteFree }),
+      free: fileFree
+    });
+    expect(extractNoteB64FromNoteFileBytes(new Uint8Array([9]))).toBe('AQID');
+    expect(noteFree).toHaveBeenCalledTimes(1);
+    expect(fileFree).toHaveBeenCalledTimes(1);
+
+    const emptyFileFree = jest.fn();
+    mockNoteFileDeserialize.mockReturnValueOnce({
+      note: () => undefined,
+      free: emptyFileFree
+    });
+    expect(extractNoteB64FromNoteFileBytes(new Uint8Array([8]))).toBeUndefined();
+    expect(emptyFileFree).toHaveBeenCalledTimes(1);
+
+    mockNoteFileDeserialize.mockImplementationOnce(() => {
+      throw new Error('corrupt note file');
+    });
+    expect(extractNoteB64FromNoteFileBytes(new Uint8Array([7]))).toBeUndefined();
   });
 });

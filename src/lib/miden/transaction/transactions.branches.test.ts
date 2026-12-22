@@ -1698,6 +1698,32 @@ describe('waitForTransactionCompletion — error subscription', () => {
     });
   });
 
+  it('returns txHash and delegatedOutputNotes when resultBytes is absent on a delegated Guardian completion', async () => {
+    txStore.push({
+      id: 'tx-delegated-send',
+      status: ITransactionStatus.Completed,
+      transactionId: '0xdef',
+      delegatedOutputNotes: ['AQID'],
+      completedAt: Math.floor(Date.now() / 1000)
+    });
+    await expect(waitForTransactionCompletion('tx-delegated-send')).resolves.toEqual({
+      txHash: '0xdef',
+      outputNotes: ['AQID']
+    });
+
+    txStore.push({
+      id: 'tx-delegated-consume',
+      status: ITransactionStatus.Completed,
+      transactionId: '0x123',
+      delegatedOutputNotes: [],
+      completedAt: Math.floor(Date.now() / 1000)
+    });
+    await expect(waitForTransactionCompletion('tx-delegated-consume')).resolves.toEqual({
+      txHash: '0x123',
+      outputNotes: []
+    });
+  });
+
   it('resolves with the error message when deserializing the result throws', async () => {
     const sdk = require('@miden-sdk/miden-sdk/lazy');
     const original = sdk.TransactionResult.deserialize;

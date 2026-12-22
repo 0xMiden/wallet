@@ -51,7 +51,11 @@ import {
   readLastSyncedVerdict
 } from 'lib/miden/guardian/direct-switch';
 import { OUTGOING_GUARDIAN_DEADLINE_MS, withTimeout } from 'lib/miden/guardian/discover';
-import { GuardianExecutionFailedError, isGuardianExecutionInDoubt } from 'lib/miden/guardian/execution';
+import {
+  extractNoteB64FromNoteFileBytes,
+  GuardianExecutionFailedError,
+  isGuardianExecutionInDoubt
+} from 'lib/miden/guardian/execution';
 import { GUARDIAN_REQUEST_TIMEOUT_MS } from 'lib/miden/guardian/native-http';
 import {
   INLINE_PROOF_BUDGET_MS,
@@ -6333,10 +6337,33 @@ const generateGuardianTransaction = async (
       if (transaction.type === 'send') {
         const sendTx = transaction as SendTransaction;
         const isPrivateSend = isPrivateNoteType(sendTx.noteType);
+        const noteId = executed.outputNoteIds[0];
         let noteDelivery: INoteDeliveryState | undefined;
+        let noteFileBytes: Uint8Array | undefined;
+        let noteExportError: unknown;
+        let hasNoteExportError = false;
+        let delegatedOutputNotes: string[] | undefined;
+        if (noteId && typeof service.exportP2idNoteToBytes === 'function') {
+          try {
+            noteFileBytes = await service.exportP2idNoteToBytes(proposalResult);
+            const noteB64 = extractNoteB64FromNoteFileBytes(noteFileBytes);
+            if (noteB64 !== undefined) {
+              delegatedOutputNotes = [noteB64];
+            }
+          } catch (error) {
+            noteExportError = error;
+            hasNoteExportError = true;
+            if (!isPrivateSend) {
+              console.warn('Could not export Guardian-delegated output note bytes', {
+                txId: sendTx.id,
+                noteId,
+                error
+              });
+            }
+          }
+        }
         if (isPrivateSend) {
           await stampPostSubmitStage(transaction.id, 'delivering');
-          const noteId = executed.outputNoteIds[0];
           if (noteId) {
             try {
               await recordNoteDelivery(sendTx.id, 'pending', {
@@ -6351,8 +6378,8 @@ const generateGuardianTransaction = async (
                 typeof service.exportP2idNoteToBytes === 'function' &&
                 typeof midenClientProxy.relayPrivateNoteFileBytes === 'function'
               ) {
-                const noteFileBytes = await service.exportP2idNoteToBytes(proposalResult);
-                await midenClientProxy.relayPrivateNoteFileBytes(noteFileBytes, sendTx.secondaryAccountId);
+                if (hasNoteExportError) throw noteExportError;
+                await midenClientProxy.relayPrivateNoteFileBytes(noteFileBytes!, sendTx.secondaryAccountId);
               } else {
                 await midenClientProxy.relayPrivateNoteById(noteId, sendTx.secondaryAccountId);
               }
@@ -6381,6 +6408,7 @@ const generateGuardianTransaction = async (
         }
         await updateTransactionStatus(sendTx.id, ITransactionStatus.Completed, {
           ...feeFields,
+          ...(delegatedOutputNotes !== undefined ? { delegatedOutputNotes } : {}),
           displayMessage: noteDelivery === 'undelivered' ? undeliveredDisplayMessage('Sent') : 'Sent',
           transactionId: txIdHex,
           outputNoteIds: executed.outputNoteIds,
@@ -6390,6 +6418,7 @@ const generateGuardianTransaction = async (
       } else {
         await updateTransactionStatus(transaction.id, ITransactionStatus.Completed, {
           ...feeFields,
+          delegatedOutputNotes: [],
           displayMessage: 'Received',
           transactionId: txIdHex,
           completedAt: Math.floor(Date.now() / 1000)

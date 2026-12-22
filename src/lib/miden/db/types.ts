@@ -1439,6 +1439,12 @@ export interface ITransaction {
   finalAccountCommitment?: string;
   resultBytes?: Uint8Array;
   /**
+   * Base64-encoded full `Note` bytes created by a Guardian-delegated execution, which has no local
+   * `resultBytes`. Read by `waitForTransactionCompletion` (`window.miden.waitForTransaction`); empty
+   * for delegated consumes that emit no user output notes. Reclaimed alongside `resultBytes`.
+   */
+  delegatedOutputNotes?: string[];
+  /**
    * Whole seconds at which the reaper (`transaction/trim-result-bytes.ts`) released `resultBytes`. A Completed row
    * without `resultBytes` carries it only if the result was released; otherwise it never stored one.
    */

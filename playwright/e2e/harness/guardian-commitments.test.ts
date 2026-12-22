@@ -392,4 +392,35 @@ describe('waitForGuardianLedgerSettled', () => {
       committedProposalIds: ['aaa1']
     });
   });
+
+  it('clears a settled POST /delta so a subsequent delegated execution advancing canonical state stays settled', async () => {
+    const ledger = createGuardianCommitmentLedger();
+    ledger.record('push', pushAnswer(BEFORE));
+    ledger.record('state', { account_id: ACCOUNT, nonce: 3, commitment: BEFORE });
+    expect(ledger.unsettled()).toEqual([]);
+    expect(ledger.pushedAccounts()).toBe(1);
+
+    ledger.record('execution', { account_id: ACCOUNT, proposal_id: '0xccc3', state: 'committed', delta_nonce: 4 });
+    ledger.record('state', { account_id: ACCOUNT, nonce: 4, commitment: AFTER });
+
+    await expect(
+      waitForGuardianLedgerSettled(ledger, {
+        timeoutMs: 1_000,
+        now: () => 0,
+        sleep: async () => {
+          throw new Error('settled push followed by committed delegated execution should already be settled');
+        }
+      })
+    ).resolves.toBe(0);
+  });
+
+  it('clears an earlier POST /delta when a committed execution or canonical nonce moves strictly past its nonce', async () => {
+    const ledger = createGuardianCommitmentLedger();
+    ledger.record('push', { account_id: ACCOUNT, nonce: 3, new_commitment: BEFORE });
+    ledger.record('execution', { account_id: ACCOUNT, proposal_id: '0xddd4', state: 'committed', delta_nonce: 4 });
+    ledger.record('state', stateAnswer(AFTER));
+
+    expect(ledger.pushedAccounts()).toBe(1);
+    expect(ledger.unsettled()).toEqual([]);
+  });
 });
