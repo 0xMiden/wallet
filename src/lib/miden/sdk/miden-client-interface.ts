@@ -863,8 +863,8 @@ export class MidenClientInterface {
       const storageRecovery = {
         indexedDb: {
           durability: 'strict' as const,
-          onFailure: () => {
-            if (!liveness.disposed) void reportSdkStorageFailure();
+          onFailure: (failure: unknown) => {
+            if (!liveness.disposed) void reportSdkStorageFailure(failure);
           }
         }
       };

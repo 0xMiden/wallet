@@ -1752,7 +1752,10 @@ it('observes SDK QuotaExceededError during capture and marks generation_mismatch
     )
   ).rejects.toBe(quotaError);
   await flushAsync();
-  expect(mockReportWalletStorageUnavailable).toHaveBeenCalledWith('sdk_indexeddb_failure');
+  expect(mockReportWalletStorageUnavailable).toHaveBeenCalledWith('sdk_indexeddb_failure', {
+    site: 'recovery_capture',
+    kind: 'quota'
+  });
   const failureAfterObserve = await storageHealth.getWalletStorageFailure();
   mockReportWalletStorageUnavailable.mockClear();
   await storageHealth.markWalletStorageUnavailable('journal_write_failed', quotaError);
@@ -1788,6 +1791,34 @@ it('observes SDK QuotaExceededError during capture and marks generation_mismatch
 
 it('reports generation_mismatch and account_missing_in_store during capture', async () => {
   const flushAsync = () => new Promise(resolve => setTimeout(resolve, 0));
+  mockReportWalletStorageUnavailable.mockClear();
+  const rawAccount = 'mtst1aqsjql4cyylvpu2d2cwpxumpvvw5depe';
+  const rawDigest = '0x' + 'aa'.repeat(32);
+  const ioError = new DOMException(
+    `backing store I/O error for ${rawAccount} ${rawDigest} amount 42000 /tmp/wallet.db`,
+    'UnknownError'
+  );
+  jest.mocked(Repo.readWalletStoreGeneration).mockResolvedValueOnce(retained.walletStoreGeneration);
+  mockProxyGetAccount.mockRejectedValueOnce(ioError);
+  await expect(
+    captureWalletAccounts(
+      mockSession.vault as unknown as Parameters<typeof captureWalletAccounts>[0],
+      mockSession.accounts,
+      () => {}
+    )
+  ).rejects.toBe(ioError);
+  await flushAsync();
+  expect(mockReportWalletStorageUnavailable).toHaveBeenCalledWith('sdk_indexeddb_failure', {
+    site: 'recovery_capture',
+    kind: 'io'
+  });
+  const reportedText = JSON.stringify(mockReportWalletStorageUnavailable.mock.calls);
+  expect(reportedText).not.toContain(rawAccount);
+  expect(reportedText).not.toContain(rawDigest);
+  expect(reportedText).not.toContain('42000');
+  expect(reportedText).not.toContain('/tmp/wallet.db');
+
+  mockReportWalletStorageUnavailable.mockClear();
   jest.mocked(Repo.readWalletStoreGeneration).mockResolvedValueOnce('other-generation');
   await captureWalletAccounts(
     mockSession.vault as unknown as Parameters<typeof captureWalletAccounts>[0],

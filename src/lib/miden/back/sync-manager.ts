@@ -638,7 +638,7 @@ async function runSync(force: boolean): Promise<void> {
           ...(inlineWasm ? { watchdogMs: WASM_LOCK_SYNC_WATCHDOG_MS } : {})
         }
       ).catch((err: unknown) => {
-        observeWalletStorageError(err, 'sdk_indexeddb_failure');
+        observeWalletStorageError(err, 'sdk_indexeddb_failure', { site: 'sync_notes_read' });
         // A zero-fill build this hold's eviction abandoned books its own key; no other failure of the read is booked.
         noteZeroFillBuildHoldFailure(notesReadHold, err);
         throw err;

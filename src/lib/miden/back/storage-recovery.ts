@@ -313,7 +313,7 @@ export async function captureWalletAccounts(
       });
       return { accounts: entries, notes };
     } catch (error) {
-      observeWalletStorageError(error, 'sdk_indexeddb_failure');
+      observeWalletStorageError(error, 'sdk_indexeddb_failure', { site: 'recovery_capture' });
       throw error;
     }
   });

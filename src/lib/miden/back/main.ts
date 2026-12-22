@@ -56,7 +56,11 @@ import { clearSyncFuseForEndpointChange } from 'lib/miden/front/sync-fuse';
 import * as Repo from 'lib/miden/repo';
 import { normalizedCommitment } from 'lib/miden/sdk/note-details-commitment';
 import { isKilledPipeline, pipelineKillIn, someInCauseChain } from 'lib/miden/sdk/sdk-error-code';
-import { OFFSCREEN_RETAIN_RECOVERY_NOTES, OFFSCREEN_STORAGE_FAILURE } from 'lib/miden/sdk/storage-recovery-bridge';
+import {
+  OFFSCREEN_RETAIN_RECOVERY_NOTES,
+  OFFSCREEN_STORAGE_FAILURE,
+  parseSdkStorageFailureDetails
+} from 'lib/miden/sdk/storage-recovery-bridge';
 import { parseSubmitEvidence } from 'lib/miden/sdk/submit-evidence';
 import { handleTestAuthorizationStorage } from 'lib/miden/sdk/test-authorization-storage';
 import { WasmClientPoisonedError } from 'lib/miden/sdk/wasm-client-poison';
@@ -775,6 +779,8 @@ function registerOffscreenSignHandler(): void {
           id?: unknown;
           scope?: unknown;
           notes?: unknown;
+          kind?: unknown;
+          phase?: unknown;
         }
       | undefined;
     if (m?.target !== SW_TARGET) return false;
@@ -794,7 +800,13 @@ function registerOffscreenSignHandler(): void {
     // upstream changes shape.
     if (!isOffscreenDocumentSender(sender, chrome.runtime.id, chrome.runtime.getURL(OFFSCREEN_URL))) return false;
     if (m.type === OFFSCREEN_STORAGE_FAILURE) {
-      void markWalletStorageUnavailable('sdk_indexeddb_failure').then(() => sendResponse(true));
+      void markWalletStorageUnavailable('sdk_indexeddb_failure', undefined, {
+        site: 'sdk_on_failure',
+        ...parseSdkStorageFailureDetails(m)
+      }).then(
+        () => sendResponse(true),
+        () => sendResponse(false)
+      );
       return true;
     }
     if (m.type === OFFSCREEN_RETAIN_RECOVERY_NOTES) {

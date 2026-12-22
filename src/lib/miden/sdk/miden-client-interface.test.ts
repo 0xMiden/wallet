@@ -488,6 +488,49 @@ describe('MidenClientInterface', () => {
       expect(options.noteTransportMaxRetries).toBe(0);
     });
 
+    it('forwards indexedDb.onFailure payload to reportSdkStorageFailure while alive and suppresses after free()', async () => {
+      const reportSdkStorageFailure = jest.fn(async () => undefined);
+      const createMock = jest.fn(async (_options: Record<string, unknown>) => buildFakeMidenClient());
+      jest.doMock('./storage-recovery-bridge', () => ({
+        ...jest.requireActual('./storage-recovery-bridge'),
+        reportSdkStorageFailure
+      }));
+      jest.doMock('@miden-sdk/miden-sdk/lazy', () => ({
+        MidenClient: { create: createMock, createMock: jest.fn() },
+        TransactionProver: { newLocalProver: jest.fn(() => 'local') }
+      }));
+      jest.doMock('lib/miden-chain/effective-endpoints', () => ({
+        getEffectiveNetworkName: () => 'localnet',
+        getEffectiveRpcUrl: () => 'rpc-local',
+        getEffectiveProverUrl: () => undefined,
+        getEffectiveNoteTransportUrl: () => undefined,
+        getEffectiveFeeFaucetId: () => '0xfee'
+      }));
+      jest.doMock('lib/miden/activity/connectivity-state', () => ({
+        markConnectivityIssue: jest.fn(),
+        clearConnectivityIssue: jest.fn()
+      }));
+
+      try {
+        const { MidenClientInterface } = await import('./miden-client-interface');
+        const instance = await MidenClientInterface.create({});
+        const options = createMock.mock.calls[0]?.[0] as { indexedDb?: { onFailure?: (failure: unknown) => void } };
+        const onFailure = options?.indexedDb?.onFailure;
+        expect(typeof onFailure).toBe('function');
+
+        const firstFailure = { kind: 'quota', phase: 'write', errorName: 'QuotaExceededError' };
+        onFailure?.(firstFailure);
+        expect(reportSdkStorageFailure).toHaveBeenCalledTimes(1);
+        expect(reportSdkStorageFailure).toHaveBeenCalledWith(firstFailure);
+
+        instance.free();
+        onFailure?.({ kind: 'io', phase: 'commit', errorName: 'UnknownError' });
+        expect(reportSdkStorageFailure).toHaveBeenCalledTimes(1);
+      } finally {
+        jest.dontMock('./storage-recovery-bridge');
+      }
+    });
+
     /**
      * Drive a delegated consume whose prove reports one SDK prove step, the way the real client
      * does inside a staged consume's prove (#1233). Returns the prove ring so the caller can assert
