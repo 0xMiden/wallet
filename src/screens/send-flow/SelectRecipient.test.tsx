@@ -587,27 +587,27 @@ describe('SelectRecipient: clear (#503)', () => {
 });
 
 describe('SelectRecipient — address field growth', () => {
-  // The field measures with height:auto, which cannot be interpolated, so the height it is drawn
-  // at has to go back before the new one or the CSS transition is cancelled. Restoring the last
-  // inline target instead snapped the field for a keystroke that landed mid-grow.
-  it('writes back the height it is drawn at before the new height', () => {
+  it('grows from the height it is drawn at, not the last target, when an edit lands mid-grow', () => {
+    const animate = jest.fn((_keyframes: Keyframe[]) => ({ cancel: jest.fn() }));
+    Object.defineProperty(HTMLElement.prototype, 'animate', { configurable: true, value: animate });
     const { rerender } = render(<SelectRecipient {...baseRecipientProps()} address="mtst1a" />);
-    const field = screen.getByTestId('send-recipient-input') as HTMLTextAreaElement;
-
-    // One wrapped line is already applied, and the field is mid-transition at 90px.
+    const field = screen.getByTestId('send-recipient-input');
+    // One wrapped line is already applied, and the field is mid-grow at 90px.
     field.style.height = '120px';
-    jest.spyOn(window, 'getComputedStyle').mockReturnValue({ height: '90px' } as CSSStyleDeclaration);
-    const writes: string[] = [];
-    Object.defineProperty(field.style, 'height', {
-      configurable: true,
-      get: () => writes[writes.length - 1] ?? '120px',
-      set: (value: string) => writes.push(value)
-    });
+    jest
+      .spyOn(window, 'getComputedStyle')
+      .mockReturnValue(Object.assign(document.createElement('i').style, { height: '90px' }));
     Object.defineProperty(field, 'scrollHeight', { value: 150, configurable: true });
+    animate.mockClear();
 
     rerender(<SelectRecipient {...baseRecipientProps()} address="mtst1abcdefghijklmnop" />);
 
-    expect(writes).toEqual(['auto', '90px', '150px']);
+    const frames = animate.mock.calls[0]?.[0] ?? [];
+    expect(frames[0]?.height).toBe('90px');
+    expect(frames[frames.length - 1]?.height).toBe('150px');
+    expect(field.style.height).toBe('150px');
+    Reflect.deleteProperty(HTMLElement.prototype, 'animate');
+    jest.restoreAllMocks();
   });
 });
 

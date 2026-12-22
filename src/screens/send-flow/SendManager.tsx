@@ -6,6 +6,7 @@ import { useForm } from 'react-hook-form';
 import { v4 as uuid } from 'uuid';
 import * as yup from 'yup';
 
+import { useHiddenTokens } from 'app/hooks/useHiddenTokens';
 import useNativeFeeFaucetId from 'app/hooks/useNativeFeeFaucetId';
 import useVerificationBaseFee from 'app/hooks/useVerificationBaseFee';
 import { HomeGroupPaneRoot } from 'app/layouts/HomeGroupPane';
@@ -21,6 +22,7 @@ import { useAccount, useAllAccounts, useAllBalances, useAllTokensBaseMetadata } 
 import { useFilteredContacts } from 'lib/miden/front/use-filtered-contacts.hook';
 import { useSdkWasmReady } from 'lib/miden/front/use-sdk-wasm-ready';
 import { resolveDisplayMetadata } from 'lib/miden/metadata/resolve';
+import { hasKnownScale } from 'lib/miden/metadata/scale';
 import { isMidenNameSupported } from 'lib/miden/name/config';
 import { formatMidenName, looksLikeMidenName, normalizeMidenNameInput } from 'lib/miden/name/encoding';
 import { isMidenNameAbortedError } from 'lib/miden/name/errors';
@@ -31,6 +33,7 @@ import { buildContactKeyMap, lookupContactByAddress, normalizeMidenAddress } fro
 import { getEffectiveNetworkName, getEffectiveRpcUrl } from 'lib/miden-chain/effective-endpoints';
 import { useHideNavbarWhileOpen } from 'lib/mobile/useHideNavbarWhileOpen';
 import { useMobileBackHandler } from 'lib/mobile/useMobileBackHandler';
+import { useSwipeDownToClose } from 'lib/mobile/useSwipeDownToClose';
 import { normalizeNearIntentsAddress } from 'lib/one-click/address';
 import { isMobile } from 'lib/platform';
 import { quoteExpiryMs, usdQuoteStatus } from 'lib/prices/amount';
@@ -134,9 +137,13 @@ const ROUTES: Route[] = [
 ];
 
 // The recipient moves into the amount step's header while the rest of the step fades.
-const SendStepStage: React.FC<React.PropsWithChildren> = ({ children }) => {
+const SendStepStage: React.FC<React.PropsWithChildren<{ onSwipeClose?: () => void }>> = ({
+  onSwipeClose,
+  children
+}) => {
   const ref = useRef<HTMLDivElement>(null);
   useCarryStep(ref);
+  useSwipeDownToClose(ref, () => onSwipeClose?.(), onSwipeClose !== undefined);
   return (
     <div ref={ref} className="flex min-h-0 flex-1 flex-col">
       {children}
@@ -254,6 +261,7 @@ export interface SendManagerProps {
 }
 
 export const SendManager: React.FC<SendManagerProps> = ({
+  isLoading,
   preselectedTokenId,
   draft,
   preselectedRecipient,
@@ -870,9 +878,43 @@ export const SendManager: React.FC<SendManagerProps> = ({
   const { data: balanceData, isLoading: balancesLoading } = useAllBalances(publicKey, allTokensBaseMetadata);
   const nativeFaucetId = useNativeFeeFaucetId();
   const verificationBaseFee = useVerificationBaseFee();
+  const { loaded: hiddenTokensLoaded, isHidden } = useHiddenTokens(publicKey);
   // A Developer Settings save drops every cached balance, so after a network change balances read as loading.
   const tokenScope = `${publicKey}:${getEffectiveNetworkName()}:${getEffectiveRpcUrl()}`;
   const previousTokenScopeRef = useRef(tokenScope);
+  const automaticTokenIdRef = useRef<string | null>(null);
+  // The held tokens a send could spend, before the destination's routes are applied.
+  const sendableHoldings = useMemo(() => {
+    if (isLoading || balancesLoading || !hiddenTokensLoaded || !publicKey || !balanceData) return [];
+    if (hasNoFeeAsset(balanceData, nativeFaucetId, verificationBaseFee)) return [];
+    return balanceData.filter(row => {
+      if (
+        isHidden(row.tokenId) ||
+        !hasKnownScale(row.metadata) ||
+        isNewTransferTokenHeld(bridgeConfig, row.tokenId, nativeFaucetId)
+      )
+        return false;
+      const available =
+        row.tokenId === nativeFaucetId
+          ? maxSendableNative(row.balance, verificationBaseFee, row.metadata.decimals)
+          : row.balance;
+      return Number.isFinite(available) && available > 0;
+    });
+  }, [
+    isLoading,
+    balancesLoading,
+    hiddenTokensLoaded,
+    publicKey,
+    balanceData,
+    nativeFaucetId,
+    verificationBaseFee,
+    isHidden,
+    bridgeConfig
+  ]);
+  const defaultCandidates = useMemo(
+    () => sendableHoldings.filter(row => canSendTokenToNetwork(bridgeConfig, row.tokenId, selectedNetwork)),
+    [sendableHoldings, bridgeConfig, selectedNetwork]
+  );
   // Balances and prices refresh on timers, so the preselection is applied once per id and a
   // refresh only rebuilds whichever token is in the form; re-applying it undid the user's pick.
   // Rebuilding the whole token lets a placeholder scale recover once the real metadata lands.
@@ -881,6 +923,7 @@ export const SendManager: React.FC<SendManagerProps> = ({
     if (previousTokenScopeRef.current !== tokenScope) {
       previousTokenScopeRef.current = tokenScope;
       appliedPreselectionRef.current = null;
+      automaticTokenIdRef.current = null;
       setValue('token', undefined);
       setValue('amount', '');
     }
@@ -894,6 +937,7 @@ export const SendManager: React.FC<SendManagerProps> = ({
         : isNewTransferTokenHeld(bridgeConfig, preselectedTokenId, nativeFaucetId);
       if (match && !held && canSendTokenToNetwork(bridgeConfig, preselectedTokenId, selectedNetwork)) {
         appliedPreselectionRef.current = preselectedTokenId;
+        automaticTokenIdRef.current = null;
         setValue('token', uiTokenFromBalance(match, tokenPrices));
         return;
       }
@@ -904,12 +948,39 @@ export const SendManager: React.FC<SendManagerProps> = ({
     }
     let current = getValues('token');
     if (current && isRetiredTransferToken(bridgeConfig, current.id, nativeFaucetId)) {
+      automaticTokenIdRef.current = null;
       setValue('token', undefined);
       setValue('amount', '');
       current = undefined;
     }
-    // Nothing is chosen for the user, even when they hold a single token.
-    if (!current) return;
+    if (
+      current &&
+      automaticTokenIdRef.current === current.id &&
+      !isLoading &&
+      !balancesLoading &&
+      hiddenTokensLoaded &&
+      // Holdings, not route-filtered candidates: a route the destination loses clears the token only through the
+      // destination check below, so a config refresh alone keeps it.
+      !sendableHoldings.some(row => row.tokenId === current?.id)
+    ) {
+      automaticTokenIdRef.current = null;
+      setValue('token', undefined);
+      setValue('amount', '');
+      current = undefined;
+    }
+    if (!current) {
+      // Explicit links and restored drafts own preselection, even while their row is absent.
+      // The only token they could send, else the network's own (USDCX).
+      const preset =
+        defaultCandidates.length === 1
+          ? defaultCandidates[0]
+          : defaultCandidates.find(row => row.tokenId === nativeFaucetId);
+      if (!preselectedTokenId && preset) {
+        automaticTokenIdRef.current = preset.tokenId;
+        setValue('token', uiTokenFromBalance(preset, tokenPrices));
+      }
+      return;
+    }
     const held = balanceData.find(t => t.tokenId === current.id);
     // A token that left a loaded snapshot has nothing to send; its old balance would still confirm.
     if (!held && balancesLoading) return;
@@ -933,6 +1004,10 @@ export const SendManager: React.FC<SendManagerProps> = ({
     draft,
     tokenScope,
     token,
+    isLoading,
+    hiddenTokensLoaded,
+    defaultCandidates,
+    sendableHoldings,
     balanceData,
     balancesLoading,
     tokenPrices,
@@ -1101,6 +1176,7 @@ export const SendManager: React.FC<SendManagerProps> = ({
   // appears later cannot replace it.
   const onSelectToken = useCallback(
     (selectedToken: UIToken) => {
+      automaticTokenIdRef.current = null;
       appliedPreselectionRef.current = preselectedTokenId ?? null;
       onAction({ id: SendFlowActionId.SetFormValues, payload: { token: selectedToken } });
       saveCommandDraft({ tokenId: selectedToken.id });
@@ -1824,7 +1900,12 @@ export const SendManager: React.FC<SendManagerProps> = ({
         />
       ) : (
         <Navigator
-          renderRoute={route => <SendStepStage>{renderStep(route)}</SendStepStage>}
+          renderRoute={route => (
+            // The recipient step is a home tab with no page to close; every later one swipes down to Home.
+            <SendStepStage onSwipeClose={route.name === SendFlowStep.SelectRecipient ? undefined : onClose}>
+              {renderStep(route)}
+            </SendStepStage>
+          )}
           animationConfig={InPlaceAnimationConfig}
         />
       )}

@@ -141,6 +141,7 @@ export const SwipeToConfirm: FC<SwipeToConfirmProps> = ({
       ref={trackRef}
       type="button"
       data-testid={dataTestId}
+      data-owns-touch=""
       aria-label={label}
       aria-disabled={inactive || undefined}
       disabled={inactive}

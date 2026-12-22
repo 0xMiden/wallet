@@ -255,7 +255,11 @@ export const SendAmount: React.FC<SendAmountProps> = ({
             hapticLight();
             onSelectToken();
           }}
-          className="flex items-center gap-2 rounded-full border border-hairline py-2 pr-4 pl-2 hover:bg-fill"
+          // An outline while there is a token to pick, filled once one is picked.
+          className={clsx(
+            'flex items-center gap-2 rounded-full border py-2 pr-4 pl-2',
+            token ? 'border-transparent bg-fill hover:bg-fill-pressed' : 'border-hairline hover:bg-fill'
+          )}
         >
           {token ? (
             <TokenLogo faucetId={token.id} size="md" />

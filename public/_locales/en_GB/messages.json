@@ -6288,11 +6288,11 @@
     "englishSource": "Tomorrow"
   },
   "inAWeek": {
-    "message": "In a week",
+    "message": "In 7 days",
     "englishSource": "In a week"
   },
   "in2Weeks": {
-    "message": "In 2 weeks",
+    "message": "In 14 days",
     "englishSource": "In 2 weeks"
   },
   "never": {

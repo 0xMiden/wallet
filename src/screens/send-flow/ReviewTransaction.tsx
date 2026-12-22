@@ -72,6 +72,7 @@ import { NoteTypeEnum } from 'lib/miden/types';
 import { getEffectiveNetworkName, getEffectiveRpcUrl } from 'lib/miden-chain/effective-endpoints';
 import { hapticLight } from 'lib/mobile/haptics';
 import { useMobileBackHandler } from 'lib/mobile/useMobileBackHandler';
+import { useSwipeDownToClose } from 'lib/mobile/useSwipeDownToClose';
 import { isValidNearIntentsAddress, normalizeNearIntentsAddress } from 'lib/one-click/address';
 import { useNearIntentsConfig } from 'lib/one-click/config';
 import { isOneClickDeadlineError } from 'lib/one-click/deadline';
@@ -848,6 +849,29 @@ export const ReviewTransaction: React.FC = () => {
     submissionAbort.current = undefined;
     backToComposer();
   }, [backToComposer, command, currentRowAdmission, getCompactAdmission, compactHandoffHeld]);
+  // Abandons the send: without the draft the next Send opens empty. Back keeps it to restore the form.
+  const handleClose = () => {
+    if (departedRef.current) return;
+    const admission = currentRowAdmission();
+    if (!command && (admission?.abortable === false || getCompactAdmission() || compactHandoffHeld())) return;
+    departedRef.current = true;
+    submissionAttemptRef.current += 1;
+    submissionAbort.current?.abort();
+    submissionAbort.current = undefined;
+    if (admission) {
+      admission.departure = 'close';
+    } else if (ownedSessionRef.current !== 0) {
+      transitionSendStepForSession(ownedSessionRef.current, 'close');
+      settleSendFlowForSession(ownedSessionRef.current, flow => flow.cancel());
+    } else {
+      transitionSendStep('close');
+      settleSendFlow(flow => flow.cancel());
+    }
+    if (!command) clearSendDraft();
+    else commandDrafts?.clearDraft('send');
+    navigate('/');
+  };
+  useSwipeDownToClose(carryRef, handleClose, !command && !isSubmitting);
   useMobileBackHandler(() => {
     if (showTransferType || showCalendar || spendingLimitChallenge !== undefined) return false;
     handleBack();
@@ -1850,28 +1874,7 @@ export const ReviewTransaction: React.FC = () => {
             }
             void onSubmit();
           }}
-          // Abandons the send: without the draft the next Send opens empty. Back keeps it to restore the form.
-          onClose={() => {
-            if (departedRef.current) return;
-            const admission = currentRowAdmission();
-            if (!command && (admission?.abortable === false || getCompactAdmission() || compactHandoffHeld())) return;
-            departedRef.current = true;
-            submissionAttemptRef.current += 1;
-            submissionAbort.current?.abort();
-            submissionAbort.current = undefined;
-            if (admission) {
-              admission.departure = 'close';
-            } else if (ownedSessionRef.current !== 0) {
-              transitionSendStepForSession(ownedSessionRef.current, 'close');
-              settleSendFlowForSession(ownedSessionRef.current, flow => flow.cancel());
-            } else {
-              transitionSendStep('close');
-              settleSendFlow(flow => flow.cancel());
-            }
-            if (!command) clearSendDraft();
-            else commandDrafts?.clearDraft('send');
-            navigate('/');
-          }}
+          onClose={handleClose}
           footer={
             <div className="flex flex-col gap-2">
               {burnBalancesLoading && balanceReadFailed && (

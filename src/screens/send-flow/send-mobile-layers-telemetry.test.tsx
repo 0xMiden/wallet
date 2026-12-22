@@ -136,6 +136,7 @@ jest.mock('lib/woozie', () => {
 
 const mockTranslation = { t: (key: string) => key };
 const mockAppEnv = { fullPage: false };
+const mockHiddenTokens = { loaded: true, isHidden: () => false };
 const mockAccount = { publicKey: 'mtst1sender' };
 const mockAllAccounts: never[] = [];
 const mockBalancesResult = {
@@ -161,6 +162,9 @@ jest.mock('react-i18next', () => ({
 }));
 jest.mock('app/env', () => ({
   useAppEnv: () => mockAppEnv
+}));
+jest.mock('app/hooks/useHiddenTokens', () => ({
+  useHiddenTokens: () => mockHiddenTokens
 }));
 jest.mock('app/hooks/useNativeFeeFaucetId', () => ({ __esModule: true, default: () => 'mtst1native' }));
 jest.mock('app/hooks/useVerificationBaseFee', () => ({ __esModule: true, default: () => 0 }));
@@ -306,17 +310,7 @@ jest.mock('./SendAmount', () => ({
   )
 }));
 jest.mock('./SendRoute', () => ({ SendRoute: () => <div data-testid="select-route" /> }));
-jest.mock('./SelectToken', () => ({
-  SelectTokenDrawer: (props: import('./SelectToken').SelectTokenDrawerProps) => (
-    <button
-      type="button"
-      data-testid="pick-token"
-      onClick={() =>
-        props.onSelect({ id: 'tok1', name: 'MDN', decimals: 2, balance: 100, fiatPrice: 0, scaleIsKnown: true })
-      }
-    />
-  )
-}));
+jest.mock('./SelectToken', () => ({ SelectTokenDrawer: () => null }));
 jest.mock('./AccountsList', () => ({ AccountsListDrawer: () => null }));
 jest.mock('./AddContactDrawer', () => ({ AddContactDrawer: () => null }));
 jest.mock('./ScanQrDrawer', () => ({ ScanQrDrawer: () => null }));
@@ -430,7 +424,6 @@ describe('SendFlow + ReviewTransaction under MobilePageLayers telemetry', () => 
     fireEvent.click(screen.getByTestId('sr-confirm'));
     await flushMicrotasks();
     expect(screen.getByTestId('sa-input')).toBeInTheDocument();
-    fireEvent.click(screen.getByTestId('pick-token'));
     fireEvent.change(screen.getByTestId('sa-input'), { target: { value: '5' } });
     fireEvent.click(screen.getByTestId('sa-confirm'));
     await flushMicrotasks();

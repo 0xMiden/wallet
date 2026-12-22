@@ -1,4 +1,4 @@
-import React, { ChangeEvent, useEffect, useId, useRef } from 'react';
+import React, { ChangeEvent, useEffect, useId, useLayoutEffect, useRef } from 'react';
 
 import clsx from 'clsx';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
@@ -10,6 +10,7 @@ import { Icon, IconName } from 'app/icons/v2';
 import { Button, ButtonVariant } from 'components/Button';
 import { ContactAvatar } from 'components/contacts/ContactAvatar';
 import { ClearFieldButton, Pill } from 'components/ui';
+import { cancelSpring, durations, easings, playSpring, resolveTransition, springs } from 'lib/animation';
 import { hapticLight } from 'lib/mobile/haptics';
 import { isMobile } from 'lib/platform';
 import type { UiEvidenceInput } from 'lib/telemetry/ui-producer-diagnostics';
@@ -43,11 +44,6 @@ function recentAvatarNetwork(chain: AddressChain): 'miden' | 'ethereum' | undefi
 function recentRecipientAriaLabel(parts: Array<string | undefined>): string {
   return parts.filter(Boolean).join(', ');
 }
-
-// One easing for everything that reacts to the address changing, so the field
-// growing, the pills swapping and the chips arriving read as one movement.
-const EASE = [0.32, 0.72, 0, 1] as const;
-const DURATION = 0.28;
 
 export interface SelectRecipientProps {
   embedded?: boolean;
@@ -150,19 +146,20 @@ export const SelectRecipient: React.FC<SelectRecipientProps> = ({
     );
     return () => blink.cancel();
   }, [idleCaret, reduceMotion]);
-  const transition = reduceMotion ? { duration: 0 } : { duration: DURATION, ease: EASE };
-  // Collapses/expands a block's height so the content under it slides instead of jumping.
+  // Picking or clearing a recipient changes the field, the pills and the recents at once, so every
+  // height moves on one spring and the pill sets cross-fade inside it.
+  const move = resolveTransition(reduceMotion, springs.standard);
   const reveal = {
     initial: { opacity: 0, height: 0 },
     animate: { opacity: 1, height: 'auto' },
     exit: { opacity: 0, height: 0 },
-    transition
+    transition: move
   };
-  // Pill set swap: a quick fade out, then the next set fades in.
   const pillSwap = {
-    initial: { opacity: 0, y: 4 },
-    animate: { opacity: 1, y: 0, transition: reduceMotion ? { duration: 0 } : { duration: 0.2, ease: EASE } },
-    exit: { opacity: 0, y: -4, transition: reduceMotion ? { duration: 0 } : { duration: 0.14, ease: EASE } }
+    initial: { opacity: 0 },
+    animate: { opacity: 1 },
+    exit: { opacity: 0 },
+    transition: resolveTransition(reduceMotion, { duration: durations.fast, ease: easings.standard })
   };
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const addressId = useId();
@@ -208,23 +205,26 @@ export const SelectRecipient: React.FC<SelectRecipientProps> = ({
     textareaRef.current?.setAttribute('enterkeyhint', 'done');
   }, []);
 
-  // Auto-grow the borderless address field as it wraps across lines. Measuring needs height:auto,
-  // which would snap; so measure, put back the height the field is DRAWN at, force a reflow, then
-  // set the new height and let the CSS transition run. Restoring the last inline target instead
-  // snapped a keystroke that arrived while the previous grow was still animating.
-  useEffect(() => {
+  // Auto-grow the borderless address field as it wraps across lines, from the height it is DRAWN at, so
+  // a keystroke that lands mid-grow carries on from there. Before paint, so the new text never shows at
+  // the old height first.
+  const shownAddress = useRef(address);
+  useLayoutEffect(() => {
     const ta = textareaRef.current;
     if (!ta) return;
-    const drawn = ta.style.height ? getComputedStyle(ta).height : '';
+    const drawn = ta.style.height ? parseFloat(getComputedStyle(ta).height) : NaN;
+    cancelSpring(ta);
     ta.style.height = 'auto';
-    const next = `${ta.scrollHeight}px`;
-    if (!drawn || drawn === next) {
-      ta.style.height = next;
-      return;
+    const next = ta.scrollHeight;
+    playSpring(ta, move, Number.isNaN(drawn) ? next : drawn, next, height => ({ height: `${height}px` }), 'px');
+    // A whole address arriving (picked, pasted, scanned) or going fades; typing does not.
+    const previous = shownAddress.current;
+    shownAddress.current = address;
+    if (!reduceMotion && Math.abs(address.length - previous.length) > 1 && (!address || !previous)) {
+      ta.animate?.([{ opacity: 0 }, { opacity: 1 }], { duration: durations.fast * 1000, easing: 'ease-out' });
     }
-    ta.style.height = drawn;
-    void ta.offsetHeight;
-    ta.style.height = next;
+    // Only a new address moves the field.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [address]);
 
   return (
@@ -276,7 +276,6 @@ export const SelectRecipient: React.FC<SelectRecipientProps> = ({
             placeholder={addressPlaceholder}
             className={clsx(
               'font-heading min-w-0 flex-1 resize-none overflow-hidden bg-transparent outline-none',
-              'transition-[height] duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none',
               // Below the tab title, never above it: 21px holds a pasted Miden address to two lines.
               // The Send page keeps its prompt while focused, the caret blinking before it.
               'wrap-break-word',
@@ -350,12 +349,10 @@ export const SelectRecipient: React.FC<SelectRecipientProps> = ({
         />
       </div>
 
-      <div className={clsx('mt-4', recentRecipients.length > 0 ? 'pb-7' : 'pb-4')}>
-        {/* The pills swap as one set, never one by one: the current set fades
-            out, then the next fades in. Removing Paste/Scan while Address Book
-            slid over and relabelled itself raced three animations against
-            each other. */}
-        <AnimatePresence initial={false} mode="wait">
+      <div className={clsx('relative mt-4', recentRecipients.length > 0 ? 'pb-7' : 'pb-4')}>
+        {/* The pills swap as one set, the old one fading out in place under the new, never one by one:
+            removing Paste/Scan while Address Book slid over and relabelled itself raced three animations. */}
+        <AnimatePresence initial={false} mode="popLayout">
           <motion.div
             key={pillSet}
             // The pills wrap onto a second line rather than scrolling sideways. A sideways
