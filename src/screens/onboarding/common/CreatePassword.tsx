@@ -7,7 +7,7 @@ import { PRIVACY_POLICY_URL, TERMS_OF_USE_URL } from 'app/constants';
 import { IconName } from 'app/icons/v2';
 import { Button } from 'components/Button';
 import { IconButton } from 'components/ui/IconButton';
-import { TextField, TextFieldElement } from 'components/ui/TextField';
+import { PASSWORD_TEXT_ASSIST, TextField, TextFieldElement } from 'components/ui/TextField';
 import { useUserVisibleError } from 'lib/telemetry/use-user-visible-error';
 
 import { OnboardingStepLayout } from './OnboardingStepLayout';
@@ -167,6 +167,7 @@ export const CreatePasswordScreen: React.FC<CreatePasswordScreenProps> = ({ onSu
         <TextField
           data-testid="create-password-input"
           type={isPasswordVisible ? 'text' : 'password'}
+          {...PASSWORD_TEXT_ASSIST}
           label={t('password')}
           value={password}
           placeholder={t('enterPassword')}
@@ -188,6 +189,7 @@ export const CreatePasswordScreen: React.FC<CreatePasswordScreenProps> = ({ onSu
           data-testid="create-password-verify-input"
           ref={verifyPasswordRef}
           type={isVerifyPasswordVisible ? 'text' : 'password'}
+          {...PASSWORD_TEXT_ASSIST}
           label={t('verifyPassword')}
           value={verifyPassword}
           placeholder={t('enterPasswordAgain')}

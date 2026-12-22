@@ -12,7 +12,7 @@ import { CheckboxConsent } from 'components/ui/Checkbox';
 import { IconButton } from 'components/ui/IconButton';
 import { Notice } from 'components/ui/Notice';
 import { SubPageLayout, SubPageSection } from 'components/ui/SubPageLayout';
-import { TextField, TextFieldElement } from 'components/ui/TextField';
+import { PASSWORD_TEXT_ASSIST, TextField, TextFieldElement } from 'components/ui/TextField';
 import { getCurrentLocale } from 'lib/i18n/core';
 import { isExcludedFromWalletFile } from 'lib/miden/backup-file';
 import { useLocalStorage, useMidenContext } from 'lib/miden/front';
@@ -194,6 +194,7 @@ const EncryptedWalletFileWalletPassword: React.FC<EncryptedWalletFileWalletPassw
         {!hasHardwareProtector && !usePasscodeEntry && (
           <TextField
             type={isPasswordVisible ? 'text' : 'password'}
+            {...PASSWORD_TEXT_ASSIST}
             label={t('password')}
             value={walletPassword}
             disabled={isDisabled}
