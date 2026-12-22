@@ -7,7 +7,7 @@ import { IconName } from 'app/icons/v2';
 import { Button, ButtonVariant } from 'components/Button';
 import { IconButton } from 'components/ui/IconButton';
 import { SubPageLayout, SubPageSection } from 'components/ui/SubPageLayout';
-import { PASSWORD_TEXT_ASSIST, TextField, TextFieldElement } from 'components/ui/TextField';
+import { TextField, TextFieldElement } from 'components/ui/TextField';
 import { useUserVisibleError } from 'lib/telemetry/use-user-visible-error';
 import { PasswordStrengthIndicator } from 'screens/onboarding/common/CreatePassword';
 import { isAcceptableNewPassword, validateNewPassword } from 'screens/onboarding/common/password-policy';
@@ -123,7 +123,9 @@ const ExportFilePassword: React.FC<ExportFilePasswordProps> = ({
           ref={passwordRef}
           data-testid="export-file-password-input"
           type={isPasswordVisible ? 'text' : 'password'}
-          {...PASSWORD_TEXT_ASSIST}
+          autoCapitalize="none"
+          autoCorrect="off"
+          spellCheck={false}
           label={t('password')}
           value={passwordValue}
           placeholder={t('enterPassword')}
@@ -140,7 +142,9 @@ const ExportFilePassword: React.FC<ExportFilePasswordProps> = ({
           ref={verifyPasswordRef}
           data-testid="export-file-password-verify-input"
           type={isVerifyPasswordVisible ? 'text' : 'password'}
-          {...PASSWORD_TEXT_ASSIST}
+          autoCapitalize="none"
+          autoCorrect="off"
+          spellCheck={false}
           label={t('verifyPassword')}
           value={verifyPassword}
           placeholder={t('enterPasswordAgain')}

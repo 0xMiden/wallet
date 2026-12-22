@@ -31,15 +31,6 @@ import { ClearFieldButton } from './ClearFieldButton';
 /** The element a `TextField` ref resolves to — an `<input>` or a `<textarea>`, chosen by `multiline`. */
 export type TextFieldElement = HTMLInputElement | HTMLTextAreaElement;
 
-/**
- * Keyboard text assist for a password field with a show toggle. Shown, the field is type="text",
- * where phone keyboards capitalize the first letter, autocorrect and learn what is typed (browsers
- * turn all three off only on type="password"). A password typed while shown could then be set or
- * submitted with a capital the user did not type, and come back later as a keyboard suggestion.
- * Spread it on every field whose `type` toggles between 'password' and 'text'.
- */
-export const PASSWORD_TEXT_ASSIST = { autoCapitalize: 'none', autoCorrect: 'off', spellCheck: false } as const;
-
 // The native attributes both tags share. `onChange`/`value`/`defaultValue` are redeclared below
 // against the shared element type instead of the per-tag event types the two native interfaces
 // disagree on, and `size` is dropped because `<input>`'s numeric `size` and `<textarea>`'s enum

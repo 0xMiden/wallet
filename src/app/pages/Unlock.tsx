@@ -12,7 +12,7 @@ import { armHomeReveal } from 'app/pages/home-reveal';
 import { Button, ButtonVariant } from 'components/Button';
 import { PasscodeScreen } from 'components/PasscodeScreen';
 import { ErrorLine } from 'components/ui/ErrorLine';
-import { PASSWORD_TEXT_ASSIST, TextField, type TextFieldElement } from 'components/ui/TextField';
+import { TextField, type TextFieldElement } from 'components/ui/TextField';
 import { consumePendingAlertDeepLink } from 'lib/alerts/pending-deep-link';
 import type { BiometricAvailability } from 'lib/biometric';
 import { readLocalStorage, useLocalStorage, useMidenContext, writeLocalStorage } from 'lib/miden/front';
@@ -681,7 +681,9 @@ const Unlock: FC<UnlockProps> = ({ openForgotPasswordInFullPage = false }) => {
               id="unlock-password"
               enterKeyHint="go"
               type={isPasswordVisible ? 'text' : 'password'}
-              {...PASSWORD_TEXT_ASSIST}
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
               aria-label={t('password')}
               value={password}
               placeholder={t('enterPassword')}

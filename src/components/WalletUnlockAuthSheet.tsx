@@ -8,7 +8,6 @@ import unlockArt from 'app/misc/unlock-art.webp';
 import { type FlowAccent } from 'components/flow/accent';
 import { PasscodeEntry } from 'components/PasscodeEntry';
 import { Button, ButtonVariant, ErrorLine, IconButton, TextField } from 'components/ui';
-import { PASSWORD_TEXT_ASSIST } from 'components/ui/TextField';
 import { isExtension, isMobile } from 'lib/platform';
 import { getPlatformUnlockSupport } from 'lib/platform-auth/capabilities';
 import type { PlatformAuthCredential, PlatformUnlockState } from 'lib/platform-auth/types';
@@ -272,7 +271,9 @@ export const WalletUnlockAuthSheet: FC<WalletUnlockAuthSheetProps> = ({
               <TextField
                 id={passwordInputId}
                 type={passwordVisible ? 'text' : 'password'}
-                {...PASSWORD_TEXT_ASSIST}
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
                 label={t('password')}
                 aria-label={t('password')}
                 placeholder={t('password')}
