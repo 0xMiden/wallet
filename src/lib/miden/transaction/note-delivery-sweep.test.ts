@@ -70,12 +70,14 @@ jest.mock('lib/miden/repo', () => ({
 const mockIsConsumed = jest.fn<Promise<boolean>, [string]>();
 const mockRelayById = jest.fn<Promise<void>, [string, string]>();
 const mockRelayFileBytes = jest.fn<Promise<void>, [Uint8Array, string]>();
+const mockRelayB64 = jest.fn<Promise<Uint8Array>, [string, string]>();
 
 jest.mock('../back/miden-client-proxy', () => ({
   midenClientProxy: {
     isOutputNoteConsumed: (noteId: string) => mockIsConsumed(noteId),
     relayPrivateNoteById: (noteId: string, to: string) => mockRelayById(noteId, to),
-    relayPrivateNoteFileBytes: (bytes: Uint8Array, to: string) => mockRelayFileBytes(bytes, to)
+    relayPrivateNoteFileBytes: (bytes: Uint8Array, to: string) => mockRelayFileBytes(bytes, to),
+    relayPrivateNoteB64: (noteB64: string, to: string) => mockRelayB64(noteB64, to)
   }
 }));
 
@@ -2062,5 +2064,34 @@ describe('a delivery write made in an extension page', () => {
     expect(rows[0]!.delegatedNoteFileBytes).toBeUndefined();
     expect(rows[0]!.relayRetriesStopped).toBe(true);
     expect(mockRelayFileBytes).not.toHaveBeenCalled();
+  });
+
+  it('re-authenticates delegated private sends from delegatedOutputNotes and clears both fields once finished', async () => {
+    const authBytes = new Uint8Array([42, 43]);
+    mockRelayB64.mockResolvedValueOnce(authBytes);
+    rows.push(
+      row({
+        noteDelivery: 'undelivered',
+        relayAckedNoteIds: [],
+        delegatedOutputNotes: ['AQID']
+      })
+    );
+
+    await sweepNoteDeliveries();
+
+    expect(mockRelayB64).toHaveBeenCalledWith('AQID', 'mtst1recipient');
+    expect(mockRelayById).not.toHaveBeenCalled();
+    expect(rows[0]!.delegatedNoteFileBytes).toEqual(authBytes);
+
+    rows[0]!.noteDelivery = 'relayed';
+    rows[0]!.relayAckedNoteIds = ['0xnote'];
+    rows[0]!.relayVerifyPushes = 2;
+    rows[0]!.nextRelayAt = NOW - 1;
+    __resetNoteDeliverySweepForTests();
+
+    await sweepNoteDeliveries();
+
+    expect(rows[0]!.delegatedNoteFileBytes).toBeUndefined();
+    expect(rows[0]!.delegatedOutputNotes).toBeUndefined();
   });
 });

@@ -83,7 +83,18 @@ export class GuardianHttpClient {
   getStatus = jest.fn();
 }
 
-export class GuardianHttpError extends Error {}
+export class GuardianHttpError extends Error {
+  readonly status: number;
+  readonly code: string | null;
+  readonly rawCode: string | null;
+  constructor(status: number, code: string | null = null, rawCode: string | null = code, message?: string) {
+    super(message ?? rawCode ?? code ?? `HTTP ${status}`);
+    this.name = 'GuardianHttpError';
+    this.status = status;
+    this.code = code;
+    this.rawCode = rawCode;
+  }
+}
 
 export class GuardianExecutionInDoubtError extends Error {
   readonly proposalId: string;
@@ -102,25 +113,21 @@ export class GuardianExecutionInDoubtError extends Error {
 
 export class GuardianExecutionRefusedError extends Error {
   readonly code: string;
-  readonly rawCode: string;
-  readonly userMessage: string;
   readonly retryable: boolean;
-  readonly retryAfterSecs?: number;
-  readonly blockingProposalId?: string;
+  readonly retryAfterSecs: number | null;
+  readonly blockingProposalId: string | null;
   constructor(details: {
     code: string;
-    rawCode?: string;
-    userMessage?: string;
-    retryable?: boolean;
-    retryAfterSecs?: number;
-    blockingProposalId?: string;
+    message: string;
+    retryable: boolean;
+    retryAfterSecs: number | null;
+    blockingProposalId: string | null;
+    cause?: unknown;
   }) {
-    super(details.userMessage ?? details.code);
+    super(details.message, details.cause !== undefined ? { cause: details.cause } : undefined);
     this.name = 'GuardianExecutionRefusedError';
     this.code = details.code;
-    this.rawCode = details.rawCode ?? details.code;
-    this.userMessage = details.userMessage ?? details.code;
-    this.retryable = details.retryable ?? false;
+    this.retryable = details.retryable;
     this.retryAfterSecs = details.retryAfterSecs;
     this.blockingProposalId = details.blockingProposalId;
   }

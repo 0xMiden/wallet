@@ -1,4 +1,4 @@
-import { NoteFile, TransactionSummary } from '@miden-sdk/miden-sdk/lazy';
+import { Note, NoteFile, TransactionSummary } from '@miden-sdk/miden-sdk/lazy';
 import type { GuardianHttpClient, ProposalExecution, StatusResponse } from '@openzeppelin/guardian-client';
 import {
   GuardianExecutionInDoubtError,
@@ -13,6 +13,9 @@ import {
 } from '@openzeppelin/miden-multisig-client';
 
 import { splitExecutedOutputNotes } from 'lib/miden/activity/fee-notes';
+import type { IConsumedAssetTotal, SubmitEvidenceFields } from 'lib/miden/db/types';
+import { toNoteTypeString } from 'lib/miden/helpers';
+import { isMobile } from 'lib/platform';
 import { b64ToU8, u8ToB64 } from 'lib/shared/helpers';
 
 import { withTimeout } from './discover';
@@ -30,6 +33,19 @@ import { isWasmTrap, rethrowTrapOrKill } from '../sdk/sdk-error-code';
 export const GUARDIAN_STATUS_TIMEOUT_MS = 5_000;
 export const GUARDIAN_EXECUTION_CACHE_TTL_MS = 60_000;
 export const GUARDIAN_EXECUTION_FAILURE_CACHE_TTL_MS = 15_000;
+export const getDefaultGuardianExecutionWaitMs = (): number => (isMobile() ? 90_000 : 5 * 60 * 1_000);
+
+const guardianSubmitEvidence = new WeakMap<object, SubmitEvidenceFields>();
+
+export function attachGuardianSubmitEvidence(error: unknown, evidence: SubmitEvidenceFields | undefined): void {
+  if (!evidence || typeof error !== 'object' || error === null) return;
+  guardianSubmitEvidence.set(error, evidence);
+}
+
+export function getGuardianSubmitEvidence(error: unknown): SubmitEvidenceFields | undefined {
+  if (typeof error !== 'object' || error === null) return undefined;
+  return guardianSubmitEvidence.get(error);
+}
 
 type ExecutionCacheEntry = {
   enabled: boolean;
@@ -161,12 +177,18 @@ export function isGuardianExecutionInDoubt(error: unknown): error is GuardianExe
   return error instanceof GuardianExecutionInDoubtError;
 }
 
+function isConclusiveHttpRefusal(error: GuardianHttpError): boolean {
+  return error.rawCode !== null && error.status >= 400 && error.status < 500 && error.code !== 'execution_busy';
+}
+
 export function isConclusiveGuardianExecutionRefusal(error: unknown): boolean {
   if (error instanceof GuardianHttpError) {
-    return error.rawCode !== null && error.status >= 400 && error.status < 500 && error.code !== 'execution_busy';
+    return isConclusiveHttpRefusal(error);
   }
   if (error instanceof GuardianExecutionRefusedError) {
-    return error.code !== 'execution_busy' && error.code !== 'GUARDIAN_EXECUTION_BUSY' && !error.retryable;
+    // GuardianExecutionRefusedError drops HTTP status and stores the GuardianHttpError on `cause`.
+    // Using `retryable` misclassifies both non-retryable 5xx (in-doubt) and retryable 429 (conclusive).
+    return error.cause instanceof GuardianHttpError && isConclusiveHttpRefusal(error.cause);
   }
   return (
     typeof error === 'object' &&
@@ -176,7 +198,7 @@ export function isConclusiveGuardianExecutionRefusal(error: unknown): boolean {
   );
 }
 
-function retireTrapForCurrentContext(error: unknown): void {
+export function retireTrapForCurrentContext(error: unknown): void {
   if (!isWasmTrap(error)) return;
   const hold = getCurrentWasmLockHold();
   if (hold !== null) {
@@ -222,10 +244,15 @@ type GuardianHttpMethods = Partial<
   Pick<GuardianHttpClient, 'executeDeltaProposal' | 'getDeltaProposal' | 'signDeltaProposal'>
 >;
 
+type YieldedHttpFrame = {
+  hold: WasmLockHold | null;
+  onExecuteStart?: () => void;
+};
+
 const yieldedHttpWrappers = new WeakMap<
   GuardianHttpMethods,
   {
-    depth: number;
+    frames: YieldedHttpFrame[];
     originalExecute: GuardianHttpMethods['executeDeltaProposal'];
     originalGet: GuardianHttpMethods['getDeltaProposal'];
     originalSign: GuardianHttpMethods['signDeltaProposal'];
@@ -243,53 +270,73 @@ const noOpRollbackWrappers = new WeakMap<
 /**
  * Temporarily wrap Guardian HTTP methods invoked by `requestGuardianExecution`
  * so the shared WASM client lock is yielded during network waits. Reference-counted
- * per client instance so concurrent calls cannot clobber restoration, and checks
- * `assertWasmHoldCurrent` across the yield so an evicted hold never resumes unlocked.
+ * per client instance so overlapping calls keep their own hold frames and restore
+ * originals cleanly, and checks `assertWasmHoldCurrent` on both fulfillment and
+ * rejection so an evicted hold never resumes unlocked into SDK catch paths.
  */
 export async function withYieldedGuardianExecutionHttp<T>(
   guardian: GuardianHttpMethods,
   hold: WasmLockHold | null,
-  operation: () => Promise<T>
+  operation: () => Promise<T>,
+  options?: { onExecuteStart?: () => void }
 ): Promise<T> {
-  const wrapMethod = <F extends (...args: never[]) => Promise<unknown>>(orig: F): F =>
+  let entry = yieldedHttpWrappers.get(guardian);
+  const frame: YieldedHttpFrame = { hold, onExecuteStart: options?.onExecuteStart };
+  const wrapMethod = <F extends (...args: never[]) => Promise<unknown>>(orig: F, isExecute: boolean): F =>
     ((...args: Parameters<F>) => {
-      if (hold !== null) {
-        assertWasmHoldCurrent(hold, 'guardian execution: before yielding WASM lock for HTTP');
+      const current = yieldedHttpWrappers.get(guardian);
+      const activeFrame = current?.frames[current.frames.length - 1];
+      const activeHold = activeFrame?.hold ?? null;
+      if (activeHold !== null) {
+        assertWasmHoldCurrent(activeHold, 'guardian execution: before yielding WASM lock for HTTP');
       }
-      return yieldWasmClientLock(() => orig.apply(guardian, args), hold).then(result => {
-        if (hold !== null) {
-          assertWasmHoldCurrent(hold, 'guardian execution: after resuming WASM lock from HTTP');
+      if (isExecute) {
+        activeFrame?.onExecuteStart?.();
+      }
+      return yieldWasmClientLock(() => orig.apply(guardian, args), activeHold).then(
+        result => {
+          if (activeHold !== null) {
+            assertWasmHoldCurrent(activeHold, 'guardian execution: after resuming WASM lock from HTTP');
+          }
+          return result;
+        },
+        error => {
+          if (activeHold !== null) {
+            assertWasmHoldCurrent(activeHold, 'guardian execution: after resuming WASM lock from HTTP failure');
+          }
+          throw error;
         }
-        return result;
-      });
+      );
     }) as F;
 
-  let entry = yieldedHttpWrappers.get(guardian);
   if (!entry) {
     entry = {
-      depth: 0,
+      frames: [],
       originalExecute: guardian.executeDeltaProposal,
       originalGet: guardian.getDeltaProposal,
       originalSign: guardian.signDeltaProposal
     };
     yieldedHttpWrappers.set(guardian, entry);
     if (typeof entry.originalExecute === 'function') {
-      guardian.executeDeltaProposal = wrapMethod(entry.originalExecute);
+      guardian.executeDeltaProposal = wrapMethod(entry.originalExecute, true);
     }
     if (typeof entry.originalGet === 'function') {
-      guardian.getDeltaProposal = wrapMethod(entry.originalGet);
+      guardian.getDeltaProposal = wrapMethod(entry.originalGet, false);
     }
     if (typeof entry.originalSign === 'function') {
-      guardian.signDeltaProposal = wrapMethod(entry.originalSign);
+      guardian.signDeltaProposal = wrapMethod(entry.originalSign, false);
     }
   }
-  entry.depth += 1;
+  entry.frames.push(frame);
 
   try {
     return await operation();
   } finally {
-    entry.depth -= 1;
-    if (entry.depth === 0) {
+    const idx = entry.frames.lastIndexOf(frame);
+    if (idx !== -1) {
+      entry.frames.splice(idx, 1);
+    }
+    if (entry.frames.length === 0) {
       if (entry.originalExecute !== undefined) guardian.executeDeltaProposal = entry.originalExecute;
       if (entry.originalGet !== undefined) guardian.getDeltaProposal = entry.originalGet;
       if (entry.originalSign !== undefined) guardian.signDeltaProposal = entry.originalSign;
@@ -379,6 +426,102 @@ export function inspectNoteFileBytes(noteFileBytes: Uint8Array): { noteB64?: str
       proof?.free?.();
       note?.free?.();
       noteFile?.free?.();
+    }
+  }
+}
+
+export function extractSummarySubmitEvidence(txSummaryBase64: string, refBlock?: number): SubmitEvidenceFields {
+  if (!txSummaryBase64) return {};
+  let summary: TransactionSummary | undefined;
+  let inputNotes: ReturnType<TransactionSummary['inputNotes']> | undefined;
+  let skipFree = false;
+  try {
+    summary = TransactionSummary.deserialize(b64ToU8(txSummaryBase64));
+    const evidence: SubmitEvidenceFields = {};
+    const { userNotes } = splitExecutedOutputNotes(summary, 'recorded');
+    evidence.outputNoteIds = userNotes.map(note => note.id().toString().toLowerCase());
+    inputNotes = summary.inputNotes();
+    evidence.nullifiers = inputNotes.notes().map(inputNote => inputNote.note().nullifier().toHex().toLowerCase());
+    evidence.refBlockCommitment = summary.blockCommitment().toHex().toLowerCase();
+    if (refBlock !== undefined && Number.isSafeInteger(refBlock) && refBlock >= 0) {
+      evidence.refBlock = refBlock;
+      const expDelta = summary.expirationDelta();
+      if (typeof expDelta === 'number' && Number.isSafeInteger(expDelta) && expDelta > 0) {
+        evidence.expirationBlock = refBlock + expDelta;
+      }
+    }
+    return evidence;
+  } catch (error) {
+    skipFree = isWasmTrap(error);
+    retireTrapForCurrentContext(error);
+    rethrowTrapOrKill(error);
+    return {};
+  } finally {
+    if (!skipFree) {
+      inputNotes?.free?.();
+      summary?.free?.();
+    }
+  }
+}
+
+export interface ConsumeProposalMetadata {
+  sender?: string;
+  faucetId?: string;
+  amount?: bigint;
+  assetTotals?: IConsumedAssetTotal[];
+  noteType?: ReturnType<typeof toNoteTypeString>;
+}
+
+/**
+ * Recover consume metadata from embedded `consume_notes` proposal notes so
+ * delegated consumes queued via `initiateConsumeTransactionFromId` populate
+ * the same fields `completeConsumeTransaction` reads from `TransactionResult`.
+ */
+export function extractConsumeMetadataFromProposalNotes(
+  notesB64: readonly string[] | undefined
+): ConsumeProposalMetadata {
+  if (!Array.isArray(notesB64) || notesB64.length === 0) return {};
+  const notes: Note[] = [];
+  let skipFree = false;
+  try {
+    for (const encoded of notesB64) {
+      if (typeof encoded !== 'string' || encoded.length === 0) continue;
+      notes.push(Note.deserialize(b64ToU8(encoded)));
+    }
+    const first = notes[0];
+    if (!first) return {};
+    const sender = getBech32AddressFromAccountId(first.metadata().sender());
+    const firstAsset = first.assets().fungibleAssets()[0];
+    const faucetId = firstAsset ? getBech32AddressFromAccountId(firstAsset.faucetId()) : undefined;
+    const totalsByFaucet = new Map<string, bigint>();
+    for (const note of notes) {
+      for (const asset of note.assets().fungibleAssets()) {
+        const assetFaucetId = getBech32AddressFromAccountId(asset.faucetId());
+        totalsByFaucet.set(assetFaucetId, (totalsByFaucet.get(assetFaucetId) ?? 0n) + BigInt(asset.amount()));
+      }
+    }
+    const assetTotals: IConsumedAssetTotal[] = Array.from(totalsByFaucet, ([id, total]) => ({
+      faucetId: id,
+      amount: total
+    }));
+    const noteTypes = notes.map(note => toNoteTypeString(note.metadata().noteType()));
+    const firstNoteType = noteTypes[0];
+    return {
+      sender,
+      ...(faucetId !== undefined ? { faucetId, amount: totalsByFaucet.get(faucetId) ?? 0n } : {}),
+      ...(assetTotals.length > 0 ? { assetTotals } : {}),
+      ...(noteTypes.every(t => t === firstNoteType) ? { noteType: firstNoteType } : {})
+    };
+  } catch (error) {
+    skipFree = isWasmTrap(error);
+    retireTrapForCurrentContext(error);
+    rethrowTrapOrKill(error);
+    return {};
+  } finally {
+    if (!skipFree) {
+      for (const note of notes) {
+        note.free?.();
+      }
     }
   }
 }

@@ -55,16 +55,25 @@ const isTerminal = (tx: ITransaction): boolean =>
  * `completedAt` is whole SECONDS (see the sort in `get.ts`), while `now` is epoch ms - hence the
  * divide where the cutoff is computed, rather than a bare subtraction.
  */
-const canTrimResult = (tx: ITransaction, cutoffSeconds: number): boolean =>
-  (Boolean(tx.resultBytes) || tx.delegatedOutputNotes !== undefined) &&
+const needsDelegatedOutputNotesFallback = (tx: ITransaction, nowSeconds: number): boolean =>
+  tx.type === 'send' &&
+  !tx.delegatedNoteFileBytes &&
+  tx.delegatedOutputNotes?.length === 1 &&
+  !delegatedNoteDeliveryDone(tx, nowSeconds);
+
+const canTrimResult = (tx: ITransaction, cutoffSeconds: number, nowSeconds: number): boolean =>
+  (Boolean(tx.resultBytes) ||
+    (tx.delegatedOutputNotes !== undefined && !needsDelegatedOutputNotesFallback(tx, nowSeconds))) &&
   tx.completedAt != null &&
   tx.completedAt < cutoffSeconds;
 
+const delegatedNoteDeliveryDone = (tx: ITransaction, nowSeconds: number): boolean =>
+  tx.noteDelivery === 'confirmed' ||
+  tx.relayRetriesStopped === true ||
+  (tx.completedAt != null && nowSeconds - tx.completedAt > RETRY_WINDOW_SECONDS);
+
 const canTrimDelegatedNoteFile = (tx: ITransaction, nowSeconds: number): boolean =>
-  Boolean(tx.delegatedNoteFileBytes) &&
-  (tx.noteDelivery === 'confirmed' ||
-    tx.relayRetriesStopped === true ||
-    (tx.completedAt != null && nowSeconds - tx.completedAt > RETRY_WINDOW_SECONDS));
+  Boolean(tx.delegatedNoteFileBytes) && delegatedNoteDeliveryDone(tx, nowSeconds);
 
 const isTrimmable = (tx: ITransaction, cutoffSeconds: number, nowSeconds: number): boolean => {
   // BOTH terminal states, not just Completed. `waitForTransactionCompletion` answers a Failed row
@@ -79,7 +88,7 @@ const isTrimmable = (tx: ITransaction, cutoffSeconds: number, nowSeconds: number
   // IndexedDB omits records whose index key is undefined, so a row without one is unreachable.
   // `<`, matching the query's `.below()` (upper-open) exactly, so the predicate and the query are
   // one rule.
-  return canTrimResult(tx, cutoffSeconds) || canTrimDelegatedNoteFile(tx, nowSeconds);
+  return canTrimResult(tx, cutoffSeconds, nowSeconds) || canTrimDelegatedNoteFile(tx, nowSeconds);
 };
 
 /**
@@ -228,7 +237,7 @@ const runTrimPass = async (now: number): Promise<TrimPassResult> => {
       // concurrent writer may have touched the row since. This is also what keeps passes in two
       // realms safe against each other - each keeps its own deadline, so they do not coalesce.
       // `false`, not a bare return - dexie re-puts an unchanged deep clone for any other value.
-      const trimResult = canTrimResult(tx, cutoffSeconds);
+      const trimResult = canTrimResult(tx, cutoffSeconds, releasedAt);
       const trimNoteFile = canTrimDelegatedNoteFile(tx, releasedAt);
       if (!isTerminal(tx) || (!trimResult && !trimNoteFile)) return false;
       // `delete`, not `ref.value.resultBytes = undefined`. Both release the blob - dexie re-puts
@@ -238,11 +247,16 @@ const runTrimPass = async (now: number): Promise<TrimPassResult> => {
       // one that was never stored. The db suite asserts both.
       if (trimResult) {
         delete ref.value.resultBytes;
-        delete ref.value.delegatedOutputNotes;
+        if (!needsDelegatedOutputNotesFallback(tx, releasedAt)) {
+          delete ref.value.delegatedOutputNotes;
+        }
         ref.value.resultReleasedAt = releasedAt;
       }
       if (trimNoteFile) {
         delete ref.value.delegatedNoteFileBytes;
+      }
+      if (tx.type === 'send' && tx.delegatedOutputNotes !== undefined && delegatedNoteDeliveryDone(tx, releasedAt)) {
+        delete ref.value.delegatedOutputNotes;
       }
       rewardsNeutralRows.add(ref.value);
       trimmed++;

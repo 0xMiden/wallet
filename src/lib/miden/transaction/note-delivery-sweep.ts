@@ -223,6 +223,7 @@ const markRetriesStopped = async (row: ITransaction, targets: DeliveryTargets, a
   const marked = await writeOwed(row.id, targets.owed, tx => {
     tx.relayRetriesStopped = true;
     delete tx.delegatedNoteFileBytes;
+    if (tx.type === 'send') delete tx.delegatedOutputNotes;
   });
   if (!marked) return;
   console.warn('[noteDeliverySweep] pushes stopped; receipt checks continue', {
@@ -390,6 +391,7 @@ const sweepRow = async (row: ITransaction, at: number, pass: PassState): Promise
       tx.nextRelayAt = receiptAt;
       delete tx.relayOutageDeferred;
       delete tx.delegatedNoteFileBytes;
+      if (tx.type === 'send') delete tx.delegatedOutputNotes;
     });
     noteDue(pass, receiptAt);
     return 'done';
@@ -429,6 +431,20 @@ const sweepRow = async (row: ITransaction, at: number, pass: PassState): Promise
     try {
       if (row.delegatedNoteFileBytes && targets.owed.length === 1 && noteId === targets.owed[0]) {
         await midenClientProxy.relayPrivateNoteFileBytes(row.delegatedNoteFileBytes, targets.recipient!);
+      } else if (
+        row.type === 'send' &&
+        row.delegatedOutputNotes?.length === 1 &&
+        targets.owed.length === 1 &&
+        noteId === targets.owed[0] &&
+        typeof midenClientProxy.relayPrivateNoteB64 === 'function'
+      ) {
+        const authenticatedBytes = await midenClientProxy.relayPrivateNoteB64(
+          row.delegatedOutputNotes[0]!,
+          targets.recipient!
+        );
+        await writeOwed(row.id, targets.owed, tx => {
+          tx.delegatedNoteFileBytes = authenticatedBytes;
+        });
       } else {
         await midenClientProxy.relayPrivateNoteById(noteId, targets.recipient!);
       }
@@ -539,7 +555,10 @@ const sweepRow = async (row: ITransaction, at: number, pass: PassState): Promise
     tx.relayAttempts = attempts;
     tx.nextRelayAt = nextRelayAt;
     if (verifying) tx.relayVerifyPushes = verifyPushes;
-    if (pushesFinished) delete tx.delegatedNoteFileBytes;
+    if (pushesFinished) {
+      delete tx.delegatedNoteFileBytes;
+      if (tx.type === 'send') delete tx.delegatedOutputNotes;
+    }
     // Each outage mark buys one catch-up push; the push that spends it clears it.
     if (outage) tx.relayOutageDeferred = true;
     else delete tx.relayOutageDeferred;

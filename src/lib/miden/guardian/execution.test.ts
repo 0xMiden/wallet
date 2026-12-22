@@ -1,6 +1,7 @@
 import {
   GuardianExecutionInDoubtError,
   GuardianExecutionRefusedError,
+  GuardianHttpError,
   type Proposal
 } from '@openzeppelin/miden-multisig-client';
 
@@ -8,9 +9,11 @@ import { splitExecutedOutputNotes } from 'lib/miden/activity/fee-notes';
 
 import {
   clearGuardianExecutionCache,
+  extractConsumeMetadataFromProposalNotes,
   extractNoteB64FromNoteFileBytes,
   extractSummaryOutputInfo,
   fetchGuardianExecutionEnabled,
+  getDefaultGuardianExecutionWaitMs,
   GuardianExecutionFailedError,
   inspectNoteFileBytes,
   isConclusiveGuardianExecutionRefusal,
@@ -23,15 +26,18 @@ import {
 } from './execution';
 import { MultisigService } from './index';
 import { getBech32AddressFromAccountId } from '../sdk/helpers';
-import { yieldWasmClientLock, type WasmLockHold } from '../sdk/miden-client';
+import { assertWasmHoldCurrent, yieldWasmClientLock, type WasmLockHold } from '../sdk/miden-client';
+import { WasmClientPoisonedError } from '../sdk/wasm-client-poison';
 
 const mockSyncChain = jest.fn(async () => ({}));
 const mockSyncAndRecordFeeFaucet = jest.fn(async (_client: unknown, sync: () => Promise<unknown>) => sync());
 const mockTransactionSummaryDeserialize = jest.fn();
 const mockNoteFileDeserialize = jest.fn();
+const mockNoteDeserialize = jest.fn();
 
 jest.mock('@miden-sdk/miden-sdk/lazy', () => ({
   ...jest.requireActual('@miden-sdk/miden-sdk/lazy'),
+  Note: { deserialize: (...args: unknown[]) => mockNoteDeserialize(...args) },
   NoteFile: { deserialize: (...args: unknown[]) => mockNoteFileDeserialize(...args) },
   TransactionSummary: { deserialize: (...args: unknown[]) => mockTransactionSummaryDeserialize(...args) }
 }));
@@ -206,16 +212,62 @@ describe('withYieldedGuardianExecutionHttp', () => {
     await p1;
     expect(guardian.executeDeltaProposal).toBe(origExec);
   });
+
+  it('checks assertWasmHoldCurrent when a yielded HTTP call rejects and isolates overlapping hold frames', async () => {
+    const assertMock = assertWasmHoldCurrent as jest.Mock;
+    assertMock.mockClear();
+    const holdA = { id: 'a' } as unknown as WasmLockHold;
+    const holdB = { id: 'b' } as unknown as WasmLockHold;
+    const origExec = jest.fn(async () => {
+      throw new Error('http 500');
+    });
+    const guardian = { executeDeltaProposal: origExec };
+    await expect(
+      withYieldedGuardianExecutionHttp(guardian as never, holdA, () => guardian.executeDeltaProposal())
+    ).rejects.toThrow('http 500');
+    expect(assertMock).toHaveBeenCalledWith(holdA, 'guardian execution: before yielding WASM lock for HTTP');
+    expect(assertMock).toHaveBeenCalledWith(holdA, 'guardian execution: after resuming WASM lock from HTTP failure');
+
+    assertMock.mockClear();
+    const onExecuteStart = jest.fn();
+    let releaseA!: () => void;
+    const gateA = new Promise<void>(resolve => {
+      releaseA = resolve;
+    });
+    const origGet = jest.fn(async () => 'meta');
+    const origExecOk = jest.fn(async () => 'ok');
+    const shared = { getDeltaProposal: origGet, executeDeltaProposal: origExecOk };
+    const pA = withYieldedGuardianExecutionHttp(shared as never, holdA, async () => {
+      await gateA;
+    });
+    await withYieldedGuardianExecutionHttp(
+      shared as never,
+      holdB,
+      async () => {
+        await shared.getDeltaProposal();
+        expect(onExecuteStart).not.toHaveBeenCalled();
+        await shared.executeDeltaProposal();
+        expect(onExecuteStart).toHaveBeenCalledTimes(1);
+      },
+      { onExecuteStart }
+    );
+    expect(assertMock).toHaveBeenCalledWith(holdB, 'guardian execution: before yielding WASM lock for HTTP');
+    expect(assertMock).not.toHaveBeenCalledWith(holdA, expect.anything());
+    releaseA();
+    await pA;
+  });
 });
 
 describe('in-doubt and not-found classifiers', () => {
   it('identifies busy in-doubt errors and execution_not_found errors', () => {
     const busyCause = new GuardianExecutionRefusedError({
       code: 'execution_busy',
-      rawCode: 'GUARDIAN_EXECUTION_BUSY',
-      userMessage: 'busy',
-      retryable: true
-    } as never);
+      message: 'busy',
+      retryable: true,
+      retryAfterSecs: null,
+      blockingProposalId: null,
+      cause: new GuardianHttpError(409, 'execution_busy', 'GUARDIAN_EXECUTION_BUSY')
+    });
     const inDoubt = new GuardianExecutionInDoubtError({
       proposalId: '0x1',
       pendingTransactionId: '0x2',
@@ -230,12 +282,49 @@ describe('in-doubt and not-found classifiers', () => {
       isConclusiveGuardianExecutionRefusal(
         new GuardianExecutionRefusedError({
           code: 'execution_not_enabled',
-          rawCode: 'GUARDIAN_EXECUTION_NOT_ENABLED',
-          userMessage: 'disabled',
-          retryable: false
-        } as never)
+          message: 'disabled',
+          retryable: false,
+          retryAfterSecs: null,
+          blockingProposalId: null,
+          cause: new GuardianHttpError(403, 'execution_not_enabled', 'GUARDIAN_EXECUTION_NOT_ENABLED')
+        })
       )
     ).toBe(true);
+    expect(
+      isConclusiveGuardianExecutionRefusal(
+        new GuardianExecutionRefusedError({
+          code: 'rate_limit_exceeded',
+          message: 'slow down',
+          retryable: true,
+          retryAfterSecs: null,
+          blockingProposalId: null,
+          cause: new GuardianHttpError(429, 'rate_limit_exceeded', 'GUARDIAN_RATE_LIMITED')
+        })
+      )
+    ).toBe(true);
+    expect(
+      isConclusiveGuardianExecutionRefusal(
+        new GuardianExecutionRefusedError({
+          code: 'storage_error',
+          message: 'storage failed',
+          retryable: false,
+          retryAfterSecs: null,
+          blockingProposalId: null,
+          cause: new GuardianHttpError(500, 'storage_error', 'GUARDIAN_STORAGE_ERROR')
+        })
+      )
+    ).toBe(false);
+    expect(
+      isConclusiveGuardianExecutionRefusal(
+        new GuardianExecutionRefusedError({
+          code: 'execution_not_enabled',
+          message: 'missing cause',
+          retryable: false,
+          retryAfterSecs: null,
+          blockingProposalId: null
+        })
+      )
+    ).toBe(false);
     expect(isConclusiveGuardianExecutionRefusal(busyCause)).toBe(false);
     expect(isConclusiveGuardianExecutionRefusal(new Error('network drop'))).toBe(false);
     const notHeld = new Error('not held');
@@ -395,10 +484,12 @@ describe('MultisigService.executeViaGuardian', () => {
   it('discards pending execution when busy in-doubt returns execution_not_found', async () => {
     const busyCause = new GuardianExecutionRefusedError({
       code: 'execution_busy',
-      rawCode: 'GUARDIAN_EXECUTION_BUSY',
-      userMessage: 'busy',
-      retryable: true
-    } as never);
+      message: 'busy',
+      retryable: true,
+      retryAfterSecs: null,
+      blockingProposalId: null,
+      cause: new GuardianHttpError(409, 'execution_busy', 'GUARDIAN_EXECUTION_BUSY')
+    });
     const inDoubt = new GuardianExecutionInDoubtError({
       proposalId: '0xabc',
       pendingTransactionId: '0xindoubt',
@@ -411,10 +502,11 @@ describe('MultisigService.executeViaGuardian', () => {
       waitForGuardianExecution: jest.fn(async () => {
         throw new GuardianExecutionRefusedError({
           code: 'execution_not_found',
-          rawCode: 'GUARDIAN_EXECUTION_NOT_FOUND',
-          userMessage: 'not found',
-          retryable: false
-        } as never);
+          message: 'not found',
+          retryable: false,
+          retryAfterSecs: null,
+          blockingProposalId: null
+        });
       })
     });
     await expect(service.executeViaGuardian(makeProposal('p2id'))).rejects.toBe(inDoubt);
@@ -478,11 +570,16 @@ describe('MultisigService.executeViaGuardian', () => {
 
   it('retries exportP2idNoteToBytes until NoteFile carries an inclusion proof and frees temporary handles', async () => {
     const firstFileFree = jest.fn();
+    const secondNoteFree = jest.fn();
     const secondProofFree = jest.fn();
     const secondFileFree = jest.fn();
     mockNoteFileDeserialize
-      .mockReturnValueOnce({ inclusionProof: () => undefined, free: firstFileFree })
-      .mockReturnValueOnce({ inclusionProof: () => ({ free: secondProofFree }), free: secondFileFree });
+      .mockReturnValueOnce({ note: () => undefined, inclusionProof: () => undefined, free: firstFileFree })
+      .mockReturnValueOnce({
+        note: () => ({ serialize: () => new Uint8Array([2]), free: secondNoteFree }),
+        inclusionProof: () => ({ free: secondProofFree }),
+        free: secondFileFree
+      });
 
     const exportP2idNoteToBytes = jest
       .fn()
@@ -533,17 +630,118 @@ describe('MultisigService.executeViaGuardian', () => {
     expect(lockEvents).toContain('discardFailedExecution:lock=true');
   });
 
-  it('recovers from non-conclusive requestGuardianExecution failure even when pendingTransactionId is null', async () => {
+  it('recovers from non-conclusive requestGuardianExecution failure after executeDeltaProposal started', async () => {
     const netError = new Error('connection reset');
-    const { service, multisig } = makeService({
+    const { service, multisig, guardianClient } = makeService({
       requestGuardianExecution: jest.fn(async () => {
+        await guardianClient.executeDeltaProposal('0xacc', '0xabc');
         throw netError;
       }),
       pendingExecutionTransactionId: jest.fn(async () => null)
     });
     const res = await service.executeViaGuardian(makeProposal('p2id'));
     expect(res.execution.state).toBe('committed');
-    expect(multisig.waitForGuardianExecution).toHaveBeenCalledWith('0xabc', undefined);
+    expect(multisig.waitForGuardianExecution).toHaveBeenCalledWith('0xabc', {
+      deadlineMs: getDefaultGuardianExecutionWaitMs()
+    });
+  });
+
+  it('rethrows pre-executeDeltaProposal WasmClientPoisonedError without polling and invokes onRequestingExecution after signProposal', async () => {
+    const poison = new WasmClientPoisonedError('watchdog', 100);
+    const events: string[] = [];
+    const { service, multisig } = makeService({
+      signProposal: jest.fn(async () => {
+        events.push('sign');
+        return makeProposal('p2id');
+      }),
+      requestGuardianExecution: jest.fn(async () => {
+        events.push('request');
+        throw poison;
+      })
+    });
+    await expect(
+      service.executeViaGuardian(makeProposal('p2id'), {
+        onRequestingExecution: () => {
+          events.push('proving');
+        }
+      })
+    ).rejects.toBe(poison);
+    expect(events).toEqual(['sign', 'proving', 'request']);
+    expect(multisig.waitForGuardianExecution).not.toHaveBeenCalled();
+  });
+
+  it('retries transient non-trap exportP2idNoteToBytes RPC errors and retires traps via inspectNoteFileBytes', async () => {
+    jest.useFakeTimers();
+    const proofFree = jest.fn();
+    const fileFree = jest.fn();
+    const exportP2idNoteToBytes = jest
+      .fn()
+      .mockRejectedValueOnce(new Error('rpc timeout'))
+      .mockResolvedValueOnce(new Uint8Array([4, 5, 6]));
+    mockNoteFileDeserialize.mockReturnValueOnce({
+      note: () => ({ serialize: () => new Uint8Array([1, 2, 3]), free: jest.fn() }),
+      inclusionProof: () => ({ free: proofFree }),
+      free: fileFree
+    });
+    const { service } = makeService({ exportP2idNoteToBytes });
+    try {
+      const pending = service.exportP2idNoteToBytes(makeProposal('p2id'));
+      await jest.advanceTimersByTimeAsync(500);
+      await expect(pending).resolves.toEqual(new Uint8Array([4, 5, 6]));
+    } finally {
+      jest.useRealTimers();
+    }
+    expect(exportP2idNoteToBytes).toHaveBeenCalledTimes(2);
+    expect(proofFree).toHaveBeenCalledTimes(1);
+    expect(fileFree).toHaveBeenCalledTimes(1);
+
+    const retireUnheld = jest.requireMock('../sdk/miden-client').retireWasmClientForUnheldTrap as jest.Mock;
+    retireUnheld.mockClear();
+    mockNoteFileDeserialize.mockImplementationOnce(() => {
+      throw new WebAssembly.RuntimeError('unreachable');
+    });
+    exportP2idNoteToBytes.mockResolvedValueOnce(new Uint8Array([7]));
+    await expect(service.exportP2idNoteToBytes(makeProposal('p2id'))).rejects.toThrow(WebAssembly.RuntimeError);
+    expect(retireUnheld).toHaveBeenCalledTimes(1);
+  });
+
+  it('extractConsumeMetadataFromProposalNotes extracts fields across multi-note batches and retires traps', () => {
+    const free1 = jest.fn();
+    const free2 = jest.fn();
+    mockNoteDeserialize
+      .mockReturnValueOnce({
+        metadata: () => ({ sender: () => ({ id: 's' }), noteType: () => 2 }),
+        assets: () => ({ fungibleAssets: () => [{ faucetId: () => ({ id: 'f1' }), amount: () => 10n }] }),
+        free: free1
+      })
+      .mockReturnValueOnce({
+        metadata: () => ({ sender: () => ({ id: 's' }), noteType: () => 2 }),
+        assets: () => ({
+          fungibleAssets: () => [
+            { faucetId: () => ({ id: 'f1' }), amount: () => 5n },
+            { faucetId: () => ({ id: 'f2' }), amount: () => 7n }
+          ]
+        }),
+        free: free2
+      });
+    (getBech32AddressFromAccountId as jest.Mock)
+      .mockReturnValueOnce('mtst1sender')
+      .mockReturnValueOnce('mtst1faucet1')
+      .mockReturnValueOnce('mtst1faucet1')
+      .mockReturnValueOnce('mtst1faucet1')
+      .mockReturnValueOnce('mtst1faucet2');
+    expect(extractConsumeMetadataFromProposalNotes(['AQ==', 'Ag=='])).toEqual({
+      sender: 'mtst1sender',
+      faucetId: 'mtst1faucet1',
+      amount: 15n,
+      assetTotals: [
+        { faucetId: 'mtst1faucet1', amount: 15n },
+        { faucetId: 'mtst1faucet2', amount: 7n }
+      ],
+      noteType: 'private'
+    });
+    expect(free1).toHaveBeenCalledTimes(1);
+    expect(free2).toHaveBeenCalledTimes(1);
   });
 
   it('skips summary.free() and retires unheld client when splitExecutedOutputNotes throws a WASM trap', () => {

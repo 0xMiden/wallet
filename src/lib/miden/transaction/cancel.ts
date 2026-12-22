@@ -4,7 +4,11 @@ import { signalTransactionCompleted } from 'lib/backup/adopt-signal';
 import { deleteEphemeralClaimSecret } from 'lib/miden/claim-links/ephemeral-secrets';
 import { readTransactionIndexChunks, statusIndexSpecs } from 'lib/miden/db/index-query';
 import { isGuardianWriteDiscardedError } from 'lib/miden/guardian/direct-switch';
-import { GuardianExecutionFailedError, isGuardianExecutionInDoubt } from 'lib/miden/guardian/execution';
+import {
+  getGuardianSubmitEvidence,
+  GuardianExecutionFailedError,
+  isGuardianExecutionInDoubt
+} from 'lib/miden/guardian/execution';
 import { isProofFreshnessUnknownError, isStaleProofError } from 'lib/miden/guardian/proof-freshness';
 import { getGuardianCandidate, recordGuardianCandidate } from 'lib/miden/guardian/serialize';
 import { ESTIMATED_MS_PER_BLOCK } from 'lib/miden/helpers';
@@ -807,6 +811,18 @@ export const markTransactionUnconfirmed = async (
   const existing = await Repo.transactions.where({ id: tx.id }).first();
   const { displayError, rawError, errorChain } = describeFailure(tx, error, existing);
   const transactionId = indefiniteSubmitTransactionId(error);
+  const guardianEvidence = getGuardianSubmitEvidence(error);
+  const resolvedTransactionId =
+    guardianEvidence?.transactionId ??
+    transactionId ??
+    (isGuardianExecutionInDoubt(error) && error.pendingTransactionId ? error.pendingTransactionId : undefined);
+  const mergedEvidence =
+    guardianEvidence || resolvedTransactionId !== undefined
+      ? {
+          ...guardianEvidence,
+          ...(resolvedTransactionId !== undefined ? { transactionId: resolvedTransactionId } : {})
+        }
+      : undefined;
   const nowSec = Math.floor(Date.now() / 1000);
   let entered = false;
   let committed: ITransaction | undefined;
@@ -819,7 +835,7 @@ export const markTransactionUnconfirmed = async (
         attemptId,
         {
           source: 'error-text',
-          evidence: transactionId === undefined ? undefined : { transactionId },
+          evidence: mergedEvidence,
           fromExecute: row.type === 'execute'
         },
         nowSec
@@ -1018,6 +1034,9 @@ export const cancelTransactionAfterPipelineStopped = async (tx: Transaction, err
   const uncertainGuardianExecution =
     isGuardianExecutionInDoubt(error) || (error instanceof GuardianExecutionFailedError && !error.rolledBack);
   if (uncertainGuardianExecution) {
+    if (isKilledPipeline(error)) {
+      await recordKillEnd(tx.id, tx.attemptId);
+    }
     if (tx.type === 'send') {
       await markMayHaveSubmitted(tx.id);
     }

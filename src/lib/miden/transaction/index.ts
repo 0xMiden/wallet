@@ -52,8 +52,10 @@ import {
 } from 'lib/miden/guardian/direct-switch';
 import { OUTGOING_GUARDIAN_DEADLINE_MS, withTimeout } from 'lib/miden/guardian/discover';
 import {
+  extractConsumeMetadataFromProposalNotes,
   GuardianExecutionFailedError,
   inspectNoteFileBytes,
+  isConclusiveGuardianExecutionRefusal,
   isGuardianExecutionInDoubt
 } from 'lib/miden/guardian/execution';
 import { GUARDIAN_REQUEST_TIMEOUT_MS } from 'lib/miden/guardian/native-http';
@@ -2946,6 +2948,7 @@ const generateTransactionWithProvider = async (
         !abandonedWrite &&
         !(error instanceof GuardianExecutionFailedError) &&
         !(error instanceof GuardianExecutionRefusedError) &&
+        !isConclusiveGuardianExecutionRefusal(error) &&
         !isSubmitCrossingUnrecorded(error) &&
         !isStaleProofError(error) &&
         !isProofFreshnessUnknownError(error) &&
@@ -6355,8 +6358,9 @@ const generateGuardianTransaction = async (
     let committedTxId: string | undefined;
     try {
       await assertOwnedNativeBridgeSource(transaction);
-      await setTransactionStage(transaction.id, 'proving');
-      const executed = await service.executeViaGuardian(proposalResult);
+      const executed = await service.executeViaGuardian(proposalResult, {
+        onRequestingExecution: () => setTransactionStage(transaction.id, 'proving')
+      });
       executionCommitted = true;
       committedTxId = executed.pendingTransactionId ?? undefined;
       clearConnectivityIssue('prover');
@@ -6397,6 +6401,12 @@ const generateGuardianTransaction = async (
                 noteId,
                 error
               });
+            }
+          }
+          if (isPrivateSend && !delegatedOutputNotes && typeof service.exportP2idNoteFallbackB64 === 'function') {
+            const fallbackNoteB64 = service.exportP2idNoteFallbackB64(proposalResult);
+            if (fallbackNoteB64 !== undefined) {
+              delegatedOutputNotes = [fallbackNoteB64];
             }
           }
         }
@@ -6465,22 +6475,41 @@ const generateGuardianTransaction = async (
       } else {
         const dbTransaction = await Repo.transactions.where({ id: transaction.id }).first();
         const consumedNotes = dbTransaction?.consumedNotes;
-        const sender = dbTransaction?.secondaryAccountId ?? consumedNotes?.[0]?.senderAddress ?? '';
+        const proposalMetadata =
+          proposalResult.metadata.proposalType === 'consume_notes' &&
+          'notes' in proposalResult.metadata &&
+          Array.isArray(proposalResult.metadata.notes)
+            ? extractConsumeMetadataFromProposalNotes(proposalResult.metadata.notes)
+            : {};
+        const sender =
+          dbTransaction?.secondaryAccountId || proposalMetadata.sender || consumedNotes?.[0]?.senderAddress || '';
         const reclaimed = Boolean(
           sender && compareAccountIds(dbTransaction?.accountId ?? transaction.accountId, sender)
         );
         const midenNameClaims = midenNameClaimLinksOf(dbTransaction?.extraInputs);
         let displayMessage = reclaimed ? 'Reclaimed' : 'Received';
         if (midenNameClaims.length > 0) displayMessage = 'Name received';
-        const noteMetadata =
-          !dbTransaction?.faucetId && consumedNotes && consumedNotes.length > 0
-            ? {
-                faucetId: consumedNotes[0]!.faucetId,
-                ...(consumedNotes.length === 1 && consumedNotes[0]!.amount !== undefined
-                  ? { amount: consumedNotes[0]!.amount }
-                  : {})
-              }
-            : {};
+        const noteMetadata: Partial<Pick<ITransaction, 'faucetId' | 'amount' | 'assetTotals' | 'noteType'>> = {};
+        if (!dbTransaction?.faucetId) {
+          if (proposalMetadata.faucetId) {
+            noteMetadata.faucetId = proposalMetadata.faucetId;
+          } else if (consumedNotes && consumedNotes.length > 0 && consumedNotes[0]!.faucetId) {
+            noteMetadata.faucetId = consumedNotes[0]!.faucetId;
+          }
+        }
+        if (dbTransaction?.amount === undefined) {
+          if (proposalMetadata.amount !== undefined) {
+            noteMetadata.amount = proposalMetadata.amount;
+          } else if (consumedNotes?.length === 1 && consumedNotes[0]!.amount !== undefined) {
+            noteMetadata.amount = consumedNotes[0]!.amount;
+          }
+        }
+        if (!dbTransaction?.assetTotals?.length && proposalMetadata.assetTotals?.length) {
+          noteMetadata.assetTotals = proposalMetadata.assetTotals;
+        }
+        if (!dbTransaction?.noteType && proposalMetadata.noteType) {
+          noteMetadata.noteType = proposalMetadata.noteType;
+        }
         await updateTransactionStatus(transaction.id, ITransactionStatus.Completed, {
           ...feeFields,
           ...noteMetadata,
@@ -6528,6 +6557,7 @@ const generateGuardianTransaction = async (
           );
         } catch (abandonError) {
           console.warn('[Guardian] Could not abandon candidate after failed Guardian execution', abandonError);
+          recordUnabandonedCandidate(transaction.accountId, service, proposalResult, proposalStamps);
         }
       }
       clearInMemoryClaimPacketSecretIfNeeded(transaction);

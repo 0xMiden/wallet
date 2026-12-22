@@ -2533,6 +2533,51 @@ export class MidenClientInterface {
   }
 
   /**
+   * Fetch an inclusion proof by note id for a persisted Guardian-delegated P2ID
+   * `Note`, relay it privately, and return the authenticated `NoteFile` bytes
+   * so subsequent verification pushes skip the RPC lookup.
+   */
+  async relayPrivateNoteB64(noteB64: string, to: string): Promise<Uint8Array> {
+    let note: Note | undefined;
+    let inputNote: InputNote | undefined;
+    let noteFile: NoteFile | undefined;
+    let inclusionProof: NoteInclusionProof | undefined;
+    let skipFree = false;
+    try {
+      note = Note.deserialize(new Uint8Array(Buffer.from(noteB64, 'base64')));
+      const noteId = note.id();
+      const expectedId = noteId.toString();
+      const rpc = new RpcClient(new Endpoint(getEffectiveRpcUrl()));
+      const fetched = await withRpcTimeout(() => rpc.getNotesById([noteId]), 'relayDelegatedPrivateNote', {
+        retries: 0
+      });
+      const entry = fetched.find(item => String(item.noteId) === expectedId);
+      inclusionProof = entry?.inclusionProof;
+      if (!inclusionProof) {
+        throw new Error('Cannot relay private note: NoteFile is missing an inclusion proof');
+      }
+      await this.client.notes.sendPrivate({
+        note,
+        to: accountRefToSdk(to),
+        inclusionProof
+      });
+      inputNote = InputNote.authenticated(note, inclusionProof);
+      noteFile = NoteFile.fromInputNote(inputNote);
+      return noteFile.serialize();
+    } catch (error) {
+      skipFree = isWasmTrap(error) || isKilledPipeline(error);
+      throw error;
+    } finally {
+      if (!skipFree) {
+        noteFile?.free?.();
+        inputNote?.free?.();
+        inclusionProof?.free?.();
+        note?.free?.();
+      }
+    }
+  }
+
+  /**
    * Whether one of this client's own output notes has been consumed on chain.
    *
    * This is the wallet's only positive proof that a PRIVATE note was delivered.

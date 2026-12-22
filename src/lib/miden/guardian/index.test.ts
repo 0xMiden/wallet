@@ -3878,6 +3878,37 @@ describe('MultisigService', () => {
       );
     });
 
+    it('an abandoned self_executed proposal call does not overwrite executionMode after finalizeGuardianSwitch', async () => {
+      const multisig = makeMultisig();
+      (multisig as unknown as { executionMode: string }).executionMode = 'guardian_executable';
+      const service = new MultisigService(multisig as never, {} as never, 'https://old', REQUEST_SIGNER);
+      (service as unknown as { executionMode: string }).executionMode = 'guardian_executable';
+      let releaseCreate!: () => void;
+      const createGate = new Promise<void>(resolve => {
+        releaseCreate = resolve;
+      });
+      const pending = (
+        service as unknown as {
+          withProposalExecutionMode: <T>(mode: string, op: () => Promise<T>) => Promise<T>;
+        }
+      ).withProposalExecutionMode('self_executed', async () => {
+        await createGate;
+      });
+      expect((multisig as unknown as { executionMode: string }).executionMode).toBe('self_executed');
+      mockGetAccount.mockResolvedValueOnce(postSwitchAccount());
+      guardianConfig.getPubkey.mockResolvedValueOnce({ commitment: NEW_GUARDIAN_COMMITMENT, pubkey: 'new-pubkey' });
+      guardianConfig.getStatus = jest.fn(async () => ({ version: '0.20.0', execution: { enabled: false } }));
+      try {
+        await service.finalizeGuardianSwitch('https://new');
+        expect((multisig as unknown as { executionMode: string }).executionMode).toBe('self_executed');
+        releaseCreate();
+        await pending;
+        expect((multisig as unknown as { executionMode: string }).executionMode).toBe('self_executed');
+      } finally {
+        guardianConfig.getStatus = undefined;
+      }
+    });
+
     it('finalizeGuardianSwitch refuses before any /configure without a request signer', async () => {
       const service = new MultisigService(makeMultisig() as never, {} as never, 'https://old');
       jest.spyOn(console, 'error').mockImplementation(() => {});

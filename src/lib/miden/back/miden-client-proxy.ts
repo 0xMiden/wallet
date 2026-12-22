@@ -1765,6 +1765,16 @@ export const midenClientProxy = {
     );
   },
 
+  async relayPrivateNoteB64(noteB64: string, recipientAccountId: string): Promise<Uint8Array> {
+    return withWasmClientLock(
+      async () => {
+        const midenClient = await getMidenClient();
+        return midenClient.relayPrivateNoteB64(noteB64, recipientAccountId);
+      },
+      { watchdogMs: WASM_LOCK_SYNC_WATCHDOG_MS, label: 'note-delivery-push' }
+    );
+  },
+
   /**
    * Whether one of this client's own output notes is consumed on chain — the
    * sweep's delivery receipt (see `MidenClientInterface.isOutputNoteConsumed`).
