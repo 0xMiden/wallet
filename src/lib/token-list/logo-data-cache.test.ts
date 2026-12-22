@@ -15,6 +15,7 @@ import { useWalletStore } from 'lib/store';
 import {
   clearWarmSidebarLogos,
   evictCachedLogoDataUrl,
+  hydratePersistedTokenLogos,
   onTokenLogoCached,
   peekWarmTokenLogo,
   resetTokenLogoDataCache,
@@ -23,6 +24,21 @@ import {
   warmTokenLogoDataUrl
 } from './logo-data-cache';
 
+const mockStorageMap: Record<string, unknown> = {};
+const mockStorageProvider = {
+  get: jest.fn(async (keys: string[]) =>
+    Object.fromEntries(keys.filter(k => k in mockStorageMap).map(k => [k, mockStorageMap[k]]))
+  ),
+  set: jest.fn(async (items: Record<string, unknown>) => {
+    Object.assign(mockStorageMap, items);
+  }),
+  remove: jest.fn(async (keys: string[]) => {
+    for (const k of keys) delete mockStorageMap[k];
+  })
+};
+jest.mock('lib/platform/storage-adapter', () => ({
+  getStorageProvider: () => mockStorageProvider
+}));
 jest.mock('lib/platform', () => ({
   ...jest.requireActual('lib/platform'),
   isExtension: jest.fn(() => true)
@@ -63,6 +79,10 @@ describe('logo-data-cache', () => {
 
   beforeEach(() => {
     jest.useFakeTimers();
+    for (const key of Object.keys(mockStorageMap)) delete mockStorageMap[key];
+    mockStorageProvider.get.mockClear();
+    mockStorageProvider.set.mockClear();
+    mockStorageProvider.remove.mockClear();
     window.history.replaceState(null, '', '/sidepanel.html');
     mockIsExtension.mockReturnValue(true);
     fetchMock = jest.fn();
@@ -879,5 +899,550 @@ describe('logo-data-cache', () => {
     } finally {
       warnSpy.mockRestore();
     }
+  });
+
+  it('matches suffixed faucet ids against bare verified logo URIs and persists validated logos per network', async () => {
+    const bareId = 'mm1arnfum9xuwwlrvgvrefejwvlavn3vk24';
+    const suffixedId = `${bareId}_qruqqypuyph`;
+    const uri = logoUri(bareId);
+    const bytes = makePngBytes(28);
+    for (const key of Object.keys(mockStorageMap)) delete mockStorageMap[key];
+    jest.useFakeTimers();
+    try {
+      const fetchMock = global.fetch as jest.Mock;
+      fetchMock.mockResolvedValueOnce(pngResponse(bytes));
+      const dataUrl = await warmTokenLogoDataUrl(MIDEN_NETWORK_NAME.MAINNET, suffixedId, uri);
+      expect(dataUrl).toMatch(/^data:image\/png;base64,/);
+      expect(peekWarmTokenLogo(MIDEN_NETWORK_NAME.MAINNET, suffixedId, uri, true)).toBe(dataUrl);
+      expect(peekWarmTokenLogo(MIDEN_NETWORK_NAME.MAINNET, bareId, undefined, false)).toBe(dataUrl);
+
+      await jest.advanceTimersByTimeAsync(100);
+      expect(mockStorageMap['sidebar_token_logos_v1:mainnet']).toEqual({ [bareId]: { uri, dataUrl } });
+
+      // Simulate cold sidepanel realm: clear memory only, hydrate from persisted storage, and verify no network re-fetch.
+      clearWarmSidebarLogos();
+      expect(peekWarmTokenLogo(MIDEN_NETWORK_NAME.MAINNET, bareId, undefined, false)).toBeUndefined();
+      await hydratePersistedTokenLogos(MIDEN_NETWORK_NAME.MAINNET);
+      expect(peekWarmTokenLogo(MIDEN_NETWORK_NAME.MAINNET, suffixedId, undefined, false)).toBe(dataUrl);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      await expect(warmTokenLogoDataUrl(MIDEN_NETWORK_NAME.MAINNET, suffixedId, uri)).resolves.toBe(dataUrl);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+
+      // Corrupt/mismatched entries are rejected on hydrate.
+      clearWarmSidebarLogos();
+      mockStorageMap['sidebar_token_logos_v1:mainnet'] = {
+        [bareId]: { uri: logoUri('other'), dataUrl },
+        constructor: { uri, dataUrl },
+        __PROTO__: { uri: logoUri('__proto__'), dataUrl },
+        mtst1bad: { uri: logoUri('mtst1bad'), dataUrl: 'data:image/svg+xml;base64,PHN2Zz4=' }
+      };
+      await hydratePersistedTokenLogos(MIDEN_NETWORK_NAME.MAINNET);
+      expect(snapshotSidebarLogos(MIDEN_NETWORK_NAME.MAINNET)).toBeUndefined();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('scopes chrome.storage.onChanged removal to the removed network without self-wiping warm logos', async () => {
+    type StorageChangeListener = (changes: Record<string, { newValue?: unknown }>, areaName: string) => void;
+    let onChangedListener: StorageChangeListener | undefined;
+    const prevChrome = (globalThis as { chrome?: unknown }).chrome;
+    (globalThis as { chrome?: unknown }).chrome = {
+      ...(typeof prevChrome === 'object' && prevChrome ? prevChrome : {}),
+      storage: {
+        onChanged: {
+          addListener: jest.fn((fn: StorageChangeListener) => {
+            onChangedListener = fn;
+          })
+        }
+      }
+    };
+    try {
+      await jest.isolateModulesAsync(async () => {
+        const mod = await import('./logo-data-cache');
+        const { useWalletStore: isolatedStore } = await import('lib/store');
+        isolatedStore.setState({
+          status: WalletStatus.Ready,
+          currentAccount: { publicKey: 'acct-1' } as never
+        });
+        const mainUri = logoUri('mm1main');
+        const warmOnlyUri = logoUri('mm1warmonly');
+        const testUri = logoUri('mtst1keepnet');
+        const warmBytes = makePngBytes(20);
+        const warmDataUrl = `data:image/png;base64,${Buffer.from(warmBytes).toString('base64')}`;
+        fetchMock.mockResolvedValueOnce(pngResponse(makePngBytes(24)));
+        fetchMock.mockResolvedValueOnce(pngResponse(makePngBytes(28)));
+        const mainData = await mod.warmTokenLogoDataUrl(MIDEN_NETWORK_NAME.MAINNET, 'mm1main', mainUri);
+        const testData = await mod.warmTokenLogoDataUrl(MIDEN_NETWORK_NAME.TESTNET, 'mtst1keepnet', testUri);
+        expect(mainData).toBeDefined();
+        expect(testData).toBeDefined();
+        await jest.advanceTimersByTimeAsync(100);
+        expect(mockStorageMap['sidebar_token_logos_v1:mainnet']).toBeDefined();
+        expect(mockStorageMap['sidebar_token_logos_v1:testnet']).toBeDefined();
+
+        // Seed a surviving warm-only logo on mainnet and evict the last persisted mainnet logo.
+        window.sidebarWarmLogos = {
+          accountId: 'acct-1',
+          networkName: MIDEN_NETWORK_NAME.MAINNET,
+          logos: { mm1warmonly: { uri: warmOnlyUri, dataUrl: warmDataUrl } }
+        };
+        expect(mod.peekWarmTokenLogo(MIDEN_NETWORK_NAME.MAINNET, 'mm1warmonly', warmOnlyUri, true)).toBe(warmDataUrl);
+        mod.evictCachedLogoDataUrl(mainData!);
+        await jest.advanceTimersByTimeAsync(100);
+        // Persisting empty object avoids firing chrome.storage.onChanged with newValue: undefined.
+        expect(mockStorageProvider.remove).not.toHaveBeenCalled();
+        expect(mockStorageMap['sidebar_token_logos_v1:mainnet']).toEqual({});
+        expect(mod.peekWarmTokenLogo(MIDEN_NETWORK_NAME.MAINNET, 'mm1warmonly', warmOnlyUri, true)).toBe(warmDataUrl);
+        expect(window.sidebarWarmLogos).toBeDefined();
+
+        // Genuine external removal (e.g. reset.ts) clears mainnet warm & RAM entries while keeping testnet & cooldowns.
+        const listener = jest.fn();
+        mod.onTokenLogoCached(listener);
+        expect(onChangedListener).toBeDefined();
+        onChangedListener!({ 'sidebar_token_logos_v1:mainnet': { newValue: undefined } }, 'local');
+        expect(window.sidebarWarmLogos).toBeUndefined();
+        expect(listener).toHaveBeenCalledTimes(1);
+        expect(mod.resolveCachedLogoDataUrl(testUri)).toBe(testData);
+        fetchMock.mockClear();
+        await expect(mod.warmTokenLogoDataUrl(MIDEN_NETWORK_NAME.MAINNET, 'mm1main', mainUri)).resolves.toBeUndefined();
+        expect(fetchMock).not.toHaveBeenCalled();
+
+        // External removal clears mainnet RAM entry too without touching testnet.
+        fetchMock.mockResolvedValueOnce(pngResponse(makePngBytes(24)));
+        jest.advanceTimersByTime(30_000);
+        const rewarmed = await mod.warmTokenLogoDataUrl(MIDEN_NETWORK_NAME.MAINNET, 'mm1main', mainUri);
+        expect(rewarmed).toBeDefined();
+        listener.mockClear();
+        onChangedListener!({ 'sidebar_token_logos_v1:mainnet': { newValue: undefined } }, 'local');
+        expect(mod.resolveCachedLogoDataUrl(mainUri)).toBeUndefined();
+        expect(mod.resolveCachedLogoDataUrl(testUri)).toBe(testData);
+        expect(listener).toHaveBeenCalledTimes(1);
+      });
+    } finally {
+      (globalThis as { chrome?: unknown }).chrome = prevChrome;
+    }
+  });
+
+  it('defers persistence until hydration succeeds so partial RAM never overwrites or deletes stored logos', async () => {
+    const uriA = logoUri('mm1tokena');
+    const uriB = logoUri('mm1tokenb');
+    const dataA = `data:image/png;base64,${Buffer.from(makePngBytes(20)).toString('base64')}`;
+    mockStorageMap['sidebar_token_logos_v1:mainnet'] = { mm1tokena: { uri: uriA, dataUrl: dataA } };
+
+    let resolveGet!: (val: Record<string, unknown>) => void;
+    mockStorageProvider.get.mockImplementationOnce(
+      () => new Promise<Record<string, unknown>>(resolve => (resolveGet = resolve))
+    );
+    const hydratePromise = hydratePersistedTokenLogos(MIDEN_NETWORK_NAME.MAINNET);
+
+    fetchMock.mockResolvedValueOnce(pngResponse(makePngBytes(24)));
+    const dataB = await warmTokenLogoDataUrl(MIDEN_NETWORK_NAME.MAINNET, 'mm1tokenb', uriB);
+    expect(dataB).toBeDefined();
+    await jest.advanceTimersByTimeAsync(100);
+    // Must not overwrite stored token A while hydration is still pending.
+    expect(mockStorageProvider.set).not.toHaveBeenCalled();
+    expect(mockStorageMap['sidebar_token_logos_v1:mainnet']).toEqual({ mm1tokena: { uri: uriA, dataUrl: dataA } });
+
+    resolveGet({ 'sidebar_token_logos_v1:mainnet': { mm1tokena: { uri: uriA, dataUrl: dataA } } });
+    await hydratePromise;
+    await jest.advanceTimersByTimeAsync(100);
+    expect(mockStorageMap['sidebar_token_logos_v1:mainnet']).toEqual({
+      mm1tokena: { uri: uriA, dataUrl: dataA },
+      mm1tokenb: { uri: uriB, dataUrl: dataB }
+    });
+
+    // Storage read failure leaves network unhydrated and never clobbers storage.
+    clearWarmSidebarLogos();
+    mockStorageProvider.set.mockClear();
+    mockStorageProvider.remove.mockClear();
+    mockStorageProvider.get.mockRejectedValueOnce(new Error('storage offline'));
+    fetchMock.mockResolvedValueOnce(pngResponse(makePngBytes(24)));
+    await warmTokenLogoDataUrl(MIDEN_NETWORK_NAME.MAINNET, 'mm1tokenb', uriB);
+    await jest.advanceTimersByTimeAsync(100);
+    expect(mockStorageProvider.set).not.toHaveBeenCalled();
+    expect(mockStorageProvider.remove).not.toHaveBeenCalled();
+  });
+
+  it('persists warm-hydrated logos promoted by identical fetched PNG bytes', async () => {
+    const uri = logoUri('mm1samebytes');
+    const bytes = makePngBytes(26);
+    const warmDataUrl = `data:image/png;base64,${Buffer.from(bytes).toString('base64')}`;
+    window.sidebarWarmLogos = {
+      accountId: 'acct-1',
+      networkName: MIDEN_NETWORK_NAME.MAINNET,
+      logos: { mm1samebytes: { uri, dataUrl: warmDataUrl } }
+    };
+    expect(peekWarmTokenLogo(MIDEN_NETWORK_NAME.MAINNET, 'mm1samebytes', uri, true)).toBe(warmDataUrl);
+    fetchMock.mockResolvedValueOnce(pngResponse(bytes));
+    const listener = jest.fn();
+    onTokenLogoCached(listener);
+    await expect(warmTokenLogoDataUrl(MIDEN_NETWORK_NAME.MAINNET, 'mm1samebytes', uri)).resolves.toBe(warmDataUrl);
+    await jest.advanceTimersByTimeAsync(100);
+    expect(mockStorageMap['sidebar_token_logos_v1:mainnet']).toEqual({ mm1samebytes: { uri, dataUrl: warmDataUrl } });
+    expect(listener).not.toHaveBeenCalled();
+  });
+
+  it('prevents late hydration from overwriting fresher mappings or resurrecting pruned keys', async () => {
+    const staleUri = logoUri('mm1stale');
+    const prunedUri = logoUri('mm1pruned');
+    const bytesA = makePngBytes(22);
+    const dataStale = `data:image/png;base64,${Buffer.from(bytesA).toString('base64')}`;
+    let resolveGet!: (val: Record<string, unknown>) => void;
+    mockStorageProvider.get.mockImplementationOnce(
+      () => new Promise<Record<string, unknown>>(resolve => (resolveGet = resolve))
+    );
+    const hydratePromise = hydratePersistedTokenLogos(MIDEN_NETWORK_NAME.MAINNET);
+
+    // Warm prunedUri and then prune it via snapshotSidebarLogos before hydration resolves.
+    fetchMock.mockResolvedValueOnce(pngResponse(makePngBytes(24)));
+    await warmTokenLogoDataUrl(MIDEN_NETWORK_NAME.MAINNET, 'mm1pruned', prunedUri);
+    snapshotSidebarLogos(MIDEN_NETWORK_NAME.MAINNET, new Map());
+    expect(peekWarmTokenLogo(MIDEN_NETWORK_NAME.MAINNET, 'mm1pruned', undefined, false)).toBeUndefined();
+
+    // Warm a fresher URI for mm1stale (different casing) before hydration resolves.
+    const fresherUri = logoUri('MM1STALE');
+    fetchMock.mockResolvedValueOnce(pngResponse(makePngBytes(28)));
+    const dataFresher = await warmTokenLogoDataUrl(MIDEN_NETWORK_NAME.MAINNET, 'mm1stale', fresherUri);
+    expect(dataFresher).toBeDefined();
+
+    resolveGet({
+      'sidebar_token_logos_v1:mainnet': {
+        mm1pruned: { uri: prunedUri, dataUrl: dataStale },
+        mm1stale: { uri: staleUri, dataUrl: dataStale }
+      }
+    });
+    await hydratePromise;
+
+    expect(peekWarmTokenLogo(MIDEN_NETWORK_NAME.MAINNET, 'mm1pruned', undefined, false)).toBeUndefined();
+    expect(peekWarmTokenLogo(MIDEN_NETWORK_NAME.MAINNET, 'mm1stale', undefined, false)).toBe(dataFresher);
+  });
+
+  it('rejects non-plain objects and deduplicates duplicate canonical keys on hydrate', async () => {
+    const bareId = 'mm1dupkey';
+    const dataFirst = `data:image/png;base64,${Buffer.from(makePngBytes(20)).toString('base64')}`;
+    const dataSecond = `data:image/png;base64,${Buffer.from(makePngBytes(24)).toString('base64')}`;
+    const protoObj = Object.assign(Object.create({}), {
+      [bareId]: { uri: logoUri(bareId), dataUrl: dataFirst }
+    });
+    mockStorageMap['sidebar_token_logos_v1:mainnet'] = protoObj;
+    await hydratePersistedTokenLogos(MIDEN_NETWORK_NAME.MAINNET);
+    expect(snapshotSidebarLogos(MIDEN_NETWORK_NAME.MAINNET)).toBeUndefined();
+
+    clearWarmSidebarLogos();
+    mockStorageMap['sidebar_token_logos_v1:mainnet'] = {
+      [bareId]: { uri: logoUri(bareId), dataUrl: dataFirst },
+      [`${bareId}_suffix`]: { uri: logoUri(bareId), dataUrl: dataSecond }
+    };
+    await hydratePersistedTokenLogos(MIDEN_NETWORK_NAME.MAINNET);
+    expect(snapshotSidebarLogos(MIDEN_NETWORK_NAME.MAINNET)).toEqual({
+      [bareId]: { uri: logoUri(bareId), dataUrl: dataFirst }
+    });
+  });
+
+  it('invalidates in-flight leader and cross-network joiner fetches when a network is cleared', async () => {
+    type StorageChangeListener = (changes: Record<string, { newValue?: unknown }>, areaName: string) => void;
+    let onChangedListener: StorageChangeListener | undefined;
+    const prevChrome = (globalThis as { chrome?: unknown }).chrome;
+    (globalThis as { chrome?: unknown }).chrome = {
+      ...(typeof prevChrome === 'object' && prevChrome ? prevChrome : {}),
+      storage: {
+        onChanged: {
+          addListener: jest.fn((fn: StorageChangeListener) => {
+            onChangedListener = fn;
+          })
+        }
+      }
+    };
+    try {
+      await jest.isolateModulesAsync(async () => {
+        const mod = await import('./logo-data-cache');
+        const { useWalletStore: isolatedStore } = await import('lib/store');
+        isolatedStore.setState({
+          status: WalletStatus.Ready,
+          currentAccount: { publicKey: 'acct-1' } as never
+        });
+        const uri = logoUri('mm1shared');
+        let resolveFetch!: (res: Response) => void;
+        fetchMock.mockReturnValueOnce(new Promise<Response>(resolve => (resolveFetch = resolve)));
+
+        const leaderMainnet = mod.warmTokenLogoDataUrl(MIDEN_NETWORK_NAME.MAINNET, 'mm1shared', uri);
+        const joinerTestnet = mod.warmTokenLogoDataUrl(MIDEN_NETWORK_NAME.TESTNET, 'mm1shared', uri);
+
+        onChangedListener!({ 'sidebar_token_logos_v1:mainnet': { newValue: undefined } }, 'local');
+        resolveFetch(pngResponse(makePngBytes(28)));
+
+        await expect(leaderMainnet).resolves.toBeUndefined();
+        const testnetData = await joinerTestnet;
+        expect(testnetData).toMatch(/^data:image\/png;base64,/);
+        await jest.advanceTimersByTimeAsync(100);
+
+        expect(mod.peekWarmTokenLogo(MIDEN_NETWORK_NAME.MAINNET, 'mm1shared', undefined, false)).toBeUndefined();
+        expect(mockStorageMap['sidebar_token_logos_v1:mainnet']).toBeUndefined();
+        expect(mod.peekWarmTokenLogo(MIDEN_NETWORK_NAME.TESTNET, 'mm1shared', undefined, false)).toBe(testnetData);
+      });
+    } finally {
+      (globalThis as { chrome?: unknown }).chrome = prevChrome;
+    }
+  });
+
+  it('re-hydrates persisted logos after lock/unlock, account switch, and network switch', async () => {
+    const uri = logoUri('mm1rehydrate');
+    const dataUrl = `data:image/png;base64,${Buffer.from(makePngBytes(22)).toString('base64')}`;
+    mockStorageMap['sidebar_token_logos_v1:mainnet'] = { mm1rehydrate: { uri, dataUrl } };
+    mockStorageMap['sidebar_token_logos_v1:testnet'] = { mm1rehydrate: { uri, dataUrl } };
+
+    adoptEndpointState({
+      override: buildNetworkChoiceOverride(MIDEN_NETWORK_NAME.MAINNET),
+      feeFaucetId: prevEndpointState.feeFaucetId
+    });
+    await jest.advanceTimersByTimeAsync(10);
+    expect(peekWarmTokenLogo(MIDEN_NETWORK_NAME.MAINNET, 'mm1rehydrate', undefined, false)).toBe(dataUrl);
+
+    useWalletStore.setState({ status: WalletStatus.Locked });
+    await Promise.resolve();
+    useWalletStore.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'acct-1' } as never });
+    await jest.advanceTimersByTimeAsync(10);
+    expect(peekWarmTokenLogo(MIDEN_NETWORK_NAME.MAINNET, 'mm1rehydrate', undefined, false)).toBe(dataUrl);
+
+    useWalletStore.setState({ currentAccount: { publicKey: 'acct-2' } as never });
+    await jest.advanceTimersByTimeAsync(10);
+    expect(peekWarmTokenLogo(MIDEN_NETWORK_NAME.MAINNET, 'mm1rehydrate', undefined, false)).toBe(dataUrl);
+
+    adoptEndpointState({
+      override: buildNetworkChoiceOverride(MIDEN_NETWORK_NAME.TESTNET),
+      feeFaucetId: prevEndpointState.feeFaucetId
+    });
+    await jest.advanceTimersByTimeAsync(10);
+    expect(peekWarmTokenLogo(MIDEN_NETWORK_NAME.TESTNET, 'mm1rehydrate', undefined, false)).toBe(dataUrl);
+  });
+
+  it('protects pre-hydration mutations on lazy hydrate and ignores transient warm-window read/clear events', async () => {
+    const prunedUri = logoUri('mm1lazyprune');
+    const warmUri = logoUri('mm1warmkeep');
+    const freshUri = logoUri('mm1promote');
+    const dataPruned = `data:image/png;base64,${Buffer.from(makePngBytes(20)).toString('base64')}`;
+    const dataWarm = `data:image/png;base64,${Buffer.from(makePngBytes(22)).toString('base64')}`;
+    const bytesFresh = makePngBytes(24);
+    const dataFresh = `data:image/png;base64,${Buffer.from(bytesFresh).toString('base64')}`;
+
+    // Case 1: Pre-hydration mutation + prune before lazy hydrate starts from schedulePersist.
+    mockStorageMap['sidebar_token_logos_v1:mainnet'] = {
+      mm1lazyprune: { uri: prunedUri, dataUrl: dataPruned },
+      mm1warmkeep: { uri: warmUri, dataUrl: dataWarm }
+    };
+    let resolveCase1!: (val: Record<string, unknown>) => void;
+    mockStorageProvider.get.mockImplementationOnce(
+      () => new Promise<Record<string, unknown>>(resolve => (resolveCase1 = resolve))
+    );
+    fetchMock.mockResolvedValueOnce(pngResponse(makePngBytes(20)));
+    await warmTokenLogoDataUrl(MIDEN_NETWORK_NAME.MAINNET, 'mm1lazyprune', prunedUri);
+    // Pruning runs while hydration is still pending on storage; mm1lazyprune must stay tombstoned.
+    snapshotSidebarLogos(MIDEN_NETWORK_NAME.MAINNET, new Map());
+    resolveCase1({ 'sidebar_token_logos_v1:mainnet': mockStorageMap['sidebar_token_logos_v1:mainnet'] });
+    await jest.advanceTimersByTimeAsync(100);
+    expect(peekWarmTokenLogo(MIDEN_NETWORK_NAME.MAINNET, 'mm1lazyprune', undefined, false)).toBeUndefined();
+    expect(mockStorageMap['sidebar_token_logos_v1:mainnet']).toEqual({
+      mm1warmkeep: { uri: warmUri, dataUrl: dataWarm }
+    });
+
+    // Case 2: Transient warm-window read + sidebar-warm-logos-cleared must not block hydration of persisted logos.
+    clearWarmSidebarLogos();
+    window.sidebarWarmLogos = {
+      accountId: 'acct-1',
+      networkName: MIDEN_NETWORK_NAME.MAINNET,
+      logos: { mm1warmkeep: { uri: warmUri, dataUrl: dataWarm } }
+    };
+    expect(peekWarmTokenLogo(MIDEN_NETWORK_NAME.MAINNET, 'mm1warmkeep', warmUri, true)).toBe(dataWarm);
+    let resolveGet!: (val: Record<string, unknown>) => void;
+    mockStorageProvider.get.mockImplementationOnce(
+      () => new Promise<Record<string, unknown>>(resolve => (resolveGet = resolve))
+    );
+    const hydratePromise = hydratePersistedTokenLogos(MIDEN_NETWORK_NAME.MAINNET);
+    window.dispatchEvent(new Event('sidebar-warm-logos-cleared'));
+    resolveGet({ 'sidebar_token_logos_v1:mainnet': { mm1warmkeep: { uri: warmUri, dataUrl: dataWarm } } });
+    await hydratePromise;
+    expect(peekWarmTokenLogo(MIDEN_NETWORK_NAME.MAINNET, 'mm1warmkeep', warmUri, true)).toBe(dataWarm);
+    // Confirm it was promoted out of warmHydratedUris so a subsequent clear does not wipe it.
+    window.dispatchEvent(new Event('sidebar-warm-logos-cleared'));
+    expect(peekWarmTokenLogo(MIDEN_NETWORK_NAME.MAINNET, 'mm1warmkeep', warmUri, true)).toBe(dataWarm);
+
+    // Case 3: Promoting a warm-window logo protects it against a stale in-flight hydration URI.
+    clearWarmSidebarLogos();
+    window.sidebarWarmLogos = {
+      accountId: 'acct-1',
+      networkName: MIDEN_NETWORK_NAME.MAINNET,
+      logos: { mm1promote: { uri: freshUri, dataUrl: dataFresh } }
+    };
+    expect(peekWarmTokenLogo(MIDEN_NETWORK_NAME.MAINNET, 'mm1promote', freshUri, true)).toBe(dataFresh);
+    mockStorageProvider.get.mockImplementationOnce(
+      () => new Promise<Record<string, unknown>>(resolve => (resolveGet = resolve))
+    );
+    const staleHydrate = hydratePersistedTokenLogos(MIDEN_NETWORK_NAME.MAINNET);
+    fetchMock.mockResolvedValueOnce(pngResponse(bytesFresh));
+    await warmTokenLogoDataUrl(MIDEN_NETWORK_NAME.MAINNET, 'mm1promote', freshUri);
+    resolveGet({
+      'sidebar_token_logos_v1:mainnet': { mm1promote: { uri: logoUri('MM1PROMOTE'), dataUrl: dataPruned } }
+    });
+    await staleHydrate;
+    expect(peekWarmTokenLogo(MIDEN_NETWORK_NAME.MAINNET, 'mm1promote', undefined, false)).toBe(dataFresh);
+  });
+
+  it('promotes warm-only URI on joiner path when leader network is invalidated', async () => {
+    type StorageChangeListener = (changes: Record<string, { newValue?: unknown }>, areaName: string) => void;
+    let onChangedListener: StorageChangeListener | undefined;
+    const prevChrome = (globalThis as { chrome?: unknown }).chrome;
+    (globalThis as { chrome?: unknown }).chrome = {
+      ...(typeof prevChrome === 'object' && prevChrome ? prevChrome : {}),
+      storage: {
+        onChanged: {
+          addListener: jest.fn((fn: StorageChangeListener) => {
+            onChangedListener = fn;
+          })
+        }
+      }
+    };
+    try {
+      await jest.isolateModulesAsync(async () => {
+        const mod = await import('./logo-data-cache');
+        const { useWalletStore: isolatedStore } = await import('lib/store');
+        isolatedStore.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'acct-1' } as never });
+        const uri = logoUri('mm1joinpromote');
+        const bytes = makePngBytes(26);
+        const dataUrl = `data:image/png;base64,${Buffer.from(bytes).toString('base64')}`;
+        window.sidebarWarmLogos = {
+          accountId: 'acct-1',
+          networkName: MIDEN_NETWORK_NAME.TESTNET,
+          logos: { mm1joinpromote: { uri, dataUrl } }
+        };
+        expect(mod.peekWarmTokenLogo(MIDEN_NETWORK_NAME.TESTNET, 'mm1joinpromote', uri, true)).toBe(dataUrl);
+
+        let resolveFetch!: (res: Response) => void;
+        fetchMock.mockReturnValueOnce(new Promise<Response>(resolve => (resolveFetch = resolve)));
+        const leaderMainnet = mod.warmTokenLogoDataUrl(MIDEN_NETWORK_NAME.MAINNET, 'mm1joinpromote', uri);
+        const joinerTestnet = mod.warmTokenLogoDataUrl(MIDEN_NETWORK_NAME.TESTNET, 'mm1joinpromote', uri);
+
+        onChangedListener!({ 'sidebar_token_logos_v1:mainnet': { newValue: undefined } }, 'local');
+        resolveFetch(pngResponse(bytes));
+
+        await expect(leaderMainnet).resolves.toBeUndefined();
+        await expect(joinerTestnet).resolves.toBe(dataUrl);
+        await jest.advanceTimersByTimeAsync(100);
+        expect(mockStorageMap['sidebar_token_logos_v1:testnet']).toEqual({ mm1joinpromote: { uri, dataUrl } });
+      });
+    } finally {
+      (globalThis as { chrome?: unknown }).chrome = prevChrome;
+    }
+  });
+
+  it('guards warm-window precedence, snapshot-prune in-flight aborts, network-switch inflight hydrates, divergent warm bytes, and joiner promotion', async () => {
+    // F-027: readWarmWindowLogos must not overwrite an already-hydrated persisted mapping.
+    const persistedUri = logoUri('mm1precedence');
+    const staleWarmUri = logoUri('MM1PRECEDENCE');
+    const dataPersisted = `data:image/png;base64,${Buffer.from(makePngBytes(22)).toString('base64')}`;
+    const dataStaleWarm = `data:image/png;base64,${Buffer.from(makePngBytes(28)).toString('base64')}`;
+    mockStorageMap['sidebar_token_logos_v1:mainnet'] = { mm1precedence: { uri: persistedUri, dataUrl: dataPersisted } };
+    await hydratePersistedTokenLogos(MIDEN_NETWORK_NAME.MAINNET);
+    window.sidebarWarmLogos = {
+      accountId: 'acct-1',
+      networkName: MIDEN_NETWORK_NAME.MAINNET,
+      logos: { mm1precedence: { uri: staleWarmUri, dataUrl: dataStaleWarm } }
+    };
+    expect(peekWarmTokenLogo(MIDEN_NETWORK_NAME.MAINNET, 'mm1precedence', undefined, false)).toBe(dataPersisted);
+
+    // F-025: hydratePersistedTokenLogos replaces divergent warm-only bytes with persisted bytes.
+    clearWarmSidebarLogos();
+    const sharedUri = logoUri('mm1divergent');
+    mockStorageMap['sidebar_token_logos_v1:mainnet'] = { mm1divergent: { uri: sharedUri, dataUrl: dataPersisted } };
+    window.sidebarWarmLogos = {
+      accountId: 'acct-1',
+      networkName: MIDEN_NETWORK_NAME.MAINNET,
+      logos: { mm1divergent: { uri: sharedUri, dataUrl: dataStaleWarm } }
+    };
+    expect(peekWarmTokenLogo(MIDEN_NETWORK_NAME.MAINNET, 'mm1divergent', sharedUri, true)).toBe(dataStaleWarm);
+    await hydratePersistedTokenLogos(MIDEN_NETWORK_NAME.MAINNET);
+    expect(peekWarmTokenLogo(MIDEN_NETWORK_NAME.MAINNET, 'mm1divergent', sharedUri, true)).toBe(dataPersisted);
+
+    // F-023: switching networks while hydratePersistedTokenLogos is pending discards the old network's read.
+    clearWarmSidebarLogos();
+    adoptEndpointState({
+      override: buildNetworkChoiceOverride(MIDEN_NETWORK_NAME.MAINNET),
+      feeFaucetId: prevEndpointState.feeFaucetId
+    });
+    let resolveOldNet!: (val: Record<string, unknown>) => void;
+    mockStorageProvider.get.mockImplementationOnce(
+      () => new Promise<Record<string, unknown>>(resolve => (resolveOldNet = resolve))
+    );
+    const oldHydrate = hydratePersistedTokenLogos(MIDEN_NETWORK_NAME.MAINNET);
+    adoptEndpointState({
+      override: buildNetworkChoiceOverride(MIDEN_NETWORK_NAME.TESTNET),
+      feeFaucetId: prevEndpointState.feeFaucetId
+    });
+    resolveOldNet({ 'sidebar_token_logos_v1:mainnet': { mm1divergent: { uri: sharedUri, dataUrl: dataPersisted } } });
+    await oldHydrate;
+    expect(peekWarmTokenLogo(MIDEN_NETWORK_NAME.MAINNET, 'mm1divergent', undefined, false)).toBeUndefined();
+
+    // F-024: snapshotSidebarLogos aborts pruned in-flight fetches even when a warm entry was already held.
+    clearWarmSidebarLogos();
+    const prunedUri = logoUri('mm1inflightprune');
+    let aborted = false;
+    let resolvePruned!: (res: Response) => void;
+    fetchMock.mockImplementationOnce((_url: string, init?: RequestInit) => {
+      init?.signal?.addEventListener('abort', () => (aborted = true));
+      return new Promise<Response>(resolve => (resolvePruned = resolve));
+    });
+    window.sidebarWarmLogos = {
+      accountId: 'acct-1',
+      networkName: MIDEN_NETWORK_NAME.MAINNET,
+      logos: { mm1inflightprune: { uri: prunedUri, dataUrl: dataPersisted } }
+    };
+    expect(peekWarmTokenLogo(MIDEN_NETWORK_NAME.MAINNET, 'mm1inflightprune', prunedUri, true)).toBe(dataPersisted);
+    const prunedWarm = warmTokenLogoDataUrl(MIDEN_NETWORK_NAME.MAINNET, 'mm1inflightprune', prunedUri);
+    snapshotSidebarLogos(MIDEN_NETWORK_NAME.MAINNET, new Map());
+    expect(aborted).toBe(true);
+    resolvePruned(pngResponse(makePngBytes(24)));
+    await expect(prunedWarm).resolves.toBeUndefined();
+    expect(peekWarmTokenLogo(MIDEN_NETWORK_NAME.MAINNET, 'mm1inflightprune', undefined, false)).toBeUndefined();
+
+    // F-031: transient HTTP failure in warmTokenLogoDataUrl does not block hydratePersistedTokenLogos from restoring valid persisted PNGs.
+    clearWarmSidebarLogos();
+    const offlineUri = logoUri('mm1offlineok');
+    mockStorageMap['sidebar_token_logos_v1:mainnet'] = { mm1offlineok: { uri: offlineUri, dataUrl: dataPersisted } };
+    fetchMock.mockResolvedValueOnce({
+      ok: false,
+      status: 500,
+      headers: new Headers(),
+      body: null
+    } as unknown as Response);
+    await expect(warmTokenLogoDataUrl(MIDEN_NETWORK_NAME.MAINNET, 'mm1offlineok', offlineUri)).resolves.toBeUndefined();
+    await hydratePersistedTokenLogos(MIDEN_NETWORK_NAME.MAINNET);
+    expect(peekWarmTokenLogo(MIDEN_NETWORK_NAME.MAINNET, 'mm1offlineok', offlineUri, true)).toBe(dataPersisted);
+
+    // F-026: warm-window joiner persists on its own network even when leader (not cleared) already promoted global warmHydratedUris.
+    clearWarmSidebarLogos();
+    const joinUri = logoUri('mm1crosswarm');
+    const joinBytes = makePngBytes(26);
+    const joinData = `data:image/png;base64,${Buffer.from(joinBytes).toString('base64')}`;
+    mockStorageMap['sidebar_token_logos_v1:mainnet'] = {};
+    mockStorageMap['sidebar_token_logos_v1:testnet'] = {};
+    window.sidebarWarmLogos = {
+      accountId: 'acct-1',
+      networkName: MIDEN_NETWORK_NAME.TESTNET,
+      logos: { mm1crosswarm: { uri: joinUri, dataUrl: joinData } }
+    };
+    expect(peekWarmTokenLogo(MIDEN_NETWORK_NAME.TESTNET, 'mm1crosswarm', joinUri, true)).toBe(joinData);
+    let resolveShared!: (res: Response) => void;
+    fetchMock.mockReturnValueOnce(new Promise<Response>(resolve => (resolveShared = resolve)));
+    const leaderMain = warmTokenLogoDataUrl(MIDEN_NETWORK_NAME.MAINNET, 'mm1crosswarm', joinUri);
+    const joinerTest = warmTokenLogoDataUrl(MIDEN_NETWORK_NAME.TESTNET, 'mm1crosswarm', joinUri);
+    resolveShared(pngResponse(joinBytes));
+    await expect(leaderMain).resolves.toBe(joinData);
+    await expect(joinerTest).resolves.toBe(joinData);
+    await jest.advanceTimersByTimeAsync(100);
+    expect(mockStorageMap['sidebar_token_logos_v1:mainnet']).toEqual({
+      mm1crosswarm: { uri: joinUri, dataUrl: joinData }
+    });
+    expect(mockStorageMap['sidebar_token_logos_v1:testnet']).toEqual({
+      mm1crosswarm: { uri: joinUri, dataUrl: joinData }
+    });
   });
 });

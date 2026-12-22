@@ -486,7 +486,7 @@ function readListOnce(network: string): Promise<ReadResult> {
       (needsReread.has(network) && !runningReads.has(existing)))
   );
   if (existing && !isRetry) return existing;
-  const startedGeneration = isRetry ? generationOf(network) : undefined;
+  const startedGeneration = generationOf(network);
   const next = readList(network);
   loaded.set(network, next);
   runningReads.add(next);
@@ -495,14 +495,11 @@ function readListOnce(network: string): Promise<ReadResult> {
   };
   next.then(result => {
     clearRunning();
-    if (
-      isRetry &&
-      startedGeneration !== undefined &&
-      !result.stale &&
-      result.changed &&
-      generationOf(network) === startedGeneration
-    ) {
-      if (!result.removed) settled.set(network, result.list);
+    if (result.stale || generationOf(network) !== startedGeneration) return;
+    if (!result.removed && (isRetry ? result.changed : !settled.has(network))) {
+      settled.set(network, result.list);
+    }
+    if (isRetry && result.changed) {
       notifyListeners(network);
     }
   }, clearRunning);
@@ -510,12 +507,15 @@ function readListOnce(network: string): Promise<ReadResult> {
 }
 
 /** Prepare the cached list without starting its network refresh. */
-export function preloadTokenList(network: string): void {
-  if (network === MIDEN_NETWORK_NAME.LOCALNET) return;
+export function preloadTokenList(network: string): Promise<void> {
+  if (network === MIDEN_NETWORK_NAME.LOCALNET) return Promise.resolve();
   const pending = readListOnce(network);
-  void pending.catch(() => {
-    if (loaded.get(network) === pending) loaded.delete(network);
-  });
+  return pending.then(
+    () => undefined,
+    () => {
+      if (loaded.get(network) === pending) loaded.delete(network);
+    }
+  );
 }
 
 async function load(network: string): Promise<LoadedList> {
