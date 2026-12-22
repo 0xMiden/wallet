@@ -129,6 +129,37 @@ it('reads the stored generation, storing a fresh one when the key is missing', a
   expect(await readGuardianHistoryGeneration()).toBe(fresh);
 });
 
+it('skips persisting a checkpoint when shouldPersist turns false while waiting for the generation write turn', async () => {
+  let beginWrite!: () => void;
+  let releaseWrite!: () => void;
+  const writing = new Promise<void>(resolve => {
+    beginWrite = resolve;
+  });
+  const writeGate = new Promise<void>(resolve => {
+    releaseWrite = resolve;
+  });
+  mockBeforeGenerationWrite = async () => {
+    beginWrite();
+    await writeGate;
+  };
+  let fresh = true;
+  const genPromise = readGuardianHistoryGeneration();
+  await writing;
+  const statePromise = genPromise.then(generation =>
+    saveGuardianHistoryCheckpoint(generation, checkpoint, () => fresh)
+  );
+  fresh = false;
+  releaseWrite();
+  expect(await statePromise).toBe(false);
+  expect((await readGuardianHistoryState()).checkpoints).toEqual({});
+});
+
+it('persists a checkpoint when shouldPersist returns true', async () => {
+  const state = await readGuardianHistoryState();
+  expect(await saveGuardianHistoryCheckpoint(state.generation, checkpoint, () => true)).toBe(true);
+  expect((await readGuardianHistoryState()).checkpoints.test).toEqual(checkpoint);
+});
+
 it('starts again when a saved checkpoint is malformed', async () => {
   mockValues.set(GUARDIAN_HISTORY_STORAGE_KEY, { generation: 'initial', checkpoints: { test: { cursor: 12 } } });
   expect((await readGuardianHistoryState()).checkpoints).toEqual({});

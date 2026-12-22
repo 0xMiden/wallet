@@ -10,10 +10,10 @@
 
 import {
   computeSyncBackoffMs,
-  currentGuardianRecoveryEndpointEpoch,
+  currentGuardianWriteGeneration,
   MAX_SYNC_BACKOFF_MS,
   monotonicNowMs,
-  retireGuardianRecoveriesForEndpointChange
+  retireGuardianWritesForEndpointChange
 } from './sync-backoff';
 
 describe('MAX_SYNC_BACKOFF_MS', () => {
@@ -47,13 +47,13 @@ describe('monotonicNowMs', () => {
   });
 });
 
-describe('guardian recovery endpoint epoch', () => {
+describe('guardian recovery endpoint generation', () => {
   it('advances monotonically on every endpoint change retirement', () => {
-    const initial = currentGuardianRecoveryEndpointEpoch();
-    retireGuardianRecoveriesForEndpointChange();
-    const afterFirst = currentGuardianRecoveryEndpointEpoch();
-    retireGuardianRecoveriesForEndpointChange();
+    const initial = currentGuardianWriteGeneration();
+    retireGuardianWritesForEndpointChange();
+    const afterFirst = currentGuardianWriteGeneration();
+    retireGuardianWritesForEndpointChange();
     expect(afterFirst).toBe(initial + 1);
-    expect(currentGuardianRecoveryEndpointEpoch()).toBe(initial + 2);
+    expect(currentGuardianWriteGeneration()).toBe(initial + 2);
   });
 });

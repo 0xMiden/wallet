@@ -45,7 +45,7 @@ import { db, transactions } from '../repo';
 import { canonicalWalletAccountId } from '../sdk/helpers';
 import { isPipelineKillLink } from '../sdk/sdk-error-code';
 import { isWasmClientPoisonedError } from '../sdk/wasm-client-poison';
-import { currentGuardianRecoveryEndpointEpoch } from '../sync-backoff';
+import { currentGuardianWriteGeneration } from '../sync-backoff';
 
 class HistoryInterrupted extends Error {}
 
@@ -205,13 +205,13 @@ const invalidDataHistorySources = new Set<string>();
 const abortedDecodeHistorySources = new Set<string>();
 const deferredFailureHistorySources = new Set<string>();
 let unsupportedHistorySession = 0;
-let lastHistoryEndpointEpoch = currentGuardianRecoveryEndpointEpoch();
+let lastHistoryEndpointEpoch = currentGuardianWriteGeneration();
 let lastHistoryEndpointState: EndpointState | undefined;
 // Read through a function so a closure made inside the pass's loops carries no reference to the variable itself.
 const currentHistorySession = () => unsupportedHistorySession;
 
 export function forgetUnsupportedHistorySources(): void {
-  lastHistoryEndpointEpoch = currentGuardianRecoveryEndpointEpoch();
+  lastHistoryEndpointEpoch = currentGuardianWriteGeneration();
   lastHistoryEndpointState = getEndpointState();
   unsupportedHistorySession++;
   unsupportedHistorySources.clear();
@@ -223,7 +223,7 @@ export function forgetUnsupportedHistorySources(): void {
 function syncHistoryEndpointEpoch(): void {
   const currentEndpoints = getEndpointState();
   if (
-    currentGuardianRecoveryEndpointEpoch() === lastHistoryEndpointEpoch &&
+    currentGuardianWriteGeneration() === lastHistoryEndpointEpoch &&
     (lastHistoryEndpointState === undefined || sameEndpointState(currentEndpoints, lastHistoryEndpointState))
   ) {
     lastHistoryEndpointState = currentEndpoints;
@@ -324,12 +324,11 @@ export async function hasFailedGuardianHistory(account: WalletAccount): Promise<
 }
 
 export async function recoverGuardianHistory(account: WalletAccount, context: GuardianHistoryRecoveryContext) {
-  const startEndpointEpoch = context.endpointEpoch ?? currentGuardianRecoveryEndpointEpoch();
+  const startEndpointEpoch = context.endpointEpoch ?? currentGuardianWriteGeneration();
   const startEndpoints = context.endpointState ?? getEndpointState();
   syncHistoryEndpointEpoch();
   const endpointChanged = () =>
-    currentGuardianRecoveryEndpointEpoch() !== startEndpointEpoch ||
-    !sameEndpointState(startEndpoints, getEndpointState());
+    currentGuardianWriteGeneration() !== startEndpointEpoch || !sameEndpointState(startEndpoints, getEndpointState());
   if (endpointChanged()) {
     return { deferred: true, sourceFailures: 0, restored: 0, deferredSources: 0 };
   }
@@ -366,7 +365,7 @@ export async function recoverGuardianHistory(account: WalletAccount, context: Gu
   }
   const operators = normalizeHistoryOperators([current, ...getGuardianEndpointsForNetwork(network), ...previous]);
   const ownOperators = normalizeHistoryOperators([current, ...previous]);
-  // Every write of this pass relies on this: reportHistory carries no guard of its own.
+  // `reportHistory` guards writes by reusing `interruptedBy` (with `checkYield` or a no-yield predicate).
   const interruptedBy = (yields: () => Promise<string | null>) => async () => {
     if (await yields()) return true;
     if (network !== getEffectiveNetworkName() || endpointChanged()) return true;
@@ -377,15 +376,24 @@ export async function recoverGuardianHistory(account: WalletAccount, context: Gu
   // `shouldYield` reads every queued and generating transaction, a scan that grows with the restored history, so
   // the pass makes it once per entry (`check`) and gives every other check the wallet-lock part alone (`checkCheap`).
   const interruptedCheaply = interruptedBy(context.shouldYieldCheap ?? context.shouldYield);
+  const interruptedWithoutYield = interruptedBy(async () => null);
   const check = async () => {
     if (await interrupted()) throw new HistoryInterrupted();
   };
   const checkCheap = async () => {
     if (await interruptedCheaply()) throw new HistoryInterrupted();
   };
+  const checkNoYield = async () => {
+    if (await interruptedWithoutYield()) throw new HistoryInterrupted();
+  };
   const saveOrInterrupt = async (next: GuardianHistoryCheckpoint): Promise<void> => {
     await checkCheap();
-    if (!(await saveGuardianHistoryCheckpoint(context.generation, next))) throw new HistoryInterrupted();
+    const saved = await saveGuardianHistoryCheckpoint(
+      context.generation,
+      next,
+      () => network === getEffectiveNetworkName() && !endpointChanged()
+    );
+    if (!saved) throw new HistoryInterrupted();
     await checkCheap();
   };
   let sourceFailures = 0;
@@ -395,15 +403,7 @@ export async function recoverGuardianHistory(account: WalletAccount, context: Gu
   let restored = local.filter(row => row.recovered && row.recovery?.network === network).length;
   const commitments = new Map<string, string>();
   const reportHistory = async (operator: string, checkYield = true) => {
-    const stop = async () => {
-      if (checkYield) {
-        await checkCheap();
-        return;
-      }
-      if (network !== getEffectiveNetworkName() || endpointChanged()) throw new HistoryInterrupted();
-      if ((await readGuardianHistoryGeneration()) !== context.generation) throw new HistoryInterrupted();
-      if (network !== getEffectiveNetworkName() || endpointChanged()) throw new HistoryInterrupted();
-    };
+    const stop = checkYield ? checkCheap : checkNoYield;
     await stop();
     await reportGuardianNoteRecoveryProgress({
       accountId: account.publicKey,
@@ -432,9 +432,6 @@ export async function recoverGuardianHistory(account: WalletAccount, context: Gu
       console.warn('[GuardianHistory] Could not refresh the live progress record:', error);
     }
   };
-  if (endpointChanged()) {
-    return { deferred: true, sourceFailures: 0, restored: 0, deferredSources: 0 };
-  }
   const refresh = setInterval(() => {
     ticks = ticks.then(tick);
   }, GUARDIAN_HISTORY_PROGRESS_REFRESH_MS);
@@ -531,8 +528,7 @@ export async function recoverGuardianHistory(account: WalletAccount, context: Gu
               sourceFailures++;
               terminal.push(checkpoint);
             } else if (!exhausted) {
-              if (outcome.session === unsupportedHistorySession && !endpointChanged())
-                unsupportedHistorySources.add(id);
+              if (outcome.session === unsupportedHistorySession) unsupportedHistorySources.add(id);
               if (own) sourceFailures++;
               else deferredSources++;
             }
@@ -793,7 +789,7 @@ export async function recoverGuardianHistory(account: WalletAccount, context: Gu
           await saveOrInterrupt(deferred);
           if (!completed) {
             deferredSources++;
-            if (session === unsupportedHistorySession && !endpointChanged()) deferredFailureHistorySources.add(id);
+            if (session === unsupportedHistorySession) deferredFailureHistorySources.add(id);
           }
           console.warn(`[GuardianHistory] Source deferred (${failure}): ${operator}`, error);
           continue;
@@ -804,9 +800,8 @@ export async function recoverGuardianHistory(account: WalletAccount, context: Gu
         const saved = { ...checkpoint, failure, invalidDataPasses: invalidDataPasses ?? checkpoint.invalidDataPasses };
         await saveOrInterrupt(saved);
         sourceFailures++;
-        if (failure === 'invalid-data' && dataSession === unsupportedHistorySession && !endpointChanged())
-          invalidDataHistorySources.add(id);
-        if (error instanceof HistoryDecodeAborted && error.session === unsupportedHistorySession && !endpointChanged())
+        if (failure === 'invalid-data' && dataSession === unsupportedHistorySession) invalidDataHistorySources.add(id);
+        if (error instanceof HistoryDecodeAborted && error.session === unsupportedHistorySession)
           abortedDecodeHistorySources.add(id);
         console.warn(`[GuardianHistory] Source failed (${failure}): ${operator}`, error);
         if (invalidDataPasses !== undefined && invalidDataPasses >= MAX_UNSUPPORTED_HISTORY_PASSES)

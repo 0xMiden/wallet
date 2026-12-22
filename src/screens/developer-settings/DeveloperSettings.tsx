@@ -20,10 +20,7 @@ import { clearSyncFuseForEndpointChange } from 'lib/miden/front/sync-fuse';
 import { requestExtensionReset } from 'lib/miden/platform-reset';
 import { resetStorageDestructive } from 'lib/miden/reset';
 import { resetMidenClient } from 'lib/miden/sdk/miden-client';
-import {
-  retireGuardianRecoveriesForEndpointChange,
-  retireGuardianWritesForEndpointChange
-} from 'lib/miden/sync-backoff';
+import { retireGuardianWritesForEndpointChange } from 'lib/miden/sync-backoff';
 import { MIDEN_NETWORK_NAME } from 'lib/miden-chain/constants';
 import {
   applyEndpointOverride,
@@ -220,7 +217,6 @@ const DeveloperSettings: React.FC<DeveloperSettingsProps> = ({ readOnly = false 
       // desktop share one realm, so this is where their backend hears about the repoint. The
       // extension hears it from the service worker's endpoint-override handler instead.
       retireGuardianWritesForEndpointChange();
-      retireGuardianRecoveriesForEndpointChange();
       // This realm's client baked in the old endpoints when it was built and never re-reads them. Started,
       // not awaited: the reset queues on the WASM lock ahead of every read after this save, so each builds
       // against the new node, while awaiting it would keep the save waiting behind whatever hold is running.

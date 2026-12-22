@@ -16,7 +16,7 @@ const mockClearEndpointOverride = jest.fn<Promise<void>, []>(async () => {
 });
 const mockFollowEffectiveNetwork = jest.fn();
 const mockResetMidenClient = jest.fn<Promise<void>, []>(async () => {});
-const mockRetireGuardianRecoveries = jest.fn();
+const mockRetireGuardianWrites = jest.fn();
 
 jest.mock('lib/miden/front', () => ({
   request: (payload: unknown) => mockRequest(payload)
@@ -45,7 +45,7 @@ jest.mock('lib/miden/sdk/miden-client', () => ({
 }));
 
 jest.mock('lib/miden/sync-backoff', () => ({
-  retireGuardianRecoveriesForEndpointChange: () => mockRetireGuardianRecoveries()
+  retireGuardianWritesForEndpointChange: () => mockRetireGuardianWrites()
 }));
 
 describe('prepare-mainnet', () => {
@@ -83,7 +83,7 @@ describe('prepare-mainnet', () => {
     );
     expect(mockRequest).toHaveBeenCalledWith({ type: WalletMessageType.ReloadEndpointOverridesRequest });
     expect(mockResetMidenClient).not.toHaveBeenCalled();
-    expect(mockRetireGuardianRecoveries).not.toHaveBeenCalled();
+    expect(mockRetireGuardianWrites).not.toHaveBeenCalled();
     expect(mockFollowEffectiveNetwork).toHaveBeenCalledTimes(1);
     expect(mockApplyEndpointOverride.mock.invocationCallOrder[0]!).toBeLessThan(
       mockRequest.mock.invocationCallOrder[0]!
@@ -106,10 +106,10 @@ describe('prepare-mainnet', () => {
       expect.objectContaining({ networkName: MIDEN_NETWORK_NAME.MAINNET })
     );
     expect(mockRequest).not.toHaveBeenCalled();
-    expect(mockRetireGuardianRecoveries).toHaveBeenCalledTimes(1);
+    expect(mockRetireGuardianWrites).toHaveBeenCalledTimes(1);
     expect(mockResetMidenClient).toHaveBeenCalledTimes(1);
     expect(mockFollowEffectiveNetwork).toHaveBeenCalledTimes(1);
-    expect(mockRetireGuardianRecoveries.mock.invocationCallOrder[0]!).toBeLessThan(
+    expect(mockRetireGuardianWrites.mock.invocationCallOrder[0]!).toBeLessThan(
       mockResetMidenClient.mock.invocationCallOrder[0]!
     );
     expect(mockResetMidenClient.mock.invocationCallOrder[0]!).toBeLessThan(
@@ -189,9 +189,9 @@ describe('prepare-mainnet', () => {
     expect(mockResetMidenClient).toHaveBeenCalledTimes(1);
     expect(mockFollowEffectiveNetwork).toHaveBeenCalledTimes(1);
     expect(mockClearEndpointOverride.mock.invocationCallOrder[0]!).toBeLessThan(
-      mockRetireGuardianRecoveries.mock.invocationCallOrder[0]!
+      mockRetireGuardianWrites.mock.invocationCallOrder[0]!
     );
-    expect(mockRetireGuardianRecoveries.mock.invocationCallOrder[0]!).toBeLessThan(
+    expect(mockRetireGuardianWrites.mock.invocationCallOrder[0]!).toBeLessThan(
       mockResetMidenClient.mock.invocationCallOrder[0]!
     );
     expect(mockResetMidenClient.mock.invocationCallOrder[0]!).toBeLessThan(

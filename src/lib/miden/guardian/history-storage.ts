@@ -89,11 +89,13 @@ export async function readGuardianHistoryState(): Promise<z.infer<typeof stateSc
 // Save the records first. A missed cursor write causes an idempotent page replay.
 export async function saveGuardianHistoryCheckpoint(
   generation: string,
-  checkpoint: GuardianHistoryCheckpoint
+  checkpoint: GuardianHistoryCheckpoint,
+  shouldPersist?: () => boolean
 ): Promise<boolean> {
   return withWalletRecoveryLifetime(async () => {
     const state = await readCheckpoints(await readGuardianHistoryGenerationInTurn());
     if (state.generation !== generation) return false;
+    if (shouldPersist !== undefined && !shouldPersist()) return false;
     await putToStorage(GUARDIAN_HISTORY_STORAGE_KEY, {
       generation,
       checkpoints: { ...state.checkpoints, [checkpoint.id]: checkpoint }

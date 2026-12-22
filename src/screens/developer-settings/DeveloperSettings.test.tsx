@@ -153,11 +153,9 @@ jest.mock('lib/miden/front/guardian-sync', () => ({
 }));
 // The durable-write half of the same retirement; spied so the save's order can be read off the calls.
 const mockRetireGuardianWrites = jest.fn();
-const mockRetireGuardianRecoveries = jest.fn();
 jest.mock('lib/miden/sync-backoff', () => ({
   ...jest.requireActual<typeof import('lib/miden/sync-backoff')>('lib/miden/sync-backoff'),
-  retireGuardianWritesForEndpointChange: () => mockRetireGuardianWrites(),
-  retireGuardianRecoveriesForEndpointChange: () => mockRetireGuardianRecoveries()
+  retireGuardianWritesForEndpointChange: () => mockRetireGuardianWrites()
 }));
 
 // The save rebuilds this realm's client on mobile and desktop; spied, since the rebuild is the client module's.
@@ -401,14 +399,12 @@ describe('DeveloperSettings', () => {
     expect(mockResetMidenClient).toHaveBeenCalledTimes(1);
     expect(mockRetireGuardianSyncPasses).toHaveBeenCalledTimes(1);
     expect(mockRetireGuardianWrites).toHaveBeenCalledTimes(1);
-    expect(mockRetireGuardianRecoveries).toHaveBeenCalledTimes(1);
     expect(fusedWhenResetStarted).toBe(false);
     const [resetAt] = mockResetMidenClient.mock.invocationCallOrder;
     if (resetAt === undefined) throw new Error('the save never started the client reset');
     expect(applyEndpointOverride.mock.invocationCallOrder[0]).toBeLessThan(resetAt);
     expect(mockRetireGuardianSyncPasses.mock.invocationCallOrder[0]).toBeLessThan(resetAt);
     expect(mockRetireGuardianWrites.mock.invocationCallOrder[0]).toBeLessThan(resetAt);
-    expect(mockRetireGuardianRecoveries.mock.invocationCallOrder[0]).toBeLessThan(resetAt);
     expect(mockClearBalances.mock.invocationCallOrder[0]).toBeGreaterThan(resetAt);
   });
 

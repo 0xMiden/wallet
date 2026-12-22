@@ -43,6 +43,7 @@ import { accountsUpdated, store } from './store';
 import { doSync } from './sync-manager';
 import { GUARDIAN_HISTORY_VERSION, historyCheckpointId } from '../guardian/history';
 import { GuardianHistoryFeeUnavailableError } from '../guardian/history-errors';
+import { currentGuardianWriteGeneration } from '../sync-backoff';
 
 // The orchestrator's own decisions are what these tests are about — the gating,
 // the queue and the terminal flag write — so every source it drives is stubbed.
@@ -2856,6 +2857,8 @@ describe('endpoint override reloads and checkpoint scoping', () => {
 
   it('passes captured publicScope, endpointEpoch, and endpointState to recoverGuardianHistory', async () => {
     const account = pendingAccount({ coldPublicKey: '0xcold' });
+    releaseGuardianRecoveriesOnEndpointChange();
+    const expectedEpoch = currentGuardianWriteGeneration();
     const expectedScope = publicBackfillScope(getEndpointState(), getEffectiveRpcUrl());
     const expectedEndpoints = getEndpointState();
 
@@ -2868,7 +2871,7 @@ describe('endpoint override reloads and checkpoint scoping', () => {
         generation: 'gen-1',
         publicScope: expectedScope,
         endpointState: expectedEndpoints,
-        endpointEpoch: expect.any(Number)
+        endpointEpoch: expectedEpoch
       })
     );
   });
@@ -2992,6 +2995,291 @@ describe('endpoint override reloads and checkpoint scoping', () => {
 
     expect(mockProxy.drainPrivateNoteTransport).toHaveBeenCalledTimes(1);
     await expect(maybeStartGuardianRecovery(second)).resolves.toBe(true);
+    await drainDetachedRun();
+  });
+
+  it('clears stale history-failed card when wallet locks and endpoint changes before clearPendingFlag runs', async () => {
+    const account = pendingAccount({ coldPublicKey: '0xcold' });
+    jest.mocked(recoverGuardianHistory).mockResolvedValueOnce({
+      deferred: false,
+      sourceFailures: 1,
+      restored: 0,
+      failed: true,
+      deferredSources: 0
+    });
+    mockReportProgress.mockImplementation(async progress => {
+      if (progress.step === 'history-failed') {
+        locked();
+        releaseGuardianRecoveriesOnEndpointChange();
+      }
+    });
+    try {
+      await maybeStartGuardianRecovery(account);
+      await drainDetachedRun();
+
+      expect(setPendingFlag).not.toHaveBeenCalled();
+      expect(mockClearProgress).toHaveBeenCalledTimes(2);
+    } finally {
+      mockReportProgress.mockReset();
+    }
+  });
+
+  it('clears stale history-failed card when flag clear throws after endpoint change', async () => {
+    const account = pendingAccount({ coldPublicKey: '0xcold' });
+    jest.mocked(recoverGuardianHistory).mockResolvedValueOnce({
+      deferred: false,
+      sourceFailures: 1,
+      restored: 0,
+      failed: true,
+      deferredSources: 0
+    });
+    setPendingFlag.mockImplementationOnce(async () => {
+      releaseGuardianRecoveriesOnEndpointChange();
+      throw new Error('vault write failed');
+    });
+
+    await maybeStartGuardianRecovery(account);
+    await drainDetachedRun();
+
+    expect(mockClearProgress).toHaveBeenCalledTimes(2);
+  });
+
+  it('clears stale progress on clean flag clear failure after endpoint change', async () => {
+    const account = pendingAccount({ coldPublicKey: '0xcold' });
+    setPendingFlag.mockImplementationOnce(async () => {
+      releaseGuardianRecoveriesOnEndpointChange();
+      throw new Error('vault write failed');
+    });
+
+    await maybeStartGuardianRecovery(account);
+    await drainDetachedRun();
+
+    expect(mockClearProgress).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(['failed', 'partial'] as const)(
+    'does not write history-%s when endpoint changes during post-history generation read',
+    async kind => {
+      const account = pendingAccount({ coldPublicKey: '0xcold' });
+      jest.mocked(recoverGuardianHistory).mockImplementationOnce(async () => {
+        mockReadGeneration.mockImplementationOnce(async () => {
+          releaseGuardianRecoveriesOnEndpointChange();
+          return 'gen-1';
+        });
+        return {
+          deferred: false,
+          sourceFailures: 1,
+          restored: 1,
+          failed: kind === 'failed',
+          deferredSources: 0
+        };
+      });
+      try {
+        await maybeStartGuardianRecovery(account);
+        await drainDetachedRun();
+
+        expect(mockReportProgress).not.toHaveBeenCalledWith(expect.objectContaining({ step: `history-${kind}` }));
+        expect(mockClearProgress).toHaveBeenCalledTimes(2);
+      } finally {
+        mockReadGeneration.mockReset();
+      }
+    }
+  );
+
+  it('clears stale progress in finally on unexpected throw after endpoint change', async () => {
+    const account = pendingAccount({ coldPublicKey: '0xcold' });
+    jest.mocked(recoverGuardianHistory).mockImplementationOnce(async () => {
+      releaseGuardianRecoveriesOnEndpointChange();
+      throw new Error('boom');
+    });
+
+    await maybeStartGuardianRecovery(account);
+    await drainDetachedRun();
+
+    expect(mockClearProgress).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not clear progress in finally on unexpected throw when both endpoint and generation changed', async () => {
+    const account = pendingAccount({ coldPublicKey: '0xcold' });
+    let readsBeforeThrow = 0;
+    jest.mocked(recoverGuardianHistory).mockImplementationOnce(async () => {
+      readsBeforeThrow = mockReadGeneration.mock.calls.length;
+      releaseGuardianRecoveriesOnEndpointChange();
+      mockReadGeneration.mockResolvedValue('gen-2');
+      throw new Error('boom');
+    });
+
+    await maybeStartGuardianRecovery(account);
+    await drainDetachedRun();
+
+    expect(mockClearProgress).toHaveBeenCalledTimes(1);
+    // Only the finally generation read runs; clearProgressIfSameGeneration is skipped because replaced is already true.
+    expect(mockReadGeneration.mock.calls.length).toBe(readsBeforeThrow + 1);
+  });
+
+  it.each(['clean', 'history-failed', 'terminal'] as const)(
+    'keeps completed reservation when endpoint changes right after %s pending flag clears',
+    async kind => {
+      const account = pendingAccount({ coldPublicKey: '0xcold' });
+      if (kind === 'terminal') {
+        jest.mocked(terminalGuardianHistoryGeneration).mockResolvedValueOnce('gen-1');
+      } else if (kind === 'history-failed') {
+        jest.mocked(recoverGuardianHistory).mockResolvedValueOnce({
+          deferred: false,
+          sourceFailures: 1,
+          restored: 0,
+          failed: true,
+          deferredSources: 0
+        });
+      }
+      setPendingFlag.mockImplementationOnce(async () => {
+        releaseGuardianRecoveriesOnEndpointChange();
+        return [];
+      });
+
+      await maybeStartGuardianRecovery(account);
+      await drainDetachedRun();
+
+      expect(setPendingFlag).toHaveBeenCalledWith(account.publicKey, false);
+      await expect(maybeStartGuardianRecovery(account)).resolves.toBe(false);
+    }
+  );
+
+  it('defers before drainPrivateNoteTransport when endpoint changes during transport progress write', async () => {
+    const account = pendingAccount({ coldPublicKey: '0xcold' });
+    mockReportProgress.mockImplementationOnce(async progress => {
+      if (progress.step === 'transport') releaseGuardianRecoveriesOnEndpointChange();
+    });
+
+    const result = await recoverPendingNotes(account, 'gen-1');
+    expect(result).toMatchObject({ deferred: true, sourceFailures: 0 });
+    expect(mockProxy.drainPrivateNoteTransport).not.toHaveBeenCalled();
+  });
+
+  it('defers before createGuardianClientContext when endpoint changes during proposals progress write', async () => {
+    const account = pendingAccount({ coldPublicKey: '0xcold' });
+    mockReportProgress.mockImplementation(async progress => {
+      if (progress.step === 'proposals') releaseGuardianRecoveriesOnEndpointChange();
+    });
+    try {
+      const result = await recoverPendingNotes(account, 'gen-1');
+      expect(result).toMatchObject({ deferred: true, sourceFailures: 0 });
+      expect(mockProxy.getAccount).not.toHaveBeenCalled();
+    } finally {
+      mockReportProgress.mockReset();
+    }
+  });
+
+  it('defers before fetchAccountCreatedAtSeconds when endpoint changes during batched proposals progress write', async () => {
+    const account = pendingAccount({ coldPublicKey: '0xcold' });
+    guardianOffersProposalNotes(1);
+    const getState = jest.fn().mockResolvedValue({ createdAt: '2026-01-01T00:00:00Z' });
+    jest.mocked(GuardianHttpClient).mockImplementationOnce(
+      () =>
+        ({
+          setSigner: jest.fn(),
+          getState,
+          getDeltaProposals: jest.fn().mockResolvedValue([
+            {
+              deltaPayload: {
+                metadata: {
+                  proposalType: 'consume_notes',
+                  consumeNotesMetadataVersion: 2,
+                  consumeNotesNotes: ['AQID']
+                }
+              }
+            }
+          ])
+        }) as never
+    );
+    mockProxy.importRecoveryNoteBytes.mockResolvedValueOnce({ imported: 1, failures: 0 } as never);
+    let proposalsReports = 0;
+    mockReportProgress.mockImplementation(async progress => {
+      if (progress.step === 'proposals' && ++proposalsReports === 2) releaseGuardianRecoveriesOnEndpointChange();
+    });
+    try {
+      const result = await recoverPendingNotes(account, 'gen-1');
+      expect(result).toMatchObject({ deferred: true, sourceFailures: 0 });
+      expect(getState).not.toHaveBeenCalled();
+    } finally {
+      mockReportProgress.mockReset();
+    }
+  });
+
+  it('defers before fetchProposalNotePayload when endpoint changes during createGuardianClientContext', async () => {
+    const account = pendingAccount({ coldPublicKey: '0xcold' });
+    const getDeltaProposals = jest.fn().mockResolvedValue([]);
+    jest.mocked(GuardianHttpClient).mockImplementationOnce(() => {
+      releaseGuardianRecoveriesOnEndpointChange();
+      return {
+        setSigner: jest.fn(),
+        getState: jest.fn().mockResolvedValue({ createdAt: '2026-01-01T00:00:00Z' }),
+        getDeltaProposals
+      } as never;
+    });
+
+    const result = await recoverPendingNotes(account, 'gen-1');
+    expect(result).toMatchObject({ deferred: true, sourceFailures: 0 });
+    expect(getDeltaProposals).not.toHaveBeenCalled();
+  });
+
+  it('defers with sourceFailures 0 when endpoint changes trigger public-backfill context replacement', async () => {
+    const account = pendingAccount({ coldPublicKey: '0xcold' });
+    mockProxy.resolveRecoveryScanRange.mockImplementationOnce(async () => {
+      releaseGuardianRecoveriesOnEndpointChange();
+      throw contextReplaced();
+    });
+    expect(await recoverPendingNotes(account, 'gen-1')).toMatchObject({ deferred: true, sourceFailures: 0 });
+
+    mockProxy.resolveRecoveryScanRange.mockResolvedValueOnce({ startBlock: 0, latestBlock: 100 } as never);
+    mockProxy.recoverPublicNotesRange.mockImplementationOnce(async () => {
+      releaseGuardianRecoveriesOnEndpointChange();
+      throw contextReplaced();
+    });
+    expect(await recoverPendingNotes(account, 'gen-1')).toMatchObject({ deferred: true, sourceFailures: 0 });
+  });
+
+  it('defers with sourceFailures 0 when endpoint changes during pre-sync generation read', async () => {
+    const account = pendingAccount({ coldPublicKey: '0xcold' });
+    mockProxy.recoverPublicNotesRange.mockImplementationOnce(async () => {
+      let publicReportsAfterChunk = 0;
+      mockReportProgress.mockImplementation(async progress => {
+        if (progress.step === 'public' && ++publicReportsAfterChunk === 1) {
+          // One post-write read in reportPublic precedes the pre-sync generation read.
+          mockReadGeneration.mockResolvedValueOnce('gen-1').mockImplementationOnce(async () => {
+            releaseGuardianRecoveriesOnEndpointChange();
+            return 'gen-1';
+          });
+        }
+      });
+      return { imported: 0, failures: 0, saturated: false } as never;
+    });
+    try {
+      const result = await recoverPendingNotes(account, 'gen-1');
+      expect(result).toMatchObject({ deferred: true, sourceFailures: 0 });
+      expect(mockDoSync).not.toHaveBeenCalled();
+    } finally {
+      mockReportProgress.mockReset();
+      mockReadGeneration.mockReset();
+    }
+  });
+
+  it('defers without calling restoreHistoryFromBackup when endpoint changes during closing doSync', async () => {
+    const account = pendingAccount({ coldPublicKey: '0xcold' });
+    mockDoSync.mockImplementationOnce(async () => {
+      releaseGuardianRecoveriesOnEndpointChange();
+    });
+    expect(await recoverPendingNotes(account, 'gen-1')).toMatchObject({ deferred: true, sourceFailures: 0 });
+
+    mockDoSync.mockImplementationOnce(async () => {
+      releaseGuardianRecoveriesOnEndpointChange();
+    });
+    await maybeStartGuardianRecovery(account);
+    await drainDetachedRun();
+
+    expect(restoreHistoryFromBackup).not.toHaveBeenCalled();
+    expect(recoverGuardianHistory).not.toHaveBeenCalled();
+    await expect(maybeStartGuardianRecovery(account)).resolves.toBe(true);
     await drainDetachedRun();
   });
 });

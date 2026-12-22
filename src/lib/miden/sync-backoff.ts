@@ -108,26 +108,14 @@ export const MAX_CONSECUTIVE_ABANDONED_PROBES = MAX_CONSECUTIVE_WATCHDOG_EVICTIO
  */
 let guardianWriteGeneration = 0;
 
-/** Retire guardian writes decided against the node the realm has just left. */
+/** Retire guardian writes and pending recoveries decided against the endpoints the realm has just left. */
 export function retireGuardianWritesForEndpointChange(): void {
   guardianWriteGeneration += 1;
 }
 
-/** The generation a write should capture before its reads and re-check before it commits. */
+/** The endpoint-change generation captured before reads/recovery and re-checked before committing or keeping state. */
 export function currentGuardianWriteGeneration(): number {
   return guardianWriteGeneration;
-}
-
-let guardianRecoveryEndpointEpoch = 0;
-
-/** Retire failed or evicted guardian recoveries decided against the endpoints the realm has just left. */
-export function retireGuardianRecoveriesForEndpointChange(): void {
-  guardianRecoveryEndpointEpoch += 1;
-}
-
-/** The endpoint epoch captured when a recovery starts or checks whether a kept failure/eviction belongs to a prior endpoint. */
-export function currentGuardianRecoveryEndpointEpoch(): number {
-  return guardianRecoveryEndpointEpoch;
 }
 
 /**
