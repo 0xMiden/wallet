@@ -598,7 +598,14 @@ describe('HotKeyRotationGate', () => {
       rotationRow('tx-orphan', {
         status: ITransactionStatus.GeneratingTransaction,
         processingStartedAt: 5,
-        attemptId: 'a1'
+        attemptId: 'a1',
+        stage: 'proving',
+        stageTimestamps: { syncing: 100, proving: 200 },
+        failureDiagnostics: {
+          authPreparation: 'failed',
+          authLayout: 'unavailable',
+          commitmentMatch: 'unavailable'
+        }
       })
     ];
 
@@ -608,8 +615,11 @@ describe('HotKeyRotationGate', () => {
     expect(mockTable[0]).toMatchObject({
       status: ITransactionStatus.Queued,
       processingStartedAt: undefined,
-      attemptId: undefined
+      attemptId: undefined,
+      stage: undefined,
+      stageTimestamps: undefined
     });
+    expect(mockTable[0]).not.toHaveProperty('failureDiagnostics');
     expect(mockInitiate).not.toHaveBeenCalled();
   });
 
@@ -1037,7 +1047,14 @@ describe('HotKeyRotationGate', () => {
         fundingRow('claim-1', {
           status: ITransactionStatus.GeneratingTransaction,
           processingStartedAt: 5,
-          requeueStreak: { arm: 'guardian-unreachable', count: 2 }
+          requeueStreak: { arm: 'guardian-unreachable', count: 2 },
+          stage: 'proving',
+          stageTimestamps: { syncing: 100, proving: 200 },
+          failureDiagnostics: {
+            authPreparation: 'failed',
+            authLayout: 'unavailable',
+            commitmentMatch: 'unavailable'
+          }
         })
       ];
 
@@ -1048,9 +1065,12 @@ describe('HotKeyRotationGate', () => {
         expect(mockTable[1]).toMatchObject({
           status: ITransactionStatus.Queued,
           processingStartedAt: undefined,
-          requeueStreak: undefined
+          requeueStreak: undefined,
+          stage: undefined,
+          stageTimestamps: undefined
         })
       );
+      expect(mockTable[1]).not.toHaveProperty('failureDiagnostics');
       await waitFor(() => expect(mockRequestSW).toHaveBeenCalled());
       expect(mockInitiate).not.toHaveBeenCalled();
     });

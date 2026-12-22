@@ -419,16 +419,16 @@ async function clearHealDiagnostic(): Promise<void> {
  * heal never progresses (issue #254). Re-open the connection once and retry;
  * if that (or any other error) still fails, escalate rather than swallow.
  */
-async function healStuckTransactions(): Promise<void> {
+async function healStuckTransactions(trigger: 'setup_heal' | 'alarm_heal'): Promise<void> {
   try {
-    await cancelStuckTransactions();
+    await cancelStuckTransactions(trigger);
     // First-call success: clear any diagnostic left by earlier failed ticks.
     await clearHealDiagnostic();
   } catch (err) {
     if ((err as { name?: unknown })?.name === 'DatabaseClosedError') {
       try {
         await Repo.db.open();
-        await cancelStuckTransactions();
+        await cancelStuckTransactions(trigger);
         // Post-reopen retry success: clear any lingering diagnostic too.
         await clearHealDiagnostic();
         return;
@@ -461,7 +461,7 @@ export function setupTransactionProcessor(): void {
           // clock is never reaped here). This is independent of
           // `startTransactionProcessing` so we don't depend on the SW being
           // mid-loop when an orphan ages out.
-          void healStuckTransactions();
+          void healStuckTransactions('alarm_heal');
         } else if (alarm.name === QUEUED_ROW_WAKE_ALARM) {
           // The vault may have locked between arming and firing; re-probe rather than trust the arm-time check.
           if (isUnlocked(store.getState())) void startTransactionProcessing();
@@ -517,5 +517,5 @@ export function setupTransactionProcessor(): void {
   // is reaped even when nothing else is queued. (The alarm above catches
   // the steady state; this catches the very-first SW respawn after long
   // idle, before the first alarm tick.)
-  void healStuckTransactions();
+  void healStuckTransactions('setup_heal');
 }
