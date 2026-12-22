@@ -237,6 +237,11 @@ function restoreDiagnostics(event: Record<string, unknown>, reportable: Error, d
     ...(diagnostics.storageFailureReason === undefined
       ? {}
       : { storage_failure_reason: diagnostics.storageFailureReason }),
+    ...(diagnostics.storageFailureKind === undefined ? {} : { storage_failure_kind: diagnostics.storageFailureKind }),
+    ...(diagnostics.storageFailurePhase === undefined
+      ? {}
+      : { storage_failure_phase: diagnostics.storageFailurePhase }),
+    ...(diagnostics.storageFailureSite === undefined ? {} : { storage_failure_site: diagnostics.storageFailureSite }),
     ...(diagnostics.storageRecoveryStage === undefined
       ? {}
       : { storage_recovery_stage: diagnostics.storageRecoveryStage }),
