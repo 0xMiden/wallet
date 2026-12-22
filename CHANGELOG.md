@@ -2,6 +2,7 @@
 
 ## 1.19.8 (TBD)
 
+- [FIX][android] Add the Price Alerts and Urgent Position Alerts notification channel names and descriptions to `en.json` and queue them for translation: their keys were missing, so every locale showed them in English. The key coverage test now checks keys read through `resolveNotificationCopy`.
 - [FIX][android] Read the USDCx withdrawal mapping through native HTTP on Android, as on iOS, so withdrawals move past Burn confirmed: the mapping endpoint omits its CORS header for the headers the Android WebView sends (#2576).
 - [FIX][swap] Claim the payout of a filled private swap that the SDK stored as an unverified note: the wallet imports the note again with its inclusion proof, retries with a backoff, and shows the state on the swap receipt with a Retry once the automatic retries stop. After a restore from the encrypted backup, the wallet rebuilds the payouts of a private order from the backed-up order note and the attachments on the network, and imports them so they can be accepted. The same search gets the payout of a private order whose local apply failed after its submit, which the SDK never tracked.
 - [FIX][all] Omit the nested `proof wait` clause when formatting a prior `submit_rejected` (`node expired`) error inside a `never_committed; rule expired` verdict so Sentry reports carry one authoritative `proof wait` bucket instead of `proof wait unavailable; proof wait <bucket>`.

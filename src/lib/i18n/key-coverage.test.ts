@@ -30,11 +30,12 @@ const SOURCE_OF_TRUTH = path.join(ROOT, 'public/_locales/en/en.json');
 const KNOWN_MISSING = new Set<string>();
 
 /**
- * A `t('someKey')` or `getMessage('someKey')` call with a literal key. Dynamic keys
- * (`t(variable)`, `t(`x${y}`)`) are out of reach of a static check and are simply
- * not matched; this is a floor on coverage, not a ceiling.
+ * A `t('someKey')` or `getMessage('someKey')` call with a literal key, or a
+ * `resolveNotificationCopy('someKey', fallback)` call, which reads its key through
+ * `getMessage`. Dynamic keys (`t(variable)`, `t(`x${y}`)`) are out of reach of a
+ * static check and are simply not matched; this is a floor on coverage, not a ceiling.
  */
-const LITERAL_T_CALL = /\b(?:t|getMessage)\(\s*['"`]([A-Za-z][A-Za-z0-9_]*)['"`]/g;
+const LITERAL_T_CALL = /\b(?:t|getMessage|resolveNotificationCopy)\(\s*['"`]([A-Za-z][A-Za-z0-9_]*)['"`]/g;
 
 /**
  * A key handed over as data for a later `t(key)`: a `titleKey` / `bodyKey` string
@@ -80,6 +81,12 @@ describe('translation keys used by the UI exist in en.json', () => {
     // The extension Options page reads its strings with `getMessage`; a key it asked for was
     // missing from en.json and rendered an empty heading while this check matched `t(` only.
     expect(requestedKeys.get('resetExtension')).toContain('src/options.tsx');
+  });
+
+  it('finds the keys asked for through resolveNotificationCopy', () => {
+    // The Android notification channels read their names this way; a missing key falls back to
+    // English in every locale instead of rendering blank, so nothing on screen shows it.
+    expect(requestedKeys.get('priceNotificationChannelName')).toContain('src/lib/mobile/native-notifications.ts');
   });
 
   it('finds the keys passed as data, in both syntaxes', () => {

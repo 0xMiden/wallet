@@ -13723,6 +13723,22 @@
     "message": "保護隱私的保證金與訂單成交警報",
     "englishSource": "Privacy-preserving margin and order execution alerts"
   },
+  "perpsUrgentNotificationChannelName": {
+    "message": "Urgent Position Alerts",
+    "englishSource": "(untranslated)"
+  },
+  "perpsUrgentNotificationChannelDescription": {
+    "message": "Urgent margin health and liquidation proximity alerts",
+    "englishSource": "(untranslated)"
+  },
+  "priceNotificationChannelName": {
+    "message": "Price Alerts",
+    "englishSource": "(untranslated)"
+  },
+  "priceNotificationChannelDescription": {
+    "message": "Token price threshold and movement alerts",
+    "englishSource": "(untranslated)"
+  },
   "perpsUnavailableNoEvmKey": {
     "message": "由於此帳戶沒有 EVM 金鑰，無法使用 Perps。",
     "englishSource": "Perps are unavailable for this account because it has no EVM key."
