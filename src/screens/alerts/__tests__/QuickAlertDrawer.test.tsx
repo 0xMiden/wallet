@@ -195,6 +195,60 @@ describe('QuickAlertDrawer', () => {
     );
   });
 
+  // A decimal keypad on a comma-decimal locale (de, fr, es, pl, tr, ...) types `,`.
+  it('reads a comma as the decimal separator in the price, odds and percent fields', async () => {
+    (getAlertNotificationPermission as jest.Mock).mockResolvedValue('granted');
+    const onOpenChange = jest.fn();
+    const { rerender } = render(
+      <QuickAlertDrawer
+        open
+        onOpenChange={onOpenChange}
+        target={{ kind: 'spot', symbol: 'MIDEN', tokenId: 'miden-faucet', currentPrice: 1.5 }}
+      />
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    fireEvent.change(screen.getByTestId('quick-alert-target-input'), { target: { value: '0,85' } });
+    expect(screen.getByText('alertsDeltaPctHint:{"pct":"-43.3%"}')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('quick-alert-save-btn'));
+    expect(screen.queryByText('alertsValidationInvalidPrice')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByText('alertsModePctMove'));
+    fireEvent.change(screen.getByTestId('quick-alert-pct-input'), { target: { value: '2,5' } });
+    fireEvent.click(screen.getByTestId('quick-alert-save-btn'));
+    expect(screen.queryByText('alertsValidationInvalidPct')).not.toBeInTheDocument();
+
+    rerender(
+      <QuickAlertDrawer
+        open
+        onOpenChange={onOpenChange}
+        target={{
+          kind: 'prediction',
+          outcomeId: 104,
+          eventId: 104,
+          title: 'Will BTC pass $200k?',
+          side: 0,
+          sideLabel: 'YES',
+          currentProbability: 0.3
+        }}
+      />
+    );
+    fireEvent.change(screen.getByTestId('quick-alert-target-input'), { target: { value: '45,5' } });
+    fireEvent.click(screen.getByTestId('quick-alert-save-btn'));
+    expect(screen.queryByText('alertsValidationInvalidOdds')).not.toBeInTheDocument();
+
+    const params = (useAlertsStore.getState().rulesByScope[SCOPE] ?? []).map(rule => rule.params);
+    expect(params).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ symbol: 'MIDEN', direction: 'below', targetPrice: '0.85' }),
+        expect.objectContaining({ symbol: 'MIDEN', thresholdPct: 2.5 }),
+        expect.objectContaining({ outcomeId: 104, direction: 'above', targetProbability: '0.4550' })
+      ])
+    );
+  });
+
   it('covers denied notice, pct mode, perps targets, validations, editing rules, and existing rule actions', async () => {
     (getAlertNotificationPermission as jest.Mock).mockResolvedValueOnce('denied');
     const onOpenChange = jest.fn();
