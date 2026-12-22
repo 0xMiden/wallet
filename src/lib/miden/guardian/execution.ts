@@ -274,6 +274,7 @@ type YieldedHttpFrame = {
   hold: WasmLockHold | null;
   aborted: boolean;
   onExecuteStart?: () => void;
+  onAbort?: (error: unknown) => void;
   abort: (error: unknown) => void;
 };
 
@@ -309,7 +310,7 @@ export async function withYieldedGuardianExecutionHttp<T>(
   guardian: GuardianHttpMethods,
   hold: WasmLockHold | null,
   operation: () => Promise<T>,
-  options?: { onExecuteStart?: () => void }
+  options?: { onExecuteStart?: () => void; onAbort?: (error: unknown) => void }
 ): Promise<T> {
   let entry = yieldedHttpWrappers.get(guardian);
   let detached = false;
@@ -336,9 +337,11 @@ export async function withYieldedGuardianExecutionHttp<T>(
     hold,
     aborted: false,
     onExecuteStart: options?.onExecuteStart,
+    onAbort: options?.onAbort,
     abort: (error: unknown) => {
       if (frame.aborted) return;
       frame.aborted = true;
+      frame.onAbort?.(error);
       detachFrame();
       rejectAborted(error);
     }

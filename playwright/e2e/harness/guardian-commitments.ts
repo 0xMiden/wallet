@@ -112,7 +112,9 @@ export function createGuardianCommitmentLedger(): GuardianCommitmentLedger {
         entry.observedExecution = true;
         const proposalId = hexField(body, 'proposal_id');
         if (state === 'pending' || state === 'proving' || state === 'submitted') {
-          if (proposalId !== undefined) entry.pendingExecutions.add(proposalId);
+          if (proposalId !== undefined && !committedProposalIds.has(proposalId)) {
+            entry.pendingExecutions.add(proposalId);
+          }
         } else if (state === 'committed') {
           if (proposalId !== undefined) {
             entry.pendingExecutions.delete(proposalId);

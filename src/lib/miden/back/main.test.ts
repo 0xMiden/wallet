@@ -1176,6 +1176,29 @@ describe('processRequest', () => {
     } finally {
       await Repo.transactions.delete('delegated-send-2');
     }
+
+    const trap = new WebAssembly.RuntimeError('unreachable');
+    mockClient.exportNote.mockRejectedValueOnce(trap);
+    await Repo.transactions.put({
+      id: 'delegated-send-trap',
+      type: 'send',
+      accountId: 'acct-1',
+      status: ITransactionStatus.Completed,
+      initiatedAt: 1,
+      displayIcon: ICON_BY_TYPE.send,
+      outputNoteIds: ['0xNoteTRAP'],
+      delegatedNoteFileBytes: new Uint8Array([7, 8, 9])
+    } as ITransaction);
+    try {
+      await expect(
+        dispatch({
+          type: WalletMessageType.ExportNoteRequest,
+          noteId: '0xnotetrap'
+        })
+      ).rejects.toBe(trap);
+    } finally {
+      await Repo.transactions.delete('delegated-send-trap');
+    }
   });
 
   it('GetInputNoteDetailsRequest with empty noteIds returns []', async () => {

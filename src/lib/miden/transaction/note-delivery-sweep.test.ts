@@ -2097,4 +2097,136 @@ describe('a delivery write made in an extension page', () => {
     expect(rows[0]!.delegatedOutputNotes).toEqual(['AQID']);
     expect(rows[0]!.resultReleasedAt).toBeUndefined();
   });
+
+  it('stops the sweep pass after a delegated proof-lookup timeout', async () => {
+    mockRelayB64.mockRejectedValueOnce(new Error('Delegated note proof lookup failed: RPC timeout'));
+    rows.push(
+      row({
+        id: 'tx-1',
+        noteDelivery: 'undelivered',
+        relayAckedNoteIds: [],
+        delegatedOutputNotes: ['AQID']
+      }),
+      row({
+        id: 'tx-2',
+        noteDelivery: 'undelivered',
+        relayAckedNoteIds: [],
+        outputNoteIds: ['0xnote2'],
+        delegatedOutputNotes: ['BAUG']
+      })
+    );
+
+    await sweepNoteDeliveries();
+
+    expect(mockRelayB64).toHaveBeenCalledTimes(1);
+    expect(rows[0]!.relayOutageDeferred).toBe(true);
+    expect(rows[1]!.relayAttempts).toBe(1);
+  });
+
+  it('still acknowledges the relay and continues the pass when caching authenticated bytes throws', async () => {
+    const authBytes = new Uint8Array([42, 43]);
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    mockRelayB64.mockResolvedValueOnce(authBytes);
+    mockRelayById.mockResolvedValueOnce(undefined);
+    rows.push(
+      row({
+        id: 'tx-1',
+        noteDelivery: 'undelivered',
+        relayAckedNoteIds: [],
+        delegatedOutputNotes: ['AQID']
+      }),
+      row({
+        id: 'tx-2',
+        noteDelivery: 'undelivered',
+        relayAckedNoteIds: [],
+        outputNoteIds: ['0xnote2']
+      })
+    );
+    const whereMock = jest.mocked(Repo.transactions.where);
+    const originalImpl = whereMock.getMockImplementation()!;
+    let firstModify = true;
+    whereMock.mockImplementation((arg: string | { id?: string }) => {
+      if (typeof arg === 'object' && arg.id === 'tx-1' && firstModify) {
+        firstModify = false;
+        return {
+          modify: async () => {
+            throw new Error('indexeddb write failed');
+          }
+        } as unknown as ReturnType<typeof Repo.transactions.where>;
+      }
+      return originalImpl(arg as never);
+    });
+
+    try {
+      await sweepNoteDeliveries();
+    } finally {
+      whereMock.mockImplementation(originalImpl);
+    }
+
+    expect(mockRelayB64).toHaveBeenCalledTimes(1);
+    expect(mockRelayById).toHaveBeenCalledWith('0xnote2', 'mtst1recipient');
+    expect(mockRecord).toHaveBeenCalledWith('tx-1', 'relayed', { ackedNoteIds: ['0xnote'] }, ['0xnote']);
+    expect(rows[0]!.relayOutageDeferred).toBeUndefined();
+    expect(warn).toHaveBeenCalledWith(
+      '[noteDeliverySweep] could not cache authenticated delegated note bytes',
+      expect.objectContaining({ txId: 'tx-1' })
+    );
+  });
+
+  it('does not resurrect delegatedNoteFileBytes if the row was confirmed or stopped while relayPrivateNoteB64 was pending', async () => {
+    const authBytes = new Uint8Array([42, 43]);
+    let resolveConfirmed!: (value: Uint8Array) => void;
+    let markConfirmedStarted!: () => void;
+    const confirmedStarted = new Promise<void>(resolve => {
+      markConfirmedStarted = resolve;
+    });
+    mockRelayB64.mockImplementationOnce(() => {
+      markConfirmedStarted();
+      return new Promise<Uint8Array>(resolve => {
+        resolveConfirmed = resolve;
+      });
+    });
+    rows.push(
+      row({
+        id: 'tx-confirmed',
+        noteDelivery: 'undelivered',
+        relayAckedNoteIds: [],
+        delegatedOutputNotes: ['AQID']
+      })
+    );
+    const p1 = sweepNoteDeliveries();
+    await confirmedStarted;
+    rows[0]!.noteDelivery = 'confirmed';
+    resolveConfirmed(authBytes);
+    await p1;
+    expect(rows[0]!.delegatedNoteFileBytes).toBeUndefined();
+
+    rows.length = 0;
+    __resetNoteDeliverySweepForTests();
+    let resolveStopped!: (value: Uint8Array) => void;
+    let markStoppedStarted!: () => void;
+    const stoppedStarted = new Promise<void>(resolve => {
+      markStoppedStarted = resolve;
+    });
+    mockRelayB64.mockImplementationOnce(() => {
+      markStoppedStarted();
+      return new Promise<Uint8Array>(resolve => {
+        resolveStopped = resolve;
+      });
+    });
+    rows.push(
+      row({
+        id: 'tx-stopped',
+        noteDelivery: 'undelivered',
+        relayAckedNoteIds: [],
+        delegatedOutputNotes: ['AQID']
+      })
+    );
+    const p2 = sweepNoteDeliveries();
+    await stoppedStarted;
+    rows[0]!.relayRetriesStopped = true;
+    resolveStopped(authBytes);
+    await p2;
+    expect(rows[0]!.delegatedNoteFileBytes).toBeUndefined();
+  });
 });

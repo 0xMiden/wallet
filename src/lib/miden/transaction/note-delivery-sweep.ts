@@ -18,7 +18,7 @@ import {
   relayRecipientOf,
   storedNoteIds
 } from './helper';
-import { RETRY_WINDOW_SECONDS } from './note-delivery-window';
+import { RETRY_WINDOW_SECONDS, VERIFY_DELAYS_SECONDS } from './note-delivery-window';
 import { classifyRelayFailure, type RelayFailureClass, statusCodeOf } from './relay-failure';
 import { midenClientProxy } from '../back/miden-client-proxy';
 import { INoteDeliveryState, ITransaction } from '../db/types';
@@ -45,20 +45,6 @@ const HOUR = 60 * MINUTE;
  * gRPC timeout.
  */
 const RETRY_DELAYS_SECONDS = [5 * MINUTE, 15 * MINUTE, 30 * MINUTE, HOUR, 2 * HOUR, 4 * HOUR, 6 * HOUR];
-
-/**
- * Delays before the verification pushes of a row whose every live note the transport
- * acknowledged: 5 minutes after the last acknowledgement, then 30 minutes after that.
- *
- * An acknowledgement is not proof of storage (the 0.17 transport also acknowledges a
- * note it already holds), so two more pushes give a note the transport accepted and
- * lost two independent chances. A note it does hold costs the recipient nothing.
- *
- * A step counts once every note it set out to push was acknowledged or found dead; one
- * left short is served again on {@link RETRY_DELAYS_SECONDS}. Like a retry, no step is
- * pushed past {@link RETRY_WINDOW_SECONDS} after the send or {@link MAX_RELAY_ATTEMPTS}.
- */
-const VERIFY_DELAYS_SECONDS = [5 * MINUTE, 30 * MINUTE];
 
 /** How often a row whose pushes are over is checked for a receipt, in seconds. */
 const RECEIPT_INTERVAL_SECONDS = HOUR;
@@ -440,9 +426,23 @@ const sweepRow = async (row: ITransaction, at: number, pass: PassState): Promise
           row.delegatedOutputNotes[0]!,
           targets.recipient!
         );
-        await writeOwed(row.id, targets.owed, tx => {
-          tx.delegatedNoteFileBytes = authenticatedBytes;
-        });
+        try {
+          await writeOwed(row.id, targets.owed, tx => {
+            if (
+              tx.noteDelivery !== 'confirmed' &&
+              tx.relayRetriesStopped !== true &&
+              (tx.relayVerifyPushes ?? 0) < VERIFY_DELAYS_SECONDS.length
+            ) {
+              tx.delegatedNoteFileBytes = authenticatedBytes;
+            }
+          });
+        } catch (cacheError) {
+          console.warn('[noteDeliverySweep] could not cache authenticated delegated note bytes', {
+            txId: row.id,
+            noteId,
+            error: cacheError
+          });
+        }
       } else {
         await midenClientProxy.relayPrivateNoteById(noteId, targets.recipient!);
       }

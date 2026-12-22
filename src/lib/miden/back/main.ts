@@ -57,7 +57,7 @@ import { clearSyncFuseForEndpointChange } from 'lib/miden/front/sync-fuse';
 import { clearGuardianExecutionCache } from 'lib/miden/guardian/execution';
 import * as Repo from 'lib/miden/repo';
 import { normalizedCommitment } from 'lib/miden/sdk/note-details-commitment';
-import { isKilledPipeline, pipelineKillIn, someInCauseChain } from 'lib/miden/sdk/sdk-error-code';
+import { pipelineKillIn, rethrowTrapOrKill, someInCauseChain } from 'lib/miden/sdk/sdk-error-code';
 import {
   OFFSCREEN_RETAIN_RECOVERY_NOTES,
   OFFSCREEN_STORAGE_FAILURE,
@@ -1241,7 +1241,7 @@ async function processRequest(req: WalletRequest, _port: Runtime.Port): Promise<
           )
         );
       } catch (exportError) {
-        if (isKilledPipeline(exportError)) throw exportError;
+        rethrowTrapOrKill(exportError);
         const targetNoteId = normalizedCommitment(req.noteId);
         const fallbackRow = await Repo.transactions
           .filter(

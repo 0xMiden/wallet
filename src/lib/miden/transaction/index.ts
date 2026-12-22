@@ -6410,7 +6410,7 @@ const generateGuardianTransaction = async (
               });
             }
           }
-          if (isPrivateSend && !delegatedOutputNotes && typeof service.exportP2idNoteFallbackB64 === 'function') {
+          if (!delegatedOutputNotes && typeof service.exportP2idNoteFallbackB64 === 'function') {
             const fallbackNoteB64 = service.exportP2idNoteFallbackB64(proposalResult);
             if (fallbackNoteB64 !== undefined) {
               delegatedOutputNotes = [fallbackNoteB64];

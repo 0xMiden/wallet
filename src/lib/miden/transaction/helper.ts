@@ -1450,7 +1450,9 @@ export const waitForTransactionCompletion = async (transactionId: string) => {
               resolve({
                 errorMessage: tx.transactionId
                   ? `Transaction ${tx.transactionId} was accepted by the network, but its result is not available`
-                  : 'Transaction completed without a transaction result'
+                  : tx.delegatedOutputNotes !== undefined
+                    ? 'Transaction committed via Guardian, but its transaction ID is not available'
+                    : 'Transaction completed without a transaction result'
               });
               return;
             }

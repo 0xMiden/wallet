@@ -2915,6 +2915,62 @@ describe('generateTransaction - Guardian routing', () => {
     expect(txStore.find(t => t.id === txId)?.delegatedOutputNotes).toEqual(['RkFMTEJBQ0s=']);
   });
 
+  it('persists exportP2idNoteFallbackB64 in delegatedOutputNotes when public send export fails', async () => {
+    const txId = 'send-guardian-public-fallback-b64';
+    txStore.push({
+      id: txId,
+      type: 'send',
+      accountId: 'guardian-acc',
+      status: ITransactionStatus.Queued,
+      displayMessage: 'Queued',
+      displayIcon: 'DEFAULT',
+      secondaryAccountId: 'recipient',
+      faucetId: 'faucet',
+      amount: '1000',
+      noteType: 'public',
+      delegateTransaction: true,
+      initiatedAt: Math.floor(Date.now() / 1000)
+    });
+    const proposal = { id: 'prop-pub-fallback', nonce: 14, txSummary: '' };
+    const multisigService = {
+      createSendProposal: jest.fn(async () => proposal),
+      canExecuteViaGuardian: jest.fn(() => true),
+      executeViaGuardian: jest.fn(async () => ({
+        execution: { state: 'committed', attempt: 1 },
+        pendingTransactionId: '0xtxpub',
+        outputNoteIds: ['0xnotepub']
+      })),
+      exportP2idNoteToBytes: jest.fn(async () => {
+        throw new Error('export unavailable');
+      }),
+      exportP2idNoteFallbackB64: jest.fn(() => 'UFVCTElDRkI='),
+      sync: jest.fn(async () => {})
+    };
+    mockGetOrCreateMultisigService.mockResolvedValue(multisigService);
+    mockGetMidenClient.mockResolvedValue({
+      getAccount: jest.fn(async () => undefined),
+      syncState: jest.fn(async () => {}),
+      client: makeClientApi(makeResult())
+    });
+    await generateTransaction(
+      {
+        id: txId,
+        type: 'send',
+        accountId: 'guardian-acc',
+        secondaryAccountId: 'recipient',
+        faucetId: 'faucet',
+        amount: '1000',
+        noteType: 'public',
+        delegateTransaction: true
+      } as never,
+      jest.fn(async () => new Uint8Array([2])),
+      false,
+      makeGuardianProvider(true)
+    );
+    expect(multisigService.exportP2idNoteFallbackB64).toHaveBeenCalledWith(proposal);
+    expect(txStore.find(t => t.id === txId)?.delegatedOutputNotes).toEqual(['UFVCTElDRkI=']);
+  });
+
   it('delegateTransaction=false forces self_executed proposal and wallet-side proving even when canExecuteViaGuardian is true', async () => {
     const txId = 'send-guardian-no-delegate';
     txStore.push({

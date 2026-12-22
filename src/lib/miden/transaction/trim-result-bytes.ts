@@ -3,7 +3,7 @@ import { ITransactionStatus } from 'lib/miden/db/types';
 import type { ITransaction } from 'lib/miden/db/types';
 import * as Repo from 'lib/miden/repo';
 
-import { RETRY_WINDOW_SECONDS } from './note-delivery-window';
+import { RETRY_WINDOW_SECONDS, VERIFY_DELAYS_SECONDS } from './note-delivery-window';
 
 /**
  * Reclaims the `resultBytes` blob from long-finished transaction rows.
@@ -69,10 +69,25 @@ const canTrimResult = (tx: ITransaction, cutoffSeconds: number, nowSeconds: numb
   tx.completedAt != null &&
   tx.completedAt < cutoffSeconds;
 
+const allOwedAcked = (tx: ITransaction): boolean => {
+  const owed = tx.relayNoteIds ?? tx.outputNoteIds ?? [];
+  if (owed.length === 0) return false;
+  if (tx.relayAckedNoteIds === undefined) return tx.noteDelivery === 'relayed';
+  const acked = new Set(tx.relayAckedNoteIds);
+  return owed.every(noteId => acked.has(noteId));
+};
+
+const verifyPushesDone = (tx: ITransaction): boolean => {
+  const stored = Math.trunc(tx.relayVerifyPushes ?? 0);
+  return !Number.isFinite(stored) || stored >= VERIFY_DELAYS_SECONDS.length;
+};
+
 const delegatedNoteDeliveryDone = (tx: ITransaction, nowSeconds: number): boolean =>
   tx.noteDelivery === 'confirmed' ||
   tx.relayRetriesStopped === true ||
-  (tx.completedAt != null && nowSeconds - tx.completedAt > RETRY_WINDOW_SECONDS);
+  tx.restoredFromBackup === true ||
+  (tx.completedAt != null && nowSeconds - tx.completedAt > RETRY_WINDOW_SECONDS) ||
+  (tx.noteDelivery === 'relayed' && allOwedAcked(tx) && verifyPushesDone(tx));
 
 const canTrimDelegatedNoteFile = (tx: ITransaction, nowSeconds: number): boolean =>
   Boolean(tx.delegatedNoteFileBytes) && delegatedNoteDeliveryDone(tx, nowSeconds);

@@ -1486,15 +1486,21 @@ export class MultisigService {
   }
 
   async pendingExecutionTransactionId(proposalId: string): Promise<string | null> {
-    return withWasmClientLock(() => this.multisig.pendingExecutionTransactionId(proposalId));
+    return withWasmClientLock(() => this.multisig.pendingExecutionTransactionId(proposalId), {
+      label: 'guardian-execution-pending-tx'
+    });
   }
 
   async discardFailedExecution(execution: GuardianExecutionResult['execution']): Promise<boolean> {
-    return withWasmClientLock(() => this.multisig.discardFailedExecution(execution));
+    return withWasmClientLock(() => this.multisig.discardFailedExecution(execution), {
+      label: 'guardian-execution-rollback'
+    });
   }
 
   async discardPendingExecution(proposalId: string): Promise<boolean> {
-    return withWasmClientLock(() => this.multisig.discardPendingExecution(proposalId));
+    return withWasmClientLock(() => this.multisig.discardPendingExecution(proposalId), {
+      label: 'guardian-execution-discard'
+    });
   }
 
   /**
@@ -1545,6 +1551,7 @@ export class MultisigService {
     let pendingTransactionId: string | null = null;
     let inDoubtError: unknown;
     let executionRequested = false;
+    let requestAborted = false;
     const readAccountSnapshot = () => {
       let commitmentWord: { toHex?: () => string; free?: () => void } | undefined;
       let nonceFelt: { asInt?: () => bigint; free?: () => void } | undefined;
@@ -1591,12 +1598,15 @@ export class MultisigService {
           hold,
           () => this.multisig.requestGuardianExecution(proposalId),
           {
+            onAbort: () => {
+              requestAborted = true;
+            },
             onExecuteStart: () => {
-              executionRequested = true;
               const after = readAccountSnapshot();
               if (after.commitment && after.nonce === BigInt(proposal.nonce)) {
                 finalCommitment = after.commitment;
               }
+              executionRequested = true;
             }
           }
         );
@@ -1636,6 +1646,12 @@ export class MultisigService {
         }
         throw error;
       }
+      if (requestAborted || isKilledPipeline(error)) {
+        // After a hold eviction, withYieldedGuardianExecutionHttp leaves a never-settling
+        // promise in multisig.executionRequests and this.multisig is bound to the evicted
+        // client, so never poll, roll back, or sync on it.
+        throw inDoubtError;
+      }
       console.warn(
         `[Guardian] Execution request for ${proposalId} is in doubt (pendingTxId=${pendingTransactionId}); polling status`,
         error
@@ -1657,6 +1673,7 @@ export class MultisigService {
       if (inDoubtError !== undefined) {
         if (isGuardianExecutionBusyInDoubt(inDoubtError) && isGuardianExecutionNotFound(waitError)) {
           await this.discardPendingExecution(proposalId).catch(discardError => {
+            rethrowTrapOrKill(discardError);
             console.warn(`[Guardian] Failed to discard busy pending execution for ${proposalId}`, discardError);
           });
         }
@@ -1685,6 +1702,7 @@ export class MultisigService {
       try {
         stillPending = await this.pendingExecutionTransactionId(proposalId);
       } catch (readError) {
+        rethrowTrapOrKill(readError);
         console.warn(`[Guardian] Failed to read pending execution transaction id for ${proposalId}`, readError);
         stillPending = undefined;
       }
@@ -1695,6 +1713,7 @@ export class MultisigService {
           pendingTransactionId = stillPending;
         }
         rolledBack = await this.discardFailedExecution(execution).catch(discardError => {
+          rethrowTrapOrKill(discardError);
           console.warn(`[Guardian] Failed to roll back failed execution for ${proposalId}`, discardError);
           return false;
         });

@@ -423,4 +423,15 @@ describe('waitForGuardianLedgerSettled', () => {
     expect(ledger.pushedAccounts()).toBe(1);
     expect(ledger.unsettled()).toEqual([]);
   });
+
+  it('ignores out-of-order pending/proving/submitted responses after a proposal is committed', () => {
+    const ledger = createGuardianCommitmentLedger();
+    ledger.record('execution', { account_id: ACCOUNT, proposal_id: '0xeee5', state: 'committed', delta_nonce: 4 });
+    ledger.record('state', { account_id: ACCOUNT, nonce: 4, commitment: AFTER });
+    ledger.record('execution', { account_id: ACCOUNT, proposal_id: '0xEEE5', state: 'pending' });
+    ledger.record('execution', { account_id: ACCOUNT, proposal_id: '0xeee5', state: 'proving' });
+    ledger.record('execution', { account_id: ACCOUNT, proposal_id: '0xeee5', state: 'submitted' });
+
+    expect(ledger.unsettled()).toEqual([]);
+  });
 });

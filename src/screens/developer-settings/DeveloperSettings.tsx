@@ -17,6 +17,7 @@ import { SubPageLayout, SubPageSection } from 'components/ui/SubPageLayout';
 import { TextField } from 'components/ui/TextField';
 import { retireGuardianSyncPasses } from 'lib/miden/front/guardian-sync';
 import { clearSyncFuseForEndpointChange } from 'lib/miden/front/sync-fuse';
+import { clearGuardianExecutionCache } from 'lib/miden/guardian/execution';
 import { requestExtensionReset } from 'lib/miden/platform-reset';
 import { resetStorageDestructive } from 'lib/miden/reset';
 import { resetMidenClient } from 'lib/miden/sdk/miden-client';
@@ -205,6 +206,7 @@ const DeveloperSettings: React.FC<DeveloperSettingsProps> = ({ readOnly = false 
       // successful sync that puts the fuse out is the thing it stops giving itself the
       // chance to observe (#777).
       clearSyncFuseForEndpointChange();
+      clearGuardianExecutionCache();
       // The other half of the same fact. The line above discards what the old node
       // taught us; this one retires the passes still in flight against it, whose
       // pending-rotation recheck would otherwise demote rows and roll the guardian

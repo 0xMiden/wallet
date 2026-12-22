@@ -919,6 +919,65 @@ describe('MultisigService.executeViaGuardian', () => {
     expect((svc.multisig as unknown as { executionMode: string }).executionMode).toBe('self_executed');
   });
 
+  it('aborts promptly with GuardianExecutionInDoubtError without reusing evicted multisig or deadlocking discardFailedExecution', async () => {
+    const poison = new WasmClientPoisonedError('watchdog', 100);
+    const assertMock = assertWasmHoldCurrent as jest.Mock;
+    assertMock.mockReset();
+    const executionRequests = new Map<string, Promise<unknown>>();
+    const { service, multisig, guardianClient } = makeService({
+      requestGuardianExecution: jest.fn((proposalId: string) => {
+        const key = proposalId.toLowerCase();
+        const req = (async () => {
+          await guardianClient.executeDeltaProposal('0xacc', proposalId);
+          return { proposalId, state: 'queued', attempt: 1 };
+        })().finally(() => {
+          executionRequests.delete(key);
+        });
+        executionRequests.set(key, req);
+        return req;
+      }),
+      waitForGuardianExecution: jest.fn(async () => ({ proposalId: '0xabc', state: 'failed', attempt: 1 })),
+      discardFailedExecution: jest.fn(async () => {
+        const stuck = executionRequests.get('0xabc');
+        if (stuck) await stuck;
+        return true;
+      })
+    });
+    assertMock.mockImplementation((_hold: unknown, label?: string) => {
+      if (label === 'guardian execution: after resuming WASM lock from HTTP') {
+        throw poison;
+      }
+    });
+
+    const caught = await service.executeViaGuardian(makeProposal('p2id')).catch(error => error);
+    expect(caught).toBeInstanceOf(GuardianExecutionInDoubtError);
+    expect(caught.cause).toBe(poison);
+    expect(multisig.waitForGuardianExecution).not.toHaveBeenCalled();
+    expect(multisig.pendingExecutionTransactionId).not.toHaveBeenCalled();
+    expect(multisig.discardFailedExecution).not.toHaveBeenCalled();
+    expect(multisig.syncState).not.toHaveBeenCalled();
+    assertMock.mockReset();
+  });
+
+  it('does not mark execution requested when readAccountSnapshot traps before executeDeltaProposal', async () => {
+    const trap = new WebAssembly.RuntimeError('unreachable');
+    const { service, multisig, guardianClient } = makeService({
+      account: {
+        to_commitment: jest
+          .fn()
+          .mockReturnValueOnce({ toHex: () => '0xbefore', free: jest.fn() })
+          .mockImplementationOnce(() => {
+            throw trap;
+          }),
+        nonce: jest.fn(() => ({ asInt: () => 1n, free: jest.fn() }))
+      }
+    });
+
+    await expect(service.executeViaGuardian(makeProposal('p2id'))).rejects.toBe(trap);
+    expect(guardianClient.executeDeltaProposal).not.toHaveBeenCalled();
+    expect(multisig.waitForGuardianExecution).not.toHaveBeenCalled();
+  });
+
   it('skips summary.free() and retires unheld client when splitExecutedOutputNotes throws a WASM trap', () => {
     const free = jest.fn();
     mockTransactionSummaryDeserialize.mockReturnValueOnce({ free });
