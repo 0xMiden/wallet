@@ -8,7 +8,6 @@ import type { GeoLookup, StartupEligibilityDiagnostics } from 'lib/remote-config
 import { getBridgeConfigSnapshot, initFeatureEligibility, subscribeBridgeConfig } from 'lib/remote-config/runtime';
 import { markSidebarStartup } from 'lib/telemetry/sidebar-startup';
 import { useUserVisibleError } from 'lib/telemetry/use-user-visible-error';
-import { hydratePersistedTokenLogos } from 'lib/token-list/logo-data-cache';
 import { preloadTokenList } from 'lib/token-list/runtime';
 
 const OVERRIDE_LOAD_FAILED: StartupEligibilityDiagnostics = {
@@ -76,7 +75,12 @@ export const WalletAccessGate: FC<PropsWithChildren<{ preloadDisplayMetadata?: b
               markSidebarStartup('token-list-cache-start');
               const network = getEffectiveNetworkName();
               return withStartupBudget(
-                Promise.all([preloadTokenList(network), hydratePersistedTokenLogos(network).catch(() => undefined)]),
+                Promise.all([
+                  preloadTokenList(network),
+                  import('lib/token-list/logo-data-cache')
+                    .then(({ hydratePersistedTokenLogos }) => hydratePersistedTokenLogos(network))
+                    .catch(() => undefined)
+                ]),
                 STARTUP_METADATA_BUDGET_MS
               );
             })()
