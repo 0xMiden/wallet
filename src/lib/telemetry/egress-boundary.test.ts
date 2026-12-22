@@ -3854,3 +3854,49 @@ it('sends only closed storage failure and recovery diagnostics through the Sentr
   expect(eventTexts.every(text => !text.includes('[redacted]'))).toBe(true);
   expect(leaksIn(wireText())).toEqual([]);
 });
+
+it('exports closed storage failure kind, phase, site, owner, and operation tags without changing grouping', async () => {
+  consentOn();
+  _resetStorageRecoveryTelemetryForTest();
+  const rawAccount = 'mtst1aqsjql4cyylvpu2d2cwpxumpvvw5depe';
+  const rawDigest = '0x' + 'cd'.repeat(32);
+  reportWalletStorageUnavailable('sdk_indexeddb_failure', {
+    kind: 'quota',
+    phase: 'write',
+    site: 'sdk_on_failure'
+  });
+  reportWalletStorageUnavailable('dexie_storage_error', {
+    kind: 'io',
+    site: 'dexie_middleware',
+    storageOwner: 'wallet_transactions',
+    storageOperation: 'mutate'
+  });
+  await flushEgress();
+
+  const events = sentryEvents();
+  expect(events).toHaveLength(2);
+  const [sdkEvent, dexieEvent] = events;
+  if (!sdkEvent || !dexieEvent) throw new Error('Expected two Sentry events');
+  expect(objectAt(sdkEvent, 'tags')).toEqual(
+    expect.objectContaining({
+      storage_failure_reason: 'sdk_indexeddb_failure',
+      storage_failure_kind: 'quota',
+      storage_failure_phase: 'write',
+      storage_failure_site: 'sdk_on_failure'
+    })
+  );
+  expect(sdkEvent.fingerprint).toEqual(['WalletStorageDiagnostic', 'unavailable', 'sdk_indexeddb_failure']);
+  expect(objectAt(dexieEvent, 'tags')).toEqual(
+    expect.objectContaining({
+      storage_failure_reason: 'dexie_storage_error',
+      storage_failure_kind: 'io',
+      storage_failure_site: 'dexie_middleware',
+      storage_owner: 'wallet_transactions',
+      storage_operation: 'mutate'
+    })
+  );
+  expect(dexieEvent.fingerprint).toEqual(['WalletStorageDiagnostic', 'unavailable', 'dexie_storage_error']);
+  expect(wireText()).not.toContain(rawAccount);
+  expect(wireText()).not.toContain(rawDigest);
+  expect(leaksIn(wireText())).toEqual([]);
+});

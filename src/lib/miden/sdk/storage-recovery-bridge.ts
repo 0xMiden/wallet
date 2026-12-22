@@ -1,11 +1,27 @@
 import { SW_TARGET } from 'lib/miden/back/offscreen-codec';
 import { getEffectiveRpcUrl } from 'lib/miden-chain/effective-endpoints';
 import { u8ToB64 } from 'lib/shared/helpers';
+import {
+  isWalletStorageFailureKind,
+  isWalletStorageFailurePhase,
+  type WalletStorageUnavailableDetails
+} from 'lib/telemetry/storage-recovery-contract';
 
 import { markWalletStorageUnavailable } from '../storage-health';
 
 export const OFFSCREEN_RETAIN_RECOVERY_NOTES = 'OFFSCREEN_RETAIN_RECOVERY_NOTES';
 export const OFFSCREEN_STORAGE_FAILURE = 'OFFSCREEN_STORAGE_FAILURE';
+
+export function parseSdkStorageFailureDetails(
+  failure: unknown
+): Pick<WalletStorageUnavailableDetails, 'kind' | 'phase'> {
+  if (typeof failure !== 'object' || failure === null) return {};
+  const { kind, phase } = failure as { kind?: unknown; phase?: unknown };
+  return {
+    ...(isWalletStorageFailureKind(kind) ? { kind } : {}),
+    ...(isWalletStorageFailurePhase(phase) ? { phase } : {})
+  };
+}
 
 function inOffscreenDocument(): boolean {
   return (
@@ -13,15 +29,19 @@ function inOffscreenDocument(): boolean {
   );
 }
 
-export async function reportSdkStorageFailure(): Promise<void> {
+export async function reportSdkStorageFailure(failure?: unknown): Promise<void> {
+  const details = parseSdkStorageFailureDetails(failure);
   if (inOffscreenDocument()) {
     try {
-      if ((await chrome.runtime.sendMessage({ target: SW_TARGET, type: OFFSCREEN_STORAGE_FAILURE })) === true) return;
+      if (
+        (await chrome.runtime.sendMessage({ target: SW_TARGET, type: OFFSCREEN_STORAGE_FAILURE, ...details })) === true
+      )
+        return;
     } catch {
       // The client must still stop if the background page cannot answer.
     }
   }
-  await markWalletStorageUnavailable('sdk_indexeddb_failure');
+  await markWalletStorageUnavailable('sdk_indexeddb_failure', undefined, { site: 'sdk_on_failure', ...details });
 }
 
 export async function retainIncomingNotes(

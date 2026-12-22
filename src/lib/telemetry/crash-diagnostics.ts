@@ -54,9 +54,22 @@ import {
   type StateConflictReportDiagnostics
 } from './state-conflict-diagnostics';
 import {
+  STORAGE_OPERATIONS,
+  STORAGE_OWNERS,
+  isCompatibleStoragePair,
+  isStorageOperation,
+  isStorageOwner,
+  isWalletStorageFailureKind,
+  isWalletStorageFailurePhase,
   isWalletStorageFailureReason,
+  isWalletStorageFailureSite,
   isWalletStorageRecoveryStage,
+  type StorageOperation,
+  type StorageOwner,
+  type WalletStorageFailureKind,
+  type WalletStorageFailurePhase,
   type WalletStorageFailureReason,
+  type WalletStorageFailureSite,
   type WalletStorageRecoveryStage
 } from './storage-recovery-contract';
 import { snapshotTerminalReport, type TerminalReportDiagnostics } from './terminal-report-diagnostics';
@@ -86,6 +99,13 @@ import {
   SHARED_MEMORY_PROBES,
   type WasmStartupEvidence
 } from './wasm-startup';
+
+export {
+  STORAGE_OPERATIONS,
+  STORAGE_OWNERS,
+  type StorageOperation,
+  type StorageOwner
+} from './storage-recovery-contract';
 
 /** The background's state for a dApp approval no handler answered; its Not Found code is `confirmation_<state>`. */
 export const CONFIRMATION_HANDLER_STATES = [
@@ -193,29 +213,8 @@ export type GuardianSigningKey = (typeof GUARDIAN_SIGNING_KEYS)[number];
 export const HOT_KEY_ROTATION_PENDING = ['yes', 'no'] as const;
 export type HotKeyRotationPending = (typeof HOT_KEY_ROTATION_PENDING)[number];
 
-export type StorageOwner = 'wallet_transactions' | 'wallet_limits' | 'wallet_database';
-export type StorageOperation =
-  | 'get'
-  | 'query'
-  | 'count'
-  | 'cursor_open'
-  | 'cursor_iteration'
-  | 'mutate'
-  | 'transaction'
-  | 'open';
 export type PageVisibility = 'visible' | 'hidden' | 'unknown';
 
-export const STORAGE_OWNERS: readonly StorageOwner[] = ['wallet_transactions', 'wallet_limits', 'wallet_database'];
-export const STORAGE_OPERATIONS: readonly StorageOperation[] = [
-  'get',
-  'query',
-  'count',
-  'cursor_open',
-  'cursor_iteration',
-  'mutate',
-  'transaction',
-  'open'
-];
 export const PAGE_VISIBILITY: readonly PageVisibility[] = ['visible', 'hidden', 'unknown'];
 
 export type CrashDiagnostics = Partial<
@@ -255,6 +254,9 @@ export type CrashDiagnostics = Partial<
     storageOwner?: StorageOwner;
     storageOperation?: StorageOperation;
     storageFailureReason?: WalletStorageFailureReason;
+    storageFailureKind?: WalletStorageFailureKind;
+    storageFailurePhase?: WalletStorageFailurePhase;
+    storageFailureSite?: WalletStorageFailureSite;
     storageRecoveryStage?: WalletStorageRecoveryStage;
     storageRecoveryHasJournal?: boolean;
     userErrorId?: UserErrorId;
@@ -401,6 +403,9 @@ function annotateCrashAtBoundary(
       storageOwner: suppliedOwner,
       storageOperation: suppliedStorageOperation,
       storageFailureReason: suppliedStorageFailureReason,
+      storageFailureKind: suppliedStorageFailureKind,
+      storageFailurePhase: suppliedStorageFailurePhase,
+      storageFailureSite: suppliedStorageFailureSite,
       storageRecoveryStage: suppliedStorageRecoveryStage,
       storageRecoveryHasJournal: suppliedStorageRecoveryHasJournal,
       userErrorId,
@@ -466,6 +471,15 @@ function annotateCrashAtBoundary(
     if (isWalletStorageFailureReason(suppliedStorageFailureReason)) {
       safe.storageFailureReason = suppliedStorageFailureReason;
     }
+    if (isWalletStorageFailureKind(suppliedStorageFailureKind)) {
+      safe.storageFailureKind = suppliedStorageFailureKind;
+    }
+    if (isWalletStorageFailurePhase(suppliedStorageFailurePhase)) {
+      safe.storageFailurePhase = suppliedStorageFailurePhase;
+    }
+    if (isWalletStorageFailureSite(suppliedStorageFailureSite)) {
+      safe.storageFailureSite = suppliedStorageFailureSite;
+    }
     if (isWalletStorageRecoveryStage(suppliedStorageRecoveryStage)) {
       safe.storageRecoveryStage = suppliedStorageRecoveryStage;
     }
@@ -484,9 +498,9 @@ function annotateCrashAtBoundary(
       delete previous.securityChange;
     }
     if (
-      storageOwner !== undefined &&
-      storageOperation !== undefined &&
-      (storageOwner !== 'wallet_database' || storageOperation === 'transaction' || storageOperation === 'open')
+      isStorageOwner(storageOwner) &&
+      isStorageOperation(storageOperation) &&
+      isCompatibleStoragePair(storageOwner, storageOperation)
     ) {
       // Do not join a new operation to a stale owner.
       delete previous.storageOwner;

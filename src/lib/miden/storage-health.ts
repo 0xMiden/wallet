@@ -1,5 +1,10 @@
 import { monotonicNowMs } from 'lib/miden/sync-backoff';
-import { isWalletStorageFailureReason, type WalletStorageFailureReason } from 'lib/telemetry/storage-recovery-contract';
+import {
+  isWalletStorageFailureReason,
+  type WalletStorageFailureKind,
+  type WalletStorageFailureReason,
+  type WalletStorageUnavailableDetails
+} from 'lib/telemetry/storage-recovery-contract';
 
 export {
   WALLET_STORAGE_FAILURE_REASONS,
@@ -31,7 +36,8 @@ export async function getWalletStorageFailure(): Promise<string | undefined> {
 
 export async function markWalletStorageUnavailable(
   reason: WalletStorageFailureReason = 'unknown',
-  sourceError?: unknown
+  sourceError?: unknown,
+  details?: WalletStorageUnavailableDetails
 ): Promise<void> {
   if (typeof sourceError === 'object' && sourceError !== null) {
     if (reportedStorageErrors.has(sourceError)) return;
@@ -42,7 +48,11 @@ export async function markWalletStorageUnavailable(
   pendingFailure = failure;
   notifyWalletStorageChanged();
   void import('lib/telemetry/storage-recovery-diagnostics')
-    .then(({ reportWalletStorageUnavailable }) => reportWalletStorageUnavailable(safeReason))
+    .then(({ reportWalletStorageUnavailable }) =>
+      details === undefined
+        ? reportWalletStorageUnavailable(safeReason)
+        : reportWalletStorageUnavailable(safeReason, details)
+    )
     .catch(() => {});
   try {
     const { inStorageTurn, putToStorage } = await import('./front/storage');
@@ -69,7 +79,11 @@ export async function assertWalletStorageAvailable(): Promise<void> {
 
 const reportedStorageErrors = new WeakSet<object>();
 
-export function observeWalletStorageError(error: unknown, reason: WalletStorageFailureReason = 'unknown'): void {
+export function observeWalletStorageError(
+  error: unknown,
+  reason: WalletStorageFailureReason = 'unknown',
+  details?: Omit<WalletStorageUnavailableDetails, 'kind'>
+): void {
   for (let cause = error, depth = 0; typeof cause === 'object' && cause !== null && depth < 5; depth++) {
     if (reportedStorageErrors.has(cause)) {
       if (typeof error === 'object' && error !== null) reportedStorageErrors.add(error);
@@ -86,14 +100,19 @@ export function observeWalletStorageError(error: unknown, reason: WalletStorageF
       cause?: unknown;
       inner?: unknown;
     };
-    if (
-      name === 'QuotaExceededError' ||
-      (name === 'UnknownError' &&
-        /backing[ -]store|I\/?O error|FILE_ERROR_NO_SPACE|database.*corrupt/i.test(message ?? ''))
+    let kind: WalletStorageFailureKind | undefined;
+    if (name === 'QuotaExceededError') {
+      kind = 'quota';
+    } else if (
+      name === 'UnknownError' &&
+      /backing[ -]store|I\/?O error|FILE_ERROR_NO_SPACE|database.*corrupt/i.test(message ?? '')
     ) {
+      kind = 'io';
+    }
+    if (kind !== undefined) {
       if (typeof error === 'object' && error !== null) reportedStorageErrors.add(error);
       reportedStorageErrors.add(cause);
-      void markWalletStorageUnavailable(reason);
+      void markWalletStorageUnavailable(reason, undefined, { ...details, kind });
       return;
     }
     cause = next ?? inner;

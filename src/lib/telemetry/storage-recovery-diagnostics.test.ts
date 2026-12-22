@@ -1,9 +1,15 @@
 import { captureCrash } from './crash';
 import { snapshotCrashDiagnostics } from './crash-diagnostics';
 import {
+  WALLET_STORAGE_FAILURE_KINDS,
+  WALLET_STORAGE_FAILURE_PHASES,
   WALLET_STORAGE_FAILURE_REASONS,
+  WALLET_STORAGE_FAILURE_SITES,
   WALLET_STORAGE_RECOVERY_STAGES,
+  isWalletStorageFailureKind,
+  isWalletStorageFailurePhase,
   isWalletStorageFailureReason,
+  isWalletStorageFailureSite,
   isWalletStorageRecoveryStage
 } from './storage-recovery-contract';
 import {
@@ -43,16 +49,101 @@ afterEach(() => {
 });
 
 describe('storage-recovery diagnostics', () => {
-  it('validates closed failure reasons and recovery stages', () => {
+  it('validates closed failure reasons, kinds, phases, sites and recovery stages', () => {
     for (const reason of WALLET_STORAGE_FAILURE_REASONS) {
       expect(isWalletStorageFailureReason(reason)).toBe(true);
+    }
+    for (const kind of WALLET_STORAGE_FAILURE_KINDS) {
+      expect(isWalletStorageFailureKind(kind)).toBe(true);
+    }
+    for (const phase of WALLET_STORAGE_FAILURE_PHASES) {
+      expect(isWalletStorageFailurePhase(phase)).toBe(true);
+    }
+    for (const site of WALLET_STORAGE_FAILURE_SITES) {
+      expect(isWalletStorageFailureSite(site)).toBe(true);
     }
     for (const stage of WALLET_STORAGE_RECOVERY_STAGES) {
       expect(isWalletStorageRecoveryStage(stage)).toBe(true);
     }
     expect(isWalletStorageFailureReason('raw QuotaExceededError 0xdeadbeef')).toBe(false);
+    expect(isWalletStorageFailureKind('QuotaExceededError')).toBe(false);
+    expect(isWalletStorageFailurePhase('tx_write mtst1abc')).toBe(false);
+    expect(isWalletStorageFailureSite('src/lib/miden/repo.ts:715')).toBe(false);
     expect(isWalletStorageRecoveryStage('https://node.invalid/rpc')).toBe(false);
     expect(isWalletStorageFailureReason({ toString: () => 'unknown' })).toBe(false);
+    expect(isWalletStorageFailureKind({ toString: () => 'quota' })).toBe(false);
+    expect(isWalletStorageFailurePhase({ toString: () => 'read' })).toBe(false);
+    expect(isWalletStorageFailureSite({ toString: () => 'dexie_open' })).toBe(false);
+  });
+
+  it('reports storage-unavailable events with closed details and preserves grouping message', () => {
+    reportWalletStorageUnavailable('sdk_indexeddb_failure', {
+      kind: 'quota',
+      phase: 'write',
+      site: 'sdk_on_failure'
+    });
+    reportWalletStorageUnavailable('dexie_storage_error', {
+      kind: 'io',
+      site: 'dexie_middleware',
+      storageOwner: 'wallet_transactions',
+      storageOperation: 'mutate'
+    });
+    expect(captureCrash).toHaveBeenCalledTimes(2);
+    const [sdkError] = jest.mocked(captureCrash).mock.calls[0]!;
+    const [dexieError] = jest.mocked(captureCrash).mock.calls[1]!;
+    expect((sdkError as Error).message).toBe('Wallet storage unavailable: sdk_indexeddb_failure');
+    expect(snapshotCrashDiagnostics(sdkError)).toEqual({
+      storageFailureReason: 'sdk_indexeddb_failure',
+      storageFailureKind: 'quota',
+      storageFailurePhase: 'write',
+      storageFailureSite: 'sdk_on_failure'
+    });
+    expect((dexieError as Error).message).toBe('Wallet storage unavailable: dexie_storage_error');
+    expect(snapshotCrashDiagnostics(dexieError)).toEqual({
+      storageFailureReason: 'dexie_storage_error',
+      storageFailureKind: 'io',
+      storageFailureSite: 'dexie_middleware',
+      storageOwner: 'wallet_transactions',
+      storageOperation: 'mutate'
+    });
+  });
+
+  it('normalizes invalid detail values, drops incompatible owner/op pairs, and reads each detail once', () => {
+    let kindReads = 0;
+    const rawAccount = 'mtst1aqsjql4cyylvpu2d2cwpxumpvvw5depe';
+    const rawDigest = '0x' + 'ab'.repeat(32);
+    const hostileDetails = {
+      get kind() {
+        kindReads++;
+        return `${rawAccount} 1234567890` as never;
+      },
+      phase: `/Users/alice/${rawDigest}` as never,
+      site: 'dexie_storage_error_raw' as never,
+      storageOwner: 'wallet_database' as const,
+      storageOperation: 'get' as const
+    };
+    reportWalletStorageUnavailable('dexie_storage_error', hostileDetails);
+    expect(captureCrash).toHaveBeenCalledTimes(1);
+    expect(kindReads).toBe(1);
+    const [error] = jest.mocked(captureCrash).mock.calls[0]!;
+    const snapshot = snapshotCrashDiagnostics(error);
+    expect(snapshot).toEqual({
+      storageFailureReason: 'dexie_storage_error',
+      storageFailureKind: 'unknown',
+      storageFailurePhase: 'unknown',
+      storageFailureSite: 'unknown'
+    });
+    const serialized = JSON.stringify(snapshot);
+    expect(serialized).not.toContain(rawAccount);
+    expect(serialized).not.toContain(rawDigest);
+    expect(serialized).not.toContain('1234567890');
+    expect(serialized).not.toContain('/Users/alice');
+  });
+
+  it('keeps the rate-limit key scoped to storageFailureReason even when details differ', () => {
+    reportWalletStorageUnavailable('sdk_indexeddb_failure', { kind: 'quota', phase: 'write', site: 'sdk_on_failure' });
+    reportWalletStorageUnavailable('sdk_indexeddb_failure', { kind: 'io', phase: 'read', site: 'sync_notes_read' });
+    expect(captureCrash).toHaveBeenCalledTimes(1);
   });
 
   it('reports storage-unavailable events with closed reason and no stack or cause', () => {

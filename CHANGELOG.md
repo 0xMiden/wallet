@@ -2,6 +2,8 @@
 
 ## 1.19.8 (TBD)
 
+- [FIX][all] Attach closed-enum `storageFailureKind`, `storageFailurePhase`, `storageFailureSite`, and compatible `storageOwner`/`storageOperation` diagnostics on `WalletStorageDiagnostic` storage-unavailable reports across SDK `onFailure`, notes read, recovery capture, and Dexie middleware/open/generation paths without changing Sentry grouping or forwarding error names or raw error text.
+
 - [FIX][swap] Claim the payout of a filled private swap that the SDK stored as an unverified note: the wallet imports the note again with its inclusion proof, retries with a backoff, and shows the state on the swap receipt with a Retry once the automatic retries stop. After a restore from the encrypted backup, the wallet rebuilds the payouts of a private order from the backed-up order note and the attachments on the network, and imports them so they can be accepted. The same search gets the payout of a private order whose local apply failed after its submit, which the SDK never tracked.
 - [FIX][all] Omit the nested `proof wait` clause when formatting a prior `submit_rejected` (`node expired`) error inside a `never_committed; rule expired` verdict so Sentry reports carry one authoritative `proof wait` bucket instead of `proof wait unavailable; proof wait <bucket>`.
 - [FIX][extension] Initialize WASM before canonicalizing account IDs in `rebuildWalletStorage()` so cold MV3 service workers no longer fail wallet storage recovery at `account_verify` with mismatched bech32 and hex IDs.
