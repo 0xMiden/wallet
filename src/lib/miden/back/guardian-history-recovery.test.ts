@@ -42,6 +42,7 @@ import {
 import type { GuardianHistoryNote } from '../sdk/guardian-history';
 import { WasmClientPoisonedError } from '../sdk/wasm-client-poison';
 import { recoveredSwapOrderRef } from '../swap/recovered-order';
+import { currentGuardianRecoveryEndpointEpoch, retireGuardianRecoveriesForEndpointChange } from '../sync-backoff';
 
 jest.mock('@openzeppelin/guardian-client', () => ({
   GuardianHttpClient: class {
@@ -82,9 +83,15 @@ const mockInitBridgeConfig = jest.fn(async () => undefined);
 jest.mock('lib/remote-config/runtime', () => ({ initBridgeConfig: () => mockInitBridgeConfig() }));
 let mockEffectiveNetwork = 'testnet';
 const mockProvenBadgeNetwork = jest.fn<string | undefined, []>(() => 'testnet');
+let mockEndpointState: { override: { rpcUrl: string } | null; feeFaucetId: string | undefined } | undefined;
 jest.mock('lib/miden-chain/effective-endpoints', () => ({
   getEffectiveNetworkName: () => mockEffectiveNetwork,
-  provenBadgeNetwork: () => mockProvenBadgeNetwork()
+  provenBadgeNetwork: () => mockProvenBadgeNetwork(),
+  getEndpointState: () => mockEndpointState ?? { override: null, feeFaucetId: undefined },
+  sameEndpointState: (
+    a: { override: { rpcUrl: string } | null; feeFaucetId: string | undefined },
+    b: { override: { rpcUrl: string } | null; feeFaucetId: string | undefined }
+  ) => a.feeFaucetId === b.feeFaucetId && a.override?.rpcUrl === b.override?.rpcUrl
 }));
 // The node a terminal fee answer came from: the effective RPC URL and network name.
 let mockFeeScope = 'rpc-a|testnet';
@@ -159,6 +166,7 @@ beforeEach(async () => {
   jest.clearAllMocks();
   mockProvenBadgeNetwork.mockReturnValue('testnet');
   mockEffectiveNetwork = 'testnet';
+  mockEndpointState = { override: null, feeFaucetId: undefined };
   forgetUnsupportedHistorySources();
   mockFeeScope = 'rpc-a|testnet';
   await transactions.clear();
@@ -3071,5 +3079,137 @@ describe('own operator across a renamed host', () => {
     expect(createClient.mock.calls.map(call => call[1])).not.toContain(newHost);
     expect(result.sourceFailures).toBeGreaterThanOrEqual(1);
     expect(result.deferredSources).toBe(0);
+  });
+});
+
+describe('endpoint override reloads', () => {
+  it('forwards publicScope on live history progress checkpoints', async () => {
+    const scope = 'cd'.repeat(32);
+    await recoverGuardianHistory(account, {
+      createClient,
+      shouldYield,
+      generation: await storedGeneration(),
+      publicScope: scope
+    });
+
+    expect(reportGuardianNoteRecoveryProgress).toHaveBeenCalledWith(
+      expect.objectContaining({ step: 'history', publicScope: scope })
+    );
+  });
+
+  it('returns deferred without calling createClient when context.endpointEpoch is already stale', async () => {
+    const staleEpoch = currentGuardianRecoveryEndpointEpoch();
+    retireGuardianRecoveriesForEndpointChange();
+
+    const result = await recoverGuardianHistory(account, {
+      createClient,
+      shouldYield,
+      generation: await storedGeneration(),
+      endpointEpoch: staleEpoch
+    });
+
+    expect(result).toEqual({ deferred: true, sourceFailures: 0, restored: 0, deferredSources: 0 });
+    expect(createClient).not.toHaveBeenCalled();
+  });
+
+  it('clears remembered unsupported exclusions after an endpoint epoch bump without a lock', async () => {
+    const client = source('https://one', []);
+    jest.spyOn(client, 'getDeltaHistory').mockRejectedValue(new GuardianHttpError(404, 'Not Found', 'missing'));
+    await run();
+
+    createClient.mockClear();
+    await run();
+    expect(createClient.mock.calls.map(call => call[1])).not.toContain('https://one');
+
+    retireGuardianRecoveriesForEndpointChange();
+    createClient.mockClear();
+    await run();
+    expect(createClient.mock.calls.map(call => call[1])).toContain('https://one');
+  });
+
+  it('defers and skips saving checkpoint or recording exclusion when epoch bumps during getDeltaHistory', async () => {
+    const client = source('https://one', []);
+    jest.spyOn(client, 'getDeltaHistory').mockImplementationOnce(async () => {
+      retireGuardianRecoveriesForEndpointChange();
+      throw new GuardianHttpError(404, 'Not Found', 'missing');
+    });
+    const saveSpy = jest.mocked(saveGuardianHistoryCheckpoint);
+    saveSpy.mockClear();
+
+    const result = await run();
+    expect(result).toEqual({ deferred: true, sourceFailures: 0, restored: 0, deferredSources: 0 });
+    expect(saveSpy).not.toHaveBeenCalled();
+
+    // The next run on the new epoch must still query https://one.
+    source('https://one', [{ entries: [] }]);
+    createClient.mockClear();
+    await run();
+    expect(createClient.mock.calls.map(call => call[1])).toContain('https://one');
+  });
+
+  it('defers when epoch bumps while saveGuardianHistoryCheckpoint is in flight without recording exclusion', async () => {
+    const client = source('https://one', []);
+    jest.spyOn(client, 'getDeltaHistory').mockRejectedValueOnce(new GuardianHttpError(404, 'Not Found', 'missing'));
+    const actualStorage =
+      jest.requireActual<typeof import('../guardian/history-storage')>('../guardian/history-storage');
+    jest.mocked(saveGuardianHistoryCheckpoint).mockImplementationOnce(async (generation, checkpoint) => {
+      retireGuardianRecoveriesForEndpointChange();
+      return actualStorage.saveGuardianHistoryCheckpoint(generation, checkpoint);
+    });
+
+    const result = await run();
+    expect(result).toEqual({ deferred: true, sourceFailures: 0, restored: 0, deferredSources: 0 });
+
+    source('https://one', [{ entries: [] }]);
+    createClient.mockClear();
+    await run();
+    expect(createClient.mock.calls.map(call => call[1])).toContain('https://one');
+  });
+
+  it('defers when endpoint state changes on the same network without an epoch bump', async () => {
+    const client = source('https://one', []);
+    jest.spyOn(client, 'getDeltaHistory').mockImplementationOnce(async () => {
+      mockEndpointState = { override: { rpcUrl: 'https://other.example/rpc' }, feeFaucetId: undefined };
+      return { entries: [entry(2)] };
+    });
+
+    const result = await run();
+    expect(result.deferred).toBe(true);
+    expect(result.sourceFailures).toBe(0);
+    expect(await transactions.count()).toBe(0);
+  });
+
+  it('defers cleanly when epoch bumps during the initial progress write', async () => {
+    jest.mocked(reportGuardianNoteRecoveryProgress).mockImplementationOnce(async () => {
+      retireGuardianRecoveriesForEndpointChange();
+    });
+
+    const result = await run();
+    expect(result).toEqual({ deferred: true, sourceFailures: 0, restored: 0, deferredSources: 0 });
+    expect(createClient).not.toHaveBeenCalled();
+  });
+
+  it('defers without recording invalid-data exclusion when epoch bumps during getDelta', async () => {
+    const client = source('https://one', [{ entries: [entry(2)] }]);
+    jest.spyOn(client, 'getDelta').mockImplementationOnce(async () => {
+      retireGuardianRecoveriesForEndpointChange();
+      return {
+        accountId: 'account',
+        nonce: 2,
+        prevCommitment: '',
+        newCommitment: 'commitment-2',
+        deltaPayload: { signatures: [] } as unknown as DeltaObject['deltaPayload'],
+        status: { status: 'canonical', timestamp },
+        metadata: { proposal: { proposalType: 'swap' } }
+      };
+    });
+
+    const result = await run();
+    expect(result).toEqual({ deferred: true, sourceFailures: 0, restored: 0, deferredSources: 0 });
+
+    source('https://one', [{ entries: [] }]);
+    createClient.mockClear();
+    await run();
+    expect(createClient.mock.calls.map(call => call[1])).toContain('https://one');
   });
 });

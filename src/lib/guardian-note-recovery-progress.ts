@@ -74,8 +74,8 @@ export type GuardianNoteRecoveryProgress = {
    */
   historyGeneration?: string;
   /**
-   * Hash of the endpoint a `public` checkpoint was written against. Absent on every other step.
-   * A retry resumes a public watermark only when this equals the current endpoint's scope.
+   * Hash of the endpoint a `public`, `history` or `history-partial` checkpoint was written against.
+   * Absent on every other step. A retry resumes any of them only when this equals the current endpoint's scope.
    */
   publicScope?: string;
 };
@@ -93,6 +93,7 @@ function normalizeEntry(value: unknown): GuardianNoteRecoveryProgress | null {
   const operator = Reflect.get(value, 'operator');
   const historyGeneration = Reflect.get(value, 'historyGeneration');
   const publicScope = Reflect.get(value, 'publicScope');
+  const scopesPublic = step === 'public' || step === 'history' || step === 'history-partial';
   return {
     accountId,
     step,
@@ -104,8 +105,7 @@ function normalizeEntry(value: unknown): GuardianNoteRecoveryProgress | null {
     updatedAt: numberOrUndefined(Reflect.get(value, 'updatedAt')),
     sourcesClean: Reflect.get(value, 'sourcesClean') === true ? true : undefined,
     historyGeneration: typeof historyGeneration === 'string' ? historyGeneration : undefined,
-    publicScope:
-      step === 'public' && typeof publicScope === 'string' && publicScope.length > 0 ? publicScope : undefined
+    publicScope: scopesPublic && typeof publicScope === 'string' && publicScope.length > 0 ? publicScope : undefined
   };
 }
 

@@ -23,6 +23,7 @@ import {
 import * as Actions from 'lib/miden/back/actions';
 import { APPROVAL_CONFIRMATION_TYPES } from 'lib/miden/back/approval-confirmation';
 import { intercom, PublicError } from 'lib/miden/back/defaults';
+import { releaseGuardianRecoveriesOnEndpointChange } from 'lib/miden/back/guardian-recovery';
 import {
   acknowledgeRecoveryImportStart,
   getOpRecoveryVault,
@@ -1161,6 +1162,7 @@ async function processRequest(req: WalletRequest, _port: Runtime.Port): Promise<
       //     probes before it rebinds the account, so the loop's check lands after the write. An
       //     endpoint save never moves `guardianEpoch` either, so the epoch CAS cannot see it.
       retireGuardianWritesForEndpointChange();
+      releaseGuardianRecoveriesOnEndpointChange();
       await resetMidenClient();
       primeNativeAssetId();
       await reloadOffscreenEndpointOverrides();

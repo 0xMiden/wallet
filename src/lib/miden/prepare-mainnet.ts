@@ -1,4 +1,5 @@
 import { request } from 'lib/miden/front';
+import { retireGuardianRecoveriesForEndpointChange } from 'lib/miden/sync-backoff';
 import {
   applyEndpointOverride,
   buildNetworkChoiceOverride,
@@ -25,6 +26,7 @@ async function refreshMainnetRealm(): Promise<void> {
   if (isExtension()) {
     await request({ type: WalletMessageType.ReloadEndpointOverridesRequest });
   } else {
+    retireGuardianRecoveriesForEndpointChange();
     const { resetMidenClient } = await import('lib/miden/sdk/miden-client');
     await resetMidenClient();
   }

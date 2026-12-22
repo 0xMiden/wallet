@@ -17,6 +17,10 @@ import { canonicalWalletAccountId } from 'lib/miden/sdk/helpers';
 import { withWasmClientLock } from 'lib/miden/sdk/miden-client';
 import { isPipelineKillLink } from 'lib/miden/sdk/sdk-error-code';
 import { isWasmClientPoisonedError } from 'lib/miden/sdk/wasm-client-poison';
+import {
+  currentGuardianRecoveryEndpointEpoch,
+  retireGuardianRecoveriesForEndpointChange
+} from 'lib/miden/sync-backoff';
 import { getAllUncompletedTransactions, isRotationAwaitingFunding } from 'lib/miden/transaction/get';
 import {
   getEffectiveRpcUrl,
@@ -152,7 +156,26 @@ function deferAbortedOp(result: GuardianPendingNoteRecoveryResult, error: unknow
 /** The shortest time between two reads of the in-flight transaction queue during the history pass. */
 const HISTORY_QUEUE_READ_INTERVAL_MS = 1000;
 
-async function shouldYield(): Promise<'wallet locked' | 'transaction in flight' | null> {
+function endpointChanged(expectedEpoch?: number, expectedEndpoints?: EndpointState): boolean {
+  if (expectedEpoch !== undefined && currentGuardianRecoveryEndpointEpoch() !== expectedEpoch) return true;
+  if (expectedEndpoints !== undefined && !sameEndpointState(expectedEndpoints, getEndpointState())) return true;
+  return false;
+}
+
+async function clearProgressIfSameGeneration(accountId: string, generation: string): Promise<void> {
+  try {
+    if ((await readGuardianHistoryGeneration()) !== generation) return;
+  } catch {
+    return;
+  }
+  await clearGuardianNoteRecoveryProgress(accountId);
+}
+
+async function shouldYield(
+  endpointEpoch?: number,
+  endpoints?: EndpointState
+): Promise<'endpoint changed' | 'wallet locked' | 'transaction in flight' | null> {
+  if (endpointChanged(endpointEpoch, endpoints)) return 'endpoint changed';
   if (isWalletLocked()) return 'wallet locked';
   try {
     if (!(await isSafeToRunNow())) return 'transaction in flight';
@@ -161,6 +184,7 @@ async function shouldYield(): Promise<'wallet locked' | 'transaction in flight' 
     // that is otherwise making progress.
     console.warn('[GuardianRecovery] Could not check for live transactions mid-run; continuing:', error);
   }
+  if (endpointChanged(endpointEpoch, endpoints)) return 'endpoint changed';
   return null;
 }
 
@@ -429,22 +453,20 @@ function resumePointFor(
   // notes pass, so its retry skips straight to history; `history-failed` is
   // terminal and never resumed.
   if (progress.historyGeneration !== historyGeneration) return null;
+  // A public, history or history-partial checkpoint resumes only for the endpoint that wrote it.
+  // An absent or different scope starts over cleanly.
+  if (publicScope === undefined || progress.publicScope !== publicScope) return null;
   if (progress.step === 'history' || progress.step === 'history-partial') return { step: 'history' };
-  // A public watermark resumes only for the endpoint that wrote it. An absent or different scope starts over.
-  if (
-    progress.step !== 'public' ||
-    progress.syncedToBlock === undefined ||
-    publicScope === undefined ||
-    progress.publicScope !== publicScope
-  ) {
-    return null;
-  }
+  if (progress.step !== 'public' || progress.syncedToBlock === undefined) return null;
   return { step: 'public', block: progress.syncedToBlock };
 }
 
 export async function recoverPendingNotes(
   account: WalletAccount,
-  historyGeneration: string
+  historyGeneration: string,
+  startEndpointEpoch = currentGuardianRecoveryEndpointEpoch(),
+  startEndpoints = getEndpointState(),
+  startRpcUrl = getEffectiveRpcUrl()
 ): Promise<GuardianPendingNoteRecoveryResult> {
   const result: GuardianPendingNoteRecoveryResult = {
     proposalNotes: 0,
@@ -458,10 +480,10 @@ export async function recoverPendingNotes(
   // whether there is anything to resume from. Null until the public step runs.
   let checkpointedBlock: number | null = null;
   // The same endpoint must own the selected cursor and every subsequent public read.
-  const phase = { generation: historyGeneration, endpoints: getEndpointState() };
-  const publicScope = publicBackfillScope(phase.endpoints, getEffectiveRpcUrl());
+  const phase = { generation: historyGeneration, endpoints: startEndpoints };
+  const publicScope = publicBackfillScope(phase.endpoints, startRpcUrl);
   const assertPublicPhase = (generation: string) => {
-    if (generation !== phase.generation || !sameEndpointState(phase.endpoints, getEndpointState())) {
+    if (generation !== phase.generation || endpointChanged(startEndpointEpoch, startEndpoints)) {
       throw recoveryContextReplaced();
     }
   };
@@ -476,6 +498,10 @@ export async function recoverPendingNotes(
     );
   } catch (error) {
     console.warn(`[GuardianRecovery] Could not read the checkpoint for ${account.publicKey}; starting over:`, error);
+  }
+  if (endpointChanged(startEndpointEpoch, startEndpoints)) {
+    result.deferred = true;
+    return result;
   }
   const resumeFromBlock = resume?.step === 'public' ? resume.block : null;
   console.log(
@@ -504,6 +530,10 @@ export async function recoverPendingNotes(
     // account's entry from `public` or `history` back to `transport` and lose the
     // very checkpoint being resumed from.
     if (resume === null) {
+      if (endpointChanged(startEndpointEpoch, startEndpoints)) {
+        result.deferred = true;
+        return result;
+      }
       await reportGuardianNoteRecoveryProgress({ accountId: account.publicKey, step: 'transport' });
     }
     try {
@@ -514,11 +544,15 @@ export async function recoverPendingNotes(
         console.warn(`[GuardianRecovery] Transport drain aborted with the offscreen realm for ${account.publicKey}`);
         return result;
       }
+      if (endpointChanged(startEndpointEpoch, startEndpoints)) {
+        result.deferred = true;
+        return result;
+      }
       result.sourceFailures++;
       console.warn(`[GuardianRecovery] Private-note transport drain failed for ${account.publicKey}:`, error);
     }
 
-    const yieldedBeforeProposals = await shouldYield();
+    const yieldedBeforeProposals = await shouldYield(startEndpointEpoch, startEndpoints);
     if (yieldedBeforeProposals) {
       result.deferred = true;
       console.warn(`[GuardianRecovery] Yielding (${yieldedBeforeProposals}) before proposals for ${account.publicKey}`);
@@ -533,6 +567,10 @@ export async function recoverPendingNotes(
     // pass having been failure-free — see `resumePointFor`.
     if (resume === null) {
       // Source 2: notes embedded in pending consume proposals.
+      if (endpointChanged(startEndpointEpoch, startEndpoints)) {
+        result.deferred = true;
+        return result;
+      }
       await reportGuardianNoteRecoveryProgress({ accountId: account.publicKey, step: 'proposals' });
       try {
         context = await createGuardianClientContext(account);
@@ -549,16 +587,24 @@ export async function recoverPendingNotes(
           );
           return result;
         }
+        if (endpointChanged(startEndpointEpoch, startEndpoints)) {
+          result.deferred = true;
+          return result;
+        }
         result.sourceFailures++;
         console.warn(`[GuardianRecovery] Guardian client setup failed for ${account.publicKey}:`, error);
       }
       if (context) {
         const payload = await fetchProposalNotePayload(account, context);
+        if (endpointChanged(startEndpointEpoch, startEndpoints)) {
+          result.deferred = true;
+          return result;
+        }
         if (payload.proposalFetchFailed) result.sourceFailures++;
         // Batched so no single op holds the WASM mutex for the whole payload.
         for (let start = 0; start < payload.proposalNoteBytes.length; start += PROPOSAL_IMPORT_BATCH_SIZE) {
           const batch = payload.proposalNoteBytes.slice(start, start + PROPOSAL_IMPORT_BATCH_SIZE);
-          const yielded = await shouldYield();
+          const yielded = await shouldYield(startEndpointEpoch, startEndpoints);
           if (yielded) {
             result.deferred = true;
             console.warn(`[GuardianRecovery] Yielding (${yielded}) mid-proposal-import for ${account.publicKey}`);
@@ -576,8 +622,16 @@ export async function recoverPendingNotes(
               );
               return result;
             }
+            if (endpointChanged(startEndpointEpoch, startEndpoints)) {
+              result.deferred = true;
+              return result;
+            }
             result.sourceFailures++;
             console.warn(`[GuardianRecovery] Proposal note import failed for ${account.publicKey}:`, error);
+          }
+          if (endpointChanged(startEndpointEpoch, startEndpoints)) {
+            result.deferred = true;
+            return result;
           }
           // Re-stamped per batch, not per phase: the record ages out after
           // GUARDIAN_NOTE_RECOVERY_PROGRESS_STALE_MS, and the whole proposal
@@ -586,6 +640,10 @@ export async function recoverPendingNotes(
           await reportGuardianNoteRecoveryProgress({ accountId: account.publicKey, step: 'proposals' });
         }
         createdAtSeconds = await fetchAccountCreatedAtSeconds(account, context);
+        if (endpointChanged(startEndpointEpoch, startEndpoints)) {
+          result.deferred = true;
+          return result;
+        }
       }
     }
 
@@ -648,7 +706,7 @@ export async function recoverPendingNotes(
         }
         while (pending.length > 0) {
           const [blockFrom, blockTo, noteOffset] = pending.shift()!;
-          const yielded = await shouldYield();
+          const yielded = await shouldYield(startEndpointEpoch, startEndpoints);
           if (yielded) {
             result.deferred = true;
             console.warn(`[GuardianRecovery] Yielding (${yielded}) mid-backfill for ${account.publicKey}`);
@@ -740,7 +798,7 @@ export async function recoverPendingNotes(
       }
     }
 
-    const yieldedBeforeSync = await shouldYield();
+    const yieldedBeforeSync = await shouldYield(startEndpointEpoch, startEndpoints);
     if (yieldedBeforeSync) {
       result.deferred = true;
       console.warn(
@@ -750,10 +808,13 @@ export async function recoverPendingNotes(
     }
     if (resume?.step !== 'history') {
       const generation = await readGuardianHistoryGeneration();
-      if (generation !== phase.generation || !sameEndpointState(phase.endpoints, getEndpointState())) {
+      if (generation !== phase.generation || endpointChanged(startEndpointEpoch, startEndpoints)) {
         result.sourceFailures++;
         return result;
       }
+    } else if (endpointChanged(startEndpointEpoch, startEndpoints)) {
+      result.deferred = true;
+      return result;
     }
     await doSync(true);
     console.log(
@@ -770,7 +831,8 @@ export async function recoverPendingNotes(
     // nothing left to narrate, and a pass that failed a source must start over
     // (the record carries a watermark, not a failure count, so resuming past a
     // failed source could clear the pending flag over notes never imported).
-    if (result.deferred && result.sourceFailures === 0) {
+    const changed = endpointChanged(startEndpointEpoch, startEndpoints);
+    if (result.deferred && result.sourceFailures === 0 && !changed) {
       // Only the public step writes a resumable watermark, so a deferral before
       // it has nothing to resume from — saying otherwise sends whoever reads
       // this looking for a checkpoint that was never written.
@@ -781,16 +843,19 @@ export async function recoverPendingNotes(
             ? `[GuardianRecovery] Deferring ${account.publicKey} before the backfill; the next pass starts over`
             : `[GuardianRecovery] Keeping the checkpoint for ${account.publicKey} to resume from block ${checkpointedBlock}`
       );
+    } else if (changed) {
+      await clearProgressIfSameGeneration(account.publicKey, historyGeneration);
     } else {
       await clearGuardianNoteRecoveryProgress(account.publicKey);
     }
   }
 }
 
-/** A finished run's kept reservation: the wallet generation it belongs to, and whether a source failed. */
+/** A finished run's kept reservation: the wallet generation it belongs to, whether a source failed, and whether eviction stopped it. */
 interface KeptReservation {
   generation: string | undefined;
   failed: boolean;
+  evicted?: boolean;
 }
 
 /**
@@ -828,6 +893,29 @@ const reservations = new Map<string, KeptReservation | null>();
 /** Bumped by every lock, so a run that ends after one knows its entry is already due for release. */
 let lockEpoch = 0;
 
+/** Last observed endpoint epoch and state from `sync-backoff` and `effective-endpoints`. */
+let lastSyncedEndpointEpoch = currentGuardianRecoveryEndpointEpoch();
+let lastSyncedEndpointState = getEndpointState();
+
+/**
+ * Purges failed and lock-evicted reservations and resets per-session history
+ * source exclusions whenever an endpoint override change moved the shared
+ * endpoint epoch or effective endpoint state.
+ */
+function syncEndpointEpoch(): void {
+  const currentEpoch = currentGuardianRecoveryEndpointEpoch();
+  const currentEndpoints = getEndpointState();
+  if (currentEpoch === lastSyncedEndpointEpoch && sameEndpointState(currentEndpoints, lastSyncedEndpointState)) {
+    return;
+  }
+  lastSyncedEndpointEpoch = currentEpoch;
+  lastSyncedEndpointState = currentEndpoints;
+  for (const [publicKey, held] of reservations) {
+    if (held?.failed || held?.evicted) reservations.delete(publicKey);
+  }
+  forgetUnsupportedHistorySources();
+}
+
 /**
  * The backend's lock hook. Frees every account a failed source held, so the
  * provider offers it again after the next unlock, as the partial-history card
@@ -845,6 +933,16 @@ export function releaseGuardianRecoveriesOnLock(): void {
     if (held?.failed) reservations.delete(publicKey);
   }
   forgetUnsupportedHistorySources();
+}
+
+/**
+ * The backend's endpoint-change hook. Advances the recovery endpoint epoch so
+ * any in-flight run discards its reservation and stale checkpoint on exit, and
+ * clears prior failed/evicted reservations and history exclusions immediately.
+ */
+export function releaseGuardianRecoveriesOnEndpointChange(): void {
+  retireGuardianRecoveriesForEndpointChange();
+  syncEndpointEpoch();
 }
 
 /**
@@ -876,12 +974,20 @@ let recoveryQueue: Promise<void> = Promise.resolve();
  */
 export async function maybeStartGuardianRecovery(account: WalletAccount): Promise<boolean> {
   if (!account.guardianNoteRecoveryPending) return false;
+  syncEndpointEpoch();
   if (account.requiresHotKeyRotation && !(await notesPassDueBeforeRotation(account))) return false;
+  syncEndpointEpoch();
+  const gateEndpointEpoch = currentGuardianRecoveryEndpointEpoch();
+  const gateEndpoints = getEndpointState();
+  const gateRpcUrl = getEffectiveRpcUrl();
   const held = reservations.get(account.publicKey);
   if (held === null) return false;
   if (held !== undefined) {
     // Admission puts the reservation back in flight, which already reserves the slot for the run that follows.
-    if (!(await admitReplacedWallet(account.publicKey, held))) return false;
+    if (!(await admitReplacedWallet(account.publicKey, held))) {
+      syncEndpointEpoch();
+      return false;
+    }
   } else {
     // Reserve the slot BEFORE awaiting: concurrent requests for the same
     // account (popup + full page both mount the provider) would otherwise both
@@ -896,13 +1002,18 @@ export async function maybeStartGuardianRecovery(account: WalletAccount): Promis
     // is bound to the generation the gate judged, so a wallet imported since then answers 'replaced' and keeps its
     // own flag.
     const terminalGeneration = await terminalGuardianHistoryGeneration(account);
+    if (endpointChanged(gateEndpointEpoch, gateEndpoints)) {
+      reservations.delete(account.publicKey);
+      return false;
+    }
     if (terminalGeneration !== null) {
-      if ((await clearPendingFlag(account, terminalGeneration)) === 'cleared') {
-        keepReservation(account.publicKey, { generation: terminalGeneration, failed: false });
+      if ((await clearPendingFlag(account, terminalGeneration, gateEndpointEpoch, gateEndpoints)) === 'cleared') {
+        if (endpointChanged(gateEndpointEpoch, gateEndpoints)) reservations.delete(account.publicKey);
+        else keepReservation(account.publicKey, { generation: terminalGeneration, failed: false });
       }
       return false;
     }
-    if (!(await isSafeToRunNow())) {
+    if (!(await isSafeToRunNow()) || endpointChanged(gateEndpointEpoch, gateEndpoints)) {
       reservations.delete(account.publicKey);
       return false;
     }
@@ -918,7 +1029,9 @@ export async function maybeStartGuardianRecovery(account: WalletAccount): Promis
   // accounts. The `catch` is belt-and-braces — `runDetachedRecovery` swallows
   // its own errors, but a rejection here would short-circuit every later
   // `.then` and strand accounts that are already marked started.
-  recoveryQueue = recoveryQueue.then(() => runDetachedRecovery(account)).catch(() => {});
+  recoveryQueue = recoveryQueue
+    .then(() => runDetachedRecovery(account, gateEndpointEpoch, gateEndpoints, gateRpcUrl))
+    .catch(() => {});
   return true;
 }
 
@@ -964,7 +1077,9 @@ function keepReservation(publicKey: string, kept: KeptReservation): void {
 async function notesPassDueBeforeRotation(account: WalletAccount): Promise<boolean> {
   if (!(await isRotationAwaitingFunding(account.publicKey, account.hotKeyRotationRequest))) return false;
   const progress = await fetchGuardianNoteRecoveryProgress(account.publicKey);
-  return resumePointFor(account, progress, await readGuardianHistoryGeneration())?.step !== 'history';
+  const generation = await readGuardianHistoryGeneration();
+  const publicScope = publicBackfillScope(getEndpointState(), getEffectiveRpcUrl());
+  return resumePointFor(account, progress, generation, publicScope)?.step !== 'history';
 }
 
 /**
@@ -984,11 +1099,17 @@ async function isSafeToRunNow(): Promise<boolean> {
  * and a later unlock or backend start retries. Every source is idempotent
  * (imports and syncs, no destructive step).
  */
-async function runDetachedRecovery(account: WalletAccount): Promise<void> {
+async function runDetachedRecovery(
+  account: WalletAccount,
+  startEndpointEpoch = currentGuardianRecoveryEndpointEpoch(),
+  startEndpoints = getEndpointState(),
+  startRpcUrl = getEffectiveRpcUrl()
+): Promise<void> {
+  const startPublicScope = publicBackfillScope(startEndpoints, startRpcUrl);
   // Re-check at the head of the queue, not just at kickoff: this entry may
   // have waited out another account's whole recovery, and the user can have
-  // locked the wallet or started a transaction in the meantime.
-  const yieldedAtTurn = await shouldYield();
+  // locked the wallet, started a transaction or switched endpoints in the meantime.
+  const yieldedAtTurn = await shouldYield(startEndpointEpoch, startEndpoints);
   if (yieldedAtTurn) {
     reservations.delete(account.publicKey);
     console.log(`[GuardianRecovery] Deferring recovery for ${account.publicKey} at its turn: ${yieldedAtTurn}`);
@@ -1004,9 +1125,10 @@ async function runDetachedRecovery(account: WalletAccount): Promise<void> {
     // Read once, first: the notes pass's resume point, every history write and the flag clear
     // all belong to the wallet this generation names.
     generation = await readGuardianHistoryGeneration();
-    const result = await recoverPendingNotes(account, generation);
+    const result = await recoverPendingNotes(account, generation, startEndpointEpoch, startEndpoints, startRpcUrl);
     if (result.deferred && result.evicted) {
-      keepReservation(account.publicKey, { generation, failed: false });
+      if (endpointChanged(startEndpointEpoch, startEndpoints)) reservations.delete(account.publicKey);
+      else keepReservation(account.publicKey, { generation, failed: false, evicted: true });
       console.warn(
         `[GuardianRecovery] Recovery for ${account.publicKey} deferred by a lock eviction; will resume on the next start`
       );
@@ -1034,19 +1156,34 @@ async function runDetachedRecovery(account: WalletAccount): Promise<void> {
     // notes passes until then. The release lets the provider start that pass
     // once the rotation lands.
     if (account.requiresHotKeyRotation) {
+      if (endpointChanged(startEndpointEpoch, startEndpoints)) {
+        reservations.delete(account.publicKey);
+        return;
+      }
       await reportGuardianNoteRecoveryProgress({
         accountId: account.publicKey,
         step: 'history',
         operator: resolveGuardianEndpoint(account),
         sourcesClean: true,
-        historyGeneration: generation
+        historyGeneration: generation,
+        publicScope: startPublicScope
       });
+      if (endpointChanged(startEndpointEpoch, startEndpoints)) {
+        await clearProgressIfSameGeneration(account.publicKey, generation);
+        reservations.delete(account.publicKey);
+        return;
+      }
       reservations.delete(account.publicKey);
       console.log(`[GuardianRecovery] Notes recovered for ${account.publicKey}; history waits for the key rotation`);
       return;
     }
     // Load backup receipts before the Guardian fills gaps in the account history.
     await restoreHistoryFromBackup();
+    if (endpointChanged(startEndpointEpoch, startEndpoints)) {
+      reservations.delete(account.publicKey);
+      console.log(`[GuardianRecovery] Deferring history recovery for ${account.publicKey}: endpoint changed`);
+      return;
+    }
     // History shares the seed-restore flag: the flag clears once every Guardian
     // source is read or history fails terminally, and a failed source retries
     // in the next session.
@@ -1058,32 +1195,53 @@ async function runDetachedRecovery(account: WalletAccount): Promise<void> {
     const history = await recoverGuardianHistory(account, {
       createClient: createGuardianClientContext,
       shouldYield: async () => {
+        if (endpointChanged(startEndpointEpoch, startEndpoints)) return 'endpoint changed';
         if (isWalletLocked()) return 'wallet locked';
         if (performance.now() - queueReadAt < HISTORY_QUEUE_READ_INTERVAL_MS) return queueVerdict;
-        const verdict = await shouldYield();
+        const verdict = await shouldYield(startEndpointEpoch, startEndpoints);
         queueReadAt = performance.now();
         queueVerdict = verdict === 'transaction in flight' ? verdict : null;
         return verdict;
       },
-      shouldYieldCheap: async () => (isWalletLocked() ? 'wallet locked' : queueVerdict),
-      generation
+      shouldYieldCheap: async () =>
+        endpointChanged(startEndpointEpoch, startEndpoints)
+          ? 'endpoint changed'
+          : isWalletLocked()
+            ? 'wallet locked'
+            : queueVerdict,
+      generation,
+      endpointEpoch: startEndpointEpoch,
+      endpointState: startEndpoints,
+      publicScope: startPublicScope
     });
     if (history.deferred && history.evicted) {
-      keepReservation(account.publicKey, { generation, failed: false });
+      if (endpointChanged(startEndpointEpoch, startEndpoints)) {
+        await clearProgressIfSameGeneration(account.publicKey, generation);
+        reservations.delete(account.publicKey);
+      } else {
+        keepReservation(account.publicKey, { generation, failed: false, evicted: true });
+      }
       console.warn(
         `[GuardianRecovery] Recovery for ${account.publicKey} deferred by a lock eviction; will resume on the next start`
       );
       return;
     }
     if (history.deferred) {
+      if (endpointChanged(startEndpointEpoch, startEndpoints)) {
+        await clearProgressIfSameGeneration(account.publicKey, generation);
+      }
       reservations.delete(account.publicKey);
       return;
     }
-    // A wallet replaced while the pass ran owns the record from here: no report, and no reservation held for it.
-    if (
+    // An endpoint change or wallet replacement while the pass ran owns the record from here:
+    // no report, no flag clear, and no reservation held for it.
+    const changed = endpointChanged(startEndpointEpoch, startEndpoints);
+    const replaced =
+      !changed &&
       (history.failed || history.sourceFailures > 0 || history.deferredSources > 0) &&
-      (await readGuardianHistoryGeneration()) !== generation
-    ) {
+      (await readGuardianHistoryGeneration()) !== generation;
+    if (changed || replaced) {
+      if (changed) await clearProgressIfSameGeneration(account.publicKey, generation);
       reservations.delete(account.publicKey);
       return;
     }
@@ -1096,8 +1254,17 @@ async function runDetachedRecovery(account: WalletAccount): Promise<void> {
         step: 'history-failed',
         restored: history.restored
       });
-      if ((await clearPendingFlag(account, generation)) === 'cleared') {
-        keepReservation(account.publicKey, { generation, failed: false });
+      if (endpointChanged(startEndpointEpoch, startEndpoints)) {
+        await clearProgressIfSameGeneration(account.publicKey, generation);
+        reservations.delete(account.publicKey);
+        return;
+      }
+      const outcome = await clearPendingFlag(account, generation, startEndpointEpoch, startEndpoints);
+      if (outcome === 'cleared') {
+        if (endpointChanged(startEndpointEpoch, startEndpoints)) reservations.delete(account.publicKey);
+        else keepReservation(account.publicKey, { generation, failed: false });
+      } else if (outcome === 'endpoint-changed') {
+        await clearProgressIfSameGeneration(account.publicKey, generation);
       }
       return;
     }
@@ -1111,16 +1278,27 @@ async function runDetachedRecovery(account: WalletAccount): Promise<void> {
         step: 'history-partial',
         restored: history.restored,
         sourcesClean: true,
-        historyGeneration: generation
+        historyGeneration: generation,
+        publicScope: startPublicScope
       });
+      if (endpointChanged(startEndpointEpoch, startEndpoints)) {
+        await clearProgressIfSameGeneration(account.publicKey, generation);
+      }
       return;
     }
     // Only a written flag ends the record. On 'retry' the history record this
     // run last wrote stays, so the next offer resumes at history instead of
     // re-running the notes backfill; on 'replaced' the new wallet owns it.
-    if ((await clearPendingFlag(account, generation)) !== 'cleared') return;
+    const outcome = await clearPendingFlag(account, generation, startEndpointEpoch, startEndpoints);
+    if (outcome !== 'cleared') {
+      if (outcome === 'endpoint-changed') {
+        await clearProgressIfSameGeneration(account.publicKey, generation);
+      }
+      return;
+    }
     await clearGuardianNoteRecoveryProgress(account.publicKey);
-    keepReservation(account.publicKey, { generation, failed: false });
+    if (endpointChanged(startEndpointEpoch, startEndpoints)) reservations.delete(account.publicKey);
+    else keepReservation(account.publicKey, { generation, failed: false });
   } catch (error) {
     failed = true;
     console.warn(`[GuardianRecovery] Detached pending-note recovery failed for ${account.publicKey}:`, error);
@@ -1136,15 +1314,18 @@ async function runDetachedRecovery(account: WalletAccount): Promise<void> {
           // A re-read that fails counts as unchanged: the finally must not throw.
         }
       }
-      // A lock that landed during the run, or during that read, would already have released a failed reservation,
-      // so this run releases itself. Nothing is awaited between these tests and the keep.
-      if (lockEpoch !== epoch || replaced) reservations.delete(account.publicKey);
-      else keepReservation(account.publicKey, { generation, failed: true });
+      // A lock or endpoint change that landed during the run, or during that read, would already have released
+      // a failed reservation, so this run releases itself. Nothing is awaited between these tests and the keep.
+      if (lockEpoch !== epoch || endpointChanged(startEndpointEpoch, startEndpoints) || replaced) {
+        reservations.delete(account.publicKey);
+      } else {
+        keepReservation(account.publicKey, { generation, failed: true });
+      }
     }
   }
 }
 
-type FlagClearOutcome = 'cleared' | 'retry' | 'replaced';
+type FlagClearOutcome = 'cleared' | 'retry' | 'replaced' | 'endpoint-changed';
 
 /**
  * The terminal write. Joins the accounts-list write queue: this is a
@@ -1164,7 +1345,12 @@ type FlagClearOutcome = 'cleared' | 'retry' | 'replaced';
  * when the history generation moved under the run: the wallet was replaced,
  * so nothing is written and the flag is the new wallet's.
  */
-async function clearPendingFlag(account: WalletAccount, generation: string): Promise<FlagClearOutcome> {
+async function clearPendingFlag(
+  account: WalletAccount,
+  generation: string,
+  expectedEndpointEpoch?: number,
+  expectedEndpoints?: EndpointState
+): Promise<FlagClearOutcome> {
   // An object, not a `let`: TypeScript narrows a `let` to its initializer and never sees the queued callback's writes.
   const state: { outcome: FlagClearOutcome } = { outcome: 'retry' };
   try {
@@ -1175,10 +1361,22 @@ async function clearPendingFlag(account: WalletAccount, generation: string): Pro
         console.warn(`[GuardianRecovery] Wallet locked before clearing the flag for ${account.publicKey}; will retry`);
         return;
       }
+      if (endpointChanged(expectedEndpointEpoch, expectedEndpoints)) {
+        state.outcome = 'endpoint-changed';
+        reservations.delete(account.publicKey);
+        console.warn(`[GuardianRecovery] Endpoints changed before clearing the flag for ${account.publicKey}`);
+        return;
+      }
       if ((await readGuardianHistoryGeneration()) !== generation) {
         state.outcome = 'replaced';
         reservations.delete(account.publicKey);
         console.warn(`[GuardianRecovery] The wallet changed before clearing the flag for ${account.publicKey}`);
+        return;
+      }
+      if (endpointChanged(expectedEndpointEpoch, expectedEndpoints)) {
+        state.outcome = 'endpoint-changed';
+        reservations.delete(account.publicKey);
+        console.warn(`[GuardianRecovery] Endpoints changed before clearing the flag for ${account.publicKey}`);
         return;
       }
       const updated = await vault.setGuardianNoteRecoveryPending(account.publicKey, false);

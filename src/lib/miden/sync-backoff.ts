@@ -118,6 +118,18 @@ export function currentGuardianWriteGeneration(): number {
   return guardianWriteGeneration;
 }
 
+let guardianRecoveryEndpointEpoch = 0;
+
+/** Retire failed or evicted guardian recoveries decided against the endpoints the realm has just left. */
+export function retireGuardianRecoveriesForEndpointChange(): void {
+  guardianRecoveryEndpointEpoch += 1;
+}
+
+/** The endpoint epoch captured when a recovery starts or checks whether a kept failure/eviction belongs to a prior endpoint. */
+export function currentGuardianRecoveryEndpointEpoch(): number {
+  return guardianRecoveryEndpointEpoch;
+}
+
 /**
  * Probe cadence once the fuse has blown (issue #777) — a STRETCH, not a stop.
  *
