@@ -59,6 +59,14 @@ import { PROOF_WAIT_AVAILABILITIES } from './proof-wait-availability-diagnostics
 import { PROPOSAL_CREATE_APIS, PROPOSAL_CREATE_WIRE_FAMILIES } from './proposal-create-diagnostics';
 import { PURCHASE_BUILD_REASONS } from './purchase-build-diagnostics';
 import {
+  REAP_AGE_BUCKETS,
+  REAP_FURTHEST_STAGES,
+  REAP_GUARDIAN_CANDIDATES,
+  REAP_MAY_HAVE_SUBMITTED,
+  REAP_START_RELATIONS,
+  REAP_TRIGGERS
+} from './reap-start-diagnostics';
+import {
   RELAY_CONNECTIVITY,
   RELAY_FAILURE_BUCKETS,
   RELAY_SERVICE,
@@ -401,4 +409,39 @@ it('documents the exact retry notice origins', () => {
   expect(new Set(listedAfter(crashReportPolicy(), 'retryNoticeOrigin'))).toEqual(
     new Set(['history_primary', 'history_earn_receive', 'history_payback', 'status_screen'])
   );
+});
+
+const closedTerminalPolicy = (): string => {
+  const policy = readFileSync(join(__dirname, '..', '..', '..', 'docs/privacy/index.md'), 'utf8');
+  return policy.slice(policy.indexOf('### Closed terminal transaction observations'));
+};
+
+it.each<[string, readonly string[]]>([
+  ['reapStartRelation', REAP_START_RELATIONS],
+  ['reapTrigger', REAP_TRIGGERS],
+  ['reapAgeBucket', REAP_AGE_BUCKETS],
+  ['reapFurthestStage', REAP_FURTHEST_STAGES],
+  ['reapGuardianCandidate', REAP_GUARDIAN_CANDIDATES],
+  ['reapMayHaveSubmitted', REAP_MAY_HAVE_SUBMITTED]
+])('documents the exact closed stuck-reap values for %s', (field, values) => {
+  expect(new Set(listedAfter(closedTerminalPolicy(), field))).toEqual(new Set(values));
+});
+
+it('keeps closed stuck-reap names and values clear of Sentry default scrub patterns', () => {
+  const sensitive = /auth|token|secret|password|passwd|pwd|credential|api_?key|private_?key|bearer|session/i;
+  const sent = [
+    'reapStartRelation',
+    'reapTrigger',
+    'reapAgeBucket',
+    'reapFurthestStage',
+    'reapGuardianCandidate',
+    'reapMayHaveSubmitted',
+    ...REAP_START_RELATIONS,
+    ...REAP_TRIGGERS,
+    ...REAP_AGE_BUCKETS,
+    ...REAP_FURTHEST_STAGES,
+    ...REAP_GUARDIAN_CANDIDATES,
+    ...REAP_MAY_HAVE_SUBMITTED
+  ];
+  expect(sent.filter(text => sensitive.test(text))).toEqual([]);
 });
