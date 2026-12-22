@@ -2998,8 +2998,43 @@ describe('endpoint override reloads and checkpoint scoping', () => {
     await drainDetachedRun();
   });
 
-  it('clears stale history-failed card when wallet locks and endpoint changes before clearPendingFlag runs', async () => {
+  it('clears stale history-failed card when endpoint changes immediately after reporting history-failed', async () => {
     const account = pendingAccount({ coldPublicKey: '0xcold' });
+    const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    jest.mocked(recoverGuardianHistory).mockResolvedValueOnce({
+      deferred: false,
+      sourceFailures: 1,
+      restored: 0,
+      failed: true,
+      deferredSources: 0
+    });
+    mockReportProgress.mockImplementation(async progress => {
+      if (progress.step === 'history-failed') {
+        releaseGuardianRecoveriesOnEndpointChange();
+      }
+    });
+    try {
+      await maybeStartGuardianRecovery(account);
+      await drainDetachedRun();
+
+      expect(setPendingFlag).not.toHaveBeenCalled();
+      expect(warnSpy).not.toHaveBeenCalledWith(expect.stringContaining('Endpoints changed before clearing the flag'));
+      expect(mockClearProgress).toHaveBeenCalledTimes(2);
+    } finally {
+      mockReportProgress.mockReset();
+      warnSpy.mockRestore();
+    }
+  });
+
+  it('clears stale history-failed card when endpoint changes after clearPendingFlag sees wallet locked', async () => {
+    const account = pendingAccount({ coldPublicKey: '0xcold' });
+    let sawLocked = false;
+    const warnSpy = jest.spyOn(console, 'warn').mockImplementation(message => {
+      if (String(message).includes('Wallet locked before clearing the flag')) {
+        sawLocked = true;
+        releaseGuardianRecoveriesOnEndpointChange();
+      }
+    });
     jest.mocked(recoverGuardianHistory).mockResolvedValueOnce({
       deferred: false,
       sourceFailures: 1,
@@ -3010,17 +3045,18 @@ describe('endpoint override reloads and checkpoint scoping', () => {
     mockReportProgress.mockImplementation(async progress => {
       if (progress.step === 'history-failed') {
         locked();
-        releaseGuardianRecoveriesOnEndpointChange();
       }
     });
     try {
       await maybeStartGuardianRecovery(account);
       await drainDetachedRun();
 
+      expect(sawLocked).toBe(true);
       expect(setPendingFlag).not.toHaveBeenCalled();
       expect(mockClearProgress).toHaveBeenCalledTimes(2);
     } finally {
       mockReportProgress.mockReset();
+      warnSpy.mockRestore();
     }
   });
 
@@ -3238,6 +3274,53 @@ describe('endpoint override reloads and checkpoint scoping', () => {
     });
     expect(await recoverPendingNotes(account, 'gen-1')).toMatchObject({ deferred: true, sourceFailures: 0 });
   });
+
+  it('defers with sourceFailures 0 when endpoint changes and public backfill rejects with an ordinary error', async () => {
+    const account = pendingAccount({ coldPublicKey: '0xcold' });
+    mockProxy.resolveRecoveryScanRange.mockImplementationOnce(async () => {
+      releaseGuardianRecoveriesOnEndpointChange();
+      throw new Error('rpc reset');
+    });
+    expect(await recoverPendingNotes(account, 'gen-1')).toMatchObject({ deferred: true, sourceFailures: 0 });
+  });
+
+  it.each([false, true] as const)(
+    'clears stale progress when endpoint changes between recoverPendingNotes finally and deferred exit (evicted=%s)',
+    async evicted => {
+      const account = pendingAccount({ coldPublicKey: '0xcold' });
+      let flipped = false;
+      let evictedWarnCount = 0;
+      const logSpy = jest.spyOn(console, 'log').mockImplementation(message => {
+        if (!flipped && String(message).includes('Deferring ')) {
+          flipped = true;
+          releaseGuardianRecoveriesOnEndpointChange();
+        }
+      });
+      const warnSpy = jest.spyOn(console, 'warn').mockImplementation(message => {
+        if (String(message).includes('deferred by a lock eviction')) evictedWarnCount++;
+      });
+      mockProxy.drainPrivateNoteTransport.mockImplementationOnce(async () => {
+        if (evicted) throw new WasmClientPoisonedError('watchdog');
+        locked();
+        return { imported: 0, failures: 0, messages: 0, skipped: 0 } as never;
+      });
+      try {
+        await maybeStartGuardianRecovery(account);
+        await drainDetachedRun();
+
+        expect(flipped).toBe(true);
+        expect(evictedWarnCount).toBe(evicted ? 1 : 0);
+        expect(mockClearProgress).toHaveBeenCalledTimes(1);
+        expect(mockClearProgress).toHaveBeenCalledWith(account.publicKey);
+        unlocked();
+        await expect(maybeStartGuardianRecovery(account)).resolves.toBe(true);
+        await drainDetachedRun();
+      } finally {
+        logSpy.mockRestore();
+        warnSpy.mockRestore();
+      }
+    }
+  );
 
   it('defers with sourceFailures 0 when endpoint changes during pre-sync generation read', async () => {
     const account = pendingAccount({ coldPublicKey: '0xcold' });

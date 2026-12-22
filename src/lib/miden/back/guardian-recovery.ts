@@ -819,13 +819,13 @@ export async function recoverPendingNotes(
           console.warn(`[GuardianRecovery] Public backfill aborted with the offscreen realm for ${account.publicKey}`);
           return result;
         }
+        if (endpointChanged(fence)) {
+          result.deferred = true;
+          result.sourceFailures = 0;
+          return result;
+        }
         if (isRecoveryContextReplaced(error)) {
-          if (endpointChanged(fence)) {
-            result.deferred = true;
-            result.sourceFailures = 0;
-          } else {
-            result.sourceFailures++;
-          }
+          result.sourceFailures++;
           return result;
         }
         result.sourceFailures++;
@@ -1157,8 +1157,12 @@ async function runDetachedRecovery(account: WalletAccount, fence: EndpointFence)
     generation = await readGuardianHistoryGeneration();
     const result = await recoverPendingNotes(account, generation, fence);
     if (result.deferred && result.evicted) {
-      if (endpointChanged(fence)) reservations.delete(account.publicKey);
-      else keepReservation(account.publicKey, { generation, failed: false, evicted: true });
+      if (endpointChanged(fence)) {
+        await clearProgressIfSameGeneration(account.publicKey, generation);
+        reservations.delete(account.publicKey);
+      } else {
+        keepReservation(account.publicKey, { generation, failed: false, evicted: true });
+      }
       console.warn(
         `[GuardianRecovery] Recovery for ${account.publicKey} deferred by a lock eviction; will resume on the next start`
       );
@@ -1168,6 +1172,9 @@ async function runDetachedRecovery(account: WalletAccount, fence: EndpointFence)
       // Giving way is not a failing source: release the reservation so the
       // provider's poll restarts this account once the wallet is free again,
       // instead of waiting for the next backend start.
+      if (endpointChanged(fence)) {
+        await clearProgressIfSameGeneration(account.publicKey, generation);
+      }
       reservations.delete(account.publicKey);
       console.warn(`[GuardianRecovery] Recovery for ${account.publicKey} deferred; will be re-offered`);
       return;
