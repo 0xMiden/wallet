@@ -2017,4 +2017,144 @@ describe('cold MV3 service-worker WASM initialization during rebuildWalletStorag
     expect(mockGuardianGetState).not.toHaveBeenCalled();
     expect(mockReportWalletStorageRecoveryFailed).not.toHaveBeenCalled();
   });
+
+  it('recovers a public account without a journal in offscreen mode when WASM starts cold', async () => {
+    installColdWasmCanonicalizer();
+    mockRunsWasmInThisRealm = false;
+    mockSession.accounts = [{ ...testAccount, publicKey: coldPublicKey, isPublic: true }];
+    mockJournal.read.mockResolvedValue(undefined);
+    mockJournal.retain.mockImplementation(
+      async (update: (data: typeof retained) => typeof retained, assertCurrent: () => void) => {
+        assertCurrent();
+        return update({ accounts: [], notes: [], transfers: {}, limits: [] } as never);
+      }
+    );
+    mockProxyGetAccount.mockResolvedValueOnce(null);
+    mockProxyListRecoveryNoteFilesPage.mockImplementationOnce(async () => ({
+      files: [],
+      consumed: [],
+      nextCursor: null
+    }));
+    mockProxyImportPublicAccountBytes.mockResolvedValueOnce(u8ToB64(accountBytes));
+    mockProxyRestoreVerifiedRecoveryStore.mockImplementationOnce(async () => ({
+      verifiedAccounts: 1,
+      verifiedNotes: 0
+    }));
+    jest.mocked(Repo.readWalletStoreGeneration).mockResolvedValue(undefined);
+
+    await expect(rebuildWalletStorage()).resolves.toEqual({
+      verifiedAccounts: 1,
+      expectedAccounts: 1,
+      verifiedNotes: 0,
+      expectedNotes: 0
+    });
+
+    expect(mockGetWasmOrThrow.mock.invocationCallOrder[0]!).toBeLessThan(
+      mockCanonicalWalletAccountId.mock.invocationCallOrder[0]!
+    );
+    expect(readAccountChainStates).toHaveBeenCalledWith([coldHex]);
+    expect(mockProxyImportPublicAccountBytes).toHaveBeenCalledWith(coldHex, expect.any(Function));
+    expect(mockGetMidenClient).not.toHaveBeenCalled();
+    expect(mockWithWasmClientLock).not.toHaveBeenCalled();
+    expect(mockReportWalletStorageRecoveryFailed).not.toHaveBeenCalled();
+    const saved = await mockJournal.retain.mock.results[0]!.value;
+    expect(saved.accounts).toEqual([{ id: coldHex, state: u8ToB64(accountBytes) }]);
+  });
+
+  it('keeps a live verified account without a journal in offscreen mode when WASM starts cold', async () => {
+    installColdWasmCanonicalizer();
+    mockRunsWasmInThisRealm = false;
+    mockSession.accounts = [{ ...testAccount, publicKey: coldPublicKey, isPublic: false }];
+    mockJournal.read.mockResolvedValue(undefined);
+    mockJournal.retain.mockImplementation(
+      async (update: (data: typeof retained) => typeof retained, assertCurrent: () => void) => {
+        assertCurrent();
+        return update({ accounts: [], notes: [], transfers: {}, limits: [] } as never);
+      }
+    );
+    mockProxyGetAccount.mockResolvedValueOnce(coldState);
+    mockProxyListRecoveryNoteFilesPage.mockImplementationOnce(async () => ({
+      files: [],
+      consumed: [],
+      nextCursor: null
+    }));
+    jest.mocked(Repo.readWalletStoreGeneration).mockResolvedValue(undefined);
+
+    await expect(rebuildWalletStorage()).resolves.toEqual({
+      verifiedAccounts: 1,
+      expectedAccounts: 1,
+      verifiedNotes: 0,
+      expectedNotes: 0
+    });
+
+    expect(mockGetWasmOrThrow.mock.invocationCallOrder[0]!).toBeLessThan(
+      mockCanonicalWalletAccountId.mock.invocationCallOrder[0]!
+    );
+    expect(readAccountChainStates).toHaveBeenCalledWith([coldHex]);
+    expect(mockProxyImportPublicAccountBytes).not.toHaveBeenCalled();
+    expect(mockGuardianGetState).not.toHaveBeenCalled();
+    expect(mockGetMidenClient).not.toHaveBeenCalled();
+    expect(mockWithWasmClientLock).not.toHaveBeenCalled();
+    expect(mockReportWalletStorageRecoveryFailed).not.toHaveBeenCalled();
+  });
+
+  it('matches retained accounts and keeps canRestore consistent in offscreen mode when WASM starts cold', async () => {
+    installColdWasmCanonicalizer();
+    mockRunsWasmInThisRealm = false;
+    const coldRetained = {
+      ...retained,
+      accounts: [{ id: coldHex, state: u8ToB64(accountBytes) }]
+    };
+    mockSession.accounts = [{ ...testAccount, publicKey: coldPublicKey, isPublic: false }];
+    mockJournal.read.mockResolvedValue(coldRetained);
+    mockJournal.retain.mockImplementation(
+      async (update: (data: typeof coldRetained) => typeof coldRetained, assertCurrent: () => void) => {
+        assertCurrent();
+        return update(coldRetained);
+      }
+    );
+    mockProxyRestoreVerifiedRecoveryStore.mockImplementationOnce(async () => ({
+      verifiedAccounts: 1,
+      verifiedNotes: 2
+    }));
+    let canRestoreDuringDeserialize: ((id: string) => boolean) | undefined;
+    let canRestoreDuringCompatibility: ((id: string) => boolean) | undefined;
+    let canRestoreDuringRestore: ((id: string) => boolean) | undefined;
+    jest.mocked(Repo.deserializeRecoveryTransfers).mockImplementation((_transfers, canRestore) => {
+      canRestoreDuringDeserialize = canRestore;
+      expect(canRestore(coldPublicKey)).toBe(true);
+      expect(canRestore(coldHex)).toBe(true);
+      return [];
+    });
+    jest.mocked(Repo.checkRecoveryStoreCompatibility).mockImplementation(async (_transfers, _limits, canRestore) => {
+      canRestoreDuringCompatibility = canRestore;
+    });
+    jest.mocked(Repo.restoreRecoveryTransfers).mockImplementation(async (transfers, _limits, canRestore) => {
+      canRestoreDuringRestore = canRestore;
+      return { limits: coldRetained.limits, transfers: [...transfers] };
+    });
+
+    await expect(rebuildWalletStorage()).resolves.toEqual({
+      verifiedAccounts: 1,
+      expectedAccounts: 1,
+      verifiedNotes: 2,
+      expectedNotes: 2
+    });
+
+    expect(mockGetWasmOrThrow.mock.invocationCallOrder[0]!).toBeLessThan(
+      mockCanonicalWalletAccountId.mock.invocationCallOrder[0]!
+    );
+    expect(readAccountChainStates).toHaveBeenCalledWith([coldHex]);
+    expect(canRestoreDuringDeserialize?.(coldPublicKey)).toBe(true);
+    expect(canRestoreDuringDeserialize?.(coldHex)).toBe(true);
+    expect(canRestoreDuringCompatibility?.(coldPublicKey)).toBe(true);
+    expect(canRestoreDuringCompatibility?.(coldHex)).toBe(true);
+    expect(canRestoreDuringRestore?.(coldPublicKey)).toBe(true);
+    expect(canRestoreDuringRestore?.(coldHex)).toBe(true);
+    expect(mockProxyImportPublicAccountBytes).not.toHaveBeenCalled();
+    expect(mockGuardianGetState).not.toHaveBeenCalled();
+    expect(mockGetMidenClient).not.toHaveBeenCalled();
+    expect(mockWithWasmClientLock).not.toHaveBeenCalled();
+    expect(mockReportWalletStorageRecoveryFailed).not.toHaveBeenCalled();
+  });
 });
