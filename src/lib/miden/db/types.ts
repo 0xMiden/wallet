@@ -2035,8 +2035,10 @@ export interface ISwapRecoveredPaybacks {
   importedNoteIds: string[];
   /** Base-unit fill amounts for imported paybacks, keyed by note id, so resumed scans know total paid. */
   importedAmounts?: Record<string, string>;
-  /** Highest post-`spentAt` block fully scanned and fetched. Resumed passes start after this block. */
+  /** Highest post-`spentAt` block fully scanned and fetched, or the block currently in progress with `scannedCursorNoteId`. */
   scannedThroughBlock?: number;
+  /** Lexicographically last candidate note id fetched inside `scannedThroughBlock` when that block was cut mid-page. */
+  scannedCursorNoteId?: string;
   /** Outcome of the most recent search when the order is not finished yet. */
   lastOutcome?: RecoveredPaybackOutcome;
   /** The searches since the first one or since the last manual retry. */
@@ -2061,18 +2063,8 @@ export interface ISwapPaybackNoteVerification {
 
 /** The retry of an order whose stored payback or remainder notes are not verified yet. */
 export interface ISwapPaybackVerification {
-  /** The imports that did not verify the notes, since the first one or since the last manual retry. */
-  attempts: number;
-  /** The earliest time for the next automatic import, in unix milliseconds. */
-  nextAttemptAtMs: number;
-  /** The time the automatic retries stopped, in unix milliseconds. A manual retry clears it. */
-  exhaustedAtMs?: number;
-  /** The notes that are not verified yet. */
-  noteIds: string[];
   /** Per-note failure backoff and exhaustion state, so failing notes never starve newer fills. */
-  failedNotes?: Record<string, ISwapPaybackNoteVerification>;
-  /** The message of the last import that failed. */
-  lastError?: string;
+  failedNotes: Record<string, ISwapPaybackNoteVerification>;
 }
 
 /** The answers of the solver's Wallet Orders API that the wallet keeps on the order (`swap/solver-orders.ts`). */

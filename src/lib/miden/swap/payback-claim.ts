@@ -192,7 +192,9 @@ export const paybackVerificationOf = (row: ITransaction | undefined): PaybackRec
   if (!isSwapTransaction(row)) return undefined;
   if (restored) return recoveredPaybacksOf(row);
   const state = row.extraInputs?.paybackVerification;
-  return state === undefined ? undefined : { kind: 'verify', exhausted: state.exhaustedAtMs !== undefined };
+  const states = state ? Object.values(state.failedNotes) : [];
+  if (states.length === 0) return undefined;
+  return { kind: 'verify', exhausted: states.some(note => note.exhaustedAtMs !== undefined) };
 };
 
 /**
@@ -205,11 +207,13 @@ export interface PaybackRecoveryEntry {
   exhausted: boolean;
 }
 
-/** A restored row's entry: shown only after a search that found partial fills or failed, never for open or empty orders. */
+/** A restored row's entry: shown after a partial or failed search (including right after Retry), never for open or empty orders. */
 function recoveredPaybacksOf(row: SwapTransaction): PaybackRecoveryEntry | undefined {
   const state = row.extraInputs?.recoveredPaybacks;
-  if (state === undefined || state.finishedAtMs !== undefined || state.attempts === 0) return undefined;
-  if (state.lastOutcome === 'open' || state.lastOutcome === 'no-paybacks') return undefined;
+  if (state === undefined || state.finishedAtMs !== undefined) return undefined;
+  if (state.lastOutcome === undefined || state.lastOutcome === 'open' || state.lastOutcome === 'no-paybacks') {
+    return undefined;
+  }
   return { kind: 'restore', exhausted: state.exhaustedAtMs !== undefined };
 }
 
@@ -229,22 +233,31 @@ export async function retrySwapPaybackVerification(txId: string): Promise<boolea
     const recovered = tx.extraInputs?.recoveredPaybacks;
     if (restored) {
       if (recovered === undefined || recovered.exhaustedAtMs === undefined) return false;
-      // The next pass of `swap/recovered-private-paybacks.ts` searches again from the spend block, keeping imported notes.
+      // The next pass searches again from the spend block, keeping imported notes and showing active recovery.
       tx.extraInputs = {
         ...tx.extraInputs,
         recoveredPaybacks: {
           importedNoteIds: recovered.importedNoteIds,
           ...(recovered.importedAmounts !== undefined ? { importedAmounts: recovered.importedAmounts } : {}),
+          lastOutcome: recovered.lastOutcome === 'partial' ? 'partial' : 'failed',
           attempts: 0,
           nextAttemptAtMs: 0
         }
       };
       appliedKind = 'restore';
     } else {
-      if (verification === undefined || verification.exhaustedAtMs === undefined) return false;
+      const noteIds = verification ? Object.keys(verification.failedNotes) : [];
+      if (
+        verification === undefined ||
+        noteIds.length === 0 ||
+        !Object.values(verification.failedNotes).some(note => note.exhaustedAtMs !== undefined)
+      ) {
+        return false;
+      }
+      const failedNotes = Object.fromEntries(noteIds.map(noteId => [noteId, { attempts: 0, nextAttemptAtMs: 0 }]));
       tx.extraInputs = {
         ...tx.extraInputs,
-        paybackVerification: { noteIds: verification.noteIds, attempts: 0, nextAttemptAtMs: 0 }
+        paybackVerification: { failedNotes }
       };
       appliedKind = 'verify';
     }
@@ -252,6 +265,13 @@ export async function retrySwapPaybackVerification(txId: string): Promise<boolea
   });
   if (appliedKind !== undefined) {
     grantManualSyncProbe(appliedKind === 'restore' ? 'swap-payback-recover' : 'swap-note-verify');
+    if (appliedKind === 'restore') {
+      const { allowImmediateRecoveredPaybackPass } = await import('./recovered-private-paybacks');
+      allowImmediateRecoveredPaybackPass();
+    } else {
+      const { allowImmediateSwapNoteVerify } = await import('./unverified-swap-notes');
+      allowImmediateSwapNoteVerify();
+    }
     return true;
   }
   return false;

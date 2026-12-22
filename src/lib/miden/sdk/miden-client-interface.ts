@@ -1845,7 +1845,8 @@ export class MidenClientInterface {
           this.assertNoteImportCurrent(hold);
           const [after] = await this.client.notes.list({ ids: [noteId] });
           this.assertNoteImportCurrent(hold);
-          const verified = after !== undefined && (after.isAuthenticated() || after.isConsumed());
+          const verified =
+            after !== undefined && !after.isInclusionPending() && (after.isAuthenticated() || after.isConsumed());
           results.push({ noteId, orderId: attached.orderId, verified });
         } catch (error) {
           primaryError = true;

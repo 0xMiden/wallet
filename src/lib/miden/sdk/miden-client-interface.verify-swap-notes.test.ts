@@ -26,7 +26,10 @@ jest.mock('./consumable-notes', () => {
   const actual = jest.requireActual('./consumable-notes');
   return {
     ...actual,
-    isStandardPayment: (details: { standard?: boolean }) => details.standard === true
+    isStandardPayment: (details: { standard?: boolean; recipient?: () => unknown }) => {
+      if (details.recipient) return actual.isStandardPayment(details);
+      return details.standard === true;
+    }
   };
 });
 
@@ -68,6 +71,7 @@ function makeRecord(opts: {
   faucet?: string;
   authenticated?: boolean;
   consumed?: boolean;
+  inclusionPending?: boolean;
 }) {
   return {
     id: () => ({ toString: () => opts.id }),
@@ -88,7 +92,8 @@ function makeRecord(opts: {
     }),
     toInputNote: () => ({ free: mockInputFree, noteId: opts.id }),
     isAuthenticated: () => opts.authenticated ?? false,
-    isConsumed: () => opts.consumed ?? false
+    isConsumed: () => opts.consumed ?? false,
+    isInclusionPending: () => opts.inclusionPending ?? false
   };
 }
 
@@ -166,6 +171,50 @@ describe('MidenClientInterface.verifyUnverifiedSwapNotes', () => {
     mockImportNote.mockRejectedValueOnce(trap);
     await expect(makeClient().verifyUnverifiedSwapNotes(['7'], 4, {} as never)).rejects.toBe(trap);
     expect(mockRetireTrap).toHaveBeenCalledWith(expect.anything(), trap);
+  });
+
+  it('treats notes still inclusion-pending as unverified even if isAuthenticated is true', async () => {
+    mockListNotes
+      .mockResolvedValueOnce([makeRecord({ id: 'n1', orderId: 7n, depth: 1n })])
+      .mockResolvedValueOnce([
+        makeRecord({ id: 'n1', orderId: 7n, depth: 1n, authenticated: true, inclusionPending: true })
+      ]);
+    mockImportNote.mockResolvedValueOnce('n1');
+
+    const res = await makeClient().verifyUnverifiedSwapNotes(['7'], 4, {} as never);
+
+    expect(res).toEqual([{ noteId: 'n1', orderId: '7', verified: false }]);
+  });
+
+  it('retires WASM traps thrown inside attachmentOrderAndDepth or isStandardPayment', async () => {
+    const attachTrap = new WebAssembly.RuntimeError('attachments trapped');
+    mockListNotes.mockResolvedValueOnce([
+      {
+        ...makeRecord({ id: 'n1', orderId: 7n, depth: 1n }),
+        attachments: () => {
+          throw attachTrap;
+        }
+      }
+    ]);
+    await expect(makeClient().verifyUnverifiedSwapNotes(['7'], 4, {} as never)).rejects.toBe(attachTrap);
+    expect(mockRetireTrap).toHaveBeenCalledWith(expect.anything(), attachTrap);
+    expect(mockImportNote).not.toHaveBeenCalled();
+
+    mockRetireTrap.mockReset();
+    const recipientTrap = new WebAssembly.RuntimeError('recipient trapped');
+    mockListNotes.mockResolvedValueOnce([
+      {
+        ...makeRecord({ id: 'n2', orderId: 7n, depth: 1n }),
+        details: () => ({
+          recipient: () => {
+            throw recipientTrap;
+          }
+        })
+      }
+    ]);
+    await expect(makeClient().verifyUnverifiedSwapNotes(['7'], 4, {} as never)).rejects.toBe(recipientTrap);
+    expect(mockRetireTrap).toHaveBeenCalledWith(expect.anything(), recipientTrap);
+    expect(mockImportNote).not.toHaveBeenCalled();
   });
 
   it('aborts with WalletStorageUnavailableError if cacheScope changes before listing', async () => {

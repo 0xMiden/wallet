@@ -1198,7 +1198,7 @@ async function processRequest(req: WalletRequest, _port: Runtime.Port): Promise<
     case WalletMessageType.RetrySwapPaybackVerificationRequest: {
       const applied = await retrySwapPaybackVerification(req.transactionId);
       if (applied) {
-        doSync(false).catch(err => console.warn('[SyncManager] Error:', err));
+        doSync(true).catch(err => console.warn('[SyncManager] Error:', err));
       }
       return { type: WalletMessageType.RetrySwapPaybackVerificationResponse, applied };
     }

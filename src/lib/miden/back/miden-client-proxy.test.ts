@@ -2531,6 +2531,78 @@ describe('MidenClientProxy — deadline kill', () => {
     }
   });
 
+  it('downgrades a queued importNoteBytes expiring behind a started syncState without closing offscreen', async () => {
+    jest.useFakeTimers();
+    try {
+      const { midenClientProxy, markOpStarted } = await loadProxy(true);
+      let finishSync!: () => void;
+      const syncWork = new Promise<void>(resolve => {
+        finishSync = resolve;
+      });
+      fakeChrome.runtime.sendMessage.mockImplementation(async (env: { method: string; op_id: string }) => {
+        if (env.method === 'syncState') {
+          markOpStarted(env.op_id);
+          await syncWork;
+          return { ok: true, op_id: env.op_id, resultB64: null, durationMs: 20_000 };
+        }
+        return new Promise(() => {});
+      });
+
+      const sync = midenClientProxy.syncState();
+      void sync.catch(() => {});
+      await jest.advanceTimersByTimeAsync(0);
+      fireReady();
+      await jest.advanceTimersByTimeAsync(0);
+
+      const imported = midenClientProxy.importNoteBytes(new Uint8Array([1, 2]), {} as never).catch((e: unknown) => e);
+      await jest.advanceTimersByTimeAsync(15_000);
+      fireReady();
+      await expect(imported).resolves.toMatchObject({ reason: 'deadline-no-kill', facts: { started: false } });
+      expect(fakeChrome.offscreen.closeDocument).not.toHaveBeenCalled();
+
+      finishSync();
+      await expect(sync).resolves.toBeUndefined();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('downgrades a queued isOutputNoteConsumed expiring behind a started verifyUnverifiedSwapNotes', async () => {
+    jest.useFakeTimers();
+    try {
+      const { midenClientProxy, markOpStarted } = await loadProxy(true);
+      let finishVerify!: () => void;
+      const verifyWork = new Promise<void>(resolve => {
+        finishVerify = resolve;
+      });
+      fakeChrome.runtime.sendMessage.mockImplementation(async (env: { method: string; op_id: string }) => {
+        if (env.method === 'verifyUnverifiedSwapNotes') {
+          markOpStarted(env.op_id);
+          await verifyWork;
+          return { ok: true, op_id: env.op_id, resultB64: Buffer.from('[]').toString('base64'), durationMs: 20_000 };
+        }
+        return new Promise(() => {});
+      });
+
+      const verify = midenClientProxy.verifyUnverifiedSwapNotes(['7'], 4, {} as never);
+      void verify.catch(() => {});
+      await jest.advanceTimersByTimeAsync(0);
+      fireReady();
+      await jest.advanceTimersByTimeAsync(0);
+
+      const delivery = midenClientProxy.isOutputNoteConsumed('mock-note').catch((e: unknown) => e);
+      await jest.advanceTimersByTimeAsync(15_000);
+      fireReady();
+      await expect(delivery).resolves.toMatchObject({ reason: 'deadline-no-kill', facts: { started: false } });
+      expect(fakeChrome.offscreen.closeDocument).not.toHaveBeenCalled();
+
+      finishVerify();
+      await expect(verify).resolves.toEqual([]);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it.each([
     { scenario: 'without an observed started sync', started: false, timer: 'dispatch' },
     { scenario: 'after its start is observed', started: true, timer: 'started' }

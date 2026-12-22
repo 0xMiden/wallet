@@ -24,6 +24,13 @@ const mockGetNullifierCommitHeight = jest.fn();
 const mockSyncNotes = jest.fn();
 let mockDeserializeNote: ((bytes: Uint8Array) => unknown) | undefined;
 let mockFungibleAssetCtor: ((faucet: unknown, amount: bigint) => unknown) | undefined;
+let capturedRebuilds: Array<{
+  assets: unknown;
+  metadata: unknown;
+  recipient: { serial: unknown; script: unknown; storage: unknown };
+  attachments: unknown[];
+}> = [];
+let capturedAuthenticated: Array<{ note: unknown; proof: unknown }> = [];
 jest.mock('@miden-sdk/miden-sdk/lazy', () => ({
   AccountId: {
     fromPrefixSuffix: (prefix: { asInt: () => bigint }, suffix: { asInt: () => bigint }) => ({
@@ -44,12 +51,19 @@ jest.mock('@miden-sdk/miden-sdk/lazy', () => ({
     }
   },
   FungibleAsset: class {
+    faucet: unknown;
+    amount: bigint;
     constructor(faucet: unknown, amount: bigint) {
-      if (mockFungibleAssetCtor) return mockFungibleAssetCtor(faucet, amount) as object;
+      this.faucet = faucet;
+      this.amount = amount;
+      if (mockFungibleAssetCtor) mockFungibleAssetCtor(faucet, amount);
     }
   },
   InputNote: {
-    authenticated: (note: unknown, proof: unknown) => ({ note, proof })
+    authenticated: (note: unknown, proof: unknown) => {
+      capturedAuthenticated.push({ note, proof });
+      return { note, proof };
+    }
   },
   Note: {
     deserialize: (bytes: Uint8Array) => {
@@ -57,13 +71,21 @@ jest.mock('@miden-sdk/miden-sdk/lazy', () => ({
       return mockDeserializeNote(bytes);
     },
     withAttachments: (
-      _assets: unknown,
-      _metadata: unknown,
-      recipient: { idWith: (attachments: unknown[]) => string },
+      assets: unknown,
+      metadata: unknown,
+      recipient: { serial: unknown; script: unknown; storage: unknown; idWith: (attachments: unknown[]) => string },
       attachments: unknown[]
-    ) => ({ id: () => ({ toString: () => recipient.idWith(attachments) }) })
+    ) => {
+      capturedRebuilds.push({ assets, metadata, recipient, attachments });
+      return { id: () => ({ toString: () => recipient.idWith(attachments) }) };
+    }
   },
-  NoteAssets: class {},
+  NoteAssets: class {
+    assets: unknown[];
+    constructor(assets: unknown[]) {
+      this.assets = assets;
+    }
+  },
   NoteAttachment: {
     fromWord: (scheme: { value: number }, word: unknown) => ({ scheme: scheme.value, toWords: () => [word] })
   },
@@ -79,14 +101,27 @@ jest.mock('@miden-sdk/miden-sdk/lazy', () => ({
     })
   },
   NoteId: { fromHex: (id: string) => ({ id }) },
-  NoteMetadata: class {},
+  NoteMetadata: class {
+    sender: unknown;
+    noteType: unknown;
+    tag: unknown;
+    constructor(sender: unknown, noteType: unknown, tag: unknown) {
+      this.sender = sender;
+      this.noteType = noteType;
+      this.tag = tag;
+    }
+  },
   NoteRecipient: class {
     serial: unknown;
-    constructor(serial: unknown) {
+    script: unknown;
+    storage: unknown;
+    constructor(serial: unknown, script: unknown, storage: unknown) {
       this.serial = serial;
+      this.script = script;
+      this.storage = storage;
     }
     idWith(attachments: Array<{ scheme?: number; toWords: () => Array<{ toU64s: () => bigint[] }> }>) {
-      const att = attachments[0];
+      const att = attachments.find(entry => entry?.scheme === 3) ?? attachments[0];
       const u64s = att?.toWords()[0]?.toU64s() ?? [];
       return `pb:${att?.scheme ?? 'none'}:${u64s[0] ?? 0n}:${u64s[2] ?? 0n}`;
     }
@@ -95,7 +130,12 @@ jest.mock('@miden-sdk/miden-sdk/lazy', () => ({
     pswap: () => ({ root: () => ({ toHex: () => 'pswap-root' }) }),
     p2id: () => ({ root: () => ({ toHex: () => 'p2id-root' }) })
   },
-  NoteStorage: class {},
+  NoteStorage: class {
+    items: unknown;
+    constructor(items: unknown) {
+      this.items = items;
+    }
+  },
   NoteTag: Object.assign(
     class {
       tag: number;
@@ -1091,6 +1131,8 @@ describe('readPrivateOrderPaybacks', () => {
     mockSyncNotes.mockReset();
     mockDeserializeNote = () => privateOrderNote(30n);
     mockFungibleAssetCtor = undefined;
+    capturedRebuilds = [];
+    capturedAuthenticated = [];
   });
 
   afterEach(() => {
@@ -1164,16 +1206,24 @@ describe('readPrivateOrderPaybacks', () => {
   });
 
   it('preserves partial results and reports listingError when post-spend tag sync exceeds MAX_TAG_SYNC_CALLS', async () => {
-    mockGetNotesById
-      .mockResolvedValueOnce([
-        {
-          noteId: { toString: () => 'priv-order' },
-          inclusionProof: { location: () => ({ blockNum: () => 120 }) }
-        }
-      ])
-      .mockResolvedValueOnce([fetchedPayback('pb:3:10:1', 10n, 1n)])
-      .mockResolvedValueOnce([fetchedPayback('pb:3:5:2', 5n, 2n)])
-      .mockResolvedValue([]);
+    const orderEntry = {
+      noteId: { toString: () => 'priv-order' },
+      inclusionProof: { location: () => ({ blockNum: () => 120 }) }
+    };
+    const meta = { sender: () => 'solver', noteType: () => 'Private', tag: () => 4242 };
+    mockGetNotesById.mockImplementation(async (ids: Array<{ id: string }>) =>
+      ids.map(({ id }) => {
+        if (id === 'priv-order') return orderEntry;
+        if (id === 'pb:3:10:1') return fetchedPayback('pb:3:10:1', 10n, 1n);
+        if (id === 'pb-126') return fetchedPayback('pb-126', 5n, 2n);
+        return {
+          noteId: { toString: () => id },
+          attachments: [],
+          metadata: meta,
+          inclusionProof: { location: () => ({ blockNum: () => 126 }) }
+        };
+      })
+    );
     mockGetNullifierCommitHeight.mockResolvedValueOnce(125);
     mockGetBlockHeaderByNumber.mockResolvedValueOnce({ blockNum: () => 500 });
     mockSyncNotes.mockImplementation(async (from: number) => {
@@ -1220,5 +1270,194 @@ describe('readPrivateOrderPaybacks', () => {
       ];
     });
     await expect(readPrivateOrderPaybacks(new Uint8Array([1]), 'creator')).rejects.toThrow('RPC endpoint changed');
+  });
+
+  it('returns not-found (not absent) when getNotesById omits the order note', async () => {
+    mockGetNotesById.mockResolvedValueOnce([]);
+    await expect(readPrivateOrderPaybacks(new Uint8Array([1]), 'creator')).resolves.toEqual({ kind: 'not-found' });
+  });
+
+  it('validates all reconstructed payback fields and accepts genuine scheme-3 attachment after a decoy', async () => {
+    const decoyEntry = {
+      noteId: { toString: () => 'pb:3:30:1' },
+      attachments: [
+        { toWords: () => [{ toU64s: () => [99n, 42n, 1n, 0n] }] },
+        { toWords: () => [{ toU64s: () => [30n, 42n, 1n, 0n] }] }
+      ],
+      metadata: { sender: () => 'solver', noteType: () => 'Private', tag: () => 4242 },
+      inclusionProof: { location: () => ({ blockNum: () => 125 }) }
+    };
+    mockGetNotesById
+      .mockResolvedValueOnce([
+        {
+          noteId: { toString: () => 'priv-order' },
+          inclusionProof: { location: () => ({ blockNum: () => 120 }) }
+        }
+      ])
+      .mockResolvedValueOnce([decoyEntry]);
+    mockGetNullifierCommitHeight.mockResolvedValueOnce(125);
+    mockSyncNotes.mockResolvedValueOnce({
+      notes: () => [
+        {
+          noteId: () => ({ toString: () => 'pb:3:30:1' }),
+          inclusionProof: () => ({ location: () => ({ blockNum: () => 125 }) })
+        }
+      ]
+    });
+
+    const out = await readPrivateOrderPaybacks(new Uint8Array([1]), 'creator');
+
+    expect(out).toMatchObject({
+      kind: 'paybacks',
+      paybacks: [{ noteId: 'pb:3:30:1', fill: 30n, depth: 1 }],
+      listingComplete: true
+    });
+    const matched = capturedRebuilds[capturedRebuilds.length - 1]!;
+    expect(matched.recipient.serial).toMatchObject({ values: [2n, 42n, 3n, 7n] });
+    expect((matched.recipient.storage as { items: { values: Array<{ value?: bigint }> } }).items.values).toEqual([
+      expect.objectContaining({ value: 55n }),
+      expect.objectContaining({ value: 66n }),
+      expect.objectContaining({ value: 0n }),
+      expect.objectContaining({ value: 0n })
+    ]);
+    expect((matched.recipient.script as { root: () => { toHex: () => string } }).root().toHex()).toBe('p2id-root');
+    expect((matched.assets as { assets: Array<{ amount: bigint }> }).assets).toEqual([
+      expect.objectContaining({ amount: 30n })
+    ]);
+    expect(matched.metadata).toMatchObject({ sender: 'solver', noteType: 'Private', tag: 4242 });
+    expect((matched.attachments[1] as { scheme?: number }).scheme).toBe(3);
+    expect(capturedAuthenticated[0]?.proof).toBe(decoyEntry.inclusionProof);
+  });
+
+  it('skips spentAt when resuming from fromBlock >= spentAt', async () => {
+    mockGetNotesById
+      .mockResolvedValueOnce([
+        {
+          noteId: { toString: () => 'priv-order' },
+          inclusionProof: { location: () => ({ blockNum: () => 120 }) }
+        }
+      ])
+      .mockResolvedValueOnce([fetchedPayback('pb:3:30:2', 30n, 2n)]);
+    mockGetNullifierCommitHeight.mockResolvedValueOnce(125);
+    mockGetBlockHeaderByNumber.mockResolvedValueOnce({ blockNum: () => 130 });
+    mockSyncNotes
+      .mockResolvedValueOnce({
+        notes: () => [
+          {
+            noteId: () => ({ toString: () => 'pb:3:30:2' }),
+            inclusionProof: () => ({ location: () => ({ blockNum: () => 128 }) })
+          }
+        ]
+      })
+      .mockResolvedValueOnce({ notes: () => [] });
+
+    const out = await readPrivateOrderPaybacks(new Uint8Array([1]), 'creator', { fromBlock: 126 });
+
+    expect(mockSyncNotes).toHaveBeenCalledWith(127, 130, expect.anything());
+    expect(out).toMatchObject({
+      kind: 'paybacks',
+      paybacks: [expect.objectContaining({ noteId: 'pb:3:30:2', fill: 30n, depth: 2 })],
+      listingComplete: true,
+      scannedThroughBlock: 130
+    });
+  });
+
+  it('paginates a post-spend block with more than 200 candidate notes using scannedCursorNoteId', async () => {
+    const denseIds = Array.from({ length: 205 }, (_, i) => `id-${String(i).padStart(3, '0')}`);
+    const realId = 'id-204';
+    const orderEntry = {
+      noteId: { toString: () => 'priv-order' },
+      inclusionProof: { location: () => ({ blockNum: () => 120 }) }
+    };
+    const listedDense = denseIds.map(id => ({
+      noteId: () => ({ toString: () => id }),
+      inclusionProof: () => ({ location: () => ({ blockNum: () => 126 }) })
+    }));
+    const listedLater = {
+      noteId: () => ({ toString: () => 'pb:3:15:2' }),
+      inclusionProof: () => ({ location: () => ({ blockNum: () => 127 }) })
+    };
+    const realEntry = {
+      noteId: { toString: () => realId },
+      attachments: [{ toWords: () => [{ toU64s: () => [15n, 42n, 1n, 0n] }] }],
+      metadata: { sender: () => 'solver', noteType: () => 'Private', tag: () => 4242 },
+      inclusionProof: { location: () => ({ blockNum: () => 126 }) }
+    };
+    const noteIdOf = (arg: { id: string }) => arg.id;
+    const makeLookup = (ids: Array<{ id: string }>) =>
+      ids.flatMap(raw => {
+        const id = noteIdOf(raw);
+        if (id === 'priv-order') return [orderEntry];
+        if (id === 'pb:3:15:2') return [fetchedPayback('pb:3:15:2', 15n, 2n)];
+        if (id === realId) return [realEntry];
+        return [
+          {
+            noteId: { toString: () => id },
+            attachments: [],
+            metadata: realEntry.metadata,
+            inclusionProof: realEntry.inclusionProof
+          }
+        ];
+      });
+
+    mockGetNullifierCommitHeight.mockResolvedValue(125);
+    mockGetBlockHeaderByNumber.mockResolvedValue({ blockNum: () => 127 });
+    mockGetNotesById.mockImplementation(async (ids: Array<{ id: string }>) => makeLookup(ids));
+    mockSyncNotes.mockImplementation(async (from: number) => {
+      if (from === 125) return { notes: () => [] };
+      return { notes: () => [...listedDense, listedLater] };
+    });
+
+    const pass1 = await readPrivateOrderPaybacks(new Uint8Array([1]), 'creator');
+    expect(pass1).toMatchObject({
+      kind: 'paybacks',
+      paybacks: [],
+      listingComplete: false,
+      scannedThroughBlock: 126,
+      scannedCursorNoteId: 'id-199'
+    });
+    if (pass1.kind !== 'paybacks') throw new Error('expected paybacks');
+
+    const pass2 = await readPrivateOrderPaybacks(new Uint8Array([1]), 'creator', {
+      fromBlock: pass1.scannedThroughBlock,
+      afterNoteId: pass1.scannedCursorNoteId
+    });
+    expect(pass2).toMatchObject({
+      kind: 'paybacks',
+      paybacks: [expect.objectContaining({ noteId: 'pb:3:15:2', fill: 15n, depth: 2 })],
+      listingComplete: true,
+      scannedThroughBlock: 127
+    });
+    if (pass2.kind !== 'paybacks') throw new Error('expected paybacks');
+    expect(pass2.scannedCursorNoteId).toBeUndefined();
+  });
+
+  it('does not advance scannedThroughBlock past a block where getNotesById omitted a listed note', async () => {
+    mockGetNotesById
+      .mockResolvedValueOnce([
+        {
+          noteId: { toString: () => 'priv-order' },
+          inclusionProof: { location: () => ({ blockNum: () => 120 }) }
+        }
+      ])
+      .mockResolvedValueOnce([]);
+    mockGetNullifierCommitHeight.mockResolvedValueOnce(125);
+    mockGetBlockHeaderByNumber.mockResolvedValueOnce({ blockNum: () => 128 });
+    mockSyncNotes.mockResolvedValueOnce({ notes: () => [] }).mockResolvedValueOnce({
+      notes: () => [
+        {
+          noteId: () => ({ toString: () => 'pb:3:30:1' }),
+          inclusionProof: () => ({ location: () => ({ blockNum: () => 127 }) })
+        }
+      ]
+    });
+
+    const out = await readPrivateOrderPaybacks(new Uint8Array([1]), 'creator');
+    expect(out).toMatchObject({
+      kind: 'paybacks',
+      listingComplete: false,
+      scannedThroughBlock: 126,
+      listingError: expect.stringContaining('omitted')
+    });
   });
 });

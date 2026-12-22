@@ -781,16 +781,26 @@ const swapNoteVerificationsSchema = z.array(
 function shouldDowngradeReadDeadline(op: InFlightOp): boolean {
   if (op.critical) return false;
   if (isCriticalOpInFlight()) return true;
+  const activeOps = Array.from(inFlight.values());
   if (
     op.method !== 'restoreVerifiedRecoveryStore' &&
-    Array.from(inFlight.values()).some(active => active.started && active.method === 'restoreVerifiedRecoveryStore')
+    activeOps.some(active => active.started && active.method === 'restoreVerifiedRecoveryStore')
+  ) {
+    return true;
+  }
+  if (
+    !op.started &&
+    op.method !== 'verifyUnverifiedSwapNotes' &&
+    activeOps.some(active => active.started && active.method === 'verifyUnverifiedSwapNotes')
   ) {
     return true;
   }
   return (
     !op.started &&
-    (op.method === 'isOutputNoteConsumed' || op.method === 'verifyUnverifiedSwapNotes') &&
-    Array.from(inFlight.values()).some(active => active.started && active.method === 'syncState')
+    (op.method === 'isOutputNoteConsumed' ||
+      op.method === 'verifyUnverifiedSwapNotes' ||
+      op.method === 'importNoteBytes') &&
+    activeOps.some(active => active.started && active.method === 'syncState')
   );
 }
 

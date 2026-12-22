@@ -7,7 +7,13 @@ import { isSwapTransaction, orderIdString, type SwapOrder } from './classificati
 import { normalizedFaucetId } from './faucet-ids';
 import { midenClientProxy } from '../back/miden-client-proxy';
 import type { ISwapPaybackNoteVerification, ISwapPaybackVerification, ITransaction } from '../db/types';
-import { isSyncFused, noteProbeFailure, noteSyncSuccess, type SyncFuseKey } from '../front/sync-fuse';
+import {
+  isSyncFused,
+  noteLocalProbeFailure,
+  noteProbeFailure,
+  noteSyncSuccess,
+  type SyncFuseKey
+} from '../front/sync-fuse';
 import { withWasmClientLock, type WasmClientLockOptions } from '../sdk/miden-client';
 import type { SwapNoteVerification } from '../sdk/miden-client-interface';
 import { WASM_LOCK_SYNC_WATCHDOG_MS } from '../sdk/wasm-client-poison';
@@ -50,62 +56,77 @@ export const SWAP_NOTE_VERIFY_PASS_INTERVAL_MS = 30_000;
 
 let lastPassAtMs: number | null = null;
 let lastPassScope: string | null = null;
+let manualRetryPending = false;
 let passInFlight = false;
+
+export function allowImmediateSwapNoteVerify(): void {
+  manualRetryPending = true;
+}
 
 export function __resetSwapNoteVerificationForTests(): void {
   lastPassAtMs = null;
   lastPassScope = null;
+  manualRetryPending = false;
   passInFlight = false;
 }
 
 const backoffMs = (failures: number): number =>
   Math.min(SWAP_NOTE_VERIFY_BACKOFF_BASE_MS * 2 ** Math.max(0, failures - 1), SWAP_NOTE_VERIFY_BACKOFF_MAX_MS);
 
-function skipNoteIdsOf(orders: readonly Pick<SwapOrder, 'extraInputs'>[], nowWallMs: number): string[] {
+function skipNoteIdsOf(orders: readonly Pick<SwapOrder, 'extraInputs'>[], nowWallMs: number): Set<string> {
   const skip = new Set<string>();
   for (const order of orders) {
     const state = order.extraInputs.paybackVerification;
     if (!state) continue;
-    if (state.failedNotes) {
-      for (const [noteId, noteState] of Object.entries(state.failedNotes)) {
-        if (noteState.exhaustedAtMs !== undefined || noteState.nextAttemptAtMs > nowWallMs) {
-          skip.add(noteId);
-        }
+    for (const [noteId, noteState] of Object.entries(state.failedNotes)) {
+      if (noteState.exhaustedAtMs !== undefined || noteState.nextAttemptAtMs > nowWallMs) {
+        skip.add(noteId);
       }
-      continue;
-    }
-    if (state.exhaustedAtMs !== undefined || state.nextAttemptAtMs > nowWallMs) {
-      for (const noteId of state.noteIds) skip.add(noteId);
     }
   }
-  return [...skip];
+  return skip;
+}
+
+function sameNoteState(
+  a: ISwapPaybackNoteVerification | undefined,
+  b: ISwapPaybackNoteVerification | undefined
+): boolean {
+  return (
+    a?.attempts === b?.attempts &&
+    a?.nextAttemptAtMs === b?.nextAttemptAtMs &&
+    a?.exhaustedAtMs === b?.exhaustedAtMs &&
+    a?.lastError === b?.lastError
+  );
 }
 
 function sameSnapshot(a: ISwapPaybackVerification | undefined, b: ISwapPaybackVerification | undefined): boolean {
-  return (
-    a?.attempts === b?.attempts && a?.nextAttemptAtMs === b?.nextAttemptAtMs && a?.exhaustedAtMs === b?.exhaustedAtMs
+  if (a === b) return true;
+  if (!a || !b) return false;
+  const aKeys = Object.keys(a.failedNotes);
+  const bKeys = Object.keys(b.failedNotes);
+  if (aKeys.length !== bKeys.length) return false;
+  return aKeys.every(
+    key =>
+      Object.prototype.hasOwnProperty.call(b.failedNotes, key) && sameNoteState(a.failedNotes[key], b.failedNotes[key])
   );
 }
 
 /**
  * The state after one pass that imported `results` for the order, or undefined when nothing of it waits.
  * When `listingComplete` is false, notes not seen in this pass stay tracked so a truncated batch never clears an order.
+ * Notes in `skippedNoteIds` are never pruned even if wall time crossed their backoff deadline mid-pass.
  */
 export function nextPaybackVerification(
   previous: ISwapPaybackVerification | undefined,
   results: readonly SwapNoteVerification[],
   nowMs: number,
-  listingComplete = true
+  listingComplete = true,
+  skippedNoteIds: ReadonlySet<string> = new Set()
 ): ISwapPaybackVerification | undefined {
-  const failedNotes: Record<string, ISwapPaybackNoteVerification> = { ...(previous?.failedNotes ?? {}) };
-  if (!previous?.failedNotes && previous && previous.noteIds.length > 0) {
-    for (const noteId of previous.noteIds) {
-      failedNotes[noteId] = {
-        attempts: previous.attempts,
-        nextAttemptAtMs: previous.nextAttemptAtMs,
-        ...(previous.exhaustedAtMs !== undefined ? { exhaustedAtMs: previous.exhaustedAtMs } : {}),
-        ...(previous.lastError !== undefined ? { lastError: previous.lastError } : {})
-      };
+  const failedNotes: Record<string, ISwapPaybackNoteVerification> = {};
+  if (previous) {
+    for (const [noteId, noteState] of Object.entries(previous.failedNotes)) {
+      failedNotes[noteId] = { ...noteState };
     }
   }
 
@@ -125,55 +146,28 @@ export function nextPaybackVerification(
     };
   }
 
-  if (listingComplete && results.length > 0) {
-    // Drop notes previously tracked only if the complete listing didn't report them as still failing.
+  if (listingComplete) {
+    // Drop non-exhausted tracked notes only if this pass actually inspected them (not skipped) and they did not fail.
     const failedNow = new Set(results.filter(result => !result.verified).map(result => result.noteId));
     for (const noteId of Object.keys(failedNotes)) {
       const noteState = failedNotes[noteId];
-      if (
-        noteState &&
-        noteState.exhaustedAtMs === undefined &&
-        noteState.nextAttemptAtMs <= nowMs &&
-        !failedNow.has(noteId)
-      ) {
-        delete failedNotes[noteId];
-      }
-    }
-  } else if (listingComplete && results.length === 0) {
-    // Empty complete listing: any due non-exhausted tracked notes are gone/verified.
-    for (const noteId of Object.keys(failedNotes)) {
-      const noteState = failedNotes[noteId];
-      if (noteState && noteState.exhaustedAtMs === undefined && noteState.nextAttemptAtMs <= nowMs) {
+      if (noteState && noteState.exhaustedAtMs === undefined && !skippedNoteIds.has(noteId) && !failedNow.has(noteId)) {
         delete failedNotes[noteId];
       }
     }
   }
 
-  const remainingIds = Object.keys(failedNotes);
-  if (remainingIds.length === 0) return undefined;
-
-  const states = remainingIds.map(id => failedNotes[id]!);
-  const attempts = Math.max(...states.map(state => state.attempts));
-  const nextAttemptAtMs = Math.min(...states.map(state => state.nextAttemptAtMs));
-  const exhaustedTimes = states.flatMap(state => (state.exhaustedAtMs !== undefined ? [state.exhaustedAtMs] : []));
-  const lastError = states.find(state => state.lastError !== undefined)?.lastError;
-
-  return {
-    attempts,
-    nextAttemptAtMs,
-    ...(exhaustedTimes.length > 0 ? { exhaustedAtMs: Math.min(...exhaustedTimes) } : {}),
-    noteIds: remainingIds,
-    failedNotes,
-    ...(lastError !== undefined ? { lastError } : {})
-  };
+  if (Object.keys(failedNotes).length === 0) return undefined;
+  return { failedNotes };
 }
 
-/** Writes `next` on the swap row only if scope, endpoint, and pre-read snapshot still match. */
+/** Writes `next` on the swap row only if scope, endpoint, and pre-read snapshot still match and state changed. */
 async function writePaybackVerification(
   txId: string,
   expectedPrevious: ISwapPaybackVerification | undefined,
   own: readonly SwapNoteVerification[],
   listingComplete: boolean,
+  skippedNoteIds: ReadonlySet<string>,
   completedAtMs: number,
   scope: string,
   readOn: string
@@ -186,9 +180,9 @@ async function writePaybackVerification(
     if (!isSwapTransaction(tx) || (tx as ITransaction).restoredFromBackup === true) return false;
     const current = tx.extraInputs?.paybackVerification;
     if (!sameSnapshot(current, expectedPrevious)) return false;
-    const next = nextPaybackVerification(current, own, completedAtMs, listingComplete);
+    const next = nextPaybackVerification(current, own, completedAtMs, listingComplete, skippedNoteIds);
     computed = next;
-    if (current === undefined && next === undefined) return false;
+    if (sameSnapshot(current, next)) return false;
     const { paybackVerification: _previous, ...rest } = tx.extraInputs;
     tx.extraInputs = next === undefined ? rest : { ...rest, paybackVerification: next };
     wrote = true;
@@ -204,13 +198,18 @@ const logState = (order: Pick<SwapOrder, 'id'>, next: ISwapPaybackVerification |
     });
     return;
   }
-  const log = next.exhaustedAtMs !== undefined ? console.error : console.warn;
+  const noteIds = Object.keys(next.failedNotes);
+  const states = noteIds.map(id => next.failedNotes[id]!);
+  const attempt = Math.max(...states.map(state => state.attempts));
+  const automaticRetryStopped = states.some(state => state.exhaustedAtMs !== undefined);
+  const error = states.find(state => state.lastError !== undefined)?.lastError;
+  const log = automaticRetryStopped ? console.error : console.warn;
   log('[Swap] Could not verify the stored payout notes of an order', {
     txId: order.id,
-    attempt: next.attempts,
-    automaticRetryStopped: next.exhaustedAtMs !== undefined,
-    noteIds: next.noteIds,
-    error: next.lastError
+    attempt,
+    automaticRetryStopped,
+    noteIds,
+    error
   });
 };
 
@@ -243,6 +242,7 @@ export async function verifyStuckSwapNotes(
   const readOn = getEffectiveRpcUrl();
   const throttleNow = nowMs ?? monotonicNowMs();
   if (
+    !manualRetryPending &&
     lastPassScope === scope &&
     lastPassAtMs !== null &&
     throttleNow - lastPassAtMs < SWAP_NOTE_VERIFY_PASS_INTERVAL_MS
@@ -250,39 +250,43 @@ export async function verifyStuckSwapNotes(
     return;
   }
   if (isSyncFused(FUSE_KEY)) return;
+  manualRetryPending = false;
   passInFlight = true;
   lastPassScope = scope;
   lastPassAtMs = throttleNow;
-  const skipNoteIds = skipNoteIdsOf(eligible, nowMs ?? Date.now());
-  const orderIds = [...new Set(eligible.map(order => orderIdString(order.extraInputs.orderId)))];
-  const orderRequestedFaucets = orderRequestedFaucetsOf(eligible);
 
-  let results: SwapNoteVerification[] | null;
   try {
-    results = await withWasmClientLock(async hold => {
-      // Asked again with the mutex held: a sibling probe can have lit the fuse while this pass waited in the queue.
-      if (isSyncFused(FUSE_KEY) || cacheScope() !== scope || getEffectiveRpcUrl() !== readOn) return null;
-      return midenClientProxy.verifyUnverifiedSwapNotes(
-        orderIds,
-        SWAP_NOTE_VERIFY_NOTES_PER_PASS,
-        hold,
-        skipNoteIds,
-        orderRequestedFaucets
-      );
-    }, LOCK_OPTIONS);
-  } catch (error) {
-    if (cacheScope() === scope && getEffectiveRpcUrl() === readOn) {
-      noteProbeFailure(FUSE_KEY, error);
+    const skippedNoteSet = skipNoteIdsOf(eligible, nowMs ?? Date.now());
+    const skipNoteIds = [...skippedNoteSet];
+    const orderIds = [...new Set(eligible.map(order => orderIdString(order.extraInputs.orderId)))];
+    const orderRequestedFaucets = orderRequestedFaucetsOf(eligible);
+
+    let results: SwapNoteVerification[] | null;
+    try {
+      results = await withWasmClientLock(async hold => {
+        // Asked again with the mutex held: a sibling probe can have lit the fuse while this pass waited in the queue.
+        if (isSyncFused(FUSE_KEY) || cacheScope() !== scope || getEffectiveRpcUrl() !== readOn) return null;
+        return midenClientProxy.verifyUnverifiedSwapNotes(
+          orderIds,
+          SWAP_NOTE_VERIFY_NOTES_PER_PASS,
+          hold,
+          skipNoteIds,
+          orderRequestedFaucets
+        );
+      }, LOCK_OPTIONS);
+    } catch (error) {
+      if (cacheScope() === scope && getEffectiveRpcUrl() === readOn) {
+        noteProbeFailure(FUSE_KEY, error);
+      }
+      console.warn('[Swap] The swap note verification pass failed:', error);
+      return;
     }
-    console.warn('[Swap] The swap note verification pass failed:', error);
-    passInFlight = false;
-    return;
-  }
 
-  try {
     if (results === null || cacheScope() !== scope || getEffectiveRpcUrl() !== readOn) return;
     if (results.some(result => result.verified)) {
       noteSyncSuccess(FUSE_KEY);
+    } else if (results.length > 0) {
+      noteLocalProbeFailure(FUSE_KEY);
     }
     // A listing cut at the per-pass limit says nothing about notes the batch did not reach.
     const listingComplete = results.length < SWAP_NOTE_VERIFY_NOTES_PER_PASS;
@@ -292,12 +296,21 @@ export async function verifyStuckSwapNotes(
       const own = results.filter(result => result.orderId === orderId);
       const previous = order.extraInputs.paybackVerification;
       if (own.length === 0 && (previous === undefined || !listingComplete)) continue;
-      if (own.length === 0 && previous?.exhaustedAtMs !== undefined) continue;
+      if (
+        own.length === 0 &&
+        previous !== undefined &&
+        Object.entries(previous.failedNotes).every(
+          ([noteId, noteState]) => noteState.exhaustedAtMs !== undefined || skippedNoteSet.has(noteId)
+        )
+      ) {
+        continue;
+      }
       const { wrote, next } = await writePaybackVerification(
         order.id,
         previous,
         own,
         listingComplete,
+        skippedNoteSet,
         completedAtMs,
         scope,
         readOn
