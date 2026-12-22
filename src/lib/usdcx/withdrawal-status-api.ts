@@ -1,4 +1,4 @@
-import { Capacitor, registerPlugin } from '@capacitor/core';
+import { Capacitor, CapacitorHttp, registerPlugin } from '@capacitor/core';
 import { isHash } from 'viem';
 
 import { CircleStatusUnavailableError, getCircleJson } from 'lib/bridge/providers/xreserve/circle-http';
@@ -28,18 +28,44 @@ interface UsdcxWithdrawalHttpPlugin {
 let nativeHttp: UsdcxWithdrawalHttpPlugin | undefined;
 
 async function readWithdrawalJson(url: string, request: WithdrawalRequest): Promise<unknown> {
-  if (Capacitor.getPlatform() !== 'ios') return getCircleJson(url, WITHDRAWAL_TIMEOUT_MS);
+  const platform = Capacitor.getPlatform();
+  if (platform === 'ios') {
+    // The public mapping endpoint does not allow the iOS WebView's origin.
+    nativeHttp ??= registerPlugin<UsdcxWithdrawalHttpPlugin>('UsdcxWithdrawalHttp');
+    const plugin = nativeHttp;
+    return readNativeWithdrawalJson(() => plugin.get(request));
+  }
+  if (platform === 'android' && request.kind === 'mapping') {
+    // The Android WebView adds request headers for which the mapping endpoint omits CORS headers.
+    return readNativeWithdrawalJson(async () => {
+      const response = await CapacitorHttp.request({
+        url,
+        method: 'GET',
+        headers: { Accept: 'application/json', 'Cache-Control': 'no-cache, no-store' },
+        responseType: 'text',
+        disableRedirects: true,
+        connectTimeout: WITHDRAWAL_TIMEOUT_MS,
+        readTimeout: WITHDRAWAL_TIMEOUT_MS
+      });
+      // Android hands back a JSON body already parsed, whatever the requested response type.
+      const data: unknown = response.data;
+      return {
+        status: response.status,
+        data: typeof data === 'string' ? data : data == null ? '' : JSON.stringify(data)
+      };
+    });
+  }
+  return getCircleJson(url, WITHDRAWAL_TIMEOUT_MS);
+}
 
-  // The public mapping endpoint does not allow the iOS WebView's origin.
-  nativeHttp ??= registerPlugin<UsdcxWithdrawalHttpPlugin>('UsdcxWithdrawalHttp');
-  const plugin = nativeHttp;
+async function readNativeWithdrawalJson(get: () => Promise<{ status: number; data: unknown }>): Promise<unknown> {
   let status: number | undefined;
   try {
     return await withRequestTimeout(WITHDRAWAL_TIMEOUT_MS, async signal => {
       const timedOut = new Promise<never>((_, reject) => {
         signal.addEventListener('abort', () => reject(signal.reason), { once: true });
       });
-      const response = await Promise.race([plugin.get(request), timedOut]);
+      const response = await Promise.race([get(), timedOut]);
       if (!(response.status >= 200 && response.status < 300)) {
         status = response.status;
         throw new Error('Withdrawal status request failed');
