@@ -937,7 +937,7 @@ let lockEpoch = 0;
 
 /** Last observed endpoint generation and state from `sync-backoff` and `effective-endpoints`. */
 let lastSyncedEndpointEpoch = currentGuardianWriteGeneration();
-let lastSyncedEndpointState = getEndpointState();
+let lastSyncedEndpointState: EndpointState | undefined;
 
 /**
  * Purges failed and lock-evicted reservations and resets per-session history
@@ -947,7 +947,11 @@ let lastSyncedEndpointState = getEndpointState();
 function syncEndpointEpoch(): void {
   const currentEpoch = currentGuardianWriteGeneration();
   const currentEndpoints = getEndpointState();
-  if (currentEpoch === lastSyncedEndpointEpoch && sameEndpointState(currentEndpoints, lastSyncedEndpointState)) {
+  if (
+    currentEpoch === lastSyncedEndpointEpoch &&
+    (lastSyncedEndpointState === undefined || sameEndpointState(currentEndpoints, lastSyncedEndpointState))
+  ) {
+    lastSyncedEndpointState = currentEndpoints;
     return;
   }
   lastSyncedEndpointEpoch = currentEpoch;
