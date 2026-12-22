@@ -337,6 +337,47 @@ describe('QuickAlertDrawer', () => {
     expect(rules[0]?.params).toEqual(expect.objectContaining({ symbol: 'TINY', targetPrice: '1.05e-7' }));
   });
 
+  it('normalizes displayed non-mixed comma inputs to dot-decimal form across all alert modes', async () => {
+    (getAlertNotificationPermission as jest.Mock).mockResolvedValue('granted');
+    const onOpenChange = jest.fn();
+    const { rerender } = render(
+      <QuickAlertDrawer open onOpenChange={onOpenChange} target={{ kind: 'spot', symbol: 'BTC' }} />
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    const priceInput = screen.getByTestId('quick-alert-target-input');
+    fireEvent.change(priceInput, { target: { value: '90,000' } });
+    expect(priceInput).toHaveValue('90.000');
+
+    fireEvent.change(priceInput, { target: { value: '3.000,50' } });
+    expect(priceInput).toHaveValue('3.000,50');
+
+    fireEvent.click(screen.getByText('alertsModePctMove'));
+    const pctInput = screen.getByTestId('quick-alert-pct-input');
+    fireEvent.change(pctInput, { target: { value: '1,000' } });
+    expect(pctInput).toHaveValue('1.000');
+
+    rerender(
+      <QuickAlertDrawer
+        open
+        onOpenChange={onOpenChange}
+        target={{
+          kind: 'prediction',
+          outcomeId: 106,
+          eventId: 106,
+          title: 'Will ETH pass $12k?',
+          side: 0,
+          sideLabel: 'YES'
+        }}
+      />
+    );
+    const oddsInput = screen.getByTestId('quick-alert-target-input');
+    fireEvent.change(oddsInput, { target: { value: '1,000' } });
+    expect(oddsInput).toHaveValue('1.000');
+  });
+
   it('covers denied notice, pct mode, perps targets, validations, editing rules, and existing rule actions', async () => {
     (getAlertNotificationPermission as jest.Mock).mockResolvedValueOnce('denied');
     const onOpenChange = jest.fn();

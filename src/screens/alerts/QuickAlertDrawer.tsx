@@ -94,9 +94,18 @@ function defaultPriceInput(currentPrice: number | undefined, pctOffset: number):
 }
 
 /**
+ * Rewrites single-separator comma input to dot-decimal form on change so the displayed value matches
+ * what `parseDecimalInput` parses (matching `AmountInput` and `DepositAmountView`). Mixed `.` and
+ * `,` strings stay untouched so validation rejects them.
+ */
+function normalizeDisplayDecimalInput(value: string): string {
+  return value.includes('.') && value.includes(',') ? value : normalizeDecimalInput(value);
+}
+
+/**
  * A typed threshold as a number. A decimal keypad on a comma-decimal locale types `,` for the
- * point. Mixed `.` and `,` are rejected because the raw text stays displayed in the field; a bare
- * `1,000` remains ambiguous without locale detection (same limitation as `AmountInput`).
+ * point. Mixed `.` and `,` are rejected rather than dropping commas; a bare `1,000` remains
+ * ambiguous without locale detection (same limitation as `AmountInput`).
  */
 function parseDecimalInput(value: string): number {
   if (value.includes('.') && value.includes(',')) return Number.NaN;
@@ -268,9 +277,10 @@ export const QuickAlertDrawer: FC<QuickAlertDrawerProps> = ({ open, onOpenChange
   };
 
   const handleTargetInputChange = (val: string) => {
+    const next = normalizeDisplayDecimalInput(val);
     setErrorMsg(null);
-    setTargetInput(val);
-    const num = parseDecimalInput(val);
+    setTargetInput(next);
+    const num = parseDecimalInput(next);
     if (!Number.isFinite(num) || num <= 0) return;
     if (target.kind === 'prediction') {
       if (typeof effectivePredictionProb === 'number' && Number.isFinite(effectivePredictionProb)) {
@@ -715,7 +725,7 @@ export const QuickAlertDrawer: FC<QuickAlertDrawerProps> = ({ open, onOpenChange
                     value={pctInput}
                     onChange={e => {
                       setErrorMsg(null);
-                      setPctInput(e.target.value);
+                      setPctInput(normalizeDisplayDecimalInput(e.target.value));
                     }}
                     error={errorMsg ?? undefined}
                     errorId="alertsValidationInvalidPct"
