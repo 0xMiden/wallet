@@ -3191,7 +3191,7 @@
     "englishSource": "This pair can no longer be swapped. Go back and choose another token."
   },
   "swapBelowMinimum": {
-    "message": "Ofereça pelo menos US$ 1 em ativos para troca.",
+    "message": "Troque pelo menos US$ 1",
     "englishSource": "Offer at least $1 worth of assets to swap."
   },
   "swapMinimumPriceUnavailable": {
@@ -5302,7 +5302,7 @@
     "englishSource": "The wallet could not read the network fee, so it did not sign this transaction. Nothing was sent. Try again in a moment."
   },
   "amountMustBeLessThanBalance": {
-    "message": "O valor deve ser inferior ao saldo",
+    "message": "Acima do seu saldo",
     "englishSource": "Amount must be less than balance"
   },
   "autoConsumeSettings": {
@@ -10218,6 +10218,15 @@
   "nearIntentsNoLiquidity": {
     "message": "Não há liquidez suficiente para esse valor. Tente um valor diferente.",
     "englishSource": "Not enough liquidity for this amount. Try a different amount."
+  },
+  "balanceAvailable": {
+    "message": "$amount$ disponível",
+    "englishSource": "$amount$ available",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
   },
   "availableAmount": {
     "message": "Disponível: $amount$ $symbol$",

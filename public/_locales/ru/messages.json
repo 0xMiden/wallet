@@ -3193,7 +3193,7 @@
     "englishSource": "This pair can no longer be swapped. Go back and choose another token."
   },
   "swapBelowMinimum": {
-    "message": "Предложите к обмену активы на сумму не менее 1 доллара.",
+    "message": "Обменяйте не менее 1 $",
     "englishSource": "Offer at least $1 worth of assets to swap."
   },
   "swapMinimumPriceUnavailable": {
@@ -5304,7 +5304,7 @@
     "englishSource": "The wallet could not read the network fee, so it did not sign this transaction. Nothing was sent. Try again in a moment."
   },
   "amountMustBeLessThanBalance": {
-    "message": "Сумма должна быть меньше остатка",
+    "message": "Больше вашего баланса",
     "englishSource": "Amount must be less than balance"
   },
   "autoConsumeSettings": {
@@ -10218,6 +10218,15 @@
   "nearIntentsNoLiquidity": {
     "message": "Недостаточная ликвидность для этой суммы. Попробуйте указать другую сумму.",
     "englishSource": "Not enough liquidity for this amount. Try a different amount."
+  },
+  "balanceAvailable": {
+    "message": "Доступно: $amount$",
+    "englishSource": "$amount$ available",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
   },
   "availableAmount": {
     "message": "Доступно: $amount$ $symbol$",

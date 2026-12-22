@@ -3191,7 +3191,7 @@
     "englishSource": "This pair can no longer be swapped. Go back and choose another token."
   },
   "swapBelowMinimum": {
-    "message": "스왑할 자산의 가치가 최소 $1 이상이어야 합니다.",
+    "message": "최소 $1 이상 스왑하세요",
     "englishSource": "Offer at least $1 worth of assets to swap."
   },
   "swapMinimumPriceUnavailable": {
@@ -5302,7 +5302,7 @@
     "englishSource": "The wallet could not read the network fee, so it did not sign this transaction. Nothing was sent. Try again in a moment."
   },
   "amountMustBeLessThanBalance": {
-    "message": "금액은 잔액보다 적어야 합니다.",
+    "message": "잔액을 초과했습니다",
     "englishSource": "Amount must be less than balance"
   },
   "autoConsumeSettings": {
@@ -10212,6 +10212,15 @@
   "nearIntentsNoLiquidity": {
     "message": "이 금액에 대한 유동성이 부족합니다. 다른 금액을 시도해 보세요.",
     "englishSource": "Not enough liquidity for this amount. Try a different amount."
+  },
+  "balanceAvailable": {
+    "message": "$amount$ 사용 가능",
+    "englishSource": "$amount$ available",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
   },
   "availableAmount": {
     "message": "사용 가능: $amount$ $symbol$",

@@ -17,6 +17,7 @@ jest.mock('lib/mobile/haptics', () => ({ hapticLight: jest.fn() }));
 jest.mock('lib/platform', () => ({ isIOS: () => mockIsIOS() }));
 
 const ITEMS: KeyboardBarItem[] = [{ id: 'max', label: 'Max' }];
+const field = { current: document.createElement('div') };
 const settle = () => act(async () => undefined);
 
 /** Every value the hook returned, render by render: one wrong render is a visible flash. */
@@ -24,7 +25,7 @@ function track(initial: KeyboardBarItem[] | null) {
   const seen: boolean[] = [];
   const view = renderHook(
     ({ items }: { items: KeyboardBarItem[] | null }) => {
-      const native = useAmountKeyboardBar(items, jest.fn());
+      const native = useAmountKeyboardBar(field, items, jest.fn());
       seen.push(native);
       return native;
     },
@@ -49,6 +50,26 @@ describe('useAmountKeyboardBar', () => {
     expect(mockShow).toHaveBeenCalledWith({ items: ITEMS });
     expect(mockHide).toHaveBeenCalled();
     expect(seen).not.toContain(false);
+  });
+
+  it('takes the row away while a field outside its own has the keyboard, and brings it back after', async () => {
+    const own = field.current.appendChild(document.createElement('input'));
+    const other = document.createElement('input');
+    document.body.append(field.current, other);
+    const { seen } = track(ITEMS);
+    await settle();
+
+    act(() => own.focus());
+    expect(mockHide).not.toHaveBeenCalled();
+    act(() => other.focus());
+    expect(mockHide).toHaveBeenCalledTimes(1);
+    act(() => own.focus());
+    await settle();
+
+    expect(mockShow).toHaveBeenCalledTimes(2);
+    expect(seen).not.toContain(false);
+    field.current.remove();
+    other.remove();
   });
 
   it('hands them back when the native row fails', async () => {

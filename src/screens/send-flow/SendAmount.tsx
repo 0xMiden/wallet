@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 
 import clsx from 'clsx';
 import { AnimatePresence, motion } from 'framer-motion';
@@ -20,6 +20,7 @@ import { easings } from 'lib/animation/easings';
 import { balanceLowerBound } from 'lib/i18n/numbers';
 import { useAmountKeyboardBar } from 'lib/mobile/amount-keyboard-bar';
 import { hapticLight } from 'lib/mobile/haptics';
+import { isMobile } from 'lib/platform';
 import { midenTokenLabel } from 'lib/remote-config/token-labels';
 import { useBridgeConfigSnapshot } from 'lib/remote-config/use-feature-availability';
 import type { UiEvidenceInput } from 'lib/telemetry/ui-producer-diagnostics';
@@ -27,7 +28,7 @@ import { useUserVisibleError } from 'lib/telemetry/use-user-visible-error';
 import { isUserErrorId } from 'lib/telemetry/user-visible-error-contract';
 import { truncateAddress } from 'utils/string';
 
-import { AmountShortcuts, amountShortcutItems } from './AmountShortcuts';
+import { AmountShortcuts, keyboardShortcutItems } from './AmountShortcuts';
 import { getSendNetwork, SendNetworkId } from './bridge-networks';
 import { SendStepLayout } from './SendStepLayout';
 import { UIToken } from './types';
@@ -124,7 +125,7 @@ export const SendAmount: React.FC<SendAmountProps> = ({
   // On iPhone the shortcuts are the keyboard's own accessory row (native), there only while it is up.
   const shortcutItems =
     token && !embedded && pageActive
-      ? amountShortcutItems(
+      ? keyboardShortcutItems(
           token.balance,
           token.decimals,
           scaleIsKnown,
@@ -132,16 +133,18 @@ export const SendAmount: React.FC<SendAmountProps> = ({
           t('max')
         )
       : null;
+  const fieldRef = useRef<HTMLDivElement>(null);
   const onKeyboard = useAmountKeyboardBar(
+    fieldRef,
     shortcutItems?.map(item => ({
       id: item.id,
       label: item.label,
       emphasis: item.id === 'max',
-      disabled: maxDisabled
+      disabled: maxDisabled || item.disabled
     })) ?? null,
     id => {
       const item = shortcutItems?.find(candidate => candidate.id === id);
-      if (!item || maxDisabled) return;
+      if (!item || item.disabled || maxDisabled) return;
       setShortcutSelection(selection => selection + 1);
       onAmountChange(item.value);
     }
@@ -158,6 +161,7 @@ export const SendAmount: React.FC<SendAmountProps> = ({
           onAmountChange(value);
         }}
         disabled={maxDisabled}
+        keepWhenEmpty={isMobile() && !embedded}
         testIdPrefix="send-amount"
         maxClassName="text-accent-tint-ink"
       />
@@ -218,32 +222,34 @@ export const SendAmount: React.FC<SendAmountProps> = ({
         </div>
       }
     >
-      <TokenAmountInput
-        assetId={token?.id ?? ''}
-        symbol={token?.name ?? ''}
-        decimals={token?.decimals ?? 0}
-        decimalsLimit={token ? token.decimals : 6}
-        scaleIsKnown={!!token?.scaleIsKnown}
-        value={draft}
-        tokenIntentKey={shortcutSelection}
-        invalid={!!amountError}
-        error={amountError}
-        errorId={isUserErrorId(error) ? error : null}
-        errorDiagnostics={amountErrorDiagnostics}
-        showDivider={false}
-        align="center"
-        size="hero"
-        showUnitToggle={false}
-        prominentEstimate
-        placeholder="0"
-        className="mt-10"
-        data-testid="send-amount-input"
-        onValueChange={value => {
-          const next = value || '';
-          setDraft(next);
-          onAmountChange(next);
-        }}
-      />
+      <div ref={fieldRef} className="contents">
+        <TokenAmountInput
+          assetId={token?.id ?? ''}
+          symbol={token?.name ?? ''}
+          decimals={token?.decimals ?? 0}
+          decimalsLimit={token ? token.decimals : 6}
+          scaleIsKnown={!!token?.scaleIsKnown}
+          value={draft}
+          tokenIntentKey={shortcutSelection}
+          invalid={!!amountError}
+          error={amountError}
+          errorId={isUserErrorId(error) ? error : null}
+          errorDiagnostics={amountErrorDiagnostics}
+          showDivider={false}
+          align="center"
+          size="hero"
+          showUnitToggle={false}
+          prominentEstimate
+          placeholder="0"
+          className="mt-10"
+          data-testid="send-amount-input"
+          onValueChange={value => {
+            const next = value || '';
+            setDraft(next);
+            onAmountChange(next);
+          }}
+        />
+      </div>
 
       <div className="mt-6 flex flex-col items-center gap-3">
         <button

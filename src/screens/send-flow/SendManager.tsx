@@ -13,7 +13,7 @@ import { HomeGroupPaneRoot } from 'app/layouts/HomeGroupPane';
 import { usePageActive } from 'app/layouts/page-active';
 import { useHideHomeActionsWhileOpen } from 'app/layouts/useHideHomeActionsWhileOpen';
 import { useFlowPresentation } from 'components/flow/FlowPresentation';
-import { useCarryStep } from 'components/flow/useCarry';
+import { FlowStepStage } from 'components/flow/FlowStepStage';
 import { InPlaceAnimationConfig, Navigator, NavigatorProvider, Route, useNavigator } from 'components/Navigator';
 import { isQuoteReviewable } from 'lib/bridge/core/quote';
 import { amountExceedsTokenDecimals, stringToBigInt, typedAmountExceedsBalance } from 'lib/i18n/numbers';
@@ -33,7 +33,6 @@ import { buildContactKeyMap, lookupContactByAddress, normalizeMidenAddress } fro
 import { getEffectiveNetworkName, getEffectiveRpcUrl } from 'lib/miden-chain/effective-endpoints';
 import { useHideNavbarWhileOpen } from 'lib/mobile/useHideNavbarWhileOpen';
 import { useMobileBackHandler } from 'lib/mobile/useMobileBackHandler';
-import { useSwipeDownToClose } from 'lib/mobile/useSwipeDownToClose';
 import { normalizeNearIntentsAddress } from 'lib/one-click/address';
 import { isMobile } from 'lib/platform';
 import { quoteExpiryMs, usdQuoteStatus } from 'lib/prices/amount';
@@ -135,21 +134,6 @@ const ROUTES: Route[] = [
     animationOut: 'pop'
   }
 ];
-
-// The recipient moves into the amount step's header while the rest of the step fades.
-const SendStepStage: React.FC<React.PropsWithChildren<{ onSwipeClose?: () => void }>> = ({
-  onSwipeClose,
-  children
-}) => {
-  const ref = useRef<HTMLDivElement>(null);
-  useCarryStep(ref);
-  useSwipeDownToClose(ref, () => onSwipeClose?.(), onSwipeClose !== undefined);
-  return (
-    <div ref={ref} className="flex min-h-0 flex-1 flex-col">
-      {children}
-    </div>
-  );
-};
 
 /** Time to wait after the last keystroke before a Miden Name lookup starts. */
 const MIDEN_NAME_RESOLVE_DEBOUNCE_MS = 400;
@@ -1902,9 +1886,9 @@ export const SendManager: React.FC<SendManagerProps> = ({
         <Navigator
           renderRoute={route => (
             // The recipient step is a home tab with no page to close; every later one swipes down to Home.
-            <SendStepStage onSwipeClose={route.name === SendFlowStep.SelectRecipient ? undefined : onClose}>
+            <FlowStepStage onSwipeClose={route.name === SendFlowStep.SelectRecipient ? undefined : onClose}>
               {renderStep(route)}
-            </SendStepStage>
+            </FlowStepStage>
           )}
           animationConfig={InPlaceAnimationConfig}
         />

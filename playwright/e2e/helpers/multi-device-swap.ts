@@ -559,6 +559,8 @@ export async function placeSwapOrder(
   await footer.getByTestId('swap-review-submit').click();
   const headline = `Swap ${options.payAmount} ${pair.offer.symbol} for about ${options.receiveAmount} ${pair.request.symbol}`;
   const publicHeadline = workbench.getByText(headline, { exact: true });
+  // The order settings are folded under Advanced options.
+  await workbench.getByTestId('swap-advanced-options-toggle').click();
   const orderType = workbench.getByTestId('swap-order-type-row');
   await expect(orderType.or(publicHeadline).first()).toBeVisible();
   if (await orderType.isVisible()) {

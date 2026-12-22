@@ -96,6 +96,15 @@ describe('TokenAmountInput', () => {
     expect(screen.getByTestId('canonical')).toHaveTextContent('1');
   });
 
+  it('leaves the USD line out for a token with no price only when asked to', () => {
+    mockQuote = undefined;
+    const view = render(<Owner initial="1" />);
+    expect(screen.getByText('amountUsdUnavailable')).toBeInTheDocument();
+    view.unmount();
+    render(<Owner initial="1" hideUnavailableUsd />);
+    expect(screen.queryByText('amountUsdUnavailable')).not.toBeInTheDocument();
+  });
+
   it('waits for an asset before presenting denomination choices', () => {
     render(<Owner symbol="" assetId="" scaleIsKnown={false} />);
     expect(screen.queryByTestId('amount-denomination-toggle')).not.toBeInTheDocument();

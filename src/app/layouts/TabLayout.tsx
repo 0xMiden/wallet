@@ -28,13 +28,15 @@ import {
 } from 'app/layouts/page-active';
 import { announceFooterMounted } from 'app/pages/Browser/peek-footer';
 import { BottomNav, BottomNavItem, SegmentedActionBar } from 'components/ui';
-import { usePreset, useTabBarMotion } from 'lib/animation';
+import { pagerMotion, playKeyframes, usePreset, useTabBarMotion } from 'lib/animation';
 import { useHasUnreadBadges } from 'lib/badges/useWalletBadges';
 import { isSwapEnabled } from 'lib/feature-flags';
 import { hapticSelection } from 'lib/mobile/haptics';
+import { boostRefreshRate } from 'lib/mobile/high-refresh-rate';
 import { isReturningFromWebview } from 'lib/mobile/webview-state';
 import { isDesktop, isIOS, isMobile } from 'lib/platform';
 import { PropsWithChildren } from 'lib/props-with-children';
+import { beginInteraction } from 'lib/ui/interaction-priority';
 import { HistoryAction, navigate, useLocation } from 'lib/woozie';
 
 /**
@@ -247,8 +249,7 @@ const TabLayout: FC<PropsWithChildren> = ({ children }) => {
 
   const navBar = useRef<FloatingNavBarHandle>(null);
 
-  // The `fade` preset plays once, when the layout mounts. A tab change swaps
-  // panes with no animation, like a native tab bar.
+  // The `fade` preset plays once, when the layout mounts. A tab change moves only the pane it shows (below).
   const reduce = useReducedMotion();
   const fade = usePreset('fade');
   const tabBarMotionTokens = useTabBarMotion();
@@ -321,6 +322,99 @@ const TabLayout: FC<PropsWithChildren> = ({ children }) => {
   const activeAction = activeActionFromPath(pathname);
   const showActionBar = HOME_GROUP_ROUTES.has(pathname);
   const onScreen = usePageOnScreen();
+  // A tab change moves the old pane out and the new one in together, toward the side of the tab tapped. Under a slide
+  // page the change happens out of sight, and that page's own motion reveals it.
+  const contentRef = useRef<HTMLDivElement>(null);
+  const shownTabRef = useRef(activeTab);
+  const waitingRef = useRef<{ frame: number; leaving: HTMLElement } | null>(null);
+  const tabOrder = tabs.map(tab => tab.id);
+  const side = Math.sign(tabOrder.indexOf(activeTab) - tabOrder.indexOf(shownTabRef.current));
+  useLayoutEffect(() => {
+    const left = shownTabRef.current;
+    shownTabRef.current = activeTab;
+    if (left === activeTab) return;
+    const paneOf = (id: string) => contentRef.current?.querySelector<HTMLElement>(`:scope > [data-tab-pane="${id}"]`);
+    const leaving = paneOf(left);
+    const entering = paneOf(activeTab);
+    if (!leaving || !entering) return;
+    const rest = { opacity: null, transform: null };
+    const place = () => {
+      playKeyframes(leaving, null, 0, rest);
+      playKeyframes(entering, null, 0, rest);
+      leaving.style.visibility = 'hidden';
+    };
+    // A tap before the last change started to move: that change's old page is still the one drawn.
+    const waiting = waitingRef.current;
+    waitingRef.current = null;
+    if (waiting) {
+      cancelAnimationFrame(waiting.frame);
+      if (waiting.leaving !== entering) waiting.leaving.style.visibility = 'hidden';
+    }
+    const still = reduce || !onScreen || isReturningFromWebview() || typeof entering.animate !== 'function';
+    if (still || waiting?.leaving === entering) {
+      place();
+      return;
+    }
+    // Background work waits for the move, so it takes no frame from it.
+    setTimeout(beginInteraction(), pagerMotion.tabHoldMs);
+    boostRefreshRate(pagerMotion.tabHoldMs);
+
+    // A tap during a change starts each pane from where it is drawn.
+    const drawn = (pane: HTMLElement) => {
+      const { opacity, transform } = getComputedStyle(pane);
+      return { opacity: Number(opacity || 1), transform: transform || 'none' };
+    };
+    const easing = pagerMotion.tabEasing;
+    const enterFrom = drawn(entering);
+    if (enterFrom.opacity === 1) {
+      enterFrom.opacity = 0;
+      enterFrom.transform = `translateX(${side * pagerMotion.tabNudgePx}px)`;
+    }
+    const exitFrom = drawn(leaving);
+
+    // Drawing a page that was hidden can take several frames, which would use up the move before it is seen. So the
+    // new page is first drawn clear, over the old one as it stands, and both move from the frame after that.
+    leaving.style.visibility = 'visible';
+    playKeyframes(leaving, null, 0, exitFrom);
+    playKeyframes(entering, null, 0, enterFrom);
+    const move = () => {
+      waitingRef.current = null;
+      const away = `translateX(${-side * pagerMotion.tabNudgePx}px)`;
+      const exit = playKeyframes(
+        leaving,
+        [
+          { ...exitFrom, easing },
+          { opacity: 0, transform: away }
+        ],
+        pagerMotion.tabExitMs,
+        rest
+      );
+      const hide = () => {
+        // A change back to this pane cancels its exit, and the render has shown it again.
+        if (leaving.hasAttribute('inert')) leaving.style.visibility = 'hidden';
+      };
+      if (exit) {
+        exit.onfinish = hide;
+        exit.oncancel = hide;
+      } else hide();
+      const duration = pagerMotion.tabEnterHoldMs + pagerMotion.tabEnterMs;
+      playKeyframes(
+        entering,
+        [
+          enterFrom,
+          { ...enterFrom, offset: pagerMotion.tabEnterHoldMs / duration, easing },
+          { opacity: 1, transform: 'none' }
+        ],
+        duration,
+        rest
+      );
+    };
+    const next = { frame: 0, leaving };
+    waitingRef.current = next;
+    next.frame = requestAnimationFrame(() => {
+      next.frame = requestAnimationFrame(move);
+    });
+  }, [activeTab, onScreen, reduce, side]);
   const navDiscovery = useFeatureDiscovery<HTMLDivElement>('bottom_nav', onScreen);
   const actionDiscovery = useFeatureDiscovery<HTMLDivElement>(
     'home_actions',
@@ -457,8 +551,9 @@ const TabLayout: FC<PropsWithChildren> = ({ children }) => {
       onScrollCapture={isMobile() && onScreen ? event => navBar.current?.handleScroll(event) : undefined}
     >
       {/* Every visited tab keeps its pane mounted under the same key, so a tab
-          change is one visibility swap with no remount and no animation. */}
+          change is one visibility swap with no remount. */}
       <motion.div
+        ref={contentRef}
         className="flex-1 min-h-0 relative"
         initial={initial}
         animate={fade.animate}

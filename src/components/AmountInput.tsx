@@ -9,6 +9,7 @@ import { ACCENT_CLASSES, FlowAccent } from 'components/flow/accent';
 import { ClearFieldButton } from 'components/ui/ClearFieldButton';
 import { Skeleton, SkeletonTone } from 'components/ui/Skeleton';
 import { getCurrentLocale } from 'lib/i18n/core';
+import { isMobile } from 'lib/platform';
 import type { UiEvidenceInput } from 'lib/telemetry/ui-producer-diagnostics';
 import { useUserVisibleError } from 'lib/telemetry/use-user-visible-error';
 import { UserErrorId } from 'lib/telemetry/user-visible-error';
@@ -44,7 +45,8 @@ export function heroAmountTextSize(value?: string): string {
  * The entry's caption and its figure type at the value's length step. A review that restates the
  * amount it took over (the earn deposit's) sets them from here, so it cannot drift from this step.
  */
-export const amountCaptionClassName = 'font-heading text-2xl font-bold text-muted leading-none';
+const captionType = 'font-heading text-2xl font-bold leading-none';
+export const amountCaptionClassName = `${captionType} text-muted`;
 export function amountFigureClassName(value?: string): string {
   return classNames('font-heading font-extrabold leading-none', amountTextSize(value));
 }
@@ -107,6 +109,21 @@ export interface AmountInputProps {
   label?: React.ReactNode;
   /** Already-translated error text. Renders a red row with an info icon below the amount. */
   error?: string;
+  /**
+   * The error takes the place of the first line under the amount, in its type, so nothing below moves when it
+   * comes or goes: the secondary line, with the helper kept under it, or the helper where that is the only line.
+   */
+  errorInPlace?: boolean;
+  /**
+   * Swap's stacked sides: each label is a heading in `ink`, like a step's title, with the lines close under the
+   * amount and the token selector apart from them.
+   */
+  groupLines?: boolean;
+  /**
+   * With `groupLines`: the token selector sits beside the label, the figure is a step smaller and the lines close
+   * in, so both of Swap's sides fit above the keyboard. `useKeyboardTuck` says when, and moves the parts.
+   */
+  tucked?: boolean;
   /** Marks the field invalid even when no error text is needed. */
   invalid?: boolean;
   /** Secondary lines under the amount, e.g. "Available 200 USDC" / "≈ $200 USD". */
@@ -165,6 +182,9 @@ export const AmountInput: React.FC<AmountInputProps> = ({
   placeholder = '0.00',
   label,
   error,
+  groupLines = false,
+  tucked = false,
+  errorInPlace = false,
   errorId,
   errorDiagnostics,
   invalid = false,
@@ -225,10 +245,17 @@ export const AmountInput: React.FC<AmountInputProps> = ({
   const figureValue = groupsFigure && rawFigureValue ? groupedAmountText(rawFigureValue, group) : rawFigureValue;
   const centered = align === 'center';
   const showClear = Boolean(value) && !disabled && !loading;
+  // On a phone, clearing leaves the keyboard as it is: up while the amount is typed, down when it was put away.
+  const clear = () => {
+    const typing = !isMobile() || document.documentElement.dataset.keyboardOpen === 'true';
+    clearFieldValue(inputRef.current, { focus: typing });
+    // iOS can close the keyboard and leave the field active, and would raise it again for this tap.
+    if (!typing) inputRef.current?.blur();
+  };
   // Reserve the unit choice and clear target on narrow screens before the figure grows.
   const compact = size === 'compact';
   const figureLength = figureValue?.length ?? 0;
-  const figureSize = compact
+  const restingFigureSize = compact
     ? figureLength >= 10
       ? 'text-xl'
       : figureLength >= 6
@@ -243,6 +270,8 @@ export const AmountInput: React.FC<AmountInputProps> = ({
       : size === 'hero'
         ? heroAmountTextSize(figureValue)
         : amountTextSize(figureValue);
+  const figureSize = tucked && figureLength < 7 ? 'text-5xl' : restingFigureSize;
+  const linePart = groupLines ? 'line' : undefined;
   const amountClasses = classNames(
     'font-heading font-extrabold leading-none',
     figureSize,
@@ -375,11 +404,15 @@ export const AmountInput: React.FC<AmountInputProps> = ({
     );
     if (!overlaid) return control;
     return (
-      <span className={classNames('relative grid min-w-0 grid-cols-[minmax(0,1fr)]', layoutClassName)}>
+      <span
+        data-tuck={groupLines ? 'figure' : undefined}
+        className={classNames('relative grid min-w-0 grid-cols-[minmax(0,1fr)]', layoutClassName)}
+      >
         {control}
         {preservePrecision && (
           <span
             ref={groupedMeasureRef}
+            data-figure-width=""
             aria-hidden="true"
             className={classNames(amountClasses, 'invisible absolute left-0 top-0 whitespace-pre')}
           >
@@ -414,22 +447,36 @@ export const AmountInput: React.FC<AmountInputProps> = ({
   };
 
   return (
-    <div className={classNames('flex flex-col', className)}>
-      {label != null && (typeof label === 'string' ? <span className={amountCaptionClassName}>{label}</span> : label)}
+    <div className={classNames('flex flex-col', groupLines && 'relative', className)}>
+      {label != null &&
+        (typeof label === 'string' ? (
+          <span data-tuck={linePart} className={groupLines ? `${captionType} text-ink` : amountCaptionClassName}>
+            {label}
+          </span>
+        ) : (
+          label
+        ))}
 
       <div
         // Centred, the row carries the amount's size so the prefix's 0.6em scales with it.
         className={classNames(
           'flex cursor-text',
-          compact ? 'mt-1' : 'mt-3',
+          tucked ? 'mt-0.75' : groupLines ? 'mt-0.5' : compact ? 'mt-1' : 'mt-3',
           centered
             ? classNames(
                 'items-start justify-center',
                 size === 'hero' ? heroAmountTextSize(figureValue) : amountTextSize(figureValue)
               )
-            : 'items-baseline'
+            : groupLines
+              ? // The full-size figure's height, so a longer, smaller one neither closes on the label nor moves the page.
+                classNames('items-center', tucked ? 'min-h-12' : 'min-h-18')
+              : 'items-baseline'
         )}
-        onClick={() => inputRef.current?.focus()}
+        onClick={event => {
+          // The clear button in the row decides about the keyboard itself.
+          if (event.target instanceof Element && event.target.closest('button')) return;
+          inputRef.current?.focus();
+        }}
       >
         {prefix != null && !loading && (
           <span
@@ -445,8 +492,11 @@ export const AmountInput: React.FC<AmountInputProps> = ({
         )}
         {loading ? (
           // Left-aligned, the skeleton takes the input's free width, so the unit control stays where it was.
-          <div className={classNames('self-center', !centered && 'min-w-0 flex-1')}>
-            <Skeleton tone={skeletonTone} className={classNames('rounded-xl', compact ? 'h-9 w-28' : 'h-14 w-40')} />
+          <div data-tuck={linePart} className={classNames('self-center', !centered && 'min-w-0 flex-1')}>
+            <Skeleton
+              tone={skeletonTone}
+              className={classNames('rounded-xl', compact ? 'h-9 w-28' : tucked ? 'h-12 w-40' : 'h-14 w-40')}
+            />
           </div>
         ) : centered ? (
           // An invisible copy of the value sizes the grid cell, so the input is exactly as wide as
@@ -470,7 +520,8 @@ export const AmountInput: React.FC<AmountInputProps> = ({
         )}
         {showClear ? (
           <ClearFieldButton
-            onClear={() => clearFieldValue(inputRef.current)}
+            onClear={clear}
+            data-tuck={groupLines ? 'clear' : undefined}
             // Centred, the button is the group's last item: one 44px slot, so a long amount scrolls
             // inside the (min-w-0) input rather than running under it.
             className={centered ? 'self-center' : 'ml-1 self-center'}
@@ -486,19 +537,42 @@ export const AmountInput: React.FC<AmountInputProps> = ({
         )}
       </div>
 
-      {secondary && (
-        <div data-carry="fiat" className={classNames('pt-2', centered && 'text-center')}>
+      {secondary && !(error && errorInPlace) && (
+        <div
+          data-carry="fiat"
+          data-tuck={linePart}
+          className={classNames(!groupLines && 'pt-2', tucked && '-mt-0.5', centered && 'text-center')}
+        >
           {secondary}
         </div>
       )}
 
-      {error ? (
+      {error && errorInPlace ? (
+        <p
+          data-tuck={linePart}
+          className={classNames(
+            !groupLines && 'pt-2',
+            tucked && secondary && '-mt-0.5',
+            'font-heading text-base font-bold text-negative-ink',
+            centered && 'text-center'
+          )}
+        >
+          {error}
+        </p>
+      ) : error ? (
         <div className={classNames('flex items-center gap-2 pt-2', centered && 'justify-center')}>
           <Icon name={IconName.InformationFill} size="xs" fill="currentColor" className="shrink-0 text-negative-ink" />
           <span className="text-negative-ink text-sm">{error}</span>
         </div>
-      ) : helper ? (
-        <div className={classNames('flex flex-col pt-2', centered && 'items-center text-center')}>{helper}</div>
+      ) : null}
+
+      {helper && (!error || (errorInPlace && secondary)) ? (
+        <div
+          data-tuck={linePart}
+          className={classNames('flex flex-col', !groupLines && 'pt-2', centered && 'items-center text-center')}
+        >
+          {helper}
+        </div>
       ) : null}
 
       {showDivider && (
@@ -510,7 +584,16 @@ export const AmountInput: React.FC<AmountInputProps> = ({
 
       {/* 8px under the helper or error line when there is no divider between them, so the line
           does not sit on the token pill. */}
-      {tokenSelector != null && <div className={showDivider ? 'mt-4' : 'mt-2'}>{tokenSelector}</div>}
+      {tokenSelector != null && (
+        <div
+          data-tuck={groupLines ? 'selector' : undefined}
+          className={
+            tucked ? 'absolute right-0 -top-2 max-w-3/5' : showDivider ? 'mt-4' : groupLines ? 'mt-4.5' : 'mt-2'
+          }
+        >
+          {tokenSelector}
+        </div>
+      )}
     </div>
   );
 };

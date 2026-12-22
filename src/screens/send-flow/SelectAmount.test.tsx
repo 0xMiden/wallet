@@ -40,7 +40,11 @@ jest.mock('lib/telemetry/user-visible-error', () => ({ reportUserVisibleError: j
 jest.mock('react-i18next', () => ({
   useTranslation: () => ({
     t: (key: string, opts?: Record<string, unknown>) =>
-      opts && typeof opts === 'object' && 'value' in opts ? `${key}:${opts.value}` : key
+      opts && typeof opts === 'object' && 'value' in opts
+        ? `${key}:${opts.value}`
+        : opts && 'amount' in opts
+          ? `${key}:${opts.amount}`
+          : key
   })
 }));
 
@@ -265,6 +269,13 @@ describe('SelectAmount', () => {
       const helper = screen.getByTestId('ai-helper');
       expect(helper).toHaveTextContent('available 200.5 USDC');
       expect(helper).toHaveTextContent('approxFiatValue:$200.50');
+    });
+
+    it('leaves the token name out of the balance when the selector under it says it', () => {
+      renderComponent({ showBalanceSymbol: false });
+      const helper = screen.getByTestId('ai-helper');
+      expect(helper).toHaveTextContent('balanceAvailable:200');
+      expect(helper).not.toHaveTextContent('USDC');
     });
 
     it('never quotes an available balance above the real one', () => {

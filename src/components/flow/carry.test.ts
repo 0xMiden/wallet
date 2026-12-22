@@ -65,6 +65,35 @@ describe('carry', () => {
     expect(layer()).toHaveTextContent('mm1…ress');
   });
 
+  it('flies a logo as a copy of its larger picture, and only between two that match', () => {
+    const logo = (src: string) =>
+      screenWith(`<span data-carry="pay-logo" style="margin-left: -12px"><img src="${src}" alt=""></span>`);
+    const to = logo('/sol.png');
+
+    flyCarried(snapshotCarried(logo('/usdc.png')), to);
+    expect(layer()).toBeNull();
+
+    flyCarried(snapshotCarried(logo('/sol.png')), to);
+    expect(layer()?.querySelector('img')).toHaveAttribute('src', '/sol.png');
+    expect(layer()?.querySelector('[data-carry]')).toBeNull();
+    expect(to.querySelector<HTMLElement>('[data-carry]')?.style.opacity).toBe('0');
+    landCarried();
+    expect(to.querySelector<HTMLElement>('[data-carry]')?.style.opacity).toBe('');
+  });
+
+  it('draws the values in flight above the fading picture of the screen they left', () => {
+    const from = screenWith('<span data-carry="amount">0.5</span>');
+    const to = screenWith('<span data-carry="amount">0.5</span>');
+    const ghost = ghostOf(from);
+    if (!ghost) throw new Error('no picture was taken');
+
+    flyCarried(snapshotCarried(from), to, ghost);
+
+    expect(ghost.style.zIndex).toBe('0');
+    expect(layer()?.firstElementChild).toBe(ghost);
+    expect(layer()?.lastElementChild).toHaveTextContent('0.5');
+  });
+
   it('never carries a value that reads differently on the next screen', () => {
     const from = screenWith('<span data-carry="amount">12.00</span>');
     const to = screenWith('<span data-carry="amount" data-carry-lead>0.5 MDN</span>');
@@ -89,15 +118,17 @@ describe('carry', () => {
 
   it('pictures a leaving screen inertly, without the value and button that carry on', () => {
     const from = screenWith(
-      '<span data-testid="value" data-carry="amount">0.5</span><p>note</p><div data-flow-footer><button>Go</button></div>'
+      '<span data-testid="value" data-carry="amount">0.5</span><span data-carry="fiat">$1</span><p>note</p><div data-flow-footer><button>Go</button></div>'
     );
     const ghost = ghostOf(from);
     if (!ghost) throw new Error('no picture was taken');
-    hideCarriedIn(ghost, snapshotCarried(from));
+    hideCarriedIn(ghost, snapshotCarried(from), snapshotCarried(screenWith('<span data-carry="amount">0.5</span>')));
 
     expect(ghost).toHaveAttribute('inert');
     expect(ghost.querySelector('[data-testid]')).toBeNull();
     expect(ghost.querySelector<HTMLElement>('[data-carry]')?.style.visibility).toBe('hidden');
+    // The next screen shows no such value, so it fades with the rest.
+    expect(ghost.querySelector<HTMLElement>('[data-carry="fiat"]')?.style.visibility).toBe('');
     expect(ghost.querySelector<HTMLElement>('[data-flow-footer]')?.style.visibility).toBe('hidden');
     expect(ghost.querySelector('p')?.style.visibility).toBe('');
   });

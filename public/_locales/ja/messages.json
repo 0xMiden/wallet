@@ -3191,7 +3191,7 @@
     "englishSource": "This pair can no longer be swapped. Go back and choose another token."
   },
   "swapBelowMinimum": {
-    "message": "スワップの対象として、少なくとも1ドル相当の資産を提供してください。",
+    "message": "1ドル以上でスワップしてください",
     "englishSource": "Offer at least $1 worth of assets to swap."
   },
   "swapMinimumPriceUnavailable": {
@@ -5302,7 +5302,7 @@
     "englishSource": "The wallet could not read the network fee, so it did not sign this transaction. Nothing was sent. Try again in a moment."
   },
   "amountMustBeLessThanBalance": {
-    "message": "金額は残高より少なければなりません",
+    "message": "残高を超えています",
     "englishSource": "Amount must be less than balance"
   },
   "autoConsumeSettings": {
@@ -10212,6 +10212,15 @@
   "nearIntentsNoLiquidity": {
     "message": "この金額には十分な流動性がありません。別の金額をお試しください。",
     "englishSource": "Not enough liquidity for this amount. Try a different amount."
+  },
+  "balanceAvailable": {
+    "message": "$amount$ 利用可能",
+    "englishSource": "$amount$ available",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
   },
   "availableAmount": {
     "message": "利用可能：$amount$ $symbol$",

@@ -112,7 +112,7 @@ export function useCarryStep(ref: RefObject<HTMLElement>): void {
     const left = leavingStep;
     if (left) {
       const { values, ghost, button } = left;
-      if (ghost) hideCarriedIn(ghost, values);
+      if (ghost) hideCarriedIn(ghost, values, snapshotCarried(root));
       fadeInAroundFooter(root);
       if (button) continueButton(root, button);
       flyCarried(values, root, ghost ?? undefined);

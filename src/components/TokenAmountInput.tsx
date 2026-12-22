@@ -30,6 +30,8 @@ export interface TokenAmountInputProps extends Omit<AmountInputProps, 'onValueCh
    * field in place of the "USD estimate" caption. Swap and Send use it.
    */
   prominentEstimate?: boolean;
+  /** Leaves the USD line out for a token with no price, in place of a line that says so. */
+  hideUnavailableUsd?: boolean;
   /** Offer the USD ⇄ token switch beside the figure. Defaults to true; Send's amount step leaves it out. */
   showUnitToggle?: boolean;
 }
@@ -49,6 +51,7 @@ const DenominatedAmountInput: React.FC<TokenAmountInputProps> = ({
   externalAsset = false,
   tokenIntentKey,
   prominentEstimate = false,
+  hideUnavailableUsd = false,
   showUnitToggle = true,
   unfocusedDisplayValue,
   helper,
@@ -153,7 +156,9 @@ const DenominatedAmountInput: React.FC<TokenAmountInputProps> = ({
       ? t('approxFiatValue', { value: estimate })
       : ready && !value
         ? t('amountUsdEstimate')
-        : t(unavailableKey);
+        : hideUnavailableUsd && unavailableKey === 'amountUsdUnavailable'
+          ? undefined
+          : t(unavailableKey);
 
   return (
     <AmountInput

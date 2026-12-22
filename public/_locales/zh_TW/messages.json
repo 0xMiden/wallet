@@ -3191,7 +3191,7 @@
     "englishSource": "This pair can no longer be swapped. Go back and choose another token."
   },
   "swapBelowMinimum": {
-    "message": "請提供價值至少 1 美元的資產進行交換。",
+    "message": "至少兌換 1 美元",
     "englishSource": "Offer at least $1 worth of assets to swap."
   },
   "swapMinimumPriceUnavailable": {
@@ -5302,7 +5302,7 @@
     "englishSource": "The wallet could not read the network fee, so it did not sign this transaction. Nothing was sent. Try again in a moment."
   },
   "amountMustBeLessThanBalance": {
-    "message": "金額必須小於餘額",
+    "message": "超出餘額",
     "englishSource": "Amount must be less than balance"
   },
   "autoConsumeSettings": {
@@ -10212,6 +10212,15 @@
   "nearIntentsNoLiquidity": {
     "message": "此金額的流動性不足。請嘗試其他金額。",
     "englishSource": "Not enough liquidity for this amount. Try a different amount."
+  },
+  "balanceAvailable": {
+    "message": "$amount$ 可用",
+    "englishSource": "$amount$ available",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
   },
   "availableAmount": {
     "message": "可用：$amount$ $symbol$",

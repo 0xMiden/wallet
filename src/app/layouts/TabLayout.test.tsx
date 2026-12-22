@@ -1260,6 +1260,83 @@ describe('TabLayout — mount fade and tab panes', () => {
     expect(paneOf('explore')).toHaveStyle({ visibility: 'hidden' });
   });
 
+  it('moves the old tab out and the new one in toward the tapped side, and only when the tab changes', () => {
+    interface Played {
+      pane: string | null;
+      from: Keyframe['transform'];
+      to: Keyframe['transform'];
+      animation: { cancel: () => void; onfinish: (() => void) | null };
+    }
+    let played: Played[] = [];
+    let frames: FrameRequestCallback[] = [];
+    const raf = jest.spyOn(window, 'requestAnimationFrame').mockImplementation(cb => frames.push(cb));
+    const cancelFrame = jest.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {
+      frames = [];
+    });
+    const runFrame = () => {
+      const due = frames;
+      frames = [];
+      due.forEach(cb => cb(0));
+    };
+    Object.defineProperty(HTMLElement.prototype, 'animate', {
+      configurable: true,
+      value(this: HTMLElement, keyframes: Keyframe[]) {
+        const animation = { cancel: jest.fn(), onfinish: null };
+        const pane = this.getAttribute('data-tab-pane');
+        played.push({ pane, from: keyframes[0]?.transform, to: keyframes.at(-1)?.transform, animation });
+        return animation;
+      }
+    });
+    try {
+      mockLocation.pathname = '/';
+      const { rerender } = renderLayout();
+      const go = (pathname: string) => {
+        played = [];
+        mockLocation.pathname = pathname;
+        rerender(<TabLayout>{<div />}</TabLayout>);
+        runFrame();
+        // Nothing moves until the new page has had a frame to be drawn, over the old one.
+        expect(played).toEqual([]);
+        runFrame();
+        return played.map(({ pane, from, to }) => [pane, from, to]);
+      };
+
+      expect(go('/send')).toEqual([]);
+      expect(go('/history')).toEqual([
+        ['home', 'none', 'translateX(-24px)'],
+        ['activity', 'translateX(24px)', 'none']
+      ]);
+      expect(paneOf('home')).toHaveStyle({ visibility: 'visible' });
+      expect(paneOf('home')).toHaveAttribute('inert');
+      played[0]?.animation.onfinish?.();
+      expect(paneOf('home')).toHaveStyle({ visibility: 'hidden' });
+
+      expect(go('/browser')).toEqual([
+        ['activity', 'none', 'translateX(24px)'],
+        ['explore', 'translateX(-24px)', 'none']
+      ]);
+
+      // Back before the move began: the page never left, so it only stays.
+      played = [];
+      mockLocation.pathname = '/me';
+      rerender(<TabLayout>{<div />}</TabLayout>);
+      expect(paneOf('explore')).toHaveStyle({ visibility: 'visible' });
+      mockLocation.pathname = '/browser';
+      rerender(<TabLayout>{<div />}</TabLayout>);
+      expect(paneOf('explore')?.getAttribute('style')).not.toContain('opacity');
+      expect(paneOf('me')).toHaveStyle({ visibility: 'hidden' });
+      expect(played).toEqual([]);
+
+      mockReturning.value = true;
+      expect(go('/')).toEqual([]);
+      expect(paneOf('explore')).toHaveStyle({ visibility: 'hidden' });
+    } finally {
+      raf.mockRestore();
+      cancelFrame.mockRestore();
+      Reflect.deleteProperty(HTMLElement.prototype, 'animate');
+    }
+  });
+
   it('puts /history and /history/:programId under the single activity pane, with no markets pane', () => {
     mockLocation.pathname = '/history';
     const { rerender } = renderLayout(<div data-testid="history-pane" />);

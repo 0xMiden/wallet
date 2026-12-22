@@ -14,6 +14,8 @@ interface AmountShortcutsProps {
   disabled?: boolean;
   includeMax?: boolean;
   compact?: boolean;
+  /** Keeps the row, disabled, when there is nothing to spend: for a row on top of the keyboard. */
+  keepWhenEmpty?: boolean;
   className?: string;
   /** Classes for Max alone, after `className` (Send draws Max in the text-action orange). */
   maxClassName?: string;
@@ -42,6 +44,19 @@ export interface AmountShortcutItem {
   label: string;
   /** The amount the shortcut fills in: exact, at the token's decimals, rounded down. */
   value: string;
+  /** The balance has nothing to spend, or is not known yet: drawn, but fills nothing. */
+  disabled?: boolean;
+}
+
+function percentLabel(percent: number, locale: () => string): string {
+  try {
+    return new Intl.NumberFormat(locale().replace(/_/g, '-'), {
+      style: 'percent',
+      maximumFractionDigits: 0
+    }).format(percent / 100);
+  } catch {
+    return `${percent}%`;
+  }
 }
 
 /**
@@ -71,24 +86,37 @@ export function amountShortcutItems(
   const available = new BigNumber(balanceLowerBound(balance, decimals));
   if (available.isNaN() || available.lte(0)) return null;
 
-  const percentLabel = (percent: number) => {
-    try {
-      return new Intl.NumberFormat(locale().replace(/_/g, '-'), {
-        style: 'percent',
-        maximumFractionDigits: 0
-      }).format(percent / 100);
-    } catch {
-      return `${percent}%`;
-    }
-  };
-
   const items: AmountShortcutItem[] = PERCENTAGES.map(percent => ({
     id: `${percent}`,
-    label: percentLabel(percent),
+    label: percentLabel(percent, locale),
     value: formatAmount(available.multipliedBy(percent).shiftedBy(-2), decimals)
   }));
   if (includeMax) items.push({ id: 'max', label: maxLabel, value: formatAmount(available, decimals) });
   return items;
+}
+
+/**
+ * The same shortcuts for a row that belongs to the keyboard: with nothing to spend they stay in place,
+ * disabled, since a row that leaves would bring the keyboard's own arrows back.
+ */
+export function keyboardShortcutItems(
+  balance: number | null,
+  decimals: number,
+  scaleIsKnown: boolean,
+  locale: () => string,
+  maxLabel: string
+): AmountShortcutItem[] | null {
+  const items = amountShortcutItems(balance, decimals, scaleIsKnown, locale, maxLabel);
+  if (items || !scaleIsKnown) return items;
+  return [
+    ...PERCENTAGES.map(percent => ({
+      id: `${percent}` as const,
+      label: percentLabel(percent, locale),
+      value: '',
+      disabled: true
+    })),
+    { id: 'max', label: maxLabel, value: '', disabled: true }
+  ];
 }
 
 export const AmountShortcuts: React.FC<AmountShortcutsProps> = ({
@@ -99,19 +127,16 @@ export const AmountShortcuts: React.FC<AmountShortcutsProps> = ({
   disabled = false,
   includeMax = true,
   compact = false,
+  keepWhenEmpty = false,
   className,
   maxClassName,
   testIdPrefix = 'amount-shortcut'
 }) => {
   const { t, i18n } = useTranslation();
-  const items = amountShortcutItems(
-    balance,
-    decimals,
-    scaleIsKnown,
-    () => i18n.resolvedLanguage ?? i18n.language,
-    t('max'),
-    includeMax
-  );
+  const locale = () => i18n.resolvedLanguage ?? i18n.language;
+  const items = keepWhenEmpty
+    ? keyboardShortcutItems(balance, decimals, scaleIsKnown, locale, t('max'))
+    : amountShortcutItems(balance, decimals, scaleIsKnown, locale, t('max'), includeMax);
   if (!items) return null;
 
   return (
@@ -120,7 +145,7 @@ export const AmountShortcuts: React.FC<AmountShortcutsProps> = ({
         <Pill
           key={item.id}
           onClick={() => onAmountChange(item.value)}
-          disabled={disabled}
+          disabled={disabled || item.disabled}
           className={`flex-1 justify-center ${className ?? ''} ${item.id === 'max' ? (maxClassName ?? '') : ''}`}
           aria-label={item.id === 'max' ? undefined : item.label}
           data-testid={`${testIdPrefix}-${item.id}`}
