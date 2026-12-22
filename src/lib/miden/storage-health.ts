@@ -84,10 +84,15 @@ export function observeWalletStorageError(
   reason: WalletStorageFailureReason = 'unknown',
   details?: Omit<WalletStorageUnavailableDetails, 'kind'>
 ): boolean {
+  const chain: object[] = [];
+  let kind: WalletStorageFailureKind | undefined;
+  let alreadyReported = false;
   for (let cause = error, depth = 0; typeof cause === 'object' && cause !== null && depth < 5; depth++) {
+    if (chain.includes(cause)) break;
+    chain.push(cause);
     if (reportedStorageErrors.has(cause)) {
-      if (typeof error === 'object' && error !== null) reportedStorageErrors.add(error);
-      return true;
+      alreadyReported = true;
+      break;
     }
     const {
       name,
@@ -100,22 +105,26 @@ export function observeWalletStorageError(
       cause?: unknown;
       inner?: unknown;
     };
-    let kind: WalletStorageFailureKind | undefined;
-    if (name === 'QuotaExceededError') {
-      kind = 'quota';
-    } else if (
-      name === 'UnknownError' &&
-      /backing[ -]store|I\/?O error|FILE_ERROR_NO_SPACE|database.*corrupt/i.test(message ?? '')
-    ) {
-      kind = 'io';
-    }
-    if (kind !== undefined) {
-      if (typeof error === 'object' && error !== null) reportedStorageErrors.add(error);
-      reportedStorageErrors.add(cause);
-      void markWalletStorageUnavailable(reason, undefined, { ...details, kind });
-      return true;
+    if (kind === undefined) {
+      if (name === 'QuotaExceededError') {
+        kind = 'quota';
+      } else if (
+        name === 'UnknownError' &&
+        /backing[ -]store|I\/?O error|FILE_ERROR_NO_SPACE|database.*corrupt/i.test(message ?? '')
+      ) {
+        kind = 'io';
+      }
     }
     cause = next ?? inner;
+  }
+  if (alreadyReported) {
+    for (const link of chain) reportedStorageErrors.add(link);
+    return true;
+  }
+  if (kind !== undefined) {
+    for (const link of chain) reportedStorageErrors.add(link);
+    void markWalletStorageUnavailable(reason, undefined, { ...details, kind });
+    return true;
   }
   return false;
 }

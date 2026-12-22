@@ -106,4 +106,32 @@ describe('storage-recovery-bridge', () => {
       phase: 'commit'
     });
   });
+
+  it('survives throwing kind or phase getters and still marks storage unavailable', async () => {
+    const partialThrow = {};
+    Object.defineProperty(partialThrow, 'kind', {
+      get() {
+        throw new Error('kind getter boom');
+      }
+    });
+    Object.defineProperty(partialThrow, 'phase', { value: 'commit' });
+    expect(parseSdkStorageFailureDetails(partialThrow)).toEqual({ phase: 'commit' });
+
+    const allThrow = {};
+    Object.defineProperty(allThrow, 'kind', {
+      get() {
+        throw new Error('kind boom');
+      }
+    });
+    Object.defineProperty(allThrow, 'phase', {
+      get() {
+        throw new Error('phase boom');
+      }
+    });
+    window.history.pushState({}, '', '/popup.html');
+    await expect(reportSdkStorageFailure(allThrow)).resolves.toBeUndefined();
+    expect(markWalletStorageUnavailable).toHaveBeenLastCalledWith('sdk_indexeddb_failure', undefined, {
+      site: 'sdk_on_failure'
+    });
+  });
 });

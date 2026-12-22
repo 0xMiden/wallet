@@ -16,7 +16,18 @@ export function parseSdkStorageFailureDetails(
   failure: unknown
 ): Pick<WalletStorageUnavailableDetails, 'kind' | 'phase'> {
   if (typeof failure !== 'object' || failure === null) return {};
-  const { kind, phase } = failure as { kind?: unknown; phase?: unknown };
+  let kind: unknown;
+  let phase: unknown;
+  try {
+    kind = Reflect.get(failure, 'kind');
+  } catch {
+    kind = undefined;
+  }
+  try {
+    phase = Reflect.get(failure, 'phase');
+  } catch {
+    phase = undefined;
+  }
   return {
     ...(isWalletStorageFailureKind(kind) ? { kind } : {}),
     ...(isWalletStorageFailurePhase(phase) ? { phase } : {})
