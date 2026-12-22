@@ -1016,12 +1016,8 @@ export function submitRejectedNodeError(error: unknown): (typeof SUBMIT_NODE_ERR
   return prefix.kind === 'submit_refusal' ? prefix.parsed.node : undefined;
 }
 
-function submitRefusalIdentity(parsed: ParsedSubmitRefusal, failure: TransactionFailure): string {
-  const identity = `${coined('submit_rejected')}; endpoint ${parsed.endpoint}; grpc ${parsed.status}; node ${parsed.node}`;
-  // Only an expiry has a window to measure the wait against.
-  return parsed.node === 'expired'
-    ? `${identity}; proof wait ${proofWaitBucket(failure.proofWaitBlocks, failure.expiryWindowBlocks)}`
-    : identity;
+function submitRefusalIdentity(parsed: ParsedSubmitRefusal): string {
+  return `${coined('submit_rejected')}; endpoint ${parsed.endpoint}; grpc ${parsed.status}; node ${parsed.node}`;
 }
 
 function priorIdentity(failure: TransactionFailure): string {
@@ -1061,7 +1057,7 @@ function resolveFailureIdentity(failure: TransactionFailure): {
     return { identity: submitOutcomeIdentity(error, failure.hiddenDuringSubmit, failure.submitLegMs) };
   }
   if (prefix.kind === 'submit_refusal') {
-    return { identity: submitRefusalIdentity(prefix.parsed, failure), parsedRefusal: prefix.parsed };
+    return { identity: submitRefusalIdentity(prefix.parsed), parsedRefusal: prefix.parsed };
   }
   if (prefix.protocol !== undefined) return { identity: prefix.protocol };
   const message = typeof error === 'string' ? error : error instanceof Error ? error.message : '';
@@ -1279,8 +1275,12 @@ export function reportTransactionFailure(failure: TransactionFailure): void {
     let identity: string;
     if (reason === undefined) {
       const resolved = resolveFailureIdentity(failure);
-      identity = resolved.identity;
       parsedRefusal = resolved.parsedRefusal;
+      // Only an expiry has a window to measure the wait against; keep this out of submitRefusalIdentity so a prior refusal cannot nest a second clause.
+      identity =
+        parsedRefusal?.node === 'expired'
+          ? `${resolved.identity}; proof wait ${proofWaitBucket(failure.proofWaitBlocks, failure.expiryWindowBlocks)}`
+          : resolved.identity;
     } else if (reason === 'never_committed' && failure.neverCommittedRule !== undefined) {
       identity =
         `${reason}; rule ${(reportedNeverCommittedRule = diagnostic<string>(failure.neverCommittedRule, NEVER_COMMITTED_RULES, 'other'))}` +

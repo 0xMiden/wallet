@@ -2103,6 +2103,51 @@ describe('the never-committed verdict', () => {
     expectNoTransactionData(message);
   });
 
+  it('emits proof wait once when a prior submit refusal already reported expiry and wait inputs exist', async () => {
+    const priorError = new Error(
+      `failed to submit proven transaction: RPC error: grpc request failed for submit_proven_transaction: invalid request parameters (transaction expired): status: 'invalid request parameters (transaction expired)', self: "tx ${TX_ID} for ${ACCOUNT}"`
+    );
+    reportTransactionFailure({
+      point: 'node_verdict',
+      type: 'send',
+      stage: 'submitting',
+      reason: 'never_committed',
+      neverCommittedRule: 'expired',
+      priorError,
+      proofWaitBlocks: 700,
+      expiryWindowBlocks: 600
+    });
+
+    const message = await reportedMessage();
+    expect(message).toContain(
+      '; point node_verdict; never_committed; rule expired; prior submit_rejected; endpoint submit_proven_transaction; grpc invalid_argument; node expired; proof wait past_window. authentication'
+    );
+    expect(message.match(/proof wait/g)).toHaveLength(1);
+    expect(message).not.toContain('proof wait unavailable');
+    expectNoTransactionData(message);
+  });
+
+  it('emits proof wait unavailable once when a prior submit refusal reported expiry without wait inputs', async () => {
+    const priorError = new Error(
+      `failed to submit proven transaction: RPC error: grpc request failed for submit_proven_transaction: invalid request parameters (transaction expired): status: 'invalid request parameters (transaction expired)', self: "tx ${TX_ID} for ${ACCOUNT}"`
+    );
+    reportTransactionFailure({
+      point: 'node_verdict',
+      type: 'send',
+      stage: 'submitting',
+      reason: 'never_committed',
+      neverCommittedRule: 'expired',
+      priorError
+    });
+
+    const message = await reportedMessage();
+    expect(message).toContain(
+      '; point node_verdict; never_committed; rule expired; prior submit_rejected; endpoint submit_proven_transaction; grpc invalid_argument; node expired; proof wait unavailable. authentication'
+    );
+    expect(message.match(/proof wait/g)).toHaveLength(1);
+    expectNoTransactionData(message);
+  });
+
   it('rejects unlisted prior submit context without leaking private values', async () => {
     reportTransactionFailure({
       point: 'node_verdict',

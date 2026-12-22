@@ -2,6 +2,7 @@
 
 ## 1.19.8 (TBD)
 
+- [FIX][all] Omit the nested `proof wait` clause when formatting a prior `submit_rejected` (`node expired`) error inside a `never_committed; rule expired` verdict so Sentry reports carry one authoritative `proof wait` bucket instead of `proof wait unavailable; proof wait <bucket>`.
 - [FIX][extension] Initialize WASM before canonicalizing account IDs in `rebuildWalletStorage()` so cold MV3 service workers no longer fail wallet storage recovery at `account_verify` with mismatched bech32 and hex IDs.
 - [FIX][extension] Fix sidebar token logo caching for suffixed faucet IDs, persist verified PNG logos per network across service-worker invalidations, decode cached and handoff images synchronously, settle preloaded token lists before first render, and raise the sidebar snapshot element limit (#2691).
 - [FIX][all] Attach closed-enum stuck-reap diagnostics (`reapTrigger`, `reapAgeBucket`, `reapFurthestStage`, `reapGuardianCandidate`, `reapMayHaveSubmitted`) on `stuck_reaped` reports without changing Sentry message grouping or sending raw timestamps, durations, endpoints, nonces, or attempt identifiers.
