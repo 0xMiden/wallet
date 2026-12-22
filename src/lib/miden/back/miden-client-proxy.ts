@@ -50,7 +50,7 @@ import type {
   PswapCancelRequestOptions,
   PswapConsumeRequestInputs,
   RecoveryRangeResult,
-  SwapNoteVerification,
+  SwapNoteVerificationStep,
   TransactionCommitState
 } from 'lib/miden/sdk/miden-client-interface';
 import type { PswapLineageDto } from 'lib/miden/sdk/pswap-lineage';
@@ -123,6 +123,7 @@ import {
 
 import {
   OFFSCREEN_CALL,
+  OFFSCREEN_CANCEL,
   OFFSCREEN_RELOAD_ENDPOINTS,
   OFFSCREEN_TARGET,
   OperationAbortedError,
@@ -759,7 +760,17 @@ function rejectAllInFlight(
 
 /** The reject-without-kill a read deadline uses when it must not tear the realm down. */
 function rejectDeadlineNoKill(op_id: string, op: InFlightOp): void {
-  takeInFlight(op_id)?.reject(
+  const taken = takeInFlight(op_id);
+  if (taken && !op.started) {
+    void Promise.resolve(
+      chrome.runtime.sendMessage({
+        target: OFFSCREEN_TARGET,
+        type: OFFSCREEN_CANCEL,
+        op_id
+      })
+    ).catch(() => {});
+  }
+  taken?.reject(
     new OperationAbortedError(op_id, 'deadline-no-kill', {
       started: op.started,
       deadline: { owner: 'own', timer: op.timerPhase, killer: 'read' }
@@ -769,14 +780,17 @@ function rejectDeadlineNoKill(op_id: string, op: InFlightOp): void {
 
 const RESTORE_NOTE_CHUNK_SIZE = 32;
 
-const swapNoteVerificationsSchema = z.array(
-  z.object({
-    noteId: z.string(),
-    orderId: z.string(),
-    verified: z.boolean(),
-    error: z.string().optional()
-  })
-);
+const swapNoteVerificationsSchema = z.object({
+  result: z
+    .object({
+      noteId: z.string(),
+      orderId: z.string(),
+      verified: z.boolean(),
+      error: z.string().optional()
+    })
+    .nullable(),
+  hasMore: z.boolean()
+});
 
 function shouldDowngradeReadDeadline(op: InFlightOp): boolean {
   if (op.critical) return false;
@@ -2201,23 +2215,23 @@ export const midenClientProxy = {
    */
   async verifyUnverifiedSwapNotes(
     orderIds: readonly string[],
-    limit: number,
     hold: WasmLockHold,
     skipNoteIds: readonly string[] = [],
-    orderRequestedFaucets?: Readonly<Record<string, readonly string[]>>
-  ): Promise<SwapNoteVerification[]> {
+    orderRequestedFaucets?: Readonly<Record<string, readonly string[]>>,
+    priorityOrderIds?: readonly string[]
+  ): Promise<SwapNoteVerificationStep> {
     if (!USE_OFFSCREEN_CLIENT || !isOffscreenAvailable()) {
       return (await getMidenClient()).verifyUnverifiedSwapNotes(
         orderIds,
-        limit,
         hold,
         skipNoteIds,
-        orderRequestedFaucets
+        orderRequestedFaucets,
+        priorityOrderIds
       );
     }
     const resultB64 = await this.call(
       'verifyUnverifiedSwapNotes',
-      [[...orderIds], limit, [...skipNoteIds], orderRequestedFaucets ?? null],
+      [[...orderIds], [...skipNoteIds], orderRequestedFaucets ?? null, priorityOrderIds ? [...priorityOrderIds] : null],
       { deadlineMs: NOTE_RECOVERY_CHUNK_DEADLINE_MS }
     );
     return swapNoteVerificationsSchema.parse(parseRecoveryResult('verifyUnverifiedSwapNotes', resultB64));

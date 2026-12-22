@@ -458,6 +458,13 @@ export interface SwapNoteVerification {
   error?: string;
 }
 
+/** The result of one single-note verification step (`verifyUnverifiedSwapNotes`). */
+export interface SwapNoteVerificationStep {
+  result: SwapNoteVerification | null;
+  /** True when at least one more matching unskipped payback note remains in the unverified listing. */
+  hasMore: boolean;
+}
+
 export interface PswapCancelRequestOptions {
   /**
    * Read the order note from the node when this client's output-note store has no record of it: the order was placed
@@ -1777,23 +1784,24 @@ export class MidenClientInterface {
    * and authenticates that header and stores the note as Committed, or as consumed when the node has its nullifier.
    *
    * Only a P2ID payback note (`depth >= 1`, `isStandardPayment`, and matching requested faucet when supplied) whose
-   * PSWAP attachment names one of `orderIds` and is not in `skipNoteIds` is imported, and at most `limit` notes per
-   * call. Traps retire the client through this hold; kills and `WalletStorageUnavailableError` always propagate.
+   * PSWAP attachment names one of `orderIds` and is not in `skipNoteIds` is imported, at most one note per call
+   * (preferring `priorityOrderIds` when supplied). Returns `{ result, hasMore }` so callers never need a trailing
+   * empty scan. Traps retire the client through this hold; kills and `WalletStorageUnavailableError` always propagate.
    */
   async verifyUnverifiedSwapNotes(
     orderIds: readonly string[],
-    limit: number,
     hold: WasmLockHold,
     skipNoteIds: readonly string[] = [],
-    orderRequestedFaucets?: Readonly<Record<string, readonly string[]>>
-  ): Promise<SwapNoteVerification[]> {
-    const results: SwapNoteVerification[] = [];
+    orderRequestedFaucets?: Readonly<Record<string, readonly string[]>>,
+    priorityOrderIds?: readonly string[]
+  ): Promise<SwapNoteVerificationStep> {
     try {
       this.assertNoteImportCurrent(hold);
       const records = await this.client.notes.list({ status: 'unverified' });
       this.assertNoteImportCurrent(hold);
-      if (records.length === 0) return results;
+      if (records.length === 0) return { result: null, hasMore: false };
       const wanted = new Set(orderIds);
+      const priority = priorityOrderIds && priorityOrderIds.length > 0 ? new Set(priorityOrderIds) : undefined;
       const skipped = new Set(skipNoteIds);
       const allowedFaucets = new Map<string, Set<string>>();
       if (orderRequestedFaucets) {
@@ -1801,8 +1809,9 @@ export class MidenClientInterface {
           allowedFaucets.set(orderId, new Set(faucets.map(normalizedFaucetId)));
         }
       }
+      let chosen: { record: InputNoteRecord; noteId: string; orderId: string; isPriority: boolean } | undefined;
+      let matchingCount = 0;
       for (const record of records) {
-        if (results.length >= limit) break;
         const noteId = record.id()?.toString();
         if (!noteId || skipped.has(noteId)) continue;
         const attached = attachmentOrderAndDepth(record);
@@ -1828,41 +1837,57 @@ export class MidenClientInterface {
           isPayback = false;
         }
         if (!isPayback) continue;
-        let noteFile: NoteFile | undefined;
-        let primaryError = false;
-        try {
-          this.assertNoteImportCurrent(hold);
-          noteFile = readWasmHandle(record.toInputNote(), inputNote => NoteFile.fromInputNote(inputNote));
-          await this.client.notes.import(noteFile);
-          this.assertNoteImportCurrent(hold);
-          const [after] = await this.client.notes.list({ ids: [noteId] });
-          this.assertNoteImportCurrent(hold);
-          const verified =
-            after !== undefined && !after.isInclusionPending() && (after.isAuthenticated() || after.isConsumed());
-          results.push({ noteId, orderId: attached.orderId, verified });
-        } catch (error) {
-          primaryError = true;
-          rethrowTrapOrKill(error);
-          if (error instanceof WalletStorageUnavailableError) throw error;
-          if (isAlreadyConsumedError(error)) {
-            results.push({ noteId, orderId: attached.orderId, verified: true });
-          } else {
-            results.push({
-              noteId,
-              orderId: attached.orderId,
-              verified: false,
-              error: error instanceof Error ? error.message : String(error)
-            });
+        matchingCount += 1;
+        const isPriority = priority?.has(attached.orderId) === true;
+        if (!chosen) {
+          chosen = { record, noteId, orderId: attached.orderId, isPriority };
+          if (!priority || isPriority) {
+            if (matchingCount >= 2) break;
           }
-        } finally {
-          if (noteFile) this.freeBorrowedNoteFile(noteFile, hold, !primaryError);
+        } else if (isPriority && !chosen.isPriority) {
+          chosen = { record, noteId, orderId: attached.orderId, isPriority: true };
+          break;
+        } else if (chosen.isPriority && matchingCount >= 2) {
+          break;
         }
+      }
+      if (!chosen) return { result: null, hasMore: false };
+      const hasMore = matchingCount >= 2;
+      let noteFile: NoteFile | undefined;
+      let primaryError = false;
+      try {
+        this.assertNoteImportCurrent(hold);
+        noteFile = readWasmHandle(chosen.record.toInputNote(), inputNote => NoteFile.fromInputNote(inputNote));
+        await this.client.notes.import(noteFile);
+        this.assertNoteImportCurrent(hold);
+        const [after] = await this.client.notes.list({ ids: [chosen.noteId] });
+        this.assertNoteImportCurrent(hold);
+        const verified =
+          after !== undefined && !after.isInclusionPending() && (after.isAuthenticated() || after.isConsumed());
+        return { result: { noteId: chosen.noteId, orderId: chosen.orderId, verified }, hasMore };
+      } catch (error) {
+        primaryError = true;
+        rethrowTrapOrKill(error);
+        if (error instanceof WalletStorageUnavailableError) throw error;
+        if (isAlreadyConsumedError(error)) {
+          return { result: { noteId: chosen.noteId, orderId: chosen.orderId, verified: true }, hasMore };
+        }
+        return {
+          result: {
+            noteId: chosen.noteId,
+            orderId: chosen.orderId,
+            verified: false,
+            error: error instanceof Error ? error.message : String(error)
+          },
+          hasMore
+        };
+      } finally {
+        if (noteFile) this.freeBorrowedNoteFile(noteFile, hold, !primaryError);
       }
     } catch (error) {
       if (error instanceof WebAssembly.RuntimeError) retireWasmClientForCaughtTrap(hold, error);
       throw error;
     }
-    return results;
   }
 
   /**

@@ -174,6 +174,7 @@ export function reduceConsumableNoteRecord(record: InputNoteRecord, syncHeight?:
     }
     return dto;
   } catch (err) {
+    rethrowTrapOrKill(err);
     console.warn(`[consumable-notes] skipping un-reducible note ${noteIdForLog ?? '<unknown id>'}`, err);
     return null;
   }

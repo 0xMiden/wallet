@@ -565,6 +565,16 @@ describe('applyHistoryRows', () => {
     expect(updated?.displayMessage).toBe('Updated');
     expect(updated?.type).toBe('swap');
     expect(updated?.extraInputs).toMatchObject({ recoveredPaybacks });
+
+    const withoutBytes = {
+      ...swap,
+      displayMessage: 'No bytes',
+      extraInputs: { requestedFaucetId: 'f2', requestedAmount: 9n }
+    };
+    await applyHistoryRows([projectTransaction(withoutBytes)]);
+    const stripped = await Repo.transactions.get('s');
+    expect(stripped?.displayMessage).toBe('No bytes');
+    expect(stripped?.extraInputs?.recoveredPaybacks).toBeUndefined();
   });
 
   it.each([false, true])('restores a bridge and its claim in either order (reversed: %s)', async reversed => {

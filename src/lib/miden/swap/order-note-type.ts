@@ -14,6 +14,21 @@ export const isPrivateSwapOrder = (row: { noteType?: NoteType | string }): boole
   }
 };
 
+/** True when `bytes` holds non-empty serialized order note bytes. */
+export const hasNonEmptyOrderNoteBytes = (bytes: unknown): bytes is Uint8Array =>
+  bytes instanceof Uint8Array && bytes.byteLength > 0;
+
+/**
+ * True for a non-Guardian private swap row restored from the encrypted backup that retains non-empty order note bytes.
+ * Shared by automatic search selection, writes, receipt display, and manual Retry so all four agree on eligibility.
+ */
+export const hasRecoverableOrderNote = (tx: {
+  restoredFromBackup?: boolean;
+  recovered?: boolean;
+  extraInputs?: { orderNoteBytes?: unknown };
+}): boolean =>
+  tx.restoredFromBackup === true && tx.recovered !== true && hasNonEmptyOrderNoteBytes(tx.extraInputs?.orderNoteBytes);
+
 /** The largest order note the solver's Wallet Orders API takes, in bytes. */
 export const SOLVER_ORDER_MAX_BYTES = 4096;
 

@@ -34,7 +34,7 @@ import {
 import * as Repo from 'lib/miden/repo';
 import { sameWalletAccountId } from 'lib/miden/sdk/helpers';
 import { normalizedCommitment } from 'lib/miden/sdk/note-details-commitment';
-import { SOLVER_ORDER_MAX_BYTES, isPrivateSwapOrder } from 'lib/miden/swap/order-note-type';
+import { SOLVER_ORDER_MAX_BYTES, hasNonEmptyOrderNoteBytes, isPrivateSwapOrder } from 'lib/miden/swap/order-note-type';
 import { readsAsNotConfirmed } from 'lib/miden/transaction/submission-feedback';
 import { NoteTypeEnum } from 'lib/miden/types';
 import { b64ToU8, u8ToB64 } from 'lib/shared/helpers';
@@ -682,7 +682,8 @@ export async function applyHistoryRows(rows: readonly HistoryRow[]): Promise<num
             existing.type === 'swap' &&
             restored.type === 'swap' &&
             existing.extraInputs?.recoveredPaybacks !== undefined &&
-            restored.extraInputs?.recoveredPaybacks === undefined
+            restored.extraInputs?.recoveredPaybacks === undefined &&
+            hasNonEmptyOrderNoteBytes(restored.extraInputs?.orderNoteBytes)
           ) {
             restored.extraInputs = {
               ...restored.extraInputs,

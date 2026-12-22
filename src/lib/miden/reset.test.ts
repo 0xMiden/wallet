@@ -18,8 +18,16 @@ const mockClaimPacketsClear = jest.fn();
 const mockShieldBurnersClear = jest.fn();
 const mockShieldRelayJobsClear = jest.fn();
 const mockClearMobileAlertsForWalletReset = jest.fn(async () => true);
+const mockClearRecoveredPaybackPriorityQueue = jest.fn();
+const mockClearSwapNoteVerifyPriorityQueue = jest.fn();
 jest.mock('lib/mobile/native-notifications', () => ({
   clearMobileAlertsForWalletReset: () => mockClearMobileAlertsForWalletReset()
+}));
+jest.mock('lib/miden/swap/recovered-private-paybacks', () => ({
+  clearRecoveredPaybackPriorityQueue: () => mockClearRecoveredPaybackPriorityQueue()
+}));
+jest.mock('lib/miden/swap/unverified-swap-notes', () => ({
+  clearSwapNoteVerifyPriorityQueue: () => mockClearSwapNoteVerifyPriorityQueue()
 }));
 
 jest.mock('lib/miden/repo', () => ({
@@ -1741,4 +1749,13 @@ describe('the token list cache', () => {
       [['endpoint_overrides', 'bridge_config_v1:mainnet', 'vault_key']]
     ]);
   });
+});
+
+it('clears swap payback priority queues across wallet reset entry points', async () => {
+  await clearStorage();
+  await resetStorageDestructive();
+  await clearClientStorage();
+  await clearClientStorageAfterRestore();
+  expect(mockClearRecoveredPaybackPriorityQueue).toHaveBeenCalledTimes(4);
+  expect(mockClearSwapNoteVerifyPriorityQueue).toHaveBeenCalledTimes(4);
 });

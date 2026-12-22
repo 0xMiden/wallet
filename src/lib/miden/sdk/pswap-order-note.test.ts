@@ -1597,6 +1597,39 @@ describe('readPrivateOrderPaybacks', () => {
     const capped = await readPrivateOrderPaybacks(new Uint8Array([1]), 'creator');
     expect(capped).toMatchObject({ kind: 'paybacks', listingComplete: false, truncated: true });
     expect(mockSyncNotes).toHaveBeenCalledTimes(3);
+
+    // MAX_TAG_SYNC_CALLS reached on empty pages advances scannedThroughBlock to lastBlock and clears cursor.
+    mockSyncNotes.mockReset();
+    mockGetBlockHeaderByNumber.mockResolvedValue({ blockNum: () => 500 });
+    mockSyncNotes.mockImplementation(async (from: number) => ({ notes: () => [], blockTo: () => from }));
+    const emptyCapped = await readPrivateOrderPaybacks(new Uint8Array([1]), 'creator', {
+      fromBlock: 126,
+      afterNoteId: 'n199'
+    });
+    expect(emptyCapped).toMatchObject({
+      kind: 'paybacks',
+      listingComplete: false,
+      truncated: true,
+      scannedThroughBlock: 126 + 64 - 1
+    });
+    expect(emptyCapped.kind === 'paybacks' && emptyCapped.scannedCursorNoteId).toBeUndefined();
+
+    // Error thrown after advancing empty pages advances scannedThroughBlock while preserving listingError.
+    mockSyncNotes.mockReset();
+    mockSyncNotes
+      .mockResolvedValueOnce({ notes: () => [], blockTo: () => 130 })
+      .mockRejectedValueOnce(new Error('timeout'));
+    const partialError = await readPrivateOrderPaybacks(new Uint8Array([1]), 'creator', {
+      fromBlock: 126,
+      afterNoteId: 'n199'
+    });
+    expect(partialError).toMatchObject({
+      kind: 'paybacks',
+      listingComplete: false,
+      listingError: 'timeout',
+      scannedThroughBlock: 130
+    });
+    expect(partialError.kind === 'paybacks' && partialError.scannedCursorNoteId).toBeUndefined();
   });
 
   it('retires and rethrows WASM traps in Note.deserialize and listCommittedNoteIdsByTagBounded', async () => {

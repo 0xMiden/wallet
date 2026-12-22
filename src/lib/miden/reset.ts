@@ -190,12 +190,22 @@ function removeSessionStorageExcept(keep: readonly string[]): void {
  * If you need the full "throw away everything, including live connections
  * from other tabs/contexts" semantic, call `resetStorageDestructive` below.
  */
+async function clearSwapPriorityQueues(): Promise<void> {
+  const [{ clearRecoveredPaybackPriorityQueue }, { clearSwapNoteVerifyPriorityQueue }] = await Promise.all([
+    import('lib/miden/swap/recovered-private-paybacks'),
+    import('lib/miden/swap/unverified-swap-notes')
+  ]);
+  clearRecoveredPaybackPriorityQueue();
+  clearSwapNoteVerifyPriorityQueue();
+}
+
 export async function clearStorage(clearDb: boolean = true, keep: readonly string[] = PRESERVED_STORAGE_KEYS) {
   const { invalidateRewardsLifecycle } = await import('lib/rewards/store');
   invalidateRewardsLifecycle();
   await clearStagedIMessagePackets();
   await clearPlatformKeyValueStorage(keep);
   clearEphemeralClaimSecrets();
+  await clearSwapPriorityQueues();
   await Repo.portfolioObservations.clear();
   await Repo.positionEvents.clear();
   await Repo.rewardsReceipts?.clear();
@@ -284,6 +294,7 @@ export async function resetStorageDestructive({
   if (isMobile()) localStorage.removeItem(BREAD_CONNECT_QUEUE_KEY);
   discardPendingClaimLinksForWalletReplacement();
   clearEphemeralClaimSecrets();
+  await clearSwapPriorityQueues();
   await clearPlatformKeyValueStorage(keepEndpointOverride ? PRESERVED_STORAGE_KEYS : DEVELOPER_RESET_KEPT_KEYS);
   if (isMobile()) {
     const alertsCleared = await import('lib/mobile/native-notifications')
@@ -373,6 +384,7 @@ async function runClientStorageCleanup(preserveDesktopKeys: boolean, clearBackup
 export async function clearClientStorage(): Promise<void> {
   await clearStagedIMessagePackets();
   clearEphemeralClaimSecrets();
+  await clearSwapPriorityQueues();
   await runClientStorageCleanup(false, false);
   await Repo.perpsTransfers.clear();
   await Repo.predictionsTransfers.clear();
@@ -390,6 +402,7 @@ export async function clearClientStorage(): Promise<void> {
 export async function clearClientStorageAfterRestore(): Promise<void> {
   await clearStagedIMessagePackets();
   clearEphemeralClaimSecrets();
+  await clearSwapPriorityQueues();
   await runClientStorageCleanup(isDesktop(), true);
   await Repo.claimPackets.clear();
   await Repo.shieldBurners?.clear();

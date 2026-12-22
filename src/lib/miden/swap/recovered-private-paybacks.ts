@@ -12,6 +12,7 @@ import { getEffectiveRpcUrl } from 'lib/miden-chain/effective-endpoints';
 import { cacheScope } from 'lib/miden-chain/native-asset';
 
 import { isSwapTransaction } from './classification';
+import { hasRecoverableOrderNote } from './order-note-type';
 import { midenClientProxy } from '../back/miden-client-proxy';
 import { isSyncFused, noteProbeFailure, noteSyncSuccess, type SyncFuseKey } from '../front/sync-fuse';
 import { assertWasmHoldCurrent, withWasmClientLock, type WasmClientLockOptions } from '../sdk/miden-client';
@@ -49,25 +50,24 @@ export const RECOVERED_PAYBACK_PASS_INTERVAL_MS = 60_000;
 
 let lastPassAtMs: number | null = null;
 let lastPassScope: string | null = null;
-let manualRetryAny = false;
-const priorityByAccount = new Map<string, Set<string>>();
+let nextPriorityToken = 1;
+const priorityByTxId = new Map<string, { accountId: string; token: number }>();
 let passInFlight = false;
 
-export function allowImmediateRecoveredPaybackPass(txId?: string, accountId?: string): void {
-  if (!txId || !accountId) {
-    manualRetryAny = true;
-    return;
-  }
-  const set = priorityByAccount.get(accountId) ?? new Set<string>();
-  set.add(txId);
-  priorityByAccount.set(accountId, set);
+export function allowImmediateRecoveredPaybackPass(txId: string, accountId: string): void {
+  if (!txId || !accountId) return;
+  priorityByTxId.set(txId, { accountId, token: nextPriorityToken++ });
+}
+
+export function clearRecoveredPaybackPriorityQueue(): void {
+  priorityByTxId.clear();
 }
 
 export function __resetRecoveredPaybacksForTests(): void {
   lastPassAtMs = null;
   lastPassScope = null;
-  manualRetryAny = false;
-  priorityByAccount.clear();
+  nextPriorityToken = 1;
+  clearRecoveredPaybackPriorityQueue();
   passInFlight = false;
 }
 
@@ -87,7 +87,7 @@ export interface RecoverablePrivateOrder {
  * `recovered: true`): `localSwapOrders` leaves non-Guardian backup rows out, so their paybacks wait for a manual Accept.
  */
 export function recoverablePrivateOrderOf(tx: ITransaction, accountId: string): RecoverablePrivateOrder | undefined {
-  if (tx.status !== ITransactionStatus.Completed || tx.restoredFromBackup !== true || tx.recovered === true) {
+  if (tx.status !== ITransactionStatus.Completed || !hasRecoverableOrderNote(tx)) {
     return undefined;
   }
   if (!compareAccountIds(tx.accountId, accountId) || !isSwapTransaction(tx)) return undefined;
@@ -149,7 +149,7 @@ export function nextRecoveredPaybacks(
     if (scannedThroughBlock === undefined || search.scannedThroughBlock > scannedThroughBlock) {
       scannedThroughBlock = search.scannedThroughBlock;
       scannedCursorNoteId = search.scannedCursorNoteId;
-    } else if (search.scannedThroughBlock === scannedThroughBlock) {
+    } else if (search.scannedThroughBlock === scannedThroughBlock && prevCursor !== undefined) {
       if (search.scannedCursorNoteId === undefined) {
         scannedCursorNoteId = undefined;
       } else if (scannedCursorNoteId === undefined || search.scannedCursorNoteId > scannedCursorNoteId) {
@@ -162,8 +162,9 @@ export function nextRecoveredPaybacks(
     (prevBlock === undefined ||
       scannedThroughBlock > prevBlock ||
       (scannedThroughBlock === prevBlock &&
-        scannedCursorNoteId !== undefined &&
-        (prevCursor === undefined || scannedCursorNoteId > prevCursor)));
+        (prevCursor !== undefined
+          ? scannedCursorNoteId === undefined || scannedCursorNoteId > prevCursor
+          : scannedCursorNoteId !== undefined)));
   const base = {
     importedAmounts,
     ...(scannedThroughBlock !== undefined ? { scannedThroughBlock } : {}),
@@ -246,11 +247,7 @@ async function writeRecoveredPaybacks(
   await Repo.transactions.where({ id: txId }).modify(tx => {
     // `false`, not a bare return: Dexie writes the clone again for any other value.
     if (cacheScope() !== scope || getEffectiveRpcUrl() !== readOn) return false;
-    if (
-      !isSwapTransaction(tx) ||
-      (tx as ITransaction).restoredFromBackup !== true ||
-      (tx as ITransaction).recovered === true
-    ) {
+    if (!isSwapTransaction(tx) || !hasRecoverableOrderNote(tx as ITransaction)) {
       return false;
     }
     const current = tx.extraInputs?.recoveredPaybacks;
@@ -423,8 +420,11 @@ export async function recoverPrivateSwapPaybacks(
   const scope = cacheScope();
   const readOn = getEffectiveRpcUrl();
   const throttleNow = nowMs ?? monotonicNowMs();
-  const accountPriority = priorityByAccount.get(accountId);
-  const bypassThrottle = manualRetryAny || (accountPriority !== undefined && accountPriority.size > 0);
+  const pendingPriority = new Map<string, number>();
+  for (const [txId, entry] of priorityByTxId) {
+    if (compareAccountIds(entry.accountId, accountId)) pendingPriority.set(txId, entry.token);
+  }
+  const bypassThrottle = pendingPriority.size > 0;
   if (
     !bypassThrottle &&
     lastPassScope === scope &&
@@ -433,8 +433,6 @@ export async function recoverPrivateSwapPaybacks(
   ) {
     return;
   }
-  manualRetryAny = false;
-  const pendingPriority = accountPriority ? new Set(accountPriority) : new Set<string>();
   passInFlight = true;
   lastPassScope = scope;
   lastPassAtMs = throttleNow;
@@ -442,26 +440,38 @@ export async function recoverPrivateSwapPaybacks(
   try {
     const priorityDue: RecoverablePrivateOrder[] = [];
     const regularDue: RecoverablePrivateOrder[] = [];
+    const matchedPriorityIds = new Set<string>();
     await readTransactionIndexChunks(
       Repo.transactions,
       statusTypeIndexSpecs([[ITransactionStatus.Completed, 'swap']]),
       tx => {
         const order = recoverablePrivateOrderOf(tx, accountId);
         if (!order || !maySearch(order.state, selectionNow)) return false;
-        if (pendingPriority.has(order.id)) priorityDue.push(order);
-        else if (regularDue.length < RECOVERED_PAYBACK_ORDERS_PER_PASS) regularDue.push(order);
+        if (pendingPriority.has(order.id)) {
+          matchedPriorityIds.add(order.id);
+          priorityDue.push(order);
+        } else if (regularDue.length < RECOVERED_PAYBACK_ORDERS_PER_PASS) {
+          regularDue.push(order);
+        }
         return true;
       },
       pendingPriority.size > 0 ? undefined : { limit: RECOVERED_PAYBACK_ORDERS_PER_PASS }
     );
+    if (pendingPriority.size > 0 && cacheScope() === scope && getEffectiveRpcUrl() === readOn) {
+      for (const [txId, token] of pendingPriority) {
+        if (!matchedPriorityIds.has(txId) && priorityByTxId.get(txId)?.token === token) {
+          priorityByTxId.delete(txId);
+        }
+      }
+    }
     const batch = [...priorityDue, ...regularDue].slice(0, RECOVERED_PAYBACK_ORDERS_PER_PASS);
     for (const order of batch) {
       if (cacheScope() !== scope || getEffectiveRpcUrl() !== readOn || (canImport && !canImport())) break;
       const { search, importedIds } = await searchOrder(order, accountId, scope, readOn, canImport);
       if (search.kind === 'skipped') continue;
-      if (accountPriority) {
-        accountPriority.delete(order.id);
-        if (accountPriority.size === 0) priorityByAccount.delete(accountId);
+      const queuedToken = pendingPriority.get(order.id);
+      if (queuedToken !== undefined && priorityByTxId.get(order.id)?.token === queuedToken) {
+        priorityByTxId.delete(order.id);
       }
       const next = nextRecoveredPaybacks(order.state, search, nowMs ?? Date.now());
       const wrote = await writeRecoveredPaybacks(order.id, order.state, next, scope, readOn);

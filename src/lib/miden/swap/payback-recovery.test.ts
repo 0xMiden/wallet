@@ -49,6 +49,7 @@ const row = (
 });
 
 const RESTORED = { restoredFromBackup: true };
+const WITH_ORDER_BYTES = { orderNoteBytes: new Uint8Array([1]) };
 
 describe('paybackVerificationOf', () => {
   it('shows the verification of a stored payout note on a row this install made', () => {
@@ -70,20 +71,41 @@ describe('paybackVerificationOf', () => {
 
   it('shows the payout search of a restored private order after a partial or failed search', () => {
     const state = { importedAmounts: {}, attempts: 1, nextAttemptAtMs: 0, lastOutcome: 'partial' as const };
-    expect(paybackVerificationOf(row({ recoveredPaybacks: state }, RESTORED))).toEqual({
+    expect(paybackVerificationOf(row({ ...WITH_ORDER_BYTES, recoveredPaybacks: state }, RESTORED))).toEqual({
       kind: 'restore',
       exhausted: false
     });
     expect(
-      paybackVerificationOf(row({ recoveredPaybacks: { ...state, lastOutcome: 'failed', exhaustedAtMs: 1 } }, RESTORED))
+      paybackVerificationOf(
+        row({ ...WITH_ORDER_BYTES, recoveredPaybacks: { ...state, lastOutcome: 'failed', exhaustedAtMs: 1 } }, RESTORED)
+      )
     ).toEqual({
       kind: 'restore',
       exhausted: true
     });
-    expect(paybackVerificationOf(row({ recoveredPaybacks: { ...state, attempts: 0 } }, RESTORED))).toEqual({
+    expect(
+      paybackVerificationOf(row({ ...WITH_ORDER_BYTES, recoveredPaybacks: { ...state, attempts: 0 } }, RESTORED))
+    ).toEqual({
       kind: 'restore',
       exhausted: false
     });
+  });
+
+  it('shows nothing for Guardian-recovered or note-less restored rows', () => {
+    const state = {
+      importedAmounts: {},
+      attempts: 20,
+      nextAttemptAtMs: 0,
+      lastOutcome: 'failed' as const,
+      exhaustedAtMs: 1
+    };
+    expect(
+      paybackVerificationOf(row({ ...WITH_ORDER_BYTES, recoveredPaybacks: state }, { ...RESTORED, recovered: true }))
+    ).toBeUndefined();
+    expect(paybackVerificationOf(row({ recoveredPaybacks: state }, RESTORED))).toBeUndefined();
+    expect(
+      paybackVerificationOf(row({ orderNoteBytes: new Uint8Array(), recoveredPaybacks: state }, RESTORED))
+    ).toBeUndefined();
   });
 
   it('shows nothing for an open or no-paybacks restored order', () => {
@@ -185,6 +207,7 @@ describe('retrySwapPaybackVerification', () => {
   it('resets a restored order search, clears cursors, keeps searching state visible, and prioritizes the retried tx', async () => {
     current = row(
       {
+        ...WITH_ORDER_BYTES,
         recoveredPaybacks: {
           importedAmounts: { '0xa': '200' },
           scannedThroughBlock: 140,
@@ -208,6 +231,24 @@ describe('retrySwapPaybackVerification', () => {
     expect(grantProbe).toHaveBeenCalledWith('swap-payback-recover');
     expect(mockAllowImmediateRecovered).toHaveBeenCalledWith('swap-1', 'acct');
     expect(mockAllowImmediateVerify).not.toHaveBeenCalled();
+  });
+
+  it('refuses restored rows that are Guardian-recovered or lack orderNoteBytes', async () => {
+    const exhausted = {
+      importedAmounts: {},
+      lastOutcome: 'failed',
+      attempts: 20,
+      nextAttemptAtMs: 9,
+      exhaustedAtMs: 9
+    };
+    current = row({ ...WITH_ORDER_BYTES, recoveredPaybacks: exhausted }, { ...RESTORED, recovered: true });
+    expect(await retrySwapPaybackVerification('swap-1')).toBe(false);
+    current = row({ recoveredPaybacks: exhausted }, RESTORED);
+    expect(await retrySwapPaybackVerification('swap-1')).toBe(false);
+    current = row({ orderNoteBytes: new Uint8Array(), recoveredPaybacks: exhausted }, RESTORED);
+    expect(await retrySwapPaybackVerification('swap-1')).toBe(false);
+    expect(grantProbe).not.toHaveBeenCalled();
+    expect(mockAllowImmediateRecovered).not.toHaveBeenCalled();
   });
 
   it('refuses rows that are not completed or not exhausted', async () => {

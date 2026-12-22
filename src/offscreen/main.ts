@@ -50,6 +50,7 @@ import {
 import {
   isVaultShortfallOffscreenMethod,
   OFFSCREEN_CALL,
+  OFFSCREEN_CANCEL,
   OFFSCREEN_CONNECTIVITY_EVENT,
   OFFSCREEN_OP_STARTED,
   OFFSCREEN_NATIVE_ASSET_EVENT,
@@ -65,6 +66,7 @@ import {
   decodeArg,
   errorNameOf,
   type OffscreenCallRequest,
+  type OffscreenCancelRequest,
   type OffscreenFeeConfig,
   type OffscreenSendDto,
   type OffscreenConnectivityEvent,
@@ -1134,21 +1136,19 @@ const DISPATCH: Record<string, DispatchFn> = {
   },
 
   // Import the Unverified swap payback notes of the given orders again with their inclusion proofs (a store WRITE, in
-  // the realm that syncs and consumes). The results cross as JSON.
+  // the realm that syncs and consumes). At most one note is imported per call; the step crosses as JSON.
   verifyUnverifiedSwapNotes: async (
     context,
     client,
     orderIds: unknown,
-    limit: unknown,
     skipNoteIds: unknown = [],
-    orderRequestedFaucets: unknown = null
+    orderRequestedFaucets: unknown = null,
+    priorityOrderIds: unknown = null
   ) => {
     if (
       !isStringArray(orderIds) ||
-      typeof limit !== 'number' ||
-      !Number.isFinite(limit) ||
-      limit < 0 ||
-      !isStringArray(skipNoteIds)
+      !isStringArray(skipNoteIds) ||
+      (priorityOrderIds !== null && priorityOrderIds !== undefined && !isStringArray(priorityOrderIds))
     ) {
       throw new Error('verifyUnverifiedSwapNotes: malformed payload');
     }
@@ -1163,8 +1163,14 @@ const DISPATCH: Record<string, DispatchFn> = {
         faucets[key] = value;
       }
     }
-    const results = await client.verifyUnverifiedSwapNotes(orderIds, limit, context.hold, skipNoteIds, faucets);
-    return new TextEncoder().encode(JSON.stringify(results));
+    const step = await client.verifyUnverifiedSwapNotes(
+      orderIds,
+      context.hold,
+      skipNoteIds,
+      faucets,
+      priorityOrderIds ?? undefined
+    );
+    return new TextEncoder().encode(JSON.stringify(step));
   },
 
   // Pending-note recovery chunks (guardian seed recovery). Each is a short op
@@ -1951,6 +1957,18 @@ function adoptEndpoints(state: EndpointState): void {
   clientPromise = null;
 }
 
+const MAX_CANCELLED_OP_IDS = 256;
+const cancelledOpIds = new Set<string>();
+
+function recordCancelledOpId(opId: string): void {
+  if (cancelledOpIds.has(opId)) return;
+  if (cancelledOpIds.size >= MAX_CANCELLED_OP_IDS) {
+    const oldest = cancelledOpIds.values().next().value;
+    if (oldest !== undefined) cancelledOpIds.delete(oldest);
+  }
+  cancelledOpIds.add(opId);
+}
+
 async function handleCall(msg: OffscreenCallRequest, sendResponse: (r?: unknown) => void): Promise<void> {
   const t = performance.now();
   // Envelope markers (#718). Everything between here and the dispatch can block
@@ -2037,6 +2055,11 @@ async function handleCall(msg: OffscreenCallRequest, sendResponse: (r?: unknown)
             ? { watchdogMs: WASM_LOCK_SYNC_WATCHDOG_MS, label: 'swap-note-verify' }
             : undefined;
     const execute = async (hold: WasmLockHold) => {
+      if (cancelledOpIds.delete(msg.op_id)) {
+        const cancelled = new Error('Offscreen operation cancelled');
+        cancelled.name = 'OperationAbortedError';
+        throw cancelled;
+      }
       // Resolved INSIDE the lock, deliberately. Reading the slot before queueing
       // would pin this op to the client that was current when it arrived — and
       // the ops most likely to be queued are the ones waiting behind the holder
@@ -2287,6 +2310,14 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     void handleCall(msg as OffscreenCallRequest, sendResponse);
     // Returning true tells Chrome we'll call sendResponse async.
     return true;
+  }
+
+  if (msg?.type === OFFSCREEN_CANCEL) {
+    const request: OffscreenCancelRequest = msg;
+    if (typeof request.op_id === 'string' && request.op_id.length > 0) {
+      recordCancelledOpId(request.op_id);
+    }
+    return false;
   }
 
   if (msg?.type === OFFSCREEN_RELOAD_ENDPOINTS) {

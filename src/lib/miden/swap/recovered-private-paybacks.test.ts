@@ -1,6 +1,7 @@
 import {
   __resetRecoveredPaybacksForTests,
   allowImmediateRecoveredPaybackPass,
+  clearRecoveredPaybackPriorityQueue,
   maySearch,
   nextRecoveredPaybacks,
   RECOVERED_PAYBACK_BACKOFF_BASE_MS,
@@ -62,6 +63,7 @@ jest.mock('../sdk/pswap-order-note', () => ({ readPrivateOrderPaybacks: jest.fn(
 // The rows the pass reads, and a record of what each pass wrote, keyed by row id.
 let rows: ITransaction[] = [];
 const written = new Map<string, ISwapRecoveredPaybacks | undefined>();
+let lastIndexLimit: number | undefined = -1;
 
 jest.mock('lib/miden/db/index-query', () => ({
   statusTypeIndexSpecs: () => [],
@@ -71,6 +73,7 @@ jest.mock('lib/miden/db/index-query', () => ({
     matches: (tx: ITransaction) => boolean,
     options?: { limit?: number }
   ) => {
+    lastIndexLimit = options?.limit;
     const out: ITransaction[] = [];
     for (const tx of rows) {
       if (matches(tx)) {
@@ -186,6 +189,58 @@ describe('nextRecoveredPaybacks', () => {
 
   it('finishes when the bytes are not a private order note on the node', () => {
     expect(nextRecoveredPaybacks(undefined, { kind: 'absent' }, 1_000).finishedAtMs).toBe(1_000);
+  });
+
+  it('counts clearing a resumed intra-block cursor as progress and never rewinds a completed block cursor', () => {
+    const finishedSlice = nextRecoveredPaybacks(
+      {
+        importedAmounts: {},
+        scannedThroughBlock: 130,
+        scannedCursorNoteId: 'n199',
+        lastOutcome: 'partial',
+        attempts: RECOVERED_PAYBACK_MAX_ATTEMPTS - 1,
+        nextAttemptAtMs: 0
+      },
+      {
+        kind: 'paybacks',
+        importedAmounts: {},
+        paid: 0n,
+        requestedAmount: 500n,
+        listingComplete: false,
+        truncated: true,
+        scannedThroughBlock: 130
+      },
+      5_000
+    );
+    expect(finishedSlice.scannedThroughBlock).toBe(130);
+    expect(finishedSlice.scannedCursorNoteId).toBeUndefined();
+    expect(finishedSlice.attempts).toBe(RECOVERED_PAYBACK_MAX_ATTEMPTS - 1);
+    expect(finishedSlice.exhaustedAtMs).toBeUndefined();
+    expect(finishedSlice.nextAttemptAtMs).toBe(5_000 + RECOVERED_PAYBACK_PASS_INTERVAL_MS);
+
+    const outOfOrder = nextRecoveredPaybacks(
+      {
+        importedAmounts: {},
+        scannedThroughBlock: 130,
+        lastOutcome: 'no-paybacks',
+        attempts: 1,
+        nextAttemptAtMs: 0
+      },
+      {
+        kind: 'paybacks',
+        importedAmounts: {},
+        paid: 0n,
+        requestedAmount: 500n,
+        listingComplete: false,
+        truncated: true,
+        scannedThroughBlock: 130,
+        scannedCursorNoteId: 'n050'
+      },
+      6_000
+    );
+    expect(outOfOrder.scannedCursorNoteId).toBeUndefined();
+    expect(outOfOrder.lastOutcome).toBe('failed');
+    expect(outOfOrder.attempts).toBe(1);
   });
 
   it('keeps searching an order that is only partly paid, and keeps the imported amounts', () => {
@@ -427,7 +482,7 @@ describe('recoverPrivateSwapPaybacks', () => {
     });
   });
 
-  it('skips without burning attempts or re-arming a granted fuse when locked, storage-unavailable, or deadline-no-kill', async () => {
+  it('skips without burning attempts or re-arming a granted fuse when locked or storage-unavailable', async () => {
     rows = [swapRow('a')];
     await recoverPrivateSwapPaybacks(ACCOUNT, 0, () => false);
     expect(readPaybacks).not.toHaveBeenCalled();
@@ -451,6 +506,16 @@ describe('recoverPrivateSwapPaybacks', () => {
     expect(written.size).toBe(0);
     expect(isSyncFused('swap-payback-recover')).toBe(false);
     expect(syncFuseUntilMs('swap-payback-recover')).toBe(deadlineBefore);
+  });
+
+  it('skips attempt writes and re-arms a granted fuse on deadline-no-kill', async () => {
+    rows = [swapRow('a')];
+    for (let i = 0; i < MAX_CONSECUTIVE_WATCHDOG_EVICTIONS; i++) {
+      noteProbeFailure('swap-payback-recover', new WasmClientPoisonedError('watchdog', new Error('evicted')));
+    }
+    grantManualSyncProbe('swap-payback-recover');
+    const deadlineBefore = syncFuseUntilMs('swap-payback-recover');
+    expect(deadlineBefore).not.toBeNull();
 
     readPaybacks.mockResolvedValueOnce({
       kind: 'paybacks',
@@ -461,6 +526,8 @@ describe('recoverPrivateSwapPaybacks', () => {
     importNoteBytes.mockRejectedValueOnce(new OperationAbortedError('importNoteBytes', 'deadline-no-kill'));
     await recoverPrivateSwapPaybacks(ACCOUNT, RECOVERED_PAYBACK_PASS_INTERVAL_MS, () => true);
     expect(written.size).toBe(0);
+    expect(isSyncFused('swap-payback-recover')).toBe(true);
+    expect(syncFuseUntilMs('swap-payback-recover')!).toBeGreaterThanOrEqual(deadlineBefore!);
   });
 
   it('preserves partial import progress when a later import fails', async () => {
@@ -601,12 +668,76 @@ describe('recoverPrivateSwapPaybacks', () => {
     expect(readPaybacks).toHaveBeenCalledTimes(RECOVERED_PAYBACK_ORDERS_PER_PASS);
 
     written.clear();
-    allowImmediateRecoveredPaybackPass('c');
+    allowImmediateRecoveredPaybackPass('c', ACCOUNT);
     await recoverPrivateSwapPaybacks(ACCOUNT, RECOVERED_PAYBACK_PASS_INTERVAL_MS - 1);
     expect([...written.keys()]).toEqual(['c']);
 
     await recoverPrivateSwapPaybacks(ACCOUNT, RECOVERED_PAYBACK_PASS_INTERVAL_MS);
     expect(readPaybacks).toHaveBeenCalledTimes(RECOVERED_PAYBACK_ORDERS_PER_PASS + 1);
+  });
+
+  it('matches priority entries via compareAccountIds, prunes missing IDs, keeps skipped/overlapping retries, and clears on reset', async () => {
+    rows = [swapRow('a'), swapRow('b'), swapRow('c')];
+    readPaybacks.mockResolvedValue({ kind: 'open' });
+
+    // Alternate spelling (tagged composite) still matches ACCOUNT.
+    allowImmediateRecoveredPaybackPass('c', `${ACCOUNT}_tag`);
+    await recoverPrivateSwapPaybacks(ACCOUNT, 0);
+    expect([...written.keys()]).toEqual(['c', 'a']);
+
+    // Unmatched missing ID is pruned after clean unbounded scan so the next tick is throttled with limit set.
+    readPaybacks.mockClear();
+    lastIndexLimit = -1;
+    allowImmediateRecoveredPaybackPass('missing', ACCOUNT);
+    await recoverPrivateSwapPaybacks(ACCOUNT, 1_000);
+    expect(lastIndexLimit).toBeUndefined();
+
+    lastIndexLimit = -1;
+    readPaybacks.mockClear();
+    await recoverPrivateSwapPaybacks(ACCOUNT, 2_000);
+    expect(readPaybacks).not.toHaveBeenCalled();
+    await recoverPrivateSwapPaybacks(ACCOUNT, 2_000 + RECOVERED_PAYBACK_PASS_INTERVAL_MS);
+    expect(lastIndexLimit).toBe(RECOVERED_PAYBACK_ORDERS_PER_PASS);
+
+    // Skipped search (wallet locked once importPaybacks starts) retains the queued priority entry.
+    rows = [swapRow('c')];
+    readPaybacks.mockClear();
+    allowImmediateRecoveredPaybackPass('c', ACCOUNT);
+    readPaybacks.mockResolvedValueOnce({
+      kind: 'paybacks',
+      paybacks: [payback('0x1', 100n, 1)],
+      requestedAmount: 500n,
+      listingComplete: true
+    });
+    let checks = 0;
+    await recoverPrivateSwapPaybacks(ACCOUNT, 2_000 + RECOVERED_PAYBACK_PASS_INTERVAL_MS + 1, () => {
+      checks += 1;
+      return checks <= 2;
+    });
+    readPaybacks.mockResolvedValueOnce({ kind: 'open' });
+    await recoverPrivateSwapPaybacks(ACCOUNT, 2_000 + RECOVERED_PAYBACK_PASS_INTERVAL_MS + 2);
+    expect(readPaybacks).toHaveBeenCalledTimes(2);
+
+    // Overlapping retry queued while searchOrder runs survives completion, and reset clears it.
+    rows = [swapRow('c')];
+    allowImmediateRecoveredPaybackPass('c', ACCOUNT);
+    readPaybacks.mockImplementationOnce(async () => {
+      allowImmediateRecoveredPaybackPass('c', ACCOUNT);
+      return { kind: 'open' };
+    });
+    await recoverPrivateSwapPaybacks(ACCOUNT, 2_000 + RECOVERED_PAYBACK_PASS_INTERVAL_MS + 3);
+    rows = [swapRow('c')];
+    readPaybacks.mockClear();
+    readPaybacks.mockResolvedValueOnce({ kind: 'open' });
+    await recoverPrivateSwapPaybacks(ACCOUNT, 2_000 + RECOVERED_PAYBACK_PASS_INTERVAL_MS + 4);
+    expect(readPaybacks).toHaveBeenCalledTimes(1);
+
+    rows = [swapRow('c')];
+    allowImmediateRecoveredPaybackPass('c', ACCOUNT);
+    clearRecoveredPaybackPriorityQueue();
+    readPaybacks.mockClear();
+    await recoverPrivateSwapPaybacks(ACCOUNT, 2_000 + RECOVERED_PAYBACK_PASS_INTERVAL_MS + 5);
+    expect(readPaybacks).not.toHaveBeenCalled();
   });
 
   it('prioritizes the retried tx ahead of unrelated due orders and isolates across accounts', async () => {

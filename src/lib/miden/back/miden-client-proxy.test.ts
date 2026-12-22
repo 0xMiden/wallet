@@ -2559,6 +2559,9 @@ describe('MidenClientProxy — deadline kill', () => {
       fireReady();
       await expect(imported).resolves.toMatchObject({ reason: 'deadline-no-kill', facts: { started: false } });
       expect(fakeChrome.offscreen.closeDocument).not.toHaveBeenCalled();
+      expect(fakeChrome.runtime.sendMessage).toHaveBeenCalledWith(
+        expect.objectContaining({ target: 'offscreen', type: 'OFFSCREEN_CANCEL' })
+      );
 
       finishSync();
       await expect(sync).resolves.toBeUndefined();
@@ -2579,12 +2582,17 @@ describe('MidenClientProxy — deadline kill', () => {
         if (env.method === 'verifyUnverifiedSwapNotes') {
           markOpStarted(env.op_id);
           await verifyWork;
-          return { ok: true, op_id: env.op_id, resultB64: Buffer.from('[]').toString('base64'), durationMs: 20_000 };
+          return {
+            ok: true,
+            op_id: env.op_id,
+            resultB64: Buffer.from('{"result":null,"hasMore":false}').toString('base64'),
+            durationMs: 20_000
+          };
         }
         return new Promise(() => {});
       });
 
-      const verify = midenClientProxy.verifyUnverifiedSwapNotes(['7'], 4, {} as never);
+      const verify = midenClientProxy.verifyUnverifiedSwapNotes(['7'], {} as never, [], undefined, ['7']);
       void verify.catch(() => {});
       await jest.advanceTimersByTimeAsync(0);
       fireReady();
@@ -2597,7 +2605,7 @@ describe('MidenClientProxy — deadline kill', () => {
       expect(fakeChrome.offscreen.closeDocument).not.toHaveBeenCalled();
 
       finishVerify();
-      await expect(verify).resolves.toEqual([]);
+      await expect(verify).resolves.toEqual({ result: null, hasMore: false });
     } finally {
       jest.useRealTimers();
     }

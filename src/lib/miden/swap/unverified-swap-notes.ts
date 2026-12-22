@@ -15,7 +15,7 @@ import {
   type SyncFuseKey
 } from '../front/sync-fuse';
 import { withWasmClientLock, type WasmClientLockOptions } from '../sdk/miden-client';
-import type { SwapNoteVerification } from '../sdk/miden-client-interface';
+import type { SwapNoteVerificationStep } from '../sdk/miden-client-interface';
 import { WASM_LOCK_SYNC_WATCHDOG_MS } from '../sdk/wasm-client-poison';
 import { WalletStorageUnavailableError } from '../storage-health';
 
@@ -49,20 +49,24 @@ export const SWAP_NOTE_VERIFY_PASS_INTERVAL_MS = 30_000;
 
 let lastPassAtMs: number | null = null;
 let lastPassScope: string | null = null;
-let manualRetryPending = false;
-const priorityTxIds = new Set<string>();
+let nextPriorityToken = 1;
+const priorityTxIds = new Map<string, number>();
 let passInFlight = false;
 
-export function allowImmediateSwapNoteVerify(txId?: string): void {
-  manualRetryPending = true;
-  if (txId) priorityTxIds.add(txId);
+export function allowImmediateSwapNoteVerify(txId: string): void {
+  if (!txId) return;
+  priorityTxIds.set(txId, nextPriorityToken++);
+}
+
+export function clearSwapNoteVerifyPriorityQueue(): void {
+  priorityTxIds.clear();
 }
 
 export function __resetSwapNoteVerificationForTests(): void {
   lastPassAtMs = null;
   lastPassScope = null;
-  manualRetryPending = false;
-  priorityTxIds.clear();
+  nextPriorityToken = 1;
+  clearSwapNoteVerifyPriorityQueue();
   passInFlight = false;
 }
 
@@ -114,7 +118,7 @@ function sameSnapshot(a: ISwapPaybackVerification | undefined, b: ISwapPaybackVe
  */
 export function nextPaybackVerification(
   previous: ISwapPaybackVerification | undefined,
-  results: readonly SwapNoteVerification[],
+  results: readonly NonNullable<SwapNoteVerificationStep['result']>[],
   nowMs: number,
   listingComplete = true,
   skippedNoteIds: ReadonlySet<string> = new Set()
@@ -230,8 +234,14 @@ export async function verifyStuckSwapNotes(
   const scope = cacheScope();
   const readOn = getEffectiveRpcUrl();
   const throttleNow = nowMs ?? monotonicNowMs();
+  const matchedPriority = new Map<string, number>();
+  for (const order of eligible) {
+    const token = priorityTxIds.get(order.id);
+    if (token !== undefined) matchedPriority.set(order.id, token);
+  }
+  const bypassThrottle = matchedPriority.size > 0;
   if (
-    !manualRetryPending &&
+    !bypassThrottle &&
     lastPassScope === scope &&
     lastPassAtMs !== null &&
     throttleNow - lastPassAtMs < SWAP_NOTE_VERIFY_PASS_INTERVAL_MS
@@ -239,11 +249,7 @@ export async function verifyStuckSwapNotes(
     return;
   }
   if (isSyncFused(FUSE_KEY)) return;
-  manualRetryPending = false;
-  const pendingPriority = new Set(priorityTxIds);
   passInFlight = true;
-  lastPassScope = scope;
-  lastPassAtMs = throttleNow;
 
   try {
     const passStartedAt = nowMs ?? monotonicNowMs();
@@ -251,36 +257,39 @@ export async function verifyStuckSwapNotes(
       eligible.map(order => [order.id, order.extraInputs.paybackVerification])
     );
     // Re-read pending manual retries from Dexie so a Retry triggered during an earlier lock never uses stale snapshots.
-    const matchedPriorityIds = eligible.filter(order => pendingPriority.has(order.id)).map(order => order.id);
-    if (matchedPriorityIds.length > 0 && typeof Repo.transactions.bulkGet === 'function') {
+    const matchedPriorityIds = [...matchedPriority.keys()];
+    if (matchedPriorityIds.length > 0) {
       const freshRows = await Repo.transactions.bulkGet(matchedPriorityIds);
+      const validFreshIds = new Set<string>();
       for (const fresh of freshRows) {
         if (!fresh || !isSwapTransaction(fresh) || (fresh as ITransaction).restoredFromBackup === true) continue;
+        validFreshIds.add(fresh.id);
         latestByTx.set(fresh.id, fresh.extraInputs?.paybackVerification);
       }
-    }
-    for (const id of matchedPriorityIds) priorityTxIds.delete(id);
-    const refreshedEligible = eligible.map(order => ({
-      id: order.id,
-      extraInputs: {
-        ...order.extraInputs,
-        paybackVerification: latestByTx.get(order.id)
+      for (const [id, token] of matchedPriority) {
+        if (!validFreshIds.has(id) && priorityTxIds.get(id) === token) {
+          priorityTxIds.delete(id);
+          matchedPriority.delete(id);
+        }
       }
-    }));
-    const skippedNoteSet = skipNoteIdsOf(refreshedEligible, nowMs ?? Date.now());
-    const allOrderIds = [...new Set(refreshedEligible.map(order => orderIdString(order.extraInputs.orderId)))];
+    }
+    lastPassScope = scope;
+    lastPassAtMs = throttleNow;
+    const skippedNoteSet = skipNoteIdsOf(
+      eligible.map(order => ({ extraInputs: { ...order.extraInputs, paybackVerification: latestByTx.get(order.id) } })),
+      nowMs ?? Date.now()
+    );
+    const allOrderIds = [...new Set(eligible.map(order => orderIdString(order.extraInputs.orderId)))];
     const priorityOrderIds = [
       ...new Set(
-        refreshedEligible
-          .filter(order => pendingPriority.has(order.id))
-          .map(order => orderIdString(order.extraInputs.orderId))
+        eligible.filter(order => matchedPriority.has(order.id)).map(order => orderIdString(order.extraInputs.orderId))
       )
     ];
-    const orderRequestedFaucets = orderRequestedFaucetsOf(refreshedEligible);
+    const orderRequestedFaucets = orderRequestedFaucetsOf(eligible);
 
     const persistForOrders = async (
       targets: readonly Pick<SwapOrder, 'id' | 'extraInputs'>[],
-      results: readonly SwapNoteVerification[],
+      results: readonly NonNullable<SwapNoteVerificationStep['result']>[],
       listingComplete: boolean,
       completedAtMs: number
     ): Promise<void> => {
@@ -298,16 +307,16 @@ export async function verifyStuckSwapNotes(
       }
     };
 
-    const runOne = async (targetOrderIds: string[]): Promise<SwapNoteVerification[] | null> => {
+    const runOne = async (): Promise<SwapNoteVerificationStep | null> => {
       try {
         return await withWasmClientLock(async hold => {
           if (isSyncFused(FUSE_KEY) || cacheScope() !== scope || getEffectiveRpcUrl() !== readOn) return null;
           return midenClientProxy.verifyUnverifiedSwapNotes(
-            targetOrderIds,
-            1,
+            allOrderIds,
             hold,
             [...skippedNoteSet],
-            orderRequestedFaucets
+            orderRequestedFaucets,
+            priorityOrderIds.length > 0 ? priorityOrderIds : undefined
           );
         }, LOCK_OPTIONS);
       } catch (error) {
@@ -323,8 +332,10 @@ export async function verifyStuckSwapNotes(
 
     let processed = 0;
     let listingComplete = false;
-    let checkingPriority = priorityOrderIds.length > 0;
     let aborted = false;
+    let sawVerified = false;
+    let sawFailed = false;
+    const verifiedOrProcessedOrderIds = new Set<string>();
 
     while (processed < SWAP_NOTE_VERIFY_NOTES_PER_PASS) {
       if (processed > 0 && (nowMs ?? monotonicNowMs()) - passStartedAt >= SWAP_NOTE_VERIFY_PASS_BUDGET_MS) break;
@@ -332,32 +343,43 @@ export async function verifyStuckSwapNotes(
         aborted = true;
         break;
       }
-      const targetOrderIds = checkingPriority ? priorityOrderIds : allOrderIds;
-      const batch = await runOne(targetOrderIds);
-      if (batch === null || cacheScope() !== scope || getEffectiveRpcUrl() !== readOn) {
+      const step = await runOne();
+      if (step === null || cacheScope() !== scope || getEffectiveRpcUrl() !== readOn) {
         aborted = true;
         break;
       }
-      if (batch.length === 0) {
-        if (checkingPriority) {
-          checkingPriority = false;
-          continue;
-        }
+      if (step.result === null) {
         listingComplete = true;
         break;
       }
+      const item = step.result;
       const completedAtMs = nowMs ?? Date.now();
-      for (const item of batch) {
-        skippedNoteSet.add(item.noteId);
-        if (item.verified) noteSyncSuccess(FUSE_KEY);
-        else noteLocalProbeFailure(FUSE_KEY);
+      skippedNoteSet.add(item.noteId);
+      verifiedOrProcessedOrderIds.add(item.orderId);
+      if (item.verified) sawVerified = true;
+      else sawFailed = true;
+      await persistForOrders(eligible, [item], false, completedAtMs);
+      processed += 1;
+      if (!step.hasMore) {
+        listingComplete = true;
+        break;
       }
-      await persistForOrders(eligible, batch, false, completedAtMs);
-      processed += batch.length;
     }
 
-    if (!aborted && listingComplete && cacheScope() === scope && getEffectiveRpcUrl() === readOn) {
-      await persistForOrders(eligible, [], true, nowMs ?? Date.now());
+    if (!aborted && cacheScope() === scope && getEffectiveRpcUrl() === readOn) {
+      for (const order of eligible) {
+        const token = matchedPriority.get(order.id);
+        if (token === undefined) continue;
+        const orderId = orderIdString(order.extraInputs.orderId);
+        if ((verifiedOrProcessedOrderIds.has(orderId) || listingComplete) && priorityTxIds.get(order.id) === token) {
+          priorityTxIds.delete(order.id);
+        }
+      }
+      if (sawVerified) noteSyncSuccess(FUSE_KEY);
+      else if (sawFailed) noteLocalProbeFailure(FUSE_KEY);
+      if (listingComplete) {
+        await persistForOrders(eligible, [], true, nowMs ?? Date.now());
+      }
     }
   } catch (error) {
     console.warn('[Swap] Could not persist swap note verification state:', error);

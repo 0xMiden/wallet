@@ -6,6 +6,7 @@ import { isUserCancelledTransaction } from 'lib/miden/transaction/constants';
 import { holdsNotes } from 'lib/miden/transaction/verdict-rules';
 
 import { isSwapTransaction } from './classification';
+import { hasRecoverableOrderNote } from './order-note-type';
 import { grantManualSyncProbe } from '../front/sync-fuse';
 
 /** Why a swap's payback claim keeps failing, as the swap row and its detail page name it. */
@@ -207,8 +208,9 @@ export interface PaybackRecoveryEntry {
   exhausted: boolean;
 }
 
-/** A restored row's entry: shown after a partial or failed search (including right after Retry), never for open or empty orders. */
+/** A restored row's entry: shown after a partial or failed search (including right after Retry), never for open, empty, Guardian-recovered, or note-less orders. */
 function recoveredPaybacksOf(row: SwapTransaction): PaybackRecoveryEntry | undefined {
+  if (!hasRecoverableOrderNote(row)) return undefined;
   const state = row.extraInputs?.recoveredPaybacks;
   if (state === undefined || state.finishedAtMs !== undefined) return undefined;
   if (state.lastOutcome === undefined || state.lastOutcome === 'open' || state.lastOutcome === 'no-paybacks') {
@@ -233,7 +235,9 @@ export async function retrySwapPaybackVerification(txId: string): Promise<boolea
     const verification = tx.extraInputs?.paybackVerification;
     const recovered = tx.extraInputs?.recoveredPaybacks;
     if (restored) {
-      if (recovered === undefined || recovered.exhaustedAtMs === undefined) return false;
+      if (!hasRecoverableOrderNote(tx) || recovered === undefined || recovered.exhaustedAtMs === undefined) {
+        return false;
+      }
       // The next pass searches again from the spend block, keeping imported notes and showing active recovery.
       tx.extraInputs = {
         ...tx.extraInputs,
@@ -267,8 +271,10 @@ export async function retrySwapPaybackVerification(txId: string): Promise<boolea
   if (appliedKind !== undefined) {
     grantManualSyncProbe(appliedKind === 'restore' ? 'swap-payback-recover' : 'swap-note-verify');
     if (appliedKind === 'restore') {
-      const { allowImmediateRecoveredPaybackPass } = await import('./recovered-private-paybacks');
-      allowImmediateRecoveredPaybackPass(txId, appliedAccountId);
+      if (appliedAccountId !== undefined) {
+        const { allowImmediateRecoveredPaybackPass } = await import('./recovered-private-paybacks');
+        allowImmediateRecoveredPaybackPass(txId, appliedAccountId);
+      }
     } else {
       const { allowImmediateSwapNoteVerify } = await import('./unverified-swap-notes');
       allowImmediateSwapNoteVerify(txId);

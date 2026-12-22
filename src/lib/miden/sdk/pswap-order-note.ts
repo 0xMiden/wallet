@@ -681,6 +681,7 @@ async function listCommittedNoteIdsByTagBounded(
   lastBlock: number;
   complete: boolean;
   truncated?: boolean;
+  truncatedReason?: 'notes' | 'calls';
   error?: string;
 }> {
   const found: { noteId: string; block: number }[] = [];
@@ -715,7 +716,13 @@ async function listCommittedNoteIdsByTagBounded(
       completedThrough = lastBlock;
       if (lastBlock >= toBlock) return { notes: found, lastBlock, complete: true };
       if (options?.maxNewNotes !== undefined && unseen.size > options.maxNewNotes) {
-        return { notes: found, lastBlock: completedThrough, complete: false, truncated: true };
+        return {
+          notes: found,
+          lastBlock: completedThrough,
+          complete: false,
+          truncated: true,
+          truncatedReason: 'notes'
+        };
       }
       from = lastBlock + 1;
     }
@@ -723,7 +730,8 @@ async function listCommittedNoteIdsByTagBounded(
       notes: found,
       lastBlock: completedThrough,
       complete: false,
-      truncated: true
+      truncated: true,
+      truncatedReason: 'calls'
     };
   } catch (error) {
     rethrowTrapOrKill(error);
@@ -947,6 +955,7 @@ export async function readPrivateOrderPaybacks(
         const idBlock = new Map<string, number>();
         let fetchedThrough = startAfter ?? spentAt;
         let cursorNoteId: string | undefined = resumingLaterBlock ? resumeAfterNoteId : undefined;
+        let batchTruncated = false;
         for (const block of orderedBlocks) {
           const sortedIds = (byBlock.get(block) ?? []).sort();
           const blockIds =
@@ -962,6 +971,7 @@ export async function readPrivateOrderPaybacks(
           if (batchIds.length > 0 && blockIds.length > remainingBudget) {
             listingComplete = false;
             truncated = true;
+            batchTruncated = true;
             break;
           }
           if (blockIds.length > remainingBudget) {
@@ -974,6 +984,7 @@ export async function readPrivateOrderPaybacks(
             cursorNoteId = taken[taken.length - 1];
             listingComplete = false;
             truncated = true;
+            batchTruncated = true;
             break;
           }
           for (const id of blockIds) {
@@ -997,7 +1008,7 @@ export async function readPrivateOrderPaybacks(
             scannedThroughBlock = Math.max(spentAt, earliestMissingBlock - 1);
             scannedCursorNoteId = undefined;
           }
-        } else if (listingComplete && listed.complete) {
+        } else if (!batchTruncated && listed.truncatedReason !== 'notes' && listed.lastBlock >= scanFrom) {
           scannedThroughBlock = Math.max(scannedThroughBlock, listed.lastBlock);
           scannedCursorNoteId = undefined;
         } else {

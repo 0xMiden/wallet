@@ -119,7 +119,7 @@ describe('MidenClientInterface.verifyUnverifiedSwapNotes', () => {
     mockAssertHold.mockReset();
   });
 
-  it('filters to wanted P2ID paybacks matching faucet/depth/skipNoteIds, enforces limit, and frees handles', async () => {
+  it('filters to wanted P2ID paybacks matching faucet/depth/skipNoteIds, reports hasMore, and frees handles', async () => {
     mockListNotes
       .mockResolvedValueOnce([
         makeRecord({ id: 'skip-me', orderId: 7n, depth: 1n }),
@@ -132,44 +132,57 @@ describe('MidenClientInterface.verifyUnverifiedSwapNotes', () => {
       .mockResolvedValueOnce([makeRecord({ id: 'ok-1', orderId: 7n, depth: 1n, authenticated: true })]);
     mockImportNote.mockResolvedValueOnce('ok-1');
 
-    const res = await makeClient().verifyUnverifiedSwapNotes(['7'], 1, {} as never, ['skip-me'], { '7': ['faucet-a'] });
+    const res = await makeClient().verifyUnverifiedSwapNotes(['7'], {} as never, ['skip-me'], { '7': ['faucet-a'] });
 
-    expect(res).toEqual([{ noteId: 'ok-1', orderId: '7', verified: true }]);
+    expect(res).toEqual({ result: { noteId: 'ok-1', orderId: '7', verified: true }, hasMore: true });
     expect(mockImportNote).toHaveBeenCalledTimes(1);
     expect(mockInputFree).toHaveBeenCalledTimes(1);
     expect(mockNoteFileFree).toHaveBeenCalledTimes(1);
   });
 
-  it('isolates per-note import errors while still freeing handles', async () => {
+  it('prefers priorityOrderIds in one scan without importing a non-priority note first', async () => {
     mockListNotes
       .mockResolvedValueOnce([
-        makeRecord({ id: 'bad', orderId: 7n, depth: 1n }),
-        makeRecord({ id: 'good', orderId: 7n, depth: 2n })
+        makeRecord({ id: 'regular', orderId: 7n, depth: 1n }),
+        makeRecord({ id: 'priority', orderId: 9n, depth: 1n, authenticated: true })
       ])
-      .mockResolvedValueOnce([makeRecord({ id: 'good', orderId: 7n, depth: 2n, authenticated: true })]);
-    mockImportNote.mockRejectedValueOnce(new Error('header missing')).mockResolvedValueOnce('good');
+      .mockResolvedValueOnce([makeRecord({ id: 'priority', orderId: 9n, depth: 1n, authenticated: true })]);
+    mockImportNote.mockResolvedValueOnce('priority');
 
-    const res = await makeClient().verifyUnverifiedSwapNotes(['7'], 4, {} as never);
+    const res = await makeClient().verifyUnverifiedSwapNotes(['7', '9'], {} as never, [], undefined, ['9']);
 
-    expect(res).toEqual([
-      { noteId: 'bad', orderId: '7', verified: false, error: 'header missing' },
-      { noteId: 'good', orderId: '7', verified: true }
+    expect(res).toEqual({ result: { noteId: 'priority', orderId: '9', verified: true }, hasMore: true });
+    expect(mockImportNote).toHaveBeenCalledTimes(1);
+  });
+
+  it('returns import error on the single failed note while still freeing handles and reporting hasMore', async () => {
+    mockListNotes.mockResolvedValueOnce([
+      makeRecord({ id: 'bad', orderId: 7n, depth: 1n }),
+      makeRecord({ id: 'good', orderId: 7n, depth: 2n })
     ]);
-    expect(mockInputFree).toHaveBeenCalledTimes(2);
-    expect(mockNoteFileFree).toHaveBeenCalledTimes(2);
+    mockImportNote.mockRejectedValueOnce(new Error('header missing'));
+
+    const res = await makeClient().verifyUnverifiedSwapNotes(['7'], {} as never);
+
+    expect(res).toEqual({
+      result: { noteId: 'bad', orderId: '7', verified: false, error: 'header missing' },
+      hasMore: true
+    });
+    expect(mockInputFree).toHaveBeenCalledTimes(1);
+    expect(mockNoteFileFree).toHaveBeenCalledTimes(1);
   });
 
   it('propagates WalletStorageUnavailableError and retires WASM traps', async () => {
     mockListNotes.mockResolvedValueOnce([makeRecord({ id: 'n1', orderId: 7n, depth: 1n })]);
     mockImportNote.mockRejectedValueOnce(new WalletStorageUnavailableError());
-    await expect(makeClient().verifyUnverifiedSwapNotes(['7'], 4, {} as never)).rejects.toBeInstanceOf(
+    await expect(makeClient().verifyUnverifiedSwapNotes(['7'], {} as never)).rejects.toBeInstanceOf(
       WalletStorageUnavailableError
     );
 
     const trap = new WebAssembly.RuntimeError('unreachable');
     mockListNotes.mockResolvedValueOnce([makeRecord({ id: 'n2', orderId: 7n, depth: 1n })]);
     mockImportNote.mockRejectedValueOnce(trap);
-    await expect(makeClient().verifyUnverifiedSwapNotes(['7'], 4, {} as never)).rejects.toBe(trap);
+    await expect(makeClient().verifyUnverifiedSwapNotes(['7'], {} as never)).rejects.toBe(trap);
     expect(mockRetireTrap).toHaveBeenCalledWith(expect.anything(), trap);
   });
 
@@ -181,9 +194,9 @@ describe('MidenClientInterface.verifyUnverifiedSwapNotes', () => {
       ]);
     mockImportNote.mockResolvedValueOnce('n1');
 
-    const res = await makeClient().verifyUnverifiedSwapNotes(['7'], 4, {} as never);
+    const res = await makeClient().verifyUnverifiedSwapNotes(['7'], {} as never);
 
-    expect(res).toEqual([{ noteId: 'n1', orderId: '7', verified: false }]);
+    expect(res).toEqual({ result: { noteId: 'n1', orderId: '7', verified: false }, hasMore: false });
   });
 
   it('retires WASM traps thrown inside attachmentOrderAndDepth or isStandardPayment', async () => {
@@ -196,7 +209,7 @@ describe('MidenClientInterface.verifyUnverifiedSwapNotes', () => {
         }
       }
     ]);
-    await expect(makeClient().verifyUnverifiedSwapNotes(['7'], 4, {} as never)).rejects.toBe(attachTrap);
+    await expect(makeClient().verifyUnverifiedSwapNotes(['7'], {} as never)).rejects.toBe(attachTrap);
     expect(mockRetireTrap).toHaveBeenCalledWith(expect.anything(), attachTrap);
     expect(mockImportNote).not.toHaveBeenCalled();
 
@@ -212,15 +225,15 @@ describe('MidenClientInterface.verifyUnverifiedSwapNotes', () => {
         })
       }
     ]);
-    await expect(makeClient().verifyUnverifiedSwapNotes(['7'], 4, {} as never)).rejects.toBe(recipientTrap);
+    await expect(makeClient().verifyUnverifiedSwapNotes(['7'], {} as never)).rejects.toBe(recipientTrap);
     expect(mockRetireTrap).toHaveBeenCalledWith(expect.anything(), recipientTrap);
     expect(mockImportNote).not.toHaveBeenCalled();
   });
 
   it('returns immediately when there are no unverified notes', async () => {
     mockListNotes.mockResolvedValueOnce([]);
-    const res = await makeClient().verifyUnverifiedSwapNotes(['7'], 4, {} as never, [], { '7': ['hex:faucet-a'] });
-    expect(res).toEqual([]);
+    const res = await makeClient().verifyUnverifiedSwapNotes(['7'], {} as never, [], { '7': ['hex:faucet-a'] });
+    expect(res).toEqual({ result: null, hasMore: false });
     expect(mockImportNote).not.toHaveBeenCalled();
   });
 
@@ -228,14 +241,14 @@ describe('MidenClientInterface.verifyUnverifiedSwapNotes', () => {
     mockListNotes.mockResolvedValueOnce([makeRecord({ id: 'n1', orderId: 7n, depth: 1n, faucet: 'bech32:faucet-a' })]);
     mockImportNote.mockRejectedValueOnce(new Error('Note has already been consumed'));
 
-    const res = await makeClient().verifyUnverifiedSwapNotes(['7'], 4, {} as never, [], { '7': ['hex:faucet-a'] });
+    const res = await makeClient().verifyUnverifiedSwapNotes(['7'], {} as never, [], { '7': ['hex:faucet-a'] });
 
-    expect(res).toEqual([{ noteId: 'n1', orderId: '7', verified: true }]);
+    expect(res).toEqual({ result: { noteId: 'n1', orderId: '7', verified: true }, hasMore: false });
   });
 
   it('aborts with WalletStorageUnavailableError if cacheScope changes before listing', async () => {
     mockScope = 'scope-b';
-    await expect(makeClient().verifyUnverifiedSwapNotes(['7'], 4, {} as never)).rejects.toBeInstanceOf(
+    await expect(makeClient().verifyUnverifiedSwapNotes(['7'], {} as never)).rejects.toBeInstanceOf(
       WalletStorageUnavailableError
     );
     expect(mockListNotes).not.toHaveBeenCalled();
