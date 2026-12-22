@@ -55,6 +55,17 @@ it('ignores `color` once an image is set (no inline background under the picture
   expect(circle.style.backgroundColor).toBe('');
 });
 
+it('decodes data URLs and local image paths synchronously', () => {
+  const { container, rerender } = render(<Avatar image="data:image/png;base64,AAAA" />);
+  expect(container.querySelector('img')).toHaveAttribute('decoding', 'sync');
+  rerender(<Avatar image="/misc/token-logos/default.svg" />);
+  expect(container.querySelector('img')).toHaveAttribute('decoding', 'sync');
+  rerender(<Avatar image="https://example.com/pic.png" />);
+  expect(container.querySelector('img')).not.toHaveAttribute('decoding');
+  rerender(<Avatar image="//cdn.example.com/pic.png" />);
+  expect(container.querySelector('img')).not.toHaveAttribute('decoding');
+});
+
 it('sizes the box for each step of the scale', () => {
   const { rerender } = render(<Avatar data-testid="avatar" size={24} initials="A" />);
   expect(screen.getByTestId('avatar').firstChild as HTMLElement).toHaveClass('h-6', 'w-6');

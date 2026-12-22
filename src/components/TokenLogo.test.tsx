@@ -16,6 +16,7 @@ const mockWarmTokenLogoDataUrl = jest.fn();
 const mockEvictCachedLogoDataUrl = jest.fn((_dataUrl: string) => {
   mockCachedLogo = undefined;
 });
+const mockOnTokenLogoCached = jest.fn((_cb: () => void) => () => undefined);
 jest.mock('lib/token-list/useTokenLogoUri', () => ({
   useTokenLogoUri: (faucetId?: string) => mockUseTokenLogoUri(faucetId)
 }));
@@ -31,7 +32,8 @@ jest.mock('lib/token-list/logo-data-cache', () => ({
   ) => mockPeekWarmTokenLogo(network, faucetId, listedLogo, settled),
   warmTokenLogoDataUrl: (network: string, faucetId: string, uri: string) =>
     mockWarmTokenLogoDataUrl(network, faucetId, uri),
-  evictCachedLogoDataUrl: (dataUrl: string) => mockEvictCachedLogoDataUrl(dataUrl)
+  evictCachedLogoDataUrl: (dataUrl: string) => mockEvictCachedLogoDataUrl(dataUrl),
+  onTokenLogoCached: (cb: () => void) => mockOnTokenLogoCached(cb)
 }));
 
 beforeEach(() => {
@@ -280,6 +282,45 @@ describe('TokenLogo', () => {
         window.dispatchEvent(new Event('online'));
       });
       expect(mockWarmTokenLogoDataUrl).toHaveBeenCalledTimes(1);
+    });
+
+    it('promotes to the cached PNG logo when onTokenLogoCached fires', () => {
+      let notifyCached: (() => void) | undefined;
+      mockOnTokenLogoCached.mockImplementationOnce((cb: () => void) => {
+        notifyCached = cb;
+        return () => {
+          notifyCached = undefined;
+        };
+      });
+      mockLogo = 'https://raw.githubusercontent.com/0xMiden/token-list/main/logos/mtst1aaa/logo.png';
+      mockCachedLogo = undefined;
+      const { container } = render(
+        <SidebarLogoWarmProvider value={true}>
+          <TokenLogo faucetId="mtst1aaa" />
+        </SidebarLogoWarmProvider>
+      );
+      expect(getImg(container)?.getAttribute('src')).toBe(mockLogo);
+      mockCachedLogo = cachedPng;
+      act(() => {
+        notifyCached?.();
+      });
+      expect(getImg(container)?.getAttribute('src')).toBe(cachedPng);
+    });
+
+    it('re-checks the cache right after subscribing if a logo was cached between render and effect', () => {
+      mockOnTokenLogoCached.mockImplementationOnce((_cb: () => void) => {
+        // Simulate a cache write completing between render and useEffect subscription.
+        mockCachedLogo = cachedPng;
+        return () => undefined;
+      });
+      mockLogo = 'https://raw.githubusercontent.com/0xMiden/token-list/main/logos/mtst1aaa/logo.png';
+      mockCachedLogo = undefined;
+      const { container } = render(
+        <SidebarLogoWarmProvider value={true}>
+          <TokenLogo faucetId="mtst1aaa" />
+        </SidebarLogoWarmProvider>
+      );
+      expect(getImg(container)?.getAttribute('src')).toBe(cachedPng);
     });
   });
 });
