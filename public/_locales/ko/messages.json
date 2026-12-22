@@ -3192,7 +3192,7 @@
   },
   "swapBelowMinimum": {
     "message": "최소 $1 이상 스왑하세요",
-    "englishSource": "Offer at least $1 worth of assets to swap."
+    "englishSource": "Swap at least $1"
   },
   "swapMinimumPriceUnavailable": {
     "message": "USD 가격은 확인할 수 없습니다. 잠시 후 다시 시도해 주십시오.",
@@ -5302,8 +5302,8 @@
     "englishSource": "The wallet could not read the network fee, so it did not sign this transaction. Nothing was sent. Try again in a moment."
   },
   "amountMustBeLessThanBalance": {
-    "message": "잔액을 초과했습니다",
-    "englishSource": "Amount must be less than balance"
+    "message": "잔액 이상의 정보",
+    "englishSource": "More than your balance"
   },
   "autoConsumeSettings": {
     "message": "USDCX 이체 자동 수락",
@@ -6288,12 +6288,12 @@
     "englishSource": "Tomorrow"
   },
   "inAWeek": {
-    "message": "일주일 뒤",
-    "englishSource": "In a week"
+    "message": "7일 후",
+    "englishSource": "In 7 days"
   },
   "in2Weeks": {
-    "message": "2주 후",
-    "englishSource": "In 2 weeks"
+    "message": "14일 후",
+    "englishSource": "In 14 days"
   },
   "never": {
     "message": "절대",

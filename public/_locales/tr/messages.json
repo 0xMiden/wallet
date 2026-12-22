@@ -3191,8 +3191,8 @@
     "englishSource": "This pair can no longer be swapped. Go back and choose another token."
   },
   "swapBelowMinimum": {
-    "message": "En az 1 dolar takas edin",
-    "englishSource": "Offer at least $1 worth of assets to swap."
+    "message": "En az 1 $ değerinde takas yapın",
+    "englishSource": "Swap at least $1"
   },
   "swapMinimumPriceUnavailable": {
     "message": "USD fiyatı mevcut değil. Bir süre sonra tekrar deneyin.",
@@ -5302,8 +5302,8 @@
     "englishSource": "The wallet could not read the network fee, so it did not sign this transaction. Nothing was sent. Try again in a moment."
   },
   "amountMustBeLessThanBalance": {
-    "message": "Bakiyenizden fazla",
-    "englishSource": "Amount must be less than balance"
+    "message": "Bakiyenizden fazlası",
+    "englishSource": "More than your balance"
   },
   "autoConsumeSettings": {
     "message": "USDCX transferlerini otomatik kabul et",
@@ -6289,12 +6289,12 @@
     "englishSource": "Tomorrow"
   },
   "inAWeek": {
-    "message": "Bir hafta içinde",
-    "englishSource": "In a week"
+    "message": "7 gün içinde",
+    "englishSource": "In 7 days"
   },
   "in2Weeks": {
-    "message": "2 hafta içinde",
-    "englishSource": "In 2 weeks"
+    "message": "14 gün içinde",
+    "englishSource": "In 14 days"
   },
   "never": {
     "message": "Asla",

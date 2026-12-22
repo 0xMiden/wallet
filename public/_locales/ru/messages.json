@@ -3193,8 +3193,8 @@
     "englishSource": "This pair can no longer be swapped. Go back and choose another token."
   },
   "swapBelowMinimum": {
-    "message": "Обменяйте не менее 1 $",
-    "englishSource": "Offer at least $1 worth of assets to swap."
+    "message": "Своп на сумму не менее 1 доллара",
+    "englishSource": "Swap at least $1"
   },
   "swapMinimumPriceUnavailable": {
     "message": "Цена в долларах США недоступна. Повторите попытку через некоторое время.",
@@ -5304,8 +5304,8 @@
     "englishSource": "The wallet could not read the network fee, so it did not sign this transaction. Nothing was sent. Try again in a moment."
   },
   "amountMustBeLessThanBalance": {
-    "message": "Больше вашего баланса",
-    "englishSource": "Amount must be less than balance"
+    "message": "Больше, чем просто ваш баланс",
+    "englishSource": "More than your balance"
   },
   "autoConsumeSettings": {
     "message": "Автоматически принимать переводы USDCX",
@@ -6294,12 +6294,12 @@
     "englishSource": "Tomorrow"
   },
   "inAWeek": {
-    "message": "Через неделю",
-    "englishSource": "In a week"
+    "message": "Через 7 дней",
+    "englishSource": "In 7 days"
   },
   "in2Weeks": {
-    "message": "Через 2 недели",
-    "englishSource": "In 2 weeks"
+    "message": "Через 14 дней",
+    "englishSource": "In 14 days"
   },
   "never": {
     "message": "Никогда",

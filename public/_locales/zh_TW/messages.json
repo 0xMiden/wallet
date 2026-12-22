@@ -3191,8 +3191,8 @@
     "englishSource": "This pair can no longer be swapped. Go back and choose another token."
   },
   "swapBelowMinimum": {
-    "message": "至少兌換 1 美元",
-    "englishSource": "Offer at least $1 worth of assets to swap."
+    "message": "交易金額至少為 1 美元",
+    "englishSource": "Swap at least $1"
   },
   "swapMinimumPriceUnavailable": {
     "message": "目前無法提供美元價格。請稍後再試。",
@@ -5302,8 +5302,8 @@
     "englishSource": "The wallet could not read the network fee, so it did not sign this transaction. Nothing was sent. Try again in a moment."
   },
   "amountMustBeLessThanBalance": {
-    "message": "超出餘額",
-    "englishSource": "Amount must be less than balance"
+    "message": "不僅僅是您的餘額",
+    "englishSource": "More than your balance"
   },
   "autoConsumeSettings": {
     "message": "自動接受 USDCX 轉帳",
@@ -6288,12 +6288,12 @@
     "englishSource": "Tomorrow"
   },
   "inAWeek": {
-    "message": "一週內",
-    "englishSource": "In a week"
+    "message": "7 天內",
+    "englishSource": "In 7 days"
   },
   "in2Weeks": {
-    "message": "兩週後",
-    "englishSource": "In 2 weeks"
+    "message": "14 天內",
+    "englishSource": "In 14 days"
   },
   "never": {
     "message": "絕不",

@@ -3192,7 +3192,7 @@
   },
   "swapBelowMinimum": {
     "message": "Troque pelo menos US$ 1",
-    "englishSource": "Offer at least $1 worth of assets to swap."
+    "englishSource": "Swap at least $1"
   },
   "swapMinimumPriceUnavailable": {
     "message": "O preço em USD não está disponível. Tente novamente em breve.",
@@ -5302,8 +5302,8 @@
     "englishSource": "The wallet could not read the network fee, so it did not sign this transaction. Nothing was sent. Try again in a moment."
   },
   "amountMustBeLessThanBalance": {
-    "message": "Acima do seu saldo",
-    "englishSource": "Amount must be less than balance"
+    "message": "Mais do que seu saldo",
+    "englishSource": "More than your balance"
   },
   "autoConsumeSettings": {
     "message": "Aceitar automaticamente transferências USDCX",
@@ -6294,12 +6294,12 @@
     "englishSource": "Tomorrow"
   },
   "inAWeek": {
-    "message": "Daqui a uma semana",
-    "englishSource": "In a week"
+    "message": "Em 7 dias",
+    "englishSource": "In 7 days"
   },
   "in2Weeks": {
-    "message": "Daqui a duas semanas",
-    "englishSource": "In 2 weeks"
+    "message": "Em 14 dias",
+    "englishSource": "In 14 days"
   },
   "never": {
     "message": "Nunca",

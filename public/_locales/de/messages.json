@@ -3192,8 +3192,8 @@
     "englishSource": "This pair can no longer be swapped. Go back and choose another token."
   },
   "swapBelowMinimum": {
-    "message": "Tauschen Sie mindestens 1 $",
-    "englishSource": "Offer at least $1 worth of assets to swap."
+    "message": "Swappen Sie mindestens 1 $",
+    "englishSource": "Swap at least $1"
   },
   "swapMinimumPriceUnavailable": {
     "message": "Der USD-Kurs ist derzeit nicht verfügbar. Bitte versuchen Sie es in Kürze erneut.",
@@ -5303,8 +5303,8 @@
     "englishSource": "The wallet could not read the network fee, so it did not sign this transaction. Nothing was sent. Try again in a moment."
   },
   "amountMustBeLessThanBalance": {
-    "message": "Mehr als Ihr Guthaben",
-    "englishSource": "Amount must be less than balance"
+    "message": "Mehr als nur Ihr Guthaben",
+    "englishSource": "More than your balance"
   },
   "autoConsumeSettings": {
     "message": "USDCX-Überweisungen automatisch akzeptieren",
@@ -6297,12 +6297,12 @@
     "englishSource": "Tomorrow"
   },
   "inAWeek": {
-    "message": "In einer Woche",
-    "englishSource": "In a week"
+    "message": "In 7 Tagen",
+    "englishSource": "In 7 days"
   },
   "in2Weeks": {
-    "message": "In zwei Wochen",
-    "englishSource": "In 2 weeks"
+    "message": "In 14 Tagen",
+    "englishSource": "In 14 days"
   },
   "never": {
     "message": "Niemals",

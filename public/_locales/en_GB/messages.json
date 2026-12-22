@@ -3192,7 +3192,7 @@
   },
   "swapBelowMinimum": {
     "message": "Swap at least $1",
-    "englishSource": "Offer at least $1 worth of assets to swap."
+    "englishSource": "Swap at least $1"
   },
   "swapMinimumPriceUnavailable": {
     "message": "The USD price is unavailable. Try again shortly.",
@@ -5303,7 +5303,7 @@
   },
   "amountMustBeLessThanBalance": {
     "message": "More than your balance",
-    "englishSource": "Amount must be less than balance"
+    "englishSource": "More than your balance"
   },
   "autoConsumeSettings": {
     "message": "Auto-accept USDCX transfers",
@@ -6289,11 +6289,11 @@
   },
   "inAWeek": {
     "message": "In 7 days",
-    "englishSource": "In a week"
+    "englishSource": "In 7 days"
   },
   "in2Weeks": {
     "message": "In 14 days",
-    "englishSource": "In 2 weeks"
+    "englishSource": "In 14 days"
   },
   "never": {
     "message": "Never",

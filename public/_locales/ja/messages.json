@@ -3191,8 +3191,8 @@
     "englishSource": "This pair can no longer be swapped. Go back and choose another token."
   },
   "swapBelowMinimum": {
-    "message": "1ドル以上でスワップしてください",
-    "englishSource": "Offer at least $1 worth of assets to swap."
+    "message": "最低$1のスワップ",
+    "englishSource": "Swap at least $1"
   },
   "swapMinimumPriceUnavailable": {
     "message": "米ドル価格は現在利用できません。しばらくしてから再度お試しください。",
@@ -5302,8 +5302,8 @@
     "englishSource": "The wallet could not read the network fee, so it did not sign this transaction. Nothing was sent. Try again in a moment."
   },
   "amountMustBeLessThanBalance": {
-    "message": "残高を超えています",
-    "englishSource": "Amount must be less than balance"
+    "message": "残高以上のもの",
+    "englishSource": "More than your balance"
   },
   "autoConsumeSettings": {
     "message": "USDCX の送金を自動で受け取る",
@@ -6288,12 +6288,12 @@
     "englishSource": "Tomorrow"
   },
   "inAWeek": {
-    "message": "1週間後",
-    "englishSource": "In a week"
+    "message": "7日以内に",
+    "englishSource": "In 7 days"
   },
   "in2Weeks": {
-    "message": "2週間後",
-    "englishSource": "In 2 weeks"
+    "message": "14日後",
+    "englishSource": "In 14 days"
   },
   "never": {
     "message": "決して",
