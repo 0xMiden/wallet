@@ -23,6 +23,7 @@ import {
 import * as Actions from 'lib/miden/back/actions';
 import { APPROVAL_CONFIRMATION_TYPES } from 'lib/miden/back/approval-confirmation';
 import { intercom, PublicError } from 'lib/miden/back/defaults';
+import { releaseGuardianRecoveriesOnEndpointChange } from 'lib/miden/back/guardian-recovery';
 import {
   acknowledgeRecoveryImportStart,
   getOpRecoveryVault,
@@ -72,7 +73,6 @@ import {
   WalletStorageUnavailableError
 } from 'lib/miden/storage-health';
 import { retrySwapPaybackVerification } from 'lib/miden/swap/payback-claim';
-import { retireGuardianWritesForEndpointChange } from 'lib/miden/sync-backoff';
 import {
   getEffectiveNetworkName,
   loadEndpointOverrides,
@@ -1155,12 +1155,11 @@ async function processRequest(req: WalletRequest, _port: Runtime.Port): Promise<
       await initBridgeConfig();
       resetSyncBackoffForEndpointChange();
       clearSyncFuseForEndpointChange();
-      //   - retireGuardianWritesForEndpointChange() retires guardian writes DECIDED against the
-      //     old node but not yet committed. The frontend retires its own loop, but the discard
-      //     rollback runs in THIS realm, takes no token, and spends a chain read and two operator
-      //     probes before it rebinds the account, so the loop's check lands after the write. An
-      //     endpoint save never moves `guardianEpoch` either, so the epoch CAS cannot see it.
-      retireGuardianWritesForEndpointChange();
+      //   - releaseGuardianRecoveriesOnEndpointChange() advances the shared endpoint-change
+      //     generation (retiring both guardian writes decided against the old node and in-flight
+      //     note/history recoveries) and immediately drops prior failed/evicted reservations and
+      //     history source exclusions.
+      releaseGuardianRecoveriesOnEndpointChange();
       await resetMidenClient();
       primeNativeAssetId();
       await reloadOffscreenEndpointOverrides();
