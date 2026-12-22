@@ -4,7 +4,6 @@ import { useTranslation } from 'react-i18next';
 
 import { Button, ButtonVariant } from 'components/Button';
 import { ContactAvatar } from 'components/contacts/ContactAvatar';
-import { TextField } from 'components/ui/TextField';
 import { useContacts } from 'lib/miden/front';
 import { normalizeMidenAddress } from 'lib/miden/transaction/recipient';
 import { useUserVisibleError } from 'lib/telemetry/use-user-visible-error';
@@ -102,45 +101,46 @@ const SheetBody: React.FC<SheetBodyProps> = ({ open, address, initialName, initi
         void save();
       }}
     >
-      {/* The address is fixed here (it came from the send step), so it is a card to confirm, not
-          a field to edit, and shown in full. */}
-      <div className="flex items-start gap-3 rounded-2xl bg-fill p-4">
-        <ContactAvatar address={address} name={trimmedName} network={isEvm ? 'ethereum' : 'miden'} />
-        <div className="flex min-w-0 flex-1 flex-col gap-1">
-          <span className="text-caption text-muted">{t('address')}</span>
-          <p data-testid="add-contact-address" className="break-all text-value text-ink">
-            {address}
-          </p>
-        </div>
+      {/* The contact as it is being made: only the name is asked for, and the initials follow it. The
+          address came from the send step, so it is shown in full to confirm, not to edit. */}
+      <div className="flex flex-col items-center pt-2 text-center">
+        <ContactAvatar address={address} name={trimmedName} size="lg" />
+        <input
+          type="text"
+          aria-label={t('name')}
+          value={name}
+          onChange={event => {
+            setName(event.target.value);
+            setError(undefined);
+            setErrorId(undefined);
+          }}
+          placeholder={t('contactNamePlaceholder')}
+          maxLength={NAME_MAX_LENGTH}
+          autoFocus
+          autoCapitalize="words"
+          autoCorrect="off"
+          enterKeyHint="done"
+          data-testid="address-book-name-input"
+          className="mt-3 w-full bg-transparent text-center text-hero-name text-ink caret-accent-send outline-none placeholder:text-muted/70"
+        />
+        <p
+          data-testid="add-contact-address"
+          className="mt-1 mb-4 max-w-72 break-all font-heading text-body-sm font-semibold text-muted select-text"
+        >
+          {address}
+        </p>
+        <NetworkField
+          appearance="pill"
+          chain={isEvm ? 'ethereum' : 'miden'}
+          network={selectedNetwork}
+          networks={networks}
+          onSelect={setNetwork}
+          testIdPrefix="add-contact"
+        />
       </div>
 
-      <NetworkField
-        chain={isEvm ? 'ethereum' : 'miden'}
-        network={selectedNetwork}
-        networks={networks}
-        onSelect={setNetwork}
-        testIdPrefix="add-contact"
-      />
-
-      <TextField
-        label={t('name')}
-        value={name}
-        onChange={event => {
-          setName(event.target.value);
-          setError(undefined);
-          setErrorId(undefined);
-        }}
-        placeholder={t('contactNamePlaceholder')}
-        maxLength={NAME_MAX_LENGTH}
-        autoFocus
-        autoCapitalize="words"
-        autoCorrect="off"
-        enterKeyHint="done"
-        data-testid="address-book-name-input"
-      />
-
       {error && (
-        <p role="alert" className="-mt-2 text-body-sm text-negative-ink">
+        <p role="alert" className="-mt-2 text-center text-body-sm text-negative-ink">
           {error}
         </p>
       )}
@@ -161,7 +161,7 @@ const SheetBody: React.FC<SheetBodyProps> = ({ open, address, initialName, initi
 
 /**
  * "Add to contacts?" bottom sheet over the recipient step. The address is already known, so it is
- * shown in full as a card to confirm, and the sheet asks only for a name (plus, for a `0x`
+ * shown in full to confirm, and the sheet asks only for a name (plus, for a `0x`
  * address, which network the contact is for). Closes once saved, at which point the recipient
  * matches a contact and the pill reverts to "Address Book".
  */
