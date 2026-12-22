@@ -138,6 +138,12 @@ const PAYBACK_RECOVERY_TEST_IDS: Record<PaybackRecovery['kind'], string> = {
   search: 'swap-payback-search'
 };
 
+const PAYBACK_RECOVERY_STOPPED_ERROR_IDS: Record<PaybackRecovery['kind'], UserErrorId> = {
+  verify: 'swapPaybackUnverifiedStopped',
+  restore: 'swapPaybackRestoreStopped',
+  search: 'swapPaybackSearchStopped'
+};
+
 /** The notice text for the payout this install does not hold yet. */
 function paybackRecoveryKey({ kind, exhausted }: PaybackRecovery): string {
   switch (kind) {
@@ -649,11 +655,7 @@ export const SwapDetail: FC<SwapDetailProps> = ({
             <Notice
               tone={paybackVerification.exhausted ? 'negative' : 'warning'}
               errorId={
-                paybackVerification.exhausted
-                  ? paybackVerification.kind === 'verify'
-                    ? 'swapPaybackUnverifiedStopped'
-                    : 'swapPaybackRestoreStopped'
-                  : null
+                paybackVerification.exhausted ? PAYBACK_RECOVERY_STOPPED_ERROR_IDS[paybackVerification.kind] : null
               }
               role={paybackVerification.exhausted ? 'alert' : 'status'}
               data-testid={PAYBACK_RECOVERY_TEST_IDS[paybackVerification.kind]}

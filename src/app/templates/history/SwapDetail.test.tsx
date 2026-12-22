@@ -1139,7 +1139,10 @@ describe('SwapDetail payout this install does not hold yet', () => {
     />
   );
 
-  beforeEach(() => onRetry.mockReset());
+  beforeEach(() => {
+    onRetry.mockReset();
+    mockReportUserVisibleError.mockClear();
+  });
 
   it.each<['verify' | 'restore' | 'search', boolean, string, string]>([
     ['verify', false, 'swap-payback-unverified', 'swapPaybackUnverifiedRetrying'],
@@ -1152,6 +1155,37 @@ describe('SwapDetail payout this install does not hold yet', () => {
     render(<Detail swapEntry={recoveryEntry(kind, exhausted)} />);
     expect(screen.getByTestId(testId)).toHaveTextContent(key);
   });
+
+  it.each<['verify' | 'restore' | 'search', string]>([
+    ['verify', 'swapPaybackUnverifiedStopped'],
+    ['restore', 'swapPaybackRestoreStopped'],
+    ['search', 'swapPaybackSearchStopped']
+  ])('reports %s when stopped', async (kind, errorId) => {
+    jest.useFakeTimers();
+    try {
+      render(<Detail swapEntry={recoveryEntry(kind, true)} />);
+      expect(screen.getByRole('alert')).toHaveTextContent(errorId);
+      await expectErrorAfterDwell(errorId, 'notice');
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it.each<['verify' | 'restore' | 'search']>([['verify'], ['restore'], ['search']])(
+    'does not report an error while %s retries automatically',
+    async kind => {
+      jest.useFakeTimers();
+      try {
+        render(<Detail swapEntry={recoveryEntry(kind, false)} />);
+        await act(async () => {
+          jest.advanceTimersByTime(2000);
+        });
+        expect(mockReportUserVisibleError).not.toHaveBeenCalled();
+      } finally {
+        jest.useRealTimers();
+      }
+    }
+  );
 
   it('offers Retry only once the automatic search of a restored order stopped', () => {
     const { unmount } = render(<Detail swapEntry={recoveryEntry('restore', false)} />);
