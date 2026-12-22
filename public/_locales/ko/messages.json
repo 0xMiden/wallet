@@ -13724,20 +13724,20 @@
     "englishSource": "Privacy-preserving margin and order execution alerts"
   },
   "perpsUrgentNotificationChannelName": {
-    "message": "Urgent Position Alerts",
-    "englishSource": "(untranslated)"
+    "message": "긴급 포지션 알림",
+    "englishSource": "Urgent Position Alerts"
   },
   "perpsUrgentNotificationChannelDescription": {
-    "message": "Urgent margin health and liquidation proximity alerts",
-    "englishSource": "(untranslated)"
+    "message": "마진 상태 및 청산 임박에 대한 긴급 알림",
+    "englishSource": "Urgent margin health and liquidation proximity alerts"
   },
   "priceNotificationChannelName": {
-    "message": "Price Alerts",
-    "englishSource": "(untranslated)"
+    "message": "가격 알림",
+    "englishSource": "Price Alerts"
   },
   "priceNotificationChannelDescription": {
-    "message": "Token price threshold and movement alerts",
-    "englishSource": "(untranslated)"
+    "message": "토큰 가격 임계값 및 변동 알림",
+    "englishSource": "Token price threshold and movement alerts"
   },
   "perpsUnavailableNoEvmKey": {
     "message": "이 계정에는 EVM 키가 없어 Perps를 사용할 수 없습니다.",
