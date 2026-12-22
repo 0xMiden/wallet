@@ -694,7 +694,20 @@ function failureCells(j: Journey, fx: RefusalFixtures): Record<string, DappCellI
         await setDelegatedProving(j, true);
         await j.walletA.armNetworkFault({ target: 'prover', mode: 'abort' });
         // The wallet re-proves locally when the delegated prover fails (miden-client-interface.ts:2313).
-        await dappSendToTheEnd(j, dapp, { amount: tst(1), noteType: 'public', via: 'requestSend' }, ctx);
+        // Use a recallable send on Guardian accounts so Guardian v0.22.0 delegated execution does not
+        // bypass the wallet's own remote-prover path.
+        const isGuardian = j.axis.label === 'guardian';
+        await dappSendToTheEnd(
+          j,
+          dapp,
+          {
+            amount: tst(1),
+            noteType: 'public',
+            via: isGuardian ? 'requestTransaction' : 'requestSend',
+            ...(isGuardian ? { recallBlocks: 500 } : {})
+          },
+          ctx
+        );
         // Arming is best effort; a fault that never landed would make this a plain send.
         expect(await j.walletA.networkFaultHits()).not.toBe(0);
       }
