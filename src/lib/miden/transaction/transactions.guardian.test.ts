@@ -2783,6 +2783,78 @@ describe('generateTransaction - Guardian routing', () => {
     expect(txStore.find(t => t.id === txId)?.status).toBe(ITransactionStatus.Failed);
   });
 
+  it('does not requeue or lose mayHaveSubmitted when a delegated send is cancelled before onRequestingExecution and times out in doubt', async () => {
+    const txId = 'send-guardian-cancel-race-indoubt';
+    txStore.push({
+      id: txId,
+      type: 'send',
+      accountId: 'guardian-acc',
+      status: ITransactionStatus.Queued,
+      displayMessage: 'Queued',
+      displayIcon: 'DEFAULT',
+      secondaryAccountId: 'recipient',
+      faucetId: 'faucet',
+      amount: '1000',
+      noteType: 'public',
+      delegateTransaction: true,
+      attemptId: 'att-race',
+      initiatedAt: Math.floor(Date.now() / 1000)
+    });
+    const proposal = { id: 'prop-race', nonce: 14, txSummary: '' };
+    const timeoutErr = new GuardianRequestTimeoutError('https://guardian.example/execution', 30_000);
+    const inDoubt = new GuardianExecutionInDoubtError({
+      proposalId: 'prop-race',
+      pendingTransactionId: '0xrace14',
+      cause: timeoutErr
+    });
+    const multisigService = {
+      guardianEndpoint: 'https://guardian.example',
+      createSendProposal: jest.fn(async () => proposal),
+      canExecuteViaGuardian: jest.fn(() => true),
+      executeViaGuardian: jest.fn(
+        async (_proposal: unknown, opts?: { onRequestingExecution?: () => Promise<void> }) => {
+          const row = txStore.find(t => t.id === txId)!;
+          row.status = ITransactionStatus.Failed;
+          row.cancelledInFlightAt = Math.floor(Date.now() / 1000);
+          await opts?.onRequestingExecution?.();
+          throw inDoubt;
+        }
+      ),
+      abandonCandidate: jest.fn(async () => undefined),
+      sync: jest.fn(async () => {})
+    };
+    mockGetOrCreateMultisigService.mockResolvedValue(multisigService);
+    mockGetMidenClient.mockResolvedValue({
+      getAccount: jest.fn(async () => undefined),
+      syncState: jest.fn(async () => {}),
+      client: makeClientApi(makeResult())
+    });
+
+    await generateTransaction(
+      {
+        id: txId,
+        type: 'send',
+        accountId: 'guardian-acc',
+        secondaryAccountId: 'recipient',
+        faucetId: 'faucet',
+        amount: '1000',
+        noteType: 'public',
+        delegateTransaction: true,
+        attemptId: 'att-race'
+      } as never,
+      jest.fn(async () => new Uint8Array([2])),
+      false,
+      makeGuardianProvider(true)
+    );
+
+    const row = txStore.find(t => t.id === txId)!;
+    expect(row.status).toBe(ITransactionStatus.Failed);
+    expect(row.mayHaveSubmitted).toBe(true);
+    expect(row.cancelledInFlightAt).toBeUndefined();
+    expect((row.submitEvidence as Array<{ transactionId?: string }> | undefined)?.[0]?.transactionId).toBe('0xrace14');
+    expect(multisigService.abandonCandidate).not.toHaveBeenCalled();
+  });
+
   it('persists exportP2idNoteFallbackB64 in delegatedOutputNotes when private send export lacks proof', async () => {
     const txId = 'send-guardian-fallback-b64';
     txStore.push({

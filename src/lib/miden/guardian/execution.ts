@@ -62,6 +62,13 @@ export function clearGuardianExecutionCache(): void {
   executionCapabilityCache.clear();
 }
 
+export function cacheGuardianExecutionDisabled(endpoint: string, nowMs = Date.now()): void {
+  executionCapabilityCache.set(normalizeEndpointKey(endpoint), {
+    enabled: false,
+    expiresAt: nowMs + GUARDIAN_EXECUTION_CACHE_TTL_MS
+  });
+}
+
 function isGuardianExecutionSupportedVersion(version: unknown): boolean {
   if (typeof version !== 'string') return false;
   const match = /^(\d+)\.(\d+)\.(\d+)(?:[-+][0-9A-Za-z.-]+)?$/.exec(version.trim());
@@ -208,6 +215,25 @@ export function retireTrapForCurrentContext(error: unknown): void {
   }
 }
 
+export function isGuardianExecutionNotEnabled(error: unknown): boolean {
+  if (error instanceof GuardianExecutionRefusedError) {
+    return (
+      error.code === 'execution_not_enabled' ||
+      error.code === 'GUARDIAN_EXECUTION_NOT_ENABLED' ||
+      (error.cause instanceof GuardianHttpError && error.cause.rawCode === 'GUARDIAN_EXECUTION_NOT_ENABLED')
+    );
+  }
+  if (error instanceof GuardianHttpError) {
+    return error.rawCode === 'GUARDIAN_EXECUTION_NOT_ENABLED';
+  }
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    (('code' in error && (error.code === 'execution_not_enabled' || error.code === 'GUARDIAN_EXECUTION_NOT_ENABLED')) ||
+      ('rawCode' in error && error.rawCode === 'GUARDIAN_EXECUTION_NOT_ENABLED'))
+  );
+}
+
 export function isGuardianExecutionNotFound(error: unknown): boolean {
   if (error instanceof GuardianExecutionRefusedError) {
     return error.code === 'GUARDIAN_EXECUTION_NOT_FOUND' || error.code === 'execution_not_found';
@@ -246,7 +272,9 @@ type GuardianHttpMethods = Partial<
 
 type YieldedHttpFrame = {
   hold: WasmLockHold | null;
+  aborted: boolean;
   onExecuteStart?: () => void;
+  abort: (error: unknown) => void;
 };
 
 const yieldedHttpWrappers = new WeakMap<
@@ -267,12 +295,15 @@ const noOpRollbackWrappers = new WeakMap<
   }
 >();
 
+const NEVER_SETTLING = new Promise<never>(() => {});
+
 /**
  * Temporarily wrap Guardian HTTP methods invoked by `requestGuardianExecution`
  * so the shared WASM client lock is yielded during network waits. Reference-counted
  * per client instance so overlapping calls keep their own hold frames and restore
- * originals cleanly, and checks `assertWasmHoldCurrent` on both fulfillment and
- * rejection so an evicted hold never resumes unlocked into SDK catch paths.
+ * originals cleanly. When `assertWasmHoldCurrent` fails before or after a yield,
+ * the outer promise rejects immediately and the SDK caller receives a
+ * never-settling promise so catch/continuation paths cannot touch the store unlocked.
  */
 export async function withYieldedGuardianExecutionHttp<T>(
   guardian: GuardianHttpMethods,
@@ -281,14 +312,52 @@ export async function withYieldedGuardianExecutionHttp<T>(
   options?: { onExecuteStart?: () => void }
 ): Promise<T> {
   let entry = yieldedHttpWrappers.get(guardian);
-  const frame: YieldedHttpFrame = { hold, onExecuteStart: options?.onExecuteStart };
+  let detached = false;
+  let rejectAborted!: (error: unknown) => void;
+  const abortPromise = new Promise<never>((_resolve, reject) => {
+    rejectAborted = reject;
+  });
+  let frame!: YieldedHttpFrame;
+  const detachFrame = () => {
+    if (detached) return;
+    detached = true;
+    const idx = entry?.frames.lastIndexOf(frame) ?? -1;
+    if (entry && idx !== -1) {
+      entry.frames.splice(idx, 1);
+    }
+    if (entry && entry.frames.length === 0) {
+      if (entry.originalExecute !== undefined) guardian.executeDeltaProposal = entry.originalExecute;
+      if (entry.originalGet !== undefined) guardian.getDeltaProposal = entry.originalGet;
+      if (entry.originalSign !== undefined) guardian.signDeltaProposal = entry.originalSign;
+      yieldedHttpWrappers.delete(guardian);
+    }
+  };
+  frame = {
+    hold,
+    aborted: false,
+    onExecuteStart: options?.onExecuteStart,
+    abort: (error: unknown) => {
+      if (frame.aborted) return;
+      frame.aborted = true;
+      detachFrame();
+      rejectAborted(error);
+    }
+  };
   const wrapMethod = <F extends (...args: never[]) => Promise<unknown>>(orig: F, isExecute: boolean): F =>
     ((...args: Parameters<F>) => {
       const current = yieldedHttpWrappers.get(guardian);
       const activeFrame = current?.frames[current.frames.length - 1];
+      if (activeFrame?.aborted) {
+        return NEVER_SETTLING;
+      }
       const activeHold = activeFrame?.hold ?? null;
       if (activeHold !== null) {
-        assertWasmHoldCurrent(activeHold, 'guardian execution: before yielding WASM lock for HTTP');
+        try {
+          assertWasmHoldCurrent(activeHold, 'guardian execution: before yielding WASM lock for HTTP');
+        } catch (error) {
+          activeFrame?.abort(error);
+          return NEVER_SETTLING;
+        }
       }
       if (isExecute) {
         activeFrame?.onExecuteStart?.();
@@ -296,13 +365,23 @@ export async function withYieldedGuardianExecutionHttp<T>(
       return yieldWasmClientLock(() => orig.apply(guardian, args), activeHold).then(
         result => {
           if (activeHold !== null) {
-            assertWasmHoldCurrent(activeHold, 'guardian execution: after resuming WASM lock from HTTP');
+            try {
+              assertWasmHoldCurrent(activeHold, 'guardian execution: after resuming WASM lock from HTTP');
+            } catch (error) {
+              activeFrame?.abort(error);
+              return NEVER_SETTLING;
+            }
           }
           return result;
         },
         error => {
           if (activeHold !== null) {
-            assertWasmHoldCurrent(activeHold, 'guardian execution: after resuming WASM lock from HTTP failure');
+            try {
+              assertWasmHoldCurrent(activeHold, 'guardian execution: after resuming WASM lock from HTTP failure');
+            } catch (evictionError) {
+              activeFrame?.abort(evictionError);
+              return NEVER_SETTLING;
+            }
           }
           throw error;
         }
@@ -330,18 +409,9 @@ export async function withYieldedGuardianExecutionHttp<T>(
   entry.frames.push(frame);
 
   try {
-    return await operation();
+    return await Promise.race([operation(), abortPromise]);
   } finally {
-    const idx = entry.frames.lastIndexOf(frame);
-    if (idx !== -1) {
-      entry.frames.splice(idx, 1);
-    }
-    if (entry.frames.length === 0) {
-      if (entry.originalExecute !== undefined) guardian.executeDeltaProposal = entry.originalExecute;
-      if (entry.originalGet !== undefined) guardian.getDeltaProposal = entry.originalGet;
-      if (entry.originalSign !== undefined) guardian.signDeltaProposal = entry.originalSign;
-      yieldedHttpWrappers.delete(guardian);
-    }
+    detachFrame();
   }
 }
 

@@ -3057,7 +3057,12 @@ const generateTransactionWithProvider = async (
       //
       // A repeat doubles the wait (#1223). At a flat 60 s, three rows each failing at a 30 s gateway timeout keep one
       // of them eligible, and oldest, at every lap, so every other account's transaction waits until they expire.
-      if (isGuardianOutage(error) && GUARDIAN_UNREACHABLE_REQUEUEABLE.has(transaction.type) && failedAtProposal) {
+      if (
+        !abandonedWrite &&
+        isGuardianOutage(error) &&
+        GUARDIAN_UNREACHABLE_REQUEUEABLE.has(transaction.type) &&
+        failedAtProposal
+      ) {
         const requeueStreak = nextRequeueStreak(currentRow, 'guardian-unreachable');
         const cooldown = guardianRequeueBackoffSec(GUARDIAN_UNREACHABLE_REQUEUE_COOLDOWN_SEC, requeueStreak.count);
         console.warn(`[Guardian] guardian unreachable pre-submit, requeueing in ${cooldown}s`, error);
@@ -7413,7 +7418,13 @@ export const generateTransactionsLoop = async (
     const tx = await Repo.transactions.where({ id: nextTransaction.id }).first();
     if (tx && !hasLeftQueue(tx)) {
       await cancelGeneratedTransaction(tx, e, nextTransaction.attemptId, guardianProvider);
-    } else if (tx?.status === ITransactionStatus.Failed && isIndefiniteSubmitOutcomeError(e) && canAwaitVerdict(tx)) {
+    } else if (
+      tx?.status === ITransactionStatus.Failed &&
+      (isIndefiniteSubmitOutcomeError(e) ||
+        isGuardianExecutionInDoubt(e) ||
+        (e instanceof GuardianExecutionFailedError && !e.rolledBack)) &&
+      canAwaitVerdict(tx)
+    ) {
       // A row a user cancel already failed still takes the Unconfirmed write's terminal-row branch, as the Guardian
       // catch's does: the pipeline has stopped, so the cancel's in-flight window ends and the attempt gains its entry.
       await cancelTransactionAfterPipelineStopped(tx, e, nextTransaction.attemptId);

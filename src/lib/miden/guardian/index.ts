@@ -1,4 +1,11 @@
-import { Account, MidenClient, NoteArray, NoteType, TransactionRequest } from '@miden-sdk/miden-sdk/lazy';
+import {
+  Account,
+  MidenClient,
+  NoteArray,
+  NoteType,
+  TransactionRequest,
+  TransactionSummary
+} from '@miden-sdk/miden-sdk/lazy';
 import type { AbandonStatus } from '@openzeppelin/guardian-client';
 import {
   AccountInspector,
@@ -17,6 +24,7 @@ import {
 } from '@openzeppelin/miden-multisig-client';
 
 import { signalGuardianStateAdopted } from 'lib/backup/adopt-signal';
+import { splitExecutedOutputNotes } from 'lib/miden/activity/fee-notes';
 import type { IConsumeClaimPacketLink } from 'lib/miden/claim-links/types';
 import { getEffectiveDefaultGuardianEndpoint, getEffectiveRpcUrl } from 'lib/miden-chain/effective-endpoints';
 import { cacheScope, isVerificationBaseFeeKnownAbsent, refreshVerificationBaseFee } from 'lib/miden-chain/native-asset';
@@ -60,6 +68,7 @@ import {
 } from './discover';
 import {
   attachGuardianSubmitEvidence,
+  cacheGuardianExecutionDisabled,
   extractSummaryOutputInfo,
   extractSummarySubmitEvidence,
   fetchGuardianExecutionEnabled,
@@ -69,6 +78,7 @@ import {
   isConclusiveGuardianExecutionRefusal,
   isGuardianExecutionBusyInDoubt,
   isGuardianExecutionInDoubt,
+  isGuardianExecutionNotEnabled,
   isGuardianExecutionNotFound,
   retireTrapForCurrentContext,
   shouldRequestGuardianExecution,
@@ -716,6 +726,18 @@ export class MultisigService {
     });
   }
 
+  private async refreshExecutionMode(): Promise<void> {
+    const activeGuardian =
+      (this.multisig as unknown as { guardian?: GuardianHttpClient }).guardian ?? this.client?.guardianClient;
+    if (!activeGuardian || typeof activeGuardian.getStatus !== 'function') return;
+    const enabled = await fetchGuardianExecutionEnabled(activeGuardian, this.guardianEndpoint);
+    const nextMode: ProposalExecutionMode = enabled ? 'guardian_executable' : 'self_executed';
+    if (nextMode !== this.executionMode) {
+      this.executionMode = nextMode;
+      (this.multisig as unknown as { executionMode?: ProposalExecutionMode }).executionMode = nextMode;
+    }
+  }
+
   async createSendProposal(
     recipientId: string,
     faucetId: string,
@@ -723,6 +745,7 @@ export class MultisigService {
     noteType: NoteType,
     options?: { selfExecuted?: boolean }
   ): Promise<Proposal> {
+    await this.refreshExecutionMode();
     return this.withChainSyncedHold('send proposal', async (hold, client) => {
       try {
         const useSelfExecuted = options?.selfExecuted === true;
@@ -769,6 +792,7 @@ export class MultisigService {
     if (gate?.stopIfStartedElsewhere === true && (await this.claimStartedElsewhere(noteIds))) {
       throw new ClaimStartedElsewhereError(noteIds);
     }
+    await this.refreshExecutionMode();
     return this.withChainSyncedHold('consume proposal', async (hold, client) => {
       try {
         const useSelfExecuted = options?.selfExecuted === true;
@@ -1551,6 +1575,10 @@ export class MultisigService {
         }
       }
     };
+    const lockOptions: WasmClientLockOptions = {
+      ...options.lockOptions,
+      label: options.lockOptions?.label ?? 'guardian-delegated-execution'
+    };
     const runRequest = async () => {
       const activeGuardian =
         (this.multisig as unknown as { guardian?: GuardianHttpClient }).guardian ?? this.client.guardianClient;
@@ -1573,9 +1601,12 @@ export class MultisigService {
           }
         );
         if (getCurrentWasmLockHold() === hold) {
-          pendingTransactionId = await this.multisig.pendingExecutionTransactionId(proposalId).catch(() => null);
+          pendingTransactionId = await this.multisig.pendingExecutionTransactionId(proposalId).catch(error => {
+            rethrowTrapOrKill(error);
+            return null;
+          });
         }
-      }, options.lockOptions);
+      }, lockOptions);
     };
     const priorRequest = this.executionRequestChain;
     let releaseRequest!: () => void;
@@ -1598,6 +1629,11 @@ export class MultisigService {
         });
         attachGuardianSubmitEvidence(inDoubtError, buildSubmitEvidence(pendingTransactionId));
       } else {
+        if (isGuardianExecutionNotEnabled(error)) {
+          this.executionMode = 'self_executed';
+          (this.multisig as unknown as { executionMode?: ProposalExecutionMode }).executionMode = 'self_executed';
+          cacheGuardianExecutionDisabled(this.guardianEndpoint);
+        }
         throw error;
       }
       console.warn(
@@ -1689,7 +1725,7 @@ export class MultisigService {
         );
         assertWasmHoldCurrent(hold, 'guardian execution: before post-commit guardian sync');
         await this.multisig.syncState();
-      }, options.lockOptions);
+      }, lockOptions);
     } catch (syncError) {
       if (!executionCommitted) {
         throw syncError;
@@ -1769,14 +1805,28 @@ export class MultisigService {
   exportP2idNoteFallbackB64(proposal: Proposal): string | undefined {
     const rebuild = (
       this.multisig as unknown as {
-        rebuildP2idNote?: (p: Proposal, caller: string) => { serialize: () => Uint8Array; free?: () => void };
+        rebuildP2idNote?: (
+          p: Proposal,
+          caller: string
+        ) => { id: () => { toString: () => string }; serialize: () => Uint8Array; free?: () => void };
       }
     ).rebuildP2idNote;
-    if (typeof rebuild !== 'function') return undefined;
-    let note: { serialize: () => Uint8Array; free?: () => void } | undefined;
+    if (typeof rebuild !== 'function' || !proposal.txSummary) return undefined;
+    let summary: TransactionSummary | undefined;
+    let note: { id: () => { toString: () => string }; serialize: () => Uint8Array; free?: () => void } | undefined;
     let skipFree = false;
     try {
+      summary = TransactionSummary.deserialize(b64ToU8(proposal.txSummary));
+      const summaryCommitment = normalizeProposalHexWord(summary.toCommitment().toHex());
+      if (summaryCommitment !== normalizeProposalHexWord(proposal.id)) {
+        return undefined;
+      }
       note = rebuild.call(this.multisig, proposal, 'exportP2idNoteFallbackB64');
+      const noteId = note.id().toString();
+      const { userNotes } = splitExecutedOutputNotes(summary, 'recorded');
+      if (!userNotes.some(outputNote => outputNote.id().toString() === noteId)) {
+        return undefined;
+      }
       return u8ToB64(note.serialize());
     } catch (error) {
       skipFree = isWasmTrap(error);
@@ -1786,6 +1836,7 @@ export class MultisigService {
     } finally {
       if (!skipFree) {
         note?.free?.();
+        summary?.free?.();
       }
     }
   }

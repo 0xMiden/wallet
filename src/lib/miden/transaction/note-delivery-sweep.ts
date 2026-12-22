@@ -223,10 +223,6 @@ const markRetriesStopped = async (row: ITransaction, targets: DeliveryTargets, a
   const marked = await writeOwed(row.id, targets.owed, tx => {
     tx.relayRetriesStopped = true;
     delete tx.delegatedNoteFileBytes;
-    if (tx.type === 'send' && tx.delegatedOutputNotes !== undefined) {
-      delete tx.delegatedOutputNotes;
-      if (!tx.resultBytes) tx.resultReleasedAt ??= at;
-    }
   });
   if (!marked) return;
   console.warn('[noteDeliverySweep] pushes stopped; receipt checks continue', {
@@ -394,10 +390,6 @@ const sweepRow = async (row: ITransaction, at: number, pass: PassState): Promise
       tx.nextRelayAt = receiptAt;
       delete tx.relayOutageDeferred;
       delete tx.delegatedNoteFileBytes;
-      if (tx.type === 'send' && tx.delegatedOutputNotes !== undefined) {
-        delete tx.delegatedOutputNotes;
-        if (!tx.resultBytes) tx.resultReleasedAt ??= at;
-      }
     });
     noteDue(pass, receiptAt);
     return 'done';
@@ -563,10 +555,6 @@ const sweepRow = async (row: ITransaction, at: number, pass: PassState): Promise
     if (verifying) tx.relayVerifyPushes = verifyPushes;
     if (pushesFinished) {
       delete tx.delegatedNoteFileBytes;
-      if (tx.type === 'send' && tx.delegatedOutputNotes !== undefined) {
-        delete tx.delegatedOutputNotes;
-        if (!tx.resultBytes) tx.resultReleasedAt ??= now;
-      }
     }
     // Each outage mark buys one catch-up push; the push that spends it clears it.
     if (outage) tx.relayOutageDeferred = true;

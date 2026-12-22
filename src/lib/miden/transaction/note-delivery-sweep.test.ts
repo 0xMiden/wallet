@@ -2066,7 +2066,7 @@ describe('a delivery write made in an extension page', () => {
     expect(mockRelayFileBytes).not.toHaveBeenCalled();
   });
 
-  it('re-authenticates delegated private sends from delegatedOutputNotes and clears both fields once finished', async () => {
+  it('re-authenticates delegated private sends from delegatedOutputNotes and clears delegatedNoteFileBytes once finished while keeping delegatedOutputNotes for trim-result-bytes', async () => {
     const authBytes = new Uint8Array([42, 43]);
     mockRelayB64.mockResolvedValueOnce(authBytes);
     rows.push(
@@ -2085,13 +2085,16 @@ describe('a delivery write made in an extension page', () => {
 
     rows[0]!.noteDelivery = 'relayed';
     rows[0]!.relayAckedNoteIds = ['0xnote'];
-    rows[0]!.relayVerifyPushes = 2;
+    rows[0]!.relayVerifyPushes = 1;
     rows[0]!.nextRelayAt = NOW - 1;
     __resetNoteDeliverySweepForTests();
+    mockRelayFileBytes.mockResolvedValueOnce(undefined);
 
     await sweepNoteDeliveries();
 
+    expect(mockRelayFileBytes).toHaveBeenCalledWith(authBytes, 'mtst1recipient');
     expect(rows[0]!.delegatedNoteFileBytes).toBeUndefined();
-    expect(rows[0]!.delegatedOutputNotes).toBeUndefined();
+    expect(rows[0]!.delegatedOutputNotes).toEqual(['AQID']);
+    expect(rows[0]!.resultReleasedAt).toBeUndefined();
   });
 });

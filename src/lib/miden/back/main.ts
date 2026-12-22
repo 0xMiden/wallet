@@ -54,6 +54,7 @@ import { store, toFront } from 'lib/miden/back/store';
 import { doSync, resetSyncBackoffForEndpointChange } from 'lib/miden/back/sync-manager';
 import { startTransactionProcessing, swSignCallback } from 'lib/miden/back/transaction-processor';
 import { clearSyncFuseForEndpointChange } from 'lib/miden/front/sync-fuse';
+import { clearGuardianExecutionCache } from 'lib/miden/guardian/execution';
 import * as Repo from 'lib/miden/repo';
 import { normalizedCommitment } from 'lib/miden/sdk/note-details-commitment';
 import { isKilledPipeline, pipelineKillIn, someInCauseChain } from 'lib/miden/sdk/sdk-error-code';
@@ -1157,6 +1158,7 @@ async function processRequest(req: WalletRequest, _port: Runtime.Port): Promise<
       await initBridgeConfig();
       resetSyncBackoffForEndpointChange();
       clearSyncFuseForEndpointChange();
+      clearGuardianExecutionCache();
       //   - retireGuardianWritesForEndpointChange() retires guardian writes DECIDED against the
       //     old node but not yet committed. The frontend retires its own loop, but the discard
       //     rollback runs in THIS realm, takes no token, and spends a chain read and two operator

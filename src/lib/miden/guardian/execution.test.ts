@@ -257,6 +257,34 @@ describe('withYieldedGuardianExecutionHttp', () => {
     releaseA();
     await pA;
   });
+
+  it('rejects outer promise and never resumes SDK catch/continuation when hold is evicted mid-yield', async () => {
+    const assertMock = assertWasmHoldCurrent as jest.Mock;
+    assertMock.mockClear();
+    const holdA = { id: 'evicted' } as unknown as WasmLockHold;
+    const poison = new WasmClientPoisonedError('watchdog', 100);
+    assertMock
+      .mockImplementationOnce(() => {})
+      .mockImplementationOnce(() => {
+        throw poison;
+      });
+    const afterCatch = jest.fn();
+    const guardian = {
+      getDeltaProposal: jest.fn(async () => ({ id: '0x1' }))
+    };
+    await expect(
+      withYieldedGuardianExecutionHttp(guardian as never, holdA, async () => {
+        try {
+          await guardian.getDeltaProposal();
+        } catch {
+          afterCatch();
+        }
+        afterCatch();
+      })
+    ).rejects.toBe(poison);
+    await Promise.resolve();
+    expect(afterCatch).not.toHaveBeenCalled();
+  });
 });
 
 describe('in-doubt and not-found classifiers', () => {
@@ -812,13 +840,83 @@ describe('MultisigService.executeViaGuardian', () => {
     expect(retireUnheld).toHaveBeenCalledTimes(1);
   });
 
-  it('exportP2idNoteFallbackB64 serializes rebuilt P2ID note and frees handle', () => {
-    const free = jest.fn();
+  it('exportP2idNoteFallbackB64 verifies summary commitment and output membership and frees handles', () => {
+    const noteFree = jest.fn();
+    const summaryFree = jest.fn();
+    const proposal = { ...makeProposal('p2id', '0xabc'), txSummary: 'AQID' };
     const { service } = makeService({
-      rebuildP2idNote: jest.fn(() => ({ serialize: () => new Uint8Array([1, 2, 3]), free }))
+      rebuildP2idNote: jest.fn(() => ({
+        id: () => ({ toString: () => '0xnote1' }),
+        serialize: () => new Uint8Array([1, 2, 3]),
+        free: noteFree
+      }))
     });
-    expect(service.exportP2idNoteFallbackB64(makeProposal('p2id'))).toBe('AQID');
-    expect(free).toHaveBeenCalledTimes(1);
+    mockTransactionSummaryDeserialize.mockReturnValueOnce({
+      toCommitment: () => ({ toHex: () => '0xABC' }),
+      free: summaryFree
+    });
+    (splitExecutedOutputNotes as jest.Mock).mockReturnValueOnce({
+      userNotes: [{ id: () => ({ toString: () => '0xnote1' }) }]
+    });
+    expect(service.exportP2idNoteFallbackB64(proposal)).toBe('AQID');
+    expect(noteFree).toHaveBeenCalledTimes(1);
+    expect(summaryFree).toHaveBeenCalledTimes(1);
+
+    mockTransactionSummaryDeserialize.mockReturnValueOnce({
+      toCommitment: () => ({ toHex: () => '0xdeadbeef' }),
+      free: jest.fn()
+    });
+    expect(service.exportP2idNoteFallbackB64(proposal)).toBeUndefined();
+
+    mockTransactionSummaryDeserialize.mockReturnValueOnce({
+      toCommitment: () => ({ toHex: () => '0xabc' }),
+      free: jest.fn()
+    });
+    (splitExecutedOutputNotes as jest.Mock).mockReturnValueOnce({
+      userNotes: [{ id: () => ({ toString: () => '0xother' }) }]
+    });
+    expect(service.exportP2idNoteFallbackB64(proposal)).toBeUndefined();
+  });
+
+  it('rethrows WASM trap out of withWasmClientLock while still polling Guardian when execution was requested, and downgrades on execution_not_enabled', async () => {
+    const trap = new WebAssembly.RuntimeError('unreachable');
+    const waitError = new Error('poll failed');
+    const { service } = makeService({
+      pendingExecutionTransactionId: jest.fn(async () => {
+        throw trap;
+      }),
+      waitForGuardianExecution: jest.fn(async () => {
+        throw waitError;
+      })
+    });
+    const caught = await service.executeViaGuardian(makeProposal('p2id')).catch(error => error);
+    expect(caught).toBeInstanceOf(GuardianExecutionInDoubtError);
+    expect(caught.cause).toBe(trap);
+    const lockMock = jest.requireMock('../sdk/miden-client').withWasmClientLock as jest.Mock;
+    const lockResults = lockMock.mock.results;
+    await expect(lockResults[lockResults.length - 1]!.value).rejects.toBe(trap);
+
+    const refused = new GuardianExecutionRefusedError({
+      code: 'execution_not_enabled',
+      message: 'disabled',
+      retryable: false,
+      retryAfterSecs: null,
+      blockingProposalId: null,
+      cause: new GuardianHttpError(
+        403,
+        'Forbidden',
+        JSON.stringify({ code: 'GUARDIAN_EXECUTION_NOT_ENABLED', message: 'disabled', meta: { retryable: false } })
+      )
+    });
+    const svc = makeService({
+      requestGuardianExecution: jest.fn(async () => {
+        throw refused;
+      })
+    });
+    expect(svc.service.executionMode).toBe('guardian_executable');
+    await expect(svc.service.executeViaGuardian(makeProposal('p2id'))).rejects.toBe(refused);
+    expect(svc.service.executionMode).toBe('self_executed');
+    expect((svc.multisig as unknown as { executionMode: string }).executionMode).toBe('self_executed');
   });
 
   it('skips summary.free() and retires unheld client when splitExecutedOutputNotes throws a WASM trap', () => {
