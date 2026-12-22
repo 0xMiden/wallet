@@ -7,7 +7,8 @@ const mockAllowImmediateRecovered = jest.fn();
 const mockAllowImmediateVerify = jest.fn();
 
 jest.mock('./recovered-private-paybacks', () => ({
-  allowImmediateRecoveredPaybackPass: (txId?: string) => mockAllowImmediateRecovered(txId)
+  allowImmediateRecoveredPaybackPass: (txId?: string, accountId?: string) =>
+    mockAllowImmediateRecovered(txId, accountId)
 }));
 jest.mock('./unverified-swap-notes', () => ({
   allowImmediateSwapNoteVerify: (txId?: string) => mockAllowImmediateVerify(txId)
@@ -205,7 +206,7 @@ describe('retrySwapPaybackVerification', () => {
     });
     expect(paybackVerificationOf(current)).toEqual({ kind: 'restore', exhausted: false });
     expect(grantProbe).toHaveBeenCalledWith('swap-payback-recover');
-    expect(mockAllowImmediateRecovered).toHaveBeenCalledWith('swap-1');
+    expect(mockAllowImmediateRecovered).toHaveBeenCalledWith('swap-1', 'acct');
     expect(mockAllowImmediateVerify).not.toHaveBeenCalled();
   });
 

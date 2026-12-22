@@ -17,6 +17,7 @@ import {
 import { withWasmClientLock, type WasmClientLockOptions } from '../sdk/miden-client';
 import type { SwapNoteVerification } from '../sdk/miden-client-interface';
 import { WASM_LOCK_SYNC_WATCHDOG_MS } from '../sdk/wasm-client-poison';
+import { WalletStorageUnavailableError } from '../storage-health';
 
 /**
  * Verification of the swap payback notes that the SDK stored as Unverified.
@@ -156,34 +157,27 @@ export function nextPaybackVerification(
   return { failedNotes };
 }
 
-/** Writes `next` on the swap row only if scope, endpoint, and pre-read snapshot still match and state changed. */
+/** Writes `next` on the swap row only if scope, endpoint, and pre-read snapshot still match. */
 async function writePaybackVerification(
   txId: string,
   expectedPrevious: ISwapPaybackVerification | undefined,
-  own: readonly SwapNoteVerification[],
-  listingComplete: boolean,
-  skippedNoteIds: ReadonlySet<string>,
-  completedAtMs: number,
+  next: ISwapPaybackVerification | undefined,
   scope: string,
   readOn: string
-): Promise<{ wrote: boolean; next: ISwapPaybackVerification | undefined }> {
+): Promise<boolean> {
   let wrote = false;
-  let computed: ISwapPaybackVerification | undefined;
   await Repo.transactions.where({ id: txId }).modify(tx => {
     // `false`, not a bare return: Dexie writes the clone again for any other value.
     if (cacheScope() !== scope || getEffectiveRpcUrl() !== readOn) return false;
     if (!isSwapTransaction(tx) || (tx as ITransaction).restoredFromBackup === true) return false;
     const current = tx.extraInputs?.paybackVerification;
     if (!sameSnapshot(current, expectedPrevious)) return false;
-    const next = nextPaybackVerification(current, own, completedAtMs, listingComplete, skippedNoteIds);
-    computed = next;
-    if (sameSnapshot(current, next)) return false;
     const { paybackVerification: _previous, ...rest } = tx.extraInputs;
     tx.extraInputs = next === undefined ? rest : { ...rest, paybackVerification: next };
     wrote = true;
     return undefined;
   });
-  return { wrote, next: computed };
+  return wrote;
 }
 
 const logState = (order: Pick<SwapOrder, 'id'>, next: ISwapPaybackVerification | undefined): void => {
@@ -247,24 +241,42 @@ export async function verifyStuckSwapNotes(
   if (isSyncFused(FUSE_KEY)) return;
   manualRetryPending = false;
   const pendingPriority = new Set(priorityTxIds);
-  priorityTxIds.clear();
   passInFlight = true;
   lastPassScope = scope;
   lastPassAtMs = throttleNow;
 
   try {
     const passStartedAt = nowMs ?? monotonicNowMs();
-    const skippedNoteSet = skipNoteIdsOf(eligible, nowMs ?? Date.now());
-    const allOrderIds = [...new Set(eligible.map(order => orderIdString(order.extraInputs.orderId)))];
-    const priorityOrderIds = [
-      ...new Set(
-        eligible.filter(order => pendingPriority.has(order.id)).map(order => orderIdString(order.extraInputs.orderId))
-      )
-    ];
-    const orderRequestedFaucets = orderRequestedFaucetsOf(eligible);
     const latestByTx = new Map<string, ISwapPaybackVerification | undefined>(
       eligible.map(order => [order.id, order.extraInputs.paybackVerification])
     );
+    // Re-read pending manual retries from Dexie so a Retry triggered during an earlier lock never uses stale snapshots.
+    const matchedPriorityIds = eligible.filter(order => pendingPriority.has(order.id)).map(order => order.id);
+    if (matchedPriorityIds.length > 0 && typeof Repo.transactions.bulkGet === 'function') {
+      const freshRows = await Repo.transactions.bulkGet(matchedPriorityIds);
+      for (const fresh of freshRows) {
+        if (!fresh || !isSwapTransaction(fresh) || (fresh as ITransaction).restoredFromBackup === true) continue;
+        latestByTx.set(fresh.id, fresh.extraInputs?.paybackVerification);
+      }
+    }
+    for (const id of matchedPriorityIds) priorityTxIds.delete(id);
+    const refreshedEligible = eligible.map(order => ({
+      id: order.id,
+      extraInputs: {
+        ...order.extraInputs,
+        paybackVerification: latestByTx.get(order.id)
+      }
+    }));
+    const skippedNoteSet = skipNoteIdsOf(refreshedEligible, nowMs ?? Date.now());
+    const allOrderIds = [...new Set(refreshedEligible.map(order => orderIdString(order.extraInputs.orderId)))];
+    const priorityOrderIds = [
+      ...new Set(
+        refreshedEligible
+          .filter(order => pendingPriority.has(order.id))
+          .map(order => orderIdString(order.extraInputs.orderId))
+      )
+    ];
+    const orderRequestedFaucets = orderRequestedFaucetsOf(refreshedEligible);
 
     const persistForOrders = async (
       targets: readonly Pick<SwapOrder, 'id' | 'extraInputs'>[],
@@ -278,19 +290,10 @@ export async function verifyStuckSwapNotes(
         const previous = latestByTx.get(order.id);
         const preview = nextPaybackVerification(previous, own, completedAtMs, listingComplete, skippedNoteSet);
         if (sameSnapshot(previous, preview)) continue;
-        const { wrote, next } = await writePaybackVerification(
-          order.id,
-          previous,
-          own,
-          listingComplete,
-          skippedNoteSet,
-          completedAtMs,
-          scope,
-          readOn
-        );
+        const wrote = await writePaybackVerification(order.id, previous, preview, scope, readOn);
         if (wrote) {
-          latestByTx.set(order.id, next);
-          logState(order, next);
+          latestByTx.set(order.id, preview);
+          logState(order, preview);
         }
       }
     };
@@ -308,8 +311,10 @@ export async function verifyStuckSwapNotes(
           );
         }, LOCK_OPTIONS);
       } catch (error) {
-        if (cacheScope() === scope && getEffectiveRpcUrl() === readOn) {
-          noteProbeFailure(FUSE_KEY, error);
+        if (!(error instanceof WalletStorageUnavailableError)) {
+          if (cacheScope() === scope && getEffectiveRpcUrl() === readOn) {
+            noteProbeFailure(FUSE_KEY, error);
+          }
         }
         console.warn('[Swap] The swap note verification pass failed:', error);
         return null;

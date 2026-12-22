@@ -22,6 +22,7 @@ import {
 } from '../front/sync-fuse';
 import type { SwapNoteVerification } from '../sdk/miden-client-interface';
 import { WasmClientPoisonedError } from '../sdk/wasm-client-poison';
+import { WalletStorageUnavailableError } from '../storage-health';
 import { MAX_CONSECUTIVE_WATCHDOG_EVICTIONS } from '../sync-backoff';
 
 let mockRpcUrl = 'https://rpc-a.example';
@@ -58,6 +59,7 @@ let modifyCalls = 0;
 
 jest.mock('lib/miden/repo', () => ({
   transactions: {
+    bulkGet: async (ids: string[]) => ids.map(id => rows.get(id)),
     where: ({ id }: { id: string }) => ({
       modify: async (fn: (tx: MockRow) => unknown) => {
         modifyCalls += 1;
@@ -433,6 +435,34 @@ describe('verifyStuckSwapNotes', () => {
     verify.mockResolvedValueOnce([]);
     await verifyStuckSwapNotes([seedOrder('a', 7n)], SWAP_NOTE_VERIFY_PASS_INTERVAL_MS);
     expect(verify).toHaveBeenCalledTimes(1);
+  });
+
+  it('re-reads pending manual retries from Dexie against a stale exhausted snapshot', async () => {
+    const staleOrder = seedOrder('a', 7n, {
+      failedNotes: { '0xa': { attempts: 10, nextAttemptAtMs: 0, exhaustedAtMs: 1 } }
+    });
+    // Simulate manual retry having cleared exhaustedAtMs in Dexie after swapOrderRows was read.
+    rows.get('a')!.extraInputs.paybackVerification = {
+      failedNotes: { '0xa': { attempts: 0, nextAttemptAtMs: 0 } }
+    };
+    allowImmediateSwapNoteVerify('a');
+    verify.mockResolvedValueOnce([result('0xa', '7', true)]).mockResolvedValueOnce([]);
+
+    await verifyStuckSwapNotes([staleOrder], 0);
+
+    expect(verify.mock.calls[0]?.[3]).toEqual([]);
+    expect(rows.get('a')?.extraInputs).not.toHaveProperty('paybackVerification');
+  });
+
+  it('preserves watchdog eviction evidence when verify throws WalletStorageUnavailableError', async () => {
+    for (let i = 0; i < MAX_CONSECUTIVE_WATCHDOG_EVICTIONS - 1; i++) {
+      noteProbeFailure('swap-note-verify', watchdogError());
+    }
+    verify.mockRejectedValueOnce(new WalletStorageUnavailableError());
+    await expect(verifyStuckSwapNotes([seedOrder('a', 7n)], 0)).resolves.toBeUndefined();
+    expect(isSyncFused('swap-note-verify')).toBe(false);
+    noteProbeFailure('swap-note-verify', watchdogError());
+    expect(isSyncFused('swap-note-verify')).toBe(true);
   });
 
   it('skips writes when the endpoint changes mid-pass', async () => {

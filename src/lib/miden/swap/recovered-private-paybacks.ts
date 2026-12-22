@@ -16,7 +16,7 @@ import { midenClientProxy } from '../back/miden-client-proxy';
 import { isSyncFused, noteProbeFailure, noteSyncSuccess, type SyncFuseKey } from '../front/sync-fuse';
 import { assertWasmHoldCurrent, withWasmClientLock, type WasmClientLockOptions } from '../sdk/miden-client';
 import { readPrivateOrderPaybacks, type RebuiltPrivatePayback } from '../sdk/pswap-order-note';
-import { isAlreadyConsumedError } from '../sdk/sdk-error-code';
+import { isAlreadyConsumedError, isRealmIntactAbort } from '../sdk/sdk-error-code';
 import { WASM_LOCK_SYNC_WATCHDOG_MS } from '../sdk/wasm-client-poison';
 import { WalletStorageUnavailableError } from '../storage-health';
 
@@ -49,20 +49,25 @@ export const RECOVERED_PAYBACK_PASS_INTERVAL_MS = 60_000;
 
 let lastPassAtMs: number | null = null;
 let lastPassScope: string | null = null;
-let manualRetryPending = false;
-const priorityTxIds = new Set<string>();
+let manualRetryAny = false;
+const priorityByAccount = new Map<string, Set<string>>();
 let passInFlight = false;
 
-export function allowImmediateRecoveredPaybackPass(txId?: string): void {
-  manualRetryPending = true;
-  if (txId) priorityTxIds.add(txId);
+export function allowImmediateRecoveredPaybackPass(txId?: string, accountId?: string): void {
+  if (!txId || !accountId) {
+    manualRetryAny = true;
+    return;
+  }
+  const set = priorityByAccount.get(accountId) ?? new Set<string>();
+  set.add(txId);
+  priorityByAccount.set(accountId, set);
 }
 
 export function __resetRecoveredPaybacksForTests(): void {
   lastPassAtMs = null;
   lastPassScope = null;
-  manualRetryPending = false;
-  priorityTxIds.clear();
+  manualRetryAny = false;
+  priorityByAccount.clear();
   passInFlight = false;
 }
 
@@ -108,6 +113,7 @@ export type RecoveredPaybackSearch =
       paid: bigint;
       requestedAmount: bigint;
       listingComplete: boolean;
+      truncated?: boolean;
       scannedThroughBlock?: number;
       scannedCursorNoteId?: string;
       listingError?: string;
@@ -135,8 +141,10 @@ export function nextRecoveredPaybacks(
     search.kind === 'paybacks' || search.kind === 'failed'
       ? mergeImportedAmounts(previous, search.importedAmounts)
       : mergeImportedAmounts(previous, undefined);
-  let scannedThroughBlock = previous?.scannedThroughBlock;
-  let scannedCursorNoteId = previous?.scannedCursorNoteId;
+  const prevBlock = previous?.scannedThroughBlock;
+  const prevCursor = previous?.scannedCursorNoteId;
+  let scannedThroughBlock = prevBlock;
+  let scannedCursorNoteId = prevCursor;
   if (search.kind === 'paybacks' && search.scannedThroughBlock !== undefined) {
     if (scannedThroughBlock === undefined || search.scannedThroughBlock > scannedThroughBlock) {
       scannedThroughBlock = search.scannedThroughBlock;
@@ -149,6 +157,13 @@ export function nextRecoveredPaybacks(
       }
     }
   }
+  const cursorAdvanced =
+    scannedThroughBlock !== undefined &&
+    (prevBlock === undefined ||
+      scannedThroughBlock > prevBlock ||
+      (scannedThroughBlock === prevBlock &&
+        scannedCursorNoteId !== undefined &&
+        (prevCursor === undefined || scannedCursorNoteId > prevCursor)));
   const base = {
     importedAmounts,
     ...(scannedThroughBlock !== undefined ? { scannedThroughBlock } : {}),
@@ -159,6 +174,23 @@ export function nextRecoveredPaybacks(
     search.kind === 'absent' ||
     (search.kind === 'paybacks' && search.listingComplete && search.paid >= search.requestedAmount);
   if (finished) return { ...base, attempts: previous?.attempts ?? 0, nextAttemptAtMs: nowMs, finishedAtMs: nowMs };
+  // Healthy cursor-pagination caps continue on a steady short cadence without burning failure retries or exhausting.
+  if (
+    search.kind === 'paybacks' &&
+    !search.listingComplete &&
+    search.truncated === true &&
+    search.listingError === undefined &&
+    cursorAdvanced
+  ) {
+    const idleOutcome: RecoveredPaybackOutcome =
+      search.paid > 0n ? 'partial' : previous?.lastOutcome === 'partial' ? 'partial' : 'no-paybacks';
+    return {
+      ...base,
+      lastOutcome: idleOutcome,
+      attempts: previous?.attempts ?? 0,
+      nextAttemptAtMs: nowMs + RECOVERED_PAYBACK_PASS_INTERVAL_MS
+    };
+  }
   const lastOutcome: RecoveredPaybackOutcome =
     search.kind === 'open'
       ? 'open'
@@ -289,6 +321,9 @@ async function importPaybacks(
     if (cacheScope() === scope && getEffectiveRpcUrl() === readOn) {
       noteProbeFailure(FUSE_KEY, error);
     }
+    if (isRealmIntactAbort(error)) {
+      return { skipped: true, amounts, importedIds };
+    }
     return {
       skipped: false,
       amounts,
@@ -357,6 +392,7 @@ async function searchOrder(
         paid: sumRecordedAmounts(allAmounts),
         requestedAmount: read.requestedAmount,
         listingComplete: read.listingComplete,
+        ...(read.truncated === true ? { truncated: true } : {}),
         ...(read.scannedThroughBlock !== undefined ? { scannedThroughBlock: read.scannedThroughBlock } : {}),
         ...(read.scannedCursorNoteId !== undefined ? { scannedCursorNoteId: read.scannedCursorNoteId } : {}),
         ...(read.listingError !== undefined ? { listingError: read.listingError } : {})
@@ -387,17 +423,18 @@ export async function recoverPrivateSwapPaybacks(
   const scope = cacheScope();
   const readOn = getEffectiveRpcUrl();
   const throttleNow = nowMs ?? monotonicNowMs();
+  const accountPriority = priorityByAccount.get(accountId);
+  const bypassThrottle = manualRetryAny || (accountPriority !== undefined && accountPriority.size > 0);
   if (
-    !manualRetryPending &&
+    !bypassThrottle &&
     lastPassScope === scope &&
     lastPassAtMs !== null &&
     throttleNow - lastPassAtMs < RECOVERED_PAYBACK_PASS_INTERVAL_MS
   ) {
     return;
   }
-  manualRetryPending = false;
-  const pendingPriority = new Set(priorityTxIds);
-  priorityTxIds.clear();
+  manualRetryAny = false;
+  const pendingPriority = accountPriority ? new Set(accountPriority) : new Set<string>();
   passInFlight = true;
   lastPassScope = scope;
   lastPassAtMs = throttleNow;
@@ -422,6 +459,10 @@ export async function recoverPrivateSwapPaybacks(
       if (cacheScope() !== scope || getEffectiveRpcUrl() !== readOn || (canImport && !canImport())) break;
       const { search, importedIds } = await searchOrder(order, accountId, scope, readOn, canImport);
       if (search.kind === 'skipped') continue;
+      if (accountPriority) {
+        accountPriority.delete(order.id);
+        if (accountPriority.size === 0) priorityByAccount.delete(accountId);
+      }
       const next = nextRecoveredPaybacks(order.state, search, nowMs ?? Date.now());
       const wrote = await writeRecoveredPaybacks(order.id, order.state, next, scope, readOn);
       if (!wrote) continue;

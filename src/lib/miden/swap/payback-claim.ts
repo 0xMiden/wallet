@@ -225,6 +225,7 @@ function recoveredPaybacksOf(row: SwapTransaction): PaybackRecoveryEntry | undef
  */
 export async function retrySwapPaybackVerification(txId: string): Promise<boolean> {
   let appliedKind: 'verify' | 'restore' | undefined;
+  let appliedAccountId: string | undefined;
   await Repo.transactions.where({ id: txId }).modify(tx => {
     // `false`, not a bare return: Dexie writes the clone again for any other value.
     if (tx.status !== ITransactionStatus.Completed || !isSwapTransaction(tx)) return false;
@@ -244,6 +245,7 @@ export async function retrySwapPaybackVerification(txId: string): Promise<boolea
         }
       };
       appliedKind = 'restore';
+      appliedAccountId = tx.accountId;
     } else {
       const noteIds = verification ? Object.keys(verification.failedNotes) : [];
       if (
@@ -266,7 +268,7 @@ export async function retrySwapPaybackVerification(txId: string): Promise<boolea
     grantManualSyncProbe(appliedKind === 'restore' ? 'swap-payback-recover' : 'swap-note-verify');
     if (appliedKind === 'restore') {
       const { allowImmediateRecoveredPaybackPass } = await import('./recovered-private-paybacks');
-      allowImmediateRecoveredPaybackPass(txId);
+      allowImmediateRecoveredPaybackPass(txId, appliedAccountId);
     } else {
       const { allowImmediateSwapNoteVerify } = await import('./unverified-swap-notes');
       allowImmediateSwapNoteVerify(txId);

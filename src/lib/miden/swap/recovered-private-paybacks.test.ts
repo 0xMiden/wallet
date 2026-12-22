@@ -12,10 +12,19 @@ import {
   recoverPrivateSwapPaybacks
 } from './recovered-private-paybacks';
 import { midenClientProxy } from '../back/miden-client-proxy';
+import { OperationAbortedError } from '../back/offscreen-codec';
 import { type ISwapRecoveredPaybacks, type ITransaction, ITransactionStatus } from '../db/types';
-import { __resetSyncFuseStateForTests, isSyncFused } from '../front/sync-fuse';
+import {
+  __resetSyncFuseStateForTests,
+  grantManualSyncProbe,
+  isSyncFused,
+  noteProbeFailure,
+  syncFuseUntilMs
+} from '../front/sync-fuse';
 import { readPrivateOrderPaybacks, type RebuiltPrivatePayback } from '../sdk/pswap-order-note';
+import { WasmClientPoisonedError } from '../sdk/wasm-client-poison';
 import { WalletStorageUnavailableError } from '../storage-health';
+import { MAX_CONSECUTIVE_WATCHDOG_EVICTIONS } from '../sync-backoff';
 
 let mockRpcUrl = 'https://rpc-a.example';
 let mockCacheScope = 'scope-a';
@@ -295,6 +304,32 @@ describe('nextRecoveredPaybacks', () => {
     expect(afterEmptyError.attempts).toBe(1);
   });
 
+  it('advances cleanly on truncated pagination caps without incrementing attempts or exhausting', () => {
+    const page1 = nextRecoveredPaybacks(
+      { importedAmounts: {}, attempts: 19, nextAttemptAtMs: 0, lastOutcome: 'no-paybacks' },
+      {
+        kind: 'paybacks',
+        importedAmounts: {},
+        paid: 0n,
+        requestedAmount: 500n,
+        listingComplete: false,
+        truncated: true,
+        scannedThroughBlock: 130,
+        scannedCursorNoteId: 'n199'
+      },
+      1_000
+    );
+    expect(page1).toEqual({
+      importedAmounts: {},
+      scannedThroughBlock: 130,
+      scannedCursorNoteId: 'n199',
+      lastOutcome: 'no-paybacks',
+      attempts: 19,
+      nextAttemptAtMs: 1_000 + RECOVERED_PAYBACK_PASS_INTERVAL_MS
+    });
+    expect(page1.exhaustedAtMs).toBeUndefined();
+  });
+
   it('advances and clears the intra-block cursor when resuming', () => {
     const midBlock = nextRecoveredPaybacks(
       undefined,
@@ -392,11 +427,18 @@ describe('recoverPrivateSwapPaybacks', () => {
     });
   });
 
-  it('skips without burning attempts when locked or when import throws WalletStorageUnavailableError', async () => {
+  it('skips without burning attempts or re-arming a granted fuse when locked, storage-unavailable, or deadline-no-kill', async () => {
     rows = [swapRow('a')];
     await recoverPrivateSwapPaybacks(ACCOUNT, 0, () => false);
     expect(readPaybacks).not.toHaveBeenCalled();
     expect(written.size).toBe(0);
+
+    for (let i = 0; i < MAX_CONSECUTIVE_WATCHDOG_EVICTIONS; i++) {
+      noteProbeFailure('swap-payback-recover', new WasmClientPoisonedError('watchdog', new Error('evicted')));
+    }
+    grantManualSyncProbe('swap-payback-recover');
+    const deadlineBefore = syncFuseUntilMs('swap-payback-recover');
+    expect(deadlineBefore).not.toBeNull();
 
     readPaybacks.mockResolvedValueOnce({
       kind: 'paybacks',
@@ -408,6 +450,17 @@ describe('recoverPrivateSwapPaybacks', () => {
     await recoverPrivateSwapPaybacks(ACCOUNT, 0, () => true);
     expect(written.size).toBe(0);
     expect(isSyncFused('swap-payback-recover')).toBe(false);
+    expect(syncFuseUntilMs('swap-payback-recover')).toBe(deadlineBefore);
+
+    readPaybacks.mockResolvedValueOnce({
+      kind: 'paybacks',
+      paybacks: [payback('0x1', 500n, 1)],
+      requestedAmount: 500n,
+      listingComplete: true
+    });
+    importNoteBytes.mockRejectedValueOnce(new OperationAbortedError('importNoteBytes', 'deadline-no-kill'));
+    await recoverPrivateSwapPaybacks(ACCOUNT, RECOVERED_PAYBACK_PASS_INTERVAL_MS, () => true);
+    expect(written.size).toBe(0);
   });
 
   it('preserves partial import progress when a later import fails', async () => {
@@ -556,13 +609,17 @@ describe('recoverPrivateSwapPaybacks', () => {
     expect(readPaybacks).toHaveBeenCalledTimes(RECOVERED_PAYBACK_ORDERS_PER_PASS + 1);
   });
 
-  it('prioritizes the retried tx ahead of unrelated due orders within the per-pass cap', async () => {
-    rows = [swapRow('a'), swapRow('b'), swapRow('c')];
+  it('prioritizes the retried tx ahead of unrelated due orders and isolates across accounts', async () => {
+    rows = [swapRow('a'), swapRow('b'), swapRow('c'), swapRow('other-b', { accountId: 'mtst1other' })];
     readPaybacks.mockResolvedValue({ kind: 'open' });
-    allowImmediateRecoveredPaybackPass('c');
+    allowImmediateRecoveredPaybackPass('other-b', 'mtst1other');
+    allowImmediateRecoveredPaybackPass('c', ACCOUNT);
 
     await recoverPrivateSwapPaybacks(ACCOUNT, 0);
-
     expect([...written.keys()]).toEqual(['c', 'a']);
+
+    written.clear();
+    await recoverPrivateSwapPaybacks('mtst1other', 1_000);
+    expect([...written.keys()]).toEqual(['other-b']);
   });
 });
