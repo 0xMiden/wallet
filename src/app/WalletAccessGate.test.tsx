@@ -5,16 +5,37 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import type { GeoLookup } from 'lib/remote-config/geo';
+import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
 import { reportUserVisibleError } from 'lib/telemetry/user-visible-error';
 
 import { WalletAccessGate } from './WalletAccessGate';
 
 const mockLoadEndpoints = jest.fn<Promise<void>, []>();
 const mockInitEligibility = jest.fn<Promise<GeoLookup>, []>();
+const mockGetBridgeConfigSnapshot = jest.fn<BridgeConfigSnapshot, []>();
+const mockPreloadTokenList = jest.fn<Promise<void>, [string]>();
+const mockHydratePersistedTokenLogos = jest.fn<Promise<void>, [string]>();
+const mockBridgeConfigListeners = new Set<() => void>();
 
 jest.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
-jest.mock('lib/miden-chain/effective-endpoints', () => ({ loadEndpointOverrides: () => mockLoadEndpoints() }));
-jest.mock('lib/remote-config/runtime', () => ({ initFeatureEligibility: () => mockInitEligibility() }));
+jest.mock('lib/miden-chain/effective-endpoints', () => ({
+  getEffectiveNetworkName: () => 'testnet',
+  loadEndpointOverrides: () => mockLoadEndpoints()
+}));
+jest.mock('lib/token-list/runtime', () => ({
+  preloadTokenList: (network: string) => mockPreloadTokenList(network)
+}));
+jest.mock('lib/token-list/logo-data-cache', () => ({
+  hydratePersistedTokenLogos: (network: string) => mockHydratePersistedTokenLogos(network)
+}));
+jest.mock('lib/remote-config/runtime', () => ({
+  initFeatureEligibility: () => mockInitEligibility(),
+  getBridgeConfigSnapshot: () => mockGetBridgeConfigSnapshot(),
+  subscribeBridgeConfig: (listener: () => void) => {
+    mockBridgeConfigListeners.add(listener);
+    return () => mockBridgeConfigListeners.delete(listener);
+  }
+}));
 jest.mock('lib/telemetry/user-visible-error', () => ({
   ...jest.requireActual('lib/telemetry/user-visible-error'),
   reportUserVisibleError: jest.fn()
@@ -44,7 +65,7 @@ const allowed: GeoLookup = {
   state: 'ready',
   network: 'testnet',
   version: 13,
-  allowed: { wallet: true, earn: false, swap: true }
+  allowed: { wallet: true, earn: false, swap: true, perps: false, predictions: false }
 };
 
 function RecoveryForm({ completion, onMount }: { completion: Promise<void>; onMount: () => void }) {
@@ -66,13 +87,23 @@ function RecoveryForm({ completion, onMount }: { completion: Promise<void>; onMo
 beforeEach(() => {
   mockLoadEndpoints.mockReset().mockResolvedValue(undefined);
   mockInitEligibility.mockReset().mockResolvedValue(allowed);
+  mockPreloadTokenList.mockReset().mockResolvedValue(undefined);
+  mockHydratePersistedTokenLogos.mockReset().mockResolvedValue(undefined);
+  mockGetBridgeConfigSnapshot.mockReset().mockReturnValue({
+    network: 'testnet',
+    status: 'loading',
+    hydrated: false,
+    config: null,
+    derived: null,
+    lastFetch: null
+  });
 });
 
 const restricted: GeoLookup = {
   state: 'ready',
   network: 'testnet',
   version: 13,
-  allowed: { wallet: false, earn: false, swap: false }
+  allowed: { wallet: false, earn: false, swap: false, perps: false, predictions: false }
 };
 
 const overrideLoadFailed = {
@@ -159,6 +190,21 @@ describe('WalletAccessGate startup only', () => {
     expect(screen.getByTestId('wallet-access-gate')).toHaveAttribute('data-access-state', 'restricted');
     expect(screen.queryByText('Private wallet')).toBeNull();
     expect(mockInitEligibility).toHaveBeenCalledTimes(1);
+  });
+
+  it('locks the mounted wallet when startup recovery publishes a wallet denial', async () => {
+    mockInitEligibility.mockResolvedValue(lookupFailed);
+    render(<WalletAccessGate>Private wallet</WalletAccessGate>);
+    await act(async () => {});
+    expect(screen.getByText('Private wallet')).toBeVisible();
+
+    act(() => {
+      mockGetBridgeConfigSnapshot.mockReturnValue({ ...mockGetBridgeConfigSnapshot(), geo: restricted });
+      mockBridgeConfigListeners.forEach(listener => listener());
+    });
+
+    expect(screen.queryByText('Private wallet')).toBeNull();
+    expect(screen.getByTestId('wallet-access-gate')).toHaveAttribute('data-access-state', 'restricted');
   });
 
   it('keeps the same wallet tree when a wallet:true decision arrives after mount', async () => {
@@ -275,6 +321,49 @@ describe('WalletAccessGate startup only', () => {
       expect(screen.queryByTestId('wallet-access-gate')).toBeNull();
       expect(onMount).toHaveBeenCalledTimes(1);
       expect(mockInitEligibility).toHaveBeenCalledTimes(1);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('preloads token list and persisted logos with a cleared timer budget', async () => {
+    jest.useFakeTimers();
+    try {
+      render(
+        <WalletAccessGate preloadDisplayMetadata>
+          <p>Private wallet</p>
+        </WalletAccessGate>
+      );
+      await act(async () => {});
+      expect(mockPreloadTokenList).toHaveBeenCalledWith('testnet');
+      expect(mockHydratePersistedTokenLogos).toHaveBeenCalledWith('testnet');
+      expect(screen.getByText('Private wallet')).toBeVisible();
+      expect(jest.getTimerCount()).toBe(0);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('unblocks startup after 80ms when persisted logo hydration hangs', async () => {
+    jest.useFakeTimers();
+    mockHydratePersistedTokenLogos.mockReturnValue(new Promise<void>(() => {}));
+    try {
+      render(
+        <WalletAccessGate preloadDisplayMetadata>
+          <p>Private wallet</p>
+        </WalletAccessGate>
+      );
+      await act(async () => {});
+      expect(screen.queryByText('Private wallet')).toBeNull();
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(79);
+      });
+      expect(screen.queryByText('Private wallet')).toBeNull();
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(1);
+      });
+      expect(screen.getByText('Private wallet')).toBeVisible();
+      expect(jest.getTimerCount()).toBe(0);
     } finally {
       jest.useRealTimers();
     }
@@ -401,13 +490,23 @@ describe('startup eligibility failure reporting', () => {
 
 describe('published disclosures of the startup check', () => {
   it.each(['docs/privacy/index.md', 'docs/tos/index.md', 'docs/compliance/index.md'])(
-    '%s says a failed check opens the wallet with Earn and Swap unavailable',
+    '%s says a failed check opens the wallet with Earn, Swap, new Perpetuals and new Prediction Markets activity unavailable',
     path => {
       const text = readFileSync(join(__dirname, '..', '..', path), 'utf8');
       expect(text).toContain(
-        'Without a successful startup eligibility decision, the wallet opens with Earn and Swap unavailable.'
+        'Without a successful startup eligibility decision, the wallet opens with Earn, Swap, new Perpetuals and new Prediction Markets activity unavailable.'
       );
       expect(text).not.toContain('a failed startup check keeps wallet access closed');
     }
   );
+
+  it('documents Perpetuals and Prediction Markets alongside Earn and Swap across all startup eligibility summaries and store declarations', () => {
+    const privacy = readFileSync(join(__dirname, '..', '..', 'docs/privacy/index.md'), 'utf8');
+    expect(
+      privacy.match(/whether wallet access, Earn, Swap, Perpetuals and Prediction Markets are allowed/g)
+    ).toHaveLength(2);
+    const declarations = readFileSync(join(__dirname, '..', '..', 'docs/telemetry-store-declarations.md'), 'utf8');
+    expect(declarations).toContain('only wallet, Earn, Swap, Perpetuals and Prediction Markets decisions');
+    expect(declarations).not.toContain('only wallet, Earn and Swap decisions');
+  });
 });

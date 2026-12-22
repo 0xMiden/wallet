@@ -58,13 +58,14 @@ submitter.check(job: RelayJobRef): Promise<RelayJobCheck>
 - `onJob`: runs after the batch is signed and BEFORE each POST, also before the POST of a retry (its id is new). The
   caller stores the job durably (for example on the transaction row). A throw ends the submit, and nothing is posted.
 - `fee`: `deduct` mode only. The fee that the user reviewed, from a checked quote (see the fee rule). Each attempt and
-  each retry signs exactly this fee.
+  retry signs the reviewed fee or a replacement returned by `renewFee`.
 
 ### Retries
 
 Each retry reads the account again, runs the guards again, awaits `beforeSign`, signs a new batch, awaits `onJob`
-and posts. A retry signs the same reviewed fee as the first attempt, and never asks for a quote. A retry happens only
-after a POST that the relay refused (the job was not stored):
+and posts. A retry uses the same reviewed fee unless `renewFee` returns a replacement (see below); the submitter never
+asks for a quote itself. A retry with a new signature happens only after a POST that the relay refused (the job was
+not stored):
 
 - `stale_request`: sign again.
 - `simulation_failed`: sign again only when a fresh account read shows another `sequence` than the signed one
@@ -72,8 +73,38 @@ after a POST that the relay refused (the job was not stored):
 - These two share one limit: at most 2 retries for one submit.
 - `busy`: wait once for the open job that the error names to be final or gone (`not_found`), then start again. When
   that job is still pending after 10 minutes, or a read of it fails otherwise, the `busy` error goes to the caller.
+- A passing failure (see the backoff below): wait, then start again.
 
 Every other refusal goes to the caller as it is.
+
+### The backoff (`retry.ts`)
+
+One `submit` has a series of at most 10 tries (`RELAY_RETRY_ATTEMPTS`). Before each retry the submitter waits 5 s,
+10 s, 20 s, 40 s, then 60 s for each later retry: about 6 minutes for the whole series. The wait is never shorter than
+the relay's `retryAfter`, and a `retryAfter` above 5 minutes ends the series. The account reads, the new signatures
+and the POSTs of one submit share the series. `passingRelayFailureOf` (the cause chain, as viem keeps a provider error
+as a `cause`) gives the failures that can pass with time: no answer (`network`, `timeout`, `bad_response`),
+`relayer_unfunded`, `busy`, `rate_limited`, `rpc_unavailable`, `service_unavailable`, `price_unavailable`,
+`internal_error`, and `unknown_error` with status 429 or 5xx. Every other failure ends the submit at once.
+
+- A passing failure of `GET /v1/account`: read again. If that read waited before the first attempt, the submitter
+  checks the reviewed fee before signing.
+- Any retry that signs a NEW batch, after a refusal or another retry path (`stale_request`, changed-sequence
+  `simulation_failed`, or a completed `busy` wait): read the account as required, then check the reviewed fee before
+  signing. A fee whose quote ends within 30 seconds (`RELAY_FEE_RENEW_MARGIN_SECONDS`) or names another sequence is
+  renewed through `options.renewFee` (the provider gives it from `feeFor`, which counts the new fee in place of the
+  refused one). A passing renewal failure waits in the same series, reads the account again and asks again when the
+  fee does not hold for that account; any other renewal failure, or the end of the series, ends the submit with that
+  error. Without `renewFee`, the attempt gives `quote-expired` as before.
+- The first attempt that no wait precedes does not call `renewFee`: a fee that does not hold gives `quote-expired`.
+- A POST whose outcome is not known and whose job the read does not find: POST the SAME signed batch again. The relay
+  answers a batch id that it knows with its job, and the batch has one Calibur nonce, so it can never execute two
+  times. The submitter never signs again for this submit. A refusal of such a later POST proves nothing (the route
+  checks the deadline, the rate limit and the signature before it looks for a known id): only a job answer or a found
+  job ends the wait. At the end of the series: `RelayUnknownOutcomeError`, as before.
+
+The series runs where the submit runs. The deposit screen runs its relay in `startBridgeReceiveSubmission`, which
+outlives the screen in its realm, so the series goes on after the screen closes and ends with the realm.
 
 ### The outcome of a POST
 
@@ -81,12 +112,12 @@ Every other refusal goes to the caller as it is.
 | --- | --- | --- |
 | `invalid_request`, `unsupported_chain`, `target_not_allowed`, `fee_too_low`, `invalid_fee_quote`, `fee_token_not_accepted`, `fee_not_needed`, `bad_signature` (400) | refused | Passes on the error |
 | `stale_request`, `simulation_failed`, `busy` (409) | refused | Retries as above, else passes on the error |
-| `relayer_unfunded` (503) | refused | Passes on the error |
-| `rate_limited` (429), `origin_not_allowed` (403), `not_found` (404), `method_not_allowed` (405), `payload_too_large` (413), `not_implemented` (501) | refused | Passes on the error |
+| `relayer_unfunded` (503), `rate_limited` (429) | refused | Signs again with the backoff, else passes on the error |
+| `origin_not_allowed` (403), `not_found` (404), `method_not_allowed` (405), `payload_too_large` (413), `not_implemented` (501) | refused | Passes on the error |
 | `RelayUnavailableError` `not_configured` | refused (no request was sent) | Passes on the error |
-| `RelayUnavailableError` `network`, `timeout`, `bad_response` | unknown | Reads the job |
-| `price_unavailable` (503), `rpc_unavailable` (502), `service_unavailable` (503), `internal_error` (500) | unknown | Reads the job |
-| `unknown_error` (a code that this build does not know, any status) | unknown | Reads the job |
+| `RelayUnavailableError` `network`, `timeout`, `bad_response` | unknown | Reads the job, then posts the same batch again with the backoff |
+| `price_unavailable` (503), `rpc_unavailable` (502), `service_unavailable` (503), `internal_error` (500) | unknown | Reads the job, then posts the same batch again with the backoff |
+| `unknown_error` (a code that this build does not know, any status) | unknown | Reads the job (with status 429 or 5xx: then posts the same batch again with the backoff) |
 | A 200 answer for another job id (`RelayMismatchError`), any other error | unknown | Reads the job |
 
 `relaySubmitFailure(error)` (`errors.ts`) is this table. A refused class needs proof that the relay did not store the
@@ -178,7 +209,7 @@ sees only the reports of its own chain and address while it is open, in this rea
 ### The fee rule (`deduct` mode)
 
 The service is not trusted for anything that decides where funds go or what they cost. In `deduct` mode the relay
-uses the batch simulation, the expected gas price and a 15% buffer to quote the fee in the fee token. There is no fixed fee table. In `sponsor` mode there is no fee, no quote and no fee call.
+uses the batch simulation and the expected gas price to quote the fee in the fee token, with no margin. There is no fixed fee table. In `sponsor` mode there is no fee, no quote and no fee call.
 
 - The wallet pays a fee to one recipient only, for every chain: the `relay.feeRecipient` of the remote config, else
   its `relay.executor` (`configuredFeeRecipient`). The executor is the relayer, which pays the gas. In `deduct` mode
@@ -220,9 +251,27 @@ screen, use the estimate:
   of `quoteRelayFee` (the wallet's own price first, `fee-price-unavailable` without one), sends `POST /v1/estimate`
   and checks the answer with `assertRelayEstimateMatches`: the checks of a quote without the expiry. It returns
   `{ ...estimate, tokenValue }`.
-- Build the calls with a tiny amount of the token. The relay simulates them as the relayer, which must hold that
-  amount of the token on the chain (true after the first fee in that token). Else the relay answers
-  `simulation_failed`, and the review shows the fee limit of the chain.
+- Build the calls with a tiny amount of the token. The relay simulates them as the relayer with a simulated
+  ERC-20 balance override (`balance-override.ts`) when a storage slot is detected, falling back to the relayer's real
+  balance only when a token has no balance storage slot. Else the relay answers `simulation_failed`, and the review
+  shows the fee limit of the chain.
+- Two failures of the estimate block a new deposit on the amount step, before the flow shows a deposit address
+  (`relayBlockCauseOfError` in `useRelayFeeReserve.ts`): `relayer_unfunded` (the relayer cannot pay the gas on the
+  chain) and a `RelayMismatchError` (the answer does not agree with the wallet config, for example another fee
+  recipient). The submit would fail for the same cause after the funds are at the address. The step asks again each
+  60 seconds, so the block ends when the cause ends. A pending deposit is not blocked: its funds are at the address.
+- `sponsor` mode has no estimate, so the amount step asks the relay account of the address with no token
+  (`readRelaySponsorCheck` in `useRelayFeeReserve.ts`), at once and again each 60 seconds. `relayerFunded: false` (the
+  relayer balance is below the reserve of the service) and a `RelayMismatchError` block a new deposit with the same
+  two messages. Review waits for the first answer (`checking`). A read that fails for another cause says nothing: it
+  keeps the last answer, and with no answer yet it ends the wait. A service that does not have the field gives
+  `relayerFunded: null`, which blocks nothing.
+- The pricing of a deposit at its arrival (`priceArrival` in `AddressDepositScreen.tsx`) sends nothing, so a failure
+  that can pass with time gets the backoff series of `retry.ts`. The address step shows the failure only after it.
+- All deposits of an account use one address. The arrival watch of a deposit thus reads under its own scope (the
+  deposit id, `useRelayAccount`): it never starts with the balance that an earlier deposit read, which the bridge of
+  that deposit can have moved since. When the pricing finds less at the address than the deposit needs, it throws
+  `DepositFundsShortError`, not a fee refusal, and the step says that the address holds too little.
 - The estimate is for display, and for the amount that the flow holds back for the fee. It has no signature, and it
   is never given to `submit`: once the funds arrive, the flow asks for a quote and signs the quoted fee.
 
@@ -248,9 +297,14 @@ buildRelayProvider(source, chainId, { beforeSign, onJob, feeFor });
 
 The provider queues each send's quote and relay together. The quote of the second send runs after the first send is
 final, so the relay simulates it on the state after the first one (for example with the allowance of the `approve`).
-A throw of `feeFor` ends that send before any read or signature, and the next queued send still runs. `fee` and
-`feeFor` together are a `TypeError`. A flow that can put all calls in one batch
+A throw of `feeFor` ends that send before any read or signature, and the next queued send still runs. Before a backoff
+retry of a send whose fee no longer holds, the provider calls `feeFor(calls, replaces)` with the fee of the refused
+batch: the hook counts the new fee in the place of that fee. `fee` and `feeFor` together are a `TypeError`. A flow
+that can put all calls in one batch
 (`sendCalls([approve, bridgeCall])`) pays one fee and needs no `feeFor`.
+
+`checkCalls(calls)` is an optional flow-specific guard. It runs on the calls of each send before `feeFor` and before
+the submitter reads relay state or signs. A refusal is passed to the caller, and no quote or signature is requested.
 
 ## The integration point of a flow that sends its own transactions: the relay provider (`provider.ts`)
 
@@ -258,8 +312,9 @@ A bridge flow that sends its own transactions through an EIP-1193 provider (the 
 `lib/bridge/providers`) or a viem `WalletClient` (the Epoch SDK) gets the relay provider in the place of the
 WalletConnect provider. The provider is a thin adapter over the submitter: it adds no relay rule of its own.
 
-- `createRelayProvider({ chain, address, rpcUrl, sign, beforeSign?, onJob?, fee?, feeFor? })` gives
-  `{ chainId, address, request, sendCalls, submitter }`. It builds one submitter from the same options (tests also
+- `createRelayProvider({ chain, address, rpcUrl, sign, beforeSign?, onJob?, checkCalls?, fee?, feeFor? })` gives
+  `{ chainId, address, request, sendCalls, submitter }`. `checkCalls` sees the calls about to be signed before a fee
+  quote or any relay read, and a throw stops that send. It builds one submitter from the same options (tests also
   inject the submitter's dependencies and `readRpc`). `beforeSign` and `onJob` go to EACH `submit`, so a flow that
   uses the provider also gets the review check and the durable job reference. A provider `fee` pays only the send
   that uses its quoted sequence; a later send with it is refused as `quote-expired` before signing. Use `feeFor` when
@@ -275,8 +330,20 @@ WalletConnect provider. The provider is a thin adapter over the submitter: it ad
   - The read methods of `RELAY_READ_METHODS` (`rpc.ts`) go to `rpcUrl`, as in the native Reown shim. An RPC error
     keeps its code and data. A later change should share this read forwarding with `buildNativeReownProvider`
     (`lib/walletconnect/native.ts`).
-  - Every other method (`personal_sign`, `eth_signTypedData_v4`, `wallet_sendCalls`, a switch to another chain, ...)
-    rejects with an EIP-1193 error of code 4200.
+  - EIP-5792, so that a flow which sends several calls for one user action sends them as ONE relay batch:
+    - `wallet_getCapabilities`: `{ <own chain>: { atomic: { status: "supported" } } }`. A relay batch is atomic.
+      Another account gives 4100; a list of other chains only gives `{}`.
+    - `wallet_sendCalls`: the calls of the request go to `sendCalls` as one batch. It resolves when the batch is
+      mined, as `eth_sendTransaction` does, with `{ id }`: the mined transaction hash. Another sender gives 4100; a
+      capability that is not optional gives 4200; bad parameters give -32602.
+    - `wallet_getCallsStatus`: the one receipt of a batch that this provider sent, read from `rpcUrl` (status 200,
+      or 500 for a reverted receipt, or 100 while the endpoint has no receipt yet). Another id gives -32602.
+    - The provider keeps the calls of each `wallet_sendCalls` request that it took. An `eth_sendTransaction` of one of
+      those calls is refused: with the error of the batch when the batch failed, else with 4100. A
+      `wallet_sendCalls` with one of those calls is refused with the error of the batch while its end is not known.
+      See "One batch for the Epoch deposit" below.
+  - Every other method (`personal_sign`, `eth_signTypedData_v4`, a switch to another chain, ...) rejects with an
+    EIP-1193 error of code 4200.
 - `sendCalls(calls)` relays several calls in one batch and gives the mined hash. A `TypeError` of the submitter or of
   `feeFor` (a call that it cannot take) becomes -32602.
 - Every relay error goes to the caller as it is. viem wraps a provider error in its own RPC error types; the typed
@@ -319,8 +386,8 @@ buildRelaySubmitter(source, chainId): RelaySubmitter  // for `check` and `resume
   `address` is a relay source, else the native Reown shim on mobile, else the wagmi wallet. A relay address never
   falls back to an external wallet.
 - `getEvmSourceConnection(sourceAddress, chainId)` gives a relay connection (`isRelay: true`, on `chainId`) for a relay
-  source that the relay serves, else the connected external wallet. `executeEVMToMiden`, `quoteEVMToMiden`, `poll`
-  and `connectSponsorSdk` (locked-deposit recovery) read the source through it, so they skip every wallet chain
+  source that the relay serves, else the connected external wallet. `executeEVMToMiden`, `quoteEVMToMiden`,
+  `quoteEVMToMidenSend`, `poll` and `connectSponsorSdk` (locked-deposit recovery) read the source through it, so they skip every wallet chain
   switch for a relay source. Every identity check keeps its meaning: the source address must still be the reviewed
   `evmAddress` (`assertOwnedCurrent`) and the sponsor of the lock.
 - `getEpochSdk({ account })` builds an SDK for a relay source with no wallet connection, cached under its own key
@@ -332,8 +399,9 @@ The EVM-collateral deposit of `solveIntent` (Epoch SDK 2.0.1) calls these on the
 | --- | --- |
 | `walletClient.chain` (id, default RPC), `walletClient.account` (address, type `json-rpc`) | Fields of the client: the source chain with the wallet's RPC, and the relay address |
 | `shouldUseGaslessRelay` (account type) | `json-rpc`, not `local`: the SDK does not take the gasless path, so it asks for no `signTypedData` (sponsor signature) and no `signAuthorization` |
-| `getCapabilities` → `wallet_getCapabilities` (only for approve + deposit) | Refused with 4200, so the SDK picks `sequential-tx` and sends no `wallet_sendCalls` |
-| `sendTransactionSync` for each deposit call (approve, then `depositERC20AndRegister`; one call for native) | `eth_chainId` (the source chain), `eth_sendTransaction` (one relay batch, resolves with the mined hash), then `eth_getTransactionReceipt` through the chain RPC |
+| `getCapabilities` → `wallet_getCapabilities` (only for approve + deposit) | Atomic batches are supported, so the SDK picks `atomic` |
+| `sendCalls` → `wallet_sendCalls`, then `waitForCallsStatus` → `wallet_getCallsStatus` (approve + deposit) | ONE relay batch with the two calls (one fee in `deduct` mode); it resolves with the mined hash as the id, and the status gives the one receipt |
+| `sendTransactionSync` (one call: the native deposit, or an ERC-20 deposit whose allowance is sufficient) | `eth_chainId` (the source chain), `eth_sendTransaction` (one relay batch, resolves with the mined hash), then `eth_getTransactionReceipt` through the chain RPC |
 | `switchChain` (only in the no-lock execution path) | `wallet_switchEthereumChain` to its own chain is `null`; another chain is refused with 4200 |
 | Reads (`allowance`, `getCode`, forced-withdrawal status, lock balances, receipt wait with 3 confirmations) | The SDK's own HTTP public clients on `walletClient.chain.rpcUrls.default`, not the wallet client |
 
@@ -349,10 +417,19 @@ before. The reconciler then reads the job
 
 Recovery (`initateDepositWithdrawal`, `disableForcedWithdrawal`, `withdrawToken`, the `register` of a retry) uses
 `writeContract`, which is `eth_chainId` and one `eth_sendTransaction`. No call of these paths needs a signature that
-the relay key cannot give. The relay does not answer EIP-5792 on purpose: after a failed `wallet_sendCalls` the SDK
-sends the same calls again one by one, which can run a deposit twice when the batch outcome is not known.
+the relay key cannot give.
 Recovery entry points accept an optional `{ relayFeeFor }` callback for relay sponsors. In `deduct` mode it supplies
 the reviewed fee for each recovery send before signing; external-wallet sponsors do not use it.
+
+**One batch for the Epoch deposit.** The relay answers EIP-5792, so `approve` and the deposit go as one relay batch.
+One hazard comes with it: after a failed `wallet_sendCalls` the SDK sends the same calls again one by one
+(`depositToCompact`), which can run a deposit twice when the batch outcome is not known. The provider closes it: it
+keeps the calls of each batch that it took, and refuses a later `eth_sendTransaction` of one of them before anything
+is signed, in every gas mode (with the error of the batch when the batch failed, else 4100). A later
+`wallet_sendCalls` with one of them is refused too while the outcome of the batch is not known; after a batch that
+failed with no job, or that succeeded, the same calls can be sent again. So a failed batch fails the deposit, and
+the store's open-job watch follows a batch whose outcome is not known. `lib/epoch/relay-source.test.ts` runs the SDK's own batch and single-send functions
+over the relay provider and pins this.
 
 The Compact, the deposit token and the Compact's `register` are targets of the batch: a chain whose `allowedTargets`
 is not null must name them.

@@ -271,6 +271,7 @@ describe('MidenProvider', () => {
         'network_id',
         'wallet_badges:v1:mainnet',
         'wallet_badges_seen:v1:mainnet',
+        'miden_wallet_storage_failure_v1',
         'seed_backup_required_v1',
         'wallet_prompts_v1'
       ],
@@ -298,6 +299,10 @@ describe('MidenProvider', () => {
       // Everything but the preload has had its chance; the budget is one millisecond away.
       await act(() => jest.advanceTimersByTimeAsync(STORAGE_PRELOAD_BUDGET_MS - 1));
       expect(ensureSdkWasmReady).toHaveBeenCalledTimes(1);
+      expect(mockPreloadStorage).toHaveBeenCalledWith(
+        expect.arrayContaining(['wallet_prompts_v1']),
+        expect.any(Object)
+      );
       expect(queryByText('x')).toBeNull();
       await act(async () => settle());
       expect(getByText('x')).toBeDefined();

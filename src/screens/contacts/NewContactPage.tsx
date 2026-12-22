@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
+import React, { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 
 import { Clipboard } from '@capacitor/clipboard';
 import { AnimatePresence, motion } from 'framer-motion';
@@ -17,10 +17,12 @@ import { TextField } from 'components/ui/TextField';
 import { usePreset } from 'lib/animation';
 import { useContacts } from 'lib/miden/front';
 import { useFilteredContacts } from 'lib/miden/front/use-filtered-contacts.hook';
+import { useSdkWasmReady } from 'lib/miden/front/use-sdk-wasm-ready';
 import { isMidenNameSupported } from 'lib/miden/name/config';
 import { formatMidenName, looksLikeMidenName, normalizeMidenNameInput } from 'lib/miden/name/encoding';
 import { resolveMidenName } from 'lib/miden/name/resolver';
 import { getMidenNameScope, subscribeMidenNameScope } from 'lib/miden/name/scope';
+import { findContactByAddress, normalizeMidenAddress } from 'lib/miden/transaction/recipient';
 import { useMobileBackHandler } from 'lib/mobile/useMobileBackHandler';
 import { isMobile } from 'lib/platform';
 import { isScanAvailable, scanQRCode } from 'lib/qr';
@@ -45,6 +47,7 @@ export const NewContactPage: React.FC = () => {
   const reveal = usePreset('reveal');
   const { addContact } = useContacts();
   const { allContacts } = useFilteredContacts();
+  useSdkWasmReady();
   const back = useBackWithFallback(ADDRESS_BOOK_PATH);
   const isMounted = useIsMounted();
 
@@ -61,10 +64,11 @@ export const NewContactPage: React.FC = () => {
   const [pasteError, setPasteError] = useState<string>();
   const [saveError, setSaveError] = useState<string>();
   const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
   const [showScanDrawer, setShowScanDrawer] = useState(false);
 
   // Same rule as the contact detail page: the gated header back is not the only exit on mobile.
-  useMobileBackHandler(() => saving, [saving]);
+  useMobileBackHandler(() => savingRef.current || saving, [saving]);
 
   const trimmedAddress = address.trim();
   const isMidenName = looksLikeMidenName(trimmedAddress);
@@ -80,9 +84,7 @@ export const NewContactPage: React.FC = () => {
   // A Solana, Bitcoin or NEAR address is a send recipient, but not a contact.
   const isValid = isValidRecipientAddress(resolvedAddress) && isContactAddressChain(addressChain);
   const isEvm = addressChain === 'ethereum';
-  const existing = isValid
-    ? allContacts.find(c => c.address.trim().toLowerCase() === resolvedAddress.toLowerCase())
-    : undefined;
+  const existing = isValid ? findContactByAddress(allContacts, resolvedAddress, c => c.address) : undefined;
 
   useEffect(() => {
     if (!isMidenName || !nameSupported) return;
@@ -174,12 +176,13 @@ export const NewContactPage: React.FC = () => {
   };
 
   const save = async () => {
-    if (!canSave || (isMidenName && scope !== getMidenNameScope())) return;
+    if (!canSave || savingRef.current || (isMidenName && scope !== getMidenNameScope())) return;
+    savingRef.current = true;
     setSaving(true);
     setSaveError(undefined);
     try {
       await addContact({
-        address: resolvedAddress,
+        address: isEvm ? resolvedAddress : normalizeMidenAddress(resolvedAddress),
         name: trimmedName,
         addedAt: Date.now(),
         ...(isEvm ? { network: selectedNetwork } : {})
@@ -189,6 +192,7 @@ export const NewContactPage: React.FC = () => {
       if (isMounted()) back();
     } catch (err: unknown) {
       setSaveError(err instanceof Error ? err.message : String(err));
+      savingRef.current = false;
       setSaving(false);
     }
   };
@@ -205,8 +209,9 @@ export const NewContactPage: React.FC = () => {
         // the claim - so the save's own `back()` then fires a second time and overshoots by a
         // screen. The save navigates on completion regardless, so ignore the tap while it runs.
         onBack={() => {
-          if (!saving) back();
+          if (!savingRef.current && !saving) back();
         }}
+        backDisabled={saving}
         onSubmit={event => {
           event.preventDefault();
           void save();

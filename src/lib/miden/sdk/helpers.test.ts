@@ -16,6 +16,18 @@ import {
   walletAccountIdToSdk
 } from './helpers';
 
+const mockNormalizeMidenAddress = jest.fn<void, [string]>();
+jest.mock('./normalize-miden-address', () => {
+  const actual = jest.requireActual<typeof import('./normalize-miden-address')>('./normalize-miden-address');
+  return {
+    ...actual,
+    normalizeMidenAddress: (address: string) => {
+      mockNormalizeMidenAddress(address);
+      return actual.normalizeMidenAddress(address);
+    }
+  };
+});
+
 const mockCanonicalOverrides = new Map<string, string>();
 
 jest.mock('@miden-sdk/miden-sdk/lazy', () => ({
@@ -144,6 +156,68 @@ describe('miden sdk helpers', () => {
     expect(res).toBe('accountId-mtst1qabc');
   });
 
+  it('disposes WASM Address and AccountId handles and skips free on WebAssembly traps', () => {
+    const addrFree = jest.fn();
+    jest
+      .mocked(Address.fromAccountId)
+      .mockImplementationOnce(() => ({ toBech32: () => 'mtst1bech', free: addrFree }) as never);
+    expect(getBech32AddressFromAccountId('id' as never)).toBe('mtst1bech');
+    expect(addrFree).toHaveBeenCalledTimes(1);
+
+    const addrTrapFree = jest.fn();
+    jest.mocked(Address.fromAccountId).mockImplementationOnce(
+      () =>
+        ({
+          toBech32: () => {
+            throw new WebAssembly.RuntimeError('unreachable');
+          },
+          free: addrTrapFree
+        }) as never
+    );
+    expect(() => getBech32AddressFromAccountId('id' as never)).toThrow(WebAssembly.RuntimeError);
+    expect(addrTrapFree).not.toHaveBeenCalled();
+
+    const bechFree = jest.fn();
+    jest
+      .mocked(Address.fromBech32)
+      .mockImplementationOnce(() => ({ accountId: () => 'sdk-id', free: bechFree }) as never);
+    expect(accountIdStringToSdk('mtst1qfree')).toBe('sdk-id');
+    expect(bechFree).toHaveBeenCalledTimes(1);
+
+    const bechTrapFree = jest.fn();
+    jest.mocked(Address.fromBech32).mockImplementationOnce(
+      () =>
+        ({
+          accountId: () => {
+            throw new WebAssembly.RuntimeError('unreachable');
+          },
+          free: bechTrapFree
+        }) as never
+    );
+    expect(() => accountIdStringToSdk('mtst1qtrap')).toThrow(WebAssembly.RuntimeError);
+    expect(bechTrapFree).not.toHaveBeenCalled();
+
+    const accFree = jest.fn();
+    jest
+      .mocked(AccountId.fromHex)
+      .mockImplementationOnce(() => ({ toString: () => '0xcanon', free: accFree }) as never);
+    expect(canonicalWalletAccountId(`0x${'ab'.repeat(15)}`)).toBe('0xcanon');
+    expect(accFree).toHaveBeenCalledTimes(1);
+
+    const accTrapFree = jest.fn();
+    jest.mocked(AccountId.fromHex).mockImplementationOnce(
+      () =>
+        ({
+          toString: () => {
+            throw new WebAssembly.RuntimeError('unreachable');
+          },
+          free: accTrapFree
+        }) as never
+    );
+    expect(() => canonicalWalletAccountId(`0x${'cd'.repeat(15)}`)).toThrow(WebAssembly.RuntimeError);
+    expect(accTrapFree).not.toHaveBeenCalled();
+  });
+
   describe('sameWalletAccountId', () => {
     it('matches a bare bech32 address against a composite `<address>_<suffix>` publicKey', () => {
       // dApp/adapter passes the bare address; WalletAccount.publicKey is composite.
@@ -188,6 +262,49 @@ describe('miden sdk helpers', () => {
       expect(sameWalletAccountId('mtst1qfast_one', 'mtst1qfast_two')).toBe(true);
       expect(Address.fromBech32).not.toHaveBeenCalled();
       expect(AccountId.fromHex).not.toHaveBeenCalled();
+    });
+
+    it('normalizes bare and tagged uniform-uppercase Bech32 addresses in sameWalletAccountId and canonicalWalletAccountId fallback', () => {
+      expect(sameWalletAccountId('MTST1QFAST_qr7suffix', 'mtst1qfast')).toBe(true);
+      expect(sameWalletAccountId('MTST1QFAST_QR7SUFFIX', 'mtst1qfast_other')).toBe(true);
+      expect(Address.fromBech32).not.toHaveBeenCalled();
+
+      expect(canonicalWalletAccountId('MTST1QCACHED_qr7qqq9wr6w')).toBe('accountId-mtst1qcached');
+      expect(Address.fromBech32).toHaveBeenCalledWith('mtst1qcached');
+      expect(canonicalWalletAccountId('mtst1qcached')).toBe('accountId-mtst1qcached');
+      expect(Address.fromBech32).toHaveBeenCalledTimes(1);
+
+      const wasmNotReady = () => {
+        throw new Error('WASM not ready');
+      };
+      jest
+        .mocked(Address.fromBech32)
+        .mockImplementationOnce(wasmNotReady)
+        .mockImplementationOnce(wasmNotReady)
+        .mockImplementationOnce(wasmNotReady)
+        .mockImplementationOnce(wasmNotReady)
+        .mockImplementationOnce(wasmNotReady);
+      jest.mocked(AccountId.fromHex).mockImplementationOnce(wasmNotReady);
+
+      expect(canonicalWalletAccountId('MTST1QLATE')).toBe('mtst1qlate');
+      expect(canonicalWalletAccountId('MTST1QLATE_qr7qqq9wr6w')).toBe('mtst1qlate');
+      expect(canonicalWalletAccountId('MTST1QLATE_QR7QQQ9WR6W')).toBe('mtst1qlate');
+      expect(canonicalWalletAccountId('  MTST1QLATE_qr7qqq9wr6w  ')).toBe('mtst1qlate');
+      expect(canonicalWalletAccountId('mtst1AAA_suffix')).toBe('mtst1AAA');
+      expect(canonicalWalletAccountId('0XABCDEF')).toBe('0XABCDEF');
+    });
+
+    it('rejects empty, whitespace, and tag-only account ids without SDK parsing and normalizes once per id', () => {
+      expect(sameWalletAccountId(' _tag1', '_tag2')).toBe(false);
+      expect(sameWalletAccountId('   ', '')).toBe(false);
+      expect(sameWalletAccountId('', '')).toBe(false);
+      expect(canonicalWalletAccountId(' _tag1')).toBe('');
+      expect(Address.fromBech32).not.toHaveBeenCalled();
+      expect(AccountId.fromHex).not.toHaveBeenCalled();
+
+      mockNormalizeMidenAddress.mockClear();
+      expect(sameWalletAccountId('MTST1ONE', '0xother')).toBe(false);
+      expect(mockNormalizeMidenAddress).toHaveBeenCalledTimes(2);
     });
 
     it('caches successful canonicalWalletAccountId parses with a bounded LRU cap', () => {

@@ -2,6 +2,15 @@ import { classifyProposalCreateRejection, type ProposalCreateFamily } from 'lib/
 
 import { closedDiagnosticPair, rootDiagnosticStore } from './closed-root-diagnostics';
 export type { ProposalCreateFamily } from 'lib/miden/sdk/proposal-create-error-family';
+export const PROPOSAL_CREATE_APIS = [
+  'consume_notes',
+  'send_p2id',
+  'recallable_send',
+  'claim_packet_send',
+  'swap',
+  'custom_proposal'
+] as const;
+export type ProposalCreateApi = (typeof PROPOSAL_CREATE_APIS)[number];
 const wireFamilies = {
   consume_note_missing: 'consume_note_missing',
   consume_note_authentication: 'consume_note_not_verified',
@@ -14,24 +23,34 @@ const wireFamilies = {
   sdk_auth_header_read: 'sdk_latest_block_header_read',
   sdk_protocol_config_read: 'sdk_protocol_config_read',
   sdk_request_build: 'sdk_request_build',
+  vault_shortfall: 'vault_shortfall',
   unmatched: 'unmatched',
   unreadable: 'unreadable'
 } as const satisfies Record<ProposalCreateFamily, string>;
 type ProposalCreateWireFamily = (typeof wireFamilies)[ProposalCreateFamily];
+export const PROPOSAL_CREATE_WIRE_FAMILIES: readonly ProposalCreateWireFamily[] = Object.values(wireFamilies);
+const CUSTOM_PROPOSAL_API_BY_TYPE = new Map<string, ProposalCreateApi>([
+  ['recallable_send', 'recallable_send'],
+  ['claim_packet_send', 'claim_packet_send'],
+  ['swap', 'swap']
+]);
+export function proposalCreateApiOfType(proposalType: string): ProposalCreateApi {
+  return CUSTOM_PROPOSAL_API_BY_TYPE.get(proposalType.trim().toLowerCase()) ?? 'custom_proposal';
+}
 export interface ProposalCreateDiagnostics {
-  proposalCreateApi: 'consume_notes';
+  proposalCreateApi: ProposalCreateApi;
   proposalCreateFamily: ProposalCreateWireFamily;
 }
 export const validateProposalCreateDiagnostics = (value: unknown): ProposalCreateDiagnostics | undefined =>
   closedDiagnosticPair(value, {
-    proposalCreateApi: ['consume_notes'],
-    proposalCreateFamily: Object.values(wireFamilies)
+    proposalCreateApi: PROPOSAL_CREATE_APIS,
+    proposalCreateFamily: PROPOSAL_CREATE_WIRE_FAMILIES
   });
 const store = rootDiagnosticStore(validateProposalCreateDiagnostics);
 export const snapshotProposalCreateDiagnostics = store.snapshot;
-export function observeProposalCreateRejection(error: unknown): void {
+export function observeProposalCreateRejection(error: unknown, api: ProposalCreateApi = 'consume_notes'): void {
   store.annotate(error, {
-    proposalCreateApi: 'consume_notes',
+    proposalCreateApi: api,
     proposalCreateFamily: wireFamilies[classifyProposalCreateRejection(error)]
   });
 }

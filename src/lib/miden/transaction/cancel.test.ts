@@ -46,6 +46,7 @@ const mockRows = new Map<string, Record<string, unknown>>();
 let mockRaceRow: { id: string; row: Record<string, unknown> } | undefined;
 jest.mock('lib/miden/repo', () => ({
   transactions: {
+    toArray: async () => Array.from(mockRows.values()),
     where: ({ id }: { id: string }) => ({
       first: async () => {
         const row = mockRows.get(id);
@@ -74,14 +75,17 @@ jest.mock('../back/background-notification', () => ({
   notifyBackgroundTransactionNotConfirmed: jest.fn(),
   showBackgroundNotification: jest.fn()
 }));
-jest.mock('lib/telemetry/transaction-failure', () => ({ reportTransactionFailure: jest.fn() }));
+jest.mock('lib/telemetry/transaction-failure', () => ({
+  reportTransactionFailure: jest.fn(),
+  submitRejectedNodeError: jest.requireActual('lib/telemetry/transaction-failure').submitRejectedNodeError
+}));
 jest.mock('lib/telemetry/report-operation', () => ({ reportOperation: jest.fn() }));
 jest.mock('lib/platform', () => ({ ...jest.requireActual('lib/platform'), isMobile: jest.fn(() => true) }));
 jest.mock('lib/mobile/background-time', () => ({
   ...jest.requireActual('lib/mobile/background-time'),
   hiddenSecondsSince: jest.fn(() => 0)
 }));
-jest.mock('./get', () => ({ getTransactionsInProgress: jest.fn() }));
+jest.mock('./get', () => ({ getTransactionsInProgress: jest.fn(async () => []) }));
 jest.mock('./helper', () => ({
   updateTransactionStatus: jest.fn(),
   markMayHaveSubmitted: jest.fn(),
@@ -433,29 +437,85 @@ describe('selected-to-committed reaper evidence', () => {
     processingStartedAt: start,
     displayIcon: 'DEFAULT'
   });
-  it.each(['processingStartedAt', 'id'])(
+  it.each(['processingStartedAt', 'id', 'attemptId'])(
     'reports unavailable for changed committed %s without changing cancellation',
     async changed => {
-      const tx = selected('race');
+      const tx = { ...selected('race'), attemptId: 'attempt-1' };
       mockRows.set(tx.id, tx);
       mockRaceRow = {
         id: tx.id,
-        row: { ...tx, ...(changed === 'id' ? { id: 'changed-id' } : { processingStartedAt: SESSION_STARTED_AT }) }
+        row: {
+          ...tx,
+          ...(changed === 'id'
+            ? { id: 'changed-id' }
+            : changed === 'attemptId'
+              ? { attemptId: 'attempt-2' }
+              : { processingStartedAt: SESSION_STARTED_AT })
+        }
       };
       const { getTransactionsInProgress } = jest.requireMock('./get');
       getTransactionsInProgress.mockResolvedValueOnce([tx]);
-      await cancelStuckTransactions();
+      await cancelStuckTransactions('alarm_heal');
       const { reportTransactionFailure } = jest.requireMock('lib/telemetry/transaction-failure');
       expect(getTransactionsInProgress).toHaveBeenCalledTimes(1);
       expect(reportTransactionFailure).toHaveBeenCalledWith(
         expect.objectContaining({
           reason: 'stuck_reaped',
-          reap: expect.objectContaining({ startRelation: 'unavailable' })
+          reap: expect.objectContaining({
+            startRelation: 'unavailable',
+            trigger: 'alarm_heal',
+            ageBucket: 'unavailable',
+            furthestStage: 'unavailable',
+            guardianCandidate: 'unavailable',
+            mayHaveSubmitted: 'unavailable'
+          })
         })
       );
       expect(mockRows.get(tx.id)?.status).toBe(ITransactionStatus.Failed);
     }
   );
+  it('reads furthest stage, guardian candidate match, and mayHaveSubmitted from the committed row', async () => {
+    const tx = {
+      ...selected('committed-facts', SESSION_STARTED_AT - 3600),
+      attemptId: 'attempt-1',
+      stageTimestamps: { syncing: 100 }
+    };
+    mockRows.set(tx.id, tx);
+    mockRaceRow = {
+      id: tx.id,
+      row: {
+        ...tx,
+        stageTimestamps: { syncing: 100, 'creating-proposal': 110, sending: 120, executing: 130 },
+        guardianCandidate: { endpoint: 'https://guardian.invalid', nonce: 7, proposedAt: 100, attemptId: 'attempt-1' },
+        mayHaveSubmitted: true
+      }
+    };
+    const { getTransactionsInProgress } = jest.requireMock('./get');
+    getTransactionsInProgress.mockResolvedValueOnce([tx]);
+    const clock = jest.spyOn(Date, 'now').mockReturnValue((SESSION_STARTED_AT + 1000) * 1000);
+    try {
+      await cancelStuckTransactions('setup_heal');
+    } finally {
+      clock.mockRestore();
+    }
+    const { reportTransactionFailure } = jest.requireMock('lib/telemetry/transaction-failure');
+    expect(reportTransactionFailure).toHaveBeenCalledWith(
+      expect.objectContaining({
+        reason: 'stuck_reaped',
+        reap: expect.objectContaining({
+          startRelation: 'before_realm_cutoff',
+          trigger: 'setup_heal',
+          ageBucket: '1h_to_6h',
+          furthestStage: 'executing',
+          guardianCandidate: 'same_attempt',
+          mayHaveSubmitted: 'yes'
+        })
+      })
+    );
+    const serialized = JSON.stringify(reportTransactionFailure.mock.calls);
+    expect(serialized).not.toContain('attempt-1');
+    expect(serialized).not.toContain('guardian.invalid');
+  });
   it('does not report or consume queue evidence when cancellation is refused', async () => {
     const tx = selected('refused');
     mockRows.set(tx.id, tx);
@@ -548,5 +608,505 @@ describe('queueHiddenBucket', () => {
     hidden.mockReturnValue(1_800);
     expect(queueHiddenBucket(row, nowMs)).toBe('half_or_more');
     expect(queueHiddenBucket({ initiatedAt: Number.NaN } as ITransaction, nowMs)).toBe('unavailable');
+  });
+});
+
+describe('cancelTransaction state-conflict and preflight-sync diagnostics', () => {
+  const conflictError = () =>
+    new Error(
+      'failed to submit proven transaction: grpc request failed for submit_proven_transaction: invalid request parameters (transaction conflicts with current state: note with nullifier 0xaa already spent)'
+    );
+  const authError = () =>
+    new Error(
+      'failed to submit proven transaction: grpc request failed for submit_proven_transaction: invalid request parameters (failed to authenticate transaction: rejected)'
+    );
+
+  beforeEach(() => {
+    mockRows.clear();
+    jest.mocked(jest.requireMock('lib/telemetry/transaction-failure').reportTransactionFailure).mockClear();
+  });
+
+  it('reports concurrentActiveTx and recentStateConflict for state_conflict followed by authentication_failed', async () => {
+    const first = {
+      id: 'gc-1',
+      type: 'consume',
+      accountId: 'mtst1qacct-a',
+      status: ITransactionStatus.GeneratingTransaction,
+      stage: 'submitting',
+      initiatedAt: Math.floor(Date.now() / 1000) - 5,
+      extraInputs: { gcPurchase: { saleNoteId: '0xsale-1' } }
+    } as unknown as Transaction;
+    const second = {
+      id: 'gc-2',
+      type: 'consume',
+      accountId: 'mtst1qacct-a',
+      status: ITransactionStatus.GeneratingTransaction,
+      stage: 'submitting',
+      initiatedAt: Math.floor(Date.now() / 1000) - 2,
+      extraInputs: { gcPurchase: { saleNoteId: '0xsale-1' } }
+    } as unknown as Transaction;
+    mockRows.set(first.id, first as unknown as Record<string, unknown>);
+    mockRows.set(second.id, second as unknown as Record<string, unknown>);
+
+    await cancelTransaction(first, conflictError());
+    const { reportTransactionFailure } = jest.requireMock('lib/telemetry/transaction-failure');
+    expect(reportTransactionFailure).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        concurrentActiveTx: 'same_note',
+        recentStateConflict: 'none'
+      })
+    );
+
+    await cancelTransaction(second, authError());
+    expect(reportTransactionFailure).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        concurrentActiveTx: 'none',
+        recentStateConflict: 'same_note'
+      })
+    );
+  });
+
+  it('excludes backup-restored active rows from concurrentActiveTx', async () => {
+    const perf = jest.spyOn(performance, 'now').mockReturnValue(2_000_000);
+    try {
+      const target = {
+        id: 'gc-live',
+        type: 'consume',
+        accountId: 'mtst1qacct-restored-test',
+        status: ITransactionStatus.GeneratingTransaction,
+        stage: 'submitting',
+        initiatedAt: Math.floor(Date.now() / 1000) - 5,
+        extraInputs: { gcPurchase: { saleNoteId: '0xsale-restored' } }
+      } as unknown as Transaction;
+      const restored = {
+        id: 'gc-restored',
+        type: 'consume',
+        accountId: 'mtst1qacct-restored-test',
+        status: ITransactionStatus.Unconfirmed,
+        stage: 'submitting',
+        restoredFromBackup: true,
+        initiatedAt: Math.floor(Date.now() / 1000) - 10,
+        extraInputs: { gcPurchase: { saleNoteId: '0xsale-restored' } }
+      } as unknown as Transaction;
+      mockRows.set(target.id, target as unknown as Record<string, unknown>);
+      mockRows.set(restored.id, restored as unknown as Record<string, unknown>);
+
+      await cancelTransaction(target, conflictError());
+      const { reportTransactionFailure } = jest.requireMock('lib/telemetry/transaction-failure');
+      expect(reportTransactionFailure).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          concurrentActiveTx: 'none',
+          recentStateConflict: 'none'
+        })
+      );
+    } finally {
+      perf.mockRestore();
+    }
+  });
+
+  it('tracks recent state conflicts across accounts by note and keeps newest note timestamps', async () => {
+    const perf = jest.spyOn(performance, 'now');
+    try {
+      const { reportTransactionFailure } = jest.requireMock('lib/telemetry/transaction-failure');
+      const acctA = {
+        id: 'xacct-a',
+        type: 'consume',
+        accountId: 'mtst1qacct-cross-a',
+        status: ITransactionStatus.GeneratingTransaction,
+        stage: 'submitting',
+        initiatedAt: Math.floor(Date.now() / 1000) - 5,
+        extraInputs: { gcPurchase: { saleNoteId: '0xsale-cross' } }
+      } as unknown as Transaction;
+      const acctBSameNote = {
+        id: 'xacct-b-same',
+        type: 'consume',
+        accountId: 'mtst1qacct-cross-b',
+        status: ITransactionStatus.GeneratingTransaction,
+        stage: 'submitting',
+        initiatedAt: Math.floor(Date.now() / 1000) - 4,
+        extraInputs: { gcPurchase: { saleNoteId: '0xsale-cross' } }
+      } as unknown as Transaction;
+      const acctBOtherNote = {
+        id: 'xacct-b-other',
+        type: 'consume',
+        accountId: 'mtst1qacct-cross-b',
+        status: ITransactionStatus.GeneratingTransaction,
+        stage: 'submitting',
+        initiatedAt: Math.floor(Date.now() / 1000) - 3,
+        extraInputs: { gcPurchase: { saleNoteId: '0xsale-other' } }
+      } as unknown as Transaction;
+      mockRows.set(acctA.id, acctA as unknown as Record<string, unknown>);
+      perf.mockReturnValue(2_050_000);
+      await cancelTransaction(acctA, conflictError());
+
+      mockRows.clear();
+      mockRows.set(acctBSameNote.id, acctBSameNote as unknown as Record<string, unknown>);
+      perf.mockReturnValue(2_054_000);
+      await cancelTransaction(acctBSameNote, authError());
+      expect(reportTransactionFailure).toHaveBeenLastCalledWith(
+        expect.objectContaining({ recentStateConflict: 'same_note' })
+      );
+
+      mockRows.clear();
+      mockRows.set(acctBOtherNote.id, acctBOtherNote as unknown as Record<string, unknown>);
+      perf.mockReturnValue(2_055_000);
+      await cancelTransaction(acctBOtherNote, authError());
+      expect(reportTransactionFailure).toHaveBeenLastCalledWith(
+        expect.objectContaining({ recentStateConflict: 'none' })
+      );
+
+      const noteKeep = {
+        id: 'mono-keep',
+        type: 'consume',
+        accountId: 'mtst1qacct-mono-keep',
+        status: ITransactionStatus.GeneratingTransaction,
+        stage: 'submitting',
+        initiatedAt: Math.floor(Date.now() / 1000) - 5,
+        extraInputs: { gcPurchase: { saleNoteId: '0xsale-mono' } }
+      } as unknown as Transaction;
+      const noteRegress = {
+        id: 'mono-regress',
+        type: 'consume',
+        accountId: 'mtst1qacct-mono-keep',
+        status: ITransactionStatus.GeneratingTransaction,
+        stage: 'submitting',
+        initiatedAt: Math.floor(Date.now() / 1000) - 4,
+        extraInputs: { gcPurchase: { saleNoteId: '0xsale-mono' } }
+      } as unknown as Transaction;
+      const noteFollow = {
+        id: 'mono-follow',
+        type: 'consume',
+        accountId: 'mtst1qacct-mono-keep',
+        status: ITransactionStatus.GeneratingTransaction,
+        stage: 'submitting',
+        initiatedAt: Math.floor(Date.now() / 1000) - 3,
+        extraInputs: { gcPurchase: { saleNoteId: '0xsale-mono' } }
+      } as unknown as Transaction;
+      mockRows.clear();
+      mockRows.set(noteKeep.id, noteKeep as unknown as Record<string, unknown>);
+      perf.mockReturnValue(2_120_000);
+      await cancelTransaction(noteKeep, conflictError());
+
+      mockRows.clear();
+      mockRows.set(noteRegress.id, noteRegress as unknown as Record<string, unknown>);
+      perf.mockReturnValue(2_100_000);
+      await cancelTransaction(noteRegress, conflictError());
+
+      // 12s after 2_120_000 (still inside the 15s window), even though >15s after 2_100_000.
+      mockRows.clear();
+      mockRows.set(noteFollow.id, noteFollow as unknown as Record<string, unknown>);
+      perf.mockReturnValue(2_132_000);
+      await cancelTransaction(noteFollow, authError());
+      expect(reportTransactionFailure).toHaveBeenLastCalledWith(
+        expect.objectContaining({ recentStateConflict: 'same_note' })
+      );
+
+      // Different hex prefix and case spell the same note ID.
+      const mixedUpper = {
+        id: 'norm-1',
+        type: 'consume',
+        accountId: 'mtst1qacct-norm-a',
+        status: ITransactionStatus.GeneratingTransaction,
+        stage: 'submitting',
+        initiatedAt: Math.floor(Date.now() / 1000) - 5,
+        extraInputs: { gcPurchase: { saleNoteId: '0xAABBCC' } }
+      } as unknown as Transaction;
+      const mixedLower = {
+        id: 'norm-2',
+        type: 'consume',
+        accountId: 'mtst1qacct-norm-b',
+        status: ITransactionStatus.GeneratingTransaction,
+        stage: 'submitting',
+        initiatedAt: Math.floor(Date.now() / 1000) - 4,
+        extraInputs: { gcPurchase: { saleNoteId: 'aabbcc' } }
+      } as unknown as Transaction;
+      mockRows.clear();
+      mockRows.set(mixedUpper.id, mixedUpper as unknown as Record<string, unknown>);
+      mockRows.set(mixedLower.id, mixedLower as unknown as Record<string, unknown>);
+      perf.mockReturnValue(2_200_000);
+      await cancelTransaction(mixedUpper, conflictError());
+      expect(reportTransactionFailure).toHaveBeenLastCalledWith(
+        expect.objectContaining({ concurrentActiveTx: 'same_note' })
+      );
+      mockRows.delete(mixedUpper.id);
+      perf.mockReturnValue(2_204_000);
+      await cancelTransaction(mixedLower, authError());
+      expect(reportTransactionFailure).toHaveBeenLastCalledWith(
+        expect.objectContaining({ concurrentActiveTx: 'none', recentStateConflict: 'same_note' })
+      );
+    } finally {
+      perf.mockRestore();
+    }
+  });
+
+  it('reports preflightSyncErrorClass only when preflightSync === threw on the matching incarnation, falling back to unavailable', async () => {
+    const nowSec = Math.floor(Date.now() / 1000);
+    const expired = {
+      id: 'sync-1',
+      type: 'send',
+      accountId: 'mtst1qacct-sync',
+      status: ITransactionStatus.Queued,
+      stage: 'syncing',
+      initiatedAt: nowSec - 3600,
+      queuedSeq: 4,
+      preflightSync: 'threw',
+      preflightSyncErrorClass: 'grpc',
+      preflightSyncAt: nowSec - 3600,
+      preflightSyncSeq: 4
+    } as unknown as Transaction;
+    mockRows.set(expired.id, expired as unknown as Record<string, unknown>);
+
+    await cancelTransaction(expired, 'expired', 'Failed', undefined, 'queued_expired');
+    const { reportTransactionFailure } = jest.requireMock('lib/telemetry/transaction-failure');
+    expect(reportTransactionFailure).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        reason: 'queued_expired',
+        preflightSync: 'threw',
+        preflightSyncErrorClass: 'grpc'
+      })
+    );
+
+    const legacy = {
+      ...expired,
+      id: 'sync-legacy',
+      preflightSyncErrorClass: undefined
+    } as unknown as Transaction;
+    mockRows.set(legacy.id, legacy as unknown as Record<string, unknown>);
+    await cancelTransaction(legacy, 'expired', 'Failed', undefined, 'queued_expired');
+    expect(reportTransactionFailure).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        reason: 'queued_expired',
+        preflightSync: 'threw',
+        preflightSyncErrorClass: 'unavailable'
+      })
+    );
+
+    const stale = {
+      ...expired,
+      id: 'sync-stale',
+      preflightSyncSeq: 3
+    } as unknown as Transaction;
+    mockRows.set(stale.id, stale as unknown as Record<string, unknown>);
+    await cancelTransaction(stale, 'expired', 'Failed', undefined, 'queued_expired');
+    const staleCall = reportTransactionFailure.mock.calls.at(-1)?.[0];
+    expect(staleCall.preflightSync).toBe('not_entered');
+    expect(staleCall).not.toHaveProperty('preflightSyncErrorClass');
+  });
+
+  it('reports closed backpressureReason, bucketed deferralCount, cached headOfLine, and queueLoopIdleReason on queued_expired', async () => {
+    const { recordQueueLoopIdleReason } = await import('./queue-admission-diagnostics');
+    const { reportTransactionFailure } = jest.requireMock('lib/telemetry/transaction-failure');
+    recordQueueLoopIdleReason('lock_held');
+    const nowSec = Math.floor(Date.now() / 1000);
+
+    const bpRow = {
+      id: 'bp-1',
+      type: 'execute',
+      accountId: 'mtst1qacct-bp',
+      status: ITransactionStatus.Queued,
+      stage: 'creating-proposal',
+      initiatedAt: nowSec - 7200,
+      queuedSeq: 2,
+      lastDeferral: 'guardian_backpressure',
+      backpressureReason: 'conflict_pending_delta',
+      deferralCount: 5,
+      deferralAt: nowSec - 7200,
+      deferralSeq: 2,
+      queueSighting: 'selected',
+      queueSightingAt: nowSec - 7200,
+      queueSightingSeq: 2
+    } as unknown as Transaction;
+    mockRows.set(bpRow.id, bpRow as unknown as Record<string, unknown>);
+    await cancelTransaction(bpRow, 'expired', 'Failed', undefined, 'queued_expired');
+    expect(reportTransactionFailure).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        reason: 'queued_expired',
+        backpressureReason: 'conflict_pending_delta',
+        deferralCount: '4_to_9',
+        queueSighting: 'selected'
+      })
+    );
+    expect(reportTransactionFailure.mock.calls.at(-1)?.[0]).not.toHaveProperty('headOfLine');
+    expect(reportTransactionFailure.mock.calls.at(-1)?.[0]).not.toHaveProperty('queueLoopIdleReason');
+
+    const bpLegacy = {
+      ...bpRow,
+      id: 'bp-legacy',
+      backpressureReason: undefined,
+      deferralSeq: 1
+    } as unknown as Transaction;
+    mockRows.set(bpLegacy.id, bpLegacy as unknown as Record<string, unknown>);
+    await cancelTransaction(bpLegacy, 'expired', 'Failed', undefined, 'queued_expired');
+    expect(reportTransactionFailure).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        backpressureReason: 'unavailable',
+        deferralCount: 'unavailable'
+      })
+    );
+
+    const lockedRow = {
+      id: 'locked-1',
+      type: 'send',
+      accountId: 'mtst1qacct-locked',
+      status: ITransactionStatus.Queued,
+      initiatedAt: nowSec - 7200,
+      queuedSeq: 9,
+      lastDeferral: 'wallet_locked',
+      backpressureReason: 'conflict_pending_delta',
+      deferralCount: 10,
+      deferralAt: nowSec - 7200,
+      deferralSeq: 9
+    } as unknown as Transaction;
+    mockRows.set(lockedRow.id, lockedRow as unknown as Record<string, unknown>);
+    await cancelTransaction(lockedRow, 'expired', 'Failed', undefined, 'queued_expired');
+    const lockedCall = reportTransactionFailure.mock.calls.at(-1)?.[0];
+    expect(lockedCall).not.toHaveProperty('backpressureReason');
+    expect(lockedCall.deferralCount).toBe('10_or_more');
+    expect(lockedCall.queueSighting).toBe('never');
+    expect(lockedCall.queueLoopIdleReason).toBe('lock_held');
+
+    const starvedRow = {
+      id: 'starved-1',
+      type: 'send',
+      accountId: 'mtst1qacct-starved',
+      status: ITransactionStatus.Queued,
+      initiatedAt: nowSec - 90000,
+      queuedSeq: 3,
+      queueSighting: 'not_reached',
+      queueSightingAt: nowSec - 90000,
+      queueSightingSeq: 3,
+      headOfLineType: 'tx_receive',
+      headOfLineStatus: 'generating',
+      headOfLineStage: 'creating_proposal'
+    } as unknown as Transaction;
+    mockRows.set(starvedRow.id, starvedRow as unknown as Record<string, unknown>);
+    await cancelTransaction(starvedRow, 'expired', 'Failed', undefined, 'queued_expired');
+    expect(reportTransactionFailure).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        queueSighting: 'not_reached',
+        headOfLine: {
+          type: 'tx_receive',
+          status: 'generating',
+          stage: 'creating_proposal',
+          ageBucket: 'unavailable'
+        }
+      })
+    );
+    expect(reportTransactionFailure.mock.calls.at(-1)?.[0]).not.toHaveProperty('queueLoopIdleReason');
+
+    const liveBlockerRow = { ...starvedRow, id: 'starved-live' } as unknown as Transaction;
+    mockRows.set(liveBlockerRow.id, liveBlockerRow as unknown as Record<string, unknown>);
+    await cancelTransaction(
+      liveBlockerRow,
+      'expired',
+      'Failed',
+      undefined,
+      'queued_expired',
+      undefined,
+      undefined,
+      undefined,
+      {
+        liveHeadOfLine: {
+          type: 'tx_swap',
+          status: 'queued',
+          stage: 'syncing',
+          ageBucket: 'over_24h'
+        }
+      }
+    );
+    expect(reportTransactionFailure).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        headOfLine: {
+          type: 'tx_swap',
+          status: 'queued',
+          stage: 'syncing',
+          ageBucket: 'over_24h'
+        }
+      })
+    );
+
+    const noCachedBlocker = {
+      id: 'starved-none',
+      type: 'send',
+      accountId: 'mtst1qacct-none',
+      status: ITransactionStatus.Queued,
+      initiatedAt: nowSec - 90000,
+      queuedSeq: 4,
+      queueSighting: 'in_progress_gate',
+      queueSightingAt: nowSec - 90000,
+      queueSightingSeq: 4
+    } as unknown as Transaction;
+    mockRows.set(noCachedBlocker.id, noCachedBlocker as unknown as Record<string, unknown>);
+    await cancelTransaction(
+      noCachedBlocker,
+      'expired',
+      'Failed',
+      undefined,
+      'queued_expired',
+      undefined,
+      undefined,
+      undefined,
+      { inProgressLookup: 'none', loopIdleReason: 'in_progress_gate' }
+    );
+    expect(reportTransactionFailure).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        headOfLine: {
+          type: 'none',
+          status: 'none',
+          stage: 'none',
+          ageBucket: 'none'
+        }
+      })
+    );
+
+    const readFailCached = { ...starvedRow, id: 'starved-read-fail-cached' } as unknown as Transaction;
+    mockRows.set(readFailCached.id, readFailCached as unknown as Record<string, unknown>);
+    await cancelTransaction(
+      readFailCached,
+      'expired',
+      'Failed',
+      undefined,
+      'queued_expired',
+      undefined,
+      undefined,
+      undefined,
+      { inProgressLookup: 'failed' }
+    );
+    expect(reportTransactionFailure).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        headOfLine: {
+          type: 'tx_receive',
+          status: 'generating',
+          stage: 'creating_proposal',
+          ageBucket: 'unavailable'
+        }
+      })
+    );
+
+    const readFailUncached = { ...noCachedBlocker, id: 'starved-read-fail-uncached' } as unknown as Transaction;
+    mockRows.set(readFailUncached.id, readFailUncached as unknown as Record<string, unknown>);
+    await cancelTransaction(
+      readFailUncached,
+      'expired',
+      'Failed',
+      undefined,
+      'queued_expired',
+      undefined,
+      undefined,
+      undefined,
+      { inProgressLookup: 'failed' }
+    );
+    expect(reportTransactionFailure).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        headOfLine: {
+          type: 'unavailable',
+          status: 'unavailable',
+          stage: 'unavailable',
+          ageBucket: 'unavailable'
+        }
+      })
+    );
+
+    recordQueueLoopIdleReason('no_prior_lap');
   });
 });

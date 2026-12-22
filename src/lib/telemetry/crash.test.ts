@@ -16,13 +16,17 @@ import {
   stopCrashReporting
 } from './crash';
 import { annotateCrash } from './crash-diagnostics';
+import { annotateKernelProgram } from './kernel-program-diagnostics';
+import { annotateProofFreshnessUnknown, annotateStaleProof } from './proof-freshness-diagnostics';
 import { observeProposalCreateRejection } from './proposal-create-diagnostics';
+import { annotatePurchaseBuild } from './purchase-build-diagnostics';
 import { REDACTED } from './redact';
 import { __resetRelayDiagnosticsForTest } from './relay-diagnostics';
 import { annotateTransactionExecution } from './transaction-execution-diagnostics';
 import { reportTransactionFailure } from './transaction-failure';
 import { annotateUiProducer } from './ui-producer-diagnostics';
 import { reportUserVisibleError, _resetUserVisibleErrorLimitsForTest } from './user-visible-error';
+import { annotateVaultShortfall } from './vault-shortfall-diagnostics';
 import packageJson from '../../../package.json';
 
 jest.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
@@ -1177,12 +1181,28 @@ it('restores only root producer evidence after SDK and native-style enrichment b
         proposalCreateFamily: 'private-canary',
         guardianProvingSubstep: 'private-canary',
         offscreenDeadlineMethod: ADDRESS,
-        reapStartRelation: ADDRESS
+        reapStartRelation: ADDRESS,
+        reapTrigger: ADDRESS,
+        reapAgeBucket: ADDRESS,
+        reapFurthestStage: ADDRESS,
+        reapGuardianCandidate: ADDRESS,
+        reapMayHaveSubmitted: ADDRESS
       },
       account: ADDRESS
     }
   };
   scrubEvent(event, { originalException: reportable });
+  const firstWire = JSON.stringify(event);
+  expect(firstWire).not.toContain('private-canary');
+  expect(firstWire).not.toContain(ADDRESS);
+  expect(firstWire).not.toContain('guardianProvingSubstep');
+  expect(firstWire).not.toContain('offscreenDeadlineMethod');
+  expect(firstWire).not.toContain('reapStartRelation');
+  expect(firstWire).not.toContain('reapTrigger');
+  expect(firstWire).not.toContain('reapAgeBucket');
+  expect(firstWire).not.toContain('reapFurthestStage');
+  expect(firstWire).not.toContain('reapGuardianCandidate');
+  expect(firstWire).not.toContain('reapMayHaveSubmitted');
   expect(event.extra).toEqual({
     walletDiagnostics: expect.objectContaining({
       proposalCreateApi: 'consume_notes',
@@ -1202,6 +1222,11 @@ it('restores only root producer evidence after SDK and native-style enrichment b
   expect(wire).not.toContain('guardianProvingSubstep');
   expect(wire).not.toContain('offscreenDeadlineMethod');
   expect(wire).not.toContain('reapStartRelation');
+  expect(wire).not.toContain('reapTrigger');
+  expect(wire).not.toContain('reapAgeBucket');
+  expect(wire).not.toContain('reapFurthestStage');
+  expect(wire).not.toContain('reapGuardianCandidate');
+  expect(wire).not.toContain('reapMayHaveSubmitted');
 });
 
 it.each([
@@ -1424,3 +1449,391 @@ it.each(['root', 'cause', 'mismatch'])(
     }
   }
 );
+
+it('emits only the fixed purchaseBuildReason and redacts note IDs, hex, and amounts at the wire boundary', async () => {
+  initCrashReporting();
+  const noteId = '0x' + 'ab'.repeat(32);
+  const sellerHex = '0x' + 'cd'.repeat(16);
+  const amount = '987654321012345';
+  const error = new Error(
+    `Offscreen call 'buildPswapConsumeRequest' failed: GameCoin sale note ${noteId} from ${sellerHex} (${ADDRESS}) refused payment ${amount}`
+  );
+  annotatePurchaseBuild(error, { purchaseBuildReason: 'payment_refused' });
+  annotateCrash(error, { proposalStep: 'purchase_build' });
+  reportTransactionFailure({
+    type: 'consume',
+    stage: 'creating-proposal',
+    entryPoint: 'arcade_gc_purchase',
+    error
+  });
+  await flushMicrotasks();
+  expect(captured).toHaveLength(1);
+  const reportable = captured[0] as Error;
+  const event: Record<string, unknown> = {
+    exception: {
+      values: [{ type: reportable.name, value: reportable.message }]
+    },
+    extra: {
+      walletDiagnostics: {
+        purchaseBuildReason: `forged-${noteId}`,
+        raw: amount
+      }
+    }
+  };
+  scrubEvent(event, { originalException: reportable });
+  expect(event.extra).toEqual({
+    walletDiagnostics: expect.objectContaining({
+      proposalStep: 'purchase_build',
+      purchaseBuildReason: 'payment_refused'
+    })
+  });
+  const wire = JSON.stringify(event);
+  expect(wire).toContain('"purchaseBuildReason":"payment_refused"');
+  for (const sensitive of [noteId, sellerHex, ADDRESS, amount, 'forged-']) {
+    expect(wire).not.toContain(sensitive);
+  }
+});
+
+it('emits only closed proof_freshness_unknown and stale_proof diagnostics and redacts raw text at the wire boundary', async () => {
+  initCrashReporting();
+  const rawTipSecret = '0x' + 'ef'.repeat(32);
+  const unknownError = new Error(`Could not establish proof freshness: ${rawTipSecret} from ${ADDRESS}`);
+  annotateProofFreshnessUnknown(unknownError, {
+    proofFreshnessReason: 'rejected',
+    proofFreshnessPhase: 'after_gate',
+    proofFreshnessAttempts: '2',
+    proofFreshnessErrorClass: 'unsettled_read_cap'
+  });
+  reportTransactionFailure({
+    type: 'consume',
+    stage: 'sending',
+    entryPoint: 'auto_consume',
+    reason: 'proof_freshness_unknown',
+    error: unknownError
+  });
+
+  const staleError = new Error(`stale proof ${rawTipSecret} ${ADDRESS}`);
+  annotateStaleProof(staleError, {
+    staleProofReason: 'retract_failed',
+    staleProofPhase: 'after_gate',
+    staleProofReexecutions: '1',
+    staleProofPace: 'over_48s'
+  });
+  reportTransactionFailure({
+    type: 'consume',
+    stage: 'sending',
+    entryPoint: 'auto_consume',
+    reason: 'stale_proof',
+    error: staleError
+  });
+
+  await flushMicrotasks();
+  expect(captured).toHaveLength(2);
+
+  const unknownEvent: Record<string, unknown> = {
+    exception: { values: [{ type: (captured[0] as Error).name, value: (captured[0] as Error).message }] },
+    extra: {
+      walletDiagnostics: {
+        proofFreshnessErrorClass: `forged-${rawTipSecret}`,
+        raw: ADDRESS
+      }
+    }
+  };
+  scrubEvent(unknownEvent, { originalException: captured[0] });
+  expect(unknownEvent.extra).toEqual({
+    walletDiagnostics: expect.objectContaining({
+      proofFreshnessReason: 'rejected',
+      proofFreshnessPhase: 'after_gate',
+      proofFreshnessAttempts: '2',
+      proofFreshnessErrorClass: 'unsettled_read_cap'
+    })
+  });
+  const unknownWire = JSON.stringify(unknownEvent);
+  expect(unknownWire).not.toContain(rawTipSecret);
+  expect(unknownWire).not.toContain(ADDRESS);
+  expect(unknownWire).not.toContain('forged-');
+
+  const staleEvent: Record<string, unknown> = {
+    exception: { values: [{ type: (captured[1] as Error).name, value: (captured[1] as Error).message }] },
+    extra: {
+      walletDiagnostics: {
+        staleProofReason: `forged-${rawTipSecret}`,
+        raw: ADDRESS
+      }
+    }
+  };
+  scrubEvent(staleEvent, { originalException: captured[1] });
+  expect(staleEvent.extra).toEqual({
+    walletDiagnostics: expect.objectContaining({
+      staleProofReason: 'retract_failed',
+      staleProofPhase: 'after_gate',
+      staleProofReexecutions: '1',
+      staleProofPace: 'over_48s'
+    })
+  });
+  const staleWire = JSON.stringify(staleEvent);
+  expect(staleWire).not.toContain(rawTipSecret);
+  expect(staleWire).not.toContain(ADDRESS);
+  expect(staleWire).not.toContain('forged-');
+});
+
+it('emits only closed vault-shortfall diagnostics and applies feeBalanceUnknownReason fallback on consume', async () => {
+  initCrashReporting();
+  const rawError = new Error(`assertion failed with error code: 644413868907058392 for ${ADDRESS} amount 99999`);
+  annotateVaultShortfall(rawError, {
+    vaultShortfallKind: 'unavailable',
+    vaultBalanceState: 'unavailable',
+    hasPendingSend: 'no',
+    consumeNoteCount: 'one'
+  });
+  observeProposalCreateRejection(rawError, 'consume_notes');
+  annotateCrash(rawError, { proposalStep: 'proposal_create' });
+  reportTransactionFailure({
+    type: 'consume',
+    stage: 'creating-proposal',
+    entryPoint: 'swap_settlement',
+    feeAdmission: 'balance_unknown',
+    feeBalanceUnknownReason: 'lock_busy',
+    error: rawError
+  });
+
+  await flushMicrotasks();
+  expect(captured).toHaveLength(1);
+  const event: Record<string, unknown> = {
+    exception: { values: [{ type: (captured[0] as Error).name, value: (captured[0] as Error).message }] },
+    extra: {
+      walletDiagnostics: {
+        vaultShortfallKind: `forged-${ADDRESS}`,
+        rawAmount: '99999'
+      }
+    }
+  };
+  scrubEvent(event, { originalException: captured[0] });
+  expect(event.extra).toEqual({
+    walletDiagnostics: expect.objectContaining({
+      proposalCreateApi: 'consume_notes',
+      proposalCreateFamily: 'vault_shortfall',
+      vaultShortfallKind: 'unavailable',
+      vaultBalanceState: 'lock_busy',
+      hasPendingSend: 'no',
+      consumeNoteCount: 'one'
+    })
+  });
+  const wire = JSON.stringify(event);
+  expect(wire).not.toContain(ADDRESS);
+  expect(wire).not.toContain('99999');
+  expect(wire).not.toContain('forged-');
+});
+
+it('retains vault-shortfall diagnostics on wording-only, identity-only, bare-code, and unannotated consume reports', async () => {
+  initCrashReporting();
+  const wording = new Error('the amount of the asset in the vault is less than the amount to remove');
+  annotateVaultShortfall(wording, {
+    vaultShortfallKind: 'send_asset',
+    vaultBalanceState: 'sufficient_reserve',
+    hasPendingSend: 'yes',
+    consumeNoteCount: 'not_applicable'
+  });
+  reportTransactionFailure({ type: 'send', stage: 'creating-proposal', error: wording });
+
+  const bareCode = new Error('code 644413868907058392');
+  annotateVaultShortfall(bareCode, {
+    vaultShortfallKind: 'fee_asset',
+    vaultBalanceState: 'below_base_fee',
+    hasPendingSend: 'no',
+    consumeNoteCount: 'not_applicable'
+  });
+  reportTransactionFailure({ type: 'swap', stage: 'creating-proposal', error: bareCode });
+
+  const identityOnly = new Error('ERR_VAULT_FUNGIBLE_ASSET_AMOUNT_LESS_THAN_AMOUNT_TO_WITHDRAW');
+  annotateVaultShortfall(identityOnly, {
+    vaultShortfallKind: 'split_slot',
+    vaultBalanceState: 'sufficient_reserve',
+    hasPendingSend: 'no',
+    consumeNoteCount: 'not_applicable'
+  });
+  reportTransactionFailure({ type: 'send', stage: 'creating-proposal', error: identityOnly });
+
+  const unannotatedConsume = new Error('assertion failed with error code: 644413868907058392');
+  reportTransactionFailure({
+    type: 'consume',
+    stage: 'creating-proposal',
+    entryPoint: 'swap_settlement',
+    feeAdmission: 'balance_unknown',
+    feeBalanceUnknownReason: 'lock_busy',
+    error: unannotatedConsume
+  });
+
+  const staleReasonConsume = new Error('assertion failed with error code: 644413868907058392');
+  reportTransactionFailure({
+    type: 'consume',
+    stage: 'creating-proposal',
+    entryPoint: 'swap_settlement',
+    feeAdmission: 'known_sufficient',
+    feeBalanceUnknownReason: 'lock_busy',
+    error: staleReasonConsume
+  });
+
+  reportTransactionFailure({
+    type: 'consume',
+    stage: 'creating-proposal',
+    entryPoint: 'claim',
+    feeAdmission: 'balance_unknown',
+    feeBalanceUnknownReason: 'lock_busy',
+    error: 'assertion failed with error code: 644413868907058392'
+  });
+
+  await flushMicrotasks();
+  expect(captured).toHaveLength(6);
+
+  const scrub = (err: Error) => {
+    const ev: Record<string, unknown> = {
+      exception: { values: [{ type: err.name, value: err.message }] },
+      extra: { walletDiagnostics: {} }
+    };
+    scrubEvent(ev, { originalException: err });
+    return (ev.extra as { walletDiagnostics: Record<string, unknown> }).walletDiagnostics;
+  };
+  expect(scrub(captured[0] as Error)).toMatchObject({
+    vaultShortfallKind: 'send_asset',
+    vaultBalanceState: 'sufficient_reserve',
+    hasPendingSend: 'yes',
+    consumeNoteCount: 'not_applicable'
+  });
+  expect(scrub(captured[1] as Error)).toMatchObject({
+    vaultShortfallKind: 'fee_asset',
+    vaultBalanceState: 'below_base_fee',
+    hasPendingSend: 'no',
+    consumeNoteCount: 'not_applicable'
+  });
+  expect(scrub(captured[2] as Error)).toMatchObject({
+    vaultShortfallKind: 'split_slot',
+    vaultBalanceState: 'sufficient_reserve',
+    hasPendingSend: 'no',
+    consumeNoteCount: 'not_applicable'
+  });
+  expect(scrub(captured[3] as Error)).toMatchObject({
+    vaultShortfallKind: 'unavailable',
+    vaultBalanceState: 'lock_busy',
+    hasPendingSend: 'unavailable',
+    consumeNoteCount: 'unavailable'
+  });
+  expect(scrub(captured[4] as Error)).not.toHaveProperty('vaultBalanceState');
+  expect(scrub(captured[5] as Error)).toMatchObject({
+    vaultShortfallKind: 'unavailable',
+    vaultBalanceState: 'lock_busy',
+    hasPendingSend: 'unavailable',
+    consumeNoteCount: 'unavailable'
+  });
+});
+
+it('emits closed state-conflict, preflight-sync, and tx_guardian subtype fields at the wire boundary', async () => {
+  initCrashReporting();
+  const rawSecret = '0x' + 'ab'.repeat(32);
+  reportTransactionFailure({
+    type: 'replace-hot-key',
+    stage: 'submitting',
+    concurrentActiveTx: 'same_note',
+    recentStateConflict: 'same_account',
+    error: new Error(
+      `failed to submit proven transaction: grpc request failed for submit_proven_transaction: invalid request parameters (transaction conflicts with current state: initial account commitment ${rawSecret} does not match the current commitment ${rawSecret} for account ${ADDRESS})`
+    )
+  });
+  reportTransactionFailure({
+    type: 'switch-guardian',
+    stage: 'syncing',
+    reason: 'queued_expired',
+    lastDeferral: 'preflight_sync_failed',
+    preflightSync: 'threw',
+    preflightSyncErrorClass: 'timeout'
+  });
+  await flushMicrotasks();
+  expect(captured).toHaveLength(2);
+
+  const conflictEvent: Record<string, unknown> = {
+    exception: { values: [{ type: (captured[0] as Error).name, value: (captured[0] as Error).message }] },
+    extra: { walletDiagnostics: { stateConflictKind: `forged-${rawSecret}` } }
+  };
+  scrubEvent(conflictEvent, { originalException: captured[0] });
+  expect(conflictEvent.extra).toEqual({
+    walletDiagnostics: expect.objectContaining({
+      stateConflictKind: 'account_state',
+      concurrentActiveTx: 'same_note',
+      recentStateConflict: 'same_account',
+      securityChange: 'replace-hot-key'
+    })
+  });
+  const conflictWire = JSON.stringify(conflictEvent);
+  expect(conflictWire).not.toContain(rawSecret);
+  expect(conflictWire).not.toContain(ADDRESS);
+  expect(conflictWire).not.toContain('forged-');
+
+  const syncEvent: Record<string, unknown> = {
+    exception: { values: [{ type: (captured[1] as Error).name, value: (captured[1] as Error).message }] },
+    extra: { walletDiagnostics: { preflightSyncErrorClass: `forged-${rawSecret}` } }
+  };
+  scrubEvent(syncEvent, { originalException: captured[1] });
+  expect(syncEvent.extra).toEqual({
+    walletDiagnostics: expect.objectContaining({
+      preflightSync: 'threw',
+      preflightSyncErrorClass: 'timeout',
+      securityChange: 'switch-guardian'
+    })
+  });
+  expect(JSON.stringify(syncEvent)).not.toContain('forged-');
+});
+
+it('emits only closed kernelProgramSubcause and kernelProgramEvent diagnostics and redacts raw text at the wire boundary', async () => {
+  initCrashReporting();
+  const rawSecret = '0x' + 'cd'.repeat(32);
+  reportTransactionFailure({
+    type: 'execute',
+    stage: 'sending',
+    error: new Error(
+      `Offscreen call 'guardianPipeline' failed: failed to execute transaction: transaction execution failed: failed to execute transaction kernel program:\n  x assertion failed with error message: leaked ${rawSecret} from ${ADDRESS}`
+    )
+  });
+  await flushMicrotasks();
+  expect(captured).toHaveLength(1);
+
+  const kernelEvent: Record<string, unknown> = {
+    exception: { values: [{ type: (captured[0] as Error).name, value: (captured[0] as Error).message }] },
+    extra: {
+      walletDiagnostics: {
+        kernelProgramSubcause: `forged-${rawSecret}`,
+        kernelProgramEvent: `forged-${ADDRESS}`
+      }
+    }
+  };
+  scrubEvent(kernelEvent, { originalException: captured[0] });
+  expect(kernelEvent.extra).toEqual({
+    walletDiagnostics: expect.objectContaining({
+      kernelProgramSubcause: 'assertion_with_message',
+      kernelProgramEvent: 'none'
+    })
+  });
+  const wire = JSON.stringify(kernelEvent);
+  expect(wire).not.toContain(rawSecret);
+  expect(wire).not.toContain(ADDRESS);
+  expect(wire).not.toContain('forged-');
+
+  const annotated = new Error('failed to execute transaction: failed to execute transaction kernel program: unknown');
+  annotateKernelProgram(annotated, {
+    kernelProgramSubcause: 'event_note_storage',
+    kernelProgramEvent: 'note_before_created'
+  });
+  reportTransactionFailure({ type: 'consume', stage: 'sending', error: annotated });
+  await flushMicrotasks();
+  expect(captured).toHaveLength(2);
+  const annotatedEvent: Record<string, unknown> = {
+    exception: { values: [{ type: (captured[1] as Error).name, value: (captured[1] as Error).message }] },
+    extra: { walletDiagnostics: {} }
+  };
+  scrubEvent(annotatedEvent, { originalException: captured[1] });
+  expect(annotatedEvent.extra).toEqual({
+    walletDiagnostics: expect.objectContaining({
+      kernelProgramSubcause: 'event_note_storage',
+      kernelProgramEvent: 'note_before_created'
+    })
+  });
+});

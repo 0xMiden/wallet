@@ -1,8 +1,9 @@
 import { act, renderHook } from '@testing-library/react';
 
+import { OneClickHttpError } from 'lib/one-click/client';
 import type { OneClickAsset, OneClickQuoteRequest, OneClickQuoteResponse } from 'lib/one-click/types';
 
-import { nearIntentsQuoteExpired, useNearIntentsQuote } from './useNearIntentsQuote';
+import { nearIntentsQuoteExpired, quoteFailureCategory, useNearIntentsQuote } from './useNearIntentsQuote';
 
 const ethereum: OneClickAsset = {
   assetId: 'nep141:eth-usdc',
@@ -191,5 +192,18 @@ describe('nearIntentsQuoteExpired', () => {
     const malformed = response('malformed', 'bad');
     malformed.quoteRequest.dry = false;
     expect(nearIntentsQuoteExpired(malformed, now)).toBe(true);
+  });
+});
+
+describe('quoteFailureCategory', () => {
+  it.each([
+    ['no_liquidity HTTP error', new OneClickHttpError(400, 'no_liquidity'), 'no_liquidity'],
+    ['invalid_recipient HTTP error', new OneClickHttpError(400, 'invalid_recipient'), 'invalid_recipient'],
+    ['429 HTTP error', new OneClickHttpError(429), 'http_refused'],
+    ['503 HTTP error', new OneClickHttpError(503), 'upstream'],
+    ['generic Error', new Error('boom'), 'other'],
+    ['non-HTTP error with code', Object.assign(new Error('none'), { code: 'no_liquidity' }), 'other']
+  ] as const)('maps %s to %s', (_label, error, expected) => {
+    expect(quoteFailureCategory(error)).toBe(expected);
   });
 });

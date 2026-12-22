@@ -21,7 +21,15 @@ import {
 import { resolveTelemetryContext } from './context';
 import { captureCrash } from './crash';
 import { annotateCrash, snapshotCrashDiagnostics } from './crash-diagnostics';
+import { annotateKernelProgram } from './kernel-program-diagnostics';
 import assertions from './protocol-assertions.json';
+import {
+  annotateTerminalReport,
+  bucketDeferralCount,
+  headOfLineAgeBucketOf,
+  headOfLineStageOf,
+  snapshotTerminalReport
+} from './terminal-report-diagnostics';
 import {
   ACCOUNT_AUTH_CODES,
   AUTH_LAYOUTS,
@@ -65,6 +73,7 @@ import {
   SUBMIT_HIDDEN_ANSWERS,
   SUBMIT_LEG_BUCKETS,
   SUBMIT_NODE_ERRORS,
+  submitRejectedNodeError,
   SUBMIT_UNKNOWN_OUTCOME_STATUSES,
   type TransactionFailure
 } from './transaction-failure';
@@ -1924,6 +1933,19 @@ describe('an SDK execution failure with no assertion code', () => {
     });
     expect(await reportedMessage()).toContain('; transaction_execution_failed; cause block_after_reference. ');
   });
+
+  it('still names request_note_consumed carried by a later link under an RPC error wrapper', async () => {
+    reportTransactionFailure({
+      type: 'consume',
+      stage: 'creating-proposal',
+      error: new Error("Offscreen call 'guardianPipeline' failed: failed to execute transaction: RPC error", {
+        cause: new Error(
+          `failed to execute transaction: invalid transaction request: note with details commitment ${NOTE_COMMITMENT} has already been consumed`
+        )
+      })
+    });
+    expect(await reportedMessage()).toContain('; transaction_execution_failed; cause request_note_consumed. ');
+  });
 });
 
 // BREAD-WALLET-T: a dApp transaction failed a check whose code was public, but the table held only the protocol and
@@ -2078,6 +2100,51 @@ describe('the never-committed verdict', () => {
     expect(message).toContain(
       '; point node_verdict; never_committed; rule expired; prior transaction_execution_failed; cause fetch_inputs; proof wait over_half_window. authentication'
     );
+    expectNoTransactionData(message);
+  });
+
+  it('emits proof wait once when a prior submit refusal already reported expiry and wait inputs exist', async () => {
+    const priorError = new Error(
+      `failed to submit proven transaction: RPC error: grpc request failed for submit_proven_transaction: invalid request parameters (transaction expired): status: 'invalid request parameters (transaction expired)', self: "tx ${TX_ID} for ${ACCOUNT}"`
+    );
+    reportTransactionFailure({
+      point: 'node_verdict',
+      type: 'send',
+      stage: 'submitting',
+      reason: 'never_committed',
+      neverCommittedRule: 'expired',
+      priorError,
+      proofWaitBlocks: 700,
+      expiryWindowBlocks: 600
+    });
+
+    const message = await reportedMessage();
+    expect(message).toContain(
+      '; point node_verdict; never_committed; rule expired; prior submit_rejected; endpoint submit_proven_transaction; grpc invalid_argument; node expired; proof wait past_window. authentication'
+    );
+    expect(message.match(/proof wait/g)).toHaveLength(1);
+    expect(message).not.toContain('proof wait unavailable');
+    expectNoTransactionData(message);
+  });
+
+  it('emits proof wait unavailable once when a prior submit refusal reported expiry without wait inputs', async () => {
+    const priorError = new Error(
+      `failed to submit proven transaction: RPC error: grpc request failed for submit_proven_transaction: invalid request parameters (transaction expired): status: 'invalid request parameters (transaction expired)', self: "tx ${TX_ID} for ${ACCOUNT}"`
+    );
+    reportTransactionFailure({
+      point: 'node_verdict',
+      type: 'send',
+      stage: 'submitting',
+      reason: 'never_committed',
+      neverCommittedRule: 'expired',
+      priorError
+    });
+
+    const message = await reportedMessage();
+    expect(message).toContain(
+      '; point node_verdict; never_committed; rule expired; prior submit_rejected; endpoint submit_proven_transaction; grpc invalid_argument; node expired; proof wait unavailable. authentication'
+    );
+    expect(message.match(/proof wait/g)).toHaveLength(1);
     expectNoTransactionData(message);
   });
 
@@ -2398,6 +2465,47 @@ describe('every identity the reporter coins sits in a documented list', () => {
   });
 
   it.each([
+    [
+      'unverified imported proof',
+      'ConsumeNoteNotAuthenticatedError',
+      'consume_notes_note_not_authenticated',
+      (noteId: string) =>
+        `consume_notes: note ${noteId} could not be authenticated: its inclusion proof was imported but the local store could not verify it against the chain even after a sync`
+    ],
+    [
+      'missing inclusion proof to pin',
+      'ConsumeNoteNotAuthenticatedError',
+      'consume_notes_note_not_authenticated',
+      (noteId: string) =>
+        `consume_notes: note ${noteId} could not be authenticated: the local store holds no inclusion proof to pin it with`
+    ],
+    [
+      'legacy missing consume note',
+      'LegacyConsumeNotesNoteMissingError',
+      'consume_notes_legacy_note_missing',
+      (noteId: string) => `consume_notes legacy verification: note not found in local store: ${noteId}`
+    ]
+  ])('reports %s as unknown without leaking its note id', async (_label, name, code, buildMessage) => {
+    const canaryNoteId = '0x0123abcd0123abcd';
+    const error = Object.assign(new Error(buildMessage(canaryNoteId)), { name, code });
+    reportTransactionFailure({
+      type: 'consume',
+      stage: 'creating-proposal',
+      entryPoint: 'swap_settlement',
+      lastDeferral: 'guardian_backpressure',
+      error
+    });
+    const message = await reportedMessage();
+    expect(reportedIdentity(message)).toBe('unknown');
+    expect(message).toContain('; point pipeline; unknown; thrown error. authentication');
+    expect(message).not.toContain('; storage.');
+    expect(message).not.toContain(canaryNoteId);
+    expect(message).not.toContain('local store');
+    expect(message).not.toContain('could not be authenticated');
+    expect(documentedIdentity(reportedIdentity(message))).toBe(true);
+  });
+
+  it.each([
     ['alone', () => new Error('assertion failed with error code: 15404814807981965102')],
     [
       'inside a Guardian 5xx',
@@ -2603,4 +2711,391 @@ it('carriesIOSPerCallBridgeDiagnosticWithoutPrivateFields', () => {
     reownPublished: 'unobserved'
   });
   expect(JSON.stringify(snapshotCrashDiagnostics(report))).not.toContain('private-topic');
+});
+
+describe('state-conflict, authentication_failed, preflight_sync_failed, and tx_guardian subtype diagnostics', () => {
+  const refused = (endpoint: string, kind: string) =>
+    new Error(`failed to submit proven transaction: grpc request failed for ${endpoint}: ${kind}`);
+
+  it('classifies stateConflictKind strictly from fixed node wording and preserves the Sentry message', async () => {
+    const cases: Array<[string, string]> = [
+      [
+        `invalid request parameters (transaction conflicts with current state: initial account commitment 0x${'aa'.repeat(32)} does not match the current commitment 0x${'bb'.repeat(32)} for account ${ACCOUNT})`,
+        'account_state'
+      ],
+      [
+        `invalid request parameters (transaction conflicts with current state: note with nullifier 0x${'cc'.repeat(32)} is already spent)`,
+        'note_nullifier'
+      ],
+      [
+        `invalid request parameters (transaction conflicts with current state: uncategorized node detail for ${ACCOUNT})`,
+        'unknown'
+      ]
+    ];
+    for (const [kind, expected] of cases) {
+      jest.mocked(captureCrash).mockClear();
+      reportTransactionFailure({
+        type: 'consume',
+        stage: 'submitting',
+        entryPoint: 'arcade_gc_purchase',
+        concurrentActiveTx: 'same_note',
+        recentStateConflict: 'same_note',
+        error: refused('submit_proven_transaction', kind)
+      });
+      const report = jest.mocked(captureCrash).mock.calls.at(-1)?.[0] as Error;
+      expect(report.message).toContain(
+        '; point pipeline; submit_rejected; endpoint submit_proven_transaction; grpc invalid_argument; node state_conflict. authentication'
+      );
+      expect(snapshotCrashDiagnostics(report)).toEqual({
+        stateConflictKind: expected,
+        concurrentActiveTx: 'same_note',
+        recentStateConflict: 'same_note',
+        submitHidden: 'unavailable',
+        submitLeg: 'unavailable'
+      });
+      expectNoTransactionData(report.message);
+      expectNoTransactionData(JSON.stringify(snapshotCrashDiagnostics(report)));
+    }
+  });
+
+  it('attaches concurrentActiveTx and recentStateConflict without stateConflictKind on authentication_failed', () => {
+    reportTransactionFailure({
+      type: 'consume',
+      stage: 'submitting',
+      entryPoint: 'arcade_gc_purchase',
+      concurrentActiveTx: 'other_account_tx',
+      recentStateConflict: 'same_account',
+      error: refused(
+        'submit_proven_transaction',
+        `invalid request parameters (failed to authenticate transaction: signature over ${TX_ID} rejected)`
+      )
+    });
+    const report = jest.mocked(captureCrash).mock.calls.at(-1)?.[0] as Error;
+    expect(report.message).toContain('node authentication_failed');
+    expect(snapshotCrashDiagnostics(report)).toEqual({
+      concurrentActiveTx: 'other_account_tx',
+      recentStateConflict: 'same_account',
+      submitHidden: 'unavailable',
+      submitLeg: 'unavailable'
+    });
+  });
+
+  it('ignores stateConflictKind, concurrentActiveTx, and recentStateConflict on unrelated failures', () => {
+    reportTransactionFailure({
+      type: 'send',
+      stage: 'submitting',
+      concurrentActiveTx: 'same_note',
+      recentStateConflict: 'same_note',
+      error: refused('submit_proven_transaction', 'invalid request parameters (transaction expired)')
+    });
+    const report = jest.mocked(captureCrash).mock.calls.at(-1)?.[0] as Error;
+    expect(snapshotCrashDiagnostics(report)).toEqual({
+      submitHidden: 'unavailable',
+      submitLeg: 'unavailable'
+    });
+  });
+
+  it('emits tx_guardian securityChange outside proposal_create without splitting the message', () => {
+    const error = refused(
+      'submit_proven_transaction',
+      `invalid request parameters (transaction conflicts with current state: note with nullifier 0x${'dd'.repeat(32)} already consumed)`
+    );
+    for (const guardianType of [
+      'switch-guardian',
+      'replace-hot-key',
+      'switch-signature-scheme',
+      'update-procedure-threshold'
+    ] as const) {
+      reportTransactionFailure({
+        type: guardianType,
+        stage: 'submitting',
+        concurrentActiveTx: 'none',
+        recentStateConflict: 'none',
+        error
+      });
+      const report = jest.mocked(captureCrash).mock.calls.at(-1)?.[0] as Error;
+      expect(report.message).toContain('Transaction failed: tx_guardian; stage submitting;');
+      expect(snapshotCrashDiagnostics(report)).toEqual({
+        stateConflictKind: 'note_nullifier',
+        concurrentActiveTx: 'none',
+        recentStateConflict: 'none',
+        securityChange: guardianType,
+        submitHidden: 'unavailable',
+        submitLeg: 'unavailable'
+      });
+    }
+  });
+
+  it('emits preflightSyncErrorClass only when queued_expired and preflightSync === threw', () => {
+    reportTransactionFailure({
+      type: 'switch-guardian',
+      stage: 'syncing',
+      reason: 'queued_expired',
+      lastDeferral: 'preflight_sync_failed',
+      preflightSync: 'threw',
+      preflightSyncErrorClass: 'grpc'
+    });
+    const threwReport = jest.mocked(captureCrash).mock.calls.at(-1)?.[0] as Error;
+    expect(snapshotCrashDiagnostics(threwReport)).toEqual({
+      preflightSync: 'threw',
+      preflightSyncErrorClass: 'grpc',
+      securityChange: 'switch-guardian'
+    });
+
+    reportTransactionFailure({
+      type: 'send',
+      stage: 'syncing',
+      reason: 'queued_expired',
+      lastDeferral: 'preflight_sync_failed',
+      preflightSync: 'entered',
+      preflightSyncErrorClass: 'grpc'
+    });
+    const enteredReport = jest.mocked(captureCrash).mock.calls.at(-1)?.[0] as Error;
+    expect(snapshotCrashDiagnostics(enteredReport)).toEqual({
+      preflightSync: 'entered'
+    });
+  });
+
+  it('keeps submitRejectedNodeError aligned with failureIdentity precedence', () => {
+    const rawRefusal = refused(
+      'submit_proven_transaction',
+      `invalid request parameters (transaction conflicts with current state: note with nullifier 0x${'ee'.repeat(32)} already spent)`
+    );
+    expect(submitRejectedNodeError(rawRefusal)).toBe('state_conflict');
+
+    const guardianRefusal = Object.assign(new Error(rawRefusal.message), {
+      name: 'GuardianHttpError',
+      status: 409,
+      code: 'conflict_pending_proposal'
+    });
+    expect(submitRejectedNodeError(guardianRefusal)).toBeUndefined();
+
+    const killedRefusal = new Error(rawRefusal.message, {
+      cause: new OperationAbortedError('op-kill', 'deadline')
+    });
+    expect(submitRejectedNodeError(killedRefusal)).toBeUndefined();
+
+    const indefiniteRefusal = new Error(
+      `submission of transaction tx-1 came back without a definite outcome: ${rawRefusal.message}`
+    );
+    expect(submitRejectedNodeError(indefiniteRefusal)).toBeUndefined();
+  });
+});
+
+describe('kernel-program subcause diagnostics', () => {
+  it.each([
+    [
+      'tx_dapp offscreen',
+      {
+        type: 'execute' as const,
+        stage: 'sending' as const,
+        error: new Error(
+          "Offscreen call 'guardianPipeline' failed: failed to execute transaction: transaction execution failed: failed to execute transaction kernel program:\n  x assertion failed with error message: private dapp secret"
+        )
+      },
+      'tx_dapp',
+      { kernelProgramSubcause: 'assertion_with_message', kernelProgramEvent: 'none' }
+    ],
+    [
+      'tx_send inline',
+      {
+        type: 'send' as const,
+        stage: 'executing' as const,
+        error: new Error(
+          'failed to execute transaction: transaction execution failed: failed to execute transaction kernel program:\n  x operand stack depth 32 exceeds the maximum of 16'
+        )
+      },
+      'tx_send',
+      { kernelProgramSubcause: 'stack_depth_limit', kernelProgramEvent: 'none' }
+    ],
+    [
+      'tx_dapp creating_proposal',
+      {
+        type: 'execute' as const,
+        stage: 'creating-proposal' as const,
+        error: new Error(
+          "failed to execute transaction: transaction execution failed: failed to execute transaction kernel program:\n  x error during processing of event 'miden::protocol::auth::request' (ID: 42)\n  `-> failed to construct transaction summary"
+        )
+      },
+      'tx_dapp',
+      { kernelProgramSubcause: 'event_summary_build', kernelProgramEvent: 'signer_request' }
+    ],
+    [
+      'tx_receive offscreen',
+      {
+        type: 'consume' as const,
+        stage: 'sending' as const,
+        error: new Error(
+          "Offscreen call 'guardianPipeline' failed: failed to execute transaction: transaction execution failed: failed to execute transaction kernel program:\n  x error during processing of event 'miden::protocol::account::before_foreign_load' (ID: 77)\n  `-> failed to get inputs for foreign account 0xdeadbeef from data store at reference block 5"
+        )
+      },
+      'tx_receive',
+      { kernelProgramSubcause: 'event_foreign_account_inputs', kernelProgramEvent: 'account_before_foreign_load' }
+    ]
+  ])(
+    'attaches closed kernel-program diagnostics for %s without mutating the message',
+    (_label, failure, operation, expected) => {
+      jest.mocked(captureCrash).mockClear();
+      reportTransactionFailure(failure);
+      const report = jest.mocked(captureCrash).mock.calls[0]?.[0] as Error;
+      expect(report.message).toContain(`${operation};`);
+      expect(report.message).toContain(
+        '; point pipeline; transaction_execution_failed; cause kernel_program. authentication'
+      );
+      expect(report.message).not.toContain('private dapp secret');
+      expect(report.message).not.toContain('0xdeadbeef');
+      expect(snapshotCrashDiagnostics(report)).toEqual(expected);
+    }
+  );
+
+  it('prefers the root IPC kernel-program annotation and drops forged annotations outside kernel_program', () => {
+    const ipcError = new Error('failed to execute transaction: failed to execute transaction kernel program: unknown');
+    annotateKernelProgram(ipcError, {
+      kernelProgramSubcause: 'event_note_advice',
+      kernelProgramEvent: 'note_before_created'
+    });
+    jest.mocked(captureCrash).mockClear();
+    reportTransactionFailure({ type: 'consume', stage: 'sending', error: ipcError });
+    expect(snapshotCrashDiagnostics(jest.mocked(captureCrash).mock.calls[0]?.[0])).toEqual({
+      kernelProgramSubcause: 'event_note_advice',
+      kernelProgramEvent: 'note_before_created'
+    });
+
+    const nonKernel = new Error('failed to execute transaction: invalid transaction request');
+    annotateKernelProgram(nonKernel, { kernelProgramSubcause: 'divide_by_zero', kernelProgramEvent: 'none' });
+    jest.mocked(captureCrash).mockClear();
+    reportTransactionFailure({ type: 'send', stage: 'executing', error: nonKernel });
+    expect(snapshotCrashDiagnostics(jest.mocked(captureCrash).mock.calls[0]?.[0])).not.toHaveProperty(
+      'kernelProgramSubcause'
+    );
+
+    jest.mocked(captureCrash).mockClear();
+    reportTransactionFailure({ type: 'send', stage: 'executing', reason: 'user_cancelled', error: ipcError });
+    expect(snapshotCrashDiagnostics(jest.mocked(captureCrash).mock.calls[0]?.[0])).not.toHaveProperty(
+      'kernelProgramSubcause'
+    );
+  });
+
+  it('buckets deferral counts and head-of-line ages and enforces terminal-report invariants', () => {
+    expect(bucketDeferralCount(undefined)).toBe('unavailable');
+    expect(bucketDeferralCount(0)).toBe('unavailable');
+    expect(bucketDeferralCount(-1)).toBe('unavailable');
+    expect(bucketDeferralCount(1.5)).toBe('unavailable');
+    expect(bucketDeferralCount(1)).toBe('1');
+    expect(bucketDeferralCount(2)).toBe('2_to_3');
+    expect(bucketDeferralCount(3)).toBe('2_to_3');
+    expect(bucketDeferralCount(4)).toBe('4_to_9');
+    expect(bucketDeferralCount(9)).toBe('4_to_9');
+    expect(bucketDeferralCount(10)).toBe('10_or_more');
+    expect(bucketDeferralCount(42)).toBe('10_or_more');
+
+    const nowMs = 100_000_000;
+    const atAge = (ms: number) => (nowMs - ms) / 1000;
+    expect(headOfLineAgeBucketOf(undefined, nowMs)).toBe('unavailable');
+    expect(headOfLineAgeBucketOf(-1, nowMs)).toBe('unavailable');
+    expect(headOfLineAgeBucketOf(Number.NaN, nowMs)).toBe('unavailable');
+    expect(headOfLineAgeBucketOf(atAge(-1), nowMs)).toBe('unavailable');
+    expect(headOfLineAgeBucketOf(atAge(0), nowMs)).toBe('under_30m');
+    expect(headOfLineAgeBucketOf(atAge(1_799_999), nowMs)).toBe('under_30m');
+    expect(headOfLineAgeBucketOf(atAge(1_800_000), nowMs)).toBe('30m_to_1h');
+    expect(headOfLineAgeBucketOf(atAge(3_599_999), nowMs)).toBe('30m_to_1h');
+    expect(headOfLineAgeBucketOf(atAge(3_600_000), nowMs)).toBe('1h_to_6h');
+    expect(headOfLineAgeBucketOf(atAge(21_599_999), nowMs)).toBe('1h_to_6h');
+    expect(headOfLineAgeBucketOf(atAge(21_600_000), nowMs)).toBe('6h_to_24h');
+    expect(headOfLineAgeBucketOf(atAge(86_399_999), nowMs)).toBe('6h_to_24h');
+    expect(headOfLineAgeBucketOf(atAge(86_400_000), nowMs)).toBe('over_24h');
+    expect(headOfLineAgeBucketOf(atAge(90_000_000), nowMs)).toBe('over_24h');
+
+    expect(headOfLineStageOf(undefined)).toBe('unknown');
+    expect(headOfLineStageOf('creating-proposal')).toBe('creating_proposal');
+    expect(headOfLineStageOf('signing-proposal')).toBe('signing_proposal');
+    expect(headOfLineStageOf('constructor')).toBe('unavailable');
+
+    const mixedNone = new Error('mixed-none');
+    annotateTerminalReport(mixedNone, {
+      queueSighting: 'not_reached',
+      headOfLineType: 'tx_send',
+      headOfLineStatus: 'none',
+      headOfLineStage: 'syncing',
+      headOfLineAgeBucket: 'under_30m'
+    });
+    expect(snapshotTerminalReport(mixedNone)).toEqual({ queueSighting: 'not_reached' });
+
+    const wrongSighting = new Error('wrong-sighting');
+    annotateTerminalReport(wrongSighting, {
+      queueSighting: 'selected',
+      headOfLineType: 'tx_send',
+      headOfLineStatus: 'queued',
+      headOfLineStage: 'syncing',
+      headOfLineAgeBucket: 'under_30m',
+      queueLoopIdleReason: 'lock_held'
+    });
+    expect(snapshotTerminalReport(wrongSighting)).toEqual({ queueSighting: 'selected' });
+
+    const validNever = new Error('valid-never');
+    annotateTerminalReport(validNever, {
+      queueSighting: 'never',
+      queueLoopIdleReason: 'no_prior_lap'
+    });
+    expect(snapshotTerminalReport(validNever)).toEqual({
+      queueSighting: 'never',
+      queueLoopIdleReason: 'no_prior_lap'
+    });
+
+    const hostile = {};
+    Object.defineProperty(hostile, 'backpressureReason', {
+      enumerable: true,
+      get: () => 'conflict_pending_delta'
+    });
+    const hostileErr = new Error('hostile');
+    annotateTerminalReport(hostileErr, hostile);
+    expect(snapshotTerminalReport(hostileErr)).toBeUndefined();
+  });
+
+  it('attaches queued-expired backpressure, head-of-line, and loop-idle diagnostics without mutating the message', () => {
+    jest.mocked(captureCrash).mockClear();
+    reportTransactionFailure({
+      type: 'execute',
+      stage: 'creating-proposal',
+      reason: 'queued_expired',
+      lastDeferral: 'guardian_backpressure',
+      backpressureReason: 'conflict_pending_proposal',
+      deferralCount: '2_to_3',
+      queueAge: '1h_to_6h',
+      queueSighting: 'selected',
+      preflightSync: 'returned'
+    });
+    const bpReport = jest.mocked(captureCrash).mock.calls[0]?.[0] as Error;
+    expect(bpReport.message).toContain(
+      '; last deferral guardian_backpressure; queue age 1h_to_6h; queue sighting selected; sync attempt returned; queue hidden unavailable; point pipeline; queued_expired.'
+    );
+    expect(snapshotCrashDiagnostics(bpReport)).toEqual({
+      backpressureReason: 'conflict_pending_proposal',
+      deferralCount: '2_to_3',
+      queueSighting: 'selected',
+      preflightSync: 'returned'
+    });
+
+    jest.mocked(captureCrash).mockClear();
+    reportTransactionFailure({
+      type: 'send',
+      reason: 'stuck_reaped',
+      lastDeferral: 'guardian_backpressure',
+      backpressureReason: 'conflict_pending_delta',
+      deferralCount: '1',
+      queueSighting: 'not_reached',
+      headOfLine: {
+        type: 'tx_swap',
+        status: 'generating',
+        stage: 'creating_proposal',
+        ageBucket: 'over_24h'
+      },
+      queueLoopIdleReason: 'lock_held'
+    });
+    const nonExpired = snapshotCrashDiagnostics(jest.mocked(captureCrash).mock.calls[0]?.[0]);
+    expect(nonExpired).not.toHaveProperty('backpressureReason');
+    expect(nonExpired).not.toHaveProperty('deferralCount');
+    expect(nonExpired).not.toHaveProperty('headOfLineType');
+    expect(nonExpired).not.toHaveProperty('queueLoopIdleReason');
+  });
 });

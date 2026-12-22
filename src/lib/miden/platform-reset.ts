@@ -1,6 +1,7 @@
 import Dexie, { type Table } from 'dexie';
 
 import { getAccountsWriteQueue } from 'lib/miden/back/accounts-write-queue';
+import { discardPendingClaimLinksForWalletReplacement } from 'lib/miden/claim-links/pending-claim';
 import { MIDEN_NETWORK_NAME } from 'lib/miden-chain/networks-config';
 import { hasExtensionRuntime } from 'lib/platform';
 import { getStorageProvider } from 'lib/platform/storage-adapter';
@@ -87,10 +88,9 @@ async function finishResetInTurn(expectedNonce?: string, beforePendingReset?: ()
     const provider = getStorageProvider();
     await provider.set({ [PLATFORM_RESET_STORAGE_KEY]: { nonce } });
     const { lockForResetInTurn } = await import('lib/miden/back/actions');
-    await lockForResetInTurn();
     const { resetStorageDestructive } = await import('lib/miden/reset');
     const { keepEndpointOverride, targetNetwork, accessCode } = authorization.options;
-    await resetStorageDestructive({ keepEndpointOverride });
+    await resetStorageDestructive({ keepEndpointOverride, cleanupTimeoutMs: 600, beforeWipe: lockForResetInTurn });
     if (targetNetwork) {
       const { applyEndpointOverride, buildNetworkChoiceOverride } = await import('lib/miden-chain/effective-endpoints');
       await applyEndpointOverride(buildNetworkChoiceOverride(targetNetwork));
@@ -131,8 +131,10 @@ export async function requestExtensionReset(options: ExtensionResetOptions): Pro
     throw new Error('Extension page required');
   }
   const nonce = await authorizeExtensionReset(options);
-  if (!hasExtensionRuntime()) return;
-  await getStorageProvider().set({ [PLATFORM_RESET_STORAGE_KEY]: { nonce } });
+  const runtimeAvailable = hasExtensionRuntime();
+  if (runtimeAvailable) await getStorageProvider().set({ [PLATFORM_RESET_STORAGE_KEY]: { nonce } });
+  discardPendingClaimLinksForWalletReplacement();
+  if (!runtimeAvailable) return;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const sent = (async () => {
     const { request } = await import('lib/miden/front/client');

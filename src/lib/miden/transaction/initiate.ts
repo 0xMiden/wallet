@@ -24,7 +24,8 @@ import {
   getActiveOverride,
   getEffectiveNetworkName,
   hasCustomEndpointOverride,
-  isNoteTransportConfigured
+  isNoteTransportConfigured,
+  provenBadgeNetwork
 } from 'lib/miden-chain/effective-endpoints';
 import { cacheScope, getNativeAssetId } from 'lib/miden-chain/native-asset';
 import { nearIntentsEvmChainId } from 'lib/one-click/chains';
@@ -32,6 +33,7 @@ import { assertOneClickQuoteBinding } from 'lib/one-click/client';
 import { assertOneClickFundingDeadlineMatches } from 'lib/one-click/deadline';
 import type { AgglayerRecoveryConfig } from 'lib/remote-config/schema';
 import { sameGuardianEndpoint } from 'lib/settings/helpers';
+import { throwIfAborted } from 'lib/shared/abort';
 import { WalletAccount } from 'lib/shared/types';
 import type { ConsumeEntryPoint } from 'lib/telemetry/transaction-failure';
 import { isRecord } from 'lib/update/guards';
@@ -60,6 +62,7 @@ import {
   IConsumedAssetTotal,
   IConsumeMidenNameExtraInputs,
   IConsumeSwapSettleExtraInputs,
+  IMarketDepositExtraInputs,
   IMidenNameClaimLink,
   isLiveTransaction,
   ITransaction,
@@ -78,7 +81,8 @@ import {
   assertValidRecallBlocks,
   CalendarRecallReviewRequiredError,
   resolveSendReclaimHeight,
-  toNoteTypeString
+  toNoteTypeString,
+  toPersistedNoteType
 } from '../helpers';
 import { sameWalletAccountId } from '../sdk/helpers';
 import { withWasmClientLock } from '../sdk/miden-client';
@@ -86,6 +90,7 @@ import { isWasmClientPoisonedError } from '../sdk/wasm-client-poison';
 import {
   admitOutgoingTransaction,
   hasSpendingLimits,
+  type QueueCommitGuards,
   queueOutgoingTransaction,
   queueUnattributableCustomTransaction,
   resolveOutgoingSpendUsd,
@@ -93,6 +98,7 @@ import {
 } from '../spending-limits/queue';
 import { SpendingLimitAuthorization, SpendingLimitPriceUnavailableError } from '../spending-limits/types';
 import { ConsumableNote, NoteTypeEnum, NoteType as NoteTypeString } from '../types';
+import { unattendedClaimBackoffSec } from './claim-backoff';
 import {
   ClaimBelowFloorError,
   ClaimFeeContext,
@@ -265,24 +271,7 @@ export const initiateConsumeTransactionFromId = async (
     undefined,
     midenNameClaim
   );
-  if (dappOrigin !== undefined) await grantDappOrigin(committedId, dappOrigin);
   return committedId;
-};
-
-// One write, so a row the dedup answered with cannot become another transaction's holder between the check and the
-// grant. A fresh row already lists the origin from its insert.
-const grantDappOrigin = async (id: string, origin: string): Promise<void> => {
-  await Repo.db.transaction('rw', Repo.transactions, async () => {
-    const row = await Repo.transactions.where({ id }).first();
-    // A dApp transaction carries `heldNoteIds` whatever its type, since completion can re-type it as a consume.
-    if (row?.type !== 'consume' || row.heldNoteIds !== undefined) {
-      throw new Error(NOTE_HELD_BY_ANOTHER_TRANSACTION_ERROR);
-    }
-    if (row.dappOrigins?.includes(origin)) return;
-    await Repo.transactions.where({ id }).modify((dbTx: ITransaction) => {
-      dbTx.dappOrigins = [...(dbTx.dappOrigins ?? []), origin];
-    });
-  });
 };
 
 // NOTE: this used to take a `background` flag that routed Guardian auto-consume
@@ -649,7 +638,7 @@ export const noteClaimCoverage = async (
   // 2^(n-1)), capped at MAX_RETRY_BACKOFF_SEC. Counting lifetime failures -
   // not a sliding window - is what terminates the storm; see the policy note
   // on the constants below (#215, #313).
-  const backoffSec = Math.min(RETRY_COOLDOWN_SEC * 2 ** (failures.length - 1), MAX_RETRY_BACKOFF_SEC);
+  const backoffSec = unattendedClaimBackoffSec(failures.length);
   const backingOff =
     mostRecentFailed && nowSec - (mostRecentFailed.completedAt ?? mostRecentFailed.initiatedAt) < backoffSec
       ? mostRecentFailed
@@ -739,7 +728,9 @@ const queueConsumeRows = async (
   // caller read: a stale or older list can still name another trader's PSWAP order,
   // and consuming it fills that order from this account's balance (#2118).
   if (midenNameClaim === undefined && requiresOwnClaimableNotes(entryPoint)) {
-    const foreign = notes.filter(note => !isOwnClaimableNote(note)).map(note => note.id);
+    const foreign = notes
+      .filter(note => !isOwnClaimableNote(note) || note.swapOrder?.role === 'tip')
+      .map(note => note.id);
     if (foreign.length > 0) throw new ForeignNoteClaimRefusedError(foreign);
   }
 
@@ -805,6 +796,20 @@ const queueConsumeRows = async (
       }
     }
 
+    // Grant inside the same rw transaction as dedup so removeClaimMadeElsewhere cannot delete an adopted row in between.
+    const grantOrigin = async (id: string): Promise<void> => {
+      if (dappOrigin === undefined) return;
+      const row = await Repo.transactions.where({ id }).first();
+      // A dApp transaction carries `heldNoteIds` whatever its type, since completion can re-type it as a consume.
+      if (row?.type !== 'consume' || row.heldNoteIds !== undefined) {
+        throw new Error(NOTE_HELD_BY_ANOTHER_TRANSACTION_ERROR);
+      }
+      if (row.dappOrigins?.includes(dappOrigin)) return;
+      await Repo.transactions.where({ id }).modify((dbTx: ITransaction) => {
+        dbTx.dappOrigins = [...(dbTx.dappOrigins ?? []), dappOrigin];
+      });
+    };
+
     for (const note of notes) {
       const {
         rows: sameAccount,
@@ -812,6 +817,7 @@ const queueConsumeRows = async (
         backingOff
       } = await noteClaimCoverage(accountId, note.id, nowSec, rotationFunding);
       if (liveOrCompleted) {
+        await grantOrigin(liveOrCompleted.id);
         blockingId = blockingId ?? liveOrCompleted.id;
         coveringTxIdByNoteId.set(note.id, liveOrCompleted.id);
         if (midenNameClaim) {
@@ -829,13 +835,21 @@ const queueConsumeRows = async (
         // cooldown lets the existing row be picked on the next cycle instead of
         // making a deliberate tap look like it did nothing. Same reasoning as
         // `requeueFailedTransaction`, which clears it for the Failed-row path.
-        if (manualRetry && liveOrCompleted.status === ITransactionStatus.Queued && liveOrCompleted.nextEligibleAt) {
+        if (
+          manualRetry &&
+          liveOrCompleted.status === ITransactionStatus.Queued &&
+          (liveOrCompleted.nextEligibleAt ||
+            liveOrCompleted.unauthorizedRetryUntil !== undefined ||
+            liveOrCompleted.claimedElsewhereCheckUntil !== undefined)
+        ) {
           await Repo.transactions.where({ id: liveOrCompleted.id }).modify((dbTx: ITransaction) => {
             dbTx.nextEligibleAt = undefined;
             // Same reasoning as the cooldown above: a deliberate tap earns a
             // fresh unauthorized-retry budget, or the row stays terminal on its
             // next unauthorized failure however long the user waits.
             dbTx.unauthorizedRetryUntil = undefined;
+            // And a fresh Guardian-history check window for a multi-device claim retry.
+            dbTx.claimedElsewhereCheckUntil = undefined;
             // And the guardian backoff, so the tapped row's next requeue waits its arm's base cooldown (#1223).
             dbTx.requeueStreak = undefined;
           });
@@ -846,6 +860,7 @@ const queueConsumeRows = async (
       // Unlike a claim above, a tap leaves the dApp transaction's own backoff alone: it is not a retry of that row.
       const dappTransactionId = heldByDappTransaction.get(note.id);
       if (dappTransactionId !== undefined) {
+        await grantOrigin(dappTransactionId);
         blockingId = blockingId ?? dappTransactionId;
         coveringTxIdByNoteId.set(note.id, dappTransactionId);
         continue;
@@ -856,6 +871,7 @@ const queueConsumeRows = async (
       // tap must always queue a fresh attempt rather than be throttled by the
       // auto-consume backoff.
       if (!manualRetry && backingOff) {
+        await grantOrigin(backingOff.id);
         blockingId = blockingId ?? backingOff.id;
         coveringTxIdByNoteId.set(note.id, backingOff.id);
         continue;
@@ -959,6 +975,9 @@ const queueConsumeRows = async (
       }
       const row = newRow(rowNotes);
       row.feeAdmission = decision?.admission;
+      if (decision?.admission === 'balance_unknown') {
+        row.feeBalanceUnknownReason = context.balanceUnknownReason ?? 'unavailable';
+      }
       if (canSign && !canSign()) throw new ClaimInsertRefusedError();
       const admitted =
         outgoing === undefined
@@ -1031,7 +1050,7 @@ export const initiateConsumeNotesTransaction = async (...args: Parameters<typeof
  *     Failed `completedAt` before allowing another attempt, capped at
  *     MAX_RETRY_BACKOFF_SEC.
  *
- * The interval therefore grows without bound (5 min → 10 → 20 → … → 24 h),
+ * The interval therefore grows without bound (15 min → 30 → 60 → … → 24 h),
  * so the storm decays to at most a daily probe. It stays a *probe*, not a
  * permanent give-up: a note that later becomes consumable (its reclaim
  * height is reached, chain state advances) is retried at the next expiry and
@@ -1039,15 +1058,25 @@ export const initiateConsumeNotesTransaction = async (...args: Parameters<typeof
  * transient failure that clears early still retries promptly because a
  * Completed row reactivates the existing-non-Failed dedup branch, and an
  * explicit user Retry (`manualRetry`) bypasses the backoff entirely.
+ *
+ * The first wait is 15 minutes, not 5: a failed claim is shown to the user with
+ * its error and the time of the next attempt (`failed-claims.ts`), so a quick
+ * second failure adds nothing that the user can act on.
+ *
+ * The constants and the schedule are in `claim-backoff.ts`, which the display
+ * modules read without this queue.
  */
-export const RETRY_COOLDOWN_SEC = 5 * 60; // 5 minutes - base backoff after the first failure
-export const MAX_RETRY_BACKOFF_SEC = 24 * 60 * 60; // 24 hours - backoff ceiling
+export { MAX_RETRY_BACKOFF_SEC, RETRY_COOLDOWN_SEC } from './claim-backoff';
 
 /**
  * Queue a swap (PSWAP-create) transaction: the account offers `offeredAmount`
  * of `offeredFaucetId` in exchange for `requestedAmount` of `requestedFaucetId`.
  * The offered side maps onto `faucetId`/`amount`; the requested side lives in
  * `extraInputs`. Dispatched via `MidenClientInterface.swapTransaction`.
+ *
+ * `noteType` is the type of the ORDER note. A private order reaches the solver only through the solver's Wallet
+ * Orders API, so the caller offers it only while that API is on and open; this function does not check the API.
+ * The row keeps `noteType` only for a private order, so a public row has the same shape as before.
  */
 export const initiateSwapTransaction = async (
   accountId: string,
@@ -1059,8 +1088,11 @@ export const initiateSwapTransaction = async (
   expirySeconds: number = 120,
   autoConsume: boolean = true,
   slippageBps?: number,
-  spendingLimitAuthorization?: SpendingLimitAuthorization
+  spendingLimitAuthorization?: SpendingLimitAuthorization,
+  noteType: NoteTypeString = NoteTypeEnum.Public
 ): Promise<string> => {
+  // Normalized before any write, as a send's is: a numeric SDK value stored on the row would fail string compares.
+  const persistedNoteType = toPersistedNoteType(noteType);
   const scope = cacheScope();
   await assertSwapVaultBalance(accountId, offeredFaucetId, offeredAmount, scope);
   const dbTransaction = new SwapTransaction(
@@ -1075,6 +1107,7 @@ export const initiateSwapTransaction = async (
     slippageBps
   );
   dbTransaction.extraInputs.balanceScope = scope;
+  if (persistedNoteType === NoteTypeEnum.Private) dbTransaction.noteType = NoteTypeEnum.Private;
   await queueOutgoingTransaction(
     { ...dbTransaction, badgeNetwork: badgeNetwork() },
     spendsOf(dbTransaction),
@@ -1216,7 +1249,10 @@ export const assertOneClickMidenSend = (
 export const initiateNearIntentsSendTransaction = async (
   send: OneClickMidenSend,
   oneClick: IOneClickTrackingData,
-  spendingLimitAuthorization?: SpendingLimitAuthorization
+  spendingLimitAuthorization?: SpendingLimitAuthorization,
+  delegateTransaction?: boolean,
+  marketDeposit?: IMarketDepositExtraInputs,
+  shieldFunding?: true
 ): Promise<string> => {
   const tracking = assertOneClickMidenSend(oneClick, send);
   const chainId = tracking.destinationAsset.blockchain;
@@ -1229,6 +1265,9 @@ export const initiateNearIntentsSendTransaction = async (
     'near-intents',
     send.faucetId
   );
+  if (delegateTransaction !== undefined) {
+    dbTransaction.delegateTransaction = delegateTransaction;
+  }
   dbTransaction.secondaryAccountId = send.depositAddress;
   dbTransaction.noteType = NoteTypeEnum.Public;
   dbTransaction.displayMessage = 'Sending through NEAR Intents';
@@ -1237,7 +1276,9 @@ export const initiateNearIntentsSendTransaction = async (
     destinationChain: { id: chainId, name: chainName },
     outputAmount: tracking.quote.quote.amountOutFormatted,
     outputSymbol: tracking.destinationAsset.symbol,
-    oneClick: tracking
+    oneClick: tracking,
+    ...(marketDeposit ? { marketDeposit } : {}),
+    ...(shieldFunding ? { shieldFunding } : {})
   };
   await queueOutgoingTransaction(
     { ...dbTransaction, badgeNetwork: badgeNetwork() },
@@ -1278,7 +1319,9 @@ export const initiateBridgedSendTransaction = async (
   agglayerRoute?: AgglayerRecoveryConfig,
   epochAllocatorUrl?: string,
   operation?: BridgeOperationInput,
-  epochReviewedOutput?: EpochReviewedOutput
+  epochReviewedOutput?: EpochReviewedOutput,
+  marketDeposit?: IMarketDepositExtraInputs,
+  shieldFunding?: true
 ): Promise<string> => {
   const walletScope = operation ? captureBridgeWalletScope() : undefined;
   if (!requestBytes?.length) throw new Error(BRIDGED_SEND_MISSING_REQUEST_ERROR);
@@ -1309,7 +1352,14 @@ export const initiateBridgedSendTransaction = async (
     dbTransaction.extraInputs.usdcxBurn = usdcxBurn;
     dbTransaction.noteType = NoteTypeEnum.Public;
   }
+  if (marketDeposit) {
+    dbTransaction.extraInputs.marketDeposit = marketDeposit;
+  }
+  if (shieldFunding) {
+    dbTransaction.extraInputs.shieldFunding = true;
+  }
   dbTransaction.approvedOutputNoteIds = [ownNoteId];
+  (dbTransaction as ITransaction).badgeNetwork = provenBadgeNetwork();
   try {
     if ((operation && walletScope) || epochReviewedOutput !== undefined) {
       await queueOutgoingTransaction(
@@ -1365,8 +1415,10 @@ export const initiateEarnDepositTransaction = async (
   spendingLimitAuthorization?: SpendingLimitAuthorization,
   epochAllocatorUrl?: string,
   protocol?: '1delta' | 'dummy-lending',
-  chainId?: number
+  chainId?: number,
+  commitGuards?: QueueCommitGuards
 ): Promise<string> => {
+  throwIfAborted(commitGuards?.signal);
   if (!requestBytes?.length) throw new Error(EARN_DEPOSIT_MISSING_REQUEST_ERROR);
   const dbTransaction = new EarnDepositTransaction(
     accountId,
@@ -1382,7 +1434,19 @@ export const initiateEarnDepositTransaction = async (
   );
   dbTransaction.extraInputs.epochAllocatorUrl = epochAllocatorUrl;
   dbTransaction.approvedOutputNoteIds = [ownNoteId];
-  await queueOutgoingTransaction(dbTransaction, spendsOf(dbTransaction), spendingLimitAuthorization);
+  (dbTransaction as ITransaction).badgeNetwork = provenBadgeNetwork();
+  if (commitGuards) {
+    await queueOutgoingTransaction(
+      dbTransaction,
+      spendsOf(dbTransaction),
+      spendingLimitAuthorization,
+      undefined,
+      undefined,
+      commitGuards
+    );
+  } else {
+    await queueOutgoingTransaction(dbTransaction, spendsOf(dbTransaction), spendingLimitAuthorization);
+  }
   return dbTransaction.id;
 };
 
@@ -1564,6 +1628,7 @@ export const initiateEarnWithdrawTransaction = async (
     protocol,
     chainId
   );
+  (dbTransaction as ITransaction).badgeNetwork = provenBadgeNetwork();
   await Repo.transactions.add(dbTransaction);
   return dbTransaction.id;
 };
@@ -1585,6 +1650,7 @@ export const initiateBridgedReceiveTransaction = async (args: {
   sourceSymbol: string;
   outputAmount?: string;
   outputSymbol?: string;
+  pendingRelayDepositId?: string;
   operation?: BridgeOperationInput;
 }): Promise<string> => {
   const walletScope = args.operation ? captureBridgeWalletScope() : undefined;
@@ -1599,6 +1665,8 @@ export const initiateBridgedReceiveTransaction = async (args: {
     args.outputAmount,
     args.outputSymbol
   );
+  // A pending deposit and its tracking row share a durable identity across the storage handoff.
+  if (args.pendingRelayDepositId !== undefined) dbTransaction.id = args.pendingRelayDepositId;
   dbTransaction.extraInputs.sourceChainId = args.sourceChainId;
   if (args.provider === 'agglayer') {
     if (!args.agglayerRoute) throw new Error('AggLayer recovery values are required');

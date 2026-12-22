@@ -32,13 +32,24 @@ class AppViewController: CAPBridgeViewController, UIGestureRecognizerDelegate {
         bridge?.registerPluginInstance(HighRefreshRatePlugin())
         bridge?.registerPluginInstance(UpdateAvailabilityPlugin())
         bridge?.registerPluginInstance(BreadConnectOpenerPlugin())
+        bridge?.registerPluginInstance(MessengerSharePlugin())
+        bridge?.registerPluginInstance(RedPacketBridgePlugin())
         bridge?.registerPluginInstance(WalletPaymentsPlugin())
         bridge?.registerPluginInstance(BackgroundExecutionPlugin())
+        bridge?.registerPluginInstance(PushAlertsPlugin())
 
         let backGesture = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(handleBackGesture(_:)))
         backGesture.edges = .left
         backGesture.delegate = self
+        // Let the web view keep the touch: a page with its own drag back (useEdgeSwipeBack) moves with
+        // the finger. Cancelling it here took the touch away as soon as this recognised the swipe.
+        backGesture.cancelsTouchesInView = false
         webView?.addGestureRecognizer(backGesture)
+
+        // The page itself never rubber-bands: a downward drag on a bottom sheet was handed on to the
+        // web view's own scroll view, which pulled the whole page down with the sheet. CSS
+        // overscroll-behavior on the document does not stop it. Inner scroll areas keep their bounce.
+        webView?.scrollView.bounces = false
     }
 
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
@@ -53,7 +64,10 @@ class AppViewController: CAPBridgeViewController, UIGestureRecognizerDelegate {
               canHandleBackGesture(in: webView) else { return }
         let translation = gesture.translation(in: webView)
         guard translation.x > abs(translation.y) else { return }
-        bridge?.plugin(withName: "App")?.notifyListeners("backButton", data: ["canGoBack": webView.canGoBack])
+        bridge?.plugin(withName: "App")?.notifyListeners("backButton", data: [
+            "canGoBack": webView.canGoBack,
+            "source": "edge_swipe"
+        ])
     }
 
     private func canHandleBackGesture(in webView: WKWebView) -> Bool {

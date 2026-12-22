@@ -25,7 +25,13 @@ import { useWalletStore } from 'lib/store';
 import { USDCX_DECIMALS } from 'lib/usdcx/protocol';
 import { truncateAddress } from 'utils/string';
 
-import { nearIntentsOutputText, nearIntentsSendTracking, nearIntentsSentText } from './helper';
+import {
+  formatMarketDepositUsdcx,
+  marketDepositOf,
+  nearIntentsOutputText,
+  nearIntentsSendTracking,
+  nearIntentsSentText
+} from './helper';
 
 export interface TransactionSummaryBadgeProps {
   /** Rendered before the separator. */
@@ -65,13 +71,19 @@ export const ARROW_INK = {
   'var(--action-swap)': 'var(--accent-swap-on)',
   'var(--tx-swap)': 'var(--accent-swap-on)',
   'var(--accent-swap)': 'var(--accent-swap-on)',
+  'var(--action-perps)': 'var(--accent-perps-on)',
+  'var(--tx-perps)': 'var(--accent-perps-on)',
+  'var(--accent-perps)': 'var(--accent-perps-on)',
+  'var(--action-predictions)': 'var(--accent-predictions-on)',
+  'var(--tx-predictions)': 'var(--accent-predictions-on)',
+  'var(--accent-predictions)': 'var(--accent-predictions-on)',
   'var(--tx-faucet)': '#191919',
   '#BA839F': '#191919',
   '#ba839f': '#191919',
   // Explicit, not merely the fallback: the bridge/guardian slate and the earn action colour all
   // hold white at 4.5:1 or better, but a spelling this table has not seen must not read as "safe"
   // by accident.
-  '#777487': '#ffffff',
+  'var(--tx-bridge)': '#ffffff',
   'var(--tx-earn)': '#ffffff',
   'var(--action-earn)': '#ffffff',
   'var(--accent-earn)': '#ffffff'
@@ -156,7 +168,7 @@ export const TransactionSummaryBadge: FC<TransactionSummaryBadgeProps> = ({
     // reads as "this whole list → Consumed".
     <div
       className={classNames(
-        'flex w-full items-center justify-center gap-2 rounded-3xl bg-fill px-4 py-4 text-base',
+        'flex w-full items-center justify-center gap-2 rounded-2xl bg-fill px-4 py-4 text-base',
         className
       )}
     >
@@ -205,10 +217,10 @@ const SwapAmountText: FC<{ amount?: bigint; decimals?: number; symbol: string; r
         symbol={symbol}
         rounding={rounding}
         className="text-ink"
-        symbolClassName="text-gray"
+        symbolClassName="text-muted"
       />
     ) : (
-      <span className="text-gray">{symbol}</span>
+      <span className="text-muted">{symbol}</span>
     )}
   </span>
 );
@@ -391,6 +403,19 @@ export const useTransactionSummaryBadgeContent = (
   const { t } = useTranslation();
 
   return useMemo(() => {
+    const marketDeposit = marketDepositOf(transaction);
+    if (marketDeposit) {
+      const venueLabel =
+        marketDeposit.venue === 'predictions'
+          ? t('predictions', { defaultValue: 'Predictions' })
+          : t('perps', { defaultValue: 'Perps' });
+      return {
+        lhs: formatMarketDepositUsdcx(marketDeposit.amountUsd),
+        rhs: <span className="min-w-0 truncate">{venueLabel}</span>,
+        fillForArrow: marketDeposit.venue === 'predictions' ? 'var(--accent-predictions)' : 'var(--accent-perps)'
+      };
+    }
+
     // A NEAR Intents send (a `bridged-send`, or a `send` an older build stored) pays a 1Click deposit address. As for
     // a GC purchase, both sides come from the row's own quote, never from `assetsMetadata`: the wallet can have no
     // metadata for the faucet yet, and the pill read "Unknown". The right side is what the recipient gets on the

@@ -1,7 +1,10 @@
 /**
  * @jest-environment jsdom
  */
-import { createLocationState, navigate, HistoryAction, Router } from './index';
+import { createLocationState, go, goBack, navigate, HistoryAction, resetHistoryPosition, Router } from './index';
+
+const nextPop = () =>
+  new Promise<void>(resolve => window.addEventListener('popstate', () => resolve(), { once: true }));
 
 describe('woozie index', () => {
   describe('navigate', () => {
@@ -75,6 +78,74 @@ describe('woozie index', () => {
       navigate('/second-url');
       expect(window.history.length).toBeGreaterThanOrEqual(lengthAfterFirst);
     });
+  });
+
+  describe('edge-swipe navigation source', () => {
+    beforeEach(() => {
+      resetHistoryPosition();
+      navigate('/', HistoryAction.Replace);
+    });
+
+    it('tags the resolved pop once without persisting the source in history state', async () => {
+      const state = { marker: 'existing-state' };
+      navigate({ pathname: '/', state }, HistoryAction.Replace);
+      navigate('/history-details/fixture', HistoryAction.Push);
+
+      const pop = nextPop();
+      goBack('edge_swipe');
+      expect(createLocationState().navigationSource).toBeUndefined();
+      await pop;
+
+      expect(createLocationState()).toMatchObject({
+        pathname: '/',
+        trigger: HistoryAction.Pop,
+        navigationSource: 'edge_swipe'
+      });
+      expect(window.history.state).toEqual(state);
+
+      navigate('/history-details/fixture', HistoryAction.Push);
+      const ordinaryPop = nextPop();
+      goBack();
+      await ordinaryPop;
+      expect(createLocationState().navigationSource).toBeUndefined();
+    });
+
+    it('tags a fallback replace only if the URL actually changes', () => {
+      navigate('/history-details/fixture', HistoryAction.Replace);
+      navigate('/', HistoryAction.Replace, 'edge_swipe');
+      expect(createLocationState()).toMatchObject({
+        pathname: '/',
+        trigger: HistoryAction.Replace,
+        navigationSource: 'edge_swipe'
+      });
+      navigate('/', HistoryAction.Replace, 'edge_swipe');
+      expect(createLocationState().navigationSource).toBeUndefined();
+    });
+
+    it.each(['replace', 'ordinary traversal', 'mismatched pop', 'expiry'])(
+      'does not reuse a pending label after %s',
+      async interruption => {
+        navigate('/history-details/fixture', HistoryAction.Push);
+        jest.useFakeTimers();
+        const withheldGo = jest.spyOn(window.history, 'go').mockImplementation(() => undefined);
+        try {
+          goBack('edge_swipe');
+          if (interruption === 'replace') navigate('/different-page', HistoryAction.Replace);
+          if (interruption === 'ordinary traversal') go(-1);
+          if (interruption === 'mismatched pop') window.dispatchEvent(new PopStateEvent('popstate'));
+          if (interruption === 'expiry') jest.advanceTimersByTime(1000);
+        } finally {
+          withheldGo.mockRestore();
+          jest.useRealTimers();
+        }
+
+        const pop = nextPop();
+        window.history.go(-1);
+        await pop;
+        expect(createLocationState()).toMatchObject({ pathname: '/', trigger: HistoryAction.Pop });
+        expect(createLocationState().navigationSource).toBeUndefined();
+      }
+    );
   });
 
   describe('exports', () => {

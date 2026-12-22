@@ -1,28 +1,44 @@
+import { Suspense } from 'react';
+
+import { Address, MidenClient } from '@miden-sdk/miden-sdk/lazy';
+import { act, renderHook, waitFor } from '@testing-library/react';
 import Dexie, { DBCore, DBCoreCursor, DBCoreMutateResponse, DBCoreTable, Middleware } from 'dexie';
 import { IDBDatabase, IDBObjectStore } from 'fake-indexeddb';
 
 import { deriveSwapReceipt } from 'app/templates/history/swapReceipt';
+import { _resetCanonicalWalletAccountIdsForTest } from 'lib/miden/sdk/helpers';
+import { ExtensionStorage } from 'lib/platform/storage-adapter';
+import { onStorageCleared } from 'lib/storage-cleared';
 import {
   annotateCrash,
   snapshotCrashDiagnostics,
   StorageOperation,
   StorageOwner
 } from 'lib/telemetry/crash-diagnostics';
+import * as storageRecoveryDiagnostics from 'lib/telemetry/storage-recovery-diagnostics';
 
 import { badgesFromHistory } from '../badges/backfill';
 import { BADGE_EVIDENCE_TYPES } from '../badges/evidence';
+import * as rewardsStore from '../rewards/store';
+import { REWARDS_ARCHIVES_STORAGE_KEY, REWARDS_STATE_STORAGE_KEY } from '../rewards/types';
 import { compareAccountIds } from './activity/utils';
 import { BridgedSendTransaction, ISwapExtraInputs, ITransaction, ITransactionStatus } from './db/types';
 import { withWalletRecoveryLifetime } from './guardian/history-storage';
 import {
   BADGE_EVIDENCE_ROW_TYPES,
+  checkRecoveryStoreCompatibility,
+  CLAIM_PACKETS_V4_STORE,
   createSchemaFor,
   db,
   exportDb,
   hasSentToRecipient,
   importDb,
   prepareRecipientHistory,
+  readRewardsEvidence,
+  readWalletStoreGeneration,
   replaceTransactionHistory,
+  restoreRecoveryTransfers,
+  serializeRecoveryTransfer,
   spendingLimits,
   transactions,
   Table,
@@ -30,12 +46,107 @@ import {
   TRANSACTIONS_V2_STORE,
   TRANSACTIONS_V3_2_STORE,
   SPENDING_LIMITS_V17_STORE,
-  SPENDING_LIMITS_V19_STORE
+  SPENDING_LIMITS_V19_STORE,
+  writeWalletStoreGeneration
 } from './repo';
+import {
+  clearVerifiedStorageFailure,
+  getWalletStorageFailure,
+  onWalletStorageChanged,
+  WalletStorageUnavailableError
+} from './storage-health';
 import { isOpenRecoveredOrder, isRecoveredReturnOrder, recoveredSwapOrderRef } from './swap/recovered-order';
 import { getCompletedTransactionsPage } from './transaction/get';
+import { setTransactionStage } from './transaction/helper';
 import { isRequeueableTransaction } from './transaction/retry';
 import { NoteTypeEnum } from './types';
+
+jest.mock('lib/telemetry/storage-recovery-diagnostics', () => {
+  const actual = jest.requireActual('lib/telemetry/storage-recovery-diagnostics');
+  return {
+    ...actual,
+    reportWalletStorageUnavailable: jest.fn(actual.reportWalletStorageUnavailable)
+  };
+});
+
+it('rereads Rewards evidence after a peer recreates the database with the same revision', async () => {
+  await db.delete();
+  await db.open();
+  const row: ITransaction = {
+    id: 'before-recreate',
+    accountId: 'account',
+    type: 'send',
+    status: ITransactionStatus.Queued,
+    initiatedAt: 1_720_000_000,
+    displayIcon: 'SEND'
+  };
+  const read = () => transactions.toCollection().primaryKeys();
+  await transactions.put(row);
+  const before = await readRewardsEvidence(Table.Transactions, undefined, read);
+  expect(before.value).toEqual([row.id]);
+
+  const peer = createSchemaFor(db.name);
+  try {
+    await peer.delete();
+    await peer.open();
+    await peer.table(Table.Transactions).put({ ...row, id: 'after-recreate' });
+
+    const after = await readRewardsEvidence(Table.Transactions, before, read);
+    expect(after.revision).toBe(before.revision);
+    expect(after.value).toEqual(['after-recreate']);
+  } finally {
+    peer.close();
+    if (!db.isOpen()) await db.open();
+  }
+});
+
+it('keeps the Rewards evidence snapshot across transaction stage stamps', async () => {
+  const id = 'rewards-stage-stamps';
+  await transactions.add({
+    id,
+    accountId: 'account',
+    type: 'send',
+    status: ITransactionStatus.GeneratingTransaction,
+    initiatedAt: 1_720_000_000,
+    displayIcon: 'SEND',
+    badgeNetwork: 'mainnet',
+    amount: 1n
+  });
+
+  const read = jest.fn(async () => (await transactions.get(id))?.amount);
+  const before = await readRewardsEvidence(Table.Transactions, undefined, read);
+  expect(before.value).toBe(1n);
+
+  await setTransactionStage(id, 'proving');
+  await setTransactionStage(id, 'submitting', { timingOnly: true });
+  expect(await transactions.get(id)).toMatchObject({
+    stage: 'proving',
+    stageTimestamps: { proving: expect.any(Number), submitting: expect.any(Number) }
+  });
+
+  const afterStamps = await readRewardsEvidence(Table.Transactions, before, read);
+  expect(afterStamps.revision).toBe(before.revision);
+  expect(afterStamps === before).toBe(true);
+  expect(read).toHaveBeenCalledTimes(1);
+
+  await transactions.update(id, { stage: 'confirming', amount: 2n });
+  const afterEvidenceChange = await readRewardsEvidence(Table.Transactions, afterStamps, read);
+  expect(afterEvidenceChange.revision).not.toBe(afterStamps.revision);
+  expect(afterEvidenceChange.value).toBe(2n);
+  expect(read).toHaveBeenCalledTimes(2);
+
+  const updateAmount = () => ({ amount: 3n });
+  transactions.hook('updating', updateAmount);
+  try {
+    await setTransactionStage(id, 'executing');
+    const afterHook = await readRewardsEvidence(Table.Transactions, afterEvidenceChange, read);
+    expect(afterHook.revision).not.toBe(afterEvidenceChange.revision);
+    expect(afterHook.value).toBe(3n);
+    expect(read).toHaveBeenCalledTimes(3);
+  } finally {
+    transactions.hook.updating.unsubscribe(updateAmount);
+  }
+});
 
 describe('miden repo export/import', () => {
   beforeEach(async () => {
@@ -69,6 +180,27 @@ describe('miden repo export/import', () => {
     expect(imported).toHaveLength(1);
     expect(imported[0]!.amount).toBe(BigInt(42));
     expect(imported[0]!.requestBytes).toEqual(new Uint8Array([1, 2, 3]));
+  });
+
+  it('round-trips extraInputs.orderNoteBytes as a Uint8Array across exportDb and importDb', async () => {
+    await transactions.bulkPut([
+      {
+        id: 'swap-priv',
+        type: 'swap',
+        status: ITransactionStatus.Completed,
+        accountId: 'acc1',
+        initiatedAt: Math.floor(Date.now() / 1000),
+        displayIcon: 'SWAP',
+        extraInputs: { orderNoteBytes: new Uint8Array([10, 20, 30]) }
+      }
+    ]);
+
+    const dump = await exportDb();
+    await importDb(dump);
+
+    const imported = await transactions.get('swap-priv');
+    expect(imported?.extraInputs?.orderNoteBytes).toBeInstanceOf(Uint8Array);
+    expect(imported?.extraInputs?.orderNoteBytes).toEqual(new Uint8Array([10, 20, 30]));
   });
 
   // Field-by-field assertions only prove the fields somebody thought to name.
@@ -927,6 +1059,289 @@ describe('miden repo export/import', () => {
 
     await expect(transactions.get('imported-3')).resolves.toMatchObject({ initiatedAt: 1_600_000_000 });
   });
+
+  it('omits empty perpsTransfers from exportDb and neutralizes imported rows atomically', async () => {
+    const emptyDump = JSON.parse(await exportDb()) as Record<string, unknown>;
+    expect(emptyDump[Table.PerpsTransfers]).toBeUndefined();
+
+    const perpsRow = {
+      id: 'perps-1',
+      accountId: 'acc-1',
+      burnerIndex: 0,
+      burnerAddress: '0x1111111111111111111111111111111111111111',
+      direction: 'deposit' as const,
+      rail: 'near-intents' as const,
+      status: 'pending' as const,
+      amountUsd: '50',
+      createdAt: 1_700_000_000,
+      updatedAt: 1_700_000_000
+    };
+    const perpsUnknown = {
+      ...perpsRow,
+      id: 'perps-unknown',
+      status: 'bogus-status'
+    };
+    const perpsDone = {
+      ...perpsRow,
+      id: 'perps-2',
+      status: 'completed' as const
+    };
+    await importDb(
+      JSON.stringify({ [Table.Transactions]: [], [Table.PerpsTransfers]: [perpsRow, perpsUnknown, perpsDone] })
+    );
+
+    const rows = await db.table(Table.PerpsTransfers).toArray();
+    expect(rows).toHaveLength(3);
+    expect(rows.find(r => r.id === 'perps-1')).toMatchObject({ status: 'restored', restoredFromBackup: true });
+    expect(rows.find(r => r.id === 'perps-unknown')).toMatchObject({ status: 'restored', restoredFromBackup: true });
+    expect(rows.find(r => r.id === 'perps-2')).toMatchObject({ status: 'completed', restoredFromBackup: true });
+
+    const populatedDump = JSON.parse(await exportDb()) as Record<string, unknown>;
+    expect(Array.isArray(populatedDump[Table.PerpsTransfers])).toBe(true);
+
+    // Importing a backup without Table.PerpsTransfers (such as emptyDump) must clear pre-existing perpsTransfers rows.
+    await importDb(JSON.stringify(emptyDump));
+    await expect(db.table(Table.PerpsTransfers).toArray()).resolves.toEqual([]);
+  });
+
+  it('omits predictionsTransfers from exportDb, clears on importDb, and applies strict terminal allowlist neutralization', async () => {
+    const predActive = {
+      id: 'pred-1',
+      accountId: 'acc-1',
+      burnerIndex: 0,
+      burnerAddress: '0x1111111111111111111111111111111111111111',
+      direction: 'deposit' as const,
+      rail: 'usdcx-cctp' as const,
+      status: 'settling' as const,
+      substage: 'awaiting-hypercore-sweep' as const,
+      sweepPendingSince: 1_700_000_000,
+      amountUsd: '50',
+      createdAt: 1_700_000_000,
+      updatedAt: 1_700_000_000
+    };
+    const predUnknown = { ...predActive, id: 'pred-2', status: 'bogus-status' };
+    const predDone = { ...predActive, id: 'pred-3', status: 'completed' as const };
+
+    await db.table(Table.PredictionsTransfers).put(predActive);
+    const dumpWithoutEmptyImport = JSON.parse(await exportDb()) as Record<string, unknown>;
+    expect(dumpWithoutEmptyImport[Table.PredictionsTransfers]).toBeUndefined();
+
+    await importDb(
+      JSON.stringify({
+        [Table.Transactions]: [],
+        [Table.PredictionsTransfers]: [predActive, predUnknown, predDone]
+      })
+    );
+    const rows = await db.table(Table.PredictionsTransfers).toArray();
+    expect(rows).toHaveLength(3);
+    expect(rows.find(r => r.id === 'pred-1')).toMatchObject({ status: 'restored', restoredFromBackup: true });
+    expect(rows.find(r => r.id === 'pred-1')).not.toHaveProperty('substage');
+    expect(rows.find(r => r.id === 'pred-1')).not.toHaveProperty('sweepPendingSince');
+    expect(rows.find(r => r.id === 'pred-2')).toMatchObject({ status: 'restored', restoredFromBackup: true });
+    expect(rows.find(r => r.id === 'pred-3')).toMatchObject({ status: 'completed', restoredFromBackup: true });
+    expect(rows.find(r => r.id === 'pred-3')).not.toHaveProperty('substage');
+    expect(rows.find(r => r.id === 'pred-3')).not.toHaveProperty('sweepPendingSince');
+
+    await importDb(JSON.stringify({ [Table.Transactions]: [] }));
+    await expect(db.table(Table.PredictionsTransfers).toArray()).resolves.toEqual([]);
+  });
+
+  it('omits rewardsReceipts from exportDb and clears both rewardsReceipts and rewards KV keys on any importDb', async () => {
+    const receipt = {
+      id: 'swap:tx-1',
+      seasonId: 'season-1',
+      accountId: 'acc-1',
+      vertical: 'swap' as const,
+      settledAt: 1_700_000_000_000,
+      utcDay: '2023-11-14',
+      utcWeek: '2023-W46',
+      notionalUsd: 100,
+      rawPoints: 25,
+      creditedPoints: 25
+    };
+    await db.table(Table.RewardsReceipts).put(receipt);
+    const { getStorageProvider } = await import('lib/platform/storage-adapter');
+    const storageProvider = getStorageProvider();
+    await storageProvider.set({
+      'rewards_state:v1:mainnet': { totalPoints: 999 },
+      'rewards_archives:v1:mainnet': [{ seasonId: 'season-1' }]
+    });
+
+    const exported = JSON.parse(await exportDb()) as Record<string, unknown>;
+    expect(exported[Table.RewardsReceipts]).toBeUndefined();
+
+    // Tampered dump containing rewardsReceipts + empty transactions must still wipe receipts and KV.
+    await importDb(
+      JSON.stringify({
+        [Table.RewardsReceipts]: [{ ...receipt, id: 'tampered', creditedPoints: 99_999 }]
+      })
+    );
+    await expect(db.table(Table.RewardsReceipts).toArray()).resolves.toEqual([]);
+    const afterImport = await storageProvider.get(['rewards_state:v1:mainnet', 'rewards_archives:v1:mainnet']);
+    expect(afterImport['rewards_state:v1:mainnet']).toBeUndefined();
+    expect(afterImport['rewards_archives:v1:mainnet']).toBeUndefined();
+
+    // Even a completely empty dump `{}` clears existing rewardsReceipts.
+    await db.table(Table.RewardsReceipts).put(receipt);
+    await importDb('{}');
+    await expect(db.table(Table.RewardsReceipts).toArray()).resolves.toEqual([]);
+
+    // In-flight receipt write racing right after the Dexie rw tx clear is wiped inside inStorageTurn purge.
+    await db.table(Table.RewardsReceipts).put(receipt);
+    const rewardsTable = db.table(Table.RewardsReceipts);
+    const origClear = rewardsTable.clear.bind(rewardsTable);
+    const getGen = (rewardsStore as { getRewardsLifecycleGeneration?: () => number }).getRewardsLifecycleGeneration;
+    expect(typeof getGen).toBe('function');
+    const clearGens: number[] = [];
+    let injectedStaleWrite = false;
+    const clearSpy = jest.spyOn(rewardsTable, 'clear').mockImplementation(() => {
+      clearGens.push(getGen!());
+      return origClear().then(async () => {
+        if (!injectedStaleWrite) {
+          injectedStaleWrite = true;
+          await rewardsTable.put({ ...receipt, id: 'stale-in-flight-receipt' });
+        }
+      });
+    });
+    try {
+      const genBefore = getGen!();
+      await importDb('{}');
+      expect(clearGens.length).toBeGreaterThanOrEqual(2);
+      expect(clearGens[0]!).toBeGreaterThan(genBefore);
+      expect(clearGens[1]!).toBeGreaterThan(clearGens[0]!);
+      expect(getGen!()).toBeGreaterThanOrEqual(clearGens[1]!);
+      expect(await db.table(Table.RewardsReceipts).toArray()).toEqual([]);
+    } finally {
+      clearSpy.mockRestore();
+    }
+  });
+
+  it('reconciles mounted Rewards readers after a partial backup purge and reports the original error', async () => {
+    const extensionId = jest.replaceProperty(chrome.runtime, 'id', '');
+    const { getStorageProvider } = await import('lib/platform/storage-adapter');
+    const { useStorage } = await import('./front/storage');
+    const storage = getStorageProvider();
+    const remove = storage.remove.bind(storage);
+    const purgeError = new Error('Rewards archive removal failed');
+    const state = { seasonId: 'season-1', totalPoints: 999 };
+    const archives = [{ seasonId: 'prior-season' }];
+    await storage.set({ [REWARDS_STATE_STORAGE_KEY]: state, [REWARDS_ARCHIVES_STORAGE_KEY]: archives });
+    const removeSpy = jest.spyOn(storage, 'remove').mockImplementation(async () => {
+      await remove([REWARDS_STATE_STORAGE_KEY]);
+      throw purgeError;
+    });
+    const onClear = jest.fn();
+    const unsubscribe = onStorageCleared(onClear);
+
+    try {
+      const { result } = renderHook(() => useStorage<typeof state | null>(REWARDS_STATE_STORAGE_KEY, null)[0], {
+        wrapper: Suspense
+      });
+      await waitFor(() => expect(result.current).toEqual(state));
+
+      await act(async () => {
+        await expect(importDb('{}')).rejects.toBe(purgeError);
+      });
+
+      await expect(storage.get([REWARDS_STATE_STORAGE_KEY, REWARDS_ARCHIVES_STORAGE_KEY])).resolves.toEqual({
+        [REWARDS_ARCHIVES_STORAGE_KEY]: archives
+      });
+      expect({ displayed: result.current, clearEvents: onClear.mock.calls.length }).toEqual({
+        displayed: null,
+        clearEvents: 1
+      });
+    } finally {
+      unsubscribe();
+      removeSpy.mockRestore();
+      await remove([REWARDS_STATE_STORAGE_KEY, REWARDS_ARCHIVES_STORAGE_KEY]);
+      extensionId.restore();
+    }
+  });
+});
+
+describe('Rewards receipt migration', () => {
+  it('adds Rewards evidence revisions to a populated main version 5 database', async () => {
+    const name = `rewards-main-v5-${crypto.randomUUID()}`;
+    const seed = new Dexie(name);
+    seed.version(4).stores({
+      [Table.RewardsReceipts]: 'id,seasonId,accountId,vertical,settledAt,[seasonId+vertical],[seasonId+utcDay]',
+      [Table.ClaimPackets]: CLAIM_PACKETS_V4_STORE
+    });
+    seed.version(5).stores({});
+    const receipt = { id: 'existing-receipt', seasonId: 'season-1', creditedPoints: 10 };
+    const packet = { packId: 'existing-packet', role: 'sent', reclaimHeight: 100 };
+    await seed.table(Table.RewardsReceipts).put(receipt);
+    await seed.table(Table.ClaimPackets).put(packet);
+    seed.close();
+
+    const upgraded = createSchemaFor(name);
+    try {
+      await upgraded.open();
+      await expect(upgraded.table(Table.RewardsReceipts).get(receipt.id)).resolves.toEqual(receipt);
+      await expect(upgraded.table(Table.ClaimPackets).get(packet.packId)).resolves.toEqual(packet);
+      expect(upgraded.tables.map(table => table.name)).toEqual(
+        expect.arrayContaining([
+          'rewardsTransactionRevision',
+          'rewardsPerpsTransferRevision',
+          'rewardsPredictionTransferRevision'
+        ])
+      );
+    } finally {
+      upgraded.close();
+      await upgraded.delete();
+    }
+  });
+
+  it('preserves populated Rewards receipts from a Rewards-only version 4 database', async () => {
+    const name = `rewards-only-v4-${crypto.randomUUID()}`;
+    const seed = new Dexie(name);
+    seed.version(4).stores({
+      [Table.RewardsReceipts]: 'id,seasonId,accountId,vertical,settledAt,[seasonId+vertical],[seasonId+utcDay]'
+    });
+    const receipt = {
+      id: 'existing-receipt',
+      seasonId: 'season-1',
+      accountId: 'account-1',
+      vertical: 'swap',
+      settledAt: Date.UTC(2026, 11, 1),
+      utcDay: '2026-12-01',
+      utcWeek: '2026-11-30',
+      notionalUsd: 100,
+      rawPoints: 10,
+      creditedPoints: 10
+    };
+    await seed.table(Table.RewardsReceipts).put(receipt);
+    seed.close();
+
+    const upgraded = createSchemaFor(name);
+    try {
+      await upgraded.open();
+      await expect(upgraded.table(Table.RewardsReceipts).get(receipt.id)).resolves.toEqual(receipt);
+      await expect(upgraded.table(Table.ClaimPackets).count()).resolves.toBe(0);
+    } finally {
+      upgraded.close();
+      await upgraded.delete();
+    }
+  });
+
+  it('adds Rewards receipts without losing Red Packets from version 4', async () => {
+    const name = `rewards-v4-${crypto.randomUUID()}`;
+    const seed = new Dexie(name);
+    seed.version(4).stores({ [Table.ClaimPackets]: CLAIM_PACKETS_V4_STORE });
+    const packet = { packId: 'existing-packet', role: 'sent', reclaimHeight: 100 };
+    await seed.table(Table.ClaimPackets).put(packet);
+    seed.close();
+
+    const upgraded = createSchemaFor(name);
+    try {
+      await upgraded.open();
+      await expect(upgraded.table(Table.ClaimPackets).get(packet.packId)).resolves.toEqual(packet);
+      await expect(upgraded.table(Table.RewardsReceipts).count()).resolves.toBe(0);
+    } finally {
+      upgraded.close();
+      await upgraded.delete();
+    }
+  });
 });
 
 describe('portfolio observation migration', () => {
@@ -946,7 +1361,34 @@ describe('portfolio observation migration', () => {
     const upgraded = createSchemaFor(name);
     try {
       await upgraded.open();
-      expect(upgraded.verno).toBe(3.7);
+      expect(upgraded.verno).toBe(5.3);
+      expect(upgraded.table(Table.Recovery).schema.primKey.keyPath).toBe('id');
+      const shieldBurnerSchema = upgraded.table(Table.ShieldBurners).schema;
+      expect(shieldBurnerSchema.primKey.keyPath).toEqual(['accountPublicKey', 'origin']);
+      const shieldJobSchema = upgraded.table(Table.ShieldRelayJobs).schema;
+      expect(shieldJobSchema.primKey.keyPath).toBe('jobId');
+      const rewardsSchema = upgraded.table(Table.RewardsReceipts).schema;
+      expect(rewardsSchema.primKey.keyPath).toBe('id');
+      expect(rewardsSchema.indexes.map(index => index.name)).toEqual(
+        expect.arrayContaining([
+          'seasonId',
+          'accountId',
+          'vertical',
+          'settledAt',
+          '[seasonId+vertical]',
+          '[seasonId+utcDay]'
+        ])
+      );
+      const perpsTransfers = upgraded.table(Table.PerpsTransfers).schema;
+      expect(perpsTransfers.primKey.keyPath).toBe('id');
+      expect(perpsTransfers.indexes.map(index => index.name)).toEqual(
+        expect.arrayContaining(['accountId', '[accountId+burnerIndex]', 'status', 'createdAt'])
+      );
+      const predTransfers = upgraded.table(Table.PredictionsTransfers).schema;
+      expect(predTransfers.primKey.keyPath).toBe('id');
+      expect(predTransfers.indexes.map(index => index.name)).toEqual(
+        expect.arrayContaining(['accountId', '[accountId+burnerIndex]', 'status', 'createdAt'])
+      );
       await expect(upgraded.table(Table.Transactions).get('existing-tx')).resolves.toMatchObject({ accountId: 'a' });
       await expect(upgraded.table(Table.SpendingLimits).get('a')).resolves.toMatchObject({ limit: '10' });
       expect(upgraded.table(Table.PortfolioObservations).schema.primKey.keyPath).toEqual([
@@ -981,12 +1423,61 @@ describe('spending limits schema', () => {
     await transactions.clear();
   });
 
-  it('keeps spending limits keyed by account alone after the observation migration', () => {
+  it('keeps spending limits keyed by account alone after the recovery migration', () => {
     const schema = spendingLimits.schema;
 
-    expect(db.verno).toBe(3.7);
+    expect(db.verno).toBe(5.3);
     expect(schema.primKey.keyPath).toBe('accountId');
     expect(schema.indexes.map(index => index.name)).toEqual(expect.arrayContaining(['revision']));
+  });
+
+  it('keeps local-only Shield tables out of exports, scopes burners by [accountPublicKey+origin], and clears them on import', async () => {
+    await db.table(Table.ShieldBurners).put({
+      origin: 'https://app.uniswap.org',
+      accountPublicKey: 'acc-1',
+      siteIndex: 0,
+      epoch: 0,
+      retry: 0,
+      address: '0x1111111111111111111111111111111111111111',
+      mode: 'sticky',
+      chainId: 8453,
+      dirtyApprovals: false,
+      activeApprovals: [],
+      createdAt: 1,
+      lastActiveAt: 1
+    });
+    await db.table(Table.ShieldBurners).put({
+      origin: 'https://app.uniswap.org',
+      accountPublicKey: 'acc-2',
+      siteIndex: 0,
+      epoch: 0,
+      retry: 0,
+      address: '0x2222222222222222222222222222222222222222',
+      mode: 'oneshot',
+      chainId: 42161,
+      dirtyApprovals: false,
+      activeApprovals: [],
+      createdAt: 2,
+      lastActiveAt: 2
+    });
+    await expect(db.table(Table.ShieldBurners).count()).resolves.toBe(2);
+    await db.table(Table.ShieldRelayJobs).put({
+      jobId: `0x${'ab'.repeat(32)}`,
+      chainId: 8453,
+      burnerAddress: '0x1111111111111111111111111111111111111111',
+      origin: 'https://app.uniswap.org',
+      sentHashes: [`0x${'cd'.repeat(32)}`],
+      deadline: 9999999999,
+      status: 'pending',
+      updatedAt: 1
+    });
+    const dump = JSON.parse(await exportDb());
+    expect(dump[Table.ShieldBurners]).toBeUndefined();
+    expect(dump[Table.ShieldRelayJobs]).toBeUndefined();
+
+    await importDb(JSON.stringify({ [Table.Transactions]: [] }));
+    await expect(db.table(Table.ShieldBurners).count()).resolves.toBe(0);
+    await expect(db.table(Table.ShieldRelayJobs).count()).resolves.toBe(0);
   });
 
   it('keeps one spending-limit record per account', async () => {
@@ -1162,7 +1653,7 @@ describe('schema migration (1.7 -> 2, 1.9 -> 2)', () => {
     const upgraded = createSchemaFor(name);
 
     await expect(upgraded.open()).resolves.toBeDefined();
-    expect(upgraded.verno).toBe(3.7);
+    expect(upgraded.verno).toBe(5.3);
     expect(upgraded.table(Table.SpendingLimits).schema.primKey.keyPath).toBe('accountId');
     expect(upgraded.table(Table.Transactions).schema.indexes.map(index => index.name)).toContain('type');
     await expect(upgraded.table(Table.SpendingLimits).count()).resolves.toBe(0);
@@ -1213,7 +1704,7 @@ describe('schema migration (1.7 -> 2, 1.9 -> 2)', () => {
 
     const upgraded = createSchemaFor(name);
     await upgraded.open();
-    expect(upgraded.verno).toBe(3.7);
+    expect(upgraded.verno).toBe(5.3);
     await expect(upgraded.table(Table.SpendingLimits).get('account-a')).resolves.toMatchObject({
       revision: 'rev-1',
       limit: '100'
@@ -1260,7 +1751,7 @@ describe('writing a transaction row', () => {
     const upgraded = createSchemaFor(name);
     try {
       await upgraded.open();
-      expect(upgraded.verno).toBe(3.7);
+      expect(upgraded.verno).toBe(5.3);
       const upgradedLegacy = await upgraded.table(Table.Transactions).get(legacy.id);
       expect(upgradedLegacy).toMatchObject(legacy);
       expect(upgradedLegacy).not.toHaveProperty('badgeEvidenceRevision');
@@ -1506,6 +1997,30 @@ describe('wallet storage rejection boundaries', () => {
     await target.table<Record<string, unknown>, string>(table).bulkAdd([row('a'), row('b'), row('c')]);
   }
 
+  async function withRecoveryJournal(run: (changed: jest.Mock) => Promise<void>): Promise<void> {
+    const key = 'miden_recovery_v1_testnet_slot1';
+    const untouched = { iv: 'retained-iv', dt: 'retained-ciphertext' };
+    const stored = new Map<string, unknown>([[key, untouched]]);
+    const get = jest
+      .spyOn(ExtensionStorage.prototype, 'get')
+      .mockImplementation(async keys => Object.fromEntries(keys.map(name => [name, stored.get(name)])));
+    const set = jest.spyOn(ExtensionStorage.prototype, 'set').mockImplementation(async values => {
+      for (const [name, value] of Object.entries(values)) stored.set(name, value);
+    });
+    const changed = jest.fn();
+    const unsubscribe = onWalletStorageChanged(changed);
+    try {
+      await run(changed);
+      expect(stored.get(key)).toBe(untouched);
+    } finally {
+      unsubscribe();
+      const failure = await getWalletStorageFailure();
+      if (failure) await clearVerifiedStorageFailure(failure);
+      get.mockRestore();
+      set.mockRestore();
+    }
+  }
+
   // Real hooks and observability consult Dexie's active transaction zone.
   // A bare IDB transaction would bypass that public-operation invariant.
   function cursorRequest(target: Dexie, tableName: Table) {
@@ -1650,7 +2165,7 @@ describe('wallet storage rejection boundaries', () => {
   // never become telemetry merely because it passed through the wallet middleware.
   it('does not guess an owner for a historical or unknown table', async () => {
     const target = database();
-    target.version(3.3).stores({ transactionRequests: 'id', unrelated: 'id' });
+    target.version(3.4).stores({ transactionRequests: 'id', unrelated: 'id' });
     const failures = new Map<string, Error>();
     target.use({
       stack: 'dbcore',
@@ -1957,6 +2472,137 @@ describe('wallet storage rejection boundaries', () => {
     }
   );
 
+  it('observes at most one storage error per bulk partial mutation while annotating every failure', async () => {
+    const target = database();
+    const table = Table.Transactions;
+    const constraint = new DOMException('Constraint violated', 'ConstraintError');
+    const quota1 = new DOMException('Quota exceeded 1', 'QuotaExceededError');
+    const quota2 = new DOMException('Quota exceeded 2', 'QuotaExceededError');
+    target.use({
+      stack: 'dbcore',
+      name: 'multi-quota-response',
+      level: 10.5,
+      create: down => ({
+        ...down,
+        table: name => {
+          const original = down.table(name);
+          if (name !== table) return original;
+          return {
+            ...original,
+            mutate: request =>
+              original.mutate(request).then(response => {
+                if (request.type === 'add' && request.values.some(value => (value as { id?: string }).id === 'd')) {
+                  response.failures[0] = constraint;
+                  response.failures[1] = quota1;
+                  response.failures[2] = quota2;
+                  response.numFailures = 3;
+                }
+                return response;
+              })
+          };
+        }
+      })
+    });
+    try {
+      await seed(target, table);
+      await withRecoveryJournal(async changed => {
+        const reportSpy = jest.mocked(storageRecoveryDiagnostics.reportWalletStorageUnavailable);
+        reportSpy.mockClear();
+        reportSpy.mockImplementation(() => {});
+        try {
+          await target.transaction('rw', table, tx =>
+            target.core.table(table).mutate({ type: 'add', trans: tx.idbtrans, values: [row('d'), row('e'), row('f')] })
+          );
+          await new Promise(resolve => setTimeout(resolve, 0));
+          expect(snapshotCrashDiagnostics(constraint)).toEqual(pair('wallet_transactions', 'mutate'));
+          expect(snapshotCrashDiagnostics(quota1)).toEqual(pair('wallet_transactions', 'mutate'));
+          expect(snapshotCrashDiagnostics(quota2)).toEqual(pair('wallet_transactions', 'mutate'));
+          expect(reportSpy).toHaveBeenCalledTimes(1);
+          expect(reportSpy).toHaveBeenCalledWith('dexie_storage_error', {
+            site: 'dexie_middleware',
+            storageOwner: 'wallet_transactions',
+            storageOperation: 'mutate',
+            kind: 'quota'
+          });
+          expect(changed).toHaveBeenCalledTimes(1);
+        } finally {
+          const actual = jest.requireActual<typeof import('lib/telemetry/storage-recovery-diagnostics')>(
+            'lib/telemetry/storage-recovery-diagnostics'
+          );
+          reportSpy.mockImplementation(actual.reportWalletStorageUnavailable);
+          reportSpy.mockClear();
+        }
+      });
+    } finally {
+      await dispose(target);
+    }
+  });
+
+  it('reports a quota failure in a resolved partial mutation without rolling back successful writes', async () => {
+    const target = database();
+    const table = Table.Transactions;
+    const quota = new DOMException('The IndexedDB write could not fit', 'QuotaExceededError');
+    let originalResponse: DBCoreMutateResponse | undefined;
+    target.use({
+      stack: 'dbcore',
+      name: 'partial-quota-response',
+      level: 10.5,
+      create: down => ({
+        ...down,
+        table: name => {
+          const original = down.table(name);
+          if (name !== table) return original;
+          return {
+            ...original,
+            mutate: request =>
+              original.mutate(request).then(response => {
+                if (response.numFailures) {
+                  response.failures[0] = quota;
+                  originalResponse = response;
+                }
+                return response;
+              })
+          };
+        }
+      })
+    });
+    try {
+      await seed(target, table);
+      await withRecoveryJournal(async changed => {
+        const reportSpy = jest.mocked(storageRecoveryDiagnostics.reportWalletStorageUnavailable);
+        reportSpy.mockClear();
+        reportSpy.mockImplementation(() => {});
+        try {
+          const response = await target.transaction('rw', table, tx =>
+            target.core.table(table).mutate({ type: 'add', trans: tx.idbtrans, values: [row('a'), row('d'), row('b')] })
+          );
+          expect(response).toBe(originalResponse);
+          expect(response.failures[0]).toBe(quota);
+          expect(response.failures[2]?.name).toBe('ConstraintError');
+          expect(response.numFailures).toBe(2);
+          expect(await target.table(table).get('d')).toMatchObject(row('d'));
+          await new Promise(resolve => setTimeout(resolve, 0));
+          expect(snapshotCrashDiagnostics(quota)).toEqual(pair('wallet_transactions', 'mutate'));
+          expect(reportSpy).toHaveBeenCalledWith('dexie_storage_error', {
+            site: 'dexie_middleware',
+            storageOwner: 'wallet_transactions',
+            storageOperation: 'mutate',
+            kind: 'quota'
+          });
+          expect(changed).toHaveBeenCalledTimes(1);
+        } finally {
+          const actual = jest.requireActual<typeof import('lib/telemetry/storage-recovery-diagnostics')>(
+            'lib/telemetry/storage-recovery-diagnostics'
+          );
+          reportSpy.mockImplementation(actual.reportWalletStorageUnavailable);
+          reportSpy.mockClear();
+        }
+      });
+    } finally {
+      await dispose(target);
+    }
+  });
+
   // The uninstrumented control pins Dexie's public reconstruction, including primary
   // key-changing modify failures, partial bulk commits and explicitly consumed errors.
   it.each(owners)(
@@ -2204,7 +2850,10 @@ describe('wallet storage rejection boundaries', () => {
         const caught = await rejection(() => target.core.transaction(stores, 'readwrite', options));
         expect(caught).toBe(failure);
         expect(backendReceiver).toBe(backend);
-        expect(backendArguments).toEqual([stores, 'readwrite', options]);
+        const backendStores = stores.includes(Table.Transactions)
+          ? [...stores, Table.RewardsTransactionRevision]
+          : stores;
+        expect(backendArguments).toEqual([backendStores, 'readwrite', options]);
         expect(snapshotCrashDiagnostics(caught)).toEqual({ storageOwner: owner, storageOperation: 'transaction' });
       } finally {
         transactionSpy.mockRestore();
@@ -2254,6 +2903,119 @@ describe('wallet storage rejection boundaries', () => {
     }
   );
 
+  it('reports a quota failure when Dexie cannot open the wallet database', async () => {
+    const target = database();
+    const factory = Dexie.dependencies.indexedDB;
+    if (factory === undefined) throw new Error('fake-indexeddb is unavailable');
+    const original = factory.open;
+    const quota = new DOMException('The IndexedDB open could not fit', 'QuotaExceededError');
+    const spy = jest.spyOn(factory, 'open').mockImplementation(function (this: IDBFactory, name, version) {
+      if (name === target.name) throw quota;
+      return original.call(this, name, version);
+    });
+    try {
+      await withRecoveryJournal(async changed => {
+        const reportSpy = jest.mocked(storageRecoveryDiagnostics.reportWalletStorageUnavailable);
+        reportSpy.mockClear();
+        reportSpy.mockImplementation(() => {});
+        try {
+          const caught = await rejection(() => target.open());
+          expect(caught).toBeInstanceOf(Dexie.QuotaExceededError);
+          expect(caught).toMatchObject({ inner: quota });
+          await new Promise(resolve => setTimeout(resolve, 0));
+          expect(snapshotCrashDiagnostics(caught)).toEqual(pair('wallet_database', 'open'));
+          expect(reportSpy).toHaveBeenCalledWith('dexie_storage_error', {
+            site: 'dexie_open',
+            storageOwner: 'wallet_database',
+            storageOperation: 'open',
+            kind: 'quota'
+          });
+          expect(changed).toHaveBeenCalledTimes(1);
+        } finally {
+          const actual = jest.requireActual<typeof import('lib/telemetry/storage-recovery-diagnostics')>(
+            'lib/telemetry/storage-recovery-diagnostics'
+          );
+          reportSpy.mockImplementation(actual.reportWalletStorageUnavailable);
+          reportSpy.mockClear();
+        }
+      });
+    } finally {
+      spy.mockRestore();
+      await dispose(target);
+    }
+  });
+
+  it('classifies standalone Table.Recovery transaction throws and aborts as dexie_generation', async () => {
+    const target = database();
+    const syncQuota = new DOMException('Quota exceeded creating recovery transaction', 'QuotaExceededError');
+    const abortQuota = new DOMException('Quota exceeded committing recovery transaction', 'QuotaExceededError');
+    let mode: 'sync' | 'abort' = 'sync';
+    target.use({
+      stack: 'dbcore',
+      name: 'recovery-tx-failure',
+      level: 10.5,
+      create: down => ({
+        ...down,
+        transaction(stores, txMode, options) {
+          if (stores.length === 1 && stores[0] === Table.Recovery) {
+            if (mode === 'sync') throw syncQuota;
+            const tx = down.transaction(stores, txMode, options);
+            Object.defineProperty(tx, 'error', { configurable: true, get: () => abortQuota });
+            return tx;
+          }
+          return down.transaction(stores, txMode, options);
+        }
+      })
+    });
+    try {
+      await target.open();
+      await withRecoveryJournal(async changed => {
+        const reportSpy = jest.mocked(storageRecoveryDiagnostics.reportWalletStorageUnavailable);
+        reportSpy.mockClear();
+        reportSpy.mockImplementation(() => {});
+        try {
+          await expect(
+            target.transaction('rw', Table.Recovery, async () => {
+              await target.table(Table.Recovery).get('wallet');
+            })
+          ).rejects.toMatchObject({ inner: syncQuota });
+          await new Promise(resolve => setTimeout(resolve, 0));
+          expect(reportSpy).toHaveBeenLastCalledWith('dexie_storage_error', {
+            site: 'dexie_generation',
+            storageOwner: 'wallet_database',
+            storageOperation: 'transaction',
+            kind: 'quota'
+          });
+          expect(changed).toHaveBeenCalledTimes(1);
+
+          reportSpy.mockClear();
+          mode = 'abort';
+          await expect(
+            target.transaction('rw', Table.Recovery, async tx => {
+              tx.abort();
+            })
+          ).rejects.toThrow();
+          await new Promise(resolve => setTimeout(resolve, 0));
+          expect(reportSpy).toHaveBeenLastCalledWith('dexie_storage_error', {
+            site: 'dexie_generation',
+            storageOwner: 'wallet_database',
+            storageOperation: 'transaction',
+            kind: 'quota'
+          });
+          expect(changed).toHaveBeenCalledTimes(2);
+        } finally {
+          const actual = jest.requireActual<typeof import('lib/telemetry/storage-recovery-diagnostics')>(
+            'lib/telemetry/storage-recovery-diagnostics'
+          );
+          reportSpy.mockImplementation(actual.reportWalletStorageUnavailable);
+          reportSpy.mockClear();
+        }
+      });
+    } finally {
+      await dispose(target);
+    }
+  });
+
   // Closing explicitly disables auto-open. Diagnostics must not manufacture an
   // observed open failure when Dexie refuses the call without trying to open.
   it('preserves explicit, concurrent, implicit, reopen and upgrade behavior', async () => {
@@ -2274,7 +3036,7 @@ describe('wallet storage rejection boundaries', () => {
         target.close();
         let upgrades = 0;
         target
-          .version(3.8)
+          .version(target.verno + 1)
           .stores({ [Table.Transactions]: TRANSACTIONS_V2_STORE })
           .upgrade(async tx => {
             upgrades++;
@@ -2306,7 +3068,7 @@ describe('wallet storage rejection boundaries', () => {
       await target.open();
       target.close();
       target
-        .version(3.8)
+        .version(target.verno + 1)
         .stores({ [Table.SpendingLimits]: SPENDING_LIMITS_V19_STORE })
         .upgrade(() => {
           throw failure;
@@ -2460,6 +3222,408 @@ describe('bounded transaction history', () => {
   });
 });
 
+describe('verified wallet storage generation', () => {
+  const accountId = 'recovery-account';
+  const sameAccount = (id: string) => id === accountId;
+  const assertCurrent = () => {};
+  const row: ITransaction = {
+    id: 'retained-transfer',
+    accountId,
+    type: 'send',
+    status: ITransactionStatus.Completed,
+    initiatedAt: 10,
+    displayIcon: 'SEND',
+    spentUsd: 20n
+  };
+  const config = (limit: string) => ({ accountId, limit, revision: `limit-${limit}`, createdAt: 10, updatedAt: 10 });
+  const currentGeneration = 'active-generation';
+  const savedGeneration = 'saved-generation';
+  const sent = {
+    attemptId: 'submitted-attempt',
+    transactionId: 'submitted-transaction',
+    source: 'stage',
+    capturedAt: 10
+  } as const;
+  const landing = {
+    attemptId: sent.attemptId,
+    boundTransactionId: sent.transactionId,
+    proof: { kind: 'commitment' }
+  } as const;
+
+  beforeEach(async () => {
+    await db.table(Table.Recovery).clear();
+    await transactions.clear();
+    await spendingLimits.clear();
+    await writeWalletStoreGeneration(currentGeneration);
+  });
+
+  afterEach(async () => {
+    await db.table(Table.Recovery).clear();
+    await transactions.clear();
+    await spendingLimits.clear();
+  });
+
+  it.each([
+    ['25', '75'],
+    ['75', '25']
+  ])('recovers the verified generation while keeping the lower of caps %s and %s', async (live, saved) => {
+    await spendingLimits.add(config(live));
+    await expect(writeWalletStoreGeneration(savedGeneration)).rejects.toThrow('Wallet storage generation changed');
+
+    await expect(
+      restoreRecoveryTransfers([row], [config(saved)], sameAccount, assertCurrent, {
+        observed: currentGeneration,
+        verified: savedGeneration,
+        spendingSince: 0
+      })
+    ).resolves.toEqual({ limits: [config('25')], transfers: [row] });
+    await expect(readWalletStoreGeneration()).resolves.toBe(savedGeneration);
+    await expect(transactions.get(row.id)).resolves.toMatchObject({
+      status: ITransactionStatus.Completed,
+      spentUsd: 20n,
+      restoredFromBackup: true,
+      retainedRecoverySpend: true
+    });
+    await expect(spendingLimits.get(accountId)).resolves.toEqual(config('25'));
+  });
+
+  it('refuses recovery when its observed generation is no longer active', async () => {
+    await expect(
+      restoreRecoveryTransfers([row], [config('25')], sameAccount, assertCurrent, {
+        observed: undefined,
+        verified: savedGeneration,
+        spendingSince: 0
+      })
+    ).rejects.toThrow(WalletStorageUnavailableError);
+
+    await expect(transactions.get(row.id)).resolves.toBeUndefined();
+    await expect(spendingLimits.get(accountId)).resolves.toBeUndefined();
+    await expect(readWalletStoreGeneration()).resolves.toBe(currentGeneration);
+  });
+
+  it.each([ITransactionStatus.Completed, ITransactionStatus.Failed])(
+    'applies freshly verified transfer status %s when its live attempt survived in the same generation',
+    async status => {
+      const live = { ...row, status: ITransactionStatus.Unconfirmed, attemptId: 'submitted-attempt' };
+      const covered = {
+        ...live,
+        status,
+        completedAt: 20,
+        mayHaveSubmitted: true,
+        submitEvidence: [sent],
+        ...(status === ITransactionStatus.Completed ? { transactionId: sent.transactionId } : { neverCommittedAt: 20 })
+      };
+      const unverified = { ...covered, id: 'snapshot-only-history' };
+      const generation = {
+        observed: currentGeneration,
+        verified: currentGeneration,
+        spendingSince: 0,
+        verifiedTransfers: new Map([[row.id, status === ITransactionStatus.Completed ? landing : undefined]])
+      };
+      await transactions.bulkAdd([live, { ...live, id: unverified.id }]);
+
+      await restoreRecoveryTransfers([covered, unverified], [], sameAccount, assertCurrent, generation);
+
+      await expect(transactions.get(row.id)).resolves.toMatchObject(covered);
+      await expect(transactions.get(unverified.id)).resolves.toMatchObject({ status: ITransactionStatus.Unconfirmed });
+    }
+  );
+
+  it.each([{ attemptId: 'later-attempt' }, { submitEvidence: [{ ...sent, transactionId: 'different-transaction' }] }])(
+    'refuses a rebuilt outcome if the live attempt or submit evidence has diverged',
+    async changed => {
+      const live = { ...row, status: ITransactionStatus.Unconfirmed, attemptId: 'submitted-attempt', ...changed };
+      const verified = {
+        ...row,
+        attemptId: 'submitted-attempt',
+        mayHaveSubmitted: true,
+        submitEvidence: [sent]
+      };
+      const generation = {
+        observed: currentGeneration,
+        verified: currentGeneration,
+        spendingSince: 0,
+        verifiedTransfers: new Map([[row.id, landing]])
+      };
+      await transactions.add(live);
+
+      await expect(restoreRecoveryTransfers([verified], [], sameAccount, assertCurrent, generation)).rejects.toThrow(
+        WalletStorageUnavailableError
+      );
+      await expect(transactions.get(row.id)).resolves.toMatchObject(live);
+    }
+  );
+
+  it.each([undefined, 'relayed'] as const)(
+    'restores a proven private note delivery target without erasing a recorded %s outcome',
+    async noteDelivery => {
+      const noteId = '0x1234';
+      const live: ITransaction = {
+        ...row,
+        status: ITransactionStatus.Unconfirmed,
+        attemptId: sent.attemptId,
+        noteType: NoteTypeEnum.Private,
+        noteDelivery,
+        ...(noteDelivery ? { outputNoteIds: [noteId] } : {})
+      };
+      const verified = {
+        ...live,
+        status: ITransactionStatus.Completed,
+        transactionId: sent.transactionId,
+        mayHaveSubmitted: true,
+        submitEvidence: [{ ...sent, outputNoteIds: [noteId] }]
+      };
+      const generation = {
+        observed: currentGeneration,
+        verified: currentGeneration,
+        spendingSince: 0,
+        verifiedTransfers: new Map([[row.id, landing]])
+      };
+      await transactions.add(live);
+
+      const retained = await restoreRecoveryTransfers([verified], [], sameAccount, assertCurrent, generation);
+
+      await expect(transactions.get(row.id)).resolves.toMatchObject({
+        status: ITransactionStatus.Completed,
+        stage: 'complete',
+        noteDelivery: noteDelivery ?? 'undelivered',
+        outputNoteIds: [noteId]
+      });
+      expect(retained.transfers).toEqual([await transactions.get(row.id)]);
+    }
+  );
+
+  it('keeps newer block observations for unchanged submit proof inputs', async () => {
+    const observedEvidence = { ...sent, initialSeenAtBlock: 4, landingSeenAtBlock: 8, landingSeenBy: 1 } as const;
+    const live = {
+      ...row,
+      status: ITransactionStatus.Unconfirmed,
+      attemptId: sent.attemptId,
+      mayHaveSubmitted: true,
+      submitEvidence: [observedEvidence]
+    };
+    const verified = { ...live, status: ITransactionStatus.Completed, submitEvidence: [sent] };
+    const generation = {
+      observed: currentGeneration,
+      verified: currentGeneration,
+      spendingSince: 0,
+      verifiedTransfers: new Map([[row.id, landing]])
+    };
+    await transactions.add(live);
+
+    await restoreRecoveryTransfers([verified], [], sameAccount, assertCurrent, generation);
+
+    await expect(transactions.get(row.id)).resolves.toMatchObject({
+      status: ITransactionStatus.Completed,
+      submitEvidence: [observedEvidence]
+    });
+  });
+
+  it('opens the saved order when recovery proves a swap landed', async () => {
+    const noteId = `0x${'a'.repeat(64)}`;
+    const live: ITransaction = {
+      ...row,
+      type: 'swap',
+      status: ITransactionStatus.Unconfirmed,
+      attemptId: sent.attemptId,
+      extraInputs: {
+        requestedFaucetId: 'requested-faucet',
+        requestedAmount: 5n,
+        landedOrder: { orderId: '42', expiresAt: 50, noteId }
+      }
+    };
+    const verified = { ...live, status: ITransactionStatus.Completed, submitEvidence: [sent] };
+    const generation = {
+      observed: currentGeneration,
+      verified: currentGeneration,
+      spendingSince: 0,
+      verifiedTransfers: new Map([[row.id, landing]])
+    };
+    await transactions.add(live);
+
+    await restoreRecoveryTransfers([verified], [], sameAccount, assertCurrent, generation);
+
+    await expect(transactions.get(row.id)).resolves.toMatchObject({
+      status: ITransactionStatus.Completed,
+      extraInputs: { orderId: 42n, expiresAt: 50 },
+      outputNoteIds: [noteId]
+    });
+  });
+
+  it.each([true, false])('uses a decoded swap order only with unchanged saved request bytes (%s)', async unchanged => {
+    const noteId = `0x${'b'.repeat(64)}`;
+    const requestBytes = Uint8Array.of(7, 7);
+    const extraInputs = { requestedFaucetId: 'requested-faucet', requestedAmount: 5n, expirySeconds: 10 };
+    const live: ITransaction = {
+      ...row,
+      type: 'swap',
+      status: ITransactionStatus.Unconfirmed,
+      attemptId: sent.attemptId,
+      extraInputs,
+      requestBytes: unchanged ? Uint8Array.of(7, 7) : Uint8Array.of(7, 8)
+    };
+    const verified = {
+      ...live,
+      status: ITransactionStatus.Completed,
+      completedAt: 20,
+      requestBytes,
+      submitEvidence: [sent]
+    };
+    const generation = {
+      observed: currentGeneration,
+      verified: currentGeneration,
+      spendingSince: 0,
+      verifiedTransfers: new Map([[row.id, { ...landing, savedOrder: { orderId: '42', orderNoteId: noteId } }]])
+    };
+    await transactions.add(live);
+
+    await restoreRecoveryTransfers([verified], [], sameAccount, assertCurrent, generation);
+
+    const restored = await transactions.get(row.id);
+    expect(restored?.extraInputs.orderId?.toString()).toBe(unchanged ? '42' : undefined);
+    expect(restored?.extraInputs.expiresAt).toBe(unchanged ? 30 : undefined);
+    expect(restored?.outputNoteIds).toEqual(unchanged ? [noteId] : undefined);
+  });
+
+  it('journals the compatible completed row when retrying a failed recovery snapshot write', async () => {
+    const live = {
+      ...row,
+      status: ITransactionStatus.Unconfirmed,
+      attemptId: sent.attemptId,
+      noteType: NoteTypeEnum.Private
+    };
+    const verified = {
+      ...live,
+      status: ITransactionStatus.Completed,
+      mayHaveSubmitted: true,
+      submitEvidence: [{ ...sent, outputNoteIds: ['0x1234'] }]
+    };
+    const generation = {
+      observed: currentGeneration,
+      verified: currentGeneration,
+      spendingSince: 0,
+      verifiedTransfers: new Map([[row.id, landing]])
+    };
+    await transactions.add(live);
+    const writeSnapshot = jest
+      .fn<Promise<void>, [string[]]>()
+      .mockResolvedValue(undefined)
+      .mockRejectedValueOnce(new DOMException('No space left', 'QuotaExceededError'));
+    const rebuild = async () => {
+      const restored = await restoreRecoveryTransfers([verified], [], sameAccount, assertCurrent, generation);
+      await writeSnapshot(restored.transfers.map(serializeRecoveryTransfer));
+    };
+
+    await expect(rebuild()).rejects.toThrow('No space left');
+    const committed = await transactions.get(row.id);
+    expect(committed).toMatchObject({ status: ITransactionStatus.Completed, outputNoteIds: ['0x1234'] });
+
+    await rebuild();
+
+    expect(writeSnapshot).toHaveBeenLastCalledWith([serializeRecoveryTransfer(committed!)]);
+  });
+
+  it('reports dexie_generation details with closed kind and no raw error text on generation read and write errors', async () => {
+    const reportSpy = jest.mocked(storageRecoveryDiagnostics.reportWalletStorageUnavailable);
+    reportSpy.mockClear();
+    reportSpy.mockImplementation(() => {});
+    const rawAccount = 'mtst1aqsjql4cyylvpu2d2cwpxumpvvw5depe';
+    const rawDigest = '0x' + 'cc'.repeat(32);
+    const readError = new DOMException(
+      `backing store I/O error reading ${rawAccount} ${rawDigest} amount 777 /var/db`,
+      'UnknownError'
+    );
+    const writeReadError = new DOMException('Quota exceeded inside write transaction', 'QuotaExceededError');
+    const recoveryTable = db.table(Table.Recovery);
+    const getSpy = jest
+      .spyOn(recoveryTable, 'get')
+      .mockRejectedValueOnce(readError)
+      .mockRejectedValueOnce(writeReadError);
+    try {
+      await expect(readWalletStoreGeneration()).rejects.toBe(readError);
+      await expect(writeWalletStoreGeneration('next-generation')).rejects.toMatchObject({
+        name: 'QuotaExceededError',
+        inner: writeReadError
+      });
+      await new Promise(resolve => setTimeout(resolve, 0));
+      expect(reportSpy).toHaveBeenCalledWith('dexie_storage_error', {
+        site: 'dexie_generation',
+        kind: 'io'
+      });
+      expect(reportSpy).toHaveBeenCalledWith('dexie_storage_error', {
+        site: 'dexie_generation',
+        storageOwner: 'wallet_database',
+        storageOperation: 'transaction',
+        kind: 'quota'
+      });
+      const reportedText = JSON.stringify(reportSpy.mock.calls);
+      expect(reportedText).not.toContain(rawAccount);
+      expect(reportedText).not.toContain(rawDigest);
+      expect(reportedText).not.toContain('777');
+      expect(reportedText).not.toContain('/var/db');
+    } finally {
+      getSpy.mockRestore();
+      const failure = await getWalletStorageFailure().catch(() => undefined);
+      if (failure) await clearVerifiedStorageFailure(failure).catch(() => {});
+      const actual = jest.requireActual<typeof import('lib/telemetry/storage-recovery-diagnostics')>(
+        'lib/telemetry/storage-recovery-diagnostics'
+      );
+      reportSpy.mockImplementation(actual.reportWalletStorageUnavailable);
+      reportSpy.mockClear();
+    }
+  });
+
+  it('refuses to journal a completed live row from a different transaction attempt', async () => {
+    const live = { ...row, attemptId: 'different-attempt', transactionId: 'different-transaction' };
+    const verified = { ...row, attemptId: sent.attemptId, transactionId: sent.transactionId, submitEvidence: [sent] };
+    const generation = {
+      observed: currentGeneration,
+      verified: currentGeneration,
+      spendingSince: 0,
+      verifiedTransfers: new Map([[row.id, landing]])
+    };
+    await transactions.add(live);
+
+    const refused = await restoreRecoveryTransfers([verified], [], sameAccount, assertCurrent, generation).then(
+      () => false,
+      (error: unknown) => error instanceof WalletStorageUnavailableError
+    );
+    expect(refused).toBe(true);
+    await expect(transactions.get(row.id)).resolves.toEqual(live);
+  });
+
+  it('keeps the prior generation and policy if a live spending row conflicts with the journal', async () => {
+    await transactions.add({ ...row, spentUsd: 30n });
+    await spendingLimits.add(config('25'));
+
+    await expect(
+      restoreRecoveryTransfers([row], [config('15')], sameAccount, assertCurrent, {
+        observed: currentGeneration,
+        verified: savedGeneration,
+        spendingSince: 0
+      })
+    ).rejects.toThrow(WalletStorageUnavailableError);
+    await expect(readWalletStoreGeneration()).resolves.toBe(currentGeneration);
+    await expect(transactions.get(row.id)).resolves.toMatchObject({ spentUsd: 30n });
+    await expect(spendingLimits.get(accountId)).resolves.toEqual(config('25'));
+  });
+  it('keeps the previous generation when the live database contains unmatched trusted spend', async () => {
+    const unrecorded = { ...row, id: 'unrecorded-live-spend' };
+    const generation = { observed: currentGeneration, verified: savedGeneration, spendingSince: row.initiatedAt };
+    await transactions.add(unrecorded);
+
+    await expect(checkRecoveryStoreCompatibility([row], [], sameAccount, assertCurrent, generation)).rejects.toThrow(
+      WalletStorageUnavailableError
+    );
+    await expect(restoreRecoveryTransfers([row], [], sameAccount, assertCurrent, generation)).rejects.toThrow(
+      WalletStorageUnavailableError
+    );
+    await expect(readWalletStoreGeneration()).resolves.toBe(currentGeneration);
+    await expect(transactions.get(row.id)).resolves.toBeUndefined();
+    await expect(transactions.get(unrecorded.id)).resolves.toMatchObject({ spentUsd: row.spentUsd });
+  });
+});
+
 describe('recipient history evidence', () => {
   const sender = 'mtst1sender';
   const first = '0x0000000000000000000000000000000000000001';
@@ -2501,6 +3665,66 @@ describe('recipient history evidence', () => {
     await expect(hasSentToRecipient(sender, second)).resolves.toBe(true);
     await transactions.delete('earlier-row');
     await expect(hasSentToRecipient(sender, second)).resolves.toBe(false);
+  });
+
+  it('invalidates indexed recipient evidence when a NEAR Intents delivery enters refunded or failed phase', async () => {
+    const dest = '0x0000000000000000000000000000000000000099';
+    await transactions.add({
+      id: 'near-intents-send',
+      accountId: sender,
+      type: 'bridged-send',
+      displayIcon: 'SEND',
+      secondaryAccountId: 'mm1deposit',
+      initiatedAt: 2,
+      completedAt: 3,
+      status: ITransactionStatus.Completed,
+      extraInputs: {
+        provider: 'near-intents',
+        destinationAddress: dest,
+        destinationNetwork: 1,
+        oneClick: {
+          direction: 'miden-to-evm',
+          phase: 'processing',
+          providerStatus: 'PROCESSING',
+          request: { recipient: dest }
+        }
+      }
+    });
+    await expect(hasSentToRecipient(sender, dest)).resolves.toBe(true);
+
+    await transactions
+      .where('id')
+      .equals('near-intents-send')
+      .modify(row => {
+        row.extraInputs = {
+          ...row.extraInputs,
+          oneClick: { ...row.extraInputs.oneClick, phase: 'refunded', providerStatus: 'REFUNDED' }
+        };
+      });
+    const refundedRow = await transactions.get('near-intents-send');
+    expect(refundedRow?.recipientEvidence).toBeUndefined();
+    expect(refundedRow?.recipientEvidencePending).toBeUndefined();
+    await expect(hasSentToRecipient(sender, dest)).resolves.toBe(false);
+
+    await transactions.add({
+      id: 'near-intents-legacy-failed',
+      accountId: sender,
+      type: 'send',
+      displayIcon: 'SEND',
+      secondaryAccountId: 'mm1deposit',
+      initiatedAt: 4,
+      completedAt: 5,
+      status: ITransactionStatus.Completed,
+      extraInputs: {
+        oneClick: {
+          direction: 'miden-to-evm',
+          phase: 'failed',
+          providerStatus: 'FAILED',
+          request: { recipient: dest }
+        }
+      }
+    });
+    await expect(hasSentToRecipient(sender, dest)).resolves.toBe(false);
   });
 
   it('leaves sends without a recipient unindexed until a partial write supplies one', async () => {
@@ -2613,20 +3837,192 @@ describe('recipient history evidence', () => {
       })
     );
 
-    await expect(checkpoints.get('history')).resolves.toEqual({ id: 'history', complete: true });
+    await expect(checkpoints.get('history')).resolves.toEqual({ id: 'history', complete: true, version: 2 });
   });
 
   it('cleans a finished checkpoint without reading an empty page', async () => {
     const checkpoints = db.table(Table.RecipientHistory);
-    await checkpoints.put({ id: 'history', complete: true, lastId: 'previous-history-row' });
+    await checkpoints.put({ id: 'history', complete: true, version: 2, lastId: 'previous-history-row' });
     const bulkGet = jest.spyOn(transactions, 'bulkGet');
     try {
       await prepareRecipientHistory();
-      await expect(checkpoints.get('history')).resolves.toEqual({ id: 'history', complete: true });
+      await expect(checkpoints.get('history')).resolves.toEqual({ id: 'history', complete: true, version: 2 });
       expect(bulkGet).not.toHaveBeenCalled();
     } finally {
       bulkGet.mockRestore();
       await checkpoints.delete('history');
+    }
+  });
+
+  it('re-scans pre-upgrade rows when an unversioned complete checkpoint lacks the current version', async () => {
+    const checkpoints = db.table(Table.RecipientHistory);
+    const refundedDest = '0x0000000000000000000000000000000000000098';
+    await transactions.clear();
+    await db.open();
+    await checkpoints.put({ id: 'history', complete: true });
+
+    const putRawRow = (row: Record<string, unknown>) =>
+      new Promise<void>((resolve, reject) => {
+        const tx = db.backendDB().transaction(Table.Transactions, 'readwrite');
+        tx.objectStore(Table.Transactions).put(row);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+
+    try {
+      await putRawRow({
+        id: 'stale-refunded-1click',
+        accountId: sender,
+        type: 'bridged-send',
+        displayIcon: 'SEND',
+        secondaryAccountId: 'mm1deposit',
+        initiatedAt: 1,
+        completedAt: 2,
+        status: ITransactionStatus.Completed,
+        recipientEvidence: [sender, refundedDest],
+        extraInputs: {
+          provider: 'near-intents',
+          destinationAddress: refundedDest,
+          destinationNetwork: 1,
+          oneClick: {
+            direction: 'miden-to-evm',
+            phase: 'refunded',
+            providerStatus: 'REFUNDED',
+            request: { recipient: refundedDest }
+          }
+        }
+      });
+      await putRawRow({
+        id: 'stale-uppercase-miden',
+        accountId: 'MTST1UPPERCASE',
+        type: 'send',
+        displayIcon: 'SEND',
+        secondaryAccountId: 'MTST1UPPERRECIP',
+        initiatedAt: 3,
+        completedAt: 4,
+        status: ITransactionStatus.Completed,
+        recipientEvidence: ['MTST1UPPERCASE', 'MTST1UPPERRECIP']
+      });
+
+      await expect(hasSentToRecipient(sender, refundedDest)).resolves.toBe(false);
+      await expect(hasSentToRecipient('mtst1uppercase', 'mtst1upperrecip')).resolves.toBe(true);
+      expect((await transactions.get('stale-refunded-1click'))?.recipientEvidence).toBeUndefined();
+      expect((await transactions.get('stale-uppercase-miden'))?.recipientEvidence).toEqual([
+        'mtst1uppercase',
+        'mtst1upperrecip'
+      ]);
+      await expect(checkpoints.get('history')).resolves.toEqual({ id: 'history', complete: true, version: 2 });
+    } finally {
+      await checkpoints.delete('history');
+      await transactions.clear();
+    }
+  });
+
+  it('ignores an older-version lastId, upgrades empty unversioned history, and preserves concurrent replacement during rescan', async () => {
+    const checkpoints = db.table(Table.RecipientHistory);
+    await transactions.clear();
+    await db.open();
+
+    try {
+      // Empty unversioned complete checkpoint still advances to version 2.
+      await checkpoints.put({ id: 'history', complete: true });
+      await prepareRecipientHistory();
+      await expect(checkpoints.get('history')).resolves.toEqual({ id: 'history', complete: true, version: 2 });
+
+      // Partial unversioned checkpoint ignores prior lastId so earlier rows are scanned.
+      await transactions.add({
+        id: '0-early-row',
+        accountId: sender,
+        type: 'send',
+        displayIcon: 'SEND',
+        secondaryAccountId: '0x0000000000000000000000000000000000000007',
+        initiatedAt: 1,
+        status: ITransactionStatus.Completed
+      });
+      await checkpoints.put({ id: 'history', complete: false, lastId: 'z-later-id' });
+      await expect(hasSentToRecipient(sender, '0x0000000000000000000000000000000000000007')).resolves.toBe(true);
+
+      // Concurrent replaceTransactionHistory during an unversioned rescan (complete stays true, version changes) wins.
+      await transactions.clear();
+      await transactions.bulkAdd(
+        Array.from(
+          { length: 16 },
+          (_, i): ITransaction => ({
+            id: `rescan-row-${i}`,
+            accountId: sender,
+            type: 'consume',
+            displayIcon: 'RECEIVE',
+            initiatedAt: i + 2,
+            status: ITransactionStatus.Completed
+          })
+        )
+      );
+      await checkpoints.put({ id: 'history', complete: true });
+      const put = jest.spyOn(checkpoints, 'put');
+      const origTx = db.transaction.bind(db);
+      let replaced = false;
+      const spy = jest.spyOn(db, 'transaction').mockImplementation((mode, ...args) => {
+        if (mode !== 'rw' || replaced) return Reflect.apply(origTx, db, [mode, ...args]);
+        replaced = true;
+        return Dexie.Promise.resolve(replaceTransactionHistory()).then(() =>
+          Reflect.apply(origTx, db, [mode, ...args])
+        );
+      });
+      try {
+        await prepareRecipientHistory();
+        expect(replaced).toBe(true);
+        await expect(transactions.count()).resolves.toBe(0);
+        await expect(checkpoints.get('history')).resolves.toEqual({ id: 'history', complete: true, version: 2 });
+        expect(put.mock.calls.map(([row]) => row)).toEqual([{ id: 'history', complete: true, version: 2 }]);
+      } finally {
+        spy.mockRestore();
+        put.mockRestore();
+      }
+    } finally {
+      await checkpoints.delete('history');
+      await transactions.clear();
+    }
+  });
+
+  it('awaits SDK WASM readiness in hasSentToRecipient before canonicalizing sender and recipient', async () => {
+    const senderBech32 = 'mtst1ap2autzy2mgkuqt6hx3qscrkd5hsxefv';
+    const recipBech32 = 'mtst1aplqzwh6s4gvcyzsvx726y6xvsgt5qv5qruqqypuyph';
+    const senderHex = '0x000000000000000000000000000001';
+    const recipHex = '0x000000000000000000000000000002';
+
+    let wasmReady = true;
+    const fromBech32Spy = jest.spyOn(Address, 'fromBech32').mockImplementation(((address: string) => {
+      if (!wasmReady) throw new Error('WASM not ready');
+      if (address === senderBech32) return { accountId: () => ({ toString: () => senderHex }) } as any;
+      if (address === recipBech32) return { accountId: () => ({ toString: () => recipHex }) } as any;
+      throw new Error(`unexpected bech32: ${address}`);
+    }) as typeof Address.fromBech32);
+
+    const readySpy = jest.spyOn(MidenClient, 'ready').mockImplementation(async () => {
+      wasmReady = true;
+    });
+
+    try {
+      await transactions.add({
+        id: 'wasm-ready-evidence',
+        accountId: `${senderBech32}_qr7qqq9wr6w`,
+        type: 'send',
+        displayIcon: 'SEND',
+        secondaryAccountId: recipBech32,
+        initiatedAt: 1,
+        status: ITransactionStatus.Completed
+      });
+      await prepareRecipientHistory();
+
+      wasmReady = false;
+      _resetCanonicalWalletAccountIdsForTest();
+
+      await expect(hasSentToRecipient(`${senderBech32}_qr7qqq9wr6w`, recipBech32)).resolves.toBe(true);
+      expect(readySpy).toHaveBeenCalled();
+    } finally {
+      fromBech32Spy.mockRestore();
+      readySpy.mockRestore();
+      _resetCanonicalWalletAccountIdsForTest();
     }
   });
 
@@ -2660,14 +4056,127 @@ describe('recipient history evidence', () => {
     try {
       await prepareRecipientHistory();
       expect(replaced).toBe(true);
-      await expect(checkpoints.get('history')).resolves.toEqual({ id: 'history', complete: true });
+      await expect(checkpoints.get('history')).resolves.toEqual({ id: 'history', complete: true, version: 2 });
       await expect(transactions.count()).resolves.toBe(0);
-      expect(put.mock.calls.map(([row]) => row)).toEqual([{ id: 'history', complete: true }]);
+      expect(put.mock.calls.map(([row]) => row)).toEqual([{ id: 'history', complete: true, version: 2 }]);
     } finally {
       spy.mockRestore();
       put.mockRestore();
       await checkpoints.delete('history');
       await transactions.clear();
     }
+  });
+
+  it('evicts recipientEvidence when a completed bridged-send transitions to a terminal bridge failure', async () => {
+    const evm = '0xAbCdEf0000000000000000000000000000000001';
+    await transactions.clear();
+    await prepareRecipientHistory();
+    await transactions.add({
+      id: 'bridge-evict-1',
+      accountId: sender,
+      type: 'bridged-send',
+      displayIcon: 'SEND',
+      secondaryAccountId: 'mtst1allocator',
+      initiatedAt: 1,
+      completedAt: 2,
+      status: ITransactionStatus.Completed,
+      extraInputs: {
+        provider: 'usdcx',
+        destinationAddress: evm,
+        destinationNetwork: 11155111,
+        sourceFaucetId: '0xfaucet',
+        claimStatus: 'not-applicable',
+        usdcxBurn: {
+          noteId: 'burn-1',
+          destinationDomain: 0,
+          phase: 'pending'
+        }
+      }
+    });
+    await expect(hasSentToRecipient(sender, evm)).resolves.toBe(true);
+
+    await transactions.where({ id: 'bridge-evict-1' }).modify(row => {
+      if (row.type === 'bridged-send' && row.extraInputs.usdcxBurn) {
+        row.extraInputs = {
+          ...row.extraInputs,
+          usdcxBurn: { ...row.extraInputs.usdcxBurn, phase: 'confirmed', withdrawal: { status: 'failed' } }
+        };
+      }
+    });
+    const stored = await transactions.get('bridge-evict-1');
+    expect(stored).not.toHaveProperty('recipientEvidence');
+    await expect(hasSentToRecipient(sender, evm)).resolves.toBe(false);
+    await transactions.clear();
+  });
+
+  it('exports and imports allowlisted non-secret ClaimPackets rows and normalizes pending slots', async () => {
+    const packetsTable = db.table(Table.ClaimPackets);
+    await packetsTable.clear();
+    await packetsTable.put({
+      packId: 'pack-export-1',
+      role: 'sent',
+      mode: 'group',
+      network: 'testnet',
+      senderAccountId: '0xsender',
+      faucetId: '0xfaucet',
+      feeDustFaucetId: '0xdust',
+      feeDustPerSlot: '500',
+      totalAmount: '1000',
+      slotCount: 1,
+      createdAtBlock: 10,
+      reclaimHeight: 200,
+      createdAt: 1000,
+      updatedAt: 1000,
+      memo: 'Gift',
+      displaySymbol: 'USDCx',
+      displayDecimals: 6,
+      txId: 'tx-1',
+      slots: [
+        {
+          index: 0,
+          noteId: '0xnote0',
+          nullifier: '0xnull0',
+          serialHex: '0x01',
+          digestHex: '0x02',
+          tag: 1,
+          amount: '1000',
+          feeDustAmount: '500',
+          status: 'pending'
+        }
+      ],
+      unexpectedSecretField: 'must-strip'
+    });
+
+    const dump = await exportDb();
+    const parsedDump = JSON.parse(dump);
+    expect(parsedDump[Table.ClaimPackets]).toHaveLength(1);
+    expect(parsedDump[Table.ClaimPackets][0].unexpectedSecretField).toBeUndefined();
+
+    await packetsTable.clear();
+    await importDb(
+      JSON.stringify({
+        [Table.ClaimPackets]: [...parsedDump[Table.ClaimPackets], { packId: 'invalid-row' }]
+      })
+    );
+
+    const restored = await packetsTable.get('pack-export-1');
+    expect(restored?.memo).toBe('Gift');
+    expect(restored?.slots[0]?.status).toBe('unclaimed');
+    expect(await packetsTable.get('invalid-row')).toBeUndefined();
+
+    // ClaimPackets must be read inside the same Dexie read transaction as Transactions (atomic snapshot).
+    let inReadTransaction = false;
+    const origToArray = packetsTable.toArray.bind(packetsTable);
+    const toArraySpy = jest.spyOn(packetsTable, 'toArray').mockImplementation(() => {
+      inReadTransaction = Dexie.currentTransaction !== null;
+      return origToArray();
+    });
+    try {
+      await exportDb();
+    } finally {
+      toArraySpy.mockRestore();
+    }
+    expect(inReadTransaction).toBe(true);
+    await packetsTable.clear();
   });
 });

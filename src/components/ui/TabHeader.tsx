@@ -1,6 +1,7 @@
-import React, { FC, ReactNode, createContext, useContext } from 'react';
+import React, { FC, ReactNode, createContext, useContext, useEffect, useRef } from 'react';
 
 import { AnimatePresence, motion } from 'framer-motion';
+import { useTranslation } from 'react-i18next';
 
 import { IconName } from 'app/icons/v2';
 import { durations, easings, useMotion } from 'lib/animation';
@@ -10,6 +11,12 @@ import { SearchInput } from './SearchInput';
 
 export interface TabHeaderProps {
   title: string;
+  /** Optional back button shown to the left of the title for pushed screens reusing `TabHeader` search. */
+  onBack?: () => void;
+  /** Test id for the optional back button. Defaults to `'page-back'`. */
+  backTestId?: string;
+  /** Move focus to the title heading on mount when pushed onto the navigation stack. */
+  focusTitleOnMount?: boolean;
   /** Extra action buttons rendered on the right of the title. */
   actions?: ReactNode;
   /**
@@ -121,7 +128,7 @@ export const TabHeaderAction = React.forwardRef<
 /**
  * The title row of a top-level tab page: page title on the left, any `actions` on the right. The
  * divider under it belongs to `TabRootHeader`, which is the only thing that renders this row —
- * that is what keeps one treatment across Activity, Explore and Settings.
+ * that is what keeps one treatment across Predictions, Explore and Settings.
  *
  * 56px, not the 60px of a pushed page's header: 56 plus the 4px rule under it is 60, which is what
  * Home's `SegmentedActionBar` and rule occupy (4 + 48px segments + 4 + 4px rule), so the content line
@@ -136,8 +143,21 @@ export const TabHeaderAction = React.forwardRef<
  * bottom-nav destination now, so a gear on the very screens that show that
  * tab was a duplicate affordance.
  */
-export const TabHeader: FC<TabHeaderProps> = ({ title, actions, search }) => {
+export const TabHeader: FC<TabHeaderProps> = ({
+  title,
+  onBack,
+  backTestId = 'page-back',
+  focusTitleOnMount = false,
+  actions,
+  search
+}) => {
+  const { t } = useTranslation();
+  const titleRef = useRef<HTMLHeadingElement>(null);
   const searchOpen = search?.open === true;
+
+  useEffect(() => {
+    if (focusTitleOnMount) titleRef.current?.focus();
+  }, [focusTitleOnMount]);
 
   // The title slides clear of the field and back (`searchReveal`). Each transition collapses to
   // an instant swap under reduced motion, which `useMotion` does once, here.
@@ -146,6 +166,15 @@ export const TabHeader: FC<TabHeaderProps> = ({ title, actions, search }) => {
 
   return (
     <header className="shrink-0 px-4 flex h-14 items-center justify-between gap-3">
+      {onBack && (
+        <IconButton
+          icon={IconName.ArrowLeft}
+          appearance="back"
+          label={t('back')}
+          onClick={onBack}
+          data-testid={backTestId}
+        />
+      )}
       <TabHeaderSearchContext.Provider value={search}>
         {/* One 36px slot for both, so the swap is height-neutral. Clipped sideways only (`clip`, which
             cannot be scrolled, unlike `hidden`): the title leaves through its left edge, and the
@@ -168,9 +197,11 @@ export const TabHeader: FC<TabHeaderProps> = ({ title, actions, search }) => {
             )}
           </AnimatePresence>
           <motion.h1
+            ref={titleRef}
+            tabIndex={focusTitleOnMount ? -1 : undefined}
             data-testid="tab-header-title"
             // On the page's colour, so it covers the field as it crosses it.
-            className="absolute inset-0 truncate bg-app-bg text-title-tab text-ink"
+            className="absolute inset-0 truncate bg-app-bg text-title-tab text-ink outline-none"
             initial={false}
             animate={{ transform: searchOpen ? searchReveal.titleAway : searchReveal.titleShown }}
             transition={searchOpen ? revealOpen : revealClose}

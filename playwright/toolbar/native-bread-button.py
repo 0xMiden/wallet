@@ -1,9 +1,11 @@
 import json
 import subprocess
+import sys
 
 import pyatspi
 
-windows = subprocess.check_output(
+target_window = sys.argv[1] if len(sys.argv) > 1 else None
+windows = [target_window] if target_window else subprocess.check_output(
     ['xdotool', 'search', '--onlyvisible', '--class', '^([Cc]hromium|[Gg]oogle-chrome)$'],
     timeout=5,
 ).decode().splitlines()
@@ -27,7 +29,10 @@ def visit(node, toolbar=False, page=False, depth=0):
         toolbar = toolbar or role == 'tool bar'
         page = page or role == 'document web'
         if toolbar and not page and role in BUTTON_ROLES and (node.name or '').split('\n', 1)[0] == 'Bread':
-            if node.getState().contains(pyatspi.STATE_SHOWING):
+            state = node.getState()
+            if state.contains(pyatspi.STATE_SHOWING) and (
+                not target_window or state.contains(pyatspi.STATE_ENABLED) or state.contains(pyatspi.STATE_SENSITIVE)
+            ):
                 rect = node.queryComponent().getExtents(pyatspi.DESKTOP_COORDS)
                 x, y = rect.x + rect.width // 2, rect.y + rect.height // 2
                 if (rect.width > 0 and rect.height > 0 and box['X'] <= x < box['X'] + box['WIDTH']

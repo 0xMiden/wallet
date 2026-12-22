@@ -1,6 +1,6 @@
 import React from 'react';
 
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 
 import { backgroundLockDelay } from 'lib/lock-up';
 import { isDesktop, isMobile } from 'lib/platform';
@@ -80,17 +80,17 @@ jest.mock('lib/settings/theme', () => ({
 }));
 
 // The theme picker is the real shared SegmentedControl; only its haptic is stubbed.
-jest.mock('lib/mobile/haptics', () => ({ hapticSelection: jest.fn() }));
+jest.mock('lib/mobile/haptics', () => ({ hapticSelection: jest.fn(), hapticLight: jest.fn() }));
 
 // jsdom has no scrollIntoView; the control keeps its selection in view with it.
 beforeAll(() => {
   HTMLElement.prototype.scrollIntoView = jest.fn();
 });
 
-// `SettingToggle` wraps `ToggleSwitch` (analytics / haptics). Render a plain
+// `SettingToggle` wraps the Radix `Toggle` (haptics). Render a plain
 // controlled checkbox exposing checked/onChange/name plus the title so every
-// prop and branch of GeneralSettings is assertable. What a setting does is the
-// page's own section footnote, rendered for real.
+// prop and branch of GeneralSettings is assertable. What a setting does sits
+// behind its (i), rendered inline here so the copy is assertable.
 jest.mock('./SettingToggle', () => ({
   __esModule: true,
   default: ({
@@ -98,20 +98,41 @@ jest.mock('./SettingToggle', () => ({
     onChange,
     name,
     testID,
-    title
+    title,
+    info
   }: {
     checked: boolean;
-    onChange: (evt: React.ChangeEvent<HTMLInputElement>) => void;
+    onChange: (checked: boolean) => void;
     name: string;
     testID: string;
     title: string;
+    info?: React.ReactNode;
   }) => (
     <div data-testid={`${testID}-row`}>
       <span data-testid={`${testID}-title`}>{title}</span>
-      <input type="checkbox" data-testid={testID} name={name} checked={checked} onChange={onChange} />
+      {info}
+      <input
+        type="checkbox"
+        data-testid={testID}
+        name={name}
+        checked={checked}
+        onChange={evt => onChange(evt.target.checked)}
+      />
     </div>
   )
 }));
+
+// The bubble is floating-ui in a portal; its trigger's name and copy are what this page decides.
+jest.mock('components/ui/InfoHint', () => ({
+  InfoHint: ({ label, children }: { label: string; children: React.ReactNode }) => (
+    <span data-testid="info-hint" data-label={label}>
+      {children}
+    </span>
+  )
+}));
+
+/** Theme and Auto-lock show their choice on one row; a tap on it opens the pills. */
+const openChoice = (name: string) => fireEvent.click(screen.getByRole('button', { name: new RegExp(`^${name} `) }));
 
 const mockIsMobile = isMobile as jest.Mock;
 const mockIsDesktop = isDesktop as jest.Mock;
@@ -155,27 +176,46 @@ describe('GeneralSettings', () => {
     mockIsMobile.mockReturnValue(true);
     render(<GeneralSettings />);
 
+    // Closed, the row names the current delay; the explanation sits behind its (i).
+    expect(screen.getByRole('button', { name: 'autoLock autoLockMinutes:10' })).toHaveAttribute(
+      'aria-expanded',
+      'false'
+    );
+    expect(screen.getByText('autoLockDescription').closest('[data-testid="info-hint"]')).toHaveAttribute(
+      'data-label',
+      'moreInfoAbout'
+    );
+    expect(screen.queryByTestId(GeneralSettingsSelectors.AutoLockSelector)).not.toBeInTheDocument();
+
+    openChoice('autoLock');
     expect(screen.getByTestId(GeneralSettingsSelectors.AutoLockSelector)).toBeInTheDocument();
-    expect(screen.getByText('autoLockDescription')).toBeInTheDocument();
+    const delays = within(screen.getByTestId(GeneralSettingsSelectors.AutoLockSelector));
     for (const minutes of ['1', '5', '10', '30']) {
-      expect(screen.getByText(`autoLockMinutes:${minutes}`)).toBeInTheDocument();
+      expect(delays.getByText(`autoLockMinutes:${minutes}`)).toBeInTheDocument();
     }
-    expect(screen.getByText('autoLockMinutes:10').closest('[role="radio"]')).toHaveAttribute('aria-checked', 'true');
+    expect(delays.getByText('autoLockMinutes:10').closest('[role="radio"]')).toHaveAttribute('aria-checked', 'true');
   });
 
   it('stores the chosen delay', () => {
     mockIsMobile.mockReturnValue(true);
     render(<GeneralSettings />);
 
+    openChoice('autoLock');
     fireEvent.click(screen.getByText('autoLockMinutes:1'));
 
     expect(backgroundLockDelay.get()).toBe('1');
+    // Picking one closes the choice and the row shows it.
+    expect(screen.getByRole('button', { name: 'autoLock autoLockMinutes:1' })).toHaveAttribute(
+      'aria-expanded',
+      'false'
+    );
   });
 
   it('shows the auto-lock choice on desktop', () => {
     mockIsDesktop.mockReturnValue(true);
     render(<GeneralSettings />);
 
+    openChoice('autoLock');
     expect(screen.getByTestId(GeneralSettingsSelectors.AutoLockSelector)).toBeInTheDocument();
   });
 
@@ -183,19 +223,22 @@ describe('GeneralSettings', () => {
     render(<GeneralSettings />);
 
     expect(screen.queryByTestId(GeneralSettingsSelectors.AutoLockSelector)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^autoLock / })).not.toBeInTheDocument();
   });
 
   it('renders the theme selector with the three theme options and system selected by default', () => {
     render(<GeneralSettings />);
 
-    // Theme label + selector container.
-    expect(screen.getByText('theme')).toBeInTheDocument();
+    // Theme row, naming the current theme until it is opened.
     expect(screen.getByTestId(GeneralSettingsSelectors.ThemeSelector)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'theme themeSystem' })).toHaveAttribute('aria-expanded', 'false');
+    openChoice('theme');
 
     // All three ternary title branches: system / light / dark.
-    expect(screen.getByText('themeSystem')).toBeInTheDocument();
-    expect(screen.getByText('themeLight')).toBeInTheDocument();
-    expect(screen.getByText('themeDark')).toBeInTheDocument();
+    const themes = within(screen.getByRole('radiogroup', { name: 'theme' }));
+    expect(themes.getByText('themeSystem')).toBeInTheDocument();
+    expect(themes.getByText('themeLight')).toBeInTheDocument();
+    expect(themes.getByText('themeDark')).toBeInTheDocument();
 
     // `active: themeSetting === opt` — only the system tab is active initially.
     expect(screen.getByTestId('theme-system')).toHaveAttribute('aria-checked', 'true');
@@ -216,11 +259,9 @@ describe('GeneralSettings', () => {
       'delegateProofSettings'
     );
     // The delegate toggle carries an explanatory description (local vs
-    // delegated proving), not just a bare label (#478): its section's footnote,
-    // right under the group holding the row.
-    const delegateNote = screen.getByText('delegateProofSettingsDescription');
-    expect(delegateNote.closest('section')).toContainElement(
-      screen.getByTestId(`${GeneralSettingsSelectors.DelegateToggle}-row`)
+    // delegated proving), not just a bare label (#478): behind its row's (i).
+    expect(screen.getByTestId(`${GeneralSettingsSelectors.DelegateToggle}-row`)).toContainElement(
+      screen.getByText('delegateProofSettingsDescription')
     );
 
     expect(consume).toBeInTheDocument();
@@ -229,9 +270,8 @@ describe('GeneralSettings', () => {
     expect(screen.getByTestId(`${GeneralSettingsSelectors.AutoConsumeToggle}-title`)).toHaveTextContent(
       'autoConsumeSettings'
     );
-    const consumeNote = screen.getByText('autoConsumeSettingsDescription');
-    expect(consumeNote.closest('section')).toContainElement(
-      screen.getByTestId(`${GeneralSettingsSelectors.AutoConsumeToggle}-row`)
+    expect(screen.getByTestId(`${GeneralSettingsSelectors.AutoConsumeToggle}-row`)).toContainElement(
+      screen.getByText('autoConsumeSettingsDescription')
     );
 
     // Non-mobile: haptic toggle is not rendered.
@@ -244,8 +284,8 @@ describe('GeneralSettings', () => {
 
     const hideDust = screen.getByTestId(GeneralSettingsSelectors.HideDustToggle);
     expect(hideDust).toBeChecked();
-    expect(screen.getByText('hideDustTokensDescription').closest('section')).toContainElement(
-      screen.getByTestId(`${GeneralSettingsSelectors.HideDustToggle}-row`)
+    expect(screen.getByTestId(`${GeneralSettingsSelectors.HideDustToggle}-row`)).toContainElement(
+      screen.getByText('hideDustTokensDescription')
     );
 
     fireEvent.click(hideDust);
@@ -257,35 +297,37 @@ describe('GeneralSettings', () => {
     expect(screen.getByTestId(GeneralSettingsSelectors.HideDustToggle)).toBeChecked();
   });
 
-  it('renders through SubPageLayout: theme and haptics in one group, each described control in its own', () => {
+  it('renders through SubPageLayout: theme, haptics and auto-lock first, then two labelled groups', () => {
     mockIsMobile.mockReturnValue(true);
     render(<GeneralSettings />);
 
     const page = screen.getByTestId('general-settings');
     const body = page.querySelector('[data-slot="body"]')!;
     expect(body).toHaveClass('px-4', 'gap-5');
-    // Six on the apps: theme+haptics share one, then auto-lock, hide dust, delegate,
-    // auto-consume and telemetry each get their own described section.
-    expect(body.querySelectorAll(':scope > section')).toHaveLength(6);
-    expect(screen.getByText('autoLockDescription').closest('section')).not.toBe(
-      screen.getByText('hideDustTokensDescription').closest('section')
-    );
 
-    // The theme is a ListRow with the picker trailing, sharing a group with the haptic switch.
+    // Theme, haptics and auto-lock open the page in one plain group with no label.
     const themeRow = screen.getByTestId(GeneralSettingsSelectors.ThemeSelector);
-    expect(themeRow.querySelector('[data-slot="title"]')).toHaveTextContent('theme');
-    expect(themeRow).toContainElement(screen.getByRole('radiogroup', { name: 'theme' }));
+    const first = themeRow.parentElement!;
+    expect(first).toBe(body.firstElementChild);
+    expect(first).toHaveClass('[&>*]:px-0', '[&>*]:before:left-0');
+    expect(first).not.toHaveClass('bg-fill');
+    expect(first).toContainElement(screen.getByTestId(`${GeneralSettingsSelectors.HapticFeedbackToggle}-row`));
+    expect(first).toContainElement(screen.getByRole('button', { name: /^autoLock / }));
+
     // A settings choice is a fill row: it never scrolls, so it can never scroll the page under it.
+    openChoice('theme');
     expect(screen.getByRole('radiogroup', { name: 'theme' })).toHaveClass('w-full');
     expect(screen.getByRole('radiogroup', { name: 'theme' }).className).not.toMatch(/overflow-x-auto/);
-    // A `plain` group: no surface of its own, its rows flush on the page margin.
-    expect(themeRow.parentElement).toHaveClass('[&>*]:px-0', '[&>*]:before:left-0');
-    expect(themeRow.parentElement).not.toHaveClass('bg-fill');
-    expect(themeRow.parentElement).not.toHaveClass('border');
-    expect(themeRow.parentElement).toContainElement(
-      screen.getByTestId(`${GeneralSettingsSelectors.HapticFeedbackToggle}-row`)
-    );
-    // Every group on the page is plain, the telemetry consent's included.
+
+    // Then two sections under small labels, each one plain group of two switches.
+    const sections = body.querySelectorAll(':scope > section');
+    expect(sections).toHaveLength(2);
+    expect(sections[0]).toHaveTextContent('assetsAndTransfers');
+    expect(sections[0]).toContainElement(screen.getByTestId(`${GeneralSettingsSelectors.HideDustToggle}-row`));
+    expect(sections[0]).toContainElement(screen.getByTestId(`${GeneralSettingsSelectors.AutoConsumeToggle}-row`));
+    expect(sections[1]).toHaveTextContent('advanced');
+    expect(sections[1]).toContainElement(screen.getByTestId(`${GeneralSettingsSelectors.DelegateToggle}-row`));
+    expect(sections[1]).toContainElement(screen.getByTestId(`${GeneralSettingsSelectors.TelemetryToggle}-row`));
     for (const id of [
       GeneralSettingsSelectors.HideDustToggle,
       GeneralSettingsSelectors.DelegateToggle,
@@ -296,8 +338,8 @@ describe('GeneralSettings', () => {
       expect(screen.getByTestId(`${id}-row`).parentElement).not.toHaveClass('border');
     }
 
-    // Descriptions are the muted 14px section footnote.
-    expect(screen.getByText('delegateProofSettingsDescription')).toHaveClass('text-body-sm', 'text-muted');
+    // No explanation on the page: each one is behind its (i).
+    expect(screen.getAllByTestId('info-hint')).toHaveLength(5);
     // No page footer: every setting applies as it is changed.
     expect(page.querySelector('[data-slot="footer"]')).toBeNull();
   });
@@ -316,6 +358,7 @@ describe('GeneralSettings', () => {
     mockGetThemeSetting.mockReturnValue('dark');
 
     render(<GeneralSettings />);
+    openChoice('theme');
 
     expect(screen.getByTestId('theme-system')).toHaveAttribute('aria-checked', 'false');
     expect(screen.getByTestId('theme-light')).toHaveAttribute('aria-checked', 'false');
@@ -324,38 +367,41 @@ describe('GeneralSettings', () => {
 
   it('selecting the light theme persists it and moves the selection', () => {
     render(<GeneralSettings />);
+    openChoice('theme');
 
     fireEvent.click(screen.getByTestId('theme-light'));
 
     expect(mockSetTheme).toHaveBeenCalledTimes(1);
     expect(mockSetTheme).toHaveBeenCalledWith('light');
-    // Local state updated -> the light tab is now active, system is not.
-    expect(screen.getByTestId('theme-light')).toHaveAttribute('aria-checked', 'true');
-    expect(screen.getByTestId('theme-system')).toHaveAttribute('aria-checked', 'false');
+    // Local state updated -> the row closes and names the light theme.
+    expect(screen.getByRole('button', { name: 'theme themeLight' })).toHaveAttribute('aria-expanded', 'false');
   });
 
   it('selecting the dark theme persists it', () => {
     render(<GeneralSettings />);
+    openChoice('theme');
 
     fireEvent.click(screen.getByTestId('theme-dark'));
 
     expect(mockSetTheme).toHaveBeenCalledWith('dark');
-    expect(screen.getByTestId('theme-dark')).toHaveAttribute('aria-checked', 'true');
+    expect(screen.getByRole('button', { name: 'theme themeDark' })).toBeInTheDocument();
   });
 
   it('re-selecting the system theme persists it', () => {
     // Start on a non-system theme so clicking system is a real change.
     mockGetThemeSetting.mockReturnValue('light');
     render(<GeneralSettings />);
+    openChoice('theme');
 
     fireEvent.click(screen.getByTestId('theme-system'));
 
     expect(mockSetTheme).toHaveBeenCalledWith('system');
-    expect(screen.getByTestId('theme-system')).toHaveAttribute('aria-checked', 'true');
+    expect(screen.getByRole('button', { name: 'theme themeSystem' })).toBeInTheDocument();
   });
 
   it('ignores a tap on the theme that is already selected', () => {
     render(<GeneralSettings />);
+    openChoice('theme');
 
     fireEvent.click(screen.getByTestId('theme-system'));
 

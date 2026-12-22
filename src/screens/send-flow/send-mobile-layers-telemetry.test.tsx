@@ -209,6 +209,7 @@ jest.mock('lib/miden/front/use-filtered-contacts.hook', () => ({
   useFilteredContacts: () => mockFilteredContacts
 }));
 jest.mock('lib/miden/sdk/helpers', () => ({
+  ...jest.requireActual('lib/miden/sdk/helpers'),
   accountIdStringToSdk: (id: string) => ({ toString: () => id }),
   sameWalletAccountId: (a: string, b: string) => a === b
 }));

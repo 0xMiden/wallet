@@ -1,4 +1,12 @@
-import { RelayApiError, RelayStillPendingError, RelayUnknownOutcomeError } from 'lib/evm-relay/errors';
+import { type Address, encodeFunctionData, erc20Abi } from 'viem';
+
+import type { BatchCall } from 'lib/evm-relay/batch';
+import {
+  RelayApiError,
+  RelayRefusedError,
+  RelayStillPendingError,
+  RelayUnknownOutcomeError
+} from 'lib/evm-relay/errors';
 import { reportOpenRelayJob } from 'lib/evm-relay/open-jobs';
 import type { RelaySendHooks } from 'lib/evm-relay/provider';
 import type { RelayJobRef } from 'lib/evm-relay/types';
@@ -339,6 +347,68 @@ describe('a relay source', () => {
       allocatorUrl: 'https://allocator.document',
       account: '0xowner',
       onNativeSendFailure: expect.any(Function)
+    });
+  });
+
+  // The Epoch SDK takes the Compact address of its calls from the allocator's `/health`, and the relay key signs with no
+  // prompt. So the store checks the calls of each relay send itself, in every gas mode.
+  describe('the calls of a relay send', () => {
+    const COMPACT: Address = '0x00000000000000171ede64904551eeDF3C6C9788';
+    const TOKEN: Address = '0x0000000000000000000000000000000000000002';
+    const OTHER: Address = '0x00000000000000000000000000000000000000bb';
+    const approveOf = (token: Address, spender: Address): BatchCall => ({
+      to: token,
+      value: 0n,
+      data: encodeFunctionData({ abi: erc20Abi, functionName: 'approve', args: [spender, 5n] })
+    });
+    const depositTo = (target: Address, value = 0n): BatchCall => ({ to: target, value, data: '0xdeadbeef' });
+    /** The check that the execute gives to the relay provider of the SDK. */
+    const checkOf = async (
+      opts?: Parameters<ReturnType<typeof useEpochStore.getState>['executeEVMToMiden']>[1],
+      relayed: EVMToMidenQuote = relayQuote
+    ) => {
+      useEpochStore.setState({ flow: 'evm-to-miden', status: 'quoted', quote: relayed });
+      await useEpochStore.getState().executeEVMToMiden('row-1', opts);
+      const check = mockGetEpochSdk.mock.calls[0]?.[0]?.relayHooks?.checkCalls;
+      if (check === undefined) throw new Error('the relay hooks have no checkCalls');
+      return async (calls: BatchCall[]) => check(calls);
+    };
+
+    it.each<[string, { relayFeeFor: jest.Mock } | undefined]>([
+      ['sponsor', undefined],
+      ['deduct', { relayFeeFor: jest.fn() }]
+    ])('accepts the approvals of the known Compact address and the deposit to it, in %s mode', async (_mode, opts) => {
+      const check = await checkOf(opts);
+
+      await expect(check([approveOf(TOKEN, COMPACT), depositTo(COMPACT)])).resolves.toBeUndefined();
+      // Some tokens need an approval of 0 first, and the native coin goes as the value of the one deposit call.
+      await expect(
+        check([approveOf(TOKEN, COMPACT), approveOf(TOKEN, COMPACT), depositTo(COMPACT)])
+      ).resolves.toBeUndefined();
+      await expect(check([depositTo(COMPACT, 7n)])).resolves.toBeUndefined();
+    });
+
+    it.each<[string, BatchCall[]]>([
+      ['a deposit to another contract', [approveOf(TOKEN, COMPACT), depositTo(OTHER)]],
+      ['an approval of another spender', [approveOf(TOKEN, OTHER), depositTo(COMPACT)]],
+      ['an approval on another token', [approveOf(OTHER, COMPACT), depositTo(COMPACT)]],
+      ['a call to the token that is no approval', [{ to: TOKEN, value: 0n, data: '0xa9059cbb' }, depositTo(COMPACT)]]
+    ])('refuses %s, in sponsor mode too', async (_name, calls) => {
+      const check = await checkOf();
+
+      await expect(check(calls)).rejects.toBeInstanceOf(RelayRefusedError);
+      await expect(check(calls)).rejects.toMatchObject({ reason: 'target-not-allowed' });
+    });
+
+    it('refuses every call on a chain with no known Compact address', async () => {
+      const chainId = 424242;
+      mockConnection.mockResolvedValue({ ...relayConnection, chainId });
+      const check = await checkOf(undefined, {
+        ...relayQuote,
+        params: { ...relayQuote.params, sourceChainId: chainId }
+      });
+
+      await expect(check([depositTo(COMPACT)])).rejects.toBeInstanceOf(RelayRefusedError);
     });
   });
 

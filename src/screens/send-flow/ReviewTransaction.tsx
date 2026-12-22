@@ -149,7 +149,7 @@ import { nearIntentsErrorCode, useNearIntentsSendQuote } from './useNearIntentsS
 const ReviewErrorMessage: React.FC<{ message?: string; errorId?: UserErrorId }> = ({ message, errorId }) => {
   useUserVisibleError(message ? errorId : null, 'review');
   return (
-    <p data-testid="review-error" className="text-center text-sm text-red-500">
+    <p data-testid="review-error" className="text-center text-sm text-negative-ink">
       {message}
     </p>
   );
@@ -430,6 +430,11 @@ export const ReviewTransaction: React.FC = () => {
   const isBridge = !!to && detectAddressChain(to) !== 'miden';
   const isNearIntents = isBridge && route === 'near-intents';
   const isNewRecipient = useIsNewRecipient(publicKey, to);
+  const recipientAddress = to ? (
+    <span className="block break-all text-right font-semibold text-ink" data-testid="review-recipient-address">
+      {to}
+    </span>
+  ) : null;
   const bridgeNetworkObj = getBridgeNetwork(network);
   const sendNetwork = isSendNetworkId(network) ? getSendNetwork(network) : undefined;
   const nearIntentsConfig = useNearIntentsConfig();
@@ -1903,11 +1908,9 @@ export const ReviewTransaction: React.FC = () => {
             }
           />
 
-          <DetailCard surface="outline" face="heading" className="tx-stage-list mt-6">
-            {/* The full address, never truncated: this is the last look before funds move. Right-aligned
-              like the other rows, small enough to sit on one line; the short label drops the label column's
-              minimum width to leave it room, and it wraps rather than overflow. A first-time recipient
-              carries a tag beside the label. */}
+          <DetailCard face="heading" className="mt-6" listClassName="tx-stage-list">
+            {/* The full address is shown inline so the last look before funds move can verify every
+              character. A first-time recipient carries a tag beside the label. */}
             <DetailRow
               label={t('to')}
               className="[&>span:first-child]:min-w-0"
@@ -1927,10 +1930,10 @@ export const ReviewTransaction: React.FC = () => {
                   <span data-testid="review-recipient-name" className="block font-semibold text-ink">
                     {verifiedName}
                   </span>
-                  <span className="min-w-0 text-[11px] break-all">{to}</span>
+                  {recipientAddress}
                 </div>
               ) : (
-                <span className="min-w-0 text-[11px] break-all">{to}</span>
+                recipientAddress
               )}
             </DetailRow>
             {/* A plain value with the network's mark, like every other row: a chip here read as a button. */}
@@ -1949,6 +1952,13 @@ export const ReviewTransaction: React.FC = () => {
               // "Max" in the label already says the fee is an upper bound; the receipt shows what was paid.
               <DetailRow
                 label={t('networkFeeMax')}
+                token={
+                  networkFeeDetails?.faucetId
+                    ? { faucetId: networkFeeDetails.faucetId }
+                    : nativeFaucetId
+                      ? { faucetId: nativeFaucetId }
+                      : undefined
+                }
                 sub={
                   networkFeeDetails && (
                     <TokenUsdValue {...networkFeeDetails} faucetId={networkFeeDetails.faucetId ?? undefined} />
@@ -1966,6 +1976,7 @@ export const ReviewTransaction: React.FC = () => {
                   <>
                     <DetailRow
                       label={t('usdcxMinimumBurn')}
+                      token={{ faucetId: tokenId }}
                       sub={
                         token?.scaleIsKnown && (
                           <TokenUsdValue
@@ -1979,7 +1990,13 @@ export const ReviewTransaction: React.FC = () => {
                     >
                       <TokenAmount amount={burnMinimum} decimals={USDCX_DECIMALS} symbol="USDCx" formatting="exact" />
                     </DetailRow>
-                    <DetailRow label={t('networkFeeMax')} sub={t('usdcxSponsorshipFee', { symbol: nativeSymbol })}>
+                    <DetailRow
+                      label={t('networkFeeMax')}
+                      token={
+                        burnFeeReady && burnNetworkFeeBudget ? { faucetId: nativeFaucetId ?? undefined } : undefined
+                      }
+                      sub={t('usdcxSponsorshipFee', { symbol: nativeSymbol })}
+                    >
                       {burnFeeReady && burnNetworkFeeBudget ? (
                         <TokenAmount
                           amount={BigInt(burnNetworkFeeBudget.maxAmount)}
@@ -2007,6 +2024,8 @@ export const ReviewTransaction: React.FC = () => {
                   <>
                     <DetailRow
                       label={t('youReceive')}
+                      // NEAR Intents delivers another chain's token, which has no Miden faucet to draw.
+                      token={youReceiveLoading || isNearIntents ? undefined : { faucetId: tokenId }}
                       data-testid="review-row-you-receive"
                       sub={
                         !youReceiveLoading && route === 'agglayer' && token?.scaleIsKnown ? (

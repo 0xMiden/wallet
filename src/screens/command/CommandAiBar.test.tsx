@@ -106,10 +106,6 @@ jest.mock('components/TokenLogo', () => ({
     <span aria-hidden="true" data-testid="token-logo" data-faucet={faucetId} />
   )
 }));
-let mockHidden = true;
-jest.mock('lib/miden/front/storage', () => ({
-  useStorage: () => [mockHidden, jest.fn()]
-}));
 jest.mock('lib/command-ai/performance', () => {
   const actual = jest.requireActual<typeof import('lib/command-ai/performance')>('lib/command-ai/performance');
   return { ...actual, loadPerformance: jest.fn() };
@@ -193,7 +189,6 @@ jest.mock('utils/miden', () => {
 });
 
 beforeEach(() => {
-  mockHidden = true;
   mockPortfolioAssets = [];
   mockWalletDataBalances.length = 0;
   jest.clearAllMocks();
@@ -321,10 +316,10 @@ describe('CommandAiBar', () => {
       submit(prompt);
       await screen.findByTestId('command-ai-clarification');
       submit('the work one');
-      await waitFor(() => expect(compileCommandPrompt).toHaveBeenCalledTimes(3));
+      await waitFor(() => expect(compileCommandPrompt).toHaveBeenCalledTimes(2));
 
       const requests = jest.mocked(compileCommandPrompt).mock.calls.map(([{ signal: _signal, ...request }]) => request);
-      const ids = requests[2]!.snapshot!.allowedOptionIds;
+      const ids = requests[1]!.snapshot!.allowedOptionIds;
       expect(ids.length).toBeGreaterThan(0);
       expect(ids).toEqual(ids.map((_, index) => `option_${index + 1}`));
       const sent = JSON.stringify(requests).toLowerCase();
@@ -522,49 +517,31 @@ describe('CommandAiBar', () => {
       expect(await screen.findByTestId('command-ai-help-answer')).toHaveTextContent('commandAiHelpRecoveryTitle');
     });
 
-    it.each<AiCompilerOutput>([
-      { op: 'unsupported', reason: 'An unanswered slot needs context', suggested_route: null },
-      { op: 'cancel' },
-      {
-        op: 'query_ledger',
-        query: 'balance',
-        asset: null,
-        counterparty_ref: null,
-        direction: 'all',
-        window: 'all_time'
-      }
-    ])('recompiles a clarification reply after a first-pass $op', async first => {
+    it('sends a typed clarification reply in a single request with snapshot and helpContext', async () => {
       renderBar();
       await openClarification();
-      jest
-        .mocked(compileCommandPrompt)
-        .mockResolvedValueOnce(first)
-        .mockResolvedValueOnce({
-          op: 'patch_slots',
-          patch: {
-            action: null,
-            amount: null,
-            asset: null,
-            to_asset: null,
-            from_chain: null,
-            to_chain: null,
-            recipient_ref: null,
-            provider: 'agglayer',
-            note_type: null,
-            earn_op: null
-          }
-        });
+      jest.mocked(compileCommandPrompt).mockResolvedValueOnce({
+        op: 'patch_slots',
+        patch: {
+          action: null,
+          amount: null,
+          asset: null,
+          to_asset: null,
+          from_chain: null,
+          to_chain: null,
+          recipient_ref: null,
+          provider: 'agglayer',
+          note_type: null,
+          earn_op: null
+        }
+      });
 
       submit('agglayer');
 
-      await waitFor(() => expect(compileCommandPrompt).toHaveBeenCalledTimes(3));
+      await waitFor(() => expect(compileCommandPrompt).toHaveBeenCalledTimes(2));
       expect(compileCommandPrompt).toHaveBeenNthCalledWith(2, {
         redactedText: 'agglayer',
         helpContext: null,
-        signal: expect.any(AbortSignal)
-      });
-      expect(compileCommandPrompt).toHaveBeenNthCalledWith(3, {
-        redactedText: 'agglayer',
         snapshot: expect.objectContaining({ draft: expect.objectContaining({ action: 'bridge' }) }),
         signal: expect.any(AbortSignal)
       });
@@ -961,6 +938,7 @@ describe('CommandAiBar', () => {
     expect(compileCommandPrompt).toHaveBeenLastCalledWith({
       redactedText: 'How private is it?',
       helpContext: null,
+      snapshot: expect.objectContaining({ draft: expect.objectContaining({ action: 'bridge' }) }),
       signal: expect.any(AbortSignal)
     });
     expect(executeLocalLedgerQuery).not.toHaveBeenCalled();
@@ -972,6 +950,7 @@ describe('CommandAiBar', () => {
     expect(compileCommandPrompt).toHaveBeenLastCalledWith({
       redactedText: 'What can people see?',
       helpContext: 'Privacy',
+      snapshot: expect.objectContaining({ draft: expect.objectContaining({ action: 'bridge' }) }),
       signal: expect.any(AbortSignal)
     });
   });
@@ -1535,7 +1514,6 @@ describe('CommandAiBar portfolio performance', () => {
   }
 
   it('answers how the portfolio performed with figures computed on the device', async () => {
-    mockHidden = false;
     jest.mocked(compileCommandPrompt).mockResolvedValueOnce(question);
     jest.mocked(loadPerformance).mockResolvedValueOnce(performance());
     renderBar();
@@ -1561,42 +1539,17 @@ describe('CommandAiBar portfolio performance', () => {
     expect(executeLocalLedgerQuery).not.toHaveBeenCalled();
   });
 
-  it('masks every figure and the chart while balances are hidden', async () => {
-    jest.mocked(compileCommandPrompt).mockResolvedValueOnce(question);
-    jest.mocked(loadPerformance).mockResolvedValueOnce(performance());
-    renderBar();
-    ask('how did my portfolio perform last month');
-    const card = await screen.findByTestId('command-ai-performance-result');
-    expect(within(card).getByTestId('command-ai-performance-change')).toHaveTextContent('commandMaskedBalance');
-    expect(card).not.toHaveTextContent('124.50');
-    expect(card).not.toHaveTextContent('510.00');
-    expect(card).not.toHaveTextContent('12.00');
-    expect(within(card).queryByTestId('command-ai-performance-chart')).not.toBeInTheDocument();
-  });
-
-  it('masks the thread summary when balances are hidden after the answer, and shows it again', async () => {
-    mockHidden = false;
+  it('keeps the performance result in the conversation summary', async () => {
     jest.mocked(compileCommandPrompt).mockResolvedValueOnce(question);
     jest.mocked(loadPerformance).mockResolvedValueOnce(performance());
     renderBar();
     ask('how did my portfolio perform last month');
     await screen.findByTestId('command-ai-performance-result');
     if (!screen.queryByTestId('command-ai-thread')) fireEvent.click(screen.getByTestId('command-ai-morph-toggle'));
-    const input = screen.getByTestId('command-ai-input');
-    expect(screen.getByTestId('command-ai-thread')).toHaveTextContent('124.50');
-
-    mockHidden = true;
-    fireEvent.change(input, { target: { value: 'a' } });
-    expect(screen.getByTestId('command-ai-thread')).toHaveTextContent('commandMaskedBalance');
-    expect(screen.getByTestId('command-ai-thread')).not.toHaveTextContent('124.50');
-
-    mockHidden = false;
-    fireEvent.change(input, { target: { value: 'b' } });
     expect(screen.getByTestId('command-ai-thread')).toHaveTextContent('124.50');
   });
 
   it('shows token amounts when no token has a USD price, and an empty state with nothing held', async () => {
-    mockHidden = false;
     jest.mocked(compileCommandPrompt).mockResolvedValueOnce(question).mockResolvedValueOnce(question);
     jest
       .mocked(loadPerformance)
@@ -1626,7 +1579,6 @@ describe('CommandAiBar portfolio performance', () => {
   });
 
   it('does not claim a priced token has no USD price when only its history is missing', async () => {
-    mockHidden = false;
     jest.mocked(compileCommandPrompt).mockResolvedValueOnce(question);
     jest.mocked(loadPerformance).mockResolvedValueOnce(
       performance({

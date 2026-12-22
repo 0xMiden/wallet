@@ -52,7 +52,8 @@ it('stores USDCx routes IndexedDB can clone after AppKit state has proxied the s
         sourceChainId: source.chain.id,
         usdcxSource: source,
         sourceAmount: '1',
-        sourceSymbol: 'USDC'
+        sourceSymbol: 'USDC',
+        pendingRelayDepositId: `pending-${source.chain.id}`
       });
     }
     for (const destination of usdcxDestinations().values()) expect(() => serialize(destination)).not.toThrow();
@@ -60,6 +61,7 @@ it('stores USDCx routes IndexedDB can clone after AppKit state has proxied the s
     expect(mockAdd).toHaveBeenCalledTimes(sources.length);
     for (const [row] of mockAdd.mock.calls) {
       expect(row.extraInputs.usdcxSource).toBeDefined();
+      expect(row.id).toBe(`pending-${row.extraInputs.sourceChainId}`);
       expect(() => serialize(row.extraInputs)).not.toThrow();
       expect(() => serialize(row)).not.toThrow();
     }

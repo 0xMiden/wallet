@@ -5,6 +5,7 @@
 // activity module's full init chain.
 import { type GuardianAccountProvider } from 'lib/miden/front/guardian-manager';
 import * as Repo from 'lib/miden/repo';
+import { getWalletStorageFailure } from 'lib/miden/storage-health';
 import {
   cancelStuckTransactions,
   getAllUncompletedTransactions,
@@ -91,6 +92,8 @@ let signatureSwitchWake: ReturnType<typeof setTimeout> | undefined;
  * every caller — including the dApp private-data readers.
  */
 export async function swSignCallback(publicKey: string, signingInputs: string): Promise<Uint8Array> {
+  const { assertWalletStorageAvailable } = await import('../storage-health');
+  await assertWalletStorageAvailable();
   return withUnlocked(async ({ vault }) => {
     const signatureHex = await vault.signTransaction(publicKey, signingInputs);
     return new Uint8Array(Buffer.from(signatureHex, 'hex'));
@@ -127,6 +130,8 @@ export const vaultGuardianProvider: GuardianAccountProvider = {
     });
   },
   signWord: async (publicKey, wordHex, transactionId, rotationProposal) => {
+    const { assertWalletStorageAvailable } = await import('../storage-health');
+    await assertWalletStorageAvailable();
     return withUnlocked(async ({ vault }) => {
       return await vault.signWord(publicKey, wordHex, transactionId, rotationProposal);
     });
@@ -209,6 +214,7 @@ export async function startTransactionProcessing(): Promise<void> {
   let browser: BrowserPolyfill | null = null;
   let signatureSwitchPending = false;
   try {
+    if (await getWalletStorageFailure()) return;
     // In the Vite SW build, the activity module's re-export of lib/miden/transaction
     // doesn't await the async transaction module init (Rolldown treats
     // `export * from '../transaction'` as synchronous). Wait up to 60s for the
@@ -413,16 +419,16 @@ async function clearHealDiagnostic(): Promise<void> {
  * heal never progresses (issue #254). Re-open the connection once and retry;
  * if that (or any other error) still fails, escalate rather than swallow.
  */
-async function healStuckTransactions(): Promise<void> {
+async function healStuckTransactions(trigger: 'setup_heal' | 'alarm_heal'): Promise<void> {
   try {
-    await cancelStuckTransactions();
+    await cancelStuckTransactions(trigger);
     // First-call success: clear any diagnostic left by earlier failed ticks.
     await clearHealDiagnostic();
   } catch (err) {
     if ((err as { name?: unknown })?.name === 'DatabaseClosedError') {
       try {
         await Repo.db.open();
-        await cancelStuckTransactions();
+        await cancelStuckTransactions(trigger);
         // Post-reopen retry success: clear any lingering diagnostic too.
         await clearHealDiagnostic();
         return;
@@ -455,7 +461,7 @@ export function setupTransactionProcessor(): void {
           // clock is never reaped here). This is independent of
           // `startTransactionProcessing` so we don't depend on the SW being
           // mid-loop when an orphan ages out.
-          void healStuckTransactions();
+          void healStuckTransactions('alarm_heal');
         } else if (alarm.name === QUEUED_ROW_WAKE_ALARM) {
           // The vault may have locked between arming and firing; re-probe rather than trust the arm-time check.
           if (isUnlocked(store.getState())) void startTransactionProcessing();
@@ -511,5 +517,5 @@ export function setupTransactionProcessor(): void {
   // is reaped even when nothing else is queued. (The alarm above catches
   // the steady state; this catches the very-first SW respawn after long
   // idle, before the first alarm tick.)
-  void healStuckTransactions();
+  void healStuckTransactions('setup_heal');
 }

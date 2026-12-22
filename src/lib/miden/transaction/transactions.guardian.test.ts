@@ -142,6 +142,8 @@ import {
   UpdateProcedureThresholdTransaction
 } from '../db/types';
 import { markErrorBeforeSubmit } from '../sdk/sdk-error-code';
+jest.mock('../back/storage-recovery', () => ({ retainWalletTransfer: jest.fn(async () => {}) }));
+
 jest.mock('lib/miden/swap/balance', () => ({
   assertSwapVaultBalance: jest.fn(async () => {}),
   readSwapFeeContext: jest.fn(async () => ({})),
@@ -3349,7 +3351,9 @@ describe('generateTransaction - Guardian routing', () => {
       // The built bytes are proposed re-bound to the current sync height, and the bytes the
       // proposal was made from are what signing replays and what the row keeps.
       expect(multisigService.createRebasedCustomProposal.mock.calls).toEqual(
-        refused ? [] : [[requestBytes, 'recallable_send', 180]]
+        refused
+          ? []
+          : [[requestBytes, 'recallable_send', 180, { shortfallTarget: { faucetId: 'faucet', amount: 1000n } }]]
       );
       expect(multisigService.createCustomProposal).not.toHaveBeenCalled();
       expect(multisigService.createSendProposal).not.toHaveBeenCalled();
@@ -3533,7 +3537,9 @@ describe('generateTransaction - Guardian routing', () => {
     // proposal rebases them onto the current sync height, and the rebased bytes replace
     // the frozen ones, since those are what signAndCreateTransactionRequest replays.
     expect(frozenAtPropose).toBe(rebuiltBytes);
-    expect(multisigService.createRebasedCustomProposal).toHaveBeenCalledWith(rebuiltBytes, 'swap', 180);
+    expect(multisigService.createRebasedCustomProposal).toHaveBeenCalledWith(rebuiltBytes, 'swap', 180, {
+      shortfallTarget: { faucetId: '0xoffer', amount: 1000n }
+    });
     expect(multisigService.createCustomProposal).not.toHaveBeenCalled();
     expect(txStore.find(row => row.id === txId)?.requestBytes).toBe(rebasedBytes);
     expect(multisigService.signAndCreateTransactionRequest).toHaveBeenCalledWith('swap-proposal', rebasedBytes);
@@ -3603,7 +3609,9 @@ describe('generateTransaction - Guardian routing', () => {
     // made from are what get persisted and replayed for signing. Those two must match: the
     // commitment carries a fresh salt and `prepareCustomExecution` re-derives it from whatever
     // bytes it is given, so a mismatch is rejected at execution.
-    expect(multisigService.createRebasedCustomProposal).toHaveBeenCalledWith(existingBytes, 'swap', 180);
+    expect(multisigService.createRebasedCustomProposal).toHaveBeenCalledWith(existingBytes, 'swap', 180, {
+      shortfallTarget: { faucetId: 'offered-faucet', amount: 1000n }
+    });
     expect(multisigService.createCustomProposal).not.toHaveBeenCalled();
     expect(txStore.find(row => row.id === txId)?.requestBytes).toBe(rebasedBytes);
     expect(multisigService.signAndCreateTransactionRequest).toHaveBeenCalledWith('swap-proposal', rebasedBytes);
@@ -3787,10 +3795,11 @@ describe('generateTransaction - Guardian routing', () => {
         .mocked(captureDiagnosticLog)
         .mock.calls.map(([event, attributes]) => [event, attributes.step, attributes.outcome]);
 
-    const arrangeSwap = (apply?: Parameters<typeof makeClientApi>[1]) => {
+    const arrangeSwap = (apply?: Parameters<typeof makeClientApi>[1], noteType?: 'private' | 'public') => {
       const transaction = Object.assign(new Transaction('mtst1creator_qruqqypuyph', new Uint8Array()), {
         id: 'guardian-swap-diagnostics',
         type: 'swap',
+        ...(noteType === undefined ? {} : { noteType }),
         amount: 1000n,
         faucetId: '0xoffer',
         requestBytes: undefined,
@@ -3991,6 +4000,60 @@ describe('generateTransaction - Guardian routing', () => {
       expect(multisigService.createRebasedCustomProposal).not.toHaveBeenCalled();
     });
 
+    // The solver gets a private order only from its note bytes, so a private order whose bytes cannot be read, or can
+    // never be posted, makes no proposal.
+    const swapOrderNoteOfSize = (size: number) => ({
+      recipient: () => ({ script: () => ({ root: () => NoteScript.pswap().root() }) }),
+      serialize: () => new Uint8Array(size)
+    });
+
+    it.each<[string, () => unknown[]]>([
+      ['has no readable order note', () => []],
+      ['has an order note longer than the solver accepts', () => [swapOrderNoteOfSize(4097)]]
+    ])('a Guardian private swap whose request %s creates no proposal', async (_label, notes) => {
+      const { run, multisigService } = arrangeSwap(undefined, 'private');
+      const built = { serialize: () => new Uint8Array([11, 12, 13]), expectedOutputOwnNotes: notes };
+      mockBuildPswapCreateRequest.mockReturnValue(built);
+      const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+      try {
+        await run();
+      } finally {
+        warn.mockRestore();
+      }
+      expect(txStore[0]?.status).toBe(ITransactionStatus.Failed);
+      expect(multisigService.createRebasedCustomProposal).not.toHaveBeenCalled();
+      expect(multisigService.createCustomProposal).not.toHaveBeenCalled();
+      expect(txStore[0]?.requestBytes).toBeUndefined();
+    });
+
+    it.each<['private' | 'public', NoteType]>([
+      ['private', NoteType.Private],
+      ['public', NoteType.Public]
+    ])('a Guardian %s swap gives its order note and its payback the same type', async (noteType, expected) => {
+      const { run, newPswapCreateTransactionRequest } = arrangeSwap(undefined, noteType);
+      const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+      try {
+        await run();
+      } finally {
+        warn.mockRestore();
+      }
+      expect(newPswapCreateTransactionRequest).toHaveBeenCalledTimes(1);
+      const [args] = newPswapCreateTransactionRequest.mock.calls;
+      expect(args?.slice(5)).toEqual([expected, expected]);
+    });
+
+    it('a Guardian public swap whose request has no readable order note still creates its proposal', async () => {
+      const { run, multisigService } = arrangeSwap(undefined, 'public');
+      const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+      try {
+        await run();
+      } finally {
+        warn.mockRestore();
+      }
+      expect(multisigService.createRebasedCustomProposal).toHaveBeenCalledTimes(1);
+      expect(txStore[0]?.requestBytes).toBeDefined();
+    });
+
     it('names a failed fee salt of a new swap request as the swap request build', async () => {
       const { run, newPswapCreateTransactionRequest } = arrangeSwap();
       const error = privateSwapFailure();
@@ -4156,7 +4219,8 @@ describe('generateTransaction - Guardian routing', () => {
       expect(multisigService.createRebasedCustomProposal).toHaveBeenLastCalledWith(
         requestBytes,
         'agglayer_bridged_send',
-        180
+        180,
+        { shortfallTarget: { faucetId: 'faucet', amount: 1000n } }
       );
       expect(txStore.find(row => row.id === txId)?.status).toBe(ITransactionStatus.Completed);
     } finally {
@@ -4268,7 +4332,9 @@ describe('generateTransaction - Guardian routing', () => {
     );
 
     expect(mockBuildSendTransactionRequest).not.toHaveBeenCalled();
-    expect(multisigService.createRebasedCustomProposal).toHaveBeenCalledWith(requestBytes, 'earn_deposit', undefined);
+    expect(multisigService.createRebasedCustomProposal).toHaveBeenCalledWith(requestBytes, 'earn_deposit', undefined, {
+      shortfallTarget: { faucetId: 'faucet', amount: 1000n }
+    });
     expect(multisigService.createCustomProposal).not.toHaveBeenCalled();
     expect(multisigService.createSendProposal).not.toHaveBeenCalled();
     expect(multisigService.signAndCreateTransactionRequest).toHaveBeenCalledWith('earn-proposal', rebasedBytes);
@@ -4386,7 +4452,9 @@ describe('generateTransaction - Guardian routing', () => {
     // is built), and signing replays the rebased bytes the proposal was made from.
     expect(mockCreateWasmWebClient).not.toHaveBeenCalled();
     expect(mockBuildSendTransactionRequest).not.toHaveBeenCalled();
-    expect(multisigService.createRebasedCustomProposal).toHaveBeenCalledWith(requestBytes, 'earn_deposit', undefined);
+    expect(multisigService.createRebasedCustomProposal).toHaveBeenCalledWith(requestBytes, 'earn_deposit', undefined, {
+      shortfallTarget: { faucetId: 'faucet', amount: 1000n }
+    });
     expect(multisigService.createCustomProposal).not.toHaveBeenCalled();
     expect(multisigService.signAndCreateTransactionRequest).toHaveBeenCalledWith('earn-retry-proposal', rebasedBytes);
     expect(txStore.find(row => row.id === txId)?.requestBytes).toBe(rebasedBytes);
@@ -4499,7 +4567,9 @@ describe('generateTransaction - Guardian routing', () => {
 
     expect(mockAssertMidenNameRegistrationLive).toHaveBeenCalledWith(transaction);
     expect(multisigService.createCustomProposal).not.toHaveBeenCalled();
-    expect(multisigService.createRebasedCustomProposal).toHaveBeenCalledWith(requestBytes, 'register_name', undefined);
+    expect(multisigService.createRebasedCustomProposal).toHaveBeenCalledWith(requestBytes, 'register_name', undefined, {
+      shortfallTarget: { faucetId: 'miden', amount: 20_000_000n }
+    });
     expect(multisigService.signAndCreateTransactionRequest).toHaveBeenCalledWith('register-proposal', rebasedBytes);
     const completed = txStore.find(row => row.id === txId);
     expect(completed?.error).toBeUndefined();
@@ -4606,7 +4676,9 @@ describe('generateTransaction - Guardian routing', () => {
       const row = txStore.find(r => r.id === txId) as Record<string, unknown>;
       expectBusyRequeue(row, { cooldownSec: 15, streak: 1 });
       expect(row.requestBytes).toBe(seeded);
-      expect(multisigService.createRebasedCustomProposal).toHaveBeenCalledWith(seeded, 'earn_deposit', undefined);
+      expect(multisigService.createRebasedCustomProposal).toHaveBeenCalledWith(seeded, 'earn_deposit', undefined, {
+        shortfallTarget: { faucetId: 'faucet', amount: 1000n }
+      });
       expect(multisigService.createRebasedCustomProposal).toHaveBeenCalledTimes(1);
       expect(mockBuildSendTransactionRequest).not.toHaveBeenCalled();
       expect(multisigService.signAndCreateTransactionRequest).not.toHaveBeenCalled();
@@ -5511,7 +5583,8 @@ describe('generateTransaction - Guardian routing', () => {
     expect(multisigService.createRebasedCustomProposal).toHaveBeenCalledWith(
       requestBytes,
       'agglayer_bridged_send',
-      180
+      180,
+      { shortfallTarget: { faucetId: 'faucet', amount: 1000n } }
     );
     expect(multisigService.createCustomProposal).not.toHaveBeenCalled();
     expect(multisigService.signAndCreateTransactionRequest).toHaveBeenCalledWith(
@@ -5590,13 +5663,15 @@ describe('generateTransaction - Guardian routing', () => {
         1,
         requestBytes,
         'agglayer_bridged_send',
-        180
+        180,
+        { shortfallTarget: { faucetId: 'faucet', amount: 1000n } }
       );
       expect(multisigService.createRebasedCustomProposal).toHaveBeenNthCalledWith(
         2,
         requestBytes,
         'agglayer_bridged_send',
-        180
+        180,
+        { shortfallTarget: { faucetId: 'faucet', amount: 1000n } }
       );
       expect(multisigService.createCustomProposal).not.toHaveBeenCalled();
       expect(multisigService.signAndCreateTransactionRequest).toHaveBeenCalledWith(
@@ -5735,7 +5810,9 @@ describe('generateTransaction - Guardian routing', () => {
     // rebased bytes are what signing replays and what the row keeps.
     expect(mockCreateWasmWebClient).not.toHaveBeenCalled();
     expect(mockBuildSendTransactionRequest).not.toHaveBeenCalled();
-    expect(multisigService.createRebasedCustomProposal).toHaveBeenCalledWith(requestBytes, 'recallable_send', 180);
+    expect(multisigService.createRebasedCustomProposal).toHaveBeenCalledWith(requestBytes, 'recallable_send', 180, {
+      shortfallTarget: { faucetId: 'faucet', amount: 1000n }
+    });
     expect(multisigService.createCustomProposal).not.toHaveBeenCalled();
     expect(multisigService.signAndCreateTransactionRequest).toHaveBeenCalledWith('retry-proposal', rebasedBytes);
     expect(txStore.find(row => row.id === txId)?.requestBytes).toBe(rebasedBytes);
@@ -8912,6 +8989,8 @@ describe('generateTransaction - Guardian routing', () => {
       expect(multisigService.createSendProposal).toHaveBeenCalledTimes(1);
       // Backed off for a cycle, so the loop does not re-pick it as the oldest row and starve another account.
       expectBusyRequeue(row, { cooldownSec: 15, streak: 1 });
+      expect(row.backpressureReason).toBe('http_409_unclassified');
+      expect(row.deferralCount).toBe(1);
       expect(multisigService.signAndCreateTransactionRequest).not.toHaveBeenCalled();
     } finally {
       jest.useRealTimers();
@@ -9392,6 +9471,7 @@ describe('generateTransaction - Guardian routing', () => {
 
       const row = txStore.find(r => r.id === txId) as Record<string, unknown>;
       expectBusyRequeue(row, { cooldownSec: 30, streak: 2 });
+      expect(row.backpressureReason).toBe('conflict_pending_delta');
       // The log states the wait the row got, as the 429 and unreachable arms' do.
       expect(warnSpy).toHaveBeenCalledWith(
         '[Guardian] Guardian still settling the previous delta, requeueing in 30s',
@@ -9399,6 +9479,61 @@ describe('generateTransaction - Guardian routing', () => {
       );
     } finally {
       warnSpy.mockRestore();
+      jest.useRealTimers();
+    }
+  });
+
+  it('Guardian send: conflict_pending_proposal records its closed-enum backpressureReason', async () => {
+    jest.useFakeTimers();
+    try {
+      const txId = 'send-conflict-pending-proposal';
+      txStore.push({
+        id: txId,
+        type: 'send',
+        accountId: 'guardian-acc',
+        status: ITransactionStatus.Queued,
+        secondaryAccountId: 'recipient',
+        faucetId: 'faucet',
+        amount: '1000',
+        delegateTransaction: false,
+        initiatedAt: Math.floor(Date.now() / 1000)
+      });
+      const conflict = { status: 409, code: 'conflict_pending_proposal' };
+      mockGetOrCreateMultisigService.mockResolvedValue({
+        createSendProposal: jest.fn(async () => {
+          throw conflict;
+        }),
+        signAndCreateTransactionRequest: jest.fn(),
+        sync: jest.fn(async () => {})
+      });
+      mockGetMidenClient.mockResolvedValue({
+        getAccount: jest.fn(async () => undefined),
+        syncState: jest.fn(async () => {}),
+        client: makeClientApi(makeResult())
+      });
+
+      const pending = generateTransaction(
+        {
+          id: txId,
+          type: 'send',
+          accountId: 'guardian-acc',
+          secondaryAccountId: 'recipient',
+          faucetId: 'faucet',
+          amount: '1000',
+          delegateTransaction: false
+        } as never,
+        jest.fn(async () => new Uint8Array([2])),
+        false,
+        makeGuardianProvider(true)
+      );
+      await jest.runAllTimersAsync();
+      await pending;
+
+      const row = txStore.find(r => r.id === txId) as Record<string, unknown>;
+      expectBusyRequeue(row, { cooldownSec: 15, streak: 1 });
+      expect(row.backpressureReason).toBe('conflict_pending_proposal');
+      expect(row.deferralCount).toBe(1);
+    } finally {
       jest.useRealTimers();
     }
   });
@@ -9515,6 +9650,8 @@ describe('generateTransaction - Guardian routing', () => {
           expect(service.priorCandidateState).toHaveBeenCalledWith(7);
           expect(service[creator]).not.toHaveBeenCalled();
           expectBusyRequeue(stored(row.id), { cooldownSec: 15, streak: 1 });
+          expect(stored(row.id).backpressureReason).toBe('prior_candidate_settling');
+          expect(stored(row.id).deferralCount).toBe(1);
           // Kept, so the next attempt asks again.
           expect(getGuardianCandidate('guardian-acc')).toEqual({ endpoint: `${GUARDIAN}/`, nonce: 7, ...STAMPS });
         } finally {
@@ -18372,6 +18509,7 @@ describe('generateTransaction - Guardian routing', () => {
       expect(failing.outcome.failed).toBe(true);
       expect(stampsOf(row())['guardian-syncing']).toBeUndefined();
       expect(service.sync).toHaveBeenCalledTimes(1);
+      expect(service.sync).toHaveBeenCalledWith({ postSubmit: true });
       expect(stampsOf(row())['guardian-synced']).toBeDefined();
       expect(row()?.status).toBe(ITransactionStatus.Completed);
     });
@@ -18862,6 +19000,209 @@ describe('generateTransaction - Guardian routing', () => {
       } finally {
         warn.mockRestore();
       }
+    });
+
+    it('stops before proving and abandons the candidate when an inline Guardian reclaim drops every input note', async () => {
+      const freeNotes = jest.fn();
+      const freeExecuted = jest.fn();
+      const emptyExecuted = {
+        id: () => ({ toHex: () => 'exec-empty-tx' }),
+        inputNotes: () => ({ isEmpty: () => true, notes: () => [], free: freeNotes }),
+        free: freeExecuted
+      };
+      const emptyResult = {
+        executedTransaction: () => emptyExecuted,
+        serialize: () => new Uint8Array([1])
+      };
+      const api = makeTransactionsApi(emptyResult as never);
+      const row = consumeRow('guardian-empty-reclaim-inline');
+      txStore.push({ ...row, status: ITransactionStatus.Queued, initiatedAt: Math.floor(Date.now() / 1000) });
+      const service = {
+        ...consumeProposal(),
+        signAndCreateTransactionRequest: jest.fn(async () => ({
+          serialize: () => new Uint8Array([1]),
+          authArg: () => undefined,
+          ignoresInvalidInputNotes: () => true,
+          expectedOutputOwnNotes: () => []
+        })),
+        abandonCandidate: jest.fn(async () => {}),
+        sync: jest.fn(async () => {})
+      };
+      mockGetOrCreateMultisigService.mockResolvedValue(service);
+      mockGetMidenClient.mockResolvedValue({
+        getAccount: jest.fn(async () => undefined),
+        syncState: jest.fn(async () => {}),
+        waitForTransactionCommit: jest.fn(async () => {}),
+        client: Object.assign(makeClientApi(emptyResult as never), {
+          transactions: api,
+          sync: jest.fn(async () => ({ blockNum: () => 100 }))
+        })
+      });
+
+      await generateTransaction(
+        { delegateTransaction: false, ...row } as never,
+        jest.fn(async () => new Uint8Array([2])),
+        false,
+        makeGuardianProvider(true)
+      );
+
+      expect(api.executeRequest).toHaveBeenCalledTimes(1);
+      expect(api.prove).not.toHaveBeenCalled();
+      expect(api.submitProven).not.toHaveBeenCalled();
+      expect(service.abandonCandidate).toHaveBeenCalledTimes(1);
+      expect(freeNotes).toHaveBeenCalledTimes(1);
+      expect(freeExecuted).toHaveBeenCalledTimes(1);
+      expect(txStore.find(r => r.id === row.id)).toMatchObject({
+        status: ITransactionStatus.Failed,
+        error: expect.stringContaining('No valid input notes remain to consume')
+      });
+    });
+
+    it('keeps stage proving and persists the error when a re-executing inline Guardian reclaim drops every input note', async () => {
+      const freeNotes = jest.fn();
+      const freeExecuted = jest.fn();
+      const firstExecuted = {
+        id: () => ({ toHex: () => 'exec-first-tx' }),
+        inputNotes: () => ({ isEmpty: () => false, notes: () => [] })
+      };
+      const firstResult = {
+        executedTransaction: () => firstExecuted,
+        serialize: () => new Uint8Array([1])
+      };
+      const emptyExecuted = {
+        id: () => ({ toHex: () => 'exec-empty-reexec-tx' }),
+        inputNotes: () => ({ isEmpty: () => true, notes: () => [], free: freeNotes }),
+        free: freeExecuted
+      };
+      const emptyResult = {
+        executedTransaction: () => emptyExecuted,
+        serialize: () => new Uint8Array([1])
+      };
+      const api = makeTransactionsApi(firstResult as never);
+      const staleProof = {
+        proved: true,
+        nullifiers: () => [],
+        refBlockNumber: () => 1_000,
+        refBlockCommitment: () => ({ toHex: () => `0x${'cd'.repeat(32)}` }),
+        expirationBlockNumber: () => 1_020
+      };
+      api.executeRequest
+        .mockResolvedValueOnce({
+          id: { toHex: () => 'exec-first-tx' },
+          result: firstResult,
+          prove: async () => {
+            await api.prove(firstResult);
+            return {
+              proof: staleProof,
+              result: firstResult,
+              submit: async () => api.submitProven(staleProof, firstResult)
+            };
+          }
+        } as never)
+        .mockResolvedValueOnce({
+          id: { toHex: () => 'exec-empty-reexec-tx' },
+          result: emptyResult,
+          prove: api.prove
+        } as never);
+      const row = consumeRow('guardian-empty-reclaim-reexec-inline');
+      txStore.push({ ...row, status: ITransactionStatus.Queued, initiatedAt: Math.floor(Date.now() / 1000) });
+      const service = {
+        ...consumeProposal(),
+        signAndCreateTransactionRequest: jest.fn(async () => ({
+          serialize: () => new Uint8Array([1]),
+          authArg: () => undefined,
+          ignoresInvalidInputNotes: () => true,
+          expectedOutputOwnNotes: () => []
+        })),
+        abandonCandidate: jest.fn(async () => {}),
+        sync: jest.fn(async () => {})
+      };
+      mockGetOrCreateMultisigService.mockResolvedValue(service);
+      mockGetMidenClient.mockResolvedValue({
+        getAccount: jest.fn(async () => undefined),
+        syncState: jest.fn(async () => {}),
+        waitForTransactionCommit: jest.fn(async () => {}),
+        client: Object.assign(makeClientApi(firstResult as never), {
+          transactions: api,
+          sync: jest.fn(async () => ({ blockNum: () => 1_020 }))
+        })
+      });
+      mockReadChainTip.mockResolvedValue(1_020);
+      try {
+        await generateTransaction(
+          { delegateTransaction: false, ...row } as never,
+          jest.fn(async () => new Uint8Array([2])),
+          false,
+          makeGuardianProvider(true)
+        );
+      } finally {
+        mockReadChainTip.mockResolvedValue(0);
+      }
+
+      expect(api.executeRequest).toHaveBeenCalledTimes(2);
+      expect(api.prove).toHaveBeenCalledTimes(1);
+      expect(api.submitProven).not.toHaveBeenCalled();
+      expect(service.abandonCandidate).toHaveBeenCalledTimes(1);
+      expect(freeNotes).toHaveBeenCalledTimes(1);
+      expect(freeExecuted).toHaveBeenCalledTimes(1);
+      expect(txStore.find(r => r.id === row.id)).toMatchObject({
+        status: ITransactionStatus.Failed,
+        stage: 'proving',
+        error: expect.stringContaining('No valid input notes remain to consume')
+      });
+    });
+
+    it('checks hold ownership after executeRequest before reading ignoresInvalidInputNotes on inline Guardian requests', async () => {
+      const ignoresInvalidInputNotes = jest.fn(() => false);
+      const executedTransaction = jest.fn();
+      const api = makeTransactionsApi({ executedTransaction, serialize: () => new Uint8Array([1]) } as never);
+      api.executeRequest.mockImplementationOnce(async () => {
+        revokeHold();
+        return {
+          id: { toHex: () => 'evicted-exec' },
+          result: { executedTransaction, serialize: () => new Uint8Array([1]) },
+          prove: api.prove
+        } as never;
+      });
+      const row = consumeRow('guardian-evict-after-execute-inline');
+      txStore.push({ ...row, status: ITransactionStatus.Queued, initiatedAt: Math.floor(Date.now() / 1000) });
+      const service = {
+        ...consumeProposal(),
+        signAndCreateTransactionRequest: jest.fn(async () => ({
+          serialize: () => new Uint8Array([1]),
+          authArg: () => undefined,
+          ignoresInvalidInputNotes
+        })),
+        abandonCandidate: jest.fn(async () => {}),
+        sync: jest.fn(async () => {})
+      };
+      mockGetOrCreateMultisigService.mockResolvedValue(service);
+      mockGetMidenClient.mockResolvedValue({
+        getAccount: jest.fn(async () => undefined),
+        syncState: jest.fn(async () => {}),
+        waitForTransactionCommit: jest.fn(async () => {}),
+        client: Object.assign(makeClientApi({ executedTransaction, serialize: () => new Uint8Array([1]) } as never), {
+          transactions: api,
+          sync: jest.fn(async () => ({ blockNum: () => 100 }))
+        })
+      });
+
+      await generateTransaction(
+        { delegateTransaction: false, ...row } as never,
+        jest.fn(async () => new Uint8Array([2])),
+        false,
+        makeGuardianProvider(true)
+      );
+
+      expect(api.executeRequest).toHaveBeenCalledTimes(1);
+      expect(ignoresInvalidInputNotes).not.toHaveBeenCalled();
+      expect(executedTransaction).not.toHaveBeenCalled();
+      expect(api.prove).not.toHaveBeenCalled();
+      expect(service.abandonCandidate).toHaveBeenCalledTimes(1);
+      expect(txStore.find(r => r.id === row.id)).toMatchObject({
+        status: ITransactionStatus.Failed,
+        error: expect.stringContaining('recover its transaction engine')
+      });
     });
 
     // A landed row's delivery records come from what its tail read before its waits, and an applied leaf leaves its
@@ -23711,7 +24052,8 @@ describe('Guardian proposal effect check', () => {
       expect(service.createRebasedCustomProposal).toHaveBeenCalledWith(
         new Uint8Array([91, 92, 93]),
         'bridged_send',
-        180
+        180,
+        { shortfallTarget: { faucetId: 'faucet', amount: 1000n } }
       );
       expect(service.signAndCreateTransactionRequest).toHaveBeenCalledWith('prop-bridge-18', rebasedBytes);
       expect(service.abandonCandidate).not.toHaveBeenCalled();
@@ -23862,6 +24204,303 @@ describe('Guardian proposal effect check', () => {
       expect(service.signAndCreateTransactionRequest).toHaveBeenCalledWith('prop-register-24', rebasedBytes);
       expect(service.abandonCandidate).not.toHaveBeenCalled();
       expect(row.status).toBe(ITransactionStatus.Completed);
+    });
+  });
+
+  describe('vault shortfall enrichment before cancel', () => {
+    it('classifies hasPendingSend, consumeNoteCount, balance_unknown fallback, and plain-claim fee_asset guards', async () => {
+      const { enrichVaultShortfallBeforeCancel } = jest.requireActual('./index') as typeof import('./index');
+      const { annotateVaultShortfall, snapshotVaultShortfall } = jest.requireActual(
+        'lib/telemetry/vault-shortfall-diagnostics'
+      ) as typeof import('lib/telemetry/vault-shortfall-diagnostics');
+      const nativeAsset = jest.requireMock('lib/miden-chain/native-asset') as {
+        getNativeAssetIdSync: jest.Mock;
+        getVerificationBaseFeeSync: jest.Mock;
+      };
+      const prevNative = nativeAsset.getNativeAssetIdSync.getMockImplementation();
+      const prevFee = nativeAsset.getVerificationBaseFeeSync.getMockImplementation();
+      nativeAsset.getNativeAssetIdSync.mockReturnValue('mtst1native');
+      nativeAsset.getVerificationBaseFeeSync.mockReturnValue(100);
+      try {
+        // 1. Plain non-native consume with below_fee_reserve rewrites stale_or_unknown -> fee_asset;
+        //    queued register-name counts as hasPendingSend = 'yes'.
+        txStore.push({
+          id: 'pending-reg',
+          accountId: 'acct-enrich',
+          type: 'register-name',
+          status: ITransactionStatus.Queued
+        });
+        const plainConsume = {
+          id: 'plain-consume',
+          accountId: 'acct-enrich',
+          type: 'consume',
+          noteId: 'n1',
+          noteIds: ['n1'],
+          consumedNotes: [
+            {
+              id: 'n1',
+              senderAddress: 's',
+              faucetId: 'mtst1token',
+              amount: 5n,
+              carriesMoreAssets: false,
+              feeAssets: [{ faucetId: 'mtst1token', amount: 5n }]
+            }
+          ]
+        };
+        const plainErr = new Error('assertion failed with error code: 644413868907058392');
+        annotateVaultShortfall(plainErr, {
+          vaultShortfallKind: 'stale_or_unknown',
+          vaultBalanceState: 'below_fee_reserve',
+          hasPendingSend: 'unavailable',
+          consumeNoteCount: 'unavailable'
+        });
+        await enrichVaultShortfallBeforeCancel(plainConsume as never, plainErr);
+        expect(snapshotVaultShortfall(plainErr)).toEqual({
+          vaultShortfallKind: 'fee_asset',
+          vaultBalanceState: 'below_fee_reserve',
+          hasPendingSend: 'yes',
+          consumeNoteCount: 'one'
+        });
+
+        // 2. Queued gcPurchase consume row counts as hasPendingSend = 'yes' and is never rewritten to fee_asset.
+        txStore.length = 0;
+        const gcRow = {
+          id: 'gc-consume',
+          accountId: 'acct-enrich',
+          type: 'consume',
+          noteId: 'sale-1',
+          noteIds: ['sale-1'],
+          status: ITransactionStatus.Queued,
+          extraInputs: {
+            gcPurchase: {
+              saleNoteId: 'sale-1',
+              sellerAccountId: 'seller',
+              payFaucetId: 'mtst1usdcx',
+              fillAmount: '50',
+              gcFaucetId: 'mtst1gc',
+              expectedAmount: '100'
+            }
+          },
+          consumedNotes: [
+            {
+              id: 'sale-1',
+              senderAddress: 'seller',
+              faucetId: 'mtst1gc',
+              amount: 100n,
+              carriesMoreAssets: false
+            }
+          ]
+        };
+        txStore.push(gcRow);
+        const gcErr = new Error('assertion failed with error code: 644413868907058392');
+        annotateVaultShortfall(gcErr, {
+          vaultShortfallKind: 'stale_or_unknown',
+          vaultBalanceState: 'below_fee_reserve',
+          hasPendingSend: 'unavailable',
+          consumeNoteCount: 'unavailable'
+        });
+        await enrichVaultShortfallBeforeCancel(gcRow as never, gcErr);
+        expect(snapshotVaultShortfall(gcErr)).toEqual({
+          vaultShortfallKind: 'stale_or_unknown',
+          vaultBalanceState: 'below_fee_reserve',
+          hasPendingSend: 'no',
+          consumeNoteCount: 'not_applicable'
+        });
+
+        // Outgoing gcPurchase split_slot keeps consumeNoteCount: 'not_applicable' instead of being wiped.
+        const gcSplitErr = new Error('assertion failed with error code: 644413868907058392');
+        annotateVaultShortfall(gcSplitErr, {
+          vaultShortfallKind: 'split_slot',
+          vaultBalanceState: 'sufficient_reserve',
+          hasPendingSend: 'unavailable',
+          consumeNoteCount: 'not_applicable'
+        });
+        await enrichVaultShortfallBeforeCancel(gcRow as never, gcSplitErr);
+        expect(snapshotVaultShortfall(gcSplitErr)).toEqual({
+          vaultShortfallKind: 'split_slot',
+          vaultBalanceState: 'sufficient_reserve',
+          hasPendingSend: 'no',
+          consumeNoteCount: 'not_applicable'
+        });
+        const otherErr = new Error('assertion failed with error code: 644413868907058392');
+        await enrichVaultShortfallBeforeCancel(
+          { id: 'other-tx', accountId: 'acct-enrich', type: 'send' } as never,
+          otherErr
+        );
+        expect(snapshotVaultShortfall(otherErr)).toEqual({
+          vaultShortfallKind: 'unavailable',
+          vaultBalanceState: 'unavailable',
+          hasPendingSend: 'yes',
+          consumeNoteCount: 'not_applicable'
+        });
+
+        // 3. Empty feeAssets: [] stays stale_or_unknown (no vacuous every()/some() promotion).
+        const emptyAssetsRow = {
+          id: 'empty-assets',
+          accountId: 'acct-enrich',
+          type: 'consume',
+          noteId: 'n1',
+          noteIds: ['n1', 'n2'],
+          consumedNotes: [
+            {
+              id: 'n1',
+              senderAddress: 's',
+              faucetId: 'mtst1token',
+              carriesMoreAssets: false,
+              feeAssets: []
+            },
+            {
+              id: 'n2',
+              senderAddress: 's',
+              faucetId: 'mtst1token',
+              carriesMoreAssets: false,
+              feeAssets: []
+            }
+          ]
+        };
+        const emptyErr = new Error('assertion failed with error code: 644413868907058392');
+        annotateVaultShortfall(emptyErr, {
+          vaultShortfallKind: 'stale_or_unknown',
+          vaultBalanceState: 'no_native_slot',
+          hasPendingSend: 'unavailable',
+          consumeNoteCount: 'unavailable'
+        });
+        await enrichVaultShortfallBeforeCancel(emptyAssetsRow as never, emptyErr);
+        expect(snapshotVaultShortfall(emptyErr)).toEqual({
+          vaultShortfallKind: 'stale_or_unknown',
+          vaultBalanceState: 'no_native_slot',
+          hasPendingSend: 'yes',
+          consumeNoteCount: 'multiple'
+        });
+
+        // 4. balance_unknown fallback preserves feeBalanceUnknownReason when vault observation is unavailable;
+        //    dapp entryPoint stays stale_or_unknown.
+        const unknownErr = new Error('assertion failed with error code: 644413868907058392');
+        await enrichVaultShortfallBeforeCancel(
+          {
+            id: 'unknown-consume',
+            accountId: 'acct-enrich',
+            type: 'consume',
+            noteId: 'n1',
+            noteIds: ['n1'],
+            feeAdmission: 'balance_unknown',
+            feeBalanceUnknownReason: 'sync_fused'
+          } as never,
+          unknownErr
+        );
+        expect(snapshotVaultShortfall(unknownErr)).toEqual({
+          vaultShortfallKind: 'unavailable',
+          vaultBalanceState: 'sync_fused',
+          hasPendingSend: 'yes',
+          consumeNoteCount: 'one'
+        });
+
+        const dappErr = new Error('assertion failed with error code: 644413868907058392');
+        annotateVaultShortfall(dappErr, {
+          vaultShortfallKind: 'stale_or_unknown',
+          vaultBalanceState: 'below_fee_reserve',
+          hasPendingSend: 'unavailable',
+          consumeNoteCount: 'unavailable'
+        });
+        await enrichVaultShortfallBeforeCancel(
+          {
+            id: 'dapp-consume',
+            accountId: 'acct-enrich',
+            type: 'consume',
+            consumeEntryPoint: 'dapp',
+            noteId: 'n1',
+            noteIds: ['n1'],
+            consumedNotes: [
+              {
+                id: 'n1',
+                senderAddress: 's',
+                faucetId: 'mtst1token',
+                amount: 5n,
+                carriesMoreAssets: false,
+                feeAssets: [{ faucetId: 'mtst1token', amount: 5n }]
+              }
+            ]
+          } as never,
+          dappErr
+        );
+        expect(snapshotVaultShortfall(dappErr)?.vaultShortfallKind).toBe('stale_or_unknown');
+
+        // 5. Legacy dApp provenance (initiatingDappOrigin without consumeEntryPoint), dappOrigins, rotationFunding,
+        //    midenNameClaim, and mixed [nonNative, empty feeAssets] batches all stay stale_or_unknown.
+        const nonPlainNotes = [
+          {
+            id: 'n1',
+            senderAddress: 's',
+            faucetId: 'mtst1token',
+            amount: 5n,
+            carriesMoreAssets: false,
+            feeAssets: [{ faucetId: 'mtst1token', amount: 5n }]
+          }
+        ];
+        const stayUnknownRows = [
+          {
+            id: 'legacy-dapp',
+            accountId: 'acct-enrich',
+            type: 'consume',
+            initiatingDappOrigin: 'https://dapp.example',
+            noteId: 'n1',
+            noteIds: ['n1'],
+            consumedNotes: nonPlainNotes
+          },
+          {
+            id: 'dapp-origins',
+            accountId: 'acct-enrich',
+            type: 'consume',
+            dappOrigins: ['https://dapp.example'],
+            noteId: 'n1',
+            noteIds: ['n1'],
+            consumedNotes: nonPlainNotes
+          },
+          {
+            id: 'rot-fund',
+            accountId: 'acct-enrich',
+            type: 'consume',
+            rotationFunding: true,
+            noteId: 'n1',
+            noteIds: ['n1'],
+            consumedNotes: nonPlainNotes
+          },
+          {
+            id: 'name-claim',
+            accountId: 'acct-enrich',
+            type: 'consume',
+            noteId: 'n1',
+            noteIds: ['n1'],
+            extraInputs: { midenNameClaim: { name: 'alice' } },
+            consumedNotes: nonPlainNotes
+          },
+          {
+            id: 'mixed-empty',
+            accountId: 'acct-enrich',
+            type: 'consume',
+            noteId: 'n1',
+            noteIds: ['n1', 'n2'],
+            consumedNotes: [
+              ...nonPlainNotes,
+              { id: 'n2', senderAddress: 's', faucetId: 'mtst1token', carriesMoreAssets: false, feeAssets: [] }
+            ]
+          }
+        ];
+        for (const row of stayUnknownRows) {
+          const err = new Error('assertion failed with error code: 644413868907058392');
+          annotateVaultShortfall(err, {
+            vaultShortfallKind: 'stale_or_unknown',
+            vaultBalanceState: 'below_fee_reserve',
+            hasPendingSend: 'unavailable',
+            consumeNoteCount: 'unavailable'
+          });
+          await enrichVaultShortfallBeforeCancel(row as never, err);
+          expect(snapshotVaultShortfall(err)?.vaultShortfallKind).toBe('stale_or_unknown');
+        }
+      } finally {
+        if (prevNative) nativeAsset.getNativeAssetIdSync.mockImplementation(prevNative);
+        if (prevFee) nativeAsset.getVerificationBaseFeeSync.mockImplementation(prevFee);
+      }
     });
   });
 });

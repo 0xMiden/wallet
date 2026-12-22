@@ -26,16 +26,15 @@ import { ITransactionStatus } from '../db/types';
  * there is no processing nudge to fire here: the reclaim transaction does not
  * exist yet.
  *
- * Refused rather than silently no-oped in three cases, because each is a button
+ * Auto accept has no part in this: it decides only who claims the paybacks.
+ *
+ * Refused rather than silently no-oped in two cases, because each is a button
  * that could not have worked:
  *
  *  - a row restored from a backup, which `localSwapOrders` excludes from
  *    settlement outright, so no tick would ever act on the stamp. The one
  *    exception is an open Guardian-recovered order (#1487): the stamp is what
  *    lets settlement admit it, and its order note is read from the node;
- *  - `autoConsume === false`, which `reconcileSwapOrderNotes` skips before it
- *    looks at expiry at all - the user asked to settle that order by hand.
- *    Recovery writes it on every recovered order, so there it is no such ask;
  *  - a row with no `orderId`, i.e. one whose place-order transaction has not
  *    completed, so there is no on-chain order to reclaim from.
  */
@@ -54,9 +53,6 @@ export const cancelSwapOrder = async (
   }
   if (tx.status !== ITransactionStatus.Completed || tx.extraInputs?.orderId == null) {
     throw new Error(`Swap ${txId} has no open order to cancel`);
-  }
-  if (tx.extraInputs.autoConsume === false && !recoveredOrder) {
-    throw new Error(`Swap ${txId} settles manually, so the wallet will not reclaim it`);
   }
 
   await Repo.transactions.where({ id: txId }).modify(dbTx => {

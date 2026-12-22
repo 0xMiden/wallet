@@ -598,7 +598,14 @@ describe('HotKeyRotationGate', () => {
       rotationRow('tx-orphan', {
         status: ITransactionStatus.GeneratingTransaction,
         processingStartedAt: 5,
-        attemptId: 'a1'
+        attemptId: 'a1',
+        stage: 'proving',
+        stageTimestamps: { syncing: 100, proving: 200 },
+        failureDiagnostics: {
+          authPreparation: 'failed',
+          authLayout: 'unavailable',
+          commitmentMatch: 'unavailable'
+        }
       })
     ];
 
@@ -608,8 +615,11 @@ describe('HotKeyRotationGate', () => {
     expect(mockTable[0]).toMatchObject({
       status: ITransactionStatus.Queued,
       processingStartedAt: undefined,
-      attemptId: undefined
+      attemptId: undefined,
+      stage: undefined,
+      stageTimestamps: undefined
     });
+    expect(mockTable[0]).not.toHaveProperty('failureDiagnostics');
     expect(mockInitiate).not.toHaveBeenCalled();
   });
 
@@ -1037,7 +1047,14 @@ describe('HotKeyRotationGate', () => {
         fundingRow('claim-1', {
           status: ITransactionStatus.GeneratingTransaction,
           processingStartedAt: 5,
-          requeueStreak: { arm: 'guardian-unreachable', count: 2 }
+          requeueStreak: { arm: 'guardian-unreachable', count: 2 },
+          stage: 'proving',
+          stageTimestamps: { syncing: 100, proving: 200 },
+          failureDiagnostics: {
+            authPreparation: 'failed',
+            authLayout: 'unavailable',
+            commitmentMatch: 'unavailable'
+          }
         })
       ];
 
@@ -1048,9 +1065,12 @@ describe('HotKeyRotationGate', () => {
         expect(mockTable[1]).toMatchObject({
           status: ITransactionStatus.Queued,
           processingStartedAt: undefined,
-          requeueStreak: undefined
+          requeueStreak: undefined,
+          stage: undefined,
+          stageTimestamps: undefined
         })
       );
+      expect(mockTable[1]).not.toHaveProperty('failureDiagnostics');
       await waitFor(() => expect(mockRequestSW).toHaveBeenCalled());
       expect(mockInitiate).not.toHaveBeenCalled();
     });
@@ -2120,6 +2140,75 @@ describe('HotKeyRotationGate', () => {
         jest.advanceTimersByTime(2000);
       });
       expect(mockReportUserVisibleError.mock.calls).toEqual([]);
+    });
+
+    it('unlocks a held native peer swap payback for rotation funding when its hold expires without changing claimableNotes', async () => {
+      const startMs = 1_800_000_000_000;
+      jest.setSystemTime(startMs);
+      const nowSec = Math.floor(startMs / 1000);
+      trackShortfall();
+      mockBalances = [nativeBalance(0)];
+      mockClaimable = {
+        data: [
+          {
+            ...nativeNote('peer-held'),
+            peerSwapPayback: true,
+            receivedAt: nowSec - (600 - 10)
+          }
+        ],
+        isFallback: false
+      };
+      mockTable = [shortfallRow()];
+      render(<HotKeyRotationGate />);
+      await settleTelemetry();
+      expect(mockEnqueue).not.toHaveBeenCalled();
+
+      await act(async () => {
+        // Hold expires at 10s; let React flush the unlocked selection before the 12s funding poll fires.
+        jest.advanceTimersByTime(10_500);
+      });
+      await act(async () => {
+        jest.advanceTimersByTime(1_500);
+      });
+      await settleTelemetry();
+      expect(mockEnqueue).toHaveBeenCalled();
+    });
+
+    it('still unlocks a held native peer swap payback when an unrelated re-render occurs before the timer wakes', async () => {
+      const startMs = 1_800_000_000_000;
+      jest.setSystemTime(startMs);
+      const nowSec = Math.floor(startMs / 1000);
+      trackShortfall();
+      mockBalances = [nativeBalance(0)];
+      mockClaimable = {
+        data: [
+          {
+            ...nativeNote('peer-held'),
+            peerSwapPayback: true,
+            receivedAt: nowSec - (600 - 10)
+          }
+        ],
+        isFallback: false
+      };
+      mockTable = [shortfallRow()];
+      const { rerender } = render(<HotKeyRotationGate />);
+      await settleTelemetry();
+      expect(mockEnqueue).not.toHaveBeenCalled();
+
+      jest.setSystemTime(startMs + 10_500);
+      rerender(<HotKeyRotationGate />);
+      await settleTelemetry();
+      expect(mockEnqueue).not.toHaveBeenCalled();
+
+      await act(async () => {
+        // 1s wakes the deadline ticker past expiry; let React flush before the 3s funding poll fires.
+        jest.advanceTimersByTime(1_000);
+      });
+      await act(async () => {
+        jest.advanceTimersByTime(2_000);
+      });
+      await settleTelemetry();
+      expect(mockEnqueue).toHaveBeenCalled();
     });
   });
 });

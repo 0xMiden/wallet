@@ -3,6 +3,7 @@ import type { Hex } from 'viem';
 import { RelayExpiredError, RelayNotSubmittedError, RelayRevertedError } from 'lib/evm-relay/errors';
 import { RELAY_FINAL_JOB_RETENTION_SECONDS, type RelayJobCheck } from 'lib/evm-relay/submit';
 import type { RelayJobRef } from 'lib/evm-relay/types';
+import { getUsdcxExecutorSource } from 'lib/usdcx/constant';
 
 import { BridgeReceiveLockManager, createBridgeReceiveReconciler, reconcileBridgedReceives } from './bridge-receive';
 import type { ITransaction } from '../db/types';
@@ -376,6 +377,40 @@ describe('an Epoch row that holds a relay job', () => {
       failure: { step: 'submission_interrupted', orphanCheck: 'realm_idle' }
     });
   });
+});
+
+it('recovers a completed Circle destination job without changing the source transaction', async () => {
+  const source = getUsdcxExecutorSource(BASE_SEPOLIA);
+  const job = { ...JOB, chainId: source.target.chain.id };
+  const sourceHash: Hex = `0x${'c2'.repeat(32)}`;
+  const cctp = { sourceDomain: source.domain, executeRelayJob: job };
+  const row = relayRow('usdcx', {
+    phase: 'delivering',
+    sourceChainId: BASE_SEPOLIA,
+    usdcxSource: source,
+    evmTxHash: sourceHash,
+    cctp
+  });
+  rows.push(row);
+  checkJob.mockResolvedValueOnce({ state: 'pending', hash: HASH });
+  checkJob.mockResolvedValueOnce({ state: 'succeeded', hash: HASH });
+
+  await reconcileBridgedReceives();
+  expect(updatePhase).not.toHaveBeenCalled();
+  await reconcileBridgedReceives();
+
+  expect(checkJob.mock.calls).toEqual([[job], [job]]);
+  expect(buildRelaySubmitter).toHaveBeenLastCalledWith(SOURCE, source.target.chain.id);
+  expect(updatePhase).toHaveBeenCalledWith(
+    row.id,
+    'delivering',
+    { cctp: { sourceDomain: cctp.sourceDomain, executeTxHash: HASH } },
+    undefined,
+    expect.objectContaining({ onlyIfNoExecuteHash: true })
+  );
+  const guard = guardOf(updatePhase.mock.calls[0]);
+  expect(guard(row)).toBe(true);
+  expect(guard({ ...row, extraInputs: { ...row.extraInputs, evmTxHash: HASH } })).toBe(false);
 });
 
 describe('a Circle (USDCx) row that holds a relay job', () => {

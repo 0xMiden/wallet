@@ -11,6 +11,9 @@ import type {
   RelayJobState,
   RelayQuote,
   RelayService,
+  RelaySimulatedApprovalChange,
+  RelaySimulatedAssetChange,
+  RelaySimulationResult,
   RelayTokenBalance
 } from './types';
 
@@ -126,6 +129,13 @@ function readAllowedTargets(value: unknown): Address[] | null {
   return readList(value, entry => readAddress(entry, 'an allowed target'), 'allowedTargets');
 }
 
+/** `relayerFunded` of an account: null for a service that does not have the field. */
+function readRelayerFunded(value: unknown): boolean | null {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== 'boolean') throw malformed('relayerFunded');
+  return value;
+}
+
 function sameTokens(entries: { token: Address }[], tokens: readonly Address[]): boolean {
   return entries.length === tokens.length && entries.every((entry, index) => entry.token === tokens[index]);
 }
@@ -154,7 +164,8 @@ export function parseRelayAccount(body: unknown, tokens: readonly Address[] = []
     sequence: readUint(value.sequence, UINT64_LIMIT, 'sequence'),
     feeTokens,
     allowedTargets: readAllowedTargets(value.allowedTargets),
-    balances
+    balances,
+    relayerFunded: readRelayerFunded(value.relayerFunded)
   };
 }
 
@@ -193,11 +204,77 @@ export function parseRelayQuote(body: unknown): RelayQuote {
   const value = record(body, 'the quote');
   const { signature } = value;
   if (typeof signature !== 'string' || !SIGNATURE.test(signature)) throw malformed('signature');
+  const l1Fee = value.l1Fee !== undefined ? readUint(value.l1Fee, UINT256_LIMIT, 'l1Fee') : undefined;
   return {
     ...readFeeTerms(value),
     sequence: readUint(value.sequence, UINT64_LIMIT, 'sequence'),
     validUntil: readSafeCount(value.validUntil, 'validUntil'),
+    ...(l1Fee !== undefined ? { l1Fee } : {}),
     signature: `0x${signature.slice(2).toLowerCase()}`
+  };
+}
+
+function readSimulationDirection(value: unknown): RelaySimulatedAssetChange['direction'] {
+  if (value === 'in' || value === 'out') return value;
+  throw malformed('asset change direction');
+}
+
+function readSimulationTokenType(value: unknown): RelaySimulatedAssetChange['tokenType'] {
+  if (value === 'native' || value === 'erc20' || value === 'erc721' || value === 'erc1155') return value;
+  throw malformed('asset change tokenType');
+}
+
+function readApprovalStandard(value: unknown): RelaySimulatedApprovalChange['standard'] {
+  if (value === 'erc20' || value === 'permit2' || value === 'nft-all') return value;
+  throw malformed('approval change standard');
+}
+
+function readAssetChange(value: unknown): RelaySimulatedAssetChange {
+  const entry = record(value, 'an asset change');
+  const tokenId =
+    entry.tokenId === undefined
+      ? undefined
+      : typeof entry.tokenId === 'string' && DECIMAL.test(entry.tokenId)
+        ? entry.tokenId
+        : (() => {
+            throw malformed('asset change tokenId');
+          })();
+  return {
+    token: readAddress(entry.token, 'asset change token'),
+    amount: readUint(entry.amount, UINT256_LIMIT, 'asset change amount'),
+    direction: readSimulationDirection(entry.direction),
+    tokenType: readSimulationTokenType(entry.tokenType),
+    ...(tokenId !== undefined ? { tokenId } : {})
+  };
+}
+
+function readApprovalChange(value: unknown): RelaySimulatedApprovalChange {
+  const entry = record(value, 'an approval change');
+  if (typeof entry.unlimited !== 'boolean') throw malformed('approval change unlimited');
+  return {
+    token: readAddress(entry.token, 'approval change token'),
+    spender: readAddress(entry.spender, 'approval change spender'),
+    amount: readUint(entry.amount, UINT256_LIMIT, 'approval change amount'),
+    unlimited: entry.unlimited,
+    standard: readApprovalStandard(entry.standard)
+  };
+}
+
+/** The body of `POST /v1/simulate`. */
+export function parseRelaySimulation(body: unknown): RelaySimulationResult {
+  const value = record(body, 'the simulation');
+  if (typeof value.ok !== 'boolean') throw malformed('simulation ok');
+  if (typeof value.limitedSimulation !== 'boolean') throw malformed('limitedSimulation');
+  const gasEstimate = value.gasEstimate === null ? null : readUint(value.gasEstimate, UINT64_LIMIT, 'gasEstimate');
+  const revertReason =
+    typeof value.revertReason === 'string' ? value.revertReason.slice(0, MAX_MESSAGE_LENGTH) : undefined;
+  return {
+    ok: value.ok,
+    gasEstimate,
+    limitedSimulation: value.limitedSimulation,
+    assetChanges: readList(value.assetChanges, readAssetChange, 'assetChanges'),
+    approvalChanges: readList(value.approvalChanges, readApprovalChange, 'approvalChanges'),
+    ...(revertReason !== undefined ? { revertReason } : {})
   };
 }
 

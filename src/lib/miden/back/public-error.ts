@@ -13,3 +13,11 @@ export class CustomSimulationTimeoutError extends PublicError {
     this.name = 'CustomSimulationTimeoutError';
   }
 }
+
+/** A cosign authorization or wallet-state refusal (`NotGranted` to the dApp caller). */
+export class CosignNotGrantedError extends PublicError {
+  constructor(message: string) {
+    super(message);
+    this.name = 'CosignNotGrantedError';
+  }
+}

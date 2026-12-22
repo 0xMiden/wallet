@@ -19,6 +19,12 @@ import { Account, getWasmOrThrow, Note, TransactionResult, type NoteQuery } from
 import { Buffer } from 'buffer';
 import { z } from 'zod';
 
+import type { BuiltCreateRedPacketResult } from 'lib/miden/claim-links/lifecycle';
+import type {
+  BuildClaimPacketCreateInput,
+  BuiltClaimPacketCreateWireResult,
+  IConsumeClaimPacketLink
+} from 'lib/miden/claim-links/types';
 import { TRANSACTION_STAGES } from 'lib/miden/db/types';
 import {
   readExistingGuardianHistoryGeneration,
@@ -49,6 +55,7 @@ import type {
   PswapCancelRequestOptions,
   PswapConsumeRequestInputs,
   RecoveryRangeResult,
+  SwapNoteVerificationStep,
   TransactionCommitState
 } from 'lib/miden/sdk/miden-client-interface';
 import type { PswapLineageDto } from 'lib/miden/sdk/pswap-lineage';
@@ -56,39 +63,83 @@ import { reducePswapLineage } from 'lib/miden/sdk/pswap-lineage';
 import { readRecoverablePublicNotes, resolveRecoveryScanRange } from 'lib/miden/sdk/recovery-public-notes';
 import { markErrorBeforeSubmit, markLockEvictedError } from 'lib/miden/sdk/sdk-error-code';
 import {
+  fetchPublicAccountStateB64,
+  readRecoveryNoteFilesPage,
+  restoreVerifiedRecoveryStoreInClient,
+  type RecoveryNoteFilesPage,
+  type RecoveryNoteFilesPageQuery,
+  type RestoreVerifiedRecoveryStoreInput,
+  type RestoreVerifiedRecoveryStoreResult
+} from 'lib/miden/sdk/storage-recovery-ops';
+import { observeVaultShortfallInHold } from 'lib/miden/sdk/vault-shortfall-observer';
+import {
   WasmClientPoisonedError,
   isWasmClientPoisonReason,
+  isWasmClientPoisonedError,
   WASM_LOCK_SYNC_WATCHDOG_MS
 } from 'lib/miden/sdk/wasm-client-poison';
-import { checkStorage, isStorageStalledNow, StorageStalledError } from 'lib/miden/storage-health';
+import {
+  checkStorage,
+  isStorageStalledNow,
+  StorageStalledError,
+  WalletStorageUnavailableError
+} from 'lib/miden/storage-health';
 import { readSwapFeeContext, type SwapFeeContext } from 'lib/miden/swap/fee-context';
 import { tagLockedSignReason } from 'lib/miden/transaction/sign-callback';
 import {
+  getEffectiveFeeFaucetId,
+  getEffectiveRpcUrl,
   getEndpointState,
   sameEndpointState,
   whenEndpointOverridesLoaded,
   type EndpointState
 } from 'lib/miden-chain/effective-endpoints';
+import { cacheScope, getNativeAssetIdSync, getVerificationBaseFeeSync } from 'lib/miden-chain/native-asset';
 import type { BalanceVaultSnapshotDto, SerializedInputNoteDetail } from 'lib/shared/types';
-import { safeOwnDiagnosticData } from 'lib/telemetry/closed-root-diagnostics';
+import { ownDiagnosticData, safeOwnDiagnosticData } from 'lib/telemetry/closed-root-diagnostics';
+import {
+  annotateKernelProgram,
+  isKernelProgramOffscreenMethod,
+  validateKernelProgramDiagnostics
+} from 'lib/telemetry/kernel-program-diagnostics';
 import {
   annotateOffscreenDeadline,
   OFFSCREEN_DEADLINE_METHODS,
   type OffscreenDeadlineStage
 } from 'lib/telemetry/offscreen-deadline-diagnostics';
 import {
+  annotateProofFreshnessUnknown,
+  annotateStaleProof,
+  validateProofFreshnessUnknownDiagnostics,
+  validateStaleProofDiagnostics
+} from 'lib/telemetry/proof-freshness-diagnostics';
+import {
+  annotatePurchaseBuild,
+  snapshotPurchaseBuild,
+  validatePurchaseBuildDiagnostics
+} from 'lib/telemetry/purchase-build-diagnostics';
+import { annotatePreflightSyncError, validatePreflightSyncErrorClass } from 'lib/telemetry/state-conflict-diagnostics';
+import {
   annotateTransactionExecution,
   validateTransactionExecutionDiagnostics
 } from 'lib/telemetry/transaction-execution-diagnostics';
+import {
+  annotateVaultShortfall,
+  isVaultShortfallErrorValue,
+  validateVaultShortfallDiagnostics
+} from 'lib/telemetry/vault-shortfall-diagnostics';
 
 import {
   OFFSCREEN_CALL,
+  OFFSCREEN_CANCEL,
   OFFSCREEN_RELOAD_ENDPOINTS,
   OFFSCREEN_TARGET,
   OperationAbortedError,
   b64ToBytes,
   bytesToB64,
   encodeArg,
+  isOperationAbortedError,
+  isVaultShortfallOffscreenMethod,
   type GuardianPipelineArgs,
   type OffscreenDeadlineTimer,
   type OffscreenTransportReason,
@@ -111,6 +162,7 @@ import {
   isCriticalOpInFlight,
   isOffscreenAvailable
 } from './offscreen-prover';
+import type { Vault } from './vault';
 import type {
   ConsumeTransaction,
   ITransactionStage,
@@ -125,7 +177,9 @@ import {
   GuardianHistoryFeeUnavailableError
 } from '../guardian/history-errors';
 import { guardianSummarySchema } from '../sdk/guardian-history';
+import type { SdkRecoveryStore } from '../sdk/store-name';
 import { buildSignCallbackError, type SignCallbackReason } from '../transaction/sign-callback';
+import type { NoteType } from '../types';
 
 /**
  * Feature flag: route proxied methods through the offscreen document.
@@ -174,6 +228,17 @@ const balanceVaultSnapshotSchema = z
     vaultAssets: z.array(z.object({ faucetId: z.string().min(1), amountBaseUnits: z.string().regex(/^\d+$/) }))
   })
   .nullable();
+
+const recoveryNoteFilesPageSchema = z.object({
+  files: z.array(z.string()),
+  consumed: z.array(z.tuple([z.string(), z.string()])),
+  nextCursor: z.string().nullable()
+});
+
+const restoreVerifiedRecoveryStoreSchema = z.object({
+  verifiedAccounts: z.number().int().nonnegative(),
+  verifiedNotes: z.number().int().nonnegative()
+});
 
 /** A cancel-request build that may read its order note on the node: the read deadline plus its two 5 s node reads. */
 const NODE_NOTE_CANCEL_DEADLINE_MS = READ_DEADLINE_MS + 10_000;
@@ -442,6 +507,21 @@ type StageCallback = (stage: ITransactionStage, detail?: StageDetail) => Promise
  * handler looks it up when the offscreen doc requests a signature.
  */
 const opSignCallbacks = new Map<string, RawSignCallback>();
+const opRecoveryVaults = new Map<string, Vault>();
+let recoveryVaultReader: (() => Vault | null) | undefined;
+const recoveryPinSource = newOpId();
+let recoveryPinEpoch = 0;
+let pinnedRecoveryStore: { rpcUrl: string; usesCedarStore: boolean | null; epoch: number } | undefined;
+
+/** Installs the SW vault reader so offscreen ops bind recovery writes to their initiating vault without a store cycle. */
+export function setRecoveryVaultReader(reader: () => Vault | null): void {
+  recoveryVaultReader = reader;
+}
+
+/** Returns the vault that initiated an in-flight offscreen op, or undefined once it settles. */
+export function getOpRecoveryVault(opId: string): Vault | undefined {
+  return opRecoveryVaults.get(opId);
+}
 
 /**
  * Ops that may sign with the reverse-IPC handler's default signer: a read that executes a
@@ -510,6 +590,7 @@ function takeInFlight(op_id: string): InFlightOp | undefined {
   opSubmitGates.get(op_id)?.settle?.();
   if (op.timer) clearTimeout(op.timer);
   inFlight.delete(op_id);
+  opRecoveryVaults.delete(op_id);
   return op;
 }
 
@@ -533,6 +614,44 @@ function finishOp(op_id: string, resp: OffscreenCallResponse | undefined): void 
             (op.method === 'guardianPipeline' && execution?.executionRoute === 'guardian_signed_request')
           ) {
             annotateTransactionExecution(error, execution);
+          }
+          if (op.method === 'buildPswapConsumeRequest') {
+            const purchaseBuild = validatePurchaseBuildDiagnostics({
+              purchaseBuildReason: safeOwnDiagnosticData(resp, 'errorPurchaseBuildReason')
+            });
+            if (purchaseBuild) {
+              annotatePurchaseBuild(error, purchaseBuild);
+            }
+          }
+          if (op.method === 'guardianPipeline') {
+            if (error instanceof ProofFreshnessUnknownError) {
+              const unknown = validateProofFreshnessUnknownDiagnostics(
+                safeOwnDiagnosticData(resp, 'errorProofFreshnessUnknown')
+              );
+              if (unknown) annotateProofFreshnessUnknown(error, unknown);
+            } else if (error instanceof StaleProofError) {
+              const stale = validateStaleProofDiagnostics(safeOwnDiagnosticData(resp, 'errorStaleProof'));
+              if (stale) annotateStaleProof(error, stale);
+            }
+          }
+          if (isVaultShortfallOffscreenMethod(op.method) && isVaultShortfallErrorValue(error)) {
+            const shortfall = validateVaultShortfallDiagnostics(safeOwnDiagnosticData(resp, 'errorVaultShortfall'));
+            if (shortfall) annotateVaultShortfall(error, shortfall);
+          }
+          if (op.method === 'syncState') {
+            const preflightSyncErrorClass = validatePreflightSyncErrorClass(
+              safeOwnDiagnosticData(resp, 'errorPreflightSyncErrorClass')
+            );
+            if (preflightSyncErrorClass) annotatePreflightSyncError(error, preflightSyncErrorClass);
+          }
+          if (
+            isKernelProgramOffscreenMethod(op.method) &&
+            (Object.prototype.hasOwnProperty.call(resp, 'errorName') || !('errorName' in resp)) &&
+            ownDiagnosticData(resp, 'errorName') === undefined &&
+            error.name === 'Error'
+          ) {
+            const kernelProgram = validateKernelProgramDiagnostics(safeOwnDiagnosticData(resp, 'errorKernelProgram'));
+            if (kernelProgram) annotateKernelProgram(error, kernelProgram);
           }
         }
       } catch {
@@ -602,6 +721,10 @@ function finishOp(op_id: string, resp: OffscreenCallResponse | undefined): void 
       reject(new RecoveryContextReplacedError());
       return;
     }
+    if (resp.errorName === 'WalletStorageUnavailableError' && resp.op_id === op_id) {
+      reject(new WalletStorageUnavailableError());
+      return;
+    }
     const err = new Error(`Offscreen call '${op.method}' failed: ${resp.error}`);
     if (resp.errorCode !== undefined) (err as { errorCode?: string }).errorCode = resp.errorCode;
     if (resp.errorLanded !== undefined) Object.assign(err, { landed: resp.errorLanded });
@@ -664,21 +787,67 @@ function rejectAllInFlight(
 
 /** The reject-without-kill a read deadline uses when it must not tear the realm down. */
 function rejectDeadlineNoKill(op_id: string, op: InFlightOp): void {
-  takeInFlight(op_id)?.reject(
+  const taken = takeInFlight(op_id);
+  taken?.reject(
     new OperationAbortedError(op_id, 'deadline-no-kill', {
       started: op.started,
       deadline: { owner: 'own', timer: op.timerPhase, killer: 'read' }
     })
   );
+  if (taken && !op.started) {
+    try {
+      void Promise.resolve(
+        chrome.runtime.sendMessage({
+          target: OFFSCREEN_TARGET,
+          type: OFFSCREEN_CANCEL,
+          op_id
+        })
+      ).catch(() => {});
+    } catch {
+      /* Extension context invalidated or messaging unavailable; caller is already rejected. */
+    }
+  }
 }
+
+const RESTORE_NOTE_CHUNK_SIZE = 32;
+
+const swapNoteVerificationsSchema = z.object({
+  result: z
+    .object({
+      noteId: z.string(),
+      orderId: z.string(),
+      verified: z.boolean(),
+      error: z.string().optional()
+    })
+    .nullable(),
+  hasMore: z.boolean()
+});
 
 function shouldDowngradeReadDeadline(op: InFlightOp): boolean {
   if (op.critical) return false;
   if (isCriticalOpInFlight()) return true;
+  const activeOps = Array.from(inFlight.values());
+  if (
+    (!op.started || op.method !== 'restoreVerifiedRecoveryStore') &&
+    activeOps.some(active => active !== op && active.started && active.method === 'restoreVerifiedRecoveryStore')
+  ) {
+    return true;
+  }
+  if (
+    !op.started &&
+    activeOps.some(active => active !== op && active.started && active.method === 'verifyUnverifiedSwapNotes')
+  ) {
+    return true;
+  }
+  if (!op.started && activeOps.some(active => active !== op && active.started && active.method === 'importNoteBytes')) {
+    return true;
+  }
   return (
     !op.started &&
-    op.method === 'isOutputNoteConsumed' &&
-    Array.from(inFlight.values()).some(active => active.started && active.method === 'syncState')
+    (op.method === 'isOutputNoteConsumed' ||
+      op.method === 'verifyUnverifiedSwapNotes' ||
+      op.method === 'importNoteBytes') &&
+    activeOps.some(active => active.started && active.method === 'syncState')
   );
 }
 
@@ -769,6 +938,8 @@ async function dispatchOp(
   submitGated = false,
   boundContext?: RecoveryBoundContext
 ): Promise<string | null> {
+  const initiatingVault = recoveryVaultReader?.() ?? null;
+  if (initiatingVault) opRecoveryVaults.set(op_id, initiatingVault);
   // Both run before the op exists, so a failure here means it never ran: tagged, and nothing is registered whose
   // deadline could later close the document under every write in flight (#1081).
   try {
@@ -776,6 +947,7 @@ async function dispatchOp(
     if (await isStorageStalledNow()) throw new StorageStalledError();
     await ensureOffscreenDocument();
   } catch (error) {
+    opRecoveryVaults.delete(op_id);
     throw markErrorBeforeSubmit(error);
   }
   // The `miden-sync` alarm can get here before start() has loaded this realm's override, when the state the
@@ -785,13 +957,19 @@ async function dispatchOp(
   try {
     argsB64 = args.map(encodeArg);
   } catch (error) {
+    opRecoveryVaults.delete(op_id);
     throw markErrorBeforeSubmit(error);
   }
   // Only a bound public import re-reads here. The generation read is the last await; the compare, the
   // in-flight registration and the send are one turn, so a context that moved is refused before the envelope.
   if (boundContext) {
-    const generation = await readGuardianHistoryGeneration();
-    assertRecoveryContext(boundContext, generation);
+    try {
+      const generation = await readGuardianHistoryGeneration();
+      assertRecoveryContext(boundContext, generation);
+    } catch (error) {
+      opRecoveryVaults.delete(op_id);
+      throw error;
+    }
   }
   return new Promise<string | null>((resolve, reject) => {
     // A whole-op WRITE (critical) does NOT arm its REAL deadline at dispatch: that
@@ -830,6 +1008,7 @@ async function dispatchOp(
       ...(boundContext ? { boundContext } : {})
     });
 
+    const endpoints = getEndpointState();
     const envelope: OffscreenCallRequest = {
       target: OFFSCREEN_TARGET,
       type: OFFSCREEN_CALL,
@@ -837,7 +1016,24 @@ async function dispatchOp(
       method,
       argsB64,
       deadline_ms: deadlineMs,
-      endpoints: getEndpointState(),
+      endpoints,
+      ...(pinnedRecoveryStore && pinnedRecoveryStore.rpcUrl === getEffectiveRpcUrl()
+        ? {
+            recoveryUsesCedarStore: pinnedRecoveryStore.usesCedarStore,
+            recoveryPinEpoch: pinnedRecoveryStore.epoch,
+            recoveryPinSource
+          }
+        : {}),
+      ...(isVaultShortfallOffscreenMethod(method)
+        ? {
+            feeConfig: {
+              scope: cacheScope(),
+              feeFaucetId: getEffectiveFeeFaucetId() ?? null,
+              nativeAssetId: getNativeAssetIdSync(),
+              verificationBaseFee: getVerificationBaseFeeSync()
+            }
+          }
+        : {}),
       ...(submitGated ? { submitGated: true } : {})
     };
     // Settle both rejected promises and synchronous messaging errors through the registered op.
@@ -1077,26 +1273,62 @@ export async function handleOffscreenSubmitGate(msg: OffscreenSubmitGateRequest)
  * its first call, so this never creates one (contrast `dispatchOp`, which always
  * `ensureOffscreenDocument()`s first).
  *
- * Resolves true only on an explicit ack. A rejected `sendMessage` — the document
- * was reaped between the check and the send — resolves false rather than throwing:
- * that realm is gone and its replacement gets the state with its first call, so
- * there is nothing for the caller to recover from.
+ * An ordinary endpoint reload reports whether it got an ack. Recovery requires the
+ * existing realm to acknowledge the selected store, or to have gone away.
  */
-export async function reloadOffscreenEndpointOverrides(): Promise<boolean> {
+export async function reloadOffscreenEndpointOverrides(recoveryStore?: SdkRecoveryStore): Promise<boolean> {
   if (!USE_OFFSCREEN_CLIENT || !isOffscreenAvailable()) return false;
-  if (!(await hasOffscreenDocument())) return false;
   await whenEndpointOverridesLoaded();
+  const rpcUrl = getEffectiveRpcUrl();
+  if (recoveryStore && recoveryStore.rpcUrl !== rpcUrl) throw new WalletStorageUnavailableError();
+  const myEpoch = ++recoveryPinEpoch;
+  const nextPin = recoveryStore ? { rpcUrl, usesCedarStore: recoveryStore.usesCedarStore, epoch: myEpoch } : undefined;
+  const hasDoc = await hasOffscreenDocument();
+  if (recoveryStore && (myEpoch !== recoveryPinEpoch || getEffectiveRpcUrl() !== rpcUrl)) {
+    throw new WalletStorageUnavailableError();
+  }
+  if (!hasDoc) {
+    if (myEpoch === recoveryPinEpoch) pinnedRecoveryStore = nextPin;
+    return false;
+  }
   const envelope: OffscreenReloadEndpointsRequest = {
     target: OFFSCREEN_TARGET,
     type: OFFSCREEN_RELOAD_ENDPOINTS,
-    endpoints: getEndpointState()
+    endpoints: getEndpointState(),
+    recoveryUsesCedarStore: recoveryStore ? recoveryStore.usesCedarStore : null,
+    recoveryPinEpoch: myEpoch,
+    recoveryPinSource
   };
   try {
     const resp = (await chrome.runtime.sendMessage(envelope)) as OffscreenReloadEndpointsResponse | undefined;
-    return resp?.ok === true;
-  } catch {
+    if (resp?.ok === true) {
+      if (recoveryStore && (myEpoch !== recoveryPinEpoch || getEffectiveRpcUrl() !== rpcUrl)) {
+        throw new WalletStorageUnavailableError();
+      }
+      if (myEpoch === recoveryPinEpoch) pinnedRecoveryStore = nextPin;
+      return true;
+    }
+  } catch (error) {
+    if (error instanceof WalletStorageUnavailableError) throw error;
+    // Chrome can reap the document between the existence check and the message.
+  }
+  if (recoveryStore && (myEpoch !== recoveryPinEpoch || getEffectiveRpcUrl() !== rpcUrl)) {
+    throw new WalletStorageUnavailableError();
+  }
+  const stillOpen = await hasOffscreenDocument();
+  if (recoveryStore && (myEpoch !== recoveryPinEpoch || getEffectiveRpcUrl() !== rpcUrl)) {
+    throw new WalletStorageUnavailableError();
+  }
+  if (!stillOpen) {
+    if (myEpoch === recoveryPinEpoch) pinnedRecoveryStore = nextPin;
     return false;
   }
+  if (recoveryStore) {
+    throw new Error('Offscreen SDK did not adopt the wallet recovery store');
+  }
+  // Keep an explicit null unpin pending so the next same-RPC call clears the live offscreen realm.
+  if (myEpoch === recoveryPinEpoch) pinnedRecoveryStore = { rpcUrl, usesCedarStore: null, epoch: myEpoch };
+  return false;
 }
 
 /**
@@ -1165,6 +1397,8 @@ type OffscreenSwapDto = {
   faucetId: string;
   amount: string;
   delegateTransaction?: boolean;
+  /** The order note's type as the row keeps it; absent means public. */
+  noteType?: NoteType;
   extraInputs: { requestedFaucetId: string; requestedAmount: string; balanceScope?: string };
   swapFeeContext: OffscreenSwapFeeContextDto;
 };
@@ -1190,11 +1424,11 @@ type OffscreenSwapDto = {
  *
  * `onStage` (optional) is the write's per-step stage stamp (PR #524). Every write
  * that can cross its submit supplies one (#1081): the send, consume, swap and
- * execute leaves and the guardian leaf. Its 'submitting' stamp carries the
- * attempt's submit evidence, which `handleOffscreenStageEvent` forwards with
- * `reliable: false`. A write called without one registers nothing. A write that
- * passes `submitGate` is told so on its call and asks that gate for its
- * 'submitting' stamp instead, before its submit (#1081).
+ * execute leaves and the guardian leaf. Steps other than submitting still arrive
+ * as `OFFSCREEN_STAGE_EVENT`s, which `handleOffscreenStageEvent` forwards with
+ * `reliable: false`. A write that passes `submitGate` waits on that gate for its
+ * 'submitting' stamp before submitting (#1081). A write called without either
+ * callback registers nothing.
  */
 async function dispatchOffscreenWrite(
   method: string,
@@ -1213,7 +1447,9 @@ async function dispatchOffscreenWrite(
   // arrive after this dispatch, from inside the offscreen execute.
   opSignCallbacks.set(op_id, signCallback);
   if (onStage) opStageCallbacks.set(op_id, onStage);
-  if (submitGate) opSubmitGates.set(op_id, submitGate);
+  if (submitGate) {
+    opSubmitGates.set(op_id, submitGate);
+  }
   incrementCriticalOp();
   try {
     const resultB64 = await dispatchOp(
@@ -1355,6 +1591,94 @@ export const midenClientProxy = {
     // is a fast, non-wedging op — the expensive DB read ran offscreen.
     await getWasmOrThrow();
     return Account.deserialize(b64ToBytes(resultB64));
+  },
+
+  async listRecoveryNoteFilesPage(
+    query: RecoveryNoteFilesPageQuery,
+    assertLive: () => void = () => {}
+  ): Promise<RecoveryNoteFilesPage> {
+    if (runsWasmInThisRealm()) {
+      const { client } = await getMidenClient();
+      assertLive();
+      return readRecoveryNoteFilesPage(client, query, assertLive);
+    }
+    assertLive();
+    const resultB64 = await this.call(
+      'listRecoveryNoteFilesPage',
+      [
+        query.after ?? null,
+        [...query.retainedIdentities],
+        [...query.quarantinedIds],
+        [...query.quarantinedCommitments]
+      ],
+      { deadlineMs: READ_DEADLINE_MS }
+    );
+    assertLive();
+    return recoveryNoteFilesPageSchema.parse(parseRecoveryResult('listRecoveryNoteFilesPage', resultB64));
+  },
+
+  async importPublicAccountBytes(accountId: string, assertLive: () => void = () => {}): Promise<string> {
+    const expectedRpcUrl = getEffectiveRpcUrl();
+    await getWasmOrThrow();
+    assertLive();
+    const stateB64 = await fetchPublicAccountStateB64(expectedRpcUrl, accountId, assertLive);
+    assertLive();
+    if (getEffectiveRpcUrl() !== expectedRpcUrl) throw new WalletStorageUnavailableError();
+    return stateB64;
+  },
+
+  async restoreVerifiedRecoveryStore(
+    input: RestoreVerifiedRecoveryStoreInput,
+    assertLive: () => void = () => {}
+  ): Promise<RestoreVerifiedRecoveryStoreResult> {
+    const expectedRpcUrl = getEffectiveRpcUrl();
+    if (runsWasmInThisRealm()) {
+      const { client } = await getMidenClient();
+      assertLive();
+      if (getEffectiveRpcUrl() !== expectedRpcUrl) throw new WalletStorageUnavailableError();
+      return restoreVerifiedRecoveryStoreInClient(client, input, assertLive);
+    }
+    const chunks: string[][] = [];
+    for (let i = 0; i < input.noteFilesB64.length; i += RESTORE_NOTE_CHUNK_SIZE) {
+      chunks.push(input.noteFilesB64.slice(i, i + RESTORE_NOTE_CHUNK_SIZE));
+    }
+    if (!chunks.length) chunks.push([]);
+    let verifiedNotes = 0;
+    for (let i = 0; i < chunks.length; i++) {
+      assertLive();
+      if (getEffectiveRpcUrl() !== expectedRpcUrl) throw new WalletStorageUnavailableError();
+      const accountBatch = i === 0 ? [...input.accountStatesB64] : [];
+      const resultB64 = await this.call('restoreVerifiedRecoveryStore', [accountBatch, chunks[i]!, expectedRpcUrl], {
+        deadlineMs: NOTE_RECOVERY_CHUNK_DEADLINE_MS
+      });
+      assertLive();
+      if (getEffectiveRpcUrl() !== expectedRpcUrl) throw new WalletStorageUnavailableError();
+      const parsed = restoreVerifiedRecoveryStoreSchema.parse(
+        parseRecoveryResult('restoreVerifiedRecoveryStore', resultB64)
+      );
+      if (parsed.verifiedAccounts !== accountBatch.length) {
+        throw new WalletStorageUnavailableError();
+      }
+      verifiedNotes += parsed.verifiedNotes;
+    }
+    return { verifiedAccounts: input.accountStatesB64.length, verifiedNotes };
+  },
+
+  async getGuardianDriftCommitment(accountId: string, assertLive: AssertLive): Promise<string | null> {
+    if (runsWasmInThisRealm()) {
+      const client = await getMidenClient();
+      assertLive('after building the Guardian drift client');
+      return client.getGuardianDriftCommitment(accountId, assertLive);
+    }
+    const scope = cacheScope();
+    const resultB64 = await this.call('getGuardianDriftCommitment', [accountId], { deadlineMs: READ_DEADLINE_MS });
+    assertLive('after the offscreen Guardian drift read');
+    if (cacheScope() !== scope) throw new Error('Guardian drift account read endpoint changed');
+    return z
+      .string()
+      .regex(/^[0-9a-f]{64}$/i)
+      .nullable()
+      .parse(parseRecoveryResult('getGuardianDriftCommitment', resultB64));
   },
 
   async getBalanceVaultSnapshot(accountId: string, assertLive?: AssertLive): Promise<BalanceVaultSnapshotDto | null> {
@@ -1669,12 +1993,21 @@ export const midenClientProxy = {
     accountId: string,
     noteId: string,
     assertLive?: AssertLive,
-    { allowNodeNote = false }: PswapCancelRequestOptions = {}
+    { allowNodeNote = false, orderNoteBytes }: PswapCancelRequestOptions = {}
   ): Promise<Uint8Array> {
     if (!USE_OFFSCREEN_CLIENT || !isOffscreenAvailable()) {
-      return (await getMidenClient()).buildPswapCancelRequest(accountId, noteId, assertLive, { allowNodeNote });
+      return (await getMidenClient()).buildPswapCancelRequest(accountId, noteId, assertLive, {
+        allowNodeNote,
+        ...(orderNoteBytes === undefined ? {} : { orderNoteBytes })
+      });
     }
-    const resultB64 = await this.call('buildPswapCancelRequest', [accountId, noteId, allowNodeNote], {
+    // The order note crosses as base64, like the request bytes that come back. A call without it keeps three
+    // arguments, so the message is the same as before private orders.
+    const args =
+      orderNoteBytes === undefined
+        ? [accountId, noteId, allowNodeNote]
+        : [accountId, noteId, allowNodeNote, bytesToB64(orderNoteBytes)];
+    const resultB64 = await this.call('buildPswapCancelRequest', args, {
       deadlineMs: allowNodeNote ? NODE_NOTE_CANCEL_DEADLINE_MS : READ_DEADLINE_MS
     });
     if (resultB64 == null) {
@@ -1697,15 +2030,70 @@ export const midenClientProxy = {
       return (await getMidenClient()).buildPswapConsumeRequest(accountId, inputs, assertLive);
     }
     // A bigint does not survive the message boundary: the fill crosses as a decimal string.
+    const fillAmount = inputs.fillAmount.toString();
+    let resultB64: string | null;
+    try {
+      resultB64 = await this.call(
+        'buildPswapConsumeRequest',
+        [accountId, inputs.noteId, fillAmount, inputs.creatorAccountId],
+        { deadlineMs: NODE_NOTE_CANCEL_DEADLINE_MS }
+      );
+    } catch (error) {
+      if (!snapshotPurchaseBuild(error)) {
+        const abortReason = isOperationAbortedError(error) ? safeOwnDiagnosticData(error, 'reason') : undefined;
+        if (abortReason !== 'deadline' && abortReason !== 'deadline-no-kill' && !isWasmClientPoisonedError(error)) {
+          annotatePurchaseBuild(error, { purchaseBuildReason: 'offscreen_call_failed' });
+        }
+      }
+      throw error;
+    }
+    if (resultB64 == null) {
+      const error = new Error('buildPswapConsumeRequest: offscreen document returned no request bytes');
+      annotatePurchaseBuild(error, { purchaseBuildReason: 'offscreen_empty_bytes' });
+      throw error;
+    }
+    return b64ToBytes(resultB64);
+  },
+
+  async buildClaimPacketConsumeRequest(
+    accountId: string,
+    slots: readonly IConsumeClaimPacketLink[],
+    secretWordBytes32?: Uint8Array,
+    assertLive?: AssertLive
+  ): Promise<Uint8Array> {
+    if (!USE_OFFSCREEN_CLIENT || !isOffscreenAvailable()) {
+      return (await getMidenClient()).buildClaimPacketConsumeRequest(accountId, slots, secretWordBytes32, assertLive);
+    }
     const resultB64 = await this.call(
-      'buildPswapConsumeRequest',
-      [accountId, inputs.noteId, inputs.fillAmount.toString(), inputs.creatorAccountId],
+      'buildClaimPacketConsumeRequest',
+      [accountId, JSON.stringify(slots), secretWordBytes32 ? bytesToB64(secretWordBytes32) : ''],
       { deadlineMs: NODE_NOTE_CANCEL_DEADLINE_MS }
     );
     if (resultB64 == null) {
-      throw new Error('buildPswapConsumeRequest: offscreen document returned no request bytes');
+      throw new Error('buildClaimPacketConsumeRequest: offscreen document returned no request bytes');
     }
     return b64ToBytes(resultB64);
+  },
+
+  async buildClaimPacketCreateRequest(
+    input: BuildClaimPacketCreateInput,
+    assertLive?: AssertLive
+  ): Promise<BuiltCreateRedPacketResult> {
+    if (!USE_OFFSCREEN_CLIENT || !isOffscreenAvailable()) {
+      return (await getMidenClient()).buildClaimPacketCreateRequest(input, assertLive);
+    }
+    const resultB64 = await this.call('buildClaimPacketCreateRequest', [JSON.stringify(input)], {
+      deadlineMs: NODE_NOTE_CANCEL_DEADLINE_MS
+    });
+    if (resultB64 == null) {
+      throw new Error('buildClaimPacketCreateRequest: offscreen document returned no payload');
+    }
+    const wire = JSON.parse(new TextDecoder().decode(b64ToBytes(resultB64))) as BuiltClaimPacketCreateWireResult;
+    const { requestBytesB64, ...rest } = wire;
+    return {
+      ...rest,
+      requestBytes: b64ToBytes(requestBytesB64)
+    };
   },
 
   /**
@@ -1883,13 +2271,45 @@ export const midenClientProxy = {
     if (!USE_OFFSCREEN_CLIENT || !isOffscreenAvailable()) {
       return (await getMidenClient()).importNoteBytes(noteBytes, hold);
     }
-    const resultB64 = await this.call('importNoteBytes', [noteBytes], { deadlineMs: READ_DEADLINE_MS });
+    const resultB64 = await this.call('importNoteBytes', [noteBytes], {
+      deadlineMs: NOTE_RECOVERY_CHUNK_DEADLINE_MS
+    });
     if (resultB64 == null) {
       // importNoteBytes always yields the imported id/commitment string; a null
       // here means the offscreen op produced nothing, a hard error.
       throw new Error('importNoteBytes: offscreen document returned no note id');
     }
     return new TextDecoder().decode(b64ToBytes(resultB64));
+  },
+
+  /**
+   * Import the Unverified swap notes of `orderIds` again with their inclusion proofs, so that they become Committed and
+   * settlement can claim them (`verifyUnverifiedSwapNotes` in the client interface). This is a store write, so under
+   * the flag it runs in the offscreen realm, which syncs and consumes. Each import reads the node (nullifier heights
+   * and one block header), so the deadline is the note-recovery chunk's.
+   */
+  async verifyUnverifiedSwapNotes(
+    orderIds: readonly string[],
+    hold: WasmLockHold,
+    skipNoteIds: readonly string[] = [],
+    orderRequestedFaucets?: Readonly<Record<string, readonly string[]>>,
+    priorityOrderIds?: readonly string[]
+  ): Promise<SwapNoteVerificationStep> {
+    if (!USE_OFFSCREEN_CLIENT || !isOffscreenAvailable()) {
+      return (await getMidenClient()).verifyUnverifiedSwapNotes(
+        orderIds,
+        hold,
+        skipNoteIds,
+        orderRequestedFaucets,
+        priorityOrderIds
+      );
+    }
+    const resultB64 = await this.call(
+      'verifyUnverifiedSwapNotes',
+      [[...orderIds], [...skipNoteIds], orderRequestedFaucets ?? null, priorityOrderIds ? [...priorityOrderIds] : null],
+      { deadlineMs: NOTE_RECOVERY_CHUNK_DEADLINE_MS }
+    );
+    return swapNoteVerificationsSchema.parse(parseRecoveryResult('verifyUnverifiedSwapNotes', resultB64));
   },
 
   /** Pending-note recovery chunk: drain the private-note transport backlog. */
@@ -2050,7 +2470,21 @@ export const midenClientProxy = {
   ): Promise<TransactionResult> {
     if (!USE_OFFSCREEN_CLIENT || !isOffscreenAvailable()) {
       return withWasmClientLock(async hold =>
-        withHoldSigner(hold, signCallback, async () => (await getMidenClient()).consumeNoteId(transaction, onStage))
+        withHoldSigner(hold, signCallback, async () => {
+          const client = await getMidenClient();
+          try {
+            return await client.consumeNoteId(transaction, onStage);
+          } catch (error) {
+            const count = transaction.noteIds?.length > 0 ? transaction.noteIds.length : transaction.noteId ? 1 : 0;
+            await observeVaultShortfallInHold({
+              error,
+              hold,
+              readAccount: () => client.client.accounts.get(transaction.accountId),
+              consumeNoteCount: count === 1 ? 'one' : count > 1 ? 'multiple' : 'unavailable'
+            });
+            throw error;
+          }
+        })
       );
     }
     const dto: OffscreenConsumeDto = {
@@ -2100,7 +2534,21 @@ export const midenClientProxy = {
   ): Promise<TransactionResult> {
     if (!USE_OFFSCREEN_CLIENT || !isOffscreenAvailable()) {
       return withWasmClientLock(async hold =>
-        withHoldSigner(hold, signCallback, async () => (await getMidenClient()).sendTransaction(transaction, onStage))
+        withHoldSigner(hold, signCallback, async () => {
+          const client = await getMidenClient();
+          try {
+            return await client.sendTransaction(transaction, onStage);
+          } catch (error) {
+            await observeVaultShortfallInHold({
+              error,
+              hold,
+              readAccount: () => client.client.accounts.get(transaction.accountId),
+              outgoing: { faucetId: transaction.faucetId, amount: transaction.amount },
+              consumeNoteCount: 'not_applicable'
+            });
+            throw error;
+          }
+        })
       );
     }
     const dto: OffscreenSendDto = {
@@ -2149,9 +2597,24 @@ export const midenClientProxy = {
     const feeContext = await readSwapFeeContext(transaction.extraInputs.balanceScope);
     if (!USE_OFFSCREEN_CLIENT || !isOffscreenAvailable()) {
       return withWasmClientLock(async hold =>
-        withHoldSigner(hold, signCallback, async () =>
-          (await getMidenClient()).swapTransaction(transaction, onStage, feeContext)
-        )
+        withHoldSigner(hold, signCallback, async () => {
+          const client = await getMidenClient();
+          try {
+            return await client.swapTransaction(transaction, onStage, feeContext);
+          } catch (error) {
+            const baseFee = Number(feeContext.baseFee);
+            await observeVaultShortfallInHold({
+              error,
+              hold,
+              readAccount: () => client.client.accounts.get(transaction.accountId),
+              outgoing: { faucetId: transaction.faucetId, amount: transaction.amount },
+              nativeAssetId: feeContext.nativeAssetId,
+              verificationBaseFee: Number.isSafeInteger(baseFee) ? baseFee : null,
+              consumeNoteCount: 'not_applicable'
+            });
+            throw error;
+          }
+        })
       );
     }
     const dto: OffscreenSwapDto = {
@@ -2159,6 +2622,8 @@ export const midenClientProxy = {
       faucetId: transaction.faucetId,
       amount: transaction.amount.toString(),
       delegateTransaction: transaction.delegateTransaction,
+      // The ORDER note's type; the leaf refuses a value that is not a note type before it builds anything.
+      ...(transaction.noteType === undefined ? {} : { noteType: transaction.noteType }),
       extraInputs: {
         requestedFaucetId: transaction.extraInputs.requestedFaucetId,
         requestedAmount: transaction.extraInputs.requestedAmount.toString(),
@@ -2198,9 +2663,20 @@ export const midenClientProxy = {
       : onStage;
     if (!USE_OFFSCREEN_CLIENT || !isOffscreenAvailable()) {
       return withWasmClientLock(async hold =>
-        withHoldSigner(hold, signCallback, async () =>
-          (await getMidenClient()).newTransaction(accountId, requestBytes, delegateTransaction, guardedStage)
-        )
+        withHoldSigner(hold, signCallback, async () => {
+          const client = await getMidenClient();
+          try {
+            return await client.newTransaction(accountId, requestBytes, delegateTransaction, guardedStage);
+          } catch (error) {
+            await observeVaultShortfallInHold({
+              error,
+              hold,
+              readAccount: () => client.client.accounts.get(accountId),
+              consumeNoteCount: 'unavailable'
+            });
+            throw error;
+          }
+        })
       );
     }
     return dispatchOffscreenWrite(

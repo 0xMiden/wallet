@@ -5,17 +5,20 @@ import type { NoteFlow } from 'app/confirm/note-flow';
 import type { AuthPurpose } from 'lib/auth/auth-purpose';
 import type { StrictAuthenticationProtectors } from 'lib/auth/strict-action-authentication';
 import { ExchangeRateRecord, FiatCurrencyOption } from 'lib/fiat-currency';
-import type { IConsumedAssetTotal } from 'lib/miden/db/types';
+import type { IConsumedAssetTotal, IShieldBurner, ShieldBurnerMode } from 'lib/miden/db/types';
 import { TokenBalanceData } from 'lib/miden/front/balance';
 import { AssetMetadata } from 'lib/miden/metadata';
 import type { TokenMetadataOverride, TokenMetadataOverrides } from 'lib/miden/metadata/overrides';
+import type { PerpsBurnerMetadata } from 'lib/miden/perps-key/derive';
+import type { HyperliquidUserActionPayload } from 'lib/miden/perps-key/hyperliquid-digest';
+import type { PredictionsBurnerMetadata } from 'lib/miden/predictions-key/derive';
 import type {
   SpendingLimitAssessment,
   SpendingLimitConfiguration,
   SpendingLimitDraft
 } from 'lib/miden/spending-limits/types';
 import { MidenDAppSessions, MidenNetwork, MidenState } from 'lib/miden/types';
-import type { PlatformUnlockCommand, PlatformUnlockResult } from 'lib/platform-auth/types';
+import type { PlatformAuthCredential, PlatformUnlockCommand, PlatformUnlockResult } from 'lib/platform-auth/types';
 import { type TokenPrices } from 'lib/prices/binance';
 import {
   ApplyUserEndpointOutcome,
@@ -24,24 +27,39 @@ import {
   GuardianSyncStatus,
   ImportedAccountBackup,
   GuardianRecoveryAction,
+  PerpsDiscoveredBurnerInput,
+  PerpsEnsureAgentResult,
+  PerpsSignL1ActionResult,
+  PerpsSignUserActionResult,
+  PredictionsDiscoveredBurnerInput,
+  PredictionsEnsureAgentResult,
+  PredictionsSignL1ActionResult,
+  PredictionsSignUserActionResult,
   RecoveryPreparation,
   SerializedConsumableNote,
   SignEvmOperation,
   RelaySignRequest,
   RelaySignResult,
   SeedPhraseStatus,
+  ShieldBurnerPatch,
+  ShieldSignedMessageResult,
+  ShieldTransitRingStatus,
   UsdcxBurnFeeEstimate,
   WalletAccount,
   WalletBackupMaterial,
   WalletSettings,
   WalletStatus
 } from 'lib/shared/types';
+import type { ShieldPendingConfirmView, ShieldTabStateSnapshot } from 'lib/shield/bridge-types';
 import { WalletType } from 'screens/onboarding/types';
 
 /**
  * Core wallet state (synced from backend)
  */
 export interface WalletSlice {
+  storageUnavailable?: boolean;
+  /** Authoritative storage-failure id from the backend, including a volatile id whose disk write failed. */
+  storageFailure?: string;
   seedPhraseStatus?: SeedPhraseStatus;
   status: WalletStatus;
   accounts: WalletAccount[];
@@ -221,6 +239,144 @@ export interface WalletActions {
   signEvm: (accountPublicKey: string, operation: SignEvmOperation) => Promise<`0x${string}`>;
   /** Signs with the account's relay key; the backend builds what it signs (`lib/miden/relay-key/sign-rules.ts`). */
   signRelay: (accountPublicKey: string, request: RelaySignRequest) => Promise<RelaySignResult>;
+  perpsListBurners: (accountPublicKey: string) => Promise<PerpsBurnerMetadata[]>;
+  perpsCreateBurner: (accountPublicKey: string, alias?: string) => Promise<PerpsBurnerMetadata>;
+  perpsRenameBurner: (accountPublicKey: string, burnerIndex: number, alias: string) => Promise<PerpsBurnerMetadata[]>;
+  perpsRestoreBurners: (
+    accountPublicKey: string,
+    discovered: PerpsDiscoveredBurnerInput[]
+  ) => Promise<PerpsBurnerMetadata[]>;
+  perpsPreviewBurnerAddresses: (
+    accountPublicKey: string,
+    startIndex: number,
+    count: number
+  ) => Promise<Array<{ index: number; address: `0x${string}` }>>;
+  perpsEnsureAgent: (
+    accountPublicKey: string,
+    burnerIndex: number,
+    opts?: { forceRotate?: boolean }
+  ) => Promise<PerpsEnsureAgentResult>;
+  perpsMarkAgentApproved: (accountPublicKey: string, burnerIndex: number, agentAddress: `0x${string}`) => Promise<void>;
+  perpsSignL1Action: (
+    accountPublicKey: string,
+    burnerIndex: number,
+    action: Record<string, unknown>,
+    opts?: { vaultAddress?: `0x${string}`; expiresAfter?: number }
+  ) => Promise<PerpsSignL1ActionResult>;
+  perpsSignUserAction: (
+    accountPublicKey: string,
+    burnerIndex: number,
+    action: HyperliquidUserActionPayload,
+    opts?: { credential?: string; platformCredential?: PlatformAuthCredential; authPurpose?: AuthPurpose }
+  ) => Promise<PerpsSignUserActionResult>;
+  perpsSignBurnerEvmOp: (
+    accountPublicKey: string,
+    burnerIndex: number,
+    request: RelaySignRequest
+  ) => Promise<RelaySignResult>;
+  predictionsListBurners: (accountPublicKey: string) => Promise<PredictionsBurnerMetadata[]>;
+  predictionsCreateBurner: (accountPublicKey: string, alias?: string) => Promise<PredictionsBurnerMetadata>;
+  predictionsRenameBurner: (
+    accountPublicKey: string,
+    burnerIndex: number,
+    alias: string
+  ) => Promise<PredictionsBurnerMetadata[]>;
+  predictionsRestoreBurners: (
+    accountPublicKey: string,
+    discovered: PredictionsDiscoveredBurnerInput[]
+  ) => Promise<PredictionsBurnerMetadata[]>;
+  predictionsPreviewBurnerAddresses: (
+    accountPublicKey: string,
+    startIndex: number,
+    count: number
+  ) => Promise<Array<{ index: number; address: `0x${string}` }>>;
+  predictionsEnsureAgent: (
+    accountPublicKey: string,
+    burnerIndex: number,
+    opts?: { forceRotate?: boolean }
+  ) => Promise<PredictionsEnsureAgentResult>;
+  predictionsMarkAgentApproved: (
+    accountPublicKey: string,
+    burnerIndex: number,
+    agentAddress: `0x${string}`
+  ) => Promise<void>;
+  predictionsSignL1Action: (
+    accountPublicKey: string,
+    burnerIndex: number,
+    action: Record<string, unknown>,
+    opts?: { vaultAddress?: `0x${string}`; expiresAfter?: number }
+  ) => Promise<PredictionsSignL1ActionResult>;
+  predictionsSignUserAction: (
+    accountPublicKey: string,
+    burnerIndex: number,
+    action: HyperliquidUserActionPayload,
+    opts?: { credential?: string; platformCredential?: PlatformAuthCredential }
+  ) => Promise<PredictionsSignUserActionResult>;
+  predictionsSignBurnerEvmOp: (
+    accountPublicKey: string,
+    burnerIndex: number,
+    request: RelaySignRequest
+  ) => Promise<RelaySignResult>;
+  shieldGetOrCreateBurner: (
+    accountPublicKey: string,
+    origin: string,
+    chainId: number,
+    mode?: ShieldBurnerMode
+  ) => Promise<IShieldBurner>;
+  shieldRotateBurner: (accountPublicKey: string, origin: string, chainId: number) => Promise<IShieldBurner>;
+  shieldRetireBurner: (accountPublicKey: string, origin: string) => Promise<IShieldBurner>;
+  shieldListBurners: (accountPublicKey: string, includeRetired?: boolean) => Promise<IShieldBurner[]>;
+  shieldUpdateBurner: (accountPublicKey: string, origin: string, patch: ShieldBurnerPatch) => Promise<IShieldBurner>;
+  shieldPreviewAddresses: (
+    accountPublicKey: string,
+    startSiteIndex: number,
+    siteCount: number,
+    epochsPerSite: number,
+    startEpoch?: number
+  ) => Promise<Array<{ siteIndex: number; epoch: number; address: `0x${string}` }>>;
+  shieldSignEvmOp: (
+    accountPublicKey: string,
+    origin: string,
+    chainId: number,
+    request: RelaySignRequest
+  ) => Promise<RelaySignResult>;
+  shieldSignPersonalMessage: (
+    accountPublicKey: string,
+    origin: string,
+    message: string
+  ) => Promise<ShieldSignedMessageResult>;
+  shieldSignTypedData: (
+    accountPublicKey: string,
+    origin: string,
+    chainId: number,
+    typedData: unknown
+  ) => Promise<ShieldSignedMessageResult>;
+  shieldGetTransitRingStatus: (accountPublicKey: string) => Promise<ShieldTransitRingStatus>;
+  shieldEnsureTransitRing: (accountPublicKey: string) => Promise<ShieldTransitRingStatus>;
+  shieldGetActiveTabState: () => Promise<ShieldTabStateSnapshot>;
+  shieldSetSidePanelOpen: (open: boolean) => Promise<void>;
+  shieldResolveConfirm: (
+    confirmId: string,
+    approved: boolean,
+    clampedCalls?: Array<{ to: `0x${string}`; value: string; data: `0x${string}` }>
+  ) => Promise<boolean>;
+  shieldGetPendingConfirm: (confirmId: string) => Promise<ShieldPendingConfirmView | null>;
+  shieldConnectTab: (
+    accountPublicKey: string,
+    origin: string,
+    chainId?: number,
+    mode?: ShieldBurnerMode
+  ) => Promise<ShieldTabStateSnapshot>;
+  shieldDisconnectTab: (origin: string) => Promise<ShieldTabStateSnapshot>;
+  shieldSwitchChain: (accountPublicKey: string, origin: string, chainId: number) => Promise<ShieldTabStateSnapshot>;
+  shieldSetMode: (accountPublicKey: string, origin: string, mode: ShieldBurnerMode) => Promise<ShieldTabStateSnapshot>;
+  shieldSubmitInternalBatch: (
+    accountPublicKey: string,
+    origin: string,
+    chainId: number,
+    calls: Array<{ to: `0x${string}`; value: string; data: `0x${string}` }>,
+    target?: { siteIndex: number; epoch: number }
+  ) => Promise<{ jobId: `0x${string}`; txHash: `0x${string}` }>;
   persistNewHotKey: (newHotPubKey: string, newHotCiphertext: string) => Promise<void>;
   swapHotKey: (accountPublicKey: string, newHotPubKey: string, expectedHotPubKey?: string | null) => Promise<void>;
   /** Installs the everyday key from a saved key pair on a recovered account that has none. */

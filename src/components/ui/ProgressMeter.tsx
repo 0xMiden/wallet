@@ -2,7 +2,7 @@ import React from 'react';
 
 import { motion } from 'framer-motion';
 
-import { springs, useMotion } from 'lib/animation';
+import { reducedMotionTransition, springs, useMotion } from 'lib/animation';
 import { cn } from 'lib/ui/util';
 
 export interface ProgressMeterProps {
@@ -13,6 +13,10 @@ export interface ProgressMeterProps {
   'aria-label': string;
   /** Layout only (margins, width). */
   className?: string;
+  /** Optional class overrides for the active fill bar (e.g., tier-up highlight). */
+  barClassName?: string;
+  /** Snap without spring animation (used during multi-stage tier-up bar reset). */
+  instant?: boolean;
   'data-testid'?: string;
 }
 
@@ -27,11 +31,14 @@ export const ProgressMeter: React.FC<ProgressMeterProps> = ({
   max,
   'aria-label': ariaLabel,
   className,
+  barClassName,
+  instant = false,
   'data-testid': dataTestId
 }) => {
   const clamped = max > 0 ? Math.min(Math.max(value, 0), max) : 0;
   const percent = max > 0 ? (clamped / max) * 100 : 0;
-  const transition = useMotion(springs.standard);
+  const springTransition = useMotion(springs.standard);
+  const transition = instant ? reducedMotionTransition : springTransition;
   return (
     <div
       role="progressbar"
@@ -45,7 +52,7 @@ export const ProgressMeter: React.FC<ProgressMeterProps> = ({
       <motion.div
         data-slot="bar"
         data-percent={percent}
-        className="h-full w-full rounded-full bg-accent-primary"
+        className={cn('h-full w-full rounded-full bg-accent-primary', barClassName)}
         initial={false}
         animate={{ x: `${percent - 100}%` }}
         transition={transition}

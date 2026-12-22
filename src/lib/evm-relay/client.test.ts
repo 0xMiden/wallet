@@ -115,7 +115,9 @@ describe('fetchRelayAccount', () => {
       sequence: 3n,
       feeTokens: [],
       allowedTargets: null,
-      balances: []
+      balances: [],
+      // The body has no `relayerFunded`, as a service that does not have the field sends it.
+      relayerFunded: null
     });
     expect(initBridgeConfig).toHaveBeenCalled();
     expect(calls).toHaveLength(1);
@@ -132,6 +134,16 @@ describe('fetchRelayAccount', () => {
     expect(account.feeRecipient).toBe(FEE_RECIPIENT);
     expect(account.feeTokens).toEqual([NATIVE, USDC]);
     expect(account.allowedTargets).toEqual([TARGET]);
+  });
+
+  it.each([
+    ['true', true, true],
+    ['false', false, false],
+    ['null', null, null]
+  ])('reads relayerFunded %s', async (_name, sent, read) => {
+    const body = { ...accountBody(), relayerFunded: sent };
+    const account = await fetchRelayAccount(QUERY, { fetch: fetchReturning(stubResponse(200, body)) });
+    expect(account.relayerFunded).toBe(read);
   });
 
   it('ignores the fee table of an older service shape', async () => {
@@ -209,7 +221,8 @@ describe('fetchRelayAccount', () => {
     ['an allowed target that is not an address', { allowedTargets: ['0x12'] }],
     ['missing allowed targets', { allowedTargets: undefined }],
     ['balances that is not a list', { balances: {} }],
-    ['balances for a read without tokens', { balances: [{ token: USDC, balance: '1' }] }]
+    ['balances for a read without tokens', { balances: [{ token: USDC, balance: '1' }] }],
+    ['relayerFunded as a string', { relayerFunded: 'false' }]
   ])('refuses %s', async (_name, change) => {
     const body = Array.isArray(change) ? change : { ...accountBody(), ...change };
     const error = await failure(fetchRelayAccount(QUERY, { fetch: fetchReturning(stubResponse(200, body)) }));
@@ -382,7 +395,7 @@ describe('fetchRelayQuote', () => {
     ['an address that is not valid', { evmAddress: '0x12' }],
     ['a fee token that is not valid', { feeToken: '0x12' }],
     ['no call', { calls: [] }],
-    ['8 calls', { calls: Array.from({ length: MAX_RELAY_QUOTE_CALLS + 1 }, () => QUOTE_CALL) }],
+    ['16 calls', { calls: Array.from({ length: MAX_RELAY_QUOTE_CALLS + 1 }, () => QUOTE_CALL) }],
     ['the zero target', { calls: [{ to: NATIVE, value: 0n, data: '0x' }] }],
     ['the relay address as the target', { calls: [{ to: RELAY_ADDRESS, value: 0n, data: '0x' }] }],
     ['a target that is not an address', { calls: [{ to: '0x12', value: 0n, data: '0x' }] }],
@@ -474,7 +487,7 @@ describe('fetchRelayEstimate', () => {
     ['an address that is not valid', { evmAddress: '0x12' }],
     ['a fee token that is not valid', { feeToken: '0x12' }],
     ['no call', { calls: [] }],
-    ['8 calls', { calls: Array.from({ length: MAX_RELAY_QUOTE_CALLS + 1 }, () => ESTIMATE_CALL) }],
+    ['16 calls', { calls: Array.from({ length: MAX_RELAY_QUOTE_CALLS + 1 }, () => ESTIMATE_CALL) }],
     ['the relay address as the target', { calls: [{ to: RELAY_ADDRESS, value: 0n, data: '0x' }] }],
     ['calldata of half a byte', { calls: [{ to: TARGET, value: 0n, data: '0x123' }] }]
   ])('refuses %s before any request', async (_name, change) => {
@@ -711,5 +724,41 @@ describe('transport', () => {
     const response = stubResponse(200, { ...jobBody(), pad: 'x'.repeat(MAX_RELAY_RESPONSE_BYTES) });
     const error = await failure(fetchRelayJob({ id: JOB_ID }, { fetch: fetchReturning(response) }));
     expect(error).toMatchObject({ name: 'RelayUnavailableError', reason: 'bad_response' });
+  });
+
+  it('honors caller AbortSignal before and during relay requests', async () => {
+    const preAborted = new AbortController();
+    preAborted.abort();
+    const fetchSpy = jest.fn(fetchReturning(stubResponse(200, jobBody())));
+    const preErr = await failure(fetchRelayJob({ id: JOB_ID }, { fetch: fetchSpy, signal: preAborted.signal }));
+    expect(preErr).toMatchObject({ name: 'RelayUnavailableError' });
+    expect(fetchSpy).not.toHaveBeenCalled();
+
+    const midController = new AbortController();
+    let capturedInitSignal: AbortSignal | undefined;
+    const hangingFetch: RelayFetch = (_url, init) => {
+      capturedInitSignal = init.signal;
+      return new Promise((_resolve, reject) => {
+        init.signal.addEventListener('abort', () => reject(init.signal.reason), { once: true });
+      });
+    };
+    const outcome = failure(
+      submitRelay(
+        {
+          chainId: CHAIN.chainId,
+          evmAddress: RELAY_ADDRESS,
+          calls: CALLS,
+          batchNonce: 0n,
+          salt: SALT,
+          deadline: 1_900_000_000n,
+          signature: SIGNATURE
+        },
+        { fetch: hangingFetch, signal: midController.signal }
+      )
+    );
+    await Promise.resolve();
+    midController.abort(new Error('mutex timed out'));
+    expect(await outcome).toMatchObject({ name: 'RelayUnavailableError' });
+    expect(capturedInitSignal?.aborted).toBe(true);
   });
 });

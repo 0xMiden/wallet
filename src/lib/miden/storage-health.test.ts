@@ -1,9 +1,11 @@
 import {
   beginStartupProbe,
   checkStorage,
+  getWalletStorageFailure,
   isStorageStalled,
   isStorageStalledError,
   isStorageStalledNow,
+  observeWalletStorageError,
   probeStorage,
   resetStorageHealthForTests,
   STORAGE_PROBE_DEADLINE_MS,
@@ -15,6 +17,11 @@ import {
 const mockPutToStorage = jest.fn(async (..._args: unknown[]) => {});
 jest.mock('lib/miden/front/storage', () => ({
   putToStorage: (...args: unknown[]) => mockPutToStorage(...args)
+}));
+
+const mockReportWalletStorageUnavailable = jest.fn();
+jest.mock('lib/telemetry/storage-recovery-diagnostics', () => ({
+  reportWalletStorageUnavailable: (...args: unknown[]) => mockReportWalletStorageUnavailable(...args)
 }));
 
 type FakeRequest = {
@@ -145,12 +152,15 @@ describe('stall flag', () => {
     mockPutToStorage.mockRejectedValueOnce(new Error('quota'));
     await jest.advanceTimersByTimeAsync(STORAGE_RECHECK_INTERVAL_MS);
     await expect(isStorageStalledNow()).resolves.toBe(false);
+    await jest.advanceTimersByTimeAsync(0);
     expect(mockPutToStorage).toHaveBeenCalledTimes(2);
 
     await expect(isStorageStalledNow()).resolves.toBe(false);
+    await jest.advanceTimersByTimeAsync(0);
     expect(mockPutToStorage).toHaveBeenCalledTimes(3);
     expect(mockPutToStorage).toHaveBeenLastCalledWith(STORAGE_STALL_KEY, false);
     await expect(isStorageStalledNow()).resolves.toBe(false);
+    await jest.advanceTimersByTimeAsync(0);
     expect(mockPutToStorage).toHaveBeenCalledTimes(3);
   });
 
@@ -185,5 +195,70 @@ describe('StorageStalledError', () => {
     expect(isStorageStalledError(new StorageStalledError())).toBe(true);
     expect(isStorageStalledError(Object.assign(new Error('x'), { name: 'StorageStalledError' }))).toBe(true);
     expect(isStorageStalledError(new Error('Sync timeout'))).toBe(false);
+  });
+});
+
+describe('observeWalletStorageError', () => {
+  beforeEach(() => {
+    mockReportWalletStorageUnavailable.mockClear();
+  });
+
+  it('deduplicates when a raw DOMException is observed before a matching wrapper', async () => {
+    const raw = new DOMException('Quota exceeded', 'QuotaExceededError');
+    const wrapped = Object.assign(new Error('Dexie wrapper'), { name: 'QuotaExceededError', inner: raw });
+
+    expect(
+      observeWalletStorageError(raw, 'dexie_storage_error', {
+        site: 'dexie_middleware',
+        storageOwner: 'wallet_transactions',
+        storageOperation: 'query'
+      })
+    ).toBe(true);
+    const firstFailure = await getWalletStorageFailure();
+
+    expect(observeWalletStorageError(wrapped, 'unknown')).toBe(true);
+    await jest.advanceTimersByTimeAsync(0);
+
+    expect(await getWalletStorageFailure()).toBe(firstFailure);
+    expect(mockReportWalletStorageUnavailable).toHaveBeenCalledTimes(1);
+    expect(mockReportWalletStorageUnavailable).toHaveBeenCalledWith('dexie_storage_error', {
+      site: 'dexie_middleware',
+      storageOwner: 'wallet_transactions',
+      storageOperation: 'query',
+      kind: 'quota'
+    });
+  });
+
+  it('deduplicates when a matching wrapper is observed before its inner DOMException', async () => {
+    const raw = new DOMException('backing store I/O error', 'UnknownError');
+    const wrapped = Object.assign(new Error('Dexie wrapper'), { name: 'UnknownError', inner: raw });
+
+    expect(
+      observeWalletStorageError(wrapped, 'dexie_storage_error', {
+        site: 'dexie_generation',
+        storageOwner: 'wallet_database',
+        storageOperation: 'transaction'
+      })
+    ).toBe(true);
+    const firstFailure = await getWalletStorageFailure();
+
+    expect(observeWalletStorageError(raw, 'dexie_storage_error', { site: 'dexie_middleware' })).toBe(true);
+    await jest.advanceTimersByTimeAsync(0);
+
+    expect(await getWalletStorageFailure()).toBe(firstFailure);
+    expect(mockReportWalletStorageUnavailable).toHaveBeenCalledTimes(1);
+    expect(mockReportWalletStorageUnavailable).toHaveBeenCalledWith('dexie_storage_error', {
+      site: 'dexie_generation',
+      storageOwner: 'wallet_database',
+      storageOperation: 'transaction',
+      kind: 'io'
+    });
+  });
+
+  it('breaks cleanly on cyclic error causes without matching', () => {
+    const cyclic: { name: string; cause?: unknown } = { name: 'TypeError' };
+    cyclic.cause = cyclic;
+    expect(observeWalletStorageError(cyclic, 'unknown')).toBe(false);
+    expect(mockReportWalletStorageUnavailable).not.toHaveBeenCalled();
   });
 });

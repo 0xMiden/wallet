@@ -631,17 +631,17 @@ describe('useClaimableNotes (extension mode)', () => {
       metadata: { decimals: 6, symbol: 'TOK', name: 'Token' },
       standardPayment
     });
-    const ownTip = {
-      ...synced('own-tip', false),
-      swapOrder: { orderId: '9', depth: 1, role: 'tip', lineageState: 'active', expiresAt: 220, autoConsume: false }
+    const ownPayback = {
+      ...synced('own-payback', false),
+      swapOrder: { orderId: '9', depth: 1, role: 'payback', lineageState: 'active', expiresAt: 220, autoConsume: false }
     };
-    _g.__cnTest.walletState.extensionClaimableNotes = [synced('a', true), ownTip];
+    _g.__cnTest.walletState.extensionClaimableNotes = [synced('a', true), ownPayback];
 
     const { result } = renderHook(() => useClaimableNotes('pk-1'));
 
     expect(result.current.data?.map(note => [note.id, note.standardPayment])).toEqual([
       ['a', true],
-      ['own-tip', false]
+      ['own-payback', false]
     ]);
   });
 
@@ -723,13 +723,29 @@ describe('useClaimableNotes (extension mode)', () => {
         amountBaseUnits: '100',
         senderAddress: 's1',
         noteType: 'public',
-        // A PSWAP tip is no standard payment; its swap order makes it this account's.
         standardPayment: false,
         metadata,
         swapOrder: {
           orderId: '78',
           depth: 0,
           role: 'tip',
+          lineageState: 'active',
+          expiresAt: 220,
+          autoConsume: false
+        }
+      },
+      {
+        id: 'manual-swap-payback',
+        faucetId: 'f1',
+        amountBaseUnits: '100',
+        senderAddress: 's1',
+        noteType: 'public',
+        standardPayment: true,
+        metadata,
+        swapOrder: {
+          orderId: '78',
+          depth: 1,
+          role: 'payback',
           lineageState: 'active',
           expiresAt: 220,
           autoConsume: false
@@ -747,7 +763,37 @@ describe('useClaimableNotes (extension mode)', () => {
     ];
 
     const { result } = renderHook(() => useClaimableNotes('pk-1'));
-    expect(result.current.data?.map(note => note.id)).toEqual(['manual-swap-tip', 'ordinary-same-token-and-amount']);
+    expect(result.current.data?.map(note => note.id)).toEqual([
+      'manual-swap-payback',
+      'ordinary-same-token-and-amount'
+    ]);
+  });
+
+  it('keeps held peer swap paybacks listed with metadata so Pending Activity can show the wait status (#2665)', () => {
+    const nowSec = Math.floor(Date.now() / 1000);
+    const metadata = { name: 'Token', symbol: 'TOK', decimals: 6 };
+    _g.__cnTest.walletState.extensionClaimableNotes = [
+      {
+        id: 'held-peer-payback',
+        faucetId: 'f1',
+        amountBaseUnits: '250',
+        senderAddress: 's1',
+        noteType: 'public',
+        standardPayment: true,
+        peerSwapPayback: true,
+        receivedAt: nowSec - 30,
+        metadata
+      }
+    ];
+
+    const { result } = renderHook(() => useClaimableNotes('pk-1'));
+    expect(result.current.data).toEqual([
+      expect.objectContaining({
+        id: 'held-peer-payback',
+        peerSwapPayback: true,
+        receivedAt: nowSec - 30
+      })
+    ]);
   });
 
   it('mutate triggers a SyncRequest via intercom', async () => {
@@ -1226,6 +1272,53 @@ describe('useClaimableNotes (local mode — mobile/desktop)', () => {
     }
   });
 
+  it('hides tip notes of an Auto accept off order while listing its paybacks on the live read', async () => {
+    await Repo.transactions.put({
+      id: 'swap-manual',
+      accountId: 'pk-1',
+      type: 'swap',
+      status: ITransactionStatus.Completed,
+      initiatedAt: 1,
+      completedAt: 2,
+      displayIcon: 'SWAP',
+      faucetId: 'offer',
+      amount: 50n,
+      extraInputs: {
+        requestedFaucetId: 'miden-faucet',
+        requestedAmount: 50n,
+        orderId: '77',
+        expiresAt: 220,
+        autoConsume: false
+      }
+    });
+    jest.mocked(midenClientProxy.getPswapLineages).mockResolvedValue([
+      {
+        orderId: '77',
+        currentTipNoteId: 'tip',
+        currentDepth: 1,
+        state: 0,
+        remainingOffered: '20',
+        remainingRequested: '20'
+      }
+    ]);
+    _g.__cnTest.metadataCache = { offer: { decimals: 6, symbol: 'OFF', name: 'Offer' } };
+    _g.__cnTest.consumableNotes = [
+      { ...makeMockNote({ id: 'tip', faucetId: 'offer' }), standardPayment: false },
+      payback('payback-1', 'miden-faucet', 1, '30'),
+      makeMockNote({ id: 'payment' })
+    ];
+    try {
+      const notes = await readList();
+
+      expect(notes.map(note => note.id).sort()).toEqual(['payback-1', 'payment']);
+      expect(notes.find(note => note.id === 'payback-1')?.swapOrder).toEqual(
+        expect.objectContaining({ role: 'payback', autoConsume: false })
+      );
+    } finally {
+      await forgetOrder();
+    }
+  });
+
   it('uses the in-progress consume transactions to mark notes as being claimed', async () => {
     _g.__cnTest.consumableNotes = [makeMockNote({ id: 'note-being-claimed' })];
     _g.__cnTest.uncompletedTxs = [{ type: 'consume', noteId: 'note-being-claimed' }];
@@ -1556,18 +1649,30 @@ describe('useClaimableNotes (local mode — mobile/desktop)', () => {
     });
   });
 
-  it("keeps a cached note of the account's own swap order", async () => {
+  it('keeps a cached manual payback while dropping a cached swap tip note', async () => {
     _g.__cnTest.kv[CACHE_KEY] = [
       {
         ...makeCachedNote('tip'),
         standardPayment: false,
         swapOrder: { orderId: '7', depth: 1, role: 'tip', lineageState: 'active', expiresAt: 220, autoConsume: false }
+      },
+      {
+        ...makeCachedNote('payback'),
+        standardPayment: true,
+        swapOrder: {
+          orderId: '7',
+          depth: 1,
+          role: 'payback',
+          lineageState: 'active',
+          expiresAt: 220,
+          autoConsume: false
+        }
       }
     ];
     neverSettlingRead();
     const { result } = renderHook(() => useClaimableNotes('pk-1'));
     await waitFor(() => {
-      expect(result.current.data?.map((n: any) => n.id)).toEqual(['tip']);
+      expect(result.current.data?.map((n: any) => n.id)).toEqual(['payback']);
     });
   });
 
@@ -1644,7 +1749,7 @@ describe('useClaimableNotes (local mode — mobile/desktop)', () => {
     await waitFor(() => expect(ids(_g.__cnTest.kv[CACHE_KEY])).toEqual(['payment']));
   });
 
-  it('holds back the payback of a swap that another device placed, and lists it when the hold is over', async () => {
+  it('keeps a held peer swap payback listed with peerSwapPayback and receivedAt so Pending Activity can show its wait (#2665)', async () => {
     const nowSec = Math.floor(Date.now() / 1000);
     _g.__cnTest.getBlockTimestamps = jest.fn(
       async () =>
@@ -1663,7 +1768,7 @@ describe('useClaimableNotes (local mode — mobile/desktop)', () => {
       makeMockNote({ id: 'payment' }),
       peerPayback('fresh-payback', 10),
       peerPayback('old-payback', 11),
-      // No receive time is known, so the note is shown: a failed block-time read never hides a note.
+      // No receive time is known, so the note is shown without a wait: a failed block-time read never holds a note.
       peerPayback('undated-payback')
     ];
     const { result, rerender } = renderHook(() => useClaimableNotes('pk-1'));
@@ -1671,7 +1776,11 @@ describe('useClaimableNotes (local mode — mobile/desktop)', () => {
     rerender();
 
     const ids = (result.current.data ?? []).map(note => note.id).sort();
-    expect(ids).toEqual(['old-payback', 'payment', 'undated-payback']);
+    expect(ids).toEqual(['fresh-payback', 'old-payback', 'payment', 'undated-payback']);
+    expect(result.current.data?.find(note => note.id === 'fresh-payback')).toMatchObject({
+      peerSwapPayback: true,
+      receivedAt: nowSec - 30
+    });
     expect(result.current.data?.find(note => note.id === 'old-payback')).toMatchObject({ peerSwapPayback: true });
     expect(result.current.data?.find(note => note.id === 'payment')?.peerSwapPayback).toBeUndefined();
   });

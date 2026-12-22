@@ -1,11 +1,11 @@
-import React, { FC, PropsWithChildren, useEffect, useState } from 'react';
+import React, { FC, PropsWithChildren, useEffect, useState, useSyncExternalStore } from 'react';
 
 import { useTranslation } from 'react-i18next';
 
 import { Button, ButtonVariant } from 'components/ui/Button';
 import { getEffectiveNetworkName, loadEndpointOverrides } from 'lib/miden-chain/effective-endpoints';
 import type { GeoLookup, StartupEligibilityDiagnostics } from 'lib/remote-config/geo';
-import { initFeatureEligibility } from 'lib/remote-config/runtime';
+import { getBridgeConfigSnapshot, initFeatureEligibility, subscribeBridgeConfig } from 'lib/remote-config/runtime';
 import { markSidebarStartup } from 'lib/telemetry/sidebar-startup';
 import { useUserVisibleError } from 'lib/telemetry/use-user-visible-error';
 import { preloadTokenList } from 'lib/token-list/runtime';
@@ -25,13 +25,33 @@ const INITIALIZATION_FAILED: GeoLookup = {
   }
 };
 
+const STARTUP_METADATA_BUDGET_MS = 80;
+
+function withStartupBudget(promise: Promise<unknown>, budgetMs: number): Promise<void> {
+  return new Promise<void>(resolve => {
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(finish, budgetMs);
+    void promise.then(finish, finish);
+  });
+}
+
+const getPublishedGeo = () => getBridgeConfigSnapshot().geo;
+
 export const WalletAccessGate: FC<PropsWithChildren<{ preloadDisplayMetadata?: boolean }>> = ({
   children,
   preloadDisplayMetadata = false
 }) => {
   const { t } = useTranslation();
   const [endpointsReady, setEndpointsReady] = useState(false);
-  const [geo, setGeo] = useState<GeoLookup>({ state: 'loading' });
+  const [initialGeo, setInitialGeo] = useState<GeoLookup>({ state: 'loading' });
+  const publishedGeo = useSyncExternalStore(subscribeBridgeConfig, getPublishedGeo);
+  const geo = publishedGeo?.state === 'ready' ? publishedGeo : initialGeo;
   useUserVisibleError(
     geo.state === 'failed' ? 'walletAccessUnavailableBody' : null,
     'startup',
@@ -49,16 +69,30 @@ export const WalletAccessGate: FC<PropsWithChildren<{ preloadDisplayMetadata?: b
       )
       .then(overrideFailure => {
         markSidebarStartup('access-overrides-end');
-        if (mounted && !overrideFailure && preloadDisplayMetadata) {
-          markSidebarStartup('token-list-cache-start');
-          preloadTokenList(getEffectiveNetworkName());
-        }
+        const shouldPreload = mounted && !overrideFailure && preloadDisplayMetadata;
+        const preloadReady = shouldPreload
+          ? (() => {
+              markSidebarStartup('token-list-cache-start');
+              const network = getEffectiveNetworkName();
+              return withStartupBudget(
+                Promise.all([
+                  preloadTokenList(network),
+                  import('lib/token-list/logo-data-cache')
+                    .then(({ hydratePersistedTokenLogos }) => hydratePersistedTokenLogos(network))
+                    .catch(() => undefined)
+                ]),
+                STARTUP_METADATA_BUDGET_MS
+              );
+            })()
+          : Promise.resolve();
         markSidebarStartup('eligibility-start');
         // The executor runs now, so the lookup starts before the wallet mounts; a synchronous throw still settles.
         const decision = new Promise<GeoLookup>(resolve => resolve(initFeatureEligibility())).catch(
           () => INITIALIZATION_FAILED
         );
-        if (mounted) setEndpointsReady(true);
+        void preloadReady.then(() => {
+          if (mounted) setEndpointsReady(true);
+        });
         return decision.then(
           (result): GeoLookup =>
             result.state === 'failed' && overrideFailure ? { state: 'failed', diagnostics: overrideFailure } : result
@@ -66,7 +100,7 @@ export const WalletAccessGate: FC<PropsWithChildren<{ preloadDisplayMetadata?: b
       })
       .then(result => {
         markSidebarStartup('eligibility-end');
-        if (mounted) setGeo(result);
+        if (mounted) setInitialGeo(result);
       });
     return () => {
       mounted = false;

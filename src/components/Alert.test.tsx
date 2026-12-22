@@ -6,7 +6,9 @@ import { Alert, AlertVariant } from './Alert';
 
 // Mock Icon component
 jest.mock('app/icons/v2', () => ({
-  Icon: ({ name, fill, size }: any) => <span data-testid="icon" data-name={name} data-fill={fill} data-size={size} />,
+  Icon: ({ name, fill, size, style }: any) => (
+    <span data-testid="icon" data-name={name} data-fill={fill} data-size={size} style={style} />
+  ),
   IconName: {
     InformationFill: 'InformationFill',
     WarningFill: 'WarningFill',
@@ -48,29 +50,37 @@ describe('Alert', () => {
     it('renders Info variant with correct styles', () => {
       const { container } = render(<Alert variant={AlertVariant.Info} />);
 
-      expect(container.firstChild).toHaveClass('bg-primary-50');
+      expect(container.firstChild).toHaveClass('bg-accent-tint', 'text-accent-tint-ink');
       expect(screen.getByTestId('icon')).toHaveAttribute('data-name', 'InformationFill');
+      expect(screen.getByTestId('icon')).toHaveAttribute('data-fill', 'var(--ds-accent-tint-ink)');
+      expect(screen.getByTestId('icon')).toHaveStyle({ color: 'var(--ds-accent-tint-ink)' });
     });
 
     it('renders Warning variant with correct styles', () => {
       const { container } = render(<Alert variant={AlertVariant.Warning} />);
 
-      expect(container.firstChild).toHaveClass('bg-yellow-50');
+      expect(container.firstChild).toHaveClass('bg-pending-tint', 'text-pending-tint-ink');
       expect(screen.getByTestId('icon')).toHaveAttribute('data-name', 'WarningFill');
+      expect(screen.getByTestId('icon')).toHaveAttribute('data-fill', 'var(--ds-pending-tint-ink)');
+      expect(screen.getByTestId('icon')).toHaveStyle({ color: 'var(--ds-pending-tint-ink)' });
     });
 
     it('renders Error variant with correct styles', () => {
       const { container } = render(<Alert variant={AlertVariant.Error} />);
 
-      expect(container.firstChild).toHaveClass('bg-red-50');
+      expect(container.firstChild).toHaveClass('bg-negative-tint', 'text-negative-tint-ink');
       expect(screen.getByTestId('icon')).toHaveAttribute('data-name', 'CloseCircleFill');
+      expect(screen.getByTestId('icon')).toHaveAttribute('data-fill', 'var(--ds-negative-tint-ink)');
+      expect(screen.getByTestId('icon')).toHaveStyle({ color: 'var(--ds-negative-tint-ink)' });
     });
 
     it('renders Success variant with correct styles', () => {
       const { container } = render(<Alert variant={AlertVariant.Success} />);
 
-      expect(container.firstChild).toHaveClass('bg-green-50');
+      expect(container.firstChild).toHaveClass('bg-positive-tint', 'text-positive-tint-ink');
       expect(screen.getByTestId('icon')).toHaveAttribute('data-name', 'CheckboxCircleFill');
+      expect(screen.getByTestId('icon')).toHaveAttribute('data-fill', 'var(--ds-positive-tint-ink)');
+      expect(screen.getByTestId('icon')).toHaveStyle({ color: 'var(--ds-positive-tint-ink)' });
     });
   });
 
@@ -84,8 +94,13 @@ describe('Alert', () => {
     it('shows dismiss button when canDismiss is true', () => {
       render(<Alert variant={AlertVariant.Info} canDismiss />);
 
-      expect(screen.getByRole('button')).toBeInTheDocument();
-      expect(screen.getAllByTestId('icon')).toHaveLength(2); // Alert icon + close icon
+      const dismissButton = screen.getByRole('button');
+      expect(dismissButton).toBeInTheDocument();
+      expect(dismissButton).toHaveClass('bg-fill', 'text-ink');
+      const icons = screen.getAllByTestId('icon');
+      expect(icons).toHaveLength(2); // Alert icon + close icon
+      expect(icons[1]).toHaveAttribute('data-fill', 'currentColor');
+      expect(icons[1]).not.toHaveStyle({ color: '#1f2937' });
     });
   });
 
@@ -98,6 +113,6 @@ describe('Alert', () => {
   it('has rounded corners', () => {
     const { container } = render(<Alert variant={AlertVariant.Info} />);
 
-    expect(container.firstChild).toHaveClass('rounded-lg');
+    expect(container.firstChild).toHaveClass('rounded-2xl');
   });
 });

@@ -573,6 +573,9 @@ const VISIT_SCREENS = [
   'funding',
   'swap',
   'earn',
+  'markets',
+  'perps',
+  'predictions',
   'explore',
   'activity',
   'me',
@@ -635,7 +638,7 @@ function assertEnvelopeShape(request: SinkRequest): void {
 function assertTaskStepProps(eventName: string, props: Record<string, unknown>): void {
   const stepsByEvent = {
     send_step: ['select_recipient', 'select_amount', 'select_route', 'review', 'submitting'],
-    fund_step: ['connect_wallet', 'select_amount', 'select_route', 'review', 'submitting', 'status']
+    fund_step: ['select_amount', 'select_route', 'review', 'submitting', 'status']
   };
   expect(Object.keys(stepsByEvent)).toContain(eventName);
   expect(Object.keys(props).sort()).toEqual([
@@ -658,8 +661,8 @@ function assertTaskStepProps(eventName: string, props: Record<string, unknown>):
 
 function assertFeatureDiscoveryProps(visitProps: Record<string, unknown>): void {
   const featuresByEntry = {
-    bottom_nav: ['overview', 'explore', 'activity', 'me'],
-    home_actions: ['overview', 'send', 'receive', 'earn', 'swap'],
+    bottom_nav: ['overview', 'activity', 'explore', 'me'],
+    home_actions: ['overview', 'send', 'receive', 'earn', 'swap', 'markets'],
     receive_tile: ['funding']
   };
   expect(Object.keys(visitProps).sort()).toEqual(['discoveryAction', 'entryPoint', 'feature', 'network', 'surface']);

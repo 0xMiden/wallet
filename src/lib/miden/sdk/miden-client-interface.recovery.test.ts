@@ -24,6 +24,8 @@ interface FakeRpc {
 
 let fakeRpc: FakeRpc;
 let noteImport: jest.Mock;
+let retainIncomingNotes: jest.Mock;
+let createdNoteFiles: Array<{ free: jest.Mock; serialize: jest.Mock }>;
 let historyOutputs: ReturnType<typeof historyOutput>[];
 let historyOwner: string;
 const historyFree = jest.fn();
@@ -132,8 +134,17 @@ async function loadClient(): Promise<RecoveryClientInterface> {
       unauthenticated: jest.fn(note => ({ note, authenticated: false }))
     },
     NoteFile: {
-      fromInputNote: jest.fn(inputNote => ({ file: inputNote })),
-      deserialize: jest.fn(() => ({ kind: 'notefile' })),
+      fromInputNote: jest.fn(inputNote => {
+        const file = {
+          file: inputNote,
+          noteType: () => 'NoteWithProof',
+          serialize: jest.fn(() => Uint8Array.of(9)),
+          free: jest.fn()
+        };
+        createdNoteFiles.push(file);
+        return file;
+      }),
+      deserialize: jest.fn(() => ({ kind: 'notefile', noteType: () => 'NoteId', free: jest.fn() })),
       fromExpectedNote: jest.fn()
     },
     NoteDetails: jest.fn()
@@ -151,6 +162,10 @@ async function loadClient(): Promise<RecoveryClientInterface> {
   jest.doMock('./helpers', () => ({
     ...jest.requireActual('./helpers'),
     walletAccountIdToSdk: (id: string) => id
+  }));
+  jest.doMock('./storage-recovery-bridge', () => ({
+    ...jest.requireActual('./storage-recovery-bridge'),
+    retainIncomingNotes
   }));
   jest.doMock('lib/miden/activity/connectivity-state', () => ({
     markConnectivityIssue: jest.fn(),
@@ -182,11 +197,18 @@ async function lockedClient() {
   return { client, lock, wasm: jest.requireMock('@miden-sdk/miden-sdk/lazy'), singletonFree, singletonMarkPoisoned };
 }
 
+async function withHold<T>(fn: (hold: WasmLockHold) => Promise<T>): Promise<T> {
+  const { withWasmClientLock } = await import('./miden-client');
+  return withWasmClientLock(fn);
+}
+
 describe('Guardian pending-note recovery (SDK surface)', () => {
   beforeEach(() => {
     jest.spyOn(console, 'log').mockImplementation(() => {});
     jest.spyOn(console, 'warn').mockImplementation(() => {});
     noteImport = jest.fn(async () => 'imported');
+    retainIncomingNotes = jest.fn(async () => undefined);
+    createdNoteFiles = [];
     requestedIdBatches = [];
     historyOutputs = [];
     historyOwner = 'acct';
@@ -214,9 +236,12 @@ describe('Guardian pending-note recovery (SDK surface)', () => {
       ];
       const client = await loadClient();
       for (const output of historyOutputs) {
-        await client.importGuardianHistoryP2ideNotes('summary', 'acct', output.id().toString(), NO_HOLD);
+        await withHold(hold => client.importGuardianHistoryP2ideNotes('summary', 'acct', output.id().toString(), hold));
       }
       expect(noteImport).toHaveBeenCalledTimes(2);
+      expect(retainIncomingNotes).toHaveBeenCalledTimes(2);
+      expect(createdNoteFiles).toHaveLength(2);
+      for (const file of createdNoteFiles) expect(file.free).toHaveBeenCalledTimes(1);
       expect(historyFree).toHaveBeenCalledTimes(historyOutputs.length);
     });
 
@@ -224,7 +249,7 @@ describe('Guardian pending-note recovery (SDK surface)', () => {
       historyOutputs = [historyOutput(historyNote('sent'), false)];
       fakeRpc.getNotesById.mockResolvedValue([{ noteId: 'sent', asInputNote: () => ({ note: () => historyNote() }) }]);
       const client = await loadClient();
-      await client.importGuardianHistoryP2ideNotes('summary', 'acct', 'sent', NO_HOLD);
+      await withHold(hold => client.importGuardianHistoryP2ideNotes('summary', 'acct', 'sent', hold));
       expect(noteImport).toHaveBeenCalledTimes(1);
       expect(requestedIdBatches[0]).toEqual(['sent']);
     });
@@ -235,16 +260,16 @@ describe('Guardian pending-note recovery (SDK surface)', () => {
         { noteId: 'sent', asInputNote: () => ({ note: () => historyNote('sent', 'p2id') }) }
       ]);
       const client = await loadClient();
-      await client.importGuardianHistoryP2ideNotes('summary', 'acct', 'sent', NO_HOLD);
+      await withHold(hold => client.importGuardianHistoryP2ideNotes('summary', 'acct', 'sent', hold));
       expect(noteImport).not.toHaveBeenCalled();
     });
 
     it('fails when the public body is missing so recovery can retry', async () => {
       historyOutputs = [historyOutput(historyNote(), false)];
       const client = await loadClient();
-      await expect(client.importGuardianHistoryP2ideNotes('summary', 'acct', 'sent', NO_HOLD)).rejects.toThrow(
-        'missing'
-      );
+      await expect(
+        withHold(hold => client.importGuardianHistoryP2ideNotes('summary', 'acct', 'sent', hold))
+      ).rejects.toThrow('missing');
       expect(noteImport).not.toHaveBeenCalled();
     });
 
@@ -252,9 +277,9 @@ describe('Guardian pending-note recovery (SDK surface)', () => {
       historyOwner = 'other';
       historyOutputs = [historyOutput()];
       const client = await loadClient();
-      await expect(client.importGuardianHistoryP2ideNotes('summary', 'acct', 'sent', NO_HOLD)).rejects.toThrow(
-        'account'
-      );
+      await expect(
+        withHold(hold => client.importGuardianHistoryP2ideNotes('summary', 'acct', 'sent', hold))
+      ).rejects.toThrow('account');
       expect(noteImport).not.toHaveBeenCalled();
     });
 
@@ -262,9 +287,10 @@ describe('Guardian pending-note recovery (SDK surface)', () => {
       historyOutputs = [historyOutput()];
       noteImport.mockRejectedValue(new Error('storage failure'));
       const client = await loadClient();
-      await expect(client.importGuardianHistoryP2ideNotes('summary', 'acct', 'sent', NO_HOLD)).rejects.toThrow(
-        'Could not import'
-      );
+      await expect(
+        withHold(hold => client.importGuardianHistoryP2ideNotes('summary', 'acct', 'sent', hold))
+      ).rejects.toThrow('Could not import');
+      expect(createdNoteFiles[0]!.free).toHaveBeenCalledTimes(1);
     });
   });
 
@@ -276,7 +302,7 @@ describe('Guardian pending-note recovery (SDK surface)', () => {
       const client = await loadClient();
 
       await expect(
-        client.importRecoveryNoteBytes([new Uint8Array([1]), new Uint8Array([2])], NO_HOLD)
+        withHold(hold => client.importRecoveryNoteBytes([new Uint8Array([1]), new Uint8Array([2])], hold))
       ).resolves.toEqual({
         imported: 2,
         failures: 0
@@ -297,7 +323,7 @@ describe('Guardian pending-note recovery (SDK surface)', () => {
       const client = await loadClient();
 
       await expect(
-        client.importRecoveryNoteBytes([new Uint8Array([1]), new Uint8Array([1])], NO_HOLD)
+        withHold(hold => client.importRecoveryNoteBytes([new Uint8Array([1]), new Uint8Array([1])], hold))
       ).resolves.toEqual({
         imported: 1,
         failures: 0
@@ -310,7 +336,7 @@ describe('Guardian pending-note recovery (SDK surface)', () => {
       fakeRpc.getNotesById.mockResolvedValue([]);
       const client = await loadClient();
 
-      await expect(client.importRecoveryNoteBytes([new Uint8Array([1])], NO_HOLD)).resolves.toEqual({
+      await expect(withHold(hold => client.importRecoveryNoteBytes([new Uint8Array([1])], hold))).resolves.toEqual({
         imported: 1,
         failures: 0
       });
@@ -322,7 +348,7 @@ describe('Guardian pending-note recovery (SDK surface)', () => {
       fakeRpc.getNotesById.mockRejectedValue(new Error('node unreachable'));
       const client = await loadClient();
 
-      await expect(client.importRecoveryNoteBytes([new Uint8Array([1])], NO_HOLD)).resolves.toEqual({
+      await expect(withHold(hold => client.importRecoveryNoteBytes([new Uint8Array([1])], hold))).resolves.toEqual({
         imported: 1,
         failures: 0
       });
@@ -336,7 +362,7 @@ describe('Guardian pending-note recovery (SDK surface)', () => {
       });
 
       await expect(
-        client.importRecoveryNoteBytes([new Uint8Array([1]), new Uint8Array([2])], NO_HOLD)
+        withHold(hold => client.importRecoveryNoteBytes([new Uint8Array([1]), new Uint8Array([2])], hold))
       ).resolves.toEqual({
         imported: 1,
         failures: 1
@@ -349,17 +375,34 @@ describe('Guardian pending-note recovery (SDK surface)', () => {
       noteImport.mockRejectedValueOnce(terminated);
       const client = await loadClient();
 
-      await expect(client.importRecoveryNoteBytes([new Uint8Array([1]), new Uint8Array([2])], NO_HOLD)).rejects.toBe(
-        terminated
-      );
+      await expect(
+        withHold(hold => client.importRecoveryNoteBytes([new Uint8Array([1]), new Uint8Array([2])], hold))
+      ).rejects.toBe(terminated);
       expect(noteImport).toHaveBeenCalledTimes(1);
     });
 
     it('makes no proof call at all for an empty batch', async () => {
       const client = await loadClient();
 
-      await expect(client.importRecoveryNoteBytes([], NO_HOLD)).resolves.toEqual({ imported: 0, failures: 0 });
+      await expect(withHold(hold => client.importRecoveryNoteBytes([], hold))).resolves.toEqual({
+        imported: 0,
+        failures: 0
+      });
       expect(fakeRpc.getNotesById).not.toHaveBeenCalled();
+    });
+
+    it('journals before importing and aborts on recovery journal failure while freeing NoteFile', async () => {
+      const client = await loadClient();
+      const { WalletStorageUnavailableError } = await import('../storage-health');
+      const journalError = new WalletStorageUnavailableError();
+      retainIncomingNotes.mockRejectedValueOnce(journalError);
+
+      await expect(
+        withHold(hold => client.importRecoveryNoteBytes([new Uint8Array([1]), new Uint8Array([2])], hold))
+      ).rejects.toBe(journalError);
+      expect(noteImport).not.toHaveBeenCalled();
+      expect(createdNoteFiles).toHaveLength(1);
+      expect(createdNoteFiles[0]!.free).toHaveBeenCalledTimes(1);
     });
   });
 
@@ -612,6 +655,48 @@ describe('Guardian pending-note recovery (SDK surface)', () => {
       );
       expect(await state.run(undefined)).toBeInstanceOf(state.WasmClientPoisonedError);
       expect(noteImport).not.toHaveBeenCalled();
+    });
+
+    it('importRecoveryNoteFiles journals before importing and aborts on recovery journal failure while freeing NoteFile', async () => {
+      const { WalletStorageUnavailableError } = await import('../storage-health');
+      const journalError = new WalletStorageUnavailableError();
+      const free = jest.fn();
+      const state = await underLock(importFiles, (_error, wasm) => {
+        wasm.NoteFile.deserialize.mockImplementation(() => ({
+          kind: 'notefile',
+          noteType: () => 'NoteWithProof',
+          serialize: () => Uint8Array.of(9),
+          free
+        }));
+        retainIncomingNotes.mockRejectedValueOnce(journalError);
+      });
+      expect(await state.run(undefined)).toBe(journalError);
+      expect(retainIncomingNotes).toHaveBeenCalledTimes(1);
+      expect(noteImport).not.toHaveBeenCalled();
+      expect(free).toHaveBeenCalledTimes(1);
+      await expectNothingMarked(state);
+    });
+
+    it('importRecoveryNoteFiles retires the WASM client when noteFile.free() traps', async () => {
+      const trap = new WebAssembly.RuntimeError('unreachable');
+      const free = jest.fn();
+      const state = await underLock(importFiles, (error, wasm) => {
+        wasm.NoteFile.deserialize.mockImplementation(() => ({
+          kind: 'notefile',
+          noteType: () => 'NoteId',
+          serialize: () => Uint8Array.of(9),
+          free
+        }));
+        noteImport.mockImplementationOnce(async () => {
+          free.mockImplementationOnce(() => {
+            throw error;
+          });
+          return 'note-a';
+        });
+      });
+      expect(await state.run(trap)).toBe(trap);
+      expect(noteImport).toHaveBeenCalledTimes(1);
+      await expectRetiredOnce(state);
     });
   });
 });

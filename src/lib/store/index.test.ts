@@ -131,7 +131,9 @@ describe('useWalletStore', () => {
       confirmation: null,
       isInitialized: false,
       isSyncing: false,
-      lastSyncedAt: null
+      lastSyncedAt: null,
+      storageUnavailable: undefined,
+      storageFailure: undefined
     });
     mockRequest.mockReset();
   });
@@ -142,6 +144,8 @@ describe('useWalletStore', () => {
 
       syncFromBackend({
         status: WalletStatus.Ready,
+        storageUnavailable: true,
+        storageFailure: 'volatile-failure',
         accounts: [
           {
             publicKey: 'pk1',
@@ -167,6 +171,8 @@ describe('useWalletStore', () => {
 
       const state = useWalletStore.getState();
       expect(state.status).toBe(WalletStatus.Ready);
+      expect(state.storageUnavailable).toBe(true);
+      expect(state.storageFailure).toBe('volatile-failure');
       expect(state.accounts).toHaveLength(1);
       expect(state.currentAccount?.publicKey).toBe('pk1');
       expect(state.isInitialized).toBe(true);
@@ -469,6 +475,43 @@ describe('useWalletStore', () => {
       // Verify rollback happened
       const state = useWalletStore.getState();
       expect(state.settings?.contacts).toEqual([mockContact]);
+    });
+
+    it('rolls back only failed keys whose values were not superseded by concurrent updateSettings calls', async () => {
+      const concurrent = [mockContact, { name: 'Concurrent', address: 'addr-c' }];
+      useWalletStore.setState({ settings: { contacts: [mockContact], isAnalyticsEnabled: false } as any });
+      const { updateSettings } = useWalletStore.getState();
+
+      let rej1!: (err: Error) => void;
+      mockRequest.mockImplementationOnce(
+        () =>
+          new Promise((_, rej) => {
+            rej1 = rej;
+          })
+      );
+      mockRequest.mockResolvedValueOnce({ type: WalletMessageType.UpdateSettingsResponse });
+      const call1 = updateSettings({ isAnalyticsEnabled: true } as any);
+      await updateSettings({ contacts: concurrent });
+      rej1(new Error('first failed'));
+      await expect(call1).rejects.toThrow('first failed');
+      expect((useWalletStore.getState().settings as any)?.isAnalyticsEnabled).toBe(false);
+      expect(useWalletStore.getState().settings?.contacts).toEqual(concurrent);
+
+      // Overlapping write to the same key (`contacts`) must not be rolled back by an older failed write.
+      let rejOld!: (err: Error) => void;
+      const winner = [{ name: 'Winner', address: 'addr-w' }];
+      mockRequest.mockImplementationOnce(
+        () =>
+          new Promise((_, rej) => {
+            rejOld = rej;
+          })
+      );
+      mockRequest.mockResolvedValueOnce({ type: WalletMessageType.UpdateSettingsResponse });
+      const oldCall = updateSettings({ contacts: [{ name: 'Stale', address: 'addr-s' }] });
+      await updateSettings({ contacts: winner });
+      rejOld(new Error('stale contacts failed'));
+      await expect(oldCall).rejects.toThrow('stale contacts failed');
+      expect(useWalletStore.getState().settings?.contacts).toEqual(winner);
     });
   });
 

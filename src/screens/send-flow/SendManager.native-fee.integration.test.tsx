@@ -41,7 +41,10 @@ jest.mock('lib/qr', () => ({ isScanAvailable: () => false }));
 jest.mock('lib/woozie', () => ({ useLocation: () => ({ pathname: '/send' }), navigate: jest.fn() }));
 jest.mock('lib/miden/assets', () => ({ getFaucetIdSetting: () => Promise.resolve('legacy-display-override') }));
 jest.mock('lib/miden/front/use-filtered-contacts.hook', () => ({ useFilteredContacts: () => ({ contacts: [] }) }));
-jest.mock('lib/miden/sdk/helpers', () => ({ sameWalletAccountId: (a: string, b: string) => a === b }));
+jest.mock('lib/miden/sdk/helpers', () => ({
+  ...jest.requireActual('lib/miden/sdk/helpers'),
+  sameWalletAccountId: (a: string, b: string) => a === b
+}));
 jest.mock('utils/miden', () => ({
   isValidMidenAddress: () => true,
   isValidRecipientAddress: () => true,

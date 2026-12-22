@@ -43,6 +43,8 @@ export interface SectionHeaderProps extends VariantProps<typeof headingVariants>
    * `fill="none"` must be passed `fill="currentColor"` or it draws nothing; an SVG with its own fills keeps them.
    */
   icon?: React.ReactNode;
+  /** Colours of the icon's circle, such as a solid tint for a white glyph. Defaults to `bg-fill`. */
+  iconClassName?: string;
   /** Layout only (margins, padding). */
   className?: string;
   'data-testid'?: string;
@@ -54,6 +56,7 @@ export const SectionHeader: React.FC<SectionHeaderProps> = ({
   as: Heading = 'h2',
   action,
   icon,
+  iconClassName,
   size,
   tone,
   className,
@@ -62,7 +65,7 @@ export const SectionHeader: React.FC<SectionHeaderProps> = ({
   <div className={cn('flex items-center justify-between gap-3 px-1 pb-2', className)} data-testid={dataTestId}>
     {icon ? (
       <span className="flex min-w-0 items-center gap-1.5">
-        <IconCircle>{icon}</IconCircle>
+        <IconCircle className={iconClassName}>{icon}</IconCircle>
         <Heading className={cn(headingVariants({ size, tone }))}>{children}</Heading>
       </span>
     ) : (

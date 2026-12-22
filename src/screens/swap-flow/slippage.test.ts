@@ -31,6 +31,17 @@ describe('slippagePercentToBps', () => {
     expect(slippagePercentToBps(' 0.01 ')).toBe(1);
   });
 
+  // A decimal keypad on a comma-decimal locale (de, fr, es, pl, tr, ...) types `,`.
+  it('reads a comma as the decimal separator', () => {
+    expect(slippagePercentToBps('0,2')).toBe(20);
+    expect(slippagePercentToBps('0,05')).toBe(5);
+    expect(slippagePercentToBps(',5')).toBe(50);
+    expect(slippagePercentToBps('1,')).toBe(100);
+    expect(slippagePercentToBps('0,001')).toBeUndefined();
+    expect(slippagePercentToBps('0,1,2')).toBeUndefined();
+    expect(slippagePercentToBps('0.1,2')).toBeUndefined();
+  });
+
   it('refuses a draft outside the range or with more than two decimals', () => {
     expect(slippagePercentToBps('')).toBeUndefined();
     expect(slippagePercentToBps('.')).toBeUndefined();

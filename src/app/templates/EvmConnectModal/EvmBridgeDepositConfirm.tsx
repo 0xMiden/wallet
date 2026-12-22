@@ -45,7 +45,7 @@ export const EvmBridgeDepositConfirm: React.FC<EvmBridgeDepositConfirmProps> = (
         <div className="flex-1 overflow-y-auto">
           <div className="text-center">
             <h2 className="text-[28px] font-semibold leading-tight text-ink">{t('bridgeDepositHeading')}</h2>
-            <p className="text-sm text-text-tertiary-token">{t('bridgeDepositSubheading')}</p>
+            <p className="text-sm text-muted">{t('bridgeDepositSubheading')}</p>
           </div>
 
           <Card padding="row" className="mt-4">
@@ -61,7 +61,7 @@ export const EvmBridgeDepositConfirm: React.FC<EvmBridgeDepositConfirmProps> = (
             <p className="mt-2 text-xs leading-none">{t('bridgeDepositApprovingBody', { tokenSymbol })}</p>
           </div>
 
-          {statusMessage && <p className="mt-4 text-center text-sm text-text-tertiary-token">{statusMessage}</p>}
+          {statusMessage && <p className="mt-4 text-center text-sm text-muted">{statusMessage}</p>}
         </div>
 
         <div className="pt-4">
@@ -82,7 +82,7 @@ interface ConfirmRowProps {
 
 const ConfirmRow: React.FC<ConfirmRowProps> = ({ label, value, isLast }) => (
   <div className={`flex items-center justify-between py-2.5 ${isLast ? '' : 'border-b border-border-faint'}`}>
-    <span className="min-w-0 text-xs text-text-tertiary-token">{label}</span>
+    <span className="min-w-0 text-xs text-muted">{label}</span>
     <span className="min-w-0 truncate text-right text-xs font-semibold text-ink">{value}</span>
   </div>
 );

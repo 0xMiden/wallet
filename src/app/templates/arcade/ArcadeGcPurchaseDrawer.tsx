@@ -44,12 +44,12 @@ export const ArcadeGcPurchaseDrawer: React.FC<{
         <div className="flex flex-col gap-3 px-4 pb-4">
           {quote ? (
             <DetailCard>
-              <DetailRow label={t('arcadeGcPurchaseYouPay')}>
+              <DetailRow label={t('arcadeGcPurchaseYouPay')} token={{ faucetId: quote.payFaucetId }}>
                 {t('arcadeGcPurchaseUsdcx', {
                   amount: formatAmountDisplay(quote.fillAmount, { decimals: USDCX_DECIMALS, formatting: 'exact' })
                 })}
               </DetailRow>
-              <DetailRow label={t('arcadeGcPurchaseYouReceive')}>
+              <DetailRow label={t('arcadeGcPurchaseYouReceive')} token={{ faucetId: quote.gcFaucetId }}>
                 {t('arcadeBalance', {
                   balance: formatAmountDisplay(quote.expectedAmount, {
                     decimals: GC_DECIMALS,

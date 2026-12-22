@@ -41,9 +41,7 @@ import { AnswerCardShell } from './CommandAiAnswerCard';
 import { CommandAiChip } from './CommandAiChip';
 import { PerformanceAnswer, performanceSummary, performanceTitle } from './CommandAiPerformance';
 import { COMMAND_DESTINATIONS } from './CommandDock';
-import { useCommandPrivacy } from './useCommandPrivacy';
 
-// A performance turn renders from its result, so its figures follow the current hide-balances setting.
 type BarTurn = { id: string; role: 'user' | 'assistant' } & ({ text: string } | { performance: PerformanceResult });
 
 type AiBarState =
@@ -163,7 +161,6 @@ export function CommandAiBar({
     tokenPrices
   );
 
-  const [hidden] = useCommandPrivacy();
   const [input, setInput] = useState('');
   const [expanded, setExpanded] = useState(false);
   const [focused, setFocused] = useState(false);
@@ -330,9 +327,18 @@ export function CommandAiBar({
 
       try {
         const helpContext = topic ?? (helpAnswer === 'topics' ? null : (helpAnswer?.topic ?? null));
-        let output = await compileCommandPrompt({
+        const snapshot =
+          !helpOnly && previousClarifying
+            ? createClarificationSnapshot(
+                previousClarifying.draft,
+                previousClarifying.slot,
+                previousClarifying.allowedOptionIds
+              )
+            : undefined;
+        const output = await compileCommandPrompt({
           redactedText: redaction.redactedText,
           helpContext,
+          ...(snapshot ? { snapshot } : {}),
           signal: controller.signal
         });
         if (controller.signal.aborted) return;
@@ -347,20 +353,6 @@ export function CommandAiBar({
           return;
         }
         if (helpOnly) throw new CommandAiClientError('invalid_response', 'The service did not return an explanation');
-
-        if (previousClarifying) {
-          output = await compileCommandPrompt({
-            redactedText: redaction.redactedText,
-            snapshot: createClarificationSnapshot(
-              previousClarifying.draft,
-              previousClarifying.slot,
-              previousClarifying.allowedOptionIds
-            ),
-            signal: controller.signal
-          });
-          if (controller.signal.aborted) return;
-          if (output.op === 'explain') throw new CommandAiClientError('invalid_response', 'Unexpected explanation');
-        }
         if (previousClarifying && output.op === 'unsupported') {
           setRequestError({ kind: 'error', messageKey: 'commandAiUnsupported', redactedKinds });
           return;
@@ -504,7 +496,7 @@ export function CommandAiBar({
                     : 'self-start rounded-xl border border-hairline bg-page px-3.5 py-2 text-muted'
                 }
               >
-                {'performance' in turn ? performanceSummary(turn.performance, t, hidden === true) : turn.text}
+                {'performance' in turn ? performanceSummary(turn.performance, t) : turn.text}
               </div>
             ))}
           </div>
@@ -552,7 +544,7 @@ export function CommandAiBar({
             aria-label={t(expanded ? 'commandAiCollapse' : 'commandAiExpand')}
             title={t(expanded ? 'commandAiCollapse' : 'commandAiExpand')}
             onClick={() => setExpanded(prev => !prev)}
-            className="grid size-10 shrink-0 place-items-center rounded-xl text-muted hover:bg-fill-pressed hover:text-ink focus-visible:outline-2 focus-visible:outline-accent-tint-ink dark:focus-visible:outline-accent-primary"
+            className="grid size-11 shrink-0 place-items-center rounded-xl text-muted hover:bg-fill-pressed hover:text-ink focus-visible:outline-2 focus-visible:outline-accent-tint-ink dark:focus-visible:outline-accent-primary"
           >
             <Icon
               name={expanded ? IconName.ChevronUp : IconName.ChevronDown}
@@ -580,7 +572,7 @@ export function CommandAiBar({
             disabled={busy}
             aria-expanded={helpAnswer !== null}
             aria-controls="command-ai-help"
-            className="py-1.5 font-medium text-accent-tint-ink hover:underline focus-visible:outline-2 focus-visible:outline-accent-tint-ink dark:focus-visible:outline-accent-primary"
+            className="-my-1.5 inline-flex min-h-11 items-center py-2 font-medium text-accent-tint-ink hover:underline focus-visible:outline-2 focus-visible:outline-accent-tint-ink dark:focus-visible:outline-accent-primary"
           >
             {t('commandAiHelpBrowse')}
           </button>
@@ -891,7 +883,7 @@ export function CommandAiBar({
           redactedKinds={state.redactedKinds}
           onDismiss={dismiss}
         >
-          <PerformanceAnswer result={state.result} hidden={hidden === true} />
+          <PerformanceAnswer result={state.result} />
           <div className="flex items-center gap-1.5 text-caption text-muted">
             <Icon name={IconName.ShieldCheck} size="xs" className="text-accent-receive-ink" aria-hidden="true" />
             <span>{t('commandAiLocalOnlyNote')}</span>

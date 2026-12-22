@@ -1,7 +1,9 @@
+import { getMessage } from 'lib/i18n/core';
 import { OffscreenAbortFacts, OffscreenDeadlineTimer, OperationAbortedError } from 'lib/miden/back/offscreen-codec';
 import { ProposalChainSyncError } from 'lib/miden/guardian';
 import { GUARDIAN_REQUEST_TIMEOUT_MS, GuardianRequestTimeoutError } from 'lib/miden/guardian/native-http';
 import { markFailedReexecution, ProofFreshnessUnknownError, StaleProofError } from 'lib/miden/guardian/proof-freshness';
+import { IgnoredInputNotesFeeUnknownError } from 'lib/miden/guardian/tip-execution';
 import { ApplyAfterSubmitError, SubmitCrossingUnrecordedError } from 'lib/miden/sdk/sdk-error-code';
 import { WasmClientPoisonedError } from 'lib/miden/sdk/wasm-client-poison';
 import { annotateOffscreenDeadline } from 'lib/telemetry/offscreen-deadline-diagnostics';
@@ -389,6 +391,21 @@ describe('the vault shortfall by its kernel code (#805)', () => {
   it('does not read another kernel code as a shortfall', () => {
     expect(isVaultShortfallError('assertion failed with error code: 9876543210')).toBe(false);
   });
+
+  it('matches the identity name and wording beyond the telemetry slice limit', () => {
+    expect(isVaultShortfallError('ERR_VAULT_FUNGIBLE_ASSET_AMOUNT_LESS_THAN_AMOUNT_TO_WITHDRAW')).toBe(true);
+    expect(isVaultShortfallError('x'.repeat(5000) + '644413868907058392')).toBe(true);
+  });
+});
+
+describe('isRequestNoteConsumedError in guardian 5xx responses', () => {
+  it('treats a guardian 5xx carrying request_note_consumed as terminal rather than an outage', () => {
+    const consumedMessage =
+      'failed to execute transaction: invalid transaction request: note with details commitment 0xdeadbeef has already been consumed';
+    const in5xx = Object.assign(new Error(consumedMessage), { status: 500 });
+    expect(isGuardianOutage(in5xx)).toBe(false);
+    expect(resolveTransactionErrorMessage(in5xx, 'creating-proposal')).toContain('has already been consumed');
+  });
 });
 
 describe('isVaultShortfallRow', () => {
@@ -762,6 +779,16 @@ describe('ProposalFeeUnknownError', () => {
     expect(isGuardianOutage(unknown)).toBe(true);
     expect(isGuardianOutage(wrapped)).toBe(true);
     expect(isGuardianOutage(new WasmClientPoisonedError('realm-error', unknown))).toBe(false);
+  });
+});
+
+describe('IgnoredInputNotesFeeUnknownError', () => {
+  it('is treated as a guardian outage unless wrapped in a kill, and maps to outage/chainFeeUnknown copy', () => {
+    const unknown = new IgnoredInputNotesFeeUnknownError();
+    expect(isGuardianOutage(unknown)).toBe(true);
+    expect(isGuardianOutage(new WasmClientPoisonedError('realm-error', unknown))).toBe(false);
+    expect(resolveTransactionErrorMessage(unknown, 'creating-proposal', true)).toBe(GUARDIAN_UNREACHABLE_ERROR);
+    expect(resolveTransactionErrorMessage(unknown, 'executing', true)).toBe(getMessage('chainFeeUnknown'));
   });
 });
 

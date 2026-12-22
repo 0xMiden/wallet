@@ -42,6 +42,11 @@ import { beginFlow, classifyError } from './report-flow';
 import { __resetRunForTest } from './run';
 import { WIRE_KEYS } from './serialize';
 import { sendEvent } from './sink';
+import {
+  _resetStorageRecoveryTelemetryForTest,
+  reportWalletStorageRecoveryFailed,
+  reportWalletStorageUnavailable
+} from './storage-recovery-diagnostics';
 import { annotateTransactionExecution } from './transaction-execution-diagnostics';
 import { reportTransactionFailure, type TransactionFailure } from './transaction-failure';
 import {
@@ -584,6 +589,8 @@ const EVERY_FLOW: Record<TelemetryFlow, TelemetryFlow> = {
   send: 'send',
   swap: 'swap',
   earn: 'earn',
+  perps: 'perps',
+  predictions: 'predictions',
   dapp_connect: 'dapp_connect',
   dapp_tx: 'dapp_tx',
   guardian_rotate: 'guardian_rotate',
@@ -627,10 +634,14 @@ const EVERY_OPERATION: Record<TelemetryOperation, TelemetryOperation> = {
   tx_guardian: 'tx_guardian',
   tx_dapp: 'tx_dapp',
   tx_other: 'tx_other',
+  perps_order: 'perps_order',
+  predictions_order: 'predictions_order',
   prove: 'prove',
   service_prover: 'service_prover',
   service_node: 'service_node',
-  service_network: 'service_network'
+  service_network: 'service_network',
+  rewrap_vault_key: 'rewrap_vault_key',
+  rewrap_hot_key: 'rewrap_hot_key'
 };
 
 /**
@@ -642,7 +653,6 @@ const EVERY_STEP: Record<TelemetryStep, TelemetryStep> = {
   select_amount: 'select_amount',
   select_route: 'select_route',
   review: 'review',
-  connect_wallet: 'connect_wallet',
   status: 'status',
   submitting: 'submitting',
   swap_amounts: 'swap_amounts',
@@ -780,8 +790,7 @@ async function driveEveryInstrumentedFlow(): Promise<void> {
   // `fund`: step progression, completed, errored on a poisoned rejection, retried, then abandoned.
   const fund = renderHook(() => useFundFlow());
   act(() => {
-    fund.result.current.enterStep('connect_wallet');
-    fund.result.current.transitionStep('continue', 'select_amount');
+    fund.result.current.enterStep('select_amount');
     fund.result.current.transitionStep('continue', 'select_route');
     fund.result.current.transitionStep('continue', 'review');
     fund.result.current.recordActionWithoutProgress();
@@ -1286,7 +1295,7 @@ describe('product-event egress', () => {
         flow: 'send',
         flowId: 'bad-send-step',
         runId: 'run-step-guard',
-        step: 'connect_wallet',
+        step: 'status',
         stepAction: 'continue',
         order: 1,
         visibleMs: 100,
@@ -1706,11 +1715,16 @@ describe('crash-report egress', () => {
           return [];
         }
       });
-    expect(values).toEqual([
-      expect.stringMatching(
-        /^Transaction failed: tx_bridge; stage unknown; realm unknown; proving preference unknown; platform [a-z]+; point bridge_receive_settlement; rpc; via epoch; failed at epoch_solve; evm error user_rejected\. authentication preparation unavailable; layout unavailable; commitment match unavailable; account code unavailable\. SDK \d+\.\d+\.\d+(?:-rc\.\d+)?; Guardian client \d+\.\d+\.\d+(?:-rc\.\d+)?$/
-      )
-    ]);
+    const versionLabel = (dependency: string) => (dependency.startsWith('file:') ? 'unavailable' : dependency);
+    const sdk = versionLabel(packageJson.dependencies['@miden-sdk/miden-sdk']);
+    const guardian = versionLabel(packageJson.dependencies['@openzeppelin/miden-multisig-client']);
+    const suffix = ` SDK ${sdk}; Guardian client ${guardian}`;
+    expect(values).toHaveLength(1);
+    const message = values[0]!;
+    expect(message.endsWith(suffix)).toBe(true);
+    expect(message.slice(0, -suffix.length)).toMatch(
+      /^Transaction failed: tx_bridge; stage unknown; realm unknown; proving preference unknown; platform [a-z]+; point bridge_receive_settlement; rpc; via epoch; failed at epoch_solve; evm error user_rejected\. authentication preparation unavailable; layout unavailable; commitment match unavailable; account code unavailable\.$/
+    );
     for (const text of [
       host,
       'eip155',
@@ -2258,21 +2272,39 @@ describe('crash-report egress', () => {
       return wireText();
     }
 
-    it("names a startup trap's shared-memory probe and window count, and nothing that identifies it", async () => {
+    it("names a startup trap's memory probes and view context, and nothing that identifies it", async () => {
       replace(globalThis, 'crossOriginIsolated', true);
       replace(
         WebAssembly,
         'Memory',
-        jest.fn(() => ({
+        jest.fn((descriptor: WebAssembly.MemoryDescriptor) => ({
           grow: () => {
-            throw new RangeError('WebAssembly.Memory.grow(): Maximum memory size exceeded');
+            if (descriptor.shared && descriptor.maximum === 65536) {
+              throw new RangeError('WebAssembly.Memory.grow(): Maximum memory size exceeded');
+            }
+            return 1;
           }
         }))
       );
-      replace(chrome.extension, 'getViews', () => Array.from({ length: 5 }, () => globalThis));
+      const previousPath = `${globalThis.location.pathname}${globalThis.location.search}${globalThis.location.hash}`;
+      globalThis.history.replaceState(null, '', '/sidepanel.html');
+      restores.push(() => {
+        globalThis.history.replaceState(null, '', previousPath);
+      });
+      replace(chrome.extension, 'getViews', () => [
+        { location: { pathname: '/sidepanel.html' } },
+        { location: { pathname: '/popup.html' } },
+        { location: { pathname: '/fullpage.html' } },
+        { location: { pathname: '/options.html' } },
+        { location: { pathname: '/offscreen.html' } }
+      ]);
       const text = await captureStartupFailure(startupTrap());
       expect(text).toContain('"sharedMemoryProbe":"refused"');
+      expect(text).toContain('"nonSharedMemoryProbe":"grew"');
+      expect(text).toContain('"sharedSmallMemoryProbe":"grew"');
       expect(text).toContain('"extensionViews":"4+"');
+      expect(text).toContain('"currentExtensionView":"sidepanel"');
+      expect(text).toContain('"offscreenViewOpen":"yes"');
       expect(text).toContain('"stage":"wasm_ready"');
       expect(text).toContain('"type":"onunhandledrejection","handled":false');
       expect(text).toContain('__wbindgen_malloc');
@@ -2287,10 +2319,47 @@ describe('crash-report egress', () => {
         'Memory',
         jest.fn(() => ({ grow: () => 1 }))
       );
-      replace(chrome.extension, 'getViews', () => [globalThis]);
+      const previousPath = `${globalThis.location.pathname}${globalThis.location.search}${globalThis.location.hash}`;
+      globalThis.history.replaceState(null, '', '/popup.html');
+      restores.push(() => {
+        globalThis.history.replaceState(null, '', previousPath);
+      });
+      replace(chrome.extension, 'getViews', () => [{ location: { pathname: '/popup.html' } }]);
       const text = await captureStartupFailure(startupTrap());
       expect(text).toContain('"sharedMemoryProbe":"grew"');
+      expect(text).toContain('"nonSharedMemoryProbe":"grew"');
+      expect(text).toContain('"sharedSmallMemoryProbe":"grew"');
       expect(text).toContain('"extensionViews":"1"');
+      expect(text).toContain('"currentExtensionView":"popup"');
+      expect(text).toContain('"offscreenViewOpen":"no"');
+      expectNothingIdentifying(text);
+    });
+
+    it('drops hostile values for memory probes and view context before egress', async () => {
+      consentOn();
+      initCrashReporting();
+      const failure = new Error('unreachable');
+      failure.stack = ['Error: unreachable', CONFIRM_FRAME].join('\n');
+      annotateCrash(failure, {
+        operation: 'sdk_initialize',
+        stage: 'client_create',
+        sharedMemoryProbe: NOTE_ID,
+        nonSharedMemoryProbe: `chrome-extension://id/${CONFIRMATION_ID}`,
+        sharedSmallMemoryProbe: 'REFUSED',
+        extensionViews: '5',
+        currentExtensionView: `/popup.html?id=${CONFIRMATION_ID}`,
+        offscreenViewOpen: 'true'
+      });
+      captureCrash(failure, 'onunhandledrejection');
+      await flushEgress();
+      expect(captured).toHaveLength(1);
+      const text = wireText();
+      expect(text).not.toContain('sharedMemoryProbe');
+      expect(text).not.toContain('nonSharedMemoryProbe');
+      expect(text).not.toContain('sharedSmallMemoryProbe');
+      expect(text).not.toContain('extensionViews');
+      expect(text).not.toContain('currentExtensionView');
+      expect(text).not.toContain('offscreenViewOpen');
       expectNothingIdentifying(text);
     });
 
@@ -2302,7 +2371,11 @@ describe('crash-report egress', () => {
       const text = await captureStartupFailure(failure);
       expect(text).toContain('"stage":"wasm_ready"');
       expect(text).not.toContain('sharedMemoryProbe');
+      expect(text).not.toContain('nonSharedMemoryProbe');
+      expect(text).not.toContain('sharedSmallMemoryProbe');
       expect(text).not.toContain('extensionViews');
+      expect(text).not.toContain('currentExtensionView');
+      expect(text).not.toContain('offscreenViewOpen');
       expectNothingIdentifying(text);
     });
 
@@ -3501,3 +3574,363 @@ it.each(['native_reown', 'wagmi'] as const)(
     expect(leaksIn(wireText())).toEqual([]);
   }
 );
+
+it.each(['xreserve', 'cctp_executor', 'unrecorded'] as const)(
+  'sends only the closed USDCx source route %s in walletDiagnostics on the actual Sentry envelope',
+  async sourceRoute => {
+    consentOn();
+    const privateText = 'private-source-address 0x1234567890 amount 98.76 https://private.example.invalid/attest';
+    const bridgeReceive = {
+      route: 'usdcx',
+      step: 'wallet_deposit',
+      sourceRoute,
+      cause: privateText
+    } as never;
+    reportTransactionFailure({
+      type: 'bridged-receive',
+      point: 'bridge_receive_settlement',
+      bridgeReceive,
+      error: privateText
+    });
+    await flushEgress();
+
+    const events = sentryEvents();
+    expect(events).toHaveLength(1);
+    const event = events[0];
+    if (event === undefined) throw new Error('Expected one Sentry event');
+    const walletDiagnostics = objectAt(objectAt(event, 'extra'), 'walletDiagnostics');
+    expect(walletDiagnostics.bridgeSourceRoute).toBe(sourceRoute);
+    const tags = objectAt(event, 'tags');
+    expect(tags).not.toHaveProperty('bridgeSourceRoute');
+    expect(tags).not.toHaveProperty('bridge_source_route');
+    expect(tags).not.toHaveProperty('sourceRoute');
+    const exception = objectAt(event, 'exception');
+    if (!Array.isArray(exception.values)) throw new Error('Expected exception values');
+    const firstException = exception.values[0];
+    if (typeof firstException !== 'object' || firstException === null || Array.isArray(firstException)) {
+      throw new Error('Expected one Sentry exception object');
+    }
+    const value = stringAt(firstException as Record<string, unknown>, 'value');
+    expect(value).toContain('via usdcx; failed at wallet_deposit; evm error other');
+    expect(value).not.toContain(sourceRoute);
+    for (const text of [privateText, 'private-source-address', '0x1234567890', '98.76', 'private.example.invalid']) {
+      expect(wireText()).not.toContain(text);
+    }
+    expect(leaksIn(wireText())).toEqual([]);
+  }
+);
+
+it('drops an unlisted USDCx source route before the Sentry envelope', async () => {
+  consentOn();
+  const privateRoute = 'https://private-route.example.invalid/source';
+  reportTransactionFailure({
+    type: 'bridged-receive',
+    point: 'bridge_receive_settlement',
+    bridgeReceive: { route: 'usdcx', step: 'wallet_deposit', sourceRoute: privateRoute } as never,
+    error: 'Wallet deposit request failed'
+  });
+  await flushEgress();
+
+  const events = sentryEvents();
+  expect(events).toHaveLength(1);
+  const event = events[0];
+  if (event === undefined) throw new Error('Expected one Sentry event');
+  expect(objectAt(objectAt(event, 'extra'), 'walletDiagnostics')).not.toHaveProperty('bridgeSourceRoute');
+  expect(wireText()).not.toContain(privateRoute);
+  expect(leaksIn(wireText())).toEqual([]);
+});
+
+it('sends only closed state-conflict, preflight-sync, and tx_guardian subtype diagnostics through the Sentry envelope', async () => {
+  consentOn();
+  const privateHex = '0x' + 'de'.repeat(32);
+  const privateAddress = 'mtst1qprivateconflict000000000000';
+  reportTransactionFailure({
+    type: 'replace-hot-key',
+    stage: 'submitting',
+    concurrentActiveTx: 'same_note',
+    recentStateConflict: 'same_note',
+    error: new Error(
+      `failed to submit proven transaction: grpc request failed for submit_proven_transaction: invalid request parameters (transaction conflicts with current state: initial account commitment ${privateHex} does not match the current commitment ${privateHex} for account ${privateAddress})`
+    )
+  });
+  reportTransactionFailure({
+    type: 'switch-guardian',
+    stage: 'syncing',
+    reason: 'queued_expired',
+    lastDeferral: 'preflight_sync_failed',
+    preflightSync: 'threw',
+    preflightSyncErrorClass: 'wasm_trap'
+  });
+  await flushEgress();
+
+  const events = sentryEvents();
+  expect(events).toHaveLength(2);
+  const first = events[0];
+  const second = events[1];
+  if (first === undefined || second === undefined) throw new Error('Expected two Sentry events');
+  expect(objectAt(objectAt(first, 'extra'), 'walletDiagnostics')).toEqual(
+    expect.objectContaining({
+      stateConflictKind: 'account_state',
+      concurrentActiveTx: 'same_note',
+      recentStateConflict: 'same_note',
+      securityChange: 'replace-hot-key'
+    })
+  );
+  expect(objectAt(objectAt(second, 'extra'), 'walletDiagnostics')).toEqual(
+    expect.objectContaining({
+      preflightSync: 'threw',
+      preflightSyncErrorClass: 'wasm_trap',
+      securityChange: 'switch-guardian'
+    })
+  );
+  expect(wireText()).not.toContain(privateHex);
+  expect(wireText()).not.toContain(privateAddress);
+  expect(leaksIn(wireText())).toEqual([]);
+});
+
+it('sends only closed kernel-program subcause and event diagnostics through the Sentry envelope', async () => {
+  consentOn();
+  const privateHex = '0x' + 'fa'.repeat(32);
+  const privateAddress = 'mtst1qprivatekernel0000000000000';
+  reportTransactionFailure({
+    type: 'execute',
+    stage: 'creating-proposal',
+    error: new Error(
+      `failed to execute transaction: transaction execution failed: failed to execute transaction kernel program:\n  x error during processing of event 'miden::protocol::auth::request' (ID: 999999)\n  \`-> failed to construct transaction summary ${privateHex} ${privateAddress}`
+    )
+  });
+  reportTransactionFailure({
+    type: 'send',
+    stage: 'executing',
+    error: new Error(
+      `failed to execute transaction: transaction execution failed: failed to execute transaction kernel program:\n  x assertion failed with error message: private ${privateHex} ${privateAddress}`
+    )
+  });
+  await flushEgress();
+
+  const events = sentryEvents();
+  expect(events).toHaveLength(2);
+  const first = events[0];
+  const second = events[1];
+  if (first === undefined || second === undefined) throw new Error('Expected two Sentry events');
+  expect(objectAt(objectAt(first, 'extra'), 'walletDiagnostics')).toEqual(
+    expect.objectContaining({
+      kernelProgramSubcause: 'event_summary_build',
+      kernelProgramEvent: 'signer_request'
+    })
+  );
+  expect(objectAt(objectAt(second, 'extra'), 'walletDiagnostics')).toEqual(
+    expect.objectContaining({
+      kernelProgramSubcause: 'assertion_with_message',
+      kernelProgramEvent: 'none'
+    })
+  );
+  expect(wireText()).not.toContain(privateHex);
+  expect(wireText()).not.toContain(privateAddress);
+  expect(wireText()).not.toContain('999999');
+  expect(leaksIn(wireText())).toEqual([]);
+});
+
+it('sends only closed queued-expired backpressure, head-of-line, and loop-idle diagnostics through the Sentry envelope', async () => {
+  consentOn();
+  const privateHex = '0x' + 'bc'.repeat(32);
+  const privateAddress = 'mtst1qprivatequeue00000000000000';
+  reportTransactionFailure({
+    type: 'execute',
+    stage: 'creating-proposal',
+    reason: 'queued_expired',
+    lastDeferral: 'guardian_backpressure',
+    backpressureReason: 'prior_candidate_settling',
+    deferralCount: '4_to_9',
+    queueAge: '1h_to_6h',
+    queueSighting: 'selected',
+    preflightSync: 'returned',
+    error: new Error(`expired ${privateHex} ${privateAddress} count 7`)
+  });
+  reportTransactionFailure({
+    type: 'send',
+    reason: 'queued_expired',
+    queueAge: 'over_24h',
+    queueSighting: 'not_reached',
+    preflightSync: 'not_entered',
+    headOfLine: {
+      type: 'tx_swap',
+      status: 'generating',
+      stage: 'creating_proposal',
+      ageBucket: 'over_24h'
+    },
+    error: new Error(`starved behind ${privateHex} ${privateAddress}`)
+  });
+  reportTransactionFailure({
+    type: 'send',
+    reason: 'queued_expired',
+    queueAge: '6h_to_24h',
+    queueSighting: 'never',
+    preflightSync: 'not_entered',
+    queueLoopIdleReason: 'storage_unavailable',
+    error: new Error(`unsighted ${privateHex} ${privateAddress}`)
+  });
+  await flushEgress();
+
+  const events = sentryEvents();
+  expect(events).toHaveLength(3);
+  const [first, second, third] = events;
+  if (first === undefined || second === undefined || third === undefined) {
+    throw new Error('Expected three Sentry events');
+  }
+  expect(objectAt(objectAt(first, 'extra'), 'walletDiagnostics')).toEqual(
+    expect.objectContaining({
+      backpressureReason: 'prior_candidate_settling',
+      deferralCount: '4_to_9',
+      queueSighting: 'selected',
+      preflightSync: 'returned'
+    })
+  );
+  expect(objectAt(objectAt(second, 'extra'), 'walletDiagnostics')).toEqual(
+    expect.objectContaining({
+      queueSighting: 'not_reached',
+      headOfLineType: 'tx_swap',
+      headOfLineStatus: 'generating',
+      headOfLineStage: 'creating_proposal',
+      headOfLineAgeBucket: 'over_24h'
+    })
+  );
+  expect(objectAt(objectAt(third, 'extra'), 'walletDiagnostics')).toEqual(
+    expect.objectContaining({
+      queueSighting: 'never',
+      queueLoopIdleReason: 'storage_unavailable'
+    })
+  );
+  expect(wireText()).not.toContain(privateHex);
+  expect(wireText()).not.toContain(privateAddress);
+  expect(wireText()).not.toContain('count 7');
+  expect(leaksIn(wireText())).toEqual([]);
+});
+
+it('sends only closed storage failure and recovery diagnostics through the Sentry envelope', async () => {
+  consentOn();
+  _resetUserVisibleErrorLimitsForTest();
+  _resetStorageRecoveryTelemetryForTest();
+  reportWalletStorageUnavailable('generation_mismatch');
+  reportWalletStorageRecoveryFailed('account_verify', false);
+  reportUserVisibleError('storageRecoveryFailed', 'status_screen');
+  await flushEgress();
+
+  const events = sentryEvents();
+  expect(events).toHaveLength(3);
+  const [unavailable, recovery, userVisible] = events;
+  if (!unavailable || !recovery || !userVisible) throw new Error('Expected three Sentry events');
+  expect(objectAt(objectAt(unavailable, 'extra'), 'walletDiagnostics')).toEqual(
+    expect.objectContaining({
+      storageFailureReason: 'generation_mismatch',
+      platform: expect.stringMatching(/^(extension|ios|android)$/)
+    })
+  );
+  expect(objectAt(unavailable, 'tags')).toEqual(
+    expect.objectContaining({ storage_failure_reason: 'generation_mismatch' })
+  );
+  expect(unavailable.fingerprint).toEqual(['WalletStorageDiagnostic', 'unavailable', 'generation_mismatch']);
+  expect(objectAt(objectAt(recovery, 'extra'), 'walletDiagnostics')).toEqual(
+    expect.objectContaining({
+      storageRecoveryStage: 'account_verify',
+      storageRecoveryHasJournal: false,
+      platform: expect.stringMatching(/^(extension|ios|android)$/)
+    })
+  );
+  expect(objectAt(recovery, 'tags')).toEqual(
+    expect.objectContaining({
+      storage_recovery_stage: 'account_verify',
+      storage_recovery_has_journal: 'false'
+    })
+  );
+  expect(recovery.fingerprint).toEqual(['WalletStorageDiagnostic', 'recovery_failed', 'account_verify', 'false']);
+  expect(objectAt(objectAt(userVisible, 'extra'), 'walletDiagnostics')).toEqual(
+    expect.objectContaining({
+      userErrorId: 'storageRecoveryFailed',
+      userErrorSurface: 'status_screen'
+    })
+  );
+  const eventTexts = events.map(event => JSON.stringify(objectAt(event, 'exception')));
+  expect(eventTexts.every(text => !text.includes('[redacted]'))).toBe(true);
+  expect(leaksIn(wireText())).toEqual([]);
+});
+
+it('exports closed storage failure kind, phase, site, owner, and operation tags without changing grouping', async () => {
+  consentOn();
+  _resetStorageRecoveryTelemetryForTest();
+  const rawAccount = 'mtst1aqsjql4cyylvpu2d2cwpxumpvvw5depe';
+  const rawDigest = '0x' + 'cd'.repeat(32);
+  reportWalletStorageUnavailable('sdk_indexeddb_failure', {
+    kind: 'quota',
+    phase: 'write',
+    site: 'sdk_on_failure'
+  });
+  reportWalletStorageUnavailable('dexie_storage_error', {
+    kind: 'io',
+    site: 'dexie_middleware',
+    storageOwner: 'wallet_transactions',
+    storageOperation: 'mutate'
+  });
+  reportWalletStorageUnavailable('generation_mismatch', {
+    kind: rawAccount as never,
+    phase: rawDigest as never,
+    site: `${rawAccount}:${rawDigest}` as never,
+    storageOwner: rawAccount as never,
+    storageOperation: rawDigest as never
+  });
+  await flushEgress();
+
+  const events = sentryEvents();
+  expect(events).toHaveLength(3);
+  const [sdkEvent, dexieEvent, hostileEvent] = events;
+  if (!sdkEvent || !dexieEvent || !hostileEvent) throw new Error('Expected three Sentry events');
+  expect(objectAt(sdkEvent, 'tags')).toEqual(
+    expect.objectContaining({
+      storage_failure_reason: 'sdk_indexeddb_failure',
+      storage_failure_kind: 'quota',
+      storage_failure_phase: 'write',
+      storage_failure_site: 'sdk_on_failure'
+    })
+  );
+  expect(objectAt(objectAt(sdkEvent, 'extra'), 'walletDiagnostics')).toEqual(
+    expect.objectContaining({
+      storageFailureReason: 'sdk_indexeddb_failure',
+      storageFailureKind: 'quota',
+      storageFailurePhase: 'write',
+      storageFailureSite: 'sdk_on_failure'
+    })
+  );
+  expect(sdkEvent.fingerprint).toEqual(['WalletStorageDiagnostic', 'unavailable', 'sdk_indexeddb_failure']);
+  expect(objectAt(dexieEvent, 'tags')).toEqual(
+    expect.objectContaining({
+      storage_failure_reason: 'dexie_storage_error',
+      storage_failure_kind: 'io',
+      storage_failure_site: 'dexie_middleware',
+      storage_owner: 'wallet_transactions',
+      storage_operation: 'mutate'
+    })
+  );
+  expect(objectAt(objectAt(dexieEvent, 'extra'), 'walletDiagnostics')).toEqual(
+    expect.objectContaining({
+      storageFailureReason: 'dexie_storage_error',
+      storageFailureKind: 'io',
+      storageFailureSite: 'dexie_middleware',
+      storageOwner: 'wallet_transactions',
+      storageOperation: 'mutate'
+    })
+  );
+  expect(dexieEvent.fingerprint).toEqual(['WalletStorageDiagnostic', 'unavailable', 'dexie_storage_error']);
+  expect(objectAt(hostileEvent, 'tags')).toEqual(
+    expect.objectContaining({
+      storage_failure_reason: 'generation_mismatch',
+      storage_failure_kind: 'unknown',
+      storage_failure_phase: 'unknown',
+      storage_failure_site: 'unknown'
+    })
+  );
+  expect(objectAt(hostileEvent, 'tags')).not.toHaveProperty('storage_owner');
+  expect(objectAt(hostileEvent, 'tags')).not.toHaveProperty('storage_operation');
+  expect(wireText()).not.toContain(rawAccount);
+  expect(wireText()).not.toContain(rawDigest);
+  expect(leaksIn(wireText())).toEqual([]);
+});

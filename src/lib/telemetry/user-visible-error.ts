@@ -2,6 +2,7 @@ import type { StartupEligibilityDiagnostics } from 'lib/remote-config/geo';
 
 import { captureCrash } from './crash';
 import { annotateCrash } from './crash-diagnostics';
+import { buildClosedNames, createDiagnosticRateLimiter } from './diagnostic-limit';
 import { annotateUiProducer, validateUiEvidence, type UiEvidenceInput } from './ui-producer-diagnostics';
 import {
   USER_ERROR_IDS,
@@ -20,15 +21,8 @@ export {
 } from './user-visible-error-contract';
 
 // Closed compound names and their words must survive recovery-phrase scrubbing intact.
-const CLOSED_NAMES: ReadonlySet<string> = new Set(
-  [...USER_ERROR_IDS, ...USER_ERROR_SURFACES].flatMap(value => [value, ...value.split('_')])
-);
-
-const PAIR_INTERVAL_MS = 60_000;
-const REALM_WINDOW_MS = 600_000;
-const REALM_LIMIT = 30;
-const lastSentByPair = new Map<string, number>();
-let sentAt: number[] = [];
+const CLOSED_NAMES = buildClosedNames([...USER_ERROR_IDS, ...USER_ERROR_SURFACES]);
+const limiter = createDiagnosticRateLimiter();
 
 function isUserErrorSurface(value: unknown): value is UserErrorSurface {
   return USER_ERROR_SURFACES.some(surface => surface === value);
@@ -41,12 +35,8 @@ export function reportUserVisibleError(
 ): void {
   try {
     if (!isUserErrorId(id) || !isUserErrorSurface(surface)) return;
-    const now = performance.now();
     const pair = `${id}:${surface}`;
-    const lastSent = lastSentByPair.get(pair);
-    if (lastSent !== undefined && now - lastSent < PAIR_INTERVAL_MS) return;
-    sentAt = sentAt.filter(time => now - time < REALM_WINDOW_MS);
-    if (sentAt.length >= REALM_LIMIT) return;
+    if (!limiter.allow(pair)) return;
 
     const report = new Error(`User-visible error: ${id}; surface ${surface}`);
     report.name = 'WalletUserVisibleError';
@@ -59,8 +49,7 @@ export function reportUserVisibleError(
     });
     const evidence = validateUiEvidence(id, surface, diagnostics);
     if (evidence) annotateUiProducer(report, id, surface, evidence);
-    lastSentByPair.set(pair, now);
-    sentAt.push(now);
+    limiter.record(pair);
     captureCrash(report, 'manual', { initializeIfNeeded: true, level: 'warning', closedNames: CLOSED_NAMES });
   } catch {
     // Reporting must never interrupt the error display.
@@ -68,6 +57,5 @@ export function reportUserVisibleError(
 }
 
 export function _resetUserVisibleErrorLimitsForTest(): void {
-  lastSentByPair.clear();
-  sentAt = [];
+  limiter.reset();
 }

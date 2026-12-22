@@ -146,12 +146,6 @@ describe('BalanceCard amount fit-to-width', () => {
     render(<BalanceCard accountNumber="mtst1aqg...940z" amount="1,234,567,890,123,456.78" />);
     expect(getAmountSpan('1,234,567,890,123,456.78').style.fontSize).toBe('2.5rem');
   });
-
-  it('renders the hidden state at the max size', () => {
-    amountScrollWidth = 150;
-    render(<BalanceCard accountNumber="mtst1aqg...940z" amount="123.45" state="hidden" />);
-    expect(getAmountSpan('••••••').style.fontSize).toBe('3.5rem');
-  });
 });
 
 describe('BalanceCard states, delta, and interactions', () => {
@@ -400,7 +394,7 @@ describe('BalanceCard states, delta, and interactions', () => {
     render(<BalanceCard accountNumber="mtst1aqg...940z" amount="123.45" onMore={jest.fn()} />);
 
     const row = copyControl().querySelector('[aria-live="polite"]')!;
-    expect(row).toHaveClass('flex', 'items-center', 'gap-1.5', 'min-w-0', 'text-caption-heading', 'font-bold');
+    expect(row).toHaveClass('flex', 'items-center', 'gap-1.5', 'min-w-0', 'text-value');
     expect(row.children[0]).toHaveAttribute('data-copy-label');
     expect(screen.getByText(ADDRESS)).toHaveClass('truncate');
     expect(row.children[1]).toHaveAttribute('data-copy-icon');

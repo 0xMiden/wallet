@@ -7,12 +7,16 @@
  * one. Every backup module runs as in production, with the production scrypt
  * parameters; only the vault, the storage and `fetch` are test doubles.
  */
+import { BADGE_SEEN_STORAGE_KEY, BADGE_STORAGE_KEY, readBadgeSyncPrivateRecord } from 'lib/badges/types';
 import { type ITransaction, ITransactionStatus } from 'lib/miden/db/types';
 import * as Repo from 'lib/miden/repo';
 import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
 import { MIDEN_NETWORK_NAME } from 'lib/miden-chain/networks-config';
+import { b64ToU8 } from 'lib/shared/helpers';
 import type { WalletAccount, WalletContact } from 'lib/shared/types';
 
+import { hashedEntryKey } from './crypto';
+import { BADGES_ENTRY_KEY, BADGE_PLAINTEXT_BUCKET_SMALL } from './features/badges';
 import { deleteBackupProfile, onBackupLock, restoreHistoryFromBackup, runBackupRefresh } from './refresh';
 import { getBackupSession } from './session';
 import { onBackupStorageCleared, readBackupState } from './state';
@@ -332,5 +336,109 @@ describe('two devices, one recovery phrase', () => {
       ['Bob', 'mtst1bob'],
       ['Alice', 'mtst1alice']
     ]);
+  });
+
+  it('restores earned badges, seen state, and Vault witnesses on another device and after re-import with constant-size ciphertext', async () => {
+    const a = device(PHRASE_A, [makeAccount('Main', 0)]);
+    const b = device(PHRASE_A, [makeAccount('Main', 0)]);
+    const txSend = 'a'.repeat(64);
+    const txSwap = 'b'.repeat(64);
+    await use(a);
+    await a.storage.set({ [BADGE_STORAGE_KEY]: ['first-send'], [BADGE_SEEN_STORAGE_KEY]: [] });
+    await a.vault.mergeBadgeSyncPrivateRecord({
+      witnesses: { 'first-send': { transactionIds: [txSend], verifiedAt: 1000 } }
+    });
+    await expect(runBackupRefresh('unlock')).resolves.toBe('updated');
+
+    const openedA = await getBackupSession();
+    if (!('session' in openedA)) throw new Error('Expected session A');
+    const hashedKey = hashedEntryKey(BADGES_ENTRY_KEY, openedA.session.storageKey);
+    const storedEntry = server.storedEntryOf(openedA.session.publicKey, 'badges', hashedKey);
+    expect(b64ToU8(storedEntry!.blob).byteLength).toBe(12 + BADGE_PLAINTEXT_BUCKET_SMALL + 16);
+
+    // Device B restores from the same 12-word recovery phrase with empty storage.
+    await use(b);
+    await expect(runBackupRefresh('unlock')).resolves.toBe('updated');
+    expect(b.storage.read(BADGE_STORAGE_KEY)).toEqual(['first-send']);
+    expect(b.storage.read(BADGE_SEEN_STORAGE_KEY)).toEqual([]);
+    expect(readBadgeSyncPrivateRecord(await b.vault.fetchBadgeSyncPrivateRecord()).witnesses['first-send']).toEqual({
+      transactionIds: [txSend],
+      verifiedAt: 1000
+    });
+
+    // Device B earns a second badge offline while Device A views first-send; both converge.
+    await b.storage.set({ [BADGE_STORAGE_KEY]: ['first-send', 'first-swap'], [BADGE_SEEN_STORAGE_KEY]: [] });
+    await b.vault.mergeBadgeSyncPrivateRecord({
+      witnesses: {
+        'first-swap': {
+          transactionIds: [txSwap],
+          swap: { orderId: '7', offeredFaucetId: 'coin-a', requestedFaucetId: 'coin-b' },
+          verifiedAt: 2000
+        }
+      }
+    });
+    await use(a);
+    await a.storage.set({ [BADGE_SEEN_STORAGE_KEY]: ['first-send'] });
+    await expect(runBackupRefresh('badges-open')).resolves.toBe('updated');
+
+    await use(b);
+    await expect(runBackupRefresh('badges-open')).resolves.toBe('updated');
+    expect(b.storage.read(BADGE_STORAGE_KEY)).toEqual(['first-send', 'first-swap']);
+    expect(b.storage.read(BADGE_SEEN_STORAGE_KEY)).toEqual(['first-send']);
+
+    // Device A wipes and re-imports the same recovery phrase: badges and witnesses return.
+    const aReimported = device(PHRASE_A, [makeAccount('Main', 0)]);
+    await use(aReimported);
+    await expect(runBackupRefresh('unlock')).resolves.toBe('updated');
+    expect(aReimported.storage.read(BADGE_STORAGE_KEY)).toEqual(['first-send', 'first-swap']);
+    expect(
+      readBadgeSyncPrivateRecord(await aReimported.vault.fetchBadgeSyncPrivateRecord()).witnesses['first-swap']
+    ).toMatchObject({ transactionIds: [txSwap] });
+  });
+
+  it('keeps unlock refresh working against an older server omitting the badges feature', async () => {
+    server.omitBadgesFeature = true;
+    const a = device(PHRASE_A, [makeAccount('Main', 0)], [contact('Alice', 'mtst1alice')]);
+    await use(a);
+    await a.storage.set({ [BADGE_STORAGE_KEY]: ['first-send'], [BADGE_SEEN_STORAGE_KEY]: [] });
+    await expect(runBackupRefresh('unlock')).resolves.toBe('unchanged');
+
+    const b = device(PHRASE_A, [makeAccount('Main', 0)]);
+    await use(b);
+    await expect(runBackupRefresh('unlock')).resolves.toBe('updated');
+    expect(b.vault.contactPairs()).toEqual([['Alice', 'mtst1alice']]);
+  });
+
+  it('does not wedge unlock refresh, profileEtag, or history flush when badge payload exceeds 3840 bytes', async () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    const txIds = Array.from({ length: 16 }, (_, i) => i.toString(16).padStart(64, '0'));
+    const a = device(
+      PHRASE_A,
+      [makeAccount('Main', 0)],
+      [contact('Alice', 'mtst1alice')],
+      [completedRow('a-over', 1_700_000_100)]
+    );
+    await use(a);
+    await a.storage.set({ [BADGE_STORAGE_KEY]: ['first-deposit', 'first-send', 'first-swap'] });
+    await a.vault.mergeBadgeSyncPrivateRecord({
+      witnesses: {
+        'first-deposit': { transactionIds: txIds, bridgeProvider: 'usdcx', verifiedAt: 100 },
+        'first-send': { transactionIds: txIds, verifiedAt: 200 },
+        'first-swap': {
+          transactionIds: txIds,
+          swap: { orderId: 'order-1', offeredFaucetId: 'faucet-a', requestedFaucetId: 'faucet-b' },
+          verifiedAt: 300
+        }
+      },
+      credentials: { largeCred: 'x'.repeat(1800) }
+    });
+
+    await expect(runBackupRefresh('unlock')).resolves.toBe('unchanged');
+    const pub = await publicKeyOf(a);
+    expect(server.entriesOf(pub, 'badges')).toHaveLength(0);
+    expect(server.entriesOf(pub, 'contacts')).toHaveLength(1);
+    expect(server.entriesOf(pub, 'history')).toHaveLength(1);
+    expect(readBackupState(a.storage.read('backup_state_v1'))?.profileEtag).not.toBeNull();
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('exceeds size cap'), expect.any(Error));
   });
 });

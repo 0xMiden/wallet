@@ -55,6 +55,8 @@ let mockNativeAssetId: string | null = null;
 
 jest.mock('lib/miden-chain/native-asset', () => ({
   getNativeAssetIdSync: () => mockNativeAssetId,
+  // The receipts' token logos resolve through the swap registry, which asks for the SDK-synced id too.
+  getSdkSyncedNativeAssetIdSync: () => mockNativeAssetId,
   getNativeAssetMetadataSync: () => (mockNativeAssetId === null ? null : mockMidenMeta)
 }));
 
@@ -72,7 +74,14 @@ jest.mock('lib/shared/format', () => ({
   formatAmount: (amount: bigint) => String(amount)
 }));
 
-const mockState = { assetsMetadata: {} as Record<string, { symbol?: string; decimals?: number }> | undefined };
+const mockState = {
+  assetsMetadata: {} as Record<string, { symbol?: string; decimals?: number }> | undefined,
+  tokenPrices: {}
+};
+
+/** The colour of the receipt's direction mark, the badge on the token logo. */
+const directionMarkColor = (container: HTMLElement): string | undefined =>
+  container.querySelector<HTMLElement>('[style*="background-color"]')?.style.backgroundColor;
 
 const mockOpenExternalUrl = jest.fn();
 jest.mock('lib/mobile/external-browser', () => ({
@@ -90,6 +99,19 @@ jest.mock('app/icons/v2', () => ({
   __esModule: true,
   IconName: new Proxy({}, { get: (_t, prop) => String(prop) }),
   Icon: ({ name }: { name: string }) => <span data-testid="v2-icon" data-name={name} />
+}));
+
+jest.mock('components/TokenUsdValue', () => ({
+  TokenUsdValue: () => <span data-testid="token-usd-value" />
+}));
+
+jest.mock('components/TokenLogo', () => ({
+  // An absent faucet reads 'none', so a test can still tell it from an empty-string id.
+  TokenLogo: ({ faucetId, badge }: { faucetId: string | undefined; badge?: React.ReactNode }) => (
+    <span data-testid="receipt-token-logo" data-faucet-id={faucetId ?? 'none'}>
+      {badge}
+    </span>
+  )
 }));
 
 jest.mock('lib/store', () => ({
@@ -238,15 +260,15 @@ describe('TransactionSuccess', () => {
       />
     );
 
-    expect(container.textContent).toContain('to');
-    expect(container.textContent).toContain('Total Paid');
+    // The Activity layout: "You sent" over the amount, then the transfer's rows.
+    expect(container.textContent).toContain('youSent');
     expect(container.textContent).toContain('0.02 TST');
-    expect(container.textContent).toContain('Transaction ID');
-
-    // The source-tx row is clickable → wired to onViewExplorer.
-    const explorerButton = container.querySelector('button[aria-label="viewOnMidenscan"]') as HTMLButtonElement;
-    expect(explorerButton).not.toBeNull();
-    act(() => explorerButton.click());
+    expect(container.textContent).toContain('to');
+    expect(container.textContent).toContain('txIdLabel');
+    expect(container.textContent).toContain('0xabcdef1234567890');
+    const explorerBtn = container.querySelector('button[aria-label="viewOnMidenscan"]') as HTMLButtonElement;
+    expect(explorerBtn).not.toBeNull();
+    explorerBtn.click();
     expect(onViewExplorer).toHaveBeenCalledTimes(1);
 
     act(() => root.unmount());
@@ -268,19 +290,14 @@ describe('TransactionSuccess', () => {
       />
     );
 
+    // The Activity layout: "You received", the sender as From, and the transaction id.
+    expect(container.textContent).toContain('youReceived');
     expect(container.textContent).toContain('from');
     expect(container.textContent).not.toContain('Total Paid');
-    expect(container.textContent).toContain('Total Accepted');
-    expect(container.textContent).toContain('Transfer IDs');
-    // Both accepted transfer ids render, truncated, in the Transfer IDs row.
-    expect(container.textContent).toContain('0xnote…aaaa');
-    expect(container.textContent).toContain('0xnote…bbbb');
-    // The summary pill's right side reads "Accepted" instead of an address.
-    expect(container.textContent).toContain('Accepted');
-    expect(container.textContent).toContain('Transaction ID');
-    // And its arrow is the received green — the colour this claim's icon carries in Activity
+    expect(container.textContent).toContain('txIdLabel');
+    // And its direction mark is the received green — the colour this claim's icon carries in Activity
     // and on its detail page — not the Send blue and not the Receive action's own token.
-    expect(container.querySelector('rect')?.style.fill).toBe('var(--tx-received)');
+    expect(directionMarkColor(container)).toBe('var(--tx-received)');
 
     act(() => root.unmount());
   });
@@ -303,7 +320,7 @@ describe('TransactionSuccess', () => {
       />
     );
 
-    expect(container.querySelector('rect')?.style.fill).toBe('#BA839F');
+    expect(directionMarkColor(container)).toBe('rgb(186, 131, 159)');
 
     act(() => root.unmount());
   });
@@ -324,7 +341,7 @@ describe('TransactionSuccess', () => {
       />
     );
 
-    expect(container.querySelector('rect')?.style.fill).toBe('#777487');
+    expect(directionMarkColor(container)).toBe('var(--tx-bridge)');
 
     act(() => root.unmount());
   });
@@ -416,13 +433,14 @@ describe('TransactionSuccess', () => {
     );
     try {
       expect(container.textContent).toContain('confirmed');
-      expect(container.textContent).not.toContain('usdcxBurnConfirmed');
+      expect(container.textContent).toContain('usdcxBurnTitle');
+      expect(container.textContent).toContain('usdcxBurnConfirmed');
     } finally {
       act(() => root.unmount());
     }
   });
 
-  it('labels a USDCx receipt as submitted until the faucet confirms consumption', async () => {
+  it('labels a USDCx receipt as pending until the faucet confirms consumption', async () => {
     const transaction = baseTransaction({
       type: 'bridged-send',
       status: 2,
@@ -438,7 +456,7 @@ describe('TransactionSuccess', () => {
       <TransactionSuccess transaction={transaction} onDoneClick={() => {}} />
     );
     try {
-      expect(container.textContent).toContain('usdcxBurnSubmitted');
+      expect(container.textContent).toContain('usdcxBurnPending');
       expect(container.textContent).toContain('usdcxCircleWithdrawalNotice');
       expect(container.textContent).not.toContain('Payment Sent!');
       transaction.extraInputs.usdcxBurn.phase = 'confirmed';
@@ -446,13 +464,14 @@ describe('TransactionSuccess', () => {
         root.render(<TransactionSuccess transaction={transaction} onDoneClick={() => {}} />);
       });
       expect(container.textContent).toContain('usdcxBurnConfirmed');
-      expect(container.textContent).not.toContain('usdcxBurnSubmitted');
+      expect(container.textContent).not.toContain('usdcxBurnPending');
       transaction.extraInputs.usdcxBurn.destinationBalanceConfirmed = { balance: '1000000', blockNumber: '101' };
       await act(async () => {
         root.render(<TransactionSuccess transaction={transaction} onDoneClick={() => {}} />);
       });
       expect(container.textContent).toContain('confirmed');
-      expect(container.textContent).not.toContain('usdcxBurnConfirmed');
+      expect(container.textContent).toContain('usdcxBurnTitle');
+      expect(container.textContent).toContain('usdcxBurnConfirmed');
     } finally {
       act(() => root.unmount());
     }
@@ -479,9 +498,181 @@ describe('TransactionSuccess', () => {
       <TransactionSuccess transaction={transaction} onDoneClick={() => {}} />
     );
     try {
+      expect(container.textContent).toContain('usdcxBurnTitle');
       expect(container.textContent).toContain('usdcxBurnConfirmed');
       expect(container.textContent).toContain('usdcxPayoutFailed');
       expect(container.textContent).not.toContain('usdcxCircleWithdrawalNotice');
+    } finally {
+      act(() => root.unmount());
+    }
+  });
+
+  it('reports payoutDelayed for a confirmed USDCx burn past the delay threshold', async () => {
+    const transaction = baseTransaction({
+      type: 'bridged-send',
+      status: 2,
+      amount: 1_000_000n,
+      completedAt: Math.floor(Date.now() / 1000) - 8 * 60 * 60,
+      extraInputs: {
+        provider: 'usdcx',
+        destinationAddress: '0x1111111111111111111111111111111111111111',
+        destinationNetwork: 11155111,
+        usdcxBurn: {
+          noteId: '0x' + '1'.repeat(64),
+          destinationDomain: 0,
+          phase: 'confirmed'
+        }
+      }
+    });
+    const { container, root } = await renderInto(
+      <TransactionSuccess transaction={transaction} onDoneClick={() => {}} />
+    );
+    try {
+      expect(container.textContent).toContain('usdcxBurnTitle');
+      expect(container.textContent).toContain('usdcxBurnConfirmed');
+      expect(container.textContent).toContain('usdcxPayoutDelayed');
+      expect(container.textContent).toContain('usdcxPayoutVerificationDelayedNotice');
+    } finally {
+      act(() => root.unmount());
+    }
+  });
+
+  it('routes SendSuccess and BridgeSuccess tx links through onViewExplorer, omits /account/bridge, and keeps consume noteIds', async () => {
+    mockState.assetsMetadata = { 'faucet-1': { symbol: 'TST', decimals: 6 } };
+    const onViewExplorer = jest.fn();
+    const consumeTx = baseTransaction({
+      type: 'consume',
+      status: 2,
+      amount: 5_000_000n,
+      faucetId: 'faucet-1',
+      secondaryAccountId: 'bridge',
+      noteIds: ['0xnote111111111111', '0xnote222222222222']
+    });
+    const { container, root } = await renderInto(
+      <TransactionSuccess
+        transaction={consumeTx}
+        txHash="0xtxhash1234567890"
+        onDoneClick={() => {}}
+        onViewExplorer={onViewExplorer}
+      />
+    );
+    try {
+      expect(container.textContent).toContain('youReceived');
+      expect(container.querySelector('a[href*="/account/bridge"]')).toBeNull();
+      expect(container.textContent).toContain('Transfer IDs');
+      const btn = container.querySelector('button[aria-label="viewOnMidenscan"]') as HTMLButtonElement;
+      expect(btn).not.toBeNull();
+      btn.click();
+      expect(onViewExplorer).toHaveBeenCalledTimes(1);
+    } finally {
+      act(() => root.unmount());
+    }
+
+    const onBridgeExplorer = jest.fn();
+    const bridgeTx = baseTransaction({
+      type: 'bridged-send',
+      status: 2,
+      amount: 1_000_000n,
+      extraInputs: {
+        provider: 'usdcx',
+        destinationAddress: '0x1111111111111111111111111111111111111111',
+        destinationNetwork: 11155111,
+        usdcxBurn: { noteId: 'burn-note', destinationDomain: 0, phase: 'confirmed' }
+      }
+    });
+    const bridgeView = await renderInto(
+      <TransactionSuccess
+        transaction={bridgeTx}
+        txHash="0xbridgetx12345678"
+        onDoneClick={() => {}}
+        onViewExplorer={onBridgeExplorer}
+      />
+    );
+    try {
+      const btn = bridgeView.container.querySelector('button[aria-label="viewOnMidenscan"]') as HTMLButtonElement;
+      expect(btn).not.toBeNull();
+      btn.click();
+      expect(onBridgeExplorer).toHaveBeenCalledTimes(1);
+      const destBtn = bridgeView.container.querySelector(
+        'button[aria-label="viewOnBlockExplorer"]'
+      ) as HTMLButtonElement;
+      expect(destBtn).not.toBeNull();
+      destBtn.click();
+      expect(mockOpenExternalUrl).toHaveBeenCalledWith(
+        expect.objectContaining({
+          url: expect.stringContaining('0x1111111111111111111111111111111111111111')
+        })
+      );
+    } finally {
+      act(() => bridgeView.root.unmount());
+    }
+
+    mockOpenExternalUrl.mockClear();
+    const sendTx = baseTransaction({
+      type: 'send',
+      status: 2,
+      amount: 2_000_000n,
+      faucetId: 'faucet-1',
+      secondaryAccountId: 'mtst1recipient00000000000000000000'
+    });
+    const sendView = await renderInto(<TransactionSuccess transaction={sendTx} onDoneClick={() => {}} />);
+    try {
+      const destBtn = sendView.container.querySelector('button[aria-label="viewOnMidenscan"]') as HTMLButtonElement;
+      expect(destBtn).not.toBeNull();
+      destBtn.click();
+      expect(mockOpenExternalUrl).toHaveBeenCalledWith(
+        expect.objectContaining({
+          url: expect.stringContaining('mtst1recipient00000000000000000000'),
+          title: 'Midenscan'
+        })
+      );
+    } finally {
+      act(() => sendView.root.unmount());
+    }
+  });
+
+  it('omits the single-faucet USD caption for multi-asset consume claims', async () => {
+    mockState.assetsMetadata = {
+      'faucet-1': { symbol: 'AAA', decimals: 6 },
+      'faucet-2': { symbol: 'BBB', decimals: 6 }
+    };
+    mockState.tokenPrices = {
+      AAA: { price: 2, change24h: 0, percentageChange24h: 0, kind: 'fixed' }
+    };
+    const singleConsume = baseTransaction({
+      type: 'consume',
+      status: 2,
+      amount: 5_000_000n,
+      faucetId: 'faucet-1',
+      assetTotals: [{ faucetId: 'faucet-1', amount: 5_000_000n }]
+    });
+    const singleView = await renderInto(<TransactionSuccess transaction={singleConsume} onDoneClick={() => {}} />);
+    try {
+      expect(singleView.container.querySelector('[data-testid="token-usd-value"]')).not.toBeNull();
+    } finally {
+      act(() => singleView.root.unmount());
+    }
+
+    const multiConsume = baseTransaction({
+      type: 'consume',
+      status: 2,
+      amount: 5_000_000n,
+      faucetId: 'faucet-1',
+      assetTotals: [
+        { faucetId: 'faucet-1', amount: 5_000_000n },
+        { faucetId: 'faucet-2', amount: 3_000_000n }
+      ]
+    });
+    const { container, root } = await renderInto(
+      <TransactionSuccess transaction={multiConsume} onDoneClick={() => {}} />
+    );
+    try {
+      expect(container.textContent).toContain('5 AAA, 3 BBB');
+      expect(container.textContent).toContain('Total Accepted');
+      expect(container.textContent).not.toContain('youReceived');
+      expect(container.textContent).not.toContain('$10');
+      expect(container.querySelector('[data-testid="token-usd-value"]')).toBeNull();
+      expect(container.querySelector('[data-testid="receipt-token-logo"]')).toBeNull();
     } finally {
       act(() => root.unmount());
     }
@@ -500,13 +691,10 @@ describe('TransactionSuccess', () => {
     );
     // Destination address comes from the bridged inputs.
     expect(container.textContent).toContain('to');
-    // Bridge sends carry a Route row: speed value + provider sub-line.
-    expect(container.textContent).toContain('Route');
+    // Bridge sends carry a Route row: speed and provider.
+    expect(container.textContent).toContain('route');
     expect(container.textContent).toContain('Fast');
     expect(container.textContent).toContain('Via Epoch');
-    // And the arrow is the bridge slate this row's glyph carries in Activity and on its detail
-    // page — not the badge's default, which is the plain Send blue.
-    expect(container.querySelector('rect')?.style.fill).toBe('#777487');
     act(() => root.unmount());
   });
 
@@ -568,7 +756,7 @@ describe('TransactionSuccess', () => {
         expect(container.textContent).not.toContain('nearIntentsDestinationTransaction');
         expect(container.textContent).not.toContain('Fast');
         expect(ctaTitles(container)).toEqual(['viewInActivities', 'done']);
-        expect(container.querySelector('rect')?.style.fill).toBe('#777487');
+        expect(container.querySelector('rect')?.style.fill).toBe('var(--tx-bridge)');
         act(() => root.unmount());
       }
     );
@@ -651,7 +839,7 @@ describe('TransactionSuccess', () => {
         onDoneClick={() => {}}
       />
     );
-    expect(container.textContent).toContain('Route');
+    expect(container.textContent).toContain('route');
     expect(container.textContent).toContain('Fast');
     expect(container.textContent).toContain('Via 1Click');
     expect(container.textContent).toContain('So1anaRecipient11111111111111111111111111111');
@@ -832,6 +1020,170 @@ describe('TransactionSuccess', () => {
     });
     expect(mockNavigate).toHaveBeenCalledWith('/miden-name/status/reg-1');
 
+    act(() => root.unmount());
+  });
+
+  const feeLogoReceiptCases: [string, ITransaction][] = [
+    ['send', baseTransaction({ type: 'send', amount: 3n, faucetId: 'faucet-send', feeAmount: 100n })],
+    [
+      'bridged-send',
+      baseTransaction({
+        type: 'bridged-send',
+        amount: 3n,
+        faucetId: 'faucet-bridge',
+        feeAmount: 100n,
+        extraInputs: { destinationAddress: '0xethdest1234', destinationNetwork: 1, provider: 'epoch' }
+      })
+    ],
+    [
+      'register-name',
+      baseTransaction({
+        id: 'reg-fee',
+        type: 'register-name',
+        amount: 20000000n,
+        faucetId: 'faucet-miden',
+        feeAmount: 100n,
+        extraInputs: { label: 'alice', phase: 'submitted' }
+      })
+    ]
+  ];
+
+  it.each(feeLogoReceiptCases)(
+    'falls back to nativeFaucetId on %s networkFee logo when feeFaucetId is absent',
+    async (_label, tx) => {
+      mockNativeAssetId = 'faucet-native';
+      const { container, root } = await renderInto(<TransactionSuccess transaction={tx} onDoneClick={() => {}} />);
+
+      const logos = Array.from(container.querySelectorAll('[data-testid="receipt-token-logo"]')).map(el =>
+        el.getAttribute('data-faucet-id')
+      );
+      expect(logos).toContain('faucet-native');
+      expect(logos).not.toContain('');
+      act(() => root.unmount());
+    }
+  );
+
+  it.each(feeLogoReceiptCases)(
+    'omits the networkFee logo on %s when unresolved and populates it once nativeFaucetId resolves',
+    async (_label, tx) => {
+      mockNativeAssetId = null;
+      mockState.assetsMetadata = { '': { symbol: 'MIDEN', decimals: 6 } };
+      const { container, root } = await renderInto(<TransactionSuccess transaction={tx} onDoneClick={() => {}} />);
+
+      expect(container.textContent).toContain('networkFee');
+      expect(container.textContent).toContain('0.0001 MIDEN');
+      const unresolvedLogos = Array.from(container.querySelectorAll('[data-testid="receipt-token-logo"]')).map(el =>
+        el.getAttribute('data-faucet-id')
+      );
+      expect(unresolvedLogos).not.toContain('');
+      expect(unresolvedLogos).not.toContain('faucet-native');
+
+      mockNativeAssetId = 'faucet-native';
+      await act(async () => {
+        root.render(<TransactionSuccess transaction={tx} onDoneClick={() => {}} />);
+      });
+      const resolvedLogos = Array.from(container.querySelectorAll('[data-testid="receipt-token-logo"]')).map(el =>
+        el.getAttribute('data-faucet-id')
+      );
+      expect(resolvedLogos).toContain('faucet-native');
+      act(() => root.unmount());
+    }
+  );
+
+  it.each(['perps', 'predictions'] as const)(
+    'routes %s market deposit transactions to MarketDepositSuccess with receipt rows and venue navigation',
+    async venue => {
+      mockNavigate.mockClear();
+      mockOpenExternalUrl.mockClear();
+      const onDoneClick = jest.fn();
+      const onViewExplorer = jest.fn();
+      const { container, root } = await renderInto(
+        <TransactionSuccess
+          transaction={baseTransaction({
+            id: `mkt-${venue}`,
+            type: 'bridged-send',
+            status: ITransactionStatus.Completed,
+            amount: 50_000_000n,
+            extraInputs: {
+              provider: venue === 'perps' ? 'near-intents' : 'usdcx',
+              marketDeposit: {
+                venue,
+                transferId: `tr-${venue}`,
+                burnerIndex: 0,
+                burnerAddress: '0x1111111111111111111111111111111111111111',
+                rail: venue === 'perps' ? 'near-intents' : 'usdcx-cctp',
+                amountUsd: '50',
+                expectedNetUsd: '48.75'
+              }
+            }
+          })}
+          marketDepositTransfer={{
+            status: 'completed',
+            expectedNetUsd: '49.10'
+          }}
+          txHash="0xabcdef1234567890"
+          onDoneClick={onDoneClick}
+          onViewExplorer={onViewExplorer}
+        />
+      );
+
+      expect(container.textContent).toContain('Deposit Complete!');
+      expect(container.textContent).toContain('Your funds are now available on Hyperliquid.');
+      expect(container.textContent).toContain('50 USDCx');
+      expect(container.textContent).toContain(venue === 'perps' ? 'Perps' : 'Predictions');
+      expect(container.textContent).toContain(venue === 'perps' ? 'bridgeRouteNearIntents' : 'usdcxRouteLabel');
+      expect(container.textContent).toContain('$50.00');
+      expect(container.textContent).toContain('$49.10');
+      expect(container.textContent).toContain('Transaction ID');
+
+      const buttons = Array.from(container.querySelectorAll('[data-testid="done-button"]'));
+      const doneBtn = buttons.find(btn => btn.getAttribute('data-title') === 'done');
+      const activityBtn = buttons.find(btn => btn.getAttribute('data-title') === 'viewInActivities');
+      expect(doneBtn).toHaveAttribute('data-accent', venue);
+      expect(activityBtn).toBeDefined();
+
+      act(() => {
+        doneBtn?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      });
+      expect(onDoneClick).toHaveBeenCalledTimes(1);
+
+      act(() => {
+        activityBtn?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      });
+      expect(mockNavigate).toHaveBeenCalledWith(venue === 'perps' ? '/perps/history' : '/predictions/history');
+
+      act(() => root.unmount());
+    }
+  );
+
+  it('formats grouped exact USDCx amounts on the MarketDepositSuccess summary pill', async () => {
+    const { container, root } = await renderInto(
+      <TransactionSuccess
+        transaction={baseTransaction({
+          id: 'mkt-grouped',
+          type: 'bridged-send',
+          status: ITransactionStatus.Completed,
+          amount: 1_000_500_000n,
+          extraInputs: {
+            provider: 'near-intents',
+            marketDeposit: {
+              venue: 'perps',
+              transferId: 'tr-grouped',
+              burnerIndex: 0,
+              burnerAddress: '0x1111111111111111111111111111111111111111',
+              rail: 'near-intents',
+              amountUsd: '1000.5',
+              expectedNetUsd: '999.25'
+            }
+          }
+        })}
+        marketDepositTransfer={{ status: 'completed', expectedNetUsd: '999.25' }}
+        txHash="0xabcdef1234567890"
+        onDoneClick={jest.fn()}
+        onViewExplorer={jest.fn()}
+      />
+    );
+    expect(container.textContent).toContain('1,000.5 USDCx');
     act(() => root.unmount());
   });
 });

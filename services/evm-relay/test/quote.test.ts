@@ -25,6 +25,9 @@ import {
   type Harness
 } from './harness';
 import {
+  CALIBUR_ABI,
+  RELAY_NONCE_KEY,
+  STANDARD_NONCE_KEY,
   batchNonceOf,
   batchTypedData,
   buildFeeCall,
@@ -134,7 +137,16 @@ describe('POST /v1/quote', () => {
     const calibration = decodeFunctionData({ abi: SELF_EXECUTE_ABI, data: read?.call.calibration.selfData ?? '0x' });
     expect(calibration.args[0].calls).toHaveLength(0);
     expect(read?.chainId).toBe(8453);
-    expect(read?.call).toMatchObject({ evmAddress: EVM, relayer: TEST_EXECUTOR, data, feeToken: USDC });
+    expect(read?.call).toMatchObject({
+      evmAddress: EVM,
+      relayer: TEST_EXECUTOR,
+      data,
+      feeToken: USDC,
+      authorization: null
+    });
+    const l1Decoded = decodeFunctionData({ abi: CALIBUR_ABI, data: read?.call.l1FeeData ?? '0x' });
+    if (l1Decoded.functionName !== 'execute') throw new Error('Expected signed execute l1FeeData');
+    expect(l1Decoded.args[0].nonce).toBe(batchNonceOf(0n, RELAY_NONCE_KEY));
     const decoded = decodeFunctionData({ abi: SELF_EXECUTE_ABI, data: read?.call.data ?? '0x' });
     const last = decoded.args[0].calls[2];
     expect(last?.to.toLowerCase()).toBe(USDC);
@@ -164,6 +176,17 @@ describe('POST /v1/quote', () => {
     harness.reader.quote = quoteState({ delegated });
     const body = await bodyOf(await postQuote(harness, quoteBody(extra)));
     expect(body.gas).toBe(expected(harness, CALLS, USDC, authorization).gas.toString());
+    expect(harness.reader.quoteCalls[0]?.call.authorization).toBe(extra.authorization ?? null);
+  });
+
+  it('forwards nonceKey into QuoteCall and l1FeeData', async () => {
+    const harness = harnessFor();
+    expect((await postQuote(harness, quoteBody({ nonceKey: STANDARD_NONCE_KEY.toString() }))).status).toBe(200);
+    const call = harness.reader.quoteCalls[0]?.call;
+    expect(call?.nonceKey).toBe(STANDARD_NONCE_KEY);
+    const l1Decoded = decodeFunctionData({ abi: CALIBUR_ABI, data: call?.l1FeeData ?? '0x' });
+    if (l1Decoded.functionName !== 'execute') throw new Error('Expected signed execute l1FeeData');
+    expect(l1Decoded.args[0].nonce).toBe(batchNonceOf(0n, STANDARD_NONCE_KEY));
   });
 
   it('answers 400 fee_not_needed in sponsor mode and reads nothing', async () => {
@@ -194,7 +217,7 @@ describe('POST /v1/quote', () => {
     ['no evmAddress', without('evmAddress'), 400, 'invalid_request'],
     ['an unknown field', quoteBody({ deadline: 1 }), 400, 'invalid_request'],
     ['no call', quoteBody({ calls: [] }), 400, 'invalid_request'],
-    ['8 calls', quoteBody({ calls: wire(Array.from({ length: 8 }, () => BRIDGE_CALL)) }), 400, 'invalid_request'],
+    ['16 calls', quoteBody({ calls: wire(Array.from({ length: 16 }, () => BRIDGE_CALL)) }), 400, 'invalid_request'],
     ['a call with a bad value', quoteBody({ calls: [{ ...wire(CALLS)[0], value: '-1' }] }), 400, 'invalid_request'],
     ['a string authorization', quoteBody({ authorization: 'yes' }), 400, 'invalid_request'],
     ['a bad feeToken', quoteBody({ feeToken: '0x12' }), 400, 'invalid_request'],
@@ -208,9 +231,9 @@ describe('POST /v1/quote', () => {
     expect(harness.readLimit.keys).toEqual(['read:203.0.113.7']);
   });
 
-  it('accepts 7 calls', async () => {
-    const seven = quoteBody({ calls: wire(Array.from({ length: 7 }, () => BRIDGE_CALL)) });
-    expect((await postQuote(harnessFor(), seven)).status).toBe(200);
+  it('accepts 15 calls', async () => {
+    const fifteen = quoteBody({ calls: wire(Array.from({ length: 15 }, () => BRIDGE_CALL)) });
+    expect((await postQuote(harnessFor(), fifteen)).status).toBe(200);
   });
 
   it('applies the target rule to the calls of the request, not to the fee call', async () => {
@@ -225,6 +248,60 @@ describe('POST /v1/quote', () => {
     harness.reader.quote = quoteState({ batchEstimate: null });
     await expectError(await postQuote(harness, quoteBody()), 409, 'simulation_failed');
     expect(harness.prices.requests).toEqual([]);
+  });
+
+  it('answers 503 relayer_unfunded on both routes when the relayer cannot pay the quote gas', async () => {
+    const log = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      const harness = harnessFor();
+      const funded = await bodyOf(await postQuote(harness, quoteBody()));
+      if (typeof funded.gas !== 'string') throw new Error('The quote failed');
+      // The cost is the quote gas at 2.1 gwei (twice the base fee plus the priority fee); one wei less is not enough.
+      const cost = BigInt(funded.gas) * 2_100_000_000n;
+      const estimateRequest = { method: 'POST', body: JSON.stringify(quoteBody()), headers: CALLER };
+
+      harness.reader.quote = quoteState({ relayerBalance: cost - 1n });
+      harness.prices.requests.length = 0;
+      await expectError(await postQuote(harness, quoteBody()), 503, 'relayer_unfunded');
+      await expectError(await send(harness, '/v1/estimate', estimateRequest), 503, 'relayer_unfunded');
+      const line = 'evm-relay: the relayer account cannot pay the gas on chain 8453.';
+      expect(log.mock.calls).toEqual([[line], [line]]);
+      // The refusal comes before the price read.
+      expect(harness.prices.requests).toEqual([]);
+
+      harness.reader.quote = quoteState({ relayerBalance: cost });
+      expect((await postQuote(harness, quoteBody())).status).toBe(200);
+      expect((await send(harness, '/v1/estimate', estimateRequest)).status).toBe(200);
+    } finally {
+      log.mockRestore();
+    }
+  });
+
+  it('answers 503 relayer_unfunded, not simulation_failed, when the batch reverts and the relayer cannot pay', async () => {
+    const log = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      const harness = harnessFor();
+      const estimateRequest = { method: 'POST', body: JSON.stringify(quoteBody()), headers: CALLER };
+      // The lower bound of the gas of a batch is the signed calibration estimate, at 2.1 gwei (twice the base fee plus
+      // the priority fee). A relayer with one wei less cannot pay any batch, so a batch that reverts in the simulation
+      // (it runs as the relayer on the estimate route) says nothing about the calls.
+      const least = quoteState().calibration.signed * 2_100_000_000n;
+
+      harness.reader.quote = quoteState({ batchEstimate: null, relayerBalance: least - 1n });
+      await expectError(await postQuote(harness, quoteBody()), 503, 'relayer_unfunded');
+      await expectError(await send(harness, '/v1/estimate', estimateRequest), 503, 'relayer_unfunded');
+      const line = 'evm-relay: the relayer account cannot pay the gas on chain 8453.';
+      expect(log.mock.calls).toEqual([[line], [line]]);
+      expect(harness.prices.requests).toEqual([]);
+
+      // A relayer that can pay the lower bound: the revert is the one of the calls.
+      harness.reader.quote = quoteState({ batchEstimate: null, relayerBalance: least });
+      await expectError(await postQuote(harness, quoteBody()), 409, 'simulation_failed');
+      await expectError(await send(harness, '/v1/estimate', estimateRequest), 409, 'simulation_failed');
+      expect(log.mock.calls).toHaveLength(2);
+    } finally {
+      log.mockRestore();
+    }
   });
 
   it('answers 503 price_unavailable when no price is available', async () => {
@@ -275,7 +352,7 @@ describe('POST /v1/estimate', () => {
 
   it('estimates a batch that the deposit address cannot pay, as the relayer, and answers no quote terms', async () => {
     const harness = harnessFor();
-    // The deposit address holds no funds yet: its own simulation reverts. The relayer holds the fee tokens.
+    // The deposit address holds no funds yet: its own simulation reverts. The relayer simulates the batch via overrides.
     harness.reader.batchEstimates.set(EVM, null);
     harness.reader.batchEstimates.set(TEST_EXECUTOR, 150_000n);
     await expectError(await postQuote(harness, quoteBody()), 409, 'simulation_failed');
@@ -366,7 +443,7 @@ describe('POST /v1/estimate', () => {
   it.each<[string, unknown, number, string]>([
     ['an empty body', {}, 400, 'invalid_request'],
     ['an unknown field', quoteBody({ sequence: '7' }), 400, 'invalid_request'],
-    ['8 calls', quoteBody({ calls: wire(Array.from({ length: 8 }, () => BRIDGE_CALL)) }), 400, 'invalid_request'],
+    ['16 calls', quoteBody({ calls: wire(Array.from({ length: 16 }, () => BRIDGE_CALL)) }), 400, 'invalid_request'],
     ['a string authorization', quoteBody({ authorization: 'yes' }), 400, 'invalid_request'],
     ['the relayer as evmAddress', quoteBody({ evmAddress: TEST_EXECUTOR }), 400, 'invalid_request'],
     ['an unknown chain', quoteBody({ chainId: 10 }), 400, 'unsupported_chain'],
@@ -549,7 +626,7 @@ describe('a quote and the relay of the same batch', () => {
   );
 
   it.each(scenarios)(
-    'accepts the quoted fee for $name up to the last estimate that the margins cover, and refuses one more',
+    'accepts the quoted fee for $name up to the last estimate within the gas allowance, and refuses one more',
     async scenario => {
       // The signed estimate can be up to the quote gas times 115 / 95.
       const limit = (quoteGas: bigint): bigint => (quoteGas * 115n) / 95n;

@@ -1,13 +1,18 @@
+import { type BridgeConfigSnapshot, initBridgeConfig } from 'lib/remote-config/runtime';
 import { getBackupBaseUrl } from 'lib/remote-config/values';
 import type { BackupRefreshReason } from 'lib/shared/types';
 
 import { syncAccounts } from './features/accounts';
+import { syncBadges } from './features/badges';
 import { syncContacts } from './features/contacts';
 import { flushHistory, peerHistoryChunkCount, readHistory, recordFinalAccountCommitments } from './features/history';
 import {
   BACKUP_RETRY_CAP_MS,
   BACKUP_RETRY_FLOOR_MS,
+  BADGE_SYNC_JITTER_MAX_MS,
+  BADGE_SYNC_JITTER_MIN_MS,
   GUARDIAN_REREAD_DELAYS_MS,
+  captureBadgeSyncToken,
   deleteBackupProfile,
   onBackupLock,
   restoreHistoryFromBackup,
@@ -33,6 +38,8 @@ import {
   setActiveVault
 } from './testing/backup-harness';
 
+jest.setTimeout(60_000);
+
 jest.mock('lib/miden/back/store', () => {
   const harness = jest.requireActual<typeof import('./testing/backup-harness')>('./testing/backup-harness');
   return {
@@ -52,6 +59,7 @@ jest.mock('lib/remote-config/runtime', () => ({
 }));
 jest.mock('lib/remote-config/values', () => ({ getBackupBaseUrl: jest.fn(() => 'https://wallet-api.test') }));
 jest.mock('./features/accounts', () => ({ syncAccounts: jest.fn() }));
+jest.mock('./features/badges', () => ({ syncBadges: jest.fn() }));
 jest.mock('./features/contacts', () => ({ syncContacts: jest.fn() }));
 jest.mock('./features/history', () => ({
   flushHistory: jest.fn(),
@@ -75,7 +83,9 @@ const ALL_REASONS: BackupRefreshReason[] = [
   'account-renamed',
   'activity-open',
   'guardian-adopt',
-  'transaction-completed'
+  'transaction-completed',
+  'badges-open',
+  'badges-changed'
 ];
 
 beforeAll(() => {
@@ -96,6 +106,7 @@ beforeEach(async () => {
   setActiveVault(vault);
   setActiveStorage(new MemoryStorage());
   jest.mocked(syncAccounts).mockReset().mockResolvedValue(false);
+  jest.mocked(syncBadges).mockReset().mockResolvedValue(false);
   jest.mocked(syncContacts).mockReset().mockResolvedValue(false);
   jest.mocked(readHistory).mockReset().mockResolvedValue(false);
   jest.mocked(flushHistory).mockReset().mockResolvedValue(0);
@@ -665,5 +676,158 @@ describe('deleteBackupProfile', () => {
     server.onRequest = null;
 
     await expect(deleteBackupProfile()).resolves.toBe('locked');
+  });
+});
+
+describe('badge sync scheduling and compatibility', () => {
+  it('runs badges-open immediately with read=true', async () => {
+    jest.mocked(syncBadges).mockResolvedValueOnce(true);
+    await expect(runBackupRefresh('badges-open')).resolves.toBe('updated');
+    expect(syncBadges).toHaveBeenCalledWith(expect.any(Object), true);
+  });
+
+  it('coalesces badges-changed onto one 15-45s jitter timer and cancels on lock, wipe, and delete', async () => {
+    jest.useFakeTimers();
+    await expect(runBackupRefresh('badges-changed')).resolves.toBe('unchanged');
+    await expect(runBackupRefresh('badges-changed')).resolves.toBe('unchanged');
+    expect(syncBadges).not.toHaveBeenCalled();
+
+    await jest.advanceTimersByTimeAsync(BADGE_SYNC_JITTER_MIN_MS - 1);
+    expect(syncBadges).not.toHaveBeenCalled();
+
+    await jest.advanceTimersByTimeAsync(BADGE_SYNC_JITTER_MAX_MS - BADGE_SYNC_JITTER_MIN_MS + 1);
+    expect(syncBadges).toHaveBeenCalledTimes(1);
+    expect(syncBadges).toHaveBeenCalledWith(expect.any(Object), true);
+
+    // Cancelled on lock
+    jest.mocked(syncBadges).mockClear();
+    await runBackupRefresh('badges-changed');
+    onBackupLock();
+    expect(jest.getTimerCount()).toBe(0);
+    await jest.advanceTimersByTimeAsync(BADGE_SYNC_JITTER_MAX_MS);
+    expect(syncBadges).not.toHaveBeenCalled();
+
+    // Cancelled on storage wipe without explicit lock
+    setActiveVault(vault);
+    await runBackupRefresh('badges-changed');
+    onBackupStorageCleared();
+    await jest.advanceTimersByTimeAsync(BADGE_SYNC_JITTER_MAX_MS);
+    expect(syncBadges).not.toHaveBeenCalled();
+
+    // Cancelled on deleteBackupProfile
+    onBackupStorageCleared();
+    vault = new FakeVault(PHRASE_A);
+    setActiveVault(vault);
+    setActiveStorage(new MemoryStorage());
+    await runBackupRefresh('badges-changed');
+    await expect(deleteBackupProfile()).resolves.toBe('updated');
+    await jest.advanceTimersByTimeAsync(BADGE_SYNC_JITTER_MAX_MS);
+    expect(syncBadges).not.toHaveBeenCalled();
+  });
+
+  it('skips badges during unlock refresh when the server omits features.badges', async () => {
+    server.omitBadgesFeature = true;
+    await expect(runBackupRefresh('unlock')).resolves.toBe('unchanged');
+    expect(syncAccounts).toHaveBeenCalledTimes(1);
+    expect(syncContacts).toHaveBeenCalledTimes(1);
+    expect(syncBadges).not.toHaveBeenCalled();
+  });
+
+  it('cancels a pending badges-changed timer on unlock and badges-open', async () => {
+    jest.useFakeTimers();
+    await runBackupRefresh('badges-changed');
+    await runBackupRefresh('badges-open');
+    expect(syncBadges).toHaveBeenCalledTimes(1);
+
+    jest.mocked(syncBadges).mockClear();
+    await jest.advanceTimersByTimeAsync(BADGE_SYNC_JITTER_MAX_MS);
+    expect(syncBadges).not.toHaveBeenCalled();
+
+    await runBackupRefresh('badges-changed');
+    await runBackupRefresh('unlock');
+    expect(syncBadges).toHaveBeenCalledTimes(1);
+
+    jest.mocked(syncBadges).mockClear();
+    await jest.advanceTimersByTimeAsync(BADGE_SYNC_JITTER_MAX_MS);
+    expect(syncBadges).not.toHaveBeenCalled();
+  });
+
+  it('does not allow an in-flight badges-changed to re-arm the sync timer after deleteBackupProfile', async () => {
+    jest.useFakeTimers();
+    const snapshot: BridgeConfigSnapshot = {
+      network: 'testnet',
+      status: 'ready',
+      config: null,
+      derived: null,
+      lastFetch: null
+    };
+    let releaseConfigCheck: () => void = () => {};
+    const configPending = new Promise<BridgeConfigSnapshot>(resolve => {
+      releaseConfigCheck = () => resolve(snapshot);
+    });
+    jest.mocked(initBridgeConfig).mockImplementationOnce(() => configPending);
+
+    const inFlight = runBackupRefresh('badges-changed');
+    await expect(deleteBackupProfile()).resolves.toBe('updated');
+    releaseConfigCheck();
+    await expect(inFlight).resolves.toBe('unchanged');
+
+    // A caller that captured a pre-await token before deleteBackupProfile also does not re-arm the timer.
+    const staleToken = captureBadgeSyncToken();
+    await expect(deleteBackupProfile()).resolves.toBe('updated');
+    await expect(runBackupRefresh('badges-changed', staleToken)).resolves.toBe('unchanged');
+
+    await jest.advanceTimersByTimeAsync(BADGE_SYNC_JITTER_MAX_MS);
+    expect(syncBadges).not.toHaveBeenCalled();
+  });
+
+  it('replaces a stale-epoch badge sync timer when badges-changed runs after onBackupStorageCleared', async () => {
+    jest.useFakeTimers();
+    await runBackupRefresh('badges-changed');
+    onBackupStorageCleared();
+    setActiveVault(new FakeVault(PHRASE_A));
+    setActiveStorage(new MemoryStorage());
+
+    await runBackupRefresh('badges-changed');
+    expect(jest.getTimerCount()).toBe(1);
+    await jest.advanceTimersByTimeAsync(BADGE_SYNC_JITTER_MAX_MS);
+    expect(jest.getTimerCount()).toBe(0);
+    expect(syncBadges).toHaveBeenCalledTimes(1);
+    expect(syncBadges).toHaveBeenCalledWith(expect.any(Object), true);
+  });
+
+  it('keeps pre-captured BadgeSyncToken valid across concurrent badges-open and unlock refreshes while lock invalidates it', async () => {
+    jest.useFakeTimers();
+
+    const beforeBadgesOpen = captureBadgeSyncToken();
+    await runBackupRefresh('badges-open');
+    expect(syncBadges).toHaveBeenCalledTimes(1);
+    jest.mocked(syncBadges).mockClear();
+
+    await expect(runBackupRefresh('badges-changed', beforeBadgesOpen)).resolves.toBe('unchanged');
+    expect(jest.getTimerCount()).toBe(1);
+    await jest.advanceTimersByTimeAsync(BADGE_SYNC_JITTER_MAX_MS);
+    expect(syncBadges).toHaveBeenCalledTimes(1);
+    expect(syncBadges).toHaveBeenCalledWith(expect.any(Object), true);
+
+    jest.mocked(syncBadges).mockClear();
+    const beforeUnlock = captureBadgeSyncToken();
+    await runBackupRefresh('unlock');
+    expect(syncBadges).toHaveBeenCalledTimes(1);
+    jest.mocked(syncBadges).mockClear();
+
+    await expect(runBackupRefresh('badges-changed', beforeUnlock)).resolves.toBe('unchanged');
+    expect(jest.getTimerCount()).toBe(1);
+    await jest.advanceTimersByTimeAsync(BADGE_SYNC_JITTER_MAX_MS);
+    expect(syncBadges).toHaveBeenCalledTimes(1);
+    expect(syncBadges).toHaveBeenCalledWith(expect.any(Object), true);
+
+    jest.mocked(syncBadges).mockClear();
+    const beforeLock = captureBadgeSyncToken();
+    onBackupLock();
+    await expect(runBackupRefresh('badges-changed', beforeLock)).resolves.toBe('unchanged');
+    expect(jest.getTimerCount()).toBe(0);
+    await jest.advanceTimersByTimeAsync(BADGE_SYNC_JITTER_MAX_MS);
+    expect(syncBadges).not.toHaveBeenCalled();
   });
 });

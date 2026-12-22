@@ -172,6 +172,62 @@ export async function verifyUnstartedEpochForward(
     throw new Error('Original Epoch intent is registered or its unused outcome is unknown');
 }
 
+export async function verifyReclaimedEpochCollateral(
+  wallet: GuardianAwareWalletPage,
+  state: MainnetEpochCheckpoint
+): Promise<void> {
+  if (
+    state.sourceRunId !== '49884307688' ||
+    state.authorizationRunId !== '49884307688' ||
+    state.phase !== 'recovery-required' ||
+    state.forwardNoteId !== '0x8b0783d36fb005a1abab9b56ae21b5673f705e4f149f478c926987cebcfca052' ||
+    state.forwardMidenTxId !== '0x8d4dd1ed9cef5f37f22871c1eacaf28a517c1ac5f620ca4f391dbbb9dbba893e' ||
+    state.principal !== '1000421' ||
+    state.forwardAuthority?.reclaimHeight !== 1819577 ||
+    state.forwardReceived ||
+    state.forwardEvmTxHash ||
+    state.reverseNonce !== undefined ||
+    state.reverseAuthority ||
+    state.transactions?.length ||
+    state.consumeAuthority ||
+    state.returnMidenTxId ||
+    state.returnNoteId ||
+    state.reverseReceived ||
+    state.paidMidenFees !== '133' ||
+    state.paidEvmFees !== '0'
+  )
+    throw new Error('Reclaimed Epoch collateral checkpoint does not match pinned run 49884307688');
+  if ((await wallet.getAccountAddress()) !== state.account)
+    throw new Error('Epoch recovery Guardian account changed');
+  const provider = epochReadOnlyProvider(state.allocatorUrl, state.virtualChainId, state.evm.account);
+  const status = await provider.sdk.getIntentStatus(provider.config, state.evm.account, state.forwardNonce);
+  if (!Array.isArray(status) || status.length !== 0)
+    throw new Error('Original Epoch intent is registered or its unused outcome is unknown');
+  const rpc = new RpcClient(new Endpoint(getEnvironmentConfig().rpcUrl));
+  const notes = await withRpcTimeout(
+    () => rpc.getNotesById([NoteId.fromHex(state.forwardNoteId!)]),
+    'Epoch reclaimed collateral note',
+    { retries: 0 }
+  );
+  if (
+    notes.length !== 1 ||
+    notes[0]?.noteId.toString() !== state.forwardNoteId ||
+    notes[0].metadata.sender().toString() !== state.accountHex ||
+    notes[0].inclusionProof.location().blockNum() !== 1813385
+  )
+    throw new Error('Epoch reclaimed collateral note does not match on-chain inclusion evidence');
+  const nullifier = notes[0].asInputNote()?.note().nullifier();
+  if (!nullifier || nullifier.toHex() !== '0x51ef45f13a1ea064042dee328caa137a229204eb157d72a9fc54748f13f15919')
+    throw new Error('Epoch reclaimed collateral nullifier does not match pinned note');
+  const commitHeight = await withRpcTimeout(
+    () => rpc.getNullifierCommitHeight(nullifier, 1813385),
+    'Epoch reclaimed collateral nullifier',
+    { retries: 0 }
+  );
+  if (commitHeight !== 1825549 || commitHeight < state.forwardAuthority.reclaimHeight)
+    throw new Error('Epoch reclaimed collateral nullifier commit height does not match run 49984721311');
+}
+
 /** Runtime adapter; funded entry remains disabled until all recovery/return drivers are complete. */
 export async function runEpochForward(
   wallet: GuardianAwareWalletPage,

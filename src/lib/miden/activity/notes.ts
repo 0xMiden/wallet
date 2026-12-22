@@ -6,8 +6,9 @@ import { isLikelyNetworkError, isPermanentHttpRejection } from './connectivity-c
 import { grantManualSyncProbe, isSyncFused, noteProbeFailure, noteSyncSuccess } from '../front/sync-fuse';
 import { addToNoteDeadletter, listDeadletteredNotes, removeManyFromNoteDeadletter } from '../note-deadletter';
 import { getCurrentWasmLockHold, withWasmClientLock } from '../sdk/miden-client';
-import { pipelineKillIn } from '../sdk/sdk-error-code';
+import { isAlreadyConsumedError, pipelineKillIn, someInCauseChain } from '../sdk/sdk-error-code';
 import { WasmClientPoisonedError, WASM_LOCK_SYNC_WATCHDOG_MS } from '../sdk/wasm-client-poison';
+import { WalletStorageUnavailableError } from '../storage-health';
 import { monotonicNowMs } from '../sync-backoff';
 import { syncUnderBoundedLock } from '../sync-lock';
 
@@ -117,9 +118,6 @@ const normalizeEntry = (entry: StoredEntry): QueuedNoteImport =>
 // import writes a Dexie-backed store), and from the SDK's own account-tree and
 // asset-vault errors. Since a match DROPS the note from the queue, matching that
 // spelling would delete the only copy of a note that was never stored.
-const isAlreadyImported = (error: unknown): boolean =>
-  (error instanceof Error ? error.message : String(error ?? '')).toLowerCase().includes('already been consumed');
-
 // Serializes every read-modify-write of IMPORT_NOTES_KEY so enqueues and the
 // import-pass rewrite can't interleave. Without it, an enqueue landing between
 // the rewrite's read and write is clobbered — losing a private note whose bytes
@@ -538,7 +536,7 @@ export const importAllNotes = async () => {
             // imported), and counting it toward the poison cap dead-lettered a
             // note whose funds were safely claimed — and burned the one signal
             // this store exists to raise.
-            if (isAlreadyImported(e)) {
+            if (isAlreadyConsumedError(e)) {
               logger.info('Queued note is already in the client; dropping it from the import queue');
               imported.add(note);
               decided.set(note, null);
@@ -564,9 +562,11 @@ export const importAllNotes = async () => {
             // takes the bounded poison-style cap instead of a day of lock-held
             // retries. A kill is decided first, so a wrapper whose own text names a status
             // cannot shadow the abandonment in its cause.
-            const killed = pipelineKillIn(e) !== undefined;
-            const permanentRejection = !killed && isPermanentHttpRejection(e);
-            const transient = killed || (!permanentRejection && isLikelyNetworkError(e));
+            const retryableFailure =
+              pipelineKillIn(e) !== undefined ||
+              someInCauseChain(e, link => link instanceof WalletStorageUnavailableError);
+            const permanentRejection = !retryableFailure && isPermanentHttpRejection(e);
+            const transient = retryableFailure || (!permanentRejection && isLikelyNetworkError(e));
             const poisonAttempts = (note.poisonAttempts ?? 0) + (transient ? 0 : 1);
             // The transient give-up needs BOTH the wall-clock budget and a plausible number
             // of attempts to have been spent. The budget alone is a single wall-clock

@@ -229,6 +229,12 @@ export function rethrowTrapOrKill(error: unknown): void {
   if (kill !== undefined) throw kill;
 }
 
+/** True when a non-trap note import failed because the note is already consumed on this store/chain. */
+export function isAlreadyConsumedError(error: unknown): boolean {
+  if (isWasmTrap(error) || pipelineKillIn(error) !== undefined) return false;
+  return (error instanceof Error ? error.message : String(error ?? '')).toLowerCase().includes('already been consumed');
+}
+
 /**
  * A killed pipeline that tore nothing down: every kill in `err`'s cause chain is an
  * offscreen read failed on its own deadline while a critical op held the document
@@ -626,4 +632,33 @@ export function isAccountNotFoundOnChainError(err: unknown): boolean {
       (/grpc request failed for get_account: invalid request parameters/i.test(part) &&
         /not found at block \d+/i.test(part))
   );
+}
+
+/** SDK Display text for a request referencing an input note that has already been consumed. */
+export const REQUEST_NOTE_CONSUMED_TEXT = /note with details commitment \S+ has already been consumed/;
+
+/** SDK Display prefixes whose trailing text is opaque node or store payload, not an SDK cause. */
+export const DATA_STORE_ERROR_TEXT = /(?:^|: )data store error(?=:|$)/;
+export const STORAGE_ERROR_TEXT = /(?:^|: )storage error(?=:|$)/;
+export const RPC_ERROR_TEXT = /(?:^|: )RPC error(?=:|$)/;
+
+const OPAQUE_ERROR_PATTERNS = [DATA_STORE_ERROR_TEXT, STORAGE_ERROR_TEXT, RPC_ERROR_TEXT] as const;
+
+/** Offset in `part` where opaque node/store payload begins, or `part.length` if none is present. */
+export function opaqueErrorBoundary(part: string): number {
+  return Math.min(part.length, ...OPAQUE_ERROR_PATTERNS.map(pattern => part.search(pattern)).filter(at => at !== -1));
+}
+
+/**
+ * True when the SDK reports an input note's details commitment was already consumed on chain.
+ * Shared with telemetry's `request_note_consumed` cause (including its opaque-variant boundary)
+ * so `settleClaimMadeElsewhere` runs the same local-store and Guardian canonical-history check
+ * as `ConsumeNoteNotAuthenticatedError`.
+ */
+export function isRequestNoteConsumedError(err: unknown): boolean {
+  if (isPoisonedPipeline(err)) return false;
+  return errorMessageParts(err).some(part => {
+    const match = REQUEST_NOTE_CONSUMED_TEXT.exec(part);
+    return match !== null && match.index <= opaqueErrorBoundary(part);
+  });
 }

@@ -18,6 +18,7 @@ import {
   type Harness
 } from './harness';
 import { ChainIntegrityError, RpcUnavailableError } from '../src/chain';
+import { SPONSOR_RESERVE_GAS } from '../src/routes/account';
 
 const ADDRESS = `0x${'12'.repeat(20)}`;
 const MIXED_CASE_ADDRESS = `0x${'1A'.repeat(20)}`;
@@ -68,17 +69,85 @@ describe('GET /v1/account', () => {
       balances: [
         { token: USDC, balance: '2500000' },
         { token: NATIVE, balance: '100' }
-      ]
+      ],
+      relayerFunded: true
     });
     expect(harness.reader.calls).toEqual([{ chainId: 8453, address, tokens: [USDC, NATIVE] }]);
+    expect(harness.reader.relayers).toEqual([TEST_EXECUTOR]);
   });
 
   it('answers the fee tokens, the native coin first, and the fee recipient in deduct mode', async () => {
-    const body = await bodyOf(await send(harnessFor('deduct'), accountPath('8453', ADDRESS, `${USDC},${NATIVE}`)));
+    const harness = harnessFor('deduct');
+    const body = await bodyOf(await send(harness, accountPath('8453', ADDRESS, `${USDC},${NATIVE}`)));
     expect(body.mode).toBe('deduct');
     expect(body.feeRecipient).toBe(FEE_RECIPIENT);
     expect(body.feeTokens).toEqual([NATIVE, BASE_USDC, USDC]);
     expect(body).not.toHaveProperty('fees');
+    // The estimate and the quote check the relayer in deduct mode, so this read asks for no relayer funds.
+    expect(body.relayerFunded).toBeNull();
+    expect(harness.reader.relayers).toEqual([undefined]);
+  });
+
+  describe('the sponsor reserve', () => {
+    // 1,000,000 gas at a maxFeePerGas of 2 x 1 gwei + 0.1 gwei.
+    const RESERVE = SPONSOR_RESERVE_GAS * 2_100_000_000n;
+    const fundsOf = (balance: bigint) => ({ balance, baseFee: 1_000_000_000n, priorityFee: 100_000_000n });
+
+    it('answers relayerFunded true for a relayer balance that is exactly the reserve, with no log line', async () => {
+      const log = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+      const harness = harnessFor();
+      harness.reader.state = readState({ relayer: fundsOf(RESERVE) });
+      const response = await send(harness, accountPath('8453', ADDRESS));
+      expect(response.status).toBe(200);
+      expect((await bodyOf(response)).relayerFunded).toBe(true);
+      expect(log).not.toHaveBeenCalled();
+    });
+
+    it('answers relayerFunded false below the reserve, with the rest of the account, and logs one line', async () => {
+      const log = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+      jest.spyOn(Date, 'now').mockReturnValue(1_000_000_000_000);
+      const harness = harnessFor();
+      harness.reader.state = readState({ balances: [5n], sequence: 9n, relayer: fundsOf(RESERVE - 1n) });
+      const response = await send(harness, accountPath('8453', ADDRESS, USDC));
+      expect(response.status).toBe(200);
+      const body = await bodyOf(response);
+      expect(body.relayerFunded).toBe(false);
+      expect(body.sequence).toBe('9');
+      expect(body.balances).toEqual([{ token: USDC, balance: '5' }]);
+      expect(log.mock.calls).toEqual([['evm-relay: the relayer balance is below the sponsor reserve on chain 8453.']]);
+    });
+
+    it('logs a low reserve of one chain again only after 5 minutes, and each chain by itself', async () => {
+      const log = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+      const clock = jest.spyOn(Date, 'now').mockReturnValue(2_000_000_000_000);
+      const harness = harnessFor();
+      harness.reader.state = readState({ relayer: fundsOf(0n) });
+      await send(harness, accountPath('8453', ADDRESS));
+      await send(harness, accountPath('8453', ADDRESS));
+      expect(log).toHaveBeenCalledTimes(1);
+      await send(harness, accountPath('1', ADDRESS));
+      expect(log).toHaveBeenCalledTimes(2);
+      clock.mockReturnValue(2_000_000_000_000 + 5 * 60_000);
+      const body = await bodyOf(await send(harness, accountPath('8453', ADDRESS)));
+      expect(body.relayerFunded).toBe(false);
+      expect(log).toHaveBeenCalledTimes(3);
+    });
+
+    it('fails when the reader returns no relayer funds in sponsor mode', async () => {
+      const harness = harnessFor();
+      harness.reader.state = readState({ relayer: null });
+      const response = await send(harness, accountPath('8453', ADDRESS));
+      expect(response.status).toBe(500);
+      expect((await bodyOf(response)).error).toBe('internal_error');
+    });
+
+    it('answers relayerFunded null in deduct mode, whatever the relayer holds', async () => {
+      const harness = harnessFor('deduct');
+      harness.reader.state = readState({ relayer: null });
+      const response = await send(harness, accountPath('8453', ADDRESS));
+      expect(response.status).toBe(200);
+      expect((await bodyOf(response)).relayerFunded).toBeNull();
+    });
   });
 
   it('answers the default fee tokens of the chain, then the feeTokens of the config in config order', async () => {

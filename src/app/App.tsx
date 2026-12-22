@@ -10,12 +10,14 @@ import BootAnimation from 'app/a11y/BootAnimation';
 import DisableOutlinesForClick from 'app/a11y/DisableOutlinesForClick';
 import RootSuspenseFallback from 'app/a11y/RootSuspenseFallback';
 import { BackgroundLockCover } from 'app/BackgroundLockCover';
+import { SidePanelShieldBar } from 'app/components/shield/SidePanelShieldBar';
 import { AppEnvProvider, WindowType } from 'app/env';
 import ErrorBoundary from 'app/ErrorBoundary';
 import { ExternalPageFailedNotice } from 'app/ExternalPageFailedNotice';
 import Dialogs from 'app/layouts/Dialogs';
 import { MobileBackBridge } from 'app/MobileBackBridge';
 import PageRouter from 'app/PageRouter';
+import { WalletSurfaceGate } from 'app/pages/WalletStorageRecovery';
 import { DappBrowserProvider } from 'app/providers/DappBrowserProvider';
 import { GuardianRecoveryProvider } from 'app/providers/GuardianRecoveryProvider';
 import { UpdateNotificationProvider } from 'app/providers/UpdateNotificationProvider';
@@ -26,11 +28,11 @@ import { OpenLinkPrompt } from 'app/templates/OpenLinkPrompt';
 import { PinExtensionPrompt } from 'app/templates/PinExtensionPrompt';
 import { RecoveryPhraseKeepPrompt } from 'app/templates/RecoveryPhraseKeepPrompt';
 import { ScreenKeyPublisher } from 'app/templates/ScreenKeyPublisher';
-import { SeedBackupGate } from 'app/templates/SeedBackupGate';
 import { ExtensionMessageListener } from 'components/ConnectivityIssueBanner';
 import { MidenProvider, request } from 'lib/miden/front';
 import { isDesktop as checkIsDesktop, isExtension, isMobile as checkIsMobile } from 'lib/platform';
 import { PropsWithChildren } from 'lib/props-with-children';
+import { useBurnerShieldEnabled } from 'lib/remote-config/use-feature-availability';
 import { WalletMessageType } from 'lib/shared/types';
 import { clearLegacyAnalyticsStorage } from 'lib/telemetry';
 // Deep import: the barrel deliberately does not re-export `crash`, so that
@@ -41,6 +43,9 @@ import { setOperationTransport } from 'lib/telemetry/report-operation';
 import { DialogsProvider } from 'lib/ui/dialog';
 import { AppKitProvider } from 'lib/walletconnect/appkit';
 import * as Woozie from 'lib/woozie';
+import { BadgeEarnedSheet } from 'screens/badges/BadgeEarnedSheet';
+import { PendingDepositArrivalWatcher } from 'screens/deposit-flow/PendingDepositArrivalWatcher';
+import { RedPacketClaimPrompt } from 'screens/red-packets/RedPacketClaimPrompt';
 import '../i18n';
 
 import ConfirmPage from './ConfirmPage';
@@ -63,7 +68,7 @@ const RELAY_SURFACE: Record<WindowType, RelaySurface> = {
   [WindowType.SidePanel]: 'sidepanel'
 };
 
-const APP_FONT = { name: 'Inter', weights: [300, 400, 500, 600], className: 'antialiased font-inter' };
+const APP_FONT = { name: 'Allo', weights: [400, 500, 600, 700], className: 'antialiased font-inter' };
 
 export function preloadAppPresentation() {
   return Promise.all([preloadI18N(), preloadFonts(APP_FONT)]);
@@ -112,7 +117,7 @@ const App: FC<AppProps> = ({ env }) => {
                         by vaul). Must wrap the whole app surface. */}
                         <div data-vaul-drawer-wrapper="" className="h-full bg-app-bg">
                           <BackgroundLockCover />
-                          <SeedBackupGate>
+                          <WalletSurfaceGate>
                             <Dialogs />
                             {isExtension() && <PinExtensionPrompt />}
                             {checkIsDesktop() && (
@@ -133,8 +138,13 @@ const App: FC<AppProps> = ({ env }) => {
                                   <HotKeyRotatedOutGate />
                                   <RecoveryPhraseKeepPrompt />
                                   <GuardianRecoveryProvider />
+                                  <PendingDepositArrivalWatcher />
                                   <OpenLinkPrompt />
                                   <BreadConnectPrompt />
+                                  <RedPacketClaimPrompt />
+                                  <Suspense fallback={null}>
+                                    <BadgeEarnedSheet />
+                                  </Suspense>
                                   <PageRouter />
                                 </UpdateNotificationProvider>
                               </DappBrowserProvider>
@@ -144,10 +154,21 @@ const App: FC<AppProps> = ({ env }) => {
                                 <HotKeyRotatedOutGate />
                                 <RecoveryPhraseKeepPrompt />
                                 <GuardianRecoveryProvider />
-                                <PageRouter />
+                                <PendingDepositArrivalWatcher />
+                                <RedPacketClaimPrompt />
+                                <Suspense fallback={null}>
+                                  <BadgeEarnedSheet />
+                                </Suspense>
+                                {env.windowType === WindowType.SidePanel ? (
+                                  <SidePanelShell>
+                                    <PageRouter />
+                                  </SidePanelShell>
+                                ) : (
+                                  <PageRouter />
+                                )}
                               </UpdateNotificationProvider>
                             )}
-                          </SeedBackupGate>
+                          </WalletSurfaceGate>
                         </div>
                       </BootAnimation>
                     </AwaitFonts>
@@ -169,6 +190,17 @@ const DesktopDappHandler = React.lazy(() => import('lib/desktop/DesktopDappHandl
 const DesktopDappConfirmationModal = React.lazy(() =>
   import('lib/desktop/DesktopDappConfirmationModal').then(m => ({ default: m.DesktopDappConfirmationModal }))
 );
+
+const SidePanelShell: FC<PropsWithChildren> = ({ children }) => {
+  const burnerShieldEnabled = useBurnerShieldEnabled();
+  if (!burnerShieldEnabled) return <>{children}</>;
+  return (
+    <div className="flex h-full min-h-0 flex-col">
+      <SidePanelShieldBar />
+      <div className="relative min-h-0 flex-1 overflow-hidden">{children}</div>
+    </div>
+  );
+};
 
 const AppProvider: FC<AppProps> = ({ children, env }) => {
   console.log('[AppProvider] Rendering, isMobile:', checkIsMobile(), 'isDesktop:', checkIsDesktop());

@@ -382,6 +382,7 @@ These arrive as a single `<operation>_settled` event, with `result` and usually 
 | `tx_other_settled` | A row whose type this build has never heard of, written by a newer version. Should be zero; a non-zero count means a downgrade happened. |
 | `prove_settled` | One prove attempt. `step: prove_delegate` or `prove_local` for a normal one; `step: prove_fallback` means the delegated prover failed and the local one finished the job — the transaction succeeded and the user waited twice. |
 | `service_prover_settled`, `service_node_settled`, `service_network_settled` | A dependency went down (`result: errored`) or came back (`result: completed`, with `durationMs` as the outage length). |
+| `rewrap_vault_key_settled`, `rewrap_hot_key_settled` | The move of a device-wrapped key to the current wrap format at unlock. `result: completed` is sent once when that kind of key moved (one event per hot-key pass that moved at least one key, however many moved). A wallet can produce multiple events if its keys move across separate passes, so the count is an upper bound on migrated wallets. `result: errored` is one failed attempt, with `errorKind`, and has a Sentry warning (`WalletKeyWrapMigrationError`) that names the key kind, the stage and the native hot-key code. At most five attempts per kind and app version (`wrap-migration-budget.ts`). No `durationMs`, no `step`. A wallet already in the current format sends nothing. Only sent with consent, like every product event; the Sentry warning is not gated by that consent. Desktop reports as platform `extension`. |
 
 **Reading `step` on a failed transaction, which is not as direct as it looks.**
 Only a guardian transaction whose leaf ran inline stamps an explicit `proving`.
@@ -565,7 +566,7 @@ Added for #1969. Read before drawing a conclusion from `*_visit` events.
 
 - **Visible time is not attention.** It counts milliseconds the document was visible on a route, nothing about reading.
 - **An abrupt popup close can lose the last visit.** A visit is reported when it ends, with no `started` half, so a window killed mid-visit may send nothing or a short `complete: false` event. Treat missing visits as missing data, never as abandonment.
-- **`bottom_nav` and `home_actions` identify route changes from those controls.** Other forward moves use `push`. `back` records a history traversal without identifying the control or gesture.
+- **`bottom_nav` and `home_actions` identify route changes from those controls.** Other forward moves use `push`. `edge_swipe` identifies a confirmed iOS edge swipe from transaction details when the route transition can be attributed. Ordinary history traversals use `back`.
 - **Visits under 600 ms are dropped**, matching the carousel dwell, so a very fast deliberate visit is also invisible.
 - **`order` is per window.** It orders one run in one window and says nothing across a popup, a side panel and a worker.
 - **The first reported visit is not always the first screen.** If the landing screen was passed through in under 600 ms, the first event carries the source of a later visit.
@@ -578,7 +579,7 @@ Added for #1969. Read before drawing a conclusion from `*_visit` events.
 | 1 | overview | initial | 6.2 s | First destination after the wallet became usable |
 | 2 | send | home_actions | 14.8 s | Reached through a Home action |
 | 3 | overview | back | 2.1 s | Revisit counted as a new visit |
-| 4 | activity | bottom_nav | 9.0 s | Opened Activity from the bottom navigation |
+| 4 | activity | home_actions | 9.0 s | Opened Activity from the Home topbar action |
 
 The report orders and times screens only. It says nothing about whether a send was completed.
 
@@ -588,9 +589,9 @@ The bottom navigation, Home actions and Receive funding tile report exposure whe
 
 ## Send and Funding step progression
 
-Added for #1969 (Slice 3). `send_step` and `fund_step` trace closed steps inside Send (`select_recipient`, `select_amount`, `select_route`, `review`, `submitting`) and Funding (`connect_wallet`, `select_amount`, `select_route`, `review`, `submitting`, `status`):
+Added for #1969 (Slice 3). `send_step` and `fund_step` trace closed steps inside Send (`select_recipient`, `select_amount`, `select_route`, `review`, `submitting`) and Funding (`select_amount`, `select_route`, `review`, `submitting`, `status`):
 
 - **Dwell pauses while hidden.** `durationMs` counts active foreground time only (`document.visibilityState !== 'hidden'`), not background idle intervals.
 - **Abrupt closes are incomplete or missing.** A non-persisted `pagehide` teardown emits the active step with `stepAction: 'leave'` and `complete: false`, while a persisted BFCache suspend pauses dwell without ending the step, and a hard process kill before listeners flush loses the in-flight step.
 - **Repeated blocked presses start at two and cap per visit.** `recordActionWithoutProgress()` ignores the first non-progressing trigger on a step visit, emits `repeat` from the second onward without resetting visible dwell time, and caps repeats at 3 per step visit (and 40 total step events per attempt). Disabled native HTML buttons prevent DOM click dispatch unless keyboard submit or validation guards are reached.
-- **Retries and follow-up attempts isolate `flowId`.** Cancelling or failing one attempt ends that `flowId`; retrying submission or starting another attempt mints a fresh `flowId` while sharing the run's ephemeral `runId`. For a completed Funding deposit, `fund_ended` records deposit acceptance while the optional post-acceptance `status` screen stays paired to that completed `flowId` until closed.
+- **Retries and follow-up attempts isolate `flowId`.** Cancelling or failing one attempt ends that `flowId`; retrying submission or starting another attempt mints a fresh `flowId` while sharing the run's ephemeral `runId`. For a relay deposit, `fund_ended` records transfer acceptance while the optional `status` screen stays paired to the completed `flowId` until closed. For a NEAR Intents deposit, it records that the wallet saved the deposit address and its tracking row.

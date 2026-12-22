@@ -7,7 +7,16 @@ import { clearReachabilityIssues, markConnectivityIssue } from 'lib/miden/activi
 import { beginBalanceSnapshot } from 'lib/miden/balance-snapshot';
 import { isWorthClaiming, noteUnknownClaimFloor, totalClaimableAmount } from 'lib/miden/fees/spendable';
 import { getQuarantinedNoteIds } from 'lib/miden/note-quarantine';
-import { checkStorage, isStorageStalled, isStorageStalledError, isStorageStalledNow } from 'lib/miden/storage-health';
+import {
+  checkStorage,
+  getWalletStorageFailure,
+  isStorageStalled,
+  isStorageStalledError,
+  isStorageStalledNow,
+  markWalletStorageUnavailable,
+  observeWalletStorageError,
+  WalletStorageUnavailableError
+} from 'lib/miden/storage-health';
 import {
   computeSyncBackoffMs,
   FUSED_SYNC_PROBE_INTERVAL_MS,
@@ -36,10 +45,12 @@ import { mergeAndPersistSeenNoteIds } from './note-checker-storage';
 import { isRotationPendingAccount } from './rotation-pending';
 import { isUnlocked, store } from './store';
 import { Vault } from './vault';
+import { sameWalletAccountId } from '../sdk/helpers';
 import { getCurrentWasmLockHold, getMidenClient, withWasmClientLock, type WasmLockHold } from '../sdk/miden-client';
 import { isSyncWatchdogEviction, WASM_LOCK_SYNC_WATCHDOG_MS, WasmClientPoisonedError } from '../sdk/wasm-client-poison';
 import { isHeldBackPeerSwapPayback, isPeerSwapPayback, localSwapOrders, swapOrderIdsOf } from '../swap/classification';
 import type { RecoveredSwapOrderRef } from '../swap/recovered-order';
+import { recoverPrivateSwapPaybacks } from '../swap/recovered-private-paybacks';
 import {
   checkRefusedRecoveredOrders,
   classifySwapSettlementSnapshot,
@@ -47,6 +58,8 @@ import {
   type PreparedPswapReclaim,
   reconcileSwapOrderNotes
 } from '../swap/settlement';
+import { startSolverOrderPosts } from '../swap/solver-order-posts';
+import { verifyStuckSwapNotes } from '../swap/unverified-swap-notes';
 import { ClaimFeeRefusedError } from '../transaction/claim-fee';
 import { chunkAutoConsumeBatch } from '../transaction/constants';
 import { getNoteHoldingTransactions } from '../transaction/get';
@@ -227,7 +240,7 @@ async function runSync(force: boolean): Promise<void> {
     // Skip if wallet not set up
     const vault = await getVault();
     const exists = await vault.isExist();
-    if (!exists) return;
+    if (!exists || (await getWalletStorageFailure())) return;
 
     // [Lock 1] THE sync for the whole app. The timeout bounds only the
     // RPC itself, NOT the lock acquisition — when a local prove is in
@@ -413,6 +426,7 @@ async function runSync(force: boolean): Promise<void> {
       // cached state from a prior successful sync worth surfacing.
     }
 
+    if (await getWalletStorageFailure()) return;
     // Private-note delivery sweep. Hosted here rather than in the transaction
     // loop because that loop only runs while there is a transaction to process,
     // and the whole point of the sweep is to act minutes to hours after a send
@@ -452,12 +466,36 @@ async function runSync(force: boolean): Promise<void> {
     const intercom = getIntercom()!;
     const vault2 = await getVault();
     const accountPubKey = await vault2.getCurrentAccountPublicKey();
+    const current = store.getState();
+    if (
+      syncSucceededAt !== undefined &&
+      isUnlocked(current) &&
+      current.vault.storageJournal &&
+      !(await getWalletStorageFailure())
+    ) {
+      const { captureWalletAccounts } = await import('./storage-recovery');
+      const rpc = getEffectiveRpcUrl();
+      try {
+        await captureWalletAccounts(current.vault, current.accounts, () => {
+          if (store.getState().vault !== current.vault || getEffectiveRpcUrl() !== rpc) {
+            throw new WalletStorageUnavailableError();
+          }
+        });
+      } catch (err) {
+        observeWalletStorageError(err);
+        console.warn('[SyncManager] recovery capture failed:', err);
+      }
+      if (await getWalletStorageFailure()) return;
+    }
 
     if (accountPubKey && !(inlineWasm && syncHoldEvicted)) {
       // Loaded once per sync and threaded into classify + reconcile below —
       // localSwapOrders is an unindexed full scan of the transactions table.
       const swapOrderRows = await localSwapOrders(accountPubKey);
       const ownSwapOrderIds = swapOrderIdsOf(swapOrderRows);
+      // The order posts to the solver are plain HTTP with no WASM lock; the lap does not wait for them. They need no
+      // unlocked vault, because a post signs nothing.
+      startSolverOrderPosts(swapOrderRows);
 
       // Block numbers only name blocks on the endpoint the notes are read from.
       const notesScope = getEffectiveRpcUrl();
@@ -474,7 +512,7 @@ async function runSync(force: boolean): Promise<void> {
       let notesReadHold: WasmLockHold | null = null;
       // Set by the hold below; read only once it has resolved, so an evicted hold's late write never reaches the check.
       let refusedRecoveredOrders: RecoveredSwapOrderRef[] = [];
-      const { parsedNotes, vaultAssets, noteBlocks, balanceSnapshot, zeroFillReclaims } = await withWasmClientLock(
+      const notesRead = await withWasmClientLock(
         async hold => {
           notesReadHold = hold;
           const client = await getMidenClient();
@@ -484,7 +522,8 @@ async function runSync(force: boolean): Promise<void> {
               vaultAssets: [] as SerializedVaultAsset[],
               noteBlocks: new Map<string, number>(),
               balanceSnapshot: undefined,
-              zeroFillReclaims: new Map<string, PreparedPswapReclaim>()
+              zeroFillReclaims: new Map<string, PreparedPswapReclaim>(),
+              filledOrderIds: new Set<string>()
             };
           // The client build is an await, and on the inline path it can be the long one
           // (a genesis fetch against a parked node). If this hold was evicted while it
@@ -539,7 +578,7 @@ async function runSync(force: boolean): Promise<void> {
             settlementNowSeconds,
             isUnlocked(store.getState())
           );
-          const { classified: swapOrders, zeroFillReclaims } = settlementSnapshot;
+          const { classified: swapOrders, zeroFillReclaims, filledOrderIds } = settlementSnapshot;
           refusedRecoveredOrders = settlementSnapshot.refusedRecoveredOrders;
           stillOurs('after the swap-order lineage read');
           // Inclusion block of each note, dated once this hold has released the client (below).
@@ -579,26 +618,45 @@ async function runSync(force: boolean): Promise<void> {
             stillOurs('inside the balance vault read', step)
           );
           stillOurs('after the balance vault read');
+          if (!vault && store.getState().accounts.some(entry => sameWalletAccountId(entry.publicKey, accountPubKey))) {
+            await markWalletStorageUnavailable('account_missing_in_store');
+            throw new WalletStorageUnavailableError();
+          }
 
           return {
             parsedNotes: notes,
             vaultAssets: vault?.vaultAssets ?? [],
             noteBlocks,
             balanceSnapshot: finishSnapshot(vault?.accountNonce),
-            zeroFillReclaims
+            zeroFillReclaims,
+            filledOrderIds
           };
         },
-        inlineWasm ? { watchdogMs: WASM_LOCK_SYNC_WATCHDOG_MS, label: 'sw-notes-read' } : { label: 'sw-notes-read' }
+        {
+          label: 'sw-notes-read',
+          queueKind: 'note-refresh',
+          ...(inlineWasm ? { watchdogMs: WASM_LOCK_SYNC_WATCHDOG_MS } : {})
+        }
       ).catch((err: unknown) => {
+        observeWalletStorageError(err, 'sdk_indexeddb_failure', { site: 'sync_notes_read' });
         // A zero-fill build this hold's eviction abandoned books its own key; no other failure of the read is booked.
         noteZeroFillBuildHoldFailure(notesReadHold, err);
         throw err;
       });
+      const { parsedNotes, vaultAssets, noteBlocks, balanceSnapshot, zeroFillReclaims, filledOrderIds } = notesRead;
 
       // A recovered order whose cancel the hold refused is asked about on the node now that the hold is released, here
       // as well as on a page: only an open page closed a spent one, so this realm rebuilt its cancel every lap (#1487).
       // Fired and forgotten like the delivery sweep: bounded node reads the lap need not wait for.
       void checkRefusedRecoveredOrders(refusedRecoveredOrders);
+      // A private payback or remainder the SDK stored as Unverified is never consumable until it is verified. The pass
+      // takes a short hold of its own after this one, throttles itself and never rejects.
+      verifyStuckSwapNotes(swapOrderRows);
+      // A private order restored from the encrypted backup has no SDK lineage here: its paybacks are rebuilt from the
+      // backed-up order note and the node. Only runs while unlocked because import retains recovery notes in the vault.
+      if (isUnlocked(store.getState())) {
+        recoverPrivateSwapPaybacks(accountPubKey, undefined, () => isUnlocked(store.getState()));
+      }
 
       // Receive dates from the notes' inclusion blocks, read alongside the metadata below (RPC, outside lock).
       const blockTimesRead = getBlockTimestamps([...noteBlocks.values()], notesScope);
@@ -743,7 +801,9 @@ async function runSync(force: boolean): Promise<void> {
       }
 
       const managedAutoConsumeIds = new Set([
-        ...parsedNotes.filter(n => n.swapOrder && n.swapOrder.autoConsume !== false).map(n => n.id),
+        ...parsedNotes
+          .filter(n => n.swapOrder && (n.swapOrder.role === 'tip' || n.swapOrder.autoConsume !== false))
+          .map(n => n.id),
         ...nativeAutoConsumeNotes.map(n => n.id),
         ...heldNativeNoteIds
       ]);
@@ -854,7 +914,8 @@ async function runSync(force: boolean): Promise<void> {
             swapOrderRows,
             zeroFillReclaims,
             // Asked by the queue right before each claim row, so a lock landing while reconcile awaits queues none.
-            () => isUnlocked(store.getState())
+            () => isUnlocked(store.getState()),
+            filledOrderIds
           );
           if (settlement.queuedTransactionIds.length > 0) {
             const { startTransactionProcessing } = await import('./transaction-processor');

@@ -1,5 +1,5 @@
 import { renderHook, waitFor } from '@testing-library/react';
-import { createPublicClient, encodeFunctionData, TransactionReceiptNotFoundError, type Hash } from 'viem';
+import { createPublicClient, encodeFunctionData, isAddress, TransactionReceiptNotFoundError, type Hash } from 'viem';
 
 import { bridgeOperationOf, recordBridgeSourceAttempt } from 'lib/bridge/operation';
 import { assertCctpSourceMessage, sourceMessageFromReceipt } from 'lib/bridge/providers/xreserve/cctp-message';
@@ -13,6 +13,10 @@ import {
 } from 'lib/bridge/testing/cctp-fixtures';
 import { reviewedOwnedCircleTransfer, TEST_CCTP_TRANSMITTER } from 'lib/bridge/testing/circle-fixtures';
 import { accounts, now } from 'lib/bridge/testing/fixtures';
+import type { BatchCall } from 'lib/evm-relay/batch';
+import { RelayRefusedError } from 'lib/evm-relay/errors';
+import type { RelaySendHooks } from 'lib/evm-relay/provider';
+import type { RelaySource } from 'lib/evm-relay/source';
 import { createBridgeReceiveReconciler } from 'lib/miden/activity/bridge-receive';
 import type { IBridgedReceiveExtraInputs } from 'lib/miden/db/types';
 import * as Repo from 'lib/miden/repo';
@@ -40,6 +44,17 @@ jest.mock('lib/miden/sdk/miden-client', () => ({ withWasmClientLock: async (fn: 
 jest.mock('lib/miden/activity/notes', () => ({ queueNoteImport: jest.fn() }));
 jest.mock('lib/miden/guardian/account', () => ({ resolveGuardianEndpoint: jest.fn() }));
 jest.mock('lib/store', () => ({ getIntercom: jest.fn() }));
+// A row comes from a relay address only when a case sets `mockRelay`: every other execute goes through the connected
+// wallet. The relay send gets the calls and the hooks of the provider.
+let mockRelay: RelaySource | null = null;
+const relaySend = jest.fn();
+jest.mock('lib/evm-relay/source', () => ({
+  findRelaySource: () => mockRelay,
+  relayServesChain: () => mockRelay !== null,
+  buildRelayProvider: (_source: RelaySource, _chainId: number, hooks: RelaySendHooks = {}) => ({
+    sendCalls: (calls: BatchCall[]) => relaySend(calls, hooks)
+  })
+}));
 jest.mock('lib/miden-chain/effective-endpoints', () => ({
   ...jest.requireActual('lib/miden-chain/effective-endpoints'),
   getActiveOverride: () => null,
@@ -95,6 +110,7 @@ beforeEach(async () => {
     .mocked(encodeFunctionData)
     .mockImplementation(jest.requireActual<typeof import('viem')>('viem').encodeFunctionData);
   native = false;
+  mockRelay = null;
   jest.spyOn(Date, 'now').mockReturnValue(now);
   jest.mocked(getEffectiveRpcUrl).mockReturnValue('https://wallet-rpc.example/private');
   jest
@@ -236,6 +252,82 @@ it.each([false, true])(
     }
   }
 );
+describe('from a relay address', () => {
+  const relayAttempt = async (id: string) => (await Repo.transactions.get(id))?.extraInputs.cctp?.executeAttempt;
+
+  beforeEach(() => {
+    // The source address of the row is a relay address of this wallet.
+    if (!isAddress(accounts.evmAddress)) throw new Error('The source address of the fixture is not an EVM address');
+    mockRelay = { accountPublicKey: accounts.midenAccount, address: accounts.evmAddress };
+  });
+
+  it('reserves no execute attempt when the relay refuses before the signature, so the execute can run again', async () => {
+    const { id, leg } = await funded();
+    // The submitter refuses a send with no reviewed fee in `deduct` mode before it asks for a signature.
+    relaySend.mockRejectedValueOnce(new RelayRefusedError('no-reviewed-fee'));
+    const root = renderHook(useCctpExecute);
+    try {
+      const outcome: unknown = await root.result.current(id, 11155111, leg).catch(error => error);
+      expect(outcome).toMatchObject({ translationKey: 'usdcxRelayExecuteNeedsSponsorship' });
+      expect(await relayAttempt(id)).toBeUndefined();
+
+      relaySend.mockImplementationOnce(async (_calls: BatchCall[], hooks: RelaySendHooks) => {
+        await hooks.beforeSign?.();
+        return FORWARD_HASH;
+      });
+      expect(await root.result.current(id, 11155111, leg)).toBe(FORWARD_HASH);
+      expect(relaySend).toHaveBeenCalledTimes(2);
+      expect(await relayAttempt(id)).toMatchObject({ phase: 'known', hash: FORWARD_HASH });
+      expect(write).not.toHaveBeenCalled();
+    } finally {
+      root.unmount();
+    }
+  });
+
+  it('persists the destination relay job before an owned execute returns', async () => {
+    const { id, leg } = await funded();
+    const source = getUsdcxExecutorSource(11155111);
+    const job = { chainId: source.target.chain.id, id: `0x${'ab'.repeat(32)}` as const, deadline: 1 };
+    let savedDuringSubmission: unknown;
+    relaySend.mockImplementationOnce(async (_calls: BatchCall[], hooks: RelaySendHooks) => {
+      await hooks.beforeSign?.();
+      await hooks.onJob?.(job);
+      savedDuringSubmission = (await Repo.transactions.get(id))?.extraInputs.cctp?.executeRelayJob;
+      return FORWARD_HASH;
+    });
+
+    const root = renderHook(useCctpExecute);
+    try {
+      await expect(root.result.current(id, 11155111, leg)).resolves.toBe(FORWARD_HASH);
+      expect(savedDuringSubmission).toEqual(job);
+    } finally {
+      root.unmount();
+    }
+  });
+
+  it('reserves the attempt once when the relay asks for two signatures, and keeps it when the outcome is not known', async () => {
+    const { id, leg } = await funded();
+    const reserved: unknown[] = [];
+    // An authorization and the batch: the hook runs before each signature.
+    relaySend.mockImplementationOnce(async (_calls: BatchCall[], hooks: RelaySendHooks) => {
+      await hooks.beforeSign?.();
+      reserved.push(await relayAttempt(id));
+      await hooks.beforeSign?.();
+      reserved.push(await relayAttempt(id));
+      throw new Error('the relay did not answer');
+    });
+    const root = renderHook(useCctpExecute);
+    try {
+      const outcome: unknown = await root.result.current(id, 11155111, leg).catch(error => error);
+      expect(outcome).toBeInstanceOf(Error);
+      expect(reserved[0]).toMatchObject({ phase: 'uncertain' });
+      expect(reserved[1]).toEqual(reserved[0]);
+      expect(await relayAttempt(id)).toEqual(reserved[0]);
+    } finally {
+      root.unmount();
+    }
+  });
+});
 it.each([false, true])('preserves a real persisted untagged legacy execute path (native=%s)', async useNative => {
   const { id, leg } = await funded();
   await Repo.transactions.where({ id }).modify(row => {

@@ -15,7 +15,9 @@ import {
 } from '@openzeppelin/miden-multisig-client';
 
 import { signalGuardianStateAdopted } from 'lib/backup/adopt-signal';
+import type { IConsumeClaimPacketLink } from 'lib/miden/claim-links/types';
 import { getEffectiveDefaultGuardianEndpoint, getEffectiveRpcUrl } from 'lib/miden-chain/effective-endpoints';
+import { cacheScope, isVerificationBaseFeeKnownAbsent, refreshVerificationBaseFee } from 'lib/miden-chain/native-asset';
 import { sameCommitment } from 'lib/secure-hot-key/commitment';
 import { sameGuardianEndpoint } from 'lib/settings/helpers';
 import { b64ToU8, u8ToB64 } from 'lib/shared/helpers';
@@ -28,7 +30,12 @@ import {
   type ProposalStep,
   type SecurityChangeAction
 } from 'lib/telemetry/crash-diagnostics';
-import { observeProposalCreateRejection } from 'lib/telemetry/proposal-create-diagnostics';
+import {
+  observeProposalCreateRejection,
+  proposalCreateApiOfType,
+  type ProposalCreateApi
+} from 'lib/telemetry/proposal-create-diagnostics';
+import { isVaultShortfallErrorValue, type VaultShortfallNoteCount } from 'lib/telemetry/vault-shortfall-diagnostics';
 
 import {
   assertGuardianKeyCommitment,
@@ -51,6 +58,7 @@ import {
 } from './discover';
 import { abandonCandidateByNonce, guardianPredatesProposalAbandon, legacyAbandonStatus } from './legacy-abandon';
 import { registerGuardianOrigin, withGuardianProbe } from './native-http';
+import { type RebasedShortfallTarget } from './rebased-proposal';
 import {
   GUARDIAN_RETRY_MAX_ATTEMPTS,
   guardianRegisterBackoffMs,
@@ -61,7 +69,8 @@ import {
 } from './serialize';
 import { inspectSignaturePolicy, isQualifiedFalconGuardian } from './signature-switch';
 import { WalletSigner, type SignWordFunction } from './signer';
-import { requireRequestBoundBlockNum } from './tip-execution';
+import { readGuardianSyncAccount } from './sync-account-read';
+import { assertIgnoredInputNotesConsumed, requireRequestBoundBlockNum } from './tip-execution';
 import { midenClientProxy } from '../back/miden-client-proxy';
 import { requestOrderOf, type RequestOrder } from '../sdk/apply-after-submit';
 import { accountRefToSdk, feeAwareRequestBuilder, randomFeeSalt } from '../sdk/helpers';
@@ -82,9 +91,11 @@ import {
   isPipelineKillLink,
   isWasmTrap,
   readWasmHandle,
+  rethrowTrapOrKill,
   someInCauseChain
 } from '../sdk/sdk-error-code';
 import { syncAndRecordFeeFaucet } from '../sdk/sync-and-record-fee-faucet';
+import { observeVaultShortfallInHold } from '../sdk/vault-shortfall-observer';
 import { WASM_LOCK_SYNC_WATCHDOG_MS, isWasmClientPoisonedError } from '../sdk/wasm-client-poison';
 import { monotonicNowMs } from '../sync-backoff';
 import { syncUnderBoundedLock } from '../sync-lock';
@@ -93,13 +104,13 @@ export { isGuardianAuthRejection } from './auth-facts';
 
 /**
  * The commitment of the multisig's copy of the account, or null when it cannot
- * be read. A trap is not a failed read: it goes to the lock, which retires the client.
+ * be read. A trap or pipeline kill is not a failed read: it escapes to the lock.
  */
 function localAccountCommitment(multisig: Multisig): string | null {
   try {
-    return multisig.account.to_commitment().toHex();
+    return readWasmHandle(multisig.account.to_commitment(), word => word.toHex());
   } catch (error) {
-    if (error instanceof WebAssembly.RuntimeError) throw error;
+    rethrowTrapOrKill(error);
     return null;
   }
 }
@@ -368,6 +379,7 @@ export class MultisigService {
   // awaiting prior ticks, and the cached service instance is shared, so two ticks
   // could otherwise drive `syncState()` concurrently and clobber `syncRetryCount`.
   private syncInFlight: Promise<void> | null = null;
+  private syncPostSubmit = false;
   private switchProposalId?: string;
   /**
    * The Guardian client this account registers on: the one `load` signed, until `finalizeGuardianSwitch` moves it to
@@ -649,22 +661,51 @@ export class MultisigService {
    * recallable-send path already accepts both - a hex id that the recallable
    * path sends fine would throw here.
    */
+  private async recordProposalVaultShortfall(
+    error: unknown,
+    hold: WasmLockHold,
+    client: MidenClient,
+    api: ProposalCreateApi,
+    options?: {
+      outgoing?: RebasedShortfallTarget;
+      consumeNoteCount?: VaultShortfallNoteCount;
+    }
+  ): Promise<void> {
+    if (!isVaultShortfallErrorValue(error)) return;
+    observeProposalCreateRejection(error, api);
+    await observeVaultShortfallInHold({
+      error,
+      hold,
+      readAccount: () => client.accounts.get(this.accountId),
+      outgoing: options?.outgoing,
+      consumeNoteCount: options?.consumeNoteCount
+    });
+  }
+
   async createSendProposal(
     recipientId: string,
     faucetId: string,
     amount: bigint,
     noteType: NoteType
   ): Promise<Proposal> {
-    return this.withChainSyncedHold('send proposal', () =>
-      this.proposalStep('proposal_create', () =>
-        this.multisig.createP2idProposal(
-          accountRefToSdk(recipientId).toString(),
-          accountRefToSdk(faucetId).toString(),
-          amount,
-          { noteType }
-        )
-      )
-    );
+    return this.withChainSyncedHold('send proposal', async (hold, client) => {
+      try {
+        return await this.proposalStep('proposal_create', () =>
+          this.multisig.createP2idProposal(
+            accountRefToSdk(recipientId).toString(),
+            accountRefToSdk(faucetId).toString(),
+            amount,
+            { noteType }
+          )
+        );
+      } catch (error) {
+        await this.recordProposalVaultShortfall(error, hold, client, 'send_p2id', {
+          outgoing: { faucetId, amount },
+          consumeNoteCount: 'not_applicable'
+        });
+        throw error;
+      }
+    });
   }
 
   /**
@@ -679,14 +720,21 @@ export class MultisigService {
     if (gate?.stopIfStartedElsewhere === true && (await this.claimStartedElsewhere(noteIds))) {
       throw new ClaimStartedElsewhereError(noteIds);
     }
-    return this.withChainSyncedHold('consume proposal', () =>
-      this.proposalStep(
-        'proposal_create',
-        () => this.multisig.createConsumeNotesProposal(noteIds),
-        undefined,
-        observeProposalCreateRejection
-      )
-    );
+    return this.withChainSyncedHold('consume proposal', async (hold, client) => {
+      try {
+        return await this.proposalStep(
+          'proposal_create',
+          () => this.multisig.createConsumeNotesProposal(noteIds),
+          undefined,
+          observeProposalCreateRejection
+        );
+      } catch (error) {
+        await this.recordProposalVaultShortfall(error, hold, client, 'consume_notes', {
+          consumeNoteCount: noteIds.length === 1 ? 'one' : noteIds.length > 1 ? 'multiple' : 'unavailable'
+        });
+        throw error;
+      }
+    });
   }
 
   /** Current on-chain threshold for `procedure`, or undefined if none is set. */
@@ -739,9 +787,15 @@ export class MultisigService {
    * validates as lowercase snake_case (`[a-z0-9_]`) and rejects if it collides
    * with a built-in type - so the default must be snake_case, not `'custom transaction'`.
    */
+  private async refreshSummaryFeeScope(): Promise<string | undefined> {
+    const chainFee = await refreshVerificationBaseFee();
+    return chainFee === null && !isVerificationBaseFeeKnownAbsent() ? undefined : cacheScope();
+  }
+
   async createCustomProposal(requestBytes: Uint8Array, proposalType: string = 'custom_transaction'): Promise<Proposal> {
+    const summaryFeeScope = await this.refreshSummaryFeeScope();
     return await this.withChainSyncedHold('custom proposal', (hold, client) =>
-      this.proposeCheckedCustomRequest(hold, client, requestBytes, proposalType, 'custom proposal')
+      this.proposeCheckedCustomRequest(hold, client, requestBytes, proposalType, 'custom proposal', summaryFeeScope)
     );
   }
 
@@ -770,46 +824,57 @@ export class MultisigService {
    * the metadata, and a throw from that verification does not return `proposal.nonce`. A post-push failure abandons
    * the nonce this call prepared. An id mismatch is abandoned once, inside `requireProposalIdIsCommitment`.
    */
-  private proposeCheckedCustomRequest(
+  private async proposeCheckedCustomRequest(
     hold: WasmLockHold,
     client: MidenClient,
     requestBytes: Uint8Array,
     proposalType: string,
-    label: string
+    label: string,
+    summaryFeeScope?: string,
+    shortfallTarget?: RebasedShortfallTarget
   ): Promise<Proposal> {
-    return this.proposalStep('proposal_create', async () => {
-      const rawProposalType = proposalType.trim().toLowerCase();
-      if (rawProposalType.length === 0) {
-        throw new Error('proposalType must not be empty');
-      }
-      if (!/^[a-z0-9_]+$/.test(rawProposalType)) {
-        throw new Error(
-          `proposalType '${rawProposalType}' must be lowercase snake_case ([a-z0-9_]): ` +
-            'no spaces, hyphens, or other characters'
+    try {
+      return await this.proposalStep('proposal_create', async () => {
+        const rawProposalType = proposalType.trim().toLowerCase();
+        if (rawProposalType.length === 0) {
+          throw new Error('proposalType must not be empty');
+        }
+        if (!/^[a-z0-9_]+$/.test(rawProposalType)) {
+          throw new Error(
+            `proposalType '${rawProposalType}' must be lowercase snake_case ([a-z0-9_]): ` +
+              'no spaces, hyphens, or other characters'
+          );
+        }
+        if (BUILTIN_PROPOSAL_TYPES.has(rawProposalType)) {
+          throw new Error(`'${rawProposalType}' is a built-in proposal type; use the typed proposal API instead`);
+        }
+
+        const { commitmentHex, summaryBase64, boundBlockNum } = await this.summaryCommitmentOf(
+          hold,
+          client,
+          requestBytes,
+          label,
+          summaryFeeScope
         );
-      }
-      if (BUILTIN_PROPOSAL_TYPES.has(rawProposalType)) {
-        throw new Error(`'${rawProposalType}' is a built-in proposal type; use the typed proposal API instead`);
-      }
+        const nonce = await this.nextProposalNonce(hold, client, label);
+        assertWasmHoldCurrent(hold, `${label}: before creating the proposal`);
+        const metadata: ProposalMetadata = {
+          boundBlockNum,
+          proposalType: 'custom',
+          description: '',
+          rawProposalType,
+          requiredSignatures: this.multisig.getEffectiveThreshold('custom')
+        };
 
-      const { commitmentHex, summaryBase64, boundBlockNum } = await this.summaryCommitmentOf(
-        hold,
-        client,
-        requestBytes,
-        label
-      );
-      const nonce = await this.nextProposalNonce(hold, client, label);
-      assertWasmHoldCurrent(hold, `${label}: before creating the proposal`);
-      const metadata: ProposalMetadata = {
-        boundBlockNum,
-        proposalType: 'custom',
-        description: '',
-        rawProposalType,
-        requiredSignatures: this.multisig.getEffectiveThreshold('custom')
-      };
-
-      return this.createCheckedProposal(hold, nonce, summaryBase64, metadata, commitmentHex);
-    });
+        return this.createCheckedProposal(hold, nonce, summaryBase64, metadata, commitmentHex);
+      });
+    } catch (error) {
+      await this.recordProposalVaultShortfall(error, hold, client, proposalCreateApiOfType(proposalType), {
+        outgoing: shortfallTarget,
+        consumeNoteCount: 'not_applicable'
+      });
+      throw error;
+    }
   }
 
   /**
@@ -883,7 +948,8 @@ export class MultisigService {
     hold: WasmLockHold,
     client: MidenClient,
     requestBytes: Uint8Array,
-    label: string
+    label: string,
+    summaryFeeScope?: string
   ): Promise<{ commitmentHex: string; summaryBase64: string; boundBlockNum: number }> {
     const request = TransactionRequest.deserialize(requestBytes);
     let summary: Awaited<ReturnType<typeof executeForSummaryAtTip>> | undefined;
@@ -891,6 +957,7 @@ export class MultisigService {
     try {
       summary = await executeForSummaryAtTip(client, this.accountId, request);
       assertWasmHoldCurrent(hold, `${label}: after the summary execution`);
+      assertIgnoredInputNotesConsumed(request, () => summary!, { ownsExecuted: false, summaryFeeScope });
       const commitmentHex = readWasmHandle(summary.toCommitment(), commitment =>
         normalizeProposalHexWord(commitment.toHex())
       );
@@ -935,7 +1002,9 @@ export class MultisigService {
   async createRebasedCustomProposal(
     requestBytes: Uint8Array,
     proposalType: string,
-    approvalExpirationDelta?: number
+    approvalExpirationDelta?: number,
+    /** A swap whose order note is private: its order is read off the private PSWAP note too. */
+    { privateOrder = false, shortfallTarget }: { privateOrder?: boolean; shortfallTarget?: RebasedShortfallTarget } = {}
   ): Promise<{ proposal: Proposal; requestBytes: Uint8Array; order?: RequestOrder }> {
     return await this.withChainSyncedHold('rebased custom proposal', async (hold, client) => {
       const { notes, builder } = await this.proposalStep('rebase_build', async () => ({
@@ -949,7 +1018,10 @@ export class MultisigService {
         // have moved into its NoteArray by value.
         return {
           rebased: request.serialize(),
-          order: proposalType === 'swap' ? requestOrderOf(() => request.expectedOutputOwnNotes()) : undefined
+          order:
+            proposalType === 'swap'
+              ? requestOrderOf(() => request.expectedOutputOwnNotes(), { includePrivate: privateOrder })
+              : undefined
         };
       });
       assertWasmHoldCurrent(hold, 'rebased custom proposal: after the rebuild');
@@ -959,7 +1031,9 @@ export class MultisigService {
         client,
         rebased,
         proposalType,
-        'rebased custom proposal'
+        'rebased custom proposal',
+        undefined,
+        shortfallTarget
       );
       return { proposal, requestBytes: rebased, ...(order === undefined ? {} : { order }) };
     });
@@ -979,7 +1053,7 @@ export class MultisigService {
   async createPswapCancelProposal(
     noteId: string,
     persistRequest: (requestBytes: Uint8Array) => Promise<void>,
-    { allowNodeNote = false }: PswapCancelRequestOptions = {}
+    { allowNodeNote = false, orderNoteBytes }: PswapCancelRequestOptions = {}
   ): Promise<Proposal> {
     return await this.withChainSyncedHold('PSWAP cancel proposal', async (hold, client) => {
       const requestBytes = await this.proposalStep('reclaim_build', () =>
@@ -987,7 +1061,7 @@ export class MultisigService {
           this.accountId,
           noteId,
           step => assertWasmHoldCurrent(hold, 'PSWAP cancel proposal: inside the cancel-request build', step),
-          { allowNodeNote }
+          { allowNodeNote, ...(orderNoteBytes === undefined ? {} : { orderNoteBytes }) }
         )
       );
       assertWasmHoldCurrent(hold, 'PSWAP cancel proposal: after the cancel-request build');
@@ -1013,7 +1087,8 @@ export class MultisigService {
    */
   async createPswapConsumeProposal(
     inputs: PswapConsumeRequestInputs,
-    persistRequest: (requestBytes: Uint8Array) => Promise<void>
+    persistRequest: (requestBytes: Uint8Array) => Promise<void>,
+    shortfallTarget?: RebasedShortfallTarget
   ): Promise<Proposal> {
     return await this.withChainSyncedHold('PSWAP consume proposal', async (hold, client) => {
       const requestBytes = await this.proposalStep('purchase_build', () =>
@@ -1029,8 +1104,34 @@ export class MultisigService {
         client,
         requestBytes,
         'custom_transaction',
-        'PSWAP consume proposal'
+        'PSWAP consume proposal',
+        undefined,
+        shortfallTarget
       );
+    });
+  }
+
+  /**
+   * Build and propose a Red Packet consume or reclaim request using `buildClaimPacketConsumeRequest`.
+   * Keeps the built bytes strictly in memory (`onBuiltInMemory`) so claim secrets never hit Dexie.
+   */
+  async createClaimPacketConsumeProposal(
+    slots: readonly IConsumeClaimPacketLink[],
+    secretWordBytes32?: Uint8Array,
+    onBuiltInMemory?: (requestBytes: Uint8Array) => void
+  ): Promise<Proposal> {
+    const isReclaim = slots.every(slot => slot.isReclaim === true);
+    const label = isReclaim ? 'Red Packet reclaim proposal' : 'Red Packet consume proposal';
+    const summaryFeeScope = isReclaim ? await this.refreshSummaryFeeScope() : undefined;
+    return await this.withChainSyncedHold(label, async (hold, client) => {
+      const requestBytes = await this.proposalStep(isReclaim ? 'reclaim_build' : 'custom_request_build', () =>
+        midenClientProxy.buildClaimPacketConsumeRequest(this.accountId, slots, secretWordBytes32, step =>
+          assertWasmHoldCurrent(hold, `${label}: ${step ?? 'building claim packet request'}`, step)
+        )
+      );
+      assertWasmHoldCurrent(hold, `${label}: after the claim packet request build`);
+      onBuiltInMemory?.(requestBytes);
+      return this.proposeCheckedCustomRequest(hold, client, requestBytes, 'custom_transaction', label, summaryFeeScope);
     });
   }
 
@@ -1330,20 +1431,25 @@ export class MultisigService {
     if (adopted) signalGuardianStateAdopted();
   }
 
-  sync(): Promise<void> {
+  sync({
+    reuseLocalAccount = false,
+    postSubmit = false
+  }: { reuseLocalAccount?: boolean; postSubmit?: boolean } = {}): Promise<void> {
+    this.syncPostSubmit ||= postSubmit;
     // Coalesce overlapping ticks onto a single in-flight run so the retry
     // counter and `syncState` aren't driven concurrently. Not `async`: return
     // the cached promise itself so concurrent callers share one identity.
     if (this.syncInFlight) {
       return this.syncInFlight;
     }
-    this.syncInFlight = this.runSync().finally(() => {
+    this.syncInFlight = this.runSync(reuseLocalAccount).finally(() => {
       this.syncInFlight = null;
+      this.syncPostSubmit = false;
     });
     return this.syncInFlight;
   }
 
-  private async runSync(): Promise<void> {
+  private async runSync(reuseLocalAccount: boolean): Promise<void> {
     // Iterative retry (not recursion): the WASM mutex is non-reentrant, so a
     // recursive `await this.sync()` while holding it would deadlock. We lock
     // around each `syncState` attempt and release during the back-off wait so
@@ -1366,14 +1472,30 @@ export class MultisigService {
             // The SDK does not say whether it overwrote the local account, so compare the
             // commitment of the local copy before and after the sync (architecture doc 10).
             const before = localAccountCommitment(this.multisig);
-            const result: SyncStateResult | undefined = await this.multisig.syncState();
+            const multisig = this.multisig;
+            const result: SyncStateResult | undefined = reuseLocalAccount
+              ? await multisig.syncState((client, cachedAccount, accountId, readFullAccount) =>
+                  readGuardianSyncAccount(
+                    client.accounts,
+                    cachedAccount,
+                    accountId,
+                    () => multisig.account,
+                    readFullAccount,
+                    step => assertWasmHoldCurrent(hold, 'guardian periodic sync', step)
+                  )
+                )
+              : await multisig.syncState();
             // Only a Guardian-sourced result can overwrite local. The sync parked: an evicted
             // hold reads nothing more, since its caller already saw the eviction.
             if (result?.source !== 'guardian' || getCurrentWasmLockHold() !== hold) return false;
             const after = localAccountCommitment(this.multisig);
             return after !== null && after !== before;
           },
-          { watchdogMs: WASM_LOCK_SYNC_WATCHDOG_MS, label: 'guardian-sync' }
+          {
+            watchdogMs: WASM_LOCK_SYNC_WATCHDOG_MS,
+            label: 'guardian-sync',
+            queueKind: () => (this.syncPostSubmit ? 'guardian-post-submit' : undefined)
+          }
         );
         this.syncRetryCount = 0; // Reset retry count on successful sync
         // Outside the hold: a newer state from the Guardian means another device made a

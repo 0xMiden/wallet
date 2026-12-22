@@ -113,6 +113,7 @@ jest.mock('lib/miden/sdk/miden-client', () => {
     retireWasmClientForUnheldTrap: (...a: any[]) => g.__px.retireWasmClientForUnheldTrap(...a)
   };
 });
+jest.mock('../sdk/miden-client', () => jest.requireMock('lib/miden/sdk/miden-client'));
 
 jest.mock('lib/miden/swap/fee-context', () => {
   const g = globalThis as any;
@@ -218,6 +219,7 @@ function resetControl() {
     signingInputsDeserialize: jest.fn(() => ({ variantType: 1, free: jest.fn() })),
     prepareCustomRequestBytes: jest.fn(async (_client: unknown, _account: string, bytes: Uint8Array) => bytes),
     inlineGetAccount: jest.fn(async () => ({ __inlineAccount: true })),
+    inlineGetGuardianDriftCommitment: jest.fn(async () => null),
     inlineGetBalanceVaultSnapshot: jest.fn(async () => null),
     // The inline (flag-off) client also exposes the slice-3/4/5 methods so the
     // flag-off pass-through of each is assertable against a spy.
@@ -233,6 +235,15 @@ function resetControl() {
     inlineGetDetailsCommitmentMatches: jest.fn(async () => [{ notes: [{ __inlineDetail: true }], uncommitted: 1 }]),
     inlineGetConsumableNoteDtos: jest.fn(async () => [{ __inlineConsumable: true }]),
     inlineBuildPswapCancelRequest: jest.fn(async () => new Uint8Array([20, 14, 7, 6])),
+    inlineBuildPswapConsumeRequest: jest.fn(async () => new Uint8Array([21, 15, 8, 7])),
+    inlineBuildClaimPacketConsumeRequest: jest.fn(async () => new Uint8Array([15, 16, 17])),
+    inlineBuildClaimPacketCreateRequest: jest.fn(async () => ({
+      requestBytes: new Uint8Array([1, 2, 3]),
+      approvedOutputNoteIds: ['0xn0'],
+      packetRecord: { packId: 'p1' },
+      secretBundle: { packId: 'p1' },
+      shareUrls: ['https://bread.miden.xyz/claim#v=1&p=test']
+    })),
     inlineConsumeNoteId: jest.fn(async () => ({ __inlineTxResult: true })),
     // Slice 5b: the flag-off passthrough of each remaining non-guardian write.
     inlineSendTransaction: jest.fn(async () => ({ __inlineSendResult: true })),
@@ -315,8 +326,12 @@ function resetControl() {
       getDetailsCommitmentMatches: (...a: any[]) => G.__px.inlineGetDetailsCommitmentMatches(...a),
       getTransactionCommitState: (...a: any[]) => G.__px.inlineGetTransactionCommitState(...a),
       getConsumableNoteDtos: (...a: any[]) => G.__px.inlineGetConsumableNoteDtos(...a),
+      getGuardianDriftCommitment: (...args: unknown[]) => G.__px.inlineGetGuardianDriftCommitment(...args),
       getBalanceVaultSnapshot: (...args: unknown[]) => G.__px.inlineGetBalanceVaultSnapshot(...args),
       buildPswapCancelRequest: (...a: any[]) => G.__px.inlineBuildPswapCancelRequest(...a),
+      buildPswapConsumeRequest: (...a: any[]) => G.__px.inlineBuildPswapConsumeRequest(...a),
+      buildClaimPacketConsumeRequest: (...a: any[]) => G.__px.inlineBuildClaimPacketConsumeRequest(...a),
+      buildClaimPacketCreateRequest: (...a: any[]) => G.__px.inlineBuildClaimPacketCreateRequest(...a),
       consumeNoteId: (...a: any[]) => G.__px.inlineConsumeNoteId(...a),
       sendTransaction: (...a: any[]) => G.__px.inlineSendTransaction(...a),
       swapTransaction: (...a: any[]) => G.__px.inlineSwapTransaction(...a),
@@ -1785,6 +1800,100 @@ describe('MidenClientProxy — slice-4 consumable notes (DTO round-trip)', () =>
   });
 });
 
+describe('MidenClientProxy Guardian drift reads', () => {
+  it('checks the inline hold before touching the client', async () => {
+    const { midenClientProxy } = await loadProxy(false);
+    const assertLive = jest.fn(() => {
+      throw new Error('hold replaced');
+    });
+
+    await expect(midenClientProxy.getGuardianDriftCommitment('acc-1', assertLive)).rejects.toThrow('hold replaced');
+    expect(assertLive).toHaveBeenCalledWith('after building the Guardian drift client');
+    expect(G.__px.inlineGetGuardianDriftCommitment).not.toHaveBeenCalled();
+  });
+
+  it('forwards inline reads after checking hold ownership', async () => {
+    const commitment = 'ab'.repeat(32);
+    G.__px.inlineGetGuardianDriftCommitment.mockResolvedValueOnce(commitment);
+    const { midenClientProxy } = await loadProxy(false);
+    const assertLive = jest.fn();
+
+    await expect(midenClientProxy.getGuardianDriftCommitment('acc-1', assertLive)).resolves.toBe(commitment);
+    expect(assertLive).toHaveBeenCalledWith('after building the Guardian drift client');
+    expect(G.__px.inlineGetGuardianDriftCommitment).toHaveBeenCalledWith('acc-1', assertLive);
+    expect(fakeChrome.runtime.sendMessage).not.toHaveBeenCalled();
+  });
+
+  it.each(['ab'.repeat(32), null])('decodes a reduced result without deserializing an account: %p', async value => {
+    const { midenClientProxy } = await loadProxy(true);
+    fakeChrome.runtime.sendMessage.mockImplementation(async (env: { op_id: string }) => ({
+      ok: true,
+      op_id: env.op_id,
+      resultB64: Buffer.from(JSON.stringify(value)).toString('base64'),
+      durationMs: 1
+    }));
+    const assertLive = jest.fn();
+    const result = midenClientProxy.getGuardianDriftCommitment('acc-1', assertLive);
+    await flush();
+    fireReady();
+
+    expect(await result).toEqual(value);
+    expect(assertLive).toHaveBeenCalledWith('after the offscreen Guardian drift read');
+    expect(G.__px.accountDeserialize).not.toHaveBeenCalled();
+    expect(fakeChrome.runtime.sendMessage).toHaveBeenCalledWith(
+      expect.objectContaining({ method: 'getGuardianDriftCommitment', deadline_ms: 15_000, argsB64: ['s:"acc-1"'] })
+    );
+  });
+
+  it('rejects when cacheScope changes while the offscreen Guardian drift read is in flight', async () => {
+    let scope = 'mainnet';
+    jest.doMock('lib/miden-chain/native-asset', () => ({
+      ...jest.requireActual('lib/miden-chain/native-asset'),
+      cacheScope: jest.fn(() => scope)
+    }));
+    const { midenClientProxy } = await loadProxy(true);
+    jest.dontMock('lib/miden-chain/native-asset');
+    fakeChrome.runtime.sendMessage.mockImplementation(async (env: { op_id: string }) => {
+      scope = 'testnet';
+      return {
+        ok: true,
+        op_id: env.op_id,
+        resultB64: Buffer.from(JSON.stringify('ab'.repeat(32))).toString('base64'),
+        durationMs: 1
+      };
+    });
+
+    const result = midenClientProxy.getGuardianDriftCommitment('acc-1', jest.fn());
+    await flush();
+    fireReady();
+
+    await expect(result).rejects.toThrow('Guardian drift account read endpoint changed');
+  });
+
+  it.each([
+    null,
+    Buffer.from('not-json').toString('base64'),
+    Buffer.from(JSON.stringify('0x' + 'ab'.repeat(32))).toString('base64'),
+    Buffer.from(JSON.stringify('ab'.repeat(31))).toString('base64'),
+    Buffer.from(JSON.stringify('zz'.repeat(32))).toString('base64'),
+    Buffer.from(JSON.stringify(123)).toString('base64')
+  ])('rejects missing or malformed offscreen Guardian drift results: %p', async resultB64 => {
+    const { midenClientProxy } = await loadProxy(true);
+    fakeChrome.runtime.sendMessage.mockImplementation(async (env: { op_id: string }) => ({
+      ok: true,
+      op_id: env.op_id,
+      resultB64,
+      durationMs: 1
+    }));
+
+    const result = midenClientProxy.getGuardianDriftCommitment('acc-1', jest.fn());
+    await flush();
+    fireReady();
+
+    await expect(result).rejects.toThrow();
+  });
+});
+
 describe('MidenClientProxy balance vault snapshots', () => {
   it('checks inline hold ownership after building the client', async () => {
     const { midenClientProxy } = await loadProxy(false);
@@ -1912,6 +2021,29 @@ describe('MidenClientProxy — zero-fill PSWAP cancel request', () => {
     expect(env.deadline_ms).toBe(25_000);
   });
 
+  // A private order note has no body on the node: the row's own copy crosses as base64 as a fourth argument.
+  it("flag ON sends the row's order note bytes as base64 only when the caller has them", async () => {
+    const { midenClientProxy } = await loadProxy(true);
+    const bytes = new Uint8Array([7]);
+    fakeChrome.runtime.sendMessage.mockImplementation(async (env: any) => ({
+      ok: true,
+      op_id: env.op_id,
+      resultB64: Buffer.from(bytes).toString('base64'),
+      durationMs: 2
+    }));
+
+    const pending = midenClientProxy.buildPswapCancelRequest('acc-4', 'tip-4', undefined, {
+      orderNoteBytes: new Uint8Array([1, 2, 3])
+    });
+    await flush();
+    fireReady();
+
+    await expect(pending).resolves.toEqual(bytes);
+    const env = fakeChrome.runtime.sendMessage.mock.calls[0][0];
+    expect(env.argsB64).toEqual(['s:"acc-4"', 's:"tip-4"', 's:false', 's:"AQID"']);
+    expect(env.deadline_ms).toBe(15_000);
+  });
+
   it('flag ON refuses a missing request payload', async () => {
     const { midenClientProxy } = await loadProxy(true);
     fakeChrome.runtime.sendMessage.mockImplementation(async (env: any) => ({
@@ -1926,6 +2058,95 @@ describe('MidenClientProxy — zero-fill PSWAP cancel request', () => {
     fireReady();
 
     await expect(pending).rejects.toThrow('returned no request bytes');
+  });
+
+  it('flag OFF builds in inline canonical client and forwards assertLive without inspecting or acquiring lock', async () => {
+    const { midenClientProxy } = await loadProxy(false);
+    const input = {
+      accountId: 'acc',
+      faucetId: '0xf1',
+      totalAmount: '100',
+      slotCount: 1,
+      distribution: 'equal' as const,
+      mode: 'group' as const,
+      network: 'testnet' as const,
+      blocksUntilExpiry: 0
+    };
+    const assertLive = jest.fn();
+
+    // Even when another coroutine holds the inline WASM lock, proxy forwards caller's assertLive directly.
+    G.__px.inlineHold = { foreign: true };
+    const resHeld = await midenClientProxy.buildClaimPacketCreateRequest(input, assertLive);
+    expect(G.__px.inlineBuildClaimPacketCreateRequest).toHaveBeenCalledWith(input, assertLive);
+    expect(G.__px.withWasmClientLock).not.toHaveBeenCalled();
+    expect(resHeld.requestBytes).toEqual(new Uint8Array([1, 2, 3]));
+
+    G.__px.inlineHold = null;
+    const resUnheld = await midenClientProxy.buildClaimPacketCreateRequest(input);
+    expect(G.__px.inlineBuildClaimPacketCreateRequest).toHaveBeenLastCalledWith(input, undefined);
+    expect(G.__px.withWasmClientLock).not.toHaveBeenCalled();
+    expect(resUnheld.requestBytes).toEqual(new Uint8Array([1, 2, 3]));
+
+    const secret = new Uint8Array(32).fill(5);
+    const consumeBytes = await midenClientProxy.buildClaimPacketConsumeRequest('acc', [], secret, assertLive);
+    expect(G.__px.inlineBuildClaimPacketConsumeRequest).toHaveBeenCalledWith('acc', [], secret, assertLive);
+    expect(G.__px.withWasmClientLock).not.toHaveBeenCalled();
+    expect(consumeBytes).toEqual(new Uint8Array([15, 16, 17]));
+  });
+
+  it('flag ON → buildClaimPacketCreateRequest decodes offscreen JSON + requestBytesB64 and throws on null', async () => {
+    const { midenClientProxy } = await loadProxy(true);
+    const wire = {
+      requestBytesB64: Buffer.from([7, 8, 9]).toString('base64'),
+      approvedOutputNoteIds: ['0xn0'],
+      packetRecord: { packId: 'p1' },
+      secretBundle: { packId: 'p1' },
+      shareUrls: ['https://bread.miden.xyz/claim#v=1&p=test']
+    };
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: any) => ({
+      ok: true,
+      op_id: env.op_id,
+      resultB64: Buffer.from(JSON.stringify(wire), 'utf8').toString('base64'),
+      durationMs: 3
+    }));
+
+    const pending = midenClientProxy.buildClaimPacketCreateRequest({
+      accountId: 'acc',
+      faucetId: '0xf1',
+      totalAmount: '100',
+      slotCount: 1,
+      distribution: 'equal',
+      mode: 'group',
+      network: 'testnet',
+      blocksUntilExpiry: 0
+    });
+    await flush();
+    fireReady();
+    const res = await pending;
+    expect(res.requestBytes).toEqual(new Uint8Array([7, 8, 9]));
+    expect(res.packetRecord.packId).toBe('p1');
+
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: any) => ({
+      ok: true,
+      op_id: env.op_id,
+      resultB64: null,
+      durationMs: 1
+    }));
+    const errPending = midenClientProxy
+      .buildClaimPacketCreateRequest({
+        accountId: 'acc',
+        faucetId: '0xf1',
+        totalAmount: '100',
+        slotCount: 1,
+        distribution: 'equal',
+        mode: 'group',
+        network: 'testnet',
+        blocksUntilExpiry: 0
+      })
+      .catch((e: Error) => e);
+    await flush();
+    fireReady();
+    expect(((await errPending) as Error).message).toContain('returned no payload');
   });
 });
 
@@ -2354,12 +2575,29 @@ describe('MidenClientProxy — slice-7a reach-through reads', () => {
     expect(G.__px.inlineImportNoteBytes).not.toHaveBeenCalled();
     const env = fakeChrome.runtime.sendMessage.mock.calls[0][0];
     expect(env.method).toBe('importNoteBytes');
-    expect(env.deadline_ms).toBe(15_000);
+    expect(env.deadline_ms).toBe(60_000);
     // Note bytes cross as RAW base64 (the 'b:' tag), never JSON, and the hold stays in this realm.
     expect(env.argsB64).toHaveLength(1);
     expect(env.argsB64[0].startsWith('b:')).toBe(true);
     expect(Array.from(Buffer.from(env.argsB64[0].slice(2), 'base64'))).toEqual([0xab, 0xcd]);
     expect(id).toBe('0xoffscreenid');
+  });
+
+  it('preserves a typed recovery journal failure from offscreen note import', async () => {
+    const { midenClientProxy } = await loadProxy(true);
+    const { WalletStorageUnavailableError } = await import('../storage-health');
+    fakeChrome.runtime.sendMessage.mockImplementation(async (env: { op_id: string }) => ({
+      ok: false,
+      op_id: env.op_id,
+      error: 'Wallet storage unavailable',
+      errorName: 'WalletStorageUnavailableError'
+    }));
+
+    const result = midenClientProxy.importNoteBytes(new Uint8Array([1]), callerHold).catch((error: unknown) => error);
+    await flush();
+    fireReady();
+
+    expect(await result).toBeInstanceOf(WalletStorageUnavailableError);
   });
 
   it('flag ON → a null importNoteBytes result throws (an import must yield an id)', async () => {
@@ -2741,6 +2979,229 @@ describe('MidenClientProxy — deadline kill', () => {
       await expect(sync).resolves.toBeUndefined();
     } finally {
       jest.useRealTimers();
+    }
+  });
+
+  it('downgrades a queued importNoteBytes expiring behind a started syncState without closing offscreen', async () => {
+    jest.useFakeTimers();
+    try {
+      const { midenClientProxy, markOpStarted } = await loadProxy(true);
+      let finishSync!: () => void;
+      const syncWork = new Promise<void>(resolve => {
+        finishSync = resolve;
+      });
+      let syncOpId = '';
+      fakeChrome.runtime.sendMessage.mockImplementation(async (env: { method: string; op_id: string }) => {
+        if (env.method === 'syncState') {
+          syncOpId = env.op_id;
+          await syncWork;
+          return { ok: true, op_id: env.op_id, resultB64: null, durationMs: 20_000 };
+        }
+        return new Promise(() => {});
+      });
+
+      const sync = midenClientProxy.syncState();
+      void sync.catch(() => {});
+      await jest.advanceTimersByTimeAsync(0);
+      fireReady();
+      await jest.advanceTimersByTimeAsync(0);
+
+      const imported = midenClientProxy.importNoteBytes(new Uint8Array([1, 2]), {} as never).catch((e: unknown) => e);
+      // Simulate syncState winning the mutex 20s after importNoteBytes was queued so importNoteBytes hits 60s
+      // while syncState is only 40s into its 45s started deadline.
+      await jest.advanceTimersByTimeAsync(20_000);
+      markOpStarted(syncOpId);
+      await jest.advanceTimersByTimeAsync(40_000);
+      fireReady();
+      await expect(imported).resolves.toMatchObject({ reason: 'deadline-no-kill', facts: { started: false } });
+      expect(fakeChrome.offscreen.closeDocument).not.toHaveBeenCalled();
+      expect(fakeChrome.runtime.sendMessage).toHaveBeenCalledWith(
+        expect.objectContaining({ target: 'offscreen', type: 'OFFSCREEN_CANCEL' })
+      );
+
+      finishSync();
+      await expect(sync).resolves.toBeUndefined();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('rejects a downgraded queued op even if chrome.runtime.sendMessage throws synchronously on OFFSCREEN_CANCEL', async () => {
+    jest.useFakeTimers();
+    try {
+      const { midenClientProxy, markOpStarted } = await loadProxy(true);
+      let finishSync!: () => void;
+      const syncWork = new Promise<void>(resolve => {
+        finishSync = resolve;
+      });
+      fakeChrome.runtime.sendMessage.mockImplementation((env: { type?: string; method?: string; op_id: string }) => {
+        if (env.type === 'OFFSCREEN_CANCEL') {
+          throw new Error('Extension context invalidated');
+        }
+        if (env.method === 'syncState') {
+          markOpStarted(env.op_id);
+          return syncWork.then(() => ({ ok: true, op_id: env.op_id, resultB64: null, durationMs: 20_000 }));
+        }
+        return new Promise(() => {});
+      });
+
+      const sync = midenClientProxy.syncState();
+      void sync.catch(() => {});
+      await jest.advanceTimersByTimeAsync(0);
+      fireReady();
+      await jest.advanceTimersByTimeAsync(0);
+
+      const read = midenClientProxy.isOutputNoteConsumed('mock-note').catch((e: unknown) => e);
+      await jest.advanceTimersByTimeAsync(15_000);
+      fireReady();
+      await expect(read).resolves.toMatchObject({ reason: 'deadline-no-kill', facts: { started: false } });
+      expect(fakeChrome.offscreen.closeDocument).not.toHaveBeenCalled();
+
+      finishSync();
+      await expect(sync).resolves.toBeUndefined();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('downgrades a queued isOutputNoteConsumed expiring behind a started importNoteBytes and honors 60s import deadline', async () => {
+    jest.useFakeTimers();
+    try {
+      const { midenClientProxy, markOpStarted } = await loadProxy(true);
+      let finishImport!: () => void;
+      const importWork = new Promise<void>(resolve => {
+        finishImport = resolve;
+      });
+      fakeChrome.runtime.sendMessage.mockImplementation(async (env: { method: string; op_id: string }) => {
+        if (env.method === 'importNoteBytes') {
+          markOpStarted(env.op_id);
+          await importWork;
+          return {
+            ok: true,
+            op_id: env.op_id,
+            resultB64: Buffer.from('note-1').toString('base64'),
+            durationMs: 20_000
+          };
+        }
+        return new Promise(() => {});
+      });
+
+      const imported = midenClientProxy.importNoteBytes(new Uint8Array([1, 2]), {} as never);
+      void imported.catch(() => {});
+      await jest.advanceTimersByTimeAsync(0);
+      fireReady();
+      await jest.advanceTimersByTimeAsync(0);
+
+      const delivery = midenClientProxy.isOutputNoteConsumed('mock-note').catch((e: unknown) => e);
+      await jest.advanceTimersByTimeAsync(15_000);
+      fireReady();
+      await expect(delivery).resolves.toMatchObject({ reason: 'deadline-no-kill', facts: { started: false } });
+      expect(fakeChrome.offscreen.closeDocument).not.toHaveBeenCalled();
+
+      finishImport();
+      await expect(imported).resolves.toBe('note-1');
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('downgrades a queued isOutputNoteConsumed expiring behind a started verifyUnverifiedSwapNotes', async () => {
+    jest.useFakeTimers();
+    try {
+      const { midenClientProxy, markOpStarted } = await loadProxy(true);
+      let finishVerify!: () => void;
+      const verifyWork = new Promise<void>(resolve => {
+        finishVerify = resolve;
+      });
+      fakeChrome.runtime.sendMessage.mockImplementation(async (env: { method: string; op_id: string }) => {
+        if (env.method === 'verifyUnverifiedSwapNotes') {
+          markOpStarted(env.op_id);
+          await verifyWork;
+          return {
+            ok: true,
+            op_id: env.op_id,
+            resultB64: Buffer.from('{"result":null,"hasMore":false}').toString('base64'),
+            durationMs: 20_000
+          };
+        }
+        return new Promise(() => {});
+      });
+
+      const verify = midenClientProxy.verifyUnverifiedSwapNotes(['7'], {} as never, [], undefined, ['7']);
+      void verify.catch(() => {});
+      await jest.advanceTimersByTimeAsync(0);
+      fireReady();
+      await jest.advanceTimersByTimeAsync(0);
+
+      const delivery = midenClientProxy.isOutputNoteConsumed('mock-note').catch((e: unknown) => e);
+      await jest.advanceTimersByTimeAsync(15_000);
+      fireReady();
+      await expect(delivery).resolves.toMatchObject({ reason: 'deadline-no-kill', facts: { started: false } });
+      expect(fakeChrome.offscreen.closeDocument).not.toHaveBeenCalled();
+
+      finishVerify();
+      await expect(verify).resolves.toEqual({ result: null, hasMore: false });
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('downgrades a queued same-method importNoteBytes or verifyUnverifiedSwapNotes behind a started sibling', async () => {
+    for (const method of ['importNoteBytes', 'verifyUnverifiedSwapNotes'] as const) {
+      jest.useFakeTimers();
+      try {
+        const { midenClientProxy, markOpStarted } = await loadProxy(true);
+        let finishFirst!: () => void;
+        const firstWork = new Promise<void>(resolve => {
+          finishFirst = resolve;
+        });
+        let firstOpId = '';
+        let calls = 0;
+        fakeChrome.runtime.sendMessage.mockImplementation(
+          async (env: { type?: string; method?: string; op_id: string }) => {
+            if (env.method === method) {
+              calls += 1;
+              if (calls === 1) {
+                firstOpId = env.op_id;
+                await firstWork;
+                return {
+                  ok: true,
+                  op_id: env.op_id,
+                  resultB64: Buffer.from(
+                    method === 'importNoteBytes' ? 'note-1' : '{"result":null,"hasMore":false}'
+                  ).toString('base64'),
+                  durationMs: 20_000
+                };
+              }
+            }
+            return new Promise(() => {});
+          }
+        );
+
+        const call = () =>
+          method === 'importNoteBytes'
+            ? midenClientProxy.importNoteBytes(new Uint8Array([1]), {} as never)
+            : midenClientProxy.verifyUnverifiedSwapNotes(['7'], {} as never, [], undefined, ['7']);
+
+        const first = call();
+        void first.catch(() => {});
+        await jest.advanceTimersByTimeAsync(0);
+        fireReady();
+        await jest.advanceTimersByTimeAsync(0);
+
+        const second = call().catch((e: unknown) => e);
+        await jest.advanceTimersByTimeAsync(20_000);
+        markOpStarted(firstOpId);
+        await jest.advanceTimersByTimeAsync(40_000);
+        fireReady();
+        await expect(second).resolves.toMatchObject({ reason: 'deadline-no-kill', facts: { started: false } });
+        expect(fakeChrome.offscreen.closeDocument).not.toHaveBeenCalled();
+
+        finishFirst();
+        await expect(first).resolves.toBeDefined();
+      } finally {
+        jest.useRealTimers();
+      }
     }
   });
 
@@ -5655,7 +6116,10 @@ describe('MidenClientProxy - the endpoint state on every offscreen message (#148
     expect(fakeChrome.runtime.sendMessage).toHaveBeenCalledWith({
       target: 'offscreen',
       type: 'OFFSCREEN_RELOAD_ENDPOINTS',
-      endpoints: { override: stored, feeFaucetId: '0xfee' }
+      endpoints: { override: stored, feeFaucetId: '0xfee' },
+      recoveryUsesCedarStore: null,
+      recoveryPinEpoch: 1,
+      recoveryPinSource: expect.any(String)
     });
   });
 
@@ -5671,7 +6135,10 @@ describe('MidenClientProxy - the endpoint state on every offscreen message (#148
     expect(fakeChrome.runtime.sendMessage).toHaveBeenCalledWith({
       target: 'offscreen',
       type: 'OFFSCREEN_RELOAD_ENDPOINTS',
-      endpoints: { override, feeFaucetId: '0xfee' }
+      endpoints: { override, feeFaucetId: '0xfee' },
+      recoveryUsesCedarStore: null,
+      recoveryPinEpoch: 1,
+      recoveryPinSource: expect.any(String)
     });
   });
 });
@@ -5712,7 +6179,10 @@ describe('MidenClientProxy — reloadOffscreenEndpointOverrides', () => {
     expect(fakeChrome.runtime.sendMessage).toHaveBeenCalledWith({
       target: 'offscreen',
       type: 'OFFSCREEN_RELOAD_ENDPOINTS',
-      endpoints: { override: null, feeFaucetId: undefined }
+      endpoints: { override: null, feeFaucetId: undefined },
+      recoveryUsesCedarStore: null,
+      recoveryPinEpoch: 1,
+      recoveryPinSource: expect.any(String)
     });
     // Reuses the document it found — never respawns the realm.
     expect(fakeChrome.offscreen.createDocument).not.toHaveBeenCalled();
@@ -5724,6 +6194,103 @@ describe('MidenClientProxy — reloadOffscreenEndpointOverrides', () => {
     const { reloadOffscreenEndpointOverrides } = await loadProxy(true);
     fakeChrome.runtime.sendMessage.mockImplementation(async () => ({ ok: false, error: 'storage exploded' }));
     await expect(reloadOffscreenEndpointOverrides()).resolves.toBe(false);
+  });
+
+  it('passes the exact SDK store selected by recovery even when it is the default', async () => {
+    docExists = true;
+    const { reloadOffscreenEndpointOverrides } = await loadProxy(true);
+    const { getEffectiveRpcUrl } = await import('lib/miden-chain/effective-endpoints');
+    fakeChrome.runtime.sendMessage.mockResolvedValue({ ok: true });
+
+    await expect(
+      reloadOffscreenEndpointOverrides({ rpcUrl: getEffectiveRpcUrl(), usesCedarStore: false })
+    ).resolves.toBe(true);
+
+    expect(fakeChrome.runtime.sendMessage).toHaveBeenCalledWith({
+      target: 'offscreen',
+      type: 'OFFSCREEN_RELOAD_ENDPOINTS',
+      endpoints: { override: null, feeFaucetId: undefined },
+      recoveryUsesCedarStore: false,
+      recoveryPinEpoch: 1,
+      recoveryPinSource: expect.any(String)
+    });
+  });
+
+  it('requires a still-open offscreen document to acknowledge recovery', async () => {
+    docExists = true;
+    const { reloadOffscreenEndpointOverrides } = await loadProxy(true);
+    const { getEffectiveRpcUrl } = await import('lib/miden-chain/effective-endpoints');
+    const recoveryStore = { rpcUrl: getEffectiveRpcUrl(), usesCedarStore: false };
+    fakeChrome.runtime.sendMessage.mockResolvedValueOnce({ ok: false });
+
+    await expect(reloadOffscreenEndpointOverrides(recoveryStore)).rejects.toThrow(
+      'Offscreen SDK did not adopt the wallet recovery store'
+    );
+
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(async () => {
+      docExists = false;
+      throw new Error('document closed');
+    });
+    await expect(reloadOffscreenEndpointOverrides(recoveryStore)).resolves.toBe(false);
+  });
+
+  it('refuses a recovery selection when another RPC becomes effective while waiting', async () => {
+    docExists = true;
+    const { midenClientProxy, reloadOffscreenEndpointOverrides } = await loadProxy(true, { overridesLoaded: false });
+    const endpoints = await import('lib/miden-chain/effective-endpoints');
+    const { getStorageProvider } = await import('lib/platform/storage-adapter');
+    const { MIDEN_NETWORK_NAME } = await import('lib/miden-chain/networks-config');
+    const originalRpcUrl = endpoints.getEffectiveRpcUrl();
+    const stored = {
+      ...endpoints.buildDefaultOverrideFor(MIDEN_NETWORK_NAME.DEVNET),
+      rpcUrl: 'https://replacement.invalid'
+    };
+    await getStorageProvider().set({ [endpoints.ENDPOINT_OVERRIDE_STORAGE_KEY]: stored });
+    const recoveryStore = { rpcUrl: originalRpcUrl, usesCedarStore: true };
+    const reload = reloadOffscreenEndpointOverrides(recoveryStore);
+
+    await flush();
+
+    await Promise.all([
+      endpoints.loadEndpointOverrides(),
+      expect(reload).rejects.toThrow('Wallet storage unavailable')
+    ]);
+    expect(fakeChrome.runtime.sendMessage).not.toHaveBeenCalled();
+
+    // Switching back to originalRpcUrl must not resurrect the rejected pin.
+    await getStorageProvider().set({ [endpoints.ENDPOINT_OVERRIDE_STORAGE_KEY]: null });
+    await endpoints.loadEndpointOverrides();
+    expect(endpoints.getEffectiveRpcUrl()).toBe(originalRpcUrl);
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(
+      async (env: { op_id: string; recoveryUsesCedarStore?: boolean }) => {
+        expect(env.recoveryUsesCedarStore).toBeUndefined();
+        return {
+          ok: true,
+          op_id: env.op_id,
+          resultB64: Buffer.from(JSON.stringify({ files: [], consumed: [], nextCursor: null })).toString('base64'),
+          durationMs: 1
+        };
+      }
+    );
+    const callPromise = midenClientProxy.listRecoveryNoteFilesPage({
+      after: null,
+      retainedIdentities: [],
+      quarantinedIds: [],
+      quarantinedCommitments: []
+    });
+    await flush();
+    fireReady();
+    await expect(callPromise).resolves.toEqual({ files: [], consumed: [], nextCursor: null });
+  });
+
+  it('does not mutate pinnedRecoveryStore when offscreen mode is disabled', async () => {
+    docExists = true;
+    const { reloadOffscreenEndpointOverrides } = await loadProxy(false);
+    const endpoints = await import('lib/miden-chain/effective-endpoints');
+    await expect(
+      reloadOffscreenEndpointOverrides({ rpcUrl: endpoints.getEffectiveRpcUrl(), usesCedarStore: true })
+    ).resolves.toBe(false);
+    expect(fakeChrome.runtime.sendMessage).not.toHaveBeenCalled();
   });
 
   it('resolves false instead of throwing when the doc is reaped between the check and the send', async () => {
@@ -5818,6 +6385,519 @@ describe('the errorBeforeSubmit tag across the bus (#1081)', () => {
     expect(isProofFreshnessUnknownError(error)).toBe(true);
     expect((error as Error).message).toBe('tip unknown');
     expect(hasErrorBeforeSubmit(error)).toBe(true);
+  });
+
+  it('forwards closed proof-freshness diagnostics on guardianPipeline only and rejects malformed IPC payloads', async () => {
+    const { __test } = await loadProxy(true);
+    const { snapshotProofFreshnessUnknown, snapshotStaleProof } =
+      await import('lib/telemetry/proof-freshness-diagnostics');
+    const validUnknown = {
+      proofFreshnessReason: 'rejected',
+      proofFreshnessPhase: 'after_gate',
+      proofFreshnessAttempts: '2',
+      proofFreshnessErrorClass: 'unsettled_read_cap'
+    };
+    const validStale = {
+      staleProofReason: 'budget_exceeded',
+      staleProofPhase: 'before_gate',
+      staleProofReexecutions: '1',
+      staleProofPace: 'over_48s'
+    };
+
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string }) => ({
+      ok: false,
+      op_id: env.op_id,
+      error: 'tip unknown',
+      errorName: 'ProofFreshnessUnknownError',
+      errorProofFreshnessUnknown: validUnknown
+    }));
+    const unknownP = __test
+      .dispatchCritical('guardianPipeline', ['acct', new Uint8Array([1])], null)
+      .promise.catch((e: unknown) => e);
+    await flush();
+    fireReady();
+    expect(snapshotProofFreshnessUnknown(await unknownP)).toEqual(validUnknown);
+
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string }) => ({
+      ok: false,
+      op_id: env.op_id,
+      error: 'stale',
+      errorName: 'StaleProofError',
+      errorStaleProof: validStale
+    }));
+    const staleP = __test
+      .dispatchCritical('guardianPipeline', ['acct', new Uint8Array([1])], null)
+      .promise.catch((e: unknown) => e);
+    await flush();
+    fireReady();
+    expect(snapshotStaleProof(await staleP)).toEqual(validStale);
+
+    // Wrong method, mismatched errorName, invalid enum, accessor getter, inherited prop, mismatched op_id are ignored.
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string }) => ({
+      ok: false,
+      op_id: env.op_id,
+      error: 'stale',
+      errorName: 'StaleProofError',
+      errorStaleProof: validStale
+    }));
+    const wrongMethod = __test.dispatchCritical('sendTransaction', [{}], null).promise.catch((e: unknown) => e);
+    await flush();
+    fireReady();
+    expect(snapshotStaleProof(await wrongMethod)).toBeUndefined();
+
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string }) => ({
+      ok: false,
+      op_id: env.op_id,
+      error: 'stale',
+      errorName: 'StaleProofError',
+      errorProofFreshnessUnknown: validUnknown
+    }));
+    const crossField = __test
+      .dispatchCritical('guardianPipeline', ['acct', new Uint8Array([1])], null)
+      .promise.catch((e: unknown) => e);
+    await flush();
+    fireReady();
+    expect(snapshotProofFreshnessUnknown(await crossField)).toBeUndefined();
+
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string }) => ({
+      ok: false,
+      op_id: env.op_id,
+      error: 'tip unknown',
+      errorName: 'ProofFreshnessUnknownError',
+      errorStaleProof: validStale
+    }));
+    const reverseCrossField = __test
+      .dispatchCritical('guardianPipeline', ['acct', new Uint8Array([1])], null)
+      .promise.catch((e: unknown) => e);
+    await flush();
+    fireReady();
+    const reverseErr = await reverseCrossField;
+    expect(snapshotStaleProof(reverseErr)).toBeUndefined();
+    expect(snapshotProofFreshnessUnknown(reverseErr)).toBeUndefined();
+
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string }) => ({
+      ok: false,
+      op_id: env.op_id,
+      error: 'plain error',
+      errorStaleProof: validStale
+    }));
+    const plainErrResp = __test
+      .dispatchCritical('guardianPipeline', ['acct', new Uint8Array([1])], null)
+      .promise.catch((e: unknown) => e);
+    await flush();
+    fireReady();
+    expect(snapshotStaleProof(await plainErrResp)).toBeUndefined();
+
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string }) => ({
+      ok: false,
+      op_id: env.op_id,
+      error: 'tip unknown',
+      errorName: 'ProofFreshnessUnknownError',
+      errorProofFreshnessUnknown: {
+        ...validUnknown,
+        proofFreshnessReason: 'timeout_silent',
+        proofFreshnessErrorClass: 'none'
+      }
+    }));
+    const silentAttempt2 = __test
+      .dispatchCritical('guardianPipeline', ['acct', new Uint8Array([1])], null)
+      .promise.catch((e: unknown) => e);
+    await flush();
+    fireReady();
+    expect(snapshotProofFreshnessUnknown(await silentAttempt2)).toBeUndefined();
+
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string }) => ({
+      ok: false,
+      op_id: env.op_id,
+      error: 'stale',
+      errorName: 'StaleProofError',
+      errorStaleProof: { ...validStale, staleProofReason: 'retract_failed', staleProofPhase: 'before_gate' }
+    }));
+    const badStaleTuple = __test
+      .dispatchCritical('guardianPipeline', ['acct', new Uint8Array([1])], null)
+      .promise.catch((e: unknown) => e);
+    await flush();
+    fireReady();
+    expect(snapshotStaleProof(await badStaleTuple)).toBeUndefined();
+
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string }) => ({
+      ok: false,
+      op_id: env.op_id,
+      error: 'tip unknown',
+      errorName: 'ProofFreshnessUnknownError',
+      errorProofFreshnessUnknown: { ...validUnknown, proofFreshnessErrorClass: 'raw text' }
+    }));
+    const invalidEnum = __test
+      .dispatchCritical('guardianPipeline', ['acct', new Uint8Array([1])], null)
+      .promise.catch((e: unknown) => e);
+    await flush();
+    fireReady();
+    expect(snapshotProofFreshnessUnknown(await invalidEnum)).toBeUndefined();
+
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string }) => {
+      const response = {
+        ok: false,
+        op_id: env.op_id,
+        error: 'stale',
+        errorName: 'StaleProofError'
+      };
+      Object.defineProperty(response, 'errorStaleProof', {
+        enumerable: true,
+        get: () => validStale
+      });
+      return response;
+    });
+    const getterResp = __test
+      .dispatchCritical('guardianPipeline', ['acct', new Uint8Array([1])], null)
+      .promise.catch((e: unknown) => e);
+    await flush();
+    fireReady();
+    expect(snapshotStaleProof(await getterResp)).toBeUndefined();
+
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string }) =>
+      Object.assign(Object.create({ errorStaleProof: validStale }), {
+        ok: false,
+        op_id: env.op_id,
+        error: 'stale',
+        errorName: 'StaleProofError'
+      })
+    );
+    const inheritedResp = __test
+      .dispatchCritical('guardianPipeline', ['acct', new Uint8Array([1])], null)
+      .promise.catch((e: unknown) => e);
+    await flush();
+    fireReady();
+    expect(snapshotStaleProof(await inheritedResp)).toBeUndefined();
+
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(async () => ({
+      ok: false,
+      op_id: 'other-op',
+      error: 'stale',
+      errorName: 'StaleProofError',
+      errorStaleProof: validStale
+    }));
+    const wrongOp = __test
+      .dispatchCritical('guardianPipeline', ['acct', new Uint8Array([1])], null)
+      .promise.catch((e: unknown) => e);
+    await flush();
+    fireReady();
+    expect(snapshotStaleProof(await wrongOp)).toBeUndefined();
+
+    // Symmetric IPC hardening checks for errorProofFreshnessUnknown and throwing getters on both branches.
+    const unknownCases: Array<{
+      method: string;
+      build: (op_id: string) => Record<string, unknown>;
+    }> = [
+      {
+        method: 'sendTransaction',
+        build: op_id => ({
+          ok: false,
+          op_id,
+          error: 'tip unknown',
+          errorName: 'ProofFreshnessUnknownError',
+          errorProofFreshnessUnknown: validUnknown
+        })
+      },
+      {
+        method: 'guardianPipeline',
+        build: op_id => ({ ok: false, op_id, error: 'plain error', errorProofFreshnessUnknown: validUnknown })
+      },
+      {
+        method: 'guardianPipeline',
+        build: op_id => {
+          const response = { ok: false, op_id, error: 'tip unknown', errorName: 'ProofFreshnessUnknownError' };
+          Object.defineProperty(response, 'errorProofFreshnessUnknown', { enumerable: true, get: () => validUnknown });
+          return response;
+        }
+      },
+      {
+        method: 'guardianPipeline',
+        build: op_id => {
+          const response = { ok: false, op_id, error: 'tip unknown', errorName: 'ProofFreshnessUnknownError' };
+          Object.defineProperty(response, 'errorProofFreshnessUnknown', {
+            enumerable: true,
+            get: () => {
+              throw new Error('getter boom');
+            }
+          });
+          return response;
+        }
+      },
+      {
+        method: 'guardianPipeline',
+        build: op_id =>
+          Object.assign(Object.create({ errorProofFreshnessUnknown: validUnknown }), {
+            ok: false,
+            op_id,
+            error: 'tip unknown',
+            errorName: 'ProofFreshnessUnknownError'
+          })
+      },
+      {
+        method: 'guardianPipeline',
+        build: () => ({
+          ok: false,
+          op_id: 'other-op',
+          error: 'tip unknown',
+          errorName: 'ProofFreshnessUnknownError',
+          errorProofFreshnessUnknown: validUnknown
+        })
+      }
+    ];
+    for (const { method, build } of unknownCases) {
+      fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string }) => build(env.op_id));
+      const p = __test
+        .dispatchCritical(method, method === 'sendTransaction' ? [{}] : ['acct', new Uint8Array([1])], null)
+        .promise.catch((e: unknown) => e);
+      await flush();
+      fireReady();
+      expect(snapshotProofFreshnessUnknown(await p)).toBeUndefined();
+    }
+
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string }) => {
+      const response = { ok: false, op_id: env.op_id, error: 'stale', errorName: 'StaleProofError' };
+      Object.defineProperty(response, 'errorStaleProof', {
+        enumerable: true,
+        get: () => {
+          throw new Error('getter boom');
+        }
+      });
+      return response;
+    });
+    const staleThrowGetter = __test
+      .dispatchCritical('guardianPipeline', ['acct', new Uint8Array([1])], null)
+      .promise.catch((e: unknown) => e);
+    await flush();
+    fireReady();
+    expect(snapshotStaleProof(await staleThrowGetter)).toBeUndefined();
+  });
+
+  it('forwards closed errorVaultShortfall on allowed methods only and rejects malformed IPC payloads', async () => {
+    const { __test } = await loadProxy(true);
+    const { snapshotVaultShortfall } = await import('lib/telemetry/vault-shortfall-diagnostics');
+    const valid = {
+      vaultShortfallKind: 'fee_asset',
+      vaultBalanceState: 'below_base_fee',
+      hasPendingSend: 'unavailable',
+      consumeNoteCount: 'not_applicable'
+    };
+
+    for (const method of [
+      'consumeNoteId',
+      'sendTransaction',
+      'swapTransaction',
+      'newTransaction',
+      'guardianPipeline'
+    ] as const) {
+      fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string }) => ({
+        ok: false,
+        op_id: env.op_id,
+        error: 'assertion failed with error code: 644413868907058392',
+        errorVaultShortfall: valid
+      }));
+      const p = __test
+        .dispatchCritical(method, method === 'sendTransaction' ? [{}] : ['acct', new Uint8Array([1])], null)
+        .promise.catch((e: unknown) => e);
+      await flush();
+      fireReady();
+      expect(snapshotVaultShortfall(await p)).toEqual(valid);
+    }
+
+    // A marker near offset 4075 must survive the "Offscreen call '<method>' failed: " prefix.
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string }) => ({
+      ok: false,
+      op_id: env.op_id,
+      error: `${'x'.repeat(4075)}644413868907058392`,
+      errorVaultShortfall: valid
+    }));
+    const nearLimitPromise = __test
+      .dispatchCritical('guardianPipeline', ['acct', new Uint8Array([1])], null)
+      .promise.catch((e: unknown) => e);
+    await flush();
+    fireReady();
+    expect(snapshotVaultShortfall(await nearLimitPromise)).toEqual(valid);
+
+    // Offscreen vault-shortfall methods forward the SW's feeConfig snapshot on the request envelope.
+    let sentEnvelope: Record<string, unknown> | undefined;
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: Record<string, unknown>) => {
+      sentEnvelope = env;
+      return { ok: false, op_id: env.op_id, error: 'unrelated' };
+    });
+    const envPromise = __test.dispatchCritical('sendTransaction', [{}], null).promise.catch((e: unknown) => e);
+    await flush();
+    fireReady();
+    await envPromise;
+    expect(sentEnvelope?.feeConfig).toEqual({
+      scope: expect.any(String),
+      feeFaucetId: null,
+      nativeAssetId: null,
+      verificationBaseFee: null
+    });
+
+    const rejectedCases: Array<{ method: string; build: (op_id: string) => Record<string, unknown> }> = [
+      {
+        method: 'getAccount',
+        build: op_id => ({
+          ok: false,
+          op_id,
+          error: 'assertion failed with error code: 644413868907058392',
+          errorVaultShortfall: valid
+        })
+      },
+      {
+        method: 'guardianPipeline',
+        build: op_id => ({
+          ok: false,
+          op_id,
+          error: 'unrelated failure',
+          errorVaultShortfall: valid
+        })
+      },
+      {
+        method: 'guardianPipeline',
+        build: () => ({
+          ok: false,
+          op_id: 'other-op',
+          error: 'assertion failed with error code: 644413868907058392',
+          errorVaultShortfall: valid
+        })
+      },
+      {
+        method: 'guardianPipeline',
+        build: op_id => ({
+          ok: false,
+          op_id,
+          error: 'assertion failed with error code: 644413868907058392',
+          errorVaultShortfall: { ...valid, vaultBalanceState: 'sufficient_reserve' }
+        })
+      },
+      {
+        method: 'guardianPipeline',
+        build: op_id => {
+          const response = {
+            ok: false,
+            op_id,
+            error: 'assertion failed with error code: 644413868907058392'
+          };
+          Object.defineProperty(response, 'errorVaultShortfall', { enumerable: true, get: () => valid });
+          return response;
+        }
+      },
+      {
+        method: 'guardianPipeline',
+        build: op_id =>
+          Object.assign(Object.create({ errorVaultShortfall: valid }), {
+            ok: false,
+            op_id,
+            error: 'assertion failed with error code: 644413868907058392'
+          })
+      },
+      {
+        method: 'guardianPipeline',
+        build: op_id => {
+          const response = {
+            ok: false,
+            op_id,
+            error: 'assertion failed with error code: 644413868907058392'
+          };
+          Object.defineProperty(response, 'errorVaultShortfall', {
+            enumerable: true,
+            get: () => {
+              throw new Error('getter boom');
+            }
+          });
+          return response;
+        }
+      }
+    ];
+    for (const { method, build } of rejectedCases) {
+      fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string }) => build(env.op_id));
+      const p = __test.dispatchCritical(method, ['acct', new Uint8Array([1])], null).promise.catch((e: unknown) => e);
+      await flush();
+      fireReady();
+      expect(snapshotVaultShortfall(await p)).toBeUndefined();
+    }
+  });
+
+  it('observes vault shortfalls inline on consumeNoteId, sendTransaction, swapTransaction, and newTransaction', async () => {
+    const { midenClientProxy } = await loadProxy(false);
+    const { snapshotVaultShortfall } = await import('lib/telemetry/vault-shortfall-diagnostics');
+    const makeErr = () => new Error('assertion failed with error code: 644413868907058392');
+    const client = {
+      consumeNoteId: jest.fn(async () => {
+        throw makeErr();
+      }),
+      sendTransaction: jest.fn(async () => {
+        throw makeErr();
+      }),
+      swapTransaction: jest.fn(async () => {
+        throw makeErr();
+      }),
+      newTransaction: jest.fn(async () => {
+        throw makeErr();
+      }),
+      client: {
+        accounts: {
+          get: jest.fn(async () => null)
+        }
+      }
+    };
+    G.__px.getMidenClient.mockResolvedValue(client);
+    G.__px.readSwapFeeContext.mockResolvedValueOnce({
+      scope: 'testnet|default',
+      nativeAssetId: 'mtst1native',
+      feeFaucetId: null,
+      baseFee: 100n
+    });
+    const sign = jest.fn(async () => new Uint8Array());
+
+    const consumeErr = await midenClientProxy
+      .consumeNoteId({ accountId: 'acct', noteId: 'n1', noteIds: ['n1', 'n2'] } as never, sign)
+      .catch((e: unknown) => e);
+    expect(snapshotVaultShortfall(consumeErr)).toEqual({
+      vaultShortfallKind: 'unavailable',
+      vaultBalanceState: 'account_missing',
+      hasPendingSend: 'unavailable',
+      consumeNoteCount: 'multiple'
+    });
+
+    const sendErr = await midenClientProxy
+      .sendTransaction({ accountId: 'acct', faucetId: 'mtst1tok', amount: 10n } as never, sign)
+      .catch((e: unknown) => e);
+    expect(snapshotVaultShortfall(sendErr)).toEqual({
+      vaultShortfallKind: 'unavailable',
+      vaultBalanceState: 'account_missing',
+      hasPendingSend: 'unavailable',
+      consumeNoteCount: 'not_applicable'
+    });
+
+    const swapErr = await midenClientProxy
+      .swapTransaction(
+        {
+          accountId: 'acct',
+          faucetId: 'mtst1tok',
+          amount: 10n,
+          extraInputs: { requestedFaucetId: 'mtst1req', requestedAmount: 5n }
+        } as never,
+        sign
+      )
+      .catch((e: unknown) => e);
+    expect(snapshotVaultShortfall(swapErr)).toEqual({
+      vaultShortfallKind: 'unavailable',
+      vaultBalanceState: 'account_missing',
+      hasPendingSend: 'unavailable',
+      consumeNoteCount: 'not_applicable'
+    });
+
+    const newTxErr = await midenClientProxy
+      .newTransaction('acct', new Uint8Array([1]), false, sign)
+      .catch((e: unknown) => e);
+    expect(snapshotVaultShortfall(newTxErr)).toEqual({
+      vaultShortfallKind: 'unavailable',
+      vaultBalanceState: 'account_missing',
+      hasPendingSend: 'unavailable',
+      consumeNoteCount: 'unavailable'
+    });
   });
 
   it('never tags a rebuilt eviction', async () => {
@@ -5978,6 +7058,179 @@ it('ignores otherwise valid execution metadata for an unrelated response method'
   expect(error).toMatchObject({ message: "Offscreen call 'sendTransaction' failed: original send rejection" });
   const { snapshotCrashDiagnostics } = await import('lib/telemetry/crash-diagnostics');
   expect(snapshotCrashDiagnostics(error)).toEqual({});
+});
+
+describe('buildPswapConsumeRequest purchase-build diagnostics', () => {
+  const inputs = { noteId: '0xnote', fillAmount: 1_000n, creatorAccountId: 'mtst1seller' };
+
+  it('preserves a valid closed purchaseBuildReason across the offscreen reply, including WasmClientPoisonedError', async () => {
+    const { midenClientProxy } = await loadProxy(true);
+    const { snapshotPurchaseBuild } = await import('lib/telemetry/purchase-build-diagnostics');
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string }) => ({
+      ok: false,
+      op_id: env.op_id,
+      error: 'GameCoin sale note 0xnote is unavailable',
+      errorPurchaseBuildReason: 'sale_note_spent'
+    }));
+    const spent = midenClientProxy.buildPswapConsumeRequest('mtst1buyer', inputs).catch(err => err);
+    await flush();
+    fireReady();
+    expect(snapshotPurchaseBuild(await spent)).toEqual({ purchaseBuildReason: 'sale_note_spent' });
+
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string }) => ({
+      ok: false,
+      op_id: env.op_id,
+      errorName: 'WasmClientPoisonedError',
+      errorReason: 'watchdog',
+      error: 'operation abandoned after the node note read',
+      errorPurchaseBuildReason: 'hold_evicted_note_read'
+    }));
+    const evicted = midenClientProxy.buildPswapConsumeRequest('mtst1buyer', inputs).catch(err => err);
+    await flush();
+    fireReady();
+    expect(snapshotPurchaseBuild(await evicted)).toEqual({ purchaseBuildReason: 'hold_evicted_note_read' });
+  });
+
+  it('classifies empty bytes and non-deadline offscreen failures, and skips deadline aborts', async () => {
+    const { midenClientProxy, __test } = await loadProxy(true);
+    const { snapshotPurchaseBuild } = await import('lib/telemetry/purchase-build-diagnostics');
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string }) => ({
+      ok: true,
+      op_id: env.op_id,
+      resultB64: null,
+      durationMs: 1
+    }));
+    const empty = midenClientProxy.buildPswapConsumeRequest('mtst1buyer', inputs).catch(err => err);
+    await flush();
+    fireReady();
+    const emptyErr = await empty;
+    expect(emptyErr).toBeInstanceOf(Error);
+    expect((emptyErr as Error).message).toContain('returned no request bytes');
+    expect(snapshotPurchaseBuild(emptyErr)).toEqual({ purchaseBuildReason: 'offscreen_empty_bytes' });
+
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string }) => ({
+      ok: false,
+      op_id: env.op_id,
+      error: 'unlisted reason payload 0xdeadbeef',
+      errorPurchaseBuildReason: 'not_a_closed_reason'
+    }));
+    const unlisted = midenClientProxy.buildPswapConsumeRequest('mtst1buyer', inputs).catch(err => err);
+    await flush();
+    fireReady();
+    expect(snapshotPurchaseBuild(await unlisted)).toEqual({ purchaseBuildReason: 'offscreen_call_failed' });
+
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(async () => {
+      throw new Error('Could not establish connection. Receiving end does not exist.');
+    });
+    const transport = midenClientProxy.buildPswapConsumeRequest('mtst1buyer', inputs).catch(err => err);
+    await flush();
+    fireReady();
+    expect(snapshotPurchaseBuild(await transport)).toEqual({ purchaseBuildReason: 'offscreen_call_failed' });
+
+    const { OperationAbortedError } = await import('./offscreen-codec');
+    const deadlineErr = new OperationAbortedError('op-deadline', 'deadline', { started: true });
+    jest.spyOn(midenClientProxy, 'call').mockRejectedValueOnce(deadlineErr);
+    const deadline = await midenClientProxy.buildPswapConsumeRequest('mtst1buyer', inputs).catch(err => err);
+    expect(deadline).toBe(deadlineErr);
+    expect(snapshotPurchaseBuild(deadline)).toBeUndefined();
+
+    const deadlineNoKillErr = new OperationAbortedError('op-deadline-no-kill', 'deadline-no-kill', {
+      started: true,
+      deadline: { owner: 'own', timer: 'dispatch', killer: 'read' }
+    });
+    jest.spyOn(midenClientProxy, 'call').mockRejectedValueOnce(deadlineNoKillErr);
+    const deadlineNoKill = await midenClientProxy.buildPswapConsumeRequest('mtst1buyer', inputs).catch(err => err);
+    expect(deadlineNoKill).toBe(deadlineNoKillErr);
+    expect(snapshotPurchaseBuild(deadlineNoKill)).toBeUndefined();
+
+    const docClosedErr = new OperationAbortedError('op-doc-closed', 'doc-closed', { started: true });
+    jest.spyOn(midenClientProxy, 'call').mockRejectedValueOnce(docClosedErr);
+    const docClosed = await midenClientProxy.buildPswapConsumeRequest('mtst1buyer', inputs).catch(err => err);
+    expect(docClosed).toBe(docClosedErr);
+    expect(snapshotPurchaseBuild(docClosed)).toEqual({ purchaseBuildReason: 'offscreen_call_failed' });
+
+    const { WasmClientPoisonedError } = await import('lib/miden/sdk/wasm-client-poison');
+    const directPoison = new WasmClientPoisonedError('watchdog', new Error('evicted'));
+    jest.spyOn(midenClientProxy, 'call').mockRejectedValueOnce(directPoison);
+    const poisoned = await midenClientProxy.buildPswapConsumeRequest('mtst1buyer', inputs).catch(err => err);
+    expect(poisoned).toBe(directPoison);
+    expect(snapshotPurchaseBuild(poisoned)).toBeUndefined();
+
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string }) => ({
+      ok: false,
+      op_id: env.op_id,
+      errorName: 'WasmClientPoisonedError',
+      errorReason: 'watchdog',
+      error: 'evicted without purchase reason'
+    }));
+    const offscreenPoison = midenClientProxy.buildPswapConsumeRequest('mtst1buyer', inputs).catch(err => err);
+    await flush();
+    fireReady();
+    expect(snapshotPurchaseBuild(await offscreenPoison)).toBeUndefined();
+
+    // Unrelated method ignores errorPurchaseBuildReason.
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string }) => ({
+      ok: false,
+      op_id: env.op_id,
+      error: 'send failed',
+      errorPurchaseBuildReason: 'sale_note_spent'
+    }));
+    const unrelated = __test.dispatchCritical('sendTransaction', [{}], null).promise.catch((err: unknown) => err);
+    await flush();
+    fireReady();
+    expect(snapshotPurchaseBuild(await unrelated)).toBeUndefined();
+  });
+
+  it('ignores errorPurchaseBuildReason on a mismatched op_id or throwing getter', async () => {
+    const { midenClientProxy } = await loadProxy(true);
+    const { snapshotPurchaseBuild } = await import('lib/telemetry/purchase-build-diagnostics');
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(async () => ({
+      ok: false,
+      op_id: 'stale-op',
+      error: 'stale',
+      errorPurchaseBuildReason: 'sale_note_spent'
+    }));
+    const mismatched = midenClientProxy.buildPswapConsumeRequest('mtst1buyer', inputs).catch(err => err);
+    await flush();
+    fireReady();
+    expect(snapshotPurchaseBuild(await mismatched)).toEqual({ purchaseBuildReason: 'offscreen_call_failed' });
+
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string }) => {
+      const response = { ok: false, op_id: env.op_id, error: 'hostile' };
+      Object.defineProperty(response, 'errorPurchaseBuildReason', {
+        get: () => {
+          throw new Error('getter');
+        }
+      });
+      return response;
+    });
+    const hostile = midenClientProxy.buildPswapConsumeRequest('mtst1buyer', inputs).catch(err => err);
+    await flush();
+    fireReady();
+    expect(snapshotPurchaseBuild(await hostile)).toEqual({ purchaseBuildReason: 'offscreen_call_failed' });
+
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string }) => {
+      const response = { ok: false, op_id: env.op_id, error: 'getter' };
+      Object.defineProperty(response, 'errorPurchaseBuildReason', { get: () => 'sale_note_spent' });
+      return response;
+    });
+    const getterResp = midenClientProxy.buildPswapConsumeRequest('mtst1buyer', inputs).catch(err => err);
+    await flush();
+    fireReady();
+    expect(snapshotPurchaseBuild(await getterResp)).toEqual({ purchaseBuildReason: 'offscreen_call_failed' });
+
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string }) =>
+      Object.assign(Object.create({ errorPurchaseBuildReason: 'sale_note_spent' }), {
+        ok: false,
+        op_id: env.op_id,
+        error: 'inherited'
+      })
+    );
+    const inheritedResp = midenClientProxy.buildPswapConsumeRequest('mtst1buyer', inputs).catch(err => err);
+    await flush();
+    fireReady();
+    expect(snapshotPurchaseBuild(await inheritedResp)).toEqual({ purchaseBuildReason: 'offscreen_call_failed' });
+  });
 });
 
 it('a deadline and late valid execution payload cannot decorate the abort or its successor', async () => {
@@ -6291,5 +7544,498 @@ describe('MidenClientProxy - a deadline re-armed or blocked while its close wait
     prover.decrementCriticalOp();
     sent.get(otherId)!.resolve({ ok: true, op_id: otherId, resultB64: null, durationMs: 0 });
     expect(await pOther).toBeNull();
+  });
+
+  it('propagates closed errorPreflightSyncErrorClass only for matching syncState rejections', async () => {
+    const { midenClientProxy } = await loadProxy(true);
+    const { snapshotPreflightSyncError } = await import('lib/telemetry/state-conflict-diagnostics');
+
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string }) => ({
+      ok: false,
+      op_id: env.op_id,
+      error: 'memory access out of bounds',
+      errorName: 'RuntimeError',
+      errorPreflightSyncErrorClass: 'wasm_trap'
+    }));
+    const valid = midenClientProxy.call('syncState', [], { deadlineMs: 1000 }).catch((e: unknown) => e);
+    await flush();
+    fireReady();
+    expect(snapshotPreflightSyncError(await valid)).toBe('wasm_trap');
+
+    const rejectedCases: Array<{ method: string; build: (op_id: string) => Record<string, unknown> }> = [
+      {
+        method: 'getAccount',
+        build: op_id => ({ ok: false, op_id, error: 'trap', errorPreflightSyncErrorClass: 'wasm_trap' })
+      },
+      {
+        method: 'syncState',
+        build: () => ({ ok: false, op_id: 'other-op', error: 'trap', errorPreflightSyncErrorClass: 'wasm_trap' })
+      },
+      {
+        method: 'syncState',
+        build: op_id => ({ ok: false, op_id, error: 'raw', errorPreflightSyncErrorClass: 'unavailable' })
+      },
+      {
+        method: 'syncState',
+        build: op_id => ({ ok: false, op_id, error: 'raw', errorPreflightSyncErrorClass: 'unlisted-error' })
+      },
+      {
+        method: 'syncState',
+        build: op_id =>
+          Object.assign(Object.create({ errorPreflightSyncErrorClass: 'wasm_trap' }), {
+            ok: false,
+            op_id,
+            error: 'trap'
+          })
+      },
+      {
+        method: 'syncState',
+        build: op_id => {
+          const response = { ok: false, op_id, error: 'trap' };
+          Object.defineProperty(response, 'errorPreflightSyncErrorClass', {
+            enumerable: true,
+            get: () => {
+              throw new Error('getter boom');
+            }
+          });
+          return response;
+        }
+      }
+    ];
+    for (const { method, build } of rejectedCases) {
+      fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string }) => build(env.op_id));
+      const p = midenClientProxy
+        .call(method, method === 'getAccount' ? ['acc'] : [], { deadlineMs: 1000 })
+        .catch((e: unknown) => e);
+      await flush();
+      fireReady();
+      expect(snapshotPreflightSyncError(await p)).toBeUndefined();
+    }
+  });
+
+  it('propagates closed errorKernelProgram only for matching write methods, op_id, generic Error, and valid tuples', async () => {
+    const { midenClientProxy } = await loadProxy(true);
+    const { snapshotKernelProgram } = await import('lib/telemetry/kernel-program-diagnostics');
+    const validPayload = { kernelProgramSubcause: 'event_summary_build', kernelProgramEvent: 'signer_request' };
+
+    for (const method of [
+      'newTransaction',
+      'sendTransaction',
+      'consumeNoteId',
+      'swapTransaction',
+      'guardianPipeline'
+    ]) {
+      fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string }) => ({
+        ok: false,
+        op_id: env.op_id,
+        error: 'failed to execute transaction: failed to execute transaction kernel program',
+        errorKernelProgram: validPayload
+      }));
+      const p = midenClientProxy.call(method, [], { deadlineMs: 1000 }).catch((e: unknown) => e);
+      await flush();
+      fireReady();
+      expect(snapshotKernelProgram(await p)).toEqual(validPayload);
+    }
+
+    const rejectedCases: Array<{ method: string; build: (op_id: string) => Record<string, unknown> }> = [
+      {
+        method: 'getAccount',
+        build: op_id => ({ ok: false, op_id, error: 'kernel', errorKernelProgram: validPayload })
+      },
+      {
+        method: 'guardianPipeline',
+        build: () => ({ ok: false, op_id: 'other-op', error: 'kernel', errorKernelProgram: validPayload })
+      },
+      {
+        method: 'guardianPipeline',
+        build: op_id => ({
+          ok: false,
+          op_id,
+          error: 'evicted',
+          errorName: 'WasmClientPoisonedError',
+          errorReason: 'watchdog',
+          errorKernelProgram: validPayload
+        })
+      },
+      {
+        method: 'guardianPipeline',
+        build: op_id => ({
+          ok: false,
+          op_id,
+          error: 'stale',
+          errorName: 'StaleProofError',
+          errorKernelProgram: validPayload
+        })
+      },
+      {
+        method: 'guardianPipeline',
+        build: op_id => ({
+          ok: false,
+          op_id,
+          error: 'custom named error',
+          errorName: 'CustomKernelError',
+          errorKernelProgram: validPayload
+        })
+      },
+      {
+        method: 'guardianPipeline',
+        build: op_id =>
+          Object.assign(Object.create({ errorName: 'InheritedError' }), {
+            ok: false,
+            op_id,
+            error: 'kernel',
+            errorKernelProgram: validPayload
+          })
+      },
+      {
+        method: 'newTransaction',
+        build: op_id => ({
+          ok: false,
+          op_id,
+          error: 'kernel',
+          errorKernelProgram: { kernelProgramSubcause: 'divide_by_zero', kernelProgramEvent: 'signer_request' }
+        })
+      },
+      {
+        method: 'consumeNoteId',
+        build: op_id => ({
+          ok: false,
+          op_id,
+          error: 'kernel',
+          errorKernelProgram: { ...validPayload, extra: 'nope' }
+        })
+      },
+      {
+        method: 'sendTransaction',
+        build: op_id =>
+          Object.assign(Object.create({ errorKernelProgram: validPayload }), {
+            ok: false,
+            op_id,
+            error: 'kernel'
+          })
+      },
+      {
+        method: 'swapTransaction',
+        build: op_id => {
+          const response = { ok: false, op_id, error: 'kernel' };
+          Object.defineProperty(response, 'errorKernelProgram', {
+            enumerable: true,
+            get: () => {
+              throw new Error('getter boom');
+            }
+          });
+          return response;
+        }
+      }
+    ];
+    for (const { method, build } of rejectedCases) {
+      fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string }) => build(env.op_id));
+      const p = midenClientProxy
+        .call(method, method === 'getAccount' ? ['acc'] : [], { deadlineMs: 1000 })
+        .catch((e: unknown) => e);
+      await flush();
+      fireReady();
+      expect(snapshotKernelProgram(await p)).toBeUndefined();
+    }
+
+    let getterCalls = 0;
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string }) => {
+      const response = { ok: false, op_id: env.op_id, error: 'kernel' };
+      Object.defineProperty(response, 'errorKernelProgram', {
+        enumerable: true,
+        get: () => {
+          getterCalls += 1;
+          return validPayload;
+        }
+      });
+      return response;
+    });
+    const getterPromise = midenClientProxy.call('swapTransaction', [], { deadlineMs: 1000 }).catch((e: unknown) => e);
+    await flush();
+    fireReady();
+    const getterError = (await getterPromise) as Error;
+    expect(getterCalls).toBe(0);
+    expect(getterError.message).toContain("Offscreen call 'swapTransaction' failed: kernel");
+    expect(snapshotKernelProgram(getterError)).toBeUndefined();
+  });
+
+  it('routes storage-recovery note paging, public account import, and verified store restore over offscreen IPC', async () => {
+    const { midenClientProxy, reloadOffscreenEndpointOverrides } = await loadProxy(true);
+    const { encodeArg } = await import('./offscreen-codec');
+    const { getEffectiveRpcUrl } = await import('lib/miden-chain/effective-endpoints');
+    const { WalletStorageUnavailableError } = await import('../storage-health');
+    const expectedRpcUrl = getEffectiveRpcUrl();
+    const page = { files: ['AQID'], consumed: [['0xnote', '0xnull']], nextCursor: '0xnext' };
+
+    // Pin recovery store while offscreen document is absent; next OFFSCREEN_CALL must carry it and a consistent source.
+    fakeChrome.offscreen.hasDocument.mockResolvedValueOnce(false);
+    await expect(reloadOffscreenEndpointOverrides({ rpcUrl: expectedRpcUrl, usesCedarStore: true })).resolves.toBe(
+      false
+    );
+
+    let reloadSource: string | undefined;
+    fakeChrome.offscreen.hasDocument.mockResolvedValueOnce(true);
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { type: string; recoveryPinSource?: string }) => {
+      expect(env.type).toBe('OFFSCREEN_RELOAD_ENDPOINTS');
+      reloadSource = env.recoveryPinSource;
+      expect(typeof reloadSource).toBe('string');
+      expect(reloadSource!.length).toBeGreaterThan(0);
+      return { ok: true };
+    });
+    await expect(reloadOffscreenEndpointOverrides({ rpcUrl: expectedRpcUrl, usesCedarStore: true })).resolves.toBe(
+      true
+    );
+
+    // If assertLive throws before dispatch, no IPC call is sent.
+    const abortBefore = new Error('aborted before dispatch');
+    const sendCountBeforeAbort = fakeChrome.runtime.sendMessage.mock.calls.length;
+    await expect(
+      midenClientProxy.restoreVerifiedRecoveryStore({ accountStatesB64: ['AQID'], noteFilesB64: ['BAU='] }, () => {
+        throw abortBefore;
+      })
+    ).rejects.toBe(abortBefore);
+    expect(fakeChrome.runtime.sendMessage).toHaveBeenCalledTimes(sendCountBeforeAbort);
+
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(
+      async (env: {
+        op_id: string;
+        method: string;
+        argsB64: string[];
+        recoveryUsesCedarStore?: boolean;
+        recoveryPinSource?: string;
+      }) => {
+        expect(env.method).toBe('listRecoveryNoteFilesPage');
+        expect(env.recoveryUsesCedarStore).toBe(true);
+        expect(env.recoveryPinSource).toBe(reloadSource);
+        expect(env.argsB64).toEqual([
+          encodeArg(null),
+          encodeArg(['0xret']),
+          encodeArg(['0xqid']),
+          encodeArg(['0xqcom'])
+        ]);
+        return {
+          ok: true,
+          op_id: env.op_id,
+          resultB64: Buffer.from(JSON.stringify(page)).toString('base64'),
+          durationMs: 1
+        };
+      }
+    );
+    const pagePromise = midenClientProxy.listRecoveryNoteFilesPage({
+      after: null,
+      retainedIdentities: ['0xret'],
+      quarantinedIds: ['0xqid'],
+      quarantinedCommitments: ['0xqcom']
+    });
+    await flush();
+    fireReady();
+    await expect(pagePromise).resolves.toEqual(page);
+
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(
+      async (env: { op_id: string; method: string; argsB64: string[] }) => {
+        expect(env.method).toBe('restoreVerifiedRecoveryStore');
+        expect(env.argsB64).toEqual([encodeArg(['AQID']), encodeArg(['BAU=', 'Bgc=']), encodeArg(expectedRpcUrl)]);
+        return {
+          ok: true,
+          op_id: env.op_id,
+          resultB64: Buffer.from(JSON.stringify({ verifiedAccounts: 1, verifiedNotes: 2 })).toString('base64'),
+          durationMs: 1
+        };
+      }
+    );
+    const restorePromise = midenClientProxy.restoreVerifiedRecoveryStore({
+      accountStatesB64: ['AQID'],
+      noteFilesB64: ['BAU=', 'Bgc=']
+    });
+    await flush();
+    fireReady();
+    await expect(restorePromise).resolves.toEqual({ verifiedAccounts: 1, verifiedNotes: 2 });
+
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string }) => ({
+      ok: true,
+      op_id: env.op_id,
+      resultB64: Buffer.from(JSON.stringify({ verifiedAccounts: 0, verifiedNotes: 0 })).toString('base64'),
+      durationMs: 1
+    }));
+    const mismatchPromise = midenClientProxy
+      .restoreVerifiedRecoveryStore({
+        accountStatesB64: ['AQID'],
+        noteFilesB64: []
+      })
+      .catch((error: unknown) => error);
+    await flush();
+    fireReady();
+    expect(await mismatchPromise).toBeInstanceOf(WalletStorageUnavailableError);
+  });
+
+  it('runs importPublicAccountBytes directly in the caller realm without offscreen IPC', async () => {
+    const fetchMock = jest.fn();
+    jest.doMock('lib/miden/sdk/storage-recovery-ops', () => ({
+      ...jest.requireActual('lib/miden/sdk/storage-recovery-ops'),
+      fetchPublicAccountStateB64: (...args: unknown[]) => fetchMock(...args)
+    }));
+    try {
+      const { midenClientProxy } = await loadProxy(true);
+      const { getEffectiveRpcUrl } = await import('lib/miden-chain/effective-endpoints');
+      const expectedRpcUrl = getEffectiveRpcUrl();
+      fetchMock.mockResolvedValueOnce('AQID');
+      await expect(midenClientProxy.importPublicAccountBytes('mtst1public')).resolves.toBe('AQID');
+      expect(fetchMock).toHaveBeenCalledWith(expectedRpcUrl, 'mtst1public', expect.any(Function));
+      expect(fakeChrome.runtime.sendMessage).not.toHaveBeenCalled();
+
+      let live = true;
+      fetchMock.mockImplementationOnce(async () => {
+        live = false;
+        return 'AQID';
+      });
+      await expect(
+        midenClientProxy.importPublicAccountBytes('mtst1public', () => {
+          if (!live) throw new Error('stale after fetch');
+        })
+      ).rejects.toMatchObject({ message: 'stale after fetch' });
+      expect(fakeChrome.runtime.sendMessage).not.toHaveBeenCalled();
+    } finally {
+      jest.dontMock('lib/miden/sdk/storage-recovery-ops');
+    }
+  });
+
+  it('chunks large note restores across bounded calls and downgrades concurrent reads during restore', async () => {
+    const { midenClientProxy, markOpStarted } = await loadProxy(true);
+    const { encodeArg } = await import('./offscreen-codec');
+    const { getEffectiveRpcUrl } = await import('lib/miden-chain/effective-endpoints');
+    const expectedRpcUrl = getEffectiveRpcUrl();
+    const notes = Array.from({ length: 35 }, (_, i) => `n-${i}`);
+    const sent: Array<{ op_id: string; method: string; argsB64: string[] }> = [];
+    let releaseFirstChunk!: () => void;
+    let firstChunkInFlight = false;
+
+    fakeChrome.runtime.sendMessage.mockImplementation(
+      async (env: { op_id: string; method: string; argsB64: string[] }) => {
+        if (env.method === 'exportNote' || env.method === 'listRecoveryNoteFilesPage') return new Promise(() => {});
+        sent.push({ op_id: env.op_id, method: env.method, argsB64: env.argsB64 });
+        if (sent.length === 1) {
+          markOpStarted(env.op_id);
+          firstChunkInFlight = true;
+          await new Promise<void>(resolve => {
+            releaseFirstChunk = resolve;
+          });
+          firstChunkInFlight = false;
+          return {
+            ok: true,
+            op_id: env.op_id,
+            resultB64: Buffer.from(JSON.stringify({ verifiedAccounts: 1, verifiedNotes: 32 })).toString('base64'),
+            durationMs: 1
+          };
+        }
+        return {
+          ok: true,
+          op_id: env.op_id,
+          resultB64: Buffer.from(JSON.stringify({ verifiedAccounts: 0, verifiedNotes: 3 })).toString('base64'),
+          durationMs: 1
+        };
+      }
+    );
+
+    const restorePromise = midenClientProxy.restoreVerifiedRecoveryStore({
+      accountStatesB64: ['AQID'],
+      noteFilesB64: notes
+    });
+    await flush();
+    fireReady();
+    await flush();
+    expect(firstChunkInFlight).toBe(true);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.argsB64).toEqual([encodeArg(['AQID']), encodeArg(notes.slice(0, 32)), encodeArg(expectedRpcUrl)]);
+
+    // Concurrent reads (including listRecoveryNoteFilesPage) downgrade without closing offscreen while restore runs.
+    jest.useFakeTimers();
+    try {
+      const readPromise = midenClientProxy.exportNote('note-1', 'Details' as any).catch((error: unknown) => error);
+      const listPromise = midenClientProxy
+        .listRecoveryNoteFilesPage({
+          after: null,
+          retainedIdentities: [],
+          quarantinedIds: [],
+          quarantinedCommitments: []
+        })
+        .catch((error: unknown) => error);
+      await Promise.resolve();
+      await jest.advanceTimersByTimeAsync(20_000);
+      expect(((await readPromise) as Error).message).toMatch(/deadline-no-kill|aborted/i);
+      expect(((await listPromise) as Error).message).toMatch(/deadline-no-kill|aborted/i);
+      expect(fakeChrome.offscreen.closeDocument).not.toHaveBeenCalled();
+    } finally {
+      jest.useRealTimers();
+    }
+
+    releaseFirstChunk();
+    await flush();
+    await expect(restorePromise).resolves.toEqual({ verifiedAccounts: 1, verifiedNotes: 35 });
+    expect(sent.filter(call => call.method === 'restoreVerifiedRecoveryStore')).toHaveLength(2);
+    expect(sent.filter(call => call.method === 'restoreVerifiedRecoveryStore')[1]!.argsB64).toEqual([
+      encodeArg([]),
+      encodeArg(notes.slice(32)),
+      encodeArg(expectedRpcUrl)
+    ]);
+  });
+
+  it('rejects a recovery reload if superseded or RPC changes across awaits, and keeps failed unpins pending', async () => {
+    docExists = true;
+    const { midenClientProxy, reloadOffscreenEndpointOverrides } = await loadProxy(true);
+    const endpoints = await import('lib/miden-chain/effective-endpoints');
+    const { MIDEN_NETWORK_NAME } = await import('lib/miden-chain/networks-config');
+    const originalRpcUrl = endpoints.getEffectiveRpcUrl();
+
+    // Install a recovery pin, then fail an ordinary unpin while the document stays open.
+    fakeChrome.runtime.sendMessage.mockResolvedValueOnce({ ok: true });
+    await expect(reloadOffscreenEndpointOverrides({ rpcUrl: originalRpcUrl, usesCedarStore: true })).resolves.toBe(
+      true
+    );
+    fakeChrome.runtime.sendMessage.mockResolvedValueOnce({ ok: false });
+    await expect(reloadOffscreenEndpointOverrides()).resolves.toBe(false);
+
+    // Next same-RPC call must send explicit null to clear offscreen instead of resending stale true.
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(
+      async (env: { op_id: string; recoveryUsesCedarStore?: boolean | null }) => {
+        expect(env.recoveryUsesCedarStore).toBeNull();
+        return {
+          ok: true,
+          op_id: env.op_id,
+          resultB64: Buffer.from(JSON.stringify({ files: [], consumed: [], nextCursor: null })).toString('base64'),
+          durationMs: 1
+        };
+      }
+    );
+    const callPromise = midenClientProxy.listRecoveryNoteFilesPage({
+      after: null,
+      retainedIdentities: [],
+      quarantinedIds: [],
+      quarantinedCommitments: []
+    });
+    await flush();
+    fireReady();
+    await expect(callPromise).resolves.toEqual({ files: [], consumed: [], nextCursor: null });
+
+    // Changing RPC while hasOffscreenDocument() is pending must reject and send no reload.
+    const sendsBeforeRace = fakeChrome.runtime.sendMessage.mock.calls.length;
+    let resolveHasDoc!: (open: boolean) => void;
+    fakeChrome.offscreen.hasDocument.mockImplementationOnce(
+      () =>
+        new Promise<boolean>(resolve => {
+          resolveHasDoc = resolve;
+        })
+    );
+    const racingReload = reloadOffscreenEndpointOverrides({ rpcUrl: originalRpcUrl, usesCedarStore: false });
+    await flush();
+    endpoints.adoptEndpointState({
+      override: {
+        ...endpoints.buildDefaultOverrideFor(MIDEN_NETWORK_NAME.MAINNET),
+        rpcUrl: 'https://rpc.mainnet.miden.io'
+      },
+      feeFaucetId: undefined
+    });
+    resolveHasDoc(true);
+    await expect(racingReload).rejects.toThrow('Wallet storage unavailable');
+    expect(fakeChrome.runtime.sendMessage).toHaveBeenCalledTimes(sendsBeforeRace);
   });
 });

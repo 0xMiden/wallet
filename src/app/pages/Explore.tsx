@@ -9,7 +9,6 @@ import useNativeFeeFaucetId from 'app/hooks/useNativeFeeFaucetId';
 import { useClaimFloorBaseFee } from 'app/hooks/useVerificationBaseFee';
 import { Icon, IconName } from 'app/icons/v2';
 import { takeHomeReveal } from 'app/pages/home-reveal';
-import { ArcadeBanner } from 'app/templates/ArcadeBanner';
 import Balance from 'app/templates/Balance';
 import { HomeMoveActions } from 'app/templates/HomeMoveActions';
 import HomePrompts from 'app/templates/HomePrompts';
@@ -17,10 +16,13 @@ import { WalletPostQuantumBadge } from 'app/templates/WalletPostQuantumBadge';
 import { AssetRow } from 'components/AssetRow';
 import { ConnectivityIssueBanner } from 'components/ConnectivityIssueBanner';
 import { Loader } from 'components/Loader';
+import { SidebarLogoWarmProvider } from 'components/TokenLogo';
 import { AccountsDrawer, AssetListItemSkeleton, BalanceCard, ErrorLine, TextAction } from 'components/ui';
 import { TokenAmount } from 'components/ui/TokenAmount';
 import { playHomeReveal, springs, useMotion, usePreset } from 'lib/animation';
 import { SIDEBAR_HOME_PORT, SIDEBAR_HOME_REFRESH, sidebarVaultKey } from 'lib/extension/sidebar-home-cache';
+import type { SidebarHomeStrips } from 'lib/extension/sidebar-home-cache';
+import { resolveSidebarPerpsStrip, resolveSidebarPredictionsStrip } from 'lib/extension/sidebar-home-strips';
 import { captureSidebarVisual } from 'lib/extension/sidebar-home-visual';
 import { formatUsdDisplay } from 'lib/i18n/amount-display';
 import { getNumberSymbols } from 'lib/i18n/core';
@@ -33,7 +35,12 @@ import {
 import { readBalanceSnapshot } from 'lib/miden/balance-snapshot';
 import { useAccount, useAllBalances, useAllTokensBaseMetadata, useMidenContext } from 'lib/miden/front';
 import type { TokenBalanceData } from 'lib/miden/front';
-import { excludeAutoManagedNotes, selectAutoConsumeBatch } from 'lib/miden/front/auto-managed-notes';
+import {
+  excludeAutoManagedNotes,
+  selectAutoConsumeBatch,
+  useFailedClaimNoteIds,
+  usePeerSwapPaybackNowSec
+} from 'lib/miden/front/auto-managed-notes';
 import { useClaimableNotes } from 'lib/miden/front/claimable-notes';
 import { isDustBalance } from 'lib/miden/front/dust';
 import { zustandProvider } from 'lib/miden/front/guardian-sync';
@@ -43,20 +50,36 @@ import { useOwnedMidenName } from 'lib/miden/name/registrations';
 import { marketLookupPending, priceSymbolFor, quoteMayArrive, tokenQuote } from 'lib/miden/swap/tokens';
 import { ClaimFeeRefusedError } from 'lib/miden/transaction/claim-fee';
 import { chunkAutoConsumeBatch } from 'lib/miden/transaction/constants';
-import { getEffectiveNetworkName, getEffectiveRpcUrl } from 'lib/miden-chain/effective-endpoints';
+import {
+  getEffectiveNetworkName,
+  getEffectiveRpcUrl,
+  subscribeEffectiveEndpoints
+} from 'lib/miden-chain/effective-endpoints';
 import { hapticLight } from 'lib/mobile/haptics';
 import { clearNoteReceivedNotification } from 'lib/mobile/native-notifications';
+import { usePerpsStore } from 'lib/perps/store';
 import { isExtension, isMobile } from 'lib/platform';
+import { usePredictionsStore } from 'lib/predictions/store';
 import type { TokenPrices } from 'lib/prices';
 import { selectDisplayQuotes, useCachedDisplayQuotes } from 'lib/prices/display-cache';
+import { resolvePredictionsAvailability } from 'lib/remote-config/availability';
+import { getBridgeConfigSnapshot } from 'lib/remote-config/runtime';
 import { midenTokenLabel } from 'lib/remote-config/token-labels';
 import { useBridgeConfigSnapshot } from 'lib/remote-config/use-feature-availability';
 import { useHideDustTokens } from 'lib/settings/dust';
 import { isAutoConsumeEnabled, isDelegateProofEnabled } from 'lib/settings/helpers';
 import { WalletAccount } from 'lib/shared/types';
 import { isWalletReadyNow, useWalletStore } from 'lib/store';
+import { onTokenLogoCached, resolveCachedLogoDataUrl, snapshotSidebarLogos } from 'lib/token-list/logo-data-cache';
+import { loadTokenLogos, onTokenListUpdated, peekTokenLogos } from 'lib/token-list/runtime';
 import type { PendingNoteValue } from 'lib/wallet-prompts';
 import { navigate } from 'lib/woozie';
+import { PendingDepositHomeRow } from 'screens/deposit-flow/PendingDepositHomeRow';
+import { HomeWatchlistStrip } from 'screens/markets/HomeWatchlistStrip';
+import { PerpsHomeStrip } from 'screens/perps/PerpsHomeStrip';
+import { PredictionsHomeStrip } from 'screens/predictions/PredictionsHomeStrip';
+import { RedPacketsHomeStrip } from 'screens/red-packets/RedPacketsHomeStrip';
+import { RewardsHomeStrip } from 'screens/rewards/RewardsHomeStrip';
 import { isHexAddress } from 'utils/miden';
 import { truncateAddress } from 'utils/string';
 
@@ -66,6 +89,10 @@ const PULL_TO_REFRESH_ARROW = '↓';
 const MAX_PULL_DISTANCE = 104;
 const REFRESH_INDICATOR_DISTANCE = 56;
 const SIDEBAR_CAPTURE_QUIET_MS = 100;
+const SIDEBAR_RECONNECT_BASE_MS = 250;
+const SIDEBAR_RECONNECT_MAX_MS = 5000;
+const SIDEBAR_RECONNECT_STABLE_MS = 1000;
+const SIDEBAR_RECONNECT_MAX_ATTEMPTS = 6;
 
 interface PullGesture {
   startX: number;
@@ -137,10 +164,20 @@ const Explore: FC<{ balanceAction?: React.ReactNode }> = ({ balanceAction }) => 
   // What the "You have transfers to accept" card may ask the user to act on: the notes this
   // page, the SW and NativeNoteAutoConsumeManager will NOT claim for them. Feeding it
   // the raw list surfaced a card, with a USD total, for native notes that were already
-  // being auto-consumed (#811).
+  // being auto-consumed (#811). A note whose last claim failed stays on the card.
+  const peerHoldNowSec = usePeerSwapPaybackNowSec(claimableNotes);
+  const failedClaimNoteIds = useFailedClaimNoteIds(account.publicKey, claimableNotes);
   const manuallyClaimableNotes = useMemo(
-    () => excludeAutoManagedNotes(claimableNotes, feeFaucetId, shouldAutoConsume, claimFloorBaseFee),
-    [claimableNotes, feeFaucetId, shouldAutoConsume, claimFloorBaseFee]
+    () =>
+      excludeAutoManagedNotes(
+        claimableNotes,
+        feeFaucetId,
+        shouldAutoConsume,
+        claimFloorBaseFee,
+        failedClaimNoteIds,
+        peerHoldNowSec
+      ),
+    [claimableNotes, feeFaucetId, shouldAutoConsume, claimFloorBaseFee, failedClaimNoteIds, peerHoldNowSec]
   );
 
   const autoConsumeMidenNotes = useCallback(async () => {
@@ -373,7 +410,7 @@ const Explore: FC<{ balanceAction?: React.ReactNode }> = ({ balanceAction }) => 
       >
         {isMobileApp && (
           <div
-            className="pointer-events-none absolute inset-x-0 top-0 flex h-14 items-center justify-center text-text-secondary-token"
+            className="pointer-events-none absolute inset-x-0 top-0 flex h-14 items-center justify-center text-muted"
             data-testid="pull-to-refresh-indicator"
             aria-live="polite"
           >
@@ -471,10 +508,69 @@ function SidebarHomePublisher({
     const view = root?.querySelector('[data-sidebar-home-view]');
     if (!root || !view) return;
 
-    const port = chrome.runtime.connect({ name: SIDEBAR_HOME_PORT });
+    let disposed = false;
+    let activePort: chrome.runtime.Port | null = null;
     let published = false;
+    let frame = 0;
+    let captureTimer: number | undefined;
+    let reconnectTimer: number | undefined;
+    let stabilityTimer: number | undefined;
+    let reconnectDelayMs = SIDEBAR_RECONNECT_BASE_MS;
+    let reconnectAttempts = 0;
+
+    const resetBackoff = () => {
+      reconnectDelayMs = SIDEBAR_RECONNECT_BASE_MS;
+      reconnectAttempts = 0;
+      clearTimeout(stabilityTimer);
+      stabilityTimer = undefined;
+    };
+
+    const stopPending = () => {
+      cancelAnimationFrame(frame);
+      clearTimeout(captureTimer);
+      captureTimer = undefined;
+      clearTimeout(stabilityTimer);
+      stabilityTimer = undefined;
+    };
+
+    const disconnectPort = (port: chrome.runtime.Port) => {
+      try {
+        port.disconnect?.();
+      } catch {
+        // Ignore already-closed ports.
+      }
+    };
+
+    const scheduleReconnect = () => {
+      if (
+        disposed ||
+        reconnectTimer !== undefined ||
+        reconnectAttempts >= SIDEBAR_RECONNECT_MAX_ATTEMPTS ||
+        !chrome.runtime?.id
+      ) {
+        return;
+      }
+      reconnectAttempts += 1;
+      const delay = reconnectDelayMs;
+      reconnectDelayMs = Math.min(reconnectDelayMs * 2, SIDEBAR_RECONNECT_MAX_MS);
+      reconnectTimer = window.setTimeout(() => {
+        reconnectTimer = undefined;
+        connect();
+      }, delay);
+    };
+
+    const handleDisconnect = (port: chrome.runtime.Port, closePort: boolean) => {
+      if (activePort !== port) return;
+      activePort = null;
+      published = false;
+      stopPending();
+      if (closePort) disconnectPort(port);
+      if (!disposed) scheduleReconnect();
+    };
+
     const publish = () => {
-      if (!view.isConnected || !view.hasAttribute('data-sidebar-home-view')) return;
+      const port = activePort;
+      if (disposed || !port || !view.isConnected || !view.hasAttribute('data-sidebar-home-view')) return;
       const layers = view.querySelectorAll('[data-page-layer]');
       const layer = layers[0];
       if (
@@ -482,52 +578,168 @@ function SidebarHomePublisher({
         layer?.getAttribute('data-page-layer') !== '/' ||
         layer.getAttribute('aria-hidden') === 'true' ||
         layer.hasAttribute('inert') ||
-        !layer.querySelector('[data-sidebar-home-prompts-ready]')
+        !layer.querySelector('[data-sidebar-home-prompts-ready]') ||
+        layer.querySelector('[data-sidebar-home-card-pending]')
       ) {
         return;
       }
-      const visual = captureSidebarVisual(view, chrome.runtime.getURL(''));
+      const networkName = getEffectiveNetworkName();
+      const logos = snapshotSidebarLogos(networkName, peekTokenLogos(networkName));
+      const activeDataUrls = new Set(Object.values(logos ?? {}).map(entry => entry.dataUrl));
+      const visual = captureSidebarVisual(view, chrome.runtime.getURL(''), resolveCachedLogoDataUrl, value =>
+        activeDataUrls.has(value)
+      );
       if (visual) {
-        port.postMessage({ accountId, visual, vaultKey, visibilityKey });
-        published = true;
+        const perpsState = typeof usePerpsStore?.getState === 'function' ? usePerpsStore.getState() : undefined;
+        const predState =
+          typeof usePredictionsStore?.getState === 'function' ? usePredictionsStore.getState() : undefined;
+        const { summary: perpsStrip } = resolveSidebarPerpsStrip(perpsState, accountId, networkName, {
+          requireSnapshots: true
+        });
+        const { summary: predStrip } = resolveSidebarPredictionsStrip(
+          predState,
+          accountId,
+          networkName,
+          () =>
+            resolvePredictionsAvailability(getBridgeConfigSnapshot(), {
+              hasAnyExposure: true,
+              exposureChecking: Boolean(predState?.exposureChecking),
+              accountMismatch: false,
+              apiUrlMismatch: false
+            }).closeOnly,
+          { requireSnapshots: true }
+        );
+        const strips: SidebarHomeStrips | undefined =
+          perpsStrip || predStrip
+            ? {
+                ...(perpsStrip ? { perps: perpsStrip } : {}),
+                ...(predStrip ? { predictions: predStrip } : {})
+              }
+            : undefined;
+        try {
+          port.postMessage({
+            accountId,
+            visual,
+            vaultKey,
+            visibilityKey,
+            ...(strips ? { strips } : {}),
+            ...(logos ? { logos } : {})
+          });
+          published = true;
+        } catch {
+          handleDisconnect(port, true);
+        }
       }
     };
-    let frame = requestAnimationFrame(publish);
-    let captureTimer: number | undefined;
+
     const schedulePublish = () => {
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(publish);
     };
-    port.onMessage.addListener(message => {
-      if (message === SIDEBAR_HOME_REFRESH) schedulePublish();
-    });
-    const observer = new MutationObserver(() => {
+
+    const connect = () => {
+      if (disposed || !chrome.runtime?.id) return;
+      clearTimeout(reconnectTimer);
+      reconnectTimer = undefined;
+      if (activePort) {
+        const prevPort = activePort;
+        activePort = null;
+        published = false;
+        stopPending();
+        disconnectPort(prevPort);
+      }
+      let port: chrome.runtime.Port;
+      try {
+        port = chrome.runtime.connect({ name: SIDEBAR_HOME_PORT });
+      } catch {
+        scheduleReconnect();
+        return;
+      }
+      activePort = port;
+      published = false;
+      clearTimeout(stabilityTimer);
+      stabilityTimer = window.setTimeout(() => {
+        stabilityTimer = undefined;
+        reconnectDelayMs = SIDEBAR_RECONNECT_BASE_MS;
+        reconnectAttempts = 0;
+      }, SIDEBAR_RECONNECT_STABLE_MS);
+      port.onMessage.addListener(message => {
+        if (disposed || activePort !== port) return;
+        if (message === SIDEBAR_HOME_REFRESH) {
+          resetBackoff();
+          schedulePublish();
+        }
+      });
+      port.onDisconnect.addListener(() => {
+        void chrome.runtime.lastError;
+        handleDisconnect(port, false);
+      });
+      schedulePublish();
+    };
+
+    const queuePublish = () => {
+      if (disposed || !activePort) return;
       if (!published) {
         schedulePublish();
         return;
       }
       clearTimeout(captureTimer);
       captureTimer = window.setTimeout(schedulePublish, SIDEBAR_CAPTURE_QUIET_MS);
-    });
+    };
+
+    const observer = new MutationObserver(queuePublish);
     observer.observe(view, {
       childList: true,
       subtree: true,
       characterData: true,
-      attributeFilter: ['data-sidebar-home-view', 'aria-hidden', 'inert']
+      attributeFilter: ['data-sidebar-home-view', 'aria-hidden', 'inert', 'src']
     });
     observer.observe(root, { attributeFilter: ['hidden'] });
-    const stopPublishing = () => {
-      observer.disconnect();
-      cancelAnimationFrame(frame);
-      clearTimeout(captureTimer);
+
+    const unsubscribeLogos = typeof onTokenLogoCached === 'function' ? onTokenLogoCached(queuePublish) : undefined;
+    const unsubscribeTokenList =
+      typeof onTokenListUpdated === 'function'
+        ? onTokenListUpdated(updatedNetwork => {
+            if (updatedNetwork === getEffectiveNetworkName()) queuePublish();
+          })
+        : undefined;
+    const watchTokenList = () => {
+      const activeNetwork = getEffectiveNetworkName();
+      if (peekTokenLogos(activeNetwork) === undefined && typeof loadTokenLogos === 'function') {
+        void loadTokenLogos(activeNetwork).then(
+          () => {
+            if (!disposed && getEffectiveNetworkName() === activeNetwork) queuePublish();
+          },
+          () => undefined
+        );
+      }
     };
-    port.onDisconnect.addListener(() => {
-      void chrome.runtime.lastError;
-      stopPublishing();
-    });
+    watchTokenList();
+
+    const unsubscribeEndpoints =
+      typeof subscribeEffectiveEndpoints === 'function'
+        ? subscribeEffectiveEndpoints(() => {
+            if (disposed) return;
+            resetBackoff();
+            watchTokenList();
+            connect();
+          })
+        : undefined;
+
+    connect();
+
     return () => {
-      stopPublishing();
-      port.disconnect();
+      disposed = true;
+      unsubscribeLogos?.();
+      unsubscribeTokenList?.();
+      unsubscribeEndpoints?.();
+      observer.disconnect();
+      clearTimeout(reconnectTimer);
+      reconnectTimer = undefined;
+      stopPending();
+      const prevPort = activePort;
+      activePort = null;
+      if (prevPort) disconnectPort(prevPort);
     };
   }, [accountId, vaultKey, visibilityKey]);
 
@@ -654,6 +866,13 @@ const HomeOverview: FC<HomeOverviewProps> = ({
       <div data-home-reveal="" className="empty:hidden">
         <HomeMoveActions />
       </div>
+      <RedPacketsHomeStrip reveal={reveal} />
+      <RewardsHomeStrip reveal={reveal} />
+
+      {/* A deposit the user left, under the Deposit and Withdraw tiles (mock-up `.pend`). */}
+      <PendingDepositHomeRow accountPublicKey={address} />
+      <PerpsHomeStrip reveal={reveal} />
+      <PredictionsHomeStrip reveal={reveal} />
 
       <AccountsDrawer open={accountsOpen} onOpenChange={setAccountsOpen} />
 
@@ -665,10 +884,6 @@ const HomeOverview: FC<HomeOverviewProps> = ({
         fundingNotes={fundingNotes}
         tokenPrices={tokenPrices}
       />
-
-      <div data-home-reveal="" className="empty:hidden">
-        <ArcadeBanner />
-      </div>
 
       <div data-home-reveal="" className="-mb-1.5 flex items-center justify-between pt-2">
         <span id={assetsHeadingId} className="font-heading text-2xl font-extrabold text-text-primary-token">
@@ -691,16 +906,18 @@ const HomeOverview: FC<HomeOverviewProps> = ({
         {balancesLoading ? (
           <AssetListItemSkeleton data-testid="asset-row-skeleton" />
         ) : (
-          sortedTokens.map(asset => (
-            <AssetRow
-              // Keyed by the account too, for the same reason as the total: a new account's row lands.
-              key={`${address}:${asset.tokenId}`}
-              asset={asset}
-              tokenPrices={displayQuotes}
-              liveTokenPrices={tokenPrices}
-              onClick={() => navigate(`/token-detail/${asset.tokenId}`)}
-            />
-          ))
+          <SidebarLogoWarmProvider value={true}>
+            {sortedTokens.map(asset => (
+              <AssetRow
+                // Keyed by the account too, for the same reason as the total: a new account's row lands.
+                key={`${address}:${asset.tokenId}`}
+                asset={asset}
+                tokenPrices={displayQuotes}
+                liveTokenPrices={tokenPrices}
+                onClick={() => navigate(`/token-detail/${asset.tokenId}`)}
+              />
+            ))}
+          </SidebarLogoWarmProvider>
         )}
       </div>
 
@@ -714,6 +931,9 @@ const HomeOverview: FC<HomeOverviewProps> = ({
           assetListRef={assetListRef}
         />
       )}
+      <SidebarLogoWarmProvider value={true}>
+        <HomeWatchlistStrip reveal={reveal} />
+      </SidebarLogoWarmProvider>
       <WalletPostQuantumBadge account={account} />
     </>
   );

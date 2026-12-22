@@ -58,4 +58,33 @@ describe('AppIcon', () => {
     expect(slot(container)).toHaveAttribute('data-letter', 'true');
     expect(slot(container)).toHaveTextContent('A');
   });
+
+  it('uses img tags with anonymous CORS and no-referrer instead of CSS backgroundImage for remote icons', () => {
+    const { container } = render(
+      <AppIcon url="https://a.example" name="Apple" icon="https://raw.githubusercontent.com/org/repo/icon.png" />
+    );
+    expect(container.querySelector('[style*="background-image"]')).toBeNull();
+    const imgs = container.querySelectorAll('img');
+    expect(imgs).toHaveLength(2);
+    for (const img of Array.from(imgs)) {
+      expect(img).toHaveAttribute('crossorigin', 'anonymous');
+      expect(img).toHaveAttribute('referrerpolicy', 'no-referrer');
+    }
+  });
+
+  it('falls back on foreground img error and recovers when the icon URL changes', () => {
+    const { container, rerender } = render(
+      <AppIcon url="https://a.example" name="Apple" icon="https://raw.githubusercontent.com/org/repo/one.png" />
+    );
+    const imgs = container.querySelectorAll('img');
+    expect(imgs).toHaveLength(2);
+    fireEvent.error(imgs[1]!);
+    expect(slot(container)).toHaveAttribute('data-letter', 'true');
+
+    rerender(
+      <AppIcon url="https://a.example" name="Apple" icon="https://raw.githubusercontent.com/org/repo/two.png" />
+    );
+    expect(slot(container)).not.toHaveAttribute('data-letter');
+    expect(container.querySelectorAll('img')).toHaveLength(2);
+  });
 });

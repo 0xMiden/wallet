@@ -86,7 +86,7 @@ jest.mock('lib/remote-config/runtime', () => ({
     state: 'ready',
     network: 'testnet',
     version: 1,
-    allowed: { wallet: true, earn: true, swap: true }
+    allowed: { wallet: true, earn: true, swap: true, perps: false, predictions: false }
   })),
   subscribeBridgeConfig: () => () => undefined,
   getBridgeConfigSnapshot: () => ({ network: 'testnet', config: null })
@@ -140,18 +140,38 @@ jest.mock('app/env', () => ({
   WindowType: jest.requireActual<typeof import('app/env')>('app/env').WindowType
 }));
 
-jest.mock('lib/woozie', () => ({
-  Provider: ({ children }: { children?: React.ReactNode }) => <>{children}</>
+let mockBurnerShieldEnabled = false;
+jest.mock('lib/remote-config/use-feature-availability', () => ({
+  useBurnerShieldEnabled: () => mockBurnerShieldEnabled
+}));
+jest.mock('app/components/shield/SidePanelShieldBar', () => ({
+  SidePanelShieldBar: () => <div data-testid="sidepanel-shield-bar" />
 }));
 
+jest.mock('lib/woozie', () => ({
+  Provider: ({ children }: { children?: React.ReactNode }) => <>{children}</>,
+  useLocation: () => ({ pathname: '/' })
+}));
+
+const mockMidenContext = { ready: true, hydrated: true, locked: false, storageUnavailable: false };
 jest.mock('lib/miden/front', () => ({
   MidenProvider: ({ children }: { children?: React.ReactNode }) => <>{children}</>,
-  useMidenContext: () => ({ ready: true })
+  useMidenContext: () => mockMidenContext
 }));
 
+jest.mock('react-i18next', () => ({
+  ...jest.requireActual('react-i18next'),
+  useTranslation: () => ({ t: (key: string) => key })
+}));
+
+const mockAwaitFontsProps = jest.fn();
 jest.mock('app/a11y/AwaitFonts', () => ({
   __esModule: true,
-  default: ({ children }: { children?: React.ReactNode }) => <>{children}</>
+  preloadFonts: jest.fn(),
+  default: ({ children, ...props }: { children?: React.ReactNode; name?: string; weights?: number[] }) => {
+    mockAwaitFontsProps(props);
+    return <>{children}</>;
+  }
 }));
 
 jest.mock('app/a11y/BootAnimation', () => ({
@@ -236,6 +256,9 @@ jest.mock('app/templates/HotKeyRotationGate', () => ({
 jest.mock('app/templates/HotKeyRotatedOutGate', () => ({
   HotKeyRotatedOutGate: () => null
 }));
+jest.mock('screens/deposit-flow/PendingDepositArrivalWatcher', () => ({
+  PendingDepositArrivalWatcher: () => <div data-testid="pending-deposit-arrival-watcher" />
+}));
 
 jest.mock('app/templates/OpenLinkPrompt', () => ({
   OpenLinkPrompt: () => <div data-testid="open-link-prompt" />
@@ -243,6 +266,12 @@ jest.mock('app/templates/OpenLinkPrompt', () => ({
 
 jest.mock('app/templates/BreadConnectPrompt', () => ({
   BreadConnectPrompt: () => <div data-testid="bread-connect-prompt" />
+}));
+jest.mock('screens/badges/BadgeEarnedSheet', () => ({
+  BadgeEarnedSheet: () => null
+}));
+jest.mock('screens/red-packets/RedPacketClaimPrompt', () => ({
+  RedPacketClaimPrompt: () => <div data-testid="red-packet-claim-prompt" />
 }));
 
 jest.mock('components/ConnectivityIssueBanner', () => ({
@@ -292,6 +321,7 @@ describe('app/App', () => {
   beforeEach(() => {
     mockBackupRequired = false;
     mockForceUpdateRequired = false;
+    mockMidenContext.storageUnavailable = false;
     // Silence the diagnostic `[AppProvider] Rendering ...` log.
     jest.spyOn(console, 'log').mockImplementation(() => {});
     // Reset to the "extension, not mobile, not desktop" baseline; each test
@@ -309,6 +339,17 @@ describe('app/App', () => {
     // A pending cover marks every other body child inert, so it must not leak into the next test.
     act(() => backgroundLockPending.set(false));
     jest.clearAllMocks();
+  });
+
+  it('gives wallet storage recovery priority over backup and confirmation screens', async () => {
+    mockMidenContext.storageUnavailable = true;
+    mockBackupRequired = true;
+    const view = await renderApp({ windowType: WindowType.FullPage, confirmWindow: true });
+
+    expect(view.getByRole('heading', { name: 'storageRecoveryTitle' })).toBeInTheDocument();
+    expect(view.queryByTestId('required-backup')).not.toBeInTheDocument();
+    expect(view.queryByTestId('confirm-page')).not.toBeInTheDocument();
+    expect(view.queryByTestId('dialogs')).not.toBeInTheDocument();
   });
 
   it.each(['extension', 'mobile', 'desktop', 'confirmation'])(
@@ -386,6 +427,10 @@ describe('app/App', () => {
       expect(getByTestId('update-notification-provider')).toContainElement(getByTestId('page-router'));
       // Extension-only prompt is mounted.
       expect(getByTestId('pin-extension-prompt')).toBeInTheDocument();
+      // The arrival notice of a pending deposit follows every page.
+      expect(getByTestId('update-notification-provider')).toContainElement(
+        getByTestId('pending-deposit-arrival-watcher')
+      );
 
       // Structural wrappers still render their leaves.
       expect(getByTestId('dialogs')).toBeInTheDocument();
@@ -432,6 +477,7 @@ describe('app/App', () => {
       expect(dappHost).toContainElement(getByTestId('update-notification-provider'));
       // Opening a link's page needs the dApp browser.
       expect(dappHost).toContainElement(getByTestId('open-link-prompt'));
+      expect(dappHost).toContainElement(getByTestId('pending-deposit-arrival-watcher'));
 
       // Mobile back bridge is mounted; extension prompt is not.
       expect(getByTestId('mobile-back-bridge')).toBeInTheDocument();
@@ -454,6 +500,7 @@ describe('app/App', () => {
 
       expect(getByTestId('confirm-page')).toBeInTheDocument();
       expect(queryByTestId('page-router')).not.toBeInTheDocument();
+      expect(queryByTestId('pending-deposit-arrival-watcher')).not.toBeInTheDocument();
       expect(queryByTestId('update-notification-provider')).not.toBeInTheDocument();
       expect(queryByTestId('dapp-browser-provider')).not.toBeInTheDocument();
     });
@@ -557,6 +604,37 @@ describe('app/App', () => {
 
       expect(jest.mocked(recordRelaySurface)).toHaveBeenCalledWith(surface);
     });
+
+    it('renders PageRouter directly without SidePanelShieldBar or wrapper when burnerShield is disabled', async () => {
+      mockBurnerShieldEnabled = false;
+      const { queryByTestId, getByTestId } = await renderApp({
+        windowType: WindowType.SidePanel,
+        confirmWindow: false
+      });
+
+      expect(queryByTestId('sidepanel-shield-bar')).toBeNull();
+      expect(getByTestId('page-router').parentElement).toHaveAttribute('data-testid', 'update-notification-provider');
+    });
+
+    it('mounts SidePanelShieldBar and flex wrapper only when SidePanel and burnerShield is enabled', async () => {
+      mockBurnerShieldEnabled = true;
+      try {
+        const { getByTestId } = await renderApp({
+          windowType: WindowType.SidePanel,
+          confirmWindow: false
+        });
+
+        expect(getByTestId('sidepanel-shield-bar')).toBeInTheDocument();
+        expect(getByTestId('page-router').parentElement).toHaveClass(
+          'relative',
+          'min-h-0',
+          'flex-1',
+          'overflow-hidden'
+        );
+      } finally {
+        mockBurnerShieldEnabled = false;
+      }
+    });
   });
 
   describe('startup eligibility', () => {
@@ -576,6 +654,14 @@ describe('app/App', () => {
       await renderApp({ windowType: WindowType.Popup, confirmWindow: true });
 
       expect(jest.mocked(initFeatureEligibility)).toHaveBeenCalledTimes(2);
+    });
+
+    it('awaits Allo without Inter weight 300 on startup', async () => {
+      mockAwaitFontsProps.mockClear();
+      await renderApp({ windowType: WindowType.FullPage, confirmWindow: false });
+      expect(mockAwaitFontsProps).toHaveBeenCalledWith(
+        expect.objectContaining({ name: 'Allo', weights: [400, 500, 600, 700] })
+      );
     });
   });
 

@@ -19,6 +19,7 @@ import { initiateBridgedReceiveTransaction, updateBridgedReceivePhase } from 'li
 import { ITransactionStatus, type ITransaction } from 'lib/miden/db/types';
 import * as Repo from 'lib/miden/repo';
 import type { TokenPriceInfo, TokenPrices } from 'lib/prices';
+import { USD_QUOTE_MAX_AGE_MS } from 'lib/prices/amount';
 import type { BridgeFeature, FeatureAvailability } from 'lib/remote-config/availability';
 import type { BridgeToken } from 'lib/remote-config/derive';
 import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
@@ -297,6 +298,10 @@ jest.mock('lib/remote-config/values', () => ({
           chainId: config.supportedEvmChains.source.chainId
         }
       : null,
+  // The faucets that the token labels read: the Epoch USDC output (the one testnet names), and no swap token.
+  selectMidenUsdcFaucetId: ({ config }: MockSnapshot) =>
+    config ? config['bridge-providers'].epoch.outputs['usdc-testnet-output'].faucetId : null,
+  selectSwapTokenFaucetId: () => null,
   selectMidenUsdc: ({ config }: MockSnapshot) =>
     config
       ? {
@@ -438,6 +443,17 @@ jest.mock('lib/walletconnect/native', () => ({
   unwrapNativeResult: (value: unknown) => value
 }));
 
+// This suite deposits from an external wallet: no account has a relay address, and no case builds a relay provider
+// (`EvmBridgeDepositScreen.relay.test.tsx` covers the relay source).
+jest.mock('lib/evm-relay/source', () => ({
+  relayServesChain: () => false,
+  buildRelayProvider: () => {
+    throw new Error('this suite has no relay source');
+  },
+  findRelaySource: () => null,
+  relaySourceOf: () => null
+}));
+
 jest.mock('lib/walletconnect/receipt', () => ({
   EvmTransactionRevertedError: jest.requireActual('lib/walletconnect/receipt').EvmTransactionRevertedError,
   waitForEvmReceipt: jest.fn().mockResolvedValue(undefined),
@@ -497,7 +513,7 @@ jest.mock('./EvmBridgeDepositForm', () => {
       onAmountChange: (value: string) => void;
       onContinue: () => void;
       onSelectToken: () => void;
-      onSwitch: () => void;
+      onSwitch?: () => void;
     }) => {
       mockLastOpenTokenDrawer = onSelectToken;
       mockLastAmountChange = onAmountChange;
@@ -1120,7 +1136,9 @@ describe('EvmBridgeDepositScreen deposit reporting', () => {
     } else {
       mockNativeQuotePrice = true;
       mockPriceSymbols.set(token.midenFaucetId!, 'ETH');
-      mockTokenPrices = { ETH: { price: 2, change24h: 0, percentageChange24h: 0, kind: 'market' } };
+      mockTokenPrices = {
+        ETH: { price: 2, change24h: 0, percentageChange24h: 0, kind: 'market', observedAt: Date.now() }
+      };
     }
     answerBalance(balance);
     const quote = jest.fn(async (params: { minTokenOut: string }, _sender: string) => {
@@ -1180,6 +1198,45 @@ describe('EvmBridgeDepositScreen deposit reporting', () => {
       payout: '1.505',
       fee
     });
+  });
+
+  it('omits Fast USD fee for nominal or stale quotes and clears it on expiry', async () => {
+    const now = Date.now();
+    const { view } = await openSharedReceiveRoute(sharedNativeEpoch, FUNDED);
+    expect(screen.getByTestId('receive-fast-fee')).not.toBeEmptyDOMElement();
+
+    mockTokenPrices = {
+      ETH: { price: 2, change24h: 0, percentageChange24h: 0, kind: 'nominal', observedAt: now }
+    };
+    view.rerender(depositScreen());
+    expect(screen.getByTestId('receive-fast-fee')).toBeEmptyDOMElement();
+
+    mockTokenPrices = {
+      ETH: {
+        price: 2,
+        change24h: 0,
+        percentageChange24h: 0,
+        kind: 'market',
+        observedAt: now - USD_QUOTE_MAX_AGE_MS - 1
+      }
+    };
+    view.rerender(depositScreen());
+    expect(screen.getByTestId('receive-fast-fee')).toBeEmptyDOMElement();
+  });
+
+  it('clears a ready market Fast USD fee automatically when USD_QUOTE_MAX_AGE_MS elapses', async () => {
+    jest.useFakeTimers({ advanceTimers: true });
+    try {
+      await openSharedReceiveRoute(sharedNativeEpoch, FUNDED);
+      expect(screen.getByTestId('receive-fast-fee')).not.toBeEmptyDOMElement();
+
+      act(() => {
+        jest.advanceTimersByTime(USD_QUOTE_MAX_AGE_MS + 1);
+      });
+      expect(screen.getByTestId('receive-fast-fee')).toBeEmptyDOMElement();
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it('keeps manually selected Fast on definitive Fast unavailability', async () => {
