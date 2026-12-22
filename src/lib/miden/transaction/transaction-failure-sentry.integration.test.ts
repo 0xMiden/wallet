@@ -67,13 +67,19 @@ jest.mock('../back/background-notification', () => ({
   notifyBackgroundTransactionNotConfirmed: jest.fn()
 }));
 const mockNoteDetails = jest.fn(async (): Promise<unknown[]> => []);
+const mockSyncState = jest.fn<Promise<void>, []>(async () => {
+  throw new Error('sync not stubbed');
+});
 const mockGetWalletStorageFailure = jest.fn<Promise<string | undefined>, []>(async () => undefined);
 jest.mock('../storage-health', () => ({
   ...jest.requireActual('../storage-health'),
   getWalletStorageFailure: () => mockGetWalletStorageFailure()
 }));
 jest.mock('../back/miden-client-proxy', () => ({
-  midenClientProxy: { getInputNoteDetails: () => mockNoteDetails() }
+  midenClientProxy: {
+    getInputNoteDetails: () => mockNoteDetails(),
+    syncState: () => mockSyncState()
+  }
 }));
 jest.mock('../sdk/miden-client', () => ({
   ...jest.requireActual('../sdk/miden-client'),
@@ -1117,7 +1123,16 @@ describe('closed queue facts without failure text', () => {
         expect.objectContaining({
           type: 'consume',
           reason: 'stuck_reaped',
-          reap: { age: 'past_limit', attempt: 'started_here', startRelation: 'at_or_after_realm_cutoff' },
+          reap: {
+            age: 'past_limit',
+            attempt: 'started_here',
+            startRelation: 'at_or_after_realm_cutoff',
+            trigger: 'unavailable',
+            ageBucket: '30m_to_1h',
+            furthestStage: 'none',
+            guardianCandidate: 'absent',
+            mayHaveSubmitted: 'no'
+          },
           error: TRANSACTION_STUCK_ERROR
         })
       );
@@ -1135,6 +1150,52 @@ describe('closed queue facts without failure text', () => {
     } finally {
       clock.mockRestore();
     }
+  });
+
+  it('sends closed stuck-reap diagnostics on the Sentry event without leaking attempt ids or endpoints', async () => {
+    useRealReporterWithPrivateError();
+    const attemptId = `attempt-${'ab'.repeat(16)}`;
+    const endpoint = 'https://guardian.private.invalid';
+    const claim = row({
+      type: 'consume',
+      accountId,
+      attemptId,
+      stage: 'sending',
+      processingStartedAt: SESSION_STARTED_AT - 4000,
+      stageTimestamps: { syncing: 1, 'creating-proposal': 2, 'signing-proposal': 3, sending: 4, proving: 5 },
+      guardianCandidate: { endpoint, nonce: 11, proposedAt: 2, attemptId },
+      mayHaveSubmitted: true
+    });
+    await Repo.transactions.put(claim);
+    const clock = jest.spyOn(Date, 'now').mockReturnValue((SESSION_STARTED_AT + 100) * 1000);
+    try {
+      await cancelStuckTransactions('alarm_heal');
+    } finally {
+      clock.mockRestore();
+    }
+    expect(captureCrash).toHaveBeenCalledTimes(1);
+    const { message, strings } = capturedFailure();
+    const reportable = jest.mocked(captureCrash).mock.calls[0]?.[0];
+    const { snapshotCrashDiagnostics } = jest.requireActual<typeof import('lib/telemetry/crash-diagnostics')>(
+      'lib/telemetry/crash-diagnostics'
+    );
+    const diagnostics = snapshotCrashDiagnostics(reportable);
+    const diagnosticsJson = JSON.stringify(diagnostics);
+    for (const secret of [attemptId, endpoint]) {
+      expect(message).not.toContain(secret);
+      expect(strings).not.toContain(secret);
+      expect(diagnosticsJson).not.toContain(secret);
+    }
+    expect(diagnostics).toEqual(
+      expect.objectContaining({
+        reapStartRelation: 'before_realm_cutoff',
+        reapTrigger: 'alarm_heal',
+        reapAgeBucket: '1h_to_6h',
+        reapFurthestStage: 'proving',
+        reapGuardianCandidate: 'same_attempt',
+        reapMayHaveSubmitted: 'yes'
+      })
+    );
   });
 });
 
@@ -1300,6 +1361,52 @@ it('cleans restored terminal queue history without reporting it', async () => {
   await cancelStaleQueuedTransactions();
   expect(report).not.toHaveBeenCalled();
   expect(consumeQueueAdmission(waiting)).toBe('unavailable');
+});
+
+it('tags stuck reaps triggered by generateTransactionsLoop as tx_loop', async () => {
+  const stuck = row({
+    id: 'loop-reap-tx',
+    type: 'consume',
+    processingStartedAt: Math.floor(Date.now() / 1000) - MAX_WAIT_BEFORE_CANCEL - 60
+  });
+  await Repo.transactions.put(stuck);
+  await generateTransactionsLoop(async () => new Uint8Array(), false, {
+    getAccounts: async () => [],
+    getPublicKeyForCommitment: async () => '',
+    signWord: async () => ''
+  });
+  expect(report).toHaveBeenCalledWith(
+    expect.objectContaining({
+      reason: 'stuck_reaped',
+      reap: expect.objectContaining({ trigger: 'tx_loop' })
+    })
+  );
+});
+
+it('resets stale stageTimestamps when generateTransactionsLoop starts a new attempt', async () => {
+  const nowSec = Math.floor(Date.now() / 1000);
+  const queued = row({
+    id: 'stale-stamps-queued',
+    type: 'execute',
+    status: ITransactionStatus.Queued,
+    initiatedAt: nowSec,
+    processingStartedAt: undefined,
+    attemptId: undefined,
+    stage: undefined,
+    stageTimestamps: { syncing: 100, proving: 200 }
+  });
+  await Repo.transactions.put(queued);
+  mockSyncState.mockResolvedValueOnce(undefined);
+  await generateTransactionsLoop(async () => new Uint8Array(), false, {
+    getAccounts: async () => [],
+    getPublicKeyForCommitment: async () => '',
+    signWord: async () => ''
+  });
+  const stored = await Repo.transactions.get(queued.id);
+  expect(stored?.processingStartedAt).toBeDefined();
+  expect(stored?.stageTimestamps?.proving).toBeUndefined();
+  expect(typeof stored?.stageTimestamps?.syncing).toBe('number');
+  expect(stored?.stageTimestamps?.syncing).toBeGreaterThan(200);
 });
 
 it('does not treat a row expiring in the same sweep as a live head-of-line blocker', async () => {
@@ -1566,7 +1673,6 @@ it('ignores a lower-ranked stored head-of-line blocker when memory holds a stron
     undefined,
     undefined,
     undefined,
-    undefined,
     { inProgressLookup: 'none', loopIdleReason: 'in_progress_gate' }
   );
   expect(report).toHaveBeenCalledWith(
@@ -1596,7 +1702,6 @@ it('ignores a lower-ranked stored head-of-line blocker when memory holds a stron
   await cancelTransaction(
     unprobed,
     TRANSACTION_EXPIRED_ERROR,
-    undefined,
     undefined,
     undefined,
     undefined,

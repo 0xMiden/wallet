@@ -189,6 +189,9 @@ const ensureRotationTx = async (
           r.processingStartedAt = undefined;
           r.attemptId = undefined;
           r.requeueStreak = undefined;
+          r.stage = undefined;
+          r.stageTimestamps = undefined;
+          delete r.failureDiagnostics;
         });
       });
     }

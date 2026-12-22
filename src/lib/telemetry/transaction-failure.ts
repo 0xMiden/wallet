@@ -50,7 +50,14 @@ import { annotateProofWaitAvailability, snapshotProofWaitAvailability } from './
 import { transferProposalCreateDiagnostics } from './proposal-create-diagnostics';
 import assertions from './protocol-assertions.json';
 import { annotatePurchaseBuild, snapshotPurchaseBuild } from './purchase-build-diagnostics';
-import type { ReapStartRelation } from './reap-start-diagnostics';
+import type {
+  ReapAgeBucket,
+  ReapFurthestStage,
+  ReapGuardianCandidate,
+  ReapMayHaveSubmitted,
+  ReapStartRelation,
+  ReapTrigger
+} from './reap-start-diagnostics';
 import {
   annotateStateConflictReport,
   CONCURRENT_ACTIVE_TX_STATES,
@@ -374,6 +381,11 @@ export const REAPED_ATTEMPT_ORIGINS = ['started_here', 'not_started_here'] as co
 
 export interface ReapSnapshot {
   startRelation?: ReapStartRelation;
+  trigger?: ReapTrigger;
+  ageBucket?: ReapAgeBucket;
+  furthestStage?: ReapFurthestStage;
+  guardianCandidate?: ReapGuardianCandidate;
+  mayHaveSubmitted?: ReapMayHaveSubmitted;
   age: (typeof REAP_AGES)[number];
   attempt: (typeof REAPED_ATTEMPT_ORIGINS)[number];
 }
@@ -1358,6 +1370,7 @@ export function reportTransactionFailure(failure: TransactionFailure): void {
         ...(txGuardianAction !== undefined ? { securityChange: txGuardianAction } : {})
       });
     }
+    const reapFacts = reason === 'stuck_reaped' ? safeOwnDiagnosticData(failure, 'reap') : undefined;
     const rawQueueSighting = reason === 'queued_expired' ? safeOwnDiagnosticData(failure, 'queueSighting') : undefined;
     const effectiveQueueSighting = diagnostic(rawQueueSighting, QUEUE_SIGHTINGS, 'never');
     const lastDeferral = reason === 'queued_expired' ? safeOwnDiagnosticData(failure, 'lastDeferral') : undefined;
@@ -1390,10 +1403,12 @@ export function reportTransactionFailure(failure: TransactionFailure): void {
           ? safeOwnDiagnosticData(failure, 'queueLoopIdleReason')
           : undefined,
       queueHidden: reason === 'queued_expired' ? safeOwnDiagnosticData(failure, 'queueHidden') : undefined,
-      reapStartRelation:
-        reason === 'stuck_reaped'
-          ? safeOwnDiagnosticData(safeOwnDiagnosticData(failure, 'reap'), 'startRelation')
-          : undefined,
+      reapStartRelation: safeOwnDiagnosticData(reapFacts, 'startRelation'),
+      reapTrigger: safeOwnDiagnosticData(reapFacts, 'trigger'),
+      reapAgeBucket: safeOwnDiagnosticData(reapFacts, 'ageBucket'),
+      reapFurthestStage: safeOwnDiagnosticData(reapFacts, 'furthestStage'),
+      reapGuardianCandidate: safeOwnDiagnosticData(reapFacts, 'guardianCandidate'),
+      reapMayHaveSubmitted: safeOwnDiagnosticData(reapFacts, 'mayHaveSubmitted'),
       // Facts of the row's own submit, which stay true whichever report ends it: `submitApproach` sets them only there.
       submitApproachHidden: safeOwnDiagnosticData(failure, 'submitApproachHidden'),
       proofWindow: safeOwnDiagnosticData(failure, 'proofWindow'),

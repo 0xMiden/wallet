@@ -305,7 +305,7 @@ describe('setupTransactionProcessor', () => {
     const mod = await import('./transaction-processor');
     mod.setupTransactionProcessor();
     await flushAsync();
-    expect(mockCancelStuckTransactions).toHaveBeenCalled();
+    expect(mockCancelStuckTransactions).toHaveBeenCalledWith('setup_heal');
   });
 
   it('fires cancelStuckTransactions when the self-heal alarm ticks', async () => {
@@ -316,7 +316,7 @@ describe('setupTransactionProcessor', () => {
     mockCancelStuckTransactions.mockClear();
     const listener = mockAlarmsOnAlarm.addListener.mock.calls[0][0];
     listener({ name: 'miden-tx-stuck-heal' });
-    expect(mockCancelStuckTransactions).toHaveBeenCalled();
+    expect(mockCancelStuckTransactions).toHaveBeenCalledWith('alarm_heal');
   });
 
   it('re-opens Dexie and retries the heal once when it hits DatabaseClosedError (issue #254)', async () => {
@@ -338,6 +338,8 @@ describe('setupTransactionProcessor', () => {
 
     expect(mockDbOpen).toHaveBeenCalledTimes(1);
     expect(mockCancelStuckTransactions).toHaveBeenCalledTimes(2);
+    expect(mockCancelStuckTransactions).toHaveBeenNthCalledWith(1, 'alarm_heal');
+    expect(mockCancelStuckTransactions).toHaveBeenNthCalledWith(2, 'alarm_heal');
     // A recovered heal must not escalate — no diagnostic gets persisted.
     expect(mockStorageSet).not.toHaveBeenCalled();
   });

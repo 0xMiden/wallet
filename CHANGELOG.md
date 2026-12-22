@@ -3,6 +3,7 @@
 ## 1.19.8 (TBD)
 
 - [FIX][extension] Initialize WASM before canonicalizing account IDs in `rebuildWalletStorage()` so cold MV3 service workers no longer fail wallet storage recovery at `account_verify` with mismatched bech32 and hex IDs.
+- [FIX][all] Attach closed-enum stuck-reap diagnostics (`reapTrigger`, `reapAgeBucket`, `reapFurthestStage`, `reapGuardianCandidate`, `reapMayHaveSubmitted`) on `stuck_reaped` reports without changing Sentry message grouping or sending raw timestamps, durations, endpoints, nonces, or attempt identifiers.
 - [FIX][all] Attach closed-enum diagnostics on `queued_expired` transaction reports for Guardian backpressure (`backpressureReason`, bucketed `deferralCount`), head-of-line queue blockers (`headOfLineType`, `headOfLineStatus`, `headOfLineStage`, `headOfLineAgeBucket`), and unsighted loop idle states (`queueLoopIdleReason`), without sending raw error text, exact counts, timestamps, durations, or identifiers.
 
 ## 1.19.7 (2026-12-21)
