@@ -3731,6 +3731,82 @@ it('sends only closed kernel-program subcause and event diagnostics through the 
   expect(leaksIn(wireText())).toEqual([]);
 });
 
+it('sends only closed queued-expired backpressure, head-of-line, and loop-idle diagnostics through the Sentry envelope', async () => {
+  consentOn();
+  const privateHex = '0x' + 'bc'.repeat(32);
+  const privateAddress = 'mtst1qprivatequeue00000000000000';
+  reportTransactionFailure({
+    type: 'execute',
+    stage: 'creating-proposal',
+    reason: 'queued_expired',
+    lastDeferral: 'guardian_backpressure',
+    backpressureReason: 'prior_candidate_settling',
+    deferralCount: '4_to_9',
+    queueAge: '1h_to_6h',
+    queueSighting: 'selected',
+    preflightSync: 'returned',
+    error: new Error(`expired ${privateHex} ${privateAddress} count 7`)
+  });
+  reportTransactionFailure({
+    type: 'send',
+    reason: 'queued_expired',
+    queueAge: 'over_24h',
+    queueSighting: 'not_reached',
+    preflightSync: 'not_entered',
+    headOfLine: {
+      type: 'tx_swap',
+      status: 'generating',
+      stage: 'creating_proposal',
+      ageBucket: 'over_24h'
+    },
+    error: new Error(`starved behind ${privateHex} ${privateAddress}`)
+  });
+  reportTransactionFailure({
+    type: 'send',
+    reason: 'queued_expired',
+    queueAge: '6h_to_24h',
+    queueSighting: 'never',
+    preflightSync: 'not_entered',
+    queueLoopIdleReason: 'storage_unavailable',
+    error: new Error(`unsighted ${privateHex} ${privateAddress}`)
+  });
+  await flushEgress();
+
+  const events = sentryEvents();
+  expect(events).toHaveLength(3);
+  const [first, second, third] = events;
+  if (first === undefined || second === undefined || third === undefined) {
+    throw new Error('Expected three Sentry events');
+  }
+  expect(objectAt(objectAt(first, 'extra'), 'walletDiagnostics')).toEqual(
+    expect.objectContaining({
+      backpressureReason: 'prior_candidate_settling',
+      deferralCount: '4_to_9',
+      queueSighting: 'selected',
+      preflightSync: 'returned'
+    })
+  );
+  expect(objectAt(objectAt(second, 'extra'), 'walletDiagnostics')).toEqual(
+    expect.objectContaining({
+      queueSighting: 'not_reached',
+      headOfLineType: 'tx_swap',
+      headOfLineStatus: 'generating',
+      headOfLineStage: 'creating_proposal',
+      headOfLineAgeBucket: 'over_24h'
+    })
+  );
+  expect(objectAt(objectAt(third, 'extra'), 'walletDiagnostics')).toEqual(
+    expect.objectContaining({
+      queueSighting: 'never',
+      queueLoopIdleReason: 'storage_unavailable'
+    })
+  );
+  expect(wireText()).not.toContain(privateHex);
+  expect(wireText()).not.toContain(privateAddress);
+  expect(wireText()).not.toContain('count 7');
+  expect(leaksIn(wireText())).toEqual([]);
+});
+
 it('sends only closed storage failure and recovery diagnostics through the Sentry envelope', async () => {
   consentOn();
   _resetUserVisibleErrorLimitsForTest();

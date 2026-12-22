@@ -3,6 +3,12 @@
 ## 1.19.8 (TBD)
 
 - [FEAT][all] Support Guardian v0.22.0 delegated proving (`requestGuardianExecution`) when a Guardian reports `execution.enabled` on `GET /status`, relay delegated private P2ID notes from authenticated `NoteFile` bytes, and keep local fallback for non-proving servers and `switch_guardian` proposals.
+- [FIX][swap] Claim the payout of a filled private swap that the SDK stored as an unverified note: the wallet imports the note again with its inclusion proof, retries with a backoff, and shows the state on the swap receipt with a Retry once the automatic retries stop. After a restore from the encrypted backup, the wallet rebuilds the payouts of a private order from the backed-up order note and the attachments on the network, and imports them so they can be accepted. The same search gets the payout of a private order whose local apply failed after its submit, which the SDK never tracked.
+- [FIX][all] Omit the nested `proof wait` clause when formatting a prior `submit_rejected` (`node expired`) error inside a `never_committed; rule expired` verdict so Sentry reports carry one authoritative `proof wait` bucket instead of `proof wait unavailable; proof wait <bucket>`.
+- [FIX][extension] Initialize WASM before canonicalizing account IDs in `rebuildWalletStorage()` so cold MV3 service workers no longer fail wallet storage recovery at `account_verify` with mismatched bech32 and hex IDs.
+- [FIX][extension] Fix sidebar token logo caching for suffixed faucet IDs, persist verified PNG logos per network across service-worker invalidations, decode cached and handoff images synchronously, settle preloaded token lists before first render, and raise the sidebar snapshot element limit (#2691).
+- [FIX][all] Attach closed-enum stuck-reap diagnostics (`reapTrigger`, `reapAgeBucket`, `reapFurthestStage`, `reapGuardianCandidate`, `reapMayHaveSubmitted`) on `stuck_reaped` reports without changing Sentry message grouping or sending raw timestamps, durations, endpoints, nonces, or attempt identifiers.
+- [FIX][all] Attach closed-enum diagnostics on `queued_expired` transaction reports for Guardian backpressure (`backpressureReason`, bucketed `deferralCount`), head-of-line queue blockers (`headOfLineType`, `headOfLineStatus`, `headOfLineStage`, `headOfLineAgeBucket`), and unsighted loop idle states (`queueLoopIdleReason`), without sending raw error text, exact counts, timestamps, durations, or identifiers.
 
 ## 1.19.7 (2026-12-21)
 

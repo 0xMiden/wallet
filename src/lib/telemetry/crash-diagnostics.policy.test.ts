@@ -59,6 +59,14 @@ import { PROOF_WAIT_AVAILABILITIES } from './proof-wait-availability-diagnostics
 import { PROPOSAL_CREATE_APIS, PROPOSAL_CREATE_WIRE_FAMILIES } from './proposal-create-diagnostics';
 import { PURCHASE_BUILD_REASONS } from './purchase-build-diagnostics';
 import {
+  REAP_AGE_BUCKETS,
+  REAP_FURTHEST_STAGES,
+  REAP_GUARDIAN_CANDIDATES,
+  REAP_MAY_HAVE_SUBMITTED,
+  REAP_START_RELATIONS,
+  REAP_TRIGGERS
+} from './reap-start-diagnostics';
+import {
   RELAY_CONNECTIVITY,
   RELAY_FAILURE_BUCKETS,
   RELAY_SERVICE,
@@ -74,8 +82,15 @@ import {
 } from './state-conflict-diagnostics';
 import { WALLET_STORAGE_FAILURE_REASONS, WALLET_STORAGE_RECOVERY_STAGES } from './storage-recovery-contract';
 import {
+  BACKPRESSURE_REASONS,
+  DEFERRAL_COUNT_BUCKETS,
+  HEAD_OF_LINE_AGE_BUCKETS,
+  HEAD_OF_LINE_STAGES,
+  HEAD_OF_LINE_STATUSES,
+  HEAD_OF_LINE_TYPES,
   PROOF_WINDOW_BUCKETS,
   QUEUE_HIDDEN_BUCKETS,
+  QUEUE_LOOP_IDLE_REASONS,
   SUBMIT_HIDDEN_ANSWERS,
   SUBMIT_LEG_BUCKETS
 } from './terminal-report-diagnostics';
@@ -289,6 +304,13 @@ it.each<[string, readonly string[]]>([
   ['stateConflictKind', STATE_CONFLICT_KINDS],
   ['concurrentActiveTx', CONCURRENT_ACTIVE_TX_STATES],
   ['recentStateConflict', RECENT_STATE_CONFLICT_STATES],
+  ['backpressureReason', BACKPRESSURE_REASONS],
+  ['deferralCount', DEFERRAL_COUNT_BUCKETS],
+  ['headOfLineType', HEAD_OF_LINE_TYPES],
+  ['headOfLineStatus', HEAD_OF_LINE_STATUSES],
+  ['headOfLineStage', HEAD_OF_LINE_STAGES],
+  ['headOfLineAgeBucket', HEAD_OF_LINE_AGE_BUCKETS],
+  ['queueLoopIdleReason', QUEUE_LOOP_IDLE_REASONS],
   ['kernelProgramSubcause', KERNEL_PROGRAM_SUBCAUSES],
   ['kernelProgramEvent', KERNEL_PROGRAM_EVENTS],
   ['storageFailureReason', WALLET_STORAGE_FAILURE_REASONS],
@@ -310,6 +332,13 @@ it('sends the closed submit report under names and values the default scrub leav
     'concurrentActiveTx',
     'recentStateConflict',
     'preflightSyncErrorClass',
+    'backpressureReason',
+    'deferralCount',
+    'headOfLineType',
+    'headOfLineStatus',
+    'headOfLineStage',
+    'headOfLineAgeBucket',
+    'queueLoopIdleReason',
     'kernelProgramSubcause',
     'kernelProgramEvent',
     'storageFailureReason',
@@ -323,6 +352,13 @@ it('sends the closed submit report under names and values the default scrub leav
     ...CONCURRENT_ACTIVE_TX_STATES,
     ...RECENT_STATE_CONFLICT_STATES,
     ...PREFLIGHT_SYNC_ERROR_CLASSES,
+    ...BACKPRESSURE_REASONS,
+    ...DEFERRAL_COUNT_BUCKETS,
+    ...HEAD_OF_LINE_TYPES,
+    ...HEAD_OF_LINE_STATUSES,
+    ...HEAD_OF_LINE_STAGES,
+    ...HEAD_OF_LINE_AGE_BUCKETS,
+    ...QUEUE_LOOP_IDLE_REASONS,
     ...KERNEL_PROGRAM_SUBCAUSES,
     ...KERNEL_PROGRAM_EVENTS,
     ...WALLET_STORAGE_FAILURE_REASONS,
@@ -373,4 +409,39 @@ it('documents the exact retry notice origins', () => {
   expect(new Set(listedAfter(crashReportPolicy(), 'retryNoticeOrigin'))).toEqual(
     new Set(['history_primary', 'history_earn_receive', 'history_payback', 'status_screen'])
   );
+});
+
+const closedTerminalPolicy = (): string => {
+  const policy = readFileSync(join(__dirname, '..', '..', '..', 'docs/privacy/index.md'), 'utf8');
+  return policy.slice(policy.indexOf('### Closed terminal transaction observations'));
+};
+
+it.each<[string, readonly string[]]>([
+  ['reapStartRelation', REAP_START_RELATIONS],
+  ['reapTrigger', REAP_TRIGGERS],
+  ['reapAgeBucket', REAP_AGE_BUCKETS],
+  ['reapFurthestStage', REAP_FURTHEST_STAGES],
+  ['reapGuardianCandidate', REAP_GUARDIAN_CANDIDATES],
+  ['reapMayHaveSubmitted', REAP_MAY_HAVE_SUBMITTED]
+])('documents the exact closed stuck-reap values for %s', (field, values) => {
+  expect(new Set(listedAfter(closedTerminalPolicy(), field))).toEqual(new Set(values));
+});
+
+it('keeps closed stuck-reap names and values clear of Sentry default scrub patterns', () => {
+  const sensitive = /auth|token|secret|password|passwd|pwd|credential|api_?key|private_?key|bearer|session/i;
+  const sent = [
+    'reapStartRelation',
+    'reapTrigger',
+    'reapAgeBucket',
+    'reapFurthestStage',
+    'reapGuardianCandidate',
+    'reapMayHaveSubmitted',
+    ...REAP_START_RELATIONS,
+    ...REAP_TRIGGERS,
+    ...REAP_AGE_BUCKETS,
+    ...REAP_FURTHEST_STAGES,
+    ...REAP_GUARDIAN_CANDIDATES,
+    ...REAP_MAY_HAVE_SUBMITTED
+  ];
+  expect(sent.filter(text => sensitive.test(text))).toEqual([]);
 });

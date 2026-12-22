@@ -52,6 +52,7 @@ import type { BuildClaimPacketCreateInput, IConsumeClaimPacketLink } from 'lib/m
 import { readGuardianDriftCommitment } from 'lib/miden/guardian/sync-account-read';
 import { assertIgnoredInputNotesConsumed, EmptyIgnoredInputNotesError } from 'lib/miden/guardian/tip-execution';
 import { assertSwapAccountBalance, getSwapFeeContextSync, type SwapFeeContext } from 'lib/miden/swap/balance';
+import { normalizedFaucetId } from 'lib/miden/swap/faucet-ids';
 import { UnpostablePrivateOrderError, unpostablePrivateOrderError } from 'lib/miden/swap/order-note-type';
 import { computeSyncBackoffMs, monotonicNowMs } from 'lib/miden/sync-backoff';
 import { ensureSdkWasmReady, isOtherNetworkGuardian } from 'lib/miden-chain/constants';
@@ -88,7 +89,12 @@ import { WalletType } from 'screens/onboarding/types';
 
 import { applyAfterSubmit, orderNoteBytesOf, requestOrderOf, type RequestOrder } from './apply-after-submit';
 import { COMMIT_WAIT_POLL_INTERVAL_MS, NoteExportType } from './constants';
-import { type ConsumableNoteDto, isStandardPayment, reduceConsumableNoteRecords } from './consumable-notes';
+import {
+  attachmentOrderAndDepth,
+  type ConsumableNoteDto,
+  isStandardPayment,
+  reduceConsumableNoteRecords
+} from './consumable-notes';
 import { DELEGATED_PROVE_TIMEOUT_MS } from './delegated-prove-timeout';
 import { deriveGuardianColdKey, type DeriveGuardianColdSeed } from './derive-seed';
 import { assertE2eTransactionsAllowed } from './e2e-write-policy';
@@ -121,6 +127,7 @@ import { readPswapOrderNote } from './pswap-order-note';
 import {
   errorMessageParts,
   isAccountNotFoundOnChainError,
+  isAlreadyConsumedError,
   isApplyAfterSubmitError,
   isKilledPipeline,
   isPipelineKillLink,
@@ -440,6 +447,24 @@ export interface PswapConsumeRequestInputs {
   fillAmount: bigint;
   /** The account the note's storage must name as creator; any other note is refused. */
   creatorAccountId: string;
+}
+
+/** The result of one import of an Unverified swap note (`verifyUnverifiedSwapNotes`). */
+export interface SwapNoteVerification {
+  noteId: string;
+  /** The order id that the note's PSWAP attachment names. */
+  orderId: string;
+  /** True when the note is now Committed (it can be consumed) or consumed. */
+  verified: boolean;
+  /** The message of an import that failed. */
+  error?: string;
+}
+
+/** The result of one single-note verification step (`verifyUnverifiedSwapNotes`). */
+export interface SwapNoteVerificationStep {
+  result: SwapNoteVerification | null;
+  /** True when at least one more matching unskipped payback note remains in the unverified listing. */
+  hasMore: boolean;
 }
 
 export interface PswapCancelRequestOptions {
@@ -1751,6 +1776,120 @@ export class MidenClientInterface {
     // only a note the transport never STORED; one it holds is acknowledged as a
     // duplicate and keeps its original position below the cursor.
     await this.client.notes.fetchPrivate();
+  }
+
+  /**
+   * Verify the swap payback notes that the SDK stored as Unverified. The SDK rebuilds a private PSWAP payback
+   * from the order note and the attachment on chain (`discover_pswap_rounds`), and stores it as Unverified when the
+   * sync window holds no header of its block. Nothing promotes an Unverified note later, and `getConsumableNotes`
+   * reads only Committed notes, so settlement never claims it. An import of the note with its inclusion proof fetches
+   * and authenticates that header and stores the note as Committed, or as consumed when the node has its nullifier.
+   *
+   * Only a P2ID payback note (`depth >= 1`, `isStandardPayment`, and matching requested faucet when supplied) whose
+   * PSWAP attachment names one of `orderIds` and is not in `skipNoteIds` is imported, at most one note per call
+   * (preferring `priorityOrderIds` when supplied). Returns `{ result, hasMore }` so callers never need a trailing
+   * empty scan. Traps retire the client through this hold; kills and `WalletStorageUnavailableError` always propagate.
+   */
+  async verifyUnverifiedSwapNotes(
+    orderIds: readonly string[],
+    hold: WasmLockHold,
+    skipNoteIds: readonly string[] = [],
+    orderRequestedFaucets?: Readonly<Record<string, readonly string[]>>,
+    priorityOrderIds?: readonly string[]
+  ): Promise<SwapNoteVerificationStep> {
+    try {
+      this.assertNoteImportCurrent(hold);
+      const records = await this.client.notes.list({ status: 'unverified' });
+      this.assertNoteImportCurrent(hold);
+      if (records.length === 0) return { result: null, hasMore: false };
+      const wanted = new Set(orderIds);
+      const priority = priorityOrderIds && priorityOrderIds.length > 0 ? new Set(priorityOrderIds) : undefined;
+      const skipped = new Set(skipNoteIds);
+      const allowedFaucets = new Map<string, Set<string>>();
+      if (orderRequestedFaucets) {
+        for (const [orderId, faucets] of Object.entries(orderRequestedFaucets)) {
+          allowedFaucets.set(orderId, new Set(faucets.map(normalizedFaucetId)));
+        }
+      }
+      let chosen: { record: InputNoteRecord; noteId: string; orderId: string; isPriority: boolean } | undefined;
+      let matchingCount = 0;
+      for (const record of records) {
+        const noteId = record.id()?.toString();
+        if (!noteId || skipped.has(noteId)) continue;
+        const attached = attachmentOrderAndDepth(record);
+        if (!attached || attached.depth < 1 || !wanted.has(attached.orderId)) continue;
+        let isPayback = false;
+        try {
+          const details = record.details();
+          if (isStandardPayment(details)) {
+            const expectedFaucets = allowedFaucets.get(attached.orderId);
+            if (!expectedFaucets || expectedFaucets.size === 0) {
+              isPayback = true;
+            } else {
+              const [asset, ...otherAssets] = details.assets().fungibleAssets();
+              isPayback =
+                asset !== undefined &&
+                otherAssets.length === 0 &&
+                expectedFaucets.has(getBech32AddressFromAccountId(asset.faucetId()));
+            }
+          }
+        } catch (detailError) {
+          rethrowTrapOrKill(detailError);
+          if (detailError instanceof WalletStorageUnavailableError) throw detailError;
+          isPayback = false;
+        }
+        if (!isPayback) continue;
+        matchingCount += 1;
+        const isPriority = priority?.has(attached.orderId) === true;
+        if (!chosen) {
+          chosen = { record, noteId, orderId: attached.orderId, isPriority };
+          if (!priority || isPriority) {
+            if (matchingCount >= 2) break;
+          }
+        } else if (isPriority && !chosen.isPriority) {
+          chosen = { record, noteId, orderId: attached.orderId, isPriority: true };
+          break;
+        } else if (chosen.isPriority && matchingCount >= 2) {
+          break;
+        }
+      }
+      if (!chosen) return { result: null, hasMore: false };
+      const hasMore = matchingCount >= 2;
+      let noteFile: NoteFile | undefined;
+      let primaryError = false;
+      try {
+        this.assertNoteImportCurrent(hold);
+        noteFile = readWasmHandle(chosen.record.toInputNote(), inputNote => NoteFile.fromInputNote(inputNote));
+        await this.client.notes.import(noteFile);
+        this.assertNoteImportCurrent(hold);
+        const [after] = await this.client.notes.list({ ids: [chosen.noteId] });
+        this.assertNoteImportCurrent(hold);
+        const verified =
+          after !== undefined && !after.isInclusionPending() && (after.isAuthenticated() || after.isConsumed());
+        return { result: { noteId: chosen.noteId, orderId: chosen.orderId, verified }, hasMore };
+      } catch (error) {
+        primaryError = true;
+        rethrowTrapOrKill(error);
+        if (error instanceof WalletStorageUnavailableError) throw error;
+        if (isAlreadyConsumedError(error)) {
+          return { result: { noteId: chosen.noteId, orderId: chosen.orderId, verified: true }, hasMore };
+        }
+        return {
+          result: {
+            noteId: chosen.noteId,
+            orderId: chosen.orderId,
+            verified: false,
+            error: error instanceof Error ? error.message : String(error)
+          },
+          hasMore
+        };
+      } finally {
+        if (noteFile) this.freeBorrowedNoteFile(noteFile, hold, !primaryError);
+      }
+    } catch (error) {
+      if (error instanceof WebAssembly.RuntimeError) retireWasmClientForCaughtTrap(hold, error);
+      throw error;
+    }
   }
 
   /**

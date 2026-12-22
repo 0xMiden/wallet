@@ -9062,6 +9062,8 @@ describe('generateTransaction - Guardian routing', () => {
       expect(multisigService.createSendProposal).toHaveBeenCalledTimes(1);
       // Backed off for a cycle, so the loop does not re-pick it as the oldest row and starve another account.
       expectBusyRequeue(row, { cooldownSec: 15, streak: 1 });
+      expect(row.backpressureReason).toBe('http_409_unclassified');
+      expect(row.deferralCount).toBe(1);
       expect(multisigService.signAndCreateTransactionRequest).not.toHaveBeenCalled();
     } finally {
       jest.useRealTimers();
@@ -9542,6 +9544,7 @@ describe('generateTransaction - Guardian routing', () => {
 
       const row = txStore.find(r => r.id === txId) as Record<string, unknown>;
       expectBusyRequeue(row, { cooldownSec: 30, streak: 2 });
+      expect(row.backpressureReason).toBe('conflict_pending_delta');
       // The log states the wait the row got, as the 429 and unreachable arms' do.
       expect(warnSpy).toHaveBeenCalledWith(
         '[Guardian] Guardian still settling the previous delta, requeueing in 30s',
@@ -9549,6 +9552,61 @@ describe('generateTransaction - Guardian routing', () => {
       );
     } finally {
       warnSpy.mockRestore();
+      jest.useRealTimers();
+    }
+  });
+
+  it('Guardian send: conflict_pending_proposal records its closed-enum backpressureReason', async () => {
+    jest.useFakeTimers();
+    try {
+      const txId = 'send-conflict-pending-proposal';
+      txStore.push({
+        id: txId,
+        type: 'send',
+        accountId: 'guardian-acc',
+        status: ITransactionStatus.Queued,
+        secondaryAccountId: 'recipient',
+        faucetId: 'faucet',
+        amount: '1000',
+        delegateTransaction: false,
+        initiatedAt: Math.floor(Date.now() / 1000)
+      });
+      const conflict = { status: 409, code: 'conflict_pending_proposal' };
+      mockGetOrCreateMultisigService.mockResolvedValue({
+        createSendProposal: jest.fn(async () => {
+          throw conflict;
+        }),
+        signAndCreateTransactionRequest: jest.fn(),
+        sync: jest.fn(async () => {})
+      });
+      mockGetMidenClient.mockResolvedValue({
+        getAccount: jest.fn(async () => undefined),
+        syncState: jest.fn(async () => {}),
+        client: makeClientApi(makeResult())
+      });
+
+      const pending = generateTransaction(
+        {
+          id: txId,
+          type: 'send',
+          accountId: 'guardian-acc',
+          secondaryAccountId: 'recipient',
+          faucetId: 'faucet',
+          amount: '1000',
+          delegateTransaction: false
+        } as never,
+        jest.fn(async () => new Uint8Array([2])),
+        false,
+        makeGuardianProvider(true)
+      );
+      await jest.runAllTimersAsync();
+      await pending;
+
+      const row = txStore.find(r => r.id === txId) as Record<string, unknown>;
+      expectBusyRequeue(row, { cooldownSec: 15, streak: 1 });
+      expect(row.backpressureReason).toBe('conflict_pending_proposal');
+      expect(row.deferralCount).toBe(1);
+    } finally {
       jest.useRealTimers();
     }
   });
@@ -9665,6 +9723,8 @@ describe('generateTransaction - Guardian routing', () => {
           expect(service.priorCandidateState).toHaveBeenCalledWith(7);
           expect(service[creator]).not.toHaveBeenCalled();
           expectBusyRequeue(stored(row.id), { cooldownSec: 15, streak: 1 });
+          expect(stored(row.id).backpressureReason).toBe('prior_candidate_settling');
+          expect(stored(row.id).deferralCount).toBe(1);
           // Kept, so the next attempt asks again.
           expect(getGuardianCandidate('guardian-acc')).toEqual({ endpoint: `${GUARDIAN}/`, nonce: 7, ...STAMPS });
         } finally {

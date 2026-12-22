@@ -96,6 +96,41 @@ function inspect() {
     rootEmpty: !document.getElementById('root')?.childElementCount && !cachedHome,
     documentBackground: getComputedStyle(document.documentElement).backgroundColor,
     bodyBackground: document.body ? getComputedStyle(document.body).backgroundColor : null,
+    logos: Array.from(
+      (cachedHome ? document.querySelector('[data-sidebar-cached-home]') : document.getElementById('root'))?.querySelectorAll(
+        '[data-testid="asset-list"] img, [data-testid="home-watchlist-strip"] img'
+      ) ?? []
+    ).map(img => {
+      const src = img.getAttribute('src') || '';
+      const lowerSrc = src.toLowerCase();
+      const isRemote = lowerSrc.startsWith('https://') || lowerSrc.startsWith('http://') || src.startsWith('//');
+      let isDefaultSvg = false;
+      if (src && !isRemote && !lowerSrc.startsWith('data:')) {
+        try {
+          const parsed = new URL(src, location.href);
+          isDefaultSvg = parsed.origin === location.origin && parsed.pathname.endsWith('/default.svg');
+        } catch {
+          isDefaultSvg = false;
+        }
+      }
+      const srcKind = !src
+        ? 'missing'
+        : lowerSrc.startsWith('data:image/png;base64,')
+          ? 'png-data-url'
+          : isRemote
+            ? 'remote-https'
+            : isDefaultSvg
+              ? 'default-svg'
+              : 'other';
+      return {
+        group: img.closest('[data-testid="home-watchlist-strip"]') ? 'watchlist' : 'asset',
+        srcKind,
+        visible: img.checkVisibility({ opacityProperty: true }),
+        complete: img.complete,
+        naturalWidth: img.naturalWidth,
+        decoding: img.getAttribute('decoding') || ''
+      };
+    }),
     unlock: visible('#unlock-password, [data-testid="unlock-passcode"]'),
     wallet: visible('[data-testid="explore-page"], [data-testid="command-dashboard"]')
   };

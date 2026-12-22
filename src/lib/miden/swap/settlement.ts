@@ -9,6 +9,7 @@ import {
   settlesUnattended,
   type SwapOrder
 } from './classification';
+import { recoverPrivateSwapPaybacks } from './recovered-private-paybacks';
 import { midenClientProxy } from '../back/miden-client-proxy';
 import { isRotationPendingAccount } from '../back/rotation-pending';
 import {
@@ -42,6 +43,7 @@ import {
 } from './recovered-order';
 import { trackRecoveredSwapOrders } from './recovered-order-tracking';
 import { startSolverOrderPosts } from './solver-order-posts';
+import { verifyStuckSwapNotes } from './unverified-swap-notes';
 
 export { classifySwapOrderNotes } from './classification';
 
@@ -622,6 +624,11 @@ export async function settleSwapOrders(
   // touch the WASM client (lock acquisition + full consumable-notes read)
   // for wallets with no completed swap orders. The orders list is threaded
   // into classify + reconcile so the full-table scan runs once per tick.
+  // Restored private orders are not this install's, so they are not in `orders` below: their paybacks are searched
+  // before the gate when unlocked. The pass reads Dexie first, throttles itself and never rejects.
+  if (!canSign || canSign()) {
+    recoverPrivateSwapPaybacks(accountId, undefined, canSign);
+  }
   const orders = await localSwapOrders(accountId);
   if (orders.length === 0) {
     return { queuedTransactionIds: [], managedNoteIds: new Set() };
@@ -630,6 +637,9 @@ export async function settleSwapOrders(
   // The order posts to the solver are plain HTTP with no WASM lock, so they run before the fuse gate below and the
   // tick does not wait for them.
   startSolverOrderPosts(orders);
+
+  // Unverified payback verification owns its own fuse key and short hold, so run it before the claimable-notes gate.
+  verifyStuckSwapNotes(orders);
 
   // Fused and bounded like every other unattended probe (#777). This runs on a 3s
   // frontend interval and rebuilds the client whenever the slot is empty — which after

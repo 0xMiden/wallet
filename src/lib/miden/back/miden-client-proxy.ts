@@ -50,6 +50,7 @@ import type {
   PswapCancelRequestOptions,
   PswapConsumeRequestInputs,
   RecoveryRangeResult,
+  SwapNoteVerificationStep,
   TransactionCommitState
 } from 'lib/miden/sdk/miden-client-interface';
 import type { PswapLineageDto } from 'lib/miden/sdk/pswap-lineage';
@@ -122,6 +123,7 @@ import {
 
 import {
   OFFSCREEN_CALL,
+  OFFSCREEN_CANCEL,
   OFFSCREEN_RELOAD_ENDPOINTS,
   OFFSCREEN_TARGET,
   OperationAbortedError,
@@ -758,29 +760,67 @@ function rejectAllInFlight(
 
 /** The reject-without-kill a read deadline uses when it must not tear the realm down. */
 function rejectDeadlineNoKill(op_id: string, op: InFlightOp): void {
-  takeInFlight(op_id)?.reject(
+  const taken = takeInFlight(op_id);
+  taken?.reject(
     new OperationAbortedError(op_id, 'deadline-no-kill', {
       started: op.started,
       deadline: { owner: 'own', timer: op.timerPhase, killer: 'read' }
     })
   );
+  if (taken && !op.started) {
+    try {
+      void Promise.resolve(
+        chrome.runtime.sendMessage({
+          target: OFFSCREEN_TARGET,
+          type: OFFSCREEN_CANCEL,
+          op_id
+        })
+      ).catch(() => {});
+    } catch {
+      /* Extension context invalidated or messaging unavailable; caller is already rejected. */
+    }
+  }
 }
 
 const RESTORE_NOTE_CHUNK_SIZE = 32;
 
+const swapNoteVerificationsSchema = z.object({
+  result: z
+    .object({
+      noteId: z.string(),
+      orderId: z.string(),
+      verified: z.boolean(),
+      error: z.string().optional()
+    })
+    .nullable(),
+  hasMore: z.boolean()
+});
+
 function shouldDowngradeReadDeadline(op: InFlightOp): boolean {
   if (op.critical) return false;
   if (isCriticalOpInFlight()) return true;
+  const activeOps = Array.from(inFlight.values());
   if (
-    op.method !== 'restoreVerifiedRecoveryStore' &&
-    Array.from(inFlight.values()).some(active => active.started && active.method === 'restoreVerifiedRecoveryStore')
+    (!op.started || op.method !== 'restoreVerifiedRecoveryStore') &&
+    activeOps.some(active => active !== op && active.started && active.method === 'restoreVerifiedRecoveryStore')
   ) {
+    return true;
+  }
+  if (
+    !op.started &&
+    activeOps.some(active => active !== op && active.started && active.method === 'verifyUnverifiedSwapNotes')
+  ) {
+    return true;
+  }
+  if (!op.started && activeOps.some(active => active !== op && active.started && active.method === 'importNoteBytes')) {
     return true;
   }
   return (
     !op.started &&
-    op.method === 'isOutputNoteConsumed' &&
-    Array.from(inFlight.values()).some(active => active.started && active.method === 'syncState')
+    (op.method === 'isOutputNoteConsumed' ||
+      op.method === 'verifyUnverifiedSwapNotes' ||
+      op.method === 'importNoteBytes') &&
+    activeOps.some(active => active.started && active.method === 'syncState')
   );
 }
 
@@ -2179,13 +2219,45 @@ export const midenClientProxy = {
     if (!USE_OFFSCREEN_CLIENT || !isOffscreenAvailable()) {
       return (await getMidenClient()).importNoteBytes(noteBytes, hold);
     }
-    const resultB64 = await this.call('importNoteBytes', [noteBytes], { deadlineMs: READ_DEADLINE_MS });
+    const resultB64 = await this.call('importNoteBytes', [noteBytes], {
+      deadlineMs: NOTE_RECOVERY_CHUNK_DEADLINE_MS
+    });
     if (resultB64 == null) {
       // importNoteBytes always yields the imported id/commitment string; a null
       // here means the offscreen op produced nothing, a hard error.
       throw new Error('importNoteBytes: offscreen document returned no note id');
     }
     return new TextDecoder().decode(b64ToBytes(resultB64));
+  },
+
+  /**
+   * Import the Unverified swap notes of `orderIds` again with their inclusion proofs, so that they become Committed and
+   * settlement can claim them (`verifyUnverifiedSwapNotes` in the client interface). This is a store write, so under
+   * the flag it runs in the offscreen realm, which syncs and consumes. Each import reads the node (nullifier heights
+   * and one block header), so the deadline is the note-recovery chunk's.
+   */
+  async verifyUnverifiedSwapNotes(
+    orderIds: readonly string[],
+    hold: WasmLockHold,
+    skipNoteIds: readonly string[] = [],
+    orderRequestedFaucets?: Readonly<Record<string, readonly string[]>>,
+    priorityOrderIds?: readonly string[]
+  ): Promise<SwapNoteVerificationStep> {
+    if (!USE_OFFSCREEN_CLIENT || !isOffscreenAvailable()) {
+      return (await getMidenClient()).verifyUnverifiedSwapNotes(
+        orderIds,
+        hold,
+        skipNoteIds,
+        orderRequestedFaucets,
+        priorityOrderIds
+      );
+    }
+    const resultB64 = await this.call(
+      'verifyUnverifiedSwapNotes',
+      [[...orderIds], [...skipNoteIds], orderRequestedFaucets ?? null, priorityOrderIds ? [...priorityOrderIds] : null],
+      { deadlineMs: NOTE_RECOVERY_CHUNK_DEADLINE_MS }
+    );
+    return swapNoteVerificationsSchema.parse(parseRecoveryResult('verifyUnverifiedSwapNotes', resultB64));
   },
 
   /** Pending-note recovery chunk: drain the private-note transport backlog. */

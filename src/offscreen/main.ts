@@ -50,6 +50,7 @@ import {
 import {
   isVaultShortfallOffscreenMethod,
   OFFSCREEN_CALL,
+  OFFSCREEN_CANCEL,
   OFFSCREEN_CONNECTIVITY_EVENT,
   OFFSCREEN_OP_STARTED,
   OFFSCREEN_NATIVE_ASSET_EVENT,
@@ -65,6 +66,7 @@ import {
   decodeArg,
   errorNameOf,
   type OffscreenCallRequest,
+  type OffscreenCancelRequest,
   type OffscreenFeeConfig,
   type OffscreenSendDto,
   type OffscreenConnectivityEvent,
@@ -1133,6 +1135,44 @@ const DISPATCH: Record<string, DispatchFn> = {
     return new TextEncoder().encode(JSON.stringify(result));
   },
 
+  // Import the Unverified swap payback notes of the given orders again with their inclusion proofs (a store WRITE, in
+  // the realm that syncs and consumes). At most one note is imported per call; the step crosses as JSON.
+  verifyUnverifiedSwapNotes: async (
+    context,
+    client,
+    orderIds: unknown,
+    skipNoteIds: unknown = [],
+    orderRequestedFaucets: unknown = null,
+    priorityOrderIds: unknown = null
+  ) => {
+    if (
+      !isStringArray(orderIds) ||
+      !isStringArray(skipNoteIds) ||
+      (priorityOrderIds !== null && priorityOrderIds !== undefined && !isStringArray(priorityOrderIds))
+    ) {
+      throw new Error('verifyUnverifiedSwapNotes: malformed payload');
+    }
+    let faucets: Record<string, string[]> | undefined;
+    if (orderRequestedFaucets !== null && orderRequestedFaucets !== undefined) {
+      if (typeof orderRequestedFaucets !== 'object' || Array.isArray(orderRequestedFaucets)) {
+        throw new Error('verifyUnverifiedSwapNotes: malformed payload');
+      }
+      faucets = {};
+      for (const [key, value] of Object.entries(orderRequestedFaucets)) {
+        if (!isStringArray(value)) throw new Error('verifyUnverifiedSwapNotes: malformed payload');
+        faucets[key] = value;
+      }
+    }
+    const step = await client.verifyUnverifiedSwapNotes(
+      orderIds,
+      context.hold,
+      skipNoteIds,
+      faucets,
+      priorityOrderIds ?? undefined
+    );
+    return new TextEncoder().encode(JSON.stringify(step));
+  },
+
   // Pending-note recovery chunks (guardian seed recovery). Each is a short op
   // so the SW can interleave syncs/reads between chunks and report progress.
   drainPrivateNoteTransport: async (_context, client) => {
@@ -1917,6 +1957,25 @@ function adoptEndpoints(state: EndpointState): void {
   clientPromise = null;
 }
 
+const MAX_CANCELLED_OP_IDS = 256;
+const cancelledOpIds = new Set<string>();
+
+function recordCancelledOpId(opId: string): void {
+  if (cancelledOpIds.has(opId)) return;
+  if (cancelledOpIds.size >= MAX_CANCELLED_OP_IDS) {
+    const oldest = cancelledOpIds.values().next().value;
+    if (oldest !== undefined) cancelledOpIds.delete(oldest);
+  }
+  cancelledOpIds.add(opId);
+}
+
+function throwIfCancelled(opId: string): void {
+  if (!cancelledOpIds.delete(opId)) return;
+  const cancelled = new Error('Offscreen operation cancelled');
+  cancelled.name = 'OperationAbortedError';
+  throw cancelled;
+}
+
 async function handleCall(msg: OffscreenCallRequest, sendResponse: (r?: unknown) => void): Promise<void> {
   const t = performance.now();
   // Envelope markers (#718). Everything between here and the dispatch can block
@@ -1999,8 +2058,11 @@ async function handleCall(msg: OffscreenCallRequest, sendResponse: (r?: unknown)
         ? { watchdogMs: WASM_LOCK_SYNC_WATCHDOG_MS, label: 'offscreen-sync' }
         : msg.method === 'getGuardianDriftCommitment'
           ? { watchdogMs: WASM_LOCK_SYNC_WATCHDOG_MS, label: 'offscreen-guardian-drift-read' }
-          : undefined;
+          : msg.method === 'verifyUnverifiedSwapNotes'
+            ? { watchdogMs: WASM_LOCK_SYNC_WATCHDOG_MS, label: 'swap-note-verify' }
+            : undefined;
     const execute = async (hold: WasmLockHold) => {
+      throwIfCancelled(msg.op_id);
       // Resolved INSIDE the lock, deliberately. Reading the slot before queueing
       // would pin this op to the client that was current when it arrived — and
       // the ops most likely to be queued are the ones waiting behind the holder
@@ -2024,6 +2086,7 @@ async function handleCall(msg: OffscreenCallRequest, sendResponse: (r?: unknown)
       if (!client) {
         throw markErrorBeforeSubmit(new Error(`recovery store pin changed during client build for ${msg.op_id}`));
       }
+      throwIfCancelled(msg.op_id);
       const clientFeeScope = cacheScope();
       const clientFeeFaucetId = getEffectiveFeeFaucetId() ?? null;
       // Stash the ambient op_id for the duration of the WASM op so the reverse-IPC
@@ -2251,6 +2314,14 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     void handleCall(msg as OffscreenCallRequest, sendResponse);
     // Returning true tells Chrome we'll call sendResponse async.
     return true;
+  }
+
+  if (msg?.type === OFFSCREEN_CANCEL) {
+    const request: OffscreenCancelRequest = msg;
+    if (typeof request.op_id === 'string' && request.op_id.length > 0) {
+      recordCancelledOpId(request.op_id);
+    }
+    return false;
   }
 
   if (msg?.type === OFFSCREEN_RELOAD_ENDPOINTS) {

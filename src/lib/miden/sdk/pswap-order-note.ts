@@ -1,21 +1,34 @@
 import {
   AccountId,
+  Felt,
+  FeltArray,
+  FungibleAsset,
+  InputNote,
   Note,
+  NoteAssets,
   NoteAttachment,
   NoteAttachmentScheme,
+  NoteFile,
   NoteId,
+  NoteMetadata,
+  NoteRecipient,
   NoteScript,
+  NoteStorage,
   NoteTag,
+  NoteType,
+  Word,
   type FetchedNote,
   type NoteInclusionProof,
   type RpcClient
 } from '@miden-sdk/miden-sdk/lazy';
 
+import { ensureSdkWasmReady } from 'lib/miden-chain/constants';
 import { getEffectiveRpcUrl } from 'lib/miden-chain/effective-endpoints';
 import { withRpcTimeout } from 'lib/miden-chain/rpc-timeout';
 import { readWithOwnRpcClient } from 'lib/usdcx/rpc-client';
 
 import { walletAccountIdToSdk } from './helpers';
+import { isWasmTrap, rethrowTrapOrKill } from './sdk-error-code';
 
 /** The GameCoin sale script requires an explicit payment from each buyer. */
 export const GC_SALE_SCRIPT_ROOT = '0xfe5c6de19f05ae3c77227128bcf15180fc252b94429a3b030967126077e1db2a';
@@ -277,25 +290,11 @@ export async function listCommittedNoteIdsByTag(
   fromBlock: number,
   toBlock: number
 ): Promise<{ noteId: string; block: number }[]> {
-  const found: { noteId: string; block: number }[] = [];
-  let from = fromBlock;
-  for (let call = 0; call < MAX_TAG_SYNC_CALLS; call++) {
-    const start = from;
-    const synced = await read(`tag:${tag}:${start}`, 'PSWAP tag sync', rpc =>
-      rpc.syncNotes(start, toBlock, [new NoteTag(tag)])
-    );
-    const notes = synced.notes();
-    if (notes.length === 0) return found.sort((a, b) => b.block - a.block);
-    let lastBlock = from;
-    for (const committed of notes) {
-      const block = committed.inclusionProof().location().blockNum();
-      lastBlock = Math.max(lastBlock, block);
-      found.push({ noteId: committed.noteId().toString(), block });
-    }
-    if (lastBlock >= toBlock) return found.sort((a, b) => b.block - a.block);
-    from = lastBlock + 1;
+  const result = await listCommittedNoteIdsByTagBounded(getEffectiveRpcUrl(), tag, fromBlock, toBlock);
+  if (!result.complete) {
+    throw new Error(result.error ?? `PSWAP tag sync: incomplete listing under tag ${tag}`);
   }
-  throw new Error(`PSWAP tag sync: more than ${MAX_TAG_SYNC_CALLS} blocks of notes under tag ${tag}`);
+  return result.notes.sort((a, b) => b.block - a.block);
 }
 
 // Every note of an order keeps the order note's serial but for the round (`create_remainder_note` adds 1 to its last
@@ -367,18 +366,37 @@ function fillsReach(parent: PswapFields, next: PswapFields, fills: bigint[]): bo
  * attachment's scheme, but a note id commits to every scheme (miden-protocol 0.17.1 `NoteMetadata::to_metadata_word`),
  * so the note rebuilt with that word under scheme 3 keeps its id only if it carries it there.
  */
+/**
+ * Find every PSWAP attachment word `[fill, order id, depth, 0]` for `orderId` in `attachments`.
+ */
+function pswapAttachmentCandidates(
+  attachments: readonly NoteAttachment[],
+  orderId: bigint
+): { index: number; word: Word; fill: bigint; depth: bigint }[] {
+  const candidates: { index: number; word: Word; fill: bigint; depth: bigint }[] = [];
+  for (const [index, attachment] of attachments.entries()) {
+    const [word, ...otherWords] = attachment.toWords();
+    if (!word || otherWords.length > 0) continue;
+    const [fill, wordOrderId, depth, last] = [...word.toU64s()];
+    if (fill === undefined || depth === undefined || wordOrderId !== orderId || last !== 0n) continue;
+    candidates.push({ index, word, fill, depth });
+  }
+  return candidates;
+}
+
 function paybackOf(note: Note, noteId: string, order: PswapFields): { depth: bigint; fill: bigint } | undefined {
   if (note.id().toString() !== noteId) return undefined;
   if (note.script().root().toHex() !== NoteScript.p2id().root().toHex()) return undefined;
-  for (const [index, attachment] of note.attachments().entries()) {
-    const [word, ...otherWords] = attachment.toWords();
-    const [fill, orderId, depth, last] = word ? [...word.toU64s()] : [];
-    if (!word || otherWords.length > 0 || fill === undefined || depth === undefined) continue;
-    if (orderId !== order.serial[1] || last !== 0n) continue;
+  const orderId = order.serial[1];
+  if (orderId === undefined) return undefined;
+  for (const attachment of pswapAttachmentCandidates(note.attachments(), orderId)) {
     const asPswap = note.attachments();
-    asPswap[index] = NoteAttachment.fromWord(new NoteAttachmentScheme(PSWAP_ATTACHMENT_SCHEME), word);
+    asPswap[attachment.index] = NoteAttachment.fromWord(
+      new NoteAttachmentScheme(PSWAP_ATTACHMENT_SCHEME),
+      attachment.word
+    );
     if (Note.withAttachments(note.assets(), note.metadata(), note.recipient(), asPswap).id().toString() === noteId) {
-      return { depth, fill };
+      return { depth: attachment.depth, fill: attachment.fill };
     }
   }
   return undefined;
@@ -573,5 +591,458 @@ export async function readPswapOrderLineage(
     if (next === 'unresolved') return { kind: 'unresolved', checkpoint: { noteId: tip.noteId, depth: tip.depth } };
     if (!next) return { kind: 'finished' };
     tip = next;
+  }
+}
+
+// The Goldilocks prime: a note serial is four field elements, and the payback serial adds to two of them.
+const FIELD_MODULUS = 0xffff_ffff_0000_0001n;
+// The note ids one node read asks for when it looks for the paybacks of a private order.
+const PRIVATE_PAYBACK_ID_CHUNK = 50;
+// Bound total post-spend candidate notes fetched in one pass so active accounts resume via cursor instead of flooding RPC.
+const MAX_PRIVATE_PAYBACK_CANDIDATES = 200;
+
+/** One payback of a private order, rebuilt from the order note and the attachment on chain. */
+export interface RebuiltPrivatePayback {
+  noteId: string;
+  /** The requested-asset amount the round paid, from the attachment. */
+  fill: bigint;
+  depth: number;
+  /** The note with its inclusion proof as `NoteFile` bytes, which an import stores as a Committed note. */
+  noteFileBytes: Uint8Array;
+}
+
+export interface PrivateOrderPaybackOptions {
+  /** Resume post-`spentAt` scanning after this block (exclusive unless `afterNoteId` is set). */
+  fromBlock?: number;
+  /** Lexicographically last candidate note id fetched inside `fromBlock` when that block was cut mid-page. */
+  afterNoteId?: string;
+}
+
+export type PrivatePaybackRead =
+  /** The bytes are not a private PSWAP order note of this account. */
+  | { kind: 'absent' }
+  /** The order note bytes are valid, but the node did not return the order note yet. */
+  | { kind: 'not-found' }
+  /** The order note is not spent: no fill yet. */
+  | { kind: 'open' }
+  | {
+      kind: 'paybacks';
+      paybacks: RebuiltPrivatePayback[];
+      /** The requested amount of the order, the most its paybacks pay together. */
+      requestedAmount: bigint;
+      /** False when the listing after the first fill block was cut or failed, so a later read continues scanning. */
+      listingComplete: boolean;
+      /** True when scanning stopped cleanly at a per-pass candidate or block-call cap rather than an RPC error. */
+      truncated?: boolean;
+      /** Highest block fully listed and fetched, or the block currently in progress with `scannedCursorNoteId`. */
+      scannedThroughBlock?: number;
+      /** Lexicographically last candidate note id fetched inside `scannedThroughBlock` when that block was cut mid-page. */
+      scannedCursorNoteId?: string;
+      /** Error message when the post-`spentAt` listing failed or was cut short. */
+      listingError?: string;
+    };
+
+function readOnEndpoint<T>(
+  rpcUrl: string,
+  key: string,
+  label: string,
+  run: (rpc: RpcClient) => Promise<T>
+): Promise<T> {
+  if (getEffectiveRpcUrl() !== rpcUrl) {
+    return Promise.reject(new Error(`${label}: RPC endpoint changed during private payback read`));
+  }
+  return boundedRead(`${rpcUrl} ${key}`, 1, `${label}: the previous node read has not settled`, label, run);
+}
+
+function readChainTipOnEndpoint(rpcUrl: string): Promise<number> {
+  if (getEffectiveRpcUrl() !== rpcUrl) {
+    return Promise.reject(new Error('chain tip: RPC endpoint changed during private payback read'));
+  }
+  return boundedRead(
+    `${rpcUrl} chain-tip`,
+    MAX_UNSETTLED_CHAIN_TIP_READS,
+    'chain tip: too many unsettled node reads',
+    'chain tip',
+    async rpc => (await rpc.getBlockHeaderByNumber(null, false)).blockNum()
+  );
+}
+
+/**
+ * Bounded tag listing that returns partial progress instead of throwing away blocks already read.
+ */
+async function listCommittedNoteIdsByTagBounded(
+  rpcUrl: string,
+  tag: number,
+  fromBlock: number,
+  toBlock: number,
+  options?: { maxNewNotes?: number; skipNote?: (entry: { noteId: string; block: number }) => boolean }
+): Promise<{
+  notes: { noteId: string; block: number }[];
+  lastBlock: number;
+  complete: boolean;
+  truncated?: boolean;
+  truncatedReason?: 'notes' | 'calls';
+  error?: string;
+}> {
+  const found: { noteId: string; block: number }[] = [];
+  const unseen = new Set<string>();
+  let from = fromBlock;
+  let completedThrough = fromBlock - 1;
+  try {
+    for (let call = 0; call < MAX_TAG_SYNC_CALLS; call++) {
+      const start = from;
+      const synced = await readOnEndpoint(rpcUrl, `tag:${tag}:${start}`, 'PSWAP tag sync', rpc =>
+        rpc.syncNotes(start, toBlock, [new NoteTag(tag)])
+      );
+      const reached = Math.min(synced.blockTo(), toBlock);
+      if (reached < from) {
+        return {
+          notes: found,
+          lastBlock: completedThrough,
+          complete: false,
+          error: `PSWAP tag sync: node stopped at block ${reached} before requested block ${from}`
+        };
+      }
+      const notes = synced.notes();
+      let lastBlock = reached;
+      for (const committed of notes) {
+        const block = committed.inclusionProof().location().blockNum();
+        const noteId = committed.noteId().toString();
+        lastBlock = Math.max(lastBlock, block);
+        const entry = { noteId, block };
+        found.push(entry);
+        if (!options?.skipNote?.(entry)) unseen.add(noteId);
+      }
+      completedThrough = lastBlock;
+      if (lastBlock >= toBlock) return { notes: found, lastBlock, complete: true };
+      if (options?.maxNewNotes !== undefined && unseen.size > options.maxNewNotes) {
+        return {
+          notes: found,
+          lastBlock: completedThrough,
+          complete: false,
+          truncated: true,
+          truncatedReason: 'notes'
+        };
+      }
+      from = lastBlock + 1;
+    }
+    return {
+      notes: found,
+      lastBlock: completedThrough,
+      complete: false,
+      truncated: true,
+      truncatedReason: 'calls'
+    };
+  } catch (error) {
+    rethrowTrapOrKill(error);
+    return {
+      notes: found,
+      lastBlock: completedThrough,
+      complete: false,
+      error: error instanceof Error ? error.message : String(error)
+    };
+  }
+}
+
+/**
+ * The payback of round `depth` of the order `order`, as `PswapNote::payback_note` (miden-standards 0.19) builds it
+ * from the depth-0 order note: a P2ID note to the creator with zero salt, the order serial with its first element
+ * plus 1 and its last element plus `depth - 1`, one fungible asset of the requested faucet, and the metadata and
+ * attachments the node holds, the PSWAP one under scheme 3. Undefined unless the rebuilt id is `noteId`.
+ */
+function rebuildPayback(
+  order: PswapFields,
+  fetched: FetchedNote,
+  attachment: { index: number; word: Word; fill: bigint; depth: number }
+): Note | undefined {
+  const [s0, s1, s2, s3] = order.serial;
+  const [creatorSuffix, creatorPrefix] = [order.storage[5], order.storage[6]];
+  if (s0 === undefined || s1 === undefined || s2 === undefined || s3 === undefined) return undefined;
+  if (creatorSuffix === undefined || creatorPrefix === undefined || attachment.fill <= 0n) return undefined;
+  try {
+    const serial = new Word([(s0 + 1n) % FIELD_MODULUS, s1, s2, (s3 + BigInt(attachment.depth - 1)) % FIELD_MODULUS]);
+    const storage = new NoteStorage(
+      new FeltArray([new Felt(creatorSuffix), new Felt(creatorPrefix), new Felt(0n), new Felt(0n)])
+    );
+    const recipient = new NoteRecipient(serial, NoteScript.p2id(), storage);
+    const assets = new NoteAssets([new FungibleAsset(AccountId.fromHex(order.requestedFaucet), attachment.fill)]);
+    const metadata = new NoteMetadata(fetched.metadata.sender(), fetched.metadata.noteType(), fetched.metadata.tag());
+    const attachments = [...fetched.attachments];
+    attachments[attachment.index] = NoteAttachment.fromWord(
+      new NoteAttachmentScheme(PSWAP_ATTACHMENT_SCHEME),
+      attachment.word
+    );
+    const note = Note.withAttachments(assets, metadata, recipient, attachments);
+    return note.id().toString() === fetched.noteId.toString() ? note : undefined;
+  } catch (error) {
+    rethrowTrapOrKill(error);
+    return undefined;
+  }
+}
+
+async function fetchRebuiltPaybacks(
+  rpcUrl: string,
+  key: string,
+  fields: PswapFields,
+  orderId: bigint,
+  ids: readonly string[],
+  byDepth: Map<number, RebuiltPrivatePayback>
+): Promise<string[]> {
+  const missingIds: string[] = [];
+  for (let start = 0; start < ids.length; start += PRIVATE_PAYBACK_ID_CHUNK) {
+    const chunk = ids.slice(start, start + PRIVATE_PAYBACK_ID_CHUNK);
+    const fetched = await readOnEndpoint(rpcUrl, key, 'private PSWAP paybacks', rpc =>
+      rpc.getNotesById(chunk.map(noteId => NoteId.fromHex(noteId)))
+    );
+    const returnedIds = new Set<string>();
+    for (const entry of fetched) {
+      returnedIds.add(entry.noteId.toString());
+      for (const found of pswapAttachmentCandidates(entry.attachments, orderId)) {
+        if (found.depth < 1n || found.depth > BigInt(Number.MAX_SAFE_INTEGER)) continue;
+        const depth = Number(found.depth);
+        if (byDepth.has(depth)) continue;
+        const attachment = { index: found.index, word: found.word, fill: found.fill, depth };
+        const payback = rebuildPayback(fields, entry, attachment);
+        if (!payback) continue;
+        byDepth.set(depth, {
+          noteId: entry.noteId.toString(),
+          fill: attachment.fill,
+          depth,
+          noteFileBytes: NoteFile.fromInputNote(InputNote.authenticated(payback, entry.inclusionProof)).serialize()
+        });
+        break;
+      }
+    }
+    for (const id of chunk) {
+      if (!returnedIds.has(id)) missingIds.push(id);
+    }
+  }
+  return missingIds;
+}
+
+/**
+ * The paybacks of a private PSWAP order this account placed, rebuilt from `orderNoteBytes` (the order note a swap row
+ * and the encrypted backup keep) and the node. The node holds no body of a private note, but it holds each note's
+ * metadata, attachments and inclusion proof. A payback is under the creator's account tag and carries the PSWAP
+ * attachment with the order id; this read rebuilds it and keeps it only when its id is the id on chain, so a note it
+ * returns is the genuine payback.
+ *
+ * The first payback is in the block that spent the order note, so block `spentAt` is checked first. Only when those
+ * paybacks have not yet reached `requestedAmount` does it scan later blocks up to the chain tip using a resumable
+ * block + intra-block note cursor. Every RPC step pins to the endpoint captured at entry so one search never mixes two nodes.
+ */
+export async function readPrivateOrderPaybacks(
+  orderNoteBytes: Uint8Array,
+  creatorAccountId: string,
+  options: PrivateOrderPaybackOptions = {}
+): Promise<PrivatePaybackRead> {
+  // This read can run in a realm that built no client yet, and every SDK object below needs the module's WASM.
+  await ensureSdkWasmReady();
+  const rpcUrl = getEffectiveRpcUrl();
+  try {
+    let note: Note;
+    try {
+      note = Note.deserialize(orderNoteBytes);
+    } catch (error) {
+      rethrowTrapOrKill(error);
+      return { kind: 'absent' };
+    }
+    const orderNoteId = note.id().toString();
+    const fields = ownPswapFields(note, orderNoteId, creatorAccountId);
+    const orderId = fields?.serial[1];
+    if (!fields || orderId === undefined || note.metadata().noteType() !== NoteType.Private) return { kind: 'absent' };
+
+    const key = `private-order:${orderNoteId}`;
+    const fetchedOrder = await readOnEndpoint(rpcUrl, key, 'private PSWAP order note', rpc =>
+      rpc.getNotesById([NoteId.fromHex(orderNoteId)])
+    );
+    const orderEntry = fetchedEntry(fetchedOrder, orderNoteId);
+    if (!orderEntry) return { kind: 'not-found' };
+    const spentAt = await readOnEndpoint(rpcUrl, key, 'private PSWAP order spend', rpc =>
+      rpc.getNullifierCommitHeight(note.nullifier(), orderEntry.inclusionProof.location().blockNum())
+    );
+    if (spentAt === undefined) return { kind: 'open' };
+
+    const requestedAmount = fields.storage[2] ?? 0n;
+    const tag = NoteTag.withAccountTarget(walletAccountIdToSdk(creatorAccountId)).asU32();
+    const byDepth = new Map<number, RebuiltPrivatePayback>();
+    const startAfter = options.fromBlock !== undefined && options.fromBlock >= spentAt ? options.fromBlock : undefined;
+    const resumeAfterNoteId = startAfter !== undefined ? options.afterNoteId : undefined;
+    const scanFirstBlock = startAfter === undefined || (startAfter === spentAt && resumeAfterNoteId !== undefined);
+
+    if (scanFirstBlock) {
+      const firstBlock = await listCommittedNoteIdsByTagBounded(rpcUrl, tag, spentAt, spentAt);
+      if (!firstBlock.complete) {
+        throw new Error(firstBlock.error ?? 'Could not list the first fill block of a private order');
+      }
+      const firstAllIds = [...new Set(firstBlock.notes.map(entry => entry.noteId))].sort();
+      const firstRemaining =
+        startAfter === spentAt && resumeAfterNoteId !== undefined
+          ? firstAllIds.filter(id => id > resumeAfterNoteId)
+          : firstAllIds;
+      const firstBatch = firstRemaining.slice(0, MAX_PRIVATE_PAYBACK_CANDIDATES);
+      const firstMissing =
+        firstBatch.length > 0 ? await fetchRebuiltPaybacks(rpcUrl, key, fields, orderId, firstBatch, byDepth) : [];
+      if (firstMissing.length > 0) {
+        return {
+          kind: 'paybacks',
+          paybacks: [...byDepth.values()].sort((a, b) => a.depth - b.depth),
+          requestedAmount,
+          listingComplete: false,
+          ...(startAfter === spentAt && resumeAfterNoteId !== undefined
+            ? { scannedThroughBlock: spentAt, scannedCursorNoteId: resumeAfterNoteId }
+            : {}),
+          listingError: `private PSWAP paybacks: node omitted ${firstMissing.length} note(s) in block ${spentAt}`
+        };
+      }
+      if (firstBatch.length < firstRemaining.length) {
+        return {
+          kind: 'paybacks',
+          paybacks: [...byDepth.values()].sort((a, b) => a.depth - b.depth),
+          requestedAmount,
+          listingComplete: false,
+          truncated: true,
+          scannedThroughBlock: spentAt,
+          scannedCursorNoteId: firstBatch[firstBatch.length - 1]
+        };
+      }
+      const firstPaid = [...byDepth.values()].reduce((sum, item) => sum + item.fill, 0n);
+      if (requestedAmount > 0n && firstPaid >= requestedAmount) {
+        return {
+          kind: 'paybacks',
+          paybacks: [...byDepth.values()].sort((a, b) => a.depth - b.depth),
+          requestedAmount,
+          listingComplete: true,
+          scannedThroughBlock: spentAt
+        };
+      }
+    }
+
+    const resumingLaterBlock = startAfter !== undefined && startAfter > spentAt && resumeAfterNoteId !== undefined;
+    let listingComplete = true;
+    let truncated = false;
+    let scannedThroughBlock = startAfter ?? spentAt;
+    let scannedCursorNoteId: string | undefined = resumingLaterBlock ? resumeAfterNoteId : undefined;
+    let listingError: string | undefined;
+    const seenIds = new Set<string>();
+    try {
+      const tip = await readChainTipOnEndpoint(rpcUrl);
+      const scanFrom = resumingLaterBlock ? startAfter : (startAfter ?? spentAt) + 1;
+      if (tip < scanFrom) {
+        if (resumingLaterBlock || tip < (startAfter ?? spentAt)) {
+          const refBlock = resumingLaterBlock ? scanFrom : (startAfter ?? spentAt);
+          listingComplete = false;
+          listingError = `chain tip ${tip} is behind ${resumingLaterBlock ? 'resumed' : 'scanned'} block ${refBlock}`;
+        }
+      } else {
+        const listed = await listCommittedNoteIdsByTagBounded(rpcUrl, tag, scanFrom, tip, {
+          maxNewNotes: MAX_PRIVATE_PAYBACK_CANDIDATES,
+          skipNote: entry =>
+            resumingLaterBlock && entry.block === startAfter && entry.noteId <= (resumeAfterNoteId ?? '')
+        });
+        listingComplete = listed.complete;
+        truncated = listed.truncated === true;
+        listingError = listed.error;
+        const byBlock = new Map<number, string[]>();
+        for (const entry of listed.notes) {
+          if (seenIds.has(entry.noteId)) continue;
+          seenIds.add(entry.noteId);
+          const list = byBlock.get(entry.block) ?? [];
+          list.push(entry.noteId);
+          byBlock.set(entry.block, list);
+        }
+        const orderedBlocks = [...byBlock.keys()].sort((a, b) => a - b);
+        const batchIds: string[] = [];
+        const idBlock = new Map<string, number>();
+        let fetchedThrough = startAfter ?? spentAt;
+        let cursorNoteId: string | undefined = resumingLaterBlock ? resumeAfterNoteId : undefined;
+        let batchTruncated = false;
+        for (const block of orderedBlocks) {
+          const sortedIds = (byBlock.get(block) ?? []).sort();
+          const blockIds =
+            block === startAfter && resumeAfterNoteId !== undefined
+              ? sortedIds.filter(id => id > resumeAfterNoteId)
+              : sortedIds;
+          if (blockIds.length === 0) {
+            fetchedThrough = block;
+            cursorNoteId = undefined;
+            continue;
+          }
+          const remainingBudget = MAX_PRIVATE_PAYBACK_CANDIDATES - batchIds.length;
+          if (batchIds.length > 0 && blockIds.length > remainingBudget) {
+            listingComplete = false;
+            truncated = true;
+            batchTruncated = true;
+            break;
+          }
+          if (blockIds.length > remainingBudget) {
+            const taken = blockIds.slice(0, remainingBudget);
+            for (const id of taken) {
+              batchIds.push(id);
+              idBlock.set(id, block);
+            }
+            fetchedThrough = block;
+            cursorNoteId = taken[taken.length - 1];
+            listingComplete = false;
+            truncated = true;
+            batchTruncated = true;
+            break;
+          }
+          for (const id of blockIds) {
+            batchIds.push(id);
+            idBlock.set(id, block);
+          }
+          fetchedThrough = block;
+          cursorNoteId = undefined;
+        }
+        const missingIds =
+          batchIds.length > 0 ? await fetchRebuiltPaybacks(rpcUrl, key, fields, orderId, batchIds, byDepth) : [];
+        if (missingIds.length > 0) {
+          const earliestMissingBlock = Math.min(...missingIds.map(id => idBlock.get(id)!));
+          listingComplete = false;
+          truncated = false;
+          listingError = `private PSWAP paybacks: node omitted ${missingIds.length} note(s) in block ${earliestMissingBlock}`;
+          if (earliestMissingBlock === startAfter && resumeAfterNoteId !== undefined) {
+            scannedThroughBlock = startAfter;
+            scannedCursorNoteId = resumeAfterNoteId;
+          } else {
+            scannedThroughBlock = Math.max(spentAt, earliestMissingBlock - 1);
+            scannedCursorNoteId = undefined;
+          }
+        } else if (!batchTruncated && listed.truncatedReason !== 'notes' && listed.lastBlock >= scanFrom) {
+          scannedThroughBlock = Math.max(scannedThroughBlock, listed.lastBlock);
+          scannedCursorNoteId = undefined;
+        } else {
+          scannedThroughBlock = Math.max(scannedThroughBlock, fetchedThrough);
+          scannedCursorNoteId = cursorNoteId;
+        }
+      }
+    } catch (error) {
+      rethrowTrapOrKill(error);
+      listingComplete = false;
+      truncated = false;
+      listingError = error instanceof Error ? error.message : String(error);
+      console.warn('[Swap] Could not list the later paybacks of a private order; only its first fill block is read', {
+        orderNoteId,
+        error
+      });
+    }
+
+    return {
+      kind: 'paybacks',
+      paybacks: [...byDepth.values()].sort((a, b) => a.depth - b.depth),
+      requestedAmount,
+      listingComplete,
+      ...(truncated && listingError === undefined ? { truncated: true } : {}),
+      scannedThroughBlock,
+      ...(scannedCursorNoteId !== undefined ? { scannedCursorNoteId } : {}),
+      ...(listingError !== undefined ? { listingError } : {})
+    };
+  } catch (error) {
+    if (isWasmTrap(error)) {
+      const { retireWasmClientForUnheldTrap } = await import('./miden-client');
+      retireWasmClientForUnheldTrap(error);
+    }
+    throw error;
   }
 }

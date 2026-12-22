@@ -1178,7 +1178,7 @@ const isTaggedBigInt = (value: object): value is TaggedBigInt => {
  * Byte fields are written as plain number arrays (`toSerializable` turns every
  * `Uint8Array` into one) and restored by name.
  */
-const BYTE_FIELDS = new Set(['requestBytes', 'resultBytes']);
+const BYTE_FIELDS = new Set(['requestBytes', 'resultBytes', 'orderNoteBytes']);
 
 /**
  * A transaction row nests two or three levels. The bound exists so a malformed

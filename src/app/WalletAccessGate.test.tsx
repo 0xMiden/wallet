@@ -13,10 +13,21 @@ import { WalletAccessGate } from './WalletAccessGate';
 const mockLoadEndpoints = jest.fn<Promise<void>, []>();
 const mockInitEligibility = jest.fn<Promise<GeoLookup>, []>();
 const mockGetBridgeConfigSnapshot = jest.fn<BridgeConfigSnapshot, []>();
+const mockPreloadTokenList = jest.fn<Promise<void>, [string]>();
+const mockHydratePersistedTokenLogos = jest.fn<Promise<void>, [string]>();
 const mockBridgeConfigListeners = new Set<() => void>();
 
 jest.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
-jest.mock('lib/miden-chain/effective-endpoints', () => ({ loadEndpointOverrides: () => mockLoadEndpoints() }));
+jest.mock('lib/miden-chain/effective-endpoints', () => ({
+  getEffectiveNetworkName: () => 'testnet',
+  loadEndpointOverrides: () => mockLoadEndpoints()
+}));
+jest.mock('lib/token-list/runtime', () => ({
+  preloadTokenList: (network: string) => mockPreloadTokenList(network)
+}));
+jest.mock('lib/token-list/logo-data-cache', () => ({
+  hydratePersistedTokenLogos: (network: string) => mockHydratePersistedTokenLogos(network)
+}));
 jest.mock('lib/remote-config/runtime', () => ({
   initFeatureEligibility: () => mockInitEligibility(),
   getBridgeConfigSnapshot: () => mockGetBridgeConfigSnapshot(),
@@ -76,6 +87,8 @@ function RecoveryForm({ completion, onMount }: { completion: Promise<void>; onMo
 beforeEach(() => {
   mockLoadEndpoints.mockReset().mockResolvedValue(undefined);
   mockInitEligibility.mockReset().mockResolvedValue(allowed);
+  mockPreloadTokenList.mockReset().mockResolvedValue(undefined);
+  mockHydratePersistedTokenLogos.mockReset().mockResolvedValue(undefined);
   mockGetBridgeConfigSnapshot.mockReset().mockReturnValue({
     network: 'testnet',
     status: 'loading',
@@ -308,6 +321,49 @@ describe('WalletAccessGate startup only', () => {
       expect(screen.queryByTestId('wallet-access-gate')).toBeNull();
       expect(onMount).toHaveBeenCalledTimes(1);
       expect(mockInitEligibility).toHaveBeenCalledTimes(1);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('preloads token list and persisted logos with a cleared timer budget', async () => {
+    jest.useFakeTimers();
+    try {
+      render(
+        <WalletAccessGate preloadDisplayMetadata>
+          <p>Private wallet</p>
+        </WalletAccessGate>
+      );
+      await act(async () => {});
+      expect(mockPreloadTokenList).toHaveBeenCalledWith('testnet');
+      expect(mockHydratePersistedTokenLogos).toHaveBeenCalledWith('testnet');
+      expect(screen.getByText('Private wallet')).toBeVisible();
+      expect(jest.getTimerCount()).toBe(0);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('unblocks startup after 80ms when persisted logo hydration hangs', async () => {
+    jest.useFakeTimers();
+    mockHydratePersistedTokenLogos.mockReturnValue(new Promise<void>(() => {}));
+    try {
+      render(
+        <WalletAccessGate preloadDisplayMetadata>
+          <p>Private wallet</p>
+        </WalletAccessGate>
+      );
+      await act(async () => {});
+      expect(screen.queryByText('Private wallet')).toBeNull();
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(79);
+      });
+      expect(screen.queryByText('Private wallet')).toBeNull();
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(1);
+      });
+      expect(screen.getByText('Private wallet')).toBeVisible();
+      expect(jest.getTimerCount()).toBe(0);
     } finally {
       jest.useRealTimers();
     }

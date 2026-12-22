@@ -40,6 +40,8 @@ import {
   createShieldEip1193Provider,
   dexieShieldRelayStore,
   extractApprovalIntents,
+  extractPermit2TypedDataApprovals,
+  normalizeTxParamsToBatchCall,
   type ShieldConfirmContext,
   type ShieldConfirmDecision,
   type ShieldProviderDeps,
@@ -4291,6 +4293,578 @@ describe('Shield EIP-1193 + EIP-5792 Provider', () => {
     resolveSign({ op: 'batch', digest: `0x${'00'.repeat(32)}`, signature: `0x${'cd'.repeat(65)}` });
     await expect(pendingSignTx).rejects.toMatchObject({ code: 4100 });
     expect(submitSpySign).not.toHaveBeenCalled();
+  });
+
+  describe('additional provider validation, fee token, Permit2, and job lifecycle branches', () => {
+    it('covers dexieShieldRelayStore.getJobByBatchId without origin, normalizeTxParamsToBatchCall, Permit2 typed data, malformed approvals, clampCallApproval, and buildJitEthUnwrapCalls guards', async () => {
+      await Repo.shieldRelayJobs.clear();
+      const batchId = `0x${'12'.repeat(32)}` as Hex;
+      const jobId = `0x${'34'.repeat(32)}` as Hex;
+      await dexieShieldRelayStore.putJob({
+        jobId,
+        batchId,
+        chainId: 8453,
+        burnerAddress: BURNER_ADDR,
+        origin: 'https://app.uniswap.org',
+        sentHashes: [],
+        deadline: Math.floor(NOW_MS / 1000) + 120,
+        status: 'pending',
+        updatedAt: NOW_MS
+      });
+      expect((await dexieShieldRelayStore.getJobByBatchId(batchId))?.jobId).toBe(jobId);
+      await Repo.shieldRelayJobs.clear();
+
+      // normalizeTxParamsToBatchCall validation & input/bigint/number quantity variants.
+      expect(normalizeTxParamsToBatchCall({ to: TARGET, value: 5n, input: '0xabcd' })).toEqual({
+        to: TARGET,
+        value: 5n,
+        data: '0xabcd'
+      });
+      expect(normalizeTxParamsToBatchCall({ to: TARGET, value: 42 })).toEqual({
+        to: TARGET,
+        value: 42n,
+        data: '0x'
+      });
+      expect(() => normalizeTxParamsToBatchCall({ to: 'bad' })).toThrow(ShieldProviderRpcError);
+      expect(() => normalizeTxParamsToBatchCall({ to: TARGET, value: -1n })).toThrow(ShieldProviderRpcError);
+      expect(() => normalizeTxParamsToBatchCall({ to: TARGET, value: 1.5 })).toThrow(ShieldProviderRpcError);
+      expect(() => normalizeTxParamsToBatchCall({ to: TARGET, value: 'not-hex' })).toThrow(ShieldProviderRpcError);
+      expect(() => normalizeTxParamsToBatchCall({ to: TARGET, data: '0xabc' })).toThrow(ShieldProviderRpcError);
+
+      // extractPermit2TypedDataApprovals edge cases.
+      expect(extractPermit2TypedDataApprovals(null)).toEqual([]);
+      expect(
+        extractPermit2TypedDataApprovals({
+          primaryType: 'PermitSingle',
+          message: { spender: SPENDER, details: { token: 'bad', amount: '10' } }
+        })
+      ).toEqual([]);
+      expect(
+        extractPermit2TypedDataApprovals({
+          primaryType: 'PermitSingle',
+          message: { spender: SPENDER, details: { token: USDC, amount: 'not-a-number' } }
+        })
+      ).toEqual([]);
+      expect(
+        extractPermit2TypedDataApprovals({
+          primaryType: 'PermitSingle',
+          message: { spender: SPENDER, details: { token: USDC } }
+        })
+      ).toEqual([
+        expect.objectContaining({ standard: 'permit2', token: USDC.toLowerCase(), amount: 0n, isUnlimited: false })
+      ]);
+      expect(
+        extractPermit2TypedDataApprovals({
+          primaryType: 'PermitBatch',
+          message: {
+            spender: SPENDER,
+            details: [
+              { token: USDC, amount: '100', expiration: 1_900_000_000 },
+              { token: 'invalid', amount: '10' }
+            ]
+          }
+        })
+      ).toHaveLength(1);
+      expect(
+        extractPermit2TypedDataApprovals({
+          primaryType: 'OtherType',
+          message: { spender: SPENDER }
+        })
+      ).toEqual([]);
+
+      // extractApprovalIntents ignores malformed calldata matching known selectors.
+      expect(extractApprovalIntents([{ to: USDC, value: 0n, data: '0x095ea7b3dead' }])).toEqual([]);
+
+      // clampCallApproval guards and Permit2 uint160 cap.
+      const permit2Call: BatchCall = {
+        to: SHIELD_CANONICAL_PERMIT2,
+        value: 0n,
+        data: encodeFunctionData({
+          abi: PERMIT2_APPROVE_ABI,
+          functionName: 'approve',
+          args: [USDC, SPENDER, (1n << 160n) - 1n, 1_900_000_000]
+        })
+      };
+      expect(() => clampCallApproval([permit2Call], 0, -1n)).toThrow(RangeError);
+      expect(() => clampCallApproval([permit2Call], 5, 10n)).toThrow(RangeError);
+      const clampedPermit2 = clampCallApproval([permit2Call], 0, 1n << 170n);
+      const decodedPermit2 = decodeFunctionData({ abi: PERMIT2_APPROVE_ABI, data: clampedPermit2[0]!.data });
+      expect(decodedPermit2.args[2]).toBe((1n << 160n) - 1n);
+
+      // buildJitEthUnwrapCalls rejects when chain is unsupported or quote callback missing.
+      await expect(
+        buildJitEthUnwrapCalls({
+          chainId: 999_999,
+          burnerAddress: BURNER_ADDR,
+          burnerNativeWei: 0n,
+          calls: [{ to: TARGET, value: 1n, data: '0x' }]
+        })
+      ).rejects.toMatchObject({ code: 4902 });
+    });
+
+    it('handles basic EIP-1193 RPC methods, listener isolation, chain change on connect, and invalid params', async () => {
+      const events: Array<{ event: string; args: unknown[] }> = [];
+      let activeChain = 8453;
+      const h = harness({
+        getOrCreateBurner: async (_pk, _orig, _cid, mode) =>
+          makeBurner({ chainId: activeChain, mode: mode ?? 'sticky' }),
+        updateBurner: async (_pk, _orig, patch) => makeBurner({ ...patch, chainId: patch.chainId ?? activeChain })
+      });
+
+      const throwingListener = () => {
+        throw new Error('dapp listener bug');
+      };
+      h.provider.on('connect', throwingListener);
+      h.provider.on('chainChanged', (...args) => events.push({ event: 'chainChanged', args }));
+      h.provider.on('accountsChanged', (...args) => events.push({ event: 'accountsChanged', args }));
+
+      expect(await h.provider.request({ method: 'net_version' })).toBe('8453');
+      expect(await h.provider.request({ method: 'wallet_getPermissions' })).toEqual([]);
+      expect(await h.provider.request({ method: 'wallet_showCallsStatus' })).toBeNull();
+
+      // wallet_requestPermissions connects and grants eth_accounts.
+      const perms = await h.provider.request<Array<{ parentCapability: string }>>({
+        method: 'wallet_requestPermissions'
+      });
+      expect(perms[0]?.parentCapability).toBe('eth_accounts');
+      expect(await h.provider.request({ method: 'wallet_getPermissions' })).toEqual([
+        { parentCapability: 'eth_accounts' }
+      ]);
+
+      // Connecting again with same address but different burner chainId emits chainChanged.
+      activeChain = 42161;
+      await h.provider.request({ method: 'eth_requestAccounts' });
+      expect(events.some(e => e.event === 'chainChanged' && e.args[0] === '0xa4b1')).toBe(true);
+
+      // Invalid parameter validation across RPC methods.
+      await expect(h.provider.request({ method: 'wallet_switchEthereumChain' })).rejects.toMatchObject({
+        code: -32602
+      });
+      await expect(
+        h.provider.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: '0x999999' }] })
+      ).rejects.toMatchObject({ code: 4902 });
+      await expect(h.provider.request({ method: 'eth_sendTransaction' })).rejects.toMatchObject({ code: -32602 });
+      await expect(h.provider.request({ method: 'wallet_sendCalls' })).rejects.toMatchObject({ code: -32602 });
+      await expect(
+        h.provider.request({
+          method: 'wallet_sendCalls',
+          params: [{ chainId: '0x1', calls: [{ to: TARGET, data: '0x' }] }]
+        })
+      ).rejects.toMatchObject({ code: 4902 });
+      await expect(h.provider.request({ method: 'wallet_getCallsStatus' })).rejects.toMatchObject({ code: -32602 });
+      await expect(h.provider.request({ method: 'personal_sign' })).rejects.toMatchObject({ code: -32602 });
+      await expect(h.provider.request({ method: 'eth_signTypedData_v4', params: [BURNER_ADDR] })).rejects.toMatchObject(
+        { code: -32602 }
+      );
+      await expect(
+        h.provider.request({
+          method: 'eth_signTypedData_v4',
+          params: ['0x9999999999999999999999999999999999999999', {}]
+        })
+      ).rejects.toMatchObject({ code: 4100 });
+      await expect(
+        h.provider.request({ method: 'eth_signTypedData_v4', params: [BURNER_ADDR, '{not-json'] })
+      ).rejects.toMatchObject({ code: -32602 });
+
+      h.provider.removeListener('connect', throwingListener);
+    });
+
+    it('handles object typed data, user rejection, Permit2 approval merge skipping on rotated/missing burner, and duplicate approvals', async () => {
+      const typedData = {
+        types: {
+          EIP712Domain: [
+            { name: 'name', type: 'string' },
+            { name: 'chainId', type: 'uint256' },
+            { name: 'verifyingContract', type: 'address' }
+          ],
+          PermitSingle: [
+            { name: 'details', type: 'PermitDetails' },
+            { name: 'spender', type: 'address' },
+            { name: 'sigDeadline', type: 'uint256' }
+          ],
+          PermitDetails: [
+            { name: 'token', type: 'address' },
+            { name: 'amount', type: 'uint160' },
+            { name: 'expiration', type: 'uint48' },
+            { name: 'nonce', type: 'uint48' }
+          ]
+        },
+        primaryType: 'PermitSingle',
+        domain: { name: 'Permit2', chainId: 8453, verifyingContract: SHIELD_CANONICAL_PERMIT2 },
+        message: {
+          details: { token: USDC, amount: '5000000', expiration: 1_900_000_000, nonce: 0 },
+          spender: SPENDER,
+          sigDeadline: 1_900_000_000
+        }
+      };
+
+      // User rejection on typed data throws 4001.
+      const hReject = harness({ confirmAction: async () => ({ approved: false }) });
+      await hReject.provider.request({ method: 'eth_requestAccounts' });
+      await expect(
+        hReject.provider.request({ method: 'eth_signTypedData_v4', params: [BURNER_ADDR, typedData] })
+      ).rejects.toMatchObject({ code: 4001 });
+
+      // Approved typed data with object payload when readFreshestBurner returns null skips update cleanly.
+      const updateSpy = jest.fn(async () => makeBurner());
+      const hMissing = harness({
+        getBurner: async () => undefined,
+        updateBurner: updateSpy
+      });
+      await hMissing.provider.request({ method: 'eth_requestAccounts' });
+      await expect(
+        hMissing.provider.request({ method: 'eth_signTypedData_v4', params: [BURNER_ADDR, typedData] })
+      ).resolves.toMatch(/^0x/);
+      expect(updateSpy).not.toHaveBeenCalled();
+
+      // Burner rotates during signTypedData -> skips approval merge cleanly.
+      const updateRotatedSpy = jest.fn(async () => makeBurner({ epoch: 1 }));
+      let hRot!: ReturnType<typeof harness>;
+      hRot = harness({
+        signTypedData: async () => {
+          hRot.provider.hydrateConnectedBurner(makeBurner({ epoch: 1 }));
+          return { signature: `0x${'ef'.repeat(65)}`, erc1271Signature: `0x${'ef'.repeat(65)}`, address: BURNER_ADDR };
+        },
+        updateBurner: updateRotatedSpy
+      });
+      await hRot.provider.request({ method: 'eth_requestAccounts' });
+      await expect(
+        hRot.provider.request({ method: 'eth_signTypedData_v4', params: [BURNER_ADDR, typedData] })
+      ).resolves.toMatch(/^0x/);
+      expect(updateRotatedSpy).not.toHaveBeenCalled();
+    });
+
+    it('covers custom fee token decimals (zeroAddress, invalid, throwing), zero micro-USD fee label, and unconfigured chain / empty batch / non-Error getBalance', async () => {
+      // Unconfigured chain throws 4902 and empty internal batch throws -32602.
+      const hNoCfg = harness({ getRelayChainConfig: () => null });
+      await hNoCfg.provider.request({ method: 'eth_requestAccounts' });
+      await expect(hNoCfg.provider.submitInternalBatch([{ to: TARGET, value: 0n, data: '0x' }])).rejects.toMatchObject({
+        code: 4902
+      });
+
+      const hEmpty = harness();
+      await hEmpty.provider.request({ method: 'eth_requestAccounts' });
+      await expect(hEmpty.provider.submitInternalBatch([])).rejects.toMatchObject({ code: -32602 });
+
+      // Non-Error throw from eth_getBalance maps cleanly to 4900.
+      const hBalErr = harness({
+        readRpc: async (_cid, method) => {
+          if (method === 'eth_getBalance') return Promise.reject('rpc down');
+          return '0x';
+        }
+      });
+      await hBalErr.provider.request({ method: 'eth_requestAccounts' });
+      await expect(
+        hBalErr.provider.submitInternalBatch([{ to: TARGET, value: 10n, data: '0x' }])
+      ).rejects.toMatchObject({ code: 4900 });
+
+      // zeroAddress fee token uses 18 decimals and formats tiny fee as $0.00.
+      const hZeroFee = harness({
+        pollScheduleMs: [1],
+        fetchRelayAccount: async q => ({
+          chainId: q.chainId,
+          address: BURNER_ADDR,
+          mode: 'deduct',
+          executor: EXECUTOR,
+          feeRecipient: FEE_RECIPIENT,
+          needsAuthorization: false,
+          authorizationNonce: 0,
+          salt: SALT,
+          sequence: 2n,
+          feeTokens: [zeroAddress],
+          allowedTargets: null,
+          balances: [],
+          relayerFunded: true
+        }),
+        getFeeTokenPriceMicroUsd: async () => 1n,
+        fetchRelayQuote: async q => ({
+          chainId: q.chainId,
+          token: zeroAddress,
+          recipient: FEE_RECIPIENT,
+          fee: 1n,
+          gas: 100_000n,
+          sequence: 2n,
+          validUntil: Math.floor(NOW_MS / 1000) + 120,
+          signature: `0x${'ab'.repeat(65)}`
+        })
+      });
+      await hZeroFee.provider.request({ method: 'eth_requestAccounts' });
+      await hZeroFee.provider.request({ method: 'eth_sendTransaction', params: [{ to: TARGET, data: '0x1234' }] });
+      expect(hZeroFee.confirms[0]?.feeEstimateUsd).toBe('$0.00');
+
+      // Custom ERC-20 fee token returning out-of-range decimals (> 36) or throwing fails with 4900.
+      const customToken = '0x4444444444444444444444444444444444444444' as Address;
+      for (const mode of ['range', 'throw'] as const) {
+        const hBadDec = harness({
+          fetchRelayAccount: async q => ({
+            chainId: q.chainId,
+            address: BURNER_ADDR,
+            mode: 'deduct',
+            executor: EXECUTOR,
+            feeRecipient: FEE_RECIPIENT,
+            needsAuthorization: false,
+            authorizationNonce: 0,
+            salt: SALT,
+            sequence: 2n,
+            feeTokens: [customToken],
+            allowedTargets: null,
+            balances: [],
+            relayerFunded: true
+          }),
+          getFeeTokenPriceMicroUsd: async () => 1_000_000n,
+          fetchRelayQuote: async q => ({
+            chainId: q.chainId,
+            token: customToken,
+            recipient: FEE_RECIPIENT,
+            fee: 100n,
+            gas: 100_000n,
+            sequence: 2n,
+            validUntil: Math.floor(NOW_MS / 1000) + 120,
+            signature: `0x${'ab'.repeat(65)}`
+          }),
+          readRpc: async (_cid, method) => {
+            if (method === 'eth_call') {
+              if (mode === 'throw') throw new Error('decimals reverted');
+              return encodeFunctionResult({ abi: erc20Abi, functionName: 'decimals', result: 37 });
+            }
+            return '0x0';
+          }
+        });
+        await hBadDec.provider.request({ method: 'eth_requestAccounts' });
+        await expect(
+          hBadDec.provider.submitInternalBatch([{ to: TARGET, value: 0n, data: '0x1234' }])
+        ).rejects.toMatchObject({ code: 4900, message: 'Fee token decimals unavailable' });
+      }
+    });
+
+    it('covers reconfirm fee hike, clampedCalls bounds, auth op mismatch, duplicate approval merge, and job rollback/settlement fallbacks', async () => {
+      // Fee increasing again on re-confirmation pass (forced re-quote via expiring validUntil) throws 4900.
+      let quoteCount = 0;
+      const hFeeHike = harness({
+        fetchRelayQuote: async q => {
+          quoteCount += 1;
+          return {
+            chainId: q.chainId,
+            token: USDC,
+            recipient: FEE_RECIPIENT,
+            fee: BigInt(quoteCount * 100_000),
+            gas: 180_000n,
+            sequence: 2n,
+            validUntil: Math.floor(NOW_MS / 1000) + 10,
+            signature: `0x${'ab'.repeat(65)}`
+          };
+        }
+      });
+      await hFeeHike.provider.request({ method: 'eth_requestAccounts' });
+      await expect(
+        hFeeHike.provider.request({ method: 'eth_sendTransaction', params: [{ to: TARGET, data: '0x1234' }] })
+      ).rejects.toMatchObject({ code: 4900, message: 'Transaction fee increased after re-confirmation' });
+
+      // buildJitEthUnwrapCalls with supported chain and no quote callback reports ETH unavailable.
+      await expect(
+        buildJitEthUnwrapCalls({
+          chainId: 8453,
+          burnerAddress: BURNER_ADDR,
+          burnerNativeWei: 0n,
+          calls: [{ to: TARGET, value: 10n, data: '0x' }]
+        })
+      ).rejects.toMatchObject({ code: 4902, message: expect.stringContaining('ETH') });
+
+      // prepareAccountAndFee rejects deduct batch above MAX_RELAY_QUOTE_CALLS.
+      const hTooMany = harness();
+      await hTooMany.provider.request({ method: 'eth_requestAccounts' });
+      await expect(
+        hTooMany.provider.submitInternalBatch(Array.from({ length: 16 }, () => ({ to: TARGET, value: 0n, data: '0x' })))
+      ).rejects.toMatchObject({ code: -32602 });
+
+      // Empty clampedCalls on reconfirm throws -32602.
+      let confirmIdx = 0;
+      let quoteIdx2 = 0;
+      const hClampEmpty = harness({
+        fetchRelayQuote: async q => {
+          quoteIdx2 += 1;
+          return {
+            chainId: q.chainId,
+            token: USDC,
+            recipient: FEE_RECIPIENT,
+            fee: BigInt(quoteIdx2 === 1 ? 100_000 : 150_000),
+            gas: 180_000n,
+            sequence: 2n,
+            validUntil: Math.floor(NOW_MS / 1000) + 10,
+            signature: `0x${'ab'.repeat(65)}`
+          };
+        },
+        confirmAction: async () => {
+          confirmIdx += 1;
+          return confirmIdx === 2 ? { approved: true, clampedCalls: [] } : { approved: true };
+        }
+      });
+      await hClampEmpty.provider.request({ method: 'eth_requestAccounts' });
+      await expect(
+        hClampEmpty.provider.request({ method: 'eth_sendTransaction', params: [{ to: TARGET, data: '0x1234' }] })
+      ).rejects.toMatchObject({ code: -32602 });
+
+      // Unexpected authorization sign result throws -32603.
+      const hBadAuth = harness({
+        fetchRelayAccount: async q => ({
+          chainId: q.chainId,
+          address: BURNER_ADDR,
+          mode: 'deduct',
+          executor: EXECUTOR,
+          feeRecipient: FEE_RECIPIENT,
+          needsAuthorization: true,
+          authorizationNonce: 0,
+          salt: SALT,
+          sequence: 2n,
+          feeTokens: [USDC],
+          allowedTargets: null,
+          balances: [],
+          relayerFunded: true
+        }),
+        signEvmOp: async () => ({ op: 'batch', digest: `0x${'00'.repeat(32)}`, signature: `0x${'cd'.repeat(65)}` })
+      });
+      await hBadAuth.provider.request({ method: 'eth_requestAccounts' });
+      await expect(
+        hBadAuth.provider.submitInternalBatch([{ to: TARGET, value: 0n, data: '0x1234' }])
+      ).rejects.toMatchObject({ code: -32603, message: 'Unexpected authorization sign result' });
+
+      // Duplicate ERC-20 approve calls in same batch exercise mergeApprovalRecords existingEntry path,
+      // and pending job update / fallback to jobId as txHash / onJobSettled fallback when getBurner throws.
+      const approveData = encodeFunctionData({
+        abi: erc20Abi,
+        functionName: 'approve',
+        args: [SPENDER, 100n]
+      });
+      const updatedStatuses: string[] = [];
+      const settledBurners: string[] = [];
+      let getBurnerCalls = 0;
+      const hDup = harness({
+        pollScheduleMs: [1],
+        getBurner: async () => {
+          getBurnerCalls += 1;
+          if (getBurnerCalls >= 2) throw new Error('lookup failed');
+          return makeBurner({
+            activeApprovals: [
+              {
+                chainId: 8453,
+                tokenAddress: USDC.toLowerCase() as Address,
+                spender: SPENDER.toLowerCase() as Address,
+                amount: '50',
+                isUnlimited: false,
+                updatedAt: NOW_MS - 10
+              }
+            ]
+          });
+        },
+        submitRelay: async sub => {
+          const id = batchDigest(
+            CHAIN_CFG.calibur,
+            {
+              chainId: sub.chainId,
+              evmAddress: sub.evmAddress,
+              executor: EXECUTOR,
+              batchNonce: sub.batchNonce,
+              salt: sub.salt,
+              deadline: sub.deadline
+            },
+            sub.calls
+          );
+          return { id, state: 'pending', txHash: undefined as unknown as Hex };
+        },
+        fetchRelayJob: async q => ({ id: q.id, state: 'succeeded', txHash: undefined as unknown as Hex }),
+        onJobUpdated: job => updatedStatuses.push(job.status),
+        onJobSettled: burner => {
+          settledBurners.push(burner.address);
+        }
+      });
+      await hDup.provider.request({ method: 'eth_requestAccounts' });
+      const res = await hDup.provider.submitInternalBatch([
+        { to: USDC, value: 0n, data: approveData },
+        { to: USDC, value: 0n, data: approveData }
+      ]);
+      expect(res.txHash).toBe(res.jobId);
+      const finalJob = await hDup.provider.waitForJob(res.jobId);
+      expect(finalJob?.status).toBe('succeeded');
+      expect(updatedStatuses).toContain('succeeded');
+      expect(settledBurners).toEqual([BURNER_ADDR]);
+
+      // wallet_getCallsStatus triggers pollAndUpdateJob when job is pending.
+      const batchId = `0x${'56'.repeat(32)}` as Hex;
+      const hPoll = harness({
+        pollScheduleMs: [5],
+        fetchRelayJob: async q => ({ id: q.id, state: 'pending', txHash: `0x${'78'.repeat(32)}` as Hex })
+      });
+      await hPoll.provider.request({ method: 'eth_requestAccounts' });
+      const sent = await hPoll.provider.request<{ id: Hex }>({
+        method: 'wallet_sendCalls',
+        params: [{ id: batchId, calls: [{ to: TARGET, data: '0x1234' }] }]
+      });
+      const status = await hPoll.provider.request<{ status: number }>({
+        method: 'wallet_getCallsStatus',
+        params: [sent.id]
+      });
+      expect(status.status).toBe(100);
+
+      // Reverted job rollback handles legacy approval records with undefined standard and tolerates getBurner throwing.
+      const hLegacyRollback = harness({
+        pollScheduleMs: [1],
+        getBurner: async () =>
+          makeBurner({
+            activeApprovals: [
+              {
+                chainId: 8453,
+                tokenAddress: USDC.toLowerCase() as Address,
+                spender: SPENDER.toLowerCase() as Address,
+                amount: '100',
+                isUnlimited: false,
+                updatedAt: NOW_MS
+              }
+            ]
+          }),
+        fetchRelayJob: async q => ({ id: q.id, state: 'reverted', txHash: `0x${'99'.repeat(32)}` as Hex })
+      });
+      await hLegacyRollback.provider.request({ method: 'eth_requestAccounts' });
+      const revRes = await hLegacyRollback.provider.submitInternalBatch([{ to: USDC, value: 0n, data: approveData }]);
+      const revJob = await hLegacyRollback.provider.waitForJob(revRes.jobId);
+      expect(revJob?.status).toBe('reverted');
+
+      // Non-pending job on submitInternalBatch skips background poller and settles immediately.
+      const hImmediate = harness({
+        submitRelay: async sub => {
+          const id = batchDigest(
+            CHAIN_CFG.calibur,
+            {
+              chainId: sub.chainId,
+              evmAddress: sub.evmAddress,
+              executor: EXECUTOR,
+              batchNonce: sub.batchNonce,
+              salt: sub.salt,
+              deadline: sub.deadline
+            },
+            sub.calls
+          );
+          return { id, state: 'succeeded', txHash: `0x${'cc'.repeat(32)}` as Hex };
+        },
+        updateBurner: async () => {
+          throw new Error('stale epoch');
+        }
+      });
+      await hImmediate.provider.request({ method: 'eth_requestAccounts' });
+      const immRes = await hImmediate.provider.submitInternalBatch([{ to: USDC, value: 0n, data: approveData }]);
+      expect(immRes.txHash).toBe(`0x${'cc'.repeat(32)}`);
+
+      // readFreshestBurner returns null on mismatched connected burner or throwing getBurner.
+      let getCalls = 0;
+      const hMismatch = harness({
+        getBurner: async () => {
+          getCalls += 1;
+          if (getCalls === 2) throw new Error('boom');
+          return makeBurner({ epoch: 99 });
+        }
+      });
+      await hMismatch.provider.request({ method: 'eth_requestAccounts' });
+      await hMismatch.provider.submitInternalBatch([{ to: USDC, value: 0n, data: approveData }]);
+    });
   });
 });
 

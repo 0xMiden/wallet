@@ -7055,6 +7055,30 @@
     "message": "지급 재시도",
     "englishSource": "Retry payout"
   },
+  "swapPaybackUnverifiedRetrying": {
+    "message": "이 주문은 체결되었으나, 지갑은 아직 지급금을 수령하지 못했습니다. 네트워크상에서 지급 내역을 확인할 수 없습니다. 지갑은 자동으로 다시 시도합니다.",
+    "englishSource": "This order is filled, but the wallet has not received the payout yet. It cannot verify the payout on the network. The wallet tries again automatically."
+  },
+  "swapPaybackUnverifiedStopped": {
+    "message": "이 주문은 체결되었으나, 지갑이 지급금을 수령할 수 없었습니다. 네트워크상에서 지급금을 확인할 수 없었으며, 자동 재시도가 중단되었습니다. 다시 시도해 보십시오.",
+    "englishSource": "This order is filled, but the wallet could not receive the payout. It could not verify the payout on the network, and the automatic retries stopped. Retry to try again."
+  },
+  "swapPaybackRestoreSearching": {
+    "message": "이 비공개 주문은 백업에서 복원되었습니다. 지갑은 네트워크에서 해당 지급 내역을 검색한 후 자동으로 다시 시도합니다. 검색된 지급 내역은 수락해야 할 이체로 표시됩니다.",
+    "englishSource": "This private order was restored from your backup. The wallet looks for its payouts on the network and tries again automatically. A payout it finds shows as a transfer to accept."
+  },
+  "swapPaybackSearchSearching": {
+    "message": "이 주문은 체결되었으나, 지갑은 아직 대금을 수령하지 못했습니다. 지갑은 네트워크로부터 대금을 수령하면 자동으로 다시 시도합니다.",
+    "englishSource": "This order is filled, but the wallet has not received the payout yet. The wallet gets the payout from the network and tries again automatically."
+  },
+  "swapPaybackSearchStopped": {
+    "message": "이 주문은 체결되었으나, 지갑이 네트워크로부터 지급금을 수령하지 못했고, 자동 재시도가 중단되었습니다. 다시 시도해 보십시오.",
+    "englishSource": "This order is filled, but the wallet could not get the payout from the network, and the automatic retries stopped. Retry to try again."
+  },
+  "swapPaybackRestoreStopped": {
+    "message": "이 비공개 주문은 백업에서 복원되었습니다. 지갑이 네트워크에서 모든 지급 내역을 찾지 못하여 자동 검색이 중단되었습니다. 다시 검색해 보십시오.",
+    "englishSource": "This private order was restored from your backup. The wallet did not find all of its payouts on the network, and the automatic searches stopped. Retry to search again."
+  },
   "swapReturnedAt": {
     "message": "반환됨 · $time$",
     "englishSource": "Returned · $time$",

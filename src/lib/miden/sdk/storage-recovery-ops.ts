@@ -14,6 +14,7 @@ import { b64ToU8, u8ToB64 } from 'lib/shared/helpers';
 
 import { walletAccountIdToSdk } from './helpers';
 import { normalizedCommitment } from './note-details-commitment';
+import { isAlreadyConsumedError } from './sdk-error-code';
 import { isWasmTrap, readWasmHandle } from './wasm-handle';
 import { WalletStorageUnavailableError } from '../storage-health';
 
@@ -215,11 +216,6 @@ export async function fetchPublicAccountStateB64(
       freeHandles([account, fetched, rpc], primaryError);
     }
   }
-}
-
-function isAlreadyConsumedError(error: unknown): boolean {
-  if (isWasmTrap(error)) return false;
-  return (error instanceof Error ? error.message : String(error ?? '')).toLowerCase().includes('already been consumed');
 }
 
 export async function restoreVerifiedRecoveryStoreInClient(

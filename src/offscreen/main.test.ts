@@ -8861,4 +8861,150 @@ describe('actual execution producer through offscreen encoder, proxy, cancellati
     expect(reply.errorName).toBeUndefined();
     expect(builds).toBe(2);
   });
+
+  it('skips cancelled queued calls on mutex acquisition and handles verifyUnverifiedSwapNotes payloads', async () => {
+    const verifyStep = { result: null, hasMore: false };
+    const verifyUnverifiedSwapNotes = jest.fn(async () => verifyStep);
+    await loadModule();
+    G.__off.getMidenClient = jest.fn(async () => ({ verifyUnverifiedSwapNotes }));
+
+    // Malformed payload is rejected.
+    const badReply = await new Promise<Record<string, unknown>>(resolve => {
+      capturedListener!(
+        {
+          target: 'offscreen',
+          type: 'OFFSCREEN_CALL',
+          op_id: 'op-verify-bad',
+          method: 'verifyUnverifiedSwapNotes',
+          argsB64: [encodeArg(['7']), encodeArg([]), encodeArg(null), encodeArg('not-an-array')],
+          deadline_ms: 1000,
+          endpoints: SW_ENDPOINTS
+        },
+        {},
+        resp => resolve(resp as Record<string, unknown>)
+      );
+    });
+    expect(badReply.ok).toBe(false);
+
+    // Valid payload passes priorityOrderIds and encodes { result, hasMore }.
+    const okReply = await new Promise<Record<string, unknown>>(resolve => {
+      capturedListener!(
+        {
+          target: 'offscreen',
+          type: 'OFFSCREEN_CALL',
+          op_id: 'op-verify-ok',
+          method: 'verifyUnverifiedSwapNotes',
+          argsB64: [encodeArg(['7', '9']), encodeArg(['0xs']), encodeArg({ '7': ['f1'] }), encodeArg(['9'])],
+          deadline_ms: 1000,
+          endpoints: SW_ENDPOINTS
+        },
+        {},
+        resp => resolve(resp as Record<string, unknown>)
+      );
+    });
+    expect(okReply.ok).toBe(true);
+    expect(verifyUnverifiedSwapNotes).toHaveBeenCalledWith(['7', '9'], expect.anything(), ['0xs'], { '7': ['f1'] }, [
+      '9'
+    ]);
+    expect(JSON.parse(Buffer.from(okReply.resultB64 as string, 'base64').toString('utf8'))).toEqual(verifyStep);
+
+    // OFFSCREEN_CANCEL prevents a queued call from dispatching when it later runs.
+    verifyUnverifiedSwapNotes.mockClear();
+    expect(
+      capturedListener!({ target: 'offscreen', type: 'OFFSCREEN_CANCEL', op_id: 'op-cancelled' }, {}, () => {})
+    ).toBe(false);
+    const cancelledReply = await new Promise<Record<string, unknown>>(resolve => {
+      capturedListener!(
+        {
+          target: 'offscreen',
+          type: 'OFFSCREEN_CALL',
+          op_id: 'op-cancelled',
+          method: 'verifyUnverifiedSwapNotes',
+          argsB64: [encodeArg(['7'])],
+          deadline_ms: 1000,
+          endpoints: SW_ENDPOINTS
+        },
+        {},
+        resp => resolve(resp as Record<string, unknown>)
+      );
+    });
+    expect(cancelledReply).toMatchObject({ ok: false, op_id: 'op-cancelled', errorName: 'OperationAbortedError' });
+    expect(verifyUnverifiedSwapNotes).not.toHaveBeenCalled();
+
+    // FIFO eviction caps cancelledOpIds at 256 so the oldest cancelled op is no longer blocked.
+    for (let i = 0; i < 256; i++) {
+      capturedListener!({ target: 'offscreen', type: 'OFFSCREEN_CANCEL', op_id: `op-fill-${i}` }, {}, () => {});
+    }
+    capturedListener!({ target: 'offscreen', type: 'OFFSCREEN_CANCEL', op_id: 'op-fill-256' }, {}, () => {});
+    const evictedReply = await new Promise<Record<string, unknown>>(resolve => {
+      capturedListener!(
+        {
+          target: 'offscreen',
+          type: 'OFFSCREEN_CALL',
+          op_id: 'op-fill-0',
+          method: 'verifyUnverifiedSwapNotes',
+          argsB64: [encodeArg(['7'])],
+          deadline_ms: 1000,
+          endpoints: SW_ENDPOINTS
+        },
+        {},
+        resp => resolve(resp as Record<string, unknown>)
+      );
+    });
+    expect(evictedReply.ok).toBe(true);
+    expect(verifyUnverifiedSwapNotes).toHaveBeenCalledTimes(1);
+
+    // OFFSCREEN_CANCEL arriving while getOrCreateClient() is pending prevents OFFSCREEN_OP_STARTED and dispatch().
+    verifyUnverifiedSwapNotes.mockClear();
+    const sentMessages: Array<Record<string, unknown>> = [];
+    const sendSpy = chrome.runtime.sendMessage as unknown as jest.Mock;
+    sendSpy.mockImplementation((msg: Record<string, unknown>) => {
+      sentMessages.push(msg);
+      return Promise.resolve(undefined);
+    });
+    let releaseInit!: () => void;
+    let initStarted!: () => void;
+    const initReady = new Promise<void>(resolve => {
+      initStarted = resolve;
+    });
+    G.__off.getMidenClient = jest.fn(async () => {
+      initStarted();
+      await new Promise<void>(resolve => {
+        releaseInit = resolve;
+      });
+      return { verifyUnverifiedSwapNotes };
+    });
+    capturedListener!(
+      { target: 'offscreen', type: 'OFFSCREEN_RELOAD_ENDPOINTS', endpoints: SW_ENDPOINTS },
+      {},
+      () => {}
+    );
+    const pendingReply = new Promise<Record<string, unknown>>(resolve => {
+      capturedListener!(
+        {
+          target: 'offscreen',
+          type: 'OFFSCREEN_CALL',
+          op_id: 'op-cancel-during-init',
+          method: 'verifyUnverifiedSwapNotes',
+          argsB64: [encodeArg(['7'])],
+          deadline_ms: 1000,
+          endpoints: SW_ENDPOINTS
+        },
+        {},
+        resp => resolve(resp as Record<string, unknown>)
+      );
+    });
+    await initReady;
+    capturedListener!({ target: 'offscreen', type: 'OFFSCREEN_CANCEL', op_id: 'op-cancel-during-init' }, {}, () => {});
+    releaseInit();
+    expect(await pendingReply).toMatchObject({
+      ok: false,
+      op_id: 'op-cancel-during-init',
+      errorName: 'OperationAbortedError'
+    });
+    expect(sentMessages.some(msg => msg.type === 'OFFSCREEN_OP_STARTED' && msg.op_id === 'op-cancel-during-init')).toBe(
+      false
+    );
+    expect(verifyUnverifiedSwapNotes).not.toHaveBeenCalled();
+  });
 });

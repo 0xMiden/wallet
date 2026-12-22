@@ -63,6 +63,12 @@ export const OFFSCREEN_CALL = 'OFFSCREEN_CALL' as const;
  * of which are exactly what this message exists to avoid. */
 export const OFFSCREEN_RELOAD_ENDPOINTS = 'OFFSCREEN_RELOAD_ENDPOINTS' as const;
 
+/** Fire-and-forget control message (SW -> offscreen): the queued op named by
+ * `op_id` was abandoned via `deadline-no-kill` before it started executing. The
+ * offscreen realm records it in a bounded FIFO set and skips execution once it
+ * wins the WASM mutex. */
+export const OFFSCREEN_CANCEL = 'OFFSCREEN_CANCEL' as const;
+
 /** Message family for a mid-op sign round-trip (offscreen → SW → offscreen).
  * The offscreen client is a singleton whose `keystore.sign` cannot be re-bound
  * per call and has no access to the SW's decrypted vault, so signing reverses
@@ -289,6 +295,13 @@ export interface OffscreenReloadEndpointsRequest {
  * state with its first call.
  */
 export type OffscreenReloadEndpointsResponse = { ok: true } | { ok: false; error: string };
+
+/** SW -> offscreen cancellation request for a queued op abandoned before execution start. */
+export interface OffscreenCancelRequest {
+  target: typeof OFFSCREEN_TARGET;
+  type: typeof OFFSCREEN_CANCEL;
+  op_id: string;
+}
 
 /**
  * offscreen → SW reverse-IPC sign request (issue #260, slice 5, design §2.3).

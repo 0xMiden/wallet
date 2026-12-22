@@ -1,6 +1,8 @@
 import { normalizedFaucetId } from 'lib/miden/swap/faucet-ids';
+import { getSwapPartners } from 'lib/miden/swap/tokens';
 import type { TokenPriceInfo } from 'lib/prices/binance';
 import { peekTokenPriceAssets } from 'lib/token-list/runtime';
+import { MidenAddressError, isValidMidenAddress } from 'utils/miden';
 
 import {
   applyChipSelection,
@@ -8,6 +10,7 @@ import {
   carryForwardAmount,
   compileOutputToResolution,
   createClarificationSnapshot,
+  defaultValidateAddress,
   resolveDraftToAction,
   type OrchestratorWalletContext
 } from './orchestrator';
@@ -17,6 +20,16 @@ import type { AiCompilerOutput, PatchIntentSlots } from './schema';
 jest.mock('lib/miden/swap/faucet-ids', () => {
   const actual = jest.requireActual('lib/miden/swap/faucet-ids');
   return { ...actual, normalizedFaucetId: jest.fn(actual.normalizedFaucetId) };
+});
+
+jest.mock('lib/miden/swap/tokens', () => {
+  const actual = jest.requireActual('lib/miden/swap/tokens');
+  return { ...actual, getSwapPartners: jest.fn(actual.getSwapPartners) };
+});
+
+jest.mock('utils/miden', () => {
+  const actual = jest.requireActual('utils/miden');
+  return { ...actual, isValidMidenAddress: jest.fn(actual.isValidMidenAddress) };
 });
 
 jest.mock('lib/token-list/runtime', () => ({
@@ -1385,5 +1398,537 @@ describe('the follow-up snapshot after an unlisted token was typed', () => {
 
     expect(snapshot.draft).toMatchObject(expected);
     expect(JSON.stringify(snapshot)).not.toMatch(/foo/i);
+  });
+});
+
+describe('orchestrator branch coverage', () => {
+  const emptyMap = redactPrompt('', { contacts: [] }).map;
+  const noPatch: PatchIntentSlots = {
+    action: null,
+    amount: null,
+    asset: null,
+    to_asset: null,
+    from_chain: null,
+    to_chain: null,
+    recipient_ref: null,
+    provider: null,
+    note_type: null,
+    earn_op: null
+  };
+
+  it('validates ENS, incomplete Miden, Ethereum, NEAR, wrong-network, and invalid addresses', () => {
+    expect(defaultValidateAddress('vitalik.eth')).toEqual({ kind: 'ens', raw: 'vitalik.eth' });
+    expect(defaultValidateAddress('mtst1abc')).toEqual({ kind: 'incomplete-prefix', raw: 'mtst1abc' });
+    expect(defaultValidateAddress(VALID_EVM_ALICE_WORK)).toEqual({ kind: 'valid', chain: 'ethereum' });
+    expect(defaultValidateAddress(`0x${'z'.repeat(40)}`)).toEqual({
+      kind: 'invalid',
+      raw: `0x${'z'.repeat(40)}`
+    });
+    expect(defaultValidateAddress('alice.near')).toEqual({ kind: 'valid', chain: 'near' });
+    expect(defaultValidateAddress('not-an-address')).toEqual({ kind: 'invalid', raw: 'not-an-address' });
+
+    jest.mocked(isValidMidenAddress).mockImplementationOnce(() => {
+      throw new MidenAddressError('wrong-network');
+    });
+    expect(defaultValidateAddress('mm1qqqqqqqqqqqqqqqqqqqqqqqqqqqq')).toEqual({ kind: 'wrong-network' });
+  });
+
+  it('normalizes chain aliases and unknown providers and patches action, note_type, earn_op, and recipient', () => {
+    const ctx = createContext();
+    const { map } = redactPrompt(`send 1 to Alice or ${VALID_EVM_ALICE_WORK}`, { contacts: ctx.contacts });
+
+    const patchedContact = applyPatchToDraft(
+      { action: 'swap', recipientLabel: 'Old', recipientNetwork: 'sepolia' },
+      {
+        ...noPatch,
+        action: 'send',
+        amount: { kind: 'max' },
+        from_chain: 'arb',
+        to_chain: 'poly',
+        provider: 'custom-bridge',
+        note_type: 'public',
+        earn_op: 'withdraw',
+        recipient_ref: 'CONTACT_1'
+      },
+      map
+    );
+    expect(patchedContact).toMatchObject({
+      action: 'send',
+      amountIsMax: true,
+      fromChain: 'arbitrum',
+      toChain: 'polygon',
+      provider: 'custom-bridge',
+      noteType: 'public',
+      earnOp: 'withdraw',
+      recipient: VALID_MIDEN_ALICE,
+      recipientLabel: 'Alice'
+    });
+
+    const patchedAddr = applyPatchToDraft(
+      patchedContact,
+      { ...noPatch, from_chain: 'eth', to_chain: 'mainnet', recipient_ref: 'ADDR_1' },
+      map
+    );
+    expect(patchedAddr).toMatchObject({
+      fromChain: 'ethereum',
+      toChain: 'ethereum',
+      recipient: VALID_EVM_ALICE_WORK,
+      recipientLabel: undefined,
+      recipientNetwork: undefined
+    });
+  });
+
+  it('handles spendableBaseUnits edge cases and symbolic fiat/fraction/max amount branches', () => {
+    const ctx = createContext();
+    const unknownScaleBalance = {
+      tokenId: 'faucet-unknown',
+      tokenSlug: 'UNK',
+      balance: 10,
+      balanceBaseUnits: '10',
+      fiatPrice: 1,
+      change24h: 0,
+      metadata: { symbol: 'UNK', name: 'Unknown', decimals: 6, scaleIsUnknown: true }
+    };
+    const stringBalance = {
+      tokenId: 'faucet-str',
+      tokenSlug: 'STR',
+      balance: 5,
+      balanceBaseUnits: '',
+      fiatPrice: 4,
+      change24h: 0,
+      metadata: { symbol: 'STR', name: 'Str', decimals: 6 }
+    };
+    const badBalance = {
+      ...stringBalance,
+      tokenId: 'faucet-bad',
+      tokenSlug: 'BAD',
+      balance: Number.NaN,
+      metadata: { symbol: 'BAD', name: 'Bad', decimals: 6 }
+    };
+    const zeroBalance = {
+      ...stringBalance,
+      tokenId: 'faucet-zero',
+      tokenSlug: 'ZERO',
+      balance: 0,
+      balanceBaseUnits: '0',
+      fiatPrice: 0,
+      metadata: { symbol: 'ZERO', name: 'Zero', decimals: 6 }
+    };
+    const dustBalance = {
+      ...stringBalance,
+      tokenId: 'faucet-dust',
+      tokenSlug: 'DUST',
+      balance: 0.000001,
+      balanceBaseUnits: '1',
+      fiatPrice: 1_000_000_000,
+      metadata: { symbol: 'DUST', name: 'Dust', decimals: 6 }
+    };
+
+    const sendCtx: OrchestratorWalletContext = {
+      ...ctx,
+      balances: [unknownScaleBalance, stringBalance, badBalance, zeroBalance, dustBalance],
+      tokenPrices: {
+        Str: { price: 2, change24h: 0, percentageChange24h: 0, kind: 'market' }
+      }
+    };
+
+    // Unknown scale balance triggers preflight edit handoff
+    expect(
+      resolveDraftToAction(
+        { action: 'send', tokenId: 'faucet-unknown', amount: '1', recipient: VALID_MIDEN_ALICE },
+        emptyMap,
+        sendCtx
+      )
+    ).toMatchObject({ kind: 'handoff', handoff: { action: 'send', path: '/send', jumpToConfirm: false } });
+
+    // String balance without balanceBaseUnits computes spendable via stringToBigInt
+    expect(
+      resolveDraftToAction(
+        { action: 'send', tokenId: 'faucet-str', amountIsMax: true, recipient: VALID_MIDEN_ALICE },
+        emptyMap,
+        sendCtx
+      )
+    ).toMatchObject({ kind: 'handoff', handoff: { action: 'send', jumpToConfirm: true, draft: { amount: '5' } } });
+
+    // Unparseable balance falls back to 0n and lands on /send edit
+    expect(
+      resolveDraftToAction(
+        { action: 'send', tokenId: 'faucet-bad', amountIsMax: true, recipient: VALID_MIDEN_ALICE },
+        emptyMap,
+        sendCtx
+      )
+    ).toMatchObject({ kind: 'handoff', handoff: { path: '/send', jumpToConfirm: false, draft: { amount: '' } } });
+
+    // Fraction with 0 spendable and fraction that truncates to 0n
+    expect(
+      resolveDraftToAction(
+        {
+          action: 'send',
+          tokenId: 'faucet-zero',
+          amountFraction: { numerator: 1, denominator: 2 },
+          recipient: VALID_MIDEN_ALICE
+        },
+        emptyMap,
+        sendCtx
+      )
+    ).toMatchObject({ kind: 'handoff', handoff: { path: '/send', jumpToConfirm: false } });
+
+    expect(
+      resolveDraftToAction(
+        {
+          action: 'send',
+          tokenId: 'faucet-dust',
+          amountFraction: { numerator: 1, denominator: 2 },
+          recipient: VALID_MIDEN_ALICE
+        },
+        emptyMap,
+        sendCtx
+      )
+    ).toMatchObject({ kind: 'handoff', handoff: { path: '/send', jumpToConfirm: false } });
+
+    // Amount exceeding balance lands on /send edit with the typed amount
+    expect(
+      resolveDraftToAction(
+        { action: 'send', tokenId: 'faucet-str', amount: '999', recipient: VALID_MIDEN_ALICE },
+        emptyMap,
+        sendCtx
+      )
+    ).toMatchObject({ kind: 'handoff', handoff: { path: '/send', jumpToConfirm: false, draft: { amount: '999' } } });
+
+    // Non-send fiat conversion: balance.fiatPrice fallback, zero USD, tiny rounded-to-0, mixed-case feedQuote, unavailable
+    const bridgeCtx: OrchestratorWalletContext = {
+      ...sendCtx,
+      bridgeRoutes: [
+        {
+          id: 'r-str',
+          provider: 'epoch',
+          mode: 'receive',
+          sourceSymbol: 'STR',
+          sourceNetwork: 'sepolia',
+          destinationSymbol: 'STR',
+          destinationNetwork: 'miden-testnet'
+        },
+        {
+          id: 'r-zero',
+          provider: 'epoch',
+          mode: 'receive',
+          sourceSymbol: 'ZERO',
+          sourceNetwork: 'sepolia',
+          destinationSymbol: 'ZERO',
+          destinationNetwork: 'miden-testnet'
+        },
+        {
+          id: 'r-dust',
+          provider: 'epoch',
+          mode: 'receive',
+          sourceSymbol: 'DUST',
+          sourceNetwork: 'sepolia',
+          destinationSymbol: 'DUST',
+          destinationNetwork: 'miden-testnet'
+        },
+        {
+          id: 'r-missing',
+          provider: 'epoch',
+          mode: 'receive',
+          sourceSymbol: 'MISS',
+          sourceNetwork: 'sepolia',
+          destinationSymbol: 'MISS',
+          destinationNetwork: 'miden-testnet'
+        }
+      ]
+    };
+
+    expect(
+      resolveDraftToAction({ action: 'bridge', assetQuery: 'STR', fiatUsdAmount: '8', toChain: 'miden' }, emptyMap, {
+        ...bridgeCtx,
+        tokenPrices: {}
+      })
+    ).toMatchObject({ kind: 'handoff', handoff: { draft: { amount: '2' } } });
+
+    expect(
+      resolveDraftToAction({ action: 'bridge', assetQuery: 'STR', fiatUsdAmount: '8', toChain: 'miden' }, emptyMap, {
+        ...bridgeCtx,
+        balances: [
+          {
+            ...stringBalance,
+            metadata: { symbol: 'Str', name: 'Str', decimals: 6 }
+          }
+        ],
+        tokenPrices: { Str: { price: 2, change24h: 0, percentageChange24h: 0, kind: 'market' } }
+      })
+    ).toMatchObject({ kind: 'handoff', handoff: { draft: { amount: '4' } } });
+
+    expect(
+      resolveDraftToAction(
+        { action: 'bridge', assetQuery: 'STR', fiatUsdAmount: '0', toChain: 'miden' },
+        emptyMap,
+        bridgeCtx
+      )
+    ).toMatchObject({ kind: 'clarifying', slot: 'amount' });
+
+    expect(
+      resolveDraftToAction(
+        { action: 'bridge', assetQuery: 'DUST', fiatUsdAmount: '0.01', toChain: 'miden' },
+        emptyMap,
+        bridgeCtx
+      )
+    ).toMatchObject({ kind: 'handoff', handoff: { draft: { amount: '0' } } });
+
+    expect(
+      resolveDraftToAction(
+        { action: 'bridge', assetQuery: 'ZERO', fiatUsdAmount: '5', toChain: 'miden' },
+        emptyMap,
+        bridgeCtx
+      )
+    ).toMatchObject({ kind: 'clarifying', slot: 'amount' });
+
+    expect(
+      resolveDraftToAction(
+        { action: 'bridge', assetQuery: 'MISS', fiatUsdAmount: '5', toChain: 'miden' },
+        emptyMap,
+        bridgeCtx
+      )
+    ).toMatchObject({ kind: 'clarifying', slot: 'amount' });
+  });
+
+  it('covers send defaults, ENS alias/error, wrong-network/invalid, single-balance auto-pick, cross-chain routes, and randomUUID fallback', () => {
+    const baseCtx = createContext();
+
+    // Missing recipient with no contacts
+    expect(
+      resolveDraftToAction({ action: 'send', assetQuery: 'MIDEN', amount: '1' }, emptyMap, {
+        ...baseCtx,
+        contacts: []
+      })
+    ).toEqual({ kind: 'error', messageKey: 'commandAiMissingRecipient', fallbackAction: 'send' });
+
+    // Missing asset with empty balances
+    expect(
+      resolveDraftToAction({ action: 'send', recipient: VALID_MIDEN_ALICE, amount: '1' }, emptyMap, {
+        ...baseCtx,
+        balances: []
+      })
+    ).toMatchObject({ kind: 'error', messageKey: 'commandAiAssetNotFound', messageParams: { asset: '' } });
+
+    // Single spendable balance auto-picked when assetQuery is omitted
+    const singleCtx = { ...baseCtx, balances: [baseCtx.balances[2]!] };
+    expect(
+      resolveDraftToAction({ action: 'send', recipient: VALID_MIDEN_ALICE, amount: '5' }, emptyMap, singleCtx)
+    ).toMatchObject({ kind: 'handoff', handoff: { draft: { tokenId: 'faucet-usdcx', amount: '5' } } });
+
+    // Default validateAddress path (validateAddress omitted) + invalid/ens/wrong-network
+    const noValidateCtx: OrchestratorWalletContext = {
+      ...baseCtx,
+      validateAddress: undefined,
+      generateReviewId: undefined,
+      contacts: [{ id: 'c-ens', name: 'vitalik.eth', address: VALID_EVM_ALICE_WORK }]
+    };
+    expect(
+      resolveDraftToAction({ action: 'send', assetQuery: 'USDCx', amount: '1', recipient: 'unknown.eth' }, emptyMap, {
+        ...noValidateCtx,
+        contacts: []
+      })
+    ).toMatchObject({ kind: 'error', messageKey: 'commandAiEnsUnsupported', messageParams: { name: 'unknown.eth' } });
+
+    expect(
+      resolveDraftToAction({ action: 'send', assetQuery: 'USDCx', amount: '1', recipient: 'bad' }, emptyMap, {
+        ...noValidateCtx,
+        contacts: []
+      })
+    ).toEqual({ kind: 'error', messageKey: 'commandAiInvalidAddress', fallbackAction: 'send' });
+
+    // Matching ENS contact falls through to detectAddressChain + fallback makeReviewId when randomUUID missing
+    const origRandomUUID = crypto.randomUUID;
+    Object.defineProperty(crypto, 'randomUUID', { configurable: true, value: undefined });
+    try {
+      expect(
+        resolveDraftToAction(
+          { action: 'send', assetQuery: 'USDCx', amount: '1', recipient: 'vitalik.eth' },
+          emptyMap,
+          noValidateCtx
+        )
+      ).toMatchObject({ kind: 'handoff', handoff: { jumpToConfirm: true } });
+    } finally {
+      Object.defineProperty(crypto, 'randomUUID', { configurable: true, value: origRandomUUID });
+    }
+
+    // Wrong-network error from validateAddress
+    expect(
+      resolveDraftToAction({ action: 'send', assetQuery: 'USDCx', amount: '1', recipient: 'mm1x' }, emptyMap, {
+        ...baseCtx,
+        validateAddress: () => ({ kind: 'wrong-network' })
+      })
+    ).toEqual({ kind: 'error', messageKey: 'commandAiWrongNetworkAddress', fallbackAction: 'send' });
+
+    // Mainnet Ethereum default network + explicit bridge provider route
+    const mainnetEth = resolveDraftToAction(
+      {
+        action: 'send',
+        assetQuery: 'USDCx',
+        amount: '1',
+        recipient: VALID_EVM_ALICE_WORK,
+        provider: 'epoch'
+      },
+      emptyMap,
+      { ...baseCtx, networkName: 'mainnet' }
+    );
+    expect(mainnetEth).toMatchObject({
+      kind: 'handoff',
+      handoff: { draft: { bridgeNetwork: 'ethereum', bridgeRoute: 'epoch' } }
+    });
+
+    // Testnet Ethereum default + Solana near-intents route
+    expect(
+      resolveDraftToAction(
+        { action: 'send', assetQuery: 'USDCx', amount: '1', recipient: VALID_EVM_ALICE_WORK },
+        emptyMap,
+        baseCtx
+      )
+    ).toMatchObject({ handoff: { draft: { bridgeNetwork: 'sepolia' } } });
+
+    expect(
+      resolveDraftToAction({ action: 'send', assetQuery: 'USDCx', amount: '1', recipient: 'sol-addr' }, emptyMap, {
+        ...baseCtx,
+        validateAddress: () => ({ kind: 'valid', chain: 'solana' })
+      })
+    ).toMatchObject({ handoff: { draft: { bridgeNetwork: 'solana', bridgeRoute: 'near-intents' } } });
+  });
+
+  it('covers bridge fallback catalog, swap empty/partner paths, earn withdraw/disambiguation, receive, carryForwardAmount, and compileOutputToResolution errors', () => {
+    const baseCtx = createContext();
+
+    // Bridge with no routes in the requested direction falls back to all bridgeRoutes
+    const sendOnlyOut = resolveDraftToAction(
+      { action: 'bridge', fromChain: 'miden', toChain: 'sepolia' },
+      emptyMap,
+      baseCtx
+    );
+    expect(sendOnlyOut).toMatchObject({ kind: 'clarifying', slot: 'route' });
+    if (sendOnlyOut.kind !== 'clarifying') throw new Error(sendOnlyOut.kind);
+    expect(sendOnlyOut.chips).toHaveLength(baseCtx.bridgeRoutes.length);
+
+    // Swap with empty token catalog
+    expect(resolveDraftToAction({ action: 'swap' }, emptyMap, { ...baseCtx, swapTokens: [] })).toEqual({
+      kind: 'error',
+      messageKey: 'commandAiSwapUnavailable',
+      fallbackAction: 'swap'
+    });
+
+    // Swap auto-picks the single partner returned by getSwapPartners
+    jest.mocked(getSwapPartners).mockReturnValueOnce([baseCtx.swapTokens[1]!]);
+    expect(resolveDraftToAction({ action: 'swap', assetQuery: 'MIDEN', amount: '1' }, emptyMap, baseCtx)).toMatchObject(
+      {
+        kind: 'handoff',
+        handoff: { action: 'swap', draft: { payTokenId: 'faucet-miden', receiveTokenId: 'faucet-usdcx' } }
+      }
+    );
+
+    // Earn withdraw unavailable when no positions
+    expect(resolveDraftToAction({ action: 'earn', earnOp: 'withdraw' }, emptyMap, baseCtx)).toEqual({
+      kind: 'error',
+      messageKey: 'commandAiEarnUnavailable',
+      fallbackAction: 'earn'
+    });
+
+    // Earn withdraw with single position: no amount and with amount
+    const earnCtx: OrchestratorWalletContext = {
+      ...baseCtx,
+      earnVaults: [
+        { id: 'v1', name: 'Alpha USDCx', symbol: 'USDCx' },
+        { id: 'v2', name: 'Beta ETH', symbol: 'ETH' }
+      ],
+      earnPositions: [{ id: 'p1', name: 'Pos USDCx', symbol: 'USDCx', collateralFaucetId: 'faucet-usdcx' }]
+    };
+    expect(resolveDraftToAction({ action: 'earn', earnOp: 'withdraw' }, emptyMap, earnCtx)).toMatchObject({
+      kind: 'handoff',
+      handoff: { action: 'earn', path: '/earn/positions/p1/withdraw', jumpToConfirm: false }
+    });
+    expect(resolveDraftToAction({ action: 'earn', earnOp: 'withdraw', amount: '5' }, emptyMap, earnCtx)).toMatchObject({
+      kind: 'handoff',
+      handoff: { action: 'earn', path: '/earn/positions/p1/withdraw/review?amount=5', jumpToConfirm: true }
+    });
+
+    // Earn deposit disambiguation, assetQuery single match, earnSubjectId match, and vault without collateralFaucetId
+    expect(resolveDraftToAction({ action: 'earn', earnOp: 'deposit' }, emptyMap, earnCtx)).toMatchObject({
+      kind: 'clarifying',
+      slot: 'earn_subject',
+      questionKey: 'commandAiChooseEarnVault'
+    });
+    expect(
+      resolveDraftToAction({ action: 'earn', earnOp: 'deposit', assetQuery: 'Beta', amount: '1' }, emptyMap, earnCtx)
+    ).toMatchObject({
+      kind: 'handoff',
+      handoff: { path: '/earn/vaults/v2/deposit', jumpToConfirm: false }
+    });
+    expect(
+      resolveDraftToAction({ action: 'earn', earnOp: 'deposit', earnSubjectId: 'v1', amount: '2' }, emptyMap, earnCtx)
+    ).toMatchObject({
+      kind: 'handoff',
+      handoff: { path: '/earn/vaults/v1/deposit', jumpToConfirm: false }
+    });
+
+    // Earn withdraw disambiguation with multiple positions
+    expect(
+      resolveDraftToAction({ action: 'earn', earnOp: 'withdraw' }, emptyMap, {
+        ...earnCtx,
+        earnPositions: [
+          { id: 'p1', name: 'Pos 1', symbol: 'USDCx' },
+          { id: 'p2', name: 'Pos 2', symbol: 'ETH' }
+        ]
+      })
+    ).toMatchObject({
+      kind: 'clarifying',
+      slot: 'earn_subject',
+      questionKey: 'commandAiChooseEarnPosition'
+    });
+
+    // Receive with matching balance sets faucetId
+    expect(resolveDraftToAction({ action: 'receive', assetQuery: 'MIDEN' }, emptyMap, baseCtx)).toEqual({
+      kind: 'handoff',
+      handoff: { action: 'receive', path: '/receive', jumpToConfirm: false, draft: { faucetId: 'faucet-miden' } }
+    });
+
+    // carryForwardAmount with missing prevDraft, fiatUsdAmount, and empty prevDraft
+    expect(carryForwardAmount({ action: 'swap', amountFromPrevious: true }, undefined)).toEqual({
+      action: 'swap',
+      amountFromPrevious: true
+    });
+    expect(
+      carryForwardAmount({ action: 'swap', amountFromPrevious: true }, { action: 'bridge', fiatUsdAmount: '10' })
+    ).toEqual({
+      action: 'swap',
+      fiatUsdAmount: '10'
+    });
+    expect(carryForwardAmount({ action: 'swap', amountFromPrevious: true }, { action: 'bridge' })).toEqual({
+      action: 'swap'
+    });
+
+    // compileOutputToResolution error/provenance/patch_slots/query throws
+    expect(
+      compileOutputToResolution(
+        { op: 'set_intent', ...noPatch, action: 'send', amount: { kind: 'exact_ref', ref: 'AMT_9' } },
+        emptyMap,
+        baseCtx
+      )
+    ).toEqual({ kind: 'error', messageKey: 'commandAiInvalidModelOutput' });
+
+    expect(compileOutputToResolution({ op: 'patch_slots', patch: noPatch }, emptyMap, baseCtx)).toEqual({
+      kind: 'error',
+      messageKey: 'commandAiNoActiveDraft'
+    });
+
+    expect(() =>
+      compileOutputToResolution(
+        { op: 'query_ledger', query: { kind: 'recent' } } as unknown as AiCompilerOutput,
+        emptyMap,
+        baseCtx
+      )
+    ).toThrow('Use executeLocalLedgerQuery');
+    expect(() =>
+      compileOutputToResolution({ op: 'query_performance' } as unknown as AiCompilerOutput, emptyMap, baseCtx)
+    ).toThrow('Use loadPerformance');
+    expect(() =>
+      compileOutputToResolution({ op: 'explain', topic: 'fees' } as unknown as AiCompilerOutput, emptyMap, baseCtx)
+    ).toThrow('Render explanations separately');
   });
 });

@@ -50,7 +50,14 @@ import { annotateProofWaitAvailability, snapshotProofWaitAvailability } from './
 import { transferProposalCreateDiagnostics } from './proposal-create-diagnostics';
 import assertions from './protocol-assertions.json';
 import { annotatePurchaseBuild, snapshotPurchaseBuild } from './purchase-build-diagnostics';
-import type { ReapStartRelation } from './reap-start-diagnostics';
+import type {
+  ReapAgeBucket,
+  ReapFurthestStage,
+  ReapGuardianCandidate,
+  ReapMayHaveSubmitted,
+  ReapStartRelation,
+  ReapTrigger
+} from './reap-start-diagnostics';
 import {
   annotateStateConflictReport,
   CONCURRENT_ACTIVE_TX_STATES,
@@ -67,9 +74,13 @@ import {
   QUEUE_HIDDEN_BUCKETS,
   SUBMIT_HIDDEN_ANSWERS,
   SUBMIT_LEG_BUCKETS,
+  type BackpressureReason,
+  type DeferralCountBucket,
+  type HeadOfLineSnapshot,
   type PreflightSyncReport,
   type ProofWindowBucket,
   type QueueHiddenBucket,
+  type QueueLoopIdleReason,
   type SubmitHiddenAnswer,
   type SubmitLegBucket
 } from './terminal-report-diagnostics';
@@ -370,6 +381,11 @@ export const REAPED_ATTEMPT_ORIGINS = ['started_here', 'not_started_here'] as co
 
 export interface ReapSnapshot {
   startRelation?: ReapStartRelation;
+  trigger?: ReapTrigger;
+  ageBucket?: ReapAgeBucket;
+  furthestStage?: ReapFurthestStage;
+  guardianCandidate?: ReapGuardianCandidate;
+  mayHaveSubmitted?: ReapMayHaveSubmitted;
   age: (typeof REAP_AGES)[number];
   attempt: (typeof REAPED_ATTEMPT_ORIGINS)[number];
 }
@@ -443,6 +459,14 @@ export interface TransactionFailure {
   preflightSync?: PreflightSyncReport;
   /** Closed error class when `preflightSync === 'threw'`. */
   preflightSyncErrorClass?: PreflightSyncErrorClass;
+  /** Closed subcause when `lastDeferral === 'guardian_backpressure'` on `queued_expired`. */
+  backpressureReason?: BackpressureReason;
+  /** Bucketed requeue count for this queued incarnation on `queued_expired`. */
+  deferralCount?: DeferralCountBucket;
+  /** Closed head-of-line blocker snapshot when `queueSighting` was `not_reached` or `in_progress_gate`. */
+  headOfLine?: HeadOfLineSnapshot;
+  /** Closed most recent loop idle reason when `queueSighting === 'never'` on `queued_expired`. */
+  queueLoopIdleReason?: QueueLoopIdleReason;
   /** Closed overlap state for another active local row when a submit hits `state_conflict` or `authentication_failed`. */
   concurrentActiveTx?: ConcurrentActiveTxState;
   /** Whether a recent `state_conflict` occurred on the same note or account before this submit refusal. */
@@ -992,12 +1016,8 @@ export function submitRejectedNodeError(error: unknown): (typeof SUBMIT_NODE_ERR
   return prefix.kind === 'submit_refusal' ? prefix.parsed.node : undefined;
 }
 
-function submitRefusalIdentity(parsed: ParsedSubmitRefusal, failure: TransactionFailure): string {
-  const identity = `${coined('submit_rejected')}; endpoint ${parsed.endpoint}; grpc ${parsed.status}; node ${parsed.node}`;
-  // Only an expiry has a window to measure the wait against.
-  return parsed.node === 'expired'
-    ? `${identity}; proof wait ${proofWaitBucket(failure.proofWaitBlocks, failure.expiryWindowBlocks)}`
-    : identity;
+function submitRefusalIdentity(parsed: ParsedSubmitRefusal): string {
+  return `${coined('submit_rejected')}; endpoint ${parsed.endpoint}; grpc ${parsed.status}; node ${parsed.node}`;
 }
 
 function priorIdentity(failure: TransactionFailure): string {
@@ -1037,7 +1057,7 @@ function resolveFailureIdentity(failure: TransactionFailure): {
     return { identity: submitOutcomeIdentity(error, failure.hiddenDuringSubmit, failure.submitLegMs) };
   }
   if (prefix.kind === 'submit_refusal') {
-    return { identity: submitRefusalIdentity(prefix.parsed, failure), parsedRefusal: prefix.parsed };
+    return { identity: submitRefusalIdentity(prefix.parsed), parsedRefusal: prefix.parsed };
   }
   if (prefix.protocol !== undefined) return { identity: prefix.protocol };
   const message = typeof error === 'string' ? error : error instanceof Error ? error.message : '';
@@ -1255,8 +1275,12 @@ export function reportTransactionFailure(failure: TransactionFailure): void {
     let identity: string;
     if (reason === undefined) {
       const resolved = resolveFailureIdentity(failure);
-      identity = resolved.identity;
       parsedRefusal = resolved.parsedRefusal;
+      // Only an expiry has a window to measure the wait against; keep this out of submitRefusalIdentity so a prior refusal cannot nest a second clause.
+      identity =
+        parsedRefusal?.node === 'expired'
+          ? `${resolved.identity}; proof wait ${proofWaitBucket(failure.proofWaitBlocks, failure.expiryWindowBlocks)}`
+          : resolved.identity;
     } else if (reason === 'never_committed' && failure.neverCommittedRule !== undefined) {
       identity =
         `${reason}; rule ${(reportedNeverCommittedRule = diagnostic<string>(failure.neverCommittedRule, NEVER_COMMITTED_RULES, 'other'))}` +
@@ -1346,18 +1370,45 @@ export function reportTransactionFailure(failure: TransactionFailure): void {
         ...(txGuardianAction !== undefined ? { securityChange: txGuardianAction } : {})
       });
     }
+    const reapFacts = reason === 'stuck_reaped' ? safeOwnDiagnosticData(failure, 'reap') : undefined;
+    const rawQueueSighting = reason === 'queued_expired' ? safeOwnDiagnosticData(failure, 'queueSighting') : undefined;
+    const effectiveQueueSighting = diagnostic(rawQueueSighting, QUEUE_SIGHTINGS, 'never');
+    const lastDeferral = reason === 'queued_expired' ? safeOwnDiagnosticData(failure, 'lastDeferral') : undefined;
+    const headOfLine =
+      reason === 'queued_expired' &&
+      (effectiveQueueSighting === 'not_reached' || effectiveQueueSighting === 'in_progress_gate')
+        ? safeOwnDiagnosticData(failure, 'headOfLine')
+        : undefined;
     annotateTerminalReport(report, {
       queueAdmissionObservation:
         reason === 'queued_expired' ? safeOwnDiagnosticData(failure, 'queueAdmissionObservation') : undefined,
-      queueSighting: reason === 'queued_expired' ? safeOwnDiagnosticData(failure, 'queueSighting') : undefined,
+      queueSighting: rawQueueSighting,
       preflightSync: reason === 'queued_expired' ? safeOwnDiagnosticData(failure, 'preflightSync') : undefined,
       preflightSyncErrorClass:
         reason === 'queued_expired' ? safeOwnDiagnosticData(failure, 'preflightSyncErrorClass') : undefined,
-      queueHidden: reason === 'queued_expired' ? safeOwnDiagnosticData(failure, 'queueHidden') : undefined,
-      reapStartRelation:
-        reason === 'stuck_reaped'
-          ? safeOwnDiagnosticData(safeOwnDiagnosticData(failure, 'reap'), 'startRelation')
+      backpressureReason:
+        reason === 'queued_expired' && lastDeferral === 'guardian_backpressure'
+          ? safeOwnDiagnosticData(failure, 'backpressureReason')
           : undefined,
+      deferralCount:
+        reason === 'queued_expired' && lastDeferral !== undefined
+          ? safeOwnDiagnosticData(failure, 'deferralCount')
+          : undefined,
+      headOfLineType: safeOwnDiagnosticData(headOfLine, 'type'),
+      headOfLineStatus: safeOwnDiagnosticData(headOfLine, 'status'),
+      headOfLineStage: safeOwnDiagnosticData(headOfLine, 'stage'),
+      headOfLineAgeBucket: safeOwnDiagnosticData(headOfLine, 'ageBucket'),
+      queueLoopIdleReason:
+        reason === 'queued_expired' && effectiveQueueSighting === 'never'
+          ? safeOwnDiagnosticData(failure, 'queueLoopIdleReason')
+          : undefined,
+      queueHidden: reason === 'queued_expired' ? safeOwnDiagnosticData(failure, 'queueHidden') : undefined,
+      reapStartRelation: safeOwnDiagnosticData(reapFacts, 'startRelation'),
+      reapTrigger: safeOwnDiagnosticData(reapFacts, 'trigger'),
+      reapAgeBucket: safeOwnDiagnosticData(reapFacts, 'ageBucket'),
+      reapFurthestStage: safeOwnDiagnosticData(reapFacts, 'furthestStage'),
+      reapGuardianCandidate: safeOwnDiagnosticData(reapFacts, 'guardianCandidate'),
+      reapMayHaveSubmitted: safeOwnDiagnosticData(reapFacts, 'mayHaveSubmitted'),
       // Facts of the row's own submit, which stay true whichever report ends it: `submitApproach` sets them only there.
       submitApproachHidden: safeOwnDiagnosticData(failure, 'submitApproachHidden'),
       proofWindow: safeOwnDiagnosticData(failure, 'proofWindow'),
