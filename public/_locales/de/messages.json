@@ -13734,20 +13734,20 @@
     "englishSource": "Privacy-preserving margin and order execution alerts"
   },
   "perpsUrgentNotificationChannelName": {
-    "message": "Urgent Position Alerts",
-    "englishSource": "(untranslated)"
+    "message": "Dringende Positionswarnungen",
+    "englishSource": "Urgent Position Alerts"
   },
   "perpsUrgentNotificationChannelDescription": {
-    "message": "Urgent margin health and liquidation proximity alerts",
-    "englishSource": "(untranslated)"
+    "message": "Dringende Warnmeldungen zur Margin-Situation und zur drohenden Liquidation",
+    "englishSource": "Urgent margin health and liquidation proximity alerts"
   },
   "priceNotificationChannelName": {
-    "message": "Price Alerts",
-    "englishSource": "(untranslated)"
+    "message": "Kursbenachrichtigungen",
+    "englishSource": "Price Alerts"
   },
   "priceNotificationChannelDescription": {
-    "message": "Token price threshold and movement alerts",
-    "englishSource": "(untranslated)"
+    "message": "Schwellenwerte für Token-Preise und Benachrichtigungen bei Kursbewegungen",
+    "englishSource": "Token price threshold and movement alerts"
   },
   "perpsUnavailableNoEvmKey": {
     "message": "Perps sind für dieses Konto nicht verfügbar, da es keinen EVM-Schlüssel hat.",

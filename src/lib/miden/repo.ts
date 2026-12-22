@@ -1795,6 +1795,12 @@ function sanitizeImportedClaimPacketRecord(
 }
 
 export async function importDb(dump: string): Promise<void> {
+  const { withWalletRecoveryLifetime } = await import('./guardian/history-storage');
+  await withWalletRecoveryLifetime(() => importDbInRecoveryLifetimeTurn(dump));
+}
+
+/** Replaces wallet history while the caller holds the wallet recovery lifetime turn. */
+export async function importDbInRecoveryLifetimeTurn(dump: string): Promise<void> {
   const { invalidateRewardsLifecycle } = await import('lib/rewards/store');
   invalidateRewardsLifecycle();
   const data = JSON.parse(dump);
@@ -1842,8 +1848,8 @@ export async function importDb(dump: string): Promise<void> {
     : null;
 
   if (transactionsToImport) {
-    const { clearGuardianHistoryCheckpoints } = await import('./guardian/history-storage');
-    await clearGuardianHistoryCheckpoints();
+    const { clearGuardianHistoryCheckpointsInTurn } = await import('./guardian/history-storage');
+    await clearGuardianHistoryCheckpointsInTurn();
   }
 
   await db.transaction(

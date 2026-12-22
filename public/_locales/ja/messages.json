@@ -13724,20 +13724,20 @@
     "englishSource": "Privacy-preserving margin and order execution alerts"
   },
   "perpsUrgentNotificationChannelName": {
-    "message": "Urgent Position Alerts",
-    "englishSource": "(untranslated)"
+    "message": "緊急ポジションアラート",
+    "englishSource": "Urgent Position Alerts"
   },
   "perpsUrgentNotificationChannelDescription": {
-    "message": "Urgent margin health and liquidation proximity alerts",
-    "englishSource": "(untranslated)"
+    "message": "緊急の証拠金状況および清算間近のアラート",
+    "englishSource": "Urgent margin health and liquidation proximity alerts"
   },
   "priceNotificationChannelName": {
-    "message": "Price Alerts",
-    "englishSource": "(untranslated)"
+    "message": "価格アラート",
+    "englishSource": "Price Alerts"
   },
   "priceNotificationChannelDescription": {
-    "message": "Token price threshold and movement alerts",
-    "englishSource": "(untranslated)"
+    "message": "トークン価格の閾値および変動アラート",
+    "englishSource": "Token price threshold and movement alerts"
   },
   "perpsUnavailableNoEvmKey": {
     "message": "このアカウントには EVM キーがないため、Perps を利用できません。",
