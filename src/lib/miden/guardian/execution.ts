@@ -228,22 +228,23 @@ export function retireTrapForCurrentContext(error: unknown): void {
 }
 
 export function isGuardianExecutionNotEnabled(error: unknown): boolean {
-  if (error instanceof GuardianExecutionRefusedError) {
+  const target = error instanceof GuardianExecutionInDoubtError ? error.cause : error;
+  if (target instanceof GuardianExecutionRefusedError) {
     return (
-      error.code === 'proving_unavailable' ||
-      error.code === 'GUARDIAN_PROVING_UNAVAILABLE' ||
-      (error.cause instanceof GuardianHttpError &&
-        (error.cause.code === 'proving_unavailable' || error.cause.rawCode === 'GUARDIAN_PROVING_UNAVAILABLE'))
+      target.code === 'proving_unavailable' ||
+      target.code === 'GUARDIAN_PROVING_UNAVAILABLE' ||
+      (target.cause instanceof GuardianHttpError &&
+        (target.cause.code === 'proving_unavailable' || target.cause.rawCode === 'GUARDIAN_PROVING_UNAVAILABLE'))
     );
   }
-  if (error instanceof GuardianHttpError) {
-    return error.code === 'proving_unavailable' || error.rawCode === 'GUARDIAN_PROVING_UNAVAILABLE';
+  if (target instanceof GuardianHttpError) {
+    return target.code === 'proving_unavailable' || target.rawCode === 'GUARDIAN_PROVING_UNAVAILABLE';
   }
   return (
-    typeof error === 'object' &&
-    error !== null &&
-    (('code' in error && (error.code === 'proving_unavailable' || error.code === 'GUARDIAN_PROVING_UNAVAILABLE')) ||
-      ('rawCode' in error && error.rawCode === 'GUARDIAN_PROVING_UNAVAILABLE'))
+    typeof target === 'object' &&
+    target !== null &&
+    (('code' in target && (target.code === 'proving_unavailable' || target.code === 'GUARDIAN_PROVING_UNAVAILABLE')) ||
+      ('rawCode' in target && target.rawCode === 'GUARDIAN_PROVING_UNAVAILABLE'))
   );
 }
 
@@ -314,9 +315,10 @@ const NEVER_SETTLING = new Promise<never>(() => {});
 /**
  * Temporarily wrap Guardian HTTP methods invoked by `requestGuardianExecution`
  * so the shared WASM client lock is yielded during network waits. Reference-counted
- * per client instance so overlapping calls keep their own hold frames and restore
- * originals cleanly. When `assertWasmHoldCurrent` fails before or after a yield,
- * the outer promise rejects immediately and the SDK caller receives a
+ * per client instance for strict LIFO nesting; callers sharing a `GuardianHttpClient`
+ * must serialize calls (as `MultisigService.executionRequestChain` does) rather than
+ * interleave concurrent invocations. When `assertWasmHoldCurrent` or `onExecuteStart`
+ * throws, the outer promise rejects immediately and the SDK caller receives a
  * never-settling promise so catch/continuation paths cannot touch the store unlocked.
  */
 export async function withYieldedGuardianExecutionHttp<T>(
@@ -376,7 +378,12 @@ export async function withYieldedGuardianExecutionHttp<T>(
         }
       }
       if (isExecute) {
-        activeFrame?.onExecuteStart?.();
+        try {
+          activeFrame?.onExecuteStart?.();
+        } catch (error) {
+          activeFrame?.abort(error);
+          return NEVER_SETTLING;
+        }
       }
       return yieldWasmClientLock(() => orig.apply(guardian, args), activeHold).then(
         result => {
@@ -552,6 +559,7 @@ export interface ConsumeProposalMetadata {
   amount?: bigint;
   assetTotals?: IConsumedAssetTotal[];
   noteType?: ReturnType<typeof toNoteTypeString>;
+  adoptableNotes?: Array<{ id: string; senderAddress: string; faucetId: string; amount?: bigint }>;
 }
 
 /**
@@ -576,10 +584,33 @@ export function extractConsumeMetadataFromProposalNotes(
     const firstAsset = first.assets().fungibleAssets()[0];
     const faucetId = firstAsset ? getBech32AddressFromAccountId(firstAsset.faucetId()) : undefined;
     const totalsByFaucet = new Map<string, bigint>();
-    for (const note of notes) {
-      for (const asset of note.assets().fungibleAssets()) {
+    const adoptableNotes: Array<{ id: string; senderAddress: string; faucetId: string; amount?: bigint }> = [];
+    for (const [index, note] of notes.entries()) {
+      const assets = note.assets().fungibleAssets();
+      let firstNoteFaucetId: string | undefined;
+      let firstNoteAmount: bigint | undefined;
+      for (const [assetIndex, asset] of assets.entries()) {
         const assetFaucetId = getBech32AddressFromAccountId(asset.faucetId());
-        totalsByFaucet.set(assetFaucetId, (totalsByFaucet.get(assetFaucetId) ?? 0n) + BigInt(asset.amount()));
+        const assetAmount = BigInt(asset.amount());
+        if (assetIndex === 0) {
+          firstNoteFaucetId = assetFaucetId;
+          firstNoteAmount = assetAmount;
+        }
+        totalsByFaucet.set(assetFaucetId, (totalsByFaucet.get(assetFaucetId) ?? 0n) + assetAmount);
+      }
+      if (typeof note.id === 'function' && firstNoteFaucetId !== undefined && firstNoteAmount !== undefined) {
+        const noteSender = index === 0 ? sender : getBech32AddressFromAccountId(note.metadata().sender());
+        const noteIdHandle = note.id() as { toString: () => string; free?: () => void };
+        try {
+          adoptableNotes.push({
+            id: noteIdHandle.toString(),
+            senderAddress: noteSender,
+            faucetId: firstNoteFaucetId,
+            amount: firstNoteAmount
+          });
+        } finally {
+          noteIdHandle.free?.();
+        }
       }
     }
     const assetTotals: IConsumedAssetTotal[] = Array.from(totalsByFaucet, ([id, total]) => ({
@@ -592,7 +623,8 @@ export function extractConsumeMetadataFromProposalNotes(
       sender,
       ...(faucetId !== undefined ? { faucetId, amount: totalsByFaucet.get(faucetId) ?? 0n } : {}),
       ...(assetTotals.length > 0 ? { assetTotals } : {}),
-      ...(noteTypes.every(t => t === firstNoteType) ? { noteType: firstNoteType } : {})
+      ...(noteTypes.every(t => t === firstNoteType) ? { noteType: firstNoteType } : {}),
+      ...(adoptableNotes.length > 0 ? { adoptableNotes } : {})
     };
   } catch (error) {
     skipFree = isWasmTrap(error);

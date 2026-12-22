@@ -2319,10 +2319,22 @@ export class MidenClientInterface {
       const rawLookup = rpc.getNotesById([noteId]);
       void rawLookup.then(
         () => {
-          if (!skipFree) rpc.free?.();
+          if (!skipFree) {
+            try {
+              rpc.free?.();
+            } catch (freeError) {
+              console.warn('[relayPrivateNoteB64] could not free RPC client:', freeError);
+            }
+          }
         },
-        () => {
-          if (!skipFree) rpc.free?.();
+        lookupError => {
+          if (!skipFree && !isWasmTrap(lookupError) && !isKilledPipeline(lookupError)) {
+            try {
+              rpc.free?.();
+            } catch (freeError) {
+              console.warn('[relayPrivateNoteB64] could not free RPC client:', freeError);
+            }
+          }
         }
       );
       let fetched;

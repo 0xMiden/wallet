@@ -223,10 +223,12 @@ const ALLOWED: Record<string, string[]> = {
   // match the cached account commitment.
   'src/lib/miden/guardian/sync-account-read.ts': ['driftSnapshots'],
   // TTL-bounded cache of `GET /status` execution.enabled per normalized Guardian
-  // endpoint (avoids probing on every MultisigService.init), plus WeakMap sidecars
-  // for per-error submit evidence and refcounted HTTP/rollback method wrappers.
-  // None hold retry or budget accounting.
+  // endpoint (avoids probing on every MultisigService.init) plus its per-endpoint
+  // disable-override version counter, and WeakMap sidecars for per-error submit
+  // evidence and refcounted HTTP/rollback method wrappers. None hold retry or
+  // budget accounting.
   'src/lib/miden/guardian/execution.ts': [
+    'disabledOverrideVersions',
     'executionCapabilityCache',
     'guardianSubmitEvidence',
     'noOpRollbackWrappers',

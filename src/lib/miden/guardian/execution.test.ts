@@ -908,6 +908,21 @@ describe('MultisigService.executeViaGuardian', () => {
     await expect(svc.service.executeViaGuardian(makeProposal('p2id'))).rejects.toBe(refused);
     expect(svc.service.executionMode).toBe('self_executed');
     expect((svc.multisig as unknown as { executionMode: string }).executionMode).toBe('self_executed');
+
+    const wrappedRefused = new GuardianExecutionInDoubtError({
+      proposalId: '0xabc',
+      pendingTransactionId: '0xpending503',
+      cause: refused
+    });
+    const wrappedSvc = makeService({
+      requestGuardianExecution: jest.fn(async () => {
+        throw wrappedRefused;
+      })
+    });
+    await expect(wrappedSvc.service.executeViaGuardian(makeProposal('p2id'))).rejects.toBe(wrappedRefused);
+    expect(wrappedSvc.service.executionMode).toBe('self_executed');
+    expect(wrappedSvc.multisig.discardPendingExecution).toHaveBeenCalledWith('0xabc');
+    expect(wrappedSvc.multisig.waitForGuardianExecution).not.toHaveBeenCalled();
   });
 
   it('preserves GuardianExecutionFailedError and GuardianExecutionInDoubtError when rollback or evidence extraction traps', async () => {

@@ -1644,11 +1644,24 @@ export class MultisigService {
     await priorRequest;
     try {
       if (this.boundClientGeneration !== wasmClientGeneration()) {
-        throw new Error(`WASM client generation changed before requesting Guardian execution for ${proposalId}`);
+        const staleError = new Error(
+          `WASM client generation changed before requesting Guardian execution for ${proposalId}`
+        );
+        staleError.name = 'GuardianClientStaleError';
+        throw staleError;
       }
       await runRequest();
     } catch (error) {
       if (isGuardianExecutionNotEnabled(error)) {
+        if (isGuardianExecutionInDoubt(error) && this.boundClientGeneration === wasmClientGeneration()) {
+          await this.discardPendingExecution(proposalId).catch(discardError => {
+            retireTrapForCurrentContext(discardError);
+            console.warn(
+              `[Guardian] Failed to discard pending execution after proving_unavailable for ${proposalId}`,
+              discardError
+            );
+          });
+        }
         this.executionModeVersion += 1;
         this.executionMode = 'self_executed';
         (this.multisig as unknown as { executionMode?: ProposalExecutionMode }).executionMode = 'self_executed';

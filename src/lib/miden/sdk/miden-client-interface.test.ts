@@ -1119,10 +1119,12 @@ describe('MidenClientInterface', () => {
   it('relayPrivateNoteB64 fetches inclusion proof, calls assertLive after RPC, relays, and returns NoteFile bytes', async () => {
     const fakeMidenClient = buildFakeMidenClient();
     const noteFree = jest.fn();
+    const noteIdFree = jest.fn();
     const proofFree = jest.fn();
     const inputFree = jest.fn();
     const fileFree = jest.fn();
-    const note = { id: () => ({ toString: () => 'note-b64' }), free: noteFree };
+    const rpcFree = jest.fn();
+    const note = { id: () => ({ toString: () => 'note-b64', free: noteIdFree }), free: noteFree };
     const inclusionProof = { free: proofFree };
     const inputNote = { free: inputFree };
     const serialized = new Uint8Array([11, 12, 13]);
@@ -1141,7 +1143,7 @@ describe('MidenClientInterface', () => {
       Note: { deserialize: jest.fn(() => note) },
       InputNote: { authenticated: jest.fn(() => inputNote) },
       NoteFile: { fromInputNote: jest.fn(() => noteFile) },
-      RpcClient: jest.fn(() => ({ getNotesById })),
+      RpcClient: jest.fn(() => ({ getNotesById, free: rpcFree })),
       Endpoint: jest.fn((url: string) => ({ url }))
     }));
     jest.doMock('./helpers', () => ({
@@ -1158,7 +1160,15 @@ describe('MidenClientInterface', () => {
     expect(fileFree).toHaveBeenCalledTimes(1);
     expect(inputFree).toHaveBeenCalledTimes(1);
     expect(proofFree).toHaveBeenCalledTimes(1);
+    expect(noteIdFree).toHaveBeenCalledTimes(1);
     expect(noteFree).toHaveBeenCalledTimes(1);
+    expect(rpcFree).toHaveBeenCalledTimes(1);
+
+    rpcFree.mockClear();
+    getNotesById.mockRejectedValueOnce(new WebAssembly.RuntimeError('unreachable'));
+    await expect(client.relayPrivateNoteB64('AQID', 'recipient-bech32')).rejects.toThrow(WebAssembly.RuntimeError);
+    await Promise.resolve();
+    expect(rpcFree).not.toHaveBeenCalled();
 
     getNotesById.mockRejectedValueOnce(new Error('timeout'));
     await expect(client.relayPrivateNoteB64('AQID', 'recipient-bech32')).rejects.toThrow(

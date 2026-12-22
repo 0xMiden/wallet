@@ -2971,6 +2971,63 @@ describe('generateTransaction - Guardian routing', () => {
     expect(txStore.find(t => t.id === txId)?.delegatedOutputNotes).toEqual(['UFVCTElDRkI=']);
   });
 
+  it('forces selfExecuted and skips executeViaGuardian for legacy NEAR Intents send rows with extraInputs.oneClick', async () => {
+    const txId = 'send-guardian-legacy-oneclick';
+    const extraInputs = {
+      oneClick: {
+        depositAddress: 'recipient',
+        fundingDeadlineAt: Math.floor(Date.now() / 1000) + 300
+      }
+    };
+    txStore.push({
+      id: txId,
+      type: 'send',
+      accountId: 'guardian-acc',
+      status: ITransactionStatus.Queued,
+      displayMessage: 'Queued',
+      displayIcon: 'DEFAULT',
+      secondaryAccountId: 'recipient',
+      faucetId: 'faucet',
+      amount: '1000',
+      noteType: 'public',
+      extraInputs,
+      initiatedAt: Math.floor(Date.now() / 1000)
+    });
+    const proposal = { id: 'prop-legacy-1c', nonce: 15, txSummary: '' };
+    const multisigService = {
+      createSendProposal: jest.fn(async () => proposal),
+      canExecuteViaGuardian: jest.fn(() => true),
+      executeViaGuardian: jest.fn(),
+      signAndCreateTransactionRequest: jest.fn(async () => new Uint8Array([9])),
+      sync: jest.fn(async () => {})
+    };
+    mockGetOrCreateMultisigService.mockResolvedValue(multisigService);
+    mockGetMidenClient.mockResolvedValue({
+      getAccount: jest.fn(async () => undefined),
+      syncState: jest.fn(async () => {}),
+      client: makeClientApi(makeResult())
+    });
+    await generateTransaction(
+      {
+        id: txId,
+        type: 'send',
+        accountId: 'guardian-acc',
+        secondaryAccountId: 'recipient',
+        faucetId: 'faucet',
+        amount: '1000',
+        noteType: 'public',
+        extraInputs
+      } as never,
+      jest.fn(async () => new Uint8Array([2])),
+      false,
+      makeGuardianProvider(true)
+    );
+    expect(multisigService.createSendProposal).toHaveBeenCalledWith('recipient', 'faucet', 1000n, expect.anything(), {
+      selfExecuted: true
+    });
+    expect(multisigService.executeViaGuardian).not.toHaveBeenCalled();
+  });
+
   it('delegateTransaction=false forces self_executed proposal and wallet-side proving even when canExecuteViaGuardian is true', async () => {
     const txId = 'send-guardian-no-delegate';
     txStore.push({

@@ -277,7 +277,7 @@ import {
   isFailedSignatureSwitchBeforeSubmit,
   isUnresolvedEntry
 } from './verdict-rules';
-import { adoptLandedConsume } from '../activity/bridge-in';
+import { adoptBridgeDeliveries, adoptLandedConsume } from '../activity/bridge-in';
 import { isLikelyNetworkError, isPermanentHttpRejection } from '../activity/connectivity-classify';
 import { clearConnectivityIssue, markConnectivityIssue } from '../activity/connectivity-state';
 import { importAllNotes } from '../activity/notes';
@@ -2948,6 +2948,7 @@ const generateTransactionWithProvider = async (
         !abandonedWrite &&
         !(error instanceof GuardianExecutionFailedError) &&
         !(error instanceof GuardianExecutionRefusedError) &&
+        !(error instanceof Error && error.name === 'GuardianClientStaleError') &&
         !isConclusiveGuardianExecutionRefusal(error) &&
         !isSubmitCrossingUnrecorded(error) &&
         !isStaleProofError(error) &&
@@ -5509,7 +5510,7 @@ const generateGuardianTransaction = async (
         // it, on a plain P2ID with no reclaim window for the sender either.
         const noteType = isPrivateNoteType(sendTx.noteType) ? NoteType.Private : NoteType.Public;
         proposalResult =
-          transaction.delegateTransaction === false
+          transaction.delegateTransaction === false || nearIntentsSendTrackingOf(transaction) !== undefined
             ? await service.createSendProposal(
                 sendTx.secondaryAccountId,
                 sendTx.faucetId,
@@ -6355,6 +6356,7 @@ const generateGuardianTransaction = async (
 
   const canDelegateToGuardian =
     transaction.delegateTransaction !== false &&
+    nearIntentsSendTrackingOf(transaction) === undefined &&
     (transaction.type === 'send' || transaction.type === 'consume') &&
     typeof service.canExecuteViaGuardian === 'function' &&
     service.canExecuteViaGuardian(proposalResult);
@@ -6536,7 +6538,11 @@ const generateGuardianTransaction = async (
           ...(txId ? { transactionId: txId } : {}),
           completedAt: Math.floor(Date.now() / 1000)
         });
-        await adoptLandedConsume(transaction.id);
+        if (proposalMetadata.adoptableNotes?.length) {
+          await adoptBridgeDeliveries(transaction.id, proposalMetadata.adoptableNotes);
+        } else {
+          await adoptLandedConsume(transaction.id);
+        }
         await finishConsumeSideEffects(transaction.id, dbTransaction, midenNameClaims);
       }
       await stampPostSubmitStage(transaction.id, 'complete');
