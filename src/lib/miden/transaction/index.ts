@@ -5,7 +5,7 @@ import {
   TransactionProver,
   type TransactionResult
 } from '@miden-sdk/miden-sdk/lazy';
-import { type Proposal } from '@openzeppelin/miden-multisig-client';
+import { GuardianExecutionRefusedError, type Proposal } from '@openzeppelin/miden-multisig-client';
 import { v4 as uuid } from 'uuid';
 
 import { configKey } from 'lib/bridge/core/routes';
@@ -2945,6 +2945,7 @@ const generateTransactionWithProvider = async (
         currentRow?.stage === 'proving' &&
         !abandonedWrite &&
         !(error instanceof GuardianExecutionFailedError) &&
+        !(error instanceof GuardianExecutionRefusedError) &&
         !isSubmitCrossingUnrecorded(error) &&
         !isStaleProofError(error) &&
         !isProofFreshnessUnknownError(error) &&
@@ -5871,7 +5872,9 @@ const generateGuardianTransaction = async (
         const depositAddress = bridgeTx.secondaryAccountId;
         if (!depositAddress) throw new Error('The NEAR Intents send has no 1Click deposit address.');
         proposalResult = await withGuardianConflictRetry(() =>
-          service.createSendProposal(depositAddress, bridgeTx.faucetId, BigInt(bridgeTx.amount), NoteType.Public)
+          service.createSendProposal(depositAddress, bridgeTx.faucetId, BigInt(bridgeTx.amount), NoteType.Public, {
+            selfExecuted: true
+          })
         );
       } else if (bridgeProvider === 'epoch') {
         proposalResult = await withGuardianConflictRetry(() =>
@@ -6461,15 +6464,26 @@ const generateGuardianTransaction = async (
         });
       } else {
         const dbTransaction = await Repo.transactions.where({ id: transaction.id }).first();
-        const sender = dbTransaction?.secondaryAccountId ?? dbTransaction?.consumedNotes?.[0]?.senderAddress ?? '';
+        const consumedNotes = dbTransaction?.consumedNotes;
+        const sender = dbTransaction?.secondaryAccountId ?? consumedNotes?.[0]?.senderAddress ?? '';
         const reclaimed = Boolean(
           sender && compareAccountIds(dbTransaction?.accountId ?? transaction.accountId, sender)
         );
         const midenNameClaims = midenNameClaimLinksOf(dbTransaction?.extraInputs);
         let displayMessage = reclaimed ? 'Reclaimed' : 'Received';
         if (midenNameClaims.length > 0) displayMessage = 'Name received';
+        const noteMetadata =
+          !dbTransaction?.faucetId && consumedNotes && consumedNotes.length > 0
+            ? {
+                faucetId: consumedNotes[0]!.faucetId,
+                ...(consumedNotes.length === 1 && consumedNotes[0]!.amount !== undefined
+                  ? { amount: consumedNotes[0]!.amount }
+                  : {})
+              }
+            : {};
         await updateTransactionStatus(transaction.id, ITransactionStatus.Completed, {
           ...feeFields,
+          ...noteMetadata,
           delegatedOutputNotes: [],
           displayMessage,
           ...(reclaimed ? { secondaryAccountId: undefined } : sender ? { secondaryAccountId: sender } : {}),

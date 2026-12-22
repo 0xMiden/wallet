@@ -17,7 +17,14 @@ import { b64ToU8, u8ToB64 } from 'lib/shared/helpers';
 
 import { withTimeout } from './discover';
 import { getBech32AddressFromAccountId } from '../sdk/helpers';
-import { assertWasmHoldCurrent, yieldWasmClientLock, type WasmLockHold } from '../sdk/miden-client';
+import {
+  assertWasmHoldCurrent,
+  getCurrentWasmLockHold,
+  retireWasmClientForCaughtTrap,
+  retireWasmClientForUnheldTrap,
+  yieldWasmClientLock,
+  type WasmLockHold
+} from '../sdk/miden-client';
 import { isWasmTrap, rethrowTrapOrKill } from '../sdk/sdk-error-code';
 
 export const GUARDIAN_STATUS_TIMEOUT_MS = 5_000;
@@ -152,6 +159,31 @@ export interface SummaryOutputInfo {
 
 export function isGuardianExecutionInDoubt(error: unknown): error is GuardianExecutionInDoubtError {
   return error instanceof GuardianExecutionInDoubtError;
+}
+
+export function isConclusiveGuardianExecutionRefusal(error: unknown): boolean {
+  if (error instanceof GuardianHttpError) {
+    return error.rawCode !== null && error.status >= 400 && error.status < 500 && error.code !== 'execution_busy';
+  }
+  if (error instanceof GuardianExecutionRefusedError) {
+    return error.code !== 'execution_busy' && error.code !== 'GUARDIAN_EXECUTION_BUSY' && !error.retryable;
+  }
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    'name' in error &&
+    (error.name === 'ProposalNotHeldLocallyError' || error.name === 'LocalExecutionRequiredError')
+  );
+}
+
+function retireTrapForCurrentContext(error: unknown): void {
+  if (!isWasmTrap(error)) return;
+  const hold = getCurrentWasmLockHold();
+  if (hold !== null) {
+    retireWasmClientForCaughtTrap(hold, error);
+  } else if (typeof retireWasmClientForUnheldTrap === 'function') {
+    retireWasmClientForUnheldTrap(error);
+  }
 }
 
 export function isGuardianExecutionNotFound(error: unknown): boolean {
@@ -314,6 +346,7 @@ export function extractSummaryOutputInfo(txSummaryBase64: string): SummaryOutput
     };
   } catch (error) {
     skipFree = isWasmTrap(error);
+    retireTrapForCurrentContext(error);
     rethrowTrapOrKill(error);
     return { outputNoteIds: [] };
   } finally {
@@ -338,6 +371,7 @@ export function inspectNoteFileBytes(noteFileBytes: Uint8Array): { noteB64?: str
     };
   } catch (error) {
     skipFree = isWasmTrap(error);
+    retireTrapForCurrentContext(error);
     rethrowTrapOrKill(error);
     return { authenticated: false };
   } finally {

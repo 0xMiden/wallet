@@ -533,7 +533,8 @@ const sweepRow = async (row: ITransaction, at: number, pass: PassState): Promise
   if (after.retry.length > 0 || repeatStep) nextRelayAt = now + retryDelayFor(attempts);
   else if (verifyPushes < VERIFY_DELAYS_SECONDS.length) nextRelayAt = now + VERIFY_DELAYS_SECONDS[verifyPushes]!;
   const pushesFinished =
-    retryBoundsPassed(updated, attempts, at) || (after.retry.length === 0 && verifyPushes >= VERIFY_DELAYS_SECONDS.length);
+    retryBoundsPassed(updated, attempts, at) ||
+    (after.retry.length === 0 && verifyPushes >= VERIFY_DELAYS_SECONDS.length);
   await writeOwed(row.id, targets.owed, tx => {
     tx.relayAttempts = attempts;
     tx.nextRelayAt = nextRelayAt;

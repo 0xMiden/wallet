@@ -638,38 +638,32 @@ describe('MultisigService', () => {
       expect(proposal).toEqual({ kind: 'consume' });
     });
 
-    it('createSendProposal and createConsumeNotesProposal with selfExecuted use self_executed multisig', async () => {
+    it('createSendProposal and createConsumeNotesProposal with selfExecuted toggle executionMode without loading a second client', async () => {
+      const modesDuringCreate: Array<string | undefined> = [];
       const primaryMultisig = makeMultisig({
-        createP2idProposal: jest.fn(async () => ({
-          id: '0xprimary-send',
-          txSummary: '',
-          metadata: { proposalType: 'p2id' }
-        })),
-        createConsumeNotesProposal: jest.fn(async () => ({
-          id: '0xprimary-consume',
-          txSummary: '',
-          metadata: { proposalType: 'consume_notes' }
-        }))
+        executionMode: 'guardian_executable',
+        createP2idProposal: jest.fn(async function (this: { executionMode?: string }) {
+          modesDuringCreate.push(this.executionMode);
+          return {
+            id: '0xself-send',
+            txSummary: '',
+            metadata: { proposalType: 'p2id' }
+          };
+        }),
+        createConsumeNotesProposal: jest.fn(async function (this: { executionMode?: string }) {
+          modesDuringCreate.push(this.executionMode);
+          return {
+            id: '0xself-consume',
+            txSummary: '',
+            metadata: { proposalType: 'consume_notes' }
+          };
+        })
       });
-      const selfMultisig = makeMultisig({
-        createP2idProposal: jest.fn(async () => ({
-          id: '0xself-send',
-          txSummary: '',
-          metadata: { proposalType: 'p2id' }
-        })),
-        createConsumeNotesProposal: jest.fn(async () => ({
-          id: '0xself-consume',
-          txSummary: '',
-          metadata: { proposalType: 'consume_notes' }
-        }))
-      });
-      multisigClientConfig.load.mockResolvedValueOnce(selfMultisig);
-      const testSigner = new WalletSigner('pub', '0xcommit', async () => 'sig');
       const service = new MultisigService(
         primaryMultisig as never,
         {} as never,
         'https://x',
-        testSigner,
+        new WalletSigner('pub', '0xcommit', async () => 'sig'),
         'guardian_executable'
       );
 
@@ -678,12 +672,13 @@ describe('MultisigService', () => {
       });
       const consumeProp = await service.createConsumeNotesProposal(['n1'], undefined, { selfExecuted: true });
 
-      expect(primaryMultisig.createP2idProposal).not.toHaveBeenCalled();
-      expect(primaryMultisig.createConsumeNotesProposal).not.toHaveBeenCalled();
-      expect(selfMultisig.createP2idProposal).toHaveBeenCalledWith('sdk(rec)', 'sdk(fauc)', 1000n, {
+      expect(multisigClientConfig.load).not.toHaveBeenCalled();
+      expect(modesDuringCreate).toEqual(['self_executed', 'self_executed']);
+      expect((primaryMultisig as { executionMode?: string }).executionMode).toBe('guardian_executable');
+      expect(primaryMultisig.createP2idProposal).toHaveBeenCalledWith('sdk(rec)', 'sdk(fauc)', 1000n, {
         noteType: 'Private'
       });
-      expect(selfMultisig.createConsumeNotesProposal).toHaveBeenCalledWith(['n1']);
+      expect(primaryMultisig.createConsumeNotesProposal).toHaveBeenCalledWith(['n1']);
       expect(service.canExecuteViaGuardian(sendProp)).toBe(false);
       expect(service.canExecuteViaGuardian(consumeProp)).toBe(false);
     });
@@ -3830,8 +3825,6 @@ describe('MultisigService', () => {
           metadata: { proposalType: 'p2id' }
         }))
       });
-      const selfMultisig = makeMultisig();
-      multisigClientConfig.load.mockResolvedValueOnce(selfMultisig);
       const service = new MultisigService(
         oldMultisig as never,
         {} as never,
@@ -3841,8 +3834,6 @@ describe('MultisigService', () => {
       );
       const oldProposal = await service.createSendProposal('rec', 'fauc', 100n, 'Public' as never);
       expect(service.canExecuteViaGuardian(oldProposal)).toBe(true);
-      await service.createSendProposal('rec', 'fauc', 100n, 'Public' as never, { selfExecuted: true });
-      expect(multisigClientConfig.load).toHaveBeenCalledTimes(1);
 
       // Switch 0.22 -> 0.20 (self_executed)
       mockGetAccount.mockResolvedValueOnce(postSwitchAccount());
@@ -3861,11 +3852,7 @@ describe('MultisigService', () => {
         await service.finalizeGuardianSwitch('https://new-022');
         expect(service.executionMode).toBe('guardian_executable');
         expect((oldMultisig as { executionMode?: string }).executionMode).toBe('guardian_executable');
-
-        // Cached selfExecutedMultisigPromise must have been cleared on switch
-        multisigClientConfig.load.mockResolvedValueOnce(selfMultisig);
-        await service.createSendProposal('rec', 'fauc', 100n, 'Public' as never, { selfExecuted: true });
-        expect(multisigClientConfig.load).toHaveBeenCalledTimes(2);
+        expect(multisigClientConfig.load).not.toHaveBeenCalled();
       } finally {
         guardianConfig.getStatus = undefined;
       }

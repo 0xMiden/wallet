@@ -4,6 +4,7 @@ import { signalTransactionCompleted } from 'lib/backup/adopt-signal';
 import { deleteEphemeralClaimSecret } from 'lib/miden/claim-links/ephemeral-secrets';
 import { readTransactionIndexChunks, statusIndexSpecs } from 'lib/miden/db/index-query';
 import { isGuardianWriteDiscardedError } from 'lib/miden/guardian/direct-switch';
+import { GuardianExecutionFailedError, isGuardianExecutionInDoubt } from 'lib/miden/guardian/execution';
 import { isProofFreshnessUnknownError, isStaleProofError } from 'lib/miden/guardian/proof-freshness';
 import { getGuardianCandidate, recordGuardianCandidate } from 'lib/miden/guardian/serialize';
 import { ESTIMATED_MS_PER_BLOCK } from 'lib/miden/helpers';
@@ -1013,6 +1014,17 @@ export const cancelTransactionAfterPipelineStopped = async (tx: Transaction, err
   if (isIndefiniteSubmitOutcomeError(error) && canAwaitVerdict(tx)) {
     await markTransactionUnconfirmed(tx, error, originAttemptId);
     return;
+  }
+  const uncertainGuardianExecution =
+    isGuardianExecutionInDoubt(error) || (error instanceof GuardianExecutionFailedError && !error.rolledBack);
+  if (uncertainGuardianExecution) {
+    if (tx.type === 'send') {
+      await markMayHaveSubmitted(tx.id);
+    }
+    if (canAwaitVerdict(tx)) {
+      await markTransactionUnconfirmed(tx, error, originAttemptId);
+      return;
+    }
   }
   // A lock-recovery eviction (issue #775) is treated like an offscreen
   // wedge-kill: the pipeline was ABANDONED, not stopped — it may still reach

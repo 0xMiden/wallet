@@ -1232,7 +1232,8 @@ async function processRequest(req: WalletRequest, _port: Runtime.Port): Promise<
             tx =>
               tx.delegatedNoteFileBytes instanceof Uint8Array &&
               Array.isArray(tx.outputNoteIds) &&
-              tx.outputNoteIds.some(id => normalizedCommitment(id) === targetNoteId)
+              tx.outputNoteIds.length === 1 &&
+              normalizedCommitment(tx.outputNoteIds[0]!) === targetNoteId
           )
           .first();
         if (!fallbackRow?.delegatedNoteFileBytes) throw exportError;

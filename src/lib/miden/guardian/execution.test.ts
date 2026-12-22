@@ -13,6 +13,7 @@ import {
   fetchGuardianExecutionEnabled,
   GuardianExecutionFailedError,
   inspectNoteFileBytes,
+  isConclusiveGuardianExecutionRefusal,
   isGuardianExecutionBusyInDoubt,
   isGuardianExecutionInDoubt,
   isGuardianExecutionNotFound,
@@ -67,7 +68,8 @@ jest.mock('../sdk/miden-client', () => ({
   }),
   assertWasmHoldCurrent: jest.fn(),
   getCurrentWasmLockHold: jest.fn(() => (lockHeld ? activeHold : null)),
-  retireWasmClientForCaughtTrap: jest.fn()
+  retireWasmClientForCaughtTrap: jest.fn(),
+  retireWasmClientForUnheldTrap: jest.fn()
 }));
 
 jest.mock('lib/miden/activity/fee-notes', () => ({
@@ -224,6 +226,21 @@ describe('in-doubt and not-found classifiers', () => {
     expect(isGuardianExecutionNotFound({ code: 'execution_not_found' })).toBe(true);
     expect(isGuardianExecutionNotFound({ rawCode: 'GUARDIAN_EXECUTION_NOT_FOUND' })).toBe(true);
     expect(isGuardianExecutionNotFound({ code: 'execution_conflict' })).toBe(false);
+    expect(
+      isConclusiveGuardianExecutionRefusal(
+        new GuardianExecutionRefusedError({
+          code: 'execution_not_enabled',
+          rawCode: 'GUARDIAN_EXECUTION_NOT_ENABLED',
+          userMessage: 'disabled',
+          retryable: false
+        } as never)
+      )
+    ).toBe(true);
+    expect(isConclusiveGuardianExecutionRefusal(busyCause)).toBe(false);
+    expect(isConclusiveGuardianExecutionRefusal(new Error('network drop'))).toBe(false);
+    const notHeld = new Error('not held');
+    notHeld.name = 'ProposalNotHeldLocallyError';
+    expect(isConclusiveGuardianExecutionRefusal(notHeld)).toBe(true);
   });
 });
 
@@ -516,7 +533,20 @@ describe('MultisigService.executeViaGuardian', () => {
     expect(lockEvents).toContain('discardFailedExecution:lock=true');
   });
 
-  it('skips summary.free() when splitExecutedOutputNotes throws a WASM trap', () => {
+  it('recovers from non-conclusive requestGuardianExecution failure even when pendingTransactionId is null', async () => {
+    const netError = new Error('connection reset');
+    const { service, multisig } = makeService({
+      requestGuardianExecution: jest.fn(async () => {
+        throw netError;
+      }),
+      pendingExecutionTransactionId: jest.fn(async () => null)
+    });
+    const res = await service.executeViaGuardian(makeProposal('p2id'));
+    expect(res.execution.state).toBe('committed');
+    expect(multisig.waitForGuardianExecution).toHaveBeenCalledWith('0xabc', undefined);
+  });
+
+  it('skips summary.free() and retires unheld client when splitExecutedOutputNotes throws a WASM trap', () => {
     const free = jest.fn();
     mockTransactionSummaryDeserialize.mockReturnValueOnce({ free });
     (splitExecutedOutputNotes as jest.Mock).mockImplementationOnce(() => {
@@ -524,6 +554,7 @@ describe('MultisigService.executeViaGuardian', () => {
     });
     expect(() => extractSummaryOutputInfo('AQID')).toThrow(WebAssembly.RuntimeError);
     expect(free).not.toHaveBeenCalled();
+    expect(jest.requireMock('../sdk/miden-client').retireWasmClientForUnheldTrap).toHaveBeenCalledTimes(1);
   });
 
   it('inspectNoteFileBytes distinguishes authenticated NoteFiles from proofless ones', () => {
