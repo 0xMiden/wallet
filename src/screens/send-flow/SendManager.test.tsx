@@ -123,8 +123,6 @@ const useAccountMock = jest.fn(() => ({ publicKey: 'me-pk' }) as any);
 const useAllAccountsMock = jest.fn(() => [] as any[]);
 const useAllBalancesMock = jest.fn((_address?: string): { data: any; isLoading?: boolean } => ({ data: undefined }));
 let mockBalancesLoading = false;
-let mockHiddenTokensLoaded = true;
-let mockHiddenTokenIds = new Set<string>();
 let mockRpcUrl = 'https://testnet.example';
 const nameRegistryScope = () => JSON.stringify([getEffectiveNetworkName(), mockRpcUrl]);
 const useAllTokensBaseMetadataMock = jest.fn(() => ({}) as any);
@@ -574,9 +572,6 @@ jest.mock('lib/miden/front', () => ({
 jest.mock('lib/miden/front/claimable-notes', () => ({
   useClaimableNotes: () => ({ data: undefined, isLoading: false })
 }));
-jest.mock('app/hooks/useHiddenTokens', () => ({
-  useHiddenTokens: () => ({ loaded: mockHiddenTokensLoaded, isHidden: (id: string) => mockHiddenTokenIds.has(id) })
-}));
 jest.mock('lib/miden-chain/effective-endpoints', () => {
   const listeners = new Set<() => void>();
   return {
@@ -738,8 +733,6 @@ beforeEach(() => {
   useAllAccountsMock.mockReturnValue([]);
   mockBaseFee = 0;
   mockBalancesLoading = false;
-  mockHiddenTokensLoaded = true;
-  mockHiddenTokenIds = new Set();
   mockRpcUrl = 'https://testnet.example';
   mockNativeId = 'MIDEN-ID';
   useAllBalancesMock.mockReturnValue({ data: undefined });
@@ -3067,84 +3060,39 @@ describe('token preselection', () => {
     expect(screen.getByTestId('sa-token')).toHaveTextContent('no-token');
   });
 
-  it('selects the only sendable token when there is no tokenId', () => {
+  it('selects nothing when there is no tokenId', () => {
     mockSearch = '';
     mockCardStack = [{ name: SendFlowStep.SelectAmount }];
     useAllBalancesMock.mockReturnValue({ data: balanceData });
     renderFlow();
-    expect(screen.getByTestId('sa-token')).toHaveTextContent('TKN');
+    expect(screen.getByTestId('sa-token')).toHaveTextContent('no-token');
   });
 });
 
-describe('single sendable token default', () => {
+describe('no token until one is chosen', () => {
   const native = { tokenId: 'MIDEN-ID', metadata: { symbol: 'MIDEN', decimals: 6 }, balance: 10 };
   const other = { tokenId: 'OTHER', metadata: { symbol: 'OTHER', decimals: 6 }, balance: 20 };
+
+  const pickOther = () => {
+    mockSelectedToken = { id: 'OTHER', name: 'OTHER', decimals: 6, balance: 20, fiatPrice: 0, scaleIsKnown: true };
+    fireEvent.click(screen.getByTestId('td-select'));
+    fireEvent.change(screen.getByTestId('sa-input'), { target: { value: '2' } });
+  };
 
   beforeEach(() => {
     mockCardStack = [{ name: SendFlowStep.SelectAmount }];
   });
 
-  it('fills only the token and leaves amount, navigation and the picker under user control', () => {
-    useAllBalancesMock.mockReturnValue({ data: [native] });
+  it.each([{ rows: [] }, { rows: [native] }, { rows: [native, other] }])('starts without one for $rows', ({ rows }) => {
+    useAllBalancesMock.mockReturnValue({ data: rows });
     renderFlow();
-    expect(screen.getByTestId('sa-token-id')).toHaveTextContent(/^MIDEN-ID$/);
-    expect(screen.getByTestId('sa-amount')).toBeEmptyDOMElement();
+    expect(screen.getByTestId('sa-token')).toHaveTextContent('no-token');
     expect(screen.getByTestId('sa-valid')).toHaveTextContent('false');
-    expect(navigateMock).not.toHaveBeenCalled();
-    expect(navigateToMock).not.toHaveBeenCalled();
     fireEvent.click(screen.getByTestId('sa-selecttoken'));
     expect(screen.getByTestId('td-open')).toHaveTextContent('true');
   });
 
-  it.each([{ rows: [] }, { rows: [{ ...native, balance: 0 }] }, { rows: [native, other] }])(
-    'leaves no default for $rows',
-    ({ rows }) => {
-      useAllBalancesMock.mockReturnValue({ data: rows });
-      renderFlow();
-      expect(screen.getByTestId('sa-token')).toHaveTextContent('no-token');
-    }
-  );
-
-  it('waits for balance loading and then selects from the resolved snapshot', () => {
-    mockBalancesLoading = true;
-    useAllBalancesMock.mockReturnValue({ data: [native] });
-    const { rerender } = renderFlow();
-    expect(screen.getByTestId('sa-token')).toHaveTextContent('no-token');
-    mockBalancesLoading = false;
-    rerender(<SendFlow isLoading={false} />);
-    expect(screen.getByTestId('sa-token-id')).toHaveTextContent(/^MIDEN-ID$/);
-  });
-
-  it('waits for wallet and hidden-token loading, and excludes hidden tokens', () => {
-    mockHiddenTokensLoaded = false;
-    mockHiddenTokenIds = new Set(['OTHER']);
-    useAllBalancesMock.mockReturnValue({ data: [native, other] });
-    const { rerender } = renderFlow(true);
-    expect(screen.getByTestId('sa-token')).toHaveTextContent('no-token');
-    mockHiddenTokensLoaded = true;
-    rerender(<SendFlow isLoading={true} />);
-    expect(screen.getByTestId('sa-token')).toHaveTextContent('no-token');
-    rerender(<SendFlow isLoading={false} />);
-    expect(screen.getByTestId('sa-token-id')).toHaveTextContent(/^MIDEN-ID$/);
-  });
-
-  it('does not default an unknown scale, then selects once its metadata resolves', () => {
-    useAllBalancesMock.mockReturnValue({ data: [{ ...other, metadata: { ...other.metadata, scaleIsUnknown: true } }] });
-    const { rerender } = renderFlow();
-    expect(screen.getByTestId('sa-token')).toHaveTextContent('no-token');
-    useAllBalancesMock.mockReturnValue({ data: [other] });
-    rerender(<SendFlow isLoading={false} />);
-    expect(screen.getByTestId('sa-token-id')).toHaveTextContent(/^OTHER$/);
-  });
-
-  it('excludes a native balance held entirely by the fee reserve', () => {
-    mockBaseFee = 1_000_000;
-    useAllBalancesMock.mockReturnValue({ data: [native, other] });
-    renderFlow();
-    expect(screen.getByTestId('sa-token-id')).toHaveTextContent(/^OTHER$/);
-  });
-
-  it('leaves no default when the account cannot pay the known fee', () => {
+  it('still says when the account cannot pay the known fee', () => {
     mockBaseFee = 1_000_000;
     useAllBalancesMock.mockReturnValue({ data: [{ ...native, balance: 0 }, other] });
     renderFlow();
@@ -3152,180 +3100,36 @@ describe('single sendable token default', () => {
     expect(screen.getByTestId('sa-error')).toHaveTextContent('insufficientFeeAsset');
   });
 
-  it('keeps a manual choice across later balance and price refreshes', () => {
-    useAllBalancesMock.mockReturnValue({ data: [native] });
-    const { rerender } = renderFlow();
-    mockSelectedToken = { id: 'OTHER', name: 'OTHER', decimals: 6, balance: 20, fiatPrice: 0, scaleIsKnown: true };
-    fireEvent.click(screen.getByTestId('td-select'));
+  it('keeps a choice across later balance refreshes', () => {
     useAllBalancesMock.mockReturnValue({ data: [native, other] });
+    const { rerender } = renderFlow();
+    pickOther();
+    useAllBalancesMock.mockReturnValue({ data: [native, { ...other, balance: 21 }] });
     rerender(<SendFlow isLoading={false} />);
     expect(screen.getByTestId('sa-token-id')).toHaveTextContent(/^OTHER$/);
+    expect(screen.getByTestId('sa-amount')).toHaveTextContent('2');
   });
 
-  it('keeps an existing default when another funded token arrives', () => {
-    useAllBalancesMock.mockReturnValue({ data: [native] });
-    const { rerender } = renderFlow();
+  it.each([
+    ['account', () => useAccountMock.mockReturnValue({ publicKey: 'new-account' })],
+    ['network', () => (mockRpcUrl = 'https://devnet.example')]
+  ])('drops the choice and its amount when the %s changes, and picks no other', (_what, change) => {
     useAllBalancesMock.mockReturnValue({ data: [native, other] });
-    rerender(<SendFlow isLoading={false} />);
-    expect(screen.getByTestId('sa-token-id')).toHaveTextContent(/^MIDEN-ID$/);
-  });
-
-  it('clears an exhausted automatic token and waits when no candidate remains', () => {
-    useAllBalancesMock.mockReturnValue({ data: [native] });
     const { rerender } = renderFlow();
-    fireEvent.change(screen.getByTestId('sa-input'), { target: { value: '2' } });
-    useAllBalancesMock.mockReturnValue({ data: [{ ...native, balance: 0 }] });
-    rerender(<SendFlow isLoading={false} />);
-    expect(screen.getByTestId('sa-token')).toHaveTextContent('no-token');
-    expect(screen.getByTestId('sa-amount')).toBeEmptyDOMElement();
-  });
+    pickOther();
+    expect(screen.getByTestId('sa-token-id')).toHaveTextContent(/^OTHER$/);
 
-  it('keeps an automatic token and its amount when only the bridge config changes', () => {
-    useAllBalancesMock.mockReturnValue({ data: [native] });
-    const { rerender } = renderFlow();
-    pickEvmRecipient();
-    expect(screen.getByTestId('sa-token-id')).toHaveTextContent(/^MIDEN-ID$/);
-    fireEvent.change(screen.getByTestId('sa-input'), { target: { value: '2' } });
-    // A failed read in a new derivation, with the destination unchanged.
-    mockUnsupportedSendTokens.add(native.tokenId);
-    mockSendNetwork = 'testnet';
-    try {
-      rerender(<SendFlow isLoading={false} />);
-      expect(screen.getByTestId('sa-token-id')).toHaveTextContent(/^MIDEN-ID$/);
-      expect(screen.getByTestId('sa-amount')).toHaveTextContent('2');
-    } finally {
-      mockSendNetwork = 'devnet';
-    }
-  });
-
-  it('resets token and amount on an account change and waits for its balances', () => {
-    useAllBalancesMock.mockReturnValue({ data: [native] });
-    const { rerender } = renderFlow();
-    fireEvent.change(screen.getByTestId('sa-input'), { target: { value: '2' } });
-    useAccountMock.mockReturnValue({ publicKey: 'new-account' });
+    change();
     mockBalancesLoading = true;
     useAllBalancesMock.mockReturnValue({ data: undefined });
     rerender(<SendFlow isLoading={false} />);
     expect(screen.getByTestId('sa-token')).toHaveTextContent('no-token');
     expect(screen.getByTestId('sa-amount')).toBeEmptyDOMElement();
+
     mockBalancesLoading = false;
     useAllBalancesMock.mockReturnValue({ data: [other] });
-    rerender(<SendFlow isLoading={false} />);
-    expect(screen.getByTestId('sa-token-id')).toHaveTextContent(/^OTHER$/);
-  });
-
-  it('resets on an effective network change and does not reuse the old balance snapshot', () => {
-    useAllBalancesMock.mockReturnValue({ data: [native] });
-    const { rerender } = renderFlow();
-    fireEvent.change(screen.getByTestId('sa-input'), { target: { value: '2' } });
-    mockRpcUrl = 'https://devnet.example';
-    // The save that changed the network dropped every cached balance.
-    mockBalancesLoading = true;
-    useAllBalancesMock.mockReturnValue({ data: undefined });
     rerender(<SendFlow isLoading={false} />);
     expect(screen.getByTestId('sa-token')).toHaveTextContent('no-token');
-    expect(screen.getByTestId('sa-amount')).toBeEmptyDOMElement();
-    mockBalancesLoading = false;
-    useAllBalancesMock.mockReturnValue({ data: [other] });
-    rerender(<SendFlow isLoading={false} />);
-    expect(screen.getByTestId('sa-token-id')).toHaveTextContent(/^OTHER$/);
-  });
-
-  it('waits for a new snapshot when the account and the network change in the same render', () => {
-    useAllBalancesMock.mockReturnValue({ data: [native] });
-    const { rerender } = renderFlow();
-    useAccountMock.mockReturnValue({ publicKey: 'new-account' });
-    mockRpcUrl = 'https://devnet.example';
-    // The save that changed the network dropped every cached balance, the new account's too.
-    mockBalancesLoading = true;
-    useAllBalancesMock.mockReturnValue({ data: undefined });
-    rerender(<SendFlow isLoading={false} />);
-    expect(screen.getByTestId('sa-token')).toHaveTextContent('no-token');
-    mockBalancesLoading = false;
-    useAllBalancesMock.mockReturnValue({ data: [other] });
-    rerender(<SendFlow isLoading={false} />);
-    expect(screen.getByTestId('sa-token-id')).toHaveTextContent(/^OTHER$/);
-  });
-
-  it('selects only a destination-compatible token after the network changes', () => {
-    mockUsdcxTokenId = 'OTHER';
-    mockCardStack = [{ name: SendFlowStep.SelectRecipient }];
-    useAllBalancesMock.mockReturnValue({ data: [native, other] });
-    const { rerender } = renderFlow();
-    fireEvent.change(screen.getByTestId('sr-input'), { target: { value: '0xrecip' } });
-    fireEvent.click(screen.getByTestId('sr-network-arc-testnet'));
-    mockCardStack = [{ name: SendFlowStep.SelectAmount }];
-    rerender(<SendFlow isLoading={false} />);
-    expect(screen.getByTestId('sa-token-id')).toHaveTextContent(/^OTHER$/);
-  });
-
-  describe('with the real balance hook', () => {
-    const { useAllBalances } = jest.requireActual<typeof import('lib/miden/front/balance')>('lib/miden/front/balance');
-    const store = realWalletStore();
-    const noMetadata = {};
-    const land = (address: string, rows: any[]) =>
-      store.setState(state => ({
-        balances: { ...state.balances, [address]: rows },
-        balancesLoading: { ...state.balancesLoading, [address]: false },
-        balancesLastFetched: { ...state.balancesLastFetched, [address]: Date.now() }
-      }));
-    let consoleErrorSpy: jest.SpyInstance;
-
-    beforeEach(() => {
-      store.setState({ balances: {}, balancesLoading: {}, balancesLastFetched: {} });
-      land('me-pk', [native]);
-      useAllBalancesMock.mockImplementation((address = '') => useAllBalances(address, noMetadata));
-      // React only warns about an effect that re-renders forever, and the loop never ends; failing on the warning does.
-      const consoleError = console.error;
-      consoleErrorSpy = jest.spyOn(console, 'error').mockImplementation((...args: unknown[]) => {
-        if (String(args[0]).includes('Maximum update depth exceeded')) throw new Error(String(args[0]));
-        consoleError(...args);
-      });
-    });
-
-    afterEach(() => consoleErrorSpy.mockRestore());
-
-    it('settles after switching to an account with no cached balances', () => {
-      const { rerender } = renderFlow();
-      expect(screen.getByTestId('sa-token-id')).toHaveTextContent(/^MIDEN-ID$/);
-      useAccountMock.mockReturnValue({ publicKey: 'uncached-pk' });
-      rerender(<SendFlow isLoading={false} />);
-      expect(screen.getByTestId('sa-token')).toHaveTextContent('no-token');
-      expect(screen.getByTestId('sa-amount')).toBeEmptyDOMElement();
-    });
-
-    describe('after a network change drops the cached balances', () => {
-      const fresh = { tokenId: 'FRESH', metadata: { symbol: 'FRESH', decimals: 6 }, balance: 3 };
-      // What a Developer Settings save does in this realm.
-      const saveNewNetwork = () => {
-        mockRpcUrl = 'https://devnet.example';
-        store.getState().clearBalances();
-      };
-
-      beforeEach(() => land('other-pk', [other]));
-
-      it('chooses no token for an account whose rows were cached before the change until its new snapshot lands', () => {
-        const { rerender } = renderFlow();
-        expect(screen.getByTestId('sa-token-id')).toHaveTextContent(/^MIDEN-ID$/);
-        saveNewNetwork();
-        rerender(<SendFlow isLoading={false} />);
-        useAccountMock.mockReturnValue({ publicKey: 'other-pk' });
-        rerender(<SendFlow isLoading={false} />);
-        expect(screen.getByTestId('sa-token')).toHaveTextContent('no-token');
-        land('other-pk', [fresh]);
-        rerender(<SendFlow isLoading={false} />);
-        expect(screen.getByTestId('sa-token-id')).toHaveTextContent(/^FRESH$/);
-      });
-
-      it('chooses no token in a Send screen mounted after the change until a new snapshot lands', () => {
-        saveNewNetwork();
-        const { rerender } = renderFlow();
-        expect(screen.getByTestId('sa-token')).toHaveTextContent('no-token');
-        land('me-pk', [fresh]);
-        rerender(<SendFlow isLoading={false} />);
-        expect(screen.getByTestId('sa-token-id')).toHaveTextContent(/^FRESH$/);
-      });
-    });
   });
 });
 

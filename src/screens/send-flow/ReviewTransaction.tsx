@@ -24,6 +24,7 @@ import { formatMoneyAmount } from 'app/templates/history/transactionUtils';
 import { Button, ButtonVariant } from 'components/Button';
 import { FeatureUnavailableNotice, isFeatureBlocked } from 'components/FeatureUnavailable';
 import { useFlowPresentation } from 'components/flow/FlowPresentation';
+import { useCarryPage } from 'components/flow/useCarry';
 import { NetworkLogo } from 'components/NetworkChip';
 import { NetworkModeBanner } from 'components/NetworkModeBanner';
 import { SpendingLimitChallenge, SpendingLimitChallengeProps } from 'components/SpendingLimitChallenge';
@@ -599,6 +600,8 @@ export const ReviewTransaction: React.FC = () => {
   // header's summary keeps the current choice in view while it is closed.
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const reveal = usePreset('reveal');
+  const carryRef = useRef<HTMLDivElement>(null);
+  useCarryPage(carryRef);
   const fade = usePreset('fade');
 
   // E2E-only hook: the harness drives the transfer type without opening the
@@ -1834,7 +1837,7 @@ export const ReviewTransaction: React.FC = () => {
       </>
     ) : null;
     return (
-      <div className={command ? 'flex flex-col' : 'flex h-full min-h-0 flex-col bg-app-bg'}>
+      <div ref={carryRef} className={command ? 'flex flex-col' : 'flex h-full min-h-0 flex-col bg-app-bg'}>
         <NetworkModeBanner />
         <ReviewLayout
           title={t('reviewDetails')}
@@ -1954,17 +1957,31 @@ export const ReviewTransaction: React.FC = () => {
           <Hero
             data-testid="review-amount"
             className="mt-3"
-            visual={<TokenLogo faucetId={tokenId} size="2xl" />}
-            value={<TokenAmount amount={amount} symbol={tokenLabel} formatting="exact" />}
+            visual={
+              <span className="flex" data-carry-grow="">
+                <TokenLogo faucetId={tokenId} size="2xl" />
+              </span>
+            }
+            value={
+              <TokenAmount
+                amount={amount}
+                symbol={tokenLabel}
+                formatting="exact"
+                data-carry="amount"
+                data-carry-lead=""
+              />
+            }
             subtitle={
               token?.scaleIsKnown && (
-                <TokenUsdValue
-                  amount={amount}
-                  decimals={token.decimals}
-                  faucetId={token.id}
-                  symbol={token.name}
-                  className="font-heading text-base leading-[22px] font-bold text-muted"
-                />
+                <span data-carry="fiat">
+                  <TokenUsdValue
+                    amount={amount}
+                    decimals={token.decimals}
+                    faucetId={token.id}
+                    symbol={token.name}
+                    className="font-heading text-base leading-[22px] font-bold text-muted"
+                  />
+                </span>
               )
             }
           />

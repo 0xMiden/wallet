@@ -1,0 +1,257 @@
+import { durations, easings, springKeyframes, springs } from 'lib/animation';
+
+/**
+ * Carries a flow's values from one screen to the next: the recipient moves up into the amount step's
+ * header, the amount shrinks into the review's hero, and back again, while the rest of the screen fades.
+ *
+ * A screen marks a value with `data-carry="<name>"`; two screens that mark the same name share it. A
+ * value whose text differs between them is not carried (it fades like the rest), except out of or into
+ * a text field, which may hold the long form of what the other screen shows short. `data-carry-lead`
+ * carries only the text before the first space (an amount), and its rest (the unit) fades beside it.
+ *
+ * What moves is a copy on a layer of its own; the real elements are hidden until it lands, so taps,
+ * focus and screen readers only ever meet the real screen.
+ */
+
+interface CarriedValue {
+  name: string;
+  el: HTMLElement;
+  /** Null for a text field: the other side's text is drawn there. */
+  text: string | null;
+  tail: string;
+  /** The text's left edge, centre and middle, in viewport px. */
+  left: number;
+  centerX: number;
+  centerY: number;
+  fontSize: number;
+  letterSpacing: number;
+  fontFamily: string;
+  fontWeight: string;
+  color: string;
+}
+
+export type CarrySnapshot = CarriedValue[];
+
+const FADE_OUT_MS = 120;
+const px = (value: string): number => parseFloat(value) || 0;
+
+// The element that sets the text's style: a wrapper with one element in it leaves that to its child.
+function styledElement(el: HTMLElement): Element {
+  let styled: Element = el;
+  while (styled.childNodes.length === 1 && styled.firstElementChild) styled = styled.firstElementChild;
+  return styled;
+}
+
+function read(el: HTMLElement): CarriedValue | null {
+  const style = getComputedStyle(styledElement(el));
+  const name = el.dataset.carry;
+  if (!name || style.visibility === 'hidden') return null;
+  const fontSize = px(style.fontSize);
+  const base = {
+    name,
+    el,
+    fontSize,
+    letterSpacing: px(style.letterSpacing),
+    fontFamily: style.fontFamily,
+    fontWeight: style.fontWeight,
+    color: style.color
+  };
+  if (el instanceof HTMLTextAreaElement) {
+    if (!el.value) return null;
+    const box = el.getBoundingClientRect();
+    const left = box.left + px(style.paddingLeft);
+    const line = px(style.lineHeight) || fontSize * 1.2;
+    return { ...base, text: null, tail: '', left, centerX: left, centerY: box.top + px(style.paddingTop) + line / 2 };
+  }
+  const full = el.textContent ?? '';
+  const range = document.createRange();
+  range.selectNodeContents(el);
+  let text = full;
+  const node = el.firstChild;
+  const space = full.search(/\s/);
+  if (el.dataset.carryLead !== undefined && space > 0 && node instanceof Text && node.length >= space) {
+    text = full.slice(0, space);
+    range.setStart(node, 0);
+    range.setEnd(node, space);
+  }
+  const box = range.getBoundingClientRect();
+  // Nothing drawn, or wrapped onto a second line: a one-line copy would not match it.
+  if (!text || !box.width || box.height > fontSize * 2) return null;
+  return {
+    ...base,
+    text,
+    tail: full.slice(text.length),
+    left: box.left,
+    centerX: box.left + box.width / 2,
+    centerY: box.top + box.height / 2
+  };
+}
+
+/** Where every carried value of a screen is drawn right now. */
+export function snapshotCarried(root: HTMLElement): CarrySnapshot {
+  return Array.from(root.querySelectorAll<HTMLElement>('[data-carry]')).flatMap(el => read(el) ?? []);
+}
+
+let landCurrent: (() => void) | undefined;
+
+/** Ends the flight in progress, with every real element back in place. */
+export function landCarried(): void {
+  landCurrent?.();
+}
+
+/** Flies the values `from` had into the places `to` gives them. `ghost` is the leaving screen, fading out. */
+export function flyCarried(from: CarrySnapshot, to: HTMLElement, ghost?: HTMLElement): void {
+  landCarried();
+  if (typeof to.animate !== 'function') {
+    ghost?.remove();
+    return;
+  }
+  const layer = document.createElement('div');
+  layer.setAttribute('aria-hidden', 'true');
+  layer.dataset.carryLayer = '';
+  layer.style.cssText = 'position:fixed;inset:0;z-index:70;overflow:hidden;pointer-events:none';
+  const hidden: HTMLElement[] = [];
+  const animations: Animation[] = [];
+  const play = (el: Element, keyframes: Keyframe[], options: KeyframeAnimationOptions) => {
+    animations.push(el.animate(keyframes, { fill: 'both', ...options }));
+  };
+
+  if (ghost) {
+    layer.append(ghost);
+    play(ghost, [{ opacity: 1 }, { opacity: 0 }], { duration: FADE_OUT_MS, easing: 'ease-out' });
+  }
+
+  for (const end of snapshotCarried(to)) {
+    const start = from.find(value => value.name === end.name);
+    // The side that shows the value as text says how it is drawn; a field only gives its place.
+    const drawn = end.text === null ? start : end;
+    if (!start || !drawn || drawn.text === null) continue;
+    if (start.text !== null && end.text !== null && start.text !== end.text) continue;
+
+    // Drawn at the larger of its two sizes and only ever scaled down, so it stays sharp.
+    const size = Math.max(start.fontSize, end.fontSize);
+    const copy = document.createElement('span');
+    copy.textContent = drawn.text;
+    copy.style.cssText = 'position:absolute;left:0;top:0;white-space:pre;line-height:1;will-change:transform';
+    copy.style.fontFamily = drawn.fontFamily;
+    copy.style.fontWeight = drawn.fontWeight;
+    copy.style.fontSize = `${size}px`;
+    copy.style.letterSpacing = `${(drawn.letterSpacing * size) / drawn.fontSize}px`;
+    copy.style.color = drawn.color;
+    layer.append(copy);
+    if (!layer.isConnected) document.body.append(layer);
+
+    const box = copy.getBoundingClientRect();
+    const byLeft = start.text === null || end.text === null;
+    copy.style.transformOrigin = byLeft ? '0 50%' : '50% 50%';
+    const place = (value: CarriedValue) => ({
+      x: byLeft ? value.left : value.centerX - box.width / 2,
+      y: value.centerY - box.height / 2,
+      scale: value.fontSize / size
+    });
+    const a = place(start);
+    const b = place(end);
+    const mix = (p: number, x: number, y: number) => x + (y - x) * p;
+    const flight = springKeyframes(
+      springs.standard,
+      0,
+      1,
+      p => ({
+        transform: `translate(${mix(p, a.x, b.x)}px, ${mix(p, a.y, b.y)}px) scale(${mix(p, a.scale, b.scale)})`
+      }),
+      'scale'
+    );
+    if (!flight) {
+      copy.remove();
+      continue;
+    }
+    play(copy, flight.keyframes, { duration: flight.duration, easing: 'linear' });
+
+    const tail = end.tail || start.tail;
+    if (tail) {
+      const rest = document.createElement('span');
+      rest.textContent = tail;
+      rest.style.cssText = 'position:absolute;left:100%;top:0;white-space:pre';
+      copy.append(rest);
+      const shown = end.tail ? [0, 0, 1] : [1, 0, 0];
+      play(
+        rest,
+        shown.map((opacity, i) => ({ opacity, offset: i / 2 })),
+        { duration: flight.duration }
+      );
+    }
+    if (end.text === null) {
+      // Into a field: its full text comes up as the short one arrives over the same first letters.
+      play(end.el, [{ opacity: 0 }, { opacity: 0, offset: 0.4 }, { opacity: 1 }], { duration: flight.duration });
+      play(copy, [{ opacity: 1 }, { opacity: 1, offset: 0.4 }, { opacity: 0 }], { duration: flight.duration });
+    } else {
+      hidden.push(end.el);
+    }
+    if (start.el.isConnected && start.text !== null) hidden.push(start.el);
+  }
+  if (ghost && !layer.isConnected) document.body.append(layer);
+
+  // By opacity, not visibility: WebKit does not redraw a clipped (`truncate`) element whose visibility comes
+  // back, so the value stayed blank after the copy landed.
+  for (const el of hidden) el.style.opacity = '0';
+  for (const el of to.querySelectorAll<HTMLElement>('[data-carry-grow]')) {
+    play(
+      el,
+      [
+        { opacity: 0, transform: 'scale(0.6)' },
+        { opacity: 1, transform: 'scale(1)' }
+      ],
+      {
+        duration: durations.normal * 1000,
+        delay: 60,
+        easing: `cubic-bezier(${easings.easeOutCubic.join(',')})`
+      }
+    );
+  }
+
+  let landed = false;
+  const land = () => {
+    if (landed) return;
+    landed = true;
+    if (landCurrent === land) landCurrent = undefined;
+    for (const el of hidden) el.style.opacity = '';
+    for (const animation of animations) animation.cancel();
+    layer.remove();
+  };
+  landCurrent = land;
+  void Promise.all(animations.map(animation => animation.finished)).then(land, land);
+}
+
+/**
+ * A picture of a leaving screen, drawn exactly over it. It stands in from the moment the screen starts to
+ * leave, since the bars around a flow come and go with its steps and would move the real one first.
+ */
+export function ghostOf(root: HTMLElement): HTMLElement | null {
+  const box = root.getBoundingClientRect();
+  const copy = root.cloneNode(true);
+  if (!(copy instanceof HTMLElement) || !box.width) return null;
+  const fields = root.querySelectorAll('textarea');
+  copy.querySelectorAll('textarea').forEach((field, i) => (field.value = fields[i]?.value ?? ''));
+  const scrolled = root.querySelector('[data-home-pane-body]')?.scrollTop ?? 0;
+  const body = copy.querySelector<HTMLElement>('[data-home-pane-body]');
+  if (body && scrolled) body.style.transform = `translateY(${-scrolled}px)`;
+  for (const el of copy.querySelectorAll<HTMLElement>('[id], [data-testid]')) {
+    el.removeAttribute('id');
+    el.removeAttribute('data-testid');
+  }
+  copy.toggleAttribute('inert', true);
+  copy.setAttribute('aria-hidden', 'true');
+  copy.style.cssText += `;position:fixed;z-index:70;pointer-events:none;left:${box.left}px;top:${box.top}px;width:${box.width}px;height:${box.height}px`;
+  return copy;
+}
+
+/** Leaves out of the picture what the next screen carries on: the values in flight and the footer's button. */
+export function hideCarriedIn(ghost: HTMLElement, from: CarrySnapshot): void {
+  ghost.querySelectorAll<HTMLElement>('[data-flow-footer]').forEach(el => (el.style.visibility = 'hidden'));
+  ghost.querySelectorAll<HTMLElement>('[data-carry]').forEach(el => {
+    // A field keeps its long text, fading, under the short copy that leaves it.
+    if (!(el instanceof HTMLTextAreaElement) && from.some(value => value.name === el.dataset.carry)) {
+      el.style.visibility = 'hidden';
+    }
+  });
+}

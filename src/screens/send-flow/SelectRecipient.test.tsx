@@ -4,12 +4,18 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MotionConfig } from 'framer-motion';
 
 import { FlowPresentationProvider } from 'components/flow/FlowPresentation';
+import { isMobile } from 'lib/platform';
 import { reportUserVisibleError } from 'lib/telemetry/user-visible-error';
 import { Drawer, DrawerContent, DrawerTitle } from 'lib/ui/drawer';
 
 import type { BridgeNetwork } from './bridge-networks';
 import type { NetworkOption } from './NetworkField';
 import { SelectRecipient, SelectRecipientProps } from './SelectRecipient';
+
+jest.mock('lib/platform', () => {
+  const actual = jest.requireActual<typeof import('lib/platform')>('lib/platform');
+  return { ...actual, isMobile: jest.fn(actual.isMobile) };
+});
 
 jest.mock('lib/telemetry/user-visible-error', () => ({ reportUserVisibleError: jest.fn() }));
 
@@ -83,7 +89,7 @@ describe('SelectRecipient', () => {
     renderRecipient({ onScan: jest.fn() });
     const title = screen.getByRole('heading', { level: 1 });
     expect(title).toHaveClass('text-title-tab');
-    expect(screen.getByTestId('send-recipient-input')).toHaveClass('text-hero-name');
+    expect(screen.getByTestId('send-recipient-input')).toHaveClass('text-entry-address');
 
     // The row used to be a sideways scroller bleeding past the page margin, and the bleed let the
     // column be dragged out from under its own title. Scan QR code goes to a second line instead.
@@ -221,7 +227,7 @@ describe('SelectRecipient', () => {
       isValidAddress: true
     });
     expect(screen.getByTestId('send-recipient-input')).toHaveValue('alice.miden');
-    expect(screen.getByTestId('send-recipient-input')).toHaveClass('text-hero-name');
+    expect(screen.getByTestId('send-recipient-input')).toHaveClass('text-entry-address');
     expect(screen.queryByTestId('send-recipient-name')).not.toBeInTheDocument();
     expect(screen.getByTestId('send-resolved-address')).toHaveTextContent(MIDEN_ADDRESS);
   });
@@ -521,6 +527,16 @@ describe('SelectRecipient: clear (#503)', () => {
 
     expect(seen).toEqual(['']);
     expect(screen.getByTestId('send-recipient-input')).toHaveFocus();
+  });
+
+  it('leaves the keyboard down on a phone, where it would cover the recents clearing brings back', () => {
+    jest.mocked(isMobile).mockReturnValue(true);
+    renderRecipient({ address: MIDEN_ADDRESS });
+
+    fireEvent.click(screen.getByRole('button', { name: 'clear' }));
+
+    expect(screen.getByTestId('send-recipient-input')).not.toHaveFocus();
+    jest.mocked(isMobile).mockReturnValue(false);
   });
 
   it('empties the field and drops the button once its owner takes the empty address', () => {

@@ -6,6 +6,9 @@
 - [FEAT][all] Refine the Send review: Expires sits under Advanced options, whose values slide into their rows as it opens; the full address and the expiry note open in one bubble style with a pointer; a Miden send's fee row reads "Fee"; and a pressed row on the page tints its label instead of turning grey.
 - [FEAT][all] Show the transfer type and order type choices as side-by-side cards, and the recent recipient in Send as a larger row with its network and number of previous sends.
 - [FEAT][all] Put Explore before Activity in the bottom navigation.
+- [FEAT][mobile] Carry the recipient and the amount from one Send screen to the next, and back, while the rest of the screen fades and the main button stays in place.
+- [FEAT][all] Start the Send amount step on "Select a token" instead of picking the only sendable token, set its dollar line in bold with a zero value while empty, and set the recipient address at 21px.
+- [FIX][mobile] Stop the Send shortcuts flashing on the page as the iPhone keyboard opens, and stop clearing the address from opening the keyboard.
 - [FIX][all] Add four Send labels that were missing from every language.
 
 ## 1.19.7 (2026-12-21)

@@ -174,6 +174,7 @@ export const SendAmount: React.FC<SendAmountProps> = ({
         <span className="shrink-0 font-heading text-base text-muted">{t('to')}</span>
         <span
           data-testid="send-amount-recipient"
+          data-carry="recipient"
           className={clsx('min-w-0 truncate font-heading font-bold text-ink', recipientName ? 'text-lg' : 'text-base')}
         >
           {/* The front and the account-id end: the full truncated form does not fit beside the network. */}
@@ -233,6 +234,7 @@ export const SendAmount: React.FC<SendAmountProps> = ({
         align="center"
         size="hero"
         showUnitToggle={false}
+        prominentEstimate
         placeholder="0"
         className="mt-10"
         data-testid="send-amount-input"

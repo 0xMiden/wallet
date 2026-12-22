@@ -24,11 +24,12 @@ const AmountKeyboardBar = registerPlugin<AmountKeyboardBarPlugin>('AmountKeyboar
 /**
  * Shows `items` as the iOS keyboard's own accessory row (`AmountKeyboardBarPlugin.swift`) while they
  * are given, and takes the row away when they are not (null) or the caller unmounts. Returns whether
- * the native row is showing, so a caller draws its own controls where the platform has no row:
- * Android, desktop, the extension, or a native call that failed.
+ * the shortcuts belong to the native row, so a caller draws its own controls only where there is none:
+ * Android, desktop, the extension, or a native call that failed. It stays true while the row is away
+ * (before it shows, and as the page leaves), or the caller's controls would flash in for that moment.
  */
 export function useAmountKeyboardBar(items: KeyboardBarItem[] | null, onTap: (id: string) => void): boolean {
-  const [shown, setShown] = useState(false);
+  const [failed, setFailed] = useState(false);
   const tap = useRef(onTap);
   tap.current = onTap;
   const latest = useRef(items);
@@ -50,19 +51,16 @@ export function useAmountKeyboardBar(items: KeyboardBarItem[] | null, onTap: (id
 
   useEffect(() => {
     const current = latest.current;
-    if (!isIOS() || key === null || !current) {
-      setShown(false);
-      return undefined;
-    }
+    if (!isIOS() || key === null || !current) return undefined;
     let live = true;
     AmountKeyboardBar.show({ items: current })
-      .then(() => live && setShown(true))
-      .catch(() => live && setShown(false));
+      .then(() => live && setFailed(false))
+      .catch(() => live && setFailed(true));
     return () => {
       live = false;
       AmountKeyboardBar.hide().catch(() => undefined);
     };
   }, [key]);
 
-  return shown;
+  return isIOS() && !failed;
 }

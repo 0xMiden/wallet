@@ -344,6 +344,12 @@ button:disabled,
   line-height: var(--tw-leading, 28px);
   font-weight: var(--tw-font-weight, 700);
 }
+@utility text-entry-address {
+  font-family: var(--font-heading);
+  font-size: 21px;
+  line-height: var(--tw-leading, 28px);
+  font-weight: var(--tw-font-weight, 700);
+}
 @utility text-title-tab {
   font-family: var(--font-heading);
   font-size: 28px;

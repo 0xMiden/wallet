@@ -38,6 +38,9 @@ jest.mock('lib/platform', () => ({
   isIOS: () => true
 }));
 jest.mock('lib/mobile/haptics', () => ({ hapticLight: jest.fn() }));
+// Whether the shortcuts are the iPhone keyboard's own row; without it the page draws them.
+let mockNativeShortcuts = false;
+jest.mock('lib/mobile/amount-keyboard-bar', () => ({ useAmountKeyboardBar: () => mockNativeShortcuts }));
 
 // This realm's bridge config: the real, unloaded one, or the loaded testnet one a case sets.
 let mockBridgeSnapshot: BridgeConfigSnapshot | undefined;
@@ -151,6 +154,14 @@ describe('SendAmount', () => {
     expect(input).toHaveValue('1.5');
   });
 
+  it.each([
+    ['', '$0.00'],
+    ['1.5', '$3.00']
+  ])('writes the dollar line of "%s" as %s, in the weight review uses', (amount, value) => {
+    renderAmount({ amount });
+    expect(screen.getByText(`approxFiatValue:${value}`)).toHaveClass('font-heading', 'text-base', 'font-bold');
+  });
+
   it('names the testnet bridge faucet by its label on the token row, keeping its logo', () => {
     mockBridgeSnapshot = TEST_BRIDGE_CONFIG_SNAPSHOT;
     renderAmount({ token: { ...TOKEN, id: TEST_MIDEN_USDC_FAUCET, name: 'USDC' } });
@@ -210,6 +221,17 @@ describe('SendAmount', () => {
 
     fireEvent.click(screen.getByTestId('send-amount-max'));
     expect(props.onAmountChange).toHaveBeenCalledWith('0.00123456');
+  });
+
+  it('draws no shortcuts of its own while they are the keyboard row', () => {
+    mockNativeShortcuts = true;
+    try {
+      renderAmount();
+      expect(screen.getByTestId('send-amount-confirm')).toBeInTheDocument();
+      expect(screen.queryByTestId('amount-shortcuts')).not.toBeInTheDocument();
+    } finally {
+      mockNativeShortcuts = false;
+    }
   });
 
   it('fills a percentage shortcut from the spendable balance', () => {

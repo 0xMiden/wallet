@@ -6,6 +6,7 @@ export { springKeyframeStops, springToLinearEasing, supportsLinearEasing } from 
 export { MORPH_TIMING, springProgressAt, springTimeToReach, type MorphTiming, type SpringSample } from './morph';
 export { presets, presetNames, usePreset, resolvePreset, type MotionPreset, type PresetName } from './presets';
 export {
+  pageDissolve,
   pageSlideEntrance,
   pageSlideParallax,
   pageSlideCovered,

@@ -11,6 +11,7 @@ import { Button, ButtonVariant } from 'components/Button';
 import { ContactAvatar } from 'components/contacts/ContactAvatar';
 import { ClearFieldButton, Pill } from 'components/ui';
 import { hapticLight } from 'lib/mobile/haptics';
+import { isMobile } from 'lib/platform';
 import type { UiEvidenceInput } from 'lib/telemetry/ui-producer-diagnostics';
 import { useUserVisibleError } from 'lib/telemetry/use-user-visible-error';
 import { isUserErrorId } from 'lib/telemetry/user-visible-error-contract';
@@ -254,7 +255,7 @@ export const SelectRecipient: React.FC<SelectRecipientProps> = ({
             <span data-testid="send-recipient-avatar" className="flex shrink-0">
               <ContactAvatar address={resolvedAddress ?? address} name={recipientName} />
             </span>
-            <span data-testid="send-recipient-name" className="text-hero-name text-ink">
+            <span data-testid="send-recipient-name" data-carry="recipient" className="text-hero-name text-ink">
               {recipientName}
             </span>
           </div>
@@ -269,13 +270,14 @@ export const SelectRecipient: React.FC<SelectRecipientProps> = ({
             ref={textareaRef}
             id={embedded ? addressId : undefined}
             data-testid="send-recipient-input"
+            // The amount step's header shows the name when there is one, else this address shortened.
+            data-carry={showRecipientIdentity ? undefined : 'recipient'}
             rows={1}
             placeholder={addressPlaceholder}
             className={clsx(
               'font-heading min-w-0 flex-1 resize-none overflow-hidden bg-transparent outline-none',
               'transition-[height] duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none',
-              // Below the tab title, never above it: 24px holds the placeholder to two lines on a
-              // 375pt phone, and a pasted address wraps to three.
+              // Below the tab title, never above it: 21px holds a pasted Miden address to two lines.
               // The Send page keeps its prompt while focused, the caret blinking before it.
               'wrap-break-word',
               embedded && 'focus:placeholder:text-transparent',
@@ -283,7 +285,7 @@ export const SelectRecipient: React.FC<SelectRecipientProps> = ({
                 ? 'text-body placeholder:text-muted'
                 : showRecipientIdentity
                   ? 'text-body-sm'
-                  : 'text-hero-name font-bold placeholder:text-muted/70',
+                  : 'text-entry-address placeholder:text-muted/70',
               'caret-accent-send',
               // While empty, the drawn caret leads the prompt: the prompt steps right of it and the
               // field's own caret hides under it.
@@ -313,7 +315,8 @@ export const SelectRecipient: React.FC<SelectRecipientProps> = ({
           )}
           {address !== '' && (
             <ClearFieldButton
-              onClear={() => clearFieldValue(textareaRef.current)}
+              // Clearing brings the recents back; on a phone the keyboard would come up over them.
+              onClear={() => clearFieldValue(textareaRef.current, { focus: !isMobile() })}
               // -my-2 keeps the 44px target inside the 28px line; a negative right margin would bleed past the pane gutter.
               className="-my-2 ml-1"
             />

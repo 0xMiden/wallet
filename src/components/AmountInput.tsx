@@ -393,6 +393,7 @@ export const AmountInput: React.FC<AmountInputProps> = ({
         )}
         {animatedFigure && (
           <AnimatedAmountText
+            carry="amount"
             value={value ?? ''}
             group={group}
             caret={caret}
@@ -485,7 +486,11 @@ export const AmountInput: React.FC<AmountInputProps> = ({
         )}
       </div>
 
-      {secondary && <div className={classNames('pt-2', centered && 'text-center')}>{secondary}</div>}
+      {secondary && (
+        <div data-carry="fiat" className={classNames('pt-2', centered && 'text-center')}>
+          {secondary}
+        </div>
+      )}
 
       {error ? (
         <div className={classNames('flex items-center gap-2 pt-2', centered && 'justify-center')}>

@@ -65,6 +65,8 @@ export function groupedAmountText(value: string, group: string | null): string {
 }
 
 export interface AnimatedAmountTextProps {
+  /** Names the figure for the next screen to pick up (`components/flow/carry.ts`). */
+  carry?: string;
   value: string;
   group: string | null;
   /** The input's collapsed selection, as an index into the raw value; null draws no caret. */
@@ -82,6 +84,7 @@ export interface AnimatedAmountTextProps {
  * the control and keeps the exact value.
  */
 export const AnimatedAmountText: React.FC<AnimatedAmountTextProps> = ({
+  carry,
   value,
   group,
   caret,
@@ -120,6 +123,7 @@ export const AnimatedAmountText: React.FC<AnimatedAmountTextProps> = ({
     <span
       ref={root}
       aria-hidden="true"
+      data-carry={carry}
       className={classNames('pointer-events-none relative whitespace-pre', className)}
     >
       <AnimatePresence initial={false} mode="popLayout">

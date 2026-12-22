@@ -27,7 +27,7 @@ export interface TokenAmountInputProps extends Omit<AmountInputProps, 'onValueCh
   tokenIntentKey?: string | number | boolean;
   /**
    * Sets the USD line under the amount in the helper's heading type, and shows a zero value in an empty
-   * field in place of the "USD estimate" caption. The swap fields use it.
+   * field in place of the "USD estimate" caption. Swap and Send use it.
    */
   prominentEstimate?: boolean;
   /** Offer the USD ⇄ token switch beside the figure. Defaults to true; Send's amount step leaves it out. */

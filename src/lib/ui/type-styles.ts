@@ -7,6 +7,7 @@
 export const TYPE_STYLES = [
   'display',
   'entry-unit',
+  'entry-address',
   'title-tab',
   'hero-value',
   'hero-name',

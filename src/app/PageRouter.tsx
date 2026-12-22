@@ -33,7 +33,7 @@ import { getEffectiveNetworkName, getEffectiveRpcUrl } from 'lib/miden-chain/eff
 import { type PerpsAvailabilityState, usePerpsAvailability } from 'lib/perps/use-perps-availability';
 import { usePerpsExposureBootstrap } from 'lib/perps/use-perps-exposure-bootstrap';
 import { usePerpsTransferReconciler } from 'lib/perps/use-perps-transfer-reconciler';
-import { isExtension } from 'lib/platform';
+import { isExtension, isMobile } from 'lib/platform';
 import { type PredictionsAvailability, usePredictionsAvailability } from 'lib/predictions/use-predictions-availability';
 import { usePredictionsExposureBootstrap } from 'lib/predictions/use-predictions-exposure-bootstrap';
 import { usePredictionsTransferReconciler } from 'lib/predictions/use-predictions-transfer-reconciler';
@@ -499,7 +499,7 @@ const ROUTE_MAP = Woozie.Router.createMap<RouteContext>([
       ctx.command ? (
         <ReviewTransaction />
       ) : (
-        <FullScreenPage>
+        <FullScreenPage entrance="dissolve">
           <ReviewTransaction />
         </FullScreenPage>
       )
@@ -1020,10 +1020,13 @@ const PageRouter: FC = () => {
   // Locking must remove all wallet pages without waiting for an animation, so
   // the layer stack is skipped until the wallet is ready, unlocked and hydrated.
   const tabPage = React.isValidElement(page) && page.type === TabLayout;
-  const slide =
-    React.isValidElement<FullScreenPageProps>(page) &&
-    page.type === FullScreenPage &&
-    (page.props.entrance ?? defaultPageEntrance()) === 'slide';
+  const entrance =
+    React.isValidElement<FullScreenPageProps>(page) && page.type === FullScreenPage
+      ? (page.props.entrance ?? defaultPageEntrance())
+      : undefined;
+  // A dissolving page is a stacked page on mobile; elsewhere it is a plain fade.
+  const dissolve = entrance === 'dissolve' && isMobile();
+  const slide = entrance === 'slide' || dissolve;
   const walletOpen = ctx.ready && !ctx.locked && ctx.hydrated;
   const routeLensOverride = useMarketsWatchlistStore(s => s.routeLensOverride);
   const perpsRuntimeActive =
@@ -1055,7 +1058,7 @@ const PageRouter: FC = () => {
         {page}
       </CommandShell>
     ) : (
-      <MobilePageLayers pageKey={tabPage ? 'tabs' : slidePageKey} slide={slide} location={location}>
+      <MobilePageLayers pageKey={tabPage ? 'tabs' : slidePageKey} slide={slide} dissolve={dissolve} location={location}>
         {page}
       </MobilePageLayers>
     );
