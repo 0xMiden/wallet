@@ -18,6 +18,7 @@ export const TYPE_STYLES = [
   'value',
   'action',
   'pill',
+  'bubble',
   'badge',
   'tag',
   'body',

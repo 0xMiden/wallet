@@ -1,10 +1,8 @@
 import React, { useRef, useState } from 'react';
 
 import {
-  arrow,
   autoUpdate,
   flip,
-  FloatingArrow,
   offset,
   shift,
   useClick,
@@ -20,6 +18,8 @@ import { springs, useMotion } from 'lib/animation';
 import { hapticLight } from 'lib/mobile/haptics';
 import Portal from 'lib/ui/Portal';
 import { cn } from 'lib/ui/util';
+
+import { BubblePointer, bubblePointer, POINTER_ANCHOR_GAP, pointerOrigin } from './BubblePointer';
 
 export interface InfoHintProps {
   /** The one sentence the bubble carries. Already translated. */
@@ -71,11 +71,8 @@ export const InfoHintTrigger = React.forwardRef<HTMLButtonElement, InfoHintTrigg
   );
 });
 
-/** The arrow's size. */
-const ARROW_WIDTH = 12;
-const ARROW_HEIGHT = 6;
-/** The bubble's rounded-2xl radius: the arrow never sits on the curved corner. */
-const ARROW_CORNER_CLEARANCE = 16;
+/** The page margin the bubble keeps, the same as a `Popover` panel's. */
+const VIEWPORT_MARGIN = 16;
 
 /**
  * A small (i) button that pops one sentence of explanation beside it.
@@ -91,20 +88,15 @@ const ARROW_CORNER_CLEARANCE = 16;
  */
 export const InfoHint: React.FC<InfoHintProps> = ({ children, label, className, 'data-testid': dataTestId }) => {
   const [open, setOpen] = useState(false);
-  const arrowRef = useRef<SVGSVGElement>(null);
   const transition = useMotion(springs.tabSwitch);
+  const pointerRef = useRef<SVGSVGElement>(null);
 
-  const { refs, floatingStyles, context } = useFloating({
+  const { refs, floatingStyles, context, placement, middlewareData } = useFloating({
     open,
     onOpenChange: setOpen,
-    placement: 'top',
+    placement: 'bottom',
     whileElementsMounted: autoUpdate,
-    middleware: [
-      offset(ARROW_HEIGHT + 4),
-      flip(),
-      shift({ padding: 12 }),
-      arrow({ element: arrowRef, padding: ARROW_CORNER_CLEARANCE })
-    ]
+    middleware: [offset(POINTER_ANCHOR_GAP), flip(), shift({ padding: VIEWPORT_MARGIN }), bubblePointer(pointerRef)]
   });
 
   const { getReferenceProps, getFloatingProps } = useInteractions([
@@ -129,20 +121,15 @@ export const InfoHint: React.FC<InfoHintProps> = ({ children, label, className, 
           {open && (
             <div ref={refs.setFloating} style={{ ...floatingStyles, zIndex: 50 }} {...getFloatingProps()}>
               <motion.div
-                className="max-w-64 rounded-2xl border border-hairline bg-page px-3 py-2 text-caption text-ink shadow-raised"
+                className="relative max-w-72 rounded-2xl border border-hairline bg-page p-3 text-bubble text-ink shadow-raised"
+                style={{ transformOrigin: pointerOrigin(placement, middlewareData) }}
                 initial={{ opacity: 0, scale: 0.94 }}
                 animate={{ opacity: 1, scale: 1 }}
                 exit={{ opacity: 0, scale: 0.94 }}
                 transition={transition}
               >
                 {children}
-                <FloatingArrow
-                  ref={arrowRef}
-                  context={context}
-                  width={ARROW_WIDTH}
-                  height={ARROW_HEIGHT}
-                  className="fill-page [&>path:first-of-type]:stroke-hairline"
-                />
+                <BubblePointer ref={pointerRef} placement={placement} data={middlewareData} />
               </motion.div>
             </div>
           )}

@@ -2920,6 +2920,15 @@
     "message": "Введите сумму",
     "englishSource": "Enter amount"
   },
+  "sendAmountAvailable": {
+    "message": "Доступно: $amount$",
+    "englishSource": "$amount$ available",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
   "calculatingQuote": {
     "message": "Вычисление",
     "englishSource": "Calculating"
@@ -3278,10 +3287,6 @@
   "recent": {
     "message": "Последние",
     "englishSource": "Recent"
-  },
-  "recentRecipientLastSent": {
-    "message": "Последняя отправка",
-    "englishSource": "Last sent"
   },
   "recentRecipientSendCountOne": {
     "message": "1 предыдущая отправка",
@@ -5258,6 +5263,10 @@
     "message": "Network Fee",
     "englishSource": "Network Fee"
   },
+  "sendFee": {
+    "message": "Комиссия",
+    "englishSource": "Fee"
+  },
   "networkFeeMax": {
     "message": "Максимальная комиссия сети",
     "englishSource": "Max network fee"
@@ -5502,6 +5511,18 @@
   "swipeToSwap": {
     "message": "Проведите, чтобы обменять",
     "englishSource": "Swipe to swap"
+  },
+  "swipeToSend": {
+    "message": "Проведите, чтобы отправить",
+    "englishSource": "Swipe to send"
+  },
+  "swipeToSendPublicly": {
+    "message": "Проведите, чтобы отправить публично",
+    "englishSource": "Swipe to send publicly"
+  },
+  "showFullAddress": {
+    "message": "Показать полный адрес",
+    "englishSource": "Show full address"
   },
   "swapOrderCreatedHeadline": {
     "message": "Ордер на обмен создан",
@@ -9129,9 +9150,13 @@
     "message": "Токен, сумма и адрес получателя будут видны в сети Miden.",
     "englishSource": "The token, amount, and recipient address will be visible on Miden."
   },
+  "privateTransferHelp": {
+    "message": "Токен, сумма и получатель остаются скрытыми.",
+    "englishSource": "Token, amount and recipient stay hidden."
+  },
   "publicTransferHelp": {
-    "message": "Любой может увидеть токен, сумму и адрес получателя этого перевода в сети Miden.",
-    "englishSource": "Anyone can see this transfer's token, amount, and recipient address on Miden."
+    "message": "Любой может увидеть токен, сумму и получателя.",
+    "englishSource": "Anyone can see the token, amount and recipient."
   },
   "senderAddressPublicNote": {
     "message": "Ваш адрес отправителя публичен в обоих режимах.",

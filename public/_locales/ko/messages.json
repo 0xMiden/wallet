@@ -2918,6 +2918,15 @@
     "message": "금액 입력",
     "englishSource": "Enter amount"
   },
+  "sendAmountAvailable": {
+    "message": "$amount$ 사용 가능",
+    "englishSource": "$amount$ available",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
   "calculatingQuote": {
     "message": "계산 중",
     "englishSource": "Calculating"
@@ -3276,10 +3285,6 @@
   "recent": {
     "message": "최근",
     "englishSource": "Recent"
-  },
-  "recentRecipientLastSent": {
-    "message": "마지막 전송",
-    "englishSource": "Last sent"
   },
   "recentRecipientSendCountOne": {
     "message": "이전 전송 1회",
@@ -5256,6 +5261,10 @@
     "message": "Network Fee",
     "englishSource": "Network Fee"
   },
+  "sendFee": {
+    "message": "수수료",
+    "englishSource": "Fee"
+  },
   "networkFeeMax": {
     "message": "최대 네트워크 수수료",
     "englishSource": "Max network fee"
@@ -5500,6 +5509,18 @@
   "swipeToSwap": {
     "message": "밀어서 스왑",
     "englishSource": "Swipe to swap"
+  },
+  "swipeToSend": {
+    "message": "밀어서 보내기",
+    "englishSource": "Swipe to send"
+  },
+  "swipeToSendPublicly": {
+    "message": "밀어서 공개로 보내기",
+    "englishSource": "Swipe to send publicly"
+  },
+  "showFullAddress": {
+    "message": "전체 주소 보기",
+    "englishSource": "Show full address"
   },
   "swapOrderCreatedHeadline": {
     "message": "스왑 주문이 생성되었습니다",
@@ -9123,9 +9144,13 @@
     "message": "토큰, 금액, 수신자 주소가 Miden에서 공개됩니다.",
     "englishSource": "The token, amount, and recipient address will be visible on Miden."
   },
+  "privateTransferHelp": {
+    "message": "토큰, 금액, 수신자가 공개되지 않습니다.",
+    "englishSource": "Token, amount and recipient stay hidden."
+  },
   "publicTransferHelp": {
-    "message": "누구나 이 전송의 토큰, 금액, 수신자 주소를 Miden에서 볼 수 있습니다.",
-    "englishSource": "Anyone can see this transfer's token, amount, and recipient address on Miden."
+    "message": "누구나 토큰, 금액, 수신자를 볼 수 있습니다.",
+    "englishSource": "Anyone can see the token, amount and recipient."
   },
   "senderAddressPublicNote": {
     "message": "발신자 주소는 두 모드 모두에서 공개됩니다.",

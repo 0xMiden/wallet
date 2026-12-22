@@ -337,47 +337,19 @@ describe('SelectRecipient — recent recipients', () => {
     { address: '0x1111111111111111111111111111111111111111', chain: 'ethereum' as const, sendCount: 0 }
   ];
 
-  it('marks the first row as the last address sent to and counts the sends of each row', () => {
+  it('counts the sends of each row', () => {
     renderRecipient({ recents: RECENTS });
 
     const rows = screen.getAllByTestId('send-recent-recipient');
-    expect(screen.getAllByTestId('send-recent-last-sent')).toHaveLength(1);
-    expect(rows[0]).toContainElement(screen.getByTestId('send-recent-last-sent'));
-    expect(rows[0]).toHaveAttribute(
-      'aria-label',
-      'Alice, recentRecipientLastSent, mtst1recent_alice, recentRecipientSendCountPlural'
-    );
-    // The test `t` returns the key, so the plural label is its key; a row with no counted send has no badge.
-    const countBadges = screen.getAllByTestId('send-recent-send-count');
-    expect(countBadges.map(el => el.textContent)).toEqual([
+    expect(rows[0]).toHaveAttribute('aria-label', 'Alice, mtst1recent_alice, recentRecipientSendCountPlural');
+    // The test `t` returns the key, so the plural label is its key; a row with no counted send shows no count.
+    expect(screen.getAllByTestId('send-recent-send-count').map(el => el.textContent)).toEqual([
       'recentRecipientSendCountPlural',
       'recentRecipientSendCountOne'
     ]);
-    // The count pill sits inside a bg-fill card, so it uses bg-page rather than blending into bg-fill.
-    expect(countBadges[0]).toHaveClass('bg-page', 'border-hairline', 'text-muted');
+    expect(rows[1]).toHaveTextContent('Sepolia · recentRecipientSendCountOne');
     expect(rows[2]!.querySelector('[data-testid="send-recent-send-count"]')).toBeNull();
-  });
-
-  it('never marks a failed-only row with sendCount 0 as Last sent', () => {
-    renderRecipient({
-      recents: [
-        { address: '0x1111111111111111111111111111111111111111', chain: 'ethereum', sendCount: 0 },
-        { address: 'mtst1recent_alice', name: 'Alice', chain: 'miden', sendCount: 2 }
-      ]
-    });
-
-    const rows = screen.getAllByTestId('send-recent-recipient');
-    expect(screen.getAllByTestId('send-recent-last-sent')).toHaveLength(1);
-    expect(rows[0]!.querySelector('[data-testid="send-recent-last-sent"]')).toBeNull();
-    expect(rows[1]).toContainElement(screen.getByTestId('send-recent-last-sent'));
-  });
-
-  it('omits Last sent when every recent row has sendCount 0', () => {
-    renderRecipient({
-      recents: [{ address: '0x1111111111111111111111111111111111111111', chain: 'ethereum', sendCount: 0 }]
-    });
-
-    expect(screen.queryByTestId('send-recent-last-sent')).not.toBeInTheDocument();
+    expect(rows[2]).not.toHaveTextContent('·');
   });
 
   it('lists recents with names, a network badge per row and a network fallback, and fills on tap', () => {

@@ -444,7 +444,7 @@ describe('TabLayout — tabs list composition', () => {
     const ids = Array.from(screen.getByTestId('bottom-nav').querySelectorAll('[data-testid^="nav-"]')).map(el =>
       el.getAttribute('data-testid')
     );
-    expect(ids).toEqual(['nav-home', 'nav-activity', 'nav-explore', 'nav-me', 'nav-unknown']);
+    expect(ids).toEqual(['nav-home', 'nav-explore', 'nav-activity', 'nav-me', 'nav-unknown']);
     expect(screen.queryByTestId('nav-markets')).not.toBeInTheDocument();
   });
 
@@ -456,7 +456,7 @@ describe('TabLayout — tabs list composition', () => {
     const ids = Array.from(screen.getByTestId('bottom-nav').querySelectorAll('[data-testid^="nav-"]')).map(el =>
       el.getAttribute('data-testid')
     );
-    expect(ids).toEqual(['nav-home', 'nav-activity', 'nav-explore', 'nav-me', 'nav-unknown']);
+    expect(ids).toEqual(['nav-home', 'nav-explore', 'nav-activity', 'nav-me', 'nav-unknown']);
     expect(screen.getByTestId('bottom-nav').parentElement).toHaveClass('px-4');
   });
 
@@ -1448,7 +1448,7 @@ describe('TabLayout - Activity tab integration', () => {
 
     const nav = screen.getByTestId('bottom-nav');
     const ids = Array.from(nav.querySelectorAll('[data-testid^="nav-"]')).map(el => el.getAttribute('data-testid'));
-    expect(ids).toEqual(['nav-home', 'nav-activity', 'nav-explore', 'nav-me', 'nav-unknown']);
+    expect(ids).toEqual(['nav-home', 'nav-explore', 'nav-activity', 'nav-me', 'nav-unknown']);
     expect(nav.parentElement).toHaveClass('px-4');
     expect(nav.parentElement).not.toHaveClass('px-2.5');
   });

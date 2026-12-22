@@ -2918,6 +2918,15 @@
     "message": "Введіть суму",
     "englishSource": "Enter amount"
   },
+  "sendAmountAvailable": {
+    "message": "Доступно: $amount$",
+    "englishSource": "$amount$ available",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
   "calculatingQuote": {
     "message": "Обчислення",
     "englishSource": "Calculating"
@@ -3276,10 +3285,6 @@
   "recent": {
     "message": "Останні",
     "englishSource": "Recent"
-  },
-  "recentRecipientLastSent": {
-    "message": "Останнє надсилання",
-    "englishSource": "Last sent"
   },
   "recentRecipientSendCountOne": {
     "message": "1 попереднє надсилання",
@@ -5256,6 +5261,10 @@
     "message": "Network Fee",
     "englishSource": "Network Fee"
   },
+  "sendFee": {
+    "message": "Комісія",
+    "englishSource": "Fee"
+  },
   "networkFeeMax": {
     "message": "Максимальна комісія мережі",
     "englishSource": "Max network fee"
@@ -5500,6 +5509,18 @@
   "swipeToSwap": {
     "message": "Проведіть, щоб обміняти",
     "englishSource": "Swipe to swap"
+  },
+  "swipeToSend": {
+    "message": "Проведіть, щоб надіслати",
+    "englishSource": "Swipe to send"
+  },
+  "swipeToSendPublicly": {
+    "message": "Проведіть, щоб надіслати публічно",
+    "englishSource": "Swipe to send publicly"
+  },
+  "showFullAddress": {
+    "message": "Показати повну адресу",
+    "englishSource": "Show full address"
   },
   "swapOrderCreatedHeadline": {
     "message": "Ордер на обмін створено",
@@ -9125,9 +9146,13 @@
     "message": "Токен, сума та адреса отримувача будуть видимі в мережі Miden.",
     "englishSource": "The token, amount, and recipient address will be visible on Miden."
   },
+  "privateTransferHelp": {
+    "message": "Токен, сума та отримувач залишаються прихованими.",
+    "englishSource": "Token, amount and recipient stay hidden."
+  },
   "publicTransferHelp": {
-    "message": "Будь-хто може побачити токен, суму та адресу отримувача цього переказу в мережі Miden.",
-    "englishSource": "Anyone can see this transfer's token, amount, and recipient address on Miden."
+    "message": "Будь-хто може побачити токен, суму та отримувача.",
+    "englishSource": "Anyone can see the token, amount and recipient."
   },
   "senderAddressPublicNote": {
     "message": "Ваша адреса відправника є публічною в обох режимах.",

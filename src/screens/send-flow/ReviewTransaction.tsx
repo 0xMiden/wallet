@@ -31,6 +31,7 @@ import { TokenLogo } from 'components/TokenLogo';
 import { TokenUsdValue } from 'components/TokenUsdValue';
 import { DetailCard, DetailDisclosure, DetailRow } from 'components/ui/DetailCard';
 import { Hero } from 'components/ui/Hero';
+import { InfoHint } from 'components/ui/InfoHint';
 import { Notice } from 'components/ui/Notice';
 import { Pill } from 'components/ui/Pill';
 import { Popover } from 'components/ui/Popover';
@@ -1712,6 +1713,11 @@ export const ReviewTransaction: React.FC = () => {
       return rel.charAt(0).toUpperCase() + rel.slice(1);
     })();
 
+    // A same-chain send with an expiry can be taken back once it passes.
+    const comesBack =
+      !isBridge &&
+      (command && calendarTarget !== undefined ? selectedCalendarDate !== undefined : Boolean(recallBlocks));
+
     // Agglayer carries the bridgeable token 1:1, so it receives what was typed; the Fast route
     // forward-quotes the USDC output, rounded down so it never promises more than arrives. Show a
     // skeleton only while the Fast quote is still loading. A USDCx burn has no quote at all.
@@ -1809,7 +1815,7 @@ export const ReviewTransaction: React.FC = () => {
             hapticLight();
             setShowFullAddress(shown => !shown);
           }}
-          className="block min-w-0 text-right font-semibold text-ink"
+          className="block min-w-0 text-right"
         >
           {truncateAddress(to)}
         </button>
@@ -1818,11 +1824,12 @@ export const ReviewTransaction: React.FC = () => {
           onClose={() => setShowFullAddress(false)}
           anchorRef={addressAnchorRef}
           align="end"
+          pointer
           aria-label={t('showFullAddress')}
           screenKey="review-recipient-address"
           data-testid="review-recipient-address-bubble"
         >
-          <p className="break-all p-3 text-left font-semibold text-ink select-text">{to}</p>
+          <p className="break-all p-3 text-left text-bubble text-ink select-text">{to}</p>
         </Popover>
       </>
     ) : null;
@@ -2003,9 +2010,10 @@ export const ReviewTransaction: React.FC = () => {
               against — the same amount the amount step withheld from `Available`. Absent on a
               zero-fee chain and before discovery; see `useNetworkFeeEstimate`. */}
             {networkFee && !isUsdcxBurn && (
-              // "Max" in the label already says the fee is an upper bound; the receipt shows what was paid.
+              // A Miden send has one fee, so its row says just that; a bridge send names the network's, since its
+              // route takes fees of its own. The receipt shows what was paid.
               <DetailRow
-                label={t('networkFeeMax')}
+                label={t(isBridge ? 'networkFeeMax' : 'sendFee')}
                 token={
                   networkFeeDetails?.faucetId
                     ? { faucetId: networkFeeDetails.faucetId }
@@ -2116,13 +2124,14 @@ export const ReviewTransaction: React.FC = () => {
               </>
             ) : (
               // The transfer type and the expiration are the two choices a same-chain send offers;
-              // both fold under one row, whose summary line names them while it is closed.
+              // both fold under one row, whose summary names them while it is closed.
               <DetailDisclosure
                 title={t('advancedOptions')}
                 summary={t(transferType)}
                 summarySub={expirationLabel}
                 summaryPlacement="end"
                 summaryEmphasis={!sharePrivately}
+                travel
                 open={advancedOpen}
                 onOpenChange={setAdvancedOpen}
                 data-testid="review-advanced-options"
@@ -2135,21 +2144,25 @@ export const ReviewTransaction: React.FC = () => {
                   disabled={isSubmitting}
                   data-testid="review-row-transfer-type"
                 >
-                  {t(transferType)}
+                  <span data-travel="summary">{t(transferType)}</span>
                 </DetailRow>
+                {/* What happens once the expiry passes waits in the (i). */}
                 <DetailRow
                   ref={expirationRowRef}
                   label={t('expires')}
-                  action={{
-                    label: t('edit'),
-                    onClick: () => setShowCalendar(true),
-                    'aria-haspopup': 'dialog',
-                    disabled: isSubmitting,
-                    'data-testid': 'review-expiration-edit'
-                  }}
+                  info={
+                    comesBack ? (
+                      <InfoHint label={t('moreInfoAbout', { label: t('expires') })} data-testid="review-recall-note">
+                        {t('recallReturnsNote', { amount: `${amount} ${tokenLabel}` })}
+                      </InfoHint>
+                    ) : undefined
+                  }
+                  onClick={() => setShowCalendar(true)}
+                  aria-haspopup="dialog"
+                  disabled={isSubmitting}
                   data-testid="review-row-expiration"
                 >
-                  {expirationLabel}
+                  <span data-travel="summarySub">{expirationLabel}</span>
                 </DetailRow>
               </DetailDisclosure>
             )}
@@ -2184,16 +2197,6 @@ export const ReviewTransaction: React.FC = () => {
               {t('usdcxCircleWithdrawalNotice')}
             </p>
           )}
-          {/* The reassurance about an unclaimed payment is one caption under the card, not a paragraph
-            squeezed into the value column. */}
-          {!isBridge && (recallBlocks || (command && calendarTarget !== undefined)) ? (
-            <p
-              className="mt-3 px-4 text-base leading-[22px] font-semibold face-heading text-muted"
-              data-testid="review-recall-note"
-            >
-              {t('recallReturnsNote', { amount: `${amount} ${tokenLabel}` })}
-            </p>
-          ) : null}
         </ReviewLayout>
 
         {!isBridge && (

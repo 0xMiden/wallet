@@ -28,6 +28,8 @@ import { useCloseOnBack } from 'lib/mobile/useCloseOnBack';
 import { cn } from 'lib/ui/util';
 import { useLocation } from 'lib/woozie';
 
+import { BubblePointer, bubblePointer, POINTER_ANCHOR_GAP, pointerOrigin } from './BubblePointer';
+
 export type PopoverAlign = 'start' | 'end';
 
 export interface PopoverProps {
@@ -37,6 +39,8 @@ export interface PopoverProps {
   /** The control the panel hangs from — normally the `IconButton` that opened it. */
   anchorRef: React.RefObject<HTMLElement | null>;
   align?: PopoverAlign;
+  /** Draws the soft point at the anchor's centre: for a bubble that explains the anchor, not for a menu. */
+  pointer?: boolean;
   /** Accessible name: a focus-trapped panel is a dialog and has to be named, by a label or a heading's id. */
   'aria-label'?: string;
   'aria-labelledby'?: string;
@@ -52,6 +56,7 @@ const VIEWPORT_MARGIN = 16;
 const ANCHOR_GAP = 8;
 /** The shortest Command menu worth opening below its control: a search field and about three rows. */
 const COMMAND_MIN_HEIGHT = 240;
+const SCROLLS = 'overflow-y-auto overscroll-contain no-scrollbar';
 
 /**
  * Command only, in place of `flip`: opens above when the room below is under the 240px floor and the
@@ -103,6 +108,7 @@ const PopoverNode: React.FC<PopoverProps> = ({
   onClose,
   anchorRef,
   align = 'end',
+  pointer = false,
   'aria-label': ariaLabel,
   'aria-labelledby': ariaLabelledBy,
   screenKey,
@@ -112,8 +118,11 @@ const PopoverNode: React.FC<PopoverProps> = ({
   const motionTokens = useTabBarMotion();
   const command = useFlowPresentation() === 'command';
 
+  const pointerRef = useRef<SVGSVGElement>(null);
+  const gap = pointer ? POINTER_ANCHOR_GAP : ANCHOR_GAP;
+
   const nodeId = useFloatingNodeId();
-  const { refs, floatingStyles, context } = useFloating({
+  const { refs, floatingStyles, context, placement, middlewareData } = useFloating({
     nodeId,
     open,
     onOpenChange: next => {
@@ -127,7 +136,7 @@ const PopoverNode: React.FC<PopoverProps> = ({
     whileElementsMounted: autoUpdate,
     middleware: command
       ? [
-          offset(ANCHOR_GAP),
+          offset(gap),
           // Picks the side first; the single size below then caps to that side's real room.
           commandFlip(),
           shift({ padding: VIEWPORT_MARGIN }),
@@ -136,17 +145,19 @@ const PopoverNode: React.FC<PopoverProps> = ({
             apply: ({ availableHeight, elements }) => {
               elements.floating.style.maxHeight = `${Math.max(0, availableHeight)}px`;
             }
-          })
+          }),
+          ...(pointer ? [bubblePointer(pointerRef)] : [])
         ]
       : [
-          offset(ANCHOR_GAP),
+          offset(gap),
           shift({ padding: VIEWPORT_MARGIN }),
           size({
             padding: VIEWPORT_MARGIN,
             apply: ({ availableHeight, elements }) => {
               elements.floating.style.maxHeight = `${Math.max(0, availableHeight)}px`;
             }
-          })
+          }),
+          ...(pointer ? [bubblePointer(pointerRef)] : [])
         ]
   });
 
@@ -191,19 +202,34 @@ const PopoverNode: React.FC<PopoverProps> = ({
                 aria-labelledby={ariaLabelledBy}
                 data-command-popover={command ? '' : undefined}
                 data-testid={dataTestId}
-                style={{ ...floatingStyles, transformOrigin: align === 'start' ? 'top left' : 'top right' }}
+                style={{
+                  ...floatingStyles,
+                  transformOrigin: pointer
+                    ? pointerOrigin(placement, middlewareData)
+                    : align === 'start'
+                      ? 'top left'
+                      : 'top right'
+                }}
                 initial={{ opacity: 0, scale: 0.94, y: -6 }}
                 animate={{ opacity: 1, scale: 1, y: 0 }}
                 exit={{ opacity: 0, scale: 0.96, y: -4 }}
                 transition={motionTokens.highlight}
                 className={cn(
-                  'z-50 w-72 overflow-y-auto overscroll-contain rounded-2xl bg-page outline-none',
-                  'border border-hairline shadow-raised no-scrollbar',
+                  'z-50 w-72 rounded-2xl border border-hairline bg-page shadow-raised outline-none',
+                  !pointer && SCROLLS,
                   command && 'w-88 max-w-[calc(100vw-2rem)] text-ink'
                 )}
                 {...getFloatingProps()}
               >
-                {children}
+                {pointer ? (
+                  <>
+                    {/* The panel cannot clip its own pointer, so the content scrolls one level in. */}
+                    <div className={cn('max-h-[inherit] rounded-2xl', SCROLLS)}>{children}</div>
+                    <BubblePointer ref={pointerRef} placement={placement} data={middlewareData} />
+                  </>
+                ) : (
+                  children
+                )}
               </motion.div>
             )}
           </AnimatePresence>

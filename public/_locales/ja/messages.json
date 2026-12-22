@@ -2918,6 +2918,15 @@
     "message": "金額を入力",
     "englishSource": "Enter amount"
   },
+  "sendAmountAvailable": {
+    "message": "$amount$ 利用可能",
+    "englishSource": "$amount$ available",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
   "calculatingQuote": {
     "message": "計算中",
     "englishSource": "Calculating"
@@ -3276,10 +3285,6 @@
   "recent": {
     "message": "最新情報",
     "englishSource": "Recent"
-  },
-  "recentRecipientLastSent": {
-    "message": "直近の送金",
-    "englishSource": "Last sent"
   },
   "recentRecipientSendCountOne": {
     "message": "過去の送金 1 回",
@@ -5256,6 +5261,10 @@
     "message": "Network Fee",
     "englishSource": "Network Fee"
   },
+  "sendFee": {
+    "message": "手数料",
+    "englishSource": "Fee"
+  },
   "networkFeeMax": {
     "message": "最大ネットワーク手数料",
     "englishSource": "Max network fee"
@@ -5500,6 +5509,18 @@
   "swipeToSwap": {
     "message": "スワイプしてスワップ",
     "englishSource": "Swipe to swap"
+  },
+  "swipeToSend": {
+    "message": "スワイプして送信",
+    "englishSource": "Swipe to send"
+  },
+  "swipeToSendPublicly": {
+    "message": "スワイプして公開で送信",
+    "englishSource": "Swipe to send publicly"
+  },
+  "showFullAddress": {
+    "message": "アドレス全体を表示",
+    "englishSource": "Show full address"
   },
   "swapOrderCreatedHeadline": {
     "message": "スワップ注文を作成しました",
@@ -9123,9 +9144,13 @@
     "message": "トークン、金額、受取人アドレスが Miden 上で公開されます。",
     "englishSource": "The token, amount, and recipient address will be visible on Miden."
   },
+  "privateTransferHelp": {
+    "message": "トークン、金額、受取人は非公開のままです。",
+    "englishSource": "Token, amount and recipient stay hidden."
+  },
   "publicTransferHelp": {
-    "message": "この転送のトークン、金額、受取人アドレスは Miden 上で誰でも閲覧できます。",
-    "englishSource": "Anyone can see this transfer's token, amount, and recipient address on Miden."
+    "message": "トークン、金額、受取人は誰でも閲覧できます。",
+    "englishSource": "Anyone can see the token, amount and recipient."
   },
   "senderAddressPublicNote": {
     "message": "送信者アドレスはどちらのモードでも公開されます。",

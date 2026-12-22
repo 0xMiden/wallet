@@ -2918,6 +2918,15 @@
     "message": "Tutarı girin",
     "englishSource": "Enter amount"
   },
+  "sendAmountAvailable": {
+    "message": "$amount$ kullanılabilir",
+    "englishSource": "$amount$ available",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
   "calculatingQuote": {
     "message": "Hesaplanıyor",
     "englishSource": "Calculating"
@@ -3276,10 +3285,6 @@
   "recent": {
     "message": "Son",
     "englishSource": "Recent"
-  },
-  "recentRecipientLastSent": {
-    "message": "Son gönderilen",
-    "englishSource": "Last sent"
   },
   "recentRecipientSendCountOne": {
     "message": "1 önceki gönderim",
@@ -5256,6 +5261,10 @@
     "message": "Network Fee",
     "englishSource": "Network Fee"
   },
+  "sendFee": {
+    "message": "Ücret",
+    "englishSource": "Fee"
+  },
   "networkFeeMax": {
     "message": "Maksimum ağ ücreti",
     "englishSource": "Max network fee"
@@ -5500,6 +5509,18 @@
   "swipeToSwap": {
     "message": "Takas için kaydırın",
     "englishSource": "Swipe to swap"
+  },
+  "swipeToSend": {
+    "message": "Göndermek için kaydırın",
+    "englishSource": "Swipe to send"
+  },
+  "swipeToSendPublicly": {
+    "message": "Herkese açık göndermek için kaydırın",
+    "englishSource": "Swipe to send publicly"
+  },
+  "showFullAddress": {
+    "message": "Adresin tamamını göster",
+    "englishSource": "Show full address"
   },
   "swapOrderCreatedHeadline": {
     "message": "Takas emri oluşturuldu",
@@ -9124,9 +9145,13 @@
     "message": "Token, tutar ve alıcı adresi Miden üzerinde görünür olacak.",
     "englishSource": "The token, amount, and recipient address will be visible on Miden."
   },
+  "privateTransferHelp": {
+    "message": "Token, tutar ve alıcı gizli kalır.",
+    "englishSource": "Token, amount and recipient stay hidden."
+  },
   "publicTransferHelp": {
-    "message": "Bu transferin token'ını, tutarını ve alıcı adresini Miden üzerinde herkes görebilir.",
-    "englishSource": "Anyone can see this transfer's token, amount, and recipient address on Miden."
+    "message": "Token, tutar ve alıcıyı herkes görebilir.",
+    "englishSource": "Anyone can see the token, amount and recipient."
   },
   "senderAddressPublicNote": {
     "message": "Gönderen adresiniz her iki modda da herkese açıktır.",

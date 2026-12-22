@@ -2918,6 +2918,15 @@
     "message": "Enter amount",
     "englishSource": "Enter amount"
   },
+  "sendAmountAvailable": {
+    "message": "$amount$ available",
+    "englishSource": "$amount$ available",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
   "calculatingQuote": {
     "message": "Calculating",
     "englishSource": "Calculating"
@@ -3276,10 +3285,6 @@
   "recent": {
     "message": "Recent",
     "englishSource": "Recent"
-  },
-  "recentRecipientLastSent": {
-    "message": "Last sent",
-    "englishSource": "Last sent"
   },
   "recentRecipientSendCountOne": {
     "message": "1 previous send",
@@ -5256,6 +5261,10 @@
     "message": "Network Fee",
     "englishSource": "Network Fee"
   },
+  "sendFee": {
+    "message": "Fee",
+    "englishSource": "Fee"
+  },
   "networkFeeMax": {
     "message": "Max network fee",
     "englishSource": "Max network fee"
@@ -5500,6 +5509,18 @@
   "swipeToSwap": {
     "message": "Swipe to swap",
     "englishSource": "Swipe to swap"
+  },
+  "swipeToSend": {
+    "message": "Swipe to send",
+    "englishSource": "Swipe to send"
+  },
+  "swipeToSendPublicly": {
+    "message": "Swipe to send publicly",
+    "englishSource": "Swipe to send publicly"
+  },
+  "showFullAddress": {
+    "message": "Show full address",
+    "englishSource": "Show full address"
   },
   "swapOrderCreatedHeadline": {
     "message": "Swap order created",
@@ -9123,9 +9144,13 @@
     "message": "The token, amount, and recipient address will be visible on Miden.",
     "englishSource": "The token, amount, and recipient address will be visible on Miden."
   },
+  "privateTransferHelp": {
+    "message": "Token, amount and recipient stay hidden.",
+    "englishSource": "Token, amount and recipient stay hidden."
+  },
   "publicTransferHelp": {
-    "message": "Anyone can see this transfer's token, amount, and recipient address on Miden.",
-    "englishSource": "Anyone can see this transfer's token, amount, and recipient address on Miden."
+    "message": "Anyone can see the token, amount and recipient.",
+    "englishSource": "Anyone can see the token, amount and recipient."
   },
   "senderAddressPublicNote": {
     "message": "Your sender address is public in both modes.",

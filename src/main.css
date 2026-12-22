@@ -411,6 +411,12 @@ button:disabled,
   line-height: var(--tw-leading, 1);
   font-weight: var(--tw-font-weight, 700);
 }
+@utility text-bubble {
+  font-family: var(--font-heading);
+  font-size: 12px;
+  line-height: var(--tw-leading, 16px);
+  font-weight: var(--tw-font-weight, 600);
+}
 @utility text-badge {
   font-family: var(--font-heading);
   font-size: 12px;

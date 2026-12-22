@@ -265,15 +265,15 @@ const TabLayout: FC<PropsWithChildren> = ({ children }) => {
       icon: <Icon name={IconName.Home} className="w-6 h-6" fill="currentColor" />
     },
     {
+      id: 'explore',
+      label: t('explore'),
+      icon: <Icon name={IconName.Explore} className="w-6 h-6" />
+    },
+    {
       id: 'activity',
       label: t('activity'),
       icon: <Icon name={IconName.Activity} className="w-6 h-6" />,
       unread: hasUnreadActivity ? { label: t('activityUnread') } : undefined
-    },
-    {
-      id: 'explore',
-      label: t('explore'),
-      icon: <Icon name={IconName.Explore} className="w-6 h-6" />
     },
     {
       id: 'me',
