@@ -54,7 +54,7 @@ import { getTokenMetadata } from 'lib/miden/metadata/utils';
 import { formatMidenName } from 'lib/miden/name/encoding';
 import { type MidenNameUiState, phaseOf, registerNameInputsOf, uiStateOf } from 'lib/miden/name/registrations';
 import { requestSwapOrderRefresh, useSwapOrderTrackingStore } from 'lib/miden/swap/order-tracking-store';
-import { stuckPaybackClaim } from 'lib/miden/swap/payback-claim';
+import { paybackVerificationOf, stuckPaybackClaim } from 'lib/miden/swap/payback-claim';
 import { isOpenRecoveredOrder, isRecoveredSwapOrder } from 'lib/miden/swap/recovered-order';
 import { getSwapTokenByFaucetId, tokenQuote } from 'lib/miden/swap/tokens';
 import { RETRY_WINDOW_SECONDS } from 'lib/miden/transaction/note-delivery-window';
@@ -677,10 +677,11 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
         ? labelHistoryEntry(bridgeConfig, {
             ...derivedEntry,
             paybackClaimStuck: stuckPaybackClaim(paybackState ?? undefined),
-            depositClaimFailed: depositClaimFailure ?? undefined
+            depositClaimFailed: depositClaimFailure ?? undefined,
+            paybackVerification: paybackVerificationOf(row)
           })
         : null,
-    [bridgeConfig, derivedEntry, paybackState, depositClaimFailure]
+    [bridgeConfig, derivedEntry, paybackState, depositClaimFailure, row]
   );
   // The page draws again at the deadline of a NEAR Intents deposit, so it shows Expired at the same time as the
   // deposit page.
@@ -1313,6 +1314,10 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
             paybackRetryErrorId={actions.paybackRetryErrorId}
             paybackRetryErrorDiagnostics={actions.paybackRetryErrorDiagnostics}
             onRetryPayback={actions.onRetryPayback}
+            isRetryingPaybackVerification={actions.isRetryingPaybackVerification}
+            paybackVerificationRetryError={actions.paybackVerificationRetryError}
+            paybackVerificationRetryErrorId={actions.paybackVerificationRetryErrorId}
+            onRetryPaybackVerification={actions.onRetryPaybackVerification}
             orderType={swapOrderType}
             solverPost={swapRowExtra?.solverPost}
             solverRefusalReturnsFunds={swapRow !== undefined && swapSolverRefusalReturnsFunds(swapRow)}

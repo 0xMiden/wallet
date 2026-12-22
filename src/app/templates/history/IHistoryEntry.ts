@@ -156,6 +156,14 @@ export interface IHistoryEntry {
    * are not in the balance yet (`lib/miden/activity/bridge-in-claim`).
    */
   depositClaimFailed?: FailedNoteClaim;
+  /**
+   * Swap only: this install does not hold the order's payout yet (`paybackVerificationOf`). `verify`: its stored payout
+   * notes are not verified, so settlement cannot claim them. `restore`: a private order restored from the encrypted
+   * backup whose payouts the wallet searches for on the network. `search`: a filled private order of this install that
+   * the SDK does not track, whose payouts the wallet searches for the same way. `exhausted` is true when the automatic
+   * retry stopped.
+   */
+  paybackVerification?: { kind: 'verify' | 'restore' | 'search'; exhausted: boolean };
   secondaryAddress?: string;
   recipientName?: string;
   cancel?: () => Promise<void>;

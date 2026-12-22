@@ -543,6 +543,40 @@ describe('applyHistoryRows', () => {
     expect((await Repo.transactions.get('a'))?.displayMessage).toBe('Claimed');
   });
 
+  it('preserves device-local recoveredPaybacks when replacing a restored swap row', async () => {
+    const orderNoteBytes = new Uint8Array([1, 2, 3]);
+    const swap = row('s', {
+      type: 'swap',
+      noteType: NoteTypeEnum.Private,
+      extraInputs: { requestedFaucetId: 'f2', requestedAmount: 9n, orderNoteBytes }
+    });
+    await applyHistoryRows([projectTransaction(swap)]);
+    const recoveredPaybacks = {
+      importedAmounts: { '0x1': '9' },
+      attempts: 1,
+      nextAttemptAtMs: 1_000,
+      finishedAtMs: 1_000
+    };
+    await Repo.transactions.update('s', {
+      extraInputs: { requestedFaucetId: 'f2', requestedAmount: 9n, orderNoteBytes, recoveredPaybacks }
+    });
+    await applyHistoryRows([projectTransaction({ ...swap, displayMessage: 'Updated' })]);
+    const updated = await Repo.transactions.get('s');
+    expect(updated?.displayMessage).toBe('Updated');
+    expect(updated?.type).toBe('swap');
+    expect(updated?.extraInputs).toMatchObject({ recoveredPaybacks });
+
+    const withoutBytes = {
+      ...swap,
+      displayMessage: 'No bytes',
+      extraInputs: { requestedFaucetId: 'f2', requestedAmount: 9n }
+    };
+    await applyHistoryRows([projectTransaction(withoutBytes)]);
+    const stripped = await Repo.transactions.get('s');
+    expect(stripped?.displayMessage).toBe('No bytes');
+    expect(stripped?.extraInputs?.recoveredPaybacks).toBeUndefined();
+  });
+
   it.each([false, true])('restores a bridge and its claim in either order (reversed: %s)', async reversed => {
     const bridge = row('bridge', {
       type: 'bridged-receive',

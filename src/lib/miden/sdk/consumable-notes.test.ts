@@ -324,3 +324,37 @@ describe('reduceConsumableNoteRecords — batch', () => {
 it('retains the inclusion block for activity date lookup', () => {
   expect(reduceConsumableNoteRecord(fakeRecord({ blockNum: 321 }))).toMatchObject({ blockNum: 321 });
 });
+
+it('rethrows WASM traps and killed-client errors from attachmentOrderAndDepth and isStandardPayment', () => {
+  const trap = new WebAssembly.RuntimeError('unreachable');
+  const killed = new Error('client terminated');
+  killed.name = 'WasmClientPoisonedError';
+
+  const trapAttachment = {
+    ...fakeRecord({ id: 'trap-attach' }),
+    attachments: () => {
+      throw trap;
+    }
+  };
+  expect(() => reduceConsumableNoteRecord(trapAttachment)).toThrow(trap);
+  expect(() => reduceConsumableNoteRecords([trapAttachment])).toThrow(trap);
+
+  const trapRecipient = {
+    ...fakeRecord({ id: 'trap-recipient' }),
+    details: () => ({
+      assets: () => ({ fungibleAssets: () => [] }),
+      recipient: () => {
+        throw trap;
+      }
+    })
+  } as any;
+  expect(() => reduceConsumableNoteRecord(trapRecipient)).toThrow(trap);
+
+  const killedAttachment = {
+    ...fakeRecord({ id: 'killed-attach' }),
+    attachments: () => {
+      throw killed;
+    }
+  };
+  expect(() => reduceConsumableNoteRecord(killedAttachment)).toThrow(killed);
+});

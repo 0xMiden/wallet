@@ -25,6 +25,7 @@ _g.__mainTest = {
   burnerShieldEnabled: true,
   bridgeConfigListeners: [] as Array<() => void>,
   swSignCallback: jest.fn(async () => new Uint8Array([0xab, 0xcd])),
+  retrySwapPaybackVerification: jest.fn(async (_txId: string) => true),
   client: {
     importNoteBytes: jest.fn(),
     syncState: jest.fn(),
@@ -61,6 +62,10 @@ jest.mock('lib/miden/back/store', () => ({
 jest.mock('./sync-manager', () => ({
   doSync: (force?: boolean) => (globalThis as any).__mainTest.doSync(force),
   resetSyncBackoffForEndpointChange: () => (globalThis as any).__mainTest.resetSyncBackoffForEndpointChange()
+}));
+
+jest.mock('lib/miden/swap/payback-claim', () => ({
+  retrySwapPaybackVerification: (txId: string) => (globalThis as any).__mainTest.retrySwapPaybackVerification(txId)
 }));
 
 jest.mock('./transaction-processor', () => ({
@@ -1035,6 +1040,44 @@ describe('processRequest', () => {
     expect(res.type).toBe(WalletMessageType.RetryDeadletteredNotesResponse);
     expect(res.requeued).toBe(2);
     expect(Actions.retryDeadletteredNotes).toHaveBeenCalledTimes(1);
+  });
+
+  it('RetrySwapPaybackVerificationRequest triggers forced sync only when applied and swallows sync failures', async () => {
+    const mockRetry = _g.__mainTest.retrySwapPaybackVerification as jest.Mock;
+    mockRetry.mockReset();
+    mockDoSync.mockClear();
+
+    mockRetry.mockResolvedValueOnce(true);
+    mockDoSync.mockRejectedValueOnce(new Error('sync busy'));
+    const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const appliedRes = await dispatch({
+        type: WalletMessageType.RetrySwapPaybackVerificationRequest,
+        transactionId: 'swap-1'
+      });
+      await Promise.resolve();
+      expect(appliedRes).toEqual({
+        type: WalletMessageType.RetrySwapPaybackVerificationResponse,
+        applied: true
+      });
+      expect(mockRetry).toHaveBeenCalledWith('swap-1');
+      expect(mockDoSync).toHaveBeenCalledWith(true);
+
+      mockDoSync.mockClear();
+      mockRetry.mockResolvedValueOnce(false);
+      const skippedRes = await dispatch({
+        type: WalletMessageType.RetrySwapPaybackVerificationRequest,
+        transactionId: 'swap-2'
+      });
+      expect(skippedRes).toEqual({
+        type: WalletMessageType.RetrySwapPaybackVerificationResponse,
+        applied: false
+      });
+      expect(mockRetry).toHaveBeenCalledWith('swap-2');
+      expect(mockDoSync).not.toHaveBeenCalled();
+    } finally {
+      warnSpy.mockRestore();
+    }
   });
 
   it('ExportNoteRequest returns base64-encoded export bytes', async () => {

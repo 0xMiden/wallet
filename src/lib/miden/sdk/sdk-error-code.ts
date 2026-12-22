@@ -229,6 +229,12 @@ export function rethrowTrapOrKill(error: unknown): void {
   if (kill !== undefined) throw kill;
 }
 
+/** True when a non-trap note import failed because the note is already consumed on this store/chain. */
+export function isAlreadyConsumedError(error: unknown): boolean {
+  if (isWasmTrap(error) || pipelineKillIn(error) !== undefined) return false;
+  return (error instanceof Error ? error.message : String(error ?? '')).toLowerCase().includes('already been consumed');
+}
+
 /**
  * A killed pipeline that tore nothing down: every kill in `err`'s cause chain is an
  * offscreen read failed on its own deadline while a critical op held the document

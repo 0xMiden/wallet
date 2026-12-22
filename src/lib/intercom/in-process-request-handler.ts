@@ -573,6 +573,11 @@ export async function processInProcessRequest(req: WalletRequest, label: string)
       const { requeued } = await Actions.retryDeadletteredNotes();
       return { type: WalletMessageType.RetryDeadletteredNotesResponse, requeued };
     }
+    case WalletMessageType.RetrySwapPaybackVerificationRequest: {
+      const { retrySwapPaybackVerification } = await import('lib/miden/swap/payback-claim');
+      const applied = await retrySwapPaybackVerification(req.transactionId);
+      return { type: WalletMessageType.RetrySwapPaybackVerificationResponse, applied };
+    }
     // Both in-process adapters must route this: it is the only path telemetry has off
     // mobile and desktop, and a missing arm here fails silently (`default:` returns
     // undefined, no throw, no failing test). See back/main.ts for the SW's own routing.

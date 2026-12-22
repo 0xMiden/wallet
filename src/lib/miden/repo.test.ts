@@ -172,6 +172,27 @@ describe('miden repo export/import', () => {
     expect(imported[0]!.requestBytes).toEqual(new Uint8Array([1, 2, 3]));
   });
 
+  it('round-trips extraInputs.orderNoteBytes as a Uint8Array across exportDb and importDb', async () => {
+    await transactions.bulkPut([
+      {
+        id: 'swap-priv',
+        type: 'swap',
+        status: ITransactionStatus.Completed,
+        accountId: 'acc1',
+        initiatedAt: Math.floor(Date.now() / 1000),
+        displayIcon: 'SWAP',
+        extraInputs: { orderNoteBytes: new Uint8Array([10, 20, 30]) }
+      }
+    ]);
+
+    const dump = await exportDb();
+    await importDb(dump);
+
+    const imported = await transactions.get('swap-priv');
+    expect(imported?.extraInputs?.orderNoteBytes).toBeInstanceOf(Uint8Array);
+    expect(imported?.extraInputs?.orderNoteBytes).toEqual(new Uint8Array([10, 20, 30]));
+  });
+
   // Field-by-field assertions only prove the fields somebody thought to name.
   // The walker's job is to preserve the WHOLE row, so this asserts identity —
   // it fails if any future change drops or reshapes a field nobody listed here.

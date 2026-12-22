@@ -7056,6 +7056,30 @@
     "message": "Ödemeyi yeniden dene",
     "englishSource": "Retry payout"
   },
+  "swapPaybackUnverifiedRetrying": {
+    "message": "Bu emir dolduruldu, ancak cüzdan henüz ödemeyi almadı. Ağ üzerinde ödemeyi doğrulayamıyor. Cüzdan otomatik olarak tekrar dener.",
+    "englishSource": "This order is filled, but the wallet has not received the payout yet. It cannot verify the payout on the network. The wallet tries again automatically."
+  },
+  "swapPaybackUnverifiedStopped": {
+    "message": "Bu emir yerine getirildi, ancak cüzdan ödemeyi alamadı. Ağ üzerinde ödemeyi doğrulayamadı ve otomatik yeniden denemeler durdu. Tekrar denemek için \"Retry\" seçeneğini kullanın.",
+    "englishSource": "This order is filled, but the wallet could not receive the payout. It could not verify the payout on the network, and the automatic retries stopped. Retry to try again."
+  },
+  "swapPaybackRestoreSearching": {
+    "message": "Bu özel emir, yedeklemenizden geri yüklendi. Cüzdan, ağda ödeme işlemlerini arar ve otomatik olarak tekrar dener. Bulduğu bir ödeme, kabul edilmesi gereken bir transfer olarak gösterilir.",
+    "englishSource": "This private order was restored from your backup. The wallet looks for its payouts on the network and tries again automatically. A payout it finds shows as a transfer to accept."
+  },
+  "swapPaybackSearchSearching": {
+    "message": "Bu emir yerine getirildi, ancak cüzdan henüz ödemeyi almadı. Cüzdan, ağdan ödemeyi alır ve otomatik olarak tekrar dener.",
+    "englishSource": "This order is filled, but the wallet has not received the payout yet. The wallet gets the payout from the network and tries again automatically."
+  },
+  "swapPaybackSearchStopped": {
+    "message": "Bu emir dolduruldu, ancak cüzdan ağdan ödemeyi alamadı ve otomatik yeniden denemeler durdu. Tekrar denemek için \"Retry\" seçeneğini kullanın.",
+    "englishSource": "This order is filled, but the wallet could not get the payout from the network, and the automatic retries stopped. Retry to try again."
+  },
+  "swapPaybackRestoreStopped": {
+    "message": "Bu özel emir, yedeklemenizden geri yüklendi. Cüzdan, ağda tüm ödemelerini bulamadı ve otomatik aramalar durdu. Aramayı tekrar deneyin.",
+    "englishSource": "This private order was restored from your backup. The wallet did not find all of its payouts on the network, and the automatic searches stopped. Retry to search again."
+  },
   "swapReturnedAt": {
     "message": "Geri döndü · $time$",
     "englishSource": "Returned · $time$",

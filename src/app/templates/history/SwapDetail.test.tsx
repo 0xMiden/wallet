@@ -1105,3 +1105,135 @@ describe('SwapDetail order type and solver post', () => {
     expect(rowByLabel('swapSolverStatus')).toBeUndefined();
   });
 });
+
+describe('SwapDetail payout this install does not hold yet', () => {
+  const recoveryEntry = (kind: 'verify' | 'restore' | 'search', exhausted: boolean): IHistoryEntry => ({
+    ...entry,
+    paybackVerification: { kind, exhausted }
+  });
+  const onRetry = jest.fn();
+  const Detail = ({ swapEntry }: { swapEntry: IHistoryEntry }) => (
+    <SwapDetail
+      entry={swapEntry}
+      requestedAmount={1000n}
+      requestedDecimals={8}
+      requestedScaleIsKnown
+      requestedSymbol="ETH"
+      requestedFaucetId={REQUESTED_FAUCET}
+      filledAmount={0n}
+      orderState="active"
+      trackingLoading={false}
+      settledTransactions={[]}
+      reclaimedTransactions={[]}
+      fromAccount={<span>me</span>}
+      showActions
+      offerCancelOrder={false}
+      isCancellingOrder={false}
+      cancelOrderError={null}
+      onCancelOrder={mockCancelOrder}
+      isRetryingPayback={false}
+      paybackRetryError={null}
+      onRetryPayback={jest.fn()}
+      isRetryingPaybackVerification={false}
+      onRetryPaybackVerification={onRetry}
+    />
+  );
+
+  beforeEach(() => {
+    onRetry.mockReset();
+    mockReportUserVisibleError.mockClear();
+  });
+
+  it.each<['verify' | 'restore' | 'search', boolean, string, string]>([
+    ['verify', false, 'swap-payback-unverified', 'swapPaybackUnverifiedRetrying'],
+    ['verify', true, 'swap-payback-unverified', 'swapPaybackUnverifiedStopped'],
+    ['restore', false, 'swap-payback-restore', 'swapPaybackRestoreSearching'],
+    ['restore', true, 'swap-payback-restore', 'swapPaybackRestoreStopped'],
+    ['search', false, 'swap-payback-search', 'swapPaybackSearchSearching'],
+    ['search', true, 'swap-payback-search', 'swapPaybackSearchStopped']
+  ])('shows the %s notice (stopped: %s)', (kind, exhausted, testId, key) => {
+    render(<Detail swapEntry={recoveryEntry(kind, exhausted)} />);
+    expect(screen.getByTestId(testId)).toHaveTextContent(key);
+  });
+
+  it.each<['verify' | 'restore' | 'search', string]>([
+    ['verify', 'swapPaybackUnverifiedStopped'],
+    ['restore', 'swapPaybackRestoreStopped'],
+    ['search', 'swapPaybackSearchStopped']
+  ])('reports %s when stopped', async (kind, errorId) => {
+    jest.useFakeTimers();
+    try {
+      render(<Detail swapEntry={recoveryEntry(kind, true)} />);
+      expect(screen.getByRole('alert')).toHaveTextContent(errorId);
+      await expectErrorAfterDwell(errorId, 'notice');
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it.each<['verify' | 'restore' | 'search']>([['verify'], ['restore'], ['search']])(
+    'does not report an error while %s retries automatically',
+    async kind => {
+      jest.useFakeTimers();
+      try {
+        render(<Detail swapEntry={recoveryEntry(kind, false)} />);
+        await act(async () => {
+          jest.advanceTimersByTime(2000);
+        });
+        expect(mockReportUserVisibleError).not.toHaveBeenCalled();
+      } finally {
+        jest.useRealTimers();
+      }
+    }
+  );
+
+  it('offers Retry only once the automatic search of a restored order stopped', () => {
+    const { unmount } = render(<Detail swapEntry={recoveryEntry('restore', false)} />);
+    expect(screen.queryByTestId('swap-retry-payback-verification-button')).toBeNull();
+    unmount();
+
+    render(<Detail swapEntry={recoveryEntry('restore', true)} />);
+    fireEvent.click(screen.getByTestId('swap-retry-payback-verification-button'));
+    expect(onRetry).toHaveBeenCalledTimes(1);
+  });
+
+  it('uses a distinct button label and separate error notice alongside a stuck payout claim', () => {
+    const dualEntry: IHistoryEntry = {
+      ...entry,
+      paybackClaimStuck: { failedClaimId: 'claim-1', reason: 'other', error: 'boom' },
+      paybackVerification: { kind: 'verify', exhausted: true }
+    };
+    render(
+      <SwapDetail
+        entry={dualEntry}
+        requestedAmount={1000n}
+        requestedDecimals={8}
+        requestedScaleIsKnown
+        requestedSymbol="ETH"
+        requestedFaucetId={REQUESTED_FAUCET}
+        filledAmount={0n}
+        orderState="active"
+        trackingLoading={false}
+        settledTransactions={[]}
+        reclaimedTransactions={[]}
+        fromAccount={<span>me</span>}
+        showActions
+        offerCancelOrder={false}
+        isCancellingOrder={false}
+        cancelOrderError={null}
+        onCancelOrder={mockCancelOrder}
+        isRetryingPayback={false}
+        paybackRetryError={null}
+        onRetryPayback={jest.fn()}
+        isRetryingPaybackVerification={false}
+        paybackVerificationRetryError="verify retry failed"
+        paybackVerificationRetryErrorId="smthWentWrong"
+        onRetryPaybackVerification={onRetry}
+      />
+    );
+    expect(screen.getByTestId('swap-retry-payback-button')).toHaveTextContent('swapRetryPayback');
+    expect(screen.getByTestId('swap-retry-payback-verification-button')).toHaveTextContent('retry');
+    expect(screen.getByTestId('swap-retry-payback-verification-error')).toHaveTextContent('verify retry failed');
+    expect(screen.queryByTestId('swap-retry-payback-error')).toBeNull();
+  });
+});
