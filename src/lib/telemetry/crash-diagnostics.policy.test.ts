@@ -80,7 +80,13 @@ import {
   RECENT_STATE_CONFLICT_STATES,
   STATE_CONFLICT_KINDS
 } from './state-conflict-diagnostics';
-import { WALLET_STORAGE_FAILURE_REASONS, WALLET_STORAGE_RECOVERY_STAGES } from './storage-recovery-contract';
+import {
+  WALLET_STORAGE_FAILURE_KINDS,
+  WALLET_STORAGE_FAILURE_PHASES,
+  WALLET_STORAGE_FAILURE_REASONS,
+  WALLET_STORAGE_FAILURE_SITES,
+  WALLET_STORAGE_RECOVERY_STAGES
+} from './storage-recovery-contract';
 import {
   BACKPRESSURE_REASONS,
   DEFERRAL_COUNT_BUCKETS,
@@ -314,6 +320,9 @@ it.each<[string, readonly string[]]>([
   ['kernelProgramSubcause', KERNEL_PROGRAM_SUBCAUSES],
   ['kernelProgramEvent', KERNEL_PROGRAM_EVENTS],
   ['storageFailureReason', WALLET_STORAGE_FAILURE_REASONS],
+  ['storageFailureKind', WALLET_STORAGE_FAILURE_KINDS],
+  ['storageFailurePhase', WALLET_STORAGE_FAILURE_PHASES],
+  ['storageFailureSite', WALLET_STORAGE_FAILURE_SITES],
   ['storageRecoveryStage', WALLET_STORAGE_RECOVERY_STAGES],
   ['storageRecoveryHasJournal', ['true', 'false']]
 ])('documents the exact closed submit report values for %s', (field, values) => {
@@ -342,6 +351,9 @@ it('sends the closed submit report under names and values the default scrub leav
     'kernelProgramSubcause',
     'kernelProgramEvent',
     'storageFailureReason',
+    'storageFailureKind',
+    'storageFailurePhase',
+    'storageFailureSite',
     'storageRecoveryStage',
     'storageRecoveryHasJournal',
     ...QUEUE_HIDDEN_BUCKETS,
@@ -362,6 +374,9 @@ it('sends the closed submit report under names and values the default scrub leav
     ...KERNEL_PROGRAM_SUBCAUSES,
     ...KERNEL_PROGRAM_EVENTS,
     ...WALLET_STORAGE_FAILURE_REASONS,
+    ...WALLET_STORAGE_FAILURE_KINDS,
+    ...WALLET_STORAGE_FAILURE_PHASES,
+    ...WALLET_STORAGE_FAILURE_SITES,
     ...WALLET_STORAGE_RECOVERY_STAGES
   ];
   expect(sent.filter(text => sensitive.test(text))).toEqual([]);

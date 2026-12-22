@@ -15,6 +15,7 @@ import {
   StorageOperation,
   StorageOwner
 } from 'lib/telemetry/crash-diagnostics';
+import * as storageRecoveryDiagnostics from 'lib/telemetry/storage-recovery-diagnostics';
 
 import { badgesFromHistory } from '../badges/backfill';
 import { BADGE_EVIDENCE_TYPES } from '../badges/evidence';
@@ -58,6 +59,14 @@ import { getCompletedTransactionsPage } from './transaction/get';
 import { setTransactionStage } from './transaction/helper';
 import { isRequeueableTransaction } from './transaction/retry';
 import { NoteTypeEnum } from './types';
+
+jest.mock('lib/telemetry/storage-recovery-diagnostics', () => {
+  const actual = jest.requireActual('lib/telemetry/storage-recovery-diagnostics');
+  return {
+    ...actual,
+    reportWalletStorageUnavailable: jest.fn(actual.reportWalletStorageUnavailable)
+  };
+});
 
 it('rereads Rewards evidence after a peer recreates the database with the same revision', async () => {
   await db.delete();
@@ -2439,6 +2448,72 @@ describe('wallet storage rejection boundaries', () => {
     }
   );
 
+  it('observes at most one storage error per bulk partial mutation while annotating every failure', async () => {
+    const target = database();
+    const table = Table.Transactions;
+    const constraint = new DOMException('Constraint violated', 'ConstraintError');
+    const quota1 = new DOMException('Quota exceeded 1', 'QuotaExceededError');
+    const quota2 = new DOMException('Quota exceeded 2', 'QuotaExceededError');
+    target.use({
+      stack: 'dbcore',
+      name: 'multi-quota-response',
+      level: 10.5,
+      create: down => ({
+        ...down,
+        table: name => {
+          const original = down.table(name);
+          if (name !== table) return original;
+          return {
+            ...original,
+            mutate: request =>
+              original.mutate(request).then(response => {
+                if (request.type === 'add' && request.values.some(value => (value as { id?: string }).id === 'd')) {
+                  response.failures[0] = constraint;
+                  response.failures[1] = quota1;
+                  response.failures[2] = quota2;
+                  response.numFailures = 3;
+                }
+                return response;
+              })
+          };
+        }
+      })
+    });
+    try {
+      await seed(target, table);
+      await withRecoveryJournal(async changed => {
+        const reportSpy = jest.mocked(storageRecoveryDiagnostics.reportWalletStorageUnavailable);
+        reportSpy.mockClear();
+        reportSpy.mockImplementation(() => {});
+        try {
+          await target.transaction('rw', table, tx =>
+            target.core.table(table).mutate({ type: 'add', trans: tx.idbtrans, values: [row('d'), row('e'), row('f')] })
+          );
+          await new Promise(resolve => setTimeout(resolve, 0));
+          expect(snapshotCrashDiagnostics(constraint)).toEqual(pair('wallet_transactions', 'mutate'));
+          expect(snapshotCrashDiagnostics(quota1)).toEqual(pair('wallet_transactions', 'mutate'));
+          expect(snapshotCrashDiagnostics(quota2)).toEqual(pair('wallet_transactions', 'mutate'));
+          expect(reportSpy).toHaveBeenCalledTimes(1);
+          expect(reportSpy).toHaveBeenCalledWith('dexie_storage_error', {
+            site: 'dexie_middleware',
+            storageOwner: 'wallet_transactions',
+            storageOperation: 'mutate',
+            kind: 'quota'
+          });
+          expect(changed).toHaveBeenCalledTimes(1);
+        } finally {
+          const actual = jest.requireActual<typeof import('lib/telemetry/storage-recovery-diagnostics')>(
+            'lib/telemetry/storage-recovery-diagnostics'
+          );
+          reportSpy.mockImplementation(actual.reportWalletStorageUnavailable);
+          reportSpy.mockClear();
+        }
+      });
+    } finally {
+      await dispose(target);
+    }
+  });
+
   it('reports a quota failure in a resolved partial mutation without rolling back successful writes', async () => {
     const target = database();
     const table = Table.Transactions;
@@ -2470,16 +2545,34 @@ describe('wallet storage rejection boundaries', () => {
     try {
       await seed(target, table);
       await withRecoveryJournal(async changed => {
-        const response = await target.transaction('rw', table, tx =>
-          target.core.table(table).mutate({ type: 'add', trans: tx.idbtrans, values: [row('a'), row('d'), row('b')] })
-        );
-        expect(response).toBe(originalResponse);
-        expect(response.failures[0]).toBe(quota);
-        expect(response.failures[2]?.name).toBe('ConstraintError');
-        expect(response.numFailures).toBe(2);
-        expect(await target.table(table).get('d')).toMatchObject(row('d'));
-        expect(snapshotCrashDiagnostics(quota)).toEqual(pair('wallet_transactions', 'mutate'));
-        expect(changed).toHaveBeenCalledTimes(1);
+        const reportSpy = jest.mocked(storageRecoveryDiagnostics.reportWalletStorageUnavailable);
+        reportSpy.mockClear();
+        reportSpy.mockImplementation(() => {});
+        try {
+          const response = await target.transaction('rw', table, tx =>
+            target.core.table(table).mutate({ type: 'add', trans: tx.idbtrans, values: [row('a'), row('d'), row('b')] })
+          );
+          expect(response).toBe(originalResponse);
+          expect(response.failures[0]).toBe(quota);
+          expect(response.failures[2]?.name).toBe('ConstraintError');
+          expect(response.numFailures).toBe(2);
+          expect(await target.table(table).get('d')).toMatchObject(row('d'));
+          await new Promise(resolve => setTimeout(resolve, 0));
+          expect(snapshotCrashDiagnostics(quota)).toEqual(pair('wallet_transactions', 'mutate'));
+          expect(reportSpy).toHaveBeenCalledWith('dexie_storage_error', {
+            site: 'dexie_middleware',
+            storageOwner: 'wallet_transactions',
+            storageOperation: 'mutate',
+            kind: 'quota'
+          });
+          expect(changed).toHaveBeenCalledTimes(1);
+        } finally {
+          const actual = jest.requireActual<typeof import('lib/telemetry/storage-recovery-diagnostics')>(
+            'lib/telemetry/storage-recovery-diagnostics'
+          );
+          reportSpy.mockImplementation(actual.reportWalletStorageUnavailable);
+          reportSpy.mockClear();
+        }
       });
     } finally {
       await dispose(target);
@@ -2798,14 +2891,103 @@ describe('wallet storage rejection boundaries', () => {
     });
     try {
       await withRecoveryJournal(async changed => {
-        const caught = await rejection(() => target.open());
-        expect(caught).toBeInstanceOf(Dexie.QuotaExceededError);
-        expect(caught).toMatchObject({ inner: quota });
-        expect(snapshotCrashDiagnostics(caught)).toEqual(pair('wallet_database', 'open'));
-        expect(changed).toHaveBeenCalledTimes(1);
+        const reportSpy = jest.mocked(storageRecoveryDiagnostics.reportWalletStorageUnavailable);
+        reportSpy.mockClear();
+        reportSpy.mockImplementation(() => {});
+        try {
+          const caught = await rejection(() => target.open());
+          expect(caught).toBeInstanceOf(Dexie.QuotaExceededError);
+          expect(caught).toMatchObject({ inner: quota });
+          await new Promise(resolve => setTimeout(resolve, 0));
+          expect(snapshotCrashDiagnostics(caught)).toEqual(pair('wallet_database', 'open'));
+          expect(reportSpy).toHaveBeenCalledWith('dexie_storage_error', {
+            site: 'dexie_open',
+            storageOwner: 'wallet_database',
+            storageOperation: 'open',
+            kind: 'quota'
+          });
+          expect(changed).toHaveBeenCalledTimes(1);
+        } finally {
+          const actual = jest.requireActual<typeof import('lib/telemetry/storage-recovery-diagnostics')>(
+            'lib/telemetry/storage-recovery-diagnostics'
+          );
+          reportSpy.mockImplementation(actual.reportWalletStorageUnavailable);
+          reportSpy.mockClear();
+        }
       });
     } finally {
       spy.mockRestore();
+      await dispose(target);
+    }
+  });
+
+  it('classifies standalone Table.Recovery transaction throws and aborts as dexie_generation', async () => {
+    const target = database();
+    const syncQuota = new DOMException('Quota exceeded creating recovery transaction', 'QuotaExceededError');
+    const abortQuota = new DOMException('Quota exceeded committing recovery transaction', 'QuotaExceededError');
+    let mode: 'sync' | 'abort' = 'sync';
+    target.use({
+      stack: 'dbcore',
+      name: 'recovery-tx-failure',
+      level: 10.5,
+      create: down => ({
+        ...down,
+        transaction(stores, txMode, options) {
+          if (stores.length === 1 && stores[0] === Table.Recovery) {
+            if (mode === 'sync') throw syncQuota;
+            const tx = down.transaction(stores, txMode, options);
+            Object.defineProperty(tx, 'error', { configurable: true, get: () => abortQuota });
+            return tx;
+          }
+          return down.transaction(stores, txMode, options);
+        }
+      })
+    });
+    try {
+      await target.open();
+      await withRecoveryJournal(async changed => {
+        const reportSpy = jest.mocked(storageRecoveryDiagnostics.reportWalletStorageUnavailable);
+        reportSpy.mockClear();
+        reportSpy.mockImplementation(() => {});
+        try {
+          await expect(
+            target.transaction('rw', Table.Recovery, async () => {
+              await target.table(Table.Recovery).get('wallet');
+            })
+          ).rejects.toMatchObject({ inner: syncQuota });
+          await new Promise(resolve => setTimeout(resolve, 0));
+          expect(reportSpy).toHaveBeenLastCalledWith('dexie_storage_error', {
+            site: 'dexie_generation',
+            storageOwner: 'wallet_database',
+            storageOperation: 'transaction',
+            kind: 'quota'
+          });
+          expect(changed).toHaveBeenCalledTimes(1);
+
+          reportSpy.mockClear();
+          mode = 'abort';
+          await expect(
+            target.transaction('rw', Table.Recovery, async tx => {
+              tx.abort();
+            })
+          ).rejects.toThrow();
+          await new Promise(resolve => setTimeout(resolve, 0));
+          expect(reportSpy).toHaveBeenLastCalledWith('dexie_storage_error', {
+            site: 'dexie_generation',
+            storageOwner: 'wallet_database',
+            storageOperation: 'transaction',
+            kind: 'quota'
+          });
+          expect(changed).toHaveBeenCalledTimes(2);
+        } finally {
+          const actual = jest.requireActual<typeof import('lib/telemetry/storage-recovery-diagnostics')>(
+            'lib/telemetry/storage-recovery-diagnostics'
+          );
+          reportSpy.mockImplementation(actual.reportWalletStorageUnavailable);
+          reportSpy.mockClear();
+        }
+      });
+    } finally {
       await dispose(target);
     }
   });
@@ -3315,6 +3497,56 @@ describe('verified wallet storage generation', () => {
     await rebuild();
 
     expect(writeSnapshot).toHaveBeenLastCalledWith([serializeRecoveryTransfer(committed!)]);
+  });
+
+  it('reports dexie_generation details with closed kind and no raw error text on generation read and write errors', async () => {
+    const reportSpy = jest.mocked(storageRecoveryDiagnostics.reportWalletStorageUnavailable);
+    reportSpy.mockClear();
+    reportSpy.mockImplementation(() => {});
+    const rawAccount = 'mtst1aqsjql4cyylvpu2d2cwpxumpvvw5depe';
+    const rawDigest = '0x' + 'cc'.repeat(32);
+    const readError = new DOMException(
+      `backing store I/O error reading ${rawAccount} ${rawDigest} amount 777 /var/db`,
+      'UnknownError'
+    );
+    const writeReadError = new DOMException('Quota exceeded inside write transaction', 'QuotaExceededError');
+    const recoveryTable = db.table(Table.Recovery);
+    const getSpy = jest
+      .spyOn(recoveryTable, 'get')
+      .mockRejectedValueOnce(readError)
+      .mockRejectedValueOnce(writeReadError);
+    try {
+      await expect(readWalletStoreGeneration()).rejects.toBe(readError);
+      await expect(writeWalletStoreGeneration('next-generation')).rejects.toMatchObject({
+        name: 'QuotaExceededError',
+        inner: writeReadError
+      });
+      await new Promise(resolve => setTimeout(resolve, 0));
+      expect(reportSpy).toHaveBeenCalledWith('dexie_storage_error', {
+        site: 'dexie_generation',
+        kind: 'io'
+      });
+      expect(reportSpy).toHaveBeenCalledWith('dexie_storage_error', {
+        site: 'dexie_generation',
+        storageOwner: 'wallet_database',
+        storageOperation: 'transaction',
+        kind: 'quota'
+      });
+      const reportedText = JSON.stringify(reportSpy.mock.calls);
+      expect(reportedText).not.toContain(rawAccount);
+      expect(reportedText).not.toContain(rawDigest);
+      expect(reportedText).not.toContain('777');
+      expect(reportedText).not.toContain('/var/db');
+    } finally {
+      getSpy.mockRestore();
+      const failure = await getWalletStorageFailure().catch(() => undefined);
+      if (failure) await clearVerifiedStorageFailure(failure).catch(() => {});
+      const actual = jest.requireActual<typeof import('lib/telemetry/storage-recovery-diagnostics')>(
+        'lib/telemetry/storage-recovery-diagnostics'
+      );
+      reportSpy.mockImplementation(actual.reportWalletStorageUnavailable);
+      reportSpy.mockClear();
+    }
   });
 
   it('refuses to journal a completed live row from a different transaction attempt', async () => {

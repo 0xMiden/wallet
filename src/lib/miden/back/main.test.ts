@@ -34,6 +34,14 @@ _g.__mainTest = {
   }
 };
 
+jest.mock('lib/miden/storage-health', () => {
+  const actual = jest.requireActual('lib/miden/storage-health');
+  return {
+    ...actual,
+    markWalletStorageUnavailable: jest.fn(actual.markWalletStorageUnavailable)
+  };
+});
+
 jest.mock('lib/miden/back/defaults', () => ({
   PublicError: jest.requireActual('lib/miden/back/public-error').PublicError,
   intercom: {
@@ -3291,6 +3299,80 @@ describe('offscreen recovery note retention', () => {
       if (sendMessage) Object.defineProperty(chrome.runtime, 'sendMessage', sendMessage);
       else Reflect.deleteProperty(chrome.runtime, 'sendMessage');
       await pending;
+    }
+  });
+
+  it('validates OFFSCREEN_STORAGE_FAILURE kind and phase strictly and drops raw IPC strings', async () => {
+    const storageHealth = await import('lib/miden/storage-health');
+    const spy = jest.mocked(storageHealth.markWalletStorageUnavailable);
+    spy.mockClear();
+    spy.mockResolvedValue(undefined);
+    try {
+      const reply1 = jest.fn();
+      expect(
+        capturedRuntimeListeners[0]!(
+          {
+            target: 'sw',
+            type: 'OFFSCREEN_STORAGE_FAILURE',
+            kind: 'quota',
+            phase: 'write',
+            errorName: 'QuotaExceededError mtst1aqsjql4cyylvpu2d2cwpxumpvvw5depe'
+          },
+          ownSender,
+          reply1
+        )
+      ).toBe(true);
+      await flushStorage();
+      expect(spy).toHaveBeenLastCalledWith('sdk_indexeddb_failure', undefined, {
+        site: 'sdk_on_failure',
+        kind: 'quota',
+        phase: 'write'
+      });
+      expect(reply1).toHaveBeenCalledWith(true);
+
+      const reply2 = jest.fn();
+      const rawSecret = '0x' + 'bb'.repeat(32);
+      expect(
+        capturedRuntimeListeners[0]!(
+          {
+            target: 'sw',
+            type: 'OFFSCREEN_STORAGE_FAILURE',
+            kind: `injected-${rawSecret}`,
+            phase: 'read',
+            errorName: rawSecret
+          },
+          ownSender,
+          reply2
+        )
+      ).toBe(true);
+      await flushStorage();
+      expect(spy).toHaveBeenLastCalledWith('sdk_indexeddb_failure', undefined, {
+        site: 'sdk_on_failure',
+        phase: 'read'
+      });
+      expect(JSON.stringify(spy.mock.calls)).not.toContain(rawSecret);
+      expect(reply2).toHaveBeenCalledWith(true);
+
+      spy.mockRejectedValueOnce(new Error('storage failure rejected'));
+      const reply3 = jest.fn();
+      expect(
+        capturedRuntimeListeners[0]!(
+          {
+            target: 'sw',
+            type: 'OFFSCREEN_STORAGE_FAILURE',
+            kind: 'io',
+            phase: 'commit'
+          },
+          ownSender,
+          reply3
+        )
+      ).toBe(true);
+      await flushStorage();
+      expect(reply3).toHaveBeenCalledWith(false);
+    } finally {
+      const actual = jest.requireActual<typeof import('lib/miden/storage-health')>('lib/miden/storage-health');
+      spy.mockImplementation(actual.markWalletStorageUnavailable);
+      spy.mockClear();
     }
   });
 });
