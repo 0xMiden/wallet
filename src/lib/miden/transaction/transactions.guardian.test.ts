@@ -12,6 +12,7 @@
  */
 
 import { NoteScript, NoteType, TransactionProver, TransactionRequest } from '@miden-sdk/miden-sdk/lazy';
+import { GuardianExecutionInDoubtError } from '@openzeppelin/miden-multisig-client';
 
 import { describeRotationFailure } from 'app/templates/HotKeyRotationGate.selectors';
 import { now } from 'lib/bridge/testing/fixtures';
@@ -2488,7 +2489,9 @@ describe('generateTransaction - Guardian routing', () => {
       provider
     );
 
-    expect(multisigService.createSendProposal).toHaveBeenCalledWith('recipient', 'faucet', 1000n, 'Public');
+    expect(multisigService.createSendProposal).toHaveBeenCalledWith('recipient', 'faucet', 1000n, 'Public', {
+      selfExecuted: true
+    });
     expect(multisigService.signAndCreateTransactionRequest).toHaveBeenCalledWith('prop-1', undefined);
     expect(multisigService.sync).toHaveBeenCalled();
   });
@@ -2509,7 +2512,7 @@ describe('generateTransaction - Guardian routing', () => {
       faucetId: 'faucet',
       amount: '1000',
       noteType: 'private',
-      delegateTransaction: false,
+      delegateTransaction: true,
       initiatedAt: Math.floor(Date.now() / 1000)
     });
 
@@ -2545,7 +2548,7 @@ describe('generateTransaction - Guardian routing', () => {
         faucetId: 'faucet',
         amount: '1000',
         noteType: 'private',
-        delegateTransaction: false
+        delegateTransaction: true
       } as never,
       jest.fn(async () => new Uint8Array([2])),
       false,
@@ -2560,10 +2563,200 @@ describe('generateTransaction - Guardian routing', () => {
       displayMessage: 'Sent',
       transactionId: '0xtxpriv',
       outputNoteIds: ['0xnote1'],
+      delegatedNoteFileBytes: noteFileBytes,
       noteDelivery: 'relayed',
       feeAmount: 250n,
       feeFaucetId: 'mlcl1fee'
     });
+  });
+
+  it('delegateTransaction=false forces self_executed proposal and wallet-side proving even when canExecuteViaGuardian is true', async () => {
+    const txId = 'send-guardian-no-delegate';
+    txStore.push({
+      id: txId,
+      type: 'send',
+      accountId: 'guardian-acc',
+      status: ITransactionStatus.Queued,
+      displayMessage: 'Queued',
+      displayIcon: 'DEFAULT',
+      secondaryAccountId: 'recipient',
+      faucetId: 'faucet',
+      amount: '1000',
+      noteType: 'public',
+      delegateTransaction: false,
+      initiatedAt: Math.floor(Date.now() / 1000)
+    });
+
+    const proposal = { id: 'prop-local', nonce: 4, txSummary: '' };
+    const executeViaGuardian = jest.fn();
+    const multisigService = {
+      createSendProposal: jest.fn(async () => proposal),
+      canExecuteViaGuardian: jest.fn(() => true),
+      executeViaGuardian,
+      signAndCreateTransactionRequest: jest.fn(async () => ({
+        serialize: () => new Uint8Array([1]),
+        authArg: () => undefined
+      })),
+      sync: jest.fn(async () => {})
+    };
+    mockGetOrCreateMultisigService.mockResolvedValue(multisigService);
+    mockGetMidenClient.mockResolvedValue({
+      getAccount: jest.fn(async () => undefined),
+      syncState: jest.fn(async () => {}),
+      client: makeClientApi(makeResult())
+    });
+
+    await generateTransaction(
+      {
+        id: txId,
+        type: 'send',
+        accountId: 'guardian-acc',
+        secondaryAccountId: 'recipient',
+        faucetId: 'faucet',
+        amount: '1000',
+        noteType: 'public',
+        delegateTransaction: false
+      } as never,
+      jest.fn(async () => new Uint8Array([2])),
+      false,
+      makeGuardianProvider(true)
+    );
+
+    expect(multisigService.createSendProposal).toHaveBeenCalledWith('recipient', 'faucet', 1000n, 'Public', {
+      selfExecuted: true
+    });
+    expect(executeViaGuardian).not.toHaveBeenCalled();
+    expect(multisigService.signAndCreateTransactionRequest).toHaveBeenCalledWith('prop-local', undefined);
+  });
+
+  it('records left candidate and skips abandonCandidate on GuardianExecutionInDoubtError', async () => {
+    const txId = 'send-guardian-in-doubt';
+    txStore.push({
+      id: txId,
+      type: 'send',
+      accountId: 'guardian-acc',
+      status: ITransactionStatus.Queued,
+      displayMessage: 'Queued',
+      displayIcon: 'DEFAULT',
+      secondaryAccountId: 'recipient',
+      faucetId: 'faucet',
+      amount: '1000',
+      noteType: 'public',
+      delegateTransaction: true,
+      attemptId: 'att-indoubt',
+      initiatedAt: Math.floor(Date.now() / 1000)
+    });
+
+    const proposal = { id: 'prop-doubt', nonce: 5, txSummary: '' };
+    const inDoubt = new GuardianExecutionInDoubtError({
+      proposalId: 'prop-doubt',
+      pendingTransactionId: '0xpending',
+      cause: new Error('network timeout')
+    });
+    const abandonCandidate = jest.fn(async () => undefined);
+    const multisigService = {
+      guardianEndpoint: 'https://guardian.example',
+      createSendProposal: jest.fn(async () => proposal),
+      canExecuteViaGuardian: jest.fn(() => true),
+      executeViaGuardian: jest.fn(async () => {
+        throw inDoubt;
+      }),
+      abandonCandidate,
+      sync: jest.fn(async () => {})
+    };
+    mockGetOrCreateMultisigService.mockResolvedValue(multisigService);
+    mockGetMidenClient.mockResolvedValue({
+      getAccount: jest.fn(async () => undefined),
+      syncState: jest.fn(async () => {}),
+      client: makeClientApi(makeResult())
+    });
+
+    await generateTransaction(
+      {
+        id: txId,
+        type: 'send',
+        accountId: 'guardian-acc',
+        secondaryAccountId: 'recipient',
+        faucetId: 'faucet',
+        amount: '1000',
+        noteType: 'public',
+        delegateTransaction: true,
+        attemptId: 'att-indoubt'
+      } as never,
+      jest.fn(async () => new Uint8Array([2])),
+      false,
+      makeGuardianProvider(true)
+    );
+
+    expect(abandonCandidate).not.toHaveBeenCalled();
+    expect(getGuardianCandidate('guardian-acc')).toMatchObject({ nonce: 5, proposalId: 'prop-doubt' });
+    expect(txStore.find(t => t.id === txId)?.status).not.toBe(ITransactionStatus.Queued);
+  });
+
+  it('skips abandonCandidate when post-commit write fails after executeViaGuardian committed', async () => {
+    const txId = 'send-guardian-post-commit-fail';
+    txStore.push({
+      id: txId,
+      type: 'send',
+      accountId: 'guardian-acc',
+      status: ITransactionStatus.Completed,
+      displayMessage: 'Already completed',
+      displayIcon: 'DEFAULT',
+      secondaryAccountId: 'recipient',
+      faucetId: 'faucet',
+      amount: '1000',
+      noteType: 'public',
+      delegateTransaction: true,
+      attemptId: 'att-post-commit',
+      initiatedAt: Math.floor(Date.now() / 1000)
+    });
+
+    const proposal = { id: 'prop-post-commit', nonce: 6, txSummary: '' };
+    const abandonCandidate = jest.fn(async () => undefined);
+    const multisigService = {
+      guardianEndpoint: 'https://guardian.example',
+      createSendProposal: jest.fn(async () => proposal),
+      canExecuteViaGuardian: jest.fn(() => true),
+      executeViaGuardian: jest.fn(async () => ({
+        execution: { state: 'committed', attempt: 1 },
+        pendingTransactionId: '0xcommitted',
+        outputNoteIds: ['0xout1']
+      })),
+      abandonCandidate,
+      sync: jest.fn(async () => {})
+    };
+    mockGetOrCreateMultisigService.mockResolvedValue(multisigService);
+    mockGetMidenClient.mockResolvedValue({
+      getAccount: jest.fn(async () => undefined),
+      syncState: jest.fn(async () => {}),
+      client: makeClientApi(makeResult())
+    });
+
+    const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      await expect(
+        generateTransaction(
+          {
+            id: txId,
+            type: 'send',
+            accountId: 'guardian-acc',
+            secondaryAccountId: 'recipient',
+            faucetId: 'faucet',
+            amount: '1000',
+            noteType: 'public',
+            delegateTransaction: true,
+            attemptId: 'att-post-commit'
+          } as never,
+          jest.fn(async () => new Uint8Array([2])),
+          false,
+          makeGuardianProvider(true)
+        )
+      ).rejects.toThrow('Transaction already in a finalized state');
+    } finally {
+      warnSpy.mockRestore();
+    }
+
+    expect(abandonCandidate).not.toHaveBeenCalled();
   });
 
   // The Guardian send above, with the client handed in, so a test can make its leaf or its result trap.
@@ -3334,7 +3527,9 @@ describe('generateTransaction - Guardian routing', () => {
       makeGuardianProvider(true)
     );
 
-    expect(multisigService.createSendProposal).toHaveBeenCalledWith('recipient', 'faucet', 1000n, expected);
+    expect(multisigService.createSendProposal).toHaveBeenCalledWith('recipient', 'faucet', 1000n, expected, {
+      selfExecuted: true
+    });
   });
 
   it.each([
@@ -12925,9 +13120,13 @@ describe('generateTransaction - Guardian routing', () => {
     );
 
     // A claim asks the Guardian first whether another device of the account already has it (multi-device).
-    expect(multisigService.createConsumeNotesProposal).toHaveBeenCalledWith(['note-xyz'], {
-      stopIfStartedElsewhere: true
-    });
+    expect(multisigService.createConsumeNotesProposal).toHaveBeenCalledWith(
+      ['note-xyz'],
+      {
+        stopIfStartedElsewhere: true
+      },
+      { selfExecuted: true }
+    );
     // Every consume is hot-bound - no cold service built. The former
     // background→cold-key routing existed only to dodge the iOS `.userPresence`
     // Face ID gate on the hot key, which has since been removed.
@@ -12957,9 +13156,13 @@ describe('generateTransaction - Guardian routing', () => {
       makeGuardianProvider(true)
     );
 
-    expect(multisigService.createConsumeNotesProposal).toHaveBeenLastCalledWith(['note-a', 'note-b'], {
-      stopIfStartedElsewhere: true
-    });
+    expect(multisigService.createConsumeNotesProposal).toHaveBeenLastCalledWith(
+      ['note-a', 'note-b'],
+      {
+        stopIfStartedElsewhere: true
+      },
+      { selfExecuted: true }
+    );
   });
 
   it('Guardian zero-fill PSWAP reclaim: rebuilds the cancel in each proposal hold and signs the bytes it proposed', async () => {
@@ -18298,7 +18501,9 @@ describe('generateTransaction - Guardian routing', () => {
       provider as never
     );
 
-    expect(multisigService.createSendProposal).toHaveBeenCalledWith('recipient', 'faucet', 1000n, 'Public');
+    expect(multisigService.createSendProposal).toHaveBeenCalledWith('recipient', 'faucet', 1000n, 'Public', {
+      selfExecuted: true
+    });
     const row = txStore.find(r => r.id === txId) as Record<string, unknown>;
     expect(row.status).not.toBe(ITransactionStatus.Failed);
   });
@@ -22850,7 +23055,9 @@ describe('generateTransaction: the rotation gate claim (#805)', () => {
       noteInput('actual-note')
     ]);
     await run(row, recovered);
-    expect(coldService.createConsumeNotesProposal).toHaveBeenCalledWith(['actual-note']);
+    expect(coldService.createConsumeNotesProposal).toHaveBeenCalledWith(['actual-note'], undefined, {
+      selfExecuted: true
+    });
     expect(client.transactions.executeRequest).toHaveBeenCalledTimes(1);
   });
 
@@ -22873,7 +23080,7 @@ describe('generateTransaction: the rotation gate claim (#805)', () => {
     expect(getConsumableNoteDtos).toHaveBeenCalledWith(ACCOUNT, expect.any(Function));
     expect(mockBuildColdMultisigService).toHaveBeenCalledTimes(1);
     expect(mockGetOrCreateMultisigService).not.toHaveBeenCalled();
-    expect(coldService.createConsumeNotesProposal).toHaveBeenCalledWith(['note-1']);
+    expect(coldService.createConsumeNotesProposal).toHaveBeenCalledWith(['note-1'], undefined, { selfExecuted: true });
     expect(coldService.signAndCreateTransactionRequest).toHaveBeenCalledWith('prop-claim', undefined);
     expect(client.transactions.executeRequest).toHaveBeenCalledTimes(1);
   });
@@ -23011,7 +23218,7 @@ describe('generateTransaction: the rotation gate claim (#805)', () => {
     await run(row, recovered);
 
     expect(mockBuildColdMultisigService).toHaveBeenCalledTimes(1);
-    expect(coldService.createConsumeNotesProposal).toHaveBeenCalledWith(['note-1']);
+    expect(coldService.createConsumeNotesProposal).toHaveBeenCalledWith(['note-1'], undefined, { selfExecuted: true });
     expect(client.transactions.executeRequest).toHaveBeenCalledTimes(1);
   });
 
@@ -23021,7 +23228,11 @@ describe('generateTransaction: the rotation gate claim (#805)', () => {
     await run(row, { ...recovered, hotPublicKey: 'hot-pub' });
 
     expect(mockBuildColdMultisigService).not.toHaveBeenCalled();
-    expect(hotService.createConsumeNotesProposal).toHaveBeenCalledWith(['note-1'], { stopIfStartedElsewhere: true });
+    expect(hotService.createConsumeNotesProposal).toHaveBeenCalledWith(
+      ['note-1'],
+      { stopIfStartedElsewhere: true },
+      { selfExecuted: true }
+    );
   });
 
   it('requeues a flagged claim when the guardian cannot be reached, still flagged (#779)', async () => {
@@ -23051,7 +23262,7 @@ describe('generateTransaction: the rotation gate claim (#805)', () => {
 
     expect(getConsumableNoteDtos).toHaveBeenCalledTimes(1);
     expect(mockBuildColdMultisigService).not.toHaveBeenCalled();
-    expect(hotService.createConsumeNotesProposal).toHaveBeenCalledWith(['note-1']);
+    expect(hotService.createConsumeNotesProposal).toHaveBeenCalledWith(['note-1'], undefined, { selfExecuted: true });
   });
 });
 
@@ -23240,9 +23451,13 @@ describe('Guardian proposal effect check', () => {
 
       const row = await run({ id: 'claim-fill', type: 'consume', accountId: 'guardian-acc', noteId: 'pswap-order' });
 
-      expect(service.createConsumeNotesProposal).toHaveBeenCalledWith(['pswap-order'], {
-        stopIfStartedElsewhere: true
-      });
+      expect(service.createConsumeNotesProposal).toHaveBeenCalledWith(
+        ['pswap-order'],
+        {
+          stopIfStartedElsewhere: true
+        },
+        { selfExecuted: true }
+      );
       expect(service.signAndCreateTransactionRequest).not.toHaveBeenCalled();
       expect(service.abandonCandidate).toHaveBeenCalledWith(7, 'prop-fill');
       expect(row.status).toBe(ITransactionStatus.Failed);

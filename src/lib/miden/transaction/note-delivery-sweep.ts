@@ -222,6 +222,7 @@ const markRetriesStopped = async (row: ITransaction, targets: DeliveryTargets, a
   if (row.relayRetriesStopped || !owesDelivery || !retriesOver(row, targets, at)) return;
   const marked = await writeOwed(row.id, targets.owed, tx => {
     tx.relayRetriesStopped = true;
+    delete tx.delegatedNoteFileBytes;
   });
   if (!marked) return;
   console.warn('[noteDeliverySweep] pushes stopped; receipt checks continue', {
@@ -388,6 +389,7 @@ const sweepRow = async (row: ITransaction, at: number, pass: PassState): Promise
     await writeOwed(row.id, targets.owed, tx => {
       tx.nextRelayAt = receiptAt;
       delete tx.relayOutageDeferred;
+      delete tx.delegatedNoteFileBytes;
     });
     noteDue(pass, receiptAt);
     return 'done';
@@ -425,7 +427,11 @@ const sweepRow = async (row: ITransaction, at: number, pass: PassState): Promise
     if (index > 0 && fusedNow(pass)) break;
     const known = acked.length + dead.length;
     try {
-      await midenClientProxy.relayPrivateNoteById(noteId, targets.recipient!);
+      if (row.delegatedNoteFileBytes && targets.owed.length === 1 && noteId === targets.owed[0]) {
+        await midenClientProxy.relayPrivateNoteFileBytes(row.delegatedNoteFileBytes, targets.recipient!);
+      } else {
+        await midenClientProxy.relayPrivateNoteById(noteId, targets.recipient!);
+      }
       // Only a push that resolved withdraws the fuse's evidence: it is the probe that parks.
       noteSyncSuccess('note-delivery');
       acked.push(noteId);
@@ -526,10 +532,13 @@ const sweepRow = async (row: ITransaction, at: number, pass: PassState): Promise
   let nextRelayAt = now + RECEIPT_INTERVAL_SECONDS;
   if (after.retry.length > 0 || repeatStep) nextRelayAt = now + retryDelayFor(attempts);
   else if (verifyPushes < VERIFY_DELAYS_SECONDS.length) nextRelayAt = now + VERIFY_DELAYS_SECONDS[verifyPushes]!;
+  const pushesFinished =
+    retryBoundsPassed(updated, attempts, at) || (after.retry.length === 0 && verifyPushes >= VERIFY_DELAYS_SECONDS.length);
   await writeOwed(row.id, targets.owed, tx => {
     tx.relayAttempts = attempts;
     tx.nextRelayAt = nextRelayAt;
     if (verifying) tx.relayVerifyPushes = verifyPushes;
+    if (pushesFinished) delete tx.delegatedNoteFileBytes;
     // Each outage mark buys one catch-up push; the push that spends it clears it.
     if (outage) tx.relayOutageDeferred = true;
     else delete tx.relayOutageDeferred;

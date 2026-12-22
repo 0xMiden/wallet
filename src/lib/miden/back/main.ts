@@ -53,7 +53,9 @@ import { store, toFront } from 'lib/miden/back/store';
 import { doSync, resetSyncBackoffForEndpointChange } from 'lib/miden/back/sync-manager';
 import { startTransactionProcessing, swSignCallback } from 'lib/miden/back/transaction-processor';
 import { clearSyncFuseForEndpointChange } from 'lib/miden/front/sync-fuse';
-import { pipelineKillIn, someInCauseChain } from 'lib/miden/sdk/sdk-error-code';
+import * as Repo from 'lib/miden/repo';
+import { normalizedCommitment } from 'lib/miden/sdk/note-details-commitment';
+import { isKilledPipeline, pipelineKillIn, someInCauseChain } from 'lib/miden/sdk/sdk-error-code';
 import { OFFSCREEN_RETAIN_RECOVERY_NOTES, OFFSCREEN_STORAGE_FAILURE } from 'lib/miden/sdk/storage-recovery-bridge';
 import { parseSubmitEvidence } from 'lib/miden/sdk/submit-evidence';
 import { handleTestAuthorizationStorage } from 'lib/miden/sdk/test-authorization-storage';
@@ -1203,11 +1205,27 @@ async function processRequest(req: WalletRequest, _port: Runtime.Port): Promise<
       return { type: WalletMessageType.RetrySwapPaybackVerificationResponse, applied };
     }
     case WalletMessageType.ExportNoteRequest: {
-      const exportedBytes = await withWasmClientLock(async hold =>
-        midenClientProxy.exportNote(req.noteId, NoteExportType.DETAILS, () =>
-          assertWasmHoldCurrent(hold, 'inside the note export, before serializing the export')
-        )
-      );
+      let exportedBytes: Uint8Array;
+      try {
+        exportedBytes = await withWasmClientLock(async hold =>
+          midenClientProxy.exportNote(req.noteId, NoteExportType.DETAILS, () =>
+            assertWasmHoldCurrent(hold, 'inside the note export, before serializing the export')
+          )
+        );
+      } catch (exportError) {
+        if (isKilledPipeline(exportError)) throw exportError;
+        const targetNoteId = normalizedCommitment(req.noteId);
+        const fallbackRow = await Repo.transactions
+          .filter(
+            tx =>
+              tx.delegatedNoteFileBytes instanceof Uint8Array &&
+              Array.isArray(tx.outputNoteIds) &&
+              tx.outputNoteIds.some(id => normalizedCommitment(id) === targetNoteId)
+          )
+          .first();
+        if (!fallbackRow?.delegatedNoteFileBytes) throw exportError;
+        exportedBytes = fallbackRow.delegatedNoteFileBytes;
+      }
       const exportedB64 = Buffer.from(exportedBytes).toString('base64');
       return { type: WalletMessageType.ExportNoteResponse, noteBytes: exportedB64 };
     }

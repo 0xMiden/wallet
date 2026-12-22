@@ -1089,6 +1089,64 @@ describe('processRequest', () => {
     expect(res.noteBytes).toBe(Buffer.from([1, 2, 3]).toString('base64'));
   });
 
+  it('ExportNoteRequest falls back to delegatedNoteFileBytes when local export fails', async () => {
+    const noteBytes = new Uint8Array([9, 8, 7]);
+    mockClient.exportNote.mockRejectedValueOnce(new Error('output note not found'));
+    await Repo.transactions.put({
+      id: 'delegated-send-1',
+      type: 'send',
+      accountId: 'acct-1',
+      status: ITransactionStatus.Completed,
+      initiatedAt: 1,
+      displayIcon: ICON_BY_TYPE.send,
+      outputNoteIds: ['0xNoteABC'],
+      delegatedNoteFileBytes: noteBytes
+    } as ITransaction);
+
+    try {
+      const res = await dispatch({
+        type: WalletMessageType.ExportNoteRequest,
+        noteId: '0xnoteabc'
+      });
+      expect(res.type).toBe(WalletMessageType.ExportNoteResponse);
+      expect(res.noteBytes).toBe(Buffer.from(noteBytes).toString('base64'));
+    } finally {
+      await Repo.transactions.delete('delegated-send-1');
+    }
+  });
+
+  it('ExportNoteRequest rethrows when local export fails with no delegated fallback or when killed', async () => {
+    mockClient.exportNote.mockRejectedValueOnce(new Error('output note not found'));
+    await expect(
+      dispatch({
+        type: WalletMessageType.ExportNoteRequest,
+        noteId: 'missing-note'
+      })
+    ).rejects.toThrow('output note not found');
+
+    mockClient.exportNote.mockRejectedValueOnce(new WasmClientPoisonedError('watchdog'));
+    await Repo.transactions.put({
+      id: 'delegated-send-2',
+      type: 'send',
+      accountId: 'acct-1',
+      status: ITransactionStatus.Completed,
+      initiatedAt: 1,
+      displayIcon: ICON_BY_TYPE.send,
+      outputNoteIds: ['0xNoteDEF'],
+      delegatedNoteFileBytes: new Uint8Array([1, 2, 3])
+    } as ITransaction);
+    try {
+      await expect(
+        dispatch({
+          type: WalletMessageType.ExportNoteRequest,
+          noteId: '0xnotedef'
+        })
+      ).rejects.toThrow('WASM client poisoned (watchdog)');
+    } finally {
+      await Repo.transactions.delete('delegated-send-2');
+    }
+  });
+
   it('GetInputNoteDetailsRequest with empty noteIds returns []', async () => {
     const res = await dispatch({
       type: WalletMessageType.GetInputNoteDetailsRequest,

@@ -2879,6 +2879,7 @@ const generateTransactionWithProvider = async (
       let abandonedWrite =
         isKilledPipeline(error) ||
         isIndefiniteSubmitOutcomeError(error) ||
+        isGuardianExecutionInDoubt(error) ||
         attemptMayHaveCrossed(currentRow, transaction.attemptId);
       // Both proposal stages are pre-submit; the 429 and unreachable arms below gate on this (see the 429 arm).
       const failedAtProposal = currentRow?.stage === 'creating-proposal' || currentRow?.stage === 'signing-proposal';
@@ -5492,12 +5493,22 @@ const generateGuardianTransaction = async (
         // `completeSendTransaction` skipped the private-note relay - so the
         // recipient was never handed the note file and could not see or consume
         // it, on a plain P2ID with no reclaim window for the sender either.
-        proposalResult = await service.createSendProposal(
-          sendTx.secondaryAccountId,
-          sendTx.faucetId,
-          BigInt(sendTx.amount),
-          isPrivateNoteType(sendTx.noteType) ? NoteType.Private : NoteType.Public
-        );
+        const noteType = isPrivateNoteType(sendTx.noteType) ? NoteType.Private : NoteType.Public;
+        proposalResult =
+          transaction.delegateTransaction === false
+            ? await service.createSendProposal(
+                sendTx.secondaryAccountId,
+                sendTx.faucetId,
+                BigInt(sendTx.amount),
+                noteType,
+                { selfExecuted: true }
+              )
+            : await service.createSendProposal(
+                sendTx.secondaryAccountId,
+                sendTx.faucetId,
+                BigInt(sendTx.amount),
+                noteType
+              );
       }
       break;
     }
@@ -5575,9 +5586,18 @@ const generateGuardianTransaction = async (
         const liveRow = isRemovableClaim(transaction)
           ? await Repo.transactions.where({ id: transaction.id }).first()
           : undefined;
+        const selfExecutedOptions = transaction.delegateTransaction === false ? { selfExecuted: true } : undefined;
         proposalResult = isClaimRowEligibleForElsewhere(liveRow, transaction.attemptId)
-          ? await service.createConsumeNotesProposal(consumeNoteIds, { stopIfStartedElsewhere: true })
-          : await service.createConsumeNotesProposal(consumeNoteIds);
+          ? selfExecutedOptions
+            ? await service.createConsumeNotesProposal(
+                consumeNoteIds,
+                { stopIfStartedElsewhere: true },
+                selfExecutedOptions
+              )
+            : await service.createConsumeNotesProposal(consumeNoteIds, { stopIfStartedElsewhere: true })
+          : selfExecutedOptions
+            ? await service.createConsumeNotesProposal(consumeNoteIds, undefined, selfExecutedOptions)
+            : await service.createConsumeNotesProposal(consumeNoteIds);
       }
       break;
     }
@@ -6318,14 +6338,17 @@ const generateGuardianTransaction = async (
   }
 
   const canDelegateToGuardian =
+    transaction.delegateTransaction !== false &&
     (transaction.type === 'send' || transaction.type === 'consume') &&
     typeof service.canExecuteViaGuardian === 'function' &&
     service.canExecuteViaGuardian(proposalResult);
   if (canDelegateToGuardian) {
+    let executionCommitted = false;
     try {
       await assertOwnedNativeBridgeSource(transaction);
       await setTransactionStage(transaction.id, 'proving');
       const executed = await service.executeViaGuardian(proposalResult);
+      executionCommitted = true;
       clearConnectivityIssue('prover');
       await stampPostSubmitStage(transaction.id, 'guardian-syncing');
       await stampPostSubmitStage(transaction.id, 'guardian-synced');
@@ -6368,7 +6391,8 @@ const generateGuardianTransaction = async (
             try {
               await recordNoteDelivery(sendTx.id, 'pending', {
                 transactionId: txIdHex,
-                outputNoteIds: executed.outputNoteIds
+                outputNoteIds: executed.outputNoteIds,
+                ...(noteFileBytes !== undefined ? { delegatedNoteFileBytes: noteFileBytes } : {})
               });
             } catch (error) {
               console.warn('Could not record pending Guardian note delivery', { txId: sendTx.id, noteId, error });
@@ -6409,6 +6433,7 @@ const generateGuardianTransaction = async (
         await updateTransactionStatus(sendTx.id, ITransactionStatus.Completed, {
           ...feeFields,
           ...(delegatedOutputNotes !== undefined ? { delegatedOutputNotes } : {}),
+          ...(isPrivateSend && noteFileBytes !== undefined ? { delegatedNoteFileBytes: noteFileBytes } : {}),
           displayMessage: noteDelivery === 'undelivered' ? undeliveredDisplayMessage('Sent') : 'Sent',
           transactionId: txIdHex,
           outputNoteIds: executed.outputNoteIds,
@@ -6428,17 +6453,28 @@ const generateGuardianTransaction = async (
       clearInMemoryClaimPacketSecretIfNeeded(transaction);
       return;
     } catch (error) {
-      if (isGuardianExecutionInDoubt(error)) {
+      if (executionCommitted || isGuardianExecutionInDoubt(error)) {
+        if (executionCommitted) {
+          console.warn('[Guardian] Post-commit handling failed after Guardian execution committed', {
+            txId: transaction.id,
+            proposalId: proposalResult.id,
+            error
+          });
+        }
         recordLeftCandidate(transaction, service, proposalResult, proposalStamps, transaction.attemptId);
+      } else if (error instanceof GuardianExecutionFailedError) {
+        try {
+          await forgetPersistedCandidate(transaction, proposalResult.nonce);
+        } catch (abandonError) {
+          console.warn('[Guardian] Could not forget candidate after failed Guardian execution', abandonError);
+        }
       } else {
         try {
           await forgetPersistedCandidate(transaction, proposalResult.nonce);
-          if (!(error instanceof GuardianExecutionFailedError)) {
-            await withOutgoingGuardianDeadline(
-              () => service.abandonCandidate(proposalResult.nonce, proposalResult.id),
-              'abandoning the guardian candidate after failed Guardian execution'
-            );
-          }
+          await withOutgoingGuardianDeadline(
+            () => service.abandonCandidate(proposalResult.nonce, proposalResult.id),
+            'abandoning the guardian candidate after failed Guardian execution'
+          );
         } catch (abandonError) {
           console.warn('[Guardian] Could not abandon candidate after failed Guardian execution', abandonError);
         }

@@ -36,6 +36,7 @@ test.describe('Guardian v0.22.0 delegated proving', () => {
     steps
   }) => {
     test.setTimeout(900_000);
+    test.skip(process.env.GUARDIAN_EXPECT_EXECUTION === 'false', 'Guardian image does not enable delegated proving');
 
     let addressA: string;
     let addressB: string;

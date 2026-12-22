@@ -15,6 +15,7 @@ import {
   isGuardianExecutionBusyInDoubt,
   isGuardianExecutionInDoubt,
   isGuardianExecutionNotFound,
+  isGuardianExecutionStatusEnabled,
   shouldRequestGuardianExecution,
   withYieldedGuardianExecutionHttp
 } from './execution';
@@ -118,7 +119,9 @@ describe('guardian execution capability detection', () => {
   it('returns false for disabled, pre-0.22, missing method, and failing GET /status', async () => {
     await expect(
       fetchGuardianExecutionEnabled(
-        { getStatus: async () => ({ execution: { enabled: false, reason: 'prover_not_configured' } }) } as never,
+        {
+          getStatus: async () => ({ version: '0.22.0', execution: { enabled: false, reason: 'prover_not_configured' } })
+        } as never,
         'http://localhost:3001'
       )
     ).resolves.toBe(false);
@@ -136,6 +139,21 @@ describe('guardian execution capability detection', () => {
         'http://localhost:3004'
       )
     ).resolves.toBe(false);
+  });
+
+  it.each([
+    ['0.20.0', true, false],
+    ['0.21.0', true, false],
+    ['0.22.0', true, true],
+    ['0.22.1', true, true],
+    ['1.0.0', true, true],
+    [undefined, true, false],
+    ['', true, false],
+    ['0.22', true, false],
+    ['invalid', true, false],
+    ['0.22.0', false, false]
+  ])('isGuardianExecutionStatusEnabled(version=%p, enabled=%p) === %p', (version, enabled, expected) => {
+    expect(isGuardianExecutionStatusEnabled({ version, execution: { enabled } } as never)).toBe(expected);
   });
 });
 
@@ -267,6 +285,56 @@ describe('MultisigService.executeViaGuardian', () => {
     await expect(service.executeViaGuardian(makeProposal('p2id'))).rejects.toThrow(GuardianExecutionFailedError);
     expect(multisig.discardFailedExecution).toHaveBeenCalledWith(failedExecution);
     expect(mockSyncChain).not.toHaveBeenCalled();
+  });
+
+  it('calls discardFailedExecution when pendingExecutionTransactionId throws on failed execution and reports real rollback result', async () => {
+    const failedExecution = {
+      proposalId: '0xabc',
+      state: 'failed',
+      attempt: 1,
+      error: { code: 'proving_failed', message: 'boom' }
+    };
+    const { service, multisig } = makeService({
+      waitForGuardianExecution: jest.fn(async () => failedExecution),
+      pendingExecutionTransactionId: jest
+        .fn()
+        .mockResolvedValueOnce('0xpendingtx')
+        .mockRejectedValueOnce(new Error('store read failed')),
+      discardFailedExecution: jest.fn(async () => false)
+    });
+    await expect(service.executeViaGuardian(makeProposal('p2id'))).rejects.toMatchObject({
+      name: 'GuardianExecutionFailedError',
+      rolledBack: false
+    });
+    expect(multisig.discardFailedExecution).toHaveBeenCalledWith(failedExecution);
+  });
+
+  it('wraps post-request waitForGuardianExecution network/timeout errors in GuardianExecutionInDoubtError', async () => {
+    const waitError = new Error('network timeout');
+    const { service } = makeService({
+      waitForGuardianExecution: jest.fn(async () => {
+        throw waitError;
+      })
+    });
+    const caught = await service.executeViaGuardian(makeProposal('p2id')).catch(error => error);
+    expect(caught).toBeInstanceOf(GuardianExecutionInDoubtError);
+    expect(caught.proposalId).toBe('0xabc');
+    expect(caught.pendingTransactionId).toBe('0xpendingtx');
+    expect(caught.cause).toBe(waitError);
+  });
+
+  it('returns committed result even if post-commit syncChain throws', async () => {
+    mockSyncChain.mockRejectedValueOnce(new Error('rpc blip'));
+    const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const { service } = makeService();
+      const res = await service.executeViaGuardian(makeProposal('p2id'));
+      expect(res.execution.state).toBe('committed');
+      expect(res.pendingTransactionId).toBe('0xpendingtx');
+      expect(warnSpy).toHaveBeenCalled();
+    } finally {
+      warnSpy.mockRestore();
+    }
   });
 
   it('recovers from GuardianExecutionInDoubtError when status reports committed', async () => {

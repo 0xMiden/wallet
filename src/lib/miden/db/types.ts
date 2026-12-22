@@ -1445,6 +1445,13 @@ export interface ITransaction {
    */
   delegatedOutputNotes?: string[];
   /**
+   * Serialized authenticated `NoteFile` bytes for a Guardian-delegated private send, whose output
+   * note is absent from the local client store. Used by the delivery sweep for retries and
+   * verification pushes and as a fallback for `ExportNoteRequest`. Never included in encrypted
+   * backup receipts; reclaimed once delivery is confirmed or retries/verifies end.
+   */
+  delegatedNoteFileBytes?: Uint8Array;
+  /**
    * Whole seconds at which the reaper (`transaction/trim-result-bytes.ts`) released `resultBytes`. A Completed row
    * without `resultBytes` carries it only if the result was released; otherwise it never stored one.
    */

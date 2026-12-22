@@ -536,4 +536,42 @@ describe('runTrimTick', () => {
     expect(chunks.length).toBeGreaterThan(1);
     expect(Math.max(...chunks)).toBeLessThanOrEqual(25);
   });
+
+  it('trims delegatedOutputNotes at 10m while preserving delegatedNoteFileBytes until delivery settles or retry window expires', async () => {
+    const noteBytes = new Uint8Array([4, 5, 6]);
+    const nowSec = Math.floor(Date.now() / 1000);
+    const tenMinExpired = nowSec - Math.floor(RESULT_BYTES_RETENTION_MS / 1000) - 60;
+    const windowExpired = nowSec - 73 * 60 * 60;
+    await Repo.transactions.bulkPut([
+      row(1, {
+        completedAt: tenMinExpired,
+        resultBytes: undefined,
+        delegatedOutputNotes: ['AQID'],
+        delegatedNoteFileBytes: noteBytes,
+        noteDelivery: 'relayed'
+      }),
+      row(2, {
+        completedAt: tenMinExpired,
+        resultBytes: undefined,
+        delegatedOutputNotes: ['AQID'],
+        delegatedNoteFileBytes: noteBytes,
+        noteDelivery: 'confirmed'
+      }),
+      row(3, {
+        completedAt: windowExpired,
+        resultBytes: undefined,
+        delegatedNoteFileBytes: noteBytes,
+        noteDelivery: 'undelivered'
+      })
+    ]);
+
+    await runTrimTick(() => nowSec * 1000);
+
+    const [active, confirmed, expired] = await Repo.transactions.bulkGet(['tx-00001', 'tx-00002', 'tx-00003']);
+    expect(active).not.toHaveProperty('delegatedOutputNotes');
+    expect(active?.delegatedNoteFileBytes).toEqual(noteBytes);
+    expect(confirmed).not.toHaveProperty('delegatedOutputNotes');
+    expect(confirmed).not.toHaveProperty('delegatedNoteFileBytes');
+    expect(expired).not.toHaveProperty('delegatedNoteFileBytes');
+  });
 });

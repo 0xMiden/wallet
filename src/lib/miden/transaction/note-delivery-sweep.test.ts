@@ -69,11 +69,13 @@ jest.mock('lib/miden/repo', () => ({
 
 const mockIsConsumed = jest.fn<Promise<boolean>, [string]>();
 const mockRelayById = jest.fn<Promise<void>, [string, string]>();
+const mockRelayFileBytes = jest.fn<Promise<void>, [Uint8Array, string]>();
 
 jest.mock('../back/miden-client-proxy', () => ({
   midenClientProxy: {
     isOutputNoteConsumed: (noteId: string) => mockIsConsumed(noteId),
-    relayPrivateNoteById: (noteId: string, to: string) => mockRelayById(noteId, to)
+    relayPrivateNoteById: (noteId: string, to: string) => mockRelayById(noteId, to),
+    relayPrivateNoteFileBytes: (bytes: Uint8Array, to: string) => mockRelayFileBytes(bytes, to)
   }
 }));
 
@@ -126,6 +128,7 @@ beforeEach(() => {
   jest.spyOn(Date, 'now').mockReturnValue(NOW * 1000);
   mockIsConsumed.mockResolvedValue(false);
   mockRelayById.mockResolvedValue(undefined);
+  mockRelayFileBytes.mockResolvedValue(undefined);
   mockRecord.mockResolvedValue(undefined);
   mockTransportConfigured.mockReturnValue(true);
   mockWakeWorker.mockResolvedValue(undefined);
@@ -1994,5 +1997,70 @@ describe('a delivery write made in an extension page', () => {
 
     expect(rows[0]!.noteDelivery).toBe('relayed');
     expect(noteDeliveryWriteCount()).toBe(writes + 1);
+  });
+
+  it('retries and verifies delegated private sends via relayPrivateNoteFileBytes', async () => {
+    const noteBytes = new Uint8Array([10, 20, 30]);
+    rows.push(
+      row({
+        noteDelivery: 'undelivered',
+        relayAckedNoteIds: [],
+        delegatedNoteFileBytes: noteBytes
+      })
+    );
+
+    await sweepNoteDeliveries();
+
+    expect(mockRelayFileBytes).toHaveBeenCalledWith(noteBytes, 'mtst1recipient');
+    expect(mockRelayById).not.toHaveBeenCalled();
+
+    // Verification push (+5m) after ACK also uses delegatedNoteFileBytes
+    mockRelayFileBytes.mockClear();
+    rows[0]!.noteDelivery = 'relayed';
+    rows[0]!.relayAckedNoteIds = ['0xnote'];
+    rows[0]!.relayVerifyPushes = 0;
+    rows[0]!.nextRelayAt = NOW - 1;
+    __resetNoteDeliverySweepForTests();
+
+    await sweepNoteDeliveries();
+
+    expect(mockRelayFileBytes).toHaveBeenCalledWith(noteBytes, 'mtst1recipient');
+    expect(mockRelayById).not.toHaveBeenCalled();
+  });
+
+  it('clears delegatedNoteFileBytes once verification pushes finish or retry window closes', async () => {
+    const noteBytes = new Uint8Array([10, 20, 30]);
+    rows.push(
+      row({
+        noteDelivery: 'relayed',
+        relayAckedNoteIds: ['0xnote'],
+        relayVerifyPushes: 2,
+        delegatedNoteFileBytes: noteBytes
+      })
+    );
+
+    await sweepNoteDeliveries();
+
+    expect(rows[0]!.delegatedNoteFileBytes).toBeUndefined();
+    expect(mockRelayFileBytes).not.toHaveBeenCalled();
+  });
+
+  it('clears delegatedNoteFileBytes when retry window closes on an undelivered row', async () => {
+    const noteBytes = new Uint8Array([10, 20, 30]);
+    rows.push(
+      row({
+        noteDelivery: 'undelivered',
+        relayAckedNoteIds: [],
+        initiatedAt: NOW - 73 * HOUR,
+        completedAt: NOW - 73 * HOUR,
+        delegatedNoteFileBytes: noteBytes
+      })
+    );
+
+    await sweepNoteDeliveries();
+
+    expect(rows[0]!.delegatedNoteFileBytes).toBeUndefined();
+    expect(rows[0]!.relayRetriesStopped).toBe(true);
+    expect(mockRelayFileBytes).not.toHaveBeenCalled();
   });
 });

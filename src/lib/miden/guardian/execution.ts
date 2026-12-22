@@ -39,15 +39,25 @@ export function clearGuardianExecutionCache(): void {
   executionCapabilityCache.clear();
 }
 
+function isGuardianExecutionSupportedVersion(version: unknown): boolean {
+  if (typeof version !== 'string') return false;
+  const match = /^(\d+)\.(\d+)\.(\d+)(?:[-+][0-9A-Za-z.-]+)?$/.exec(version.trim());
+  if (!match) return false;
+  const major = Number(match[1]);
+  const minor = Number(match[2]);
+  return Number.isSafeInteger(major) && Number.isSafeInteger(minor) && (major > 0 || (major === 0 && minor >= 22));
+}
+
 export function isGuardianExecutionStatusEnabled(status: StatusResponse | undefined | null): boolean {
-  return status?.execution?.enabled === true;
+  return status?.execution?.enabled === true && isGuardianExecutionSupportedVersion(status?.version);
 }
 
 /**
  * Probe `GET /status` to check whether a Guardian server supports delegated
- * execution (`execution.enabled === true`). Never throws: pre-0.22 servers,
- * servers without a configured prover, and transient network failures all
- * return `false` so callers fall back cleanly to local/Miden-delegated proving.
+ * execution (`version >= 0.22.0` and `execution.enabled === true`). Never
+ * throws: pre-0.22 servers, servers without a configured prover, and transient
+ * network failures all return `false` so callers fall back cleanly to
+ * local/Miden-delegated proving.
  */
 export async function fetchGuardianExecutionEnabled(
   guardian: Pick<GuardianHttpClient, 'getStatus'> | undefined,
