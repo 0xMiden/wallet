@@ -1969,6 +1969,13 @@ function recordCancelledOpId(opId: string): void {
   cancelledOpIds.add(opId);
 }
 
+function throwIfCancelled(opId: string): void {
+  if (!cancelledOpIds.delete(opId)) return;
+  const cancelled = new Error('Offscreen operation cancelled');
+  cancelled.name = 'OperationAbortedError';
+  throw cancelled;
+}
+
 async function handleCall(msg: OffscreenCallRequest, sendResponse: (r?: unknown) => void): Promise<void> {
   const t = performance.now();
   // Envelope markers (#718). Everything between here and the dispatch can block
@@ -2055,11 +2062,7 @@ async function handleCall(msg: OffscreenCallRequest, sendResponse: (r?: unknown)
             ? { watchdogMs: WASM_LOCK_SYNC_WATCHDOG_MS, label: 'swap-note-verify' }
             : undefined;
     const execute = async (hold: WasmLockHold) => {
-      if (cancelledOpIds.delete(msg.op_id)) {
-        const cancelled = new Error('Offscreen operation cancelled');
-        cancelled.name = 'OperationAbortedError';
-        throw cancelled;
-      }
+      throwIfCancelled(msg.op_id);
       // Resolved INSIDE the lock, deliberately. Reading the slot before queueing
       // would pin this op to the client that was current when it arrived — and
       // the ops most likely to be queued are the ones waiting behind the holder
@@ -2083,6 +2086,7 @@ async function handleCall(msg: OffscreenCallRequest, sendResponse: (r?: unknown)
       if (!client) {
         throw markErrorBeforeSubmit(new Error(`recovery store pin changed during client build for ${msg.op_id}`));
       }
+      throwIfCancelled(msg.op_id);
       const clientFeeScope = cacheScope();
       const clientFeeFaucetId = getEffectiveFeeFaucetId() ?? null;
       // Stash the ambient op_id for the duration of the WASM op so the reverse-IPC

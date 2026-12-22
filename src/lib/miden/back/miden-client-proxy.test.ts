@@ -2695,6 +2695,65 @@ describe('MidenClientProxy — deadline kill', () => {
     }
   });
 
+  it('downgrades a queued same-method importNoteBytes or verifyUnverifiedSwapNotes behind a started sibling', async () => {
+    for (const method of ['importNoteBytes', 'verifyUnverifiedSwapNotes'] as const) {
+      jest.useFakeTimers();
+      try {
+        const { midenClientProxy, markOpStarted } = await loadProxy(true);
+        let finishFirst!: () => void;
+        const firstWork = new Promise<void>(resolve => {
+          finishFirst = resolve;
+        });
+        let firstOpId = '';
+        let calls = 0;
+        fakeChrome.runtime.sendMessage.mockImplementation(
+          async (env: { type?: string; method?: string; op_id: string }) => {
+            if (env.method === method) {
+              calls += 1;
+              if (calls === 1) {
+                firstOpId = env.op_id;
+                await firstWork;
+                return {
+                  ok: true,
+                  op_id: env.op_id,
+                  resultB64: Buffer.from(
+                    method === 'importNoteBytes' ? 'note-1' : '{"result":null,"hasMore":false}'
+                  ).toString('base64'),
+                  durationMs: 20_000
+                };
+              }
+            }
+            return new Promise(() => {});
+          }
+        );
+
+        const call = () =>
+          method === 'importNoteBytes'
+            ? midenClientProxy.importNoteBytes(new Uint8Array([1]), {} as never)
+            : midenClientProxy.verifyUnverifiedSwapNotes(['7'], {} as never, [], undefined, ['7']);
+
+        const first = call();
+        void first.catch(() => {});
+        await jest.advanceTimersByTimeAsync(0);
+        fireReady();
+        await jest.advanceTimersByTimeAsync(0);
+
+        const second = call().catch((e: unknown) => e);
+        await jest.advanceTimersByTimeAsync(20_000);
+        markOpStarted(firstOpId);
+        await jest.advanceTimersByTimeAsync(40_000);
+        fireReady();
+        await expect(second).resolves.toMatchObject({ reason: 'deadline-no-kill', facts: { started: false } });
+        expect(fakeChrome.offscreen.closeDocument).not.toHaveBeenCalled();
+
+        finishFirst();
+        await expect(first).resolves.toBeDefined();
+      } finally {
+        jest.useRealTimers();
+      }
+    }
+  });
+
   it.each([
     { scenario: 'without an observed started sync', started: false, timer: 'dispatch' },
     { scenario: 'after its start is observed', started: true, timer: 'started' }

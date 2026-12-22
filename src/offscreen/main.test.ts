@@ -8953,5 +8953,58 @@ describe('actual execution producer through offscreen encoder, proxy, cancellati
     });
     expect(evictedReply.ok).toBe(true);
     expect(verifyUnverifiedSwapNotes).toHaveBeenCalledTimes(1);
+
+    // OFFSCREEN_CANCEL arriving while getOrCreateClient() is pending prevents OFFSCREEN_OP_STARTED and dispatch().
+    verifyUnverifiedSwapNotes.mockClear();
+    const sentMessages: Array<Record<string, unknown>> = [];
+    const sendSpy = chrome.runtime.sendMessage as unknown as jest.Mock;
+    sendSpy.mockImplementation((msg: Record<string, unknown>) => {
+      sentMessages.push(msg);
+      return Promise.resolve(undefined);
+    });
+    let releaseInit!: () => void;
+    let initStarted!: () => void;
+    const initReady = new Promise<void>(resolve => {
+      initStarted = resolve;
+    });
+    G.__off.getMidenClient = jest.fn(async () => {
+      initStarted();
+      await new Promise<void>(resolve => {
+        releaseInit = resolve;
+      });
+      return { verifyUnverifiedSwapNotes };
+    });
+    capturedListener!(
+      { target: 'offscreen', type: 'OFFSCREEN_RELOAD_ENDPOINTS', endpoints: SW_ENDPOINTS },
+      {},
+      () => {}
+    );
+    const pendingReply = new Promise<Record<string, unknown>>(resolve => {
+      capturedListener!(
+        {
+          target: 'offscreen',
+          type: 'OFFSCREEN_CALL',
+          op_id: 'op-cancel-during-init',
+          method: 'verifyUnverifiedSwapNotes',
+          argsB64: [encodeArg(['7'])],
+          deadline_ms: 1000,
+          endpoints: SW_ENDPOINTS
+        },
+        {},
+        resp => resolve(resp as Record<string, unknown>)
+      );
+    });
+    await initReady;
+    capturedListener!({ target: 'offscreen', type: 'OFFSCREEN_CANCEL', op_id: 'op-cancel-during-init' }, {}, () => {});
+    releaseInit();
+    expect(await pendingReply).toMatchObject({
+      ok: false,
+      op_id: 'op-cancel-during-init',
+      errorName: 'OperationAbortedError'
+    });
+    expect(sentMessages.some(msg => msg.type === 'OFFSCREEN_OP_STARTED' && msg.op_id === 'op-cancel-during-init')).toBe(
+      false
+    );
+    expect(verifyUnverifiedSwapNotes).not.toHaveBeenCalled();
   });
 });

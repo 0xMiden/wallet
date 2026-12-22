@@ -801,23 +801,18 @@ function shouldDowngradeReadDeadline(op: InFlightOp): boolean {
   if (isCriticalOpInFlight()) return true;
   const activeOps = Array.from(inFlight.values());
   if (
-    op.method !== 'restoreVerifiedRecoveryStore' &&
-    activeOps.some(active => active.started && active.method === 'restoreVerifiedRecoveryStore')
+    (!op.started || op.method !== 'restoreVerifiedRecoveryStore') &&
+    activeOps.some(active => active !== op && active.started && active.method === 'restoreVerifiedRecoveryStore')
   ) {
     return true;
   }
   if (
     !op.started &&
-    op.method !== 'verifyUnverifiedSwapNotes' &&
-    activeOps.some(active => active.started && active.method === 'verifyUnverifiedSwapNotes')
+    activeOps.some(active => active !== op && active.started && active.method === 'verifyUnverifiedSwapNotes')
   ) {
     return true;
   }
-  if (
-    !op.started &&
-    op.method !== 'importNoteBytes' &&
-    activeOps.some(active => active.started && active.method === 'importNoteBytes')
-  ) {
+  if (!op.started && activeOps.some(active => active !== op && active.started && active.method === 'importNoteBytes')) {
     return true;
   }
   return (
