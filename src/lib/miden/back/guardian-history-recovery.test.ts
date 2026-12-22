@@ -42,6 +42,7 @@ import {
 import type { GuardianHistoryNote } from '../sdk/guardian-history';
 import { WasmClientPoisonedError } from '../sdk/wasm-client-poison';
 import { recoveredSwapOrderRef } from '../swap/recovered-order';
+import { currentGuardianWriteGeneration, retireGuardianWritesForEndpointChange } from '../sync-backoff';
 
 jest.mock('@openzeppelin/guardian-client', () => ({
   GuardianHttpClient: class {
@@ -82,9 +83,15 @@ const mockInitBridgeConfig = jest.fn(async () => undefined);
 jest.mock('lib/remote-config/runtime', () => ({ initBridgeConfig: () => mockInitBridgeConfig() }));
 let mockEffectiveNetwork = 'testnet';
 const mockProvenBadgeNetwork = jest.fn<string | undefined, []>(() => 'testnet');
+let mockEndpointState: { override: { rpcUrl: string } | null; feeFaucetId: string | undefined } | undefined;
 jest.mock('lib/miden-chain/effective-endpoints', () => ({
   getEffectiveNetworkName: () => mockEffectiveNetwork,
-  provenBadgeNetwork: () => mockProvenBadgeNetwork()
+  provenBadgeNetwork: () => mockProvenBadgeNetwork(),
+  getEndpointState: () => mockEndpointState ?? { override: null, feeFaucetId: undefined },
+  sameEndpointState: (
+    a: { override: { rpcUrl: string } | null; feeFaucetId: string | undefined },
+    b: { override: { rpcUrl: string } | null; feeFaucetId: string | undefined }
+  ) => a.feeFaucetId === b.feeFaucetId && a.override?.rpcUrl === b.override?.rpcUrl
 }));
 // The node a terminal fee answer came from: the effective RPC URL and network name.
 let mockFeeScope = 'rpc-a|testnet';
@@ -159,6 +166,7 @@ beforeEach(async () => {
   jest.clearAllMocks();
   mockProvenBadgeNetwork.mockReturnValue('testnet');
   mockEffectiveNetwork = 'testnet';
+  mockEndpointState = { override: null, feeFaucetId: undefined };
   forgetUnsupportedHistorySources();
   mockFeeScope = 'rpc-a|testnet';
   await transactions.clear();
@@ -868,9 +876,9 @@ it('publishes the page head while its first output import is pending', async () 
     if (id === 'note-3-0') await firstImport.promise;
     if (id) completedNotes.push(id);
   });
-  jest.mocked(saveGuardianHistoryCheckpoint).mockImplementation(async (generation, checkpoint) => {
+  jest.mocked(saveGuardianHistoryCheckpoint).mockImplementation(async (generation, checkpoint, shouldPersist) => {
     checkpoints.push({ completed: checkpoint.completed, notes: [...completedNotes] });
-    return actualSave(generation, checkpoint);
+    return actualSave(generation, checkpoint, shouldPersist);
   });
   const pass = startRun();
   try {
@@ -2582,8 +2590,8 @@ const actualSave =
   ).saveGuardianHistoryCheckpoint;
 const refuseSavesOf = (failure: GuardianHistoryCheckpoint['failure']) => {
   const save = jest.mocked(saveGuardianHistoryCheckpoint);
-  save.mockImplementation(async (generation, checkpoint) =>
-    checkpoint.failure === failure ? false : actualSave(generation, checkpoint)
+  save.mockImplementation(async (generation, checkpoint, shouldPersist) =>
+    checkpoint.failure === failure ? false : actualSave(generation, checkpoint, shouldPersist)
   );
   return { mockRestore: () => save.mockImplementation(actualSave) };
 };
@@ -3071,5 +3079,139 @@ describe('own operator across a renamed host', () => {
     expect(createClient.mock.calls.map(call => call[1])).not.toContain(newHost);
     expect(result.sourceFailures).toBeGreaterThanOrEqual(1);
     expect(result.deferredSources).toBe(0);
+  });
+});
+
+describe('endpoint override reloads', () => {
+  it('forwards publicScope on live history progress checkpoints', async () => {
+    const scope = 'cd'.repeat(32);
+    await recoverGuardianHistory(account, {
+      createClient,
+      shouldYield,
+      generation: await storedGeneration(),
+      publicScope: scope
+    });
+
+    expect(reportGuardianNoteRecoveryProgress).toHaveBeenCalledWith(
+      expect.objectContaining({ step: 'history', publicScope: scope })
+    );
+  });
+
+  it('returns deferred without calling createClient when context.endpointEpoch is already stale', async () => {
+    const staleEpoch = currentGuardianWriteGeneration();
+    retireGuardianWritesForEndpointChange();
+
+    const result = await recoverGuardianHistory(account, {
+      createClient,
+      shouldYield,
+      generation: await storedGeneration(),
+      endpointEpoch: staleEpoch
+    });
+
+    expect(result).toEqual({ deferred: true, sourceFailures: 0, restored: 0, deferredSources: 0 });
+    expect(createClient).not.toHaveBeenCalled();
+  });
+
+  it('clears remembered unsupported exclusions after an endpoint epoch bump without a lock', async () => {
+    const client = source('https://one', []);
+    jest.spyOn(client, 'getDeltaHistory').mockRejectedValue(new GuardianHttpError(404, 'Not Found', 'missing'));
+    await run();
+
+    createClient.mockClear();
+    await run();
+    expect(createClient.mock.calls.map(call => call[1])).not.toContain('https://one');
+
+    retireGuardianWritesForEndpointChange();
+    createClient.mockClear();
+    await run();
+    expect(createClient.mock.calls.map(call => call[1])).toContain('https://one');
+  });
+
+  it('defers and skips saving checkpoint when epoch bumps during getDeltaHistory', async () => {
+    const client = source('https://one', []);
+    jest.spyOn(client, 'getDeltaHistory').mockImplementationOnce(async () => {
+      retireGuardianWritesForEndpointChange();
+      throw new GuardianHttpError(404, 'Not Found', 'missing');
+    });
+    const saveSpy = jest.mocked(saveGuardianHistoryCheckpoint);
+    saveSpy.mockClear();
+
+    const result = await run();
+    expect(result).toEqual({ deferred: true, sourceFailures: 0, restored: 0, deferredSources: 0 });
+    expect(saveSpy).not.toHaveBeenCalled();
+    expect(await operatorCheckpoint('https://one')).toBeUndefined();
+  });
+
+  it('defers without persisting checkpoint when epoch bumps while saveGuardianHistoryCheckpoint is in flight', async () => {
+    const client = source('https://one', []);
+    const generation = await storedGeneration();
+    await actualSave(generation, {
+      id: historyCheckpointId('testnet', 'account', 'https://one'),
+      network: 'testnet',
+      accountId: 'account',
+      operator: 'https://one',
+      version: GUARDIAN_HISTORY_VERSION,
+      seenCursors: [],
+      completed: false,
+      restored: 0,
+      failure: 'unsupported',
+      unsupportedPasses: 2
+    });
+    jest.spyOn(client, 'getDeltaHistory').mockRejectedValueOnce(new GuardianHttpError(404, 'Not Found', 'missing'));
+    jest.mocked(saveGuardianHistoryCheckpoint).mockImplementationOnce(async (gen, checkpoint, shouldPersist) => {
+      retireGuardianWritesForEndpointChange();
+      return actualSave(gen, checkpoint, shouldPersist);
+    });
+
+    const result = await run();
+    expect(result).toEqual({ deferred: true, sourceFailures: 0, restored: 0, deferredSources: 0 });
+    expect(await operatorCheckpoint('https://one')).toMatchObject({
+      unsupportedPasses: 2,
+      completed: false
+    });
+  });
+
+  it('defers without persisting checkpoint when endpoint state changes on the same network without an epoch bump', async () => {
+    const client = source('https://one', []);
+    jest.spyOn(client, 'getDeltaHistory').mockImplementationOnce(async () => {
+      mockEndpointState = { override: { rpcUrl: 'https://other.example/rpc' }, feeFaucetId: undefined };
+      return { entries: [entry(2)] };
+    });
+
+    const result = await run();
+    expect(result.deferred).toBe(true);
+    expect(result.sourceFailures).toBe(0);
+    expect(await transactions.count()).toBe(0);
+    expect(await operatorCheckpoint('https://one')).toBeUndefined();
+  });
+
+  it('defers cleanly when epoch bumps during the initial progress write', async () => {
+    jest.mocked(reportGuardianNoteRecoveryProgress).mockImplementationOnce(async () => {
+      retireGuardianWritesForEndpointChange();
+    });
+
+    const result = await run();
+    expect(result).toEqual({ deferred: true, sourceFailures: 0, restored: 0, deferredSources: 0 });
+    expect(createClient).not.toHaveBeenCalled();
+  });
+
+  it('defers without saving checkpoint when epoch bumps during getDelta', async () => {
+    const client = source('https://one', [{ entries: [entry(2)] }]);
+    jest.spyOn(client, 'getDelta').mockImplementationOnce(async () => {
+      retireGuardianWritesForEndpointChange();
+      return {
+        accountId: 'account',
+        nonce: 2,
+        prevCommitment: '',
+        newCommitment: 'commitment-2',
+        deltaPayload: { signatures: [] } as unknown as DeltaObject['deltaPayload'],
+        status: { status: 'canonical', timestamp },
+        metadata: { proposal: { proposalType: 'swap' } }
+      };
+    });
+
+    const result = await run();
+    expect(result).toEqual({ deferred: true, sourceFailures: 0, restored: 0, deferredSources: 0 });
+    expect(await operatorCheckpoint('https://one')).toBeUndefined();
   });
 });

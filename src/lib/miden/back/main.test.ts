@@ -18,6 +18,7 @@ _g.__mainTest = {
   storeWatch: jest.fn(),
   doSync: jest.fn(),
   resetSyncBackoffForEndpointChange: jest.fn(),
+  releaseGuardianRecoveriesOnEndpointChange: jest.fn(),
   startTransactionProcessing: jest.fn(),
   resetMidenClient: jest.fn(),
   loadEndpointOverrides: jest.fn(),
@@ -70,6 +71,11 @@ jest.mock('lib/miden/back/store', () => ({
 jest.mock('./sync-manager', () => ({
   doSync: (force?: boolean) => (globalThis as any).__mainTest.doSync(force),
   resetSyncBackoffForEndpointChange: () => (globalThis as any).__mainTest.resetSyncBackoffForEndpointChange()
+}));
+
+jest.mock('./guardian-recovery', () => ({
+  releaseGuardianRecoveriesOnEndpointChange: () =>
+    (globalThis as any).__mainTest.releaseGuardianRecoveriesOnEndpointChange()
 }));
 
 jest.mock('lib/miden/swap/payback-claim', () => ({
@@ -928,9 +934,16 @@ describe('processRequest', () => {
     // just stopped pointing at. A fused SW that keeps them syncs once per 30 min against
     // the new endpoint and withholds the success that is the fuse's only exit (#777).
     expect(_g.__mainTest.resetSyncBackoffForEndpointChange).toHaveBeenCalledTimes(1);
+    expect(_g.__mainTest.releaseGuardianRecoveriesOnEndpointChange).toHaveBeenCalledTimes(1);
     // Before the client is replaced, so the next probe cannot be turned away by a
     // window the old node earned.
     expect(_g.__mainTest.resetSyncBackoffForEndpointChange.mock.invocationCallOrder[0]).toBeLessThan(
+      mockResetMidenClient.mock.invocationCallOrder[0]
+    );
+    expect(mockLoadEndpointOverrides.mock.invocationCallOrder[0]).toBeLessThan(
+      _g.__mainTest.releaseGuardianRecoveriesOnEndpointChange.mock.invocationCallOrder[0]
+    );
+    expect(_g.__mainTest.releaseGuardianRecoveriesOnEndpointChange.mock.invocationCallOrder[0]).toBeLessThan(
       mockResetMidenClient.mock.invocationCallOrder[0]
     );
   });
