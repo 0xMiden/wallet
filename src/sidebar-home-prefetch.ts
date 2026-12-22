@@ -27,6 +27,39 @@ function disconnectPort(port: chrome.runtime.Port) {
   }
 }
 
+function waitForLocalImagesDecoded(
+  container: ParentNode,
+  origin: string,
+  onDone: () => void,
+  registerTimer: (id: number) => void
+): boolean {
+  const pendingImages = Array.from(container.querySelectorAll<HTMLImageElement>('img[src]')).filter(img => {
+    const src = img.getAttribute('src') ?? '';
+    const isLocalOrInline =
+      src.startsWith('data:') ||
+      (src.startsWith('/') && !src.startsWith('//')) ||
+      (Boolean(origin) && src.startsWith(origin));
+    return isLocalOrInline && !(img.complete && img.naturalWidth > 0) && typeof img.decode === 'function';
+  });
+  if (pendingImages.length === 0) return false;
+  let settled = false;
+  const finish = () => {
+    if (settled) return;
+    settled = true;
+    onDone();
+  };
+  registerTimer(window.setTimeout(finish, 150));
+  const safeDecode = (img: HTMLImageElement) => {
+    try {
+      return Promise.resolve(img.decode());
+    } catch (error) {
+      return Promise.reject(error);
+    }
+  };
+  void Promise.allSettled(pendingImages.map(safeDecode)).then(finish);
+  return true;
+}
+
 function paintCachedHome(root: HTMLElement, model: SidebarHomeModel, port: chrome.runtime.Port, life: PaintLifecycle) {
   // A settled render owns the screen if it won the race against the cache.
   if (root.childElementCount) {
@@ -36,7 +69,8 @@ function paintCachedHome(root: HTMLElement, model: SidebarHomeModel, port: chrom
     return;
   }
 
-  const visual = renderSidebarVisual(model.visual, chrome.runtime.getURL(''));
+  const origin = chrome.runtime.getURL('');
+  const visual = renderSidebarVisual(model.visual, origin);
   if (!visual) {
     life.markFinished();
     life.cleanupListeners();
@@ -51,7 +85,31 @@ function paintCachedHome(root: HTMLElement, model: SidebarHomeModel, port: chrom
   page.appendChild(visual);
 
   let timer: number | undefined;
+  let entryDecodeTimer: number | undefined;
+  let decodeTimer: number | undefined;
+  let inserted = false;
+  let handoffPending = false;
   const onHashChange = () => remove(true);
+  const handoffWhenDecoded = () => {
+    if (handoffPending || life.isFinished()) return;
+    const started = waitForLocalImagesDecoded(
+      root,
+      origin,
+      () => remove(false),
+      id => {
+        decodeTimer = id;
+      }
+    );
+    if (!started) {
+      remove(false);
+      return;
+    }
+    handoffPending = true;
+    if (timer !== undefined) {
+      clearTimeout(timer);
+      timer = undefined;
+    }
+  };
   const observer = new MutationObserver(() => {
     const balance = root.querySelector('[data-testid="balance-card-currency"]');
     const blocked = root.querySelector(
@@ -64,7 +122,7 @@ function paintCachedHome(root: HTMLElement, model: SidebarHomeModel, port: chrom
     }
     const promptsReady = root.querySelector('[data-sidebar-home-prompts-ready]');
     const cardsPending = root.querySelector('[data-sidebar-home-card-pending]');
-    if (balance && promptsReady && !cardsPending) remove(false);
+    if (balance && promptsReady && !cardsPending) handoffWhenDecoded();
   });
   const remove = (clearWarm: boolean) => {
     if (life.isFinished()) return;
@@ -76,12 +134,32 @@ function paintCachedHome(root: HTMLElement, model: SidebarHomeModel, port: chrom
     life.cleanupListeners();
     observer.disconnect();
     if (timer !== undefined) clearTimeout(timer);
+    if (entryDecodeTimer !== undefined) clearTimeout(entryDecodeTimer);
+    if (decodeTimer !== undefined) clearTimeout(decodeTimer);
     window.removeEventListener('hashchange', onHashChange);
     if (page.isConnected) page.remove();
     root.hidden = false;
     disconnectPort(port);
   };
   life.bindRemove(remove);
+
+  const insert = () => {
+    if (inserted || life.isFinished()) return;
+    if (root.childElementCount) {
+      remove(false);
+      return;
+    }
+    inserted = true;
+    if (entryDecodeTimer !== undefined) {
+      clearTimeout(entryDecodeTimer);
+      entryDecodeTimer = undefined;
+    }
+    root.hidden = true;
+    root.before(page);
+    // Fail open to the normal UI if its error or loading state has no transition marker.
+    timer = window.setTimeout(() => remove(true), 3000);
+    markSidebarStartup('cached-home-inserted');
+  };
 
   try {
     if (model.strips) {
@@ -101,12 +179,23 @@ function paintCachedHome(root: HTMLElement, model: SidebarHomeModel, port: chrom
     observer.observe(root, { childList: true, subtree: true });
 
     if (model.networkName) document.documentElement.dataset.network = model.networkName;
-    root.hidden = true;
-    root.before(page);
     window.addEventListener('hashchange', onHashChange, { once: true });
-    // Fail open to the normal UI if its error or loading state has no transition marker.
-    timer = window.setTimeout(() => remove(true), 3000);
-    markSidebarStartup('cached-home-inserted');
+    const awaitingEntryDecode = waitForLocalImagesDecoded(
+      page,
+      origin,
+      () => {
+        try {
+          insert();
+        } catch {
+          remove(true);
+          markSidebarStartup('home-cache-read-refused');
+        }
+      },
+      id => {
+        entryDecodeTimer = id;
+      }
+    );
+    if (!awaitingEntryDecode) insert();
   } catch (error) {
     remove(true);
     throw error;

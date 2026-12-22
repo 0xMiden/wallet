@@ -56,6 +56,16 @@ it('matches an id given in another encoding', async () => {
   await waitFor(() => expect(result.current).toBe('https://x/a.png'));
 });
 
+it('matches a suffixed faucet id against a bare listed id and vice versa', async () => {
+  mockLoad.mockResolvedValue(new Map([['mm1arnfum9xuwwlrvgvrefejwvlavn3vk24', 'https://x/usdcx.png']]));
+  const { result: suffixed } = renderLogo('mm1arnfum9xuwwlrvgvrefejwvlavn3vk24_qruqqypuyph');
+  await waitFor(() => expect(suffixed.current).toBe('https://x/usdcx.png'));
+
+  mockLoad.mockResolvedValue(new Map([['mm1arnfum9xuwwlrvgvrefejwvlavn3vk24_qr7qqq9wr6w', 'https://x/usdcx2.png']]));
+  const { result: bare } = renderLogo('mm1arnfum9xuwwlrvgvrefejwvlavn3vk24');
+  await waitFor(() => expect(bare.current).toBe('https://x/usdcx2.png'));
+});
+
 it.each(['unlisted', 'ETH', '0xabc'])('is undefined for %s without throwing', async id => {
   mockLoad.mockResolvedValue(new Map([['mtst1aaa', 'https://x/a.png']]));
   const { result } = renderLogo(id);

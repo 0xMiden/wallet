@@ -84,6 +84,14 @@ for (const theme of ['light', 'dark'] as const) {
       rootEmpty: boolean;
       documentBackground: string;
       bodyBackground: string | null;
+      logos: {
+        group: 'asset' | 'watchlist';
+        srcKind: string;
+        visible: boolean;
+        complete: boolean;
+        naturalWidth: number;
+        decoding: string;
+      }[];
       unlock: boolean;
       wallet: boolean;
     };
@@ -293,6 +301,43 @@ for (const theme of ['light', 'dark'] as const) {
       expect(
         frames.slice(firstAppFrame).filter(frame => !frame.wallet),
         'warm reopen keeps wallet content visible from the first rendered app frame'
+      ).toEqual([]);
+      expect(settled.logos.length, 'settled Home records token logos').toBeGreaterThanOrEqual(1);
+      const settledByGroup = {
+        asset: settled.logos.filter(logo => logo.group === 'asset'),
+        watchlist: settled.logos.filter(logo => logo.group === 'watchlist')
+      };
+      expect(
+        frames.slice(firstAppFrame).filter(
+          frame =>
+            frame.fullHome &&
+            (frame.logos.length === 0 ||
+              frame.logos.filter(logo => logo.group === 'asset').length !== settledByGroup.asset.length ||
+              frame.logos.filter(logo => logo.group === 'watchlist').length !== settledByGroup.watchlist.length)
+        ),
+        'every full Home warm-reopen frame observes the settled logo count per region'
+      ).toEqual([]);
+      expect(
+        frames.slice(firstAppFrame).flatMap((frame, offset) =>
+          (['asset', 'watchlist'] as const).flatMap(group => {
+            const settledGroup = settledByGroup[group];
+            return frame.logos
+              .filter(logo => logo.group === group)
+              .filter(
+                (logo, index) =>
+                  logo.srcKind === 'missing' ||
+                  logo.srcKind === 'remote-https' ||
+                  !logo.visible ||
+                  !logo.complete ||
+                  logo.naturalWidth <= 0 ||
+                  (logo.srcKind === 'default-svg' && settledGroup[index]?.srcKind === 'png-data-url') ||
+                  ((logo.srcKind === 'png-data-url' || logo.srcKind === 'default-svg' || logo.srcKind === 'other') &&
+                    logo.decoding !== 'sync')
+              )
+              .map(logo => ({ frame: firstAppFrame + offset, cachedHome: frame.cachedHome, ...logo }));
+          })
+        ),
+        'warm reopen keeps Home token logos visible and synchronously decoded with no missing, fallback, or default-flash frames'
       ).toEqual([]);
       expect.soft(frames[firstAppFrame], 'first Home frame includes the full layout, settled account and balance').toMatchObject({
         account: settled.account,
