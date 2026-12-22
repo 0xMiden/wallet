@@ -66,6 +66,7 @@ import {
   isGuardianExecutionInDoubt,
   isGuardianExecutionNotFound,
   shouldRequestGuardianExecution,
+  withNoOpFailedExecutionRollback,
   withYieldedGuardianExecutionHttp,
   type GuardianExecutionResult,
   type GuardianExecutionWaitOptions
@@ -718,11 +719,16 @@ export class MultisigService {
     return this.withChainSyncedHold('send proposal', async (hold, client) => {
       try {
         const useSelfExecuted = options?.selfExecuted === true;
-        const creator = useSelfExecuted ? await this.getSelfExecutedMultisig() : this.multisig;
+        const creator = useSelfExecuted ? await this.getSelfExecutedMultisig(hold) : this.multisig;
         const proposal = await this.proposalStep('proposal_create', () =>
-          creator.createP2idProposal(accountRefToSdk(recipientId).toString(), accountRefToSdk(faucetId).toString(), amount, {
-            noteType
-          })
+          creator.createP2idProposal(
+            accountRefToSdk(recipientId).toString(),
+            accountRefToSdk(faucetId).toString(),
+            amount,
+            {
+              noteType
+            }
+          )
         );
         if (this.executionMode === 'guardian_executable' && !useSelfExecuted) {
           this.guardianExecutableProposalIds.add(normalizeProposalHexWord(proposal.id));
@@ -757,7 +763,7 @@ export class MultisigService {
     return this.withChainSyncedHold('consume proposal', async (hold, client) => {
       try {
         const useSelfExecuted = options?.selfExecuted === true;
-        const creator = useSelfExecuted ? await this.getSelfExecutedMultisig() : this.multisig;
+        const creator = useSelfExecuted ? await this.getSelfExecutedMultisig(hold) : this.multisig;
         const proposal = await this.proposalStep(
           'proposal_create',
           () => creator.createConsumeNotesProposal(noteIds),
@@ -922,7 +928,7 @@ export class MultisigService {
    * before any signature. A post-push failure abandons `nonce` under `commitmentHex`, the id the proposal should have:
    * the throw returns none. An id mismatch is abandoned once, inside `requireProposalIdIsCommitment`.
    */
-  private async getSelfExecutedMultisig(): Promise<Multisig> {
+  private async getSelfExecutedMultisig(hold?: WasmLockHold): Promise<Multisig> {
     if (this.executionMode !== 'guardian_executable') {
       return this.multisig;
     }
@@ -933,6 +939,7 @@ export class MultisigService {
       const signer = this.requestSigner;
       this.selfExecutedMultisigPromise = (async () => {
         const webClient = (await getMidenClient()).client;
+        if (hold) assertWasmHoldCurrent(hold, 'self-executed multisig: after client acquire');
         const selfClient = new MultisigClient(webClient, {
           guardianEndpoint: this.guardianEndpoint,
           midenRpcEndpoint: getEffectiveRpcUrl(),
@@ -944,7 +951,9 @@ export class MultisigService {
         throw error;
       });
     }
-    return this.selfExecutedMultisigPromise;
+    const loaded = await this.selfExecutedMultisigPromise;
+    if (hold) assertWasmHoldCurrent(hold, 'self-executed multisig: after load');
+    return loaded;
   }
 
   private async createCheckedProposal(
@@ -956,7 +965,7 @@ export class MultisigService {
   ): Promise<Proposal> {
     try {
       const creator =
-        this.executionMode === 'guardian_executable' ? await this.getSelfExecutedMultisig() : this.multisig;
+        this.executionMode === 'guardian_executable' ? await this.getSelfExecutedMultisig(hold) : this.multisig;
       const proposal = await creator.createProposal(nonce, summaryBase64, metadata);
       await this.requireProposalIdIsCommitment(proposal, commitmentHex, hold);
       return proposal;
@@ -1483,8 +1492,10 @@ export class MultisigService {
     let inDoubtError: unknown;
     let executionRequested = false;
     try {
+      const activeGuardian =
+        (this.multisig as unknown as { guardian?: GuardianHttpClient }).guardian ?? this.client.guardianClient;
       await withWasmClientLock(async hold => {
-        await withYieldedGuardianExecutionHttp(this.client.guardianClient, hold, () => {
+        await withYieldedGuardianExecutionHttp(activeGuardian, hold, () => {
           executionRequested = true;
           return this.multisig.requestGuardianExecution(proposalId);
         });
@@ -1506,7 +1517,9 @@ export class MultisigService {
 
     let execution: GuardianExecutionResult['execution'];
     try {
-      execution = await this.multisig.waitForGuardianExecution(proposalId, options.waitOptions);
+      execution = await withNoOpFailedExecutionRollback(this.multisig, () =>
+        this.multisig.waitForGuardianExecution(proposalId, options.waitOptions)
+      );
     } catch (waitError) {
       if (inDoubtError !== undefined) {
         if (isGuardianExecutionBusyInDoubt(inDoubtError) && isGuardianExecutionNotFound(waitError)) {

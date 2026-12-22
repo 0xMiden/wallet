@@ -12,6 +12,7 @@ import {
   extractSummaryOutputInfo,
   fetchGuardianExecutionEnabled,
   GuardianExecutionFailedError,
+  inspectNoteFileBytes,
   isGuardianExecutionBusyInDoubt,
   isGuardianExecutionInDoubt,
   isGuardianExecutionNotFound,
@@ -183,6 +184,25 @@ describe('withYieldedGuardianExecutionHttp', () => {
     expect(guardian.executeDeltaProposal).toBe(origExec);
     expect(lockHeld).toBe(true);
     lockHeld = false;
+  });
+
+  it('refcounts concurrent HTTP wrappers so overlapping calls restore originals cleanly', async () => {
+    const origExec = jest.fn(async () => 'ok');
+    const guardian = { executeDeltaProposal: origExec };
+    let resolveFirst!: () => void;
+    const firstGate = new Promise<void>(resolve => {
+      resolveFirst = resolve;
+    });
+    const p1 = withYieldedGuardianExecutionHttp(guardian as never, null, async () => {
+      await firstGate;
+      return guardian.executeDeltaProposal();
+    });
+    const p2 = withYieldedGuardianExecutionHttp(guardian as never, null, async () => guardian.executeDeltaProposal());
+    await p2;
+    expect(guardian.executeDeltaProposal).not.toBe(origExec);
+    resolveFirst();
+    await p1;
+    expect(guardian.executeDeltaProposal).toBe(origExec);
   });
 });
 
@@ -469,11 +489,75 @@ describe('MultisigService.executeViaGuardian', () => {
     expect(secondFileFree).toHaveBeenCalledTimes(1);
   });
 
+  it('suppresses multisig.rollBackFailedExecution during waitForGuardianExecution and rolls back under lock', async () => {
+    const failedExecution = {
+      proposalId: '0xabc',
+      state: 'failed',
+      attempt: 1,
+      error: { code: 'proving_failed', message: 'boom' }
+    };
+    const sdkRollback = jest.fn(async () => {
+      lockEvents.push(`sdkRollback:lock=${lockHeld}`);
+    });
+    const { service, multisig } = makeService({
+      rollBackFailedExecution: sdkRollback,
+      waitForGuardianExecution: jest.fn(async function (this: { rollBackFailedExecution: () => Promise<void> }) {
+        await this.rollBackFailedExecution();
+        return failedExecution;
+      }),
+      discardFailedExecution: jest.fn(async () => {
+        lockEvents.push(`discardFailedExecution:lock=${lockHeld}`);
+        return true;
+      })
+    });
+    await expect(service.executeViaGuardian(makeProposal('p2id'))).rejects.toThrow(GuardianExecutionFailedError);
+    expect(sdkRollback).not.toHaveBeenCalled();
+    expect((multisig as { rollBackFailedExecution?: unknown }).rollBackFailedExecution).toBe(sdkRollback);
+    expect(lockEvents).toContain('discardFailedExecution:lock=true');
+  });
+
+  it('skips summary.free() when splitExecutedOutputNotes throws a WASM trap', () => {
+    const free = jest.fn();
+    mockTransactionSummaryDeserialize.mockReturnValueOnce({ free });
+    (splitExecutedOutputNotes as jest.Mock).mockImplementationOnce(() => {
+      throw new WebAssembly.RuntimeError('unreachable');
+    });
+    expect(() => extractSummaryOutputInfo('AQID')).toThrow(WebAssembly.RuntimeError);
+    expect(free).not.toHaveBeenCalled();
+  });
+
+  it('inspectNoteFileBytes distinguishes authenticated NoteFiles from proofless ones', () => {
+    const noteFree = jest.fn();
+    const proofFree = jest.fn();
+    const fileFree = jest.fn();
+    mockNoteFileDeserialize.mockReturnValueOnce({
+      note: () => ({ serialize: () => new Uint8Array([1, 2, 3]), free: noteFree }),
+      inclusionProof: () => ({ free: proofFree }),
+      free: fileFree
+    });
+    expect(inspectNoteFileBytes(new Uint8Array([9]))).toEqual({ noteB64: 'AQID', authenticated: true });
+    expect(proofFree).toHaveBeenCalledTimes(1);
+    expect(noteFree).toHaveBeenCalledTimes(1);
+    expect(fileFree).toHaveBeenCalledTimes(1);
+
+    const noteFree2 = jest.fn();
+    const fileFree2 = jest.fn();
+    mockNoteFileDeserialize.mockReturnValueOnce({
+      note: () => ({ serialize: () => new Uint8Array([1, 2, 3]), free: noteFree2 }),
+      inclusionProof: () => undefined,
+      free: fileFree2
+    });
+    expect(inspectNoteFileBytes(new Uint8Array([8]))).toEqual({ noteB64: 'AQID', authenticated: false });
+    expect(noteFree2).toHaveBeenCalledTimes(1);
+    expect(fileFree2).toHaveBeenCalledTimes(1);
+  });
+
   it('extractNoteB64FromNoteFileBytes returns base64 note bytes, ignores missing note, and frees handles', () => {
     const noteFree = jest.fn();
     const fileFree = jest.fn();
     mockNoteFileDeserialize.mockReturnValueOnce({
       note: () => ({ serialize: () => new Uint8Array([1, 2, 3]), free: noteFree }),
+      inclusionProof: () => undefined,
       free: fileFree
     });
     expect(extractNoteB64FromNoteFileBytes(new Uint8Array([9]))).toBe('AQID');
@@ -483,6 +567,7 @@ describe('MultisigService.executeViaGuardian', () => {
     const emptyFileFree = jest.fn();
     mockNoteFileDeserialize.mockReturnValueOnce({
       note: () => undefined,
+      inclusionProof: () => undefined,
       free: emptyFileFree
     });
     expect(extractNoteB64FromNoteFileBytes(new Uint8Array([8]))).toBeUndefined();

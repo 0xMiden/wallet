@@ -17,7 +17,7 @@ import { b64ToU8, u8ToB64 } from 'lib/shared/helpers';
 
 import { withTimeout } from './discover';
 import { getBech32AddressFromAccountId } from '../sdk/helpers';
-import { yieldWasmClientLock, type WasmLockHold } from '../sdk/miden-client';
+import { assertWasmHoldCurrent, yieldWasmClientLock, type WasmLockHold } from '../sdk/miden-client';
 import { isWasmTrap, rethrowTrapOrKill } from '../sdk/sdk-error-code';
 
 export const GUARDIAN_STATUS_TIMEOUT_MS = 5_000;
@@ -186,41 +186,119 @@ export function isGuardianExecutionBusyInDoubt(error: unknown): boolean {
   );
 }
 
+type GuardianHttpMethods = Partial<
+  Pick<GuardianHttpClient, 'executeDeltaProposal' | 'getDeltaProposal' | 'signDeltaProposal'>
+>;
+
+const yieldedHttpWrappers = new WeakMap<
+  GuardianHttpMethods,
+  {
+    depth: number;
+    originalExecute: GuardianHttpMethods['executeDeltaProposal'];
+    originalGet: GuardianHttpMethods['getDeltaProposal'];
+    originalSign: GuardianHttpMethods['signDeltaProposal'];
+  }
+>();
+
+const noOpRollbackWrappers = new WeakMap<
+  object,
+  {
+    depth: number;
+    originalRollback: unknown;
+  }
+>();
+
 /**
  * Temporarily wrap Guardian HTTP methods invoked by `requestGuardianExecution`
- * so the shared WASM client lock is yielded during network waits.
+ * so the shared WASM client lock is yielded during network waits. Reference-counted
+ * per client instance so concurrent calls cannot clobber restoration, and checks
+ * `assertWasmHoldCurrent` across the yield so an evicted hold never resumes unlocked.
  */
 export async function withYieldedGuardianExecutionHttp<T>(
-  guardian: Partial<Pick<GuardianHttpClient, 'executeDeltaProposal' | 'getDeltaProposal' | 'signDeltaProposal'>>,
+  guardian: GuardianHttpMethods,
   hold: WasmLockHold | null,
   operation: () => Promise<T>
 ): Promise<T> {
-  const originalExecute = guardian.executeDeltaProposal;
-  const originalGet = guardian.getDeltaProposal;
-  const originalSign = guardian.signDeltaProposal;
+  const wrapMethod = <F extends (...args: never[]) => Promise<unknown>>(orig: F): F =>
+    ((...args: Parameters<F>) => {
+      if (hold !== null) {
+        assertWasmHoldCurrent(hold, 'guardian execution: before yielding WASM lock for HTTP');
+      }
+      return yieldWasmClientLock(() => orig.apply(guardian, args), hold).then(result => {
+        if (hold !== null) {
+          assertWasmHoldCurrent(hold, 'guardian execution: after resuming WASM lock from HTTP');
+        }
+        return result;
+      });
+    }) as F;
 
-  if (typeof originalExecute === 'function') {
-    guardian.executeDeltaProposal = (...args) => yieldWasmClientLock(() => originalExecute.apply(guardian, args), hold);
+  let entry = yieldedHttpWrappers.get(guardian);
+  if (!entry) {
+    entry = {
+      depth: 0,
+      originalExecute: guardian.executeDeltaProposal,
+      originalGet: guardian.getDeltaProposal,
+      originalSign: guardian.signDeltaProposal
+    };
+    yieldedHttpWrappers.set(guardian, entry);
+    if (typeof entry.originalExecute === 'function') {
+      guardian.executeDeltaProposal = wrapMethod(entry.originalExecute);
+    }
+    if (typeof entry.originalGet === 'function') {
+      guardian.getDeltaProposal = wrapMethod(entry.originalGet);
+    }
+    if (typeof entry.originalSign === 'function') {
+      guardian.signDeltaProposal = wrapMethod(entry.originalSign);
+    }
   }
-  if (typeof originalGet === 'function') {
-    guardian.getDeltaProposal = (...args) => yieldWasmClientLock(() => originalGet.apply(guardian, args), hold);
-  }
-  if (typeof originalSign === 'function') {
-    guardian.signDeltaProposal = (...args) => yieldWasmClientLock(() => originalSign.apply(guardian, args), hold);
-  }
+  entry.depth += 1;
 
   try {
     return await operation();
   } finally {
-    if (originalExecute !== undefined) guardian.executeDeltaProposal = originalExecute;
-    if (originalGet !== undefined) guardian.getDeltaProposal = originalGet;
-    if (originalSign !== undefined) guardian.signDeltaProposal = originalSign;
+    entry.depth -= 1;
+    if (entry.depth === 0) {
+      if (entry.originalExecute !== undefined) guardian.executeDeltaProposal = entry.originalExecute;
+      if (entry.originalGet !== undefined) guardian.getDeltaProposal = entry.originalGet;
+      if (entry.originalSign !== undefined) guardian.signDeltaProposal = entry.originalSign;
+      yieldedHttpWrappers.delete(guardian);
+    }
+  }
+}
+
+/**
+ * Suppress `multisig.rollBackFailedExecution` while `waitForGuardianExecution`
+ * polls outside `withWasmClientLock`, because `@openzeppelin/miden-multisig-client`
+ * 0.22.0 mutates the shared WASM client store inside that callback on `state === 'failed'`.
+ * `executeViaGuardian` performs the rollback under `withWasmClientLock` immediately afterward.
+ */
+export async function withNoOpFailedExecutionRollback<T>(multisig: object, operation: () => Promise<T>): Promise<T> {
+  const target = multisig as { rollBackFailedExecution?: (...args: unknown[]) => Promise<void> };
+  if (typeof target.rollBackFailedExecution !== 'function') {
+    return operation();
+  }
+  let entry = noOpRollbackWrappers.get(multisig);
+  if (!entry) {
+    entry = { depth: 0, originalRollback: target.rollBackFailedExecution };
+    noOpRollbackWrappers.set(multisig, entry);
+    target.rollBackFailedExecution = async () => {};
+  }
+  entry.depth += 1;
+  try {
+    return await operation();
+  } finally {
+    entry.depth -= 1;
+    if (entry.depth === 0) {
+      target.rollBackFailedExecution = entry.originalRollback as (...args: unknown[]) => Promise<void>;
+      noOpRollbackWrappers.delete(multisig);
+    }
   }
 }
 
 export function extractSummaryOutputInfo(txSummaryBase64: string): SummaryOutputInfo {
   if (!txSummaryBase64) return { outputNoteIds: [] };
   let summary: TransactionSummary | undefined;
+  let skipFree = false;
   try {
     summary = TransactionSummary.deserialize(b64ToU8(txSummaryBase64));
     const { feeNote, userNotes } = splitExecutedOutputNotes(summary, 'recorded');
@@ -235,32 +313,44 @@ export function extractSummaryOutputInfo(txSummaryBase64: string): SummaryOutput
       feeFaucetId: getBech32AddressFromAccountId(first.faucetId())
     };
   } catch (error) {
+    skipFree = isWasmTrap(error);
     rethrowTrapOrKill(error);
     return { outputNoteIds: [] };
   } finally {
-    summary?.free?.();
+    if (!skipFree) {
+      summary?.free?.();
+    }
   }
 }
 
-export function extractNoteB64FromNoteFileBytes(noteFileBytes: Uint8Array): string | undefined {
+export function inspectNoteFileBytes(noteFileBytes: Uint8Array): { noteB64?: string; authenticated: boolean } {
   let noteFile: NoteFile | undefined;
   let note: ReturnType<NoteFile['note']>;
+  let proof: ReturnType<NoteFile['inclusionProof']>;
   let skipFree = false;
   try {
     noteFile = NoteFile.deserialize(noteFileBytes);
     note = noteFile.note();
-    if (!note) return undefined;
-    return u8ToB64(note.serialize());
+    proof = noteFile.inclusionProof();
+    return {
+      ...(note ? { noteB64: u8ToB64(note.serialize()) } : {}),
+      authenticated: Boolean(note && proof)
+    };
   } catch (error) {
     skipFree = isWasmTrap(error);
     rethrowTrapOrKill(error);
-    return undefined;
+    return { authenticated: false };
   } finally {
     if (!skipFree) {
+      proof?.free?.();
       note?.free?.();
       noteFile?.free?.();
     }
   }
+}
+
+export function extractNoteB64FromNoteFileBytes(noteFileBytes: Uint8Array): string | undefined {
+  return inspectNoteFileBytes(noteFileBytes).noteB64;
 }
 
 export type GuardianExecutionWaitOptions = ExecutionWaitOptions;

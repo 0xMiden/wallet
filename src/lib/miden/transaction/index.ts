@@ -52,8 +52,8 @@ import {
 } from 'lib/miden/guardian/direct-switch';
 import { OUTGOING_GUARDIAN_DEADLINE_MS, withTimeout } from 'lib/miden/guardian/discover';
 import {
-  extractNoteB64FromNoteFileBytes,
   GuardianExecutionFailedError,
+  inspectNoteFileBytes,
   isGuardianExecutionInDoubt
 } from 'lib/miden/guardian/execution';
 import { GUARDIAN_REQUEST_TIMEOUT_MS } from 'lib/miden/guardian/native-http';
@@ -190,6 +190,8 @@ import {
   landedSwapOrder,
   completeSwitchGuardianTransaction,
   completeUpdateProcedureThresholdTransaction,
+  finishConsumeSideEffects,
+  midenNameClaimLinksOf,
   syncClaimPacketSlotRecords
 } from './complete';
 import {
@@ -377,6 +379,7 @@ import {
   markInsideSubmitLeaf,
   markKilledBeforeSubmit,
   markLockEvictedError,
+  rethrowTrapOrKill,
   someInCauseChain,
   SubmitCrossingUnrecordedError
 } from '../sdk/sdk-error-code';
@@ -2880,6 +2883,7 @@ const generateTransactionWithProvider = async (
         isKilledPipeline(error) ||
         isIndefiniteSubmitOutcomeError(error) ||
         isGuardianExecutionInDoubt(error) ||
+        (error instanceof GuardianExecutionFailedError && !error.rolledBack) ||
         attemptMayHaveCrossed(currentRow, transaction.attemptId);
       // Both proposal stages are pre-submit; the 429 and unreachable arms below gate on this (see the 429 arm).
       const failedAtProposal = currentRow?.stage === 'creating-proposal' || currentRow?.stage === 'signing-proposal';
@@ -2940,6 +2944,7 @@ const generateTransactionWithProvider = async (
         transaction.delegateTransaction === true &&
         currentRow?.stage === 'proving' &&
         !abandonedWrite &&
+        !(error instanceof GuardianExecutionFailedError) &&
         !isSubmitCrossingUnrecorded(error) &&
         !isStaleProofError(error) &&
         !isProofFreshnessUnknownError(error) &&
@@ -6344,15 +6349,17 @@ const generateGuardianTransaction = async (
     service.canExecuteViaGuardian(proposalResult);
   if (canDelegateToGuardian) {
     let executionCommitted = false;
+    let committedTxId: string | undefined;
     try {
       await assertOwnedNativeBridgeSource(transaction);
       await setTransactionStage(transaction.id, 'proving');
       const executed = await service.executeViaGuardian(proposalResult);
       executionCommitted = true;
+      committedTxId = executed.pendingTransactionId ?? undefined;
       clearConnectivityIssue('prover');
       await stampPostSubmitStage(transaction.id, 'guardian-syncing');
       await stampPostSubmitStage(transaction.id, 'guardian-synced');
-      const txIdHex = executed.pendingTransactionId ?? proposalResult.id;
+      const txId = committedTxId;
       const feeFields =
         executed.feeAmount !== undefined && executed.feeFaucetId !== undefined
           ? { feeAmount: executed.feeAmount, feeFaucetId: executed.feeFaucetId }
@@ -6363,17 +6370,22 @@ const generateGuardianTransaction = async (
         const noteId = executed.outputNoteIds[0];
         let noteDelivery: INoteDeliveryState | undefined;
         let noteFileBytes: Uint8Array | undefined;
+        let authenticatedNoteFileBytes: Uint8Array | undefined;
         let noteExportError: unknown;
         let hasNoteExportError = false;
         let delegatedOutputNotes: string[] | undefined;
         if (noteId && typeof service.exportP2idNoteToBytes === 'function') {
           try {
             noteFileBytes = await service.exportP2idNoteToBytes(proposalResult);
-            const noteB64 = extractNoteB64FromNoteFileBytes(noteFileBytes);
-            if (noteB64 !== undefined) {
-              delegatedOutputNotes = [noteB64];
+            const inspected = inspectNoteFileBytes(noteFileBytes);
+            if (inspected.noteB64 !== undefined) {
+              delegatedOutputNotes = [inspected.noteB64];
+            }
+            if (inspected.authenticated) {
+              authenticatedNoteFileBytes = noteFileBytes;
             }
           } catch (error) {
+            rethrowTrapOrKill(error);
             noteExportError = error;
             hasNoteExportError = true;
             if (!isPrivateSend) {
@@ -6390,9 +6402,11 @@ const generateGuardianTransaction = async (
           if (noteId) {
             try {
               await recordNoteDelivery(sendTx.id, 'pending', {
-                transactionId: txIdHex,
+                ...(txId ? { transactionId: txId } : {}),
                 outputNoteIds: executed.outputNoteIds,
-                ...(noteFileBytes !== undefined ? { delegatedNoteFileBytes: noteFileBytes } : {})
+                ...(authenticatedNoteFileBytes !== undefined
+                  ? { delegatedNoteFileBytes: authenticatedNoteFileBytes }
+                  : {})
               });
             } catch (error) {
               console.warn('Could not record pending Guardian note delivery', { txId: sendTx.id, noteId, error });
@@ -6403,7 +6417,10 @@ const generateGuardianTransaction = async (
                 typeof midenClientProxy.relayPrivateNoteFileBytes === 'function'
               ) {
                 if (hasNoteExportError) throw noteExportError;
-                await midenClientProxy.relayPrivateNoteFileBytes(noteFileBytes!, sendTx.secondaryAccountId);
+                if (!authenticatedNoteFileBytes) {
+                  throw new Error('Cannot relay private note: NoteFile is missing an inclusion proof');
+                }
+                await midenClientProxy.relayPrivateNoteFileBytes(authenticatedNoteFileBytes, sendTx.secondaryAccountId);
               } else {
                 await midenClientProxy.relayPrivateNoteById(noteId, sendTx.secondaryAccountId);
               }
@@ -6433,40 +6450,60 @@ const generateGuardianTransaction = async (
         await updateTransactionStatus(sendTx.id, ITransactionStatus.Completed, {
           ...feeFields,
           ...(delegatedOutputNotes !== undefined ? { delegatedOutputNotes } : {}),
-          ...(isPrivateSend && noteFileBytes !== undefined ? { delegatedNoteFileBytes: noteFileBytes } : {}),
+          ...(isPrivateSend && authenticatedNoteFileBytes !== undefined
+            ? { delegatedNoteFileBytes: authenticatedNoteFileBytes }
+            : {}),
           displayMessage: noteDelivery === 'undelivered' ? undeliveredDisplayMessage('Sent') : 'Sent',
-          transactionId: txIdHex,
+          ...(txId ? { transactionId: txId } : {}),
           outputNoteIds: executed.outputNoteIds,
           noteDelivery,
           completedAt: Math.floor(Date.now() / 1000)
         });
       } else {
+        const dbTransaction = await Repo.transactions.where({ id: transaction.id }).first();
+        const sender = dbTransaction?.secondaryAccountId ?? dbTransaction?.consumedNotes?.[0]?.senderAddress ?? '';
+        const reclaimed = Boolean(
+          sender && compareAccountIds(dbTransaction?.accountId ?? transaction.accountId, sender)
+        );
+        const midenNameClaims = midenNameClaimLinksOf(dbTransaction?.extraInputs);
+        let displayMessage = reclaimed ? 'Reclaimed' : 'Received';
+        if (midenNameClaims.length > 0) displayMessage = 'Name received';
         await updateTransactionStatus(transaction.id, ITransactionStatus.Completed, {
           ...feeFields,
           delegatedOutputNotes: [],
-          displayMessage: 'Received',
-          transactionId: txIdHex,
+          displayMessage,
+          ...(reclaimed ? { secondaryAccountId: undefined } : sender ? { secondaryAccountId: sender } : {}),
+          ...(txId ? { transactionId: txId } : {}),
           completedAt: Math.floor(Date.now() / 1000)
         });
+        await adoptLandedConsume(transaction.id);
+        await finishConsumeSideEffects(transaction.id, dbTransaction, midenNameClaims);
       }
       await stampPostSubmitStage(transaction.id, 'complete');
       clearInMemoryClaimPacketSecretIfNeeded(transaction);
       return;
     } catch (error) {
-      if (executionCommitted || isGuardianExecutionInDoubt(error)) {
-        if (executionCommitted) {
-          console.warn('[Guardian] Post-commit handling failed after Guardian execution committed', {
-            txId: transaction.id,
-            proposalId: proposalResult.id,
-            error
-          });
-        }
+      if (executionCommitted) {
+        console.warn('[Guardian] Post-commit handling failed after Guardian execution committed', {
+          txId: transaction.id,
+          proposalId: proposalResult.id,
+          error
+        });
+        recordLeftCandidate(transaction, service, proposalResult, proposalStamps, transaction.attemptId);
+        clearInMemoryClaimPacketSecretIfNeeded(transaction);
+        throw new LandedTailError(error, { transactionId: committedTxId });
+      }
+      if (isGuardianExecutionInDoubt(error)) {
         recordLeftCandidate(transaction, service, proposalResult, proposalStamps, transaction.attemptId);
       } else if (error instanceof GuardianExecutionFailedError) {
-        try {
-          await forgetPersistedCandidate(transaction, proposalResult.nonce);
-        } catch (abandonError) {
-          console.warn('[Guardian] Could not forget candidate after failed Guardian execution', abandonError);
+        if (!error.rolledBack) {
+          recordLeftCandidate(transaction, service, proposalResult, proposalStamps, transaction.attemptId);
+        } else {
+          try {
+            await forgetPersistedCandidate(transaction, proposalResult.nonce);
+          } catch (abandonError) {
+            console.warn('[Guardian] Could not forget candidate after failed Guardian execution', abandonError);
+          }
         }
       } else {
         try {

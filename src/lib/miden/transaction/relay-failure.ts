@@ -36,8 +36,13 @@ export const classifyRelayFailure = (error: unknown): RelayFailureClass => {
   const parts = errorMessageParts(error);
   const has = (phrase: string) => parts.some(part => part.includes(phrase));
   if (has('note transport is disabled')) return 'notConfigured';
-  if (has('No output note found for the given id') || has('output note has no details to relay')) return 'storeLoss';
-  if (has('output note has no inclusion proof')) return 'noteLocal';
+  if (
+    has('No output note found for the given id') ||
+    has('output note has no details to relay') ||
+    has('missing full note data')
+  )
+    return 'storeLoss';
+  if (has('output note has no inclusion proof') || has('missing an inclusion proof')) return 'noteLocal';
   const code = statusCodeOf(parts);
   return code && NOTE_LOCAL_CODES.includes(code) ? 'noteLocal' : 'outage';
 };
