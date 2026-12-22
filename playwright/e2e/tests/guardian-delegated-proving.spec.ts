@@ -1,9 +1,10 @@
+import { getEnvironmentConfig } from '../config/environments';
 import { expect, test } from '../fixtures/two-wallets';
 import { toBaseUnits, waitForPendingNoteTotal, waitForVaultBalance } from '../helpers/balance-truth';
 import { ensureFeeFunded } from '../helpers/fee-funding';
 import { armRecallBlocks, waitForCompletedRow } from '../helpers/recall';
 
-const GUARDIAN_URL = process.env.GUARDIAN_URL ?? 'http://localhost:3000';
+const GUARDIAN_URL = process.env.GUARDIAN_URL ?? getEnvironmentConfig().guardianUrl;
 const TOKEN = 'TST';
 const TOKEN_DECIMALS = 8;
 const MINT_BASE_UNITS = 100_000_000_000n; // 1000 TST
@@ -16,12 +17,14 @@ const AFTER_PUBLIC_VAULT_BASE_UNITS = MINT_BASE_UNITS - PUBLIC_SEND_BASE_UNITS;
 const AFTER_PRIVATE_VAULT_BASE_UNITS = AFTER_PUBLIC_VAULT_BASE_UNITS - PRIVATE_SEND_BASE_UNITS;
 
 /**
- * Verifies Guardian v0.22.0 delegated proving end-to-end on the local CI stack
- * across all four delegated paths: consume (A), plain non-recallable public
- * P2ID send (A -> B), plain non-recallable private P2ID send relayed from
- * authenticated NoteFile bytes over note-transport (A -> B), and recipient
- * consume (B). Every step asserts wire-level `POST /delta/proposal/execution`
- * commits with zero `POST /delta` pushes and zero failed executions.
+ * Verifies Guardian v0.22.0 delegated proving end-to-end on the local stack
+ * and testnet (against a Guardian reporting `execution.enabled === true`, such
+ * as `https://guardian-testnet.openzeppelin.com`) across all four delegated
+ * paths: consume (A), plain non-recallable public P2ID send (A -> B), plain
+ * non-recallable private P2ID send relayed from authenticated NoteFile bytes
+ * over note-transport (A -> B), and recipient consume (B). Every step asserts
+ * wire-level `POST /delta/proposal/execution` commits with zero `POST /delta`
+ * pushes and zero failed executions.
  */
 test.describe('Guardian v0.22.0 delegated proving', () => {
   test.describe.configure({ mode: 'serial' });
@@ -32,7 +35,7 @@ test.describe('Guardian v0.22.0 delegated proving', () => {
     midenCli,
     steps
   }) => {
-    test.setTimeout(600_000);
+    test.setTimeout(900_000);
 
     let addressA: string;
     let addressB: string;
