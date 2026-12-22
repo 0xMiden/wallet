@@ -437,29 +437,85 @@ describe('selected-to-committed reaper evidence', () => {
     processingStartedAt: start,
     displayIcon: 'DEFAULT'
   });
-  it.each(['processingStartedAt', 'id'])(
+  it.each(['processingStartedAt', 'id', 'attemptId'])(
     'reports unavailable for changed committed %s without changing cancellation',
     async changed => {
-      const tx = selected('race');
+      const tx = { ...selected('race'), attemptId: 'attempt-1' };
       mockRows.set(tx.id, tx);
       mockRaceRow = {
         id: tx.id,
-        row: { ...tx, ...(changed === 'id' ? { id: 'changed-id' } : { processingStartedAt: SESSION_STARTED_AT }) }
+        row: {
+          ...tx,
+          ...(changed === 'id'
+            ? { id: 'changed-id' }
+            : changed === 'attemptId'
+              ? { attemptId: 'attempt-2' }
+              : { processingStartedAt: SESSION_STARTED_AT })
+        }
       };
       const { getTransactionsInProgress } = jest.requireMock('./get');
       getTransactionsInProgress.mockResolvedValueOnce([tx]);
-      await cancelStuckTransactions();
+      await cancelStuckTransactions('alarm_heal');
       const { reportTransactionFailure } = jest.requireMock('lib/telemetry/transaction-failure');
       expect(getTransactionsInProgress).toHaveBeenCalledTimes(1);
       expect(reportTransactionFailure).toHaveBeenCalledWith(
         expect.objectContaining({
           reason: 'stuck_reaped',
-          reap: expect.objectContaining({ startRelation: 'unavailable' })
+          reap: expect.objectContaining({
+            startRelation: 'unavailable',
+            trigger: 'alarm_heal',
+            ageBucket: 'unavailable',
+            furthestStage: 'unavailable',
+            guardianCandidate: 'unavailable',
+            mayHaveSubmitted: 'unavailable'
+          })
         })
       );
       expect(mockRows.get(tx.id)?.status).toBe(ITransactionStatus.Failed);
     }
   );
+  it('reads furthest stage, guardian candidate match, and mayHaveSubmitted from the committed row', async () => {
+    const tx = {
+      ...selected('committed-facts', SESSION_STARTED_AT - 3600),
+      attemptId: 'attempt-1',
+      stageTimestamps: { syncing: 100 }
+    };
+    mockRows.set(tx.id, tx);
+    mockRaceRow = {
+      id: tx.id,
+      row: {
+        ...tx,
+        stageTimestamps: { syncing: 100, 'creating-proposal': 110, sending: 120, executing: 130 },
+        guardianCandidate: { endpoint: 'https://guardian.invalid', nonce: 7, proposedAt: 100, attemptId: 'attempt-1' },
+        mayHaveSubmitted: true
+      }
+    };
+    const { getTransactionsInProgress } = jest.requireMock('./get');
+    getTransactionsInProgress.mockResolvedValueOnce([tx]);
+    const clock = jest.spyOn(Date, 'now').mockReturnValue((SESSION_STARTED_AT + 1000) * 1000);
+    try {
+      await cancelStuckTransactions('setup_heal');
+    } finally {
+      clock.mockRestore();
+    }
+    const { reportTransactionFailure } = jest.requireMock('lib/telemetry/transaction-failure');
+    expect(reportTransactionFailure).toHaveBeenCalledWith(
+      expect.objectContaining({
+        reason: 'stuck_reaped',
+        reap: expect.objectContaining({
+          startRelation: 'before_realm_cutoff',
+          trigger: 'setup_heal',
+          ageBucket: '1h_to_6h',
+          furthestStage: 'executing',
+          guardianCandidate: 'same_attempt',
+          mayHaveSubmitted: 'yes'
+        })
+      })
+    );
+    const serialized = JSON.stringify(reportTransactionFailure.mock.calls);
+    expect(serialized).not.toContain('attempt-1');
+    expect(serialized).not.toContain('guardian.invalid');
+  });
   it('does not report or consume queue evidence when cancellation is refused', async () => {
     const tx = selected('refused');
     mockRows.set(tx.id, tx);
@@ -949,7 +1005,6 @@ describe('cancelTransaction state-conflict and preflight-sync diagnostics', () =
       undefined,
       undefined,
       undefined,
-      undefined,
       {
         liveHeadOfLine: {
           type: 'tx_swap',
@@ -991,7 +1046,6 @@ describe('cancelTransaction state-conflict and preflight-sync diagnostics', () =
       undefined,
       undefined,
       undefined,
-      undefined,
       { inProgressLookup: 'none', loopIdleReason: 'in_progress_gate' }
     );
     expect(reportTransactionFailure).toHaveBeenLastCalledWith(
@@ -1016,7 +1070,6 @@ describe('cancelTransaction state-conflict and preflight-sync diagnostics', () =
       undefined,
       undefined,
       undefined,
-      undefined,
       { inProgressLookup: 'failed' }
     );
     expect(reportTransactionFailure).toHaveBeenLastCalledWith(
@@ -1038,7 +1091,6 @@ describe('cancelTransaction state-conflict and preflight-sync diagnostics', () =
       'Failed',
       undefined,
       'queued_expired',
-      undefined,
       undefined,
       undefined,
       undefined,
