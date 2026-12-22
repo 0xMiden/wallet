@@ -13725,19 +13725,19 @@
   },
   "perpsUrgentNotificationChannelName": {
     "message": "Urgent Position Alerts",
-    "englishSource": "(untranslated)"
+    "englishSource": "Urgent Position Alerts"
   },
   "perpsUrgentNotificationChannelDescription": {
     "message": "Urgent margin health and liquidation proximity alerts",
-    "englishSource": "(untranslated)"
+    "englishSource": "Urgent margin health and liquidation proximity alerts"
   },
   "priceNotificationChannelName": {
     "message": "Price Alerts",
-    "englishSource": "(untranslated)"
+    "englishSource": "Price Alerts"
   },
   "priceNotificationChannelDescription": {
     "message": "Token price threshold and movement alerts",
-    "englishSource": "(untranslated)"
+    "englishSource": "Token price threshold and movement alerts"
   },
   "perpsUnavailableNoEvmKey": {
     "message": "Perps are unavailable for this account because it has no EVM key.",

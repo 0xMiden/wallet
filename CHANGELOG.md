@@ -2,6 +2,7 @@
 
 ## 1.19.8 (TBD)
 
+- [FIX][all] Read the seed-recovery note backfill without the WASM client lock and import only unspent notes the account can consume, so the extension no longer restarts its offscreen client and repeats the same scan chunk forever (#2266).
 - [FIX][all] Accept a comma as the decimal separator in the swap slippage field and in the price alert price, odds and percent fields, as the amount field has since #547. A decimal keypad on a comma-decimal locale (German, French, Spanish, Polish, Turkish, ...) types `,`: a slippage of `0,1` was read as out of range and disabled the swap, and an alert at `0,85` was refused as an invalid price.
 - [FIX][android] Add the Price Alerts and Urgent Position Alerts notification channel names and descriptions to `en.json` and queue them for translation: their keys were missing, so every locale showed them in English. The key coverage test now checks keys read through `resolveNotificationCopy`. Also skip recreating existing channels in `PushAlertsNotifier.ensureChannels` so native plugin startup and notifications preserve localized channel copy instead of overwriting it with English defaults.
 - [FIX][all] Attach closed-enum `storageFailureKind`, `storageFailurePhase`, `storageFailureSite`, and compatible `storageOwner`/`storageOperation` diagnostics on `WalletStorageDiagnostic` storage-unavailable reports across SDK `onFailure`, notes read, recovery capture, and Dexie middleware/open/generation paths without changing Sentry grouping or forwarding error names or raw error text.
