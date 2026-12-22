@@ -12,7 +12,7 @@ import { getEffectiveRpcUrl } from 'lib/miden-chain/effective-endpoints';
 import { cacheScope } from 'lib/miden-chain/native-asset';
 
 import { isSwapTransaction } from './classification';
-import { hasRecoverableOrderNote } from './order-note-type';
+import { hasRecoverableOrderNote, hasUntrackedOrderNote } from './order-note-type';
 import { midenClientProxy } from '../back/miden-client-proxy';
 import { isSyncFused, noteProbeFailure, noteSyncSuccess, type SyncFuseKey } from '../front/sync-fuse';
 import { assertWasmHoldCurrent, withWasmClientLock, type WasmClientLockOptions } from '../sdk/miden-client';
@@ -22,12 +22,25 @@ import { WASM_LOCK_SYNC_WATCHDOG_MS } from '../sdk/wasm-client-poison';
 import { WalletStorageUnavailableError } from '../storage-health';
 
 /**
- * The paybacks of private orders restored from the encrypted backup (rows with `restoredFromBackup`).
+ * The paybacks of private orders that the SDK of this install does not track.
  *
- * Each pass searches at most {@link RECOVERED_PAYBACK_ORDERS_PER_PASS} restored orders and imports the paybacks it
- * finds into the store as Committed notes. The order is not this install's (`localSwapOrders` leaves restored rows
- * out), so a payback is a peer's (`isPeerSwapPayback`): it is listed for a manual Accept, never claimed unattended.
- * Importing requires an unlocked vault because incoming note bytes are retained in the wallet recovery journal.
+ * On the device that placed a private order the SDK rebuilds each payback from its stored order note and its lineage
+ * record, which its transaction observer writes when the order's transaction is applied. Without that record nothing
+ * rebuilds the paybacks, and the payout cannot be claimed. That happens in two cases:
+ *
+ * - `restored`: an install restored from the encrypted backup (`restoredFromBackup`) has no lineage for the order.
+ * - `untracked`: an order of this install whose local apply failed after its submit. The row completes through the
+ *   landed path, the account catches up through sync, and the observer never runs. Such a row is told apart by what
+ *   settlement did not do: {@link UNTRACKED_ORDER_GRACE_MS} after its expiry it has no `settledAt`, no `reclaimedAt`
+ *   and no `expiryTriggeredAt`. A tracked order is stamped settled within seconds of a fill, and expired otherwise.
+ *
+ * Each pass searches at most {@link RECOVERED_PAYBACK_ORDERS_PER_PASS} orders and imports the paybacks it finds into
+ * the store as Committed notes; importing a payback the store already holds changes nothing. A restored order is not
+ * this install's (`localSwapOrders` leaves restored rows out), so its payback is a peer's (`isPeerSwapPayback`): it
+ * is listed for a manual Accept, never claimed unattended. An untracked order is in `localSwapOrders` but has no
+ * lineage, so classification leaves its payback unmarked: it is an ordinary incoming payment, listed, and taken by
+ * the native auto-consume when it pays the native asset. Importing requires an unlocked vault because incoming note
+ * bytes are retained in the wallet recovery journal.
  */
 
 const FUSE_KEY: SyncFuseKey = 'swap-payback-recover';
@@ -47,6 +60,8 @@ export const RECOVERED_PAYBACK_BACKOFF_MAX_MS = 6 * 60 * 60_000;
 export const RECOVERED_PAYBACK_ORDERS_PER_PASS = 2;
 /** The shortest time between two passes in one realm. */
 export const RECOVERED_PAYBACK_PASS_INTERVAL_MS = 60_000;
+/** The time after its expiry before an order of this install that settlement never stamped counts as untracked. */
+export const UNTRACKED_ORDER_GRACE_MS = 10 * 60_000;
 
 let lastPassAtMs: number | null = null;
 let lastPassScope: string | null = null;
@@ -74,26 +89,37 @@ export function __resetRecoveredPaybacksForTests(): void {
 const backoffMs = (searches: number): number =>
   Math.min(RECOVERED_PAYBACK_BACKOFF_BASE_MS * 2 ** Math.max(0, searches - 1), RECOVERED_PAYBACK_BACKOFF_MAX_MS);
 
-/** A completed private swap row from the encrypted backup that keeps its order note bytes. */
+/** A completed private swap row whose order the SDK does not track and that keeps its order note bytes. */
 export interface RecoverablePrivateOrder {
   id: string;
+  source: 'restored' | 'untracked';
   orderNoteBytes: Uint8Array;
   state: ISwapRecoveredPaybacks | undefined;
 }
 
 /**
- * The row as a {@link RecoverablePrivateOrder} of `accountId`, or undefined when it is not one. Only a row from the
- * encrypted backup (never a Guardian-recovered row, which carries both `restoredFromBackup: true` and
- * `recovered: true`): `localSwapOrders` leaves non-Guardian backup rows out, so their paybacks wait for a manual Accept.
+ * The row as a {@link RecoverablePrivateOrder} of `accountId` at `nowMs`, or undefined when it is not one. A row from
+ * the encrypted backup is `restored` (`hasRecoverableOrderNote`; never a Guardian-recovered row, which is in
+ * `localSwapOrders`). A row of this install is `untracked` (`hasUntrackedOrderNote`) only once its expiry and
+ * {@link UNTRACKED_ORDER_GRACE_MS} passed: a tracked order is stamped by settlement before that.
  */
-export function recoverablePrivateOrderOf(tx: ITransaction, accountId: string): RecoverablePrivateOrder | undefined {
-  if (tx.status !== ITransactionStatus.Completed || !hasRecoverableOrderNote(tx)) {
-    return undefined;
-  }
+export function recoverablePrivateOrderOf(
+  tx: ITransaction,
+  accountId: string,
+  nowMs: number
+): RecoverablePrivateOrder | undefined {
+  if (tx.status !== ITransactionStatus.Completed) return undefined;
+  const restored = hasRecoverableOrderNote(tx);
+  if (!restored && !hasUntrackedOrderNote(tx)) return undefined;
   if (!compareAccountIds(tx.accountId, accountId) || !isSwapTransaction(tx)) return undefined;
-  const bytes = tx.extraInputs?.orderNoteBytes;
+  const extra = tx.extraInputs;
+  const bytes = extra?.orderNoteBytes;
   if (!(bytes instanceof Uint8Array) || bytes.byteLength === 0) return undefined;
-  return { id: tx.id, orderNoteBytes: bytes, state: tx.extraInputs.recoveredPaybacks };
+  const state = extra.recoveredPaybacks;
+  if (restored) return { id: tx.id, source: 'restored', orderNoteBytes: bytes, state };
+  const expiresAt = extra.expiresAt;
+  if (typeof expiresAt !== 'number' || expiresAt * 1000 + UNTRACKED_ORDER_GRACE_MS > nowMs) return undefined;
+  return { id: tx.id, source: 'untracked', orderNoteBytes: bytes, state };
 }
 
 /** True when the automatic search may search the order at `nowMs`. */
@@ -165,10 +191,16 @@ export function nextRecoveredPaybacks(
         (prevCursor !== undefined
           ? scannedCursorNoteId === undefined || scannedCursorNoteId > prevCursor
           : scannedCursorNoteId !== undefined)));
-  const base = {
+  // A spent order note stays spent, so once a search saw it the order stays known as filled.
+  const filled = previous?.filled === true || search.kind === 'paybacks';
+  const base: Pick<
+    ISwapRecoveredPaybacks,
+    'importedAmounts' | 'scannedThroughBlock' | 'scannedCursorNoteId' | 'filled'
+  > = {
     importedAmounts,
     ...(scannedThroughBlock !== undefined ? { scannedThroughBlock } : {}),
-    ...(scannedCursorNoteId !== undefined ? { scannedCursorNoteId } : {})
+    ...(scannedCursorNoteId !== undefined ? { scannedCursorNoteId } : {}),
+    ...(filled ? { filled: true } : {})
   };
   // Invalid local order bytes are permanently absent; node lookup misses stay retryable.
   const finished =
@@ -251,9 +283,10 @@ async function writeRecoveredPaybacks(
   await Repo.transactions.where({ id: txId }).modify(tx => {
     // `false`, not a bare return: Dexie writes the clone again for any other value.
     if (cacheScope() !== scope || getEffectiveRpcUrl() !== readOn) return false;
-    if (!isSwapTransaction(tx) || !hasRecoverableOrderNote(tx as ITransaction)) {
-      return false;
-    }
+    // The row must still be one the search may write: from the backup, or of this install and still unstamped by
+    // settlement (a settlement that stamped it since the read owns it again). Read before the narrowing below.
+    const searchable = hasRecoverableOrderNote(tx) || hasUntrackedOrderNote(tx);
+    if (!searchable || !isSwapTransaction(tx)) return false;
     const current = tx.extraInputs?.recoveredPaybacks;
     if (!sameSnapshot(current, expectedPrevious)) return false;
     tx.extraInputs = {
@@ -447,7 +480,7 @@ export async function recoverPrivateSwapPaybacks(
       Repo.transactions,
       statusTypeIndexSpecs([[ITransactionStatus.Completed, 'swap']]),
       tx => {
-        const order = recoverablePrivateOrderOf(tx, accountId);
+        const order = recoverablePrivateOrderOf(tx, accountId, selectionNow);
         if (!order || !maySearch(order.state, selectionNow)) return false;
         if (pendingPriority.has(order.id)) {
           matchedPriorityIds.add(order.id);
@@ -481,14 +514,16 @@ export async function recoverPrivateSwapPaybacks(
       const wrote = await writeRecoveredPaybacks(order.id, order.state, next, scope, readOn);
       if (!wrote) continue;
       if (search.kind === 'paybacks' && importedIds.length > 0) {
-        console.info('[Swap] Imported the rebuilt paybacks of a restored private order', {
+        console.info('[Swap] Imported the rebuilt paybacks of a private order the SDK does not track', {
           txId: order.id,
+          source: order.source,
           noteIds: importedIds
         });
       } else if (search.kind === 'failed') {
         const log = next.exhaustedAtMs !== undefined ? console.error : console.warn;
-        log('[Swap] Could not search the paybacks of a restored private order', {
+        log('[Swap] Could not search the paybacks of a private order the SDK does not track', {
           txId: order.id,
+          source: order.source,
           attempt: next.attempts,
           automaticSearchStopped: next.exhaustedAtMs !== undefined,
           error: search.error
@@ -496,7 +531,7 @@ export async function recoverPrivateSwapPaybacks(
       }
     }
   } catch (error) {
-    console.warn('[Swap] The restored private payback pass failed:', error);
+    console.warn('[Swap] The private payback search pass failed:', error);
   } finally {
     passInFlight = false;
   }

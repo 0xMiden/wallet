@@ -2019,17 +2019,18 @@ export interface ISwapExtraInputs {
    */
   paybackVerification?: ISwapPaybackVerification;
   /**
-   * The state of the search for the paybacks of a private order restored from the encrypted backup
-   * (`swap/recovered-private-paybacks.ts`). Absent: no search ran yet. The restored row keeps the order note bytes;
-   * the search rebuilds each payback from them and the attachment on chain, and imports it so it can be accepted.
+   * The state of the search for the paybacks of a private order the SDK does not track: restored from the encrypted
+   * backup, or an order of this install whose local apply failed after its submit (`swap/recovered-private-paybacks.ts`).
+   * Absent: no search ran yet. The row keeps the order note bytes; the search rebuilds each payback from them and the
+   * attachment on chain, and imports it so it can be accepted.
    */
   recoveredPaybacks?: ISwapRecoveredPaybacks;
 }
 
-/** The last outcome of searching a restored private order's paybacks. */
+/** The last outcome of searching the paybacks of a private order the SDK does not track. */
 export type RecoveredPaybackOutcome = 'open' | 'no-paybacks' | 'partial' | 'failed';
 
-/** The search for the paybacks of a private order restored from the encrypted backup. */
+/** The search for the paybacks of a private order the SDK does not track (see `ISwapExtraInputs.recoveredPaybacks`). */
 export interface ISwapRecoveredPaybacks {
   /** Base-unit fill amounts for imported paybacks, keyed by note id, so resumed scans know imported notes and total paid. */
   importedAmounts: Record<string, string>;
@@ -2037,6 +2038,11 @@ export interface ISwapRecoveredPaybacks {
   scannedThroughBlock?: number;
   /** Lexicographically last candidate note id fetched inside `scannedThroughBlock` when that block was cut mid-page. */
   scannedCursorNoteId?: string;
+  /**
+   * True once a search saw the order note spent, so the order was filled at least once. It stays true. The receipt
+   * shows the search of an order of this install only then, so an unfilled expired order does not show a notice.
+   */
+  filled?: true;
   /** Outcome of the most recent search when the order is not finished yet. */
   lastOutcome?: RecoveredPaybackOutcome;
   /** The searches since the first one or since the last manual retry. */

@@ -134,7 +134,8 @@ type PaybackRecovery = NonNullable<IHistoryEntry['paybackVerification']>;
 
 const PAYBACK_RECOVERY_TEST_IDS: Record<PaybackRecovery['kind'], string> = {
   verify: 'swap-payback-unverified',
-  restore: 'swap-payback-restore'
+  restore: 'swap-payback-restore',
+  search: 'swap-payback-search'
 };
 
 /** The notice text for the payout this install does not hold yet. */
@@ -144,6 +145,8 @@ function paybackRecoveryKey({ kind, exhausted }: PaybackRecovery): string {
       return exhausted ? 'swapPaybackUnverifiedStopped' : 'swapPaybackUnverifiedRetrying';
     case 'restore':
       return exhausted ? 'swapPaybackRestoreStopped' : 'swapPaybackRestoreSearching';
+    case 'search':
+      return exhausted ? 'swapPaybackSearchStopped' : 'swapPaybackSearchSearching';
   }
 }
 

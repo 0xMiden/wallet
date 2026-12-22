@@ -48,6 +48,8 @@ const row = (
   extraInputs: { orderId: '7', ...extraInputs }
 });
 
+const ORDER_NOTE = new Uint8Array([1, 2, 3]);
+
 const RESTORED = { restoredFromBackup: true };
 const WITH_ORDER_BYTES = { orderNoteBytes: new Uint8Array([1]) };
 
@@ -158,6 +160,40 @@ describe('paybackVerificationOf', () => {
     ).toBeUndefined();
   });
 
+  it('shows the payout search of an own order the SDK does not track, once a search saw it filled', () => {
+    const state = { importedAmounts: {}, lastOutcome: 'no-paybacks', attempts: 1, nextAttemptAtMs: 0 };
+    const own = (recoveredPaybacks: Record<string, unknown>, extra: Record<string, unknown> = {}) =>
+      row({ orderNoteBytes: ORDER_NOTE, recoveredPaybacks, ...extra });
+    expect(paybackVerificationOf(own({ ...state, filled: true }))).toEqual({ kind: 'search', exhausted: false });
+    expect(paybackVerificationOf(own({ ...state, filled: true, lastOutcome: 'failed', exhaustedAtMs: 1 }))).toEqual({
+      kind: 'search',
+      exhausted: true
+    });
+    // Not seen filled, open, finished, settled since, or without the order note bytes: no notice.
+    expect(paybackVerificationOf(own(state))).toBeUndefined();
+    expect(paybackVerificationOf(own({ ...state, filled: true, lastOutcome: 'open' }))).toBeUndefined();
+    expect(paybackVerificationOf(own({ ...state, filled: true, finishedAtMs: 1 }))).toBeUndefined();
+    expect(paybackVerificationOf(own({ ...state, filled: true }, { settledAt: 1 }))).toBeUndefined();
+    expect(paybackVerificationOf(row({ recoveredPaybacks: { ...state, filled: true } }))).toBeUndefined();
+  });
+
+  it('shows an own row the verification before its payout search', () => {
+    expect(
+      paybackVerificationOf(
+        row({
+          paybackVerification: { failedNotes: { '0xa': { attempts: 1, nextAttemptAtMs: 0 } } },
+          recoveredPaybacks: {
+            importedAmounts: {},
+            filled: true,
+            lastOutcome: 'failed',
+            attempts: 1,
+            nextAttemptAtMs: 0
+          }
+        })
+      )
+    ).toEqual({ kind: 'verify', exhausted: false });
+  });
+
   it('never shows a restored row the verification, which runs only for the orders of this install', () => {
     const state = { failedNotes: { '0xa': { attempts: 2, nextAttemptAtMs: 0, exhaustedAtMs: 1 } } };
     expect(paybackVerificationOf(row({ paybackVerification: state }, RESTORED))).toBeUndefined();
@@ -262,6 +298,30 @@ describe('retrySwapPaybackVerification', () => {
     expect(grantProbe).not.toHaveBeenCalled();
     expect(mockAllowImmediateVerify).not.toHaveBeenCalled();
     expect(mockAllowImmediateRecovered).not.toHaveBeenCalled();
+  });
+
+  it('starts the payout search of an own order again and keeps what it knows', async () => {
+    current = row({
+      orderNoteBytes: ORDER_NOTE,
+      recoveredPaybacks: {
+        importedAmounts: { '0xa': '100' },
+        filled: true,
+        lastOutcome: 'partial',
+        scannedThroughBlock: 40,
+        attempts: 20,
+        nextAttemptAtMs: 9,
+        exhaustedAtMs: 9
+      }
+    });
+    expect(await retrySwapPaybackVerification('swap-1')).toBe(true);
+    expect(current.extraInputs.recoveredPaybacks).toEqual({
+      importedAmounts: { '0xa': '100' },
+      filled: true,
+      lastOutcome: 'partial',
+      attempts: 0,
+      nextAttemptAtMs: 0
+    });
+    expect(grantProbe).toHaveBeenCalledWith('swap-payback-recover');
   });
 
   it('does nothing for a row with nothing to retry', async () => {

@@ -10,7 +10,8 @@ import {
   RECOVERED_PAYBACK_ORDERS_PER_PASS,
   RECOVERED_PAYBACK_PASS_INTERVAL_MS,
   recoverablePrivateOrderOf,
-  recoverPrivateSwapPaybacks
+  recoverPrivateSwapPaybacks,
+  UNTRACKED_ORDER_GRACE_MS
 } from './recovered-private-paybacks';
 import { midenClientProxy } from '../back/miden-client-proxy';
 import { OperationAbortedError } from '../back/offscreen-codec';
@@ -152,24 +153,59 @@ beforeEach(() => {
   __resetSyncFuseStateForTests();
 });
 
+// The expiry of the rows below, in seconds, and the first time an own row with it counts as untracked.
+const EXPIRES_AT = 1_000;
+const UNTRACKED_AT_MS = EXPIRES_AT * 1000 + UNTRACKED_ORDER_GRACE_MS;
+
+/** A row this install made, with its order note bytes and expiry, and the stamps in `extra`. */
+const ownRow = (id: string, extra: Record<string, unknown> = {}): ITransaction =>
+  swapRow(id, {
+    restoredFromBackup: false,
+    extraInputs: {
+      orderId: 7n,
+      requestedAmount: 500n,
+      requestedFaucetId: 'faucet',
+      orderNoteBytes: new Uint8Array([1, 2, 3]),
+      expiresAt: EXPIRES_AT,
+      ...extra
+    }
+  });
+
 describe('recoverablePrivateOrderOf', () => {
-  it('accepts a completed swap row from the backup that keeps its order note bytes', () => {
-    expect(recoverablePrivateOrderOf(swapRow('a'), ACCOUNT)).toEqual({
+  it('accepts a completed swap row from the backup that keeps its order note bytes, at any time', () => {
+    expect(recoverablePrivateOrderOf(swapRow('a'), ACCOUNT, 0)).toEqual({
       id: 'a',
+      source: 'restored',
       orderNoteBytes: new Uint8Array([1, 2, 3]),
       state: undefined
     });
   });
 
-  it.each<[string, Partial<ITransaction>]>([
-    ['a row this install made', { restoredFromBackup: false }],
+  it('accepts an own order that settlement never stamped, once its expiry and the grace passed', () => {
+    expect(recoverablePrivateOrderOf(ownRow('a'), ACCOUNT, UNTRACKED_AT_MS)).toMatchObject({
+      id: 'a',
+      source: 'untracked'
+    });
+    expect(recoverablePrivateOrderOf(ownRow('a'), ACCOUNT, UNTRACKED_AT_MS - 1)).toBeUndefined();
+  });
+
+  it.each<[string, Record<string, unknown>]>([
+    ['settled', { settledAt: 900 }],
+    ['reclaimed', { reclaimedAt: 900 }],
+    ['expired by settlement', { expiryTriggeredAt: 900 }],
+    ['without an expiry', { expiresAt: undefined }]
+  ])('refuses an own order that is %s', (_name, extra) => {
+    expect(recoverablePrivateOrderOf(ownRow('a', extra), ACCOUNT, UNTRACKED_AT_MS)).toBeUndefined();
+  });
+
+  it.each<[string, Omit<Partial<ITransaction>, 'displayIcon'>]>([
     ['a Guardian-recovered row, which is in localSwapOrders', { restoredFromBackup: true, recovered: true }],
     ['a row that is not completed', { status: ITransactionStatus.Failed }],
     ['a row of another account', { accountId: 'mtst1other' }],
     ['a row that is not a swap', { type: 'send' }],
     ['a public order, which keeps no order note bytes', { extraInputs: { orderId: 7n } }]
   ])('refuses %s', (_name, overrides) => {
-    expect(recoverablePrivateOrderOf(swapRow('a', overrides), ACCOUNT)).toBeUndefined();
+    expect(recoverablePrivateOrderOf(swapRow('a', overrides), ACCOUNT, UNTRACKED_AT_MS)).toBeUndefined();
   });
 });
 
@@ -187,7 +223,25 @@ describe('nextRecoveredPaybacks', () => {
         },
         1_000
       )
-    ).toEqual({ importedAmounts: { '0xa': '500' }, attempts: 0, nextAttemptAtMs: 1_000, finishedAtMs: 1_000 });
+    ).toEqual({
+      importedAmounts: { '0xa': '500' },
+      filled: true,
+      attempts: 0,
+      nextAttemptAtMs: 1_000,
+      finishedAtMs: 1_000
+    });
+  });
+
+  it('records that the order is filled once a search saw the order note spent, and keeps it', () => {
+    const open = nextRecoveredPaybacks(undefined, { kind: 'open' }, 0);
+    expect(open.filled).toBeUndefined();
+    const spent = nextRecoveredPaybacks(
+      open,
+      { kind: 'paybacks', importedAmounts: {}, paid: 0n, requestedAmount: 500n, listingComplete: true },
+      0
+    );
+    expect(spent.filled).toBe(true);
+    expect(nextRecoveredPaybacks(spent, { kind: 'failed', error: 'node down' }, 0).filled).toBe(true);
   });
 
   it('finishes when the bytes are not a private order note on the node', () => {
@@ -322,6 +376,7 @@ describe('nextRecoveredPaybacks', () => {
       )
     ).toEqual({
       importedAmounts: { '0xa': '100', '0xb': '200' },
+      filled: true,
       lastOutcome: 'partial',
       attempts: 2,
       nextAttemptAtMs: 1_000 + 2 * RECOVERED_PAYBACK_BACKOFF_BASE_MS
@@ -440,6 +495,7 @@ describe('nextRecoveredPaybacks', () => {
     );
     expect(page1).toEqual({
       importedAmounts: {},
+      filled: true,
       scannedThroughBlock: 130,
       scannedCursorNoteId: 'n199',
       lastOutcome: 'no-paybacks',
@@ -500,10 +556,32 @@ describe('recoverPrivateSwapPaybacks', () => {
     expect(importNoteBytes.mock.calls.map(([bytes]) => bytes)).toEqual([new Uint8Array([1]), new Uint8Array([2])]);
     expect(written.get('a')).toEqual({
       importedAmounts: { '0x1': '200', '0x2': '300' },
+      filled: true,
       scannedThroughBlock: 125,
       attempts: 0,
       nextAttemptAtMs: 10_000,
       finishedAtMs: 10_000
+    });
+  });
+
+  it('searches an own order the SDK does not track, and leaves an own order settlement stamped alone', async () => {
+    rows = [ownRow('untracked'), ownRow('settled', { settledAt: 900 })];
+    readPaybacks.mockResolvedValue({
+      kind: 'paybacks',
+      paybacks: [payback('0x1', 500n, 1)],
+      requestedAmount: 500n,
+      listingComplete: true
+    });
+
+    await recoverPrivateSwapPaybacks(ACCOUNT, UNTRACKED_AT_MS);
+
+    expect(readPaybacks).toHaveBeenCalledTimes(1);
+    expect(importNoteBytes).toHaveBeenCalledTimes(1);
+    expect([...written.keys()]).toEqual(['untracked']);
+    expect(written.get('untracked')).toMatchObject({
+      importedAmounts: { '0x1': '500' },
+      filled: true,
+      finishedAtMs: UNTRACKED_AT_MS
     });
   });
 
@@ -716,6 +794,7 @@ describe('recoverPrivateSwapPaybacks', () => {
     });
     expect(written.get('a')).toEqual({
       importedAmounts: { '0x1': '200', '0x2': '300' },
+      filled: true,
       scannedThroughBlock: 131,
       attempts: 1,
       nextAttemptAtMs: 10_000,

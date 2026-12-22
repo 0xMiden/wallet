@@ -29,6 +29,24 @@ export const hasRecoverableOrderNote = (tx: {
 }): boolean =>
   tx.restoredFromBackup === true && tx.recovered !== true && hasNonEmptyOrderNoteBytes(tx.extraInputs?.orderNoteBytes);
 
+/**
+ * True for a private swap row of this install that retains non-empty order note bytes and that settlement stamped no
+ * outcome on (`settledAt`, `reclaimedAt`, `expiryTriggeredAt`). The SDK may not track such an order: its local apply
+ * failed after the submit, so its transaction observer did not record the order. The search also waits for the expiry
+ * (`recoverablePrivateOrderOf`); the write, the receipt and Retry use this rule as {@link hasRecoverableOrderNote}.
+ */
+export const hasUntrackedOrderNote = (tx: {
+  restoredFromBackup?: boolean;
+  recovered?: boolean;
+  extraInputs?: { orderNoteBytes?: unknown; settledAt?: unknown; reclaimedAt?: unknown; expiryTriggeredAt?: unknown };
+}): boolean =>
+  tx.restoredFromBackup !== true &&
+  tx.recovered !== true &&
+  hasNonEmptyOrderNoteBytes(tx.extraInputs?.orderNoteBytes) &&
+  tx.extraInputs?.settledAt == null &&
+  tx.extraInputs?.reclaimedAt == null &&
+  tx.extraInputs?.expiryTriggeredAt == null;
+
 /** The largest order note the solver's Wallet Orders API takes, in bytes. */
 export const SOLVER_ORDER_MAX_BYTES = 4096;
 

@@ -1107,7 +1107,7 @@ describe('SwapDetail order type and solver post', () => {
 });
 
 describe('SwapDetail payout this install does not hold yet', () => {
-  const recoveryEntry = (kind: 'verify' | 'restore', exhausted: boolean): IHistoryEntry => ({
+  const recoveryEntry = (kind: 'verify' | 'restore' | 'search', exhausted: boolean): IHistoryEntry => ({
     ...entry,
     paybackVerification: { kind, exhausted }
   });
@@ -1141,11 +1141,13 @@ describe('SwapDetail payout this install does not hold yet', () => {
 
   beforeEach(() => onRetry.mockReset());
 
-  it.each<['verify' | 'restore', boolean, string, string]>([
+  it.each<['verify' | 'restore' | 'search', boolean, string, string]>([
     ['verify', false, 'swap-payback-unverified', 'swapPaybackUnverifiedRetrying'],
     ['verify', true, 'swap-payback-unverified', 'swapPaybackUnverifiedStopped'],
     ['restore', false, 'swap-payback-restore', 'swapPaybackRestoreSearching'],
-    ['restore', true, 'swap-payback-restore', 'swapPaybackRestoreStopped']
+    ['restore', true, 'swap-payback-restore', 'swapPaybackRestoreStopped'],
+    ['search', false, 'swap-payback-search', 'swapPaybackSearchSearching'],
+    ['search', true, 'swap-payback-search', 'swapPaybackSearchStopped']
   ])('shows the %s notice (stopped: %s)', (kind, exhausted, testId, key) => {
     render(<Detail swapEntry={recoveryEntry(kind, exhausted)} />);
     expect(screen.getByTestId(testId)).toHaveTextContent(key);
