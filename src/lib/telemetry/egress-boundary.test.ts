@@ -3871,18 +3871,33 @@ it('exports closed storage failure kind, phase, site, owner, and operation tags 
     storageOwner: 'wallet_transactions',
     storageOperation: 'mutate'
   });
+  reportWalletStorageUnavailable('generation_mismatch', {
+    kind: rawAccount as never,
+    phase: rawDigest as never,
+    site: `${rawAccount}:${rawDigest}` as never,
+    storageOwner: rawAccount as never,
+    storageOperation: rawDigest as never
+  });
   await flushEgress();
 
   const events = sentryEvents();
-  expect(events).toHaveLength(2);
-  const [sdkEvent, dexieEvent] = events;
-  if (!sdkEvent || !dexieEvent) throw new Error('Expected two Sentry events');
+  expect(events).toHaveLength(3);
+  const [sdkEvent, dexieEvent, hostileEvent] = events;
+  if (!sdkEvent || !dexieEvent || !hostileEvent) throw new Error('Expected three Sentry events');
   expect(objectAt(sdkEvent, 'tags')).toEqual(
     expect.objectContaining({
       storage_failure_reason: 'sdk_indexeddb_failure',
       storage_failure_kind: 'quota',
       storage_failure_phase: 'write',
       storage_failure_site: 'sdk_on_failure'
+    })
+  );
+  expect(objectAt(objectAt(sdkEvent, 'extra'), 'walletDiagnostics')).toEqual(
+    expect.objectContaining({
+      storageFailureReason: 'sdk_indexeddb_failure',
+      storageFailureKind: 'quota',
+      storageFailurePhase: 'write',
+      storageFailureSite: 'sdk_on_failure'
     })
   );
   expect(sdkEvent.fingerprint).toEqual(['WalletStorageDiagnostic', 'unavailable', 'sdk_indexeddb_failure']);
@@ -3895,7 +3910,26 @@ it('exports closed storage failure kind, phase, site, owner, and operation tags 
       storage_operation: 'mutate'
     })
   );
+  expect(objectAt(objectAt(dexieEvent, 'extra'), 'walletDiagnostics')).toEqual(
+    expect.objectContaining({
+      storageFailureReason: 'dexie_storage_error',
+      storageFailureKind: 'io',
+      storageFailureSite: 'dexie_middleware',
+      storageOwner: 'wallet_transactions',
+      storageOperation: 'mutate'
+    })
+  );
   expect(dexieEvent.fingerprint).toEqual(['WalletStorageDiagnostic', 'unavailable', 'dexie_storage_error']);
+  expect(objectAt(hostileEvent, 'tags')).toEqual(
+    expect.objectContaining({
+      storage_failure_reason: 'generation_mismatch',
+      storage_failure_kind: 'unknown',
+      storage_failure_phase: 'unknown',
+      storage_failure_site: 'unknown'
+    })
+  );
+  expect(objectAt(hostileEvent, 'tags')).not.toHaveProperty('storage_owner');
+  expect(objectAt(hostileEvent, 'tags')).not.toHaveProperty('storage_operation');
   expect(wireText()).not.toContain(rawAccount);
   expect(wireText()).not.toContain(rawDigest);
   expect(leaksIn(wireText())).toEqual([]);

@@ -712,7 +712,7 @@ describe('doSync', () => {
     const storageHealth = await import('../storage-health');
     const observeSpy = jest.mocked(storageHealth.observeWalletStorageError);
     observeSpy.mockClear();
-    observeSpy.mockImplementation(() => {});
+    observeSpy.mockImplementation(() => false);
     const quotaError = new DOMException('Quota exceeded', 'QuotaExceededError');
     mockClient.getConsumableNoteDtos.mockRejectedValueOnce(quotaError);
     try {

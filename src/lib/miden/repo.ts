@@ -751,12 +751,13 @@ function installWalletStorageDiagnostics(target: Dexie): void {
         const [stores] = args;
         const store = stores.length === 1 ? stores[0] : undefined;
         const owner = store === undefined ? 'wallet_database' : (walletTableOwner(store) ?? 'wallet_database');
+        const site = store === Table.Recovery ? 'dexie_generation' : 'dexie_middleware';
         try {
           const tx = down.transaction(...args);
           if (typeof (tx as IDBTransaction).addEventListener === 'function') {
             (tx as IDBTransaction).addEventListener('abort', () =>
               observeWalletStorageError((tx as IDBTransaction).error, 'dexie_storage_error', {
-                site: 'dexie_middleware',
+                site,
                 storageOwner: owner,
                 storageOperation: 'transaction'
               })
@@ -765,7 +766,7 @@ function installWalletStorageDiagnostics(target: Dexie): void {
           return tx;
         } catch (error) {
           observeWalletStorageError(error, 'dexie_storage_error', {
-            site: 'dexie_middleware',
+            site,
             storageOwner: owner,
             storageOperation: 'transaction'
           });
@@ -795,12 +796,18 @@ function installWalletStorageDiagnostics(target: Dexie): void {
             observeWalletStorage(() => table.mutate(...args), owner, 'mutate').then(
               (response: DBCoreMutateResponse) => {
                 // DBCore resolves partial failures; Dexie builds the public aggregate later.
+                let observed = false;
                 for (const failure of Object.values(response.failures)) {
-                  observeWalletStorageError(failure, 'dexie_storage_error', {
-                    site: 'dexie_middleware',
-                    storageOwner: owner,
-                    storageOperation: 'mutate'
-                  });
+                  if (
+                    !observed &&
+                    observeWalletStorageError(failure, 'dexie_storage_error', {
+                      site: 'dexie_middleware',
+                      storageOwner: owner,
+                      storageOperation: 'mutate'
+                    })
+                  ) {
+                    observed = true;
+                  }
                   annotateCrash(failure, { storageOwner: owner, storageOperation: 'mutate' });
                 }
                 return response;
@@ -854,7 +861,7 @@ export async function readWalletStoreGeneration(): Promise<string | undefined> {
 export async function writeWalletStoreGeneration(generation: string): Promise<void> {
   try {
     await db.transaction('rw', recovery, async () => {
-      const active = await readWalletStoreGeneration();
+      const active = (await recovery.get('wallet'))?.generation;
       if (active && active !== generation) throw new Error('Wallet storage generation changed');
       if (!active) await recovery.add({ id: 'wallet', generation });
     });

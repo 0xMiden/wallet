@@ -146,6 +146,26 @@ describe('storage-recovery diagnostics', () => {
     expect(captureCrash).toHaveBeenCalledTimes(1);
   });
 
+  it('passes only message-template tokens in closedNames and excludes tag-only detail values', () => {
+    reportWalletStorageUnavailable('sdk_indexeddb_failure', {
+      kind: 'quota',
+      phase: 'write',
+      site: 'sdk_on_failure'
+    });
+    const options = jest.mocked(captureCrash).mock.calls[0]?.[2];
+    expect(options?.closedNames).toBeInstanceOf(Set);
+    const closedNames = options?.closedNames as ReadonlySet<string>;
+    expect(closedNames.has('generation_mismatch')).toBe(true);
+    expect(closedNames.has('account_verify')).toBe(true);
+    expect(closedNames.has('quota')).toBe(false);
+    expect(closedNames.has('io')).toBe(false);
+    expect(closedNames.has('commit')).toBe(false);
+    expect(closedNames.has('sdk_on_failure')).toBe(false);
+    expect(closedNames.has('dexie_middleware')).toBe(false);
+    expect(closedNames.has('dexie_open')).toBe(false);
+    expect(closedNames.has('dexie_generation')).toBe(false);
+  });
+
   it('reports storage-unavailable events with closed reason and no stack or cause', () => {
     reportWalletStorageUnavailable('generation_mismatch');
     expect(captureCrash).toHaveBeenCalledTimes(1);

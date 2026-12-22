@@ -2,14 +2,8 @@ import { captureCrash } from './crash';
 import { annotateCrash } from './crash-diagnostics';
 import { buildClosedNames, createDiagnosticRateLimiter } from './diagnostic-limit';
 import {
-  WALLET_STORAGE_FAILURE_KINDS,
-  WALLET_STORAGE_FAILURE_PHASES,
   WALLET_STORAGE_FAILURE_REASONS,
-  WALLET_STORAGE_FAILURE_SITES,
   WALLET_STORAGE_RECOVERY_STAGES,
-  isCompatibleStoragePair,
-  isStorageOperation,
-  isStorageOwner,
   isWalletStorageFailureKind,
   isWalletStorageFailurePhase,
   isWalletStorageFailureReason,
@@ -40,13 +34,7 @@ export {
 } from './storage-recovery-contract';
 
 const CLOSED_NAMES = buildClosedNames(
-  [
-    ...WALLET_STORAGE_FAILURE_REASONS,
-    ...WALLET_STORAGE_FAILURE_KINDS,
-    ...WALLET_STORAGE_FAILURE_PHASES,
-    ...WALLET_STORAGE_FAILURE_SITES,
-    ...WALLET_STORAGE_RECOVERY_STAGES
-  ],
+  [...WALLET_STORAGE_FAILURE_REASONS, ...WALLET_STORAGE_RECOVERY_STAGES],
   ['Wallet', 'storage', 'unavailable', 'recovery', 'failed', 'retained', 'yes', 'no']
 );
 const limiter = createDiagnosticRateLimiter();
@@ -71,14 +59,8 @@ export function reportWalletStorageUnavailable(
       if (site !== undefined) {
         annotation.storageFailureSite = isWalletStorageFailureSite(site) ? site : 'unknown';
       }
-      if (
-        isStorageOwner(storageOwner) &&
-        isStorageOperation(storageOperation) &&
-        isCompatibleStoragePair(storageOwner, storageOperation)
-      ) {
-        annotation.storageOwner = storageOwner;
-        annotation.storageOperation = storageOperation;
-      }
+      if (storageOwner !== undefined) annotation.storageOwner = storageOwner;
+      if (storageOperation !== undefined) annotation.storageOperation = storageOperation;
     }
     const report = new Error(`Wallet storage unavailable: ${safeReason}`);
     report.name = 'WalletStorageDiagnostic';

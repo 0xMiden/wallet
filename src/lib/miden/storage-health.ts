@@ -83,11 +83,11 @@ export function observeWalletStorageError(
   error: unknown,
   reason: WalletStorageFailureReason = 'unknown',
   details?: Omit<WalletStorageUnavailableDetails, 'kind'>
-): void {
+): boolean {
   for (let cause = error, depth = 0; typeof cause === 'object' && cause !== null && depth < 5; depth++) {
     if (reportedStorageErrors.has(cause)) {
       if (typeof error === 'object' && error !== null) reportedStorageErrors.add(error);
-      return;
+      return true;
     }
     const {
       name,
@@ -113,10 +113,11 @@ export function observeWalletStorageError(
       if (typeof error === 'object' && error !== null) reportedStorageErrors.add(error);
       reportedStorageErrors.add(cause);
       void markWalletStorageUnavailable(reason, undefined, { ...details, kind });
-      return;
+      return true;
     }
     cause = next ?? inner;
   }
+  return false;
 }
 
 export async function clearVerifiedStorageFailure(expected: string, assertCurrent?: () => void): Promise<void> {

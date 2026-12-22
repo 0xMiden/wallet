@@ -3352,6 +3352,23 @@ describe('offscreen recovery note retention', () => {
       });
       expect(JSON.stringify(spy.mock.calls)).not.toContain(rawSecret);
       expect(reply2).toHaveBeenCalledWith(true);
+
+      spy.mockRejectedValueOnce(new Error('storage failure rejected'));
+      const reply3 = jest.fn();
+      expect(
+        capturedRuntimeListeners[0]!(
+          {
+            target: 'sw',
+            type: 'OFFSCREEN_STORAGE_FAILURE',
+            kind: 'io',
+            phase: 'commit'
+          },
+          ownSender,
+          reply3
+        )
+      ).toBe(true);
+      await flushStorage();
+      expect(reply3).toHaveBeenCalledWith(false);
     } finally {
       const actual = jest.requireActual<typeof import('lib/miden/storage-health')>('lib/miden/storage-health');
       spy.mockImplementation(actual.markWalletStorageUnavailable);

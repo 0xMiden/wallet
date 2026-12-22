@@ -54,8 +54,6 @@ import {
   type StateConflictReportDiagnostics
 } from './state-conflict-diagnostics';
 import {
-  STORAGE_OPERATIONS,
-  STORAGE_OWNERS,
   isCompatibleStoragePair,
   isStorageOperation,
   isStorageOwner,
@@ -489,8 +487,6 @@ function annotateCrashAtBoundary(
     if (isUserErrorId(userErrorId)) safe.userErrorId = userErrorId;
     const userErrorSurface = USER_ERROR_SURFACES.find(surface => surface === suppliedSurface);
     if (userErrorSurface !== undefined) safe.userErrorSurface = userErrorSurface;
-    const storageOwner = STORAGE_OWNERS.find(value => value === suppliedOwner);
-    const storageOperation = STORAGE_OPERATIONS.find(value => value === suppliedStorageOperation);
     const previous = { ...diagnosticsByError.get(error) };
     if (refreshProposal) {
       delete previous.proposalStep;
@@ -498,15 +494,15 @@ function annotateCrashAtBoundary(
       delete previous.securityChange;
     }
     if (
-      isStorageOwner(storageOwner) &&
-      isStorageOperation(storageOperation) &&
-      isCompatibleStoragePair(storageOwner, storageOperation)
+      isStorageOwner(suppliedOwner) &&
+      isStorageOperation(suppliedStorageOperation) &&
+      isCompatibleStoragePair(suppliedOwner, suppliedStorageOperation)
     ) {
       // Do not join a new operation to a stale owner.
       delete previous.storageOwner;
       delete previous.storageOperation;
-      safe.storageOwner = storageOwner;
-      safe.storageOperation = storageOperation;
+      safe.storageOwner = suppliedOwner;
+      safe.storageOperation = suppliedStorageOperation;
     }
     const startupKeys = [
       'startupEligibilityStage',

@@ -801,7 +801,10 @@ function registerOffscreenSignHandler(): void {
       void markWalletStorageUnavailable('sdk_indexeddb_failure', undefined, {
         site: 'sdk_on_failure',
         ...parseSdkStorageFailureDetails(m)
-      }).then(() => sendResponse(true));
+      }).then(
+        () => sendResponse(true),
+        () => sendResponse(false)
+      );
       return true;
     }
     if (m.type === OFFSCREEN_RETAIN_RECOVERY_NOTES) {
