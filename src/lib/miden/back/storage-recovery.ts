@@ -479,7 +479,10 @@ export async function rebuildWalletStorage(): Promise<WalletStorageRecoveryResul
         }
 
         // MV3 service workers run normal ops offscreen, so WASM must be initialized before canonicalizing account IDs
-        // or deserializing account state.
+        // or deserializing account state. The closed WALLET_STORAGE_RECOVERY_STAGES enum has no wasm_init stage yet,
+        // so early getWasmOrThrow() failures intentionally report account_verify (retained) or live_store_check (no
+        // journal) before stage returns to journal_read for generation selection, canonicalWalletAccountId(),
+        // canRestore creation, and Repo.deserializeRecoveryTransfers().
         stage = retained ? 'account_verify' : 'live_store_check';
         await getWasmOrThrow();
         assertCurrent();

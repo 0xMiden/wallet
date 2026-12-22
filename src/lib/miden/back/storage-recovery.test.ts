@@ -1487,6 +1487,24 @@ it('skips state.free on WASM trap in captureWalletAccounts and attributes getWas
   mockGetWasmOrThrow.mockRejectedValueOnce(wasmInitError);
   await expect(rebuildWalletStorage()).rejects.toBe(wasmInitError);
   expect(mockReportWalletStorageRecoveryFailed).toHaveBeenCalledWith('account_verify', true);
+  expect(Repo.checkRecoveryStoreCompatibility).not.toHaveBeenCalled();
+  expect(mockResetMidenClient).not.toHaveBeenCalled();
+  expect(mockReloadOffscreenClient).not.toHaveBeenCalled();
+  expect(readAccountChainStates).not.toHaveBeenCalled();
+});
+
+it('reports live_store_check with hasRetainedJournal false when getWasmOrThrow rejects without a journal', async () => {
+  const wasmInitError = new Error('wasm init failed without journal');
+  mockJournal.read.mockResolvedValueOnce(undefined);
+  jest.mocked(Repo.readWalletStoreGeneration).mockResolvedValueOnce('existing-gen');
+  mockGetWasmOrThrow.mockRejectedValueOnce(wasmInitError);
+
+  await expect(rebuildWalletStorage()).rejects.toBe(wasmInitError);
+  expect(mockReportWalletStorageRecoveryFailed).toHaveBeenCalledWith('live_store_check', false);
+  expect(Repo.checkRecoveryStoreCompatibility).not.toHaveBeenCalled();
+  expect(mockResetMidenClient).not.toHaveBeenCalled();
+  expect(mockReloadOffscreenClient).not.toHaveBeenCalled();
+  expect(readAccountChainStates).not.toHaveBeenCalled();
 });
 
 it('omits a retained note that reports already been consumed while keeping other import errors fatal', async () => {
