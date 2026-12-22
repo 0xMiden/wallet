@@ -1,4 +1,4 @@
-import { Capacitor, CapacitorHttp, registerPlugin } from '@capacitor/core';
+import { Capacitor, CapacitorHttp, registerPlugin, type HttpResponse } from '@capacitor/core';
 import { isHash } from 'viem';
 
 import { CircleStatusUnavailableError, getCircleJson } from 'lib/bridge/providers/xreserve/circle-http';
@@ -26,6 +26,27 @@ interface UsdcxWithdrawalHttpPlugin {
   get(request: WithdrawalRequest): Promise<{ status: number; data: string }>;
 }
 let nativeHttp: UsdcxWithdrawalHttpPlugin | undefined;
+const pendingAndroidMappings = new Map<string, Promise<HttpResponse>>();
+
+function requestAndroidMapping(url: string): Promise<HttpResponse> {
+  const existing = pendingAndroidMappings.get(url);
+  if (existing) return existing;
+  const pending = CapacitorHttp.request({
+    url,
+    method: 'GET',
+    headers: { Accept: 'application/json', 'Cache-Control': 'no-cache, no-store' },
+    responseType: 'text',
+    disableRedirects: true,
+    connectTimeout: WITHDRAWAL_TIMEOUT_MS,
+    readTimeout: WITHDRAWAL_TIMEOUT_MS
+  });
+  const clear = () => {
+    pendingAndroidMappings.delete(url);
+  };
+  void pending.then(clear, clear);
+  pendingAndroidMappings.set(url, pending);
+  return pending;
+}
 
 async function readWithdrawalJson(url: string, request: WithdrawalRequest): Promise<unknown> {
   const platform = Capacitor.getPlatform();
@@ -37,21 +58,20 @@ async function readWithdrawalJson(url: string, request: WithdrawalRequest): Prom
   }
   if (platform === 'android' && request.kind === 'mapping') {
     // The Android WebView adds request headers for which the mapping endpoint omits CORS headers.
+    // CapacitorHttp.request limits on Android: readTimeout is idle with no cancel API on a cached thread pool
+    // (so unsettled reads are coalesced per URL), application/json is buffered and parsed in Java before the
+    // JS 256 KiB cap (whitespace is stripped and bare JSON strings lose quotes), and HttpURLConnection shares
+    // CapacitorCookies' default CookieHandler.
     return readNativeWithdrawalJson(async () => {
-      const response = await CapacitorHttp.request({
-        url,
-        method: 'GET',
-        headers: { Accept: 'application/json', 'Cache-Control': 'no-cache, no-store' },
-        responseType: 'text',
-        disableRedirects: true,
-        connectTimeout: WITHDRAWAL_TIMEOUT_MS,
-        readTimeout: WITHDRAWAL_TIMEOUT_MS
-      });
+      const response = await requestAndroidMapping(url);
+      if (!(response.status >= 200 && response.status < 300)) {
+        return { status: response.status, data: '' };
+      }
       // Android hands back a JSON body already parsed, whatever the requested response type.
       const data: unknown = response.data;
       return {
         status: response.status,
-        data: typeof data === 'string' ? data : data == null ? '' : JSON.stringify(data)
+        data: typeof data === 'string' ? data : data === undefined ? '' : JSON.stringify(data)
       };
     });
   }
