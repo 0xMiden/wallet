@@ -175,6 +175,7 @@ export function nextRecoveredPaybacks(
     search.kind === 'absent' ||
     (search.kind === 'paybacks' && search.listingComplete && search.paid >= search.requestedAmount);
   if (finished) return { ...base, attempts: previous?.attempts ?? 0, nextAttemptAtMs: nowMs, finishedAtMs: nowMs };
+  const prevWasIdle = previous?.lastOutcome === 'open' || previous?.lastOutcome === 'no-paybacks';
   // Healthy cursor-pagination caps continue on a steady short cadence without burning failure retries or exhausting.
   if (
     search.kind === 'paybacks' &&
@@ -184,11 +185,15 @@ export function nextRecoveredPaybacks(
     cursorAdvanced
   ) {
     const idleOutcome: RecoveredPaybackOutcome =
-      search.paid > 0n ? 'partial' : previous?.lastOutcome === 'partial' ? 'partial' : 'no-paybacks';
+      search.paid > 0n || previous?.lastOutcome === 'partial'
+        ? 'partial'
+        : previous?.lastOutcome === 'failed'
+          ? 'failed'
+          : 'no-paybacks';
     return {
       ...base,
       lastOutcome: idleOutcome,
-      attempts: previous?.attempts ?? 0,
+      attempts: prevWasIdle && idleOutcome === 'partial' ? 0 : (previous?.attempts ?? 0),
       nextAttemptAtMs: nowMs + RECOVERED_PAYBACK_PASS_INTERVAL_MS
     };
   }
@@ -213,7 +218,6 @@ export function nextRecoveredPaybacks(
   // Decouple idle open/no-paybacks polling from the partial/failed exhaustion budget so a fill arriving after days
   // of waiting still receives the full retry allowance.
   const canExhaust = lastOutcome === 'partial' || lastOutcome === 'failed';
-  const prevWasIdle = previous?.lastOutcome === 'open' || previous?.lastOutcome === 'no-paybacks';
   const attempts = canExhaust && prevWasIdle ? 1 : (previous?.attempts ?? 0) + 1;
   return {
     ...base,
@@ -434,8 +438,6 @@ export async function recoverPrivateSwapPaybacks(
     return;
   }
   passInFlight = true;
-  lastPassScope = scope;
-  lastPassAtMs = throttleNow;
   const selectionNow = nowMs ?? Date.now();
   try {
     const priorityDue: RecoverablePrivateOrder[] = [];
@@ -457,6 +459,8 @@ export async function recoverPrivateSwapPaybacks(
       },
       pendingPriority.size > 0 ? undefined : { limit: RECOVERED_PAYBACK_ORDERS_PER_PASS }
     );
+    lastPassScope = scope;
+    lastPassAtMs = throttleNow;
     if (pendingPriority.size > 0 && cacheScope() === scope && getEffectiveRpcUrl() === readOn) {
       for (const [txId, token] of pendingPriority) {
         if (!matchedPriorityIds.has(txId) && priorityByTxId.get(txId)?.token === token) {

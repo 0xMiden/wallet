@@ -358,20 +358,22 @@ describe('verifyStuckSwapNotes', () => {
     await verifyStuckSwapNotes([seedOrder('a', 7n)], 0);
     allowImmediateSwapNoteVerify('a');
     bulkGetError = new Error('db locked');
-    await verifyStuckSwapNotes([seedOrder('a', 7n)], 1_000);
+    await verifyStuckSwapNotes([seedOrder('a', 7n)], SWAP_NOTE_VERIFY_PASS_INTERVAL_MS);
     expect(verify).toHaveBeenCalledTimes(1);
 
+    // Clear the priority queue so the follow-up succeeds ONLY if lastPassAtMs stayed unstamped.
+    clearSwapNoteVerifyPriorityQueue();
     bulkGetError = null;
-    await verifyStuckSwapNotes([seedOrder('a', 7n)], 2_000);
+    await verifyStuckSwapNotes([seedOrder('b', 9n)], SWAP_NOTE_VERIFY_PASS_INTERVAL_MS + 1_000);
     expect(verify).toHaveBeenCalledTimes(2);
 
     // Missing row in bulkGet is pruned so a following call inside the interval stays throttled.
     const orderMissing = seedOrder('missing', 13n);
     rows.delete('missing');
     allowImmediateSwapNoteVerify('missing');
-    await verifyStuckSwapNotes([orderMissing], 2_500);
+    await verifyStuckSwapNotes([orderMissing], SWAP_NOTE_VERIFY_PASS_INTERVAL_MS + 2_000);
     expect(verify).toHaveBeenCalledTimes(3);
-    await verifyStuckSwapNotes([orderMissing], 3_000);
+    await verifyStuckSwapNotes([orderMissing], SWAP_NOTE_VERIFY_PASS_INTERVAL_MS + 2_500);
     expect(verify).toHaveBeenCalledTimes(3);
   });
 

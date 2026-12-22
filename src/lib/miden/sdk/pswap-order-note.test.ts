@@ -1630,6 +1630,28 @@ describe('readPrivateOrderPaybacks', () => {
       scannedThroughBlock: 130
     });
     expect(partialError.kind === 'paybacks' && partialError.scannedCursorNoteId).toBeUndefined();
+
+    // Lagging tip behind startAfter without resumingLaterBlock reports incomplete with listingError.
+    mockSyncNotes.mockReset();
+    mockGetBlockHeaderByNumber.mockResolvedValue({ blockNum: () => 129 });
+    const lagging = await readPrivateOrderPaybacks(new Uint8Array([1]), 'creator', { fromBlock: 130 });
+    expect(lagging).toMatchObject({
+      kind: 'paybacks',
+      listingComplete: false,
+      scannedThroughBlock: 130
+    });
+    expect(lagging.kind === 'paybacks' && lagging.listingError).toMatch(/chain tip 129 is behind scanned block 130/);
+    expect(mockSyncNotes).not.toHaveBeenCalled();
+
+    // Tip equal to startAfter simply means no new blocks yet and stays complete.
+    mockGetBlockHeaderByNumber.mockResolvedValue({ blockNum: () => 130 });
+    const caughtUp = await readPrivateOrderPaybacks(new Uint8Array([1]), 'creator', { fromBlock: 130 });
+    expect(caughtUp).toMatchObject({
+      kind: 'paybacks',
+      listingComplete: true,
+      scannedThroughBlock: 130
+    });
+    expect(caughtUp.kind === 'paybacks' && caughtUp.listingError).toBeUndefined();
   });
 
   it('retires and rethrows WASM traps in Note.deserialize and listCommittedNoteIdsByTagBounded', async () => {

@@ -2124,7 +2124,7 @@ describe('MidenClientProxy — slice-7a reach-through reads', () => {
     expect(G.__px.inlineImportNoteBytes).not.toHaveBeenCalled();
     const env = fakeChrome.runtime.sendMessage.mock.calls[0][0];
     expect(env.method).toBe('importNoteBytes');
-    expect(env.deadline_ms).toBe(15_000);
+    expect(env.deadline_ms).toBe(60_000);
     // Note bytes cross as RAW base64 (the 'b:' tag), never JSON, and the hold stays in this realm.
     expect(env.argsB64).toHaveLength(1);
     expect(env.argsB64[0].startsWith('b:')).toBe(true);
@@ -2539,9 +2539,10 @@ describe('MidenClientProxy — deadline kill', () => {
       const syncWork = new Promise<void>(resolve => {
         finishSync = resolve;
       });
+      let syncOpId = '';
       fakeChrome.runtime.sendMessage.mockImplementation(async (env: { method: string; op_id: string }) => {
         if (env.method === 'syncState') {
-          markOpStarted(env.op_id);
+          syncOpId = env.op_id;
           await syncWork;
           return { ok: true, op_id: env.op_id, resultB64: null, durationMs: 20_000 };
         }
@@ -2555,7 +2556,11 @@ describe('MidenClientProxy — deadline kill', () => {
       await jest.advanceTimersByTimeAsync(0);
 
       const imported = midenClientProxy.importNoteBytes(new Uint8Array([1, 2]), {} as never).catch((e: unknown) => e);
-      await jest.advanceTimersByTimeAsync(15_000);
+      // Simulate syncState winning the mutex 20s after importNoteBytes was queued so importNoteBytes hits 60s
+      // while syncState is only 40s into its 45s started deadline.
+      await jest.advanceTimersByTimeAsync(20_000);
+      markOpStarted(syncOpId);
+      await jest.advanceTimersByTimeAsync(40_000);
       fireReady();
       await expect(imported).resolves.toMatchObject({ reason: 'deadline-no-kill', facts: { started: false } });
       expect(fakeChrome.offscreen.closeDocument).not.toHaveBeenCalled();
@@ -2565,6 +2570,85 @@ describe('MidenClientProxy — deadline kill', () => {
 
       finishSync();
       await expect(sync).resolves.toBeUndefined();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('rejects a downgraded queued op even if chrome.runtime.sendMessage throws synchronously on OFFSCREEN_CANCEL', async () => {
+    jest.useFakeTimers();
+    try {
+      const { midenClientProxy, markOpStarted } = await loadProxy(true);
+      let finishSync!: () => void;
+      const syncWork = new Promise<void>(resolve => {
+        finishSync = resolve;
+      });
+      fakeChrome.runtime.sendMessage.mockImplementation((env: { type?: string; method?: string; op_id: string }) => {
+        if (env.type === 'OFFSCREEN_CANCEL') {
+          throw new Error('Extension context invalidated');
+        }
+        if (env.method === 'syncState') {
+          markOpStarted(env.op_id);
+          return syncWork.then(() => ({ ok: true, op_id: env.op_id, resultB64: null, durationMs: 20_000 }));
+        }
+        return new Promise(() => {});
+      });
+
+      const sync = midenClientProxy.syncState();
+      void sync.catch(() => {});
+      await jest.advanceTimersByTimeAsync(0);
+      fireReady();
+      await jest.advanceTimersByTimeAsync(0);
+
+      const read = midenClientProxy.isOutputNoteConsumed('mock-note').catch((e: unknown) => e);
+      await jest.advanceTimersByTimeAsync(15_000);
+      fireReady();
+      await expect(read).resolves.toMatchObject({ reason: 'deadline-no-kill', facts: { started: false } });
+      expect(fakeChrome.offscreen.closeDocument).not.toHaveBeenCalled();
+
+      finishSync();
+      await expect(sync).resolves.toBeUndefined();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('downgrades a queued isOutputNoteConsumed expiring behind a started importNoteBytes and honors 60s import deadline', async () => {
+    jest.useFakeTimers();
+    try {
+      const { midenClientProxy, markOpStarted } = await loadProxy(true);
+      let finishImport!: () => void;
+      const importWork = new Promise<void>(resolve => {
+        finishImport = resolve;
+      });
+      fakeChrome.runtime.sendMessage.mockImplementation(async (env: { method: string; op_id: string }) => {
+        if (env.method === 'importNoteBytes') {
+          markOpStarted(env.op_id);
+          await importWork;
+          return {
+            ok: true,
+            op_id: env.op_id,
+            resultB64: Buffer.from('note-1').toString('base64'),
+            durationMs: 20_000
+          };
+        }
+        return new Promise(() => {});
+      });
+
+      const imported = midenClientProxy.importNoteBytes(new Uint8Array([1, 2]), {} as never);
+      void imported.catch(() => {});
+      await jest.advanceTimersByTimeAsync(0);
+      fireReady();
+      await jest.advanceTimersByTimeAsync(0);
+
+      const delivery = midenClientProxy.isOutputNoteConsumed('mock-note').catch((e: unknown) => e);
+      await jest.advanceTimersByTimeAsync(15_000);
+      fireReady();
+      await expect(delivery).resolves.toMatchObject({ reason: 'deadline-no-kill', facts: { started: false } });
+      expect(fakeChrome.offscreen.closeDocument).not.toHaveBeenCalled();
+
+      finishImport();
+      await expect(imported).resolves.toBe('note-1');
     } finally {
       jest.useRealTimers();
     }

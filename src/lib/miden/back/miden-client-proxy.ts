@@ -761,21 +761,25 @@ function rejectAllInFlight(
 /** The reject-without-kill a read deadline uses when it must not tear the realm down. */
 function rejectDeadlineNoKill(op_id: string, op: InFlightOp): void {
   const taken = takeInFlight(op_id);
-  if (taken && !op.started) {
-    void Promise.resolve(
-      chrome.runtime.sendMessage({
-        target: OFFSCREEN_TARGET,
-        type: OFFSCREEN_CANCEL,
-        op_id
-      })
-    ).catch(() => {});
-  }
   taken?.reject(
     new OperationAbortedError(op_id, 'deadline-no-kill', {
       started: op.started,
       deadline: { owner: 'own', timer: op.timerPhase, killer: 'read' }
     })
   );
+  if (taken && !op.started) {
+    try {
+      void Promise.resolve(
+        chrome.runtime.sendMessage({
+          target: OFFSCREEN_TARGET,
+          type: OFFSCREEN_CANCEL,
+          op_id
+        })
+      ).catch(() => {});
+    } catch {
+      /* Extension context invalidated or messaging unavailable; caller is already rejected. */
+    }
+  }
 }
 
 const RESTORE_NOTE_CHUNK_SIZE = 32;
@@ -806,6 +810,13 @@ function shouldDowngradeReadDeadline(op: InFlightOp): boolean {
     !op.started &&
     op.method !== 'verifyUnverifiedSwapNotes' &&
     activeOps.some(active => active.started && active.method === 'verifyUnverifiedSwapNotes')
+  ) {
+    return true;
+  }
+  if (
+    !op.started &&
+    op.method !== 'importNoteBytes' &&
+    activeOps.some(active => active.started && active.method === 'importNoteBytes')
   ) {
     return true;
   }
@@ -2198,7 +2209,9 @@ export const midenClientProxy = {
     if (!USE_OFFSCREEN_CLIENT || !isOffscreenAvailable()) {
       return (await getMidenClient()).importNoteBytes(noteBytes, hold);
     }
-    const resultB64 = await this.call('importNoteBytes', [noteBytes], { deadlineMs: READ_DEADLINE_MS });
+    const resultB64 = await this.call('importNoteBytes', [noteBytes], {
+      deadlineMs: NOTE_RECOVERY_CHUNK_DEADLINE_MS
+    });
     if (resultB64 == null) {
       // importNoteBytes always yields the imported id/commitment string; a null
       // here means the offscreen op produced nothing, a hard error.

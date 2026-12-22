@@ -64,6 +64,7 @@ jest.mock('../sdk/pswap-order-note', () => ({ readPrivateOrderPaybacks: jest.fn(
 let rows: ITransaction[] = [];
 const written = new Map<string, ISwapRecoveredPaybacks | undefined>();
 let lastIndexLimit: number | undefined = -1;
+let indexError: Error | null = null;
 
 jest.mock('lib/miden/db/index-query', () => ({
   statusTypeIndexSpecs: () => [],
@@ -73,6 +74,7 @@ jest.mock('lib/miden/db/index-query', () => ({
     matches: (tx: ITransaction) => boolean,
     options?: { limit?: number }
   ) => {
+    if (indexError) throw indexError;
     lastIndexLimit = options?.limit;
     const out: ITransaction[] = [];
     for (const tx of rows) {
@@ -138,6 +140,7 @@ const payback = (noteId: string, fill: bigint, depth: number): RebuiltPrivatePay
 beforeEach(() => {
   rows = [];
   written.clear();
+  indexError = null;
   importNoteBytes.mockReset();
   importNoteBytes.mockImplementation(async () => 'imported');
   readPaybacks.mockReset();
@@ -241,6 +244,67 @@ describe('nextRecoveredPaybacks', () => {
     expect(outOfOrder.scannedCursorNoteId).toBeUndefined();
     expect(outOfOrder.lastOutcome).toBe('failed');
     expect(outOfOrder.attempts).toBe(1);
+
+    // Idle order at max attempts seeing a truncated partial fill resets attempts to 0 so the next pass starts at 1.
+    const idleToPartial = nextRecoveredPaybacks(
+      {
+        importedAmounts: {},
+        lastOutcome: 'no-paybacks',
+        attempts: RECOVERED_PAYBACK_MAX_ATTEMPTS,
+        scannedThroughBlock: 130,
+        nextAttemptAtMs: 0
+      },
+      {
+        kind: 'paybacks',
+        importedAmounts: { '0x1': '100' },
+        paid: 100n,
+        requestedAmount: 500n,
+        listingComplete: false,
+        truncated: true,
+        scannedThroughBlock: 131
+      },
+      7_000
+    );
+    expect(idleToPartial.lastOutcome).toBe('partial');
+    expect(idleToPartial.attempts).toBe(0);
+    expect(idleToPartial.exhaustedAtMs).toBeUndefined();
+    const afterPartial = nextRecoveredPaybacks(
+      idleToPartial,
+      {
+        kind: 'paybacks',
+        importedAmounts: { '0x1': '100' },
+        paid: 100n,
+        requestedAmount: 500n,
+        listingComplete: true,
+        scannedThroughBlock: 132
+      },
+      8_000
+    );
+    expect(afterPartial.attempts).toBe(1);
+    expect(afterPartial.exhaustedAtMs).toBeUndefined();
+
+    // Failed order seeing a truncated 0-paid page keeps 'failed' so the active searching notice stays visible.
+    const failedTruncated = nextRecoveredPaybacks(
+      {
+        importedAmounts: {},
+        lastOutcome: 'failed',
+        attempts: 3,
+        scannedThroughBlock: 130,
+        nextAttemptAtMs: 0
+      },
+      {
+        kind: 'paybacks',
+        importedAmounts: {},
+        paid: 0n,
+        requestedAmount: 500n,
+        listingComplete: false,
+        truncated: true,
+        scannedThroughBlock: 131
+      },
+      9_000
+    );
+    expect(failedTruncated.lastOutcome).toBe('failed');
+    expect(failedTruncated.attempts).toBe(3);
   });
 
   it('keeps searching an order that is only partly paid, and keeps the imported amounts', () => {
@@ -738,6 +802,21 @@ describe('recoverPrivateSwapPaybacks', () => {
     readPaybacks.mockClear();
     await recoverPrivateSwapPaybacks(ACCOUNT, 2_000 + RECOVERED_PAYBACK_PASS_INTERVAL_MS + 5);
     expect(readPaybacks).not.toHaveBeenCalled();
+
+    // Failing readTransactionIndexChunks leaves lastPassAtMs unstamped so a non-priority pass runs immediately.
+    __resetRecoveredPaybacksForTests();
+    rows = [swapRow('a')];
+    readPaybacks.mockClear();
+    readPaybacks.mockResolvedValue({ kind: 'open' });
+    await recoverPrivateSwapPaybacks(ACCOUNT, 0);
+    expect(readPaybacks).toHaveBeenCalledTimes(1);
+
+    rows = [swapRow('a')];
+    indexError = new Error('index read failed');
+    await recoverPrivateSwapPaybacks(ACCOUNT, RECOVERED_PAYBACK_PASS_INTERVAL_MS);
+    indexError = null;
+    await recoverPrivateSwapPaybacks(ACCOUNT, RECOVERED_PAYBACK_PASS_INTERVAL_MS + 1_000);
+    expect(readPaybacks).toHaveBeenCalledTimes(2);
   });
 
   it('prioritizes the retried tx ahead of unrelated due orders and isolates across accounts', async () => {

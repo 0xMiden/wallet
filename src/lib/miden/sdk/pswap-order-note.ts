@@ -929,9 +929,10 @@ export async function readPrivateOrderPaybacks(
       const tip = await readChainTipOnEndpoint(rpcUrl);
       const scanFrom = resumingLaterBlock ? startAfter : (startAfter ?? spentAt) + 1;
       if (tip < scanFrom) {
-        if (resumingLaterBlock) {
+        if (resumingLaterBlock || tip < (startAfter ?? spentAt)) {
+          const refBlock = resumingLaterBlock ? scanFrom : (startAfter ?? spentAt);
           listingComplete = false;
-          listingError = `chain tip ${tip} is behind resumed block ${scanFrom}`;
+          listingError = `chain tip ${tip} is behind ${resumingLaterBlock ? 'resumed' : 'scanned'} block ${refBlock}`;
         }
       } else {
         const listed = await listCommittedNoteIdsByTagBounded(rpcUrl, tag, scanFrom, tip, {
