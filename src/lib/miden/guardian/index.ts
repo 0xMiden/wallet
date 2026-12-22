@@ -1606,8 +1606,10 @@ export class MultisigService {
         (this.multisig as unknown as { guardian?: GuardianHttpClient }).guardian ?? this.client.guardianClient;
       await withWasmClientLock(async hold => {
         const before = readAccountSnapshot();
-        if (before.commitment) initialCommitment = before.commitment;
-        if (before.nonce !== undefined) initialNonce = before.nonce.toString();
+        if (before.nonce !== undefined && before.nonce < BigInt(proposal.nonce)) {
+          if (before.commitment) initialCommitment = before.commitment;
+          initialNonce = before.nonce.toString();
+        }
         const requested = await withYieldedGuardianExecutionHttp(
           activeGuardian,
           hold,
@@ -1653,19 +1655,27 @@ export class MultisigService {
       await runRequest();
     } catch (error) {
       if (isGuardianExecutionNotEnabled(error)) {
+        let discarded = !isGuardianExecutionInDoubt(error);
         if (isGuardianExecutionInDoubt(error) && this.boundClientGeneration === wasmClientGeneration()) {
-          await this.discardPendingExecution(proposalId).catch(discardError => {
+          discarded = await this.discardPendingExecution(proposalId).catch(discardError => {
             retireTrapForCurrentContext(discardError);
             console.warn(
               `[Guardian] Failed to discard pending execution after proving_unavailable for ${proposalId}`,
               discardError
             );
+            return false;
           });
         }
         this.executionModeVersion += 1;
         this.executionMode = 'self_executed';
         (this.multisig as unknown as { executionMode?: ProposalExecutionMode }).executionMode = 'self_executed';
         cacheGuardianExecutionDisabled(this.guardianEndpoint);
+        if (isGuardianExecutionInDoubt(error)) {
+          if (discarded) {
+            throw error.cause;
+          }
+          attachGuardianSubmitEvidence(error, buildSubmitEvidence(error.pendingTransactionId));
+        }
         throw error;
       }
       if (isGuardianExecutionInDoubt(error)) {

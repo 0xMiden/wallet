@@ -214,7 +214,6 @@ export const updateTransactionStatus = async <K extends keyof ITransaction>(
     const storedEvidence = t.submitEvidence;
     const storedNeverCommittedAt = t.neverCommittedAt;
     const storedNoteDelivery = t.noteDelivery;
-    const storedDisplayMessage = t.displayMessage;
     // A swap's order note bytes come only from the crossing of the attempt that ran (`recordCrossing`), and the
     // forwarded pick-time `extraInputs` has none, or an older attempt's. The stored bytes always win, because the
     // solver post reads only these bytes.
@@ -233,7 +232,7 @@ export const updateTransactionStatus = async <K extends keyof ITransaction>(
     if (storedNoteDelivery === 'confirmed') {
       t.noteDelivery = 'confirmed';
       delete t.delegatedNoteFileBytes;
-      if (storedDisplayMessage !== undefined) t.displayMessage = storedDisplayMessage;
+      if (t.displayMessage) t.displayMessage = relabelForDelivery(t, t.displayMessage);
     }
     t.status = status;
     // Stamp the terminal stage on success. `setTransactionStage` refuses writes
@@ -624,14 +623,16 @@ export const recordNoteDelivery = async (
   await Repo.transactions.where({ id }).modify(tx => {
     if (expectedOwed !== undefined && !owesNoteIds(tx, expectedOwed)) return false;
     wrote = true;
-    tx.noteDelivery = noteDelivery;
+    if (tx.noteDelivery !== 'confirmed') {
+      tx.noteDelivery = noteDelivery;
+    }
     if (evidence?.transactionId) tx.transactionId = evidence.transactionId;
     if (evidence?.outputNoteIds?.length) tx.outputNoteIds = evidence.outputNoteIds;
     if (evidence?.relayNoteIds) tx.relayNoteIds = evidence.relayNoteIds;
     if (evidence?.relayRecipientId) tx.relayRecipientId = evidence.relayRecipientId;
     if (evidence?.ackedNoteIds?.length) tx.relayAckedNoteIds = withIds(tx.relayAckedNoteIds, evidence.ackedNoteIds);
     if (evidence?.deadNoteIds?.length) tx.relayDeadNoteIds = withIds(tx.relayDeadNoteIds, evidence.deadNoteIds);
-    if (noteDelivery === 'confirmed') {
+    if (tx.noteDelivery === 'confirmed') {
       delete tx.delegatedNoteFileBytes;
     } else if (evidence?.delegatedNoteFileBytes) tx.delegatedNoteFileBytes = evidence.delegatedNoteFileBytes;
     // History renders the label, not `noteDelivery`, so a note the transport took retires its share of the warning
