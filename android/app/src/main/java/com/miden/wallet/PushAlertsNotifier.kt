@@ -35,6 +35,7 @@ object PushAlertsNotifier {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
         for (spec in PushAlertsLogic.CHANNELS) {
+            if (manager.getNotificationChannel(spec.id) != null) continue
             val channel = NotificationChannel(spec.id, spec.name, spec.importance).apply {
                 description = spec.description
                 lockscreenVisibility = spec.visibility

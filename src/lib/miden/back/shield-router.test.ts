@@ -1,16 +1,20 @@
 /**
  * @jest-environment node
  */
-import { encodeFunctionResult, erc20Abi, type Address, type Hex } from 'viem';
+import { encodeFunctionResult, erc20Abi, toHex, type Address, type Hex } from 'viem';
 import browser from 'webextension-polyfill';
 
 import { batchDigest } from 'lib/evm-relay/batch';
 import { extensionBadgeArbiter } from 'lib/extension/badge-arbiter';
+import { PublicError } from 'lib/miden/back/public-error';
 import type { IShieldBurner } from 'lib/miden/db/types';
 import * as platform from 'lib/platform';
+import { isBurnerShieldEnabled } from 'lib/remote-config/values';
+import { WalletMessageType } from 'lib/shared/types';
 import type { ShieldTabStateSnapshot } from 'lib/shield/bridge-types';
+import { SHIELD_CHAIN_METADATA } from 'lib/shield/constants';
 
-import { ShieldBackRouter } from './shield-router';
+import { ShieldBackRouter, handleShieldWalletRequest, shieldBackRouter } from './shield-router';
 
 jest.mock('lib/platform', () => {
   const actual = jest.requireActual('lib/platform');
@@ -2996,6 +3000,689 @@ describe('ShieldBackRouter', () => {
         settledRouter.resetForTests();
       }
     } finally {
+      global.fetch = origFetch;
+      router.resetForTests();
+    }
+  });
+
+  it('guards disabled Shield mode across router methods and handleShieldWalletRequest', async () => {
+    const disabledRouter = new ShieldBackRouter({
+      isEnabled: () => false,
+      isUnlocked: () => true,
+      getActiveAccountPublicKey: () => 'pk-1',
+      broadcastState: () => {
+        throw new Error('must not broadcast when disabled');
+      }
+    });
+    disabledRouter.setActiveMobileSession('m1');
+    disabledRouter.setSidePanelOpen(true);
+    disabledRouter.onTabActivated(1);
+    disabledRouter.onTabRemoved(1);
+    disabledRouter.onMobileSessionClosed('m1');
+    await disabledRouter.onBurnerRotated('pk-1', 'https://app.uniswap.org', makeBurner());
+    await disabledRouter.onBurnerUpdated('pk-1', 'https://app.uniswap.org', makeBurner());
+    await disabledRouter.onBurnerRetired('pk-1', 'https://app.uniswap.org');
+    expect(disabledRouter.getActiveTabState()).toMatchObject({ tabId: null, origin: null, zone: 'private' });
+    expect(disabledRouter.getPendingConfirm('missing')).toBeNull();
+    expect(disabledRouter.resolveConfirm('missing', true)).toBe(false);
+    await expect(disabledRouter.connectTabFromPanel('pk-1', 'https://app.uniswap.org')).rejects.toMatchObject({
+      code: 4100
+    });
+    await expect(disabledRouter.disconnectTabFromPanel('https://app.uniswap.org')).resolves.toMatchObject({
+      tabId: null,
+      origin: null
+    });
+    await expect(disabledRouter.switchChainFromPanel('pk-1', 'https://app.uniswap.org', 8453)).rejects.toMatchObject({
+      code: 4100
+    });
+    await expect(disabledRouter.setModeFromPanel('pk-1', 'https://app.uniswap.org', 'sticky')).rejects.toMatchObject({
+      code: 4100
+    });
+    await expect(disabledRouter.submitInternalBatch('pk-1', 'https://app.uniswap.org', 8453, [])).rejects.toMatchObject(
+      { code: 4100 }
+    );
+    await expect(
+      disabledRouter.handlePageRequest('https://app.uniswap.org', {
+        __shield: true,
+        kind: 'rpc',
+        method: 'eth_chainId'
+      })
+    ).resolves.toEqual({ error: { code: 4100, message: 'Burner Shield is disabled' } });
+
+    const mockEnabled = isBurnerShieldEnabled as jest.Mock;
+    mockEnabled.mockReturnValue(false);
+    try {
+      const disabledReqs = [
+        { type: WalletMessageType.ShieldResolveConfirmRequest, confirmId: 'c1', approved: true },
+        { type: WalletMessageType.ShieldGetPendingConfirmRequest, confirmId: 'c1' },
+        {
+          type: WalletMessageType.ShieldConnectTabRequest,
+          accountPublicKey: 'pk-1',
+          origin: 'https://app.uniswap.org',
+          chainId: 8453
+        },
+        { type: WalletMessageType.ShieldDisconnectTabRequest, origin: 'https://app.uniswap.org' },
+        {
+          type: WalletMessageType.ShieldSwitchChainRequest,
+          accountPublicKey: 'pk-1',
+          origin: 'https://app.uniswap.org',
+          chainId: 8453
+        },
+        {
+          type: WalletMessageType.ShieldSetModeRequest,
+          accountPublicKey: 'pk-1',
+          origin: 'https://app.uniswap.org',
+          mode: 'sticky'
+        },
+        {
+          type: WalletMessageType.ShieldSubmitInternalBatchRequest,
+          accountPublicKey: 'pk-1',
+          origin: 'https://app.uniswap.org',
+          chainId: 8453,
+          calls: []
+        }
+      ];
+      for (const req of disabledReqs) {
+        await expect(handleShieldWalletRequest(req as any)).rejects.toBeInstanceOf(PublicError);
+      }
+      await expect(
+        handleShieldWalletRequest({ type: WalletMessageType.ShieldGetActiveTabStateRequest } as any)
+      ).resolves.toMatchObject({ type: WalletMessageType.ShieldGetActiveTabStateResponse });
+      await expect(
+        handleShieldWalletRequest({ type: WalletMessageType.ShieldSetSidePanelOpenRequest, open: false } as any)
+      ).resolves.toMatchObject({ type: WalletMessageType.ShieldSetSidePanelOpenResponse });
+      await expect(handleShieldWalletRequest({ type: 'UNKNOWN' } as any)).resolves.toBeNull();
+    } finally {
+      mockEnabled.mockReturnValue(true);
+      shieldBackRouter.resetForTests();
+    }
+  });
+
+  it('handles storage failures, delete deltas before hydration, session clear fallback, and broadcast errors', async () => {
+    const origStorage = (browser as any).storage;
+    const origTabs = browser.tabs;
+    const origWindows = browser.windows;
+    const setMock = jest.fn(async () => undefined);
+    (browser as any).storage = {
+      session: {
+        get: async () => {
+          throw new Error('session get failed');
+        },
+        set: () => {
+          throw new Error('session set failed');
+        }
+      }
+    };
+    const router = new ShieldBackRouter({
+      isUnlocked: () => true,
+      getActiveAccountPublicKey: () => 'pk-1',
+      listBurners: async () => [],
+      broadcastState: () => {
+        throw new Error('broadcast failed');
+      }
+    });
+    try {
+      // Trigger pendingOriginDeltas delete branch and session storage throw resilience.
+      (router as any).connectedOrigins.add('pk-1::https://app.uniswap.org');
+      (router as any).unmarkOriginConnected('pk-1', 'https://app.uniswap.org');
+      await router.ensureSessionHydrated();
+      expect((router as any).connectedOrigins.has('pk-1::https://app.uniswap.org')).toBe(false);
+
+      // clearPersistedConnectedOrigins falls back to set([]) when remove is absent, and catches throws.
+      (browser as any).storage = { session: { set: setMock } };
+      (router as any).clearPersistedConnectedOrigins();
+      expect(setMock).toHaveBeenCalledWith({ shield_connected_origins_v1: [] });
+      (browser as any).storage = {
+        session: {
+          remove: () => {
+            throw new Error('remove boom');
+          }
+        }
+      };
+      (router as any).clearPersistedConnectedOrigins();
+
+      // Default tab message and confirm window helpers no-op cleanly when APIs are missing.
+      (browser as any).tabs = {};
+      (browser as any).windows = {};
+      await (router as any).deps().sendTabMessage(1, { __shieldEvent: true, event: 'accountsChanged', args: [[]] });
+      await (router as any).deps().openFallbackConfirmWindow('cfm-1');
+
+      // Invalid tab id and unknown mobile session are ignored.
+      router.onTabActivated(-5);
+      router.onMobileSessionClosed('unknown-session');
+      expect(router.getPendingConfirm('missing')).toBeNull();
+      expect(router.resolveConfirm('missing', false)).toBe(false);
+    } finally {
+      (browser as any).storage = origStorage;
+      (browser as any).tabs = origTabs;
+      (browser as any).windows = origWindows;
+      router.resetForTests();
+    }
+  });
+
+  it('handles wrapped native/nft-all/malformed token metadata, simulation revertReason, and clamped confirm resolution', async () => {
+    const wrapped = SHIELD_CHAIN_METADATA[8453]!.wrappedNative;
+    const weirdToken = '0x4444444444444444444444444444444444444444' as Address;
+    const router = new ShieldBackRouter({
+      isUnlocked: () => true,
+      getActiveAccountPublicKey: () => 'pk-1',
+      getOrCreateBurner: async () => makeBurner(),
+      listBurners: async () => [makeBurner()],
+      readRpc: async (_cid, _method, params) => {
+        const call = (params as Array<{ to?: string; data?: string }>)?.[0];
+        if (call?.to?.toLowerCase() === weirdToken.toLowerCase()) {
+          // Malformed decimals and invalid bytes32 symbol.
+          if (call.data?.startsWith('0x313ce567')) return '0x1234';
+          return `0x${'ff'.repeat(32)}`;
+        }
+        return '0x0';
+      }
+    });
+    try {
+      (router as any).connectedOrigins.add('pk-1::https://app.uniswap.org');
+      (router as any).sessionHydrated = true;
+      router.setSidePanelOpen(true);
+      await router.handlePageRequest(
+        'https://app.uniswap.org',
+        { __shield: true, kind: 'tab-active', title: 'Uni' },
+        makePort(11, 0)
+      );
+
+      // Confirmation with unrelated pending confirm tests origin/account skipping in rejectPendingConfirmsForOrigin.
+      const otherTimer = setTimeout(() => {}, 60_000);
+      (router as any).pendingConfirms.set('other-origin', {
+        view: { id: 'other-origin', origin: 'https://other.example' },
+        accountPublicKey: 'pk-1',
+        resolve: () => {},
+        timer: otherTimer
+      });
+      const otherAcctTimer = setTimeout(() => {}, 60_000);
+      (router as any).pendingConfirms.set('other-acct', {
+        view: { id: 'other-acct', origin: 'https://app.uniswap.org' },
+        accountPublicKey: 'pk-other',
+        resolve: () => {},
+        timer: otherAcctTimer
+      });
+      expect((router as any).rejectPendingConfirmsForOrigin('https://app.uniswap.org', 'pk-1')).toBe(false);
+
+      const confirmP = (router as any).requestUserConfirmation(
+        {
+          kind: 'tx',
+          origin: 'https://app.uniswap.org',
+          chainId: 8453,
+          burner: makeBurner(),
+          simulation: {
+            ok: false,
+            gasEstimate: null,
+            limitedSimulation: true,
+            revertReason: 'INSUFFICIENT_OUTPUT_AMOUNT',
+            assetChanges: [
+              { token: wrapped, amount: 100n, direction: 'in', tokenType: 'erc20' },
+              { token: weirdToken, amount: 50n, direction: 'out', tokenType: 'erc20' }
+            ],
+            approvalChanges: []
+          },
+          detectedApprovals: [
+            {
+              callIndex: 0,
+              standard: 'nft-all',
+              token: weirdToken,
+              spender: '0x3333333333333333333333333333333333333333',
+              amount: 1n,
+              isUnlimited: true
+            },
+            {
+              callIndex: 1,
+              standard: 'erc20',
+              token: wrapped,
+              spender: '0x3333333333333333333333333333333333333333',
+              amount: 10n,
+              isUnlimited: false
+            }
+          ]
+        },
+        'pk-1'
+      );
+      const pending = await waitForPendingConfirm(router);
+      expect(pending?.feeEstimateUsd).toBe('~$0.02');
+      expect(pending?.simulation?.revertReason).toBe('INSUFFICIENT_OUTPUT_AMOUNT');
+      expect(pending?.simulation?.assetChanges[0]?.tokenSymbol).toBe('WETH');
+      expect(pending?.detectedApprovals?.[1]?.tokenDecimals).toBe(18);
+      expect(router.resolveConfirm(pending!.id, true, [{ to: weirdToken, value: '0', data: '0x1234' }])).toBe(true);
+      await expect(confirmP).resolves.toMatchObject({
+        approved: true,
+        clampedCalls: [{ to: weirdToken, value: 0n, data: '0x1234' }]
+      });
+    } finally {
+      router.resetForTests();
+    }
+  });
+
+  it('handles panel/event guards, session-epoch races, unsupported origins, mobile sessions, and RPC error mapping', async () => {
+    const mobileSpy = platform.isMobile as jest.Mock;
+    let activePk: string | null = 'pk-1';
+    let unlocked = true;
+    const router = new ShieldBackRouter({
+      isUnlocked: () => unlocked,
+      getActiveAccountPublicKey: () => activePk,
+      getOrCreateBurner: async () => makeBurner({ mode: 'sticky', chainId: 8453 }),
+      updateBurner: async (_pk, _orig, patch) => makeBurner({ ...patch, chainId: patch.chainId ?? 8453 }),
+      listBurners: async () => [],
+      readRpc: async (_cid, method) => {
+        if (method === 'eth_blockNumber') return Promise.reject('non-error rpc failure');
+        return '0x0';
+      },
+      previewAddresses: async () => []
+    });
+    try {
+      // Unsupported chain and session-change guards.
+      await expect(router.connectTabFromPanel('pk-1', 'https://app.uniswap.org', 999_999)).rejects.toMatchObject({
+        code: 4902
+      });
+      await expect(router.submitInternalBatch('pk-1', 'https://app.uniswap.org', 999_999, [])).rejects.toMatchObject({
+        code: 4902
+      });
+      await expect(
+        router.submitInternalBatch('pk-1', 'https://app.uniswap.org', 8453, [
+          { to: BURNER_ADDR, value: '', data: '0x' }
+        ])
+      ).rejects.toMatchObject({ code: 4100 });
+      await expect(
+        router.submitInternalBatch('pk-1', 'https://app.uniswap.org', 8453, [], { siteIndex: 2, epoch: 1 })
+      ).rejects.toMatchObject({ code: -32603 });
+
+      // disconnectTabFromPanel when locked or never public is a safe no-op.
+      unlocked = false;
+      expect((await router.disconnectTabFromPanel('https://app.uniswap.org')).zone).toBe('private');
+      await expect(
+        router.handlePageRequest('https://app.uniswap.org', {
+          __shield: true,
+          kind: 'rpc',
+          method: 'eth_requestAccounts'
+        })
+      ).resolves.toMatchObject({ error: { code: 4100 } });
+
+      // Missing active account key throws 4100.
+      unlocked = true;
+      activePk = null;
+      await expect(
+        router.handlePageRequest('https://app.uniswap.org', {
+          __shield: true,
+          kind: 'rpc',
+          method: 'eth_requestAccounts'
+        })
+      ).resolves.toMatchObject({ error: { code: 4100 } });
+      activePk = 'pk-1';
+
+      // Invalid origins on tab-active: subframe and hidden are ignored cleanly.
+      expect(
+        await router.handlePageRequest(
+          'http://insecure.example',
+          { __shield: true, kind: 'tab-active', title: 'X' },
+          makePort(5, 1)
+        )
+      ).toEqual({ __shield: true, ignored: 'subframe' });
+      expect(
+        await router.handlePageRequest(
+          'http://insecure.example',
+          { __shield: true, kind: 'tab-active', title: 'X', visibilityState: 'hidden' },
+          makePort(5, 0)
+        )
+      ).toEqual({ __shield: true, ignored: 'inactive' });
+
+      // Read-only RPC non-Error catch maps to code 4900 with generic message.
+      expect(
+        await router.handlePageRequest('https://app.uniswap.org', {
+          __shield: true,
+          kind: 'rpc',
+          method: 'eth_blockNumber'
+        })
+      ).toEqual({ error: { code: 4900, message: 'Burner Shield request failed' } });
+
+      // Mobile session connect, switchChain, revoke, and invalid-origin cleanup.
+      mobileSpy.mockReturnValue(true);
+      await router.handlePageRequest(
+        'https://app.uniswap.org',
+        { __shield: true, kind: 'rpc', method: 'eth_requestAccounts' },
+        undefined,
+        'mob-1'
+      );
+      expect(router.getActiveTabState()).toMatchObject({ origin: 'https://app.uniswap.org', zone: 'public' });
+      await router.handlePageRequest(
+        'https://app.uniswap.org',
+        {
+          __shield: true,
+          kind: 'rpc',
+          method: 'wallet_switchEthereumChain',
+          params: [{ chainId: toHex(42161) }]
+        },
+        undefined,
+        'mob-2'
+      );
+      await router.handlePageRequest(
+        'https://app.uniswap.org',
+        { __shield: true, kind: 'rpc', method: 'wallet_revokePermissions' },
+        undefined,
+        'mob-3'
+      );
+      // Burner update with different chainId on mobile session detects chainChanged.
+      await router.connectTabFromPanel('pk-1', 'https://app.uniswap.org', 8453, 'sticky');
+      await router.onBurnerUpdated('pk-1', 'https://app.uniswap.org', makeBurner({ chainId: 42161 }));
+      // Invalid origin tab-active on named mobile session cleans up default session.
+      (router as any).mobileSessions.set('__default__', {
+        origin: 'https://def.example',
+        zone: 'private',
+        chainId: 8453,
+        burner: null
+      });
+      expect(
+        await router.handlePageRequest(
+          'http://insecure.example',
+          { __shield: true, kind: 'tab-active', title: 'Bad' },
+          undefined,
+          'mob-1'
+        )
+      ).toEqual({ __shield: true, ignored: 'unsupported-origin' });
+
+      // onBurnerRotated / onBurnerUpdated / onBurnerRetired run after lazy hydration when unhydrated.
+      router.resetForTests();
+      await router.onBurnerRotated('pk-1', 'https://app.uniswap.org', makeBurner());
+      router.resetForTests();
+      await router.onBurnerUpdated('pk-1', 'https://app.uniswap.org', makeBurner());
+      router.resetForTests();
+      await router.onBurnerRetired('pk-1', 'https://app.uniswap.org');
+
+      // hydrateProviderIfConnected revokes provider when origin is no longer connected.
+      const provider = (router as any).providerFor('pk-1', 'https://app.uniswap.org');
+      provider.hydrateConnectedBurner(makeBurner());
+      expect(await (router as any).hydrateProviderIfConnected('pk-1', 'https://app.uniswap.org', provider)).toBeNull();
+      expect(provider.getConnectedBurner()).toBeNull();
+
+      // rotateOneShotOnce ignores duplicate key and stale epoch.
+      (router as any).rotatingOneShotKeys.add('pk-1::https://app.uniswap.org');
+      await (router as any).rotateOneShotOnce('pk-1', 'https://app.uniswap.org', 8453);
+      (router as any).rotatingOneShotKeys.delete('pk-1::https://app.uniswap.org');
+      await (router as any).rotateOneShotOnce('pk-1', 'https://app.uniswap.org', 8453, -999);
+
+      // resetSession removes __default__ mobile entry when running on desktop.
+      mobileSpy.mockReturnValue(false);
+      (router as any).mobileSessions.set('__default__', {
+        origin: 'https://app.uniswap.org',
+        zone: 'public',
+        chainId: 8453,
+        burner: makeBurner()
+      });
+      (router as any).activeMobileSessionId = '__default__';
+      router.resetSession();
+      expect((router as any).mobileSessions.has('__default__')).toBe(false);
+      expect((router as any).activeMobileSessionId).toBeNull();
+    } finally {
+      mobileSpy.mockReturnValue(false);
+      router.resetForTests();
+    }
+  });
+
+  it('aborts panel mutations and slot batch submission when session epoch resets mid-flight', async () => {
+    let releaseList!: (v: IShieldBurner[]) => void;
+    let releasePreview!: (v: Array<{ siteIndex: number; epoch: number; address: Address }>) => void;
+    const router = new ShieldBackRouter({
+      isUnlocked: () => true,
+      getActiveAccountPublicKey: () => 'pk-1',
+      getOrCreateBurner: async () => {
+        router.resetSession();
+        return makeBurner();
+      },
+      updateBurner: async () => {
+        router.resetSession();
+        return makeBurner();
+      },
+      listBurners: () =>
+        new Promise(resolve => {
+          releaseList = resolve;
+        }),
+      previewAddresses: () =>
+        new Promise(resolve => {
+          releasePreview = resolve;
+        })
+    });
+    try {
+      await expect(router.connectTabFromPanel('pk-1', 'https://app.uniswap.org')).rejects.toMatchObject({ code: 4100 });
+      await expect(router.setModeFromPanel('pk-1', 'https://app.uniswap.org', 'oneshot')).rejects.toMatchObject({
+        code: 4100
+      });
+
+      const slotP = router.submitInternalBatch(
+        'pk-1',
+        'https://app.uniswap.org',
+        8453,
+        [{ to: BURNER_ADDR, value: '0', data: '0x' }],
+        { siteIndex: 1, epoch: 0 }
+      );
+      router.resetSession();
+      releasePreview([{ siteIndex: 1, epoch: 0, address: BURNER_ADDR }]);
+      await expect(slotP).rejects.toMatchObject({ code: 4100 });
+
+      const tabActiveP = router.handlePageRequest(
+        'https://app.uniswap.org',
+        { __shield: true, kind: 'tab-active', title: 'Race' },
+        makePort(21, 0)
+      );
+      await new Promise(resolve => setTimeout(resolve, 10));
+      router.resetSession();
+      releaseList([]);
+      await expect(tabActiveP).resolves.toEqual({ __shield: true, ignored: 'stale' });
+    } finally {
+      router.resetForTests();
+    }
+  });
+
+  it('covers target slot matching existing burner, epoch/address assertions, oneshot settlement error logging, and mobile/tab event guards', async () => {
+    const mobileSpy = platform.isMobile as jest.Mock;
+    const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const origFetch = global.fetch;
+    let lastDigest: Hex = `0x${'aa'.repeat(32)}`;
+    const jsonRes = (body: unknown) =>
+      ({
+        ok: true,
+        status: 200,
+        headers: { get: () => 'application/json' },
+        text: async () => JSON.stringify(body),
+        json: async () => body
+      }) as any;
+    global.fetch = jest.fn(async (url: any) => {
+      const s = String(url);
+      if (s.includes('/account')) {
+        return jsonRes({
+          chainId: 8453,
+          address: BURNER_ADDR,
+          mode: 'sponsor',
+          executor: '0x00000000000000000000000000000000000000e1',
+          feeRecipient: null,
+          needsAuthorization: false,
+          authorizationNonce: 0,
+          salt: CALIBUR_SALT,
+          sequence: '1',
+          feeTokens: [],
+          allowedTargets: null,
+          balances: [],
+          relayerFunded: true
+        });
+      }
+      return jsonRes({ id: lastDigest, state: 'succeeded', txHash: `0x${'bb'.repeat(32)}` });
+    }) as any;
+
+    const existingSlot = makeBurner({ siteIndex: 3, epoch: 2, chainId: 8453, mode: 'oneshot' });
+    const router = new ShieldBackRouter({
+      isUnlocked: () => true,
+      getActiveAccountPublicKey: () => 'pk-1',
+      getOrCreateBurner: async () => existingSlot,
+      previewAddresses: async () => [{ siteIndex: 3, epoch: 2, address: BURNER_ADDR }],
+      listBurners: async () => [existingSlot],
+      updateBurner: async (_pk, _orig, patch) => ({ ...existingSlot, ...patch }),
+      rotateBurner: async () => {
+        throw new Error('rotate failed');
+      },
+      signSlotEvmOp: async (_pk, _site, _epoch, cid, req: any) => {
+        const digest = batchDigest(
+          {
+            address: '0x000000009b1d0af20d8c6d0a44e162d11f9b8f00',
+            runtimeHash: `0x${'ab'.repeat(32)}`,
+            domainName: 'Calibur',
+            domainVersion: '1.0.0'
+          },
+          {
+            chainId: cid,
+            evmAddress: BURNER_ADDR,
+            executor: '0x00000000000000000000000000000000000000e1',
+            batchNonce: BigInt(req.batchNonce),
+            salt: req.salt,
+            deadline: BigInt(req.deadline)
+          },
+          req.calls.map((c: any) => ({ to: c.to, value: BigInt(c.value), data: c.data }))
+        );
+        lastDigest = digest;
+        return { op: 'batch', digest, signature: `0x${'11'.repeat(65)}` };
+      },
+      signEvmOp: async (_pk, _orig, cid, req: any) => {
+        const digest = batchDigest(
+          {
+            address: '0x000000009b1d0af20d8c6d0a44e162d11f9b8f00',
+            runtimeHash: `0x${'ab'.repeat(32)}`,
+            domainName: 'Calibur',
+            domainVersion: '1.0.0'
+          },
+          {
+            chainId: cid,
+            evmAddress: BURNER_ADDR,
+            executor: '0x00000000000000000000000000000000000000e1',
+            batchNonce: BigInt(req.batchNonce),
+            salt: req.salt,
+            deadline: BigInt(req.deadline)
+          },
+          req.calls.map((c: any) => ({ to: c.to, value: BigInt(c.value), data: c.data }))
+        );
+        lastDigest = digest;
+        return { op: 'batch', digest, signature: `0x${'11'.repeat(65)}` };
+      },
+      readRpc: async () => '0x0'
+    });
+    try {
+      // Matched existing slot burner submits cleanly and updates slot burner state.
+      await expect(
+        router.submitInternalBatch(
+          'pk-1',
+          'recovered://slot-3',
+          8453,
+          [{ to: '0x3333333333333333333333333333333333333333', value: '0', data: '0x1234' }],
+          { siteIndex: 3, epoch: 2 }
+        )
+      ).resolves.toMatchObject({ txHash: `0x${'bb'.repeat(32)}` });
+
+      // onJobSettled logs warning when rotateBurner throws for an active oneshot burner.
+      router.setSidePanelOpen(true);
+      await router.connectTabFromPanel('pk-1', 'https://app.uniswap.org', 8453, 'oneshot');
+      const txP = router.handlePageRequest(
+        'https://app.uniswap.org',
+        {
+          __shield: true,
+          kind: 'rpc',
+          method: 'eth_sendTransaction',
+          params: [{ to: '0x3333333333333333333333333333333333333333', value: '0x0', data: '0x5678' }]
+        },
+        makePort(88, 0)
+      );
+      const confirm = await waitForPendingConfirm(router);
+      expect(confirm).not.toBeNull();
+      router.resolveConfirm(confirm!.id, true);
+      await expect(txP).resolves.toMatchObject({ result: `0x${'bb'.repeat(32)}` });
+      await new Promise(resolve => setTimeout(resolve, 25));
+      expect(warnSpy).toHaveBeenCalled();
+
+      // applyTabActive returns ok without mutating state when neither ext tab nor mobile context.
+      expect(
+        await router.handlePageRequest('https://app.uniswap.org', {
+          __shield: true,
+          kind: 'tab-active',
+          title: 'Desktop no tab'
+        })
+      ).toEqual({ __shield: true, ok: true });
+
+      // applyTabActive upgrades activeMobileSessionId from __default__ and cleans up old origin.
+      mobileSpy.mockReturnValue(true);
+      (router as any).mobileSessions.set('__default__', {
+        origin: 'https://old.example',
+        zone: 'private',
+        chainId: 8453,
+        burner: null
+      });
+      (router as any).activeMobileSessionId = '__default__';
+      (router as any).lastMobileActivationSeq = 99;
+      await router.handlePageRequest(
+        'https://app.uniswap.org',
+        { __shield: true, kind: 'tab-active', title: 'New' },
+        undefined,
+        'mob-upgrade'
+      );
+      expect((router as any).mobileSessions.has('__default__')).toBe(false);
+
+      // onBurnerRotated and onBurnerRetired emit snapshot when rejecting a confirm for disconnected origin.
+      const t1 = setTimeout(() => {}, 60_000);
+      (router as any).pendingConfirms.set('disc-cfm', {
+        view: { id: 'disc-cfm', origin: 'https://disconnected.example' },
+        accountPublicKey: 'pk-1',
+        resolve: () => {},
+        timer: t1
+      });
+      await router.onBurnerRotated(
+        'pk-1',
+        'https://disconnected.example',
+        makeBurner({ origin: 'https://disconnected.example' })
+      );
+      expect((router as any).pendingConfirms.has('disc-cfm')).toBe(false);
+
+      // onBurnerUpdated detects chainChanged from public tab state even without cached provider chainId.
+      (router as any).connectedOrigins.add('pk-1::https://tabonly.example');
+      (router as any).tabsById.set(77, {
+        tabId: 77,
+        origin: 'https://tabonly.example',
+        zone: 'public',
+        chainId: 8453,
+        burner: makeBurner({ origin: 'https://tabonly.example', chainId: 8453 })
+      });
+      await router.onBurnerUpdated(
+        'pk-1',
+        'https://tabonly.example',
+        makeBurner({ origin: 'https://tabonly.example', chainId: 42161 })
+      );
+      expect((router as any).tabsById.get(77)?.chainId).toBe(42161);
+
+      // disconnectTabFromPanel discovers public mobile session and falls back to listBurners.
+      (router as any).mobileSessions.set('mob-pub', {
+        origin: 'https://app.uniswap.org',
+        zone: 'public',
+        chainId: 8453,
+        burner: existingSlot
+      });
+      (router as any).connectedOrigins.add('pk-1::https://app.uniswap.org');
+      (router as any).providers.delete('pk-1::https://app.uniswap.org');
+      const discSnap = await router.disconnectTabFromPanel('https://app.uniswap.org');
+      expect(discSnap.zone).toBe('private');
+
+      // wallet_switchEthereumChain on a new mobile session without connected burner creates private session entry.
+      await router.handlePageRequest(
+        'https://fresh-mobile.example',
+        { __shield: true, kind: 'rpc', method: 'wallet_switchEthereumChain', params: [{ chainId: toHex(42161) }] },
+        undefined,
+        'mob-fresh'
+      );
+      expect((router as any).mobileSessions.get('mob-fresh')).toMatchObject({
+        origin: 'https://fresh-mobile.example',
+        zone: 'private',
+        chainId: 42161
+      });
+    } finally {
+      warnSpy.mockRestore();
+      mobileSpy.mockReturnValue(false);
       global.fetch = origFetch;
       router.resetForTests();
     }

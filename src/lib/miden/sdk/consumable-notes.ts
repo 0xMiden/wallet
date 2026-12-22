@@ -28,6 +28,7 @@ import type { InputNoteRecord, InputNoteState, NoteDetails, NoteType } from '@mi
 
 import { getNoteRecallableAtMs, standardPaymentScriptRoots } from '../helpers';
 import { getBech32AddressFromAccountId } from './helpers';
+import { rethrowTrapOrKill } from './sdk-error-code';
 
 /** One fungible asset locked by a note, JSON-safe (base-unit amount as a string,
  * faucet id as a bech32 address). Shape-compatible with `FungibleAssetDetails`. */
@@ -102,7 +103,8 @@ export function attachmentOrderAndDepth(record: InputNoteRecord): { orderId: str
         }
       }
     }
-  } catch {
+  } catch (error) {
+    rethrowTrapOrKill(error);
     /* malformed attachment — treat as no swap attachment */
   }
   return null;
@@ -114,7 +116,8 @@ export function attachmentOrderAndDepth(record: InputNoteRecord): { orderId: str
 export function isStandardPayment(details: Pick<NoteDetails, 'recipient'>): boolean {
   try {
     return standardPaymentScriptRoots().has(details.recipient().script().root().toHex());
-  } catch {
+  } catch (error) {
+    rethrowTrapOrKill(error);
     return false;
   }
 }
@@ -171,6 +174,7 @@ export function reduceConsumableNoteRecord(record: InputNoteRecord, syncHeight?:
     }
     return dto;
   } catch (err) {
+    rethrowTrapOrKill(err);
     console.warn(`[consumable-notes] skipping un-reducible note ${noteIdForLog ?? '<unknown id>'}`, err);
     return null;
   }

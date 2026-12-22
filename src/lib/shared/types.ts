@@ -285,6 +285,8 @@ export enum WalletMessageType {
   ImportNoteBytesResponse = 'IMPORT_NOTE_BYTES_RESPONSE',
   RetryDeadletteredNotesRequest = 'RETRY_DEADLETTERED_NOTES_REQUEST',
   RetryDeadletteredNotesResponse = 'RETRY_DEADLETTERED_NOTES_RESPONSE',
+  RetrySwapPaybackVerificationRequest = 'RETRY_SWAP_PAYBACK_VERIFICATION_REQUEST',
+  RetrySwapPaybackVerificationResponse = 'RETRY_SWAP_PAYBACK_VERIFICATION_RESPONSE',
   ExportNoteRequest = 'EXPORT_NOTE_REQUEST',
   ExportNoteResponse = 'EXPORT_NOTE_RESPONSE',
   GetInputNoteDetailsRequest = 'GET_INPUT_NOTE_DETAILS_REQUEST',
@@ -481,6 +483,16 @@ export interface RetryDeadletteredNotesResponse extends WalletMessageBase {
   type: WalletMessageType.RetryDeadletteredNotesResponse;
   /** How many notes were moved back onto the import queue. */
   requeued: number;
+}
+
+export interface RetrySwapPaybackVerificationRequest extends WalletMessageBase {
+  type: WalletMessageType.RetrySwapPaybackVerificationRequest;
+  transactionId: string;
+}
+
+export interface RetrySwapPaybackVerificationResponse extends WalletMessageBase {
+  type: WalletMessageType.RetrySwapPaybackVerificationResponse;
+  applied: boolean;
 }
 
 export interface ExportNoteRequest extends WalletMessageBase {
@@ -2408,6 +2420,7 @@ export type WalletRequest =
   | ReloadEndpointOverridesRequest
   | ImportNoteBytesRequest
   | RetryDeadletteredNotesRequest
+  | RetrySwapPaybackVerificationRequest
   | ExportNoteRequest
   | GetInputNoteDetailsRequest
   | ReportTelemetryEventRequest
@@ -2542,6 +2555,7 @@ export type WalletResponse =
   | ReloadEndpointOverridesResponse
   | ImportNoteBytesResponse
   | RetryDeadletteredNotesResponse
+  | RetrySwapPaybackVerificationResponse
   | ExportNoteResponse
   | GetInputNoteDetailsResponse
   | ReportTelemetryEventResponse

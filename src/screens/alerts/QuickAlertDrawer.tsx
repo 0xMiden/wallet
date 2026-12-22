@@ -3,6 +3,7 @@ import React, { FC, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { Icon, IconName } from 'app/icons/v2';
+import { normalizeDecimalInput } from 'components/AmountInput';
 import {
   Button,
   ButtonVariant,
@@ -90,6 +91,25 @@ function defaultPriceInput(currentPrice: number | undefined, pctOffset: number):
   if (next >= 1000) return next.toFixed(2);
   if (next >= 1) return Number(next.toPrecision(5)).toString();
   return Number(next.toPrecision(4)).toString();
+}
+
+/**
+ * Rewrites single-separator comma input to dot-decimal form on change so the displayed value matches
+ * what `parseDecimalInput` parses (matching `AmountInput` and `DepositAmountView`). Mixed `.` and
+ * `,` strings stay untouched so validation rejects them.
+ */
+function normalizeDisplayDecimalInput(value: string): string {
+  return value.includes('.') && value.includes(',') ? value : normalizeDecimalInput(value);
+}
+
+/**
+ * A typed threshold as a number. A decimal keypad on a comma-decimal locale types `,` for the
+ * point. Mixed `.` and `,` are rejected rather than dropping commas; a bare `1,000` remains
+ * ambiguous without locale detection (same limitation as `AmountInput`).
+ */
+function parseDecimalInput(value: string): number {
+  if (value.includes('.') && value.includes(',')) return Number.NaN;
+  return Number(normalizeDecimalInput(value));
 }
 
 const DOLLAR_PREFIX = '$';
@@ -257,9 +277,10 @@ export const QuickAlertDrawer: FC<QuickAlertDrawerProps> = ({ open, onOpenChange
   };
 
   const handleTargetInputChange = (val: string) => {
+    const next = normalizeDisplayDecimalInput(val);
     setErrorMsg(null);
-    setTargetInput(val);
-    const num = Number(val);
+    setTargetInput(next);
+    const num = parseDecimalInput(next);
     if (!Number.isFinite(num) || num <= 0) return;
     if (target.kind === 'prediction') {
       if (typeof effectivePredictionProb === 'number' && Number.isFinite(effectivePredictionProb)) {
@@ -336,7 +357,7 @@ export const QuickAlertDrawer: FC<QuickAlertDrawerProps> = ({ open, onOpenChange
     setErrorMsg(null);
 
     if (target.kind !== 'prediction' && ruleMode === 'pct') {
-      const pct = Number(pctInput);
+      const pct = parseDecimalInput(pctInput);
       if (!Number.isFinite(pct) || pct < 0.5 || pct > 500) {
         setErrorMsg(t('alertsValidationInvalidPct'));
         return;
@@ -371,7 +392,7 @@ export const QuickAlertDrawer: FC<QuickAlertDrawerProps> = ({ open, onOpenChange
         });
       }
     } else if (target.kind === 'prediction') {
-      const pctNum = Number(targetInput);
+      const pctNum = parseDecimalInput(targetInput);
       if (!Number.isFinite(pctNum) || pctNum < 1 || pctNum > 99) {
         setErrorMsg(t('alertsValidationInvalidOdds'));
         return;
@@ -394,7 +415,7 @@ export const QuickAlertDrawer: FC<QuickAlertDrawerProps> = ({ open, onOpenChange
         }
       });
     } else {
-      const targetPriceNum = Number(targetInput);
+      const targetPriceNum = parseDecimalInput(targetInput);
       if (!Number.isFinite(targetPriceNum) || targetPriceNum <= 0) {
         setErrorMsg(t('alertsValidationInvalidPrice'));
         return;
@@ -484,7 +505,7 @@ export const QuickAlertDrawer: FC<QuickAlertDrawerProps> = ({ open, onOpenChange
   const presetValues = target.kind === 'prediction' ? [-15, -5, 5, 15] : [-10, -5, 5, 10];
 
   const liveDeltaHint = useMemo(() => {
-    const num = Number(targetInput);
+    const num = parseDecimalInput(targetInput);
     if (!Number.isFinite(num) || num <= 0) return undefined;
     if (target.kind === 'prediction' && typeof effectivePredictionProb === 'number') {
       const diffPts = Math.round(num - effectivePredictionProb * 100);
@@ -704,7 +725,7 @@ export const QuickAlertDrawer: FC<QuickAlertDrawerProps> = ({ open, onOpenChange
                     value={pctInput}
                     onChange={e => {
                       setErrorMsg(null);
-                      setPctInput(e.target.value);
+                      setPctInput(normalizeDisplayDecimalInput(e.target.value));
                     }}
                     error={errorMsg ?? undefined}
                     errorId="alertsValidationInvalidPct"

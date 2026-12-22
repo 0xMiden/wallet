@@ -167,6 +167,8 @@ it('keeps a claim in the queue while the Guardian history does not name its cons
   expect(row).toMatchObject({
     status: ITransactionStatus.Queued,
     lastDeferral: 'guardian_backpressure',
+    backpressureReason: 'claim_history_pending',
+    deferralCount: 1,
     guardianBusy: true
   });
   expect(row?.claimedElsewhereCheckUntil).toBeGreaterThanOrEqual(NOW + CLAIMED_ELSEWHERE_CHECK_SEC);

@@ -8,7 +8,13 @@
  * and the clock that remainder is measured against.
  */
 
-import { computeSyncBackoffMs, MAX_SYNC_BACKOFF_MS, monotonicNowMs } from './sync-backoff';
+import {
+  computeSyncBackoffMs,
+  currentGuardianWriteGeneration,
+  MAX_SYNC_BACKOFF_MS,
+  monotonicNowMs,
+  retireGuardianWritesForEndpointChange
+} from './sync-backoff';
 
 describe('MAX_SYNC_BACKOFF_MS', () => {
   it('is the largest value the curve can actually produce', () => {
@@ -38,5 +44,16 @@ describe('monotonicNowMs', () => {
     wallClock.mockReturnValue(-3_600_000);
     expect(monotonicNowMs()).toBeGreaterThanOrEqual(before);
     wallClock.mockRestore();
+  });
+});
+
+describe('guardian recovery endpoint generation', () => {
+  it('advances monotonically on every endpoint change retirement', () => {
+    const initial = currentGuardianWriteGeneration();
+    retireGuardianWritesForEndpointChange();
+    const afterFirst = currentGuardianWriteGeneration();
+    retireGuardianWritesForEndpointChange();
+    expect(afterFirst).toBe(initial + 1);
+    expect(currentGuardianWriteGeneration()).toBe(initial + 2);
   });
 });

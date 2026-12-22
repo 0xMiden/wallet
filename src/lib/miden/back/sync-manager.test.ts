@@ -15,16 +15,20 @@ const mockGetCurrentAccountPublicKey = jest.fn();
 let mockWalletStorageFailure: string | undefined;
 let mockStorageStalled = false;
 let mockCheckStorageImpl: (() => Promise<boolean>) | undefined;
-jest.mock('../storage-health', () => ({
-  ...jest.requireActual('../storage-health'),
-  getWalletStorageFailure: async () => mockWalletStorageFailure,
-  isStorageStalled: () => mockStorageStalled,
-  isStorageStalledNow: async () => mockStorageStalled,
-  checkStorage: () => (mockCheckStorageImpl ? mockCheckStorageImpl() : Promise.resolve(mockStorageStalled)),
-  markWalletStorageUnavailable: async () => {
-    mockWalletStorageFailure = 'missing-account';
-  }
-}));
+jest.mock('../storage-health', () => {
+  const actual = jest.requireActual('../storage-health');
+  return {
+    ...actual,
+    observeWalletStorageError: jest.fn(actual.observeWalletStorageError),
+    getWalletStorageFailure: async () => mockWalletStorageFailure,
+    isStorageStalled: () => mockStorageStalled,
+    isStorageStalledNow: async () => mockStorageStalled,
+    checkStorage: () => (mockCheckStorageImpl ? mockCheckStorageImpl() : Promise.resolve(mockStorageStalled)),
+    markWalletStorageUnavailable: async () => {
+      mockWalletStorageFailure = 'missing-account';
+    }
+  };
+});
 jest.mock('../transaction/claim-fee', () => ({
   ...jest.requireActual('../transaction/claim-fee'),
   readClaimFeeContext: jest.fn(jest.requireActual('../transaction/claim-fee').readClaimFeeContext)
@@ -702,6 +706,23 @@ describe('doSync', () => {
     await doSync();
 
     expect(lockOptionsSeen).toEqual([{ label: 'sw-sync' }, { label: 'sw-notes-read', queueKind: 'note-refresh' }]);
+  });
+
+  it('passes sync_notes_read site when notes read fails with an IndexedDB storage error', async () => {
+    const storageHealth = await import('../storage-health');
+    const observeSpy = jest.mocked(storageHealth.observeWalletStorageError);
+    observeSpy.mockClear();
+    observeSpy.mockImplementation(() => false);
+    const quotaError = new DOMException('Quota exceeded', 'QuotaExceededError');
+    mockClient.getConsumableNoteDtos.mockRejectedValueOnce(quotaError);
+    try {
+      await doSync();
+      expect(observeSpy).toHaveBeenCalledWith(quotaError, 'sdk_indexeddb_failure', { site: 'sync_notes_read' });
+    } finally {
+      const actual = jest.requireActual<typeof import('../storage-health')>('../storage-health');
+      observeSpy.mockImplementation(actual.observeWalletStorageError);
+      observeSpy.mockClear();
+    }
   });
 
   it('skips the downstream note read for the lap whose INLINE sync hold was evicted (#777)', async () => {

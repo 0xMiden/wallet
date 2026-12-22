@@ -88,7 +88,15 @@ export const Avatar: React.FC<AvatarProps> = ({
         style={!image && color ? { backgroundColor: color } : undefined}
       >
         {image ? (
-          <img src={image} alt={alt ?? ''} onError={onImageError} className="h-full w-full object-cover" />
+          <img
+            src={image}
+            alt={alt ?? ''}
+            decoding={
+              image.startsWith('data:') || (image.startsWith('/') && !image.startsWith('//')) ? 'sync' : undefined
+            }
+            onError={onImageError}
+            className="h-full w-full object-cover"
+          />
         ) : initials ? (
           <span aria-hidden="true">{initials}</span>
         ) : (

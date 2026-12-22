@@ -26,6 +26,11 @@ import type {
   IConsumeClaimPacketLink
 } from 'lib/miden/claim-links/types';
 import { TRANSACTION_STAGES } from 'lib/miden/db/types';
+import {
+  readExistingGuardianHistoryGeneration,
+  readGuardianHistoryGeneration,
+  withWalletRecoveryLifetime
+} from 'lib/miden/guardian/history-storage';
 import { ProofFreshnessUnknownError, StaleProofError } from 'lib/miden/guardian/proof-freshness';
 import { CalendarRecallReviewRequiredError } from 'lib/miden/helpers';
 import type { NoteExportType } from 'lib/miden/sdk/constants';
@@ -50,10 +55,12 @@ import type {
   PswapCancelRequestOptions,
   PswapConsumeRequestInputs,
   RecoveryRangeResult,
+  SwapNoteVerificationStep,
   TransactionCommitState
 } from 'lib/miden/sdk/miden-client-interface';
 import type { PswapLineageDto } from 'lib/miden/sdk/pswap-lineage';
 import { reducePswapLineage } from 'lib/miden/sdk/pswap-lineage';
+import { readRecoverablePublicNotes, resolveRecoveryScanRange } from 'lib/miden/sdk/recovery-public-notes';
 import { markErrorBeforeSubmit, markLockEvictedError } from 'lib/miden/sdk/sdk-error-code';
 import {
   fetchPublicAccountStateB64,
@@ -83,7 +90,9 @@ import {
   getEffectiveFeeFaucetId,
   getEffectiveRpcUrl,
   getEndpointState,
-  whenEndpointOverridesLoaded
+  sameEndpointState,
+  whenEndpointOverridesLoaded,
+  type EndpointState
 } from 'lib/miden-chain/effective-endpoints';
 import { cacheScope, getNativeAssetIdSync, getVerificationBaseFeeSync } from 'lib/miden-chain/native-asset';
 import type { BalanceVaultSnapshotDto, SerializedInputNoteDetail } from 'lib/shared/types';
@@ -122,6 +131,7 @@ import {
 
 import {
   OFFSCREEN_CALL,
+  OFFSCREEN_CANCEL,
   OFFSCREEN_RELOAD_ENDPOINTS,
   OFFSCREEN_TARGET,
   OperationAbortedError,
@@ -244,8 +254,8 @@ const SYNC_DEADLINE_MS = 45_000;
 
 /**
  * Per-op deadline (ms) for one pending-note recovery chunk (transport drain,
- * proposal-note import, scan-range resolution, or one bounded public-backfill
- * range). Recovery is deliberately chunked into ops of this size — a single
+ * proposal-note import, or the import of one public-backfill range's notes; the
+ * backfill's node reads take no op at all). Recovery is deliberately chunked into ops of this size - a single
  * long-held op starves queued reads past their dispatch-armed deadlines and
  * gets the realm killed.
  */
@@ -286,29 +296,43 @@ function parseRecoveryCounts(method: string, resultB64: string | null): { import
 }
 
 /**
- * `saturated` drives the caller's range-splitting loop, so a non-boolean has to
- * throw rather than be coerced: a truthy string would make it split forever.
+ * A recovery read runs in THIS realm on an `RpcClient` of its own, so it needs
+ * this realm's WASM module and its effective endpoint, not the offscreen ones.
  */
-function readRecoverySaturated(method: string, parsed: unknown): boolean {
-  const value = parsed && typeof parsed === 'object' ? Reflect.get(parsed, 'saturated') : undefined;
-  if (typeof value !== 'boolean') {
-    throw new Error(`${method}: offscreen document returned a malformed saturated`);
-  }
-  return value;
+async function prepareRecoveryRead(): Promise<void> {
+  await whenEndpointOverridesLoaded();
+  await getWasmOrThrow();
 }
 
 /**
- * `nextNoteOffset` re-offers the same block range, so like `saturated` it can
- * loop: absent means finished, and anything present that is not a non-negative
- * integer throws rather than being coerced into a cursor that never advances.
+ * The public backfill's node changed, or the wallet was replaced, between the read and the use of
+ * its result. Not a pipeline kill: the pass fails the source and does not resume it.
  */
-function readRecoveryNoteOffset(method: string, parsed: unknown): number | undefined {
-  const value = parsed && typeof parsed === 'object' ? Reflect.get(parsed, 'nextNoteOffset') : undefined;
-  if (value === undefined || value === null) return undefined;
-  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) {
-    throw new Error(`${method}: offscreen document returned a malformed nextNoteOffset`);
+export class RecoveryContextReplacedError extends Error {
+  constructor() {
+    super('recovery context replaced');
+    this.name = 'RecoveryContextReplacedError';
   }
-  return value;
+}
+
+/** Wallet and node ownership for a public recovery pass or a standalone read. */
+export interface RecoveryBoundContext {
+  generation: string;
+  endpoints: EndpointState;
+}
+
+function bindRecoveryContext(generation: string, expected?: RecoveryBoundContext): RecoveryBoundContext {
+  if (expected) {
+    assertRecoveryContext(expected, generation);
+    return expected;
+  }
+  return { generation, endpoints: getEndpointState() };
+}
+
+function assertRecoveryContext(bound: RecoveryBoundContext, generation: string | null): void {
+  if (generation !== bound.generation || !sameEndpointState(bound.endpoints, getEndpointState())) {
+    throw new RecoveryContextReplacedError();
+  }
 }
 
 /**
@@ -427,6 +451,7 @@ interface InFlightOp {
   reject: (err: unknown) => void;
   timer: ReturnType<typeof setTimeout> | null;
   method: string;
+  boundContext?: RecoveryBoundContext;
   /** The op's full deadline (ms), retained so a paused deadline can be re-armed
    * from scratch after a sign round-trip. `null` ⇒ no deadline. */
   deadlineMs: number | null;
@@ -692,6 +717,10 @@ function finishOp(op_id: string, resp: OffscreenCallResponse | undefined): void 
       reject(new GuardianHistoryDataError(resp.error));
       return;
     }
+    if (resp.errorName === 'RecoveryContextReplacedError') {
+      reject(new RecoveryContextReplacedError());
+      return;
+    }
     if (resp.errorName === 'WalletStorageUnavailableError' && resp.op_id === op_id) {
       reject(new WalletStorageUnavailableError());
       return;
@@ -758,29 +787,67 @@ function rejectAllInFlight(
 
 /** The reject-without-kill a read deadline uses when it must not tear the realm down. */
 function rejectDeadlineNoKill(op_id: string, op: InFlightOp): void {
-  takeInFlight(op_id)?.reject(
+  const taken = takeInFlight(op_id);
+  taken?.reject(
     new OperationAbortedError(op_id, 'deadline-no-kill', {
       started: op.started,
       deadline: { owner: 'own', timer: op.timerPhase, killer: 'read' }
     })
   );
+  if (taken && !op.started) {
+    try {
+      void Promise.resolve(
+        chrome.runtime.sendMessage({
+          target: OFFSCREEN_TARGET,
+          type: OFFSCREEN_CANCEL,
+          op_id
+        })
+      ).catch(() => {});
+    } catch {
+      /* Extension context invalidated or messaging unavailable; caller is already rejected. */
+    }
+  }
 }
 
 const RESTORE_NOTE_CHUNK_SIZE = 32;
 
+const swapNoteVerificationsSchema = z.object({
+  result: z
+    .object({
+      noteId: z.string(),
+      orderId: z.string(),
+      verified: z.boolean(),
+      error: z.string().optional()
+    })
+    .nullable(),
+  hasMore: z.boolean()
+});
+
 function shouldDowngradeReadDeadline(op: InFlightOp): boolean {
   if (op.critical) return false;
   if (isCriticalOpInFlight()) return true;
+  const activeOps = Array.from(inFlight.values());
   if (
-    op.method !== 'restoreVerifiedRecoveryStore' &&
-    Array.from(inFlight.values()).some(active => active.started && active.method === 'restoreVerifiedRecoveryStore')
+    (!op.started || op.method !== 'restoreVerifiedRecoveryStore') &&
+    activeOps.some(active => active !== op && active.started && active.method === 'restoreVerifiedRecoveryStore')
   ) {
+    return true;
+  }
+  if (
+    !op.started &&
+    activeOps.some(active => active !== op && active.started && active.method === 'verifyUnverifiedSwapNotes')
+  ) {
+    return true;
+  }
+  if (!op.started && activeOps.some(active => active !== op && active.started && active.method === 'importNoteBytes')) {
     return true;
   }
   return (
     !op.started &&
-    op.method === 'isOutputNoteConsumed' &&
-    Array.from(inFlight.values()).some(active => active.started && active.method === 'syncState')
+    (op.method === 'isOutputNoteConsumed' ||
+      op.method === 'verifyUnverifiedSwapNotes' ||
+      op.method === 'importNoteBytes') &&
+    activeOps.some(active => active.started && active.method === 'syncState')
   );
 }
 
@@ -868,7 +935,8 @@ async function dispatchOp(
   args: unknown[],
   deadlineMs: number | null,
   critical: boolean,
-  submitGated = false
+  submitGated = false,
+  boundContext?: RecoveryBoundContext
 ): Promise<string | null> {
   const initiatingVault = recoveryVaultReader?.() ?? null;
   if (initiatingVault) opRecoveryVaults.set(op_id, initiatingVault);
@@ -891,6 +959,17 @@ async function dispatchOp(
   } catch (error) {
     opRecoveryVaults.delete(op_id);
     throw markErrorBeforeSubmit(error);
+  }
+  // Only a bound public import re-reads here. The generation read is the last await; the compare, the
+  // in-flight registration and the send are one turn, so a context that moved is refused before the envelope.
+  if (boundContext) {
+    try {
+      const generation = await readGuardianHistoryGeneration();
+      assertRecoveryContext(boundContext, generation);
+    } catch (error) {
+      opRecoveryVaults.delete(op_id);
+      throw error;
+    }
   }
   return new Promise<string | null>((resolve, reject) => {
     // A whole-op WRITE (critical) does NOT arm its REAL deadline at dispatch: that
@@ -925,7 +1004,8 @@ async function dispatchOp(
       paused: false,
       timerPhase: critical ? 'backstop' : 'dispatch',
       started: false,
-      lastObservedStage: 'not_observed'
+      lastObservedStage: 'not_observed',
+      ...(boundContext ? { boundContext } : {})
     });
 
     const endpoints = getEndpointState();
@@ -969,8 +1049,13 @@ async function dispatchOp(
 }
 
 /** The generic (non-critical) RPC entry: generate an op_id and dispatch a read. */
-function dispatchWithDeadline(method: string, args: unknown[], deadlineMs: number | null): Promise<string | null> {
-  return dispatchOp(newOpId(), method, args, deadlineMs, false);
+function dispatchWithDeadline(
+  method: string,
+  args: unknown[],
+  deadlineMs: number | null,
+  boundContext?: RecoveryBoundContext
+): Promise<string | null> {
+  return dispatchOp(newOpId(), method, args, deadlineMs, false, false, boundContext);
 }
 
 /** A read whose op may sign with the reverse-IPC default signer while it runs (see {@link opDefaultSignerOps}). */
@@ -1047,6 +1132,24 @@ export function markOpStarted(op_id: string): void {
           void onDeadline(op_id);
         }, op.deadlineMs)
       : null;
+}
+
+export function acknowledgeRecoveryImportStart(opId: string): Promise<{ ok: boolean }> | undefined {
+  const op = inFlight.get(opId);
+  const bound = op?.boundContext;
+  if (op?.method !== 'importRecoveryNoteFiles' || !bound) return undefined;
+
+  // The receiver holds the shared turn while waiting for this reply.
+  return readExistingGuardianHistoryGeneration()
+    .then(generation => {
+      const current = inFlight.get(opId);
+      if (current !== op || current.method !== 'importRecoveryNoteFiles' || current.boundContext !== bound) {
+        return { ok: false };
+      }
+      assertRecoveryContext(bound, generation);
+      return { ok: true };
+    })
+    .catch(() => ({ ok: false }));
 }
 
 /**
@@ -1447,8 +1550,12 @@ export function dispatchGuardianPipeline(
  */
 export const midenClientProxy = {
   /** Generic RPC — forward `method(args)` to the offscreen doc, deadline-guarded. */
-  call(method: string, args: unknown[], opts?: { deadlineMs?: number | null }): Promise<string | null> {
-    return dispatchWithDeadline(method, args, opts?.deadlineMs ?? null);
+  call(
+    method: string,
+    args: unknown[],
+    opts?: { deadlineMs?: number | null; boundContext?: RecoveryBoundContext }
+  ): Promise<string | null> {
+    return dispatchWithDeadline(method, args, opts?.deadlineMs ?? null, opts?.boundContext);
   },
 
   /**
@@ -2164,13 +2271,45 @@ export const midenClientProxy = {
     if (!USE_OFFSCREEN_CLIENT || !isOffscreenAvailable()) {
       return (await getMidenClient()).importNoteBytes(noteBytes, hold);
     }
-    const resultB64 = await this.call('importNoteBytes', [noteBytes], { deadlineMs: READ_DEADLINE_MS });
+    const resultB64 = await this.call('importNoteBytes', [noteBytes], {
+      deadlineMs: NOTE_RECOVERY_CHUNK_DEADLINE_MS
+    });
     if (resultB64 == null) {
       // importNoteBytes always yields the imported id/commitment string; a null
       // here means the offscreen op produced nothing, a hard error.
       throw new Error('importNoteBytes: offscreen document returned no note id');
     }
     return new TextDecoder().decode(b64ToBytes(resultB64));
+  },
+
+  /**
+   * Import the Unverified swap notes of `orderIds` again with their inclusion proofs, so that they become Committed and
+   * settlement can claim them (`verifyUnverifiedSwapNotes` in the client interface). This is a store write, so under
+   * the flag it runs in the offscreen realm, which syncs and consumes. Each import reads the node (nullifier heights
+   * and one block header), so the deadline is the note-recovery chunk's.
+   */
+  async verifyUnverifiedSwapNotes(
+    orderIds: readonly string[],
+    hold: WasmLockHold,
+    skipNoteIds: readonly string[] = [],
+    orderRequestedFaucets?: Readonly<Record<string, readonly string[]>>,
+    priorityOrderIds?: readonly string[]
+  ): Promise<SwapNoteVerificationStep> {
+    if (!USE_OFFSCREEN_CLIENT || !isOffscreenAvailable()) {
+      return (await getMidenClient()).verifyUnverifiedSwapNotes(
+        orderIds,
+        hold,
+        skipNoteIds,
+        orderRequestedFaucets,
+        priorityOrderIds
+      );
+    }
+    const resultB64 = await this.call(
+      'verifyUnverifiedSwapNotes',
+      [[...orderIds], [...skipNoteIds], orderRequestedFaucets ?? null, priorityOrderIds ? [...priorityOrderIds] : null],
+      { deadlineMs: NOTE_RECOVERY_CHUNK_DEADLINE_MS }
+    );
+    return swapNoteVerificationsSchema.parse(parseRecoveryResult('verifyUnverifiedSwapNotes', resultB64));
   },
 
   /** Pending-note recovery chunk: drain the private-note transport backlog. */
@@ -2230,42 +2369,77 @@ export const midenClientProxy = {
     return parseRecoveryCounts('importRecoveryNoteBytes', resultB64);
   },
 
-  /** Pending-note recovery chunk: resolve the creation-block scan range. */
-  async resolveRecoveryScanRange(createdAtSeconds: number): Promise<{ startBlock: number; latestBlock: number }> {
+  /** Import the serialized `NoteFile`s a public-backfill read kept, under the client lock. */
+  async importRecoveryNoteFiles(
+    noteFiles: Uint8Array[],
+    boundContext: RecoveryBoundContext
+  ): Promise<{ imported: number; failures: number }> {
     if (!USE_OFFSCREEN_CLIENT || !isOffscreenAvailable()) {
-      return withWasmClientLock(async () => (await getMidenClient()).resolveRecoveryScanRange(createdAtSeconds));
+      return withWasmClientLock(async hold => {
+        const client = await getMidenClient();
+        assertWasmHoldCurrent(hold, 'importing recovery note files', 'after the client build');
+        return withWalletRecoveryLifetime(async () => {
+          assertWasmHoldCurrent(hold, 'importing recovery note files', 'after acquiring the recovery lifetime turn');
+          const generation = await readExistingGuardianHistoryGeneration();
+          assertWasmHoldCurrent(hold, 'importing recovery note files', 'after reading the recovery generation');
+          assertRecoveryContext(boundContext, generation);
+          return client.importRecoveryNoteFiles(noteFiles, hold);
+        }, hold.aborted);
+      });
     }
-    const resultB64 = await this.call('resolveRecoveryScanRange', [createdAtSeconds], {
-      deadlineMs: NOTE_RECOVERY_CHUNK_DEADLINE_MS
+    const resultB64 = await this.call('importRecoveryNoteFiles', [noteFiles.map(bytesToB64)], {
+      deadlineMs: NOTE_RECOVERY_CHUNK_DEADLINE_MS,
+      boundContext
     });
-    const parsed = parseRecoveryResult('resolveRecoveryScanRange', resultB64);
-    return {
-      startBlock: readRecoveryCount('resolveRecoveryScanRange', parsed, 'startBlock'),
-      latestBlock: readRecoveryCount('resolveRecoveryScanRange', parsed, 'latestBlock')
-    };
+    return parseRecoveryCounts('importRecoveryNoteFiles', resultB64);
   },
 
-  /** Pending-note recovery chunk: public backfill over ONE bounded block range. */
+  /**
+   * Pending-note recovery: resolve the creation-block scan range. Node reads
+   * only, so it runs in this realm without the client lock (#2266).
+   */
+  async resolveRecoveryScanRange(
+    createdAtSeconds: number,
+    expected?: RecoveryBoundContext
+  ): Promise<{ startBlock: number; latestBlock: number }> {
+    await prepareRecoveryRead();
+    const bound = bindRecoveryContext(await readGuardianHistoryGeneration(), expected);
+    const range = await resolveRecoveryScanRange(createdAtSeconds);
+    const generation = await readGuardianHistoryGeneration();
+    assertRecoveryContext(bound, generation);
+    return range;
+  },
+
+  /**
+   * Pending-note recovery chunk: public backfill over ONE bounded block range.
+   *
+   * The node reads and the filters run in this realm without the client lock;
+   * only the import of the notes they keep takes it, and only when there is one
+   * (#2266). A read that held the lock for its network time kept queued reads
+   * waiting past their deadline, and the deadline kill took the chunk with it.
+   */
   async recoverPublicNotesRange(
     accountId: string,
     blockFrom: number,
     blockTo: number,
-    noteOffset = 0
+    noteOffset = 0,
+    expected?: RecoveryBoundContext
   ): Promise<RecoveryRangeResult> {
-    if (!USE_OFFSCREEN_CLIENT || !isOffscreenAvailable()) {
-      return withWasmClientLock(async hold =>
-        (await getMidenClient()).recoverPublicNotesRange(accountId, blockFrom, blockTo, noteOffset, hold)
-      );
-    }
-    const resultB64 = await this.call('recoverPublicNotesRange', [accountId, blockFrom, blockTo, noteOffset], {
-      deadlineMs: NOTE_RECOVERY_CHUNK_DEADLINE_MS
-    });
-    const parsed = parseRecoveryResult('recoverPublicNotesRange', resultB64);
+    await prepareRecoveryRead();
+    const bound = bindRecoveryContext(await readGuardianHistoryGeneration(), expected);
+    const read = await readRecoverablePublicNotes(accountId, blockFrom, blockTo, noteOffset);
+    const generation = await readGuardianHistoryGeneration();
+    assertRecoveryContext(bound, generation);
+    if (read.saturated) return { imported: 0, failures: read.failures, saturated: true };
+    const imports =
+      read.noteFiles.length > 0
+        ? await this.importRecoveryNoteFiles(read.noteFiles, bound)
+        : { imported: 0, failures: 0 };
     return {
-      imported: readRecoveryCount('recoverPublicNotesRange', parsed, 'imported'),
-      failures: readRecoveryCount('recoverPublicNotesRange', parsed, 'failures'),
-      saturated: readRecoverySaturated('recoverPublicNotesRange', parsed),
-      nextNoteOffset: readRecoveryNoteOffset('recoverPublicNotesRange', parsed)
+      imported: imports.imported,
+      failures: read.failures + imports.failures,
+      saturated: false,
+      nextNoteOffset: read.nextNoteOffset
     };
   },
 

@@ -16,6 +16,7 @@ const mockClearEndpointOverride = jest.fn<Promise<void>, []>(async () => {
 });
 const mockFollowEffectiveNetwork = jest.fn();
 const mockResetMidenClient = jest.fn<Promise<void>, []>(async () => {});
+const mockRetireGuardianWrites = jest.fn();
 
 jest.mock('lib/miden/front', () => ({
   request: (payload: unknown) => mockRequest(payload)
@@ -41,6 +42,10 @@ jest.mock('lib/remote-config/runtime', () => ({
 
 jest.mock('lib/miden/sdk/miden-client', () => ({
   resetMidenClient: () => mockResetMidenClient()
+}));
+
+jest.mock('lib/miden/sync-backoff', () => ({
+  retireGuardianWritesForEndpointChange: () => mockRetireGuardianWrites()
 }));
 
 describe('prepare-mainnet', () => {
@@ -78,6 +83,7 @@ describe('prepare-mainnet', () => {
     );
     expect(mockRequest).toHaveBeenCalledWith({ type: WalletMessageType.ReloadEndpointOverridesRequest });
     expect(mockResetMidenClient).not.toHaveBeenCalled();
+    expect(mockRetireGuardianWrites).not.toHaveBeenCalled();
     expect(mockFollowEffectiveNetwork).toHaveBeenCalledTimes(1);
     expect(mockApplyEndpointOverride.mock.invocationCallOrder[0]!).toBeLessThan(
       mockRequest.mock.invocationCallOrder[0]!
@@ -100,8 +106,12 @@ describe('prepare-mainnet', () => {
       expect.objectContaining({ networkName: MIDEN_NETWORK_NAME.MAINNET })
     );
     expect(mockRequest).not.toHaveBeenCalled();
+    expect(mockRetireGuardianWrites).toHaveBeenCalledTimes(1);
     expect(mockResetMidenClient).toHaveBeenCalledTimes(1);
     expect(mockFollowEffectiveNetwork).toHaveBeenCalledTimes(1);
+    expect(mockRetireGuardianWrites.mock.invocationCallOrder[0]!).toBeLessThan(
+      mockResetMidenClient.mock.invocationCallOrder[0]!
+    );
     expect(mockResetMidenClient.mock.invocationCallOrder[0]!).toBeLessThan(
       mockFollowEffectiveNetwork.mock.invocationCallOrder[0]!
     );
@@ -179,6 +189,9 @@ describe('prepare-mainnet', () => {
     expect(mockResetMidenClient).toHaveBeenCalledTimes(1);
     expect(mockFollowEffectiveNetwork).toHaveBeenCalledTimes(1);
     expect(mockClearEndpointOverride.mock.invocationCallOrder[0]!).toBeLessThan(
+      mockRetireGuardianWrites.mock.invocationCallOrder[0]!
+    );
+    expect(mockRetireGuardianWrites.mock.invocationCallOrder[0]!).toBeLessThan(
       mockResetMidenClient.mock.invocationCallOrder[0]!
     );
     expect(mockResetMidenClient.mock.invocationCallOrder[0]!).toBeLessThan(

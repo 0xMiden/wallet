@@ -1,13 +1,6 @@
 import type { SyncData } from 'lib/shared/types';
 
-import {
-  isPngDataUrl,
-  isVerifiedTokenLogoUrlForFaucet,
-  MAX_CACHED_SIDEBAR_LOGOS,
-  MAX_TOTAL_LOGO_DATA_URL_CHARS,
-  NORMALIZED_FAUCET_ID_RE,
-  type SidebarHomeLogos
-} from './sidebar-home-logos';
+import { readSidebarHomeLogos, type SidebarHomeLogos } from './sidebar-home-logos';
 import type { SidebarVisual } from './sidebar-home-visual';
 
 export type { SidebarCachedLogo, SidebarHomeLogos } from './sidebar-home-logos';
@@ -109,31 +102,6 @@ function readSidebarHomeStrips(value: unknown): SidebarHomeStrips | undefined {
     ...(perps ? { perps } : {}),
     ...(predictions ? { predictions } : {})
   };
-}
-
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-  const proto = Object.getPrototypeOf(value);
-  return proto === Object.prototype || proto === null;
-}
-
-function readSidebarHomeLogos(value: unknown): SidebarHomeLogos | undefined {
-  if (!isPlainObject(value)) return undefined;
-  const logos: SidebarHomeLogos = {};
-  let count = 0;
-  let totalChars = 0;
-  for (const [faucetId, entry] of Object.entries(value)) {
-    if (count >= MAX_CACHED_SIDEBAR_LOGOS) break;
-    if (!NORMALIZED_FAUCET_ID_RE.test(faucetId) || !isPlainObject(entry)) continue;
-    const { uri, dataUrl } = entry;
-    if (typeof uri !== 'string' || typeof dataUrl !== 'string') continue;
-    if (!isVerifiedTokenLogoUrlForFaucet(faucetId, uri) || !isPngDataUrl(dataUrl)) continue;
-    if (totalChars + dataUrl.length > MAX_TOTAL_LOGO_DATA_URL_CHARS) continue;
-    logos[faucetId] = { uri, dataUrl };
-    count += 1;
-    totalChars += dataUrl.length;
-  }
-  return count > 0 ? logos : undefined;
 }
 
 export function readSidebarHomeModel(value: unknown): SidebarHomeModel | null {

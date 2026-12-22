@@ -50,6 +50,7 @@ import {
 import {
   isVaultShortfallOffscreenMethod,
   OFFSCREEN_CALL,
+  OFFSCREEN_CANCEL,
   OFFSCREEN_CONNECTIVITY_EVENT,
   OFFSCREEN_OP_STARTED,
   OFFSCREEN_NATIVE_ASSET_EVENT,
@@ -65,6 +66,7 @@ import {
   decodeArg,
   errorNameOf,
   type OffscreenCallRequest,
+  type OffscreenCancelRequest,
   type OffscreenFeeConfig,
   type OffscreenSendDto,
   type OffscreenConnectivityEvent,
@@ -84,6 +86,7 @@ import type {
   SubmitEvidenceFields,
   SwapTransaction
 } from 'lib/miden/db/types';
+import { withWalletRecoveryLifetime } from 'lib/miden/guardian/history-storage';
 import { OFFSCREEN_PROOF_BUDGET_MS, type ProofPass, withFreshProof } from 'lib/miden/guardian/proof-freshness';
 import { assertIgnoredInputNotesConsumed, prepareGuardianTipExecution } from 'lib/miden/guardian/tip-execution';
 import { applyAfterSubmit } from 'lib/miden/sdk/apply-after-submit';
@@ -1133,6 +1136,44 @@ const DISPATCH: Record<string, DispatchFn> = {
     return new TextEncoder().encode(JSON.stringify(result));
   },
 
+  // Import the Unverified swap payback notes of the given orders again with their inclusion proofs (a store WRITE, in
+  // the realm that syncs and consumes). At most one note is imported per call; the step crosses as JSON.
+  verifyUnverifiedSwapNotes: async (
+    context,
+    client,
+    orderIds: unknown,
+    skipNoteIds: unknown = [],
+    orderRequestedFaucets: unknown = null,
+    priorityOrderIds: unknown = null
+  ) => {
+    if (
+      !isStringArray(orderIds) ||
+      !isStringArray(skipNoteIds) ||
+      (priorityOrderIds !== null && priorityOrderIds !== undefined && !isStringArray(priorityOrderIds))
+    ) {
+      throw new Error('verifyUnverifiedSwapNotes: malformed payload');
+    }
+    let faucets: Record<string, string[]> | undefined;
+    if (orderRequestedFaucets !== null && orderRequestedFaucets !== undefined) {
+      if (typeof orderRequestedFaucets !== 'object' || Array.isArray(orderRequestedFaucets)) {
+        throw new Error('verifyUnverifiedSwapNotes: malformed payload');
+      }
+      faucets = {};
+      for (const [key, value] of Object.entries(orderRequestedFaucets)) {
+        if (!isStringArray(value)) throw new Error('verifyUnverifiedSwapNotes: malformed payload');
+        faucets[key] = value;
+      }
+    }
+    const step = await client.verifyUnverifiedSwapNotes(
+      orderIds,
+      context.hold,
+      skipNoteIds,
+      faucets,
+      priorityOrderIds ?? undefined
+    );
+    return new TextEncoder().encode(JSON.stringify(step));
+  },
+
   // Pending-note recovery chunks (guardian seed recovery). Each is a short op
   // so the SW can interleave syncs/reads between chunks and report progress.
   drainPrivateNoteTransport: async (_context, client) => {
@@ -1159,27 +1200,10 @@ const DISPATCH: Record<string, DispatchFn> = {
     return new TextEncoder().encode(JSON.stringify(result));
   },
 
-  resolveRecoveryScanRange: async (_context, client, createdAtSeconds: number) => {
-    const result = await client.resolveRecoveryScanRange(createdAtSeconds);
-    return new TextEncoder().encode(JSON.stringify(result));
-  },
-
-  recoverPublicNotesRange: async (
-    context,
-    client,
-    accountId: string,
-    blockFrom: number,
-    blockTo: number,
-    noteOffset?: number
-  ) => {
-    const result = await client.recoverPublicNotesRange(
-      accountId,
-      blockFrom,
-      blockTo,
-      noteOffset ?? 0,
-      context.hold,
-      context.op_id
-    );
+  // The public backfill's reads run in the service worker without this mutex (#2266); only the
+  // import of the notes they keep comes here.
+  importRecoveryNoteFiles: async (context, client, encodedNoteFiles: string[]) => {
+    const result = await client.importRecoveryNoteFiles(encodedNoteFiles.map(b64ToBytes), context.hold, context.op_id);
     return new TextEncoder().encode(JSON.stringify(result));
   },
 
@@ -1787,6 +1811,19 @@ const DISPATCH: Record<string, DispatchFn> = {
 let clientPromise: Promise<MidenClientInterface> | null = null;
 
 /**
+ * How many times a reload has discarded the client. A same-endpoint reload still nulls `clientPromise`
+ * without changing `adoptedEndpoints`, so a queued recovery import compares this count, not the state alone.
+ * Not bumped from `adoptEndpoints`: a call adopting its own envelope is not a discard.
+ */
+let clientDiscardCount = 0;
+
+function recoveryContextReplacedError(): Error {
+  const error = new Error('recovery context replaced');
+  error.name = 'RecoveryContextReplacedError';
+  return error;
+}
+
+/**
  * Drop this realm's client when lock recovery declares it poisoned (issue #775).
  *
  * Recovery's own `replaceClientSingletons()` reaches only `midenClientSingleton`,
@@ -1917,6 +1954,25 @@ function adoptEndpoints(state: EndpointState): void {
   clientPromise = null;
 }
 
+const MAX_CANCELLED_OP_IDS = 256;
+const cancelledOpIds = new Set<string>();
+
+function recordCancelledOpId(opId: string): void {
+  if (cancelledOpIds.has(opId)) return;
+  if (cancelledOpIds.size >= MAX_CANCELLED_OP_IDS) {
+    const oldest = cancelledOpIds.values().next().value;
+    if (oldest !== undefined) cancelledOpIds.delete(oldest);
+  }
+  cancelledOpIds.add(opId);
+}
+
+function throwIfCancelled(opId: string): void {
+  if (!cancelledOpIds.delete(opId)) return;
+  const cancelled = new Error('Offscreen operation cancelled');
+  cancelled.name = 'OperationAbortedError';
+  throw cancelled;
+}
+
 async function handleCall(msg: OffscreenCallRequest, sendResponse: (r?: unknown) => void): Promise<void> {
   const t = performance.now();
   // Envelope markers (#718). Everything between here and the dispatch can block
@@ -1942,6 +1998,11 @@ async function handleCall(msg: OffscreenCallRequest, sendResponse: (r?: unknown)
       });
       return;
     }
+    // The recovery import's fence is the envelope it was admitted with and the discard count at that
+    // moment. Both are read before any await, so a reload that lands while init or the mutex waits is visible.
+    const recoveryImport = msg.method === 'importRecoveryNoteFiles';
+    const recoveryEndpoints = recoveryImport ? msg.endpoints : undefined;
+    const recoveryDiscardCount = recoveryImport ? clientDiscardCount : 0;
     adoptEndpoints(msg.endpoints);
     applyRecoveryStorePin(
       getEffectiveRpcUrl(),
@@ -1999,8 +2060,11 @@ async function handleCall(msg: OffscreenCallRequest, sendResponse: (r?: unknown)
         ? { watchdogMs: WASM_LOCK_SYNC_WATCHDOG_MS, label: 'offscreen-sync' }
         : msg.method === 'getGuardianDriftCommitment'
           ? { watchdogMs: WASM_LOCK_SYNC_WATCHDOG_MS, label: 'offscreen-guardian-drift-read' }
-          : undefined;
+          : msg.method === 'verifyUnverifiedSwapNotes'
+            ? { watchdogMs: WASM_LOCK_SYNC_WATCHDOG_MS, label: 'swap-note-verify' }
+            : undefined;
     const execute = async (hold: WasmLockHold) => {
+      throwIfCancelled(msg.op_id);
       // Resolved INSIDE the lock, deliberately. Reading the slot before queueing
       // would pin this op to the client that was current when it arrived — and
       // the ops most likely to be queued are the ones waiting behind the holder
@@ -2009,6 +2073,7 @@ async function handleCall(msg: OffscreenCallRequest, sendResponse: (r?: unknown)
       // ambient op_id below: what matters is the state at EXECUTION start.
       recordProveTiming(`call '${msg.method}' won WASM mutex; getting client`);
       let client: MidenClientInterface | undefined;
+      let builtPin: typeof adoptedRecoveryStorePin;
       for (let attempt = 0; attempt < 3; attempt++) {
         const pinBeforeCreate = adoptedRecoveryStorePin;
         const candidate = await stepBeforeSubmit(getOrCreateClient);
@@ -2018,14 +2083,51 @@ async function handleCall(msg: OffscreenCallRequest, sendResponse: (r?: unknown)
         }
         if (adoptedRecoveryStorePin === pinBeforeCreate) {
           client = candidate;
+          builtPin = pinBeforeCreate;
           break;
         }
       }
       if (!client) {
         throw markErrorBeforeSubmit(new Error(`recovery store pin changed during client build for ${msg.op_id}`));
       }
+      throwIfCancelled(msg.op_id);
       const clientFeeScope = cacheScope();
       const clientFeeFaucetId = getEffectiveFeeFaucetId() ?? null;
+      return recoveryImport
+        ? withWalletRecoveryLifetime(
+            () => executeReady(hold, client, clientFeeScope, clientFeeFaucetId, builtPin),
+            hold.aborted
+          )
+        : executeReady(hold, client, clientFeeScope, clientFeeFaucetId, builtPin);
+    };
+    const executeReady = async (
+      hold: WasmLockHold,
+      client: MidenClientInterface,
+      clientFeeScope: string,
+      clientFeeFaucetId: string | null,
+      builtPin: typeof adoptedRecoveryStorePin
+    ) => {
+      // The client build and recovery-turn wait are parking awaits inside the hold — an
+      // eviction abandons this callback instead of stopping it, and what resumes would
+      // overwrite the successor's ambient `currentOpId` and `reassertCurrentOpId`, routing
+      // the successor's mid-execute sign to the corpse's callbacks and deadline, and then
+      // clear the id on its own way out. Placed before the first ambient write, not just
+      // before the dispatch.
+      if (getCurrentWasmLockHold() !== hold) {
+        console.warn(`${TAG} abandoning call '${msg.method}' whose lock hold is gone (after the client build)`);
+        throw new WasmClientPoisonedError('watchdog', new Error(`offscreen call abandoned for ${msg.op_id}`));
+      }
+      if (recoveryImport) {
+        if (
+          adoptedEndpoints === undefined ||
+          recoveryEndpoints === undefined ||
+          !sameEndpointState(adoptedEndpoints, recoveryEndpoints) ||
+          clientDiscardCount !== recoveryDiscardCount ||
+          adoptedRecoveryStorePin !== builtPin
+        ) {
+          throw recoveryContextReplacedError();
+        }
+      }
       // Stash the ambient op_id for the duration of the WASM op so the reverse-IPC
       // sign stub (invoked mid-execute) can tag its request with this op (design
       // §2.4). Scoped tightly to the locked section: the mutex serializes ops, so
@@ -2038,14 +2140,42 @@ async function handleCall(msg: OffscreenCallRequest, sendResponse: (r?: unknown)
         currentOpId = msg.op_id;
       };
       // Now that this op has WON the WASM mutex and is about to execute, tell the
-      // SW to arm its write deadline at EXECUTION START (issue #260 flip-prep #3).
-      // Fire-and-forget: queue-wait behind other ops was off-budget; the clock
-      // starts here. Sent from inside the lock so it fires exactly once per op,
-      // only for a real dispatch (unknown-method / init-failure paths never reach
-      // here). `Promise.resolve(...)` tolerates a mock sendMessage that returns a
-      // non-promise; the response is intentionally ignored.
+      // SW to arm its write deadline at execution start. A recovery import also needs
+      // the SW to confirm its storage context after the queue wait.
       const started: OffscreenOpStarted = { target: SW_TARGET, type: OFFSCREEN_OP_STARTED, op_id: msg.op_id };
-      void Promise.resolve(chrome.runtime.sendMessage(started)).catch(() => {});
+      if (recoveryImport) {
+        const assertStartHold = (step: string) => {
+          if (getCurrentWasmLockHold() !== hold) {
+            console.warn(`${TAG} abandoning call '${msg.method}' whose lock hold is gone (${step})`);
+            throw new WasmClientPoisonedError('watchdog', new Error(`offscreen call abandoned for ${msg.op_id}`));
+          }
+        };
+        let reply: unknown;
+        try {
+          reply = await chrome.runtime.sendMessage(started);
+        } catch {
+          assertStartHold('after start acknowledgement failed');
+          throw recoveryContextReplacedError();
+        }
+        assertStartHold('after the start acknowledgement');
+        if (
+          typeof reply !== 'object' ||
+          reply === null ||
+          Reflect.ownKeys(reply).length !== 1 ||
+          Reflect.ownKeys(reply)[0] !== 'ok' ||
+          !('ok' in reply) ||
+          reply.ok !== true ||
+          adoptedEndpoints === undefined ||
+          recoveryEndpoints === undefined ||
+          !sameEndpointState(adoptedEndpoints, recoveryEndpoints) ||
+          clientDiscardCount !== recoveryDiscardCount ||
+          adoptedRecoveryStorePin !== builtPin
+        ) {
+          throw recoveryContextReplacedError();
+        }
+      } else {
+        void Promise.resolve(chrome.runtime.sendMessage(started)).catch(() => {});
+      }
       recordProveTiming(`call '${msg.method}' client ready; dispatching`);
       // The dispatch's own identity, built from the hold the lock handed THIS
       // callback — the only point at which "the op that owns this hold" is
@@ -2253,6 +2383,14 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     return true;
   }
 
+  if (msg?.type === OFFSCREEN_CANCEL) {
+    const request: OffscreenCancelRequest = msg;
+    if (typeof request.op_id === 'string' && request.op_id.length > 0) {
+      recordCancelledOpId(request.op_id);
+    }
+    return false;
+  }
+
   if (msg?.type === OFFSCREEN_RELOAD_ENDPOINTS) {
     (async () => {
       try {
@@ -2282,6 +2420,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         }
         // Dropped even when the state did not change: seed removal sends this only to discard the client.
         clientPromise = null;
+        clientDiscardCount += 1;
         const response: OffscreenReloadEndpointsResponse = { ok: true };
         sendResponse(response);
       } catch (err) {

@@ -712,12 +712,20 @@ function observeWalletStorage<T>(
   try {
     // Keep the invoked promise's chain and Dexie's active transaction zone.
     return invoke().then(undefined, (error: unknown) => {
-      observeWalletStorageError(error, 'dexie_storage_error');
+      observeWalletStorageError(error, 'dexie_storage_error', {
+        site: 'dexie_middleware',
+        storageOwner: owner,
+        storageOperation: operation
+      });
       annotateCrash(error, { storageOwner: owner, storageOperation: operation });
       throw error;
     });
   } catch (error) {
-    observeWalletStorageError(error, 'dexie_storage_error');
+    observeWalletStorageError(error, 'dexie_storage_error', {
+      site: 'dexie_middleware',
+      storageOwner: owner,
+      storageOperation: operation
+    });
     annotateCrash(error, { storageOwner: owner, storageOperation: operation });
     throw error;
   }
@@ -743,16 +751,25 @@ function installWalletStorageDiagnostics(target: Dexie): void {
         const [stores] = args;
         const store = stores.length === 1 ? stores[0] : undefined;
         const owner = store === undefined ? 'wallet_database' : (walletTableOwner(store) ?? 'wallet_database');
+        const site = store === Table.Recovery ? 'dexie_generation' : 'dexie_middleware';
         try {
           const tx = down.transaction(...args);
           if (typeof (tx as IDBTransaction).addEventListener === 'function') {
             (tx as IDBTransaction).addEventListener('abort', () =>
-              observeWalletStorageError((tx as IDBTransaction).error, 'dexie_storage_error')
+              observeWalletStorageError((tx as IDBTransaction).error, 'dexie_storage_error', {
+                site,
+                storageOwner: owner,
+                storageOperation: 'transaction'
+              })
             );
           }
           return tx;
         } catch (error) {
-          observeWalletStorageError(error, 'dexie_storage_error');
+          observeWalletStorageError(error, 'dexie_storage_error', {
+            site,
+            storageOwner: owner,
+            storageOperation: 'transaction'
+          });
           annotateCrash(error, { storageOwner: owner, storageOperation: 'transaction' });
           throw error;
         }
@@ -779,8 +796,18 @@ function installWalletStorageDiagnostics(target: Dexie): void {
             observeWalletStorage(() => table.mutate(...args), owner, 'mutate').then(
               (response: DBCoreMutateResponse) => {
                 // DBCore resolves partial failures; Dexie builds the public aggregate later.
+                let observed = false;
                 for (const failure of Object.values(response.failures)) {
-                  observeWalletStorageError(failure, 'dexie_storage_error');
+                  if (
+                    !observed &&
+                    observeWalletStorageError(failure, 'dexie_storage_error', {
+                      site: 'dexie_middleware',
+                      storageOwner: owner,
+                      storageOperation: 'mutate'
+                    })
+                  ) {
+                    observed = true;
+                  }
                   annotateCrash(failure, { storageOwner: owner, storageOperation: 'mutate' });
                 }
                 return response;
@@ -795,10 +822,15 @@ function installWalletStorageDiagnostics(target: Dexie): void {
 
   const open = target.open;
   const rejectOpen = (error: unknown): never => {
-    observeWalletStorageError(error, 'dexie_storage_error');
     // A failed upgrade can already identify a table through Dexie's error links.
     const existing: StorageCrashDiagnostics = snapshotCrashDiagnostics(error);
-    if (existing.storageOwner === undefined || existing.storageOperation === undefined) {
+    const hasExistingPair = existing.storageOwner !== undefined && existing.storageOperation !== undefined;
+    observeWalletStorageError(error, 'dexie_storage_error', {
+      site: 'dexie_open',
+      storageOwner: hasExistingPair ? existing.storageOwner : 'wallet_database',
+      storageOperation: hasExistingPair ? existing.storageOperation : 'open'
+    });
+    if (!hasExistingPair) {
       annotateCrash(error, { storageOwner: 'wallet_database', storageOperation: 'open' });
     }
     throw error;
@@ -821,7 +853,7 @@ export async function readWalletStoreGeneration(): Promise<string | undefined> {
   try {
     return (await recovery.get('wallet'))?.generation;
   } catch (error) {
-    observeWalletStorageError(error, 'dexie_storage_error');
+    observeWalletStorageError(error, 'dexie_storage_error', { site: 'dexie_generation' });
     throw error;
   }
 }
@@ -829,12 +861,16 @@ export async function readWalletStoreGeneration(): Promise<string | undefined> {
 export async function writeWalletStoreGeneration(generation: string): Promise<void> {
   try {
     await db.transaction('rw', recovery, async () => {
-      const active = await readWalletStoreGeneration();
+      const active = (await recovery.get('wallet'))?.generation;
       if (active && active !== generation) throw new Error('Wallet storage generation changed');
       if (!active) await recovery.add({ id: 'wallet', generation });
     });
   } catch (error) {
-    observeWalletStorageError(error, 'dexie_storage_error');
+    observeWalletStorageError(error, 'dexie_storage_error', {
+      site: 'dexie_generation',
+      storageOwner: 'wallet_database',
+      storageOperation: 'transaction'
+    });
     throw error;
   }
 }
@@ -1178,7 +1214,7 @@ const isTaggedBigInt = (value: object): value is TaggedBigInt => {
  * Byte fields are written as plain number arrays (`toSerializable` turns every
  * `Uint8Array` into one) and restored by name.
  */
-const BYTE_FIELDS = new Set(['requestBytes', 'resultBytes']);
+const BYTE_FIELDS = new Set(['requestBytes', 'resultBytes', 'orderNoteBytes']);
 
 /**
  * A transaction row nests two or three levels. The bound exists so a malformed
@@ -1759,6 +1795,12 @@ function sanitizeImportedClaimPacketRecord(
 }
 
 export async function importDb(dump: string): Promise<void> {
+  const { withWalletRecoveryLifetime } = await import('./guardian/history-storage');
+  await withWalletRecoveryLifetime(() => importDbInRecoveryLifetimeTurn(dump));
+}
+
+/** Replaces wallet history while the caller holds the wallet recovery lifetime turn. */
+export async function importDbInRecoveryLifetimeTurn(dump: string): Promise<void> {
   const { invalidateRewardsLifecycle } = await import('lib/rewards/store');
   invalidateRewardsLifecycle();
   const data = JSON.parse(dump);
@@ -1806,8 +1848,8 @@ export async function importDb(dump: string): Promise<void> {
     : null;
 
   if (transactionsToImport) {
-    const { clearGuardianHistoryCheckpoints } = await import('./guardian/history-storage');
-    await clearGuardianHistoryCheckpoints();
+    const { clearGuardianHistoryCheckpointsInTurn } = await import('./guardian/history-storage');
+    await clearGuardianHistoryCheckpointsInTurn();
   }
 
   await db.transaction(

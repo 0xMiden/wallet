@@ -22,6 +22,12 @@ import type { AgglayerRecoveryConfig } from 'lib/remote-config/schema';
 import type { GuardianSignatureSwitchTerms } from 'lib/shared/types';
 import type { PreflightSyncErrorClass } from 'lib/telemetry/state-conflict-diagnostics';
 import type {
+  BackpressureReason,
+  HeadOfLineStage,
+  HeadOfLineStatus,
+  HeadOfLineType
+} from 'lib/telemetry/terminal-report-diagnostics';
+import type {
   ClaimFeeAdmission,
   ConsumeDeferralCause,
   ConsumeEntryPoint,
@@ -1240,6 +1246,20 @@ export interface ITransaction {
   /** Most recent automatic requeue cause. Survives pickups; explicit Retry clears it. Not indexed. */
   lastDeferral?: ConsumeDeferralCause;
   /**
+   * Closed subcause when `lastDeferral === 'guardian_backpressure'`. Bound to `deferralAt` / `deferralSeq`,
+   * which are not reported. Not indexed.
+   */
+  backpressureReason?: BackpressureReason;
+  /**
+   * Automatic requeue count for this queued incarnation, capped at `DEFERRAL_COUNT_MAX_STORED` and reported only as a
+   * bucket. Bound to `deferralAt` / `deferralSeq`, which are not reported. Not indexed.
+   */
+  deferralCount?: number;
+  /** `initiatedAt` the deferral diagnostics were recorded for. Not reported. */
+  deferralAt?: number;
+  /** `queuedSeq` the deferral diagnostics were recorded for, or null when the row had none. Not reported. */
+  deferralSeq?: number | null;
+  /**
    * Strongest way the processing loop has looked at this queued incarnation. Survives a restart.
    * Bound to `queueSightingAt` / `queueSightingSeq`, which are not reported. Not indexed.
    */
@@ -1248,6 +1268,13 @@ export interface ITransaction {
   queueSightingAt?: number;
   /** `queuedSeq` the sighting was recorded for, or null when the row had none. Not reported. */
   queueSightingSeq?: number | null;
+  /**
+   * Last head-of-line blocker observed when `queueSighting` was `not_reached` or `in_progress_gate`.
+   * Bound to `queueSightingAt` / `queueSightingSeq`, which are not reported. Not indexed.
+   */
+  headOfLineType?: HeadOfLineType;
+  headOfLineStatus?: HeadOfLineStatus;
+  headOfLineStage?: HeadOfLineStage;
   /**
    * Latest pre-send sync step for this queued incarnation. Bound to `preflightSyncAt` / `preflightSyncSeq`,
    * which are not reported. Not indexed.
@@ -1984,6 +2011,64 @@ export interface ISwapExtraInputs {
    * the tick posts nothing while the document names no solver. This state does not change the transaction status.
    */
   solverPost?: ISwapSolverPost;
+  /**
+   * The state of the retry that verifies the order's stored payback or remainder notes (`swap/unverified-swap-notes.ts`).
+   * Absent: no stored note of the order waits for verification. The SDK rebuilds a private payback from the order note
+   * and the attachment on chain and can store it as Unverified, which settlement cannot claim. The retry imports such
+   * a note again with its inclusion proof. This state does not change the transaction status.
+   */
+  paybackVerification?: ISwapPaybackVerification;
+  /**
+   * The state of the search for the paybacks of a private order the SDK does not track: restored from the encrypted
+   * backup, or an order of this install whose local apply failed after its submit (`swap/recovered-private-paybacks.ts`).
+   * Absent: no search ran yet. The row keeps the order note bytes; the search rebuilds each payback from them and the
+   * attachment on chain, and imports it so it can be accepted.
+   */
+  recoveredPaybacks?: ISwapRecoveredPaybacks;
+}
+
+/** The last outcome of searching the paybacks of a private order the SDK does not track. */
+export type RecoveredPaybackOutcome = 'open' | 'no-paybacks' | 'partial' | 'failed';
+
+/** The search for the paybacks of a private order the SDK does not track (see `ISwapExtraInputs.recoveredPaybacks`). */
+export interface ISwapRecoveredPaybacks {
+  /** Base-unit fill amounts for imported paybacks, keyed by note id, so resumed scans know imported notes and total paid. */
+  importedAmounts: Record<string, string>;
+  /** Highest post-`spentAt` block fully scanned and fetched, or the block currently in progress with `scannedCursorNoteId`. */
+  scannedThroughBlock?: number;
+  /** Lexicographically last candidate note id fetched inside `scannedThroughBlock` when that block was cut mid-page. */
+  scannedCursorNoteId?: string;
+  /**
+   * True once a search saw the order note spent, so the order was filled at least once. It stays true. The receipt
+   * shows the search of an order of this install only then, so an unfilled expired order does not show a notice.
+   */
+  filled?: true;
+  /** Outcome of the most recent search when the order is not finished yet. */
+  lastOutcome?: RecoveredPaybackOutcome;
+  /** The searches since the first one or since the last manual retry. */
+  attempts: number;
+  /** The earliest time for the next search, in unix milliseconds. */
+  nextAttemptAtMs: number;
+  /** The time the paybacks reached the requested amount and the search stopped, in unix milliseconds. */
+  finishedAtMs?: number;
+  /** The time the automatic searches stopped without that, in unix milliseconds. A manual retry clears it. */
+  exhaustedAtMs?: number;
+  /** The message of the last search that failed. */
+  lastError?: string;
+}
+
+/** Per-note retry tracking inside `ISwapPaybackVerification`. */
+export interface ISwapPaybackNoteVerification {
+  attempts: number;
+  nextAttemptAtMs: number;
+  exhaustedAtMs?: number;
+  lastError?: string;
+}
+
+/** The retry of an order whose stored payback or remainder notes are not verified yet. */
+export interface ISwapPaybackVerification {
+  /** Per-note failure backoff and exhaustion state, so failing notes never starve newer fills. */
+  failedNotes: Record<string, ISwapPaybackNoteVerification>;
 }
 
 /** The answers of the solver's Wallet Orders API that the wallet keeps on the order (`swap/solver-orders.ts`). */

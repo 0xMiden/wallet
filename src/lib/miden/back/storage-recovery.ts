@@ -313,7 +313,7 @@ export async function captureWalletAccounts(
       });
       return { accounts: entries, notes };
     } catch (error) {
-      observeWalletStorageError(error, 'sdk_indexeddb_failure');
+      observeWalletStorageError(error, 'sdk_indexeddb_failure', { site: 'recovery_capture' });
       throw error;
     }
   });
@@ -473,6 +473,21 @@ export async function rebuildWalletStorage(): Promise<WalletStorageRecoveryResul
         hasRetainedJournal = retained !== undefined;
         assertCurrent();
 
+        if (!accounts.length) {
+          stage = 'account_verify';
+          throw new WalletStorageUnavailableError();
+        }
+
+        // MV3 service workers run normal ops offscreen, so WASM must be initialized before canonicalizing account IDs
+        // or deserializing account state. The closed WALLET_STORAGE_RECOVERY_STAGES enum has no wasm_init stage yet,
+        // so early getWasmOrThrow() failures intentionally report account_verify (retained) or live_store_check (no
+        // journal) before stage returns to journal_read for generation selection, canonicalWalletAccountId(),
+        // canRestore creation, and Repo.deserializeRecoveryTransfers().
+        stage = retained ? 'account_verify' : 'live_store_check';
+        await getWasmOrThrow();
+        assertCurrent();
+
+        stage = 'journal_read';
         const generation = retained?.walletStoreGeneration ?? observedGeneration ?? crypto.randomUUID();
         const expected = accounts.map(account => canonicalWalletAccountId(account.publicKey));
         const canRestore = (id: string) => expected.includes(canonicalWalletAccountId(id));
@@ -485,10 +500,6 @@ export async function rebuildWalletStorage(): Promise<WalletStorageRecoveryResul
         const transfers = retained ? Repo.deserializeRecoveryTransfers(retained.transfers, canRestore) : [];
 
         stage = 'compatibility_check';
-        if (!accounts.length) {
-          stage = 'account_verify';
-          throw new WalletStorageUnavailableError();
-        }
         if (retained) {
           await Repo.checkRecoveryStoreCompatibility(
             transfers,
@@ -528,11 +539,6 @@ export async function rebuildWalletStorage(): Promise<WalletStorageRecoveryResul
           }
           return floor;
         });
-
-        // MV3 service workers run normal ops offscreen, so WASM may not be initialized before deserialize calls.
-        stage = retained ? 'account_verify' : 'live_store_check';
-        await getWasmOrThrow();
-        assertCurrent();
 
         const setStage = (next: WalletStorageRecoveryStage) => {
           stage = next;

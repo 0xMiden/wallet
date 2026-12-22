@@ -3731,6 +3731,82 @@ it('sends only closed kernel-program subcause and event diagnostics through the 
   expect(leaksIn(wireText())).toEqual([]);
 });
 
+it('sends only closed queued-expired backpressure, head-of-line, and loop-idle diagnostics through the Sentry envelope', async () => {
+  consentOn();
+  const privateHex = '0x' + 'bc'.repeat(32);
+  const privateAddress = 'mtst1qprivatequeue00000000000000';
+  reportTransactionFailure({
+    type: 'execute',
+    stage: 'creating-proposal',
+    reason: 'queued_expired',
+    lastDeferral: 'guardian_backpressure',
+    backpressureReason: 'prior_candidate_settling',
+    deferralCount: '4_to_9',
+    queueAge: '1h_to_6h',
+    queueSighting: 'selected',
+    preflightSync: 'returned',
+    error: new Error(`expired ${privateHex} ${privateAddress} count 7`)
+  });
+  reportTransactionFailure({
+    type: 'send',
+    reason: 'queued_expired',
+    queueAge: 'over_24h',
+    queueSighting: 'not_reached',
+    preflightSync: 'not_entered',
+    headOfLine: {
+      type: 'tx_swap',
+      status: 'generating',
+      stage: 'creating_proposal',
+      ageBucket: 'over_24h'
+    },
+    error: new Error(`starved behind ${privateHex} ${privateAddress}`)
+  });
+  reportTransactionFailure({
+    type: 'send',
+    reason: 'queued_expired',
+    queueAge: '6h_to_24h',
+    queueSighting: 'never',
+    preflightSync: 'not_entered',
+    queueLoopIdleReason: 'storage_unavailable',
+    error: new Error(`unsighted ${privateHex} ${privateAddress}`)
+  });
+  await flushEgress();
+
+  const events = sentryEvents();
+  expect(events).toHaveLength(3);
+  const [first, second, third] = events;
+  if (first === undefined || second === undefined || third === undefined) {
+    throw new Error('Expected three Sentry events');
+  }
+  expect(objectAt(objectAt(first, 'extra'), 'walletDiagnostics')).toEqual(
+    expect.objectContaining({
+      backpressureReason: 'prior_candidate_settling',
+      deferralCount: '4_to_9',
+      queueSighting: 'selected',
+      preflightSync: 'returned'
+    })
+  );
+  expect(objectAt(objectAt(second, 'extra'), 'walletDiagnostics')).toEqual(
+    expect.objectContaining({
+      queueSighting: 'not_reached',
+      headOfLineType: 'tx_swap',
+      headOfLineStatus: 'generating',
+      headOfLineStage: 'creating_proposal',
+      headOfLineAgeBucket: 'over_24h'
+    })
+  );
+  expect(objectAt(objectAt(third, 'extra'), 'walletDiagnostics')).toEqual(
+    expect.objectContaining({
+      queueSighting: 'never',
+      queueLoopIdleReason: 'storage_unavailable'
+    })
+  );
+  expect(wireText()).not.toContain(privateHex);
+  expect(wireText()).not.toContain(privateAddress);
+  expect(wireText()).not.toContain('count 7');
+  expect(leaksIn(wireText())).toEqual([]);
+});
+
 it('sends only closed storage failure and recovery diagnostics through the Sentry envelope', async () => {
   consentOn();
   _resetUserVisibleErrorLimitsForTest();
@@ -3776,5 +3852,85 @@ it('sends only closed storage failure and recovery diagnostics through the Sentr
   );
   const eventTexts = events.map(event => JSON.stringify(objectAt(event, 'exception')));
   expect(eventTexts.every(text => !text.includes('[redacted]'))).toBe(true);
+  expect(leaksIn(wireText())).toEqual([]);
+});
+
+it('exports closed storage failure kind, phase, site, owner, and operation tags without changing grouping', async () => {
+  consentOn();
+  _resetStorageRecoveryTelemetryForTest();
+  const rawAccount = 'mtst1aqsjql4cyylvpu2d2cwpxumpvvw5depe';
+  const rawDigest = '0x' + 'cd'.repeat(32);
+  reportWalletStorageUnavailable('sdk_indexeddb_failure', {
+    kind: 'quota',
+    phase: 'write',
+    site: 'sdk_on_failure'
+  });
+  reportWalletStorageUnavailable('dexie_storage_error', {
+    kind: 'io',
+    site: 'dexie_middleware',
+    storageOwner: 'wallet_transactions',
+    storageOperation: 'mutate'
+  });
+  reportWalletStorageUnavailable('generation_mismatch', {
+    kind: rawAccount as never,
+    phase: rawDigest as never,
+    site: `${rawAccount}:${rawDigest}` as never,
+    storageOwner: rawAccount as never,
+    storageOperation: rawDigest as never
+  });
+  await flushEgress();
+
+  const events = sentryEvents();
+  expect(events).toHaveLength(3);
+  const [sdkEvent, dexieEvent, hostileEvent] = events;
+  if (!sdkEvent || !dexieEvent || !hostileEvent) throw new Error('Expected three Sentry events');
+  expect(objectAt(sdkEvent, 'tags')).toEqual(
+    expect.objectContaining({
+      storage_failure_reason: 'sdk_indexeddb_failure',
+      storage_failure_kind: 'quota',
+      storage_failure_phase: 'write',
+      storage_failure_site: 'sdk_on_failure'
+    })
+  );
+  expect(objectAt(objectAt(sdkEvent, 'extra'), 'walletDiagnostics')).toEqual(
+    expect.objectContaining({
+      storageFailureReason: 'sdk_indexeddb_failure',
+      storageFailureKind: 'quota',
+      storageFailurePhase: 'write',
+      storageFailureSite: 'sdk_on_failure'
+    })
+  );
+  expect(sdkEvent.fingerprint).toEqual(['WalletStorageDiagnostic', 'unavailable', 'sdk_indexeddb_failure']);
+  expect(objectAt(dexieEvent, 'tags')).toEqual(
+    expect.objectContaining({
+      storage_failure_reason: 'dexie_storage_error',
+      storage_failure_kind: 'io',
+      storage_failure_site: 'dexie_middleware',
+      storage_owner: 'wallet_transactions',
+      storage_operation: 'mutate'
+    })
+  );
+  expect(objectAt(objectAt(dexieEvent, 'extra'), 'walletDiagnostics')).toEqual(
+    expect.objectContaining({
+      storageFailureReason: 'dexie_storage_error',
+      storageFailureKind: 'io',
+      storageFailureSite: 'dexie_middleware',
+      storageOwner: 'wallet_transactions',
+      storageOperation: 'mutate'
+    })
+  );
+  expect(dexieEvent.fingerprint).toEqual(['WalletStorageDiagnostic', 'unavailable', 'dexie_storage_error']);
+  expect(objectAt(hostileEvent, 'tags')).toEqual(
+    expect.objectContaining({
+      storage_failure_reason: 'generation_mismatch',
+      storage_failure_kind: 'unknown',
+      storage_failure_phase: 'unknown',
+      storage_failure_site: 'unknown'
+    })
+  );
+  expect(objectAt(hostileEvent, 'tags')).not.toHaveProperty('storage_owner');
+  expect(objectAt(hostileEvent, 'tags')).not.toHaveProperty('storage_operation');
+  expect(wireText()).not.toContain(rawAccount);
+  expect(wireText()).not.toContain(rawDigest);
   expect(leaksIn(wireText())).toEqual([]);
 });

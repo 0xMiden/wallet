@@ -23,7 +23,9 @@ import {
 import * as Actions from 'lib/miden/back/actions';
 import { APPROVAL_CONFIRMATION_TYPES } from 'lib/miden/back/approval-confirmation';
 import { intercom, PublicError } from 'lib/miden/back/defaults';
+import { releaseGuardianRecoveriesOnEndpointChange } from 'lib/miden/back/guardian-recovery';
 import {
+  acknowledgeRecoveryImportStart,
   getOpRecoveryVault,
   handleOffscreenSignRequest,
   handleOffscreenStageEvent,
@@ -54,7 +56,11 @@ import { doSync, resetSyncBackoffForEndpointChange } from 'lib/miden/back/sync-m
 import { startTransactionProcessing, swSignCallback } from 'lib/miden/back/transaction-processor';
 import { clearSyncFuseForEndpointChange } from 'lib/miden/front/sync-fuse';
 import { pipelineKillIn, someInCauseChain } from 'lib/miden/sdk/sdk-error-code';
-import { OFFSCREEN_RETAIN_RECOVERY_NOTES, OFFSCREEN_STORAGE_FAILURE } from 'lib/miden/sdk/storage-recovery-bridge';
+import {
+  OFFSCREEN_RETAIN_RECOVERY_NOTES,
+  OFFSCREEN_STORAGE_FAILURE,
+  parseSdkStorageFailureDetails
+} from 'lib/miden/sdk/storage-recovery-bridge';
 import { parseSubmitEvidence } from 'lib/miden/sdk/submit-evidence';
 import { handleTestAuthorizationStorage } from 'lib/miden/sdk/test-authorization-storage';
 import { WasmClientPoisonedError } from 'lib/miden/sdk/wasm-client-poison';
@@ -66,7 +72,7 @@ import {
   onWalletStorageChanged,
   WalletStorageUnavailableError
 } from 'lib/miden/storage-health';
-import { retireGuardianWritesForEndpointChange } from 'lib/miden/sync-backoff';
+import { retrySwapPaybackVerification } from 'lib/miden/swap/payback-claim';
 import {
   getEffectiveNetworkName,
   loadEndpointOverrides,
@@ -772,6 +778,8 @@ function registerOffscreenSignHandler(): void {
           id?: unknown;
           scope?: unknown;
           notes?: unknown;
+          kind?: unknown;
+          phase?: unknown;
         }
       | undefined;
     if (m?.target !== SW_TARGET) return false;
@@ -791,7 +799,13 @@ function registerOffscreenSignHandler(): void {
     // upstream changes shape.
     if (!isOffscreenDocumentSender(sender, chrome.runtime.id, chrome.runtime.getURL(OFFSCREEN_URL))) return false;
     if (m.type === OFFSCREEN_STORAGE_FAILURE) {
-      void markWalletStorageUnavailable('sdk_indexeddb_failure').then(() => sendResponse(true));
+      void markWalletStorageUnavailable('sdk_indexeddb_failure', undefined, {
+        site: 'sdk_on_failure',
+        ...parseSdkStorageFailureDetails(m)
+      }).then(
+        () => sendResponse(true),
+        () => sendResponse(false)
+      );
       return true;
     }
     if (m.type === OFFSCREEN_RETAIN_RECOVERY_NOTES) {
@@ -843,18 +857,31 @@ function registerOffscreenSignHandler(): void {
     }
     // Execution-start signal (issue #260 flip-prep #3): the op named by `op_id`
     // has won the offscreen WASM mutex and is about to execute — arm its write
-    // deadline now. Fire-and-forget: no async response, so don't hold the port.
+    // deadline now. Only a context-bound recovery import waits for a reply.
     if (m.type === OFFSCREEN_OP_STARTED) {
-      if (typeof m.op_id === 'string') {
-        const opId = m.op_id;
-        afterInitialStartup(() => markOpStarted(opId));
-      }
-      return false;
+      if (typeof m.op_id !== 'string') return false;
+      const opId = m.op_id;
+      afterInitialStartup(() => markOpStarted(opId));
+      const acknowledgement = acknowledgeRecoveryImportStart(opId);
+      if (!acknowledgement) return false;
+      void acknowledgement.then(
+        reply => {
+          const ok =
+            typeof reply === 'object' &&
+            reply !== null &&
+            Reflect.ownKeys(reply).length === 1 &&
+            Reflect.ownKeys(reply)[0] === 'ok' &&
+            reply.ok === true;
+          sendResponse({ ok });
+        },
+        () => sendResponse({ ok: false })
+      );
+      return true;
     }
     // Per-step stage stamp (PR #524): the offscreen write named by `op_id` entered
     // `stage`. Forward it to that op's registered callback, which stamps the
     // transaction row so the generating-transaction screen can show a duration per
-    // step. Fire-and-forget like the start signal — no response, so don't hold the
+    // step. Fire-and-forget, so don't hold the
     // port; the handler itself swallows an unknown op and a throwing callback.
     // `isTransactionStage` is a VALUE check, not just a type check — see its doc.
     if (m.type === OFFSCREEN_STAGE_EVENT) {
@@ -1128,12 +1155,11 @@ async function processRequest(req: WalletRequest, _port: Runtime.Port): Promise<
       await initBridgeConfig();
       resetSyncBackoffForEndpointChange();
       clearSyncFuseForEndpointChange();
-      //   - retireGuardianWritesForEndpointChange() retires guardian writes DECIDED against the
-      //     old node but not yet committed. The frontend retires its own loop, but the discard
-      //     rollback runs in THIS realm, takes no token, and spends a chain read and two operator
-      //     probes before it rebinds the account, so the loop's check lands after the write. An
-      //     endpoint save never moves `guardianEpoch` either, so the epoch CAS cannot see it.
-      retireGuardianWritesForEndpointChange();
+      //   - releaseGuardianRecoveriesOnEndpointChange() advances the shared endpoint-change
+      //     generation (retiring both guardian writes decided against the old node and in-flight
+      //     note/history recoveries) and immediately drops prior failed/evicted reservations and
+      //     history source exclusions.
+      releaseGuardianRecoveriesOnEndpointChange();
       await resetMidenClient();
       primeNativeAssetId();
       await reloadOffscreenEndpointOverrides();
@@ -1193,6 +1219,13 @@ async function processRequest(req: WalletRequest, _port: Runtime.Port): Promise<
     case WalletMessageType.RetryDeadletteredNotesRequest: {
       const { requeued } = await Actions.retryDeadletteredNotes();
       return { type: WalletMessageType.RetryDeadletteredNotesResponse, requeued };
+    }
+    case WalletMessageType.RetrySwapPaybackVerificationRequest: {
+      const applied = await retrySwapPaybackVerification(req.transactionId);
+      if (applied) {
+        doSync(true).catch(err => console.warn('[SyncManager] Error:', err));
+      }
+      return { type: WalletMessageType.RetrySwapPaybackVerificationResponse, applied };
     }
     case WalletMessageType.ExportNoteRequest: {
       const exportedBytes = await withWasmClientLock(async hold =>

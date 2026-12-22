@@ -94,6 +94,11 @@ interface SwapDetailProps {
   paybackRetryErrorId?: UserErrorId | null;
   paybackRetryErrorDiagnostics?: Extract<UiEvidenceInput, { kind: 'history_payback_retry' }>;
   onRetryPayback?: () => void;
+  /** Retry for the payout notes' verification (`entry.paybackVerification`) once its automatic retry stopped. */
+  isRetryingPaybackVerification?: boolean;
+  paybackVerificationRetryError?: string | null;
+  paybackVerificationRetryErrorId?: UserErrorId | null;
+  onRetryPaybackVerification?: () => void;
   /** The type of the order note. Absent: the receipt shows no order type (a caller that does not know it). */
   orderType?: SwapOrderType;
   /** The order's post to the solver (`extraInputs.solverPost`). Absent: the receipt shows no solver line. */
@@ -124,6 +129,32 @@ const PAYBACK_STUCK_REASON_KEYS: Record<PaybackClaimStuckReason, string> = {
   network: 'swapPaybackStuckNetwork',
   other: 'swapPaybackStuckOther'
 };
+
+type PaybackRecovery = NonNullable<IHistoryEntry['paybackVerification']>;
+
+const PAYBACK_RECOVERY_TEST_IDS: Record<PaybackRecovery['kind'], string> = {
+  verify: 'swap-payback-unverified',
+  restore: 'swap-payback-restore',
+  search: 'swap-payback-search'
+};
+
+const PAYBACK_RECOVERY_STOPPED_ERROR_IDS: Record<PaybackRecovery['kind'], UserErrorId> = {
+  verify: 'swapPaybackUnverifiedStopped',
+  restore: 'swapPaybackRestoreStopped',
+  search: 'swapPaybackSearchStopped'
+};
+
+/** The notice text for the payout this install does not hold yet. */
+function paybackRecoveryKey({ kind, exhausted }: PaybackRecovery): string {
+  switch (kind) {
+    case 'verify':
+      return exhausted ? 'swapPaybackUnverifiedStopped' : 'swapPaybackUnverifiedRetrying';
+    case 'restore':
+      return exhausted ? 'swapPaybackRestoreStopped' : 'swapPaybackRestoreSearching';
+    case 'search':
+      return exhausted ? 'swapPaybackSearchStopped' : 'swapPaybackSearchSearching';
+  }
+}
 
 // Constructing an Intl formatter is the expensive part; a receipt with many
 // fills was building one per row per render.
@@ -298,6 +329,10 @@ export const SwapDetail: FC<SwapDetailProps> = ({
   paybackRetryErrorId = null,
   paybackRetryErrorDiagnostics,
   onRetryPayback,
+  isRetryingPaybackVerification = false,
+  paybackVerificationRetryError = null,
+  paybackVerificationRetryErrorId = null,
+  onRetryPaybackVerification,
   orderType,
   solverPost,
   solverRefusalReturnsFunds = false,
@@ -342,8 +377,16 @@ export const SwapDetail: FC<SwapDetailProps> = ({
   // be open once its place-order transaction has COMPLETED, so the two bars are
   // never both filled.
   const paybackStuck = entry.paybackClaimStuck;
+  const paybackVerification = entry.paybackVerification;
   const showFooter =
-    showClaimRoute || offerCancelOrder || reclaiming || cancelOrderError !== null || paybackStuck !== undefined;
+    showClaimRoute ||
+    offerCancelOrder ||
+    reclaiming ||
+    cancelOrderError !== null ||
+    paybackRetryError !== null ||
+    paybackVerificationRetryError !== null ||
+    paybackStuck !== undefined ||
+    paybackVerification !== undefined;
   const consumeTransactions = [...settledTransactions, ...reclaimedTransactions];
   const hasSettlementRows = settledTransactions.length > 0 || reclaimedTransactions.length > 0;
 
@@ -605,6 +648,31 @@ export const SwapDetail: FC<SwapDetailProps> = ({
               />
             </div>
           )}
+          {/* This install does not hold the payout yet: a stored payout note is not verified, or the payouts of a
+              restored private order are not found yet. A warning while the automatic retry runs; an error with Retry
+              once it stopped. */}
+          {paybackVerification && (
+            <Notice
+              tone={paybackVerification.exhausted ? 'negative' : 'warning'}
+              errorId={
+                paybackVerification.exhausted ? PAYBACK_RECOVERY_STOPPED_ERROR_IDS[paybackVerification.kind] : null
+              }
+              role={paybackVerification.exhausted ? 'alert' : 'status'}
+              data-testid={PAYBACK_RECOVERY_TEST_IDS[paybackVerification.kind]}
+            >
+              {t(paybackRecoveryKey(paybackVerification))}
+            </Notice>
+          )}
+          {paybackVerificationRetryError && (
+            <Notice
+              tone="negative"
+              errorId={paybackVerificationRetryErrorId}
+              role="alert"
+              data-testid="swap-retry-payback-verification-error"
+            >
+              {paybackVerificationRetryError}
+            </Notice>
+          )}
           {paybackRetryError && (
             <Notice
               tone="negative"
@@ -624,6 +692,17 @@ export const SwapDetail: FC<SwapDetailProps> = ({
               isLoading={isRetryingPayback}
               disabled={isRetryingPayback}
               onClick={onRetryPayback}
+              className="max-w-none"
+            />
+          )}
+          {paybackVerification?.exhausted && onRetryPaybackVerification && (
+            <Button
+              data-testid="swap-retry-payback-verification-button"
+              variant={ButtonVariant.Primary}
+              title={paybackStuck && onRetryPayback ? t('retry') : t('swapRetryPayback')}
+              isLoading={isRetryingPaybackVerification}
+              disabled={isRetryingPaybackVerification}
+              onClick={onRetryPaybackVerification}
               className="max-w-none"
             />
           )}

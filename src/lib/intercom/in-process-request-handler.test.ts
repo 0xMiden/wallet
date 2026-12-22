@@ -136,6 +136,7 @@ const mockShieldGetTransitRingStatus = jest.fn(async () => ({ enabled: true, acc
 const mockShieldEnsureTransitRing = jest.fn(async () => ({ enabled: true, accounts: [] }));
 
 const mockRetryDeadletteredNotes = jest.fn(async () => ({ requeued: 3 }));
+const mockRetrySwapPaybackVerification = jest.fn(async (_txId: string) => true);
 const mockExportAccountFile = jest.fn(async (_accountPublicKey: string, _password?: string) => 'BAUG');
 const mockUnlock = jest.fn(async (_password: string) => undefined);
 const mockEstimateUsdcxBurnFee = jest.fn(async (_req: unknown) => ({
@@ -168,6 +169,10 @@ const mockProvideRecoverySeed = jest.fn(
   async (_transactionId: string, _mnemonic: string, _action: GuardianRecoveryAction): Promise<void> => undefined
 );
 const mockDecryptAlertEnvelope = jest.fn(async (env: string, _context: unknown) => ({ env }));
+
+jest.mock('lib/miden/swap/payback-claim', () => ({
+  retrySwapPaybackVerification: (txId: string) => mockRetrySwapPaybackVerification(txId)
+}));
 
 jest.mock('lib/miden/back/actions', () => ({
   getClaimPacketSecret: (packId: string) => mockGetClaimPacketSecret(packId),
@@ -385,6 +390,25 @@ describe('processInProcessRequest', () => {
 
     expect(res).toEqual({ type: WalletMessageType.RetryDeadletteredNotesResponse, requeued: 3 });
     expect(mockRetryDeadletteredNotes).toHaveBeenCalledTimes(1);
+  });
+
+  it('RetrySwapPaybackVerificationRequest forwards transactionId and returns applied status', async () => {
+    mockRetrySwapPaybackVerification.mockReset();
+    mockRetrySwapPaybackVerification.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+
+    const appliedRes = await processInProcessRequest(
+      { type: WalletMessageType.RetrySwapPaybackVerificationRequest, transactionId: 'swap-1' } as WalletRequest,
+      'test-adapter'
+    );
+    expect(appliedRes).toEqual({ type: WalletMessageType.RetrySwapPaybackVerificationResponse, applied: true });
+    expect(mockRetrySwapPaybackVerification).toHaveBeenCalledWith('swap-1');
+
+    const refusedRes = await processInProcessRequest(
+      { type: WalletMessageType.RetrySwapPaybackVerificationRequest, transactionId: 'swap-2' } as WalletRequest,
+      'test-adapter'
+    );
+    expect(refusedRes).toEqual({ type: WalletMessageType.RetrySwapPaybackVerificationResponse, applied: false });
+    expect(mockRetrySwapPaybackVerification).toHaveBeenCalledWith('swap-2');
   });
 
   it('ExportAccountFileRequest forwards authentication and returns the base64 file', async () => {

@@ -271,6 +271,9 @@ export const WalletUnlockAuthSheet: FC<WalletUnlockAuthSheetProps> = ({
               <TextField
                 id={passwordInputId}
                 type={passwordVisible ? 'text' : 'password'}
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
                 label={t('password')}
                 aria-label={t('password')}
                 placeholder={t('password')}

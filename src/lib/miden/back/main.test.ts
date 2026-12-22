@@ -18,6 +18,7 @@ _g.__mainTest = {
   storeWatch: jest.fn(),
   doSync: jest.fn(),
   resetSyncBackoffForEndpointChange: jest.fn(),
+  releaseGuardianRecoveriesOnEndpointChange: jest.fn(),
   startTransactionProcessing: jest.fn(),
   resetMidenClient: jest.fn(),
   loadEndpointOverrides: jest.fn(),
@@ -25,6 +26,7 @@ _g.__mainTest = {
   burnerShieldEnabled: true,
   bridgeConfigListeners: [] as Array<() => void>,
   swSignCallback: jest.fn(async () => new Uint8Array([0xab, 0xcd])),
+  retrySwapPaybackVerification: jest.fn(async (_txId: string) => true),
   client: {
     importNoteBytes: jest.fn(),
     syncState: jest.fn(),
@@ -32,6 +34,14 @@ _g.__mainTest = {
     getInputNote: jest.fn()
   }
 };
+
+jest.mock('lib/miden/storage-health', () => {
+  const actual = jest.requireActual('lib/miden/storage-health');
+  return {
+    ...actual,
+    markWalletStorageUnavailable: jest.fn(actual.markWalletStorageUnavailable)
+  };
+});
 
 jest.mock('lib/miden/back/defaults', () => ({
   PublicError: jest.requireActual('lib/miden/back/public-error').PublicError,
@@ -63,6 +73,15 @@ jest.mock('./sync-manager', () => ({
   resetSyncBackoffForEndpointChange: () => (globalThis as any).__mainTest.resetSyncBackoffForEndpointChange()
 }));
 
+jest.mock('./guardian-recovery', () => ({
+  releaseGuardianRecoveriesOnEndpointChange: () =>
+    (globalThis as any).__mainTest.releaseGuardianRecoveriesOnEndpointChange()
+}));
+
+jest.mock('lib/miden/swap/payback-claim', () => ({
+  retrySwapPaybackVerification: (txId: string) => (globalThis as any).__mainTest.retrySwapPaybackVerification(txId)
+}));
+
 jest.mock('./transaction-processor', () => ({
   startTransactionProcessing: () => (globalThis as any).__mainTest.startTransactionProcessing(),
   // The reverse-IPC sign handler's fallback signer (issue #260, slice 5).
@@ -82,6 +101,7 @@ jest.mock('lib/miden/back/miden-client-proxy', () => {
   return {
     ...actual,
     markOpStarted: jest.fn(),
+    acknowledgeRecoveryImportStart: jest.fn(() => undefined),
     handleOffscreenStageEvent: jest.fn(),
     handleOffscreenSubmitGate: jest.fn(async () => ({ ok: true })),
     reloadOffscreenEndpointOverrides: jest.fn(async () => true)
@@ -914,9 +934,16 @@ describe('processRequest', () => {
     // just stopped pointing at. A fused SW that keeps them syncs once per 30 min against
     // the new endpoint and withholds the success that is the fuse's only exit (#777).
     expect(_g.__mainTest.resetSyncBackoffForEndpointChange).toHaveBeenCalledTimes(1);
+    expect(_g.__mainTest.releaseGuardianRecoveriesOnEndpointChange).toHaveBeenCalledTimes(1);
     // Before the client is replaced, so the next probe cannot be turned away by a
     // window the old node earned.
     expect(_g.__mainTest.resetSyncBackoffForEndpointChange.mock.invocationCallOrder[0]).toBeLessThan(
+      mockResetMidenClient.mock.invocationCallOrder[0]
+    );
+    expect(mockLoadEndpointOverrides.mock.invocationCallOrder[0]).toBeLessThan(
+      _g.__mainTest.releaseGuardianRecoveriesOnEndpointChange.mock.invocationCallOrder[0]
+    );
+    expect(_g.__mainTest.releaseGuardianRecoveriesOnEndpointChange.mock.invocationCallOrder[0]).toBeLessThan(
       mockResetMidenClient.mock.invocationCallOrder[0]
     );
   });
@@ -1035,6 +1062,44 @@ describe('processRequest', () => {
     expect(res.type).toBe(WalletMessageType.RetryDeadletteredNotesResponse);
     expect(res.requeued).toBe(2);
     expect(Actions.retryDeadletteredNotes).toHaveBeenCalledTimes(1);
+  });
+
+  it('RetrySwapPaybackVerificationRequest triggers forced sync only when applied and swallows sync failures', async () => {
+    const mockRetry = _g.__mainTest.retrySwapPaybackVerification as jest.Mock;
+    mockRetry.mockReset();
+    mockDoSync.mockClear();
+
+    mockRetry.mockResolvedValueOnce(true);
+    mockDoSync.mockRejectedValueOnce(new Error('sync busy'));
+    const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const appliedRes = await dispatch({
+        type: WalletMessageType.RetrySwapPaybackVerificationRequest,
+        transactionId: 'swap-1'
+      });
+      await Promise.resolve();
+      expect(appliedRes).toEqual({
+        type: WalletMessageType.RetrySwapPaybackVerificationResponse,
+        applied: true
+      });
+      expect(mockRetry).toHaveBeenCalledWith('swap-1');
+      expect(mockDoSync).toHaveBeenCalledWith(true);
+
+      mockDoSync.mockClear();
+      mockRetry.mockResolvedValueOnce(false);
+      const skippedRes = await dispatch({
+        type: WalletMessageType.RetrySwapPaybackVerificationRequest,
+        transactionId: 'swap-2'
+      });
+      expect(skippedRes).toEqual({
+        type: WalletMessageType.RetrySwapPaybackVerificationResponse,
+        applied: false
+      });
+      expect(mockRetry).toHaveBeenCalledWith('swap-2');
+      expect(mockDoSync).not.toHaveBeenCalled();
+    } finally {
+      warnSpy.mockRestore();
+    }
   });
 
   it('ExportNoteRequest returns base64-encoded export bytes', async () => {
@@ -2707,6 +2772,27 @@ describe('registerOffscreenSignHandler (reverse-IPC sign channel, issue #260 sli
     expect(_g.__mainTest.swSignCallback).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ['accepted', () => Promise.resolve({ ok: true }), true],
+    ['denied', () => Promise.resolve({ ok: false }), false],
+    ['invalid', () => Promise.resolve({ ok: true, generation: 'gen-secret' }), false],
+    ['rejected', () => Promise.reject(new Error('port closed')), false]
+  ] as const)('answers a %s recovery import acknowledgement', async (_name, reply, ok) => {
+    proxyMock.acknowledgeRecoveryImportStart.mockImplementationOnce(reply);
+    const sendResponse = jest.fn();
+
+    const ret = signListener()(
+      { target: 'sw', type: 'OFFSCREEN_OP_STARTED', op_id: 'op-import' },
+      ownSender,
+      sendResponse
+    );
+
+    expect(ret).toBe(true);
+    expect(proxyMock.markOpStarted).toHaveBeenCalledWith('op-import');
+    await flushMicro();
+    expect(sendResponse).toHaveBeenCalledWith({ ok });
+  });
+
   it('routes an OFFSCREEN_TELEMETRY_EVENT to the telemetry handler and returns false', async () => {
     // The offscreen document is the one realm that can neither install a page
     // transport nor be detected as the worker — it has a `window` and never
@@ -2750,7 +2836,14 @@ describe('registerOffscreenSignHandler (reverse-IPC sign channel, issue #260 sli
     });
 
     it('refuses an op-started signal from another extension, so a write deadline cannot be armed remotely', () => {
-      const ret = signListener()({ target: 'sw', type: 'OFFSCREEN_OP_STARTED', op_id: 'not-ours' }, foreign, jest.fn());
+      const sendResponse = jest.fn();
+      const ret = signListener()(
+        { target: 'sw', type: 'OFFSCREEN_OP_STARTED', op_id: 'not-ours' },
+        foreign,
+        sendResponse
+      );
+      expect(proxyMock.acknowledgeRecoveryImportStart).not.toHaveBeenCalled();
+      expect(sendResponse).not.toHaveBeenCalled();
 
       expect(ret).toBe(false);
       expect(proxyMock.markOpStarted).not.toHaveBeenCalled();
@@ -2869,7 +2962,10 @@ describe('registerOffscreenSignHandler (reverse-IPC sign channel, issue #260 sli
   });
 
   it('ignores an OFFSCREEN_OP_STARTED with a non-string op_id (no markOpStarted, no crash)', () => {
-    const ret = signListener()({ target: 'sw', type: 'OFFSCREEN_OP_STARTED' }, ownSender, jest.fn());
+    const sendResponse = jest.fn();
+    const ret = signListener()({ target: 'sw', type: 'OFFSCREEN_OP_STARTED' }, ownSender, sendResponse);
+    expect(proxyMock.acknowledgeRecoveryImportStart).not.toHaveBeenCalled();
+    expect(sendResponse).not.toHaveBeenCalled();
     expect(ret).toBe(false);
     expect(proxyMock.markOpStarted).not.toHaveBeenCalled();
   });
@@ -3248,6 +3344,80 @@ describe('offscreen recovery note retention', () => {
       if (sendMessage) Object.defineProperty(chrome.runtime, 'sendMessage', sendMessage);
       else Reflect.deleteProperty(chrome.runtime, 'sendMessage');
       await pending;
+    }
+  });
+
+  it('validates OFFSCREEN_STORAGE_FAILURE kind and phase strictly and drops raw IPC strings', async () => {
+    const storageHealth = await import('lib/miden/storage-health');
+    const spy = jest.mocked(storageHealth.markWalletStorageUnavailable);
+    spy.mockClear();
+    spy.mockResolvedValue(undefined);
+    try {
+      const reply1 = jest.fn();
+      expect(
+        capturedRuntimeListeners[0]!(
+          {
+            target: 'sw',
+            type: 'OFFSCREEN_STORAGE_FAILURE',
+            kind: 'quota',
+            phase: 'write',
+            errorName: 'QuotaExceededError mtst1aqsjql4cyylvpu2d2cwpxumpvvw5depe'
+          },
+          ownSender,
+          reply1
+        )
+      ).toBe(true);
+      await flushStorage();
+      expect(spy).toHaveBeenLastCalledWith('sdk_indexeddb_failure', undefined, {
+        site: 'sdk_on_failure',
+        kind: 'quota',
+        phase: 'write'
+      });
+      expect(reply1).toHaveBeenCalledWith(true);
+
+      const reply2 = jest.fn();
+      const rawSecret = '0x' + 'bb'.repeat(32);
+      expect(
+        capturedRuntimeListeners[0]!(
+          {
+            target: 'sw',
+            type: 'OFFSCREEN_STORAGE_FAILURE',
+            kind: `injected-${rawSecret}`,
+            phase: 'read',
+            errorName: rawSecret
+          },
+          ownSender,
+          reply2
+        )
+      ).toBe(true);
+      await flushStorage();
+      expect(spy).toHaveBeenLastCalledWith('sdk_indexeddb_failure', undefined, {
+        site: 'sdk_on_failure',
+        phase: 'read'
+      });
+      expect(JSON.stringify(spy.mock.calls)).not.toContain(rawSecret);
+      expect(reply2).toHaveBeenCalledWith(true);
+
+      spy.mockRejectedValueOnce(new Error('storage failure rejected'));
+      const reply3 = jest.fn();
+      expect(
+        capturedRuntimeListeners[0]!(
+          {
+            target: 'sw',
+            type: 'OFFSCREEN_STORAGE_FAILURE',
+            kind: 'io',
+            phase: 'commit'
+          },
+          ownSender,
+          reply3
+        )
+      ).toBe(true);
+      await flushStorage();
+      expect(reply3).toHaveBeenCalledWith(false);
+    } finally {
+      const actual = jest.requireActual<typeof import('lib/miden/storage-health')>('lib/miden/storage-health');
+      spy.mockImplementation(actual.markWalletStorageUnavailable);
+      spy.mockClear();
     }
   });
 });

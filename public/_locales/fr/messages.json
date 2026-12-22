@@ -7081,6 +7081,30 @@
     "message": "Réessayer le paiement",
     "englishSource": "Retry payout"
   },
+  "swapPaybackUnverifiedRetrying": {
+    "message": "Cet ordre est exécuté, mais le portefeuille n’a pas encore reçu le paiement. Il ne peut pas vérifier le paiement sur le réseau. Le portefeuille réessaie automatiquement.",
+    "englishSource": "This order is filled, but the wallet has not received the payout yet. It cannot verify the payout on the network. The wallet tries again automatically."
+  },
+  "swapPaybackUnverifiedStopped": {
+    "message": "Cet ordre a été exécuté, mais le portefeuille n’a pas pu recevoir le paiement. Il n’a pas pu vérifier le paiement sur le réseau, et les tentatives automatiques ont cessé. Réessayez.",
+    "englishSource": "This order is filled, but the wallet could not receive the payout. It could not verify the payout on the network, and the automatic retries stopped. Retry to try again."
+  },
+  "swapPaybackRestoreSearching": {
+    "message": "Cet ordre privé a été restauré à partir de votre sauvegarde. Le portefeuille recherche ses paiements sur le réseau et réessaie automatiquement. Un paiement qu’il trouve s’affiche comme un transfert à accepter.",
+    "englishSource": "This private order was restored from your backup. The wallet looks for its payouts on the network and tries again automatically. A payout it finds shows as a transfer to accept."
+  },
+  "swapPaybackSearchSearching": {
+    "message": "Cet ordre est exécuté, mais le portefeuille n’a pas encore reçu le paiement. Le portefeuille reçoit le paiement du réseau et réessaie automatiquement.",
+    "englishSource": "This order is filled, but the wallet has not received the payout yet. The wallet gets the payout from the network and tries again automatically."
+  },
+  "swapPaybackSearchStopped": {
+    "message": "Cet ordre a été exécuté, mais le portefeuille n’a pas pu recevoir le paiement du réseau, et les tentatives automatiques ont cessé. Réessayez.",
+    "englishSource": "This order is filled, but the wallet could not get the payout from the network, and the automatic retries stopped. Retry to try again."
+  },
+  "swapPaybackRestoreStopped": {
+    "message": "Cet ordre privé a été restauré à partir de votre sauvegarde. Le portefeuille n’a pas trouvé tous ses paiements sur le réseau, et les recherches automatiques se sont arrêtées. Réessayez de lancer une nouvelle recherche.",
+    "englishSource": "This private order was restored from your backup. The wallet did not find all of its payouts on the network, and the automatic searches stopped. Retry to search again."
+  },
   "swapReturnedAt": {
     "message": "Renvoyé · $time$",
     "englishSource": "Returned · $time$",
@@ -13737,6 +13761,22 @@
   "perpsNotificationChannelDescription": {
     "message": "Alertes confidentielles de marge et d’exécution d’ordres",
     "englishSource": "Privacy-preserving margin and order execution alerts"
+  },
+  "perpsUrgentNotificationChannelName": {
+    "message": "Alertes urgentes sur les positions",
+    "englishSource": "Urgent Position Alerts"
+  },
+  "perpsUrgentNotificationChannelDescription": {
+    "message": "Alertes urgentes concernant l’état de la marge et le risque imminent de liquidation",
+    "englishSource": "Urgent margin health and liquidation proximity alerts"
+  },
+  "priceNotificationChannelName": {
+    "message": "Alertes de prix",
+    "englishSource": "Price Alerts"
+  },
+  "priceNotificationChannelDescription": {
+    "message": "Seuils de prix des jetons et alertes de fluctuation",
+    "englishSource": "Token price threshold and movement alerts"
   },
   "perpsUnavailableNoEvmKey": {
     "message": "Perps est indisponible pour ce compte car il ne possède pas de clé EVM.",
