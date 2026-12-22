@@ -2998,7 +2998,9 @@ describe('guardian leaf records the submit crossing', () => {
 
     await generateTransaction(buildTx('near-intents-send', row) as never, signCallback, false, provider as never);
 
-    expect(service.createSendProposal).toHaveBeenCalledWith('deposit-address', 'f', 1n, NoteType.Public);
+    expect(service.createSendProposal).toHaveBeenCalledWith('deposit-address', 'f', 1n, NoteType.Public, {
+      selfExecuted: true
+    });
     expect(service.createCustomProposal).not.toHaveBeenCalled();
     expect(mockComplete.bridged).toHaveBeenCalledTimes(1);
     expect(mockComplete.send).not.toHaveBeenCalled();
