@@ -8,6 +8,7 @@ import {
 import { splitExecutedOutputNotes } from 'lib/miden/activity/fee-notes';
 
 import {
+  cacheGuardianExecutionDisabled,
   clearGuardianExecutionCache,
   extractConsumeMetadataFromProposalNotes,
   extractNoteB64FromNoteFileBytes,
@@ -313,18 +314,13 @@ describe('in-doubt and not-found classifiers', () => {
     expect(isGuardianExecutionNotFound({ code: 'execution_conflict' })).toBe(false);
     expect(
       isConclusiveGuardianExecutionRefusal(
-        new GuardianExecutionRefusedError({
-          code: 'execution_not_enabled',
-          message: 'disabled',
-          retryable: false,
-          retryAfterSecs: null,
-          blockingProposalId: null,
-          cause: new GuardianHttpError(
+        GuardianExecutionRefusedError.fromGuardian(
+          new GuardianHttpError(
             403,
             'Forbidden',
-            JSON.stringify({ code: 'GUARDIAN_EXECUTION_NOT_ENABLED', message: 'disabled', meta: { retryable: false } })
+            JSON.stringify({ code: 'GUARDIAN_PROVING_UNAVAILABLE', message: 'disabled', meta: { retryable: false } })
           )
-        })
+        )
       )
     ).toBe(true);
     expect(
@@ -362,7 +358,7 @@ describe('in-doubt and not-found classifiers', () => {
     expect(
       isConclusiveGuardianExecutionRefusal(
         new GuardianExecutionRefusedError({
-          code: 'execution_not_enabled',
+          code: 'GUARDIAN_PROVING_UNAVAILABLE',
           message: 'missing cause',
           retryable: false,
           retryAfterSecs: null,
@@ -896,18 +892,13 @@ describe('MultisigService.executeViaGuardian', () => {
     const lockResults = lockMock.mock.results;
     await expect(lockResults[lockResults.length - 1]!.value).rejects.toBe(trap);
 
-    const refused = new GuardianExecutionRefusedError({
-      code: 'execution_not_enabled',
-      message: 'disabled',
-      retryable: false,
-      retryAfterSecs: null,
-      blockingProposalId: null,
-      cause: new GuardianHttpError(
-        403,
-        'Forbidden',
-        JSON.stringify({ code: 'GUARDIAN_EXECUTION_NOT_ENABLED', message: 'disabled', meta: { retryable: false } })
+    const refused = GuardianExecutionRefusedError.fromGuardian(
+      new GuardianHttpError(
+        503,
+        'Service Unavailable',
+        JSON.stringify({ code: 'GUARDIAN_PROVING_UNAVAILABLE', message: 'disabled', meta: { retryable: false } })
       )
-    });
+    );
     const svc = makeService({
       requestGuardianExecution: jest.fn(async () => {
         throw refused;
@@ -917,6 +908,68 @@ describe('MultisigService.executeViaGuardian', () => {
     await expect(svc.service.executeViaGuardian(makeProposal('p2id'))).rejects.toBe(refused);
     expect(svc.service.executionMode).toBe('self_executed');
     expect((svc.multisig as unknown as { executionMode: string }).executionMode).toBe('self_executed');
+  });
+
+  it('preserves GuardianExecutionFailedError and GuardianExecutionInDoubtError when rollback or evidence extraction traps', async () => {
+    const trap = new WebAssembly.RuntimeError('unreachable');
+    const retireCaught = jest.requireMock('../sdk/miden-client').retireWasmClientForCaughtTrap as jest.Mock;
+    const retireUnheld = jest.requireMock('../sdk/miden-client').retireWasmClientForUnheldTrap as jest.Mock;
+    retireCaught.mockClear();
+    retireUnheld.mockClear();
+    mockTransactionSummaryDeserialize.mockImplementationOnce(() => {
+      throw trap;
+    });
+
+    const failedSvc = makeService({
+      waitForGuardianExecution: jest.fn(async () => ({ proposalId: '0xabc', state: 'failed', attempt: 1 })),
+      pendingExecutionTransactionId: jest.fn(async () => '0xpendingtx'),
+      discardFailedExecution: jest.fn(async () => {
+        throw trap;
+      })
+    });
+    const failedErr = await failedSvc.service.executeViaGuardian(makeProposal('p2id')).catch(error => error);
+    expect(failedErr).toBeInstanceOf(GuardianExecutionFailedError);
+    expect(failedErr.rolledBack).toBe(false);
+    expect(retireCaught.mock.calls.length + retireUnheld.mock.calls.length).toBeGreaterThan(0);
+
+    const noAttemptSvc = makeService({
+      waitForGuardianExecution: jest.fn(async () => ({ proposalId: '0xabc', state: 'failed', attempt: null })),
+      pendingExecutionTransactionId: jest.fn(async () => null)
+    });
+    const noAttemptErr = await noAttemptSvc.service.executeViaGuardian(makeProposal('p2id')).catch(error => error);
+    expect(noAttemptErr).toBeInstanceOf(GuardianExecutionFailedError);
+    expect(noAttemptErr.rolledBack).toBe(false);
+
+    const staleAttemptSvc = makeService({
+      requestGuardianExecution: jest.fn(async () => ({ proposalId: '0xabc', state: 'queued', attempt: 2 })),
+      waitForGuardianExecution: jest.fn(async () => ({ proposalId: '0xabc', state: 'failed', attempt: 1 })),
+      pendingExecutionTransactionId: jest.fn(async () => null)
+    });
+    const staleAttemptErr = await staleAttemptSvc.service
+      .executeViaGuardian(makeProposal('p2id'))
+      .catch(error => error);
+    expect(staleAttemptErr).toBeInstanceOf(GuardianExecutionFailedError);
+    expect(staleAttemptErr.rolledBack).toBe(false);
+  });
+
+  it('does not let an in-flight getStatus overwrite clearGuardianExecutionCache or cacheGuardianExecutionDisabled', async () => {
+    clearGuardianExecutionCache();
+    let resolveStatus!: (status: { version: string; execution: { enabled: boolean } }) => void;
+    const getStatus = jest.fn(
+      () =>
+        new Promise<{ version: string; execution: { enabled: boolean } }>(resolve => {
+          resolveStatus = resolve;
+        })
+    );
+    const probe = fetchGuardianExecutionEnabled({ getStatus } as never, 'https://g.example', { nowMs: 1_000 });
+    cacheGuardianExecutionDisabled('https://g.example', 1_000);
+    resolveStatus({ version: '0.22.0', execution: { enabled: true } });
+    await expect(probe).resolves.toBe(true);
+    await expect(
+      fetchGuardianExecutionEnabled({ getStatus } as never, 'https://g.example', { nowMs: 2_000 })
+    ).resolves.toBe(false);
+    expect(getStatus).toHaveBeenCalledTimes(1);
+    clearGuardianExecutionCache();
   });
 
   it('aborts promptly with GuardianExecutionInDoubtError without reusing evicted multisig or deadlocking discardFailedExecution', async () => {

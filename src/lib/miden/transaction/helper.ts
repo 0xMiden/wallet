@@ -213,6 +213,8 @@ export const updateTransactionStatus = async <K extends keyof ITransaction>(
     // run; only their own writers change these (#1081).
     const storedEvidence = t.submitEvidence;
     const storedNeverCommittedAt = t.neverCommittedAt;
+    const storedNoteDelivery = t.noteDelivery;
+    const storedDisplayMessage = t.displayMessage;
     // A swap's order note bytes come only from the crossing of the attempt that ran (`recordCrossing`), and the
     // forwarded pick-time `extraInputs` has none, or an older attempt's. The stored bytes always win, because the
     // solver post reads only these bytes.
@@ -228,6 +230,11 @@ export const updateTransactionStatus = async <K extends keyof ITransaction>(
     else t.submitEvidence = storedEvidence;
     if (storedNeverCommittedAt === undefined) delete t.neverCommittedAt;
     else t.neverCommittedAt = storedNeverCommittedAt;
+    if (storedNoteDelivery === 'confirmed') {
+      t.noteDelivery = 'confirmed';
+      delete t.delegatedNoteFileBytes;
+      if (storedDisplayMessage !== undefined) t.displayMessage = storedDisplayMessage;
+    }
     t.status = status;
     // Stamp the terminal stage on success. `setTransactionStage` refuses writes
     // once a row is terminal, so the trailing setTransactionStage(id,'complete')

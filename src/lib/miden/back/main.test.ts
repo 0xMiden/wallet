@@ -1109,6 +1109,7 @@ describe('processRequest', () => {
       initiatedAt: 1,
       displayIcon: ICON_BY_TYPE.send,
       outputNoteIds: ['0xNoteABC'],
+      noteDelivery: 'undelivered',
       delegatedNoteFileBytes: noteBytes
     } as ITransaction);
 
@@ -1142,6 +1143,7 @@ describe('processRequest', () => {
       initiatedAt: 1,
       displayIcon: ICON_BY_TYPE.send,
       outputNoteIds: ['0xNoteMulti1', '0xNoteMulti2'],
+      noteDelivery: 'undelivered',
       delegatedNoteFileBytes: new Uint8Array([4, 5, 6])
     } as ITransaction);
     try {
@@ -1164,6 +1166,7 @@ describe('processRequest', () => {
       initiatedAt: 1,
       displayIcon: ICON_BY_TYPE.send,
       outputNoteIds: ['0xNoteDEF'],
+      noteDelivery: 'undelivered',
       delegatedNoteFileBytes: new Uint8Array([1, 2, 3])
     } as ITransaction);
     try {
@@ -1187,6 +1190,7 @@ describe('processRequest', () => {
       initiatedAt: 1,
       displayIcon: ICON_BY_TYPE.send,
       outputNoteIds: ['0xNoteTRAP'],
+      noteDelivery: 'undelivered',
       delegatedNoteFileBytes: new Uint8Array([7, 8, 9])
     } as ITransaction);
     try {

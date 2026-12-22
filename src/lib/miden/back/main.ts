@@ -1244,6 +1244,8 @@ async function processRequest(req: WalletRequest, _port: Runtime.Port): Promise<
         rethrowTrapOrKill(exportError);
         const targetNoteId = normalizedCommitment(req.noteId);
         const fallbackRow = await Repo.transactions
+          .where('noteDelivery')
+          .anyOf(['pending', 'relayed', 'undelivered'])
           .filter(
             tx =>
               tx.delegatedNoteFileBytes instanceof Uint8Array &&

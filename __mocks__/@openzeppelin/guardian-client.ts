@@ -4,6 +4,11 @@
  * ESM package pulled in transitively by guardian/signer.ts and guardian/digest.ts.
  */
 
+import {
+  GUARDIAN_ERROR_CODES,
+  normalizeGuardianErrorCode
+} from '../../node_modules/@openzeppelin/guardian-client/dist/error-codes.js';
+
 export class GuardianHttpClient {
   constructor(..._args: unknown[]) {}
   setSigner = jest.fn();
@@ -15,11 +20,6 @@ export class GuardianHttpClient {
   // server's answer for an unknown key commitment.
   lookupAccountByKeyCommitment = jest.fn(async () => ({ accounts: [] }));
 }
-
-import {
-  GUARDIAN_ERROR_CODES,
-  normalizeGuardianErrorCode
-} from '../../node_modules/@openzeppelin/guardian-client/dist/error-codes.js';
 
 export class GuardianHttpError extends Error {
   readonly status: number;
@@ -60,6 +60,10 @@ export class GuardianHttpError extends Error {
   }
   isRetryable(): boolean {
     return this.meta?.retryable ?? this.status === 429;
+  }
+  retryAfterSecs(): number | undefined {
+    const raw = this.meta?.retry_after_secs;
+    return typeof raw === 'number' && Number.isFinite(raw) ? raw : undefined;
   }
 }
 

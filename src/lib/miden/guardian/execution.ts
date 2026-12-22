@@ -53,17 +53,23 @@ type ExecutionCacheEntry = {
 };
 
 const executionCapabilityCache = new Map<string, ExecutionCacheEntry>();
+const disabledOverrideVersions = new Map<string, number>();
+let executionCacheGeneration = 0;
 
 function normalizeEndpointKey(endpoint: string): string {
   return endpoint.trim().replace(/\/+$/, '').toLowerCase();
 }
 
 export function clearGuardianExecutionCache(): void {
+  executionCacheGeneration += 1;
+  disabledOverrideVersions.clear();
   executionCapabilityCache.clear();
 }
 
 export function cacheGuardianExecutionDisabled(endpoint: string, nowMs = Date.now()): void {
-  executionCapabilityCache.set(normalizeEndpointKey(endpoint), {
+  const key = normalizeEndpointKey(endpoint);
+  disabledOverrideVersions.set(key, (disabledOverrideVersions.get(key) ?? 0) + 1);
+  executionCapabilityCache.set(key, {
     enabled: false,
     expiresAt: nowMs + GUARDIAN_EXECUTION_CACHE_TTL_MS
   });
@@ -105,6 +111,8 @@ export async function fetchGuardianExecutionEnabled(
       return cached.enabled;
     }
   }
+  const clearGen = executionCacheGeneration;
+  const overrideGen = disabledOverrideVersions.get(key) ?? 0;
   try {
     const status = await withTimeout(
       guardian.getStatus(),
@@ -112,16 +120,20 @@ export async function fetchGuardianExecutionEnabled(
       'Guardian status capability check'
     );
     const enabled = isGuardianExecutionStatusEnabled(status);
-    executionCapabilityCache.set(key, {
-      enabled,
-      expiresAt: now + GUARDIAN_EXECUTION_CACHE_TTL_MS
-    });
+    if (clearGen === executionCacheGeneration && overrideGen === (disabledOverrideVersions.get(key) ?? 0)) {
+      executionCapabilityCache.set(key, {
+        enabled,
+        expiresAt: now + GUARDIAN_EXECUTION_CACHE_TTL_MS
+      });
+    }
     return enabled;
   } catch {
-    executionCapabilityCache.set(key, {
-      enabled: false,
-      expiresAt: now + GUARDIAN_EXECUTION_FAILURE_CACHE_TTL_MS
-    });
+    if (clearGen === executionCacheGeneration && overrideGen === (disabledOverrideVersions.get(key) ?? 0)) {
+      executionCapabilityCache.set(key, {
+        enabled: false,
+        expiresAt: now + GUARDIAN_EXECUTION_FAILURE_CACHE_TTL_MS
+      });
+    }
     return false;
   }
 }
@@ -218,19 +230,20 @@ export function retireTrapForCurrentContext(error: unknown): void {
 export function isGuardianExecutionNotEnabled(error: unknown): boolean {
   if (error instanceof GuardianExecutionRefusedError) {
     return (
-      error.code === 'execution_not_enabled' ||
-      error.code === 'GUARDIAN_EXECUTION_NOT_ENABLED' ||
-      (error.cause instanceof GuardianHttpError && error.cause.rawCode === 'GUARDIAN_EXECUTION_NOT_ENABLED')
+      error.code === 'proving_unavailable' ||
+      error.code === 'GUARDIAN_PROVING_UNAVAILABLE' ||
+      (error.cause instanceof GuardianHttpError &&
+        (error.cause.code === 'proving_unavailable' || error.cause.rawCode === 'GUARDIAN_PROVING_UNAVAILABLE'))
     );
   }
   if (error instanceof GuardianHttpError) {
-    return error.rawCode === 'GUARDIAN_EXECUTION_NOT_ENABLED';
+    return error.code === 'proving_unavailable' || error.rawCode === 'GUARDIAN_PROVING_UNAVAILABLE';
   }
   return (
     typeof error === 'object' &&
     error !== null &&
-    (('code' in error && (error.code === 'execution_not_enabled' || error.code === 'GUARDIAN_EXECUTION_NOT_ENABLED')) ||
-      ('rawCode' in error && error.rawCode === 'GUARDIAN_EXECUTION_NOT_ENABLED'))
+    (('code' in error && (error.code === 'proving_unavailable' || error.code === 'GUARDIAN_PROVING_UNAVAILABLE')) ||
+      ('rawCode' in error && error.rawCode === 'GUARDIAN_PROVING_UNAVAILABLE'))
   );
 }
 

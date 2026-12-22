@@ -2306,18 +2306,28 @@ export class MidenClientInterface {
   async relayPrivateNoteB64(noteB64: string, to: string, assertLive?: () => void): Promise<Uint8Array> {
     assertLive?.();
     let note: Note | undefined;
+    let noteId: ReturnType<Note['id']> | undefined;
     let inputNote: InputNote | undefined;
     let noteFile: NoteFile | undefined;
     let inclusionProof: NoteInclusionProof | undefined;
     let skipFree = false;
     try {
       note = Note.deserialize(new Uint8Array(Buffer.from(noteB64, 'base64')));
-      const noteId = note.id();
+      noteId = note.id();
       const expectedId = noteId.toString();
       const rpc = new RpcClient(new Endpoint(getEffectiveRpcUrl()));
+      const rawLookup = rpc.getNotesById([noteId]);
+      void rawLookup.then(
+        () => {
+          if (!skipFree) rpc.free?.();
+        },
+        () => {
+          if (!skipFree) rpc.free?.();
+        }
+      );
       let fetched;
       try {
-        fetched = await withRpcTimeout(() => rpc.getNotesById([noteId]), 'relayDelegatedPrivateNote', {
+        fetched = await withRpcTimeout(() => rawLookup, 'relayDelegatedPrivateNote', {
           retries: 0
         });
       } catch (rpcError) {
@@ -2347,6 +2357,7 @@ export class MidenClientInterface {
         noteFile?.free?.();
         inputNote?.free?.();
         inclusionProof?.free?.();
+        noteId?.free?.();
         note?.free?.();
       }
     }

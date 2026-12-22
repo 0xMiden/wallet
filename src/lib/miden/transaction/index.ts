@@ -6386,6 +6386,16 @@ const generateGuardianTransaction = async (
         let noteExportError: unknown;
         let hasNoteExportError = false;
         let delegatedOutputNotes: string[] | undefined;
+        if (isPrivateSend && noteId) {
+          try {
+            await recordNoteDelivery(sendTx.id, 'pending', {
+              ...(txId ? { transactionId: txId } : {}),
+              outputNoteIds: executed.outputNoteIds
+            });
+          } catch (error) {
+            console.warn('Could not record pending Guardian note delivery', { txId: sendTx.id, noteId, error });
+          }
+        }
         if (noteId && typeof service.exportP2idNoteToBytes === 'function') {
           try {
             noteFileBytes = isPrivateSend
@@ -6545,9 +6555,23 @@ const generateGuardianTransaction = async (
       }
       if (isGuardianExecutionInDoubt(error)) {
         recordLeftCandidate(transaction, service, proposalResult, proposalStamps, transaction.attemptId);
+        if (transaction.attemptId !== undefined) {
+          await recordKeptCandidate(
+            transaction.id,
+            attemptContextOf(transaction, proposalResult.nonce),
+            isKilledPipeline(error) ? 'kill' : 'error-text'
+          );
+        }
       } else if (error instanceof GuardianExecutionFailedError) {
         if (!error.rolledBack) {
           recordLeftCandidate(transaction, service, proposalResult, proposalStamps, transaction.attemptId);
+          if (transaction.attemptId !== undefined) {
+            await recordKeptCandidate(
+              transaction.id,
+              attemptContextOf(transaction, proposalResult.nonce),
+              isKilledPipeline(error) ? 'kill' : 'error-text'
+            );
+          }
         } else {
           try {
             await forgetPersistedCandidate(transaction, proposalResult.nonce);

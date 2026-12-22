@@ -7,6 +7,7 @@
  */
 
 import type { TransactionRequest } from '@miden-sdk/miden-sdk/lazy';
+import { GuardianHttpError } from '@openzeppelin/guardian-client';
 
 export const requestBoundBlockNum = jest.fn((request: TransactionRequest): number | undefined => {
   const authArg = request.authArg();
@@ -83,7 +84,7 @@ export class GuardianHttpClient {
   getStatus = jest.fn();
 }
 
-export { GuardianHttpError } from '@openzeppelin/guardian-client';
+export { GuardianHttpError };
 
 export class GuardianExecutionInDoubtError extends Error {
   readonly proposalId: string;
@@ -119,6 +120,20 @@ export class GuardianExecutionRefusedError extends Error {
     this.retryable = details.retryable;
     this.retryAfterSecs = details.retryAfterSecs;
     this.blockingProposalId = details.blockingProposalId;
+  }
+  static fromGuardian(error: unknown): unknown {
+    if (!(error instanceof GuardianHttpError) || error.rawCode === null) {
+      return error;
+    }
+    const blocking = error.meta?.blocking_proposal_id;
+    return new GuardianExecutionRefusedError({
+      code: error.rawCode,
+      message: error.userMessage ?? error.message,
+      retryable: error.isRetryable(),
+      retryAfterSecs: error.retryAfterSecs() ?? null,
+      blockingProposalId: typeof blocking === 'string' ? blocking : null,
+      cause: error
+    });
   }
 }
 
