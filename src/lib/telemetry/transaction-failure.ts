@@ -1016,16 +1016,8 @@ export function submitRejectedNodeError(error: unknown): (typeof SUBMIT_NODE_ERR
   return prefix.kind === 'submit_refusal' ? prefix.parsed.node : undefined;
 }
 
-function submitRefusalIdentity(
-  parsed: ParsedSubmitRefusal,
-  failure: TransactionFailure,
-  includeProofWait = true
-): string {
-  const identity = `${coined('submit_rejected')}; endpoint ${parsed.endpoint}; grpc ${parsed.status}; node ${parsed.node}`;
-  // Only an expiry has a window to measure the wait against; a prior refusal omits it because the verdict appends one.
-  return includeProofWait && parsed.node === 'expired'
-    ? `${identity}; proof wait ${proofWaitBucket(failure.proofWaitBlocks, failure.expiryWindowBlocks)}`
-    : identity;
+function submitRefusalIdentity(parsed: ParsedSubmitRefusal): string {
+  return `${coined('submit_rejected')}; endpoint ${parsed.endpoint}; grpc ${parsed.status}; node ${parsed.node}`;
 }
 
 function priorIdentity(failure: TransactionFailure): string {
@@ -1051,13 +1043,10 @@ function priorIdentity(failure: TransactionFailure): string {
   ) {
     return `${coined('submit_outcome_unknown')}; endpoint ${context.endpoint}; grpc ${context.status}; app hidden during submit ${context.hidden}; submit leg ${context.leg}`;
   }
-  return failureIdentity({ type: failure.type, stage: failure.stage, error: failure.priorError }, false);
+  return failureIdentity({ type: failure.type, stage: failure.stage, error: failure.priorError });
 }
 
-function resolveFailureIdentity(
-  failure: TransactionFailure,
-  includeProofWait = true
-): {
+function resolveFailureIdentity(failure: TransactionFailure): {
   identity: string;
   parsedRefusal?: ParsedSubmitRefusal;
 } {
@@ -1068,10 +1057,7 @@ function resolveFailureIdentity(
     return { identity: submitOutcomeIdentity(error, failure.hiddenDuringSubmit, failure.submitLegMs) };
   }
   if (prefix.kind === 'submit_refusal') {
-    return {
-      identity: submitRefusalIdentity(prefix.parsed, failure, includeProofWait),
-      parsedRefusal: prefix.parsed
-    };
+    return { identity: submitRefusalIdentity(prefix.parsed), parsedRefusal: prefix.parsed };
   }
   if (prefix.protocol !== undefined) return { identity: prefix.protocol };
   const message = typeof error === 'string' ? error : error instanceof Error ? error.message : '';
@@ -1093,8 +1079,8 @@ function resolveFailureIdentity(
   };
 }
 
-function failureIdentity(failure: TransactionFailure, includeProofWait = true): string {
-  return resolveFailureIdentity(failure, includeProofWait).identity;
+function failureIdentity(failure: TransactionFailure): string {
+  return resolveFailureIdentity(failure).identity;
 }
 
 // Every value the report's text interpolates, each of which crash scrubbing reads as one non-wordlist word where it
@@ -1289,8 +1275,12 @@ export function reportTransactionFailure(failure: TransactionFailure): void {
     let identity: string;
     if (reason === undefined) {
       const resolved = resolveFailureIdentity(failure);
-      identity = resolved.identity;
       parsedRefusal = resolved.parsedRefusal;
+      // Only an expiry has a window to measure the wait against; keep this out of submitRefusalIdentity so a prior refusal cannot nest a second clause.
+      identity =
+        parsedRefusal?.node === 'expired'
+          ? `${resolved.identity}; proof wait ${proofWaitBucket(failure.proofWaitBlocks, failure.expiryWindowBlocks)}`
+          : resolved.identity;
     } else if (reason === 'never_committed' && failure.neverCommittedRule !== undefined) {
       identity =
         `${reason}; rule ${(reportedNeverCommittedRule = diagnostic<string>(failure.neverCommittedRule, NEVER_COMMITTED_RULES, 'other'))}` +
