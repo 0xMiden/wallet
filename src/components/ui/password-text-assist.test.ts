@@ -17,7 +17,6 @@
 
 import fs from 'fs';
 import path from 'path';
-
 import ts from 'typescript';
 
 const SRC = path.resolve(__dirname, '../..');
@@ -117,7 +116,7 @@ const findConstInitializer = (name: string, fromNode: ts.Node): ts.Expression | 
   return undefined;
 };
 
-const collectTypeValues = (expression: ts.Expression, values: Set<string>, visited: Set<string>): void => {
+const collectTypeValues = (expression: ts.Expression, values: Set<string>, visited: Set<ts.Expression>): void => {
   const value = unwrap(expression);
   if (ts.isStringLiteral(value) || ts.isNoSubstitutionTemplateLiteral(value)) {
     values.add(value.text);
@@ -129,11 +128,10 @@ const collectTypeValues = (expression: ts.Expression, values: Set<string>, visit
     return;
   }
   if (ts.isIdentifier(value)) {
-    if (visited.has(value.text)) return;
     const initializer = findConstInitializer(value.text, value);
-    if (!initializer) return;
+    if (!initializer || visited.has(initializer)) return;
     const nextVisited = new Set(visited);
-    nextVisited.add(value.text);
+    nextVisited.add(initializer);
     collectTypeValues(initializer, values, nextVisited);
   }
 };
@@ -248,6 +246,11 @@ describe('password text-assist guard self-tests', () => {
     [
       'local const indirection',
       `const inputType = show ? 'text' : 'password'; const view = <input type={inputType} />;`,
+      ['input']
+    ],
+    [
+      'shadowed const indirection chain',
+      `const a = 'text'; function Outer() { const b = show ? a : 'password'; function Inner() { const a = b; return <input type={a} />; } }`,
       ['input']
     ],
     [
