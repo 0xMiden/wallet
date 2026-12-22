@@ -16,22 +16,17 @@ import { midenClientProxy } from '../back/miden-client-proxy';
 import { isSyncFused, noteProbeFailure, noteSyncSuccess, type SyncFuseKey } from '../front/sync-fuse';
 import { assertWasmHoldCurrent, withWasmClientLock, type WasmClientLockOptions } from '../sdk/miden-client';
 import { readPrivateOrderPaybacks, type RebuiltPrivatePayback } from '../sdk/pswap-order-note';
+import { isAlreadyConsumedError } from '../sdk/sdk-error-code';
 import { WASM_LOCK_SYNC_WATCHDOG_MS } from '../sdk/wasm-client-poison';
+import { WalletStorageUnavailableError } from '../storage-health';
 
 /**
  * The paybacks of private orders restored from the encrypted backup (rows with `restoredFromBackup`).
  *
- * A private order has private paybacks, and the node holds no body of them. On the device that placed the order the
- * SDK rebuilds each payback from its stored order note. An install restored from the backup has no SDK lineage for
- * the order, so nothing rebuilds them there, and the payout cannot be claimed. The backup keeps the order note bytes
- * (`ISwapExtraInputs.orderNoteBytes`), and the node keeps each payback's metadata, attachment and inclusion proof:
- * `readPrivateOrderPaybacks` rebuilds the paybacks from the two and accepts only those whose id is the id on chain.
- *
  * Each pass searches at most {@link RECOVERED_PAYBACK_ORDERS_PER_PASS} restored orders and imports the paybacks it
  * finds into the store as Committed notes. The order is not this install's (`localSwapOrders` leaves restored rows
  * out), so a payback is a peer's (`isPeerSwapPayback`): it is listed for a manual Accept, never claimed unattended.
- * The search stops when the paybacks pay the requested amount; it is repeated with a backoff while the order can still
- * be filled, up to {@link RECOVERED_PAYBACK_MAX_ATTEMPTS} times, and the receipt's Retry starts it again.
+ * Importing requires an unlocked vault because incoming note bytes are retained in the wallet recovery journal.
  */
 
 const FUSE_KEY: SyncFuseKey = 'swap-payback-recover';
@@ -41,7 +36,7 @@ const LOCK_OPTIONS: WasmClientLockOptions = {
   queueKind: 'note-refresh'
 };
 
-/** The most searches of one order before the automatic search stops. */
+/** The most searches of one order with partial fills or failures before the automatic search stops. */
 export const RECOVERED_PAYBACK_MAX_ATTEMPTS = 20;
 /** The first wait after a search that did not finish. Each search in sequence doubles it. */
 export const RECOVERED_PAYBACK_BACKOFF_BASE_MS = 2 * 60_000;
@@ -55,16 +50,19 @@ export const RECOVERED_PAYBACK_PASS_INTERVAL_MS = 60_000;
 let lastPassAtMs: number | null = null;
 let lastPassScope: string | null = null;
 let manualRetryPending = false;
+const priorityTxIds = new Set<string>();
 let passInFlight = false;
 
-export function allowImmediateRecoveredPaybackPass(): void {
+export function allowImmediateRecoveredPaybackPass(txId?: string): void {
   manualRetryPending = true;
+  if (txId) priorityTxIds.add(txId);
 }
 
 export function __resetRecoveredPaybacksForTests(): void {
   lastPassAtMs = null;
   lastPassScope = null;
   manualRetryPending = false;
+  priorityTxIds.clear();
   passInFlight = false;
 }
 
@@ -106,8 +104,7 @@ export type RecoveredPaybackSearch =
   | { kind: 'open' }
   | {
       kind: 'paybacks';
-      importedNoteIds: string[];
-      importedAmounts?: Record<string, string>;
+      importedAmounts: Record<string, string>;
       paid: bigint;
       requestedAmount: bigint;
       listingComplete: boolean;
@@ -118,23 +115,14 @@ export type RecoveredPaybackSearch =
   | {
       kind: 'failed';
       error: string;
-      importedNoteIds?: string[];
       importedAmounts?: Record<string, string>;
     };
 
-function mergeImported(
+function mergeImportedAmounts(
   previous: ISwapRecoveredPaybacks | undefined,
-  ids: readonly string[] | undefined,
   amounts: Readonly<Record<string, string>> | undefined
-): { importedNoteIds: string[]; importedAmounts?: Record<string, string> } {
-  const importedNoteIds = new Set(previous?.importedNoteIds ?? []);
-  if (ids) for (const noteId of ids) importedNoteIds.add(noteId);
-  const hasAmounts = previous?.importedAmounts !== undefined || amounts !== undefined;
-  const importedAmounts = hasAmounts ? { ...(previous?.importedAmounts ?? {}), ...(amounts ?? {}) } : undefined;
-  return {
-    importedNoteIds: [...importedNoteIds],
-    ...(importedAmounts !== undefined ? { importedAmounts } : {})
-  };
+): Record<string, string> {
+  return { ...(previous?.importedAmounts ?? {}), ...(amounts ?? {}) };
 }
 
 /** The state after one search of the order. */
@@ -143,10 +131,10 @@ export function nextRecoveredPaybacks(
   search: Exclude<RecoveredPaybackSearch, { kind: 'skipped' }>,
   nowMs: number
 ): ISwapRecoveredPaybacks {
-  const imported =
+  const importedAmounts =
     search.kind === 'paybacks' || search.kind === 'failed'
-      ? mergeImported(previous, search.importedNoteIds, search.importedAmounts)
-      : mergeImported(previous, undefined, undefined);
+      ? mergeImportedAmounts(previous, search.importedAmounts)
+      : mergeImportedAmounts(previous, undefined);
   let scannedThroughBlock = previous?.scannedThroughBlock;
   let scannedCursorNoteId = previous?.scannedCursorNoteId;
   if (search.kind === 'paybacks' && search.scannedThroughBlock !== undefined) {
@@ -162,8 +150,7 @@ export function nextRecoveredPaybacks(
     }
   }
   const base = {
-    importedNoteIds: imported.importedNoteIds,
-    ...(imported.importedAmounts !== undefined ? { importedAmounts: imported.importedAmounts } : {}),
+    importedAmounts,
     ...(scannedThroughBlock !== undefined ? { scannedThroughBlock } : {}),
     ...(scannedCursorNoteId !== undefined ? { scannedCursorNoteId } : {})
   };
@@ -172,7 +159,6 @@ export function nextRecoveredPaybacks(
     search.kind === 'absent' ||
     (search.kind === 'paybacks' && search.listingComplete && search.paid >= search.requestedAmount);
   if (finished) return { ...base, attempts: previous?.attempts ?? 0, nextAttemptAtMs: nowMs, finishedAtMs: nowMs };
-  const attempts = (previous?.attempts ?? 0) + 1;
   const lastOutcome: RecoveredPaybackOutcome =
     search.kind === 'open'
       ? 'open'
@@ -191,8 +177,11 @@ export function nextRecoveredPaybacks(
         : search.kind === 'paybacks'
           ? search.listingError
           : undefined;
-  // Keep polling open and clean no-paybacks orders at max backoff so a fill arriving later is still recovered.
+  // Decouple idle open/no-paybacks polling from the partial/failed exhaustion budget so a fill arriving after days
+  // of waiting still receives the full retry allowance.
   const canExhaust = lastOutcome === 'partial' || lastOutcome === 'failed';
+  const prevWasIdle = previous?.lastOutcome === 'open' || previous?.lastOutcome === 'no-paybacks';
+  const attempts = canExhaust && prevWasIdle ? 1 : (previous?.attempts ?? 0) + 1;
   return {
     ...base,
     lastOutcome,
@@ -234,13 +223,11 @@ async function writeRecoveredPaybacks(
     }
     const current = tx.extraInputs?.recoveredPaybacks;
     if (!sameSnapshot(current, expectedPrevious)) return false;
-    const merged = mergeImported(current, next.importedNoteIds, next.importedAmounts);
     tx.extraInputs = {
       ...tx.extraInputs,
       recoveredPaybacks: {
         ...next,
-        importedNoteIds: merged.importedNoteIds,
-        ...(merged.importedAmounts !== undefined ? { importedAmounts: merged.importedAmounts } : {})
+        importedAmounts: mergeImportedAmounts(current, next.importedAmounts)
       }
     };
     wrote = true;
@@ -249,43 +236,63 @@ async function writeRecoveredPaybacks(
   return wrote;
 }
 
-/** Imports `paybacks` into the store in one bounded hold, preserving partial successes if a later import fails. */
+/** Imports `paybacks` into the store in one bounded hold, preserving partial successes and skipping locked/storage refusals. */
 async function importPaybacks(
   paybacks: readonly RebuiltPrivatePayback[],
   scope: string,
-  readOn: string
-): Promise<{ skipped: boolean; ids: string[]; amounts: Record<string, string>; error?: string }> {
-  if (paybacks.length === 0) return { skipped: false, ids: [], amounts: {} };
-  if (isSyncFused(FUSE_KEY) || cacheScope() !== scope || getEffectiveRpcUrl() !== readOn) {
-    return { skipped: true, ids: [], amounts: {} };
+  readOn: string,
+  canImport?: () => boolean
+): Promise<{ skipped: boolean; amounts: Record<string, string>; importedIds: string[]; error?: string }> {
+  if (paybacks.length === 0) return { skipped: false, amounts: {}, importedIds: [] };
+  if (
+    isSyncFused(FUSE_KEY) ||
+    cacheScope() !== scope ||
+    getEffectiveRpcUrl() !== readOn ||
+    (canImport && !canImport())
+  ) {
+    return { skipped: true, amounts: {}, importedIds: [] };
   }
-  const ids: string[] = [];
   const amounts: Record<string, string> = {};
+  const importedIds: string[] = [];
+  let importedAny = false;
   try {
     const ran = await withWasmClientLock(async hold => {
       if (isSyncFused(FUSE_KEY) || cacheScope() !== scope || getEffectiveRpcUrl() !== readOn) return false;
       for (const payback of paybacks) {
         assertWasmHoldCurrent(hold, 'before a recovered payback import');
-        if (cacheScope() !== scope || getEffectiveRpcUrl() !== readOn) return false;
-        await midenClientProxy.importNoteBytes(payback.noteFileBytes, hold);
-        ids.push(payback.noteId);
+        if (cacheScope() !== scope || getEffectiveRpcUrl() !== readOn || (canImport && !canImport())) return false;
+        try {
+          await midenClientProxy.importNoteBytes(payback.noteFileBytes, hold);
+          importedAny = true;
+        } catch (error) {
+          if (isAlreadyConsumedError(error)) {
+            amounts[payback.noteId] = payback.fill.toString();
+            importedIds.push(payback.noteId);
+            continue;
+          }
+          throw error;
+        }
         amounts[payback.noteId] = payback.fill.toString();
+        importedIds.push(payback.noteId);
       }
       return true;
     }, LOCK_OPTIONS);
-    if (!ran) return { skipped: true, ids, amounts };
-    if (ids.length > 0 && cacheScope() === scope && getEffectiveRpcUrl() === readOn) {
+    if (!ran) return { skipped: true, amounts, importedIds };
+    if (importedAny && cacheScope() === scope && getEffectiveRpcUrl() === readOn) {
       noteSyncSuccess(FUSE_KEY);
     }
-    return { skipped: false, ids, amounts };
+    return { skipped: false, amounts, importedIds };
   } catch (error) {
+    if (error instanceof WalletStorageUnavailableError) {
+      return { skipped: true, amounts, importedIds };
+    }
     if (cacheScope() === scope && getEffectiveRpcUrl() === readOn) {
       noteProbeFailure(FUSE_KEY, error);
     }
     return {
       skipped: false,
-      ids,
       amounts,
+      importedIds,
       error: error instanceof Error ? error.message : String(error)
     };
   }
@@ -309,8 +316,9 @@ async function searchOrder(
   order: RecoverablePrivateOrder,
   accountId: string,
   scope: string,
-  readOn: string
-): Promise<RecoveredPaybackSearch> {
+  readOn: string,
+  canImport?: () => boolean
+): Promise<{ search: RecoveredPaybackSearch; importedIds: string[] }> {
   try {
     const readOptions =
       order.state?.scannedThroughBlock !== undefined
@@ -322,52 +330,60 @@ async function searchOrder(
     const read = readOptions
       ? await readPrivateOrderPaybacks(order.orderNoteBytes, accountId, readOptions)
       : await readPrivateOrderPaybacks(order.orderNoteBytes, accountId);
-    if (cacheScope() !== scope || getEffectiveRpcUrl() !== readOn) return { kind: 'skipped' };
-    if (read.kind !== 'paybacks') return read;
-    const known = new Set(order.state?.importedNoteIds ?? []);
-    const toImport = read.paybacks.filter(payback => !known.has(payback.noteId));
-    const imported = await importPaybacks(toImport, scope, readOn);
+    if (cacheScope() !== scope || getEffectiveRpcUrl() !== readOn)
+      return { search: { kind: 'skipped' }, importedIds: [] };
+    if (read.kind !== 'paybacks') return { search: read, importedIds: [] };
+    const known = order.state?.importedAmounts ?? {};
+    const toImport = read.paybacks.filter(payback => !Object.prototype.hasOwnProperty.call(known, payback.noteId));
+    const imported = await importPaybacks(toImport, scope, readOn, canImport);
     if (imported.skipped || cacheScope() !== scope || getEffectiveRpcUrl() !== readOn) {
-      return { kind: 'skipped' };
+      return { search: { kind: 'skipped' }, importedIds: imported.importedIds };
     }
     if (imported.error !== undefined) {
       return {
-        kind: 'failed',
-        error: imported.error,
-        importedNoteIds: imported.ids,
-        importedAmounts: imported.amounts
+        search: {
+          kind: 'failed',
+          error: imported.error,
+          importedAmounts: imported.amounts
+        },
+        importedIds: imported.importedIds
       };
     }
-    const allAmounts: Record<string, string> = { ...(order.state?.importedAmounts ?? {}) };
-    for (const payback of read.paybacks) {
-      if (known.has(payback.noteId) || imported.ids.includes(payback.noteId)) {
-        allAmounts[payback.noteId] = payback.fill.toString();
-      }
-    }
+    const allAmounts: Record<string, string> = { ...known, ...imported.amounts };
     return {
-      kind: 'paybacks',
-      importedNoteIds: imported.ids,
-      importedAmounts: allAmounts,
-      paid: sumRecordedAmounts(allAmounts),
-      requestedAmount: read.requestedAmount,
-      listingComplete: read.listingComplete,
-      ...(read.scannedThroughBlock !== undefined ? { scannedThroughBlock: read.scannedThroughBlock } : {}),
-      ...(read.scannedCursorNoteId !== undefined ? { scannedCursorNoteId: read.scannedCursorNoteId } : {}),
-      ...(read.listingError !== undefined ? { listingError: read.listingError } : {})
+      search: {
+        kind: 'paybacks',
+        importedAmounts: allAmounts,
+        paid: sumRecordedAmounts(allAmounts),
+        requestedAmount: read.requestedAmount,
+        listingComplete: read.listingComplete,
+        ...(read.scannedThroughBlock !== undefined ? { scannedThroughBlock: read.scannedThroughBlock } : {}),
+        ...(read.scannedCursorNoteId !== undefined ? { scannedCursorNoteId: read.scannedCursorNoteId } : {}),
+        ...(read.listingError !== undefined ? { listingError: read.listingError } : {})
+      },
+      importedIds: imported.importedIds
     };
   } catch (error) {
-    if (cacheScope() !== scope || getEffectiveRpcUrl() !== readOn) return { kind: 'skipped' };
-    return { kind: 'failed', error: error instanceof Error ? error.message : String(error) };
+    if (cacheScope() !== scope || getEffectiveRpcUrl() !== readOn)
+      return { search: { kind: 'skipped' }, importedIds: [] };
+    return {
+      search: { kind: 'failed', error: error instanceof Error ? error.message : String(error) },
+      importedIds: []
+    };
   }
 }
 
 /**
  * Run one pass for `accountId`. It does nothing while a pass is in flight, sooner than
- * {@link RECOVERED_PAYBACK_PASS_INTERVAL_MS} after the last pass, or while the fuse is lit. It never rejects: a
- * failed search is recorded on the row and waits for its backoff.
+ * {@link RECOVERED_PAYBACK_PASS_INTERVAL_MS} after the last pass, while locked (`canImport`), or while the fuse is
+ * lit. It never rejects: a failed search is recorded on the row and waits for its backoff.
  */
-export async function recoverPrivateSwapPaybacks(accountId: string, nowMs?: number): Promise<void> {
-  if (passInFlight || isSyncFused(FUSE_KEY)) return;
+export async function recoverPrivateSwapPaybacks(
+  accountId: string,
+  nowMs?: number,
+  canImport?: () => boolean
+): Promise<void> {
+  if (passInFlight || isSyncFused(FUSE_KEY) || (canImport && !canImport())) return;
   const scope = cacheScope();
   const readOn = getEffectiveRpcUrl();
   const throttleNow = nowMs ?? monotonicNowMs();
@@ -380,34 +396,39 @@ export async function recoverPrivateSwapPaybacks(accountId: string, nowMs?: numb
     return;
   }
   manualRetryPending = false;
+  const pendingPriority = new Set(priorityTxIds);
+  priorityTxIds.clear();
   passInFlight = true;
   lastPassScope = scope;
   lastPassAtMs = throttleNow;
   const selectionNow = nowMs ?? Date.now();
   try {
-    const due: RecoverablePrivateOrder[] = [];
+    const priorityDue: RecoverablePrivateOrder[] = [];
+    const regularDue: RecoverablePrivateOrder[] = [];
     await readTransactionIndexChunks(
       Repo.transactions,
       statusTypeIndexSpecs([[ITransactionStatus.Completed, 'swap']]),
       tx => {
         const order = recoverablePrivateOrderOf(tx, accountId);
         if (!order || !maySearch(order.state, selectionNow)) return false;
-        due.push(order);
+        if (pendingPriority.has(order.id)) priorityDue.push(order);
+        else if (regularDue.length < RECOVERED_PAYBACK_ORDERS_PER_PASS) regularDue.push(order);
         return true;
       },
-      { limit: RECOVERED_PAYBACK_ORDERS_PER_PASS }
+      pendingPriority.size > 0 ? undefined : { limit: RECOVERED_PAYBACK_ORDERS_PER_PASS }
     );
-    for (const order of due.slice(0, RECOVERED_PAYBACK_ORDERS_PER_PASS)) {
-      if (cacheScope() !== scope || getEffectiveRpcUrl() !== readOn) break;
-      const search = await searchOrder(order, accountId, scope, readOn);
+    const batch = [...priorityDue, ...regularDue].slice(0, RECOVERED_PAYBACK_ORDERS_PER_PASS);
+    for (const order of batch) {
+      if (cacheScope() !== scope || getEffectiveRpcUrl() !== readOn || (canImport && !canImport())) break;
+      const { search, importedIds } = await searchOrder(order, accountId, scope, readOn, canImport);
       if (search.kind === 'skipped') continue;
       const next = nextRecoveredPaybacks(order.state, search, nowMs ?? Date.now());
       const wrote = await writeRecoveredPaybacks(order.id, order.state, next, scope, readOn);
       if (!wrote) continue;
-      if (search.kind === 'paybacks' && search.importedNoteIds.length > 0) {
+      if (search.kind === 'paybacks' && importedIds.length > 0) {
         console.info('[Swap] Imported the rebuilt paybacks of a restored private order', {
           txId: order.id,
-          noteIds: search.importedNoteIds
+          noteIds: importedIds
         });
       } else if (search.kind === 'failed') {
         const log = next.exhaustedAtMs !== undefined ? console.error : console.warn;

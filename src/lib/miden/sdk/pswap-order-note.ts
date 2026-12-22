@@ -28,6 +28,7 @@ import { withRpcTimeout } from 'lib/miden-chain/rpc-timeout';
 import { readWithOwnRpcClient } from 'lib/usdcx/rpc-client';
 
 import { walletAccountIdToSdk } from './helpers';
+import { isWasmTrap, rethrowTrapOrKill } from './sdk-error-code';
 
 /** The GameCoin sale script requires an explicit payment from each buyer. */
 export const GC_SALE_SCRIPT_ROOT = '0xfe5c6de19f05ae3c77227128bcf15180fc252b94429a3b030967126077e1db2a';
@@ -740,7 +741,8 @@ function rebuildPayback(
     );
     const note = Note.withAttachments(assets, metadata, recipient, attachments);
     return note.id().toString() === fetched.noteId.toString() ? note : undefined;
-  } catch {
+  } catch (error) {
+    rethrowTrapOrKill(error);
     return undefined;
   }
 }
@@ -844,8 +846,17 @@ export async function readPrivateOrderPaybacks(
         ? firstAllIds.filter(id => id > resumeAfterNoteId)
         : firstAllIds;
     const firstBatch = firstRemaining.slice(0, MAX_PRIVATE_PAYBACK_CANDIDATES);
-    const firstMissing =
-      firstBatch.length > 0 ? await fetchRebuiltPaybacks(rpcUrl, key, fields, orderId, firstBatch, byDepth) : [];
+    let firstMissing: string[];
+    try {
+      firstMissing =
+        firstBatch.length > 0 ? await fetchRebuiltPaybacks(rpcUrl, key, fields, orderId, firstBatch, byDepth) : [];
+    } catch (error) {
+      if (isWasmTrap(error)) {
+        const { retireWasmClientForUnheldTrap } = await import('./miden-client');
+        retireWasmClientForUnheldTrap(error);
+      }
+      throw error;
+    }
     if (firstMissing.length > 0) {
       return {
         kind: 'paybacks',
@@ -881,18 +892,21 @@ export async function readPrivateOrderPaybacks(
     }
   }
 
+  const resumingLaterBlock = startAfter !== undefined && startAfter > spentAt && resumeAfterNoteId !== undefined;
   let listingComplete = true;
   let scannedThroughBlock = startAfter ?? spentAt;
-  let scannedCursorNoteId: string | undefined;
+  let scannedCursorNoteId: string | undefined = resumingLaterBlock ? resumeAfterNoteId : undefined;
   let listingError: string | undefined;
   const seenIds = new Set<string>();
   try {
     const tip = await readChainTipOnEndpoint(rpcUrl);
-    const scanFrom =
-      startAfter !== undefined && startAfter > spentAt && resumeAfterNoteId !== undefined
-        ? startAfter
-        : (startAfter ?? spentAt) + 1;
-    if (tip >= scanFrom) {
+    const scanFrom = resumingLaterBlock ? startAfter : (startAfter ?? spentAt) + 1;
+    if (tip < scanFrom) {
+      if (resumingLaterBlock) {
+        listingComplete = false;
+        listingError = `chain tip ${tip} is behind resumed block ${scanFrom}`;
+      }
+    } else {
       const listed = await listCommittedNoteIdsByTagBounded(rpcUrl, tag, scanFrom, tip);
       listingComplete = listed.complete;
       listingError = listed.error;
@@ -908,7 +922,7 @@ export async function readPrivateOrderPaybacks(
       const batchIds: string[] = [];
       const idBlock = new Map<string, number>();
       let fetchedThrough = startAfter ?? spentAt;
-      let cursorNoteId: string | undefined;
+      let cursorNoteId: string | undefined = resumingLaterBlock ? resumeAfterNoteId : undefined;
       for (const block of orderedBlocks) {
         const sortedIds = (byBlock.get(block) ?? []).sort();
         const blockIds =
@@ -969,6 +983,12 @@ export async function readPrivateOrderPaybacks(
       }
     }
   } catch (error) {
+    if (isWasmTrap(error)) {
+      const { retireWasmClientForUnheldTrap } = await import('./miden-client');
+      retireWasmClientForUnheldTrap(error);
+      throw error;
+    }
+    rethrowTrapOrKill(error);
     listingComplete = false;
     listingError = error instanceof Error ? error.message : String(error);
     console.warn('[Swap] Could not list the later paybacks of a private order; only its first fill block is read', {

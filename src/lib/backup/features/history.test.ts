@@ -552,7 +552,6 @@ describe('applyHistoryRows', () => {
     });
     await applyHistoryRows([projectTransaction(swap)]);
     const recoveredPaybacks = {
-      importedNoteIds: ['0x1'],
       importedAmounts: { '0x1': '9' },
       attempts: 1,
       nextAttemptAtMs: 1_000,

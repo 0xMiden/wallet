@@ -237,8 +237,7 @@ export async function retrySwapPaybackVerification(txId: string): Promise<boolea
       tx.extraInputs = {
         ...tx.extraInputs,
         recoveredPaybacks: {
-          importedNoteIds: recovered.importedNoteIds,
-          ...(recovered.importedAmounts !== undefined ? { importedAmounts: recovered.importedAmounts } : {}),
+          importedAmounts: recovered.importedAmounts,
           lastOutcome: recovered.lastOutcome === 'partial' ? 'partial' : 'failed',
           attempts: 0,
           nextAttemptAtMs: 0
@@ -267,10 +266,10 @@ export async function retrySwapPaybackVerification(txId: string): Promise<boolea
     grantManualSyncProbe(appliedKind === 'restore' ? 'swap-payback-recover' : 'swap-note-verify');
     if (appliedKind === 'restore') {
       const { allowImmediateRecoveredPaybackPass } = await import('./recovered-private-paybacks');
-      allowImmediateRecoveredPaybackPass();
+      allowImmediateRecoveredPaybackPass(txId);
     } else {
       const { allowImmediateSwapNoteVerify } = await import('./unverified-swap-notes');
-      allowImmediateSwapNoteVerify();
+      allowImmediateSwapNoteVerify(txId);
     }
     return true;
   }

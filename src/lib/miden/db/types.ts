@@ -2031,10 +2031,8 @@ export type RecoveredPaybackOutcome = 'open' | 'no-paybacks' | 'partial' | 'fail
 
 /** The search for the paybacks of a private order restored from the encrypted backup. */
 export interface ISwapRecoveredPaybacks {
-  /** The paybacks already imported into the store. */
-  importedNoteIds: string[];
-  /** Base-unit fill amounts for imported paybacks, keyed by note id, so resumed scans know total paid. */
-  importedAmounts?: Record<string, string>;
+  /** Base-unit fill amounts for imported paybacks, keyed by note id, so resumed scans know imported notes and total paid. */
+  importedAmounts: Record<string, string>;
   /** Highest post-`spentAt` block fully scanned and fetched, or the block currently in progress with `scannedCursorNoteId`. */
   scannedThroughBlock?: number;
   /** Lexicographically last candidate note id fetched inside `scannedThroughBlock` when that block was cut mid-page. */

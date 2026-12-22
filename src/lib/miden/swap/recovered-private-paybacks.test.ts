@@ -15,6 +15,7 @@ import { midenClientProxy } from '../back/miden-client-proxy';
 import { type ISwapRecoveredPaybacks, type ITransaction, ITransactionStatus } from '../db/types';
 import { __resetSyncFuseStateForTests, isSyncFused } from '../front/sync-fuse';
 import { readPrivateOrderPaybacks, type RebuiltPrivatePayback } from '../sdk/pswap-order-note';
+import { WalletStorageUnavailableError } from '../storage-health';
 
 let mockRpcUrl = 'https://rpc-a.example';
 let mockCacheScope = 'scope-a';
@@ -162,25 +163,37 @@ describe('nextRecoveredPaybacks', () => {
     expect(
       nextRecoveredPaybacks(
         undefined,
-        { kind: 'paybacks', importedNoteIds: ['0xa'], paid: 500n, requestedAmount: 500n, listingComplete: true },
+        {
+          kind: 'paybacks',
+          importedAmounts: { '0xa': '500' },
+          paid: 500n,
+          requestedAmount: 500n,
+          listingComplete: true
+        },
         1_000
       )
-    ).toEqual({ importedNoteIds: ['0xa'], attempts: 0, nextAttemptAtMs: 1_000, finishedAtMs: 1_000 });
+    ).toEqual({ importedAmounts: { '0xa': '500' }, attempts: 0, nextAttemptAtMs: 1_000, finishedAtMs: 1_000 });
   });
 
   it('finishes when the bytes are not a private order note on the node', () => {
     expect(nextRecoveredPaybacks(undefined, { kind: 'absent' }, 1_000).finishedAtMs).toBe(1_000);
   });
 
-  it('keeps searching an order that is only partly paid, and keeps the imported ids', () => {
+  it('keeps searching an order that is only partly paid, and keeps the imported amounts', () => {
     expect(
       nextRecoveredPaybacks(
-        { importedNoteIds: ['0xa'], attempts: 1, nextAttemptAtMs: 0 },
-        { kind: 'paybacks', importedNoteIds: ['0xb'], paid: 200n, requestedAmount: 500n, listingComplete: true },
+        { importedAmounts: { '0xa': '100' }, attempts: 1, nextAttemptAtMs: 0 },
+        {
+          kind: 'paybacks',
+          importedAmounts: { '0xb': '200' },
+          paid: 300n,
+          requestedAmount: 500n,
+          listingComplete: true
+        },
         1_000
       )
     ).toEqual({
-      importedNoteIds: ['0xa', '0xb'],
+      importedAmounts: { '0xa': '100', '0xb': '200' },
       lastOutcome: 'partial',
       attempts: 2,
       nextAttemptAtMs: 1_000 + 2 * RECOVERED_PAYBACK_BACKOFF_BASE_MS
@@ -190,7 +203,7 @@ describe('nextRecoveredPaybacks', () => {
   it('keeps searching when the listing was cut, even when the amount is paid', () => {
     const next = nextRecoveredPaybacks(
       undefined,
-      { kind: 'paybacks', importedNoteIds: [], paid: 500n, requestedAmount: 500n, listingComplete: false },
+      { kind: 'paybacks', importedAmounts: {}, paid: 500n, requestedAmount: 500n, listingComplete: false },
       0
     );
     expect(next.finishedAtMs).toBeUndefined();
@@ -203,7 +216,7 @@ describe('nextRecoveredPaybacks', () => {
     expect(
       nextRecoveredPaybacks(
         undefined,
-        { kind: 'paybacks', importedNoteIds: [], paid: 0n, requestedAmount: 500n, listingComplete: true },
+        { kind: 'paybacks', importedAmounts: {}, paid: 0n, requestedAmount: 500n, listingComplete: true },
         10
       ).lastOutcome
     ).toBe('no-paybacks');
@@ -212,7 +225,7 @@ describe('nextRecoveredPaybacks', () => {
         undefined,
         {
           kind: 'paybacks',
-          importedNoteIds: [],
+          importedAmounts: {},
           paid: 0n,
           requestedAmount: 500n,
           listingComplete: false,
@@ -233,7 +246,7 @@ describe('nextRecoveredPaybacks', () => {
 
   it('records the error of a failed search and caps the backoff', () => {
     const next = nextRecoveredPaybacks(
-      { importedNoteIds: [], attempts: 15, nextAttemptAtMs: 0 },
+      { importedAmounts: {}, attempts: 15, nextAttemptAtMs: 0 },
       { kind: 'failed', error: 'node down' },
       0
     );
@@ -245,9 +258,9 @@ describe('nextRecoveredPaybacks', () => {
     });
   });
 
-  it('stops failing searches at the limit while keeping open and clean no-paybacks orders polling at max backoff', () => {
+  it('decouples idle open/no-paybacks polling from the partial/failed retry budget', () => {
     const exhausted = nextRecoveredPaybacks(
-      { importedNoteIds: [], attempts: RECOVERED_PAYBACK_MAX_ATTEMPTS - 1, nextAttemptAtMs: 0 },
+      { importedAmounts: {}, attempts: RECOVERED_PAYBACK_MAX_ATTEMPTS - 1, nextAttemptAtMs: 0, lastOutcome: 'failed' },
       { kind: 'failed', error: 'node down' },
       5
     );
@@ -255,13 +268,31 @@ describe('nextRecoveredPaybacks', () => {
     expect(maySearch(exhausted, Number.MAX_SAFE_INTEGER)).toBe(false);
 
     const open = nextRecoveredPaybacks(
-      { importedNoteIds: [], attempts: RECOVERED_PAYBACK_MAX_ATTEMPTS - 1, nextAttemptAtMs: 0 },
+      { importedAmounts: {}, attempts: RECOVERED_PAYBACK_MAX_ATTEMPTS - 1, nextAttemptAtMs: 0, lastOutcome: 'open' },
       { kind: 'open' },
       5
     );
     expect(open.exhaustedAtMs).toBeUndefined();
     expect(open.nextAttemptAtMs).toBe(5 + RECOVERED_PAYBACK_BACKOFF_MAX_MS);
     expect(maySearch(open, open.nextAttemptAtMs)).toBe(true);
+
+    // Transitioning from idle open/no-paybacks into partial or failed resets attempts to 1 instead of exhausting immediately.
+    const afterOpenFill = nextRecoveredPaybacks(
+      { importedAmounts: {}, attempts: RECOVERED_PAYBACK_MAX_ATTEMPTS, nextAttemptAtMs: 0, lastOutcome: 'open' },
+      { kind: 'paybacks', importedAmounts: { '0x1': '100' }, paid: 100n, requestedAmount: 500n, listingComplete: true },
+      10
+    );
+    expect(afterOpenFill.exhaustedAtMs).toBeUndefined();
+    expect(afterOpenFill.attempts).toBe(1);
+    expect(afterOpenFill.nextAttemptAtMs).toBe(10 + RECOVERED_PAYBACK_BACKOFF_BASE_MS);
+
+    const afterEmptyError = nextRecoveredPaybacks(
+      { importedAmounts: {}, attempts: RECOVERED_PAYBACK_MAX_ATTEMPTS, nextAttemptAtMs: 0, lastOutcome: 'no-paybacks' },
+      { kind: 'failed', error: 'transient' },
+      10
+    );
+    expect(afterEmptyError.exhaustedAtMs).toBeUndefined();
+    expect(afterEmptyError.attempts).toBe(1);
   });
 
   it('advances and clears the intra-block cursor when resuming', () => {
@@ -269,7 +300,7 @@ describe('nextRecoveredPaybacks', () => {
       undefined,
       {
         kind: 'paybacks',
-        importedNoteIds: [],
+        importedAmounts: {},
         paid: 0n,
         requestedAmount: 500n,
         listingComplete: false,
@@ -284,7 +315,7 @@ describe('nextRecoveredPaybacks', () => {
       midBlock,
       {
         kind: 'paybacks',
-        importedNoteIds: ['0x1'],
+        importedAmounts: { '0x1': '500' },
         paid: 500n,
         requestedAmount: 500n,
         listingComplete: true,
@@ -314,7 +345,6 @@ describe('recoverPrivateSwapPaybacks', () => {
     expect(readPaybacks).toHaveBeenCalledWith(new Uint8Array([1, 2, 3]), ACCOUNT);
     expect(importNoteBytes.mock.calls.map(([bytes]) => bytes)).toEqual([new Uint8Array([1]), new Uint8Array([2])]);
     expect(written.get('a')).toEqual({
-      importedNoteIds: ['0x1', '0x2'],
       importedAmounts: { '0x1': '200', '0x2': '300' },
       scannedThroughBlock: 125,
       attempts: 0,
@@ -324,9 +354,7 @@ describe('recoverPrivateSwapPaybacks', () => {
   });
 
   it('does not import a payback it imported before', async () => {
-    rows = [
-      swapRow('a', {}, { importedNoteIds: ['0x1'], importedAmounts: { '0x1': '200' }, attempts: 1, nextAttemptAtMs: 0 })
-    ];
+    rows = [swapRow('a', {}, { importedAmounts: { '0x1': '200' }, attempts: 1, nextAttemptAtMs: 0 })];
     readPaybacks.mockResolvedValue({
       kind: 'paybacks',
       paybacks: [payback('0x1', 200n, 1), payback('0x2', 100n, 2)],
@@ -338,10 +366,48 @@ describe('recoverPrivateSwapPaybacks', () => {
 
     expect(importNoteBytes).toHaveBeenCalledTimes(1);
     expect(written.get('a')).toMatchObject({
-      importedNoteIds: ['0x1', '0x2'],
       importedAmounts: { '0x1': '200', '0x2': '100' },
       attempts: 2
     });
+  });
+
+  it('treats already-consumed payback imports as completed and continues the batch', async () => {
+    rows = [swapRow('a')];
+    readPaybacks.mockResolvedValue({
+      kind: 'paybacks',
+      paybacks: [payback('0x1', 200n, 1), payback('0x2', 300n, 2)],
+      requestedAmount: 500n,
+      listingComplete: true
+    });
+    importNoteBytes
+      .mockRejectedValueOnce(new Error('Note has already been consumed'))
+      .mockResolvedValueOnce('imported');
+
+    await recoverPrivateSwapPaybacks(ACCOUNT, 10_000);
+
+    expect(importNoteBytes).toHaveBeenCalledTimes(2);
+    expect(written.get('a')).toMatchObject({
+      importedAmounts: { '0x1': '200', '0x2': '300' },
+      finishedAtMs: 10_000
+    });
+  });
+
+  it('skips without burning attempts when locked or when import throws WalletStorageUnavailableError', async () => {
+    rows = [swapRow('a')];
+    await recoverPrivateSwapPaybacks(ACCOUNT, 0, () => false);
+    expect(readPaybacks).not.toHaveBeenCalled();
+    expect(written.size).toBe(0);
+
+    readPaybacks.mockResolvedValueOnce({
+      kind: 'paybacks',
+      paybacks: [payback('0x1', 500n, 1)],
+      requestedAmount: 500n,
+      listingComplete: true
+    });
+    importNoteBytes.mockRejectedValueOnce(new WalletStorageUnavailableError());
+    await recoverPrivateSwapPaybacks(ACCOUNT, 0, () => true);
+    expect(written.size).toBe(0);
+    expect(isSyncFused('swap-payback-recover')).toBe(false);
   });
 
   it('preserves partial import progress when a later import fails', async () => {
@@ -357,7 +423,6 @@ describe('recoverPrivateSwapPaybacks', () => {
     await expect(recoverPrivateSwapPaybacks(ACCOUNT, 0)).resolves.toBeUndefined();
 
     expect(written.get('a')).toMatchObject({
-      importedNoteIds: ['0x1'],
       importedAmounts: { '0x1': '200' },
       attempts: 1,
       lastOutcome: 'failed',
@@ -424,9 +489,9 @@ describe('recoverPrivateSwapPaybacks', () => {
 
   it('skips orders that wait for their backoff, finished and stopped orders, and caps the orders per pass', async () => {
     rows = [
-      swapRow('waiting', {}, { importedNoteIds: [], attempts: 1, nextAttemptAtMs: 50_000 }),
-      swapRow('finished', {}, { importedNoteIds: [], attempts: 0, nextAttemptAtMs: 0, finishedAtMs: 1 }),
-      swapRow('stopped', {}, { importedNoteIds: [], attempts: 20, nextAttemptAtMs: 0, exhaustedAtMs: 1 }),
+      swapRow('waiting', {}, { importedAmounts: {}, attempts: 1, nextAttemptAtMs: 50_000 }),
+      swapRow('finished', {}, { importedAmounts: {}, attempts: 0, nextAttemptAtMs: 0, finishedAtMs: 1 }),
+      swapRow('stopped', {}, { importedAmounts: {}, attempts: 20, nextAttemptAtMs: 0, exhaustedAtMs: 1 }),
       ...Array.from({ length: RECOVERED_PAYBACK_ORDERS_PER_PASS + 1 }, (_, index) => swapRow(`due-${index}`))
     ];
     readPaybacks.mockResolvedValue({ kind: 'open' });
@@ -443,7 +508,6 @@ describe('recoverPrivateSwapPaybacks', () => {
         'a',
         {},
         {
-          importedNoteIds: ['0x1'],
           importedAmounts: { '0x1': '200' },
           scannedThroughBlock: 130,
           scannedCursorNoteId: 'n199',
@@ -467,7 +531,6 @@ describe('recoverPrivateSwapPaybacks', () => {
       afterNoteId: 'n199'
     });
     expect(written.get('a')).toEqual({
-      importedNoteIds: ['0x1', '0x2'],
       importedAmounts: { '0x1': '200', '0x2': '300' },
       scannedThroughBlock: 131,
       attempts: 1,
@@ -484,11 +547,22 @@ describe('recoverPrivateSwapPaybacks', () => {
     await recoverPrivateSwapPaybacks(ACCOUNT, RECOVERED_PAYBACK_PASS_INTERVAL_MS - 1);
     expect(readPaybacks).toHaveBeenCalledTimes(RECOVERED_PAYBACK_ORDERS_PER_PASS);
 
-    allowImmediateRecoveredPaybackPass();
+    written.clear();
+    allowImmediateRecoveredPaybackPass('c');
     await recoverPrivateSwapPaybacks(ACCOUNT, RECOVERED_PAYBACK_PASS_INTERVAL_MS - 1);
-    expect(readPaybacks).toHaveBeenCalledTimes(RECOVERED_PAYBACK_ORDERS_PER_PASS + 1);
+    expect([...written.keys()]).toEqual(['c']);
 
     await recoverPrivateSwapPaybacks(ACCOUNT, RECOVERED_PAYBACK_PASS_INTERVAL_MS);
     expect(readPaybacks).toHaveBeenCalledTimes(RECOVERED_PAYBACK_ORDERS_PER_PASS + 1);
+  });
+
+  it('prioritizes the retried tx ahead of unrelated due orders within the per-pass cap', async () => {
+    rows = [swapRow('a'), swapRow('b'), swapRow('c')];
+    readPaybacks.mockResolvedValue({ kind: 'open' });
+    allowImmediateRecoveredPaybackPass('c');
+
+    await recoverPrivateSwapPaybacks(ACCOUNT, 0);
+
+    expect([...written.keys()]).toEqual(['c', 'a']);
   });
 });

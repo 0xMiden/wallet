@@ -7,10 +7,10 @@ const mockAllowImmediateRecovered = jest.fn();
 const mockAllowImmediateVerify = jest.fn();
 
 jest.mock('./recovered-private-paybacks', () => ({
-  allowImmediateRecoveredPaybackPass: () => mockAllowImmediateRecovered()
+  allowImmediateRecoveredPaybackPass: (txId?: string) => mockAllowImmediateRecovered(txId)
 }));
 jest.mock('./unverified-swap-notes', () => ({
-  allowImmediateSwapNoteVerify: () => mockAllowImmediateVerify()
+  allowImmediateSwapNoteVerify: (txId?: string) => mockAllowImmediateVerify(txId)
 }));
 
 jest.mock('../front/sync-fuse', () => ({
@@ -68,7 +68,7 @@ describe('paybackVerificationOf', () => {
   });
 
   it('shows the payout search of a restored private order after a partial or failed search', () => {
-    const state = { importedNoteIds: [], attempts: 1, nextAttemptAtMs: 0, lastOutcome: 'partial' as const };
+    const state = { importedAmounts: {}, attempts: 1, nextAttemptAtMs: 0, lastOutcome: 'partial' as const };
     expect(paybackVerificationOf(row({ recoveredPaybacks: state }, RESTORED))).toEqual({
       kind: 'restore',
       exhausted: false
@@ -91,7 +91,7 @@ describe('paybackVerificationOf', () => {
         row(
           {
             recoveredPaybacks: {
-              importedNoteIds: [],
+              importedAmounts: {},
               attempts: 20,
               nextAttemptAtMs: 0,
               lastOutcome: 'open'
@@ -106,7 +106,7 @@ describe('paybackVerificationOf', () => {
         row(
           {
             recoveredPaybacks: {
-              importedNoteIds: [],
+              importedAmounts: {},
               attempts: 20,
               nextAttemptAtMs: 0,
               lastOutcome: 'no-paybacks'
@@ -122,13 +122,13 @@ describe('paybackVerificationOf', () => {
     expect(paybackVerificationOf(row({}, RESTORED))).toBeUndefined();
     expect(
       paybackVerificationOf(
-        row({ recoveredPaybacks: { importedNoteIds: [], attempts: 0, nextAttemptAtMs: 0 } }, RESTORED)
+        row({ recoveredPaybacks: { importedAmounts: {}, attempts: 0, nextAttemptAtMs: 0 } }, RESTORED)
       )
     ).toBeUndefined();
     expect(
       paybackVerificationOf(
         row(
-          { recoveredPaybacks: { importedNoteIds: ['0xa'], attempts: 3, nextAttemptAtMs: 0, finishedAtMs: 1 } },
+          { recoveredPaybacks: { importedAmounts: { '0xa': '10' }, attempts: 3, nextAttemptAtMs: 0, finishedAtMs: 1 } },
           RESTORED
         )
       )
@@ -160,7 +160,7 @@ describe('retrySwapPaybackVerification', () => {
     current = undefined;
   });
 
-  it('starts the verification again for every failed note, grants a probe, and allows an immediate pass', async () => {
+  it('starts the verification again for every failed note, grants a probe, and prioritizes the retried tx', async () => {
     current = row({
       paybackVerification: {
         failedNotes: {
@@ -177,15 +177,14 @@ describe('retrySwapPaybackVerification', () => {
       }
     });
     expect(grantProbe).toHaveBeenCalledWith('swap-note-verify');
-    expect(mockAllowImmediateVerify).toHaveBeenCalledTimes(1);
+    expect(mockAllowImmediateVerify).toHaveBeenCalledWith('swap-1');
     expect(mockAllowImmediateRecovered).not.toHaveBeenCalled();
   });
 
-  it('resets a restored order search, clears cursors, keeps searching state visible, and allows an immediate pass', async () => {
+  it('resets a restored order search, clears cursors, keeps searching state visible, and prioritizes the retried tx', async () => {
     current = row(
       {
         recoveredPaybacks: {
-          importedNoteIds: ['0xa'],
           importedAmounts: { '0xa': '200' },
           scannedThroughBlock: 140,
           scannedCursorNoteId: 'note-199',
@@ -199,7 +198,6 @@ describe('retrySwapPaybackVerification', () => {
     );
     expect(await retrySwapPaybackVerification('swap-1')).toBe(true);
     expect(current.extraInputs.recoveredPaybacks).toEqual({
-      importedNoteIds: ['0xa'],
       importedAmounts: { '0xa': '200' },
       lastOutcome: 'partial',
       attempts: 0,
@@ -207,7 +205,7 @@ describe('retrySwapPaybackVerification', () => {
     });
     expect(paybackVerificationOf(current)).toEqual({ kind: 'restore', exhausted: false });
     expect(grantProbe).toHaveBeenCalledWith('swap-payback-recover');
-    expect(mockAllowImmediateRecovered).toHaveBeenCalledTimes(1);
+    expect(mockAllowImmediateRecovered).toHaveBeenCalledWith('swap-1');
     expect(mockAllowImmediateVerify).not.toHaveBeenCalled();
   });
 

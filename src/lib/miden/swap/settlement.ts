@@ -625,8 +625,10 @@ export async function settleSwapOrders(
   // for wallets with no completed swap orders. The orders list is threaded
   // into classify + reconcile so the full-table scan runs once per tick.
   // Restored private orders are not this install's, so they are not in `orders` below: their paybacks are searched
-  // before the gate. The pass reads Dexie first, throttles itself and never rejects, so the tick does not wait for it.
-  recoverPrivateSwapPaybacks(accountId);
+  // before the gate when unlocked. The pass reads Dexie first, throttles itself and never rejects.
+  if (!canSign || canSign()) {
+    recoverPrivateSwapPaybacks(accountId, undefined, canSign);
+  }
   const orders = await localSwapOrders(accountId);
   if (orders.length === 0) {
     return { queuedTransactionIds: [], managedNoteIds: new Set() };
@@ -635,6 +637,9 @@ export async function settleSwapOrders(
   // The order posts to the solver are plain HTTP with no WASM lock, so they run before the fuse gate below and the
   // tick does not wait for them.
   startSolverOrderPosts(orders);
+
+  // Unverified payback verification owns its own fuse key and short hold, so run it before the claimable-notes gate.
+  verifyStuckSwapNotes(orders);
 
   // Fused and bounded like every other unattended probe (#777). This runs on a 3s
   // frontend interval and rebuilds the client whenever the slot is empty — which after
@@ -719,8 +724,5 @@ export async function settleSwapOrders(
   );
   // The hold is released: its node reads are bounded, and no WASM call waits behind them.
   await checkRefusedRecoveredOrders(settlementSnapshot.refusedRecoveredOrders);
-  // A private payback or remainder the SDK stored as Unverified is never consumable until it is verified. The pass
-  // takes its own short hold, throttles itself and never rejects, so this tick does not wait for it.
-  verifyStuckSwapNotes(orders);
   return result;
 }

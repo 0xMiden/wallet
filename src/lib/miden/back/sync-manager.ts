@@ -653,8 +653,10 @@ async function runSync(force: boolean): Promise<void> {
       // takes a short hold of its own after this one, throttles itself and never rejects.
       verifyStuckSwapNotes(swapOrderRows);
       // A private order restored from the encrypted backup has no SDK lineage here: its paybacks are rebuilt from the
-      // backed-up order note and the node. The pass throttles itself and never rejects.
-      recoverPrivateSwapPaybacks(accountPubKey);
+      // backed-up order note and the node. Only runs while unlocked because import retains recovery notes in the vault.
+      if (isUnlocked(store.getState())) {
+        recoverPrivateSwapPaybacks(accountPubKey, undefined, () => isUnlocked(store.getState()));
+      }
 
       // Receive dates from the notes' inclusion blocks, read alongside the metadata below (RPC, outside lock).
       const blockTimesRead = getBlockTimestamps([...noteBlocks.values()], notesScope);

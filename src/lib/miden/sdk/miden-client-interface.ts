@@ -52,6 +52,7 @@ import type { BuildClaimPacketCreateInput, IConsumeClaimPacketLink } from 'lib/m
 import { readGuardianDriftCommitment } from 'lib/miden/guardian/sync-account-read';
 import { assertIgnoredInputNotesConsumed, EmptyIgnoredInputNotesError } from 'lib/miden/guardian/tip-execution';
 import { assertSwapAccountBalance, getSwapFeeContextSync, type SwapFeeContext } from 'lib/miden/swap/balance';
+import { normalizedFaucetId } from 'lib/miden/swap/faucet-ids';
 import { UnpostablePrivateOrderError, unpostablePrivateOrderError } from 'lib/miden/swap/order-note-type';
 import { computeSyncBackoffMs, monotonicNowMs } from 'lib/miden/sync-backoff';
 import { ensureSdkWasmReady, isOtherNetworkGuardian } from 'lib/miden-chain/constants';
@@ -126,6 +127,7 @@ import { readPswapOrderNote } from './pswap-order-note';
 import {
   errorMessageParts,
   isAccountNotFoundOnChainError,
+  isAlreadyConsumedError,
   isApplyAfterSubmitError,
   isPipelineKillLink,
   isSubmitCrossingUnrecorded,
@@ -1785,30 +1787,20 @@ export class MidenClientInterface {
     skipNoteIds: readonly string[] = [],
     orderRequestedFaucets?: Readonly<Record<string, readonly string[]>>
   ): Promise<SwapNoteVerification[]> {
-    const wanted = new Set(orderIds);
-    const skipped = new Set(skipNoteIds);
-    const allowedFaucets = new Map<string, Set<string>>();
-    if (orderRequestedFaucets) {
-      for (const [orderId, faucets] of Object.entries(orderRequestedFaucets)) {
-        allowedFaucets.set(
-          orderId,
-          new Set(
-            faucets.map(faucet => {
-              try {
-                return getBech32AddressFromAccountId(accountRefToSdk(faucet));
-              } catch {
-                return faucet;
-              }
-            })
-          )
-        );
-      }
-    }
     const results: SwapNoteVerification[] = [];
     try {
       this.assertNoteImportCurrent(hold);
       const records = await this.client.notes.list({ status: 'unverified' });
       this.assertNoteImportCurrent(hold);
+      if (records.length === 0) return results;
+      const wanted = new Set(orderIds);
+      const skipped = new Set(skipNoteIds);
+      const allowedFaucets = new Map<string, Set<string>>();
+      if (orderRequestedFaucets) {
+        for (const [orderId, faucets] of Object.entries(orderRequestedFaucets)) {
+          allowedFaucets.set(orderId, new Set(faucets.map(normalizedFaucetId)));
+        }
+      }
       for (const record of records) {
         if (results.length >= limit) break;
         const noteId = record.id()?.toString();
@@ -1852,12 +1844,16 @@ export class MidenClientInterface {
           primaryError = true;
           rethrowTrapOrKill(error);
           if (error instanceof WalletStorageUnavailableError) throw error;
-          results.push({
-            noteId,
-            orderId: attached.orderId,
-            verified: false,
-            error: error instanceof Error ? error.message : String(error)
-          });
+          if (isAlreadyConsumedError(error)) {
+            results.push({ noteId, orderId: attached.orderId, verified: true });
+          } else {
+            results.push({
+              noteId,
+              orderId: attached.orderId,
+              verified: false,
+              error: error instanceof Error ? error.message : String(error)
+            });
+          }
         } finally {
           if (noteFile) this.freeBorrowedNoteFile(noteFile, hold, !primaryError);
         }

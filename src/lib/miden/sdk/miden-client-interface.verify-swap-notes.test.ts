@@ -46,7 +46,7 @@ jest.mock('lib/miden-chain/effective-endpoints', () => ({
 }));
 
 jest.mock('./helpers', () => ({
-  getBech32AddressFromAccountId: (id: { toString: () => string }) => id.toString(),
+  getBech32AddressFromAccountId: (id: { toString: () => string }) => id.toString().replace(/^hex:/, 'bech32:'),
   accountRefToSdk: (id: string) => ({ toString: () => id }),
   walletAccountIdToSdk: (id: string) => ({ toString: () => id }),
   buildSendTransactionRequest: jest.fn(),
@@ -215,6 +215,22 @@ describe('MidenClientInterface.verifyUnverifiedSwapNotes', () => {
     await expect(makeClient().verifyUnverifiedSwapNotes(['7'], 4, {} as never)).rejects.toBe(recipientTrap);
     expect(mockRetireTrap).toHaveBeenCalledWith(expect.anything(), recipientTrap);
     expect(mockImportNote).not.toHaveBeenCalled();
+  });
+
+  it('returns immediately when there are no unverified notes', async () => {
+    mockListNotes.mockResolvedValueOnce([]);
+    const res = await makeClient().verifyUnverifiedSwapNotes(['7'], 4, {} as never, [], { '7': ['hex:faucet-a'] });
+    expect(res).toEqual([]);
+    expect(mockImportNote).not.toHaveBeenCalled();
+  });
+
+  it('normalizes hex faucet ids via normalizedFaucetId and treats already-consumed imports as verified', async () => {
+    mockListNotes.mockResolvedValueOnce([makeRecord({ id: 'n1', orderId: 7n, depth: 1n, faucet: 'bech32:faucet-a' })]);
+    mockImportNote.mockRejectedValueOnce(new Error('Note has already been consumed'));
+
+    const res = await makeClient().verifyUnverifiedSwapNotes(['7'], 4, {} as never, [], { '7': ['hex:faucet-a'] });
+
+    expect(res).toEqual([{ noteId: 'n1', orderId: '7', verified: true }]);
   });
 
   it('aborts with WalletStorageUnavailableError if cacheScope changes before listing', async () => {

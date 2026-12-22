@@ -21,19 +21,9 @@ import { WASM_LOCK_SYNC_WATCHDOG_MS } from '../sdk/wasm-client-poison';
 /**
  * Verification of the swap payback notes that the SDK stored as Unverified.
  *
- * A private PSWAP order has a private payback. No party delivers its body: in the sync that sees the fill, the SDK
- * rebuilds it from the stored order note and the PSWAP attachment on chain, checks that the rebuilt id is the id on
- * chain, and stores the note (`discover_pswap_rounds`, `apply_round`). When that sync window holds no header of the
- * note's block, the note is stored as Unverified, and the lineage advances all the same. Nothing promotes an
- * Unverified note later, and the consumable-note read takes only Committed notes, so the order reads as filled while
- * its payback is never claimed.
- *
- * Each pass imports such notes again with their inclusion proofs, which authenticates the block header and stores
- * them as Committed (or as consumed). Settlement then claims them like every other payback. The state of the retry is
- * kept on the order row (`extraInputs.paybackVerification`), including per-note backoff and exhaustion so failing notes
- * never starve newer fills or orders with more than four waiting notes. After {@link SWAP_NOTE_VERIFY_MAX_ATTEMPTS}
- * failed imports of a note the automatic retry stops for that note, and only the receipt's Retry
- * (`retrySwapPaybackVerification` in `payback-claim.ts`) starts it again.
+ * Each pass imports up to {@link SWAP_NOTE_VERIFY_NOTES_PER_PASS} notes one note per lock hold within
+ * {@link SWAP_NOTE_VERIFY_PASS_BUDGET_MS}, persisting each result before starting the next import so a slow or
+ * hanging note never discards earlier notes' backoff state.
  */
 
 const FUSE_KEY: SyncFuseKey = 'swap-note-verify';
@@ -49,24 +39,29 @@ export const SWAP_NOTE_VERIFY_MAX_ATTEMPTS = 10;
 export const SWAP_NOTE_VERIFY_BACKOFF_BASE_MS = 60_000;
 /** The longest wait between two imports of one order's notes. */
 export const SWAP_NOTE_VERIFY_BACKOFF_MAX_MS = 30 * 60_000;
-/** The most notes imported in one pass, so that one hold stays short. */
+/** The most notes imported in one pass, so that one pass stays bounded. */
 export const SWAP_NOTE_VERIFY_NOTES_PER_PASS = 4;
+/** Elapsed-time budget for starting additional single-note imports inside one pass. */
+export const SWAP_NOTE_VERIFY_PASS_BUDGET_MS = 30_000;
 /** The shortest time between two passes in one realm. Settlement runs every 3 s; the listing does not need to. */
 export const SWAP_NOTE_VERIFY_PASS_INTERVAL_MS = 30_000;
 
 let lastPassAtMs: number | null = null;
 let lastPassScope: string | null = null;
 let manualRetryPending = false;
+const priorityTxIds = new Set<string>();
 let passInFlight = false;
 
-export function allowImmediateSwapNoteVerify(): void {
+export function allowImmediateSwapNoteVerify(txId?: string): void {
   manualRetryPending = true;
+  if (txId) priorityTxIds.add(txId);
 }
 
 export function __resetSwapNoteVerificationForTests(): void {
   lastPassAtMs = null;
   lastPassScope = null;
   manualRetryPending = false;
+  priorityTxIds.clear();
   passInFlight = false;
 }
 
@@ -251,71 +246,113 @@ export async function verifyStuckSwapNotes(
   }
   if (isSyncFused(FUSE_KEY)) return;
   manualRetryPending = false;
+  const pendingPriority = new Set(priorityTxIds);
+  priorityTxIds.clear();
   passInFlight = true;
   lastPassScope = scope;
   lastPassAtMs = throttleNow;
 
   try {
+    const passStartedAt = nowMs ?? monotonicNowMs();
     const skippedNoteSet = skipNoteIdsOf(eligible, nowMs ?? Date.now());
-    const skipNoteIds = [...skippedNoteSet];
-    const orderIds = [...new Set(eligible.map(order => orderIdString(order.extraInputs.orderId)))];
+    const allOrderIds = [...new Set(eligible.map(order => orderIdString(order.extraInputs.orderId)))];
+    const priorityOrderIds = [
+      ...new Set(
+        eligible.filter(order => pendingPriority.has(order.id)).map(order => orderIdString(order.extraInputs.orderId))
+      )
+    ];
     const orderRequestedFaucets = orderRequestedFaucetsOf(eligible);
+    const latestByTx = new Map<string, ISwapPaybackVerification | undefined>(
+      eligible.map(order => [order.id, order.extraInputs.paybackVerification])
+    );
 
-    let results: SwapNoteVerification[] | null;
-    try {
-      results = await withWasmClientLock(async hold => {
-        // Asked again with the mutex held: a sibling probe can have lit the fuse while this pass waited in the queue.
-        if (isSyncFused(FUSE_KEY) || cacheScope() !== scope || getEffectiveRpcUrl() !== readOn) return null;
-        return midenClientProxy.verifyUnverifiedSwapNotes(
-          orderIds,
-          SWAP_NOTE_VERIFY_NOTES_PER_PASS,
-          hold,
-          skipNoteIds,
-          orderRequestedFaucets
+    const persistForOrders = async (
+      targets: readonly Pick<SwapOrder, 'id' | 'extraInputs'>[],
+      results: readonly SwapNoteVerification[],
+      listingComplete: boolean,
+      completedAtMs: number
+    ): Promise<void> => {
+      for (const order of targets) {
+        const orderId = orderIdString(order.extraInputs.orderId);
+        const own = results.filter(result => result.orderId === orderId);
+        const previous = latestByTx.get(order.id);
+        const preview = nextPaybackVerification(previous, own, completedAtMs, listingComplete, skippedNoteSet);
+        if (sameSnapshot(previous, preview)) continue;
+        const { wrote, next } = await writePaybackVerification(
+          order.id,
+          previous,
+          own,
+          listingComplete,
+          skippedNoteSet,
+          completedAtMs,
+          scope,
+          readOn
         );
-      }, LOCK_OPTIONS);
-    } catch (error) {
-      if (cacheScope() === scope && getEffectiveRpcUrl() === readOn) {
-        noteProbeFailure(FUSE_KEY, error);
+        if (wrote) {
+          latestByTx.set(order.id, next);
+          logState(order, next);
+        }
       }
-      console.warn('[Swap] The swap note verification pass failed:', error);
-      return;
+    };
+
+    const runOne = async (targetOrderIds: string[]): Promise<SwapNoteVerification[] | null> => {
+      try {
+        return await withWasmClientLock(async hold => {
+          if (isSyncFused(FUSE_KEY) || cacheScope() !== scope || getEffectiveRpcUrl() !== readOn) return null;
+          return midenClientProxy.verifyUnverifiedSwapNotes(
+            targetOrderIds,
+            1,
+            hold,
+            [...skippedNoteSet],
+            orderRequestedFaucets
+          );
+        }, LOCK_OPTIONS);
+      } catch (error) {
+        if (cacheScope() === scope && getEffectiveRpcUrl() === readOn) {
+          noteProbeFailure(FUSE_KEY, error);
+        }
+        console.warn('[Swap] The swap note verification pass failed:', error);
+        return null;
+      }
+    };
+
+    let processed = 0;
+    let listingComplete = false;
+    let checkingPriority = priorityOrderIds.length > 0;
+    let aborted = false;
+
+    while (processed < SWAP_NOTE_VERIFY_NOTES_PER_PASS) {
+      if (processed > 0 && (nowMs ?? monotonicNowMs()) - passStartedAt >= SWAP_NOTE_VERIFY_PASS_BUDGET_MS) break;
+      if (isSyncFused(FUSE_KEY) || cacheScope() !== scope || getEffectiveRpcUrl() !== readOn) {
+        aborted = true;
+        break;
+      }
+      const targetOrderIds = checkingPriority ? priorityOrderIds : allOrderIds;
+      const batch = await runOne(targetOrderIds);
+      if (batch === null || cacheScope() !== scope || getEffectiveRpcUrl() !== readOn) {
+        aborted = true;
+        break;
+      }
+      if (batch.length === 0) {
+        if (checkingPriority) {
+          checkingPriority = false;
+          continue;
+        }
+        listingComplete = true;
+        break;
+      }
+      const completedAtMs = nowMs ?? Date.now();
+      for (const item of batch) {
+        skippedNoteSet.add(item.noteId);
+        if (item.verified) noteSyncSuccess(FUSE_KEY);
+        else noteLocalProbeFailure(FUSE_KEY);
+      }
+      await persistForOrders(eligible, batch, false, completedAtMs);
+      processed += batch.length;
     }
 
-    if (results === null || cacheScope() !== scope || getEffectiveRpcUrl() !== readOn) return;
-    if (results.some(result => result.verified)) {
-      noteSyncSuccess(FUSE_KEY);
-    } else if (results.length > 0) {
-      noteLocalProbeFailure(FUSE_KEY);
-    }
-    // A listing cut at the per-pass limit says nothing about notes the batch did not reach.
-    const listingComplete = results.length < SWAP_NOTE_VERIFY_NOTES_PER_PASS;
-    const completedAtMs = nowMs ?? Date.now();
-    for (const order of eligible) {
-      const orderId = orderIdString(order.extraInputs.orderId);
-      const own = results.filter(result => result.orderId === orderId);
-      const previous = order.extraInputs.paybackVerification;
-      if (own.length === 0 && (previous === undefined || !listingComplete)) continue;
-      if (
-        own.length === 0 &&
-        previous !== undefined &&
-        Object.entries(previous.failedNotes).every(
-          ([noteId, noteState]) => noteState.exhaustedAtMs !== undefined || skippedNoteSet.has(noteId)
-        )
-      ) {
-        continue;
-      }
-      const { wrote, next } = await writePaybackVerification(
-        order.id,
-        previous,
-        own,
-        listingComplete,
-        skippedNoteSet,
-        completedAtMs,
-        scope,
-        readOn
-      );
-      if (wrote) logState(order, next);
+    if (!aborted && listingComplete && cacheScope() === scope && getEffectiveRpcUrl() === readOn) {
+      await persistForOrders(eligible, [], true, nowMs ?? Date.now());
     }
   } catch (error) {
     console.warn('[Swap] Could not persist swap note verification state:', error);

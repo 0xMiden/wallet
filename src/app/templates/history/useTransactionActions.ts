@@ -184,6 +184,14 @@ export const useTransactionActions = (
     setAcknowledgement(null);
   }, [guardianHoldUntil]);
 
+  // Clear a stale payout verification retry alert once the order is no longer exhausted.
+  const paybackVerificationExhausted = entry?.paybackVerification?.exhausted === true;
+  useEffect(() => {
+    if (paybackVerificationExhausted) return;
+    setPaybackVerificationRetryError(null);
+    setPaybackVerificationRetryErrorId(null);
+  }, [paybackVerificationExhausted]);
+
   const failedPaybackClaimId = entry?.paybackClaimStuck?.failedClaimId;
   const handleRetryPayback = useCallback(async () => {
     if (!failedPaybackClaimId) return;
