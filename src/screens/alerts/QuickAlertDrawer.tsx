@@ -93,8 +93,13 @@ function defaultPriceInput(currentPrice: number | undefined, pctOffset: number):
   return Number(next.toPrecision(4)).toString();
 }
 
-/** A typed threshold as a number. A decimal keypad on a comma-decimal locale types `,` for the point. */
+/**
+ * A typed threshold as a number. A decimal keypad on a comma-decimal locale types `,` for the
+ * point. Mixed `.` and `,` are rejected because the raw text stays displayed in the field; a bare
+ * `1,000` remains ambiguous without locale detection (same limitation as `AmountInput`).
+ */
 function parseDecimalInput(value: string): number {
+  if (value.includes('.') && value.includes(',')) return Number.NaN;
   return Number(normalizeDecimalInput(value));
 }
 
