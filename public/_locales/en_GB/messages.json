@@ -7067,6 +7067,14 @@
     "message": "This private order was restored from your backup. The wallet looks for its payouts on the network and tries again automatically. A payout it finds shows as a transfer to accept.",
     "englishSource": "This private order was restored from your backup. The wallet looks for its payouts on the network and tries again automatically. A payout it finds shows as a transfer to accept."
   },
+  "swapPaybackSearchSearching": {
+    "message": "This order is filled, but the wallet has not received the payout yet. The wallet gets the payout from the network and tries again automatically.",
+    "englishSource": "This order is filled, but the wallet has not received the payout yet. The wallet gets the payout from the network and tries again automatically."
+  },
+  "swapPaybackSearchStopped": {
+    "message": "This order is filled, but the wallet could not get the payout from the network, and the automatic retries stopped. Retry to try again.",
+    "englishSource": "This order is filled, but the wallet could not get the payout from the network, and the automatic retries stopped. Retry to try again."
+  },
   "swapPaybackRestoreStopped": {
     "message": "This private order was restored from your backup. The wallet did not find all of its payouts on the network, and the automatic searches stopped. Retry to search again.",
     "englishSource": "This private order was restored from your backup. The wallet did not find all of its payouts on the network, and the automatic searches stopped. Retry to search again."

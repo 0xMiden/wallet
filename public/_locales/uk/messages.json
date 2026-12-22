@@ -7069,6 +7069,14 @@
     "message": "Це приватне замовлення було відновлено з вашої резервної копії. Гаманець шукає свої виплати в мережі та автоматично повторює спробу. Виявлена виплата відображається як переказ, який потрібно прийняти.",
     "englishSource": "This private order was restored from your backup. The wallet looks for its payouts on the network and tries again automatically. A payout it finds shows as a transfer to accept."
   },
+  "swapPaybackSearchSearching": {
+    "message": "Це замовлення виконано, але гаманець ще не отримав виплату. Гаманець отримує виплату від мережі та автоматично повторює спробу.",
+    "englishSource": "This order is filled, but the wallet has not received the payout yet. The wallet gets the payout from the network and tries again automatically."
+  },
+  "swapPaybackSearchStopped": {
+    "message": "Це замовлення виконано, але гаманець не зміг отримати виплату з мережі, і автоматичні повторні спроби припинилися. Спробуйте ще раз.",
+    "englishSource": "This order is filled, but the wallet could not get the payout from the network, and the automatic retries stopped. Retry to try again."
+  },
   "swapPaybackRestoreStopped": {
     "message": "Це приватне замовлення було відновлено з вашої резервної копії. Гаманець не знайшов усіх своїх виплат у мережі, і автоматичний пошук зупинився. Спробуйте виконати пошук ще раз.",
     "englishSource": "This private order was restored from your backup. The wallet did not find all of its payouts on the network, and the automatic searches stopped. Retry to search again."

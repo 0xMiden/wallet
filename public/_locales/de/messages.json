@@ -7076,6 +7076,14 @@
     "message": "Diese private Order wurde aus Ihrem Backup wiederhergestellt. Die Wallet sucht im Netzwerk nach den entsprechenden Auszahlungen und versucht es automatisch erneut. Eine gefundene Auszahlung wird als zu akzeptierende Überweisung angezeigt.",
     "englishSource": "This private order was restored from your backup. The wallet looks for its payouts on the network and tries again automatically. A payout it finds shows as a transfer to accept."
   },
+  "swapPaybackSearchSearching": {
+    "message": "Diese Order ist ausgeführt, aber die Wallet hat die Auszahlung noch nicht erhalten. Die Wallet erhält die Auszahlung vom Netzwerk und versucht es automatisch erneut.",
+    "englishSource": "This order is filled, but the wallet has not received the payout yet. The wallet gets the payout from the network and tries again automatically."
+  },
+  "swapPaybackSearchStopped": {
+    "message": "Diese Order wurde ausgeführt, aber die Wallet konnte die Auszahlung nicht vom Netzwerk erhalten, und die automatischen Wiederholungsversuche wurden beendet. Versuchen Sie es erneut.",
+    "englishSource": "This order is filled, but the wallet could not get the payout from the network, and the automatic retries stopped. Retry to try again."
+  },
   "swapPaybackRestoreStopped": {
     "message": "Diese private Order wurde aus Ihrem Backup wiederhergestellt. Die Wallet konnte nicht alle ihre Auszahlungen im Netzwerk finden, und die automatische Suche wurde beendet. Versuchen Sie die Suche erneut.",
     "englishSource": "This private order was restored from your backup. The wallet did not find all of its payouts on the network, and the automatic searches stopped. Retry to search again."

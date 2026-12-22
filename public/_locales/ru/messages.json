@@ -7073,6 +7073,14 @@
     "message": "Этот частный ордер был восстановлен из вашей резервной копии. Кошелек ищет свои выплаты в сети и автоматически повторяет попытку. Найденная выплата отображается как перевод, который необходимо принять.",
     "englishSource": "This private order was restored from your backup. The wallet looks for its payouts on the network and tries again automatically. A payout it finds shows as a transfer to accept."
   },
+  "swapPaybackSearchSearching": {
+    "message": "Этот ордер исполнен, но кошелек ещё не получил выплату. Кошелек получает выплату из сети и автоматически повторяет попытку.",
+    "englishSource": "This order is filled, but the wallet has not received the payout yet. The wallet gets the payout from the network and tries again automatically."
+  },
+  "swapPaybackSearchStopped": {
+    "message": "Этот ордер исполнен, но кошелек не смог получить выплату из сети, и автоматические повторные попытки прекратились. Повторите попытку.",
+    "englishSource": "This order is filled, but the wallet could not get the payout from the network, and the automatic retries stopped. Retry to try again."
+  },
   "swapPaybackRestoreStopped": {
     "message": "Этот частный ордер был восстановлен из вашей резервной копии. Кошелек не обнаружил в сети всех своих выплат, и автоматический поиск был остановлен. Попробуйте выполнить поиск заново.",
     "englishSource": "This private order was restored from your backup. The wallet did not find all of its payouts on the network, and the automatic searches stopped. Retry to search again."

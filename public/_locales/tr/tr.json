@@ -1557,6 +1557,8 @@
   "swapPaybackUnverifiedRetrying": "Bu emir dolduruldu, ancak cüzdan henüz ödemeyi almadı. Ağ üzerinde ödemeyi doğrulayamıyor. Cüzdan otomatik olarak tekrar dener.",
   "swapPaybackUnverifiedStopped": "Bu emir yerine getirildi, ancak cüzdan ödemeyi alamadı. Ağ üzerinde ödemeyi doğrulayamadı ve otomatik yeniden denemeler durdu. Tekrar denemek için \"Retry\" seçeneğini kullanın.",
   "swapPaybackRestoreSearching": "Bu özel emir, yedeklemenizden geri yüklendi. Cüzdan, ağda ödeme işlemlerini arar ve otomatik olarak tekrar dener. Bulduğu bir ödeme, kabul edilmesi gereken bir transfer olarak gösterilir.",
+  "swapPaybackSearchSearching": "Bu emir yerine getirildi, ancak cüzdan henüz ödemeyi almadı. Cüzdan, ağdan ödemeyi alır ve otomatik olarak tekrar dener.",
+  "swapPaybackSearchStopped": "Bu emir dolduruldu, ancak cüzdan ağdan ödemeyi alamadı ve otomatik yeniden denemeler durdu. Tekrar denemek için \"Retry\" seçeneğini kullanın.",
   "swapPaybackRestoreStopped": "Bu özel emir, yedeklemenizden geri yüklendi. Cüzdan, ağda tüm ödemelerini bulamadı ve otomatik aramalar durdu. Aramayı tekrar deneyin.",
   "swapReturnedAt": "Geri döndü · $time$",
   "swapPlacedAt": "$time$ tarihinde verilmiştir",

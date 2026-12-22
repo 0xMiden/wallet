@@ -7067,6 +7067,14 @@
     "message": "此私有訂單已從您的備份中還原。錢包會在網路上搜尋其付款記錄，並自動重新嘗試。若找到付款記錄，系統會顯示為一筆待接受的轉帳。",
     "englishSource": "This private order was restored from your backup. The wallet looks for its payouts on the network and tries again automatically. A payout it finds shows as a transfer to accept."
   },
+  "swapPaybackSearchSearching": {
+    "message": "此訂單已成交，但錢包尚未收到款項。錢包將從網路接收款項，並自動再次嘗試。",
+    "englishSource": "This order is filled, but the wallet has not received the payout yet. The wallet gets the payout from the network and tries again automatically."
+  },
+  "swapPaybackSearchStopped": {
+    "message": "此訂單已成交，但錢包無法從網路取得款項，且自動重試已停止。請重新嘗試。",
+    "englishSource": "This order is filled, but the wallet could not get the payout from the network, and the automatic retries stopped. Retry to try again."
+  },
   "swapPaybackRestoreStopped": {
     "message": "此私有訂單已從您的備份中還原。錢包未能在網路上找到所有支付記錄，因此自動搜尋已停止。請重新嘗試搜尋。",
     "englishSource": "This private order was restored from your backup. The wallet did not find all of its payouts on the network, and the automatic searches stopped. Retry to search again."

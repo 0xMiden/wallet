@@ -7073,6 +7073,14 @@
     "message": "Esta orden privada se ha restaurado a partir de tu copia de seguridad. El monedero busca sus pagos en la red y vuelve a intentarlo automáticamente. Un pago que encuentra se muestra como una transferencia que debes aceptar.",
     "englishSource": "This private order was restored from your backup. The wallet looks for its payouts on the network and tries again automatically. A payout it finds shows as a transfer to accept."
   },
+  "swapPaybackSearchSearching": {
+    "message": "Esta orden se ha ejecutado, pero el monedero aún no ha recibido el pago. El monedero recibe el pago de la red y vuelve a intentarlo automáticamente.",
+    "englishSource": "This order is filled, but the wallet has not received the payout yet. The wallet gets the payout from the network and tries again automatically."
+  },
+  "swapPaybackSearchStopped": {
+    "message": "Esta orden se ha ejecutado, pero el monedero no ha podido recibir el pago de la red y los reintentos automáticos se han detenido. Vuelve a intentarlo.",
+    "englishSource": "This order is filled, but the wallet could not get the payout from the network, and the automatic retries stopped. Retry to try again."
+  },
   "swapPaybackRestoreStopped": {
     "message": "Esta orden privada se ha restaurado a partir de tu copia de seguridad. La cartera no ha encontrado todos sus pagos en la red y las búsquedas automáticas se han detenido. Vuelve a intentar la búsqueda.",
     "englishSource": "This private order was restored from your backup. The wallet did not find all of its payouts on the network, and the automatic searches stopped. Retry to search again."

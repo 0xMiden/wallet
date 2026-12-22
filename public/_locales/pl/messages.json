@@ -7070,6 +7070,14 @@
     "message": "To prywatne zlecenie zostało przywrócone z kopii zapasowej. Portfel wyszukuje swoje wypłaty w sieci i automatycznie ponawia próbę. Znaleziona wypłata wyświetla się jako przelew do zaakceptowania.",
     "englishSource": "This private order was restored from your backup. The wallet looks for its payouts on the network and tries again automatically. A payout it finds shows as a transfer to accept."
   },
+  "swapPaybackSearchSearching": {
+    "message": "Zlecenie zostało zrealizowane, ale portfel nie otrzymał jeszcze wypłaty. Portfel otrzymuje wypłatę z sieci i automatycznie ponawia próbę.",
+    "englishSource": "This order is filled, but the wallet has not received the payout yet. The wallet gets the payout from the network and tries again automatically."
+  },
+  "swapPaybackSearchStopped": {
+    "message": "To zlecenie zostało zrealizowane, ale portfel nie mógł otrzymać wypłaty z sieci, a automatyczne ponowne próby zostały wstrzymane. Spróbuj ponownie.",
+    "englishSource": "This order is filled, but the wallet could not get the payout from the network, and the automatic retries stopped. Retry to try again."
+  },
   "swapPaybackRestoreStopped": {
     "message": "To prywatne zlecenie zostało przywrócone z kopii zapasowej. Portfel nie znalazł wszystkich swoich wypłat w sieci, a automatyczne wyszukiwanie zostało zatrzymane. Spróbuj ponownie przeprowadzić wyszukiwanie.",
     "englishSource": "This private order was restored from your backup. The wallet did not find all of its payouts on the network, and the automatic searches stopped. Retry to search again."

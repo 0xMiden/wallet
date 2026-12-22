@@ -7072,6 +7072,14 @@
     "message": "Cet ordre privé a été restauré à partir de votre sauvegarde. Le portefeuille recherche ses paiements sur le réseau et réessaie automatiquement. Un paiement qu’il trouve s’affiche comme un transfert à accepter.",
     "englishSource": "This private order was restored from your backup. The wallet looks for its payouts on the network and tries again automatically. A payout it finds shows as a transfer to accept."
   },
+  "swapPaybackSearchSearching": {
+    "message": "Cet ordre est exécuté, mais le portefeuille n’a pas encore reçu le paiement. Le portefeuille reçoit le paiement du réseau et réessaie automatiquement.",
+    "englishSource": "This order is filled, but the wallet has not received the payout yet. The wallet gets the payout from the network and tries again automatically."
+  },
+  "swapPaybackSearchStopped": {
+    "message": "Cet ordre a été exécuté, mais le portefeuille n’a pas pu recevoir le paiement du réseau, et les tentatives automatiques ont cessé. Réessayez.",
+    "englishSource": "This order is filled, but the wallet could not get the payout from the network, and the automatic retries stopped. Retry to try again."
+  },
   "swapPaybackRestoreStopped": {
     "message": "Cet ordre privé a été restauré à partir de votre sauvegarde. Le portefeuille n’a pas trouvé tous ses paiements sur le réseau, et les recherches automatiques se sont arrêtées. Réessayez de lancer une nouvelle recherche.",
     "englishSource": "This private order was restored from your backup. The wallet did not find all of its payouts on the network, and the automatic searches stopped. Retry to search again."

@@ -7067,6 +7067,14 @@
     "message": "この非公開注文は、バックアップから復元されました。ウォレットはネットワーク上でその支払い記録を検索し、自動的に再試行します。見つかった支払いは、承認すべき送金として表示されます。",
     "englishSource": "This private order was restored from your backup. The wallet looks for its payouts on the network and tries again automatically. A payout it finds shows as a transfer to accept."
   },
+  "swapPaybackSearchSearching": {
+    "message": "この注文は約定しましたが、ウォレットはまだ支払いを受け取っていません。ウォレットはネットワークから支払いを受け取り、自動的に再試行します。",
+    "englishSource": "This order is filled, but the wallet has not received the payout yet. The wallet gets the payout from the network and tries again automatically."
+  },
+  "swapPaybackSearchStopped": {
+    "message": "この注文は約定しましたが、ウォレットがネットワークから支払いを受け取ることができず、自動再試行が停止しました。再試行して、もう一度試してください。",
+    "englishSource": "This order is filled, but the wallet could not get the payout from the network, and the automatic retries stopped. Retry to try again."
+  },
   "swapPaybackRestoreStopped": {
     "message": "この非公開注文は、バックアップから復元されました。ウォレットはネットワーク上でその支払いのすべてを検出できず、自動検索が停止しました。再度検索を試みてください。",
     "englishSource": "This private order was restored from your backup. The wallet did not find all of its payouts on the network, and the automatic searches stopped. Retry to search again."
