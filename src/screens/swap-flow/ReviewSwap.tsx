@@ -637,6 +637,7 @@ export const ReviewSwap: React.FC<ReviewSwapProps> = ({
           <NetworkModeBanner />
           <FlowLayout
             title={t('reviewSwap')}
+            headerAlign="center"
             // A submission in flight holds the whole intent still.
             onBack={() => !submitting && onGoBack()}
             onClose={() => !submitting && onClose()}

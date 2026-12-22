@@ -1865,6 +1865,7 @@ export const ReviewTransaction: React.FC = () => {
         <NetworkModeBanner />
         <ReviewLayout
           title={t('reviewDetails')}
+          headerAlign="center"
           onBack={handleBack}
           formId={command ? formId : undefined}
           onFormSubmit={() => {

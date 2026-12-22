@@ -29,8 +29,8 @@ export interface PageHeaderProps {
   rule?: boolean;
   /**
    * `center` centres the title in the row, between the back button and an equal space on the other
-   * side, like a native navigation bar's title. For a title that is a compact token (Send's
-   * "To Maya" pill) rather than a heading line. Defaults to `start`.
+   * side, like a native navigation bar's title: a flow's steps (Send's recipient pill, the Send and
+   * Swap reviews). Defaults to `start`.
    */
   align?: 'start' | 'center';
   backTestId?: string;
@@ -92,8 +92,8 @@ export const PageHeader: React.FC<PageHeaderProps> = ({
               tabIndex={focusTitleOnMount ? -1 : undefined}
               className={clsx(
                 'text-title-tab text-ink outline-none',
-                // A centred title is a compact token that clips its own text, so it takes no clamp.
-                align === 'center'
+                // A centred token (a pill) clips its own text, so it takes no clamp; centred words do.
+                align === 'center' && typeof title !== 'string'
                   ? 'flex max-w-full min-w-0 justify-center'
                   : // Clamped, not truncated: a long German title keeps its second line instead of an ellipsis.
                     subtitle
@@ -112,13 +112,16 @@ export const PageHeader: React.FC<PageHeaderProps> = ({
         {/* Balances the back button, so a centred title sits on the row's centre line. */}
         {align === 'center' && onBack && !onClose && !actions && <span aria-hidden="true" className="w-11 shrink-0" />}
         {onClose && (
-          <IconButton
-            icon={IconName.Close}
-            appearance="bare"
-            label={t('close')}
-            onClick={onClose}
-            data-testid={closeTestId}
-          />
+          // The bare glyph takes 24px of the row; a centred title needs it to take the back button's 44px.
+          <span className={clsx('flex shrink-0 justify-end', align === 'center' && onBack && 'w-11')}>
+            <IconButton
+              icon={IconName.Close}
+              appearance="bare"
+              label={t('close')}
+              onClick={onClose}
+              data-testid={closeTestId}
+            />
+          </span>
         )}
       </header>
       {/*
