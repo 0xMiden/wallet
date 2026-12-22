@@ -194,6 +194,9 @@ const EncryptedWalletFileWalletPassword: React.FC<EncryptedWalletFileWalletPassw
         {!hasHardwareProtector && !usePasscodeEntry && (
           <TextField
             type={isPasswordVisible ? 'text' : 'password'}
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
             label={t('password')}
             value={walletPassword}
             disabled={isDisabled}
