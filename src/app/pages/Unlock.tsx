@@ -681,6 +681,9 @@ const Unlock: FC<UnlockProps> = ({ openForgotPasswordInFullPage = false }) => {
               id="unlock-password"
               enterKeyHint="go"
               type={isPasswordVisible ? 'text' : 'password'}
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
               aria-label={t('password')}
               value={password}
               placeholder={t('enterPassword')}
