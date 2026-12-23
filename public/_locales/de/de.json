@@ -3892,5 +3892,7 @@
   "shieldZonePublicLabel": "Öffentlicher Burner",
   "shieldZonePublicShort": "Öffentlich",
   "shieldSweepNativeDesc": "Ein $symbol$-Guthaben ungleich Null wurde festgestellt. Tauschen Sie es vor dem Sweep um oder bestätigen Sie die Archiv-Überschreibung, um es zurückzulassen.",
-  "shieldSweepPendingSettlement": "Führen Sie eingereichte und noch ausstehende Abrechnungen zusammen. Der „Burner“ bleibt aktiv, bis die Abrechnung abgeschlossen ist."
+  "shieldSweepPendingSettlement": "Führen Sie eingereichte und noch ausstehende Abrechnungen zusammen. Der „Burner“ bleibt aktiv, bis die Abrechnung abgeschlossen ist.",
+  "privateBridgeTitle": "Private Bridge",
+  "privateBridgeNotStarted": "Die private Bridge wurde nicht gestartet, und es wurde kein Geld von Ihrem Konto abgebucht. Versuchen Sie es später erneut."
 }

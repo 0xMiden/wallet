@@ -18676,5 +18676,13 @@
   "shieldSweepPendingSettlement": {
     "message": "Führen Sie eingereichte und noch ausstehende Abrechnungen zusammen. Der „Burner“ bleibt aktiv, bis die Abrechnung abgeschlossen ist.",
     "englishSource": "Sweep submitted and pending settlement. The burner will stay active until settlement completes."
+  },
+  "privateBridgeTitle": {
+    "message": "Private Bridge",
+    "englishSource": "Private bridge"
+  },
+  "privateBridgeNotStarted": {
+    "message": "Die private Bridge wurde nicht gestartet, und es wurde kein Geld von Ihrem Konto abgebucht. Versuchen Sie es später erneut.",
+    "englishSource": "The private bridge did not start, and no money left your account. Try again later."
   }
 }

@@ -18675,5 +18675,13 @@
   "shieldSweepPendingSettlement": {
     "message": "Realize a varredura das transações enviadas e com liquidação pendente. O “burner” permanecerá ativo até que a liquidação seja concluída.",
     "englishSource": "Sweep submitted and pending settlement. The burner will stay active until settlement completes."
+  },
+  "privateBridgeTitle": {
+    "message": "Ponte privada",
+    "englishSource": "Private bridge"
+  },
+  "privateBridgeNotStarted": {
+    "message": "A ponte privada não foi iniciada, e nenhum dinheiro saiu da sua conta. Tente novamente mais tarde.",
+    "englishSource": "The private bridge did not start, and no money left your account. Try again later."
   }
 }

@@ -3896,5 +3896,7 @@
   "shieldZonePublicLabel": "Burner public",
   "shieldZonePublicShort": "Publique",
   "shieldSweepNativeDesc": "Solde $symbol$ non nul détecté. Effectuez un swap avant le balayage ou confirmez la dérogation d’archivage pour le laisser tel quel.",
-  "shieldSweepPendingSettlement": "Regroupez les opérations soumises et en attente de règlement. Le « burner » restera actif jusqu’à ce que le règlement soit effectué."
+  "shieldSweepPendingSettlement": "Regroupez les opérations soumises et en attente de règlement. Le « burner » restera actif jusqu’à ce que le règlement soit effectué.",
+  "privateBridgeTitle": "Pont privé",
+  "privateBridgeNotStarted": "Le pont privé n’a pas démarré et aucune somme n’a été prélevée sur votre compte. Veuillez réessayer plus tard."
 }

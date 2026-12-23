@@ -3900,5 +3900,7 @@
   "shieldZonePublicLabel": "Açık Burner",
   "shieldZonePublicShort": "Açık",
   "shieldSweepNativeDesc": "$symbol$ bakiyesinde sıfırdan farklı bir değer tespit edildi. Temizlemeden önce takas edin veya arşiv geçersiz kılma işlemini onaylayarak bakiyeyi geride bırakın.",
-  "shieldSweepPendingSettlement": "Gönderilen ve bekleyen takas işlemlerini toplu olarak aktarın. Takas işlemi tamamlanana kadar \"burner\" aktif kalacaktır."
+  "shieldSweepPendingSettlement": "Gönderilen ve bekleyen takas işlemlerini toplu olarak aktarın. Takas işlemi tamamlanana kadar \"burner\" aktif kalacaktır.",
+  "privateBridgeTitle": "Özel köprü",
+  "privateBridgeNotStarted": "Özel köprü başlatılamadı ve hesabınızdan para çıkmadı. Daha sonra tekrar deneyin."
 }

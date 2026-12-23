@@ -18671,5 +18671,13 @@
   "shieldSweepPendingSettlement": {
     "message": "Przeprowadź zlecenie typu „sweep” dla zleceń złożonych i oczekujących na rozliczenie. Urządzenie do niszczenia tokenów pozostanie aktywne do momentu zakończenia rozliczenia.",
     "englishSource": "Sweep submitted and pending settlement. The burner will stay active until settlement completes."
+  },
+  "privateBridgeTitle": {
+    "message": "Prywatny most",
+    "englishSource": "Private bridge"
+  },
+  "privateBridgeNotStarted": {
+    "message": "Prywatny most nie uruchomił się, a z konta nie zostały pobrane żadne środki. Spróbuj ponownie później.",
+    "englishSource": "The private bridge did not start, and no money left your account. Try again later."
   }
 }

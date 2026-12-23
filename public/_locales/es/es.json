@@ -3894,5 +3894,7 @@
   "shieldZonePublicLabel": "Burner público",
   "shieldZonePublicShort": "Pública",
   "shieldSweepNativeDesc": "Se ha detectado un saldo distinto de cero en $symbol$. Realiza el intercambio antes de la limpieza o confirma la anulación del archivo para dejarlo atrás.",
-  "shieldSweepPendingSettlement": "Recoger las operaciones enviadas y pendientes de liquidación. El «burner» permanecerá activo hasta que se complete la liquidación."
+  "shieldSweepPendingSettlement": "Recoger las operaciones enviadas y pendientes de liquidación. El «burner» permanecerá activo hasta que se complete la liquidación.",
+  "privateBridgeTitle": "Puente privado",
+  "privateBridgeNotStarted": "El puente privado no se ha iniciado y no se ha transferido dinero desde tu cuenta. Inténtalo de nuevo más tarde."
 }

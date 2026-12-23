@@ -18668,5 +18668,13 @@
   "shieldSweepPendingSettlement": {
     "message": "Очистіть подані та очікувані на розрахунок операції. «Бернер» залишатиметься активним до завершення розрахунку.",
     "englishSource": "Sweep submitted and pending settlement. The burner will stay active until settlement completes."
+  },
+  "privateBridgeTitle": {
+    "message": "Приватний міст",
+    "englishSource": "Private bridge"
+  },
+  "privateBridgeNotStarted": {
+    "message": "Приватний міст не запустився, і гроші з вашого рахунку не були списані. Спробуйте ще раз пізніше.",
+    "englishSource": "The private bridge did not start, and no money left your account. Try again later."
   }
 }
