@@ -365,7 +365,7 @@ function guardianCandidateKeys(account: WalletAccount, seedStored: boolean): str
     const normalized = normalizeKeyHex(trimmed);
     if (seen.has(normalized)) continue;
     seen.add(normalized);
-    candidates.push(trimmed);
+    candidates.push(normalized);
   }
   return candidates;
 }
@@ -420,15 +420,18 @@ async function fetchCurrentAccountState(
       throw error;
     }
   }
-  let seedStored: boolean;
-  try {
-    seedStored = (await vault.fetchSeedPhraseStatus()) === 'stored';
-  } catch (error) {
+  const hasColdKey = typeof account.coldPublicKey === 'string' && account.coldPublicKey.trim().length > 0;
+  let seedStored = false;
+  if (hasColdKey) {
+    try {
+      seedStored = (await vault.fetchSeedPhraseStatus()) === 'stored';
+    } catch (error) {
+      assertCurrent();
+      setCause(isWasmTrap(error) ? 'wasm_error' : 'storage_error');
+      throw error;
+    }
     assertCurrent();
-    setCause(isWasmTrap(error) ? 'wasm_error' : 'storage_error');
-    throw error;
   }
-  assertCurrent();
   const candidates = guardianCandidateKeys(account, seedStored);
   if (!candidates.length) {
     setCause('no_guardian_key');
@@ -438,6 +441,7 @@ async function fetchCurrentAccountState(
   registerGuardianOrigin(endpoint);
   const targetId = canonicalWalletAccountId(account.publicKey);
   let lastError: unknown;
+  let firstDenied: { error: unknown } | undefined;
   for (let index = 0; index < candidates.length; index++) {
     const key = candidates[index]!;
     let signingFailed = false;
@@ -478,10 +482,17 @@ async function fetchCurrentAccountState(
         setCause('storage_error');
         throw error;
       }
+      if (firstDenied !== undefined && signingFailed) {
+        setCause('guardian_denied');
+        throw firstDenied.error;
+      }
       lastError = error;
       const status = guardianHttpStatus(error);
       const canFallback = index < candidates.length - 1 && (signingFailed || status === 401 || status === 403);
-      if (canFallback) continue;
+      if (canFallback) {
+        if (status === 401 || status === 403) firstDenied ??= { error };
+        continue;
+      }
       setCause(classifyGuardianFetchError(error, signingFailed));
       throw error;
     }

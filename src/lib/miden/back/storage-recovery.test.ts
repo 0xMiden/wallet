@@ -2308,6 +2308,18 @@ describe('Guardian signing key fallback and recovery cause diagnostics', () => {
     mockStorage.set(storageHealth.WALLET_STORAGE_FAILURE_KEY, failureEpoch);
     mockClient.accounts.get.mockReset().mockResolvedValueOnce(null).mockResolvedValueOnce(accountState);
     mockClient.notes.listPage.mockReset().mockResolvedValueOnce([]);
+    const unauthorized = Object.assign(new Error('Unauthorized'), { name: 'GuardianHttpError', status: 401 });
+    mockGuardianGetState
+      .mockRejectedValueOnce(unauthorized)
+      .mockResolvedValueOnce({ stateJson: { data: u8ToB64(accountBytes) } });
+
+    await expect(rebuildWalletStorage()).resolves.toMatchObject({ verifiedAccounts: 1 });
+    expect(signers.map(entry => entry.key)).toEqual([coldKey, hotKey]);
+
+    signers.length = 0;
+    mockStorage.set(storageHealth.WALLET_STORAGE_FAILURE_KEY, failureEpoch);
+    mockClient.accounts.get.mockReset().mockResolvedValueOnce(null).mockResolvedValueOnce(accountState);
+    mockClient.notes.listPage.mockReset().mockResolvedValueOnce([]);
     const denied = Object.assign(new Error('Forbidden'), { name: 'GuardianHttpError', status: 403 });
     mockGuardianGetState
       .mockRejectedValueOnce(denied)
@@ -2324,16 +2336,17 @@ describe('Guardian signing key fallback and recovery cause diagnostics', () => {
     mockGuardianGetState.mockRejectedValueOnce(denied);
 
     await expect(rebuildWalletStorage()).rejects.toBe(denied);
-    expect(signers).toHaveLength(1);
+    expect(signers.map(entry => entry.key)).toEqual([coldKey]);
     expect(mockReportWalletStorageRecoveryFailed).toHaveBeenCalledWith('account_fetch', false, 'guardian_denied');
   });
 
   it('does not fall back or report when vault locks during coldPublicKey fetch', async () => {
     const signers = setupSignerCapture();
     const originalVault = mockSession.vault;
+    const denied = Object.assign(new Error('Unauthorized'), { name: 'GuardianHttpError', status: 401 });
     mockGuardianGetState.mockImplementationOnce(async () => {
       mockSession.vault = { ...originalVault };
-      throw new Error('stale attempt');
+      throw denied;
     });
     try {
       await expect(rebuildWalletStorage()).rejects.toThrow(storageHealth.WalletStorageUnavailableError);
@@ -2342,6 +2355,62 @@ describe('Guardian signing key fallback and recovery cause diagnostics', () => {
     } finally {
       mockSession.vault = originalVault;
     }
+
+    signers.length = 0;
+    mockStorage.set(storageHealth.WALLET_STORAGE_FAILURE_KEY, failureEpoch);
+    mockClient.accounts.get.mockReset().mockResolvedValueOnce(null);
+    mockClient.notes.listPage.mockReset().mockResolvedValueOnce([]);
+    mockSignWord.mockImplementationOnce(async () => {
+      mockSession.vault = { ...originalVault };
+      throw new Error('recovery seed required');
+    });
+    mockGuardianGetState.mockImplementationOnce(async () => {
+      await signers.at(-1)!.signWordFn(signers.at(-1)!.key, '0xword');
+      return { stateJson: { data: u8ToB64(accountBytes) } };
+    });
+    try {
+      await expect(rebuildWalletStorage()).rejects.toThrow(storageHealth.WalletStorageUnavailableError);
+      expect(signers).toHaveLength(1);
+      expect(mockReportWalletStorageRecoveryFailed).not.toHaveBeenCalled();
+    } finally {
+      mockSession.vault = originalVault;
+    }
+  });
+
+  it('skips vault.fetchSeedPhraseStatus when coldPublicKey is absent', async () => {
+    const signers = setupSignerCapture();
+    mockSession.accounts = [{ ...guardianAccount, coldPublicKey: undefined }];
+    mockFetchSeedPhraseStatus.mockRejectedValueOnce(new Error('should not read seed status'));
+    mockGuardianGetState.mockResolvedValueOnce({ stateJson: { data: u8ToB64(accountBytes) } });
+
+    await expect(rebuildWalletStorage()).resolves.toMatchObject({ verifiedAccounts: 1 });
+    expect(mockFetchSeedPhraseStatus).not.toHaveBeenCalled();
+    expect(signers.map(entry => entry.key)).toEqual([hotKey]);
+
+    mockReportWalletStorageRecoveryFailed.mockClear();
+    mockStorage.set(storageHealth.WALLET_STORAGE_FAILURE_KEY, failureEpoch);
+    mockSession.accounts = [{ ...testAccount, isPublic: false }];
+    mockClient.accounts.get.mockReset().mockResolvedValueOnce(null);
+    mockClient.notes.listPage.mockReset().mockResolvedValueOnce([]);
+    mockFetchSeedPhraseStatus.mockClear().mockRejectedValueOnce(new Error('should not read seed status'));
+
+    await expect(rebuildWalletStorage()).rejects.toThrow(storageHealth.WalletStorageUnavailableError);
+    expect(mockFetchSeedPhraseStatus).not.toHaveBeenCalled();
+    expect(mockReportWalletStorageRecoveryFailed).toHaveBeenCalledWith('account_fetch', false, 'no_guardian_key');
+  });
+
+  it('preserves Guardian 401/403 from coldPublicKey when fallback hotPublicKey fails locally', async () => {
+    const signers = setupSignerCapture();
+    const denied = Object.assign(new Error('Forbidden'), { name: 'GuardianHttpError', status: 403 });
+    mockSignWord.mockRejectedValueOnce(new Error('hot key unavailable'));
+    mockGuardianGetState.mockRejectedValueOnce(denied).mockImplementationOnce(async () => {
+      await signers.at(-1)!.signWordFn(signers.at(-1)!.key, '0xword');
+      return { stateJson: { data: u8ToB64(accountBytes) } };
+    });
+
+    await expect(rebuildWalletStorage()).rejects.toBe(denied);
+    expect(signers.map(entry => entry.key)).toEqual([coldKey, hotKey]);
+    expect(mockReportWalletStorageRecoveryFailed).toHaveBeenCalledWith('account_fetch', false, 'guardian_denied');
   });
 
   it('does not fall back on WASM trap, timeout, 404, 429, 500, or network errors', async () => {
