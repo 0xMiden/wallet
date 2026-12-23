@@ -87,10 +87,22 @@ export async function markWalletStorageUnavailableIfUnset(
   } catch {
     return 'unreadable';
   }
+  let guardError: unknown;
+  let hasGuardError = false;
+  const checkProceed = (): boolean => {
+    if (!shouldProceed) return true;
+    try {
+      return shouldProceed();
+    } catch (error) {
+      hasGuardError = true;
+      guardError = error;
+      throw error;
+    }
+  };
   try {
     return await inStorageTurn(WALLET_STORAGE_FAILURE_KEY, async () => {
       if (pendingFailure) return 'existing';
-      if (shouldProceed && !shouldProceed()) return 'aborted';
+      if (!checkProceed()) return 'aborted';
       let stored: unknown;
       try {
         stored = (await getStorageProvider().get([WALLET_STORAGE_FAILURE_KEY]))[WALLET_STORAGE_FAILURE_KEY];
@@ -100,11 +112,15 @@ export async function markWalletStorageUnavailableIfUnset(
       if (pendingFailure) return 'existing';
       if (typeof stored === 'string' && stored.length > 0) return 'existing';
       if (stored !== undefined && stored !== null) return 'unreadable';
-      if (shouldProceed && !shouldProceed()) return 'aborted';
+      if (!checkProceed()) return 'aborted';
       const safeReason: WalletStorageFailureReason = isWalletStorageFailureReason(reason) ? reason : 'unknown';
       const failure = crypto.randomUUID();
       pendingFailure = failure;
-      notifyWalletStorageChanged();
+      try {
+        notifyWalletStorageChanged();
+      } catch {
+        // Listener failures must not misclassify an already-recorded failure as unreadable.
+      }
       void import('lib/telemetry/storage-recovery-diagnostics')
         .then(({ reportWalletStorageUnavailable }) => reportWalletStorageUnavailable(safeReason))
         .catch(() => {});
@@ -117,6 +133,7 @@ export async function markWalletStorageUnavailableIfUnset(
       return 'marked';
     });
   } catch {
+    if (hasGuardError) throw guardError;
     return 'unreadable';
   }
 }

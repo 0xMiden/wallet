@@ -392,4 +392,20 @@ describe('markWalletStorageUnavailableIfUnset', () => {
     expect(mockPutToStorage).not.toHaveBeenCalled();
     expect(mockReportWalletStorageUnavailable).not.toHaveBeenCalled();
   });
+
+  it('propagates shouldProceed throws instead of returning unreadable', async () => {
+    let calls = 0;
+    const boom = new Error('wasm trap');
+    const shouldProceed = () => {
+      calls += 1;
+      if (calls === 2) throw boom;
+      return true;
+    };
+
+    await expect(markWalletStorageUnavailableIfUnset('balance_snapshot_missing_nonce', shouldProceed)).rejects.toBe(
+      boom
+    );
+    expect(mockPutToStorage).not.toHaveBeenCalled();
+    expect(mockReportWalletStorageUnavailable).not.toHaveBeenCalled();
+  });
 });
