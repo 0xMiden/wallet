@@ -134,31 +134,19 @@ const PopoverNode: React.FC<PopoverProps> = ({
     // top/left rather than a translate, so framer-motion owns the panel's transform.
     transform: false,
     whileElementsMounted: autoUpdate,
-    middleware: command
-      ? [
-          offset(gap),
-          // Picks the side first; the single size below then caps to that side's real room.
-          commandFlip(),
-          shift({ padding: VIEWPORT_MARGIN }),
-          size({
-            padding: VIEWPORT_MARGIN,
-            apply: ({ availableHeight, elements }) => {
-              elements.floating.style.maxHeight = `${Math.max(0, availableHeight)}px`;
-            }
-          }),
-          ...(pointer ? [bubblePointer(pointerRef)] : [])
-        ]
-      : [
-          offset(gap),
-          shift({ padding: VIEWPORT_MARGIN }),
-          size({
-            padding: VIEWPORT_MARGIN,
-            apply: ({ availableHeight, elements }) => {
-              elements.floating.style.maxHeight = `${Math.max(0, availableHeight)}px`;
-            }
-          }),
-          ...(pointer ? [bubblePointer(pointerRef)] : [])
-        ]
+    middleware: [
+      offset(gap),
+      // Picks the side first; the single size below then caps to that side's real room.
+      ...(command ? [commandFlip()] : []),
+      shift({ padding: VIEWPORT_MARGIN }),
+      size({
+        padding: VIEWPORT_MARGIN,
+        apply: ({ availableHeight, elements }) => {
+          elements.floating.style.maxHeight = `${Math.max(0, availableHeight)}px`;
+        }
+      }),
+      ...(pointer ? [bubblePointer(pointerRef)] : [])
+    ]
   });
 
   const { getFloatingProps } = useInteractions([

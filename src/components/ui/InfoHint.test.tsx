@@ -135,7 +135,18 @@ describe('InfoHint', () => {
     expect(transition).toEqual(reducedMotionTransition);
   });
 
-  it('wears the same bubble as a popover panel: 12px semibold, with the soft pointer', () => {
+  it('wears the same bubble as a popover panel: 12px semibold, with the soft pointer cleared from corners', () => {
+    const { BubblePointer, bubblePointer } = require('./BubblePointer') as typeof import('./BubblePointer');
+    const pointerRef = React.createRef<SVGSVGElement>();
+    const middleware = bubblePointer(pointerRef);
+    expect(middleware.name).toBe('arrow');
+    expect((middleware.options as unknown[])[0]).toEqual({ element: pointerRef, padding: 16 });
+
+    const { container } = render(<BubblePointer placement="top" data={{ arrow: { x: 24, centerOffset: 0 } }} />);
+    const flipped = container.querySelector('[data-slot=pointer]');
+    expect(flipped).toHaveClass('top-full', 'rotate-180');
+    expect(flipped).toHaveStyle({ left: '24px' });
+
     renderHint();
     fireEvent.click(trigger());
     const panel = screen.getByRole('tooltip').firstElementChild;

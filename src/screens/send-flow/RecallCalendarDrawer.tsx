@@ -127,12 +127,17 @@ export const RecallCalendarDrawer: React.FC<RecallCalendarDrawerProps> = ({
   const selectionInPast = !!recallDate && combineDateAndTime(recallDate, recallTime) <= now;
   useUserVisibleError(open && selectionInPast ? 'recallTimeInPast' : null, 'inline');
 
-  // The quick choice last tapped. Without one (the default expiry, or a day picked by hand) the choice that
-  // lands on the same day is the one shown as chosen, and with no expiry at all it is Never.
-  const [tapped, setTapped] = useState<number | null>(null);
+  // The quick choice last tapped, bound to the exact timestamp it produced so reopening or an external
+  // update never keeps a stale highlight.
+  const [tapped, setTapped] = useState<{ index: number; dateMs: number } | null>(null);
+  useEffect(() => {
+    if (!open) setTapped(null);
+  }, [open]);
   const presets = RECALL_PRESETS(t);
+  const tappedIndex =
+    recallDate && tapped && Math.abs(recallDate.getTime() - tapped.dateMs) < 60_000 ? tapped.index : null;
   const chosen = recallDate
-    ? (tapped ?? presets.findIndex(({ days }) => days === differenceInCalendarDays(recallDate, now)))
+    ? (tappedIndex ?? presets.findIndex(({ days }) => days === differenceInCalendarDays(recallDate, now)))
     : -1;
 
   const applyDateTimeSelection = useCallback(
@@ -248,7 +253,7 @@ export const RecallCalendarDrawer: React.FC<RecallCalendarDrawerProps> = ({
                   const date = preset.fn(new Date());
                   const time = format(date, 'HH:mm');
                   // Selects only: the day and time above follow it and stay editable until Confirm.
-                  setTapped(i);
+                  setTapped({ index: i, dateMs: date.getTime() });
                   onRecallDateChange(date);
                   onRecallTimeChange(time);
                   onRecallBlocksChange(String(dateTimeToRecallBlocks(combineDateAndTime(date, time))));

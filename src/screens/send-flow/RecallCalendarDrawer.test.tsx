@@ -241,6 +241,12 @@ describe('RecallCalendarDrawer', () => {
     fireEvent.click(screen.getByRole('button', { name: '30mins' }));
     rerender(<RecallCalendarDrawer {...makeProps({ recallDate: new Date(Date.now() + 30 * 60_000) })} />);
     expect(screen.getAllByRole('button', { pressed: true })).toEqual([screen.getByRole('button', { name: '30mins' })]);
+
+    const weekLater = new Date();
+    weekLater.setDate(weekLater.getDate() + 7);
+    rerender(<RecallCalendarDrawer {...makeProps({ open: false, recallDate: weekLater })} />);
+    rerender(<RecallCalendarDrawer {...makeProps({ open: true, recallDate: weekLater })} />);
+    expect(screen.getAllByRole('button', { pressed: true })).toEqual([screen.getByRole('button', { name: 'inAWeek' })]);
   });
 
   it('reflects a passed recallTime and forwards edits to onRecallTimeChange', async () => {
