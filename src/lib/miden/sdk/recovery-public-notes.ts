@@ -528,7 +528,7 @@ export async function readGuardianHistoryP2ideNoteFiles(
     if (missingPartial) throw new PartialPublicNoteMissingError(noteFiles);
     return noteFiles;
   } catch (error) {
-    if (error instanceof WebAssembly.RuntimeError) trapped = true;
+    retireIfNonRpcTrap(error);
     throw error;
   } finally {
     if (!trapped) {

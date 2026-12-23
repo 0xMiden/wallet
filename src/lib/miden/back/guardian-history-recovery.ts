@@ -524,6 +524,7 @@ export async function recoverGuardianHistory(account: WalletAccount, context: Gu
         await check();
         dataSession = currentHistorySession();
         const { guardian, guardianAccountId } = await context.createClient(account, operator);
+        const deltaConcurrency = { value: HISTORY_DELTA_CONCURRENCY };
         while (!checkpoint.completed) {
           await reportHistory(operator);
           const pageCheckpoint = checkpoint;
@@ -600,7 +601,6 @@ export async function recoverGuardianHistory(account: WalletAccount, context: Gu
           const pendingFullP2ideNotes = new Map<string, Uint8Array>();
           const pendingPartialPublicNoteIds = new Set<string>();
           const p2ideBytes = { value: 0 };
-          const deltaConcurrency = { value: HISTORY_DELTA_CONCURRENCY };
           // Decode local results outside the database transaction and between yield checks, only once the page has a
           // record to match: a page without any would be charged for an abort it has no use for.
           const decodeLocalCommitments = async () => {
@@ -807,8 +807,8 @@ export async function recoverGuardianHistory(account: WalletAccount, context: Gu
               const pending = prefetched.get(position)!;
               prefetched.delete(position);
               const answer = await pending.catch(error => {
+                if (prefetchState.interrupted) throw new HistoryInterrupted();
                 if (error instanceof HistoryPrefetchCancelled) {
-                  if (prefetchState.interrupted) throw new HistoryInterrupted();
                   throw prefetchState.errorSet ? prefetchState.error : new HistoryInterrupted();
                 }
                 throw error;
@@ -869,18 +869,28 @@ export async function recoverGuardianHistory(account: WalletAccount, context: Gu
               }
             }
           } catch (pageError) {
-            if (
-              !(pageError instanceof HistoryInterrupted) &&
-              !prefetchState.interrupted &&
-              !isPipelineKillLink(pageError) &&
-              !isWasmClientPoisonedError(pageError) &&
-              !isRecoveryContextReplacedError(pageError) &&
-              !(await interrupted())
-            ) {
+            const isCleanupFatal = (err: unknown) =>
+              err instanceof HistoryInterrupted ||
+              err instanceof HistoryDecodeAborted ||
+              err instanceof WebAssembly.RuntimeError ||
+              isPipelineKillLink(err) ||
+              isWasmClientPoisonedError(err) ||
+              isRecoveryContextReplacedError(err);
+            if (!isCleanupFatal(pageError) && !prefetchState.interrupted && !(await interrupted())) {
+              // Discard unflushed tail rows so cleanup only reconciles rows already persisted and counted in `restored`.
+              pendingRecords = [];
               if (needsReconcile && !reconciled && loaded.rows) {
-                await flushRecords(true).catch(() => undefined);
+                try {
+                  await flushRecords(true);
+                } catch (cleanupError) {
+                  if (isCleanupFatal(cleanupError)) throw cleanupError;
+                }
               }
-              await flushP2ideCandidates().catch(() => undefined);
+              try {
+                await flushP2ideCandidates();
+              } catch (cleanupError) {
+                if (isCleanupFatal(cleanupError)) throw cleanupError;
+              }
             }
             throw pageError;
           } finally {

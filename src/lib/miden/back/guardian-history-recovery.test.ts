@@ -3691,4 +3691,78 @@ describe('throughput batching and concurrency (#2752)', () => {
     );
     expect(importedIds.size).toBe(100);
   });
+
+  it('keeps delta concurrency collapsed to 1 across subsequent pages of the same operator', async () => {
+    const page1 = Array.from({ length: 6 }, (_, i) => entry(12 - i));
+    const page2 = Array.from({ length: 6 }, (_, i) => entry(6 - i));
+    const client = source('https://one', [{ entries: page1, nextCursor: 'p2' }, { entries: page2 }]);
+    source('https://two', []);
+    let inFlight = 0;
+    let replayed = false;
+    let peakPage2 = 0;
+    jest.spyOn(client, 'getDelta').mockImplementation(async (_account, nonce) => {
+      inFlight++;
+      if (nonce <= 6) peakPage2 = Math.max(peakPage2, inFlight);
+      try {
+        if (!replayed && inFlight > 1) {
+          replayed = true;
+          throw new GuardianHttpError(401, 'Unauthorized', 'authentication_replay');
+        }
+        await new Promise(resolve => setTimeout(resolve, 10));
+        return delta(nonce);
+      } finally {
+        inFlight--;
+      }
+    });
+    const result = await run();
+    expect(result).toEqual({ deferred: false, sourceFailures: 0, restored: 12, deferredSources: 0 });
+    expect(replayed).toBe(true);
+    expect(peakPage2).toBe(1);
+  });
+
+  it('propagates WasmClientPoisonedError thrown by the error-path P2IDE cleanup flush', async () => {
+    source('https://one', [{ entries: [entry(2), entry(1)] }]);
+    source('https://two', []);
+    jest.mocked(midenClientProxy.decodeGuardianHistoryWithP2ideCandidates).mockImplementation(async encoded => {
+      if (encoded === '1') throw new GuardianHistoryDataError('corrupt tail');
+      return {
+        summary: { accountId: 'account', inputNotes: [], outputNotes: [] },
+        p2ideCandidates: { fullNotes: [{ id: 'full-2', bytes: new Uint8Array([1]) }], partialPublicNoteIds: [] }
+      };
+    });
+    jest
+      .mocked(midenClientProxy.importGuardianHistoryP2ideNoteCandidates)
+      .mockRejectedValueOnce(new WasmClientPoisonedError('realm-error'));
+    const result = await run();
+    expect(result).toMatchObject({ deferred: true, evicted: true, restored: 1 });
+  });
+
+  it('prefers sibling HistoryInterrupted over a direct non-cancelled head rejection', async () => {
+    const client = source('https://two', [{ entries: [entry(12), entry(11)] }]);
+    let locked = false;
+    let release12!: () => void;
+    const cheap = jest.fn(async () => (locked ? 'wallet locked' : null));
+    jest.spyOn(client, 'getDelta').mockImplementation(async (_account, nonce) => {
+      if (nonce === 12) {
+        await new Promise<void>(resolve => {
+          release12 = resolve;
+        });
+        throw new GuardianHttpError(404, 'Not Found', '');
+      }
+      locked = true;
+      throw new GuardianHttpError(503, 'Unavailable', 'network');
+    });
+    const pending = recoverGuardianHistory(account, {
+      createClient,
+      shouldYield,
+      shouldYieldCheap: cheap,
+      generation: await storedGeneration()
+    });
+    await new Promise(resolve => setTimeout(resolve, 20));
+    locked = false;
+    release12();
+    const result = await pending;
+    expect(result.deferred).toBe(true);
+    expect(await twoCheckpoint()).toBeUndefined();
+  });
 });
