@@ -334,29 +334,34 @@ const TabLayout: FC<PropsWithChildren> = ({ children }) => {
     shownTabRef.current = activeTab;
     if (left === activeTab) return;
     const paneOf = (id: string) => contentRef.current?.querySelector<HTMLElement>(`:scope > [data-tab-pane="${id}"]`);
-    const leaving = paneOf(left);
+    let leaving = paneOf(left);
     const entering = paneOf(activeTab);
-    if (!leaving || !entering) return;
+    if (!leaving || !entering) return undefined;
     const rest = { opacity: null, transform: null };
     const place = () => {
-      playKeyframes(leaving, null, 0, rest);
+      playKeyframes(leaving!, null, 0, rest);
       playKeyframes(entering, null, 0, rest);
-      leaving.style.visibility = 'hidden';
+      leaving!.style.visibility = 'hidden';
     };
     // A tap before the last change started to move: that change's old page is still the one drawn.
     const waiting = waitingRef.current;
     waitingRef.current = null;
     if (waiting) {
       cancelAnimationFrame(waiting.frame);
-      if (waiting.leaving !== entering) waiting.leaving.style.visibility = 'hidden';
+      if (waiting.leaving !== entering && waiting.leaving !== leaving) {
+        // Keep the originally visible pane as `leaving` so A -> B -> C does not flash blank while B is at opacity 0.
+        leaving.style.visibility = 'hidden';
+        playKeyframes(leaving, null, 0, rest);
+        leaving = waiting.leaving;
+      }
     }
     const still = reduce || !onScreen || isReturningFromWebview() || typeof entering.animate !== 'function';
     if (still || waiting?.leaving === entering) {
       place();
-      return;
+      return undefined;
     }
     // Background work waits for the move, so it takes no frame from it.
-    setTimeout(beginInteraction(), pagerMotion.tabHoldMs);
+    const holdTimer = setTimeout(beginInteraction(), pagerMotion.tabHoldMs);
     boostRefreshRate(pagerMotion.tabHoldMs);
 
     // A tap during a change starts each pane from where it is drawn.
@@ -374,14 +379,15 @@ const TabLayout: FC<PropsWithChildren> = ({ children }) => {
 
     // Drawing a page that was hidden can take several frames, which would use up the move before it is seen. So the
     // new page is first drawn clear, over the old one as it stands, and both move from the frame after that.
-    leaving.style.visibility = 'visible';
-    playKeyframes(leaving, null, 0, exitFrom);
+    const leavingPane = leaving;
+    leavingPane.style.visibility = 'visible';
+    playKeyframes(leavingPane, null, 0, exitFrom);
     playKeyframes(entering, null, 0, enterFrom);
     const move = () => {
       waitingRef.current = null;
       const away = `translateX(${-side * pagerMotion.tabNudgePx}px)`;
       const exit = playKeyframes(
-        leaving,
+        leavingPane,
         [
           { ...exitFrom, easing },
           { opacity: 0, transform: away }
@@ -391,7 +397,7 @@ const TabLayout: FC<PropsWithChildren> = ({ children }) => {
       );
       const hide = () => {
         // A change back to this pane cancels its exit, and the render has shown it again.
-        if (leaving.hasAttribute('inert')) leaving.style.visibility = 'hidden';
+        if (leavingPane.hasAttribute('inert')) leavingPane.style.visibility = 'hidden';
       };
       if (exit) {
         exit.onfinish = hide;
@@ -409,12 +415,33 @@ const TabLayout: FC<PropsWithChildren> = ({ children }) => {
         rest
       );
     };
-    const next = { frame: 0, leaving };
+    const next = { frame: 0, leaving: leavingPane };
     waitingRef.current = next;
     next.frame = requestAnimationFrame(() => {
       next.frame = requestAnimationFrame(move);
     });
+    return () => {
+      clearTimeout(holdTimer);
+    };
   }, [activeTab, onScreen, reduce, side]);
+  useEffect(() => {
+    if (onScreen) return;
+    const waiting = waitingRef.current;
+    if (!waiting) return;
+    cancelAnimationFrame(waiting.frame);
+    waitingRef.current = null;
+    if (waiting.leaving.hasAttribute('inert')) waiting.leaving.style.visibility = 'hidden';
+  }, [onScreen]);
+  useEffect(
+    () => () => {
+      const waiting = waitingRef.current;
+      if (!waiting) return;
+      cancelAnimationFrame(waiting.frame);
+      waitingRef.current = null;
+      if (waiting.leaving.hasAttribute('inert')) waiting.leaving.style.visibility = 'hidden';
+    },
+    []
+  );
   const navDiscovery = useFeatureDiscovery<HTMLDivElement>('bottom_nav', onScreen);
   const actionDiscovery = useFeatureDiscovery<HTMLDivElement>(
     'home_actions',

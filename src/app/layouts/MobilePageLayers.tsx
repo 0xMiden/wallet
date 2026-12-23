@@ -142,7 +142,8 @@ const PageLayer: FC<PageLayerProps> = ({
   // A return an edge swipe committed to carries on from where the finger left both layers. Taken once
   // per return, when it starts, so a re-render mid-return never restarts the motion.
   const returnHandoff = useRef<SwipeBackHandoff | null | undefined>(undefined);
-  const returning = layerMotion === 'uncover' || (present && (layerMotion === 'reveal' || covered.current));
+  const returning =
+    layerMotion === 'uncover' || (present && (layerMotion === 'reveal' || covered.current || Boolean(poppedKey)));
   if (!returning) returnHandoff.current = undefined;
   else if (returnHandoff.current === undefined) returnHandoff.current = peekSwipeBackHandoff();
   const handoff = stackAnimated ? returnHandoff.current : null;
