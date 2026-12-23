@@ -3897,5 +3897,7 @@
   "shieldZonePublicLabel": "Publiczny burner",
   "shieldZonePublicShort": "Publiczna",
   "shieldSweepNativeDesc": "Wykryto saldo $symbol$ niezerowe. Należy dokonać wymiany przed czyszczeniem konta lub potwierdzić nadpisanie archiwum, aby je pozostawić.",
-  "shieldSweepPendingSettlement": "Przeprowadź zlecenie typu „sweep” dla zleceń złożonych i oczekujących na rozliczenie. Urządzenie do niszczenia tokenów pozostanie aktywne do momentu zakończenia rozliczenia."
+  "shieldSweepPendingSettlement": "Przeprowadź zlecenie typu „sweep” dla zleceń złożonych i oczekujących na rozliczenie. Urządzenie do niszczenia tokenów pozostanie aktywne do momentu zakończenia rozliczenia.",
+  "privateBridgeTitle": "Prywatny most",
+  "privateBridgeNotStarted": "Prywatny most nie uruchomił się, a z konta nie zostały pobrane żadne środki. Spróbuj ponownie później."
 }

@@ -3893,5 +3893,7 @@
   "shieldZonePublicLabel": "Burner público",
   "shieldZonePublicShort": "Pública",
   "shieldSweepNativeDesc": "Detectado um saldo diferente de zero em $symbol$. Faça a troca antes da limpeza ou confirme a substituição do arquivo para deixá-lo para trás.",
-  "shieldSweepPendingSettlement": "Realize a varredura das transações enviadas e com liquidação pendente. O “burner” permanecerá ativo até que a liquidação seja concluída."
+  "shieldSweepPendingSettlement": "Realize a varredura das transações enviadas e com liquidação pendente. O “burner” permanecerá ativo até que a liquidação seja concluída.",
+  "privateBridgeTitle": "Ponte privada",
+  "privateBridgeNotStarted": "A ponte privada não foi iniciada, e nenhum dinheiro saiu da sua conta. Tente novamente mais tarde."
 }

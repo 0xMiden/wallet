@@ -16,6 +16,8 @@ import { getNativeAssetIdSync } from 'lib/miden-chain/native-asset';
 import { MIDEN_NETWORK_NAME } from 'lib/miden-chain/networks-config';
 import { NEAR_INTENTS_DEPOSIT_EXPIRY_GRACE_MS } from 'lib/one-click/expiry';
 import { paymentTracking } from 'lib/one-click/testing/payment-tracking';
+import { type PrivateBridgeRecord, serializePrivateBridgeRecord } from 'lib/private-bridge/record';
+import { RECORD } from 'lib/private-bridge/testing/fixtures';
 import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
 import { formatAmount } from 'lib/shared/format';
 
@@ -24,6 +26,7 @@ import {
   bridgeBadgeStatusOf,
   bridgeInRowDisplay,
   bridgeRowDisplay,
+  bridgeRowTitleKey,
   bridgeStatusOf,
   claimAccentColor,
   creditedAmount,
@@ -37,6 +40,7 @@ import {
   isBridgeInEntry,
   isCompletedTransaction,
   isEarnWithdrawEntry,
+  privateBridgeEntryFields,
   isFaucetMintTransaction,
   isFaucetRequest,
   loadedActivityOneClickTracking,
@@ -771,6 +775,48 @@ describe('bridgeBadgeStatusOf for a USDCx deposit', () => {
         bridgeEntry({ txType: 'bridged-receive', bridgeInProvider: 'epoch', bridgeInPhase: 'received' })
       )
     ).toBe('confirmed');
+  });
+});
+
+describe('a private bridge row', () => {
+  const tx = (status: PrivateBridgeRecord['status'], fields: Partial<ITransaction> = {}): ITransaction => ({
+    id: 'private',
+    type: 'bridged-send',
+    accountId: 'acc',
+    status: ITransactionStatus.Completed,
+    initiatedAt: 1,
+    displayIcon: 'SEND',
+    amount: 5_011_000n,
+    extraInputs: {
+      provider: 'private-usdcx',
+      destinationAddress: RECORD.destinationAddress,
+      privateBridge: serializePrivateBridgeRecord({ ...RECORD, status })
+    },
+    ...fields
+  });
+  const entry = (row: ITransaction) =>
+    bridgeEntry({ status: row.status, bridgeProvider: 'private-usdcx', ...privateBridgeEntryFields(row) });
+
+  it('shows what the user sends to the other chain, and never the passthrough account', () => {
+    expect(privateBridgeEntryFields(tx('scheduled'))).toMatchObject({ amount: 'fmt(5000000,6)', token: 'USDCx' });
+    expect(historySecondaryAddressOf(tx('scheduled'))).toBe(RECORD.destinationAddress);
+    expect(bridgeRowTitleKey(entry(tx('scheduled')))).toBe('privateBridgeTitle');
+    expect(JSON.stringify(privateBridgeEntryFields(tx('scheduled')))).not.toContain(RECORD.releaseId);
+    expect(privateBridgeEntryFields({ ...tx('scheduled'), extraInputs: { provider: 'usdcx' } })).toBeUndefined();
+  });
+
+  it.each<[string, ITransaction, string, string]>([
+    ['a release with no result for two hours', tx('scheduled'), 'needsAttention', 'pending'],
+    ['a cancel with no take-back', tx('cancelled'), 'needsAttention', 'pending'],
+    ['a take-back', tx('taken_back'), 'fundsReturned', 'pending'],
+    ['a send that never left', tx('prepared', { status: ITransactionStatus.Failed }), 'failed', 'failed'],
+    ['a release', tx('released'), 'inProgress', 'pending']
+  ])('has the badge of %s', (_name, row, badge, status) => {
+    jest.spyOn(Date, 'now').mockReturnValue(RECORD.body.releaseAt + 3 * 60 * 60 * 1000);
+    expect(hasOwnBridgeBadge(entry(row))).toBe(true);
+    expect(bridgeBadgeStatusOf(entry(row))).toBe(badge);
+    expect(bridgeStatusOf(entry(row))).toBe(status);
+    jest.restoreAllMocks();
   });
 });
 

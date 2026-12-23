@@ -32,6 +32,7 @@ import {
   nearIntentsDepositHasKnownPayment,
   nearIntentsDepositShownExpiryAt
 } from 'lib/one-click/expiry';
+import { privateBridgeOf, type PrivateBridgeState, privateBridgeStateOf } from 'lib/private-bridge/row';
 import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
 import {
   bridgeInSourceLabel,
@@ -41,6 +42,7 @@ import {
 } from 'lib/remote-config/token-labels';
 import { formatAmount } from 'lib/shared/format';
 import { isUsdcxPayoutConfirmed, isUsdcxPayoutDelayed, isUsdcxPayoutFailed } from 'lib/usdcx/destination-status';
+import { USDCX_DECIMALS } from 'lib/usdcx/protocol';
 import { DEFAULT_CHAIN_ID, getChain } from 'lib/walletconnect/config';
 
 import { IHistoryEntry, IHistoryExtraAmount } from './IHistoryEntry';
@@ -409,6 +411,8 @@ export const bridgeStatusOf = (entry: IHistoryEntry, now = Date.now()): BridgeSt
   // A failed Miden transaction never created a bridge deposit. Its terminal
   // transaction status must win over the initial route metadata (Agglayer
   // rows are born with `claimStatus: pending`).
+  // A private bridge has its own state, also while a failed row can still have its note on the network.
+  if (entry.bridgeProvider === 'private-usdcx') return privateBridgeStatusOf(entry.privateBridge);
   if (entry.status === ITransactionStatus.Failed) return 'failed';
 
   if (entry.txType === 'bridged-receive') {
@@ -434,6 +438,79 @@ export const bridgeStatusOf = (entry: IHistoryEntry, now = Date.now()): BridgeSt
   return entry.bridgeEpochStatus ?? 'pending';
 };
 
+const privateBridgeStatusOf = (state: PrivateBridgeState | undefined): BridgeStatus => {
+  switch (state?.kind) {
+    case 'paid':
+      return 'confirmed';
+    case 'not_sent':
+      return 'failed';
+    case 'released':
+      return state.payout === 'failed' ? 'failed' : 'pending';
+    default:
+      return 'pending';
+  }
+};
+
+/** The badge of a private bridge. `needsAttention` is the one that asks the user to do something: a take-back. */
+const privateBridgeBadgeOf = (state: PrivateBridgeState | undefined): Status => {
+  switch (state?.kind) {
+    case 'sending':
+    case 'waiting':
+      return 'pending';
+    case 'releasing':
+      return state.stalled ? 'needsAttention' : 'inProgress';
+    case 'released':
+      switch (state.payout) {
+        case 'delayed':
+          return 'payoutDelayed';
+        case 'failed':
+          return 'payoutFailed';
+        default:
+          return 'inProgress';
+      }
+    case 'paid':
+      return 'confirmed';
+    case 'returning':
+      return 'returningFunds';
+    case 'taken_back':
+      return 'fundsReturned';
+    case 'needs_take_back':
+      return 'needsAttention';
+    case 'not_sent':
+      return 'failed';
+    default:
+      return 'unconfirmed';
+  }
+};
+
+/**
+ * The fields of a private bridge row that differ from the generic ones. The row's own amount is all that left the
+ * account; the entry shows what the user sends to the other chain. Empty for each other row.
+ */
+export const privateBridgeEntryFields = (
+  tx: ITransaction
+): Pick<IHistoryEntry, 'amount' | 'token' | 'privateBridge'> | undefined => {
+  const record = privateBridgeOf(tx);
+  if (record === undefined) return undefined;
+  return {
+    ...(record === null ? {} : { amount: formatAmount(BigInt(record.amount), USDCX_DECIMALS), token: 'USDCx' }),
+    // The reconciler writes a completed take-back into the record, so the list reads no other row here.
+    privateBridge: privateBridgeStateOf(tx, [])
+  };
+};
+
+/** The title of a bridge row that does not read "Bridge A → B". */
+export const bridgeRowTitleKey = (entry: Pick<IHistoryEntry, 'bridgeProvider'>): string | undefined => {
+  switch (entry.bridgeProvider) {
+    case 'usdcx':
+      return 'usdcxBurnTitle';
+    case 'private-usdcx':
+      return 'privateBridgeTitle';
+    default:
+      return undefined;
+  }
+};
+
 /** A USDCx row in either direction: a deposit through xReserve, or a burn. Its badge is `bridgeBadgeStatusOf`. */
 export const isUsdcxBridgeEntry = (entry: Pick<IHistoryEntry, 'bridgeProvider' | 'bridgeInProvider'>): boolean =>
   entry.bridgeProvider === 'usdcx' || entry.bridgeInProvider === 'usdcx';
@@ -447,6 +524,7 @@ export const lockedDepositStateOf = (
 /** A bridge row whose badge is `bridgeBadgeStatusOf` and not the plain Pending/Confirmed/Failed status. */
 export const hasOwnBridgeBadge = (entry: IHistoryEntry): boolean =>
   isUsdcxBridgeEntry(entry) ||
+  entry.bridgeProvider === 'private-usdcx' ||
   entry.bridgeProvider === 'near-intents' ||
   entry.bridgeInProvider === 'near-intents' ||
   entry.bridgeInStoppedBeforeSource === true ||
@@ -480,6 +558,7 @@ export function bridgeBadgeStatusOf(entry: IHistoryEntry, now = Date.now()): Sta
     default:
       break;
   }
+  if (entry.bridgeProvider === 'private-usdcx') return privateBridgeBadgeOf(entry.privateBridge);
   if (entry.status === ITransactionStatus.Failed) return bridgeStatusOf(entry);
   // A NEAR Intents deposit reads Waiting for deposit, then Pending for a recorded origin payment or once 1Click
   // saw the whole deposit, then Confirmed. Expired wins, because `bridgeStatusOf` reads it first. A restored
@@ -543,7 +622,7 @@ export const bridgeRowDisplay = (snapshot: BridgeConfigSnapshot, entry: IHistory
           ? (getChain(entry.bridgeDestinationNetwork)?.name ?? String(entry.bridgeDestinationNetwork))
           : '1Click'))
       : (getChain(destinationChainId)?.name ?? String(destinationChainId));
-  if (entry.bridgeProvider === 'usdcx') {
+  if (entry.bridgeProvider === 'usdcx' || entry.bridgeProvider === 'private-usdcx') {
     return {
       inSymbol,
       outSymbol: inSymbol,

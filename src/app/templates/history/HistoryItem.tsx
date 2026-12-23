@@ -19,6 +19,7 @@ import TransactionIcon from './TransactionIcon';
 import {
   bridgeInRowDisplay,
   bridgeRowDisplay,
+  bridgeRowTitleKey,
   bridgeBadgeStatusOf,
   hasOwnBridgeBadge,
   earnDepositSettlementOf,
@@ -196,6 +197,7 @@ const BridgeRowContent: FC<Pick<HistoryItemProps, 'entry' | 'fullHistory' | 'las
     entry.txType === 'bridged-send'
       ? bridgeRowDisplay(bridgeConfig, entry)
       : bridgeInRowDisplay(bridgeConfig, entry, now);
+  const titleKey = bridgeRowTitleKey(entry);
 
   return (
     <div
@@ -214,9 +216,7 @@ const BridgeRowContent: FC<Pick<HistoryItemProps, 'entry' | 'fullHistory' | 'las
 
       <div className="flex flex-col grow min-w-0">
         <span className="text-ink font-medium truncate text-sm leading-none">
-          {entry.bridgeProvider === 'usdcx'
-            ? t('usdcxBurnTitle')
-            : t('bridgeRowTitle', { from: inLabel, to: outLabel })}
+          {titleKey === undefined ? t('bridgeRowTitle', { from: inLabel, to: outLabel }) : t(titleKey)}
         </span>
         <span className="text-xs text-muted truncate mt-1">
           {t('bridgeRowVia', { provider: providerLabel, network })}

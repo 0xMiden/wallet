@@ -1,7 +1,12 @@
 import { isHash } from 'viem';
 
 import { signalTransactionCompleted } from 'lib/backup/adopt-signal';
-import { ITransactionStatus, type ITransaction, type IUsdcxBurn } from 'lib/miden/db/types';
+import {
+  type IBridgedSendExtraInputs,
+  ITransactionStatus,
+  type ITransaction,
+  type IUsdcxBurn
+} from 'lib/miden/db/types';
 import * as Repo from 'lib/miden/repo';
 import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
 import { EVM_CHAIN_DEFINITIONS } from 'lib/walletconnect/config';
@@ -47,21 +52,30 @@ export function isUsdcxPayoutDelayed(
   return since !== undefined && now - since >= USDCX_PAYOUT_DELAYED_MS;
 }
 
+/**
+ * True for a row whose burn this wallet follows. A private bridge (`private-usdcx`) has a burn after its release, and
+ * is followed also on a restored wallet, because the record in its backup is all that the user has of that money.
+ */
+function followsBurn(row: Pick<ITransaction, 'type' | 'status' | 'extraInputs' | 'restoredFromBackup'>): boolean {
+  if (row.type !== 'bridged-send') return false;
+  const extra: IBridgedSendExtraInputs | undefined = row.extraInputs;
+  switch (extra?.provider) {
+    case 'private-usdcx':
+      // The burn is on the row only after the release, whatever the status of a restored row is.
+      return true;
+    case 'usdcx':
+      return row.status === ITransactionStatus.Completed && !row.restoredFromBackup;
+    default:
+      return false;
+  }
+}
+
 /** Record the status of the latest Circle withdrawal for this burn. */
 export async function pollUsdcxDestination(tx: ITransaction): Promise<void> {
   const extra = tx.extraInputs;
   const burn = extra?.usdcxBurn;
   const amount = tx.amount;
-  if (
-    tx.restoredFromBackup ||
-    tx.type !== 'bridged-send' ||
-    tx.status !== ITransactionStatus.Completed ||
-    extra?.provider !== 'usdcx' ||
-    !burn ||
-    !needsUsdcxDestinationCheck(burn) ||
-    !amount ||
-    amount <= 0n
-  ) {
+  if (!followsBurn(tx) || !burn || !needsUsdcxDestinationCheck(burn) || !amount || amount <= 0n) {
     return;
   }
 
@@ -86,10 +100,8 @@ export async function pollUsdcxDestination(tx: ITransaction): Promise<void> {
     const previous = current?.usdcxBurn;
     if (
       getEffectiveNetworkName() !== network ||
-      row.restoredFromBackup ||
-      row.type !== 'bridged-send' ||
-      row.status !== ITransactionStatus.Completed ||
-      current?.provider !== 'usdcx' ||
+      !followsBurn(row) ||
+      current?.provider !== extra.provider ||
       current.destinationNetwork !== extra.destinationNetwork ||
       current.destinationAddress !== extra.destinationAddress ||
       row.amount !== amount ||

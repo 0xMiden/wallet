@@ -18666,5 +18666,13 @@
   "shieldSweepPendingSettlement": {
     "message": "清算已提交和待结算的订单。该“烧币者”账户将保持活跃状态，直至结算完成。",
     "englishSource": "Sweep submitted and pending settlement. The burner will stay active until settlement completes."
+  },
+  "privateBridgeTitle": {
+    "message": "私有桥",
+    "englishSource": "Private bridge"
+  },
+  "privateBridgeNotStarted": {
+    "message": "私有桥接未启动，您的账户中没有资金流出。请稍后重试。",
+    "englishSource": "The private bridge did not start, and no money left your account. Try again later."
   }
 }

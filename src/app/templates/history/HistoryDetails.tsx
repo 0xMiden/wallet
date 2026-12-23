@@ -67,6 +67,7 @@ import { isNearIntentsDepositShownExpired, nearIntentsDepositHasKnownPayment } f
 import type { TokenPrices } from 'lib/prices';
 import { quoteExpiryMs, usdQuoteStatus } from 'lib/prices/amount';
 import { useQuoteClock } from 'lib/prices/use-quote-clock';
+import { privateBridgeOf } from 'lib/private-bridge/row';
 import { midenTokenLabel } from 'lib/remote-config/token-labels';
 import { useBridgeConfigSnapshot } from 'lib/remote-config/use-feature-availability';
 import { selectMidenUsdc } from 'lib/remote-config/values';
@@ -112,6 +113,8 @@ import { ExternalLinkValue, StatusPill } from './TransactionStatus';
 import {
   bridgeInRowDisplay,
   bridgeRowDisplay,
+  bridgeRowTitleKey,
+  privateBridgeEntryFields,
   bridgeBadgeStatusOf,
   earnWithdrawAmountFields,
   earnWithdrawShowsSource,
@@ -476,7 +479,7 @@ const BridgeHeroAmounts: FC<{ entry: IHistoryEntry; now: number }> = ({ entry, n
     <div className="mt-1 flex w-full min-w-0 max-w-full flex-wrap items-baseline justify-center gap-2 text-center font-heading font-extrabold text-[2.5rem] leading-none break-all">
       <span className="min-w-0 text-ink">{inAmount}</span>
       <span className="min-w-0 text-muted">{inLabel}</span>
-      {entry.bridgeProvider !== 'usdcx' && (
+      {bridgeRowTitleKey(entry) === undefined && (
         <>
           <Icon
             name={IconName.ArrowRight}
@@ -897,6 +900,7 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
           bridgeFillChainId: bridge?.fillChainId,
           bridgeEpochStatus: bridge?.epochStatus,
           usdcxBurn: bridge?.usdcxBurn,
+          ...privateBridgeEntryFields(tx),
           bridgeSettledAt: (tx.completedAt ?? tx.initiatedAt) * 1000,
           bridgeReclaimHeight: bridge?.reclaimHeight,
           bridgeReclaimNoteId: bridge?.reclaimNoteId,
@@ -1128,6 +1132,8 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
     spansMultipleAssets && transaction
       ? consumeAssetBreakdown(bridgeConfig, transaction, assetsMetadata, configuredNativeFaucet)
       : [];
+  // Circle takes its fee from the amount of the burn, not from all that left the account.
+  const privateRecord = transaction && privateBridgeOf(transaction);
   // The hero and the badge print one amount. An Earn withdrawal's is already formatted, and an
   // Earn deposit's and a (cancelled) bridge-out's are the amount typed, each as its Activity row shows it.
   const historyAmount =
@@ -2006,7 +2012,7 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
                   entry={entry}
                   restoredFromBackup={transaction?.restoredFromBackup === true}
                   destinationTxHash={entry.usdcxBurn?.payout?.transactionHash ?? usdcxDestinationTxHash}
-                  sentAmount={transaction?.amount}
+                  sentAmount={privateRecord ? BigInt(privateRecord.amount) : transaction?.amount}
                   epochReturn={epochReturn}
                 />
               </>

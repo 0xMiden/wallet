@@ -150,6 +150,9 @@ function isBridgePromptActive(tx: ITransaction): boolean {
       // A NEAR Intents send has no claim: 1Click delivers or refunds it, and `reconcileOneClickSwaps` records that
       // in its tracking. The card stays only while the swap is open.
       return inputs.oneClick?.phase === undefined || !isOneClickTerminalPhase(inputs.oneClick.phase);
+    case 'private-usdcx':
+      // Home shows it from `useOpenPrivateBridges`. This card can only offer a claim, and there is none.
+      return false;
     // A row with no provider keeps the Agglayer rule it always had.
     case 'agglayer':
     default:
@@ -226,6 +229,8 @@ async function pollBridgedSend(tx: ITransaction): Promise<void> {
   if (!inputs) return;
   // A NEAR Intents send is followed by its 1Click tracking (`reconcileOneClickSwaps`), never by a bridge service.
   if (inputs.provider === 'near-intents') return;
+  // `reconcilePrivateBridges` follows a private bridge.
+  if (inputs.provider === 'private-usdcx') return;
 
   if (inputs.provider === 'usdcx') {
     const burn = inputs.usdcxBurn;

@@ -30,7 +30,8 @@ const OWN_NOTES_ONLY: Readonly<Record<ConsumeEntryPoint, boolean>> = {
   bridge_reclaim: false,
   swap_settlement: false,
   rotation_funding: false,
-  arcade_gc_purchase: false
+  arcade_gc_purchase: false,
+  private_note_take_back: false
 };
 
 /**

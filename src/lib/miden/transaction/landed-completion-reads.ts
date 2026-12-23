@@ -418,8 +418,12 @@ const readBridgedSend = (tx: BridgedSendTransaction, result: TransactionResult):
       const executedTx = result.executedTransaction();
       // Network-note sponsorship adds another output. The persisted burn id identifies
       // the user's note regardless of where the SDK puts the sponsorship/fee outputs.
-      const burnId = tx.extraInputs?.usdcxBurn?.noteId;
-      const noteId = burnId ?? extractFullNote(result, tx.id)?.id().toString();
+      // The one approved note of a private bridge-out is its private note, whose order is not fixed either.
+      const ownNoteId =
+        tx.extraInputs?.provider === 'private-usdcx'
+          ? tx.approvedOutputNoteIds?.[0]
+          : tx.extraInputs?.usdcxBurn?.noteId;
+      const noteId = ownNoteId ?? extractFullNote(result, tx.id)?.id().toString();
       return {
         outputNoteIds: noteId ? [noteId] : [],
         feeFields: feeFieldsFromResult(result, tx.id, tx),

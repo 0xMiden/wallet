@@ -31,6 +31,7 @@ import { cacheScope, getNativeAssetId } from 'lib/miden-chain/native-asset';
 import { nearIntentsEvmChainId } from 'lib/one-click/chains';
 import { assertOneClickQuoteBinding } from 'lib/one-click/client';
 import { assertOneClickFundingDeadlineMatches } from 'lib/one-click/deadline';
+import { type PrivateBridgeRecord, privateBridgeTotal, serializePrivateBridgeRecord } from 'lib/private-bridge/record';
 import type { AgglayerRecoveryConfig } from 'lib/remote-config/schema';
 import { sameGuardianEndpoint } from 'lib/settings/helpers';
 import { throwIfAborted } from 'lib/shared/abort';
@@ -39,6 +40,7 @@ import type { ConsumeEntryPoint } from 'lib/telemetry/transaction-failure';
 import { isRecord } from 'lib/update/guards';
 import { getUsdcxRemoteDomain, usdcxSourceChains } from 'lib/usdcx/constant';
 import type { UsdcxSourceChain } from 'lib/usdcx/constant';
+import { requireUsdcxFaucetId } from 'lib/usdcx/withdrawal';
 import { WalletType } from 'screens/onboarding/types';
 
 import { queueNoteImport } from '../activity/notes';
@@ -84,7 +86,7 @@ import {
   toNoteTypeString,
   toPersistedNoteType
 } from '../helpers';
-import { sameWalletAccountId } from '../sdk/helpers';
+import { accountRefToSdk, getBech32AddressFromAccountId, sameWalletAccountId } from '../sdk/helpers';
 import { withWasmClientLock } from '../sdk/miden-client';
 import { isWasmClientPoisonedError } from '../sdk/wasm-client-poison';
 import {
@@ -1391,6 +1393,72 @@ export const initiateBridgedSendTransaction = async (
 
   return dbTransaction.id;
 };
+
+/**
+ * Queue the send of the private note of a private bridge-out (`lib/private-bridge`). The record is in the same write as
+ * the row, so the wallet has the note before the note can leave the account. A remote prover learns no more here than at
+ * the release, where it gets the whole private note with its sender.
+ */
+export const initiatePrivateBridgeTransaction = async (
+  accountId: string,
+  record: PrivateBridgeRecord,
+  requestBytes: Uint8Array,
+  delegateTransaction: boolean,
+  spendingLimitAuthorization?: SpendingLimitAuthorization
+): Promise<string> => {
+  const dbTransaction = new BridgedSendTransaction(
+    accountId,
+    privateBridgeTotal(record),
+    record.destinationAddress,
+    record.destinationChainId,
+    'private-usdcx',
+    getBech32AddressFromAccountId(accountRefToSdk(requireUsdcxFaucetId())),
+    requestBytes,
+    delegateTransaction
+  );
+  dbTransaction.noteType = NoteTypeEnum.Private;
+  dbTransaction.approvedOutputNoteIds = [record.noteId];
+  dbTransaction.extraInputs.privateBridge = serializePrivateBridgeRecord(record);
+  await queueOutgoingTransaction(dbTransaction, spendsOf(dbTransaction), spendingLimitAuthorization);
+  return dbTransaction.id;
+};
+
+/**
+ * Queue the transaction that takes the money of a private bridge-out back: a consume row on the private note. The
+ * request is built from the record right before it runs. The queue has one live or completed claim for each note, so a
+ * second call gives the same row, and a failed one can run again at once.
+ */
+export const initiatePrivateTakeBackTransaction = async (
+  bridge: Pick<ITransaction, 'id' | 'accountId'>,
+  record: PrivateBridgeRecord,
+  delegateTransaction: boolean
+): Promise<string> =>
+  (
+    await queueConsumeRows(
+      bridge.accountId,
+      [
+        {
+          id: record.noteId,
+          faucetId: getBech32AddressFromAccountId(accountRefToSdk(requireUsdcxFaucetId())),
+          amount: privateBridgeTotal(record).toString(),
+          senderAddress: bridge.accountId,
+          isBeingClaimed: false,
+          type: NoteTypeEnum.Private,
+          carriesMoreAssets: false
+        }
+      ],
+      delegateTransaction,
+      true,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      row => {
+        row.extraInputs = { privateBridgeTakeBack: { bridgeTxId: bridge.id } };
+      },
+      'private_note_take_back'
+    )
+  ).committedId;
 
 /**
  * Queue the recallable Miden P2IDE note that collateralizes an Earn deposit.

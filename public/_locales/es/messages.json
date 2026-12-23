@@ -18674,5 +18674,13 @@
   "shieldSweepPendingSettlement": {
     "message": "Recoger las operaciones enviadas y pendientes de liquidación. El «burner» permanecerá activo hasta que se complete la liquidación.",
     "englishSource": "Sweep submitted and pending settlement. The burner will stay active until settlement completes."
+  },
+  "privateBridgeTitle": {
+    "message": "Puente privado",
+    "englishSource": "Private bridge"
+  },
+  "privateBridgeNotStarted": {
+    "message": "El puente privado no se ha iniciado y no se ha transferido dinero desde tu cuenta. Inténtalo de nuevo más tarde.",
+    "englishSource": "The private bridge did not start, and no money left your account. Try again later."
   }
 }

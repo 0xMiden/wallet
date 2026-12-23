@@ -343,7 +343,8 @@ export const CONSUME_ENTRY_POINTS = [
   'bridge_reclaim',
   'swap_settlement',
   'rotation_funding',
-  'arcade_gc_purchase'
+  'arcade_gc_purchase',
+  'private_note_take_back'
 ] as const;
 
 /** What queued a consume row, stamped on the row when it is created. */

@@ -131,12 +131,14 @@ const REQUEUEABLE_TYPES: ITransactionType[] = ['send', 'consume', 'swap', 'bridg
  * Whether a failed `bridged-send` of this route may be re-queued. Not Epoch (see above). Not NEAR Intents: its row
  * carries a 1Click deposit quote with a deadline of minutes, so a replay after it fails on the deadline check, and a
  * replay before it could pay the deposit address a second time (the request is rebuilt with a new note serial). The
- * user starts a new send, which asks for a new quote.
+ * user starts a new send, which asks for a new quote. A private bridge-out has a release time and a release at the
+ * service: the user takes the money back when the note can exist, and starts a new one.
  */
 const isRequeueableBridgeProvider = (provider: IBridgeProvider | undefined): boolean => {
   switch (provider) {
     case 'epoch':
     case 'near-intents':
+    case 'private-usdcx':
       return false;
     case 'agglayer':
     case 'usdcx':

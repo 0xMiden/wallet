@@ -18668,5 +18668,13 @@
   "shieldSweepPendingSettlement": {
     "message": "Gönderilen ve bekleyen takas işlemlerini toplu olarak aktarın. Takas işlemi tamamlanana kadar \"burner\" aktif kalacaktır.",
     "englishSource": "Sweep submitted and pending settlement. The burner will stay active until settlement completes."
+  },
+  "privateBridgeTitle": {
+    "message": "Özel köprü",
+    "englishSource": "Private bridge"
+  },
+  "privateBridgeNotStarted": {
+    "message": "Özel köprü başlatılamadı ve hesabınızdan para çıkmadı. Daha sonra tekrar deneyin.",
+    "englishSource": "The private bridge did not start, and no money left your account. Try again later."
   }
 }

@@ -3902,5 +3902,7 @@
   "shieldZonePublicLabel": "公共 Burner",
   "shieldZonePublicShort": "公共",
   "shieldSweepNativeDesc": "检测到$symbol$余额不为零。请在清空账户前进行兑换，或确认归档覆盖操作以保留该余额。",
-  "shieldSweepPendingSettlement": "清算已提交和待结算的订单。该“烧币者”账户将保持活跃状态，直至结算完成。"
+  "shieldSweepPendingSettlement": "清算已提交和待结算的订单。该“烧币者”账户将保持活跃状态，直至结算完成。",
+  "privateBridgeTitle": "私有桥",
+  "privateBridgeNotStarted": "私有桥接未启动，您的账户中没有资金流出。请稍后重试。"
 }

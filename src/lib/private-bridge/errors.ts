@@ -1,4 +1,4 @@
-/** Why the wallet did not build a private bridge-out or a take-back. */
+/** Why the wallet did not build, send or take back a private bridge-out. */
 export type PrivateBridgeFailure =
   /** The document does not have the private bridge switched on. */
   | 'not_configured'
@@ -7,6 +7,16 @@ export type PrivateBridgeFailure =
   /** The state of the sender account is public, so its balance change shows the bridge. */
   | 'public_account'
   | 'release_time_invalid'
+  /** The price of the burn went up after the user saw the costs. */
+  | 'cost_changed'
+  /** The wallet uses a different Miden network than the notes. */
+  | 'wrong_network'
+  /** The row has no record that this build can read. */
+  | 'record_unreadable'
+  /** The service has the release, but it does not wait for its release time. */
+  | 'release_not_scheduled'
+  /** The user cancelled the row while the wallet stored the release. */
+  | 'send_cancelled'
   | 'script_root_changed'
   /** The built notes are not the notes that the caller asked for. This is a defect. */
   | 'verification_failed'

@@ -140,6 +140,7 @@ const receiptFields: Record<ITransactionType, Shape> = {
   consume: {
     claimPacketClaimedPackId: 'noteId',
     claimPacketReclaimSettlement: fields({ packId: 'string', noteIds: list('noteId') }, ['packId', 'noteIds']),
+    privateBridgeTakeBack: fields({ bridgeTxId: 'string' }, ['bridgeTxId']),
     swapOrderTxId: 'string',
     swapSettleKind: 'string',
     // What each payback of the claim paid. A device that did not place the order has no lineage, so these amounts
@@ -182,6 +183,8 @@ const receiptFields: Record<ITransactionType, Shape> = {
     reclaimHeight: 'number',
     reclaimNoteId: 'string',
     submitClaimed: 'boolean',
+    // The serialized record of a private bridge. Without it a restored wallet cannot take the money back.
+    privateBridge: 'string',
     usdcxBurn: fields(
       {
         noteId: 'string',

@@ -2,6 +2,8 @@
 
 ## 1.19.8 (TBD)
 
+- [FEAT][all] Send, follow, cancel and take back a private bridge-out, with its record in the encrypted backup. The feature is off and no screen starts one yet.
+
 - [FEAT][all] Add the wallet library of the private bridge-out: the `privateBridge` section of the bridge config, the private note and its take-back request, and the client of the release service. The feature is off and no screen uses it yet.
 
 - [FIX][all] Fall back to the Guardian account's hot signing key during storage recovery rebuilds (skipping the cold key whenever the seed phrase is not stored, and falling back from cold to hot on signing or HTTP 401/403 refusals after re-checking that the vault and RPC are still current), short-circuit absent chain floors before remote fetches, and attach a closed-enum `storageRecoveryCause` tag on `WalletStorageDiagnostic` recovery failure reports without changing Sentry grouping.

@@ -84,6 +84,19 @@ interface BridgeClaimSectionProps {
   restoredFromBackup: boolean;
 }
 
+const routeLabelKey = (provider: IHistoryEntry['bridgeProvider']): string => {
+  switch (provider) {
+    case 'private-usdcx':
+      return 'privateBridgeTitle';
+    case 'usdcx':
+      return 'usdcxRouteLabel';
+    case 'epoch':
+      return 'fastRouteLabel';
+    default:
+      return 'slowRouteLabel';
+  }
+};
+
 /**
  * Activity-detail panel for a `bridged-send`: shows route + EVM destination +
  * claim status, and — for the Agglayer (Slow) route — a "Claim Asset" button
@@ -108,7 +121,9 @@ export const BridgeClaimSection: FC<BridgeClaimSectionProps> = ({
 
   const isAgglayer = entry.bridgeProvider === 'agglayer';
   const isEpoch = entry.bridgeProvider === 'epoch';
-  const isUsdcx = entry.bridgeProvider === 'usdcx';
+  const isPrivate = entry.bridgeProvider === 'private-usdcx';
+  // A private bridge ends in the same burn, so it has the same payout rows.
+  const isUsdcx = entry.bridgeProvider === 'usdcx' || isPrivate;
   const payoutFailed = isUsdcx && isUsdcxPayoutFailed(entry.usdcxBurn);
   const destination = entry.bridgeDestinationAddress ?? '';
   const payoutValue = isUsdcx && isUsdcxPayoutConfirmed(entry.usdcxBurn) ? entry.usdcxBurn?.payout?.value : undefined;
@@ -384,9 +399,7 @@ export const BridgeClaimSection: FC<BridgeClaimSectionProps> = ({
   return (
     <div className="mb-4">
       <DetailSection title={t('bridgeDetails')}>
-        <DetailRow label={t('route')}>
-          {isUsdcx ? t('usdcxRouteLabel') : isEpoch ? t('fastRouteLabel') : t('slowRouteLabel')}
-        </DetailRow>
+        <DetailRow label={t('route')}>{t(routeLabelKey(entry.bridgeProvider))}</DetailRow>
         {destination && (
           <DetailRow label={t('to')}>
             <ExternalLinkValue
@@ -480,7 +493,7 @@ export const BridgeClaimSection: FC<BridgeClaimSectionProps> = ({
           </DetailRow>
         )}
       </DetailSection>
-      {isUsdcx && !payoutFailed && (
+      {isUsdcx && !payoutFailed && (!isPrivate || entry.usdcxBurn) && (
         <p className="mt-3 px-4 text-caption text-muted">{t('usdcxCircleWithdrawalNotice')}</p>
       )}
       {isUsdcx &&

@@ -18666,5 +18666,13 @@
   "shieldSweepPendingSettlement": {
     "message": "決済済みおよび決済待ちの注文を一括処理します。バーナーは決済が完了するまでアクティブな状態を維持します。",
     "englishSource": "Sweep submitted and pending settlement. The burner will stay active until settlement completes."
+  },
+  "privateBridgeTitle": {
+    "message": "プライベートブリッジ",
+    "englishSource": "Private bridge"
+  },
+  "privateBridgeNotStarted": {
+    "message": "プライベートブリッジは開始されず、アカウントから資金が引き落とされることもありませんでした。後ほど再度お試しください。",
+    "englishSource": "The private bridge did not start, and no money left your account. Try again later."
   }
 }

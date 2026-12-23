@@ -221,6 +221,7 @@ jest.mock('./transactionUtils', () => ({
   nextNearIntentsEntryExpiryAt: jest.requireActual('./transactionUtils').nextNearIntentsEntryExpiryAt,
   bridgeBadgeStatusOf: jest.requireActual('./transactionUtils').bridgeBadgeStatusOf,
   hasOwnBridgeBadge: jest.requireActual('./transactionUtils').hasOwnBridgeBadge,
+  bridgeRowTitleKey: jest.requireActual('./transactionUtils').bridgeRowTitleKey,
   // Smart Withdraw rows: mirror the real predicate so the earn branch of
   // `buildRowProps` is exercised with realistic values.
   isEarnWithdrawEntry: jest.fn((entry: { txType?: string }) => entry.txType === 'earn-withdraw'),

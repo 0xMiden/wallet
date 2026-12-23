@@ -18666,5 +18666,13 @@
   "shieldSweepPendingSettlement": {
     "message": "Sweep submitted and pending settlement. The burner will stay active until settlement completes.",
     "englishSource": "Sweep submitted and pending settlement. The burner will stay active until settlement completes."
+  },
+  "privateBridgeTitle": {
+    "message": "Private bridge",
+    "englishSource": "Private bridge"
+  },
+  "privateBridgeNotStarted": {
+    "message": "The private bridge did not start, and no money left your account. Try again later.",
+    "englishSource": "The private bridge did not start, and no money left your account. Try again later."
   }
 }

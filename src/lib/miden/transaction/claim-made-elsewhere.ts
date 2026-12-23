@@ -37,7 +37,8 @@ const REMOVABLE_ENTRY_POINT: Readonly<Record<ConsumeEntryPoint, boolean>> = {
   dapp: false,
   bridge_reclaim: false,
   rotation_funding: false,
-  arcade_gc_purchase: false
+  arcade_gc_purchase: false,
+  private_note_take_back: false
 };
 
 /** True when `extraInputs` marks a consume row owned by a caller outside the generic claim list. */
@@ -61,6 +62,7 @@ export function hasNonRemovableExtraInputs(extraInputs: unknown): boolean {
     return true;
   }
   if ('gcPurchase' in extraInputs && Boolean(extraInputs.gcPurchase)) return true;
+  if ('privateBridgeTakeBack' in extraInputs && Boolean(extraInputs.privateBridgeTakeBack)) return true;
   if ('swapSettleKind' in extraInputs && extraInputs.swapSettleKind === 'reclaim') return true;
   return false;
 }

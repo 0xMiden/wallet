@@ -1213,6 +1213,28 @@ export class MultisigService {
   }
 
   /**
+   * Propose the take-back of the private note of a private bridge-out (`lib/private-bridge`), built in the hold of the
+   * proposal like the fill below. The note comes from the wallet's record, because this client never tracked it.
+   */
+  async createPrivateTakeBackProposal(
+    note: string,
+    persistRequest: (requestBytes: Uint8Array) => Promise<void>
+  ): Promise<Proposal> {
+    const label = 'private take-back proposal';
+    return await this.withChainSyncedHold(label, async (hold, client) => {
+      const requestBytes = await this.proposalStep('reclaim_build', () =>
+        midenClientProxy.buildPrivateTakeBackRequest(this.accountId, note, step =>
+          assertWasmHoldCurrent(hold, `${label}: inside the request build`, step)
+        )
+      );
+      assertWasmHoldCurrent(hold, `${label}: after the request build`);
+      await this.proposalStep('reclaim_persist', () => persistRequest(requestBytes));
+      assertWasmHoldCurrent(hold, `${label}: after persisting the request`);
+      return this.proposeCheckedCustomRequest(hold, client, requestBytes, 'custom_transaction', label);
+    });
+  }
+
+  /**
    * Propose the fill of a public PSWAP sale note (an Arcade GC purchase), built in the proposal's own chain-synced
    * hold like `createPswapCancelProposal`, so the request binds the height the proposal is made at. The note is
    * read on the node inside the build; `persistRequest` stores the bytes before the proposal exists, so the row

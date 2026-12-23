@@ -3902,5 +3902,7 @@
   "shieldZonePublicLabel": "Public Burner",
   "shieldZonePublicShort": "Public",
   "shieldSweepNativeDesc": "Detected a non-zero $symbol$ balance. Swap it before sweeping or confirm the archive override to leave it behind.",
-  "shieldSweepPendingSettlement": "Sweep submitted and pending settlement. The burner will stay active until settlement completes."
+  "shieldSweepPendingSettlement": "Sweep submitted and pending settlement. The burner will stay active until settlement completes.",
+  "privateBridgeTitle": "Private bridge",
+  "privateBridgeNotStarted": "The private bridge did not start, and no money left your account. Try again later."
 }

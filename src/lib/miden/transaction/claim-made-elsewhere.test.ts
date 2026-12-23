@@ -55,7 +55,13 @@ beforeEach(async () => {
 });
 
 const REMOVABLE: ConsumeEntryPoint[] = ['auto_consume', 'claim', 'claim_all', 'swap_settlement'];
-const KEPT: ConsumeEntryPoint[] = ['dapp', 'bridge_reclaim', 'rotation_funding', 'arcade_gc_purchase'];
+const KEPT: ConsumeEntryPoint[] = [
+  'dapp',
+  'bridge_reclaim',
+  'rotation_funding',
+  'arcade_gc_purchase',
+  'private_note_take_back'
+];
 
 describe('isRemovableClaim', () => {
   it.each(REMOVABLE)('allows a %s claim', entryPoint => {
