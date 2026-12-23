@@ -1132,7 +1132,9 @@ const SwapManager: React.FC<SwapManagerProps> = ({ defaultPair, onBusyChange }) 
       <Navigator
         renderRoute={route => (
           // The amounts are a home tab with no page to close; the review swipes down to Home.
-          <FlowStepStage onSwipeClose={!command && route.name === SwapFlowStep.ReviewSwap ? onCloseReview : undefined}>
+          <FlowStepStage
+            onSwipeClose={!command && route.name === SwapFlowStep.ReviewSwap && !submitting ? onCloseReview : undefined}
+          >
             {renderStep(route)}
           </FlowStepStage>
         )}

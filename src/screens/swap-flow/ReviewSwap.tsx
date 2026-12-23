@@ -7,6 +7,7 @@ import { useTranslation } from 'react-i18next';
 
 import { formatNetworkFeeEstimate, useNetworkFeeEstimateDetails } from 'app/hooks/useNetworkFeeEstimate';
 import { ReactComponent as ChevronRightIcon } from 'app/icons/v2/chevron-right-lucide.svg';
+import { useHideHomeActionsWhileOpen } from 'app/layouts/useHideHomeActionsWhileOpen';
 import { Button, ButtonVariant } from 'components/Button';
 import { FlowLayout } from 'components/flow/FlowLayout';
 import { useFlowPresentation } from 'components/flow/FlowPresentation';
@@ -255,6 +256,7 @@ export const ReviewSwap: React.FC<ReviewSwapProps> = ({
   const swapsPaused = solverOrdersGate !== 'open';
   const command = useFlowPresentation() === 'command';
   useHideNavbarWhileOpen(!command);
+  useHideHomeActionsWhileOpen(!command);
   const [showOrderType, setShowOrderType] = useState(false);
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const orderTypeRowRef = useRef<HTMLElement>(null);
