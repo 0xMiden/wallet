@@ -1826,10 +1826,19 @@ export class MultisigService {
       );
     } catch (waitError) {
       if (inDoubtError !== undefined) {
+        const busyCause = isGuardianExecutionInDoubt(inDoubtError) ? inDoubtError.cause : undefined;
+        const blockingProposalId =
+          typeof busyCause === 'object' &&
+          busyCause !== null &&
+          'blockingProposalId' in busyCause &&
+          typeof busyCause.blockingProposalId === 'string'
+            ? busyCause.blockingProposalId.trim().toLowerCase()
+            : '';
         if (
           proposal.metadata.proposalType === 'consume_notes' &&
           isGuardianExecutionBusyInDoubt(inDoubtError) &&
           isGuardianExecutionNotFound(waitError) &&
+          blockingProposalId !== proposalId.trim().toLowerCase() &&
           this.boundClientGeneration === wasmClientGeneration()
         ) {
           const discarded = await this.discardPendingExecution(proposalId).catch(discardError => {

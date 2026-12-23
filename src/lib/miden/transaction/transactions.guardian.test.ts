@@ -3589,6 +3589,86 @@ describe('generateTransaction - Guardian routing', () => {
     expect(txStore.find(t => t.id === txId)?.status).not.toBe(ITransactionStatus.Queued);
   });
 
+  it('requeues delegated consume on retracted GUARDIAN_EXECUTION_BUSY refusal with guardian_backpressure', async () => {
+    const txId = 'consume-guardian-busy-requeue';
+    txStore.push({
+      id: txId,
+      type: 'consume',
+      accountId: 'guardian-acc',
+      status: ITransactionStatus.Queued,
+      displayMessage: 'Queued',
+      displayIcon: 'DEFAULT',
+      noteId: 'note-busy',
+      delegateTransaction: true,
+      attemptId: 'att-busy',
+      initiatedAt: Math.floor(Date.now() / 1000)
+    });
+
+    const proposal = { id: 'prop-busy', nonce: 5, txSummary: '' };
+    const busyRefusal = new GuardianExecutionRefusedError({
+      code: 'GUARDIAN_EXECUTION_BUSY',
+      message: 'busy',
+      retryable: true,
+      retryAfterSecs: null,
+      blockingProposalId: 'prop-other',
+      cause: new GuardianHttpError(
+        409,
+        'Conflict',
+        JSON.stringify({ code: 'GUARDIAN_EXECUTION_BUSY', message: 'busy', meta: { retryable: true } })
+      )
+    });
+    const abandonCandidate = jest.fn(async () => undefined);
+    const multisigService = {
+      guardianEndpoint: 'https://guardian.example',
+      createConsumeNotesProposal: jest.fn(async () => proposal),
+      canExecuteViaGuardian: jest.fn(() => true),
+      executeViaGuardian: jest.fn(
+        async (
+          _proposal: unknown,
+          options?: {
+            onRequestingExecution?: () => Promise<void> | void;
+            onBeforeExecute?: (evidence: unknown) => Promise<void>;
+            onExecuteNotSubmitted?: () => Promise<void>;
+          }
+        ) => {
+          await options?.onRequestingExecution?.();
+          await options?.onBeforeExecute?.(undefined);
+          await options?.onExecuteNotSubmitted?.();
+          throw busyRefusal;
+        }
+      ),
+      abandonCandidate,
+      sync: jest.fn(async () => {})
+    };
+    mockGetOrCreateMultisigService.mockResolvedValue(multisigService);
+    mockGetMidenClient.mockResolvedValue({
+      getAccount: jest.fn(async () => undefined),
+      syncState: jest.fn(async () => {}),
+      client: makeClientApi(makeResult())
+    });
+
+    await generateTransaction(
+      {
+        id: txId,
+        type: 'consume',
+        accountId: 'guardian-acc',
+        noteId: 'note-busy',
+        delegateTransaction: true,
+        attemptId: 'att-busy'
+      } as never,
+      jest.fn(async () => new Uint8Array([2])),
+      false,
+      makeGuardianProvider(true)
+    );
+
+    const row = txStore.find(t => t.id === txId) as Record<string, unknown>;
+    expect(abandonCandidate).toHaveBeenCalledWith(5, 'prop-busy');
+    expect(row.status).toBe(ITransactionStatus.Queued);
+    expect(row.lastDeferral).toBe('guardian_backpressure');
+    expect(row.guardianBusy).toBe(true);
+    expect(row.backpressureReason).toBe('http_409_unclassified');
+  });
+
   it('skips abandonCandidate when post-commit write fails after executeViaGuardian committed', async () => {
     const txId = 'send-guardian-post-commit-fail';
     txStore.push({

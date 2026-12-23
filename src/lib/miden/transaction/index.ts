@@ -56,6 +56,7 @@ import {
   GuardianExecutionFailedError,
   inspectNoteFileBytes,
   isConclusiveGuardianExecutionRefusal,
+  isGuardianExecutionBusyRefusal,
   isGuardianExecutionInDoubt,
   retireTrapForCurrentContext
 } from 'lib/miden/guardian/execution';
@@ -731,10 +732,13 @@ const nextRequeueStreak = (
  * off is not backpressure: it says only that the Guardian did not answer, which `isGuardianOutage` reads as unreachable.
  */
 const isGuardianBackpressure = (error: unknown): boolean =>
-  isGuardianPendingConflict(error) || error instanceof GuardianBackpressureError;
+  isGuardianPendingConflict(error) ||
+  isGuardianExecutionBusyRefusal(error) ||
+  error instanceof GuardianBackpressureError;
 
 const backpressureReasonOf = (error: unknown): BackpressureReason => {
   if (error instanceof GuardianBackpressureError) return 'prior_candidate_settling';
+  if (isGuardianExecutionBusyRefusal(error)) return 'http_409_unclassified';
   if (isGuardianPendingConflict(error)) {
     const code = typeof error === 'object' && error !== null && 'code' in error ? error.code : undefined;
     if (code === 'conflict_pending_delta') return 'conflict_pending_delta';

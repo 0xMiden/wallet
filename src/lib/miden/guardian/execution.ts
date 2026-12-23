@@ -263,21 +263,23 @@ export function isGuardianExecutionNotFound(error: unknown): boolean {
   );
 }
 
-export function isGuardianExecutionBusyInDoubt(error: unknown): boolean {
-  if (!(error instanceof GuardianExecutionInDoubtError)) return false;
-  const cause = error.cause;
-  if (cause instanceof GuardianExecutionRefusedError) {
-    return cause.code === 'GUARDIAN_EXECUTION_BUSY' || cause.code === 'execution_busy';
+export function isGuardianExecutionBusyRefusal(error: unknown): boolean {
+  if (error instanceof GuardianExecutionRefusedError) {
+    return error.code === 'GUARDIAN_EXECUTION_BUSY' || error.code === 'execution_busy';
   }
-  if (cause instanceof GuardianHttpError) {
-    return cause.code === 'execution_busy' || cause.rawCode === 'GUARDIAN_EXECUTION_BUSY';
+  if (error instanceof GuardianHttpError) {
+    return error.code === 'execution_busy' || error.rawCode === 'GUARDIAN_EXECUTION_BUSY';
   }
   return (
-    typeof cause === 'object' &&
-    cause !== null &&
-    (('code' in cause && (cause.code === 'execution_busy' || cause.code === 'GUARDIAN_EXECUTION_BUSY')) ||
-      ('rawCode' in cause && cause.rawCode === 'GUARDIAN_EXECUTION_BUSY'))
+    typeof error === 'object' &&
+    error !== null &&
+    (('code' in error && (error.code === 'execution_busy' || error.code === 'GUARDIAN_EXECUTION_BUSY')) ||
+      ('rawCode' in error && error.rawCode === 'GUARDIAN_EXECUTION_BUSY'))
   );
+}
+
+export function isGuardianExecutionBusyInDoubt(error: unknown): boolean {
+  return error instanceof GuardianExecutionInDoubtError && isGuardianExecutionBusyRefusal(error.cause);
 }
 
 type GuardianHttpMethods = Partial<

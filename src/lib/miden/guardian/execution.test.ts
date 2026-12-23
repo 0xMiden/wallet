@@ -652,6 +652,45 @@ describe('MultisigService.executeViaGuardian', () => {
     expect(sendCtx.multisig.discardPendingExecution).not.toHaveBeenCalled();
     expect(getGuardianSubmitEvidence(sendInDoubt)).toEqual(expect.objectContaining({ transactionId: '0xindoubt' }));
     expect(sendRetract).not.toHaveBeenCalled();
+
+    const sameProposalBusyCause = new GuardianExecutionRefusedError({
+      code: 'GUARDIAN_EXECUTION_BUSY',
+      message: 'busy',
+      retryable: true,
+      retryAfterSecs: null,
+      blockingProposalId: ' 0xABC ',
+      cause: new GuardianHttpError(
+        409,
+        'Conflict',
+        JSON.stringify({ code: 'GUARDIAN_EXECUTION_BUSY', message: 'busy', meta: { retryable: true } })
+      )
+    });
+    const sameProposalInDoubt = new GuardianExecutionInDoubtError({
+      proposalId: '0xabc',
+      pendingTransactionId: '0xindoubt',
+      cause: sameProposalBusyCause
+    });
+    const sameProposalRetract = jest.fn(async () => undefined);
+    const sameProposalCtx = makeService({
+      requestGuardianExecution: jest.fn(async () => {
+        await sameProposalCtx.guardianClient.executeDeltaProposal('0xacc', '0xabc');
+        throw sameProposalInDoubt;
+      }),
+      waitForGuardianExecution: jest.fn(async () => {
+        throw notFound();
+      })
+    });
+    await expect(
+      sameProposalCtx.service.executeViaGuardian(makeProposal('consume_notes'), {
+        onBeforeExecute: async () => undefined,
+        onExecuteNotSubmitted: sameProposalRetract
+      })
+    ).rejects.toBe(sameProposalInDoubt);
+    expect(sameProposalCtx.multisig.discardPendingExecution).not.toHaveBeenCalled();
+    expect(getGuardianSubmitEvidence(sameProposalInDoubt)).toEqual(
+      expect.objectContaining({ transactionId: '0xindoubt' })
+    );
+    expect(sameProposalRetract).not.toHaveBeenCalled();
   });
 
   it('excludes kernel fee note from outputNoteIds and extracts feeAmount and feeFaucetId', () => {
