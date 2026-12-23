@@ -237,7 +237,7 @@ const CompactSwapAmounts: React.FC<SwapAmountsProps> = ({
               amountDisplayValue={
                 requestEdited && offerAmount
                   ? t('swapApproxAmount', { amount: swapPayEstimate(offerAmount) })
-                  : offerAmount
+                  : undefined
               }
               isValidAmount={offerAmountValue > 0 && !offerExceedsPrecision && !offerAmountExceedsBalance}
               error={errors.pay}

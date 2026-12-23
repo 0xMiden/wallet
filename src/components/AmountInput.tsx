@@ -287,11 +287,20 @@ export const AmountInput: React.FC<AmountInputProps> = ({
   // (the selection highlight belongs to the real text) or the text outgrows the field and scrolls.
   const animatedFigure = preservePrecision && !showEstimate && !rangeSelected && !overflowing;
   useLayoutEffect(() => {
+    if (!preservePrecision) return undefined;
     // Measured on a hidden grouped copy: the marks make the drawn figure wider than the input's own text.
+    const measure = () => {
+      const input = inputRef.current;
+      const grouped = groupedMeasureRef.current;
+      setOverflowing(!!input && !!grouped && grouped.offsetWidth > input.clientWidth + 1);
+    };
+    measure();
     const input = inputRef.current;
-    const grouped = groupedMeasureRef.current;
-    if (preservePrecision) setOverflowing(!!input && !!grouped && grouped.offsetWidth > input.clientWidth + 1);
-  }, [preservePrecision, value, figureSize]);
+    if (!input || typeof ResizeObserver === 'undefined') return undefined;
+    const observer = new ResizeObserver(measure);
+    observer.observe(input);
+    return () => observer.disconnect();
+  }, [preservePrecision, value, figureSize, group, loading, disabled]);
   const inputTextClasses = animatedFigure
     ? classNames(
         'text-transparent caret-transparent',
@@ -501,7 +510,12 @@ export const AmountInput: React.FC<AmountInputProps> = ({
         ) : centered ? (
           // An invisible copy of the value sizes the grid cell, so the input is exactly as wide as
           // what it holds and the prefix + number centre as one.
-          <span className="inline-grid min-w-0 grid-cols-[minmax(0,1fr)] overflow-hidden">
+          <span
+            className={classNames(
+              'inline-grid min-w-0 grid-cols-[minmax(0,1fr)]',
+              overflowing ? 'overflow-hidden' : 'px-0.5 -mx-0.5'
+            )}
+          >
             <span aria-hidden="true" className={classNames(amountClasses, 'invisible whitespace-pre [grid-area:1/1]')}>
               {preservePrecision
                 ? // The animated figure sets each character in its own box, which drops kerning between

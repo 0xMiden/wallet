@@ -21,6 +21,8 @@ interface CarriedValue {
   el: HTMLElement;
   /** Null for a text field: the other side's text is drawn there. The image's address for a picture. */
   text: string | null;
+  /** Optional canonical numeric value so grouped ("1,250") and ungrouped ("1250") amounts match. */
+  value?: string;
   picture: boolean;
   tail: string;
   /** The text's left edge, centre and middle, in viewport px. */
@@ -89,11 +91,13 @@ function read(el: HTMLElement): CarriedValue | null {
   range.selectNodeContents(el);
   let text = full;
   const node = el.firstChild;
-  const space = full.search(/\s/);
-  if (el.dataset.carryLead !== undefined && space > 0 && node instanceof Text && node.length >= space) {
-    text = full.slice(0, space);
+  const leadMatch = el.dataset.carryLead !== undefined ? /^(.*\S)\s+(\S+)$/.exec(full) : null;
+  const lead = leadMatch?.[1];
+  const split = lead ? lead.length : -1;
+  if (lead && split > 0 && node instanceof Text && node.length >= split) {
+    text = lead;
     range.setStart(node, 0);
-    range.setEnd(node, space);
+    range.setEnd(node, split);
   }
   const box = range.getBoundingClientRect();
   // Nothing drawn, or wrapped onto a second line: a one-line copy would not match it.
@@ -101,6 +105,7 @@ function read(el: HTMLElement): CarriedValue | null {
   return {
     ...base,
     text,
+    value: el.dataset.carryValue,
     tail: full.slice(text.length),
     left: box.left,
     centerX: box.left + box.width / 2,
@@ -140,9 +145,20 @@ function copyOfPicture(el: HTMLElement): HTMLElement {
   return copy;
 }
 
+function normalizeCarryValue(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed.includes('.')) return trimmed;
+  return trimmed.replace(/\.?0+$/, '');
+}
+
 /** Whether a value flies from one place to the other: the same name, and the same text unless a field holds it. */
 function carries(start: CarriedValue, end: CarriedValue): boolean {
-  return start.name === end.name && (start.text === null || end.text === null || start.text === end.text);
+  if (start.name !== end.name) return false;
+  if (start.text === null || end.text === null) return true;
+  if (start.value !== undefined && end.value !== undefined) {
+    return normalizeCarryValue(start.value) === normalizeCarryValue(end.value);
+  }
+  return start.text === end.text;
 }
 
 let landCurrent: (() => void) | undefined;

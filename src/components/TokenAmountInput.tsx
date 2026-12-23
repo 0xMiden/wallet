@@ -225,16 +225,18 @@ const DenominatedAmountInput: React.FC<TokenAmountInputProps> = ({
         ) : undefined
       }
       secondary={
-        <span
-          className={
-            prominentEstimate
-              ? 'font-heading text-base font-bold text-muted break-all'
-              : 'text-caption text-muted break-all'
-          }
-          aria-live="polite"
-        >
-          {secondary}
-        </span>
+        secondary !== undefined ? (
+          <span
+            className={
+              prominentEstimate
+                ? 'font-heading text-base font-bold text-muted break-all'
+                : 'text-caption text-muted break-all'
+            }
+            aria-live="polite"
+          >
+            {secondary}
+          </span>
+        ) : undefined
       }
     />
   );

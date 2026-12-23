@@ -101,8 +101,9 @@ describe('TokenAmountInput', () => {
     const view = render(<Owner initial="1" />);
     expect(screen.getByText('amountUsdUnavailable')).toBeInTheDocument();
     view.unmount();
-    render(<Owner initial="1" hideUnavailableUsd />);
+    const { container } = render(<Owner initial="1" hideUnavailableUsd />);
     expect(screen.queryByText('amountUsdUnavailable')).not.toBeInTheDocument();
+    expect(container.querySelector('[data-carry="fiat"]')).toBeNull();
   });
 
   it('waits for an asset before presenting denomination choices', () => {

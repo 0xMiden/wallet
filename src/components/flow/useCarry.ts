@@ -108,9 +108,9 @@ export function useCarryStep(ref: RefObject<HTMLElement>): void {
   useLayoutEffect(() => {
     const root = ref.current;
     if (!root || still) return undefined;
-    stepOnScreen = root;
+    if (active) stepOnScreen = root;
     const left = leavingStep;
-    if (left) {
+    if (left && active) {
       const { values, ghost, button } = left;
       if (ghost) hideCarriedIn(ghost, values, snapshotCarried(root));
       fadeInAroundFooter(root);
@@ -119,6 +119,11 @@ export function useCarryStep(ref: RefObject<HTMLElement>): void {
       // The flight has taken the picture onto its own layer, and removes it.
       left.release(true);
     }
+    return undefined;
+  }, [active, ref, still]);
+  useLayoutEffect(() => {
+    const root = ref.current;
+    if (!root || still) return undefined;
     return () => {
       landCarried();
       if (stepOnScreen === root) stepOnScreen = null;

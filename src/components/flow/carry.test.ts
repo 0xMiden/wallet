@@ -94,6 +94,25 @@ describe('carry', () => {
     expect(layer()?.lastElementChild).toHaveTextContent('0.5');
   });
 
+  it('carries grouped and space-grouped amounts matching the canonical carry value', () => {
+    const from = screenWith('<span data-carry="amount" data-carry-value="1250">1,250</span>');
+    const to = screenWith('<span data-carry="amount" data-carry-lead data-carry-value="1250">1250 MDN</span>');
+
+    flyCarried(snapshotCarried(from), to);
+
+    expect(layer()).toHaveTextContent('1250 MDN');
+    landCarried();
+
+    const fromSpaced = screenWith('<span data-carry="amount" data-carry-value="1250.50">1 250.50</span>');
+    const toSpaced = screenWith(
+      '<span data-carry="amount" data-carry-lead data-carry-value="1250.5">1 250.5 MDN</span>'
+    );
+
+    flyCarried(snapshotCarried(fromSpaced), toSpaced);
+
+    expect(layer()).toHaveTextContent('1 250.5 MDN');
+  });
+
   it('never carries a value that reads differently on the next screen', () => {
     const from = screenWith('<span data-carry="amount">12.00</span>');
     const to = screenWith('<span data-carry="amount" data-carry-lead>0.5 MDN</span>');

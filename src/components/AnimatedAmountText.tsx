@@ -124,6 +124,7 @@ export const AnimatedAmountText: React.FC<AnimatedAmountTextProps> = ({
       ref={root}
       aria-hidden="true"
       data-carry={carry}
+      data-carry-value={carry === 'amount' ? value : undefined}
       className={classNames('pointer-events-none relative whitespace-pre', className)}
     >
       <AnimatePresence initial={false} mode="popLayout">
