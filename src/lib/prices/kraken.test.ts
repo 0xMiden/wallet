@@ -167,6 +167,58 @@ it('shares overlapping quotes and reuses the rolling window for the 1D chart', a
   expect(http.get).toHaveBeenCalledTimes(3);
 });
 
+it('does not clear a newer 1D history window when an older queued quote finishes across a boundary', async () => {
+  const nextWindowNow = Math.floor(now / 300) * 300 + 301;
+  const nextReference = Math.floor((nextWindowNow - 86400) / 300) * 300 - 300;
+  const pairOf = (config: { params?: unknown } | undefined) =>
+    typeof config?.params === 'object' && config.params !== null && 'pair' in config.params
+      ? config.params.pair
+      : undefined;
+  let releaseFirstHistory: (() => void) | undefined;
+  let releaseSecondHistory: (() => void) | undefined;
+  http.get.mockImplementation(async (url, config) => {
+    if (url.endsWith('/Ticker')) {
+      return { data: { error: [], result: { AUSD: { c: ['2'] }, BUSD: { c: ['3'] }, DUSD: { c: ['4'] } } } };
+    }
+    const pair = pairOf(config);
+    if (pair === 'AUSD') {
+      await new Promise<void>(resolve => {
+        releaseFirstHistory = resolve;
+      });
+      return history('AUSD');
+    }
+    if (pair === 'BUSD') {
+      await new Promise<void>(resolve => {
+        releaseSecondHistory = resolve;
+      });
+      return history('BUSD');
+    }
+    if (pair === 'CUSD') {
+      return { data: { error: [], result: { CUSD: [candle(nextReference, '5'), candle(nextWindowNow - 60, '6')] } } };
+    }
+    return history('DUSD');
+  });
+
+  const prices = engine.fetchKrakenPrices(
+    new Map([
+      ['A', 'AUSD'],
+      ['B', 'BUSD'],
+      ['D', 'DUSD']
+    ])
+  );
+  await jest.advanceTimersByTimeAsync(250);
+  // Move across the 5-minute window boundary while DUSD has not yet been pulled with the old observedAt.
+  jest.setSystemTime(nextWindowNow * 1000);
+  const firstChart = engine.fetchKrakenKlineData('CUSD', '1D');
+  releaseFirstHistory?.();
+  releaseSecondHistory?.();
+  await jest.advanceTimersByTimeAsync(1000);
+  await prices;
+  expect(await firstChart).toEqual([{ time: (nextWindowNow - 60) * 1000, value: 6 }]);
+  expect(await engine.fetchKrakenKlineData('CUSD', '1D')).toEqual([{ time: (nextWindowNow - 60) * 1000, value: 6 }]);
+  expect(http.get.mock.calls.filter(([, config]) => pairOf(config) === 'CUSD')).toHaveLength(1);
+});
+
 it('uses one bulk ticker for large lists and prices only the requested pairs', async () => {
   const markets = new Map(Array.from({ length: 60 }, (_, i) => [`A${i}`, `A${i}USD`]));
   http.get

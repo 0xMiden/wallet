@@ -164,9 +164,11 @@ let dailyWindow: number | undefined;
 
 function readDailyHistory(pair: string, now: number): Promise<KrakenCandle[]> {
   const since = Math.floor((now - 86400) / 300) * 300 - 300;
-  if (dailyWindow !== since) {
+  if (dailyWindow === undefined || since > dailyWindow) {
     dailyHistory.clear();
     dailyWindow = since;
+  } else if (since < dailyWindow) {
+    return readHistory(pair, 5, since);
   }
   const cached = dailyHistory.get(pair);
   if (cached) return cached;
