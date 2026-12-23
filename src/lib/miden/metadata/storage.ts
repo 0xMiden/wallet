@@ -60,14 +60,23 @@ export function ensureTokensMetadataSchema(
   }
   const guards = new Set<() => boolean>([guard]);
   schemaCheckGuards = guards;
-  let run: Promise<void>;
+  let aborted = false;
+  let run: Promise<void> | undefined;
+  const abortCheck = (): false => {
+    aborted = true;
+    if (schemaCheckGuards === guards) {
+      schemaCheckGuards = null;
+      schemaCheck = null;
+    }
+    return false;
+  };
   run = tokensBaseMetadataWriteQueue
     .add(async () => {
-      if (!anyGuardAllows(guards)) return false;
+      if (!anyGuardAllows(guards)) return abortCheck();
       const version = await read(TOKENS_METADATA_SCHEMA_STORAGE_KEY);
       // Storage is not typed, so the check also refuses a value that is not a number.
       if (typeof version === 'number' && version >= TOKENS_METADATA_SCHEMA_VERSION) return true;
-      if (!anyGuardAllows(guards)) return false;
+      if (!anyGuardAllows(guards)) return abortCheck();
       await write(TOKENS_BASE_METADATA_STORAGE_KEY, {});
       // The old `detailed_asset_metadata_*` keys stay. The storage API cannot list keys, and nothing reads them.
       await write(TOKENS_METADATA_SCHEMA_STORAGE_KEY, TOKENS_METADATA_SCHEMA_VERSION);
@@ -75,13 +84,13 @@ export function ensureTokensMetadataSchema(
     })
     .then(completed => {
       if (schemaCheckGuards === guards) schemaCheckGuards = null;
-      if (!completed && schemaCheck === run) schemaCheck = null;
+      if (!completed && run !== undefined && schemaCheck === run) schemaCheck = null;
     })
     .catch(error => {
       if (schemaCheckGuards === guards) schemaCheckGuards = null;
-      if (schemaCheck === run) schemaCheck = null;
+      if (run !== undefined && schemaCheck === run) schemaCheck = null;
       throw error;
     });
-  schemaCheck = run;
+  if (!aborted) schemaCheck = run;
   return run;
 }

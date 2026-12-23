@@ -509,6 +509,17 @@ describe('the store fetchBalances action', () => {
     });
     await useWalletStore.getState().fetchBalances('pk1', {});
     expect(useWalletStore.getState().storageUnavailable).toBe(false);
+
+    // Changing storageFailure id while a read is in flight also invalidates its epoch.
+    useWalletStore.setState({ storageUnavailable: false, storageFailure: 'failure-1' });
+    mockFetchBalances.mockImplementationOnce(async (_address, _metadatas, options) => {
+      expect(options.isCurrent()).toBe(true);
+      useWalletStore.setState({ storageFailure: 'failure-2' });
+      expect(options.isCurrent()).toBe(false);
+      return [row];
+    });
+    await useWalletStore.getState().fetchBalances('pk1', {});
+    expect(useWalletStore.getState().balances.pk1).toBeUndefined();
   });
 
   it('drops changed snapshots before missing-nonce marking or landing balances', async () => {

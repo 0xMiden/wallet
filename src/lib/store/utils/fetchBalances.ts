@@ -247,6 +247,7 @@ export async function fetchBalances(
   if (isSyncFused('balances') || !isCurrent()) return null;
 
   const readAccount = async (hold: WasmLockHold) => {
+    if (!isCurrent()) return null;
     const finishSnapshot = beginBalanceSnapshot();
     const acc = await midenClientProxy.getAccount(address);
 
@@ -287,7 +288,7 @@ export async function fetchBalances(
     // Report before rethrowing, so this probe accumulates its own evidence. Bounding the
     // hold capped one park at 120s; only the fuse stops the wallet re-entering that park
     // — and leaking the client it poisoned — on the very next refresh, indefinitely.
-    noteProbeFailure('balances', e);
+    if (isCurrent()) noteProbeFailure('balances', e);
     throw e;
   };
 
@@ -302,10 +303,10 @@ export async function fetchBalances(
     // is evidence of nothing about the node.
     return null;
   }
+  if (!read.value || !isCurrent()) return null;
   // The call went through, which is the one observation that puts this probe's fuse out.
   noteSyncSuccess('balances');
   const { account, assets } = read.value;
-  if (!isCurrent()) return null;
   onSnapshot?.(read.value.snapshot);
 
   // This read writes the cached records back below. Clear an old-shape cache first, so they do not survive the clear.
@@ -371,6 +372,7 @@ export async function fetchBalances(
               retries: 0
             }
           );
+          if (!isCurrent()) return;
           if (hasKnownScale(tokenMetadata)) {
             fetchedMetadatas[assetId] = tokenMetadata;
             unresolvedFaucets.delete(assetId);
@@ -379,6 +381,7 @@ export async function fetchBalances(
             recordUnresolved(assetId, now);
           }
         } catch (e) {
+          if (!isCurrent()) return;
           console.warn('Failed to fetch metadata for', assetId, e);
           localMetadatas[assetId] = DEFAULT_TOKEN_METADATA;
           recordUnresolved(assetId, now);

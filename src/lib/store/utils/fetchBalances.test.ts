@@ -1273,6 +1273,63 @@ describe('actual native balance with a separate legacy display selection', () =>
     ).resolves.toBeNull();
     expect(mockFetchTokenMetadata).not.toHaveBeenCalled();
   });
+
+  it('skips getAccount, fuse updates, and unresolved backoff when isCurrent turns false while queued or in flight', async () => {
+    // 1. Wait-for-lock caller aborts before getAccount runs.
+    let current = true;
+    mockGetAccount.mockClear();
+    const lockMod = jest.requireMock('lib/miden/sdk/miden-client');
+    const origWithLock = lockMod.withWasmClientLock;
+    lockMod.withWasmClientLock = async (op: (hold: object) => Promise<unknown>) => {
+      current = false;
+      const hold = {};
+      currentHold = hold;
+      try {
+        return await op(hold);
+      } finally {
+        if (currentHold === hold) currentHold = null;
+      }
+    };
+    try {
+      await expect(
+        fetchBalances('aborted-while-waiting-lock', {}, { waitForLock: true, isCurrent: () => current })
+      ).resolves.toBeNull();
+      expect(mockGetAccount).not.toHaveBeenCalled();
+    } finally {
+      lockMod.withWasmClientLock = origWithLock;
+    }
+
+    // 2. Stale read finishing while balances fuse is lit does not clear the fuse.
+    __resetSyncFuseStateForTests();
+    current = true;
+    mockGetAccount.mockImplementationOnce(async () => {
+      for (let i = 0; i < MAX_CONSECUTIVE_WATCHDOG_EVICTIONS; i++) noteSyncWatchdogEviction('balances');
+      current = false;
+      return { nonce: accountNonce, vault: () => ({ fungibleAssets: () => [] }) };
+    });
+    await expect(fetchBalances('aborted-with-fuse-lit', {}, { isCurrent: () => current })).resolves.toBeNull();
+    expect(isSyncFused('balances')).toBe(true);
+    __resetSyncFuseStateForTests();
+
+    // 3. Failed metadata lookup after isCurrent flips false does not poison unresolvedFaucets backoff.
+    current = true;
+    mockFetchTokenMetadata.mockReset();
+    mockGetAccount.mockResolvedValue({
+      nonce: accountNonce,
+      vault: () => ({
+        fungibleAssets: () => [{ faucetId: () => 'backoff-faucet', amount: () => ({ toString: () => '100' }) }]
+      })
+    });
+    mockFetchTokenMetadata.mockImplementationOnce(async () => {
+      current = false;
+      throw new Error('rpc failed after obsolete');
+    });
+    await expect(fetchBalances('obsolete-meta-fail', {}, { isCurrent: () => current })).resolves.toBeNull();
+    mockFetchTokenMetadata.mockResolvedValueOnce({ name: 'Recovered', symbol: 'RCV', decimals: 6 });
+    const recovered = await fetchBalances('recovered-meta', {}, { isCurrent: () => true });
+    expect(recovered).not.toBeNull();
+    expect(mockFetchTokenMetadata).toHaveBeenCalledTimes(2);
+  });
 });
 
 describe('the read-only E2E balance read state', () => {

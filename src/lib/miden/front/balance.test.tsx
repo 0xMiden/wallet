@@ -1238,6 +1238,37 @@ describe('the first read for an address (#1123)', () => {
     }
   });
 
+  it('skips an already-fired non-extension poll interval when storageUnavailable flipped true before effects flush', async () => {
+    jest.useFakeTimers();
+    const address = 'storage-unavailable-interval-flip';
+    useWalletStore.setState({
+      storageUnavailable: false,
+      balancesLastFetched: { [address]: Date.now() }
+    });
+    testContainer = document.createElement('div');
+    testRoot = createRoot(testContainer);
+    const Consumer = () => {
+      useAllBalances(address, {});
+      return <div />;
+    };
+    try {
+      await act(async () => {
+        testRoot!.render(<Consumer />);
+        await Promise.resolve();
+      });
+      fetchBalancesMock().mockClear();
+      await act(async () => {
+        useWalletStore.setState({ storageUnavailable: true });
+        jest.advanceTimersByTime(5_000);
+        await Promise.resolve();
+      });
+      expect(fetchBalancesMock()).not.toHaveBeenCalled();
+    } finally {
+      useWalletStore.setState({ storageUnavailable: undefined });
+      jest.useRealTimers();
+    }
+  });
+
   it('skips non-extension mutate when storageUnavailable flips true before re-render', async () => {
     const address = 'storage-unavailable-sync-flip';
     useWalletStore.setState({
@@ -1552,6 +1583,21 @@ describe('extension balance read failures and retries', () => {
       expect(currentView?.readFailed).toBe(false);
       await advance(1);
       expect(currentView?.readFailed).toBe(true);
+    } finally {
+      useWalletStore.setState({ storageUnavailable: undefined });
+    }
+  });
+
+  it('ignores an already-fired passive extension poll timeout when storageUnavailable flipped true before effects flush', async () => {
+    useWalletStore.setState({ hasCompletedInitialSync: true, isSyncing: false, storageUnavailable: false });
+    try {
+      await mount();
+      await act(async () => {
+        useWalletStore.setState({ storageUnavailable: true });
+        jest.advanceTimersByTime(3_000);
+        await Promise.resolve();
+      });
+      expect(currentView?.readFailed).toBe(false);
     } finally {
       useWalletStore.setState({ storageUnavailable: undefined });
     }

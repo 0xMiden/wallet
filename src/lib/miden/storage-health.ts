@@ -85,6 +85,7 @@ export async function markWalletStorageUnavailableIfUnset(
       import('lib/platform/storage-adapter')
     ]);
   } catch {
+    console.warn('Wallet storage health unreadable at stage: import');
     return 'unreadable';
   }
   let guardError: unknown;
@@ -107,11 +108,15 @@ export async function markWalletStorageUnavailableIfUnset(
       try {
         stored = (await getStorageProvider().get([WALLET_STORAGE_FAILURE_KEY]))[WALLET_STORAGE_FAILURE_KEY];
       } catch {
+        console.warn('Wallet storage health unreadable at stage: read');
         return 'unreadable';
       }
       if (pendingFailure) return 'existing';
       if (typeof stored === 'string' && stored.length > 0) return 'existing';
-      if (stored !== undefined && stored !== null) return 'unreadable';
+      if (stored !== undefined && stored !== null) {
+        console.warn(`Wallet storage health unreadable at stage: corrupt-marker (${typeof stored})`);
+        return 'unreadable';
+      }
       if (!checkProceed()) return 'aborted';
       const safeReason: WalletStorageFailureReason = isWalletStorageFailureReason(reason) ? reason : 'unknown';
       const failure = crypto.randomUUID();
@@ -125,6 +130,7 @@ export async function markWalletStorageUnavailableIfUnset(
         .then(({ reportWalletStorageUnavailable }) => reportWalletStorageUnavailable(safeReason))
         .catch(() => {});
       try {
+        if (pendingFailure !== failure) return 'marked';
         await putToStorage(WALLET_STORAGE_FAILURE_KEY, failure);
         if (pendingFailure === failure) pendingFailure = undefined;
       } catch {
@@ -134,6 +140,7 @@ export async function markWalletStorageUnavailableIfUnset(
     });
   } catch {
     if (hasGuardError) throw guardError;
+    console.warn('Wallet storage health unreadable at stage: turn');
     return 'unreadable';
   }
 }

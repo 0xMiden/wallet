@@ -95,11 +95,19 @@ jest.mock('lib/miden/front/storage', () => ({
 
 // The shape check has its own tests in storage.test.ts. Here it only must run before the cache read.
 const mockEnsureTokensMetadataSchema = jest.fn();
-jest.mock('./storage', () => ({
-  ...jest.requireActual('./storage'),
-  ensureTokensMetadataSchema: (...args: Parameters<typeof ensureTokensMetadataSchema>) =>
-    mockEnsureTokensMetadataSchema(...args)
-}));
+const mockUpdateTokensBaseMetadata = jest.fn();
+jest.mock('./storage', () => {
+  const actual = jest.requireActual('./storage');
+  return {
+    ...actual,
+    ensureTokensMetadataSchema: (...args: Parameters<typeof ensureTokensMetadataSchema>) =>
+      mockEnsureTokensMetadataSchema(...args),
+    updateTokensBaseMetadata: (...args: Parameters<typeof actual.updateTokensBaseMetadata>) => {
+      mockUpdateTokensBaseMetadata(...args);
+      return actual.updateTokensBaseMetadata(...args);
+    }
+  };
+});
 
 const mockIsMidenAsset = isMidenAsset as unknown as jest.Mock;
 
@@ -281,6 +289,17 @@ describe('metadata/fetch', () => {
       await fetchTokenMetadata('skip-read-after-schema', () => persistAfterSchema);
       expect(mockFetchFromStorage).not.toHaveBeenCalled();
       expect(mockPutToStorage).not.toHaveBeenCalled();
+
+      const forwardGuard = () => true;
+      mockUpdateTokensBaseMetadata.mockClear();
+      mockGetAccountProof.mockResolvedValueOnce(metadataProof());
+      await fetchTokenMetadata('forward-persist-guard', forwardGuard);
+      expect(mockUpdateTokensBaseMetadata).toHaveBeenCalledWith(
+        expect.objectContaining({ 'forward-persist-guard': expect.any(Object) }),
+        expect.any(Function),
+        expect.any(Function),
+        forwardGuard
+      );
     });
 
     it('runs the cache shape check before it reads the cache', async () => {

@@ -231,6 +231,54 @@ describe('ensureTokensMetadataSchema', () => {
     expect(sharedStorage.items.metadata).toEqual({});
     expect(sharedStorage.items.schema).toBe(TOKENS_METADATA_SCHEMA_VERSION);
   });
+
+  it('clears schemaCheck synchronously on abort so a same-microtask live caller runs a fresh check', async () => {
+    const { ensureTokensMetadataSchema, TOKENS_METADATA_SCHEMA_VERSION } = loadStorageModule();
+    const storage = memoryStorage({ 'faucet-1': oldShapeRecord });
+    let resolveRead!: (value: number | null) => void;
+    const readDeferred = new Promise<number | null>(resolve => {
+      resolveRead = resolve;
+    });
+    storage.read.mockReturnValueOnce(readDeferred);
+    let firstProceed = true;
+    const first = ensureTokensMetadataSchema(storage.read, storage.write, () => firstProceed);
+    firstProceed = false;
+    let second!: Promise<void>;
+    const joinedOnAbortTurn = readDeferred.then(() => {
+      // Fires in the same microtask turn as p-queue resumes from the aborted read, before first's .then runs.
+      second = ensureTokensMetadataSchema(storage.read, storage.write, () => true);
+    });
+    resolveRead(null);
+    await joinedOnAbortTurn;
+    await Promise.all([first, second]);
+    expect(storage.items.metadata).toEqual({});
+    expect(storage.items.schema).toBe(TOKENS_METADATA_SCHEMA_VERSION);
+  });
+
+  it('aborts ensureTokensMetadataSchema before read when guard turns false while queued', async () => {
+    const { ensureTokensMetadataSchema, updateTokensBaseMetadata, TOKENS_METADATA_SCHEMA_VERSION } =
+      loadStorageModule();
+    const storage = memoryStorage({ 'faucet-1': oldShapeRecord });
+    let releaseBlocker!: () => void;
+    const blocker = updateTokensBaseMetadata(
+      { 'faucet-0': { decimals: 6, symbol: 'B', name: 'Blocker' } },
+      () => new Promise(resolve => (releaseBlocker = () => resolve(null))),
+      storage.writeMetadata
+    );
+    let proceed = true;
+    const readSpy = jest.fn(storage.read);
+    const aborted = ensureTokensMetadataSchema(readSpy, storage.write, () => proceed);
+    proceed = false;
+    releaseBlocker();
+    await Promise.all([blocker, aborted]);
+    expect(readSpy).not.toHaveBeenCalled();
+
+    // Subsequent live call must still clear the old-shape cache.
+    await ensureTokensMetadataSchema(readSpy, storage.write, () => true);
+    expect(readSpy).toHaveBeenCalledTimes(1);
+    expect(storage.items.metadata).toEqual({});
+    expect(storage.items.schema).toBe(TOKENS_METADATA_SCHEMA_VERSION);
+  });
 });
 
 describe('the cache key', () => {
