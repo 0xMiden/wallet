@@ -76,6 +76,7 @@ import { useSwipeDownToClose } from 'lib/mobile/useSwipeDownToClose';
 import { isValidNearIntentsAddress, normalizeNearIntentsAddress } from 'lib/one-click/address';
 import { useNearIntentsConfig } from 'lib/one-click/config';
 import { isOneClickDeadlineError } from 'lib/one-click/deadline';
+import { isMobile } from 'lib/platform';
 import {
   NearIntentsSendQuoteChangedError,
   NearIntentsSendSupersededError,
@@ -1901,8 +1902,8 @@ export const ReviewTransaction: React.FC = () => {
               {(scaleIsUnknown || submitError || amountExceedsPrecision || burnValidationError || recallInvalid) && (
                 <ReviewErrorMessage message={reviewError} errorId={reviewErrorId} />
               )}
-              {/* On a page a swipe sends, so a stray tap cannot move funds; Command keeps its form submit. */}
-              {!command ? (
+              {/* On mobile a swipe sends, so a stray tap cannot move funds; desktop, extension and Command keep a button. */}
+              {isMobile() && !command ? (
                 <SwipeToConfirm
                   label={
                     requestingDepositAddress
@@ -1913,7 +1914,8 @@ export const ReviewTransaction: React.FC = () => {
                   }
                   onConfirm={() => void onSubmit()}
                   disabled={submitDisabled}
-                  loading={isSubmitting}
+                  // While 1Click makes the deposit address keep the label visible instead of fading it out.
+                  loading={isSubmitting && !requestingDepositAddress}
                   accent="send"
                   data-testid="send-review-submit"
                 />
@@ -1973,6 +1975,7 @@ export const ReviewTransaction: React.FC = () => {
                 formatting="exact"
                 data-carry="amount"
                 data-carry-lead=""
+                data-carry-value={amount}
               />
             }
             subtitle={

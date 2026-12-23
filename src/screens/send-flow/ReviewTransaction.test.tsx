@@ -434,10 +434,17 @@ jest.mock('components/Button', () => ({
 // The review confirms with a swipe; a keyboard press on the real control confirms too. Here it is a plain
 // button so a click stands for the completed swipe.
 jest.mock('components/ui/SwipeToConfirm', () => ({
-  SwipeToConfirm: ({ label, onConfirm, disabled, loading: _loading, accent, ...rest }: any) => {
+  SwipeToConfirm: ({ label, onConfirm, disabled, loading, accent, ...rest }: any) => {
     if (rest['data-testid'] === 'send-review-submit') mockReviewSubmit = onConfirm;
     return (
-      <button type="button" data-accent={accent} disabled={disabled} onClick={onConfirm} {...rest}>
+      <button
+        type="button"
+        data-accent={accent}
+        data-loading={loading ? 'true' : 'false'}
+        disabled={disabled}
+        onClick={onConfirm}
+        {...rest}
+      >
         {label}
       </button>
     );
@@ -3368,7 +3375,7 @@ describe('ReviewTransaction — transfer type', () => {
     await flush();
 
     // Private by default: the plain CTA, no notice, a quiet summary.
-    expect(screen.getByTestId('send-review-submit').textContent).toBe('swipeToSend');
+    expect(screen.getByTestId('send-review-submit').textContent).toBe('sendPayment');
     expect(screen.queryByRole('button', { name: 'continue' })).not.toBeInTheDocument();
     expect(screen.queryByTestId('review-public-notice')).not.toBeInTheDocument();
     expect(screen.getByTestId('review-advanced-options')).toHaveAttribute('data-emphasis', 'false');
@@ -3382,7 +3389,7 @@ describe('ReviewTransaction — transfer type', () => {
     // The row and the sheet agree, the CTA says what it will do and the notice spells out the cost.
     expect(screen.getByTestId('transfer-type-drawer')).toHaveAttribute('data-value', 'public');
     expect(within(screen.getByTestId('review-row-transfer-type')).getByText('public')).toBeInTheDocument();
-    expect(screen.getByTestId('send-review-submit').textContent).toBe('swipeToSendPublicly');
+    expect(screen.getByTestId('send-review-submit').textContent).toBe('sendPublicly');
     expect(screen.queryByRole('button', { name: 'continue' })).not.toBeInTheDocument();
     expect(screen.getByTestId('review-public-notice')).toBeInTheDocument();
     expect(screen.getByTestId('review-public-notice')).toHaveAttribute('data-tone', 'warning');
@@ -3395,7 +3402,7 @@ describe('ReviewTransaction — transfer type', () => {
     expect(screen.getByTestId('review-advanced-options-summary').textContent).toMatch(/^public · In .+/);
     expect(screen.getByTestId('review-advanced-options')).toHaveAttribute('data-emphasis', 'true');
     expect(screen.getByTestId('review-public-notice')).toBeInTheDocument();
-    expect(screen.getByTestId('send-review-submit').textContent).toBe('swipeToSendPublicly');
+    expect(screen.getByTestId('send-review-submit').textContent).toBe('sendPublicly');
   });
 
   it('submits a PUBLIC note after the sheet picked Public, and a private one again after Private', async () => {
@@ -3416,7 +3423,7 @@ describe('ReviewTransaction — transfer type', () => {
 
     fireEvent.click(screen.getByTestId('transfer-type-pick-private'));
     await flush();
-    expect(screen.getByTestId('send-review-submit').textContent).toBe('swipeToSend');
+    expect(screen.getByTestId('send-review-submit').textContent).toBe('sendPayment');
     expect(screen.queryByTestId('review-public-notice')).not.toBeInTheDocument();
   });
 
@@ -3463,7 +3470,7 @@ describe('ReviewTransaction — transfer type', () => {
     expect(screen.getByTestId('review-advanced-options')).toHaveAttribute('data-open', 'false');
     expect(screen.getByTestId('review-public-notice')).toBeInTheDocument();
     expect(screen.getByTestId('review-advanced-options-summary').textContent).toMatch(/^public · In .+/);
-    expect(screen.getByTestId('send-review-submit').textContent).toBe('swipeToSendPublicly');
+    expect(screen.getByTestId('send-review-submit').textContent).toBe('sendPublicly');
   });
 });
 
@@ -5362,7 +5369,7 @@ describe('ReviewTransaction — NEAR Intents', () => {
     jest.mocked(startNearIntentsSend).mockReturnValue(pending.promise);
     render(<ReviewTransaction />);
     await flush();
-    expect(screen.getByTestId('send-review-submit')).toHaveTextContent('swipeToSend');
+    expect(screen.getByTestId('send-review-submit')).toHaveTextContent('sendPayment');
 
     await clickSubmit();
     expect(screen.getByTestId('send-review-submit')).toHaveTextContent('nearIntentsSendGeneratingDepositAddress');
@@ -5373,6 +5380,30 @@ describe('ReviewTransaction — NEAR Intents', () => {
     });
     await flush();
     expect(navigateMock).toHaveBeenCalledWith('/generating-transaction/tx-near', 'replacestate');
+  });
+
+  it('keeps SwipeToConfirm label visible while 1Click creates a deposit address on mobile', async () => {
+    const prevMobile = mockIsMobile;
+    mockIsMobile = true;
+    try {
+      setNearIntentsRoute();
+      const pending = deferred<string>();
+      jest.mocked(startNearIntentsSend).mockReturnValue(pending.promise);
+      render(<ReviewTransaction />);
+      await flush();
+      expect(screen.getByTestId('send-review-submit')).toHaveTextContent('swipeToSend');
+
+      await clickSubmit();
+      expect(screen.getByTestId('send-review-submit')).toHaveTextContent('nearIntentsSendGeneratingDepositAddress');
+      expect(screen.getByTestId('send-review-submit')).toHaveAttribute('data-loading', 'false');
+
+      await act(async () => {
+        pending.resolve('tx-near');
+      });
+      await flush();
+    } finally {
+      mockIsMobile = prevMobile;
+    }
   });
 
   it('aborts and marks stale a pending startNearIntentsSend on unmount and ignores superseded rejections', async () => {
@@ -5529,7 +5560,7 @@ describe('ReviewTransaction — NEAR Intents', () => {
 
     await clickSubmit();
 
-    expect(screen.getByTestId('send-review-submit')).toHaveTextContent('swipeToSend');
+    expect(screen.getByTestId('send-review-submit')).toHaveTextContent('sendPayment');
     expect(screen.getByTestId('review-error')).toHaveTextContent('oneClickSubmitFailed');
   });
 
