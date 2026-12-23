@@ -1197,7 +1197,7 @@ describe('MidenClientInterface', () => {
     expect(fileFree).toHaveBeenCalledTimes(1);
     expect(inputFree).toHaveBeenCalledTimes(1);
     expect(proofFree).toHaveBeenCalledTimes(1);
-    expect(noteIdFree).toHaveBeenCalledTimes(1);
+    expect(noteIdFree).not.toHaveBeenCalled();
     expect(noteFree).toHaveBeenCalledTimes(1);
     expect(rpcFree).toHaveBeenCalledTimes(1);
 

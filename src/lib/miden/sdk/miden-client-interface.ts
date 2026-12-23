@@ -2332,7 +2332,10 @@ export class MidenClientInterface {
       rpc = new RpcClient(new Endpoint(getEffectiveRpcUrl()));
       let rawLookup: ReturnType<RpcClient['getNotesById']>;
       try {
-        rawLookup = rpc.getNotesById([noteId]);
+        // getNotesById moves NoteId into Rust; clear before calling so finally does not free a moved handle.
+        const lookupNoteId = noteId;
+        noteId = undefined;
+        rawLookup = rpc.getNotesById([lookupNoteId]);
       } catch (syncError) {
         if (!isWasmTrap(syncError) && !isKilledPipeline(syncError)) {
           rpcClosing = true;

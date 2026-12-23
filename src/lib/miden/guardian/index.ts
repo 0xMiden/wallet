@@ -1827,6 +1827,7 @@ export class MultisigService {
     } catch (waitError) {
       if (inDoubtError !== undefined) {
         if (
+          proposal.metadata.proposalType === 'consume_notes' &&
           isGuardianExecutionBusyInDoubt(inDoubtError) &&
           isGuardianExecutionNotFound(waitError) &&
           this.boundClientGeneration === wasmClientGeneration()

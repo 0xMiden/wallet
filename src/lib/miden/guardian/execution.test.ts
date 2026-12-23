@@ -530,7 +530,7 @@ describe('MultisigService.executeViaGuardian', () => {
     expect(mockSyncChain).toHaveBeenCalledTimes(1);
   });
 
-  it('retracts crossing and rethrows busy cause when busy in-doubt returns execution_not_found and discards pending tx', async () => {
+  it('retracts crossing and rethrows busy cause when busy in-doubt consume_notes returns execution_not_found and discards pending tx', async () => {
     const busyCause = new GuardianExecutionRefusedError({
       code: 'execution_busy',
       message: 'busy',
@@ -565,7 +565,7 @@ describe('MultisigService.executeViaGuardian', () => {
       })
     });
     await expect(
-      service.executeViaGuardian(makeProposal('p2id'), {
+      service.executeViaGuardian(makeProposal('consume_notes'), {
         onBeforeExecute: async () => undefined,
         onExecuteNotSubmitted
       })
@@ -574,7 +574,7 @@ describe('MultisigService.executeViaGuardian', () => {
     expect(onExecuteNotSubmitted).toHaveBeenCalledTimes(1);
   });
 
-  it('keeps busy in-doubt error and submit evidence when discardPendingExecution returns false or throws', async () => {
+  it('keeps busy in-doubt error and submit evidence for consume_notes when discardPendingExecution returns false or throws, and for non-consume proposals without discarding', async () => {
     const makeBusyInDoubt = () => {
       const busyCause = new GuardianExecutionRefusedError({
         code: 'execution_busy',
@@ -622,7 +622,7 @@ describe('MultisigService.executeViaGuardian', () => {
         })
       });
       await expect(
-        service.executeViaGuardian(makeProposal('p2id'), {
+        service.executeViaGuardian(makeProposal('consume_notes'), {
           onBeforeExecute: async () => undefined,
           onExecuteNotSubmitted
         })
@@ -631,6 +631,27 @@ describe('MultisigService.executeViaGuardian', () => {
       expect(getGuardianSubmitEvidence(inDoubt)).toEqual(expect.objectContaining({ transactionId: '0xindoubt' }));
       expect(onExecuteNotSubmitted).not.toHaveBeenCalled();
     }
+
+    const sendInDoubt = makeBusyInDoubt();
+    const sendRetract = jest.fn(async () => undefined);
+    const sendCtx = makeService({
+      requestGuardianExecution: jest.fn(async () => {
+        await sendCtx.guardianClient.executeDeltaProposal('0xacc', '0xabc');
+        throw sendInDoubt;
+      }),
+      waitForGuardianExecution: jest.fn(async () => {
+        throw notFound();
+      })
+    });
+    await expect(
+      sendCtx.service.executeViaGuardian(makeProposal('p2id'), {
+        onBeforeExecute: async () => undefined,
+        onExecuteNotSubmitted: sendRetract
+      })
+    ).rejects.toBe(sendInDoubt);
+    expect(sendCtx.multisig.discardPendingExecution).not.toHaveBeenCalled();
+    expect(getGuardianSubmitEvidence(sendInDoubt)).toEqual(expect.objectContaining({ transactionId: '0xindoubt' }));
+    expect(sendRetract).not.toHaveBeenCalled();
   });
 
   it('excludes kernel fee note from outputNoteIds and extracts feeAmount and feeFaucetId', () => {
