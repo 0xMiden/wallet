@@ -45,8 +45,14 @@ jest.mock('@miden-sdk/miden-sdk/lazy', () => ({
 }));
 
 let lockHeld = false;
+let mockClientGeneration = 0;
 const activeHold = {} as WasmLockHold;
 const lockEvents: string[] = [];
+
+jest.mock('../sdk/wasm-client-poison', () => ({
+  ...jest.requireActual('../sdk/wasm-client-poison'),
+  wasmClientGeneration: jest.fn(() => mockClientGeneration)
+}));
 
 jest.mock('../sdk/miden-client', () => ({
   getMidenClient: jest.fn(async () => ({
@@ -377,6 +383,7 @@ describe('in-doubt and not-found classifiers', () => {
 describe('MultisigService.executeViaGuardian', () => {
   beforeEach(() => {
     lockHeld = false;
+    mockClientGeneration = 0;
     lockEvents.length = 0;
     jest.clearAllMocks();
   });
@@ -1118,5 +1125,171 @@ describe('MultisigService.executeViaGuardian', () => {
       throw new Error('corrupt note file');
     });
     expect(extractNoteB64FromNoteFileBytes(new Uint8Array([7]))).toBeUndefined();
+  });
+
+  it('aligns GuardianHttpError and GuardianExecutionRefusedError mocks with shipped SDK shapes', () => {
+    const httpErr = new GuardianHttpError(
+      409,
+      'Conflict',
+      JSON.stringify({
+        code: 'GUARDIAN_EXECUTION_BUSY',
+        message: 'already running',
+        meta: { retryable: true, blocking_proposal_id: '0xblock', retry_after_secs: 7 }
+      })
+    );
+    expect(httpErr.message).toBe('GUARDIAN HTTP error 409: Conflict - already running');
+    expect(httpErr.meta?.blockingProposalId).toBe('0xblock');
+    expect(httpErr.meta?.retryAfterSecs).toBe(7);
+    expect(httpErr.retryAfterSecs()).toBe(7);
+
+    const refused = GuardianExecutionRefusedError.fromGuardian(httpErr) as GuardianExecutionRefusedError & {
+      userMessage?: string;
+    };
+    expect(refused).toBeInstanceOf(GuardianExecutionRefusedError);
+    expect(refused.message).toBe('GUARDIAN refused execution (GUARDIAN_EXECUTION_BUSY): already running');
+    expect(refused.userMessage).toBe('already running');
+    expect(refused.blockingProposalId).toBe('0xblock');
+    expect(refused.retryAfterSecs).toBe(7);
+  });
+
+  it('runs onBeforeExecute before executeDeltaProposal, aborts on failure, and calls onExecuteNotSubmitted only on proven non-submit', async () => {
+    const events: string[] = [];
+    const onBeforeExecute = jest.fn(async () => {
+      events.push('before');
+    });
+    const onExecuteNotSubmitted = jest.fn(async () => {
+      events.push('retract');
+    });
+    const { service, guardianClient } = makeService({
+      requestGuardianExecution: jest.fn(async () => {
+        await guardianClient.executeDeltaProposal('0xacc', '0xabc');
+        return { proposalId: '0xabc', state: 'pending', attempt: 1 };
+      }),
+      waitForGuardianExecution: jest.fn(async () => ({ proposalId: '0xabc', state: 'committed', attempt: 1 }))
+    });
+    guardianClient.executeDeltaProposal.mockImplementationOnce(async () => {
+      events.push('execute');
+      return { proposalId: '0xabc', state: 'queued', attempt: 1 };
+    });
+
+    await service.executeViaGuardian(makeProposal('p2id'), { onBeforeExecute, onExecuteNotSubmitted });
+    expect(events).toEqual(['before', 'execute']);
+    expect(onExecuteNotSubmitted).not.toHaveBeenCalled();
+
+    // Failing onBeforeExecute prevents executeDeltaProposal from running.
+    const crossingErr = new Error('storage full');
+    const failingBefore = makeService();
+    await expect(
+      failingBefore.service.executeViaGuardian(makeProposal('p2id'), {
+        onBeforeExecute: async () => {
+          throw crossingErr;
+        },
+        onExecuteNotSubmitted
+      })
+    ).rejects.toBe(crossingErr);
+    expect(failingBefore.guardianClient.executeDeltaProposal).not.toHaveBeenCalled();
+    expect(onExecuteNotSubmitted).not.toHaveBeenCalled();
+
+    // Rolled-back failed execution retracts the crossing.
+    const rolledBack = makeService({
+      waitForGuardianExecution: jest.fn(async () => ({
+        proposalId: '0xabc',
+        state: 'failed',
+        attempt: 1,
+        error: { code: 'proving_failed', message: 'boom' }
+      })),
+      pendingExecutionTransactionId: jest.fn(async () => null)
+    });
+    const retractRolledBack = jest.fn(async () => {});
+    await expect(
+      rolledBack.service.executeViaGuardian(makeProposal('p2id'), {
+        onBeforeExecute: async () => {},
+        onExecuteNotSubmitted: retractRolledBack
+      })
+    ).rejects.toBeInstanceOf(GuardianExecutionFailedError);
+    expect(retractRolledBack).toHaveBeenCalledTimes(1);
+
+    // In-doubt execution keeps the crossing (no retract).
+    const retractInDoubt = jest.fn(async () => {});
+    const inDoubtSvc = makeService({
+      waitForGuardianExecution: jest.fn(async () => {
+        throw new Error('network lost');
+      })
+    });
+    await expect(
+      inDoubtSvc.service.executeViaGuardian(makeProposal('p2id'), {
+        onBeforeExecute: async () => {},
+        onExecuteNotSubmitted: retractInDoubt
+      })
+    ).rejects.toBeInstanceOf(GuardianExecutionInDoubtError);
+    expect(retractInDoubt).not.toHaveBeenCalled();
+  });
+
+  it('checks boundClientGeneration inside lock holds and on yield resume without killing the hold', async () => {
+    const { withWasmClientLock } = jest.requireMock('../sdk/miden-client') as { withWasmClientLock: jest.Mock };
+    mockClientGeneration = 1;
+    const { service, multisig, guardianClient } = makeService();
+    // Bump generation right as lock is acquired for signProposal, pendingExecutionTransactionId, discards.
+    const realLockImpl = withWasmClientLock.getMockImplementation()!;
+    withWasmClientLock.mockImplementationOnce(async (fn: (hold: WasmLockHold) => Promise<unknown>) => {
+      mockClientGeneration = 2;
+      return realLockImpl(fn);
+    });
+    await expect(service.executeViaGuardian(makeProposal('p2id'))).rejects.toMatchObject({
+      name: 'GuardianClientStaleError'
+    });
+    expect(multisig.signProposal).not.toHaveBeenCalled();
+
+    mockClientGeneration = 1;
+    withWasmClientLock.mockImplementationOnce(async (fn: (hold: WasmLockHold) => Promise<unknown>) => {
+      mockClientGeneration = 2;
+      return realLockImpl(fn);
+    });
+    await expect(service.pendingExecutionTransactionId('0xabc')).rejects.toMatchObject({
+      name: 'GuardianClientStaleError'
+    });
+    expect(multisig.pendingExecutionTransactionId).not.toHaveBeenCalled();
+
+    mockClientGeneration = 1;
+    withWasmClientLock.mockImplementationOnce(async (fn: (hold: WasmLockHold) => Promise<unknown>) => {
+      mockClientGeneration = 2;
+      return realLockImpl(fn);
+    });
+    await expect(service.discardFailedExecution({ proposalId: '0xabc', state: 'failed' } as never)).resolves.toBe(
+      false
+    );
+    expect(multisig.discardFailedExecution).not.toHaveBeenCalled();
+
+    mockClientGeneration = 1;
+    withWasmClientLock.mockImplementationOnce(async (fn: (hold: WasmLockHold) => Promise<unknown>) => {
+      mockClientGeneration = 2;
+      return realLockImpl(fn);
+    });
+    await expect(service.discardPendingExecution('0xabc')).resolves.toBe(false);
+    expect(multisig.discardPendingExecution).not.toHaveBeenCalled();
+
+    // Bump generation mid-yield during executeDeltaProposal without throwing from assertWasmHoldCurrent.
+    mockClientGeneration = 1;
+    guardianClient.executeDeltaProposal.mockImplementationOnce(async () => {
+      mockClientGeneration = 2;
+      return { proposalId: '0xabc', state: 'queued', attempt: 1 };
+    });
+    const caught = await service.executeViaGuardian(makeProposal('p2id')).catch(error => error);
+    expect(caught).toBeInstanceOf(GuardianExecutionInDoubtError);
+    expect(caught.cause?.name).toBe('GuardianClientStaleError');
+    expect(multisig.pendingExecutionTransactionId).not.toHaveBeenCalled();
+    expect(multisig.waitForGuardianExecution).not.toHaveBeenCalled();
+  });
+
+  it('bounds exportP2idNoteToBytes attempts when multisig.exportP2idNoteToBytes hangs', async () => {
+    const exportP2idNoteToBytes = jest.fn(() => new Promise<Uint8Array>(() => {}));
+    const { service } = makeService({ exportP2idNoteToBytes });
+    jest.useFakeTimers();
+    try {
+      const pending = service.exportP2idNoteToBytes(makeProposal('p2id'), { maxAttempts: 1 });
+      await Promise.all([jest.advanceTimersByTimeAsync(15_000), expect(pending).rejects.toThrow(/timed out/i)]);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });

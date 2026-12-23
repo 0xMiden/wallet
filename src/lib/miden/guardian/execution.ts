@@ -287,6 +287,9 @@ type GuardianHttpMethods = Partial<
 type YieldedHttpFrame = {
   hold: WasmLockHold | null;
   aborted: boolean;
+  assertGeneration?: () => void;
+  onPrepareExecute?: () => void;
+  onBeforeExecute?: () => Promise<void>;
   onExecuteStart?: () => void;
   onAbort?: (error: unknown) => void;
   abort: (error: unknown) => void;
@@ -325,7 +328,13 @@ export async function withYieldedGuardianExecutionHttp<T>(
   guardian: GuardianHttpMethods,
   hold: WasmLockHold | null,
   operation: () => Promise<T>,
-  options?: { onExecuteStart?: () => void; onAbort?: (error: unknown) => void }
+  options?: {
+    assertGeneration?: () => void;
+    onPrepareExecute?: () => void;
+    onBeforeExecute?: () => Promise<void>;
+    onExecuteStart?: () => void;
+    onAbort?: (error: unknown) => void;
+  }
 ): Promise<T> {
   let entry = yieldedHttpWrappers.get(guardian);
   let detached = false;
@@ -351,6 +360,9 @@ export async function withYieldedGuardianExecutionHttp<T>(
   frame = {
     hold,
     aborted: false,
+    assertGeneration: options?.assertGeneration,
+    onPrepareExecute: options?.onPrepareExecute,
+    onBeforeExecute: options?.onBeforeExecute,
     onExecuteStart: options?.onExecuteStart,
     onAbort: options?.onAbort,
     abort: (error: unknown) => {
@@ -377,38 +389,79 @@ export async function withYieldedGuardianExecutionHttp<T>(
           return NEVER_SETTLING;
         }
       }
+      try {
+        activeFrame?.assertGeneration?.();
+      } catch (error) {
+        activeFrame?.abort(error);
+        return NEVER_SETTLING;
+      }
       if (isExecute) {
         try {
-          activeFrame?.onExecuteStart?.();
+          activeFrame?.onPrepareExecute?.();
+          if (!activeFrame?.onBeforeExecute) {
+            activeFrame?.onExecuteStart?.();
+          }
         } catch (error) {
           activeFrame?.abort(error);
           return NEVER_SETTLING;
         }
       }
-      return yieldWasmClientLock(() => orig.apply(guardian, args), activeHold).then(
-        result => {
-          if (activeHold !== null) {
-            try {
-              assertWasmHoldCurrent(activeHold, 'guardian execution: after resuming WASM lock from HTTP');
-            } catch (error) {
-              activeFrame?.abort(error);
-              return NEVER_SETTLING;
-            }
+      const checkResume = (label: string): boolean => {
+        if (activeHold !== null) {
+          try {
+            assertWasmHoldCurrent(activeHold, label);
+          } catch (error) {
+            activeFrame?.abort(error);
+            return false;
           }
-          return result;
-        },
-        error => {
-          if (activeHold !== null) {
-            try {
-              assertWasmHoldCurrent(activeHold, 'guardian execution: after resuming WASM lock from HTTP failure');
-            } catch (evictionError) {
-              activeFrame?.abort(evictionError);
-              return NEVER_SETTLING;
-            }
-          }
-          throw error;
         }
-      );
+        try {
+          activeFrame?.assertGeneration?.();
+        } catch (error) {
+          activeFrame?.abort(error);
+          return false;
+        }
+        return true;
+      };
+      const invokeOriginal = () =>
+        yieldWasmClientLock(() => orig.apply(guardian, args), activeHold).then(
+          result => {
+            if (!checkResume('guardian execution: after resuming WASM lock from HTTP')) {
+              return NEVER_SETTLING;
+            }
+            return result;
+          },
+          error => {
+            if (!checkResume('guardian execution: after resuming WASM lock from HTTP failure')) {
+              return NEVER_SETTLING;
+            }
+            throw error;
+          }
+        );
+      if (isExecute && activeFrame?.onBeforeExecute) {
+        return yieldWasmClientLock(() => activeFrame.onBeforeExecute!(), activeHold).then(
+          () => {
+            if (activeFrame.aborted) {
+              return NEVER_SETTLING;
+            }
+            if (!checkResume('guardian execution: after pre-submit crossing before HTTP')) {
+              return NEVER_SETTLING;
+            }
+            try {
+              activeFrame.onExecuteStart?.();
+            } catch (error) {
+              activeFrame.abort(error);
+              return NEVER_SETTLING;
+            }
+            return invokeOriginal();
+          },
+          error => {
+            activeFrame.abort(error);
+            return NEVER_SETTLING;
+          }
+        );
+      }
+      return invokeOriginal();
     }) as F;
 
   if (!entry) {
@@ -496,16 +549,27 @@ export function extractSummaryOutputInfo(txSummaryBase64: string): SummaryOutput
   }
 }
 
-export function inspectNoteFileBytes(noteFileBytes: Uint8Array): { noteB64?: string; authenticated: boolean } {
+export function inspectNoteFileBytes(noteFileBytes: Uint8Array): {
+  noteId?: string;
+  noteB64?: string;
+  authenticated: boolean;
+} {
   let noteFile: NoteFile | undefined;
   let note: ReturnType<NoteFile['note']>;
+  let noteIdHandle: { toString: () => string; free?: () => void } | undefined;
   let proof: ReturnType<NoteFile['inclusionProof']>;
   let skipFree = false;
   try {
     noteFile = NoteFile.deserialize(noteFileBytes);
     note = noteFile.note();
     proof = noteFile.inclusionProof();
+    let noteId: string | undefined;
+    if (note && typeof note.id === 'function') {
+      noteIdHandle = note.id() as { toString: () => string; free?: () => void };
+      noteId = noteIdHandle.toString();
+    }
     return {
+      ...(noteId !== undefined ? { noteId } : {}),
       ...(note ? { noteB64: u8ToB64(note.serialize()) } : {}),
       authenticated: Boolean(note && proof)
     };
@@ -516,6 +580,7 @@ export function inspectNoteFileBytes(noteFileBytes: Uint8Array): { noteB64?: str
     return { authenticated: false };
   } finally {
     if (!skipFree) {
+      noteIdHandle?.free?.();
       proof?.free?.();
       note?.free?.();
       noteFile?.free?.();

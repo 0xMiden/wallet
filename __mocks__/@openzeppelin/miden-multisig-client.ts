@@ -103,6 +103,7 @@ export class GuardianExecutionInDoubtError extends Error {
 
 export class GuardianExecutionRefusedError extends Error {
   readonly code: string;
+  readonly userMessage: string;
   readonly retryable: boolean;
   readonly retryAfterSecs: number | null;
   readonly blockingProposalId: string | null;
@@ -114,9 +115,13 @@ export class GuardianExecutionRefusedError extends Error {
     blockingProposalId: string | null;
     cause?: unknown;
   }) {
-    super(details.message, details.cause !== undefined ? { cause: details.cause } : undefined);
+    super(
+      `GUARDIAN refused execution (${details.code}): ${details.message}`,
+      details.cause !== undefined ? { cause: details.cause } : undefined
+    );
     this.name = 'GuardianExecutionRefusedError';
     this.code = details.code;
+    this.userMessage = details.message;
     this.retryable = details.retryable;
     this.retryAfterSecs = details.retryAfterSecs;
     this.blockingProposalId = details.blockingProposalId;
@@ -125,7 +130,7 @@ export class GuardianExecutionRefusedError extends Error {
     if (!(error instanceof GuardianHttpError) || error.rawCode === null) {
       return error;
     }
-    const blocking = error.meta?.blocking_proposal_id;
+    const blocking = error.meta?.blockingProposalId;
     return new GuardianExecutionRefusedError({
       code: error.rawCode,
       message: error.userMessage ?? error.message,

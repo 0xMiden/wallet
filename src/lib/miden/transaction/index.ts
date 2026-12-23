@@ -56,7 +56,8 @@ import {
   GuardianExecutionFailedError,
   inspectNoteFileBytes,
   isConclusiveGuardianExecutionRefusal,
-  isGuardianExecutionInDoubt
+  isGuardianExecutionInDoubt,
+  retireTrapForCurrentContext
 } from 'lib/miden/guardian/execution';
 import { GUARDIAN_REQUEST_TIMEOUT_MS } from 'lib/miden/guardian/native-http';
 import {
@@ -2976,6 +2977,10 @@ const generateTransactionWithProvider = async (
       if (
         (currentRow?.stage === 'executing' || currentRow?.stage === 'proving') &&
         !abandonedWrite &&
+        !(error instanceof GuardianExecutionFailedError) &&
+        !(error instanceof GuardianExecutionRefusedError) &&
+        !(error instanceof Error && error.name === 'GuardianClientStaleError') &&
+        !isConclusiveGuardianExecutionRefusal(error) &&
         !isSubmitCrossingUnrecorded(error) &&
         !isProofFreshnessUnknownError(error) &&
         !isGuardianUnauthorizedExecutionError(error) &&
@@ -6366,7 +6371,16 @@ const generateGuardianTransaction = async (
     try {
       await assertOwnedNativeBridgeSource(transaction);
       const executed = await service.executeViaGuardian(proposalResult, {
-        onRequestingExecution: () => setTransactionStage(transaction.id, 'proving')
+        onRequestingExecution: () => setTransactionStage(transaction.id, 'proving'),
+        onBeforeExecute: evidence =>
+          stageStampFor(
+            transaction.id,
+            transaction.attemptId === undefined ? undefined : attemptContextOf(transaction, proposalResult.nonce)
+          )('submitting', { evidence }),
+        onExecuteNotSubmitted:
+          transaction.attemptId === undefined
+            ? undefined
+            : () => retractSubmitCrossing(transaction.id, transaction.attemptId!, 'proving')
       });
       executionCommitted = true;
       committedTxId = executed.pendingTransactionId ?? undefined;
@@ -6381,29 +6395,50 @@ const generateGuardianTransaction = async (
       if (transaction.type === 'send') {
         const sendTx = transaction as SendTransaction;
         const isPrivateSend = isPrivateNoteType(sendTx.noteType);
-        const noteId = executed.outputNoteIds[0];
+        let fallbackNote: { noteId: string; noteB64: string } | undefined;
+        let legacyFallbackB64: string | undefined;
+        try {
+          if (typeof service.exportP2idNoteFallback === 'function') {
+            fallbackNote = service.exportP2idNoteFallback(proposalResult);
+          } else if (typeof service.exportP2idNoteFallbackB64 === 'function') {
+            legacyFallbackB64 = service.exportP2idNoteFallbackB64(proposalResult);
+          }
+        } catch (error) {
+          retireTrapForCurrentContext(error);
+          console.warn('Could not derive delegated P2ID fallback note', { txId: sendTx.id, error });
+        }
+        const initialFallbackB64 = fallbackNote?.noteB64 ?? legacyFallbackB64;
+        let noteId =
+          fallbackNote?.noteId ?? (executed.outputNoteIds.length === 1 ? executed.outputNoteIds[0] : undefined);
         let noteDelivery: INoteDeliveryState | undefined;
         let noteFileBytes: Uint8Array | undefined;
         let authenticatedNoteFileBytes: Uint8Array | undefined;
         let noteExportError: unknown;
         let hasNoteExportError = false;
-        let delegatedOutputNotes: string[] | undefined;
-        if (isPrivateSend && noteId) {
+        let delegatedOutputNotes: string[] | undefined =
+          initialFallbackB64 !== undefined ? [initialFallbackB64] : undefined;
+        const relayScopeFields = () => (noteId && executed.outputNoteIds.length > 1 ? { relayNoteIds: [noteId] } : {});
+        if (isPrivateSend && (noteId || delegatedOutputNotes !== undefined)) {
           try {
             await recordNoteDelivery(sendTx.id, 'pending', {
               ...(txId ? { transactionId: txId } : {}),
-              outputNoteIds: executed.outputNoteIds
+              outputNoteIds: executed.outputNoteIds,
+              ...relayScopeFields(),
+              ...(delegatedOutputNotes !== undefined ? { delegatedOutputNotes } : {})
             });
           } catch (error) {
             console.warn('Could not record pending Guardian note delivery', { txId: sendTx.id, noteId, error });
           }
         }
-        if (noteId && typeof service.exportP2idNoteToBytes === 'function') {
+        if ((noteId || executed.outputNoteIds.length > 0) && typeof service.exportP2idNoteToBytes === 'function') {
           try {
             noteFileBytes = isPrivateSend
               ? await service.exportP2idNoteToBytes(proposalResult)
               : await service.exportP2idNoteToBytes(proposalResult, { maxAttempts: 1 });
             const inspected = inspectNoteFileBytes(noteFileBytes);
+            if (!noteId && inspected.noteId !== undefined) {
+              noteId = inspected.noteId;
+            }
             if (inspected.noteB64 !== undefined) {
               delegatedOutputNotes = [inspected.noteB64];
             }
@@ -6422,12 +6457,9 @@ const generateGuardianTransaction = async (
               });
             }
           }
-          if (!delegatedOutputNotes && typeof service.exportP2idNoteFallbackB64 === 'function') {
-            const fallbackNoteB64 = service.exportP2idNoteFallbackB64(proposalResult);
-            if (fallbackNoteB64 !== undefined) {
-              delegatedOutputNotes = [fallbackNoteB64];
-            }
-          }
+        }
+        if (!noteId && executed.outputNoteIds.length > 0) {
+          noteId = executed.outputNoteIds[0];
         }
         if (isPrivateSend) {
           await stampPostSubmitStage(transaction.id, 'delivering');
@@ -6436,6 +6468,8 @@ const generateGuardianTransaction = async (
               await recordNoteDelivery(sendTx.id, 'pending', {
                 ...(txId ? { transactionId: txId } : {}),
                 outputNoteIds: executed.outputNoteIds,
+                ...relayScopeFields(),
+                ...(delegatedOutputNotes !== undefined ? { delegatedOutputNotes } : {}),
                 ...(authenticatedNoteFileBytes !== undefined
                   ? { delegatedNoteFileBytes: authenticatedNoteFileBytes }
                   : {})
@@ -6485,6 +6519,7 @@ const generateGuardianTransaction = async (
           ...(isPrivateSend && authenticatedNoteFileBytes !== undefined
             ? { delegatedNoteFileBytes: authenticatedNoteFileBytes }
             : {}),
+          ...relayScopeFields(),
           displayMessage: noteDelivery === 'undelivered' ? undeliveredDisplayMessage('Sent') : 'Sent',
           ...(txId ? { transactionId: txId } : {}),
           outputNoteIds: executed.outputNoteIds,

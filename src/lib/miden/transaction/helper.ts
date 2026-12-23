@@ -616,6 +616,7 @@ export const recordNoteDelivery = async (
     ackedNoteIds?: string[];
     deadNoteIds?: string[];
     delegatedNoteFileBytes?: Uint8Array;
+    delegatedOutputNotes?: string[];
   },
   expectedOwed?: readonly string[]
 ) => {
@@ -634,7 +635,10 @@ export const recordNoteDelivery = async (
     if (evidence?.deadNoteIds?.length) tx.relayDeadNoteIds = withIds(tx.relayDeadNoteIds, evidence.deadNoteIds);
     if (tx.noteDelivery === 'confirmed') {
       delete tx.delegatedNoteFileBytes;
-    } else if (evidence?.delegatedNoteFileBytes) tx.delegatedNoteFileBytes = evidence.delegatedNoteFileBytes;
+    } else {
+      if (evidence?.delegatedNoteFileBytes) tx.delegatedNoteFileBytes = evidence.delegatedNoteFileBytes;
+      if (evidence?.delegatedOutputNotes?.length) tx.delegatedOutputNotes = evidence.delegatedOutputNotes;
+    }
     // History renders the label, not `noteDelivery`, so a note the transport took retires its share of the warning
     // there too.
     if (tx.displayMessage) tx.displayMessage = relabelForDelivery(tx, tx.displayMessage);

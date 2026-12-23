@@ -56,13 +56,22 @@ export class GuardianHttpError extends Error {
     this.code = parsed ? normalizeGuardianErrorCode(parsed.code) : null;
     this.rawCode = parsed?.code ?? null;
     this.userMessage = parsed?.message;
-    this.meta = parsed?.meta;
+    if (parsed?.meta) {
+      const normalizedMeta: { retryable: boolean; [key: string]: unknown } = { ...parsed.meta };
+      if (typeof parsed.meta.blocking_proposal_id === 'string' && normalizedMeta.blockingProposalId === undefined) {
+        normalizedMeta.blockingProposalId = parsed.meta.blocking_proposal_id;
+      }
+      if (typeof parsed.meta.retry_after_secs === 'number' && normalizedMeta.retryAfterSecs === undefined) {
+        normalizedMeta.retryAfterSecs = parsed.meta.retry_after_secs;
+      }
+      this.meta = normalizedMeta;
+    }
   }
   isRetryable(): boolean {
     return this.meta?.retryable ?? this.status === 429;
   }
   retryAfterSecs(): number | undefined {
-    const raw = this.meta?.retry_after_secs;
+    const raw = this.meta?.retryAfterSecs ?? this.meta?.retry_after_secs;
     return typeof raw === 'number' && Number.isFinite(raw) ? raw : undefined;
   }
 }

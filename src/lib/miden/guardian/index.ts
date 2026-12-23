@@ -1,8 +1,13 @@
 import {
   Account,
+  Endpoint,
+  InputNote,
   MidenClient,
+  Note,
   NoteArray,
+  NoteFile,
   NoteType,
+  RpcClient,
   TransactionRequest,
   TransactionSummary
 } from '@miden-sdk/miden-sdk/lazy';
@@ -26,8 +31,10 @@ import {
 import { signalGuardianStateAdopted } from 'lib/backup/adopt-signal';
 import { splitExecutedOutputNotes } from 'lib/miden/activity/fee-notes';
 import type { IConsumeClaimPacketLink } from 'lib/miden/claim-links/types';
+import type { SubmitEvidenceFields } from 'lib/miden/db/types';
 import { getEffectiveDefaultGuardianEndpoint, getEffectiveRpcUrl } from 'lib/miden-chain/effective-endpoints';
 import { cacheScope, isVerificationBaseFeeKnownAbsent, refreshVerificationBaseFee } from 'lib/miden-chain/native-asset';
+import { RpcTimeoutError, withRpcTimeout } from 'lib/miden-chain/rpc-timeout';
 import { sameCommitment } from 'lib/secure-hot-key/commitment';
 import { sameGuardianEndpoint } from 'lib/settings/helpers';
 import { b64ToU8, u8ToB64 } from 'lib/shared/helpers';
@@ -396,6 +403,8 @@ const isGuardianAuthenticationFailed = (err: unknown): boolean =>
   typeof err === 'object' && err !== null && 'code' in err && err.code === 'authentication_failed';
 
 const delay = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+const EXPORT_P2ID_ATTEMPT_TIMEOUT_MS = 5_000;
+const EXPORT_P2ID_TOTAL_BUDGET_MS = 12_000;
 
 /**
  * MultisigService wraps the MultisigClient and Multisig classes from
@@ -416,7 +425,7 @@ export class MultisigService {
   private switchProposalId?: string;
   private executionRequestChain: Promise<void> = Promise.resolve();
   private executionModeVersion = 0;
-  private readonly boundClientGeneration = wasmClientGeneration();
+  private readonly boundClientGeneration: number;
   private readonly guardianExecutableProposalIds = new Set<string>();
   /**
    * The Guardian client this account registers on: the one `load` signed, until `finalizeGuardianSwitch` moves it to
@@ -431,13 +440,23 @@ export class MultisigService {
     client: MultisigClient,
     guardianEndpoint: string,
     private readonly requestSigner?: WalletSigner,
-    executionMode: ProposalExecutionMode = 'self_executed'
+    executionMode: ProposalExecutionMode = 'self_executed',
+    boundClientGeneration: number = wasmClientGeneration()
   ) {
     this.multisig = multisig;
     this.client = client;
     this.guardianEndpoint = guardianEndpoint;
     this.registrationGuardian = client.guardianClient;
     this.executionMode = executionMode;
+    this.boundClientGeneration = boundClientGeneration;
+  }
+
+  private assertClientGeneration(context: string): void {
+    if (this.boundClientGeneration !== wasmClientGeneration()) {
+      const staleError = new Error(`WASM client generation changed ${context}`);
+      staleError.name = 'GuardianClientStaleError';
+      throw staleError;
+    }
   }
 
   /** {@link withProposalStep}, also naming this service's signer facts on a Guardian authentication refusal. */
@@ -518,6 +537,7 @@ export class MultisigService {
         // a WASM call on that borrowed client - is the double borrow the lock exists to
         // prevent. Strictly pre-write, so failing here costs a retry and nothing else.
         assertWasmHoldCurrent(hold, 'after the guardian service client build');
+        const boundClientGeneration = wasmClientGeneration();
         registerGuardianOrigin(guardianEndpoint);
         const multisigClient = new MultisigClient(webClient, {
           guardianEndpoint,
@@ -526,13 +546,13 @@ export class MultisigService {
         });
         const loading = multisigClient.load(account.id().toString(), signer);
         try {
-          return { multisig: await loading, client: multisigClient };
+          return { multisig: await loading, client: multisigClient, boundClientGeneration };
         } catch (error) {
           failedLoad = { error, phase: 'sdk_load' };
           throw error;
         }
       };
-      const { multisig, client } = await withWasmClientLock(async hold => {
+      const { multisig, client, boundClientGeneration } = await withWasmClientLock(async hold => {
         const heldFrom = monotonicNowMs();
         try {
           return await loadUnderHold(hold);
@@ -546,7 +566,7 @@ export class MultisigService {
         }
       }, lockOptions);
 
-      return new MultisigService(multisig, client, guardianEndpoint, signer, executionMode);
+      return new MultisigService(multisig, client, guardianEndpoint, signer, executionMode, boundClientGeneration);
     } catch (error) {
       try {
         if (failedLoad !== undefined && Object.is(failedLoad.error, error))
@@ -1491,21 +1511,39 @@ export class MultisigService {
   }
 
   async pendingExecutionTransactionId(proposalId: string): Promise<string | null> {
-    return withWasmClientLock(() => this.multisig.pendingExecutionTransactionId(proposalId), {
-      label: 'guardian-execution-pending-tx'
-    });
+    return withWasmClientLock(
+      () => {
+        this.assertClientGeneration(`before reading pending execution tx id for ${proposalId}`);
+        return this.multisig.pendingExecutionTransactionId(proposalId);
+      },
+      {
+        label: 'guardian-execution-pending-tx'
+      }
+    );
   }
 
   async discardFailedExecution(execution: GuardianExecutionResult['execution']): Promise<boolean> {
-    return withWasmClientLock(() => this.multisig.discardFailedExecution(execution), {
-      label: 'guardian-execution-rollback'
-    });
+    return withWasmClientLock(
+      async () => {
+        if (this.boundClientGeneration !== wasmClientGeneration()) return false;
+        return this.multisig.discardFailedExecution(execution);
+      },
+      {
+        label: 'guardian-execution-rollback'
+      }
+    );
   }
 
   async discardPendingExecution(proposalId: string): Promise<boolean> {
-    return withWasmClientLock(() => this.multisig.discardPendingExecution(proposalId), {
-      label: 'guardian-execution-discard'
-    });
+    return withWasmClientLock(
+      async () => {
+        if (this.boundClientGeneration !== wasmClientGeneration()) return false;
+        return this.multisig.discardPendingExecution(proposalId);
+      },
+      {
+        label: 'guardian-execution-discard'
+      }
+    );
   }
 
   /**
@@ -1522,12 +1560,15 @@ export class MultisigService {
       waitOptions?: GuardianExecutionWaitOptions;
       lockOptions?: Parameters<typeof withWasmClientLock>[1];
       onRequestingExecution?: () => Promise<void> | void;
+      onBeforeExecute?: (evidence: SubmitEvidenceFields | undefined) => Promise<void>;
+      onExecuteNotSubmitted?: () => Promise<void>;
     } = {}
   ): Promise<GuardianExecutionResult> {
     const proposalId = proposal.id;
 
     await withProposalStep('sign_lock', () =>
       withWasmClientLock(async hold => {
+        this.assertClientGeneration(`before signing proposal ${proposalId}`);
         await this.proposalStep('proposal_sign', () => this.multisig.signProposal(proposalId));
         assertWasmHoldCurrent(hold, 'guardian execution: after proposal signing');
       }, options.lockOptions)
@@ -1539,6 +1580,15 @@ export class MultisigService {
     let initialCommitment: string | undefined;
     let initialNonce: string | undefined;
     let finalCommitment: string | undefined;
+    let crossingRecorded = false;
+    let crossingRetracted = false;
+    const retractCrossingOnce = async () => {
+      if (!crossingRecorded || crossingRetracted || !options.onExecuteNotSubmitted) return;
+      crossingRetracted = true;
+      await options.onExecuteNotSubmitted().catch(retractError => {
+        console.warn(`[Guardian] Failed to retract submit crossing for ${proposalId}`, retractError);
+      });
+    };
     const buildSubmitEvidence = (txId: string | null | undefined) => {
       if (cachedSummaryEvidence === undefined) {
         try {
@@ -1605,24 +1655,37 @@ export class MultisigService {
       const activeGuardian =
         (this.multisig as unknown as { guardian?: GuardianHttpClient }).guardian ?? this.client.guardianClient;
       await withWasmClientLock(async hold => {
+        this.assertClientGeneration(`before requesting Guardian execution for ${proposalId}`);
         const before = readAccountSnapshot();
         if (before.nonce !== undefined && before.nonce < BigInt(proposal.nonce)) {
           if (before.commitment) initialCommitment = before.commitment;
           initialNonce = before.nonce.toString();
         }
+        const captureAfterSnapshot = () => {
+          const after = readAccountSnapshot();
+          if (after.commitment && after.nonce === BigInt(proposal.nonce)) {
+            finalCommitment = after.commitment;
+          }
+        };
         const requested = await withYieldedGuardianExecutionHttp(
           activeGuardian,
           hold,
           () => this.multisig.requestGuardianExecution(proposalId),
           {
+            assertGeneration: () => this.assertClientGeneration(`during Guardian execution request for ${proposalId}`),
             onAbort: () => {
               requestAborted = true;
             },
+            onPrepareExecute: captureAfterSnapshot,
+            ...(options.onBeforeExecute
+              ? {
+                  onBeforeExecute: async () => {
+                    await options.onBeforeExecute!(buildSubmitEvidence(undefined));
+                    crossingRecorded = true;
+                  }
+                }
+              : {}),
             onExecuteStart: () => {
-              const after = readAccountSnapshot();
-              if (after.commitment && after.nonce === BigInt(proposal.nonce)) {
-                finalCommitment = after.commitment;
-              }
               executionRequested = true;
             }
           }
@@ -1631,6 +1694,7 @@ export class MultisigService {
           requestedAttempt = requested.attempt;
         }
         if (getCurrentWasmLockHold() === hold) {
+          this.assertClientGeneration(`before reading pending execution tx id for ${proposalId}`);
           pendingTransactionId = await this.multisig.pendingExecutionTransactionId(proposalId).catch(error => {
             rethrowTrapOrKill(error);
             return null;
@@ -1645,13 +1709,7 @@ export class MultisigService {
     });
     await priorRequest;
     try {
-      if (this.boundClientGeneration !== wasmClientGeneration()) {
-        const staleError = new Error(
-          `WASM client generation changed before requesting Guardian execution for ${proposalId}`
-        );
-        staleError.name = 'GuardianClientStaleError';
-        throw staleError;
-      }
+      this.assertClientGeneration(`before requesting Guardian execution for ${proposalId}`);
       await runRequest();
     } catch (error) {
       if (isGuardianExecutionNotEnabled(error)) {
@@ -1672,9 +1730,12 @@ export class MultisigService {
         cacheGuardianExecutionDisabled(this.guardianEndpoint);
         if (isGuardianExecutionInDoubt(error)) {
           if (discarded) {
+            await retractCrossingOnce();
             throw error.cause;
           }
           attachGuardianSubmitEvidence(error, buildSubmitEvidence(error.pendingTransactionId));
+        } else {
+          await retractCrossingOnce();
         }
         throw error;
       }
@@ -1690,6 +1751,7 @@ export class MultisigService {
         });
         attachGuardianSubmitEvidence(inDoubtError, buildSubmitEvidence(pendingTransactionId));
       } else {
+        await retractCrossingOnce();
         throw error;
       }
       if (requestAborted || isKilledPipeline(error)) {
@@ -1779,7 +1841,9 @@ export class MultisigService {
         pendingTransactionId,
         rolledBack
       });
-      if (!rolledBack) {
+      if (rolledBack) {
+        await retractCrossingOnce();
+      } else {
         attachGuardianSubmitEvidence(failed, buildSubmitEvidence(pendingTransactionId));
       }
       throw failed;
@@ -1848,13 +1912,125 @@ export class MultisigService {
       1,
       Math.min(retryDelaysMs.length + 1, options?.maxAttempts ?? retryDelaysMs.length + 1)
     );
+    const deadlineMs = Date.now() + EXPORT_P2ID_TOTAL_BUDGET_MS;
+    const hasLocalRebuild =
+      typeof (this.multisig as unknown as { rebuildP2idNote?: unknown }).rebuildP2idNote === 'function' &&
+      Boolean(proposal.txSummary);
+    if (hasLocalRebuild) {
+      const fallback = this.exportP2idNoteFallback(proposal);
+      if (fallback) {
+        let note: Note | undefined;
+        let noteIdHandle: ReturnType<Note['id']> | undefined;
+        let rpc: RpcClient | undefined;
+        let skipFree = false;
+        let pendingLookups = 0;
+        let closing = false;
+        let rpcFreed = false;
+        const releaseRpcIfIdle = () => {
+          if (rpcFreed || skipFree || !closing || pendingLookups > 0 || !rpc) return;
+          rpcFreed = true;
+          try {
+            rpc.free?.();
+          } catch (freeError) {
+            console.warn('[Guardian] Could not free export RPC client', freeError);
+          }
+        };
+        const trackRpcLookup = (rawLookup: Promise<unknown>) => {
+          pendingLookups += 1;
+          void rawLookup.then(
+            () => {
+              pendingLookups -= 1;
+              releaseRpcIfIdle();
+            },
+            lookupError => {
+              pendingLookups -= 1;
+              if (isWasmTrap(lookupError) || isKilledPipeline(lookupError)) {
+                skipFree = true;
+                return;
+              }
+              releaseRpcIfIdle();
+            }
+          );
+        };
+        try {
+          note = Note.deserialize(b64ToU8(fallback.noteB64));
+          noteIdHandle = note.id();
+          const expectedId = noteIdHandle.toString();
+          rpc = new RpcClient(new Endpoint(getEffectiveRpcUrl()));
+          let lastError: unknown;
+          let hasError = false;
+          for (let attempt = 0; attempt < maxAttempts; attempt++) {
+            const remainingMs = deadlineMs - Date.now();
+            if (attempt > 0 && remainingMs <= 0) break;
+            const timeoutMs = Math.max(1, Math.min(EXPORT_P2ID_ATTEMPT_TIMEOUT_MS, remainingMs));
+            let inclusionProof: ReturnType<NoteFile['inclusionProof']>;
+            let inputNote: InputNote | undefined;
+            let noteFile: NoteFile | undefined;
+            let attemptSkipFree = false;
+            try {
+              const rawLookup = rpc.getNotesById([noteIdHandle]);
+              trackRpcLookup(rawLookup);
+              const fetched = await withRpcTimeout(() => rawLookup, 'exportDelegatedP2idNote', {
+                timeoutMs,
+                retries: 0
+              });
+              const entry = fetched.find(item => String(item.noteId) === expectedId);
+              inclusionProof = entry?.inclusionProof;
+              if (inclusionProof) {
+                inputNote = InputNote.authenticated(note, inclusionProof);
+                noteFile = NoteFile.fromInputNote(inputNote);
+                return noteFile.serialize();
+              }
+            } catch (error) {
+              if (isWasmTrap(error) || isKilledPipeline(error)) {
+                attemptSkipFree = true;
+                skipFree = true;
+                retireTrapForCurrentContext(error);
+                throw error;
+              }
+              lastError = error;
+              hasError = true;
+              if (error instanceof RpcTimeoutError) {
+                break;
+              }
+            } finally {
+              if (!attemptSkipFree) {
+                noteFile?.free?.();
+                inputNote?.free?.();
+                inclusionProof?.free?.();
+              }
+            }
+            if (attempt < maxAttempts - 1) {
+              const waitMs = Math.min(retryDelaysMs[attempt]!, Math.max(0, deadlineMs - Date.now()));
+              if (waitMs <= 0) break;
+              await delay(waitMs);
+            }
+          }
+          if (hasError) throw lastError;
+          return new Uint8Array();
+        } finally {
+          closing = true;
+          releaseRpcIfIdle();
+          if (!skipFree) {
+            noteIdHandle?.free?.();
+            note?.free?.();
+          }
+        }
+      }
+    }
     let lastBytes: Uint8Array | undefined;
     let lastError: unknown;
     let hasError = false;
     for (let attempt = 0; attempt < maxAttempts; attempt++) {
+      const remainingMs = deadlineMs - Date.now();
+      if (attempt > 0 && remainingMs <= 0) break;
+      const timeoutMs = Math.max(1, Math.min(EXPORT_P2ID_ATTEMPT_TIMEOUT_MS, remainingMs));
       let bytes: Uint8Array | undefined;
       try {
-        bytes = await this.multisig.exportP2idNoteToBytes(proposal);
+        bytes = await withRpcTimeout(() => this.multisig.exportP2idNoteToBytes(proposal), 'exportDelegatedP2idNote', {
+          timeoutMs,
+          retries: 0
+        });
       } catch (error) {
         if (isWasmTrap(error) || isKilledPipeline(error)) {
           retireTrapForCurrentContext(error);
@@ -1862,6 +2038,9 @@ export class MultisigService {
         }
         lastError = error;
         hasError = true;
+        if (error instanceof RpcTimeoutError) {
+          break;
+        }
       }
       if (bytes !== undefined) {
         lastBytes = bytes;
@@ -1870,7 +2049,9 @@ export class MultisigService {
         }
       }
       if (attempt < maxAttempts - 1) {
-        await delay(retryDelaysMs[attempt]!);
+        const waitMs = Math.min(retryDelaysMs[attempt]!, Math.max(0, deadlineMs - Date.now()));
+        if (waitMs <= 0) break;
+        await delay(waitMs);
       }
     }
     if (lastBytes !== undefined) return lastBytes;
@@ -1878,7 +2059,7 @@ export class MultisigService {
     return new Uint8Array();
   }
 
-  exportP2idNoteFallbackB64(proposal: Proposal): string | undefined {
+  exportP2idNoteFallback(proposal: Proposal): { noteId: string; noteB64: string } | undefined {
     const rebuild = (
       this.multisig as unknown as {
         rebuildP2idNote?: (
@@ -1917,7 +2098,7 @@ export class MultisigService {
       if (!matched) {
         return undefined;
       }
-      return u8ToB64(note.serialize());
+      return { noteId, noteB64: u8ToB64(note.serialize()) };
     } catch (error) {
       skipFree = isWasmTrap(error);
       retireTrapForCurrentContext(error);
@@ -1931,6 +2112,10 @@ export class MultisigService {
         summary?.free?.();
       }
     }
+  }
+
+  exportP2idNoteFallbackB64(proposal: Proposal): string | undefined {
+    return this.exportP2idNoteFallback(proposal)?.noteB64;
   }
 
   async signAndCreateTransactionRequest(

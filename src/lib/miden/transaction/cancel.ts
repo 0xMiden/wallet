@@ -843,7 +843,9 @@ export const markTransactionUnconfirmed = async (
     }
     // Every caller is the pipeline's own catch, so the pipeline has stopped even on a row a cancel already failed: a
     // window left open would refuse its Retry as possibly still running.
-    row.cancelledInFlightAt = undefined;
+    if (!(row.type === 'send' && isPoisonedPipeline(error))) {
+      row.cancelledInFlightAt = undefined;
+    }
     if (row.status !== ITransactionStatus.GeneratingTransaction) {
       if (
         row.status === ITransactionStatus.Failed &&
@@ -1039,6 +1041,9 @@ export const cancelTransactionAfterPipelineStopped = async (tx: Transaction, err
     }
     if (tx.type === 'send') {
       await markMayHaveSubmitted(tx.id);
+      if (isPoisonedPipeline(error)) {
+        await markCancelledInFlight(tx.id);
+      }
     }
     if (canAwaitVerdict(tx)) {
       await markTransactionUnconfirmed(tx, error, originAttemptId);

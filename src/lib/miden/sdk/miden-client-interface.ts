@@ -2286,6 +2286,7 @@ export class MidenClientInterface {
         to: accountRefToSdk(to),
         inclusionProof
       });
+      assertLive?.();
     } catch (error) {
       skipFree = isWasmTrap(error) || isKilledPipeline(error);
       throw error;
@@ -2316,7 +2317,21 @@ export class MidenClientInterface {
       noteId = note.id();
       const expectedId = noteId.toString();
       const rpc = new RpcClient(new Endpoint(getEffectiveRpcUrl()));
-      const rawLookup = rpc.getNotesById([noteId]);
+      let rawLookup: ReturnType<RpcClient['getNotesById']>;
+      try {
+        rawLookup = rpc.getNotesById([noteId]);
+      } catch (syncError) {
+        if (!isWasmTrap(syncError) && !isKilledPipeline(syncError)) {
+          try {
+            rpc.free?.();
+          } catch (freeError) {
+            console.warn('[relayPrivateNoteB64] could not free RPC client:', freeError);
+          }
+        }
+        if (isWasmTrap(syncError) || isKilledPipeline(syncError)) throw syncError;
+        const msg = syncError instanceof Error ? syncError.message : String(syncError);
+        throw new Error(`Delegated note proof lookup failed: ${msg}`, { cause: syncError });
+      }
       void rawLookup.then(
         () => {
           if (!skipFree) {
@@ -2358,6 +2373,7 @@ export class MidenClientInterface {
         to: accountRefToSdk(to),
         inclusionProof
       });
+      assertLive?.();
       inputNote = InputNote.authenticated(note, inclusionProof);
       noteFile = NoteFile.fromInputNote(inputNote);
       return noteFile.serialize();
