@@ -52,10 +52,11 @@ export const canAwaitVerdict = (
   switch (extra?.provider) {
     // Nothing awaits an Agglayer or USDCx burn's row, and its note lands on its own once submitted. A NEAR Intents
     // send is a plain P2ID to the 1Click deposit address: its tracking waits for the row to complete, as it did when
-    // the row was a `send`.
+    // the row was a `send`. A private bridge-out is one exact private note with its own bytes, like a burn.
     case 'agglayer':
     case 'usdcx':
     case 'near-intents':
+    case 'private-usdcx':
       return true;
     case 'epoch':
     case undefined:

@@ -212,9 +212,10 @@ export const STRUCTURAL_GUARDIAN_TYPES: readonly ITransactionType[] = [
 
 /**
  * Which cross-chain bridge route a bridge row used. `usdcx` is Circle xReserve
- * (Sepolia USDC ↔ USDCx on Miden).
+ * (Sepolia USDC ↔ USDCx on Miden). `private-usdcx` is a USDCx burn that the passthrough account makes later from a
+ * private note of the user (`lib/private-bridge`).
  */
-export type IBridgeProvider = 'epoch' | 'agglayer' | 'usdcx' | 'near-intents';
+export type IBridgeProvider = 'epoch' | 'agglayer' | 'usdcx' | 'near-intents' | 'private-usdcx';
 
 export type IOneClickDirection = 'miden-to-evm' | 'evm-to-miden';
 export type IOneClickPhase =
@@ -669,6 +670,12 @@ export interface IBridgedSendExtraInputs {
   epochAllocatorUrl?: string;
   provider: IBridgeProvider;
   usdcxBurn?: IUsdcxBurn;
+  /**
+   * private-usdcx: the serialized `PrivateBridgeRecord`. It holds the only copy of the private note, so nothing may
+   * delete it. It is text, so the row, the JSON dump and the backup use one codec (`privateBridgeOf`). On this route
+   * `usdcxBurn` is there only after the release, because the burn does not exist before.
+   */
+  privateBridge?: string;
   marketDeposit?: IMarketDepositExtraInputs;
   /**
    * The recipient on the destination chain. A 0x EVM address on the agglayer, epoch and usdcx routes. On the
@@ -1024,6 +1031,12 @@ export interface IConsumeGcPurchaseExtraInputs {
   };
 }
 
+/** `extraInputs` shape for a `consume` row that takes the money of a private bridge-out back (`lib/private-bridge`). */
+export interface IConsumePrivateTakeBackExtraInputs {
+  /** The `bridged-send` row that holds the record with the note. */
+  privateBridgeTakeBack: { bridgeTxId: string };
+}
+
 export interface IConsumeClaimPacketExtraInputs {
   claimPacketClaim?: IConsumeClaimPacketLink;
   /** Recipient claim identity retained in encrypted history. */
@@ -1037,6 +1050,7 @@ export interface IConsumeClaimPacketExtraInputs {
 export type IConsumeExtraInputs = Partial<IConsumeBridgeInExtraInputs> &
   Partial<IConsumeSwapSettleExtraInputs> &
   Partial<IConsumeGcPurchaseExtraInputs> &
+  Partial<IConsumePrivateTakeBackExtraInputs> &
   Partial<IConsumeMidenNameExtraInputs> &
   Partial<IConsumeClaimPacketExtraInputs>;
 

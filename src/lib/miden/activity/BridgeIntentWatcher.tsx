@@ -20,6 +20,7 @@ export interface BridgeWatcherDocument {
  *   through `reconcileBridgedSends`.
  * - 1Click swaps: persisted 1Click status and exact Miden delivery, through
  *   `reconcileOneClickSwaps`.
+ * - Private bridges: the release and the payout, from the release time on, through `reconcilePrivateBridges`.
  *
  * Before this watcher the polling lived on the Home, Explore and Activity pages,
  * so a bridge started from the deposit screen was not tracked until the user
@@ -78,11 +79,16 @@ export function startBridgeIntentPolling({
     const { reconcileOneClickSwaps } = await import('lib/one-click/tracking');
     if (!disposed) await reconcileOneClickSwaps();
   });
+  const pollPrivate = guarded('private bridges', async () => {
+    const { reconcilePrivateBridges } = await import('lib/private-bridge/tracking');
+    if (!disposed) await reconcilePrivateBridges();
+  });
   const startTicking = () => {
     const tick = () => {
       pollReceives();
       pollSends();
       pollOneClick();
+      pollPrivate();
     };
     tick();
     const timer = setInterval(tick, POLL_INTERVAL_MS);

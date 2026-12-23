@@ -36,6 +36,9 @@ import type { GuardianAccountProvider } from 'lib/miden/front/guardian-manager';
 import { NoteTypeEnum } from 'lib/miden/types';
 import { getEffectiveNetworkName, getEffectiveRpcUrl } from 'lib/miden-chain/effective-endpoints';
 import { MIDEN_NETWORK_NAME } from 'lib/miden-chain/networks-config';
+import { ReleaseApiError } from 'lib/private-bridge/errors';
+import { type PrivateBridgeRecord, serializePrivateBridgeRecord } from 'lib/private-bridge/record';
+import { RECORD } from 'lib/private-bridge/testing/fixtures';
 
 import { ProposalEffectRefusedError, ProposalFeeUnknownError } from './constants';
 import {
@@ -46,6 +49,16 @@ import {
 } from './index';
 import { bridgeProviderOf, isRequeueableTransaction } from './retry';
 import { BridgedSendTransaction, ITransaction, ITransactionStatus, type IUsdcxBurn } from '../db/types';
+
+const mockPutRelease = jest.fn();
+jest.mock('lib/private-bridge/client', () => ({ putRelease: (...a: unknown[]) => mockPutRelease(...a) }));
+/** The record of a row that was queued now, on the network of this suite. */
+const freshRecord = (): PrivateBridgeRecord => ({
+  ...RECORD,
+  network: getEffectiveNetworkName(),
+  status: 'prepared',
+  body: { ...RECORD.body, releaseAt: Date.now() + 3_600_000 }
+});
 
 const txStore: Array<Record<string, unknown>> = [];
 
@@ -135,9 +148,12 @@ jest.mock('../sdk/miden-client', () => ({
 // is the pre-tx sync (no-op here).
 const mockProxySendTransaction = jest.fn(async (..._a: unknown[]) => makeResult());
 const mockProxyNewTransaction = jest.fn(async (..._a: unknown[]) => makeResult());
+const mockBuildPrivateTakeBack = jest.fn();
 jest.mock('../back/miden-client-proxy', () => ({
   dispatchGuardianPipeline: jest.fn(),
+  runsWasmInThisRealm: () => false,
   midenClientProxy: {
+    buildPrivateTakeBackRequest: (...a: unknown[]) => mockBuildPrivateTakeBack(...a),
     syncState: jest.fn(async () => {}),
     getAccount: jest.fn(async () => null),
     waitForTransactionCommit: jest.fn(async () => {}),
@@ -269,6 +285,26 @@ const epochBridge = (id: string) =>
     approvedOutputNoteIds: ['note:epoch'],
     extraInputs: { provider: 'epoch', recallBlocks: 10, claimStatus: 'not-applicable', epochStatus: 'pending' }
   });
+
+it.each([true, false])('takes a private bridge back with the proving choice of the row (%s)', async delegate => {
+  txStore.push(
+    buildTx('bridge-1', {
+      type: 'bridged-send',
+      status: ITransactionStatus.Completed,
+      extraInputs: { provider: 'private-usdcx', privateBridge: serializePrivateBridgeRecord(RECORD) }
+    })
+  );
+  mockBuildPrivateTakeBack.mockResolvedValue(new Uint8Array([8, 8]));
+  await run('take-back', {
+    type: 'consume',
+    noteId: RECORD.noteId,
+    faucetId: 'faucet',
+    delegateTransaction: delegate,
+    extraInputs: { privateBridgeTakeBack: { bridgeTxId: 'bridge-1' } }
+  });
+  expect(mockBuildPrivateTakeBack.mock.calls[0]?.slice(0, 2)).toEqual(['acc-1', RECORD.body.note]);
+  expect(mockProxyNewTransaction.mock.calls[0]?.slice(0, 3)).toEqual(['acc-1', new Uint8Array([8, 8]), delegate]);
+});
 
 describe('owned native bridge scope on the existing single-key pipeline', () => {
   const ownedProvider: GuardianAccountProvider = { ...provider, getAccounts: async () => [] };
@@ -1283,6 +1319,44 @@ describe.each([
     expect(mockComplete.bridged).not.toHaveBeenCalled();
     expect(row.status).toBe(ITransactionStatus.Failed);
     expect(row.proposalEffectRefused).toBe(true);
+  });
+
+  const privateRow = {
+    requestBytes: new Uint8Array([0xf1]),
+    extraInputs: { provider: 'private-usdcx', privateBridge: serializePrivateBridgeRecord(freshRecord()) },
+    ...builtNote
+  };
+
+  it('stores the release of a private bridge before it signs exactly the recorded note', async () => {
+    mockDeserializeSigningInputs.mockReturnValue(sendsOut(1000n));
+    mockPutRelease.mockImplementation(async () => {
+      expect(mockProxyNewTransaction).not.toHaveBeenCalled();
+      return { status: 'scheduled', releaseAt: 1 };
+    });
+    const { failure, row } = await settle('bs-private', privateRow);
+    expect(failure).toBeUndefined();
+    expect(mockPutRelease).toHaveBeenCalledTimes(1);
+    expect(mockSubmit).toHaveBeenCalledTimes(1);
+    expect(row.extraInputs.privateBridge).toContain('"status":"scheduled"');
+  });
+
+  it('sends nothing when the release of a private bridge was not stored', async () => {
+    mockPutRelease.mockRejectedValue(new ReleaseApiError('conflict', 409));
+    const { failure, row } = await settle('bs-private-no-release', privateRow);
+    expect(failure).toBeInstanceOf(Error);
+    expect(mockProxyNewTransaction).not.toHaveBeenCalled();
+    expect(row.status).toBe(ITransactionStatus.Failed);
+    expect(row.mayHaveSubmitted).not.toBe(true);
+    expect(isUnconfirmedFailure(row)).toBe(false);
+    expect(isRequeueableTransaction({ ...row, bridgeProvider: bridgeProviderOf(row) })).toBe(false);
+  });
+
+  it('refuses a private bridge whose summary makes another note', async () => {
+    mockPutRelease.mockResolvedValue({ status: 'scheduled', releaseAt: 1 });
+    mockDeserializeSigningInputs.mockReturnValue(sendsOut(1001n));
+    const { failure } = await settle('bs-private-other-note', privateRow);
+    expect(failure).toBeInstanceOf(ProposalEffectRefusedError);
+    expect(mockSubmit).not.toHaveBeenCalled();
   });
 
   // A row queued before its build recorded a note: it fails unsigned, and Retry would be refused the same way.

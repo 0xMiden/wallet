@@ -71,6 +71,7 @@ import {
   isOneClickDeadlineError
 } from 'lib/one-click/deadline';
 import { isMobile } from 'lib/platform';
+import { buildTakeBackRequest } from 'lib/private-bridge/take-back';
 import { u8ToB64 } from 'lib/shared/helpers';
 import type { AuthScheme, BalanceVaultSnapshotDto } from 'lib/shared/types';
 import { annotateCrash, type CrashDiagnostics } from 'lib/telemetry/crash-diagnostics';
@@ -2564,6 +2565,15 @@ export class MidenClientInterface {
     assertLive: AssertLive = noAssertLive
   ): Promise<Uint8Array> {
     return buildGcSaleRequest(this.client, accountId, { noteId, fillAmount, creatorAccountId }, assertLive);
+  }
+
+  /** Build the request that takes the private note of a private bridge-out back. `note` is its serialization in hex. */
+  async buildPrivateTakeBackRequest(
+    accountId: string,
+    note: string,
+    assertLive: AssertLive = noAssertLive
+  ): Promise<Uint8Array> {
+    return buildTakeBackRequest(this.client, accountId, { note }, assertLive);
   }
 
   /**

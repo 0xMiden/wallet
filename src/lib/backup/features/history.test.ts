@@ -6,6 +6,9 @@ import type { GuardianHistoryRecovery } from 'lib/miden/guardian/history';
 import * as Repo from 'lib/miden/repo';
 import { readsAsNotConfirmed } from 'lib/miden/transaction/submission-feedback';
 import { NoteTypeEnum } from 'lib/miden/types';
+import { type PrivateBridgeRecord, serializePrivateBridgeRecord } from 'lib/private-bridge/record';
+import { privateBridgeOf, privateBridgeStateOf, takeBackRowsOf } from 'lib/private-bridge/row';
+import { RECORD } from 'lib/private-bridge/testing/fixtures';
 import { b64ToU8 } from 'lib/shared/helpers';
 
 import { HISTORY_BLOB_CAP, decryptEntry, encryptEntry } from '../crypto';
@@ -575,6 +578,65 @@ describe('applyHistoryRows', () => {
     const stripped = await Repo.transactions.get('s');
     expect(stripped?.displayMessage).toBe('No bytes');
     expect(stripped?.extraInputs?.recoveredPaybacks).toBeUndefined();
+  });
+
+  describe('a private bridge', () => {
+    const privateBridge = (status: PrivateBridgeRecord['status'], fields: Partial<ITransaction> = {}) =>
+      row('private', {
+        type: 'bridged-send',
+        secondaryAccountId: undefined,
+        outputNoteIds: [RECORD.noteId],
+        extraInputs: {
+          provider: 'private-usdcx',
+          destinationAddress: RECORD.destinationAddress,
+          destinationNetwork: RECORD.destinationChainId,
+          claimStatus: 'not-applicable',
+          privateBridge: serializePrivateBridgeRecord({ ...RECORD, status })
+        },
+        ...fields
+      });
+
+    it('keeps the full record, so a restored wallet can follow it and take the money back', async () => {
+      const wire = parseHistoryRow(JSON.parse(JSON.stringify(projectTransaction(privateBridge('scheduled')))));
+      await applyHistoryRows(wire ? [wire] : []);
+      const restored = await Repo.transactions.get('private');
+      expect(restored && privateBridgeOf(restored)).toEqual(RECORD);
+      expect(restored && privateBridgeStateOf(restored, [], RECORD.body.releaseAt - 1)).toMatchObject({
+        kind: 'waiting'
+      });
+    });
+
+    it('keeps the status that this device wrote when the peer sends an older copy', async () => {
+      await applyHistoryRows([projectTransaction(privateBridge('released'))]);
+      await applyHistoryRows([projectTransaction(privateBridge('scheduled'))]);
+      const restored = await Repo.transactions.get('private');
+      expect(restored && privateBridgeOf(restored)?.status).toBe('released');
+    });
+
+    it('replaces the custom transaction that the Guardian history gave for the same note', async () => {
+      await Repo.transactions.put(
+        row('guardian', { type: 'execute', recovered: true, noteIds: [RECORD.noteId], outputNoteIds: [RECORD.noteId] })
+      );
+      await applyHistoryRows([projectTransaction(privateBridge('scheduled'))]);
+      const rows = await Repo.transactions.toArray();
+      expect(rows.map(({ type }) => type)).toEqual(['bridged-send']);
+      expect(rows[0] && privateBridgeOf(rows[0])).toEqual(RECORD);
+    });
+
+    it('keeps the link of a take-back to its bridge', async () => {
+      const claim = row('claim', {
+        type: 'consume',
+        noteIds: [RECORD.noteId],
+        extraInputs: { privateBridgeTakeBack: { bridgeTxId: 'private' } }
+      });
+      await applyHistoryRows([privateBridge('cancelled'), claim].map(projectTransaction));
+      expect((await Repo.transactions.get('claim'))?.extraInputs).toEqual({
+        privateBridgeTakeBack: { bridgeTxId: 'private' }
+      });
+      const claims = await takeBackRowsOf(RECORD);
+      const bridge = await Repo.transactions.get('private');
+      expect(bridge && privateBridgeStateOf(bridge, claims)).toEqual({ kind: 'taken_back', takeBackTxId: 'claim' });
+    });
   });
 
   it.each([false, true])('restores a bridge and its claim in either order (reversed: %s)', async reversed => {

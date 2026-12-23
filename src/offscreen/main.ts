@@ -962,6 +962,12 @@ const DISPATCH: Record<string, DispatchFn> = {
       assertWasmHoldCurrent(context.hold, 'in offscreen buildPswapConsumeRequest', step)
     ),
 
+  // Take-back of a private bridge-out. The note crosses as the hex text that the wallet's record holds.
+  buildPrivateTakeBackRequest: async (context, client, accountId: string, note: string) =>
+    client.buildPrivateTakeBackRequest(accountId, note, step =>
+      assertWasmHoldCurrent(context.hold, 'in offscreen buildPrivateTakeBackRequest', step)
+    ),
+
   buildClaimPacketConsumeRequest: async (context, client, accountId: string, slotsJson: string, secretB64: string) => {
     const slots = JSON.parse(slotsJson);
     let secretBytes: Uint8Array | undefined;

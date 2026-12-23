@@ -24,6 +24,7 @@ import type { FailedNoteClaim } from 'lib/miden/transaction/failed-claims';
 import type { CompletedHistoryCursor } from 'lib/miden/transaction/get';
 import type { SubmissionMessageKey } from 'lib/miden/transaction/submission-feedback';
 import type { NotConfirmedHintKey } from 'lib/miden/transaction/verdict-rules';
+import type { PrivateBridgeState } from 'lib/private-bridge/row';
 import type { AgglayerRecoveryConfig } from 'lib/remote-config/schema';
 import type { UsdcxSourceChain } from 'lib/usdcx/constant';
 
@@ -200,6 +201,8 @@ export interface IHistoryEntry {
   // `bridged-send` metadata (from `extraInputs`) for the activity detail view.
   bridgeProvider?: IBridgeProvider;
   usdcxBurn?: IUsdcxBurn;
+  /** The state of a private bridge (`provider: 'private-usdcx'`). It holds nothing of the record. */
+  privateBridge?: PrivateBridgeState;
   /** When the row settled, in ms: the clock a burn confirmed before `confirmedAt` existed counts from. */
   bridgeSettledAt?: number;
   bridgeDestinationAddress?: string;

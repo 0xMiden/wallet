@@ -18,7 +18,8 @@
  *
  * RESTORE (6.2). A row of another device lands in the local table with
  * `restoredFromBackup`, which keeps it away from the processing loop, Retry,
- * `waitForTransaction` and every reconciler. Restore accepts only receipt statuses.
+ * `waitForTransaction` and every reconciler, but not from that of the private bridge (`lib/private-bridge/tracking`),
+ * whose record is money that the user can still take back. Restore accepts only receipt statuses.
  */
 import { midenClientProxy } from 'lib/miden/back/miden-client-proxy';
 import { RANGE_ANY, readTransactionIndexChunks, statusIndexSpecs } from 'lib/miden/db/index-query';
@@ -37,6 +38,7 @@ import { normalizedCommitment } from 'lib/miden/sdk/note-details-commitment';
 import { SOLVER_ORDER_MAX_BYTES, hasNonEmptyOrderNoteBytes, isPrivateSwapOrder } from 'lib/miden/swap/order-note-type';
 import { readsAsNotConfirmed } from 'lib/miden/transaction/submission-feedback';
 import { NoteTypeEnum } from 'lib/miden/types';
+import { isPrivateBridgeRow, laterPrivateBridge } from 'lib/private-bridge/row';
 import { b64ToU8, u8ToB64 } from 'lib/shared/helpers';
 import { isRecord } from 'lib/update/guards';
 
@@ -627,7 +629,9 @@ async function findGuardianReceipt(restored: ITransaction): Promise<ITransaction
     .where('noteIds')
     .anyOfIgnoreCase(first, `0x${first}`)
     .filter(row => {
-      if (!row.recovered || row.type !== restored.type || !sameWalletAccountId(row.accountId, restored.accountId)) {
+      // The Guardian history shows the send of a private bridge as a custom transaction.
+      const sameType = row.type === restored.type || (row.type === 'execute' && isPrivateBridgeRow(restored));
+      if (!row.recovered || !sameType || !sameWalletAccountId(row.accountId, restored.accountId)) {
         return false;
       }
       const candidate = row.type === 'consume' ? row.noteIds : row.outputNoteIds;
@@ -690,6 +694,8 @@ export async function applyHistoryRows(rows: readonly HistoryRow[]): Promise<num
               recoveredPaybacks: existing.extraInputs.recoveredPaybacks
             };
           }
+          // The reconciler of this device writes on a restored private bridge, and the peer can send an older copy.
+          if (isPrivateBridgeRow(restored)) restored.extraInputs = laterPrivateBridge(existing, restored);
           await Repo.transactions.put(restored);
           written += 1;
         } else if (

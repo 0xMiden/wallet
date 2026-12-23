@@ -670,7 +670,7 @@ export const recordNoteDelivery = async (
  * the one it writes when the result shows no single direction, "Executed".
  */
 export const applyLandedDisplayMessage = (
-  tx: Pick<ITransaction, 'type' | 'accountId' | 'secondaryAccountId'>
+  tx: Pick<ITransaction, 'type' | 'accountId' | 'secondaryAccountId'> & Partial<Pick<ITransaction, 'extraInputs'>>
 ): string => {
   switch (tx.type) {
     case 'consume':
@@ -678,7 +678,7 @@ export const applyLandedDisplayMessage = (
     case 'swap':
       return 'Swapped';
     case 'bridged-send':
-      return 'Bridged to EVM';
+      return tx.extraInputs?.provider === 'private-usdcx' ? 'Private bridge started' : 'Bridged to EVM';
     case 'register-name':
       return 'Name requested';
     case 'execute':

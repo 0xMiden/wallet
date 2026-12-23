@@ -1291,6 +1291,8 @@ const bridgedSendLandedMessage = (provider: IBridgeProvider | undefined): string
       return 'USDCx burn submitted';
     case 'near-intents':
       return 'Sent through NEAR Intents';
+    case 'private-usdcx':
+      return 'Private bridge started';
     case 'epoch':
     case 'agglayer':
     case undefined:

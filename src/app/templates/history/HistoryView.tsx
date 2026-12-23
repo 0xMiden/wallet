@@ -37,6 +37,7 @@ import { isGuardianOp } from './TransactionIcon';
 import {
   bridgeInRowDisplay,
   bridgeRowDisplay,
+  bridgeRowTitleKey,
   bridgeBadgeStatusOf,
   hasOwnBridgeBadge,
   earnDepositSettlementOf,
@@ -149,16 +150,14 @@ function buildRowProps(
   ) {
     const bridgeIn = entry.txType !== 'bridged-send';
     const d = bridgeIn ? bridgeInRowDisplay(bridgeConfig, entry, now) : bridgeRowDisplay(bridgeConfig, entry);
+    const titleKey = bridgeRowTitleKey(entry);
     const closed = d.status === 'failed' || d.status === 'expired';
     // An expired deposit got no funds, so nothing failed: the grey of a cancelled row, not the red of a failure.
     const closedBg = d.status === 'expired' ? 'bg-tx-other' : 'bg-status-negative';
     return {
       icon: closed ? <Icon name={IconName.Close} size="sm" fill="currentColor" /> : <SwapIcon className="w-5 h-5" />,
       iconBg: closed ? closedBg : 'bg-tx-bridge',
-      title:
-        entry.bridgeProvider === 'usdcx'
-          ? t('usdcxBurnTitle')
-          : t('bridgeRowTitle', { from: d.inLabel, to: d.outLabel }),
+      title: titleKey === undefined ? t('bridgeRowTitle', { from: d.inLabel, to: d.outLabel }) : t(titleKey),
       subtitle: t('bridgeRowVia', { provider: d.providerLabel, network: d.network }),
       amount: d.outAmount
         ? {

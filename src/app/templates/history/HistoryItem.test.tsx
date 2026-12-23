@@ -96,6 +96,7 @@ jest.mock('./transactionUtils', () => ({
   nextNearIntentsEntryExpiryAt: jest.requireActual('./transactionUtils').nextNearIntentsEntryExpiryAt,
   bridgeBadgeStatusOf: jest.requireActual('./transactionUtils').bridgeBadgeStatusOf,
   hasOwnBridgeBadge: jest.requireActual('./transactionUtils').hasOwnBridgeBadge,
+  bridgeRowTitleKey: jest.requireActual('./transactionUtils').bridgeRowTitleKey,
   isReceiveEntry: jest.requireActual('./transactionUtils').isReceiveEntry,
   isBridgeInEntry: jest.fn(() => false),
   isEarnWithdrawEntry: (entry: { txType?: string }) => entry.txType === 'earn-withdraw',

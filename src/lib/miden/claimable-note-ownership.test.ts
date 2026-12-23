@@ -38,7 +38,8 @@ describe('requiresOwnClaimableNotes', () => {
       'bridge_reclaim',
       'swap_settlement',
       'rotation_funding',
-      'arcade_gc_purchase'
+      'arcade_gc_purchase',
+      'private_note_take_back'
     ] as const) {
       expect(requiresOwnClaimableNotes(entryPoint)).toBe(false);
     }

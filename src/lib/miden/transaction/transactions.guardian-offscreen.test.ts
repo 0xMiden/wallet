@@ -65,7 +65,11 @@ import {
   GuardianBackpressureError
 } from 'lib/miden/guardian/serialize';
 import { bindFeeFaucetClientScope } from 'lib/miden/sdk/sync-and-record-fee-faucet';
+import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
 import { ONE_CLICK_EXPIRED_ERROR, OneClickDeadlineError } from 'lib/one-click/deadline';
+import { ReleaseApiError } from 'lib/private-bridge/errors';
+import { type PrivateBridgeRecord, serializePrivateBridgeRecord } from 'lib/private-bridge/record';
+import { RECORD } from 'lib/private-bridge/testing/fixtures';
 import { WalletType } from 'screens/onboarding/types';
 
 import {
@@ -92,6 +96,8 @@ import { WasmClientPoisonedError } from '../sdk/wasm-client-poison';
 // `advice_map.write_into(target)`, so the extended advice map holding the hot/cold/
 // guardian co-signatures survives serialize; verified end-to-end at the WASM level in
 // the flag-flip guardian E2E, structurally here).
+const mockPutRelease = jest.fn();
+jest.mock('lib/private-bridge/client', () => ({ putRelease: (...a: unknown[]) => mockPutRelease(...a) }));
 jest.mock('../back/storage-recovery', () => ({ retainWalletTransfer: jest.fn(async () => {}) }));
 
 jest.mock('../sdk/test-guardian-authorization', () => ({
@@ -701,6 +707,75 @@ afterEach(() => {
   delete process.env.MIDEN_USE_OFFSCREEN_CLIENT;
   // The candidate a Guardian write leaves is realm state (#312); one test's write must not gate the next test's.
   clearGuardianAccountLocks();
+});
+
+describe('Guardian private bridge', () => {
+  const record = (): PrivateBridgeRecord => ({
+    ...RECORD,
+    network: getEffectiveNetworkName(),
+    status: 'prepared',
+    body: { ...RECORD.body, releaseAt: Date.now() + 3_600_000 }
+  });
+  const send = () => ({
+    type: 'bridged-send',
+    faucetId: 'f',
+    amount: 5_011_000n,
+    requestBytes: new Uint8Array([7, 7]),
+    approvedOutputNoteIds: [RECORD.noteId],
+    extraInputs: { provider: 'private-usdcx', privateBridge: serializePrivateBridgeRecord(record()) }
+  });
+
+  it.each(['true', 'false'])('stores the release before the proposal, under a neutral label (flag %s)', async flag => {
+    process.env.MIDEN_USE_OFFSCREEN_CLIENT = flag;
+    mockDispatchGuardianPipeline.mockResolvedValue(makeResult());
+    const { row, service } = arrange(`private-${flag}`, send());
+    mockPutRelease.mockImplementation(async () => {
+      expect(service.createRebasedCustomProposal).not.toHaveBeenCalled();
+      return { status: 'scheduled', releaseAt: 1 };
+    });
+    await generateTransaction(row as never, signCallback, false, provider as never);
+    expect(mockPutRelease).toHaveBeenCalledTimes(1);
+    expect(service.createRebasedCustomProposal).toHaveBeenCalledWith(
+      new Uint8Array([7, 7]),
+      'custom_transaction',
+      expect.anything(),
+      expect.anything()
+    );
+    expect(mockComplete.bridged).toHaveBeenCalledTimes(1);
+  });
+
+  it('makes no proposal when the service did not store the release', async () => {
+    const { row, service } = arrange('private-no-put', send());
+    mockPutRelease.mockRejectedValue(new ReleaseApiError('conflict', 409));
+    await expect(generateTransaction(row as never, signCallback, false, provider as never)).rejects.toThrow();
+    expect(mockGetOrCreateMultisigService).not.toHaveBeenCalled();
+    expect(service.createRebasedCustomProposal).not.toHaveBeenCalled();
+  });
+
+  it('takes the note back from the record of the bridge row, built in the hold of the proposal', async () => {
+    process.env.MIDEN_USE_OFFSCREEN_CLIENT = 'true';
+    mockDispatchGuardianPipeline.mockResolvedValue(makeResult());
+    txStore.push({ ...buildTx('bridge-1', send()), status: ITransactionStatus.Completed });
+    const { row, service } = arrange('take-back-1', {
+      type: 'consume',
+      noteId: RECORD.noteId,
+      faucetId: 'f',
+      extraInputs: { privateBridgeTakeBack: { bridgeTxId: 'bridge-1' } }
+    });
+    const createPrivateTakeBackProposal = jest.fn(
+      async (_note: string, persist: (bytes: Uint8Array) => Promise<void>) => {
+        await persist(new Uint8Array([8, 8]));
+        return { id: 'prop', nonce: 7 };
+      }
+    );
+    mockGetOrCreateMultisigService.mockResolvedValue({ ...service, createPrivateTakeBackProposal });
+    await generateTransaction(row as never, signCallback, false, provider as never);
+    expect(createPrivateTakeBackProposal).toHaveBeenCalledWith(RECORD.body.note, expect.any(Function));
+    expect(service.createConsumeNotesProposal).not.toHaveBeenCalled();
+    expect(service.signAndCreateTransactionRequest).toHaveBeenCalledWith('prop', new Uint8Array([8, 8]));
+    expect(mockComplete.consume).toHaveBeenCalledTimes(1);
+    expect(mockPutRelease).not.toHaveBeenCalled();
+  });
 });
 
 describe('Guardian name registration routing', () => {

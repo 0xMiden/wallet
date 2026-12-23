@@ -14,10 +14,13 @@ import { accentForTransactionType } from 'components/flow/accent';
 import { TokenLogo } from 'components/TokenLogo';
 import { DetailRow } from 'components/ui/DetailCard';
 import { Status, StatusBadge } from 'components/ui/StatusBadge';
+import { TokenAmount } from 'components/ui/TokenAmount';
 import { IBridgedSendExtraInputs } from 'lib/miden/db/types';
 import { getExplorerTxUrl } from 'lib/miden-chain/constants';
 import { openExternalUrl } from 'lib/mobile/external-browser';
+import { privateBridgeOf } from 'lib/private-bridge/row';
 import { isUsdcxPayoutConfirmed, isUsdcxPayoutDelayed, isUsdcxPayoutFailed } from 'lib/usdcx/destination-status';
+import { USDCX_DECIMALS } from 'lib/usdcx/protocol';
 import { DEFAULT_CHAIN_ID, evmExplorerUrl, getChain } from 'lib/walletconnect/config';
 import { navigate } from 'lib/woozie';
 import { truncateAddress } from 'utils/string';
@@ -29,6 +32,18 @@ export interface BridgeSuccessProps extends TransactionSuccessProps {
   /** Typed bridged-send payload, narrowed by the dispatcher. */
   bridgedInputs: IBridgedSendExtraInputs;
 }
+
+/** The one label of a Circle route. The other routes show a speed and a provider. */
+const bridgeRouteKey = (provider: IBridgedSendExtraInputs['provider']): string | undefined => {
+  switch (provider) {
+    case 'usdcx':
+      return 'usdcxRouteLabel';
+    case 'private-usdcx':
+      return 'privateBridgeTitle';
+    default:
+      return undefined;
+  }
+};
 
 /** A USDCx burn's state as the Activity page's badge reads it; any other bridge is still on its way. */
 const bridgeStatusOf = (
@@ -79,8 +94,10 @@ export const BridgeSuccess: FC<BridgeSuccessProps> = ({
   const destinationExplorerUrl = destinationAddress
     ? evmExplorerUrl(destinationChain, 'address', destinationAddress)
     : undefined;
-  const route = isUsdcx
-    ? t('usdcxRouteLabel')
+  const privateBridge = transaction && privateBridgeOf(transaction);
+  const routeKey = bridgeRouteKey(bridgedInputs.provider);
+  const route = routeKey
+    ? t(routeKey)
     : `${bridgeSpeedLabel(t, bridgedInputs.provider)} · ${bridgeRouteValue(t, bridgedInputs.provider)}`;
   const timestamp = transaction?.completedAt ?? transaction?.initiatedAt;
   const bridgeStatus = bridgeStatusOf(
@@ -109,7 +126,17 @@ export const BridgeSuccess: FC<BridgeSuccessProps> = ({
           ? {
               visual: <TokenLogo faucetId={transaction?.faucetId} size="2xl" className="size-18!" badge={bridgeMark} />,
               eyebrow: t('youBridged'),
-              amount: amountText,
+              // The amount of a private bridge row is all that left the account. The user bridged less than that.
+              amount: privateBridge ? (
+                <TokenAmount
+                  amount={BigInt(privateBridge.amount)}
+                  decimals={USDCX_DECIMALS}
+                  symbol="USDCx"
+                  rounding="up"
+                />
+              ) : (
+                amountText
+              ),
               caption: networkName ? (
                 <p className="text-sm font-medium text-muted">{t('bridgedToNetwork', { network: networkName })}</p>
               ) : undefined

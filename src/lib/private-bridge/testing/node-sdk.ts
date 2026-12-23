@@ -10,8 +10,11 @@ export function nodeSdk() {
   // `-gnu` on Linux; the darwin builds carry no suffix.
   const name = `@miden-sdk/node-${process.platform}-${process.arch}${process.platform === 'linux' ? '-gnu' : ''}`;
   const addon = jest.requireActual<Sdk>(name);
-  // The napi binding takes plain arrays where the browser binding takes a FeltArray or a Uint8Array.
+  // The napi binding takes plain arrays where the browser binding takes a FeltArray, a NoteArray or a Uint8Array.
   function FeltArray(items: readonly object[]) {
+    return [...items];
+  }
+  function NoteArray(items: readonly object[]) {
     return [...items];
   }
   class NodeNote extends addon.Note {
@@ -26,5 +29,5 @@ export function nodeSdk() {
       return Reflect.apply(addon.Note.createXReserveBurnNote, addon.Note, args);
     }
   }
-  return { ...addon, FeltArray, Note: NodeNote };
+  return { ...addon, FeltArray, NoteArray, Note: NodeNote };
 }

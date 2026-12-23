@@ -2094,6 +2094,20 @@ export const midenClientProxy = {
     return b64ToBytes(resultB64);
   },
 
+  /** Build the take-back of a private bridge-out. The note is read on the node inside the build. */
+  async buildPrivateTakeBackRequest(accountId: string, note: string, assertLive?: AssertLive): Promise<Uint8Array> {
+    if (!USE_OFFSCREEN_CLIENT || !isOffscreenAvailable()) {
+      return (await getMidenClient()).buildPrivateTakeBackRequest(accountId, note, assertLive);
+    }
+    const resultB64 = await this.call('buildPrivateTakeBackRequest', [accountId, note], {
+      deadlineMs: NODE_NOTE_CANCEL_DEADLINE_MS
+    });
+    if (resultB64 == null) {
+      throw new Error('buildPrivateTakeBackRequest: offscreen document returned no request bytes');
+    }
+    return b64ToBytes(resultB64);
+  },
+
   async buildClaimPacketConsumeRequest(
     accountId: string,
     slots: readonly IConsumeClaimPacketLink[],

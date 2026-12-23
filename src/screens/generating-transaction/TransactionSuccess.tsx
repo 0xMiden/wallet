@@ -25,6 +25,7 @@ const isBridgedSendExtraInputs = (value: unknown): value is IBridgedSendExtraInp
     (candidate.provider === 'epoch' ||
       candidate.provider === 'agglayer' ||
       candidate.provider === 'usdcx' ||
+      candidate.provider === 'private-usdcx' ||
       candidate.provider === 'near-intents')
   );
 };

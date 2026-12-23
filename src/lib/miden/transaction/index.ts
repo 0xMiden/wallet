@@ -114,6 +114,9 @@ import { beginBackgroundExecution } from 'lib/mobile/background-execution';
 import { setRunningTimeout } from 'lib/mobile/background-time';
 import { assertOneClickDeadline, assertOneClickFundingDeadlineMatches } from 'lib/one-click/deadline';
 import { isExtension, isMobile } from 'lib/platform';
+import { PrivateBridgeError } from 'lib/private-bridge/errors';
+import { ensureReleaseStored } from 'lib/private-bridge/pipeline';
+import { privateBridgeOf } from 'lib/private-bridge/row';
 import { generateHotKey, type GeneratedHotKey } from 'lib/secure-hot-key';
 import { commitmentFromPublicKeyHex, sameCommitment } from 'lib/secure-hot-key/commitment';
 import { sameGuardianEndpoint } from 'lib/settings/helpers';
@@ -301,6 +304,7 @@ import {
   hasLeftQueue,
   IBridgeProvider,
   IConsumeGcPurchaseExtraInputs,
+  IConsumePrivateTakeBackExtraInputs,
   INoteDeliveryState,
   IRequeueStreak,
   IRequeueStreakArm,
@@ -512,6 +516,32 @@ const gcPurchaseOf = (transaction: ITransaction): PswapConsumeRequestInputs | un
       }
     : undefined;
 };
+
+/**
+ * The private note that a take-back row consumes (`initiatePrivateTakeBackTransaction`), or undefined for each other
+ * row. The note is only in the record of the bridge row, and the client never tracked it as an input note.
+ */
+const privateTakeBackNoteOf = async (transaction: ITransaction): Promise<string | undefined> => {
+  const takeBack: IConsumePrivateTakeBackExtraInputs['privateBridgeTakeBack'] | undefined =
+    transaction.type === 'consume' ? transaction.extraInputs?.privateBridgeTakeBack : undefined;
+  if (!takeBack) return undefined;
+  const bridge = await Repo.transactions.where({ id: takeBack.bridgeTxId }).first();
+  const record = bridge && privateBridgeOf(bridge);
+  if (!record || record.noteId !== transaction.noteId) throw new PrivateBridgeError('record_unreadable');
+  return record.body.note;
+};
+
+/** The take-back request of a single-key account. Offscreen, the WASM is behind the lock of that realm. */
+const buildPrivateTakeBack = (accountId: string, note: string): Promise<Uint8Array> =>
+  runsWasmInThisRealm()
+    ? withWasmClientLock(
+        hold =>
+          midenClientProxy.buildPrivateTakeBackRequest(accountId, note, step =>
+            assertWasmHoldCurrent(hold, 'in private-take-back', step)
+          ),
+        { label: 'private-take-back' }
+      )
+    : midenClientProxy.buildPrivateTakeBackRequest(accountId, note);
 
 /**
  * Whether a row's caller BLOCKS on `waitForTransactionCompletion(txId)` and then
@@ -2787,6 +2817,9 @@ const generateTransactionWithProvider = async (
     attemptId: transaction.attemptId
   });
 
+  // A private bridge-out: the service must hold the release before the private note can leave the account.
+  await ensureReleaseStored(transaction);
+
   // Route Guardian accounts through Guardian service
   if (await withProposalStep('service_select', () => isGuardianAccount(transaction.accountId, guardianProvider))) {
     try {
@@ -3305,6 +3338,24 @@ const generateTransactionWithProvider = async (
                   { gated: true }
                 );
               }
+            );
+          }
+          const takeBackNote = await privateTakeBackNoteOf(transaction);
+          if (takeBackNote) {
+            const takeBackBytes = await buildPrivateTakeBack(transaction.accountId, takeBackNote);
+            return await runStampedWriteLeaf(
+              transaction.id,
+              attempt,
+              (stamp, submitGate) =>
+                midenClientProxy.newTransaction(
+                  transaction.accountId,
+                  takeBackBytes,
+                  transaction.delegateTransaction,
+                  signer,
+                  stamp,
+                  submitGate
+                ),
+              { gated: true }
             );
           }
           const gcPurchase = gcPurchaseOf(transaction);
@@ -5559,8 +5610,21 @@ const generateGuardianTransaction = async (
         );
         break;
       }
+      const takeBackNote = await privateTakeBackNoteOf(transaction);
       const gcPurchase = gcPurchaseOf(transaction);
-      if (gcPurchase) {
+      if (takeBackNote) {
+        service = await getOrCreateMultisigService(transaction.accountId, guardianProvider);
+        await releaseUnabandonedCandidate(transaction, service);
+        await assertPriorCandidateSettled(transaction, service);
+        // Built in the proposal's hold on every attempt, never rebased: that rebuild drops the note it consumes. A late
+        // approval is harmless, since only one transaction can spend the note.
+        proposalResult = await service.createPrivateTakeBackProposal(takeBackNote, async requestBytes => {
+          transaction.requestBytes = requestBytes;
+          await Repo.transactions.where({ id: transaction.id }).modify(t => {
+            t.requestBytes = requestBytes;
+          });
+        });
+      } else if (gcPurchase) {
         service = await getOrCreateMultisigService(transaction.accountId, guardianProvider);
         await releaseUnabandonedCandidate(transaction, service);
         await assertPriorCandidateSettled(transaction, service);
@@ -5903,8 +5967,10 @@ const generateGuardianTransaction = async (
           proposeRebased(service, transaction, requestBytes!, 'bridged_send', GUARDIAN_EXPIRATION_DELTA_BLOCKS)
         );
       } else {
+        // The operator keeps the label in its history. It must not name a private bridge.
+        const label = bridgeProvider === 'private-usdcx' ? 'custom_transaction' : 'agglayer_bridged_send';
         proposalResult = await withGuardianConflictRetry(() =>
-          proposeRebased(service, transaction, requestBytes!, 'agglayer_bridged_send', GUARDIAN_EXPIRATION_DELTA_BLOCKS)
+          proposeRebased(service, transaction, requestBytes!, label, GUARDIAN_EXPIRATION_DELTA_BLOCKS)
         );
       }
       break;
