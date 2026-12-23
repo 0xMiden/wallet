@@ -885,9 +885,7 @@ describe('MultisigService.executeViaGuardian', () => {
     const trap = new WebAssembly.RuntimeError('unreachable');
     const waitError = new Error('poll failed');
     const { service } = makeService({
-      pendingExecutionTransactionId: jest.fn(async () => {
-        throw trap;
-      }),
+      pendingExecutionTransactionId: jest.fn().mockResolvedValueOnce(null).mockRejectedValueOnce(trap),
       waitForGuardianExecution: jest.fn(async () => {
         throw waitError;
       })
@@ -1034,14 +1032,17 @@ describe('MultisigService.executeViaGuardian', () => {
       }
     });
 
-    const caught = await service.executeViaGuardian(makeProposal('p2id')).catch(error => error);
-    expect(caught).toBeInstanceOf(GuardianExecutionInDoubtError);
-    expect(caught.cause).toBe(poison);
-    expect(multisig.waitForGuardianExecution).not.toHaveBeenCalled();
-    expect(multisig.pendingExecutionTransactionId).not.toHaveBeenCalled();
-    expect(multisig.discardFailedExecution).not.toHaveBeenCalled();
-    expect(multisig.syncState).not.toHaveBeenCalled();
-    assertMock.mockReset();
+    try {
+      const caught = await service.executeViaGuardian(makeProposal('p2id')).catch(error => error);
+      expect(caught).toBeInstanceOf(GuardianExecutionInDoubtError);
+      expect(caught.cause).toBe(poison);
+      expect(multisig.waitForGuardianExecution).not.toHaveBeenCalled();
+      expect(multisig.pendingExecutionTransactionId).toHaveBeenCalledTimes(1);
+      expect(multisig.discardFailedExecution).not.toHaveBeenCalled();
+      expect(multisig.syncState).not.toHaveBeenCalled();
+    } finally {
+      assertMock.mockReset();
+    }
   });
 
   it('does not mark execution requested when readAccountSnapshot traps before executeDeltaProposal', async () => {
@@ -1285,6 +1286,7 @@ describe('MultisigService.executeViaGuardian', () => {
     expect(multisig.discardPendingExecution).not.toHaveBeenCalled();
 
     // Bump generation mid-yield during executeDeltaProposal without throwing from assertWasmHoldCurrent.
+    // Pre-yield pendingExecutionTransactionId already ran under generation 1; no post-bump read happens.
     mockClientGeneration = 1;
     guardianClient.executeDeltaProposal.mockImplementationOnce(async () => {
       mockClientGeneration = 2;
@@ -1292,9 +1294,73 @@ describe('MultisigService.executeViaGuardian', () => {
     });
     const caught = await service.executeViaGuardian(makeProposal('p2id')).catch(error => error);
     expect(caught).toBeInstanceOf(GuardianExecutionInDoubtError);
+    expect(caught.pendingTransactionId).toBe('0xpendingtx');
     expect(caught.cause?.name).toBe('GuardianClientStaleError');
-    expect(multisig.pendingExecutionTransactionId).not.toHaveBeenCalled();
+    expect(multisig.pendingExecutionTransactionId).toHaveBeenCalledTimes(1);
     expect(multisig.waitForGuardianExecution).not.toHaveBeenCalled();
+  });
+
+  it('captures pendingExecutionTransactionId before HTTP yield so concurrent commit and mid-HTTP eviction preserve txId and finalCommitment', async () => {
+    const proposal = { ...makeProposal('p2id'), nonce: 5 };
+    let nonce = 4n;
+    let commitment = '0xbefore';
+    const pendingExecutionTransactionId = jest
+      .fn()
+      .mockResolvedValueOnce('0xcaptured-before-yield')
+      .mockResolvedValueOnce(null);
+    let evidenceAtBeforeExecute: ReturnType<typeof import('./execution').getGuardianSubmitEvidence>;
+    const { service, guardianClient } = makeService({
+      account: {
+        to_commitment: jest.fn(() => ({ toHex: () => commitment, free: jest.fn() })),
+        nonce: jest.fn(() => ({ asInt: () => nonce, free: jest.fn() }))
+      },
+      pendingExecutionTransactionId,
+      requestGuardianExecution: jest.fn(async () => {
+        nonce = 5n;
+        commitment = '0xfinal-5';
+        await guardianClient.executeDeltaProposal('0xacc', '0xabc');
+        return { proposalId: '0xabc', state: 'queued', attempt: 1 };
+      })
+    });
+    const res = await service.executeViaGuardian(proposal, {
+      onBeforeExecute: async evidence => {
+        evidenceAtBeforeExecute = evidence;
+      }
+    });
+    expect(res.pendingTransactionId).toBe('0xcaptured-before-yield');
+    expect(evidenceAtBeforeExecute?.transactionId).toBe('0xcaptured-before-yield');
+    expect(evidenceAtBeforeExecute?.finalCommitment).toBe('0xfinal-5');
+    expect(pendingExecutionTransactionId).toHaveBeenCalledTimes(1);
+
+    // Mid-HTTP generation bump preserves both pendingTransactionId and finalCommitment on the in-doubt error.
+    nonce = 4n;
+    commitment = '0xbefore';
+    mockClientGeneration = 1;
+    const evictedPending = jest.fn(async () => '0xevicted-tx');
+    const evictedSvc = makeService({
+      account: {
+        to_commitment: jest.fn(() => ({ toHex: () => commitment, free: jest.fn() })),
+        nonce: jest.fn(() => ({ asInt: () => nonce, free: jest.fn() }))
+      },
+      pendingExecutionTransactionId: evictedPending,
+      requestGuardianExecution: jest.fn(async () => {
+        nonce = 5n;
+        commitment = '0xevicted-final';
+        await evictedSvc.guardianClient.executeDeltaProposal('0xacc', '0xabc');
+        return { proposalId: '0xabc', state: 'queued', attempt: 1 };
+      })
+    });
+    evictedSvc.guardianClient.executeDeltaProposal.mockImplementationOnce(async () => {
+      mockClientGeneration = 2;
+      return { proposalId: '0xabc', state: 'queued', attempt: 1 };
+    });
+    const caught = await evictedSvc.service.executeViaGuardian(proposal).catch(error => error);
+    expect(caught).toBeInstanceOf(GuardianExecutionInDoubtError);
+    expect(caught.pendingTransactionId).toBe('0xevicted-tx');
+    const { getGuardianSubmitEvidence } = await import('./execution');
+    expect(getGuardianSubmitEvidence(caught)?.transactionId).toBe('0xevicted-tx');
+    expect(getGuardianSubmitEvidence(caught)?.finalCommitment).toBe('0xevicted-final');
+    expect(evictedPending).toHaveBeenCalledTimes(1);
   });
 
   it('allocates a fresh NoteId handle per getNotesById retry in local exportP2idNoteToBytes', async () => {
@@ -1371,6 +1437,7 @@ describe('MultisigService.executeViaGuardian', () => {
         to_commitment: jest.fn(() => ({ toHex: () => commitment, free: jest.fn() })),
         nonce: jest.fn(() => ({ asInt: () => nonce, free: jest.fn() }))
       },
+      pendingExecutionTransactionId: jest.fn(async () => null),
       requestGuardianExecution: jest.fn(async () => {
         // Simulate concurrent syncState advancing account to proposal.nonce with another commitment.
         nonce = 5n;

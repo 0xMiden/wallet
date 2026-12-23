@@ -288,7 +288,7 @@ type YieldedHttpFrame = {
   hold: WasmLockHold | null;
   aborted: boolean;
   assertGeneration?: () => void;
-  onPrepareExecute?: () => void;
+  onPrepareExecute?: () => void | Promise<void>;
   onBeforeExecute?: () => Promise<void>;
   onExecuteStart?: () => void;
   onAbort?: (error: unknown) => void;
@@ -330,7 +330,7 @@ export async function withYieldedGuardianExecutionHttp<T>(
   operation: () => Promise<T>,
   options?: {
     assertGeneration?: () => void;
-    onPrepareExecute?: () => void;
+    onPrepareExecute?: () => void | Promise<void>;
     onBeforeExecute?: () => Promise<void>;
     onExecuteStart?: () => void;
     onAbort?: (error: unknown) => void;
@@ -395,17 +395,6 @@ export async function withYieldedGuardianExecutionHttp<T>(
         activeFrame?.abort(error);
         return NEVER_SETTLING;
       }
-      if (isExecute) {
-        try {
-          activeFrame?.onPrepareExecute?.();
-          if (!activeFrame?.onBeforeExecute) {
-            activeFrame?.onExecuteStart?.();
-          }
-        } catch (error) {
-          activeFrame?.abort(error);
-          return NEVER_SETTLING;
-        }
-      }
       const checkResume = (label: string): boolean => {
         if (activeHold !== null) {
           try {
@@ -438,36 +427,71 @@ export async function withYieldedGuardianExecutionHttp<T>(
             throw error;
           }
         );
-      if (isExecute && activeFrame?.onBeforeExecute) {
-        return yieldWasmClientLock(() => activeFrame.onBeforeExecute!(), activeHold).then(
-          () => {
-            if (activeFrame.aborted) {
-              return NEVER_SETTLING;
+      const continueExecute = () => {
+        if (isExecute && activeFrame?.onBeforeExecute) {
+          return yieldWasmClientLock(() => activeFrame.onBeforeExecute!(), activeHold).then(
+            () => {
+              if (activeFrame.aborted) {
+                return NEVER_SETTLING;
+              }
+              if (!checkResume('guardian execution: after pre-submit crossing before HTTP')) {
+                return NEVER_SETTLING;
+              }
+              try {
+                activeFrame.onExecuteStart?.();
+              } catch (error) {
+                activeFrame.abort(error);
+                return NEVER_SETTLING;
+              }
+              return invokeOriginal();
+            },
+            error => {
+              if (isKilledPipeline(error) || isWasmTrap(error)) {
+                activeFrame.abort(error);
+                return NEVER_SETTLING;
+              }
+              if (!checkResume('guardian execution: after failed pre-submit crossing')) {
+                return NEVER_SETTLING;
+              }
+              throw error;
             }
-            if (!checkResume('guardian execution: after pre-submit crossing before HTTP')) {
-              return NEVER_SETTLING;
-            }
-            try {
-              activeFrame.onExecuteStart?.();
-            } catch (error) {
-              activeFrame.abort(error);
-              return NEVER_SETTLING;
-            }
-            return invokeOriginal();
-          },
-          error => {
-            if (isKilledPipeline(error) || isWasmTrap(error)) {
-              activeFrame.abort(error);
-              return NEVER_SETTLING;
-            }
-            if (!checkResume('guardian execution: after failed pre-submit crossing')) {
-              return NEVER_SETTLING;
-            }
-            throw error;
+          );
+        }
+        return invokeOriginal();
+      };
+      if (isExecute) {
+        const proceedAfterPrepare = () => {
+          if (activeFrame?.aborted) {
+            return NEVER_SETTLING;
           }
-        );
+          if (!checkResume('guardian execution: after preparing execution')) {
+            return NEVER_SETTLING;
+          }
+          if (!activeFrame?.onBeforeExecute) {
+            try {
+              activeFrame?.onExecuteStart?.();
+            } catch (error) {
+              activeFrame?.abort(error);
+              return NEVER_SETTLING;
+            }
+          }
+          return continueExecute();
+        };
+        try {
+          const prepared = activeFrame?.onPrepareExecute?.();
+          if (prepared && typeof (prepared as Promise<void>).then === 'function') {
+            return (prepared as Promise<void>).then(proceedAfterPrepare, error => {
+              activeFrame?.abort(error);
+              return NEVER_SETTLING;
+            });
+          }
+          return proceedAfterPrepare();
+        } catch (error) {
+          activeFrame?.abort(error);
+          return NEVER_SETTLING;
+        }
       }
-      return invokeOriginal();
+      return continueExecute();
     }) as F;
 
   if (!entry) {

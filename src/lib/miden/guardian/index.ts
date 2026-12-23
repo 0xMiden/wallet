@@ -1662,10 +1662,20 @@ export class MultisigService {
           if (before.commitment) initialCommitment = before.commitment;
           initialNonce = before.nonce.toString();
         }
-        const captureAfterSnapshot = () => {
+        const captureAfterSnapshot = async () => {
           const after = readAccountSnapshot();
           if (after.commitment && after.nonce === BigInt(proposal.nonce)) {
             finalCommitment = after.commitment;
+          }
+          if (
+            getCurrentWasmLockHold() === hold &&
+            this.boundClientGeneration === wasmClientGeneration() &&
+            typeof this.multisig.pendingExecutionTransactionId === 'function'
+          ) {
+            pendingTransactionId = await this.multisig.pendingExecutionTransactionId(proposalId).catch(error => {
+              rethrowTrapOrKill(error);
+              return null;
+            });
           }
         };
         const requested = await withYieldedGuardianExecutionHttp(
@@ -1682,7 +1692,7 @@ export class MultisigService {
               ? {
                   onBeforeExecute: async () => {
                     try {
-                      await options.onBeforeExecute!(buildSubmitEvidence(undefined));
+                      await options.onBeforeExecute!(buildSubmitEvidence(pendingTransactionId));
                       crossingRecorded = true;
                     } catch (beforeError) {
                       preExecuteFailed = true;
@@ -1699,7 +1709,7 @@ export class MultisigService {
         if (typeof requested?.attempt === 'number') {
           requestedAttempt = requested.attempt;
         }
-        if (getCurrentWasmLockHold() === hold) {
+        if (!pendingTransactionId && getCurrentWasmLockHold() === hold) {
           this.assertClientGeneration(`before reading pending execution tx id for ${proposalId}`);
           pendingTransactionId = await this.multisig.pendingExecutionTransactionId(proposalId).catch(error => {
             rethrowTrapOrKill(error);
@@ -1761,7 +1771,7 @@ export class MultisigService {
         throw cause;
       }
       if (isGuardianExecutionInDoubt(error)) {
-        pendingTransactionId = error.pendingTransactionId;
+        pendingTransactionId = error.pendingTransactionId || pendingTransactionId;
         inDoubtError = error;
         attachGuardianSubmitEvidence(inDoubtError, buildSubmitEvidence(pendingTransactionId));
       } else if (executionRequested && !isConclusiveGuardianExecutionRefusal(error)) {
