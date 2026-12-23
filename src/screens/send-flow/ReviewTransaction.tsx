@@ -24,6 +24,7 @@ import { formatMoneyAmount } from 'app/templates/history/transactionUtils';
 import { Button, ButtonVariant } from 'components/Button';
 import { FeatureUnavailableNotice, isFeatureBlocked } from 'components/FeatureUnavailable';
 import { useFlowPresentation } from 'components/flow/FlowPresentation';
+import { useCarryPage } from 'components/flow/useCarry';
 import { NetworkLogo } from 'components/NetworkChip';
 import { NetworkModeBanner } from 'components/NetworkModeBanner';
 import { SpendingLimitChallenge, SpendingLimitChallengeProps } from 'components/SpendingLimitChallenge';
@@ -31,9 +32,12 @@ import { TokenLogo } from 'components/TokenLogo';
 import { TokenUsdValue } from 'components/TokenUsdValue';
 import { DetailCard, DetailDisclosure, DetailRow } from 'components/ui/DetailCard';
 import { Hero } from 'components/ui/Hero';
+import { InfoHint } from 'components/ui/InfoHint';
 import { Notice } from 'components/ui/Notice';
 import { Pill } from 'components/ui/Pill';
+import { Popover } from 'components/ui/Popover';
 import { Skeleton } from 'components/ui/Skeleton';
+import { SwipeToConfirm } from 'components/ui/SwipeToConfirm';
 import { TokenAmount } from 'components/ui/TokenAmount';
 import { isAgglayerFaucetAllowed } from 'lib/agglayer/allowed-faucets';
 import { initiateB2AggBridge } from 'lib/agglayer/b2agg';
@@ -66,7 +70,9 @@ import {
 } from 'lib/miden/spending-limits/types';
 import { NoteTypeEnum } from 'lib/miden/types';
 import { getEffectiveNetworkName, getEffectiveRpcUrl } from 'lib/miden-chain/effective-endpoints';
+import { hapticLight } from 'lib/mobile/haptics';
 import { useMobileBackHandler } from 'lib/mobile/useMobileBackHandler';
+import { useSwipeDownToClose } from 'lib/mobile/useSwipeDownToClose';
 import { isValidNearIntentsAddress, normalizeNearIntentsAddress } from 'lib/one-click/address';
 import { useNearIntentsConfig } from 'lib/one-click/config';
 import { isOneClickDeadlineError } from 'lib/one-click/deadline';
@@ -75,7 +81,7 @@ import {
   NearIntentsSendSupersededError,
   startNearIntentsSend
 } from 'lib/one-click/send';
-import { isExtension } from 'lib/platform';
+import { isExtension, isMobile } from 'lib/platform';
 import type { BridgeFeature } from 'lib/remote-config/availability';
 import { isNewTransferTokenHeld, isRetiredTransferToken } from 'lib/remote-config/token-availability';
 import { epochOutputIsBridgeUsdc, evmUsdcLabel, midenTokenLabel } from 'lib/remote-config/token-labels';
@@ -95,6 +101,7 @@ import { createLocationState, HistoryAction, navigate, Redirect, useLocation } f
 import { useOptionalCommandDrafts } from 'screens/command/command-drafts';
 import { EvmUsdValue } from 'screens/generating-transaction/EvmUsdValue';
 import { detectAddressChain, isValidRecipientAddress } from 'utils/miden';
+import { truncateAddress } from 'utils/string';
 
 import {
   getBridgeNetwork,
@@ -430,11 +437,6 @@ export const ReviewTransaction: React.FC = () => {
   const isBridge = !!to && detectAddressChain(to) !== 'miden';
   const isNearIntents = isBridge && route === 'near-intents';
   const isNewRecipient = useIsNewRecipient(publicKey, to);
-  const recipientAddress = to ? (
-    <span className="block break-all text-right font-semibold text-ink" data-testid="review-recipient-address">
-      {to}
-    </span>
-  ) : null;
   const bridgeNetworkObj = getBridgeNetwork(network);
   const sendNetwork = isSendNetworkId(network) ? getSendNetwork(network) : undefined;
   const nearIntentsConfig = useNearIntentsConfig();
@@ -591,12 +593,16 @@ export const ReviewTransaction: React.FC = () => {
   const [sharePrivately, setSharePrivately] = useState(restoredDraft?.privacy !== 'public');
   const transferType: TransferType = sharePrivately ? 'private' : 'public';
   const [showTransferType, setShowTransferType] = useState(false);
+  const [showFullAddress, setShowFullAddress] = useState(false);
+  const addressAnchorRef = useRef<HTMLButtonElement>(null);
   const transferTypeRowRef = useRef<HTMLElement>(null);
   const expirationRowRef = useRef<HTMLElement>(null);
   // Collapsed by default: the rows under it are the choices most sends never touch, and the
   // header's summary keeps the current choice in view while it is closed.
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const reveal = usePreset('reveal');
+  const carryRef = useRef<HTMLDivElement>(null);
+  useCarryPage(carryRef);
   const fade = usePreset('fade');
 
   // E2E-only hook: the harness drives the transfer type without opening the
@@ -843,6 +849,29 @@ export const ReviewTransaction: React.FC = () => {
     submissionAbort.current = undefined;
     backToComposer();
   }, [backToComposer, command, currentRowAdmission, getCompactAdmission, compactHandoffHeld]);
+  // Abandons the send: without the draft the next Send opens empty. Back keeps it to restore the form.
+  const handleClose = () => {
+    if (departedRef.current) return;
+    const admission = currentRowAdmission();
+    if (!command && (admission?.abortable === false || getCompactAdmission() || compactHandoffHeld())) return;
+    departedRef.current = true;
+    submissionAttemptRef.current += 1;
+    submissionAbort.current?.abort();
+    submissionAbort.current = undefined;
+    if (admission) {
+      admission.departure = 'close';
+    } else if (ownedSessionRef.current !== 0) {
+      transitionSendStepForSession(ownedSessionRef.current, 'close');
+      settleSendFlowForSession(ownedSessionRef.current, flow => flow.cancel());
+    } else {
+      transitionSendStep('close');
+      settleSendFlow(flow => flow.cancel());
+    }
+    if (!command) clearSendDraft();
+    else commandDrafts?.clearDraft('send');
+    navigate('/');
+  };
+  useSwipeDownToClose(carryRef, handleClose, !command && !isSubmitting);
   useMobileBackHandler(() => {
     if (showTransferType || showCalendar || spendingLimitChallenge !== undefined) return false;
     handleBack();
@@ -1711,6 +1740,11 @@ export const ReviewTransaction: React.FC = () => {
       return rel.charAt(0).toUpperCase() + rel.slice(1);
     })();
 
+    // A same-chain send with an expiry can be taken back once it passes.
+    const comesBack =
+      !isBridge &&
+      (command && calendarTarget !== undefined ? selectedCalendarDate !== undefined : Boolean(recallBlocks));
+
     // Agglayer carries the bridgeable token 1:1, so it receives what was typed; the Fast route
     // forward-quotes the USDC output, rounded down so it never promises more than arrives. Show a
     // skeleton only while the Fast quote is still loading. A USDCx burn has no quote at all.
@@ -1794,11 +1828,44 @@ export const ReviewTransaction: React.FC = () => {
       (isNearIntents && nearIntentsQuote.status !== 'ready') ||
       recallInvalid;
     const ReviewLayout = command ? CommandSendReview : SendStepLayout;
+    // Short in the row; a tap pops the whole address up in a bubble for a last check before funds move.
+    const recipientAddressToggle = to ? (
+      <>
+        <button
+          ref={addressAnchorRef}
+          type="button"
+          aria-haspopup="dialog"
+          aria-expanded={showFullAddress}
+          aria-label={t('showFullAddress')}
+          data-testid="review-recipient-address"
+          onClick={() => {
+            hapticLight();
+            setShowFullAddress(shown => !shown);
+          }}
+          className="block min-w-0 text-right"
+        >
+          {truncateAddress(to)}
+        </button>
+        <Popover
+          open={showFullAddress}
+          onClose={() => setShowFullAddress(false)}
+          anchorRef={addressAnchorRef}
+          align="end"
+          pointer
+          aria-label={t('showFullAddress')}
+          screenKey="review-recipient-address"
+          data-testid="review-recipient-address-bubble"
+        >
+          <p className="break-all p-3 text-left text-bubble text-ink select-text">{to}</p>
+        </Popover>
+      </>
+    ) : null;
     return (
-      <div className={command ? 'flex flex-col' : 'flex h-full min-h-0 flex-col bg-app-bg'}>
+      <div ref={carryRef} className={command ? 'flex flex-col' : 'flex h-full min-h-0 flex-col bg-app-bg'}>
         <NetworkModeBanner />
         <ReviewLayout
           title={t('reviewDetails')}
+          headerAlign="center"
           onBack={handleBack}
           formId={command ? formId : undefined}
           onFormSubmit={() => {
@@ -1808,28 +1875,7 @@ export const ReviewTransaction: React.FC = () => {
             }
             void onSubmit();
           }}
-          // Abandons the send: without the draft the next Send opens empty. Back keeps it to restore the form.
-          onClose={() => {
-            if (departedRef.current) return;
-            const admission = currentRowAdmission();
-            if (!command && (admission?.abortable === false || getCompactAdmission() || compactHandoffHeld())) return;
-            departedRef.current = true;
-            submissionAttemptRef.current += 1;
-            submissionAbort.current?.abort();
-            submissionAbort.current = undefined;
-            if (admission) {
-              admission.departure = 'close';
-            } else if (ownedSessionRef.current !== 0) {
-              transitionSendStepForSession(ownedSessionRef.current, 'close');
-              settleSendFlowForSession(ownedSessionRef.current, flow => flow.cancel());
-            } else {
-              transitionSendStep('close');
-              settleSendFlow(flow => flow.cancel());
-            }
-            if (!command) clearSendDraft();
-            else commandDrafts?.clearDraft('send');
-            navigate('/');
-          }}
+          onClose={handleClose}
           footer={
             <div className="flex flex-col gap-2">
               {burnBalancesLoading && balanceReadFailed && (
@@ -1855,28 +1901,48 @@ export const ReviewTransaction: React.FC = () => {
               {(scaleIsUnknown || submitError || amountExceedsPrecision || burnValidationError || recallInvalid) && (
                 <ReviewErrorMessage message={reviewError} errorId={reviewErrorId} />
               )}
-              <Button
-                type={command ? 'submit' : 'button'}
-                form={command ? formId : undefined}
-                // The CTA names the consequence of a non-default choice, so a public send is never
-                // confirmed by a button that reads like a private one.
-                title={submitTitle}
-                variant={ButtonVariant.Primary}
-                accent="send"
-                onClick={command ? undefined : onSubmit}
-                // While 1Click makes the deposit address the label names that wait instead of the spinner,
-                // which would hide the label.
-                isLoading={
-                  (isSubmitting && !requestingDepositAddress) || (command && sendAdmission?.status === 'pending')
-                }
-                // Disabled rather than merely rejected on press: the reason is known
-                // before the user reaches for the button, and letting them tap a live
-                // CTA only to be refused reads as a wallet fault rather than a
-                // deliberate refusal.
-                disabled={submitDisabled}
-                data-testid="send-review-submit"
-                className="w-full max-w-none"
-              />
+              {/* On mobile a swipe sends, so a stray tap cannot move funds; desktop, extension and Command keep a button. */}
+              {isMobile() && !command ? (
+                <SwipeToConfirm
+                  label={
+                    requestingDepositAddress
+                      ? t('nearIntentsSendGeneratingDepositAddress')
+                      : sharePrivately
+                        ? t('swipeToSend')
+                        : t('swipeToSendPublicly')
+                  }
+                  onConfirm={() => void onSubmit()}
+                  disabled={submitDisabled}
+                  // While 1Click makes the deposit address keep the label visible instead of fading it out.
+                  loading={isSubmitting}
+                  showLabelWhileLoading={requestingDepositAddress}
+                  accent="send"
+                  data-testid="send-review-submit"
+                />
+              ) : (
+                <Button
+                  type={command ? 'submit' : 'button'}
+                  form={command ? formId : undefined}
+                  // The CTA names the consequence of a non-default choice, so a public send is never
+                  // confirmed by a button that reads like a private one.
+                  title={submitTitle}
+                  variant={ButtonVariant.Primary}
+                  accent="send"
+                  onClick={command ? undefined : onSubmit}
+                  // While 1Click makes the deposit address the label names that wait instead of the spinner,
+                  // which would hide the label.
+                  isLoading={
+                    (isSubmitting && !requestingDepositAddress) || (command && sendAdmission?.status === 'pending')
+                  }
+                  // Disabled rather than merely rejected on press: the reason is known
+                  // before the user reaches for the button, and letting them tap a live
+                  // CTA only to be refused reads as a wallet fault rather than a
+                  // deliberate refusal.
+                  disabled={submitDisabled}
+                  data-testid="send-review-submit"
+                  className="w-full max-w-none"
+                />
+              )}
             </div>
           }
         >
@@ -1897,12 +1963,31 @@ export const ReviewTransaction: React.FC = () => {
           <Hero
             data-testid="review-amount"
             className="mt-3"
-            visual={<TokenLogo faucetId={tokenId} size="2xl" />}
-            value={<TokenAmount amount={amount} symbol={tokenLabel} formatting="exact" />}
+            visual={
+              <span className="flex" data-carry-grow="">
+                <TokenLogo faucetId={tokenId} size="2xl" />
+              </span>
+            }
+            value={
+              <TokenAmount
+                amount={amount}
+                symbol={tokenLabel}
+                formatting="exact"
+                data-carry="amount"
+                data-carry-lead=""
+                data-carry-value={amount}
+              />
+            }
             subtitle={
               token?.scaleIsKnown && (
-                <span className="font-heading text-base leading-[22px] font-bold">
-                  <TokenUsdValue amount={amount} decimals={token.decimals} faucetId={token.id} symbol={token.name} />
+                <span data-carry="fiat">
+                  <TokenUsdValue
+                    amount={amount}
+                    decimals={token.decimals}
+                    faucetId={token.id}
+                    symbol={token.name}
+                    className="font-heading text-base leading-[22px] font-bold text-muted"
+                  />
                 </span>
               )
             }
@@ -1930,10 +2015,10 @@ export const ReviewTransaction: React.FC = () => {
                   <span data-testid="review-recipient-name" className="block font-semibold text-ink">
                     {verifiedName}
                   </span>
-                  {recipientAddress}
+                  {recipientAddressToggle}
                 </div>
               ) : (
-                recipientAddress
+                recipientAddressToggle
               )}
             </DetailRow>
             {/* A plain value with the network's mark, like every other row: a chip here read as a button. */}
@@ -1949,9 +2034,10 @@ export const ReviewTransaction: React.FC = () => {
               against — the same amount the amount step withheld from `Available`. Absent on a
               zero-fee chain and before discovery; see `useNetworkFeeEstimate`. */}
             {networkFee && !isUsdcxBurn && (
-              // "Max" in the label already says the fee is an upper bound; the receipt shows what was paid.
+              // A Miden send has one fee, so its row says just that; a bridge send names the network's, since its
+              // route takes fees of its own. The receipt shows what was paid.
               <DetailRow
-                label={t('networkFeeMax')}
+                label={t(isBridge ? 'networkFeeMax' : 'sendFee')}
                 token={
                   networkFeeDetails?.faucetId
                     ? { faucetId: networkFeeDetails.faucetId }
@@ -2062,13 +2148,14 @@ export const ReviewTransaction: React.FC = () => {
               </>
             ) : (
               // The transfer type and the expiration are the two choices a same-chain send offers;
-              // both fold under one row, whose summary line names them while it is closed.
+              // both fold under one row, whose summary names them while it is closed.
               <DetailDisclosure
                 title={t('advancedOptions')}
                 summary={t(transferType)}
                 summarySub={expirationLabel}
                 summaryPlacement="end"
                 summaryEmphasis={!sharePrivately}
+                travel
                 open={advancedOpen}
                 onOpenChange={setAdvancedOpen}
                 data-testid="review-advanced-options"
@@ -2081,21 +2168,25 @@ export const ReviewTransaction: React.FC = () => {
                   disabled={isSubmitting}
                   data-testid="review-row-transfer-type"
                 >
-                  {t(transferType)}
+                  <span data-travel="summary">{t(transferType)}</span>
                 </DetailRow>
+                {/* What happens once the expiry passes waits in the (i). */}
                 <DetailRow
                   ref={expirationRowRef}
                   label={t('expires')}
-                  action={{
-                    label: t('edit'),
-                    onClick: () => setShowCalendar(true),
-                    'aria-haspopup': 'dialog',
-                    disabled: isSubmitting,
-                    'data-testid': 'review-expiration-edit'
-                  }}
+                  info={
+                    comesBack ? (
+                      <InfoHint label={t('moreInfoAbout', { label: t('expires') })} data-testid="review-recall-note">
+                        {t('recallReturnsNote', { amount: `${amount} ${tokenLabel}` })}
+                      </InfoHint>
+                    ) : undefined
+                  }
+                  onClick={() => setShowCalendar(true)}
+                  aria-haspopup="dialog"
+                  disabled={isSubmitting}
                   data-testid="review-row-expiration"
                 >
-                  {expirationLabel}
+                  <span data-travel="summarySub">{expirationLabel}</span>
                 </DetailRow>
               </DetailDisclosure>
             )}
@@ -2130,16 +2221,6 @@ export const ReviewTransaction: React.FC = () => {
               {t('usdcxCircleWithdrawalNotice')}
             </p>
           )}
-          {/* The reassurance about an unclaimed payment is one caption under the card, not a paragraph
-            squeezed into the value column. */}
-          {!isBridge && (recallBlocks || (command && calendarTarget !== undefined)) ? (
-            <p
-              className="mt-3 px-4 text-base leading-[22px] font-semibold face-heading text-muted"
-              data-testid="review-recall-note"
-            >
-              {t('recallReturnsNote', { amount: `${amount} ${tokenLabel}` })}
-            </p>
-          ) : null}
         </ReviewLayout>
 
         {!isBridge && (

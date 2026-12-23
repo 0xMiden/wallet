@@ -13,6 +13,7 @@ import { DetailCardSurfaceContext } from './detail-card-surface';
 import { HeaderRule } from './HeaderRule';
 import { Pill } from './Pill';
 import { outlineSurfaceClassName } from './surfaces';
+import { useTravellingDisclosure } from './use-travelling-disclosure';
 
 /** `sans` (default) is Inter; `heading` sets the whole card in Nunito with semibold row labels. */
 export type DetailCardFace = 'sans' | 'heading';
@@ -22,6 +23,16 @@ const DetailCardFaceContext = createContext<DetailCardFace>('sans');
 function detailLabelWeightClass(face: DetailCardFace, isPlain: boolean): string | false {
   return face === 'heading' ? 'font-semibold' : isPlain && 'font-extrabold';
 }
+
+// A row on the bare page has no card for a pressed fill to sit in, so its label and chevron take the
+// accent while it is held; on a card the row keeps its pressed fill.
+// The rules sit on the pressed button, never on a `group-active` or `peer-active` child: the build's CSS
+// pass rewrites those selectors into ones that match nothing.
+const pressedTintClass =
+  'active:[&_[data-slot=label]]:text-accent-primary active:[&_[data-slot=chevron]]:stroke-accent-primary';
+// The row with an (i) is pressed only through the button beside its content, never through the (i).
+const coveredPressedTintClass =
+  'active:[&~[data-slot=label]]:text-accent-primary active:[&~*_[data-slot=chevron]]:stroke-accent-primary';
 
 export interface DetailRowAction {
   label: string;
@@ -58,6 +69,8 @@ export interface DetailRowProps {
   /**
    * Tapping the row opens something (a sheet that changes the value): the whole row is a `button`
    * with the tap haptic and a trailing chevron, like a `ListRow` that navigates. Never with `action`.
+   * With `info` the button covers the row under the (i), since one button cannot hold another; its
+   * test id is the row's plus `-open`.
    */
   onClick?: () => void;
   /** With `onClick`, for a row that opens a sheet or menu. */
@@ -90,6 +103,11 @@ export const DetailRow = React.forwardRef<HTMLElement, DetailRowProps>(function 
   const face = useContext(DetailCardFaceContext);
   const surface = useContext(DetailCardSurfaceContext);
   const isPlain = surface === 'plain';
+  const id = useId();
+  const labelId = `${id}-label`;
+  const valueId = `${id}-value`;
+  // The (i) stays its own button above the one that covers the row.
+  const covered = onClick !== undefined && info != null;
   const content = (
     <>
       <span
@@ -97,11 +115,12 @@ export const DetailRow = React.forwardRef<HTMLElement, DetailRowProps>(function 
         className={cn(
           'flex shrink-0 items-center gap-0.5 text-body-sm text-muted',
           !stacked && 'min-w-20',
-          detailLabelWeightClass(face, isPlain)
+          detailLabelWeightClass(face, isPlain),
+          'transition-colors'
         )}
       >
-        {label}
-        {info}
+        {covered ? <span id={labelId}>{label}</span> : label}
+        {covered ? <span className="relative z-10 -my-0.5 flex">{info}</span> : info}
         {badge != null && (
           // A box of its own with no leading, so the tag sets its height: an inherited line box grew the
           // 20px label line by a pixel under WebKit's metrics.
@@ -113,11 +132,8 @@ export const DetailRow = React.forwardRef<HTMLElement, DetailRowProps>(function 
       <div className={cn('flex min-w-0 flex-1 flex-col gap-1', stacked ? 'items-start' : 'items-end text-right')}>
         <div
           data-slot="value"
-          className={cn(
-            'flex max-w-full items-center gap-2 text-value',
-            isPlain ? 'text-pure-black dark:text-pure-white' : 'text-ink',
-            stacked && 'break-all'
-          )}
+          id={covered ? valueId : undefined}
+          className={cn('flex max-w-full items-center gap-2 text-value', 'text-ink', stacked && 'break-all')}
         >
           {token && <TokenLogo faucetId={token.faucetId} size="sm" className="shrink-0" />}
           {children}
@@ -134,9 +150,15 @@ export const DetailRow = React.forwardRef<HTMLElement, DetailRowProps>(function 
               {action.label}
             </Pill>
           )}
-          {onClick && <ChevronRightIcon aria-hidden="true" className="-mr-1 h-5 w-5 shrink-0 stroke-muted" />}
+          {onClick && (
+            <ChevronRightIcon
+              aria-hidden="true"
+              data-slot="chevron"
+              className="-mr-1 h-5 w-5 shrink-0 stroke-muted transition-colors"
+            />
+          )}
         </div>
-        {sub && <span className="text-caption text-muted">{sub}</span>}
+        {sub && <span className="text-caption-heading text-muted">{sub}</span>}
       </div>
     </>
   );
@@ -146,6 +168,34 @@ export const DetailRow = React.forwardRef<HTMLElement, DetailRowProps>(function 
     stacked ? 'flex-col' : 'items-start',
     className
   );
+
+  if (onClick && covered) {
+    return (
+      <div
+        ref={ref as React.Ref<HTMLDivElement>}
+        data-testid={dataTestId}
+        className={cn(classes, 'relative isolate', disabled && 'opacity-50')}
+      >
+        <button
+          type="button"
+          aria-labelledby={`${labelId} ${valueId}`}
+          aria-haspopup={ariaHasPopup}
+          disabled={disabled}
+          data-testid={dataTestId && `${dataTestId}-open`}
+          onClick={() => {
+            hapticLight();
+            onClick();
+          }}
+          className={cn(
+            'absolute inset-0 outline-none focus-visible:ring-2 focus-visible:ring-accent-primary focus-visible:ring-inset disabled:cursor-default',
+            isPlain ? !disabled && coveredPressedTintClass : 'active:[&~[data-slot=press]]:bg-fill-pressed'
+          )}
+        />
+        {!isPlain && <span aria-hidden="true" data-slot="press" className="absolute inset-0 -z-10 transition-colors" />}
+        {content}
+      </div>
+    );
+  }
 
   if (onClick) {
     return (
@@ -161,7 +211,8 @@ export const DetailRow = React.forwardRef<HTMLElement, DetailRowProps>(function 
         }}
         className={cn(
           classes,
-          'w-full text-left transition-colors active:bg-fill-pressed',
+          'w-full text-left transition-colors',
+          isPlain ? !disabled && pressedTintClass : 'active:bg-fill-pressed',
           'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-primary focus-visible:ring-inset',
           'disabled:cursor-default disabled:opacity-50 disabled:active:bg-transparent'
         )}
@@ -195,6 +246,12 @@ export interface DetailDisclosureProps {
   summaryPlacement?: 'below' | 'end';
   /** With `summaryPlacement="end"`: a muted line under the summary, like a row's `sub`. */
   summarySub?: React.ReactNode;
+  /**
+   * With `summaryPlacement="end"`, when the summary repeats values of the rows inside: they slide
+   * between the two places instead of vanishing from one and appearing in the other. Mark each row's
+   * copy with `<span data-travel="summary">` and `<span data-travel="summarySub">`.
+   */
+  travel?: boolean;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   /** The `DetailRow`s revealed when open. */
@@ -208,8 +265,104 @@ export interface DetailDisclosureProps {
  * with a chevron that turns, `aria-expanded` and `aria-controls` on the region it reveals, and the
  * hidden rows sliding open on the `reveal` preset (instant under reduced motion). The rows inside
  * keep the card's hairlines and gutter; the header's summary keeps the state visible while closed.
+ * With `travel` the summary's values slide into those rows instead (see `useTravellingDisclosure`).
  */
-export const DetailDisclosure: React.FC<DetailDisclosureProps> = ({
+export const DetailDisclosure: React.FC<DetailDisclosureProps> = ({ travel = false, ...props }) =>
+  travel ? <TravellingDetailDisclosure {...props} /> : <RevealDetailDisclosure {...props} />;
+
+const TravellingDetailDisclosure: React.FC<Omit<DetailDisclosureProps, 'travel'>> = ({
+  title,
+  summary,
+  summaryEmphasis = false,
+  summarySub,
+  open,
+  onOpenChange,
+  children,
+  className,
+  'data-testid': dataTestId
+}) => {
+  const regionId = useId();
+  const face = useContext(DetailCardFaceContext);
+  const isPlain = useContext(DetailCardSurfaceContext) === 'plain';
+  const { rootRef, headerRef, regionRef, chevronRef, phase } = useTravellingDisclosure(open);
+  const moving = phase === 'moving';
+  return (
+    <div
+      ref={rootRef}
+      data-testid={dataTestId}
+      data-open={open}
+      className={cn('relative', moving && '[&_[data-travel]]:invisible', className)}
+    >
+      <button
+        ref={headerRef}
+        type="button"
+        aria-expanded={open}
+        aria-controls={regionId}
+        data-testid={dataTestId && `${dataTestId}-toggle`}
+        onClick={() => {
+          hapticLight();
+          onOpenChange(!open);
+        }}
+        className={cn(
+          'flex w-full items-start gap-x-4 text-left transition-colors',
+          isPlain ? pressedTintClass : 'active:bg-fill-pressed',
+          isPlain ? 'px-0 py-4' : 'px-4 py-3',
+          'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-primary focus-visible:ring-inset'
+        )}
+      >
+        <span
+          data-slot="label"
+          className={cn('shrink-0 text-body-sm text-muted', detailLabelWeightClass(face, isPlain), 'transition-colors')}
+        >
+          {title}
+        </span>
+        <span
+          data-slot="summary"
+          data-testid={dataTestId && `${dataTestId}-summary`}
+          className="flex min-w-0 flex-1 flex-col items-end gap-1 text-right"
+        >
+          {phase !== 'open' && summary && (
+            <span
+              data-travel="summary"
+              className={cn('text-value', summaryEmphasis ? 'text-accent-tint-ink' : 'text-ink')}
+            >
+              {summary}
+            </span>
+          )}
+          {phase !== 'open' && summarySub && (
+            <span data-travel="summarySub" className="text-caption-heading text-muted">
+              {summarySub}
+            </span>
+          )}
+        </span>
+        <span ref={chevronRef} aria-hidden="true" className="-mr-1 shrink-0">
+          <ChevronDownIcon data-slot="chevron" className="h-5 w-5 stroke-muted transition-colors" />
+        </span>
+      </button>
+      {phase !== 'closed' && (
+        <div ref={regionRef} id={regionId} className={cn(moving && 'pointer-events-none overflow-hidden')}>
+          <div className="divide-y divide-hairline border-t border-hairline">{children}</div>
+        </div>
+      )}
+      {moving && (
+        <span aria-hidden="true" className="pointer-events-none absolute inset-0">
+          {summary && (
+            <span data-traveller="summary" className="absolute top-0 right-0 text-value whitespace-nowrap">
+              {summary}
+            </span>
+          )}
+          {summarySub && (
+            <span data-traveller="summarySub" className="absolute top-0 right-0 text-value whitespace-nowrap">
+              {summarySub}
+            </span>
+          )}
+        </span>
+      )}
+    </div>
+  );
+};
+
+const RevealDetailDisclosure: React.FC<Omit<DetailDisclosureProps, 'travel'>> = ({
   title,
   summary,
   summaryEmphasis = false,
@@ -239,7 +392,8 @@ export const DetailDisclosure: React.FC<DetailDisclosureProps> = ({
           onOpenChange(!open);
         }}
         className={cn(
-          'flex w-full gap-x-4 text-left transition-colors active:bg-fill-pressed',
+          'flex w-full gap-x-4 text-left transition-colors',
+          isPlain ? pressedTintClass : 'active:bg-fill-pressed',
           isPlain ? 'px-0 py-4' : 'px-4 py-3',
           atEnd ? 'items-start' : 'items-center',
           'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-primary focus-visible:ring-inset'
@@ -249,7 +403,11 @@ export const DetailDisclosure: React.FC<DetailDisclosureProps> = ({
           <>
             <span
               data-slot="label"
-              className={cn('shrink-0 text-body-sm text-muted', detailLabelWeightClass(face, isPlain))}
+              className={cn(
+                'shrink-0 text-body-sm text-muted',
+                detailLabelWeightClass(face, isPlain),
+                'transition-colors'
+              )}
             >
               {title}
             </span>
@@ -262,12 +420,15 @@ export const DetailDisclosure: React.FC<DetailDisclosureProps> = ({
                   {summary}
                 </span>
               )}
-              {!open && summarySub && <span className="text-caption text-muted">{summarySub}</span>}
+              {!open && summarySub && <span className="text-caption-heading text-muted">{summarySub}</span>}
             </span>
           </>
         ) : (
           <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-            <span data-slot="label" className={cn('text-label text-ink', detailLabelWeightClass(face, isPlain))}>
+            <span
+              data-slot="label"
+              className={cn('text-label text-ink', detailLabelWeightClass(face, isPlain), 'transition-colors')}
+            >
               {title}
             </span>
             {!open && summary && (
@@ -281,9 +442,10 @@ export const DetailDisclosure: React.FC<DetailDisclosureProps> = ({
           </span>
         )}
         <ChevronDownIcon
+          data-slot="chevron"
           aria-hidden="true"
           className={cn(
-            '-mr-1 h-5 w-5 shrink-0 stroke-muted transition-transform motion-reduce:transition-none',
+            '-mr-1 h-5 w-5 shrink-0 stroke-muted transition-[transform,stroke] motion-reduce:transition-none',
             open && 'rotate-180'
           )}
         />

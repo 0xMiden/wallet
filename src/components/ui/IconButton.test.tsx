@@ -131,8 +131,8 @@ describe('IconButton filled', () => {
   it('paints a pushed-page back button with text-back-glyph, not text-ink', () => {
     const { rerender } = render(<IconButton icon={IconName.ChevronLeft} appearance="back" label="Back" />);
     const button = screen.getByRole('button', { name: 'Back' });
-    expect(button).toHaveClass('bg-fill', 'h-11', 'w-11', 'text-back-glyph');
-    expect(button).not.toHaveClass('text-ink');
+    expect(button).toHaveClass('h-11', 'w-11', 'text-back-glyph');
+    expect(button).not.toHaveClass('text-ink', 'bg-fill');
     expect(screen.getByTestId('icon-chevron-left')).toHaveAttribute('data-size', 'md');
 
     rerender(<IconButton icon={IconName.ChevronLeft} appearance="back" label="Back" active />);

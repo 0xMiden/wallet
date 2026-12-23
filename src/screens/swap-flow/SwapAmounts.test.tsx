@@ -13,6 +13,8 @@ import { SendStepLayout } from 'screens/send-flow/SendStepLayout';
 
 import { SwapAmounts, SwapAmountsProps } from './SwapAmounts';
 
+// `var`: the platform is read while the modules load, before a `let` here would exist.
+var mockPlatform = { mobile: false };
 jest.mock('components/flow/useSlideOnReflow', () => ({ useSlideOnReflow: jest.fn() }));
 
 // --- i18n: echo the key back so we can assert against raw translation keys.
@@ -37,7 +39,7 @@ jest.mock('framer-motion', () => ({
         {children}
       </button>
     )),
-    span: React.forwardRef(({ children, initial, animate, transition, ...props }: any, ref: any) => (
+    span: React.forwardRef(({ children, initial, animate, transition, exit, layout, ...props }: any, ref: any) => (
       <span ref={ref} {...props}>
         {children}
       </span>
@@ -48,7 +50,9 @@ jest.mock('framer-motion', () => ({
       </div>
     ))
   },
-  useReducedMotion: () => false
+  useReducedMotion: () => false,
+  // The amount field's animated figure.
+  AnimatePresence: ({ children }: any) => <>{children}</>
 }));
 
 // --- Button: forward the props SwapAmounts sets so we can drive/assert the CTA.
@@ -104,6 +108,18 @@ jest.mock('components/AmountInput', () => ({
     const { AmountInput } = jest.requireActual<typeof import('components/AmountInput')>('components/AmountInput');
     return <AmountInput {...props} />;
   }
+}));
+let mockOnKeyboard = true;
+const mockKeyboardBar = jest.fn();
+jest.mock('lib/mobile/amount-keyboard-bar', () => ({
+  useAmountKeyboardBar: (...args: unknown[]) => {
+    mockKeyboardBar(...args);
+    return mockOnKeyboard;
+  }
+}));
+jest.mock('lib/platform', () => ({
+  ...jest.requireActual('lib/platform'),
+  isMobile: () => mockPlatform?.mobile ?? false
 }));
 jest.mock('../send-flow/SelectAmount', () => ({
   SelectAmount: (props: any) => {
@@ -542,6 +558,14 @@ describe('SwapAmounts', () => {
       expect(screen.queryByText('fetching price')).not.toBeInTheDocument();
     });
 
+    it('explains the receive target only once an amount to receive is typed', () => {
+      const { unmount } = renderComponent({ requestEdited: true, requestAmount: '' });
+      expect(screen.queryByTestId('swap-receive-target-note')).not.toBeInTheDocument();
+      unmount();
+      renderComponent({ requestEdited: true, requestAmount: '2' });
+      expect(screen.getByTestId('swap-receive-target-note')).toBeInTheDocument();
+    });
+
     it('renders a neutral status message when statusIsError is false', () => {
       renderComponent({ statusMessage: 'fetching price', statusIsError: false });
       const msg = screen.getByText('fetching price');
@@ -566,7 +590,7 @@ describe('SwapAmounts — CTA', () => {
   // hopped once.
   it("pins its CTA with the same footer a send step uses, so both flows' buttons line up", () => {
     renderComponent();
-    const swapFooter = screen.getAllByTestId('swap-review-submit').at(-1)!.parentElement;
+    const swapFooter = screen.getAllByTestId('swap-review-submit').at(-1)!.closest('[data-flow-footer]');
 
     render(
       <SendStepLayout tabRoot title="send" footer={<button>send cta</button>}>
@@ -589,7 +613,7 @@ describe('SwapAmounts — CTA', () => {
   // same reflow as the keyboard inset.
   it('drops to a 16px cushion while the navbar is hidden (keyboard up), and keeps the step cushion otherwise', () => {
     renderComponent();
-    const footer = screen.getAllByTestId('swap-review-submit').at(-1)!.parentElement!;
+    const footer = screen.getAllByTestId('swap-review-submit').at(-1)!.closest('[data-flow-footer]')!;
     expect(footer.className).toContain('pb-[calc(max(');
     expect(footer).toHaveAttribute('data-navbar-cushion', 'true');
 
@@ -661,3 +685,52 @@ describe('user-visible swap amount reports', () => {
 jest.mock('components/ui/AnimatedNumber', () => ({
   AnimatedNumber: ({ value }: { value: number }) => <span>{value}</span>
 }));
+
+describe('percentages of the You Pay balance', () => {
+  beforeEach(() => {
+    mockPlatform.mobile = true;
+    mockKeyboardBar.mockClear();
+  });
+  afterEach(() => {
+    mockPlatform.mobile = false;
+    mockOnKeyboard = true;
+  });
+
+  it('go on the iPhone keyboard and fill the amount to pay', () => {
+    const props = { onOfferAmountChange: jest.fn(), onRequestAmountChange: jest.fn() };
+    renderComponent({ offerBalance: 100, ...props });
+
+    const [, items, onTap] = mockKeyboardBar.mock.lastCall;
+    expect(items.map(({ id }: { id: string }) => id)).toEqual(['25', '50', '75', 'max']);
+    onTap('25');
+    expect(props.onOfferAmountChange).toHaveBeenCalledWith('25');
+    expect(props.onRequestAmountChange).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('amount-shortcuts')).not.toBeInTheDocument();
+  });
+
+  it('sit under the button where there is no native row', () => {
+    mockOnKeyboard = false;
+    const onOfferAmountChange = jest.fn();
+    renderComponent({ offerBalance: 100, onOfferAmountChange });
+    fireEvent.click(screen.getByTestId('swap-amount-50'));
+    expect(onOfferAmountChange).toHaveBeenCalledWith('50');
+  });
+
+  it('stay on the keyboard, off, for a token with no balance', () => {
+    const onOfferAmountChange = jest.fn();
+    renderComponent({ offerBalance: 0, onOfferAmountChange });
+    const [, items, onTap] = mockKeyboardBar.mock.lastCall;
+    expect(items.map(({ disabled }: { disabled: boolean }) => disabled)).toEqual([true, true, true, true]);
+    onTap('max');
+    expect(onOfferAmountChange).not.toHaveBeenCalled();
+  });
+
+  it('are off while the amount to pay is being worked out', () => {
+    const onOfferAmountChange = jest.fn();
+    renderComponent({ offerBalance: 100, onOfferAmountChange, offerLoading: true });
+    const [, items, onTap] = mockKeyboardBar.mock.lastCall;
+    expect(items[0].disabled).toBe(true);
+    onTap('max');
+    expect(onOfferAmountChange).not.toHaveBeenCalled();
+  });
+});

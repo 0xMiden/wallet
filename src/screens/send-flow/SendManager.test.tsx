@@ -3096,14 +3096,17 @@ describe('single sendable token default', () => {
     expect(screen.getByTestId('td-open')).toHaveTextContent('true');
   });
 
-  it.each([{ rows: [] }, { rows: [{ ...native, balance: 0 }] }, { rows: [native, other] }])(
-    'leaves no default for $rows',
-    ({ rows }) => {
-      useAllBalancesMock.mockReturnValue({ data: rows });
-      renderFlow();
-      expect(screen.getByTestId('sa-token')).toHaveTextContent('no-token');
-    }
-  );
+  it('starts on the network token when several can be sent', () => {
+    useAllBalancesMock.mockReturnValue({ data: [other, native] });
+    renderFlow();
+    expect(screen.getByTestId('sa-token-id')).toHaveTextContent(/^MIDEN-ID$/);
+  });
+
+  it.each([{ rows: [] }, { rows: [{ ...native, balance: 0 }] }])('leaves no default for $rows', ({ rows }) => {
+    useAllBalancesMock.mockReturnValue({ data: rows });
+    renderFlow();
+    expect(screen.getByTestId('sa-token')).toHaveTextContent('no-token');
+  });
 
   it('waits for balance loading and then selects from the resolved snapshot', () => {
     mockBalancesLoading = true;

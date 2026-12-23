@@ -30,6 +30,7 @@ class AppViewController: CAPBridgeViewController, UIGestureRecognizerDelegate {
         bridge?.registerPluginInstance(GuardianProbeHttpPlugin())
         bridge?.registerPluginInstance(UsdcxWithdrawalHttpPlugin())
         bridge?.registerPluginInstance(HighRefreshRatePlugin())
+        bridge?.registerPluginInstance(AmountKeyboardBarPlugin())
         bridge?.registerPluginInstance(UpdateAvailabilityPlugin())
         bridge?.registerPluginInstance(BreadConnectOpenerPlugin())
         bridge?.registerPluginInstance(MessengerSharePlugin())

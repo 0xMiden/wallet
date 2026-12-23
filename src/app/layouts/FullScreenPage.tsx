@@ -4,7 +4,7 @@ import { motion, TargetAndTransition, useIsPresent, useReducedMotion } from 'fra
 
 import { usePageMountedByReturn, usePageRevealedByLayer } from 'app/layouts/page-active';
 import { useHideHomeActionsWhileOpen } from 'app/layouts/useHideHomeActionsWhileOpen';
-import { usePreset } from 'lib/animation';
+import { pageDissolve, usePreset } from 'lib/animation';
 import { useHideNavbarWhileOpen } from 'lib/mobile/useHideNavbarWhileOpen';
 import { isReturningFromWebview } from 'lib/mobile/webview-state';
 import { isMobile } from 'lib/platform';
@@ -12,8 +12,12 @@ import { PropsWithChildren } from 'lib/props-with-children';
 
 export interface FullScreenPageProps extends PropsWithChildren {
   /** How the page arrives. Defaults to `defaultPageEntrance()`. */
-  entrance?: 'fade' | 'slide';
+  entrance?: PageEntrance;
 }
+
+/** `dissolve` is a pushed page that fades over the one beneath, which holds still, instead of sliding: for
+ *  a page that takes values of the one beneath with it (`useCarryPage`). It stacks and swipes back like `slide`. */
+export type PageEntrance = 'fade' | 'slide' | 'dissolve';
 
 /**
  * On mobile every page slides in (and out on back) unless it opts into a fade. Elsewhere a page
@@ -46,7 +50,8 @@ const FullScreenPage: FC<FullScreenPageProps> = ({ children, entrance = defaultP
   // `MobilePageLayers`. Any other page fades in on `fade`.
   const page = usePreset('page');
   const fade = usePreset('fade');
-  const motionPreset = slide ? page : fade;
+  const dissolve = { transition: pageDissolve };
+  const motionPreset = slide ? page : entrance === 'dissolve' && !reduce ? dissolve : fade;
   let initial: false | TargetAndTransition = false;
   switch (true) {
     case slide:

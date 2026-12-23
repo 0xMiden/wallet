@@ -1,20 +1,17 @@
-import React, { useCallback, useRef } from 'react';
+import React from 'react';
 
-import { AnimatePresence, motion } from 'framer-motion';
 import { useTranslation } from 'react-i18next';
 
+import { Icon, IconName } from 'app/icons/v2';
 import { Button } from 'components/ui/Button';
-import { ListGroup } from 'components/ui/ListGroup';
-import { ListRow } from 'components/ui/ListRow';
-import { radioGroupKeyTarget } from 'components/ui/radio-group-keys';
-import { usePreset } from 'lib/animation';
-import { hapticSelection } from 'lib/mobile/haptics';
+import { ChoiceCardGroup } from 'components/ui/ChoiceCard';
 import { Drawer, DrawerContent, DrawerFooter, DrawerHeader, DrawerTitle } from 'lib/ui/drawer';
 
 /** How the note that carries a send is stored on chain: hidden (the default) or readable by anyone. */
 export type TransferType = 'private' | 'public';
 
 const TRANSFER_TYPES: readonly TransferType[] = ['private', 'public'];
+const TYPE_ICONS: Record<TransferType, IconName> = { private: IconName.Lock, public: IconName.Globe };
 
 /**
  * The flow that opens the sheet. `send` chooses the type of a transfer note. `swap` chooses the type of a swap
@@ -27,10 +24,10 @@ interface VariantCopy {
   titleKey: string;
   screenKey: string;
   accent: 'send' | 'swap';
-  /** The line under each choice, or undefined when the choice has no line. */
-  subtitleKey: (type: TransferType) => string | undefined;
-  /** True when the public consequence shows under the group while Public is the choice. */
-  publicHelp: boolean;
+  /** The line under each choice: who can see what. */
+  subtitleKeys: Record<TransferType, string>;
+  /** One line under both choices, for what holds whichever is picked. */
+  noteKey?: string;
 }
 
 const VARIANT_COPY: Record<TransferTypeDrawerVariant, VariantCopy> = {
@@ -38,15 +35,14 @@ const VARIANT_COPY: Record<TransferTypeDrawerVariant, VariantCopy> = {
     titleKey: 'transferType',
     screenKey: 'transfer-type',
     accent: 'send',
-    subtitleKey: () => undefined,
-    publicHelp: true
+    subtitleKeys: { private: 'privateTransferHelp', public: 'publicTransferHelp' },
+    noteKey: 'senderAddressPublicNote'
   },
   swap: {
     titleKey: 'swapOrderType',
     screenKey: 'swap-order-type',
     accent: 'swap',
-    subtitleKey: type => (type === 'private' ? 'swapOrderTypePrivateHelp' : 'swapOrderTypePublicHelp'),
-    publicHelp: false
+    subtitleKeys: { private: 'swapOrderTypePrivateHelp', public: 'swapOrderTypePublicHelp' }
   }
 };
 
@@ -63,10 +59,9 @@ export interface TransferTypeDrawerProps {
 
 /**
  * The review page's "Transfer type" sheet: one choice between a private and a public note. The
- * choice applies as it is tapped (the row behind the sheet updates at once) and Done only closes;
- * what a public note reveals is spelled out under the group while Public is the choice, since that
- * is the one consequence worth reading before sending. The swap review opens the same sheet as its
- * "Order type" choice (`variant="swap"`), where each choice has its own line that tells who sees the order.
+ * choice applies as it is tapped (the row behind the sheet updates at once) and Done only closes.
+ * Two tiles side by side, each with a line that says who can see what, so both consequences are read
+ * before the pick. The swap review opens the same sheet as its "Order type" choice (`variant="swap"`).
  */
 export const TransferTypeDrawer: React.FC<TransferTypeDrawerProps> = ({
   open,
@@ -78,31 +73,6 @@ export const TransferTypeDrawer: React.FC<TransferTypeDrawerProps> = ({
 }) => {
   const { t } = useTranslation();
   const copy = VARIANT_COPY[variant];
-  const reveal = usePreset('reveal');
-  const rowsRef = useRef<Array<HTMLButtonElement | null>>([]);
-
-  const select = useCallback(
-    (next: TransferType) => {
-      if (next === value) return;
-      hapticSelection();
-      onChange(next);
-    },
-    [onChange, value]
-  );
-
-  // A radiogroup: arrows, Home and End move focus and the choice together (the choice has no
-  // side effect beyond the sheet, so selection may follow focus).
-  const handleKeyDown = useCallback(
-    (event: React.KeyboardEvent<HTMLButtonElement>, index: number) => {
-      const target = radioGroupKeyTarget(event.key, TRANSFER_TYPES.length, index);
-      if (target === null) return;
-      event.preventDefault();
-      rowsRef.current[target]?.focus();
-      const next = TRANSFER_TYPES[target];
-      if (next !== undefined) select(next);
-    },
-    [select]
-  );
 
   return (
     <Drawer open={open} onOpenChange={onOpenChange} screenKey={copy.screenKey} anchorRef={anchorRef}>
@@ -113,43 +83,25 @@ export const TransferTypeDrawer: React.FC<TransferTypeDrawerProps> = ({
               <DrawerTitle>{t(copy.titleKey)}</DrawerTitle>
             </DrawerHeader>
             <div className="px-4 pt-2">
-              <div role="radiogroup" aria-label={t(copy.titleKey)}>
-                <ListGroup>
-                  {TRANSFER_TYPES.map((type, index) => {
-                    const selected = type === value;
-                    const subtitleKey = copy.subtitleKey(type);
-                    return (
-                      <ListRow
-                        key={type}
-                        ref={node => {
-                          rowsRef.current[index] = node;
-                        }}
-                        radio
-                        checked={selected}
-                        tabIndex={selected ? 0 : -1}
-                        onKeyDown={event => handleKeyDown(event, index)}
-                        // The pick buzzes itself, and only when it changes: see `select`.
-                        haptic={false}
-                        onClick={() => select(type)}
-                        title={t(type)}
-                        subtitle={subtitleKey === undefined ? undefined : t(subtitleKey)}
-                        value={type === 'private' ? t('default') : undefined}
-                        data-testid={`transfer-type-${type}`}
-                      />
-                    );
-                  })}
-                </ListGroup>
-              </div>
-              <AnimatePresence initial={false}>
-                {copy.publicHelp && value === 'public' && (
-                  <motion.div key="public-help" className="overflow-hidden" {...reveal}>
-                    <div className="flex flex-col gap-2 px-1 pt-3" data-testid="transfer-type-public-help">
-                      <p className="text-caption text-ink">{t('publicTransferHelp')}</p>
-                      <p className="text-caption text-muted">{t('senderAddressPublicNote')}</p>
-                    </div>
-                  </motion.div>
-                )}
-              </AnimatePresence>
+              <ChoiceCardGroup
+                layout="tiles"
+                accent={copy.accent}
+                aria-label={t(copy.titleKey)}
+                value={value}
+                onChange={onChange}
+                items={TRANSFER_TYPES.map(type => ({
+                  id: type,
+                  title: t(type),
+                  subtitle: t(copy.subtitleKeys[type]),
+                  leading: <Icon name={TYPE_ICONS[type]} size="sm" fill="currentColor" />,
+                  'data-testid': `transfer-type-${type}`
+                }))}
+              />
+              {copy.noteKey && (
+                <p className="px-1 pt-3 text-center text-caption-heading text-muted" data-testid="transfer-type-note">
+                  {t(copy.noteKey)}
+                </p>
+              )}
             </div>
           </div>
           {/* The shared Button fires its own tap haptic. */}

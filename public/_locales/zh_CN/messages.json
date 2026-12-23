@@ -2918,6 +2918,15 @@
     "message": "输入金额",
     "englishSource": "Enter amount"
   },
+  "sendAmountAvailable": {
+    "message": "$amount$ 可用",
+    "englishSource": "$amount$ available",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
   "calculatingQuote": {
     "message": "计算中",
     "englishSource": "Calculating"
@@ -3182,8 +3191,8 @@
     "englishSource": "This pair can no longer be swapped. Go back and choose another token."
   },
   "swapBelowMinimum": {
-    "message": "请提供价值至少 1 美元的资产用于交换。",
-    "englishSource": "Offer at least $1 worth of assets to swap."
+    "message": "至少进行 1 美元的互换",
+    "englishSource": "Swap at least $1"
   },
   "swapMinimumPriceUnavailable": {
     "message": "美元价格暂不可用。请稍后再试。",
@@ -3276,10 +3285,6 @@
   "recent": {
     "message": "近期",
     "englishSource": "Recent"
-  },
-  "recentRecipientLastSent": {
-    "message": "上次发送",
-    "englishSource": "Last sent"
   },
   "recentRecipientSendCountOne": {
     "message": "之前 1 次发送",
@@ -5256,6 +5261,10 @@
     "message": "Network Fee",
     "englishSource": "Network Fee"
   },
+  "sendFee": {
+    "message": "手续费",
+    "englishSource": "Fee"
+  },
   "networkFeeMax": {
     "message": "最高网络手续费",
     "englishSource": "Max network fee"
@@ -5293,8 +5302,8 @@
     "englishSource": "The wallet could not read the network fee, so it did not sign this transaction. Nothing was sent. Try again in a moment."
   },
   "amountMustBeLessThanBalance": {
-    "message": "金额必须小于余额",
-    "englishSource": "Amount must be less than balance"
+    "message": "超过您的余额",
+    "englishSource": "More than your balance"
   },
   "autoConsumeSettings": {
     "message": "自动接受 USDCX 转账",
@@ -5500,6 +5509,18 @@
   "swipeToSwap": {
     "message": "滑动以兑换",
     "englishSource": "Swipe to swap"
+  },
+  "swipeToSend": {
+    "message": "滑动以发送",
+    "englishSource": "Swipe to send"
+  },
+  "swipeToSendPublicly": {
+    "message": "滑动以公开发送",
+    "englishSource": "Swipe to send publicly"
+  },
+  "showFullAddress": {
+    "message": "显示完整地址",
+    "englishSource": "Show full address"
   },
   "swapOrderCreatedHeadline": {
     "message": "兑换订单已创建",
@@ -6267,12 +6288,12 @@
     "englishSource": "Tomorrow"
   },
   "inAWeek": {
-    "message": "一周后",
-    "englishSource": "In a week"
+    "message": "7天后",
+    "englishSource": "In 7 days"
   },
   "in2Weeks": {
-    "message": "2周后",
-    "englishSource": "In 2 weeks"
+    "message": "14天后",
+    "englishSource": "In 14 days"
   },
   "never": {
     "message": "绝不",
@@ -9147,9 +9168,13 @@
     "message": "代币、金额和收款地址将在 Miden 上公开可见。",
     "englishSource": "The token, amount, and recipient address will be visible on Miden."
   },
+  "privateTransferHelp": {
+    "message": "代币、金额和收款人保持隐藏。",
+    "englishSource": "Token, amount and recipient stay hidden."
+  },
   "publicTransferHelp": {
-    "message": "任何人都可以在 Miden 上看到此次转账的代币、金额和收款地址。",
-    "englishSource": "Anyone can see this transfer's token, amount, and recipient address on Miden."
+    "message": "任何人都可以看到代币、金额和收款人。",
+    "englishSource": "Anyone can see the token, amount and recipient."
   },
   "senderAddressPublicNote": {
     "message": "无论哪种模式，您的发送地址都是公开的。",
@@ -10211,6 +10236,15 @@
   "nearIntentsNoLiquidity": {
     "message": "该金额的流动性不足。请尝试其他金额。",
     "englishSource": "Not enough liquidity for this amount. Try a different amount."
+  },
+  "balanceAvailable": {
+    "message": "$amount$ 可用",
+    "englishSource": "$amount$ available",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
   },
   "availableAmount": {
     "message": "可用：$amount$ $symbol$",

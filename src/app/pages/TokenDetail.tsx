@@ -654,7 +654,7 @@ const TokenDetail: FC<TokenDetailProps> = ({ tokenId }) => {
                   </Pill>
                 ) : undefined
               ) : scaleIsKnown && (quoteVisible || displayQuoteState === 'loading') ? (
-                <UsdAmount amount={fiatValue} animated grouping={false} />
+                <UsdAmount amount={fiatValue} animated grouping={false} className="font-medium" />
               ) : undefined
             }
           />

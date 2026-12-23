@@ -237,6 +237,13 @@ export const DefaultAnimationConfig = {
   presentExitPosition: PresentExitPosition
 };
 
+// Steps that swap where they stand, with no nudge: for a flow that carries its values across (`useCarryStep`).
+export const InPlaceAnimationConfig = {
+  ...DefaultAnimationConfig,
+  pushInitialPosition: FocusPosition,
+  pushBackInitialPosition: FocusPosition
+};
+
 // prefers-reduced-motion: the swap is instant (`resolvePageStepTransition`),
 // and no step is placed off its resting position.
 export const ReducedMotionAnimationConfig = {

@@ -12,22 +12,6 @@ jest.mock('react-i18next', () => ({
 
 jest.mock('lib/mobile/haptics', () => ({ hapticLight: jest.fn(), hapticSelection: jest.fn() }));
 
-// The public explanation slides open on the `reveal` preset; the test reads the DOM, not the motion.
-jest.mock('framer-motion', () => {
-  const React = jest.requireActual('react');
-  return {
-    AnimatePresence: ({ children }: { children: React.ReactNode }) => <>{children}</>,
-    motion: {
-      div: React.forwardRef(
-        ({ initial: _i, animate: _a, exit: _e, transition: _t, ...props }: any, ref: React.Ref<HTMLDivElement>) => (
-          <div ref={ref} {...props} />
-        )
-      )
-    },
-    useReducedMotion: () => false
-  };
-});
-
 // Stubs the accent through to a `data-accent` attribute (the SendAmount.test.tsx pattern) so
 // Done's flow colour is assertable without the real Button's cva class computation.
 jest.mock('components/ui/Button', () => ({
@@ -89,7 +73,6 @@ describe('TransferTypeDrawer', () => {
     const publicRow = screen.getByRole('radio', { name: /public/ });
     expect(privateRow).toHaveAttribute('aria-checked', 'true');
     expect(publicRow).toHaveAttribute('aria-checked', 'false');
-    expect(privateRow).toHaveTextContent('default');
     // One tab stop for the group, on the current choice.
     expect(privateRow).toHaveAttribute('tabindex', '0');
     expect(publicRow).toHaveAttribute('tabindex', '-1');
@@ -116,17 +99,11 @@ describe('TransferTypeDrawer', () => {
     expect(document.activeElement).toBe(screen.getByRole('radio', { name: /public/ }));
   });
 
-  it('explains what a public note reveals only while Public is the choice', () => {
-    renderDrawer('private');
-    expect(screen.queryByTestId('transfer-type-public-help')).not.toBeInTheDocument();
-  });
-
-  it('spells out the public consequence and the sender note under the group for Public', () => {
-    renderDrawer('public');
-    expect(screen.getByRole('radio', { name: /public/ })).toHaveAttribute('aria-checked', 'true');
-    const help = screen.getByTestId('transfer-type-public-help');
-    expect(help).toHaveTextContent('publicTransferHelp');
-    expect(help).toHaveTextContent('senderAddressPublicNote');
+  it.each(['private', 'public'] as const)('says who sees what under both choices while %s is picked', value => {
+    renderDrawer(value);
+    expect(screen.getByRole('radio', { name: 'private' })).toHaveTextContent('privateTransferHelp');
+    expect(screen.getByRole('radio', { name: 'public' })).toHaveTextContent('publicTransferHelp');
+    expect(screen.getByTestId('transfer-type-note')).toHaveTextContent('senderAddressPublicNote');
   });
 
   it('closes on Done, in the send flow colour, without changing the choice', () => {
@@ -164,13 +141,12 @@ describe('TransferTypeDrawer swap variant', () => {
     const privateRow = screen.getByRole('radio', { name: /private/ });
     expect(privateRow).toHaveAttribute('aria-checked', 'true');
     expect(privateRow).toHaveTextContent('swapOrderTypePrivateHelp');
-    expect(privateRow).toHaveTextContent('default');
     expect(screen.getByRole('radio', { name: /public/ })).toHaveTextContent('swapOrderTypePublicHelp');
   });
 
-  it('keeps the send transfer help out of the swap sheet when Public is the choice', () => {
+  it('keeps the sender address note out of the swap sheet', () => {
     renderSwap('public');
-    expect(screen.queryByTestId('transfer-type-public-help')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('transfer-type-note')).not.toBeInTheDocument();
   });
 
   it('reports the pick and closes on Done in the swap flow colour', () => {

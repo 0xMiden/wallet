@@ -2918,6 +2918,15 @@
     "message": "Enter amount",
     "englishSource": "Enter amount"
   },
+  "sendAmountAvailable": {
+    "message": "$amount$ available",
+    "englishSource": "$amount$ available",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
   "calculatingQuote": {
     "message": "Calculating",
     "englishSource": "Calculating"
@@ -3182,8 +3191,8 @@
     "englishSource": "This pair can no longer be swapped. Go back and choose another token."
   },
   "swapBelowMinimum": {
-    "message": "Offer at least $1 worth of assets to swap.",
-    "englishSource": "Offer at least $1 worth of assets to swap."
+    "message": "Swap at least $1",
+    "englishSource": "Swap at least $1"
   },
   "swapMinimumPriceUnavailable": {
     "message": "The USD price is unavailable. Try again shortly.",
@@ -3276,10 +3285,6 @@
   "recent": {
     "message": "Recent",
     "englishSource": "Recent"
-  },
-  "recentRecipientLastSent": {
-    "message": "Last sent",
-    "englishSource": "Last sent"
   },
   "recentRecipientSendCountOne": {
     "message": "1 previous send",
@@ -5256,6 +5261,10 @@
     "message": "Network Fee",
     "englishSource": "Network Fee"
   },
+  "sendFee": {
+    "message": "Fee",
+    "englishSource": "Fee"
+  },
   "networkFeeMax": {
     "message": "Max network fee",
     "englishSource": "Max network fee"
@@ -5293,8 +5302,8 @@
     "englishSource": "The wallet could not read the network fee, so it did not sign this transaction. Nothing was sent. Try again in a moment."
   },
   "amountMustBeLessThanBalance": {
-    "message": "Amount must be less than balance",
-    "englishSource": "Amount must be less than balance"
+    "message": "More than your balance",
+    "englishSource": "More than your balance"
   },
   "autoConsumeSettings": {
     "message": "Auto-accept USDCX transfers",
@@ -5500,6 +5509,18 @@
   "swipeToSwap": {
     "message": "Swipe to swap",
     "englishSource": "Swipe to swap"
+  },
+  "swipeToSend": {
+    "message": "Swipe to send",
+    "englishSource": "Swipe to send"
+  },
+  "swipeToSendPublicly": {
+    "message": "Swipe to send publicly",
+    "englishSource": "Swipe to send publicly"
+  },
+  "showFullAddress": {
+    "message": "Show full address",
+    "englishSource": "Show full address"
   },
   "swapOrderCreatedHeadline": {
     "message": "Swap order created",
@@ -6267,12 +6288,12 @@
     "englishSource": "Tomorrow"
   },
   "inAWeek": {
-    "message": "In a week",
-    "englishSource": "In a week"
+    "message": "In 7 days",
+    "englishSource": "In 7 days"
   },
   "in2Weeks": {
-    "message": "In 2 weeks",
-    "englishSource": "In 2 weeks"
+    "message": "In 14 days",
+    "englishSource": "In 14 days"
   },
   "never": {
     "message": "Never",
@@ -9147,9 +9168,13 @@
     "message": "The token, amount, and recipient address will be visible on Miden.",
     "englishSource": "The token, amount, and recipient address will be visible on Miden."
   },
+  "privateTransferHelp": {
+    "message": "Token, amount and recipient stay hidden.",
+    "englishSource": "Token, amount and recipient stay hidden."
+  },
   "publicTransferHelp": {
-    "message": "Anyone can see this transfer's token, amount, and recipient address on Miden.",
-    "englishSource": "Anyone can see this transfer's token, amount, and recipient address on Miden."
+    "message": "Anyone can see the token, amount and recipient.",
+    "englishSource": "Anyone can see the token, amount and recipient."
   },
   "senderAddressPublicNote": {
     "message": "Your sender address is public in both modes.",
@@ -10211,6 +10236,15 @@
   "nearIntentsNoLiquidity": {
     "message": "Not enough liquidity for this amount. Try a different amount.",
     "englishSource": "Not enough liquidity for this amount. Try a different amount."
+  },
+  "balanceAvailable": {
+    "message": "$amount$ available",
+    "englishSource": "$amount$ available",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
   },
   "availableAmount": {
     "message": "Available: $amount$ $symbol$",

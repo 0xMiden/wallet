@@ -1,4 +1,4 @@
-import React, { ChangeEvent, useEffect, useId, useRef } from 'react';
+import React, { ChangeEvent, useEffect, useId, useLayoutEffect, useRef } from 'react';
 
 import clsx from 'clsx';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
@@ -10,7 +10,9 @@ import { Icon, IconName } from 'app/icons/v2';
 import { Button, ButtonVariant } from 'components/Button';
 import { ContactAvatar } from 'components/contacts/ContactAvatar';
 import { ClearFieldButton, Pill } from 'components/ui';
+import { cancelSpring, durations, easings, playSpring, resolveTransition, springs } from 'lib/animation';
 import { hapticLight } from 'lib/mobile/haptics';
+import { isMobile } from 'lib/platform';
 import type { UiEvidenceInput } from 'lib/telemetry/ui-producer-diagnostics';
 import { useUserVisibleError } from 'lib/telemetry/use-user-visible-error';
 import { isUserErrorId } from 'lib/telemetry/user-visible-error-contract';
@@ -42,11 +44,6 @@ function recentAvatarNetwork(chain: AddressChain): 'miden' | 'ethereum' | undefi
 function recentRecipientAriaLabel(parts: Array<string | undefined>): string {
   return parts.filter(Boolean).join(', ');
 }
-
-// One easing for everything that reacts to the address changing, so the field
-// growing, the pills swapping and the chips arriving read as one movement.
-const EASE = [0.32, 0.72, 0, 1] as const;
-const DURATION = 0.28;
 
 export interface SelectRecipientProps {
   embedded?: boolean;
@@ -149,19 +146,20 @@ export const SelectRecipient: React.FC<SelectRecipientProps> = ({
     );
     return () => blink.cancel();
   }, [idleCaret, reduceMotion]);
-  const transition = reduceMotion ? { duration: 0 } : { duration: DURATION, ease: EASE };
-  // Collapses/expands a block's height so the content under it slides instead of jumping.
+  // Picking or clearing a recipient changes the field, the pills and the recents at once, so every
+  // height moves on one spring and the pill sets cross-fade inside it.
+  const move = resolveTransition(reduceMotion, springs.standard);
   const reveal = {
     initial: { opacity: 0, height: 0 },
     animate: { opacity: 1, height: 'auto' },
     exit: { opacity: 0, height: 0 },
-    transition
+    transition: move
   };
-  // Pill set swap: a quick fade out, then the next set fades in.
   const pillSwap = {
-    initial: { opacity: 0, y: 4 },
-    animate: { opacity: 1, y: 0, transition: reduceMotion ? { duration: 0 } : { duration: 0.2, ease: EASE } },
-    exit: { opacity: 0, y: -4, transition: reduceMotion ? { duration: 0 } : { duration: 0.14, ease: EASE } }
+    initial: { opacity: 0 },
+    animate: { opacity: 1 },
+    exit: { opacity: 0 },
+    transition: resolveTransition(reduceMotion, { duration: durations.fast, ease: easings.standard })
   };
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const addressId = useId();
@@ -185,8 +183,6 @@ export const SelectRecipient: React.FC<SelectRecipientProps> = ({
   // The badge of a recent recipient: how many sends went to the address before.
   const sendCountLabel = (count: number): string =>
     count === 1 ? t('recentRecipientSendCountOne') : t('recentRecipientSendCountPlural', { sends: String(count) });
-  // Only a recipient with at least one non-failed send can be marked "Last sent".
-  const lastSentIndex = recentRecipients.findIndex(recipient => recipient.sendCount > 0);
   // The second line of a recent recipient with no saved name: the network of the address.
   const recentNetworkLabel = (recipient: RecentRecipient): string => {
     switch (recipient.chain) {
@@ -209,23 +205,30 @@ export const SelectRecipient: React.FC<SelectRecipientProps> = ({
     textareaRef.current?.setAttribute('enterkeyhint', 'done');
   }, []);
 
-  // Auto-grow the borderless address field as it wraps across lines. Measuring needs height:auto,
-  // which would snap; so measure, put back the height the field is DRAWN at, force a reflow, then
-  // set the new height and let the CSS transition run. Restoring the last inline target instead
-  // snapped a keystroke that arrived while the previous grow was still animating.
-  useEffect(() => {
+  // Auto-grow the borderless address field as it wraps across lines, from the height it is DRAWN at, so
+  // a keystroke that lands mid-grow carries on from there. Before paint, so the new text never shows at
+  // the old height first.
+  const shownAddress = useRef(address);
+  useLayoutEffect(() => {
     const ta = textareaRef.current;
     if (!ta) return;
-    const drawn = ta.style.height ? getComputedStyle(ta).height : '';
+    const drawn = ta.style.height ? parseFloat(getComputedStyle(ta).height) : NaN;
+    cancelSpring(ta);
     ta.style.height = 'auto';
-    const next = `${ta.scrollHeight}px`;
-    if (!drawn || drawn === next) {
-      ta.style.height = next;
+    const next = ta.scrollHeight;
+    if (next === 0) {
+      ta.style.height = '';
       return;
     }
-    ta.style.height = drawn;
-    void ta.offsetHeight;
-    ta.style.height = next;
+    playSpring(ta, move, Number.isNaN(drawn) ? next : drawn, next, height => ({ height: `${height}px` }), 'px');
+    // A whole address arriving (picked, pasted, scanned) or going fades; typing does not.
+    const previous = shownAddress.current;
+    shownAddress.current = address;
+    if (!reduceMotion && Math.abs(address.length - previous.length) > 1 && (!address || !previous)) {
+      ta.animate?.([{ opacity: 0 }, { opacity: 1 }], { duration: durations.fast * 1000, easing: 'ease-out' });
+    }
+    // Only a new address moves the field.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [address]);
 
   return (
@@ -256,7 +259,7 @@ export const SelectRecipient: React.FC<SelectRecipientProps> = ({
             <span data-testid="send-recipient-avatar" className="flex shrink-0">
               <ContactAvatar address={resolvedAddress ?? address} name={recipientName} />
             </span>
-            <span data-testid="send-recipient-name" className="text-hero-name text-ink">
+            <span data-testid="send-recipient-name" data-carry="recipient" className="text-hero-name text-ink">
               {recipientName}
             </span>
           </div>
@@ -271,13 +274,13 @@ export const SelectRecipient: React.FC<SelectRecipientProps> = ({
             ref={textareaRef}
             id={embedded ? addressId : undefined}
             data-testid="send-recipient-input"
+            // The amount step's header shows the name when there is one, else this address shortened.
+            data-carry={showRecipientIdentity ? undefined : 'recipient'}
             rows={1}
             placeholder={addressPlaceholder}
             className={clsx(
               'font-heading min-w-0 flex-1 resize-none overflow-hidden bg-transparent outline-none',
-              'transition-[height] duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none',
-              // Below the tab title, never above it: 24px holds the placeholder to two lines on a
-              // 375pt phone, and a pasted address wraps to three.
+              // Below the tab title, never above it: 21px holds a pasted Miden address to two lines.
               // The Send page keeps its prompt while focused, the caret blinking before it.
               'wrap-break-word',
               embedded && 'focus:placeholder:text-transparent',
@@ -285,7 +288,7 @@ export const SelectRecipient: React.FC<SelectRecipientProps> = ({
                 ? 'text-body placeholder:text-muted'
                 : showRecipientIdentity
                   ? 'text-body-sm'
-                  : 'text-hero-name font-bold placeholder:text-muted/70',
+                  : 'text-entry-address placeholder:text-muted/70',
               'caret-accent-send',
               // While empty, the drawn caret leads the prompt: the prompt steps right of it and the
               // field's own caret hides under it.
@@ -315,7 +318,12 @@ export const SelectRecipient: React.FC<SelectRecipientProps> = ({
           )}
           {address !== '' && (
             <ClearFieldButton
-              onClear={() => clearFieldValue(textareaRef.current)}
+              // Clearing brings the recents back; on a phone the keyboard would come up over them.
+              onClear={() => {
+                clearFieldValue(textareaRef.current, { focus: !isMobile() });
+                // iOS can leave the field active after clearing and re-raise the keyboard over recents.
+                if (isMobile()) textareaRef.current?.blur();
+              }}
               // -my-2 keeps the 44px target inside the 28px line; a negative right margin would bleed past the pane gutter.
               className="-my-2 ml-1"
             />
@@ -349,12 +357,10 @@ export const SelectRecipient: React.FC<SelectRecipientProps> = ({
         />
       </div>
 
-      <div className={clsx('mt-4', recentRecipients.length > 0 ? 'pb-7' : 'pb-4')}>
-        {/* The pills swap as one set, never one by one: the current set fades
-            out, then the next fades in. Removing Paste/Scan while Address Book
-            slid over and relabelled itself raced three animations against
-            each other. */}
-        <AnimatePresence initial={false} mode="wait">
+      <div className={clsx('relative mt-4', recentRecipients.length > 0 ? 'pb-7' : 'pb-4')}>
+        {/* The pills swap as one set, the old one fading out in place under the new, never one by one:
+            removing Paste/Scan while Address Book slid over and relabelled itself raced three animations. */}
+        <AnimatePresence initial={false} mode="popLayout">
           <motion.div
             key={pillSet}
             // The pills wrap onto a second line rather than scrolling sideways. A sideways
@@ -421,64 +427,41 @@ export const SelectRecipient: React.FC<SelectRecipientProps> = ({
             {...reveal}
           >
             <h2 className="text-title-section text-ink">{t('recent')}</h2>
-            <ul className="mt-2 flex flex-col overflow-hidden rounded-2xl bg-fill">
-              {recentRecipients.map((recipient, index) => {
-                const isLastSent = index === lastSentIndex;
+            <ul className="mt-2 flex flex-col">
+              {recentRecipients.map(recipient => {
                 const primaryLabel = recipient.name ?? truncateAddress(recipient.address);
                 const secondaryLabel = recipient.name
                   ? truncateAddress(recipient.address)
                   : recentNetworkLabel(recipient);
                 const sendCountText = recipient.sendCount > 0 ? sendCountLabel(recipient.sendCount) : undefined;
-                const accessibleLabel = recentRecipientAriaLabel([
-                  primaryLabel,
-                  isLastSent ? t('recentRecipientLastSent') : undefined,
-                  secondaryLabel,
-                  sendCountText
-                ]);
 
                 return (
                   <li key={recipient.address}>
                     <button
                       type="button"
                       data-testid="send-recent-recipient"
-                      aria-label={accessibleLabel}
+                      aria-label={recentRecipientAriaLabel([primaryLabel, secondaryLabel, sendCountText])}
                       onClick={() => {
                         hapticLight();
                         onSelectRecent?.(recipient);
                       }}
-                      className={clsx(
-                        'flex w-full items-center gap-3 px-4 py-3.5 text-left transition-colors active:bg-fill-pressed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-send focus-visible:ring-inset',
-                        index > 0 && 'border-t border-hairline'
-                      )}
+                      className="flex w-full items-center gap-3.5 rounded-2xl py-2.5 text-left transition-opacity active:opacity-70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-send focus-visible:ring-inset"
                     >
                       <ContactAvatar
                         address={recipient.address}
                         name={recipient.name}
                         network={recentAvatarNetwork(recipient.chain)}
+                        size="lg"
                       />
-                      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                        <span className="flex min-w-0 items-center gap-1.5">
-                          <span className="truncate text-row-title text-ink">{primaryLabel}</span>
-                          {/* Only the newest recipient with a counted send gets the "Last sent" tag. */}
-                          {isLastSent && (
-                            <Pill size="tag" tone="selected" className="shrink-0" data-testid="send-recent-last-sent">
-                              {t('recentRecipientLastSent')}
-                            </Pill>
-                          )}
-                        </span>
-                        {/* The address once: with no saved name the line above already shows it, so
-                            this line names the network instead. */}
-                        <span className="flex min-w-0 items-center justify-between gap-2">
-                          <span className="truncate text-caption text-muted">{secondaryLabel}</span>
+                      <span className="flex min-w-0 flex-1 flex-col">
+                        <span className="truncate text-row-title font-extrabold text-ink">{primaryLabel}</span>
+                        <span className="truncate text-body-sm font-semibold text-muted">
+                          <span>{secondaryLabel}</span>
                           {sendCountText && (
-                            <Pill
-                              size="xs"
-                              tone="page"
-                              className="ml-auto shrink-0 border-hairline text-muted"
-                              data-testid="send-recent-send-count"
-                            >
-                              {sendCountText}
-                            </Pill>
+                            <>
+                              {' · '}
+                              <span data-testid="send-recent-send-count">{sendCountText}</span>
+                            </>
                           )}
                         </span>
                       </span>

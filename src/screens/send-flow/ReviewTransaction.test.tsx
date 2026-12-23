@@ -338,6 +338,7 @@ jest.mock('components/ui/DetailCard', () => ({
   DetailRow: ({
     label,
     children,
+    info,
     token,
     action,
     sub,
@@ -349,6 +350,7 @@ jest.mock('components/ui/DetailCard', () => ({
   }: any) => (
     <div data-testid={testId ?? 'review-row'}>
       <span data-testid="row-label">{label}</span>
+      {info}
       {badge !== undefined && <span data-testid="row-badge">{badge}</span>}
       {children !== undefined && <span data-testid="row-children">{children}</span>}
       {token !== undefined && <span data-testid="row-token-logo" data-faucet-id={token.faucetId} />}
@@ -364,7 +366,13 @@ jest.mock('components/ui/DetailCard', () => ({
         </button>
       )}
       {onClick && (
-        <button type="button" data-testid="row-open" aria-haspopup={hasPopup} disabled={disabled} onClick={onClick}>
+        <button
+          type="button"
+          data-testid={`${testId}-open`}
+          aria-haspopup={hasPopup}
+          disabled={disabled}
+          onClick={onClick}
+        >
           open
         </button>
       )}
@@ -418,6 +426,27 @@ jest.mock('components/Button', () => ({
     return (
       <button type="button" data-accent={accent} {...rest}>
         {title}
+      </button>
+    );
+  }
+}));
+
+// The review confirms with a swipe; a keyboard press on the real control confirms too. Here it is a plain
+// button so a click stands for the completed swipe.
+jest.mock('components/ui/SwipeToConfirm', () => ({
+  SwipeToConfirm: ({ label, onConfirm, disabled, loading, showLabelWhileLoading, accent, ...rest }: any) => {
+    if (rest['data-testid'] === 'send-review-submit') mockReviewSubmit = onConfirm;
+    return (
+      <button
+        type="button"
+        data-accent={accent}
+        data-loading={loading ? 'true' : 'false'}
+        data-show-label-while-loading={showLabelWhileLoading ? 'true' : 'false'}
+        disabled={disabled}
+        onClick={onConfirm}
+        {...rest}
+      >
+        {label}
       </button>
     );
   }
@@ -538,7 +567,8 @@ jest.mock('@capacitor/app', () => ({
 }));
 jest.mock('lib/mobile/useMobileBackHandler', () => ({
   useMobileBackHandler: (cb: () => boolean | void, deps: unknown[], options?: { overlay: boolean }) => {
-    mockMobileBackHandler = cb;
+    // The page's own handler: a closed popover registers in the overlay tier and passes the press on.
+    if (!options?.overlay) mockMobileBackHandler = cb;
     jest
       .requireActual<typeof import('lib/mobile/useMobileBackHandler')>('lib/mobile/useMobileBackHandler')
       .useMobileBackHandler(cb, deps, options);
@@ -785,6 +815,9 @@ const openAdvancedOptions = async () => {
   fireEvent.click(screen.getByTestId('review-advanced-options-toggle'));
   await flush();
 };
+/** The closed Advanced options summary names the window once the seeding effect has run. */
+const waitForExpirySeeded = () =>
+  waitFor(() => expect(screen.getByTestId('review-advanced-options-summary').textContent).toMatch(/ · In .+/));
 function deferred<T = unknown>() {
   let resolve!: (v?: T) => void;
   let reject!: (e?: unknown) => void;
@@ -1498,6 +1531,7 @@ describe('Command Send review controller', () => {
     expect(screen.getByTestId('saved-review-input')).toHaveTextContent('"kind":"never"');
     fireEvent.click(screen.getByRole('button', { name: 'Leave review' }));
     fireEvent.click(screen.getByRole('button', { name: 'Open review' }));
+    // Command keeps its button; only the standalone review confirms with a swipe.
     expect(screen.getByTestId('send-review-submit')).toHaveTextContent('sendPublicly');
     await openAdvancedOptions();
     expect(screen.queryByTestId('review-advanced-options-summary')).not.toBeInTheDocument();
@@ -1531,7 +1565,7 @@ describe('Command Send review controller', () => {
       openSession();
       dateTimeToRecallBlocksMock.mockClear().mockReturnValueOnce(42).mockReturnValue(20);
       await openAdvancedOptions();
-      fireEvent.click(screen.getByTestId('review-expiration-edit'));
+      fireEvent.click(screen.getByTestId('review-row-expiration-open'));
       expect(screen.getByTestId('recall-drawer')).toHaveAttribute('data-open', 'true');
       fireEvent.click(screen.getByTestId('recall-pick-calendar'));
       expect(screen.getByTestId('recall-drawer')).toHaveAttribute('data-open', 'false');
@@ -1578,7 +1612,7 @@ describe('Command Send review controller', () => {
       dateTimeToRecallBlocksMock.mockReturnValue(1);
       initiateMock.mockRejectedValueOnce(new CalendarRecallReviewRequiredError());
       await openAdvancedOptions();
-      fireEvent.click(screen.getByTestId('review-expiration-edit'));
+      fireEvent.click(screen.getByTestId('review-row-expiration-open'));
       fireEvent.click(screen.getByTestId('recall-pick-calendar'));
       fireEvent.click(screen.getByTestId('send-review-submit'));
 
@@ -1598,7 +1632,7 @@ describe('Command Send review controller', () => {
       mockWalletStoreState.assessSpendingLimit.mockReturnValueOnce(assessment.promise);
       openSession();
       await openAdvancedOptions();
-      fireEvent.click(screen.getByTestId('review-expiration-edit'));
+      fireEvent.click(screen.getByTestId('review-row-expiration-open'));
       fireEvent.click(screen.getByTestId('recall-pick-calendar'));
       expect(screen.getByTestId('send-review-submit')).toBeEnabled();
       fireEvent.click(screen.getByTestId('send-review-submit'));
@@ -1614,7 +1648,7 @@ describe('Command Send review controller', () => {
       expect(screen.getByTestId('saved-send-admission')).toBeEmptyDOMElement();
       expect(screen.getByTestId('review-error')).toHaveTextContent('recallTimeInPast');
       expect(screen.getByTestId('send-review-submit')).toBeDisabled();
-      fireEvent.click(screen.getByTestId('review-expiration-edit'));
+      fireEvent.click(screen.getByTestId('review-row-expiration-open'));
       fireEvent.click(screen.getByTestId('recall-pick-calendar'));
       expect(screen.getByTestId('send-review-submit')).toBeEnabled();
       fireEvent.click(screen.getByTestId('send-review-submit'));
@@ -1630,7 +1664,7 @@ describe('Command Send review controller', () => {
       jest.setSystemTime(new Date(2030, 0, 1, 12));
       openSession();
       await openAdvancedOptions();
-      fireEvent.click(screen.getByTestId('review-expiration-edit'));
+      fireEvent.click(screen.getByTestId('review-row-expiration-open'));
       expect(screen.getByTestId('recall-drawer')).toHaveAttribute('data-recall-time', '12:00');
       fireEvent.click(screen.getByTestId('recall-pick-same-preset'));
       expect(screen.getByTestId('saved-review-input')).toHaveTextContent('"kind":"calendar"');
@@ -1648,7 +1682,7 @@ describe('Command Send review controller', () => {
       mockWalletStoreState.assessSpendingLimit.mockResolvedValue(breachAssessment());
       openSession();
       await openAdvancedOptions();
-      fireEvent.click(screen.getByTestId('review-expiration-edit'));
+      fireEvent.click(screen.getByTestId('review-row-expiration-open'));
       fireEvent.click(screen.getByTestId('recall-pick-calendar'));
       fireEvent.click(screen.getByTestId('send-review-submit'));
       await waitFor(() => expect(screen.getByTestId('spending-limit-challenge')).toBeInTheDocument());
@@ -2198,30 +2232,39 @@ describe('ReviewTransaction — rendering', () => {
 
     // Seeding effect ran -> recallDate seeded -> capitalized relative
     // label + reclaim note both present.
-    // The reclaim reassurance is one caption under the card, not a note in the expiration row.
-    await waitFor(() => expect(screen.getByTestId('review-recall-note')).toBeInTheDocument());
-    expect(screen.getByTestId('review-recall-note').textContent).toBe('recallReturnsNote 5 MDN');
-    expect(screen.queryByTestId('row-note')).not.toBeInTheDocument();
     // Advanced options starts closed, its summary naming the default transfer type and the window.
+    await waitForExpirySeeded();
     expect(screen.getByTestId('review-advanced-options')).toHaveAttribute('data-open', 'false');
     expect(screen.getByTestId('review-advanced-options-summary').textContent).toMatch(/^private · In .+/);
     expect(screen.queryByTestId('review-row-expiration')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('review-row-transfer-type')).not.toBeInTheDocument();
     await openAdvancedOptions();
-    expect(screen.getByText(/^In .+/)).toBeInTheDocument();
-    expect(screen.getByTestId('row-open')).toBeInTheDocument();
+    expect(screen.getByTestId('review-row-transfer-type-open')).toBeInTheDocument();
+    // The whole expiry row opens its sheet, and what happens after it opens from the row's (i).
+    const expiration = within(screen.getByTestId('review-row-expiration'));
+    expect(expiration.getByTestId('row-label')).toHaveTextContent('expires');
+    expect(expiration.getByTestId('row-children').textContent).toMatch(/^In .+/);
+    expect(expiration.getByTestId('review-row-expiration-open')).toBeInTheDocument();
+    expect(screen.queryByText('recallReturnsNote 5 MDN')).not.toBeInTheDocument();
+    fireEvent.click(expiration.getByTestId('review-recall-note'));
+    expect(await screen.findByText('recallReturnsNote 5 MDN')).toBeInTheDocument();
     // Relative blocks-until-recall — no block height involved (#308).
     expect(dateTimeToRecallBlocksMock).toHaveBeenCalledWith(expect.any(Date));
   });
 
-  it('shows the full recipient address directly for addresses longer than 12 characters', async () => {
+  it('shows a shortened recipient address and the full address in a bubble on tap', async () => {
     const longRecipient = 'mtst1qp0abcdefghijklmnopqrstuvwxyz0123456789';
     setValidRoute();
     mockSearch = `amount=5&to=${longRecipient}&tokenId=${VALID_TOKEN.tokenId}`;
     render(<ReviewTransaction />);
     await flush();
     const addr = screen.getByTestId('review-recipient-address');
-    expect(addr).toHaveTextContent(longRecipient);
-    expect(addr.closest('button')).toBeNull();
+    expect(addr).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByTestId('review-recipient-address-bubble')).not.toBeInTheDocument();
+    fireEvent.click(addr);
+    await flush();
+    expect(addr).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByTestId('review-recipient-address-bubble')).toHaveTextContent(longRecipient);
   });
 
   it('renders with an undefined token when balances have not loaded (hero symbol empty)', async () => {
@@ -2270,8 +2313,8 @@ describe('ReviewTransaction — rendering', () => {
 
     expect(screen.getByTestId('recall-drawer').getAttribute('data-open')).toBe('false');
     await openAdvancedOptions();
-    expect(screen.getByTestId('review-expiration-edit')).toHaveAttribute('aria-haspopup', 'dialog');
-    fireEvent.click(screen.getByTestId('review-expiration-edit'));
+    expect(screen.getByTestId('review-row-expiration-open')).toHaveAttribute('aria-haspopup', 'dialog');
+    fireEvent.click(screen.getByTestId('review-row-expiration-open'));
     await flush();
     expect(screen.getByTestId('recall-drawer').getAttribute('data-open')).toBe('true');
   });
@@ -2289,7 +2332,7 @@ describe('ReviewTransaction — rendering', () => {
 
     expect(screen.getByTestId('review-advanced-options-summary').textContent).toBe(`private · ${expectedLabel}`);
     await openAdvancedOptions();
-    expect(screen.getByText(expectedLabel)).toBeInTheDocument();
+    expect(within(screen.getByTestId('review-row-expiration')).getByText(expectedLabel)).toBeInTheDocument();
     unmount();
   });
 
@@ -2549,7 +2592,7 @@ describe('ReviewTransaction — rendering', () => {
       setValidRoute(USDCX_FAUCET_ID_BECH32);
       render(<ReviewTransaction />);
       await flush();
-      await waitFor(() => expect(screen.getByTestId('review-recall-note')).toBeInTheDocument());
+      await waitForExpirySeeded();
       expect(screen.queryByTestId('redirect')).not.toBeInTheDocument();
       expect(screen.getByTestId('send-review-submit')).toBeEnabled();
       expect(screen.queryByTestId('review-held-notice')).not.toBeInTheDocument();
@@ -2677,7 +2720,7 @@ describe('ReviewTransaction — onSubmit', () => {
     render(<ReviewTransaction />);
     await flush();
     // Wait until the recall blocks have been seeded.
-    await waitFor(() => expect(screen.getByTestId('review-recall-note')).toBeInTheDocument());
+    await waitForExpirySeeded();
 
     await clickSubmit();
 
@@ -3175,7 +3218,7 @@ describe('ReviewTransaction — onSubmit', () => {
     isExtensionMock.mockReturnValue(true);
     render(<ReviewTransaction />);
     await flush();
-    await waitFor(() => expect(screen.getByTestId('review-recall-note')).toBeInTheDocument());
+    await waitForExpirySeeded();
 
     await clickSubmit();
 
@@ -3321,8 +3364,8 @@ describe('ReviewTransaction — transfer type', () => {
     expect(screen.getByTestId('transfer-type-drawer')).toHaveAttribute('data-value', 'private');
     await openAdvancedOptions();
     expect(screen.getByTestId('review-row-transfer-type')).toBeInTheDocument();
-    expect(screen.getByTestId('row-open')).toHaveAttribute('aria-haspopup', 'dialog');
-    fireEvent.click(screen.getByTestId('row-open'));
+    expect(screen.getByTestId('review-row-transfer-type-open')).toHaveAttribute('aria-haspopup', 'dialog');
+    fireEvent.click(screen.getByTestId('review-row-transfer-type-open'));
     await flush();
     expect(screen.getByTestId('transfer-type-drawer')).toHaveAttribute('data-open', 'true');
   });
@@ -3401,10 +3444,10 @@ describe('ReviewTransaction — transfer type', () => {
       fireEvent.click(screen.getByTestId('send-review-submit'));
     });
 
-    expect(screen.getByTestId('row-open')).toBeDisabled();
-    expect(screen.getByTestId('review-expiration-edit')).toBeDisabled();
-    fireEvent.click(screen.getByTestId('row-open'));
-    fireEvent.click(screen.getByTestId('review-expiration-edit'));
+    expect(screen.getByTestId('review-row-transfer-type-open')).toBeDisabled();
+    expect(screen.getByTestId('review-row-expiration-open')).toBeDisabled();
+    fireEvent.click(screen.getByTestId('review-row-transfer-type-open'));
+    fireEvent.click(screen.getByTestId('review-row-expiration-open'));
     await flush();
     expect(screen.getByTestId('transfer-type-drawer')).toHaveAttribute('data-open', 'false');
     expect(screen.getByTestId('recall-drawer')).toHaveAttribute('data-open', 'false');
@@ -4730,7 +4773,7 @@ describe('ReviewTransaction — Miden Name recipient', () => {
     resolveMidenNameMock.mockResolvedValue('mtst1alice');
     render(<ReviewTransaction />);
     await flush();
-    await waitFor(() => expect(screen.getByTestId('review-recall-note')).toBeInTheDocument());
+    await waitForExpirySeeded();
 
     await clickSubmit();
 
@@ -5118,7 +5161,7 @@ describe('ReviewTransaction - new recipient tag', () => {
     mockIsNewRecipient = true;
     render(<ReviewTransaction />);
     await flush();
-    await waitFor(() => expect(screen.getByTestId('review-recall-note')).toBeInTheDocument());
+    await waitForExpirySeeded();
 
     expect(screen.getByTestId('review-new-recipient')).toBeInTheDocument();
     expect(screen.getByTestId('send-review-submit')).toBeEnabled();
@@ -5338,6 +5381,31 @@ describe('ReviewTransaction — NEAR Intents', () => {
     });
     await flush();
     expect(navigateMock).toHaveBeenCalledWith('/generating-transaction/tx-near', 'replacestate');
+  });
+
+  it('keeps SwipeToConfirm label visible while 1Click creates a deposit address on mobile', async () => {
+    const prevMobile = mockIsMobile;
+    mockIsMobile = true;
+    try {
+      setNearIntentsRoute();
+      const pending = deferred<string>();
+      jest.mocked(startNearIntentsSend).mockReturnValue(pending.promise);
+      render(<ReviewTransaction />);
+      await flush();
+      expect(screen.getByTestId('send-review-submit')).toHaveTextContent('swipeToSend');
+
+      await clickSubmit();
+      expect(screen.getByTestId('send-review-submit')).toHaveTextContent('nearIntentsSendGeneratingDepositAddress');
+      expect(screen.getByTestId('send-review-submit')).toHaveAttribute('data-loading', 'true');
+      expect(screen.getByTestId('send-review-submit')).toHaveAttribute('data-show-label-while-loading', 'true');
+
+      await act(async () => {
+        pending.resolve('tx-near');
+      });
+      await flush();
+    } finally {
+      mockIsMobile = prevMobile;
+    }
   });
 
   it('aborts and marks stale a pending startNearIntentsSend on unmount and ignores superseded rejections', async () => {
@@ -5605,7 +5673,7 @@ describe('ReviewTransaction — NEAR Intents', () => {
     expect(navigateMock).not.toHaveBeenCalled();
   });
 
-  it('omits TokenLogo on standard networkFeeMax row until fee faucet ID resolves', async () => {
+  it('omits TokenLogo on the standard fee row until fee faucet ID resolves', async () => {
     mockNativeAssetSyncId = null;
     mockNetworkFeeDetailsOverride = {
       amount: 1230n,
@@ -5617,7 +5685,7 @@ describe('ReviewTransaction — NEAR Intents', () => {
     const { rerender } = render(<ReviewTransaction />);
     await flush();
 
-    const feeRow = screen.getByText('networkFeeMax').closest('[data-testid="review-row"]') as HTMLElement;
+    const feeRow = screen.getByText('sendFee').closest('[data-testid="review-row"]') as HTMLElement;
     expect(feeRow).toHaveTextContent('0.0013 MIDEN');
     expect(within(feeRow).queryByTestId('row-token-logo')).toBeNull();
 

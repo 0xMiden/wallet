@@ -1,14 +1,16 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 
+import clsx from 'clsx';
 import { AnimatePresence, motion } from 'framer-motion';
 import { useTranslation } from 'react-i18next';
 
 import { Icon, IconName } from 'app/icons/v2';
+import { usePageActive } from 'app/layouts/page-active';
 import { Button, ButtonVariant } from 'components/Button';
+import { ContactAvatar } from 'components/contacts/ContactAvatar';
 import { NetworkChip } from 'components/NetworkChip';
 import { TokenAmountInput } from 'components/TokenAmountInput';
 import { TokenLogo } from 'components/TokenLogo';
-import { TokenUsdValue } from 'components/TokenUsdValue';
 import { Card } from 'components/ui/Card';
 import { Notice } from 'components/ui/Notice';
 import { TokenAmount } from 'components/ui/TokenAmount';
@@ -16,7 +18,9 @@ import { useMotion } from 'lib/animation';
 import { durations } from 'lib/animation/durations';
 import { easings } from 'lib/animation/easings';
 import { balanceLowerBound } from 'lib/i18n/numbers';
+import { useAmountKeyboardBar } from 'lib/mobile/amount-keyboard-bar';
 import { hapticLight } from 'lib/mobile/haptics';
+import { isMobile } from 'lib/platform';
 import { midenTokenLabel } from 'lib/remote-config/token-labels';
 import { useBridgeConfigSnapshot } from 'lib/remote-config/use-feature-availability';
 import type { UiEvidenceInput } from 'lib/telemetry/ui-producer-diagnostics';
@@ -24,7 +28,7 @@ import { useUserVisibleError } from 'lib/telemetry/use-user-visible-error';
 import { isUserErrorId } from 'lib/telemetry/user-visible-error-contract';
 import { truncateAddress } from 'utils/string';
 
-import { AmountShortcuts } from './AmountShortcuts';
+import { AmountShortcuts, keyboardShortcutItems } from './AmountShortcuts';
 import { getSendNetwork, SendNetworkId } from './bridge-networks';
 import { SendStepLayout } from './SendStepLayout';
 import { UIToken } from './types';
@@ -58,9 +62,10 @@ export interface SendAmountProps {
 }
 
 /**
- * The send flow's amount step. The amount is the step's large input, under the
- * title like the recipient address. One card below it holds what the amount is
- * made of: the token (with its available balance and Max) and where it goes.
+ * The send flow's amount step. The header names the recipient in a pill ("To Maya", with the
+ * destination network); the amount is centred under it with the token pill and the available balance
+ * beneath. The percentage shortcuts sit under Continue, on top of the keyboard, whose own accessory
+ * bar the step hides on iOS.
  */
 export const SendAmount: React.FC<SendAmountProps> = ({
   embedded,
@@ -82,7 +87,7 @@ export const SendAmount: React.FC<SendAmountProps> = ({
   onBack,
   onConfirm
 }) => {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const [shortcutSelection, setShortcutSelection] = useState(0);
   // The field shows the keystroke at once. A later `amount` from the form replaces it,
   // including Max and a restored draft.
@@ -116,131 +121,183 @@ export const SendAmount: React.FC<SendAmountProps> = ({
 
   // An EVM network or a NEAR Intents chain (Solana, Bitcoin, NEAR). `NetworkLogo` finds each mark by its id.
   const bridgeNetwork = network && network !== 'miden' ? getSendNetwork(network) : undefined;
+  const pageActive = usePageActive();
+  // On iPhone the shortcuts are the keyboard's own accessory row (native), there only while it is up.
+  const shortcutItems =
+    token && !embedded && pageActive
+      ? keyboardShortcutItems(
+          token.balance,
+          token.decimals,
+          scaleIsKnown,
+          () => i18n.resolvedLanguage ?? i18n.language,
+          t('max')
+        )
+      : null;
+  const fieldRef = useRef<HTMLDivElement>(null);
+  const onKeyboard = useAmountKeyboardBar(
+    fieldRef,
+    shortcutItems?.map(item => ({
+      id: item.id,
+      label: item.label,
+      emphasis: item.id === 'max',
+      disabled: maxDisabled || item.disabled
+    })) ?? null,
+    id => {
+      const item = shortcutItems?.find(candidate => candidate.id === id);
+      if (!item || item.disabled || maxDisabled) return;
+      setShortcutSelection(selection => selection + 1);
+      onAmountChange(item.value);
+    }
+  );
+
+  const shortcuts = () =>
+    token && (
+      <AmountShortcuts
+        balance={token.balance}
+        decimals={token.decimals}
+        scaleIsKnown={scaleIsKnown}
+        onAmountChange={value => {
+          setShortcutSelection(selection => selection + 1);
+          onAmountChange(value);
+        }}
+        disabled={maxDisabled}
+        keepWhenEmpty={isMobile() && !embedded}
+        testIdPrefix="send-amount"
+        maxClassName="text-accent-tint-ink"
+      />
+    );
+
+  const recipientPill = (
+    <span
+      className="inline-flex max-w-full min-w-0 items-center gap-1.5 rounded-full border border-hairline py-1.5 pl-1.5 align-middle"
+      data-testid="send-amount-recipient-pill"
+    >
+      <span className="sr-only">{t('enterAmount')}</span>
+      <ContactAvatar address={recipientAddress} name={recipientName} size="sm" className="shrink-0" />
+      <span className="flex min-w-0 items-baseline gap-1.5">
+        <span className="shrink-0 font-heading text-base text-muted">{t('to')}</span>
+        <span
+          data-testid="send-amount-recipient"
+          data-carry="recipient"
+          className={clsx('min-w-0 truncate font-heading font-bold text-ink', recipientName ? 'text-lg' : 'text-base')}
+        >
+          {/* The front and the account-id end: the full truncated form does not fit beside the network. */}
+          {recipientName ?? truncateAddress(recipientAddress, false)}
+        </span>
+      </span>
+      <span aria-hidden="true" className="ml-1.5 h-5 w-px shrink-0 bg-hairline" />
+      {/* The outline is the pill; the chip's own fill would show as a second shape inside it. */}
+      {bridgeNetwork ? (
+        <NetworkChip
+          kind="ethereum"
+          network={bridgeNetwork.id}
+          label={bridgeNetwork.name}
+          className="shrink-0 bg-transparent pl-1"
+        />
+      ) : (
+        <NetworkChip kind="miden" label={t('miden')} className="shrink-0 bg-transparent pl-1" />
+      )}
+    </span>
+  );
 
   return (
     <SendStepLayout
       embedded={embedded}
-      title={t('enterAmount')}
+      title={embedded ? t('enterAmount') : recipientPill}
+      headerAlign="center"
+      headerRule={false}
       onBack={onBack}
       footer={
-        <Button
-          title={t('continue')}
-          variant={ButtonVariant.Primary}
-          accent="send"
-          onClick={onConfirm}
-          disabled={!canProceed}
-          data-testid="send-amount-confirm"
-          className="w-full max-w-none"
-        />
+        <div className="flex flex-col gap-3">
+          <Button
+            title={t('continue')}
+            variant={ButtonVariant.Primary}
+            accent="send"
+            onClick={onConfirm}
+            disabled={!canProceed}
+            data-testid="send-amount-confirm"
+            className="w-full max-w-none"
+          />
+          {!embedded && !onKeyboard && shortcuts()}
+        </div>
       }
     >
-      <TokenAmountInput
-        assetId={token?.id ?? ''}
-        symbol={token?.name ?? ''}
-        decimals={token?.decimals ?? 0}
-        decimalsLimit={token ? token.decimals : 6}
-        scaleIsKnown={!!token?.scaleIsKnown}
-        value={draft}
-        tokenIntentKey={shortcutSelection}
-        invalid={!!amountError}
-        error={amountError}
-        errorId={isUserErrorId(error) ? error : null}
-        errorDiagnostics={amountErrorDiagnostics}
-        showDivider={false}
-        data-testid="send-amount-input"
-        onValueChange={value => {
-          const next = value || '';
-          setDraft(next);
-          onAmountChange(next);
-        }}
-      />
-
-      {token && (
-        <AmountShortcuts
-          balance={token.balance}
-          decimals={token.decimals}
-          scaleIsKnown={scaleIsKnown}
-          onAmountChange={value => {
-            setShortcutSelection(selection => selection + 1);
-            onAmountChange(value);
+      <div ref={fieldRef} className="contents">
+        <TokenAmountInput
+          assetId={token?.id ?? ''}
+          symbol={token?.name ?? ''}
+          decimals={token?.decimals ?? 0}
+          decimalsLimit={token ? token.decimals : 6}
+          scaleIsKnown={!!token?.scaleIsKnown}
+          value={draft}
+          tokenIntentKey={shortcutSelection}
+          invalid={!!amountError}
+          error={amountError}
+          errorId={isUserErrorId(error) ? error : null}
+          errorDiagnostics={amountErrorDiagnostics}
+          showDivider={false}
+          align="center"
+          size="hero"
+          showUnitToggle={false}
+          prominentEstimate
+          placeholder="0"
+          className="mt-10"
+          data-testid="send-amount-input"
+          onValueChange={value => {
+            const next = value || '';
+            setDraft(next);
+            onAmountChange(next);
           }}
-          disabled={maxDisabled}
-          testIdPrefix="send-amount"
-          className="text-accent-send-ink"
         />
-      )}
+      </div>
 
-      <Card surface="outline" padding="none" className="mt-8">
-        <div className="flex items-center gap-3 px-4 py-3">
-          <button
-            ref={tokenAnchorRef}
-            type="button"
-            aria-haspopup={tokenAnchorRef ? 'dialog' : undefined}
-            data-testid="send-token-selector"
-            onClick={() => {
-              hapticLight();
-              onSelectToken();
-            }}
-            className="flex min-w-0 flex-1 items-center gap-3 text-left"
-          >
-            {token ? (
-              <TokenLogo faucetId={token.id} size="md" />
+      <div className="mt-6 flex flex-col items-center gap-3">
+        <button
+          ref={tokenAnchorRef}
+          type="button"
+          aria-haspopup={tokenAnchorRef ? 'dialog' : undefined}
+          data-testid="send-token-selector"
+          onClick={() => {
+            hapticLight();
+            onSelectToken();
+          }}
+          // An outline while there is a token to pick, filled once one is picked.
+          className={clsx(
+            'flex items-center gap-2 rounded-full border py-2 pr-4 pl-2',
+            token ? 'border-transparent bg-fill hover:bg-fill-pressed' : 'border-hairline hover:bg-fill'
+          )}
+        >
+          {token ? (
+            <TokenLogo faucetId={token.id} size="md" />
+          ) : (
+            <span className="h-9 w-9 shrink-0 rounded-full bg-fill" aria-hidden="true" />
+          )}
+          <span className="font-heading text-xl font-bold text-ink">
+            {token ? midenTokenLabel(bridgeConfig, token.id, token.name) : t('selectAToken')}
+          </span>
+          <Icon name={IconName.ChevronDown} size="xs" className="text-muted" fill="currentColor" />
+        </button>
+        {token && (
+          <span className="font-heading text-base font-bold text-muted" data-testid="send-amount-available">
+            {/* Keyed by token: a different token lands its balance, not a count from the last one. */}
+            {scaleIsKnown ? (
+              <TokenAmount
+                key={token.id}
+                amount={availableBalance}
+                minimumFractionDigits={4}
+                rounding="down"
+                renderText={text =>
+                  t('sendAmountAvailable', { amount: `${text} ${midenTokenLabel(bridgeConfig, token.id, token.name)}` })
+                }
+                animated
+              />
             ) : (
-              <span className="h-9 w-9 shrink-0 rounded-full bg-gray-100" aria-hidden="true" />
+              t('unknownTokenScale')
             )}
-            <span className="flex min-w-0 flex-col gap-0.5">
-              <span className="flex items-center gap-1 font-heading text-lg leading-tight font-bold text-ink">
-                {token ? midenTokenLabel(bridgeConfig, token.id, token.name) : t('selectAToken')}
-                <Icon name={IconName.ChevronDown} size="xs" className="text-accent-send" fill="currentColor" />
-              </span>
-              {token && (
-                <span className="text-sm text-muted" data-testid="send-amount-available">
-                  {/* Keyed by token: a different token lands its balance, not a count from the last one. */}
-                  {scaleIsKnown ? (
-                    <TokenAmount
-                      key={token.id}
-                      amount={availableBalance}
-                      prefix={`${t('available')} `}
-                      minimumFractionDigits={4}
-                      rounding="down"
-                      animated
-                    />
-                  ) : (
-                    t('unknownTokenScale')
-                  )}
-                  {scaleIsKnown && (
-                    <TokenUsdValue
-                      amount={availableBalance}
-                      faucetId={token.id}
-                      symbol={token.name}
-                      className="block text-caption text-muted"
-                    />
-                  )}
-                </span>
-              )}
-            </span>
-          </button>
-        </div>
-
-        {!embedded && <div className="mx-4 border-t border-rule-default" />}
-
-        {!embedded && (
-          <div className="flex items-center gap-3 px-4 py-3">
-            <span className="text-sm text-muted">{t('to')}</span>
-            <span
-              data-testid="send-amount-recipient"
-              className="min-w-0 flex-1 truncate font-heading text-base font-bold text-ink"
-            >
-              {recipientName ?? truncateAddress(recipientAddress)}
-            </span>
-            {bridgeNetwork ? (
-              <NetworkChip kind="ethereum" network={bridgeNetwork.id} label={bridgeNetwork.name} />
-            ) : (
-              <NetworkChip kind="miden" label={t('miden')} />
-            )}
-          </div>
+          </span>
         )}
-      </Card>
+        {embedded && <div className="w-full">{shortcuts()}</div>}
+      </div>
 
       {tokenHeld && (
         <Notice

@@ -30,7 +30,8 @@ it('puts back, title, actions and close in one 60px row', () => {
   expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Address Book');
   expect(header).toHaveTextContent('edit');
 
-  expect(screen.getByTestId('page-back')).toHaveClass('bg-fill', 'rounded-full');
+  expect(screen.getByTestId('page-back')).toHaveClass('border', 'border-hairline', 'rounded-full');
+  expect(screen.getByTestId('page-back')).not.toHaveClass('bg-fill');
   expect(screen.getByTestId('page-back')).toHaveClass('h-11', 'w-11');
 
   fireEvent.click(screen.getByTestId('page-back'));
@@ -48,7 +49,7 @@ it("insets the rule with the row: the caller's margin holds both", () => {
   expect(header).not.toHaveClass('px-4');
 });
 
-it('draws back as a 24px back-glyph arrow on a fill circle and close as a 24px ink glyph', () => {
+it('draws back as a 24px back-glyph arrow in an outlined circle and close as a 24px ink glyph', () => {
   const source = fs.readFileSync(path.join(__dirname, 'PageHeader.tsx'), 'utf8');
   expect(source).toContain('appearance="back"');
   expect(source).not.toContain('className="text-back-glyph"');
@@ -123,4 +124,11 @@ it('disables the back button and suppresses onBack when backDisabled is true', (
   expect(screen.getByTestId('page-back')).toBeEnabled();
   fireEvent.click(screen.getByTestId('page-back'));
   expect(onBack).toHaveBeenCalledTimes(1);
+});
+
+it('gives back and close the same width, so a centred title sits on the centre line', () => {
+  render(<PageHeader title="Review" align="center" onBack={jest.fn()} onClose={jest.fn()} />);
+  expect(screen.getByTestId('page-back')).toHaveClass('w-11');
+  expect(screen.getByTestId('page-close').parentElement).toHaveClass('w-11');
+  expect(screen.getByRole('heading', { level: 1 })).toHaveClass('line-clamp-2');
 });

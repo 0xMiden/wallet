@@ -35,6 +35,7 @@ export const KIND_ICONS: Record<GlyphKind, IconName> = {
 const GLYPH_SIZES: Record<ContactAvatarSize, string> = {
   sm: '[&>svg]:h-3 [&>svg]:w-3',
   md: '[&>svg]:h-4 [&>svg]:w-4',
+  lg: '[&>svg]:h-5 [&>svg]:w-5',
   xl: '[&>svg]:h-8 [&>svg]:w-8'
 };
 

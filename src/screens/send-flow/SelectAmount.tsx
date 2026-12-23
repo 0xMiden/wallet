@@ -41,16 +41,28 @@ export interface SelectAmountProps {
    * draws it elsewhere (the swap's fee notice sits under the token, with its own action).
    */
   hideErrorText?: boolean;
+  /** See `AmountInput`: the message takes the first line's place under the amount. */
+  errorInPlace?: boolean;
   /** Overrides the amount label (e.g. "Select Amount", "You Pay"). */
   label?: React.ReactNode;
   /** Overrides the Confirm button label in the page variant. */
   confirmTitle?: string;
   showNetworkPill?: boolean;
   showBalanceHelper?: boolean;
+  /** False says "200 available" with no token name, where the selector under it already names the token. */
+  showBalanceSymbol?: boolean;
+  /** See `AmountInput`: the lines close under the amount, the selector apart. */
+  groupLines?: boolean;
+  /** See `AmountInput`: the compact arrangement while the keyboard is up. */
+  tucked?: boolean;
+  /** See `TokenAmountInput`: no USD line for a token with no price. */
+  hideUnavailableUsd?: boolean;
   /** The USD value of the available balance, under the Available line. Defaults to true. */
   showBalanceFiat?: boolean;
   /** See `TokenAmountInput`: the amount's USD line in the helper's heading type, zero when empty. */
   prominentEstimate?: boolean;
+  /** False drops the token/USD switch beside the amount, where the token picker already names the token. */
+  showUnitToggle?: boolean;
   /** Show spendable-balance shortcuts on amount-entry fields that support them. */
   showAmountShortcuts?: boolean;
   children?: React.ReactNode;
@@ -89,6 +101,10 @@ export interface SelectAmountProps {
   /** Show a skeleton in place of the amount while it is being computed (e.g. the swap receive quote). */
   loading?: boolean;
   amountDisplayValue?: string;
+  /** The name the token's logo carries to the flow's next step under (`data-carry`). */
+  logoCarry?: string;
+  /** What an empty field shows. Defaults to `AmountInput`'s own. */
+  amountPlaceholder?: string;
   amountDecimalsLimit?: number;
   amountMaxLength?: number;
   /**
@@ -120,12 +136,18 @@ export const SelectAmount: React.FC<SelectAmountProps> = ({
   error,
   errorId,
   hideErrorText = false,
+  errorInPlace = false,
+  showBalanceSymbol = true,
+  groupLines = false,
+  tucked = false,
+  hideUnavailableUsd = false,
   label,
   confirmTitle,
   showNetworkPill = true,
   showBalanceHelper = true,
   showBalanceFiat = true,
   prominentEstimate = false,
+  showUnitToggle = true,
   showAmountShortcuts = false,
   children,
   onAmountChange,
@@ -141,6 +163,8 @@ export const SelectAmount: React.FC<SelectAmountProps> = ({
   title,
   loading,
   amountDisplayValue,
+  amountPlaceholder,
+  logoCarry,
   amountDecimalsLimit,
   amountMaxLength,
   pageInset = false,
@@ -184,16 +208,18 @@ export const SelectAmount: React.FC<SelectAmountProps> = ({
         onSelectToken();
       }}
       className={clsx(
-        'flex items-center gap-1.5 cursor-pointer rounded-full bg-input-bg',
+        'flex max-w-full items-center gap-1.5 cursor-pointer rounded-full bg-input-bg',
         tokenAnchorRef ? 'px-3 py-2 hover:bg-fill-pressed' : 'py-1.5 pr-2.5 pl-1.5'
       )}
     >
       {token ? (
-        <TokenLogo faucetId={token.id} size="sm" />
+        <span className="inline-flex shrink-0" data-carry={logoCarry}>
+          <TokenLogo faucetId={token.id} size="sm" />
+        </span>
       ) : embedded ? (
         <Avatar size={24} icon={<span className="text-sm font-bold">$</span>} color={PLACEHOLDER_BLUE} />
       ) : null}
-      <span className="font-heading text-xl font-bold text-ink">
+      <span className="min-w-0 truncate font-heading text-xl font-bold text-ink">
         {token ? (tokenLabel ?? token.name) : t('selectAToken')}
       </span>
       <Icon name={IconName.ChevronDown} size="xs" className={accentClasses.text} fill="currentColor" />
@@ -282,8 +308,9 @@ export const SelectAmount: React.FC<SelectAmountProps> = ({
               key={token.id}
               amount={availableBalance}
               placeholder={t('loading')}
-              prefix={`${t('available')} `}
-              symbol={tokenLabel ?? token.name}
+              {...(showBalanceSymbol
+                ? { prefix: `${t('available')} `, symbol: tokenLabel ?? token.name }
+                : { grouping: true, renderText: (amount: string) => t('balanceAvailable', { amount }) })}
               minimumFractionDigits={4}
               rounding="down"
               animated
@@ -319,12 +346,18 @@ export const SelectAmount: React.FC<SelectAmountProps> = ({
       value={amount}
       tokenIntentKey={shortcutSelection}
       prominentEstimate={prominentEstimate}
+      showUnitToggle={showUnitToggle}
       unfocusedDisplayValue={amountDisplayValue}
+      placeholder={amountPlaceholder}
       decimalsLimit={amountDecimalsLimit ?? (token ? token.decimals : 6)}
       maxLength={amountMaxLength}
       invalid={!!error}
       errorId={hideErrorText ? null : amountErrorId}
       error={amountError}
+      errorInPlace={errorInPlace}
+      groupLines={groupLines}
+      tucked={tucked}
+      hideUnavailableUsd={hideUnavailableUsd}
       // The helper (available balance) is controlled by `showBalanceHelper`, not
       // by `embedded`: the swap "You Pay" field is embedded but must still show
       // how much is spendable (#461). Embedded callers that don't want it (e.g.

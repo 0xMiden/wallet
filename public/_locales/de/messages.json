@@ -2919,6 +2919,15 @@
     "message": "Betrag eingeben",
     "englishSource": "Enter amount"
   },
+  "sendAmountAvailable": {
+    "message": "$amount$ verfügbar",
+    "englishSource": "$amount$ available",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
   "calculatingQuote": {
     "message": "Wird berechnet",
     "englishSource": "Calculating"
@@ -3183,8 +3192,8 @@
     "englishSource": "This pair can no longer be swapped. Go back and choose another token."
   },
   "swapBelowMinimum": {
-    "message": "Bieten Sie Vermögenswerte im Wert von mindestens 1 $ zum Tausch an.",
-    "englishSource": "Offer at least $1 worth of assets to swap."
+    "message": "Swappen Sie mindestens 1 $",
+    "englishSource": "Swap at least $1"
   },
   "swapMinimumPriceUnavailable": {
     "message": "Der USD-Kurs ist derzeit nicht verfügbar. Bitte versuchen Sie es in Kürze erneut.",
@@ -3277,10 +3286,6 @@
   "recent": {
     "message": "Aktuell",
     "englishSource": "Recent"
-  },
-  "recentRecipientLastSent": {
-    "message": "Zuletzt gesendet",
-    "englishSource": "Last sent"
   },
   "recentRecipientSendCountOne": {
     "message": "1 vorheriger Transfer",
@@ -5257,6 +5262,10 @@
     "message": "Network Fee",
     "englishSource": "Network Fee"
   },
+  "sendFee": {
+    "message": "Gebühr",
+    "englishSource": "Fee"
+  },
   "networkFeeMax": {
     "message": "Maximale Netzwerkgebühr",
     "englishSource": "Max network fee"
@@ -5294,8 +5303,8 @@
     "englishSource": "The wallet could not read the network fee, so it did not sign this transaction. Nothing was sent. Try again in a moment."
   },
   "amountMustBeLessThanBalance": {
-    "message": "Der Betrag muss geringer sein als der Kontostand.",
-    "englishSource": "Amount must be less than balance"
+    "message": "Mehr als Ihr Guthaben",
+    "englishSource": "More than your balance"
   },
   "autoConsumeSettings": {
     "message": "USDCX-Überweisungen automatisch akzeptieren",
@@ -5501,6 +5510,18 @@
   "swipeToSwap": {
     "message": "Zum Tauschen wischen",
     "englishSource": "Swipe to swap"
+  },
+  "swipeToSend": {
+    "message": "Zum Senden wischen",
+    "englishSource": "Swipe to send"
+  },
+  "swipeToSendPublicly": {
+    "message": "Zum öffentlichen Senden wischen",
+    "englishSource": "Swipe to send publicly"
+  },
+  "showFullAddress": {
+    "message": "Vollständige Adresse anzeigen",
+    "englishSource": "Show full address"
   },
   "swapOrderCreatedHeadline": {
     "message": "Swap-Auftrag erstellt",
@@ -6276,12 +6297,12 @@
     "englishSource": "Tomorrow"
   },
   "inAWeek": {
-    "message": "In einer Woche",
-    "englishSource": "In a week"
+    "message": "In 7 Tagen",
+    "englishSource": "In 7 days"
   },
   "in2Weeks": {
-    "message": "In zwei Wochen",
-    "englishSource": "In 2 weeks"
+    "message": "In 14 Tagen",
+    "englishSource": "In 14 days"
   },
   "never": {
     "message": "Niemals",
@@ -9156,9 +9177,13 @@
     "message": "Token, Betrag und Empfängeradresse sind auf Miden sichtbar.",
     "englishSource": "The token, amount, and recipient address will be visible on Miden."
   },
+  "privateTransferHelp": {
+    "message": "Token, Betrag und Empfänger bleiben verborgen.",
+    "englishSource": "Token, amount and recipient stay hidden."
+  },
   "publicTransferHelp": {
-    "message": "Jeder kann Token, Betrag und Empfängeradresse dieser Übertragung auf Miden sehen.",
-    "englishSource": "Anyone can see this transfer's token, amount, and recipient address on Miden."
+    "message": "Jeder kann Token, Betrag und Empfänger sehen.",
+    "englishSource": "Anyone can see the token, amount and recipient."
   },
   "senderAddressPublicNote": {
     "message": "Deine Absenderadresse ist in beiden Modi öffentlich.",
@@ -10220,6 +10245,15 @@
   "nearIntentsNoLiquidity": {
     "message": "Nicht genügend Liquidität für diesen Betrag. Versuchen Sie es mit einem anderen Betrag.",
     "englishSource": "Not enough liquidity for this amount. Try a different amount."
+  },
+  "balanceAvailable": {
+    "message": "$amount$ verfügbar",
+    "englishSource": "$amount$ available",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
   },
   "availableAmount": {
     "message": "Verfügbar: $amount$ $symbol$",
