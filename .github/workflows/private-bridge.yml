@@ -1,0 +1,50 @@
+name: Private bridge service
+
+# Pull-request checks of the private bridge-out Worker (services/private-bridge).
+# The Jest suites under services/private-bridge/test run in the Unit tests job of
+# pr.yml with the rest of the repository. This workflow checks the parts that job
+# does not: the Worker's own type-check, the contract artifact and the note checks
+# with the real Miden SDK, and a dry-run bundle against the committed
+# wrangler.jsonc. It deploys nothing and uses no testnet. The Worker bundles a
+# patched copy of the installed Miden SDK, so a change of yarn.lock runs it too.
+
+on:
+  pull_request:
+    paths:
+      - 'services/private-bridge/**'
+      - 'yarn.lock'
+      - '.github/workflows/private-bridge.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: private-bridge-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Private bridge checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - uses: ./.github/actions/yarn-install
+      - name: Make the Worker copy of the Miden SDK
+        run: node services/private-bridge/vendor-sdk.mjs
+      - name: Type-check the Worker and its tests
+        run: |
+          npx tsc --noEmit -p services/private-bridge/tsconfig.json
+          npx tsc --noEmit -p services/private-bridge/tsconfig.test.json
+      - name: Test the contract artifact and the note checks
+        run: node --test services/private-bridge/test/notes.node.mjs
+      - name: Validate Worker bundle and bindings
+        # Wrangler runs the build command of wrangler.jsonc in its own directory.
+        working-directory: services/private-bridge
+        env:
+          WRANGLER_SEND_METRICS: 'false'
+        run: npx --yes wrangler@4.151.3 deploy --dry-run

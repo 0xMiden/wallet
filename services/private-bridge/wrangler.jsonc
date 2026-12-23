@@ -1,0 +1,41 @@
+{
+  "$schema": "https://unpkg.com/wrangler@4.151.3/config-schema.json",
+  "name": "miden-private-bridge-testnet",
+  // worker.ts exports the fetch handler of index.ts and the two Durable Object classes.
+  "main": "src/worker.ts",
+  "compatibility_date": "2026-10-20",
+  "compatibility_flags": ["nodejs_compat"],
+  "dev": { "port": 8791 },
+  "workers_dev": true,
+  "preview_urls": false,
+  // No logs. The path of a request contains the release ID, which is a secret.
+  "observability": { "enabled": false },
+  // `limits.cpu_ms` is not set, because the Free plan refuses it.
+  // A placeholder. The deploy command gives the real origins (see "Deploy" in README.md).
+  "vars": { "ALLOWED_ORIGINS": "[]" },
+  // Secrets. Set them with `wrangler secret put`. Do not put them in vars.
+  // PAYLOAD_KEY: the key of the stored bodies, 64 hex characters. PAYLOAD_KEY_PREVIOUS: see "Key rotation" in README.md.
+  "ratelimits": [
+    // Both limits count per caller IP. The other Workers of the account use 189401 to 189411.
+    // GET, on the key `read:<CF-Connecting-IP>`. A wallet that polls each 3 seconds uses 20 in one minute.
+    { "name": "READ_RATE_LIMIT", "namespace_id": "189421", "simple": { "limit": 120, "period": 60 } },
+    // PUT on the key `put:<CF-Connecting-IP>`, and DELETE on the key `cancel:<CF-Connecting-IP>`.
+    { "name": "WRITE_RATE_LIMIT", "namespace_id": "189422", "simple": { "limit": 10, "period": 60 } }
+  ],
+  "durable_objects": {
+    "bindings": [
+      // One object per release, named by the release ID.
+      { "name": "RELEASE", "class_name": "Release" },
+      // One object, named `releaser`. It runs the Miden SDK and counts the new releases.
+      { "name": "RELEASER", "class_name": "Releaser" }
+    ]
+  },
+  // The deployed Worker has both tags, so do not change them.
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["Releaser"] },
+    { "tag": "v2", "new_sqlite_classes": ["Release"] }
+  ],
+  // Wrangler runs this command in the directory of the caller, so start wrangler in this directory.
+  "build": { "command": "node vendor-sdk.mjs", "watch_dir": "src" },
+  "rules": [{ "type": "CompiledWasm", "globs": ["**/*.wasm"], "fallthrough": true }]
+}
