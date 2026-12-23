@@ -29,6 +29,8 @@ import {
   nearIntentsArrivalText,
   nearIntentsFeeUsd
 } from './near-intents-format';
+import { PrivateBridgeMark } from './private-bridge/Loaf';
+import { PublicAccountNotice } from './private-bridge/PublicAccountNotice';
 import { BridgeRouteMetrics, BridgeRouteRanking, rankBridgeRoutes } from './route-ranking';
 import { BridgeRoute } from './types';
 import { UsdcxPayoutRows, UsdcxPayoutTarget } from './UsdcxPayoutRows';
@@ -84,6 +86,8 @@ export interface RouteStepProps {
 export interface RouteCardProps {
   emoji: string;
   label: string;
+  /** A picture before the label. */
+  mark?: React.ReactNode;
   selected: boolean;
   onSelect: () => void;
   fee: React.ReactNode;
@@ -104,6 +108,7 @@ export interface RouteCardProps {
 /** One selectable route row. Shared with the USDCx deposit route step. */
 export const RouteCard: React.FC<RouteCardProps> = ({
   label,
+  mark,
   selected,
   onSelect,
   fee,
@@ -131,7 +136,10 @@ export const RouteCard: React.FC<RouteCardProps> = ({
       className="w-full border-0 disabled:opacity-50"
     >
       <div className="flex items-center justify-between gap-3 px-4 pt-4 pb-3">
-        <span className="text-title-section text-ink">{label}</span>
+        <span className="flex min-w-0 items-center gap-2 text-title-section text-ink">
+          {mark}
+          {label}
+        </span>
         {selected && <SelectionCheck accent={accent} />}
       </div>
       <div className="grid grid-cols-2 gap-4 border-t border-hairline px-4 py-3">
@@ -174,6 +182,8 @@ export type RouteOptionsProps = Pick<
   showSlowRoute?: boolean;
   /** A USDCx burn's destination and amount, once the send has both: the card shows Circle's fee and the payout. */
   usdcxPayout?: UsdcxPayoutTarget;
+  /** The private option beside a USDCx burn. Absent while the feature is off. */
+  privateBridge?: PrivateBridgeOption;
   /** The NEAR Intents card and its quote when the provider offers the network. */
   nearIntentsCard?: React.ReactElement<NearIntentsRouteCardProps>;
   /** False when no bridge route (Epoch, Agglayer, USDCx) serves the network: only `nearIntentsCard` shows. */
@@ -316,13 +326,19 @@ export const NearIntentsRouteCard: React.FC<NearIntentsRouteCardProps> = ({
   );
 };
 
-/** The USDCx burn's one route card. Its fees are paid in the native asset, so the subtitle names that asset. */
-const UsdcxRouteOption: React.FC<Pick<RouteOptionsProps, 'route' | 'onRouteChange' | 'usdcxPayout' | 'accent'>> = ({
-  route,
-  onRouteChange,
-  usdcxPayout,
-  accent = 'brand'
-}) => {
+/** The private option of a USDCx burn. */
+export interface PrivateBridgeOption {
+  selected: boolean;
+  onSelect: (selected: boolean) => void;
+  /** True for a public account: the card stays on the page and says why it is off. */
+  publicAccount: boolean;
+}
+
+/** The USDCx burn's route cards: the public one, and the private one while the feature is on. The fees are paid in the
+ * native asset, so the subtitle names that asset. */
+const UsdcxRouteOption: React.FC<
+  Pick<RouteOptionsProps, 'route' | 'onRouteChange' | 'usdcxPayout' | 'accent' | 'privateBridge'>
+> = ({ route, onRouteChange, usdcxPayout, privateBridge, accent = 'brand' }) => {
   const { t } = useTranslation();
   const nativeFaucetId = useNativeFeeFaucetId();
   const assetsMetadata = useWalletStore(state => state.assetsMetadata);
@@ -333,8 +349,9 @@ const UsdcxRouteOption: React.FC<Pick<RouteOptionsProps, 'route' | 'onRouteChang
       <RouteCard
         emoji=""
         label={t('usdcxRouteLabel')}
-        selected={route === 'usdcx'}
+        selected={route === 'usdcx' && !privateBridge?.selected}
         onSelect={() => {
+          privateBridge?.onSelect(false);
           if (route !== 'usdcx') {
             onRouteChange('usdcx');
           }
@@ -347,10 +364,39 @@ const UsdcxRouteOption: React.FC<Pick<RouteOptionsProps, 'route' | 'onRouteChang
         describedBy="usdcx-burn-notice"
         description={
           <p className="text-caption text-muted" data-testid="usdcx-burn-notice" id="usdcx-burn-notice">
+            {privateBridge && <span className="mb-1 block text-ink">{t('privateBridgePublicOption')}</span>}
             {t('usdcxCircleWithdrawalNotice')}
           </p>
         }
       />
+      {privateBridge && (
+        <RouteCard
+          emoji=""
+          mark={<PrivateBridgeMark selected={privateBridge.selected} />}
+          label={t('privateBridgeTitle')}
+          selected={privateBridge.selected}
+          disabled={privateBridge.publicAccount}
+          onSelect={() => {
+            onRouteChange('usdcx');
+            privateBridge.onSelect(true);
+          }}
+          fee={t('usdcxMidenFees', { symbol: nativeSymbol })}
+          feeLabelKey="networkFee"
+          eta={t('privateBridgeYouChoose')}
+          testId="bridge-route-private"
+          accent={accent}
+          describedBy="private-bridge-option"
+          description={
+            <div id="private-bridge-option">
+              {privateBridge.publicAccount ? (
+                <PublicAccountNotice />
+              ) : (
+                <p className="text-caption text-ink">{t('privateBridgeOption')}</p>
+              )}
+            </div>
+          }
+        />
+      )}
       {usdcxPayout && (
         <DetailCard>
           <UsdcxPayoutRows chainId={usdcxPayout.chainId} />
@@ -420,6 +466,7 @@ export const RouteOptions: React.FC<RouteOptionsProps> = ({
   slowAvailability,
   accent = 'brand',
   usdcxPayout,
+  privateBridge,
   showFastRoute = true,
   showSlowRoute = true,
   nearIntentsCard,
@@ -582,7 +629,13 @@ export const RouteOptions: React.FC<RouteOptionsProps> = ({
         {
           id: 'usdcx',
           card: (
-            <UsdcxRouteOption route={route} onRouteChange={onRouteChange} usdcxPayout={usdcxPayout} accent={accent} />
+            <UsdcxRouteOption
+              route={route}
+              onRouteChange={onRouteChange}
+              usdcxPayout={usdcxPayout}
+              privateBridge={privateBridge}
+              accent={accent}
+            />
           )
         }
       ]
