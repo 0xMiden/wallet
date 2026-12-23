@@ -13,11 +13,16 @@ import { getNativeDisplayMetadataSync } from './native';
 import { ensureTokensMetadataSchema, TOKENS_BASE_METADATA_STORAGE_KEY, updateTokensBaseMetadata } from './storage';
 import { AssetMetadata } from './types';
 
-async function persistTokenMetadata(assetId: string, metadata: AssetMetadata): Promise<void> {
+async function persistTokenMetadata(
+  assetId: string,
+  metadata: AssetMetadata,
+  shouldPersist: () => boolean = () => true
+): Promise<void> {
   await updateTokensBaseMetadata(
     { [assetId]: metadata },
     () => fetchFromStorage<Record<string, AssetMetadata>>(TOKENS_BASE_METADATA_STORAGE_KEY),
-    cached => putToStorage(TOKENS_BASE_METADATA_STORAGE_KEY, cached)
+    cached => putToStorage(TOKENS_BASE_METADATA_STORAGE_KEY, cached),
+    shouldPersist
   );
 }
 
@@ -28,7 +33,7 @@ async function cacheTokenMetadata(
 ): Promise<AssetMetadata> {
   if (!shouldPersist()) return metadata;
   try {
-    await persistTokenMetadata(assetId, metadata);
+    await persistTokenMetadata(assetId, metadata, shouldPersist);
   } /* c8 ignore next 2 -- metadata remains usable when persistence is unavailable */ catch {
     // A storage failure must not turn a successful RPC response into a metadata failure.
   }
@@ -46,10 +51,12 @@ export async function fetchTokenMetadata(
   if (shouldPersist()) {
     try {
       // Records of an older shape must not be served. This clears them one time per wallet.
-      await ensureTokensMetadataSchema(fetchFromStorage, putToStorage);
-      const cached = await fetchFromStorage<Record<string, AssetMetadata>>(TOKENS_BASE_METADATA_STORAGE_KEY);
-      if (cached && cached[assetId]) {
-        return cached[assetId];
+      await ensureTokensMetadataSchema(fetchFromStorage, putToStorage, shouldPersist);
+      if (shouldPersist()) {
+        const cached = await fetchFromStorage<Record<string, AssetMetadata>>(TOKENS_BASE_METADATA_STORAGE_KEY);
+        if (cached && cached[assetId]) {
+          return cached[assetId];
+        }
       }
     } /* c8 ignore next 2 -- IndexedDB cache miss, defensive fallback */ catch {
       // Cache miss - proceed to RPC

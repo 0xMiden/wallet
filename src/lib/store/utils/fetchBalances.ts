@@ -309,9 +309,11 @@ export async function fetchBalances(
   onSnapshot?.(read.value.snapshot);
 
   // This read writes the cached records back below. Clear an old-shape cache first, so they do not survive the clear.
-  await ensureTokensMetadataSchema(fetchFromStorage, putToStorage).catch(error =>
-    console.warn('Token metadata cache check failed', error)
-  );
+  await (
+    options.isCurrent
+      ? ensureTokensMetadataSchema(fetchFromStorage, putToStorage, isCurrent)
+      : ensureTokensMetadataSchema(fetchFromStorage, putToStorage)
+  ).catch(error => console.warn('Token metadata cache check failed', error));
   if (!isCurrent()) return null;
   const cachedMetadatas =
     (await fetchFromStorage<Record<string, AssetMetadata>>(ALL_TOKENS_BASE_METADATA_STORAGE_KEY)) || {};
@@ -409,7 +411,9 @@ export async function fetchBalances(
   for (const [id, metadata] of Object.entries(fetchedMetadatas)) {
     if (!isCurrent()) return null;
     localMetadatas[id] = metadata;
-    await setTokensBaseMetadata({ [id]: metadata });
+    await (options.isCurrent
+      ? setTokensBaseMetadata({ [id]: metadata }, isCurrent)
+      : setTokensBaseMetadata({ [id]: metadata }));
     if (!isCurrent()) return null;
     setAssetsMetadata?.({ [id]: metadata });
   }

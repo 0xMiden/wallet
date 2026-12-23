@@ -14,16 +14,29 @@ export const TOKENS_METADATA_SCHEMA_VERSION = 2;
 
 const tokensBaseMetadataWriteQueue = new PQueue({ concurrency: 1 });
 
-// The check runs one time in each realm. A failed check clears this value, so the next call tries again.
+const ALWAYS_TRUE = () => true;
+
+// The check runs one time in each realm. A failed or aborted check clears this value, so the next call tries again.
 let schemaCheck: Promise<void> | null = null;
+let schemaCheckGuards: Set<() => boolean> | null = null;
+
+const anyGuardAllows = (guards: Set<() => boolean>): boolean => {
+  for (const guard of guards) {
+    if (guard()) return true;
+  }
+  return false;
+};
 
 export async function updateTokensBaseMetadata(
   toSet: Record<string, AssetMetadata>,
   readMetadata: () => Promise<Record<string, AssetMetadata> | null>,
-  writeMetadata: (metadata: Record<string, AssetMetadata>) => Promise<void>
+  writeMetadata: (metadata: Record<string, AssetMetadata>) => Promise<void>,
+  shouldProceed?: () => boolean
 ): Promise<void> {
   await tokensBaseMetadataWriteQueue.add(async () => {
+    if (shouldProceed && !shouldProceed()) return;
     const cached = (await readMetadata()) ?? {};
+    if (shouldProceed && !shouldProceed()) return;
     await writeMetadata({ ...cached, ...toSet });
   });
 }
@@ -37,20 +50,38 @@ export async function updateTokensBaseMetadata(
  */
 export function ensureTokensMetadataSchema(
   read: (key: string) => Promise<number | null>,
-  write: (key: string, value: Record<string, AssetMetadata> | number) => Promise<void>
+  write: (key: string, value: Record<string, AssetMetadata> | number) => Promise<void>,
+  shouldProceed?: () => boolean
 ): Promise<void> {
-  schemaCheck ??= tokensBaseMetadataWriteQueue
+  const guard = shouldProceed ?? ALWAYS_TRUE;
+  if (schemaCheck) {
+    schemaCheckGuards?.add(guard);
+    return schemaCheck;
+  }
+  const guards = new Set<() => boolean>([guard]);
+  schemaCheckGuards = guards;
+  let run: Promise<void>;
+  run = tokensBaseMetadataWriteQueue
     .add(async () => {
+      if (!anyGuardAllows(guards)) return false;
       const version = await read(TOKENS_METADATA_SCHEMA_STORAGE_KEY);
       // Storage is not typed, so the check also refuses a value that is not a number.
-      if (typeof version === 'number' && version >= TOKENS_METADATA_SCHEMA_VERSION) return;
+      if (typeof version === 'number' && version >= TOKENS_METADATA_SCHEMA_VERSION) return true;
+      if (!anyGuardAllows(guards)) return false;
       await write(TOKENS_BASE_METADATA_STORAGE_KEY, {});
       // The old `detailed_asset_metadata_*` keys stay. The storage API cannot list keys, and nothing reads them.
       await write(TOKENS_METADATA_SCHEMA_STORAGE_KEY, TOKENS_METADATA_SCHEMA_VERSION);
+      return true;
+    })
+    .then(completed => {
+      if (schemaCheckGuards === guards) schemaCheckGuards = null;
+      if (!completed && schemaCheck === run) schemaCheck = null;
     })
     .catch(error => {
-      schemaCheck = null;
+      if (schemaCheckGuards === guards) schemaCheckGuards = null;
+      if (schemaCheck === run) schemaCheck = null;
       throw error;
     });
-  return schemaCheck;
+  schemaCheck = run;
+  return run;
 }

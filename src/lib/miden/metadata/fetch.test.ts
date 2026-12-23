@@ -269,6 +269,18 @@ describe('metadata/fetch', () => {
       expect(mockEnsureTokensMetadataSchema).not.toHaveBeenCalled();
       expect(mockFetchFromStorage).not.toHaveBeenCalled();
       expect(mockPutToStorage).not.toHaveBeenCalled();
+
+      let persistAfterSchema = true;
+      mockEnsureTokensMetadataSchema.mockImplementationOnce(async (_read, _write, shouldProceed) => {
+        expect(shouldProceed?.()).toBe(true);
+        persistAfterSchema = false;
+        expect(shouldProceed?.()).toBe(false);
+      });
+      mockFetchFromStorage.mockClear();
+      mockGetAccountProof.mockResolvedValueOnce(metadataProof());
+      await fetchTokenMetadata('skip-read-after-schema', () => persistAfterSchema);
+      expect(mockFetchFromStorage).not.toHaveBeenCalled();
+      expect(mockPutToStorage).not.toHaveBeenCalled();
     });
 
     it('runs the cache shape check before it reads the cache', async () => {
@@ -284,7 +296,11 @@ describe('metadata/fetch', () => {
 
       await fetchTokenMetadata('cached-asset');
 
-      expect(mockEnsureTokensMetadataSchema).toHaveBeenCalledWith(expect.any(Function), expect.any(Function));
+      expect(mockEnsureTokensMetadataSchema).toHaveBeenCalledWith(
+        expect.any(Function),
+        expect.any(Function),
+        expect.any(Function)
+      );
       expect(order).toEqual(['check', 'read']);
     });
 
