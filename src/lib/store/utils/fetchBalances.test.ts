@@ -94,6 +94,15 @@ jest.mock('lib/miden/sdk/miden-client', () => ({
   }
 }));
 
+const mockEnsureTokensMetadataSchema = jest.fn();
+jest.mock('lib/miden/metadata/storage', () => {
+  const actual = jest.requireActual('lib/miden/metadata/storage');
+  return {
+    ...actual,
+    ensureTokensMetadataSchema: (...args: unknown[]) => mockEnsureTokensMetadataSchema(...args)
+  };
+});
+
 jest.mock('lib/miden/assets', () => ({
   getFaucetIdSetting: jest.fn(() => 'miden-faucet-id')
 }));
@@ -143,6 +152,10 @@ describe('fetchBalances', () => {
     mockSyncState.mockReset();
     mockFetchTokenMetadata.mockReset();
     mockGetTokenMetadataOverrides.mockReset().mockResolvedValue({});
+    const actualStorage = jest.requireActual('lib/miden/metadata/storage');
+    mockEnsureTokensMetadataSchema
+      .mockReset()
+      .mockImplementation((...args: unknown[]) => actualStorage.ensureTokensMetadataSchema(...args));
     // Process-wide rate limit — without this a faucet that failed in one case
     // stays in backoff and silently skips the fetch in the next.
     __resetUnresolvedFaucetsForTest();
@@ -1089,6 +1102,77 @@ describe('actual native balance with a separate legacy display selection', () =>
     expect(native.balance).toBe(1);
     expect(native.metadata.decimals).toBe(8);
     expect(native.fiatPrice).toBe(1);
+  });
+
+  it('aborts without acquiring the lock or running metadata writes when isCurrent turns false', async () => {
+    const { setTokensBaseMetadata } = jest.requireMock('../../miden/front/assets');
+    const setAssetsMetadata = jest.fn();
+    const onSnapshot = jest.fn();
+    // 1. Already false before acquiring the lock.
+    mockEnsureTokensMetadataSchema.mockClear();
+    setTokensBaseMetadata.mockClear();
+    mockTryWithWasmClientLock.mockClear();
+    await expect(fetchBalances('aborted-before-lock', {}, { isCurrent: () => false })).resolves.toBeNull();
+    expect(mockTryWithWasmClientLock).not.toHaveBeenCalled();
+    expect(mockEnsureTokensMetadataSchema).not.toHaveBeenCalled();
+
+    // 2. Turns false while reading the account under the lock.
+    let current = true;
+    mockGetAccount.mockImplementationOnce(async () => {
+      current = false;
+      return {
+        nonce: accountNonce,
+        vault: () => ({ fungibleAssets: () => [] })
+      };
+    });
+    await expect(
+      fetchBalances('aborted-after-account', {}, { isCurrent: () => current, onSnapshot, setAssetsMetadata })
+    ).resolves.toBeNull();
+    expect(onSnapshot).not.toHaveBeenCalled();
+    expect(mockEnsureTokensMetadataSchema).not.toHaveBeenCalled();
+    expect(setTokensBaseMetadata).not.toHaveBeenCalled();
+    expect(setAssetsMetadata).not.toHaveBeenCalled();
+
+    // 3. Turns false during token metadata RPC fetch before persisting metadata.
+    current = true;
+    mockGetAccount.mockResolvedValueOnce({
+      nonce: accountNonce,
+      vault: () => ({
+        fungibleAssets: () => [{ faucetId: () => 'abort-faucet', amount: () => ({ toString: () => '100' }) }]
+      })
+    });
+    mockFetchTokenMetadata.mockImplementationOnce(async () => {
+      current = false;
+      return { name: 'Abort Token', symbol: 'ABT', decimals: 6 };
+    });
+    await expect(
+      fetchBalances('aborted-during-rpc', {}, { isCurrent: () => current, setAssetsMetadata })
+    ).resolves.toBeNull();
+    expect(setTokensBaseMetadata).not.toHaveBeenCalled();
+    expect(setAssetsMetadata).not.toHaveBeenCalled();
+
+    // 4. Turns false during metadata persistence loop (stops before second write).
+    current = true;
+    mockGetAccount.mockResolvedValueOnce({
+      nonce: accountNonce,
+      vault: () => ({
+        fungibleAssets: () => [
+          { faucetId: () => 'faucet-1', amount: () => ({ toString: () => '100' }) },
+          { faucetId: () => 'faucet-2', amount: () => ({ toString: () => '100' }) }
+        ]
+      })
+    });
+    mockFetchTokenMetadata
+      .mockResolvedValueOnce({ name: 'One', symbol: 'ONE', decimals: 6 })
+      .mockResolvedValueOnce({ name: 'Two', symbol: 'TWO', decimals: 6 });
+    setTokensBaseMetadata.mockImplementationOnce(async () => {
+      current = false;
+    });
+    await expect(
+      fetchBalances('aborted-during-persist', {}, { isCurrent: () => current, setAssetsMetadata })
+    ).resolves.toBeNull();
+    expect(setTokensBaseMetadata).toHaveBeenCalledTimes(1);
+    expect(setAssetsMetadata).not.toHaveBeenCalled();
   });
 });
 

@@ -59,6 +59,8 @@ export interface FetchBalancesOptions {
    * stall described below.
    */
   waitForLock?: boolean;
+  /** False once the caller's read is obsolete (for example, storage became unavailable mid-flight). */
+  isCurrent?: () => boolean;
 }
 
 /**
@@ -210,7 +212,8 @@ export async function fetchBalances(
     onDisplayFaucetId,
     onSnapshot,
     tokenPrices = {},
-    waitForLock = false
+    waitForLock = false,
+    isCurrent = () => true
   } = options;
   const balances: TokenBalanceData[] = [];
 
@@ -241,7 +244,7 @@ export async function fetchBalances(
   // taken earlier and without a 120s hold and a leaked client to pay for it.
   // The lock is asked for before any storage await, so a caller running ahead of the
   // React effects (the Ready-time read) is queued ahead of the first sync (#1123).
-  if (isSyncFused('balances')) return null;
+  if (isSyncFused('balances') || !isCurrent()) return null;
 
   const readAccount = async (hold: WasmLockHold) => {
     const finishSnapshot = beginBalanceSnapshot();
@@ -302,21 +305,26 @@ export async function fetchBalances(
   // The call went through, which is the one observation that puts this probe's fuse out.
   noteSyncSuccess('balances');
   const { account, assets } = read.value;
+  if (!isCurrent()) return null;
   onSnapshot?.(read.value.snapshot);
 
   // This read writes the cached records back below. Clear an old-shape cache first, so they do not survive the clear.
   await ensureTokensMetadataSchema(fetchFromStorage, putToStorage).catch(error =>
     console.warn('Token metadata cache check failed', error)
   );
+  if (!isCurrent()) return null;
   const cachedMetadatas =
     (await fetchFromStorage<Record<string, AssetMetadata>>(ALL_TOKENS_BASE_METADATA_STORAGE_KEY)) || {};
+  if (!isCurrent()) return null;
   // Read from storage, not from the store: the Ready-time read can run before the provider loads them.
   // The cached records below replace the store's entries, so the overrides are applied again to each row.
   const overrides = await getTokenMetadataOverrides().catch((error): TokenMetadataOverrides => {
     console.warn('Token metadata overrides read failed', error);
     return {};
   });
+  if (!isCurrent()) return null;
   const midenFaucetId = await getFaucetIdSetting();
+  if (!isCurrent()) return null;
   onDisplayFaucetId?.(midenFaucetId);
   const actualNativeId = getNativeAssetIdSync();
 
@@ -337,6 +345,7 @@ export async function fetchBalances(
         );
       })
       .map(async asset => {
+        if (!isCurrent()) return;
         const assetId = getBech32AddressFromAccountId(asset.faucetId());
         // A lookup can fail two ways, and both used to end the same: the guess
         // was written to the store as though it were the answer. It throws when
@@ -370,6 +379,7 @@ export async function fetchBalances(
         }
       });
     await Promise.all(metadataFetchPromises);
+    if (!isCurrent()) return null;
   }
 
   // Handle case where account doesn't exist (outside the lock)
@@ -393,8 +403,10 @@ export async function fetchBalances(
 
   // Update metadata stores with newly fetched metadata (outside the lock)
   for (const [id, metadata] of Object.entries(fetchedMetadatas)) {
+    if (!isCurrent()) return null;
     localMetadatas[id] = metadata;
     await setTokensBaseMetadata({ [id]: metadata });
+    if (!isCurrent()) return null;
     setAssetsMetadata?.({ [id]: metadata });
   }
 

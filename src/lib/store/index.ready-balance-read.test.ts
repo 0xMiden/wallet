@@ -482,4 +482,46 @@ describe('the store fetchBalances action', () => {
     expect(useWalletStore.getState().balanceReadFailed.pk1).toBeUndefined();
     expect(fetchingAddresses.has('pk1')).toBe(false);
   });
+
+  it('passes isCurrent reflecting storageUnavailable and suppresses failure flags when unavailable mid-flight', async () => {
+    mockFetchBalances.mockImplementationOnce(async (_address, _metadatas, options) => {
+      expect(options.isCurrent()).toBe(true);
+      useWalletStore.setState({ storageUnavailable: true });
+      expect(options.isCurrent()).toBe(false);
+      throw new Error('quota');
+    });
+
+    await useWalletStore.getState().fetchBalances('pk1', {});
+
+    expect(useWalletStore.getState().balanceReadFailed.pk1).toBeUndefined();
+    expect(useWalletStore.getState().balanceRefreshFailed.pk1).toBeUndefined();
+    expect(useWalletStore.getState().balanceReadInFlight.pk1).toBe(false);
+    expect(fetchingAddresses.has('pk1')).toBe(false);
+
+    useWalletStore.setState({
+      storageUnavailable: false,
+      balances: { pk1: [row] },
+      balancesLoading: { pk1: false }
+    });
+    mockFetchBalances.mockImplementationOnce(async () => {
+      useWalletStore.setState({ storageUnavailable: true });
+      throw new Error('quota');
+    });
+
+    await useWalletStore.getState().fetchBalances('pk1', {});
+    expect(useWalletStore.getState().balanceRefreshFailed.pk1).toBeUndefined();
+    expect(useWalletStore.getState().balanceReadInFlight.pk1).toBe(false);
+
+    useWalletStore.setState({ storageUnavailable: false });
+    noteSyncParked('balances');
+    mockFetchBalances.mockImplementationOnce(async () => {
+      useWalletStore.setState({ storageUnavailable: true });
+      return null;
+    });
+
+    await useWalletStore.getState().fetchBalances('pk1', {});
+    expect(useWalletStore.getState().balanceReadFailed.pk1).toBeUndefined();
+    expect(useWalletStore.getState().balanceRefreshFailed.pk1).toBeUndefined();
+    expect(useWalletStore.getState().balanceReadInFlight.pk1).toBe(false);
+  });
 });

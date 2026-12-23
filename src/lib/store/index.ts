@@ -1521,12 +1521,13 @@ export const useWalletStore = create<WalletStore>()(
             snapshot = value;
           },
           tokenPrices: get().tokenPrices,
-          waitForLock: get().balances[accountAddress] === undefined
+          waitForLock: get().balances[accountAddress] === undefined,
+          isCurrent: () => !get().storageUnavailable
         });
         // `null` = a refresh found the lock busy or the balance probe is fused; keep any
         // prior balances. Only a landed read ends loading.
         if (balances === null) {
-          recordUnlandedRead(isSyncFused('balances'));
+          if (!get().storageUnavailable) recordUnlandedRead(isSyncFused('balances'));
           return;
         }
         // A Developer Settings save repointed this realm while the read was out: these are the old
@@ -1566,6 +1567,7 @@ export const useWalletStore = create<WalletStore>()(
           balanceReadFailed: { ...state.balanceReadFailed, [accountAddress]: false }
         }));
       } catch (error) {
+        if (get().storageUnavailable) return;
         if (get().balances[accountAddress] === undefined) {
           set(state => ({
             balanceReadFailed: { ...state.balanceReadFailed, [accountAddress]: true }
