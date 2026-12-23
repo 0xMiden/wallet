@@ -14,7 +14,6 @@ on:
       - 'services/private-bridge/**'
       - 'yarn.lock'
       - '.github/workflows/private-bridge.yml'
-  workflow_dispatch:
 
 permissions:
   contents: read
