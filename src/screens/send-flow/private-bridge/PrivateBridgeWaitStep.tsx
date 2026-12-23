@@ -151,7 +151,7 @@ export const PrivateBridgeWaitStep: React.FC<PrivateBridgeWaitStepProps> = ({
               setSheetOpen(true);
             }}
             data-testid="private-bridge-about-crowd"
-            className="-mx-1.5 -my-1 min-w-0 rounded-lg px-1.5 py-1 text-left outline-none active:bg-fill focus-visible:ring-2 focus-visible:ring-accent-primary"
+            className="min-w-0 rounded-lg text-left outline-none active:opacity-70 focus-visible:ring-2 focus-visible:ring-accent-primary"
           >
             <span className="flex items-center gap-1 text-caption text-muted">
               {t('privateBridgeYourCrowd')}
