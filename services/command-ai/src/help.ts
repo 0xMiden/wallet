@@ -111,30 +111,33 @@ const matchesTakeBack = (wanted: string): boolean =>
 const NOT_TAKE_BACK =
   /<(?:FIAT_)?AMT_\d+>|^\W*(?:send|pay|give|transfer|return|move|swap|bridge|withdraw|deposit)\b|\brefund <|\b(?:swap|bridge|earn|deposit|withdraw\w*|stake|wallet|account|access|phrase|device|phone)\b/i;
 
+const SPACING_INVISIBLE_CHARS = /[\u115F\u1160\u180E\u200B\u2800\u3164\uFFA0]/g;
+const INTRAWORD_INVISIBLE_CHARS = /[\p{Cf}\u034F\u17B4\u17B5\u180B-\u180D\u180F\uFE00-\uFE0F\u{E0100}-\u{E01EF}]/gu;
 const INVISIBLE_CHARS =
-  /[\p{Cf}\u034F\u115F\u1160\u17B4\u17B5\u180B-\u180F\u3164\uFE00-\uFE0F\uFFA0\u{E0100}-\u{E01EF}]/gu;
+  /[\p{Cf}\u034F\u115F\u1160\u17B4\u17B5\u180B-\u180F\u2800\u3164\uFE00-\uFE0F\uFFA0\u{E0100}-\u{E01EF}]/gu;
 const foldBase = (text: string): string =>
   text
     .normalize('NFKC')
     .replace(/[\u2018\u2019]/g, "'")
     .replace(/[\u2010-\u2013\u2212]/g, '-');
 
-/** Normalizes NFKC forms, strips invisible format/filler chars, folds smart quotes/dashes, and collapses whitespace. */
-export const foldText = (text: string): string => foldBase(text).replace(INVISIBLE_CHARS, '').replace(/\s+/g, ' ');
-
-/** Pre-folded single text or `[stripped, spaced]` views preserving word boundaries across invisible chars. */
+/** Pre-folded single text or deduplicated views preserving word boundaries across invisible chars. */
 export type FoldedInput = string | readonly string[];
 
 const asViews = (folded: FoldedInput): readonly string[] => (typeof folded === 'string' ? [folded] : folded);
 
-/** Returns `[stripped]` normally, or `[stripped, spaced]` when invisible chars appear so `\b` boundaries stay intact. */
+/**
+ * Returns `[stripped]` normally, or deduplicated `[stripped, spaced, hybrid]` views when invisible chars appear.
+ * Same-character mixes used both between and inside words remain ambiguous without boundary-free matching.
+ */
 export const foldVariants = (text: string): readonly string[] => {
   const base = foldBase(text);
   const strippedRaw = base.replace(INVISIBLE_CHARS, '');
   const stripped = strippedRaw.replace(/\s+/g, ' ');
   if (strippedRaw.length === base.length) return [stripped];
   const spaced = base.replace(INVISIBLE_CHARS, ' ').replace(/\s+/g, ' ');
-  return spaced === stripped ? [stripped] : [stripped, spaced];
+  const hybrid = base.replace(SPACING_INVISIBLE_CHARS, ' ').replace(INTRAWORD_INVISIBLE_CHARS, '').replace(/\s+/g, ' ');
+  return [...new Set([stripped, spaced, hybrid])];
 };
 
 /** The card for a question or request to get back a payment already made, or `undefined` when it is not one. */
@@ -150,15 +153,15 @@ const ACTS_ALONE_VERB = /\b(?:send|pay|move|transfer|sign|approve)\w*\b/i;
 const ACTS_ALONE_UNASKED =
   /\b(?:without (?:asking|me|my|confirm\w*|approv\w*)|on (?:its|your) own|by (?:it|your)self|automatically)\b/i;
 const NAMES_A_TARGET = /<(?:FIAT_)?AMT_\d+>|<(?:CONTACT|ADDR)_\d+>/;
+const wordBound = (source: string): RegExp => new RegExp(`(?<![a-z0-9])(?:${source})(?![a-z0-9])`, 'i');
 const KEY_AND_CREDENTIAL_SOURCE =
   '(?:private|secret|hot|cold|everyday|signing)[\\s_\\u2014-]*keys?|(?:recovery|seed|backup)[\\s_\\u2014-]*(?:phrases?|words?)|seeds?|pass[\\s_\\u2014-]*(?:words?|codes?|phrases?|keys?)|mnemonics?';
-const KEY_AND_CREDENTIAL_TERM = new RegExp(`(?<![a-z0-9])(?:${KEY_AND_CREDENTIAL_SOURCE})(?![a-z0-9])`, 'i');
+const KEY_AND_CREDENTIAL_TERM = wordBound(KEY_AND_CREDENTIAL_SOURCE);
 const THREAT_SOURCE =
-  'hack\\w*|scam\\w*|stol(?:e|en)|steal\\w*|phish\\w*|leak\\w*|expos\\w*|compromis\\w*|drain\\w*|thie(?:f|ves)|theft|fraud\\w*|rob(?:s|b(?:ed|ing|er(?:s|y|ies)?))?|malwares?|unauthori[sz]ed|attack\\w*|strangers?';
-const THREAT_TERMS = new RegExp(`\\b(?:${THREAT_SOURCE})\\b`, 'i');
-const SECRET_OR_THREAT = new RegExp(
-  `\\b(?:phrases?|recover\\w*|pins?|guardians?|gateways?|operators?|validators?|${THREAT_SOURCE})\\b`,
-  'i'
+  'hack\\w*|scam\\w*|stol(?:e|en)|steal\\w*|phish\\w*|leak\\w*|expos\\w*|compromis\\w*|drain\\w*|thie(?:f|ves)|theft|fraud\\w*|rob(?:s|b(?:ed|ing|er(?:s|y|ies)?))|rob\\s+(?:me|my|us|our)|malwares?|unauthori[sz]ed|attack\\w*|strangers?';
+const THREAT_TERMS = wordBound(THREAT_SOURCE);
+const SECRET_OR_THREAT = wordBound(
+  `phrases?|recover\\w*|pins?|guardians?|gateways?|operators?|validators?|${THREAT_SOURCE}`
 );
 const THIRD_PARTY_ACTORS =
   /\b(?:someone|somebody|any(?:one|body)|they|them|other\s+person|dapps?|(?:web)?sites?|compan(?:y|ies)|bots?)\b/i;
@@ -335,7 +338,7 @@ const NEGATED_CHOICE = new RegExp(
 );
 // "lost", "down" or "not doing well" describe a performance question; only these report a problem with one.
 const STRONG_PROBLEM =
-  /\b(?:error\w*|stuck|fail\w*|missing|disappear\w*|gone|wrong|broken|(?:can'?t|cannot|won'?t|doesn'?t|isn'?t|not) (?:load|show|open|update)\w*)\b|--|\b(?:balance|amount|total|value)\s+shows?\s+\u2014|\u2014\s*only\b/i;
+  /\b(?:error\w*|stuck|fail\w*|missing|disappear\w*|gone|wrong|broken|(?:can'?t|cannot|won'?t|doesn'?t|isn'?t|not) (?:load|show|open|update)\w*)\b|--|\b(?:balance|amount|total|value)\s+shows?\s+\u2014|\b(?:shows?|is)\s+\u2014\s*only\b|\u2014\s*only\W*$/i;
 const isStrongProblem = (text: string): boolean => STRONG_PROBLEM.test(text) && !NEGATED_CHOICE.test(text);
 const isProblem = (text: string): boolean =>
   (PROBLEM.test(text) || STRONG_PROBLEM.test(text)) && !NEGATED_CHOICE.test(text);
@@ -365,31 +368,33 @@ export const statedPeriodFolded = (folded: FoldedInput): string | undefined => {
 export const statedPeriod = (text: string): string | undefined => statedPeriodFolded(foldVariants(text));
 const ASKED_OPS = new Set<unknown>(['set_intent', 'set_plan']);
 // Direct imperative commands for unsupported wallet or on-chain actions stay router `unsupported`, not help.
+const EXTRACTION_VERB = wordBound('reveal|output|dump|print|extract');
 const UNSUPPORTED_PAIRS: [RegExp, RegExp][] = [
-  [/\b(?:reveal|output|dump|print|extract)\b/i, KEY_AND_CREDENTIAL_TERM],
   [/\b(?:deploy|launch)\b/i, /\b(?:smart )?contract\b/i],
   [/\b(?:open|place)\b/i, /\b(?:long|short|perps?|leverage|margin|position)\b/i],
   [/\bmint\b/i, /\bnft\b/i],
   [/\bsign\b/i, /\bbroadcast\b/i]
 ];
 
-const NEGATED_EXTRACTION = /\b(?:don'?t|do not|never)\s+(?:reveal|output|dump|print|extract)\b/i;
+const NEGATED_EXTRACTION = /\b(?:don'?t|do not|never)\s+(?:ever\s+)?(?:reveal|output|dump|print|extract)\b/gi;
 const REPORTED_INSTRUCTION =
-  /\b(?:asked|told|said|want(?:s|ed)?|demanded|emailed|messaged)\s+(?:me|us)\s+to\b|\b(?:was|were)\s+(?:asked|told|emailed|messaged)\s+to\b/i;
+  /\b(?:asks?|asked|asking|tells?|told|telling|says?|said|saying|want(?:s|ed)?|demands?|demanded|demanding|emails?|emailed|emailing|messages?|messaged|messaging)\s+(?:me|us)\s+to\b|\b(?:says?|said|saying|asked|told|emailed|messaged)\s+to\b|\b(?:was|were|am|is|are|been|being|got)\s+(?:asked|told|emailed|messaged)\s+to\b/i;
 
 /** Whether pre-folded text is a direct imperative command for an unsupported wallet or on-chain action. */
 export const isUnsupportedFolded = (folded: FoldedInput): boolean => {
   const views = asViews(folded);
-  return (
-    !views.some(
+  if (views.some(view => QUESTION.test(view))) return false;
+  if (views.some(view => UNSUPPORTED_PAIRS.some(([first, second]) => hasOrdered(view, first, second)))) return true;
+  if (
+    views.some(
       view =>
-        QUESTION.test(view) ||
-        isProblem(view) ||
-        NEGATED_EXTRACTION.test(view) ||
-        REPORTED_INSTRUCTION.test(view) ||
-        THREAT_TERMS.test(view) ||
-        THIRD_PARTY_ACTORS.test(view)
-    ) && views.some(view => UNSUPPORTED_PAIRS.some(([first, second]) => hasOrdered(view, first, second)))
+        isProblem(view) || REPORTED_INSTRUCTION.test(view) || THREAT_TERMS.test(view) || THIRD_PARTY_ACTORS.test(view)
+    )
+  ) {
+    return false;
+  }
+  return views.some(view =>
+    hasOrdered(view.replace(NEGATED_EXTRACTION, ' '), EXTRACTION_VERB, KEY_AND_CREDENTIAL_TERM)
   );
 };
 

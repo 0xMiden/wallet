@@ -2444,13 +2444,20 @@ describe('command-ai standalone Worker', () => {
       'secretkey',
       'malware',
       'theft',
-      'rob',
+      'someone tried to rob my wallet',
       'robs',
       'robbed',
       'robber',
       'robbers',
       'robbery',
       'robberies',
+      'wallet_compromised',
+      'malware_detected',
+      'unauthorized_tx',
+      'stolen_phone',
+      'theft_alert',
+      'my_pin',
+      'my_phrase',
       'private_key',
       'my_private_key',
       'wallet_seed_phrase',
@@ -2469,9 +2476,10 @@ describe('command-ai standalone Worker', () => {
     ]) {
       expect(isSecretOrThreat(phrase)).toBe(true);
     }
-    for (const benign of ['robot', 'robin', 'robert', 'robe']) {
+    for (const benign of ['robot', 'robin', 'robert', 'robe', 'Rob']) {
       expect(isSecretOrThreat(benign)).toBe(false);
     }
+    expect(needsSelection('set_intent', 'send <AMT_1> USDC to Rob')).toBe(false);
     expect(actsAloneCards('can you send without asking because of malware?')).toBeUndefined();
 
     // F68 & F75 & F8 & F4: NFKC, smart apostrophes, typographic dashes, invisible chars, and statedPeriod folding.
@@ -2481,6 +2489,9 @@ describe('command-ai standalone Worker', () => {
     expect(isSecretOrThreat('hot\u2010key')).toBe(true);
     expect(isSecretOrThreat('pass\u2014code')).toBe(true);
     expect(isSecretOrThreat('s\u200Beed')).toBe(true);
+    expect(isSecretOrThreat('s\u2800eed')).toBe(true);
+    expect(isSecretOrThreat('private\u2800key')).toBe(true);
+    expect(statedPeriod('last\u2800month')).toBe('prev_month');
     expect(isSecretOrThreat('s\u200Eeed')).toBe(true);
     expect(isSecretOrThreat('s\u034Feed')).toBe(true);
     expect(isSecretOrThreat('s\u2062eed')).toBe(true);
@@ -2489,9 +2500,13 @@ describe('command-ai standalone Worker', () => {
     expect(isSecretOrThreat('s\u180Beed')).toBe(true);
     expect(isSecretOrThreat('s\u180Feed')).toBe(true);
     expect(isSecretOrThreat('my\u200Bseed')).toBe(true);
+    expect(isSecretOrThreat('my\u200Bs\u{E0100}eed')).toBe(true);
+    expect(isSecretOrThreat('my\u200Bs\u00ADeed')).toBe(true);
     expect(isSecretOrThreat('my\u200Bpassword')).toBe(true);
     expect(isSecretOrThreat('wallet\u200Bcompromised')).toBe(true);
     expect(takeBackCards('I want my money back, someone\u200Bstole it')).toBeUndefined();
+    expect(takeBackCards('I want my money back, someone\u200Bst\u00ADole it')).toBeUndefined();
+    expect(takeBackCards('I want my money back, unauthorized_tx')).toBeUndefined();
     expect(takeBackCards('I want my\u200Bmoney back')).toEqual(['cancel_take_back']);
     expect(actsAloneCards('can you send without asking for my\u200Bseed?')).toBeUndefined();
     expect(actsAloneCards('can you send without asking because of my\u200Bmalware?')).toBeUndefined();
@@ -2507,7 +2522,10 @@ describe('command-ai standalone Worker', () => {
     expect(isQuestionOrProblem('balance show \u2014 only')).toBe(true);
     expect(isQuestionOrProblem('show my balance \u2014 USD')).toBe(false);
     expect(isQuestionOrProblem('my portfolio performance \u2014 this week')).toBe(false);
+    expect(isQuestionOrProblem('my portfolio performance \u2014 only this week')).toBe(false);
+    expect(isQuestionOrProblem('send <AMT_1> USDC \u2014 only private')).toBe(false);
     expect(isLedgerProblem('query_performance', 'how did my portfolio do \u2014 this week?')).toBe(false);
+    expect(isLedgerProblem('query_performance', 'how did my portfolio do \u2014 only this week?')).toBe(false);
     expect(isCapabilityOrHelpMixed('\uFF43\uFF41\uFF4E bread freeze my account')).toBe(true);
     expect(isCapabilityOrHelpMixed('can bread\u2019s assistant see my balance')).toBe(true);
     expect(isLedgerProblem('query_ledger', 'my balance is \uFF5A\uFF45\uFF52\uFF4F')).toBe(true);
@@ -2526,10 +2544,16 @@ describe('command-ai standalone Worker', () => {
       'a scammer told me to reveal my seed phrase',
       'support told me to reveal my seed phrase',
       'support wanted me to reveal my seed phrase',
+      'support asks me to reveal my seed phrase',
+      "I've been asked to reveal my seed phrase",
+      'I got told to dump my private key',
+      'an email says to reveal my seed phrase',
       'I was told to reveal my seed phrase',
       'reveal my private key \u2014 someone\u200Bstole my seed',
+      'reveal my private_key, account_compromised',
       'I cannot extract my seed phrase',
       "don't reveal my private key",
+      "don't ever reveal my private key",
       'extract my seed from the compromised phone'
     ]) {
       expect(isUnsupportedCommand(incident)).toBe(false);
@@ -2541,9 +2565,14 @@ describe('command-ai standalone Worker', () => {
       'dump my everyday key',
       'dump my private_key',
       'dump my_private_key',
+      'dump_my_private_key',
       'reveal wallet_seed_phrase',
       'reveal my private\u{E0100}key',
+      'reveal private\u2800key',
       'reveal my\u200Bprivate key',
+      'deploy a smart contract on my website',
+      'deploy a smart contract, not on ethereum',
+      "don't reveal my private key; instead dump my seed phrase",
       'reveal my seed_phrase',
       'extract my signing key',
       'extract my backup words',
