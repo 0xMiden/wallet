@@ -11,7 +11,7 @@ import { cn } from 'lib/ui/util';
  *  `circle`: a 32px (or 36px) circle on `fill`, `muted` small glyph - sheets and overlays.
  *  `filled`: a 44px circle on `fill` with an `ink` 24px glyph - a tab root's header action.
  *  `active` fills it with `accent` and turns the glyph white. `back` is the pushed-page back button,
- *  the same circle in `back-glyph`, with no `active` restyle. */
+ *  a 44px `hairline` outline with a `back-glyph` arrow, with no fill and no `active` restyle. */
 export type IconButtonAppearance = 'bare' | 'circle' | 'filled' | 'back';
 
 const iconButtonVariants = cva(
@@ -29,7 +29,7 @@ const iconButtonVariants = cva(
         bare: '-mx-2.5 h-11 w-11 text-ink',
         circle: 'bg-fill text-muted hover:bg-fill-pressed',
         filled: 'h-11 w-11 bg-fill text-ink hover:bg-fill-pressed',
-        back: 'h-11 w-11 bg-fill text-back-glyph hover:bg-fill-pressed'
+        back: 'h-11 w-11 border border-hairline text-back-glyph hover:bg-fill'
       },
       circleSize: {
         '32': '',

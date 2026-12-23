@@ -23,6 +23,7 @@ const SANS = 'var(--font-sans)';
 const EXPECTED: Record<(typeof TYPE_STYLES)[number], [string, string, string, string]> = {
   display: [HEADING, '48px', '52px', '800'],
   'entry-unit': [HEADING, '22px', '28px', '700'],
+  'entry-address': [HEADING, '21px', '28px', '700'],
   'title-tab': [HEADING, '28px', '36px', '800'],
   'hero-value': [HEADING, '32px', '36px', '900'],
   'hero-name': [HEADING, '24px', '28px', '900'],
@@ -43,7 +44,8 @@ const EXPECTED: Record<(typeof TYPE_STYLES)[number], [string, string, string, st
   'body-sm': [SANS, '14px', '20px', '400'],
   label: [SANS, '13px', '17px', '700'],
   caption: [SANS, '13px', '17px', '400'],
-  'caption-heading': [HEADING, '13px', '17px', '600']
+  'caption-heading': [HEADING, '13px', '17px', '600'],
+  bubble: [HEADING, '12px', '16px', '600']
 };
 
 describe('type scale utilities', () => {

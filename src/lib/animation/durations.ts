@@ -24,6 +24,8 @@ export const durations = {
   count: 0.6,
   /** Duration of the one-shot Red Packet envelope choreography. */
   redPacketReveal: 0.7,
+  /** One on-off beat of the caret the amount field draws over its input (`AnimatedAmountText`) */
+  caretBlink: 1,
   /** One pass of a looping shimmer (`presets.shimmer`) */
   shimmer: 1.2,
   /** One breath of a looping pulse — an unread indicator asking to be looked at (`presets.pulse`) */

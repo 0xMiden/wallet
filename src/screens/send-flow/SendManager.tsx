@@ -13,7 +13,8 @@ import { HomeGroupPaneRoot } from 'app/layouts/HomeGroupPane';
 import { usePageActive } from 'app/layouts/page-active';
 import { useHideHomeActionsWhileOpen } from 'app/layouts/useHideHomeActionsWhileOpen';
 import { useFlowPresentation } from 'components/flow/FlowPresentation';
-import { Navigator, NavigatorProvider, Route, useNavigator } from 'components/Navigator';
+import { FlowStepStage } from 'components/flow/FlowStepStage';
+import { InPlaceAnimationConfig, Navigator, NavigatorProvider, Route, useNavigator } from 'components/Navigator';
 import { isQuoteReviewable } from 'lib/bridge/core/quote';
 import { amountExceedsTokenDecimals, stringToBigInt, typedAmountExceedsBalance } from 'lib/i18n/numbers';
 import { hasNoFeeAsset, maxSendableNative } from 'lib/miden/fees/spendable';
@@ -78,9 +79,11 @@ import { ScanQrDrawer } from './ScanQrDrawer';
 import { SelectRecipient, type SelectRecipientProps } from './SelectRecipient';
 import { SelectTokenDrawer } from './SelectToken';
 import {
+  clearSendDraft,
   compactSendAdmissionKey,
   consumeSendDraft,
   hasOtherCompactSendAdmission,
+  hasSendDraft,
   readCompactSendAdmission,
   sameSendDraft,
   setSendDraft
@@ -953,10 +956,14 @@ export const SendManager: React.FC<SendManagerProps> = ({
     }
     if (!current) {
       // Explicit links and restored drafts own preselection, even while their row is absent.
-      const only = defaultCandidates.length === 1 ? defaultCandidates[0] : undefined;
-      if (!preselectedTokenId && only) {
-        automaticTokenIdRef.current = only.tokenId;
-        setValue('token', uiTokenFromBalance(only, tokenPrices));
+      // The only token they could send, else the network's own (USDCX).
+      const preset =
+        defaultCandidates.length === 1
+          ? defaultCandidates[0]
+          : defaultCandidates.find(row => row.tokenId === nativeFaucetId);
+      if (!preselectedTokenId && preset) {
+        automaticTokenIdRef.current = preset.tokenId;
+        setValue('token', uiTokenFromBalance(preset, tokenPrices));
       }
       return;
     }
@@ -1878,7 +1885,15 @@ export const SendManager: React.FC<SendManagerProps> = ({
           route={isBridge ? <SendRoute {...routeProps} embedded /> : null}
         />
       ) : (
-        <Navigator renderRoute={renderStep} />
+        <Navigator
+          renderRoute={route => (
+            // The recipient step is a home tab with no page to close; every later one swipes down to Home.
+            <FlowStepStage onSwipeClose={route.name === SendFlowStep.SelectRecipient ? undefined : onClose}>
+              {renderStep(route)}
+            </FlowStepStage>
+          )}
+          animationConfig={InPlaceAnimationConfig}
+        />
       )}
 
       <SelectTokenDrawer
@@ -1961,4 +1976,27 @@ const NavigatorWrapper: React.FC<{ isLoading: boolean }> = props => {
   );
 };
 
-export { NavigatorWrapper as SendFlow };
+/**
+ * Tab panes stay mounted, so the form would keep its recipient and amount after the user
+ * left Send for another page. Leaving every `/send` route (the form and its review page)
+ * starts the next visit on an empty form; moving between the form and review keeps it.
+ */
+const SendFlowHost: React.FC<{ isLoading: boolean }> = props => {
+  const { pathname } = useLocation();
+  const commandDrafts = useOptionalCommandDrafts();
+  const onSendPath = pathname === '/send' || pathname.startsWith('/send/');
+  const wasOnSendPathRef = useRef(onSendPath);
+  const [visit, setVisit] = useState(0);
+  useEffect(() => {
+    const left = wasOnSendPathRef.current && !onSendPath;
+    wasOnSendPathRef.current = onSendPath;
+    // The review page clears its own draft when it closes or sends, so also clear any unconsumed draft left here.
+    if (!left || commandDrafts) return;
+    if (hasSendDraft()) clearSendDraft();
+    setVisit(current => current + 1);
+  }, [commandDrafts, onSendPath]);
+
+  return <NavigatorWrapper key={visit} {...props} />;
+};
+
+export { SendFlowHost as SendFlow };

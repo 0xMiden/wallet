@@ -2,7 +2,7 @@ import React from 'react';
 
 import { render, screen, waitFor } from '@testing-library/react';
 
-import { presets, reducedMotionTransition } from 'lib/animation';
+import { pageDissolve, presets, reducedMotionTransition } from 'lib/animation';
 
 import FullScreenPage from './FullScreenPage';
 import { PageActiveContext, PageMountedByReturnContext, PageRevealedByLayerContext } from './page-active';
@@ -90,7 +90,18 @@ it('fades a page in on the fade preset', async () => {
   await waitFor(() => expect(container.firstElementChild).toHaveStyle({ opacity: '1' }));
 });
 
-it.each(['slide', 'fade'] as const)('makes a %s page instant under reduced motion', entrance => {
+it('fades a dissolve page in where it stands', async () => {
+  const { container } = render(<FullScreenPage entrance="dissolve">Review</FullScreenPage>);
+  const page = container.firstElementChild;
+  expect(mockMotion.props?.initial).toEqual(presets.fade.initial);
+  expect(mockMotion.props?.animate).toEqual(presets.fade.animate);
+  expect(mockMotion.props?.transition).toBe(pageDissolve);
+  expect(page).toHaveStyle({ opacity: '0' });
+  expect(page).not.toHaveStyle({ transform: 'translateX(100%)' });
+  await waitFor(() => expect(page).toHaveStyle({ opacity: '1' }));
+});
+
+it.each(['slide', 'fade', 'dissolve'] as const)('makes a %s page instant under reduced motion', entrance => {
   mockMotion.reduce = true;
   const { container } = render(<FullScreenPage entrance={entrance}>Page</FullScreenPage>);
   expect(mockMotion.props?.initial).toBe(false);

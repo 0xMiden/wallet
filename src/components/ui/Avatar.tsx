@@ -2,8 +2,8 @@ import React from 'react';
 
 import { cva } from 'class-variance-authority';
 
-/** The design system's avatar scale. `36` exists for token logos; everything else in the app uses 24, 40 or 88. */
-export type AvatarSize = 24 | 36 | 40 | 88;
+/** The design system's avatar scale. `36` exists for token logos; everything else in the app uses 24, 40, 48 or 88. */
+export type AvatarSize = 24 | 36 | 40 | 48 | 88;
 
 const avatarVariants = cva('flex items-center justify-center overflow-hidden rounded-full font-heading font-bold', {
   variants: {
@@ -16,6 +16,7 @@ const avatarVariants = cva('flex items-center justify-center overflow-hidden rou
       24: 'h-6 w-6 text-[10px]',
       36: 'h-9 w-9 text-sm',
       40: 'h-10 w-10 text-sm',
+      48: 'h-12 w-12 text-lg',
       88: 'h-22 w-22 text-3xl'
     } satisfies Record<AvatarSize, string>
   },
@@ -28,6 +29,7 @@ const avatarBadgeVariants = cva('absolute flex items-center justify-center round
       24: 'h-3.5 w-3.5 -right-0.5 -bottom-0.5',
       36: 'h-4 w-4 -right-1 -bottom-1',
       40: 'h-5 w-5 -right-1 -bottom-1',
+      48: 'h-5.5 w-5.5 -right-1 -bottom-1',
       88: 'h-8 w-8 -right-0.5 -bottom-0.5'
     } satisfies Record<AvatarSize, string>
   },
@@ -59,7 +61,7 @@ export interface AvatarProps {
 }
 
 /**
- * The app's avatar: round, holding an image, initials or an icon, in one of four sizes, with an
+ * The app's avatar: round, holding an image, initials or an icon, in one of five sizes, with an
  * optional corner badge. Replaces every ad-hoc icon circle — `ContactAvatar` and `TokenLogo` are
  * thin wrappers over this component.
  */

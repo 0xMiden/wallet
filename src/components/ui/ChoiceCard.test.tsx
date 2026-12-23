@@ -417,3 +417,37 @@ describe('ChoiceCardGroup', () => {
     expect(JSON.parse(check!.getAttribute('data-animate')!)).toEqual({ scale: 1 });
   });
 });
+
+describe('ChoiceCardGroup tiles', () => {
+  const items = [
+    { id: 'private', title: 'Private', subtitle: 'Hidden', leading: <svg data-testid="lock" /> },
+    { id: 'public', title: 'Public', subtitle: 'Visible', leading: <svg data-testid="globe" /> }
+  ];
+
+  it("lays two white tiles side by side and fills only the chosen one's icon circle with the flow colour", () => {
+    const onChange = jest.fn();
+    render(
+      <ChoiceCardGroup
+        layout="tiles"
+        accent="send"
+        aria-label="Type"
+        items={items}
+        value="private"
+        onChange={onChange}
+      />
+    );
+
+    const group = screen.getByRole('radiogroup', { name: 'Type' });
+    expect(group).toHaveClass('grid-cols-2');
+    expect(group).toHaveAttribute('aria-orientation', 'horizontal');
+    const chosen = screen.getByRole('radio', { name: 'Private' });
+    expect(chosen).toHaveClass('bg-page', 'before:border-accent-send');
+    expect(chosen).not.toHaveClass('bg-fill');
+    expect(chosen).toHaveAccessibleDescription('Hidden');
+    expect(screen.getByTestId('lock').parentElement).toHaveClass('bg-accent-send', 'text-accent-send-on');
+    expect(screen.getByTestId('globe').parentElement).toHaveClass('border-hairline', 'text-ink');
+
+    fireEvent.keyDown(chosen, { key: 'ArrowRight' });
+    expect(onChange).toHaveBeenCalledWith('public');
+  });
+});

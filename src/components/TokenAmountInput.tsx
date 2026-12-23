@@ -27,9 +27,13 @@ export interface TokenAmountInputProps extends Omit<AmountInputProps, 'onValueCh
   tokenIntentKey?: string | number | boolean;
   /**
    * Sets the USD line under the amount in the helper's heading type, and shows a zero value in an empty
-   * field in place of the "USD estimate" caption. The swap fields use it.
+   * field in place of the "USD estimate" caption. Swap and Send use it.
    */
   prominentEstimate?: boolean;
+  /** Leaves the USD line out for a token with no price, in place of a line that says so. */
+  hideUnavailableUsd?: boolean;
+  /** Offer the USD ⇄ token switch beside the figure. Defaults to true; Send's amount step leaves it out. */
+  showUnitToggle?: boolean;
 }
 
 /** Keeps the active denomination intent through asset and quote changes. */
@@ -47,6 +51,8 @@ const DenominatedAmountInput: React.FC<TokenAmountInputProps> = ({
   externalAsset = false,
   tokenIntentKey,
   prominentEstimate = false,
+  hideUnavailableUsd = false,
+  showUnitToggle = true,
   unfocusedDisplayValue,
   helper,
   disabled,
@@ -150,7 +156,9 @@ const DenominatedAmountInput: React.FC<TokenAmountInputProps> = ({
       ? t('approxFiatValue', { value: estimate })
       : ready && !value
         ? t('amountUsdEstimate')
-        : t(unavailableKey);
+        : hideUnavailableUsd && unavailableKey === 'amountUsdUnavailable'
+          ? undefined
+          : t(unavailableKey);
 
   return (
     <AmountInput
@@ -187,7 +195,7 @@ const DenominatedAmountInput: React.FC<TokenAmountInputProps> = ({
       }}
       helper={helper}
       unitControl={
-        symbol ? (
+        symbol && showUnitToggle ? (
           <TextAction
             disabled={disabled || loading || (!usdMode && !ready)}
             aria-label={t('amountSwitchUnit', { unit: usdMode ? symbol : 'USD' })}
@@ -217,16 +225,18 @@ const DenominatedAmountInput: React.FC<TokenAmountInputProps> = ({
         ) : undefined
       }
       secondary={
-        <span
-          className={
-            prominentEstimate
-              ? 'font-heading text-base font-bold text-muted break-all'
-              : 'text-caption text-muted break-all'
-          }
-          aria-live="polite"
-        >
-          {secondary}
-        </span>
+        secondary !== undefined ? (
+          <span
+            className={
+              prominentEstimate
+                ? 'font-heading text-base font-bold text-muted break-all'
+                : 'text-caption text-muted break-all'
+            }
+            aria-live="polite"
+          >
+            {secondary}
+          </span>
+        ) : undefined
       }
     />
   );

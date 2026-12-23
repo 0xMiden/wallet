@@ -23,6 +23,8 @@ export interface SwipeToConfirmProps {
   disabled?: boolean;
   /** The confirmed action is running: the knob holds at the end with a spinner. */
   loading?: boolean;
+  /** Keep the label at full opacity while `loading` is true (for status copy like generating a deposit address). */
+  showLabelWhileLoading?: boolean;
   accent?: FlowAccent;
   /** Fires light/medium haptic feedback on drag and confirmation when true (default). */
   haptic?: boolean;
@@ -42,6 +44,7 @@ export const SwipeToConfirm: FC<SwipeToConfirmProps> = ({
   onConfirm,
   disabled = false,
   loading = false,
+  showLabelWhileLoading = false,
   accent = 'brand',
   haptic = true,
   'data-testid': dataTestId
@@ -75,7 +78,9 @@ export const SwipeToConfirm: FC<SwipeToConfirmProps> = ({
       max = travel();
     at.current = x;
     if (knob) knob.style.transform = `translateX(${x}px)`;
-    if (text && max > 0) text.style.opacity = String(Math.max(0, 1 - (x / max) * 1.6));
+    if (text && max > 0) {
+      text.style.opacity = showLabelWhileLoading && loading ? '1' : String(Math.max(0, 1 - (x / max) * 1.6));
+    }
   };
   const glide = (to: number, onDone?: () => void) => {
     const knob = knobRef.current;
@@ -141,6 +146,7 @@ export const SwipeToConfirm: FC<SwipeToConfirmProps> = ({
       ref={trackRef}
       type="button"
       data-testid={dataTestId}
+      data-owns-touch=""
       aria-label={label}
       aria-disabled={inactive || undefined}
       disabled={inactive}

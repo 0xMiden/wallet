@@ -272,6 +272,7 @@ export async function createSwapOrder(
 
   await workbench.getByTestId('command-footer').getByTestId('swap-review-submit').click();
   // These scenarios discover and settle public orders directly on chain.
+  await workbench.getByTestId('swap-advanced-options-toggle').click();
   await workbench.getByTestId('swap-order-type-row').click();
   const orderType = page.getByTestId('transfer-type-drawer');
   await orderType.getByTestId('transfer-type-public').click();

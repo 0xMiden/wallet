@@ -189,8 +189,15 @@ jest.mock('components/ui/Toggle', () => ({
 const OFFER_TOKEN = { symbol: 'IMIDEN', faucetId: 'f-offer', decimals: 8 };
 const REQUEST_TOKEN = { symbol: 'IETH', faucetId: 'f-request', decimals: 8 };
 
+// The order settings sit under Advanced options.
+const openAdvanced = () => {
+  const toggle = screen.getByTestId('swap-advanced-options-toggle');
+  if (toggle.getAttribute('aria-expanded') !== 'true') fireEvent.click(toggle);
+};
+
 // The order settings show their value; their editors open from the row.
 const openSetting = (testId: string) => {
+  openAdvanced();
   const toggle = screen.getByTestId(testId).querySelector('button[aria-expanded]');
   if (toggle && toggle.getAttribute('aria-expanded') !== 'true') fireEvent.click(toggle);
 };
@@ -213,6 +220,7 @@ const renderComponent = (overrides: Partial<ReviewSwapProps> = {}) => {
     onAutoConsumeChange: jest.fn(),
     submitError: null,
     onGoBack: jest.fn(),
+    onClose: jest.fn(),
     onSubmit: jest.fn(),
     ...overrides
   };
@@ -240,6 +248,7 @@ describe('ReviewSwap', () => {
           onSlippageBpsChange={jest.fn()}
           onAutoConsumeChange={jest.fn()}
           onGoBack={jest.fn()}
+          onClose={jest.fn()}
           onSubmit={jest.fn()}
         />
       </FlowPresentationProvider>
@@ -301,7 +310,7 @@ describe('ReviewSwap', () => {
     it('draws the arrow between the two USD values under the headline', () => {
       renderComponent();
 
-      const arrow = screen.getByRole('heading', { level: 2 }).nextElementSibling?.querySelector('svg');
+      const arrow = screen.getByRole('heading', { level: 2 }).parentElement?.nextElementSibling?.querySelector('svg');
       expect(arrow?.querySelector('path')).toHaveAttribute('d', 'M5 12h13M13.5 7l5 5-5 5');
     });
 
@@ -573,8 +582,9 @@ describe('ReviewSwap', () => {
 
       expect(preset('2m')).toHaveAttribute('aria-checked', 'true');
       expect(screen.getByText('swapExpiryLabel')).toBeInTheDocument();
+      fireEvent.click(screen.getByTestId('swap-expiry-info'));
       // The note names the offer, since only the unfilled part of that amount comes back.
-      expect(screen.getByTestId('swap-expiry-note')).toHaveTextContent(/^swapExpiryNote_1\.5 IMIDEN$/);
+      expect(screen.getByText('swapExpiryNote_1.5 IMIDEN')).toBeInTheDocument();
     });
 
     it('snaps a stored value that is not a preset to the closest one, and pushes it up', () => {
@@ -587,6 +597,7 @@ describe('ReviewSwap', () => {
 
     it('renders auto-consume enabled by default', () => {
       renderComponent();
+      openAdvanced();
       const toggle = screen.getByTestId('swap-auto-consume');
 
       expect(toggle).toHaveAttribute('data-value', 'true');
@@ -609,16 +620,18 @@ describe('ReviewSwap', () => {
       const onAutoConsumeChange = jest.fn();
       const onGoBack = jest.fn();
       const { unmount } = renderComponent({ submitting: true, onAutoConsumeChange, onGoBack });
+      openAdvanced();
 
       fireEvent.click(screen.getByTestId('swap-auto-consume'));
-      fireEvent.click(screen.getByRole('button', { name: 'back' }));
+      fireEvent.click(screen.getByTestId('flow-back'));
       expect(onAutoConsumeChange).not.toHaveBeenCalled();
       expect(onGoBack).not.toHaveBeenCalled();
       unmount();
 
       renderComponent({ onAutoConsumeChange, onGoBack });
+      openAdvanced();
       fireEvent.click(screen.getByTestId('swap-auto-consume'));
-      fireEvent.click(screen.getByRole('button', { name: 'back' }));
+      fireEvent.click(screen.getByTestId('flow-back'));
       expect(onAutoConsumeChange).toHaveBeenCalledTimes(1);
       expect(onGoBack).toHaveBeenCalledTimes(1);
     });
@@ -638,6 +651,7 @@ describe('ReviewSwap', () => {
 
     it('forwards auto-consume toggles', () => {
       const { props } = renderComponent();
+      openAdvanced();
 
       fireEvent.click(screen.getByTestId('swap-auto-consume'));
 
@@ -672,10 +686,18 @@ describe('ReviewSwap', () => {
       expect(props.onGoBack).not.toHaveBeenCalled();
     });
 
-    it('wires the secondary CTA to onGoBack', () => {
-      const { props } = renderComponent();
-      fireEvent.click(screen.getByText('back'));
+    it('goes back and closes from the header, and holds both while a swap is submitting', () => {
+      const { props, rerender } = renderComponent();
+      fireEvent.click(screen.getByTestId('flow-back'));
+      fireEvent.click(screen.getByTestId('flow-close'));
       expect(props.onGoBack).toHaveBeenCalledTimes(1);
+      expect(props.onClose).toHaveBeenCalledTimes(1);
+
+      rerender(<ReviewSwap {...props} submitting />);
+      fireEvent.click(screen.getByTestId('flow-back'));
+      fireEvent.click(screen.getByTestId('flow-close'));
+      expect(props.onGoBack).toHaveBeenCalledTimes(1);
+      expect(props.onClose).toHaveBeenCalledTimes(1);
       expect(props.onSubmit).not.toHaveBeenCalled();
     });
 
@@ -684,10 +706,31 @@ describe('ReviewSwap', () => {
       expect(screen.getByTestId('swap-submit')).toHaveAttribute('data-accent', 'swap');
     });
 
-    it('labels the primary CTA "swap" and the secondary CTA "back"', () => {
+    it('titles the page and draws one action under it', () => {
       renderComponent();
+      expect(screen.getByRole('heading', { name: 'reviewSwap' })).toBeInTheDocument();
       expect(screen.getByTestId('swap-submit')).toHaveTextContent('swap');
-      expect(screen.getByText('back')).toBeInTheDocument();
+      expect(screen.queryByText('back')).not.toBeInTheDocument();
+    });
+  });
+
+  describe('advanced options', () => {
+    it('folds the order settings under one row that names their values', () => {
+      renderComponent();
+      expect(screen.getByTestId('swap-advanced-options-summary')).toHaveTextContent('0.2percentSign · ');
+      expect(screen.queryByTestId('swap-slippage-row')).not.toBeInTheDocument();
+      openAdvanced();
+      for (const row of ['swap-slippage-row', 'swap-expiry-row', 'swap-auto-consume']) {
+        expect(screen.getByTestId(row)).toBeInTheDocument();
+      }
+    });
+
+    it('stays open on a slippage that blocks the swap', () => {
+      renderComponent();
+      openSetting('swap-slippage-row');
+      fireEvent.change(screen.getByTestId('swap-slippage-percent'), { target: { value: '1.5' } });
+      fireEvent.click(screen.getByTestId('swap-advanced-options-toggle'));
+      expect(screen.getByText('swapSlippageRange_0.01_1')).toBeInTheDocument();
     });
   });
 
@@ -720,18 +763,20 @@ describe('private swap orders', () => {
     expect(screen.getByTestId('swap-submit')).not.toBeDisabled();
   });
 
-  it('puts the order type first in the details, Private with its lock tag by default', async () => {
+  it('names the order type on Advanced options and puts it first inside', async () => {
     await renderWithPrivateOrders();
+    expect(screen.getByTestId('swap-advanced-options-summary')).toHaveTextContent('private');
+    openAdvanced();
     const row = screen.getByTestId('swap-order-type-row');
     expect(row).toHaveTextContent('swapOrderType');
     expect(screen.getByTestId('swap-order-type-tag')).toHaveTextContent('private');
-    // The first row of the details, before the rate.
-    expect(row.compareDocumentPosition(screen.getByTestId('swap-rate-row'))).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(row.compareDocumentPosition(screen.getByTestId('swap-slippage-row'))).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
   });
 
   it('opens the swap variant of the sheet and reports a change to Public', async () => {
     const { props } = await renderWithPrivateOrders();
     expect(screen.queryByTestId('order-type-drawer')).not.toBeInTheDocument();
+    openAdvanced();
     fireEvent.click(screen.getByTestId('swap-order-type-row'));
     const drawer = screen.getByTestId('order-type-drawer');
     expect(drawer).toHaveAttribute('data-variant', 'swap');
@@ -742,6 +787,7 @@ describe('private swap orders', () => {
 
   it('shows Public on the row when the flow says Public', async () => {
     await renderWithPrivateOrders({ orderType: 'public' });
+    openAdvanced();
     expect(screen.getByTestId('swap-order-type-tag')).toHaveTextContent('public');
   });
 

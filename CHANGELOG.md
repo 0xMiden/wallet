@@ -2,6 +2,28 @@
 
 ## 1.19.8 (TBD)
 
+- [FEAT][all] Redesign the Send amount step: an outlined recipient pill with its network in a centred header, a large animated amount whose digits rise in and thousands separators slide, an outlined token pill with the available balance, and the 25/50/75/Max shortcuts as the iOS keyboard's own accessory row; the review confirms with Swipe to send and shows the full recipient address in a bubble on tap, its USD estimate is bold, and leaving Send starts the next visit on an empty form.
+- [FEAT][all] Centre the title of the Send and Swap reviews, and outline the back button of every page instead of filling it.
+- [FEAT][all] Refine the Send review: Expires sits under Advanced options, whose values slide into their rows as it opens; the full address and the expiry note open in one bubble style with a pointer; a Miden send's fee row reads "Fee"; and a pressed row on the page tints its label instead of turning grey.
+- [FEAT][all] Show the transfer type and order type choices as side-by-side cards, and the recent recipient in Send as a larger row with its network and number of previous sends.
+- [FEAT][all] Put Explore before Activity in the bottom navigation, and slide each tab's page in from the side of the tab tapped.
+- [FEAT][mobile] Carry the two token logos between a Swap's amounts and its review while the rest fades, and swipe the review down to close it.
+- [FEAT][mobile] Carry the recipient and the amount from one Send screen to the next, and back, while the rest of the screen fades and the main button stays in place.
+- [FEAT][all] Start the Send amount step on the network's own token (USDCX) when several can be sent, fill the token pill once one is picked, set its dollar line in bold with a zero value while empty, and set the recipient address at 21px.
+- [FEAT][all] Redesign the Send expiry sheet: a larger calendar above outlined quick choices that fill when picked and stay adjustable until Confirm, with Never among them.
+- [FEAT][mobile] Swipe down on the Send amount and review pages to close the send and return Home, and move the recipient field, pills and Recent list together when a recipient is picked.
+- [FEAT][all] Lead the Send Add Contact sheet with the contact's avatar and name, with the full address and a network pill below.
+- [FEAT][all] Remove the token/USD switch beside the Swap amounts; the token picker already names the token and the dollar value stays under the amount.
+- [FEAT][mobile] Add the 25/50/75/Max row to the Swap keyboard for the amount you pay, and keep the row off other fields' keyboards.
+- [FEAT][all] Give the Swap review the frame of Send's: Back and close in a header, the two amounts centred under their logos, and order type, slippage, expiry and auto accept under Advanced options, with the expiry note in an (i).
+- [FIX][all] Show one problem at a time on the Swap amounts, under the amount that caused it, and stop saying an amount must be less than the balance when the whole balance can be used.
+- [FIX][mobile] Clear an amount without raising the keyboard when it was put away.
+- [FEAT][mobile] Keep both Swap amounts above the keyboard: while you type, each token pill moves beside its label and the lines close in, then everything settles back. A tap anywhere but a number or a button puts the keyboard away.
+- [FEAT][all] Say "200 available" on Swap without repeating the token, and group each side's lines under its amount.
+- [FIX][all] Explain a Swap's receive target only once an amount to receive is typed, and show a plain 0 in an empty Swap amount.
+- [FIX][mobile] Keep the 25/50/75/Max row on the Send and Swap keyboards, greyed out, when the token has no balance.
+- [FIX][mobile] Stop the Send shortcuts flashing on the page as the iPhone keyboard opens, and stop clearing the address from opening the keyboard.
+- [FIX][all] Add four Send labels that were missing from every language.
 - [FIX][all] Retire failed and evicted Guardian recovery reservations, history exclusions, and endpoint-scoped `history`/`history-partial` checkpoints across live endpoint-override reloads, fencing in-flight progress writes and pending-flag clears against endpoint changes (#2748).
 
 - [FIX][mobile] Turn keyboard capitalization, autocorrect and spellcheck off on the password fields while the password is shown (unlock, create password, unlock sheet, encrypted file export and import). The show toggle makes the field a plain text input, where iOS and Android keyboards capitalize the first letter and learn typed words: a password typed while shown could be set or entered with a capital the user did not type, and be offered back later as a keyboard suggestion. A source test checks that every toggled password field turns those three attributes off explicitly (or uses `secret` on `TextField`).

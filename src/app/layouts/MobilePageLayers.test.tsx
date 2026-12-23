@@ -4,7 +4,7 @@ import { App } from '@capacitor/app';
 import { act, createEvent, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 import { handOffSwipeBack } from 'app/layouts/swipe-back-handoff';
-import { easings, pageSlideCovered, pageSlideDim, presets, reducedMotionTransition } from 'lib/animation';
+import { easings, pageDissolve, pageSlideCovered, pageSlideDim, presets, reducedMotionTransition } from 'lib/animation';
 import {
   _resetEdgeSwipeOwnershipForTest,
   EdgeSwipePauseProvider,
@@ -72,10 +72,11 @@ jest.mock('lib/mobile/back-handler', () => {
   };
 });
 
-// A short page slide, so settle() waits a fraction of a second rather than the real 0.34 s tween.
+// A short page slide and dissolve, so settle() waits a fraction of a second rather than the real tweens.
 jest.mock('lib/animation/page-appearance', () => ({
   ...jest.requireActual('lib/animation/page-appearance'),
-  pageSlideEntrance: { type: 'tween', duration: 0.05 }
+  pageSlideEntrance: { type: 'tween', duration: 0.05 },
+  pageDissolve: { type: 'tween', duration: 0.05 }
 }));
 
 // The real framer-motion. motion.div also records the props each page layer last rendered with.
@@ -768,6 +769,72 @@ it('keeps a slide page above a covered TabLayout root as a sibling layer, never 
   // ... but the slide page's footer is a sibling PageLayer, not a descendant of that root, so it never
   // inherits the cushion main.css declares on `[data-tab-layout]`.
   expect(container.querySelector('[data-flow-footer]')?.closest('[data-tab-layout]')).toBeNull();
+});
+
+describe('a page that dissolves over the one beneath', () => {
+  const dissolveView = (pathname: string) => (
+    <MobilePageLayers location={location(pathname)} pageKey={pathname} slide dissolve>
+      <FullScreenPage entrance="dissolve">
+        <Page />
+      </FullScreenPage>
+    </MobilePageLayers>
+  );
+  const back = () => view('/send', false, '/send', HistoryAction.Pop);
+  const layerOf = (container: HTMLElement, pathname: string) =>
+    container.querySelector<HTMLElement>(`[data-page-layer="${pathname}"]`);
+
+  it('keeps the page beneath mounted, inert and still, with no dim', async () => {
+    const { container, rerender } = render(view('/send'));
+    fireEvent.click(screen.getByRole('button'));
+    const beneath = layerOf(container, '/send');
+    rerender(dissolveView('/send/review'));
+
+    expect(mockMotion.layers['/send'].animate).toEqual(presets.page.animate);
+    await settle();
+    expect(layerOf(container, '/send')).toBe(beneath);
+    expect(beneath).toHaveTextContent('/send count 1');
+    expect(beneath).toHaveAttribute('inert');
+    expect(beneath).toHaveAttribute('aria-hidden', 'true');
+    expect(beneath).toHaveStyle({ zIndex: '1', pointerEvents: 'none', transform: 'none' });
+    expect(beneath?.lastElementChild).toHaveStyle({ opacity: '0' });
+    expect(beneath?.querySelector('button')).toHaveAttribute('data-on-screen', 'false');
+  });
+
+  it('fades out on a pop and reveals the same instance, already in place', async () => {
+    const { container, rerender } = render(view('/send'));
+    fireEvent.click(screen.getByRole('button'));
+    const beneath = layerOf(container, '/send');
+    rerender(dissolveView('/send/review'));
+    await settle();
+
+    rerender(back());
+    const leaving = layerOf(container, '/send/review');
+    expect(leaving).toHaveStyle({ zIndex: '3' });
+    expect(mockMotion.layers['/send/review'].animate).toEqual({ ...presets.page.animate, opacity: [1, 0] });
+    expect(mockMotion.layers['/send/review'].transition).toBe(pageDissolve);
+    expect(mockMotion.layers['/send'].initial).toBe(false);
+    expect(layerOf(container, '/send')).toBe(beneath);
+    expect(beneath).not.toHaveAttribute('inert');
+    expect(beneath).toHaveStyle({ transform: 'none' });
+    expect(beneath?.querySelector('button')).toHaveAttribute('data-fully-on-screen', 'true');
+
+    await waitFor(() => expect(leaving).not.toBeInTheDocument());
+    expect(screen.getByRole('button')).toHaveTextContent('/send count 1');
+  });
+
+  it('is instant under reduced motion', async () => {
+    mockMotion.reduce = true;
+    const { container, rerender } = render(view('/send'));
+    rerender(dissolveView('/send/review'));
+    await act(async () => undefined);
+    expect(container.querySelectorAll('[data-page-layer]')).toHaveLength(1);
+    expect(layerOf(container, '/send/review')?.firstElementChild).toHaveStyle({ opacity: '1' });
+
+    rerender(back());
+    await act(async () => undefined);
+    expect(layerOf(container, '/send/review')).toBeNull();
+    expect(mockMotion.layers['/send'].transition).toEqual(reducedMotionTransition);
+  });
 });
 
 describe('useEdgeSwipeBack', () => {

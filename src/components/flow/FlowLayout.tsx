@@ -28,6 +28,9 @@ export interface FlowLayoutProps {
   commandFooter?: boolean;
   /** No header row: a receipt whose own hero opens the page (the swap receipt). `title` still names it. */
   hideHeader?: boolean;
+  /** The header's title alignment and rule (`PageHeader`'s `align` and `rule`). */
+  headerAlign?: 'start' | 'center';
+  headerRule?: boolean;
 }
 
 /**
@@ -48,7 +51,9 @@ export const FlowLayout: React.FC<FlowLayoutProps> = ({
   children,
   footer,
   commandFooter = false,
-  hideHeader = false
+  hideHeader = false,
+  headerAlign,
+  headerRule
 }) => {
   const command = useFlowPresentation() === 'command';
   useRegisterCommandFlowBack(onBack);
@@ -66,6 +71,8 @@ export const FlowLayout: React.FC<FlowLayoutProps> = ({
             focusTitleOnMount={focusTitleOnMount}
             backTestId="flow-back"
             closeTestId="flow-close"
+            align={headerAlign}
+            rule={headerRule}
           />
         </div>
       )}

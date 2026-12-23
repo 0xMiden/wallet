@@ -8,7 +8,8 @@ import { Icon, IconName } from 'app/icons/v2';
 import { HomeGroupPaneBody, HomeGroupPaneRoot } from 'app/layouts/HomeGroupPane';
 import { usePageActive } from 'app/layouts/page-active';
 import { useFlowPresentation, useRegisterCommandFlowBack } from 'components/flow/FlowPresentation';
-import { Navigator, NavigatorProvider, Route, useNavigator } from 'components/Navigator';
+import { FlowStepStage } from 'components/flow/FlowStepStage';
+import { InPlaceAnimationConfig, Navigator, NavigatorProvider, Route, useNavigator } from 'components/Navigator';
 import { SpendingLimitChallenge, SpendingLimitChallengeProps } from 'components/SpendingLimitChallenge';
 import { Notice } from 'components/ui/Notice';
 import { confirmSensitiveAction } from 'lib/biometric';
@@ -1000,6 +1001,18 @@ const SwapManager: React.FC<SwapManagerProps> = ({ defaultPair, onBusyChange }) 
     t
   ]);
 
+  // Closing the review abandons this swap: the pane stays mounted, so the next visit must open on empty amounts.
+  const onCloseReview = useCallback(() => {
+    if (submitting || submissionPhase.current === 'checking' || submissionPhase.current === 'executing') return;
+    reviewGenerationRef.current += 1;
+    setOfferAmount('');
+    setRequestAmount('');
+    setRequestEdited(false);
+    setSubmitWarning(null);
+    onClose();
+    goBack();
+  }, [submitting, onClose, goBack]);
+
   const renderStep = useCallback(
     (route: Route) => {
       switch (route.name) {
@@ -1061,6 +1074,7 @@ const SwapManager: React.FC<SwapManagerProps> = ({ defaultPair, onBusyChange }) 
               submitErrorId={submitWarning?.id}
               submitErrorDiagnostics={submitWarning?.diagnostics}
               onGoBack={goBack}
+              onClose={onCloseReview}
               onSubmit={onSubmit}
               submitting={submitting}
             />
@@ -1100,6 +1114,7 @@ const SwapManager: React.FC<SwapManagerProps> = ({ defaultPair, onBusyChange }) 
       onSubmit,
       pushReview,
       goBack,
+      onCloseReview,
       // Rendered into the review step. Omitted, the "you have no MIDEN to pay the
       // fee" state is captured from first render, before the balance and the base
       // fee have resolved -- so the warning shows stale, which on this screen means
@@ -1114,7 +1129,17 @@ const SwapManager: React.FC<SwapManagerProps> = ({ defaultPair, onBusyChange }) 
   return (
     // The shared home-group pane box, the same one Send, Receive and Earn are drawn in.
     <HomeGroupPaneRoot testId="swap-flow">
-      <Navigator renderRoute={renderStep} />
+      <Navigator
+        renderRoute={route => (
+          // The amounts are a home tab with no page to close; the review swipes down to Home.
+          <FlowStepStage
+            onSwipeClose={!command && route.name === SwapFlowStep.ReviewSwap && !submitting ? onCloseReview : undefined}
+          >
+            {renderStep(route)}
+          </FlowStepStage>
+        )}
+        animationConfig={InPlaceAnimationConfig}
+      />
 
       <SelectSwapTokenDrawer
         open={showTokenDrawer}

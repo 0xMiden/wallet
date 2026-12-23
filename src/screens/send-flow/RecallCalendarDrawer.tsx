@@ -1,13 +1,10 @@
 import React, { useCallback, useEffect, useState } from 'react';
 
 import clsx from 'clsx';
-import { addDays, addHours, addMinutes, differenceInSeconds, format } from 'date-fns';
+import { addDays, addHours, addMinutes, differenceInCalendarDays, differenceInSeconds, format } from 'date-fns';
 import { useTranslation } from 'react-i18next';
 
-import { Icon, IconName } from 'app/icons/v2';
-import { Button, ButtonVariant } from 'components/ui/Button';
-import { ListGroup } from 'components/ui/ListGroup';
-import { ListRow } from 'components/ui/ListRow';
+import { Button } from 'components/ui/Button';
 import { Pill } from 'components/ui/Pill';
 import { ESTIMATED_MS_PER_BLOCK } from 'lib/miden/helpers';
 import { useUserVisibleError } from 'lib/telemetry/use-user-visible-error';
@@ -47,13 +44,20 @@ export function combineDateAndTime(date: Date, time: string): Date {
   return dateWithTime;
 }
 
-const RECALL_PRESETS = (t: (key: string) => string) => [
+interface RecallPreset {
+  label: string;
+  /** Set on a whole-day choice, which any expiry that many days away counts as. */
+  days?: number;
+  fn: (from: Date) => Date;
+}
+
+const RECALL_PRESETS = (t: (key: string) => string): RecallPreset[] => [
   { label: t('30mins'), fn: (d: Date) => addMinutes(d, 30) },
   { label: t('1hour'), fn: (d: Date) => addHours(d, 1) },
   { label: t('5hours'), fn: (d: Date) => addHours(d, 5) },
-  { label: t('tomorrow'), fn: (d: Date) => addDays(d, 1) },
-  { label: t('inAWeek'), fn: (d: Date) => addDays(d, 7) },
-  { label: t('in2Weeks'), fn: (d: Date) => addDays(d, 14) }
+  { label: t('tomorrow'), days: 1, fn: (d: Date) => addDays(d, 1) },
+  { label: t('inAWeek'), days: 7, fn: (d: Date) => addDays(d, 7) },
+  { label: t('in2Weeks'), days: 14, fn: (d: Date) => addDays(d, 14) }
 ];
 
 export interface RecallCalendarDrawerProps {
@@ -123,11 +127,24 @@ export const RecallCalendarDrawer: React.FC<RecallCalendarDrawerProps> = ({
   const selectionInPast = !!recallDate && combineDateAndTime(recallDate, recallTime) <= now;
   useUserVisibleError(open && selectionInPast ? 'recallTimeInPast' : null, 'inline');
 
+  // The quick choice last tapped, bound to the exact timestamp it produced so reopening or an external
+  // update never keeps a stale highlight.
+  const [tapped, setTapped] = useState<{ index: number; dateMs: number } | null>(null);
+  useEffect(() => {
+    if (!open) setTapped(null);
+  }, [open]);
+  const presets = RECALL_PRESETS(t);
+  const tappedIndex =
+    recallDate && tapped && Math.abs(recallDate.getTime() - tapped.dateMs) < 60_000 ? tapped.index : null;
+  const chosen = recallDate
+    ? (tappedIndex ?? presets.findIndex(({ days }) => days === differenceInCalendarDays(recallDate, now)))
+    : -1;
+
   const applyDateTimeSelection = useCallback(
-    (date: Date, time: string, explicitSelection = false) => {
+    (date: Date, time: string) => {
       const dateWithTime = combineDateAndTime(date, time);
       if (dateWithTime <= new Date()) return;
-      if (skipUnchangedConfirm && !explicitSelection) {
+      if (skipUnchangedConfirm) {
         onOpenChange(false);
         return;
       }
@@ -163,12 +180,13 @@ export const RecallCalendarDrawer: React.FC<RecallCalendarDrawerProps> = ({
         <DrawerHeader>
           <DrawerTitle>{t('expirationDate')}</DrawerTitle>
         </DrawerHeader>
-        <div className="no-scrollbar flex max-h-[70vh] flex-col gap-5 overflow-y-auto px-4 pb-4">
+        <div className="no-scrollbar flex max-h-[75vh] flex-col gap-4 overflow-y-auto px-4 pb-4">
           <Calendar
             mode="single"
             selected={recallDate}
             onSelect={date => {
               if (date) {
+                setTapped(null);
                 if (
                   skipUnchangedConfirm &&
                   recallDate &&
@@ -188,83 +206,82 @@ export const RecallCalendarDrawer: React.FC<RecallCalendarDrawerProps> = ({
             month={calendarMonth}
             onMonthChange={setCalendarMonth}
             disabled={{ before: new Date() }}
-            className="self-center p-0 [--cell-size:--spacing(8)]"
+            className="w-full p-0 [--cell-size:--spacing(10)]"
           />
 
-          {/* The time sits in the same one-row `fill` group every setting uses, rather than under a
-              rule of its own. */}
-          <section>
-            <ListGroup>
-              <ListRow
-                icon={<Icon name={IconName.Calendar} size="xs" fill="currentColor" />}
-                title={t('time')}
-                trailing={
-                  <input
-                    type="time"
-                    aria-label={t('time')}
-                    data-testid="recall-time-input"
-                    value={recallTime}
-                    onChange={e => {
-                      if (skipUnchangedConfirm && e.target.value === recallTime) return;
-                      onRecallTimeChange(e.target.value);
-                      // Keep recallBlocks in lockstep with the time too (see onSelect).
-                      if (recallDate) {
-                        onRecallBlocksChange(
-                          String(dateTimeToRecallBlocks(combineDateAndTime(recallDate, e.target.value)))
-                        );
-                        onCalendarTargetChange(recallDate, e.target.value);
-                      }
-                    }}
-                    className={clsx(
-                      'rounded-full bg-page px-3 py-1.5 text-value outline-none',
-                      'focus-visible:ring-2 focus-visible:ring-accent-primary',
-                      '[&::-webkit-calendar-picker-indicator]:cursor-pointer',
-                      selectionInPast ? 'text-negative-ink' : 'text-ink'
-                    )}
-                  />
-                }
+          <section className="border-t border-hairline pt-3">
+            <label className="flex items-center justify-between font-heading text-base font-bold text-ink">
+              {t('time')}
+              <input
+                type="time"
+                data-testid="recall-time-input"
+                value={recallTime}
+                disabled={!recallDate}
+                onChange={e => {
+                  if (skipUnchangedConfirm && e.target.value === recallTime) return;
+                  setTapped(null);
+                  onRecallTimeChange(e.target.value);
+                  // Keep recallBlocks in lockstep with the time too (see onSelect).
+                  if (recallDate) {
+                    onRecallBlocksChange(
+                      String(dateTimeToRecallBlocks(combineDateAndTime(recallDate, e.target.value)))
+                    );
+                    onCalendarTargetChange(recallDate, e.target.value);
+                  }
+                }}
+                className={clsx(
+                  'appearance-none rounded-full border border-hairline bg-transparent px-3 py-1 font-heading font-bold outline-none',
+                  'focus-visible:ring-2 focus-visible:ring-accent-send',
+                  '[&::-webkit-calendar-picker-indicator]:cursor-pointer',
+                  selectionInPast ? 'text-negative-ink' : recallDate ? 'text-ink' : 'text-muted'
+                )}
               />
-            </ListGroup>
-            {selectionInPast && <p className="px-1 pt-2 text-caption text-negative-ink">{t('recallTimeInPast')}</p>}
+            </label>
+            {selectionInPast && <p className="pt-2 text-caption text-negative-ink">{t('recallTimeInPast')}</p>}
           </section>
 
-          {/* Presets, as the app's quiet chips rather than six outlined boxes. */}
+          {/* Never is one of the choices: it clears the reclaim height, so the send goes out as a plain P2ID
+              note (the recipient keeps it; the sender has no recall window). */}
           <div className="flex flex-wrap gap-2">
-            {RECALL_PRESETS(t).map((preset, i) => (
+            {presets.map((preset, i) => (
               <Pill
-                key={i}
+                key={preset.label}
+                // An outline can be picked; the picked one is filled.
+                tone={i === chosen ? 'neutral' : 'outline'}
+                selected={i === chosen}
                 onClick={() => {
                   const date = preset.fn(new Date());
-                  applyDateTimeSelection(date, format(date, 'HH:mm'), true);
+                  const time = format(date, 'HH:mm');
+                  // Selects only: the day and time above follow it and stay editable until Confirm.
+                  setTapped({ index: i, dateMs: date.getTime() });
+                  onRecallDateChange(date);
+                  onRecallTimeChange(time);
+                  onRecallBlocksChange(String(dateTimeToRecallBlocks(combineDateAndTime(date, time))));
+                  onCalendarTargetChange(date, time);
                 }}
               >
                 {preset.label}
               </Pill>
             ))}
+            <Pill
+              tone={recallDate ? 'outline' : 'neutral'}
+              selected={!recallDate}
+              onClick={() => {
+                setTapped(null);
+                onRecallNever();
+              }}
+            >
+              {t('never')}
+            </Pill>
           </div>
 
-          <div className="flex flex-col items-center gap-2.5">
-            {recallDate && (
-              <Button
-                title={t('confirm')}
-                accent="send"
-                disabled={selectionInPast}
-                className="max-w-none"
-                onClick={() => applyDateTimeSelection(recallDate, recallTime)}
-              />
-            )}
-            {/* No expiration — clears the reclaim height so the send goes out as a
-                plain P2ID note (recipient keeps it; the sender has no recall window). */}
-            <Button
-              title={t('never')}
-              variant={ButtonVariant.Secondary}
-              className="max-w-none"
-              onClick={() => {
-                onRecallNever();
-                onOpenChange(false);
-              }}
-            />
-          </div>
+          <Button
+            title={t('confirm')}
+            accent="send"
+            disabled={selectionInPast}
+            className="mt-1 max-w-none"
+            onClick={() => (recallDate ? applyDateTimeSelection(recallDate, recallTime) : onOpenChange(false))}
+          />
         </div>
       </DrawerContent>
     </Drawer>

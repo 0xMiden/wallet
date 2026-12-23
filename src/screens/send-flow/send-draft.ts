@@ -107,6 +107,10 @@ export function consumeSendDraft(): SendDraft | null {
   return current;
 }
 
+export function hasSendDraft(): boolean {
+  return draft !== null;
+}
+
 export function clearSendDraft(reviewEntry?: string): void {
   if (reviewEntry === undefined || draft?.reviewEntry === reviewEntry) draft = null;
 }

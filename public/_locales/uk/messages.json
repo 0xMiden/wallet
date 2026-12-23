@@ -2918,6 +2918,15 @@
     "message": "Введіть суму",
     "englishSource": "Enter amount"
   },
+  "sendAmountAvailable": {
+    "message": "Доступно: $amount$",
+    "englishSource": "$amount$ available",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
   "calculatingQuote": {
     "message": "Обчислення",
     "englishSource": "Calculating"
@@ -3182,8 +3191,8 @@
     "englishSource": "This pair can no longer be swapped. Go back and choose another token."
   },
   "swapBelowMinimum": {
-    "message": "Запропонуйте для обміну активи на суму щонайменше 1 долар.",
-    "englishSource": "Offer at least $1 worth of assets to swap."
+    "message": "Обміняйте щонайменше 1 долар",
+    "englishSource": "Swap at least $1"
   },
   "swapMinimumPriceUnavailable": {
     "message": "Ціна в доларах США недоступна. Спробуйте ще раз незабаром.",
@@ -3276,10 +3285,6 @@
   "recent": {
     "message": "Останні",
     "englishSource": "Recent"
-  },
-  "recentRecipientLastSent": {
-    "message": "Останнє надсилання",
-    "englishSource": "Last sent"
   },
   "recentRecipientSendCountOne": {
     "message": "1 попереднє надсилання",
@@ -5256,6 +5261,10 @@
     "message": "Network Fee",
     "englishSource": "Network Fee"
   },
+  "sendFee": {
+    "message": "Комісія",
+    "englishSource": "Fee"
+  },
   "networkFeeMax": {
     "message": "Максимальна комісія мережі",
     "englishSource": "Max network fee"
@@ -5293,8 +5302,8 @@
     "englishSource": "The wallet could not read the network fee, so it did not sign this transaction. Nothing was sent. Try again in a moment."
   },
   "amountMustBeLessThanBalance": {
-    "message": "Сума повинна бути меншою за залишок на рахунку",
-    "englishSource": "Amount must be less than balance"
+    "message": "Більше, ніж ваш баланс",
+    "englishSource": "More than your balance"
   },
   "autoConsumeSettings": {
     "message": "Автоматично приймати перекази USDCX",
@@ -5500,6 +5509,18 @@
   "swipeToSwap": {
     "message": "Проведіть, щоб обміняти",
     "englishSource": "Swipe to swap"
+  },
+  "swipeToSend": {
+    "message": "Проведіть, щоб надіслати",
+    "englishSource": "Swipe to send"
+  },
+  "swipeToSendPublicly": {
+    "message": "Проведіть, щоб надіслати публічно",
+    "englishSource": "Swipe to send publicly"
+  },
+  "showFullAddress": {
+    "message": "Показати повну адресу",
+    "englishSource": "Show full address"
   },
   "swapOrderCreatedHeadline": {
     "message": "Ордер на обмін створено",
@@ -6269,12 +6290,12 @@
     "englishSource": "Tomorrow"
   },
   "inAWeek": {
-    "message": "Через тиждень",
-    "englishSource": "In a week"
+    "message": "Через 7 днів",
+    "englishSource": "In 7 days"
   },
   "in2Weeks": {
-    "message": "Через 2 тижні",
-    "englishSource": "In 2 weeks"
+    "message": "Через 14 днів",
+    "englishSource": "In 14 days"
   },
   "never": {
     "message": "Ніколи",
@@ -9149,9 +9170,13 @@
     "message": "Токен, сума та адреса отримувача будуть видимі в мережі Miden.",
     "englishSource": "The token, amount, and recipient address will be visible on Miden."
   },
+  "privateTransferHelp": {
+    "message": "Токен, сума та отримувач залишаються прихованими.",
+    "englishSource": "Token, amount and recipient stay hidden."
+  },
   "publicTransferHelp": {
-    "message": "Будь-хто може побачити токен, суму та адресу отримувача цього переказу в мережі Miden.",
-    "englishSource": "Anyone can see this transfer's token, amount, and recipient address on Miden."
+    "message": "Будь-хто може побачити токен, суму та отримувача.",
+    "englishSource": "Anyone can see the token, amount and recipient."
   },
   "senderAddressPublicNote": {
     "message": "Ваша адреса відправника є публічною в обох режимах.",
@@ -10213,6 +10238,15 @@
   "nearIntentsNoLiquidity": {
     "message": "Недостатньо ліквідності для цієї суми. Спробуйте вказати іншу суму.",
     "englishSource": "Not enough liquidity for this amount. Try a different amount."
+  },
+  "balanceAvailable": {
+    "message": "Доступно: $amount$",
+    "englishSource": "$amount$ available",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
   },
   "availableAmount": {
     "message": "Доступно: $amount$ $symbol$",

@@ -33,10 +33,10 @@ describe('Calendar', () => {
     flipChevrons.forEach(svg => expect(svg.getAttribute('class')).toContain('size-4'));
 
     // With the default `captionLayout="label"` there are no dropdowns, and the
-    // caption label uses the plain text-sm styling branch.
+    // caption label uses the plain text-base styling branch.
     expect(container.querySelector('select')).toBeNull();
     const captionLabel = container.querySelector('.rdp-caption_label');
-    expect(captionLabel?.getAttribute('class')).toContain('text-sm');
+    expect(captionLabel?.getAttribute('class')).toContain('text-base');
   });
 
   it('merges a caller className and passes custom classNames through the classNames override', () => {
@@ -50,11 +50,11 @@ describe('Calendar', () => {
     expect(container.querySelector('.my-month-class')).not.toBeNull();
   });
 
-  it('styles the month arrows as quiet square buttons and honours showOutsideDays=false', () => {
+  it('styles the month arrows as quiet round buttons and honours showOutsideDays=false', () => {
     const { container } = render(<Calendar showOutsideDays={false} />);
 
     const navButton = container.querySelector('.rdp-button_previous');
-    expect(navButton).toHaveClass('inline-flex', 'rounded-lg', 'hover:bg-fill-pressed', 'size-(--cell-size)');
+    expect(navButton).toHaveClass('inline-flex', 'rounded-full', 'hover:bg-fill-pressed', 'size-(--cell-size)');
     expect(container.querySelector('[data-slot="calendar"]')).not.toBeNull();
   });
 
@@ -144,7 +144,7 @@ describe('CalendarDayButton', () => {
 
     const btn = screen.getByRole('button', { name: 'day-15' });
     expect(btn).toHaveAttribute('type', 'button');
-    expect(btn).toHaveClass('rounded-lg', 'hover:bg-fill-pressed');
+    expect(btn).toHaveClass('rounded-full', 'hover:bg-fill-pressed');
     // No locale -> toLocaleDateString(undefined).
     expect(btn).toHaveAttribute('data-day', date.toLocaleDateString(undefined));
     // With no modifiers, `modifiers.selected && ...` short-circuits to

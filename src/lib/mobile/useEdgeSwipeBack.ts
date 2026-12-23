@@ -86,6 +86,7 @@ function findLayers(target: EventTarget | null): Layers | null {
 function place(layers: Layers, x: number) {
   const progress = layers.width > 0 ? x / layers.width : 0;
   layers.page.style.transform = `translateX(${x}px)`;
+  if (layers.page.hasAttribute('data-page-dissolve')) return;
   layers.covered.style.transform = `translateX(${-COVERED_OFFSET * layers.width * (1 - progress)}px)`;
   if (layers.dim) layers.dim.style.opacity = String(pageSlideDim * (1 - progress));
 }
@@ -213,6 +214,7 @@ export function useEdgeSwipeBack(onBack: () => void, enabled = true): void {
       reset();
       settlingLayers = active;
 
+      const dissolves = active.page.hasAttribute('data-page-dissolve');
       if (commit) {
         // Finish on the compositor at once: the route change re-renders both pages, and starting the
         // return from that render drops its first frames. Navigate only once the pages are at rest,
@@ -226,20 +228,26 @@ export function useEdgeSwipeBack(onBack: () => void, enabled = true): void {
           active.page.animate(
             [{ transform: `translateX(${x}px)` }, { transform: `translateX(${active.width}px)` }],
             options
-          ),
-          active.covered.animate(
-            [{ transform: `translateX(${coveredX}px)` }, { transform: 'translateX(0px)' }],
-            options
           )
         ];
-        if (active.dim) settling.push(active.dim.animate([{ opacity: dim }, { opacity: 0 }], options));
+        if (!dissolves) {
+          settling.push(
+            active.covered.animate(
+              [{ transform: `translateX(${coveredX}px)` }, { transform: 'translateX(0px)' }],
+              options
+            )
+          );
+          if (active.dim) settling.push(active.dim.animate([{ opacity: dim }, { opacity: 0 }], options));
+        }
         Promise.all(settling.map(animation => animation.finished))
           .catch(() => undefined)
           .finally(() => {
             if (disposed) return;
             active.page.style.transform = `translateX(${active.width}px)`;
-            active.covered.style.transform = 'translateX(0px)';
-            if (active.dim) active.dim.style.opacity = '0';
+            if (!dissolves) {
+              active.covered.style.transform = 'translateX(0px)';
+              if (active.dim) active.dim.style.opacity = '0';
+            }
             settling.forEach(animation => animation.cancel());
             settling = [];
             settlingLayers = null;
@@ -257,11 +265,15 @@ export function useEdgeSwipeBack(onBack: () => void, enabled = true): void {
       };
       const restingCovered = active.restore.covered || `translateX(${-COVERED_OFFSET * 100}%)`;
       settling = [
-        active.page.animate([{ transform: `translateX(${x}px)` }, { transform: 'translateX(0px)' }], options),
-        active.covered.animate([{ transform: `translateX(${coveredX}px)` }, { transform: restingCovered }], options)
+        active.page.animate([{ transform: `translateX(${x}px)` }, { transform: 'translateX(0px)' }], options)
       ];
-      if (active.dim) {
-        settling.push(active.dim.animate([{ opacity: dim }, { opacity: pageSlideDim }], options));
+      if (!dissolves) {
+        settling.push(
+          active.covered.animate([{ transform: `translateX(${coveredX}px)` }, { transform: restingCovered }], options)
+        );
+        if (active.dim) {
+          settling.push(active.dim.animate([{ opacity: dim }, { opacity: pageSlideDim }], options));
+        }
       }
       restoreStyles(active);
       Promise.all(settling.map(animation => animation.finished))

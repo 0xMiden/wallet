@@ -3,7 +3,7 @@ import React, { KeyboardEvent, ReactNode, useId, useRef } from 'react';
 import { cva } from 'class-variance-authority';
 import { motion } from 'framer-motion';
 
-import { FlowAccent } from 'components/flow/accent';
+import { ACCENT_CLASSES, FlowAccent } from 'components/flow/accent';
 import { useTabBarMotion, useTabIconPop } from 'lib/animation';
 import { hapticSelection } from 'lib/mobile/haptics';
 import { cn } from 'lib/ui/util';
@@ -24,7 +24,10 @@ export interface ChoiceCardItem<T extends string = string> {
   subtitle?: ReactNode;
   /** Full-width comparison content below the option header. */
   details?: ReactNode;
-  /** Leading visual: a 48px logo tile or an icon circle. Anything drawn on the card sits on `page`. */
+  /**
+   * Leading visual: a 48px logo tile or an icon circle. Anything drawn on the card sits on `page`.
+   * Under `layout="tiles"` pass a bare 20px `currentColor` icon: the tile draws its circle.
+   */
   leading?: ReactNode;
   /** After the title: a `Pill` ("Current") or a `StatusBadge` ("Offline"). */
   badge?: ReactNode;
@@ -48,6 +51,11 @@ export interface ChoiceCardGroupProps<T extends string = string> {
   accent?: FlowAccent;
   /** `fill` (default): every card on `fill`. `outline`: unchosen cards on `page` with a hairline edge. */
   surface?: 'fill' | 'outline';
+  /**
+   * `stack` (default): one card per line. `tiles`: two equal tiles side by side, for exactly two
+   * options with a short line each; it draws `leading`, `title` and `subtitle`, always on `page`.
+   */
+  layout?: 'stack' | 'tiles';
   /** The chosen option, or `null` when none is (every option offline, a choice made elsewhere). */
   value: T | null;
   /** Called once per real change: never for a tap on the option that is already chosen. */
@@ -77,7 +85,7 @@ const card = cva(
   ],
   {
     variants: {
-      layout: { row: '', detail: 'flex-col items-stretch' },
+      layout: { row: '', detail: 'flex-col items-stretch', tile: 'flex-col items-stretch gap-4 p-4' },
       // `outline`: an unchosen card is `page` inside a hairline edge, so only the chosen one is a filled block.
       surface: { fill: 'bg-fill', outline: 'border' },
       selected: {
@@ -97,7 +105,9 @@ const card = cva(
         class: 'border-hairline bg-page hover:bg-fill active:bg-fill disabled:hover:bg-page disabled:active:bg-page'
       },
       // The edge stays as a transparent border so choosing a card does not move its content by 1px.
-      { surface: 'outline', selected: true, class: 'border-transparent bg-fill before:-inset-px' }
+      { surface: 'outline', selected: true, class: 'border-transparent bg-fill before:-inset-px' },
+      // A tile stays white when chosen: its filled icon circle carries the weight.
+      { layout: 'tile', selected: true, class: 'bg-page' }
     ],
     defaultVariants: { selected: false, layout: 'row', surface: 'fill' }
   }
@@ -119,11 +129,20 @@ interface OptionProps<T extends string> {
   selected: boolean;
   accent?: FlowAccent;
   surface: 'fill' | 'outline';
+  tile: boolean;
   focusable: boolean;
   onSelect: (id: T) => void;
 }
 
-function ChoiceCardOption<T extends string>({ item, selected, accent, surface, focusable, onSelect }: OptionProps<T>) {
+function ChoiceCardOption<T extends string>({
+  item,
+  selected,
+  accent,
+  surface,
+  tile,
+  focusable,
+  onSelect
+}: OptionProps<T>) {
   const motionTokens = useTabBarMotion();
   const pop = useTabIconPop(selected);
   const id = useId();
@@ -142,6 +161,52 @@ function ChoiceCardOption<T extends string>({ item, selected, accent, surface, f
   ]
     .filter(Boolean)
     .join(' ');
+
+  const mark = (
+    <motion.span
+      aria-hidden="true"
+      data-pop={pop.phase}
+      animate={pop.animate}
+      transition={pop.transition}
+      onAnimationComplete={pop.onAnimationComplete}
+      className="flex shrink-0"
+    >
+      {selected && accent ? (
+        <SelectionCheck accent={accent} />
+      ) : (
+        <CheckboxIndicator checked={selected} className={selected ? undefined : 'ring-muted/50'} />
+      )}
+    </motion.span>
+  );
+
+  const flow = ACCENT_CLASSES[accent ?? 'brand'];
+  const tileContent = (
+    <>
+      <span className="flex w-full items-start justify-between">
+        <span
+          aria-hidden="true"
+          data-slot="tile-icon"
+          className={cn(
+            'flex size-10 items-center justify-center rounded-full border transition-colors duration-150 ease-hover motion-reduce:transition-none',
+            selected ? cn('border-transparent', flow.bg, flow.on) : 'border-hairline text-ink'
+          )}
+        >
+          {item.leading}
+        </span>
+        {mark}
+      </span>
+      <span className="flex min-w-0 flex-col gap-0.5">
+        <span id={titleId} className="text-row-title font-extrabold text-ink group-disabled:text-muted">
+          {item.title}
+        </span>
+        {item.subtitle && (
+          <span id={subtitleId} className="text-caption-heading text-muted">
+            {item.subtitle}
+          </span>
+        )}
+      </span>
+    </>
+  );
 
   const content = (
     <>
@@ -168,20 +233,7 @@ function ChoiceCardOption<T extends string>({ item, selected, accent, surface, f
           </span>
         )}
       </span>
-      <motion.span
-        aria-hidden="true"
-        data-pop={pop.phase}
-        animate={pop.animate}
-        transition={pop.transition}
-        onAnimationComplete={pop.onAnimationComplete}
-        className="flex shrink-0"
-      >
-        {selected && accent ? (
-          <SelectionCheck accent={accent} />
-        ) : (
-          <CheckboxIndicator checked={selected} className={selected ? undefined : 'ring-muted/50'} />
-        )}
-      </motion.span>
+      {mark}
     </>
   );
 
@@ -204,7 +256,7 @@ function ChoiceCardOption<T extends string>({ item, selected, accent, surface, f
       onClick={() => onSelect(item.id)}
       {...(item.disabled ? {} : motionTokens.press)}
       className={cn(
-        card({ selected, surface, layout: item.details ? 'detail' : 'row' }),
+        card({ selected, surface, layout: tile ? 'tile' : item.details ? 'detail' : 'row' }),
         selected && accent && FLOW_BORDER[accent]
       )}
     >
@@ -216,7 +268,9 @@ function ChoiceCardOption<T extends string>({ item, selected, accent, surface, f
           {item.edgeBadge}
         </span>
       )}
-      {item.details ? (
+      {tile ? (
+        tileContent
+      ) : item.details ? (
         <>
           <span className="flex w-full items-center gap-3">{content}</span>
           <span id={detailsId} className="w-full">
@@ -253,6 +307,7 @@ export function ChoiceCardGroup<T extends string>({
   sections,
   accent,
   surface = 'fill',
+  layout = 'stack',
   value,
   onChange,
   onReselect,
@@ -263,6 +318,7 @@ export function ChoiceCardGroup<T extends string>({
   'data-testid': dataTestId
 }: ChoiceCardGroupProps<T>) {
   const groupRef = useRef<HTMLDivElement>(null);
+  const tiles = layout === 'tiles';
   const groupItems = sections === undefined ? items : sections.flatMap(section => section.items);
 
   // A disabled option can never be the answer, so it is not reported as one: `value` is normalised
@@ -310,7 +366,8 @@ export function ChoiceCardGroup<T extends string>({
       key={item.id}
       item={item}
       accent={accent}
-      surface={surface}
+      surface={tiles ? 'outline' : surface}
+      tile={tiles}
       selected={index === selectedIndex}
       focusable={index === focusIndex}
       onSelect={select}
@@ -329,11 +386,16 @@ export function ChoiceCardGroup<T extends string>({
       role="radiogroup"
       aria-label={ariaLabel}
       aria-labelledby={ariaLabelledBy}
-      aria-orientation="vertical"
+      aria-orientation={tiles ? 'horizontal' : 'vertical'}
       data-testid={dataTestId}
       onKeyDown={handleKeyDown}
       // The flat render keeps its cards as direct children; sections add headings and dividers.
-      className={cn(sections === undefined ? 'grid auto-rows-fr grid-cols-1 gap-3' : 'flex flex-col gap-5', className)}
+      className={cn(
+        sections === undefined
+          ? cn('grid auto-rows-fr gap-3', tiles ? 'grid-cols-2' : 'grid-cols-1')
+          : 'flex flex-col gap-5',
+        className
+      )}
     >
       {sections === undefined
         ? groupItems.map(renderOption)

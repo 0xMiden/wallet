@@ -16,6 +16,7 @@ import { useUserVisibleError } from 'lib/telemetry/use-user-visible-error';
 import { useCommandWorkbenchSlots } from 'screens/command/CommandWorkbench';
 import { SelectAmount } from 'screens/send-flow/SelectAmount';
 
+import { swapAmountErrors } from './amount-errors';
 import type { SwapAmountsProps } from './SwapAmounts';
 
 export function CommandSwap({
@@ -43,16 +44,20 @@ export function CommandSwap({
   const { t } = useTranslation();
   const formId = useId();
   const config = useBridgeConfigSnapshot({ load: false });
-  useUserVisibleError(statusMessage && statusIsError ? (statusErrorId ?? null) : null, 'inline');
   const precisionError = amountExceedsTokenDecimals(offerAmount, offerToken.decimals);
   const balanceError = offerExceedsBalance ?? typedAmountExceedsBalance(offerAmount, offerBalance, offerToken.decimals);
-  const amountError = feeAssetMissing
-    ? 'insufficientFeeAsset'
-    : precisionError
-      ? 'amountExceedsTokenDecimals'
-      : balanceError
-        ? 'amountMustBeLessThanBalance'
-        : undefined;
+  const errors = swapAmountErrors({
+    feeAssetMissing: feeAssetMissing === true,
+    offerExceedsPrecision: precisionError,
+    offerExceedsBalance: balanceError,
+    requestExceedsPrecision: false,
+    // Command's receive side is a quote, never typed.
+    requestEdited: false,
+    statusMessage,
+    statusIsError,
+    statusErrorId
+  });
+  useUserVisibleError(errors.status && statusIsError ? (statusErrorId ?? null) : null, 'inline');
   const outlets = useCommandWorkbenchSlots(
     <Button
       type="submit"
@@ -82,6 +87,9 @@ export function CommandSwap({
       >
         <SelectAmount
           embedded
+          showUnitToggle={false}
+          amountPlaceholder="0"
+          showBalanceSymbol={false}
           showAmountShortcuts
           showAmountDivider={false}
           label={t('youPay')}
@@ -97,8 +105,9 @@ export function CommandSwap({
           tokenLabel={midenTokenLabel(config, offerToken.faucetId, offerToken.symbol)}
           amount={offerAmount}
           isValidAmount={Number(offerAmount) > 0 && !precisionError && !balanceError}
-          error={amountError}
-          errorId={feeAssetMissing ? null : amountError}
+          error={errors.pay}
+          errorId={feeAssetMissing ? null : errors.pay}
+          errorInPlace
           hideErrorText={feeAssetMissing}
           amountDecimalsLimit={offerToken.decimals}
           amountMaxLength={80}
@@ -161,7 +170,7 @@ export function CommandSwap({
           </button>
         </DetailCard>
       </div>
-      {statusMessage && (
+      {errors.status && (
         <span
           className={
             statusIsError
@@ -170,7 +179,7 @@ export function CommandSwap({
           }
           data-testid="swap-status-message"
         >
-          {statusMessage}
+          {errors.status}
         </span>
       )}
       {outlets}

@@ -492,6 +492,7 @@ export async function prepareMainnetSwapReview(
   await page.getByTestId('swap-review-submit').click();
   const submitButton = page.getByTestId('swap-submit');
   await submitButton.waitFor({ state: 'visible' });
+  await page.getByTestId('swap-advanced-options-toggle').click();
   const autoConsume = page.getByTestId('swap-auto-consume');
   // Wait for the review detail list (which shares .tx-stage-list animation) before probing optional rows.
   await autoConsume.waitFor({ state: 'visible' });

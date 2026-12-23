@@ -556,6 +556,7 @@ describe('prepareMainnetSwapReview order type and readiness gate', () => {
       'command-swap-composer/command-swap-receive/command-swap-receive-token',
       'swap-token-USDT',
       'swap-review-submit',
+      'swap-advanced-options-toggle',
       'swap-order-type-row',
       'transfer-type-drawer/transfer-type-public',
       'transfer-type-drawer/transfer-type-done',

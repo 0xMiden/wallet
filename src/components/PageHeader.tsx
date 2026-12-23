@@ -27,6 +27,12 @@ export interface PageHeaderProps {
   focusTitleOnMount?: boolean;
   /** Draw the 4px rule under the row (default). Onboarding steps leave it out: their progress bar already divides. */
   rule?: boolean;
+  /**
+   * `center` centres the title in the row, between the back button and an equal space on the other
+   * side, like a native navigation bar's title: a flow's steps (Send's recipient pill, the Send and
+   * Swap reviews). Defaults to `start`.
+   */
+  align?: 'start' | 'center';
   backTestId?: string;
   closeTestId?: string;
   className?: string;
@@ -50,6 +56,7 @@ export const PageHeader: React.FC<PageHeaderProps> = ({
   actions,
   focusTitleOnMount = false,
   rule = true,
+  align = 'start',
   backTestId = 'page-back',
   closeTestId = 'page-close',
   className
@@ -79,14 +86,19 @@ export const PageHeader: React.FC<PageHeaderProps> = ({
           // One column in the title's slot whether or not a subtitle is given, so a subtitle that
           // arrives or leaves never recreates the h1 (and drops the focus `focusTitleOnMount` put
           // there). With one, the two stack one line each and the row keeps its 60px.
-          <div className="flex min-w-0 flex-1 flex-col">
+          <div className={clsx('flex min-w-0 flex-1 flex-col', align === 'center' && 'items-center text-center')}>
             <h1
               ref={titleRef}
               tabIndex={focusTitleOnMount ? -1 : undefined}
               className={clsx(
                 'text-title-tab text-ink outline-none',
-                // Clamped, not truncated: a long German title keeps its second line instead of an ellipsis.
-                subtitle ? 'truncate' : 'line-clamp-2 break-words'
+                // A centred token (a pill) clips its own text, so it takes no clamp; centred words do.
+                align === 'center' && typeof title !== 'string'
+                  ? 'flex max-w-full min-w-0 justify-center'
+                  : // Clamped, not truncated: a long German title keeps its second line instead of an ellipsis.
+                    subtitle
+                    ? 'truncate'
+                    : 'line-clamp-2 break-words'
               )}
             >
               {title}
@@ -97,14 +109,19 @@ export const PageHeader: React.FC<PageHeaderProps> = ({
           <span className="flex-1" />
         )}
         {actions}
+        {/* Balances the back button, so a centred title sits on the row's centre line. */}
+        {align === 'center' && onBack && !onClose && !actions && <span aria-hidden="true" className="w-11 shrink-0" />}
         {onClose && (
-          <IconButton
-            icon={IconName.Close}
-            appearance="bare"
-            label={t('close')}
-            onClick={onClose}
-            data-testid={closeTestId}
-          />
+          // The bare glyph takes 24px of the row; a centred title needs it to take the back button's 44px.
+          <span className={clsx('flex shrink-0 justify-end', align === 'center' && onBack && 'w-11')}>
+            <IconButton
+              icon={IconName.Close}
+              appearance="bare"
+              label={t('close')}
+              onClick={onClose}
+              data-testid={closeTestId}
+            />
+          </span>
         )}
       </header>
       {/*

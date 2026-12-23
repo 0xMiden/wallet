@@ -13,17 +13,20 @@ export interface ClearFieldButtonProps {
   onClear: () => void;
   /** Layout only: where the button sits in its field. */
   className?: string;
+  /** The part this is to `useKeyboardTuck`. */
+  'data-tuck'?: 'clear';
 }
 
 /**
  * The clear (x) action inside a field: the `muted` close-circle glyph in a 44px hit area, named
  * "Clear", with the tap haptic. Mount it only while the field holds something to clear.
  */
-export const ClearFieldButton: React.FC<ClearFieldButtonProps> = ({ onClear, className }) => {
+export const ClearFieldButton: React.FC<ClearFieldButtonProps> = ({ onClear, className, 'data-tuck': dataTuck }) => {
   const { t } = useTranslation();
   return (
     <button
       type="button"
+      data-tuck={dataTuck}
       aria-label={t('clear')}
       // A press must not take focus from the field: the blur would run its owner's onBlur (a
       // touched flag, a validation) for a value that is about to be gone.
