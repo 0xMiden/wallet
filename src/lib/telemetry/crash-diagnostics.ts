@@ -61,6 +61,7 @@ import {
   isWalletStorageFailurePhase,
   isWalletStorageFailureReason,
   isWalletStorageFailureSite,
+  isWalletStorageRecoveryCause,
   isWalletStorageRecoveryStage,
   type StorageOperation,
   type StorageOwner,
@@ -68,6 +69,7 @@ import {
   type WalletStorageFailurePhase,
   type WalletStorageFailureReason,
   type WalletStorageFailureSite,
+  type WalletStorageRecoveryCause,
   type WalletStorageRecoveryStage
 } from './storage-recovery-contract';
 import { snapshotTerminalReport, type TerminalReportDiagnostics } from './terminal-report-diagnostics';
@@ -257,6 +259,7 @@ export type CrashDiagnostics = Partial<
     storageFailureSite?: WalletStorageFailureSite;
     storageRecoveryStage?: WalletStorageRecoveryStage;
     storageRecoveryHasJournal?: boolean;
+    storageRecoveryCause?: WalletStorageRecoveryCause;
     userErrorId?: UserErrorId;
     userErrorSurface?: UserErrorSurface;
     proposalStep?: ProposalStep;
@@ -406,6 +409,7 @@ function annotateCrashAtBoundary(
       storageFailureSite: suppliedStorageFailureSite,
       storageRecoveryStage: suppliedStorageRecoveryStage,
       storageRecoveryHasJournal: suppliedStorageRecoveryHasJournal,
+      storageRecoveryCause: suppliedStorageRecoveryCause,
       userErrorId,
       userErrorSurface: suppliedSurface,
       proposalStep: suppliedStep,
@@ -483,6 +487,9 @@ function annotateCrashAtBoundary(
     }
     if (typeof suppliedStorageRecoveryHasJournal === 'boolean') {
       safe.storageRecoveryHasJournal = suppliedStorageRecoveryHasJournal;
+    }
+    if (isWalletStorageRecoveryCause(suppliedStorageRecoveryCause)) {
+      safe.storageRecoveryCause = suppliedStorageRecoveryCause;
     }
     if (isUserErrorId(userErrorId)) safe.userErrorId = userErrorId;
     const userErrorSurface = USER_ERROR_SURFACES.find(surface => surface === suppliedSurface);

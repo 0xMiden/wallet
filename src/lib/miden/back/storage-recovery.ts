@@ -7,6 +7,7 @@ import { b64ToU8, u8ToB64 } from 'lib/shared/helpers';
 import type { WalletAccount, WalletStorageRecoveryResult } from 'lib/shared/types';
 import {
   reportWalletStorageRecoveryFailed,
+  type WalletStorageRecoveryCause,
   type WalletStorageRecoveryStage
 } from 'lib/telemetry/storage-recovery-diagnostics';
 import { WalletType } from 'screens/onboarding/types';
@@ -20,15 +21,16 @@ import { inStorageTurn } from '../front/storage';
 import { resolveGuardianEndpoint } from '../guardian/account';
 import { registerGuardianOrigin } from '../guardian/native-http';
 import { readAccountChainStates, type AccountChainState } from '../guardian/recovery-verification';
+import { isGuardianRequestTimeout } from '../guardian/serialize';
 import { WalletSigner } from '../guardian/signer';
 import { getQuarantinedNoteCommitments, getQuarantinedNoteIds } from '../note-quarantine';
 import * as Repo from '../repo';
 import { canonicalWalletAccountId } from '../sdk/helpers';
 import { assertWasmHoldCurrent, resetMidenClient, withWasmClientLock } from '../sdk/miden-client';
 import { normalizedCommitment } from '../sdk/note-details-commitment';
-import { ID_ONLY_NOTE_TYPE } from '../sdk/storage-recovery-ops';
+import { ID_ONLY_NOTE_TYPE, isPublicAccountUnavailableError } from '../sdk/storage-recovery-ops';
 import { chooseSdkRecoveryStore } from '../sdk/store-name';
-import { readWasmHandle } from '../sdk/wasm-handle';
+import { isWasmTrap, readWasmHandle } from '../sdk/wasm-handle';
 import { MAX_WINDOW_SECONDS } from '../spending-limits/policy';
 import {
   clearVerifiedStorageFailure,
@@ -342,31 +344,143 @@ function matchesChain(state: Account, accountId: string, chain: AccountChainStat
   return locallySaved && chain?.kind === 'absent' && state.isNew();
 }
 
-async function fetchCurrentAccountState(account: WalletAccount, vault: Vault, assertCurrent: () => void) {
+function normalizeKeyHex(key: string): string {
+  return key.replace(/^0x/i, '').toLowerCase();
+}
+
+function guardianCandidateKeys(account: WalletAccount, seedStored: boolean): string[] {
+  const raw = seedStored ? [account.coldPublicKey, account.hotPublicKey] : [account.hotPublicKey];
+  const seen = new Set<string>();
+  const candidates: string[] = [];
+  for (const key of raw) {
+    if (typeof key !== 'string') continue;
+    const trimmed = key.trim();
+    if (!trimmed) continue;
+    const normalized = normalizeKeyHex(trimmed);
+    if (seen.has(normalized)) continue;
+    seen.add(normalized);
+    candidates.push(trimmed);
+  }
+  return candidates;
+}
+
+function guardianHttpStatus(error: unknown): number | undefined {
+  if (typeof error !== 'object' || error === null) return undefined;
+  const candidate = error as { name?: unknown; status?: unknown };
+  if (candidate.name !== 'GuardianHttpError') return undefined;
+  return typeof candidate.status === 'number' && Number.isFinite(candidate.status) ? candidate.status : undefined;
+}
+
+function classifyRpcFetchError(error: unknown): WalletStorageRecoveryCause {
+  if (isWasmTrap(error)) return 'wasm_error';
+  if (isPublicAccountUnavailableError(error)) return 'public_account_unavailable';
+  if (error instanceof WalletStorageUnavailableError) return 'storage_error';
+  if (typeof error === 'object' && error !== null && (error as { name?: unknown }).name === 'RpcTimeoutError') {
+    return 'rpc_timeout';
+  }
+  return 'rpc_error';
+}
+
+function classifyGuardianFetchError(error: unknown, signingFailed: boolean): WalletStorageRecoveryCause {
+  if (isWasmTrap(error)) return 'wasm_error';
+  if (error instanceof WalletStorageUnavailableError) return 'storage_error';
+  if (isGuardianRequestTimeout(error)) return 'guardian_timeout';
+  const status = guardianHttpStatus(error);
+  if (status === 401 || status === 403) return 'guardian_denied';
+  if (status === 404) return 'guardian_not_found';
+  if (status === 429) return 'guardian_rate_limited';
+  if (status !== undefined) return 'guardian_http';
+  return signingFailed ? 'storage_error' : 'guardian_network';
+}
+
+async function fetchCurrentAccountState(
+  account: WalletAccount,
+  vault: Vault,
+  assertCurrent: () => void,
+  setCause: (cause: WalletStorageRecoveryCause) => void
+) {
   if (account.type === WalletType.OnChain && account.isPublic) {
     assertCurrent();
-    const stateB64 = await midenClientProxy.importPublicAccountBytes(
-      canonicalWalletAccountId(account.publicKey),
-      assertCurrent
-    );
-    assertCurrent();
-    return stateB64;
+    try {
+      const stateB64 = await midenClientProxy.importPublicAccountBytes(
+        canonicalWalletAccountId(account.publicKey),
+        assertCurrent
+      );
+      assertCurrent();
+      return stateB64;
+    } catch (error) {
+      assertCurrent();
+      setCause(classifyRpcFetchError(error));
+      throw error;
+    }
   }
-  const key = account.coldPublicKey ?? account.hotPublicKey;
-  if (!key) throw new WalletStorageUnavailableError();
+  let seedStored: boolean;
+  try {
+    seedStored = (await vault.fetchSeedPhraseStatus()) === 'stored';
+  } catch (error) {
+    assertCurrent();
+    setCause(isWasmTrap(error) ? 'wasm_error' : 'storage_error');
+    throw error;
+  }
+  assertCurrent();
+  const candidates = guardianCandidateKeys(account, seedStored);
+  if (!candidates.length) {
+    setCause('no_guardian_key');
+    throw new WalletStorageUnavailableError();
+  }
   const endpoint = resolveGuardianEndpoint(account);
   registerGuardianOrigin(endpoint);
-  const guardian = new GuardianHttpClient(endpoint);
-  const commitment = await commitmentFromPublicKeyHex(key);
-  guardian.setSigner(
-    new WalletSigner(key, commitment, (pubkey, word) => {
+  const targetId = canonicalWalletAccountId(account.publicKey);
+  let lastError: unknown;
+  for (let index = 0; index < candidates.length; index++) {
+    const key = candidates[index]!;
+    let signingFailed = false;
+    assertCurrent();
+    try {
+      const guardian = new GuardianHttpClient(endpoint);
+      let commitment: string;
+      try {
+        commitment = await commitmentFromPublicKeyHex(key);
+      } catch (error) {
+        signingFailed = true;
+        throw error;
+      }
       assertCurrent();
-      return vault.signWord(pubkey, word);
-    })
-  );
-  const response = await guardian.getState(canonicalWalletAccountId(account.publicKey));
-  assertCurrent();
-  return response.stateJson.data;
+      guardian.setSigner(
+        new WalletSigner(key, commitment, async (pubkey, word) => {
+          assertCurrent();
+          try {
+            const signature = await vault.signWord(pubkey, word);
+            assertCurrent();
+            return signature;
+          } catch (error) {
+            signingFailed = true;
+            throw error;
+          }
+        })
+      );
+      const response = await guardian.getState(targetId);
+      assertCurrent();
+      return response.stateJson.data;
+    } catch (error) {
+      assertCurrent();
+      if (isWasmTrap(error)) {
+        setCause('wasm_error');
+        throw error;
+      }
+      if (error instanceof WalletStorageUnavailableError) {
+        setCause('storage_error');
+        throw error;
+      }
+      lastError = error;
+      const status = guardianHttpStatus(error);
+      const canFallback = index < candidates.length - 1 && (signingFailed || status === 401 || status === 403);
+      if (canFallback) continue;
+      setCause(classifyGuardianFetchError(error, signingFailed));
+      throw error;
+    }
+  }
+  throw lastError;
 }
 
 async function fetchAndVerifyAccount(
@@ -375,15 +489,26 @@ async function fetchAndVerifyAccount(
   floor: AccountChainState,
   vault: Vault,
   assertCurrent: () => void,
-  setStage: (stage: WalletStorageRecoveryStage) => void
+  setStage: (stage: WalletStorageRecoveryStage) => void,
+  setCause: (cause: WalletStorageRecoveryCause) => void
 ): Promise<string> {
+  // Precedence: matchesChain(..., false) can never accept an absent floor, so short-circuit before remote fetches
+  // (taking precedence over no_guardian_key, guardian_*, and rpc_*).
+  if (floor.kind === 'absent') {
+    setStage('account_verify');
+    setCause('account_absent');
+    throw new WalletStorageUnavailableError();
+  }
   setStage('account_fetch');
-  const data = await fetchCurrentAccountState(account, vault, assertCurrent);
+  const data = await fetchCurrentAccountState(account, vault, assertCurrent, setCause);
   assertCurrent();
   setStage('account_verify');
   const decoded = Account.deserialize(b64ToU8(data));
   return readWasmHandle(decoded, accountState => {
-    if (!matchesChain(accountState, id, floor, false)) throw new WalletStorageUnavailableError();
+    if (!matchesChain(accountState, id, floor, false)) {
+      setCause('chain_mismatch');
+      throw new WalletStorageUnavailableError();
+    }
     return data;
   });
 }
@@ -449,6 +574,7 @@ async function verifyRetainedTransfers(
 export async function rebuildWalletStorage(): Promise<WalletStorageRecoveryResult> {
   return inStorageTurn('miden-wallet-storage-rebuild', async () => {
     let stage: WalletStorageRecoveryStage = 'precheck';
+    let cause: WalletStorageRecoveryCause = 'unknown';
     let hasRetainedJournal = false;
     let reportFailure = false;
     try {
@@ -542,6 +668,10 @@ export async function rebuildWalletStorage(): Promise<WalletStorageRecoveryResul
 
         const setStage = (next: WalletStorageRecoveryStage) => {
           stage = next;
+          cause = 'unknown';
+        };
+        const setCause = (next: WalletStorageRecoveryCause) => {
+          cause = next;
         };
 
         if (!retained) {
@@ -585,7 +715,8 @@ export async function rebuildWalletStorage(): Promise<WalletStorageRecoveryResul
               floors[index]!,
               vault,
               assertCurrent,
-              setStage
+              setStage,
+              setCause
             );
             fetchedOnly.push(data);
             resolvedAccounts.push({ id: expected[index]!, state: data });
@@ -644,7 +775,7 @@ export async function rebuildWalletStorage(): Promise<WalletStorageRecoveryResul
             if (!matches) data = undefined;
           }
           if (data === undefined) {
-            data = await fetchAndVerifyAccount(account, id, floor, vault, assertCurrent, setStage);
+            data = await fetchAndVerifyAccount(account, id, floor, vault, assertCurrent, setStage, setCause);
           }
           states.push(data);
         }
@@ -689,7 +820,17 @@ export async function rebuildWalletStorage(): Promise<WalletStorageRecoveryResul
         };
       });
     } catch (error) {
-      if (reportFailure) reportWalletStorageRecoveryFailed(stage, hasRetainedJournal);
+      if (reportFailure) {
+        const finalCause: WalletStorageRecoveryCause =
+          cause !== 'unknown'
+            ? cause
+            : isWasmTrap(error)
+              ? 'wasm_error'
+              : error instanceof WalletStorageUnavailableError
+                ? 'storage_error'
+                : 'unknown';
+        reportWalletStorageRecoveryFailed(stage, hasRetainedJournal, finalCause);
+      }
       throw error;
     }
   });

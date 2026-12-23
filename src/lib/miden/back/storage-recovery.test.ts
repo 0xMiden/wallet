@@ -6,6 +6,7 @@ import { WalletType } from 'screens/onboarding/types';
 
 import { ITransactionStatus, type ITransaction } from '../db/types';
 import { readAccountChainStates } from '../guardian/recovery-verification';
+import { WalletSigner } from '../guardian/signer';
 import * as Repo from '../repo';
 import type { SdkRecoveryStore } from '../sdk/store-name';
 import { assessSpendingLimit } from '../spending-limits/policy';
@@ -160,7 +161,16 @@ const testAccount: WalletAccount = {
   hdIndex: 0,
   authScheme: 'ecdsa'
 };
-const mockSession = { accounts: [testAccount], vault: { storageJournal: mockJournal } };
+const mockFetchSeedPhraseStatus = jest.fn<Promise<string>, []>(async () => 'stored');
+const mockSignWord = jest.fn<Promise<string>, [string, string]>(async () => '0xsig');
+const mockSession = {
+  accounts: [testAccount],
+  vault: {
+    storageJournal: mockJournal,
+    fetchSeedPhraseStatus: (...args: []) => mockFetchSeedPhraseStatus(...args),
+    signWord: (pubkey: string, word: string) => mockSignWord(pubkey, word)
+  }
+};
 const mockClient = {
   accounts: { insert: jest.fn(), get: jest.fn(), import: jest.fn() },
   notes: { import: jest.fn(), list: jest.fn(), listPage: jest.fn() }
@@ -201,6 +211,9 @@ beforeEach(() => {
   mockCanonicalWalletAccountId.mockImplementation((id: string) => id);
   mockGetWasmOrThrow.mockResolvedValue({});
   mockRunsWasmInThisRealm = true;
+  mockFetchSeedPhraseStatus.mockResolvedValue('stored');
+  mockSignWord.mockResolvedValue('0xsig');
+  jest.mocked(WalletSigner).mockImplementation(() => ({}) as WalletSigner);
   mockSession.accounts = [testAccount];
   mockProxyGetAccount.mockImplementation((id?: string) => mockClient.accounts.get(id));
   mockProxyListRecoveryNoteFilesPage.mockImplementation(
@@ -1008,7 +1021,11 @@ describe('rebuildWalletStorage when no prior journal exists', () => {
     await expect(rebuildWalletStorage()).rejects.toThrow(storageHealth.WalletStorageUnavailableError);
     expect(mockClient.accounts.import).not.toHaveBeenCalled();
     expect(mockClient.accounts.insert).not.toHaveBeenCalled();
-    expect(mockReportWalletStorageRecoveryFailed).toHaveBeenCalledWith('account_fetch', false);
+    expect(mockReportWalletStorageRecoveryFailed).toHaveBeenCalledWith(
+      'account_fetch',
+      false,
+      'public_account_unavailable'
+    );
   });
 
   it('preserves a live verified private account and notes while fetching only a missing public sibling', async () => {
@@ -1202,7 +1219,7 @@ describe('rebuildWalletStorage when no prior journal exists', () => {
     expect(Repo.writeWalletStoreGeneration).not.toHaveBeenCalled();
     expect(mockJournal.retain).not.toHaveBeenCalled();
     await expect(storageHealth.getWalletStorageFailure()).resolves.toBe(failureEpoch);
-    expect(mockReportWalletStorageRecoveryFailed).toHaveBeenCalledWith('account_fetch', false);
+    expect(mockReportWalletStorageRecoveryFailed).toHaveBeenCalledWith('account_fetch', false, 'no_guardian_key');
   });
 
   it('fails closed when the live store is empty and chain state is absent', async () => {
@@ -1218,7 +1235,7 @@ describe('rebuildWalletStorage when no prior journal exists', () => {
     await expect(rebuildWalletStorage()).rejects.toThrow(storageHealth.WalletStorageUnavailableError);
     expect(mockClient.accounts.insert).not.toHaveBeenCalled();
     await expect(storageHealth.getWalletStorageFailure()).resolves.toBe(failureEpoch);
-    expect(mockReportWalletStorageRecoveryFailed).toHaveBeenCalledWith('account_verify', false);
+    expect(mockReportWalletStorageRecoveryFailed).toHaveBeenCalledWith('account_verify', false, 'account_absent');
   });
 
   it('fails closed if walletStoreGeneration changes before committing the initial journal', async () => {
@@ -1238,7 +1255,7 @@ describe('rebuildWalletStorage when no prior journal exists', () => {
 
     await expect(rebuildWalletStorage()).rejects.toThrow(storageHealth.WalletStorageUnavailableError);
     await expect(storageHealth.getWalletStorageFailure()).resolves.toBe(failureEpoch);
-    expect(mockReportWalletStorageRecoveryFailed).toHaveBeenCalledWith('account_verify', false);
+    expect(mockReportWalletStorageRecoveryFailed).toHaveBeenCalledWith('account_verify', false, 'storage_error');
   });
 
   it('checks Dexie generation compatibility when observedGeneration exists without a journal', async () => {
@@ -1486,7 +1503,7 @@ it('skips state.free on WASM trap in captureWalletAccounts and attributes getWas
   const wasmInitError = new Error('wasm init failed');
   mockGetWasmOrThrow.mockRejectedValueOnce(wasmInitError);
   await expect(rebuildWalletStorage()).rejects.toBe(wasmInitError);
-  expect(mockReportWalletStorageRecoveryFailed).toHaveBeenCalledWith('account_verify', true);
+  expect(mockReportWalletStorageRecoveryFailed).toHaveBeenCalledWith('account_verify', true, 'unknown');
   expect(Repo.checkRecoveryStoreCompatibility).not.toHaveBeenCalled();
   expect(mockResetMidenClient).not.toHaveBeenCalled();
   expect(mockReloadOffscreenClient).not.toHaveBeenCalled();
@@ -1500,7 +1517,7 @@ it('reports live_store_check with hasRetainedJournal false when getWasmOrThrow r
   mockGetWasmOrThrow.mockRejectedValueOnce(wasmInitError);
 
   await expect(rebuildWalletStorage()).rejects.toBe(wasmInitError);
-  expect(mockReportWalletStorageRecoveryFailed).toHaveBeenCalledWith('live_store_check', false);
+  expect(mockReportWalletStorageRecoveryFailed).toHaveBeenCalledWith('live_store_check', false, 'unknown');
   expect(Repo.checkRecoveryStoreCompatibility).not.toHaveBeenCalled();
   expect(mockResetMidenClient).not.toHaveBeenCalled();
   expect(mockReloadOffscreenClient).not.toHaveBeenCalled();
@@ -1557,7 +1574,7 @@ it('reports the failing stage with hasRetainedJournal true when a retained rebui
   mockJournal.retain.mockRejectedValueOnce(new Error('disk full'));
 
   await expect(rebuildWalletStorage()).rejects.toThrow('disk full');
-  expect(mockReportWalletStorageRecoveryFailed).toHaveBeenCalledWith('journal_write', true);
+  expect(mockReportWalletStorageRecoveryFailed).toHaveBeenCalledWith('journal_write', true, 'unknown');
 });
 
 it('calls getWasmOrThrow before Account.deserialize on retained rebuild', async () => {
@@ -1581,7 +1598,7 @@ it('does not report recovery failure when cancelled by missing failure or vault 
   mockStorage.set(storageHealth.WALLET_STORAGE_FAILURE_KEY, failureEpoch);
   const originalVault = mockSession.vault;
   mockJournal.read.mockImplementationOnce(async () => {
-    mockSession.vault = { storageJournal: mockJournal };
+    mockSession.vault = { ...originalVault };
     return retained;
   });
   try {
@@ -2205,5 +2222,194 @@ describe('cold MV3 service-worker WASM initialization during rebuildWalletStorag
     expect(mockGetMidenClient).not.toHaveBeenCalled();
     expect(mockWithWasmClientLock).not.toHaveBeenCalled();
     expect(mockReportWalletStorageRecoveryFailed).not.toHaveBeenCalled();
+  });
+});
+
+describe('Guardian signing key fallback and recovery cause diagnostics', () => {
+  const coldKey = 'aa'.repeat(33);
+  const hotKey = 'bb'.repeat(33);
+  const guardianAccount: WalletAccount = {
+    ...testAccount,
+    type: WalletType.Guardian,
+    coldPublicKey: coldKey,
+    hotPublicKey: hotKey
+  };
+
+  function setupSignerCapture() {
+    const signers: Array<{ key: string; signWordFn: (pubkey: string, word: string) => Promise<string> }> = [];
+    jest.mocked(WalletSigner).mockImplementation((key, _commitment, signWordFn) => {
+      signers.push({ key, signWordFn });
+      return { publicKey: key } as WalletSigner;
+    });
+    return signers;
+  }
+
+  beforeEach(() => {
+    mockJournal.read.mockResolvedValue(undefined);
+    mockJournal.retain.mockImplementation(
+      async (update: (data: typeof retained) => typeof retained, assertCurrent: () => void) => {
+        assertCurrent();
+        return update({ accounts: [], notes: [], transfers: {}, limits: [] } as never);
+      }
+    );
+    mockSession.accounts = [guardianAccount];
+    mockClient.accounts.get.mockResolvedValueOnce(null).mockResolvedValueOnce(accountState);
+    mockClient.notes.listPage.mockResolvedValueOnce([]);
+    mockSpendingHistory.toArray.mockResolvedValue([]);
+    jest.mocked(Repo.readWalletStoreGeneration).mockResolvedValue(undefined);
+  });
+
+  it('uses only hotPublicKey when seed phrase is removed even if coldPublicKey remains on the account', async () => {
+    const signers = setupSignerCapture();
+    mockFetchSeedPhraseStatus.mockResolvedValueOnce('removed');
+    mockGuardianGetState.mockImplementationOnce(async () => {
+      await signers.at(-1)!.signWordFn(signers.at(-1)!.key, '0xword');
+      return { stateJson: { data: u8ToB64(accountBytes) } };
+    });
+
+    await expect(rebuildWalletStorage()).resolves.toMatchObject({ verifiedAccounts: 1, expectedAccounts: 1 });
+    expect(signers.map(entry => entry.key)).toEqual([hotKey]);
+    expect(mockSignWord).toHaveBeenCalledTimes(1);
+    expect(mockSignWord).toHaveBeenCalledWith(hotKey, '0xword');
+  });
+
+  it.each(['removing', 'none', 'unavailable'])(
+    'fails closed with no_guardian_key when seed status is %s and only coldPublicKey is set',
+    async status => {
+      mockSession.accounts = [{ ...guardianAccount, hotPublicKey: undefined }];
+      mockFetchSeedPhraseStatus.mockResolvedValueOnce(status);
+
+      await expect(rebuildWalletStorage()).rejects.toThrow(storageHealth.WalletStorageUnavailableError);
+      expect(mockGuardianGetState).not.toHaveBeenCalled();
+      expect(mockSignWord).not.toHaveBeenCalled();
+      expect(mockReportWalletStorageRecoveryFailed).toHaveBeenCalledWith('account_fetch', false, 'no_guardian_key');
+    }
+  );
+
+  it('tries coldPublicKey first when seed is stored and falls back to hotPublicKey on signing or 401/403 errors', async () => {
+    const signers = setupSignerCapture();
+    mockSignWord.mockRejectedValueOnce(new Error('recovery seed required')).mockResolvedValueOnce('0xhotsig');
+    mockGuardianGetState
+      .mockImplementationOnce(async () => {
+        await signers.at(-1)!.signWordFn(signers.at(-1)!.key, '0xword');
+        return { stateJson: { data: u8ToB64(accountBytes) } };
+      })
+      .mockImplementationOnce(async () => {
+        await signers.at(-1)!.signWordFn(signers.at(-1)!.key, '0xword');
+        return { stateJson: { data: u8ToB64(accountBytes) } };
+      });
+
+    await expect(rebuildWalletStorage()).resolves.toMatchObject({ verifiedAccounts: 1 });
+    expect(signers.map(entry => entry.key)).toEqual([coldKey, hotKey]);
+    expect(mockSignWord).toHaveBeenNthCalledWith(1, coldKey, '0xword');
+    expect(mockSignWord).toHaveBeenNthCalledWith(2, hotKey, '0xword');
+
+    signers.length = 0;
+    mockStorage.set(storageHealth.WALLET_STORAGE_FAILURE_KEY, failureEpoch);
+    mockClient.accounts.get.mockReset().mockResolvedValueOnce(null).mockResolvedValueOnce(accountState);
+    mockClient.notes.listPage.mockReset().mockResolvedValueOnce([]);
+    const denied = Object.assign(new Error('Forbidden'), { name: 'GuardianHttpError', status: 403 });
+    mockGuardianGetState
+      .mockRejectedValueOnce(denied)
+      .mockResolvedValueOnce({ stateJson: { data: u8ToB64(accountBytes) } });
+
+    await expect(rebuildWalletStorage()).resolves.toMatchObject({ verifiedAccounts: 1 });
+    expect(signers.map(entry => entry.key)).toEqual([coldKey, hotKey]);
+  });
+
+  it('deduplicates cold and hot keys ignoring 0x prefix and case', async () => {
+    const signers = setupSignerCapture();
+    mockSession.accounts = [{ ...guardianAccount, coldPublicKey: `0x${coldKey.toUpperCase()}`, hotPublicKey: coldKey }];
+    const denied = Object.assign(new Error('Unauthorized'), { name: 'GuardianHttpError', status: 401 });
+    mockGuardianGetState.mockRejectedValueOnce(denied);
+
+    await expect(rebuildWalletStorage()).rejects.toBe(denied);
+    expect(signers).toHaveLength(1);
+    expect(mockReportWalletStorageRecoveryFailed).toHaveBeenCalledWith('account_fetch', false, 'guardian_denied');
+  });
+
+  it('does not fall back or report when vault locks during coldPublicKey fetch', async () => {
+    const signers = setupSignerCapture();
+    const originalVault = mockSession.vault;
+    mockGuardianGetState.mockImplementationOnce(async () => {
+      mockSession.vault = { ...originalVault };
+      throw new Error('stale attempt');
+    });
+    try {
+      await expect(rebuildWalletStorage()).rejects.toThrow(storageHealth.WalletStorageUnavailableError);
+      expect(signers).toHaveLength(1);
+      expect(mockReportWalletStorageRecoveryFailed).not.toHaveBeenCalled();
+    } finally {
+      mockSession.vault = originalVault;
+    }
+  });
+
+  it('does not fall back on WASM trap, timeout, 404, 429, 500, or network errors', async () => {
+    const cases: Array<[unknown, string]> = [
+      [new WebAssembly.RuntimeError('trap'), 'wasm_error'],
+      [Object.assign(new Error('timed out'), { name: 'GuardianRequestTimeoutError' }), 'guardian_timeout'],
+      [Object.assign(new Error('not found'), { name: 'GuardianHttpError', status: 404 }), 'guardian_not_found'],
+      [Object.assign(new Error('rate limited'), { name: 'GuardianHttpError', status: 429 }), 'guardian_rate_limited'],
+      [Object.assign(new Error('server error'), { name: 'GuardianHttpError', status: 500 }), 'guardian_http'],
+      [new TypeError('Failed to fetch'), 'guardian_network']
+    ];
+    for (const [err, expectedCause] of cases) {
+      mockReportWalletStorageRecoveryFailed.mockClear();
+      mockStorage.set(storageHealth.WALLET_STORAGE_FAILURE_KEY, failureEpoch);
+      const signers = setupSignerCapture();
+      mockClient.accounts.get.mockReset().mockResolvedValueOnce(null);
+      mockClient.notes.listPage.mockReset().mockResolvedValueOnce([]);
+      mockGuardianGetState.mockRejectedValueOnce(err);
+
+      await expect(rebuildWalletStorage()).rejects.toBe(err);
+      expect(signers).toHaveLength(1);
+      expect(mockReportWalletStorageRecoveryFailed).toHaveBeenCalledWith('account_fetch', false, expectedCause);
+    }
+  });
+
+  it('short-circuits absent floor before calling Guardian and reports account_absent', async () => {
+    jest.mocked(readAccountChainStates).mockResolvedValueOnce(new Map([[accountId, { kind: 'absent' }]]));
+
+    await expect(rebuildWalletStorage()).rejects.toThrow(storageHealth.WalletStorageUnavailableError);
+    expect(mockGuardianGetState).not.toHaveBeenCalled();
+    expect(mockSignWord).not.toHaveBeenCalled();
+    expect(mockReportWalletStorageRecoveryFailed).toHaveBeenCalledWith('account_verify', false, 'account_absent');
+  });
+
+  it('classifies public RPC timeout, RPC error, and account_verify chain_mismatch', async () => {
+    mockSession.accounts = [{ ...testAccount, isPublic: true }];
+
+    const timeoutErr = Object.assign(new Error('RPC timed out'), { name: 'RpcTimeoutError' });
+    mockProxyImportPublicAccountBytes.mockRejectedValueOnce(timeoutErr);
+    await expect(rebuildWalletStorage()).rejects.toBe(timeoutErr);
+    expect(mockReportWalletStorageRecoveryFailed).toHaveBeenCalledWith('account_fetch', false, 'rpc_timeout');
+
+    mockReportWalletStorageRecoveryFailed.mockClear();
+    mockStorage.set(storageHealth.WALLET_STORAGE_FAILURE_KEY, failureEpoch);
+    const rpcErr = new Error('connection refused');
+    mockClient.accounts.get.mockReset().mockResolvedValueOnce(null);
+    mockClient.notes.listPage.mockReset().mockResolvedValueOnce([]);
+    mockProxyImportPublicAccountBytes.mockRejectedValueOnce(rpcErr);
+    await expect(rebuildWalletStorage()).rejects.toBe(rpcErr);
+    expect(mockReportWalletStorageRecoveryFailed).toHaveBeenCalledWith('account_fetch', false, 'rpc_error');
+
+    mockReportWalletStorageRecoveryFailed.mockClear();
+    mockStorage.set(storageHealth.WALLET_STORAGE_FAILURE_KEY, failureEpoch);
+    mockClient.accounts.get.mockReset().mockResolvedValueOnce(null);
+    mockClient.notes.listPage.mockReset().mockResolvedValueOnce([]);
+    mockProxyImportPublicAccountBytes.mockResolvedValueOnce(u8ToB64(accountBytes));
+    jest.mocked(Account.deserialize).mockReturnValueOnce({
+      ...accountState,
+      to_commitment: () => ({ toHex: () => '0xwrong' })
+    } as unknown as Account);
+    await expect(rebuildWalletStorage()).rejects.toThrow(storageHealth.WalletStorageUnavailableError);
+    expect(mockReportWalletStorageRecoveryFailed).toHaveBeenCalledWith('account_verify', false, 'chain_mismatch');
+  });
+
+  it('classifies vault.fetchSeedPhraseStatus failure as storage_error without calling Guardian', async () => {
+    mockFetchSeedPhraseStatus.mockRejectedValueOnce(new Error('decrypt failed'));
+    await expect(rebuildWalletStorage()).rejects.toThrow('decrypt failed');
+    expect(mockGuardianGetState).not.toHaveBeenCalled();
+    expect(mockReportWalletStorageRecoveryFailed).toHaveBeenCalledWith('account_fetch', false, 'storage_error');
   });
 });

@@ -146,6 +146,44 @@ export const WALLET_STORAGE_RECOVERY_STAGES = Object.freeze<
 
 export type WalletStorageRecoveryStage = (typeof WALLET_STORAGE_RECOVERY_STAGES)[number];
 
+export const WALLET_STORAGE_RECOVERY_CAUSES = Object.freeze<
+  readonly [
+    'no_guardian_key',
+    'account_absent',
+    'public_account_unavailable',
+    'guardian_denied',
+    'guardian_not_found',
+    'guardian_rate_limited',
+    'guardian_http',
+    'guardian_timeout',
+    'guardian_network',
+    'rpc_timeout',
+    'rpc_error',
+    'chain_mismatch',
+    'wasm_error',
+    'storage_error',
+    'unknown'
+  ]
+>([
+  'no_guardian_key',
+  'account_absent',
+  'public_account_unavailable',
+  'guardian_denied',
+  'guardian_not_found',
+  'guardian_rate_limited',
+  'guardian_http',
+  'guardian_timeout',
+  'guardian_network',
+  'rpc_timeout',
+  'rpc_error',
+  'chain_mismatch',
+  'wasm_error',
+  'storage_error',
+  'unknown'
+]);
+
+export type WalletStorageRecoveryCause = (typeof WALLET_STORAGE_RECOVERY_CAUSES)[number];
+
 export function isWalletStorageFailureReason(value: unknown): value is WalletStorageFailureReason {
   return WALLET_STORAGE_FAILURE_REASONS.some(reason => reason === value);
 }
@@ -164,4 +202,8 @@ export function isWalletStorageFailureSite(value: unknown): value is WalletStora
 
 export function isWalletStorageRecoveryStage(value: unknown): value is WalletStorageRecoveryStage {
   return WALLET_STORAGE_RECOVERY_STAGES.some(stage => stage === value);
+}
+
+export function isWalletStorageRecoveryCause(value: unknown): value is WalletStorageRecoveryCause {
+  return WALLET_STORAGE_RECOVERY_CAUSES.some(cause => cause === value);
 }

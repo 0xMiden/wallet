@@ -5,11 +5,13 @@ import {
   WALLET_STORAGE_FAILURE_PHASES,
   WALLET_STORAGE_FAILURE_REASONS,
   WALLET_STORAGE_FAILURE_SITES,
+  WALLET_STORAGE_RECOVERY_CAUSES,
   WALLET_STORAGE_RECOVERY_STAGES,
   isWalletStorageFailureKind,
   isWalletStorageFailurePhase,
   isWalletStorageFailureReason,
   isWalletStorageFailureSite,
+  isWalletStorageRecoveryCause,
   isWalletStorageRecoveryStage
 } from './storage-recovery-contract';
 import {
@@ -65,15 +67,20 @@ describe('storage-recovery diagnostics', () => {
     for (const stage of WALLET_STORAGE_RECOVERY_STAGES) {
       expect(isWalletStorageRecoveryStage(stage)).toBe(true);
     }
+    for (const cause of WALLET_STORAGE_RECOVERY_CAUSES) {
+      expect(isWalletStorageRecoveryCause(cause)).toBe(true);
+    }
     expect(isWalletStorageFailureReason('raw QuotaExceededError 0xdeadbeef')).toBe(false);
     expect(isWalletStorageFailureKind('QuotaExceededError')).toBe(false);
     expect(isWalletStorageFailurePhase('tx_write mtst1abc')).toBe(false);
     expect(isWalletStorageFailureSite('src/lib/miden/repo.ts:715')).toBe(false);
     expect(isWalletStorageRecoveryStage('https://node.invalid/rpc')).toBe(false);
+    expect(isWalletStorageRecoveryCause('guardian_http_500 mtst1abc')).toBe(false);
     expect(isWalletStorageFailureReason({ toString: () => 'unknown' })).toBe(false);
     expect(isWalletStorageFailureKind({ toString: () => 'quota' })).toBe(false);
     expect(isWalletStorageFailurePhase({ toString: () => 'read' })).toBe(false);
     expect(isWalletStorageFailureSite({ toString: () => 'dexie_open' })).toBe(false);
+    expect(isWalletStorageRecoveryCause({ toString: () => 'guardian_denied' })).toBe(false);
   });
 
   it('reports storage-unavailable events with closed details and preserves grouping message', () => {
@@ -209,6 +216,39 @@ describe('storage-recovery diagnostics', () => {
       storageRecoveryStage: 'account_verify',
       storageRecoveryHasJournal: false
     });
+  });
+
+  it('attaches optional closed storageRecoveryCause without changing message, rate limit, or closedNames', () => {
+    reportWalletStorageRecoveryFailed('account_fetch', false, 'guardian_denied');
+    reportWalletStorageRecoveryFailed('account_fetch', false, 'rpc_timeout');
+    expect(captureCrash).toHaveBeenCalledTimes(1);
+    const [error, , options] = jest.mocked(captureCrash).mock.calls[0]!;
+    if (!(error instanceof Error)) throw new Error('Expected diagnostic Error');
+    expect(error.message).toBe('Wallet storage recovery failed: account_fetch; retained no');
+    expect(error.stack).toBeUndefined();
+    expect(error.cause).toBeUndefined();
+    expect(snapshotCrashDiagnostics(error)).toEqual({
+      storageRecoveryStage: 'account_fetch',
+      storageRecoveryHasJournal: false,
+      storageRecoveryCause: 'guardian_denied'
+    });
+    const closedNames = options?.closedNames as ReadonlySet<string>;
+    expect(closedNames.has('account_fetch')).toBe(true);
+    expect(closedNames.has('guardian_denied')).toBe(false);
+    expect(closedNames.has('no_guardian_key')).toBe(false);
+    expect(closedNames.has('rpc_timeout')).toBe(false);
+
+    jest.advanceTimersByTime(60_000);
+    const rawAccount = 'mtst1aqsjql4cyylvpu2d2cwpxumpvvw5depe';
+    reportWalletStorageRecoveryFailed('account_fetch', false, `${rawAccount} 0xdeadbeef` as never);
+    expect(captureCrash).toHaveBeenCalledTimes(2);
+    const [hostileError] = jest.mocked(captureCrash).mock.calls[1]!;
+    expect(snapshotCrashDiagnostics(hostileError)).toEqual({
+      storageRecoveryStage: 'account_fetch',
+      storageRecoveryHasJournal: false,
+      storageRecoveryCause: 'unknown'
+    });
+    expect(JSON.stringify(snapshotCrashDiagnostics(hostileError))).not.toContain(rawAccount);
   });
 
   it('rate-limits duplicate events per key to once per minute', () => {

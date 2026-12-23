@@ -2,6 +2,8 @@
 
 ## 1.19.8 (TBD)
 
+- [FIX][all] Fall back to the Guardian account's hot signing key during storage recovery rebuilds (skipping the cold key whenever the seed phrase is not stored, and falling back from cold to hot on signing or HTTP 401/403 refusals after re-checking that the vault and RPC are still current), short-circuit absent chain floors before remote fetches, and attach a closed-enum `storageRecoveryCause` tag on `WalletStorageDiagnostic` recovery failure reports without changing Sentry grouping.
+
 - [FIX][all] Speed up Guardian seed-recovery transaction history imports by bounding concurrent `getDelta` requests per page (`HISTORY_DELTA_CONCURRENCY = 6`), decoding summaries and extracting P2IDE candidates in one pass (without offscreen IPC on extension), fetching P2IDE note bodies and inclusion proofs in batched `getNotesById` calls outside the WASM client lock, and flushing records in bounded Dexie transactions after persisting the head row immediately (#2752).
 
 - [FIX][all] Pause Ready-time, mount, poll, and manual balance reads while `storageUnavailable` is active, drop in-flight balance reads if storage becomes unavailable, and verify no storage failure is already active before recording `balance_snapshot_missing_nonce` so an existing storage failure is preserved.
