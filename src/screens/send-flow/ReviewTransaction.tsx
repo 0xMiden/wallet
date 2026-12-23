@@ -76,13 +76,12 @@ import { useSwipeDownToClose } from 'lib/mobile/useSwipeDownToClose';
 import { isValidNearIntentsAddress, normalizeNearIntentsAddress } from 'lib/one-click/address';
 import { useNearIntentsConfig } from 'lib/one-click/config';
 import { isOneClickDeadlineError } from 'lib/one-click/deadline';
-import { isMobile } from 'lib/platform';
 import {
   NearIntentsSendQuoteChangedError,
   NearIntentsSendSupersededError,
   startNearIntentsSend
 } from 'lib/one-click/send';
-import { isExtension } from 'lib/platform';
+import { isExtension, isMobile } from 'lib/platform';
 import type { BridgeFeature } from 'lib/remote-config/availability';
 import { isNewTransferTokenHeld, isRetiredTransferToken } from 'lib/remote-config/token-availability';
 import { epochOutputIsBridgeUsdc, evmUsdcLabel, midenTokenLabel } from 'lib/remote-config/token-labels';
@@ -1915,7 +1914,8 @@ export const ReviewTransaction: React.FC = () => {
                   onConfirm={() => void onSubmit()}
                   disabled={submitDisabled}
                   // While 1Click makes the deposit address keep the label visible instead of fading it out.
-                  loading={isSubmitting && !requestingDepositAddress}
+                  loading={isSubmitting}
+                  showLabelWhileLoading={requestingDepositAddress}
                   accent="send"
                   data-testid="send-review-submit"
                 />

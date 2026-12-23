@@ -111,6 +111,16 @@ describe('carry', () => {
     flyCarried(snapshotCarried(fromSpaced), toSpaced);
 
     expect(layer()).toHaveTextContent('1 250.5 MDN');
+    landCarried();
+
+    const fromMulti = screenWith('<span data-carry="amount" data-carry-value="100">100</span>');
+    const toMulti = screenWith('<span data-carry="amount" data-carry-lead data-carry-value="100">100 Test USDC</span>');
+
+    flyCarried(snapshotCarried(fromMulti), toMulti);
+
+    expect(layer()).toHaveTextContent('100 Test USDC');
+    expect(layer()?.lastElementChild?.firstChild?.textContent).toBe('100');
+    expect(layer()?.lastElementChild?.firstElementChild?.textContent).toBe(' Test USDC');
   });
 
   it('never carries a value that reads differently on the next screen', () => {

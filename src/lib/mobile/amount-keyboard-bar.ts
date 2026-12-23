@@ -101,6 +101,9 @@ export function useAmountKeyboardBar(
         shownRef.current = false;
         setFailed(true);
       });
+    return () => {
+      live = false;
+    };
   }, [failed, key]);
 
   useEffect(

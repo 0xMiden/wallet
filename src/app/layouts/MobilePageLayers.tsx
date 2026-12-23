@@ -141,9 +141,13 @@ const PageLayer: FC<PageLayerProps> = ({
 
   // A return an edge swipe committed to carries on from where the finger left both layers. Taken once
   // per return, when it starts, so a re-render mid-return never restarts the motion.
+  const prevPoppedRef = useRef<string | null>(poppedKey);
+  const newlyPopped = present && poppedKey !== null && poppedKey !== prevPoppedRef.current;
+  prevPoppedRef.current = poppedKey;
   const returnHandoff = useRef<SwipeBackHandoff | null | undefined>(undefined);
   const returning =
-    layerMotion === 'uncover' || (present && (layerMotion === 'reveal' || covered.current || Boolean(poppedKey)));
+    layerMotion === 'uncover' ||
+    (present && (layerMotion === 'reveal' || covered.current || newlyPopped || returnHandoff.current != null));
   if (!returning) returnHandoff.current = undefined;
   else if (returnHandoff.current === undefined) returnHandoff.current = peekSwipeBackHandoff();
   const handoff = stackAnimated ? returnHandoff.current : null;
@@ -225,6 +229,7 @@ const PageLayer: FC<PageLayerProps> = ({
       ref={ref}
       className="relative col-start-1 row-start-1 min-h-0 min-w-0"
       data-page-layer={location.pathname}
+      data-page-dissolve={dissolve || undefined}
       aria-hidden={!present || undefined}
       style={{ zIndex, pointerEvents: present ? 'auto' : 'none' }}
       initial={initial}
@@ -239,6 +244,7 @@ const PageLayer: FC<PageLayerProps> = ({
           covered.current = false;
           setOnScreen(true);
         }
+        if (present && returnHandoff.current != null) returnHandoff.current = undefined;
       }}
     >
       <LocationProvider snapshot={location}>

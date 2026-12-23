@@ -434,13 +434,14 @@ jest.mock('components/Button', () => ({
 // The review confirms with a swipe; a keyboard press on the real control confirms too. Here it is a plain
 // button so a click stands for the completed swipe.
 jest.mock('components/ui/SwipeToConfirm', () => ({
-  SwipeToConfirm: ({ label, onConfirm, disabled, loading, accent, ...rest }: any) => {
+  SwipeToConfirm: ({ label, onConfirm, disabled, loading, showLabelWhileLoading, accent, ...rest }: any) => {
     if (rest['data-testid'] === 'send-review-submit') mockReviewSubmit = onConfirm;
     return (
       <button
         type="button"
         data-accent={accent}
         data-loading={loading ? 'true' : 'false'}
+        data-show-label-while-loading={showLabelWhileLoading ? 'true' : 'false'}
         disabled={disabled}
         onClick={onConfirm}
         {...rest}
@@ -5395,7 +5396,8 @@ describe('ReviewTransaction — NEAR Intents', () => {
 
       await clickSubmit();
       expect(screen.getByTestId('send-review-submit')).toHaveTextContent('nearIntentsSendGeneratingDepositAddress');
-      expect(screen.getByTestId('send-review-submit')).toHaveAttribute('data-loading', 'false');
+      expect(screen.getByTestId('send-review-submit')).toHaveAttribute('data-loading', 'true');
+      expect(screen.getByTestId('send-review-submit')).toHaveAttribute('data-show-label-while-loading', 'true');
 
       await act(async () => {
         pending.resolve('tx-near');

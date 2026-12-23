@@ -171,14 +171,15 @@ export function useCarryStep(ref: RefObject<HTMLElement>): void {
 /** A page pushed over a flow's step (`FullScreenPage entrance="dissolve"`), taking that step's values. */
 export function useCarryPage(ref: RefObject<HTMLElement>): void {
   const still = !!useReducedMotion() || !isMobile();
+  const active = usePageActive();
   useLayoutEffect(() => {
     const root = ref.current;
-    if (!root || still) return undefined;
+    if (!root || still || !active) return undefined;
     pageOnTop = root;
-    if (stepOnScreen) flyCarried(coveredValues, root);
+    if (stepOnScreen?.isConnected) flyCarried(coveredValues, root);
     coveredValues = [];
     return () => {
       if (pageOnTop === root) pageOnTop = null;
     };
-  }, [ref, still]);
+  }, [active, ref, still]);
 }

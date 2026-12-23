@@ -91,7 +91,7 @@ function read(el: HTMLElement): CarriedValue | null {
   range.selectNodeContents(el);
   let text = full;
   const node = el.firstChild;
-  const leadMatch = el.dataset.carryLead !== undefined ? /^(.*\S)\s+(\S+)$/.exec(full) : null;
+  const leadMatch = el.dataset.carryLead !== undefined ? /^([\d.,\u00a0\u202f\s]*\d)\s+(.+)$/.exec(full) : null;
   const lead = leadMatch?.[1];
   const split = lead ? lead.length : -1;
   if (lead && split > 0 && node instanceof Text && node.length >= split) {

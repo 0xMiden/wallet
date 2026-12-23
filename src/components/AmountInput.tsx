@@ -296,11 +296,13 @@ export const AmountInput: React.FC<AmountInputProps> = ({
     };
     measure();
     const input = inputRef.current;
+    const grouped = groupedMeasureRef.current;
     if (!input || typeof ResizeObserver === 'undefined') return undefined;
     const observer = new ResizeObserver(measure);
     observer.observe(input);
+    if (grouped) observer.observe(grouped);
     return () => observer.disconnect();
-  }, [preservePrecision, value, figureSize, group, loading, disabled]);
+  }, [preservePrecision, value, figureSize, group, align, loading, disabled]);
   const inputTextClasses = animatedFigure
     ? classNames(
         'text-transparent caret-transparent',

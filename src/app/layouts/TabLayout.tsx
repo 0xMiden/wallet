@@ -326,7 +326,7 @@ const TabLayout: FC<PropsWithChildren> = ({ children }) => {
   // page the change happens out of sight, and that page's own motion reveals it.
   const contentRef = useRef<HTMLDivElement>(null);
   const shownTabRef = useRef(activeTab);
-  const waitingRef = useRef<{ frame: number; leaving: HTMLElement } | null>(null);
+  const waitingRef = useRef<{ frame: number; leaving: HTMLElement; entering: HTMLElement } | null>(null);
   const tabOrder = tabs.map(tab => tab.id);
   const side = Math.sign(tabOrder.indexOf(activeTab) - tabOrder.indexOf(shownTabRef.current));
   useLayoutEffect(() => {
@@ -361,7 +361,8 @@ const TabLayout: FC<PropsWithChildren> = ({ children }) => {
       return undefined;
     }
     // Background work waits for the move, so it takes no frame from it.
-    const holdTimer = setTimeout(beginInteraction(), pagerMotion.tabHoldMs);
+    const endHold = beginInteraction();
+    const holdTimer = setTimeout(endHold, pagerMotion.tabHoldMs);
     boostRefreshRate(pagerMotion.tabHoldMs);
 
     // A tap during a change starts each pane from where it is drawn.
@@ -415,13 +416,14 @@ const TabLayout: FC<PropsWithChildren> = ({ children }) => {
         rest
       );
     };
-    const next = { frame: 0, leaving: leavingPane };
+    const next = { frame: 0, leaving: leavingPane, entering };
     waitingRef.current = next;
     next.frame = requestAnimationFrame(() => {
       next.frame = requestAnimationFrame(move);
     });
     return () => {
       clearTimeout(holdTimer);
+      endHold();
     };
   }, [activeTab, onScreen, reduce, side]);
   useEffect(() => {
@@ -430,6 +432,9 @@ const TabLayout: FC<PropsWithChildren> = ({ children }) => {
     if (!waiting) return;
     cancelAnimationFrame(waiting.frame);
     waitingRef.current = null;
+    const rest = { opacity: null, transform: null };
+    playKeyframes(waiting.entering, null, 0, rest);
+    playKeyframes(waiting.leaving, null, 0, rest);
     if (waiting.leaving.hasAttribute('inert')) waiting.leaving.style.visibility = 'hidden';
   }, [onScreen]);
   useEffect(
@@ -438,6 +443,9 @@ const TabLayout: FC<PropsWithChildren> = ({ children }) => {
       if (!waiting) return;
       cancelAnimationFrame(waiting.frame);
       waitingRef.current = null;
+      const rest = { opacity: null, transform: null };
+      playKeyframes(waiting.entering, null, 0, rest);
+      playKeyframes(waiting.leaving, null, 0, rest);
       if (waiting.leaving.hasAttribute('inert')) waiting.leaving.style.visibility = 'hidden';
     },
     []

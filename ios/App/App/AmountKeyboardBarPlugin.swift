@@ -162,8 +162,10 @@ public class AmountKeyboardBarPlugin: CAPPlugin, CAPBridgedPlugin {
               let method = class_getInstanceMethod(cls, #selector(getter: UIResponder.inputAccessoryView)) else {
             return
         }
-        method_setImplementation(method, imp)
-        if let installed = installedImp { imp_removeBlock(installed) }
+        if let installed = installedImp, method_getImplementation(method) == installed {
+            method_setImplementation(method, imp)
+            imp_removeBlock(installed)
+        }
         installedImp = nil
         replacedImp = nil
         targetWebView = nil
