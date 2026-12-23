@@ -9,9 +9,10 @@
 // closed the offscreen document, the chunk went with it, and the recovery
 // started the same chunk again, forever.
 //
-// A trap in one of these reads is a failed read: no lock and no client was
-// inside the call, so there is no client to retire (the same rule as the
-// native-asset fee catches and `lookUpBlock`).
+// In `readRecoverablePublicNotes`, a trap is a failed read with no client
+// retired. `readGuardianHistoryP2ideNoteFiles` calls
+// `retireWasmClientForUnheldTrap` on any `WebAssembly.RuntimeError` because a
+// trap in the service worker shares linear memory with any realm client.
 
 import {
   Address,
@@ -374,7 +375,7 @@ export async function readGuardianHistoryP2ideNoteFiles(
   let trapped = false;
   const rpcClients: Array<{ rpc: RpcClient; pending: Promise<unknown>[] }> = [];
   let activeClient: { rpc: RpcClient; pending: Promise<unknown>[] } | undefined;
-  const retireIfNonRpcTrap = (error: unknown) => {
+  const retireIfWasmTrap = (error: unknown) => {
     if (error instanceof WebAssembly.RuntimeError) {
       trapped = true;
       retireWasmClientForUnheldTrap(error);
@@ -384,7 +385,7 @@ export async function readGuardianHistoryP2ideNoteFiles(
     try {
       return noteFile.serialize();
     } catch (error) {
-      retireIfNonRpcTrap(error);
+      retireIfWasmTrap(error);
       throw error;
     } finally {
       if (!trapped) noteFile.free?.();
@@ -397,7 +398,7 @@ export async function readGuardianHistoryP2ideNoteFiles(
       try {
         note = Note.deserialize(candidate.bytes);
       } catch (error) {
-        retireIfNonRpcTrap(error);
+        retireIfWasmTrap(error);
         throw error;
       }
       let keep = false;
@@ -408,7 +409,7 @@ export async function readGuardianHistoryP2ideNoteFiles(
           keep = true;
         }
       } catch (error) {
-        retireIfNonRpcTrap(error);
+        retireIfWasmTrap(error);
         throw error;
       } finally {
         if (!keep && !trapped) note.free?.();
@@ -432,7 +433,7 @@ export async function readGuardianHistoryP2ideNoteFiles(
           try {
             noteIds.push(NoteId.fromHex(id));
           } catch (error) {
-            retireIfNonRpcTrap(error);
+            retireIfWasmTrap(error);
             throw error;
           }
         }
@@ -498,7 +499,7 @@ export async function readGuardianHistoryP2ideNoteFiles(
         const inputNote = proof ? InputNote.authenticated(note, proof) : InputNote.unauthenticated(note);
         noteFile = NoteFile.fromInputNote(inputNote);
       } catch (error) {
-        retireIfNonRpcTrap(error);
+        retireIfWasmTrap(error);
         throw error;
       }
       noteFiles.push(serializeNoteFile(noteFile));
@@ -508,7 +509,7 @@ export async function readGuardianHistoryP2ideNoteFiles(
       try {
         own = isOwnP2ide(inputNote.note());
       } catch (error) {
-        retireIfNonRpcTrap(error);
+        retireIfWasmTrap(error);
         throw error;
       }
       partialInputNotesById.delete(id);
@@ -520,7 +521,7 @@ export async function readGuardianHistoryP2ideNoteFiles(
       try {
         noteFile = NoteFile.fromInputNote(inputNote);
       } catch (error) {
-        retireIfNonRpcTrap(error);
+        retireIfWasmTrap(error);
         throw error;
       }
       noteFiles.push(serializeNoteFile(noteFile));
@@ -528,7 +529,7 @@ export async function readGuardianHistoryP2ideNoteFiles(
     if (missingPartial) throw new PartialPublicNoteMissingError(noteFiles);
     return noteFiles;
   } catch (error) {
-    retireIfNonRpcTrap(error);
+    retireIfWasmTrap(error);
     throw error;
   } finally {
     if (!trapped) {

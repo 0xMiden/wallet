@@ -45,6 +45,7 @@ import { db, transactions } from '../repo';
 import { canonicalWalletAccountId } from '../sdk/helpers';
 import { isPipelineKillLink } from '../sdk/sdk-error-code';
 import { isWasmClientPoisonedError } from '../sdk/wasm-client-poison';
+import { WalletStorageUnavailableError } from '../storage-health';
 import { currentGuardianWriteGeneration } from '../sync-backoff';
 
 class HistoryInterrupted extends Error {}
@@ -54,7 +55,7 @@ export const HISTORY_DELTA_CONCURRENCY = 6;
 export const HISTORY_WRITE_BATCH_SIZE = 20;
 export const HISTORY_P2IDE_BATCH_SIZE = 50;
 const HISTORY_P2IDE_BATCH_BYTES = 8 * 1024 * 1024;
-const MAX_REPLAY_RETRIES = 2;
+const MAX_REPLAY_RETRIES = 1;
 
 const isOwnOperator = (ownOperators: string[], operator: string) =>
   ownOperators.some(own => sameGuardianEndpoint(own, operator));
@@ -309,7 +310,7 @@ async function historyRequest<T>(
       if (isAuthenticationReplay(cause) && replayRetries < MAX_REPLAY_RETRIES) {
         onReplay?.();
         replayRetries++;
-        await new Promise(resolve => setTimeout(resolve, 25 + Math.floor(Math.random() * 50)));
+        await new Promise(resolve => setTimeout(resolve, 100 + Math.floor(Math.random() * 150)));
         await check();
         continue;
       }
@@ -317,6 +318,11 @@ async function historyRequest<T>(
         throw error;
       }
       transientRetried = true;
+      if (cause instanceof GuardianHttpError && cause.status === 429) {
+        onReplay?.();
+        const retryAfterMs = Math.min(5_000, Math.max(0, (cause.retryAfterSecs?.() ?? 0) * 1_000));
+        await new Promise(resolve => setTimeout(resolve, retryAfterMs || 100));
+      }
       await check();
     }
   }
@@ -600,7 +606,9 @@ export async function recoverGuardianHistory(account: WalletAccount, context: Gu
           const pageImportedP2ideIds = new Set<string>();
           const pendingFullP2ideNotes = new Map<string, Uint8Array>();
           const pendingPartialPublicNoteIds = new Set<string>();
-          const p2ideBytes = { value: 0 };
+          const flushedFullP2ideNotes = new Map<string, Uint8Array>();
+          const flushedPartialPublicNoteIds = new Set<string>();
+          const flushedP2ideBytes = { value: 0 };
           // Decode local results outside the database transaction and between yield checks, only once the page has a
           // record to match: a page without any would be charged for an abort it has no use for.
           const decodeLocalCommitments = async () => {
@@ -725,32 +733,58 @@ export async function recoverGuardianHistory(account: WalletAccount, context: Gu
               }
               return inserted;
             });
+            if (batch.length > 0) {
+              for (const [noteId, bytes] of pendingFullP2ideNotes.entries()) {
+                if (!flushedFullP2ideNotes.has(noteId)) {
+                  flushedFullP2ideNotes.set(noteId, bytes);
+                  flushedP2ideBytes.value += bytes.byteLength;
+                }
+                flushedPartialPublicNoteIds.delete(noteId);
+              }
+              for (const noteId of pendingPartialPublicNoteIds) {
+                if (!flushedFullP2ideNotes.has(noteId)) flushedPartialPublicNoteIds.add(noteId);
+              }
+              pendingFullP2ideNotes.clear();
+              pendingPartialPublicNoteIds.clear();
+            }
             if (reconcile && loaded.rows) reconciled = true;
             else if (batch.length > 0) needsReconcile = true;
             return batchAdded;
           };
           const flushP2ideCandidates = async () => {
-            if (pendingFullP2ideNotes.size === 0 && pendingPartialPublicNoteIds.size === 0) return;
-            const fullNotes = [...pendingFullP2ideNotes.entries()].map(([id, bytes]) => ({ id, bytes }));
-            const partialPublicNoteIds = [...pendingPartialPublicNoteIds];
-            pendingFullP2ideNotes.clear();
-            pendingPartialPublicNoteIds.clear();
-            p2ideBytes.value = 0;
-            await checkCheap();
-            await midenClientProxy
-              .importGuardianHistoryP2ideNoteCandidates(
-                { fullNotes, partialPublicNoteIds },
-                account.publicKey,
-                recoveryBound,
-                checkCheap
-              )
-              .catch((error: unknown) => {
-                if (isRecoveryContextReplacedError(error)) throw new HistoryInterrupted();
-                throw error;
-              });
-            await checkCheap();
-            for (const note of fullNotes) pageImportedP2ideIds.add(note.id);
-            for (const noteId of partialPublicNoteIds) pageImportedP2ideIds.add(noteId);
+            while (flushedFullP2ideNotes.size > 0 || flushedPartialPublicNoteIds.size > 0) {
+              const fullNotes: Array<{ id: string; bytes: Uint8Array }> = [];
+              const partialPublicNoteIds: string[] = [];
+              for (const [id, bytes] of [...flushedFullP2ideNotes.entries()]) {
+                if (fullNotes.length >= HISTORY_P2IDE_BATCH_SIZE) break;
+                fullNotes.push({ id, bytes });
+                flushedFullP2ideNotes.delete(id);
+                flushedP2ideBytes.value = Math.max(0, flushedP2ideBytes.value - bytes.byteLength);
+              }
+              const remaining = HISTORY_P2IDE_BATCH_SIZE - fullNotes.length;
+              if (remaining > 0) {
+                for (const noteId of [...flushedPartialPublicNoteIds]) {
+                  if (partialPublicNoteIds.length >= remaining) break;
+                  partialPublicNoteIds.push(noteId);
+                  flushedPartialPublicNoteIds.delete(noteId);
+                }
+              }
+              await checkCheap();
+              await midenClientProxy
+                .importGuardianHistoryP2ideNoteCandidates(
+                  { fullNotes, partialPublicNoteIds },
+                  account.publicKey,
+                  recoveryBound,
+                  checkCheap
+                )
+                .catch((error: unknown) => {
+                  if (isRecoveryContextReplacedError(error)) throw new HistoryInterrupted();
+                  throw error;
+                });
+              await checkCheap();
+              for (const note of fullNotes) pageImportedP2ideIds.add(note.id);
+              for (const noteId of partialPublicNoteIds) pageImportedP2ideIds.add(noteId);
+            }
           };
           // Keep up to deltaConcurrency delta requests in flight and buffered within this page while decoding
           // newest-first. Any sibling rejection halts further prefetching and retries without masking the real failure
@@ -830,14 +864,22 @@ export async function recoverGuardianHistory(account: WalletAccount, context: Gu
                   throw new HistoryDecodeAborted(decodeSession, error);
                 });
               for (const candidate of decoded.p2ideCandidates.fullNotes) {
-                if (!pageImportedP2ideIds.has(candidate.id) && !pendingFullP2ideNotes.has(candidate.id)) {
+                if (
+                  !pageImportedP2ideIds.has(candidate.id) &&
+                  !flushedFullP2ideNotes.has(candidate.id) &&
+                  !pendingFullP2ideNotes.has(candidate.id)
+                ) {
                   pendingFullP2ideNotes.set(candidate.id, candidate.bytes);
-                  p2ideBytes.value += candidate.bytes.byteLength;
                 }
+                flushedPartialPublicNoteIds.delete(candidate.id);
                 pendingPartialPublicNoteIds.delete(candidate.id);
               }
               for (const noteId of decoded.p2ideCandidates.partialPublicNoteIds) {
-                if (!pageImportedP2ideIds.has(noteId) && !pendingFullP2ideNotes.has(noteId)) {
+                if (
+                  !pageImportedP2ideIds.has(noteId) &&
+                  !flushedFullP2ideNotes.has(noteId) &&
+                  !pendingFullP2ideNotes.has(noteId)
+                ) {
                   pendingPartialPublicNoteIds.add(noteId);
                 }
               }
@@ -862,8 +904,8 @@ export async function recoverGuardianHistory(account: WalletAccount, context: Gu
                 restored += inserted;
               }
               if (
-                pendingFullP2ideNotes.size + pendingPartialPublicNoteIds.size >= HISTORY_P2IDE_BATCH_SIZE ||
-                p2ideBytes.value >= HISTORY_P2IDE_BATCH_BYTES
+                flushedFullP2ideNotes.size + flushedPartialPublicNoteIds.size >= HISTORY_P2IDE_BATCH_SIZE ||
+                flushedP2ideBytes.value >= HISTORY_P2IDE_BATCH_BYTES
               ) {
                 await flushP2ideCandidates();
               }
@@ -873,12 +915,16 @@ export async function recoverGuardianHistory(account: WalletAccount, context: Gu
               err instanceof HistoryInterrupted ||
               err instanceof HistoryDecodeAborted ||
               err instanceof WebAssembly.RuntimeError ||
+              err instanceof WalletStorageUnavailableError ||
               isPipelineKillLink(err) ||
               isWasmClientPoisonedError(err) ||
               isRecoveryContextReplacedError(err);
+            if (prefetchState.interrupted && !isCleanupFatal(pageError)) throw new HistoryInterrupted();
             if (!isCleanupFatal(pageError) && !prefetchState.interrupted && !(await interrupted())) {
-              // Discard unflushed tail rows so cleanup only reconciles rows already persisted and counted in `restored`.
+              // Discard unflushed tail rows and their P2IDE candidates so cleanup matches persisted rows only.
               pendingRecords = [];
+              pendingFullP2ideNotes.clear();
+              pendingPartialPublicNoteIds.clear();
               if (needsReconcile && !reconciled && loaded.rows) {
                 try {
                   await flushRecords(true);

@@ -3765,4 +3765,62 @@ describe('throughput batching and concurrency (#2752)', () => {
     expect(result.deferred).toBe(true);
     expect(await twoCheckpoint()).toBeUndefined();
   });
+
+  it('defers with HistoryInterrupted when a sibling locks while the head entry fails decode', async () => {
+    const client = source('https://two', [{ entries: [entry(12), entry(11)] }]);
+    let locked = false;
+    const cheap = jest.fn(async () => (locked ? 'wallet locked' : null));
+    jest.spyOn(client, 'getDelta').mockImplementation(async (_account, nonce) => {
+      if (nonce === 11) {
+        locked = true;
+        throw new GuardianHttpError(503, 'Unavailable', 'network');
+      }
+      await new Promise(resolve => setTimeout(resolve, 20));
+      return delta(nonce);
+    });
+    jest.mocked(midenClientProxy.decodeGuardianHistoryWithP2ideCandidates).mockImplementationOnce(async () => {
+      // Unlock before outer catch saves any failure checkpoint.
+      locked = false;
+      throw new GuardianHistoryDataError('bad summary');
+    });
+    const result = await recoverGuardianHistory(account, {
+      createClient,
+      shouldYield,
+      shouldYieldCheap: cheap,
+      generation: await storedGeneration()
+    });
+    expect(result.deferred).toBe(true);
+    expect(await twoCheckpoint()).toBeUndefined();
+  });
+
+  it('discards unflushed tail P2IDE candidates when a later entry on the page fails', async () => {
+    const entries = Array.from({ length: 25 }, (_, i) => entry(25 - i));
+    source('https://one', [{ entries }]);
+    source('https://two', []);
+    jest.mocked(midenClientProxy.decodeGuardianHistoryWithP2ideCandidates).mockImplementation(async encoded => {
+      if (encoded === '2') throw new GuardianHistoryDataError('corrupt tail');
+      if (encoded === '3') {
+        return {
+          summary: { accountId: 'account', inputNotes: [], outputNotes: [] },
+          p2ideCandidates: { fullNotes: [{ id: 'unflushed-3', bytes: new Uint8Array([3]) }], partialPublicNoteIds: [] }
+        };
+      }
+      if (encoded === '25') {
+        return {
+          summary: { accountId: 'account', inputNotes: [], outputNotes: [] },
+          p2ideCandidates: { fullNotes: [{ id: 'flushed-25', bytes: new Uint8Array([1]) }], partialPublicNoteIds: [] }
+        };
+      }
+      return {
+        summary: { accountId: 'account', inputNotes: [], outputNotes: [] },
+        p2ideCandidates: { fullNotes: [], partialPublicNoteIds: [] }
+      };
+    });
+    const result = await run();
+    expect(result.sourceFailures).toBe(1);
+    const importedIds = jest
+      .mocked(midenClientProxy.importGuardianHistoryP2ideNoteCandidates)
+      .mock.calls.flatMap(([candidates]) => candidates.fullNotes.map(note => note.id));
+    expect(importedIds).toEqual(['flushed-25']);
+  });
 });
