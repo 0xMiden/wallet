@@ -1,9 +1,20 @@
 import axios from 'axios';
+import PQueue from 'p-queue';
 
 import type { KlinePoint, MarketQuote, Timeframe } from './binance';
 
 const KRAKEN_API_BASE = 'https://api.kraken.com/0/public';
 const REQUEST_TIMEOUT = 10_000;
+const RATE_LIMIT_PAUSE_MS = 30_000;
+const MAX_TICKER_PAIRS = 50;
+const MARKET_INTERVAL_MS = 1000;
+
+// Kraken counts public requests by IP, and OHLC separately by IP and pair. Share the
+// limits across refreshes and charts. Keep slow history reads out of the ticker queue.
+const marketQueue = new PQueue({ concurrency: 1, intervalCap: 1, interval: MARKET_INTERVAL_MS, strict: true });
+const historyQueue = new PQueue({ concurrency: 2, intervalCap: 1, interval: 250, strict: true });
+const nextHistoryRead = new Map<string, number>();
+let pausedUntil = 0;
 
 interface KrakenResponse<T> {
   error: string[];
@@ -37,22 +48,58 @@ function hasUnknownPair(error: Error): boolean {
   );
 }
 
-async function request<T>(endpoint: string, params: Record<string, string | number>): Promise<T> {
-  const { data } = await axios.get<KrakenResponse<T>>(`${KRAKEN_API_BASE}/${endpoint}`, {
-    params,
-    timeout: REQUEST_TIMEOUT
-  });
-  if (data.error.length > 0) throw new KrakenApiError(data.error);
-  return data.result;
+function recordRateLimit(error: unknown) {
+  const now = Date.now();
+  if (axios.isAxiosError(error) && error.response?.status === 429) {
+    const header = error.response.headers?.['retry-after'];
+    const seconds = Number(header);
+    const retryAt = Number.isFinite(seconds) ? now + seconds * 1000 : Date.parse(String(header));
+    pausedUntil = Math.max(pausedUntil, now + RATE_LIMIT_PAUSE_MS, Number.isFinite(retryAt) ? retryAt : 0);
+  } else if (error instanceof KrakenApiError && error.errors.some(message => /rate limit|throttled/i.test(message))) {
+    pausedUntil = Math.max(pausedUntil, now + RATE_LIMIT_PAUSE_MS);
+  }
 }
 
-let usdMarkets: ReadonlyMap<string, KrakenMarket> | undefined;
-let pendingUsdMarkets: Promise<ReadonlyMap<string, KrakenMarket>> | undefined;
+async function waitForHistorySlot(pair: string) {
+  // Other chart ranges for this pair may be waiting too. Recheck after each wake.
+  for (;;) {
+    const now = performance.now();
+    const delay = (nextHistoryRead.get(pair) ?? 0) - now;
+    if (delay <= 0) {
+      nextHistoryRead.set(pair, now + MARKET_INTERVAL_MS);
+      return;
+    }
+    await new Promise(resolve => setTimeout(resolve, Math.ceil(delay)));
+  }
+}
 
-async function readUsdMarkets(): Promise<ReadonlyMap<string, KrakenMarket>> {
+async function request<T>(endpoint: string, params: Record<string, string | number>): Promise<T> {
+  const queue = endpoint === 'OHLC' ? historyQueue : marketQueue;
+  if (Date.now() < pausedUntil) throw new Error('Kraken rate limit');
+  return queue.add(async () => {
+    if (endpoint === 'OHLC' && typeof params.pair === 'string') await waitForHistorySlot(params.pair);
+    if (Date.now() < pausedUntil) throw new Error('Kraken rate limit');
+    try {
+      const { data } = await axios.get<KrakenResponse<T>>(`${KRAKEN_API_BASE}/${endpoint}`, {
+        params,
+        timeout: REQUEST_TIMEOUT
+      });
+      if (data.error.length > 0) throw new KrakenApiError(data.error);
+      return data.result;
+    } catch (error) {
+      recordRateLimit(error);
+      throw error;
+    }
+  });
+}
+
+let usdMarkets: ReadonlyMap<string, string> | undefined;
+let pendingUsdMarkets: Promise<ReadonlyMap<string, string>> | undefined;
+
+async function readUsdMarkets(): Promise<ReadonlyMap<string, string>> {
   if (usdMarkets) return usdMarkets;
   if (pendingUsdMarkets) return pendingUsdMarkets;
-  const read = async (): Promise<ReadonlyMap<string, KrakenMarket>> => {
+  const read = async (): Promise<ReadonlyMap<string, string>> => {
     // Missing-pair errors can omit CORS headers. Read successful bulk metadata instead.
     const result = await request<Record<string, KrakenMarket>>('AssetPairs', {});
     if (typeof result !== 'object' || result === null || Array.isArray(result)) {
@@ -75,7 +122,12 @@ async function readUsdMarkets(): Promise<ReadonlyMap<string, KrakenMarket>> {
     ) {
       throw new Error('Kraken market metadata is invalid');
     }
-    const markets = new Map(entries);
+    const markets = new Map<string, string>();
+    for (const [pair, market] of entries) {
+      if (market.status === 'online' && (market.quote === 'ZUSD' || market.quote === 'USD') && market.wsname) {
+        markets.set(market.wsname, pair);
+      }
+    }
     usdMarkets = markets;
     return markets;
   };
@@ -90,18 +142,10 @@ async function readUsdMarkets(): Promise<ReadonlyMap<string, KrakenMarket>> {
 /** Find an active direct USD market. A request failure does not prove that a market is absent. */
 export async function findKrakenUsdMarket(symbol: string): Promise<string | null> {
   if (!/^[A-Z0-9]{1,30}$/.test(symbol)) return null;
-  // PYUSD has a Kraken USD market, but Binance does not list PYUSD.
+  // Kraken's REST catalog also uses the legacy display names XBT and XDG.
+  const alias = symbol === 'BTC' ? 'XBT' : symbol === 'DOGE' ? 'XDG' : symbol;
   const markets = await readUsdMarkets();
-  for (const [pair, market] of markets) {
-    if (
-      market.status === 'online' &&
-      (market.quote === 'ZUSD' || market.quote === 'USD') &&
-      market.wsname === `${symbol}/USD`
-    ) {
-      return pair;
-    }
-  }
-  return null;
+  return markets.get(`${symbol}/USD`) ?? markets.get(`${alias}/USD`) ?? null;
 }
 
 async function readHistory(pair: string, interval: number, since: number): Promise<KrakenCandle[]> {
@@ -113,13 +157,38 @@ async function readHistory(pair: string, interval: number, since: number): Promi
   return series.length === 1 ? (series[0] ?? []) : [];
 }
 
-async function quoteWithHistory(pair: string, ticker: KrakenTicker, now: number): Promise<MarketQuote | undefined> {
+// A 1D chart and a rolling change need the same five-minute candles. Include the
+// last completed close before the window, and share the read for this candle only.
+const dailyHistory = new Map<string, Promise<KrakenCandle[]>>();
+let dailyWindow: number | undefined;
+
+function readDailyHistory(pair: string, now: number): Promise<KrakenCandle[]> {
+  const since = Math.floor((now - 86400) / 300) * 300 - 300;
+  if (dailyWindow !== since) {
+    dailyHistory.clear();
+    dailyWindow = since;
+  }
+  const cached = dailyHistory.get(pair);
+  if (cached) return cached;
+  const rows = readHistory(pair, 5, since).catch(error => {
+    if (dailyHistory.get(pair) === rows) dailyHistory.delete(pair);
+    throw error;
+  });
+  dailyHistory.set(pair, rows);
+  return rows;
+}
+
+async function quoteWithHistory(
+  pair: string,
+  ticker: KrakenTicker,
+  observedAt: number
+): Promise<MarketQuote | undefined> {
   const price = Number(ticker.c[0]);
   if (!(price > 0) || !Number.isFinite(price)) return undefined;
+  const now = Math.floor(observedAt / 1000);
   const target = now - 24 * 60 * 60;
   const interval = 5 * 60;
-  const since = Math.floor(target / interval) * interval - interval;
-  const rows = await readHistory(pair, 5, since);
+  const rows = await readDailyHistory(pair, now);
   let previousTime = 0;
   let previous = 0;
   for (const row of rows) {
@@ -142,48 +211,66 @@ async function quoteWithHistory(pair: string, ticker: KrakenTicker, now: number)
   const change24h = price - previous;
   const percentageChange24h = (change24h / previous) * 100;
   if (!Number.isFinite(change24h) || !Number.isFinite(percentageChange24h)) return undefined;
-  return { price, change24h, percentageChange24h };
+  return { price, change24h, percentageChange24h, observedAt };
 }
 
-/** Fetch direct USD prices. Omit a quote when its 24-hour reference is unavailable. */
-export async function fetchKrakenPrices(markets: ReadonlyMap<string, string>): Promise<Record<string, MarketQuote>> {
-  if (markets.size === 0) return {};
-  const tickers = new Map<string, KrakenTicker>();
-  const pairs = [...new Set(markets.values())];
-  for (let offset = 0; offset < pairs.length; offset += 50) {
-    const batch = pairs.slice(offset, offset + 50);
+async function readTickers(pairs: readonly string[]): Promise<Record<string, KrakenTicker>> {
+  if (pairs.length <= MAX_TICKER_PAIRS) {
     try {
-      const result = await request<Record<string, KrakenTicker>>('Ticker', { pair: batch.join(',') });
-      for (const [pair, ticker] of Object.entries(result)) tickers.set(pair, ticker);
+      return await request('Ticker', { pair: pairs.join(',') });
     } catch (error) {
-      if (!(error instanceof Error) || !hasUnknownPair(error)) continue;
-      for (const pair of batch) {
-        try {
-          const result = await request<Record<string, KrakenTicker>>('Ticker', { pair });
-          for (const [key, ticker] of Object.entries(result)) tickers.set(key, ticker);
-        } catch {
-          // One unavailable market must not stop quotes for the other assets.
-        }
-      }
+      if (pairs.length === 1 || !(error instanceof Error) || !hasUnknownPair(error)) throw error;
     }
   }
-  const prices: Record<string, MarketQuote> = {};
-  const now = Math.floor(Date.now() / 1000);
-  const queue = [...markets];
+  // An empty filter returns all pairs. One bulk read also isolates a removed pair
+  // without retrying each member of a rejected batch.
+  return request('Ticker', {});
+}
+
+const pendingQuotes = new Map<string, Promise<MarketQuote | undefined>>();
+
+async function readPairPrices(pairs: readonly string[]): Promise<Map<string, MarketQuote>> {
+  const tickers = await readTickers(pairs);
+  const observedAt = Date.now();
+  const prices = new Map<string, MarketQuote>();
+  const queue = pairs.values();
   const readNext = async (): Promise<void> => {
-    for (let entry = queue.shift(); entry !== undefined; entry = queue.shift()) {
-      const [symbol, pair] = entry;
-      const ticker = tickers.get(pair);
+    for (const pair of queue) {
+      const ticker = tickers[pair];
       if (!ticker) continue;
       try {
-        const quote = await quoteWithHistory(pair, ticker, now);
-        if (quote) prices[symbol] = quote;
+        const quote = await quoteWithHistory(pair, ticker, observedAt);
+        if (quote) prices.set(pair, quote);
       } catch {
         // A failed history request has no usable 24-hour quote.
       }
     }
   };
-  await Promise.all(Array.from({ length: Math.min(4, queue.length) }, readNext));
+  await Promise.all([readNext(), readNext()]);
+  return prices;
+}
+
+/** Share overlapping reads by market, including when two symbols use the same pair. */
+export async function fetchKrakenPrices(markets: ReadonlyMap<string, string>): Promise<Record<string, MarketQuote>> {
+  const missing = [...new Set(markets.values())].filter(pair => !pendingQuotes.has(pair));
+  if (missing.length > 0) {
+    const batch = readPairPrices(missing);
+    for (const pair of missing) {
+      const quote = batch.then(prices => prices.get(pair)).catch(() => undefined);
+      pendingQuotes.set(
+        pair,
+        quote.finally(() => pendingQuotes.delete(pair))
+      );
+    }
+  }
+
+  const prices: Record<string, MarketQuote> = {};
+  await Promise.all(
+    [...markets].map(async ([symbol, pair]) => {
+      const quote = await pendingQuotes.get(pair);
+      if (quote) prices[symbol] = quote;
+    })
+  );
   return prices;
 }
 
@@ -210,7 +297,8 @@ export async function fetchKrakenKlineData(pair: string, timeframe: Timeframe): 
       : HISTORY_CONFIGS[timeframe];
   const since = now - config.seconds;
   try {
-    const rows = await readHistory(pair, config.interval, since);
+    const rows =
+      timeframe === '1D' ? await readDailyHistory(pair, now) : await readHistory(pair, config.interval, since);
     return rows.flatMap(row => {
       const time = row[0];
       const value = Number(row[4]);

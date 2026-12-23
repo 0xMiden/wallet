@@ -41,11 +41,13 @@ it('keeps Binance bulk requests and does not query Kraken for supported assets',
 
 it('batches Kraken USD markets after Binance confirms they are absent', async () => {
   primary.isListedSymbol.mockImplementation(symbol => symbol === 'SOL');
+  primary.fetchTokenPrices.mockResolvedValueOnce({ USDT: dollars, USDC: dollars, SOL: dollars });
   fallback.findKrakenUsdMarket.mockImplementation(async symbol => `${symbol}USD`);
   fallback.fetchKrakenPrices.mockResolvedValue({ PYUSD: dollars, FALLBACK: dollars });
   expect(await fetchTokenPrices(['PYUSD', 'FALLBACK', 'PYUSD', 'SOL'])).toEqual({
     USDT: binanceDollars,
     USDC: binanceDollars,
+    SOL: binanceDollars,
     PYUSD: krakenDollars,
     FALLBACK: krakenDollars
   });
@@ -60,21 +62,34 @@ it('batches Kraken USD markets after Binance confirms they are absent', async ()
   expect(fallback.findKrakenUsdMarket).toHaveBeenCalledTimes(2);
 });
 
-it('does not send the whole list to Kraken after a transient Binance failure', async () => {
+it('keeps an unresolved Binance market eligible for recovery after a failed Kraken lookup', async () => {
   primary.fetchTokenPrices.mockResolvedValueOnce({});
-  primary.isListedSymbol.mockReturnValue(true);
+  fallback.findKrakenUsdMarket.mockRejectedValueOnce(new Error('offline'));
   expect(await fetchTokenPrices(['PRIMARYRETRY'])).toEqual({});
-  expect(fallback.findKrakenUsdMarket).not.toHaveBeenCalled();
+  expect(hasNoUsdMarket('PRIMARYRETRY')).toBe(false);
+  fallback.findKrakenUsdMarket.mockResolvedValueOnce('RETRYUSD');
+  fallback.fetchKrakenPrices.mockResolvedValueOnce({ PRIMARYRETRY: dollars });
+  expect((await fetchTokenPrices(['PRIMARYRETRY'])).PRIMARYRETRY).toEqual(krakenDollars);
 });
 
-it('asks Kraken for missing ETH alone when several listed assets lose their quotes', async () => {
-  fallback.findKrakenUsdMarket.mockResolvedValueOnce('XETHZUSD');
-  fallback.fetchKrakenPrices.mockResolvedValueOnce({ ETH: { ...dollars, price: 2000 } });
-  const prices = await fetchTokenPrices(['ETH', 'SOL', 'ARB', 'ETH']);
-  expect(fallback.findKrakenUsdMarket.mock.calls).toEqual([['ETH']]);
-  expect(fallback.fetchKrakenPrices).toHaveBeenCalledWith(new Map([['ETH', 'XETHZUSD']]));
-  expect(prices.ETH).toEqual({ ...krakenDollars, price: 2000 });
-  expect(hasNoUsdMarket('ETH')).toBe(false);
+it('batches all missing tokens once, preserving existing quotes and skipping fixed prices', async () => {
+  primary.fetchTokenPrices.mockResolvedValueOnce({ ARB: dollars });
+  fallback.findKrakenUsdMarket.mockImplementation(async symbol => `${symbol}USD`);
+  fallback.fetchKrakenPrices.mockResolvedValueOnce({ ETH: dollars, SOL: dollars, USDT: dollars });
+  const prices = await fetchTokenPrices(['ETH', 'SOL', 'ARB', 'ETH', 'USDT', 'USDCX']);
+  expect(fallback.findKrakenUsdMarket.mock.calls).toEqual([['ETH'], ['SOL'], ['USDT']]);
+  expect(fallback.fetchKrakenPrices).toHaveBeenCalledTimes(1);
+  expect(fallback.fetchKrakenPrices).toHaveBeenCalledWith(
+    new Map([
+      ['ETH', 'ETHUSD'],
+      ['SOL', 'SOLUSD'],
+      ['USDT', 'USDTUSD']
+    ])
+  );
+  expect(prices).toEqual({ ARB: binanceDollars, ETH: krakenDollars, SOL: krakenDollars, USDT: krakenDollars });
+  primary.fetchTokenPrices.mockResolvedValueOnce({ SOL: dollars });
+  expect((await fetchTokenPrices(['SOL'])).SOL).toEqual(binanceDollars);
+  expect(fallback.fetchKrakenPrices).toHaveBeenCalledTimes(1);
 });
 
 it('caches an unsupported market but retries a failed Kraken lookup', async () => {
@@ -201,7 +216,7 @@ describe('usdMarketPending', () => {
 });
 
 describe('feed output over a fixed symbol set', () => {
-  const quote = (price: number) => ({ price, change24h: 0.1, percentageChange24h: 1, observedAt: 1 });
+  const quote = (price: number) => ({ price, change24h: 0.1, percentageChange24h: 1 });
   const SYMBOLS = ['SOL', 'KPAIRA', 'KPAIRB', 'KABSENT', 'UNREACHABLE', 'bad/pair', 'SOL', 'USDT'];
   const BINANCE_LISTED = new Set(['SOL', 'UNREACHABLE', 'USDT']);
   const KRAKEN_PAIRS: Record<string, string | null> = { KPAIRA: 'KPAIRAUSD', KPAIRB: 'KPAIRBUSD', KABSENT: null };
@@ -219,7 +234,7 @@ describe('feed output over a fixed symbol set', () => {
     fallback.krakenCandleMs.mockReturnValue(14_400_000);
   });
 
-  it('quotes each symbol from the first source that lists it, all stamped with one retrieval time', async () => {
+  it('quotes each symbol from the first available source and records its retrieval time', async () => {
     const prices = await fetchTokenPrices(SYMBOLS);
     const market = (price: number, provider: 'binance' | 'kraken') => ({
       price,
@@ -237,12 +252,13 @@ describe('feed output over a fixed symbol set', () => {
       KPAIRB: market(2, 'kraken')
     });
     expect(Object.keys(prices)).toEqual(['USDT', 'USDC', 'SOL', 'KPAIRA', 'KPAIRB']);
-    // Binance sees every symbol; Kraken only those Binance ruled out and the feed can send it, with a pair.
+    // Kraken also checks the symbol that Binance lists but could not price.
     expect(primary.fetchTokenPrices.mock.calls[0]?.[0]).toEqual(expect.arrayContaining(SYMBOLS));
     expect(fallback.findKrakenUsdMarket.mock.calls.map(([symbol]) => symbol).sort()).toEqual([
       'KABSENT',
       'KPAIRA',
-      'KPAIRB'
+      'KPAIRB',
+      'UNREACHABLE'
     ]);
     expect(fallback.fetchKrakenPrices).toHaveBeenCalledWith(
       new Map([

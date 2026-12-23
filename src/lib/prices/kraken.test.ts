@@ -22,7 +22,7 @@ beforeEach(async () => {
   http = jest.mocked((await import('axios')).default);
   engine = await import('./kraken');
   http.get.mockReset();
-  jest.useFakeTimers().setSystemTime(now * 1000);
+  jest.useFakeTimers({ doNotFake: ['queueMicrotask'] }).setSystemTime(now * 1000);
 });
 
 afterEach(() => {
@@ -64,6 +64,7 @@ it('finds no market from successful bulk metadata without a missing-pair request
 it('throws request and API failures instead of treating them as absent markets', async () => {
   http.get.mockRejectedValueOnce(new Error('offline'));
   await expect(engine.findKrakenUsdMarket('PYUSD')).rejects.toThrow('offline');
+  await jest.advanceTimersByTimeAsync(1000);
   http.get.mockResolvedValueOnce({ data: { error: ['EAPI:Rate limit exceeded'], result: {} } });
   await expect(engine.findKrakenUsdMarket('PYUSD')).rejects.toThrow('Rate limit exceeded');
 });
@@ -95,15 +96,18 @@ it('omits a quote when the rolling 24-hour reference is missing or stale', async
 it('isolates a removed market from the other ticker and history results', async () => {
   http.get
     .mockResolvedValueOnce({ data: { error: ['EQuery:Unknown asset pair'], result: {} } })
-    .mockResolvedValueOnce({ data: { error: ['EQuery:Unknown asset pair'], result: {} } })
     .mockResolvedValueOnce({ data: { error: [], result: { PYUSDUSD: { c: ['1.01'] } } } })
     .mockResolvedValueOnce(history('PYUSDUSD'));
-  const prices = await engine.fetchKrakenPrices(
+  const pending = engine.fetchKrakenPrices(
     new Map([
       ['MISSING', 'MISSINGUSD'],
       ['PYUSD', 'PYUSDUSD']
     ])
   );
+  await jest.advanceTimersByTimeAsync(1000);
+  const prices = await pending;
+  expect(http.get.mock.calls[1]?.[1]?.params).toEqual({});
+  expect(http.get).toHaveBeenCalledTimes(3);
   expect(prices.MISSING).toBeUndefined();
   expect(prices.PYUSD?.price).toBe(1.01);
 });
@@ -111,6 +115,7 @@ it('isolates a removed market from the other ticker and history results', async 
 it('does not return a quote when current price or reference is invalid', async () => {
   http.get.mockResolvedValueOnce({ data: { error: [], result: { PYUSDUSD: { c: ['Infinity'] } } } });
   expect(await engine.fetchKrakenPrices(new Map([['PYUSD', 'PYUSDUSD']]))).toEqual({});
+  await jest.advanceTimersByTimeAsync(1000);
   http.get
     .mockResolvedValueOnce({ data: { error: [], result: { PYUSDUSD: { c: ['1'] } } } })
     .mockResolvedValueOnce(history('PYUSDUSD', 'NaN'));
@@ -124,12 +129,14 @@ it('returns partial prices when one history request fails', async () => {
     })
     .mockRejectedValueOnce(new Error('offline'))
     .mockResolvedValueOnce(history('OTHERUSD'));
-  const prices = await engine.fetchKrakenPrices(
+  const pending = engine.fetchKrakenPrices(
     new Map([
       ['PYUSD', 'PYUSDUSD'],
       ['OTHER', 'OTHERUSD']
     ])
   );
+  await jest.advanceTimersByTimeAsync(250);
+  const prices = await pending;
   expect(prices.PYUSD).toBeUndefined();
   expect(prices.OTHER?.price).toBe(2);
 });
@@ -140,6 +147,107 @@ it('makes no request for an empty market map and does not repeat a failed ticker
   http.get.mockRejectedValueOnce(new Error('offline'));
   expect(await engine.fetchKrakenPrices(new Map([['PYUSD', 'PYUSDUSD']]))).toEqual({});
   expect(http.get).toHaveBeenCalledTimes(1);
+});
+
+it('shares overlapping quotes and reuses the rolling window for the 1D chart', async () => {
+  const pair = 'SOLUSD';
+  const markets = new Map([['SOL', pair]]);
+  http.get.mockResolvedValueOnce({ data: { error: [], result: { [pair]: { c: ['3'] } } } }).mockResolvedValueOnce({
+    data: { error: [], result: { [pair]: [candle(referenceTime, '2'), candle(now - 60, '3')] } }
+  });
+  const [first, second] = await Promise.all([engine.fetchKrakenPrices(markets), engine.fetchKrakenPrices(markets)]);
+  expect(first.SOL?.price).toBe(3);
+  expect(second).toEqual(first);
+  expect(await engine.fetchKrakenKlineData(pair, '1D')).toEqual([{ time: (now - 60) * 1000, value: 3 }]);
+  expect(http.get).toHaveBeenCalledTimes(2);
+
+  await jest.advanceTimersByTimeAsync(300_000);
+  http.get.mockResolvedValueOnce({ data: { error: [], result: { [pair]: [candle(now + 240, '4')] } } });
+  expect(await engine.fetchKrakenKlineData(pair, '1D')).toEqual([{ time: (now + 240) * 1000, value: 4 }]);
+  expect(http.get).toHaveBeenCalledTimes(3);
+});
+
+it('uses one bulk ticker for large lists and prices only the requested pairs', async () => {
+  const markets = new Map(Array.from({ length: 60 }, (_, i) => [`A${i}`, `A${i}USD`]));
+  http.get
+    .mockResolvedValueOnce({ data: { error: [], result: { A59USD: { c: ['2'] }, EXTRAUSD: { c: ['8'] } } } })
+    .mockResolvedValueOnce(history('A59USD'));
+  const prices = await engine.fetchKrakenPrices(markets);
+  expect(Object.keys(prices)).toEqual(['A59']);
+  expect(http.get.mock.calls[0]?.[1]?.params).toEqual({});
+  expect(http.get).toHaveBeenCalledTimes(2);
+});
+
+it('limits history reads across overlapping refreshes and charts, including the same pair on different ranges', async () => {
+  const starts: number[] = [];
+  let active = 0;
+  let peak = 0;
+  http.get.mockImplementation(async url => {
+    if (url.endsWith('/Ticker')) return { data: { error: [], result: { AUSD: { c: ['2'] }, BUSD: { c: ['2'] } } } };
+    starts.push(Date.now() - now * 1000);
+    active++;
+    peak = Math.max(peak, active);
+    await new Promise(resolve => setTimeout(resolve, 750));
+    active--;
+    return history('CANONICAL');
+  });
+  const quotes = engine.fetchKrakenPrices(
+    new Map([
+      ['A', 'AUSD'],
+      ['B', 'BUSD']
+    ])
+  );
+  await jest.advanceTimersByTimeAsync(0);
+  const first = engine.fetchKrakenKlineData('CUSD', '1H');
+  const second = engine.fetchKrakenKlineData('CUSD', '1W');
+  await jest.advanceTimersByTimeAsync(3000);
+  await Promise.all([quotes, first, second]);
+  expect(peak).toBe(2);
+  expect(http.get.mock.calls.slice(1).map(([, config]) => config?.params)).toEqual(
+    ['AUSD', 'BUSD', 'CUSD', 'CUSD'].map(pair => expect.objectContaining({ pair }))
+  );
+  expect(starts[1]! - starts[0]!).toBeGreaterThanOrEqual(250);
+  expect(starts[3]! - starts[2]!).toBeGreaterThanOrEqual(1000);
+  expect((await quotes).B?.observedAt).toBe(now * 1000);
+});
+
+it('pauses queued and new calls after a Kraken rate limit and resumes on a later refresh', async () => {
+  http.get
+    .mockResolvedValueOnce({ data: { error: [], result: { AUSD: { c: ['3'] }, BUSD: { c: ['2'] } } } })
+    .mockResolvedValueOnce({ data: { error: ['EAPI:Rate limit exceeded'] } });
+  const prices = engine.fetchKrakenPrices(
+    new Map([
+      ['A', 'AUSD'],
+      ['B', 'BUSD']
+    ])
+  );
+  await jest.advanceTimersByTimeAsync(250);
+  expect(await prices).toEqual({});
+  expect(await engine.fetchKrakenPrices(new Map([['C', 'CUSD']]))).toEqual({});
+  expect(http.get).toHaveBeenCalledTimes(2);
+
+  await jest.advanceTimersByTimeAsync(30_000);
+  http.get
+    .mockResolvedValueOnce({ data: { error: [], result: { AUSD: { c: ['3'] } } } })
+    .mockResolvedValueOnce(history('AUSD'));
+  expect((await engine.fetchKrakenPrices(new Map([['A', 'AUSD']]))).A?.price).toBe(3);
+});
+
+it.each([
+  ['seconds', '60', 60_000],
+  ['HTTP date', new Date((now + 60) * 1000).toUTCString(), 60_000],
+  ['missing header', undefined, 30_000]
+])('pauses both market discovery and history on HTTP 429 with Retry-After in %s', async (_format, header, pause) => {
+  http.isAxiosError.mockReturnValueOnce(true);
+  http.get.mockRejectedValueOnce({ response: { status: 429, headers: { 'retry-after': header } } });
+  await expect(engine.findKrakenUsdMarket('SOL')).rejects.toMatchObject({ response: { status: 429 } });
+  await jest.advanceTimersByTimeAsync(Number(pause) - 1);
+  expect(await engine.fetchKrakenKlineData('SOLUSD', '1H')).toEqual([]);
+  expect(http.get).toHaveBeenCalledTimes(1);
+  await jest.advanceTimersByTimeAsync(1);
+  http.get.mockResolvedValueOnce(history('SOLUSD'));
+  await engine.fetchKrakenKlineData('SOLUSD', '1H');
+  expect(http.get).toHaveBeenCalledTimes(2);
 });
 
 it.each<[Timeframe, number, number]>([
@@ -160,7 +268,7 @@ it.each<[Timeframe, number, number]>([
   });
   expect(await engine.fetchKrakenKlineData('PYUSDUSD', frame)).toEqual([{ time: (now - 60) * 1000, value: 1.01 }]);
   expect(http.get).toHaveBeenLastCalledWith('https://api.kraken.com/0/public/OHLC', {
-    params: { pair: 'PYUSDUSD', interval, since: now - seconds },
+    params: { pair: 'PYUSDUSD', interval, since: frame === '1D' ? referenceTime : now - seconds },
     timeout: 10_000
   });
 });
@@ -205,6 +313,7 @@ it.each([{}, null, { BROKEN: { wsname: 'PYUSD/USD' } }])(
   async result => {
     http.get.mockResolvedValueOnce({ data: { error: [], result } });
     await expect(engine.findKrakenUsdMarket('PYUSD')).rejects.toThrow('metadata is invalid');
+    await jest.advanceTimersByTimeAsync(1000);
     http.get.mockResolvedValueOnce({
       data: { error: [], result: { PYUSDUSD: { wsname: 'PYUSD/USD', quote: 'ZUSD', status: 'online' } } }
     });

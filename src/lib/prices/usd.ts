@@ -69,7 +69,14 @@ const mergePrices = async (prices: TokenPrices, now: number, requested: readonly
     if (!requested.includes(symbol) && !isCoveredSymbol(symbol)) continue;
     const priceMicro = toPriceMicro(info.price);
     if (priceMicro === undefined) continue;
-    cache[symbol] = { priceMicro: priceMicro.toString(), fetchedAt: now };
+    // Queued history reads can finish after the ticker. Keep its original age, and
+    // never move the backend's valuation time forward while a cold fetch runs.
+    const observed = info.observedAt === undefined ? now : Math.floor(info.observedAt / 1000);
+    if (!Number.isSafeInteger(observed) || observed < 0 || (requested.length === 0 && observed > now)) continue;
+    const fetchedAt = Math.min(now, observed);
+    const previous = cacheEntry(cache, symbol);
+    if (previous && previous.fetchedAt <= now && previous.fetchedAt > fetchedAt) continue;
+    cache[symbol] = { priceMicro: priceMicro.toString(), fetchedAt };
   }
   try {
     await putToStorage(PRICE_CACHE_STORAGE_KEY, cache);

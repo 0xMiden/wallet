@@ -26,17 +26,8 @@ export const krakenSource: PriceSource = {
   serves: symbol => /^[A-Z0-9]{1,30}$/.test(symbol),
 
   async resolve(symbols) {
-    const queue = [...symbols];
-    const resolveNext = async (): Promise<void> => {
-      for (let symbol = queue.shift(); symbol !== undefined; symbol = queue.shift()) {
-        try {
-          await resolveMarket(symbol);
-        } catch {
-          // Retry failed market checks on the next price refresh.
-        }
-      }
-    };
-    await Promise.all(Array.from({ length: Math.min(4, queue.length) }, resolveNext));
+    // All symbols share one AssetPairs request, including when that request fails.
+    await Promise.allSettled(symbols.map(resolveMarket));
   },
 
   verdictOf(symbol): MarketVerdict | undefined {

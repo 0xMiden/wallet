@@ -115,25 +115,31 @@ export function PriceProvider() {
     { refreshInterval: 5 * 60_000, dedupingInterval: 30_000, keepPreviousData: false }
   );
 
-  const lastEth = useRef<TokenPriceInfo>();
+  const previous = useRef<TokenPrices>({});
   // A list change that only moves a basket or its decimals clears its old value too, not only a price asset change.
   useEffect(() => {
-    lastEth.current = undefined;
+    previous.current = {};
     setTokenPrices({});
   }, [network, assetKey, listKey, setTokenPrices]);
 
   useEffect(() => {
     if (enabled && prices?.network === network && prices.assetKey === assetKey && prices.listKey === listKey) {
       const current = { ...prices.basketPrices, ...prices.prices };
-      // A missed refresh can still use the previous ETH market quote until its original expiry.
-      // Only write this run's actual observations through to storage.
-      const previous = lastEth.current;
-      if (!current.ETH && previous && usdQuoteStatus(previous) === 'ready' && !hasNoUsdMarket('ETH')) {
-        setTokenPrices({ ...current, ETH: previous });
-      } else {
-        lastEth.current = current.ETH?.kind === 'market' ? current.ETH : undefined;
-        setTokenPrices(current);
+      // Bridge a missed refresh only until each market quote's original expiry. Keeping the
+      // carried quotes out of both storage writes prevents extending their lifetime.
+      const available = { ...current };
+      for (const [symbol, quote] of Object.entries(previous.current)) {
+        if (
+          !current[symbol] &&
+          quote.kind === 'market' &&
+          usdQuoteStatus(quote) === 'ready' &&
+          !hasNoUsdMarket(symbol)
+        ) {
+          available[symbol] = quote;
+        }
       }
+      previous.current = available;
+      setTokenPrices(available);
       // The enforcement path runs in the backend realm and cannot see this store. Writing through
       // is what keeps the cache warm enough that the backend rarely fetches on the send path.
       // The cache keeps `market` quotes only: a basket's value is for display and never values a spend.

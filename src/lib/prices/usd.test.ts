@@ -217,6 +217,29 @@ describe('getPriceMicro', () => {
 });
 
 describe('writeUsdPriceCache', () => {
+  it('ignores invalid and future timestamps from the foreground feed', async () => {
+    const quote = { price: 2, change24h: 0, percentageChange24h: 0 };
+    await writeUsdPriceCache(
+      {
+        ETH: { ...quote, kind: 'market', observedAt: 21_000 },
+        BTC: { ...quote, kind: 'market', observedAt: -1 },
+        USDC: { ...quote, kind: 'market', observedAt: Number.NaN }
+      },
+      20
+    );
+    expect(mockedWrite).toHaveBeenCalledWith('usd_price_cache', {});
+  });
+
+  it('keeps the original ticker time and never overwrites a newer price after waiting for history', async () => {
+    mockedRead.mockResolvedValue({ BTC: { priceMicro: '4000000', fetchedAt: 19 } });
+    const quote = { price: 2, change24h: 0, percentageChange24h: 0, observedAt: 15_900 };
+    await writeUsdPriceCache({ ETH: { ...quote, kind: 'market' }, BTC: { ...quote, kind: 'market' } }, 20);
+    expect(mockedWrite).toHaveBeenCalledWith('usd_price_cache', {
+      BTC: { priceMicro: '4000000', fetchedAt: 19 },
+      ETH: { priceMicro: '2000000', fetchedAt: 15 }
+    });
+  });
+
   it('merges into the stored cache rather than replacing it', async () => {
     mockedRead.mockResolvedValue({ BTC: { priceMicro: '1', fetchedAt: 10 } });
 

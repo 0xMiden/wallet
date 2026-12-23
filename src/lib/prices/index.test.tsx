@@ -346,7 +346,7 @@ describe('PriceProvider', () => {
     expect(setTokenPrices).toHaveBeenLastCalledWith({});
   });
 
-  describe('a missed ETH refresh', () => {
+  describe('missing market quotes', () => {
     const observedAt = Date.UTC(2026, 11, 23);
     const eth: TokenPriceInfo = {
       kind: 'market',
@@ -356,6 +356,7 @@ describe('PriceProvider', () => {
       change24h: 0,
       percentageChange24h: 0
     };
+    const arb: TokenPriceInfo = { ...eth, provider: 'binance', price: 2 };
     const publish = (prices: TokenPrices) => {
       mockUseRetryableSWR.mockReturnValue({
         data: {
@@ -387,10 +388,30 @@ describe('PriceProvider', () => {
       jest.setSystemTime(observedAt + USD_QUOTE_MAX_AGE_MS + 1);
       publish({});
       view.rerender(<PriceProvider />);
+      expect(setTokenPrices).toHaveBeenLastCalledWith(partial);
+
+      jest.setSystemTime(observedAt + 2 * USD_QUOTE_MAX_AGE_MS + 1);
+      publish({});
+      view.rerender(<PriceProvider />);
       expect(setTokenPrices).toHaveBeenLastCalledWith({});
     });
 
-    it('replaces a retained quote once a new ETH price arrives', () => {
+    it('retains each fresh market independently and never carries over basket or nominal prices', () => {
+      publish({ ETH: eth, ARB: arb, INDEX: { ...arb, kind: 'basket' }, TEST: { ...arb, kind: 'nominal' } });
+      const view = render(<PriceProvider />);
+      publish({});
+      view.rerender(<PriceProvider />);
+      expect(setTokenPrices).toHaveBeenLastCalledWith({ ETH: eth, ARB: arb });
+      expect(writeUsdPriceCache).toHaveBeenLastCalledWith({});
+      expect(writeDisplayFeed).toHaveBeenLastCalledWith(mockNetwork, {}, [], NO_LIST_KEY);
+
+      jest.mocked(hasNoUsdMarket).mockImplementation(symbol => symbol === 'ETH');
+      publish({});
+      view.rerender(<PriceProvider />);
+      expect(setTokenPrices).toHaveBeenLastCalledWith({ ARB: arb });
+    });
+
+    it('replaces a retained quote once a new price arrives', () => {
       const view = render(<PriceProvider />);
       publish({});
       view.rerender(<PriceProvider />);
