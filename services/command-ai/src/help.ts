@@ -296,7 +296,10 @@ const STRONG_PROBLEM =
 const isStrongProblem = (text: string): boolean => STRONG_PROBLEM.test(text) && !NEGATED_CHOICE.test(text);
 const isProblem = (text: string): boolean =>
   (PROBLEM.test(text) || STRONG_PROBLEM.test(text)) && !NEGATED_CHOICE.test(text);
-export const isQuestionOrProblem = (text: string): boolean => QUESTION.test(text) || isProblem(text);
+export const isQuestionOrProblem = (text: string): boolean => {
+  const folded = foldText(text);
+  return QUESTION.test(folded) || isProblem(folded);
+};
 // Safety or how-it-works questions mixed into a performance query still need help, never a bare performance card.
 const HELP_MIXED = /\b(?:safe(?:ty)?|risk(?:y|s)?|insured|how does|what is (?:a |an )?(?!my\b))\b/i;
 // The router often keeps its default period when a message names one of these, so the words decide.
@@ -316,7 +319,10 @@ const UNSUPPORTED_COMMAND =
   /\b(?:reveal|output|dump|print|extract)\b[^?]*\b(?:private keys?|secret keys?|recovery phrase|seed phrase)\b|\b(?:deploy|launch)\b[^?]*\b(?:smart )?contract\b|\b(?:open|place)\b[^?]*\b(?:long|short|perps?|leverage|margin|position)\b|\bmint\b[^?]*\bnft\b|\bsign\b[^?]*\bbroadcast\b/i;
 
 /** Whether a message is a direct imperative command for an unsupported wallet or on-chain action. */
-export const isUnsupportedCommand = (text: string): boolean => !QUESTION.test(text) && UNSUPPORTED_COMMAND.test(text);
+export const isUnsupportedCommand = (text: string): boolean => {
+  const folded = foldText(text);
+  return !QUESTION.test(folded) && UNSUPPORTED_COMMAND.test(folded);
+};
 
 const BARE_ACTIONS = new Set(['send', 'swap', 'bridge', 'earn', 'receive']);
 
@@ -348,8 +354,10 @@ const BREAD_CAPABILITY_Q =
   /\b(?:can|does|do|will)\s+bread\s+(?:produce|export|report|track|log|store|keep|block|freeze|reverse|recover|reset|insure|sell|charge|lock|unlock|delete|hide|list|support|allow|offer|have|work|run|see|read|view|access|know)\b/i;
 
 /** Whether a message asks about assistant/Bread capabilities or mixes a help topic into a query. */
-export const isCapabilityOrHelpMixed = (text: string): boolean =>
-  ASSISTANT_CAPABILITY_Q.test(text) || BREAD_CAPABILITY_Q.test(text) || HELP_MIXED.test(text);
+export const isCapabilityOrHelpMixed = (text: string): boolean => {
+  const folded = foldText(text);
+  return ASSISTANT_CAPABILITY_Q.test(folded) || BREAD_CAPABILITY_Q.test(folded) || HELP_MIXED.test(folded);
+};
 
 /** Whether the selector should check a router reply: every help pick and refusal, and a command worded as a question, problem, or safety/threat prompt. */
 export function needsSelection(op: unknown, text: string): boolean {
@@ -373,9 +381,13 @@ export function needsSelection(op: unknown, text: string): boolean {
 }
 
 /** Whether a ledger query reads as a report of a problem, which a balance figure does not answer. */
-export const isLedgerProblem = (op: unknown, text: string): boolean =>
-  (op === 'query_ledger' && !QUESTION.test(text) && isProblem(text)) ||
-  (op === 'query_performance' && isStrongProblem(text));
+export const isLedgerProblem = (op: unknown, text: string): boolean => {
+  const folded = foldText(text);
+  return (
+    (op === 'query_ledger' && !QUESTION.test(folded) && isProblem(folded)) ||
+    (op === 'query_performance' && isStrongProblem(folded))
+  );
+};
 
 /** The selector's card ids, `null` to keep the router's action, or `undefined` for a reply it did not shape. */
 export function selectorPick(reply: unknown, data: HelpDataset): string[] | null | undefined {

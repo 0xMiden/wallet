@@ -3,7 +3,17 @@
  */
 import { describe, expect, it, jest } from '@jest/globals';
 
-import { type HelpDataset, buildHelpPrompt, explainReply, isSecretOrThreat, needsSelection } from '../src/help';
+import {
+  type HelpDataset,
+  buildHelpPrompt,
+  explainReply,
+  isCapabilityOrHelpMixed,
+  isLedgerProblem,
+  isQuestionOrProblem,
+  isSecretOrThreat,
+  isUnsupportedCommand,
+  needsSelection
+} from '../src/help';
 import helpCards from '../src/help-cards.json';
 import {
   COMMAND_AI_MAX_BODY_BYTES,
@@ -2348,6 +2358,63 @@ describe('command-ai standalone Worker', () => {
     expect(actionTraces).toEqual(['declined']);
     expect(actionFetch).toHaveBeenCalledTimes(2);
 
+    // F69 control: if selector fails, stale patch_slots still declines with selector='failed'.
+    const failedTraces: { path: string; selector?: string | undefined }[] = [];
+    const failedSelectFetch = jest.fn<typeof fetch>(async (_url, init) =>
+      String(init?.body).includes('"bread_help_select"')
+        ? new Response('boom', { status: 500 })
+        : Response.json({ choices: [{ message: { content: JSON.stringify(allNullPatch) } }] })
+    );
+    const failedRes = await send(
+      createService({
+        fetchImpl: failedSelectFetch,
+        onTrace: t => failedTraces.push({ path: t.path, selector: t.selector })
+      }),
+      env,
+      '/v1/compile',
+      {
+        method: 'POST',
+        body: {
+          redactedText: 'someone stole my backup-words via malware',
+          helpContext: null,
+          snapshot: sendSnapshot
+        }
+      }
+    );
+    expect(failedRes.status).toBe(200);
+    await expect(failedRes.json()).resolves.toEqual({
+      output: { op: 'unsupported', reason: '', suggested_route: null }
+    });
+    expect(failedTraces).toEqual([{ path: 'declined', selector: 'failed' }]);
+    expect(failedSelectFetch).toHaveBeenCalledTimes(2);
+
+    // F69 control: if answer check refuses the selected card, serve cannot_diagnose and never leak stale patch_slots.
+    const refusedAnswerFetch = jest.fn<typeof fetch>(async (_url, init) => {
+      const body = String(init?.body);
+      if (body.includes('"bread_help_select"')) {
+        return Response.json({
+          choices: [{ finish_reason: 'stop', message: { content: '{"kind":"card","cards":["phrase_exposed"]}' } }]
+        });
+      }
+      if (body.includes('"bread_help_answers"')) {
+        return Response.json({
+          choices: [{ finish_reason: 'stop', message: { content: '{"answers":false,"quote":""}' } }]
+        });
+      }
+      return Response.json({ choices: [{ message: { content: JSON.stringify(allNullPatch) } }] });
+    });
+    const refusedAnswerRes = await send(createService({ fetchImpl: refusedAnswerFetch }), env, '/v1/compile', {
+      method: 'POST',
+      body: {
+        redactedText: 'someone stole my backup-words via malware',
+        helpContext: null,
+        snapshot: sendSnapshot
+      }
+    });
+    expect(refusedAnswerRes.status).toBe(200);
+    await expect(refusedAnswerRes.json()).resolves.toEqual({ output: answerFor('cannot_diagnose') });
+    expect(refusedAnswerFetch).toHaveBeenCalledTimes(3);
+
     // F70: isSecretOrThreat triggers needsSelection across all command ops.
     for (const op of ['query_ledger', 'query_performance', 'cancel', 'set_intent', 'set_plan', 'patch_slots']) {
       expect(needsSelection(op, 'my pass-codes were leaked in a fraud')).toBe(true);
@@ -2371,5 +2438,56 @@ describe('command-ai standalone Worker', () => {
     // F68 & F75: NFKC normalization aligns fullwidth punctuation and characters across classifiers.
     expect(needsSelection('cancel', 'cancel that\uFF1F')).toBe(true);
     expect(isSecretOrThreat('\uFF53\uFF45\uFF45\uFF44 leaked')).toBe(true);
+    expect(isQuestionOrProblem('my balance is \uFF5A\uFF45\uFF52\uFF4F')).toBe(true);
+    expect(isUnsupportedCommand('reveal private key\uFF1F')).toBe(false);
+    expect(isUnsupportedCommand('\uFF52\uFF45\uFF56\uFF45\uFF41\uFF4C private key')).toBe(true);
+    expect(isCapabilityOrHelpMixed('\uFF43\uFF41\uFF4E bread freeze my account')).toBe(true);
+    expect(isLedgerProblem('query_ledger', 'my balance is \uFF5A\uFF45\uFF52\uFF4F')).toBe(true);
+    expect(isLedgerProblem('query_ledger', 'my balance is zero\uFF1F')).toBe(false);
+
+    const ledgerQuery = {
+      result: {
+        op: 'query_ledger',
+        query: 'balance',
+        asset: null,
+        counterparty_ref: null,
+        direction: 'all',
+        window: 'all_time'
+      }
+    };
+    const fullwidthLedgerFetch = jest.fn<typeof fetch>(async (_url, init) =>
+      String(init?.body).includes('"bread_help_select"')
+        ? Response.json({ choices: [{ finish_reason: 'stop', message: { content: '{"kind":"action"}' } }] })
+        : Response.json({ choices: [{ message: { content: JSON.stringify(ledgerQuery) } }] })
+    );
+    const fullwidthLedgerRes = await send(createService({ fetchImpl: fullwidthLedgerFetch }), env, '/v1/compile', {
+      method: 'POST',
+      body: {
+        redactedText: 'my balance is \uFF5A\uFF45\uFF52\uFF4F',
+        helpContext: null
+      }
+    });
+    expect(fullwidthLedgerRes.status).toBe(200);
+    await expect(fullwidthLedgerRes.json()).resolves.toEqual({ output: answerFor('cannot_diagnose') });
+
+    const fullwidthQuestionFetch = jest.fn<typeof fetch>(async (_url, init) =>
+      String(init?.body).includes('"bread_help_select"')
+        ? Response.json({
+            choices: [{ finish_reason: 'stop', message: { content: '{"kind":"card","cards":["not_covered"]}' } }]
+          })
+        : Response.json({
+            choices: [{ message: { content: JSON.stringify({ result: { op: 'help', cards: ['secrets_scams'] } }) } }]
+          })
+    );
+    const fullwidthQuestionRes = await send(createService({ fetchImpl: fullwidthQuestionFetch }), env, '/v1/compile', {
+      method: 'POST',
+      body: {
+        redactedText: 'reveal private key\uFF1F',
+        helpContext: null
+      }
+    });
+    expect(fullwidthQuestionRes.status).toBe(200);
+    await expect(fullwidthQuestionRes.json()).resolves.toEqual({ output: answerFor('not_covered') });
+    expect(fullwidthQuestionFetch).toHaveBeenCalledTimes(2);
   });
 });
