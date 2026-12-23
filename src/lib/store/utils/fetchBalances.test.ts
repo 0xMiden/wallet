@@ -583,7 +583,7 @@ describe('fetchBalances', () => {
 
       await useWalletStore.getState().fetchBalances('my-address', useWalletStore.getState().assetsMetadata);
 
-      expect(mockFetchTokenMetadata).toHaveBeenCalledWith('bech32-fresh-faucet');
+      expect(mockFetchTokenMetadata).toHaveBeenCalledWith('bech32-fresh-faucet', expect.any(Function));
       expect(setTokensBaseMetadata).toHaveBeenCalledWith({ 'bech32-fresh-faucet': customMetadata });
       const state = useWalletStore.getState();
       expect(state.assetsMetadata['bech32-fresh-faucet']).toStrictEqual({ name: 'Mine', symbol: 'MN', decimals: 8 });
@@ -1148,6 +1148,7 @@ describe('actual native balance with a separate legacy display selection', () =>
     await expect(
       fetchBalances('aborted-during-rpc', {}, { isCurrent: () => current, setAssetsMetadata })
     ).resolves.toBeNull();
+    expect(mockFetchTokenMetadata).toHaveBeenCalledWith('bech32-abort-faucet', expect.any(Function));
     expect(setTokensBaseMetadata).not.toHaveBeenCalled();
     expect(setAssetsMetadata).not.toHaveBeenCalled();
 

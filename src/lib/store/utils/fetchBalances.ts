@@ -362,9 +362,13 @@ export async function fetchBalances(
           // Bounded to one attempt: this read holds the address's in-flight entry, and a node that
           // accepts the lookup and never answers would otherwise hold it for the session. A slow
           // answer still lands in the metadata cache for the next read.
-          const tokenMetadata = await withRpcTimeout(() => fetchTokenMetadata(assetId), 'balance-token-metadata', {
-            retries: 0
-          });
+          const tokenMetadata = await withRpcTimeout(
+            () => (options.isCurrent ? fetchTokenMetadata(assetId, isCurrent) : fetchTokenMetadata(assetId)),
+            'balance-token-metadata',
+            {
+              retries: 0
+            }
+          );
           if (hasKnownScale(tokenMetadata)) {
             fetchedMetadatas[assetId] = tokenMetadata;
             unresolvedFaucets.delete(assetId);

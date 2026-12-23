@@ -250,6 +250,27 @@ describe('metadata/fetch', () => {
       expect(mockGetAccountProof).not.toHaveBeenCalled();
     });
 
+    it('skips cache schema check and persistence when shouldPersist returns false', async () => {
+      mockIsMidenAsset.mockReturnValue(false);
+      mockFromBech32.mockReturnValue({ accountId: () => parsedId('account-id-123') });
+      let persist = true;
+      mockGetAccountProof.mockImplementationOnce(async () => {
+        persist = false;
+        return metadataProof();
+      });
+
+      await fetchTokenMetadata('skip-persist-asset', () => persist);
+      expect(mockPutToStorage).not.toHaveBeenCalled();
+
+      mockEnsureTokensMetadataSchema.mockClear();
+      mockFetchFromStorage.mockClear();
+      mockGetAccountProof.mockResolvedValueOnce(metadataProof());
+      await fetchTokenMetadata('skip-cache-asset', () => false);
+      expect(mockEnsureTokensMetadataSchema).not.toHaveBeenCalled();
+      expect(mockFetchFromStorage).not.toHaveBeenCalled();
+      expect(mockPutToStorage).not.toHaveBeenCalled();
+    });
+
     it('runs the cache shape check before it reads the cache', async () => {
       mockIsMidenAsset.mockReturnValue(false);
       const order: string[] = [];
