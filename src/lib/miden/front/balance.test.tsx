@@ -1237,6 +1237,38 @@ describe('the first read for an address (#1123)', () => {
       jest.useRealTimers();
     }
   });
+
+  it('skips non-extension mutate when storageUnavailable flips true before re-render', async () => {
+    const address = 'storage-unavailable-sync-flip';
+    useWalletStore.setState({
+      storageUnavailable: false,
+      balancesLastFetched: { [address]: Date.now() }
+    });
+    let lastView: ReturnType<typeof useAllBalances> | undefined;
+    testContainer = document.createElement('div');
+    testRoot = createRoot(testContainer);
+    const Consumer = () => {
+      lastView = useAllBalances(address, {});
+      return <div />;
+    };
+
+    try {
+      await act(async () => {
+        testRoot!.render(<Consumer />);
+        await Promise.resolve();
+      });
+      const lastFetchedBefore = useWalletStore.getState().balancesLastFetched[address];
+      fetchBalancesMock().mockClear();
+
+      useWalletStore.setState({ storageUnavailable: true });
+      await lastView!.mutate();
+
+      expect(fetchBalancesMock()).not.toHaveBeenCalled();
+      expect(useWalletStore.getState().balancesLastFetched[address]).toBe(lastFetchedBefore);
+    } finally {
+      useWalletStore.setState({ storageUnavailable: undefined });
+    }
+  });
 });
 
 describe('extension balance read failures and retries', () => {
@@ -1496,5 +1528,66 @@ describe('extension balance read failures and retries', () => {
       onChange?.(connectivitySnapshot());
     });
     expect(currentView?.balanceRefreshFailed).toBe(false);
+  });
+
+  it('pauses extension mutate and timeout reads while storage is unavailable and resumes on recovery', async () => {
+    useWalletStore.setState({ hasCompletedInitialSync: true, isSyncing: false, storageUnavailable: true });
+    try {
+      await mount();
+      await advance(3_000);
+      expect(currentView?.readFailed).toBe(false);
+
+      await act(async () => {
+        await currentView!.mutate();
+      });
+      expect(requestSpy).not.toHaveBeenCalled();
+      expect(currentView?.balanceReadInFlight).toBe(false);
+      expect(currentView?.readFailed).toBe(false);
+
+      await act(async () => {
+        useWalletStore.setState({ storageUnavailable: false });
+        await Promise.resolve();
+      });
+      await advance(2_999);
+      expect(currentView?.readFailed).toBe(false);
+      await advance(1);
+      expect(currentView?.readFailed).toBe(true);
+    } finally {
+      useWalletStore.setState({ storageUnavailable: undefined });
+    }
+  });
+
+  it('skips extension mutate and retry timer when storageUnavailable flips true before re-render', async () => {
+    useWalletStore.setState({ hasCompletedInitialSync: false, isSyncing: false, storageUnavailable: false });
+    try {
+      await mount();
+      let resolveSync!: (value: { type: WalletMessageType }) => void;
+      requestSpy.mockImplementationOnce(() => new Promise(resolve => (resolveSync = resolve)));
+
+      useWalletStore.setState({ storageUnavailable: true });
+      await currentView!.mutate();
+      expect(requestSpy).not.toHaveBeenCalled();
+      expect(currentView?.balanceReadInFlight).toBe(false);
+
+      await act(async () => {
+        useWalletStore.setState({ storageUnavailable: false });
+        await Promise.resolve();
+      });
+      let retryPromise!: Promise<unknown>;
+      await act(async () => {
+        retryPromise = currentView!.mutate();
+        await Promise.resolve();
+      });
+      expect(requestSpy).toHaveBeenCalledTimes(1);
+      await act(async () => {
+        useWalletStore.setState({ storageUnavailable: true });
+        resolveSync({ type: WalletMessageType.SyncResponse });
+        await retryPromise;
+      });
+      await advance(3_000);
+      expect(currentView?.readFailed).toBe(false);
+    } finally {
+      useWalletStore.setState({ storageUnavailable: undefined });
+    }
   });
 });

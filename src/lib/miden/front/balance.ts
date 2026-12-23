@@ -190,6 +190,7 @@ export function useAllBalances(address: string, tokenMetadatas: Record<string, A
   useEffect(() => {
     if (
       !extension ||
+      storageUnavailable ||
       hasLandedBalances ||
       !hasCompletedInitialSync ||
       readStatus.extensionRetryActive ||
@@ -213,6 +214,7 @@ export function useAllBalances(address: string, tokenMetadatas: Record<string, A
     hasLandedBalances,
     readStatus.extensionRetryActive,
     readStatus.readFailed,
+    storageUnavailable,
     updateReadStatus
   ]);
 
@@ -227,7 +229,7 @@ export function useAllBalances(address: string, tokenMetadatas: Record<string, A
   // fetchBalances action, which every reader goes through and which holds the in-flight entry
   // On extension, balances arrive via SyncCompleted broadcast — skip WASM polling
   const fetchBalancesWithDeduping = useCallback(async () => {
-    if (isExtension() || storageUnavailable || useWalletStore.getState().storageUnavailable) return;
+    if (isExtension() || useWalletStore.getState().storageUnavailable) return;
 
     // Another reader already has this address in flight; the action would skip it anyway
     if (fetchingAddresses.has(address)) return;
@@ -248,10 +250,11 @@ export function useAllBalances(address: string, tokenMetadatas: Record<string, A
       // placeholder as a real "$0.00". The next tick retries.
       console.error('Failed to fetch balances:', error);
     }
-  }, [address, storageUnavailable]);
+  }, [address]);
 
   // Manual mutate function for compatibility
   const mutate = useCallback(() => {
+    if (useWalletStore.getState().storageUnavailable) return Promise.resolve();
     if (extension) {
       if (extensionRetry.current?.address === address) return Promise.resolve();
       const generation = ++retryGeneration.current;
@@ -279,6 +282,15 @@ export function useAllBalances(address: string, tokenMetadatas: Record<string, A
             return;
           }
 
+          if (useWalletStore.getState().storageUnavailable) {
+            extensionRetry.current = null;
+            updateReadStatus(address, {
+              balanceReadInFlight: false,
+              extensionRetryActive: false
+            });
+            return;
+          }
+
           const timer = setTimeout(() => {
             if (!mounted.current || extensionRetry.current?.generation !== generation) return;
             const landed = useWalletStore.getState().balances[address] !== undefined;
@@ -293,14 +305,12 @@ export function useAllBalances(address: string, tokenMetadatas: Record<string, A
         });
     }
 
-    if (storageUnavailable || useWalletStore.getState().storageUnavailable) return Promise.resolve();
-
     // Reset last fetched time to force a refresh
     useWalletStore.setState(state => ({
       balancesLastFetched: { ...state.balancesLastFetched, [address]: 0 }
     }));
     return fetchBalancesWithDeduping();
-  }, [address, extension, fetchBalancesWithDeduping, readFailed, storageUnavailable, updateReadStatus]);
+  }, [address, extension, fetchBalancesWithDeduping, readFailed, updateReadStatus]);
 
   // Initial fetch and polling
   useEffect(() => {
