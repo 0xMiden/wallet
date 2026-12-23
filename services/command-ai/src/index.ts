@@ -11,7 +11,8 @@ import {
   buildHelpPrompt,
   buildSelectPrompt,
   explainReply,
-  foldText,
+  type FoldedInput,
+  foldVariants,
   isTypedReply,
   needsSelection,
   type HelpCard,
@@ -629,10 +630,10 @@ async function isUnshapedReply(res: Response, signal?: AbortSignal): Promise<boo
   }
 }
 
-function normalizePerformanceWindow(output: Record<string, unknown>, text: string, folded?: string): void {
+function normalizePerformanceWindow(output: Record<string, unknown>, text: string, folded?: FoldedInput): void {
   const reply = isRecord(output.result) ? output.result : output;
   if (reply.op === 'query_ledger' && reply.query === 'performance') {
-    reply.window = statedPeriodFolded(folded ?? foldText(text)) ?? reply.window;
+    reply.window = statedPeriodFolded(folded ?? foldVariants(text)) ?? reply.window;
   }
 }
 
@@ -921,7 +922,7 @@ async function handleCompile(
     // A performance question is routed apart from a balance or history one: "lost" and "down" are no problem report.
     const isPerformance = reply.op === 'query_ledger' && reply.query === 'performance';
     const routed = isPerformance ? { op: 'query_performance' } : reply;
-    const foldedText = foldText(redactedText);
+    const foldedText = foldVariants(redactedText);
     const unsupportedHelp = routed.op === 'help' && isUnsupportedFolded(foldedText);
     const bareAction = routed.op === 'help' || routed.op === 'unsupported' ? bareActionIntent(redactedText) : undefined;
     const takeBack =

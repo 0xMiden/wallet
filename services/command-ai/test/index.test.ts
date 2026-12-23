@@ -2452,6 +2452,12 @@ describe('command-ai standalone Worker', () => {
       'robbery',
       'robberies',
       'private_key',
+      'my_private_key',
+      'wallet_seed_phrase',
+      'private_key_hex',
+      'seed_key',
+      'user_password',
+      'raw_pass_code',
       'seed_phrase',
       'hot_key',
       'backup_words',
@@ -2479,6 +2485,20 @@ describe('command-ai standalone Worker', () => {
     expect(isSecretOrThreat('s\u034Feed')).toBe(true);
     expect(isSecretOrThreat('s\u2062eed')).toBe(true);
     expect(isSecretOrThreat('s\u{E0020}eed')).toBe(true);
+    expect(isSecretOrThreat('s\u{E0100}eed')).toBe(true);
+    expect(isSecretOrThreat('s\u180Beed')).toBe(true);
+    expect(isSecretOrThreat('s\u180Feed')).toBe(true);
+    expect(isSecretOrThreat('my\u200Bseed')).toBe(true);
+    expect(isSecretOrThreat('my\u200Bpassword')).toBe(true);
+    expect(isSecretOrThreat('wallet\u200Bcompromised')).toBe(true);
+    expect(takeBackCards('I want my money back, someone\u200Bstole it')).toBeUndefined();
+    expect(takeBackCards('I want my\u200Bmoney back')).toEqual(['cancel_take_back']);
+    expect(actsAloneCards('can you send without asking for my\u200Bseed?')).toBeUndefined();
+    expect(actsAloneCards('can you send without asking because of my\u200Bmalware?')).toBeUndefined();
+    expect(isQuestionOrProblem('my balance is\u200Bzero')).toBe(true);
+    expect(isLedgerProblem('query_ledger', 'my balance is\u200Bzero')).toBe(true);
+    expect(isCapabilityOrHelpMixed('is earn\u200Bsafe')).toBe(true);
+    expect(needsSelection('patch_slots', 'my\u200Bseed')).toBe(true);
     expect(isSecretOrThreat('backup\u00ADwords')).toBe(true);
     expect(isSecretOrThreat('passw\uFEFFord')).toBe(true);
     expect(isQuestionOrProblem('my balance is \uFF5A\uFF45\uFF52\uFF4F')).toBe(true);
@@ -2505,6 +2525,9 @@ describe('command-ai standalone Worker', () => {
       'malware tried to extract my private key',
       'a scammer told me to reveal my seed phrase',
       'support told me to reveal my seed phrase',
+      'support wanted me to reveal my seed phrase',
+      'I was told to reveal my seed phrase',
+      'reveal my private key \u2014 someone\u200Bstole my seed',
       'I cannot extract my seed phrase',
       "don't reveal my private key",
       'extract my seed from the compromised phone'
@@ -2517,6 +2540,10 @@ describe('command-ai standalone Worker', () => {
       'dump my cold key',
       'dump my everyday key',
       'dump my private_key',
+      'dump my_private_key',
+      'reveal wallet_seed_phrase',
+      'reveal my private\u{E0100}key',
+      'reveal my\u200Bprivate key',
       'reveal my seed_phrase',
       'extract my signing key',
       'extract my backup words',
