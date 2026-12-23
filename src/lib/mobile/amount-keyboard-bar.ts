@@ -31,7 +31,8 @@ function useAnotherFieldFocused(field: RefObject<HTMLElement | null>): boolean {
   useEffect(() => {
     if (!isIOS()) return undefined;
     const onFocusIn = ({ target }: FocusEvent) => setAnother(isTextField(target) && !field.current?.contains(target));
-    const onFocusOut = ({ target }: FocusEvent) => {
+    const onFocusOut = ({ target, relatedTarget }: FocusEvent) => {
+      if (isTextField(relatedTarget) && !field.current?.contains(relatedTarget)) return;
       if (isTextField(target)) setAnother(false);
     };
     document.addEventListener('focusin', onFocusIn);
@@ -64,9 +65,13 @@ export function useAmountKeyboardBar(
   latest.current = items;
   const key = items ? JSON.stringify(items) : null;
 
+  const shownRef = useRef(false);
+  const active = isIOS() && !failed && key !== null;
+
   useEffect(() => {
-    if (!isIOS()) return undefined;
+    if (!active) return undefined;
     const handle = AmountKeyboardBar.addListener('shortcutTap', ({ id }) => {
+      if (!latest.current) return;
       hapticLight();
       tap.current(id);
     });
@@ -75,20 +80,38 @@ export function useAmountKeyboardBar(
     return () => {
       handle.then(h => h.remove()).catch(() => undefined);
     };
-  }, []);
+  }, [active]);
 
   useEffect(() => {
     const current = latest.current;
-    if (!isIOS() || key === null || !current) return undefined;
+    if (!isIOS() || failed) return;
+    if (key === null || !current) {
+      if (shownRef.current) {
+        shownRef.current = false;
+        AmountKeyboardBar.hide().catch(() => undefined);
+      }
+      return;
+    }
     let live = true;
+    shownRef.current = true;
     AmountKeyboardBar.show({ items: current })
       .then(() => live && setFailed(false))
-      .catch(() => live && setFailed(true));
-    return () => {
-      live = false;
-      AmountKeyboardBar.hide().catch(() => undefined);
-    };
-  }, [key]);
+      .catch(() => {
+        if (!live) return;
+        shownRef.current = false;
+        setFailed(true);
+      });
+  }, [failed, key]);
+
+  useEffect(
+    () => () => {
+      if (shownRef.current) {
+        shownRef.current = false;
+        AmountKeyboardBar.hide().catch(() => undefined);
+      }
+    },
+    []
+  );
 
   return isIOS() && !failed;
 }
