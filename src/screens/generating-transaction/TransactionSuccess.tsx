@@ -1,6 +1,8 @@
 import React, { FC } from 'react';
 
 import { IBridgedSendExtraInputs, ITransactionStatus } from 'lib/miden/db/types';
+import { isPrivateBridgeRow } from 'lib/private-bridge/row';
+import { PrivateBridgeStatusPage } from 'screens/send-flow/private-bridge/PrivateBridgeStatusPage';
 
 import { marketDepositOf, nearIntentsSendTracking } from './helper';
 import { BridgeSuccess } from './success/BridgeSuccess';
@@ -65,6 +67,11 @@ export const TransactionSuccess: FC<TransactionSuccessProps> = props => {
   const nearIntents = nearIntentsSendTracking(props.transaction);
   if (nearIntents) {
     return <NearIntentsSendSuccess {...props} tracking={nearIntents} />;
+  }
+
+  // The send only starts a private bridge, so its receipt is the page that follows it.
+  if (props.transaction && isPrivateBridgeRow(props.transaction)) {
+    return <PrivateBridgeStatusPage txId={props.transaction.id} onClose={props.onDoneClick} />;
   }
 
   if (isBridgedSendExtraInputs(extraInputs)) {

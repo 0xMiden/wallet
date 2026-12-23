@@ -147,13 +147,28 @@ const clipboardReadMock = jest.fn();
 let mockSendNetwork = 'devnet';
 // Testnet before any document has been accepted, as on a first start that cannot reach the config repo.
 let mockSendConfigLoaded = true;
+let mockPrivateBridgeOn = false;
 jest.mock('lib/remote-config/runtime', () => {
   const fixture = jest.requireActual<typeof import('lib/epoch/testing/bridge-config')>(
     'lib/epoch/testing/bridge-config'
   );
   const devnet = { ...fixture.TEST_BRIDGE_CONFIG_SNAPSHOT, network: 'devnet' };
+  const base = fixture.TEST_BRIDGE_CONFIG_SNAPSHOT.config;
+  const withPrivateBridge = {
+    ...devnet,
+    config: base && {
+      ...base,
+      features: { ...base.features, privateBridge: true },
+      privateBridge: {
+        baseUrl: 'https://private.example',
+        passthroughId: '0xbd89649957b1359162fe01cbec20b5',
+        crowd: [{ hours: 24, typical: 60, quiet: 20 }]
+      }
+    }
+  };
   const unloaded = { ...fixture.TEST_BRIDGE_CONFIG_SNAPSHOT, config: null, derived: null, status: 'loading' as const };
   return fixture.remoteConfigRuntimeMock(() => {
+    if (mockPrivateBridgeOn) return withPrivateBridge;
     if (mockSendNetwork !== 'testnet') return devnet;
     return mockSendConfigLoaded ? fixture.TEST_BRIDGE_CONFIG_SNAPSHOT : unloaded;
   });
@@ -553,6 +568,10 @@ jest.mock('./SendRoute', () => ({
         </span>
         <button data-testid="route-select-slow" onClick={() => props.onRouteChange('agglayer')} />
         <button data-testid="route-select-usdcx" onClick={() => props.onRouteChange('usdcx')} />
+        <span data-testid="route-private">
+          {props.privateBridge ? `${props.privateBridge.selected}:${props.privateBridge.publicAccount}` : 'absent'}
+        </span>
+        <button data-testid="route-pick-private" onClick={() => props.privateBridge?.onSelect(true)} />
         <button data-testid="route-pick-near-intents" onClick={() => props.onRouteChange('near-intents')} />
         <button data-testid="route-confirm" onClick={props.onConfirm} />
       </>
@@ -4861,5 +4880,53 @@ describe('NEAR Intents send wiring', () => {
     } finally {
       mockOfferedNetworks = undefined;
     }
+  });
+});
+
+describe('private bridge hand-over', () => {
+  const openRoute = () => {
+    setSendDraft({
+      amount: '5',
+      recipientAddress: '0xrecip',
+      tokenId: 'USDCX',
+      bridgeNetwork: 'arc-testnet',
+      bridgeRoute: 'usdcx'
+    });
+    useAllBalancesMock.mockReturnValue({
+      data: [{ tokenId: 'USDCX', metadata: { symbol: 'USDCx', decimals: 6 }, balance: 100, fiatPrice: 0 }]
+    });
+    stringToBigIntMock.mockImplementation((s: string) => BigInt(Math.round(parseFloat(s) * 1_000_000)));
+    mockUsdcxTokenId = 'USDCX';
+    mockCardStack = [{ name: SendFlowStep.Route }];
+    renderFlow();
+  };
+  afterEach(() => {
+    mockPrivateBridgeOn = false;
+  });
+
+  it('offers no private option while the feature is off', () => {
+    openRoute();
+    expect(screen.getByTestId('route-private')).toHaveTextContent('absent');
+  });
+
+  it('opens the private page with the checked values, and the public review without the choice', () => {
+    mockPrivateBridgeOn = true;
+    openRoute();
+    expect(screen.getByTestId('route-private')).toHaveTextContent('false:false');
+    fireEvent.click(screen.getByTestId('route-pick-private'));
+    expect(screen.getByTestId('route-private')).toHaveTextContent('true:false');
+    fireEvent.click(screen.getByTestId('route-confirm'));
+    expect(navigateMock).toHaveBeenCalledTimes(1);
+    expect(navigateMock).toHaveBeenCalledWith('/send/private?amount=5&to=0xrecip&tokenId=USDCX&network=arc-testnet');
+  });
+
+  it('never selects the private option for a public account', () => {
+    mockPrivateBridgeOn = true;
+    useAccountMock.mockReturnValue({ publicKey: 'me-pk', isPublic: true });
+    openRoute();
+    fireEvent.click(screen.getByTestId('route-pick-private'));
+    expect(screen.getByTestId('route-private')).toHaveTextContent('false:true');
+    fireEvent.click(screen.getByTestId('route-confirm'));
+    expect(navigateMock.mock.calls[0]?.[0]).toContain('/send/review?');
   });
 });

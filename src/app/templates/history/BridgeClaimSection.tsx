@@ -38,6 +38,7 @@ import { DEFAULT_CHAIN_ID, evmExplorerUrl, getChain } from 'lib/walletconnect/co
 import { nativeSigningErrorId, nativeSigningErrorMessage } from 'lib/walletconnect/signing-error';
 import { useEvmWalletProvider } from 'lib/walletconnect/useEvmWalletProvider';
 import { navigate } from 'lib/woozie';
+import { privateBridgePath } from 'screens/send-flow/private-bridge/path';
 
 import HashChip from '../HashChip';
 import { DetailSection } from './DetailSection';
@@ -83,6 +84,23 @@ interface BridgeClaimSectionProps {
    */
   restoredFromBackup: boolean;
 }
+
+/** False for the states that the page of a private bridge sends back to this one. */
+const hasPrivateBridgePage = (state: IHistoryEntry['privateBridge']): boolean => {
+  switch (state?.kind) {
+    case 'waiting':
+    case 'releasing':
+    case 'returning':
+    case 'needs_take_back':
+    case 'paid':
+    case 'taken_back':
+      return true;
+    case 'released':
+      return state.payout === 'pending';
+    default:
+      return false;
+  }
+};
 
 const routeLabelKey = (provider: IHistoryEntry['bridgeProvider']): string => {
   switch (provider) {
@@ -502,6 +520,13 @@ export const BridgeClaimSection: FC<BridgeClaimSectionProps> = ({
         isUsdcxPayoutDelayed(entry.usdcxBurn, entry.bridgeSettledAt, Date.now(), restoredFromBackup) && (
           <p className="mt-3 px-4 text-caption text-muted">{t('usdcxPayoutVerificationDelayedNotice')}</p>
         )}
+
+      {/* The page of the bridge has the time that is left, and the action that takes the money back. */}
+      {entry.txId && hasPrivateBridgePage(entry.privateBridge) && (
+        <Button size="sm" className="mt-3" onClick={() => entry.txId && navigate(privateBridgePath(entry.txId))}>
+          {t('privateBridgeViewStatus')}
+        </Button>
+      )}
 
       {/* Claim UI is Agglayer-only — Epoch (Fast) auto-settles, so it shows none. */}
       {isAgglayer &&

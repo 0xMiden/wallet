@@ -1021,3 +1021,47 @@ it('omits the AggLayer card when the destination has no AggLayer route', () => {
 
   expect(screen.queryByText('agglayerTokenCheckFailed')).not.toBeInTheDocument();
 });
+
+describe('private bridge option', () => {
+  const show = (privateBridge?: RouteOptionsProps['privateBridge'], onRouteChange = jest.fn()) =>
+    render(
+      <RouteOptions
+        {...UP}
+        route="usdcx"
+        usdcxAvailable
+        onRouteChange={onRouteChange}
+        fastQuoteLoading={false}
+        slowStatus="allowed"
+        privateBridge={privateBridge}
+      />
+    );
+
+  it('is absent while the feature is off, and the public card says nothing about privacy', () => {
+    show();
+    expect(screen.queryByTestId('bridge-route-private')).not.toBeInTheDocument();
+    expect(screen.queryByText('privateBridgePublicOption')).not.toBeInTheDocument();
+  });
+
+  it('selects one of the two cards', () => {
+    const onSelect = jest.fn();
+    show({ selected: false, onSelect, publicAccount: false });
+    expect(screen.getByTestId('bridge-route-usdcx')).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(screen.getByTestId('bridge-route-private'));
+    expect(onSelect).toHaveBeenLastCalledWith(true);
+  });
+
+  it('goes back to the public card', () => {
+    const onSelect = jest.fn();
+    show({ selected: true, onSelect, publicAccount: false });
+    expect(screen.getByTestId('bridge-route-private')).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByTestId('bridge-route-usdcx')).toHaveAttribute('aria-pressed', 'false');
+    fireEvent.click(screen.getByTestId('bridge-route-usdcx'));
+    expect(onSelect).toHaveBeenLastCalledWith(false);
+  });
+
+  it('stays off for a public account and says why', () => {
+    show({ selected: false, onSelect: jest.fn(), publicAccount: true });
+    expect(screen.getByTestId('bridge-route-private')).toBeDisabled();
+    expect(screen.getByTestId('private-bridge-public-account')).toBeInTheDocument();
+  });
+});

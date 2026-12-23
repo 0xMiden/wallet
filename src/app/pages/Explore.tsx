@@ -80,6 +80,7 @@ import { PerpsHomeStrip } from 'screens/perps/PerpsHomeStrip';
 import { PredictionsHomeStrip } from 'screens/predictions/PredictionsHomeStrip';
 import { RedPacketsHomeStrip } from 'screens/red-packets/RedPacketsHomeStrip';
 import { RewardsHomeStrip } from 'screens/rewards/RewardsHomeStrip';
+import { PrivateBridgeHome } from 'screens/send-flow/private-bridge/PrivateBridgeStatusPage';
 import { isHexAddress } from 'utils/miden';
 import { truncateAddress } from 'utils/string';
 
@@ -871,6 +872,7 @@ const HomeOverview: FC<HomeOverviewProps> = ({
 
       {/* A deposit the user left, under the Deposit and Withdraw tiles (mock-up `.pend`). */}
       <PendingDepositHomeRow accountPublicKey={address} />
+      <PrivateBridgeHome accountId={address} />
       <PerpsHomeStrip reveal={reveal} />
       <PredictionsHomeStrip reveal={reveal} />
 

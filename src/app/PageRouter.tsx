@@ -83,6 +83,8 @@ import { PredictionsWithdraw } from 'screens/predictions/PredictionsWithdraw';
 import { ClaimRedPacketScreen } from 'screens/red-packets/ClaimRedPacketScreen';
 import { CreateRedPacketScreen } from 'screens/red-packets/CreateRedPacketScreen';
 import { RedPacketsScreen } from 'screens/red-packets/RedPacketsScreen';
+import { PrivateBridgeFlow } from 'screens/send-flow/private-bridge/PrivateBridgeFlow';
+import { PrivateBridgeStatusPage } from 'screens/send-flow/private-bridge/PrivateBridgeStatusPage';
 import { ReviewTransaction } from 'screens/send-flow/ReviewTransaction';
 import { SendFlow } from 'screens/send-flow/SendManager';
 import { SwapFlow } from 'screens/swap-flow/SwapManager';
@@ -504,6 +506,23 @@ const ROUTE_MAP = Woozie.Router.createMap<RouteContext>([
         </FullScreenPage>
       )
     )
+  ],
+  // The story, the wait and the review of a private bridge. Not a Command route: it has the compact frame everywhere.
+  [
+    '/send/private',
+    onlyReady(() => (
+      <FullScreenPage entrance="dissolve">
+        <PrivateBridgeFlow />
+      </FullScreenPage>
+    ))
+  ],
+  [
+    '/private-bridge/:txId',
+    onlyReady(({ txId }) => (
+      <FullScreenPage key={`private-bridge-${txId}`} entrance="slide">
+        <PrivateBridgeStatusPage txId={txId!} />
+      </FullScreenPage>
+    ))
   ],
   [
     '/send',

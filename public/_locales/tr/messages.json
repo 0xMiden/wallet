@@ -18676,5 +18676,593 @@
   "privateBridgeNotStarted": {
     "message": "Özel köprü başlatılamadı ve hesabınızdan para çıkmadı. Daha sonra tekrar deneyin.",
     "englishSource": "The private bridge did not start, and no money left your account. Try again later."
+  },
+  "privateBridgeStoryLabel": {
+    "message": "Özel bir köprünün çalışma şekli",
+    "englishSource": "How a private bridge works"
+  },
+  "privateBridgeStoryCrumbsTitle": {
+    "message": "Bir köprü, ardında izler bırakır",
+    "englishSource": "A bridge leaves crumbs"
+  },
+  "privateBridgeStoryCrumbsBody": {
+    "message": "Normalde, parayı hangi hesabın gönderdiği ve nereye gittiği herkes tarafından görülebilir.",
+    "englishSource": "Normally, anyone can see which account sent the money, and where it went."
+  },
+  "privateBridgeStoryLoafTitle": {
+    "message": "Özel olanı bir somun ekmeğin içine konur",
+    "englishSource": "A private one goes in a loaf"
+  },
+  "privateBridgeStoryLoafBody": {
+    "message": "\"Loaf\", özel bir note'dur. Diğer tüm özel gönderimlere benzer.",
+    "englishSource": "The loaf is a private note. It looks like every other private send."
+  },
+  "privateBridgeStoryRackTitle": {
+    "message": "Raf dolana kadar bekler",
+    "englishSource": "It waits while the rack fills"
+  },
+  "privateBridgeStoryRackBody": {
+    "message": "Zaman geçtikçe insan sayısı artar, bu nedenle hangisinin size ait olduğunu ayırt etmek daha zor hale gelir.",
+    "englishSource": "More time means more people, so it is harder to tell which one was yours."
+  },
+  "privateBridgeStoryCrowdTitle": {
+    "message": "Bu, kitleden çıkıyor",
+    "englishSource": "It comes out of the crowd"
+  },
+  "privateBridgeStoryCrowdBody": {
+    "message": "Herkes paranın geldiğini görür. Parayı kimin gönderdiğini anlamak ise çok daha zordur.",
+    "englishSource": "Everyone sees the money arrive. Who sent it is much harder to tell."
+  },
+  "privateBridgeStoryPause": {
+    "message": "Hikayeyi duraklat",
+    "englishSource": "Pause the story"
+  },
+  "privateBridgeStoryPlay": {
+    "message": "Hikayeyi dinle",
+    "englishSource": "Play the story"
+  },
+  "privateBridgeStoryPrevious": {
+    "message": "Önceki sahne",
+    "englishSource": "Previous scene"
+  },
+  "privateBridgeStoryNext": {
+    "message": "Sonraki sahne",
+    "englishSource": "Next scene"
+  },
+  "privateBridgeChooseWait": {
+    "message": "Bekleme sürenizi seçin",
+    "englishSource": "Choose your wait"
+  },
+  "privateBridgeHowItWorks": {
+    "message": "Nasıl çalışır?",
+    "englishSource": "How it works"
+  },
+  "privateBridgeWait": {
+    "message": "Bekleyin",
+    "englishSource": "Wait"
+  },
+  "privateBridgeWaitSlider": {
+    "message": "Bekleme süresi",
+    "englishSource": "Time to wait"
+  },
+  "privateBridgeOneHour": {
+    "message": "1 saat",
+    "englishSource": "1 hour"
+  },
+  "privateBridgeHours": {
+    "message": "$hours$ saat",
+    "englishSource": "$hours$ hours",
+    "placeholders": {
+      "hours": {
+        "content": "$1"
+      }
+    }
+  },
+  "privateBridgeUnitHours": {
+    "message": "h",
+    "englishSource": "h"
+  },
+  "privateBridgeUnitMinutes": {
+    "message": "min",
+    "englishSource": "min"
+  },
+  "privateBridgeArrives": {
+    "message": "$arrival$ geldi",
+    "englishSource": "Arrives $arrival$",
+    "placeholders": {
+      "arrival": {
+        "content": "$1"
+      }
+    }
+  },
+  "privateBridgeArrivalAbout": {
+    "message": "$day$ saat, yaklaşık $time$",
+    "englishSource": "$day$, about $time$",
+    "placeholders": {
+      "day": {
+        "content": "$1"
+      },
+      "time": {
+        "content": "$2"
+      }
+    }
+  },
+  "privateBridgeArrivalBetween": {
+    "message": "$day$, $from$ ile $to$ arasında",
+    "englishSource": "$day$, between $from$ and $to$",
+    "placeholders": {
+      "day": {
+        "content": "$1"
+      },
+      "from": {
+        "content": "$2"
+      },
+      "to": {
+        "content": "$3"
+      }
+    }
+  },
+  "privateBridgeArrivalBetweenDays": {
+    "message": "$from$ ile $to$ arasında",
+    "englishSource": "between $from$ and $to$",
+    "placeholders": {
+      "from": {
+        "content": "$1"
+      },
+      "to": {
+        "content": "$2"
+      }
+    }
+  },
+  "privateBridgeYourCrowd": {
+    "message": "Kitleniz",
+    "englishSource": "Your crowd"
+  },
+  "privateBridgeUpTo": {
+    "message": "kadar",
+    "englishSource": "up to"
+  },
+  "privateBridgeUpToPeople": {
+    "message": "$people$'a kadar",
+    "englishSource": "Up to $people$",
+    "placeholders": {
+      "people": {
+        "content": "$1"
+      }
+    }
+  },
+  "privateBridgeJustYou": {
+    "message": "Sadece siz",
+    "englishSource": "Just you"
+  },
+  "privateBridgeQuietPeople": {
+    "message": "Sakin bir günde $people$",
+    "englishSource": "$people$ on a quiet day",
+    "placeholders": {
+      "people": {
+        "content": "$1"
+      }
+    }
+  },
+  "privateBridgeQuietJustYou": {
+    "message": "Sessiz bir günde sadece siz",
+    "englishSource": "Just you on a quiet day"
+  },
+  "privateBridgeTypicalDay": {
+    "message": "Tipik bir gün",
+    "englishSource": "Typical day"
+  },
+  "privateBridgeQuietDay": {
+    "message": "Sakin bir gün",
+    "englishSource": "Quiet day"
+  },
+  "privateBridgeLevelIs": {
+    "message": "Gizlilik: $level$",
+    "englishSource": "Privacy: $level$",
+    "placeholders": {
+      "level": {
+        "content": "$1"
+      }
+    }
+  },
+  "privateBridgeLevelLow": {
+    "message": "Düşük",
+    "englishSource": "Low"
+  },
+  "privateBridgeLevelGood": {
+    "message": "Doğru",
+    "englishSource": "Good"
+  },
+  "privateBridgeLevelStrong": {
+    "message": "Güçlü",
+    "englishSource": "Strong"
+  },
+  "privateBridgeTickNow": {
+    "message": "Şimdi",
+    "englishSource": "Now"
+  },
+  "privateBridgeTickHours": {
+    "message": "$hours$ h",
+    "englishSource": "$hours$ h",
+    "placeholders": {
+      "hours": {
+        "content": "$1"
+      }
+    }
+  },
+  "privateBridgeTickOneDay": {
+    "message": "1 gün",
+    "englishSource": "1 day"
+  },
+  "privateBridgeTickDays": {
+    "message": "$days$ gün",
+    "englishSource": "$days$ days",
+    "placeholders": {
+      "days": {
+        "content": "$1"
+      }
+    }
+  },
+  "privateBridgeHintLow": {
+    "message": "Çok az kişi. Kimin gönderdiğini tahmin etmek kolaydır.",
+    "englishSource": "Very few people. It is easy to guess who sent it."
+  },
+  "privateBridgeHintSmall": {
+    "message": "Hâlâ küçük bir kalabalık. $hours$ saat daha eklenince yaklaşık $people$ kişi daha eklenir.",
+    "englishSource": "Still a small crowd. $hours$ more hours adds about $people$ people.",
+    "placeholders": {
+      "hours": {
+        "content": "$1"
+      },
+      "people": {
+        "content": "$2"
+      }
+    }
+  },
+  "privateBridgeHintGrowing": {
+    "message": "Hızla büyüyor. $hours$ saatlik artış, yaklaşık $people$ kişi ekliyor.",
+    "englishSource": "Growing fast. $hours$ more hours adds about $people$ people.",
+    "placeholders": {
+      "hours": {
+        "content": "$1"
+      },
+      "people": {
+        "content": "$2"
+      }
+    }
+  },
+  "privateBridgeHintSweet": {
+    "message": "İdeal nokta. Bir günün ardından kalabalık yavaş yavaş artar.",
+    "englishSource": "The sweet spot. After a day, the crowd grows slowly."
+  },
+  "privateBridgeHintSlow": {
+    "message": "$hours$ saat daha fazla, tipik bir günde yalnızca yaklaşık $people$ kişi ekler.",
+    "englishSource": "$hours$ more hours adds only about $people$ people on a typical day.",
+    "placeholders": {
+      "hours": {
+        "content": "$1"
+      },
+      "people": {
+        "content": "$2"
+      }
+    }
+  },
+  "privateBridgeHintBig": {
+    "message": "Sakin bir günde bile büyük bir kalabalık.",
+    "englishSource": "A big crowd, even on a quiet day."
+  },
+  "privateBridgeHintFlat": {
+    "message": "Daha uzun bir bekleme süresi, kalabalığı çok daha büyük hale getirmez.",
+    "englishSource": "A longer wait does not make the crowd much bigger."
+  },
+  "privateBridgeAboutCrowd": {
+    "message": "Kitleniz hakkında",
+    "englishSource": "About your crowd"
+  },
+  "privateBridgeAboutCrowdBody": {
+    "message": "Aynı zamanda Miden'de özel bir note gönderen hesaplar, siz de dahil. 7 gün boyunca sayıldı. Bu bir üst sınırdır, bir vaat değildir. Birkaç hesap notes'un çoğunu gönderir ve sizin yakın zamanda yaptığınız bir para yatırma işlemiyle eşleşen bir tutarı ilişkilendirmek daha kolaydır.",
+    "englishSource": "Accounts that sent a private note on Miden in the same time, you included. Counted over 7 days. It is an upper limit, not a promise. A few accounts send most of the notes, and an amount that matches a recent deposit of yours is easier to link."
+  },
+  "privateBridgeWhoCanSee": {
+    "message": "Bunu kimler görebilir?",
+    "englishSource": "Who can see this?"
+  },
+  "privateBridgeEveryone": {
+    "message": "Herkes",
+    "englishSource": "Everyone"
+  },
+  "privateBridgeEveryoneSees": {
+    "message": "$network$ üzerindeki tutarı ve adresi görür ve bunun Miden'den geldiğini anlar. Hangi hesabın gönderdiği gösterilmez.",
+    "englishSource": "Sees the amount and the address on $network$, and that it came from Miden. Is not shown which account sent it.",
+    "placeholders": {
+      "network": {
+        "content": "$1"
+      }
+    }
+  },
+  "privateBridgeService": {
+    "message": "Serbest bırakma hizmeti",
+    "englishSource": "The release service"
+  },
+  "privateBridgeServiceSees": {
+    "message": "Parayı size bağlayabilir; Miden doğrulayıcısı ve Guardian'ınız da bunu yapabilir. Hizmet, note'u şifreli tutar ve serbest bırakıldıktan sonra siler.",
+    "englishSource": "Can link the money to you, as can the Miden prover and your Guardian. The service keeps the note encrypted and deletes it after the release."
+  },
+  "privateBridgeOnlyYou": {
+    "message": "Sadece siz",
+    "englishSource": "Only you"
+  },
+  "privateBridgeOnlyYouCan": {
+    "message": "İptal edebilir veya parayı geri alabilirsiniz. Hiç kimse parayı farklı bir adrese gönderemez.",
+    "englishSource": "Can cancel or take the money back. Nobody can send it to a different address."
+  },
+  "privateBridgeArrivesLabel": {
+    "message": "Geldi",
+    "englishSource": "Arrives"
+  },
+  "privateBridgeRandomWait": {
+    "message": "$wait$ + küçük rastgele bekleme süresi",
+    "englishSource": "$wait$ + small random wait",
+    "placeholders": {
+      "wait": {
+        "content": "$1"
+      }
+    }
+  },
+  "privateBridgeCancelUntil": {
+    "message": "Para serbest bırakılana kadar işlemi iptal edebilir ve paranızı geri alabilirsiniz.",
+    "englishSource": "You can cancel and take the money back until it is released."
+  },
+  "privateBridgeRounderTitle": {
+    "message": "$round$, $amount$'dan daha kolay gizlenebilir",
+    "englishSource": "$round$ is easier to hide than $amount$",
+    "placeholders": {
+      "round": {
+        "content": "$1"
+      },
+      "amount": {
+        "content": "$2"
+      }
+    }
+  },
+  "privateBridgeRounderBody": {
+    "message": "Tutar, $network$ üzerinde herkese açıktır. Yuvarlak bir rakam daha iyi uyum sağlar.",
+    "englishSource": "The amount is public on $network$. A round one blends in better.",
+    "placeholders": {
+      "network": {
+        "content": "$1"
+      }
+    }
+  },
+  "privateBridgeUseAmount": {
+    "message": "$amount$ kullanın",
+    "englishSource": "Use $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "privateBridgeRoundAmount": {
+    "message": "Yuvarlak tutar. Tanınması daha zordur.",
+    "englishSource": "Round amount. It is harder to recognize."
+  },
+  "privateBridgePublicAccountTitle": {
+    "message": "Bridge'in özel bir hesaba ihtiyacı vardır",
+    "englishSource": "Bridge privately needs a private account"
+  },
+  "privateBridgePublicAccountBody": {
+    "message": "Bu hesap halka açıktır. Herkes bakiyenin azaldığını görebilir, böylece parayı kimin gönderdiğini anlayabilir.",
+    "englishSource": "This account is public. Everyone can see its balance go down, so they can tell who sent the money."
+  },
+  "privateBridgeSending": {
+    "message": "Şimdi gönder",
+    "englishSource": "Sending now"
+  },
+  "privateBridgeOnItsWay": {
+    "message": "Para şu anda $network$ adresine gönderiliyor.",
+    "englishSource": "The money is on its way to $network$.",
+    "placeholders": {
+      "network": {
+        "content": "$1"
+      }
+    }
+  },
+  "privateBridgeCrowdNow": {
+    "message": "Şu ana kadar her zamanki kalabalık",
+    "englishSource": "Usual crowd so far"
+  },
+  "privateBridgeCrowdAtRelease": {
+    "message": "Yayınlandığında",
+    "englishSource": "At release"
+  },
+  "privateBridgeWaitingFor": {
+    "message": "$amount$'dan $address$'a $network$ üzerinden. Bekleme süresince Bread uygulamasını kapatabilirsiniz.",
+    "englishSource": "$amount$ to $address$ on $network$. You can close Bread while it waits.",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      },
+      "address": {
+        "content": "$2"
+      },
+      "network": {
+        "content": "$3"
+      }
+    }
+  },
+  "privateBridgeSent": {
+    "message": "Gönderildi",
+    "englishSource": "Sent"
+  },
+  "privateBridgeReleased": {
+    "message": "Yayınlandı",
+    "englishSource": "Released"
+  },
+  "privateBridgeCancel": {
+    "message": "İptal etme ve geri alma",
+    "englishSource": "Cancel and take back"
+  },
+  "privateBridgeCancelTitle": {
+    "message": "Parayı geri almak mı?",
+    "englishSource": "Take the money back?"
+  },
+  "privateBridgeCancelBody": {
+    "message": "$amount$ tutarı hesabınıza geri döner. $network$'e hiçbir şey ulaşmaz ve yeni bir özel köprü yeni bir bekleme sürecini başlatır.",
+    "englishSource": "$amount$ returns to your account. Nothing arrives on $network$, and a new private bridge starts a new wait.",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      },
+      "network": {
+        "content": "$2"
+      }
+    }
+  },
+  "privateBridgeTakeBack": {
+    "message": "Geri al",
+    "englishSource": "Take it back"
+  },
+  "privateBridgeKeepWaiting": {
+    "message": "Beklemeye devam edin",
+    "englishSource": "Keep waiting"
+  },
+  "privateBridgeArrivedTitle": {
+    "message": "$network$'de yayınlandı",
+    "englishSource": "It arrived on $network$",
+    "placeholders": {
+      "network": {
+        "content": "$1"
+      }
+    }
+  },
+  "privateBridgeArrivedBody": {
+    "message": "Bu olay, Miden’i $people$ kadar kalabalık bir grubun içinde bıraktı.",
+    "englishSource": "It left Miden in a crowd of up to $people$.",
+    "placeholders": {
+      "people": {
+        "content": "$1"
+      }
+    }
+  },
+  "privateBridgeArrivedAlone": {
+    "message": "Bu durum, Miden’i kalabalıksız bıraktı.",
+    "englishSource": "It left Miden without a crowd."
+  },
+  "privateBridgeWaited": {
+    "message": "Beklendi",
+    "englishSource": "Waited"
+  },
+  "privateBridgeReturnedTitle": {
+    "message": "Paranız geri geldi",
+    "englishSource": "Your money is back"
+  },
+  "privateBridgeReturnedBody": {
+    "message": "$network$ adresine hiçbir şey gönderilmedi.",
+    "englishSource": "Nothing was sent to $network$.",
+    "placeholders": {
+      "network": {
+        "content": "$1"
+      }
+    }
+  },
+  "privateBridgeReturned": {
+    "message": "İade Edilen",
+    "englishSource": "Returned"
+  },
+  "privateBridgeFailedTitle": {
+    "message": "Köprü çökmedi",
+    "englishSource": "The bridge did not go out"
+  },
+  "privateBridgeFailedBody": {
+    "message": "Paranız güvende. $network$ adresine hiçbir şey gönderilmedi.",
+    "englishSource": "Your money is safe. Nothing was sent to $network$.",
+    "placeholders": {
+      "network": {
+        "content": "$1"
+      }
+    }
+  },
+  "privateBridgeStillYours": {
+    "message": "Hâlâ sizindir",
+    "englishSource": "Still yours"
+  },
+  "privateBridgeTo": {
+    "message": "$network$'ye özel köprü",
+    "englishSource": "Private bridge to $network$",
+    "placeholders": {
+      "network": {
+        "content": "$1"
+      }
+    }
+  },
+  "privateBridgeTimeLeft": {
+    "message": "$time$ kaldı",
+    "englishSource": "$time$ left",
+    "placeholders": {
+      "time": {
+        "content": "$1"
+      }
+    }
+  },
+  "privateBridgeRowFailed": {
+    "message": "Hesap kapatılmadı. Paranız güvende.",
+    "englishSource": "It did not go out. Your money is safe."
+  },
+  "privateBridgeOption": {
+    "message": "Bir süre bekleyin ve kalabalıkla birlikte ayrılın.",
+    "englishSource": "Wait a while, and leave with a crowd."
+  },
+  "privateBridgePublicOption": {
+    "message": "Herkes bunun sizin hesabınızdan geldiğini görebilir.",
+    "englishSource": "Anyone can see that it came from your account."
+  },
+  "privateBridgeYouChoose": {
+    "message": "Seçim sizin",
+    "englishSource": "You choose"
+  },
+  "privateBridgeFee": {
+    "message": "Özel köprü ücreti",
+    "englishSource": "Private bridge fee"
+  },
+  "privateBridgeSubmit": {
+    "message": "Özel olarak köprü kurmak",
+    "englishSource": "Bridge privately"
+  },
+  "privateBridgeSwipe": {
+    "message": "Gizlilik içinde köprü kurmak için kaydırın",
+    "englishSource": "Swipe to bridge privately"
+  },
+  "privateBridgeCostChanged": {
+    "message": "Köprü ücreti arttı. Yeni ücreti kontrol edin, ardından tekrar deneyin.",
+    "englishSource": "The bridge fee went up. Check the new fee, then try again."
+  },
+  "privateBridgeCostsUnavailable": {
+    "message": "Ücret okunamadı.",
+    "englishSource": "The fee could not be read."
+  },
+  "privateBridgeNotEnough": {
+    "message": "Bakiyeniz, tutarı ve ücretleri karşılamamaktadır.",
+    "englishSource": "Your balance does not cover the amount and the fees."
+  },
+  "privateBridgeTakingBack": {
+    "message": "Paranız geri geliyor",
+    "englishSource": "Your money is on its way back"
+  },
+  "privateBridgeTakeBackFailed": {
+    "message": "Para geri alınamaz. Hâlâ size aittir. Bir dakika sonra tekrar deneyin.",
+    "englishSource": "The money could not be taken back. It is still yours. Try again in a minute."
+  },
+  "privateBridgeReleaseWon": {
+    "message": "Zaten yayınlandığı için artık iptal edilemez.",
+    "englishSource": "It was already released, so it can no longer be cancelled."
+  },
+  "privateBridgeCircleTookFee": {
+    "message": "Circle, ücretini buradan alır",
+    "englishSource": "Circle takes its fee from this"
+  },
+  "privateBridgeViewStatus": {
+    "message": "Durumu görüntüle",
+    "englishSource": "View status"
   }
 }

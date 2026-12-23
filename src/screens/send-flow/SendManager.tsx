@@ -38,10 +38,11 @@ import { isMobile } from 'lib/platform';
 import { quoteExpiryMs, usdQuoteStatus } from 'lib/prices/amount';
 import { evmQuote } from 'lib/prices/evm';
 import { useQuoteClock } from 'lib/prices/use-quote-clock';
+import { canBridgePrivately } from 'lib/private-bridge/privacy';
 import { isScanAvailable, scanQRCode } from 'lib/qr';
 import { isNewTransferTokenHeld, isRetiredTransferToken } from 'lib/remote-config/token-availability';
 import { useBridgeConfigSnapshot } from 'lib/remote-config/use-feature-availability';
-import { selectAgglayerRegistryToken } from 'lib/remote-config/values';
+import { selectAgglayerRegistryToken, selectPrivateBridgeConfig } from 'lib/remote-config/values';
 import { useWalletStore } from 'lib/store';
 import type { TelemetryStep } from 'lib/telemetry/types';
 import {
@@ -268,8 +269,11 @@ export const SendManager: React.FC<SendManagerProps> = ({
     : undefined;
   const { pathname } = useLocation();
   const allAccounts = useAllAccounts();
-  const { publicKey } = useAccount();
+  const account = useAccount();
+  const { publicKey } = account;
   const bridgeConfig = useBridgeConfigSnapshot();
+  // The private option of a USDCx burn. The route stays 'usdcx', so each check of a burn applies to it too.
+  const [privateChosen, setPrivateSelected] = useState(false);
 
   const { contacts: addressBookContacts } = useFilteredContacts();
 
@@ -671,6 +675,8 @@ export const SendManager: React.FC<SendManagerProps> = ({
   }, [token, amount]);
 
   const usdcxAvailable = isUsdcxWithdrawalAvailable(token?.id, destinationChainId);
+  const privateBridgeOffered = usdcxAvailable && selectPrivateBridgeConfig(bridgeConfig) !== null;
+  const privateSelected = privateChosen && privateBridgeOffered && canBridgePrivately(account);
   // Set while the effect below, not the user, moved the route off Epoch, so it can move back once Epoch recovers.
   const routeMovedOffEpochRef = useRef(false);
   // True while this effect, not the user, set the NEAR Intents route (a network that only NEAR Intents serves).
@@ -1285,6 +1291,15 @@ export const SendManager: React.FC<SendManagerProps> = ({
       bridgeRoute: isBridge ? bridgeRoute : undefined,
       ...(resolvedMidenName ? { midenName: resolvedMidenName } : {})
     };
+    if (privateSelected && bridgeRoute === 'usdcx' && bridgeNetwork) {
+      ensureSendFlowAtStep(currentStep);
+      transitionSendStep('continue');
+      reviewHandoffRef.current = true;
+      if (!command) setSendDraft(reviewDraft);
+      const target = new URLSearchParams({ amount, to: resolvedTo, tokenId: token.id, network: bridgeNetwork });
+      navigate(`/send/private?${target.toString()}`);
+      return;
+    }
     const scope = publicKey
       ? { accountId: publicKey, network: getEffectiveNetworkName(), rpcUrl: getEffectiveRpcUrl() }
       : undefined;
@@ -1348,7 +1363,8 @@ export const SendManager: React.FC<SendManagerProps> = ({
     nearIntents,
     routeEligibility.blocked,
     requiresEpochQuote,
-    epochReviewQuote
+    epochReviewQuote,
+    privateSelected
   ]);
 
   // From the Amount screen: a cross-chain send picks a route next; a same-chain
@@ -1845,6 +1861,9 @@ export const SendManager: React.FC<SendManagerProps> = ({
       ? { ...fastPayout, amount }
       : undefined;
   const routeProps: SendRouteProps = {
+    privateBridge: privateBridgeOffered
+      ? { selected: privateSelected, onSelect: setPrivateSelected, publicAccount: !canBridgePrivately(account) }
+      : undefined,
     nearIntents,
     nearIntentsQuote,
     bridgeRoutesAvailable: bridgeChainId !== undefined,

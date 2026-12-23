@@ -2,6 +2,7 @@
 
 ## 1.19.8 (TBD)
 
+- [FEAT][all] Add the screens of the private bridge-out: a second route card for a USDCx send, the choice of the wait with its crowd, the review, and a page that follows the bridge and takes the money back. They show only while the bridge config turns the feature on.
 - [FEAT][all] Send, follow, cancel and take back a private bridge-out, with its record in the encrypted backup. The feature is off and no screen starts one yet.
 
 - [FEAT][all] Add the wallet library of the private bridge-out: the `privateBridge` section of the bridge config, the private note and its take-back request, and the client of the release service. The feature is off and no screen uses it yet.
