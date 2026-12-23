@@ -29,7 +29,7 @@ import * as Repo from '../repo';
 import { canonicalWalletAccountId } from '../sdk/helpers';
 import { assertWasmHoldCurrent, resetMidenClient, withWasmClientLock } from '../sdk/miden-client';
 import { normalizedCommitment } from '../sdk/note-details-commitment';
-import { ID_ONLY_NOTE_TYPE, PublicAccountUnavailableError } from '../sdk/storage-recovery-ops';
+import { ID_ONLY_NOTE_TYPE, isPublicAccountUnavailableError } from '../sdk/storage-recovery-ops';
 import { chooseSdkRecoveryStore } from '../sdk/store-name';
 import { isWasmTrap, readWasmHandle } from '../sdk/wasm-handle';
 import { MAX_WINDOW_SECONDS } from '../spending-limits/policy';
@@ -379,7 +379,7 @@ function guardianHttpStatus(error: unknown): number | undefined {
 
 function classifyRpcFetchError(error: unknown): WalletStorageRecoveryCause {
   if (isWasmTrap(error)) return 'wasm_error';
-  if (error instanceof PublicAccountUnavailableError) return 'public_account_unavailable';
+  if (isPublicAccountUnavailableError(error)) return 'public_account_unavailable';
   if (error instanceof WalletStorageUnavailableError) return 'storage_error';
   if (errorNameOf(error) === 'RpcTimeoutError') return 'rpc_timeout';
   return 'rpc_error';
