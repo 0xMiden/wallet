@@ -60,7 +60,12 @@ import type {
 } from 'lib/miden/sdk/miden-client-interface';
 import type { PswapLineageDto } from 'lib/miden/sdk/pswap-lineage';
 import { reducePswapLineage } from 'lib/miden/sdk/pswap-lineage';
-import { readRecoverablePublicNotes, resolveRecoveryScanRange } from 'lib/miden/sdk/recovery-public-notes';
+import {
+  PartialPublicNoteMissingError,
+  readGuardianHistoryP2ideNoteFiles,
+  readRecoverablePublicNotes,
+  resolveRecoveryScanRange
+} from 'lib/miden/sdk/recovery-public-notes';
 import { markErrorBeforeSubmit, markLockEvictedError } from 'lib/miden/sdk/sdk-error-code';
 import {
   fetchPublicAccountStateB64,
@@ -176,7 +181,12 @@ import {
   GuardianHistoryFeeLookupError,
   GuardianHistoryFeeUnavailableError
 } from '../guardian/history-errors';
-import { guardianSummarySchema } from '../sdk/guardian-history';
+import {
+  decodeGuardianSummaryWithCandidates,
+  guardianSummarySchema,
+  type DecodedGuardianHistory,
+  type GuardianHistoryP2ideCandidates
+} from '../sdk/guardian-history';
 import type { SdkRecoveryStore } from '../sdk/store-name';
 import { buildSignCallbackError, type SignCallbackReason } from '../transaction/sign-callback';
 import type { NoteType } from '../types';
@@ -964,7 +974,7 @@ async function dispatchOp(
   // in-flight registration and the send are one turn, so a context that moved is refused before the envelope.
   if (boundContext) {
     try {
-      const generation = await readGuardianHistoryGeneration();
+      const generation = await readExistingGuardianHistoryGeneration();
       assertRecoveryContext(boundContext, generation);
     } catch (error) {
       opRecoveryVaults.delete(op_id);
@@ -2374,6 +2384,77 @@ export const midenClientProxy = {
     await this.call('importGuardianHistoryP2ideNotes', [encoded, accountId, noteId], {
       deadlineMs: NOTE_RECOVERY_CHUNK_DEADLINE_MS
     });
+  },
+
+  /**
+   * Decode a Guardian history summary and collect P2IDE candidates in one pass. Runs without the client lock on the
+   * extension service worker (where unheld traps still retire any SW singleton); inline builds keep the client lock.
+   */
+  async decodeGuardianHistoryWithP2ideCandidates(
+    encoded: string,
+    accountId: string,
+    expected?: RecoveryBoundContext
+  ): Promise<DecodedGuardianHistory> {
+    await prepareRecoveryRead();
+    let bound: RecoveryBoundContext;
+    if (expected) {
+      assertRecoveryContext(expected, await readExistingGuardianHistoryGeneration());
+      bound = expected;
+    } else {
+      bound = bindRecoveryContext(await readGuardianHistoryGeneration());
+    }
+    const decoded =
+      !USE_OFFSCREEN_CLIENT || !isOffscreenAvailable()
+        ? await withWasmClientLock(async hold => {
+            assertWasmHoldCurrent(hold, 'decoding Guardian history summary', 'before decoding');
+            return decodeGuardianSummaryWithCandidates(encoded, accountId, hold);
+          })
+        : await decodeGuardianSummaryWithCandidates(encoded, accountId);
+    assertRecoveryContext(bound, await readExistingGuardianHistoryGeneration());
+    return decoded;
+  },
+
+  /**
+   * Fetch proofs and partial public bodies for recovered P2IDE candidates outside the WASM client lock, then import
+   * the serialized NoteFiles in bounded batches under the lock.
+   */
+  async importGuardianHistoryP2ideNoteCandidates(
+    candidates: GuardianHistoryP2ideCandidates,
+    accountId: string,
+    expected?: RecoveryBoundContext,
+    checkYield?: () => Promise<void>
+  ): Promise<void> {
+    if (candidates.fullNotes.length === 0 && candidates.partialPublicNoteIds.length === 0) return;
+    await prepareRecoveryRead();
+    let bound: RecoveryBoundContext;
+    if (expected) {
+      assertRecoveryContext(expected, await readExistingGuardianHistoryGeneration());
+      bound = expected;
+    } else {
+      bound = bindRecoveryContext(await readGuardianHistoryGeneration());
+    }
+    if (checkYield) await checkYield();
+    const importBatches = async (files: Uint8Array[]) => {
+      const batchSize = 50;
+      for (let start = 0; start < files.length; start += batchSize) {
+        if (checkYield) await checkYield();
+        const batch = files.slice(start, start + batchSize);
+        const imports = await this.importRecoveryNoteFiles(batch, bound);
+        if (imports.failures > 0) throw new Error('Could not import a recovered P2IDE note');
+      }
+    };
+    let noteFiles: Uint8Array[];
+    try {
+      noteFiles = await readGuardianHistoryP2ideNoteFiles(candidates, accountId, checkYield);
+    } catch (error) {
+      if (error instanceof PartialPublicNoteMissingError && error.noteFiles.length > 0) {
+        assertRecoveryContext(bound, await readExistingGuardianHistoryGeneration());
+        await importBatches(error.noteFiles);
+      }
+      throw error;
+    }
+    assertRecoveryContext(bound, await readExistingGuardianHistoryGeneration());
+    await importBatches(noteFiles);
   },
 
   async getGuardianResultCommitment(bytes: Uint8Array): Promise<string> {

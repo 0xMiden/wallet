@@ -9,16 +9,30 @@
 // closed the offscreen document, the chunk went with it, and the recovery
 // started the same chunk again, forever.
 //
-// A trap in one of these reads is a failed read: no lock and no client was
-// inside the call, so there is no client to retire (the same rule as the
-// native-asset fee catches and `lookUpBlock`).
+// In `readRecoverablePublicNotes`, a trap is a failed read with no client
+// retired. `readGuardianHistoryP2ideNoteFiles` calls
+// `retireWasmClientForUnheldTrap` on any `WebAssembly.RuntimeError` because a
+// trap in the service worker shares linear memory with any realm client.
 
-import { Address, Endpoint, type InputNote, type Note, NoteFile, NoteType, RpcClient } from '@miden-sdk/miden-sdk/lazy';
+import {
+  Address,
+  Endpoint,
+  InputNote,
+  Note,
+  NoteFile,
+  NoteId,
+  type NoteInclusionProof,
+  NoteScript,
+  NoteType,
+  RpcClient
+} from '@miden-sdk/miden-sdk/lazy';
 
 import { getEffectiveRpcUrl } from 'lib/miden-chain/effective-endpoints';
 import { withRpcTimeout } from 'lib/miden-chain/rpc-timeout';
 
+import type { GuardianHistoryP2ideCandidates } from './guardian-history';
 import { walletAccountIdToSdk } from './helpers';
+import { retireWasmClientForUnheldTrap } from './miden-client';
 import { type AccountFelts, mayEverConsume } from '../helpers';
 
 /**
@@ -40,6 +54,19 @@ const MAX_NOTES_PER_CHUNK = 200;
 
 /** Note ids per `getNotesById` request. */
 const FETCH_BATCH_SIZE = 100;
+
+/**
+ * Thrown when one or more partial public output notes referenced by Guardian
+ * history are missing from the node. Ready `noteFiles` decoded from full notes
+ * or other found public outputs are attached so the caller can import them
+ * before failing the page without advancing its checkpoint.
+ */
+export class PartialPublicNoteMissingError extends Error {
+  constructor(readonly noteFiles: Uint8Array[]) {
+    super('Public output note is missing from the node');
+    this.name = 'PartialPublicNoteMissingError';
+  }
+}
 
 /** The most significant 16 bits of a nullifier's fourth element (`NULLIFIER_PREFIX_SHIFT`, miden-protocol). */
 const NULLIFIER_PREFIX_SHIFT = 48n;
@@ -324,4 +351,203 @@ export async function readRecoverablePublicNotes(
     saturated: false,
     nextNoteOffset
   };
+}
+
+/**
+ * Fetch inclusion proofs for recovered full P2IDE output notes and bodies+proofs for partial public output notes
+ * in batched `getNotesById` requests outside the WASM client lock.
+ */
+export async function readGuardianHistoryP2ideNoteFiles(
+  candidates: GuardianHistoryP2ideCandidates,
+  accountId: string,
+  checkYield?: () => Promise<void>
+): Promise<Uint8Array[]> {
+  if (candidates.fullNotes.length === 0 && candidates.partialPublicNoteIds.length === 0) return [];
+  let trapped = false;
+  const rpcClients: Array<{ rpc: RpcClient; pending: Promise<unknown>[] }> = [];
+  let activeClient: { rpc: RpcClient; pending: Promise<unknown>[] } | undefined;
+  const retireIfWasmTrap = (error: unknown) => {
+    if (error instanceof WebAssembly.RuntimeError) {
+      trapped = true;
+      retireWasmClientForUnheldTrap(error);
+    }
+  };
+  const serializeNoteFile = (noteFile: NoteFile): Uint8Array => {
+    try {
+      return noteFile.serialize();
+    } catch (error) {
+      retireIfWasmTrap(error);
+      throw error;
+    } finally {
+      if (!trapped) noteFile.free?.();
+    }
+  };
+  const fullById = new Map<string, Note>();
+  const requiredPartialIds = new Set<string>();
+  const proofsById = new Map<string, NoteInclusionProof>();
+  const partialInputNotesById = new Map<string, InputNote>();
+
+  try {
+    const owner = walletAccountIdToSdk(accountId).toString();
+    const p2ideRoot = NoteScript.p2ide().root().toHex();
+    const isOwnP2ide = (note: Note) =>
+      note.recipient().script().root().toHex() === p2ideRoot && note.metadata().sender().toString() === owner;
+    for (const candidate of candidates.fullNotes) {
+      let note: Note;
+      try {
+        note = Note.deserialize(candidate.bytes);
+      } catch (error) {
+        retireIfWasmTrap(error);
+        throw error;
+      }
+      let keep = false;
+      try {
+        const id = String(note.id());
+        if (!fullById.has(id) && isOwnP2ide(note)) {
+          fullById.set(id, note);
+          keep = true;
+        }
+      } catch (error) {
+        retireIfWasmTrap(error);
+        throw error;
+      } finally {
+        if (!keep && !trapped) note.free?.();
+      }
+    }
+    for (const id of candidates.partialPublicNoteIds) {
+      if (!fullById.has(id)) requiredPartialIds.add(id);
+    }
+    const allIds = [...fullById.keys(), ...requiredPartialIds];
+    if (allIds.length === 0) return [];
+
+    for (let start = 0; start < allIds.length; start += FETCH_BATCH_SIZE) {
+      if (checkYield) await checkYield();
+      const chunkStrings = allIds.slice(start, start + FETCH_BATCH_SIZE);
+      const hasPartial = chunkStrings.some(id => requiredPartialIds.has(id));
+      // Read string ids before `getNotesById` moves the NoteId handles into Rust.
+      const noteIds: NoteId[] = [];
+      let movedIds = false;
+      try {
+        for (const id of chunkStrings) {
+          try {
+            noteIds.push(NoteId.fromHex(id));
+          } catch (error) {
+            retireIfWasmTrap(error);
+            throw error;
+          }
+        }
+        if (!activeClient) {
+          activeClient = { rpc: new RpcClient(new Endpoint(getEffectiveRpcUrl())), pending: [] };
+          rpcClients.push(activeClient);
+        }
+        const chunkClient = activeClient;
+        const rawRead = chunkClient.rpc.getNotesById(noteIds);
+        movedIds = true;
+        chunkClient.pending.push(rawRead);
+        rawRead.catch(retireIfWasmTrap);
+        const fetchedNotes = await withRpcTimeout(() => rawRead, 'recoveryGuardianHistoryNotes', {
+          retries: 0
+        });
+        for (const fetched of fetchedNotes) {
+          const id = String(fetched.noteId);
+          if (fullById.has(id) && !proofsById.has(id)) {
+            const proof = fetched.inclusionProof;
+            if (proof) proofsById.set(id, proof);
+          }
+          if (requiredPartialIds.has(id) && !partialInputNotesById.has(id)) {
+            const inputNote = fetched.asInputNote();
+            if (inputNote) {
+              if (String(inputNote.note().id()) === id) {
+                partialInputNotesById.set(id, inputNote);
+              } else {
+                inputNote.free?.();
+              }
+            }
+          }
+        }
+      } catch (error) {
+        if (!movedIds && !trapped && !(error instanceof WebAssembly.RuntimeError)) {
+          for (const handle of noteIds) handle.free?.();
+        }
+        if (error instanceof WebAssembly.RuntimeError) {
+          trapped = true;
+          throw error;
+        }
+        if (hasPartial) throw error;
+        // Never issue later chunks on an RpcClient that may still hold an unsettled timed-out read.
+        activeClient = undefined;
+        console.warn('[GuardianRecovery] History P2IDE proof lookup failed; importing as Expected:', error);
+      }
+    }
+
+    let missingPartial = false;
+    for (const id of requiredPartialIds) {
+      if (!partialInputNotesById.has(id)) {
+        missingPartial = true;
+        break;
+      }
+    }
+
+    const noteFiles: Uint8Array[] = [];
+    for (const [id, note] of [...fullById.entries()]) {
+      const proof = proofsById.get(id);
+      fullById.delete(id);
+      if (proof) proofsById.delete(id);
+      let noteFile: NoteFile;
+      try {
+        const inputNote = proof ? InputNote.authenticated(note, proof) : InputNote.unauthenticated(note);
+        noteFile = NoteFile.fromInputNote(inputNote);
+      } catch (error) {
+        retireIfWasmTrap(error);
+        throw error;
+      }
+      noteFiles.push(serializeNoteFile(noteFile));
+    }
+    for (const [id, inputNote] of [...partialInputNotesById.entries()]) {
+      let own = false;
+      try {
+        own = isOwnP2ide(inputNote.note());
+      } catch (error) {
+        retireIfWasmTrap(error);
+        throw error;
+      }
+      partialInputNotesById.delete(id);
+      if (!own) {
+        if (!trapped) inputNote.free?.();
+        continue;
+      }
+      let noteFile: NoteFile;
+      try {
+        noteFile = NoteFile.fromInputNote(inputNote);
+      } catch (error) {
+        retireIfWasmTrap(error);
+        throw error;
+      }
+      noteFiles.push(serializeNoteFile(noteFile));
+    }
+    if (missingPartial) throw new PartialPublicNoteMissingError(noteFiles);
+    return noteFiles;
+  } catch (error) {
+    retireIfWasmTrap(error);
+    throw error;
+  } finally {
+    if (!trapped) {
+      for (const note of fullById.values()) note.free?.();
+      for (const proof of proofsById.values()) proof.free?.();
+      for (const inputNote of partialInputNotesById.values()) inputNote.free?.();
+      const releaseRpc = ({ rpc: rpcToFree, pending }: { rpc: RpcClient; pending: Promise<unknown>[] }) => {
+        if (pending.length === 0) {
+          rpcToFree.free?.();
+        } else {
+          void Promise.allSettled(pending).then(results => {
+            const rpcTrapped = results.some(
+              outcome => outcome.status === 'rejected' && outcome.reason instanceof WebAssembly.RuntimeError
+            );
+            if (!trapped && !rpcTrapped) rpcToFree.free?.();
+          });
+        }
+      };
+      for (const client of rpcClients) releaseRpc(client);
+    }
+  }
 }

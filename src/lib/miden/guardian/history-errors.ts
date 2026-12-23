@@ -19,3 +19,12 @@ export class GuardianHistoryDataError extends Error {
     this.name = 'GuardianHistoryDataError';
   }
 }
+
+export function isRecoveryContextReplacedError(error: unknown): boolean {
+  if (typeof error !== 'object' || error === null) return false;
+  try {
+    return Reflect.get(error, 'name') === 'RecoveryContextReplacedError';
+  } catch {
+    return false;
+  }
+}

@@ -60,6 +60,8 @@ jest.mock('./miden-client-proxy', () => ({
     resolveRecoveryScanRange: jest.fn(),
     recoverPublicNotesRange: jest.fn(),
     decodeGuardianHistory: jest.fn(),
+    decodeGuardianHistoryWithP2ideCandidates: jest.fn(),
+    importGuardianHistoryP2ideNoteCandidates: jest.fn(),
     getGuardianResultCommitment: jest.fn()
   }
 }));
@@ -2448,7 +2450,7 @@ describe('a node that reports no fee', () => {
           })
         }) as never
     );
-    mockProxy.decodeGuardianHistory.mockRejectedValueOnce(new GuardianHistoryFeeUnavailableError());
+    mockProxy.decodeGuardianHistoryWithP2ideCandidates.mockRejectedValueOnce(new GuardianHistoryFeeUnavailableError());
     mockReadGeneration.mockImplementation(actualStorage.readGuardianHistoryGeneration);
     jest.mocked(terminalGuardianHistoryGeneration).mockImplementation(actual.terminalGuardianHistoryGeneration);
     jest.mocked(recoverGuardianHistory).mockImplementationOnce(actual.recoverGuardianHistory);

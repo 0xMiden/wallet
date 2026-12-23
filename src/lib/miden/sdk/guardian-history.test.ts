@@ -1,6 +1,10 @@
 import { getNativeAssetId, getVerificationBaseFee } from 'lib/miden-chain/native-asset';
 
-import { decodeGuardianSummary, guardianResultCommitment } from './guardian-history';
+import {
+  decodeGuardianSummary,
+  decodeGuardianSummaryWithCandidates,
+  guardianResultCommitment
+} from './guardian-history';
 import { getCurrentWasmLockHold, getMidenClient, onWasmClientPoisoned, withWasmClientLock } from './miden-client';
 import { WasmClientPoisonedError } from './wasm-client-poison';
 import {
@@ -20,12 +24,16 @@ const mockAssets = () => ({
   fungibleAssets: () => [{ faucetId: () => mockAssetId, amount: () => 17n }],
   nonFungibleAssets: () => []
 });
-const mockMetadata = () => ({ sender: () => 'sender', noteType: () => 1 });
+const mockSerialize = jest.fn(() => new Uint8Array([9, 8]));
+let mockSender = 'sender';
+let mockNoteType = 1;
+const mockMetadata = () => ({ sender: () => mockSender, noteType: () => mockNoteType });
 let mockStorage: bigint[];
 let mockRoot: string;
 let mockAttachment: bigint[] = [];
 const mockFull = {
   id: () => ({ toString: () => 'note' }),
+  serialize: () => mockSerialize(),
   attachments: () => [{ toWords: () => [{ toU64s: () => mockAttachment }] }],
   assets: mockAssets,
   metadata: mockMetadata,
@@ -54,7 +62,7 @@ const summaryUserNote: SummaryOutputNote = {
   id: () => ({ toString: () => 'output' }),
   intoFull: () => (mockPartial ? undefined : mockFull),
   assets: mockAssets,
-  metadata: () => ({ sender: () => 'sender', noteType: () => 0, tag: () => ({ asU32: () => 1 }) })
+  metadata: () => ({ sender: () => mockSender, noteType: () => mockNoteType, tag: () => ({ asU32: () => 1 }) })
 };
 const defaultSummaryOutputNotes = (): { notes: () => SummaryOutputNote[] } => ({
   notes: () => [
@@ -123,7 +131,10 @@ jest.mock('lib/miden-chain/native-asset', () => ({
   getVerificationBaseFeeSync: () => (mockFeeLoaded ? 3 : null),
   isVerificationBaseFeeKnownAbsent: () => mockFeeKnownAbsent
 }));
-jest.mock('./helpers', () => ({ getBech32AddressFromAccountId: (id: string) => id }));
+jest.mock('./helpers', () => ({
+  getBech32AddressFromAccountId: (id: string) => id,
+  walletAccountIdToSdk: (id: string) => ({ toString: () => id })
+}));
 // The real lock and client singleton run against a fake client, so a retire is observable.
 jest.mock('./miden-client-interface', () => ({
   MidenClientInterface: class {
@@ -170,6 +181,9 @@ beforeEach(() => {
   mockSummary.outputNotes = defaultSummaryOutputNotes;
   mockAttachment = [];
   mockRoot = 'p2id';
+  mockSender = 'sender';
+  mockNoteType = 1;
+  mockSerialize.mockClear();
   mockStorage = [11n, 22n, 33n, 44n];
 });
 
@@ -226,6 +240,7 @@ it('decodes the recipient and reclaim height from the full P2IDE note', async ()
 
 it('retains partial private output assets without a fabricated recipient', async () => {
   mockPartial = true;
+  mockNoteType = 0;
   expect((await decode('summary')).outputNotes[0]).toEqual({
     id: 'output',
     assets: [{ faucetId: 'asset', amount: '17' }],
@@ -514,4 +529,127 @@ it('separates a native-token send from its fee with an empty metadata cache', as
   expect(summary.outputNotes).toHaveLength(1);
   expect(summary.outputNotes[0]?.assets).toEqual([{ faucetId: 'fee', amount: '17' }]);
   expect(summary.fee).toEqual({ faucetId: 'fee', amount: '3' });
+});
+
+describe('decodeGuardianSummaryWithCandidates', () => {
+  it('collects only own full P2IDE output notes without double-deserializing', async () => {
+    mockRoot = 'p2ide';
+    mockSender = 'account';
+    mockStorage = [99n, 88n, 11n, 22n, 500n, 0n];
+    const decoded = await decodeGuardianSummaryWithCandidates('summary', 'account');
+    expect(decoded.summary.accountId).toBe('account');
+    expect(decoded.p2ideCandidates).toEqual({
+      fullNotes: [{ id: 'note', bytes: new Uint8Array([9, 8]) }],
+      partialPublicNoteIds: []
+    });
+    expect(mockSerialize).toHaveBeenCalledTimes(1);
+    expect(mockFree).toHaveBeenCalledTimes(1);
+  });
+
+  it('skips non-P2IDE full notes and foreign-sender full P2IDE notes', async () => {
+    mockRoot = 'p2id';
+    mockSender = 'account';
+    expect((await decodeGuardianSummaryWithCandidates('summary', 'account')).p2ideCandidates).toEqual({
+      fullNotes: [],
+      partialPublicNoteIds: []
+    });
+    expect(mockSerialize).not.toHaveBeenCalled();
+
+    mockRoot = 'p2ide';
+    mockSender = 'other';
+    expect((await decodeGuardianSummaryWithCandidates('summary', 'account')).p2ideCandidates).toEqual({
+      fullNotes: [],
+      partialPublicNoteIds: []
+    });
+    expect(mockSerialize).not.toHaveBeenCalled();
+  });
+
+  it('collects only own public partial output note ids', async () => {
+    mockPartial = true;
+    mockSender = 'account';
+    mockNoteType = 1;
+    expect((await decodeGuardianSummaryWithCandidates('summary', 'account')).p2ideCandidates).toEqual({
+      fullNotes: [],
+      partialPublicNoteIds: ['output']
+    });
+
+    mockNoteType = 0;
+    expect((await decodeGuardianSummaryWithCandidates('summary', 'account')).p2ideCandidates).toEqual({
+      fullNotes: [],
+      partialPublicNoteIds: []
+    });
+
+    mockNoteType = 1;
+    mockSender = 'other';
+    expect((await decodeGuardianSummaryWithCandidates('summary', 'account')).p2ideCandidates).toEqual({
+      fullNotes: [],
+      partialPublicNoteIds: []
+    });
+  });
+
+  it('rejects a summary from another account with its exact data error', async () => {
+    const error = await decodeGuardianSummaryWithCandidates('summary', 'other-account').catch(
+      (reason: unknown) => reason
+    );
+    expect(error).toBeInstanceOf(GuardianHistoryDataError);
+    expect((error as Error).message).toBe('Guardian summary account does not match');
+    expect(mockFree).toHaveBeenCalledTimes(1);
+  });
+
+  it('retires the client when a trap occurs with a hold or without a hold', async () => {
+    const firstTrap = new WebAssembly.RuntimeError('unreachable');
+    mockInputNotesError = firstTrap;
+    const beforeUnheld = await getMidenClient();
+    const listener = jest.fn();
+    const unsubscribe = onWasmClientPoisoned(listener);
+    try {
+      const lockFreeError = await decodeGuardianSummaryWithCandidates('summary', 'account').catch(
+        (reason: unknown) => reason
+      );
+      expect(lockFreeError).toBeInstanceOf(GuardianHistoryDataError);
+      expect(mockClientMarkPoisoned).not.toHaveBeenCalled();
+      expect(mockClientFree).toHaveBeenCalledTimes(1);
+      expect(listener).toHaveBeenCalledTimes(1);
+      expect((await getMidenClient()) === beforeUnheld).toBe(false);
+
+      const secondTrap = new WebAssembly.RuntimeError('unreachable');
+      mockInputNotesError = secondTrap;
+      const beforeHeld = await getMidenClient();
+      const heldError = await withWasmClientLock(hold =>
+        decodeGuardianSummaryWithCandidates('summary', 'account', hold).catch((reason: unknown) => reason)
+      );
+      expect(heldError).toBeInstanceOf(GuardianHistoryDataError);
+      expect(mockClientMarkPoisoned).toHaveBeenCalledTimes(1);
+      expect(listener).toHaveBeenCalledTimes(2);
+      await new Promise(resolve => setTimeout(resolve, 0));
+      expect((await getMidenClient()) === beforeHeld).toBe(false);
+    } finally {
+      unsubscribe();
+    }
+  });
+
+  it('retires the client when fee metadata lookup traps without a hold', async () => {
+    const trap = new WebAssembly.RuntimeError('unreachable');
+    jest.mocked(getNativeAssetId).mockRejectedValueOnce(trap);
+    const before = await getMidenClient();
+    const listener = jest.fn();
+    const unsubscribe = onWasmClientPoisoned(listener);
+    try {
+      await expect(decodeGuardianSummaryWithCandidates('summary', 'account')).rejects.toBe(trap);
+      expect(mockClientMarkPoisoned).not.toHaveBeenCalled();
+      expect(mockClientFree).toHaveBeenCalledTimes(1);
+      expect((await getMidenClient()) === before).toBe(false);
+    } finally {
+      unsubscribe();
+    }
+  });
+
+  it('rejects with WasmClientPoisonedError if a hold is lost during fee metadata lookup', async () => {
+    const staleHold = {} as Parameters<typeof decodeGuardianSummaryWithCandidates>[2];
+    const error = await decodeGuardianSummaryWithCandidates('summary', 'account', staleHold).catch(
+      (reason: unknown) => reason
+    );
+    expect(error).toBeInstanceOf(WasmClientPoisonedError);
+    expect(mockFree).not.toHaveBeenCalled();
+  });
 });

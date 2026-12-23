@@ -22,6 +22,7 @@ let fakeRpc: FakeRpc;
 let requestedIdBatches: string[][];
 /** Notes the account cannot consume, by id. */
 let otherAccountNotes: Set<string>;
+const mockRetireUnheldTrap = jest.fn();
 
 /** A nullifier word whose fourth element carries `prefix` in its top 16 bits. */
 function nullifierWord(id: string, prefix = 1) {
@@ -89,20 +90,61 @@ async function loadReader() {
       }
     })),
     Endpoint: jest.fn(url => ({ url })),
+    NoteId: { fromHex: jest.fn((id: string) => noteIdHandle(id)) },
+    NoteScript: { p2ide: () => ({ root: () => ({ toHex: () => 'p2ide' }) }) },
+    Note: {
+      deserialize: jest.fn((bytes: Uint8Array) => {
+        const id = new TextDecoder().decode(bytes);
+        return {
+          id: () => noteIdHandle(id),
+          nullifier: () => nullifierWord(id),
+          metadata: () => ({ sender: () => ({ toString: () => (id.startsWith('foreign') ? 'other' : 'owner') }) }),
+          recipient: () => ({
+            script: () => ({ root: () => ({ toHex: () => (id.includes('p2id-only') ? 'p2id' : 'p2ide') }) })
+          }),
+          free: jest.fn()
+        };
+      })
+    },
+    InputNote: {
+      authenticated: jest.fn((note: { id: () => { toString: () => string } }, proof: { moved?: boolean }) => {
+        if (proof.moved) throw new Error('null pointer passed to rust');
+        proof.moved = true;
+        return { note: () => note, authenticated: true };
+      }),
+      unauthenticated: jest.fn((note: { id: () => { toString: () => string } }) => ({
+        note: () => note,
+        authenticated: false
+      }))
+    },
     NoteType: { Private: NOTE_TYPE_PRIVATE, Public: NOTE_TYPE_PUBLIC },
     Address: { fromAccountId: jest.fn(() => ({ toNoteTag: () => NOTE_TAG })) },
     NoteFile: {
-      fromInputNote: jest.fn((inputNote: { note: () => { id: string } }) => ({
-        serialize: () => new TextEncoder().encode(inputNote.note().id)
-      }))
+      fromInputNote: jest.fn(
+        (inputNote: { note: () => { id: string | (() => { toString: () => string }) }; authenticated?: boolean }) => ({
+          serialize: () => {
+            const raw = inputNote.note().id;
+            const id = typeof raw === 'function' ? raw().toString() : raw;
+            const suffix =
+              inputNote.authenticated === true ? ':auth' : inputNote.authenticated === false ? ':expected' : '';
+            return new TextEncoder().encode(`${id}${suffix}`);
+          },
+          free: jest.fn()
+        })
+      )
     }
   }));
   jest.doMock('lib/miden-chain/effective-endpoints', () => ({
     getEffectiveRpcUrl: () => 'https://rpc.example'
   }));
   jest.doMock('./helpers', () => ({
-    walletAccountIdToSdk: () => ({ prefix: () => ({ asInt: () => 1n }), suffix: () => ({ asInt: () => 2n }) })
+    walletAccountIdToSdk: () => ({
+      toString: () => 'owner',
+      prefix: () => ({ asInt: () => 1n }),
+      suffix: () => ({ asInt: () => 2n })
+    })
   }));
+  jest.doMock('./miden-client', () => ({ retireWasmClientForUnheldTrap: mockRetireUnheldTrap }));
   jest.doMock('../helpers', () => ({
     mayEverConsume: jest.fn((note: { id: string }, account: { prefix: string; suffix: string }) => {
       expect(account).toEqual({ prefix: '1', suffix: '2' });
@@ -452,6 +494,380 @@ describe('pending-note recovery public backfill reads', () => {
       // creation block - a wider scan, never a narrower one.
       expect(startBlock).toBeLessThan(4_999_400);
       expect(fakeRpc.getBlockHeaderByNumber.mock.calls.length).toBeLessThan(10);
+    });
+  });
+
+  describe('readGuardianHistoryP2ideNoteFiles', () => {
+    const enc = (id: string) => new TextEncoder().encode(id);
+    const fullFetched = (id: string, script = 'p2ide', sender = 'owner', proof = true) => ({
+      noteId: id,
+      noteType: NOTE_TYPE_PUBLIC,
+      inclusionProof: proof ? { proofFor: id } : undefined,
+      asInputNote: () => ({
+        authenticated: proof,
+        note: () => ({
+          id: () => noteIdHandle(id),
+          metadata: () => ({ sender: () => ({ toString: () => sender }) }),
+          recipient: () => ({ script: () => ({ root: () => ({ toHex: () => script }) }) }),
+          free: jest.fn()
+        })
+      })
+    });
+
+    it('makes no RPC calls when there are no P2IDE candidates', async () => {
+      const { readGuardianHistoryP2ideNoteFiles } = await loadReader();
+      await expect(
+        readGuardianHistoryP2ideNoteFiles({ fullNotes: [], partialPublicNoteIds: [] }, 'owner')
+      ).resolves.toEqual([]);
+      expect(fakeRpc.getNotesById).not.toHaveBeenCalled();
+    });
+
+    it('batches full and partial public candidates into one getNotesById call and deduplicates ids', async () => {
+      fakeRpc.getNotesById.mockResolvedValue([
+        fullFetched('partial-p2ide', 'p2ide', 'owner', true),
+        fullFetched('partial-p2id', 'p2id', 'owner', true),
+        fullFetched('partial-foreign', 'p2ide', 'other', true),
+        fullFetched('full-1', 'p2ide', 'owner', true),
+        fullFetched('full-2', 'p2ide', 'owner', false)
+      ]);
+      const { readGuardianHistoryP2ideNoteFiles } = await loadReader();
+      const files = await readGuardianHistoryP2ideNoteFiles(
+        {
+          fullNotes: [
+            { id: 'full-1', bytes: enc('full-1') },
+            { id: 'full-1', bytes: enc('full-1') },
+            { id: 'full-2', bytes: enc('full-2') },
+            { id: 'foreign-full', bytes: enc('foreign-full') },
+            { id: 'p2id-only-full', bytes: enc('p2id-only-full') }
+          ],
+          partialPublicNoteIds: ['partial-p2ide', 'partial-p2ide', 'partial-p2id', 'partial-foreign', 'full-1']
+        },
+        'owner'
+      );
+      expect(fakeRpc.getNotesById).toHaveBeenCalledTimes(1);
+      expect(requestedIdBatches).toEqual([['full-1', 'full-2', 'partial-p2ide', 'partial-p2id', 'partial-foreign']]);
+      expect(keptIds(files)).toEqual(['full-1:auth', 'full-2:expected', 'partial-p2ide:auth']);
+    });
+
+    it('throws when a partial public output note is missing from the node', async () => {
+      fakeRpc.getNotesById.mockResolvedValue([]);
+      const { readGuardianHistoryP2ideNoteFiles } = await loadReader();
+      await expect(
+        readGuardianHistoryP2ideNoteFiles({ fullNotes: [], partialPublicNoteIds: ['missing-partial'] }, 'owner')
+      ).rejects.toThrow('Public output note is missing from the node');
+    });
+
+    it('falls back to unauthenticated for full-only proof lookup failures and rethrows for partial failures', async () => {
+      fakeRpc.getNotesById.mockRejectedValueOnce(new Error('node down'));
+      const { readGuardianHistoryP2ideNoteFiles } = await loadReader();
+      await expect(
+        readGuardianHistoryP2ideNoteFiles(
+          { fullNotes: [{ id: 'full-1', bytes: enc('full-1') }], partialPublicNoteIds: [] },
+          'owner'
+        )
+      ).resolves.toEqual([enc('full-1:expected')]);
+
+      fakeRpc.getNotesById.mockRejectedValueOnce(new Error('node down'));
+      await expect(
+        readGuardianHistoryP2ideNoteFiles({ fullNotes: [], partialPublicNoteIds: ['partial-1'] }, 'owner')
+      ).rejects.toThrow('node down');
+    });
+
+    it('chunks lookups at 100 note ids per getNotesById request', async () => {
+      const fullNotes = Array.from({ length: 120 }, (_, i) => ({ id: `full-${i}`, bytes: enc(`full-${i}`) }));
+      fakeRpc.getNotesById.mockImplementation(async () => []);
+      const { readGuardianHistoryP2ideNoteFiles } = await loadReader();
+      const files = await readGuardianHistoryP2ideNoteFiles({ fullNotes, partialPublicNoteIds: [] }, 'owner');
+      expect(requestedIdBatches.map(batch => batch.length)).toEqual([100, 20]);
+      expect(files).toHaveLength(120);
+    });
+
+    it('rejects a fetched partial note whose note id does not match fetched.noteId', async () => {
+      const free = jest.fn();
+      fakeRpc.getNotesById.mockResolvedValue([
+        {
+          noteId: 'requested-id',
+          noteType: NOTE_TYPE_PUBLIC,
+          asInputNote: () => ({
+            free,
+            note: () => ({
+              id: () => noteIdHandle('different-id'),
+              metadata: () => ({ sender: () => ({ toString: () => 'owner' }) }),
+              recipient: () => ({ script: () => ({ root: () => ({ toHex: () => 'p2ide' }) }) })
+            })
+          })
+        }
+      ]);
+      const { readGuardianHistoryP2ideNoteFiles } = await loadReader();
+      await expect(
+        readGuardianHistoryP2ideNoteFiles({ fullNotes: [], partialPublicNoteIds: ['requested-id'] }, 'owner')
+      ).rejects.toThrow('Public output note is missing from the node');
+      expect(free).toHaveBeenCalledTimes(1);
+    });
+
+    it('frees collected inclusion proofs on error and skips free after a WASM trap', async () => {
+      const proofFree = jest.fn();
+      const fullNotes = Array.from({ length: 100 }, (_, i) => ({ id: `full-${i}`, bytes: enc(`full-${i}`) }));
+      fakeRpc.getNotesById
+        .mockResolvedValueOnce([
+          {
+            noteId: 'full-0',
+            noteType: NOTE_TYPE_PUBLIC,
+            inclusionProof: { proofFor: 'full-0', free: proofFree },
+            asInputNote: () => undefined
+          }
+        ])
+        .mockRejectedValueOnce(new Error('rpc down'));
+      const { readGuardianHistoryP2ideNoteFiles } = await loadReader();
+      await expect(
+        readGuardianHistoryP2ideNoteFiles({ fullNotes, partialPublicNoteIds: ['missing-partial'] }, 'owner')
+      ).rejects.toThrow('rpc down');
+      expect(proofFree).toHaveBeenCalledTimes(1);
+
+      const trapProofFree = jest.fn();
+      const trap = new WebAssembly.RuntimeError('unreachable');
+      const wasm = jest.requireMock('@miden-sdk/miden-sdk/lazy');
+      wasm.InputNote.authenticated.mockImplementationOnce(() => {
+        throw trap;
+      });
+      fakeRpc.getNotesById.mockResolvedValueOnce([
+        {
+          noteId: 'full-0',
+          noteType: NOTE_TYPE_PUBLIC,
+          inclusionProof: { proofFor: 'full-0', free: trapProofFree },
+          asInputNote: () => undefined
+        }
+      ]);
+      await expect(
+        readGuardianHistoryP2ideNoteFiles(
+          { fullNotes: [{ id: 'full-0', bytes: enc('full-0') }], partialPublicNoteIds: [] },
+          'owner'
+        )
+      ).rejects.toBe(trap);
+      expect(trapProofFree).not.toHaveBeenCalled();
+    });
+
+    it('defers RpcClient.free until a timed-out getNotesById settles and skips free if it traps', async () => {
+      jest.useFakeTimers({ doNotFake: ['nextTick', 'queueMicrotask', 'setImmediate'] });
+      try {
+        const rpcFree = jest.fn();
+        let rejectRead!: (err: Error) => void;
+        const pendingRead = new Promise<never[]>((_res, rej) => {
+          rejectRead = rej;
+        });
+        const { readGuardianHistoryP2ideNoteFiles } = await loadReader();
+        const wasm = jest.requireMock('@miden-sdk/miden-sdk/lazy');
+        wasm.RpcClient.mockImplementationOnce(() => ({
+          ...fakeRpc,
+          free: rpcFree,
+          getNotesById: (ids: Array<{ move?: () => void }>) => {
+            for (const id of ids) id.move?.();
+            return pendingRead;
+          }
+        }));
+        const call = readGuardianHistoryP2ideNoteFiles(
+          { fullNotes: [{ id: 'full-0', bytes: enc('full-0') }], partialPublicNoteIds: ['partial-1'] },
+          'owner'
+        ).catch((err: unknown) => err);
+        await jest.advanceTimersByTimeAsync(15_001);
+        expect(await call).toBeInstanceOf(Error);
+        expect(rpcFree).not.toHaveBeenCalled();
+        rejectRead(new Error('late rpc failure'));
+        await jest.advanceTimersByTimeAsync(0);
+        expect(rpcFree).toHaveBeenCalledTimes(1);
+
+        const trapRpcFree = jest.fn();
+        let rejectTrap!: (err: Error) => void;
+        const pendingTrap = new Promise<never[]>((_res, rej) => {
+          rejectTrap = rej;
+        });
+        wasm.RpcClient.mockImplementationOnce(() => ({
+          ...fakeRpc,
+          free: trapRpcFree,
+          getNotesById: (ids: Array<{ move?: () => void }>) => {
+            for (const id of ids) id.move?.();
+            return pendingTrap;
+          }
+        }));
+        const trapCall = readGuardianHistoryP2ideNoteFiles(
+          { fullNotes: [{ id: 'full-0', bytes: enc('full-0') }], partialPublicNoteIds: ['partial-1'] },
+          'owner'
+        ).catch((err: unknown) => err);
+        await jest.advanceTimersByTimeAsync(15_001);
+        expect(await trapCall).toBeInstanceOf(Error);
+        const lateTrap = new WebAssembly.RuntimeError('unreachable');
+        rejectTrap(lateTrap);
+        await jest.advanceTimersByTimeAsync(0);
+        expect(trapRpcFree).not.toHaveBeenCalled();
+        expect(mockRetireUnheldTrap).toHaveBeenCalledWith(lateTrap);
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it('checks yield between getNotesById chunks', async () => {
+      const checkYield = jest.fn(async () => {
+        if (checkYield.mock.calls.length === 2) throw new Error('yielded');
+      });
+      const fullNotes = Array.from({ length: 120 }, (_, i) => ({ id: `full-${i}`, bytes: enc(`full-${i}`) }));
+      fakeRpc.getNotesById.mockResolvedValue([]);
+      const { readGuardianHistoryP2ideNoteFiles } = await loadReader();
+      await expect(
+        readGuardianHistoryP2ideNoteFiles({ fullNotes, partialPublicNoteIds: [] }, 'owner', checkYield)
+      ).rejects.toThrow('yielded');
+      expect(checkYield).toHaveBeenCalledTimes(2);
+    });
+
+    it('skips noteFile.free and retires unheld trap when noteFile.serialize traps on full or partial note', async () => {
+      mockRetireUnheldTrap.mockClear();
+      const trap = new WebAssembly.RuntimeError('unreachable');
+      const noteFileFree = jest.fn();
+      const proofFree = jest.fn();
+      const { readGuardianHistoryP2ideNoteFiles } = await loadReader();
+      const wasm = jest.requireMock('@miden-sdk/miden-sdk/lazy');
+      wasm.NoteFile.fromInputNote.mockImplementationOnce(() => ({
+        serialize: () => {
+          throw trap;
+        },
+        free: noteFileFree
+      }));
+      fakeRpc.getNotesById.mockResolvedValueOnce([
+        {
+          noteId: 'full-1',
+          noteType: NOTE_TYPE_PUBLIC,
+          inclusionProof: { proofFor: 'full-1', free: proofFree },
+          asInputNote: () => undefined
+        }
+      ]);
+      await expect(
+        readGuardianHistoryP2ideNoteFiles(
+          {
+            fullNotes: [
+              { id: 'full-0', bytes: enc('full-0') },
+              { id: 'full-1', bytes: enc('full-1') }
+            ],
+            partialPublicNoteIds: []
+          },
+          'owner'
+        )
+      ).rejects.toBe(trap);
+      expect(noteFileFree).not.toHaveBeenCalled();
+      expect(proofFree).not.toHaveBeenCalled();
+      expect(mockRetireUnheldTrap).toHaveBeenCalledWith(trap);
+
+      mockRetireUnheldTrap.mockClear();
+      const partialFree = jest.fn();
+      wasm.NoteFile.fromInputNote.mockImplementationOnce(() => ({
+        serialize: () => {
+          throw trap;
+        },
+        free: partialFree
+      }));
+      fakeRpc.getNotesById.mockResolvedValueOnce([fullFetched('partial-p2ide', 'p2ide', 'owner', true)]);
+      await expect(
+        readGuardianHistoryP2ideNoteFiles({ fullNotes: [], partialPublicNoteIds: ['partial-p2ide'] }, 'owner')
+      ).rejects.toBe(trap);
+      expect(partialFree).not.toHaveBeenCalled();
+      expect(mockRetireUnheldTrap).toHaveBeenCalledWith(trap);
+    });
+
+    it('reads fetched.inclusionProof once per needed full note and never for partial entries', async () => {
+      let fullGetterReads = 0;
+      let partialGetterReads = 0;
+      fakeRpc.getNotesById.mockResolvedValueOnce([
+        {
+          noteId: 'full-1',
+          noteType: NOTE_TYPE_PUBLIC,
+          get inclusionProof() {
+            fullGetterReads++;
+            return { proofFor: 'full-1' };
+          },
+          asInputNote: () => undefined
+        },
+        {
+          noteId: 'partial-p2ide',
+          noteType: NOTE_TYPE_PUBLIC,
+          get inclusionProof() {
+            partialGetterReads++;
+            return { proofFor: 'partial-p2ide' };
+          },
+          asInputNote: () => fullFetched('partial-p2ide', 'p2ide', 'owner', true).asInputNote()
+        }
+      ]);
+      const { readGuardianHistoryP2ideNoteFiles } = await loadReader();
+      await readGuardianHistoryP2ideNoteFiles(
+        { fullNotes: [{ id: 'full-1', bytes: enc('full-1') }], partialPublicNoteIds: ['partial-p2ide'] },
+        'owner'
+      );
+      expect(fullGetterReads).toBe(1);
+      expect(partialGetterReads).toBe(0);
+    });
+
+    it('attaches ready full noteFiles when throwing PartialPublicNoteMissingError', async () => {
+      fakeRpc.getNotesById.mockResolvedValueOnce([
+        {
+          noteId: 'full-1',
+          noteType: NOTE_TYPE_PUBLIC,
+          inclusionProof: { proofFor: 'full-1' },
+          asInputNote: () => undefined
+        }
+      ]);
+      const { PartialPublicNoteMissingError, readGuardianHistoryP2ideNoteFiles } = await loadReader();
+      let caught: unknown;
+      try {
+        await readGuardianHistoryP2ideNoteFiles(
+          { fullNotes: [{ id: 'full-1', bytes: enc('full-1') }], partialPublicNoteIds: ['missing-1'] },
+          'owner'
+        );
+      } catch (error) {
+        caught = error;
+      }
+      expect(caught).toBeInstanceOf(PartialPublicNoteMissingError);
+      expect((caught as Error).message).toBe('Public output note is missing from the node');
+      expect((caught as { noteFiles: Uint8Array[] }).noteFiles).toHaveLength(1);
+    });
+
+    it('retires a timed-out full-only RpcClient before issuing later chunks', async () => {
+      jest.useFakeTimers({ doNotFake: ['nextTick', 'queueMicrotask', 'setImmediate'] });
+      try {
+        const firstFree = jest.fn();
+        const secondFree = jest.fn();
+        const firstGetNotes = jest.fn((ids: Array<{ move?: () => void }>) => {
+          for (const id of ids) id.move?.();
+          return pendingFirst;
+        });
+        const secondGetNotes = jest.fn(async (ids: Array<{ move?: () => void }>) => {
+          for (const id of ids) id.move?.();
+          return [];
+        });
+        let rejectFirst!: (err: Error) => void;
+        const pendingFirst = new Promise<never[]>((_res, rej) => {
+          rejectFirst = rej;
+        });
+        const { readGuardianHistoryP2ideNoteFiles } = await loadReader();
+        const wasm = jest.requireMock('@miden-sdk/miden-sdk/lazy');
+        wasm.RpcClient.mockImplementationOnce(() => ({
+          ...fakeRpc,
+          free: firstFree,
+          getNotesById: firstGetNotes
+        })).mockImplementationOnce(() => ({ ...fakeRpc, free: secondFree, getNotesById: secondGetNotes }));
+        const fullNotes = Array.from({ length: 120 }, (_, i) => ({ id: `full-${i}`, bytes: enc(`full-${i}`) }));
+        const run = readGuardianHistoryP2ideNoteFiles({ fullNotes, partialPublicNoteIds: [] }, 'owner');
+        await Promise.resolve();
+        await jest.advanceTimersByTimeAsync(15_001);
+        const files = await run;
+        expect(files).toHaveLength(120);
+        expect(firstGetNotes).toHaveBeenCalledTimes(1);
+        expect(secondGetNotes).toHaveBeenCalledTimes(1);
+        expect(firstFree).not.toHaveBeenCalled();
+        expect(secondFree).toHaveBeenCalledTimes(1);
+        rejectFirst(new Error('late timeout'));
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(firstFree).toHaveBeenCalledTimes(1);
+      } finally {
+        jest.useRealTimers();
+      }
     });
   });
 });

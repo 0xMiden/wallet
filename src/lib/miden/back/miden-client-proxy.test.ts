@@ -85,9 +85,26 @@ jest.mock('lib/miden/guardian/history-storage', () => {
 // The pending-note recovery's node reads, which run in this realm without the lock.
 jest.mock('lib/miden/sdk/recovery-public-notes', () => {
   const g = globalThis as any;
+  class PartialPublicNoteMissingError extends Error {
+    constructor(readonly noteFiles: Uint8Array[]) {
+      super('Public output note is missing from the node');
+      this.name = 'PartialPublicNoteMissingError';
+    }
+  }
   return {
+    PartialPublicNoteMissingError,
     readRecoverablePublicNotes: (...a: any[]) => g.__px.readRecoverablePublicNotes(...a),
+    readGuardianHistoryP2ideNoteFiles: (...a: any[]) => g.__px.readGuardianHistoryP2ideNoteFiles(...a),
     resolveRecoveryScanRange: (...a: any[]) => g.__px.resolveRecoveryScanRange(...a)
+  };
+});
+
+jest.mock('lib/miden/sdk/guardian-history', () => {
+  const actual = jest.requireActual('lib/miden/sdk/guardian-history');
+  const g = globalThis as any;
+  return {
+    ...actual,
+    decodeGuardianSummaryWithCandidates: (...a: any[]) => g.__px.decodeGuardianSummaryWithCandidates(...a)
   };
 });
 
@@ -304,6 +321,11 @@ function resetControl() {
       noteFiles: [new Uint8Array([4]), new Uint8Array([5, 6])],
       failures: 1,
       saturated: false
+    })),
+    readGuardianHistoryP2ideNoteFiles: jest.fn(async () => []),
+    decodeGuardianSummaryWithCandidates: jest.fn(async () => ({
+      summary: { accountId: 'account', inputNotes: [], outputNotes: [] },
+      p2ideCandidates: { fullNotes: [], partialPublicNoteIds: [] }
     })),
     resolveRecoveryScanRange: jest.fn(async () => ({ startBlock: 7, latestBlock: 99 })),
     inlineImportGuardianHistoryP2ideNotes: jest.fn(async () => undefined),
@@ -580,6 +602,192 @@ describe('MidenClientProxy — flag routing', () => {
     expect(env.deadline_ms).toBe(60_000);
     expect(env.argsB64).toEqual([`s:["${Buffer.from([7, 8, 9]).toString('base64')}"]`]);
     expect(result).toEqual(sdkResult);
+  });
+
+  it('decodes history entries in the service worker without offscreen IPC or WASM lock when flag is ON', async () => {
+    const { midenClientProxy } = await loadProxy(true);
+    const decoded = await midenClientProxy.decodeGuardianHistoryWithP2ideCandidates('encoded-1', 'account');
+    expect(decoded).toEqual({
+      summary: { accountId: 'account', inputNotes: [], outputNotes: [] },
+      p2ideCandidates: { fullNotes: [], partialPublicNoteIds: [] }
+    });
+    expect(G.__px.decodeGuardianSummaryWithCandidates).toHaveBeenCalledWith('encoded-1', 'account');
+    expect(G.__px.withWasmClientLock).not.toHaveBeenCalled();
+    expect(fakeChrome.runtime.sendMessage).not.toHaveBeenCalled();
+  });
+
+  it('decodes history entries under withWasmClientLock only after preparing and binding outside the lock', async () => {
+    const { midenClientProxy } = await loadProxy(false);
+    let releasePrep!: (wasm: object) => void;
+    G.__px.getWasmOrThrow.mockReturnValueOnce(
+      new Promise(resolve => {
+        releasePrep = resolve;
+      })
+    );
+    const pending = midenClientProxy.decodeGuardianHistoryWithP2ideCandidates('encoded-1', 'account');
+    await flush();
+    expect(G.__px.withWasmClientLock).not.toHaveBeenCalled();
+    releasePrep({});
+    await pending;
+    expect(G.__px.withWasmClientLock).toHaveBeenCalledTimes(1);
+    expect(G.__px.decodeGuardianSummaryWithCandidates).toHaveBeenCalledWith('encoded-1', 'account', G.__px.inlineHold);
+  });
+
+  it('rejects post-wipe bound checks without minting a new generation key', async () => {
+    const { midenClientProxy } = await loadProxy(true);
+    const history = await import('lib/miden/guardian/history-storage');
+    const endpoints = await import('lib/miden-chain/effective-endpoints');
+    const bound = {
+      generation: await history.readGuardianHistoryGeneration(),
+      endpoints: endpoints.getEndpointState()
+    };
+    const { putToStorage, fetchFromStorage } = await import('lib/miden/front/storage');
+    G.__px.decodeGuardianSummaryWithCandidates.mockImplementationOnce(async () => {
+      await putToStorage('guardian_history_generation_v1', null);
+      return {
+        summary: { accountId: 'account', inputNotes: [], outputNotes: [] },
+        p2ideCandidates: { fullNotes: [], partialPublicNoteIds: [] }
+      };
+    });
+    await expect(
+      midenClientProxy.decodeGuardianHistoryWithP2ideCandidates('encoded-1', 'account', bound)
+    ).rejects.toMatchObject({ name: 'RecoveryContextReplacedError' });
+    expect(await fetchFromStorage('guardian_history_generation_v1')).toBeNull();
+  });
+
+  it('refuses offscreen importRecoveryNoteFiles dispatch after a wipe without minting a new generation key', async () => {
+    const { midenClientProxy } = await loadProxy(true);
+    const history = await import('lib/miden/guardian/history-storage');
+    const endpoints = await import('lib/miden-chain/effective-endpoints');
+    const { putToStorage, fetchFromStorage } = await import('lib/miden/front/storage');
+    const bound = {
+      generation: await history.readGuardianHistoryGeneration(),
+      endpoints: endpoints.getEndpointState()
+    };
+    await putToStorage('guardian_history_generation_v1', null);
+    const pending = midenClientProxy.importRecoveryNoteFiles([new Uint8Array([1])], bound);
+    const outcome = pending.catch((error: unknown) => error);
+    await flush();
+    fireReady();
+    await flush();
+    expect(await outcome).toMatchObject({ name: 'RecoveryContextReplacedError' });
+    expect(await fetchFromStorage('guardian_history_generation_v1')).toBeNull();
+    expect(fakeChrome.runtime.sendMessage).not.toHaveBeenCalled();
+  });
+
+  it('checks yield between 50-note P2IDE import batches', async () => {
+    const { midenClientProxy } = await loadProxy(false);
+    const noteFiles = Array.from({ length: 65 }, (_, i) => new Uint8Array([i]));
+    G.__px.readGuardianHistoryP2ideNoteFiles.mockResolvedValueOnce(noteFiles);
+    G.__px.inlineImportRecoveryNoteFiles.mockResolvedValueOnce({ imported: 50, failures: 0 });
+    let calls = 0;
+    const checkYield = jest.fn(async () => {
+      // Call 1: before proof read; call 2: before batch 1; call 3: before batch 2.
+      if (++calls === 3) throw new Error('yielded');
+    });
+    await expect(
+      midenClientProxy.importGuardianHistoryP2ideNoteCandidates(
+        { fullNotes: [{ id: 'n1', bytes: new Uint8Array([1]) }], partialPublicNoteIds: [] },
+        'account',
+        undefined,
+        checkYield
+      )
+    ).rejects.toThrow('yielded');
+    expect(G.__px.inlineImportRecoveryNoteFiles).toHaveBeenCalledTimes(1);
+  });
+
+  it('imports ready noteFiles attached to PartialPublicNoteMissingError before rethrowing', async () => {
+    const { midenClientProxy } = await loadProxy(false);
+    const { PartialPublicNoteMissingError } = await import('lib/miden/sdk/recovery-public-notes');
+    const ready = [new Uint8Array([9, 8])];
+    G.__px.readGuardianHistoryP2ideNoteFiles.mockRejectedValueOnce(new PartialPublicNoteMissingError(ready));
+    G.__px.inlineImportRecoveryNoteFiles.mockResolvedValueOnce({ imported: 1, failures: 0 });
+    await expect(
+      midenClientProxy.importGuardianHistoryP2ideNoteCandidates(
+        { fullNotes: [{ id: 'full-1', bytes: new Uint8Array([1]) }], partialPublicNoteIds: ['missing-1'] },
+        'account'
+      )
+    ).rejects.toThrow('Public output note is missing from the node');
+    expect(G.__px.inlineImportRecoveryNoteFiles).toHaveBeenCalledWith(ready, expect.anything());
+  });
+
+  it('aborts history decode with RecoveryContextReplacedError when endpoints change during preparation', async () => {
+    const { midenClientProxy } = await loadProxy(true);
+    const { applyEndpointOverride, buildDefaultOverrideFor } = await import('lib/miden-chain/effective-endpoints');
+    const { MIDEN_NETWORK_NAME } = await import('lib/miden-chain/networks-config');
+    G.__px.decodeGuardianSummaryWithCandidates.mockImplementationOnce(async () => {
+      await applyEndpointOverride({
+        ...buildDefaultOverrideFor(MIDEN_NETWORK_NAME.DEVNET),
+        rpcUrl: 'https://replacement.example/rpc'
+      });
+      return {
+        summary: { accountId: 'account', inputNotes: [], outputNotes: [] },
+        p2ideCandidates: { fullNotes: [], partialPublicNoteIds: [] }
+      };
+    });
+    await expect(
+      midenClientProxy.decodeGuardianHistoryWithP2ideCandidates('encoded-1', 'account')
+    ).rejects.toMatchObject({ name: 'RecoveryContextReplacedError' });
+  });
+
+  it('short-circuits empty P2IDE candidate imports without RPC or WASM lock', async () => {
+    const { midenClientProxy } = await loadProxy(true);
+    await midenClientProxy.importGuardianHistoryP2ideNoteCandidates(
+      { fullNotes: [], partialPublicNoteIds: [] },
+      'account'
+    );
+    expect(G.__px.readGuardianHistoryP2ideNoteFiles).not.toHaveBeenCalled();
+    expect(G.__px.withWasmClientLock).not.toHaveBeenCalled();
+    expect(fakeChrome.runtime.sendMessage).not.toHaveBeenCalled();
+  });
+
+  it('reads P2IDE proofs outside the lock and imports NoteFiles in chunks of 50', async () => {
+    const { midenClientProxy } = await loadProxy(false);
+    const noteFiles = Array.from({ length: 65 }, (_, i) => new Uint8Array([i]));
+    G.__px.readGuardianHistoryP2ideNoteFiles.mockResolvedValueOnce(noteFiles);
+    G.__px.inlineImportRecoveryNoteFiles
+      .mockResolvedValueOnce({ imported: 50, failures: 0 })
+      .mockResolvedValueOnce({ imported: 15, failures: 0 });
+    await midenClientProxy.importGuardianHistoryP2ideNoteCandidates(
+      { fullNotes: [{ id: 'n1', bytes: new Uint8Array([1]) }], partialPublicNoteIds: [] },
+      'account'
+    );
+    expect(G.__px.readGuardianHistoryP2ideNoteFiles).toHaveBeenCalledTimes(1);
+    expect(G.__px.inlineImportRecoveryNoteFiles).toHaveBeenCalledTimes(2);
+    expect(G.__px.inlineImportRecoveryNoteFiles.mock.calls[0][0]).toHaveLength(50);
+    expect(G.__px.inlineImportRecoveryNoteFiles.mock.calls[1][0]).toHaveLength(15);
+  });
+
+  it('throws when any P2IDE noteFile import reports a failure', async () => {
+    const { midenClientProxy } = await loadProxy(false);
+    G.__px.readGuardianHistoryP2ideNoteFiles.mockResolvedValueOnce([new Uint8Array([1])]);
+    G.__px.inlineImportRecoveryNoteFiles.mockResolvedValueOnce({ imported: 0, failures: 1 });
+    await expect(
+      midenClientProxy.importGuardianHistoryP2ideNoteCandidates(
+        { fullNotes: [{ id: 'n1', bytes: new Uint8Array([1]) }], partialPublicNoteIds: [] },
+        'account'
+      )
+    ).rejects.toThrow('Could not import a recovered P2IDE note');
+  });
+
+  it('aborts with RecoveryContextReplacedError when endpoints change during P2IDE proof read', async () => {
+    const { midenClientProxy } = await loadProxy(true);
+    const { applyEndpointOverride, buildDefaultOverrideFor } = await import('lib/miden-chain/effective-endpoints');
+    const { MIDEN_NETWORK_NAME } = await import('lib/miden-chain/networks-config');
+    G.__px.readGuardianHistoryP2ideNoteFiles.mockImplementationOnce(async () => {
+      await applyEndpointOverride({
+        ...buildDefaultOverrideFor(MIDEN_NETWORK_NAME.DEVNET),
+        rpcUrl: 'https://replacement.example/rpc'
+      });
+      return [new Uint8Array([1])];
+    });
+    await expect(
+      midenClientProxy.importGuardianHistoryP2ideNoteCandidates(
+        { fullNotes: [{ id: 'n1', bytes: new Uint8Array([1]) }], partialPublicNoteIds: [] },
+        'account'
+      )
+    ).rejects.toMatchObject({ name: 'RecoveryContextReplacedError' });
+    expect(fakeChrome.runtime.sendMessage).not.toHaveBeenCalled();
   });
 
   // #2266: the read held the offscreen mutex for its network time, queued reads
@@ -887,10 +1095,8 @@ describe('MidenClientProxy — flag routing', () => {
       ...buildDefaultOverrideFor(MIDEN_NETWORK_NAME.DEVNET),
       rpcUrl: 'https://replacement.example/rpc'
     };
-    let reads = 0;
-    G.__px.readGuardianHistoryGeneration = async (real: () => Promise<string>) => {
-      reads += 1;
-      if (reads > 2) await applyEndpointOverride(override);
+    G.__px.readExistingGuardianHistoryGeneration = async (real: () => Promise<string | null>) => {
+      await applyEndpointOverride(override);
       return real();
     };
     G.__px.readRecoverablePublicNotes.mockResolvedValueOnce({
