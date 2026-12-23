@@ -1,4 +1,5 @@
 import {
+  assertWalletStorageAvailable,
   beginStartupProbe,
   checkStorage,
   getWalletStorageFailure,
@@ -14,7 +15,8 @@ import {
   STORAGE_RECHECK_INTERVAL_MS,
   STORAGE_STALL_KEY,
   StorageStalledError,
-  WALLET_STORAGE_FAILURE_KEY
+  WALLET_STORAGE_FAILURE_KEY,
+  WalletStorageUnavailableError
 } from './storage-health';
 
 let storedValues: Record<string, unknown> = {};
@@ -359,6 +361,12 @@ describe('markWalletStorageUnavailableIfUnset', () => {
 
     mockStorageGet.mockResolvedValueOnce({ [WALLET_STORAGE_FAILURE_KEY]: '' });
     await expect(markWalletStorageUnavailableIfUnset('balance_snapshot_missing_nonce')).resolves.toBe('unreadable');
+
+    mockStorageGet.mockResolvedValueOnce({ [WALLET_STORAGE_FAILURE_KEY]: '' });
+    await expect(getWalletStorageFailure()).rejects.toBeInstanceOf(WalletStorageUnavailableError);
+
+    mockStorageGet.mockResolvedValueOnce({ [WALLET_STORAGE_FAILURE_KEY]: '' });
+    await expect(assertWalletStorageAvailable()).rejects.toBeInstanceOf(WalletStorageUnavailableError);
 
     mockStorageGet.mockRejectedValueOnce(new Error('storage read failed'));
     await expect(markWalletStorageUnavailableIfUnset('balance_snapshot_missing_nonce')).resolves.toBe('unreadable');

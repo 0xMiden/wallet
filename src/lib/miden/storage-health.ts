@@ -30,7 +30,9 @@ export async function getWalletStorageFailure(): Promise<string | undefined> {
   const { getStorageProvider } = await import('lib/platform/storage-adapter');
   const stored: unknown = (await getStorageProvider().get([WALLET_STORAGE_FAILURE_KEY]))[WALLET_STORAGE_FAILURE_KEY];
   if (pendingFailure) return pendingFailure;
-  if (stored !== undefined && stored !== null && typeof stored !== 'string') throw new WalletStorageUnavailableError();
+  if (stored !== undefined && stored !== null && (typeof stored !== 'string' || stored.length === 0)) {
+    throw new WalletStorageUnavailableError();
+  }
   return typeof stored === 'string' ? stored : undefined;
 }
 
