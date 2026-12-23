@@ -567,6 +567,7 @@ describe('fetchBalances', () => {
 
     it('fetches the metadata of a faucet whose store entry only an override made, and persists its record', async () => {
       const { setTokensBaseMetadata } = jest.requireMock('../../miden/front/assets');
+      setTokensBaseMetadata.mockClear();
       const override = { name: 'Mine', symbol: 'MN', decimals: 3 };
       __resetFaucetAssetsMetadataForTest();
       useWalletStore.setState({ assetsMetadata: {}, tokenMetadataOverrides: {}, balances: {}, tokenPrices: {} });
@@ -581,10 +582,24 @@ describe('fetchBalances', () => {
         })
       });
 
-      await useWalletStore.getState().fetchBalances('my-address', useWalletStore.getState().assetsMetadata);
+      try {
+        await useWalletStore.getState().fetchBalances('my-address', useWalletStore.getState().assetsMetadata);
 
-      expect(mockFetchTokenMetadata).toHaveBeenCalledWith('bech32-fresh-faucet', expect.any(Function));
-      expect(setTokensBaseMetadata).toHaveBeenCalledWith({ 'bech32-fresh-faucet': customMetadata });
+        expect(mockFetchTokenMetadata).toHaveBeenCalledWith('bech32-fresh-faucet', expect.any(Function));
+        expect(setTokensBaseMetadata).toHaveBeenCalledWith(
+          { 'bech32-fresh-faucet': customMetadata },
+          expect.any(Function)
+        );
+        const forwardedGuard = mockFetchTokenMetadata.mock.calls[0][1] as () => boolean;
+        const persistGuard = setTokensBaseMetadata.mock.calls[0][1] as () => boolean;
+        expect(forwardedGuard()).toBe(true);
+        expect(persistGuard()).toBe(true);
+        useWalletStore.setState({ storageUnavailable: true });
+        expect(forwardedGuard()).toBe(false);
+        expect(persistGuard()).toBe(false);
+      } finally {
+        useWalletStore.setState({ storageUnavailable: undefined });
+      }
       const state = useWalletStore.getState();
       expect(state.assetsMetadata['bech32-fresh-faucet']).toStrictEqual({ name: 'Mine', symbol: 'MN', decimals: 8 });
       expect(state.balances['my-address']!.find(row => row.tokenId === 'bech32-fresh-faucet')).toMatchObject({
@@ -1135,25 +1150,34 @@ describe('actual native balance with a separate legacy display selection', () =>
 
     // 3. Turns false during token metadata RPC fetch before persisting metadata.
     current = true;
+    const isCurrentRpc = jest.fn(() => current);
     mockGetAccount.mockResolvedValueOnce({
       nonce: accountNonce,
       vault: () => ({
         fungibleAssets: () => [{ faucetId: () => 'abort-faucet', amount: () => ({ toString: () => '100' }) }]
       })
     });
-    mockFetchTokenMetadata.mockImplementationOnce(async () => {
+    mockFetchTokenMetadata.mockImplementationOnce(async (_assetId, shouldPersist) => {
+      expect(shouldPersist?.()).toBe(true);
       current = false;
+      expect(shouldPersist?.()).toBe(false);
       return { name: 'Abort Token', symbol: 'ABT', decimals: 6 };
     });
     await expect(
-      fetchBalances('aborted-during-rpc', {}, { isCurrent: () => current, setAssetsMetadata })
+      fetchBalances('aborted-during-rpc', {}, { isCurrent: isCurrentRpc, setAssetsMetadata })
     ).resolves.toBeNull();
-    expect(mockFetchTokenMetadata).toHaveBeenCalledWith('bech32-abort-faucet', expect.any(Function));
+    expect(mockFetchTokenMetadata).toHaveBeenCalledWith('bech32-abort-faucet', isCurrentRpc);
+    expect(mockEnsureTokensMetadataSchema).toHaveBeenCalledWith(
+      expect.any(Function),
+      expect.any(Function),
+      isCurrentRpc
+    );
     expect(setTokensBaseMetadata).not.toHaveBeenCalled();
     expect(setAssetsMetadata).not.toHaveBeenCalled();
 
     // 4. Turns false during metadata persistence loop (stops before second write).
     current = true;
+    const isCurrentPersist = () => current;
     mockGetAccount.mockResolvedValueOnce({
       nonce: accountNonce,
       vault: () => ({
@@ -1170,10 +1194,84 @@ describe('actual native balance with a separate legacy display selection', () =>
       current = false;
     });
     await expect(
-      fetchBalances('aborted-during-persist', {}, { isCurrent: () => current, setAssetsMetadata })
+      fetchBalances('aborted-during-persist', {}, { isCurrent: isCurrentPersist, setAssetsMetadata })
     ).resolves.toBeNull();
     expect(setTokensBaseMetadata).toHaveBeenCalledTimes(1);
+    expect(setTokensBaseMetadata).toHaveBeenCalledWith(expect.any(Object), isCurrentPersist);
     expect(setAssetsMetadata).not.toHaveBeenCalled();
+
+    // 5. Intermediate checks abort before subsequent storage reads or callbacks.
+    const { getStorageProvider } = jest.requireActual('lib/platform/storage-adapter');
+    const storageGetSpy = jest.spyOn(getStorageProvider(), 'get');
+    const { getFaucetIdSetting } = jest.requireMock('lib/miden/assets');
+    const onDisplayFaucetId = jest.fn();
+
+    try {
+      current = true;
+      storageGetSpy.mockClear();
+      mockGetAccount.mockResolvedValueOnce({ nonce: accountNonce, vault: () => ({ fungibleAssets: () => [] }) });
+      mockEnsureTokensMetadataSchema.mockImplementationOnce(async () => {
+        current = false;
+      });
+      await expect(fetchBalances('aborted-after-schema', {}, { isCurrent: () => current })).resolves.toBeNull();
+      expect(storageGetSpy).not.toHaveBeenCalled();
+
+      current = true;
+      mockGetTokenMetadataOverrides.mockClear();
+      mockEnsureTokensMetadataSchema.mockResolvedValueOnce(undefined);
+      mockGetAccount.mockResolvedValueOnce({ nonce: accountNonce, vault: () => ({ fungibleAssets: () => [] }) });
+      storageGetSpy.mockImplementationOnce(async () => {
+        current = false;
+        return {};
+      });
+      await expect(fetchBalances('aborted-after-cache', {}, { isCurrent: () => current })).resolves.toBeNull();
+      expect(mockGetTokenMetadataOverrides).not.toHaveBeenCalled();
+    } finally {
+      storageGetSpy.mockRestore();
+    }
+
+    current = true;
+    getFaucetIdSetting.mockClear();
+    mockGetAccount.mockResolvedValueOnce({ nonce: accountNonce, vault: () => ({ fungibleAssets: () => [] }) });
+    mockGetTokenMetadataOverrides.mockImplementationOnce(async () => {
+      current = false;
+      return {};
+    });
+    await expect(fetchBalances('aborted-after-overrides', {}, { isCurrent: () => current })).resolves.toBeNull();
+    expect(getFaucetIdSetting).not.toHaveBeenCalled();
+
+    current = true;
+    mockGetAccount.mockResolvedValueOnce({ nonce: accountNonce, vault: () => ({ fungibleAssets: () => [] }) });
+    getFaucetIdSetting.mockImplementationOnce(async () => {
+      current = false;
+      return 'miden-faucet-id';
+    });
+    await expect(
+      fetchBalances('aborted-after-faucet', {}, { isCurrent: () => current, onDisplayFaucetId })
+    ).resolves.toBeNull();
+    expect(onDisplayFaucetId).not.toHaveBeenCalled();
+
+    current = true;
+    mockFetchTokenMetadata.mockClear();
+    mockGetAccount.mockResolvedValueOnce({
+      nonce: accountNonce,
+      vault: () => ({
+        fungibleAssets: () => [{ faucetId: () => 'skip-map-faucet', amount: () => ({ toString: () => '100' }) }]
+      })
+    });
+    await expect(
+      fetchBalances(
+        'aborted-before-map-rpc',
+        {},
+        {
+          isCurrent: () => current,
+          onDisplayFaucetId: () => {
+            current = false;
+          }
+        }
+      )
+    ).resolves.toBeNull();
+    expect(mockFetchTokenMetadata).not.toHaveBeenCalled();
   });
 });
 

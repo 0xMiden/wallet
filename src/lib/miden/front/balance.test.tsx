@@ -1579,11 +1579,18 @@ describe('extension balance read failures and retries', () => {
         await Promise.resolve();
       });
       expect(requestSpy).toHaveBeenCalledTimes(1);
-      await act(async () => {
-        useWalletStore.setState({ storageUnavailable: true });
-        resolveSync({ type: WalletMessageType.SyncResponse });
-        await retryPromise;
-      });
+      const setTimeoutSpy = jest.spyOn(globalThis, 'setTimeout');
+      try {
+        await act(async () => {
+          useWalletStore.setState({ storageUnavailable: true });
+          resolveSync({ type: WalletMessageType.SyncResponse });
+          await retryPromise;
+          // Before React flushes passive effects, the .then guard must have skipped arming the timer.
+          expect(setTimeoutSpy).not.toHaveBeenCalled();
+        });
+      } finally {
+        setTimeoutSpy.mockRestore();
+      }
       expect(currentView?.balanceReadInFlight).toBe(false);
       await advance(3_000);
       expect(currentView?.readFailed).toBe(false);
@@ -1592,8 +1599,9 @@ describe('extension balance read failures and retries', () => {
     }
   });
 
-  it('cancels and ignores an armed extension retry timer when storageUnavailable turns true', async () => {
+  it('ignores an already-fired extension retry timer when storageUnavailable flipped true before effects flush', async () => {
     useWalletStore.setState({ hasCompletedInitialSync: true, isSyncing: false, storageUnavailable: false });
+    const setTimeoutSpy = jest.spyOn(globalThis, 'setTimeout');
     try {
       await mount();
       let resolveSync!: (value: { type: WalletMessageType }) => void;
@@ -1604,20 +1612,63 @@ describe('extension balance read failures and retries', () => {
         retryPromise = currentView!.mutate();
         await Promise.resolve();
       });
+      setTimeoutSpy.mockClear();
       await act(async () => {
         resolveSync({ type: WalletMessageType.SyncResponse });
         await retryPromise;
       });
       expect(currentView?.balanceReadInFlight).toBe(true);
+      expect(setTimeoutSpy).toHaveBeenCalledTimes(1);
+
+      await act(async () => {
+        useWalletStore.setState({ storageUnavailable: true });
+        jest.advanceTimersByTime(3_000);
+        await Promise.resolve();
+      });
+      expect(currentView?.balanceReadInFlight).toBe(false);
+      expect(currentView?.readFailed).toBe(false);
+    } finally {
+      setTimeoutSpy.mockRestore();
+      useWalletStore.setState({ storageUnavailable: undefined });
+    }
+  });
+
+  it('cancels and ignores an armed extension retry timer when storageUnavailable turns true', async () => {
+    useWalletStore.setState({ hasCompletedInitialSync: true, isSyncing: false, storageUnavailable: false });
+    const setTimeoutSpy = jest.spyOn(globalThis, 'setTimeout');
+    const clearTimeoutSpy = jest.spyOn(globalThis, 'clearTimeout');
+    try {
+      await mount();
+      let resolveSync!: (value: { type: WalletMessageType }) => void;
+      requestSpy.mockImplementationOnce(() => new Promise(resolve => (resolveSync = resolve)));
+
+      let retryPromise!: Promise<unknown>;
+      await act(async () => {
+        retryPromise = currentView!.mutate();
+        await Promise.resolve();
+      });
+      setTimeoutSpy.mockClear();
+      await act(async () => {
+        resolveSync({ type: WalletMessageType.SyncResponse });
+        await retryPromise;
+      });
+      expect(currentView?.balanceReadInFlight).toBe(true);
+      expect(setTimeoutSpy).toHaveBeenCalledTimes(1);
+      const retryTimerId = setTimeoutSpy.mock.results[0]?.value;
+      expect(retryTimerId).toBeDefined();
+      clearTimeoutSpy.mockClear();
 
       await act(async () => {
         useWalletStore.setState({ storageUnavailable: true });
         await Promise.resolve();
       });
+      expect(clearTimeoutSpy).toHaveBeenCalledWith(retryTimerId);
       expect(currentView?.balanceReadInFlight).toBe(false);
       await advance(3_000);
       expect(currentView?.readFailed).toBe(false);
     } finally {
+      setTimeoutSpy.mockRestore();
+      clearTimeoutSpy.mockRestore();
       useWalletStore.setState({ storageUnavailable: undefined });
     }
   });
