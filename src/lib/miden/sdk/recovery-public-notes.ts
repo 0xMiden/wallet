@@ -344,7 +344,8 @@ export async function readRecoverablePublicNotes(
  */
 export async function readGuardianHistoryP2ideNoteFiles(
   candidates: GuardianHistoryP2ideCandidates,
-  accountId: string
+  accountId: string,
+  checkYield?: () => Promise<void>
 ): Promise<Uint8Array[]> {
   if (candidates.fullNotes.length === 0 && candidates.partialPublicNoteIds.length === 0) return [];
   const owner = walletAccountIdToSdk(accountId).toString();
@@ -356,16 +357,26 @@ export async function readGuardianHistoryP2ideNoteFiles(
   const requiredPartialIds = new Set<string>();
   const proofsById = new Map<string, NoteInclusionProof>();
   const partialInputNotesById = new Map<string, InputNote>();
+  let trapped = false;
+  let rpc: RpcClient | undefined;
+  const pendingRpcReads: Promise<unknown>[] = [];
 
   try {
     for (const candidate of candidates.fullNotes) {
       const note = Note.deserialize(candidate.bytes);
-      const id = String(note.id());
-      if (fullById.has(id) || !isOwnP2ide(note)) {
-        note.free?.();
-        continue;
+      let keep = false;
+      try {
+        const id = String(note.id());
+        if (!fullById.has(id) && isOwnP2ide(note)) {
+          fullById.set(id, note);
+          keep = true;
+        }
+      } catch (error) {
+        trapped = error instanceof WebAssembly.RuntimeError;
+        throw error;
+      } finally {
+        if (!keep && !trapped) note.free?.();
       }
-      fullById.set(id, note);
     }
     for (const id of candidates.partialPublicNoteIds) {
       if (!fullById.has(id)) requiredPartialIds.add(id);
@@ -373,31 +384,52 @@ export async function readGuardianHistoryP2ideNoteFiles(
     const allIds = [...fullById.keys(), ...requiredPartialIds];
     if (allIds.length === 0) return [];
 
-    const rpc = new RpcClient(new Endpoint(getEffectiveRpcUrl()));
+    rpc = new RpcClient(new Endpoint(getEffectiveRpcUrl()));
     for (let start = 0; start < allIds.length; start += FETCH_BATCH_SIZE) {
+      if (checkYield) await checkYield();
       const chunkStrings = allIds.slice(start, start + FETCH_BATCH_SIZE);
       const hasPartial = chunkStrings.some(id => requiredPartialIds.has(id));
       // Read string ids before `getNotesById` moves the NoteId handles into Rust.
-      const noteIds = chunkStrings.map(id => NoteId.fromHex(id));
-      let fetchedNotes;
+      const noteIds: NoteId[] = [];
+      let movedIds = false;
       try {
-        fetchedNotes = await withRpcTimeout(() => rpc.getNotesById(noteIds), 'recoveryGuardianHistoryNotes', {
+        for (const id of chunkStrings) noteIds.push(NoteId.fromHex(id));
+        const activeRpc = rpc;
+        const rawRead = activeRpc.getNotesById(noteIds);
+        movedIds = true;
+        pendingRpcReads.push(rawRead);
+        rawRead.catch(() => undefined);
+        const fetchedNotes = await withRpcTimeout(() => rawRead, 'recoveryGuardianHistoryNotes', {
           retries: 0
         });
+        for (const fetched of fetchedNotes) {
+          const id = String(fetched.noteId);
+          if (fullById.has(id) && fetched.inclusionProof && !proofsById.has(id)) {
+            proofsById.set(id, fetched.inclusionProof);
+          } else {
+            fetched.inclusionProof?.free?.();
+          }
+          if (requiredPartialIds.has(id) && !partialInputNotesById.has(id)) {
+            const inputNote = fetched.asInputNote();
+            if (inputNote) {
+              if (String(inputNote.note().id()) === id) {
+                partialInputNotesById.set(id, inputNote);
+              } else {
+                inputNote.free?.();
+              }
+            }
+          }
+        }
       } catch (error) {
+        if (!movedIds && !trapped && !(error instanceof WebAssembly.RuntimeError)) {
+          for (const handle of noteIds) handle.free?.();
+        }
+        if (error instanceof WebAssembly.RuntimeError) {
+          trapped = true;
+          throw error;
+        }
         if (hasPartial) throw error;
         console.warn('[GuardianRecovery] History P2IDE proof lookup failed; importing as Expected:', error);
-        continue;
-      }
-      for (const fetched of fetchedNotes) {
-        const id = String(fetched.noteId);
-        if (fullById.has(id) && fetched.inclusionProof && !proofsById.has(id)) {
-          proofsById.set(id, fetched.inclusionProof);
-        }
-        if (requiredPartialIds.has(id) && !partialInputNotesById.has(id)) {
-          const inputNote = fetched.asInputNote();
-          if (inputNote) partialInputNotesById.set(id, inputNote);
-        }
       }
     }
 
@@ -409,33 +441,56 @@ export async function readGuardianHistoryP2ideNoteFiles(
 
     const noteFiles: Uint8Array[] = [];
     for (const [id, note] of [...fullById.entries()]) {
-      fullById.delete(id);
       const proof = proofsById.get(id);
-      proofsById.delete(id);
+      fullById.delete(id);
+      if (proof) proofsById.delete(id);
       const inputNote = proof ? InputNote.authenticated(note, proof) : InputNote.unauthenticated(note);
       const noteFile = NoteFile.fromInputNote(inputNote);
       try {
         noteFiles.push(noteFile.serialize());
       } finally {
-        noteFile.free?.();
+        if (!trapped) noteFile.free?.();
       }
     }
     for (const [id, inputNote] of [...partialInputNotesById.entries()]) {
+      let own = false;
+      try {
+        own = isOwnP2ide(inputNote.note());
+      } catch (error) {
+        trapped = error instanceof WebAssembly.RuntimeError;
+        throw error;
+      }
       partialInputNotesById.delete(id);
-      if (!isOwnP2ide(inputNote.note())) {
-        inputNote.free?.();
+      if (!own) {
+        if (!trapped) inputNote.free?.();
         continue;
       }
       const noteFile = NoteFile.fromInputNote(inputNote);
       try {
         noteFiles.push(noteFile.serialize());
       } finally {
-        noteFile.free?.();
+        if (!trapped) noteFile.free?.();
       }
     }
     return noteFiles;
+  } catch (error) {
+    if (error instanceof WebAssembly.RuntimeError) trapped = true;
+    throw error;
   } finally {
-    for (const note of fullById.values()) note.free?.();
-    for (const inputNote of partialInputNotesById.values()) inputNote.free?.();
+    if (!trapped) {
+      for (const note of fullById.values()) note.free?.();
+      for (const proof of proofsById.values()) proof.free?.();
+      for (const inputNote of partialInputNotesById.values()) inputNote.free?.();
+      if (rpc) {
+        const rpcToFree = rpc;
+        if (pendingRpcReads.length === 0) {
+          rpcToFree.free?.();
+        } else {
+          void Promise.allSettled(pendingRpcReads).then(() => {
+            if (!trapped) rpcToFree.free?.();
+          });
+        }
+      }
+    }
   }
 }

@@ -511,9 +511,8 @@ class SyntheticHistory {
       this.proofRpcMs += Date.now() - started;
     }
     // Only the filtered reclaimable P2IDE notes enter the WASM lock for NoteFile import.
-    const importedIds = ids.filter(id => id.endsWith('-0') || id.endsWith('-1'));
-    await this.consume(importedIds.length * 5, () => undefined);
-    this.completedNotes.push(...importedIds);
+    await this.consume(ids.length * 5, () => undefined);
+    this.completedNotes.push(...ids);
     this.stamp('t_all_notes_done');
   }
   async commitment() {
@@ -889,8 +888,9 @@ async function finish(backend: Backend, diagnostics: HistoryTestDiagnostics) {
     mockHarness.overlap ? [22, RECORDS] : [RECORDS]
   );
   expect(mockHarness.peakRaw).toBeLessThanOrEqual(6);
+  expect(mockHarness.peakLogical).toBeLessThanOrEqual(6);
   expect(mockHarness.peakWasm).toBe(1);
-  expect(mockHarness.peakConsumers).toBeLessThanOrEqual(6);
+  expect(mockHarness.peakConsumers).toBe(1);
   expect(mockUnexpectedFetch).not.toHaveBeenCalled();
   const local = await transactions.get('synthetic-rich-local');
   expect(local?.extraInputs).toEqual({
@@ -1001,6 +1001,7 @@ it.each(Array.from({ length: SAMPLES }, (_, index) => index + 1))(
       expect(mockHarness.stalledSnapshotReads).toBeGreaterThanOrEqual(1);
       expect(mockHarness.dueAtStallStart).toBeGreaterThan(0);
       expect(sample.firstPersistedMs).toBeLessThanOrEqual(200);
+      // The History view polls every 10,000 ms, so this metric is quantized by that poll and the budget is margin over it.
       expect(sample.firstVisibleMs).toBeLessThanOrEqual(10_500);
       expect(sample.fullCompletionMs).toBeLessThanOrEqual(60_000);
     } finally {

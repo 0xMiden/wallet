@@ -2,6 +2,8 @@
 
 ## 1.19.8 (TBD)
 
+- [FIX][all] Speed up Guardian seed-recovery transaction history imports by bounding concurrent `getDelta` requests per page (`HISTORY_DELTA_CONCURRENCY = 6`), decoding summaries and extracting P2IDE candidates in one pass (without offscreen IPC on extension), fetching P2IDE note bodies and inclusion proofs in batched `getNotesById` calls outside the WASM client lock, and flushing records in bounded Dexie transactions after persisting the head row immediately (#2752).
+
 - [FEAT][all] Support Guardian v0.22.0 delegated proving (`requestGuardianExecution`) when a Guardian reports `execution.enabled` on `GET /status`, relay delegated private P2ID notes from authenticated `NoteFile` bytes, and keep local fallback for non-proving servers and `switch_guardian` proposals.
 - [FEAT][all] Redesign the Send amount step: an outlined recipient pill with its network in a centred header, a large animated amount whose digits rise in and thousands separators slide, an outlined token pill with the available balance, and the 25/50/75/Max shortcuts as the iOS keyboard's own accessory row; the review confirms with Swipe to send and shows the full recipient address in a bubble on tap, its USD estimate is bold, and leaving Send starts the next visit on an empty form.
 - [FEAT][all] Centre the title of the Send and Swap reviews, and outline the back button of every page instead of filling it.

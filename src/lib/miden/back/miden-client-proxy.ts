@@ -2386,27 +2386,30 @@ export const midenClientProxy = {
   },
 
   /**
-   * Decode a Guardian history summary and collect P2IDE candidates in one pass. Runs lock-free in the service worker
-   * when the wallet client lives offscreen; inline builds keep the client lock so traps retire that shared client.
+   * Decode a Guardian history summary and collect P2IDE candidates in one pass. Runs without the client lock on the
+   * extension service worker (where unheld traps still retire any SW singleton); inline builds keep the client lock.
    */
   async decodeGuardianHistoryWithP2ideCandidates(
     encoded: string,
     accountId: string,
     expected?: RecoveryBoundContext
   ): Promise<DecodedGuardianHistory> {
-    if (!USE_OFFSCREEN_CLIENT || !isOffscreenAvailable()) {
-      return withWasmClientLock(async hold => {
-        await prepareRecoveryRead();
-        const bound = bindRecoveryContext(await readGuardianHistoryGeneration(), expected);
-        const decoded = await decodeGuardianSummaryWithCandidates(encoded, accountId, hold);
-        assertRecoveryContext(bound, await readGuardianHistoryGeneration());
-        return decoded;
-      });
-    }
     await prepareRecoveryRead();
-    const bound = bindRecoveryContext(await readGuardianHistoryGeneration(), expected);
-    const decoded = await decodeGuardianSummaryWithCandidates(encoded, accountId);
-    assertRecoveryContext(bound, await readGuardianHistoryGeneration());
+    let bound: RecoveryBoundContext;
+    if (expected) {
+      assertRecoveryContext(expected, await readExistingGuardianHistoryGeneration());
+      bound = expected;
+    } else {
+      bound = bindRecoveryContext(await readGuardianHistoryGeneration());
+    }
+    const decoded =
+      !USE_OFFSCREEN_CLIENT || !isOffscreenAvailable()
+        ? await withWasmClientLock(async hold => {
+            assertWasmHoldCurrent(hold, 'decoding Guardian history summary', 'before decoding');
+            return decodeGuardianSummaryWithCandidates(encoded, accountId, hold);
+          })
+        : await decodeGuardianSummaryWithCandidates(encoded, accountId);
+    assertRecoveryContext(bound, await readExistingGuardianHistoryGeneration());
     return decoded;
   },
 
@@ -2417,15 +2420,24 @@ export const midenClientProxy = {
   async importGuardianHistoryP2ideNoteCandidates(
     candidates: GuardianHistoryP2ideCandidates,
     accountId: string,
-    expected?: RecoveryBoundContext
+    expected?: RecoveryBoundContext,
+    checkYield?: () => Promise<void>
   ): Promise<void> {
     if (candidates.fullNotes.length === 0 && candidates.partialPublicNoteIds.length === 0) return;
     await prepareRecoveryRead();
-    const bound = bindRecoveryContext(await readGuardianHistoryGeneration(), expected);
-    const noteFiles = await readGuardianHistoryP2ideNoteFiles(candidates, accountId);
-    assertRecoveryContext(bound, await readGuardianHistoryGeneration());
+    let bound: RecoveryBoundContext;
+    if (expected) {
+      assertRecoveryContext(expected, await readExistingGuardianHistoryGeneration());
+      bound = expected;
+    } else {
+      bound = bindRecoveryContext(await readGuardianHistoryGeneration());
+    }
+    if (checkYield) await checkYield();
+    const noteFiles = await readGuardianHistoryP2ideNoteFiles(candidates, accountId, checkYield);
+    assertRecoveryContext(bound, await readExistingGuardianHistoryGeneration());
     const batchSize = 50;
     for (let start = 0; start < noteFiles.length; start += batchSize) {
+      if (checkYield) await checkYield();
       const batch = noteFiles.slice(start, start + batchSize);
       const imports = await this.importRecoveryNoteFiles(batch, bound);
       if (imports.failures > 0) throw new Error('Could not import a recovered P2IDE note');

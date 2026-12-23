@@ -609,11 +609,64 @@ describe('MidenClientProxy — flag routing', () => {
     expect(fakeChrome.runtime.sendMessage).not.toHaveBeenCalled();
   });
 
-  it('decodes history entries under withWasmClientLock when running inline', async () => {
+  it('decodes history entries under withWasmClientLock only after preparing and binding outside the lock', async () => {
     const { midenClientProxy } = await loadProxy(false);
-    await midenClientProxy.decodeGuardianHistoryWithP2ideCandidates('encoded-1', 'account');
+    let releasePrep!: (wasm: object) => void;
+    G.__px.getWasmOrThrow.mockReturnValueOnce(
+      new Promise(resolve => {
+        releasePrep = resolve;
+      })
+    );
+    const pending = midenClientProxy.decodeGuardianHistoryWithP2ideCandidates('encoded-1', 'account');
+    await flush();
+    expect(G.__px.withWasmClientLock).not.toHaveBeenCalled();
+    releasePrep({});
+    await pending;
     expect(G.__px.withWasmClientLock).toHaveBeenCalledTimes(1);
     expect(G.__px.decodeGuardianSummaryWithCandidates).toHaveBeenCalledWith('encoded-1', 'account', G.__px.inlineHold);
+  });
+
+  it('rejects post-wipe bound checks without minting a new generation key', async () => {
+    const { midenClientProxy } = await loadProxy(true);
+    const history = await import('lib/miden/guardian/history-storage');
+    const endpoints = await import('lib/miden-chain/effective-endpoints');
+    const bound = {
+      generation: await history.readGuardianHistoryGeneration(),
+      endpoints: endpoints.getEndpointState()
+    };
+    const { putToStorage, fetchFromStorage } = await import('lib/miden/front/storage');
+    G.__px.decodeGuardianSummaryWithCandidates.mockImplementationOnce(async () => {
+      await putToStorage('guardian_history_generation_v1', null);
+      return {
+        summary: { accountId: 'account', inputNotes: [], outputNotes: [] },
+        p2ideCandidates: { fullNotes: [], partialPublicNoteIds: [] }
+      };
+    });
+    await expect(
+      midenClientProxy.decodeGuardianHistoryWithP2ideCandidates('encoded-1', 'account', bound)
+    ).rejects.toMatchObject({ name: 'RecoveryContextReplacedError' });
+    expect(await fetchFromStorage('guardian_history_generation_v1')).toBeNull();
+  });
+
+  it('checks yield between 50-note P2IDE import batches', async () => {
+    const { midenClientProxy } = await loadProxy(false);
+    const noteFiles = Array.from({ length: 65 }, (_, i) => new Uint8Array([i]));
+    G.__px.readGuardianHistoryP2ideNoteFiles.mockResolvedValueOnce(noteFiles);
+    G.__px.inlineImportRecoveryNoteFiles.mockResolvedValueOnce({ imported: 50, failures: 0 });
+    let calls = 0;
+    const checkYield = jest.fn(async () => {
+      // Call 1: before proof read; call 2: before batch 1; call 3: before batch 2.
+      if (++calls === 3) throw new Error('yielded');
+    });
+    await expect(
+      midenClientProxy.importGuardianHistoryP2ideNoteCandidates(
+        { fullNotes: [{ id: 'n1', bytes: new Uint8Array([1]) }], partialPublicNoteIds: [] },
+        'account',
+        undefined,
+        checkYield
+      )
+    ).rejects.toThrow('yielded');
+    expect(G.__px.inlineImportRecoveryNoteFiles).toHaveBeenCalledTimes(1);
   });
 
   it('aborts history decode with RecoveryContextReplacedError when endpoints change during preparation', async () => {

@@ -35,7 +35,7 @@ import {
   reconcileRecoveredSwaps,
   sameNonemptyNotes
 } from '../guardian/history';
-import { GuardianHistoryFeeUnavailableError } from '../guardian/history-errors';
+import { GuardianHistoryFeeUnavailableError, isRecoveryContextReplacedError } from '../guardian/history-errors';
 import {
   readGuardianHistoryGeneration,
   readGuardianHistoryState,
@@ -48,9 +48,6 @@ import { isWasmClientPoisonedError } from '../sdk/wasm-client-poison';
 import { currentGuardianWriteGeneration } from '../sync-backoff';
 
 class HistoryInterrupted extends Error {}
-
-const isRecoveryContextReplacedError = (error: unknown) =>
-  error instanceof Error && error.name === 'RecoveryContextReplacedError';
 
 export const HISTORY_DELTA_CONCURRENCY = 6;
 export const HISTORY_WRITE_BATCH_SIZE = 20;
@@ -598,8 +595,8 @@ export async function recoverGuardianHistory(account: WalletAccount, context: Gu
           // Flush the first record immediately so recent history shows while the rest imports, then batch subsequent
           // records in bounded transactions. The checkpoint moves only after every note of the page is imported, so a
           // replay of an interrupted page finds saved rows by id and imports the notes again.
-          const flushRecords = async (reconcile = false) => {
-            if (pendingRecords.length === 0 && !(reconcile && loaded.rows)) return;
+          const flushRecords = async (reconcile = false): Promise<number> => {
+            if (pendingRecords.length === 0 && !(reconcile && loaded.rows)) return 0;
             const batch = pendingRecords;
             pendingRecords = [];
             if (batch.length > 0) {
@@ -699,46 +696,40 @@ export async function recoverGuardianHistory(account: WalletAccount, context: Gu
               }
               return inserted;
             });
-            added += batchAdded;
-            restored += batchAdded;
             if (reconcile && loaded.rows) reconciled = true;
+            return batchAdded;
           };
-          // Keep up to HISTORY_DELTA_CONCURRENCY delta requests in flight within this page while decoding newest-first.
+          // Keep up to HISTORY_DELTA_CONCURRENCY delta requests in flight and buffered within this page while decoding
+          // newest-first. Any rejection halts further prefetching and retries for the abandoned page.
+          const prefetched = new Map<number, ReturnType<typeof requestDelta>>();
+          let nextPrefetch = 0;
+          let stopPrefetch = false;
+          const checkPrefetch = async () => {
+            if (stopPrefetch) throw new HistoryInterrupted();
+            await checkCheap();
+          };
           const requestDelta = (entry: HistoryEntry) => {
             const request = historyRequest(
               session => guardian.getDelta(guardianAccountId, entry.nonce).then(delta => ({ delta, session })),
-              checkCheap
+              checkPrefetch
             );
             // An abandoned request must not surface as an unhandled rejection; the loop rethrows it when awaited.
-            request.catch(() => undefined);
+            request.catch(() => {
+              stopPrefetch = true;
+            });
             return request;
           };
-          const prefetched = new Map<number, ReturnType<typeof requestDelta>>();
-          let activeDeltas = 0;
-          let nextPrefetch = 0;
-          let stopPrefetch = false;
-          const fillDeltaWindow = () => {
-            while (!stopPrefetch && nextPrefetch < page.entries.length && activeDeltas < HISTORY_DELTA_CONCURRENCY) {
+          const fillDeltaWindow = (currentPosition: number) => {
+            const limit = Math.min(page.entries.length, currentPosition + HISTORY_DELTA_CONCURRENCY);
+            while (!stopPrefetch && nextPrefetch < limit) {
               const index = nextPrefetch++;
-              activeDeltas++;
-              const request = requestDelta(page.entries[index]!);
-              prefetched.set(index, request);
-              void request.then(
-                () => {
-                  activeDeltas--;
-                  fillDeltaWindow();
-                },
-                () => {
-                  activeDeltas--;
-                  if (!stopPrefetch) fillDeltaWindow();
-                }
-              );
+              prefetched.set(index, requestDelta(page.entries[index]!));
             }
           };
           try {
             for (const [position, entry] of page.entries.entries()) {
               await check();
-              fillDeltaWindow();
+              fillDeltaWindow(position);
               const pending = prefetched.get(position)!;
               prefetched.delete(position);
               const answer = await pending;
@@ -777,17 +768,24 @@ export async function recoverGuardianHistory(account: WalletAccount, context: Gu
               record.recoveredBadgeNetwork = provenBadgeNetwork() ?? '';
               pendingRecords.push(record);
               if (position === 0) {
-                await flushRecords(page.entries.length === 1);
+                const inserted = await flushRecords(page.entries.length === 1);
+                added += inserted;
+                restored += inserted;
               } else if (pendingRecords.length >= HISTORY_WRITE_BATCH_SIZE) {
-                await flushRecords();
+                const inserted = await flushRecords();
+                added += inserted;
+                restored += inserted;
               }
             }
           } finally {
             stopPrefetch = true;
+            prefetched.clear();
           }
           await checkCheap();
           if (pendingRecords.length > 0 || (!reconciled && loaded.rows)) {
-            await flushRecords(true);
+            const inserted = await flushRecords(true);
+            added += inserted;
+            restored += inserted;
           }
           if (pageFullP2ideNotes.size > 0 || pagePartialPublicNoteIds.size > 0) {
             await checkCheap();
@@ -798,7 +796,8 @@ export async function recoverGuardianHistory(account: WalletAccount, context: Gu
                   partialPublicNoteIds: [...pagePartialPublicNoteIds]
                 },
                 account.publicKey,
-                recoveryBound
+                recoveryBound,
+                checkCheap
               )
               .catch((error: unknown) => {
                 if (isRecoveryContextReplacedError(error)) throw new HistoryInterrupted();

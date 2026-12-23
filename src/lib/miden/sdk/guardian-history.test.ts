@@ -596,10 +596,10 @@ describe('decodeGuardianSummaryWithCandidates', () => {
     expect(mockFree).toHaveBeenCalledTimes(1);
   });
 
-  it('retires the client when a trap occurs with a hold and skips retire when called lock-free', async () => {
-    const trap = new WebAssembly.RuntimeError('unreachable');
-    mockInputNotesError = trap;
-    const before = await getMidenClient();
+  it('retires the client when a trap occurs with a hold or without a hold', async () => {
+    const firstTrap = new WebAssembly.RuntimeError('unreachable');
+    mockInputNotesError = firstTrap;
+    const beforeUnheld = await getMidenClient();
     const listener = jest.fn();
     const unsubscribe = onWasmClientPoisoned(listener);
     try {
@@ -608,17 +608,48 @@ describe('decodeGuardianSummaryWithCandidates', () => {
       );
       expect(lockFreeError).toBeInstanceOf(GuardianHistoryDataError);
       expect(mockClientMarkPoisoned).not.toHaveBeenCalled();
+      expect(mockClientFree).toHaveBeenCalledTimes(1);
+      expect(listener).toHaveBeenCalledTimes(1);
+      expect((await getMidenClient()) === beforeUnheld).toBe(false);
 
+      const secondTrap = new WebAssembly.RuntimeError('unreachable');
+      mockInputNotesError = secondTrap;
+      const beforeHeld = await getMidenClient();
       const heldError = await withWasmClientLock(hold =>
         decodeGuardianSummaryWithCandidates('summary', 'account', hold).catch((reason: unknown) => reason)
       );
       expect(heldError).toBeInstanceOf(GuardianHistoryDataError);
       expect(mockClientMarkPoisoned).toHaveBeenCalledTimes(1);
-      expect(listener).toHaveBeenCalledTimes(1);
+      expect(listener).toHaveBeenCalledTimes(2);
       await new Promise(resolve => setTimeout(resolve, 0));
+      expect((await getMidenClient()) === beforeHeld).toBe(false);
+    } finally {
+      unsubscribe();
+    }
+  });
+
+  it('retires the client when fee metadata lookup traps without a hold', async () => {
+    const trap = new WebAssembly.RuntimeError('unreachable');
+    jest.mocked(getNativeAssetId).mockRejectedValueOnce(trap);
+    const before = await getMidenClient();
+    const listener = jest.fn();
+    const unsubscribe = onWasmClientPoisoned(listener);
+    try {
+      await expect(decodeGuardianSummaryWithCandidates('summary', 'account')).rejects.toBe(trap);
+      expect(mockClientMarkPoisoned).not.toHaveBeenCalled();
+      expect(mockClientFree).toHaveBeenCalledTimes(1);
       expect((await getMidenClient()) === before).toBe(false);
     } finally {
       unsubscribe();
     }
+  });
+
+  it('rejects with WasmClientPoisonedError if a hold is lost during fee metadata lookup', async () => {
+    const staleHold = {} as Parameters<typeof decodeGuardianSummaryWithCandidates>[2];
+    const error = await decodeGuardianSummaryWithCandidates('summary', 'account', staleHold).catch(
+      (reason: unknown) => reason
+    );
+    expect(error).toBeInstanceOf(WasmClientPoisonedError);
+    expect(mockFree).not.toHaveBeenCalled();
   });
 });

@@ -10,6 +10,7 @@ import {
   reportGuardianNoteRecoveryProgress
 } from 'lib/guardian-note-recovery-progress';
 import { findOwnSignerCommitment, resolveGuardianEndpoint } from 'lib/miden/guardian/account';
+import { isRecoveryContextReplacedError } from 'lib/miden/guardian/history-errors';
 import { readGuardianHistoryGeneration } from 'lib/miden/guardian/history-storage';
 import { registerGuardianOrigin } from 'lib/miden/guardian/native-http';
 import { WalletSigner } from 'lib/miden/guardian/signer';
@@ -114,15 +115,6 @@ function isAbortedOp(error: unknown): boolean {
 }
 
 /** The proxy's context error, matched by name so this module does not import the class. */
-function isRecoveryContextReplaced(error: unknown): boolean {
-  if (typeof error !== 'object' || error === null) return false;
-  try {
-    return Reflect.get(error, 'name') === 'RecoveryContextReplacedError';
-  } catch {
-    return false;
-  }
-}
-
 function recoveryContextReplaced(): Error {
   const error = new Error('recovery context replaced');
   error.name = 'RecoveryContextReplacedError';
@@ -784,7 +776,7 @@ export async function recoverPendingNotes(
               );
               return result;
             }
-            if (isRecoveryContextReplaced(error)) {
+            if (isRecoveryContextReplacedError(error)) {
               if (endpointChanged(fence)) {
                 result.deferred = true;
                 result.sourceFailures = 0;
@@ -824,7 +816,7 @@ export async function recoverPendingNotes(
           result.sourceFailures = 0;
           return result;
         }
-        if (isRecoveryContextReplaced(error)) {
+        if (isRecoveryContextReplacedError(error)) {
           result.sourceFailures++;
           return result;
         }

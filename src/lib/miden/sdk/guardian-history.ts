@@ -17,7 +17,12 @@ import {
 import { b64ToU8 } from 'lib/shared/helpers';
 
 import { getBech32AddressFromAccountId, walletAccountIdToSdk } from './helpers';
-import { retireWasmClientForCaughtTrap, type WasmLockHold } from './miden-client';
+import {
+  assertWasmHoldCurrent,
+  retireWasmClientForCaughtTrap,
+  retireWasmClientForUnheldTrap,
+  type WasmLockHold
+} from './miden-client';
 import { isWasmClientPoisonedError } from './wasm-client-poison';
 import {
   GuardianHistoryDataError,
@@ -123,13 +128,16 @@ function swapDetails(note: Note): GuardianHistoryNote['swap'] {
 
 function retiredOnTrap(cause: unknown, hold: WasmLockHold | undefined): boolean {
   const trapped = cause instanceof WebAssembly.RuntimeError;
-  if (trapped && hold) retireWasmClientForCaughtTrap(hold, cause);
+  if (trapped) {
+    if (hold) retireWasmClientForCaughtTrap(hold, cause);
+    else retireWasmClientForUnheldTrap(cause);
+  }
   return trapped;
 }
 
 // An eviction is a fault of the module, not a verdict on the operator's bytes, so it passes through. A trap on those
-// bytes is the operator's: when a hold is present it retires the client before the bytes are charged; on a lock-free
-// realm with no client inside the call there is nothing to retire.
+// bytes is the operator's: when a hold is present it retires that hold's client; without a hold it uses unheld trap
+// retirement because the extension service worker still hosts a MidenClient singleton for some operations.
 function summaryDataError(message: string, cause: unknown, hold: WasmLockHold | undefined): unknown {
   if (isWasmClientPoisonedError(cause)) return cause;
   retiredOnTrap(cause, hold);
@@ -158,8 +166,8 @@ export async function decodeGuardianSummary(encoded: string, hold: WasmLockHold)
   return (await decodeSummaryInternal(encoded, hold)).summary;
 }
 
-// Decodes a summary and collects reclaimable P2IDE candidates in one pass. Pass `hold` when sharing a realm with
-// MidenClient so traps retire that client; omit it only in an isolated lock-free realm (extension service worker).
+// Decodes a summary and collects reclaimable P2IDE candidates in one pass. Pass `hold` when sharing a realm lock;
+// omitting `hold` uses unheld trap retirement so any MidenClient singleton in the service worker still retires on trap.
 export async function decodeGuardianSummaryWithCandidates(
   encoded: string,
   accountId: string,
@@ -184,9 +192,14 @@ async function decodeSummaryInternal(
     await getNativeAssetId();
     fee = await getVerificationBaseFee();
   } catch (cause) {
-    if (cause instanceof WebAssembly.RuntimeError || isWasmClientPoisonedError(cause)) throw cause;
+    if (cause instanceof WebAssembly.RuntimeError) {
+      retiredOnTrap(cause, hold);
+      throw cause;
+    }
+    if (isWasmClientPoisonedError(cause)) throw cause;
     throw new GuardianHistoryFeeLookupError({ cause });
   }
+  if (hold) assertWasmHoldCurrent(hold, 'decoding Guardian history summary', 'after loading fee metadata');
   if (fee === null) {
     // Only the chain's own answer is terminal; a failed lookup is retried with the other sources.
     if (isVerificationBaseFeeKnownAbsent()) throw new GuardianHistoryFeeUnavailableError();

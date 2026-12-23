@@ -214,7 +214,8 @@ it('imports sent P2IDE notes before completing a history page', async () => {
   expect(midenClientProxy.importGuardianHistoryP2ideNoteCandidates).toHaveBeenCalledWith(
     { fullNotes: [], partialPublicNoteIds: ['note-2'] },
     account.publicKey,
-    expect.objectContaining({ generation: await storedGeneration() })
+    expect.objectContaining({ generation: await storedGeneration() }),
+    expect.any(Function)
   );
 });
 
@@ -865,7 +866,7 @@ function startRun(context: Partial<Parameters<typeof recoverGuardianHistory>[1]>
   return { state, events, done };
 }
 
-it('publishes the page head while its batched P2IDE import is pending', async () => {
+it('keeps the page head published and checkpoint unadvanced while its batched P2IDE import is pending', async () => {
   fakeTimers();
   const batchImport = held();
   const completedNotes: string[] = [];
@@ -3254,7 +3255,7 @@ describe('endpoint override reloads', () => {
 });
 
 describe('throughput batching and concurrency (#2752)', () => {
-  it('bounds concurrent getDelta requests to 6 while decoding newest-first', async () => {
+  it('bounds concurrent getDelta lookahead to 6 while decoding newest-first', async () => {
     fakeTimers();
     const entries = Array.from({ length: 15 }, (_, i) => entry(15 - i));
     const client = source('https://one', [{ entries }]);
@@ -3287,11 +3288,18 @@ describe('throughput batching and concurrency (#2752)', () => {
       await until(() => resolvers.size === 6);
       expect(peak).toBe(6);
       expect([...resolvers.keys()]).toEqual([15, 14, 13, 12, 11, 10]);
-      // Complete nonce 10 first: nonce 15 is still pending, so decode must wait for 15.
-      resolvers.get(10)!();
-      await until(() => resolvers.has(9));
+      // Completing nonces 14..10 while head nonce 15 is stalled must NOT prefetch nonce 9 (backpressure cap = 6).
+      for (const n of [14, 13, 12, 11, 10]) {
+        resolvers.get(n)!();
+        resolvers.delete(n);
+      }
+      for (let i = 0; i < 5; i++) await jest.advanceTimersByTimeAsync(0);
+      expect(resolvers.has(9)).toBe(false);
       expect(decoded).toEqual([]);
-      expect(peak).toBeLessThanOrEqual(6);
+      // Once head nonce 15 completes, lookahead advances.
+      resolvers.get(15)!();
+      resolvers.delete(15);
+      await until(() => resolvers.has(9));
       while (decoded.length < 15 || !pass.state.resolved) {
         for (const [nonce, resolve] of [...resolvers.entries()]) {
           resolvers.delete(nonce);
@@ -3310,33 +3318,70 @@ describe('throughput batching and concurrency (#2752)', () => {
     }
   });
 
+  it('stops prefetching remaining entries after a sibling rejection and cancels abandoned retries', async () => {
+    const entries = Array.from({ length: 12 }, (_, i) => entry(12 - i));
+    const client = source('https://one', [{ entries }]);
+    source('https://two', []);
+    const calls = new Map<number, number>();
+    let releaseHead!: () => void;
+    jest.spyOn(client, 'getDelta').mockImplementation(async (_account, nonce) => {
+      calls.set(nonce, (calls.get(nonce) ?? 0) + 1);
+      if (nonce === 12) {
+        await new Promise<void>(resolve => {
+          releaseHead = resolve;
+        });
+        return delta(12);
+      }
+      if (nonce === 11) {
+        const err = new GuardianHttpError(404, 'Not Found', '');
+        setTimeout(() => releaseHead(), 10);
+        throw err;
+      }
+      if (nonce === 10) {
+        await new Promise<void>(resolve => setTimeout(resolve, 5));
+        throw new GuardianHttpError(503, 'Unavailable', 'network');
+      }
+      return delta(nonce);
+    });
+    const result = await run();
+    expect(result.sourceFailures).toBe(1);
+    expect([...calls.keys()].every(nonce => nonce >= 7)).toBe(true);
+    expect(calls.get(10)).toBe(1);
+  });
+
   it('cancels prefetched getDelta work cleanly without unhandled rejections on yield', async () => {
     const entries = Array.from({ length: 10 }, (_, i) => entry(10 - i));
     const client = source('https://one', [{ entries }]);
     source('https://two', []);
+    const requested: number[] = [];
     jest.spyOn(client, 'getDelta').mockImplementation(async (_account, nonce) => {
+      requested.push(nonce);
       if (nonce === 10) {
         shouldYield.mockResolvedValue('wallet locked');
-        throw new GuardianHttpError(503, 'Unavailable', 'network');
       }
       throw new GuardianHttpError(503, 'Unavailable', 'network');
     });
     const result = await run();
     expect(result.deferred).toBe(true);
     expect(await operatorCheckpoint('https://one')).toBeUndefined();
+    expect(requested.every(nonce => nonce >= 5)).toBe(true);
   });
 
-  it('attributes failed getDelta session accurately when an earlier entry succeeds in a later session', async () => {
+  it('attributes failed getDelta session accurately when an earlier entry retries into a later session', async () => {
     const client = source('https://two', [{ entries: [entry(3), entry(2)] }]);
+    let attempts3 = 0;
     let releaseThree!: () => void;
     jest.spyOn(client, 'getDelta').mockImplementation(async (_account, nonce) => {
       if (nonce === 3) {
-        await new Promise<void>(resolve => {
-          releaseThree = resolve;
-        });
+        if (attempts3++ === 0) {
+          await new Promise<void>(resolve => {
+            releaseThree = resolve;
+          });
+          throw new GuardianHttpError(503, 'Unavailable', 'network');
+        }
         return delta(3);
       }
-      // Nonce 2 fails in the session before forgetUnsupportedHistorySources.
+      // Nonce 2 fails in session 0 before forgetUnsupportedHistorySources bumps to session 1.
       forgetUnsupportedHistorySources();
       releaseThree();
       throw new GuardianHttpError(404, 'Not Found', '');
@@ -3372,13 +3417,13 @@ describe('throughput batching and concurrency (#2752)', () => {
         partialPublicNoteIds: ['partial-only']
       },
       account.publicKey,
-      expect.objectContaining({ generation: await storedGeneration() })
+      expect.objectContaining({ generation: await storedGeneration() }),
+      expect.any(Function)
     );
   });
 
-  it('defers cleanly when RecoveryContextReplacedError is raised during decode or P2IDE import', async () => {
-    const replaced = new Error('recovery context replaced');
-    replaced.name = 'RecoveryContextReplacedError';
+  it('defers cleanly when a cross-realm RecoveryContextReplacedError is raised during decode or P2IDE import', async () => {
+    const replaced = { name: 'RecoveryContextReplacedError', message: 'recovery context replaced' };
     jest.mocked(midenClientProxy.decodeGuardianHistoryWithP2ideCandidates).mockRejectedValueOnce(replaced);
     const first = await run();
     expect(first).toMatchObject({ deferred: true, sourceFailures: 0 });
@@ -3392,22 +3437,27 @@ describe('throughput batching and concurrency (#2752)', () => {
     expect(await operatorCheckpoint('https://one')).toBeUndefined();
   });
 
-  it('flushes the first record immediately and batches subsequent records in bounded transactions', async () => {
+  it('flushes the first record immediately and batches subsequent records in exact bounded transactions', async () => {
     const entries = Array.from({ length: 50 }, (_, i) => entry(50 - i));
     source('https://one', [{ entries }]);
     source('https://two', []);
-    jest.mocked(midenClientProxy.decodeGuardianHistoryWithP2ideCandidates).mockImplementation(async () => ({
-      summary: { accountId: 'account', inputNotes: [], outputNotes: [] },
-      p2ideCandidates: { fullNotes: [], partialPublicNoteIds: [] }
-    }));
+    let countBeforeSecondDecode = -1;
+    jest.mocked(midenClientProxy.decodeGuardianHistoryWithP2ideCandidates).mockImplementation(async encoded => {
+      if (encoded === '49') countBeforeSecondDecode = await transactions.count();
+      return {
+        summary: { accountId: 'account', inputNotes: [], outputNotes: [] },
+        p2ideCandidates: { fullNotes: [], partialPublicNoteIds: [] }
+      };
+    });
     const dbRef = (await import('../repo')).db;
     const txSpy = jest.spyOn(dbRef, 'transaction');
     try {
       const result = await run();
       expect(result).toEqual({ deferred: false, sourceFailures: 0, restored: 50, deferredSources: 0 });
+      expect(countBeforeSecondDecode).toBe(1);
       expect(await transactions.count()).toBe(50);
       // 1 immediate head commit + ceil(49 / 20) = 3 batch commits (reconcile folded into the last).
-      expect(txSpy.mock.calls.length).toBeLessThanOrEqual(5);
+      expect(txSpy.mock.calls.length).toBe(4);
     } finally {
       txSpy.mockRestore();
     }
