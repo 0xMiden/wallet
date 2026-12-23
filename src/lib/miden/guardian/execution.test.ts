@@ -1176,9 +1176,23 @@ describe('MultisigService.executeViaGuardian', () => {
     expect(events).toEqual(['before', 'execute']);
     expect(onExecuteNotSubmitted).not.toHaveBeenCalled();
 
-    // Failing onBeforeExecute prevents executeDeltaProposal from running and discards pre-recorded pending tx.
+    // Failing onBeforeExecute prevents executeDeltaProposal from running, unwraps SDK in-doubt wrapper,
+    // skips waitForGuardianExecution, and discards pre-recorded pending tx.
     const crossingErr = new Error('storage full');
-    const failingBefore = makeService();
+    const failingBefore = makeService({
+      requestGuardianExecution: jest.fn(async () => {
+        try {
+          await failingBefore.guardianClient.executeDeltaProposal('0xacc', '0xabc');
+        } catch (err) {
+          throw new GuardianExecutionInDoubtError({
+            proposalId: '0xabc',
+            pendingTransactionId: '0xpending-before',
+            cause: err
+          });
+        }
+        return { proposalId: '0xabc', state: 'queued', attempt: 1 };
+      })
+    });
     await expect(
       failingBefore.service.executeViaGuardian(makeProposal('p2id'), {
         onBeforeExecute: async () => {
@@ -1188,6 +1202,7 @@ describe('MultisigService.executeViaGuardian', () => {
       })
     ).rejects.toBe(crossingErr);
     expect(failingBefore.guardianClient.executeDeltaProposal).not.toHaveBeenCalled();
+    expect(failingBefore.multisig.waitForGuardianExecution).not.toHaveBeenCalled();
     expect(failingBefore.multisig.discardPendingExecution).toHaveBeenCalledWith('0xabc');
     expect(onExecuteNotSubmitted).not.toHaveBeenCalled();
 

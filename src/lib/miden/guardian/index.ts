@@ -1745,6 +1745,21 @@ export class MultisigService {
         }
         throw error;
       }
+      if (!executionRequested && preExecuteFailed) {
+        const cause = isGuardianExecutionInDoubt(error) ? error.cause : error;
+        await retractCrossingOnce();
+        if (!isWasmTrap(cause) && !isKilledPipeline(cause) && this.boundClientGeneration === wasmClientGeneration()) {
+          await this.discardPendingExecution(proposalId).catch(discardError => {
+            retireTrapForCurrentContext(discardError);
+            console.warn(
+              `[Guardian] Failed to discard pending execution after pre-execute failure for ${proposalId}`,
+              discardError
+            );
+            return false;
+          });
+        }
+        throw cause;
+      }
       if (isGuardianExecutionInDoubt(error)) {
         pendingTransactionId = error.pendingTransactionId;
         inDoubtError = error;

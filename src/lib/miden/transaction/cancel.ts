@@ -857,7 +857,7 @@ export const markTransactionUnconfirmed = async (
         if (
           entry &&
           entry.submitContext === undefined &&
-          (transactionId === undefined || entry.transactionId === transactionId)
+          (resolvedTransactionId === undefined || entry.transactionId === resolvedTransactionId)
         ) {
           const context = captureSubmitContext(
             error,
@@ -882,7 +882,7 @@ export const markTransactionUnconfirmed = async (
         context &&
         matching[0] !== undefined &&
         matching[0].submitContext === undefined &&
-        (transactionId === undefined || matching[0].transactionId === transactionId)
+        (resolvedTransactionId === undefined || matching[0].transactionId === resolvedTransactionId)
       ) {
         matching[0].submitContext = context;
       }

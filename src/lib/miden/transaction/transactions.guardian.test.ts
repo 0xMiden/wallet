@@ -3239,6 +3239,7 @@ describe('generateTransaction - Guardian routing', () => {
 
     const row = txStore.find(t => t.id === txId);
     expect(row?.relayNoteIds).toEqual(['0xp2idnote']);
+    expect(row?.relayRecipientId).toBe('recipient');
     expect(row?.relayAckedNoteIds).toEqual(['0xp2idnote']);
     expect(row?.noteDelivery).toBe('relayed');
   });
@@ -3305,6 +3306,7 @@ describe('generateTransaction - Guardian routing', () => {
     const row = txStore.find(t => t.id === txId);
     expect(row?.outputNoteIds).toEqual(['0xrecovered']);
     expect(row?.relayNoteIds).toEqual(['0xrecovered']);
+    expect(row?.relayRecipientId).toBe('recipient');
     expect(row?.relayAckedNoteIds).toEqual(['0xrecovered']);
     expect(row?.noteDelivery).toBe('relayed');
   });

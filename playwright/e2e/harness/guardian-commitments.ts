@@ -88,6 +88,7 @@ export function createGuardianCommitmentLedger(): GuardianCommitmentLedger {
   const accounts = new Map<string, AccountCommitmentEntry>();
   const committedProposalIds = new Set<string>();
   const failedProposalIds = new Set<string>();
+  const proposalAttempt = new Map<string, number>();
   let deltaPushes = 0;
   let stateReads = 0;
   const getOrCreate = (accountId: string): AccountCommitmentEntry => {
@@ -111,13 +112,23 @@ export function createGuardianCommitmentLedger(): GuardianCommitmentLedger {
         const entry = getOrCreate(accountId);
         entry.observedExecution = true;
         const proposalId = hexField(body, 'proposal_id');
+        const attempt = numberField(body, 'attempt');
+        if (proposalId !== undefined && attempt !== undefined) {
+          const prev = proposalAttempt.get(proposalId);
+          if (prev !== undefined && attempt < prev) return;
+          if (prev === undefined || attempt > prev) {
+            proposalAttempt.set(proposalId, attempt);
+            failedProposalIds.delete(proposalId);
+          }
+        }
         if (state === 'pending' || state === 'proving' || state === 'submitted') {
-          if (proposalId !== undefined && !committedProposalIds.has(proposalId)) {
+          if (proposalId !== undefined && !committedProposalIds.has(proposalId) && !failedProposalIds.has(proposalId)) {
             entry.pendingExecutions.add(proposalId);
           }
         } else if (state === 'committed') {
           if (proposalId !== undefined) {
             entry.pendingExecutions.delete(proposalId);
+            failedProposalIds.delete(proposalId);
             committedProposalIds.add(proposalId);
           }
           const deltaNonce = numberField(body, 'delta_nonce');

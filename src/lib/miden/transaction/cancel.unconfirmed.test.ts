@@ -320,5 +320,27 @@ describe('persisted offscreen deadline evidence (#2203)', () => {
     await Repo.transactions.put(alreadyCancelled);
     await cancelTransactionAfterPipelineStopped(alreadyCancelled, nonPoisonInDoubt);
     expect((await read())?.cancelledInFlightAt).toBeUndefined();
+
+    // Do not attach submitContext when existing evidence carries a different transactionId.
+    await Repo.transactions.clear();
+    const mismatched = generating({
+      submitEvidence: [
+        {
+          attemptId: 'a1',
+          capturedAt: 1000,
+          source: 'stage',
+          transactionId: `0x${'cd'.repeat(32)}`
+        }
+      ]
+    });
+    await Repo.transactions.put(mismatched);
+    const conflictingInDoubt = new GuardianExecutionInDoubtError({
+      proposalId: '0xconflict',
+      pendingTransactionId: `0x${'ef'.repeat(32)}`,
+      cause: new Error('timed out')
+    });
+    await markTransactionUnconfirmed(mismatched, conflictingInDoubt);
+    const afterMismatch = await read();
+    expect(afterMismatch?.submitEvidence?.[0]?.submitContext).toBeUndefined();
   });
 });

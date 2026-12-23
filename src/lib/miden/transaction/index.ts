@@ -6420,7 +6420,9 @@ const generateGuardianTransaction = async (
         const effectiveOutputNoteIds = () =>
           executed.outputNoteIds.length > 0 ? executed.outputNoteIds : noteId ? [noteId] : [];
         const relayScopeFields = () =>
-          noteId && executed.outputNoteIds.length !== 1 ? { relayNoteIds: [noteId] } : {};
+          noteId && executed.outputNoteIds.length !== 1
+            ? { relayNoteIds: [noteId], relayRecipientId: sendTx.secondaryAccountId }
+            : {};
         if (isPrivateSend && (noteId || delegatedOutputNotes !== undefined)) {
           try {
             await recordNoteDelivery(sendTx.id, 'pending', {
@@ -6576,10 +6578,17 @@ const generateGuardianTransaction = async (
           ...(txId ? { transactionId: txId } : {}),
           completedAt: Math.floor(Date.now() / 1000)
         });
-        if (proposalMetadata.adoptableNotes?.length) {
-          await adoptBridgeDeliveries(transaction.id, proposalMetadata.adoptableNotes);
-        } else {
-          await adoptLandedConsume(transaction.id);
+        try {
+          if (proposalMetadata.adoptableNotes?.length) {
+            await adoptBridgeDeliveries(transaction.id, proposalMetadata.adoptableNotes);
+          } else {
+            await adoptLandedConsume(transaction.id);
+          }
+        } catch (adoptError) {
+          console.warn('[Guardian] Could not adopt delegated consume deliveries before side effects', {
+            txId: transaction.id,
+            error: adoptError
+          });
         }
         await finishConsumeSideEffects(transaction.id, dbTransaction, midenNameClaims);
       }

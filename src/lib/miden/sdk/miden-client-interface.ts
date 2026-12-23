@@ -2312,44 +2312,49 @@ export class MidenClientInterface {
     let noteFile: NoteFile | undefined;
     let inclusionProof: NoteInclusionProof | undefined;
     let skipFree = false;
+    let rpc: RpcClient | undefined;
+    let rpcPending = false;
+    let rpcClosing = false;
+    let rpcFreed = false;
+    const freeRpcIfIdle = () => {
+      if (rpcFreed || skipFree || !rpcClosing || rpcPending || !rpc) return;
+      rpcFreed = true;
+      try {
+        rpc.free?.();
+      } catch (freeError) {
+        console.warn('[relayPrivateNoteB64] could not free RPC client:', freeError);
+      }
+    };
     try {
       note = Note.deserialize(new Uint8Array(Buffer.from(noteB64, 'base64')));
       noteId = note.id();
       const expectedId = noteId.toString();
-      const rpc = new RpcClient(new Endpoint(getEffectiveRpcUrl()));
+      rpc = new RpcClient(new Endpoint(getEffectiveRpcUrl()));
       let rawLookup: ReturnType<RpcClient['getNotesById']>;
       try {
         rawLookup = rpc.getNotesById([noteId]);
       } catch (syncError) {
         if (!isWasmTrap(syncError) && !isKilledPipeline(syncError)) {
-          try {
-            rpc.free?.();
-          } catch (freeError) {
-            console.warn('[relayPrivateNoteB64] could not free RPC client:', freeError);
-          }
+          rpcClosing = true;
+          freeRpcIfIdle();
         }
         if (isWasmTrap(syncError) || isKilledPipeline(syncError)) throw syncError;
         const msg = syncError instanceof Error ? syncError.message : String(syncError);
         throw new Error(`Delegated note proof lookup failed: ${msg}`, { cause: syncError });
       }
+      rpcPending = true;
       void rawLookup.then(
         () => {
-          if (!skipFree) {
-            try {
-              rpc.free?.();
-            } catch (freeError) {
-              console.warn('[relayPrivateNoteB64] could not free RPC client:', freeError);
-            }
-          }
+          rpcPending = false;
+          freeRpcIfIdle();
         },
         lookupError => {
-          if (!skipFree && !isWasmTrap(lookupError) && !isKilledPipeline(lookupError)) {
-            try {
-              rpc.free?.();
-            } catch (freeError) {
-              console.warn('[relayPrivateNoteB64] could not free RPC client:', freeError);
-            }
+          rpcPending = false;
+          if (isWasmTrap(lookupError) || isKilledPipeline(lookupError)) {
+            skipFree = true;
+            return;
           }
+          freeRpcIfIdle();
         }
       );
       let fetched;
@@ -2381,6 +2386,8 @@ export class MidenClientInterface {
       skipFree = isWasmTrap(error) || isKilledPipeline(error);
       throw error;
     } finally {
+      rpcClosing = true;
+      freeRpcIfIdle();
       if (!skipFree) {
         noteFile?.free?.();
         inputNote?.free?.();

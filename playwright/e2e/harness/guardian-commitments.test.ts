@@ -434,4 +434,26 @@ describe('waitForGuardianLedgerSettled', () => {
 
     expect(ledger.unsettled()).toEqual([]);
   });
+
+  it('ignores out-of-order pending after failed and clears failed on a newer committed attempt', () => {
+    const ledger = createGuardianCommitmentLedger();
+    ledger.record('execution', { account_id: ACCOUNT, proposal_id: '0xfff6', state: 'failed', attempt: 1 });
+    ledger.record('execution', { account_id: ACCOUNT, proposal_id: '0xfff6', state: 'pending', attempt: 1 });
+    ledger.record('execution', { account_id: ACCOUNT, proposal_id: '0xfff6', state: 'submitted' });
+    expect(ledger.unsettled()).toEqual([]);
+    expect(ledger.executionCounts().failedExecutions).toBe(1);
+
+    ledger.record('execution', { account_id: ACCOUNT, proposal_id: '0xfff6', state: 'pending', attempt: 2 });
+    expect(ledger.unsettled()).toHaveLength(1);
+    ledger.record('execution', {
+      account_id: ACCOUNT,
+      proposal_id: '0xfff6',
+      state: 'committed',
+      attempt: 2,
+      delta_nonce: 5
+    });
+    expect(ledger.unsettled()).toEqual([]);
+    expect(ledger.executionCounts().failedExecutions).toBe(0);
+    expect(ledger.executionCounts().committedExecutions).toBe(1);
+  });
 });
