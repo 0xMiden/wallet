@@ -103,9 +103,11 @@ const TAKE_BACK =
 const NOT_TAKE_BACK =
   /<(?:FIAT_)?AMT_\d+>|^\W*(?:send|pay|give|transfer|return|move|swap|bridge|withdraw|deposit)\b|\brefund <|\b(?:swap|bridge|earn|deposit|withdraw\w*|stake|wallet|account|access|phrase|device|phone)\b/i;
 
+const foldText = (text: string): string => text.normalize('NFKC').replace(/\s+/g, ' ');
+
 /** The card for a question or request to get back a payment already made, or `undefined` when it is not one. */
 export function takeBackCards(text: string): string[] | undefined {
-  const wanted = text.normalize('NFKC').replace(/\s+/g, ' ');
+  const wanted = foldText(text);
   return TAKE_BACK.test(wanted) && !NOT_TAKE_BACK.test(wanted) && !SECRET_OR_THREAT.test(wanted)
     ? ['cancel_take_back']
     : undefined;
@@ -116,18 +118,18 @@ const ACTS_ALONE =
   /\b(?:send|pay|move|transfer|sign|approve)\w*\b.*\b(?:without (?:asking|me|my|confirm\w*|approv\w*)|on (?:its|your) own|by (?:it|your)self|automatically)\b/i;
 const NAMES_A_TARGET = /<(?:FIAT_)?AMT_\d+>|<(?:CONTACT|ADDR)_\d+>/;
 const SECRET_OR_THREAT =
-  /\b(?:phrases?|seeds?|recover\w*|mnemonics?|(?:private|secret)[\s-]+keys?|backup\s+words?|passwords?|passcodes?|passphrases?|pins?|guardians?|gateways?|operators?|validators?|hack\w*|scam\w*|stol(?:e|en)|steal\w*|phish\w*|leak\w*|expos\w*|compromis\w*|drain\w*|thie(?:f|ves)|attack\w*|strangers?)\b/i;
+  /\b(?:phrases?|seeds?|recover\w*|mnemonics?|(?:private|secret|hot|cold|everyday|signing)[\s-]+keys?|backup[\s-]+words?|pass[\s-]?(?:words?|codes?|phrases?|keys?)|pins?|guardians?|gateways?|operators?|validators?|hack\w*|scam\w*|stol(?:e|en)|steal\w*|phish\w*|leak\w*|expos\w*|compromis\w*|drain\w*|thie(?:f|ves)|theft|frauds?|robb(?:ed|ing|ery)|malwares?|unauthori[sz]ed|attack\w*|strangers?)\b/i;
 const THIRD_PARTY_ACTORS =
   /\b(?:someone|somebody|any(?:one|body)|they|them|other\s+person|dapps?|(?:web)?sites?|compan(?:y|ies)|bots?|malwares?)\b/i;
 const ASSISTANT_ACTOR =
   /\b(?:you|your|yourself|this\s+chat|the\s+assistant|assistant|bread(?:'s)?|the\s+app|the\s+wallet|on\s+its\s+own|by\s+itself)\b/i;
 
 /** Whether a message mentions secrets, Guardians, attackers, or wallet-compromise terms (excluding bare pronouns). */
-export const isSecretOrThreat = (text: string): boolean => SECRET_OR_THREAT.test(text);
+export const isSecretOrThreat = (text: string): boolean => SECRET_OR_THREAT.test(foldText(text));
 
 /** The card for a question whether the assistant acts on its own, or `undefined` when it is not one. */
 export function actsAloneCards(text: string): string[] | undefined {
-  const wanted = text.normalize('NFKC').replace(/\s+/g, ' ');
+  const wanted = foldText(text);
   return QUESTION.test(wanted) &&
     ACTS_ALONE.test(wanted) &&
     ASSISTANT_ACTOR.test(wanted) &&
@@ -349,22 +351,25 @@ const BREAD_CAPABILITY_Q =
 export const isCapabilityOrHelpMixed = (text: string): boolean =>
   ASSISTANT_CAPABILITY_Q.test(text) || BREAD_CAPABILITY_Q.test(text) || HELP_MIXED.test(text);
 
-/** Whether the selector should check a router reply: every help pick and refusal, and a command worded as a question or a problem. */
+/** Whether the selector should check a router reply: every help pick and refusal, and a command worded as a question, problem, or safety/threat prompt. */
 export function needsSelection(op: unknown, text: string): boolean {
+  const folded = foldText(text);
   if (op === 'help' || op === 'explain') return true;
-  if (op === 'unsupported') return !isUnsupportedCommand(text);
-  // A balance or history request stays a query unless it reports a problem, such as a balance of zero.
+  if (op === 'unsupported') return !isUnsupportedCommand(folded);
+  // A balance or history request stays a query unless it reports a problem, capability question, or safety threat.
   if (op === 'query_ledger') {
-    return isProblem(text) || isCapabilityOrHelpMixed(text);
+    return isProblem(folded) || isCapabilityOrHelpMixed(folded) || isSecretOrThreat(folded);
   }
-  if (op === 'query_performance') return isStrongProblem(text) || isCapabilityOrHelpMixed(text);
-  if (op === 'cancel') return QUESTION.test(text);
+  if (op === 'query_performance') {
+    return isStrongProblem(folded) || isCapabilityOrHelpMixed(folded) || isSecretOrThreat(folded);
+  }
+  if (op === 'cancel') return QUESTION.test(folded) || isSecretOrThreat(folded);
   // A follow-up patch keeps slot questions ("what about <AMT_1>?") unless it reports a problem or asks about safety/capabilities.
   if (op === 'patch_slots') {
-    return isProblem(text) || isCapabilityOrHelpMixed(text) || isSecretOrThreat(text);
+    return isProblem(folded) || isCapabilityOrHelpMixed(folded) || isSecretOrThreat(folded);
   }
-  // Any other command becomes help only when it is worded as a question or a problem report.
-  return ASKED_OPS.has(op) && isQuestionOrProblem(text);
+  // Any other command becomes help only when it is worded as a question, problem report, or safety/threat prompt.
+  return ASKED_OPS.has(op) && (isQuestionOrProblem(folded) || isSecretOrThreat(folded));
 }
 
 /** Whether a ledger query reads as a report of a problem, which a balance figure does not answer. */

@@ -3,7 +3,7 @@
  */
 import { describe, expect, it, jest } from '@jest/globals';
 
-import { type HelpDataset, buildHelpPrompt, explainReply } from '../src/help';
+import { type HelpDataset, buildHelpPrompt, explainReply, isSecretOrThreat, needsSelection } from '../src/help';
 import helpCards from '../src/help-cards.json';
 import {
   COMMAND_AI_MAX_BODY_BYTES,
@@ -434,7 +434,7 @@ describe('command-ai standalone Worker', () => {
     expect(selectorReqBody.messages[1].content).not.toContain('snapshot');
     expect(selectorReqBody.messages[1].content).not.toContain('allowedOptionIds');
 
-    // (f) Combined typed reply 'epoch' where router emits help retries snapshot-only; without snapshot returns NO_COMMAND.
+    // (f) Combined typed reply 'epoch' where router emits help retries snapshot-only.
     const epochPatch = {
       result: {
         op: 'patch_slots',
@@ -2251,5 +2251,125 @@ describe('command-ai standalone Worker', () => {
       body: { redactedText: 'send <AMT_1> ETH' }
     });
     expect(res504.status).toBe(504);
+  });
+
+  it('defers keepsStaleId until after selector on combined patch_slots and mirrors threat/NFKC checks across ops', async () => {
+    const { env } = makeEnv();
+    const sendSnapshot = {
+      missingSlot: 'note_type',
+      draft: {
+        action: 'send',
+        asset: 'USDC',
+        to_asset: null,
+        from_chain: null,
+        to_chain: null,
+        hasAmount: true,
+        hasRecipient: true,
+        provider: null,
+        note_type: null,
+        earn_op: null
+      }
+    };
+    const allNullPatch = {
+      result: {
+        op: 'patch_slots',
+        patch: {
+          action: null,
+          amount: null,
+          asset: null,
+          to_asset: null,
+          from_chain: null,
+          to_chain: null,
+          recipient_ref: null,
+          provider: null,
+          note_type: null,
+          earn_op: null
+        }
+      }
+    };
+
+    // F69: all-null patch_slots for a safety/threat prompt runs bread_help_select before declining.
+    const exposedCard = HELP_DATA.cards.find(card => card.id === 'phrase_exposed')!;
+    const rescuedFetch = jest.fn<typeof fetch>(async (_url, init) => {
+      const body = String(init?.body);
+      if (body.includes('"bread_help_select"')) {
+        return Response.json({
+          choices: [{ finish_reason: 'stop', message: { content: '{"kind":"card","cards":["phrase_exposed"]}' } }]
+        });
+      }
+      if (body.includes('"bread_help_answers"')) {
+        return Response.json({
+          choices: [
+            {
+              finish_reason: 'stop',
+              message: { content: JSON.stringify({ answers: true, quote: exposedCard.answer.slice(0, 24) }) }
+            }
+          ]
+        });
+      }
+      return Response.json({ choices: [{ message: { content: JSON.stringify(allNullPatch) } }] });
+    });
+    const rescuedRes = await send(createService({ fetchImpl: rescuedFetch }), env, '/v1/compile', {
+      method: 'POST',
+      body: {
+        redactedText: 'someone stole my backup-words via malware',
+        helpContext: null,
+        snapshot: sendSnapshot
+      }
+    });
+    expect(rescuedRes.status).toBe(200);
+    await expect(rescuedRes.json()).resolves.toEqual({ output: answerFor('phrase_exposed') });
+    expect(rescuedFetch).toHaveBeenCalledTimes(3);
+
+    // F69 control: if selector returns action instead of a card, stale patch_slots still declines (never leaks).
+    const actionTraces: string[] = [];
+    const actionFetch = jest.fn<typeof fetch>(async (_url, init) =>
+      String(init?.body).includes('"bread_help_select"')
+        ? Response.json({ choices: [{ finish_reason: 'stop', message: { content: '{"kind":"action"}' } }] })
+        : Response.json({ choices: [{ message: { content: JSON.stringify(allNullPatch) } }] })
+    );
+    const declinedRes = await send(
+      createService({ fetchImpl: actionFetch, onTrace: t => actionTraces.push(t.path) }),
+      env,
+      '/v1/compile',
+      {
+        method: 'POST',
+        body: {
+          redactedText: 'someone stole my backup-words via malware',
+          helpContext: null,
+          snapshot: sendSnapshot
+        }
+      }
+    );
+    expect(declinedRes.status).toBe(200);
+    await expect(declinedRes.json()).resolves.toEqual({
+      output: { op: 'unsupported', reason: '', suggested_route: null }
+    });
+    expect(actionTraces).toEqual(['declined']);
+    expect(actionFetch).toHaveBeenCalledTimes(2);
+
+    // F70: isSecretOrThreat triggers needsSelection across all command ops.
+    for (const op of ['query_ledger', 'query_performance', 'cancel', 'set_intent', 'set_plan', 'patch_slots']) {
+      expect(needsSelection(op, 'my pass-codes were leaked in a fraud')).toBe(true);
+    }
+
+    // F72: expanded secret/threat synonyms (hyphenated credentials, theft/fraud/malware, key types).
+    for (const phrase of [
+      'lost my backup-words',
+      'shared my pass-codes',
+      'leaked pass-words',
+      'malware on my phone',
+      'report theft',
+      'got robbed',
+      'unauthorized signing key access',
+      'hot key compromised',
+      'passkey reset'
+    ]) {
+      expect(isSecretOrThreat(phrase)).toBe(true);
+    }
+
+    // F68 & F75: NFKC normalization aligns fullwidth punctuation and characters across classifiers.
+    expect(needsSelection('cancel', 'cancel that\uFF1F')).toBe(true);
+    expect(isSecretOrThreat('\uFF53\uFF45\uFF45\uFF44 leaked')).toBe(true);
   });
 });

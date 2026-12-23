@@ -925,7 +925,14 @@ async function handleCompile(
     const takeBack =
       (TAKE_BACK_OVERRIDES.has(routed.op) ? takeBackCards(redactedText) : undefined) ??
       (TAKE_BACK_OVERRIDES.has(routed.op) || routed.op === 'unsupported' ? actsAloneCards(redactedText) : undefined);
-    if (snapshot && !takeBack && keepsStaleId(output, snapshot, redactedText)) return noCommand('declined');
+    const staleId = Boolean(snapshot && !takeBack && keepsStaleId(output, snapshot, redactedText));
+    const shouldSelect =
+      !bareAction &&
+      !unsupportedHelp &&
+      !takeBack &&
+      !isTypedReply(redactedText) &&
+      needsSelection(routed.op, redactedText);
+    if (staleId && !shouldSelect) return noCommand('declined');
     if (performance) normalizePerformanceWindow(output, redactedText);
     let picked: Record<string, unknown> = bareAction
       ? { result: bareAction }
@@ -942,6 +949,7 @@ async function handleCompile(
     const suppressUnknown = Boolean(snapshot) && !allowUnknown;
     const rejectUnknown = (trace: HelpTrace): Response => {
       if (refused) return noCommand('refused', trace);
+      if (staleId) return noCommand('declined', trace);
       onTrace?.({ ...trace, path: 'unknown', served: null });
       return compiled(routed.op === 'help' || Boolean(takeBack) ? NO_COMMAND : output, model);
     };
@@ -951,13 +959,7 @@ async function handleCompile(
     let selectorPickedIds: string[] = [];
     // The router picks from one-line card names beside every command rule; a second call with only the cards picks
     // between neighbours and says when none fits. Its failure leaves the router's reply.
-    if (
-      !bareAction &&
-      !unsupportedHelp &&
-      !takeBack &&
-      !isTypedReply(redactedText) &&
-      needsSelection(routed.op, redactedText)
-    ) {
+    if (shouldSelect) {
       const left = remainingMs();
       const reply =
         left <= 0
@@ -1013,10 +1015,21 @@ async function handleCompile(
       });
     }
     if (droppedUnknown) {
-      onTrace?.({ path: 'unknown', picked: selectorPickedIds, unknownIds: [], served: null, selector: 'card' });
+      const droppedTrace: HelpTrace = {
+        path: 'unknown',
+        picked: selectorPickedIds,
+        unknownIds: [],
+        served: null,
+        selector: 'card'
+      };
+      if (staleId) return noCommand('declined', droppedTrace);
+      onTrace?.(droppedTrace);
       return compiled(routed.op === 'help' ? NO_COMMAND : output, model);
     }
     let help = answerHelp(picked, redactedText, dataset);
+    if (staleId && help.trace.path === 'command') {
+      return noCommand('declined', selector ? { ...help.trace, selector } : help.trace);
+    }
     if (
       snapshot &&
       (help.trace.path === 'placeholder' ||
