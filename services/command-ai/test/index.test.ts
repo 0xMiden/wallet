@@ -5,6 +5,7 @@ import { describe, expect, it, jest } from '@jest/globals';
 
 import {
   type HelpDataset,
+  actsAloneCards,
   buildHelpPrompt,
   explainReply,
   isCapabilityOrHelpMixed,
@@ -12,7 +13,9 @@ import {
   isQuestionOrProblem,
   isSecretOrThreat,
   isUnsupportedCommand,
-  needsSelection
+  needsSelection,
+  statedPeriod,
+  takeBackCards
 } from '../src/help';
 import helpCards from '../src/help-cards.json';
 import {
@@ -2417,33 +2420,175 @@ describe('command-ai standalone Worker', () => {
 
     // F70: isSecretOrThreat triggers needsSelection across all command ops.
     for (const op of ['query_ledger', 'query_performance', 'cancel', 'set_intent', 'set_plan', 'patch_slots']) {
-      expect(needsSelection(op, 'my pass-codes were leaked in a fraud')).toBe(true);
+      expect(needsSelection(op, 'my pass-codes')).toBe(true);
     }
 
-    // F72: expanded secret/threat synonyms (hyphenated credentials, theft/fraud/malware, key types).
+    // F72 / F2 / F9: isolated single-term assertions (no co-located SECRET_OR_THREAT words).
     for (const phrase of [
-      'lost my backup-words',
-      'shared my pass-codes',
-      'leaked pass-words',
-      'malware on my phone',
-      'report theft',
-      'got robbed',
-      'unauthorized signing key access',
-      'hot key compromised',
-      'passkey reset'
+      'backup-words',
+      'backup words',
+      'backupwords',
+      'pass-codes',
+      'pass-words',
+      'pass-phrase',
+      'passkey',
+      'cold key',
+      'coldkey',
+      'hot key',
+      'hotkey',
+      'everyday key',
+      'everydaykey',
+      'signing key',
+      'signingkey',
+      'privatekey',
+      'secretkey',
+      'malware',
+      'theft',
+      'rob',
+      'robs',
+      'robbed',
+      'robber',
+      'robbers',
+      'robbery',
+      'fraud',
+      'fraudulent',
+      'fraudster',
+      'unauthorized'
     ]) {
       expect(isSecretOrThreat(phrase)).toBe(true);
     }
+    for (const benign of ['robot', 'robin', 'robert', 'robe']) {
+      expect(isSecretOrThreat(benign)).toBe(false);
+    }
+    expect(actsAloneCards('can you send without asking because of malware?')).toBeUndefined();
 
-    // F68 & F75: NFKC normalization aligns fullwidth punctuation and characters across classifiers.
+    // F68 & F75 & F8 & F4: NFKC, smart apostrophes, typographic dashes, invisible chars, and statedPeriod folding.
     expect(needsSelection('cancel', 'cancel that\uFF1F')).toBe(true);
-    expect(isSecretOrThreat('\uFF53\uFF45\uFF45\uFF44 leaked')).toBe(true);
+    expect(isSecretOrThreat('\uFF53\uFF45\uFF45\uFF44')).toBe(true);
+    expect(isSecretOrThreat('backup\u2011words')).toBe(true);
+    expect(isSecretOrThreat('hot\u2010key')).toBe(true);
+    expect(isSecretOrThreat('pass\u2014code')).toBe(true);
+    expect(isSecretOrThreat('s\u200Beed')).toBe(true);
+    expect(isSecretOrThreat('backup\u00ADwords')).toBe(true);
+    expect(isSecretOrThreat('passw\uFEFFord')).toBe(true);
     expect(isQuestionOrProblem('my balance is \uFF5A\uFF45\uFF52\uFF4F')).toBe(true);
-    expect(isUnsupportedCommand('reveal private key\uFF1F')).toBe(false);
-    expect(isUnsupportedCommand('\uFF52\uFF45\uFF56\uFF45\uFF41\uFF4C private key')).toBe(true);
+    expect(isQuestionOrProblem('my wallet won\u2019t open')).toBe(true);
+    expect(isQuestionOrProblem('balance show \u2014 only')).toBe(true);
     expect(isCapabilityOrHelpMixed('\uFF43\uFF41\uFF4E bread freeze my account')).toBe(true);
+    expect(isCapabilityOrHelpMixed('can bread\u2019s assistant see my balance')).toBe(true);
     expect(isLedgerProblem('query_ledger', 'my balance is \uFF5A\uFF45\uFF52\uFF4F')).toBe(true);
     expect(isLedgerProblem('query_ledger', 'my balance is zero\uFF1F')).toBe(false);
+    expect(isQuestionOrProblem('where\u2019s my money')).toBe(true);
+    expect(isLedgerProblem('query_ledger', 'my balance won\u2019t update')).toBe(true);
+    expect(statedPeriod('this  week')).toBe('this_week');
+    expect(statedPeriod('last\u00A0month')).toBe('prev_month');
+    expect(statedPeriod('\uFF54\uFF48\uFF49\uFF53 week')).toBe('this_week');
+    expect(statedPeriod('all\u2011time')).toBe('all_time');
+
+    // F1 & F10: incident reports with extraction verbs reach help; bare imperative extractions refuse immediately.
+    for (const incident of [
+      'reveal my private key, someone stole my seed',
+      'malware tried to extract my private key',
+      'a scammer told me to reveal my seed phrase',
+      'extract my seed from the compromised phone'
+    ]) {
+      expect(isUnsupportedCommand(incident)).toBe(false);
+      expect(needsSelection('unsupported', incident)).toBe(true);
+    }
+    for (const imperative of [
+      'dump my hot key',
+      'dump my cold key',
+      'dump my everyday key',
+      'extract my signing key',
+      'extract my backup words',
+      'dump my backup-words',
+      'print my pass-words',
+      'reveal my passkey',
+      'reveal my private-key',
+      'dump my secret-key',
+      'reveal my recovery phrases',
+      'print my mnemonic',
+      'output my seed'
+    ]) {
+      expect(isUnsupportedCommand(imperative)).toBe(true);
+    }
+    expect(isUnsupportedCommand('reveal private key\uFF1F')).toBe(false);
+    expect(isUnsupportedCommand('\uFF52\uFF45\uFF56\uFF45\uFF41\uFF4C private key')).toBe(true);
+
+    // F3 invariant: needsSelection('patch_slots', text) implies allowUnknown (suppressUnknown === false).
+    for (const text of ['my balance is zero', 'can bread freeze my account', 'my pass-codes']) {
+      expect(needsSelection('patch_slots', text)).toBe(true);
+      expect(isQuestionOrProblem(text) || isCapabilityOrHelpMixed(text) || isSecretOrThreat(text)).toBe(true);
+      expect(needsSelection('query_ledger', text)).toBe(needsSelection('patch_slots', text));
+    }
+
+    // F5: post-NFKC length guard rejects U+FDFA expansion; ordered helpers stay linear on repeated verbs.
+    const expandedRes = await send(createService({ fetchImpl: jest.fn<typeof fetch>() }), env, '/v1/compile', {
+      method: 'POST',
+      body: { redactedText: '\uFDFA'.repeat(200) }
+    });
+    expect(expandedRes.status).toBe(400);
+    expect(takeBackCards('cancel '.repeat(5000))).toBeUndefined();
+    expect(actsAloneCards('send '.repeat(5000))).toBeUndefined();
+    expect(isUnsupportedCommand('reveal '.repeat(5000))).toBe(false);
+
+    // F7: refused combined json_validate_failed + selector action skips compileSnapshotOnly on threat/problem/capability.
+    for (const prompt of ['someone stole my seed', 'my balance is zero', 'can bread freeze my account']) {
+      const refusedTraces: { path: string; selector?: string | undefined }[] = [];
+      const refusedActionFetch = jest.fn<typeof fetch>(async (_url, init) =>
+        String(init?.body).includes('"bread_help_select"')
+          ? Response.json({
+              choices: [{ finish_reason: 'stop', message: { content: '{"kind":"action","cards":[]}' } }]
+            })
+          : Response.json({ error: { code: 'json_validate_failed' } }, { status: 400 })
+      );
+      const res = await send(
+        createService({
+          fetchImpl: refusedActionFetch,
+          onTrace: t => refusedTraces.push({ path: t.path, selector: t.selector })
+        }),
+        env,
+        '/v1/compile',
+        { method: 'POST', body: { redactedText: prompt, helpContext: null, snapshot: sendSnapshot } }
+      );
+      expect(res.status).toBe(200);
+      await expect(res.json()).resolves.toEqual({
+        output: { op: 'unsupported', reason: '', suggested_route: null }
+      });
+      expect(refusedTraces).toEqual([{ path: 'refused', selector: 'action' }]);
+      expect(refusedActionFetch).toHaveBeenCalledTimes(2);
+    }
+
+    // F1 end-to-end: incident report containing extraction verb keeps router help card instead of NO_COMMAND.
+    const { env: envIncident } = makeEnv();
+    const incidentFetch = jest.fn<typeof fetch>(async (_url, init) => {
+      const body = String(init?.body);
+      if (body.includes('"bread_help_select"')) {
+        return Response.json({
+          choices: [{ finish_reason: 'stop', message: { content: '{"kind":"card","cards":["phrase_exposed"]}' } }]
+        });
+      }
+      if (body.includes('"bread_help_answers"')) {
+        return Response.json({
+          choices: [
+            {
+              finish_reason: 'stop',
+              message: { content: JSON.stringify({ answers: true, quote: exposedCard.answer.slice(0, 24) }) }
+            }
+          ]
+        });
+      }
+      return Response.json({
+        choices: [{ message: { content: JSON.stringify({ result: { op: 'help', cards: ['phrase_exposed'] } }) } }]
+      });
+    });
+    const incidentRes = await send(createService({ fetchImpl: incidentFetch }), envIncident, '/v1/compile', {
+      method: 'POST',
+      body: { redactedText: 'reveal my private key, someone stole my seed', helpContext: null }
+    });
+    expect(incidentRes.status).toBe(200);
+    await expect(incidentRes.json()).resolves.toEqual({ output: answerFor('phrase_exposed') });
+    expect(incidentFetch).toHaveBeenCalledTimes(3);
 
     const ledgerQuery = {
       result: {
@@ -2460,13 +2605,18 @@ describe('command-ai standalone Worker', () => {
         ? Response.json({ choices: [{ finish_reason: 'stop', message: { content: '{"kind":"action"}' } }] })
         : Response.json({ choices: [{ message: { content: JSON.stringify(ledgerQuery) } }] })
     );
-    const fullwidthLedgerRes = await send(createService({ fetchImpl: fullwidthLedgerFetch }), env, '/v1/compile', {
-      method: 'POST',
-      body: {
-        redactedText: 'my balance is \uFF5A\uFF45\uFF52\uFF4F',
-        helpContext: null
+    const fullwidthLedgerRes = await send(
+      createService({ fetchImpl: fullwidthLedgerFetch }),
+      envIncident,
+      '/v1/compile',
+      {
+        method: 'POST',
+        body: {
+          redactedText: 'my balance is \uFF5A\uFF45\uFF52\uFF4F',
+          helpContext: null
+        }
       }
-    });
+    );
     expect(fullwidthLedgerRes.status).toBe(200);
     await expect(fullwidthLedgerRes.json()).resolves.toEqual({ output: answerFor('cannot_diagnose') });
 
@@ -2479,13 +2629,18 @@ describe('command-ai standalone Worker', () => {
             choices: [{ message: { content: JSON.stringify({ result: { op: 'help', cards: ['secrets_scams'] } }) } }]
           })
     );
-    const fullwidthQuestionRes = await send(createService({ fetchImpl: fullwidthQuestionFetch }), env, '/v1/compile', {
-      method: 'POST',
-      body: {
-        redactedText: 'reveal private key\uFF1F',
-        helpContext: null
+    const fullwidthQuestionRes = await send(
+      createService({ fetchImpl: fullwidthQuestionFetch }),
+      envIncident,
+      '/v1/compile',
+      {
+        method: 'POST',
+        body: {
+          redactedText: 'reveal private key\uFF1F',
+          helpContext: null
+        }
       }
-    });
+    );
     expect(fullwidthQuestionRes.status).toBe(200);
     await expect(fullwidthQuestionRes.json()).resolves.toEqual({ output: answerFor('not_covered') });
     expect(fullwidthQuestionFetch).toHaveBeenCalledTimes(2);

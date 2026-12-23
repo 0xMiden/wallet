@@ -10,22 +10,22 @@ import {
   answersInput,
   buildHelpPrompt,
   buildSelectPrompt,
-  statedPeriod,
   explainReply,
+  foldText,
   isTypedReply,
   needsSelection,
   type HelpCard,
   matchTopicButton,
+  patchNeedsHelp,
   selectCards,
   selectorPick,
   SELECT_SCHEMA,
   actsAloneCards,
   bareActionIntent,
-  isCapabilityOrHelpMixed,
-  isLedgerProblem,
-  isQuestionOrProblem,
-  isSecretOrThreat,
-  isUnsupportedCommand,
+  isLedgerProblemFolded,
+  isQuestionOrProblemFolded,
+  isUnsupportedFolded,
+  statedPeriodFolded,
   takeBackCards,
   UNKNOWN,
   verifyAnswerVerdict
@@ -490,7 +490,8 @@ function parseCompileBody(body: Record<string, unknown>): {
   if (
     typeof redactedText !== 'string' ||
     redactedText.trim().length === 0 ||
-    redactedText.length > COMMAND_AI_MAX_TEXT_CHARS
+    redactedText.length > COMMAND_AI_MAX_TEXT_CHARS ||
+    redactedText.normalize('NFKC').length > COMMAND_AI_MAX_TEXT_CHARS
   ) {
     throw new HttpError(400, 'bad_request', 'Invalid redactedText.');
   }
@@ -628,10 +629,10 @@ async function isUnshapedReply(res: Response, signal?: AbortSignal): Promise<boo
   }
 }
 
-function normalizePerformanceWindow(output: Record<string, unknown>, text: string): void {
+function normalizePerformanceWindow(output: Record<string, unknown>, text: string, folded?: string): void {
   const reply = isRecord(output.result) ? output.result : output;
   if (reply.op === 'query_ledger' && reply.query === 'performance') {
-    reply.window = statedPeriod(text) ?? reply.window;
+    reply.window = statedPeriodFolded(folded ?? foldText(text)) ?? reply.window;
   }
 }
 
@@ -920,7 +921,8 @@ async function handleCompile(
     // A performance question is routed apart from a balance or history one: "lost" and "down" are no problem report.
     const isPerformance = reply.op === 'query_ledger' && reply.query === 'performance';
     const routed = isPerformance ? { op: 'query_performance' } : reply;
-    const unsupportedHelp = routed.op === 'help' && isUnsupportedCommand(redactedText);
+    const foldedText = foldText(redactedText);
+    const unsupportedHelp = routed.op === 'help' && isUnsupportedFolded(foldedText);
     const bareAction = routed.op === 'help' || routed.op === 'unsupported' ? bareActionIntent(redactedText) : undefined;
     const takeBack =
       (TAKE_BACK_OVERRIDES.has(routed.op) ? takeBackCards(redactedText) : undefined) ??
@@ -933,7 +935,7 @@ async function handleCompile(
       !isTypedReply(redactedText) &&
       needsSelection(routed.op, redactedText);
     if (staleId && !shouldSelect) return noCommand('declined');
-    if (performance) normalizePerformanceWindow(output, redactedText);
+    if (performance) normalizePerformanceWindow(output, redactedText, foldedText);
     let picked: Record<string, unknown> = bareAction
       ? { result: bareAction }
       : unsupportedHelp
@@ -941,15 +943,15 @@ async function handleCompile(
         : takeBack
           ? { result: { op: 'help', cards: takeBack } }
           : output;
-    const allowUnknown =
-      isQuestionOrProblem(redactedText) ||
-      isCapabilityOrHelpMixed(redactedText) ||
-      isSecretOrThreat(redactedText) ||
-      isLedgerProblem(routed.op, redactedText);
-    const suppressUnknown = Boolean(snapshot) && !allowUnknown;
+    let patchHelpCached: boolean | undefined;
+    const isPatchHelp = () => (patchHelpCached ??= patchNeedsHelp(foldedText));
+    // Invariant: for HELP_SCHEMA-valid replies, staleId past line 935 implies routed.op === 'patch_slots'
+    // and patchNeedsHelp(foldedText) === true, which strictly implies suppressUnknown === false.
+    const suppressUnknown =
+      Boolean(snapshot) &&
+      !(isQuestionOrProblemFolded(foldedText) || isPatchHelp() || isLedgerProblemFolded(routed.op, foldedText));
     const rejectUnknown = (trace: HelpTrace): Response => {
       if (refused) return noCommand('refused', trace);
-      if (staleId) return noCommand('declined', trace);
       onTrace?.({ ...trace, path: 'unknown', served: null });
       return compiled(routed.op === 'help' || Boolean(takeBack) ? NO_COMMAND : output, model);
     };
@@ -994,9 +996,9 @@ async function handleCompile(
       // A non-command unsupported reply that the selector left empty still falls back to not_covered,
       // except on non-question/non-problem combined requests where it stays unsupported.
       const cards =
-        ids === null && isLedgerProblem(routed.op, redactedText)
+        ids === null && isLedgerProblemFolded(routed.op, foldedText)
           ? ['cannot_diagnose']
-          : !refused && effectiveIds === undefined && routed.op === 'unsupported' && !(snapshot && !allowUnknown)
+          : !refused && effectiveIds === undefined && routed.op === 'unsupported' && !suppressUnknown
             ? ['not_covered']
             : effectiveIds;
       if (cards) picked = { result: { op: 'help', cards } };
@@ -1004,7 +1006,7 @@ async function handleCompile(
     if (
       snapshot &&
       actionSelected &&
-      (refused || ((routed.op === 'help' || routed.op === 'unsupported') && !allowUnknown))
+      (refused ? !isPatchHelp() : (routed.op === 'help' || routed.op === 'unsupported') && suppressUnknown)
     ) {
       return await compileSnapshotOnly(snapshot, refused, selector);
     }
@@ -1015,15 +1017,13 @@ async function handleCompile(
       });
     }
     if (droppedUnknown) {
-      const droppedTrace: HelpTrace = {
+      onTrace?.({
         path: 'unknown',
         picked: selectorPickedIds,
         unknownIds: [],
         served: null,
         selector: 'card'
-      };
-      if (staleId) return noCommand('declined', droppedTrace);
-      onTrace?.(droppedTrace);
+      });
       return compiled(routed.op === 'help' ? NO_COMMAND : output, model);
     }
     let help = answerHelp(picked, redactedText, dataset);
