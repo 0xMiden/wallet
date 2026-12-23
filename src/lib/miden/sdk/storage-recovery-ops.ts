@@ -152,16 +152,7 @@ export async function readRecoveryNoteFilesPage(
   }
 }
 
-const publicAccountUnavailableErrors = new WeakSet<object>();
-
-function markPublicAccountUnavailable(error: WalletStorageUnavailableError): WalletStorageUnavailableError {
-  publicAccountUnavailableErrors.add(error);
-  return error;
-}
-
-export function isPublicAccountUnavailableError(error: unknown): boolean {
-  return typeof error === 'object' && error !== null && publicAccountUnavailableErrors.has(error);
-}
+export class PublicAccountUnavailableError extends WalletStorageUnavailableError {}
 
 export async function fetchPublicAccountStateB64(
   expectedRpcUrl: string,
@@ -194,9 +185,9 @@ export async function fetchPublicAccountStateB64(
     requestSettled = true;
     if (getEffectiveRpcUrl() !== expectedRpcUrl) throw new WalletStorageUnavailableError();
     assertLive();
-    if (!fetched.isPublic()) throw markPublicAccountUnavailable(new WalletStorageUnavailableError());
+    if (!fetched.isPublic()) throw new PublicAccountUnavailableError();
     account = fetched.account();
-    if (!account) throw markPublicAccountUnavailable(new WalletStorageUnavailableError());
+    if (!account) throw new PublicAccountUnavailableError();
     return u8ToB64(account.serialize());
   } catch (error) {
     primaryError = error;
