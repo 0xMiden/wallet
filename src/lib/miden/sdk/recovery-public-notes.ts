@@ -54,6 +54,19 @@ const MAX_NOTES_PER_CHUNK = 200;
 /** Note ids per `getNotesById` request. */
 const FETCH_BATCH_SIZE = 100;
 
+/**
+ * Thrown when one or more partial public output notes referenced by Guardian
+ * history are missing from the node. Ready `noteFiles` decoded from full notes
+ * or other found public outputs are attached so the caller can import them
+ * before failing the page without advancing its checkpoint.
+ */
+export class PartialPublicNoteMissingError extends Error {
+  constructor(readonly noteFiles: Uint8Array[]) {
+    super('Public output note is missing from the node');
+    this.name = 'PartialPublicNoteMissingError';
+  }
+}
+
 /** The most significant 16 bits of a nullifier's fourth element (`NULLIFIER_PREFIX_SHIFT`, miden-protocol). */
 const NULLIFIER_PREFIX_SHIFT = 48n;
 
@@ -359,8 +372,8 @@ export async function readGuardianHistoryP2ideNoteFiles(
   const proofsById = new Map<string, NoteInclusionProof>();
   const partialInputNotesById = new Map<string, InputNote>();
   let trapped = false;
-  let rpc: RpcClient | undefined;
-  const pendingRpcReads: Promise<unknown>[] = [];
+  const rpcClients: Array<{ rpc: RpcClient; pending: Promise<unknown>[] }> = [];
+  let activeClient: { rpc: RpcClient; pending: Promise<unknown>[] } | undefined;
   const retireIfNonRpcTrap = (error: unknown) => {
     if (error instanceof WebAssembly.RuntimeError) {
       trapped = true;
@@ -407,7 +420,6 @@ export async function readGuardianHistoryP2ideNoteFiles(
     const allIds = [...fullById.keys(), ...requiredPartialIds];
     if (allIds.length === 0) return [];
 
-    rpc = new RpcClient(new Endpoint(getEffectiveRpcUrl()));
     for (let start = 0; start < allIds.length; start += FETCH_BATCH_SIZE) {
       if (checkYield) await checkYield();
       const chunkStrings = allIds.slice(start, start + FETCH_BATCH_SIZE);
@@ -424,10 +436,14 @@ export async function readGuardianHistoryP2ideNoteFiles(
             throw error;
           }
         }
-        const activeRpc = rpc;
-        const rawRead = activeRpc.getNotesById(noteIds);
+        if (!activeClient) {
+          activeClient = { rpc: new RpcClient(new Endpoint(getEffectiveRpcUrl())), pending: [] };
+          rpcClients.push(activeClient);
+        }
+        const chunkClient = activeClient;
+        const rawRead = chunkClient.rpc.getNotesById(noteIds);
         movedIds = true;
-        pendingRpcReads.push(rawRead);
+        chunkClient.pending.push(rawRead);
         rawRead.catch(() => undefined);
         const fetchedNotes = await withRpcTimeout(() => rawRead, 'recoveryGuardianHistoryNotes', {
           retries: 0
@@ -458,13 +474,17 @@ export async function readGuardianHistoryP2ideNoteFiles(
           throw error;
         }
         if (hasPartial) throw error;
+        // Never issue later chunks on an RpcClient that may still hold an unsettled timed-out read.
+        activeClient = undefined;
         console.warn('[GuardianRecovery] History P2IDE proof lookup failed; importing as Expected:', error);
       }
     }
 
+    let missingPartial = false;
     for (const id of requiredPartialIds) {
       if (!partialInputNotesById.has(id)) {
-        throw new Error('Public output note is missing from the node');
+        missingPartial = true;
+        break;
       }
     }
 
@@ -505,6 +525,7 @@ export async function readGuardianHistoryP2ideNoteFiles(
       }
       noteFiles.push(serializeNoteFile(noteFile));
     }
+    if (missingPartial) throw new PartialPublicNoteMissingError(noteFiles);
     return noteFiles;
   } catch (error) {
     if (error instanceof WebAssembly.RuntimeError) trapped = true;
@@ -514,19 +535,19 @@ export async function readGuardianHistoryP2ideNoteFiles(
       for (const note of fullById.values()) note.free?.();
       for (const proof of proofsById.values()) proof.free?.();
       for (const inputNote of partialInputNotesById.values()) inputNote.free?.();
-      if (rpc) {
-        const rpcToFree = rpc;
-        if (pendingRpcReads.length === 0) {
+      const releaseRpc = ({ rpc: rpcToFree, pending }: { rpc: RpcClient; pending: Promise<unknown>[] }) => {
+        if (pending.length === 0) {
           rpcToFree.free?.();
         } else {
-          void Promise.allSettled(pendingRpcReads).then(results => {
+          void Promise.allSettled(pending).then(results => {
             const rpcTrapped = results.some(
               outcome => outcome.status === 'rejected' && outcome.reason instanceof WebAssembly.RuntimeError
             );
             if (!trapped && !rpcTrapped) rpcToFree.free?.();
           });
         }
-      }
+      };
+      for (const client of rpcClients) releaseRpc(client);
     }
   }
 }

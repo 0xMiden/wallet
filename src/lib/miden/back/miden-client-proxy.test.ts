@@ -85,7 +85,14 @@ jest.mock('lib/miden/guardian/history-storage', () => {
 // The pending-note recovery's node reads, which run in this realm without the lock.
 jest.mock('lib/miden/sdk/recovery-public-notes', () => {
   const g = globalThis as any;
+  class PartialPublicNoteMissingError extends Error {
+    constructor(readonly noteFiles: Uint8Array[]) {
+      super('Public output note is missing from the node');
+      this.name = 'PartialPublicNoteMissingError';
+    }
+  }
   return {
+    PartialPublicNoteMissingError,
     readRecoverablePublicNotes: (...a: any[]) => g.__px.readRecoverablePublicNotes(...a),
     readGuardianHistoryP2ideNoteFiles: (...a: any[]) => g.__px.readGuardianHistoryP2ideNoteFiles(...a),
     resolveRecoveryScanRange: (...a: any[]) => g.__px.resolveRecoveryScanRange(...a)
@@ -687,6 +694,21 @@ describe('MidenClientProxy — flag routing', () => {
       )
     ).rejects.toThrow('yielded');
     expect(G.__px.inlineImportRecoveryNoteFiles).toHaveBeenCalledTimes(1);
+  });
+
+  it('imports ready noteFiles attached to PartialPublicNoteMissingError before rethrowing', async () => {
+    const { midenClientProxy } = await loadProxy(false);
+    const { PartialPublicNoteMissingError } = await import('lib/miden/sdk/recovery-public-notes');
+    const ready = [new Uint8Array([9, 8])];
+    G.__px.readGuardianHistoryP2ideNoteFiles.mockRejectedValueOnce(new PartialPublicNoteMissingError(ready));
+    G.__px.inlineImportRecoveryNoteFiles.mockResolvedValueOnce({ imported: 1, failures: 0 });
+    await expect(
+      midenClientProxy.importGuardianHistoryP2ideNoteCandidates(
+        { fullNotes: [{ id: 'full-1', bytes: new Uint8Array([1]) }], partialPublicNoteIds: ['missing-1'] },
+        'account'
+      )
+    ).rejects.toThrow('Public output note is missing from the node');
+    expect(G.__px.inlineImportRecoveryNoteFiles).toHaveBeenCalledWith(ready, expect.anything());
   });
 
   it('aborts history decode with RecoveryContextReplacedError when endpoints change during preparation', async () => {

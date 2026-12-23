@@ -61,6 +61,7 @@ import type {
 import type { PswapLineageDto } from 'lib/miden/sdk/pswap-lineage';
 import { reducePswapLineage } from 'lib/miden/sdk/pswap-lineage';
 import {
+  PartialPublicNoteMissingError,
   readGuardianHistoryP2ideNoteFiles,
   readRecoverablePublicNotes,
   resolveRecoveryScanRange
@@ -2433,15 +2434,27 @@ export const midenClientProxy = {
       bound = bindRecoveryContext(await readGuardianHistoryGeneration());
     }
     if (checkYield) await checkYield();
-    const noteFiles = await readGuardianHistoryP2ideNoteFiles(candidates, accountId, checkYield);
-    assertRecoveryContext(bound, await readExistingGuardianHistoryGeneration());
-    const batchSize = 50;
-    for (let start = 0; start < noteFiles.length; start += batchSize) {
-      if (checkYield) await checkYield();
-      const batch = noteFiles.slice(start, start + batchSize);
-      const imports = await this.importRecoveryNoteFiles(batch, bound);
-      if (imports.failures > 0) throw new Error('Could not import a recovered P2IDE note');
+    const importBatches = async (files: Uint8Array[]) => {
+      const batchSize = 50;
+      for (let start = 0; start < files.length; start += batchSize) {
+        if (checkYield) await checkYield();
+        const batch = files.slice(start, start + batchSize);
+        const imports = await this.importRecoveryNoteFiles(batch, bound);
+        if (imports.failures > 0) throw new Error('Could not import a recovered P2IDE note');
+      }
+    };
+    let noteFiles: Uint8Array[];
+    try {
+      noteFiles = await readGuardianHistoryP2ideNoteFiles(candidates, accountId, checkYield);
+    } catch (error) {
+      if (error instanceof PartialPublicNoteMissingError && error.noteFiles.length > 0) {
+        assertRecoveryContext(bound, await readExistingGuardianHistoryGeneration());
+        await importBatches(error.noteFiles);
+      }
+      throw error;
     }
+    assertRecoveryContext(bound, await readExistingGuardianHistoryGeneration());
+    await importBatches(noteFiles);
   },
 
   async getGuardianResultCommitment(bytes: Uint8Array): Promise<string> {

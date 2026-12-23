@@ -52,6 +52,9 @@ class HistoryPrefetchCancelled extends Error {}
 
 export const HISTORY_DELTA_CONCURRENCY = 6;
 export const HISTORY_WRITE_BATCH_SIZE = 20;
+export const HISTORY_P2IDE_BATCH_SIZE = 50;
+const HISTORY_P2IDE_BATCH_BYTES = 8 * 1024 * 1024;
+const MAX_REPLAY_RETRIES = 2;
 
 const isOwnOperator = (ownOperators: string[], operator: string) =>
   ownOperators.some(own => sameGuardianEndpoint(own, operator));
@@ -277,8 +280,16 @@ export function classifyHistoryFailure(error: Error): GuardianHistoryFailure {
   }
 }
 
+function isAuthenticationReplay(error: unknown): boolean {
+  return error instanceof GuardianHttpError && error.code === 'authentication_replay';
+}
+
 // Each attempt reads the session once, as it is issued, and hands it to the request and to its failure alike.
-async function historyRequest<T>(request: (session: number) => Promise<T>, check: () => Promise<void>): Promise<T> {
+async function historyRequest<T>(
+  request: (session: number) => Promise<T>,
+  check: () => Promise<void>,
+  onReplay?: () => void
+): Promise<T> {
   const attempt = async () => {
     const session = unsupportedHistorySession;
     try {
@@ -287,14 +298,27 @@ async function historyRequest<T>(request: (session: number) => Promise<T>, check
       throw new HistoryRequestFailed(session, error);
     }
   };
+  let transientRetried = false;
+  let replayRetries = 0;
   await check();
-  try {
-    return await attempt();
-  } catch (error) {
-    const cause = error instanceof HistoryRequestFailed ? error.cause : error;
-    if (cause instanceof GuardianHttpError && cause.status < 500 && cause.status !== 429) throw error;
-    await check();
-    return attempt();
+  for (;;) {
+    try {
+      return await attempt();
+    } catch (error) {
+      const cause = error instanceof HistoryRequestFailed ? error.cause : error;
+      if (isAuthenticationReplay(cause) && replayRetries < MAX_REPLAY_RETRIES) {
+        onReplay?.();
+        replayRetries++;
+        await new Promise(resolve => setTimeout(resolve, 25 + Math.floor(Math.random() * 50)));
+        await check();
+        continue;
+      }
+      if (transientRetried || (cause instanceof GuardianHttpError && cause.status < 500 && cause.status !== 429)) {
+        throw error;
+      }
+      transientRetried = true;
+      await check();
+    }
   }
 }
 
@@ -571,8 +595,12 @@ export async function recoverGuardianHistory(account: WalletAccount, context: Gu
           let commitmentsDecoded = false;
           let pendingRecords: ITransaction[] = [];
           let reconciled = false;
-          const pageFullP2ideNotes = new Map<string, Uint8Array>();
-          const pagePartialPublicNoteIds = new Set<string>();
+          let needsReconcile = false;
+          const pageImportedP2ideIds = new Set<string>();
+          const pendingFullP2ideNotes = new Map<string, Uint8Array>();
+          const pendingPartialPublicNoteIds = new Set<string>();
+          const p2ideBytes = { value: 0 };
+          const deltaConcurrency = { value: HISTORY_DELTA_CONCURRENCY };
           // Decode local results outside the database transaction and between yield checks, only once the page has a
           // record to match: a page without any would be charged for an abort it has no use for.
           const decodeLocalCommitments = async () => {
@@ -698,41 +726,76 @@ export async function recoverGuardianHistory(account: WalletAccount, context: Gu
               return inserted;
             });
             if (reconcile && loaded.rows) reconciled = true;
+            else if (batch.length > 0) needsReconcile = true;
             return batchAdded;
           };
-          // Keep up to HISTORY_DELTA_CONCURRENCY delta requests in flight and buffered within this page while decoding
+          const flushP2ideCandidates = async () => {
+            if (pendingFullP2ideNotes.size === 0 && pendingPartialPublicNoteIds.size === 0) return;
+            const fullNotes = [...pendingFullP2ideNotes.entries()].map(([id, bytes]) => ({ id, bytes }));
+            const partialPublicNoteIds = [...pendingPartialPublicNoteIds];
+            pendingFullP2ideNotes.clear();
+            pendingPartialPublicNoteIds.clear();
+            p2ideBytes.value = 0;
+            await checkCheap();
+            await midenClientProxy
+              .importGuardianHistoryP2ideNoteCandidates(
+                { fullNotes, partialPublicNoteIds },
+                account.publicKey,
+                recoveryBound,
+                checkCheap
+              )
+              .catch((error: unknown) => {
+                if (isRecoveryContextReplacedError(error)) throw new HistoryInterrupted();
+                throw error;
+              });
+            await checkCheap();
+            for (const note of fullNotes) pageImportedP2ideIds.add(note.id);
+            for (const noteId of partialPublicNoteIds) pageImportedP2ideIds.add(noteId);
+          };
+          // Keep up to deltaConcurrency delta requests in flight and buffered within this page while decoding
           // newest-first. Any sibling rejection halts further prefetching and retries without masking the real failure
-          // as a wallet-lock interruption.
+          // or a wallet-lock interruption.
           const prefetched = new Map<number, ReturnType<typeof requestDelta>>();
           let nextPrefetch = 0;
-          let stopPrefetch = false;
-          const firstPrefetchError: { set: boolean; value?: unknown } = { set: false };
+          const prefetchState: { stop: boolean; interrupted: boolean; errorSet: boolean; error?: unknown } = {
+            stop: false,
+            interrupted: false,
+            errorSet: false
+          };
           const checkPrefetch = async () => {
             await checkCheap();
-            if (stopPrefetch) throw new HistoryPrefetchCancelled();
+            if (prefetchState.stop) throw new HistoryPrefetchCancelled();
           };
           const requestDelta = (entry: HistoryEntry) => {
             const request = historyRequest(
               session => guardian.getDelta(guardianAccountId, entry.nonce).then(delta => ({ delta, session })),
-              checkPrefetch
+              checkPrefetch,
+              () => {
+                deltaConcurrency.value = 1;
+              }
             );
             // An abandoned request must not surface as an unhandled rejection; the loop rethrows it when awaited.
             request.catch(error => {
-              stopPrefetch = true;
-              if (
-                !(error instanceof HistoryPrefetchCancelled) &&
-                !(error instanceof HistoryInterrupted) &&
-                !firstPrefetchError.set
-              ) {
-                firstPrefetchError.set = true;
-                firstPrefetchError.value = error;
+              if (error instanceof HistoryInterrupted) {
+                prefetchState.interrupted = true;
+                prefetchState.stop = true;
+                return;
               }
+              if (error instanceof HistoryPrefetchCancelled) {
+                prefetchState.stop = true;
+                return;
+              }
+              if (!prefetchState.stop && !prefetchState.errorSet) {
+                prefetchState.errorSet = true;
+                prefetchState.error = error;
+              }
+              prefetchState.stop = true;
             });
             return request;
           };
           const fillDeltaWindow = (currentPosition: number) => {
-            const limit = Math.min(page.entries.length, currentPosition + HISTORY_DELTA_CONCURRENCY);
-            while (!stopPrefetch && nextPrefetch < limit) {
+            const limit = Math.min(page.entries.length, currentPosition + deltaConcurrency.value);
+            while (!prefetchState.stop && nextPrefetch < limit) {
               const index = nextPrefetch++;
               prefetched.set(index, requestDelta(page.entries[index]!));
             }
@@ -745,7 +808,8 @@ export async function recoverGuardianHistory(account: WalletAccount, context: Gu
               prefetched.delete(position);
               const answer = await pending.catch(error => {
                 if (error instanceof HistoryPrefetchCancelled) {
-                  throw firstPrefetchError.set ? firstPrefetchError.value : new HistoryInterrupted();
+                  if (prefetchState.interrupted) throw new HistoryInterrupted();
+                  throw prefetchState.errorSet ? prefetchState.error : new HistoryInterrupted();
                 }
                 throw error;
               });
@@ -766,11 +830,16 @@ export async function recoverGuardianHistory(account: WalletAccount, context: Gu
                   throw new HistoryDecodeAborted(decodeSession, error);
                 });
               for (const candidate of decoded.p2ideCandidates.fullNotes) {
-                if (!pageFullP2ideNotes.has(candidate.id)) pageFullP2ideNotes.set(candidate.id, candidate.bytes);
-                pagePartialPublicNoteIds.delete(candidate.id);
+                if (!pageImportedP2ideIds.has(candidate.id) && !pendingFullP2ideNotes.has(candidate.id)) {
+                  pendingFullP2ideNotes.set(candidate.id, candidate.bytes);
+                  p2ideBytes.value += candidate.bytes.byteLength;
+                }
+                pendingPartialPublicNoteIds.delete(candidate.id);
               }
               for (const noteId of decoded.p2ideCandidates.partialPublicNoteIds) {
-                if (!pageFullP2ideNotes.has(noteId)) pagePartialPublicNoteIds.add(noteId);
+                if (!pageImportedP2ideIds.has(noteId) && !pendingFullP2ideNotes.has(noteId)) {
+                  pendingPartialPublicNoteIds.add(noteId);
+                }
               }
               const record = recoveredHistoryRecord(
                 account.publicKey,
@@ -788,13 +857,34 @@ export async function recoverGuardianHistory(account: WalletAccount, context: Gu
                 added += inserted;
                 restored += inserted;
               } else if (pendingRecords.length >= HISTORY_WRITE_BATCH_SIZE) {
-                const inserted = await flushRecords(true);
+                const inserted = await flushRecords(false);
                 added += inserted;
                 restored += inserted;
               }
+              if (
+                pendingFullP2ideNotes.size + pendingPartialPublicNoteIds.size >= HISTORY_P2IDE_BATCH_SIZE ||
+                p2ideBytes.value >= HISTORY_P2IDE_BATCH_BYTES
+              ) {
+                await flushP2ideCandidates();
+              }
             }
+          } catch (pageError) {
+            if (
+              !(pageError instanceof HistoryInterrupted) &&
+              !prefetchState.interrupted &&
+              !isPipelineKillLink(pageError) &&
+              !isWasmClientPoisonedError(pageError) &&
+              !isRecoveryContextReplacedError(pageError) &&
+              !(await interrupted())
+            ) {
+              if (needsReconcile && !reconciled && loaded.rows) {
+                await flushRecords(true).catch(() => undefined);
+              }
+              await flushP2ideCandidates().catch(() => undefined);
+            }
+            throw pageError;
           } finally {
-            stopPrefetch = true;
+            prefetchState.stop = true;
             prefetched.clear();
           }
           await checkCheap();
@@ -803,24 +893,7 @@ export async function recoverGuardianHistory(account: WalletAccount, context: Gu
             added += inserted;
             restored += inserted;
           }
-          if (pageFullP2ideNotes.size > 0 || pagePartialPublicNoteIds.size > 0) {
-            await checkCheap();
-            await midenClientProxy
-              .importGuardianHistoryP2ideNoteCandidates(
-                {
-                  fullNotes: [...pageFullP2ideNotes.entries()].map(([id, bytes]) => ({ id, bytes })),
-                  partialPublicNoteIds: [...pagePartialPublicNoteIds]
-                },
-                account.publicKey,
-                recoveryBound,
-                checkCheap
-              )
-              .catch((error: unknown) => {
-                if (isRecoveryContextReplacedError(error)) throw new HistoryInterrupted();
-                throw error;
-              });
-            await checkCheap();
-          }
+          await flushP2ideCandidates();
           checkpoint = {
             ...checkpoint,
             cursor: page.nextCursor,

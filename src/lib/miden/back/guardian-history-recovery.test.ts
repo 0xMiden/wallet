@@ -57,7 +57,7 @@ jest.mock('@openzeppelin/guardian-client', () => ({
       public body: string
     ) {
       super(body);
-      this.code = body === 'account_not_found' ? body : null;
+      this.code = body === 'account_not_found' || body === 'authentication_replay' ? body : null;
     }
   }
 }));
@@ -3516,6 +3516,7 @@ describe('throughput batching and concurrency (#2752)', () => {
     });
     const dbRef = (await import('../repo')).db;
     const txSpy = jest.spyOn(dbRef, 'transaction');
+    const whereSpy = jest.spyOn(transactions, 'where');
     try {
       const result = await run();
       expect(result).toEqual({ deferred: false, sourceFailures: 0, restored: 50, deferredSources: 0 });
@@ -3523,7 +3524,10 @@ describe('throughput batching and concurrency (#2752)', () => {
       expect(await transactions.count()).toBe(50);
       // 1 immediate head commit + ceil(49 / 20) = 3 batch commits (reconcile folded into the last).
       expect(txSpy.mock.calls.length).toBe(4);
+      // 1 initial local scan + 1 snapshot load + 1 end-of-page reconcile scan (not repeated on intermediate batches).
+      expect(whereSpy.mock.calls.length).toBe(3);
     } finally {
+      whereSpy.mockRestore();
       txSpy.mockRestore();
     }
   });
@@ -3566,5 +3570,125 @@ describe('throughput batching and concurrency (#2752)', () => {
     expect(result.sourceFailures).toBe(0);
     expect((await transactions.get('existing-row'))?.extraInputs.recoveredTip).toEqual(tip);
     expect((await transactions.get('existing-row'))?.recovery?.version).toBe(GUARDIAN_HISTORY_VERSION);
+  });
+
+  it('retries authentication_replay and collapses delta concurrency to 1 for the operator', async () => {
+    const entries = Array.from({ length: 12 }, (_, i) => entry(12 - i));
+    const client = source('https://one', [{ entries }]);
+    source('https://two', []);
+    let inFlight = 0;
+    let replayed = false;
+    let initialWaveEnded = false;
+    let peakAfterDrain = 0;
+    jest.spyOn(client, 'getDelta').mockImplementation(async (_account, nonce) => {
+      inFlight++;
+      if (replayed && initialWaveEnded) peakAfterDrain = Math.max(peakAfterDrain, inFlight);
+      try {
+        if (!replayed && inFlight > 1) {
+          replayed = true;
+          throw new GuardianHttpError(401, 'Unauthorized', 'authentication_replay');
+        }
+        await new Promise(resolve => setTimeout(resolve, 10));
+        return delta(nonce);
+      } finally {
+        inFlight--;
+        if (replayed && inFlight === 0) initialWaveEnded = true;
+      }
+    });
+    const result = await run();
+    expect(result).toEqual({ deferred: false, sourceFailures: 0, restored: 12, deferredSources: 0 });
+    expect(replayed).toBe(true);
+    expect(peakAfterDrain).toBe(1);
+  });
+
+  it('keeps HistoryInterrupted when a sibling rejects with 503 after an earlier sibling saw a wallet lock', async () => {
+    const client = source('https://two', [{ entries: [entry(12), entry(11), entry(10)] }]);
+    let locked = false;
+    let release12!: () => void;
+    let release10!: () => void;
+    const cheap = jest.fn(async () => (locked ? 'wallet locked' : null));
+    jest.spyOn(client, 'getDelta').mockImplementation(async (_account, nonce) => {
+      if (nonce === 12) {
+        await new Promise<void>(resolve => {
+          release12 = resolve;
+        });
+        throw new GuardianHttpError(503, 'Unavailable', 'network');
+      }
+      if (nonce === 11) {
+        locked = true;
+        throw new GuardianHttpError(503, 'Unavailable', 'network');
+      }
+      await new Promise<void>(resolve => {
+        release10 = resolve;
+      });
+      throw new GuardianHttpError(404, 'Not Found', '');
+    });
+    const pending = recoverGuardianHistory(account, {
+      createClient,
+      shouldYield,
+      shouldYieldCheap: cheap,
+      generation: await storedGeneration()
+    });
+    await new Promise(resolve => setTimeout(resolve, 20));
+    release10();
+    await new Promise(resolve => setTimeout(resolve, 20));
+    // Unlock before head unwinds and saveOrInterrupt runs.
+    locked = false;
+    release12();
+    const result = await pending;
+    expect(result.deferred).toBe(true);
+    expect(await twoCheckpoint()).toBeUndefined();
+  });
+
+  it('flushes buffered P2IDE candidates even when a later entry on the page fails', async () => {
+    const entries = Array.from({ length: 25 }, (_, i) => entry(25 - i));
+    source('https://one', [{ entries }]);
+    source('https://two', []);
+    jest.mocked(midenClientProxy.decodeGuardianHistoryWithP2ideCandidates).mockImplementation(async encoded => {
+      if (encoded === '1') throw new GuardianHistoryDataError('corrupt tail');
+      return {
+        summary: { accountId: 'account', inputNotes: [], outputNotes: [] },
+        p2ideCandidates:
+          encoded === '25'
+            ? { fullNotes: [{ id: 'full-25', bytes: new Uint8Array([1]) }], partialPublicNoteIds: [] }
+            : { fullNotes: [], partialPublicNoteIds: [] }
+      };
+    });
+    const result = await run();
+    expect(result.sourceFailures).toBe(1);
+    expect(midenClientProxy.importGuardianHistoryP2ideNoteCandidates).toHaveBeenCalledWith(
+      { fullNotes: [{ id: 'full-25', bytes: new Uint8Array([1]) }], partialPublicNoteIds: [] },
+      account.publicKey,
+      expect.objectContaining({ generation: await storedGeneration() }),
+      expect.any(Function)
+    );
+    expect((await operatorCheckpoint('https://one'))?.completed).not.toBe(true);
+  });
+
+  it('flushes P2IDE candidates mid-page in bounded batches above HISTORY_P2IDE_BATCH_SIZE', async () => {
+    const entries = Array.from({ length: 50 }, (_, i) => entry(50 - i));
+    source('https://one', [{ entries }]);
+    source('https://two', []);
+    jest.mocked(midenClientProxy.decodeGuardianHistoryWithP2ideCandidates).mockImplementation(async encoded => ({
+      summary: { accountId: 'account', inputNotes: [], outputNotes: [] },
+      p2ideCandidates: {
+        fullNotes: [{ id: `full-${encoded}-a`, bytes: new Uint8Array([1]) }],
+        partialPublicNoteIds: [`partial-${encoded}-b`]
+      }
+    }));
+    const result = await run();
+    expect(result.sourceFailures).toBe(0);
+    const calls = jest.mocked(midenClientProxy.importGuardianHistoryP2ideNoteCandidates).mock.calls;
+    expect(calls.length).toBeGreaterThanOrEqual(2);
+    for (const [candidates] of calls) {
+      expect(candidates.fullNotes.length + candidates.partialPublicNoteIds.length).toBeLessThanOrEqual(50);
+    }
+    const importedIds = new Set(
+      calls.flatMap(([candidates]) => [
+        ...candidates.fullNotes.map(note => note.id),
+        ...candidates.partialPublicNoteIds
+      ])
+    );
+    expect(importedIds.size).toBe(100);
   });
 });
