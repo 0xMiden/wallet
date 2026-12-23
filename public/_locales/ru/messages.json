@@ -18680,5 +18680,593 @@
   "privateBridgeNotStarted": {
     "message": "Частный мост не запустился, и деньги с вашего счета не были списаны. Попытайтесь позже.",
     "englishSource": "The private bridge did not start, and no money left your account. Try again later."
+  },
+  "privateBridgeStoryLabel": {
+    "message": "Как работает частный мост",
+    "englishSource": "How a private bridge works"
+  },
+  "privateBridgeStoryCrumbsTitle": {
+    "message": "Мост оставляет за собой следы",
+    "englishSource": "A bridge leaves crumbs"
+  },
+  "privateBridgeStoryCrumbsBody": {
+    "message": "Как правило, любой может увидеть, с какого счёта были отправлены деньги и куда они пошли.",
+    "englishSource": "Normally, anyone can see which account sent the money, and where it went."
+  },
+  "privateBridgeStoryLoafTitle": {
+    "message": "Частный токен помещается в «лоф»",
+    "englishSource": "A private one goes in a loaf"
+  },
+  "privateBridgeStoryLoafBody": {
+    "message": "«Loaf» — это частная note. Она выглядит как любой другой частный перевод.",
+    "englishSource": "The loaf is a private note. It looks like every other private send."
+  },
+  "privateBridgeStoryRackTitle": {
+    "message": "Он ждёт, пока стойка заполнится",
+    "englishSource": "It waits while the rack fills"
+  },
+  "privateBridgeStoryRackBody": {
+    "message": "Чем больше времени, тем больше людей, поэтому сложнее определить, какой из них был вашим.",
+    "englishSource": "More time means more people, so it is harder to tell which one was yours."
+  },
+  "privateBridgeStoryCrowdTitle": {
+    "message": "Это происходит из сообщества",
+    "englishSource": "It comes out of the crowd"
+  },
+  "privateBridgeStoryCrowdBody": {
+    "message": "Все видят, как поступают деньги. А вот кто их отправил — определить гораздо сложнее.",
+    "englishSource": "Everyone sees the money arrive. Who sent it is much harder to tell."
+  },
+  "privateBridgeStoryPause": {
+    "message": "Приостановить рассказ",
+    "englishSource": "Pause the story"
+  },
+  "privateBridgeStoryPlay": {
+    "message": "Прослушать рассказ",
+    "englishSource": "Play the story"
+  },
+  "privateBridgeStoryPrevious": {
+    "message": "Предыдущая сцена",
+    "englishSource": "Previous scene"
+  },
+  "privateBridgeStoryNext": {
+    "message": "Следующая сцена",
+    "englishSource": "Next scene"
+  },
+  "privateBridgeChooseWait": {
+    "message": "Выберите время ожидания",
+    "englishSource": "Choose your wait"
+  },
+  "privateBridgeHowItWorks": {
+    "message": "Как это работает",
+    "englishSource": "How it works"
+  },
+  "privateBridgeWait": {
+    "message": "Подождите",
+    "englishSource": "Wait"
+  },
+  "privateBridgeWaitSlider": {
+    "message": "Время ожидания",
+    "englishSource": "Time to wait"
+  },
+  "privateBridgeOneHour": {
+    "message": "1 час",
+    "englishSource": "1 hour"
+  },
+  "privateBridgeHours": {
+    "message": "$hours$ часов",
+    "englishSource": "$hours$ hours",
+    "placeholders": {
+      "hours": {
+        "content": "$1"
+      }
+    }
+  },
+  "privateBridgeUnitHours": {
+    "message": "h",
+    "englishSource": "h"
+  },
+  "privateBridgeUnitMinutes": {
+    "message": "min",
+    "englishSource": "min"
+  },
+  "privateBridgeArrives": {
+    "message": "Поступление $arrival$",
+    "englishSource": "Arrives $arrival$",
+    "placeholders": {
+      "arrival": {
+        "content": "$1"
+      }
+    }
+  },
+  "privateBridgeArrivalAbout": {
+    "message": "$day$, около $time$",
+    "englishSource": "$day$, about $time$",
+    "placeholders": {
+      "day": {
+        "content": "$1"
+      },
+      "time": {
+        "content": "$2"
+      }
+    }
+  },
+  "privateBridgeArrivalBetween": {
+    "message": "$day$, между $from$ и $to$",
+    "englishSource": "$day$, between $from$ and $to$",
+    "placeholders": {
+      "day": {
+        "content": "$1"
+      },
+      "from": {
+        "content": "$2"
+      },
+      "to": {
+        "content": "$3"
+      }
+    }
+  },
+  "privateBridgeArrivalBetweenDays": {
+    "message": "между $from$ и $to$",
+    "englishSource": "between $from$ and $to$",
+    "placeholders": {
+      "from": {
+        "content": "$1"
+      },
+      "to": {
+        "content": "$2"
+      }
+    }
+  },
+  "privateBridgeYourCrowd": {
+    "message": "Ваша аудитория",
+    "englishSource": "Your crowd"
+  },
+  "privateBridgeUpTo": {
+    "message": "до",
+    "englishSource": "up to"
+  },
+  "privateBridgeUpToPeople": {
+    "message": "До $people$",
+    "englishSource": "Up to $people$",
+    "placeholders": {
+      "people": {
+        "content": "$1"
+      }
+    }
+  },
+  "privateBridgeJustYou": {
+    "message": "Только вы",
+    "englishSource": "Just you"
+  },
+  "privateBridgeQuietPeople": {
+    "message": "$people$ в спокойный день",
+    "englishSource": "$people$ on a quiet day",
+    "placeholders": {
+      "people": {
+        "content": "$1"
+      }
+    }
+  },
+  "privateBridgeQuietJustYou": {
+    "message": "Только вы в тихий день",
+    "englishSource": "Just you on a quiet day"
+  },
+  "privateBridgeTypicalDay": {
+    "message": "Типичный день",
+    "englishSource": "Typical day"
+  },
+  "privateBridgeQuietDay": {
+    "message": "Спокойный день",
+    "englishSource": "Quiet day"
+  },
+  "privateBridgeLevelIs": {
+    "message": "Конфиденциальность: $level$",
+    "englishSource": "Privacy: $level$",
+    "placeholders": {
+      "level": {
+        "content": "$1"
+      }
+    }
+  },
+  "privateBridgeLevelLow": {
+    "message": "Низкий",
+    "englishSource": "Low"
+  },
+  "privateBridgeLevelGood": {
+    "message": "Хорошо",
+    "englishSource": "Good"
+  },
+  "privateBridgeLevelStrong": {
+    "message": "Сильные",
+    "englishSource": "Strong"
+  },
+  "privateBridgeTickNow": {
+    "message": "Теперь",
+    "englishSource": "Now"
+  },
+  "privateBridgeTickHours": {
+    "message": "$hours$ h",
+    "englishSource": "$hours$ h",
+    "placeholders": {
+      "hours": {
+        "content": "$1"
+      }
+    }
+  },
+  "privateBridgeTickOneDay": {
+    "message": "1 день",
+    "englishSource": "1 day"
+  },
+  "privateBridgeTickDays": {
+    "message": "$days$ дней",
+    "englishSource": "$days$ days",
+    "placeholders": {
+      "days": {
+        "content": "$1"
+      }
+    }
+  },
+  "privateBridgeHintLow": {
+    "message": "Очень мало людей. Легко догадаться, кто это прислал.",
+    "englishSource": "Very few people. It is easy to guess who sent it."
+  },
+  "privateBridgeHintSmall": {
+    "message": "По-прежнему небольшая толпа. Ещё $hours$ часов добавляет примерно $people$ человек.",
+    "englishSource": "Still a small crowd. $hours$ more hours adds about $people$ people.",
+    "placeholders": {
+      "hours": {
+        "content": "$1"
+      },
+      "people": {
+        "content": "$2"
+      }
+    }
+  },
+  "privateBridgeHintGrowing": {
+    "message": "Быстрый рост. Добавление $hours$ часов приводит к приросту примерно $people$ человек.",
+    "englishSource": "Growing fast. $hours$ more hours adds about $people$ people.",
+    "placeholders": {
+      "hours": {
+        "content": "$1"
+      },
+      "people": {
+        "content": "$2"
+      }
+    }
+  },
+  "privateBridgeHintSweet": {
+    "message": "Идеальный момент. Через день толпа постепенно растет.",
+    "englishSource": "The sweet spot. After a day, the crowd grows slowly."
+  },
+  "privateBridgeHintSlow": {
+    "message": "$hours$ дополнительных часов добавляет всего около $people$ человек в обычный день.",
+    "englishSource": "$hours$ more hours adds only about $people$ people on a typical day.",
+    "placeholders": {
+      "hours": {
+        "content": "$1"
+      },
+      "people": {
+        "content": "$2"
+      }
+    }
+  },
+  "privateBridgeHintBig": {
+    "message": "Большая толпа, даже в тихий день.",
+    "englishSource": "A big crowd, even on a quiet day."
+  },
+  "privateBridgeHintFlat": {
+    "message": "Более длительное ожидание не приводит к значительному увеличению толпы.",
+    "englishSource": "A longer wait does not make the crowd much bigger."
+  },
+  "privateBridgeAboutCrowd": {
+    "message": "О вашей аудитории",
+    "englishSource": "About your crowd"
+  },
+  "privateBridgeAboutCrowdBody": {
+    "message": "Учётные записи, которые отправили личную note на Miden в тот же период, включая вашу. Подсчёт ведётся в течение 7 дней. Это верхний предел, а не обещание. Большинство notes отправляют несколько учётных записей, и сумму, соответствующую вашему недавнему депозиту, легче связать с ними.",
+    "englishSource": "Accounts that sent a private note on Miden in the same time, you included. Counted over 7 days. It is an upper limit, not a promise. A few accounts send most of the notes, and an amount that matches a recent deposit of yours is easier to link."
+  },
+  "privateBridgeWhoCanSee": {
+    "message": "Кто может видеть это?",
+    "englishSource": "Who can see this?"
+  },
+  "privateBridgeEveryone": {
+    "message": "Все",
+    "englishSource": "Everyone"
+  },
+  "privateBridgeEveryoneSees": {
+    "message": "Видит сумму и адрес в сети $network$, а также то, что средства поступили от Miden. Не отображается, с какого счёта они были отправлены.",
+    "englishSource": "Sees the amount and the address on $network$, and that it came from Miden. Is not shown which account sent it.",
+    "placeholders": {
+      "network": {
+        "content": "$1"
+      }
+    }
+  },
+  "privateBridgeService": {
+    "message": "Сервис выпуска",
+    "englishSource": "The release service"
+  },
+  "privateBridgeServiceSees": {
+    "message": "Может связать деньги с вами, как и проверяющее устройство Miden, и ваш Guardian. Сервис хранит запись (note) в зашифрованном виде и удаляет её после выпуска.",
+    "englishSource": "Can link the money to you, as can the Miden prover and your Guardian. The service keeps the note encrypted and deletes it after the release."
+  },
+  "privateBridgeOnlyYou": {
+    "message": "Только вы",
+    "englishSource": "Only you"
+  },
+  "privateBridgeOnlyYouCan": {
+    "message": "Можно отменить операцию или вернуть деньги. Никто не может отправить их на другой адрес.",
+    "englishSource": "Can cancel or take the money back. Nobody can send it to a different address."
+  },
+  "privateBridgeArrivesLabel": {
+    "message": "Поступает",
+    "englishSource": "Arrives"
+  },
+  "privateBridgeRandomWait": {
+    "message": "$wait$ + небольшая случайная задержка",
+    "englishSource": "$wait$ + small random wait",
+    "placeholders": {
+      "wait": {
+        "content": "$1"
+      }
+    }
+  },
+  "privateBridgeCancelUntil": {
+    "message": "Вы можете отменить операцию и вернуть деньги до тех пор, пока они не будут выделены.",
+    "englishSource": "You can cancel and take the money back until it is released."
+  },
+  "privateBridgeRounderTitle": {
+    "message": "$round$ скрыть проще, чем $amount$",
+    "englishSource": "$round$ is easier to hide than $amount$",
+    "placeholders": {
+      "round": {
+        "content": "$1"
+      },
+      "amount": {
+        "content": "$2"
+      }
+    }
+  },
+  "privateBridgeRounderBody": {
+    "message": "Сумма является публичной в $network$. Округленная цифра лучше вписывается в контекст.",
+    "englishSource": "The amount is public on $network$. A round one blends in better.",
+    "placeholders": {
+      "network": {
+        "content": "$1"
+      }
+    }
+  },
+  "privateBridgeUseAmount": {
+    "message": "Используйте $amount$",
+    "englishSource": "Use $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "privateBridgeRoundAmount": {
+    "message": "Округлённая сумма. Её сложнее распознать.",
+    "englishSource": "Round amount. It is harder to recognize."
+  },
+  "privateBridgePublicAccountTitle": {
+    "message": "Для работы моста требуется частный аккаунт",
+    "englishSource": "Bridge privately needs a private account"
+  },
+  "privateBridgePublicAccountBody": {
+    "message": "Этот аккаунт является публичным. Каждый может видеть, как уменьшается его баланс, и таким образом определить, кто отправил деньги.",
+    "englishSource": "This account is public. Everyone can see its balance go down, so they can tell who sent the money."
+  },
+  "privateBridgeSending": {
+    "message": "Отправка сейчас",
+    "englishSource": "Sending now"
+  },
+  "privateBridgeOnItsWay": {
+    "message": "Деньги находятся на пути к $network$.",
+    "englishSource": "The money is on its way to $network$.",
+    "placeholders": {
+      "network": {
+        "content": "$1"
+      }
+    }
+  },
+  "privateBridgeCrowdNow": {
+    "message": "Пока что обычная публика",
+    "englishSource": "Usual crowd so far"
+  },
+  "privateBridgeCrowdAtRelease": {
+    "message": "При выпуске",
+    "englishSource": "At release"
+  },
+  "privateBridgeWaitingFor": {
+    "message": "$amount$ на $address$ в сети $network$. Пока происходит ожидание, вы можете закрыть приложение Bread.",
+    "englishSource": "$amount$ to $address$ on $network$. You can close Bread while it waits.",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      },
+      "address": {
+        "content": "$2"
+      },
+      "network": {
+        "content": "$3"
+      }
+    }
+  },
+  "privateBridgeSent": {
+    "message": "Отправлено",
+    "englishSource": "Sent"
+  },
+  "privateBridgeReleased": {
+    "message": "Опубликовано",
+    "englishSource": "Released"
+  },
+  "privateBridgeCancel": {
+    "message": "Отмена и возврат",
+    "englishSource": "Cancel and take back"
+  },
+  "privateBridgeCancelTitle": {
+    "message": "Вернуть деньги?",
+    "englishSource": "Take the money back?"
+  },
+  "privateBridgeCancelBody": {
+    "message": "$amount$ возвращается на ваш счет. Ничего не поступает в $network$, и новый частный мост начинает новое ожидание.",
+    "englishSource": "$amount$ returns to your account. Nothing arrives on $network$, and a new private bridge starts a new wait.",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      },
+      "network": {
+        "content": "$2"
+      }
+    }
+  },
+  "privateBridgeTakeBack": {
+    "message": "Возьмите свои слова обратно",
+    "englishSource": "Take it back"
+  },
+  "privateBridgeKeepWaiting": {
+    "message": "Продолжайте ждать",
+    "englishSource": "Keep waiting"
+  },
+  "privateBridgeArrivedTitle": {
+    "message": "Сообщение поступило в $network$",
+    "englishSource": "It arrived on $network$",
+    "placeholders": {
+      "network": {
+        "content": "$1"
+      }
+    }
+  },
+  "privateBridgeArrivedBody": {
+    "message": "В результате Миден оказался в толпе, насчитывающей до $people$ человек.",
+    "englishSource": "It left Miden in a crowd of up to $people$.",
+    "placeholders": {
+      "people": {
+        "content": "$1"
+      }
+    }
+  },
+  "privateBridgeArrivedAlone": {
+    "message": "В результате у Miden не осталось публики.",
+    "englishSource": "It left Miden without a crowd."
+  },
+  "privateBridgeWaited": {
+    "message": "Ожидание",
+    "englishSource": "Waited"
+  },
+  "privateBridgeReturnedTitle": {
+    "message": "Ваши деньги возвращены",
+    "englishSource": "Your money is back"
+  },
+  "privateBridgeReturnedBody": {
+    "message": "Ничего не было отправлено в $network$.",
+    "englishSource": "Nothing was sent to $network$.",
+    "placeholders": {
+      "network": {
+        "content": "$1"
+      }
+    }
+  },
+  "privateBridgeReturned": {
+    "message": "Возвращенный",
+    "englishSource": "Returned"
+  },
+  "privateBridgeFailedTitle": {
+    "message": "Мост не обрушился",
+    "englishSource": "The bridge did not go out"
+  },
+  "privateBridgeFailedBody": {
+    "message": "Ваши деньги в безопасности. Ничего не было отправлено в $network$.",
+    "englishSource": "Your money is safe. Nothing was sent to $network$.",
+    "placeholders": {
+      "network": {
+        "content": "$1"
+      }
+    }
+  },
+  "privateBridgeStillYours": {
+    "message": "Все так же ваше",
+    "englishSource": "Still yours"
+  },
+  "privateBridgeTo": {
+    "message": "Частный мост к $network$",
+    "englishSource": "Private bridge to $network$",
+    "placeholders": {
+      "network": {
+        "content": "$1"
+      }
+    }
+  },
+  "privateBridgeTimeLeft": {
+    "message": "Осталось $time$",
+    "englishSource": "$time$ left",
+    "placeholders": {
+      "time": {
+        "content": "$1"
+      }
+    }
+  },
+  "privateBridgeRowFailed": {
+    "message": "Сообщение не было отправлено. Ваши деньги в безопасности.",
+    "englishSource": "It did not go out. Your money is safe."
+  },
+  "privateBridgeOption": {
+    "message": "Подождите немного и уходите вместе с толпой.",
+    "englishSource": "Wait a while, and leave with a crowd."
+  },
+  "privateBridgePublicOption": {
+    "message": "Любой может увидеть, что это поступило с вашего счёта.",
+    "englishSource": "Anyone can see that it came from your account."
+  },
+  "privateBridgeYouChoose": {
+    "message": "Вы выбираете",
+    "englishSource": "You choose"
+  },
+  "privateBridgeFee": {
+    "message": "Комиссия за частный мост",
+    "englishSource": "Private bridge fee"
+  },
+  "privateBridgeSubmit": {
+    "message": "Мост в частном режиме",
+    "englishSource": "Bridge privately"
+  },
+  "privateBridgeSwipe": {
+    "message": "Проведите пальцем, чтобы установить частное соединение",
+    "englishSource": "Swipe to bridge privately"
+  },
+  "privateBridgeCostChanged": {
+    "message": "Комиссия за мост увеличилась. Проверьте новую комиссию, затем попробуйте ещё раз.",
+    "englishSource": "The bridge fee went up. Check the new fee, then try again."
+  },
+  "privateBridgeCostsUnavailable": {
+    "message": "Комиссию не удалось прочитать.",
+    "englishSource": "The fee could not be read."
+  },
+  "privateBridgeNotEnough": {
+    "message": "Ваш баланс не покрывает сумму и комиссию.",
+    "englishSource": "Your balance does not cover the amount and the fees."
+  },
+  "privateBridgeTakingBack": {
+    "message": "Ваши деньги уже возвращаются",
+    "englishSource": "Your money is on its way back"
+  },
+  "privateBridgeTakeBackFailed": {
+    "message": "Деньги не могут быть отозваны. Они по-прежнему принадлежат вам. Попробуйте ещё раз через минуту.",
+    "englishSource": "The money could not be taken back. It is still yours. Try again in a minute."
+  },
+  "privateBridgeReleaseWon": {
+    "message": "Он уже был размещен, поэтому его больше нельзя отменить.",
+    "englishSource": "It was already released, so it can no longer be cancelled."
+  },
+  "privateBridgeCircleTookFee": {
+    "message": "Circle взимает комиссию с этой операции",
+    "englishSource": "Circle takes its fee from this"
+  },
+  "privateBridgeViewStatus": {
+    "message": "Просмотреть статус",
+    "englishSource": "View status"
   }
 }

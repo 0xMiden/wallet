@@ -18674,5 +18674,593 @@
   "privateBridgeNotStarted": {
     "message": "프라이빗 브리지가 시작되지 않았으며, 귀하의 계좌에서 자금이 출금되지 않았습니다. 나중에 다시 시도해 주십시오.",
     "englishSource": "The private bridge did not start, and no money left your account. Try again later."
+  },
+  "privateBridgeStoryLabel": {
+    "message": "프라이빗 브리지의 작동 방식",
+    "englishSource": "How a private bridge works"
+  },
+  "privateBridgeStoryCrumbsTitle": {
+    "message": "브릿지는 흔적을 남깁니다",
+    "englishSource": "A bridge leaves crumbs"
+  },
+  "privateBridgeStoryCrumbsBody": {
+    "message": "일반적으로 누구나 어떤 계좌에서 돈을 보냈는지, 그리고 그 돈이 어디로 갔는지 확인할 수 있습니다.",
+    "englishSource": "Normally, anyone can see which account sent the money, and where it went."
+  },
+  "privateBridgeStoryLoafTitle": {
+    "message": "비공개 토큰은 덩어리 단위로 처리됩니다",
+    "englishSource": "A private one goes in a loaf"
+  },
+  "privateBridgeStoryLoafBody": {
+    "message": "'loaf'는 비공개 note입니다. 다른 모든 비공개 송금과 똑같이 보입니다.",
+    "englishSource": "The loaf is a private note. It looks like every other private send."
+  },
+  "privateBridgeStoryRackTitle": {
+    "message": "랙이 채워지는 동안 대기합니다",
+    "englishSource": "It waits while the rack fills"
+  },
+  "privateBridgeStoryRackBody": {
+    "message": "시간이 지날수록 참여자가 늘어나기 때문에, 어느 것이 본인의 것이었는지 파악하기가 더 어려워집니다.",
+    "englishSource": "More time means more people, so it is harder to tell which one was yours."
+  },
+  "privateBridgeStoryCrowdTitle": {
+    "message": "이 용어들은 크라우드에서 유래했습니다.",
+    "englishSource": "It comes out of the crowd"
+  },
+  "privateBridgeStoryCrowdBody": {
+    "message": "돈이 들어오는 것은 누구나 볼 수 있습니다. 누가 보냈는지는 파악하기 훨씬 더 어렵습니다.",
+    "englishSource": "Everyone sees the money arrive. Who sent it is much harder to tell."
+  },
+  "privateBridgeStoryPause": {
+    "message": "이야기를 잠시 멈추세요",
+    "englishSource": "Pause the story"
+  },
+  "privateBridgeStoryPlay": {
+    "message": "이야기 재생",
+    "englishSource": "Play the story"
+  },
+  "privateBridgeStoryPrevious": {
+    "message": "이전 장면",
+    "englishSource": "Previous scene"
+  },
+  "privateBridgeStoryNext": {
+    "message": "다음 장면",
+    "englishSource": "Next scene"
+  },
+  "privateBridgeChooseWait": {
+    "message": "대기 시간을 선택하세요",
+    "englishSource": "Choose your wait"
+  },
+  "privateBridgeHowItWorks": {
+    "message": "작동 원리",
+    "englishSource": "How it works"
+  },
+  "privateBridgeWait": {
+    "message": "잠시만요",
+    "englishSource": "Wait"
+  },
+  "privateBridgeWaitSlider": {
+    "message": "대기 시간",
+    "englishSource": "Time to wait"
+  },
+  "privateBridgeOneHour": {
+    "message": "1시간",
+    "englishSource": "1 hour"
+  },
+  "privateBridgeHours": {
+    "message": "$hours$시간",
+    "englishSource": "$hours$ hours",
+    "placeholders": {
+      "hours": {
+        "content": "$1"
+      }
+    }
+  },
+  "privateBridgeUnitHours": {
+    "message": "h",
+    "englishSource": "h"
+  },
+  "privateBridgeUnitMinutes": {
+    "message": "min",
+    "englishSource": "min"
+  },
+  "privateBridgeArrives": {
+    "message": "도착 $arrival$",
+    "englishSource": "Arrives $arrival$",
+    "placeholders": {
+      "arrival": {
+        "content": "$1"
+      }
+    }
+  },
+  "privateBridgeArrivalAbout": {
+    "message": "$day$경, $time$경",
+    "englishSource": "$day$, about $time$",
+    "placeholders": {
+      "day": {
+        "content": "$1"
+      },
+      "time": {
+        "content": "$2"
+      }
+    }
+  },
+  "privateBridgeArrivalBetween": {
+    "message": "$day$, $from$와 $to$ 사이",
+    "englishSource": "$day$, between $from$ and $to$",
+    "placeholders": {
+      "day": {
+        "content": "$1"
+      },
+      "from": {
+        "content": "$2"
+      },
+      "to": {
+        "content": "$3"
+      }
+    }
+  },
+  "privateBridgeArrivalBetweenDays": {
+    "message": "$from$와 $to$ 사이",
+    "englishSource": "between $from$ and $to$",
+    "placeholders": {
+      "from": {
+        "content": "$1"
+      },
+      "to": {
+        "content": "$2"
+      }
+    }
+  },
+  "privateBridgeYourCrowd": {
+    "message": "여러분의 크라우드",
+    "englishSource": "Your crowd"
+  },
+  "privateBridgeUpTo": {
+    "message": "최대",
+    "englishSource": "up to"
+  },
+  "privateBridgeUpToPeople": {
+    "message": "최대 $people$",
+    "englishSource": "Up to $people$",
+    "placeholders": {
+      "people": {
+        "content": "$1"
+      }
+    }
+  },
+  "privateBridgeJustYou": {
+    "message": "오직 당신만",
+    "englishSource": "Just you"
+  },
+  "privateBridgeQuietPeople": {
+    "message": "한산한 날의 $people$",
+    "englishSource": "$people$ on a quiet day",
+    "placeholders": {
+      "people": {
+        "content": "$1"
+      }
+    }
+  },
+  "privateBridgeQuietJustYou": {
+    "message": "조용한 날, 오직 당신뿐",
+    "englishSource": "Just you on a quiet day"
+  },
+  "privateBridgeTypicalDay": {
+    "message": "평범한 하루",
+    "englishSource": "Typical day"
+  },
+  "privateBridgeQuietDay": {
+    "message": "조용한 하루",
+    "englishSource": "Quiet day"
+  },
+  "privateBridgeLevelIs": {
+    "message": "개인정보 보호: $level$",
+    "englishSource": "Privacy: $level$",
+    "placeholders": {
+      "level": {
+        "content": "$1"
+      }
+    }
+  },
+  "privateBridgeLevelLow": {
+    "message": "낮음",
+    "englishSource": "Low"
+  },
+  "privateBridgeLevelGood": {
+    "message": "올바른",
+    "englishSource": "Good"
+  },
+  "privateBridgeLevelStrong": {
+    "message": "강력한",
+    "englishSource": "Strong"
+  },
+  "privateBridgeTickNow": {
+    "message": "자",
+    "englishSource": "Now"
+  },
+  "privateBridgeTickHours": {
+    "message": "$hours$ h",
+    "englishSource": "$hours$ h",
+    "placeholders": {
+      "hours": {
+        "content": "$1"
+      }
+    }
+  },
+  "privateBridgeTickOneDay": {
+    "message": "1일",
+    "englishSource": "1 day"
+  },
+  "privateBridgeTickDays": {
+    "message": "$days$일",
+    "englishSource": "$days$ days",
+    "placeholders": {
+      "days": {
+        "content": "$1"
+      }
+    }
+  },
+  "privateBridgeHintLow": {
+    "message": "거의 아무도 모릅니다. 누가 보냈는지 추측하기는 쉽습니다.",
+    "englishSource": "Very few people. It is easy to guess who sent it."
+  },
+  "privateBridgeHintSmall": {
+    "message": "여전히 적은 인원입니다. $hours$ 시간이 더 지나면 약 $people$ 명이 추가됩니다.",
+    "englishSource": "Still a small crowd. $hours$ more hours adds about $people$ people.",
+    "placeholders": {
+      "hours": {
+        "content": "$1"
+      },
+      "people": {
+        "content": "$2"
+      }
+    }
+  },
+  "privateBridgeHintGrowing": {
+    "message": "빠르게 성장 중입니다. $hours$시간이 더 추가될 때마다 약 $people$명이 늘어납니다.",
+    "englishSource": "Growing fast. $hours$ more hours adds about $people$ people.",
+    "placeholders": {
+      "hours": {
+        "content": "$1"
+      },
+      "people": {
+        "content": "$2"
+      }
+    }
+  },
+  "privateBridgeHintSweet": {
+    "message": "최적의 시점. 하루가 지나자 군중이 서서히 늘어납니다.",
+    "englishSource": "The sweet spot. After a day, the crowd grows slowly."
+  },
+  "privateBridgeHintSlow": {
+    "message": "$hours$시간 더 추가하면 평상시 하루에 약 $people$명 정도만 늘어납니다.",
+    "englishSource": "$hours$ more hours adds only about $people$ people on a typical day.",
+    "placeholders": {
+      "hours": {
+        "content": "$1"
+      },
+      "people": {
+        "content": "$2"
+      }
+    }
+  },
+  "privateBridgeHintBig": {
+    "message": "한산한 날에도 많은 인파가 몰렸습니다.",
+    "englishSource": "A big crowd, even on a quiet day."
+  },
+  "privateBridgeHintFlat": {
+    "message": "대기 시간이 길어지더라도 군중의 규모는 크게 늘어나지 않습니다.",
+    "englishSource": "A longer wait does not make the crowd much bigger."
+  },
+  "privateBridgeAboutCrowd": {
+    "message": "여러분의 크라우드에 관하여",
+    "englishSource": "About your crowd"
+  },
+  "privateBridgeAboutCrowdBody": {
+    "message": "동일한 기간 동안 Miden에서 비공개 note를 보낸 계정들, 당신도 포함됩니다. 7일 동안 집계되었습니다. 이는 상한선일 뿐, 약속은 아닙니다. 소수의 계정이 대부분의 notes를 보내며, 최근 당신의 입금액과 일치하는 금액은 연결하기가 더 쉽습니다.",
+    "englishSource": "Accounts that sent a private note on Miden in the same time, you included. Counted over 7 days. It is an upper limit, not a promise. A few accounts send most of the notes, and an amount that matches a recent deposit of yours is easier to link."
+  },
+  "privateBridgeWhoCanSee": {
+    "message": "이 내용을 누가 볼 수 있나요?",
+    "englishSource": "Who can see this?"
+  },
+  "privateBridgeEveryone": {
+    "message": "모든 분들께",
+    "englishSource": "Everyone"
+  },
+  "privateBridgeEveryoneSees": {
+    "message": "$network$상의 금액과 주소를 확인하며, 해당 금액이 Miden에서 온 것임을 알 수 있습니다. 어떤 계정이 이를 보냈는지는 표시되지 않습니다.",
+    "englishSource": "Sees the amount and the address on $network$, and that it came from Miden. Is not shown which account sent it.",
+    "placeholders": {
+      "network": {
+        "content": "$1"
+      }
+    }
+  },
+  "privateBridgeService": {
+    "message": "릴리스 서비스",
+    "englishSource": "The release service"
+  },
+  "privateBridgeServiceSees": {
+    "message": "Miden 검증자(prover)와 귀하의 가디언(Guardian)과 마찬가지로, 이 서비스는 자금을 귀하와 연결할 수 있습니다. 이 서비스는 노트를 암호화된 상태로 유지하며, 발행 후에는 이를 삭제합니다.",
+    "englishSource": "Can link the money to you, as can the Miden prover and your Guardian. The service keeps the note encrypted and deletes it after the release."
+  },
+  "privateBridgeOnlyYou": {
+    "message": "오직 당신만이",
+    "englishSource": "Only you"
+  },
+  "privateBridgeOnlyYouCan": {
+    "message": "취소하거나 자금을 환불받을 수 있습니다. 누구도 다른 주소로 자금을 보낼 수 없습니다.",
+    "englishSource": "Can cancel or take the money back. Nobody can send it to a different address."
+  },
+  "privateBridgeArrivesLabel": {
+    "message": "도착",
+    "englishSource": "Arrives"
+  },
+  "privateBridgeRandomWait": {
+    "message": "$wait$ + 작은 무작위 대기 시간",
+    "englishSource": "$wait$ + small random wait",
+    "placeholders": {
+      "wait": {
+        "content": "$1"
+      }
+    }
+  },
+  "privateBridgeCancelUntil": {
+    "message": "자금이 지급되기 전까지는 주문을 취소하고 자금을 환불받을 수 있습니다.",
+    "englishSource": "You can cancel and take the money back until it is released."
+  },
+  "privateBridgeRounderTitle": {
+    "message": "$round$는 $amount$보다 숨기기 쉽습니다.",
+    "englishSource": "$round$ is easier to hide than $amount$",
+    "placeholders": {
+      "round": {
+        "content": "$1"
+      },
+      "amount": {
+        "content": "$2"
+      }
+    }
+  },
+  "privateBridgeRounderBody": {
+    "message": "금액은 $network$에서 공개됩니다. 둥근 숫자가 더 자연스럽게 어울립니다.",
+    "englishSource": "The amount is public on $network$. A round one blends in better.",
+    "placeholders": {
+      "network": {
+        "content": "$1"
+      }
+    }
+  },
+  "privateBridgeUseAmount": {
+    "message": "$amount$를 사용하십시오.",
+    "englishSource": "Use $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "privateBridgeRoundAmount": {
+    "message": "반올림된 금액. 이를 인식하기는 더 어렵습니다.",
+    "englishSource": "Round amount. It is harder to recognize."
+  },
+  "privateBridgePublicAccountTitle": {
+    "message": "브릿지(Bridge)는 비공개 계정이 필요합니다.",
+    "englishSource": "Bridge privately needs a private account"
+  },
+  "privateBridgePublicAccountBody": {
+    "message": "이 계좌는 공개되어 있습니다. 누구나 잔액이 줄어드는 것을 볼 수 있으므로, 누가 돈을 보냈는지 알 수 있습니다.",
+    "englishSource": "This account is public. Everyone can see its balance go down, so they can tell who sent the money."
+  },
+  "privateBridgeSending": {
+    "message": "지금 전송 중",
+    "englishSource": "Sending now"
+  },
+  "privateBridgeOnItsWay": {
+    "message": "자금이 $network$로 전송 중입니다.",
+    "englishSource": "The money is on its way to $network$.",
+    "placeholders": {
+      "network": {
+        "content": "$1"
+      }
+    }
+  },
+  "privateBridgeCrowdNow": {
+    "message": "지금까지의 일반적인 반응",
+    "englishSource": "Usual crowd so far"
+  },
+  "privateBridgeCrowdAtRelease": {
+    "message": "출시 시",
+    "englishSource": "At release"
+  },
+  "privateBridgeWaitingFor": {
+    "message": "$amount$를 $address$로 $network$를 통해 전송합니다. 처리되는 동안 Bread 앱을 닫아도 됩니다.",
+    "englishSource": "$amount$ to $address$ on $network$. You can close Bread while it waits.",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      },
+      "address": {
+        "content": "$2"
+      },
+      "network": {
+        "content": "$3"
+      }
+    }
+  },
+  "privateBridgeSent": {
+    "message": "보냄",
+    "englishSource": "Sent"
+  },
+  "privateBridgeReleased": {
+    "message": "공개됨",
+    "englishSource": "Released"
+  },
+  "privateBridgeCancel": {
+    "message": "취소 및 철회",
+    "englishSource": "Cancel and take back"
+  },
+  "privateBridgeCancelTitle": {
+    "message": "돈을 돌려받으시겠습니까?",
+    "englishSource": "Take the money back?"
+  },
+  "privateBridgeCancelBody": {
+    "message": "$amount$가 귀하의 계정으로 반환됩니다. $network$에는 아무것도 도착하지 않으며, 새로운 프라이빗 브리지가 새로운 대기 과정을 시작합니다.",
+    "englishSource": "$amount$ returns to your account. Nothing arrives on $network$, and a new private bridge starts a new wait.",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      },
+      "network": {
+        "content": "$2"
+      }
+    }
+  },
+  "privateBridgeTakeBack": {
+    "message": "취소하세요",
+    "englishSource": "Take it back"
+  },
+  "privateBridgeKeepWaiting": {
+    "message": "계속 기다리세요",
+    "englishSource": "Keep waiting"
+  },
+  "privateBridgeArrivedTitle": {
+    "message": "$network$에 도착했습니다.",
+    "englishSource": "It arrived on $network$",
+    "placeholders": {
+      "network": {
+        "content": "$1"
+      }
+    }
+  },
+  "privateBridgeArrivedBody": {
+    "message": "이로 인해 미덴은 최대 $people$ 규모의 군중 속에 남겨지게 되었습니다.",
+    "englishSource": "It left Miden in a crowd of up to $people$.",
+    "placeholders": {
+      "people": {
+        "content": "$1"
+      }
+    }
+  },
+  "privateBridgeArrivedAlone": {
+    "message": "이로 인해 미덴은 관중을 잃게 되었습니다.",
+    "englishSource": "It left Miden without a crowd."
+  },
+  "privateBridgeWaited": {
+    "message": "대기 중",
+    "englishSource": "Waited"
+  },
+  "privateBridgeReturnedTitle": {
+    "message": "귀하의 자금이 환불되었습니다",
+    "englishSource": "Your money is back"
+  },
+  "privateBridgeReturnedBody": {
+    "message": "$network$로 전송된 것은 아무것도 없습니다.",
+    "englishSource": "Nothing was sent to $network$.",
+    "placeholders": {
+      "network": {
+        "content": "$1"
+      }
+    }
+  },
+  "privateBridgeReturned": {
+    "message": "반환됨",
+    "englishSource": "Returned"
+  },
+  "privateBridgeFailedTitle": {
+    "message": "다리가 무너지지 않았습니다",
+    "englishSource": "The bridge did not go out"
+  },
+  "privateBridgeFailedBody": {
+    "message": "여러분의 자금은 안전합니다. $network$로 전송된 것은 아무것도 없습니다.",
+    "englishSource": "Your money is safe. Nothing was sent to $network$.",
+    "placeholders": {
+      "network": {
+        "content": "$1"
+      }
+    }
+  },
+  "privateBridgeStillYours": {
+    "message": "여전히 귀하의 것입니다",
+    "englishSource": "Still yours"
+  },
+  "privateBridgeTo": {
+    "message": "$network$로 연결되는 프라이빗 브리지",
+    "englishSource": "Private bridge to $network$",
+    "placeholders": {
+      "network": {
+        "content": "$1"
+      }
+    }
+  },
+  "privateBridgeTimeLeft": {
+    "message": "남은 시간: $time$",
+    "englishSource": "$time$ left",
+    "placeholders": {
+      "time": {
+        "content": "$1"
+      }
+    }
+  },
+  "privateBridgeRowFailed": {
+    "message": "시스템 오류는 발생하지 않았습니다. 귀하의 자금은 안전합니다.",
+    "englishSource": "It did not go out. Your money is safe."
+  },
+  "privateBridgeOption": {
+    "message": "잠시 기다렸다가 군중과 함께 자리를 떠나세요.",
+    "englishSource": "Wait a while, and leave with a crowd."
+  },
+  "privateBridgePublicOption": {
+    "message": "누구나 그것이 귀하의 계정에서 나온 것임을 알 수 있습니다.",
+    "englishSource": "Anyone can see that it came from your account."
+  },
+  "privateBridgeYouChoose": {
+    "message": "선택하세요",
+    "englishSource": "You choose"
+  },
+  "privateBridgeFee": {
+    "message": "프라이빗 브리지 수수료",
+    "englishSource": "Private bridge fee"
+  },
+  "privateBridgeSubmit": {
+    "message": "비공개 브리지",
+    "englishSource": "Bridge privately"
+  },
+  "privateBridgeSwipe": {
+    "message": "스와이프하여 비공개로 연결하세요",
+    "englishSource": "Swipe to bridge privately"
+  },
+  "privateBridgeCostChanged": {
+    "message": "브리지 수수료가 인상되었습니다. 새로운 수수료를 확인한 후 다시 시도해 주세요.",
+    "englishSource": "The bridge fee went up. Check the new fee, then try again."
+  },
+  "privateBridgeCostsUnavailable": {
+    "message": "수수료는 읽을 수 없었습니다.",
+    "englishSource": "The fee could not be read."
+  },
+  "privateBridgeNotEnough": {
+    "message": "잔액에는 해당 금액과 수수료가 포함되지 않습니다.",
+    "englishSource": "Your balance does not cover the amount and the fees."
+  },
+  "privateBridgeTakingBack": {
+    "message": "귀하의 자금이 곧 반환될 예정입니다.",
+    "englishSource": "Your money is on its way back"
+  },
+  "privateBridgeTakeBackFailed": {
+    "message": "돈은 되돌릴 수 없습니다. 여전히 귀하의 것입니다. 1분 후에 다시 시도해 주세요.",
+    "englishSource": "The money could not be taken back. It is still yours. Try again in a minute."
+  },
+  "privateBridgeReleaseWon": {
+    "message": "이미 체결되었으므로 더 이상 취소할 수 없습니다.",
+    "englishSource": "It was already released, so it can no longer be cancelled."
+  },
+  "privateBridgeCircleTookFee": {
+    "message": "서클은 이를 통해 수수료를 징수합니다.",
+    "englishSource": "Circle takes its fee from this"
+  },
+  "privateBridgeViewStatus": {
+    "message": "상태 보기",
+    "englishSource": "View status"
   }
 }
