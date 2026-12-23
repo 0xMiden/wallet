@@ -18,7 +18,7 @@ import {
   relayRecipientOf,
   storedNoteIds
 } from './helper';
-import { RETRY_WINDOW_SECONDS } from './note-delivery-window';
+import { RETRY_WINDOW_SECONDS, VERIFY_DELAYS_SECONDS } from './note-delivery-window';
 import { classifyRelayFailure, type RelayFailureClass, statusCodeOf } from './relay-failure';
 import { midenClientProxy } from '../back/miden-client-proxy';
 import { INoteDeliveryState, ITransaction } from '../db/types';
@@ -45,20 +45,6 @@ const HOUR = 60 * MINUTE;
  * gRPC timeout.
  */
 const RETRY_DELAYS_SECONDS = [5 * MINUTE, 15 * MINUTE, 30 * MINUTE, HOUR, 2 * HOUR, 4 * HOUR, 6 * HOUR];
-
-/**
- * Delays before the verification pushes of a row whose every live note the transport
- * acknowledged: 5 minutes after the last acknowledgement, then 30 minutes after that.
- *
- * An acknowledgement is not proof of storage (the 0.17 transport also acknowledges a
- * note it already holds), so two more pushes give a note the transport accepted and
- * lost two independent chances. A note it does hold costs the recipient nothing.
- *
- * A step counts once every note it set out to push was acknowledged or found dead; one
- * left short is served again on {@link RETRY_DELAYS_SECONDS}. Like a retry, no step is
- * pushed past {@link RETRY_WINDOW_SECONDS} after the send or {@link MAX_RELAY_ATTEMPTS}.
- */
-const VERIFY_DELAYS_SECONDS = [5 * MINUTE, 30 * MINUTE];
 
 /** How often a row whose pushes are over is checked for a receipt, in seconds. */
 const RECEIPT_INTERVAL_SECONDS = HOUR;
@@ -222,6 +208,7 @@ const markRetriesStopped = async (row: ITransaction, targets: DeliveryTargets, a
   if (row.relayRetriesStopped || !owesDelivery || !retriesOver(row, targets, at)) return;
   const marked = await writeOwed(row.id, targets.owed, tx => {
     tx.relayRetriesStopped = true;
+    delete tx.delegatedNoteFileBytes;
   });
   if (!marked) return;
   console.warn('[noteDeliverySweep] pushes stopped; receipt checks continue', {
@@ -388,6 +375,7 @@ const sweepRow = async (row: ITransaction, at: number, pass: PassState): Promise
     await writeOwed(row.id, targets.owed, tx => {
       tx.nextRelayAt = receiptAt;
       delete tx.relayOutageDeferred;
+      delete tx.delegatedNoteFileBytes;
     });
     noteDue(pass, receiptAt);
     return 'done';
@@ -425,7 +413,39 @@ const sweepRow = async (row: ITransaction, at: number, pass: PassState): Promise
     if (index > 0 && fusedNow(pass)) break;
     const known = acked.length + dead.length;
     try {
-      await midenClientProxy.relayPrivateNoteById(noteId, targets.recipient!);
+      if (row.delegatedNoteFileBytes && targets.owed.length === 1 && noteId === targets.owed[0]) {
+        await midenClientProxy.relayPrivateNoteFileBytes(row.delegatedNoteFileBytes, targets.recipient!);
+      } else if (
+        row.type === 'send' &&
+        row.delegatedOutputNotes?.length === 1 &&
+        targets.owed.length === 1 &&
+        noteId === targets.owed[0] &&
+        typeof midenClientProxy.relayPrivateNoteB64 === 'function'
+      ) {
+        const authenticatedBytes = await midenClientProxy.relayPrivateNoteB64(
+          row.delegatedOutputNotes[0]!,
+          targets.recipient!
+        );
+        try {
+          await writeOwed(row.id, targets.owed, tx => {
+            if (
+              tx.noteDelivery !== 'confirmed' &&
+              tx.relayRetriesStopped !== true &&
+              (tx.relayVerifyPushes ?? 0) < VERIFY_DELAYS_SECONDS.length
+            ) {
+              tx.delegatedNoteFileBytes = authenticatedBytes;
+            }
+          });
+        } catch (cacheError) {
+          console.warn('[noteDeliverySweep] could not cache authenticated delegated note bytes', {
+            txId: row.id,
+            noteId,
+            error: cacheError
+          });
+        }
+      } else {
+        await midenClientProxy.relayPrivateNoteById(noteId, targets.recipient!);
+      }
       // Only a push that resolved withdraws the fuse's evidence: it is the probe that parks.
       noteSyncSuccess('note-delivery');
       acked.push(noteId);
@@ -526,10 +546,16 @@ const sweepRow = async (row: ITransaction, at: number, pass: PassState): Promise
   let nextRelayAt = now + RECEIPT_INTERVAL_SECONDS;
   if (after.retry.length > 0 || repeatStep) nextRelayAt = now + retryDelayFor(attempts);
   else if (verifyPushes < VERIFY_DELAYS_SECONDS.length) nextRelayAt = now + VERIFY_DELAYS_SECONDS[verifyPushes]!;
+  const pushesFinished =
+    retryBoundsPassed(updated, attempts, at) ||
+    (after.retry.length === 0 && verifyPushes >= VERIFY_DELAYS_SECONDS.length);
   await writeOwed(row.id, targets.owed, tx => {
     tx.relayAttempts = attempts;
     tx.nextRelayAt = nextRelayAt;
     if (verifying) tx.relayVerifyPushes = verifyPushes;
+    if (pushesFinished) {
+      delete tx.delegatedNoteFileBytes;
+    }
     // Each outage mark buys one catch-up push; the push that spends it clears it.
     if (outage) tx.relayOutageDeferred = true;
     else delete tx.relayOutageDeferred;

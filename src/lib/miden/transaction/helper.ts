@@ -1,4 +1,5 @@
 import { TransactionResult } from '@miden-sdk/miden-sdk/lazy';
+import { GuardianExecutionRefusedError, GuardianHttpError } from '@openzeppelin/miden-multisig-client';
 import { liveQuery } from 'dexie';
 
 import { signalTransactionCompleted } from 'lib/backup/adopt-signal';
@@ -34,6 +35,7 @@ import {
   TransactionOutput,
   isLiveTransaction
 } from '../db/types';
+import { GuardianExecutionFailedError, isGuardianExecutionInDoubt } from '../guardian/execution';
 import { isPrivateNoteType } from '../helpers';
 import { recordedSwapOrder } from '../sdk/apply-after-submit';
 import { retireLandedTrap } from '../sdk/landed-trap-retirement';
@@ -166,6 +168,14 @@ export function isLockedError(err: unknown): boolean {
   // depth: a wrapper's own locked text or tag does not make an eviction a
   // locked vault (#1313).
   if (isPoisonedPipeline(err)) return false;
+  if (
+    isGuardianExecutionInDoubt(err) ||
+    err instanceof GuardianExecutionFailedError ||
+    err instanceof GuardianExecutionRefusedError ||
+    err instanceof GuardianHttpError
+  ) {
+    return false;
+  }
   if (err && typeof err === 'object' && (err as { reason?: unknown }).reason === 'locked') {
     return true;
   }
@@ -213,6 +223,7 @@ export const updateTransactionStatus = async <K extends keyof ITransaction>(
     // run; only their own writers change these (#1081).
     const storedEvidence = t.submitEvidence;
     const storedNeverCommittedAt = t.neverCommittedAt;
+    const storedNoteDelivery = t.noteDelivery;
     // A swap's order note bytes come only from the crossing of the attempt that ran (`recordCrossing`), and the
     // forwarded pick-time `extraInputs` has none, or an older attempt's. The stored bytes always win, because the
     // solver post reads only these bytes.
@@ -228,6 +239,11 @@ export const updateTransactionStatus = async <K extends keyof ITransaction>(
     else t.submitEvidence = storedEvidence;
     if (storedNeverCommittedAt === undefined) delete t.neverCommittedAt;
     else t.neverCommittedAt = storedNeverCommittedAt;
+    if (storedNoteDelivery === 'confirmed') {
+      t.noteDelivery = 'confirmed';
+      delete t.delegatedNoteFileBytes;
+      if (t.displayMessage) t.displayMessage = relabelForDelivery(t, t.displayMessage);
+    }
     t.status = status;
     // Stamp the terminal stage on success. `setTransactionStage` refuses writes
     // once a row is terminal, so the trailing setTransactionStage(id,'complete')
@@ -609,6 +625,8 @@ export const recordNoteDelivery = async (
     relayRecipientId?: string;
     ackedNoteIds?: string[];
     deadNoteIds?: string[];
+    delegatedNoteFileBytes?: Uint8Array;
+    delegatedOutputNotes?: string[];
   },
   expectedOwed?: readonly string[]
 ) => {
@@ -616,13 +634,21 @@ export const recordNoteDelivery = async (
   await Repo.transactions.where({ id }).modify(tx => {
     if (expectedOwed !== undefined && !owesNoteIds(tx, expectedOwed)) return false;
     wrote = true;
-    tx.noteDelivery = noteDelivery;
+    if (tx.noteDelivery !== 'confirmed') {
+      tx.noteDelivery = noteDelivery;
+    }
     if (evidence?.transactionId) tx.transactionId = evidence.transactionId;
     if (evidence?.outputNoteIds?.length) tx.outputNoteIds = evidence.outputNoteIds;
     if (evidence?.relayNoteIds) tx.relayNoteIds = evidence.relayNoteIds;
     if (evidence?.relayRecipientId) tx.relayRecipientId = evidence.relayRecipientId;
     if (evidence?.ackedNoteIds?.length) tx.relayAckedNoteIds = withIds(tx.relayAckedNoteIds, evidence.ackedNoteIds);
     if (evidence?.deadNoteIds?.length) tx.relayDeadNoteIds = withIds(tx.relayDeadNoteIds, evidence.deadNoteIds);
+    if (tx.noteDelivery === 'confirmed') {
+      delete tx.delegatedNoteFileBytes;
+    } else {
+      if (evidence?.delegatedNoteFileBytes) tx.delegatedNoteFileBytes = evidence.delegatedNoteFileBytes;
+      if (evidence?.delegatedOutputNotes?.length) tx.delegatedOutputNotes = evidence.delegatedOutputNotes;
+    }
     // History renders the label, not `noteDelivery`, so a note the transport took retires its share of the warning
     // there too.
     if (tx.displayMessage) tx.displayMessage = relabelForDelivery(tx, tx.displayMessage);
@@ -1432,16 +1458,23 @@ export const waitForTransactionCompletion = async (transactionId: string) => {
           // without one, so they keep a no-result message at any age.
           try {
             if (!tx.resultBytes) {
+              if (tx.resultReleasedAt != null) {
+                resolve({ errorMessage: RESULT_EXPIRED_MESSAGE });
+                return;
+              }
+              if (tx.transactionId && tx.delegatedOutputNotes !== undefined) {
+                resolve({ txHash: tx.transactionId, outputNotes: tx.delegatedOutputNotes });
+                return;
+              }
               // A landed write (#1233) reaches here with its id recorded: the network accepted it and
               // only the local apply failed. It stays an error, since no output exists to return, but
               // says so, or a dApp reading "not sent" asks the user to sign and pay again.
               resolve({
-                errorMessage:
-                  tx.resultReleasedAt != null
-                    ? RESULT_EXPIRED_MESSAGE
-                    : tx.transactionId
-                      ? `Transaction ${tx.transactionId} was accepted by the network, but its result is not available`
-                      : 'Transaction completed without a transaction result'
+                errorMessage: tx.transactionId
+                  ? `Transaction ${tx.transactionId} was accepted by the network, but its result is not available`
+                  : tx.delegatedOutputNotes !== undefined
+                    ? 'Transaction committed via Guardian, but its transaction ID is not available'
+                    : 'Transaction completed without a transaction result'
               });
               return;
             }

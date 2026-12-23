@@ -2,6 +2,7 @@
 
 ## 1.19.8 (TBD)
 
+- [FEAT][all] Support Guardian v0.22.0 delegated proving (`requestGuardianExecution`) when a Guardian reports `execution.enabled` on `GET /status`, relay delegated private P2ID notes from authenticated `NoteFile` bytes, and keep local fallback for non-proving servers and `switch_guardian` proposals.
 - [FEAT][all] Redesign the Send amount step: an outlined recipient pill with its network in a centred header, a large animated amount whose digits rise in and thousands separators slide, an outlined token pill with the available balance, and the 25/50/75/Max shortcuts as the iOS keyboard's own accessory row; the review confirms with Swipe to send and shows the full recipient address in a bubble on tap, its USD estimate is bold, and leaving Send starts the next visit on an empty form.
 - [FEAT][all] Centre the title of the Send and Swap reviews, and outline the back button of every page instead of filling it.
 - [FEAT][all] Refine the Send review: Expires sits under Advanced options, whose values slide into their rows as it opens; the full address and the expiry note open in one bubble style with a pointer; a Miden send's fee row reads "Fee"; and a pressed row on the page tints its label instead of turning grey.

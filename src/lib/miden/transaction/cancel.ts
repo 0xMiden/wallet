@@ -4,6 +4,11 @@ import { signalTransactionCompleted } from 'lib/backup/adopt-signal';
 import { deleteEphemeralClaimSecret } from 'lib/miden/claim-links/ephemeral-secrets';
 import { readTransactionIndexChunks, statusIndexSpecs } from 'lib/miden/db/index-query';
 import { isGuardianWriteDiscardedError } from 'lib/miden/guardian/direct-switch';
+import {
+  getGuardianSubmitEvidence,
+  GuardianExecutionFailedError,
+  isGuardianExecutionInDoubt
+} from 'lib/miden/guardian/execution';
 import { isProofFreshnessUnknownError, isStaleProofError } from 'lib/miden/guardian/proof-freshness';
 import { getGuardianCandidate, recordGuardianCandidate } from 'lib/miden/guardian/serialize';
 import { ESTIMATED_MS_PER_BLOCK } from 'lib/miden/helpers';
@@ -806,6 +811,18 @@ export const markTransactionUnconfirmed = async (
   const existing = await Repo.transactions.where({ id: tx.id }).first();
   const { displayError, rawError, errorChain } = describeFailure(tx, error, existing);
   const transactionId = indefiniteSubmitTransactionId(error);
+  const guardianEvidence = getGuardianSubmitEvidence(error);
+  const resolvedTransactionId =
+    guardianEvidence?.transactionId ??
+    transactionId ??
+    (isGuardianExecutionInDoubt(error) && error.pendingTransactionId ? error.pendingTransactionId : undefined);
+  const mergedEvidence =
+    guardianEvidence || resolvedTransactionId !== undefined
+      ? {
+          ...guardianEvidence,
+          ...(resolvedTransactionId !== undefined ? { transactionId: resolvedTransactionId } : {})
+        }
+      : undefined;
   const nowSec = Math.floor(Date.now() / 1000);
   let entered = false;
   let committed: ITransaction | undefined;
@@ -818,7 +835,7 @@ export const markTransactionUnconfirmed = async (
         attemptId,
         {
           source: 'error-text',
-          evidence: transactionId === undefined ? undefined : { transactionId },
+          evidence: mergedEvidence,
           fromExecute: row.type === 'execute'
         },
         nowSec
@@ -826,7 +843,9 @@ export const markTransactionUnconfirmed = async (
     }
     // Every caller is the pipeline's own catch, so the pipeline has stopped even on a row a cancel already failed: a
     // window left open would refuse its Retry as possibly still running.
-    row.cancelledInFlightAt = undefined;
+    if (!(row.type === 'send' && isPoisonedPipeline(error))) {
+      row.cancelledInFlightAt = undefined;
+    }
     if (row.status !== ITransactionStatus.GeneratingTransaction) {
       if (
         row.status === ITransactionStatus.Failed &&
@@ -838,7 +857,7 @@ export const markTransactionUnconfirmed = async (
         if (
           entry &&
           entry.submitContext === undefined &&
-          (transactionId === undefined || entry.transactionId === transactionId)
+          (resolvedTransactionId === undefined || entry.transactionId === resolvedTransactionId)
         ) {
           const context = captureSubmitContext(
             error,
@@ -863,7 +882,7 @@ export const markTransactionUnconfirmed = async (
         context &&
         matching[0] !== undefined &&
         matching[0].submitContext === undefined &&
-        (transactionId === undefined || matching[0].transactionId === transactionId)
+        (resolvedTransactionId === undefined || matching[0].transactionId === resolvedTransactionId)
       ) {
         matching[0].submitContext = context;
       }
@@ -1013,6 +1032,23 @@ export const cancelTransactionAfterPipelineStopped = async (tx: Transaction, err
   if (isIndefiniteSubmitOutcomeError(error) && canAwaitVerdict(tx)) {
     await markTransactionUnconfirmed(tx, error, originAttemptId);
     return;
+  }
+  const uncertainGuardianExecution =
+    isGuardianExecutionInDoubt(error) || (error instanceof GuardianExecutionFailedError && !error.rolledBack);
+  if (uncertainGuardianExecution) {
+    if (isKilledPipeline(error)) {
+      await recordKillEnd(tx.id, tx.attemptId);
+    }
+    if (tx.type === 'send') {
+      await markMayHaveSubmitted(tx.id);
+      if (isPoisonedPipeline(error)) {
+        await markCancelledInFlight(tx.id);
+      }
+    }
+    if (canAwaitVerdict(tx)) {
+      await markTransactionUnconfirmed(tx, error, originAttemptId);
+      return;
+    }
   }
   // A lock-recovery eviction (issue #775) is treated like an offscreen
   // wedge-kill: the pipeline was ABANDONED, not stopped — it may still reach

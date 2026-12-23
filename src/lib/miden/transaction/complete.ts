@@ -266,7 +266,7 @@ const orderHasSettleClaim = async (swapOrderTxId: string): Promise<boolean> =>
     .filter(tx => tx.type === 'consume' && tx.extraInputs?.swapSettleKind !== 'reclaim')
     .count()) > 0;
 
-const midenNameClaimLinksOf = (
+export const midenNameClaimLinksOf = (
   extraInputs: Partial<IConsumeMidenNameExtraInputs> | undefined
 ): IMidenNameClaimLink[] => {
   const byRegisterTxId = new Map<string, IMidenNameClaimLink>();
@@ -471,6 +471,19 @@ export const completeConsumeTransaction = async (id: string, result: Transaction
     console.warn('[bridge-in] consume tagging failed (non-fatal)', err);
   }
 
+  await finishConsumeSideEffects(id, dbTransaction, midenNameClaims);
+};
+
+/**
+ * Run post-completion bookkeeping for a landed consume transaction (swap settlement stamping
+ * and Miden Name `register-name` ownership patching). Shared by `completeConsumeTransaction`
+ * and Guardian-delegated consume completion so both keep linked records in sync.
+ */
+export const finishConsumeSideEffects = async (
+  id: string,
+  dbTransaction: ITransaction | undefined,
+  midenNameClaims = midenNameClaimLinksOf(dbTransaction?.extraInputs)
+): Promise<void> => {
   // Swap settlement: a consume queued by `reconcileSwapOrderNotes` carries a
   // link to its swap order. Stamp the settlement on the swap row so history
   // can flip the single swap row's chip (Pending → Confirmed / Reclaimed)

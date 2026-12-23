@@ -58,6 +58,12 @@ jest.mock('../sdk/miden-client', () => ({
 const mockIsGuardianAccount = jest.fn(async () => false);
 const mockService = {
   guardianEndpoint: 'https://guardian.test',
+  canExecuteViaGuardian: jest.fn(() => false),
+  executeViaGuardian: jest.fn(async () => ({
+    execution: { state: 'committed', attempt: 1 },
+    pendingTransactionId: hex(2),
+    outputNoteIds: []
+  })),
   priorCandidateState: jest.fn(async () => 'settled'),
   createConsumeNotesProposal: jest.fn(async () => ({ id: 'prop', nonce: 7 })),
   signAndCreateTransactionRequest: jest.fn(async () => ({
@@ -264,5 +270,21 @@ it('a Guardian consume whose submit landed but whose local apply failed lands it
     provider
   );
 
+  expect(await outcome()).toEqual(LANDED);
+});
+
+it('a delegated Guardian consume lands its bridge deposit', async () => {
+  mockIsGuardianAccount.mockResolvedValue(true);
+  mockService.canExecuteViaGuardian.mockReturnValueOnce(true);
+  await Repo.transactions.put(mintConsume({ status: ITransactionStatus.GeneratingTransaction }));
+
+  await generateTransaction(
+    mintConsume({ status: ITransactionStatus.GeneratingTransaction, delegateTransaction: true }),
+    signCallback,
+    false,
+    provider
+  );
+
+  expect(mockService.executeViaGuardian).toHaveBeenCalled();
   expect(await outcome()).toEqual(LANDED);
 });

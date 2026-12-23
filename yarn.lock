@@ -2609,7 +2609,7 @@
   version "0.0.0"
   uid ""
 
-"@miden-sdk/miden-sdk@0.17.8", "@miden-sdk/miden-sdk@0.19.0", "@miden-sdk/miden-sdk@0.19.2":
+"@miden-sdk/miden-sdk@0.19.0", "@miden-sdk/miden-sdk@0.19.2":
   version "0.19.2"
   resolved "https://registry.yarnpkg.com/@miden-sdk/miden-sdk/-/miden-sdk-0.19.2.tgz#7dbf408719145fe1d02069213b9e717296938f36"
   integrity sha512-puVBKo1whSC47aFG/GIUFMPgUe7InqWubxFhEdKNfwnqp4fZf4yVtTYATEt1oYlJZRKaSn0EAZWXrAPHS74dPA==
@@ -2806,20 +2806,20 @@
   resolved "https://registry.yarnpkg.com/@nolyfill/is-core-module/-/is-core-module-1.0.39.tgz#3dc35ba0f1e66b403c00b39344f870298ebb1c8e"
   integrity sha512-nn5ozdjYQpUCZlWGuxcJY/KpxkWQs4DcbMCmKojjyrYDEAGy4Ce19NN4v5MduafTwJlbKc99UA8YhSVqq9yPZA==
 
-"@openzeppelin/guardian-client@0.20.0", "@openzeppelin/guardian-client@^0.20.0":
-  version "0.20.0"
-  resolved "https://registry.yarnpkg.com/@openzeppelin/guardian-client/-/guardian-client-0.20.0.tgz#171c518d21825b75623b14d691cda3c9fd14ee7d"
-  integrity sha512-CUZ9TQPL4xbC6nZi1sVJLmXF3SGR6eROpftKvi4TOXc0tqvJFb2Wuhl9Hv84ZURkJMAe2X9cYX3Fzf5/4Lcjzg==
+"@openzeppelin/guardian-client@0.22.0", "@openzeppelin/guardian-client@^0.22.0":
+  version "0.22.0"
+  resolved "https://registry.yarnpkg.com/@openzeppelin/guardian-client/-/guardian-client-0.22.0.tgz#be35c89388148eaa72a8eab2b999322ef6e4b381"
+  integrity sha512-G1IiQ+C8WM46Q/fAcPzUYSji73FPhMAobmUNS3Gp9Vf9/E4g+4OfuXRONM20onAsA6nEeZgTlyHHbggyDtUJbg==
 
-"@openzeppelin/miden-multisig-client@0.20.0":
-  version "0.20.0"
-  resolved "https://registry.yarnpkg.com/@openzeppelin/miden-multisig-client/-/miden-multisig-client-0.20.0.tgz#4c620f8a1fdf0b709ae6b05667f0524986517965"
-  integrity sha512-bdyVycKs7hNCIXw6Hwx4W/OPKJlG278uFllthf6OBgyMn54gJZCGRlGedb6fqPzLESz452Ga5Q0DBJ7boGfchA==
+"@openzeppelin/miden-multisig-client@0.22.0":
+  version "0.22.0"
+  resolved "https://registry.yarnpkg.com/@openzeppelin/miden-multisig-client/-/miden-multisig-client-0.22.0.tgz#656341f26729acce90f2b3d577c3332cb4360327"
+  integrity sha512-PqMGWehJjX9zDcwCIkOMnVyHzNVvhTxdq6evnV+OHQWwUfvCE9dJRnwIfFSnQVwYf30T9af89Qki9Ou0W3zTaQ==
   dependencies:
-    "@miden-sdk/miden-sdk" "0.17.8"
+    "@miden-sdk/miden-sdk" "0.19.2"
     "@noble/curves" "^1.9.7"
     "@noble/hashes" "^2.0.1"
-    "@openzeppelin/guardian-client" "^0.20.0"
+    "@openzeppelin/guardian-client" "^0.22.0"
 
 "@oxc-project/types@=0.139.0":
   version "0.139.0"

@@ -5,7 +5,7 @@ import {
   TransactionProver,
   type TransactionResult
 } from '@miden-sdk/miden-sdk/lazy';
-import { type Proposal } from '@openzeppelin/miden-multisig-client';
+import { GuardianExecutionRefusedError, type Proposal } from '@openzeppelin/miden-multisig-client';
 import { v4 as uuid } from 'uuid';
 
 import { configKey } from 'lib/bridge/core/routes';
@@ -51,6 +51,16 @@ import {
   readLastSyncedVerdict
 } from 'lib/miden/guardian/direct-switch';
 import { OUTGOING_GUARDIAN_DEADLINE_MS, withTimeout } from 'lib/miden/guardian/discover';
+import {
+  extractConsumeMetadataFromProposalNotes,
+  GuardianExecutionFailedError,
+  inspectNoteFileBytes,
+  isConclusiveGuardianExecutionRefusal,
+  isGuardianExecutionBusyRefusal,
+  isGuardianExecutionConflictRefusal,
+  isGuardianExecutionInDoubt,
+  retireTrapForCurrentContext
+} from 'lib/miden/guardian/execution';
 import { GUARDIAN_REQUEST_TIMEOUT_MS } from 'lib/miden/guardian/native-http';
 import {
   INLINE_PROOF_BUDGET_MS,
@@ -185,6 +195,8 @@ import {
   landedSwapOrder,
   completeSwitchGuardianTransaction,
   completeUpdateProcedureThresholdTransaction,
+  finishConsumeSideEffects,
+  midenNameClaimLinksOf,
   syncClaimPacketSlotRecords
 } from './complete';
 import {
@@ -218,12 +230,14 @@ import {
   pinGuardianCrossing,
   recordBridgeNoteLanded,
   recordKeptCandidate,
+  recordNoteDelivery,
   retractSubmitCrossing,
   recordLeafEnd,
   recordSubmitCrossing,
   setTransactionStage,
   stampPostSubmitStage,
   swapOrderExpiresAt,
+  undeliveredDisplayMessage,
   updateTransactionStatus
 } from './helper';
 import {
@@ -266,7 +280,7 @@ import {
   isFailedSignatureSwitchBeforeSubmit,
   isUnresolvedEntry
 } from './verdict-rules';
-import { adoptLandedConsume } from '../activity/bridge-in';
+import { adoptBridgeDeliveries, adoptLandedConsume } from '../activity/bridge-in';
 import { isLikelyNetworkError, isPermanentHttpRejection } from '../activity/connectivity-classify';
 import { clearConnectivityIssue, markConnectivityIssue } from '../activity/connectivity-state';
 import { importAllNotes } from '../activity/notes';
@@ -287,6 +301,7 @@ import {
   hasLeftQueue,
   IBridgeProvider,
   IConsumeGcPurchaseExtraInputs,
+  INoteDeliveryState,
   IRequeueStreak,
   IRequeueStreakArm,
   type ISwapExtraInputs,
@@ -369,6 +384,7 @@ import {
   markInsideSubmitLeaf,
   markKilledBeforeSubmit,
   markLockEvictedError,
+  rethrowTrapOrKill,
   someInCauseChain,
   SubmitCrossingUnrecordedError
 } from '../sdk/sdk-error-code';
@@ -717,10 +733,16 @@ const nextRequeueStreak = (
  * off is not backpressure: it says only that the Guardian did not answer, which `isGuardianOutage` reads as unreachable.
  */
 const isGuardianBackpressure = (error: unknown): boolean =>
-  isGuardianPendingConflict(error) || error instanceof GuardianBackpressureError;
+  isGuardianPendingConflict(error) ||
+  isGuardianExecutionBusyRefusal(error) ||
+  isGuardianExecutionConflictRefusal(error) ||
+  error instanceof GuardianBackpressureError;
 
 const backpressureReasonOf = (error: unknown): BackpressureReason => {
   if (error instanceof GuardianBackpressureError) return 'prior_candidate_settling';
+  if (isGuardianExecutionBusyRefusal(error) || isGuardianExecutionConflictRefusal(error)) {
+    return 'http_409_unclassified';
+  }
   if (isGuardianPendingConflict(error)) {
     const code = typeof error === 'object' && error !== null && 'code' in error ? error.code : undefined;
     if (code === 'conflict_pending_delta') return 'conflict_pending_delta';
@@ -2871,6 +2893,8 @@ const generateTransactionWithProvider = async (
       let abandonedWrite =
         isKilledPipeline(error) ||
         isIndefiniteSubmitOutcomeError(error) ||
+        isGuardianExecutionInDoubt(error) ||
+        (error instanceof GuardianExecutionFailedError && !error.rolledBack) ||
         attemptMayHaveCrossed(currentRow, transaction.attemptId);
       // Both proposal stages are pre-submit; the 429 and unreachable arms below gate on this (see the 429 arm).
       const failedAtProposal = currentRow?.stage === 'creating-proposal' || currentRow?.stage === 'signing-proposal';
@@ -2931,6 +2955,10 @@ const generateTransactionWithProvider = async (
         transaction.delegateTransaction === true &&
         currentRow?.stage === 'proving' &&
         !abandonedWrite &&
+        !(error instanceof GuardianExecutionFailedError) &&
+        !(error instanceof GuardianExecutionRefusedError) &&
+        !(error instanceof Error && error.name === 'GuardianClientStaleError') &&
+        !isConclusiveGuardianExecutionRefusal(error) &&
         !isSubmitCrossingUnrecorded(error) &&
         !isStaleProofError(error) &&
         !isProofFreshnessUnknownError(error) &&
@@ -2957,6 +2985,10 @@ const generateTransactionWithProvider = async (
       if (
         (currentRow?.stage === 'executing' || currentRow?.stage === 'proving') &&
         !abandonedWrite &&
+        !(error instanceof GuardianExecutionFailedError) &&
+        !(error instanceof GuardianExecutionRefusedError) &&
+        !(error instanceof Error && error.name === 'GuardianClientStaleError') &&
+        !isConclusiveGuardianExecutionRefusal(error) &&
         !isSubmitCrossingUnrecorded(error) &&
         !isProofFreshnessUnknownError(error) &&
         !isGuardianUnauthorizedExecutionError(error) &&
@@ -3039,7 +3071,12 @@ const generateTransactionWithProvider = async (
       //
       // A repeat doubles the wait (#1223). At a flat 60 s, three rows each failing at a 30 s gateway timeout keep one
       // of them eligible, and oldest, at every lap, so every other account's transaction waits until they expire.
-      if (isGuardianOutage(error) && GUARDIAN_UNREACHABLE_REQUEUEABLE.has(transaction.type) && failedAtProposal) {
+      if (
+        !abandonedWrite &&
+        isGuardianOutage(error) &&
+        GUARDIAN_UNREACHABLE_REQUEUEABLE.has(transaction.type) &&
+        failedAtProposal
+      ) {
         const requeueStreak = nextRequeueStreak(currentRow, 'guardian-unreachable');
         const cooldown = guardianRequeueBackoffSec(GUARDIAN_UNREACHABLE_REQUEUE_COOLDOWN_SEC, requeueStreak.count);
         console.warn(`[Guardian] guardian unreachable pre-submit, requeueing in ${cooldown}s`, error);
@@ -5484,12 +5521,22 @@ const generateGuardianTransaction = async (
         // `completeSendTransaction` skipped the private-note relay - so the
         // recipient was never handed the note file and could not see or consume
         // it, on a plain P2ID with no reclaim window for the sender either.
-        proposalResult = await service.createSendProposal(
-          sendTx.secondaryAccountId,
-          sendTx.faucetId,
-          BigInt(sendTx.amount),
-          isPrivateNoteType(sendTx.noteType) ? NoteType.Private : NoteType.Public
-        );
+        const noteType = isPrivateNoteType(sendTx.noteType) ? NoteType.Private : NoteType.Public;
+        proposalResult =
+          transaction.delegateTransaction === false || nearIntentsSendTrackingOf(transaction) !== undefined
+            ? await service.createSendProposal(
+                sendTx.secondaryAccountId,
+                sendTx.faucetId,
+                BigInt(sendTx.amount),
+                noteType,
+                { selfExecuted: true }
+              )
+            : await service.createSendProposal(
+                sendTx.secondaryAccountId,
+                sendTx.faucetId,
+                BigInt(sendTx.amount),
+                noteType
+              );
       }
       break;
     }
@@ -5567,9 +5614,18 @@ const generateGuardianTransaction = async (
         const liveRow = isRemovableClaim(transaction)
           ? await Repo.transactions.where({ id: transaction.id }).first()
           : undefined;
+        const selfExecutedOptions = transaction.delegateTransaction === false ? { selfExecuted: true } : undefined;
         proposalResult = isClaimRowEligibleForElsewhere(liveRow, transaction.attemptId)
-          ? await service.createConsumeNotesProposal(consumeNoteIds, { stopIfStartedElsewhere: true })
-          : await service.createConsumeNotesProposal(consumeNoteIds);
+          ? selfExecutedOptions
+            ? await service.createConsumeNotesProposal(
+                consumeNoteIds,
+                { stopIfStartedElsewhere: true },
+                selfExecutedOptions
+              )
+            : await service.createConsumeNotesProposal(consumeNoteIds, { stopIfStartedElsewhere: true })
+          : selfExecutedOptions
+            ? await service.createConsumeNotesProposal(consumeNoteIds, undefined, selfExecutedOptions)
+            : await service.createConsumeNotesProposal(consumeNoteIds);
       }
       break;
     }
@@ -5838,7 +5894,9 @@ const generateGuardianTransaction = async (
         const depositAddress = bridgeTx.secondaryAccountId;
         if (!depositAddress) throw new Error('The NEAR Intents send has no 1Click deposit address.');
         proposalResult = await withGuardianConflictRetry(() =>
-          service.createSendProposal(depositAddress, bridgeTx.faucetId, BigInt(bridgeTx.amount), NoteType.Public)
+          service.createSendProposal(depositAddress, bridgeTx.faucetId, BigInt(bridgeTx.amount), NoteType.Public, {
+            selfExecuted: true
+          })
         );
       } else if (bridgeProvider === 'epoch') {
         proposalResult = await withGuardianConflictRetry(() =>
@@ -6307,6 +6365,300 @@ const generateGuardianTransaction = async (
       );
       return;
     }
+  }
+
+  const canDelegateToGuardian =
+    transaction.delegateTransaction !== false &&
+    nearIntentsSendTrackingOf(transaction) === undefined &&
+    (transaction.type === 'send' || transaction.type === 'consume') &&
+    typeof service.canExecuteViaGuardian === 'function' &&
+    service.canExecuteViaGuardian(proposalResult);
+  if (canDelegateToGuardian) {
+    let executionCommitted = false;
+    let committedTxId: string | undefined;
+    try {
+      await assertOwnedNativeBridgeSource(transaction);
+      const executed = await service.executeViaGuardian(proposalResult, {
+        onRequestingExecution: () => setTransactionStage(transaction.id, 'proving'),
+        onBeforeExecute: evidence =>
+          stageStampFor(
+            transaction.id,
+            transaction.attemptId === undefined ? undefined : attemptContextOf(transaction, proposalResult.nonce)
+          )('submitting', { evidence }),
+        onExecuteNotSubmitted:
+          transaction.attemptId === undefined
+            ? undefined
+            : () => retractSubmitCrossing(transaction.id, transaction.attemptId!, 'proving')
+      });
+      executionCommitted = true;
+      committedTxId = executed.pendingTransactionId ?? undefined;
+      clearConnectivityIssue('prover');
+      await stampPostSubmitStage(transaction.id, 'guardian-syncing');
+      await stampPostSubmitStage(transaction.id, 'guardian-synced');
+      const txId = committedTxId;
+      const feeFields =
+        executed.feeAmount !== undefined && executed.feeFaucetId !== undefined
+          ? { feeAmount: executed.feeAmount, feeFaucetId: executed.feeFaucetId }
+          : {};
+      if (transaction.type === 'send') {
+        const sendTx = transaction as SendTransaction;
+        const isPrivateSend = isPrivateNoteType(sendTx.noteType);
+        let fallbackNote: { noteId: string; noteB64: string } | undefined;
+        let legacyFallbackB64: string | undefined;
+        try {
+          if (typeof service.exportP2idNoteFallback === 'function') {
+            fallbackNote = service.exportP2idNoteFallback(proposalResult);
+          } else if (typeof service.exportP2idNoteFallbackB64 === 'function') {
+            legacyFallbackB64 = service.exportP2idNoteFallbackB64(proposalResult);
+          }
+        } catch (error) {
+          retireTrapForCurrentContext(error);
+          console.warn('Could not derive delegated P2ID fallback note', { txId: sendTx.id, error });
+        }
+        const initialFallbackB64 = fallbackNote?.noteB64 ?? legacyFallbackB64;
+        let noteId =
+          fallbackNote?.noteId ?? (executed.outputNoteIds.length === 1 ? executed.outputNoteIds[0] : undefined);
+        let noteDelivery: INoteDeliveryState | undefined;
+        let noteFileBytes: Uint8Array | undefined;
+        let authenticatedNoteFileBytes: Uint8Array | undefined;
+        let noteExportError: unknown;
+        let hasNoteExportError = false;
+        let delegatedOutputNotes: string[] | undefined =
+          initialFallbackB64 !== undefined ? [initialFallbackB64] : undefined;
+        const effectiveOutputNoteIds = () =>
+          executed.outputNoteIds.length > 0 ? executed.outputNoteIds : noteId ? [noteId] : [];
+        const relayScopeFields = () =>
+          noteId && executed.outputNoteIds.length !== 1
+            ? { relayNoteIds: [noteId], relayRecipientId: sendTx.secondaryAccountId }
+            : {};
+        if (isPrivateSend && (noteId || delegatedOutputNotes !== undefined)) {
+          try {
+            await recordNoteDelivery(sendTx.id, 'pending', {
+              ...(txId ? { transactionId: txId } : {}),
+              outputNoteIds: effectiveOutputNoteIds(),
+              ...relayScopeFields(),
+              ...(delegatedOutputNotes !== undefined ? { delegatedOutputNotes } : {})
+            });
+          } catch (error) {
+            console.warn('Could not record pending Guardian note delivery', { txId: sendTx.id, noteId, error });
+          }
+        }
+        if ((noteId || executed.outputNoteIds.length > 0) && typeof service.exportP2idNoteToBytes === 'function') {
+          try {
+            noteFileBytes = isPrivateSend
+              ? await service.exportP2idNoteToBytes(proposalResult)
+              : await service.exportP2idNoteToBytes(proposalResult, { maxAttempts: 1 });
+            const inspected = inspectNoteFileBytes(noteFileBytes);
+            if (!noteId && inspected.noteId !== undefined) {
+              noteId = inspected.noteId;
+            }
+            if (inspected.noteB64 !== undefined) {
+              delegatedOutputNotes = [inspected.noteB64];
+            }
+            if (inspected.authenticated) {
+              authenticatedNoteFileBytes = noteFileBytes;
+            }
+          } catch (error) {
+            rethrowTrapOrKill(error);
+            noteExportError = error;
+            hasNoteExportError = true;
+            if (!isPrivateSend) {
+              console.warn('Could not export Guardian-delegated output note bytes', {
+                txId: sendTx.id,
+                noteId,
+                error
+              });
+            }
+          }
+        }
+        if (!noteId && executed.outputNoteIds.length === 1) {
+          noteId = executed.outputNoteIds[0];
+        }
+        if (isPrivateSend) {
+          await stampPostSubmitStage(transaction.id, 'delivering');
+          if (noteId) {
+            try {
+              await recordNoteDelivery(sendTx.id, 'pending', {
+                ...(txId ? { transactionId: txId } : {}),
+                outputNoteIds: effectiveOutputNoteIds(),
+                ...relayScopeFields(),
+                ...(delegatedOutputNotes !== undefined ? { delegatedOutputNotes } : {}),
+                ...(authenticatedNoteFileBytes !== undefined
+                  ? { delegatedNoteFileBytes: authenticatedNoteFileBytes }
+                  : {})
+              });
+            } catch (error) {
+              console.warn('Could not record pending Guardian note delivery', { txId: sendTx.id, noteId, error });
+            }
+            try {
+              if (
+                typeof service.exportP2idNoteToBytes === 'function' &&
+                typeof midenClientProxy.relayPrivateNoteFileBytes === 'function'
+              ) {
+                if (hasNoteExportError) throw noteExportError;
+                if (!authenticatedNoteFileBytes) {
+                  throw new Error('Cannot relay private note: NoteFile is missing an inclusion proof');
+                }
+                await midenClientProxy.relayPrivateNoteFileBytes(authenticatedNoteFileBytes, sendTx.secondaryAccountId);
+              } else {
+                await midenClientProxy.relayPrivateNoteById(noteId, sendTx.secondaryAccountId);
+              }
+              noteDelivery = 'relayed';
+            } catch (error) {
+              console.error('Private-note relay failed after Guardian execution; note may be undelivered', {
+                txId: sendTx.id,
+                noteId,
+                error
+              });
+              noteDelivery = 'undelivered';
+            }
+            try {
+              await recordNoteDelivery(
+                sendTx.id,
+                noteDelivery,
+                { ackedNoteIds: noteDelivery === 'relayed' ? [noteId] : [] },
+                [noteId]
+              );
+            } catch (error) {
+              console.warn('Could not record Guardian note delivery outcome', { txId: sendTx.id, noteId, error });
+            }
+          } else {
+            noteDelivery = 'undelivered';
+          }
+        }
+        await updateTransactionStatus(sendTx.id, ITransactionStatus.Completed, {
+          ...feeFields,
+          ...(delegatedOutputNotes !== undefined ? { delegatedOutputNotes } : {}),
+          ...(isPrivateSend && authenticatedNoteFileBytes !== undefined
+            ? { delegatedNoteFileBytes: authenticatedNoteFileBytes }
+            : {}),
+          ...relayScopeFields(),
+          displayMessage: noteDelivery === 'undelivered' ? undeliveredDisplayMessage('Sent') : 'Sent',
+          ...(txId ? { transactionId: txId } : {}),
+          outputNoteIds: effectiveOutputNoteIds(),
+          noteDelivery,
+          completedAt: Math.floor(Date.now() / 1000)
+        });
+      } else {
+        const dbTransaction = await Repo.transactions.where({ id: transaction.id }).first();
+        const consumedNotes = dbTransaction?.consumedNotes;
+        const proposalMetadata =
+          proposalResult.metadata.proposalType === 'consume_notes' &&
+          'notes' in proposalResult.metadata &&
+          Array.isArray(proposalResult.metadata.notes)
+            ? extractConsumeMetadataFromProposalNotes(proposalResult.metadata.notes)
+            : {};
+        const sender =
+          dbTransaction?.secondaryAccountId || proposalMetadata.sender || consumedNotes?.[0]?.senderAddress || '';
+        const reclaimed = Boolean(
+          sender && compareAccountIds(dbTransaction?.accountId ?? transaction.accountId, sender)
+        );
+        const midenNameClaims = midenNameClaimLinksOf(dbTransaction?.extraInputs);
+        let displayMessage = reclaimed ? 'Reclaimed' : 'Received';
+        if (midenNameClaims.length > 0) displayMessage = 'Name received';
+        const noteMetadata: Partial<Pick<ITransaction, 'faucetId' | 'amount' | 'assetTotals' | 'noteType'>> = {};
+        if (!dbTransaction?.faucetId) {
+          if (proposalMetadata.faucetId) {
+            noteMetadata.faucetId = proposalMetadata.faucetId;
+          } else if (consumedNotes && consumedNotes.length > 0 && consumedNotes[0]!.faucetId) {
+            noteMetadata.faucetId = consumedNotes[0]!.faucetId;
+          }
+        }
+        if (dbTransaction?.amount === undefined) {
+          if (proposalMetadata.amount !== undefined) {
+            noteMetadata.amount = proposalMetadata.amount;
+          } else if (consumedNotes?.length === 1 && consumedNotes[0]!.amount !== undefined) {
+            noteMetadata.amount = consumedNotes[0]!.amount;
+          }
+        }
+        if (!dbTransaction?.assetTotals?.length && proposalMetadata.assetTotals?.length) {
+          noteMetadata.assetTotals = proposalMetadata.assetTotals;
+        }
+        if (!dbTransaction?.noteType && proposalMetadata.noteType) {
+          noteMetadata.noteType = proposalMetadata.noteType;
+        }
+        await updateTransactionStatus(transaction.id, ITransactionStatus.Completed, {
+          ...feeFields,
+          ...noteMetadata,
+          delegatedOutputNotes: [],
+          displayMessage,
+          ...(reclaimed ? { secondaryAccountId: undefined } : sender ? { secondaryAccountId: sender } : {}),
+          ...(txId ? { transactionId: txId } : {}),
+          completedAt: Math.floor(Date.now() / 1000)
+        });
+        try {
+          if (proposalMetadata.adoptableNotes?.length) {
+            await adoptBridgeDeliveries(transaction.id, proposalMetadata.adoptableNotes);
+          } else {
+            await adoptLandedConsume(transaction.id);
+          }
+        } catch (adoptError) {
+          console.warn('[Guardian] Could not adopt delegated consume deliveries before side effects', {
+            txId: transaction.id,
+            error: adoptError
+          });
+        }
+        await finishConsumeSideEffects(transaction.id, dbTransaction, midenNameClaims);
+      }
+      await stampPostSubmitStage(transaction.id, 'complete');
+      clearInMemoryClaimPacketSecretIfNeeded(transaction);
+      return;
+    } catch (error) {
+      if (executionCommitted) {
+        console.warn('[Guardian] Post-commit handling failed after Guardian execution committed', {
+          txId: transaction.id,
+          proposalId: proposalResult.id,
+          error
+        });
+        recordLeftCandidate(transaction, service, proposalResult, proposalStamps, transaction.attemptId);
+        clearInMemoryClaimPacketSecretIfNeeded(transaction);
+        throw new LandedTailError(error, { transactionId: committedTxId });
+      }
+      if (isGuardianExecutionInDoubt(error)) {
+        recordLeftCandidate(transaction, service, proposalResult, proposalStamps, transaction.attemptId);
+        if (transaction.attemptId !== undefined) {
+          await recordKeptCandidate(
+            transaction.id,
+            attemptContextOf(transaction, proposalResult.nonce),
+            isKilledPipeline(error) ? 'kill' : 'error-text'
+          );
+        }
+      } else if (error instanceof GuardianExecutionFailedError) {
+        if (!error.rolledBack) {
+          recordLeftCandidate(transaction, service, proposalResult, proposalStamps, transaction.attemptId);
+          if (transaction.attemptId !== undefined) {
+            await recordKeptCandidate(
+              transaction.id,
+              attemptContextOf(transaction, proposalResult.nonce),
+              isKilledPipeline(error) ? 'kill' : 'error-text'
+            );
+          }
+        } else {
+          try {
+            await forgetPersistedCandidate(transaction, proposalResult.nonce);
+          } catch (abandonError) {
+            console.warn('[Guardian] Could not forget candidate after failed Guardian execution', abandonError);
+          }
+        }
+      } else {
+        try {
+          await forgetPersistedCandidate(transaction, proposalResult.nonce);
+          await withOutgoingGuardianDeadline(
+            () => service.abandonCandidate(proposalResult.nonce, proposalResult.id),
+            'abandoning the guardian candidate after failed Guardian execution'
+          );
+        } catch (abandonError) {
+          console.warn('[Guardian] Could not abandon candidate after failed Guardian execution', abandonError);
+          recordUnabandonedCandidate(transaction.accountId, service, proposalResult, proposalStamps);
+        }
+      }
+      clearInMemoryClaimPacketSecretIfNeeded(transaction);
+      throw error;
+    }
+  } else if (transaction.type === 'send' || transaction.type === 'consume') {
+    console.log(
+      `[Guardian] Executing proposal ${proposalResult.id} via wallet-side proving (type=${transaction.type}, executionMode=${service.executionMode})`
+    );
   }
 
   let result: TransactionResult;
@@ -7046,7 +7398,11 @@ export const generateTransactionsLoop = async (
     // the eviction and the abort may still be running (`isRunningPipelineKill`; `cancel.ts`
     // treats the two as one class). The indefinite outcome proves the submit call was
     // reached, which breaks both arms' strictly-pre-submit premise (#1081).
-    const abandoned = isKilledPipeline(e) || isIndefiniteSubmitOutcomeError(e);
+    const abandoned =
+      isKilledPipeline(e) ||
+      isIndefiniteSubmitOutcomeError(e) ||
+      isGuardianExecutionInDoubt(e) ||
+      (e instanceof GuardianExecutionFailedError && !e.rolledBack);
 
     // The initial sync is the only pipeline step that runs while the committed
     // row is still Queued at `syncing`. An ordinary failure at that boundary is
@@ -7151,7 +7507,13 @@ export const generateTransactionsLoop = async (
     const tx = await Repo.transactions.where({ id: nextTransaction.id }).first();
     if (tx && !hasLeftQueue(tx)) {
       await cancelGeneratedTransaction(tx, e, nextTransaction.attemptId, guardianProvider);
-    } else if (tx?.status === ITransactionStatus.Failed && isIndefiniteSubmitOutcomeError(e) && canAwaitVerdict(tx)) {
+    } else if (
+      tx?.status === ITransactionStatus.Failed &&
+      (isIndefiniteSubmitOutcomeError(e) ||
+        isGuardianExecutionInDoubt(e) ||
+        (e instanceof GuardianExecutionFailedError && !e.rolledBack)) &&
+      canAwaitVerdict(tx)
+    ) {
       // A row a user cancel already failed still takes the Unconfirmed write's terminal-row branch, as the Guardian
       // catch's does: the pipeline has stopped, so the cancel's in-flight window ends and the attempt gains its entry.
       await cancelTransactionAfterPipelineStopped(tx, e, nextTransaction.attemptId);

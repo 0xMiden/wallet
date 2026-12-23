@@ -19,7 +19,8 @@ import { installFetchFaultControls, isFetchFaultTarget, toFetchWire } from '../h
 import {
   createGuardianCommitmentLedger,
   waitForGuardianLedgerSettled,
-  type GuardianCommitmentLedger
+  type GuardianCommitmentLedger,
+  type GuardianExecutionCounts
 } from '../harness/guardian-commitments';
 import { type GuardianFaultPolicy, type GuardianOrigins } from '../harness/guardian-fault';
 import { NativeFileCaptureSession } from '../harness/native-file-session.mjs';
@@ -122,6 +123,11 @@ export interface GuardianFaultTestApi {
    * pending.
    */
   waitForGuardianSettled(timeoutMs?: number): Promise<void>;
+  /**
+   * Wire-level counts of `POST /delta` pushes and delegated executions observed
+   * since `trackGuardianCommitments()` was called.
+   */
+  guardianExecutionCounts(): GuardianExecutionCounts;
 }
 
 export type GuardianAwareWalletPage = ChromeWalletPageApi & GuardianFaultTestApi;
@@ -767,6 +773,12 @@ export async function launchWalletInstance(
             wallet: label,
             message: `Wallet ${label}: guardian canonicalized its last pushed delta ${waitedMs}ms after the queue drained`
           });
+        },
+        guardianExecutionCounts: () => {
+          if (!guardianLedger) {
+            throw new Error('guardianExecutionCounts: call trackGuardianCommitments() before the wallet transacts');
+          }
+          return guardianLedger.executionCounts();
         }
       }
     );

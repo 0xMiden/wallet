@@ -128,8 +128,10 @@ import {
   isAccountNotFoundOnChainError,
   isAlreadyConsumedError,
   isApplyAfterSubmitError,
+  isKilledPipeline,
   isPipelineKillLink,
   isSubmitCrossingUnrecorded,
+  isWasmTrap,
   markErrorBeforeSubmit,
   markLockEvictedError,
   readWasmHandle,
@@ -2253,6 +2255,150 @@ export class MidenClientInterface {
    */
   async relayPrivateNoteById(noteId: string, to: string): Promise<void> {
     await this.client.notes.sendPrivateOutput({ noteId, to: accountRefToSdk(to) });
+  }
+
+  /**
+   * Relay an authenticated private note from serialized `NoteFile` bytes.
+   *
+   * Used after Guardian-delegated execution, where the transaction was proven
+   * and submitted remotely so the note is absent from this client's local
+   * `output_notes` store. `notes.sendPrivate` borrows all three handles, so
+   * they are freed in `finally` unless the call trapped or was killed.
+   */
+  async relayPrivateNoteFileBytes(noteFileBytes: Uint8Array, to: string, assertLive?: () => void): Promise<void> {
+    assertLive?.();
+    const noteFile = NoteFile.deserialize(noteFileBytes);
+    let note: Note | undefined;
+    let inclusionProof: NoteInclusionProof | undefined;
+    let skipFree = false;
+    try {
+      note = noteFile.note();
+      if (!note) {
+        throw new Error('Cannot relay private note: NoteFile is missing full note data');
+      }
+      inclusionProof = noteFile.inclusionProof();
+      if (!inclusionProof) {
+        throw new Error('Cannot relay private note: NoteFile is missing an inclusion proof');
+      }
+      assertLive?.();
+      await this.client.notes.sendPrivate({
+        note,
+        to: accountRefToSdk(to),
+        inclusionProof
+      });
+      assertLive?.();
+    } catch (error) {
+      skipFree = isWasmTrap(error) || isKilledPipeline(error);
+      throw error;
+    } finally {
+      if (!skipFree) {
+        inclusionProof?.free?.();
+        note?.free?.();
+        noteFile.free?.();
+      }
+    }
+  }
+
+  /**
+   * Fetch an inclusion proof by note id for a persisted Guardian-delegated P2ID
+   * `Note`, relay it privately, and return the authenticated `NoteFile` bytes
+   * so subsequent verification pushes skip the RPC lookup.
+   */
+  async relayPrivateNoteB64(noteB64: string, to: string, assertLive?: () => void): Promise<Uint8Array> {
+    assertLive?.();
+    let note: Note | undefined;
+    let noteId: ReturnType<Note['id']> | undefined;
+    let inputNote: InputNote | undefined;
+    let noteFile: NoteFile | undefined;
+    let inclusionProof: NoteInclusionProof | undefined;
+    let skipFree = false;
+    let rpc: RpcClient | undefined;
+    let rpcPending = false;
+    let rpcClosing = false;
+    let rpcFreed = false;
+    const freeRpcIfIdle = () => {
+      if (rpcFreed || skipFree || !rpcClosing || rpcPending || !rpc) return;
+      rpcFreed = true;
+      try {
+        rpc.free?.();
+      } catch (freeError) {
+        console.warn('[relayPrivateNoteB64] could not free RPC client:', freeError);
+      }
+    };
+    try {
+      note = Note.deserialize(new Uint8Array(Buffer.from(noteB64, 'base64')));
+      noteId = note.id();
+      const expectedId = noteId.toString();
+      rpc = new RpcClient(new Endpoint(getEffectiveRpcUrl()));
+      let rawLookup: ReturnType<RpcClient['getNotesById']>;
+      try {
+        // getNotesById moves NoteId into Rust; clear before calling so finally does not free a moved handle.
+        const lookupNoteId = noteId;
+        noteId = undefined;
+        rawLookup = rpc.getNotesById([lookupNoteId]);
+      } catch (syncError) {
+        if (!isWasmTrap(syncError) && !isKilledPipeline(syncError)) {
+          rpcClosing = true;
+          freeRpcIfIdle();
+        }
+        if (isWasmTrap(syncError) || isKilledPipeline(syncError)) throw syncError;
+        const msg = syncError instanceof Error ? syncError.message : String(syncError);
+        throw new Error(`Delegated note proof lookup failed: ${msg}`, { cause: syncError });
+      }
+      rpcPending = true;
+      void rawLookup.then(
+        () => {
+          rpcPending = false;
+          freeRpcIfIdle();
+        },
+        lookupError => {
+          rpcPending = false;
+          if (isWasmTrap(lookupError) || isKilledPipeline(lookupError)) {
+            skipFree = true;
+            return;
+          }
+          freeRpcIfIdle();
+        }
+      );
+      let fetched;
+      try {
+        fetched = await withRpcTimeout(() => rawLookup, 'relayDelegatedPrivateNote', {
+          retries: 0
+        });
+      } catch (rpcError) {
+        if (isWasmTrap(rpcError) || isKilledPipeline(rpcError)) throw rpcError;
+        const msg = rpcError instanceof Error ? rpcError.message : String(rpcError);
+        throw new Error(`Delegated note proof lookup failed: ${msg}`, { cause: rpcError });
+      }
+      assertLive?.();
+      const entry = fetched.find(item => String(item.noteId) === expectedId);
+      inclusionProof = entry?.inclusionProof;
+      if (!inclusionProof) {
+        throw new Error('Cannot relay private note: NoteFile is missing an inclusion proof');
+      }
+      await this.client.notes.sendPrivate({
+        note,
+        to: accountRefToSdk(to),
+        inclusionProof
+      });
+      assertLive?.();
+      inputNote = InputNote.authenticated(note, inclusionProof);
+      noteFile = NoteFile.fromInputNote(inputNote);
+      return noteFile.serialize();
+    } catch (error) {
+      skipFree = isWasmTrap(error) || isKilledPipeline(error);
+      throw error;
+    } finally {
+      rpcClosing = true;
+      freeRpcIfIdle();
+      if (!skipFree) {
+        noteFile?.free?.();
+        inputNote?.free?.();
+        inclusionProof?.free?.();
+        noteId?.free?.();
+        note?.free?.();
+      }
+    }
   }
 
   /**

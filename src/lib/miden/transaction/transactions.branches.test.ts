@@ -1698,6 +1698,32 @@ describe('waitForTransactionCompletion — error subscription', () => {
     });
   });
 
+  it('returns txHash and delegatedOutputNotes when resultBytes is absent on a delegated Guardian completion', async () => {
+    txStore.push({
+      id: 'tx-delegated-send',
+      status: ITransactionStatus.Completed,
+      transactionId: '0xdef',
+      delegatedOutputNotes: ['AQID'],
+      completedAt: Math.floor(Date.now() / 1000)
+    });
+    await expect(waitForTransactionCompletion('tx-delegated-send')).resolves.toEqual({
+      txHash: '0xdef',
+      outputNotes: ['AQID']
+    });
+
+    txStore.push({
+      id: 'tx-delegated-consume',
+      status: ITransactionStatus.Completed,
+      transactionId: '0x123',
+      delegatedOutputNotes: [],
+      completedAt: Math.floor(Date.now() / 1000)
+    });
+    await expect(waitForTransactionCompletion('tx-delegated-consume')).resolves.toEqual({
+      txHash: '0x123',
+      outputNotes: []
+    });
+  });
+
   it('resolves with the error message when deserializing the result throws', async () => {
     const sdk = require('@miden-sdk/miden-sdk/lazy');
     const original = sdk.TransactionResult.deserialize;
@@ -3018,5 +3044,54 @@ describe('isLockedError', () => {
     expect(isLockedError(sdkShaped(classified.message))).toBe(true);
     const other = buildSignCallbackError(new Error('keystore IO failure'));
     expect(isLockedError(sdkShaped(other.message))).toBe(false);
+  });
+
+  it('never classifies remote Guardian execution errors as locked even if their server message matches', () => {
+    const {
+      GuardianExecutionInDoubtError,
+      GuardianExecutionRefusedError,
+      GuardianHttpError
+    } = require('@openzeppelin/miden-multisig-client');
+    const { GuardianExecutionFailedError } = require('../guardian/execution');
+    const unrolled = new GuardianExecutionFailedError({
+      proposalId: '0xabc',
+      execution: {
+        proposalId: '0xabc',
+        state: 'failed',
+        attempt: 1,
+        error: { code: 'proving_failed', message: 'prover not initialized' }
+      },
+      pendingTransactionId: '0xpending',
+      rolledBack: false
+    });
+    const rolled = new GuardianExecutionFailedError({
+      proposalId: '0xabc',
+      execution: {
+        proposalId: '0xabc',
+        state: 'failed',
+        attempt: 1,
+        error: { code: 'proving_failed', message: 'prover not initialized' }
+      },
+      pendingTransactionId: '0xpending',
+      rolledBack: true
+    });
+    const refused = new GuardianExecutionRefusedError({
+      code: 'GUARDIAN_EXECUTION_CONFLICT',
+      message: 'prover not initialized',
+      retryable: true,
+      retryAfterSecs: null,
+      blockingProposalId: null
+    });
+    const httpError = new GuardianHttpError(503, 'Service Unavailable', 'prover not initialized');
+    const inDoubt = new GuardianExecutionInDoubtError({
+      proposalId: '0xabc',
+      pendingTransactionId: '0xpending',
+      cause: httpError
+    });
+    expect(isLockedError(unrolled)).toBe(false);
+    expect(isLockedError(rolled)).toBe(false);
+    expect(isLockedError(refused)).toBe(false);
+    expect(isLockedError(httpError)).toBe(false);
+    expect(isLockedError(inDoubt)).toBe(false);
   });
 });

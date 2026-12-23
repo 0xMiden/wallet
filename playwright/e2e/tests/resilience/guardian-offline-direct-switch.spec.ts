@@ -59,7 +59,15 @@ test.describe('infra resilience — outgoing guardian offline during a switch', 
       // the switch with: the direct on-chain fallback is a real transaction and
       // `fee::pay_fee` takes the native asset from this account's own vault. No-op on a
       // zero-fee chain. Same reason as the sibling transient-5xx spec.
-      await ensureFeeFunded(midenCli, walletA, a.address);
+      // Wait for the funding claim to both settle on Guardian A and leave the
+      // wallet queue before Step 2 cuts Guardian A off. Otherwise killing A
+      // between block inclusion and Guardian canonicalization traps the claim
+      // inside waitForGuardianExecution and blocks the switch behind it.
+      walletA.trackGuardianCommitments();
+      if ((await ensureFeeFunded(midenCli, walletA, a.address)) > 0n) {
+        await walletA.waitForGuardianSettled();
+      }
+      await walletA.waitForQueueDrained();
     });
 
     await steps.step(

@@ -45,6 +45,16 @@ test.describe('Guardian account - consume + send', () => {
     let addressB: string;
 
     await steps.step('create_wallets', async () => {
+      if (process.env.GUARDIAN_EXPECT_EXECUTION === 'true') {
+        const res = await fetch(`${GUARDIAN_URL}/status`);
+        if (!res.ok) {
+          throw new Error(`guardian /status returned ${res.status}`);
+        }
+        const body = (await res.json()) as { execution?: { enabled?: boolean } };
+        if (body.execution?.enabled !== true) {
+          throw new Error(`guardian /status must report execution.enabled=true, got ${JSON.stringify(body.execution)}`);
+        }
+      }
       // A is Guardian-backed (points at the locally-spawned guardian); B is a
       // standard wallet acting as the send recipient.
       const a = await walletA.createGuardianWallet(GUARDIAN_URL);

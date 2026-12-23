@@ -3,6 +3,8 @@ import { ITransactionStatus } from 'lib/miden/db/types';
 import type { ITransaction } from 'lib/miden/db/types';
 import * as Repo from 'lib/miden/repo';
 
+import { RETRY_WINDOW_SECONDS, VERIFY_DELAYS_SECONDS } from './note-delivery-window';
+
 /**
  * Reclaims the `resultBytes` blob from long-finished transaction rows.
  *
@@ -53,7 +55,44 @@ const isTerminal = (tx: ITransaction): boolean =>
  * `completedAt` is whole SECONDS (see the sort in `get.ts`), while `now` is epoch ms - hence the
  * divide where the cutoff is computed, rather than a bare subtraction.
  */
-const isTrimmable = (tx: ITransaction, cutoffSeconds: number): boolean => {
+const needsDelegatedOutputNotesFallback = (tx: ITransaction, nowSeconds: number): boolean =>
+  tx.type === 'send' &&
+  tx.noteDelivery !== undefined &&
+  tx.noteDelivery !== 'confirmed' &&
+  !tx.delegatedNoteFileBytes &&
+  tx.delegatedOutputNotes?.length === 1 &&
+  !delegatedNoteDeliveryDone(tx, nowSeconds);
+
+const canTrimResult = (tx: ITransaction, cutoffSeconds: number, nowSeconds: number): boolean =>
+  (Boolean(tx.resultBytes) ||
+    (tx.delegatedOutputNotes !== undefined && !needsDelegatedOutputNotesFallback(tx, nowSeconds))) &&
+  tx.completedAt != null &&
+  tx.completedAt < cutoffSeconds;
+
+const allOwedAcked = (tx: ITransaction): boolean => {
+  const owed = tx.relayNoteIds ?? tx.outputNoteIds ?? [];
+  if (owed.length === 0) return false;
+  if (tx.relayAckedNoteIds === undefined) return tx.noteDelivery === 'relayed';
+  const acked = new Set(tx.relayAckedNoteIds);
+  return owed.every(noteId => acked.has(noteId));
+};
+
+const verifyPushesDone = (tx: ITransaction): boolean => {
+  const stored = Math.trunc(tx.relayVerifyPushes ?? 0);
+  return !Number.isFinite(stored) || stored >= VERIFY_DELAYS_SECONDS.length;
+};
+
+const delegatedNoteDeliveryDone = (tx: ITransaction, nowSeconds: number): boolean =>
+  tx.noteDelivery === 'confirmed' ||
+  tx.relayRetriesStopped === true ||
+  tx.restoredFromBackup === true ||
+  (tx.completedAt != null && nowSeconds - tx.completedAt > RETRY_WINDOW_SECONDS) ||
+  (tx.noteDelivery === 'relayed' && allOwedAcked(tx) && verifyPushesDone(tx));
+
+const canTrimDelegatedNoteFile = (tx: ITransaction, nowSeconds: number): boolean =>
+  Boolean(tx.delegatedNoteFileBytes) && delegatedNoteDeliveryDone(tx, nowSeconds);
+
+const isTrimmable = (tx: ITransaction, cutoffSeconds: number, nowSeconds: number): boolean => {
   // BOTH terminal states, not just Completed. `waitForTransactionCompletion` answers a Failed row
   // from `tx.error` and never touches its bytes, and two paths do leave bytes on a Failed row:
   // the replace-hot-key failure branch writes `resultBytes` as it marks the row Failed, and
@@ -62,12 +101,11 @@ const isTrimmable = (tx: ITransaction, cutoffSeconds: number): boolean => {
   // demoted row keeps the one its earlier Completed write left - `markBridgedSendFailed` stamps
   // none. A Completed-only rule would pin both forever.
   if (!isTerminal(tx)) return false;
-  if (!tx.resultBytes) return false;
   // No `?? initiatedAt` fallback: the only production path here is `where('completedAt')`, and
   // IndexedDB omits records whose index key is undefined, so a row without one is unreachable.
   // `<`, matching the query's `.below()` (upper-open) exactly, so the predicate and the query are
   // one rule.
-  return tx.completedAt != null && tx.completedAt < cutoffSeconds;
+  return canTrimResult(tx, cutoffSeconds, nowSeconds) || canTrimDelegatedNoteFile(tx, nowSeconds);
 };
 
 /**
@@ -199,7 +237,7 @@ const runTrimPass = async (now: number): Promise<TrimPassResult> => {
   const ids = await Repo.transactions
     .where('completedAt')
     .below(cutoffSeconds)
-    .filter(tx => isTrimmable(tx, cutoffSeconds))
+    .filter(tx => isTrimmable(tx, cutoffSeconds, releasedAt))
     .limit(TRIM_BATCH_SIZE)
     .primaryKeys();
 
@@ -216,14 +254,27 @@ const runTrimPass = async (now: number): Promise<TrimPassResult> => {
       // concurrent writer may have touched the row since. This is also what keeps passes in two
       // realms safe against each other - each keeps its own deadline, so they do not coalesce.
       // `false`, not a bare return - dexie re-puts an unchanged deep clone for any other value.
-      if (!isTrimmable(tx, cutoffSeconds)) return false;
+      const trimResult = canTrimResult(tx, cutoffSeconds, releasedAt);
+      const trimNoteFile = canTrimDelegatedNoteFile(tx, releasedAt);
+      if (!isTerminal(tx) || (!trimResult && !trimNoteFile)) return false;
       // `delete`, not `ref.value.resultBytes = undefined`. Both release the blob - dexie re-puts
       // whatever the callback leaves, so an assigned `undefined` is written and the bytes go - but
       // `delete` also removes the key, so a trimmed row carries no dead field. `resultReleasedAt`
       // records the release, which is how waitForTransactionCompletion tells an expired result from
       // one that was never stored. The db suite asserts both.
-      delete ref.value.resultBytes;
-      ref.value.resultReleasedAt = releasedAt;
+      if (trimResult) {
+        delete ref.value.resultBytes;
+        if (!needsDelegatedOutputNotesFallback(tx, releasedAt)) {
+          delete ref.value.delegatedOutputNotes;
+        }
+        ref.value.resultReleasedAt = releasedAt;
+      }
+      if (trimNoteFile) {
+        delete ref.value.delegatedNoteFileBytes;
+      }
+      if (tx.type === 'send' && tx.delegatedOutputNotes !== undefined && delegatedNoteDeliveryDone(tx, releasedAt)) {
+        delete ref.value.delegatedOutputNotes;
+      }
       rewardsNeutralRows.add(ref.value);
       trimmed++;
       return undefined;

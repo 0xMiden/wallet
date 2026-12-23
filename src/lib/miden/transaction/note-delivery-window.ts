@@ -8,3 +8,10 @@
  * pulling in the delivery sweep.
  */
 export const RETRY_WINDOW_SECONDS = 72 * 60 * 60;
+
+/**
+ * Delays before the verification pushes of a row whose every live note the transport
+ * acknowledged: 5 minutes after the last acknowledgement, then 30 minutes after that.
+ * Shared with `trim-result-bytes.ts` without pulling in the delivery sweep.
+ */
+export const VERIFY_DELAYS_SECONDS = [5 * 60, 30 * 60];

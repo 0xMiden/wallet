@@ -1060,6 +1060,206 @@ describe('MidenClientInterface', () => {
     });
   });
 
+  it('relays private note from authenticated NoteFile bytes and frees handles', async () => {
+    const fakeMidenClient = buildFakeMidenClient();
+    const acct = { kind: 'acct' };
+    const noteFree = jest.fn();
+    const proofFree = jest.fn();
+    const fileFree = jest.fn();
+    const note = { id: () => 'note-id', free: noteFree };
+    const inclusionProof = { kind: 'proof', free: proofFree };
+    const noteFile = { note: () => note, inclusionProof: () => inclusionProof, free: fileFree };
+
+    jest.doMock('@miden-sdk/miden-sdk/lazy', () => ({
+      NoteFile: { deserialize: jest.fn(() => noteFile) }
+    }));
+    jest.doMock('./helpers', () => ({
+      ...jest.requireActual('./helpers'),
+      accountRefToSdk: jest.fn(() => acct)
+    }));
+
+    const { MidenClientInterface } = await import('./miden-client-interface');
+    const client = MidenClientInterface.fromClient(fakeMidenClient as any, 'testnet');
+
+    const bytes = new Uint8Array([1, 2, 3]);
+    await client.relayPrivateNoteFileBytes(bytes, 'recipient-bech32');
+
+    expect(fakeMidenClient.notes.sendPrivate).toHaveBeenCalledWith({
+      note,
+      to: acct,
+      inclusionProof
+    });
+    expect(proofFree).toHaveBeenCalledTimes(1);
+    expect(noteFree).toHaveBeenCalledTimes(1);
+    expect(fileFree).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects NoteFile bytes missing an inclusion proof and frees handles', async () => {
+    const fakeMidenClient = buildFakeMidenClient();
+    const noteFree = jest.fn();
+    const fileFree = jest.fn();
+    const note = { id: () => 'note-id', free: noteFree };
+    const noteFile = { note: () => note, inclusionProof: () => undefined, free: fileFree };
+
+    jest.doMock('@miden-sdk/miden-sdk/lazy', () => ({
+      NoteFile: { deserialize: jest.fn(() => noteFile) }
+    }));
+
+    const { MidenClientInterface } = await import('./miden-client-interface');
+    const client = MidenClientInterface.fromClient(fakeMidenClient as any, 'testnet');
+
+    await expect(client.relayPrivateNoteFileBytes(new Uint8Array([9]), 'recipient-bech32')).rejects.toThrow(
+      'missing an inclusion proof'
+    );
+    expect(fakeMidenClient.notes.sendPrivate).not.toHaveBeenCalled();
+    expect(noteFree).toHaveBeenCalledTimes(1);
+    expect(fileFree).toHaveBeenCalledTimes(1);
+  });
+
+  it('relayPrivateNoteFileBytes checks assertLive after sendPrivate and skips frees when poisoned', async () => {
+    const fakeMidenClient = buildFakeMidenClient();
+    const noteFree = jest.fn();
+    const proofFree = jest.fn();
+    const fileFree = jest.fn();
+    const note = { id: () => 'note-id', free: noteFree };
+    const inclusionProof = { kind: 'proof', free: proofFree };
+    const noteFile = { note: () => note, inclusionProof: () => inclusionProof, free: fileFree };
+    const { WasmClientPoisonedError } = await import('./wasm-client-poison');
+    const assertLive = jest
+      .fn()
+      .mockImplementationOnce(() => {})
+      .mockImplementationOnce(() => {})
+      .mockImplementationOnce(() => {
+        throw new WasmClientPoisonedError('watchdog', 100);
+      });
+
+    jest.doMock('@miden-sdk/miden-sdk/lazy', () => ({
+      NoteFile: { deserialize: jest.fn(() => noteFile) }
+    }));
+    jest.doMock('./helpers', () => ({
+      ...jest.requireActual('./helpers'),
+      accountRefToSdk: jest.fn(() => ({ id: 'recipient' }))
+    }));
+
+    const { MidenClientInterface } = await import('./miden-client-interface');
+    const client = MidenClientInterface.fromClient(fakeMidenClient as any, 'testnet');
+
+    await expect(
+      client.relayPrivateNoteFileBytes(new Uint8Array([1, 2, 3]), 'recipient-bech32', assertLive)
+    ).rejects.toThrow(WasmClientPoisonedError);
+    expect(assertLive).toHaveBeenCalledTimes(3);
+    expect(proofFree).not.toHaveBeenCalled();
+    expect(noteFree).not.toHaveBeenCalled();
+    expect(fileFree).not.toHaveBeenCalled();
+  });
+
+  it('relayPrivateNoteB64 fetches inclusion proof, calls assertLive after RPC, relays, and returns NoteFile bytes', async () => {
+    const fakeMidenClient = buildFakeMidenClient();
+    const noteFree = jest.fn();
+    const noteIdFree = jest.fn();
+    const proofFree = jest.fn();
+    const inputFree = jest.fn();
+    const fileFree = jest.fn();
+    const rpcFree = jest.fn();
+    const note = { id: () => ({ toString: () => 'note-b64', free: noteIdFree }), free: noteFree };
+    const inclusionProof = { free: proofFree };
+    const inputNote = { free: inputFree };
+    const serialized = new Uint8Array([11, 12, 13]);
+    const noteFile = { serialize: () => serialized, free: fileFree };
+    const acct = { id: 'recipient' };
+    const events: string[] = [];
+    const getNotesById = jest.fn(async () => {
+      events.push('rpc');
+      return [{ noteId: 'note-b64', inclusionProof }];
+    });
+    const assertLive = jest.fn(() => {
+      events.push('assertLive');
+    });
+
+    jest.doMock('@miden-sdk/miden-sdk/lazy', () => ({
+      Note: { deserialize: jest.fn(() => note) },
+      InputNote: { authenticated: jest.fn(() => inputNote) },
+      NoteFile: { fromInputNote: jest.fn(() => noteFile) },
+      RpcClient: jest.fn(() => ({ getNotesById, free: rpcFree })),
+      Endpoint: jest.fn((url: string) => ({ url }))
+    }));
+    jest.doMock('./helpers', () => ({
+      ...jest.requireActual('./helpers'),
+      accountRefToSdk: jest.fn(() => acct)
+    }));
+
+    const { MidenClientInterface } = await import('./miden-client-interface');
+    const client = MidenClientInterface.fromClient(fakeMidenClient as any, 'testnet');
+
+    await expect(client.relayPrivateNoteB64('AQID', 'recipient-bech32', assertLive)).resolves.toEqual(serialized);
+    expect(events).toEqual(['assertLive', 'rpc', 'assertLive', 'assertLive']);
+    expect(fakeMidenClient.notes.sendPrivate).toHaveBeenCalledWith({ note, to: acct, inclusionProof });
+    expect(fileFree).toHaveBeenCalledTimes(1);
+    expect(inputFree).toHaveBeenCalledTimes(1);
+    expect(proofFree).toHaveBeenCalledTimes(1);
+    expect(noteIdFree).not.toHaveBeenCalled();
+    expect(noteFree).toHaveBeenCalledTimes(1);
+    expect(rpcFree).toHaveBeenCalledTimes(1);
+
+    rpcFree.mockClear();
+    getNotesById.mockRejectedValueOnce(new WebAssembly.RuntimeError('unreachable'));
+    await expect(client.relayPrivateNoteB64('AQID', 'recipient-bech32')).rejects.toThrow(WebAssembly.RuntimeError);
+    await Promise.resolve();
+    expect(rpcFree).not.toHaveBeenCalled();
+
+    getNotesById.mockRejectedValueOnce(new Error('timeout'));
+    await expect(client.relayPrivateNoteB64('AQID', 'recipient-bech32')).rejects.toThrow(
+      'Delegated note proof lookup failed: timeout'
+    );
+    getNotesById.mockResolvedValueOnce([]);
+    await expect(client.relayPrivateNoteB64('AQID', 'recipient-bech32')).rejects.toThrow('missing an inclusion proof');
+
+    // Sync throw from getNotesById frees rpc for plain Error, skips free for WASM trap.
+    rpcFree.mockClear();
+    getNotesById.mockImplementationOnce(() => {
+      throw new Error('sync abi failure');
+    });
+    await expect(client.relayPrivateNoteB64('AQID', 'recipient-bech32')).rejects.toThrow(
+      'Delegated note proof lookup failed: sync abi failure'
+    );
+    expect(rpcFree).toHaveBeenCalledTimes(1);
+
+    rpcFree.mockClear();
+    getNotesById.mockImplementationOnce(() => {
+      throw new WebAssembly.RuntimeError('sync trap');
+    });
+    await expect(client.relayPrivateNoteB64('AQID', 'recipient-bech32')).rejects.toThrow(WebAssembly.RuntimeError);
+    expect(rpcFree).not.toHaveBeenCalled();
+
+    // Post-sendPrivate assertLive poison skips InputNote.authenticated and handle frees.
+    const { WasmClientPoisonedError } = await import('./wasm-client-poison');
+    const authenticatedMock = (await import('@miden-sdk/miden-sdk/lazy')).InputNote.authenticated as jest.Mock;
+    authenticatedMock.mockClear();
+    fileFree.mockClear();
+    inputFree.mockClear();
+    proofFree.mockClear();
+    noteIdFree.mockClear();
+    noteFree.mockClear();
+    getNotesById.mockResolvedValueOnce([{ noteId: 'note-b64', inclusionProof }]);
+    const poisonAfterSend = jest
+      .fn()
+      .mockImplementationOnce(() => {})
+      .mockImplementationOnce(() => {})
+      .mockImplementationOnce(() => {
+        throw new WasmClientPoisonedError('watchdog', 100);
+      });
+    await expect(client.relayPrivateNoteB64('AQID', 'recipient-bech32', poisonAfterSend)).rejects.toThrow(
+      WasmClientPoisonedError
+    );
+    expect(poisonAfterSend).toHaveBeenCalledTimes(3);
+    expect(authenticatedMock).not.toHaveBeenCalled();
+    expect(fileFree).not.toHaveBeenCalled();
+    expect(inputFree).not.toHaveBeenCalled();
+    expect(proofFree).not.toHaveBeenCalled();
+    expect(noteIdFree).not.toHaveBeenCalled();
+    expect(noteFree).not.toHaveBeenCalled();
+  });
+
   it('executes new transaction and returns TransactionResult', async () => {
     const fakeMidenClient = buildFakeMidenClient();
 

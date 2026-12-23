@@ -55,7 +55,10 @@ import { store, toFront } from 'lib/miden/back/store';
 import { doSync, resetSyncBackoffForEndpointChange } from 'lib/miden/back/sync-manager';
 import { startTransactionProcessing, swSignCallback } from 'lib/miden/back/transaction-processor';
 import { clearSyncFuseForEndpointChange } from 'lib/miden/front/sync-fuse';
-import { pipelineKillIn, someInCauseChain } from 'lib/miden/sdk/sdk-error-code';
+import { clearGuardianExecutionCache } from 'lib/miden/guardian/execution';
+import * as Repo from 'lib/miden/repo';
+import { normalizedCommitment } from 'lib/miden/sdk/note-details-commitment';
+import { pipelineKillIn, rethrowTrapOrKill, someInCauseChain } from 'lib/miden/sdk/sdk-error-code';
 import {
   OFFSCREEN_RETAIN_RECOVERY_NOTES,
   OFFSCREEN_STORAGE_FAILURE,
@@ -108,7 +111,7 @@ import {
   resetMidenClient,
   withWasmClientLock
 } from '../sdk/miden-client';
-import { countNoteDeliveryWrite } from '../transaction/helper';
+import { countNoteDeliveryWrite, relayNoteIdsOf } from '../transaction/helper';
 import { MidenMessageType } from '../types';
 
 // frontStore is initialized lazily inside start() because with Vite's TLA stripping,
@@ -1155,6 +1158,7 @@ async function processRequest(req: WalletRequest, _port: Runtime.Port): Promise<
       await initBridgeConfig();
       resetSyncBackoffForEndpointChange();
       clearSyncFuseForEndpointChange();
+      clearGuardianExecutionCache();
       //   - releaseGuardianRecoveriesOnEndpointChange() advances the shared endpoint-change
       //     generation (retiring both guardian writes decided against the old node and in-flight
       //     note/history recoveries) and immediately drops prior failed/evicted reservations and
@@ -1228,11 +1232,28 @@ async function processRequest(req: WalletRequest, _port: Runtime.Port): Promise<
       return { type: WalletMessageType.RetrySwapPaybackVerificationResponse, applied };
     }
     case WalletMessageType.ExportNoteRequest: {
-      const exportedBytes = await withWasmClientLock(async hold =>
-        midenClientProxy.exportNote(req.noteId, NoteExportType.DETAILS, () =>
-          assertWasmHoldCurrent(hold, 'inside the note export, before serializing the export')
-        )
-      );
+      let exportedBytes: Uint8Array;
+      try {
+        exportedBytes = await withWasmClientLock(async hold =>
+          midenClientProxy.exportNote(req.noteId, NoteExportType.DETAILS, () =>
+            assertWasmHoldCurrent(hold, 'inside the note export, before serializing the export')
+          )
+        );
+      } catch (exportError) {
+        rethrowTrapOrKill(exportError);
+        const targetNoteId = normalizedCommitment(req.noteId);
+        const fallbackRow = await Repo.transactions
+          .where('noteDelivery')
+          .anyOf(['pending', 'relayed', 'undelivered'])
+          .filter(tx => {
+            if (!(tx.delegatedNoteFileBytes instanceof Uint8Array)) return false;
+            const owed = relayNoteIdsOf(tx);
+            return owed.length === 1 && normalizedCommitment(owed[0]!) === targetNoteId;
+          })
+          .first();
+        if (!fallbackRow?.delegatedNoteFileBytes) throw exportError;
+        exportedBytes = fallbackRow.delegatedNoteFileBytes;
+      }
       const exportedB64 = Buffer.from(exportedBytes).toString('base64');
       return { type: WalletMessageType.ExportNoteResponse, noteBytes: exportedB64 };
     }
