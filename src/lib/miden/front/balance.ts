@@ -188,6 +188,16 @@ export function useAllBalances(address: string, tokenMetadatas: Record<string, A
   }, [address, hasLandedBalances, updateReadStatus]);
 
   useEffect(() => {
+    if (!extension || !storageUnavailable) return;
+    const retry = extensionRetry.current;
+    if (retry?.address === address) {
+      clearTimeout(retry.timer);
+      extensionRetry.current = null;
+    }
+    updateReadStatus(address, { balanceReadInFlight: false, extensionRetryActive: false });
+  }, [address, extension, storageUnavailable, updateReadStatus]);
+
+  useEffect(() => {
     if (
       !extension ||
       storageUnavailable ||
@@ -201,7 +211,13 @@ export function useAllBalances(address: string, tokenMetadatas: Record<string, A
     }
     // The popup reads miden_sync_data on its own 3-second poll after the forced sync settles.
     const timer = setTimeout(() => {
-      if (!mounted.current || useWalletStore.getState().balances[address] !== undefined) return;
+      if (
+        !mounted.current ||
+        useWalletStore.getState().storageUnavailable ||
+        useWalletStore.getState().balances[address] !== undefined
+      ) {
+        return;
+      }
       if (extensionRetry.current?.address === address) return;
       updateReadStatus(address, { readFailed: true });
     }, EXTENSION_BALANCE_POLL_INTERVAL);
@@ -293,6 +309,14 @@ export function useAllBalances(address: string, tokenMetadatas: Record<string, A
 
           const timer = setTimeout(() => {
             if (!mounted.current || extensionRetry.current?.generation !== generation) return;
+            if (useWalletStore.getState().storageUnavailable) {
+              extensionRetry.current = null;
+              updateReadStatus(address, {
+                balanceReadInFlight: false,
+                extensionRetryActive: false
+              });
+              return;
+            }
             const landed = useWalletStore.getState().balances[address] !== undefined;
             extensionRetry.current = null;
             updateReadStatus(address, {

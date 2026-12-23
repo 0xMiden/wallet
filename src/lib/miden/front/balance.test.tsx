@@ -1584,6 +1584,37 @@ describe('extension balance read failures and retries', () => {
         resolveSync({ type: WalletMessageType.SyncResponse });
         await retryPromise;
       });
+      expect(currentView?.balanceReadInFlight).toBe(false);
+      await advance(3_000);
+      expect(currentView?.readFailed).toBe(false);
+    } finally {
+      useWalletStore.setState({ storageUnavailable: undefined });
+    }
+  });
+
+  it('cancels and ignores an armed extension retry timer when storageUnavailable turns true', async () => {
+    useWalletStore.setState({ hasCompletedInitialSync: true, isSyncing: false, storageUnavailable: false });
+    try {
+      await mount();
+      let resolveSync!: (value: { type: WalletMessageType }) => void;
+      requestSpy.mockImplementationOnce(() => new Promise(resolve => (resolveSync = resolve)));
+
+      let retryPromise!: Promise<unknown>;
+      await act(async () => {
+        retryPromise = currentView!.mutate();
+        await Promise.resolve();
+      });
+      await act(async () => {
+        resolveSync({ type: WalletMessageType.SyncResponse });
+        await retryPromise;
+      });
+      expect(currentView?.balanceReadInFlight).toBe(true);
+
+      await act(async () => {
+        useWalletStore.setState({ storageUnavailable: true });
+        await Promise.resolve();
+      });
+      expect(currentView?.balanceReadInFlight).toBe(false);
       await advance(3_000);
       expect(currentView?.readFailed).toBe(false);
     } finally {
