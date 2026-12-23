@@ -278,6 +278,49 @@ export function isGuardianExecutionBusyRefusal(error: unknown): boolean {
   );
 }
 
+export function isGuardianExecutionConflictRefusal(error: unknown): boolean {
+  if (error instanceof GuardianExecutionRefusedError) {
+    return error.code === 'GUARDIAN_EXECUTION_CONFLICT' || error.code === 'execution_conflict';
+  }
+  if (error instanceof GuardianHttpError) {
+    return error.code === 'execution_conflict' || error.rawCode === 'GUARDIAN_EXECUTION_CONFLICT';
+  }
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    (('code' in error && (error.code === 'execution_conflict' || error.code === 'GUARDIAN_EXECUTION_CONFLICT')) ||
+      ('rawCode' in error && error.rawCode === 'GUARDIAN_EXECUTION_CONFLICT'))
+  );
+}
+
+function readBlockingProposalIdFromObject(value: unknown): string | undefined {
+  if (typeof value !== 'object' || value === null) return undefined;
+  if ('blockingProposalId' in value && typeof value.blockingProposalId === 'string') {
+    const trimmed = value.blockingProposalId.trim();
+    if (trimmed.length > 0) return trimmed;
+  }
+  if ('meta' in value && typeof value.meta === 'object' && value.meta !== null) {
+    const meta = value.meta as Record<string, unknown>;
+    for (const key of ['blockingProposalId', 'blocking_proposal_id'] as const) {
+      const candidate = meta[key];
+      if (typeof candidate === 'string') {
+        const trimmed = candidate.trim();
+        if (trimmed.length > 0) return trimmed;
+      }
+    }
+  }
+  return undefined;
+}
+
+export function extractBlockingProposalId(error: unknown): string | undefined {
+  const direct = readBlockingProposalIdFromObject(error);
+  if (direct !== undefined) return direct;
+  if (typeof error === 'object' && error !== null && 'cause' in error) {
+    return readBlockingProposalIdFromObject(error.cause);
+  }
+  return undefined;
+}
+
 export function isGuardianExecutionBusyInDoubt(error: unknown): boolean {
   return error instanceof GuardianExecutionInDoubtError && isGuardianExecutionBusyRefusal(error.cause);
 }

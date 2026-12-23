@@ -691,6 +691,43 @@ describe('MultisigService.executeViaGuardian', () => {
       expect.objectContaining({ transactionId: '0xindoubt' })
     );
     expect(sameProposalRetract).not.toHaveBeenCalled();
+
+    const httpMetaBusyCause = new GuardianHttpError(
+      409,
+      'Conflict',
+      JSON.stringify({
+        code: 'GUARDIAN_EXECUTION_BUSY',
+        message: 'busy',
+        meta: { retryable: true, blocking_proposal_id: 'abc' }
+      })
+    );
+    const httpMetaInDoubt = new GuardianExecutionInDoubtError({
+      proposalId: `0x${'0'.repeat(61)}abc`,
+      pendingTransactionId: '0xindoubt',
+      cause: httpMetaBusyCause
+    });
+    const httpMetaRetract = jest.fn(async () => undefined);
+    const httpMetaCtx = makeService({
+      requestGuardianExecution: jest.fn(async () => {
+        await httpMetaCtx.guardianClient.executeDeltaProposal('0xacc', `0x${'0'.repeat(61)}abc`);
+        throw httpMetaInDoubt;
+      }),
+      waitForGuardianExecution: jest.fn(async () => {
+        throw notFound();
+      })
+    });
+    await expect(
+      httpMetaCtx.service.executeViaGuardian(
+        { ...makeProposal('consume_notes'), id: `0x${'0'.repeat(61)}abc` },
+        {
+          onBeforeExecute: async () => undefined,
+          onExecuteNotSubmitted: httpMetaRetract
+        }
+      )
+    ).rejects.toBe(httpMetaInDoubt);
+    expect(httpMetaCtx.multisig.discardPendingExecution).not.toHaveBeenCalled();
+    expect(getGuardianSubmitEvidence(httpMetaInDoubt)).toEqual(expect.objectContaining({ transactionId: '0xindoubt' }));
+    expect(httpMetaRetract).not.toHaveBeenCalled();
   });
 
   it('excludes kernel fee note from outputNoteIds and extracts feeAmount and feeFaucetId', () => {

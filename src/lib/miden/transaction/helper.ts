@@ -1,4 +1,5 @@
 import { TransactionResult } from '@miden-sdk/miden-sdk/lazy';
+import { GuardianExecutionRefusedError, GuardianHttpError } from '@openzeppelin/miden-multisig-client';
 import { liveQuery } from 'dexie';
 
 import { signalTransactionCompleted } from 'lib/backup/adopt-signal';
@@ -34,6 +35,7 @@ import {
   TransactionOutput,
   isLiveTransaction
 } from '../db/types';
+import { GuardianExecutionFailedError, isGuardianExecutionInDoubt } from '../guardian/execution';
 import { isPrivateNoteType } from '../helpers';
 import { recordedSwapOrder } from '../sdk/apply-after-submit';
 import { retireLandedTrap } from '../sdk/landed-trap-retirement';
@@ -166,6 +168,14 @@ export function isLockedError(err: unknown): boolean {
   // depth: a wrapper's own locked text or tag does not make an eviction a
   // locked vault (#1313).
   if (isPoisonedPipeline(err)) return false;
+  if (
+    isGuardianExecutionInDoubt(err) ||
+    err instanceof GuardianExecutionFailedError ||
+    err instanceof GuardianExecutionRefusedError ||
+    err instanceof GuardianHttpError
+  ) {
+    return false;
+  }
   if (err && typeof err === 'object' && (err as { reason?: unknown }).reason === 'locked') {
     return true;
   }

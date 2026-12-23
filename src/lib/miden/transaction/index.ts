@@ -57,6 +57,7 @@ import {
   inspectNoteFileBytes,
   isConclusiveGuardianExecutionRefusal,
   isGuardianExecutionBusyRefusal,
+  isGuardianExecutionConflictRefusal,
   isGuardianExecutionInDoubt,
   retireTrapForCurrentContext
 } from 'lib/miden/guardian/execution';
@@ -734,11 +735,14 @@ const nextRequeueStreak = (
 const isGuardianBackpressure = (error: unknown): boolean =>
   isGuardianPendingConflict(error) ||
   isGuardianExecutionBusyRefusal(error) ||
+  isGuardianExecutionConflictRefusal(error) ||
   error instanceof GuardianBackpressureError;
 
 const backpressureReasonOf = (error: unknown): BackpressureReason => {
   if (error instanceof GuardianBackpressureError) return 'prior_candidate_settling';
-  if (isGuardianExecutionBusyRefusal(error)) return 'http_409_unclassified';
+  if (isGuardianExecutionBusyRefusal(error) || isGuardianExecutionConflictRefusal(error)) {
+    return 'http_409_unclassified';
+  }
   if (isGuardianPendingConflict(error)) {
     const code = typeof error === 'object' && error !== null && 'code' in error ? error.code : undefined;
     if (code === 'conflict_pending_delta') return 'conflict_pending_delta';
@@ -7394,7 +7398,11 @@ export const generateTransactionsLoop = async (
     // the eviction and the abort may still be running (`isRunningPipelineKill`; `cancel.ts`
     // treats the two as one class). The indefinite outcome proves the submit call was
     // reached, which breaks both arms' strictly-pre-submit premise (#1081).
-    const abandoned = isKilledPipeline(e) || isIndefiniteSubmitOutcomeError(e);
+    const abandoned =
+      isKilledPipeline(e) ||
+      isIndefiniteSubmitOutcomeError(e) ||
+      isGuardianExecutionInDoubt(e) ||
+      (e instanceof GuardianExecutionFailedError && !e.rolledBack);
 
     // The initial sync is the only pipeline step that runs while the committed
     // row is still Queued at `syncing`. An ordinary failure at that boundary is

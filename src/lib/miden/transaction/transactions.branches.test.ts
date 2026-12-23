@@ -3045,4 +3045,53 @@ describe('isLockedError', () => {
     const other = buildSignCallbackError(new Error('keystore IO failure'));
     expect(isLockedError(sdkShaped(other.message))).toBe(false);
   });
+
+  it('never classifies remote Guardian execution errors as locked even if their server message matches', () => {
+    const {
+      GuardianExecutionInDoubtError,
+      GuardianExecutionRefusedError,
+      GuardianHttpError
+    } = require('@openzeppelin/miden-multisig-client');
+    const { GuardianExecutionFailedError } = require('../guardian/execution');
+    const unrolled = new GuardianExecutionFailedError({
+      proposalId: '0xabc',
+      execution: {
+        proposalId: '0xabc',
+        state: 'failed',
+        attempt: 1,
+        error: { code: 'proving_failed', message: 'prover not initialized' }
+      },
+      pendingTransactionId: '0xpending',
+      rolledBack: false
+    });
+    const rolled = new GuardianExecutionFailedError({
+      proposalId: '0xabc',
+      execution: {
+        proposalId: '0xabc',
+        state: 'failed',
+        attempt: 1,
+        error: { code: 'proving_failed', message: 'prover not initialized' }
+      },
+      pendingTransactionId: '0xpending',
+      rolledBack: true
+    });
+    const refused = new GuardianExecutionRefusedError({
+      code: 'GUARDIAN_EXECUTION_CONFLICT',
+      message: 'prover not initialized',
+      retryable: true,
+      retryAfterSecs: null,
+      blockingProposalId: null
+    });
+    const httpError = new GuardianHttpError(503, 'Service Unavailable', 'prover not initialized');
+    const inDoubt = new GuardianExecutionInDoubtError({
+      proposalId: '0xabc',
+      pendingTransactionId: '0xpending',
+      cause: httpError
+    });
+    expect(isLockedError(unrolled)).toBe(false);
+    expect(isLockedError(rolled)).toBe(false);
+    expect(isLockedError(refused)).toBe(false);
+    expect(isLockedError(httpError)).toBe(false);
+    expect(isLockedError(inDoubt)).toBe(false);
+  });
 });

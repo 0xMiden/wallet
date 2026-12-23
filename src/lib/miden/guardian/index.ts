@@ -76,6 +76,7 @@ import {
 import {
   attachGuardianSubmitEvidence,
   cacheGuardianExecutionDisabled,
+  extractBlockingProposalId,
   extractSummaryOutputInfo,
   extractSummarySubmitEvidence,
   fetchGuardianExecutionEnabled,
@@ -1827,18 +1828,15 @@ export class MultisigService {
     } catch (waitError) {
       if (inDoubtError !== undefined) {
         const busyCause = isGuardianExecutionInDoubt(inDoubtError) ? inDoubtError.cause : undefined;
-        const blockingProposalId =
-          typeof busyCause === 'object' &&
-          busyCause !== null &&
-          'blockingProposalId' in busyCause &&
-          typeof busyCause.blockingProposalId === 'string'
-            ? busyCause.blockingProposalId.trim().toLowerCase()
-            : '';
+        const blockingProposalId = extractBlockingProposalId(busyCause);
+        const sameBlockingProposal =
+          blockingProposalId !== undefined &&
+          normalizeProposalHexWord(blockingProposalId) === normalizeProposalHexWord(proposalId);
         if (
           proposal.metadata.proposalType === 'consume_notes' &&
           isGuardianExecutionBusyInDoubt(inDoubtError) &&
           isGuardianExecutionNotFound(waitError) &&
-          blockingProposalId !== proposalId.trim().toLowerCase() &&
+          !sameBlockingProposal &&
           this.boundClientGeneration === wasmClientGeneration()
         ) {
           const discarded = await this.discardPendingExecution(proposalId).catch(discardError => {

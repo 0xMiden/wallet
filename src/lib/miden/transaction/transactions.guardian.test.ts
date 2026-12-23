@@ -3669,6 +3669,152 @@ describe('generateTransaction - Guardian routing', () => {
     expect(row.backpressureReason).toBe('http_409_unclassified');
   });
 
+  it('requeues delegated send and consume on GUARDIAN_EXECUTION_CONFLICT refusal with guardian_backpressure', async () => {
+    for (const txType of ['send', 'consume'] as const) {
+      const txId = `${txType}-guardian-conflict-requeue`;
+      txStore.push({
+        id: txId,
+        type: txType,
+        accountId: 'guardian-acc',
+        status: ITransactionStatus.Queued,
+        displayMessage: 'Queued',
+        displayIcon: 'DEFAULT',
+        ...(txType === 'send'
+          ? { secondaryAccountId: 'recipient', faucetId: 'faucet', amount: '1000', noteType: 'public' }
+          : { noteId: 'note-conflict' }),
+        delegateTransaction: true,
+        attemptId: `att-conflict-${txType}`,
+        initiatedAt: Math.floor(Date.now() / 1000)
+      });
+
+      const proposal = { id: `prop-conflict-${txType}`, nonce: 5, txSummary: '' };
+      const conflictRefusal = new GuardianExecutionRefusedError({
+        code: 'GUARDIAN_EXECUTION_CONFLICT',
+        message: 'already executing another transaction',
+        retryable: true,
+        retryAfterSecs: null,
+        blockingProposalId: 'prop-other',
+        cause: new GuardianHttpError(
+          409,
+          'Conflict',
+          JSON.stringify({ code: 'GUARDIAN_EXECUTION_CONFLICT', message: 'conflict', meta: { retryable: true } })
+        )
+      });
+      const abandonCandidate = jest.fn(async () => undefined);
+      const multisigService = {
+        guardianEndpoint: 'https://guardian.example',
+        createSendProposal: jest.fn(async () => proposal),
+        createConsumeNotesProposal: jest.fn(async () => proposal),
+        canExecuteViaGuardian: jest.fn(() => true),
+        executeViaGuardian: jest.fn(
+          async (
+            _proposal: unknown,
+            options?: {
+              onRequestingExecution?: () => Promise<void> | void;
+              onBeforeExecute?: (evidence: unknown) => Promise<void>;
+              onExecuteNotSubmitted?: () => Promise<void>;
+            }
+          ) => {
+            await options?.onRequestingExecution?.();
+            await options?.onBeforeExecute?.(undefined);
+            await options?.onExecuteNotSubmitted?.();
+            throw conflictRefusal;
+          }
+        ),
+        abandonCandidate,
+        sync: jest.fn(async () => {})
+      };
+      mockGetOrCreateMultisigService.mockResolvedValue(multisigService);
+      mockGetMidenClient.mockResolvedValue({
+        getAccount: jest.fn(async () => undefined),
+        syncState: jest.fn(async () => {}),
+        client: makeClientApi(makeResult())
+      });
+
+      await generateTransaction(
+        {
+          id: txId,
+          type: txType,
+          accountId: 'guardian-acc',
+          ...(txType === 'send'
+            ? { secondaryAccountId: 'recipient', faucetId: 'faucet', amount: '1000', noteType: 'public' }
+            : { noteId: 'note-conflict' }),
+          delegateTransaction: true,
+          attemptId: `att-conflict-${txType}`
+        } as never,
+        jest.fn(async () => new Uint8Array([2])),
+        false,
+        makeGuardianProvider(true)
+      );
+
+      const row = txStore.find(t => t.id === txId) as Record<string, unknown>;
+      expect(abandonCandidate).toHaveBeenCalledWith(5, `prop-conflict-${txType}`);
+      expect(row.status).toBe(ITransactionStatus.Queued);
+      expect(row.lastDeferral).toBe('guardian_backpressure');
+      expect(row.guardianBusy).toBe(true);
+      expect(row.backpressureReason).toBe('http_409_unclassified');
+    }
+  });
+
+  it('marks unrolled-back GuardianExecutionFailedError saying prover not initialized as Unconfirmed in generateTransactionsLoop', async () => {
+    const txId = 'send-guardian-failed-not-locked';
+    txStore.push({
+      id: txId,
+      type: 'send',
+      accountId: 'guardian-acc',
+      status: ITransactionStatus.Queued,
+      displayMessage: 'Queued',
+      displayIcon: 'DEFAULT',
+      secondaryAccountId: 'recipient',
+      faucetId: 'faucet',
+      amount: '1000',
+      noteType: 'public',
+      delegateTransaction: true,
+      attemptId: 'att-failed-msg',
+      initiatedAt: Math.floor(Date.now() / 1000)
+    });
+
+    const { GuardianExecutionFailedError } = require('lib/miden/guardian/execution');
+    const failed = new GuardianExecutionFailedError({
+      proposalId: 'prop-failed-msg',
+      execution: {
+        proposalId: 'prop-failed-msg',
+        state: 'failed',
+        attempt: 1,
+        error: { code: 'proving_failed', message: 'prover not initialized' }
+      },
+      pendingTransactionId: '0xpending-failed',
+      rolledBack: false
+    });
+    const multisigService = {
+      guardianEndpoint: 'https://guardian.example',
+      createSendProposal: jest.fn(async () => ({ id: 'prop-failed-msg', nonce: 5, txSummary: '' })),
+      canExecuteViaGuardian: jest.fn(() => true),
+      executeViaGuardian: jest.fn(async () => {
+        throw failed;
+      }),
+      abandonCandidate: jest.fn(async () => undefined),
+      sync: jest.fn(async () => {})
+    };
+    mockGetOrCreateMultisigService.mockResolvedValue(multisigService);
+    mockGetMidenClient.mockResolvedValue({
+      getAccount: jest.fn(async () => undefined),
+      syncState: jest.fn(async () => {}),
+      client: makeClientApi(makeResult())
+    });
+
+    await generateTransactionsLoop(
+      jest.fn(async () => new Uint8Array([2])),
+      false,
+      makeGuardianProvider(true)
+    );
+
+    const row = txStore.find(t => t.id === txId) as Record<string, unknown>;
+    expect(multisigService.abandonCandidate).not.toHaveBeenCalled();
+    expect(row.status).toBe(ITransactionStatus.Unconfirmed);
+    expect(row.lastDeferral).not.toBe('wallet_locked');
+  });
+
   it('skips abandonCandidate when post-commit write fails after executeViaGuardian committed', async () => {
     const txId = 'send-guardian-post-commit-fail';
     txStore.push({
