@@ -31,6 +31,7 @@ import { withRpcTimeout } from 'lib/miden-chain/rpc-timeout';
 
 import type { GuardianHistoryP2ideCandidates } from './guardian-history';
 import { walletAccountIdToSdk } from './helpers';
+import { retireWasmClientForUnheldTrap } from './miden-client';
 import { type AccountFelts, mayEverConsume } from '../helpers';
 
 /**
@@ -360,10 +361,32 @@ export async function readGuardianHistoryP2ideNoteFiles(
   let trapped = false;
   let rpc: RpcClient | undefined;
   const pendingRpcReads: Promise<unknown>[] = [];
+  const retireIfNonRpcTrap = (error: unknown) => {
+    if (error instanceof WebAssembly.RuntimeError) {
+      trapped = true;
+      retireWasmClientForUnheldTrap(error);
+    }
+  };
+  const serializeNoteFile = (noteFile: NoteFile): Uint8Array => {
+    try {
+      return noteFile.serialize();
+    } catch (error) {
+      retireIfNonRpcTrap(error);
+      throw error;
+    } finally {
+      if (!trapped) noteFile.free?.();
+    }
+  };
 
   try {
     for (const candidate of candidates.fullNotes) {
-      const note = Note.deserialize(candidate.bytes);
+      let note: Note;
+      try {
+        note = Note.deserialize(candidate.bytes);
+      } catch (error) {
+        retireIfNonRpcTrap(error);
+        throw error;
+      }
       let keep = false;
       try {
         const id = String(note.id());
@@ -372,7 +395,7 @@ export async function readGuardianHistoryP2ideNoteFiles(
           keep = true;
         }
       } catch (error) {
-        trapped = error instanceof WebAssembly.RuntimeError;
+        retireIfNonRpcTrap(error);
         throw error;
       } finally {
         if (!keep && !trapped) note.free?.();
@@ -393,7 +416,14 @@ export async function readGuardianHistoryP2ideNoteFiles(
       const noteIds: NoteId[] = [];
       let movedIds = false;
       try {
-        for (const id of chunkStrings) noteIds.push(NoteId.fromHex(id));
+        for (const id of chunkStrings) {
+          try {
+            noteIds.push(NoteId.fromHex(id));
+          } catch (error) {
+            retireIfNonRpcTrap(error);
+            throw error;
+          }
+        }
         const activeRpc = rpc;
         const rawRead = activeRpc.getNotesById(noteIds);
         movedIds = true;
@@ -404,10 +434,9 @@ export async function readGuardianHistoryP2ideNoteFiles(
         });
         for (const fetched of fetchedNotes) {
           const id = String(fetched.noteId);
-          if (fullById.has(id) && fetched.inclusionProof && !proofsById.has(id)) {
-            proofsById.set(id, fetched.inclusionProof);
-          } else {
-            fetched.inclusionProof?.free?.();
+          if (fullById.has(id) && !proofsById.has(id)) {
+            const proof = fetched.inclusionProof;
+            if (proof) proofsById.set(id, proof);
           }
           if (requiredPartialIds.has(id) && !partialInputNotesById.has(id)) {
             const inputNote = fetched.asInputNote();
@@ -444,20 +473,22 @@ export async function readGuardianHistoryP2ideNoteFiles(
       const proof = proofsById.get(id);
       fullById.delete(id);
       if (proof) proofsById.delete(id);
-      const inputNote = proof ? InputNote.authenticated(note, proof) : InputNote.unauthenticated(note);
-      const noteFile = NoteFile.fromInputNote(inputNote);
+      let noteFile: NoteFile;
       try {
-        noteFiles.push(noteFile.serialize());
-      } finally {
-        if (!trapped) noteFile.free?.();
+        const inputNote = proof ? InputNote.authenticated(note, proof) : InputNote.unauthenticated(note);
+        noteFile = NoteFile.fromInputNote(inputNote);
+      } catch (error) {
+        retireIfNonRpcTrap(error);
+        throw error;
       }
+      noteFiles.push(serializeNoteFile(noteFile));
     }
     for (const [id, inputNote] of [...partialInputNotesById.entries()]) {
       let own = false;
       try {
         own = isOwnP2ide(inputNote.note());
       } catch (error) {
-        trapped = error instanceof WebAssembly.RuntimeError;
+        retireIfNonRpcTrap(error);
         throw error;
       }
       partialInputNotesById.delete(id);
@@ -465,12 +496,14 @@ export async function readGuardianHistoryP2ideNoteFiles(
         if (!trapped) inputNote.free?.();
         continue;
       }
-      const noteFile = NoteFile.fromInputNote(inputNote);
+      let noteFile: NoteFile;
       try {
-        noteFiles.push(noteFile.serialize());
-      } finally {
-        if (!trapped) noteFile.free?.();
+        noteFile = NoteFile.fromInputNote(inputNote);
+      } catch (error) {
+        retireIfNonRpcTrap(error);
+        throw error;
       }
+      noteFiles.push(serializeNoteFile(noteFile));
     }
     return noteFiles;
   } catch (error) {
@@ -486,8 +519,11 @@ export async function readGuardianHistoryP2ideNoteFiles(
         if (pendingRpcReads.length === 0) {
           rpcToFree.free?.();
         } else {
-          void Promise.allSettled(pendingRpcReads).then(() => {
-            if (!trapped) rpcToFree.free?.();
+          void Promise.allSettled(pendingRpcReads).then(results => {
+            const rpcTrapped = results.some(
+              outcome => outcome.status === 'rejected' && outcome.reason instanceof WebAssembly.RuntimeError
+            );
+            if (!trapped && !rpcTrapped) rpcToFree.free?.();
           });
         }
       }

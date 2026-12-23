@@ -3318,6 +3318,71 @@ describe('throughput batching and concurrency (#2752)', () => {
     }
   });
 
+  it('preserves sibling failure instead of masking it as HistoryInterrupted when an earlier entry retries', async () => {
+    const client = source('https://two', [{ entries: [entry(12), entry(11)] }]);
+    let attempts12 = 0;
+    let release12!: () => void;
+    jest.spyOn(client, 'getDelta').mockImplementation(async (_account, nonce) => {
+      if (nonce === 12) {
+        if (attempts12++ === 0) {
+          await new Promise<void>(resolve => {
+            release12 = resolve;
+          });
+          throw new GuardianHttpError(503, 'Unavailable', 'network');
+        }
+        return delta(12);
+      }
+      // Nonce 11 fails with 404 before nonce 12 retries.
+      release12();
+      throw new GuardianHttpError(404, 'Not Found', '');
+    });
+    const result = await run();
+    expect(result.deferred).toBe(false);
+    expect(result.deferredSources).toBe(1);
+    expect(await twoCheckpoint()).toMatchObject({ failure: 'unsupported', deferredFailurePasses: 1 });
+  });
+
+  it('reconciles flushed batches even when a later entry on the page fails', async () => {
+    const entries = Array.from({ length: 25 }, (_, i) => entry(25 - i));
+    source('https://one', [{ entries }]);
+    source('https://two', []);
+    const orderNote: GuardianHistoryNote = {
+      id: 'order-24',
+      visibility: 'public',
+      sender: 'account',
+      assets: [{ faucetId: 'miden', amount: '70' }],
+      swap: { orderId: '88', requestedAsset: { faucetId: 'ieth', amount: '30' } }
+    };
+    const paybackNote: GuardianHistoryNote = {
+      id: 'payback-25',
+      visibility: 'public',
+      recipient: 'account',
+      assets: [{ faucetId: 'ieth', amount: '30' }],
+      swap: { orderId: '88' }
+    };
+    jest.spyOn(clients.get('https://one')!, 'getDelta').mockImplementation(async (_account, nonce) => ({
+      ...delta(nonce),
+      metadata: { proposal: { proposalType: nonce === 25 ? 'consume_notes' : 'swap' } }
+    }));
+    jest.mocked(midenClientProxy.decodeGuardianHistoryWithP2ideCandidates).mockImplementation(async encoded => {
+      if (encoded === '4') throw new GuardianHistoryDataError('corrupt entry 4');
+      return {
+        summary: {
+          accountId: 'account',
+          inputNotes: encoded === '25' ? [paybackNote] : [],
+          outputNotes: encoded === '24' ? [orderNote] : []
+        },
+        p2ideCandidates: { fullNotes: [], partialPublicNoteIds: [] }
+      };
+    });
+    const result = await run();
+    expect(result.sourceFailures).toBe(1);
+    const rows = await transactions.toArray();
+    const order = rows.find(row => row.recovery?.nonce === 24);
+    const payback = rows.find(row => row.recovery?.nonce === 25);
+    expect(payback?.extraInputs.swapOrderTxId).toBe(order?.id);
+  });
+
   it('stops prefetching remaining entries after a sibling rejection and cancels abandoned retries', async () => {
     const entries = Array.from({ length: 12 }, (_, i) => entry(12 - i));
     const client = source('https://one', [{ entries }]);

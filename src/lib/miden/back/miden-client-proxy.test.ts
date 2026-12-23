@@ -648,6 +648,26 @@ describe('MidenClientProxy — flag routing', () => {
     expect(await fetchFromStorage('guardian_history_generation_v1')).toBeNull();
   });
 
+  it('refuses offscreen importRecoveryNoteFiles dispatch after a wipe without minting a new generation key', async () => {
+    const { midenClientProxy } = await loadProxy(true);
+    const history = await import('lib/miden/guardian/history-storage');
+    const endpoints = await import('lib/miden-chain/effective-endpoints');
+    const { putToStorage, fetchFromStorage } = await import('lib/miden/front/storage');
+    const bound = {
+      generation: await history.readGuardianHistoryGeneration(),
+      endpoints: endpoints.getEndpointState()
+    };
+    await putToStorage('guardian_history_generation_v1', null);
+    const pending = midenClientProxy.importRecoveryNoteFiles([new Uint8Array([1])], bound);
+    const outcome = pending.catch((error: unknown) => error);
+    await flush();
+    fireReady();
+    await flush();
+    expect(await outcome).toMatchObject({ name: 'RecoveryContextReplacedError' });
+    expect(await fetchFromStorage('guardian_history_generation_v1')).toBeNull();
+    expect(fakeChrome.runtime.sendMessage).not.toHaveBeenCalled();
+  });
+
   it('checks yield between 50-note P2IDE import batches', async () => {
     const { midenClientProxy } = await loadProxy(false);
     const noteFiles = Array.from({ length: 65 }, (_, i) => new Uint8Array([i]));
@@ -1053,10 +1073,8 @@ describe('MidenClientProxy — flag routing', () => {
       ...buildDefaultOverrideFor(MIDEN_NETWORK_NAME.DEVNET),
       rpcUrl: 'https://replacement.example/rpc'
     };
-    let reads = 0;
-    G.__px.readGuardianHistoryGeneration = async (real: () => Promise<string>) => {
-      reads += 1;
-      if (reads > 2) await applyEndpointOverride(override);
+    G.__px.readExistingGuardianHistoryGeneration = async (real: () => Promise<string | null>) => {
+      await applyEndpointOverride(override);
       return real();
     };
     G.__px.readRecoverablePublicNotes.mockResolvedValueOnce({

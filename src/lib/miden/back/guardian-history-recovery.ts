@@ -48,6 +48,7 @@ import { isWasmClientPoisonedError } from '../sdk/wasm-client-poison';
 import { currentGuardianWriteGeneration } from '../sync-backoff';
 
 class HistoryInterrupted extends Error {}
+class HistoryPrefetchCancelled extends Error {}
 
 export const HISTORY_DELTA_CONCURRENCY = 6;
 export const HISTORY_WRITE_BATCH_SIZE = 20;
@@ -700,13 +701,15 @@ export async function recoverGuardianHistory(account: WalletAccount, context: Gu
             return batchAdded;
           };
           // Keep up to HISTORY_DELTA_CONCURRENCY delta requests in flight and buffered within this page while decoding
-          // newest-first. Any rejection halts further prefetching and retries for the abandoned page.
+          // newest-first. Any sibling rejection halts further prefetching and retries without masking the real failure
+          // as a wallet-lock interruption.
           const prefetched = new Map<number, ReturnType<typeof requestDelta>>();
           let nextPrefetch = 0;
           let stopPrefetch = false;
+          const firstPrefetchError: { set: boolean; value?: unknown } = { set: false };
           const checkPrefetch = async () => {
-            if (stopPrefetch) throw new HistoryInterrupted();
             await checkCheap();
+            if (stopPrefetch) throw new HistoryPrefetchCancelled();
           };
           const requestDelta = (entry: HistoryEntry) => {
             const request = historyRequest(
@@ -714,8 +717,16 @@ export async function recoverGuardianHistory(account: WalletAccount, context: Gu
               checkPrefetch
             );
             // An abandoned request must not surface as an unhandled rejection; the loop rethrows it when awaited.
-            request.catch(() => {
+            request.catch(error => {
               stopPrefetch = true;
+              if (
+                !(error instanceof HistoryPrefetchCancelled) &&
+                !(error instanceof HistoryInterrupted) &&
+                !firstPrefetchError.set
+              ) {
+                firstPrefetchError.set = true;
+                firstPrefetchError.value = error;
+              }
             });
             return request;
           };
@@ -732,7 +743,12 @@ export async function recoverGuardianHistory(account: WalletAccount, context: Gu
               fillDeltaWindow(position);
               const pending = prefetched.get(position)!;
               prefetched.delete(position);
-              const answer = await pending;
+              const answer = await pending.catch(error => {
+                if (error instanceof HistoryPrefetchCancelled) {
+                  throw firstPrefetchError.set ? firstPrefetchError.value : new HistoryInterrupted();
+                }
+                throw error;
+              });
               dataSession = answer.session;
               // The delta already parsed and mapped inside getDelta, so a summary missing from it is the operator's data.
               const encoded = answer.delta.deltaPayload?.txSummary?.data;
@@ -772,7 +788,7 @@ export async function recoverGuardianHistory(account: WalletAccount, context: Gu
                 added += inserted;
                 restored += inserted;
               } else if (pendingRecords.length >= HISTORY_WRITE_BATCH_SIZE) {
-                const inserted = await flushRecords();
+                const inserted = await flushRecords(true);
                 added += inserted;
                 restored += inserted;
               }

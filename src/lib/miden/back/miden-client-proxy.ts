@@ -973,7 +973,7 @@ async function dispatchOp(
   // in-flight registration and the send are one turn, so a context that moved is refused before the envelope.
   if (boundContext) {
     try {
-      const generation = await readGuardianHistoryGeneration();
+      const generation = await readExistingGuardianHistoryGeneration();
       assertRecoveryContext(boundContext, generation);
     } catch (error) {
       opRecoveryVaults.delete(op_id);
