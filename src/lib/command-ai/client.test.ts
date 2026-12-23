@@ -936,4 +936,97 @@ describe('command-ai client', () => {
       parseSpy.mockRestore();
     }
   });
+
+  it('rejects oversized Content-Length before reading body, enforces post-resolve abort, and caps cumulative fallback budget', async () => {
+    // F53: oversized Content-Length header short-circuits before reading body on 200 and 400.
+    const text200 = jest.fn(async () => JSON.stringify({ output: { op: 'cancel' } }));
+    const text400 = jest.fn(async () => JSON.stringify({ message: 'Invalid help context.' }));
+    global.fetch = jest
+      .fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        headers: new Headers({ 'content-length': String(64 * 1024 + 1) }),
+        text: text200
+      })
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 400,
+        headers: new Headers({ 'content-length': String(64 * 1024 + 1) }),
+        text: text400
+      }) as unknown as typeof fetch;
+
+    await expect(
+      compileCommandPrompt({ redactedText: 'cancel', endpoint: 'https://cl-200.example' })
+    ).rejects.toMatchObject({ code: 'invalid_response' });
+    expect(text200).not.toHaveBeenCalled();
+
+    await expect(
+      compileCommandPrompt({
+        redactedText: 'cancel',
+        helpContext: null,
+        snapshot: sampleSnapshot,
+        endpoint: 'https://cl-400.example'
+      })
+    ).rejects.toMatchObject({ code: 'unavailable' });
+    expect(text400).not.toHaveBeenCalled();
+
+    // F76: caller abort occurring right as fetch/body resolves throws aborted instead of returning stale output.
+    const caller = new AbortController();
+    global.fetch = jest.fn(async () => {
+      caller.abort();
+      return {
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({ output: { op: 'cancel' } })
+      };
+    }) as unknown as typeof fetch;
+    await expect(
+      compileCommandPrompt({ redactedText: 'cancel', endpoint: 'https://post-abort.example', signal: caller.signal })
+    ).rejects.toMatchObject({ code: 'aborted' });
+
+    // F36/F61: cumulative 24s fallback budget stops legacy probes instead of allowing 4x12s=48s.
+    jest.useFakeTimers();
+    try {
+      const slowFetch = jest
+        .fn()
+        .mockImplementationOnce(async () => {
+          jest.advanceTimersByTime(11_000);
+          return {
+            ok: false,
+            status: 400,
+            text: async () => JSON.stringify({ message: 'Unexpected field: answers.' })
+          };
+        })
+        .mockImplementationOnce(async () => {
+          jest.advanceTimersByTime(11_000);
+          return {
+            ok: false,
+            status: 400,
+            text: async () => JSON.stringify({ message: 'Invalid help context.' })
+          };
+        })
+        .mockImplementationOnce(async () => {
+          jest.advanceTimersByTime(3_000);
+          return {
+            ok: true,
+            status: 200,
+            text: async () => JSON.stringify({ output: { op: 'unsupported', reason: '', suggested_route: null } })
+          };
+        });
+      global.fetch = slowFetch as unknown as typeof fetch;
+
+      await expect(
+        compileCommandPrompt({
+          redactedText: 'cancel',
+          helpContext: null,
+          snapshot: sampleSnapshot,
+          endpoint: 'https://slow-budget.example'
+        })
+      ).rejects.toMatchObject({ code: 'timeout' });
+      expect(slowFetch).toHaveBeenCalledTimes(3);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
 });
