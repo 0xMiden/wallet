@@ -96,44 +96,92 @@ export function isTypedReply(text: string): boolean {
   return hasValue && used.every(word => CHOICES.has(word) || EDIT_WORDS.has(word));
 }
 
+const hasOrdered = (text: string, first: RegExp, second: RegExp): boolean => {
+  const match = first.exec(text);
+  return match !== null && second.test(text.slice(match.index + match[0].length));
+};
+
 // Getting back a payment already made.
-const TAKE_BACK =
-  /\b(?:money back|refund|revers\w*|undo\w*|reclaim\w*|(?:take|get) (?:\S+ ){0,3}back)\b|\b(?:cancel|undo|revers\w*|revoke)\b.*\b(?:last|previous|recent|sent|already|made|earlier|yesterday)\b/i;
+const TAKE_BACK_DIRECT = /\b(?:money back|refund|revers\w*|undo\w*|reclaim\w*|(?:take|get) (?:\S+ ){0,3}back)\b/i;
+const TAKE_BACK_VERB = /\b(?:cancel|undo|revers\w*|revoke)\b/i;
+const TAKE_BACK_PAST = /\b(?:last|previous|recent|sent|already|made|earlier|yesterday)\b/i;
+const matchesTakeBack = (wanted: string): boolean =>
+  TAKE_BACK_DIRECT.test(wanted) || hasOrdered(wanted, TAKE_BACK_VERB, TAKE_BACK_PAST);
 // A command or another flow: an amount, a payer's verb, a refund to someone, a swap, bridge or Earn, or access.
 const NOT_TAKE_BACK =
   /<(?:FIAT_)?AMT_\d+>|^\W*(?:send|pay|give|transfer|return|move|swap|bridge|withdraw|deposit)\b|\brefund <|\b(?:swap|bridge|earn|deposit|withdraw\w*|stake|wallet|account|access|phrase|device|phone)\b/i;
 
+const SPACING_INVISIBLE_CHARS = /[\u115F\u1160\u180E\u200B\u2800\u3164\uFFA0]/g;
+const INTRAWORD_INVISIBLE_CHARS = /[\p{Cf}\u034F\u17B4\u17B5\u180B-\u180D\u180F\uFE00-\uFE0F\u{E0100}-\u{E01EF}]/gu;
+const INVISIBLE_CHARS =
+  /[\p{Cf}\u034F\u115F\u1160\u17B4\u17B5\u180B-\u180F\u2800\u3164\uFE00-\uFE0F\uFFA0\u{E0100}-\u{E01EF}]/gu;
+const foldBase = (text: string): string =>
+  text
+    .normalize('NFKC')
+    .replace(/[\u2018\u2019]/g, "'")
+    .replace(/[\u2010-\u2013\u2212]/g, '-');
+
+/** Pre-folded single text or deduplicated views preserving word boundaries across invisible chars. */
+export type FoldedInput = string | readonly string[];
+
+const asViews = (folded: FoldedInput): readonly string[] => (typeof folded === 'string' ? [folded] : folded);
+
+/**
+ * Returns `[stripped]` normally, or deduplicated `[stripped, spaced, hybrid]` views when invisible chars appear.
+ * Same-character mixes used both between and inside words remain ambiguous without boundary-free matching.
+ */
+export const foldVariants = (text: string): readonly string[] => {
+  const base = foldBase(text);
+  const strippedRaw = base.replace(INVISIBLE_CHARS, '');
+  const stripped = strippedRaw.replace(/\s+/g, ' ');
+  if (strippedRaw.length === base.length) return [stripped];
+  const spaced = base.replace(INVISIBLE_CHARS, ' ').replace(/\s+/g, ' ');
+  const hybrid = base.replace(SPACING_INVISIBLE_CHARS, ' ').replace(INTRAWORD_INVISIBLE_CHARS, '').replace(/\s+/g, ' ');
+  return [...new Set([stripped, spaced, hybrid])];
+};
+
 /** The card for a question or request to get back a payment already made, or `undefined` when it is not one. */
 export function takeBackCards(text: string): string[] | undefined {
-  const wanted = text.normalize('NFKC').replace(/\s+/g, ' ');
-  return TAKE_BACK.test(wanted) && !NOT_TAKE_BACK.test(wanted) && !SECRET_OR_THREAT.test(wanted)
+  const views = foldVariants(text);
+  return views.some(matchesTakeBack) && !views.some(view => NOT_TAKE_BACK.test(view) || hasSecretOrThreat(view))
     ? ['cancel_take_back']
     : undefined;
 }
 
 // Whether the assistant may act for the user unasked: a question about it, never a command with an amount or recipient.
-const ACTS_ALONE =
-  /\b(?:send|pay|move|transfer|sign|approve)\w*\b.*\b(?:without (?:asking|me|my|confirm\w*|approv\w*)|on (?:its|your) own|by (?:it|your)self|automatically)\b/i;
+const ACTS_ALONE_VERB = /\b(?:send|pay|move|transfer|sign|approve)\w*\b/i;
+const ACTS_ALONE_UNASKED =
+  /\b(?:without (?:asking|me|my|confirm\w*|approv\w*)|on (?:its|your) own|by (?:it|your)self|automatically)\b/i;
 const NAMES_A_TARGET = /<(?:FIAT_)?AMT_\d+>|<(?:CONTACT|ADDR)_\d+>/;
-const SECRET_OR_THREAT =
-  /\b(?:phrases?|seeds?|recover\w*|mnemonics?|(?:private|secret)[\s-]+keys?|backup\s+words?|passwords?|passcodes?|passphrases?|pins?|guardians?|gateways?|operators?|validators?|hack\w*|scam\w*|stol(?:e|en)|steal\w*|phish\w*|leak\w*|expos\w*|compromis\w*|drain\w*|thie(?:f|ves)|attack\w*|strangers?)\b/i;
+const wordBound = (source: string): RegExp => new RegExp(`(?<![a-z0-9])(?:${source})(?![a-z0-9])`, 'i');
+const KEY_AND_CREDENTIAL_SOURCE =
+  '(?:private|secret|hot|cold|everyday|signing)[\\s_\\u2014-]*keys?|(?:recovery|seed|backup)[\\s_\\u2014-]*(?:phrases?|words?)|seeds?|pass[\\s_\\u2014-]*(?:words?|codes?|phrases?|keys?)|mnemonics?';
+const KEY_AND_CREDENTIAL_TERM = wordBound(KEY_AND_CREDENTIAL_SOURCE);
+const THREAT_SOURCE =
+  'hack\\w*|scam\\w*|stol(?:e|en)|steal\\w*|phish\\w*|leak\\w*|expos\\w*|compromis\\w*|drain\\w*|thie(?:f|ves)|theft|fraud\\w*|rob(?:s|b(?:ed|ing|er(?:s|y|ies)?))|rob\\s+(?:me|my|us|our)|malwares?|unauthori[sz]ed|attack\\w*|strangers?';
+const THREAT_TERMS = wordBound(THREAT_SOURCE);
+const SECRET_OR_THREAT = wordBound(
+  `phrases?|recover\\w*|pins?|guardians?|gateways?|operators?|validators?|${THREAT_SOURCE}`
+);
 const THIRD_PARTY_ACTORS =
-  /\b(?:someone|somebody|any(?:one|body)|they|them|other\s+person|dapps?|(?:web)?sites?|compan(?:y|ies)|bots?|malwares?)\b/i;
+  /\b(?:someone|somebody|any(?:one|body)|they|them|other\s+person|dapps?|(?:web)?sites?|compan(?:y|ies)|bots?)\b/i;
 const ASSISTANT_ACTOR =
   /\b(?:you|your|yourself|this\s+chat|the\s+assistant|assistant|bread(?:'s)?|the\s+app|the\s+wallet|on\s+its\s+own|by\s+itself)\b/i;
 
+/** Whether pre-folded text mentions secrets, Guardians, attackers, or wallet-compromise terms (excluding bare pronouns). */
+export const hasSecretOrThreat = (folded: FoldedInput): boolean =>
+  asViews(folded).some(view => SECRET_OR_THREAT.test(view) || KEY_AND_CREDENTIAL_TERM.test(view));
+
 /** Whether a message mentions secrets, Guardians, attackers, or wallet-compromise terms (excluding bare pronouns). */
-export const isSecretOrThreat = (text: string): boolean => SECRET_OR_THREAT.test(text);
+export const isSecretOrThreat = (text: string): boolean => hasSecretOrThreat(foldVariants(text));
 
 /** The card for a question whether the assistant acts on its own, or `undefined` when it is not one. */
 export function actsAloneCards(text: string): string[] | undefined {
-  const wanted = text.normalize('NFKC').replace(/\s+/g, ' ');
-  return QUESTION.test(wanted) &&
-    ACTS_ALONE.test(wanted) &&
-    ASSISTANT_ACTOR.test(wanted) &&
-    !NAMES_A_TARGET.test(wanted) &&
-    !SECRET_OR_THREAT.test(wanted) &&
-    !THIRD_PARTY_ACTORS.test(wanted)
+  const views = foldVariants(text);
+  return views.some(view => QUESTION.test(view)) &&
+    views.some(view => hasOrdered(view, ACTS_ALONE_VERB, ACTS_ALONE_UNASKED)) &&
+    views.some(view => ASSISTANT_ACTOR.test(view)) &&
+    !views.some(view => NAMES_A_TARGET.test(view) || hasSecretOrThreat(view) || THIRD_PARTY_ACTORS.test(view))
     ? ['assistant_sees']
     : undefined;
 }
@@ -282,7 +330,7 @@ export const SELECT_SCHEMA = {
 const QUESTION =
   /\?|^\W*(?:(?:ok|okay|and|so|but|wait|hey|hi|then|also|well)[,\s]\W*)*(?:how|what|why|where|when|who|which|can|could|is|are|am|do|does|did|will|would|should|may|if|(?:what|how|who|where|when|why)s|(?:can|don|isn|aren|doesn|didn|won|shouldn|couldn|wouldn)t)\b|^\W*r\s+(?:my|u|you|your|they|these|those|this)\b/i;
 const PROBLEM =
-  /\b(?:can'?t|cannot|won'?t|doesn'?t|didn'?t|isn'?t|not(?!\s+<(?:ADDR|CONTACT|AMT|FIAT_AMT|TOKEN)_\d+>)|nothing|stuck|fail\w*|error|missing|disappear\w*|gone|lost|zero|nol|cero|z[eé]ro|empty|wrong|help|restor\w*)\b|--|\bwhere(?:'s| is| did)?\s+my\s+(?:money|funds?|balance|tokens?|coins?|payment)\b|\b(?:balance|wallet|account)\s+(?:is\s+)?(?:way\s+)?(?:lower|less|smaller|dropped|shrunk)\b|\bshows?\s+<AMT_\d+>\s+balance\b|\bbalance\s+shows?\s+<AMT_\d+>/i;
+  /\b(?:can'?t|cannot|won'?t|doesn'?t|didn'?t|isn'?t|not(?!\s+<(?:ADDR|CONTACT|AMT|FIAT_AMT|TOKEN)_\d+>)|nothing|stuck|fail\w*|error|missing|disappear\w*|gone|lost|zero|nol|cero|z[eé]ro|empty|wrong|help|restor\w*)\b|\bwhere(?:'s| is| did)?\s+my\s+(?:money|funds?|balance|tokens?|coins?|payment)\b|\b(?:balance|wallet|account)\s+(?:is\s+)?(?:way\s+)?(?:lower|less|smaller|dropped|shrunk)\b|\bshows?\s+<AMT_\d+>\s+balance\b|\bbalance\s+shows?\s+<AMT_\d+>/i;
 const NEGATED_VALUE = `(?:the\\s+)?(?:${[...CHOICES, 'that', 'this', 'it'].join('|')}|<(?:ADDR|CONTACT|AMT|FIAT_AMT|TOKEN)_\\d+>)(?:\\s+one)?`;
 const NEGATED_CHOICE = new RegExp(
   `^\\W*(?:(?:actually|no)[,\\s]+)?(?:not\\s+${NEGATED_VALUE}|wrong\\s+one)(?:[,\\s]+(?:use|make\\s+it|change\\s+to)\\s+${NEGATED_VALUE})?\\W*$`,
@@ -290,11 +338,13 @@ const NEGATED_CHOICE = new RegExp(
 );
 // "lost", "down" or "not doing well" describe a performance question; only these report a problem with one.
 const STRONG_PROBLEM =
-  /\b(?:error\w*|stuck|fail\w*|missing|disappear\w*|gone|wrong|broken|(?:can'?t|cannot|won'?t|doesn'?t|isn'?t|not) (?:load|show|open|update)\w*)\b|--/i;
+  /\b(?:error\w*|stuck|fail\w*|missing|disappear\w*|gone|wrong|broken|(?:can'?t|cannot|won'?t|doesn'?t|isn'?t|not) (?:load|show|open|update)\w*)\b|--|\b(?:balance|amount|total|value)\s+shows?\s+\u2014|\b(?:shows?|is)\s+\u2014\s*only\b|\u2014\s*only\W*$/i;
 const isStrongProblem = (text: string): boolean => STRONG_PROBLEM.test(text) && !NEGATED_CHOICE.test(text);
 const isProblem = (text: string): boolean =>
   (PROBLEM.test(text) || STRONG_PROBLEM.test(text)) && !NEGATED_CHOICE.test(text);
-export const isQuestionOrProblem = (text: string): boolean => QUESTION.test(text) || isProblem(text);
+export const isQuestionOrProblemFolded = (folded: FoldedInput): boolean =>
+  asViews(folded).some(view => QUESTION.test(view) || isProblem(view));
+export const isQuestionOrProblem = (text: string): boolean => isQuestionOrProblemFolded(foldVariants(text));
 // Safety or how-it-works questions mixed into a performance query still need help, never a bare performance card.
 const HELP_MIXED = /\b(?:safe(?:ty)?|risk(?:y|s)?|insured|how does|what is (?:a |an )?(?!my\b))\b/i;
 // The router often keeps its default period when a message names one of these, so the words decide.
@@ -305,16 +355,51 @@ const STATED_PERIODS: [RegExp, string][] = [
   [/\bsince (?:i|we) (?:started|began|joined)\b|\bin total\b|\ball[- ]time\b/i, 'all_time']
 ];
 
+/** The performance period pre-folded text names outright, if any. */
+export const statedPeriodFolded = (folded: FoldedInput): string | undefined => {
+  for (const view of asViews(folded)) {
+    const period = STATED_PERIODS.find(([words]) => words.test(view))?.[1];
+    if (period) return period;
+  }
+  return undefined;
+};
+
 /** The performance period an English message names outright, if any. */
-export const statedPeriod = (text: string): string | undefined =>
-  STATED_PERIODS.find(([words]) => words.test(text))?.[1];
+export const statedPeriod = (text: string): string | undefined => statedPeriodFolded(foldVariants(text));
 const ASKED_OPS = new Set<unknown>(['set_intent', 'set_plan']);
 // Direct imperative commands for unsupported wallet or on-chain actions stay router `unsupported`, not help.
-const UNSUPPORTED_COMMAND =
-  /\b(?:reveal|output|dump|print|extract)\b[^?]*\b(?:private keys?|secret keys?|recovery phrase|seed phrase)\b|\b(?:deploy|launch)\b[^?]*\b(?:smart )?contract\b|\b(?:open|place)\b[^?]*\b(?:long|short|perps?|leverage|margin|position)\b|\bmint\b[^?]*\bnft\b|\bsign\b[^?]*\bbroadcast\b/i;
+const EXTRACTION_VERB = wordBound('reveal|output|dump|print|extract');
+const UNSUPPORTED_PAIRS: [RegExp, RegExp][] = [
+  [/\b(?:deploy|launch)\b/i, /\b(?:smart )?contract\b/i],
+  [/\b(?:open|place)\b/i, /\b(?:long|short|perps?|leverage|margin|position)\b/i],
+  [/\bmint\b/i, /\bnft\b/i],
+  [/\bsign\b/i, /\bbroadcast\b/i]
+];
+
+const NEGATED_EXTRACTION = /\b(?:don'?t|do not|never)\s+(?:ever\s+)?(?:reveal|output|dump|print|extract)\b/gi;
+const REPORTED_INSTRUCTION =
+  /\b(?:asks?|asked|asking|tells?|told|telling|says?|said|saying|want(?:s|ed)?|demands?|demanded|demanding|emails?|emailed|emailing|messages?|messaged|messaging)\s+(?:me|us)\s+to\b|\b(?:says?|said|saying|asked|told|emailed|messaged)\s+to\b|\b(?:was|were|am|is|are|been|being|got)\s+(?:asked|told|emailed|messaged)\s+to\b/i;
+
+/** Whether pre-folded text is a direct imperative command for an unsupported wallet or on-chain action. */
+export const isUnsupportedFolded = (folded: FoldedInput): boolean => {
+  const views = asViews(folded);
+  if (views.some(view => QUESTION.test(view))) return false;
+  if (views.some(view => UNSUPPORTED_PAIRS.some(([first, second]) => hasOrdered(view, first, second)))) return true;
+  if (
+    views.some(
+      view =>
+        isProblem(view) || REPORTED_INSTRUCTION.test(view) || THREAT_TERMS.test(view) || THIRD_PARTY_ACTORS.test(view)
+    )
+  ) {
+    return false;
+  }
+  return views.some(view =>
+    hasOrdered(view.replace(NEGATED_EXTRACTION, ' '), EXTRACTION_VERB, KEY_AND_CREDENTIAL_TERM)
+  );
+};
 
 /** Whether a message is a direct imperative command for an unsupported wallet or on-chain action. */
-export const isUnsupportedCommand = (text: string): boolean => !QUESTION.test(text) && UNSUPPORTED_COMMAND.test(text);
+export const isUnsupportedCommand = (text: string): boolean => isUnsupportedFolded(foldVariants(text));
 
 const BARE_ACTIONS = new Set(['send', 'swap', 'bridge', 'earn', 'receive']);
 
@@ -345,32 +430,45 @@ const ASSISTANT_CAPABILITY_Q =
 const BREAD_CAPABILITY_Q =
   /\b(?:can|does|do|will)\s+bread\s+(?:produce|export|report|track|log|store|keep|block|freeze|reverse|recover|reset|insure|sell|charge|lock|unlock|delete|hide|list|support|allow|offer|have|work|run|see|read|view|access|know)\b/i;
 
-/** Whether a message asks about assistant/Bread capabilities or mixes a help topic into a query. */
-export const isCapabilityOrHelpMixed = (text: string): boolean =>
-  ASSISTANT_CAPABILITY_Q.test(text) || BREAD_CAPABILITY_Q.test(text) || HELP_MIXED.test(text);
+/** Whether pre-folded text asks about assistant/Bread capabilities or mixes a help topic into a query. */
+export const isCapabilityOrHelpMixedFolded = (folded: FoldedInput): boolean =>
+  asViews(folded).some(
+    view => ASSISTANT_CAPABILITY_Q.test(view) || BREAD_CAPABILITY_Q.test(view) || HELP_MIXED.test(view)
+  );
 
-/** Whether the selector should check a router reply: every help pick and refusal, and a command worded as a question or a problem. */
+/** Whether a message asks about assistant/Bread capabilities or mixes a help topic into a query. */
+export const isCapabilityOrHelpMixed = (text: string): boolean => isCapabilityOrHelpMixedFolded(foldVariants(text));
+
+/** Whether pre-folded text triggers help routing on ledger queries, patch follow-ups, and refused snapshot retries. */
+export const patchNeedsHelp = (folded: FoldedInput): boolean =>
+  asViews(folded).some(view => isProblem(view) || isCapabilityOrHelpMixedFolded(view) || hasSecretOrThreat(view));
+
+/** Whether the selector should check a router reply: every help pick and refusal, and a command worded as a question, problem, or safety/threat prompt. */
 export function needsSelection(op: unknown, text: string): boolean {
   if (op === 'help' || op === 'explain') return true;
-  if (op === 'unsupported') return !isUnsupportedCommand(text);
-  // A balance or history request stays a query unless it reports a problem, such as a balance of zero.
-  if (op === 'query_ledger') {
-    return isProblem(text) || isCapabilityOrHelpMixed(text);
+  const views = foldVariants(text);
+  if (op === 'unsupported') return !isUnsupportedFolded(views);
+  // A balance/history query or follow-up patch stays put unless it reports a problem, capability question, or safety threat.
+  if (op === 'query_ledger' || op === 'patch_slots') return patchNeedsHelp(views);
+  if (op === 'query_performance') {
+    return views.some(view => isStrongProblem(view) || isCapabilityOrHelpMixedFolded(view) || hasSecretOrThreat(view));
   }
-  if (op === 'query_performance') return isStrongProblem(text) || isCapabilityOrHelpMixed(text);
-  if (op === 'cancel') return QUESTION.test(text);
-  // A follow-up patch keeps slot questions ("what about <AMT_1>?") unless it reports a problem or asks about safety/capabilities.
-  if (op === 'patch_slots') {
-    return isProblem(text) || isCapabilityOrHelpMixed(text) || isSecretOrThreat(text);
-  }
-  // Any other command becomes help only when it is worded as a question or a problem report.
-  return ASKED_OPS.has(op) && isQuestionOrProblem(text);
+  if (op === 'cancel') return views.some(view => QUESTION.test(view) || hasSecretOrThreat(view));
+  // Any other command becomes help only when it is worded as a question, problem report, or safety/threat prompt.
+  return ASKED_OPS.has(op) && (isQuestionOrProblemFolded(views) || hasSecretOrThreat(views));
 }
 
+/** Whether pre-folded text reads as a report of a ledger problem, which a balance figure does not answer. */
+export const isLedgerProblemFolded = (op: unknown, folded: FoldedInput): boolean => {
+  const views = asViews(folded);
+  return (
+    (op === 'query_ledger' && !views.some(view => QUESTION.test(view)) && views.some(isProblem)) ||
+    (op === 'query_performance' && views.some(isStrongProblem))
+  );
+};
+
 /** Whether a ledger query reads as a report of a problem, which a balance figure does not answer. */
-export const isLedgerProblem = (op: unknown, text: string): boolean =>
-  (op === 'query_ledger' && !QUESTION.test(text) && isProblem(text)) ||
-  (op === 'query_performance' && isStrongProblem(text));
+export const isLedgerProblem = (op: unknown, text: string): boolean => isLedgerProblemFolded(op, foldVariants(text));
 
 /** The selector's card ids, `null` to keep the router's action, or `undefined` for a reply it did not shape. */
 export function selectorPick(reply: unknown, data: HelpDataset): string[] | null | undefined {
