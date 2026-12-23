@@ -59,6 +59,8 @@ export interface FetchBalancesOptions {
    * stall described below.
    */
   waitForLock?: boolean;
+  /** False once the caller's read is obsolete (for example, storage became unavailable mid-flight). */
+  isCurrent?: () => boolean;
 }
 
 /**
@@ -210,7 +212,8 @@ export async function fetchBalances(
     onDisplayFaucetId,
     onSnapshot,
     tokenPrices = {},
-    waitForLock = false
+    waitForLock = false,
+    isCurrent = () => true
   } = options;
   const balances: TokenBalanceData[] = [];
 
@@ -241,9 +244,10 @@ export async function fetchBalances(
   // taken earlier and without a 120s hold and a leaked client to pay for it.
   // The lock is asked for before any storage await, so a caller running ahead of the
   // React effects (the Ready-time read) is queued ahead of the first sync (#1123).
-  if (isSyncFused('balances')) return null;
+  if (isSyncFused('balances') || !isCurrent()) return null;
 
   const readAccount = async (hold: WasmLockHold) => {
+    if (!isCurrent()) return null;
     const finishSnapshot = beginBalanceSnapshot();
     const acc = await midenClientProxy.getAccount(address);
 
@@ -284,7 +288,7 @@ export async function fetchBalances(
     // Report before rethrowing, so this probe accumulates its own evidence. Bounding the
     // hold capped one park at 120s; only the fuse stops the wallet re-entering that park
     // — and leaking the client it poisoned — on the very next refresh, indefinitely.
-    noteProbeFailure('balances', e);
+    if (isCurrent()) noteProbeFailure('balances', e);
     throw e;
   };
 
@@ -299,24 +303,31 @@ export async function fetchBalances(
     // is evidence of nothing about the node.
     return null;
   }
+  if (!read.value || !isCurrent()) return null;
   // The call went through, which is the one observation that puts this probe's fuse out.
   noteSyncSuccess('balances');
   const { account, assets } = read.value;
   onSnapshot?.(read.value.snapshot);
 
   // This read writes the cached records back below. Clear an old-shape cache first, so they do not survive the clear.
-  await ensureTokensMetadataSchema(fetchFromStorage, putToStorage).catch(error =>
-    console.warn('Token metadata cache check failed', error)
-  );
+  await (
+    options.isCurrent
+      ? ensureTokensMetadataSchema(fetchFromStorage, putToStorage, isCurrent)
+      : ensureTokensMetadataSchema(fetchFromStorage, putToStorage)
+  ).catch(error => console.warn('Token metadata cache check failed', error));
+  if (!isCurrent()) return null;
   const cachedMetadatas =
     (await fetchFromStorage<Record<string, AssetMetadata>>(ALL_TOKENS_BASE_METADATA_STORAGE_KEY)) || {};
+  if (!isCurrent()) return null;
   // Read from storage, not from the store: the Ready-time read can run before the provider loads them.
   // The cached records below replace the store's entries, so the overrides are applied again to each row.
   const overrides = await getTokenMetadataOverrides().catch((error): TokenMetadataOverrides => {
     console.warn('Token metadata overrides read failed', error);
     return {};
   });
+  if (!isCurrent()) return null;
   const midenFaucetId = await getFaucetIdSetting();
+  if (!isCurrent()) return null;
   onDisplayFaucetId?.(midenFaucetId);
   const actualNativeId = getNativeAssetIdSync();
 
@@ -337,6 +348,7 @@ export async function fetchBalances(
         );
       })
       .map(async asset => {
+        if (!isCurrent()) return;
         const assetId = getBech32AddressFromAccountId(asset.faucetId());
         // A lookup can fail two ways, and both used to end the same: the guess
         // was written to the store as though it were the answer. It throws when
@@ -353,9 +365,14 @@ export async function fetchBalances(
           // Bounded to one attempt: this read holds the address's in-flight entry, and a node that
           // accepts the lookup and never answers would otherwise hold it for the session. A slow
           // answer still lands in the metadata cache for the next read.
-          const tokenMetadata = await withRpcTimeout(() => fetchTokenMetadata(assetId), 'balance-token-metadata', {
-            retries: 0
-          });
+          const tokenMetadata = await withRpcTimeout(
+            () => (options.isCurrent ? fetchTokenMetadata(assetId, isCurrent) : fetchTokenMetadata(assetId)),
+            'balance-token-metadata',
+            {
+              retries: 0
+            }
+          );
+          if (!isCurrent()) return;
           if (hasKnownScale(tokenMetadata)) {
             fetchedMetadatas[assetId] = tokenMetadata;
             unresolvedFaucets.delete(assetId);
@@ -364,12 +381,14 @@ export async function fetchBalances(
             recordUnresolved(assetId, now);
           }
         } catch (e) {
+          if (!isCurrent()) return;
           console.warn('Failed to fetch metadata for', assetId, e);
           localMetadatas[assetId] = DEFAULT_TOKEN_METADATA;
           recordUnresolved(assetId, now);
         }
       });
     await Promise.all(metadataFetchPromises);
+    if (!isCurrent()) return null;
   }
 
   // Handle case where account doesn't exist (outside the lock)
@@ -393,8 +412,12 @@ export async function fetchBalances(
 
   // Update metadata stores with newly fetched metadata (outside the lock)
   for (const [id, metadata] of Object.entries(fetchedMetadatas)) {
+    if (!isCurrent()) return null;
     localMetadatas[id] = metadata;
-    await setTokensBaseMetadata({ [id]: metadata });
+    await (options.isCurrent
+      ? setTokensBaseMetadata({ [id]: metadata }, isCurrent)
+      : setTokensBaseMetadata({ [id]: metadata }));
+    if (!isCurrent()) return null;
     setAssetsMetadata?.({ [id]: metadata });
   }
 

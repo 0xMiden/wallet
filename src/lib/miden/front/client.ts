@@ -53,7 +53,10 @@ export const [MidenContextProvider, useMidenContext] = constate(() => {
   const settings = useWalletStore(s => s.settings);
   const ownMnemonic = useWalletStore(s => s.ownMnemonic);
   const confirmation = useWalletStore(s => s.confirmation);
-  const [storedStorageFailure] = useStorage<string | null>(WALLET_STORAGE_FAILURE_KEY, null);
+  const [storedStorageFailure] = useStorage<unknown>(WALLET_STORAGE_FAILURE_KEY, null);
+  const hasStoredStorageFailure = storedStorageFailure !== null && storedStorageFailure !== undefined;
+  const validStoredStorageFailure =
+    typeof storedStorageFailure === 'string' && storedStorageFailure.length > 0 ? storedStorageFailure : undefined;
   const backendStorageUnavailable = useWalletStore(s => s.storageUnavailable);
   const backendStorageFailure = useWalletStore(s => s.storageFailure);
   const rebuildWalletStorage = useCallback(async () => {
@@ -426,8 +429,8 @@ export const [MidenContextProvider, useMidenContext] = constate(() => {
     locked,
     ready,
     hydrated: isInitialized,
-    storageUnavailable: Boolean(storedStorageFailure || backendStorageUnavailable),
-    storageFailure: backendStorageFailure || storedStorageFailure || undefined,
+    storageUnavailable: Boolean(hasStoredStorageFailure || backendStorageUnavailable),
+    storageFailure: backendStorageFailure || validStoredStorageFailure,
     rebuildWalletStorage,
 
     // Misc

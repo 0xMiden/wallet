@@ -313,6 +313,8 @@ function retireStatedDecimals(faucetIds: string[]): void {
   }
 }
 
+let storageHealthEpoch = 0;
+
 export const useWalletStore = create<WalletStore>()(
   subscribeWithSelector((set, get) => ({
     // Initial wallet state
@@ -401,7 +403,7 @@ export const useWalletStore = create<WalletStore>()(
       // than skipping, and called here it holds the lock before the first sync tick can, so an
       // import's balance lands in one local read instead of after the sync (#1123).
       // On extension, skip — balances arrive via SyncCompleted broadcast from service worker
-      if (justBecameReady && state.currentAccount && !isExtension()) {
+      if (justBecameReady && state.currentAccount && !state.storageUnavailable && !isExtension()) {
         const address = state.currentAccount.publicKey;
         get()
           .fetchBalances(address, get().assetsMetadata)
@@ -1478,8 +1480,11 @@ export const useWalletStore = create<WalletStore>()(
       // The one implementation of a balance read: the Ready-time read and the useAllBalances poll
       // both come through here. The in-flight guard, not `balancesLoading`: Home shows its skeleton
       // while loading, so a refresh that set it would swap the figures on screen for it (#1123).
+      if (get().storageUnavailable) return;
       if (fetchingAddresses.has(accountAddress)) return;
       fetchingAddresses.add(accountAddress);
+      const startStorageEpoch = storageHealthEpoch;
+      const isStorageEpochCurrent = () => !get().storageUnavailable && storageHealthEpoch === startStorageEpoch;
 
       try {
         // Before the first await, so a caller that already found this address in flight still sees it.
@@ -1520,28 +1525,46 @@ export const useWalletStore = create<WalletStore>()(
             snapshot = value;
           },
           tokenPrices: get().tokenPrices,
-          waitForLock: get().balances[accountAddress] === undefined
+          waitForLock: get().balances[accountAddress] === undefined,
+          isCurrent: isStorageEpochCurrent
         });
         // `null` = a refresh found the lock busy or the balance probe is fused; keep any
         // prior balances. Only a landed read ends loading.
         if (balances === null) {
-          recordUnlandedRead(isSyncFused('balances'));
+          if (isStorageEpochCurrent()) recordUnlandedRead(isSyncFused('balances'));
           return;
         }
         // A Developer Settings save repointed this realm while the read was out: these are the old
         // node's balances. The metadata it wrote stays, each faucet's own record on any network.
-        if (effectiveNetwork() !== network) {
-          recordUnlandedRead(false);
+        if (effectiveNetwork() !== network || snapshot?.network === 'changed') {
+          if (isStorageEpochCurrent()) recordUnlandedRead(false);
           return;
         }
-        if (
-          snapshot &&
-          snapshot.accountNonce === undefined &&
-          get().status === WalletStatus.Ready &&
-          get().accounts.some(account => account.publicKey.split('_')[0] === accountAddress.split('_')[0])
-        ) {
-          const { markWalletStorageUnavailable } = await import('lib/miden/storage-health');
-          await markWalletStorageUnavailable('balance_snapshot_missing_nonce');
+        if (!isStorageEpochCurrent()) {
+          return;
+        }
+        if (snapshot && snapshot.accountNonce === undefined) {
+          if (get().status === WalletStatus.Ready) {
+            const [{ markWalletStorageUnavailableIfUnset }, { sameWalletAccountId }] = await Promise.all([
+              import('lib/miden/storage-health'),
+              import('lib/miden/sdk/helpers')
+            ]);
+            const isEligibleMissingNonce = () =>
+              isStorageEpochCurrent() &&
+              effectiveNetwork() === network &&
+              get().status === WalletStatus.Ready &&
+              get().accounts.some(account => sameWalletAccountId(account.publicKey, accountAddress));
+            if (isEligibleMissingNonce()) {
+              const outcome = await markWalletStorageUnavailableIfUnset(
+                'balance_snapshot_missing_nonce',
+                isEligibleMissingNonce
+              );
+              if (outcome === 'unreadable' && isStorageEpochCurrent()) {
+                set({ storageUnavailable: true });
+              }
+            }
+          }
+          if (isStorageEpochCurrent()) recordUnlandedRead(false);
           return;
         }
         set(state => ({
@@ -1549,6 +1572,7 @@ export const useWalletStore = create<WalletStore>()(
           balanceReadFailed: { ...state.balanceReadFailed, [accountAddress]: false }
         }));
       } catch (error) {
+        if (!isStorageEpochCurrent()) return;
         if (get().balances[accountAddress] === undefined) {
           set(state => ({
             balanceReadFailed: { ...state.balanceReadFailed, [accountAddress]: true }
@@ -1775,6 +1799,17 @@ export const useWalletStore = create<WalletStore>()(
       set({ extensionClaimableNotes: notes });
     }
   }))
+);
+
+// Invalidate in-flight balance reads permanently once storage turns unavailable or changes failure id.
+useWalletStore.subscribe(
+  state => [Boolean(state.storageUnavailable), state.storageFailure] as const,
+  ([unavailable, failure], [prevUnavailable, prevFailure]) => {
+    if ((unavailable && !prevUnavailable) || failure !== prevFailure) {
+      storageHealthEpoch += 1;
+    }
+  },
+  { equalityFn: (a, b) => a[0] === b[0] && a[1] === b[1] }
 );
 
 // The switch changes what the price helpers return for the same tokenPrices, so a memo or selector

@@ -1,22 +1,53 @@
 import {
+  assertWalletStorageAvailable,
   beginStartupProbe,
   checkStorage,
   getWalletStorageFailure,
   isStorageStalled,
   isStorageStalledError,
   isStorageStalledNow,
+  markWalletStorageUnavailable,
+  markWalletStorageUnavailableIfUnset,
   observeWalletStorageError,
   probeStorage,
   resetStorageHealthForTests,
   STORAGE_PROBE_DEADLINE_MS,
   STORAGE_RECHECK_INTERVAL_MS,
   STORAGE_STALL_KEY,
-  StorageStalledError
+  StorageStalledError,
+  WALLET_STORAGE_FAILURE_KEY,
+  WalletStorageUnavailableError
 } from './storage-health';
 
-const mockPutToStorage = jest.fn(async (..._args: unknown[]) => {});
+let storedValues: Record<string, unknown> = {};
+const mockPutToStorage = jest.fn(async (key: string, value: unknown) => {
+  storedValues[key] = value;
+});
+const storageTurnQueues = new Map<string, Promise<unknown>>();
+const mockInStorageTurn = jest.fn(async <T>(key: string, fn: () => Promise<T>): Promise<T> => {
+  const prev = storageTurnQueues.get(key) ?? Promise.resolve();
+  const next = prev.catch(() => undefined).then(fn);
+  storageTurnQueues.set(key, next);
+  try {
+    return await next;
+  } finally {
+    if (storageTurnQueues.get(key) === next) storageTurnQueues.delete(key);
+  }
+});
 jest.mock('lib/miden/front/storage', () => ({
-  putToStorage: (...args: unknown[]) => mockPutToStorage(...args)
+  putToStorage: (key: string, value: unknown) => mockPutToStorage(key, value),
+  inStorageTurn: <T>(key: string, fn: () => Promise<T>) => mockInStorageTurn(key, fn)
+}));
+
+const mockStorageGet = jest.fn(async (keys: string[]): Promise<Record<string, unknown>> => {
+  const result: Record<string, unknown> = {};
+  for (const key of keys) {
+    if (key in storedValues) result[key] = storedValues[key];
+  }
+  return result;
+});
+jest.mock('lib/platform/storage-adapter', () => ({
+  getStorageProvider: () => ({ get: (keys: string[]) => mockStorageGet(keys) })
 }));
 
 const mockReportWalletStorageUnavailable = jest.fn();
@@ -37,7 +68,17 @@ let answer: 'never' | 'success' | 'error';
 beforeEach(() => {
   jest.useFakeTimers();
   jest.spyOn(console, 'warn').mockImplementation();
+  storedValues = {};
   mockPutToStorage.mockClear();
+  mockInStorageTurn.mockClear();
+  mockStorageGet.mockReset().mockImplementation(async (keys: string[]) => {
+    const result: Record<string, unknown> = {};
+    for (const key of keys) {
+      if (key in storedValues) result[key] = storedValues[key];
+    }
+    return result;
+  });
+  storageTurnQueues.clear();
   resetStorageHealthForTests();
   requests = [];
   answer = 'never';
@@ -259,6 +300,122 @@ describe('observeWalletStorageError', () => {
     const cyclic: { name: string; cause?: unknown } = { name: 'TypeError' };
     cyclic.cause = cyclic;
     expect(observeWalletStorageError(cyclic, 'unknown')).toBe(false);
+    expect(mockReportWalletStorageUnavailable).not.toHaveBeenCalled();
+  });
+});
+
+describe('markWalletStorageUnavailableIfUnset', () => {
+  beforeEach(() => {
+    jest.useRealTimers();
+    mockReportWalletStorageUnavailable.mockClear();
+  });
+
+  it('marks storage unavailable and persists when no failure exists', async () => {
+    const result = await markWalletStorageUnavailableIfUnset('balance_snapshot_missing_nonce');
+
+    expect(result).toBe('marked');
+    expect(mockReportWalletStorageUnavailable).toHaveBeenCalledTimes(1);
+    expect(mockReportWalletStorageUnavailable).toHaveBeenCalledWith('balance_snapshot_missing_nonce');
+    const written = mockPutToStorage.mock.calls.find(call => call[0] === WALLET_STORAGE_FAILURE_KEY)?.[1];
+    expect(typeof written).toBe('string');
+    expect((written as string).length).toBeGreaterThan(0);
+  });
+
+  it('preserves an existing persisted string failure without writing or reporting telemetry', async () => {
+    mockStorageGet.mockResolvedValueOnce({ [WALLET_STORAGE_FAILURE_KEY]: 'existing-failure-id' });
+
+    const result = await markWalletStorageUnavailableIfUnset('balance_snapshot_missing_nonce');
+
+    expect(result).toBe('existing');
+    expect(mockPutToStorage).not.toHaveBeenCalled();
+    expect(mockReportWalletStorageUnavailable).not.toHaveBeenCalled();
+  });
+
+  it('preserves a concurrent primary failure set while reading storage', async () => {
+    let primaryMark!: Promise<void>;
+    mockStorageGet.mockImplementationOnce(async () => {
+      primaryMark = markWalletStorageUnavailable('journal_write_failed');
+      return {};
+    });
+
+    const result = await markWalletStorageUnavailableIfUnset('balance_snapshot_missing_nonce');
+    await primaryMark;
+
+    expect(result).toBe('existing');
+    expect(mockReportWalletStorageUnavailable).toHaveBeenCalledTimes(1);
+    expect(mockReportWalletStorageUnavailable).toHaveBeenCalledWith('journal_write_failed');
+  });
+
+  it('serializes concurrent conditional calls so only the first marks and writes', async () => {
+    const [first, second] = await Promise.all([
+      markWalletStorageUnavailableIfUnset('balance_snapshot_missing_nonce'),
+      markWalletStorageUnavailableIfUnset('balance_snapshot_missing_nonce')
+    ]);
+
+    expect([first, second].sort()).toEqual(['existing', 'marked']);
+    expect(mockPutToStorage).toHaveBeenCalledTimes(1);
+    expect(mockReportWalletStorageUnavailable).toHaveBeenCalledTimes(1);
+  });
+
+  it('returns unreadable for a corrupt or empty marker and for read errors without overwriting', async () => {
+    const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      mockStorageGet.mockResolvedValueOnce({ [WALLET_STORAGE_FAILURE_KEY]: 42 });
+      await expect(markWalletStorageUnavailableIfUnset('balance_snapshot_missing_nonce')).resolves.toBe('unreadable');
+      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('corrupt-marker (number)'));
+
+      mockStorageGet.mockResolvedValueOnce({ [WALLET_STORAGE_FAILURE_KEY]: '' });
+      await expect(markWalletStorageUnavailableIfUnset('balance_snapshot_missing_nonce')).resolves.toBe('unreadable');
+      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('corrupt-marker (string)'));
+
+      mockStorageGet.mockResolvedValueOnce({ [WALLET_STORAGE_FAILURE_KEY]: '' });
+      await expect(getWalletStorageFailure()).rejects.toBeInstanceOf(WalletStorageUnavailableError);
+
+      mockStorageGet.mockResolvedValueOnce({ [WALLET_STORAGE_FAILURE_KEY]: '' });
+      await expect(assertWalletStorageAvailable()).rejects.toBeInstanceOf(WalletStorageUnavailableError);
+
+      mockStorageGet.mockRejectedValueOnce(new Error('storage read failed'));
+      await expect(markWalletStorageUnavailableIfUnset('balance_snapshot_missing_nonce')).resolves.toBe('unreadable');
+      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('stage: read'));
+
+      expect(mockPutToStorage).not.toHaveBeenCalled();
+      expect(mockReportWalletStorageUnavailable).not.toHaveBeenCalled();
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
+
+  it('returns aborted when shouldProceed turns false before or after reading storage', async () => {
+    await expect(markWalletStorageUnavailableIfUnset('balance_snapshot_missing_nonce', () => false)).resolves.toBe(
+      'aborted'
+    );
+    expect(mockStorageGet).not.toHaveBeenCalled();
+
+    let proceed = true;
+    mockStorageGet.mockImplementationOnce(async () => {
+      proceed = false;
+      return {};
+    });
+    await expect(markWalletStorageUnavailableIfUnset('balance_snapshot_missing_nonce', () => proceed)).resolves.toBe(
+      'aborted'
+    );
+    expect(mockPutToStorage).not.toHaveBeenCalled();
+    expect(mockReportWalletStorageUnavailable).not.toHaveBeenCalled();
+  });
+
+  it('propagates shouldProceed throws instead of returning unreadable', async () => {
+    let calls = 0;
+    const boom = new Error('wasm trap');
+    const shouldProceed = () => {
+      calls += 1;
+      if (calls === 2) throw boom;
+      return true;
+    };
+
+    await expect(markWalletStorageUnavailableIfUnset('balance_snapshot_missing_nonce', shouldProceed)).rejects.toBe(
+      boom
+    );
+    expect(mockPutToStorage).not.toHaveBeenCalled();
     expect(mockReportWalletStorageUnavailable).not.toHaveBeenCalled();
   });
 });
