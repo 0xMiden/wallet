@@ -3,6 +3,7 @@
 ## 1.19.8 (TBD)
 
 - [FIX][all] Keep swaps available when Binance misses a price by checking Kraken's direct USD markets for all affected tokens. Batch and limit Kraken requests, and keep each previous market price only until its original ten-minute expiry.
+- [FIX][all] Defer stale follow-up ID rejection until after help selection on combined command-assistant prompts, expand threat and secret keyword detection across all command ops, and apply NFKC whitespace folding consistently across command-assistant help classifiers (#2761).
 
 - [FIX][all] Fall back to the Guardian account's hot signing key during storage recovery rebuilds (skipping the cold key whenever the seed phrase is not stored, and falling back from cold to hot on signing or HTTP 401/403 refusals after re-checking that the vault and RPC are still current), short-circuit absent chain floors before remote fetches, and attach a closed-enum `storageRecoveryCause` tag on `WalletStorageDiagnostic` recovery failure reports without changing Sentry grouping.
 
