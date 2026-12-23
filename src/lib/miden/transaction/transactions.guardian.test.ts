@@ -3243,6 +3243,131 @@ describe('generateTransaction - Guardian routing', () => {
     expect(row?.noteDelivery).toBe('relayed');
   });
 
+  it('persists recovered noteId in outputNoteIds and relayNoteIds when executed.outputNoteIds is empty', async () => {
+    const txId = 'send-guardian-empty-output-notes';
+    txStore.push({
+      id: txId,
+      type: 'send',
+      accountId: 'guardian-acc',
+      status: ITransactionStatus.Queued,
+      displayMessage: 'Queued',
+      displayIcon: 'DEFAULT',
+      secondaryAccountId: 'recipient',
+      faucetId: 'faucet',
+      amount: '1000',
+      noteType: 'private',
+      delegateTransaction: true,
+      initiatedAt: Math.floor(Date.now() / 1000)
+    });
+    const proposal = { id: 'prop-empty-outputs', nonce: 20, txSummary: '' };
+    const noteFileBytes = new Uint8Array([7, 8, 9]);
+    const multisigService = {
+      createSendProposal: jest.fn(async () => proposal),
+      canExecuteViaGuardian: jest.fn(() => true),
+      executeViaGuardian: jest.fn(async () => ({
+        execution: { state: 'committed', attempt: 1 },
+        pendingTransactionId: '0xtxempty',
+        outputNoteIds: []
+      })),
+      exportP2idNoteFallback: jest.fn(() => ({ noteId: '0xrecovered', noteB64: 'UkVDT1ZFUkVE' })),
+      exportP2idNoteToBytes: jest.fn(async () => noteFileBytes),
+      sync: jest.fn(async () => {})
+    };
+    mockGetOrCreateMultisigService.mockResolvedValue(multisigService);
+    mockGetMidenClient.mockResolvedValue({
+      getAccount: jest.fn(async () => undefined),
+      syncState: jest.fn(async () => {}),
+      relayPrivateNoteFileBytes: jest.fn(async () => {}),
+      client: makeClientApi(makeResult())
+    });
+    mockNoteFileDeserialize.mockReturnValueOnce({
+      note: () => ({ serialize: () => new Uint8Array([7]), free: jest.fn() }),
+      inclusionProof: () => ({ free: jest.fn() }),
+      free: jest.fn()
+    });
+
+    await generateTransaction(
+      {
+        id: txId,
+        type: 'send',
+        accountId: 'guardian-acc',
+        secondaryAccountId: 'recipient',
+        faucetId: 'faucet',
+        amount: '1000',
+        noteType: 'private',
+        delegateTransaction: true
+      } as never,
+      jest.fn(async () => new Uint8Array([2])),
+      false,
+      makeGuardianProvider(true)
+    );
+
+    const row = txStore.find(t => t.id === txId);
+    expect(row?.outputNoteIds).toEqual(['0xrecovered']);
+    expect(row?.relayNoteIds).toEqual(['0xrecovered']);
+    expect(row?.relayAckedNoteIds).toEqual(['0xrecovered']);
+    expect(row?.noteDelivery).toBe('relayed');
+  });
+
+  it('leaves multi-output private send undelivered without guessing outputNoteIds[0] when fallback and export fail', async () => {
+    const txId = 'send-guardian-multi-unresolved';
+    txStore.push({
+      id: txId,
+      type: 'send',
+      accountId: 'guardian-acc',
+      status: ITransactionStatus.Queued,
+      displayMessage: 'Queued',
+      displayIcon: 'DEFAULT',
+      secondaryAccountId: 'recipient',
+      faucetId: 'faucet',
+      amount: '1000',
+      noteType: 'private',
+      delegateTransaction: true,
+      initiatedAt: Math.floor(Date.now() / 1000)
+    });
+    const multisigService = {
+      createSendProposal: jest.fn(async () => ({ id: 'prop-multi-unresolved', nonce: 21, txSummary: '' })),
+      canExecuteViaGuardian: jest.fn(() => true),
+      executeViaGuardian: jest.fn(async () => ({
+        execution: { state: 'committed', attempt: 1 },
+        pendingTransactionId: '0xtxmulti',
+        outputNoteIds: ['0xfeenote', '0xp2idnote']
+      })),
+      exportP2idNoteFallback: jest.fn(() => undefined),
+      exportP2idNoteToBytes: jest.fn(async () => {
+        throw new Error('rpc down');
+      }),
+      sync: jest.fn(async () => {})
+    };
+    mockGetOrCreateMultisigService.mockResolvedValue(multisigService);
+    mockGetMidenClient.mockResolvedValue({
+      getAccount: jest.fn(async () => undefined),
+      syncState: jest.fn(async () => {}),
+      relayPrivateNoteFileBytes: jest.fn(async () => {}),
+      client: makeClientApi(makeResult())
+    });
+
+    await generateTransaction(
+      {
+        id: txId,
+        type: 'send',
+        accountId: 'guardian-acc',
+        secondaryAccountId: 'recipient',
+        faucetId: 'faucet',
+        amount: '1000',
+        noteType: 'private',
+        delegateTransaction: true
+      } as never,
+      jest.fn(async () => new Uint8Array([2])),
+      false,
+      makeGuardianProvider(true)
+    );
+
+    const row = txStore.find(t => t.id === txId);
+    expect(row?.relayNoteIds).toBeUndefined();
+    expect(row?.noteDelivery).toBe('undelivered');
+  });
+
   it.each([
     [
       '503 GUARDIAN_PROVING_UNAVAILABLE',

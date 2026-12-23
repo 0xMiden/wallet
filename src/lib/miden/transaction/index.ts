@@ -6417,12 +6417,15 @@ const generateGuardianTransaction = async (
         let hasNoteExportError = false;
         let delegatedOutputNotes: string[] | undefined =
           initialFallbackB64 !== undefined ? [initialFallbackB64] : undefined;
-        const relayScopeFields = () => (noteId && executed.outputNoteIds.length > 1 ? { relayNoteIds: [noteId] } : {});
+        const effectiveOutputNoteIds = () =>
+          executed.outputNoteIds.length > 0 ? executed.outputNoteIds : noteId ? [noteId] : [];
+        const relayScopeFields = () =>
+          noteId && executed.outputNoteIds.length !== 1 ? { relayNoteIds: [noteId] } : {};
         if (isPrivateSend && (noteId || delegatedOutputNotes !== undefined)) {
           try {
             await recordNoteDelivery(sendTx.id, 'pending', {
               ...(txId ? { transactionId: txId } : {}),
-              outputNoteIds: executed.outputNoteIds,
+              outputNoteIds: effectiveOutputNoteIds(),
               ...relayScopeFields(),
               ...(delegatedOutputNotes !== undefined ? { delegatedOutputNotes } : {})
             });
@@ -6458,7 +6461,7 @@ const generateGuardianTransaction = async (
             }
           }
         }
-        if (!noteId && executed.outputNoteIds.length > 0) {
+        if (!noteId && executed.outputNoteIds.length === 1) {
           noteId = executed.outputNoteIds[0];
         }
         if (isPrivateSend) {
@@ -6467,7 +6470,7 @@ const generateGuardianTransaction = async (
             try {
               await recordNoteDelivery(sendTx.id, 'pending', {
                 ...(txId ? { transactionId: txId } : {}),
-                outputNoteIds: executed.outputNoteIds,
+                outputNoteIds: effectiveOutputNoteIds(),
                 ...relayScopeFields(),
                 ...(delegatedOutputNotes !== undefined ? { delegatedOutputNotes } : {}),
                 ...(authenticatedNoteFileBytes !== undefined
@@ -6522,7 +6525,7 @@ const generateGuardianTransaction = async (
           ...relayScopeFields(),
           displayMessage: noteDelivery === 'undelivered' ? undeliveredDisplayMessage('Sent') : 'Sent',
           ...(txId ? { transactionId: txId } : {}),
-          outputNoteIds: executed.outputNoteIds,
+          outputNoteIds: effectiveOutputNoteIds(),
           noteDelivery,
           completedAt: Math.floor(Date.now() / 1000)
         });

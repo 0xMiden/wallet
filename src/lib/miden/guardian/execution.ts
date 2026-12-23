@@ -28,7 +28,7 @@ import {
   yieldWasmClientLock,
   type WasmLockHold
 } from '../sdk/miden-client';
-import { isWasmTrap, rethrowTrapOrKill } from '../sdk/sdk-error-code';
+import { isKilledPipeline, isWasmTrap, rethrowTrapOrKill } from '../sdk/sdk-error-code';
 
 export const GUARDIAN_STATUS_TIMEOUT_MS = 5_000;
 export const GUARDIAN_EXECUTION_CACHE_TTL_MS = 60_000;
@@ -456,8 +456,14 @@ export async function withYieldedGuardianExecutionHttp<T>(
             return invokeOriginal();
           },
           error => {
-            activeFrame.abort(error);
-            return NEVER_SETTLING;
+            if (isKilledPipeline(error) || isWasmTrap(error)) {
+              activeFrame.abort(error);
+              return NEVER_SETTLING;
+            }
+            if (!checkResume('guardian execution: after failed pre-submit crossing')) {
+              return NEVER_SETTLING;
+            }
+            throw error;
           }
         );
       }

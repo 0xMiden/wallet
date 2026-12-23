@@ -1176,7 +1176,7 @@ describe('MultisigService.executeViaGuardian', () => {
     expect(events).toEqual(['before', 'execute']);
     expect(onExecuteNotSubmitted).not.toHaveBeenCalled();
 
-    // Failing onBeforeExecute prevents executeDeltaProposal from running.
+    // Failing onBeforeExecute prevents executeDeltaProposal from running and discards pre-recorded pending tx.
     const crossingErr = new Error('storage full');
     const failingBefore = makeService();
     await expect(
@@ -1188,6 +1188,7 @@ describe('MultisigService.executeViaGuardian', () => {
       })
     ).rejects.toBe(crossingErr);
     expect(failingBefore.guardianClient.executeDeltaProposal).not.toHaveBeenCalled();
+    expect(failingBefore.multisig.discardPendingExecution).toHaveBeenCalledWith('0xabc');
     expect(onExecuteNotSubmitted).not.toHaveBeenCalled();
 
     // Rolled-back failed execution retracts the crossing.
@@ -1279,6 +1280,103 @@ describe('MultisigService.executeViaGuardian', () => {
     expect(caught.cause?.name).toBe('GuardianClientStaleError');
     expect(multisig.pendingExecutionTransactionId).not.toHaveBeenCalled();
     expect(multisig.waitForGuardianExecution).not.toHaveBeenCalled();
+  });
+
+  it('allocates a fresh NoteId handle per getNotesById retry in local exportP2idNoteToBytes', async () => {
+    const lazy = jest.requireMock('@miden-sdk/miden-sdk/lazy') as Record<string, unknown>;
+    const origRpc = lazy.RpcClient;
+    const origEndpoint = lazy.Endpoint;
+    const origInputNote = lazy.InputNote;
+    const origFromInputNote = (lazy.NoteFile as { fromInputNote?: unknown }).fromInputNote;
+    const movedHandles = new Set<object>();
+    const inclusionProof = { free: jest.fn() };
+    let lookupCalls = 0;
+    const getNotesById = jest.fn(async (ids: object[]) => {
+      lookupCalls += 1;
+      const id = ids[0]!;
+      if (movedHandles.has(id)) {
+        throw new WebAssembly.RuntimeError('reused moved NoteId handle');
+      }
+      movedHandles.add(id);
+      return lookupCalls === 1 ? [] : [{ noteId: '0xnote-local', inclusionProof }];
+    });
+    const rpcFree = jest.fn();
+    lazy.RpcClient = jest.fn(() => ({ getNotesById, free: rpcFree }));
+    lazy.Endpoint = jest.fn((url: string) => ({ url }));
+    lazy.InputNote = { authenticated: jest.fn(() => ({ free: jest.fn() })) };
+    (lazy.NoteFile as { fromInputNote?: unknown }).fromInputNote = jest.fn(() => ({
+      serialize: () => new Uint8Array([9, 8, 7]),
+      free: jest.fn()
+    }));
+    const note = {
+      id: jest.fn(() => ({ toString: () => '0xnote-local', free: jest.fn() })),
+      serialize: () => new Uint8Array([1, 2, 3]),
+      free: jest.fn()
+    };
+    mockNoteDeserialize.mockReset().mockReturnValueOnce(note);
+    mockTransactionSummaryDeserialize.mockReset().mockReturnValueOnce({
+      toCommitment: () => ({ toHex: () => '0xabc', free: jest.fn() }),
+      free: jest.fn()
+    });
+    (splitExecutedOutputNotes as jest.Mock).mockReset().mockReturnValueOnce({
+      userNotes: [{ id: () => ({ toString: () => '0xnote-local', free: jest.fn() }) }]
+    });
+    const { service } = makeService({
+      rebuildP2idNote: jest.fn(() => ({
+        id: () => ({ toString: () => '0xnote-local', free: jest.fn() }),
+        serialize: () => new Uint8Array([1, 2, 3]),
+        free: jest.fn()
+      }))
+    });
+    jest.useFakeTimers();
+    try {
+      const pending = service.exportP2idNoteToBytes({ ...makeProposal('p2id'), txSummary: 'AQID' } as Proposal, {
+        maxAttempts: 2
+      });
+      await Promise.resolve();
+      await jest.advanceTimersByTimeAsync(500);
+      await expect(pending).resolves.toEqual(new Uint8Array([9, 8, 7]));
+      expect(getNotesById).toHaveBeenCalledTimes(2);
+      expect(rpcFree).toHaveBeenCalledTimes(1);
+    } finally {
+      jest.useRealTimers();
+      lazy.RpcClient = origRpc;
+      lazy.Endpoint = origEndpoint;
+      lazy.InputNote = origInputNote;
+      (lazy.NoteFile as { fromInputNote?: unknown }).fromInputNote = origFromInputNote;
+    }
+  });
+
+  it('omits finalCommitment from submitEvidence when pendingTransactionId is empty after concurrent nonce advance', async () => {
+    const proposal = { ...makeProposal('p2id'), nonce: 5 };
+    let nonce = 4n;
+    let commitment = '0xbefore';
+    const { service, guardianClient } = makeService({
+      account: {
+        to_commitment: jest.fn(() => ({ toHex: () => commitment, free: jest.fn() })),
+        nonce: jest.fn(() => ({ asInt: () => nonce, free: jest.fn() }))
+      },
+      requestGuardianExecution: jest.fn(async () => {
+        // Simulate concurrent syncState advancing account to proposal.nonce with another commitment.
+        nonce = 5n;
+        commitment = '0xunrelated';
+        await guardianClient.executeDeltaProposal('0xacc', '0xabc');
+        throw new GuardianExecutionInDoubtError({
+          proposalId: '0xabc',
+          pendingTransactionId: '',
+          cause: new Error('timeout')
+        });
+      }),
+      waitForGuardianExecution: jest.fn(async () => {
+        throw new Error('still unknown');
+      })
+    });
+    const caught = await service.executeViaGuardian(proposal).catch(err => err);
+    expect(caught).toBeInstanceOf(GuardianExecutionInDoubtError);
+    const { getGuardianSubmitEvidence } = await import('./execution');
+    const evidence = getGuardianSubmitEvidence(caught);
+    expect(evidence?.initialCommitment).toBe('0xbefore');
+    expect(evidence?.finalCommitment).toBeUndefined();
   });
 
   it('bounds exportP2idNoteToBytes attempts when multisig.exportP2idNoteToBytes hangs', async () => {

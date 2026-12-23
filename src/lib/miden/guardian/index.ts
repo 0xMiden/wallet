@@ -1582,6 +1582,7 @@ export class MultisigService {
     let finalCommitment: string | undefined;
     let crossingRecorded = false;
     let crossingRetracted = false;
+    let preExecuteFailed = false;
     const retractCrossingOnce = async () => {
       if (!crossingRecorded || crossingRetracted || !options.onExecuteNotSubmitted) return;
       crossingRetracted = true;
@@ -1606,7 +1607,7 @@ export class MultisigService {
         ...cachedSummaryEvidence,
         ...(txId ? { transactionId: txId.toLowerCase() } : {}),
         ...(initialCommitment ? { initialCommitment } : {}),
-        ...(finalCommitment ? { finalCommitment } : {}),
+        ...(txId && finalCommitment ? { finalCommitment } : {}),
         ...(initialNonce !== undefined ? { initialNonce } : {})
       };
       return Object.keys(evidence).length > 0 ? evidence : undefined;
@@ -1680,8 +1681,13 @@ export class MultisigService {
             ...(options.onBeforeExecute
               ? {
                   onBeforeExecute: async () => {
-                    await options.onBeforeExecute!(buildSubmitEvidence(undefined));
-                    crossingRecorded = true;
+                    try {
+                      await options.onBeforeExecute!(buildSubmitEvidence(undefined));
+                      crossingRecorded = true;
+                    } catch (beforeError) {
+                      preExecuteFailed = true;
+                      throw beforeError;
+                    }
                   }
                 }
               : {}),
@@ -1752,6 +1758,22 @@ export class MultisigService {
         attachGuardianSubmitEvidence(inDoubtError, buildSubmitEvidence(pendingTransactionId));
       } else {
         await retractCrossingOnce();
+        if (
+          !executionRequested &&
+          (requestAborted || preExecuteFailed) &&
+          !isWasmTrap(error) &&
+          !isKilledPipeline(error) &&
+          this.boundClientGeneration === wasmClientGeneration()
+        ) {
+          await this.discardPendingExecution(proposalId).catch(discardError => {
+            retireTrapForCurrentContext(discardError);
+            console.warn(
+              `[Guardian] Failed to discard pending execution after pre-request abort for ${proposalId}`,
+              discardError
+            );
+            return false;
+          });
+        }
         throw error;
       }
       if (requestAborted || isKilledPipeline(error)) {
@@ -1956,6 +1978,8 @@ export class MultisigService {
           note = Note.deserialize(b64ToU8(fallback.noteB64));
           noteIdHandle = note.id();
           const expectedId = noteIdHandle.toString();
+          noteIdHandle.free?.();
+          noteIdHandle = undefined;
           rpc = new RpcClient(new Endpoint(getEffectiveRpcUrl()));
           let lastError: unknown;
           let hasError = false;
@@ -1968,7 +1992,9 @@ export class MultisigService {
             let noteFile: NoteFile | undefined;
             let attemptSkipFree = false;
             try {
-              const rawLookup = rpc.getNotesById([noteIdHandle]);
+              // getNotesById moves each NoteId into Rust, so allocate a fresh handle per attempt.
+              const attemptNoteId = note.id();
+              const rawLookup = rpc.getNotesById([attemptNoteId]);
               trackRpcLookup(rawLookup);
               const fetched = await withRpcTimeout(() => rawLookup, 'exportDelegatedP2idNote', {
                 timeoutMs,

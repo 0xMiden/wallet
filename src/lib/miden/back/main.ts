@@ -111,7 +111,7 @@ import {
   resetMidenClient,
   withWasmClientLock
 } from '../sdk/miden-client';
-import { countNoteDeliveryWrite } from '../transaction/helper';
+import { countNoteDeliveryWrite, relayNoteIdsOf } from '../transaction/helper';
 import { MidenMessageType } from '../types';
 
 // frontStore is initialized lazily inside start() because with Vite's TLA stripping,
@@ -1245,13 +1245,11 @@ async function processRequest(req: WalletRequest, _port: Runtime.Port): Promise<
         const fallbackRow = await Repo.transactions
           .where('noteDelivery')
           .anyOf(['pending', 'relayed', 'undelivered'])
-          .filter(
-            tx =>
-              tx.delegatedNoteFileBytes instanceof Uint8Array &&
-              Array.isArray(tx.outputNoteIds) &&
-              tx.outputNoteIds.length === 1 &&
-              normalizedCommitment(tx.outputNoteIds[0]!) === targetNoteId
-          )
+          .filter(tx => {
+            if (!(tx.delegatedNoteFileBytes instanceof Uint8Array)) return false;
+            const owed = relayNoteIdsOf(tx);
+            return owed.length === 1 && normalizedCommitment(owed[0]!) === targetNoteId;
+          })
           .first();
         if (!fallbackRow?.delegatedNoteFileBytes) throw exportError;
         exportedBytes = fallbackRow.delegatedNoteFileBytes;

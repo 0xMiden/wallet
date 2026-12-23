@@ -1170,6 +1170,39 @@ describe('processRequest', () => {
       await Repo.transactions.delete('delegated-send-multi');
     }
 
+    mockClient.exportNote.mockRejectedValueOnce(new Error('output note not found'));
+    await Repo.transactions.put({
+      id: 'delegated-send-scoped',
+      type: 'send',
+      accountId: 'acct-1',
+      status: ITransactionStatus.Completed,
+      initiatedAt: 1,
+      displayIcon: ICON_BY_TYPE.send,
+      outputNoteIds: ['0xFeeNote', '0xNoteScoped'],
+      relayNoteIds: ['0xNoteScoped'],
+      noteDelivery: 'undelivered',
+      delegatedNoteFileBytes: new Uint8Array([7, 8, 9])
+    } as ITransaction);
+    try {
+      const res = await dispatch({
+        type: WalletMessageType.ExportNoteRequest,
+        noteId: '0xnotescoped'
+      });
+      expect(res).toEqual({
+        type: WalletMessageType.ExportNoteResponse,
+        noteBytes: Buffer.from(new Uint8Array([7, 8, 9])).toString('base64')
+      });
+      mockClient.exportNote.mockRejectedValueOnce(new Error('output note not found'));
+      await expect(
+        dispatch({
+          type: WalletMessageType.ExportNoteRequest,
+          noteId: '0xfeenote'
+        })
+      ).rejects.toThrow('output note not found');
+    } finally {
+      await Repo.transactions.delete('delegated-send-scoped');
+    }
+
     mockClient.exportNote.mockRejectedValueOnce(new WasmClientPoisonedError('watchdog'));
     await Repo.transactions.put({
       id: 'delegated-send-2',
