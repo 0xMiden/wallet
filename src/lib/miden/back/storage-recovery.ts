@@ -13,6 +13,7 @@ import {
 import { WalletType } from 'screens/onboarding/types';
 
 import { midenClientProxy, reloadOffscreenEndpointOverrides, runsWasmInThisRealm } from './miden-client-proxy';
+import { errorNameOf } from './offscreen-codec';
 import type { RecoveryAccount, RecoveryData } from './storage-journal';
 import { withUnlocked, store } from './store';
 import type { Vault } from './vault';
@@ -371,27 +372,25 @@ function guardianCandidateKeys(account: WalletAccount, seedStored: boolean): str
 }
 
 function guardianHttpStatus(error: unknown): number | undefined {
-  if (typeof error !== 'object' || error === null) return undefined;
-  const candidate = error as { name?: unknown; status?: unknown };
-  if (candidate.name !== 'GuardianHttpError') return undefined;
-  return typeof candidate.status === 'number' && Number.isFinite(candidate.status) ? candidate.status : undefined;
+  if (typeof error !== 'object' || error === null || errorNameOf(error) !== 'GuardianHttpError') return undefined;
+  if (!('status' in error)) return undefined;
+  return typeof error.status === 'number' && Number.isFinite(error.status) ? error.status : undefined;
 }
 
 function classifyRpcFetchError(error: unknown): WalletStorageRecoveryCause {
   if (isWasmTrap(error)) return 'wasm_error';
   if (isPublicAccountUnavailableError(error)) return 'public_account_unavailable';
   if (error instanceof WalletStorageUnavailableError) return 'storage_error';
-  if (typeof error === 'object' && error !== null && (error as { name?: unknown }).name === 'RpcTimeoutError') {
-    return 'rpc_timeout';
-  }
+  if (errorNameOf(error) === 'RpcTimeoutError') return 'rpc_timeout';
   return 'rpc_error';
 }
 
-function classifyGuardianFetchError(error: unknown, signingFailed: boolean): WalletStorageRecoveryCause {
-  if (isWasmTrap(error)) return 'wasm_error';
-  if (error instanceof WalletStorageUnavailableError) return 'storage_error';
+function classifyGuardianFetchError(
+  error: unknown,
+  status: number | undefined,
+  signingFailed: boolean
+): WalletStorageRecoveryCause {
   if (isGuardianRequestTimeout(error)) return 'guardian_timeout';
-  const status = guardianHttpStatus(error);
   if (status === 401 || status === 403) return 'guardian_denied';
   if (status === 404) return 'guardian_not_found';
   if (status === 429) return 'guardian_rate_limited';
@@ -440,7 +439,6 @@ async function fetchCurrentAccountState(
   const endpoint = resolveGuardianEndpoint(account);
   registerGuardianOrigin(endpoint);
   const targetId = canonicalWalletAccountId(account.publicKey);
-  let lastError: unknown;
   let firstDenied: { error: unknown } | undefined;
   for (let index = 0; index < candidates.length; index++) {
     const key = candidates[index]!;
@@ -486,18 +484,17 @@ async function fetchCurrentAccountState(
         setCause('guardian_denied');
         throw firstDenied.error;
       }
-      lastError = error;
       const status = guardianHttpStatus(error);
       const canFallback = index < candidates.length - 1 && (signingFailed || status === 401 || status === 403);
       if (canFallback) {
         if (status === 401 || status === 403) firstDenied ??= { error };
         continue;
       }
-      setCause(classifyGuardianFetchError(error, signingFailed));
+      setCause(classifyGuardianFetchError(error, status, signingFailed));
       throw error;
     }
   }
-  throw lastError;
+  throw new WalletStorageUnavailableError();
 }
 
 async function fetchAndVerifyAccount(

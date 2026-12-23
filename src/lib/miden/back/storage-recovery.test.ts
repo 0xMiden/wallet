@@ -2584,4 +2584,26 @@ describe('Guardian signing key fallback and recovery cause diagnostics', () => {
     await expect(rebuildWalletStorage()).rejects.toThrow(storageHealth.WalletStorageUnavailableError);
     expect(mockReportWalletStorageRecoveryFailed).toHaveBeenCalledWith('account_fetch', false, 'storage_error');
   });
+
+  it('handles throwing name getters and non-finite GuardianHttpError status without crashing classification', async () => {
+    const hostileNameError = new Error('hostile');
+    Object.defineProperty(hostileNameError, 'name', {
+      get() {
+        throw new Error('name getter boom');
+      }
+    });
+    mockSession.accounts = [{ ...guardianAccount, coldPublicKey: undefined }];
+    mockGuardianGetState.mockRejectedValueOnce(hostileNameError);
+    await expect(rebuildWalletStorage()).rejects.toBe(hostileNameError);
+    expect(mockReportWalletStorageRecoveryFailed).toHaveBeenCalledWith('account_fetch', false, 'guardian_network');
+
+    mockReportWalletStorageRecoveryFailed.mockClear();
+    mockStorage.set(storageHealth.WALLET_STORAGE_FAILURE_KEY, failureEpoch);
+    mockClient.accounts.get.mockReset().mockResolvedValueOnce(null);
+    mockClient.notes.listPage.mockReset().mockResolvedValueOnce([]);
+    const nanStatus = Object.assign(new Error('bad status'), { name: 'GuardianHttpError', status: Number.NaN });
+    mockGuardianGetState.mockRejectedValueOnce(nanStatus);
+    await expect(rebuildWalletStorage()).rejects.toBe(nanStatus);
+    expect(mockReportWalletStorageRecoveryFailed).toHaveBeenCalledWith('account_fetch', false, 'guardian_network');
+  });
 });
