@@ -87,6 +87,7 @@ export function useAllBalances(address: string, tokenMetadatas: Record<string, A
   const balanceRefreshFailedFromStore = useWalletStore(s => s.balanceRefreshFailed?.[address] ?? false);
   const balanceReadInFlightFromStore = useWalletStore(s => s.balanceReadInFlight[address] ?? false);
   const hasCompletedInitialSync = useWalletStore(s => s.hasCompletedInitialSync);
+  const storageUnavailable = useWalletStore(s => Boolean(s.storageUnavailable));
   const extension = isExtension();
   const [readStatusByAddress, setReadStatusByAddress] = useState<Record<string, BalanceReadStatus>>({});
   const readStatus = readStatusByAddress[address] ?? EMPTY_BALANCE_READ_STATUS;
@@ -226,7 +227,7 @@ export function useAllBalances(address: string, tokenMetadatas: Record<string, A
   // fetchBalances action, which every reader goes through and which holds the in-flight entry
   // On extension, balances arrive via SyncCompleted broadcast — skip WASM polling
   const fetchBalancesWithDeduping = useCallback(async () => {
-    if (isExtension()) return;
+    if (isExtension() || storageUnavailable || useWalletStore.getState().storageUnavailable) return;
 
     // Another reader already has this address in flight; the action would skip it anyway
     if (fetchingAddresses.has(address)) return;
@@ -247,7 +248,7 @@ export function useAllBalances(address: string, tokenMetadatas: Record<string, A
       // placeholder as a real "$0.00". The next tick retries.
       console.error('Failed to fetch balances:', error);
     }
-  }, [address]);
+  }, [address, storageUnavailable]);
 
   // Manual mutate function for compatibility
   const mutate = useCallback(() => {
@@ -292,15 +293,18 @@ export function useAllBalances(address: string, tokenMetadatas: Record<string, A
         });
     }
 
+    if (storageUnavailable || useWalletStore.getState().storageUnavailable) return Promise.resolve();
+
     // Reset last fetched time to force a refresh
     useWalletStore.setState(state => ({
       balancesLastFetched: { ...state.balancesLastFetched, [address]: 0 }
     }));
     return fetchBalancesWithDeduping();
-  }, [address, extension, fetchBalancesWithDeduping, readFailed, updateReadStatus]);
+  }, [address, extension, fetchBalancesWithDeduping, readFailed, storageUnavailable, updateReadStatus]);
 
   // Initial fetch and polling
   useEffect(() => {
+    if (storageUnavailable) return;
     // Per run, not per component: an address change re-runs this effect, and a tick the old run
     // deferred must not wake up into the new run's liveness and fetch the old address.
     let live = true;
@@ -325,7 +329,7 @@ export function useAllBalances(address: string, tokenMetadatas: Record<string, A
       live = false;
       clearInterval(intervalId);
     };
-  }, [fetchBalancesWithDeduping]);
+  }, [fetchBalancesWithDeduping, storageUnavailable]);
 
   // Return SWR-compatible shape for backward compatibility
   return {

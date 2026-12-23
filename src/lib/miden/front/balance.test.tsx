@@ -1191,6 +1191,52 @@ describe('the first read for an address (#1123)', () => {
     expect(lastView?.balanceRefreshFailed).toBe(false);
     expect(lastView?.data[0]?.balance).toBe(6);
   });
+
+  it('pauses mount, poll, and mutate reads while storage is unavailable and resumes after recovery', async () => {
+    jest.useFakeTimers();
+    const address = 'storage-unavailable-address';
+    useWalletStore.setState({
+      storageUnavailable: true,
+      balancesLastFetched: { [address]: 12_345 }
+    });
+    let lastView: ReturnType<typeof useAllBalances> | undefined;
+    testContainer = document.createElement('div');
+    testRoot = createRoot(testContainer);
+    const Consumer = () => {
+      lastView = useAllBalances(address, {});
+      return <div />;
+    };
+
+    try {
+      await act(async () => {
+        testRoot!.render(<Consumer />);
+        await Promise.resolve();
+      });
+      expect(fetchBalancesMock()).not.toHaveBeenCalled();
+
+      await act(async () => {
+        jest.advanceTimersByTime(10_000);
+        await Promise.resolve();
+      });
+      expect(fetchBalancesMock()).not.toHaveBeenCalled();
+
+      await act(async () => {
+        await lastView!.mutate();
+      });
+      expect(fetchBalancesMock()).not.toHaveBeenCalled();
+      expect(useWalletStore.getState().balancesLastFetched[address]).toBe(12_345);
+
+      await act(async () => {
+        useWalletStore.setState({ storageUnavailable: false });
+        await Promise.resolve();
+      });
+      expect(fetchBalancesMock()).toHaveBeenCalledTimes(1);
+      expect(fetchBalancesMock()).toHaveBeenCalledWith(address, expect.anything(), expect.anything());
+    } finally {
+      useWalletStore.setState({ storageUnavailable: undefined });
+      jest.useRealTimers();
+    }
+  });
 });
 
 describe('extension balance read failures and retries', () => {

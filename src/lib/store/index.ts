@@ -401,7 +401,7 @@ export const useWalletStore = create<WalletStore>()(
       // than skipping, and called here it holds the lock before the first sync tick can, so an
       // import's balance lands in one local read instead of after the sync (#1123).
       // On extension, skip — balances arrive via SyncCompleted broadcast from service worker
-      if (justBecameReady && state.currentAccount && !isExtension()) {
+      if (justBecameReady && state.currentAccount && !state.storageUnavailable && !isExtension()) {
         const address = state.currentAccount.publicKey;
         get()
           .fetchBalances(address, get().assetsMetadata)
@@ -1478,6 +1478,7 @@ export const useWalletStore = create<WalletStore>()(
       // The one implementation of a balance read: the Ready-time read and the useAllBalances poll
       // both come through here. The in-flight guard, not `balancesLoading`: Home shows its skeleton
       // while loading, so a refresh that set it would swap the figures on screen for it (#1123).
+      if (get().storageUnavailable) return;
       if (fetchingAddresses.has(accountAddress)) return;
       fetchingAddresses.add(accountAddress);
 
@@ -1534,13 +1535,29 @@ export const useWalletStore = create<WalletStore>()(
           recordUnlandedRead(false);
           return;
         }
+        if (get().storageUnavailable) {
+          recordUnlandedRead(false);
+          return;
+        }
         if (
           snapshot &&
           snapshot.accountNonce === undefined &&
           get().status === WalletStatus.Ready &&
           get().accounts.some(account => account.publicKey.split('_')[0] === accountAddress.split('_')[0])
         ) {
-          const { markWalletStorageUnavailable } = await import('lib/miden/storage-health');
+          const { getWalletStorageFailure, markWalletStorageUnavailable } = await import('lib/miden/storage-health');
+          let hasExistingFailure = Boolean(get().storageUnavailable);
+          if (!hasExistingFailure) {
+            try {
+              hasExistingFailure = Boolean(await getWalletStorageFailure());
+            } catch {
+              hasExistingFailure = true;
+            }
+          }
+          if (hasExistingFailure || get().storageUnavailable) {
+            recordUnlandedRead(false);
+            return;
+          }
           await markWalletStorageUnavailable('balance_snapshot_missing_nonce');
           return;
         }
