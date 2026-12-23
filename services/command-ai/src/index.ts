@@ -945,7 +945,7 @@ async function handleCompile(
           : output;
     let patchHelpCached: boolean | undefined;
     const isPatchHelp = () => (patchHelpCached ??= patchNeedsHelp(foldedText));
-    // Invariant: for HELP_SCHEMA-valid replies, staleId past line 935 implies routed.op === 'patch_slots'
+    // Invariant: for HELP_SCHEMA-valid replies, staleId past the staleId early return above implies routed.op === 'patch_slots'
     // and patchNeedsHelp(foldedText) === true, which strictly implies suppressUnknown === false.
     const suppressUnknown =
       Boolean(snapshot) &&

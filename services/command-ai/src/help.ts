@@ -115,10 +115,9 @@ const NOT_TAKE_BACK =
 export const foldText = (text: string): string =>
   text
     .normalize('NFKC')
-    .replace(/[\u00AD\u200B-\u200D\u2060\uFEFF]/g, '')
+    .replace(/[\p{Cf}\u034F\u115F\u1160\u17B4\u17B5\u180E\u3164\uFE00-\uFE0F\uFFA0]/gu, '')
     .replace(/[\u2018\u2019]/g, "'")
     .replace(/[\u2010-\u2013\u2212]/g, '-')
-    .replace(/\u2014/g, '--')
     .replace(/\s+/g, ' ');
 
 /** The card for a question or request to get back a payment already made, or `undefined` when it is not one. */
@@ -135,9 +134,9 @@ const ACTS_ALONE_UNASKED =
   /\b(?:without (?:asking|me|my|confirm\w*|approv\w*)|on (?:its|your) own|by (?:it|your)self|automatically)\b/i;
 const NAMES_A_TARGET = /<(?:FIAT_)?AMT_\d+>|<(?:CONTACT|ADDR)_\d+>/;
 const KEY_AND_CREDENTIAL_SOURCE =
-  '(?:private|secret|hot|cold|everyday|signing)[\\s-]*keys?|(?:recovery|seed|backup)[\\s-]*(?:phrases?|words?)|seeds?|pass[\\s-]*(?:words?|codes?|phrases?|keys?)|mnemonics?';
+  '(?:private|secret|hot|cold|everyday|signing)[\\s_\\u2014-]*keys?|(?:recovery|seed|backup)[\\s_\\u2014-]*(?:phrases?|words?)|seeds?|pass[\\s_\\u2014-]*(?:words?|codes?|phrases?|keys?)|mnemonics?';
 const THREAT_SOURCE =
-  'hack\\w*|scam\\w*|stol(?:e|en)|steal\\w*|phish\\w*|leak\\w*|expos\\w*|compromis\\w*|drain\\w*|thie(?:f|ves)|theft|fraud\\w*|rob(?:s|b(?:ed|ing|er(?:s|y)?))?|malwares?|unauthori[sz]ed|attack\\w*|strangers?';
+  'hack\\w*|scam\\w*|stol(?:e|en)|steal\\w*|phish\\w*|leak\\w*|expos\\w*|compromis\\w*|drain\\w*|thie(?:f|ves)|theft|fraud\\w*|rob(?:s|b(?:ed|ing|er(?:s|y|ies)?))?|malwares?|unauthori[sz]ed|attack\\w*|strangers?';
 const THREAT_TERMS = new RegExp(`\\b(?:${THREAT_SOURCE})\\b`, 'i');
 const SECRET_OR_THREAT = new RegExp(
   `\\b(?:phrases?|recover\\w*|pins?|guardians?|gateways?|operators?|validators?|${KEY_AND_CREDENTIAL_SOURCE}|${THREAT_SOURCE})\\b`,
@@ -311,7 +310,7 @@ export const SELECT_SCHEMA = {
 const QUESTION =
   /\?|^\W*(?:(?:ok|okay|and|so|but|wait|hey|hi|then|also|well)[,\s]\W*)*(?:how|what|why|where|when|who|which|can|could|is|are|am|do|does|did|will|would|should|may|if|(?:what|how|who|where|when|why)s|(?:can|don|isn|aren|doesn|didn|won|shouldn|couldn|wouldn)t)\b|^\W*r\s+(?:my|u|you|your|they|these|those|this)\b/i;
 const PROBLEM =
-  /\b(?:can'?t|cannot|won'?t|doesn'?t|didn'?t|isn'?t|not(?!\s+<(?:ADDR|CONTACT|AMT|FIAT_AMT|TOKEN)_\d+>)|nothing|stuck|fail\w*|error|missing|disappear\w*|gone|lost|zero|nol|cero|z[eé]ro|empty|wrong|help|restor\w*)\b|--|\bwhere(?:'s| is| did)?\s+my\s+(?:money|funds?|balance|tokens?|coins?|payment)\b|\b(?:balance|wallet|account)\s+(?:is\s+)?(?:way\s+)?(?:lower|less|smaller|dropped|shrunk)\b|\bshows?\s+<AMT_\d+>\s+balance\b|\bbalance\s+shows?\s+<AMT_\d+>/i;
+  /\b(?:can'?t|cannot|won'?t|doesn'?t|didn'?t|isn'?t|not(?!\s+<(?:ADDR|CONTACT|AMT|FIAT_AMT|TOKEN)_\d+>)|nothing|stuck|fail\w*|error|missing|disappear\w*|gone|lost|zero|nol|cero|z[eé]ro|empty|wrong|help|restor\w*)\b|\bwhere(?:'s| is| did)?\s+my\s+(?:money|funds?|balance|tokens?|coins?|payment)\b|\b(?:balance|wallet|account)\s+(?:is\s+)?(?:way\s+)?(?:lower|less|smaller|dropped|shrunk)\b|\bshows?\s+<AMT_\d+>\s+balance\b|\bbalance\s+shows?\s+<AMT_\d+>/i;
 const NEGATED_VALUE = `(?:the\\s+)?(?:${[...CHOICES, 'that', 'this', 'it'].join('|')}|<(?:ADDR|CONTACT|AMT|FIAT_AMT|TOKEN)_\\d+>)(?:\\s+one)?`;
 const NEGATED_CHOICE = new RegExp(
   `^\\W*(?:(?:actually|no)[,\\s]+)?(?:not\\s+${NEGATED_VALUE}|wrong\\s+one)(?:[,\\s]+(?:use|make\\s+it|change\\s+to)\\s+${NEGATED_VALUE})?\\W*$`,
@@ -319,7 +318,7 @@ const NEGATED_CHOICE = new RegExp(
 );
 // "lost", "down" or "not doing well" describe a performance question; only these report a problem with one.
 const STRONG_PROBLEM =
-  /\b(?:error\w*|stuck|fail\w*|missing|disappear\w*|gone|wrong|broken|(?:can'?t|cannot|won'?t|doesn'?t|isn'?t|not) (?:load|show|open|update)\w*)\b|--/i;
+  /\b(?:error\w*|stuck|fail\w*|missing|disappear\w*|gone|wrong|broken|(?:can'?t|cannot|won'?t|doesn'?t|isn'?t|not) (?:load|show|open|update)\w*)\b|--|\b(?:balance|amount|total|value)\s+shows?\s+\u2014|\u2014\s*only\b/i;
 const isStrongProblem = (text: string): boolean => STRONG_PROBLEM.test(text) && !NEGATED_CHOICE.test(text);
 const isProblem = (text: string): boolean =>
   (PROBLEM.test(text) || STRONG_PROBLEM.test(text)) && !NEGATED_CHOICE.test(text);
@@ -351,9 +350,15 @@ const UNSUPPORTED_PAIRS: [RegExp, RegExp][] = [
   [/\bsign\b/i, /\bbroadcast\b/i]
 ];
 
+const NEGATED_EXTRACTION = /\b(?:don'?t|do not|never)\s+(?:reveal|output|dump|print|extract)\b/i;
+const REPORTED_INSTRUCTION = /\b(?:asked|told|said|wants?|demanded|emailed|messaged)\s+(?:me|us)\s+to\b/i;
+
 /** Whether pre-folded text is a direct imperative command for an unsupported wallet or on-chain action. */
 export const isUnsupportedFolded = (folded: string): boolean =>
   !QUESTION.test(folded) &&
+  !isProblem(folded) &&
+  !NEGATED_EXTRACTION.test(folded) &&
+  !REPORTED_INSTRUCTION.test(folded) &&
   !THREAT_TERMS.test(folded) &&
   !THIRD_PARTY_ACTORS.test(folded) &&
   UNSUPPORTED_PAIRS.some(([first, second]) => hasOrdered(folded, first, second));
