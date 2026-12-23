@@ -83,6 +83,7 @@ import {
   compactSendAdmissionKey,
   consumeSendDraft,
   hasOtherCompactSendAdmission,
+  hasSendDraft,
   readCompactSendAdmission,
   sameSendDraft,
   setSendDraft
@@ -1991,7 +1992,7 @@ const SendFlowHost: React.FC<{ isLoading: boolean }> = props => {
     wasOnSendPathRef.current = onSendPath;
     // The review page clears its own draft when it closes or sends, so also clear any unconsumed draft left here.
     if (!left || commandDrafts) return;
-    clearSendDraft();
+    if (hasSendDraft()) clearSendDraft();
     setVisit(current => current + 1);
   }, [commandDrafts, onSendPath]);
 

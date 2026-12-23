@@ -515,7 +515,7 @@ export const AmountInput: React.FC<AmountInputProps> = ({
           <span
             className={classNames(
               'inline-grid min-w-0 grid-cols-[minmax(0,1fr)]',
-              overflowing ? 'overflow-hidden' : 'px-0.5 -mx-0.5'
+              overflowing ? 'overflow-hidden' : 'px-0.5'
             )}
           >
             <span aria-hidden="true" className={classNames(amountClasses, 'invisible whitespace-pre [grid-area:1/1]')}>
