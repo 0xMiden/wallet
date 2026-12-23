@@ -79,6 +79,7 @@ import { ScanQrDrawer } from './ScanQrDrawer';
 import { SelectRecipient, type SelectRecipientProps } from './SelectRecipient';
 import { SelectTokenDrawer } from './SelectToken';
 import {
+  clearSendDraft,
   compactSendAdmissionKey,
   consumeSendDraft,
   hasOtherCompactSendAdmission,
@@ -1988,8 +1989,9 @@ const SendFlowHost: React.FC<{ isLoading: boolean }> = props => {
   useEffect(() => {
     const left = wasOnSendPathRef.current && !onSendPath;
     wasOnSendPathRef.current = onSendPath;
-    // The review page clears its own draft when it closes or sends, so only the form is reset here.
+    // The review page clears its own draft when it closes or sends, so also clear any unconsumed draft left here.
     if (!left || commandDrafts) return;
+    clearSendDraft();
     setVisit(current => current + 1);
   }, [commandDrafts, onSendPath]);
 

@@ -216,6 +216,10 @@ export const SelectRecipient: React.FC<SelectRecipientProps> = ({
     cancelSpring(ta);
     ta.style.height = 'auto';
     const next = ta.scrollHeight;
+    if (next === 0) {
+      ta.style.height = '';
+      return;
+    }
     playSpring(ta, move, Number.isNaN(drawn) ? next : drawn, next, height => ({ height: `${height}px` }), 'px');
     // A whole address arriving (picked, pasted, scanned) or going fades; typing does not.
     const previous = shownAddress.current;
@@ -315,7 +319,11 @@ export const SelectRecipient: React.FC<SelectRecipientProps> = ({
           {address !== '' && (
             <ClearFieldButton
               // Clearing brings the recents back; on a phone the keyboard would come up over them.
-              onClear={() => clearFieldValue(textareaRef.current, { focus: !isMobile() })}
+              onClear={() => {
+                clearFieldValue(textareaRef.current, { focus: !isMobile() });
+                // iOS can leave the field active after clearing and re-raise the keyboard over recents.
+                if (isMobile()) textareaRef.current?.blur();
+              }}
               // -my-2 keeps the 44px target inside the 28px line; a negative right margin would bleed past the pane gutter.
               className="-my-2 ml-1"
             />
