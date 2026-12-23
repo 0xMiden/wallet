@@ -5303,7 +5303,7 @@
     "englishSource": "The wallet could not read the network fee, so it did not sign this transaction. Nothing was sent. Try again in a moment."
   },
   "amountMustBeLessThanBalance": {
-    "message": "Mehr als nur Ihr Guthaben",
+    "message": "Mehr als Ihr Guthaben",
     "englishSource": "More than your balance"
   },
   "autoConsumeSettings": {

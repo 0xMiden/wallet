@@ -1155,7 +1155,7 @@
   "insufficientFeeAssetShort": "You need USDCX for the network fee.",
   "proposalEffectRefused": "Die Wallet hat diese Transaktion vor der Signierung gestoppt, da sie nicht bestätigen konnte, dass die Transaktion ausschließlich den von Ihnen genehmigten Betrag bewegt. Es wurden keine Gelder bewegt.",
   "chainFeeUnknown": "Die Wallet konnte die Netzwerkgebühr nicht lesen und hat diese Transaktion daher nicht signiert. Es wurde nichts gesendet. Versuchen Sie es in Kürze erneut.",
-  "amountMustBeLessThanBalance": "Mehr als nur Ihr Guthaben",
+  "amountMustBeLessThanBalance": "Mehr als Ihr Guthaben",
   "autoConsumeSettings": "USDCX-Überweisungen automatisch akzeptieren",
   "autoConsumeSettingsDescription": "Nimmt eingehende USDCX-Überweisungen automatisch in Ihr Guthaben auf - genau wie ein Tippen auf „Akzeptieren“. Es wird nicht häufiger akzeptiert und es fallen keine höheren Gebühren an, als wenn Sie selbst auf „Akzeptieren“ tippen.",
   "encryptedWalletFileExporting": "Erstellen Ihrer Wallet-Datei…",

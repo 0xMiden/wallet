@@ -5302,7 +5302,7 @@
     "englishSource": "The wallet could not read the network fee, so it did not sign this transaction. Nothing was sent. Try again in a moment."
   },
   "amountMustBeLessThanBalance": {
-    "message": "잔액 이상의 정보",
+    "message": "잔액을 초과했습니다",
     "englishSource": "More than your balance"
   },
   "autoConsumeSettings": {

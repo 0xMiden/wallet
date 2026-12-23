@@ -5302,7 +5302,7 @@
     "englishSource": "The wallet could not read the network fee, so it did not sign this transaction. Nothing was sent. Try again in a moment."
   },
   "amountMustBeLessThanBalance": {
-    "message": "不仅仅是您的余额",
+    "message": "超过您的余额",
     "englishSource": "More than your balance"
   },
   "autoConsumeSettings": {
@@ -6288,7 +6288,7 @@
     "englishSource": "Tomorrow"
   },
   "inAWeek": {
-    "message": "7天内",
+    "message": "7天后",
     "englishSource": "In 7 days"
   },
   "in2Weeks": {
