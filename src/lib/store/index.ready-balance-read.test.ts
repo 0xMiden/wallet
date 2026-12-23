@@ -2,6 +2,7 @@ import '../../../test/jest-mocks';
 
 import type { TokenBalanceData } from 'lib/miden/front/balance';
 import { __resetSyncFuseStateForTests, noteSyncParked } from 'lib/miden/front/sync-fuse';
+import type { MidenState } from 'lib/miden/types';
 import { type WalletAccount, WalletStatus } from 'lib/shared/types';
 import { WalletType } from 'screens/onboarding/types';
 
@@ -30,11 +31,16 @@ jest.mock('lib/intercom/client', () => ({
   createIntercomClient: jest.fn(() => ({ request: jest.fn(), subscribe: jest.fn(() => () => {}) }))
 }));
 
-const mockGetWalletStorageFailure = jest.fn();
-const mockMarkWalletStorageUnavailable = jest.fn();
+let mockRpcUrl = 'https://rpc.example';
+jest.mock('lib/miden-chain/effective-endpoints', () => ({
+  ...jest.requireActual('lib/miden-chain/effective-endpoints'),
+  getEffectiveNetworkName: jest.fn(() => 'testnet'),
+  getEffectiveRpcUrl: jest.fn(() => mockRpcUrl)
+}));
+
+const mockMarkWalletStorageUnavailableIfUnset = jest.fn();
 jest.mock('lib/miden/storage-health', () => ({
-  getWalletStorageFailure: (...args: unknown[]) => mockGetWalletStorageFailure(...args),
-  markWalletStorageUnavailable: (...args: unknown[]) => mockMarkWalletStorageUnavailable(...args)
+  markWalletStorageUnavailableIfUnset: (...args: unknown[]) => mockMarkWalletStorageUnavailableIfUnset(...args)
 }));
 
 const account: WalletAccount = {
@@ -45,7 +51,7 @@ const account: WalletAccount = {
   hdIndex: 0,
   authScheme: 'ecdsa'
 };
-const readyState = {
+const readyState: MidenState = {
   status: WalletStatus.Ready,
   accounts: [account],
   currentAccount: account,
@@ -76,8 +82,8 @@ describe('the balance read when the wallet becomes Ready', () => {
 
   beforeEach(() => {
     mockFetchBalances.mockReset();
-    mockGetWalletStorageFailure.mockReset().mockResolvedValue(undefined);
-    mockMarkWalletStorageUnavailable.mockReset().mockResolvedValue(undefined);
+    mockRpcUrl = 'https://rpc.example';
+    mockMarkWalletStorageUnavailableIfUnset.mockReset().mockResolvedValue('marked');
     fetchingAddresses.clear();
     useWalletStore.setState({
       status: WalletStatus.Locked,
@@ -198,16 +204,24 @@ describe('the balance read when the wallet becomes Ready', () => {
 
   it('skips the Ready-time read when storage is unavailable', () => {
     mockFetchBalances.mockResolvedValue([row]);
+    const originalFetchBalances = useWalletStore.getState().fetchBalances;
+    const storeFetchSpy = jest.fn(async () => {});
+    useWalletStore.setState({ fetchBalances: storeFetchSpy });
 
-    useWalletStore.getState().syncFromBackend({ ...readyState, storageUnavailable: true } as any);
+    try {
+      useWalletStore.getState().syncFromBackend({ ...readyState, storageUnavailable: true });
 
-    expect(mockFetchBalances).not.toHaveBeenCalled();
+      expect(storeFetchSpy).not.toHaveBeenCalled();
+      expect(mockFetchBalances).not.toHaveBeenCalled();
+    } finally {
+      useWalletStore.setState({ fetchBalances: originalFetchBalances });
+    }
   });
 
   it('still queues the Ready-time read synchronously when storageUnavailable is false', () => {
     mockFetchBalances.mockResolvedValue([row]);
 
-    useWalletStore.getState().syncFromBackend({ ...readyState, storageUnavailable: false } as any);
+    useWalletStore.getState().syncFromBackend({ ...readyState, storageUnavailable: false });
 
     expect(mockFetchBalances).toHaveBeenCalledTimes(1);
     expect(mockFetchBalances).toHaveBeenCalledWith(
@@ -221,8 +235,8 @@ describe('the balance read when the wallet becomes Ready', () => {
 describe('the store fetchBalances action', () => {
   beforeEach(() => {
     mockFetchBalances.mockReset();
-    mockGetWalletStorageFailure.mockReset().mockResolvedValue(undefined);
-    mockMarkWalletStorageUnavailable.mockReset().mockResolvedValue(undefined);
+    mockRpcUrl = 'https://rpc.example';
+    mockMarkWalletStorageUnavailableIfUnset.mockReset().mockResolvedValue('marked');
     fetchingAddresses.clear();
     useWalletStore.setState({
       status: WalletStatus.Ready,
@@ -344,90 +358,126 @@ describe('the store fetchBalances action', () => {
     expect(useWalletStore.getState().balanceReadInFlight.pk1).toBeUndefined();
   });
 
-  it('marks storage unavailable for a missing nonce when no failure is active', async () => {
+  it('marks storage unavailable conditionally for a missing nonce when eligible', async () => {
     mockFetchBalances.mockImplementationOnce(async (_address, _metadatas, options) => {
-      options.onSnapshot({ accountNonce: undefined });
+      options.onSnapshot({ network: 'testnet', accountNonce: undefined });
       return [row];
     });
 
     await useWalletStore.getState().fetchBalances('pk1', {});
 
-    expect(mockGetWalletStorageFailure).toHaveBeenCalledTimes(1);
-    expect(mockMarkWalletStorageUnavailable).toHaveBeenCalledWith('balance_snapshot_missing_nonce');
+    expect(mockMarkWalletStorageUnavailableIfUnset).toHaveBeenCalledTimes(1);
+    expect(mockMarkWalletStorageUnavailableIfUnset).toHaveBeenCalledWith(
+      'balance_snapshot_missing_nonce',
+      expect.any(Function)
+    );
+    const shouldProceed = mockMarkWalletStorageUnavailableIfUnset.mock.calls[0][1] as () => boolean;
+    expect(shouldProceed()).toBe(true);
     expect(useWalletStore.getState().balances.pk1).toBeUndefined();
     expect(fetchingAddresses.has('pk1')).toBe(false);
   });
 
-  it('does not overwrite an active storage failure when the snapshot nonce is missing', async () => {
-    mockGetWalletStorageFailure.mockResolvedValueOnce('existing-failure-id');
+  it('does not land balances when an existing storage failure is preserved', async () => {
+    mockMarkWalletStorageUnavailableIfUnset.mockResolvedValueOnce('existing');
     mockFetchBalances.mockImplementationOnce(async (_address, _metadatas, options) => {
-      options.onSnapshot({ accountNonce: undefined });
+      options.onSnapshot({ network: 'testnet', accountNonce: undefined });
       return [row];
     });
 
     await useWalletStore.getState().fetchBalances('pk1', {});
 
-    expect(mockMarkWalletStorageUnavailable).not.toHaveBeenCalled();
+    expect(useWalletStore.getState().storageUnavailable).toBeUndefined();
     expect(useWalletStore.getState().balances.pk1).toBeUndefined();
     expect(fetchingAddresses.has('pk1')).toBe(false);
   });
 
-  it('fails closed without marking storage unavailable when checking failure status rejects', async () => {
-    mockGetWalletStorageFailure.mockRejectedValueOnce(new Error('storage read failed'));
+  it('sets storageUnavailable without overwriting storageFailure when the marker is unreadable', async () => {
+    mockMarkWalletStorageUnavailableIfUnset.mockResolvedValueOnce('unreadable');
+    useWalletStore.setState({ storageFailure: 'prior-label' });
     mockFetchBalances.mockImplementationOnce(async (_address, _metadatas, options) => {
-      options.onSnapshot({ accountNonce: undefined });
+      options.onSnapshot({ network: 'testnet', accountNonce: undefined });
       return [row];
     });
 
     await useWalletStore.getState().fetchBalances('pk1', {});
 
-    expect(mockMarkWalletStorageUnavailable).not.toHaveBeenCalled();
+    expect(useWalletStore.getState().storageUnavailable).toBe(true);
+    expect(useWalletStore.getState().storageFailure).toBe('prior-label');
     expect(useWalletStore.getState().balances.pk1).toBeUndefined();
     expect(useWalletStore.getState().balanceReadFailed.pk1).toBeUndefined();
     expect(fetchingAddresses.has('pk1')).toBe(false);
   });
 
-  it('does not mark storage unavailable when storage becomes unavailable mid-flight on a missing nonce', async () => {
+  it('drops missing-nonce reads before entering storage-health when storageUnavailable flips mid-flight', async () => {
     mockFetchBalances.mockImplementationOnce(async (_address, _metadatas, options) => {
-      options.onSnapshot({ accountNonce: undefined });
+      options.onSnapshot({ network: 'testnet', accountNonce: undefined });
       useWalletStore.setState({ storageUnavailable: true });
       return [row];
     });
 
     await useWalletStore.getState().fetchBalances('pk1', {});
 
-    expect(mockMarkWalletStorageUnavailable).not.toHaveBeenCalled();
+    expect(mockMarkWalletStorageUnavailableIfUnset).not.toHaveBeenCalled();
+    expect(useWalletStore.getState().balances.pk1).toBeUndefined();
+    expect(useWalletStore.getState().balanceReadFailed.pk1).toBeUndefined();
+    expect(fetchingAddresses.has('pk1')).toBe(false);
+  });
+
+  it('re-checks storageUnavailable, network, Ready status, and account membership inside shouldProceed', async () => {
+    mockFetchBalances.mockImplementationOnce(async (_address, _metadatas, options) => {
+      options.onSnapshot({ network: 'testnet', accountNonce: undefined });
+      return [row];
+    });
+    mockMarkWalletStorageUnavailableIfUnset.mockImplementationOnce(async (_reason, shouldProceed) => {
+      expect(shouldProceed()).toBe(true);
+      useWalletStore.setState({ storageUnavailable: true });
+      expect(shouldProceed()).toBe(false);
+      useWalletStore.setState({ storageUnavailable: false });
+      mockRpcUrl = 'https://other-rpc.example';
+      expect(shouldProceed()).toBe(false);
+      mockRpcUrl = 'https://rpc.example';
+      useWalletStore.setState({ status: WalletStatus.Locked });
+      expect(shouldProceed()).toBe(false);
+      useWalletStore.setState({ status: WalletStatus.Ready, accounts: [] });
+      expect(shouldProceed()).toBe(false);
+      return 'aborted';
+    });
+
+    await useWalletStore.getState().fetchBalances('pk1', {});
+
+    expect(mockMarkWalletStorageUnavailableIfUnset).toHaveBeenCalledTimes(1);
     expect(useWalletStore.getState().balances.pk1).toBeUndefined();
     expect(fetchingAddresses.has('pk1')).toBe(false);
   });
 
-  it('does not mark storage unavailable when storage becomes unavailable while checking failure status', async () => {
-    mockGetWalletStorageFailure.mockImplementationOnce(async () => {
-      useWalletStore.setState({ storageUnavailable: true });
-      return undefined;
-    });
+  it('drops changed snapshots before missing-nonce marking or landing balances', async () => {
     mockFetchBalances.mockImplementationOnce(async (_address, _metadatas, options) => {
-      options.onSnapshot({ accountNonce: undefined });
+      options.onSnapshot({ network: 'changed', accountNonce: undefined });
       return [row];
     });
-
     await useWalletStore.getState().fetchBalances('pk1', {});
-
-    expect(mockMarkWalletStorageUnavailable).not.toHaveBeenCalled();
+    expect(mockMarkWalletStorageUnavailableIfUnset).not.toHaveBeenCalled();
     expect(useWalletStore.getState().balances.pk1).toBeUndefined();
-    expect(fetchingAddresses.has('pk1')).toBe(false);
+
+    mockFetchBalances.mockImplementationOnce(async (_address, _metadatas, options) => {
+      options.onSnapshot({ network: 'changed', accountNonce: '1' });
+      return [row];
+    });
+    await useWalletStore.getState().fetchBalances('pk1', {});
+    expect(mockMarkWalletStorageUnavailableIfUnset).not.toHaveBeenCalled();
+    expect(useWalletStore.getState().balances.pk1).toBeUndefined();
   });
 
   it('does not land balances when storage becomes unavailable while a valid read is in flight', async () => {
     mockFetchBalances.mockImplementationOnce(async (_address, _metadatas, options) => {
-      options.onSnapshot({ accountNonce: '1' });
+      options.onSnapshot({ network: 'testnet', accountNonce: '1' });
       useWalletStore.setState({ storageUnavailable: true });
       return [row];
     });
 
     await useWalletStore.getState().fetchBalances('pk1', {});
 
-    expect(mockMarkWalletStorageUnavailable).not.toHaveBeenCalled();
+    expect(mockMarkWalletStorageUnavailableIfUnset).not.toHaveBeenCalled();
     expect(useWalletStore.getState().balances.pk1).toBeUndefined();
     expect(useWalletStore.getState().balanceReadFailed.pk1).toBeUndefined();
     expect(fetchingAddresses.has('pk1')).toBe(false);

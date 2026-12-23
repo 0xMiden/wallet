@@ -66,6 +66,59 @@ export async function markWalletStorageUnavailable(
   }
 }
 
+export type ConditionalStorageFailureResult = 'marked' | 'existing' | 'unreadable' | 'aborted';
+
+export async function markWalletStorageUnavailableIfUnset(
+  reason: WalletStorageFailureReason,
+  shouldProceed?: () => boolean
+): Promise<ConditionalStorageFailureResult> {
+  if (pendingFailure) return 'existing';
+  if (shouldProceed && !shouldProceed()) return 'aborted';
+  let inStorageTurn: typeof import('./front/storage').inStorageTurn;
+  let putToStorage: typeof import('./front/storage').putToStorage;
+  let getStorageProvider: typeof import('lib/platform/storage-adapter').getStorageProvider;
+  try {
+    [{ inStorageTurn, putToStorage }, { getStorageProvider }] = await Promise.all([
+      import('./front/storage'),
+      import('lib/platform/storage-adapter')
+    ]);
+  } catch {
+    return 'unreadable';
+  }
+  try {
+    return await inStorageTurn(WALLET_STORAGE_FAILURE_KEY, async () => {
+      if (pendingFailure) return 'existing';
+      if (shouldProceed && !shouldProceed()) return 'aborted';
+      let stored: unknown;
+      try {
+        stored = (await getStorageProvider().get([WALLET_STORAGE_FAILURE_KEY]))[WALLET_STORAGE_FAILURE_KEY];
+      } catch {
+        return 'unreadable';
+      }
+      if (pendingFailure) return 'existing';
+      if (typeof stored === 'string' && stored.length > 0) return 'existing';
+      if (stored !== undefined && stored !== null) return 'unreadable';
+      if (shouldProceed && !shouldProceed()) return 'aborted';
+      const safeReason: WalletStorageFailureReason = isWalletStorageFailureReason(reason) ? reason : 'unknown';
+      const failure = crypto.randomUUID();
+      pendingFailure = failure;
+      notifyWalletStorageChanged();
+      void import('lib/telemetry/storage-recovery-diagnostics')
+        .then(({ reportWalletStorageUnavailable }) => reportWalletStorageUnavailable(safeReason))
+        .catch(() => {});
+      try {
+        await putToStorage(WALLET_STORAGE_FAILURE_KEY, failure);
+        if (pendingFailure === failure) pendingFailure = undefined;
+      } catch {
+        // Even when free space prevents this write, this realm must stop.
+      }
+      return 'marked';
+    });
+  } catch {
+    return 'unreadable';
+  }
+}
+
 export class WalletStorageUnavailableError extends Error {
   constructor(options?: ErrorOptions) {
     super('Wallet storage unavailable', options);
@@ -295,6 +348,7 @@ export async function isStorageStalledNow(): Promise<boolean> {
 
 /** Test-only: restore the module to its initial state. */
 export function resetStorageHealthForTests(): void {
+  pendingFailure = undefined;
   stalled = false;
   mirrored = null;
   mirrorWriting = false;

@@ -1531,7 +1531,7 @@ export const useWalletStore = create<WalletStore>()(
         }
         // A Developer Settings save repointed this realm while the read was out: these are the old
         // node's balances. The metadata it wrote stays, each faucet's own record on any network.
-        if (effectiveNetwork() !== network) {
+        if (effectiveNetwork() !== network || snapshot?.network === 'changed') {
           recordUnlandedRead(false);
           return;
         }
@@ -1539,26 +1539,26 @@ export const useWalletStore = create<WalletStore>()(
           recordUnlandedRead(false);
           return;
         }
-        if (
-          snapshot &&
-          snapshot.accountNonce === undefined &&
-          get().status === WalletStatus.Ready &&
-          get().accounts.some(account => account.publicKey.split('_')[0] === accountAddress.split('_')[0])
-        ) {
-          const { getWalletStorageFailure, markWalletStorageUnavailable } = await import('lib/miden/storage-health');
-          let hasExistingFailure = Boolean(get().storageUnavailable);
-          if (!hasExistingFailure) {
-            try {
-              hasExistingFailure = Boolean(await getWalletStorageFailure());
-            } catch {
-              hasExistingFailure = true;
+        if (snapshot && snapshot.accountNonce === undefined && get().status === WalletStatus.Ready) {
+          const [{ markWalletStorageUnavailableIfUnset }, { sameWalletAccountId }] = await Promise.all([
+            import('lib/miden/storage-health'),
+            import('lib/miden/sdk/helpers')
+          ]);
+          const isEligibleMissingNonce = () =>
+            !get().storageUnavailable &&
+            effectiveNetwork() === network &&
+            get().status === WalletStatus.Ready &&
+            get().accounts.some(account => sameWalletAccountId(account.publicKey, accountAddress));
+          if (isEligibleMissingNonce()) {
+            const outcome = await markWalletStorageUnavailableIfUnset(
+              'balance_snapshot_missing_nonce',
+              isEligibleMissingNonce
+            );
+            if (outcome === 'unreadable') {
+              set({ storageUnavailable: true });
             }
           }
-          if (hasExistingFailure || get().storageUnavailable) {
-            recordUnlandedRead(false);
-            return;
-          }
-          await markWalletStorageUnavailable('balance_snapshot_missing_nonce');
+          recordUnlandedRead(false);
           return;
         }
         set(state => ({
