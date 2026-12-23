@@ -302,6 +302,74 @@ describe('features.encryptedBackup and backup.baseUrl', () => {
   });
 });
 
+describe('features.privateBridge and the privateBridge section', () => {
+  const baseUrl = 'https://private-bridge.example.org';
+  const passthroughId = '0xbd89649957b1359162fe01cbec20b5';
+  const crowd: ConfigValue = [
+    { hours: 1, typical: 0, quiet: 0 },
+    { hours: 6, typical: 25, quiet: 12 },
+    { hours: 72, typical: 25, quiet: 25 }
+  ];
+  const section = (fields: Record<string, ConfigValue> = {}) => ({ baseUrl, passthroughId, crowd, ...fields });
+  const on = (privateBridge: ConfigValue) => doc({ features: { earn: true, privateBridge: true }, privateBridge });
+  const point = (hours: ConfigValue, typical: ConfigValue, quiet: ConfigValue) => ({ hours, typical, quiet });
+
+  it('has no section while the switch is absent or off', () => {
+    const absent = parseBridgeConfig(doc(), 'testnet');
+    expect(absent?.features.privateBridge).toBeUndefined();
+    expect(absent).not.toHaveProperty('privateBridge');
+    const off = parseBridgeConfig(doc({ features: { earn: true, privateBridge: false } }), 'testnet');
+    expect(off?.features.privateBridge).toBe(false);
+    expect(off).not.toHaveProperty('privateBridge');
+  });
+
+  it('reads the section, gives the account ID in lowercase and ignores unknown keys', () => {
+    const id = `0x${passthroughId.slice(2).toUpperCase()}`;
+    const parsed = parseBridgeConfig(on(section({ passthroughId: id, extra: 1 })), 'testnet');
+    expect(parsed?.features.privateBridge).toBe(true);
+    expect(parsed?.privateBridge).toEqual({ baseUrl, passthroughId, crowd });
+  });
+
+  it('accepts a point for each hour', () => {
+    const full = Array.from({ length: 72 }, (_, index) => point(index + 1, index, 0));
+    expect(parseBridgeConfig(on(section({ crowd: full })), 'testnet')?.privateBridge?.crowd).toHaveLength(72);
+  });
+
+  it.each<[string, Record<string, ConfigValue>]>([
+    ['the switch on without a section', { features: { earn: true, privateBridge: true } }],
+    ['a section while the switch is off', { features: { earn: true, privateBridge: false }, privateBridge: section() }],
+    ['a section while the switch is absent', { privateBridge: section() }],
+    ['a nonboolean switch', { features: { earn: true, privateBridge: 'true' }, privateBridge: section() }]
+  ])('rejects %s', (_name, overrides) => {
+    expect(parseBridgeConfig(doc(overrides), 'testnet')).toBeNull();
+  });
+
+  it.each<[string, ConfigValue]>([
+    ['a section list', [section()]],
+    ['no base URL', section({ baseUrl: undefined })],
+    ['an http base URL', section({ baseUrl: 'http://private-bridge.example.org' })],
+    ['a base URL with a trailing slash', section({ baseUrl: `${baseUrl}/` })],
+    ['no passthrough account', section({ passthroughId: undefined })],
+    ['a short passthrough account', section({ passthroughId: '0xbd89' })],
+    ['no crowd', section({ crowd: undefined })],
+    ['a crowd that is not a list', section({ crowd: { 1: point(1, 0, 0) } })],
+    ['one point', section({ crowd: [point(1, 1, 1)] })],
+    ['a point that is not an object', section({ crowd: [point(1, 1, 1), 2] })],
+    ['hour zero', section({ crowd: [point(0, 1, 1), point(2, 1, 1)] })],
+    ['an hour after 72', section({ crowd: [point(1, 1, 1), point(73, 1, 1)] })],
+    ['a part of an hour', section({ crowd: [point(1.5, 1, 1), point(2, 1, 1)] })],
+    ['the same hour two times', section({ crowd: [point(1, 1, 1), point(1, 2, 2)] })],
+    ['descending hours', section({ crowd: [point(2, 1, 1), point(1, 2, 2)] })],
+    ['a negative count', section({ crowd: [point(1, 1, -1), point(2, 1, 1)] })],
+    ['a count in a string', section({ crowd: [point(1, '1', 1), point(2, 1, 1)] })],
+    ['a typical count that goes down', section({ crowd: [point(1, 5, 1), point(2, 4, 1)] })],
+    ['a quiet count that goes down', section({ crowd: [point(1, 5, 2), point(2, 5, 1)] })],
+    ['more on a quiet day than on a typical day', section({ crowd: [point(1, 5, 5), point(2, 5, 6)] })]
+  ])('rejects %s', (_name, value) => {
+    expect(parseBridgeConfig(on(value), 'testnet')).toBeNull();
+  });
+});
+
 describe('features.relayDeposit and the relay section', () => {
   const baseUrl = 'https://relay.example.org';
   const NATIVE = '0x0000000000000000000000000000000000000000';

@@ -19,6 +19,7 @@ import {
   type PerpsConfig,
   type PerpsPlatform,
   type PredictionsConfig,
+  type PrivateBridgeConfig,
   type RelayChainConfig,
   type RelayConfig,
   type SupportedEvmChainConfig
@@ -252,6 +253,14 @@ export function selectPrivateSwapOrdersEnabled(s: BridgeConfigSnapshot): boolean
  */
 export function selectRelayConfig(s: BridgeConfigSnapshot): RelayConfig | null {
   return s.config?.features.relayDeposit === true ? (s.config.relay ?? null) : null;
+}
+
+/**
+ * The private USDCx bridge-out (`privateBridge`). Null while no document is accepted, or while
+ * `features.privateBridge` is not exactly true.
+ */
+export function selectPrivateBridgeConfig(s: BridgeConfigSnapshot): PrivateBridgeConfig | null {
+  return s.config?.features.privateBridge === true ? (s.config.privateBridge ?? null) : null;
 }
 
 export function selectPerpsConfig(s: BridgeConfigSnapshot | null | undefined): PerpsConfig | null {
@@ -513,6 +522,14 @@ export function getPrivateSwapOrdersEnabled(): boolean {
  */
 export function getRelayConfig(): RelayConfig | null {
   return selectRelayConfig(getBridgeConfigSnapshot());
+}
+
+/**
+ * This realm's `selectPrivateBridgeConfig`: null, never a throw, while the private bridge is off. A path that runs
+ * without a user action awaits `initBridgeConfig()` first, since this realm may not have hydrated its snapshot yet.
+ */
+export function getPrivateBridgeConfig(): PrivateBridgeConfig | null {
+  return selectPrivateBridgeConfig(getBridgeConfigSnapshot());
 }
 
 /** This realm's `selectDepositModeConfig`: the default, never a throw, while no document is accepted. */
