@@ -1,6 +1,7 @@
 import Foundation
 import Capacitor
 import UIKit
+import WebKit
 import ObjectiveC.runtime
 
 /// A row of shortcut buttons that iOS shows as the keyboard's own accessory row (the slot the form
@@ -21,18 +22,28 @@ public class AmountKeyboardBarPlugin: CAPPlugin, CAPBridgedPlugin {
     ]
 
     private var replacedImp: IMP?
+    private var installedImp: IMP?
+    private weak var targetWebView: WKWebView?
     private var bar: UIView?
 
     private static let barHeight: CGFloat = 52
-    /// The wallet's text ink (`--color-ink`, #3f3f3f) and the text-action orange (`--ds-accent-tint-ink`, #a84a18).
-    private static let ink = UIColor(red: 0x3f / 255, green: 0x3f / 255, blue: 0x3f / 255, alpha: 1)
+    /// The wallet's text ink (`--ds-ink`: #3f3f3f light, #ffffff dark) and text-action orange (`--ds-accent-tint-ink`: #a84a18 light, #f2a57a dark).
+    private static let ink = UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? .white
+            : UIColor(red: 0x3f / 255, green: 0x3f / 255, blue: 0x3f / 255, alpha: 1)
+    }
     /// The iOS 26 system keyboard's background: light measured from the simulator (#E2E4E8); dark not yet measured.
     private static let keyboardGrey = UIColor { trait in
         trait.userInterfaceStyle == .dark
             ? UIColor(red: 0x2c / 255, green: 0x2c / 255, blue: 0x2e / 255, alpha: 1)
             : UIColor(red: 0xe2 / 255, green: 0xe4 / 255, blue: 0xe8 / 255, alpha: 1)
     }
-    private static let actionInk = UIColor(red: 0xa8 / 255, green: 0x4a / 255, blue: 0x18 / 255, alpha: 1)
+    private static let actionInk = UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 0xf2 / 255, green: 0xa5 / 255, blue: 0x7a / 255, alpha: 1)
+            : UIColor(red: 0xa8 / 255, green: 0x4a / 255, blue: 0x18 / 255, alpha: 1)
+    }
 
     @objc func show(_ call: CAPPluginCall) {
         guard let items = call.getArray("items", JSObject.self), !items.isEmpty else {
@@ -41,11 +52,11 @@ public class AmountKeyboardBarPlugin: CAPPlugin, CAPBridgedPlugin {
         }
         DispatchQueue.main.async {
             let bar = self.makeBar(items)
-            self.bar = bar
-            guard self.install(bar) else {
+            guard self.install() else {
                 call.reject("WKContentView not found", "UNAVAILABLE")
                 return
             }
+            self.bar = bar
             self.reloadInputViews()
             call.resolve()
         }
@@ -86,8 +97,8 @@ public class AmountKeyboardBarPlugin: CAPPlugin, CAPBridgedPlugin {
         stack.translatesAutoresizingMaskIntoConstraints = false
         bar.addSubview(stack)
         NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: bar.leadingAnchor, constant: 6),
-            stack.trailingAnchor.constraint(equalTo: bar.trailingAnchor, constant: -6),
+            stack.leadingAnchor.constraint(equalTo: bar.safeAreaLayoutGuide.leadingAnchor, constant: 6),
+            stack.trailingAnchor.constraint(equalTo: bar.safeAreaLayoutGuide.trailingAnchor, constant: -6),
             stack.topAnchor.constraint(equalTo: bar.topAnchor, constant: 8),
             stack.heightAnchor.constraint(equalToConstant: 36)
         ])
@@ -121,15 +132,27 @@ public class AmountKeyboardBarPlugin: CAPPlugin, CAPBridgedPlugin {
 
     private var contentViewClass: AnyClass? { NSClassFromString("WKContentView") }
 
-    private func install(_ bar: UIView) -> Bool {
+    private func install() -> Bool {
         guard let cls = contentViewClass,
               let method = class_getInstanceMethod(cls, #selector(getter: UIResponder.inputAccessoryView)) else {
             return false
         }
-        // Keep the first implementation we replaced, so a second `show` cannot save our own block.
-        if replacedImp == nil { replacedImp = method_getImplementation(method) }
-        let block: @convention(block) (AnyObject) -> UIView? = { [weak self] _ in self?.bar }
-        method_setImplementation(method, imp_implementationWithBlock(block))
+        targetWebView = bridge?.webView
+        // Reuse the installed block so repeated `show` calls never stack or leak IMP trampolines.
+        if replacedImp != nil { return true }
+        let original = method_getImplementation(method)
+        replacedImp = original
+        let selector = #selector(getter: UIResponder.inputAccessoryView)
+        typealias AccessoryGetter = @convention(c) (AnyObject, Selector) -> UIView?
+        let block: @convention(block) (AnyObject) -> UIView? = { [weak self] receiver in
+            if let self, let webView = self.targetWebView, let view = receiver as? UIView, view.isDescendant(of: webView) {
+                return self.bar
+            }
+            return unsafeBitCast(original, to: AccessoryGetter.self)(receiver, selector)
+        }
+        let imp = imp_implementationWithBlock(block)
+        installedImp = imp
+        method_setImplementation(method, imp)
         return true
     }
 
@@ -140,7 +163,10 @@ public class AmountKeyboardBarPlugin: CAPPlugin, CAPBridgedPlugin {
             return
         }
         method_setImplementation(method, imp)
+        if let installed = installedImp { imp_removeBlock(installed) }
+        installedImp = nil
         replacedImp = nil
+        targetWebView = nil
         bar = nil
     }
 
