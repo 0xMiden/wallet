@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.19.8 (TBD)
+## 1.19.8 (2026-12-23)
 
 - [FIX][all] Defer stale follow-up ID rejection until after help selection on combined command-assistant prompts, expand threat and secret keyword detection across all command ops, and apply NFKC whitespace folding consistently across command-assistant help classifiers (#2761).
 
