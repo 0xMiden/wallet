@@ -228,11 +228,15 @@ export function TokensMetadataProvider({ children }: { children: React.ReactNode
   return <>{children}</>;
 }
 
-export async function setTokensBaseMetadata(toSet: Record<string, AssetMetadata>): Promise<void> {
+export async function setTokensBaseMetadata(
+  toSet: Record<string, AssetMetadata>,
+  shouldProceed?: () => boolean
+): Promise<void> {
   await updateTokensBaseMetadata(
     toSet,
     () => fetchFromStorage<Record<string, AssetMetadata>>(ALL_TOKENS_BASE_METADATA_STORAGE_KEY),
-    metadata => putToStorage(ALL_TOKENS_BASE_METADATA_STORAGE_KEY, metadata)
+    metadata => putToStorage(ALL_TOKENS_BASE_METADATA_STORAGE_KEY, metadata),
+    shouldProceed
   );
 }
 

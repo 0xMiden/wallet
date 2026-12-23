@@ -13,17 +13,27 @@ import { getNativeDisplayMetadataSync } from './native';
 import { ensureTokensMetadataSchema, TOKENS_BASE_METADATA_STORAGE_KEY, updateTokensBaseMetadata } from './storage';
 import { AssetMetadata } from './types';
 
-async function persistTokenMetadata(assetId: string, metadata: AssetMetadata): Promise<void> {
+async function persistTokenMetadata(
+  assetId: string,
+  metadata: AssetMetadata,
+  shouldPersist: () => boolean = () => true
+): Promise<void> {
   await updateTokensBaseMetadata(
     { [assetId]: metadata },
     () => fetchFromStorage<Record<string, AssetMetadata>>(TOKENS_BASE_METADATA_STORAGE_KEY),
-    cached => putToStorage(TOKENS_BASE_METADATA_STORAGE_KEY, cached)
+    cached => putToStorage(TOKENS_BASE_METADATA_STORAGE_KEY, cached),
+    shouldPersist
   );
 }
 
-async function cacheTokenMetadata(assetId: string, metadata: AssetMetadata): Promise<AssetMetadata> {
+async function cacheTokenMetadata(
+  assetId: string,
+  metadata: AssetMetadata,
+  shouldPersist: () => boolean = () => true
+): Promise<AssetMetadata> {
+  if (!shouldPersist()) return metadata;
   try {
-    await persistTokenMetadata(assetId, metadata);
+    await persistTokenMetadata(assetId, metadata, shouldPersist);
   } /* c8 ignore next 2 -- metadata remains usable when persistence is unavailable */ catch {
     // A storage failure must not turn a successful RPC response into a metadata failure.
   }
@@ -31,26 +41,36 @@ async function cacheTokenMetadata(assetId: string, metadata: AssetMetadata): Pro
   return metadata;
 }
 
-export async function fetchTokenMetadata(assetId: string): Promise<AssetMetadata> {
+export async function fetchTokenMetadata(
+  assetId: string,
+  shouldPersist: () => boolean = () => true
+): Promise<AssetMetadata> {
   if (isMidenAsset(assetId)) return getNativeDisplayMetadataSync();
 
   // Check cache before hitting RPC
-  try {
-    // Records of an older shape must not be served. This clears them one time per wallet.
-    await ensureTokensMetadataSchema(fetchFromStorage, putToStorage);
-    const cached = await fetchFromStorage<Record<string, AssetMetadata>>(TOKENS_BASE_METADATA_STORAGE_KEY);
-    if (cached && cached[assetId]) {
-      return cached[assetId];
+  if (shouldPersist()) {
+    try {
+      // Records of an older shape must not be served. This clears them one time per wallet.
+      await ensureTokensMetadataSchema(fetchFromStorage, putToStorage, shouldPersist);
+      if (shouldPersist()) {
+        const cached = await fetchFromStorage<Record<string, AssetMetadata>>(TOKENS_BASE_METADATA_STORAGE_KEY);
+        if (cached && cached[assetId]) {
+          return cached[assetId];
+        }
+      }
+    } /* c8 ignore next 2 -- IndexedDB cache miss, defensive fallback */ catch {
+      // Cache miss - proceed to RPC
     }
-  } /* c8 ignore next 2 -- IndexedDB cache miss, defensive fallback */ catch {
-    // Cache miss - proceed to RPC
   }
 
-  return fetchChainTokenMetadata(assetId);
+  return fetchChainTokenMetadata(assetId, shouldPersist);
 }
 
 /** Reads RPC metadata directly, without display branding or the general token cache. */
-export async function fetchChainTokenMetadata(assetId: string): Promise<AssetMetadata> {
+export async function fetchChainTokenMetadata(
+  assetId: string,
+  shouldPersist: () => boolean = () => true
+): Promise<AssetMetadata> {
   try {
     // Page-side: gate on SDK WASM readiness so the wasm-bindgen `Endpoint`
     // constructor doesn't fire before the SDK chunk has hydrated. Without
@@ -121,10 +141,10 @@ export async function fetchChainTokenMetadata(assetId: string): Promise<AssetMet
           return DEFAULT_TOKEN_METADATA;
         }
         // if the account is private we are assigning it the unknown metadata, as there is no way to fetch the metadata from chain
-        return cacheTokenMetadata(assetId, DEFAULT_TOKEN_METADATA);
+        return cacheTokenMetadata(assetId, DEFAULT_TOKEN_METADATA, shouldPersist);
       }
 
-      return cacheTokenMetadata(assetId, metadata ?? DEFAULT_TOKEN_METADATA);
+      return cacheTokenMetadata(assetId, metadata ?? DEFAULT_TOKEN_METADATA, shouldPersist);
     } finally {
       if (rpcAttempt) {
         void rpcAttempt.then(

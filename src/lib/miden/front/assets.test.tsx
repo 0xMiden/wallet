@@ -154,5 +154,19 @@ describe('front/assets', () => {
 
       expect(mockPutToStorage).toHaveBeenCalled();
     });
+
+    it('skips writing when shouldProceed turns false', async () => {
+      mockFetchFromStorage.mockResolvedValue({ 'existing-asset': { symbol: 'EX', name: 'Existing', decimals: 8 } });
+      mockPutToStorage.mockResolvedValue(undefined);
+      let proceed = true;
+      mockFetchFromStorage.mockImplementationOnce(async () => {
+        proceed = false;
+        return {};
+      });
+
+      await setTokensBaseMetadata({ 'skipped-asset': { symbol: 'SK', name: 'Skip', decimals: 6 } }, () => proceed);
+
+      expect(mockPutToStorage).not.toHaveBeenCalled();
+    });
   });
 });

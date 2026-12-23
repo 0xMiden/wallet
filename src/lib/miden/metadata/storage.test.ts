@@ -153,6 +153,132 @@ describe('ensureTokensMetadataSchema', () => {
     // The old record is gone. The merge read the cache after the clear.
     expect(storage.items.metadata).toEqual({ 'faucet-2': fresh });
   });
+
+  it('skips queued metadata writes when shouldProceed turns false before or during readMetadata', async () => {
+    const { updateTokensBaseMetadata } = loadStorageModule();
+    const storage = memoryStorage({ 'faucet-1': oldShapeRecord });
+    const fresh = { decimals: 8, symbol: 'NEW', name: 'New Token' };
+
+    let releaseBlocker!: () => void;
+    const blocker = updateTokensBaseMetadata(
+      { 'faucet-0': fresh },
+      () => new Promise(resolve => (releaseBlocker = () => resolve(null))),
+      storage.writeMetadata
+    );
+    let proceedQueued = true;
+    const readQueued = jest.fn(storage.readMetadata);
+    const queued = updateTokensBaseMetadata(
+      { 'faucet-2': fresh },
+      readQueued,
+      storage.writeMetadata,
+      () => proceedQueued
+    );
+    proceedQueued = false;
+    releaseBlocker();
+    await Promise.all([blocker, queued]);
+    expect(readQueued).not.toHaveBeenCalled();
+    expect(storage.items.metadata).toEqual({ 'faucet-0': fresh });
+
+    let proceedDuringRead = true;
+    const writeAfterRead = jest.fn(storage.writeMetadata);
+    await updateTokensBaseMetadata(
+      { 'faucet-3': fresh },
+      async () => {
+        proceedDuringRead = false;
+        return storage.items.metadata;
+      },
+      writeAfterRead,
+      () => proceedDuringRead
+    );
+    expect(writeAfterRead).not.toHaveBeenCalled();
+    expect(storage.items.metadata).toEqual({ 'faucet-0': fresh });
+  });
+
+  it('aborts ensureTokensMetadataSchema without caching when all waiters become false, and completes if another waiter is live', async () => {
+    const { ensureTokensMetadataSchema, TOKENS_METADATA_SCHEMA_VERSION } = loadStorageModule();
+    const storage = memoryStorage({ 'faucet-1': oldShapeRecord });
+    let proceed = true;
+    storage.read.mockImplementationOnce(async () => {
+      proceed = false;
+      return null;
+    });
+
+    await ensureTokensMetadataSchema(storage.read, storage.write, () => proceed);
+    expect(storage.write).not.toHaveBeenCalled();
+    expect(storage.items.metadata).toEqual({ 'faucet-1': oldShapeRecord });
+
+    // A later live caller must still run and clear the old-shape cache.
+    await ensureTokensMetadataSchema(storage.read, storage.write, () => true);
+    expect(storage.items.metadata).toEqual({});
+    expect(storage.items.schema).toBe(TOKENS_METADATA_SCHEMA_VERSION);
+
+    // Concurrent live waiter keeps the shared check running even if the first waiter aborts.
+    const sharedStorage = memoryStorage({ 'faucet-1': oldShapeRecord });
+    let firstProceed = true;
+    const sharedModule = loadStorageModule();
+    let releaseRead!: () => void;
+    sharedStorage.read.mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          releaseRead = () => resolve(null);
+        })
+    );
+    const first = sharedModule.ensureTokensMetadataSchema(sharedStorage.read, sharedStorage.write, () => firstProceed);
+    const second = sharedModule.ensureTokensMetadataSchema(sharedStorage.read, sharedStorage.write, () => true);
+    firstProceed = false;
+    releaseRead();
+    await Promise.all([first, second]);
+    expect(sharedStorage.items.metadata).toEqual({});
+    expect(sharedStorage.items.schema).toBe(TOKENS_METADATA_SCHEMA_VERSION);
+  });
+
+  it('clears schemaCheck synchronously on abort so a same-microtask live caller runs a fresh check', async () => {
+    const { ensureTokensMetadataSchema, TOKENS_METADATA_SCHEMA_VERSION } = loadStorageModule();
+    const storage = memoryStorage({ 'faucet-1': oldShapeRecord });
+    let resolveRead!: (value: number | null) => void;
+    const readDeferred = new Promise<number | null>(resolve => {
+      resolveRead = resolve;
+    });
+    storage.read.mockReturnValueOnce(readDeferred);
+    let firstProceed = true;
+    const first = ensureTokensMetadataSchema(storage.read, storage.write, () => firstProceed);
+    firstProceed = false;
+    let second!: Promise<void>;
+    const joinedOnAbortTurn = readDeferred.then(() => {
+      // Fires in the same microtask turn as p-queue resumes from the aborted read, before first's .then runs.
+      second = ensureTokensMetadataSchema(storage.read, storage.write, () => true);
+    });
+    resolveRead(null);
+    await joinedOnAbortTurn;
+    await Promise.all([first, second]);
+    expect(storage.items.metadata).toEqual({});
+    expect(storage.items.schema).toBe(TOKENS_METADATA_SCHEMA_VERSION);
+  });
+
+  it('aborts ensureTokensMetadataSchema before read when guard turns false while queued', async () => {
+    const { ensureTokensMetadataSchema, updateTokensBaseMetadata, TOKENS_METADATA_SCHEMA_VERSION } =
+      loadStorageModule();
+    const storage = memoryStorage({ 'faucet-1': oldShapeRecord });
+    let releaseBlocker!: () => void;
+    const blocker = updateTokensBaseMetadata(
+      { 'faucet-0': { decimals: 6, symbol: 'B', name: 'Blocker' } },
+      () => new Promise(resolve => (releaseBlocker = () => resolve(null))),
+      storage.writeMetadata
+    );
+    let proceed = true;
+    const readSpy = jest.fn(storage.read);
+    const aborted = ensureTokensMetadataSchema(readSpy, storage.write, () => proceed);
+    proceed = false;
+    releaseBlocker();
+    await Promise.all([blocker, aborted]);
+    expect(readSpy).not.toHaveBeenCalled();
+
+    // Subsequent live call must still clear the old-shape cache.
+    await ensureTokensMetadataSchema(readSpy, storage.write, () => true);
+    expect(readSpy).toHaveBeenCalledTimes(1);
+    expect(storage.items.metadata).toEqual({});
+    expect(storage.items.schema).toBe(TOKENS_METADATA_SCHEMA_VERSION);
+  });
 });
 
 describe('the cache key', () => {
