@@ -3934,3 +3934,52 @@ it('exports closed storage failure kind, phase, site, owner, and operation tags 
   expect(wireText()).not.toContain(rawDigest);
   expect(leaksIn(wireText())).toEqual([]);
 });
+
+it('exports closed storageRecoveryCause tag without changing recovery grouping or leaking raw input', async () => {
+  consentOn();
+  _resetStorageRecoveryTelemetryForTest();
+  const rawAccount = 'mtst1aqsjql4cyylvpu2d2cwpxumpvvw5depe';
+  const rawDigest = '0x' + 'ef'.repeat(32);
+  reportWalletStorageRecoveryFailed('account_fetch', false, 'guardian_denied');
+  reportWalletStorageRecoveryFailed('account_verify', true);
+  reportWalletStorageRecoveryFailed('chain_read', false, `${rawAccount}:${rawDigest}` as never);
+  await flushEgress();
+
+  const events = sentryEvents();
+  expect(events).toHaveLength(3);
+  const [deniedEvent, legacyEvent, hostileEvent] = events;
+  if (!deniedEvent || !legacyEvent || !hostileEvent) throw new Error('Expected three Sentry events');
+  expect(objectAt(deniedEvent, 'tags')).toEqual(
+    expect.objectContaining({
+      storage_recovery_stage: 'account_fetch',
+      storage_recovery_has_journal: 'false',
+      storage_recovery_cause: 'guardian_denied'
+    })
+  );
+  expect(objectAt(objectAt(deniedEvent, 'extra'), 'walletDiagnostics')).toEqual(
+    expect.objectContaining({
+      storageRecoveryStage: 'account_fetch',
+      storageRecoveryHasJournal: false,
+      storageRecoveryCause: 'guardian_denied'
+    })
+  );
+  expect(deniedEvent.fingerprint).toEqual(['WalletStorageDiagnostic', 'recovery_failed', 'account_fetch', 'false']);
+
+  expect(objectAt(legacyEvent, 'tags')).not.toHaveProperty('storage_recovery_cause');
+  expect(objectAt(objectAt(legacyEvent, 'extra'), 'walletDiagnostics')).not.toHaveProperty('storageRecoveryCause');
+  expect(legacyEvent.fingerprint).toEqual(['WalletStorageDiagnostic', 'recovery_failed', 'account_verify', 'true']);
+
+  expect(objectAt(hostileEvent, 'tags')).toEqual(
+    expect.objectContaining({
+      storage_recovery_stage: 'chain_read',
+      storage_recovery_has_journal: 'false',
+      storage_recovery_cause: 'unknown'
+    })
+  );
+  expect(hostileEvent.fingerprint).toEqual(['WalletStorageDiagnostic', 'recovery_failed', 'chain_read', 'false']);
+  const eventTexts = events.map(event => JSON.stringify(objectAt(event, 'exception')));
+  expect(eventTexts.every(text => !text.includes('[redacted]'))).toBe(true);
+  expect(wireText()).not.toContain(rawAccount);
+  expect(wireText()).not.toContain(rawDigest);
+  expect(leaksIn(wireText())).toEqual([]);
+});

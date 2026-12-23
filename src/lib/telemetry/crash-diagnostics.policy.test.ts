@@ -85,6 +85,7 @@ import {
   WALLET_STORAGE_FAILURE_PHASES,
   WALLET_STORAGE_FAILURE_REASONS,
   WALLET_STORAGE_FAILURE_SITES,
+  WALLET_STORAGE_RECOVERY_CAUSES,
   WALLET_STORAGE_RECOVERY_STAGES
 } from './storage-recovery-contract';
 import {
@@ -324,7 +325,8 @@ it.each<[string, readonly string[]]>([
   ['storageFailurePhase', WALLET_STORAGE_FAILURE_PHASES],
   ['storageFailureSite', WALLET_STORAGE_FAILURE_SITES],
   ['storageRecoveryStage', WALLET_STORAGE_RECOVERY_STAGES],
-  ['storageRecoveryHasJournal', ['true', 'false']]
+  ['storageRecoveryHasJournal', ['true', 'false']],
+  ['storageRecoveryCause', WALLET_STORAGE_RECOVERY_CAUSES]
 ])('documents the exact closed submit report values for %s', (field, values) => {
   expect(new Set(listedAfter(crashReportPolicy(), field))).toEqual(new Set(values));
 });
@@ -356,6 +358,7 @@ it('sends the closed submit report under names and values the default scrub leav
     'storageFailureSite',
     'storageRecoveryStage',
     'storageRecoveryHasJournal',
+    'storageRecoveryCause',
     ...QUEUE_HIDDEN_BUCKETS,
     ...PROOF_WINDOW_BUCKETS,
     ...SUBMIT_HIDDEN_ANSWERS,
@@ -377,7 +380,8 @@ it('sends the closed submit report under names and values the default scrub leav
     ...WALLET_STORAGE_FAILURE_KINDS,
     ...WALLET_STORAGE_FAILURE_PHASES,
     ...WALLET_STORAGE_FAILURE_SITES,
-    ...WALLET_STORAGE_RECOVERY_STAGES
+    ...WALLET_STORAGE_RECOVERY_STAGES,
+    ...WALLET_STORAGE_RECOVERY_CAUSES
   ];
   expect(sent.filter(text => sensitive.test(text))).toEqual([]);
 });

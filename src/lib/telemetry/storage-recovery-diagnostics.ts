@@ -8,8 +8,10 @@ import {
   isWalletStorageFailurePhase,
   isWalletStorageFailureReason,
   isWalletStorageFailureSite,
+  isWalletStorageRecoveryCause,
   isWalletStorageRecoveryStage,
   type WalletStorageFailureReason,
+  type WalletStorageRecoveryCause,
   type WalletStorageRecoveryStage,
   type WalletStorageUnavailableDetails
 } from './storage-recovery-contract';
@@ -19,16 +21,19 @@ export {
   WALLET_STORAGE_FAILURE_PHASES,
   WALLET_STORAGE_FAILURE_REASONS,
   WALLET_STORAGE_FAILURE_SITES,
+  WALLET_STORAGE_RECOVERY_CAUSES,
   WALLET_STORAGE_RECOVERY_STAGES,
   isWalletStorageFailureKind,
   isWalletStorageFailurePhase,
   isWalletStorageFailureReason,
   isWalletStorageFailureSite,
+  isWalletStorageRecoveryCause,
   isWalletStorageRecoveryStage,
   type WalletStorageFailureKind,
   type WalletStorageFailurePhase,
   type WalletStorageFailureReason,
   type WalletStorageFailureSite,
+  type WalletStorageRecoveryCause,
   type WalletStorageRecoveryStage,
   type WalletStorageUnavailableDetails
 } from './storage-recovery-contract';
@@ -75,20 +80,25 @@ export function reportWalletStorageUnavailable(
 
 export function reportWalletStorageRecoveryFailed(
   stage: WalletStorageRecoveryStage = 'unknown',
-  hasRetainedJournal = false
+  hasRetainedJournal = false,
+  cause?: WalletStorageRecoveryCause
 ): void {
   try {
     const safeStage: WalletStorageRecoveryStage = isWalletStorageRecoveryStage(stage) ? stage : 'unknown';
     const safeHasJournal = hasRetainedJournal === true;
     const key = `recovery:${safeStage}:${safeHasJournal ? 'yes' : 'no'}`;
     if (!limiter.allow(key)) return;
+    const annotation: Record<string, unknown> = {
+      storageRecoveryStage: safeStage,
+      storageRecoveryHasJournal: safeHasJournal
+    };
+    if (cause !== undefined) {
+      annotation.storageRecoveryCause = isWalletStorageRecoveryCause(cause) ? cause : 'unknown';
+    }
     const report = new Error(`Wallet storage recovery failed: ${safeStage}; retained ${safeHasJournal ? 'yes' : 'no'}`);
     report.name = 'WalletStorageDiagnostic';
     report.stack = undefined;
-    annotateCrash(report, {
-      storageRecoveryStage: safeStage,
-      storageRecoveryHasJournal: safeHasJournal
-    });
+    annotateCrash(report, annotation);
     limiter.record(key);
     captureCrash(report, 'manual', { initializeIfNeeded: true, level: 'warning', closedNames: CLOSED_NAMES });
   } catch {

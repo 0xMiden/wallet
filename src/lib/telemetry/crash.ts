@@ -248,6 +248,9 @@ function restoreDiagnostics(event: Record<string, unknown>, reportable: Error, d
     ...(diagnostics.storageRecoveryHasJournal === undefined
       ? {}
       : { storage_recovery_has_journal: String(diagnostics.storageRecoveryHasJournal) }),
+    ...(diagnostics.storageRecoveryCause === undefined
+      ? {}
+      : { storage_recovery_cause: diagnostics.storageRecoveryCause }),
     ...(diagnostics.clientRole === undefined ? {} : { sdk_client_role: diagnostics.clientRole }),
     ...(diagnostics.service === undefined ? {} : { service: diagnostics.service }),
     ...(diagnostics.userErrorId === undefined ? {} : { 'user_error.id': diagnostics.userErrorId }),
