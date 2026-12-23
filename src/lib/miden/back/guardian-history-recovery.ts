@@ -49,6 +49,12 @@ import { currentGuardianWriteGeneration } from '../sync-backoff';
 
 class HistoryInterrupted extends Error {}
 
+const isRecoveryContextReplacedError = (error: unknown) =>
+  error instanceof Error && error.name === 'RecoveryContextReplacedError';
+
+export const HISTORY_DELTA_CONCURRENCY = 6;
+export const HISTORY_WRITE_BATCH_SIZE = 20;
+
 const isOwnOperator = (ownOperators: string[], operator: string) =>
   ownOperators.some(own => sameGuardianEndpoint(own, operator));
 
@@ -326,6 +332,7 @@ export async function hasFailedGuardianHistory(account: WalletAccount): Promise<
 export async function recoverGuardianHistory(account: WalletAccount, context: GuardianHistoryRecoveryContext) {
   const startEndpointEpoch = context.endpointEpoch ?? currentGuardianWriteGeneration();
   const startEndpoints = context.endpointState ?? getEndpointState();
+  const recoveryBound = { generation: context.generation, endpoints: startEndpoints };
   syncHistoryEndpointEpoch();
   const endpointChanged = () =>
     currentGuardianWriteGeneration() !== startEndpointEpoch || !sameEndpointState(startEndpoints, getEndpointState());
@@ -564,6 +571,10 @@ export async function recoverGuardianHistory(account: WalletAccount, context: Gu
           const loaded: { rows?: ITransaction[] } = {};
           let added = 0;
           let commitmentsDecoded = false;
+          let pendingRecords: ITransaction[] = [];
+          let reconciled = false;
+          const pageFullP2ideNotes = new Map<string, Uint8Array>();
+          const pagePartialPublicNoteIds = new Set<string>();
           // Decode local results outside the database transaction and between yield checks, only once the page has a
           // record to match: a page without any would be charged for an abort it has no use for.
           const decodeLocalCommitments = async () => {
@@ -584,97 +595,115 @@ export async function recoverGuardianHistory(account: WalletAccount, context: Gu
               }
             }
           };
-          // A record is saved as soon as it is decoded, ahead of its note imports, so recent history shows while the
-          // rest is still importing. The checkpoint still moves only after every note of the page is imported, and
-          // a replay of an interrupted page finds the saved rows by id and imports the notes again. Resolves true when it
-          // inserted a new row.
-          const saveRecord = async (record: ITransaction) => {
-            await decodeLocalCommitments();
-            loaded.rows ??= await transactions.where('accountId').equals(account.publicKey).toArray();
-            const rows = loaded.rows;
-            return db.transaction('rw', transactions, async () => {
+          // Flush the first record immediately so recent history shows while the rest imports, then batch subsequent
+          // records in bounded transactions. The checkpoint moves only after every note of the page is imported, so a
+          // replay of an interrupted page finds saved rows by id and imports the notes again.
+          const flushRecords = async (reconcile = false) => {
+            if (pendingRecords.length === 0 && !(reconcile && loaded.rows)) return;
+            const batch = pendingRecords;
+            pendingRecords = [];
+            if (batch.length > 0) {
+              await decodeLocalCommitments();
+              loaded.rows ??= await transactions.where('accountId').equals(account.publicKey).toArray();
+            }
+            const batchAdded = await db.transaction('rw', transactions, async () => {
               await Dexie.waitFor(checkCheap());
-              const finalCommitment = record.recovery?.finalCommitment;
-              const matches = (row: ITransaction) => {
-                if (row.recovery && row.recovery.network !== network) return false;
-                if (row.id === record.id) return true;
-                // A backup receipt has no result bytes; it carries the commitment its device read from them.
-                const localCommitment =
-                  row.recovery?.finalCommitment ?? row.finalAccountCommitment ?? commitments.get(row.id);
-                if (finalCommitment && localCommitment) return finalCommitment === localCommitment;
-                const inputMatches = sameNonemptyNotes(row.inputNoteIds, record.inputNoteIds);
-                const outputMatches = sameNonemptyNotes(row.outputNoteIds, record.outputNoteIds);
-                if (row.inputNoteIds?.length && record.inputNoteIds?.length && !inputMatches) return false;
-                if (row.outputNoteIds?.length && record.outputNoteIds?.length && !outputMatches) return false;
-                return (
-                  inputMatches ||
-                  outputMatches ||
-                  (row.type === 'consume' &&
-                    record.type === 'consume' &&
-                    sameNonemptyNotes(row.noteIds, record.noteIds))
-                );
-              };
-              // The snapshot only names the candidate: swap tracking and Cancel write these rows between entries, so
-              // every write below starts from the row as stored now, read inside this transaction.
-              const candidate = rows.find(matches);
-              const stored = await transactions.get(candidate?.id ?? record.id);
-              const match = stored && matches(stored) ? stored : undefined;
-              const slot = candidate ? rows.indexOf(candidate) : -1;
-              if (slot >= 0) {
-                if (match) rows[slot] = match;
-                else rows.splice(slot, 1);
-              } else if (match) {
-                rows.push(match);
-              }
-              if (match) {
-                if (match.recovered) {
-                  if (match.recovery) {
-                    const operators = normalizeHistoryOperators([...match.recovery.operators, operator]);
-                    const recovery = { ...match.recovery, operators };
-                    // A decoded record replaces a partial or older recovery, and a current one whose badge facts
-                    // differ, including the provenance stamp a backup cannot keep.
-                    if (
-                      record.recovery?.completeness === 'decoded' &&
-                      (match.recovery.completeness === 'partial' ||
-                        match.recovery.version < GUARDIAN_HISTORY_VERSION ||
-                        !sameRecoveredBadgeProjection(match, record))
-                    ) {
-                      const upgraded = {
-                        ...withStoredSettlementStamps(record, match),
-                        id: match.id,
-                        recovery: { ...record.recovery, operators }
-                      };
-                      await transactions.put(upgraded);
-                      Object.assign(match, upgraded);
-                    } else {
-                      await transactions.update(match.id, { recovery });
-                      match.recovery = recovery;
-                    }
-                  }
-                } else if (
-                  match.type === 'consume' &&
-                  record.type === 'consume' &&
-                  record.recovery?.completeness === 'decoded'
-                ) {
-                  // A local row keeps its own receipt fields and gains only the retained note links.
-                  const recovery = {
-                    ...record.recovery,
-                    operators: normalizeHistoryOperators([
-                      ...(match.recovery?.operators ?? []),
-                      ...record.recovery.operators
-                    ])
+              const rows = loaded.rows;
+              let inserted = 0;
+              if (rows) {
+                for (const record of batch) {
+                  const finalCommitment = record.recovery?.finalCommitment;
+                  const matches = (row: ITransaction) => {
+                    if (row.recovery && row.recovery.network !== network) return false;
+                    if (row.id === record.id) return true;
+                    // A backup receipt has no result bytes; it carries the commitment its device read from them.
+                    const localCommitment =
+                      row.recovery?.finalCommitment ?? row.finalAccountCommitment ?? commitments.get(row.id);
+                    if (finalCommitment && localCommitment) return finalCommitment === localCommitment;
+                    const inputMatches = sameNonemptyNotes(row.inputNoteIds, record.inputNoteIds);
+                    const outputMatches = sameNonemptyNotes(row.outputNoteIds, record.outputNoteIds);
+                    if (row.inputNoteIds?.length && record.inputNoteIds?.length && !inputMatches) return false;
+                    if (row.outputNoteIds?.length && record.outputNoteIds?.length && !outputMatches) return false;
+                    return (
+                      inputMatches ||
+                      outputMatches ||
+                      (row.type === 'consume' &&
+                        record.type === 'consume' &&
+                        sameNonemptyNotes(row.noteIds, record.noteIds))
+                    );
                   };
-                  match.recovery = recovery;
-                  await transactions.update(match.id, { recovery });
+                  // The snapshot only names the candidate: swap tracking and Cancel write these rows between batches,
+                  // so every write starts from the row as stored now, read inside this transaction.
+                  const candidate = rows.find(matches);
+                  const stored = await transactions.get(candidate?.id ?? record.id);
+                  const match = stored && matches(stored) ? stored : undefined;
+                  const slot = candidate ? rows.indexOf(candidate) : -1;
+                  if (slot >= 0) {
+                    if (match) rows[slot] = match;
+                    else rows.splice(slot, 1);
+                  } else if (match) {
+                    rows.push(match);
+                  }
+                  if (match) {
+                    if (match.recovered) {
+                      if (match.recovery) {
+                        const operators = normalizeHistoryOperators([...match.recovery.operators, operator]);
+                        const recovery = { ...match.recovery, operators };
+                        // A decoded record replaces a partial or older recovery, and a current one whose badge facts
+                        // differ, including the provenance stamp a backup cannot keep.
+                        if (
+                          record.recovery?.completeness === 'decoded' &&
+                          (match.recovery.completeness === 'partial' ||
+                            match.recovery.version < GUARDIAN_HISTORY_VERSION ||
+                            !sameRecoveredBadgeProjection(match, record))
+                        ) {
+                          const upgraded = {
+                            ...withStoredSettlementStamps(record, match),
+                            id: match.id,
+                            recovery: { ...record.recovery, operators }
+                          };
+                          await transactions.put(upgraded);
+                          Object.assign(match, upgraded);
+                        } else {
+                          await transactions.update(match.id, { recovery });
+                          match.recovery = recovery;
+                        }
+                      }
+                    } else if (
+                      match.type === 'consume' &&
+                      record.type === 'consume' &&
+                      record.recovery?.completeness === 'decoded'
+                    ) {
+                      // A local row keeps its own receipt fields and gains only the retained note links.
+                      const recovery = {
+                        ...record.recovery,
+                        operators: normalizeHistoryOperators([
+                          ...(match.recovery?.operators ?? []),
+                          ...record.recovery.operators
+                        ])
+                      };
+                      match.recovery = recovery;
+                      await transactions.update(match.id, { recovery });
+                    }
+                    continue;
+                  }
+                  await transactions.put(record);
+                  rows.push(record);
+                  inserted++;
                 }
-                return false;
               }
-              await transactions.put(record);
-              rows.push(record);
-              return true;
+              if (reconcile && loaded.rows) {
+                // Read inside the writing transaction, so a row another writer changed since the snapshot keeps it.
+                const settled = await transactions.where('accountId').equals(account.publicKey).toArray();
+                for (const row of reconcileRecoveredSwaps(settled)) await transactions.put(row);
+              }
+              return inserted;
             });
+            added += batchAdded;
+            restored += batchAdded;
+            if (reconcile && loaded.rows) reconciled = true;
           };
-          // The next entry's delta is requested while this one's notes import, and no entry further ahead.
+          // Keep up to HISTORY_DELTA_CONCURRENCY delta requests in flight within this page while decoding newest-first.
           const requestDelta = (entry: HistoryEntry) => {
             const request = historyRequest(
               session => guardian.getDelta(guardianAccountId, entry.nonce).then(delta => ({ delta, session })),
@@ -684,55 +713,99 @@ export async function recoverGuardianHistory(account: WalletAccount, context: Gu
             request.catch(() => undefined);
             return request;
           };
-          let upcoming = page.entries[0] ? requestDelta(page.entries[0]) : undefined;
-          for (const [position, entry] of page.entries.entries()) {
-            await check();
-            const answer = await upcoming!;
-            const following = page.entries[position + 1];
-            upcoming = following ? requestDelta(following) : undefined;
-            dataSession = answer.session;
-            // The delta already parsed and mapped inside getDelta, so a summary missing from it is the operator's data.
-            const encoded = answer.delta.deltaPayload?.txSummary?.data;
-            if (typeof encoded !== 'string' || encoded.length === 0)
-              throw new GuardianHistoryDataError('Guardian history delta carries no summary');
-            await checkCheap();
-            const decodeSession = unsupportedHistorySession;
-            decodeScope = cacheScope();
-            const summary = await midenClientProxy.decodeGuardianHistory(encoded).catch(async (error: unknown) => {
-              if (!isPipelineKillLink(error)) throw error;
-              if (await interrupted()) throw error;
-              throw new HistoryDecodeAborted(decodeSession, error);
-            });
-            const record = recoveredHistoryRecord(
-              account.publicKey,
-              canonicalAccountId,
-              network,
-              operator,
-              entry,
-              answer.delta,
-              summary
-            );
-            record.recoveredBadgeNetwork = provenBadgeNetwork() ?? '';
-            // Counted as it is saved, so a page that stops after this row still reports it.
-            if (await saveRecord(record)) {
-              added++;
-              restored++;
+          const prefetched = new Map<number, ReturnType<typeof requestDelta>>();
+          let activeDeltas = 0;
+          let nextPrefetch = 0;
+          let stopPrefetch = false;
+          const fillDeltaWindow = () => {
+            while (!stopPrefetch && nextPrefetch < page.entries.length && activeDeltas < HISTORY_DELTA_CONCURRENCY) {
+              const index = nextPrefetch++;
+              activeDeltas++;
+              const request = requestDelta(page.entries[index]!);
+              prefetched.set(index, request);
+              void request.then(
+                () => {
+                  activeDeltas--;
+                  fillDeltaWindow();
+                },
+                () => {
+                  activeDeltas--;
+                  if (!stopPrefetch) fillDeltaWindow();
+                }
+              );
             }
-            // Import one output per call so each operation releases the WASM lock.
-            for (const note of summary.outputNotes) {
+          };
+          try {
+            for (const [position, entry] of page.entries.entries()) {
+              await check();
+              fillDeltaWindow();
+              const pending = prefetched.get(position)!;
+              prefetched.delete(position);
+              const answer = await pending;
+              dataSession = answer.session;
+              // The delta already parsed and mapped inside getDelta, so a summary missing from it is the operator's data.
+              const encoded = answer.delta.deltaPayload?.txSummary?.data;
+              if (typeof encoded !== 'string' || encoded.length === 0)
+                throw new GuardianHistoryDataError('Guardian history delta carries no summary');
               await checkCheap();
-              await midenClientProxy.importGuardianHistoryP2ideNotes(encoded, account.publicKey, note.id);
-              await checkCheap();
+              const decodeSession = unsupportedHistorySession;
+              decodeScope = cacheScope();
+              const decoded = await midenClientProxy
+                .decodeGuardianHistoryWithP2ideCandidates(encoded, account.publicKey, recoveryBound)
+                .catch(async (error: unknown) => {
+                  if (isRecoveryContextReplacedError(error)) throw new HistoryInterrupted();
+                  if (!isPipelineKillLink(error)) throw error;
+                  if (await interrupted()) throw error;
+                  throw new HistoryDecodeAborted(decodeSession, error);
+                });
+              for (const candidate of decoded.p2ideCandidates.fullNotes) {
+                if (!pageFullP2ideNotes.has(candidate.id)) pageFullP2ideNotes.set(candidate.id, candidate.bytes);
+                pagePartialPublicNoteIds.delete(candidate.id);
+              }
+              for (const noteId of decoded.p2ideCandidates.partialPublicNoteIds) {
+                if (!pageFullP2ideNotes.has(noteId)) pagePartialPublicNoteIds.add(noteId);
+              }
+              const record = recoveredHistoryRecord(
+                account.publicKey,
+                canonicalAccountId,
+                network,
+                operator,
+                entry,
+                answer.delta,
+                decoded.summary
+              );
+              record.recoveredBadgeNetwork = provenBadgeNetwork() ?? '';
+              pendingRecords.push(record);
+              if (position === 0) {
+                await flushRecords(page.entries.length === 1);
+              } else if (pendingRecords.length >= HISTORY_WRITE_BATCH_SIZE) {
+                await flushRecords();
+              }
             }
+          } finally {
+            stopPrefetch = true;
           }
           await checkCheap();
-          if (loaded.rows)
-            await db.transaction('rw', transactions, async () => {
-              await Dexie.waitFor(checkCheap());
-              // Read inside the writing transaction, so a row another writer changed since the snapshot keeps it.
-              const settled = await transactions.where('accountId').equals(account.publicKey).toArray();
-              for (const row of reconcileRecoveredSwaps(settled)) await transactions.put(row);
-            });
+          if (pendingRecords.length > 0 || (!reconciled && loaded.rows)) {
+            await flushRecords(true);
+          }
+          if (pageFullP2ideNotes.size > 0 || pagePartialPublicNoteIds.size > 0) {
+            await checkCheap();
+            await midenClientProxy
+              .importGuardianHistoryP2ideNoteCandidates(
+                {
+                  fullNotes: [...pageFullP2ideNotes.entries()].map(([id, bytes]) => ({ id, bytes })),
+                  partialPublicNoteIds: [...pagePartialPublicNoteIds]
+                },
+                account.publicKey,
+                recoveryBound
+              )
+              .catch((error: unknown) => {
+                if (isRecoveryContextReplacedError(error)) throw new HistoryInterrupted();
+                throw error;
+              });
+            await checkCheap();
+          }
           checkpoint = {
             ...checkpoint,
             cursor: page.nextCursor,

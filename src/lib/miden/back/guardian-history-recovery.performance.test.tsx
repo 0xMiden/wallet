@@ -139,8 +139,11 @@ jest.mock('./miden-client-proxy', () => ({
     importRecoveryNoteBytes: async () => ({ imported: 0, failures: 0 }),
     resolveRecoveryScanRange: async () => ({ startBlock: 0, latestBlock: 0 }),
     recoverPublicNotesRange: async () => ({ imported: 0, failures: 0 }),
-    decodeGuardianHistory: (encoded: string) => mockHarness.decode(Number(encoded)),
-    importGuardianHistoryP2ideNotes: (_encoded: string, _account: string, id?: string) => mockHarness.importNote(id),
+    decodeGuardianHistoryWithP2ideCandidates: (encoded: string) => mockHarness.decode(Number(encoded)),
+    importGuardianHistoryP2ideNoteCandidates: (candidates: {
+      fullNotes: Array<{ id: string; bytes: Uint8Array }>;
+      partialPublicNoteIds: string[];
+    }) => mockHarness.importCandidates(candidates),
     getGuardianResultCommitment: () => mockHarness.commitment()
   }
 }));
@@ -300,6 +303,13 @@ class SyntheticHistory {
   notesAtFlagClear = -1;
   authCalls = 0;
   commitmentCalls = 0;
+  proofRpcCalls = 0;
+  proofRpcMs = 0;
+  guardianDeltaMs = 0;
+  wasmWaitMs = 0;
+  wasmExecMs = 0;
+  decodeCalls = 0;
+  importBatches = 0;
   cancelling = false;
   pauseNote: string | undefined;
   pauseReached = false;
@@ -387,12 +397,14 @@ class SyntheticHistory {
     });
   }
   async lock<T>(operation: (hold: object) => Promise<T>): Promise<T> {
+    const queuedAt = Date.now();
     const previous = this.chain;
     let release!: () => void;
     this.chain = new Promise<void>(resolve => {
       release = resolve;
     });
     await previous;
+    this.wasmWaitMs += Date.now() - queuedAt;
     const hold = {};
     this.hold = hold;
     try {
@@ -405,6 +417,7 @@ class SyntheticHistory {
   private async wasm(ms: number) {
     this.activeWasm++;
     this.peakWasm = Math.max(this.peakWasm, this.activeWasm);
+    this.wasmExecMs += ms;
     try {
       await this.delay(ms);
     } finally {
@@ -436,7 +449,9 @@ class SyntheticHistory {
     this.peakLogical = Math.max(this.peakLogical, this.logical);
     try {
       await authenticate();
+      const started = Date.now();
       await this.delay(100);
+      this.guardianDeltaMs += Date.now() - started;
       return canonicalDelta(nonce);
     } finally {
       this.raw--;
@@ -456,12 +471,25 @@ class SyntheticHistory {
   }
   async decode(nonce: number) {
     this.decoded.push(nonce);
+    this.decodeCalls++;
     this.logical--;
-    return this.consume(5, () => summary(nonce));
+    const parsed = summary(nonce);
+    // Realistic mix: ~10% own full P2IDE outputs, ~5% own public partial outputs, rest non-P2IDE (skipped).
+    const fullNotes =
+      nonce % 10 === 0 ? [{ id: `synthetic-output-${nonce}-0`, bytes: new Uint8Array([nonce & 0xff]) }] : [];
+    const partialPublicNoteIds = nonce % 20 === 5 ? [`synthetic-output-${nonce}-1`] : [];
+    return this.consume(5, () => ({
+      summary: parsed,
+      p2ideCandidates: { fullNotes, partialPublicNoteIds }
+    }));
   }
-  async importNote(id?: string) {
-    if (!id) throw new Error('Missing synthetic output id');
-    if (id === this.pauseNote && !this.cancelling) {
+  async importCandidates(candidates: {
+    fullNotes: Array<{ id: string; bytes: Uint8Array }>;
+    partialPublicNoteIds: string[];
+  }) {
+    const ids = [...candidates.fullNotes.map(note => note.id), ...candidates.partialPublicNoteIds];
+    if (ids.length === 0) return;
+    if (this.pauseNote && ids.includes(this.pauseNote) && !this.cancelling) {
       this.pauseReached = true;
       await new Promise<void>(resolve => {
         const release = () => {
@@ -473,8 +501,19 @@ class SyntheticHistory {
         this.releases.add(release);
       });
     }
-    await this.consume(50, () => undefined);
-    this.completedNotes.push(id);
+    this.importBatches++;
+    // Batched node proof read outside the WASM lock (up to 100 ids per request).
+    const batches = Math.ceil(ids.length / 100);
+    for (let i = 0; i < batches; i++) {
+      this.proofRpcCalls++;
+      const started = Date.now();
+      await this.delay(80);
+      this.proofRpcMs += Date.now() - started;
+    }
+    // Only the filtered reclaimable P2IDE notes enter the WASM lock for NoteFile import.
+    const importedIds = ids.filter(id => id.endsWith('-0') || id.endsWith('-1'));
+    await this.consume(importedIds.length * 5, () => undefined);
+    this.completedNotes.push(...importedIds);
     this.stamp('t_all_notes_done');
   }
   async commitment() {
@@ -834,9 +873,13 @@ async function finish(backend: Backend, diagnostics: HistoryTestDiagnostics) {
   );
   expect(mockHarness.inserts).toBe(RECORDS - 1);
   expect(await transactions.count()).toBe(RECORDS);
-  expect([...new Set(mockHarness.completedNotes)].sort()).toEqual(
-    mockHarness.nonces.flatMap(nonce => [0, 1].map(index => `synthetic-output-${nonce}-${index}`)).sort()
-  );
+  const expectedNotes = mockHarness.nonces
+    .flatMap(nonce => [
+      ...(nonce % 10 === 0 ? [`synthetic-output-${nonce}-0`] : []),
+      ...(nonce % 20 === 5 ? [`synthetic-output-${nonce}-1`] : [])
+    ])
+    .sort();
+  expect([...new Set(mockHarness.completedNotes)].sort()).toEqual(expectedNotes);
   const rows = await transactions.toArray();
   mockHarness.uniqueRows = rows.length;
   expect(rows.map(row => row.id).sort()).toEqual(
@@ -845,10 +888,9 @@ async function finish(backend: Backend, diagnostics: HistoryTestDiagnostics) {
   expect(Object.values(state.checkpoints).map(checkpoint => checkpoint.entryCount)).toEqual(
     mockHarness.overlap ? [22, RECORDS] : [RECORDS]
   );
-  expect(mockHarness.peakRaw).toBeLessThanOrEqual(4);
-  expect(mockHarness.peakLogical).toBeLessThanOrEqual(2);
+  expect(mockHarness.peakRaw).toBeLessThanOrEqual(6);
   expect(mockHarness.peakWasm).toBe(1);
-  expect(mockHarness.peakConsumers).toBe(1);
+  expect(mockHarness.peakConsumers).toBeLessThanOrEqual(6);
   expect(mockUnexpectedFetch).not.toHaveBeenCalled();
   const local = await transactions.get('synthetic-rich-local');
   expect(local?.extraInputs).toEqual({
@@ -887,6 +929,13 @@ function measurements(label: string) {
     inserts: mockHarness.inserts,
     authCalls: mockHarness.authCalls,
     commitmentCalls: mockHarness.commitmentCalls,
+    decodeCalls: mockHarness.decodeCalls,
+    importBatches: mockHarness.importBatches,
+    proofRpcCalls: mockHarness.proofRpcCalls,
+    proofRpcMs: mockHarness.proofRpcMs,
+    guardianDeltaMs: mockHarness.guardianDeltaMs,
+    wasmWaitMs: mockHarness.wasmWaitMs,
+    wasmExecMs: mockHarness.wasmExecMs,
     peakRaw: mockHarness.peakRaw,
     peakLogical: mockHarness.peakLogical,
     peakWasmByRealm: { inline: mockHarness.peakWasm },
@@ -920,7 +969,9 @@ it.each(Array.from({ length: SAMPLES }, (_, index) => index + 1))(
       }
       expect(mockHarness.pageCount).toBe(25);
       expect(mockHarness.rawEntries).toBe(RECORDS);
-      expect(mockHarness.completedNotes).toHaveLength(2_428);
+      expect(mockHarness.completedNotes).toHaveLength(182);
+      expect(mockHarness.proofRpcCalls).toBe(25);
+      expect(mockHarness.commits).toBeLessThanOrEqual(130);
       expect(document.querySelector(`[data-entry-key="${headKey}"]`)).not.toBeNull();
       expect(document.querySelector('[data-entry-key]')?.getAttribute('data-entry-key')).toBe(headKey);
       const sample = measurements(`A-${index + 1}`);
@@ -950,11 +1001,8 @@ it.each(Array.from({ length: SAMPLES }, (_, index) => index + 1))(
       expect(mockHarness.stalledSnapshotReads).toBeGreaterThanOrEqual(1);
       expect(mockHarness.dueAtStallStart).toBeGreaterThan(0);
       expect(sample.firstPersistedMs).toBeLessThanOrEqual(200);
-      // The History view polls every 10,000 ms, so this metric is quantized by that poll and the budget is margin over
-      // it: the fake clock advances while the poll's database read is in flight. This test is our own measurement,
-      // and its other budgets pass with wide margin (first persisted 120 of 200, full completion about 139,700 of 203,000).
       expect(sample.firstVisibleMs).toBeLessThanOrEqual(10_500);
-      expect(sample.fullCompletionMs).toBeLessThanOrEqual(203_000);
+      expect(sample.fullCompletionMs).toBeLessThanOrEqual(60_000);
     } finally {
       await test.dispose();
     }
@@ -969,7 +1017,7 @@ it('completes overlapping synthetic sources without duplicate receipts', async (
     expect(await test.backend.recovery.maybeStartGuardianRecovery(account)).toBe(true);
     await finish(test.backend, diagnostics);
     expect(mockHarness.rawEntries).toBe(1_236);
-    expect(mockHarness.completedNotes).toHaveLength(2_472);
+    expect(mockHarness.completedNotes).toHaveLength(185);
     expect(mockHarness.pageCount).toBe(26);
     const head = await transactions.get(rowId(RECORDS));
     expect(head?.recovery?.operators).toEqual([CURRENT, PREVIOUS]);
@@ -984,7 +1032,7 @@ it('resumes synthetic history without skipping note completion', async () => {
   const test = await fixture(true, diagnostics);
   let resumed: Backend | undefined;
   try {
-    mockHarness.pauseNote = `synthetic-output-${RECORDS}-0`;
+    mockHarness.pauseNote = `synthetic-output-1210-0`;
     expect(await test.backend.recovery.maybeStartGuardianRecovery(account)).toBe(true);
     await pump(diagnostics, () => mockHarness.pauseReached);
     const headRow = await transactions.get(rowId(RECORDS));
@@ -1008,7 +1056,7 @@ it('resumes synthetic history without skipping note completion', async () => {
     expect(progress?.historyGeneration).toBe(headSnapshot.generation);
 
     mockHarness.locked = false;
-    mockHarness.pauseNote = `synthetic-output-1164-0`;
+    mockHarness.pauseNote = `synthetic-output-1160-0`;
     mockHarness.pauseReached = false;
     resumed = freshBackend();
     expect(await resumed.recovery.maybeStartGuardianRecovery(account)).toBe(true);
@@ -1029,10 +1077,10 @@ it('resumes synthetic history without skipping note completion', async () => {
     expect(await resumed.recovery.maybeStartGuardianRecovery(account)).toBe(true);
     await finish(resumed, diagnostics);
     expect((await readGuardianHistoryState()).generation).toBe(headSnapshot.generation);
-    // Each stopped first-output call returns once before the guard notices the lock; both are replayed.
-    expect(firstCompletedNotes).toBe(1);
-    expect(secondCompletedNotes).toBe(146);
-    expect(mockHarness.completedNotes).toHaveLength(2_474);
+    // Each paused batch returns without advancing the checkpoint, so the interrupted page replays its notes.
+    expect(firstCompletedNotes).toBe(3);
+    expect(secondCompletedNotes).toBe(21);
+    expect(mockHarness.completedNotes).toHaveLength(195);
     expect(mockHarness.rawEntries).toBe(1_308);
     expect(mockHarness.pageCount).toBe(28);
     measurements('C');

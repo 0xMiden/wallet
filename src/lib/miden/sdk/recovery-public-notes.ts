@@ -13,11 +13,23 @@
 // inside the call, so there is no client to retire (the same rule as the
 // native-asset fee catches and `lookUpBlock`).
 
-import { Address, Endpoint, type InputNote, type Note, NoteFile, NoteType, RpcClient } from '@miden-sdk/miden-sdk/lazy';
+import {
+  Address,
+  Endpoint,
+  InputNote,
+  Note,
+  NoteFile,
+  NoteId,
+  type NoteInclusionProof,
+  NoteScript,
+  NoteType,
+  RpcClient
+} from '@miden-sdk/miden-sdk/lazy';
 
 import { getEffectiveRpcUrl } from 'lib/miden-chain/effective-endpoints';
 import { withRpcTimeout } from 'lib/miden-chain/rpc-timeout';
 
+import type { GuardianHistoryP2ideCandidates } from './guardian-history';
 import { walletAccountIdToSdk } from './helpers';
 import { type AccountFelts, mayEverConsume } from '../helpers';
 
@@ -324,4 +336,106 @@ export async function readRecoverablePublicNotes(
     saturated: false,
     nextNoteOffset
   };
+}
+
+/**
+ * Fetch inclusion proofs for recovered full P2IDE output notes and bodies+proofs for partial public output notes
+ * in batched `getNotesById` requests outside the WASM client lock.
+ */
+export async function readGuardianHistoryP2ideNoteFiles(
+  candidates: GuardianHistoryP2ideCandidates,
+  accountId: string
+): Promise<Uint8Array[]> {
+  if (candidates.fullNotes.length === 0 && candidates.partialPublicNoteIds.length === 0) return [];
+  const owner = walletAccountIdToSdk(accountId).toString();
+  const p2ideRoot = NoteScript.p2ide().root().toHex();
+  const isOwnP2ide = (note: Note) =>
+    note.recipient().script().root().toHex() === p2ideRoot && note.metadata().sender().toString() === owner;
+
+  const fullById = new Map<string, Note>();
+  const requiredPartialIds = new Set<string>();
+  const proofsById = new Map<string, NoteInclusionProof>();
+  const partialInputNotesById = new Map<string, InputNote>();
+
+  try {
+    for (const candidate of candidates.fullNotes) {
+      const note = Note.deserialize(candidate.bytes);
+      const id = String(note.id());
+      if (fullById.has(id) || !isOwnP2ide(note)) {
+        note.free?.();
+        continue;
+      }
+      fullById.set(id, note);
+    }
+    for (const id of candidates.partialPublicNoteIds) {
+      if (!fullById.has(id)) requiredPartialIds.add(id);
+    }
+    const allIds = [...fullById.keys(), ...requiredPartialIds];
+    if (allIds.length === 0) return [];
+
+    const rpc = new RpcClient(new Endpoint(getEffectiveRpcUrl()));
+    for (let start = 0; start < allIds.length; start += FETCH_BATCH_SIZE) {
+      const chunkStrings = allIds.slice(start, start + FETCH_BATCH_SIZE);
+      const hasPartial = chunkStrings.some(id => requiredPartialIds.has(id));
+      // Read string ids before `getNotesById` moves the NoteId handles into Rust.
+      const noteIds = chunkStrings.map(id => NoteId.fromHex(id));
+      let fetchedNotes;
+      try {
+        fetchedNotes = await withRpcTimeout(() => rpc.getNotesById(noteIds), 'recoveryGuardianHistoryNotes', {
+          retries: 0
+        });
+      } catch (error) {
+        if (hasPartial) throw error;
+        console.warn('[GuardianRecovery] History P2IDE proof lookup failed; importing as Expected:', error);
+        continue;
+      }
+      for (const fetched of fetchedNotes) {
+        const id = String(fetched.noteId);
+        if (fullById.has(id) && fetched.inclusionProof && !proofsById.has(id)) {
+          proofsById.set(id, fetched.inclusionProof);
+        }
+        if (requiredPartialIds.has(id) && !partialInputNotesById.has(id)) {
+          const inputNote = fetched.asInputNote();
+          if (inputNote) partialInputNotesById.set(id, inputNote);
+        }
+      }
+    }
+
+    for (const id of requiredPartialIds) {
+      if (!partialInputNotesById.has(id)) {
+        throw new Error('Public output note is missing from the node');
+      }
+    }
+
+    const noteFiles: Uint8Array[] = [];
+    for (const [id, note] of [...fullById.entries()]) {
+      fullById.delete(id);
+      const proof = proofsById.get(id);
+      proofsById.delete(id);
+      const inputNote = proof ? InputNote.authenticated(note, proof) : InputNote.unauthenticated(note);
+      const noteFile = NoteFile.fromInputNote(inputNote);
+      try {
+        noteFiles.push(noteFile.serialize());
+      } finally {
+        noteFile.free?.();
+      }
+    }
+    for (const [id, inputNote] of [...partialInputNotesById.entries()]) {
+      partialInputNotesById.delete(id);
+      if (!isOwnP2ide(inputNote.note())) {
+        inputNote.free?.();
+        continue;
+      }
+      const noteFile = NoteFile.fromInputNote(inputNote);
+      try {
+        noteFiles.push(noteFile.serialize());
+      } finally {
+        noteFile.free?.();
+      }
+    }
+    return noteFiles;
+  } finally {
+    for (const note of fullById.values()) note.free?.();
+    for (const inputNote of partialInputNotesById.values()) inputNote.free?.();
+  }
 }

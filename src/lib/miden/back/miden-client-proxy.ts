@@ -60,7 +60,11 @@ import type {
 } from 'lib/miden/sdk/miden-client-interface';
 import type { PswapLineageDto } from 'lib/miden/sdk/pswap-lineage';
 import { reducePswapLineage } from 'lib/miden/sdk/pswap-lineage';
-import { readRecoverablePublicNotes, resolveRecoveryScanRange } from 'lib/miden/sdk/recovery-public-notes';
+import {
+  readGuardianHistoryP2ideNoteFiles,
+  readRecoverablePublicNotes,
+  resolveRecoveryScanRange
+} from 'lib/miden/sdk/recovery-public-notes';
 import { markErrorBeforeSubmit, markLockEvictedError } from 'lib/miden/sdk/sdk-error-code';
 import {
   fetchPublicAccountStateB64,
@@ -176,7 +180,12 @@ import {
   GuardianHistoryFeeLookupError,
   GuardianHistoryFeeUnavailableError
 } from '../guardian/history-errors';
-import { guardianSummarySchema } from '../sdk/guardian-history';
+import {
+  decodeGuardianSummaryWithCandidates,
+  guardianSummarySchema,
+  type DecodedGuardianHistory,
+  type GuardianHistoryP2ideCandidates
+} from '../sdk/guardian-history';
 import type { SdkRecoveryStore } from '../sdk/store-name';
 import { buildSignCallbackError, type SignCallbackReason } from '../transaction/sign-callback';
 import type { NoteType } from '../types';
@@ -2374,6 +2383,53 @@ export const midenClientProxy = {
     await this.call('importGuardianHistoryP2ideNotes', [encoded, accountId, noteId], {
       deadlineMs: NOTE_RECOVERY_CHUNK_DEADLINE_MS
     });
+  },
+
+  /**
+   * Decode a Guardian history summary and collect P2IDE candidates in one pass. Runs lock-free in the service worker
+   * when the wallet client lives offscreen; inline builds keep the client lock so traps retire that shared client.
+   */
+  async decodeGuardianHistoryWithP2ideCandidates(
+    encoded: string,
+    accountId: string,
+    expected?: RecoveryBoundContext
+  ): Promise<DecodedGuardianHistory> {
+    if (!USE_OFFSCREEN_CLIENT || !isOffscreenAvailable()) {
+      return withWasmClientLock(async hold => {
+        await prepareRecoveryRead();
+        const bound = bindRecoveryContext(await readGuardianHistoryGeneration(), expected);
+        const decoded = await decodeGuardianSummaryWithCandidates(encoded, accountId, hold);
+        assertRecoveryContext(bound, await readGuardianHistoryGeneration());
+        return decoded;
+      });
+    }
+    await prepareRecoveryRead();
+    const bound = bindRecoveryContext(await readGuardianHistoryGeneration(), expected);
+    const decoded = await decodeGuardianSummaryWithCandidates(encoded, accountId);
+    assertRecoveryContext(bound, await readGuardianHistoryGeneration());
+    return decoded;
+  },
+
+  /**
+   * Fetch proofs and partial public bodies for recovered P2IDE candidates outside the WASM client lock, then import
+   * the serialized NoteFiles in bounded batches under the lock.
+   */
+  async importGuardianHistoryP2ideNoteCandidates(
+    candidates: GuardianHistoryP2ideCandidates,
+    accountId: string,
+    expected?: RecoveryBoundContext
+  ): Promise<void> {
+    if (candidates.fullNotes.length === 0 && candidates.partialPublicNoteIds.length === 0) return;
+    await prepareRecoveryRead();
+    const bound = bindRecoveryContext(await readGuardianHistoryGeneration(), expected);
+    const noteFiles = await readGuardianHistoryP2ideNoteFiles(candidates, accountId);
+    assertRecoveryContext(bound, await readGuardianHistoryGeneration());
+    const batchSize = 50;
+    for (let start = 0; start < noteFiles.length; start += batchSize) {
+      const batch = noteFiles.slice(start, start + batchSize);
+      const imports = await this.importRecoveryNoteFiles(batch, bound);
+      if (imports.failures > 0) throw new Error('Could not import a recovered P2IDE note');
+    }
   },
 
   async getGuardianResultCommitment(bytes: Uint8Array): Promise<string> {

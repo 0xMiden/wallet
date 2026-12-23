@@ -16,7 +16,7 @@ import {
 } from 'lib/miden-chain/native-asset';
 import { b64ToU8 } from 'lib/shared/helpers';
 
-import { getBech32AddressFromAccountId } from './helpers';
+import { getBech32AddressFromAccountId, walletAccountIdToSdk } from './helpers';
 import { retireWasmClientForCaughtTrap, type WasmLockHold } from './miden-client';
 import { isWasmClientPoisonedError } from './wasm-client-poison';
 import {
@@ -48,6 +48,14 @@ export const guardianSummarySchema = z.object({
 });
 export type GuardianSummary = z.infer<typeof guardianSummarySchema>;
 export type GuardianHistoryNote = z.infer<typeof noteSchema>;
+export interface GuardianHistoryP2ideCandidates {
+  fullNotes: Array<{ id: string; bytes: Uint8Array }>;
+  partialPublicNoteIds: string[];
+}
+export interface DecodedGuardianHistory {
+  summary: GuardianSummary;
+  p2ideCandidates: GuardianHistoryP2ideCandidates;
+}
 
 function paymentDetails(note: Note): Pick<GuardianHistoryNote, 'recipient' | 'reclaimHeight'> {
   const recipient = note.recipient();
@@ -113,16 +121,16 @@ function swapDetails(note: Note): GuardianHistoryNote['swap'] {
   return undefined;
 }
 
-function retiredOnTrap(cause: unknown, hold: WasmLockHold): boolean {
+function retiredOnTrap(cause: unknown, hold: WasmLockHold | undefined): boolean {
   const trapped = cause instanceof WebAssembly.RuntimeError;
-  if (trapped) retireWasmClientForCaughtTrap(hold, cause);
+  if (trapped && hold) retireWasmClientForCaughtTrap(hold, cause);
   return trapped;
 }
 
 // An eviction is a fault of the module, not a verdict on the operator's bytes, so it passes through. A trap on those
-// bytes is the operator's: the decoding hold caught it, so no realm listener sees it and the hold retires the client
-// the trap aborted before the bytes are charged like any other failure.
-function summaryDataError(message: string, cause: unknown, hold: WasmLockHold): unknown {
+// bytes is the operator's: when a hold is present it retires the client before the bytes are charged; on a lock-free
+// realm with no client inside the call there is nothing to retire.
+function summaryDataError(message: string, cause: unknown, hold: WasmLockHold | undefined): unknown {
   if (isWasmClientPoisonedError(cause)) return cause;
   retiredOnTrap(cause, hold);
   return new GuardianHistoryDataError(message, { cause });
@@ -147,6 +155,24 @@ function fullNote(note: Note): GuardianHistoryNote {
 
 // Call only while the SDK lock is held in the client realm.
 export async function decodeGuardianSummary(encoded: string, hold: WasmLockHold): Promise<GuardianSummary> {
+  return (await decodeSummaryInternal(encoded, hold)).summary;
+}
+
+// Decodes a summary and collects reclaimable P2IDE candidates in one pass. Pass `hold` when sharing a realm with
+// MidenClient so traps retire that client; omit it only in an isolated lock-free realm (extension service worker).
+export async function decodeGuardianSummaryWithCandidates(
+  encoded: string,
+  accountId: string,
+  hold?: WasmLockHold
+): Promise<DecodedGuardianHistory> {
+  return decodeSummaryInternal(encoded, hold, accountId);
+}
+
+async function decodeSummaryInternal(
+  encoded: string,
+  hold: WasmLockHold | undefined,
+  expectedAccountId?: string
+): Promise<DecodedGuardianHistory> {
   // Every realm's dispatch reaches this with whatever it was handed, so the contract does not rest on the caller's check.
   if (typeof encoded !== 'string' || encoded.length === 0)
     throw new GuardianHistoryDataError('Guardian summary is missing');
@@ -175,36 +201,68 @@ export async function decodeGuardianSummary(encoded: string, hold: WasmLockHold)
   // The summary lives in the instance a trap aborted, so a trapped walk does not free it.
   let trapped = false;
   try {
+    const accountId = summary.accountDelta().id().toString();
+    const owner = expectedAccountId !== undefined ? walletAccountIdToSdk(expectedAccountId).toString() : undefined;
+    if (owner !== undefined && accountId !== owner) {
+      throw new GuardianHistoryDataError('Guardian summary account does not match');
+    }
     // A past summary has no fee rate of its own.
     const { feeNote, userNotes } = splitExecutedOutputNotes(summary, 'recorded');
     const feeAsset = feeNote?.assets()?.fungibleAssets()[0];
+    const p2ideRoot = owner !== undefined ? NoteScript.p2ide().root().toHex() : undefined;
+    const fullNotes: GuardianHistoryP2ideCandidates['fullNotes'] = [];
+    const partialPublicNoteIds: string[] = [];
+    const outputNotes: GuardianHistoryNote[] = [];
+    for (const output of userNotes) {
+      const full = output.intoFull();
+      if (full) {
+        const noteInfo = fullNote(full);
+        outputNotes.push(noteInfo);
+        if (
+          owner !== undefined &&
+          full.recipient().script().root().toHex() === p2ideRoot &&
+          full.metadata().sender().toString() === owner
+        ) {
+          fullNotes.push({ id: noteInfo.id, bytes: full.serialize() });
+        }
+        continue;
+      }
+      const id = output.id().toString();
+      const senderSdk = output.metadata().sender();
+      const senderId = owner !== undefined ? senderSdk.toString() : undefined;
+      const noteType = output.metadata().noteType();
+      outputNotes.push({
+        id,
+        assets: (output.assets()?.fungibleAssets() ?? []).map(asset => ({
+          faucetId: getBech32AddressFromAccountId(asset.faucetId()),
+          amount: asset.amount().toString()
+        })),
+        sender: getBech32AddressFromAccountId(senderSdk),
+        visibility: noteType === NoteType.Public ? 'public' : 'private'
+      });
+      if (owner !== undefined && noteType === NoteType.Public && senderId === owner) {
+        partialPublicNoteIds.push(id);
+      }
+    }
     return {
-      accountId: summary.accountDelta().id().toString(),
-      inputNotes: summary
-        .inputNotes()
-        .notes()
-        .map(input => fullNote(input.note())),
-      outputNotes: userNotes.map(output => {
-        const full = output.intoFull();
-        if (full) return fullNote(full);
-        return {
-          id: output.id().toString(),
-          assets: (output.assets()?.fungibleAssets() ?? []).map(asset => ({
-            faucetId: getBech32AddressFromAccountId(asset.faucetId()),
-            amount: asset.amount().toString()
-          })),
-          sender: getBech32AddressFromAccountId(output.metadata().sender()),
-          visibility: output.metadata().noteType() === NoteType.Public ? 'public' : 'private'
-        };
-      }),
-      fee: feeAsset
-        ? {
-            faucetId: getBech32AddressFromAccountId(feeAsset.faucetId()),
-            amount: feeAsset.amount().toString()
-          }
-        : undefined
+      summary: {
+        accountId,
+        inputNotes: summary
+          .inputNotes()
+          .notes()
+          .map(input => fullNote(input.note())),
+        outputNotes,
+        fee: feeAsset
+          ? {
+              faucetId: getBech32AddressFromAccountId(feeAsset.faucetId()),
+              amount: feeAsset.amount().toString()
+            }
+          : undefined
+      },
+      p2ideCandidates: { fullNotes, partialPublicNoteIds }
     };
   } catch (cause) {
+    if (cause instanceof GuardianHistoryDataError) throw cause;
     trapped = cause instanceof WebAssembly.RuntimeError;
     throw summaryDataError('Guardian summary notes do not decode', cause, hold);
   } finally {

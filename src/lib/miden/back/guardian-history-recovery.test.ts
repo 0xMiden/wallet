@@ -108,8 +108,8 @@ jest.mock('lib/miden/sdk/helpers', () => ({
 }));
 jest.mock('./miden-client-proxy', () => ({
   midenClientProxy: {
-    decodeGuardianHistory: jest.fn(),
-    importGuardianHistoryP2ideNotes: jest.fn(async () => undefined),
+    decodeGuardianHistoryWithP2ideCandidates: jest.fn(),
+    importGuardianHistoryP2ideNoteCandidates: jest.fn(async () => undefined),
     getGuardianResultCommitment: jest.fn()
   }
 }));
@@ -175,10 +175,13 @@ beforeEach(async () => {
   source('https://one', [{ entries: [entry(2)], nextCursor: 'next' }, { entries: [entry(1)] }]);
   source('https://two', [{ entries: [entry(2), entry(3)] }]);
   shouldYield.mockResolvedValue(null);
-  jest.mocked(midenClientProxy.decodeGuardianHistory).mockImplementation(async encoded => ({
-    accountId: 'account',
-    inputNotes: [],
-    outputNotes: [{ id: `note-${encoded}`, visibility: 'public', assets: [{ faucetId: 'asset', amount: '7' }] }]
+  jest.mocked(midenClientProxy.decodeGuardianHistoryWithP2ideCandidates).mockImplementation(async encoded => ({
+    summary: {
+      accountId: 'account',
+      inputNotes: [],
+      outputNotes: [{ id: `note-${encoded}`, visibility: 'public', assets: [{ faucetId: 'asset', amount: '7' }] }]
+    },
+    p2ideCandidates: { fullNotes: [], partialPublicNoteIds: [`note-${encoded}`] }
   }));
   jest.mocked(midenClientProxy.getGuardianResultCommitment).mockResolvedValue('commitment-2');
 });
@@ -208,11 +211,17 @@ it('stores an empty badge provenance stamp when the recovery endpoints are not p
 
 it('imports sent P2IDE notes before completing a history page', async () => {
   await run();
-  expect(midenClientProxy.importGuardianHistoryP2ideNotes).toHaveBeenCalledWith('2', account.publicKey, 'note-2');
+  expect(midenClientProxy.importGuardianHistoryP2ideNoteCandidates).toHaveBeenCalledWith(
+    { fullNotes: [], partialPublicNoteIds: ['note-2'] },
+    account.publicKey,
+    expect.objectContaining({ generation: await storedGeneration() })
+  );
 });
 
 it('keeps a failed note import pending and retries the history page', async () => {
-  jest.mocked(midenClientProxy.importGuardianHistoryP2ideNotes).mockRejectedValueOnce(new Error('note import failed'));
+  jest
+    .mocked(midenClientProxy.importGuardianHistoryP2ideNoteCandidates)
+    .mockRejectedValueOnce(new Error('note import failed'));
   const result = await run();
   expect(result.sourceFailures).toBeGreaterThan(0);
   expect(await operatorCheckpoint('https://one')).toMatchObject({ failure: 'network' });
@@ -263,9 +272,10 @@ it('keeps a restored backup receipt of a transaction with no notes, and adds no 
       metadata: { proposal: { proposalType: 'update_procedure_threshold' } }
     }));
   }
-  jest
-    .mocked(midenClientProxy.decodeGuardianHistory)
-    .mockImplementation(async () => ({ accountId: 'account', inputNotes: [], outputNotes: [] }));
+  jest.mocked(midenClientProxy.decodeGuardianHistoryWithP2ideCandidates).mockImplementation(async () => ({
+    summary: { accountId: 'account', inputNotes: [], outputNotes: [] },
+    p2ideCandidates: { fullNotes: [], partialPublicNoteIds: [] }
+  }));
 
   await run();
   const rows = await transactions.toArray();
@@ -308,12 +318,15 @@ it('gives a matched local consume only the retained recovery data, across a vers
     }
   };
   serveConsumes();
-  jest.mocked(midenClientProxy.decodeGuardianHistory).mockImplementation(async encoded => ({
-    accountId: 'account',
-    inputNotes: [
-      { id: `in-${encoded}`, visibility: 'public', sender: 'sender', assets: [{ faucetId: 'asset', amount: '7' }] }
-    ],
-    outputNotes: []
+  jest.mocked(midenClientProxy.decodeGuardianHistoryWithP2ideCandidates).mockImplementation(async encoded => ({
+    summary: {
+      accountId: 'account',
+      inputNotes: [
+        { id: `in-${encoded}`, visibility: 'public', sender: 'sender', assets: [{ faucetId: 'asset', amount: '7' }] }
+      ],
+      outputNotes: []
+    },
+    p2ideCandidates: { fullNotes: [], partialPublicNoteIds: [] }
   }));
   await run();
   const first = await transactions.get('local-consume');
@@ -852,9 +865,9 @@ function startRun(context: Partial<Parameters<typeof recoverGuardianHistory>[1]>
   return { state, events, done };
 }
 
-it('publishes the page head while its first output import is pending', async () => {
+it('publishes the page head while its batched P2IDE import is pending', async () => {
   fakeTimers();
-  const firstImport = held();
+  const batchImport = held();
   const completedNotes: string[] = [];
   const checkpoints: Array<{ completed: boolean; notes: string[] }> = [];
   const actualSave =
@@ -863,18 +876,24 @@ it('publishes the page head while its first output import is pending', async () 
     ).saveGuardianHistoryCheckpoint;
   source('https://one', [{ entries: [entry(3), entry(2)] }]);
   source('https://two', []);
-  jest.mocked(midenClientProxy.decodeGuardianHistory).mockImplementation(async encoded => ({
-    accountId: account.publicKey,
-    inputNotes: [],
-    outputNotes: [0, 1].map(index => ({
-      id: `note-${encoded}-${index}`,
-      visibility: 'public',
-      assets: [{ faucetId: 'asset', amount: '7' }]
-    }))
+  jest.mocked(midenClientProxy.decodeGuardianHistoryWithP2ideCandidates).mockImplementation(async encoded => ({
+    summary: {
+      accountId: account.publicKey,
+      inputNotes: [],
+      outputNotes: [0, 1].map(index => ({
+        id: `note-${encoded}-${index}`,
+        visibility: 'public',
+        assets: [{ faucetId: 'asset', amount: '7' }]
+      }))
+    },
+    p2ideCandidates: {
+      fullNotes: [],
+      partialPublicNoteIds: [0, 1].map(index => `note-${encoded}-${index}`)
+    }
   }));
-  jest.mocked(midenClientProxy.importGuardianHistoryP2ideNotes).mockImplementation(async (_encoded, _account, id) => {
-    if (id === 'note-3-0') await firstImport.promise;
-    if (id) completedNotes.push(id);
+  jest.mocked(midenClientProxy.importGuardianHistoryP2ideNoteCandidates).mockImplementation(async candidates => {
+    await batchImport.promise;
+    completedNotes.push(...candidates.partialPublicNoteIds);
   });
   jest.mocked(saveGuardianHistoryCheckpoint).mockImplementation(async (generation, checkpoint, shouldPersist) => {
     checkpoints.push({ completed: checkpoint.completed, notes: [...completedNotes] });
@@ -882,7 +901,7 @@ it('publishes the page head while its first output import is pending', async () 
   });
   const pass = startRun();
   try {
-    await until(() => jest.mocked(midenClientProxy.importGuardianHistoryP2ideNotes).mock.calls.length === 1);
+    await until(() => jest.mocked(midenClientProxy.importGuardianHistoryP2ideNoteCandidates).mock.calls.length === 1);
     const headRow = (await transactions.toArray()).find(row => row.recovery?.nonce === 3);
     expect(headRow).toBeDefined();
     expect(headRow).toMatchObject({
@@ -891,14 +910,12 @@ it('publishes the page head while its first output import is pending', async () 
       restoredFromBackup: true,
       recovery: { nonce: 3, finalCommitment: 'commitment-3' }
     });
-    expect(await transactions.count()).toBe(1);
-    expect((await transactions.toArray()).some(row => row.recovery?.nonce === 2)).toBe(false);
     expect((await operatorCheckpoint('https://one'))?.cursor).toBeUndefined();
     expect((await operatorCheckpoint('https://one'))?.completed).not.toBe(true);
     expect(pass.state.resolved).toBe(false);
     expect(completedNotes).toEqual([]);
 
-    firstImport.release();
+    batchImport.release();
     await until(() => pass.state.resolved);
     expect(completedNotes).toEqual(['note-3-0', 'note-3-1', 'note-2-0', 'note-2-1']);
     expect(
@@ -907,24 +924,22 @@ it('publishes the page head while its first output import is pending', async () 
     expect((await operatorCheckpoint('https://one'))?.completed).toBe(true);
     expect(await transactions.count()).toBe(2);
   } finally {
-    firstImport.release();
+    batchImport.release();
     try {
       await until(() => pass.state.resolved);
       await pass.done;
     } finally {
       jest.mocked(saveGuardianHistoryCheckpoint).mockImplementation(actualSave);
-      jest.mocked(midenClientProxy.importGuardianHistoryP2ideNotes).mockImplementation(async () => undefined);
+      jest.mocked(midenClientProxy.importGuardianHistoryP2ideNoteCandidates).mockImplementation(async () => undefined);
       jest.useRealTimers();
     }
   }
 });
 
-it('prefetches only the next delta while current note work is pending', async () => {
+it('batches P2IDE note imports once per page after decoding entries newest-first', async () => {
   fakeTimers();
-  const firstImport = held();
-  const secondImport = held();
+  const batchImport = held();
   const requestedNonces: number[] = [];
-  const answeredNonces: number[] = [];
   const completedNotes: string[] = [];
   const consumed: string[] = [];
   const client = source('https://one', [{ entries: [entry(3), entry(2), entry(1)] }]);
@@ -932,68 +947,63 @@ it('prefetches only the next delta while current note work is pending', async ()
   jest.spyOn(client, 'getDelta').mockImplementation(async (_account, nonce) => {
     requestedNonces.push(nonce);
     await Promise.resolve();
-    answeredNonces.push(nonce);
     return delta(nonce);
   });
-  jest.mocked(midenClientProxy.decodeGuardianHistory).mockImplementation(async encoded => {
+  jest.mocked(midenClientProxy.decodeGuardianHistoryWithP2ideCandidates).mockImplementation(async encoded => {
     consumed.push(encoded);
     return {
-      accountId: account.publicKey,
-      inputNotes: [],
-      outputNotes: [{ id: `note-${encoded}`, visibility: 'public', assets: [] }]
+      summary: {
+        accountId: account.publicKey,
+        inputNotes: [],
+        outputNotes: [{ id: `note-${encoded}`, visibility: 'public', assets: [] }]
+      },
+      p2ideCandidates: { fullNotes: [], partialPublicNoteIds: [`note-${encoded}`] }
     };
   });
-  jest.mocked(midenClientProxy.importGuardianHistoryP2ideNotes).mockImplementation(async (encoded, _account, id) => {
-    if (encoded === '3') await firstImport.promise;
-    if (encoded === '2') await secondImport.promise;
-    if (id) completedNotes.push(id);
+  jest.mocked(midenClientProxy.importGuardianHistoryP2ideNoteCandidates).mockImplementation(async candidates => {
+    await batchImport.promise;
+    completedNotes.push(...candidates.partialPublicNoteIds);
   });
   const pass = startRun();
   try {
-    await until(() => jest.mocked(midenClientProxy.importGuardianHistoryP2ideNotes).mock.calls.length === 1);
-    expect(requestedNonces).toEqual([3, 2]);
-    expect(answeredNonces).toEqual([3, 2]);
-    expect(consumed).toEqual(['3']);
-    expect(completedNotes).toEqual([]);
-    expect((await transactions.toArray()).map(row => row.recovery?.nonce)).toEqual([3]);
-
-    firstImport.release();
-    await until(() => jest.mocked(midenClientProxy.importGuardianHistoryP2ideNotes).mock.calls.length === 2);
+    await until(() => jest.mocked(midenClientProxy.importGuardianHistoryP2ideNoteCandidates).mock.calls.length === 1);
     expect(requestedNonces).toEqual([3, 2, 1]);
-    expect(answeredNonces).toEqual([3, 2, 1]);
-    expect(consumed).toEqual(['3', '2']);
-    expect(completedNotes).toEqual(['note-3']);
-    expect((await transactions.toArray()).some(row => row.recovery?.nonce === 1)).toBe(false);
+    expect(consumed).toEqual(['3', '2', '1']);
+    expect(completedNotes).toEqual([]);
     expect((await operatorCheckpoint('https://one'))?.completed).not.toBe(true);
 
-    secondImport.release();
+    batchImport.release();
     await until(() => pass.state.resolved);
-    expect(consumed).toEqual(['3', '2', '1']);
     expect(completedNotes).toEqual(['note-3', 'note-2', 'note-1']);
     expect(await transactions.count()).toBe(3);
     expect((await operatorCheckpoint('https://one'))?.completed).toBe(true);
   } finally {
-    firstImport.release();
-    secondImport.release();
+    batchImport.release();
     try {
       await until(() => pass.state.resolved);
       await pass.done;
     } finally {
-      jest.mocked(midenClientProxy.importGuardianHistoryP2ideNotes).mockImplementation(async () => undefined);
+      jest.mocked(midenClientProxy.importGuardianHistoryP2ideNoteCandidates).mockImplementation(async () => undefined);
       jest.useRealTimers();
     }
   }
 });
 
 function twoOutputsPerEntry() {
-  jest.mocked(midenClientProxy.decodeGuardianHistory).mockImplementation(async encoded => ({
-    accountId: account.publicKey,
-    inputNotes: [],
-    outputNotes: [0, 1].map(index => ({
-      id: `note-${encoded}-${index}`,
-      visibility: 'public',
-      assets: [{ faucetId: 'asset', amount: '7' }]
-    }))
+  jest.mocked(midenClientProxy.decodeGuardianHistoryWithP2ideCandidates).mockImplementation(async encoded => ({
+    summary: {
+      accountId: account.publicKey,
+      inputNotes: [],
+      outputNotes: [0, 1].map(index => ({
+        id: `note-${encoded}-${index}`,
+        visibility: 'public',
+        assets: [{ faucetId: 'asset', amount: '7' }]
+      }))
+    },
+    p2ideCandidates: {
+      fullNotes: [],
+      partialPublicNoteIds: [0, 1].map(index => `note-${encoded}-${index}`)
+    }
   }));
 }
 
@@ -1003,17 +1013,17 @@ it('replays a page whose row was saved before an interrupted note import without
   source('https://one', [{ entries: [entry(3), entry(2)] }]);
   source('https://two', []);
   twoOutputsPerEntry();
-  jest.mocked(midenClientProxy.importGuardianHistoryP2ideNotes).mockImplementation(async (_encoded, _account, id) => {
-    if (crash && id === 'note-3-0') {
+  jest.mocked(midenClientProxy.importGuardianHistoryP2ideNoteCandidates).mockImplementation(async candidates => {
+    if (crash) {
       shouldYield.mockResolvedValue('wallet locked');
       return;
     }
-    if (id) imported.push(id);
+    imported.push(...candidates.partialPublicNoteIds);
   });
   try {
     const first = await run();
     expect(first.deferred).toBe(true);
-    expect((await transactions.toArray()).map(row => row.recovery?.nonce)).toEqual([3]);
+    expect((await transactions.toArray()).map(row => row.recovery?.nonce).sort()).toEqual([2, 3]);
     expect(imported).toEqual([]);
     expect((await operatorCheckpoint('https://one'))?.completed).not.toBe(true);
     expect((await operatorCheckpoint('https://one'))?.cursor).toBeUndefined();
@@ -1030,7 +1040,7 @@ it('replays a page whose row was saved before an interrupted note import without
     expect(new Set(rows.map(row => row.id)).size).toBe(2);
     expect((await operatorCheckpoint('https://one'))?.completed).toBe(true);
   } finally {
-    jest.mocked(midenClientProxy.importGuardianHistoryP2ideNotes).mockImplementation(async () => undefined);
+    jest.mocked(midenClientProxy.importGuardianHistoryP2ideNoteCandidates).mockImplementation(async () => undefined);
   }
 });
 
@@ -1056,8 +1066,8 @@ it('still yields in the middle of an entry through the per-check guard', async (
   source('https://one', [{ entries: [entry(3), entry(2)] }]);
   source('https://two', []);
   twoOutputsPerEntry();
-  jest.mocked(midenClientProxy.importGuardianHistoryP2ideNotes).mockImplementation(async (_encoded, _account, id) => {
-    if (id === 'note-3-0') cheap.mockResolvedValue('wallet locked');
+  jest.mocked(midenClientProxy.importGuardianHistoryP2ideNoteCandidates).mockImplementation(async () => {
+    cheap.mockResolvedValue('wallet locked');
   });
   try {
     const result = await recoverGuardianHistory(account, {
@@ -1067,9 +1077,9 @@ it('still yields in the middle of an entry through the per-check guard', async (
       generation: await storedGeneration()
     });
     expect(result.deferred).toBe(true);
-    expect(jest.mocked(midenClientProxy.importGuardianHistoryP2ideNotes)).toHaveBeenCalledTimes(1);
+    expect(jest.mocked(midenClientProxy.importGuardianHistoryP2ideNoteCandidates)).toHaveBeenCalledTimes(1);
   } finally {
-    jest.mocked(midenClientProxy.importGuardianHistoryP2ideNotes).mockImplementation(async () => undefined);
+    jest.mocked(midenClientProxy.importGuardianHistoryP2ideNoteCandidates).mockImplementation(async () => undefined);
   }
 });
 
@@ -1129,11 +1139,11 @@ it('rewrites the live history record on the refresh interval while a decode wait
   const decoded = held();
   try {
     source('https://one', [{ entries: [entry(4)] }]);
-    const decode = jest.mocked(midenClientProxy.decodeGuardianHistory);
+    const decode = jest.mocked(midenClientProxy.decodeGuardianHistoryWithP2ideCandidates);
     const decodeSummary = decode.getMockImplementation()!;
-    decode.mockImplementation(async encoded => {
+    decode.mockImplementation(async (encoded, accountId, bound) => {
       await decoded.promise;
-      return decodeSummary(encoded);
+      return decodeSummary(encoded, accountId, bound);
     });
     const pass = startRun();
     await until(() => decode.mock.calls.length > 0);
@@ -1424,24 +1434,28 @@ const failDecodeOf = (
   encoded: string,
   error: Error = new GuardianHistoryDataError('Guardian summary does not deserialize')
 ) => {
-  const decode = jest.mocked(midenClientProxy.decodeGuardianHistory).getMockImplementation();
+  const decode = jest.mocked(midenClientProxy.decodeGuardianHistoryWithP2ideCandidates).getMockImplementation();
   if (!decode) throw new Error('Missing decode implementation');
-  jest.mocked(midenClientProxy.decodeGuardianHistory).mockImplementation(async value => {
-    if (value === encoded) throw error;
-    return decode(value);
-  });
+  jest
+    .mocked(midenClientProxy.decodeGuardianHistoryWithP2ideCandidates)
+    .mockImplementation(async (value, accountId, bound) => {
+      if (value === encoded) throw error;
+      return decode(value, accountId, bound);
+    });
 };
 
 /** As failDecodeOf, but every decode of that entry rejects with a fresh `make()`, after running `first` on the first. */
 const abortDecodeOf = (encoded: string, make: () => Error, first: () => void) => {
-  const decode = jest.mocked(midenClientProxy.decodeGuardianHistory).getMockImplementation();
+  const decode = jest.mocked(midenClientProxy.decodeGuardianHistoryWithP2ideCandidates).getMockImplementation();
   if (!decode) throw new Error('Missing decode implementation');
   let calls = 0;
-  jest.mocked(midenClientProxy.decodeGuardianHistory).mockImplementation(async value => {
-    if (value !== encoded) return decode(value);
-    if (calls++ === 0) first();
-    throw make();
-  });
+  jest
+    .mocked(midenClientProxy.decodeGuardianHistoryWithP2ideCandidates)
+    .mockImplementation(async (value, accountId, bound) => {
+      if (value !== encoded) return decode(value, accountId, bound);
+      if (calls++ === 0) first();
+      throw make();
+    });
 };
 
 const aborts: Array<[string, () => Error]> = [
@@ -1450,7 +1464,9 @@ const aborts: Array<[string, () => Error]> = [
   ['a terminated client', () => new Error('Client terminated')]
 ];
 const decodesOf = (value: string) =>
-  jest.mocked(midenClientProxy.decodeGuardianHistory).mock.calls.filter(([encoded]) => encoded === value).length;
+  jest
+    .mocked(midenClientProxy.decodeGuardianHistoryWithP2ideCandidates)
+    .mock.calls.filter(([encoded]) => encoded === value).length;
 
 it('counts a summary that fails its decode as invalid data once per session, up to the cap', async () => {
   const client = source('https://two', []);
@@ -1863,7 +1879,9 @@ it.each<[string, DeltaObject]>([
     forgetUnsupportedHistorySources();
     expect(await run()).toEqual({ deferred: false, sourceFailures: 1, restored: 2, failed: true, deferredSources: 0 });
     expect(await twoCheckpoint()).toMatchObject({ failure: 'invalid-data', invalidDataPasses: 3, terminal: true });
-    const decoded = jest.mocked(midenClientProxy.decodeGuardianHistory).mock.calls.map(([value]) => value);
+    const decoded = jest
+      .mocked(midenClientProxy.decodeGuardianHistoryWithP2ideCandidates)
+      .mock.calls.map(([value]) => value);
     expect(decoded).toEqual(['2', '1']);
   }
 );
@@ -2286,31 +2304,34 @@ it('upgrades existing decoded rows and links a payback imported before its swap'
     metadata: { proposal: { proposalType: nonce === 3 ? 'consume_notes' : 'swap' } }
   }));
   source('https://two', []);
-  jest.mocked(midenClientProxy.decodeGuardianHistory).mockImplementation(async encoded => ({
-    accountId: 'account',
-    inputNotes:
-      encoded === '3'
-        ? [
-            {
-              id: 'payback',
-              visibility: 'public',
-              recipient: 'account',
-              assets: [{ faucetId: 'ieth', amount: '30' }],
-              swap: { orderId: '42' }
-            }
-          ]
-        : [],
-    outputNotes:
-      encoded === '2'
-        ? [
-            {
-              id: 'order',
-              visibility: 'public',
-              assets: [{ faucetId: 'miden', amount: '70' }],
-              swap: { orderId: '42', requestedAsset: { faucetId: 'ieth', amount: '30' } }
-            }
-          ]
-        : []
+  jest.mocked(midenClientProxy.decodeGuardianHistoryWithP2ideCandidates).mockImplementation(async encoded => ({
+    summary: {
+      accountId: 'account',
+      inputNotes:
+        encoded === '3'
+          ? [
+              {
+                id: 'payback',
+                visibility: 'public',
+                recipient: 'account',
+                assets: [{ faucetId: 'ieth', amount: '30' }],
+                swap: { orderId: '42' }
+              }
+            ]
+          : [],
+      outputNotes:
+        encoded === '2'
+          ? [
+              {
+                id: 'order',
+                visibility: 'public',
+                assets: [{ faucetId: 'miden', amount: '70' }],
+                swap: { orderId: '42', requestedAsset: { faucetId: 'ieth', amount: '30' } }
+              }
+            ]
+          : []
+    },
+    p2ideCandidates: { fullNotes: [], partialPublicNoteIds: [] }
   }));
   await run();
   const rows = await transactions.toArray();
@@ -2339,10 +2360,13 @@ function serveOrderHistory(reclaimNonce?: number) {
     assets: [{ faucetId: 'miden', amount: '70' }],
     swap: { orderId: '42', requestedAsset: { faucetId: 'ieth', amount: '30' } }
   };
-  jest.mocked(midenClientProxy.decodeGuardianHistory).mockImplementation(async encoded => ({
-    accountId: 'account',
-    inputNotes: encoded === String(reclaimNonce) ? [orderNote] : [],
-    outputNotes: encoded === '2' ? [orderNote] : []
+  jest.mocked(midenClientProxy.decodeGuardianHistoryWithP2ideCandidates).mockImplementation(async encoded => ({
+    summary: {
+      accountId: 'account',
+      inputNotes: encoded === String(reclaimNonce) ? [orderNote] : [],
+      outputNotes: encoded === '2' ? [orderNote] : []
+    },
+    p2ideCandidates: { fullNotes: [], partialPublicNoteIds: [] }
   }));
 }
 
@@ -2498,22 +2522,20 @@ it('writes a recovered row from the row as stored, not from the page snapshot, w
   await transactions.put({ ...order, recovery: { ...order.recovery, version: GUARDIAN_HISTORY_VERSION - 1 } });
   await clearGuardianHistoryCheckpoints();
   serveOrderHistory(3);
-  const decodeOrder = jest.mocked(midenClientProxy.decodeGuardianHistory).getMockImplementation();
+  const decodeOrder = jest.mocked(midenClientProxy.decodeGuardianHistoryWithP2ideCandidates).getMockImplementation();
   if (!decodeOrder) throw new Error('Missing order decode');
   const recoveredTip = { noteId: 'remainder-1', depth: 1, remainingOffered: 24n };
-  // The reclaim is the page's first entry, so its save reads the snapshot; these writes land after it.
-  jest.mocked(midenClientProxy.decodeGuardianHistory).mockImplementation(async encoded => {
-    if (encoded === '2') await transactions.update(order.id, { 'extraInputs.recoveredTip': recoveredTip });
-    return decodeOrder(encoded);
-  });
-  jest.mocked(midenClientProxy.importGuardianHistoryP2ideNotes).mockImplementation(async () => {
-    await transactions.update(reclaim.id, { 'extraInputs.destinationAddress': 'keep' });
-  });
-  try {
-    await run();
-  } finally {
-    jest.mocked(midenClientProxy.importGuardianHistoryP2ideNotes).mockImplementation(async () => undefined);
-  }
+  // The reclaim is the page's first entry, so its save reads the snapshot; these writes land before the final flush.
+  jest
+    .mocked(midenClientProxy.decodeGuardianHistoryWithP2ideCandidates)
+    .mockImplementation(async (encoded, accountId, bound) => {
+      if (encoded === '2') {
+        await transactions.update(order.id, { 'extraInputs.recoveredTip': recoveredTip });
+        await transactions.update(reclaim.id, { 'extraInputs.destinationAddress': 'keep' });
+      }
+      return decodeOrder(encoded, accountId, bound);
+    });
+  await run();
 
   const upgraded = await transactions.get(order.id);
   expect(upgraded?.recovery?.version).toBe(GUARDIAN_HISTORY_VERSION);
@@ -2527,9 +2549,12 @@ it('writes a recovered row from the row as stored, not from the page snapshot, w
 it('counts a saved row in the restored total when a later entry of its page stops recovery', async () => {
   source('https://one', [{ entries: [entry(3), entry(2)] }]);
   source('https://two', []);
-  jest.mocked(midenClientProxy.decodeGuardianHistory).mockImplementation(async encoded => {
+  jest.mocked(midenClientProxy.decodeGuardianHistoryWithP2ideCandidates).mockImplementation(async encoded => {
     if (encoded === '2') throw new GuardianHistoryFeeUnavailableError();
-    return { accountId: 'account', inputNotes: [], outputNotes: [] };
+    return {
+      summary: { accountId: 'account', inputNotes: [], outputNotes: [] },
+      p2ideCandidates: { fullNotes: [], partialPublicNoteIds: [] }
+    };
   });
   const result = await run();
   expect(result.failed).toBe(true);
@@ -2541,8 +2566,14 @@ it('counts a saved row in the restored total when a later entry of its page stop
 it('counts a saved row in the restored total when a lock after its save defers the page', async () => {
   source('https://one', [{ entries: [entry(3), entry(2)] }]);
   source('https://two', []);
-  jest.mocked(midenClientProxy.importGuardianHistoryP2ideNotes).mockImplementationOnce(async () => {
-    shouldYield.mockResolvedValue('wallet locked');
+  jest.mocked(midenClientProxy.decodeGuardianHistoryWithP2ideCandidates).mockImplementation(async encoded => {
+    if (encoded === '2') {
+      shouldYield.mockResolvedValue('wallet locked');
+    }
+    return {
+      summary: { accountId: 'account', inputNotes: [], outputNotes: [] },
+      p2ideCandidates: { fullNotes: [], partialPublicNoteIds: [] }
+    };
   });
   const result = await run();
   expect(result.deferred).toBe(true);
@@ -2551,7 +2582,9 @@ it('counts a saved row in the restored total when a lock after its save defers t
 });
 
 it('stops recovery and retains the failure when fee metadata is unavailable', async () => {
-  jest.mocked(midenClientProxy.decodeGuardianHistory).mockRejectedValueOnce(new GuardianHistoryFeeUnavailableError());
+  jest
+    .mocked(midenClientProxy.decodeGuardianHistoryWithP2ideCandidates)
+    .mockRejectedValueOnce(new GuardianHistoryFeeUnavailableError());
   expect((await run()).sourceFailures).toBe(1);
   const checkpoint = Object.values((await readGuardianHistoryState()).checkpoints).find(
     value => value.operator === 'https://one'
@@ -2566,7 +2599,7 @@ it('stops recovery and retains the failure when fee metadata is unavailable', as
 });
 
 it('defers a fee-unavailable stop whose decode was interrupted', async () => {
-  jest.mocked(midenClientProxy.decodeGuardianHistory).mockImplementationOnce(async () => {
+  jest.mocked(midenClientProxy.decodeGuardianHistoryWithP2ideCandidates).mockImplementationOnce(async () => {
     shouldYield.mockResolvedValue('wallet locked');
     throw new GuardianHistoryFeeUnavailableError();
   });
@@ -2575,7 +2608,7 @@ it('defers a fee-unavailable stop whose decode was interrupted', async () => {
 });
 
 it('files a fee-unavailable stop against the node read before its decode', async () => {
-  jest.mocked(midenClientProxy.decodeGuardianHistory).mockImplementationOnce(async () => {
+  jest.mocked(midenClientProxy.decodeGuardianHistoryWithP2ideCandidates).mockImplementationOnce(async () => {
     mockFeeScope = 'rpc-b|testnet';
     throw new GuardianHistoryFeeUnavailableError();
   });
@@ -2599,7 +2632,9 @@ const refuseSavesOf = (failure: GuardianHistoryCheckpoint['failure']) => {
 it('defers a fee-unavailable stop whose checkpoint save is refused', async () => {
   const save = refuseSavesOf('fee-metadata');
   try {
-    jest.mocked(midenClientProxy.decodeGuardianHistory).mockRejectedValueOnce(new GuardianHistoryFeeUnavailableError());
+    jest
+      .mocked(midenClientProxy.decodeGuardianHistoryWithP2ideCandidates)
+      .mockRejectedValueOnce(new GuardianHistoryFeeUnavailableError());
     expect((await run()).deferred).toBe(true);
   } finally {
     save.mockRestore();
@@ -2774,7 +2809,9 @@ it('keeps a failed fee lookup a source failure for an operator the account used'
 });
 
 it('asks for the fee again once the wallet points at another node', async () => {
-  jest.mocked(midenClientProxy.decodeGuardianHistory).mockRejectedValueOnce(new GuardianHistoryFeeUnavailableError());
+  jest
+    .mocked(midenClientProxy.decodeGuardianHistoryWithP2ideCandidates)
+    .mockRejectedValueOnce(new GuardianHistoryFeeUnavailableError());
   expect((await run()).failed).toBe(true);
   expect(await hasFailedGuardianHistory(account)).toBe(true);
   expect(await terminalGuardianHistoryGeneration(account)).toBe((await readGuardianHistoryState()).generation);
@@ -2835,7 +2872,7 @@ const saveOlderVersionCheckpoint = (operator: string, fields: Partial<GuardianHi
 
 it('starts fresh over a checkpoint of another history version, so a fee failure saves one the stop matches', async () => {
   await saveOlderVersionCheckpoint('https://one', { failure: 'fee-metadata', feeScope: 'rpc-a|testnet' });
-  const decode = jest.mocked(midenClientProxy.decodeGuardianHistory);
+  const decode = jest.mocked(midenClientProxy.decodeGuardianHistoryWithP2ideCandidates);
   decode.mockRejectedValueOnce(new GuardianHistoryFeeUnavailableError());
   try {
     expect((await run()).failed).toBe(true);
@@ -3213,5 +3250,206 @@ describe('endpoint override reloads', () => {
     const result = await run();
     expect(result).toEqual({ deferred: true, sourceFailures: 0, restored: 0, deferredSources: 0 });
     expect(await operatorCheckpoint('https://one')).toBeUndefined();
+  });
+});
+
+describe('throughput batching and concurrency (#2752)', () => {
+  it('bounds concurrent getDelta requests to 6 while decoding newest-first', async () => {
+    fakeTimers();
+    const entries = Array.from({ length: 15 }, (_, i) => entry(15 - i));
+    const client = source('https://one', [{ entries }]);
+    source('https://two', []);
+    let inFlight = 0;
+    let peak = 0;
+    const decoded: string[] = [];
+    const resolvers = new Map<number, () => void>();
+    jest.spyOn(client, 'getDelta').mockImplementation(async (_account, nonce) => {
+      inFlight++;
+      peak = Math.max(peak, inFlight);
+      try {
+        await new Promise<void>(resolve => {
+          resolvers.set(nonce, resolve);
+        });
+        return delta(nonce);
+      } finally {
+        inFlight--;
+      }
+    });
+    jest.mocked(midenClientProxy.decodeGuardianHistoryWithP2ideCandidates).mockImplementation(async encoded => {
+      decoded.push(encoded);
+      return {
+        summary: { accountId: 'account', inputNotes: [], outputNotes: [] },
+        p2ideCandidates: { fullNotes: [], partialPublicNoteIds: [] }
+      };
+    });
+    const pass = startRun();
+    try {
+      await until(() => resolvers.size === 6);
+      expect(peak).toBe(6);
+      expect([...resolvers.keys()]).toEqual([15, 14, 13, 12, 11, 10]);
+      // Complete nonce 10 first: nonce 15 is still pending, so decode must wait for 15.
+      resolvers.get(10)!();
+      await until(() => resolvers.has(9));
+      expect(decoded).toEqual([]);
+      expect(peak).toBeLessThanOrEqual(6);
+      while (decoded.length < 15 || !pass.state.resolved) {
+        for (const [nonce, resolve] of [...resolvers.entries()]) {
+          resolvers.delete(nonce);
+          resolve();
+        }
+        await jest.advanceTimersByTimeAsync(0);
+        if (pass.state.resolved) break;
+      }
+      expect(decoded).toEqual(entries.map(item => String(item.nonce)));
+      expect(peak).toBeLessThanOrEqual(6);
+      expect(pass.state.result?.sourceFailures).toBe(0);
+    } finally {
+      for (const resolve of resolvers.values()) resolve();
+      await until(() => pass.state.resolved);
+      jest.useRealTimers();
+    }
+  });
+
+  it('cancels prefetched getDelta work cleanly without unhandled rejections on yield', async () => {
+    const entries = Array.from({ length: 10 }, (_, i) => entry(10 - i));
+    const client = source('https://one', [{ entries }]);
+    source('https://two', []);
+    jest.spyOn(client, 'getDelta').mockImplementation(async (_account, nonce) => {
+      if (nonce === 10) {
+        shouldYield.mockResolvedValue('wallet locked');
+        throw new GuardianHttpError(503, 'Unavailable', 'network');
+      }
+      throw new GuardianHttpError(503, 'Unavailable', 'network');
+    });
+    const result = await run();
+    expect(result.deferred).toBe(true);
+    expect(await operatorCheckpoint('https://one')).toBeUndefined();
+  });
+
+  it('attributes failed getDelta session accurately when an earlier entry succeeds in a later session', async () => {
+    const client = source('https://two', [{ entries: [entry(3), entry(2)] }]);
+    let releaseThree!: () => void;
+    jest.spyOn(client, 'getDelta').mockImplementation(async (_account, nonce) => {
+      if (nonce === 3) {
+        await new Promise<void>(resolve => {
+          releaseThree = resolve;
+        });
+        return delta(3);
+      }
+      // Nonce 2 fails in the session before forgetUnsupportedHistorySources.
+      forgetUnsupportedHistorySources();
+      releaseThree();
+      throw new GuardianHttpError(404, 'Not Found', '');
+    });
+    const result = await run();
+    expect(result.deferredSources).toBe(1);
+    // Because nonce 2 failed in session 0 (not session 1), it must not be cached in session 1's skip set.
+    createClient.mockClear();
+    source('https://two', [{ entries: [entry(3), entry(2)] }]);
+    const second = await run();
+    expect(second.deferredSources).toBe(0);
+    expect(createClient.mock.calls.map(call => call[1])).toContain('https://two');
+  });
+
+  it('deduplicates page P2IDE candidates with full notes overriding partial ids', async () => {
+    source('https://one', [{ entries: [entry(3), entry(2)] }]);
+    source('https://two', []);
+    jest.mocked(midenClientProxy.decodeGuardianHistoryWithP2ideCandidates).mockImplementation(async encoded => ({
+      summary: { accountId: 'account', inputNotes: [], outputNotes: [] },
+      p2ideCandidates:
+        encoded === '3'
+          ? { fullNotes: [], partialPublicNoteIds: ['shared-note', 'partial-only'] }
+          : {
+              fullNotes: [{ id: 'shared-note', bytes: new Uint8Array([1, 2]) }],
+              partialPublicNoteIds: ['partial-only']
+            }
+    }));
+    await run();
+    expect(midenClientProxy.importGuardianHistoryP2ideNoteCandidates).toHaveBeenCalledTimes(1);
+    expect(midenClientProxy.importGuardianHistoryP2ideNoteCandidates).toHaveBeenCalledWith(
+      {
+        fullNotes: [{ id: 'shared-note', bytes: new Uint8Array([1, 2]) }],
+        partialPublicNoteIds: ['partial-only']
+      },
+      account.publicKey,
+      expect.objectContaining({ generation: await storedGeneration() })
+    );
+  });
+
+  it('defers cleanly when RecoveryContextReplacedError is raised during decode or P2IDE import', async () => {
+    const replaced = new Error('recovery context replaced');
+    replaced.name = 'RecoveryContextReplacedError';
+    jest.mocked(midenClientProxy.decodeGuardianHistoryWithP2ideCandidates).mockRejectedValueOnce(replaced);
+    const first = await run();
+    expect(first).toMatchObject({ deferred: true, sourceFailures: 0 });
+    expect(await operatorCheckpoint('https://one')).toBeUndefined();
+
+    source('https://one', [{ entries: [entry(2)] }]);
+    source('https://two', []);
+    jest.mocked(midenClientProxy.importGuardianHistoryP2ideNoteCandidates).mockRejectedValueOnce(replaced);
+    const second = await run();
+    expect(second).toMatchObject({ deferred: true, sourceFailures: 0 });
+    expect(await operatorCheckpoint('https://one')).toBeUndefined();
+  });
+
+  it('flushes the first record immediately and batches subsequent records in bounded transactions', async () => {
+    const entries = Array.from({ length: 50 }, (_, i) => entry(50 - i));
+    source('https://one', [{ entries }]);
+    source('https://two', []);
+    jest.mocked(midenClientProxy.decodeGuardianHistoryWithP2ideCandidates).mockImplementation(async () => ({
+      summary: { accountId: 'account', inputNotes: [], outputNotes: [] },
+      p2ideCandidates: { fullNotes: [], partialPublicNoteIds: [] }
+    }));
+    const dbRef = (await import('../repo')).db;
+    const txSpy = jest.spyOn(dbRef, 'transaction');
+    try {
+      const result = await run();
+      expect(result).toEqual({ deferred: false, sourceFailures: 0, restored: 50, deferredSources: 0 });
+      expect(await transactions.count()).toBe(50);
+      // 1 immediate head commit + ceil(49 / 20) = 3 batch commits (reconcile folded into the last).
+      expect(txSpy.mock.calls.length).toBeLessThanOrEqual(5);
+    } finally {
+      txSpy.mockRestore();
+    }
+  });
+
+  it('preserves concurrent row updates landing between batched Dexie writes', async () => {
+    const entries = Array.from({ length: 25 }, (_, i) => entry(25 - i));
+    source('https://one', [{ entries }]);
+    source('https://two', []);
+    await transactions.put({
+      id: 'existing-row',
+      type: 'swap',
+      accountId: account.publicKey,
+      status: ITransactionStatus.Completed,
+      initiatedAt: 1,
+      displayIcon: 'SWAP',
+      recovered: true,
+      restoredFromBackup: true,
+      extraInputs: { autoConsume: false },
+      recovery: {
+        version: GUARDIAN_HISTORY_VERSION - 1,
+        network: 'testnet',
+        operators: ['https://old'],
+        nonce: 2,
+        finalCommitment: 'commitment-2',
+        inputNotes: [],
+        outputNotes: [],
+        completeness: 'decoded',
+        reclaimed: false
+      }
+    });
+    const tip = { noteId: 'rem-2', depth: 1, remainingOffered: 9n };
+    jest.mocked(midenClientProxy.decodeGuardianHistoryWithP2ideCandidates).mockImplementation(async encoded => {
+      if (encoded === '2') await transactions.update('existing-row', { 'extraInputs.recoveredTip': tip });
+      return {
+        summary: { accountId: 'account', inputNotes: [], outputNotes: [] },
+        p2ideCandidates: { fullNotes: [], partialPublicNoteIds: [] }
+      };
+    });
+    const result = await run();
+    expect(result.sourceFailures).toBe(0);
+    expect((await transactions.get('existing-row'))?.extraInputs.recoveredTip).toEqual(tip);
+    expect((await transactions.get('existing-row'))?.recovery?.version).toBe(GUARDIAN_HISTORY_VERSION);
   });
 });
