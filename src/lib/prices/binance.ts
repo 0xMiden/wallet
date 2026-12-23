@@ -161,18 +161,15 @@ function tickerQuote(ticker: BinanceTicker24hr): MarketQuote | undefined {
 /** Fetch USD prices for the requested assets and both quote currencies. */
 export async function fetchTokenPrices(symbols: readonly string[] = []): Promise<Record<string, MarketQuote>> {
   const resolved = new Map<string, ResolvedMarket>();
-  const queue = [...new Set(symbols)].filter(symbol => symbol !== 'USDT' && symbol !== 'USDC');
-  const resolveNext = async (): Promise<void> => {
-    for (let symbol = queue.shift(); symbol !== undefined; symbol = queue.shift()) {
-      try {
-        const market = await resolveMarket(symbol);
-        if (market) resolved.set(symbol, market);
-      } catch {
-        // A failed request does not prove that a market is absent.
-      }
-    }
-  };
-  await Promise.all(Array.from({ length: Math.min(4, queue.length) }, resolveNext));
+  const assets = [...new Set(symbols)].filter(symbol => symbol !== 'USDT' && symbol !== 'USDC');
+  // Every lookup reads the same bulk exchangeInfo. Start them together so a timeout is shared too,
+  // instead of starting another request for every four assets before the next source can run.
+  await Promise.all(
+    assets.map(async symbol => {
+      const market = await resolveMarket(symbol).catch(() => undefined);
+      if (market) resolved.set(symbol, market);
+    })
+  );
   const pairs = ['USDTUSD', 'USDCUSD', ...[...resolved.values()].map(market => market.pair)];
   const prices: Record<string, MarketQuote> = {};
   const tickers = new Map<string, BinanceTicker24hr>();

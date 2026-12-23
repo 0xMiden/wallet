@@ -119,6 +119,24 @@ it('does not treat a request failure as absence and retries market lookup', asyn
   expect(http.get.mock.calls.filter(call => call[0].includes('/exchangeInfo'))).toHaveLength(2);
 });
 
+it('shares a failed metadata request across the whole list and tries again on the next refresh', async () => {
+  const symbols = ['ARB', 'BTC', 'ETH', 'NEAR', 'SOL', 'PAXG', 'OTHER'];
+  http.get.mockImplementation(async url => {
+    if (url.endsWith('/exchangeInfo')) throw new Error('timeout');
+    return { data: [ticker('USDTUSD', '1')] };
+  });
+  const prices = await engine.fetchTokenPrices(symbols);
+  expect(prices.USDT?.price).toBe(1);
+  expect(prices.ETH).toBeUndefined();
+  expect(symbols.every(engine.isListedSymbol)).toBe(true);
+  expect(http.get.mock.calls.filter(([url]) => url.endsWith('/exchangeInfo'))).toHaveLength(1);
+
+  http.get.mockResolvedValueOnce(market('ETH')).mockResolvedValueOnce({
+    data: [ticker('USDTUSD', '1'), ticker('ETHUSDT', '2000')]
+  });
+  expect((await engine.fetchTokenPrices(symbols)).ETH?.price).toBe(2000);
+});
+
 it('does not price an asset when its denominator is missing or invalid', async () => {
   http.get.mockResolvedValueOnce(market('CCC')).mockResolvedValueOnce({ data: [ticker('CCCUSDT', '50')] });
   expect(await engine.fetchTokenPrices(['CCC'])).toEqual({});

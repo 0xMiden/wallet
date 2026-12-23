@@ -3,10 +3,7 @@ import { binanceSource } from './binance-source';
 import { krakenSource } from './kraken-source';
 import type { PriceProvider, PriceSource } from './source';
 
-/**
- * The feed's sources in order of priority. A source is asked only about a symbol every earlier source has ruled out,
- * and an earlier quote wins over a later one. Adding an exchange is one file and one entry here.
- */
+/** Sources in priority order. The first usable quote for each asset wins. */
 const SOURCES: readonly PriceSource[] = [binanceSource, krakenSource];
 
 const MARKETS = SOURCES.filter(source => source.kind === 'market');
@@ -34,11 +31,13 @@ export async function fetchTokenPrices(symbols: readonly string[] = []): Promise
   const open = [...new Set(symbols)];
   const asked: PriceSource[] = [];
   for (const source of SOURCES) {
-    // PYUSD has a Kraken USD market but no Binance USDT or USDC market.
-    // Use this fallback only when every earlier market is absent, not when a request fails.
-    const candidates = open.filter(
-      symbol => source.serves(symbol) && !prices.has(symbol) && asked.every(earlier => ruledOut(earlier, symbol))
-    );
+    const candidates = open.filter(symbol => {
+      if (prices.has(symbol) || !source.serves(symbol)) return false;
+      // ETH/USD can still price a swap if Binance loses either leg of its USD conversion.
+      // Kraken needs a history request per pair, so keep outage recovery bounded to ETH.
+      if (source === krakenSource && symbol === 'ETH') return true;
+      return asked.every(earlier => ruledOut(earlier, symbol));
+    });
     await source.resolve(candidates);
     for (const [symbol, quote] of Object.entries(await source.fetchQuotes(candidates))) {
       if (!prices.has(symbol)) prices.set(symbol, { ...quote, provider: source.id });

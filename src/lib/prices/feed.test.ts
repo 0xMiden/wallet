@@ -60,11 +60,21 @@ it('batches Kraken USD markets after Binance confirms they are absent', async ()
   expect(fallback.findKrakenUsdMarket).toHaveBeenCalledTimes(2);
 });
 
-it('does not use Kraken after a transient Binance failure', async () => {
+it('does not send the whole list to Kraken after a transient Binance failure', async () => {
   primary.fetchTokenPrices.mockResolvedValueOnce({});
   primary.isListedSymbol.mockReturnValue(true);
   expect(await fetchTokenPrices(['PRIMARYRETRY'])).toEqual({});
   expect(fallback.findKrakenUsdMarket).not.toHaveBeenCalled();
+});
+
+it('asks Kraken for missing ETH alone when several listed assets lose their quotes', async () => {
+  fallback.findKrakenUsdMarket.mockResolvedValueOnce('XETHZUSD');
+  fallback.fetchKrakenPrices.mockResolvedValueOnce({ ETH: { ...dollars, price: 2000 } });
+  const prices = await fetchTokenPrices(['ETH', 'SOL', 'ARB', 'ETH']);
+  expect(fallback.findKrakenUsdMarket.mock.calls).toEqual([['ETH']]);
+  expect(fallback.fetchKrakenPrices).toHaveBeenCalledWith(new Map([['ETH', 'XETHZUSD']]));
+  expect(prices.ETH).toEqual({ ...krakenDollars, price: 2000 });
+  expect(hasNoUsdMarket('ETH')).toBe(false);
 });
 
 it('caches an unsupported market but retries a failed Kraken lookup', async () => {
