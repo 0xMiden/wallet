@@ -143,7 +143,7 @@ export function ReceiveBridgeTile({
     <ReceiveActionTile
       icon={IconName.CrossChain}
       iconSize="sm"
-      title={t('crossChain')}
+      title={t('homeDeposit')}
       caption={t('receiveCrossChainCaption')}
       buttonRef={discovery.ref}
       onClick={() => {

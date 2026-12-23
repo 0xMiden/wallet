@@ -1416,6 +1416,10 @@
     "message": "Realiza un depósito en una caja fuerte a continuación para empezar a ganar recompensas.",
     "englishSource": "Deposit into a vault below to start earning rewards."
   },
+  "earnPositionsEmptyBody": {
+    "message": "Realiza un depósito en una caja fuerte para empezar a ganar recompensas.",
+    "englishSource": "Deposit into a vault to start earning rewards."
+  },
   "earnVaultsTitle": {
     "message": "Bóvedas disponibles",
     "englishSource": "Available Vaults"
@@ -8012,8 +8016,12 @@
     "englishSource": "Send funds to a deposit address instead"
   },
   "devNominalUnquotedPrice": {
-    "message": "Valor de los tokens sin cotizar: 1 $ (solo redes de prueba)",
-    "englishSource": "Value unquoted tokens at $1 (test networks only)"
+    "message": "Valorar los tokens sin cotización a 1 $",
+    "englishSource": "Value unquoted tokens at $1"
+  },
+  "devNominalUnquotedPriceHint": {
+    "message": "Solo redes de prueba",
+    "englishSource": "Test networks only"
   },
   "devEndpointChecking": {
     "message": "Comprobando…",
@@ -15168,9 +15176,17 @@
     "message": "Aún no hay Sobres Rojos reclamados",
     "englishSource": "No claimed Red Packets yet"
   },
+  "redPacketsEmptyReceivedHint": {
+    "message": "Los sobres que reclames aparecerán aquí.",
+    "englishSource": "Packets you claim will show up here."
+  },
   "redPacketsEmptySent": {
     "message": "Aún no hay Sobres Rojos enviados",
     "englishSource": "No sent Red Packets yet"
+  },
+  "redPacketsEmptySentHint": {
+    "message": "Los sobres que envíes aparecerán aquí.",
+    "englishSource": "Packets you send will show up here."
   },
   "redPacketsErrorAllClaimed": {
     "message": "Todos los regalos de este Sobre Rojo ya han sido reclamados.",

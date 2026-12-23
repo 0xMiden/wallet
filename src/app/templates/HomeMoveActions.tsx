@@ -42,7 +42,7 @@ const MoveTile: React.FC<MoveTileProps> = ({ icon, title, hint, tone, onClick, d
 );
 
 /**
- * Money in and out of Miden, under the balance card: Deposit opens Bridge in, Withdraw opens Send, where a
+ * Money in and out of Miden, under the balance card: Deposit opens the deposit page, Withdraw opens Send, where a
  * recipient on another network takes the bridge-out route. Deposit follows the Receive page's Cross-chain tile: hidden
  * where the network configures no bridge-in route, greyed while the route is unavailable.
  */

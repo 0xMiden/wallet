@@ -1416,6 +1416,10 @@
     "message": "将资金存入下方的金库，即可开始赚取奖励。",
     "englishSource": "Deposit into a vault below to start earning rewards."
   },
+  "earnPositionsEmptyBody": {
+    "message": "将资金存入金库，即可开始赚取奖励。",
+    "englishSource": "Deposit into a vault to start earning rewards."
+  },
   "earnVaultsTitle": {
     "message": "可用保险库",
     "englishSource": "Available Vaults"
@@ -8006,8 +8010,12 @@
     "englishSource": "Send funds to a deposit address instead"
   },
   "devNominalUnquotedPrice": {
-    "message": "未加引号的代币价值设为 1 美元（仅限测试网）",
-    "englishSource": "Value unquoted tokens at $1 (test networks only)"
+    "message": "将无报价代币按 1 美元估值",
+    "englishSource": "Value unquoted tokens at $1"
+  },
+  "devNominalUnquotedPriceHint": {
+    "message": "仅限测试网",
+    "englishSource": "Test networks only"
   },
   "devEndpointChecking": {
     "message": "正在检查……",
@@ -15160,9 +15168,17 @@
     "message": "暂无已领取的红包",
     "englishSource": "No claimed Red Packets yet"
   },
+  "redPacketsEmptyReceivedHint": {
+    "message": "您领取的红包会显示在这里。",
+    "englishSource": "Packets you claim will show up here."
+  },
   "redPacketsEmptySent": {
     "message": "暂无已发送的红包",
     "englishSource": "No sent Red Packets yet"
+  },
+  "redPacketsEmptySentHint": {
+    "message": "您发送的红包会显示在这里。",
+    "englishSource": "Packets you send will show up here."
   },
   "redPacketsErrorAllClaimed": {
     "message": "该红包中的所有礼物已被领完。",

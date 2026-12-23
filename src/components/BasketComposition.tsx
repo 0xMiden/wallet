@@ -42,7 +42,7 @@ export const BasketComposition: FC<{ components: readonly BasketComponent[]; cla
   const colors = componentColors(components);
   return (
     <section data-testid="token-detail-composition" className={className}>
-      <SectionHeader size="2xl" tone="muted" className="px-0 pb-3">
+      <SectionHeader size="2xl" className="px-0 pb-3">
         {t('basketComposition')}
       </SectionHeader>
       <div className={cn('flex flex-col gap-3 rounded-2xl px-4 py-4', outlineSurfaceClassName)}>

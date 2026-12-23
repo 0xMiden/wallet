@@ -1416,6 +1416,10 @@
     "message": "Ödüller kazanmaya başlamak için aşağıdaki kasalardan birine para yatırın.",
     "englishSource": "Deposit into a vault below to start earning rewards."
   },
+  "earnPositionsEmptyBody": {
+    "message": "Ödül kazanmaya başlamak için bir kasaya para yatırın.",
+    "englishSource": "Deposit into a vault to start earning rewards."
+  },
   "earnVaultsTitle": {
     "message": "Kullanılabilir Kasalar",
     "englishSource": "Available Vaults"
@@ -8007,8 +8011,12 @@
     "englishSource": "Send funds to a deposit address instead"
   },
   "devNominalUnquotedPrice": {
-    "message": "Tırnak işareti kullanılmayan tokenlerin değerini 1 $ olarak belirleyin (sadece test ağları için)",
-    "englishSource": "Value unquoted tokens at $1 (test networks only)"
+    "message": "Fiyatı olmayan tokenleri 1 $ olarak değerle",
+    "englishSource": "Value unquoted tokens at $1"
+  },
+  "devNominalUnquotedPriceHint": {
+    "message": "Yalnızca test ağları",
+    "englishSource": "Test networks only"
   },
   "devEndpointChecking": {
     "message": "Kontrol ediliyor…",
@@ -15162,9 +15170,17 @@
     "message": "Henüz talep edilmiş Kırmızı Paket yok",
     "englishSource": "No claimed Red Packets yet"
   },
+  "redPacketsEmptyReceivedHint": {
+    "message": "Talep ettiğiniz paketler burada görünür.",
+    "englishSource": "Packets you claim will show up here."
+  },
   "redPacketsEmptySent": {
     "message": "Henüz gönderilmiş Kırmızı Paket yok",
     "englishSource": "No sent Red Packets yet"
+  },
+  "redPacketsEmptySentHint": {
+    "message": "Gönderdiğiniz paketler burada görünür.",
+    "englishSource": "Packets you send will show up here."
   },
   "redPacketsErrorAllClaimed": {
     "message": "Bu Kırmızı Paketteki tüm hediyeler zaten talep edildi.",

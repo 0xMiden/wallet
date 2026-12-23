@@ -119,7 +119,7 @@ const DateSeparator: React.FC<{ dateMs: number }> = ({ dateMs }) => {
   return (
     <div className="flex items-center justify-between font-heading font-extrabold text-ink dark:text-pure-white text-base leading-[100%]">
       <span className="">{longDate}</span>
-      <span className="text-accent-primary">{day}</span>
+      <span className="text-muted">{day}</span>
     </div>
   );
 };
@@ -482,17 +482,14 @@ function buildRowProps(
 }
 
 /** A failed history read with nothing on screen: says so, with Retry, in place of "no activity". */
-export const HistoryLoadErrorCard: React.FC<{ surface?: 'fill' | 'dashed'; onRetry?: () => void }> = ({
-  surface = 'fill',
-  onRetry
-}) => {
+export const HistoryLoadErrorCard: React.FC<{ onRetry?: () => void }> = ({ onRetry }) => {
   const { t } = useTranslation();
   useUserVisibleError('tokenActivityLoadError', 'inline');
   return (
     <EmptyState
       role="alert"
       icon={IconName.ArrowUpDown}
-      surface={surface}
+      surface="dashed"
       title={t('tokenActivityLoadError')}
       secondaryAction={
         onRetry ? { label: t('retry'), onClick: onRetry, 'data-testid': 'history-load-retry' } : undefined
@@ -602,9 +599,7 @@ const HistoryView = memo<HistoryViewProps>(
         );
       // A failed read with nothing to show must not read as "no activity": in every empty mode the
       // card says the load failed and offers Retry instead.
-      const loadErrorCard = loadError ? (
-        <HistoryLoadErrorCard surface={tokenId ? 'dashed' : 'fill'} onRetry={onRetry} />
-      ) : null;
+      const loadErrorCard = loadError ? <HistoryLoadErrorCard onRetry={onRetry} /> : null;
       if (centerEmptyState) {
         // Sits right under the filters, at the same top offset the first date
         // group gets once the list has entries (`pt-4` on the first `dateGroups`
@@ -612,7 +607,12 @@ const HistoryView = memo<HistoryViewProps>(
         return (
           <div className="flex flex-col pt-4">
             {loadErrorCard ?? emptyState ?? (
-              <EmptyState icon={IconName.ArrowUpDown} title={t('noOperationsFound')} className="w-full" />
+              <EmptyState
+                surface="dashed"
+                icon={IconName.ArrowUpDown}
+                title={t('noOperationsFound')}
+                className="w-full"
+              />
             )}
           </div>
         );
@@ -632,7 +632,12 @@ const HistoryView = memo<HistoryViewProps>(
                 className="w-full"
               />
             ) : (
-              <EmptyState icon={IconName.ArrowUpDown} title={t('noOperationsFound')} className="w-full" />
+              <EmptyState
+                surface="dashed"
+                icon={IconName.ArrowUpDown}
+                title={t('noOperationsFound')}
+                className="w-full"
+              />
             ))}
         </div>
       );

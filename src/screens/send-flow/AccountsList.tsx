@@ -140,8 +140,8 @@ export const AccountsListDrawer: React.FC<AccountsListDrawerProps> = ({
               className="face-heading"
               icon={IconName.Users}
               surface="dashed"
-              title={t('noOtherAccounts')}
-              description={t('noOtherAccountsDescription')}
+              title={t('noContactsYet')}
+              description={t('noContactsYetHint')}
             />
           ) : (
             <>

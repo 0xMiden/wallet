@@ -2,6 +2,7 @@ import { useEffect, useRef, type RefObject } from 'react';
 
 import { useReducedMotion } from 'framer-motion';
 
+import { handOffSwipeBack } from 'app/layouts/swipe-back-handoff';
 import { durations, easings } from 'lib/animation';
 import { isMobile } from 'lib/platform';
 
@@ -26,6 +27,29 @@ function scrolledWithin(target: Element, page: HTMLElement): boolean {
     if (el.scrollTop > 0) return true;
   }
   return false;
+}
+
+/**
+ * A page pushed over another one has already left with the swipe, so the return to the page beneath must not slide
+ * it in from the side as well: that page is put at rest and `MobilePageLayers` is told so. Returns the undo for a
+ * refused close. A page with none beneath (a step inside a tab) is left alone.
+ */
+function settlePageBeneath(page: HTMLElement): () => void {
+  const layer = page.closest<HTMLElement>('[data-page-layer]');
+  const beneath = layer?.previousElementSibling;
+  if (!layer || !(beneath instanceof HTMLElement) || !beneath.matches('[data-page-layer][aria-hidden]')) {
+    return () => undefined;
+  }
+  const dim = beneath.lastElementChild instanceof HTMLElement ? beneath.lastElementChild : null;
+  const before = { transform: beneath.style.transform, dim: dim?.style.opacity ?? '' };
+  beneath.style.transform = 'translateX(0px)';
+  if (dim) dim.style.opacity = '0';
+  const { width } = layer.getBoundingClientRect();
+  handOffSwipeBack({ leavingX: width, leavingEndX: width, coveredX: 0, dim: 0, duration: 0 });
+  return () => {
+    beneath.style.transform = before.transform;
+    if (dim) dim.style.opacity = before.dim;
+  };
 }
 
 /**
@@ -118,9 +142,13 @@ export function useSwipeDownToClose(ref: RefObject<HTMLElement | null>, onClose:
 
       const close = () => {
         const here = window.location.href;
+        const unsettle = reduce ? undefined : settlePageBeneath(page);
         onCloseRef.current();
         // Refused (a send already on its way): the page is still the one on screen, so it comes back.
-        if (window.location.href === here) restore();
+        if (window.location.href === here) {
+          unsettle?.();
+          restore();
+        }
       };
       if (reduce || typeof page.animate !== 'function') {
         if (closes) close();

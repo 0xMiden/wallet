@@ -353,11 +353,11 @@ describe('HistoryView empty state', () => {
     expect(screen.getByTestId('empty-state')).toHaveAttribute('data-surface', 'dashed');
   });
 
-  it('keeps the plain no-operations card for a history that is not one token', () => {
+  it('keeps the no-operations words, on the same dashed card, for a history that is not one token', () => {
     render(<HistoryView {...baseProps} entries={[]} fullHistory />);
     expect(screen.getByText('noOperationsFound')).toBeInTheDocument();
     expect(screen.queryByText('tokenActivityEmptyTitle')).toBeNull();
-    expect(screen.getByTestId('empty-state')).not.toHaveAttribute('data-surface', 'dashed');
+    expect(screen.getByTestId('empty-state')).toHaveAttribute('data-surface', 'dashed');
   });
 
   describe('after a failed load', () => {

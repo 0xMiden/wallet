@@ -1417,6 +1417,10 @@
     "message": "Wpłać środki do skarbca poniżej, aby zacząć zdobywać nagrody.",
     "englishSource": "Deposit into a vault below to start earning rewards."
   },
+  "earnPositionsEmptyBody": {
+    "message": "Wpłać środki do skarbca, aby zacząć zdobywać nagrody.",
+    "englishSource": "Deposit into a vault to start earning rewards."
+  },
   "earnVaultsTitle": {
     "message": "Dostępne skarbce",
     "englishSource": "Available Vaults"
@@ -8009,8 +8013,12 @@
     "englishSource": "Send funds to a deposit address instead"
   },
   "devNominalUnquotedPrice": {
-    "message": "Wartość tokenów bez cudzysłowów wynosi 1 USD (tylko sieci testowe)",
-    "englishSource": "Value unquoted tokens at $1 (test networks only)"
+    "message": "Wyceniaj tokeny bez kursu na 1 USD",
+    "englishSource": "Value unquoted tokens at $1"
+  },
+  "devNominalUnquotedPriceHint": {
+    "message": "Tylko sieci testowe",
+    "englishSource": "Test networks only"
   },
   "devEndpointChecking": {
     "message": "Sprawdzam…",
@@ -15165,9 +15173,17 @@
     "message": "Brak odebranych Czerwonych Kopert",
     "englishSource": "No claimed Red Packets yet"
   },
+  "redPacketsEmptyReceivedHint": {
+    "message": "Odebrane koperty pojawią się tutaj.",
+    "englishSource": "Packets you claim will show up here."
+  },
   "redPacketsEmptySent": {
     "message": "Brak wysłanych Czerwonych Kopert",
     "englishSource": "No sent Red Packets yet"
+  },
+  "redPacketsEmptySentHint": {
+    "message": "Wysłane koperty pojawią się tutaj.",
+    "englishSource": "Packets you send will show up here."
   },
   "redPacketsErrorAllClaimed": {
     "message": "Wszystkie prezenty w tej Czerwonej Kopercie zostały już odebrane.",

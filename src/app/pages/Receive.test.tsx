@@ -623,7 +623,7 @@ describe('Receive - Address', () => {
     }
     expect(share.querySelector('[data-slot="title"]')?.textContent).toBe('share');
     expect(share.querySelector('[data-slot="caption"]')?.textContent).toBe('receiveShareCaption');
-    expect(crossChain.querySelector('[data-slot="title"]')?.textContent).toBe('crossChain');
+    expect(crossChain.querySelector('[data-slot="title"]')?.textContent).toBe('homeDeposit');
     // The captions are semibold, the one weight step up from the body caption.
     expect(share.querySelector('[data-slot="caption"]')).toHaveClass('text-caption', 'font-semibold', 'text-muted');
     // No label is sized by hand any more (the 40px `text-[2.5rem]` spans).
@@ -833,7 +833,7 @@ describe('Receive - Address', () => {
       const container = await renderReceive();
 
       const chip = container.querySelector('[data-testid="receive-network"]')!;
-      expect(chip).toHaveClass('bg-fill', 'text-ink', 'rounded-xl');
+      expect(chip).toHaveClass('bg-fill', 'text-ink', 'rounded-full');
       expect(chip.querySelector('[data-testid="miden-logo"]')).not.toBeNull();
     });
   });
@@ -1357,7 +1357,7 @@ describe('Receive - Address', () => {
       const container = await renderReceive();
 
       const tile = container.querySelector('[data-testid="receive-cross-chain"]');
-      expect(tile?.textContent).toContain('crossChain');
+      expect(tile?.textContent).toContain('homeDeposit');
       expect(tile?.textContent).not.toContain('crossChainFromNetwork');
     });
   });

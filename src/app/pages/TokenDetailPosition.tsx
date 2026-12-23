@@ -56,7 +56,7 @@ export const TokenDetailPosition: FC<TokenDetailPositionProps> = ({
 
   return (
     <section data-testid="token-detail-position">
-      <SectionHeader size="2xl" tone="muted" className="px-0 pb-3">
+      <SectionHeader size="2xl" className="px-0 pb-3">
         {t('tokenDetailPnlTitle')}
       </SectionHeader>
       <DetailCard>

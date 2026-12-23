@@ -838,7 +838,6 @@ const TokenDetail: FC<TokenDetailProps> = ({ tokenId }) => {
               <section data-testid="token-detail-activity">
                 <SectionHeader
                   size="2xl"
-                  tone="muted"
                   className="px-0 pb-3"
                   action={
                     <TextAction onClick={() => navigate('/history')} data-testid="token-detail-see-all">
@@ -1019,7 +1018,7 @@ const PriceChart: FC<{
     <section data-testid="token-detail-price">
       {!hideHeader && (
         <>
-          <SectionHeader size="2xl" tone="muted" className="px-0 pb-3">
+          <SectionHeader size="2xl" className="px-0 pb-3">
             {t('tokenPrice')}
           </SectionHeader>
           <div className="flex items-center justify-between gap-3 px-1">
@@ -1197,7 +1196,6 @@ const TokenInfo: FC<TokenInfoProps> = ({ tokenId, address, metadata, quoteSource
     <section data-testid="token-detail-info">
       <SectionHeader
         size="2xl"
-        tone="muted"
         className="px-0 pb-3"
         action={
           // On the page, not in the card: a neutral pill on the `fill` card would not show.

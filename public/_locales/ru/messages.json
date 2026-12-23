@@ -1418,6 +1418,10 @@
     "message": "Пополните хранилище ниже, чтобы начать получать вознаграждения.",
     "englishSource": "Deposit into a vault below to start earning rewards."
   },
+  "earnPositionsEmptyBody": {
+    "message": "Пополните хранилище, чтобы начать получать вознаграждения.",
+    "englishSource": "Deposit into a vault to start earning rewards."
+  },
   "earnVaultsTitle": {
     "message": "Доступные хранилища",
     "englishSource": "Available Vaults"
@@ -8012,8 +8016,12 @@
     "englishSource": "Send funds to a deposit address instead"
   },
   "devNominalUnquotedPrice": {
-    "message": "Стоимость токенов без кавычек — 1 доллар (только в тестовых сетях)",
-    "englishSource": "Value unquoted tokens at $1 (test networks only)"
+    "message": "Оценивать токены без котировки в 1 $",
+    "englishSource": "Value unquoted tokens at $1"
+  },
+  "devNominalUnquotedPriceHint": {
+    "message": "Только тестовые сети",
+    "englishSource": "Test networks only"
   },
   "devEndpointChecking": {
     "message": "Проверка…",
@@ -15166,9 +15174,17 @@
     "message": "Пока нет полученных красных конвертов",
     "englishSource": "No claimed Red Packets yet"
   },
+  "redPacketsEmptyReceivedHint": {
+    "message": "Полученные конверты появятся здесь.",
+    "englishSource": "Packets you claim will show up here."
+  },
   "redPacketsEmptySent": {
     "message": "Пока нет отправленных красных конвертов",
     "englishSource": "No sent Red Packets yet"
+  },
+  "redPacketsEmptySentHint": {
+    "message": "Отправленные конверты появятся здесь.",
+    "englishSource": "Packets you send will show up here."
   },
   "redPacketsErrorAllClaimed": {
     "message": "Все подарки из этого красного конверта уже получены.",

@@ -1416,6 +1416,10 @@
     "message": "Deposit into a vault below to start earning rewards.",
     "englishSource": "Deposit into a vault below to start earning rewards."
   },
+  "earnPositionsEmptyBody": {
+    "message": "Deposit into a vault to start earning rewards.",
+    "englishSource": "Deposit into a vault to start earning rewards."
+  },
   "earnVaultsTitle": {
     "message": "Available Vaults",
     "englishSource": "Available Vaults"
@@ -8006,8 +8010,12 @@
     "englishSource": "Send funds to a deposit address instead"
   },
   "devNominalUnquotedPrice": {
-    "message": "Value unquoted tokens at $1 (test networks only)",
-    "englishSource": "Value unquoted tokens at $1 (test networks only)"
+    "message": "Value unquoted tokens at $1",
+    "englishSource": "Value unquoted tokens at $1"
+  },
+  "devNominalUnquotedPriceHint": {
+    "message": "Test networks only",
+    "englishSource": "Test networks only"
   },
   "devEndpointChecking": {
     "message": "Checking…",
@@ -15160,9 +15168,17 @@
     "message": "No claimed Red Packets yet",
     "englishSource": "No claimed Red Packets yet"
   },
+  "redPacketsEmptyReceivedHint": {
+    "message": "Packets you claim will show up here.",
+    "englishSource": "Packets you claim will show up here."
+  },
   "redPacketsEmptySent": {
     "message": "No sent Red Packets yet",
     "englishSource": "No sent Red Packets yet"
+  },
+  "redPacketsEmptySentHint": {
+    "message": "Packets you send will show up here.",
+    "englishSource": "Packets you send will show up here."
   },
   "redPacketsErrorAllClaimed": {
     "message": "All gifts in this Red Packet have already been claimed.",

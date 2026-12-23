@@ -1,4 +1,4 @@
-import React, { useCallback, useId, useState } from 'react';
+import React, { useCallback, useId, useRef, useState } from 'react';
 
 import { useDisconnect } from '@reown/appkit/react';
 import { useTranslation } from 'react-i18next';
@@ -8,13 +8,14 @@ import { Icon, IconName } from 'app/icons/v2';
 import bridgeInArt from 'app/illustrations/bridge-in.webp';
 import { FeatureUnavailableNotice, isFeatureBlocked } from 'components/FeatureUnavailable';
 import { FlowLayout } from 'components/flow/FlowLayout';
-import { useRegisterCommandFlowBack } from 'components/flow/FlowPresentation';
+import { useFlowPresentation, useRegisterCommandFlowBack } from 'components/flow/FlowPresentation';
 import { NetworkModeBanner } from 'components/NetworkModeBanner';
 import { Button, ButtonVariant } from 'components/ui/Button';
 import { Notice } from 'components/ui/Notice';
 import { getTestNetworkNameKey } from 'lib/miden-chain/effective-endpoints';
 import { hapticMedium } from 'lib/mobile/haptics';
 import { useMobileBackHandler } from 'lib/mobile/useMobileBackHandler';
+import { useSwipeDownToClose } from 'lib/mobile/useSwipeDownToClose';
 import type { NearIntentsConfig } from 'lib/one-click/types';
 import type { WalletAccount } from 'lib/shared/types';
 import { useBridgeInAvailability } from 'lib/usdcx/use-bridge-in-availability';
@@ -111,6 +112,10 @@ export const WalletDepositEntry: React.FC<WalletDepositEntryProps> = ({
   // Only the walkthrough registers it: the NEAR Intents view and the deposit form register their own back.
   const walkthroughShown = walletAddress === null && !(view === 'near' && nearConfig !== null);
   useRegisterCommandFlowBack(walkthroughShown ? onClose : undefined);
+  const command = useFlowPresentation() === 'command';
+  const walkthroughRef = useRef<HTMLDivElement>(null);
+  // A swipe down does what the walkthrough's X does.
+  useSwipeDownToClose(walkthroughRef, onExit, walkthroughShown && !command);
 
   const openNearView = useCallback(() => setView('near'), []);
   const closeNearView = useCallback(() => setView('wallet'), []);
@@ -183,10 +188,10 @@ export const WalletDepositEntry: React.FC<WalletDepositEntryProps> = ({
   }
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-app-bg text-ink">
+    <div ref={walkthroughRef} className="flex h-full min-h-0 flex-col bg-app-bg text-ink">
       <NetworkModeBanner />
       <FlowLayout
-        title={t('bridgeInTitle')}
+        title={t('homeDeposit')}
         onClose={onExit}
         footer={
           <div className="flex w-full flex-col gap-2.5">

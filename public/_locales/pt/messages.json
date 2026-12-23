@@ -1416,6 +1416,10 @@
     "message": "Faça um depósito em um cofre abaixo para começar a ganhar recompensas.",
     "englishSource": "Deposit into a vault below to start earning rewards."
   },
+  "earnPositionsEmptyBody": {
+    "message": "Faça um depósito em um cofre para começar a ganhar recompensas.",
+    "englishSource": "Deposit into a vault to start earning rewards."
+  },
   "earnVaultsTitle": {
     "message": "Cofres disponíveis",
     "englishSource": "Available Vaults"
@@ -8012,8 +8016,12 @@
     "englishSource": "Send funds to a deposit address instead"
   },
   "devNominalUnquotedPrice": {
-    "message": "Valorize os tokens não cotados em US$ 1 (apenas em redes de teste)",
-    "englishSource": "Value unquoted tokens at $1 (test networks only)"
+    "message": "Avaliar tokens sem cotação em US$ 1",
+    "englishSource": "Value unquoted tokens at $1"
+  },
+  "devNominalUnquotedPriceHint": {
+    "message": "Apenas redes de teste",
+    "englishSource": "Test networks only"
   },
   "devEndpointChecking": {
     "message": "Verificando…",
@@ -15168,9 +15176,17 @@
     "message": "Nenhum Envelope Vermelho resgatado ainda",
     "englishSource": "No claimed Red Packets yet"
   },
+  "redPacketsEmptyReceivedHint": {
+    "message": "Os envelopes que você resgatar aparecerão aqui.",
+    "englishSource": "Packets you claim will show up here."
+  },
   "redPacketsEmptySent": {
     "message": "Nenhum Envelope Vermelho enviado ainda",
     "englishSource": "No sent Red Packets yet"
+  },
+  "redPacketsEmptySentHint": {
+    "message": "Os envelopes que você enviar aparecerão aqui.",
+    "englishSource": "Packets you send will show up here."
   },
   "redPacketsErrorAllClaimed": {
     "message": "Todos os presentes deste Envelope Vermelho já foram resgatados.",

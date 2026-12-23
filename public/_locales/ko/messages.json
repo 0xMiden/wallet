@@ -1416,6 +1416,10 @@
     "message": "아래 금고에 입금하여 보상을 받기 시작하세요.",
     "englishSource": "Deposit into a vault below to start earning rewards."
   },
+  "earnPositionsEmptyBody": {
+    "message": "금고에 입금하여 보상을 받기 시작하세요.",
+    "englishSource": "Deposit into a vault to start earning rewards."
+  },
   "earnVaultsTitle": {
     "message": "이용 가능한 금고",
     "englishSource": "Available Vaults"
@@ -8006,8 +8010,12 @@
     "englishSource": "Send funds to a deposit address instead"
   },
   "devNominalUnquotedPrice": {
-    "message": "따옴표로 묶이지 않은 토큰의 가치를 $1로 설정(테스트 네트워크에만 해당)",
-    "englishSource": "Value unquoted tokens at $1 (test networks only)"
+    "message": "시세가 없는 토큰을 $1로 평가",
+    "englishSource": "Value unquoted tokens at $1"
+  },
+  "devNominalUnquotedPriceHint": {
+    "message": "테스트 네트워크에만 해당",
+    "englishSource": "Test networks only"
   },
   "devEndpointChecking": {
     "message": "확인 중…",
@@ -15160,9 +15168,17 @@
     "message": "아직 받은 레드 패킷이 없습니다",
     "englishSource": "No claimed Red Packets yet"
   },
+  "redPacketsEmptyReceivedHint": {
+    "message": "받은 패킷이 여기에 표시됩니다.",
+    "englishSource": "Packets you claim will show up here."
+  },
   "redPacketsEmptySent": {
     "message": "아직 보낸 레드 패킷이 없습니다",
     "englishSource": "No sent Red Packets yet"
+  },
+  "redPacketsEmptySentHint": {
+    "message": "보낸 패킷이 여기에 표시됩니다.",
+    "englishSource": "Packets you send will show up here."
   },
   "redPacketsErrorAllClaimed": {
     "message": "이 레드 패킷의 선물이 모두 수령되었습니다.",

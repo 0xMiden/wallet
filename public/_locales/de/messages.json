@@ -1417,6 +1417,10 @@
     "message": "Zahlen Sie in einen der unten aufgeführten Tresore ein, um Prämien zu verdienen.",
     "englishSource": "Deposit into a vault below to start earning rewards."
   },
+  "earnPositionsEmptyBody": {
+    "message": "Zahlen Sie in einen Tresor ein, um Prämien zu verdienen.",
+    "englishSource": "Deposit into a vault to start earning rewards."
+  },
   "earnVaultsTitle": {
     "message": "Verfügbare Tresore",
     "englishSource": "Available Vaults"
@@ -8015,8 +8019,12 @@
     "englishSource": "Send funds to a deposit address instead"
   },
   "devNominalUnquotedPrice": {
-    "message": "Bewerte nicht in Anführungszeichen gesetzte Token mit 1 $ (nur Testnetzwerke)",
-    "englishSource": "Value unquoted tokens at $1 (test networks only)"
+    "message": "Token ohne Kurs mit 1 $ bewerten",
+    "englishSource": "Value unquoted tokens at $1"
+  },
+  "devNominalUnquotedPriceHint": {
+    "message": "Nur Testnetzwerke",
+    "englishSource": "Test networks only"
   },
   "devEndpointChecking": {
     "message": "Wird geprüft…",
@@ -15170,9 +15178,17 @@
     "message": "Noch keine eingelösten Roten Pakete",
     "englishSource": "No claimed Red Packets yet"
   },
+  "redPacketsEmptyReceivedHint": {
+    "message": "Pakete, die Sie einlösen, erscheinen hier.",
+    "englishSource": "Packets you claim will show up here."
+  },
   "redPacketsEmptySent": {
     "message": "Noch keine gesendeten Roten Pakete",
     "englishSource": "No sent Red Packets yet"
+  },
+  "redPacketsEmptySentHint": {
+    "message": "Pakete, die Sie senden, erscheinen hier.",
+    "englishSource": "Packets you send will show up here."
   },
   "redPacketsErrorAllClaimed": {
     "message": "Alle Geschenke in diesem Roten Paket wurden bereits eingelöst.",

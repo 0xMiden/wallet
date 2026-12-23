@@ -1416,6 +1416,10 @@
     "message": "以下のVaultに入金して、報酬の獲得を始めましょう。",
     "englishSource": "Deposit into a vault below to start earning rewards."
   },
+  "earnPositionsEmptyBody": {
+    "message": "Vaultに入金して、報酬の獲得を始めましょう。",
+    "englishSource": "Deposit into a vault to start earning rewards."
+  },
   "earnVaultsTitle": {
     "message": "利用可能な金庫",
     "englishSource": "Available Vaults"
@@ -8006,8 +8010,12 @@
     "englishSource": "Send funds to a deposit address instead"
   },
   "devNominalUnquotedPrice": {
-    "message": "引用符で囲まれていないトークンの価値を$1とみなす（テストネットワークのみ）",
-    "englishSource": "Value unquoted tokens at $1 (test networks only)"
+    "message": "価格のないトークンを$1として評価",
+    "englishSource": "Value unquoted tokens at $1"
+  },
+  "devNominalUnquotedPriceHint": {
+    "message": "テストネットワークのみ",
+    "englishSource": "Test networks only"
   },
   "devEndpointChecking": {
     "message": "確認中…",
@@ -15160,9 +15168,17 @@
     "message": "受け取ったレッドパケットはまだありません",
     "englishSource": "No claimed Red Packets yet"
   },
+  "redPacketsEmptyReceivedHint": {
+    "message": "受け取ったパケットはここに表示されます。",
+    "englishSource": "Packets you claim will show up here."
+  },
   "redPacketsEmptySent": {
     "message": "送信したレッドパケットはまだありません",
     "englishSource": "No sent Red Packets yet"
+  },
+  "redPacketsEmptySentHint": {
+    "message": "送信したパケットはここに表示されます。",
+    "englishSource": "Packets you send will show up here."
   },
   "redPacketsErrorAllClaimed": {
     "message": "このレッドパケットのギフトはすべて受け取られました。",

@@ -710,7 +710,7 @@ export const WalletDepositScreen: React.FC<EvmBridgeDepositScreenProps> = props 
       {activeRoute?.name !== ReceiveStep.ShowBridgePageStatus && (
         <div className="shrink-0 px-4">
           <PageHeader
-            title={t('bridgeInTitle')}
+            title={t('homeDeposit')}
             onBack={usdcxSubmissionPending || creatingBridgeRow ? undefined : handleHeaderBack}
           />
         </div>

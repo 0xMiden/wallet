@@ -2,6 +2,8 @@ import React, { useRef } from 'react';
 
 import { fireEvent, render, screen } from '@testing-library/react';
 
+import { peekSwipeBackHandoff } from 'app/layouts/swipe-back-handoff';
+
 import { useSwipeDownToClose } from './useSwipeDownToClose';
 
 jest.mock('lib/platform', () => ({ ...jest.requireActual('lib/platform'), isMobile: () => true }));
@@ -71,5 +73,35 @@ describe('useSwipeDownToClose', () => {
     render(<Page onClose={() => undefined} />);
     swipe('body', [0, 300]);
     expect(screen.getByTestId('page').style.transform).toBe('');
+  });
+
+  describe('over another page', () => {
+    const renderPushed = (onClose: () => void) =>
+      render(
+        <>
+          <div data-page-layer="" aria-hidden="true" data-testid="beneath" style={{ transform: 'translateX(-90px)' }}>
+            <div data-testid="dim" style={{ opacity: 0.2 }} />
+          </div>
+          <div data-page-layer="">
+            <Page onClose={onClose} />
+          </div>
+        </>
+      );
+    afterEach(() => window.history.replaceState(null, '', '/'));
+
+    it('returns to the page at rest, so it does not slide in from the side as well', () => {
+      renderPushed(() => window.history.replaceState(null, '', '/#/closed'));
+      swipe('body', [0, 300]);
+      expect(screen.getByTestId('beneath').style.transform).toBe('translateX(0px)');
+      expect(screen.getByTestId('dim').style.opacity).toBe('0');
+      expect(peekSwipeBackHandoff()).toMatchObject({ coveredX: 0, dim: 0, duration: 0 });
+    });
+
+    it('puts the page beneath back when the close is refused', () => {
+      renderPushed(() => undefined);
+      swipe('body', [0, 300]);
+      expect(screen.getByTestId('beneath').style.transform).toBe('translateX(-90px)');
+      expect(screen.getByTestId('dim').style.opacity).toBe('0.2');
+    });
   });
 });

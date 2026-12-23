@@ -5,7 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { Icon, IconName } from 'app/icons/v2';
 import { useFlowPresentation } from 'components/flow/FlowPresentation';
 import { TokenLogo } from 'components/TokenLogo';
-import { Button, ButtonVariant, Card, Pill, Sparkline } from 'components/ui';
+import { Button, ButtonVariant, Card, Pill, SegmentedControl, Sparkline } from 'components/ui';
 import { formatAmountDisplay, formatUsdDisplay } from 'lib/i18n/amount-display';
 import { useCachedSpotSparklines } from 'lib/markets/kline-cache-read';
 import { buildCanonicalWatchlistSnapshot } from 'lib/markets/selectors';
@@ -52,10 +52,6 @@ function compareSpotBalances(a: SpotMarketRow, b: SpotMarketRow, direction: 'asc
 }
 
 const HELD_AMOUNT_OPTIONS = { rounding: 'down', grouping: true } as const;
-
-const SPOT_TAB_ACTIVE_CLASS = 'bg-accent-tint text-accent-tint-ink';
-const SPOT_TAB_IDLE_CLASS =
-  'bg-transparent text-muted [@media(hover:hover)]:hover:bg-fill [@media(hover:hover)]:hover:text-ink';
 
 function renderSortArrow(active: boolean, sortAsc: boolean) {
   const iconName = active ? (sortAsc ? IconName.ArrowUp : IconName.ArrowDown) : IconName.ArrowUpDown;
@@ -150,36 +146,14 @@ export const MarketsSpotView: FC<MarketsSpotViewProps> = ({ rows, displayPrices 
 
   return (
     <div data-testid="markets-spot-view" className={cn('space-y-3', containerPadding)}>
-      <div
-        role="tablist"
+      <SegmentedControl
         aria-label={t('marketsSpotFiltersAria')}
-        className="-mx-1 flex items-center gap-0.5 overflow-x-auto px-1 no-scrollbar"
-      >
-        {filters.map(chip => {
-          const active = chip.id === filter;
-          const chipLabelClass = active ? SPOT_TAB_ACTIVE_CLASS : SPOT_TAB_IDLE_CLASS;
-          return (
-            <button
-              key={chip.id}
-              type="button"
-              role="tab"
-              aria-selected={active}
-              data-testid={`markets-spot-filter-${chip.id}`}
-              onClick={() => selectFilter(chip.id)}
-              className="inline-flex h-11 min-w-11 shrink-0 items-center justify-center rounded-full px-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-primary/40"
-            >
-              <span
-                className={cn(
-                  'inline-flex h-7 items-center rounded-full px-2.5 min-[390px]:px-3 text-pill font-semibold motion-safe:transition-colors',
-                  chipLabelClass
-                )}
-              >
-                {chip.label}
-              </span>
-            </button>
-          );
-        })}
-      </div>
+        items={filters.map(chip => ({ ...chip, 'data-testid': `markets-spot-filter-${chip.id}` }))}
+        value={filter}
+        onChange={selectFilter}
+        // The row runs to the screen's edges, so the last filter scrolls in from under it, as on Activity.
+        className={isCommand ? undefined : '-mx-4 px-4'}
+      />
 
       {filtered.length === 0 ? (
         <Card surface="fill" className="space-y-3 p-5 text-center">
@@ -197,7 +171,7 @@ export const MarketsSpotView: FC<MarketsSpotViewProps> = ({ rows, displayPrices 
           )}
         </Card>
       ) : (
-        <div className="divide-y divide-hairline overflow-hidden rounded-2xl bg-fill">
+        <div className="divide-y divide-hairline">
           <div
             role="row"
             className="hidden md:grid md:grid-cols-[minmax(0,2.2fr)_104px_88px_72px_minmax(0,1fr)_104px] md:items-center md:gap-3 md:px-3 md:text-badge md:font-semibold md:text-muted"
@@ -296,7 +270,7 @@ export const MarketsSpotView: FC<MarketsSpotViewProps> = ({ rows, displayPrices 
             return (
               <div
                 key={row.canonicalTokenId}
-                className="group flex items-center gap-1.5 px-3 py-1 transition-colors [@media(hover:hover)]:hover:bg-fill-pressed/60 md:gap-3"
+                className="group flex items-center gap-1.5 py-1 md:px-3 transition-colors [@media(hover:hover)]:hover:bg-fill-pressed/60 md:gap-3"
               >
                 <button
                   type="button"
@@ -309,11 +283,6 @@ export const MarketsSpotView: FC<MarketsSpotViewProps> = ({ rows, displayPrices 
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-1.5">
                         <span className="truncate text-row-title font-semibold text-ink">{row.title}</span>
-                        {row.isBasket && (
-                          <Pill size="tag" tone="neutral">
-                            {navBadgeLabel}
-                          </Pill>
-                        )}
                         {row.verified && (
                           <Icon
                             name={IconName.ShieldCheck}
@@ -326,6 +295,11 @@ export const MarketsSpotView: FC<MarketsSpotViewProps> = ({ rows, displayPrices 
                       </div>
                       <div className="flex min-w-0 items-center gap-1.5 text-caption text-muted md:hidden">
                         <span className="truncate tabular-nums">{mobileSubtitle}</span>
+                        {row.isBasket && (
+                          <Pill size="tag" tone="neutral" className="shrink-0">
+                            {navBadgeLabel}
+                          </Pill>
+                        )}
                         {!row.verified && (
                           <Pill size="tag" tone="page" className="shrink-0 border-hairline text-muted">
                             {unverifiedLabel}
@@ -334,6 +308,11 @@ export const MarketsSpotView: FC<MarketsSpotViewProps> = ({ rows, displayPrices 
                       </div>
                       <div className="hidden min-w-0 items-center gap-1.5 text-caption text-muted md:flex">
                         <span className="truncate">{duplicateSymbol ? spotVenueLabel : row.symbol}</span>
+                        {row.isBasket && (
+                          <Pill size="tag" tone="neutral" className="shrink-0">
+                            {navBadgeLabel}
+                          </Pill>
+                        )}
                         {!row.verified && (
                           <Pill size="tag" tone="page" className="shrink-0 border-hairline text-muted">
                             {unverifiedLabel}
