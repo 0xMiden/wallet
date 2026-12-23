@@ -80,7 +80,8 @@ async function readExistingNoteFiles(
   retained: ReadonlySet<string | undefined>,
   quarantinedIds: ReadonlySet<string>,
   quarantinedCommitments: ReadonlySet<string>,
-  assertCurrent: () => void
+  assertCurrent: () => void,
+  setCause?: (cause: WalletStorageRecoveryCause) => void
 ): Promise<{ files: string[]; consumed: Map<string, string> }> {
   const files: string[] = [];
   const consumed = new Map<string, string>();
@@ -103,7 +104,10 @@ async function readExistingNoteFiles(
     files.push(...page.files);
     for (const [key, nullifier] of page.consumed) consumed.set(key, nullifier);
     if (page.nextCursor === null) return { files, consumed };
-    if (after !== undefined && page.nextCursor <= after) throw new WalletStorageUnavailableError();
+    if (after !== undefined && page.nextCursor <= after) {
+      setCause?.('storage_error');
+      throw new WalletStorageUnavailableError();
+    }
     after = page.nextCursor;
   }
 }
@@ -217,7 +221,8 @@ async function retainCapturedSnapshot(
   capturedAccounts: RecoveryAccount[],
   capturedNotes: readonly string[],
   confirmedConsumed: ReadonlySet<string>,
-  assertCurrent: () => void
+  assertCurrent: () => void,
+  setCause?: (cause: WalletStorageRecoveryCause) => void
 ): Promise<number> {
   const accountIds = new Set(capturedAccounts.map(entry => entry.id));
   const spentSince = Math.floor(Date.now() / 1000) - MAX_WINDOW_SECONDS;
@@ -225,6 +230,7 @@ async function retainCapturedSnapshot(
   await vault.storageJournal.retain(async (previous: RecoveryData) => {
     if (previous.walletStoreGeneration && previous.walletStoreGeneration !== walletStoreGeneration) {
       await markWalletStorageUnavailable('generation_mismatch');
+      setCause?.('storage_error');
       throw new WalletStorageUnavailableError();
     }
     const [recent, spending, limits] = await Promise.all([
@@ -390,7 +396,7 @@ function classifyGuardianFetchError(error: unknown, signingFailed: boolean): Wal
   if (status === 404) return 'guardian_not_found';
   if (status === 429) return 'guardian_rate_limited';
   if (status !== undefined) return 'guardian_http';
-  return signingFailed ? 'storage_error' : 'guardian_network';
+  return signingFailed ? 'unknown' : 'guardian_network';
 }
 
 async function fetchCurrentAccountState(
@@ -515,7 +521,8 @@ async function fetchAndVerifyAccount(
 
 async function verifyRetainedTransfers(
   rows: ITransaction[],
-  assertCurrent: () => void
+  assertCurrent: () => void,
+  setCause: (cause: WalletStorageRecoveryCause) => void
 ): Promise<Map<string, Repo.RecoveryLanding | undefined>> {
   const pending = rows.filter(
     row =>
@@ -552,7 +559,9 @@ async function verifyRetainedTransfers(
     assertCurrent();
     for (const entry of verdict.judgedEntries) {
       if (entry.preSubmitEnd === true || entry.refBlock === undefined) continue;
-      if ((await node.blockCommitment(entry.refBlock)) !== entry.refBlockCommitment) {
+      const commitment = await node.blockCommitment(entry.refBlock);
+      if (commitment !== entry.refBlockCommitment) {
+        setCause(commitment === undefined ? 'rpc_error' : 'chain_mismatch');
         throw new WalletStorageUnavailableError();
       }
       assertCurrent();
@@ -601,6 +610,7 @@ export async function rebuildWalletStorage(): Promise<WalletStorageRecoveryResul
 
         if (!accounts.length) {
           stage = 'account_verify';
+          cause = 'storage_error';
           throw new WalletStorageUnavailableError();
         }
 
@@ -657,15 +667,6 @@ export async function rebuildWalletStorage(): Promise<WalletStorageRecoveryResul
         const chain = await readAccountChainStates(expected);
         assertCurrent();
 
-        const floors = expected.map(id => {
-          const floor = chain.get(id);
-          if (floor === undefined || floor.kind === 'unknown') {
-            stage = 'account_verify';
-            throw new WalletStorageUnavailableError();
-          }
-          return floor;
-        });
-
         const setStage = (next: WalletStorageRecoveryStage) => {
           stage = next;
           cause = 'unknown';
@@ -673,6 +674,16 @@ export async function rebuildWalletStorage(): Promise<WalletStorageRecoveryResul
         const setCause = (next: WalletStorageRecoveryCause) => {
           cause = next;
         };
+
+        const floors = expected.map(id => {
+          const floor = chain.get(id);
+          if (floor === undefined || floor.kind === 'unknown') {
+            stage = 'account_verify';
+            cause = 'rpc_error';
+            throw new WalletStorageUnavailableError();
+          }
+          return floor;
+        });
 
         if (!retained) {
           stage = 'live_store_check';
@@ -693,10 +704,16 @@ export async function rebuildWalletStorage(): Promise<WalletStorageRecoveryResul
               liveByIndex.push(verified === undefined ? undefined : { id, state: verified });
             }
             const { quarantinedIds, quarantinedCommitments } = await readQuarantinedNoteSets();
-            const notes = await readExistingNoteFiles(new Set(), quarantinedIds, quarantinedCommitments, () => {
-              assertCurrent();
-              assertHold('reading live note recovery data');
-            });
+            const notes = await readExistingNoteFiles(
+              new Set(),
+              quarantinedIds,
+              quarantinedCommitments,
+              () => {
+                assertCurrent();
+                assertHold('reading live note recovery data');
+              },
+              setCause
+            );
             return { liveByIndex, notes: notes.files };
           });
           assertCurrent();
@@ -738,6 +755,7 @@ export async function rebuildWalletStorage(): Promise<WalletStorageRecoveryResul
           assertCurrent();
           stage = 'compatibility_check';
           if ((await Repo.readWalletStoreGeneration()) !== observedGeneration) {
+            cause = 'storage_error';
             throw new WalletStorageUnavailableError();
           }
           await Repo.writeWalletStoreGeneration(generation);
@@ -748,7 +766,8 @@ export async function rebuildWalletStorage(): Promise<WalletStorageRecoveryResul
             resolvedAccounts,
             liveScan.notes,
             new Set(),
-            assertCurrent
+            assertCurrent,
+            setCause
           );
           assertCurrent();
           stage = 'clear_failure';
@@ -781,7 +800,7 @@ export async function rebuildWalletStorage(): Promise<WalletStorageRecoveryResul
         }
 
         stage = 'transfer_verify';
-        const verifiedTransfers = await verifyRetainedTransfers(transfers, assertCurrent);
+        const verifiedTransfers = await verifyRetainedTransfers(transfers, assertCurrent, setCause);
         assertCurrent();
         stage = 'store_restore';
         const { verifiedNotes } = await withInlineWasmLock(async assertHold => {
@@ -822,13 +841,7 @@ export async function rebuildWalletStorage(): Promise<WalletStorageRecoveryResul
     } catch (error) {
       if (reportFailure) {
         const finalCause: WalletStorageRecoveryCause =
-          cause !== 'unknown'
-            ? cause
-            : isWasmTrap(error)
-              ? 'wasm_error'
-              : error instanceof WalletStorageUnavailableError
-                ? 'storage_error'
-                : 'unknown';
+          cause !== 'unknown' ? cause : isWasmTrap(error) ? 'wasm_error' : 'unknown';
         reportWalletStorageRecoveryFailed(stage, hasRetainedJournal, finalCause);
       }
       throw error;

@@ -2412,4 +2412,107 @@ describe('Guardian signing key fallback and recovery cause diagnostics', () => {
     expect(mockGuardianGetState).not.toHaveBeenCalled();
     expect(mockReportWalletStorageRecoveryFailed).toHaveBeenCalledWith('account_fetch', false, 'storage_error');
   });
+
+  it('does not misclassify unknown chain floor, inconclusive transfer verdict, ref-block errors, or non-storage signing errors as storage_error', async () => {
+    jest.mocked(readAccountChainStates).mockResolvedValueOnce(new Map([[accountId, { kind: 'unknown' }]]));
+    await expect(rebuildWalletStorage()).rejects.toThrow(storageHealth.WalletStorageUnavailableError);
+    expect(mockReportWalletStorageRecoveryFailed).toHaveBeenCalledWith('account_verify', false, 'rpc_error');
+
+    mockReportWalletStorageRecoveryFailed.mockClear();
+    mockStorage.set(storageHealth.WALLET_STORAGE_FAILURE_KEY, failureEpoch);
+    jest.mocked(readAccountChainStates).mockResolvedValueOnce(new Map());
+    await expect(rebuildWalletStorage()).rejects.toThrow(storageHealth.WalletStorageUnavailableError);
+    expect(mockReportWalletStorageRecoveryFailed).toHaveBeenCalledWith('account_verify', false, 'rpc_error');
+
+    const pendingTransfer: ITransaction = {
+      id: 'pending-tx',
+      type: 'send',
+      accountId,
+      displayIcon: 'SEND',
+      initiatedAt: 1,
+      status: ITransactionStatus.Unconfirmed,
+      mayHaveSubmitted: true,
+      attemptId: 'a1'
+    };
+    mockReportWalletStorageRecoveryFailed.mockClear();
+    mockStorage.set(storageHealth.WALLET_STORAGE_FAILURE_KEY, failureEpoch);
+    mockSession.accounts = [testAccount];
+    mockJournal.read.mockResolvedValueOnce(retained);
+    jest.mocked(Repo.deserializeRecoveryTransfers).mockReturnValueOnce([pendingTransfer]);
+    jest.mocked(judgeSubmitEvidence).mockResolvedValueOnce({
+      rowId: pendingTransfer.id,
+      judgedEntries: [],
+      entries: [],
+      allDead: false,
+      landingHeld: false
+    });
+    await expect(rebuildWalletStorage()).rejects.toThrow(storageHealth.WalletStorageUnavailableError);
+    expect(mockReportWalletStorageRecoveryFailed).toHaveBeenCalledWith('transfer_verify', true, 'unknown');
+
+    const refEntry = {
+      attemptId: 'a1',
+      capturedAt: 1,
+      source: 'stage' as const,
+      refBlock: 10,
+      refBlockCommitment: '0xexpected'
+    };
+    mockReportWalletStorageRecoveryFailed.mockClear();
+    mockStorage.set(storageHealth.WALLET_STORAGE_FAILURE_KEY, failureEpoch);
+    mockJournal.read.mockResolvedValueOnce(retained);
+    jest.mocked(Repo.deserializeRecoveryTransfers).mockReturnValueOnce([pendingTransfer]);
+    jest.mocked(judgeSubmitEvidence).mockResolvedValueOnce({
+      rowId: pendingTransfer.id,
+      judgedEntries: [refEntry],
+      entries: [],
+      allDead: true,
+      landingHeld: false
+    });
+    mockBlockCommitment.mockResolvedValueOnce(undefined as unknown as string);
+    await expect(rebuildWalletStorage()).rejects.toThrow(storageHealth.WalletStorageUnavailableError);
+    expect(mockReportWalletStorageRecoveryFailed).toHaveBeenCalledWith('transfer_verify', true, 'rpc_error');
+
+    mockReportWalletStorageRecoveryFailed.mockClear();
+    mockStorage.set(storageHealth.WALLET_STORAGE_FAILURE_KEY, failureEpoch);
+    mockJournal.read.mockResolvedValueOnce(retained);
+    jest.mocked(Repo.deserializeRecoveryTransfers).mockReturnValueOnce([pendingTransfer]);
+    jest.mocked(judgeSubmitEvidence).mockResolvedValueOnce({
+      rowId: pendingTransfer.id,
+      judgedEntries: [refEntry],
+      entries: [],
+      allDead: true,
+      landingHeld: false
+    });
+    mockBlockCommitment.mockResolvedValueOnce('0xmismatched');
+    await expect(rebuildWalletStorage()).rejects.toThrow(storageHealth.WalletStorageUnavailableError);
+    expect(mockReportWalletStorageRecoveryFailed).toHaveBeenCalledWith('transfer_verify', true, 'chain_mismatch');
+
+    const signers = setupSignerCapture();
+    mockReportWalletStorageRecoveryFailed.mockClear();
+    mockStorage.set(storageHealth.WALLET_STORAGE_FAILURE_KEY, failureEpoch);
+    mockSession.accounts = [{ ...guardianAccount, coldPublicKey: undefined }];
+    mockJournal.read.mockResolvedValueOnce(undefined);
+    mockClient.accounts.get.mockReset().mockResolvedValueOnce(null);
+    mockClient.notes.listPage.mockReset().mockResolvedValueOnce([]);
+    const nonStorageSignErr = new Error('biometric cancelled');
+    mockSignWord.mockRejectedValueOnce(nonStorageSignErr);
+    mockGuardianGetState.mockImplementationOnce(async () => {
+      await signers.at(-1)!.signWordFn(signers.at(-1)!.key, '0xword');
+      return { stateJson: { data: u8ToB64(accountBytes) } };
+    });
+    await expect(rebuildWalletStorage()).rejects.toBe(nonStorageSignErr);
+    expect(mockReportWalletStorageRecoveryFailed).toHaveBeenCalledWith('account_fetch', false, 'unknown');
+
+    mockReportWalletStorageRecoveryFailed.mockClear();
+    mockStorage.set(storageHealth.WALLET_STORAGE_FAILURE_KEY, failureEpoch);
+    mockJournal.read.mockResolvedValueOnce(undefined);
+    mockClient.accounts.get.mockReset().mockResolvedValueOnce(null);
+    mockClient.notes.listPage.mockReset().mockResolvedValueOnce([]);
+    mockSignWord.mockRejectedValueOnce(new storageHealth.WalletStorageUnavailableError());
+    mockGuardianGetState.mockImplementationOnce(async () => {
+      await signers.at(-1)!.signWordFn(signers.at(-1)!.key, '0xword');
+      return { stateJson: { data: u8ToB64(accountBytes) } };
+    });
+    await expect(rebuildWalletStorage()).rejects.toThrow(storageHealth.WalletStorageUnavailableError);
+    expect(mockReportWalletStorageRecoveryFailed).toHaveBeenCalledWith('account_fetch', false, 'storage_error');
+  });
 });
