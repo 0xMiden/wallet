@@ -1831,10 +1831,15 @@ export class MultisigService {
           isGuardianExecutionNotFound(waitError) &&
           this.boundClientGeneration === wasmClientGeneration()
         ) {
-          await this.discardPendingExecution(proposalId).catch(discardError => {
+          const discarded = await this.discardPendingExecution(proposalId).catch(discardError => {
             retireTrapForCurrentContext(discardError);
             console.warn(`[Guardian] Failed to discard busy pending execution for ${proposalId}`, discardError);
+            return false;
           });
+          if (discarded && isGuardianExecutionInDoubt(inDoubtError)) {
+            await retractCrossingOnce();
+            throw inDoubtError.cause;
+          }
         }
         attachGuardianSubmitEvidence(inDoubtError, buildSubmitEvidence(pendingTransactionId));
         throw inDoubtError;

@@ -16,6 +16,7 @@ import {
   extractSummarySubmitEvidence,
   fetchGuardianExecutionEnabled,
   getDefaultGuardianExecutionWaitMs,
+  getGuardianSubmitEvidence,
   GuardianExecutionFailedError,
   inspectNoteFileBytes,
   isConclusiveGuardianExecutionRefusal,
@@ -529,7 +530,7 @@ describe('MultisigService.executeViaGuardian', () => {
     expect(mockSyncChain).toHaveBeenCalledTimes(1);
   });
 
-  it('discards pending execution when busy in-doubt returns execution_not_found', async () => {
+  it('retracts crossing and rethrows busy cause when busy in-doubt returns execution_not_found and discards pending tx', async () => {
     const busyCause = new GuardianExecutionRefusedError({
       code: 'execution_busy',
       message: 'busy',
@@ -547,8 +548,10 @@ describe('MultisigService.executeViaGuardian', () => {
       pendingTransactionId: '0xindoubt',
       cause: busyCause
     });
-    const { service, multisig } = makeService({
+    const onExecuteNotSubmitted = jest.fn(async () => undefined);
+    const { service, multisig, guardianClient } = makeService({
       requestGuardianExecution: jest.fn(async () => {
+        await guardianClient.executeDeltaProposal('0xacc', '0xabc');
         throw inDoubt;
       }),
       waitForGuardianExecution: jest.fn(async () => {
@@ -561,8 +564,73 @@ describe('MultisigService.executeViaGuardian', () => {
         });
       })
     });
-    await expect(service.executeViaGuardian(makeProposal('p2id'))).rejects.toBe(inDoubt);
+    await expect(
+      service.executeViaGuardian(makeProposal('p2id'), {
+        onBeforeExecute: async () => undefined,
+        onExecuteNotSubmitted
+      })
+    ).rejects.toBe(busyCause);
     expect(multisig.discardPendingExecution).toHaveBeenCalledWith('0xabc');
+    expect(onExecuteNotSubmitted).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps busy in-doubt error and submit evidence when discardPendingExecution returns false or throws', async () => {
+    const makeBusyInDoubt = () => {
+      const busyCause = new GuardianExecutionRefusedError({
+        code: 'execution_busy',
+        message: 'busy',
+        retryable: true,
+        retryAfterSecs: null,
+        blockingProposalId: null,
+        cause: new GuardianHttpError(
+          409,
+          'Conflict',
+          JSON.stringify({ code: 'GUARDIAN_EXECUTION_BUSY', message: 'busy', meta: { retryable: true } })
+        )
+      });
+      return new GuardianExecutionInDoubtError({
+        proposalId: '0xabc',
+        pendingTransactionId: '0xindoubt',
+        cause: busyCause
+      });
+    };
+    const notFound = () =>
+      new GuardianExecutionRefusedError({
+        code: 'execution_not_found',
+        message: 'not found',
+        retryable: false,
+        retryAfterSecs: null,
+        blockingProposalId: null
+      });
+
+    for (const discardPendingExecution of [
+      jest.fn(async () => false),
+      jest.fn(async () => {
+        throw new Error('store unavailable');
+      })
+    ]) {
+      const inDoubt = makeBusyInDoubt();
+      const onExecuteNotSubmitted = jest.fn(async () => undefined);
+      const { service, multisig, guardianClient } = makeService({
+        discardPendingExecution,
+        requestGuardianExecution: jest.fn(async () => {
+          await guardianClient.executeDeltaProposal('0xacc', '0xabc');
+          throw inDoubt;
+        }),
+        waitForGuardianExecution: jest.fn(async () => {
+          throw notFound();
+        })
+      });
+      await expect(
+        service.executeViaGuardian(makeProposal('p2id'), {
+          onBeforeExecute: async () => undefined,
+          onExecuteNotSubmitted
+        })
+      ).rejects.toBe(inDoubt);
+      expect(multisig.discardPendingExecution).toHaveBeenCalledWith('0xabc');
+      expect(getGuardianSubmitEvidence(inDoubt)).toEqual(expect.objectContaining({ transactionId: '0xindoubt' }));
+      expect(onExecuteNotSubmitted).not.toHaveBeenCalled();
+    }
   });
 
   it('excludes kernel fee note from outputNoteIds and extracts feeAmount and feeFaucetId', () => {
