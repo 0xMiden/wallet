@@ -755,9 +755,16 @@ export async function recoverGuardianHistory(account: WalletAccount, context: Gu
             while (flushedFullP2ideNotes.size > 0 || flushedPartialPublicNoteIds.size > 0) {
               const fullNotes: Array<{ id: string; bytes: Uint8Array }> = [];
               const partialPublicNoteIds: string[] = [];
+              let batchBytes = 0;
               for (const [id, bytes] of [...flushedFullP2ideNotes.entries()]) {
-                if (fullNotes.length >= HISTORY_P2IDE_BATCH_SIZE) break;
+                if (
+                  fullNotes.length >= HISTORY_P2IDE_BATCH_SIZE ||
+                  (fullNotes.length > 0 && batchBytes + bytes.byteLength > HISTORY_P2IDE_BATCH_BYTES)
+                ) {
+                  break;
+                }
                 fullNotes.push({ id, bytes });
+                batchBytes += bytes.byteLength;
                 flushedFullP2ideNotes.delete(id);
                 flushedP2ideBytes.value = Math.max(0, flushedP2ideBytes.value - bytes.byteLength);
               }
@@ -871,7 +878,6 @@ export async function recoverGuardianHistory(account: WalletAccount, context: Gu
                 ) {
                   pendingFullP2ideNotes.set(candidate.id, candidate.bytes);
                 }
-                flushedPartialPublicNoteIds.delete(candidate.id);
                 pendingPartialPublicNoteIds.delete(candidate.id);
               }
               for (const noteId of decoded.p2ideCandidates.partialPublicNoteIds) {
@@ -919,7 +925,12 @@ export async function recoverGuardianHistory(account: WalletAccount, context: Gu
               isPipelineKillLink(err) ||
               isWasmClientPoisonedError(err) ||
               isRecoveryContextReplacedError(err);
-            if (prefetchState.interrupted && !isCleanupFatal(pageError)) throw new HistoryInterrupted();
+            if (
+              prefetchState.interrupted &&
+              (pageError instanceof HistoryDecodeAborted || !isCleanupFatal(pageError))
+            ) {
+              throw new HistoryInterrupted();
+            }
             if (!isCleanupFatal(pageError) && !prefetchState.interrupted && !(await interrupted())) {
               // Discard unflushed tail rows and their P2IDE candidates so cleanup matches persisted rows only.
               pendingRecords = [];

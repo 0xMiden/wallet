@@ -363,15 +363,6 @@ export async function readGuardianHistoryP2ideNoteFiles(
   checkYield?: () => Promise<void>
 ): Promise<Uint8Array[]> {
   if (candidates.fullNotes.length === 0 && candidates.partialPublicNoteIds.length === 0) return [];
-  const owner = walletAccountIdToSdk(accountId).toString();
-  const p2ideRoot = NoteScript.p2ide().root().toHex();
-  const isOwnP2ide = (note: Note) =>
-    note.recipient().script().root().toHex() === p2ideRoot && note.metadata().sender().toString() === owner;
-
-  const fullById = new Map<string, Note>();
-  const requiredPartialIds = new Set<string>();
-  const proofsById = new Map<string, NoteInclusionProof>();
-  const partialInputNotesById = new Map<string, InputNote>();
   let trapped = false;
   const rpcClients: Array<{ rpc: RpcClient; pending: Promise<unknown>[] }> = [];
   let activeClient: { rpc: RpcClient; pending: Promise<unknown>[] } | undefined;
@@ -391,8 +382,16 @@ export async function readGuardianHistoryP2ideNoteFiles(
       if (!trapped) noteFile.free?.();
     }
   };
+  const fullById = new Map<string, Note>();
+  const requiredPartialIds = new Set<string>();
+  const proofsById = new Map<string, NoteInclusionProof>();
+  const partialInputNotesById = new Map<string, InputNote>();
 
   try {
+    const owner = walletAccountIdToSdk(accountId).toString();
+    const p2ideRoot = NoteScript.p2ide().root().toHex();
+    const isOwnP2ide = (note: Note) =>
+      note.recipient().script().root().toHex() === p2ideRoot && note.metadata().sender().toString() === owner;
     for (const candidate of candidates.fullNotes) {
       let note: Note;
       try {
@@ -445,7 +444,7 @@ export async function readGuardianHistoryP2ideNoteFiles(
         const rawRead = chunkClient.rpc.getNotesById(noteIds);
         movedIds = true;
         chunkClient.pending.push(rawRead);
-        rawRead.catch(() => undefined);
+        rawRead.catch(retireIfWasmTrap);
         const fetchedNotes = await withRpcTimeout(() => rawRead, 'recoveryGuardianHistoryNotes', {
           retries: 0
         });

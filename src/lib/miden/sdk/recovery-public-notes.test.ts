@@ -695,9 +695,11 @@ describe('pending-note recovery public backfill reads', () => {
         ).catch((err: unknown) => err);
         await jest.advanceTimersByTimeAsync(15_001);
         expect(await trapCall).toBeInstanceOf(Error);
-        rejectTrap(new WebAssembly.RuntimeError('unreachable'));
+        const lateTrap = new WebAssembly.RuntimeError('unreachable');
+        rejectTrap(lateTrap);
         await jest.advanceTimersByTimeAsync(0);
         expect(trapRpcFree).not.toHaveBeenCalled();
+        expect(mockRetireUnheldTrap).toHaveBeenCalledWith(lateTrap);
       } finally {
         jest.useRealTimers();
       }
