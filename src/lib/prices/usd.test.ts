@@ -280,10 +280,10 @@ describe('writeUsdPriceCache', () => {
 
   it('preserves a newer foreground write during a slow cold refresh while still resolving the caller', async () => {
     jest.useFakeTimers().setSystemTime(1_000_000);
-    let stored: Record<string, { priceMicro: string; fetchedAt: number }> = {};
+    let stored: Record<string, unknown> = {};
     mockedRead.mockImplementation(async () => ({ ...stored }));
     mockedWrite.mockImplementation(async (_key, value) => {
-      stored = typeof value === 'object' && value !== null ? Object.assign({}, value) : {};
+      stored = typeof value === 'object' && value !== null ? Object.fromEntries(Object.entries(value)) : {};
     });
     let resolveFetch!: (prices: TokenPrices) => void;
     let markFetchStarted!: () => void;
@@ -319,7 +319,7 @@ describe('writeUsdPriceCache', () => {
     const actual = jest.requireActual<typeof import('lib/miden/front/storage')>('lib/miden/front/storage');
     mockedTurn.mockImplementationOnce((name, op) => actual.inStorageTurn(name, op));
     mockedTurn.mockImplementationOnce((name, op) => actual.inStorageTurn(name, op));
-    let stored: Record<string, { priceMicro: string; fetchedAt: number }> = {};
+    let stored: Record<string, unknown> = {};
     let releaseFirstRead!: () => void;
     let firstReadStarted = false;
     mockedRead.mockImplementation(async () => {
@@ -332,11 +332,17 @@ describe('writeUsdPriceCache', () => {
       return { ...stored };
     });
     mockedWrite.mockImplementation(async (_key, value) => {
-      stored = typeof value === 'object' && value !== null ? Object.assign({}, value) : {};
+      stored = typeof value === 'object' && value !== null ? Object.fromEntries(Object.entries(value)) : {};
     });
 
-    const first = writeUsdPriceCache({ ETH: { price: 2000, change24h: 0, percentageChange24h: 0, kind: 'market' } }, 20);
-    const second = writeUsdPriceCache({ BTC: { price: 50000, change24h: 0, percentageChange24h: 0, kind: 'market' } }, 21);
+    const first = writeUsdPriceCache(
+      { ETH: { price: 2000, change24h: 0, percentageChange24h: 0, kind: 'market' } },
+      20
+    );
+    const second = writeUsdPriceCache(
+      { BTC: { price: 50000, change24h: 0, percentageChange24h: 0, kind: 'market' } },
+      21
+    );
     await Promise.resolve();
     releaseFirstRead();
     await Promise.all([first, second]);
