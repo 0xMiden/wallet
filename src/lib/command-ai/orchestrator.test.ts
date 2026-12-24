@@ -1198,6 +1198,14 @@ describe('createClarificationSnapshot', () => {
 
     expect(snapshot.allowedOptionIds).toEqual(['option_1', 'option_2', 'option_3', 'option_4']);
     expect(snapshot.draft).toMatchObject({ asset: null, to_asset: 'usdcx' });
+  });
+
+  it('caps allowedOptionIds at 12 to keep snapshots bounded', () => {
+    const manyIds = Array.from({ length: 25 }, (_, i) => `contact:id-${i}`);
+    const snapshot = createClarificationSnapshot({ action: 'send', assetQuery: 'USDC' }, 'recipient', manyIds);
+    expect(snapshot.allowedOptionIds).toHaveLength(12);
+    expect(snapshot.allowedOptionIds[0]).toBe('option_1');
+    expect(snapshot.allowedOptionIds[11]).toBe('option_12');
     const sent = JSON.stringify(snapshot);
     for (const localValue of [...ids, 'PEPE']) expect(sent).not.toContain(localValue);
   });
