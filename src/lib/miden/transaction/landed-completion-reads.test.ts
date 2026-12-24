@@ -256,7 +256,10 @@ describe("a consume's read", () => {
 
   it('propagates a WebAssembly trap or pipeline kill on note id without reading assets, while plain errors fall back', () => {
     const trap = new WebAssembly.RuntimeError('unreachable');
-    const assetsSpy = jest.fn(() => ({ fungibleAssets: () => [{ faucetId: () => 'faucet', amount: () => 5n }], nonFungibleAssets: () => [] }));
+    const assetsSpy = jest.fn(() => ({
+      fungibleAssets: () => [{ faucetId: () => 'faucet', amount: () => 5n }],
+      nonFungibleAssets: () => []
+    }));
     const makeResult = (err: unknown) => {
       const executed = {
         id: () => ({ toHex: () => 'landed-id' }),

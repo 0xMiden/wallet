@@ -1016,24 +1016,30 @@ describe('claim-links queue orchestration', () => {
         packet,
         currentBlockHeight: 200
       });
-      const firstAssertion = expect(first).rejects.toThrow(/red packet reclaim availability.*timed out/i);
       let isStarted = false;
       void started.then(() => {
         isStarted = true;
       });
-      for (let i = 0; i < 50 && !isStarted; i++) await jest.advanceTimersByTimeAsync(1);
-      await started;
-      await jest.advanceTimersByTimeAsync(15_000);
-      await firstAssertion;
+      await Promise.all([
+        expect(first).rejects.toThrow(/red packet reclaim availability.*timed out/i),
+        (async () => {
+          for (let i = 0; i < 50 && !isStarted; i++) await jest.advanceTimersByTimeAsync(1);
+          await started;
+          await jest.advanceTimersByTimeAsync(15_000);
+        })()
+      ]);
 
       const second = queueReclaimRedPacketTransaction({
         accountId: SENDER,
         packet,
         currentBlockHeight: 200
       });
-      const secondAssertion = expect(second).rejects.toThrow(ClaimPacketStatusUnavailableError);
-      for (let i = 0; i < 50; i++) await jest.advanceTimersByTimeAsync(1);
-      await secondAssertion;
+      await Promise.all([
+        expect(second).rejects.toThrow(ClaimPacketStatusUnavailableError),
+        (async () => {
+          for (let i = 0; i < 50; i++) await jest.advanceTimersByTimeAsync(1);
+        })()
+      ]);
 
       jest.useRealTimers();
       releaseHungRead();

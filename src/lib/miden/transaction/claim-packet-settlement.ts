@@ -159,7 +159,8 @@ export const settleLandedClaimPacketConsume = async (txId: string): Promise<void
     deleteEphemeralClaimSecret(txId);
 
     const recordedTxId = dbTransaction.transactionId ?? txId;
-    const explicitSettlement = dbTransaction.extraInputs?.claimPacketReclaimSettlement;
+    const explicitSettlement: IConsumeClaimPacketExtraInputs['claimPacketReclaimSettlement'] =
+      dbTransaction.extraInputs?.claimPacketReclaimSettlement;
     if (explicitSettlement) {
       const settledIds = new Set(explicitSettlement.noteIds.map(noteId => noteId.toLowerCase()));
       const settledSlots = claimPacketSlots.filter(

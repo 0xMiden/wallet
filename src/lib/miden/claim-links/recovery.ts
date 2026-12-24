@@ -104,7 +104,9 @@ export async function reconcileStoredClaimPackets(): Promise<IClaimPacketRecord[
         txRow?.status === ITransactionStatus.Completed &&
         packet.slots.some(s => s.status === 'pending' && s.txId === undefined)
       ) {
-        nextSlots = nextSlots.map(s => (s.status === 'pending' && s.txId === undefined ? { ...s, status: 'unclaimed' } : s));
+        nextSlots = nextSlots.map(s =>
+          s.status === 'pending' && s.txId === undefined ? { ...s, status: 'unclaimed' } : s
+        );
       } else if (
         txRow?.status === ITransactionStatus.Failed &&
         packet.slots.some(s => (s.status === 'pending' && s.txId === undefined) || s.status === 'unclaimed')
