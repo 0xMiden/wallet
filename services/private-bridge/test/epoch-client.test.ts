@@ -175,7 +175,7 @@ describe('the parity with the Epoch SDK', () => {
     jest
       .spyOn(globalThis, 'fetch')
       .mockImplementation(async (input, init) =>
-        String(input).startsWith(BASE) ? theirs.fetcher(String(input), init) : chain()
+        new URL(String(input)).origin === BASE ? theirs.fetcher(String(input), init) : chain()
       );
     // The SDK waits 12 seconds for the note.
     const wait = globalThis.setTimeout;
