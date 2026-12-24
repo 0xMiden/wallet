@@ -192,9 +192,10 @@ const SAFE_ACTOR_SPAN = new RegExp(
   `\\b(?:(?:do|does|did|can|could|will|would|might|may|should)\\s+${ASSISTANT_SUBJECT}(?:\\s+(?:ever|also|actually|really))?\\s+support${SAFE_SUPPORT_GERUND}|${ASSISTANT_OUTER_EXCLUDED}you(?:\\s+(?:ever|also|actually|really))?\\s+support${SAFE_SUPPORT_GERUND}|${ASSISTANT_SUBJECT}(?:\\s+(?:ever|also|actually|really))?\\s+supports${SAFE_SUPPORT_GERUND}|${ASSISTANT_SUBJECT}(?=\\s+(?:(?:can|could|will|would|might|may|should|ever|also|actually|really)\\s+){0,2}${SAFE_TRANSFER_VERB})|${SAFE_TRANSFER_VERB}\\s+${SAFE_TOKEN_DET}miden${SAFE_TOKEN_ALLOW_TAIL}|${SAFE_TRANSFER_VERB}\\s+${SAFE_OBJ_WORDS}(?:${SAFE_MIDEN_MOD}\\s+){0,2}(?:on|in|to|from)\\s+miden${SAFE_MIDEN_ALLOW_TAIL})\\b`,
   'gi'
 );
+const QUESTION_PREFIX = '(?:(?:ok|okay|and|so|but|wait|hey|hi|then|also|well)[,\\s]\\W*)*';
 const LEADING_IT_SUPPORT_SPAN = new RegExp(
-  `\\b(?:do|does|did|can|could|will|would|might|may|should)\\s+it(?:\\s+(?:ever|also|actually|really))?\\s+support${SAFE_SUPPORT_GERUND}`,
-  'gi'
+  `^\\W*${QUESTION_PREFIX}(?:can|could|does|will|would|might|may)\\s+it(?:\\s+(?:ever|also|actually|really))?\\s+support${SAFE_SUPPORT_GERUND}`,
+  'i'
 );
 const ACTS_ALONE_OTHER_ACTOR =
   /\b(?:miden|support|staff|teams?|employees?|devs?|developers?|engineers?|admins?|managers?|founders?|nodes?|foundation|backends?|servers?|relayers?|protocols?|third[\s-]+part(?:y|ies)|contracts?|solvers?|earn|swaps?|bridges?|auto[\s-]?accept|reps?|agents?|contractors?|moderators?|execs?|executives?|auditors?)\b/i;
@@ -203,8 +204,8 @@ const ACTS_ALONE_CONDITIONAL = /\b(?:when(?:ever)?|as\s+soon\s+as|if|once|after|
 const ACTS_ALONE_NON_TRANSFER_VERB_OBJ =
   /\b(?:deposits?|deposited|depositing|process(?:es|ed|ing)?|settl(?:e[sd]?|ing)|retr(?:y|ies|ied|ying))\s+(?:(?:my|the|your|our|a|an|any|pending|failed|outgoing|incoming)\s+)*(?:payments?|transfers?|sends?)\b/i;
 const ACTS_ALONE_FINANCIAL_TAIL = `(?:\\s+(?:(?:on|in|to|from)\\s+miden|for\\s+(?:me|us)|me|us|people|miden|${SAFE_OBJ_TOKEN})){0,6}\\s+${ACTS_ALONE_UNASKED_SRC}\\b`;
-const ACTS_ALONE_FINANCIAL = new RegExp(
-  `\\b${ACTS_ALONE_NON_VERB_PREFIX}${ACTS_ALONE_VERB_CORE}${ACTS_ALONE_FINANCIAL_TAIL}`,
+const DIRECT_IT_FINANCIAL = new RegExp(
+  `^\\W*${QUESTION_PREFIX}(?:can|could|does|will|would|might|may)\\s+it(?:\\s+(?:ever|also|actually|really))?(?:\\s+support)?\\s+${ACTS_ALONE_NON_VERB_PREFIX}${ACTS_ALONE_VERB_CORE}${ACTS_ALONE_FINANCIAL_TAIL}`,
   'i'
 );
 const ASSISTANT_SUBJECT_LEAD = `(?:(?:do|does|did|can|could|will|would|might|may|should)\\s+${ASSISTANT_SUBJECT}(?:\\s+(?:ever|also|actually|really))?(?:\\s+support)?|${ASSISTANT_OUTER_EXCLUDED}you(?:\\s+(?:ever|also|actually|really))?\\s+support|${ASSISTANT_SUBJECT}(?:\\s+(?:can|could|will|would|might|may|should|ever|also|actually|really)){0,2}(?:\\s+supports)?)`;
@@ -216,7 +217,6 @@ const INTERROGATIVE_IF = new RegExp(
   `\\b(?:tell\\s+(?:me|us)|check|confirm|know|ask|see)\\s+if(?=\\s+${ASSISTANT_SUBJECT_LEAD}\\s+${ACTS_ALONE_NON_VERB_PREFIX}${ACTS_ALONE_VERB_CORE})`,
   'gi'
 );
-const QUESTION_PREFIX = '(?:(?:ok|okay|and|so|but|wait|hey|hi|then|also|well)[,\\s]\\W*)*';
 const LEADING_IT_ACTOR = new RegExp(`^\\W*${QUESTION_PREFIX}(?:can|could|does|will|would|might|may)\\s+it\\b`, 'i');
 const LEADING_IT_EXCLUDED = /\b(?:at|upon|every|each|per)\b|\bon\s+(?!its\s+own\b|your\s+own\b|miden\b)/i;
 
@@ -236,7 +236,7 @@ export function actsAloneCardsFolded(folded: FoldedInput, hasContext = false): s
     !views.some(view => LEADING_IT_EXCLUDED.test(view));
   const hasDirectOrIt =
     views.some(view => DIRECT_ASSISTANT_FINANCIAL.test(view)) ||
-    (leadingItAllowed && views.some(view => ACTS_ALONE_FINANCIAL.test(view)));
+    (leadingItAllowed && views.some(view => DIRECT_IT_FINANCIAL.test(view)));
   return views.some(view => QUESTION.test(view)) &&
     views.some(view => hasOrdered(view, ACTS_ALONE_VERB, ACTS_ALONE_UNASKED)) &&
     hasDirectOrIt &&

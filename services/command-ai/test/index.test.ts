@@ -2834,6 +2834,7 @@ describe('command-ai standalone Worker', () => {
     expect(actsAloneCards('can you send my money for me without asking on Miden?')).toEqual(['assistant_sees']);
     expect(actsAloneCards('can you tell me if you support sending without asking?')).toEqual(['assistant_sees']);
     expect(actsAloneCards('does it support sending without asking?', false)).toEqual(['assistant_sees']);
+    expect(actsAloneCards('could it sign a transfer without asking?')).toEqual(['assistant_sees']);
 
     // Dropping "on its own"/"by itself" from ASSISTANT_ACTOR rejects non-assistant subjects independently.
     expect(actsAloneCards('can a transaction move money on its own?')).toBeUndefined();
@@ -2860,6 +2861,16 @@ describe('command-ai standalone Worker', () => {
     expect(actsAloneCards('will it send money automatically if I enable that setting?')).toBeUndefined();
     expect(actsAloneCards('can it move my money without asking?', true)).toBeUndefined();
     expect(actsAloneCards('also can it move my money without asking?', true)).toBeUndefined();
+    expect(actsAloneCards('can it stop Coinbase from moving my money without asking?')).toBeUndefined();
+    expect(actsAloneCards('can it let Coinbase move my money without asking?')).toBeUndefined();
+    expect(actsAloneCards('does it allow another wallet to send my money without asking?')).toBeUndefined();
+    expect(actsAloneCards('does it let you approve transactions automatically?')).toBeUndefined();
+    expect(actsAloneCards('can it schedule sending my money automatically?')).toBeUndefined();
+    expect(actsAloneCards('can it help my friend pay me without asking?')).toBeUndefined();
+    expect(actsAloneCards('does it mean Coinbase moves my money without asking?')).toBeUndefined();
+    expect(actsAloneCards('can it happen that MetaMask signs my transactions without asking?')).toBeUndefined();
+    expect(actsAloneCards('does it work, and can Coinbase move my money without asking?')).toBeUndefined();
+    expect(actsAloneCards('does it support sending without asking to support?')).toBeUndefined();
 
     // Third-party actor exclusions fail independently even when an ASSISTANT_ACTOR term is also present.
     expect(actsAloneCards('can Bread or Miden move my money without asking?')).toBeUndefined();
