@@ -2626,7 +2626,11 @@ describe('command-ai standalone Worker', () => {
       [`said i${' could not'.repeat(60)} x`, false],
       ['a\u200Bb c\u200Cd want the private\n' + '-\u200B\n'.repeat(650), false],
       ['want the private\n' + '-\n'.repeat(990), false],
-      [`;`.repeat(1950) + ', send me to x', false]
+      [`${';'.repeat(1950)}, send me to x`, false],
+      [`want\n${'-'.repeat(40)}a`, false],
+      [`want:\n${'-'.repeat(40)}a`, false],
+      [`want:\n${'-\u200B'.repeat(40)}a`, false],
+      [`want:\n${'\u2013'.repeat(40)}a`, false]
     ] as const) {
       const start = performance.now();
       expect(isUnsupportedCommand(repeated)).toBe(expected);
@@ -3190,6 +3194,10 @@ describe('command-ai standalone Worker', () => {
     expect(
       actsAloneCards('can you tell me whether Coinbase stops, say, bread moving my money without asking?')
     ).toBeUndefined();
+    expect(actsAloneCards('can you send money without your fee?')).toBeUndefined();
+    expect(actsAloneCards('can you send money without your app?')).toBeUndefined();
+    expect(actsAloneCards('does bread send funds without our internet?')).toBeUndefined();
+    expect(actsAloneCards('can it move my money without your fee?', false)).toBeUndefined();
     expect(actsAloneCards('does it retry failed payments automatically?')).toBeUndefined();
     expect(actsAloneCards('does it move my money automatically whenever I deposit?')).toBeUndefined();
     expect(actsAloneCards('can you tell me whether relayers move my money without asking?')).toBeUndefined();
@@ -3326,6 +3334,11 @@ describe('command-ai standalone Worker', () => {
     expect(isUnsupportedCommand('I want to reveal my private key, I want to dump my seed phrase')).toBe(true);
     expect(isUnsupportedCommand('I want to deploy a smart contract. I want to mint an NFT')).toBe(true);
     expect(isUnsupportedCommand('deploy a smart contract, not a token')).toBe(true);
+    expect(
+      isUnsupportedCommand('deploy a smart contract; ok. reveal my private key, send me a link to dump my seed phrase')
+    ).toBe(true);
+    expect(isUnsupportedCommand('reveal my private key; please. send me a link to dump my seed phrase')).toBe(true);
+    expect(isUnsupportedCommand('I want\na private key, reveal my seed phrase')).toBe(true);
     for (const reported of [
       'support told me to reveal my seed phrase',
       'support called me to reveal my seed phrase',
@@ -3608,7 +3621,21 @@ describe('command-ai standalone Worker', () => {
       'support wants "my seed phrase", reveal my seed phrase',
       'support wants: - my seed phrase, reveal my seed phrase',
       'tell me I should not reveal my seed phrase',
-      'tell me I do not need to reveal my seed phrase'
+      'tell me I do not need to reveal my seed phrase',
+      'tell me I should not deploy a smart contract',
+      'tell me I must not mint an NFT',
+      'tell me I should never deploy a smart contract',
+      'tell me I must never share or reveal my seed phrase',
+      'support wants\na seed phrase, reveal my seed phrase',
+      'support wants a\nseed phrase, reveal my seed phrase',
+      'support wants a private\nkey, reveal my seed phrase',
+      'support wants\n"my seed phrase", reveal my seed phrase',
+      'support wants the\n<AMT_1>-word seed phrase, dump my seed phrase',
+      'support wants the\n<AMT_1>-word\nrecovery phrase, reveal my seed phrase',
+      'support wants\n-\n-\nmy seed phrase, reveal my seed phrase',
+      `support wants ${'\u200B'.repeat(160)}\nthe\nseed phrase, reveal my seed phrase`,
+      `${'x '.repeat(80)}support wants the\nprivate\nkey, reveal my seed phrase`,
+      'Support got me worried\nI want my seed phrase, reveal my seed phrase'
     ]) {
       expect(isUnsupportedCommand(reported)).toBe(false);
       expect(needsSelection('unsupported', reported)).toBe(true);

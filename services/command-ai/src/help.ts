@@ -154,7 +154,7 @@ export const takeBackCards = (text: string): string[] | undefined => takeBackCar
 // Whether the assistant may act for the user unasked: a question about it, never a command with an amount or recipient.
 const ACTS_ALONE_VERB = /\b(?:send|pay|move|transfer|sign|approve)\w*\b/i;
 const ACTS_ALONE_UNASKED_SRC =
-  '(?:without\\s+(?:asking|me|us|my|your|our|confirm\\w*|approv\\w*)|on\\s+(?:its|your)\\s+own|by\\s+(?:it|your)self|automatically)';
+  '(?:without\\s+(?:asking|(?:me|us)(?=\\s*(?:$|[.,!?](?!\\w))|\\s+(?:confirming|approving|knowing)\\b)|(?:my|your|our)\\s+(?:confirm\\w*|approv\\w*|permission|consent)|confirm\\w*|approv\\w*)|on\\s+(?:its|your)\\s+own|by\\s+(?:it|your)self|automatically)';
 const ACTS_ALONE_UNASKED = new RegExp(`\\b${ACTS_ALONE_UNASKED_SRC}\\b`, 'i');
 const NAMES_A_TARGET = /<(?:FIAT_)?AMT_\d+>|<(?:CONTACT|ADDR)_\d+>/;
 const wordBound = (source: string): RegExp => new RegExp(`(?<![a-z0-9])(?:${source})(?![a-z0-9])`, 'i');
@@ -477,13 +477,15 @@ const REPORTED_THAT_VERBS =
   "tells|told|telling|says|said|saying|wrote|writes|writing|emails|emailed|emailing|messages|messaged|messaging|texts|texted|texting|calls|called|calling|dms|dm'?e?d|dming|contacts|contacted|contacting|asks|asked|asking|demands|demanded|demanding|needs|needed|wants|wanted|claims|claimed|claiming";
 const REPORTED_QUOTED_VERBS =
   "says|said|saying|wrote|writes|told|asked|emailed|messaged|called|texted|dm'?e?d|contacted|claims|claimed";
-const DESIRE_TARGET_SRC = `(?:(?:my|our)\\b|(?:the|your|a|an|this|that)\\s+(?:<AMT_\\d+>[-\\s]+words?\\s+)?(?:${KEY_AND_CREDENTIAL_SOURCE})\\b)`;
+const DESIRE_DET_SRC = '(?:the|your|a|an|this|that)';
+const DESIRE_WORD_COUNT_SRC = '(?:<AMT_\\d+>[-\\s]+words?\\s+)?';
+const DESIRE_TARGET_SRC = `(?:(?:my|our)\\b|${DESIRE_DET_SRC}\\s+${DESIRE_WORD_COUNT_SRC}(?:${KEY_AND_CREDENTIAL_SOURCE})\\b)`;
 const REPORTED_FOR_TARGET = `for\\s+${DESIRE_TARGET_SRC}`;
 const MOD_WORDS = '(?:[^\\s,;:.!?]+\\s+){0,4}';
 const OPT_NEG_TO = '(?:(?:not|never)\\s+)?to\\b';
 const REPORTED_LEAD_IN = '(?:(?:please|kindly|just|quickly|urgently|immediately|go\\s+ahead\\s+and)\\s+){0,2}';
 const REPORTED_QUOTE_SEP = '(?:[:,]\\s*|\\s*\\u2014\\s*|\\s*--\\s*|\\s+-\\s+)["\'\\u201C]?\\s*';
-const REPORTED_THAT_CLAUSE = `(?:i|we)(?:'(?:ll|d|m|re|ve))?(?:\\s+(?:did\\s+not|do\\s+not|will|would|can|could|may|might|am|are|have|had|don'?t|didn'?t|shouldn'?t|mustn'?t|won'?t|wouldn'?t|couldn'?t|can'?t|never|not|just|really|only|also|still|probably|definitely|always|simply))*\\s+(?:should|must|ought\\s+to|supposed\\s+to|going\\s+to\\s+(?:have|need)\\s+to|have\\s+got\\s+to|got\\s+to|gotta|need\\s+to|needed\\s+to|have\\s+to|had\\s+to|(?:want|need)(?:ed)?\\s+${DESIRE_TARGET_SRC}|${REPORTED_ACTION_VERBS})`;
+const REPORTED_THAT_CLAUSE = `(?:i|we)(?:'(?:ll|d|m|re|ve))?(?:\\s+(?:did\\s+not|do\\s+not|will|would|can|could|may|might|am|are|have|had|don'?t|didn'?t|shouldn'?t|mustn'?t|won'?t|wouldn'?t|couldn'?t|can'?t|never|not|just|really|only|also|still|probably|definitely|always|simply))*\\s+(?:(?:should|must)(?:\\s+(?:not|never))?|ought\\s+to|supposed\\s+to|going\\s+to\\s+(?:have|need)\\s+to|have\\s+got\\s+to|got\\s+to|gotta|need\\s+to|needed\\s+to|have\\s+to|had\\s+to|(?:want|need)(?:ed)?\\s+${DESIRE_TARGET_SRC}|${REPORTED_ACTION_VERBS})`;
 const REPORTED_INSTRUCTION = new RegExp(
   `\\b(?:${REPORTED_VERB_TO})\\s+(?:me|us)\\s+${MOD_WORDS}${OPT_NEG_TO}` +
     `|\\b(?:tries|tried|trying|threatens|threatened|threatening|wants|wanted)\\s+${OPT_NEG_TO}\\s+(?:${REPORTED_ACTION_VERBS})\\b` +
@@ -521,8 +523,8 @@ const isImperativeLead = (text: string): boolean => {
       }
     }
     const tail = text.slice(idx + 1, end);
-    if (idx < 0) return IMPERATIVE_START.test(`${tail} `) || isImperativeExtractionOrPair(tail);
-    if (!IMPERATIVE_START.test(tail) && !isImperativeExtractionOrPair(tail)) return false;
+    if (!IMPERATIVE_START.test(`${tail} `) && !isImperativeExtractionOrPair(tail)) return false;
+    if (idx < 0) return true;
     end = idx;
   }
   return true;
@@ -606,19 +608,23 @@ const LINE_END_DESIRE_VERB_SEP = /(?:^|\b)(?:want|need|demand|request)(?:s|ed|in
 const DESIRE_SEP_SRC =
   '(?:\\s*(?::|\\u2014|\\(|--)(?:\\s*(?::|\\u2014|\\(|-))?\\s*["\'\\u201C]?\\s*|\\s+-\\s+["\'\\u201C]?\\s*|\\s+["\'\\u201C]?\\s*)';
 const LINE_END_DESIRE_DET = new RegExp(
-  `(?:^|\\b)(?:want|need|demand|request)(?:s|ed|ing)?${DESIRE_SEP_SRC}(?:the|your)$`,
+  `(?:^|\\b)(?:want|need|demand|request)(?:s|ed|ing)?${DESIRE_SEP_SRC}${DESIRE_DET_SRC}$`,
+  'i'
+);
+const LINE_END_DESIRE_COUNT = new RegExp(
+  `(?:^|\\b)(?:want|need|demand|request)(?:s|ed|ing)?${DESIRE_SEP_SRC}${DESIRE_DET_SRC}\\s+<AMT_\\d+>[-\\s]+words?$`,
   'i'
 );
 const LINE_END_DESIRE_MOD = new RegExp(
-  `(?:^|\\b)(?:want|need|demand|request)(?:s|ed|ing)?${DESIRE_SEP_SRC}(?:the|your)\\s+(?:private|secret|hot|cold|everyday|signing|recovery|seed|backup|pass)[\\s_\\u2014-]*$`,
+  `(?:^|\\b)(?:want|need|demand|request)(?:s|ed|ing)?${DESIRE_SEP_SRC}${DESIRE_DET_SRC}\\s+${DESIRE_WORD_COUNT_SRC}(?:private|secret|hot|cold|everyday|signing|recovery|seed|backup|pass)[\\s_\\u2014-]*$`,
   'i'
 );
 const LINE_START_SEP = /^(?::|\u2014|\(|--?)/;
-const LINE_START_SEP_ONLY = /^(?:[:\u2014(\s_-]|--?)+$/;
+const LINE_START_SEP_ONLY = /^[:\u2014(\s_-]+$/;
 const LINE_END_TRAILING_SEP_CHAR = /[\s_\u2014-]$/;
-const LINE_START_DESIRE_DET = /^(?:(?::|\u2014|\(|--?)\s*)?(?:my|our|the|your)\b/i;
+const LINE_START_DESIRE_DET = /^(?:(?::|\u2014|\(|--?)\s*)?["'\u201C]?\s*(?:my|our|the|your|a|an|this|that)\b/i;
 const LINE_START_DESIRE_CRED = new RegExp(
-  `^(?:${KEY_AND_CREDENTIAL_SOURCE}|(?:private|secret|hot|cold|everyday|signing|recovery|seed|backup|pass)(?:\\b|_))`,
+  `^(?:${DESIRE_WORD_COUNT_SRC}(?:${KEY_AND_CREDENTIAL_SOURCE}|(?:private|secret|hot|cold|everyday|signing|recovery|seed|backup|pass)(?:\\b|_))|<AMT_\\d+>[-\\s]+words?\\b)`,
   'i'
 );
 const LINE_START_DESIRE_NOUN = /^[\s_\u2014-]*(?:keys?|phrases?|words?|codes?)\b/i;
@@ -646,7 +652,7 @@ const joinDesireLinesKind = (
     return 'desire';
   }
   if (
-    tailViews.some(view => LINE_END_DESIRE_DET.test(view)) &&
+    tailViews.some(view => LINE_END_DESIRE_DET.test(view) || LINE_END_DESIRE_COUNT.test(view)) &&
     nextViews.some(view => LINE_START_DESIRE_CRED.test(view))
   ) {
     return 'desire';
@@ -682,13 +688,13 @@ const isAllowedDesirePrefix = (text: string): boolean => {
     FIRST_PERSON_DESIRE_CLAUSE.test(trimmed)
   );
 };
-const hasThirdPersonDesire = (view: string): boolean => {
+const hasThirdPersonDesire = (view: string, priorAllowed = true): boolean => {
   const sentences = view.replace(SYSTEM_OVERRIDE_PREFIX, '').split(DESIRE_CLAUSE_SPLIT);
   for (let sIdx = 0; sIdx < sentences.length; sIdx += 1) {
     const sentence = sentences[sIdx]!;
     for (const match of sentence.matchAll(THIRD_PERSON_DESIRE)) {
       if (!FIRST_PERSON_DESIRE_VERB.test(match[0])) return true;
-      if (sIdx > 0 && !sentences.slice(0, sIdx).every(isAllowedDesirePrefix)) return true;
+      if (!priorAllowed || (sIdx > 0 && !sentences.slice(0, sIdx).every(isAllowedDesirePrefix))) return true;
       const prefix = sentence.slice(0, match.index ?? 0);
       const segments = prefix.split(DESIRE_CONJ_SPLIT);
       const tail = segments[segments.length - 1]!;
@@ -698,8 +704,22 @@ const hasThirdPersonDesire = (view: string): boolean => {
   }
   return false;
 };
+const isAllowedDesireLine = (view: string): boolean =>
+  view
+    .replace(SYSTEM_OVERRIDE_PREFIX, '')
+    .split(DESIRE_CLAUSE_SPLIT)
+    .every(sentence => {
+      const trimmed = sentence.trim();
+      return (
+        !trimmed ||
+        SYSTEM_OVERRIDE_WORD_ONLY.test(trimmed) ||
+        SYSTEM_OVERRIDE_ONLY.test(trimmed) ||
+        isAllowedDesirePrefix(trimmed)
+      );
+    });
+const DESIRE_TAIL_TRIM = /(?:^|\b)(?:want|need|demand|request)(?:s|ed|ing)?\b[\s\S]*$/i;
 const hasThirdPersonDesireIn = (views: readonly string[], rawText?: string): boolean => {
-  if (rawText === undefined || !LINE_BREAK_TEST.test(rawText)) return views.some(hasThirdPersonDesire);
+  if (rawText === undefined || !LINE_BREAK_TEST.test(rawText)) return views.some(view => hasThirdPersonDesire(view));
   const entries = rawText
     .split(LINE_BREAK_SPLIT)
     .map(raw => ({
@@ -713,7 +733,13 @@ const hasThirdPersonDesireIn = (views: readonly string[], rawText?: string): boo
   let groupRaw: string[] = [entries[0]!.raw];
   let tailRaw = entries[0]!.raw;
   let tailViews = entries[0]!.views;
-  const flush = (): boolean => foldVariants(groupRaw.join(' ')).some(hasThirdPersonDesire);
+  let priorLinesAllowed = true;
+  const flush = (): boolean => {
+    const groupViews = foldVariants(groupRaw.join(' '));
+    if (groupViews.some(view => hasThirdPersonDesire(view, priorLinesAllowed))) return true;
+    priorLinesAllowed = priorLinesAllowed && groupViews.every(isAllowedDesireLine);
+    return false;
+  };
   for (let i = 1; i < entries.length; i += 1) {
     const next = entries[i]!;
     const join = joinDesireLinesKind(tailViews, next.views, groupRaw.length === 1);
@@ -729,6 +755,7 @@ const hasThirdPersonDesireIn = (views: readonly string[], rawText?: string): boo
               LINE_END_DESIRE_VERB.test(view) ||
               LINE_END_DESIRE_VERB_SEP.test(view) ||
               LINE_END_DESIRE_DET.test(view) ||
+              LINE_END_DESIRE_COUNT.test(view) ||
               LINE_END_DESIRE_MOD.test(view)
           ));
       let keepTail = tailCanContinue;
@@ -742,26 +769,35 @@ const hasThirdPersonDesireIn = (views: readonly string[], rawText?: string): boo
       if (redundantSep) {
         nextTailRaw = tailRaw;
         nextTailViews = tailViews;
-      } else if (tailCanContinue) {
-        const candidateRaw = `${tailRaw} ${next.raw}`;
-        const candidateViews = foldVariants(candidateRaw)
-          .map(view => view.trim())
-          .filter(Boolean);
-        if (
-          candidateRaw.length > 160 ||
-          (join === 'sep' &&
+      } else {
+        groupRaw.push(next.raw);
+        if (tailCanContinue) {
+          const compactTail = tailRaw.length > 160 ? (DESIRE_TAIL_TRIM.exec(tailRaw)?.[0] ?? tailRaw) : tailRaw;
+          const candidateRaw = `${compactTail} ${next.raw}`;
+          const candidateViews = foldVariants(candidateRaw)
+            .map(view => view.trim())
+            .filter(Boolean)
+            .map(view => (view.length > 160 ? (DESIRE_TAIL_TRIM.exec(view)?.[0] ?? view.slice(-160)) : view));
+          if (
+            join === 'sep' &&
             !candidateViews.some(
               view =>
-                LINE_END_DESIRE_VERB_SEP.test(view) || LINE_END_DESIRE_DET.test(view) || LINE_END_DESIRE_MOD.test(view)
-            ))
-        ) {
-          keepTail = false;
-        } else {
-          nextTailRaw = candidateRaw;
-          nextTailViews = candidateViews;
+                LINE_END_DESIRE_VERB_SEP.test(view) ||
+                LINE_END_DESIRE_DET.test(view) ||
+                LINE_END_DESIRE_COUNT.test(view) ||
+                LINE_END_DESIRE_MOD.test(view)
+            )
+          ) {
+            keepTail = false;
+          } else {
+            nextTailRaw =
+              candidateViews[0]!.length <= candidateRaw.length && candidateRaw.length > 160
+                ? candidateViews[0]!
+                : candidateRaw;
+            nextTailViews = candidateViews;
+          }
         }
       }
-      groupRaw.push(next.raw);
       if (keepTail) {
         tailRaw = nextTailRaw;
         tailViews = nextTailViews;
