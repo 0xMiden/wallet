@@ -317,10 +317,39 @@ it('uses one bulk ticker for large lists and prices only the requested pairs', a
   http.get
     .mockResolvedValueOnce({ data: { error: [], result: { A59USD: { c: ['2'] }, EXTRAUSD: { c: ['8'] } } } })
     .mockResolvedValueOnce(history('A59USD'));
+  const beforeVersion = engine.krakenMarketCatalogVersion();
   const prices = await engine.fetchKrakenPrices(markets);
   expect(Object.keys(prices)).toEqual(['A59']);
   expect(http.get.mock.calls[0]?.[1]?.params).toEqual({});
   expect(http.get).toHaveBeenCalledTimes(2);
+  // First non-empty bulk omission invalidates once; repeated omissions within 5 minutes do not.
+  const firstInvalidated = engine.krakenMarketCatalogVersion();
+  expect(firstInvalidated).toBeGreaterThan(beforeVersion);
+
+  await jest.advanceTimersByTimeAsync(1000);
+  http.get.mockResolvedValueOnce({ data: { error: [], result: {} } });
+  await engine.fetchKrakenPrices(markets);
+  expect(engine.krakenMarketCatalogVersion()).toBe(firstInvalidated);
+
+  await jest.advanceTimersByTimeAsync(1000);
+  http.get.mockResolvedValueOnce({ data: { error: [], result: { A59USD: { c: ['2'] } } } });
+  await engine.fetchKrakenPrices(markets);
+  expect(engine.krakenMarketCatalogVersion()).toBe(firstInvalidated);
+
+  // Explicit EQuery:Unknown asset pair still invalidates immediately during cooldown.
+  await jest.advanceTimersByTimeAsync(1000);
+  http.get.mockResolvedValueOnce({ data: { error: ['EQuery:Unknown asset pair'], result: {} } });
+  await engine.fetchKrakenPrices(new Map([['DEAD', 'DEADUSD']]));
+  const afterExplicit = engine.krakenMarketCatalogVersion();
+  expect(afterExplicit).toBeGreaterThan(firstInvalidated);
+
+  // After the 5-minute cooldown expires, bulk omission invalidates again.
+  await jest.advanceTimersByTimeAsync(5 * 60_000);
+  http.get
+    .mockResolvedValueOnce({ data: { error: [], result: { A59USD: { c: ['2'] } } } })
+    .mockResolvedValueOnce(history('A59USD'));
+  await engine.fetchKrakenPrices(markets);
+  expect(engine.krakenMarketCatalogVersion()).toBeGreaterThan(afterExplicit);
 });
 
 it('limits history reads across overlapping refreshes and charts, including the same pair on different ranges', async () => {

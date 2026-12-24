@@ -9,6 +9,7 @@ const KRAKEN_API_BASE = 'https://api.kraken.com/0/public';
 const REQUEST_TIMEOUT = 10_000;
 const RATE_LIMIT_PAUSE_MS = 30_000;
 const MAX_RATE_LIMIT_PAUSE_MS = 5 * 60_000;
+const BULK_CATALOG_REFRESH_COOLDOWN_MS = 5 * 60_000;
 const MAX_TICKER_PAIRS = 50;
 const MARKET_INTERVAL_MS = 1000;
 const HISTORY_INTERVAL_MS = 250;
@@ -173,8 +174,9 @@ async function request<T>(endpoint: string, params: Record<string, string | numb
 let usdMarkets: ReadonlyMap<string, string> | undefined;
 let pendingUsdMarkets: Promise<ReadonlyMap<string, string>> | undefined;
 let usdMarketsVersion = 0;
+let lastBulkInvalidation: number | undefined;
 
-/** Monotonic catalog version incremented whenever Kraken reports an unknown asset pair. */
+/** Monotonic catalog version incremented on unknown asset pairs or cooldown-throttled bulk Ticker omissions. */
 export function krakenMarketCatalogVersion(): number {
   return usdMarketsVersion;
 }
@@ -336,6 +338,17 @@ async function readPairPrices(
 ): Promise<void> {
   try {
     const tickers = await readTickers(pairs);
+    if (
+      pairs.length > MAX_TICKER_PAIRS &&
+      Object.keys(tickers).length > 0 &&
+      pairs.some(pair => !Object.prototype.hasOwnProperty.call(tickers, pair))
+    ) {
+      const now = monotonicNowMs();
+      if (lastBulkInvalidation === undefined || now - lastBulkInvalidation >= BULK_CATALOG_REFRESH_COOLDOWN_MS) {
+        lastBulkInvalidation = now;
+        invalidateUsdMarkets();
+      }
+    }
     const observedAt = Date.now();
     const queue = pairs.values();
     const readNext = async (): Promise<void> => {
