@@ -608,17 +608,25 @@ export function iosDevice(
     return wallet.udid;
   };
   // Host ax stops at the application process. axbridge is the guest reader that can see web content.
-  const treeFor = async (udid: string): Promise<string> => {
+  async function treeFor(udid: string): Promise<string>;
+  async function treeFor(udid: string, stopIfDelivered: () => Promise<boolean>): Promise<string | null>;
+  async function treeFor(udid: string, stopIfDelivered?: () => Promise<boolean>): Promise<string | null> {
     const args = ['ui', 'describe-all', '--udid', udid, '--api', 'axbridge'];
+    const isAxTimeout = (error: unknown): boolean =>
+      error instanceof Error && IOS_AX_TIMEOUT_ERRORS.some(substring => error.message.includes(substring));
     try {
       return await run(udid, args);
     } catch (error) {
-      if (!(error instanceof Error) || !IOS_AX_TIMEOUT_ERRORS.some(substring => error.message.includes(substring))) {
-        throw error;
+      if (!isAxTimeout(error)) throw error;
+      if (stopIfDelivered && (await stopIfDelivered())) return null;
+      try {
+        return await run(udid, args);
+      } catch (retryError) {
+        if (isAxTimeout(retryError) && stopIfDelivered && (await stopIfDelivered())) return null;
+        throw retryError;
       }
-      return run(udid, args);
     }
-  };
+  }
   return {
     surface: 'ios',
     tapAccessibilityLabel: async (device, label) => {
@@ -660,8 +668,13 @@ export function iosDevice(
           key === null && attempt < (modeTapped ? IOS_KEY_READS_AFTER_MODE_TAP : IOS_KEY_READS);
           attempt += 1
         ) {
-          if (attempt > 0) await new Promise<void>(resolve => setTimeout(resolve, IOS_KEY_SETTLE_MS));
-          tree = await treeFor(udid);
+          if (attempt > 0) {
+            await new Promise<void>(resolve => setTimeout(resolve, IOS_KEY_SETTLE_MS));
+            if (modeTapped && stopIfDelivered && (await stopIfDelivered())) return null;
+          }
+          const nextTree = stopIfDelivered ? await treeFor(udid, stopIfDelivered) : await treeFor(udid);
+          if (nextTree === null) return null;
+          tree = nextTree;
           const { nodes, keyboard } = readIosScreen(tree);
           if (keyboard === null) {
             if (stopIfDelivered && (await stopIfDelivered())) return null;
