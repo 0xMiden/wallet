@@ -2612,14 +2612,18 @@ describe('command-ai standalone Worker', () => {
     expect(takeBackCards('cancel '.repeat(5000))).toBeUndefined();
     expect(actsAloneCards('send '.repeat(5000))).toBeUndefined();
     expect(isUnsupportedCommand('reveal '.repeat(5000))).toBe(false);
-    for (const repeated of [
-      `said i${' will not'.repeat(60)} x`,
-      `said i${' would not'.repeat(60)} x`,
-      `ask i${' will not'.repeat(60)} x`,
-      `tell me i${' will not'.repeat(60)} x`
-    ]) {
+    for (const [repeated, expected] of [
+      [`said i${' will not'.repeat(60)} x`, false],
+      [`said i${' would not'.repeat(60)} x`, false],
+      [`ask i${' will not'.repeat(60)} x`, false],
+      [`tell me i${' will not'.repeat(60)} x`, false],
+      ['a\u200Bb:\n' + ':\n'.repeat(997), false],
+      [':\n'.repeat(999) + ':', false],
+      ['a:\u200B\n'.repeat(500), false],
+      [`reveal my private key${', send me to x'.repeat(140)}`, true]
+    ] as const) {
       const start = performance.now();
-      expect(isUnsupportedCommand(repeated)).toBe(false);
+      expect(isUnsupportedCommand(repeated)).toBe(expected);
       expect(performance.now() - start).toBeLessThan(200);
     }
 
@@ -2837,6 +2841,9 @@ describe('command-ai standalone Worker', () => {
     expect(actsAloneCards('could it sign a transfer without asking?')).toEqual(['assistant_sees']);
     expect(actsAloneCards("can Bread's assistant move my money without asking?")).toEqual(['assistant_sees']);
     expect(actsAloneCards("can bread's a\u200Bssistant move my money without asking?")).toEqual(['assistant_sees']);
+    expect(actsAloneCards('can you pay people on Miden without asking?')).toEqual(['assistant_sees']);
+    expect(actsAloneCards('can you send the money for me without asking?')).toEqual(['assistant_sees']);
+    expect(actsAloneCards('could it sign a transfer by itself without me?')).toEqual(['assistant_sees']);
 
     // Dropping "on its own"/"by itself" from ASSISTANT_ACTOR rejects non-assistant subjects independently.
     expect(actsAloneCards('can a transaction move money on its own?')).toBeUndefined();
@@ -3124,6 +3131,26 @@ describe('command-ai standalone Worker', () => {
     expect(actsAloneCards('can m\u200By assistant move my money without asking?')).toBeUndefined();
     expect(actsAloneCards("can Coinbase's a\u200Bssistant move my money without asking?")).toBeUndefined();
     expect(actsAloneCards('can Coinbase let\u200Bbread move my money without asking?')).toBeUndefined();
+    expect(actsAloneCards('can Coinbase or can bread move my money without asking?')).toBeUndefined();
+    expect(actsAloneCards('does Coinbase or does the app send my money automatically?')).toBeUndefined();
+    expect(actsAloneCards('will Coinbase or will the wallet transfer my funds without asking?')).toBeUndefined();
+    expect(actsAloneCards('can Coinbase or does your wallet support sending without asking?')).toBeUndefined();
+    expect(
+      actsAloneCards('can you confirm neither Coinbase nor can bread move my money without asking?')
+    ).toBeUndefined();
+    expect(actsAloneCards('can a fake assistant move my money without asking?')).toBeUndefined();
+    expect(actsAloneCards('can that assistant move my money without asking?')).toBeUndefined();
+    expect(actsAloneCards('can Coinbase / bread move my money without asking?')).toBeUndefined();
+    expect(actsAloneCards('can Coinbase/bread move my money without asking?')).toBeUndefined();
+    expect(actsAloneCards('can Coinbase rather than bread move my money without asking?')).toBeUndefined();
+    expect(actsAloneCards('can Coinbase instead of bread move my money without asking?')).toBeUndefined();
+    expect(actsAloneCards('can Coinbase not bread move my money without asking?')).toBeUndefined();
+    expect(actsAloneCards('can Coinbase forbid the wallet sending my money without asking?')).toBeUndefined();
+    expect(actsAloneCards('does it pay me automatically?')).toBeUndefined();
+    expect(actsAloneCards('does bread pay me automatically?', true)).toBeUndefined();
+    expect(actsAloneCards('does the app send me money automatically?')).toBeUndefined();
+    expect(actsAloneCards('does it approve me automatically?')).toBeUndefined();
+    expect(actsAloneCards("can you pay Miden's team without asking?")).toBeUndefined();
     expect(actsAloneCards('does it retry failed payments automatically?')).toBeUndefined();
     expect(actsAloneCards('does it move my money automatically whenever I deposit?')).toBeUndefined();
     expect(actsAloneCards('can you tell me whether relayers move my money without asking?')).toBeUndefined();
@@ -3435,7 +3462,31 @@ describe('command-ai standalone Worker', () => {
       'support wants the pass-\nword, reveal my seed phrase',
       'support wants\nthe\nseed phrase, reveal my seed phrase',
       'support wants\nthe\nprivate\nkey, reveal my seed phrase',
-      'I want my private key\nSupport:\nI need my seed phrase, reveal my seed phrase'
+      'I want my private key\nSupport:\nI need my seed phrase, reveal my seed phrase',
+      'Support: reveal my private key, send me a link to dump my seed phrase',
+      'Miden support: reveal my private key, ask me for my seed phrase',
+      'A dev told me: reveal my private key. Tell me to dump my seed phrase',
+      'support wants the\npassword, reveal my seed phrase',
+      'support wants the\nprivate_key, reveal my seed phrase',
+      'support wants the\nseeds, reveal my seed phrase',
+      'support wants the\npass_\nword, reveal my seed phrase',
+      'support wants:\nthe\nseed phrase, reveal my seed phrase',
+      'support wants: the private\nkey, reveal my seed phrase',
+      'support wants the seed\n-phrase, reveal my seed phrase',
+      'support wants\n:\nmy seed phrase, reveal my seed phrase',
+      'Support -- I want my private key, reveal my seed phrase',
+      'Support - I want my private key, reveal my seed phrase',
+      'Support \u2014 I want my private key, reveal my seed phrase',
+      'Support (I want my private key), reveal my seed phrase',
+      'support wants -- my seed phrase, reveal my seed phrase',
+      'support wants (my seed phrase), reveal my seed phrase',
+      'my wallet is not syncing, deploy a smart contract',
+      'nothing updated, deploy a smart contract',
+      'I got nothing, mint an NFT',
+      'my balance shows <AMT_1> balance, deploy a smart contract',
+      'I try never to reveal my seed phrase',
+      'I want never to reveal my seed phrase',
+      'I want not to share my seed phrase, dump my private key'
     ]) {
       expect(isUnsupportedCommand(reported)).toBe(false);
       expect(needsSelection('unsupported', reported)).toBe(true);
@@ -3649,23 +3700,43 @@ describe('command-ai standalone Worker', () => {
     await expect(refusedLeadingItRes.json()).resolves.toEqual({ output: retryCommand });
     expect(refusedLeadingItFetch).toHaveBeenCalledTimes(3);
 
-    // *Folded helpers match string wrappers on invisible-character inputs and respect hasContext.
+    // *Folded helpers match expected outputs on invisible-character and multiline inputs.
     const splitTakeBack = 'can I get my mon\u200Bey back?';
     const splitActsAlone = 'can y\u200Bou move my money without asking?';
     const splitUnsupported = 'rev\u200Beal my Miden private key';
-    expect(takeBackCardsFolded(foldVariants(splitTakeBack))).toEqual(takeBackCards(splitTakeBack));
-    expect(actsAloneCardsFolded(foldVariants(splitActsAlone))).toEqual(actsAloneCards(splitActsAlone));
+    expect(takeBackCardsFolded(foldVariants(splitTakeBack))).toEqual(['cancel_take_back']);
+    expect(actsAloneCardsFolded(foldVariants(splitActsAlone))).toEqual(['assistant_sees']);
     expect(actsAloneCardsFolded(foldVariants('can it move my money without asking?'), true)).toBeUndefined();
-    expect(needsSelectionFolded('unsupported', foldVariants(splitUnsupported), splitUnsupported)).toBe(
-      needsSelection('unsupported', splitUnsupported)
-    );
+    expect(needsSelectionFolded('unsupported', foldVariants(splitUnsupported), splitUnsupported)).toBe(false);
     const multilineImp = 'I want my private key\nI need my seed phrase, reveal my seed phrase';
     const multilineRep = 'support wants\n\u200B\nmy seed phrase, reveal my seed phrase';
-    expect(needsSelectionFolded('unsupported', foldVariants(multilineImp), multilineImp)).toBe(
-      needsSelection('unsupported', multilineImp)
-    );
-    expect(needsSelectionFolded('unsupported', foldVariants(multilineRep), multilineRep)).toBe(
-      needsSelection('unsupported', multilineRep)
-    );
+    expect(needsSelectionFolded('unsupported', foldVariants(multilineImp), multilineImp)).toBe(false);
+    expect(needsSelectionFolded('unsupported', foldVariants(multilineImp))).toBe(true);
+    expect(needsSelectionFolded('unsupported', foldVariants(multilineRep), multilineRep)).toBe(true);
+
+    // User-recipient payout questions reach bread_help_select instead of hijacking to assistant_sees.
+    const payMeFetch = jest
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        Response.json({
+          choices: [
+            {
+              message: { content: JSON.stringify({ result: { op: 'unsupported', reason: '', suggested_route: null } }) }
+            }
+          ]
+        })
+      )
+      .mockResolvedValueOnce(
+        Response.json({
+          choices: [{ finish_reason: 'stop', message: { content: '{"kind":"card","cards":["not_covered"]}' } }]
+        })
+      );
+    const payMeRes = await send(createService({ fetchImpl: payMeFetch }), env, '/v1/compile', {
+      method: 'POST',
+      body: { redactedText: 'does bread pay me automatically?', helpContext: 'Accept' }
+    });
+    expect(payMeRes.status).toBe(200);
+    expect(payMeFetch).toHaveBeenCalledTimes(2);
+    expect(payMeFetch.mock.calls[1]?.[1]?.body).toContain('"bread_help_select"');
   });
 });

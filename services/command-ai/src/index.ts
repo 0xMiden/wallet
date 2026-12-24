@@ -896,13 +896,15 @@ async function handleCompile(
     // typed replies retry once on the snapshot-only command schema, imperative unsupported commands return refused
     // immediately, and other replies fall back to the card selector.
     let refused = false;
+    let unsupportedCached: boolean | undefined;
+    const isUnsupported = () => (unsupportedCached ??= isUnsupportedFolded(getFolded(), redactedText));
     if (!res.ok) {
       if (!(snapshot && helpContext === undefined) && (await isUnshapedReply(res, controller.signal))) {
         if (helpContext === undefined) return noCommand('refused');
         if (isTypedReply(redactedText)) {
           return snapshot ? await compileSnapshotOnly(snapshot, true) : noCommand('refused');
         }
-        if (!needsSelectionFolded('unsupported', getFolded(), redactedText)) return noCommand('refused');
+        if (isUnsupported()) return noCommand('refused');
         refused = true;
       } else {
         throw compilationFailed();
@@ -923,7 +925,7 @@ async function handleCompile(
     const isPerformance = reply.op === 'query_ledger' && reply.query === 'performance';
     const routed = isPerformance ? { op: 'query_performance' } : reply;
     const foldedText = getFolded();
-    const unsupportedHelp = routed.op === 'help' && isUnsupportedFolded(foldedText, redactedText);
+    const unsupportedHelp = routed.op === 'help' && isUnsupported();
     const bareAction = routed.op === 'help' || routed.op === 'unsupported' ? bareActionIntent(redactedText) : undefined;
     const takeBack =
       (TAKE_BACK_OVERRIDES.has(routed.op) ? takeBackCardsFolded(foldedText) : undefined) ??
@@ -936,7 +938,7 @@ async function handleCompile(
       !unsupportedHelp &&
       !takeBack &&
       !isTypedReply(redactedText) &&
-      needsSelectionFolded(routed.op, foldedText, redactedText);
+      (routed.op === 'unsupported' ? !isUnsupported() : needsSelectionFolded(routed.op, foldedText, redactedText));
     if (staleId && !shouldSelect) return noCommand('declined');
     if (performance) normalizePerformanceWindow(output, redactedText, foldedText);
     let picked: Record<string, unknown> = bareAction
