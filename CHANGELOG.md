@@ -3,6 +3,7 @@
 ## 1.19.9 (TBD)
 
 - [FIX][all] Narrow `actsAloneCards` assistant matching to explicit assistant nouns or leading subject-pronoun questions without a follow-up topic or snapshot, scope `miden`/support/staff/team/employee/third-party exclusions to `actsAloneCards` so imperative key-extraction refusals and unredacted `MIDEN` token references stay intact, and remove the `actsAloneCards` fallback from `compileSnapshotOnly` so retry handling matches the `hasContext`-scoped primary check (#2770).
+- [FIX][all] Cap `allowedOptionIds` at 12 in command-assistant clarification snapshots, abort `evm-relay` requests cleanly in `finally`, and add a `legacyApp` + `snapshot` evaluation fixture (#2769).
 
 ## 1.19.8 (2026-12-24)
 

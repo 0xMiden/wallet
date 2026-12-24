@@ -450,6 +450,8 @@ function publicSymbol(symbol: string | undefined): string | null {
   return symbol && DEFAULT_LIQUID_TICKERS.has(symbol.trim().toUpperCase()) ? symbol : null;
 }
 
+const MAX_SNAPSHOT_OPTION_IDS = 12;
+
 /**
  * The draft state a follow-up request carries. The draft holds restored local values and the option
  * ids are local keys, so each field is chosen here and the ids are numbered per request.
@@ -461,8 +463,8 @@ export function createClarificationSnapshot(
 ): RedactedClarificationSnapshot {
   return {
     missingSlot,
-    // Numbered per request. No response field refers to an option, so nothing maps them back.
-    allowedOptionIds: allowedOptionIds.map((_, index) => `option_${index + 1}`),
+    // Numbered per request and capped for compact prompts; no response field refers to an option, so nothing maps them back.
+    allowedOptionIds: allowedOptionIds.slice(0, MAX_SNAPSHOT_OPTION_IDS).map((_, index) => `option_${index + 1}`),
     draft: {
       action: draft.action,
       asset: publicSymbol(draft.assetQuery),
