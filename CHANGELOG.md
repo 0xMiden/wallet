@@ -2,6 +2,7 @@
 
 ## 1.19.8 (2026-12-24)
 
+- [FIX][all] Narrow `ASSISTANT_ACTOR` and expand `THIRD_PARTY_ACTORS` in command-assistant help classifiers, and apply `actsAloneCards` on `compileSnapshotOnly` unsupported retries (#2770).
 - [FIX][all] Keep swaps available when Binance misses a price by checking Kraken's direct USD markets for all affected tokens. Batch and limit Kraken requests, and keep each previous market price only until its original ten-minute expiry.
 - [FIX][all] Defer stale follow-up ID rejection until after help selection on combined command-assistant prompts, expand threat and secret keyword detection across all command ops, and apply NFKC whitespace folding consistently across command-assistant help classifiers (#2761).
 
