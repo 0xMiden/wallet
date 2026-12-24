@@ -7,6 +7,11 @@ import * as Repo from 'lib/miden/repo';
 import { sameSpendingLimitIdentity } from 'lib/miden/spending-limits/identity';
 import { admitOutgoingTransaction, hasSpendingLimits, resolveOutgoingSpendUsd } from 'lib/miden/spending-limits/queue';
 import { spendingLimitAssessmentFromError, type SpendingLimitAuthorization } from 'lib/miden/spending-limits/types';
+import {
+  listPendingRedPacketReclaimPackIds,
+  pendingRedPacketReclaims,
+  reclaimPacketId
+} from 'lib/miden/transaction/claim-packet-settlement';
 import { NoteTypeEnum } from 'lib/miden/types';
 import { getEffectiveNetworkName, getEffectiveRpcUrl } from 'lib/miden-chain/effective-endpoints';
 import { withRpcTimeout } from 'lib/miden-chain/rpc-timeout';
@@ -123,7 +128,9 @@ async function hasActiveOrCompletedLocalClaim(
   noteIds: readonly string[]
 ): Promise<boolean> {
   const claimedSlot = existingPack?.slots.find(slot => slot.index === existingPack.claimedSlotIndex);
-  if (claimedSlot?.status === 'claimed') return true;
+  if (claimedSlot?.status === 'claimed' && (existingPack?.role === 'claimed' || claimedSlot.txId !== undefined)) {
+    return true;
+  }
   for (const slot of existingPack?.slots ?? []) {
     if (slot.status === 'pending' && slot.txId) {
       const txRow = await Repo.transactions.get(slot.txId);
@@ -595,21 +602,7 @@ export async function queueClaimRedPacketTransaction(params: {
   };
 }
 
-function reclaimPacketId(row: ITransaction): string | undefined {
-  const link = row.extraInputs?.claimPacketReclaimSlots?.[0] ?? row.extraInputs?.claimPacketClaim;
-  return link && 'isReclaim' in link && link.isReclaim ? link.packId : undefined;
-}
-
-const pendingRedPacketReclaims = () =>
-  Repo.transactions.where('[status+type]').anyOf([
-    [ITransactionStatus.Queued, 'consume'],
-    [ITransactionStatus.GeneratingTransaction, 'consume'],
-    [ITransactionStatus.Unconfirmed, 'consume']
-  ]);
-
-export async function listPendingRedPacketReclaimPackIds(): Promise<Set<string>> {
-  return new Set((await pendingRedPacketReclaims().toArray()).flatMap(row => reclaimPacketId(row) ?? []));
-}
+export { listPendingRedPacketReclaimPackIds };
 
 const activeReclaimReadEndpoints = new Set<string>();
 
@@ -657,40 +650,42 @@ export async function queueReclaimRedPacketTransaction(params: {
   } catch {
     endpoint = undefined;
   }
+  const isCurrentEndpoint = (): boolean => {
+    if (endpoint === undefined) return true;
+    try {
+      return getEffectiveNetworkName() === networkName && getEffectiveRpcUrl() === endpoint;
+    } catch {
+      return false;
+    }
+  };
   if (endpoint && activeReclaimReadEndpoints.has(endpoint)) {
     throw new ClaimPacketStatusUnavailableError();
   }
   if (endpoint) activeReclaimReadEndpoints.add(endpoint);
-  const read = withClaimRpcClient(rpcClient =>
-    rpcClient
+  const read = withClaimRpcClient(rpcClient => {
+    if (!isCurrentEndpoint()) throw new ClaimPacketStatusUnavailableError();
+    return rpcClient
       ? checkPacketSlotStatuses({
           slots: candidates.map(s => ({ noteId: s.noteId, nullifierHex: s.nullifier })),
           createdAtBlock: activePacket.createdAtBlock,
           rpcClient
         })
-      : Promise.resolve(undefined)
-  ).finally(() => {
+      : Promise.resolve(undefined);
+  }).finally(() => {
     if (endpoint) activeReclaimReadEndpoints.delete(endpoint);
   });
   const liveStatuses = await withRpcTimeout(() => read, 'red packet reclaim availability', { retries: 0 });
-  if (endpoint !== undefined && (getEffectiveNetworkName() !== networkName || getEffectiveRpcUrl() !== endpoint)) {
+  if (!isCurrentEndpoint()) {
     throw new ClaimPacketStatusUnavailableError();
   }
   const spentNoteIds =
     liveStatuses && liveStatuses.size > 0
       ? candidates.filter(s => liveStatuses.get(s.noteId.toLowerCase())?.isSpent === true).map(s => s.noteId)
       : [];
-  if (spentNoteIds.length > 0) {
-    await markClaimPacketSlotsObservedSpent(activePacket.packId, spentNoteIds);
-  }
   const eligible =
     liveStatuses && liveStatuses.size > 0
       ? candidates.filter(s => !liveStatuses.get(s.noteId.toLowerCase())?.isSpent)
       : candidates;
-
-  if (eligible.length === 0) {
-    throw new ClaimPacketSpentError('No unclaimed Red Packet slots left to reclaim');
-  }
 
   const eligibleNoteIds = new Set(eligible.map(slot => slot.noteId.toLowerCase()));
   const buildReclaimTx = (targetPacket: IClaimPacketRecord, targetSlots: readonly IClaimPacketSlotRecord[]) => {
@@ -734,19 +729,25 @@ export async function queueReclaimRedPacketTransaction(params: {
 
   const result = await Repo.db.transaction('rw', [Repo.claimPackets, Repo.transactions], async () => {
     const pending = await findPendingReclaim(params.accountId, activePacket.packId);
-    if (pending) return { existing: pending, reply: undefined };
+    if (pending) return { existing: pending, spent: false, reply: undefined };
+    if (spentNoteIds.length > 0) {
+      await markClaimPacketSlotsObservedSpent(activePacket.packId, spentNoteIds);
+    }
     const latestPacket = (await Repo.claimPackets.get(activePacket.packId)) ?? activePacket;
     const stillEligible = latestPacket.slots
       .filter(slot => isReclaimablePacketSlot(slot) && eligibleNoteIds.has(slot.noteId.toLowerCase()))
       .slice(0, MAX_RED_PACKET_SLOTS);
     if (stillEligible.length === 0) {
-      throw new ClaimPacketSpentError('No unclaimed Red Packet slots left to reclaim');
+      return { existing: undefined, spent: true, reply: undefined };
     }
     const tx = buildReclaimTx(latestPacket, stillEligible);
     await Repo.transactions.add(tx);
-    return { existing: undefined, reply: { txId: tx.id, noteIds: stillEligible.map(s => s.noteId) } };
+    return { existing: undefined, spent: false, reply: { txId: tx.id, noteIds: stillEligible.map(s => s.noteId) } };
   });
   if (result.existing) return pendingReclaimReply(result.existing);
+  if (result.spent || !result.reply) {
+    throw new ClaimPacketSpentError('No unclaimed Red Packet slots left to reclaim');
+  }
   await triggerRedPacketTransactionProcessing();
 
   return result.reply;

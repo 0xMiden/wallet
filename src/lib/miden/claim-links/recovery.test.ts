@@ -1375,4 +1375,118 @@ describe('claim-links recovery reconciliation', () => {
       claimedAt: 20000
     });
   });
+
+  it('clears claimedSlotIndex when resetting a failed sent-packet self-claim, skips active reclaim packets in syncClaimPacketStatuses, and skips rw tx on unchanged reclaimed packets', async () => {
+    await Repo.transactions.bulkAdd([
+      {
+        id: 'tx-failed-self-idx',
+        type: 'consume',
+        accountId: '0x111111111111111111111111111111',
+        status: ITransactionStatus.Failed,
+        displayIcon: 'RECEIVE',
+        initiatedAt: 1,
+        noteIds: ['0xfsi0']
+      },
+      {
+        id: 'tx-active-reclaim-skip',
+        type: 'consume',
+        accountId: '0x111111111111111111111111111111',
+        status: ITransactionStatus.Unconfirmed,
+        displayIcon: 'RECEIVE',
+        initiatedAt: 2,
+        noteIds: ['0xars0'],
+        extraInputs: {
+          claimPacketReclaimSlots: [
+            {
+              packId: 'pack-active-reclaim-skip',
+              slotIndex: 0,
+              noteId: '0xars0',
+              faucetId: '0x02',
+              amount: '100',
+              senderAccountId: '0x111111111111111111111111111111',
+              serialHex: '0x01',
+              digestHex: '0x02',
+              tag: 1,
+              createdAtBlock: 10,
+              reclaimHeight: 100,
+              isReclaim: true
+            }
+          ]
+        }
+      }
+    ]);
+    await Repo.claimPackets.bulkAdd([
+      makePacket('pack-failed-self-idx', {
+        claimedSlotIndex: 0,
+        slots: [
+          {
+            index: 0,
+            noteId: '0xfsi0',
+            nullifier: '0xnull-fsi0',
+            serialHex: '0x01',
+            digestHex: '0x02',
+            tag: 1,
+            amount: '100',
+            status: 'pending',
+            txId: 'tx-failed-self-idx'
+          }
+        ]
+      }),
+      makePacket('pack-active-reclaim-skip', {
+        slots: [
+          {
+            index: 0,
+            noteId: '0xars0',
+            nullifier: '0xnull-ars0',
+            serialHex: '0x01',
+            digestHex: '0x02',
+            tag: 1,
+            amount: '100',
+            status: 'expired'
+          }
+        ]
+      })
+    ]);
+
+    const reconciled = await reconcileStoredClaimPackets();
+    const resetPack = reconciled.find(p => p.packId === 'pack-failed-self-idx');
+    expect(resetPack?.claimedSlotIndex).toBeUndefined();
+    expect(resetPack?.slots[0]).toMatchObject({ status: 'unclaimed', txId: undefined });
+
+    lookupSpentNullifiers.mockResolvedValueOnce(new Map([['0xnull-ars0', 50]]));
+    const synced = await syncClaimPacketStatuses({
+      network: 'testnet',
+      lookupSpentNullifiers,
+      currentBlockHeight: 120
+    });
+    expect(synced.find(p => p.packId === 'pack-active-reclaim-skip')?.slots[0]?.status).toBe('expired');
+
+    await Repo.claimPackets.clear();
+    await Repo.transactions.clear();
+    await Repo.claimPackets.put(
+      makePacket('pack-all-reclaimed-norw', {
+        slots: [
+          {
+            index: 0,
+            noteId: '0xarn0',
+            nullifier: '0xnull-arn0',
+            serialHex: '0x01',
+            digestHex: '0x02',
+            tag: 1,
+            amount: '100',
+            status: 'reclaimed',
+            claimedAt: 1000,
+            txId: 'chain-arn0'
+          }
+        ]
+      })
+    );
+    const txSpy = jest.spyOn(Repo.db, 'transaction');
+    try {
+      await reconcileStoredClaimPackets();
+      expect(txSpy).not.toHaveBeenCalled();
+    } finally {
+      txSpy.mockRestore();
+    }
+  });
 });

@@ -18,6 +18,25 @@ export const claimPacketSlotsOf = (dbTransaction: ITransaction | undefined): ICo
   return undefined;
 };
 
+export function reclaimPacketId(row: ITransaction): string | undefined {
+  const link =
+    row.type === 'consume'
+      ? (row.extraInputs?.claimPacketReclaimSlots?.[0] ?? row.extraInputs?.claimPacketClaim)
+      : undefined;
+  return link && 'isReclaim' in link && link.isReclaim ? link.packId : undefined;
+}
+
+export const pendingRedPacketReclaims = () =>
+  Repo.transactions.where('[status+type]').anyOf([
+    [ITransactionStatus.Queued, 'consume'],
+    [ITransactionStatus.GeneratingTransaction, 'consume'],
+    [ITransactionStatus.Unconfirmed, 'consume']
+  ]);
+
+export async function listPendingRedPacketReclaimPackIds(): Promise<Set<string>> {
+  return new Set((await pendingRedPacketReclaims().toArray()).flatMap(row => reclaimPacketId(row) ?? []));
+}
+
 /**
  * Returns an explicit `claimPacketReclaimSettlement` when recorded, or derives one for a
  * single-slot reclaim row. Multi-slot reclaims without executed note IDs stay unattributed
