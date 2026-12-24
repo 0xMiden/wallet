@@ -2826,6 +2826,68 @@ describe('state-conflict, authentication_failed, preflight_sync_failed, and tx_g
     }
   });
 
+  it('emits closed accountCommitmentRelation only on state_conflict and drops forged values', () => {
+    const rawHex = `0x${'ef'.repeat(32)}`;
+    const conflictErr = refused(
+      'submit_proven_transaction',
+      `invalid request parameters (transaction conflicts with current state: initial account commitment ${rawHex} does not match the current commitment ${rawHex} for account ${ACCOUNT})`
+    );
+    for (const relation of [
+      'local_behind_chain',
+      'guardian_behind_chain',
+      'both_behind_chain',
+      'local_ahead_of_guardian',
+      'matched_before_submit',
+      'unavailable'
+    ] as const) {
+      jest.mocked(captureCrash).mockClear();
+      reportTransactionFailure({
+        type: 'switch-guardian',
+        stage: 'submitting',
+        concurrentActiveTx: 'none',
+        recentStateConflict: 'none',
+        accountCommitmentRelation: relation,
+        error: conflictErr
+      });
+      const report = jest.mocked(captureCrash).mock.calls.at(-1)?.[0] as Error;
+      expect(report.message).toContain('node state_conflict.');
+      expect(snapshotCrashDiagnostics(report)).toEqual({
+        stateConflictKind: 'account_state',
+        concurrentActiveTx: 'none',
+        recentStateConflict: 'none',
+        accountCommitmentRelation: relation,
+        securityChange: 'switch-guardian',
+        submitHidden: 'unavailable',
+        submitLeg: 'unavailable'
+      });
+      expectNoTransactionData(report.message);
+      expectNoTransactionData(JSON.stringify(snapshotCrashDiagnostics(report)));
+    }
+
+    reportTransactionFailure({
+      type: 'switch-guardian',
+      stage: 'submitting',
+      accountCommitmentRelation: rawHex as never,
+      error: conflictErr
+    });
+    expect(snapshotCrashDiagnostics(jest.mocked(captureCrash).mock.calls.at(-1)?.[0])).not.toHaveProperty(
+      'accountCommitmentRelation'
+    );
+
+    reportTransactionFailure({
+      type: 'switch-guardian',
+      stage: 'submitting',
+      accountCommitmentRelation: 'local_behind_chain',
+      error: refused(
+        'submit_proven_transaction',
+        `invalid request parameters (failed to authenticate transaction: signature over ${TX_ID} rejected)`
+      )
+    });
+    expect(snapshotCrashDiagnostics(jest.mocked(captureCrash).mock.calls.at(-1)?.[0])).not.toHaveProperty(
+      'accountCommitmentRelation'
+    );
+  });
+
   it('emits preflightSyncErrorClass only when queued_expired and preflightSync === threw', () => {
     reportTransactionFailure({
       type: 'switch-guardian',

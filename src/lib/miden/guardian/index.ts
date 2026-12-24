@@ -52,6 +52,7 @@ import {
   proposalCreateApiOfType,
   type ProposalCreateApi
 } from 'lib/telemetry/proposal-create-diagnostics';
+import type { AccountCommitmentRelation } from 'lib/telemetry/state-conflict-diagnostics';
 import { isVaultShortfallErrorValue, type VaultShortfallNoteCount } from 'lib/telemetry/vault-shortfall-diagnostics';
 
 import {
@@ -152,6 +153,157 @@ function localAccountCommitment(multisig: Multisig): string | null {
   } catch (error) {
     rethrowTrapOrKill(error);
     return null;
+  }
+}
+
+const STATE_CONFLICT_DIAGNOSTIC_TIMEOUT_MS = 5_000;
+const HEX_WORD_INPUT = /^(?:0x|0X)?[0-9a-fA-F]{1,64}$/;
+const ZERO_COMMITMENT_WORD = `0x${'0'.repeat(64)}`;
+
+interface LocalAccountSnapshot {
+  localCommitment: string;
+  localNonce?: bigint;
+}
+
+export interface AccountCommitmentSnapshot {
+  localCommitment?: string;
+  localNonce?: bigint;
+  guardianCommitment?: string;
+  guardianNonce?: bigint;
+  chainCommitment?: string;
+}
+
+const parseCommitmentWord = (value: unknown): string | undefined => {
+  if (typeof value !== 'string' || !HEX_WORD_INPUT.test(value)) return undefined;
+  return normalizeProposalHexWord(value);
+};
+
+const parseNonceBigInt = (value: unknown): bigint | undefined => {
+  if (typeof value === 'bigint') return value >= 0n ? value : undefined;
+  if (typeof value === 'number') return Number.isInteger(value) && value >= 0 ? BigInt(value) : undefined;
+  if (typeof value === 'string' && /^\d+$/.test(value)) return BigInt(value);
+  return undefined;
+};
+
+/** Classify pre-submit local, Guardian, and chain account commitments into a closed diagnostic enum. */
+export function classifyAccountCommitmentRelation(snapshot: AccountCommitmentSnapshot): AccountCommitmentRelation {
+  const local = parseCommitmentWord(snapshot.localCommitment);
+  const guardian = parseCommitmentWord(snapshot.guardianCommitment);
+  const chain = parseCommitmentWord(snapshot.chainCommitment);
+  if (!local || !guardian || !chain || chain === ZERO_COMMITMENT_WORD) return 'unavailable';
+  const localMatchesChain = local === chain;
+  const guardianMatchesChain = guardian === chain;
+  if (localMatchesChain && guardianMatchesChain) return 'matched_before_submit';
+  if (!localMatchesChain && guardianMatchesChain) return 'local_behind_chain';
+  if (localMatchesChain && !guardianMatchesChain) {
+    if (
+      snapshot.localNonce !== undefined &&
+      snapshot.guardianNonce !== undefined &&
+      snapshot.localNonce > snapshot.guardianNonce
+    ) {
+      return 'local_ahead_of_guardian';
+    }
+    return 'guardian_behind_chain';
+  }
+  return 'both_behind_chain';
+}
+
+function readLocalAccountSnapshot(account: Account | undefined): LocalAccountSnapshot | undefined {
+  if (!account || typeof account.to_commitment !== 'function') return undefined;
+  try {
+    const localCommitment = parseCommitmentWord(readWasmHandle(account.to_commitment(), word => word.toHex()));
+    if (!localCommitment) return undefined;
+    const localNonce =
+      typeof account.nonce === 'function'
+        ? parseNonceBigInt(readWasmHandle(account.nonce(), nonce => nonce.asInt()))
+        : undefined;
+    return { localCommitment, ...(localNonce !== undefined ? { localNonce } : {}) };
+  } catch (error) {
+    rethrowTrapOrKill(error);
+    return undefined;
+  }
+}
+
+const freeHandleSafely = (handle: { free?: () => void } | undefined, skip: boolean): void => {
+  if (skip || !handle || typeof handle.free !== 'function') return;
+  try {
+    handle.free();
+  } catch {
+    // Diagnostic cleanup must never throw.
+  }
+};
+
+async function readAccountDetailsCommitment(accountId: string): Promise<string | undefined> {
+  let rpc: RpcClient | undefined;
+  let request: ReturnType<RpcClient['getAccountDetails']> | undefined;
+  let requestSettled = false;
+  let fetched: Awaited<ReturnType<RpcClient['getAccountDetails']>> | undefined;
+  let commitmentHandle: { toHex: () => string; free?: () => void } | undefined;
+  let wasmTrapped = false;
+  try {
+    const rpcUrl = getEffectiveRpcUrl();
+    if (!rpcUrl) return undefined;
+    rpc = new RpcClient(new Endpoint(rpcUrl));
+    fetched = await withRpcTimeout(
+      () => {
+        try {
+          request = rpc!.getAccountDetails(accountRefToSdk(accountId));
+        } catch (error) {
+          if (isWasmTrap(error)) wasmTrapped = true;
+          throw error;
+        }
+        return request;
+      },
+      'state conflict account commitment',
+      { timeoutMs: STATE_CONFLICT_DIAGNOSTIC_TIMEOUT_MS, retries: 0 }
+    );
+    requestSettled = true;
+    if (!fetched || typeof fetched.commitment !== 'function') return undefined;
+    commitmentHandle = fetched.commitment();
+    return parseCommitmentWord(commitmentHandle.toHex());
+  } catch (error) {
+    if (isWasmTrap(error)) wasmTrapped = true;
+    return undefined;
+  } finally {
+    if (request && !requestSettled) {
+      freeHandleSafely(commitmentHandle, wasmTrapped);
+      freeHandleSafely(fetched, wasmTrapped);
+      void request.then(
+        lateResult => {
+          if (wasmTrapped) return;
+          if (lateResult !== fetched) freeHandleSafely(lateResult, false);
+          freeHandleSafely(rpc, false);
+        },
+        lateError => {
+          if (wasmTrapped || isWasmTrap(lateError)) return;
+          freeHandleSafely(rpc, false);
+        }
+      );
+    } else {
+      freeHandleSafely(commitmentHandle, wasmTrapped);
+      freeHandleSafely(fetched, wasmTrapped);
+      freeHandleSafely(rpc, wasmTrapped);
+    }
+  }
+}
+
+async function readGuardianCanonicalHead(
+  guardian: GuardianHttpClient | undefined,
+  accountId: string
+): Promise<{ commitment: string; nonce?: bigint } | undefined> {
+  if (!guardian || typeof guardian.getCanonicalNonce !== 'function') return undefined;
+  try {
+    const head = await withTimeout(
+      guardian.getCanonicalNonce(accountId),
+      STATE_CONFLICT_DIAGNOSTIC_TIMEOUT_MS,
+      'reading guardian canonical nonce'
+    );
+    const commitment = parseCommitmentWord(head?.commitment);
+    if (!commitment) return undefined;
+    const nonce = parseNonceBigInt(head?.nonce);
+    return { commitment, ...(nonce !== undefined ? { nonce } : {}) };
+  } catch {
+    return undefined;
   }
 }
 
@@ -435,6 +587,8 @@ export class MultisigService {
   private registrationGuardian: GuardianHttpClient;
   /** The signer facts a Guardian authentication refusal is reported with, read when the service was built. */
   authFacts?: GuardianAuthFacts;
+  /** Pre-submit local commitment and nonce used only to compute closed-enum state_conflict diagnostics. */
+  private preSubmitAccountSnapshot?: LocalAccountSnapshot;
 
   constructor(
     multisig: Multisig,
@@ -546,28 +700,44 @@ export class MultisigService {
           executionMode
         });
         const loading = multisigClient.load(account.id().toString(), signer);
+        let loaded: Multisig;
         try {
-          return { multisig: await loading, client: multisigClient, boundClientGeneration };
+          loaded = await loading;
         } catch (error) {
           failedLoad = { error, phase: 'sdk_load' };
           throw error;
         }
+        const preSubmitAccountSnapshot =
+          getCurrentWasmLockHold() === hold ? readLocalAccountSnapshot(loaded?.account) : undefined;
+        return { multisig: loaded, client: multisigClient, boundClientGeneration, preSubmitAccountSnapshot };
       };
-      const { multisig, client, boundClientGeneration } = await withWasmClientLock(async hold => {
-        const heldFrom = monotonicNowMs();
-        try {
-          return await loadUnderHold(hold);
-        } finally {
+      const { multisig, client, boundClientGeneration, preSubmitAccountSnapshot } = await withWasmClientLock(
+        async hold => {
+          const heldFrom = monotonicNowMs();
           try {
-            onHeld?.(monotonicNowMs() - heldFrom);
-          } catch (error) {
-            failedLoad = undefined;
-            throw error;
+            return await loadUnderHold(hold);
+          } finally {
+            try {
+              onHeld?.(monotonicNowMs() - heldFrom);
+            } catch (error) {
+              failedLoad = undefined;
+              throw error;
+            }
           }
-        }
-      }, lockOptions);
+        },
+        lockOptions
+      );
 
-      return new MultisigService(multisig, client, guardianEndpoint, signer, executionMode, boundClientGeneration);
+      const service = new MultisigService(
+        multisig,
+        client,
+        guardianEndpoint,
+        signer,
+        executionMode,
+        boundClientGeneration
+      );
+      service.preSubmitAccountSnapshot = preSubmitAccountSnapshot;
+      return service;
     } catch (error) {
       try {
         if (failedLoad !== undefined && Object.is(failedLoad.error, error))
@@ -635,10 +805,14 @@ export class MultisigService {
     // after the storage read, and no client call follows it inside this hold, so
     // no ownership re-check is needed after it; add one if a read ever follows.
     const coldPublicKey = walletAccount.coldPublicKey;
-    const { commitment, signerCommitments } = await withWasmClientLock(async () => {
+    const { commitment, signerCommitments, preSubmitAccountSnapshot } = await withWasmClientLock(async () => {
       const allCommitments = getSignerCommitmentsFromAccount(account);
       const ownCold = await findOwnSignerCommitment(account, coldPublicKey);
-      return { commitment: ownCold, signerCommitments: allCommitments };
+      return {
+        commitment: ownCold,
+        signerCommitments: allCommitments,
+        preSubmitAccountSnapshot: readLocalAccountSnapshot(account)
+      };
     }, lockOptions);
     if (commitment === undefined) {
       throw new Error(
@@ -666,6 +840,9 @@ export class MultisigService {
       )
     );
     service.authFacts = authFacts;
+    if (service.preSubmitAccountSnapshot === undefined && preSubmitAccountSnapshot !== undefined) {
+      service.preSubmitAccountSnapshot = preSubmitAccountSnapshot;
+    }
     return service;
   }
 
@@ -2208,6 +2385,8 @@ export class MultisigService {
           this.multisig.createTransactionProposalRequest(id)
         );
         assertWasmHoldCurrent(hold, 'guardian request: after proposal request preparation');
+        const snapshot = readLocalAccountSnapshot(this.multisig.account);
+        if (snapshot !== undefined) this.preSubmitAccountSnapshot = snapshot;
         if (proposal.metadata.proposalType === 'switch_guardian') this.switchProposalId = id;
         return request;
       }, lockOptions)
@@ -2417,6 +2596,31 @@ export class MultisigService {
   }
 
   /**
+   * Compare the captured pre-submit local commitment against the Guardian canonical head and a single
+   * bounded `getAccountDetails` RPC read on `state_conflict`. Always resolves to a closed enum value.
+   */
+  async observeAccountCommitmentRelation(): Promise<AccountCommitmentRelation> {
+    const local = this.preSubmitAccountSnapshot;
+    if (!local?.localCommitment) return 'unavailable';
+    try {
+      const guardian = this.registrationGuardian ?? this.client?.guardianClient;
+      const [chainCommitment, head] = await Promise.all([
+        readAccountDetailsCommitment(this.accountId),
+        readGuardianCanonicalHead(guardian, this.accountId)
+      ]);
+      return classifyAccountCommitmentRelation({
+        localCommitment: local.localCommitment,
+        localNonce: local.localNonce,
+        guardianCommitment: head?.commitment,
+        guardianNonce: head?.nonce,
+        chainCommitment
+      });
+    } catch {
+      return 'unavailable';
+    }
+  }
+
+  /**
    * Build a switch-guardian proposal pointing at `newGuardianEndpoint`.
    * Caller is responsible for signing/submitting the proposal AND for
    * calling `finalizeGuardianSwitch` + persisting the endpoint only
@@ -2452,6 +2656,9 @@ export class MultisigService {
         }
         return ack;
       });
+      // Sync chain and adopt newer Guardian state after the new Guardian key check so new-Guardian errors
+      // are never masked and outgoing Guardian sync failures still trigger the direct switch cleanly.
+      await this.syncBeforeRotationBuild('switch-guardian-sync', syncPhase, 'switch-guardian proposal');
       // `createSwitchGuardianProposal` already creates and returns the proposal;
       // calling `createProposal` again would duplicate it (nonce collision).
       // The export is read on this same hold, before the callback returns: the SDK cache that
@@ -2839,12 +3046,35 @@ export class MultisigService {
    * not failures, and must not escape: letting one out would fail a rotation that can
    * still build on local state.
    */
-  private async syncBeforeRotationBuild(): Promise<void> {
-    await syncUnderBoundedLock('replace-hot-key-sync');
+  private async syncBeforeRotationBuild(
+    label = 'replace-hot-key-sync',
+    phase?: ProposalSyncPhase,
+    abandonLabel = label
+  ): Promise<void> {
+    if (phase?.abandoned) {
+      throw new Error(`${abandonLabel}: abandoned by its caller before chain sync`);
+    }
+    if (phase) phase.syncing = true;
+    try {
+      await syncUnderBoundedLock(label);
+    } catch (error) {
+      if (phase) {
+        if (isWasmTrap(error) || isPipelineKillLink(error)) throw error;
+        const failed = new ProposalChainSyncError(error);
+        annotateCrash(failed, { proposalStep: 'chain_sync' });
+        throw failed;
+      }
+      throw error;
+    } finally {
+      if (phase) phase.syncing = false;
+    }
+    if (phase?.abandoned) {
+      throw new Error(`${abandonLabel}: abandoned by its caller during chain sync`);
+    }
     await this.adoptGuardianStateOnce().catch((error: unknown) => {
       if (!isGuardianCanonicalizationError(error)) throw error;
       console.warn(
-        '[Guardian] replace-hot-key: guardian state refused (same nonce, other commitment; or not on chain); ' +
+        `[Guardian] ${label}: guardian state refused (same nonce, other commitment; or not on chain); ` +
           'building on local state',
         error
       );

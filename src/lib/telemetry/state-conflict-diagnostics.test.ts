@@ -1,4 +1,5 @@
 import {
+  ACCOUNT_COMMITMENT_RELATIONS,
   annotatePreflightSyncError,
   annotateStateConflictReport,
   CONCURRENT_ACTIVE_TX_STATES,
@@ -20,20 +21,24 @@ describe('state-conflict-diagnostics', () => {
     for (const stateConflictKind of STATE_CONFLICT_KINDS) {
       for (const concurrentActiveTx of CONCURRENT_ACTIVE_TX_STATES) {
         for (const recentStateConflict of RECENT_STATE_CONFLICT_STATES) {
-          for (const securityChange of TX_GUARDIAN_ACTIONS) {
-            expect(
-              validateStateConflictReportDiagnostics({
+          for (const accountCommitmentRelation of ACCOUNT_COMMITMENT_RELATIONS) {
+            for (const securityChange of TX_GUARDIAN_ACTIONS) {
+              expect(
+                validateStateConflictReportDiagnostics({
+                  stateConflictKind,
+                  concurrentActiveTx,
+                  recentStateConflict,
+                  accountCommitmentRelation,
+                  securityChange
+                })
+              ).toEqual({
                 stateConflictKind,
                 concurrentActiveTx,
                 recentStateConflict,
+                accountCommitmentRelation,
                 securityChange
-              })
-            ).toEqual({
-              stateConflictKind,
-              concurrentActiveTx,
-              recentStateConflict,
-              securityChange
-            });
+              });
+            }
           }
         }
       }
@@ -45,6 +50,9 @@ describe('state-conflict-diagnostics', () => {
     expect(validateStateConflictReportDiagnostics({ stateConflictKind: 'raw 0xabc' })).toBeUndefined();
     expect(validateStateConflictReportDiagnostics({ concurrentActiveTx: 'other_value' })).toBeUndefined();
     expect(validateStateConflictReportDiagnostics({ recentStateConflict: 'yesterday' })).toBeUndefined();
+    expect(
+      validateStateConflictReportDiagnostics({ accountCommitmentRelation: `0x${'ab'.repeat(32)}` })
+    ).toBeUndefined();
     expect(validateStateConflictReportDiagnostics({ securityChange: 'execute' })).toBeUndefined();
     expect(
       validateStateConflictReportDiagnostics({ stateConflictKind: 'account_state', extra: 'nope' })
@@ -69,12 +77,14 @@ describe('state-conflict-diagnostics', () => {
       stateConflictKind: 'note_nullifier',
       concurrentActiveTx: 'same_note',
       recentStateConflict: 'same_note',
+      accountCommitmentRelation: 'local_behind_chain',
       securityChange: 'replace-hot-key'
     });
     expect(snapshotStateConflictReport(root)).toEqual({
       stateConflictKind: 'note_nullifier',
       concurrentActiveTx: 'same_note',
       recentStateConflict: 'same_note',
+      accountCommitmentRelation: 'local_behind_chain',
       securityChange: 'replace-hot-key'
     });
     expect(snapshotStateConflictReport(new Error('wrapper', { cause: root }))).toBeUndefined();
