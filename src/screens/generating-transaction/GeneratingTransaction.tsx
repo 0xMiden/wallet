@@ -86,10 +86,27 @@ import type {
   TransactionStepState
 } from './types';
 import { useMarketDepositTracking } from './useMarketDepositTracking';
-import { useQueuedBehind } from './useQueuedBehind';
+import { type QueuedBehindReason, useQueuedBehind } from './useQueuedBehind';
 import { useTransactionRow } from './useTransactionRow';
 
 export type { GeneratingTransactionPageProps, GeneratingTransactionProps } from './types';
+
+/**
+ * Resolves whether a Queued Guardian row should show the waiting state (#312, #2509)
+ * and whether it is specifically waiting behind an incoming claim. Kept out of the
+ * component body to keep `GeneratingTransaction`'s hook CFG shallow for `rules-of-hooks`.
+ */
+const resolveGuardianWait = (
+  isGuardian: boolean,
+  activeTransaction: GeneratingTransactionProps['activeTransaction'],
+  queuedBehind: QueuedBehindReason | undefined
+): { guardianBusy: boolean; guardianWaitingOnClaim: boolean } => {
+  const guardianBusy =
+    isGuardian &&
+    activeTransaction?.status === ITransactionStatus.Queued &&
+    (activeTransaction.guardianBusy === true || queuedBehind !== undefined);
+  return { guardianBusy, guardianWaitingOnClaim: guardianBusy && queuedBehind === 'claim' };
+};
 
 /** The swap pair's badge for each state of the page's hero. */
 const SWAP_BADGE: Record<TransactionHeroState, SwapPairBadge> = {
@@ -527,11 +544,7 @@ export const GeneratingTransaction: React.FC<GeneratingTransactionProps> = ({
   // transaction on the same account is already ahead of this Queued row (#2509): enter the waiting state right away
   // instead of spinning the approval step and stepping backwards. Only a Queued row counts, since the mark survives
   // a Failed end.
-  const guardianBusy =
-    isGuardian &&
-    activeTransaction?.status === ITransactionStatus.Queued &&
-    (activeTransaction.guardianBusy === true || queuedBehind !== undefined);
-  const guardianWaitingOnClaim = guardianBusy && queuedBehind === 'claim';
+  const { guardianBusy, guardianWaitingOnClaim } = resolveGuardianWait(isGuardian, activeTransaction, queuedBehind);
 
   useEffect(() => {
     if (!transactionComplete || hasErrors) {
