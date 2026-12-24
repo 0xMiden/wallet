@@ -841,15 +841,6 @@
       }
     }
   },
-  "tokenDetailChange24h": {
-    "message": "$change$",
-    "englishSource": "$change$%",
-    "placeholders": {
-      "change": {
-        "content": "$1"
-      }
-    }
-  },
   "seeAll": {
     "message": "Показать всё",
     "englishSource": "See all"
@@ -877,6 +868,43 @@
         "content": "$2"
       }
     }
+  },
+  "tokenDetailValue": {
+    "message": "Стоимость",
+    "englishSource": "Value"
+  },
+  "tokenDetailAvailableValue": {
+    "message": "≈ $value$ USD доступно",
+    "englishSource": "≈ $value$ USD available",
+    "placeholders": {
+      "value": {
+        "content": "$1"
+      }
+    }
+  },
+  "tokenDetailPriceChart": {
+    "message": "График цены",
+    "englishSource": "Price chart"
+  },
+  "tokenDetailRangeHour": {
+    "message": "За час",
+    "englishSource": "Past hour"
+  },
+  "tokenDetailRangeDay": {
+    "message": "За день",
+    "englishSource": "Past day"
+  },
+  "tokenDetailRangeWeek": {
+    "message": "За неделю",
+    "englishSource": "Past week"
+  },
+  "tokenDetailRangeMonth": {
+    "message": "За месяц",
+    "englishSource": "Past month"
+  },
+  "tokenDetailRangeYear": {
+    "message": "С начала года",
+    "englishSource": "Year to date"
   },
   "tokenDetailBalanceUpdating": {
     "message": "Обновление баланса",
@@ -6880,10 +6908,6 @@
     "message": "Неверная сумма",
     "englishSource": "Invalid amount"
   },
-  "tokenPrice": {
-    "message": "Цена токена",
-    "englishSource": "Token price"
-  },
   "tokenInfo": {
     "message": "Информация о токене",
     "englishSource": "Token info"
@@ -6892,10 +6916,6 @@
     "message": "Прибыль и убыток",
     "englishSource": "Profit and loss"
   },
-  "tokenDetailPnlUnrealized": {
-    "message": "Нереализованный",
-    "englishSource": "Unrealized"
-  },
   "tokenDetailPnlCost": {
     "message": "Стоимость по прибытии",
     "englishSource": "Value at arrival"
@@ -6903,18 +6923,6 @@
   "tokenDetailPnlAverageCost": {
     "message": "Среднее значение по прибытии",
     "englishSource": "Average value at arrival"
-  },
-  "tokenDetailPnlAverageCostValue": {
-    "message": "$amount$ за $symbol$",
-    "englishSource": "$amount$ per $symbol$",
-    "placeholders": {
-      "amount": {
-        "content": "$1"
-      },
-      "symbol": {
-        "content": "$2"
-      }
-    }
   },
   "tokenDetailPnlPercent": {
     "message": "$percent$",

@@ -839,15 +839,6 @@
       }
     }
   },
-  "tokenDetailChange24h": {
-    "message": "$change$",
-    "englishSource": "$change$%",
-    "placeholders": {
-      "change": {
-        "content": "$1"
-      }
-    }
-  },
   "seeAll": {
     "message": "查看全部",
     "englishSource": "See all"
@@ -875,6 +866,43 @@
         "content": "$2"
       }
     }
+  },
+  "tokenDetailValue": {
+    "message": "价值",
+    "englishSource": "Value"
+  },
+  "tokenDetailAvailableValue": {
+    "message": "≈ $value$ USD 可用",
+    "englishSource": "≈ $value$ USD available",
+    "placeholders": {
+      "value": {
+        "content": "$1"
+      }
+    }
+  },
+  "tokenDetailPriceChart": {
+    "message": "价格图表",
+    "englishSource": "Price chart"
+  },
+  "tokenDetailRangeHour": {
+    "message": "过去一小时",
+    "englishSource": "Past hour"
+  },
+  "tokenDetailRangeDay": {
+    "message": "过去一天",
+    "englishSource": "Past day"
+  },
+  "tokenDetailRangeWeek": {
+    "message": "过去一周",
+    "englishSource": "Past week"
+  },
+  "tokenDetailRangeMonth": {
+    "message": "过去一个月",
+    "englishSource": "Past month"
+  },
+  "tokenDetailRangeYear": {
+    "message": "年初至今",
+    "englishSource": "Year to date"
   },
   "tokenDetailBalanceUpdating": {
     "message": "更新余额",
@@ -6874,10 +6902,6 @@
     "message": "金额无效",
     "englishSource": "Invalid amount"
   },
-  "tokenPrice": {
-    "message": "代币价格",
-    "englishSource": "Token price"
-  },
   "tokenInfo": {
     "message": "代币信息",
     "englishSource": "Token info"
@@ -6886,10 +6910,6 @@
     "message": "盈亏",
     "englishSource": "Profit and loss"
   },
-  "tokenDetailPnlUnrealized": {
-    "message": "未实现",
-    "englishSource": "Unrealized"
-  },
   "tokenDetailPnlCost": {
     "message": "到账价值",
     "englishSource": "Value at arrival"
@@ -6897,18 +6917,6 @@
   "tokenDetailPnlAverageCost": {
     "message": "到账时的平均价值",
     "englishSource": "Average value at arrival"
-  },
-  "tokenDetailPnlAverageCostValue": {
-    "message": "$amount$ 每 $symbol$",
-    "englishSource": "$amount$ per $symbol$",
-    "placeholders": {
-      "amount": {
-        "content": "$1"
-      },
-      "symbol": {
-        "content": "$2"
-      }
-    }
   },
   "tokenDetailPnlPercent": {
     "message": "$percent$",

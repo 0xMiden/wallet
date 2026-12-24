@@ -839,15 +839,6 @@
       }
     }
   },
-  "tokenDetailChange24h": {
-    "message": "$change$",
-    "englishSource": "$change$%",
-    "placeholders": {
-      "change": {
-        "content": "$1"
-      }
-    }
-  },
   "seeAll": {
     "message": "Переглянути все",
     "englishSource": "See all"
@@ -875,6 +866,43 @@
         "content": "$2"
       }
     }
+  },
+  "tokenDetailValue": {
+    "message": "Вартість",
+    "englishSource": "Value"
+  },
+  "tokenDetailAvailableValue": {
+    "message": "≈ $value$ USD доступно",
+    "englishSource": "≈ $value$ USD available",
+    "placeholders": {
+      "value": {
+        "content": "$1"
+      }
+    }
+  },
+  "tokenDetailPriceChart": {
+    "message": "Графік ціни",
+    "englishSource": "Price chart"
+  },
+  "tokenDetailRangeHour": {
+    "message": "За годину",
+    "englishSource": "Past hour"
+  },
+  "tokenDetailRangeDay": {
+    "message": "За день",
+    "englishSource": "Past day"
+  },
+  "tokenDetailRangeWeek": {
+    "message": "За тиждень",
+    "englishSource": "Past week"
+  },
+  "tokenDetailRangeMonth": {
+    "message": "За місяць",
+    "englishSource": "Past month"
+  },
+  "tokenDetailRangeYear": {
+    "message": "Від початку року",
+    "englishSource": "Year to date"
   },
   "tokenDetailBalanceUpdating": {
     "message": "Оновлення балансу",
@@ -6876,10 +6904,6 @@
     "message": "Неправильна сума",
     "englishSource": "Invalid amount"
   },
-  "tokenPrice": {
-    "message": "Ціна токена",
-    "englishSource": "Token price"
-  },
   "tokenInfo": {
     "message": "Інформація про токен",
     "englishSource": "Token info"
@@ -6888,10 +6912,6 @@
     "message": "Прибуток і збиток",
     "englishSource": "Profit and loss"
   },
-  "tokenDetailPnlUnrealized": {
-    "message": "Нереалізовані",
-    "englishSource": "Unrealized"
-  },
   "tokenDetailPnlCost": {
     "message": "Вартість на момент надходження",
     "englishSource": "Value at arrival"
@@ -6899,18 +6919,6 @@
   "tokenDetailPnlAverageCost": {
     "message": "Середнє значення на момент надходження",
     "englishSource": "Average value at arrival"
-  },
-  "tokenDetailPnlAverageCostValue": {
-    "message": "$amount$ за $symbol$",
-    "englishSource": "$amount$ per $symbol$",
-    "placeholders": {
-      "amount": {
-        "content": "$1"
-      },
-      "symbol": {
-        "content": "$2"
-      }
-    }
   },
   "tokenDetailPnlPercent": {
     "message": "$percent$",

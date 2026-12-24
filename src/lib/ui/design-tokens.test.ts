@@ -55,6 +55,7 @@ const TOKENS = [
   'page',
   'fill',
   'fill-pressed',
+  'metric',
   'hairline',
   'ink',
   'muted',
@@ -107,6 +108,11 @@ describe.each([':root', '.dark'] as const)('design tokens in %s', selector => {
     ['negative-tint-ink', 'page'],
     // StatusBadge's neutral tone (cancelled, reclaimed, unavailable, not connected).
     ['ink', 'fill-pressed'],
+    // The holdings boxes on a token's page.
+    ['muted', 'metric'],
+    ['ink', 'metric'],
+    ['positive-ink', 'metric'],
+    ['negative-tint-ink', 'metric'],
     // MarketsLensRail well & raised pill contrast parity.
     ['lens-muted', 'well'],
     ['ink', 'lens-raised']

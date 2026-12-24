@@ -709,10 +709,11 @@ test('captures unified Markets visual matrix and runs Grader v2.0 mechanical aud
     theme: 'dark'
   });
 
-  // 23: Held Spot TokenDetail opened from Markets (?from=markets) keeps balance hero AND chart price header
+  // 23: Held Spot TokenDetail opened from Markets (?from=markets) leads with the charted price and lists what is held under it
   await page.goto('/?screen=detail-spot-held&from=markets&surface=mobile&dark=1');
   await expect(page.getByTestId('token-detail-hero')).toBeVisible();
-  await expect(page.getByTestId('token-detail-market-price')).toHaveCount(0);
+  await expect(page.getByTestId('token-detail-market-price')).toBeVisible();
+  await expect(page.getByTestId('token-detail-available')).toBeVisible();
   await expect(page.getByTestId('token-detail-price')).toBeVisible();
   await expect(page.getByTestId('token-detail-price-change')).toBeVisible();
   await page.waitForTimeout(250);

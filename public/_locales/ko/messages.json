@@ -839,15 +839,6 @@
       }
     }
   },
-  "tokenDetailChange24h": {
-    "message": "$change$",
-    "englishSource": "$change$%",
-    "placeholders": {
-      "change": {
-        "content": "$1"
-      }
-    }
-  },
   "seeAll": {
     "message": "모두 보기",
     "englishSource": "See all"
@@ -875,6 +866,43 @@
         "content": "$2"
       }
     }
+  },
+  "tokenDetailValue": {
+    "message": "가치",
+    "englishSource": "Value"
+  },
+  "tokenDetailAvailableValue": {
+    "message": "≈ $value$ USD 사용 가능",
+    "englishSource": "≈ $value$ USD available",
+    "placeholders": {
+      "value": {
+        "content": "$1"
+      }
+    }
+  },
+  "tokenDetailPriceChart": {
+    "message": "가격 차트",
+    "englishSource": "Price chart"
+  },
+  "tokenDetailRangeHour": {
+    "message": "지난 1시간",
+    "englishSource": "Past hour"
+  },
+  "tokenDetailRangeDay": {
+    "message": "지난 하루",
+    "englishSource": "Past day"
+  },
+  "tokenDetailRangeWeek": {
+    "message": "지난 1주",
+    "englishSource": "Past week"
+  },
+  "tokenDetailRangeMonth": {
+    "message": "지난 1개월",
+    "englishSource": "Past month"
+  },
+  "tokenDetailRangeYear": {
+    "message": "연초 이후",
+    "englishSource": "Year to date"
   },
   "tokenDetailBalanceUpdating": {
     "message": "잔액 업데이트",
@@ -6874,10 +6902,6 @@
     "message": "잘못된 금액",
     "englishSource": "Invalid amount"
   },
-  "tokenPrice": {
-    "message": "토큰 가격",
-    "englishSource": "Token price"
-  },
   "tokenInfo": {
     "message": "토큰 정보",
     "englishSource": "Token info"
@@ -6886,10 +6910,6 @@
     "message": "손익",
     "englishSource": "Profit and loss"
   },
-  "tokenDetailPnlUnrealized": {
-    "message": "미실현",
-    "englishSource": "Unrealized"
-  },
   "tokenDetailPnlCost": {
     "message": "도착 시 가치",
     "englishSource": "Value at arrival"
@@ -6897,18 +6917,6 @@
   "tokenDetailPnlAverageCost": {
     "message": "도착 시 평균 가치",
     "englishSource": "Average value at arrival"
-  },
-  "tokenDetailPnlAverageCostValue": {
-    "message": "$amount$당 $symbol$",
-    "englishSource": "$amount$ per $symbol$",
-    "placeholders": {
-      "amount": {
-        "content": "$1"
-      },
-      "symbol": {
-        "content": "$2"
-      }
-    }
   },
   "tokenDetailPnlPercent": {
     "message": "$percent$",

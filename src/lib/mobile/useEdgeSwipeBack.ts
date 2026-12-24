@@ -21,6 +21,7 @@ import { selectIsLocked, useWalletStore } from 'lib/store';
 
 import {
   _resetEdgeSwipeOwnershipForTest,
+  EDGE_SWIPE_START_PX,
   edgeSwipeOwnsGesture,
   holdEdgeSwipe,
   releaseEdgeSwipe,
@@ -28,8 +29,6 @@ import {
 } from './back-handler';
 import { useMobileBackHandler } from './useMobileBackHandler';
 
-/** How far from the left edge a touch may start and still count as a back swipe. */
-export const EDGE_SWIPE_START_PX = 24;
 /** Travel before the gesture picks an axis, so a scroll that starts at the edge stays a scroll. */
 const AXIS_LOCK_PX = 8;
 /** The page beneath rests this far left (`pageSlideParallax`, -24%) while it is covered. */
@@ -45,7 +44,7 @@ const VELOCITY_WINDOW_MS = 100;
 
 const sheetCurve = `cubic-bezier(${easings.sheet.join(',')})`;
 
-export { _resetEdgeSwipeOwnershipForTest, edgeSwipeOwnsGesture };
+export { _resetEdgeSwipeOwnershipForTest, EDGE_SWIPE_START_PX, edgeSwipeOwnsGesture };
 
 interface Layers {
   page: HTMLElement;

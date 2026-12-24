@@ -19,6 +19,9 @@ import { isAndroid, isIOS, isMobile } from 'lib/platform';
  * If no handler consumes the event: Android minimizes app, iOS does nothing.
  */
 
+/** How far from the left edge a touch may start and still count as a back swipe. */
+export const EDGE_SWIPE_START_PX = 24;
+
 export type BackHandler = (source?: 'edge_swipe') => boolean | void;
 
 export type BackHandlerTier = 'overlay' | 'page' | 'pageFallback' | 'root';

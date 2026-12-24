@@ -839,15 +839,6 @@
       }
     }
   },
-  "tokenDetailChange24h": {
-    "message": "$change$",
-    "englishSource": "$change$%",
-    "placeholders": {
-      "change": {
-        "content": "$1"
-      }
-    }
-  },
   "seeAll": {
     "message": "Ver tudo",
     "englishSource": "See all"
@@ -875,6 +866,43 @@
         "content": "$2"
       }
     }
+  },
+  "tokenDetailValue": {
+    "message": "Valor",
+    "englishSource": "Value"
+  },
+  "tokenDetailAvailableValue": {
+    "message": "≈ $value$ USD disponíveis",
+    "englishSource": "≈ $value$ USD available",
+    "placeholders": {
+      "value": {
+        "content": "$1"
+      }
+    }
+  },
+  "tokenDetailPriceChart": {
+    "message": "Gráfico de preços",
+    "englishSource": "Price chart"
+  },
+  "tokenDetailRangeHour": {
+    "message": "Última hora",
+    "englishSource": "Past hour"
+  },
+  "tokenDetailRangeDay": {
+    "message": "Último dia",
+    "englishSource": "Past day"
+  },
+  "tokenDetailRangeWeek": {
+    "message": "Última semana",
+    "englishSource": "Past week"
+  },
+  "tokenDetailRangeMonth": {
+    "message": "Último mês",
+    "englishSource": "Past month"
+  },
+  "tokenDetailRangeYear": {
+    "message": "No ano",
+    "englishSource": "Year to date"
   },
   "tokenDetailBalanceUpdating": {
     "message": "Atualização do saldo",
@@ -6880,10 +6908,6 @@
     "message": "Valor inválido",
     "englishSource": "Invalid amount"
   },
-  "tokenPrice": {
-    "message": "Preço do token",
-    "englishSource": "Token price"
-  },
   "tokenInfo": {
     "message": "Informações sobre o token",
     "englishSource": "Token info"
@@ -6892,10 +6916,6 @@
     "message": "Lucro e prejuízo",
     "englishSource": "Profit and loss"
   },
-  "tokenDetailPnlUnrealized": {
-    "message": "Não realizado",
-    "englishSource": "Unrealized"
-  },
   "tokenDetailPnlCost": {
     "message": "Valor na chegada",
     "englishSource": "Value at arrival"
@@ -6903,18 +6923,6 @@
   "tokenDetailPnlAverageCost": {
     "message": "Valor médio na chegada",
     "englishSource": "Average value at arrival"
-  },
-  "tokenDetailPnlAverageCostValue": {
-    "message": "$amount$ por $symbol$",
-    "englishSource": "$amount$ per $symbol$",
-    "placeholders": {
-      "amount": {
-        "content": "$1"
-      },
-      "symbol": {
-        "content": "$2"
-      }
-    }
   },
   "tokenDetailPnlPercent": {
     "message": "$percent$",

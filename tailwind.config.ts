@@ -237,6 +237,8 @@ export default {
         'fill-pressed': 'var(--ds-fill-pressed)',
         // The top action bar's strip, a hair off `page` so the bar reads as its own band.
         'action-bar': 'var(--ds-action-bar)',
+        // The figures' boxes on a token's page, quieter than `fill`.
+        metric: 'var(--ds-metric)',
         hairline: 'var(--ds-hairline)',
         raised: 'var(--ds-raised)',
         well: 'var(--ds-well)',

@@ -839,15 +839,6 @@
       }
     }
   },
-  "tokenDetailChange24h": {
-    "message": "$change$",
-    "englishSource": "$change$%",
-    "placeholders": {
-      "change": {
-        "content": "$1"
-      }
-    }
-  },
   "seeAll": {
     "message": "Tümünü gör",
     "englishSource": "See all"
@@ -875,6 +866,43 @@
         "content": "$2"
       }
     }
+  },
+  "tokenDetailValue": {
+    "message": "Değer",
+    "englishSource": "Value"
+  },
+  "tokenDetailAvailableValue": {
+    "message": "≈ $value$ USD kullanılabilir",
+    "englishSource": "≈ $value$ USD available",
+    "placeholders": {
+      "value": {
+        "content": "$1"
+      }
+    }
+  },
+  "tokenDetailPriceChart": {
+    "message": "Fiyat grafiği",
+    "englishSource": "Price chart"
+  },
+  "tokenDetailRangeHour": {
+    "message": "Son bir saat",
+    "englishSource": "Past hour"
+  },
+  "tokenDetailRangeDay": {
+    "message": "Son bir gün",
+    "englishSource": "Past day"
+  },
+  "tokenDetailRangeWeek": {
+    "message": "Son bir hafta",
+    "englishSource": "Past week"
+  },
+  "tokenDetailRangeMonth": {
+    "message": "Son bir ay",
+    "englishSource": "Past month"
+  },
+  "tokenDetailRangeYear": {
+    "message": "Yıl başından beri",
+    "englishSource": "Year to date"
   },
   "tokenDetailBalanceUpdating": {
     "message": "Bakiye güncelleme",
@@ -6875,10 +6903,6 @@
     "message": "Geçersiz tutar",
     "englishSource": "Invalid amount"
   },
-  "tokenPrice": {
-    "message": "Token fiyatı",
-    "englishSource": "Token price"
-  },
   "tokenInfo": {
     "message": "Token bilgileri",
     "englishSource": "Token info"
@@ -6887,10 +6911,6 @@
     "message": "Kâr ve zarar",
     "englishSource": "Profit and loss"
   },
-  "tokenDetailPnlUnrealized": {
-    "message": "Gerçekleşmemiş",
-    "englishSource": "Unrealized"
-  },
   "tokenDetailPnlCost": {
     "message": "Varış anındaki değer",
     "englishSource": "Value at arrival"
@@ -6898,18 +6918,6 @@
   "tokenDetailPnlAverageCost": {
     "message": "Varıştaki ortalama değer",
     "englishSource": "Average value at arrival"
-  },
-  "tokenDetailPnlAverageCostValue": {
-    "message": "$amount$ / $symbol$",
-    "englishSource": "$amount$ per $symbol$",
-    "placeholders": {
-      "amount": {
-        "content": "$1"
-      },
-      "symbol": {
-        "content": "$2"
-      }
-    }
   },
   "tokenDetailPnlPercent": {
     "message": "$percent$",

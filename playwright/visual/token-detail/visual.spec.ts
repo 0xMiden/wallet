@@ -7,6 +7,12 @@ const chartDrawn = async (page: Page) => {
   await page.waitForTimeout(2000);
 };
 
+// Token info is folded until it is tapped, unless the token is unverified or its scale unknown.
+const openTokenInfo = async (page: Page) => {
+  const toggle = page.getByTestId('token-detail-info-fold-toggle');
+  if ((await toggle.getAttribute('aria-expanded')) === 'false') await toggle.click();
+};
+
 test.beforeEach(({ page }, testInfo) => {
   page.on('pageerror', error => {
     console.error(`[TokenDetail ${testInfo.project.name}] ${error.stack ?? `${error.name}: ${error.message}`}`);
@@ -29,7 +35,7 @@ test('captures the real token detail page in compact light and dark layouts', as
   await page.goto(`/?${query}`);
 
   await expect(page.getByText('IETH', { exact: true }).first()).toBeVisible();
-  await expect(page.getByTestId('token-detail-name')).toHaveCount(capture === 'before' ? 0 : 1);
+  await expect(page.getByTestId('token-detail-name')).toHaveCount(0);
   if (capture === 'before') {
     await page.screenshot({
       path: testInfo.outputPath(`token-detail-${viewportKind}-${dark ? 'dark' : 'light'}-before-top.png`),
@@ -52,7 +58,6 @@ test('captures the real token detail page in compact light and dark layouts', as
   await expect(page.getByTestId('token-detail-price')).toBeVisible();
   await expect(page.getByTestId('token-detail-send')).toBeVisible();
   await expect(page.getByTestId('token-detail-receive')).toBeVisible();
-  await expect(page.getByTestId('token-detail-name')).toContainText('Synthetic Testnet Asset with a Long Display Name');
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 
   const frame = page.locator('#root > div');
@@ -76,7 +81,9 @@ test('captures the real token detail page in compact light and dark layouts', as
   });
 
   const info = page.getByTestId('token-detail-info');
+  await openTokenInfo(page);
   await info.scrollIntoViewIfNeeded();
+  await expect(page.getByTestId('token-detail-name')).toContainText('Synthetic Testnet Asset with a Long Display Name');
   const inspect = page.getByTestId('token-detail-contract-toggle');
   await inspect.focus();
   await page.keyboard.press('Enter');
@@ -167,8 +174,7 @@ test('shows pending claim lines beside the available balance and the reconciling
     if (project.startsWith('mobile')) query.push('mobile');
     await page.goto(`/?${query.join('&')}`);
 
-    const hero = page.getByTestId('token-detail-hero');
-    await expect(hero).toContainText('Available');
+    await expect(page.getByTestId('token-detail-available')).toContainText('Available');
     await expect(page.getByTestId('token-detail-pending-claim')).toContainText('2.00 IETH to claim');
     await expect(page.getByTestId('token-detail-pending-claiming')).toContainText('0.25 IETH claiming');
     await expect(page.getByTestId('token-detail-balance-state')).toHaveText(stateCopy[state]);
@@ -240,10 +246,7 @@ test('shows mainnet profit and loss as a gain, a loss and an honest unknown', as
   const expected = {
     gain: ['+$586.42 (+23.45%)'],
     loss: ['-$513.58 (-14.26%)'],
-    incomplete: [
-      'Not known',
-      "This balance may differ from this device's recorded activity, or a USD price at arrival may be missing."
-    ]
+    incomplete: ['Not known']
   };
   for (const state of ['gain', 'loss', 'incomplete'] as const) {
     const query = [`pnl=${state}`, 'sidePanel'];
@@ -255,7 +258,14 @@ test('shows mainnet profit and loss as a gain, a loss and an honest unknown', as
     await section.scrollIntoViewIfNeeded();
     await expect(section).toContainText('Profit and loss');
     for (const text of expected[state]) await expect(section).toContainText(text);
-    await expect(page.getByTestId('token-detail-pnl-since')).toBeVisible();
+    await page.getByTestId('token-detail-pnl-hint').click();
+    const hint = page.getByRole('tooltip');
+    await expect(hint).toContainText('USD value when tokens arrived');
+    if (state === 'incomplete') {
+      await expect(hint).toContainText("This balance may differ from this device's recorded activity");
+    }
+    await page.keyboard.press('Escape');
+    await expect(hint).toHaveCount(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     await page.screenshot({
       path: testInfo.outputPath(`token-detail-${project}-pnl-${state}.png`),
@@ -263,4 +273,30 @@ test('shows mainnet profit and loss as a gain, a loss and an honest unknown', as
       caret: 'hide'
     });
   }
+});
+
+test('reads a moment of the line while it is held, and leaves the screen edge to the back swipe', async ({
+  page
+}, testInfo) => {
+  test.skip(process.env.TOKEN_DETAIL_CAPTURE === 'before', 'the baseline reads the line in a tooltip');
+  const query = ['sidePanel'];
+  if (testInfo.project.name.endsWith('dark')) query.push('dark');
+  if (testInfo.project.name.startsWith('mobile')) query.push('mobile');
+  await page.goto(`/?${query.join('&')}`);
+  await chartDrawn(page);
+
+  const price = page.getByTestId('token-detail-market-price');
+  const reader = page.getByTestId('token-detail-chart-reader');
+  await expect(price).toHaveText('$1,234.57');
+  const box = (await reader.boundingBox())!;
+  const touch = (type: string, x: number) =>
+    reader.dispatchEvent(type, { pointerType: 'touch', clientX: x, clientY: box.y + 20, bubbles: true });
+
+  await touch('pointerdown', 10);
+  await expect(page.getByTestId('token-detail-chart-cursor')).toHaveCount(0);
+  await touch('pointerdown', box.x + box.width / 2);
+  await expect(price).toHaveText('$1,230.00');
+  await expect(page.getByTestId('token-detail-chart-cursor')).toBeVisible();
+  await touch('pointerup', box.x + box.width / 2);
+  await expect(price).toHaveText('$1,234.57');
 });
