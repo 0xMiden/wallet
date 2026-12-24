@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.19.9 (TBD)
+
+- [FIX][all] Cap `allowedOptionIds` at 12 in command-assistant clarification snapshots, abort `evm-relay` requests cleanly in `finally`, and add a `legacyApp` + `snapshot` evaluation fixture (#2769).
+
 ## 1.19.8 (2026-12-24)
 
 - [FIX][all] Keep swaps available when Binance misses a price by checking Kraken's direct USD markets for all affected tokens. Batch and limit Kraken requests, and keep each previous market price only until its original ten-minute expiry.

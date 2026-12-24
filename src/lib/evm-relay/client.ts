@@ -134,6 +134,7 @@ async function send(path: string, method: 'GET' | 'POST', body: string | undefin
         throw new RelayUnavailableError('bad_response', `relay ${path}: the body is not JSON`, error);
       }
     } finally {
+      requestController.abort();
       callerSignal?.removeEventListener('abort', onCallerAbort);
       timeoutSignal.removeEventListener('abort', onTimeoutAbort);
     }
