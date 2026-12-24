@@ -263,6 +263,36 @@ it('limits history reads across overlapping refreshes and charts, including the 
   expect((await quotes).B?.observedAt).toBe(now * 1000);
 });
 
+it('does not block unrelated pairs or break global spacing during same-pair OHLC cooldowns', async () => {
+  const starts: Array<{ pair: unknown; at: number }> = [];
+  const startTime = Date.now();
+  const pairOf = (config: { params?: unknown } | undefined) =>
+    typeof config?.params === 'object' && config.params !== null && 'pair' in config.params
+      ? config.params.pair
+      : undefined;
+  http.get.mockImplementation(async (_url, config) => {
+    const pair = pairOf(config);
+    starts.push({ pair, at: Date.now() - startTime });
+    return history(typeof pair === 'string' ? pair : 'CUSD');
+  });
+
+  const c1 = engine.fetchKrakenKlineData('CUSD', '1H');
+  const c2 = engine.fetchKrakenKlineData('CUSD', '1W');
+  const c3 = engine.fetchKrakenKlineData('CUSD', '1M');
+  const d1 = engine.fetchKrakenKlineData('DUSD', '1H');
+  await jest.advanceTimersByTimeAsync(2500);
+  await Promise.all([c1, c2, c3, d1]);
+
+  const dStart = starts.find(entry => entry.pair === 'DUSD')!.at;
+  const cStarts = starts.filter(entry => entry.pair === 'CUSD').map(entry => entry.at);
+  expect(dStart).toBeLessThan(1000);
+  expect(cStarts[1]! - cStarts[0]!).toBeGreaterThanOrEqual(1000);
+  expect(cStarts[2]! - cStarts[1]!).toBeGreaterThanOrEqual(1000);
+  for (let i = 1; i < starts.length; i++) {
+    expect(starts[i]!.at - starts[i - 1]!.at).toBeGreaterThanOrEqual(250);
+  }
+});
+
 it('pauses queued and new calls after a Kraken rate limit and resumes on a later refresh', async () => {
   http.get
     .mockResolvedValueOnce({ data: { error: [], result: { AUSD: { c: ['3'] }, BUSD: { c: ['2'] } } } })

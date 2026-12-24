@@ -83,36 +83,51 @@ function recordRateLimit(error: unknown) {
   }
 }
 
-async function waitForHistorySlot(pair: string) {
+const RETRY_HISTORY_SLOT = Symbol('retry-history-slot');
+
+async function waitForHistoryCooldown(pair: string): Promise<void> {
   // Other chart ranges for this pair may be waiting too. Recheck after each wake.
   for (;;) {
-    const now = performance.now();
-    const delay = (nextHistoryRead.get(pair) ?? 0) - now;
-    if (delay <= 0) {
-      nextHistoryRead.set(pair, now + MARKET_INTERVAL_MS);
-      return;
-    }
+    if (isPaused()) throw new Error('Kraken rate limit');
+    const delay = (nextHistoryRead.get(pair) ?? -Infinity) - monotonicNowMs();
+    if (delay <= 0) return;
     await new Promise(resolve => setTimeout(resolve, Math.ceil(delay)));
   }
 }
 
+async function sendRequest<T>(endpoint: string, params: Record<string, string | number>): Promise<T> {
+  try {
+    const { data } = await axios.get<KrakenResponse<T>>(`${KRAKEN_API_BASE}/${endpoint}`, {
+      params,
+      timeout: REQUEST_TIMEOUT
+    });
+    if (data.error.length > 0) throw new KrakenApiError(data.error);
+    return data.result;
+  } catch (error) {
+    recordRateLimit(error);
+    throw error;
+  }
+}
+
 async function request<T>(endpoint: string, params: Record<string, string | number>): Promise<T> {
-  const queue = endpoint === 'OHLC' ? historyQueue : marketQueue;
-  if (isPaused()) throw new Error('Kraken rate limit');
-  return queue.add(async () => {
-    if (endpoint === 'OHLC' && typeof params.pair === 'string') await waitForHistorySlot(params.pair);
-    if (isPaused()) throw new Error('Kraken rate limit');
-    try {
-      const { data } = await axios.get<KrakenResponse<T>>(`${KRAKEN_API_BASE}/${endpoint}`, {
-        params,
-        timeout: REQUEST_TIMEOUT
+  if (endpoint === 'OHLC' && typeof params.pair === 'string') {
+    const pair = params.pair;
+    for (;;) {
+      await waitForHistoryCooldown(pair);
+      const outcome = await historyQueue.add(async (): Promise<T | typeof RETRY_HISTORY_SLOT> => {
+        if (isPaused()) throw new Error('Kraken rate limit');
+        const now = monotonicNowMs();
+        if ((nextHistoryRead.get(pair) ?? -Infinity) > now) return RETRY_HISTORY_SLOT;
+        nextHistoryRead.set(pair, now + MARKET_INTERVAL_MS);
+        return sendRequest<T>(endpoint, params);
       });
-      if (data.error.length > 0) throw new KrakenApiError(data.error);
-      return data.result;
-    } catch (error) {
-      recordRateLimit(error);
-      throw error;
+      if (outcome !== RETRY_HISTORY_SLOT) return outcome;
     }
+  }
+  if (isPaused()) throw new Error('Kraken rate limit');
+  return marketQueue.add(async () => {
+    if (isPaused()) throw new Error('Kraken rate limit');
+    return sendRequest<T>(endpoint, params);
   });
 }
 
