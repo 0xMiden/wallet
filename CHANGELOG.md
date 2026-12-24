@@ -2,7 +2,10 @@
 
 ## 1.19.9 (TBD)
 
+- [FIX][e2e] Reduce iOS dApp E2E flakiness by waiting up to 12s and re-checking live state before retrying key taps, retrying both transient accessibility timeouts, disabling autocorrect and spellcheck on the test dApp keyboard input, retrying expired `/get_tokens` public faucet PoW challenges with a 25s solve deadline, retrying Homebrew `idb-companion` installation in `e2e-dapp.yml`, and gating S1's `providerBeforeLoad` check off on iOS where WKWebView `didFinish` can precede ES-module-delayed `window.load`.
+- [FIX][all] Bound command-assistant legacy fallback probes with a 24-second monotonic cumulative deadline, reject oversized `Content-Length` responses before reading the body, and enforce abort and timeout checks before reading bodies, returning results, mutating capability caches, or propagating client errors (#2768).
 - [FIX][all] Keep the wallet's own messages (transaction errors, notifications, dApp and passkey prompts) in the app language when the language saved in Settings is also the device's, instead of English, switch them and the number separators with the language picked in Settings without a restart, and read the numbers of a device language with a region the wallet has no bundle for (`fr-FR`) in that language.
+- [FIX][all] Cap `allowedOptionIds` at 12 in command-assistant clarification snapshots, abort `evm-relay` requests cleanly in `finally`, and add a `legacyApp` + `snapshot` evaluation fixture (#2769).
 
 ## 1.19.8 (2026-12-24)
 

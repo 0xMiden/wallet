@@ -166,8 +166,15 @@ describe('mobile cell assertions', () => {
   function fixture(
     id: string,
     error: DappError,
-    options: { answeredAt?: number; providerAfterDeny?: string; outcome?: Outcome<unknown>; messages?: string[] } = {}
+    options: {
+      answeredAt?: number;
+      providerAfterDeny?: string;
+      outcome?: Outcome<unknown>;
+      messages?: string[];
+      surface?: 'ios' | 'android';
+    } = {}
   ) {
+    const surface = options.surface ?? 'ios';
     const unused = async (): Promise<never> => {
       throw new Error('unused fixture action');
     };
@@ -217,7 +224,7 @@ describe('mobile cell assertions', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mobile-cells-'));
     directories.push(dir);
     const runner = new DappCellRunner<Partial<MobileCellState>>({
-      surface: 'ios',
+      surface,
       part: 'unit',
       axis: 'offchain',
       journey: 'PL',
@@ -228,7 +235,7 @@ describe('mobile cell assertions', () => {
       hooks: { quiesce: async () => undefined, restore: async () => undefined }
     });
     const j: MobileJourney = {
-      surface: 'ios',
+      surface,
       axis: mobileOffchainAxis,
       walletA: wallet,
       walletB: wallet,
@@ -288,19 +295,29 @@ describe('mobile cell assertions', () => {
     expect(f.send).toHaveBeenCalledWith('detect', { timeoutMs: 10_000 }, expect.anything());
   });
 
-  it('rejects S1 when the provider appeared before load after an empty parser observation', async () => {
-    const f = fixture('S1', { name: 'Error', message: 'unused' });
+  it('allows S1 on iOS when the provider appeared before window.load after an empty parser observation', async () => {
+    const f = fixture('S1', { name: 'Error', message: 'unused' }, { surface: 'ios' });
+    Object.assign(f.j, { providerAtBoot: false, providerBeforeLoad: true });
+    await expect(f.run()).resolves.toBeUndefined();
+    expect(f.send).toHaveBeenCalledWith('detect', { timeoutMs: 10_000 }, expect.anything());
+  });
+
+  it('rejects S1 on Android when the provider appeared before load after an empty parser observation', async () => {
+    const f = fixture('S1', { name: 'Error', message: 'unused' }, { surface: 'android' });
     Object.assign(f.j, { providerBeforeLoad: true });
     await expect(f.run()).rejects.toThrow();
     expect(f.send).not.toHaveBeenCalled();
   });
 
-  it('rejects S1 when the provider was genuinely present at parser start', async () => {
-    const f = fixture('S1', { name: 'Error', message: 'unused' });
-    Object.assign(f.j, { providerAtBoot: true });
-    await expect(f.run()).rejects.toThrow();
-    expect(f.send).not.toHaveBeenCalled();
-  });
+  it.each(['ios', 'android'] as const)(
+    'rejects S1 on %s when the provider was genuinely present at parser start',
+    async surface => {
+      const f = fixture('S1', { name: 'Error', message: 'unused' }, { surface });
+      Object.assign(f.j, { providerAtBoot: true });
+      await expect(f.run()).rejects.toThrow();
+      expect(f.send).not.toHaveBeenCalled();
+    }
+  );
 
   it.each([
     { label: 'two blocks', afterHeight: 12, trailingReadFailed: false, passes: true },
