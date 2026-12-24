@@ -645,7 +645,9 @@ export function iosDevice(
         const { x, y } = point(key.frame);
         await run(udid, ['ui', 'tap', '--udid', udid, String(x), String(y)]);
       };
-      const resolveKey = async (character: string): Promise<IosKey> => {
+      async function resolveKey(character: string): Promise<IosKey>;
+      async function resolveKey(character: string, stopIfDelivered: () => Promise<boolean>): Promise<IosKey | null>;
+      async function resolveKey(character: string, stopIfDelivered?: () => Promise<boolean>): Promise<IosKey | null> {
         let key: IosKey | null = null;
         let modeTapped = false;
         let confirmed = false;
@@ -662,16 +664,19 @@ export function iosDevice(
           tree = await treeFor(udid);
           const { nodes, keyboard } = readIosScreen(tree);
           if (keyboard === null) {
+            if (stopIfDelivered && (await stopIfDelivered())) return null;
             throw new HarnessFault(`iOS software keyboard is not on screen ${iosMissedSummary(tree)}`);
           }
           editing = iosEditingCount(nodes) === 1;
           if (!editing) {
+            if (stopIfDelivered && (await stopIfDelivered())) return null;
             confirmed = false;
             continue;
           }
           const keys = iosKeyboardKeys(nodes, keyboard);
           key = iosKeyFor(keys, character);
           if (key !== null) continue;
+          if (stopIfDelivered && (await stopIfDelivered())) return null;
           const mode = modeTapped ? null : iosModeKeyFor(keys, character);
           keyMisses.push({ ...iosKeyMiss(nodes, keyboard, keys, character), modeTapped, modeAvailable: mode !== null });
           if (mode === null) continue;
@@ -688,7 +693,7 @@ export function iosDevice(
           throw new HarnessFault(`iOS native key not found: ${character} keyMisses=${JSON.stringify(keyMisses)}`);
         }
         return key;
-      };
+      }
       let prefix = '';
       for (const character of value) {
         const key = await resolveKey(character);
@@ -696,9 +701,11 @@ export function iosDevice(
         prefix += character;
         if (confirmKey && (await confirmKey(prefix)) === false) {
           // Re-resolve before retrying so a Shift or layout change never reuses stale coordinates.
-          const retryKey = await resolveKey(character);
-          // Re-check immediately in case the first tap landed while AX described the screen.
-          if ((await confirmKey(prefix, { immediate: true })) === false) {
+          // Abort before mode taps, extra AX reads, or missing-tree faults if the first tap already landed.
+          const currentPrefix = prefix;
+          const isDelivered = async () => (await confirmKey(currentPrefix, { immediate: true })) !== false;
+          const retryKey = await resolveKey(character, isDelivered);
+          if (retryKey !== null && !(await isDelivered())) {
             await tapKey(retryKey);
             if ((await confirmKey(prefix)) === false) {
               throw new HarnessFault(
