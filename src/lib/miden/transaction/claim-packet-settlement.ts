@@ -4,6 +4,8 @@ import type { IConsumeClaimPacketLink } from 'lib/miden/claim-links/types';
 import { type IConsumeClaimPacketExtraInputs, type ITransaction, ITransactionStatus } from 'lib/miden/db/types';
 import * as Repo from 'lib/miden/repo';
 
+import { TERMINAL_STATUS_WRITE_ATTEMPTS, TERMINAL_STATUS_WRITE_BACKOFF_MS } from './terminal-write';
+
 export const claimPacketSlotsOf = (dbTransaction: ITransaction | undefined): IConsumeClaimPacketLink[] | undefined => {
   if (dbTransaction?.type !== 'consume') return undefined;
   const extra = dbTransaction.extraInputs;
@@ -43,25 +45,34 @@ export const persistReclaimSettlementIfMissing = async (
   txId: string,
   settlement: NonNullable<IConsumeClaimPacketExtraInputs['claimPacketReclaimSettlement']>
 ): Promise<void> => {
-  try {
-    let stamped = false;
-    let alreadyCompleted = false;
-    await Repo.transactions.where({ id: txId }).modify(row => {
-      if (
-        row.type !== 'consume' ||
-        row.restoredFromBackup === true ||
-        row.extraInputs?.claimPacketReclaimSettlement !== undefined
-      ) {
-        return false;
+  for (let attempt = 1; attempt <= TERMINAL_STATUS_WRITE_ATTEMPTS; attempt++) {
+    try {
+      let stamped = false;
+      let alreadyCompleted = false;
+      await Repo.transactions.where({ id: txId }).modify(row => {
+        if (
+          row.type !== 'consume' ||
+          row.restoredFromBackup === true ||
+          row.extraInputs?.claimPacketReclaimSettlement !== undefined
+        ) {
+          return false;
+        }
+        alreadyCompleted = row.status === ITransactionStatus.Completed;
+        row.extraInputs = { ...row.extraInputs, claimPacketReclaimSettlement: settlement };
+        stamped = true;
+        return undefined;
+      });
+      if (stamped && alreadyCompleted) signalTransactionCompleted();
+      return;
+    } catch (stampErr) {
+      console.warn(
+        `[claim-packets] could not persist reclaim settlement (attempt ${attempt}/${TERMINAL_STATUS_WRITE_ATTEMPTS})`,
+        { txId, stampErr }
+      );
+      if (attempt < TERMINAL_STATUS_WRITE_ATTEMPTS) {
+        await new Promise(resolve => setTimeout(resolve, TERMINAL_STATUS_WRITE_BACKOFF_MS * attempt));
       }
-      alreadyCompleted = row.status === ITransactionStatus.Completed;
-      row.extraInputs = { ...row.extraInputs, claimPacketReclaimSettlement: settlement };
-      stamped = true;
-      return undefined;
-    });
-    if (stamped && alreadyCompleted) signalTransactionCompleted();
-  } catch (stampErr) {
-    console.warn('[claim-packets] could not persist reclaim settlement', { txId, stampErr });
+    }
   }
 };
 
@@ -122,13 +133,32 @@ export const syncClaimPacketSlotRecords = async (params: {
       ) {
         throw new Error('The fallback Red Packet slot already has a claim');
       }
+      const nextNullifier = matched.nullifierHex && !slot.nullifier ? matched.nullifierHex : slot.nullifier;
+      const nextAmount = matched.amount ? matched.amount : slot.amount;
+      const nextFeeDust = matched.feeDustAmount !== undefined ? matched.feeDustAmount : slot.feeDustAmount;
+      const nextClaimedAt =
+        targetStatus === 'pending'
+          ? slot.claimedAt
+          : slot.status === targetStatus && slot.claimedAt !== undefined
+            ? slot.claimedAt
+            : now;
+      if (
+        slot.status === targetStatus &&
+        slot.txId === recordedTxId &&
+        slot.claimedAt === nextClaimedAt &&
+        slot.nullifier === nextNullifier &&
+        slot.amount === nextAmount &&
+        slot.feeDustAmount === nextFeeDust
+      ) {
+        return slot;
+      }
       return {
         ...slot,
-        ...(matched.nullifierHex && !slot.nullifier ? { nullifier: matched.nullifierHex } : {}),
-        ...(matched.amount ? { amount: matched.amount } : {}),
-        ...(matched.feeDustAmount !== undefined ? { feeDustAmount: matched.feeDustAmount } : {}),
+        ...(nextNullifier !== slot.nullifier ? { nullifier: nextNullifier } : {}),
+        ...(nextAmount !== slot.amount ? { amount: nextAmount } : {}),
+        ...(nextFeeDust !== slot.feeDustAmount ? { feeDustAmount: nextFeeDust } : {}),
         status: targetStatus,
-        ...(targetStatus === 'pending' ? {} : { claimedAt: now }),
+        ...(targetStatus === 'pending' ? {} : { claimedAt: nextClaimedAt }),
         txId: recordedTxId
       };
     });
@@ -153,15 +183,19 @@ export const syncClaimPacketSlotRecords = async (params: {
       }
     }
 
+    const nextClaimedSlotIndex = !isReclaim ? firstSlot.slotIndex : packet.claimedSlotIndex;
+    const nextTotalAmount = !isReclaim && isClaimRole ? firstSlot.amount : packet.totalAmount;
+    const slotsChanged =
+      updatedSlots.length !== packet.slots.length || updatedSlots.some((slot, index) => slot !== packet.slots[index]);
+    if (!slotsChanged && nextClaimedSlotIndex === packet.claimedSlotIndex && nextTotalAmount === packet.totalAmount) {
+      return;
+    }
+
     await Repo.claimPackets.put({
       ...packet,
       updatedAt: now,
-      ...(!isReclaim && isClaimRole
-        ? {
-            claimedSlotIndex: firstSlot.slotIndex,
-            totalAmount: firstSlot.amount
-          }
-        : {}),
+      ...(!isReclaim ? { claimedSlotIndex: nextClaimedSlotIndex } : {}),
+      ...(!isReclaim && isClaimRole ? { totalAmount: nextTotalAmount } : {}),
       slots: updatedSlots
     });
   };
@@ -169,7 +203,7 @@ export const syncClaimPacketSlotRecords = async (params: {
     await Repo.db.transaction('rw', Repo.claimPackets, syncSlots);
   } catch (error) {
     if (strict) throw error;
-    // Non-fatal UI sync update
+    console.warn('[claim-packets] slot sync failed (non-fatal)', { localTxId, targetStatus, error });
   }
 };
 

@@ -1268,4 +1268,111 @@ describe('claim-links recovery reconciliation', () => {
     expect(packet?.slots[1]).toMatchObject({ status: 'unclaimed', txId: undefined });
     expect(packet?.slots[2]).toMatchObject({ status: 'pending', txId: 'tx-active-self-claim' });
   });
+
+  it('self-heals pending slots whose linked non-reclaim consume row completed on the same slot', async () => {
+    await Repo.transactions.bulkAdd([
+      {
+        id: 'tx-self-done',
+        transactionId: 'chain-self-done',
+        type: 'consume',
+        accountId: '0x111111111111111111111111111111',
+        status: ITransactionStatus.Completed,
+        displayIcon: 'RECEIVE',
+        initiatedAt: 1,
+        completedAt: 10,
+        noteIds: ['0xsdone0'],
+        inputNoteIds: ['0xsdone0'],
+        extraInputs: {
+          claimPacketClaim: {
+            packId: 'pack-self-done',
+            slotIndex: 0,
+            noteId: '0xsdone0',
+            faucetId: '0x02',
+            amount: '100',
+            senderAccountId: '0x111111111111111111111111111111',
+            serialHex: '0x01',
+            digestHex: '0x02',
+            tag: 1,
+            createdAtBlock: 10,
+            reclaimHeight: 100,
+            isReclaim: false
+          }
+        }
+      },
+      {
+        id: 'tx-recv-done',
+        transactionId: 'chain-recv-done',
+        type: 'consume',
+        accountId: '0x222222222222222222222222222222',
+        status: ITransactionStatus.Completed,
+        displayIcon: 'RECEIVE',
+        initiatedAt: 2,
+        completedAt: 20,
+        noteIds: ['0xrdone0'],
+        inputNoteIds: ['0xrdone0'],
+        extraInputs: {
+          claimPacketClaim: {
+            packId: 'pack-recv-done',
+            slotIndex: 0,
+            noteId: '0xrdone0',
+            faucetId: '0x02',
+            amount: '100',
+            senderAccountId: '0x111111111111111111111111111111',
+            serialHex: '0x01',
+            digestHex: '0x02',
+            tag: 1,
+            createdAtBlock: 10,
+            reclaimHeight: 100,
+            isReclaim: false
+          }
+        }
+      }
+    ]);
+    await Repo.claimPackets.bulkAdd([
+      makePacket('pack-self-done', {
+        slots: [
+          {
+            index: 0,
+            noteId: '0xsdone0',
+            nullifier: '0xnull-sdone0',
+            serialHex: '0x01',
+            digestHex: '0x02',
+            tag: 1,
+            amount: '100',
+            status: 'pending',
+            txId: 'tx-self-done'
+          }
+        ]
+      }),
+      makePacket('pack-recv-done', {
+        role: 'claimed',
+        txId: undefined,
+        slots: [
+          {
+            index: 0,
+            noteId: '0xrdone0',
+            nullifier: '0xnull-rdone0',
+            serialHex: '0x01',
+            digestHex: '0x02',
+            tag: 1,
+            amount: '100',
+            status: 'pending',
+            txId: 'tx-recv-done'
+          }
+        ]
+      })
+    ]);
+
+    const reconciled = await reconcileStoredClaimPackets();
+    expect(reconciled.find(p => p.packId === 'pack-self-done')?.slots[0]).toMatchObject({
+      status: 'claimed',
+      txId: 'chain-self-done',
+      claimedAt: 10000
+    });
+    expect(reconciled.find(p => p.packId === 'pack-recv-done')?.slots[0]).toMatchObject({
+      status: 'claimed',
+      txId: 'chain-recv-done',
+      claimedAt: 20000
+    });
+  });
 });

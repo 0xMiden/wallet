@@ -3,7 +3,12 @@ import * as Repo from 'lib/miden/repo';
 import { claimPacketSlotsOf, reclaimSettlementOf } from 'lib/miden/transaction/claim-packet-settlement';
 
 import type { ClaimHistorySpentLookup } from './transport';
-import type { ClaimPacketNetwork, IClaimPacketRecord, IClaimPacketSlotRecord } from './types';
+import {
+  type ClaimPacketNetwork,
+  type IClaimPacketRecord,
+  type IClaimPacketSlotRecord,
+  isReclaimablePacketSlot
+} from './types';
 
 const HISTORY_RPC_BATCH_SIZE = 32;
 
@@ -96,30 +101,45 @@ export async function reconcileStoredClaimPackets(): Promise<IClaimPacketRecord[
   for (const packet of packets) {
     let nextSlots: IClaimPacketSlotRecord[] = packet.slots;
 
-    if (packet.role === 'sent') {
-      nextSlots = await Promise.all(
-        nextSlots.map(async slot => {
-          if (slot.status !== 'pending' || slot.txId === undefined) return slot;
-          const claimRow = await Repo.transactions.get(slot.txId);
-          if (!claimRow) return slot;
-          if (claimRow.status === ITransactionStatus.Failed) {
-            return { ...slot, status: 'unclaimed' as const, txId: undefined };
+    nextSlots = await Promise.all(
+      nextSlots.map(async slot => {
+        if (slot.status !== 'pending' || slot.txId === undefined) return slot;
+        const claimRow = await Repo.transactions.get(slot.txId);
+        if (!claimRow) return slot;
+        if (claimRow.status === ITransactionStatus.Failed) {
+          return packet.role === 'sent' ? { ...slot, status: 'unclaimed' as const, txId: undefined } : slot;
+        }
+        if (claimRow.status === ITransactionStatus.Completed && claimRow.type === 'consume') {
+          const executedIds = claimRow.inputNoteIds?.length
+            ? claimRow.inputNoteIds
+            : claimRow.noteIds?.length
+              ? claimRow.noteIds
+              : (claimPacketSlotsOf(claimRow)?.map(s => s.noteId) ?? []);
+          const touchedNoteIds = new Set(executedIds.map(id => id.toLowerCase()));
+          if (!touchedNoteIds.has(slot.noteId.toLowerCase())) {
+            return packet.role === 'sent' ? { ...slot, status: 'unclaimed' as const, txId: undefined } : slot;
           }
-          if (claimRow.status === ITransactionStatus.Completed && claimRow.type === 'consume') {
-            const touchedNoteIds = new Set(
-              [
-                ...(claimPacketSlotsOf(claimRow)?.map(s => s.noteId) ?? []),
-                ...(claimRow.inputNoteIds ?? claimRow.noteIds ?? [])
-              ].map(id => id.toLowerCase())
-            );
-            if (!touchedNoteIds.has(slot.noteId.toLowerCase())) {
-              return { ...slot, status: 'unclaimed' as const, txId: undefined };
-            }
+          const linkedSlots = claimPacketSlotsOf(claimRow);
+          const isReclaimRow =
+            reclaimSettlementOf(claimRow) !== undefined ||
+            Boolean(linkedSlots?.length && linkedSlots.every(s => s.isReclaim === true));
+          if (
+            !isReclaimRow &&
+            !claimRow.restoredFromBackup &&
+            !claimRow.restoredOutcomeUnconfirmed &&
+            linkedSlots?.length
+          ) {
+            return {
+              ...slot,
+              status: 'claimed' as const,
+              txId: claimRow.transactionId ?? claimRow.id,
+              claimedAt: claimRow.completedAt === undefined ? Date.now() : claimRow.completedAt * 1000
+            };
           }
-          return slot;
-        })
-      );
-    }
+        }
+        return slot;
+      })
+    );
 
     if (packet.role === 'sent' && packet.txId) {
       const txRow =
@@ -229,12 +249,7 @@ export async function markClaimPacketSlotsObservedSpent(
     if (!latest || latest.role !== 'sent') return;
     let changed = false;
     const slots = latest.slots.map(slot => {
-      if (
-        !spentSet.has(slot.noteId.toLowerCase()) ||
-        (slot.status !== 'unclaimed' &&
-          slot.status !== 'expired' &&
-          !(slot.status === 'pending' && slot.txId === undefined))
-      ) {
+      if (!spentSet.has(slot.noteId.toLowerCase()) || !isReclaimablePacketSlot(slot)) {
         return slot;
       }
       changed = true;
@@ -266,9 +281,9 @@ export async function syncClaimPacketStatuses(options?: {
           .filter(
             slot =>
               Boolean(slot.nullifier) &&
-              (slot.status === 'unclaimed' ||
-                slot.status === 'expired' ||
-                (packet.role === 'sent' && slot.status === 'pending' && slot.txId === undefined))
+              (packet.role === 'sent'
+                ? isReclaimablePacketSlot(slot)
+                : slot.status === 'unclaimed' || slot.status === 'expired')
           )
           .map(slot => ({ slot, createdAtBlock: packet.createdAtBlock }))
       );

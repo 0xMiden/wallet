@@ -5,7 +5,8 @@ import { peekEphemeralClaimSecret, setEphemeralClaimSecret } from 'lib/miden/cla
 import { type ITransaction, ITransactionStatus } from 'lib/miden/db/types';
 import * as Repo from 'lib/miden/repo';
 
-import { completeConsumeTransaction, settleLandedClaimPacketConsume } from './complete';
+import { persistReclaimSettlementIfMissing } from './claim-packet-settlement';
+import { completeConsumeTransaction, settleLandedClaimPacketConsume, syncClaimPacketSlotRecords } from './complete';
 import { isOpenRecoveredOrder } from '../swap/recovered-order';
 
 jest.mock('lib/backup/adopt-signal', () => ({ signalTransactionCompleted: jest.fn() }));
@@ -715,6 +716,198 @@ it('releases superseded pending slot to unclaimed without txId on sent-packet gr
     expect.objectContaining({ index: 0, noteId: '0xnote-abandoned-0', status: 'unclaimed', txId: undefined }),
     expect.objectContaining({ index: 1, noteId: 'order-note', status: 'claimed', txId: 'chain-tx' })
   ]);
+});
+
+it('updates claimedSlotIndex on sent-packet group self-claim fallback without overwriting totalAmount', async () => {
+  await Repo.claimPackets.clear();
+  await Repo.claimPackets.put({
+    packId: 'pack-sent-fb-pending',
+    role: 'sent',
+    mode: 'group',
+    network: 'testnet',
+    senderAccountId: 'account',
+    faucetId: 'offer',
+    totalAmount: '500',
+    slotCount: 2,
+    claimedSlotIndex: 0,
+    createdAtBlock: 1,
+    reclaimHeight: 100,
+    createdAt: 1,
+    updatedAt: 1,
+    slots: [
+      {
+        index: 0,
+        noteId: '0xnote-fb-0',
+        nullifier: '0xnull0',
+        serialHex: '0x01',
+        digestHex: '0x02',
+        tag: 1,
+        amount: '250',
+        status: 'pending',
+        txId: 'tx-self-fb'
+      },
+      {
+        index: 1,
+        noteId: '0xnote-fb-1',
+        nullifier: '0xnull1',
+        serialHex: '0x03',
+        digestHex: '0x04',
+        tag: 2,
+        amount: '250',
+        status: 'unclaimed'
+      }
+    ]
+  });
+
+  await syncClaimPacketSlotRecords({
+    localTxId: 'tx-self-fb',
+    claimPacketSlots: [
+      {
+        packId: 'pack-sent-fb-pending',
+        slotIndex: 1,
+        noteId: '0xnote-fb-1',
+        faucetId: 'offer',
+        amount: '250',
+        senderAccountId: 'account',
+        serialHex: '0x03',
+        digestHex: '0x04',
+        tag: 2,
+        createdAtBlock: 1,
+        reclaimHeight: 100,
+        isReclaim: false
+      }
+    ],
+    targetStatus: 'pending',
+    recordedTxId: 'tx-self-fb',
+    strict: true
+  });
+
+  const updated = await Repo.claimPackets.get('pack-sent-fb-pending');
+  expect(updated?.claimedSlotIndex).toBe(1);
+  expect(updated?.totalAmount).toBe('500');
+  expect(updated?.slots).toEqual([
+    expect.objectContaining({ index: 0, status: 'unclaimed', txId: undefined }),
+    expect.objectContaining({ index: 1, status: 'pending', txId: 'tx-self-fb' })
+  ]);
+});
+
+it('retries transient Dexie errors in persistReclaimSettlementIfMissing and keeps replay idempotent in syncClaimPacketSlotRecords', async () => {
+  await Repo.claimPackets.clear();
+  await Repo.transactions.put({
+    id: 'tx-retry-stamp',
+    type: 'consume',
+    accountId: 'account',
+    status: ITransactionStatus.Completed,
+    displayIcon: 'RECEIVE',
+    initiatedAt: 1,
+    extraInputs: {
+      claimPacketReclaimSlots: [
+        {
+          packId: 'pack-retry-stamp',
+          slotIndex: 0,
+          noteId: '0xr0',
+          faucetId: 'offer',
+          amount: '70',
+          senderAccountId: 'account',
+          serialHex: '0x01',
+          digestHex: '0x02',
+          tag: 1,
+          createdAtBlock: 1,
+          reclaimHeight: 100,
+          isReclaim: true
+        }
+      ]
+    }
+  } as ITransaction);
+
+  jest.mocked(signalTransactionCompleted).mockClear();
+  const realWhere = Repo.transactions.where.bind(Repo.transactions);
+  let failOnce = true;
+  const whereSpy = jest.spyOn(Repo.transactions, 'where').mockImplementation(((criteria: unknown) => {
+    if (failOnce) {
+      failOnce = false;
+      throw new Error('AbortError: transient contention');
+    }
+    return realWhere(criteria as never);
+  }) as typeof Repo.transactions.where);
+  try {
+    await persistReclaimSettlementIfMissing('tx-retry-stamp', { packId: 'pack-retry-stamp', noteIds: ['0xr0'] });
+  } finally {
+    whereSpy.mockRestore();
+  }
+  expect((await Repo.transactions.get('tx-retry-stamp'))?.extraInputs?.claimPacketReclaimSettlement).toEqual({
+    packId: 'pack-retry-stamp',
+    noteIds: ['0xr0']
+  });
+  expect(signalTransactionCompleted).toHaveBeenCalledTimes(1);
+
+  const originalClaimedAt = 1_700_000_000_000;
+  const originalUpdatedAt = 1_700_000_000_500;
+  await Repo.claimPackets.put({
+    packId: 'pack-idemp',
+    role: 'sent',
+    mode: 'group',
+    network: 'testnet',
+    senderAccountId: 'account',
+    faucetId: 'offer',
+    totalAmount: '70',
+    slotCount: 1,
+    createdAtBlock: 1,
+    reclaimHeight: 100,
+    createdAt: 1,
+    updatedAt: originalUpdatedAt,
+    slots: [
+      {
+        index: 0,
+        noteId: '0xi0',
+        nullifier: '0xnull-i0',
+        serialHex: '0x01',
+        digestHex: '0x02',
+        tag: 1,
+        amount: '70',
+        status: 'reclaimed',
+        claimedAt: originalClaimedAt,
+        txId: 'chain-i0'
+      }
+    ]
+  });
+  await Repo.transactions.put({
+    id: 'tx-idemp',
+    transactionId: 'chain-i0',
+    type: 'consume',
+    accountId: 'account',
+    status: ITransactionStatus.Completed,
+    displayIcon: 'RECEIVE',
+    initiatedAt: 1,
+    extraInputs: {
+      claimPacketClaim: {
+        packId: 'pack-idemp',
+        slotIndex: 0,
+        noteId: '0xi0',
+        faucetId: 'offer',
+        amount: '70',
+        senderAccountId: 'account',
+        serialHex: '0x01',
+        digestHex: '0x02',
+        tag: 1,
+        createdAtBlock: 1,
+        reclaimHeight: 100,
+        isReclaim: true
+      },
+      claimPacketReclaimSettlement: { packId: 'pack-idemp', noteIds: ['0xi0'] }
+    }
+  } as ITransaction);
+
+  const putSpy = jest.spyOn(Repo.claimPackets, 'put');
+  try {
+    await settleLandedClaimPacketConsume('tx-idemp');
+    expect(putSpy).not.toHaveBeenCalled();
+  } finally {
+    putSpy.mockRestore();
+  }
+  const afterReplay = await Repo.claimPackets.get('pack-idemp');
+  expect(afterReplay?.updatedAt).toBe(originalUpdatedAt);
+  expect(afterReplay?.slots[0]?.claimedAt).toBe(originalClaimedAt);
 });
 
 it('upserts settled fallback slot 1 as claimed while removing superseded pending slot 0 and survives backup/import', async () => {

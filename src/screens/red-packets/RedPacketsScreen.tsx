@@ -27,7 +27,12 @@ import {
 import { reconcileStoredClaimPackets, syncClaimPacketStatuses } from 'lib/miden/claim-links/recovery';
 import { unstageIMessagePacket } from 'lib/miden/claim-links/share';
 import { createClaimHistorySpentLookup, listClaimablePacketSlotIndices } from 'lib/miden/claim-links/transport';
-import type { ClaimPacketNetwork, IClaimPacketRecord, IClaimPacketSlotRecord } from 'lib/miden/claim-links/types';
+import {
+  type ClaimPacketNetwork,
+  type IClaimPacketRecord,
+  type IClaimPacketSlotRecord,
+  isReclaimablePacketSlot
+} from 'lib/miden/claim-links/types';
 import { useAllTokensBaseMetadata, useNetwork } from 'lib/miden/front';
 import * as Repo from 'lib/miden/repo';
 import { WalletMessageType } from 'lib/shared/types';
@@ -53,7 +58,14 @@ function packetActionRank(
   const hasRemaining = summary.unclaimed + summary.pending + summary.expired > 0;
   if (packet.role === 'sent') {
     const matchesNet = packet.network === network;
-    if (matchesNet && hasRemaining && packet.reclaimHeight > 0 && currentBlock >= packet.reclaimHeight) return 0;
+    if (
+      matchesNet &&
+      packet.slots.some(isReclaimablePacketSlot) &&
+      packet.reclaimHeight > 0 &&
+      currentBlock >= packet.reclaimHeight
+    ) {
+      return 0;
+    }
     if (matchesNet && packet.slots.some(isShareableSlot)) return 1;
     if (hasRemaining) return 2;
     return 3;
@@ -100,6 +112,7 @@ export const RedPacketsScreen: FC = () => {
   const [loading, setLoading] = useState(true);
   const [errorState, setErrorState] = useState<{ id?: UserErrorId; message: string } | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const reclaimingPacket = useRef<string>();
   const [reclaimingId, setReclaimingId] = useState<string | null>(null);
   const [pendingReclaimIds, setPendingReclaimIds] = useState(() => new Set<string>());
   const sharingPacket = useRef<string>();
@@ -290,25 +303,34 @@ export const RedPacketsScreen: FC = () => {
   };
 
   const handleReclaim = async (packet: IClaimPacketRecord) => {
+    if (reclaimingPacket.current || packet.network !== activeNetwork.current) return;
+    reclaimingPacket.current = packet.packId;
     setErrorState(null);
     setStatusMsg(null);
     setReclaimingId(packet.packId);
+    const stillCurrent = () => refreshActive.current && activeNetwork.current === packet.network;
     try {
       await queueReclaimRedPacketTransaction({
         accountId: packet.senderAccountId,
         packet,
         currentBlockHeight: currentBlock
       });
+      if (!stillCurrent()) return;
       setStatusMsg(t('redPacketsReclaimSubmitted'));
       await refreshPackets();
     } catch (error) {
-      setErrorState({
-        id: 'redPacketsReclaimFailed',
-        message: redactClaimUrl(error instanceof Error ? error.message : t('redPacketsReclaimFailed'))
-      });
-      void refreshPackets();
+      if (stillCurrent()) {
+        setErrorState({
+          id: 'redPacketsReclaimFailed',
+          message: redactClaimUrl(error instanceof Error ? error.message : t('redPacketsReclaimFailed'))
+        });
+        void refreshPackets();
+      }
     } finally {
-      setReclaimingId(null);
+      if (reclaimingPacket.current === packet.packId) {
+        reclaimingPacket.current = undefined;
+        setReclaimingId(null);
+      }
     }
   };
 
@@ -430,11 +452,15 @@ export const RedPacketsScreen: FC = () => {
             const symbol = resolvedDisplay.symbol ?? t('redPacketsUnknownToken');
             const safeMemo = sanitizeClaimMemo(packet.memo);
             const hasRemaining = summary.unclaimed + summary.pending + summary.expired > 0;
+            const hasReclaimable = packet.slots.some(isReclaimablePacketSlot);
             const claimPending = packet.role === 'claimed' && summary.claimed === 0;
             const canShare = packet.role === 'sent' && packet.network === network && packet.slots.some(isShareableSlot);
             const reclaimMatchesNetwork = packet.role === 'sent' && packet.network === network;
             const canReclaim =
-              reclaimMatchesNetwork && hasRemaining && packet.reclaimHeight > 0 && currentBlock >= packet.reclaimHeight;
+              reclaimMatchesNetwork &&
+              hasReclaimable &&
+              packet.reclaimHeight > 0 &&
+              currentBlock >= packet.reclaimHeight;
             const isReclaimLocked =
               reclaimMatchesNetwork && hasRemaining && packet.reclaimHeight > 0 && currentBlock < packet.reclaimHeight;
             const allReclaimed = packet.role === 'sent' && summary.total > 0 && summary.reclaimed === summary.total;

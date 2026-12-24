@@ -941,6 +941,46 @@ describe('claim-links queue orchestration', () => {
     expect(reclaim.noteIds).toEqual(['0xnote1']);
   });
 
+  it('re-reads Repo.claimPackets inside the final reclaim insert transaction after RPC resolves', async () => {
+    const packet: IClaimPacketRecord = {
+      ...CREATED_WIRE_RESULT.packetRecord,
+      packId: 'pack-race-reclaim',
+      slots: [
+        { ...CREATED_WIRE_RESULT.packetRecord.slots[0]!, status: 'expired' },
+        { ...CREATED_WIRE_RESULT.packetRecord.slots[1]!, status: 'expired' }
+      ]
+    };
+    await Repo.claimPackets.put(packet);
+
+    let releaseRpc!: () => void;
+    let markStarted!: () => void;
+    const started = new Promise<void>(resolve => {
+      markStarted = resolve;
+    });
+    jest.mocked(checkPacketSlotStatuses).mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          markStarted();
+          releaseRpc = () => resolve(new Map());
+        })
+    );
+
+    const reclaimPromise = queueReclaimRedPacketTransaction({
+      accountId: SENDER,
+      packet,
+      currentBlockHeight: 200
+    });
+    await started;
+    await Repo.claimPackets.put({
+      ...packet,
+      slots: [{ ...packet.slots[0]!, status: 'pending', txId: 'concurrent-self-claim' }, packet.slots[1]!]
+    });
+    releaseRpc();
+
+    const reclaim = await reclaimPromise;
+    expect(reclaim.noteIds).toEqual(['0xnote1']);
+  });
+
   it('returns an existing Unconfirmed reclaim without running RPC or marking slots spent', async () => {
     const packet = CREATED_WIRE_RESULT.packetRecord;
     await Repo.claimPackets.put(packet);

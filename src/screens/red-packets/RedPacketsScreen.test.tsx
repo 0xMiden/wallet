@@ -828,4 +828,27 @@ describe('RedPacketsScreen', () => {
       jest.useRealTimers();
     }
   });
+
+  it('hides Reclaim when the only remaining sent slot is a pending self-claim carrying txId', async () => {
+    const selfClaimPending: IClaimPacketRecord = {
+      ...PACKETS[0]!,
+      packId: 'pack-self-claim-btn',
+      slots: [
+        { ...PACKETS[0]!.slots[0]!, status: 'claimed' },
+        { ...PACKETS[0]!.slots[1]!, status: 'pending', txId: 'local-self-claim' }
+      ]
+    };
+    const creationPending: IClaimPacketRecord = {
+      ...PACKETS[0]!,
+      packId: 'pack-creation-pending-btn',
+      slots: [{ ...PACKETS[0]!.slots[0]!, status: 'pending', txId: undefined }]
+    };
+    mockReconcileStoredClaimPackets.mockResolvedValue([selfClaimPending, creationPending]);
+    mockSyncClaimPacketStatuses.mockResolvedValue([selfClaimPending, creationPending]);
+
+    render(<RedPacketsScreen />);
+    await screen.findByTestId('packet-card-pack-self-claim-btn');
+    expect(screen.queryByTestId('reclaim-packet-pack-self-claim-btn')).toBeNull();
+    expect(screen.getByTestId('reclaim-packet-pack-creation-pending-btn')).toBeInTheDocument();
+  });
 });
