@@ -5,8 +5,9 @@ import { SWRConfig } from 'swr';
 
 import { fetchFromStorage, putToStorage } from 'lib/miden/front/storage';
 
+import { USD_QUOTE_MAX_AGE_MS } from './amount';
 import { fetchBasketPrices } from './basket-nav';
-import type { KlineSeries, Timeframe } from './binance';
+import type { KlineSeries, Timeframe, TokenPriceInfo, TokenPrices } from './binance';
 import { writeDisplayFeed } from './display-feed';
 import { fetchKlineData, fetchKlineSeries, fetchTokenPrices, hasNoUsdMarket } from './feed';
 import { PriceProvider, useBasketSparkline, useTokenSparkline } from './index';
@@ -328,7 +329,7 @@ describe('PriceProvider', () => {
     expect(setTokenPrices).toHaveBeenLastCalledWith({});
   });
 
-  it('clears previous quotes when a request returns an empty price object', () => {
+  it('clears undated quotes when a request returns an empty price object', () => {
     const view = render(<PriceProvider />);
     mockUseRetryableSWR.mockReturnValue({
       data: {
@@ -343,6 +344,96 @@ describe('PriceProvider', () => {
     });
     view.rerender(<PriceProvider />);
     expect(setTokenPrices).toHaveBeenLastCalledWith({});
+  });
+
+  describe('missing market quotes', () => {
+    const observedAt = Date.UTC(2026, 11, 23);
+    const eth: TokenPriceInfo = {
+      kind: 'market',
+      provider: 'kraken',
+      observedAt,
+      price: 2000,
+      change24h: 0,
+      percentageChange24h: 0
+    };
+    const arb: TokenPriceInfo = { ...eth, provider: 'binance', price: 2 };
+    const publish = (prices: TokenPrices) => {
+      mockUseRetryableSWR.mockReturnValue({
+        data: {
+          network: mockNetwork,
+          assetKey: JSON.stringify(Array.from(mockAssets).sort()),
+          listKey: NO_LIST_KEY,
+          prices,
+          basketPrices: {},
+          unquoted: []
+        }
+      });
+    };
+
+    beforeEach(() => {
+      jest.useFakeTimers().setSystemTime(observedAt);
+      publish({ ETH: eth });
+    });
+
+    it('keeps the original timestamp without refreshing either stored cache and expires at the normal cutoff', () => {
+      const view = render(<PriceProvider />);
+      jest.setSystemTime(observedAt + USD_QUOTE_MAX_AGE_MS);
+      const partial = { ARB: { ...eth, price: 2, observedAt: Date.now() } };
+      publish(partial);
+      view.rerender(<PriceProvider />);
+      expect(setTokenPrices).toHaveBeenLastCalledWith({ ETH: eth, ...partial });
+      expect(writeUsdPriceCache).toHaveBeenLastCalledWith(partial);
+      expect(writeDisplayFeed).toHaveBeenLastCalledWith(mockNetwork, partial, [], NO_LIST_KEY);
+
+      jest.setSystemTime(observedAt + USD_QUOTE_MAX_AGE_MS + 1);
+      publish({});
+      view.rerender(<PriceProvider />);
+      expect(setTokenPrices).toHaveBeenLastCalledWith(partial);
+
+      jest.setSystemTime(observedAt + 2 * USD_QUOTE_MAX_AGE_MS + 1);
+      publish({});
+      view.rerender(<PriceProvider />);
+      expect(setTokenPrices).toHaveBeenLastCalledWith({});
+    });
+
+    it('retains each fresh market independently and never carries over basket or nominal prices', () => {
+      publish({ ETH: eth, ARB: arb, INDEX: { ...arb, kind: 'basket' }, TEST: { ...arb, kind: 'nominal' } });
+      const view = render(<PriceProvider />);
+      publish({});
+      view.rerender(<PriceProvider />);
+      expect(setTokenPrices).toHaveBeenLastCalledWith({ ETH: eth, ARB: arb });
+      expect(writeUsdPriceCache).toHaveBeenLastCalledWith({});
+      expect(writeDisplayFeed).toHaveBeenLastCalledWith(mockNetwork, {}, [], NO_LIST_KEY);
+
+      jest.mocked(hasNoUsdMarket).mockImplementation(symbol => symbol === 'ETH');
+      publish({});
+      view.rerender(<PriceProvider />);
+      expect(setTokenPrices).toHaveBeenLastCalledWith({ ARB: arb });
+    });
+
+    it('replaces a retained quote once a new price arrives', () => {
+      const view = render(<PriceProvider />);
+      publish({});
+      view.rerender(<PriceProvider />);
+      expect(setTokenPrices).toHaveBeenLastCalledWith({ ETH: eth });
+      jest.setSystemTime(observedAt + 60_000);
+      const updated: TokenPriceInfo = { ...eth, provider: 'binance', price: 2100, observedAt: Date.now() };
+      publish({ ETH: updated });
+      view.rerender(<PriceProvider />);
+      publish({});
+      view.rerender(<PriceProvider />);
+      expect(setTokenPrices).toHaveBeenLastCalledWith({ ETH: updated });
+    });
+
+    it.each(['network', 'faucet mapping', 'market coverage'])('drops the old quote on a change in %s', change => {
+      const view = render(<PriceProvider />);
+      if (change === 'network') mockNetwork = 'devnet';
+      if (change === 'faucet mapping') mockAssets = new Map([['another-faucet', 'ETH']]);
+      if (change === 'market coverage') jest.mocked(hasNoUsdMarket).mockReturnValue(true);
+      publish({});
+      view.rerender(<PriceProvider />);
+      expect(setTokenPrices).toHaveBeenLastCalledWith({});
+    });
   });
 
   it('does not copy cached prices while the SWR key is disabled', () => {
