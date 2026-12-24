@@ -1004,7 +1004,7 @@ body[data-home-band]::before {
     --ds-fill: #f3f0ec;
     --ds-fill-pressed: #e9e5e0;
     --ds-action-bar: #f9f9f9;
-    --ds-metric: #fbfbfb;
+    --ds-metric: #f7f7f7;
     --ds-hairline: rgba(63, 63, 63, 0.1);
     --ds-ink: #3f3f3f;
     /* The header back arrow: a step softer than `ink`. */

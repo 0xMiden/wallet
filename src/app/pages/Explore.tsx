@@ -825,6 +825,8 @@ const HomeOverview: FC<HomeOverviewProps> = ({
                     <TokenAmount
                       key={address}
                       amount={balance.toNumber()}
+                      // Never more than is held, and the same figure the token rows and pages show.
+                      rounding="down"
                       animated
                       grouping
                       trimTrailingZeros={false}

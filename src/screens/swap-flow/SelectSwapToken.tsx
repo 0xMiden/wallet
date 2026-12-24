@@ -133,7 +133,11 @@ export const SelectSwapTokenDrawer: React.FC<SelectSwapTokenDrawerProps> = ({
                     label
                   )
                 }
-                price={fiatValue === undefined ? undefined : <UsdAmount amount={fiatValue} animated grouping={false} />}
+                price={
+                  fiatValue === undefined ? undefined : (
+                    <UsdAmount amount={fiatValue} rounding="down" animated grouping={false} />
+                  )
+                }
                 priceStatus={priceStatus}
                 selected={token.faucetId === currentFaucetId}
                 accent="swap"

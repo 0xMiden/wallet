@@ -53,7 +53,12 @@ export interface ActivityRowProps {
   };
   /** The row's status, drawn as a `sm` `StatusBadge` under the amount. */
   status?: Status;
-  /** Right-aligned relative time (e.g. "Just now") — alternative to `status`. */
+  /**
+   * `card` (default): a row that is a card of its own. `list`: a row of one shared card (a token page's
+   * recent activity), with a larger icon, money out in plain `ink`, and the status beside the date.
+   */
+  appearance?: 'card' | 'list';
+  /** Right-aligned time or date under the amount. With a `status` in a `list` row the two share the line. */
   timestamp?: string;
   /**
    * A mark the row positions in its own left margin rather than in the content flow — an
@@ -103,6 +108,7 @@ export const ActivityRow: FC<ActivityRowProps> = ({
   subtitle,
   amount,
   status,
+  appearance = 'card',
   timestamp,
   leading,
   onClick,
@@ -111,6 +117,9 @@ export const ActivityRow: FC<ActivityRowProps> = ({
   entryKey
 }) => {
   const { t } = useTranslation();
+  const inList = appearance === 'list';
+  const direction = amount?.direction ?? 'neutral';
+  const amountColor = AMOUNT_COLOR[inList && direction === 'negative' ? 'neutral' : direction];
   // `settle` for the row's layout move: the most damped preset, so a slide
   // comes to rest with no overshoot. Under reduced motion `useMotion`
   // collapses it to an instant tween, so a filter change still swaps the
@@ -149,11 +158,11 @@ export const ActivityRow: FC<ActivityRowProps> = ({
   const content = (
     <>
       {leading}
-      <div className="flex min-w-0 flex-1 items-center gap-2">
+      <div className={classNames('flex min-w-0 flex-1 items-center', inList ? 'gap-3.5' : 'gap-2')}>
         <div
           className={classNames(
-            'shrink-0 flex items-center justify-center w-10 h-10 rounded-full text-pure-white',
-            '[&_svg]:w-4 [&_svg]:h-4',
+            'shrink-0 flex items-center justify-center rounded-full text-pure-white',
+            inList ? 'size-12 [&_svg]:size-5' : 'size-10 [&_svg]:size-4',
             iconBg
           )}
         >
@@ -182,7 +191,7 @@ export const ActivityRow: FC<ActivityRowProps> = ({
             className="max-w-full truncate text-value text-right text-ink"
           >
             {amount.value !== '' && (
-              <span className={AMOUNT_COLOR[amount.direction ?? 'neutral']}>
+              <span className={amountColor}>
                 {amount.preformatted ? (
                   amount.value
                 ) : (
@@ -191,7 +200,7 @@ export const ActivityRow: FC<ActivityRowProps> = ({
                     minimumFractionDigits={DISPLAY_DECIMAL_PLACES}
                     rounding={amount.direction === 'negative' ? 'up' : 'down'}
                     preserveSign
-                    className={AMOUNT_COLOR[amount.direction ?? 'neutral']}
+                    className={amountColor}
                   />
                 )}
               </span>
@@ -210,14 +219,14 @@ export const ActivityRow: FC<ActivityRowProps> = ({
                 {/* eslint-disable-next-line i18next/no-literal-string -- list separator, not translatable copy */}
                 <span className="text-ink">, </span>
                 {line.value !== '' && (
-                  <span className={AMOUNT_COLOR[amount.direction ?? 'neutral']}>
+                  <span className={amountColor}>
                     {
                       <TokenAmount
                         amount={line.value}
                         minimumFractionDigits={DISPLAY_DECIMAL_PLACES}
                         rounding={amount.direction === 'negative' ? 'up' : 'down'}
                         preserveSign
-                        className={AMOUNT_COLOR[amount.direction ?? 'neutral']}
+                        className={amountColor}
                       />
                     }
                   </span>
@@ -236,8 +245,21 @@ export const ActivityRow: FC<ActivityRowProps> = ({
             )}
           </span>
         )}
-        {status && <StatusBadge status={status} data-testid={testId && `${testId}-status`} />}
-        {timestamp && <span className="text-caption text-muted">{timestamp}</span>}
+        {(status || timestamp) && (
+          <span
+            className={classNames('flex items-end justify-end gap-1', inList ? 'flex-wrap items-center' : 'flex-col')}
+          >
+            {status && <StatusBadge status={status} data-testid={testId && `${testId}-status`} />}
+            {timestamp && (
+              <span
+                data-testid={testId && `${testId}-time`}
+                className={classNames('text-muted', inList ? 'text-caption-heading' : 'text-caption')}
+              >
+                {timestamp}
+              </span>
+            )}
+          </span>
+        )}
       </div>
     </>
   );

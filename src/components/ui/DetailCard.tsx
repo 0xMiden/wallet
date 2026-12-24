@@ -244,6 +244,11 @@ export interface DetailDisclosureProps {
    * the value on the right and `summarySub` under it, all top-aligned. Default `below`.
    */
   summaryPlacement?: 'below' | 'end';
+  /**
+   * With `summaryPlacement="end"`: `row` sets the title as a list row's (`text-row-title` `ink`) and quiets
+   * the summary, for a card that is one fold and nothing else. Default `label`.
+   */
+  titleStyle?: 'label' | 'row';
   /** With `summaryPlacement="end"`: a muted line under the summary, like a row's `sub`. */
   summarySub?: React.ReactNode;
   /**
@@ -367,6 +372,7 @@ const RevealDetailDisclosure: React.FC<Omit<DetailDisclosureProps, 'travel'>> = 
   summary,
   summaryEmphasis = false,
   summaryPlacement = 'below',
+  titleStyle = 'label',
   summarySub,
   open,
   onOpenChange,
@@ -380,6 +386,7 @@ const RevealDetailDisclosure: React.FC<Omit<DetailDisclosureProps, 'travel'>> = 
   const surface = useContext(DetailCardSurfaceContext);
   const isPlain = surface === 'plain';
   const atEnd = summaryPlacement === 'end';
+  const asRow = atEnd && titleStyle === 'row';
   return (
     <div data-testid={dataTestId} data-open={open} className={className}>
       <button
@@ -394,8 +401,8 @@ const RevealDetailDisclosure: React.FC<Omit<DetailDisclosureProps, 'travel'>> = 
         className={cn(
           'flex w-full gap-x-4 text-left transition-colors',
           isPlain ? pressedTintClass : 'active:bg-fill-pressed',
-          isPlain ? 'px-0 py-4' : 'px-4 py-3',
-          atEnd ? 'items-start' : 'items-center',
+          isPlain ? 'px-0 py-4' : asRow ? 'px-4 py-5' : 'px-4 py-3',
+          atEnd && !asRow ? 'items-start' : 'items-center',
           'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-primary focus-visible:ring-inset'
         )}
       >
@@ -404,8 +411,8 @@ const RevealDetailDisclosure: React.FC<Omit<DetailDisclosureProps, 'travel'>> = 
             <span
               data-slot="label"
               className={cn(
-                'shrink-0 text-body-sm text-muted',
-                detailLabelWeightClass(face, isPlain),
+                'shrink-0',
+                asRow ? 'text-row-title text-ink' : ['text-body-sm text-muted', detailLabelWeightClass(face, isPlain)],
                 'transition-colors'
               )}
             >
@@ -416,7 +423,12 @@ const RevealDetailDisclosure: React.FC<Omit<DetailDisclosureProps, 'travel'>> = 
               className="flex min-w-0 flex-1 flex-col items-end gap-1 text-right"
             >
               {!open && summary && (
-                <span className={cn('text-value', summaryEmphasis ? 'text-accent-tint-ink' : 'text-ink')}>
+                <span
+                  className={cn(
+                    asRow ? 'text-caption-heading' : 'text-value',
+                    summaryEmphasis ? 'text-accent-tint-ink' : asRow ? 'text-muted' : 'text-ink'
+                  )}
+                >
                   {summary}
                 </span>
               )}

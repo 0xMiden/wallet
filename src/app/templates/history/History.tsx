@@ -87,10 +87,10 @@ type HistoryProps = {
   /** Passed to `HistoryView`: a filter's own empty state. */
   emptyState?: React.ReactNode;
   /**
-   * `caption`: each day is a small grey caption ("Monday, October 5") rather than the bold date and
-   * coloured weekday, for a list that already sits under its own section heading (Token Detail).
+   * `row`: one outlined card of rows, each with its own date, for the short list under a section heading
+   * of its own (Token Detail).
    */
-  dateStyle?: 'header' | 'caption';
+  dateStyle?: 'header' | 'row';
   /** The claims a card stands for; the consume row each would repeat is hidden. */
   pendingItems?: PendingActivityItem[];
   /** The cards drawn in the timeline, when fewer than `pendingItems` (a search); defaults to `pendingItems`. */

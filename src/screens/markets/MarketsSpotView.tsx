@@ -51,6 +51,8 @@ function compareSpotBalances(a: SpotMarketRow, b: SpotMarketRow, direction: 'asc
   return compareFiniteValues(entryA.value, entryB.value, direction);
 }
 
+/** The value of something held never reads as more than it is. */
+const HELD_VALUE_OPTIONS = { rounding: 'down' } as const;
 const HELD_AMOUNT_OPTIONS = { rounding: 'down', grouping: true } as const;
 
 function renderSortArrow(active: boolean, sortAsc: boolean) {
@@ -253,7 +255,7 @@ export const MarketsSpotView: FC<MarketsSpotViewProps> = ({ rows, displayPrices 
                 ? EMPTY_METRIC_DASH
                 : hasHeld
                   ? typeof row.balanceUsd === 'number' && row.balanceUsd > 0
-                    ? formatUsdDisplay(row.balanceUsd)
+                    ? formatUsdDisplay(row.balanceUsd, HELD_VALUE_OPTIONS)
                     : `${heldTokenText} ${row.symbol}`
                   : EMPTY_METRIC_DASH;
             const mobileSubtitle =

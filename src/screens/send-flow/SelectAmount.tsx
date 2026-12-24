@@ -15,7 +15,7 @@ import { balanceLowerBound } from 'lib/i18n/numbers';
 import { tokenQuote } from 'lib/miden/swap/tokens';
 import { hapticLight } from 'lib/mobile/haptics';
 import { isMobile } from 'lib/platform';
-import { quoteExpiryMs, usdQuoteStatus } from 'lib/prices/amount';
+import { holdingValue, quoteExpiryMs, usdQuoteStatus } from 'lib/prices/amount';
 import { useQuoteClock } from 'lib/prices/use-quote-clock';
 import { useWalletStore } from 'lib/store';
 import { useUserVisibleError } from 'lib/telemetry/use-user-visible-error';
@@ -292,7 +292,8 @@ export const SelectAmount: React.FC<SelectAmountProps> = ({
   if (token && showBalanceHelper) {
     const availableBalance =
       scaleIsKnown && token.balance !== null ? balanceLowerBound(token.balance, token.decimals) : null;
-    const availableFiat = availableBalance !== null && price !== undefined ? availableBalance * price : null;
+    const availableFiat =
+      availableBalance !== null && price !== undefined ? holdingValue(availableBalance, price) : null;
     // Built once per render, not per frame: `token` is only known here, inside the branch.
     helper = (
       <>
@@ -326,6 +327,7 @@ export const SelectAmount: React.FC<SelectAmountProps> = ({
             key={token.id}
             className="font-heading text-muted text-base font-bold"
             amount={availableFiat}
+            rounding="down"
             placeholder={null}
             grouping={false}
             renderText={value => t('approxFiatValue', { value })}

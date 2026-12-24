@@ -15,6 +15,7 @@ import { ReactComponent as SwapIcon } from 'app/icons/v2/swap.svg';
 import { useSettleLayoutTransition, useTabShownAgain } from 'app/layouts/page-active';
 import { ActivityRow, ActivityRowProps, Card, Spinner, Status } from 'components/ui';
 import { EmptyState } from 'components/ui/EmptyState';
+import { outlineSurfaceClassName } from 'components/ui/surfaces';
 import { TextAction } from 'components/ui/TextAction';
 import { UnreadDot } from 'components/ui/UnreadDot';
 import { useFilteredContacts } from 'lib/miden/front/use-filtered-contacts.hook';
@@ -65,10 +66,11 @@ type HistoryViewProps = {
   /** Replaces the generic "no transactions" card in the centred empty state, for a filter with its own copy. */
   emptyState?: React.ReactNode;
   /**
-   * `caption`: each day is a small grey caption ("Monday, October 5") rather than the bold date and
-   * coloured weekday, for a list that already sits under its own section heading (Token Detail).
+   * `row`: every settled row sits in one outlined card and carries its own date under the amount, with a
+   * status only while there is something to say (never "Confirmed"), for the short list under Token
+   * Detail's own heading. Claims waiting for the user keep their own cards, above it.
    */
-  dateStyle?: 'header' | 'caption';
+  dateStyle?: 'header' | 'row';
   pendingItems?: PendingActivityItem[];
   renderPendingItem?: (item: PendingActivityItem) => React.ReactNode;
   /** The most rows the timeline draws, counted after the claim cards are merged in. */
@@ -105,12 +107,22 @@ function groupEntriesByDate(entries: TimelineEntry[]): Map<number, TimelineEntry
   return groups;
 }
 
-/** A day as a small grey caption: weekday and date, the year only when it is not this year. */
-const DateCaption: React.FC<{ dateMs: number }> = ({ dateMs }) => {
-  const d = new Date(dateMs);
-  const pattern = d.getFullYear() === new Date().getFullYear() ? 'EEEE, MMMM d' : 'EEEE, MMMM d, yyyy';
-  return <span className="text-caption-heading text-muted">{format(d, pattern)}</span>;
-};
+/** A row's own short date, the year only when it is not this year. Nothing for a time that is not a date. */
+function rowDate(timestamp: number): string | undefined {
+  const d = new Date(timestamp * 1000);
+  if (!Number.isFinite(d.getTime())) return undefined;
+  return format(d, d.getFullYear() === new Date().getFullYear() ? 'MMM d' : 'MMM d, yyyy');
+}
+
+/** Whether an amount is in the page's own token, which the page already names. */
+function isPageToken(entry: IHistoryEntry, tokenId: string | undefined, symbol: string | undefined): boolean {
+  if (!tokenId || symbol === undefined) return false;
+  return [
+    { faucetId: entry.faucetId, token: entry.token },
+    { faucetId: entry.requestedFaucetId, token: entry.requestedToken },
+    ...(entry.extraAmounts ?? [])
+  ].some(line => line.faucetId === tokenId && line.token === symbol);
+}
 
 const DateSeparator: React.FC<{ dateMs: number }> = ({ dateMs }) => {
   const d = new Date(dateMs);
@@ -562,7 +574,7 @@ const HistoryView = memo<HistoryViewProps>(
     const shownAgain = useTabShownAgain();
     const readState = useActivityReadState();
     const bridgeConfig = useBridgeConfigSnapshot({ load: false });
-    const timeline = useMemo(() => {
+    const timeline = useMemo<TimelineEntry[]>(() => {
       if (!pendingItems?.length) return entries;
       const pending: TimelineEntry[] = pendingItems.map(item => ({
         key: `note-${item.note.id}`,
@@ -664,9 +676,112 @@ const HistoryView = memo<HistoryViewProps>(
       );
     }
 
-    const dateGroups = Array.from(groupedEntries.entries());
+    const inCard = dateStyle === 'row';
+    const renderEntry = (entry: TimelineEntry) => {
+      if (entry.pendingActivity && renderPendingItem) {
+        return (
+          // `layout="position"`, so a pending card travels the list the way the settled
+          // rows beside it do. Every other child of this group is a Framer projection
+          // node (a `Card asChild` renders onto `ActivityRow`, which is one) and the
+          // pending card was the single exception: a plain div. It therefore JUMPED to
+          // its new place while the `ActivityRow` inside it — a projection node of its
+          // own — slid there, tearing the header row out of its own card for the length
+          // of a filter change; and it was the one child the group's `layout` squashed
+          // instead of scale-correcting while the group resized.
+          // POSITION, never full `layout`: the card's height changes when its disclosure
+          // opens, and full `layout` would animate that box — putting back, one level up,
+          // the height tween `PendingActivityCard` just dropped. Position-only snaps the
+          // size and animates the move alone.
+          <motion.div
+            layout="position"
+            transition={layoutTransition}
+            key={entry.key}
+            data-pending-note-id={entry.pendingActivity.note.id}
+          >
+            {renderPendingItem(entry.pendingActivity)}
+          </motion.div>
+        );
+      }
+      const contact = lookupContactByAddress(contactByKey, entry.secondaryAddress);
+      const props = buildRowProps(
+        bridgeConfig,
+        { ...entry, recipientName: entry.recipientName || contact?.name },
+        t,
+        tokenId,
+        counterpartyNameOf
+      );
+      const unread = isHistoryEntryUnread(readState, entry);
+      const row = (
+        <ActivityRow
+          entryKey={entry.key}
+          testId="activity-row"
+          icon={props.icon}
+          iconBg={props.iconBg}
+          title={props.title}
+          subtitle={props.subtitle}
+          amount={
+            inCard && props.amount && isPageToken(entry, tokenId, props.amount.symbol) && props.amount.value
+              ? { ...props.amount, symbol: undefined }
+              : props.amount
+          }
+          status={inCard && props.status === 'confirmed' ? undefined : props.status}
+          appearance={inCard ? 'list' : 'card'}
+          timestamp={inCard ? rowDate(entry.timestamp) : undefined}
+          className={inCard ? 'px-4 py-3.5' : undefined}
+          // The row is read the moment its detail is opened — not when the tab is,
+          // the way an inbox does not read its messages when you open it.
+          leading={
+            <UnreadDot
+              unread={unread}
+              placement={inCard ? 'row' : 'corner'}
+              label={t('activityUnread')}
+              data-testid={unread ? 'activity-row-unread' : undefined}
+            />
+          }
+          onClick={
+            entry.txId
+              ? () => {
+                  markActivityRead(historyEntryUnreadKey(entry), entry.timestamp);
+                  navigate(`/history-details/${entry.txId}`);
+                }
+              : undefined
+          }
+        />
+      );
+      if (inCard) return row;
+      return (
+        <Card
+          key={entry.key}
+          asChild
+          surface="outline"
+          padding="row"
+          pressable={Boolean(entry.txId)}
+          className="relative"
+        >
+          {row}
+        </Card>
+      );
+    };
 
-    const list = (
+    const dateGroups = Array.from(groupedEntries.entries());
+    const claims = timeline.filter(entry => entry.pendingActivity && renderPendingItem);
+    const settled = timeline.filter(entry => !(entry.pendingActivity && renderPendingItem));
+
+    const list = inCard ? (
+      <div data-testid="history-view" className="flex flex-col gap-3">
+        {claims.map(renderEntry)}
+        {settled.length > 0 && (
+          <div className={classNames('rounded-2xl', outlineSurfaceClassName)} data-testid="history-card">
+            {settled.map((entry, index) => (
+              <React.Fragment key={entry.key}>
+                {index > 0 && <div aria-hidden="true" className="mx-4 h-px bg-hairline" />}
+                {renderEntry(entry)}
+              </React.Fragment>
+            ))}
+          </div>
+        )}
+      </div>
+    ) : (
       <div data-testid="history-view" className="flex flex-col">
         {/* Each row is a layout-animated Framer element (`ActivityRow`), and
             `layout="position"` on the date group moves the groups below into the
@@ -683,106 +798,14 @@ const HistoryView = memo<HistoryViewProps>(
             layout="position"
             transition={layoutTransition}
             key={dateMs}
-            // A caption sits 8px over its rows and days sit 20px apart; a header takes 12px and 24px.
-            // A caption list sits under a section heading that already leaves 12px, so its first day
-            // starts flush; a header list has only the Activity tab's filters above it.
-            className={classNames(
-              'flex flex-col',
-              dateStyle === 'caption' ? 'gap-2 py-2.5' : 'gap-3 py-3',
-              index === 0 && (dateStyle === 'caption' ? 'pt-0' : 'pt-4')
-            )}
+            className={classNames('flex flex-col gap-3 py-3', index === 0 && 'pt-4')}
           >
             {dateMs === -1 ? (
-              <span
-                className={
-                  dateStyle === 'caption'
-                    ? 'text-caption-heading text-muted'
-                    : 'font-heading font-extrabold text-ink text-base'
-                }
-              >
-                {t('activityDateUnavailable')}
-              </span>
-            ) : dateStyle === 'caption' ? (
-              <DateCaption dateMs={dateMs} />
+              <span className="font-heading font-extrabold text-ink text-base">{t('activityDateUnavailable')}</span>
             ) : (
               <DateSeparator dateMs={dateMs} />
             )}
-            <div className="flex flex-col gap-3">
-              {dateEntries.map(entry => {
-                if (entry.pendingActivity && renderPendingItem) {
-                  return (
-                    // `layout="position"`, so a pending card travels the list the way the settled
-                    // rows beside it do. Every other child of this group is a Framer projection
-                    // node (a `Card asChild` renders onto `ActivityRow`, which is one) and the
-                    // pending card was the single exception: a plain div. It therefore JUMPED to
-                    // its new place while the `ActivityRow` inside it — a projection node of its
-                    // own — slid there, tearing the header row out of its own card for the length
-                    // of a filter change; and it was the one child the group's `layout` squashed
-                    // instead of scale-correcting while the group resized.
-                    // POSITION, never full `layout`: the card's height changes when its disclosure
-                    // opens, and full `layout` would animate that box — putting back, one level up,
-                    // the height tween `PendingActivityCard` just dropped. Position-only snaps the
-                    // size and animates the move alone.
-                    <motion.div
-                      layout="position"
-                      transition={layoutTransition}
-                      key={entry.key}
-                      data-pending-note-id={entry.pendingActivity.note.id}
-                    >
-                      {renderPendingItem(entry.pendingActivity)}
-                    </motion.div>
-                  );
-                }
-                const contact = lookupContactByAddress(contactByKey, entry.secondaryAddress);
-                const props = buildRowProps(
-                  bridgeConfig,
-                  { ...entry, recipientName: entry.recipientName || contact?.name },
-                  t,
-                  tokenId,
-                  counterpartyNameOf
-                );
-                const unread = isHistoryEntryUnread(readState, entry);
-                return (
-                  <Card
-                    key={entry.key}
-                    asChild
-                    surface="outline"
-                    padding="row"
-                    pressable={Boolean(entry.txId)}
-                    className="relative"
-                  >
-                    <ActivityRow
-                      entryKey={entry.key}
-                      testId="activity-row"
-                      icon={props.icon}
-                      iconBg={props.iconBg}
-                      title={props.title}
-                      subtitle={props.subtitle}
-                      amount={props.amount}
-                      status={props.status}
-                      // The row is read the moment its detail is opened — not when the tab is,
-                      // the way an inbox does not read its messages when you open it.
-                      leading={
-                        <UnreadDot
-                          unread={unread}
-                          placement="corner"
-                          label={t('activityUnread')}
-                          data-testid={unread ? 'activity-row-unread' : undefined}
-                        />
-                      }
-                      onClick={
-                        entry.txId
-                          ? () => {
-                              markActivityRead(historyEntryUnreadKey(entry), entry.timestamp);
-                              navigate(`/history-details/${entry.txId}`);
-                            }
-                          : undefined
-                      }
-                    />
-                  </Card>
-                );
-              })}
-            </div>
+            <div className="flex flex-col gap-3">{dateEntries.map(renderEntry)}</div>
           </motion.div>
         ))}
       </div>

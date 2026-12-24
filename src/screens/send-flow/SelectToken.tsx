@@ -161,7 +161,9 @@ export const SelectTokenDrawer: React.FC<SelectTokenDrawerProps> = ({
                     )
                   }
                   price={
-                    fiatValue === undefined ? undefined : <UsdAmount amount={fiatValue} animated grouping={false} />
+                    fiatValue === undefined ? undefined : (
+                      <UsdAmount amount={fiatValue} rounding="down" animated grouping={false} />
+                    )
                   }
                   priceStatus={priceStatus}
                   data-testid={`send-token-${b.metadata.symbol}`}

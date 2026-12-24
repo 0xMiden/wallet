@@ -749,8 +749,8 @@ const TokenDetail: FC<TokenDetailProps> = ({ tokenId }) => {
                   numItems={RECENT_ACTIVITY_COUNT}
                   // The page spaces its own sections.
                   className="pb-0!"
-                  // The section's heading names the list; each day is a quiet caption under it.
-                  dateStyle="caption"
+                  // One card of rows, each with its own date.
+                  dateStyle="row"
                   scrollParentRef={scrollParentRef}
                   pendingItems={representedItems}
                   drawnPendingItems={drawnTokenPendingItems}
@@ -886,13 +886,15 @@ const TokenInfo: FC<TokenInfoProps> = ({ tokenId, address, metadata, quoteSource
   };
 
   return (
-    <section data-testid="token-detail-info">
-      <DetailCard face="heading" rule={false}>
+    // Half the page's gap from the activity card above: the two read as a pair.
+    <section className="-mt-4" data-testid="token-detail-info">
+      <DetailCard surface="outline" face="heading">
         <DetailDisclosure
           title={t('tokenInfo')}
           // It says that the name, symbol and decimals on this page are the user's, not the faucet's.
           summary={edited ? t('tokenMetadataEdited') : truncateHash(tokenId, 8)}
           summaryPlacement="end"
+          titleStyle="row"
           open={open}
           onOpenChange={setOpenChoice}
           data-testid="token-detail-info-fold"
@@ -956,7 +958,7 @@ const TokenInfo: FC<TokenInfoProps> = ({ tokenId, address, metadata, quoteSource
               type="button"
               onClick={handleViewExplorer}
               data-testid="token-detail-explorer"
-              className="flex w-full items-center justify-between py-4 text-left text-action text-accent-tint-ink"
+              className="flex w-full items-center justify-between px-4 py-4 text-left text-action text-accent-tint-ink"
             >
               {t('viewOnMidenscan')}
               <Icon name={IconName.ArrowRightUp} fill="currentColor" aria-hidden className="h-4 w-4 shrink-0" />
@@ -970,7 +972,7 @@ const TokenInfo: FC<TokenInfoProps> = ({ tokenId, address, metadata, quoteSource
               aria-haspopup="dialog"
               aria-expanded={editOpen}
               data-testid="token-detail-edit"
-              className="flex w-full items-center justify-between py-4 text-left text-action text-accent-tint-ink"
+              className="flex w-full items-center justify-between px-4 py-4 text-left text-action text-accent-tint-ink"
             >
               <span>
                 {t('editTokenDetails')}
@@ -992,7 +994,7 @@ const TokenInfo: FC<TokenInfoProps> = ({ tokenId, address, metadata, quoteSource
               onClick={handleToggleHidden}
               disabled={!hiddenTokens.loaded}
               data-testid="token-detail-hide-toggle"
-              className="flex w-full items-center justify-between py-4 text-left text-action text-accent-tint-ink disabled:opacity-50"
+              className="flex w-full items-center justify-between px-4 py-4 text-left text-action text-accent-tint-ink disabled:opacity-50"
             >
               {hidden ? t('unhideToken') : t('hideToken')}
               <Icon

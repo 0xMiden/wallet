@@ -95,6 +95,7 @@ jest.mock('components/ui', () => {
       subtitle,
       amount,
       status,
+      timestamp,
       onClick,
       className,
       leading
@@ -110,7 +111,8 @@ jest.mock('components/ui', () => {
         preformatted?: boolean;
         extra?: { key: string; value: string; symbol?: string }[];
       };
-      status: string;
+      status?: string;
+      timestamp?: string;
       onClick?: () => void;
       className?: string;
       leading?: React.ReactNode;
@@ -129,6 +131,7 @@ jest.mock('components/ui', () => {
         // (the row renders them unsorted, first-seen) are assertable.
         data-amount-extra={(amount?.extra ?? []).map(l => `${l.key}:${l.value} ${l.symbol ?? ''}`).join('|')}
         data-status={status}
+        data-timestamp={timestamp}
         data-clickable={onClick ? 'yes' : 'no'}
         onClick={onClick}
       >
@@ -997,28 +1000,6 @@ describe('HistoryView full-history rows (buildRowProps branches)', () => {
     expect(screen.getByText('Tuesday')).toBeInTheDocument();
   });
 
-  it('draws each day as a quiet caption, with the year only when it is not this year', () => {
-    render(<HistoryView {...baseProps} entries={entries} fullHistory dateStyle="caption" />);
-
-    // The 2024 fixtures are not this year, so their captions carry it; no separate weekday header.
-    const caption = screen.getByText('Monday, January 15, 2024');
-    expect(caption).toHaveClass('text-caption-heading', 'text-muted');
-    expect(screen.getByText('Tuesday, January 16, 2024')).toBeInTheDocument();
-    expect(screen.queryByText('Monday')).not.toBeInTheDocument();
-    expect(screen.queryByText('January 15, 2024')).not.toBeInTheDocument();
-  });
-
-  // A caption list sits under a section heading that already leaves 12px; the header list has only
-  // the Activity tab's filters above it, so it opens 16px down.
-  it('starts the first caption day flush under its heading', () => {
-    render(<HistoryView {...baseProps} entries={entries} fullHistory dateStyle="caption" />);
-
-    const firstDay = screen.getByText('Monday, January 15, 2024').closest('[data-layout]');
-    expect(firstDay).not.toHaveClass('pt-4');
-    expect(firstDay).toHaveClass('pt-0', 'py-2.5');
-    expect(screen.getByText('Tuesday, January 16, 2024').closest('[data-layout]')).not.toHaveClass('pt-0');
-  });
-
   it('keeps the first header day 16px under the filters', () => {
     renderFull();
 
@@ -1028,17 +1009,71 @@ describe('HistoryView full-history rows (buildRowProps branches)', () => {
     expect(screen.getByText('January 16, 2024').closest('[data-layout]')).not.toHaveClass('pt-4');
   });
 
-  it('leaves the year off the caption of a day in this year', () => {
-    jest.useFakeTimers({ now: new Date(2024, 5, 1, 12) });
-    try {
-      render(<HistoryView {...baseProps} entries={entries} fullHistory dateStyle="caption" />);
+  describe('one card of rows (dateStyle="row")', () => {
+    const settled = (over: Partial<IHistoryEntry> = {}): IHistoryEntry => ({
+      key: 'own',
+      txId: 'tx-own',
+      address: 'acc',
+      timestamp: new Date(2024, 0, 15, 12).getTime() / 1000,
+      message: 'Received',
+      type: HistoryEntryType.CompletedTransaction,
+      txType: 'consume',
+      transactionIcon: 'RECEIVE',
+      amount: '5',
+      token: 'OWN',
+      faucetId: 'faucet-own',
+      ...over
+    });
+    const renderCard = (rows: IHistoryEntry[], props: Partial<React.ComponentProps<typeof HistoryView>> = {}) =>
+      render(<HistoryView {...baseProps} entries={rows} fullHistory tokenId="faucet-own" dateStyle="row" {...props} />);
 
-      expect(screen.getByText('Monday, January 15')).toHaveClass('text-caption-heading', 'text-muted');
-      expect(screen.getByText('Tuesday, January 16')).toBeInTheDocument();
-      expect(screen.queryByText(/2024/)).not.toBeInTheDocument();
-    } finally {
-      jest.useRealTimers();
-    }
+    it('draws every settled row in one card, dated in the row, with the year only when it is not this year', () => {
+      const now = new Date();
+      renderCard([
+        settled({ key: 'new', timestamp: new Date(now.getFullYear(), now.getMonth(), 1).getTime() / 1000 }),
+        settled()
+      ]);
+
+      const rows = within(screen.getByTestId('history-card')).getAllByTestId('activity-row');
+      expect(rows).toHaveLength(2);
+      expect(rows[0]!.getAttribute('data-timestamp')).toMatch(/^[A-Z][a-z]{2} 1$/);
+      expect(rows[1]).toHaveAttribute('data-timestamp', 'Jan 15, 2024');
+      expect(screen.queryByText('January 15, 2024')).not.toBeInTheDocument();
+    });
+
+    it('says nothing about a finished row and keeps the status of every other one', () => {
+      renderCard([
+        settled(),
+        settled({ key: 'pending', type: HistoryEntryType.PendingTransaction }),
+        settled({ key: 'failed', transactionIcon: 'FAILED' }),
+        settled({ key: 'cancelled', isCancelled: true })
+      ]);
+
+      const statuses = screen.getAllByTestId('activity-row').map(row => row.getAttribute('data-status'));
+      expect(statuses).toEqual(['', 'pending', 'failed', 'cancelled']);
+    });
+
+    it("drops only the page's own symbol from an amount", () => {
+      renderCard([settled(), settled({ key: 'other', token: 'OTHER', faucetId: 'faucet-other' })]);
+
+      const symbols = screen.getAllByTestId('activity-row').map(row => row.getAttribute('data-amount-symbol'));
+      expect(symbols).toEqual(['', 'OTHER']);
+    });
+
+    it('leaves the date out of a row whose time is not a date', () => {
+      renderCard([settled({ timestamp: 1e300 })]);
+      expect(screen.getByTestId('activity-row')).not.toHaveAttribute('data-timestamp');
+    });
+
+    it('keeps claims in their own cards above the card of settled rows', () => {
+      const claim = { note: { id: 'n1', receivedAt: 1 } } as unknown as PendingActivityItem;
+      renderCard([settled()], { pendingItems: [claim], renderPendingItem: () => <div data-testid="claim" /> });
+
+      const card = screen.getByTestId('history-card');
+      const claimCard = screen.getByTestId('claim');
+      expect(card).not.toContainElement(claimCard);
+      expect(claimCard.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    });
   });
 
   it('renders the faucet row (RECEIVE icon)', () => {
