@@ -3,7 +3,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
 
-import { body } from './harness';
+import { ALLOCATOR, body, epochBody } from './harness';
 import { MAX_NEW_RELEASES, QUOTA_WINDOW_MS, type Quota } from '../src/quota';
 import {
   MAX_WAITING,
@@ -154,6 +154,24 @@ describe('ReleaserCore', () => {
       throw new Error('The Release was reset');
     };
     expect(await core.release(body(), soon(), lost)).toEqual({ kind: 'unavailable' });
+  });
+
+  it('gives the values of Epoch to the operations', async () => {
+    const seen: unknown[] = [];
+    const { core } = setup({
+      validate: (_sdk, _payload, allocatorId) => {
+        seen.push(allocatorId);
+        return true;
+      },
+      release: async (_sdk, _payload, _permit, terms) => {
+        seen.push(terms);
+        return { kind: 'late' };
+      }
+    });
+    const terms = { allocatorId: ALLOCATOR, lastBlock: 7 };
+    expect(await core.validate(epochBody(), ALLOCATOR)).toBe('valid');
+    expect(await core.release(epochBody(), soon(), allow, terms)).toEqual({ kind: 'late' });
+    expect(seen).toEqual([ALLOCATOR, terms]);
   });
 
   it('takes a new instance after a trap, also for a trap that leaves the operation without an end', async () => {

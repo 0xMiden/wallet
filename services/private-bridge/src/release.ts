@@ -1,25 +1,42 @@
 // One release: the row, the encrypted body and the alarm. The Durable Object gives the real storage and the tests give
 // a fake. The storage calls are synchronous, so no other event can run between a read and the write that depends on it.
+import { orderTerms } from './epoch-order';
+import type { EpochClient, EpochOrder } from './epoch-types';
 import { ApiError, conflict, internalError, invalidRequest, notCancellable, notFound, rateLimited } from './errors';
 import { canonicalBody } from './parse';
 import { digestBody, openBody, sealBody, type PayloadKeys } from './payload-crypto';
 import {
   applyCheck,
   applyLook,
+  applyOrder,
+  applyQuote,
   applyRelease,
   beginAttempt,
+  beginEpochStep,
   beginLook,
   cancel,
+  dropNonce,
   isFinal,
+  keepNonce,
   loseAttempt,
   nextStep,
+  ORDER_MARGIN_BLOCKS,
   permitSubmit,
   schedule,
   SUBMIT_WINDOW_MS,
   viewOf,
   type Release
 } from './state';
-import type { CheckResult, ErrorCode, NoteSight, ReleaseBody, ReleaserClient, ReleaseView } from './types';
+import type {
+  CheckResult,
+  CollateralTerms,
+  ErrorCode,
+  NoteSight,
+  ReleaseBody,
+  ReleaserClient,
+  ReleaseView,
+  ValidateResult
+} from './types';
 
 /** The wait before the next alarm when the storage gave an error. */
 const ALARM_ERROR_RETRY_MS = 60_000;
@@ -39,6 +56,7 @@ export interface ReleaseDependencies {
   readonly id: () => string;
   readonly store: ReleaseStore;
   readonly releaser: () => ReleaserClient;
+  readonly epoch: EpochClient;
   readonly keys: () => PayloadKeys;
   readonly fundingDeadlineMs: number;
   readonly now: () => number;
@@ -66,7 +84,7 @@ export class ReleaseController {
     const known = this.sameRelease(digest);
     if (known !== null) return this.current(known);
 
-    switch (await this.deps.releaser().validate(body)) {
+    switch (await this.validate(body)) {
       case 'valid':
         break;
       case 'invalid':
@@ -79,9 +97,21 @@ export class ReleaseController {
     // there must be no await.
     const other = this.sameRelease(digest);
     if (other !== null) return this.current(other);
-    const row = schedule(digest, body.releaseAt, now(), this.deps.fundingDeadlineMs);
+    const row = schedule(digest, body, now(), this.deps.fundingDeadlineMs);
     await this.commit(row, sealed);
     return { created: true, view: viewOf(row) };
+  }
+
+  private async validate(body: ReleaseBody): Promise<ValidateResult> {
+    const { releaser, epoch } = this.deps;
+    switch (body.route) {
+      case undefined:
+        return releaser().validate(body);
+      case 'epoch': {
+        const settings = await epoch.settings();
+        return settings === null ? 'busy' : releaser().validate(body, settings.allocatorId);
+      }
+    }
   }
 
   async get(): Promise<ReleaseView> {
@@ -124,10 +154,14 @@ export class ReleaseController {
         return store.deleteAll();
       case 'look':
         return this.look(row);
+      case 'quote':
+        return this.quote(row);
       case 'release':
         return this.release(row);
       case 'check':
         return this.check(row);
+      case 'order':
+        return this.order(row);
     }
   }
 
@@ -148,7 +182,37 @@ export class ReleaseController {
     await this.commit(applyLook(row, sight, now()));
   }
 
-  private async release(scheduled: Release): Promise<void> {
+  /** Ask Epoch before a try. The status stays `scheduled`, so a cancel can come first. */
+  private async quote(scheduled: Release): Promise<void> {
+    const { now, random } = this.deps;
+    const { wakeAt } = await this.commit(beginEpochStep(scheduled, now()));
+    const answer = await this.askEpoch();
+    const row = this.deps.store.row();
+    if (row === null || row.status !== 'scheduled' || row.wakeAt !== wakeAt) return;
+    switch (answer) {
+      case 'low':
+      case 'unavailable':
+        await this.commit(applyQuote(row, answer, now(), random()));
+        return;
+      default:
+        return this.release(row, answer);
+    }
+  }
+
+  private async askEpoch(): Promise<CollateralTerms | 'low' | 'unavailable'> {
+    const { epoch } = this.deps;
+    const body = await this.openStoredBody();
+    if (body?.route !== 'epoch') return 'unavailable';
+    const settings = await epoch.settings();
+    if (settings === null) return 'unavailable';
+    const quote = await epoch.quote(body.order);
+    if (quote !== 'good') return quote;
+    const { allocatorId, minReclaimBlocks } = settings;
+    return { allocatorId, lastBlock: orderTerms(body.order).reclaimHeight - minReclaimBlocks - ORDER_MARGIN_BLOCKS };
+  }
+
+  /** The start of the try must stay before the first await, so that a cancel cannot come between. */
+  private async release(scheduled: Release, terms?: CollateralTerms): Promise<void> {
     const { releaser, now, random } = this.deps;
     const { attempt } = await this.commit(beginAttempt(scheduled, now()));
     const body = await this.openStoredBody();
@@ -157,7 +221,7 @@ export class ReleaseController {
       return;
     }
     const result = await releaser()
-      .release(body, now() + SUBMIT_WINDOW_MS, block => this.permit(attempt, block))
+      .release(body, now() + SUBMIT_WINDOW_MS, block => this.permit(attempt, block), terms)
       .catch(() => null);
     await this.apply(attempt, row =>
       result === null ? loseAttempt(row, now(), random()) : applyRelease(row, result, now(), random())
@@ -184,6 +248,53 @@ export class ReleaseController {
             .check(body)
             .catch(() => unavailable);
     await this.apply(row.attempt, current => applyCheck(current, result, now(), random()));
+  }
+
+  private async order(ordering: Release): Promise<void> {
+    const { now, random } = this.deps;
+    await this.commit(beginEpochStep(ordering, now()));
+    const placed = await this.placeOrder().catch(() => false);
+    const row = this.deps.store.row();
+    if (row === null || row.status !== 'ordering') return;
+    await this.commit(applyOrder(row, placed, now(), random()));
+  }
+
+  /** True when Epoch has the order. */
+  private async placeOrder(): Promise<boolean> {
+    const { store, epoch } = this.deps;
+    const body = await this.openStoredBody();
+    const progress = store.row()?.order;
+    if (body?.route !== 'epoch' || progress === undefined) return false;
+    const { order } = body;
+    const { noteId, nonce } = progress;
+    if (nonce === null) return this.placeWithNewNonce(order, noteId);
+    // An older submit can have an unknown result, or its handler died. Also a refusal can come from a second submit.
+    switch (await epoch.look(order, noteId, nonce)) {
+      case 'present':
+        return true;
+      case 'unavailable':
+        return false;
+      case 'absent':
+        return (await epoch.submit(order, noteId, nonce)) === 'accepted';
+      case 'taken': {
+        const row = store.row();
+        const dropped = row === null ? null : dropNonce(row, nonce);
+        if (dropped === null) return false;
+        await this.commit(dropped);
+        return this.placeWithNewNonce(order, noteId);
+      }
+    }
+  }
+
+  /** At most one new nonce in each alarm, so the backoff also limits a stranger who takes the nonces. */
+  private async placeWithNewNonce(order: EpochOrder, noteId: string): Promise<boolean> {
+    const { store, epoch } = this.deps;
+    const nonce = await epoch.nonce(order);
+    const row = store.row();
+    const kept = nonce === null || row === null ? null : keepNonce(row, nonce);
+    if (nonce === null || kept === null) return false;
+    await this.commit(kept);
+    return (await epoch.submit(order, noteId, nonce)) === 'accepted';
   }
 
   /** Store a result, but only if the row is still in the same try. */

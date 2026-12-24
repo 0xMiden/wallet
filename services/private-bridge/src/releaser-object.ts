@@ -9,6 +9,7 @@ import { ReleaserCore } from './releaser';
 import { createSession } from './sdk-session';
 import type {
   CheckResult,
+  CollateralTerms,
   Env,
   NoteSight,
   ReleasePayload,
@@ -37,12 +38,17 @@ export class ReleaserObject extends DurableObject<Env> implements ReleaserClient
     );
   }
 
-  validate(payload: ReleasePayload): Promise<ValidateResult> {
-    return this.core.validate(payload);
+  validate(payload: ReleasePayload, allocatorId?: string): Promise<ValidateResult> {
+    return this.core.validate(payload, allocatorId);
   }
 
-  release(payload: ReleasePayload, submitBefore: number, permit: SubmitPermit): Promise<ReleaseResult> {
-    return this.core.release(payload, submitBefore, permit);
+  release(
+    payload: ReleasePayload,
+    submitBefore: number,
+    permit: SubmitPermit,
+    terms?: CollateralTerms
+  ): Promise<ReleaseResult> {
+    return this.core.release(payload, submitBefore, permit, terms);
   }
 
   check(payload: ReleasePayload): Promise<CheckResult> {

@@ -39,8 +39,8 @@ jobs:
         run: |
           npx tsc --noEmit -p services/private-bridge/tsconfig.json
           npx tsc --noEmit -p services/private-bridge/tsconfig.test.json
-      - name: Test the contract artifact and the note checks
-        run: node --test services/private-bridge/test/notes.node.mjs
+      - name: Test the contracts, the artifact and the note checks
+        run: node --test services/private-bridge/test/notes.node.mjs services/private-bridge/test/contracts.node.mjs
       - name: Validate Worker bundle and bindings
         # Wrangler runs the build command of wrangler.jsonc in its own directory.
         working-directory: services/private-bridge

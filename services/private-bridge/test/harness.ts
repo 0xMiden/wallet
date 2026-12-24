@@ -1,7 +1,18 @@
+import type {
+  EpochClient,
+  EpochOrder,
+  EpochSettings,
+  OrderSight,
+  QuoteResult,
+  SubmitOrderResult
+} from '../src/epoch-types';
 import { ReleaseController, type ReleaseStore } from '../src/release';
 import { FUNDING_DEADLINE_MS, type Release } from '../src/state';
 import type {
   CheckResult,
+  CirclePayload,
+  CollateralTerms,
+  EpochPayload,
   NoteSight,
   ReleaseBody,
   ReleaserClient,
@@ -17,7 +28,10 @@ export const KEY_B = '22'.repeat(32);
 
 export const WORD = `0x${'5e'.repeat(32)}`;
 
-export function body(changes: Partial<ReleaseBody> = {}): ReleaseBody {
+type CircleBody = CirclePayload & { readonly releaseAt: number };
+type EpochBody = EpochPayload & { readonly releaseAt: number };
+
+export function body(changes: Partial<CircleBody> = {}): CircleBody {
   return {
     note: 'aa01',
     burn: 'bb02',
@@ -31,6 +45,83 @@ export function body(changes: Partial<ReleaseBody> = {}): ReleaseBody {
   };
 }
 
+export const ALLOCATOR = `0x${'a1'.repeat(15)}`;
+export const MIN_RECLAIM_BLOCKS = 1_000;
+export const RECLAIM_HEIGHT = 5_000;
+export const NONCE = '77';
+
+export const order: EpochOrder = {
+  sponsor: `0x${'1a'.repeat(20)}`,
+  witnessType:
+    'address tokenIn,uint256 tokenInAmount,address tokenOut,uint256 minTokenOut,uint256 destinationChainId,' +
+    'bytes4 taskType,bytes32 protocolHashIdentifier,address recipient,uint256 midenReclaimHeight,' +
+    'string midenSourceAccount,string midenFaucetId,string midenNoteType,string midenNoteId',
+  mandate: {
+    tokenIn: `0x${'0'.repeat(40)}`,
+    tokenInAmount: '6000000',
+    tokenOut: `0x${'2b'.repeat(20)}`,
+    minTokenOut: '5700000',
+    destinationChainId: '11155111',
+    taskType: '0xb492b7f5',
+    protocolHashIdentifier: `0x${'0'.repeat(64)}`,
+    recipient: `0x${'3c'.repeat(20)}`,
+    midenReclaimHeight: String(RECLAIM_HEIGHT),
+    midenSourceAccount: `0x${'4d'.repeat(15)}`,
+    midenFaucetId: `0x${'5e'.repeat(15)}`,
+    midenNoteType: 'P2IDE',
+    midenNoteId: ''
+  }
+};
+
+export function epochBody(changes: Partial<EpochBody> = {}): EpochBody {
+  return {
+    route: 'epoch',
+    note: 'aa01',
+    collateral: 'dd04',
+    attachments: [{ commitment: WORD, felts: ['1', '2', '3', '4', '5', '0', '0', '0'] }],
+    order,
+    releaseAt: START,
+    ...changes
+  };
+}
+
+/** Epoch with a list of answers. Without a list, the settings and the quote are good and an order call has no answer. */
+export class FakeEpoch implements EpochClient {
+  readonly calls: string[] = [];
+  readonly quotes: QuoteResult[] = [];
+  readonly nonces: (string | null)[] = [];
+  readonly submits: (SubmitOrderResult | Error)[] = [];
+  readonly sights: OrderSight[] = [];
+  current: EpochSettings | null = { allocatorId: ALLOCATOR, minReclaimBlocks: MIN_RECLAIM_BLOCKS };
+
+  async settings(): Promise<EpochSettings | null> {
+    this.calls.push('settings');
+    return this.current;
+  }
+
+  async quote(): Promise<QuoteResult> {
+    this.calls.push('quote');
+    return this.quotes.shift() ?? 'good';
+  }
+
+  async nonce(): Promise<string | null> {
+    this.calls.push('nonce');
+    return this.nonces.shift() ?? null;
+  }
+
+  async submit(_order: EpochOrder, noteId: string, nonce: string): Promise<SubmitOrderResult> {
+    this.calls.push(`submit ${noteId} ${nonce}`);
+    const next = this.submits.shift() ?? 'unknown';
+    if (next instanceof Error) throw next;
+    return next;
+  }
+
+  async look(_order: EpochOrder, noteId: string, nonce: string): Promise<OrderSight> {
+    this.calls.push(`look ${noteId} ${nonce}`);
+    return this.sights.shift() ?? 'unavailable';
+  }
+}
+
 type Try = (permit: SubmitPermit) => Promise<ReleaseResult>;
 
 /** A Releaser with a list of answers. It fails the test when a call has no answer. */
@@ -40,16 +131,25 @@ export class FakeReleaser implements ReleaserClient {
   readonly checks: (CheckResult | Error)[] = [];
   readonly looks: (NoteSight | Error)[] = [];
   valid: ValidateResult = 'valid';
+  allocatorId: string | undefined;
+  terms: CollateralTerms | undefined;
   onValidate = async (): Promise<void> => undefined;
 
-  async validate(): Promise<ValidateResult> {
+  async validate(_payload: unknown, allocatorId?: string): Promise<ValidateResult> {
     this.calls.push('validate');
+    this.allocatorId = allocatorId;
     await this.onValidate();
     return this.valid;
   }
 
-  async release(_payload: unknown, _submitBefore: number, permit: SubmitPermit): Promise<ReleaseResult> {
+  async release(
+    _payload: unknown,
+    _submitBefore: number,
+    permit: SubmitPermit,
+    terms?: CollateralTerms
+  ): Promise<ReleaseResult> {
     this.calls.push('release');
+    this.terms = terms;
     const next = this.tries.shift();
     if (next === undefined) throw new Error('No answer for this try');
     return next(permit);
@@ -94,6 +194,7 @@ export class World {
   keys: { current: string | undefined; previous: string | undefined } = { current: KEY_A, previous: undefined };
   alarmError: Error | null = null;
   readonly releaser = new FakeReleaser();
+  readonly epoch = new FakeEpoch();
   controller = this.restart();
 
   restart(): ReleaseController {
@@ -122,6 +223,7 @@ export class World {
       id: () => ID,
       store,
       releaser: () => this.releaser,
+      epoch: this.epoch,
       keys: () => this.keys,
       fundingDeadlineMs: FUNDING_DEADLINE_MS,
       now: () => this.now,
@@ -138,9 +240,14 @@ export class World {
     await this.controller.alarm();
   }
 
-  async scheduled(changes: Partial<ReleaseBody> = {}): Promise<void> {
-    await this.controller.put(body(changes));
+  async scheduled(changes: Partial<CircleBody> = {}): Promise<void> {
+    await this.store(body(changes));
+  }
+
+  async store(release: ReleaseBody): Promise<void> {
+    await this.controller.put(release);
     this.releaser.calls.length = 0;
+    this.epoch.calls.length = 0;
   }
 
   get status(): string {

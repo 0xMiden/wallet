@@ -4,6 +4,7 @@ import { SerialQueue } from './queue';
 import { takeQuota, type QuotaStore } from './quota';
 import type {
   CheckResult,
+  CollateralTerms,
   NoteSight,
   ReleasePayload,
   ReleaserClient,
@@ -30,9 +31,9 @@ export const MAX_WASM_BYTES = 80 * 1024 * 1024;
 
 /** The operations that use the Miden SDK. `Sdk` is one instance of the WebAssembly module. */
 export interface Operations<Sdk> {
-  validate(sdk: Sdk, payload: ReleasePayload): boolean;
+  validate(sdk: Sdk, payload: ReleasePayload, allocatorId?: string): boolean;
   /** Call `permit` immediately before the submit. After the answer true, the try counts as submitted. */
-  release(sdk: Sdk, payload: ReleasePayload, permit: SubmitPermit): Promise<ReleaseResult>;
+  release(sdk: Sdk, payload: ReleasePayload, permit: SubmitPermit, terms?: CollateralTerms): Promise<ReleaseResult>;
   check(sdk: Sdk, payload: ReleasePayload): Promise<CheckResult>;
   look(sdk: Sdk, payload: ReleasePayload): Promise<NoteSight>;
 }
@@ -65,10 +66,10 @@ export class ReleaserCore<Sdk> implements ReleaserClient {
   }
 
   /** A release calls this one time, before it is stored. Only a valid one counts for the limit of new releases. */
-  async validate(payload: ReleasePayload): Promise<ValidateResult> {
+  async validate(payload: ReleasePayload, allocatorId?: string): Promise<ValidateResult> {
     if (takeQuota(this.quota.read(), this.now()) === null) return 'busy';
     const result = await this.queue.run(
-      () => this.bounded(VALIDATE_LIMIT_MS, async sdk => this.operations.validate(sdk, payload)),
+      () => this.bounded(VALIDATE_LIMIT_MS, async sdk => this.operations.validate(sdk, payload, allocatorId)),
       { maxWaitMs: VALIDATE_WAIT_MS, urgent: true }
     );
     if (!result.started || result.value === null) return 'busy';
@@ -95,8 +96,13 @@ export class ReleaserCore<Sdk> implements ReleaserClient {
     return (result.started ? result.value : null) ?? 'unavailable';
   }
 
-  async release(payload: ReleasePayload, submitBefore: number, permit: SubmitPermit): Promise<ReleaseResult> {
-    const result = await this.queue.run(() => this.runRelease(payload, submitBefore, permit), {
+  async release(
+    payload: ReleasePayload,
+    submitBefore: number,
+    permit: SubmitPermit,
+    terms?: CollateralTerms
+  ): Promise<ReleaseResult> {
+    const result = await this.queue.run(() => this.runRelease(payload, submitBefore, permit, terms), {
       maxWaitMs: submitBefore - RELEASE_MIN_TIME_MS - this.now()
     });
     return result.started ? result.value : { kind: 'busy' };
@@ -105,7 +111,8 @@ export class ReleaserCore<Sdk> implements ReleaserClient {
   private async runRelease(
     payload: ReleasePayload,
     submitBefore: number,
-    permit: SubmitPermit
+    permit: SubmitPermit,
+    terms?: CollateralTerms
   ): Promise<ReleaseResult> {
     const submit: { closed: boolean; expirationBlock: number | null } = { closed: false, expirationBlock: null };
     const open: SubmitPermit = async expirationBlock => {
@@ -115,7 +122,7 @@ export class ReleaserCore<Sdk> implements ReleaserClient {
       submit.expirationBlock = expirationBlock;
       return true;
     };
-    const result = await this.bounded(RELEASE_LIMIT_MS, sdk => this.operations.release(sdk, payload, open));
+    const result = await this.bounded(RELEASE_LIMIT_MS, sdk => this.operations.release(sdk, payload, open, terms));
     // The operation can still run after its time limit. From here it cannot submit.
     submit.closed = true;
     if (result !== null) return result;

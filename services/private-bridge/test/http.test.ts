@@ -3,7 +3,7 @@
  */
 import { describe, expect, it, jest } from '@jest/globals';
 
-import { body, ID, KEY_A, WORD } from './harness';
+import { body, epochBody, ID, KEY_A, order, WORD } from './harness';
 import { MAX_BODY_BYTES } from '../src/http';
 import { handleRequest, type ReleaseClient } from '../src/index';
 import { fundingDeadlineOf, proverUrlOf } from '../src/local';
@@ -218,6 +218,40 @@ describe('the front Worker', () => {
     expect((await send('PUT', path, ' '.repeat(MAX_BODY_BYTES + 1))).status).toBe(413);
     expect(release.put).not.toHaveBeenCalled();
     expect((await send('PUT', path, { ...body(), releaseAt: Date.now() + HOURS_72 - 60_000 })).status).toBe(201);
+  });
+});
+
+describe('an Epoch body', () => {
+  it('goes to the release with its route and its order', async () => {
+    const { send, release } = setup();
+    expect((await send('PUT', path, epochBody())).status).toBe(201);
+    expect(release.put).toHaveBeenCalledWith(epochBody());
+  });
+
+  it('cannot have a wrong shape, and cannot mix the two routes', async () => {
+    const { send, release } = setup();
+    const { route, ...noRoute } = epochBody();
+    const [attachment] = epochBody().attachments;
+    const { collateral } = epochBody();
+    const wrong: unknown[] = [
+      noRoute,
+      { ...epochBody(), route: 'circle' },
+      { ...epochBody(), route: null },
+      { ...epochBody(), burn: 'bb02' },
+      { ...body(), route },
+      { ...body(), collateral },
+      { ...epochBody(), collateral: '0xdd' },
+      { ...epochBody(), collateral: undefined },
+      { ...epochBody(), attachments: [] },
+      { ...epochBody(), attachments: [attachment, attachment] },
+      { ...epochBody(), order: undefined },
+      { ...epochBody(), order: { ...order, nonce: '1' } },
+      { ...epochBody(), releaseAt: Date.now() + HOURS_72 + 60_000 }
+    ];
+    for (const value of wrong) {
+      expect(await send('PUT', path, value)).toMatchObject({ status: 400, answer: { error: 'invalid_request' } });
+    }
+    expect(release.put).not.toHaveBeenCalled();
   });
 });
 
