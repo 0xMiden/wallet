@@ -15311,6 +15311,21 @@
       }
     }
   },
+  "redPacketsProgressWithReclaimed": {
+    "message": "$claimed$ of $total$ claimed, $reclaimed$ reclaimed",
+    "englishSource": "(untranslated)",
+    "placeholders": {
+      "claimed": {
+        "content": "$1"
+      },
+      "total": {
+        "content": "$2"
+      },
+      "reclaimed": {
+        "content": "$3"
+      }
+    }
+  },
   "redPacketsQrHint": {
     "message": "Bread 또는 카메라로 스캔하여 받기",
     "englishSource": "Scan in Bread or any camera to claim"

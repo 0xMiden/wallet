@@ -69,6 +69,7 @@ import {
 } from 'lib/telemetry/transaction-failure';
 import { elapsedMsSince, operationOfType, stepOfStage } from 'lib/telemetry/transaction-operation';
 
+import { settleLandedClaimPacketConsume } from './claim-packet-settlement';
 import {
   CLAIM_VAULT_SHORTFALL_ERROR,
   formatTransactionErrorChain,
@@ -1838,6 +1839,7 @@ const verifyStuckTransactions = async (): Promise<number> => {
         });
         resolvedCount++;
         await adoptLandedConsume(tx.id);
+        await settleLandedClaimPacketConsume(tx.id);
       } catch (e) {
         // Deliberately not diagnosed as "no longer in progress": the throw is
         // also what a deleted row ('No transaction found to update') and a real

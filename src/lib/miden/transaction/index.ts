@@ -191,6 +191,7 @@ import {
   notesConsumedOutsideClient,
   removeClaimMadeElsewhere
 } from './claim-made-elsewhere';
+import { settleLandedClaimPacketConsume } from './claim-packet-settlement';
 import {
   completeBridgedSendTransaction,
   completeConsumeTransaction,
@@ -2182,6 +2183,7 @@ async function tryCompleteKilledConsume(transaction: Transaction, error: unknown
     completedAt: Math.floor(Date.now() / 1000) // seconds
   });
   await adoptLandedConsume(transaction.id);
+  await settleLandedClaimPacketConsume(transaction.id);
   return true;
 }
 
@@ -2490,7 +2492,10 @@ const settleLandedValueRow = async (txId: string, error: unknown, attemptId: str
   // only the private notes it owes.
   const written = await writeLandedCompleted(txId, error, attemptId);
   if (written) reportLandedTail(written, error);
-  if (tx.type === 'consume') await adoptLandedConsume(tx.id);
+  if (tx.type === 'consume') {
+    await adoptLandedConsume(tx.id);
+    await settleLandedClaimPacketConsume(tx.id);
+  }
 };
 
 const isOwnedNativeBridge = (transaction: ITransaction): boolean =>

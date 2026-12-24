@@ -11,7 +11,6 @@ import {
 } from 'lib/epoch/intent-key';
 import { getMessage } from 'lib/i18n/core';
 import { deleteEphemeralClaimSecret } from 'lib/miden/claim-links/ephemeral-secrets';
-import type { IConsumeClaimPacketLink } from 'lib/miden/claim-links/types';
 import { clearGuardianServiceFor, type GuardianAccountProvider } from 'lib/miden/front/guardian-manager';
 import { MultisigService } from 'lib/miden/guardian';
 import {
@@ -36,6 +35,11 @@ import { reportOperation } from 'lib/telemetry/report-operation';
 import { reportTransactionFailure } from 'lib/telemetry/transaction-failure';
 import { elapsedMsSince, operationOfType, stepOfStage } from 'lib/telemetry/transaction-operation';
 
+import {
+  claimPacketSlotsOf,
+  settleLandedClaimPacketConsume,
+  syncClaimPacketSlotRecords
+} from './claim-packet-settlement';
 import {
   applyVerifiedLanding,
   landedTransactionIdFields,
@@ -281,113 +285,12 @@ export const midenNameClaimLinksOf = (
   return [...byRegisterTxId.values()];
 };
 
-/**
- * Keeps Repo.claimPackets synchronized with active fallback or settled claim/reclaim slots so UI progress,
- * lucky-random amounts, and the post-restore one-claim-per-wallet guard never get stuck on abandoned slots.
- */
-export const syncClaimPacketSlotRecords = async (params: {
-  localTxId: string;
-  claimPacketSlots: readonly IConsumeClaimPacketLink[];
-  targetStatus: 'pending' | 'claimed' | 'reclaimed';
-  recordedTxId: string;
-  strict?: boolean;
-}): Promise<void> => {
-  const { localTxId, claimPacketSlots, targetStatus, recordedTxId, strict } = params;
-  if (claimPacketSlots.length === 0) return;
-  const syncSlots = async () => {
-    const firstSlot = claimPacketSlots[0]!;
-    const packet = await Repo.claimPackets.get(firstSlot.packId);
-    if (strict && !packet?.slots.some(slot => slot.status === 'pending' && slot.txId === localTxId)) {
-      throw new Error('The pending Red Packet claim changed before selecting a fallback');
-    }
-    if (!packet) return;
-
-    const now = Date.now();
-    const isClaimRole = packet.role === 'claimed';
-    const isReclaim = targetStatus === 'reclaimed';
-    const touchedNoteIds = new Set(claimPacketSlots.map(s => s.noteId.toLowerCase()));
-    const byNoteId = new Map(claimPacketSlots.map(s => [s.noteId.toLowerCase(), s] as const));
-
-    const retained = packet.slots.filter(
-      slot =>
-        !(
-          !isReclaim &&
-          isClaimRole &&
-          slot.status === 'pending' &&
-          slot.txId === localTxId &&
-          !touchedNoteIds.has(slot.noteId.toLowerCase())
-        )
-    );
-    const presentNoteIds = new Set(retained.map(s => s.noteId.toLowerCase()));
-    if (strict && !isClaimRole && !presentNoteIds.has(firstSlot.noteId.toLowerCase())) {
-      throw new Error('The fallback Red Packet slot is missing');
-    }
-    const updatedSlots = retained.map(slot => {
-      const matched = byNoteId.get(slot.noteId.toLowerCase());
-      if (!matched) return slot;
-      if (
-        strict &&
-        (slot.status === 'claimed' ||
-          slot.status === 'reclaimed' ||
-          (slot.status === 'pending' && slot.txId !== localTxId))
-      ) {
-        throw new Error('The fallback Red Packet slot already has a claim');
-      }
-      return {
-        ...slot,
-        ...(matched.nullifierHex && !slot.nullifier ? { nullifier: matched.nullifierHex } : {}),
-        ...(matched.amount ? { amount: matched.amount } : {}),
-        ...(matched.feeDustAmount !== undefined ? { feeDustAmount: matched.feeDustAmount } : {}),
-        status: targetStatus,
-        ...(targetStatus === 'pending' ? {} : { claimedAt: now }),
-        txId: recordedTxId
-      };
-    });
-
-    if (!isReclaim && isClaimRole) {
-      for (const link of claimPacketSlots) {
-        if (presentNoteIds.has(link.noteId.toLowerCase())) continue;
-        presentNoteIds.add(link.noteId.toLowerCase());
-        updatedSlots.push({
-          index: link.slotIndex,
-          noteId: link.noteId,
-          nullifier: link.nullifierHex ?? '',
-          serialHex: link.serialHex,
-          digestHex: link.digestHex,
-          tag: link.tag,
-          amount: link.amount,
-          ...(link.feeDustAmount !== undefined ? { feeDustAmount: link.feeDustAmount } : {}),
-          status: targetStatus,
-          ...(targetStatus === 'pending' ? {} : { claimedAt: now }),
-          txId: recordedTxId
-        });
-      }
-    }
-
-    await Repo.claimPackets.put({
-      ...packet,
-      updatedAt: now,
-      ...(!isReclaim && isClaimRole
-        ? {
-            claimedSlotIndex: firstSlot.slotIndex,
-            totalAmount: firstSlot.amount
-          }
-        : {}),
-      slots: updatedSlots
-    });
-  };
-  try {
-    await Repo.db.transaction('rw', Repo.claimPackets, syncSlots);
-  } catch (error) {
-    if (strict) throw error;
-    // Non-fatal UI sync update
-  }
-};
+export { settleLandedClaimPacketConsume, syncClaimPacketSlotRecords };
 
 export const completeConsumeTransaction = async (id: string, result: TransactionResult) => {
   // The tail's read when it ran, else one now; each part rethrows in the step where it always surfaced.
   const read = consumeCompletionRead(id, result);
-  const { bytes, sender, transactionId, faucetId, assetTotals, amount, uniformNoteType, fees } =
+  const { bytes, consumedNoteIds, sender, transactionId, faucetId, assetTotals, amount, uniformNoteType, fees } =
     await withCompletionStep('result_read', async () => keptOrThrow(read));
 
   const dbTransaction = await withCompletionStep('row_read', () => Repo.transactions.where({ id }).first());
@@ -398,21 +301,17 @@ export const completeConsumeTransaction = async (id: string, result: Transaction
   const midenNameClaims = midenNameClaimLinksOf(nameClaimInputs);
   let displayMessage = reclaimed ? 'Reclaimed' : 'Received';
   if (midenNameClaims.length > 0) displayMessage = 'Name received';
-  const claimPacketSlots: IConsumeClaimPacketLink[] | undefined =
-    dbTransaction?.type === 'consume'
-      ? ((dbTransaction.extraInputs?.claimPacketReclaimSlots as IConsumeClaimPacketLink[] | undefined) ??
-        (dbTransaction.extraInputs?.claimPacketClaim
-          ? [dbTransaction.extraInputs.claimPacketClaim as IConsumeClaimPacketLink]
-          : undefined))
-      : undefined;
+  const claimPacketSlots = claimPacketSlotsOf(dbTransaction);
   const packetReclaim = Boolean(claimPacketSlots?.length && claimPacketSlots.every(slot => slot.isReclaim === true));
   if (claimPacketSlots?.length) {
     displayMessage = packetReclaim ? 'Red Packet reclaimed' : 'Red Packet claimed';
   }
   const secondaryAccountId = reclaimed ? undefined : sender;
   const { resultBytes, deliveries } = await withCompletionStep('result_serialize', async () => keptOrThrow(bytes));
+  const deliveryNoteIds = keptValue(deliveries)?.map(note => note.id.toLowerCase());
+  const executedNoteIds = consumedNoteIds?.length ? consumedNoteIds : deliveryNoteIds;
   const landedNoteIds = packetReclaim
-    ? new Set(keptValue(deliveries)?.map(note => note.id.toLowerCase()) ?? [])
+    ? new Set(executedNoteIds ?? (claimPacketSlots?.length === 1 ? [claimPacketSlots[0]!.noteId.toLowerCase()] : []))
     : undefined;
   const settledPacketSlots = landedNoteIds
     ? claimPacketSlots?.filter(slot => landedNoteIds.has(slot.noteId.toLowerCase()))

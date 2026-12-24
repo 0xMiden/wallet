@@ -4,7 +4,7 @@ import { peekEphemeralClaimSecret, setEphemeralClaimSecret } from 'lib/miden/cla
 import { type ITransaction, ITransactionStatus } from 'lib/miden/db/types';
 import * as Repo from 'lib/miden/repo';
 
-import { completeConsumeTransaction } from './complete';
+import { completeConsumeTransaction, settleLandedClaimPacketConsume } from './complete';
 import { isOpenRecoveredOrder } from '../swap/recovered-order';
 
 jest.mock('../activity/bridge-in', () => ({
@@ -319,6 +319,125 @@ it('stamps only executed inputs when completing a partial Red Packet reclaim', a
       claimPacketReclaimSettlement: { packId, noteIds: [consumedNoteId] }
     }
   });
+});
+
+it('settleLandedClaimPacketConsume syncs single-slot reclaims, existing settlements, and recipient claims without misattributing multi-slot reclaims', async () => {
+  await Repo.claimPackets.clear();
+  const makeLink = (packId: string, noteId: string, isReclaim: boolean, slotIndex = 0) => ({
+    packId,
+    slotIndex,
+    noteId,
+    faucetId: 'offer',
+    amount: '70',
+    senderAccountId: 'account',
+    serialHex: '0x01',
+    digestHex: '0x02',
+    tag: slotIndex + 1,
+    createdAtBlock: 1,
+    reclaimHeight: 100,
+    isReclaim
+  });
+  const makePacket = (packId: string, role: 'sent' | 'claimed', noteIds: string[]) => ({
+    packId,
+    role,
+    mode: 'group' as const,
+    network: 'testnet' as const,
+    senderAccountId: 'account',
+    faucetId: 'offer',
+    totalAmount: '140',
+    slotCount: noteIds.length,
+    createdAtBlock: 1,
+    reclaimHeight: 100,
+    createdAt: 1,
+    updatedAt: 1,
+    slots: noteIds.map((noteId, index) => ({
+      index,
+      noteId,
+      nullifier: `0xnull${index}`,
+      serialHex: '0x01',
+      digestHex: '0x02',
+      tag: index + 1,
+      amount: '70',
+      status: role === 'sent' ? ('expired' as const) : ('pending' as const)
+    }))
+  });
+
+  // 1. Single-slot reclaim without claimPacketReclaimSettlement stamps settlement (preserving extraInputs) & syncs reclaimed
+  await Repo.claimPackets.put(makePacket('pack-s1', 'sent', ['0xs1']));
+  await Repo.transactions.put({
+    id: 'tx-s1',
+    transactionId: 'chain-s1',
+    type: 'consume',
+    accountId: 'account',
+    status: ITransactionStatus.Completed,
+    displayIcon: 'RECEIVE',
+    initiatedAt: 1,
+    extraInputs: { claimPacketClaim: makeLink('pack-s1', '0xs1', true), preservedFlag: true }
+  } as ITransaction);
+  setEphemeralClaimSecret('tx-s1', new Uint8Array(32).fill(1));
+  await settleLandedClaimPacketConsume('tx-s1');
+  expect(peekEphemeralClaimSecret('tx-s1')).toBeUndefined();
+  expect((await Repo.claimPackets.get('pack-s1'))?.slots[0]).toMatchObject({ status: 'reclaimed', txId: 'chain-s1' });
+  expect((await Repo.transactions.get('tx-s1'))?.extraInputs).toMatchObject({
+    preservedFlag: true,
+    claimPacketReclaimSettlement: { packId: 'pack-s1', noteIds: ['0xs1'] }
+  });
+
+  // 2. Existing claimPacketReclaimSettlement syncs only those exact note IDs
+  await Repo.claimPackets.put(makePacket('pack-settled', 'sent', ['0xkeep', '0xreclaimed']));
+  await Repo.transactions.put({
+    id: 'tx-settled',
+    transactionId: 'chain-settled',
+    type: 'consume',
+    accountId: 'account',
+    status: ITransactionStatus.Completed,
+    displayIcon: 'RECEIVE',
+    initiatedAt: 1,
+    extraInputs: {
+      claimPacketReclaimSlots: [
+        makeLink('pack-settled', '0xkeep', true, 0),
+        makeLink('pack-settled', '0xreclaimed', true, 1)
+      ],
+      claimPacketReclaimSettlement: { packId: 'pack-settled', noteIds: ['0xreclaimed'] }
+    }
+  } as ITransaction);
+  await settleLandedClaimPacketConsume('tx-settled');
+  expect((await Repo.claimPackets.get('pack-settled'))?.slots.map(s => s.status)).toEqual(['expired', 'reclaimed']);
+
+  // 3. Multi-slot reclaim without claimPacketReclaimSettlement does not blindly mark slots reclaimed
+  await Repo.claimPackets.put(makePacket('pack-multi', 'sent', ['0xm0', '0xm1']));
+  await Repo.transactions.put({
+    id: 'tx-multi',
+    transactionId: 'chain-multi',
+    type: 'consume',
+    accountId: 'account',
+    status: ITransactionStatus.Completed,
+    displayIcon: 'RECEIVE',
+    initiatedAt: 1,
+    extraInputs: {
+      claimPacketReclaimSlots: [makeLink('pack-multi', '0xm0', true, 0), makeLink('pack-multi', '0xm1', true, 1)]
+    }
+  } as ITransaction);
+  await settleLandedClaimPacketConsume('tx-multi');
+  expect((await Repo.claimPackets.get('pack-multi'))?.slots.map(s => s.status)).toEqual(['expired', 'expired']);
+  expect((await Repo.transactions.get('tx-multi'))?.extraInputs?.claimPacketReclaimSettlement).toBeUndefined();
+
+  // 4. Recipient claim syncs claimed and purges ephemeral secret
+  await Repo.claimPackets.put(makePacket('pack-rc', 'claimed', ['0xrc0']));
+  await Repo.transactions.put({
+    id: 'tx-rc',
+    transactionId: 'chain-rc',
+    type: 'consume',
+    accountId: 'account',
+    status: ITransactionStatus.Completed,
+    displayIcon: 'RECEIVE',
+    initiatedAt: 1,
+    extraInputs: { claimPacketClaim: makeLink('pack-rc', '0xrc0', false) }
+  } as ITransaction);
+  setEphemeralClaimSecret('tx-rc', new Uint8Array(32).fill(2));
+  await settleLandedClaimPacketConsume('tx-rc');
+  expect(peekEphemeralClaimSecret('tx-rc')).toBeUndefined();
+  expect((await Repo.claimPackets.get('pack-rc'))?.slots[0]).toMatchObject({ status: 'claimed', txId: 'chain-rc' });
 });
 
 it('upserts settled fallback slot 1 as claimed while removing superseded pending slot 0 and survives backup/import', async () => {

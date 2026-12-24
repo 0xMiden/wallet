@@ -96,7 +96,9 @@ export async function reconcileStoredClaimPackets(): Promise<IClaimPacketRecord[
     let nextSlots: IClaimPacketSlotRecord[] = packet.slots;
 
     if (packet.role === 'sent' && packet.txId) {
-      const txRow = await Repo.transactions.where({ id: packet.txId }).first();
+      const txRow =
+        (await Repo.transactions.where({ id: packet.txId }).first()) ??
+        (await Repo.transactions.where({ transactionId: packet.txId }).first());
       if (txRow?.status === ITransactionStatus.Completed && packet.slots.some(s => s.status === 'pending')) {
         nextSlots = nextSlots.map(s => (s.status === 'pending' ? { ...s, status: 'unclaimed' } : s));
       } else if (
@@ -116,20 +118,31 @@ export async function reconcileStoredClaimPackets(): Promise<IClaimPacketRecord[
     ) {
       reclaimTxs ??= await Repo.transactions
         .where({ type: 'consume' })
-        .filter(
-          row =>
-            row.status === ITransactionStatus.Completed && row.extraInputs?.claimPacketReclaimSettlement !== undefined
-        )
+        .filter(row => {
+          if (row.status !== ITransactionStatus.Completed) return false;
+          if (row.extraInputs?.claimPacketReclaimSettlement !== undefined) return true;
+          const reclaimSlots = row.extraInputs?.claimPacketReclaimSlots;
+          if (reclaimSlots?.length === 1 && reclaimSlots[0]?.isReclaim === true) return true;
+          return !reclaimSlots?.length && row.extraInputs?.claimPacketClaim?.isReclaim === true;
+        })
         .toArray();
       for (const tx of reclaimTxs) {
         const settlement: IConsumeClaimPacketExtraInputs['claimPacketReclaimSettlement'] =
           tx.extraInputs?.claimPacketReclaimSettlement;
-        if (settlement?.packId !== packet.packId) continue;
-        for (const noteId of settlement.noteIds) {
-          reclaims.set(noteId.toLowerCase(), {
-            txId: tx.transactionId ?? tx.id,
-            claimedAt: tx.completedAt === undefined ? Date.now() : tx.completedAt * 1000
-          });
+        const recordedTxId = tx.transactionId ?? tx.id;
+        const claimedAt = tx.completedAt === undefined ? Date.now() : tx.completedAt * 1000;
+        if (settlement) {
+          if (settlement.packId !== packet.packId) continue;
+          for (const noteId of settlement.noteIds) {
+            reclaims.set(noteId.toLowerCase(), { txId: recordedTxId, claimedAt });
+          }
+          continue;
+        }
+        const singleSlot = tx.extraInputs?.claimPacketReclaimSlots?.length
+          ? tx.extraInputs.claimPacketReclaimSlots[0]
+          : tx.extraInputs?.claimPacketClaim;
+        if (singleSlot?.isReclaim === true && singleSlot.packId === packet.packId) {
+          reclaims.set(singleSlot.noteId.toLowerCase(), { txId: recordedTxId, claimedAt });
         }
       }
     }
@@ -188,6 +201,32 @@ async function persistClaimPacketSlots(
   });
 }
 
+export async function markClaimPacketSlotsObservedSpent(
+  packId: string,
+  spentNoteIds: readonly string[]
+): Promise<void> {
+  if (spentNoteIds.length === 0) return;
+  const spentSet = new Set(spentNoteIds.map(noteId => noteId.toLowerCase()));
+  const now = Date.now();
+  await Repo.db.transaction('rw', Repo.claimPackets, async () => {
+    const latest = await Repo.claimPackets.get(packId);
+    if (!latest) return;
+    let changed = false;
+    const slots = latest.slots.map(slot => {
+      if (
+        !spentSet.has(slot.noteId.toLowerCase()) ||
+        (slot.status !== 'pending' && slot.status !== 'unclaimed' && slot.status !== 'expired')
+      ) {
+        return slot;
+      }
+      changed = true;
+      return { ...slot, status: 'claimed' as const, claimedAt: now, txId: undefined };
+    });
+    if (!changed) return;
+    await Repo.claimPackets.put({ ...latest, slots, updatedAt: now });
+  });
+}
+
 export async function syncClaimPacketStatuses(options?: {
   network?: ClaimPacketNetwork;
   lookupSpentNullifiers?: ClaimHistorySpentLookup;
@@ -206,7 +245,13 @@ export async function syncClaimPacketStatuses(options?: {
       .filter(packet => packet.network === network)
       .flatMap(packet =>
         packet.slots
-          .filter(slot => slot.status === 'unclaimed' || slot.status === 'expired')
+          .filter(
+            slot =>
+              Boolean(slot.nullifier) &&
+              (slot.status === 'unclaimed' ||
+                slot.status === 'expired' ||
+                (packet.role === 'sent' && slot.status === 'pending'))
+          )
           .map(slot => ({ slot, createdAtBlock: packet.createdAtBlock }))
       );
     for (let i = 0; i < activeSlots.length; i += HISTORY_RPC_BATCH_SIZE) {

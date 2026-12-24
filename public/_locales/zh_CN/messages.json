@@ -15311,6 +15311,21 @@
       }
     }
   },
+  "redPacketsProgressWithReclaimed": {
+    "message": "$claimed$ of $total$ claimed, $reclaimed$ reclaimed",
+    "englishSource": "(untranslated)",
+    "placeholders": {
+      "claimed": {
+        "content": "$1"
+      },
+      "total": {
+        "content": "$2"
+      },
+      "reclaimed": {
+        "content": "$3"
+      }
+    }
+  },
   "redPacketsQrHint": {
     "message": "在 Bread 或任意相机中扫码领取",
     "englishSource": "Scan in Bread or any camera to claim"

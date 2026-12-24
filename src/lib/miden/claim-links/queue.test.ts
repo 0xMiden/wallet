@@ -854,6 +854,73 @@ describe('claim-links queue orchestration', () => {
     expect(getIntercom()).toBeDefined();
   });
 
+  it('reconciles stored packet state before selecting reclaim candidates so stale UI packets throw spent', async () => {
+    const stalePacket = CREATED_WIRE_RESULT.packetRecord;
+    await Repo.claimPackets.put(stalePacket);
+    await Repo.transactions.add({
+      id: 'tx-already-reclaimed',
+      transactionId: 'chain-already-reclaimed',
+      type: 'consume',
+      accountId: SENDER,
+      status: ITransactionStatus.Completed,
+      displayIcon: 'RECEIVE',
+      initiatedAt: 1,
+      completedAt: 10,
+      extraInputs: {
+        claimPacketReclaimSettlement: {
+          packId: stalePacket.packId,
+          noteIds: ['0xnote0', '0xnote1']
+        }
+      }
+    });
+
+    await expect(
+      queueReclaimRedPacketTransaction({
+        accountId: SENDER,
+        packet: stalePacket,
+        currentBlockHeight: 200
+      })
+    ).rejects.toThrow(ClaimPacketSpentError);
+    expect(await Repo.transactions.count()).toBe(1);
+    expect((await Repo.claimPackets.get(stalePacket.packId))?.slots.map(s => s.status)).toEqual([
+      'reclaimed',
+      'reclaimed'
+    ]);
+  });
+
+  it('persists RPC-observed spent slots before throwing spent or queuing remaining reclaim candidates', async () => {
+    const packet = CREATED_WIRE_RESULT.packetRecord;
+    await Repo.claimPackets.put(packet);
+    jest.mocked(checkPacketSlotStatuses).mockResolvedValueOnce(
+      new Map([
+        ['0xnote0', { noteId: '0xnote0', nullifierHex: '0xnull0', isCommitted: true, isSpent: true }],
+        ['0xnote1', { noteId: '0xnote1', nullifierHex: '0xnull1', isCommitted: true, isSpent: false }]
+      ])
+    );
+
+    const partial = await queueReclaimRedPacketTransaction({
+      accountId: SENDER,
+      packet,
+      currentBlockHeight: 200
+    });
+    expect(partial.noteIds).toEqual(['0xnote1']);
+    expect((await Repo.claimPackets.get(packet.packId))?.slots.map(s => s.status)).toEqual(['claimed', 'pending']);
+
+    jest
+      .mocked(checkPacketSlotStatuses)
+      .mockResolvedValueOnce(
+        new Map([['0xnote1', { noteId: '0xnote1', nullifierHex: '0xnull1', isCommitted: true, isSpent: true }]])
+      );
+    await expect(
+      queueReclaimRedPacketTransaction({
+        accountId: SENDER,
+        packet,
+        currentBlockHeight: 200
+      })
+    ).rejects.toThrow(ClaimPacketSpentError);
+    expect((await Repo.claimPackets.get(packet.packId))?.slots.map(s => s.status)).toEqual(['claimed', 'claimed']);
+  });
+
   it('handles explicit createdAtBlock, feeDust metadata, mainnet, spent RPC slots, and invalid endpoints', async () => {
     mockGetRpcEndpoint.mockImplementation(() => {
       throw new Error('no endpoint');

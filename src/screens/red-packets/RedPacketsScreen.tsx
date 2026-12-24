@@ -29,6 +29,7 @@ import { unstageIMessagePacket } from 'lib/miden/claim-links/share';
 import { createClaimHistorySpentLookup, listClaimablePacketSlotIndices } from 'lib/miden/claim-links/transport';
 import type { ClaimPacketNetwork, IClaimPacketRecord, IClaimPacketSlotRecord } from 'lib/miden/claim-links/types';
 import { useAllTokensBaseMetadata, useNetwork } from 'lib/miden/front';
+import * as Repo from 'lib/miden/repo';
 import { WalletMessageType } from 'lib/shared/types';
 import { getIntercom } from 'lib/store';
 import type { UserErrorId } from 'lib/telemetry/user-visible-error';
@@ -88,8 +89,10 @@ export const RedPacketsScreen: FC = () => {
   const activeNetwork = useRef(network);
   activeNetwork.current = network;
   const refreshActive = useRef(false);
+  const refreshQueued = useRef(false);
   const refreshInFlight = useRef<{ id: symbol; network?: ClaimPacketNetwork; request: Promise<void> }>();
   const unstagedPacketIds = useRef(new Set<string>());
+  const prevPendingReclaimIds = useRef(new Set<string>());
   const [packets, setPackets] = useState<IClaimPacketRecord[]>([]);
   const [knownHeight, setKnownHeight] = useState<{ network: ClaimPacketNetwork; block: number }>();
   const currentBlock = knownHeight?.network === network ? (knownHeight?.block ?? 0) : 0;
@@ -111,7 +114,10 @@ export const RedPacketsScreen: FC = () => {
   const refreshPackets = useCallback(() => {
     if (!refreshActive.current || activeNetwork.current !== network) return Promise.resolve();
     const current = refreshInFlight.current;
-    if (current && current.network === network) return current.request;
+    if (current && current.network === network) {
+      refreshQueued.current = true;
+      return current.request;
+    }
 
     const id = Symbol();
     const isCurrent = () => refreshInFlight.current?.id === id && activeNetwork.current === network;
@@ -164,7 +170,15 @@ export const RedPacketsScreen: FC = () => {
         }
       } finally {
         if (isCurrent()) setLoading(false);
-        if (refreshInFlight.current?.id === id) refreshInFlight.current = undefined;
+        if (refreshInFlight.current?.id === id) {
+          refreshInFlight.current = undefined;
+          if (refreshQueued.current) {
+            refreshQueued.current = false;
+            if (refreshActive.current && activeNetwork.current === network) {
+              void refreshPackets();
+            }
+          }
+        }
       }
     })();
     refreshInFlight.current = { id, network, request };
@@ -183,6 +197,7 @@ export const RedPacketsScreen: FC = () => {
     document.addEventListener('visibilitychange', refreshVisible);
     return () => {
       refreshActive.current = false;
+      refreshQueued.current = false;
       if (refreshInFlight.current?.network === network) refreshInFlight.current = undefined;
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', refreshVisible);
@@ -197,6 +212,29 @@ export const RedPacketsScreen: FC = () => {
       }),
     []
   );
+
+  useEffect(
+    () =>
+      subscribeToLiveQuery(() => Repo.claimPackets.orderBy('createdAt').reverse().toArray(), {
+        next: stored => {
+          setPackets(stored);
+          if (stored.length > 0) setLoading(false);
+        },
+        error: () => console.warn('[RedPacketsScreen] Could not read stored Red Packets')
+      }),
+    []
+  );
+
+  useEffect(() => {
+    const prev = prevPendingReclaimIds.current;
+    prevPendingReclaimIds.current = pendingReclaimIds;
+    for (const packId of prev) {
+      if (!pendingReclaimIds.has(packId)) {
+        void refreshPackets();
+        break;
+      }
+    }
+  }, [pendingReclaimIds, refreshPackets]);
 
   const handleSharePacket = async (packet: IClaimPacketRecord) => {
     if (sharingPacket.current || packet.network !== activeNetwork.current) return;
@@ -261,6 +299,7 @@ export const RedPacketsScreen: FC = () => {
         id: 'redPacketsReclaimFailed',
         message: redactClaimUrl(error instanceof Error ? error.message : t('redPacketsReclaimFailed'))
       });
+      void refreshPackets();
     } finally {
       setReclaimingId(null);
     }
@@ -391,13 +430,22 @@ export const RedPacketsScreen: FC = () => {
               reclaimMatchesNetwork && hasRemaining && packet.reclaimHeight > 0 && currentBlock >= packet.reclaimHeight;
             const isReclaimLocked =
               reclaimMatchesNetwork && hasRemaining && packet.reclaimHeight > 0 && currentBlock < packet.reclaimHeight;
+            const allReclaimed = packet.role === 'sent' && summary.total > 0 && summary.reclaimed === summary.total;
             const subtitle = claimPending
               ? t('pending')
               : packet.role === 'claimed'
                 ? t('received')
                 : summary.pending > 0
                   ? t('pending')
-                  : t('redPacketsProgressSummary', { claimed: summary.claimed, total: summary.total });
+                  : allReclaimed
+                    ? t('reclaimed')
+                    : summary.reclaimed > 0
+                      ? t('redPacketsProgressWithReclaimed', {
+                          claimed: summary.claimed,
+                          total: summary.total,
+                          reclaimed: summary.reclaimed
+                        })
+                      : t('redPacketsProgressSummary', { claimed: summary.claimed, total: summary.total });
             const statusTone = packetStatusTone(
               canReclaim,
               claimPending || summary.pending > 0,
@@ -439,7 +487,7 @@ export const RedPacketsScreen: FC = () => {
                   </div>
                 </div>
 
-                {packet.role === 'sent' && !claimPending && summary.total > 0 && (
+                {packet.role === 'sent' && !claimPending && summary.total > 0 && !allReclaimed && (
                   <ProgressMeter
                     value={summary.claimed}
                     max={summary.total}

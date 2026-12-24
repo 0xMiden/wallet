@@ -30,6 +30,7 @@ import {
 import { type BuiltCreateRedPacketResult, selectCandidateSlotOrder, toClaimPacketBackupHeader } from './lifecycle';
 import { MAX_RED_PACKET_SLOTS } from './note-script-roots';
 import { sanitizeClaimMemo } from './payload';
+import { markClaimPacketSlotsObservedSpent, reconcileStoredClaimPackets } from './recovery';
 import {
   checkPacketSlotStatuses,
   type ReconstructedPacketSlot,
@@ -616,7 +617,13 @@ export async function queueReclaimRedPacketTransaction(params: {
     throw new ClaimPacketPayloadError('Red Packet is not eligible for sender reclaim yet');
   }
 
-  const candidates = packet.slots
+  await reconcileStoredClaimPackets();
+  const activePacket = (await Repo.claimPackets.get(packet.packId)) ?? packet;
+  if (activePacket.reclaimHeight <= 0 || currentBlockHeight < activePacket.reclaimHeight) {
+    throw new ClaimPacketPayloadError('Red Packet is not eligible for sender reclaim yet');
+  }
+
+  const candidates = activePacket.slots
     .filter(s => s.status === 'unclaimed' || s.status === 'expired' || s.status === 'pending')
     .slice(0, MAX_RED_PACKET_SLOTS);
 
@@ -628,11 +635,18 @@ export async function queueReclaimRedPacketTransaction(params: {
     rpcClient
       ? checkPacketSlotStatuses({
           slots: candidates.map(s => ({ noteId: s.noteId, nullifierHex: s.nullifier })),
-          createdAtBlock: packet.createdAtBlock,
+          createdAtBlock: activePacket.createdAtBlock,
           rpcClient
         })
       : Promise.resolve(undefined)
   );
+  const spentNoteIds =
+    liveStatuses && liveStatuses.size > 0
+      ? candidates.filter(s => liveStatuses.get(s.noteId.toLowerCase())?.isSpent === true).map(s => s.noteId)
+      : [];
+  if (spentNoteIds.length > 0) {
+    await markClaimPacketSlotsObservedSpent(activePacket.packId, spentNoteIds);
+  }
   const eligible =
     liveStatuses && liveStatuses.size > 0
       ? candidates.filter(s => !liveStatuses.get(s.noteId.toLowerCase())?.isSpent)
@@ -643,20 +657,20 @@ export async function queueReclaimRedPacketTransaction(params: {
   }
 
   const reclaimLinks: IConsumeClaimPacketLink[] = eligible.map(slot => ({
-    packId: packet.packId,
+    packId: activePacket.packId,
     slotIndex: slot.index,
     noteId: slot.noteId,
-    faucetId: packet.faucetId,
+    faucetId: activePacket.faucetId,
     amount: slot.amount,
-    ...(packet.feeDustFaucetId && slot.feeDustAmount
-      ? { feeDustFaucetId: packet.feeDustFaucetId, feeDustAmount: slot.feeDustAmount }
+    ...(activePacket.feeDustFaucetId && slot.feeDustAmount
+      ? { feeDustFaucetId: activePacket.feeDustFaucetId, feeDustAmount: slot.feeDustAmount }
       : {}),
-    senderAccountId: packet.senderAccountId,
+    senderAccountId: activePacket.senderAccountId,
     serialHex: slot.serialHex,
     digestHex: slot.digestHex,
     tag: slot.tag,
-    createdAtBlock: packet.createdAtBlock,
-    reclaimHeight: packet.reclaimHeight,
+    createdAtBlock: activePacket.createdAtBlock,
+    reclaimHeight: activePacket.reclaimHeight,
     isReclaim: true
   }));
 
@@ -664,9 +678,9 @@ export async function queueReclaimRedPacketTransaction(params: {
     params.accountId,
     eligible.map(slot => ({
       id: slot.noteId,
-      faucetId: packet.faucetId,
+      faucetId: activePacket.faucetId,
       amount: slot.amount,
-      senderAddress: packet.senderAccountId,
+      senderAddress: activePacket.senderAccountId,
       isBeingClaimed: true,
       type: NoteTypeEnum.Private
     })),
@@ -680,7 +694,7 @@ export async function queueReclaimRedPacketTransaction(params: {
 
   const existing = await Repo.db.transaction('rw', Repo.transactions, async () => {
     const pending = await pendingRedPacketReclaims()
-      .filter(row => row.accountId === params.accountId && reclaimPacketId(row) === packet.packId)
+      .filter(row => row.accountId === params.accountId && reclaimPacketId(row) === activePacket.packId)
       .first();
     if (!pending) await Repo.transactions.add(tx);
     return pending;

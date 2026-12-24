@@ -119,7 +119,17 @@ it.each<[string, NoteType, Record<string, unknown>, string[]]>([
     NoteType.Public,
     {},
     [
-      ...['executedTransaction', 'inputNotes', 'inputNote', 'sender', 'inputNote', 'inputNote', 'noteType', 'toHex'],
+      ...[
+        'executedTransaction',
+        'inputNotes',
+        'inputNote',
+        'sender',
+        'inputNote',
+        'noteId',
+        'inputNote',
+        'noteType',
+        'toHex'
+      ],
       ...['executedTransaction', 'outputNotes', 'serialize', 'inputNote', 'noteId', 'sender']
     ]
   ],
@@ -228,14 +238,19 @@ describe("a consume's read", () => {
     });
   });
 
-  it('reads no deliveries once its bytes failed, and keeps the fields it read', () => {
+  it('reads no deliveries once its bytes failed, and keeps the fields it read including consumedNoteIds', () => {
     const failure = new Error('serialize failed');
     const { result, reads } = recordingResult(NoteType.Public, { throws: { serialize: failure } });
 
     const read = keptOrThrow(consumeCompletionRead('row-consume-bytes', result));
 
     expect(reads.slice(reads.indexOf('serialize'))).toEqual(['serialize']);
-    expect(read).toMatchObject({ sender: 'sender', transactionId: 'landed-id', amount: 5n });
+    expect(read).toMatchObject({
+      sender: 'sender',
+      transactionId: 'landed-id',
+      amount: 5n,
+      consumedNoteIds: ['user-note']
+    });
     expect(read.bytes).toEqual({ error: failure });
   });
 });

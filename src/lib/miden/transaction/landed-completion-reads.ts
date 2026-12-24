@@ -330,8 +330,18 @@ const readConsumeResult = (result: TransactionResult, landing: string) => {
   // completed row recomputes it here against the executed transaction and stays
   // consistent with `amount` (which is this list's `faucetId` entry).
   const totalsByFaucet = new Map<string, bigint>();
+  let consumedNoteIds: string[] | undefined = [];
   for (const inputNote of inputNotes) {
-    for (const noteAsset of inputNote.note().assets().fungibleAssets()) {
+    const executed = inputNote.note();
+    if (consumedNoteIds !== undefined) {
+      try {
+        consumedNoteIds.push(executed.id().toString().toLowerCase());
+      } catch (error) {
+        retireLandedTrap(error, landing, result);
+        consumedNoteIds = undefined;
+      }
+    }
+    for (const noteAsset of executed.assets().fungibleAssets()) {
       const assetFaucetId = getBech32AddressFromAccountId(noteAsset.faucetId());
       totalsByFaucet.set(assetFaucetId, (totalsByFaucet.get(assetFaucetId) ?? 0n) + noteAsset.amount());
     }
@@ -346,6 +356,7 @@ const readConsumeResult = (result: TransactionResult, landing: string) => {
   const firstNoteType = noteTypes[0];
   return {
     inputNotes,
+    consumedNoteIds,
     sender,
     transactionId: executedTransaction.id().toHex(),
     faucetId,
