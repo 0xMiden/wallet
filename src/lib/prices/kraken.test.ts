@@ -314,22 +314,23 @@ it.each([
 
 it('uses one bulk ticker for large lists and prices only the requested pairs', async () => {
   const markets = new Map(Array.from({ length: 60 }, (_, i) => [`A${i}`, `A${i}USD`]));
+  const beforeVersion = engine.krakenMarketCatalogVersion();
+  // An empty bulk response while no cooldown is active must not invalidate the catalog.
+  http.get.mockResolvedValueOnce({ data: { error: [], result: {} } });
+  await engine.fetchKrakenPrices(markets);
+  expect(engine.krakenMarketCatalogVersion()).toBe(beforeVersion);
+
+  await jest.advanceTimersByTimeAsync(1000);
   http.get
     .mockResolvedValueOnce({ data: { error: [], result: { A59USD: { c: ['2'] }, EXTRAUSD: { c: ['8'] } } } })
     .mockResolvedValueOnce(history('A59USD'));
-  const beforeVersion = engine.krakenMarketCatalogVersion();
   const prices = await engine.fetchKrakenPrices(markets);
   expect(Object.keys(prices)).toEqual(['A59']);
-  expect(http.get.mock.calls[0]?.[1]?.params).toEqual({});
-  expect(http.get).toHaveBeenCalledTimes(2);
+  expect(http.get.mock.calls[1]?.[1]?.params).toEqual({});
+  expect(http.get).toHaveBeenCalledTimes(3);
   // First non-empty bulk omission invalidates once; repeated omissions within 5 minutes do not.
   const firstInvalidated = engine.krakenMarketCatalogVersion();
   expect(firstInvalidated).toBeGreaterThan(beforeVersion);
-
-  await jest.advanceTimersByTimeAsync(1000);
-  http.get.mockResolvedValueOnce({ data: { error: [], result: {} } });
-  await engine.fetchKrakenPrices(markets);
-  expect(engine.krakenMarketCatalogVersion()).toBe(firstInvalidated);
 
   await jest.advanceTimersByTimeAsync(1000);
   http.get.mockResolvedValueOnce({ data: { error: [], result: { A59USD: { c: ['2'] } } } });
