@@ -14,20 +14,20 @@ import {
   type FoldedInput,
   foldVariants,
   isTypedReply,
-  needsSelection,
+  needsSelectionFolded,
   type HelpCard,
   matchTopicButton,
   patchNeedsHelp,
   selectCards,
   selectorPick,
   SELECT_SCHEMA,
-  actsAloneCards,
+  actsAloneCardsFolded,
   bareActionIntent,
   isLedgerProblemFolded,
   isQuestionOrProblemFolded,
   isUnsupportedFolded,
   statedPeriodFolded,
-  takeBackCards,
+  takeBackCardsFolded,
   UNKNOWN,
   verifyAnswerVerdict
 } from './help';
@@ -769,6 +769,8 @@ async function handleCompile(
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), COMMAND_AI_TIMEOUT_MS);
   const remainingMs = () => COMMAND_AI_TIMEOUT_MS - (now() - started);
+  let foldedTextCache: readonly string[] | undefined;
+  const getFolded = () => (foldedTextCache ??= foldVariants(redactedText));
 
   const compileSnapshotOnly = async (
     targetSnapshot: Record<string, unknown>,
@@ -828,7 +830,7 @@ async function handleCompile(
       throw error;
     }
     const retryReply = isRecord(retryOutput.result) ? retryOutput.result : retryOutput;
-    const retryTakeBack = TAKE_BACK_OVERRIDES.has(retryReply.op) ? takeBackCards(redactedText) : undefined;
+    const retryTakeBack = TAKE_BACK_OVERRIDES.has(retryReply.op) ? takeBackCardsFolded(getFolded()) : undefined;
     if (retryTakeBack) {
       const [card] = selectCards(retryTakeBack, dataset);
       onTrace?.({
@@ -841,7 +843,7 @@ async function handleCompile(
       return compiled(explainReply(card!), model);
     }
     if (keepsStaleId(retryOutput, targetSnapshot, redactedText)) return noCommand('declined', selectorExtra);
-    if (performance) normalizePerformanceWindow(retryOutput, redactedText);
+    if (performance) normalizePerformanceWindow(retryOutput, redactedText, getFolded());
     onTrace?.({ path: 'command', picked: [], unknownIds: [], served: null, ...(selector ? { selector } : {}) });
     return compiled(retryOutput, model);
   };
@@ -900,7 +902,7 @@ async function handleCompile(
         if (isTypedReply(redactedText)) {
           return snapshot ? await compileSnapshotOnly(snapshot, true) : noCommand('refused');
         }
-        if (!needsSelection('unsupported', redactedText)) return noCommand('refused');
+        if (!needsSelectionFolded('unsupported', getFolded())) return noCommand('refused');
         refused = true;
       } else {
         throw compilationFailed();
@@ -920,13 +922,13 @@ async function handleCompile(
     // A performance question is routed apart from a balance or history one: "lost" and "down" are no problem report.
     const isPerformance = reply.op === 'query_ledger' && reply.query === 'performance';
     const routed = isPerformance ? { op: 'query_performance' } : reply;
-    const foldedText = foldVariants(redactedText);
+    const foldedText = getFolded();
     const unsupportedHelp = routed.op === 'help' && isUnsupportedFolded(foldedText);
     const bareAction = routed.op === 'help' || routed.op === 'unsupported' ? bareActionIntent(redactedText) : undefined;
     const takeBack =
-      (TAKE_BACK_OVERRIDES.has(routed.op) ? takeBackCards(redactedText) : undefined) ??
+      (TAKE_BACK_OVERRIDES.has(routed.op) ? takeBackCardsFolded(foldedText) : undefined) ??
       (TAKE_BACK_OVERRIDES.has(routed.op) || routed.op === 'unsupported'
-        ? actsAloneCards(redactedText, Boolean(helpContext || snapshot))
+        ? actsAloneCardsFolded(foldedText, Boolean(helpContext || snapshot))
         : undefined);
     const staleId = Boolean(snapshot && !takeBack && keepsStaleId(output, snapshot, redactedText));
     const shouldSelect =
@@ -934,7 +936,7 @@ async function handleCompile(
       !unsupportedHelp &&
       !takeBack &&
       !isTypedReply(redactedText) &&
-      needsSelection(routed.op, redactedText);
+      needsSelectionFolded(routed.op, foldedText);
     if (staleId && !shouldSelect) return noCommand('declined');
     if (performance) normalizePerformanceWindow(output, redactedText, foldedText);
     let picked: Record<string, unknown> = bareAction

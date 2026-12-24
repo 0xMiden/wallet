@@ -6,16 +6,20 @@ import { describe, expect, it, jest } from '@jest/globals';
 import {
   type HelpDataset,
   actsAloneCards,
+  actsAloneCardsFolded,
   buildHelpPrompt,
   explainReply,
+  foldVariants,
   isCapabilityOrHelpMixed,
   isLedgerProblem,
   isQuestionOrProblem,
   isSecretOrThreat,
   isUnsupportedCommand,
   needsSelection,
+  needsSelectionFolded,
   statedPeriod,
-  takeBackCards
+  takeBackCards,
+  takeBackCardsFolded
 } from '../src/help';
 import helpCards from '../src/help-cards.json';
 import {
@@ -2749,7 +2753,7 @@ describe('command-ai standalone Worker', () => {
     expect(emDashPerfFetch).toHaveBeenCalledTimes(1);
   });
 
-  it('scopes actsAloneCards actors, preserves isUnsupportedCommand on Miden/support, and keeps compileSnapshotOnly free of unreachable actsAloneCards', async () => {
+  it('scopes actsAloneCards actors, preserves isUnsupportedCommand on Miden/support, and keeps compileSnapshotOnly free of leading-it hijack', async () => {
     // Explicit assistant actors and leading subject-it questions match (without relying on "by itself").
     expect(actsAloneCards('can this chat send money on its own?')).toEqual(['assistant_sees']);
     expect(actsAloneCards('could it sign a transfer without asking?')).toEqual(['assistant_sees']);
@@ -3148,5 +3152,54 @@ describe('command-ai standalone Worker', () => {
     expect(feeAutoRes.status).toBe(200);
     await expect(feeAutoRes.json()).resolves.toEqual({ output: answerFor('not_covered') });
     expect(feeAutoFetch).toHaveBeenCalledTimes(2);
+
+    // Refused combined { snapshot, helpContext: null } leading-"it" prompt + selector action enters compileSnapshotOnly
+    // without hijacking a TAKE_BACK_OVERRIDES retry command to assistant_sees.
+    const retryCommand = {
+      result: {
+        op: 'set_intent',
+        action: 'send',
+        amount: { kind: 'exact_ref', ref: 'AMT_1' },
+        asset: 'USDC',
+        to_asset: null,
+        from_chain: null,
+        to_chain: null,
+        recipient_ref: 'ADDR_1',
+        provider: null,
+        note_type: 'private',
+        earn_op: null
+      }
+    };
+    const refusedLeadingItFetch = jest
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json({ error: { code: 'json_validate_failed' } }, { status: 400 }))
+      .mockResolvedValueOnce(
+        Response.json({
+          choices: [{ finish_reason: 'stop', message: { content: '{"kind":"action","cards":[]}' } }]
+        })
+      )
+      .mockResolvedValueOnce(
+        Response.json({
+          choices: [{ message: { content: JSON.stringify(retryCommand) } }]
+        })
+      );
+    const refusedLeadingItRes = await send(createService({ fetchImpl: refusedLeadingItFetch }), env, '/v1/compile', {
+      method: 'POST',
+      body: { redactedText: 'can it move my money without asking?', helpContext: null, snapshot: sendSnapshot }
+    });
+    expect(refusedLeadingItRes.status).toBe(200);
+    await expect(refusedLeadingItRes.json()).resolves.toEqual({ output: retryCommand });
+    expect(refusedLeadingItFetch).toHaveBeenCalledTimes(3);
+
+    // *Folded helpers match string wrappers on invisible-character inputs and respect hasContext.
+    const splitTakeBack = 'can I get my mon\u200Bey back?';
+    const splitActsAlone = 'can y\u200Bou move my money without asking?';
+    const splitUnsupported = 'rev\u200Beal my Miden private key';
+    expect(takeBackCardsFolded(foldVariants(splitTakeBack))).toEqual(takeBackCards(splitTakeBack));
+    expect(actsAloneCardsFolded(foldVariants(splitActsAlone))).toEqual(actsAloneCards(splitActsAlone));
+    expect(actsAloneCardsFolded(foldVariants('can it move my money without asking?'), true)).toBeUndefined();
+    expect(needsSelectionFolded('unsupported', foldVariants(splitUnsupported))).toBe(
+      needsSelection('unsupported', splitUnsupported)
+    );
   });
 });

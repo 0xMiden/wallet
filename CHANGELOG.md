@@ -2,7 +2,7 @@
 
 ## 1.19.9 (TBD)
 
-- [FIX][all] Narrow `actsAloneCards` assistant matching to explicit assistant nouns or leading subject-pronoun questions without a follow-up topic, scope `miden`/support/staff/team/employee/third-party exclusions to `actsAloneCards` so imperative key-extraction refusals and unredacted `MIDEN` token references stay intact, and remove the unreachable `actsAloneCards` fallback from `compileSnapshotOnly` (#2770).
+- [FIX][all] Narrow `actsAloneCards` assistant matching to explicit assistant nouns or leading subject-pronoun questions without a follow-up topic or snapshot, scope `miden`/support/staff/team/employee/third-party exclusions to `actsAloneCards` so imperative key-extraction refusals and unredacted `MIDEN` token references stay intact, and remove the `actsAloneCards` fallback from `compileSnapshotOnly` so retry handling matches the `hasContext`-scoped primary check (#2770).
 
 ## 1.19.8 (2026-12-24)
 

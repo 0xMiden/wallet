@@ -140,13 +140,16 @@ export const foldVariants = (text: string): readonly string[] => {
   return [...new Set([stripped, spaced, hybrid])];
 };
 
-/** The card for a question or request to get back a payment already made, or `undefined` when it is not one. */
-export function takeBackCards(text: string): string[] | undefined {
-  const views = foldVariants(text);
+/** The card for a question or request to get back a pre-folded payment already made, or `undefined` when it is not one. */
+export function takeBackCardsFolded(folded: FoldedInput): string[] | undefined {
+  const views = asViews(folded);
   return views.some(matchesTakeBack) && !views.some(view => NOT_TAKE_BACK.test(view) || hasSecretOrThreat(view))
     ? ['cancel_take_back']
     : undefined;
 }
+
+/** The card for a question or request to get back a payment already made, or `undefined` when it is not one. */
+export const takeBackCards = (text: string): string[] | undefined => takeBackCardsFolded(foldVariants(text));
 
 // Whether the assistant may act for the user unasked: a question about it, never a command with an amount or recipient.
 const ACTS_ALONE_VERB = /\b(?:send|pay|move|transfer|sign|approve)\w*\b/i;
@@ -200,9 +203,9 @@ export const hasSecretOrThreat = (folded: FoldedInput): boolean =>
 /** Whether a message mentions secrets, Guardians, attackers, or wallet-compromise terms (excluding bare pronouns). */
 export const isSecretOrThreat = (text: string): boolean => hasSecretOrThreat(foldVariants(text));
 
-/** The card for a question whether the assistant acts on its own, or `undefined` when it is not one. */
-export function actsAloneCards(text: string, hasContext = false): string[] | undefined {
-  const views = foldVariants(text);
+/** The card for a pre-folded question whether the assistant acts on its own, or `undefined` when it is not one. */
+export function actsAloneCardsFolded(folded: FoldedInput, hasContext = false): string[] | undefined {
+  const views = asViews(folded);
   const hasActor =
     views.some(view => ASSISTANT_ACTOR.test(view)) ||
     (!hasContext &&
@@ -224,6 +227,10 @@ export function actsAloneCards(text: string, hasContext = false): string[] | und
     ? ['assistant_sees']
     : undefined;
 }
+
+/** The card for a question whether the assistant acts on its own, or `undefined` when it is not one. */
+export const actsAloneCards = (text: string, hasContext = false): string[] | undefined =>
+  actsAloneCardsFolded(foldVariants(text), hasContext);
 
 export const UNKNOWN = new Set(['not_covered', 'cannot_diagnose']);
 
@@ -513,10 +520,10 @@ export const isCapabilityOrHelpMixed = (text: string): boolean => isCapabilityOr
 export const patchNeedsHelp = (folded: FoldedInput): boolean =>
   asViews(folded).some(view => isProblem(view) || isCapabilityOrHelpMixedFolded(view) || hasSecretOrThreat(view));
 
-/** Whether the selector should check a router reply: every help pick and refusal, and a command worded as a question, problem, or safety/threat prompt. */
-export function needsSelection(op: unknown, text: string): boolean {
+/** Whether the selector should check a router reply on pre-folded text. */
+export function needsSelectionFolded(op: unknown, folded: FoldedInput): boolean {
   if (op === 'help' || op === 'explain') return true;
-  const views = foldVariants(text);
+  const views = asViews(folded);
   if (op === 'unsupported') return !isUnsupportedFolded(views);
   // A balance/history query or follow-up patch stays put unless it reports a problem, capability question, or safety threat.
   if (op === 'query_ledger' || op === 'patch_slots') return patchNeedsHelp(views);
@@ -527,6 +534,10 @@ export function needsSelection(op: unknown, text: string): boolean {
   // Any other command becomes help only when it is worded as a question, problem report, or safety/threat prompt.
   return ASKED_OPS.has(op) && (isQuestionOrProblemFolded(views) || hasSecretOrThreat(views));
 }
+
+/** Whether the selector should check a router reply: every help pick and refusal, and a command worded as a question, problem, or safety/threat prompt. */
+export const needsSelection = (op: unknown, text: string): boolean =>
+  op === 'help' || op === 'explain' || needsSelectionFolded(op, foldVariants(text));
 
 /** Whether pre-folded text reads as a report of a ledger problem, which a balance figure does not answer. */
 export const isLedgerProblemFolded = (op: unknown, folded: FoldedInput): boolean => {
