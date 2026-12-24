@@ -2399,15 +2399,22 @@ export class MultisigService {
    * AHEAD, so this cannot pull a good local account backwards. `onHeld` receives
    * how long the hold lasted, from acquisition, even when the read throws.
    */
-  async adoptGuardianStateOnce(onHeld?: (ms: number) => void): Promise<void> {
+  async adoptGuardianStateOnce(
+    onHeld?: (ms: number) => void,
+    phase?: ProposalSyncPhase,
+    abandonLabel = 'guardian-adopt'
+  ): Promise<void> {
     const adopted = await withWasmClientLock(
       async hold => {
+        if (phase?.abandoned) {
+          throw new Error(`${abandonLabel}: abandoned by its caller before guardian adopt`);
+        }
         const heldFrom = monotonicNowMs();
         try {
           // As in runSync: a Guardian-sourced sync that changed the local copy is an adoption.
           const before = localAccountCommitment(this.multisig);
           const result: SyncStateResult | undefined = await this.multisig.syncState();
-          if (result?.source !== 'guardian' || getCurrentWasmLockHold() !== hold) return false;
+          if (phase?.abandoned || result?.source !== 'guardian' || getCurrentWasmLockHold() !== hold) return false;
           const after = localAccountCommitment(this.multisig);
           return after !== null && after !== before;
         } finally {
@@ -2418,7 +2425,7 @@ export class MultisigService {
     );
     // Outside the hold, as runSync does: another device made a transaction, so the backup reads the
     // history. Without it the next runSync sees no change and the read waits for another trigger.
-    if (adopted) signalGuardianStateAdopted();
+    if (adopted && !phase?.abandoned) signalGuardianStateAdopted();
   }
 
   sync({
@@ -3048,24 +3055,33 @@ export class MultisigService {
     if (phase?.abandoned) {
       throw new Error(`${abandonLabel}: abandoned by its caller before chain sync`);
     }
-    if (phase) phase.syncing = true;
-    try {
+    if (phase) {
+      await withWasmClientLock(
+        async () => {
+          if (phase.abandoned) {
+            throw new Error(`${abandonLabel}: abandoned by its caller while waiting for chain sync`);
+          }
+          phase.syncing = true;
+          try {
+            await midenClientProxy.syncState();
+          } catch (error) {
+            if (isWasmTrap(error) || isPipelineKillLink(error)) throw error;
+            const failed = new ProposalChainSyncError(error);
+            annotateCrash(failed, { proposalStep: 'chain_sync' });
+            throw failed;
+          } finally {
+            phase.syncing = false;
+          }
+        },
+        { watchdogMs: WASM_LOCK_SYNC_WATCHDOG_MS, label }
+      );
+    } else {
       await syncUnderBoundedLock(label);
-    } catch (error) {
-      if (phase) {
-        if (isWasmTrap(error) || isPipelineKillLink(error)) throw error;
-        const failed = new ProposalChainSyncError(error);
-        annotateCrash(failed, { proposalStep: 'chain_sync' });
-        throw failed;
-      }
-      throw error;
-    } finally {
-      if (phase) phase.syncing = false;
     }
     if (phase?.abandoned) {
       throw new Error(`${abandonLabel}: abandoned by its caller during chain sync`);
     }
-    await this.adoptGuardianStateOnce().catch((error: unknown) => {
+    await this.adoptGuardianStateOnce(undefined, phase, abandonLabel).catch((error: unknown) => {
       if (!isGuardianCanonicalizationError(error)) throw error;
       console.warn(
         `[Guardian] ${label}: guardian state refused (same nonce, other commitment; or not on chain); ` +
@@ -3073,6 +3089,9 @@ export class MultisigService {
         error
       );
     });
+    if (phase?.abandoned) {
+      throw new Error(`${abandonLabel}: abandoned by its caller during guardian adopt`);
+    }
   }
 
   /**

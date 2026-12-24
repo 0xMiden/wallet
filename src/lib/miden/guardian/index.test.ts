@@ -3674,6 +3674,50 @@ describe('MultisigService', () => {
       expect(multisig.createSwitchGuardianProposal).not.toHaveBeenCalled();
     });
 
+    it('keeps phase.syncing false while queued for the WASM lock and skips sync and adopt if abandoned in queue', async () => {
+      const phase: ProposalSyncPhase = { syncing: false, abandoned: false };
+      let releaseHolder = () => {};
+      const lockHeld = new Promise<void>(resolve => {
+        releaseHolder = resolve;
+      });
+      const holder = withWasmClientLock(() => lockHeld);
+      const multisig = makeMultisig();
+      const service = new MultisigService(multisig as never, {} as never, 'https://old');
+      guardianConfig.getPubkey.mockResolvedValueOnce({ commitment: NEW_GUARDIAN_COMMITMENT, pubkey: 'new-pubkey' });
+
+      const pending = service.createSwitchGuardianProposal('https://new', phase);
+      await new Promise(resolve => setTimeout(resolve, 0));
+      expect(phase.syncing).toBe(false);
+      phase.abandoned = true;
+      releaseHolder();
+
+      await holder;
+      await expect(pending).rejects.toThrow(/abandoned/i);
+      expect(mockSyncState).not.toHaveBeenCalled();
+      expect(multisig.syncState).not.toHaveBeenCalled();
+      expect(multisig.createSwitchGuardianProposal).not.toHaveBeenCalled();
+    });
+
+    it('skips signalGuardianStateAdopted and proposal creation when abandoned during guardian adopt', async () => {
+      const phase: ProposalSyncPhase = { syncing: false, abandoned: false };
+      let commitment = `0x${'11'.repeat(32)}`;
+      const multisig = makeMultisig({
+        account: { to_commitment: () => ({ toHex: () => commitment }) },
+        syncState: jest.fn(async () => {
+          commitment = `0x${'22'.repeat(32)}`;
+          phase.abandoned = true;
+          return { source: 'guardian' };
+        })
+      });
+      const service = new MultisigService(multisig as never, {} as never, 'https://old');
+      guardianConfig.getPubkey.mockResolvedValueOnce({ commitment: NEW_GUARDIAN_COMMITMENT, pubkey: 'new-pubkey' });
+      jest.mocked(signalGuardianStateAdopted).mockClear();
+
+      await expect(service.createSwitchGuardianProposal('https://new', phase)).rejects.toThrow(/abandoned/i);
+      expect(signalGuardianStateAdopted).not.toHaveBeenCalled();
+      expect(multisig.createSwitchGuardianProposal).not.toHaveBeenCalled();
+    });
+
     it('returns the SDK export captured under the switch creation hold', async () => {
       const proposal = { id: 'switch-proposal', nonce: 7 };
       const exportBytes = '{"commitment":"switch-proposal"}';
