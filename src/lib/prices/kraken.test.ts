@@ -213,10 +213,33 @@ it('does not clear a newer 1D history window when an older queued quote finishes
   releaseFirstHistory?.();
   releaseSecondHistory?.();
   await jest.advanceTimersByTimeAsync(1000);
-  await prices;
+  expect((await prices).D?.price).toBe(4);
   expect(await firstChart).toEqual([{ time: (nextWindowNow - 60) * 1000, value: 6 }]);
   expect(await engine.fetchKrakenKlineData('CUSD', '1D')).toEqual([{ time: (nextWindowNow - 60) * 1000, value: 6 }]);
   expect(http.get.mock.calls.filter(([, config]) => pairOf(config) === 'CUSD')).toHaveLength(1);
+  // DUSD's old-window read must not have poisoned the new window's dailyHistory cache.
+  http.get.mockResolvedValueOnce({
+    data: { error: [], result: { DUSD: [candle(nextReference, '7'), candle(nextWindowNow - 60, '8')] } }
+  });
+  await jest.advanceTimersByTimeAsync(1000);
+  expect(await engine.fetchKrakenKlineData('DUSD', '1D')).toEqual([{ time: (nextWindowNow - 60) * 1000, value: 8 }]);
+  const dusdCalls = http.get.mock.calls.filter(([, config]) => pairOf(config) === 'DUSD');
+  expect(dusdCalls).toHaveLength(2);
+  expect(dusdCalls[0]?.[1]?.params).toMatchObject({ since: referenceTime });
+  expect(dusdCalls[1]?.[1]?.params).toMatchObject({ since: nextReference });
+});
+
+it.each([
+  ['empty array', { result: { SOLUSD: [] } }],
+  ['unrecognized shape', { result: {} }]
+])('does not cache %s 1D OHLC responses within the same window', async (_label, body) => {
+  http.get
+    .mockResolvedValueOnce({ data: { error: [], ...body } })
+    .mockResolvedValueOnce({ data: { error: [], result: { SOLUSD: [candle(now - 60, '3')] } } });
+  expect(await engine.fetchKrakenKlineData('SOLUSD', '1D')).toEqual([]);
+  await jest.advanceTimersByTimeAsync(1000);
+  expect(await engine.fetchKrakenKlineData('SOLUSD', '1D')).toEqual([{ time: (now - 60) * 1000, value: 3 }]);
+  expect(http.get).toHaveBeenCalledTimes(2);
 });
 
 it('uses one bulk ticker for large lists and prices only the requested pairs', async () => {

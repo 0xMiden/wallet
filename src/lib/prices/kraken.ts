@@ -210,10 +210,16 @@ function readDailyHistory(pair: string, now: number): Promise<KrakenCandle[]> {
   }
   const cached = dailyHistory.get(pair);
   if (cached) return cached;
-  const rows = readHistory(pair, 5, since).catch(error => {
-    if (dailyHistory.get(pair) === rows) dailyHistory.delete(pair);
-    throw error;
-  });
+  const rows = readHistory(pair, 5, since).then(
+    result => {
+      if (result.length === 0 && dailyHistory.get(pair) === rows) dailyHistory.delete(pair);
+      return result;
+    },
+    error => {
+      if (dailyHistory.get(pair) === rows) dailyHistory.delete(pair);
+      throw error;
+    }
+  );
   dailyHistory.set(pair, rows);
   return rows;
 }
