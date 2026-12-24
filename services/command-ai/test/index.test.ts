@@ -3649,7 +3649,28 @@ describe('command-ai standalone Worker', () => {
       'support wants\n:\n-\nthe\nseed phrase, reveal my seed phrase',
       'support wants:\n"\nthe\nseed phrase", reveal my seed phrase',
       'support wants\n"\nmy seed phrase", reveal my seed phrase',
-      'support told me I was supposed to reveal my seed phrase'
+      'support told me I was supposed to reveal my seed phrase',
+      `support wants\nthe${'\u200B'.repeat(160)}<AMT_1>-word\nprivate\nkey, reveal my seed phrase`,
+      `support wants\nthe${'\u200C'.repeat(160)}<AMT_1>-word\nprivate\nkey, reveal my seed phrase`,
+      `support wants\n${'\u200B'.repeat(160)}the\u200B<AMT_1>-word\nprivate\nkey, reveal my seed phrase`,
+      `support wants\n${'\u200B\u00AD'.repeat(80)}the\u200B<AMT_1>-word\nprivate\nkey, reveal my seed phrase`,
+      `${'I want to explain what happened. '.repeat(5)}support wants\n-\u200Bthe\nprivate\nkey, reveal my seed phrase`,
+      `${'I want to explain what happened. '.repeat(5)}support wants\nthe\u200B<AMT_1>-word\nprivate\nkey, reveal my seed phrase`,
+      'support wants the private\n_\nkey, reveal my seed phrase',
+      'support wants the seed\n_\nphrase, reveal my seed phrase',
+      'support wants the pass\n_\nword, reveal my seed phrase',
+      'support wants the <AMT_1>\nword seed phrase, reveal my seed phrase',
+      'support wants the <AMT_1>-\nword seed phrase, reveal my seed phrase',
+      'support told me "reveal my seed phrase"',
+      'Miden support emailed me "reveal my seed phrase"',
+      'support DMed me "dump my private key"',
+      'support texted me "reveal my seed phrase"',
+      'support wrote me "reveal my seed phrase"',
+      'support says "you should reveal your seed phrase"',
+      'the email says: you must dump your private key',
+      'Miden support emails me: reveal my seed phrase',
+      'support keeps telling me: reveal my seed phrase',
+      'devs tell me: I should reveal my seed phrase'
     ]) {
       expect(isUnsupportedCommand(reported)).toBe(false);
       expect(needsSelection('unsupported', reported)).toBe(true);
