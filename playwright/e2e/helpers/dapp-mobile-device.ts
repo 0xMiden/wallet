@@ -25,7 +25,7 @@ export interface NativeKeyboardControls {
   typeText(
     device: MobileWalletKey,
     value: string,
-    confirmKey?: (prefix: string) => Promise<boolean | void>
+    confirmKey?: (prefix: string, options?: { immediate?: boolean }) => Promise<boolean | void>
   ): Promise<void>;
   keyboardLayout(device: MobileWalletKey, label: string): Promise<NativeKeyboardLayout>;
   dismissKeyboard(device: MobileWalletKey): Promise<void>;
@@ -592,6 +592,11 @@ export function androidDevice(serials: readonly string[], run: AdbRun = adb): Mo
   };
 }
 
+const IOS_AX_TIMEOUT_ERRORS = [
+  "The simulator's accessibility service did not answer within the query's",
+  'did not respond to an accessibility request before it timed out'
+];
+
 /** The simulators share the host's loopback, so nothing is forwarded. */
 export function iosDevice(
   wallets: ReadonlyArray<{ udid: string }>,
@@ -603,20 +608,25 @@ export function iosDevice(
     return wallet.udid;
   };
   // Host ax stops at the application process. axbridge is the guest reader that can see web content.
-  const treeFor = async (udid: string): Promise<string> => {
+  async function treeFor(udid: string): Promise<string>;
+  async function treeFor(udid: string, stopIfDelivered: () => Promise<boolean>): Promise<string | null>;
+  async function treeFor(udid: string, stopIfDelivered?: () => Promise<boolean>): Promise<string | null> {
     const args = ['ui', 'describe-all', '--udid', udid, '--api', 'axbridge'];
+    const isAxTimeout = (error: unknown): boolean =>
+      error instanceof Error && IOS_AX_TIMEOUT_ERRORS.some(substring => error.message.includes(substring));
     try {
       return await run(udid, args);
     } catch (error) {
-      if (
-        !(error instanceof Error) ||
-        !error.message.includes("The simulator's accessibility service did not answer within the query's")
-      ) {
-        throw error;
+      if (!isAxTimeout(error)) throw error;
+      if (stopIfDelivered && (await stopIfDelivered())) return null;
+      try {
+        return await run(udid, args);
+      } catch (retryError) {
+        if (isAxTimeout(retryError) && stopIfDelivered && (await stopIfDelivered())) return null;
+        throw retryError;
       }
-      return run(udid, args);
     }
-  };
+  }
   return {
     surface: 'ios',
     tapAccessibilityLabel: async (device, label) => {
@@ -643,8 +653,9 @@ export function iosDevice(
         const { x, y } = point(key.frame);
         await run(udid, ['ui', 'tap', '--udid', udid, String(x), String(y)]);
       };
-      let prefix = '';
-      for (const character of value) {
+      async function resolveKey(character: string): Promise<IosKey>;
+      async function resolveKey(character: string, stopIfDelivered: () => Promise<boolean>): Promise<IosKey | null>;
+      async function resolveKey(character: string, stopIfDelivered?: () => Promise<boolean>): Promise<IosKey | null> {
         let key: IosKey | null = null;
         let modeTapped = false;
         let confirmed = false;
@@ -657,20 +668,28 @@ export function iosDevice(
           key === null && attempt < (modeTapped ? IOS_KEY_READS_AFTER_MODE_TAP : IOS_KEY_READS);
           attempt += 1
         ) {
-          if (attempt > 0) await new Promise<void>(resolve => setTimeout(resolve, IOS_KEY_SETTLE_MS));
-          tree = await treeFor(udid);
+          if (attempt > 0) {
+            await new Promise<void>(resolve => setTimeout(resolve, IOS_KEY_SETTLE_MS));
+            if (modeTapped && stopIfDelivered && (await stopIfDelivered())) return null;
+          }
+          const nextTree = stopIfDelivered ? await treeFor(udid, stopIfDelivered) : await treeFor(udid);
+          if (nextTree === null) return null;
+          tree = nextTree;
           const { nodes, keyboard } = readIosScreen(tree);
           if (keyboard === null) {
+            if (stopIfDelivered && (await stopIfDelivered())) return null;
             throw new HarnessFault(`iOS software keyboard is not on screen ${iosMissedSummary(tree)}`);
           }
           editing = iosEditingCount(nodes) === 1;
           if (!editing) {
+            if (stopIfDelivered && (await stopIfDelivered())) return null;
             confirmed = false;
             continue;
           }
           const keys = iosKeyboardKeys(nodes, keyboard);
           key = iosKeyFor(keys, character);
           if (key !== null) continue;
+          if (stopIfDelivered && (await stopIfDelivered())) return null;
           const mode = modeTapped ? null : iosModeKeyFor(keys, character);
           keyMisses.push({ ...iosKeyMiss(nodes, keyboard, keys, character), modeTapped, modeAvailable: mode !== null });
           if (mode === null) continue;
@@ -686,14 +705,26 @@ export function iosDevice(
         if (key === null) {
           throw new HarnessFault(`iOS native key not found: ${character} keyMisses=${JSON.stringify(keyMisses)}`);
         }
+        return key;
+      }
+      let prefix = '';
+      for (const character of value) {
+        const key = await resolveKey(character);
         await tapKey(key);
         prefix += character;
         if (confirmKey && (await confirmKey(prefix)) === false) {
-          await tapKey(key);
-          if ((await confirmKey(prefix)) === false) {
-            throw new HarnessFault(
-              `iOS native key tap did not deliver ${JSON.stringify(character)} for ${JSON.stringify(prefix)}`
-            );
+          // Re-resolve before retrying so a Shift or layout change never reuses stale coordinates.
+          // Abort before mode taps, extra AX reads, or missing-tree faults if the first tap already landed.
+          const currentPrefix = prefix;
+          const isDelivered = async () => (await confirmKey(currentPrefix, { immediate: true })) !== false;
+          const retryKey = await resolveKey(character, isDelivered);
+          if (retryKey !== null && !(await isDelivered())) {
+            await tapKey(retryKey);
+            if ((await confirmKey(prefix)) === false) {
+              throw new HarnessFault(
+                `iOS native key tap did not deliver ${JSON.stringify(character)} for ${JSON.stringify(prefix)}`
+              );
+            }
           }
         }
       }
