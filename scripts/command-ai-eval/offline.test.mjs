@@ -395,6 +395,10 @@ test('sends every command case through the Worker and counts passing runs', asyn
   const summary = await runEval({ offlineOnly: false, commandsViaWorker: true, runs: 2 });
   assert.equal(sent.length, cases.length * 2);
   const branches = body => body.response_format.json_schema.schema.properties.result.anyOf.length;
+  const ledgerVariant = body =>
+    body.response_format.json_schema.schema.properties.result.anyOf.find(
+      variant => variant.properties.op?.enum?.[0] === 'query_ledger'
+    );
   const helpBranches = branches(sent[0]);
   cases.forEach((item, index) => {
     const body = sent[index * 2];
@@ -406,6 +410,15 @@ test('sends every command case through the Worker and counts passing runs', asyn
         assert.match(body.messages[0].content, /Always reply as \{"result": <command>\}/, item.id);
         assert.match(body.messages[0].content, /A set_intent or set_plan step lists all of these keys/, item.id);
         assert.match(body.messages[0].content, /"performance"/, item.id);
+      } else {
+        assert.match(body.messages[0].content, /Always reply as \{"result": <command>\}/, item.id);
+        assert.doesNotMatch(body.messages[0].content, /A set_intent or set_plan step lists all of these keys/, item.id);
+        assert.doesNotMatch(body.messages[0].content, /"performance"/, item.id);
+        const ledger = ledgerVariant(body);
+        assert.ok(!ledger.properties.query.enum.includes('performance'), item.id);
+        for (const win of ['this_week', 'last_30d', 'this_year']) {
+          assert.ok(!ledger.properties.window.enum.includes(win), item.id);
+        }
       }
     } else {
       assert.equal(branches(body), helpBranches, item.id);
@@ -416,6 +429,14 @@ test('sends every command case through the Worker and counts passing runs', asyn
           : item.expectedRedacted,
         item.id
       );
+      if (item.legacyApp) {
+        assert.doesNotMatch(body.messages[0].content, /"performance"/, item.id);
+        const ledger = ledgerVariant(body);
+        assert.ok(!ledger.properties.query.enum.includes('performance'), item.id);
+        for (const win of ['this_week', 'last_30d', 'this_year']) {
+          assert.ok(!ledger.properties.window.enum.includes(win), item.id);
+        }
+      }
     }
   });
   const result = id => summary.results.find(item => item.id === id);
