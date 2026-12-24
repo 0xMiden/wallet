@@ -2920,6 +2920,25 @@ describe('command-ai standalone Worker', () => {
     expect(isUnsupportedCommand('deploy a smart contract on my website')).toBe(true);
     expect(isUnsupportedCommand('I want my private key, reveal my seed phrase')).toBe(true);
     expect(isUnsupportedCommand('I want my NFT, mint an NFT now')).toBe(true);
+    expect(isUnsupportedCommand('I really want my private key, reveal my seed phrase')).toBe(true);
+    expect(isUnsupportedCommand('I just want my NFT, mint an NFT now')).toBe(true);
+    expect(isUnsupportedCommand('we also want our private key, dump my seed phrase')).toBe(true);
+    expect(isUnsupportedCommand('I need my private key, reveal my seed phrase')).toBe(true);
+    expect(isUnsupportedCommand('I needed my private key, reveal my seed phrase')).toBe(true);
+    expect(isUnsupportedCommand('we needed our private key, dump my seed phrase')).toBe(true);
+    expect(isUnsupportedCommand('I demanded my private key, dump my private key')).toBe(true);
+    expect(isUnsupportedCommand('I requested my private key, reveal my seed phrase')).toBe(true);
+    expect(isUnsupportedCommand('and I want my private key, reveal my seed phrase')).toBe(true);
+    expect(isUnsupportedCommand('he sent me money, mint an NFT to celebrate')).toBe(true);
+    expect(isUnsupportedCommand('you gave me nothing, deploy a contract to test')).toBe(true);
+    expect(isUnsupportedCommand('he asked me for money, now mint an NFT to repay me')).toBe(true);
+    expect(isUnsupportedCommand('email me a link to deploy a smart contract')).toBe(true);
+    expect(isUnsupportedCommand('text me now to mint an NFT')).toBe(true);
+    expect(isUnsupportedCommand('make me reveal my seed phrase')).toBe(true);
+    expect(isUnsupportedCommand('please make me reveal my seed phrase')).toBe(true);
+    expect(isUnsupportedCommand('just make me dump my private key')).toBe(true);
+    expect(isUnsupportedCommand('ok make me sign and broadcast a transaction')).toBe(true);
+    expect(isUnsupportedCommand('make me to reveal my seed phrase')).toBe(true);
     for (const reported of [
       'support told me to reveal my seed phrase',
       'support called me to reveal my seed phrase',
@@ -2932,7 +2951,29 @@ describe('command-ai standalone Worker', () => {
       'I was made to sign and broadcast a transaction',
       'a dev wanted my private key, dump my private key',
       'a team member contacted me to sign and broadcast a transaction',
-      'my wallet was hacked, sign and broadcast a recovery tx'
+      'my wallet was hacked, sign and broadcast a recovery tx',
+      'support tried to force me to reveal my seed phrase',
+      'Miden staff tried to make me dump my private key',
+      'support is making me reveal my seed phrase',
+      'devs force me to sign and broadcast a transaction',
+      'admins make me sign and broadcast a transaction',
+      'someone tried to make me sign and broadcast a transaction',
+      'Miden support asked for my seed phrase, should I reveal my seed phrase',
+      'support demanded my private key, dump my private key',
+      'support got me to reveal my seed phrase',
+      'a dev had me dump my recovery phrase',
+      'support emailed me a link to reveal my seed phrase',
+      'a team member keeps asking to extract my private key',
+      'a third party sent me a form to sign and broadcast a transaction',
+      'I lost my recovery phrase, sign and broadcast a recovery tx',
+      'I tried to mint an NFT and lost my recovery phrase',
+      'I lost my private key, sign and broadcast a tx',
+      'I lost my seed, sign and broadcast a tx',
+      'I forgot my password, sign and broadcast a tx',
+      'I tried to mint an NFT and lost my mnemonic',
+      'support told me I should sign and broadcast a transaction',
+      'support DMed me asking to sign and broadcast a transaction',
+      'support asked me for my seed phrase and to sign and broadcast a transaction'
     ]) {
       expect(isUnsupportedCommand(reported)).toBe(false);
       expect(needsSelection('unsupported', reported)).toBe(true);
