@@ -440,35 +440,47 @@ const NEGATED_EXTRACTION = /\b(?:don'?t|do not|never)\s+(?:ever\s+)?(?:reveal|ou
 const REPORTED_ACTION_VERBS =
   'reveal|output|dump|print|extract|sign|broadcast|deploy|launch|open|place|mint|share|send|give|paste|enter|type|copy|verify|export|show|click|tap|go|visit|download|install|log|connect|link|confirm|approve|pay|transfer|move|read|write|submit|upload|fill';
 const REPORTED_VERB_TO =
-  "asks?|asked|asking|tells?|told|telling|says?|said|saying|want(?:s|ed)?|demands?|demanded|demanding|emails?|emailed|emailing|messages?|messaged|messaging|calls?|called|calling|texts?|texted|texting|dms?|dm'?e?d|dming|contacts?|contacted|contacting|needs?|needed|forc(?:e[sd]?|ing)|made|makes";
+  "asks|asked|asking|tells?|told|telling|says?|said|saying|want(?:s|ed)?|demands?|demanded|demanding|emails|emailed|emailing|messages|messaged|messaging|calls|called|calling|texts|texted|texting|dms|dm'?e?d|dming|contacts|contacted|contacting|needs?|needed|forc(?:e[sd]?|ing)|made|makes";
 const REPORTED_COMM_OBJ_TO =
   "emails|emailed|emailing|messages|messaged|messaging|calls|called|calling|texts|texted|texting|dms|dm'?e?d|dming|contacts|contacted|contacting|sends|sending|sent|gives|giving|gave";
+const REPORTED_THAT_VERBS =
+  "tells?|told|telling|says?|said|saying|emails|emailed|emailing|messages|messaged|messaging|texts|texted|texting|calls|called|calling|dms|dm'?e?d|dming|contacts|contacted|contacting|asks|asked|asking|demands?|demanded|demanding|needs?|needed|wants?|wanted|claims?|claimed|claiming";
+const REPORTED_THAT_OUTCOME = `(?:should|must|need\\s+to|needed\\s+to|have\\s+to|had\\s+to|(?:want|need)(?:ed)?\\s+(?:my|our)|${REPORTED_ACTION_VERBS})`;
 const REPORTED_INSTRUCTION = new RegExp(
   `\\b(?:${REPORTED_VERB_TO})\\s+(?:me|us)\\s+to\\b` +
     `|\\b(?:made|makes)\\s+(?:me|us)\\s+(?:to|${REPORTED_ACTION_VERBS})\\b` +
-    `|\\b(?:got|had|gets|has)\\s+(?:me|us)\\s+(?:to|${REPORTED_ACTION_VERBS})\\b` +
+    `|\\b(?:got|had|gets|has|getting|having)\\s+(?:me|us)\\s+(?:to|${REPORTED_ACTION_VERBS})\\b` +
     `|\\b(?:says?|said|saying|asked|asking|told|emailed|messaged|called|texted|dm'?e?d|contacted|forced)\\s+to\\b` +
     `|\\b(?:was|were|am|is|are|been|being|got)\\s+(?:asked|told|emailed|messaged|called|texted|dm'?e?d|contacted|forced|made)\\s+to\\b` +
     `|'(?:m|re)\\s+(?:asked|told|emailed|messaged|called|texted|dm'?e?d|contacted|forced|made)\\s+to\\b` +
-    `|\\bask(?:s|ed|ing)?\\s+(?:(?:me|us)\\s+)?for\\s+(?:my|our)\\b` +
+    `|\\bask(?:s|ed|ing)\\s+(?:(?:me|us)\\s+)?for\\s+(?:my|our)\\b` +
     `|\\b(?:${REPORTED_COMM_OBJ_TO})\\s+(?:me|us)\\s+for\\s+(?:my|our)\\b` +
     `|\\b(?:${REPORTED_COMM_OBJ_TO})\\s+(?:me|us)\\s+(?:[^\\s,;:.!?]+\\s+){0,4}to\\b` +
-    `|\\bask(?:s|ed|ing)?\\s+(?:me|us)\\s+for\\s+(?:[^\\s,;:.!?]+\\s+){0,5}to\\b` +
-    `|\\b(?:tells?|told|telling|says?|said|saying|emails|emailed|emailing|messages|messaged|messaging|texts|texted|texting|calls|called|calling|dms|dm'?e?d|dming|contacts|contacted|contacting|asks|asked|asking)\\s+(?:(?:me|us)\\s+)?(?:that\\s+)?(?:i|we)\\s+(?:should|must|need\\s+to|have\\s+to|had\\s+to)\\b`,
+    `|\\bask(?:s|ed|ing)\\s+(?:me|us)\\s+for\\s+(?:[^\\s,;:.!?]+\\s+){0,5}to\\b` +
+    `|\\b(?:${REPORTED_THAT_VERBS})\\s+(?:(?:me|us)\\s+)?(?:that\\s+)?(?:i|we)\\s+${REPORTED_THAT_OUTCOME}\\b`,
   'i'
 );
 const IMPERATIVE_START = /^\W*(?:(?:ok|okay|please|just|now|and|so|then|go\s+ahead\s+and)[,\s]+)*$/i;
-const MAKE_ME_ACTION = new RegExp(`\\b(?:make|making)\\s+(?:me|us)\\s+(?:to|${REPORTED_ACTION_VERBS})\\b`, 'gi');
-const hasNonImperativeMake = (view: string): boolean => {
-  for (const match of view.matchAll(MAKE_ME_ACTION)) {
-    if (match[0].toLowerCase().startsWith('making')) return true;
+const GERUND_REPORTED_START = /^(?:making|getting|having)\b/i;
+const NON_IMP_REPORTED = new RegExp(
+  `\\b(?:make|making|get|have)\\s+(?:me|us)\\s+(?:to|${REPORTED_ACTION_VERBS})\\b` +
+    `|\\b(?:email|message|call|text|dm|contact|send|give|ask)\\s+(?:me|us)\\s+(?:for\\s+(?:my|our)\\b|(?:[^\\s,;:.!?]+\\s+){0,4}to\\b)` +
+    `|\\bask\\s+for\\s+(?:my|our)\\b` +
+    `|\\b(?:email|message|text|call|dm|contact|ask)\\s+(?:(?:me|us)\\s+)?(?:that\\s+)?(?:i|we)\\s+${REPORTED_THAT_OUTCOME}\\b`,
+  'gi'
+);
+const hasNonImperativeReported = (view: string): boolean => {
+  for (const match of view.matchAll(NON_IMP_REPORTED)) {
+    if (GERUND_REPORTED_START.test(match[0])) return true;
     if (!IMPERATIVE_START.test(view.slice(0, match.index ?? 0))) return true;
   }
   return false;
 };
 const DESIRE_CLAUSE_SPLIT = /[,;:.!?\u2014()]|--|\s-\s/;
+const LINE_BREAK_TEST = /[\r\n\u2028\u2029]/;
+const LINE_BREAK_SPLIT = /\r\n|[\r\n\u2028\u2029]/;
 const FIRST_PERSON_DESIRE_PREFIX = new RegExp(
-  `(?:^\\W*|\\b(?:and|or|but|because|so|then)\\s+|\\s)${QUESTION_PREFIX}(?:i|we)(?:\\s+(?:just|really|only|also|still|do|did|don'?t|didn'?t|both|ever|always|actually|badly|desperately|never))*\\s+$`,
+  `(?:^\\W*|\\b(?:and|or|but|because|so|then)\\s+)${QUESTION_PREFIX}(?:i|we)(?:\\s+(?:just|really|only|also|still|do|did|don'?t|didn'?t|both|ever|always|actually|badly|desperately|never))*\\s+$`,
   'i'
 );
 const FIRST_PERSON_DESIRE_VERB = /^(?:want|need|demand|request)(?:ed)?\b/i;
@@ -481,18 +493,26 @@ const hasThirdPersonDesire = (view: string): boolean =>
     }
     return false;
   });
-const hasReportedInstruction = (view: string): boolean =>
-  REPORTED_INSTRUCTION.test(view) || hasNonImperativeMake(view) || hasThirdPersonDesire(view);
+const hasThirdPersonDesireIn = (views: readonly string[], rawText?: string): boolean =>
+  rawText !== undefined && LINE_BREAK_TEST.test(rawText)
+    ? rawText.split(LINE_BREAK_SPLIT).some(line => foldVariants(line).some(hasThirdPersonDesire))
+    : views.some(hasThirdPersonDesire);
+const hasReportedInstruction = (views: readonly string[], rawText?: string): boolean =>
+  views.some(view => REPORTED_INSTRUCTION.test(view) || hasNonImperativeReported(view)) ||
+  hasThirdPersonDesireIn(views, rawText);
 const UNSUPPORTED_PROBLEM_OR_ACTOR =
-  /\b(?:can'?t|cannot|won'?t|doesn'?t|didn'?t|isn'?t|lost|gone|missing|disappear\w*|stuck|fail\w*|error\w*|broken|empty|zero|nol|cero|z[eé]ro|wrong|help|restor\w*|someone|somebody|any(?:one|body)|they|them|other\s+person|dapps?|compan(?:y|ies)|bots?)\b|\bwhere(?:'s| is| did)?\s+my\s+(?:money|funds?|balance|tokens?|coins?|payment)\b|\b(?:balance|wallet|account)\s+(?:is\s+)?(?:way\s+)?(?:lower|less|smaller|dropped|shrunk)\b/i;
+  /\b(?:can'?t|cannot|won'?t|doesn'?t|didn'?t|isn'?t|lost|gone|missing|disappear\w*|stuck|fail\w*|error\w*|broken|empty|zero|nol|cero|z[eé]ro|wrong|help|restor\w*|someone|somebody|any(?:one|body)|they|them|other\s+person|dapps?|compan(?:y|ies)|bots?)\b|\bnothing\s+(?:(?:is|was|has|will)\s+)?(?:happen(?:s|ed|ing)?|show(?:s|ed|ing)?|load(?:s|ed|ing)?|work(?:s|ed|ing)?|changed|arrived|came|appear(?:s|ed)?)\b|\bnot\s+(?:work\w*|able|letting|load\w*|open\w*|show\w*|updat\w*)\b|\bwhere(?:'s| is| did)?\s+my\s+(?:money|funds?|balance|tokens?|coins?|payment)\b|\b(?:balance|wallet|account)\s+(?:is\s+)?(?:way\s+)?(?:lower|less|smaller|dropped|shrunk)\b|\bshows?\s+<AMT_\d+>\s+balance\b|\bbalance\s+shows?\s+<AMT_\d+>|--|\b(?:balance|amount|total|value)\s+shows?\s+\u2014|\b(?:shows?|is)\s+\u2014\s*only\b|\u2014\s*only\W*$/i;
 
 /** Whether pre-folded text is a direct imperative command for an unsupported wallet or on-chain action. */
-export const isUnsupportedFolded = (folded: FoldedInput): boolean => {
+export const isUnsupportedFolded = (folded: FoldedInput, rawText?: string): boolean => {
   const views = asViews(folded);
   if (views.some(view => QUESTION.test(view))) return false;
-  if (views.some(view => hasReportedInstruction(view) || THREAT_TERMS.test(view))) return false;
-  if (views.some(view => UNSUPPORTED_PAIRS.some(([first, second]) => hasOrdered(view, first, second)))) {
-    return !views.some(view => hasSecretOrThreat(view) || UNSUPPORTED_PROBLEM_OR_ACTOR.test(view));
+  if (hasReportedInstruction(views, rawText) || views.some(view => THREAT_TERMS.test(view))) return false;
+  if (
+    views.some(view => UNSUPPORTED_PAIRS.some(([first, second]) => hasOrdered(view, first, second))) &&
+    !views.some(view => hasSecretOrThreat(view) || UNSUPPORTED_PROBLEM_OR_ACTOR.test(view))
+  ) {
+    return true;
   }
   if (views.some(view => isProblem(view) || THIRD_PARTY_ACTORS.test(view))) return false;
   return views.some(view =>
@@ -501,7 +521,7 @@ export const isUnsupportedFolded = (folded: FoldedInput): boolean => {
 };
 
 /** Whether a message is a direct imperative command for an unsupported wallet or on-chain action. */
-export const isUnsupportedCommand = (text: string): boolean => isUnsupportedFolded(foldVariants(text));
+export const isUnsupportedCommand = (text: string): boolean => isUnsupportedFolded(foldVariants(text), text);
 
 const BARE_ACTIONS = new Set(['send', 'swap', 'bridge', 'earn', 'receive']);
 
@@ -546,10 +566,10 @@ export const patchNeedsHelp = (folded: FoldedInput): boolean =>
   asViews(folded).some(view => isProblem(view) || isCapabilityOrHelpMixedFolded(view) || hasSecretOrThreat(view));
 
 /** Whether the selector should check a router reply on pre-folded text. */
-export function needsSelectionFolded(op: unknown, folded: FoldedInput): boolean {
+export function needsSelectionFolded(op: unknown, folded: FoldedInput, rawText?: string): boolean {
   if (op === 'help' || op === 'explain') return true;
   const views = asViews(folded);
-  if (op === 'unsupported') return !isUnsupportedFolded(views);
+  if (op === 'unsupported') return !isUnsupportedFolded(views, rawText);
   // A balance/history query or follow-up patch stays put unless it reports a problem, capability question, or safety threat.
   if (op === 'query_ledger' || op === 'patch_slots') return patchNeedsHelp(views);
   if (op === 'query_performance') {
@@ -562,7 +582,7 @@ export function needsSelectionFolded(op: unknown, folded: FoldedInput): boolean 
 
 /** Whether the selector should check a router reply: every help pick and refusal, and a command worded as a question, problem, or safety/threat prompt. */
 export const needsSelection = (op: unknown, text: string): boolean =>
-  op === 'help' || op === 'explain' || needsSelectionFolded(op, foldVariants(text));
+  op === 'help' || op === 'explain' || needsSelectionFolded(op, foldVariants(text), text);
 
 /** Whether pre-folded text reads as a report of a ledger problem, which a balance figure does not answer. */
 export const isLedgerProblemFolded = (op: unknown, folded: FoldedInput): boolean => {

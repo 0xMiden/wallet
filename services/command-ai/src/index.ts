@@ -902,7 +902,7 @@ async function handleCompile(
         if (isTypedReply(redactedText)) {
           return snapshot ? await compileSnapshotOnly(snapshot, true) : noCommand('refused');
         }
-        if (!needsSelectionFolded('unsupported', getFolded())) return noCommand('refused');
+        if (!needsSelectionFolded('unsupported', getFolded(), redactedText)) return noCommand('refused');
         refused = true;
       } else {
         throw compilationFailed();
@@ -923,7 +923,7 @@ async function handleCompile(
     const isPerformance = reply.op === 'query_ledger' && reply.query === 'performance';
     const routed = isPerformance ? { op: 'query_performance' } : reply;
     const foldedText = getFolded();
-    const unsupportedHelp = routed.op === 'help' && isUnsupportedFolded(foldedText);
+    const unsupportedHelp = routed.op === 'help' && isUnsupportedFolded(foldedText, redactedText);
     const bareAction = routed.op === 'help' || routed.op === 'unsupported' ? bareActionIntent(redactedText) : undefined;
     const takeBack =
       (TAKE_BACK_OVERRIDES.has(routed.op) ? takeBackCardsFolded(foldedText) : undefined) ??
@@ -936,7 +936,7 @@ async function handleCompile(
       !unsupportedHelp &&
       !takeBack &&
       !isTypedReply(redactedText) &&
-      needsSelectionFolded(routed.op, foldedText);
+      needsSelectionFolded(routed.op, foldedText, redactedText);
     if (staleId && !shouldSelect) return noCommand('declined');
     if (performance) normalizePerformanceWindow(output, redactedText, foldedText);
     let picked: Record<string, unknown> = bareAction
