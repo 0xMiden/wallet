@@ -701,6 +701,13 @@ describe('cancelTransaction state-conflict and preflight-sync diagnostics', () =
         accountCommitmentRelation: 'unavailable'
       })
     );
+
+    const authRow = { ...annotated, id: 'sg-auth-annotated' } as unknown as Transaction;
+    mockRows.set(authRow.id, authRow as unknown as Record<string, unknown>);
+    const annotatedAuthErr = authError();
+    annotateStateConflictReport(annotatedAuthErr, { accountCommitmentRelation: 'local_behind_chain' });
+    await cancelTransaction(authRow, annotatedAuthErr);
+    expect(reportTransactionFailure.mock.calls.at(-1)?.[0]).not.toHaveProperty('accountCommitmentRelation');
   });
 
   it('excludes backup-restored active rows from concurrentActiveTx', async () => {

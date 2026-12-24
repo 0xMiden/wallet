@@ -2864,16 +2864,19 @@ describe('state-conflict, authentication_failed, preflight_sync_failed, and tx_g
       expectNoTransactionData(JSON.stringify(snapshotCrashDiagnostics(report)));
     }
 
+    jest.mocked(captureCrash).mockClear();
     reportTransactionFailure({
       type: 'switch-guardian',
       stage: 'submitting',
       accountCommitmentRelation: rawHex as never,
       error: conflictErr
     });
+    expect(captureCrash).toHaveBeenCalledTimes(1);
     expect(snapshotCrashDiagnostics(jest.mocked(captureCrash).mock.calls.at(-1)?.[0])).not.toHaveProperty(
       'accountCommitmentRelation'
     );
 
+    jest.mocked(captureCrash).mockClear();
     reportTransactionFailure({
       type: 'switch-guardian',
       stage: 'submitting',
@@ -2883,6 +2886,7 @@ describe('state-conflict, authentication_failed, preflight_sync_failed, and tx_g
         `invalid request parameters (failed to authenticate transaction: signature over ${TX_ID} rejected)`
       )
     });
+    expect(captureCrash).toHaveBeenCalledTimes(1);
     expect(snapshotCrashDiagnostics(jest.mocked(captureCrash).mock.calls.at(-1)?.[0])).not.toHaveProperty(
       'accountCommitmentRelation'
     );
