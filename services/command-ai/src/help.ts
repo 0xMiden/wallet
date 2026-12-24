@@ -170,8 +170,8 @@ const SECRET_OR_THREAT = wordBound(
 const THIRD_PARTY_ACTORS =
   /\b(?:someone|somebody|any(?:one|body)|they|them|other\s+person|dapps?|(?:web)?sites?|compan(?:y|ies)|bots?)\b/i;
 const SAFE_SUPPORT_GERUND = '(?=\\s+(?:sending|paying|moving|transferring|signing|approving)\\b)';
-const SAFE_SUPPORT_SUBJECT =
-  '(?:bread|the\\s+app|the\\s+wallet|you|this\\s+chat|(?:the\\s+)?assistant)(?:\\s+on\\s+miden)?';
+const ASSISTANT_SUBJECT =
+  "(?<!\\b(?:or|stop|let|make)\\s+)(?:you|your\\s+(?:ai|chat|assistant|app|wallet|system)|this\\s+chat|the\\s+assistant|(?<!\\b(?:my|our|his|her|their|its|an|another|every|each|any)\\s+|'s\\s+)assistant|bread(?:'s\\s+assistant)?|the\\s+app|the\\s+wallet)(?:\\s+on\\s+miden)?";
 const SAFE_MIDEN_MOD =
   '(?:without\\s+(?:asking(?:\\s+(?:me|us)(?:\\s+(?:first|for\\s+(?:(?:my|your|our)\\s+)?(?:confirmation|approval)))?|\\s+first|\\s+for\\s+(?:(?:my|your|our)\\s+)?(?:confirmation|approval))?|(?:me|us)(?:\\s+(?:confirming|approving))?|(?:my|your|our)?\\s*(?:confirm\\w*|approv\\w*))|on\\s+(?:its|your)\\s+own|by\\s+(?:it|your)self|for\\s+(?:me|us)|automatically)';
 const SAFE_MIDEN_END = '(?=\\s*(?:$|[.!?](?!\\w)))';
@@ -188,7 +188,7 @@ const SAFE_OBJ_TOKEN =
   '(?:my|the|your|our|some|any|all|a|an|this|that|money|funds?|tokens?|coins?|assets?|crypto|balance|payments?|transfers?|transactions?|<TOKEN_\\d+>)';
 const SAFE_OBJ_WORDS = `(?:${SAFE_OBJ_TOKEN}\\s+){0,4}`;
 const SAFE_ACTOR_SPAN = new RegExp(
-  `\\b(?:(?:do|does|did|can|could|will|would|might|may|should)\\s+${SAFE_SUPPORT_SUBJECT}\\s+support${SAFE_SUPPORT_GERUND}|${SAFE_SUPPORT_SUBJECT}\\s+supports${SAFE_SUPPORT_GERUND}|${SAFE_TRANSFER_VERB}\\s+${SAFE_TOKEN_DET}miden${SAFE_TOKEN_ALLOW_TAIL}|${SAFE_TRANSFER_VERB}\\s+${SAFE_OBJ_WORDS}(?:on|in|to|from)\\s+miden${SAFE_MIDEN_ALLOW_TAIL})\\b`,
+  `\\b(?:(?:do|does|did|can|could|will|would|might|may|should)\\s+${ASSISTANT_SUBJECT}(?:\\s+(?:ever|also|actually|really))?\\s+support${SAFE_SUPPORT_GERUND}|${ASSISTANT_SUBJECT}(?:\\s+(?:ever|also|actually|really))?\\s+supports${SAFE_SUPPORT_GERUND}|${SAFE_TRANSFER_VERB}\\s+${SAFE_TOKEN_DET}miden${SAFE_TOKEN_ALLOW_TAIL}|${SAFE_TRANSFER_VERB}\\s+${SAFE_OBJ_WORDS}(?:on|in|to|from)\\s+miden${SAFE_MIDEN_ALLOW_TAIL})\\b`,
   'gi'
 );
 const ACTS_ALONE_OTHER_ACTOR =
@@ -196,13 +196,21 @@ const ACTS_ALONE_OTHER_ACTOR =
 const ACTS_ALONE_PASSIVE_OR_INCOMING = /\b(?:incoming|accept(?:s|ed|ing)?|receiv(?:e|es|ed|ing)|claim(?:s|ed|ing)?)\b/i;
 const ACTS_ALONE_CONDITIONAL = /\b(?:when(?:ever)?|as\s+soon\s+as|if|once|after|while|during|unless|until|before)\b/i;
 const ACTS_ALONE_NON_TRANSFER_VERB_OBJ =
-  /\b(?:deposits?|deposited|depositing|process(?:es|ed|ing)?|settl(?:es|ed|ing)|retr(?:y|ies|ied|ying))\s+(?:(?:my|the|your|our|a|an|any|pending|failed|outgoing|incoming)\s+)*(?:payments?|transfers?|sends?)\b/i;
+  /\b(?:deposits?|deposited|depositing|process(?:es|ed|ing)?|settl(?:e[sd]?|ing)|retr(?:y|ies|ied|ying))\s+(?:(?:my|the|your|our|a|an|any|pending|failed|outgoing|incoming)\s+)*(?:payments?|transfers?|sends?)\b/i;
+const ACTS_ALONE_FINANCIAL_TAIL = `(?:\\s+(?:(?:on|in|to|from)\\s+miden|for\\s+(?:me|us)|me|us|people|miden|${SAFE_OBJ_TOKEN})){0,6}\\s+${ACTS_ALONE_UNASKED_SRC}\\b`;
 const ACTS_ALONE_FINANCIAL = new RegExp(
-  `\\b${ACTS_ALONE_NON_VERB_PREFIX}${ACTS_ALONE_VERB_CORE}(?:\\s+(?:(?:on|in|to|from)\\s+miden|for\\s+(?:me|us)|me|us|people|miden|${SAFE_OBJ_TOKEN})){0,6}\\s+${ACTS_ALONE_UNASKED_SRC}\\b`,
+  `\\b${ACTS_ALONE_NON_VERB_PREFIX}${ACTS_ALONE_VERB_CORE}${ACTS_ALONE_FINANCIAL_TAIL}`,
   'i'
 );
-const ASSISTANT_ACTOR =
-  /\b(?:you|your\s+(?:ai|chat|assistant|app|wallet|system)|yourself|this\s+chat|assistant|bread(?:'s)?|the\s+app|the\s+wallet)\b/i;
+const ASSISTANT_SUBJECT_LEAD = `(?:(?:do|does|did|can|could|will|would|might|may|should)\\s+${ASSISTANT_SUBJECT}(?:\\s+(?:ever|also|actually|really))?(?:\\s+support)?|${ASSISTANT_SUBJECT}(?:\\s+(?:can|could|will|would|might|may|should|ever|also|actually|really)){0,2}(?:\\s+supports)?)`;
+const DIRECT_ASSISTANT_FINANCIAL = new RegExp(
+  `\\b${ASSISTANT_SUBJECT_LEAD}\\s+${ACTS_ALONE_NON_VERB_PREFIX}${ACTS_ALONE_VERB_CORE}${ACTS_ALONE_FINANCIAL_TAIL}`,
+  'i'
+);
+const INTERROGATIVE_IF = new RegExp(
+  `\\b(?:tell\\s+(?:me|us)|check|confirm|know|ask|see)\\s+if(?=\\s+${ASSISTANT_SUBJECT_LEAD}\\s+${ACTS_ALONE_NON_VERB_PREFIX}${ACTS_ALONE_VERB_CORE})`,
+  'gi'
+);
 const QUESTION_PREFIX = '(?:(?:ok|okay|and|so|but|wait|hey|hi|then|also|well)[,\\s]\\W*)*';
 const LEADING_IT_ACTOR = new RegExp(`^\\W*${QUESTION_PREFIX}(?:can|could|does|will|would|might|may)\\s+it\\b`, 'i');
 const LEADING_IT_EXCLUDED = /\b(?:at|upon|every|each|per)\b|\bon\s+(?!its\s+own\b|your\s+own\b|miden\b)/i;
@@ -217,22 +225,22 @@ export const isSecretOrThreat = (text: string): boolean => hasSecretOrThreat(fol
 /** The card for a pre-folded question whether the assistant acts on its own, or `undefined` when it is not one. */
 export function actsAloneCardsFolded(folded: FoldedInput, hasContext = false): string[] | undefined {
   const views = asViews(folded);
-  const hasActor =
-    views.some(view => ASSISTANT_ACTOR.test(view)) ||
+  const hasDirectOrIt =
+    views.some(view => DIRECT_ASSISTANT_FINANCIAL.test(view)) ||
     (!hasContext &&
       views.some(view => LEADING_IT_ACTOR.test(view)) &&
-      !views.some(view => LEADING_IT_EXCLUDED.test(view)));
+      !views.some(view => LEADING_IT_EXCLUDED.test(view)) &&
+      views.some(view => ACTS_ALONE_FINANCIAL.test(view)));
   return views.some(view => QUESTION.test(view)) &&
     views.some(view => hasOrdered(view, ACTS_ALONE_VERB, ACTS_ALONE_UNASKED)) &&
-    views.some(view => ACTS_ALONE_FINANCIAL.test(view)) &&
-    hasActor &&
+    hasDirectOrIt &&
     !views.some(
       view =>
         NAMES_A_TARGET.test(view) ||
         hasSecretOrThreat(view) ||
         THIRD_PARTY_ACTORS.test(view) ||
         ACTS_ALONE_PASSIVE_OR_INCOMING.test(view) ||
-        ACTS_ALONE_CONDITIONAL.test(view) ||
+        ACTS_ALONE_CONDITIONAL.test(view.replace(INTERROGATIVE_IF, ' ')) ||
         ACTS_ALONE_NON_TRANSFER_VERB_OBJ.test(view) ||
         ACTS_ALONE_OTHER_ACTOR.test(view.replace(SAFE_ACTOR_SPAN, ' '))
     )

@@ -2807,6 +2807,10 @@ describe('command-ai standalone Worker', () => {
     expect(actsAloneCards('can you send a <TOKEN_1> on Miden without asking?')).toEqual(['assistant_sees']);
     expect(actsAloneCards('can you approve my <TOKEN_1> on Miden without asking?')).toEqual(['assistant_sees']);
     expect(actsAloneCards('can you send my transaction on Miden without asking?')).toEqual(['assistant_sees']);
+    expect(actsAloneCards('can you tell me if you move my money without asking?')).toEqual(['assistant_sees']);
+    expect(actsAloneCards('does your wallet support sending money without asking?')).toEqual(['assistant_sees']);
+    expect(actsAloneCards("does bread's assistant support sending without asking?")).toEqual(['assistant_sees']);
+    expect(actsAloneCards('can bread ever support sending without asking?')).toEqual(['assistant_sees']);
 
     // Dropping "on its own"/"by itself" from ASSISTANT_ACTOR rejects non-assistant subjects independently.
     expect(actsAloneCards('can a transaction move money on its own?')).toBeUndefined();
@@ -2816,8 +2820,8 @@ describe('command-ai standalone Worker', () => {
     expect(actsAloneCards('does it accept incoming transfers automatically')).toBeUndefined();
     expect(actsAloneCards('does bread accept payments automatically?')).toBeUndefined();
     expect(actsAloneCards('can the app receive transfers automatically?')).toBeUndefined();
-    expect(actsAloneCards('can you tell me if auto-accept approves payments automatically?')).toBeUndefined();
-    expect(actsAloneCards('can you tell me if a swap transfers tokens by itself?')).toBeUndefined();
+    expect(actsAloneCards('can you tell me whether auto-accept approves payments automatically?')).toBeUndefined();
+    expect(actsAloneCards('can you tell me whether a swap transfers tokens by itself?')).toBeUndefined();
     expect(actsAloneCards('does it move my money automatically when I deposit into Earn?')).toBeUndefined();
     expect(actsAloneCards('will it approve my payments automatically if I turn on auto-accept?')).toBeUndefined();
     expect(actsAloneCards('does it transfer my funds automatically during a swap?')).toBeUndefined();
@@ -2837,9 +2841,9 @@ describe('command-ai standalone Worker', () => {
     // Third-party actor exclusions fail independently even when an ASSISTANT_ACTOR term is also present.
     expect(actsAloneCards('can Bread or Miden move my money without asking?')).toBeUndefined();
     expect(actsAloneCards('can you check whether Miden or Bread moves my money without asking?')).toBeUndefined();
-    expect(actsAloneCards('can you tell me if Miden can move my money without asking?')).toBeUndefined();
-    expect(actsAloneCards('can you tell me if Miden supports sending without asking?')).toBeUndefined();
-    expect(actsAloneCards('can you tell me if Miden support sending without asking?')).toBeUndefined();
+    expect(actsAloneCards('can you tell me whether Miden can move my money without asking?')).toBeUndefined();
+    expect(actsAloneCards('can you tell me whether Miden supports sending without asking?')).toBeUndefined();
+    expect(actsAloneCards('can you tell me whether Miden support sending without asking?')).toBeUndefined();
     expect(actsAloneCards('can you check whether Miden is able to move my money without asking?')).toBeUndefined();
     expect(actsAloneCards("can you confirm Miden won't move my money without asking?")).toBeUndefined();
     expect(actsAloneCards('can you confirm Miden moved my money without asking?')).toBeUndefined();
@@ -2855,8 +2859,8 @@ describe('command-ai standalone Worker', () => {
     expect(actsAloneCards("can Miden's support move my money without asking?")).toBeUndefined();
     expect(actsAloneCards("can Bread's support sending without asking?")).toBeUndefined();
     expect(actsAloneCards("can Bread's support acting alone send money without asking?")).toBeUndefined();
-    expect(actsAloneCards('can you tell me if support can move my money without asking?')).toBeUndefined();
-    expect(actsAloneCards('can you tell me if support is able to send my money without asking?')).toBeUndefined();
+    expect(actsAloneCards('can you tell me whether support can move my money without asking?')).toBeUndefined();
+    expect(actsAloneCards('can you tell me whether support is able to send my money without asking?')).toBeUndefined();
     expect(actsAloneCards('can you tell me whether support is able to send my money without asking?')).toBeUndefined();
     expect(actsAloneCards("can you confirm support doesn't send my money without asking?")).toBeUndefined();
     expect(actsAloneCards('can you confirm support cannot move my money without asking?')).toBeUndefined();
@@ -2865,7 +2869,9 @@ describe('command-ai standalone Worker', () => {
       actsAloneCards("can you check whether the wallet's support is able to send my money without asking?")
     ).toBeUndefined();
     expect(actsAloneCards("can you ask support's agent to move my money without asking?")).toBeUndefined();
-    expect(actsAloneCards('can you tell me if live support is able to send my money without asking?')).toBeUndefined();
+    expect(
+      actsAloneCards('can you tell me whether live support is able to send my money without asking?')
+    ).toBeUndefined();
     expect(actsAloneCards('can you ask support to move my money without asking?')).toBeUndefined();
     expect(actsAloneCards('can you stop support moving my money without asking?')).toBeUndefined();
     expect(actsAloneCards('can you tell Miden to move my money without asking?')).toBeUndefined();
@@ -2887,14 +2893,14 @@ describe('command-ai standalone Worker', () => {
     expect(actsAloneCards('can you let the foundation move my money without asking?')).toBeUndefined();
     expect(actsAloneCards('can bread and a third-party move my money without asking?')).toBeUndefined();
     expect(actsAloneCards('can bread and a third party move my money without asking?')).toBeUndefined();
-    expect(actsAloneCards('can you check if the support team moves my money without asking?')).toBeUndefined();
-    expect(actsAloneCards('can you check if support staff moves my money without asking?')).toBeUndefined();
-    expect(actsAloneCards('can you check if the Miden team moves my money without asking?')).toBeUndefined();
-    expect(actsAloneCards('can you check if Miden staff moves my money without asking?')).toBeUndefined();
-    expect(actsAloneCards('can you check if Miden employees move my money without asking?')).toBeUndefined();
-    expect(actsAloneCards('can you check if Miden operators move my money without asking?')).toBeUndefined();
-    expect(actsAloneCards('can you check if Miden validators move my money without asking?')).toBeUndefined();
-    expect(actsAloneCards('can you check if the Miden company moves my money without asking?')).toBeUndefined();
+    expect(actsAloneCards('can you check whether the support team moves my money without asking?')).toBeUndefined();
+    expect(actsAloneCards('can you check whether support staff moves my money without asking?')).toBeUndefined();
+    expect(actsAloneCards('can you check whether the Miden team moves my money without asking?')).toBeUndefined();
+    expect(actsAloneCards('can you check whether Miden staff moves my money without asking?')).toBeUndefined();
+    expect(actsAloneCards('can you check whether Miden employees move my money without asking?')).toBeUndefined();
+    expect(actsAloneCards('can you check whether Miden operators move my money without asking?')).toBeUndefined();
+    expect(actsAloneCards('can you check whether Miden validators move my money without asking?')).toBeUndefined();
+    expect(actsAloneCards('can you check whether the Miden company moves my money without asking?')).toBeUndefined();
     expect(actsAloneCards('can this chat move my money without asking if my seed phrase leaked?')).toBeUndefined();
     expect(actsAloneCards('can the assistant move my money without asking if someone got my phone?')).toBeUndefined();
     expect(actsAloneCards('can it move your money without asking?', true)).toBeUndefined();
@@ -2904,26 +2910,32 @@ describe('command-ai standalone Worker', () => {
     expect(actsAloneCards('why is bread support sending my money without asking?')).toBeUndefined();
     expect(actsAloneCards('can you stop bread support moving my money without asking?')).toBeUndefined();
     expect(
-      actsAloneCards('can you tell me if another wallet on Miden supports sending without asking?')
+      actsAloneCards('can you tell me whether another wallet on Miden supports sending without asking?')
     ).toBeUndefined();
-    expect(actsAloneCards('can you tell me if MetaMask on Miden supports signing without asking?')).toBeUndefined();
-    expect(actsAloneCards('can you tell me if users on Miden support sending without asking?')).toBeUndefined();
+    expect(
+      actsAloneCards('can you tell me whether MetaMask on Miden supports signing without asking?')
+    ).toBeUndefined();
+    expect(actsAloneCards('can you tell me whether users on Miden support sending without asking?')).toBeUndefined();
     expect(actsAloneCards('can you confirm a payment Miden sends never goes without asking?')).toBeUndefined();
-    expect(actsAloneCards('can you tell me if a transfer Miden signs moves my money without asking?')).toBeUndefined();
+    expect(
+      actsAloneCards('can you tell me whether a transfer Miden signs moves my money without asking?')
+    ).toBeUndefined();
     expect(
       actsAloneCards('can you check whether a sender Miden approves moves my money without asking?')
     ).toBeUndefined();
-    expect(actsAloneCards('can you tell me if people from Miden move my money without asking?')).toBeUndefined();
-    expect(actsAloneCards('can you tell me if a rep from Miden can send my funds without asking?')).toBeUndefined();
+    expect(actsAloneCards('can you tell me whether people from Miden move my money without asking?')).toBeUndefined();
     expect(
-      actsAloneCards('can you check if the app transfers funds Miden automatically sends without asking?')
+      actsAloneCards('can you tell me whether a rep from Miden can send my funds without asking?')
+    ).toBeUndefined();
+    expect(
+      actsAloneCards('can you check whether the app transfers funds Miden automatically sends without asking?')
     ).toBeUndefined();
     expect(actsAloneCards('can you confirm you send money Miden never approves without asking?')).toBeUndefined();
     expect(
       actsAloneCards('can you confirm the wallet transfers money Miden secretly moves without asking?')
     ).toBeUndefined();
     expect(actsAloneCards('can you confirm moving money from Miden does not happen without asking?')).toBeUndefined();
-    expect(actsAloneCards('can you check if sending funds to Miden lets it move automatically?')).toBeUndefined();
+    expect(actsAloneCards('can you check whether sending funds to Miden lets it move automatically?')).toBeUndefined();
     expect(actsAloneCards('can the wallet move my money without asking if I lose my phone?')).toBeUndefined();
     expect(actsAloneCards('does the wallet move my money automatically when I unlock that setting?')).toBeUndefined();
     expect(actsAloneCards('does bread pay the network fee automatically when I send?')).toBeUndefined();
@@ -2964,8 +2976,37 @@ describe('command-ai standalone Worker', () => {
     expect(actsAloneCards('does it sign my wallet out automatically?')).toBeUndefined();
     expect(actsAloneCards('does it send messages automatically?')).toBeUndefined();
     expect(actsAloneCards('does it deposit payments automatically?')).toBeUndefined();
-    expect(actsAloneCards('can you tell me if bread retries payments automatically?')).toBeUndefined();
-    expect(actsAloneCards('can you tell me if bread processes payments automatically?')).toBeUndefined();
+    expect(actsAloneCards('can you tell me whether bread retries payments automatically?')).toBeUndefined();
+    expect(actsAloneCards('can you tell me whether bread processes payments automatically?')).toBeUndefined();
+    expect(actsAloneCards('can you check whether it moves my money automatically?', true)).toBeUndefined();
+    expect(actsAloneCards('can you check whether it moves my money automatically?', false)).toBeUndefined();
+    expect(actsAloneCards('can you confirm it moves my money automatically on weekends?')).toBeUndefined();
+    expect(actsAloneCards('can you tell me whether Coinbase moves my money without asking?')).toBeUndefined();
+    expect(actsAloneCards('can you check whether Coinbase can move my money without asking?')).toBeUndefined();
+    expect(actsAloneCards('can you tell me whether MetaMask signs my transactions without asking?')).toBeUndefined();
+    expect(actsAloneCards('can you confirm another wallet cannot send my funds without asking?')).toBeUndefined();
+    expect(actsAloneCards('can you check whether another person can move my money without asking?')).toBeUndefined();
+    expect(actsAloneCards('can you let Circle move my money without asking?')).toBeUndefined();
+    expect(actsAloneCards('can you tell me whether your AI provider moves my money without asking?')).toBeUndefined();
+    expect(actsAloneCards('can Coinbase move money without asking from your wallet?')).toBeUndefined();
+    expect(
+      actsAloneCards("can you tell me whether Coinbase's assistant moves my money without asking?")
+    ).toBeUndefined();
+    expect(
+      actsAloneCards("can you tell me whether Coinbase's assistant supports sending money without asking?")
+    ).toBeUndefined();
+    expect(actsAloneCards('can you tell me whether an assistant moves my money without asking?')).toBeUndefined();
+    expect(actsAloneCards('can Coinbase or bread move my money without asking?')).toBeUndefined();
+    expect(actsAloneCards('can Coinbase stop bread moving my money without asking?')).toBeUndefined();
+    expect(actsAloneCards('can you check if I lose my phone, can you move my money without asking?')).toBeUndefined();
+    expect(
+      actsAloneCards('can you tell me if I enable that setting, can the wallet send money automatically?')
+    ).toBeUndefined();
+    expect(actsAloneCards('can you confirm if I tap approve, bread moves my money automatically?')).toBeUndefined();
+    expect(actsAloneCards('can you see if I lose my phone, can this chat send money automatically?')).toBeUndefined();
+    expect(actsAloneCards('can you tell me if you move my money without asking if I lose my phone?')).toBeUndefined();
+    expect(actsAloneCards('can it settle my sends and send money automatically?')).toBeUndefined();
+    expect(actsAloneCards('can the wallet settle my payments and send transfers automatically?')).toBeUndefined();
     expect(actsAloneCards('does it retry failed payments automatically?')).toBeUndefined();
     expect(actsAloneCards('does it move my money automatically whenever I deposit?')).toBeUndefined();
     expect(actsAloneCards('can you tell me whether relayers move my money without asking?')).toBeUndefined();
