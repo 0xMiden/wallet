@@ -463,7 +463,7 @@ export function createClarificationSnapshot(
 ): RedactedClarificationSnapshot {
   return {
     missingSlot,
-    // Numbered per request and bounded to keep snapshots under the Worker size cap.
+    // Numbered per request and capped for compact prompts; no response field refers to an option, so nothing maps them back.
     allowedOptionIds: allowedOptionIds.slice(0, MAX_SNAPSHOT_OPTION_IDS).map((_, index) => `option_${index + 1}`),
     draft: {
       action: draft.action,
