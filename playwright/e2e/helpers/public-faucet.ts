@@ -187,7 +187,7 @@ class FaucetAmountOverCapError extends Error {
   }
 }
 
-async function failedResponse(label: string, response: Response): Promise<Error> {
+async function failedResponse(label: string, response: Response, allowExpiredChallenge = false): Promise<Error> {
   // The status decides whether a retry can help; a body that fails or stalls only loses the explanation.
   const detail = await response.text().catch(() => '');
   const message = `${label} (${response.status}): ${detail}`;
@@ -198,7 +198,7 @@ async function failedResponse(label: string, response: Response): Promise<Error>
   }
   const cap = response.status === 400 ? faucetCapFromRefusal(detail) : null;
   if (cap !== null) return new FaucetAmountOverCapError(message, cap);
-  if (response.status === 400 && /challenge.*expired/i.test(detail)) {
+  if (allowExpiredChallenge && response.status === 400 && /challenge.*expired/i.test(detail)) {
     return new FaucetChallengeExpiredError(message);
   }
   return response.status >= 500 ? new FaucetServerError(message) : new Error(message);
@@ -234,7 +234,7 @@ async function requestGrant(
     `${baseUrl}/get_tokens?${params}`,
     async response => {
       if (!response.ok) {
-        throw await failedResponse('Public faucet mint failed', response);
+        throw await failedResponse('Public faucet mint failed', response, true);
       }
       const json: unknown = await response.json();
       const noteId = json && typeof json === 'object' ? Reflect.get(json, 'note_id') : undefined;

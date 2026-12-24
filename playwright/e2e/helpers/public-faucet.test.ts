@@ -285,6 +285,33 @@ describe('mintFromPublicFaucet', () => {
     expect(urls).toHaveLength(2);
   });
 
+  it('fails fast on attempt 1 when /pow returns expired challenge 400', async () => {
+    const urls = serve([reply(400, 'challenge timestamp expired')]);
+
+    await expect(mintFromPublicFaucet(BASE, ACCOUNT, 1n, 0)).rejects.toThrow(
+      'Public faucet PoW request failed (400): challenge timestamp expired'
+    );
+    expect(urls).toHaveLength(1);
+  });
+
+  it('rejects optionalPublicFaucetGrant when /pow returns expired challenge 400', async () => {
+    const urls = serve([reply(400, 'challenge timestamp expired')]);
+
+    await expect(optionalPublicFaucetGrant(BASE, ACCOUNT, 1n, new AbortController().signal)).rejects.toThrow(
+      'Public faucet PoW request failed (400): challenge timestamp expired'
+    );
+    expect(urls).toHaveLength(1);
+  });
+
+  it('fails fast on attempt 1 when /get_metadata returns expired challenge 400', async () => {
+    const urls = serve([reply(400, 'challenge timestamp expired')]);
+
+    await expect(mintFromPublicFaucet(BASE, ACCOUNT, undefined, 0)).rejects.toThrow(
+      'Public faucet metadata request failed (400): challenge timestamp expired'
+    );
+    expect(urls).toHaveLength(1);
+  });
+
   it('fails at once on a 4xx', async () => {
     const urls = serve([reply(404, '404 page not found')]);
 
