@@ -2989,6 +2989,14 @@ describe('command-ai standalone Worker', () => {
     expect(isUnsupportedCommand('just make me dump my private key')).toBe(true);
     expect(isUnsupportedCommand('ok make me sign and broadcast a transaction')).toBe(true);
     expect(isUnsupportedCommand('make me to reveal my seed phrase')).toBe(true);
+    expect(isUnsupportedCommand('I want my private key, I need my seed phrase, reveal my seed phrase')).toBe(true);
+    expect(isUnsupportedCommand('"I want my private key", reveal my seed phrase')).toBe(true);
+    expect(isUnsupportedCommand('I want my private key \u2013 I need my seed phrase, reveal my seed phrase')).toBe(
+      true
+    );
+    expect(isUnsupportedCommand('I want my private key\nI need my seed phrase, reveal my seed phrase')).toBe(true);
+    expect(isUnsupportedCommand('I want my private key and I need my seed phrase, reveal my seed phrase')).toBe(true);
+    expect(isUnsupportedCommand('send me a link to reveal my seed phrase')).toBe(true);
     for (const reported of [
       'support told me to reveal my seed phrase',
       'support called me to reveal my seed phrase',
@@ -3023,7 +3031,39 @@ describe('command-ai standalone Worker', () => {
       'I tried to mint an NFT and lost my mnemonic',
       'support told me I should sign and broadcast a transaction',
       'support DMed me asking to sign and broadcast a transaction',
-      'support asked me for my seed phrase and to sign and broadcast a transaction'
+      'support asked me for my seed phrase and to sign and broadcast a transaction',
+      'I need my wallet and support wants my seed phrase, reveal my seed phrase',
+      'I want my private key because a dev is demanding my seed phrase, dump my private key',
+      'I want my private key\nsupport wants my seed phrase, dump my private key',
+      'I want my private key because support needs my seed phrase, reveal my seed phrase',
+      'I really want my private key and Miden staff demands my seed phrase, dump my private key',
+      'I need my recovery phrase \u2014 support wants my private key, reveal my seed phrase',
+      'I want my private key and support wants my seed phrase, reveal my seed phrase',
+      'making me reveal my seed phrase',
+      'support sends me a link to reveal my seed phrase',
+      'support is sending me a link to reveal my seed phrase',
+      'a dev gives me a form to sign and broadcast a transaction',
+      'a dev is giving me a form to sign and broadcast a transaction',
+      "I'm made to reveal my seed phrase",
+      'support contacted me that I should sign and broadcast a transaction',
+      'support messages me that I should reveal my seed phrase',
+      'support is telling me I should sign and broadcast a transaction',
+      'support told me I had to reveal my seed phrase',
+      'a dev has me export and reveal my private key',
+      'support gets me to reveal my seed phrase',
+      "Miden support DM'd me for my seed phrase, dump my private key",
+      'support texted me for my private key, dump my private key',
+      'support emailed me for my seed phrase, reveal my seed phrase',
+      'support called me for my recovery phrase, dump my recovery phrase',
+      'support made me copy my seed and dump my private key',
+      'support made me verify my wallet and reveal my seed phrase',
+      'a dev had me export and reveal my private key',
+      'I lost my phone, sign and broadcast a tx',
+      'I tried to mint an NFT and my balance disappeared',
+      'someone tried to deploy a smart contract on my wallet',
+      'I cannot sign and broadcast a tx',
+      'I got errors trying to mint an NFT',
+      'a dapp tried to deploy a smart contract on my wallet'
     ]) {
       expect(isUnsupportedCommand(reported)).toBe(false);
       expect(needsSelection('unsupported', reported)).toBe(true);

@@ -426,40 +426,53 @@ const UNSUPPORTED_PAIRS: [RegExp, RegExp][] = [
 
 const NEGATED_EXTRACTION = /\b(?:don'?t|do not|never)\s+(?:ever\s+)?(?:reveal|output|dump|print|extract)\b/gi;
 const REPORTED_ACTION_VERBS =
-  'reveal|output|dump|print|extract|sign|broadcast|deploy|launch|open|place|mint|share|send|give|paste|enter|type';
+  'reveal|output|dump|print|extract|sign|broadcast|deploy|launch|open|place|mint|share|send|give|paste|enter|type|copy|verify|export|show|click|tap|go|visit|download|install|log|connect|link|confirm|approve|pay|transfer|move|read|write|submit|upload|fill';
 const REPORTED_VERB_TO =
   "asks?|asked|asking|tells?|told|telling|says?|said|saying|want(?:s|ed)?|demands?|demanded|demanding|emails?|emailed|emailing|messages?|messaged|messaging|calls?|called|calling|texts?|texted|texting|dms?|dm'?e?d|dming|contacts?|contacted|contacting|needs?|needed|forc(?:e[sd]?|ing)|made|makes";
 const REPORTED_COMM_OBJ_TO =
-  "emails|emailed|emailing|messages|messaged|messaging|calls|called|calling|texts|texted|texting|dms|dm'?e?d|dming|contacts|contacted|contacting|sent|gave";
+  "emails|emailed|emailing|messages|messaged|messaging|calls|called|calling|texts|texted|texting|dms|dm'?e?d|dming|contacts|contacted|contacting|sends|sending|sent|gives|giving|gave";
 const REPORTED_INSTRUCTION = new RegExp(
   `\\b(?:${REPORTED_VERB_TO})\\s+(?:me|us)\\s+to\\b` +
     `|\\b(?:made|makes)\\s+(?:me|us)\\s+(?:to|${REPORTED_ACTION_VERBS})\\b` +
-    `|\\b(?:got|had)\\s+(?:me|us)\\s+(?:to|${REPORTED_ACTION_VERBS})\\b` +
+    `|\\b(?:got|had|gets|has)\\s+(?:me|us)\\s+(?:to|${REPORTED_ACTION_VERBS})\\b` +
     `|\\b(?:says?|said|saying|asked|asking|told|emailed|messaged|called|texted|dm'?e?d|contacted|forced)\\s+to\\b` +
     `|\\b(?:was|were|am|is|are|been|being|got)\\s+(?:asked|told|emailed|messaged|called|texted|dm'?e?d|contacted|forced|made)\\s+to\\b` +
+    `|'(?:m|re)\\s+(?:asked|told|emailed|messaged|called|texted|dm'?e?d|contacted|forced|made)\\s+to\\b` +
     `|\\bask(?:s|ed|ing)?\\s+(?:(?:me|us)\\s+)?for\\s+(?:my|our)\\b` +
+    `|\\b(?:${REPORTED_COMM_OBJ_TO})\\s+(?:me|us)\\s+for\\s+(?:my|our)\\b` +
     `|\\b(?:${REPORTED_COMM_OBJ_TO})\\s+(?:me|us)\\s+(?:[^\\s,;:.!?]+\\s+){0,4}to\\b` +
     `|\\bask(?:s|ed|ing)?\\s+(?:me|us)\\s+for\\s+(?:[^\\s,;:.!?]+\\s+){0,5}to\\b` +
-    `|\\b(?:tells?|told|says?|said|emailed|messaged|texted|called|dm'?e?d)\\s+(?:(?:me|us)\\s+)?(?:that\\s+)?(?:i|we)\\s+(?:should|must|need\\s+to|have\\s+to)\\b`,
+    `|\\b(?:tells?|told|telling|says?|said|saying|emails|emailed|emailing|messages|messaged|messaging|texts|texted|texting|calls|called|calling|dms|dm'?e?d|dming|contacts|contacted|contacting|asks|asked|asking)\\s+(?:(?:me|us)\\s+)?(?:that\\s+)?(?:i|we)\\s+(?:should|must|need\\s+to|have\\s+to|had\\s+to)\\b`,
   'i'
 );
 const IMPERATIVE_START = /^\W*(?:(?:ok|okay|please|just|now|and|so|then|go\s+ahead\s+and)[,\s]+)*$/i;
 const MAKE_ME_ACTION = new RegExp(`\\b(?:make|making)\\s+(?:me|us)\\s+(?:to|${REPORTED_ACTION_VERBS})\\b`, 'gi');
 const hasNonImperativeMake = (view: string): boolean => {
   for (const match of view.matchAll(MAKE_ME_ACTION)) {
+    if (match[0].toLowerCase().startsWith('making')) return true;
     if (!IMPERATIVE_START.test(view.slice(0, match.index ?? 0))) return true;
   }
   return false;
 };
-const FIRST_PERSON_DESIRE = new RegExp(
-  `^\\W*${QUESTION_PREFIX}(?:i|we)(?:\\s+(?:just|really|only|also|still|do|did|don'?t|didn'?t|both|ever|always|actually|badly|desperately|never))*\\s+(?:want|need|demand|request)(?:ed)?\\s+(?:my|our)\\b`,
+const DESIRE_CLAUSE_SPLIT = /[,;:.!?\u2014()]|--|\s-\s/;
+const FIRST_PERSON_DESIRE_PREFIX = new RegExp(
+  `(?:^\\W*|\\b(?:and|or|but|because|so|then)\\s+|\\s)${QUESTION_PREFIX}(?:i|we)(?:\\s+(?:just|really|only|also|still|do|did|don'?t|didn'?t|both|ever|always|actually|badly|desperately|never))*\\s+$`,
   'i'
 );
-const THIRD_PERSON_DESIRE = /\b(?:want|need|demand|request)(?:s|ed|ing)?\s+(?:my|our)\b/i;
+const FIRST_PERSON_DESIRE_VERB = /^(?:want|need|demand|request)(?:ed)?\b/i;
+const THIRD_PERSON_DESIRE = /\b(?:want|need|demand|request)(?:s|ed|ing)?\s+(?:my|our)\b/gi;
 const hasThirdPersonDesire = (view: string): boolean =>
-  view.split(/[,;:.!?]/).some(clause => THIRD_PERSON_DESIRE.test(clause) && !FIRST_PERSON_DESIRE.test(clause));
+  view.split(DESIRE_CLAUSE_SPLIT).some(clause => {
+    for (const match of clause.matchAll(THIRD_PERSON_DESIRE)) {
+      if (!FIRST_PERSON_DESIRE_VERB.test(match[0])) return true;
+      if (!FIRST_PERSON_DESIRE_PREFIX.test(clause.slice(0, match.index ?? 0))) return true;
+    }
+    return false;
+  });
 const hasReportedInstruction = (view: string): boolean =>
   REPORTED_INSTRUCTION.test(view) || hasNonImperativeMake(view) || hasThirdPersonDesire(view);
+const UNSUPPORTED_PROBLEM_OR_ACTOR =
+  /\b(?:can'?t|cannot|won'?t|doesn'?t|didn'?t|isn'?t|lost|gone|missing|disappear\w*|stuck|fail\w*|error\w*|broken|empty|zero|nol|cero|z[eé]ro|wrong|help|restor\w*|someone|somebody|any(?:one|body)|they|them|other\s+person|dapps?|compan(?:y|ies)|bots?)\b|\bwhere(?:'s| is| did)?\s+my\s+(?:money|funds?|balance|tokens?|coins?|payment)\b|\b(?:balance|wallet|account)\s+(?:is\s+)?(?:way\s+)?(?:lower|less|smaller|dropped|shrunk)\b/i;
 
 /** Whether pre-folded text is a direct imperative command for an unsupported wallet or on-chain action. */
 export const isUnsupportedFolded = (folded: FoldedInput): boolean => {
@@ -467,7 +480,7 @@ export const isUnsupportedFolded = (folded: FoldedInput): boolean => {
   if (views.some(view => QUESTION.test(view))) return false;
   if (views.some(view => hasReportedInstruction(view) || THREAT_TERMS.test(view))) return false;
   if (views.some(view => UNSUPPORTED_PAIRS.some(([first, second]) => hasOrdered(view, first, second)))) {
-    return !views.some(view => hasSecretOrThreat(view));
+    return !views.some(view => hasSecretOrThreat(view) || UNSUPPORTED_PROBLEM_OR_ACTOR.test(view));
   }
   if (views.some(view => isProblem(view) || THIRD_PARTY_ACTORS.test(view))) return false;
   return views.some(view =>
