@@ -397,20 +397,30 @@ describe('native dApp keyboard journey', () => {
     jest.useFakeTimers();
     const context = setup([visible, visible, visible, hidden]);
     let pollsDuringImmediate = 0;
+    let elapsedDuringImmediate = 0;
     let immediateResults: Array<boolean | void> = [];
     let currentValue = 'N';
     let currentField: string | null = 'Keyboard input';
     let mismatchMessage = '';
     context.device.typeText.mockImplementation(async (_device, _value, confirmKey) => {
       expect(await confirmKey?.('N')).toBe(true);
+      const beforeFalseAt = Date.now();
       const beforeFalse = context.page.send.mock.calls.length;
       const falseResult = await confirmKey?.('Na', { immediate: true });
       pollsDuringImmediate += context.page.send.mock.calls.length - beforeFalse;
+      elapsedDuringImmediate += Date.now() - beforeFalseAt;
       currentValue = 'Na';
+      const beforeTrueAt = Date.now();
       const beforeTrue = context.page.send.mock.calls.length;
       const trueResult = await confirmKey?.('Na', { immediate: true });
       pollsDuringImmediate += context.page.send.mock.calls.length - beforeTrue;
-      immediateResults = [falseResult, trueResult];
+      elapsedDuringImmediate += Date.now() - beforeTrueAt;
+      const beforeNextAt = Date.now();
+      const beforeNext = context.page.send.mock.calls.length;
+      const nextFalseResult = await confirmKey?.('Nat', { immediate: true });
+      pollsDuringImmediate += context.page.send.mock.calls.length - beforeNext;
+      elapsedDuringImmediate += Date.now() - beforeNextAt;
+      immediateResults = [falseResult, trueResult, nextFalseResult];
       currentValue = 'Naa';
       await confirmKey?.('Nat', { immediate: true }).catch((error: unknown) => {
         mismatchMessage = error instanceof Error ? error.message : String(error);
@@ -431,8 +441,9 @@ describe('native dApp keyboard journey', () => {
     await jest.runAllTimersAsync();
     await journey;
 
-    expect(immediateResults).toEqual([false, true]);
-    expect(pollsDuringImmediate).toBe(2);
+    expect(immediateResults).toEqual([false, true, false]);
+    expect(pollsDuringImmediate).toBe(3);
+    expect(elapsedDuringImmediate).toBe(0);
     expect(mismatchMessage).toMatch(/native typing did not reach the focused dApp input/);
   });
 });
