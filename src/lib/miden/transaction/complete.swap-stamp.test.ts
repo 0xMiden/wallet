@@ -13,6 +13,13 @@ jest.mock('lib/backup/adopt-signal', () => ({ signalTransactionCompleted: jest.f
 jest.mock('../activity/bridge-in', () => ({
   adoptBridgeDeliveries: jest.fn(async () => undefined)
 }));
+jest.mock('./helper', () => {
+  const actual = jest.requireActual('./helper');
+  return {
+    ...actual,
+    updateTransactionStatus: jest.fn(actual.updateTransactionStatus)
+  };
+});
 jest.mock('../sdk/helpers', () => ({
   ...jest.requireActual('../sdk/helpers'),
   getBech32AddressFromAccountId: (id: string) => id
@@ -541,6 +548,173 @@ it('persists claimPacketReclaimSettlement from consumedNoteIds before result_ser
   expect((await Repo.transactions.get('multi-serialize-throw-row'))?.extraInputs?.claimPacketReclaimSettlement).toEqual(
     { packId, noteIds: [consumedNoteId] }
   );
+});
+
+it('persists claimPacketReclaimSettlement when status_write fails on multi-slot reclaim and signals backup if already Completed', async () => {
+  const packId = 'pack-multi-status-write-throw';
+  const consumedNoteId = `0x${'e'.repeat(64)}`;
+  const skippedNoteId = `0x${'f'.repeat(64)}`;
+  const claimPacketReclaimSlots = [skippedNoteId, consumedNoteId].map((noteId, slotIndex) => ({
+    packId,
+    slotIndex,
+    noteId,
+    faucetId: 'offer',
+    amount: '70',
+    senderAccountId: 'account',
+    serialHex: '0x01',
+    digestHex: '0x02',
+    tag: slotIndex + 1,
+    createdAtBlock: 1,
+    reclaimHeight: 100,
+    isReclaim: true
+  }));
+
+  const { updateTransactionStatus } = require('./helper') as typeof import('./helper');
+  const statusSpy = jest.mocked(updateTransactionStatus);
+  try {
+    jest.mocked(signalTransactionCompleted).mockClear();
+    await Repo.transactions.put({
+      id: 'multi-status-pending',
+      type: 'consume',
+      accountId: 'account',
+      status: ITransactionStatus.GeneratingTransaction,
+      displayIcon: 'RECEIVE',
+      initiatedAt: 1,
+      extraInputs: { claimPacketReclaimSlots }
+    } as ITransaction);
+    statusSpy.mockRejectedValueOnce(new Error('idb abort'));
+    await expect(
+      completeConsumeTransaction('multi-status-pending', reclaimOfOrderNote(consumedNoteId))
+    ).rejects.toThrow('idb abort');
+    expect((await Repo.transactions.get('multi-status-pending'))?.extraInputs?.claimPacketReclaimSettlement).toEqual({
+      packId,
+      noteIds: [consumedNoteId]
+    });
+    expect(signalTransactionCompleted).not.toHaveBeenCalled();
+
+    jest.mocked(signalTransactionCompleted).mockClear();
+    await Repo.transactions.put({
+      id: 'multi-status-completed',
+      type: 'consume',
+      accountId: 'account',
+      status: ITransactionStatus.Completed,
+      displayIcon: 'RECEIVE',
+      initiatedAt: 1,
+      extraInputs: { claimPacketReclaimSlots }
+    } as ITransaction);
+    statusSpy.mockRejectedValueOnce(new Error('already completed'));
+    await expect(
+      completeConsumeTransaction('multi-status-completed', reclaimOfOrderNote(consumedNoteId))
+    ).rejects.toThrow('already completed');
+    expect((await Repo.transactions.get('multi-status-completed'))?.extraInputs?.claimPacketReclaimSettlement).toEqual({
+      packId,
+      noteIds: [consumedNoteId]
+    });
+    expect(signalTransactionCompleted).toHaveBeenCalledTimes(1);
+
+    jest.mocked(signalTransactionCompleted).mockClear();
+    await Repo.transactions.put({
+      id: 'multi-serialize-restored',
+      type: 'consume',
+      accountId: 'account',
+      status: ITransactionStatus.Completed,
+      restoredFromBackup: true,
+      displayIcon: 'RECEIVE',
+      initiatedAt: 1,
+      extraInputs: { claimPacketReclaimSlots }
+    } as ITransaction);
+    const base = reclaimOfOrderNote(consumedNoteId);
+    const throwingSerialize: TransactionResult = Object.create(null);
+    Object.assign(throwingSerialize, {
+      executedTransaction: base.executedTransaction,
+      serialize: () => {
+        throw new Error('serialize boom restored');
+      }
+    });
+    await expect(completeConsumeTransaction('multi-serialize-restored', throwingSerialize)).rejects.toThrow(
+      'serialize boom restored'
+    );
+    expect(
+      (await Repo.transactions.get('multi-serialize-restored'))?.extraInputs?.claimPacketReclaimSettlement
+    ).toBeUndefined();
+    expect(signalTransactionCompleted).not.toHaveBeenCalled();
+  } finally {
+    statusSpy.mockImplementation((jest.requireActual('./helper') as typeof import('./helper')).updateTransactionStatus);
+  }
+});
+
+it('releases superseded pending slot to unclaimed without txId on sent-packet group self-claim fallback', async () => {
+  await Repo.claimPackets.clear();
+  await Repo.transactions.put({
+    id: 'sent-self-fallback-row',
+    type: 'consume',
+    accountId: 'account',
+    status: ITransactionStatus.GeneratingTransaction,
+    initiatedAt: 1,
+    extraInputs: {
+      claimPacketClaim: {
+        packId: 'pack-sent-fb-1',
+        slotIndex: 1,
+        noteId: 'order-note',
+        nullifierHex: '0xnullfb1',
+        faucetId: 'offer',
+        amount: '250',
+        senderAccountId: 'account',
+        serialHex: '0x11',
+        digestHex: '0x22',
+        tag: 2,
+        createdAtBlock: 1,
+        reclaimHeight: 100,
+        isReclaim: false
+      }
+    }
+  } as ITransaction);
+  await Repo.claimPackets.put({
+    packId: 'pack-sent-fb-1',
+    role: 'sent',
+    mode: 'group',
+    network: 'testnet',
+    senderAccountId: 'account',
+    faucetId: 'offer',
+    totalAmount: '500',
+    slotCount: 2,
+    createdAtBlock: 1,
+    reclaimHeight: 100,
+    createdAt: 1,
+    updatedAt: 1,
+    slots: [
+      {
+        index: 0,
+        noteId: '0xnote-abandoned-0',
+        nullifier: '0xnull0',
+        serialHex: '0x01',
+        digestHex: '0x02',
+        tag: 1,
+        amount: '250',
+        status: 'pending',
+        txId: 'sent-self-fallback-row'
+      },
+      {
+        index: 1,
+        noteId: 'order-note',
+        nullifier: '0xnullfb1',
+        serialHex: '0x11',
+        digestHex: '0x22',
+        tag: 2,
+        amount: '250',
+        status: 'pending',
+        txId: 'sent-self-fallback-row'
+      }
+    ]
+  });
+
+  await completeConsumeTransaction('sent-self-fallback-row', reclaimOfOrderNote());
+
+  const updatedPack = await Repo.claimPackets.get('pack-sent-fb-1');
+  expect(updatedPack?.slots).toEqual([
+    expect.objectContaining({ index: 0, noteId: '0xnote-abandoned-0', status: 'unclaimed', txId: undefined }),
+    expect.objectContaining({ index: 1, noteId: 'order-note', status: 'claimed', txId: 'chain-tx' })
+  ]);
 });
 
 it('upserts settled fallback slot 1 as claimed while removing superseded pending slot 0 and survives backup/import', async () => {

@@ -36,6 +36,36 @@ export const reclaimSettlementOf = (
 };
 
 /**
+ * Best-effort stamps `claimPacketReclaimSettlement` when missing on a non-restored consume row,
+ * signaling backup if the row was already `Completed`.
+ */
+export const persistReclaimSettlementIfMissing = async (
+  txId: string,
+  settlement: NonNullable<IConsumeClaimPacketExtraInputs['claimPacketReclaimSettlement']>
+): Promise<void> => {
+  try {
+    let stamped = false;
+    let alreadyCompleted = false;
+    await Repo.transactions.where({ id: txId }).modify(row => {
+      if (
+        row.type !== 'consume' ||
+        row.restoredFromBackup === true ||
+        row.extraInputs?.claimPacketReclaimSettlement !== undefined
+      ) {
+        return false;
+      }
+      alreadyCompleted = row.status === ITransactionStatus.Completed;
+      row.extraInputs = { ...row.extraInputs, claimPacketReclaimSettlement: settlement };
+      stamped = true;
+      return undefined;
+    });
+    if (stamped && alreadyCompleted) signalTransactionCompleted();
+  } catch (stampErr) {
+    console.warn('[claim-packets] could not persist reclaim settlement', { txId, stampErr });
+  }
+};
+
+/**
  * Keeps Repo.claimPackets synchronized with active fallback or settled claim/reclaim slots so UI progress,
  * lucky-random amounts, and the post-restore one-claim-per-wallet guard never get stuck on abandoned slots.
  */
@@ -78,7 +108,12 @@ export const syncClaimPacketSlotRecords = async (params: {
     }
     const updatedSlots = retained.map(slot => {
       const matched = byNoteId.get(slot.noteId.toLowerCase());
-      if (!matched) return slot;
+      if (!matched) {
+        if (!isReclaim && !isClaimRole && slot.status === 'pending' && slot.txId === localTxId) {
+          return { ...slot, status: 'unclaimed' as const, txId: undefined };
+        }
+        return slot;
+      }
       if (
         strict &&
         (slot.status === 'claimed' ||
@@ -190,21 +225,7 @@ export const settleLandedClaimPacketConsume = async (txId: string): Promise<void
 
     const derivedSettlement = reclaimSettlementOf(dbTransaction);
     if (derivedSettlement) {
-      let stamped = false;
-      await Repo.transactions.where({ id: txId }).modify(row => {
-        if (
-          row.type !== 'consume' ||
-          row.status !== ITransactionStatus.Completed ||
-          row.restoredFromBackup === true ||
-          row.extraInputs?.claimPacketReclaimSettlement !== undefined
-        ) {
-          return false;
-        }
-        row.extraInputs = { ...row.extraInputs, claimPacketReclaimSettlement: derivedSettlement };
-        stamped = true;
-        return undefined;
-      });
-      if (stamped) signalTransactionCompleted();
+      await persistReclaimSettlementIfMissing(txId, derivedSettlement);
       await syncClaimPacketSlotRecords({
         localTxId: txId,
         claimPacketSlots,

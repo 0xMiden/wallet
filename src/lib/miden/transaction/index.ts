@@ -2480,7 +2480,7 @@ const settleLandedValueRow = async (txId: string, error: unknown, attemptId: str
   if (written) reportLandedTail(written, error);
   if (tx.type === 'consume') {
     await adoptLandedConsume(tx.id);
-    if (written) await settleLandedClaimPacketConsume(tx.id);
+    await settleLandedClaimPacketConsume(tx.id);
   }
 };
 

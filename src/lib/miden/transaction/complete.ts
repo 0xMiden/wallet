@@ -37,6 +37,7 @@ import { elapsedMsSince, operationOfType, stepOfStage } from 'lib/telemetry/tran
 
 import {
   claimPacketSlotsOf,
+  persistReclaimSettlementIfMissing,
   settleLandedClaimPacketConsume,
   syncClaimPacketSlotRecords
 } from './claim-packet-settlement';
@@ -312,19 +313,10 @@ export const completeConsumeTransaction = async (id: string, result: Transaction
     const matched = claimPacketSlots.filter(slot => executedIds.has(slot.noteId.toLowerCase()));
     const firstMatched = matched[0];
     if (firstMatched) {
-      const nextSettlement = {
+      await persistReclaimSettlementIfMissing(id, {
         packId: firstMatched.packId,
         noteIds: [...new Set(matched.map(slot => slot.noteId.toLowerCase()))]
-      };
-      try {
-        await Repo.transactions.where({ id }).modify(row => {
-          if (row.type !== 'consume' || row.extraInputs?.claimPacketReclaimSettlement !== undefined) return false;
-          row.extraInputs = { ...row.extraInputs, claimPacketReclaimSettlement: nextSettlement };
-          return undefined;
-        });
-      } catch (stampErr) {
-        console.warn('[claim-packets] could not persist reclaim settlement before serialize error', { id, stampErr });
-      }
+      });
     }
   }
   const { resultBytes, deliveries } = await withCompletionStep('result_serialize', async () => keptOrThrow(bytes));
@@ -337,6 +329,12 @@ export const completeConsumeTransaction = async (id: string, result: Transaction
     ? claimPacketSlots?.filter(slot => landedNoteIds.has(slot.noteId.toLowerCase()))
     : claimPacketSlots;
   const reclaimedSlot = packetReclaim ? settledPacketSlots?.[0] : undefined;
+  const reclaimSettlement = reclaimedSlot
+    ? {
+        packId: reclaimedSlot.packId,
+        noteIds: [...new Set(settledPacketSlots?.map(slot => slot.noteId.toLowerCase()))]
+      }
+    : undefined;
   // A GC purchase consumed the whole sale note, but received only what its fill bought; the rest went back out as
   // the remainder note. The row keeps the amount the fill was quoted at, which the PSWAP script's arithmetic fixes.
   const gcPurchase = dbTransaction?.type === 'consume' ? dbTransaction.extraInputs?.gcPurchase : undefined;
@@ -349,26 +347,28 @@ export const completeConsumeTransaction = async (id: string, result: Transaction
       }
     : { faucetId, amount, assetTotals, secondaryAccountId };
 
-  await withCompletionStep('status_write', () =>
-    updateTransactionStatus(id, ITransactionStatus.Completed, {
-      ...fees,
-      displayMessage,
-      transactionId,
-      ...received,
-      noteType: uniformNoteType,
-      completedAt: Math.floor(Date.now() / 1000), // Convert to seconds.
-      ...(reclaimedSlot && {
-        extraInputs: {
-          ...dbTransaction?.extraInputs,
-          claimPacketReclaimSettlement: {
-            packId: reclaimedSlot.packId,
-            noteIds: [...new Set(settledPacketSlots?.map(slot => slot.noteId.toLowerCase()))]
+  try {
+    await withCompletionStep('status_write', () =>
+      updateTransactionStatus(id, ITransactionStatus.Completed, {
+        ...fees,
+        displayMessage,
+        transactionId,
+        ...received,
+        noteType: uniformNoteType,
+        completedAt: Math.floor(Date.now() / 1000), // Convert to seconds.
+        ...(reclaimSettlement && {
+          extraInputs: {
+            ...dbTransaction?.extraInputs,
+            claimPacketReclaimSettlement: reclaimSettlement
           }
-        }
-      }),
-      resultBytes
-    })
-  );
+        }),
+        resultBytes
+      })
+    );
+  } catch (err) {
+    if (reclaimSettlement) await persistReclaimSettlementIfMissing(id, reclaimSettlement);
+    throw err;
+  }
 
   // Sync ClaimPackets store and purge any ephemeral claim secret once settled.
   if (claimPacketSlots?.length) deleteEphemeralClaimSecret(id);

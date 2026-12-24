@@ -1179,4 +1179,93 @@ describe('claim-links recovery reconciliation', () => {
       claimedAt: 10000
     });
   });
+
+  it('releases sent-packet pending slots whose local self-claim tx failed or completed on a different slot', async () => {
+    await Repo.transactions.bulkAdd([
+      {
+        id: 'tx-send-dead-self',
+        transactionId: 'chain-send-dead-self',
+        type: 'send',
+        accountId: '0x111111111111111111111111111111',
+        status: ITransactionStatus.Completed,
+        displayIcon: 'SEND',
+        initiatedAt: 1
+      },
+      {
+        id: 'tx-failed-self-claim',
+        type: 'consume',
+        accountId: '0x111111111111111111111111111111',
+        status: ITransactionStatus.Failed,
+        displayIcon: 'RECEIVE',
+        initiatedAt: 2,
+        noteIds: ['0xdead0']
+      },
+      {
+        id: 'tx-fallback-completed-self',
+        transactionId: 'chain-fallback-completed-self',
+        type: 'consume',
+        accountId: '0x111111111111111111111111111111',
+        status: ITransactionStatus.Completed,
+        displayIcon: 'RECEIVE',
+        initiatedAt: 3,
+        noteIds: ['0xother-slot'],
+        inputNoteIds: ['0xother-slot']
+      },
+      {
+        id: 'tx-active-self-claim',
+        type: 'consume',
+        accountId: '0x111111111111111111111111111111',
+        status: ITransactionStatus.Unconfirmed,
+        displayIcon: 'RECEIVE',
+        initiatedAt: 4,
+        noteIds: ['0xlive0']
+      }
+    ]);
+    await Repo.claimPackets.put(
+      makePacket('pack-dead-self', {
+        txId: 'chain-send-dead-self',
+        slots: [
+          {
+            index: 0,
+            noteId: '0xdead0',
+            nullifier: '0xnull-dead0',
+            serialHex: '0x01',
+            digestHex: '0x02',
+            tag: 1,
+            amount: '100',
+            status: 'pending',
+            txId: 'tx-failed-self-claim'
+          },
+          {
+            index: 1,
+            noteId: '0xfb0',
+            nullifier: '0xnull-fb0',
+            serialHex: '0x03',
+            digestHex: '0x04',
+            tag: 2,
+            amount: '100',
+            status: 'pending',
+            txId: 'tx-fallback-completed-self'
+          },
+          {
+            index: 2,
+            noteId: '0xlive0',
+            nullifier: '0xnull-live0',
+            serialHex: '0x05',
+            digestHex: '0x06',
+            tag: 3,
+            amount: '100',
+            status: 'pending',
+            txId: 'tx-active-self-claim'
+          }
+        ]
+      })
+    );
+
+    const reconciled = await reconcileStoredClaimPackets();
+    const packet = reconciled.find(p => p.packId === 'pack-dead-self');
+    expect(packet?.slots[0]).toMatchObject({ status: 'unclaimed', txId: undefined });
+    expect(packet?.slots[1]).toMatchObject({ status: 'unclaimed', txId: undefined });
+    expect(packet?.slots[2]).toMatchObject({ status: 'pending', txId: 'tx-active-self-claim' });
+  });
 });

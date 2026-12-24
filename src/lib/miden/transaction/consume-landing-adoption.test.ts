@@ -425,4 +425,20 @@ describe('claim packet settlement on landed consume paths without TransactionRes
 
     expect((await Repo.claimPackets.get(packId))?.slots[0]?.status).toBe('reclaimed');
   });
+
+  it('settles a single-slot reclaim even when the row was already Completed before writeLandedCompleted ran', async () => {
+    await Repo.transactions.put(mintConsume({ noteId, noteIds: [noteId], extraInputs: singleReclaimExtra }));
+    const applyFailed = Object.assign(new Error('post-write failure'), {
+      errorCode: 'ApplyTransactionAfterSubmitFailed',
+      landed: { transactionId: hex(2) }
+    });
+    mockNewTransaction.mockImplementationOnce(async () => {
+      await Repo.transactions.update('consume', { status: ITransactionStatus.Completed, completedAt: NOW });
+      throw applyFailed;
+    });
+
+    await generateTransactionsLoop(signCallback, false, provider);
+
+    expect((await Repo.claimPackets.get(packId))?.slots[0]?.status).toBe('reclaimed');
+  });
 });

@@ -1,6 +1,6 @@
 import { type ITransaction, ITransactionStatus } from 'lib/miden/db/types';
 import * as Repo from 'lib/miden/repo';
-import { reclaimSettlementOf } from 'lib/miden/transaction/claim-packet-settlement';
+import { claimPacketSlotsOf, reclaimSettlementOf } from 'lib/miden/transaction/claim-packet-settlement';
 
 import type { ClaimHistorySpentLookup } from './transport';
 import type { ClaimPacketNetwork, IClaimPacketRecord, IClaimPacketSlotRecord } from './types';
@@ -96,20 +96,45 @@ export async function reconcileStoredClaimPackets(): Promise<IClaimPacketRecord[
   for (const packet of packets) {
     let nextSlots: IClaimPacketSlotRecord[] = packet.slots;
 
+    if (packet.role === 'sent') {
+      nextSlots = await Promise.all(
+        nextSlots.map(async slot => {
+          if (slot.status !== 'pending' || slot.txId === undefined) return slot;
+          const claimRow = await Repo.transactions.get(slot.txId);
+          if (!claimRow) return slot;
+          if (claimRow.status === ITransactionStatus.Failed) {
+            return { ...slot, status: 'unclaimed' as const, txId: undefined };
+          }
+          if (claimRow.status === ITransactionStatus.Completed && claimRow.type === 'consume') {
+            const touchedNoteIds = new Set(
+              [
+                ...(claimPacketSlotsOf(claimRow)?.map(s => s.noteId) ?? []),
+                ...(claimRow.inputNoteIds ?? claimRow.noteIds ?? [])
+              ].map(id => id.toLowerCase())
+            );
+            if (!touchedNoteIds.has(slot.noteId.toLowerCase())) {
+              return { ...slot, status: 'unclaimed' as const, txId: undefined };
+            }
+          }
+          return slot;
+        })
+      );
+    }
+
     if (packet.role === 'sent' && packet.txId) {
       const txRow =
         (await Repo.transactions.where({ id: packet.txId }).first()) ??
         (await Repo.transactions.where({ transactionId: packet.txId }).first());
       if (
         txRow?.status === ITransactionStatus.Completed &&
-        packet.slots.some(s => s.status === 'pending' && s.txId === undefined)
+        nextSlots.some(s => s.status === 'pending' && s.txId === undefined)
       ) {
         nextSlots = nextSlots.map(s =>
           s.status === 'pending' && s.txId === undefined ? { ...s, status: 'unclaimed' } : s
         );
       } else if (
         txRow?.status === ITransactionStatus.Failed &&
-        packet.slots.some(s => (s.status === 'pending' && s.txId === undefined) || s.status === 'unclaimed')
+        nextSlots.some(s => (s.status === 'pending' && s.txId === undefined) || s.status === 'unclaimed')
       ) {
         nextSlots = nextSlots.map(s =>
           (s.status === 'pending' && s.txId === undefined) || s.status === 'unclaimed' ? { ...s, status: 'expired' } : s
