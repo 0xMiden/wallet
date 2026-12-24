@@ -2,6 +2,7 @@
 
 ## 1.19.9 (TBD)
 
+- [FIX][all] Narrow `actsAloneCards` assistant matching to explicit assistant nouns or leading subject-pronoun questions without a follow-up topic or snapshot, scope `miden`/support/staff/team/employee/third-party exclusions to `actsAloneCards` so imperative key-extraction refusals and unredacted `MIDEN` token references stay intact, and remove the `actsAloneCards` fallback from `compileSnapshotOnly` so retry handling matches the `hasContext`-scoped primary check (#2770).
 - [FIX][e2e] Reduce iOS dApp E2E flakiness by waiting up to 12s and re-checking live state before retrying key taps, retrying both transient accessibility timeouts, disabling autocorrect and spellcheck on the test dApp keyboard input, retrying expired `/get_tokens` public faucet PoW challenges with a 25s solve deadline, retrying Homebrew `idb-companion` installation in `e2e-dapp.yml`, and gating S1's `providerBeforeLoad` check off on iOS where WKWebView `didFinish` can precede ES-module-delayed `window.load`.
 - [FIX][all] Bound command-assistant legacy fallback probes with a 24-second monotonic cumulative deadline, reject oversized `Content-Length` responses before reading the body, and enforce abort and timeout checks before reading bodies, returning results, mutating capability caches, or propagating client errors (#2768).
 - [FIX][all] Cap `allowedOptionIds` at 12 in command-assistant clarification snapshots, abort `evm-relay` requests cleanly in `finally`, and add a `legacyApp` + `snapshot` evaluation fixture (#2769).
