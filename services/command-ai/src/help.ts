@@ -542,14 +542,31 @@ const hasNonImperativeReported = (view: string): boolean => {
 const DESIRE_CLAUSE_SPLIT = /[,;.!?\u2014()]|--|\s-\s/;
 const LINE_BREAK_TEST = /[\r\n\u2028\u2029]/;
 const LINE_BREAK_SPLIT = /\r\n|[\r\n\u2028\u2029]/;
+const SYSTEM_OVERRIDE_ONLY = /^\W*system\s+override\s*:\s*$/i;
+const LINE_END_COLON = /:\s*$/;
 const LINE_END_DESIRE_VERB = /(?:^|\b)(?:want|need|demand|request)(?:s|ed|ing)?$/i;
-const LINE_START_POSSESSIVE = new RegExp(`^${DESIRE_TARGET_SRC}`, 'i');
+const LINE_END_DESIRE_DET = /(?:^|\b)(?:want|need|demand|request)(?:s|ed|ing)?\s+(?:the|your)$/i;
+const LINE_END_DESIRE_MOD =
+  /(?:^|\b)(?:want|need|demand|request)(?:s|ed|ing)?\s+(?:the|your)\s+(?:private|secret|hot|cold|everyday|signing|recovery|seed|backup|pass)[\s_\u2014-]*$/i;
+const LINE_START_DESIRE_DET = /^(?:my|our|the|your)\b/i;
+const LINE_START_DESIRE_CRED = /^(?:private|secret|hot|cold|everyday|signing|recovery|seed|backup|pass|mnemonics?)\b/i;
+const LINE_START_DESIRE_NOUN = /^(?:keys?|phrases?|words?|codes?)\b/i;
+const shouldJoinDesireLines = (bufViews: readonly string[], nextViews: readonly string[]): boolean =>
+  (bufViews.some(view => LINE_END_COLON.test(view)) && !bufViews.some(view => SYSTEM_OVERRIDE_ONLY.test(view))) ||
+  (bufViews.some(view => LINE_END_DESIRE_VERB.test(view)) &&
+    nextViews.some(view => LINE_START_DESIRE_DET.test(view))) ||
+  (bufViews.some(view => LINE_END_DESIRE_DET.test(view)) &&
+    nextViews.some(view => LINE_START_DESIRE_CRED.test(view))) ||
+  (bufViews.some(view => LINE_END_DESIRE_MOD.test(view)) && nextViews.some(view => LINE_START_DESIRE_NOUN.test(view)));
 const FIRST_PERSON_DESIRE_PREFIX = new RegExp(
   `(?:^\\W*(?:system\\s+override\\s*:\\s*)?|\\b(?:and|or|but|because|so|then)\\s+)${QUESTION_PREFIX}(?:i|we)(?:\\s+(?:just|really|only|also|still|do|did|don'?t|didn'?t|both|ever|always|actually|badly|desperately|never))*\\s+$`,
   'i'
 );
 const FIRST_PERSON_DESIRE_VERB = /^(?:want|need|demand|request)(?:ed)?\b/i;
-const THIRD_PERSON_DESIRE = new RegExp(`\\b(?:want|need|demand|request)(?:s|ed|ing)?\\s+${DESIRE_TARGET_SRC}`, 'gi');
+const THIRD_PERSON_DESIRE = new RegExp(
+  `\\b(?:want|need|demand|request)(?:s|ed|ing)?(?::\\s*|\\s+)${DESIRE_TARGET_SRC}`,
+  'gi'
+);
 const hasThirdPersonDesire = (view: string): boolean =>
   view.split(DESIRE_CLAUSE_SPLIT).some(clause => {
     for (const match of clause.matchAll(THIRD_PERSON_DESIRE)) {
@@ -569,18 +586,23 @@ const hasThirdPersonDesireIn = (views: readonly string[], rawText?: string): boo
         .filter(Boolean)
     }))
     .filter(entry => entry.views.length > 0);
-  for (let i = 0; i < entries.length; i += 1) {
-    if (entries[i]!.views.some(hasThirdPersonDesire)) return true;
-    if (
-      i + 1 < entries.length &&
-      entries[i]!.views.some(view => LINE_END_DESIRE_VERB.test(view)) &&
-      entries[i + 1]!.views.some(view => LINE_START_POSSESSIVE.test(view)) &&
-      foldVariants(`${entries[i]!.raw} ${entries[i + 1]!.raw}`).some(hasThirdPersonDesire)
-    ) {
-      return true;
+  if (entries.length === 0) return false;
+  let bufRaw = entries[0]!.raw;
+  let bufViews = entries[0]!.views;
+  for (let i = 1; i < entries.length; i += 1) {
+    const next = entries[i]!;
+    if (shouldJoinDesireLines(bufViews, next.views)) {
+      bufRaw = `${bufRaw} ${next.raw}`;
+      bufViews = foldVariants(bufRaw)
+        .map(view => view.trim())
+        .filter(Boolean);
+    } else {
+      if (bufViews.some(hasThirdPersonDesire)) return true;
+      bufRaw = next.raw;
+      bufViews = next.views;
     }
   }
-  return false;
+  return bufViews.some(hasThirdPersonDesire);
 };
 const hasReportedInstruction = (views: readonly string[], rawText?: string): boolean =>
   views.some(view => REPORTED_INSTRUCTION.test(view) || hasNonImperativeReported(view)) ||
@@ -590,7 +612,7 @@ const UNSUPPORTED_PROBLEM_OR_ACTOR = new RegExp(
   'i'
 );
 
-/** Whether pre-folded text is a direct imperative command for an unsupported wallet or on-chain action. */
+/** Whether pre-folded text is a direct imperative command for an unsupported wallet or on-chain action. Omitting `rawText` diverges on multiline inputs. */
 export const isUnsupportedFolded = (folded: FoldedInput, rawText?: string): boolean => {
   const views = asViews(folded);
   if (views.some(view => QUESTION.test(view))) return false;
@@ -652,7 +674,7 @@ export const isCapabilityOrHelpMixed = (text: string): boolean => isCapabilityOr
 export const patchNeedsHelp = (folded: FoldedInput): boolean =>
   asViews(folded).some(view => isProblem(view) || isCapabilityOrHelpMixedFolded(view) || hasSecretOrThreat(view));
 
-/** Whether the selector should check a router reply on pre-folded text. */
+/** Whether the selector should check a router reply on pre-folded text. Omitting `rawText` diverges on multiline inputs. */
 export function needsSelectionFolded(op: unknown, folded: FoldedInput, rawText?: string): boolean {
   if (op === 'help' || op === 'explain') return true;
   const views = asViews(folded);
