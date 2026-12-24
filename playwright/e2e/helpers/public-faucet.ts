@@ -43,7 +43,7 @@ const FAUCET_API_BY_NETWORK: Record<string, string | undefined> = {
 };
 
 const FETCH_TIMEOUT_MS = 15_000;
-const POW_SOLVE_DEADLINE_MS = 30_000;
+const POW_SOLVE_DEADLINE_MS = 25_000;
 /** Hashes tried per synchronous slice of a solve, before it yields to the event loop. */
 const POW_HASHES_PER_SLICE = 20_000;
 
@@ -164,6 +164,9 @@ const RATE_LIMIT_FALLBACK_MS = 30_000;
 /** The faucet failed on its own side (5xx), so the same grant can succeed on a later attempt. */
 class FaucetServerError extends Error {}
 
+/** The faucet rejected a challenge that aged past its TTL, so only a fresh challenge can succeed. */
+class FaucetChallengeExpiredError extends Error {}
+
 /** The faucet refused for now (429) and said, or implied, when to come back. */
 class FaucetRateLimitedError extends Error {
   constructor(
@@ -184,7 +187,7 @@ class FaucetAmountOverCapError extends Error {
   }
 }
 
-async function failedResponse(label: string, response: Response): Promise<Error> {
+async function failedResponse(label: string, response: Response, allowExpiredChallenge = false): Promise<Error> {
   // The status decides whether a retry can help; a body that fails or stalls only loses the explanation.
   const detail = await response.text().catch(() => '');
   const message = `${label} (${response.status}): ${detail}`;
@@ -195,6 +198,9 @@ async function failedResponse(label: string, response: Response): Promise<Error>
   }
   const cap = response.status === 400 ? faucetCapFromRefusal(detail) : null;
   if (cap !== null) return new FaucetAmountOverCapError(message, cap);
+  if (allowExpiredChallenge && response.status === 400 && /challenge.*expired/i.test(detail)) {
+    return new FaucetChallengeExpiredError(message);
+  }
   return response.status >= 500 ? new FaucetServerError(message) : new Error(message);
 }
 
@@ -228,7 +234,7 @@ async function requestGrant(
     `${baseUrl}/get_tokens?${params}`,
     async response => {
       if (!response.ok) {
-        throw await failedResponse('Public faucet mint failed', response);
+        throw await failedResponse('Public faucet mint failed', response, true);
       }
       const json: unknown = await response.json();
       const noteId = json && typeof json === 'object' ? Reflect.get(json, 'note_id') : undefined;
@@ -264,6 +270,7 @@ export async function optionalPublicFaucetGrant(
     const unavailable =
       error instanceof FaucetServerError ||
       error instanceof FaucetRateLimitedError ||
+      error instanceof FaucetChallengeExpiredError ||
       error instanceof PowUnsolvedError ||
       (error instanceof DOMException && error.name === 'TimeoutError') ||
       (error instanceof TypeError && error.message === 'fetch failed');
@@ -320,7 +327,8 @@ export async function publicFaucetAccountId(
  * A 5xx is the faucet's own failure (testnet answered `500 Internal error` and `502 Bad Gateway`
  * during incidents), so the grant is retried from a new challenge, which also avoids replaying one
  * that may have expired. A proof of work still unsolved when its challenge expires (parallel jobs
- * granting at once can slow a solve that far) is retried the same way and spends the same attempts.
+ * granting at once can slow a solve that far), or a 400 reporting an expired challenge, is retried
+ * the same way and spends the same attempts.
  * A 429 is waited out for as long as the faucet asks, within
  * `RATE_LIMIT_BUDGET_MS`, and does not count against the 5xx attempts. A 400 naming a cap below an
  * amount the helper chose is asked once more at that cap, as the wallet does; it was refused before
@@ -361,7 +369,10 @@ export async function mintFromPublicFaucet(
         resolvedAmount = error.cap;
         continue;
       }
-      const retryable = error instanceof FaucetServerError || error instanceof PowUnsolvedError;
+      const retryable =
+        error instanceof FaucetServerError ||
+        error instanceof FaucetChallengeExpiredError ||
+        error instanceof PowUnsolvedError;
       if (!retryable || ++failedAttempts >= GRANT_ATTEMPTS) {
         throw publicFaucetFailure(error, 'grant');
       }

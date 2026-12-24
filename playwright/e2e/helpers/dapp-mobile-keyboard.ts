@@ -10,7 +10,7 @@ const KEYBOARD_STABILITY_MS = 1_000;
 const KEYBOARD_WAIT_ATTEMPTS = 12;
 const PAGE_STATE_TIMEOUT_MS = 15_000;
 const TYPED_VALUE_WAIT_MS = 30_000;
-const IOS_KEY_DELIVERY_WAIT_MS = 4_000;
+const IOS_KEY_DELIVERY_WAIT_MS = 12_000;
 const sleep = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
 
 type NativeKeyboardDevice = NativeKeyboardControls;
@@ -206,8 +206,9 @@ export async function runNativeKeyboardJourney(input: NativeKeyboardJourneyInput
     if (input.surface === 'ios') {
       // The HID command can return before WebKit delivers the key to the field.
       let deliveredPrefix = '';
-      await input.device.typeText('A', INPUT_VALUE, async prefix => {
-        const delivered = await waitForTypedValue(input.page, prefix, IOS_KEY_DELIVERY_WAIT_MS, deliveredPrefix);
+      await input.device.typeText('A', INPUT_VALUE, async (prefix, options) => {
+        const timeoutMs = options?.immediate === true ? 0 : IOS_KEY_DELIVERY_WAIT_MS;
+        const delivered = await waitForTypedValue(input.page, prefix, timeoutMs, deliveredPrefix);
         if (delivered) deliveredPrefix = prefix;
         return delivered;
       });
