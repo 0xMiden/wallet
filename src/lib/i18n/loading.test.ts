@@ -75,6 +75,16 @@ describe('i18n/loading', () => {
       expect(mockRuntime.sendMessage).toHaveBeenCalledWith({ type: REFRESH_MSGTYPE, locale: 'fr-FR' });
     });
 
+    it('re-reads the locale bundles and number symbols after switching the language', async () => {
+      const i18n = jest.requireMock('i18next');
+      const { init } = jest.requireMock('./core');
+
+      await updateLocale('de');
+
+      expect(init).toHaveBeenCalledTimes(1);
+      expect(init.mock.invocationCallOrder[0]).toBeGreaterThan(i18n.changeLanguage.mock.invocationCallOrder[0]);
+    });
+
     it('normalizes underscore locale codes to dash format', async () => {
       const i18n = jest.requireMock('i18next');
       await updateLocale('en_GB');
@@ -88,6 +98,44 @@ describe('i18n/loading', () => {
     // via jest.mock, but the factory runs AFTER the module has already loaded, so the
     // listener may not be registered. These tests are covered by the broader
     // integration/E2E test suite.
+
+    const loadListener = async (): Promise<(msg: unknown) => void> => {
+      jest.isolateModules(() => {
+        require('./loading');
+      });
+      // The module registers it once its dynamic import of webextension-polyfill resolves.
+      await new Promise(resolve => setTimeout(resolve, 0));
+      const calls = mockRuntime.onMessage.addListener.mock.calls;
+      return calls[calls.length - 1][0];
+    };
+
+    it('switches the language and re-reads the saved locale in another extension page', async () => {
+      const listener = await loadListener();
+      const i18n = jest.requireMock('i18next');
+      const { init } = jest.requireMock('./core');
+
+      listener({ type: REFRESH_MSGTYPE, locale: 'zh_CN' });
+      await new Promise(resolve => setTimeout(resolve, 0));
+
+      expect(i18n.changeLanguage).toHaveBeenCalledWith('zh-CN');
+      expect(init).toHaveBeenCalledTimes(1);
+    });
+
+    it('only switches the language in the service worker, which has no localStorage', async () => {
+      const listener = await loadListener();
+      const { init } = jest.requireMock('./core');
+      const storage = Object.getOwnPropertyDescriptor(window, 'localStorage');
+      // @ts-expect-error -- the service worker global has no localStorage
+      delete window.localStorage;
+      try {
+        listener({ type: REFRESH_MSGTYPE, locale: 'de' });
+        await new Promise(resolve => setTimeout(resolve, 0));
+      } finally {
+        Object.defineProperty(window, 'localStorage', storage!);
+      }
+
+      expect(init).not.toHaveBeenCalled();
+    });
 
     it('listener registration happens at module load time', () => {
       // Just verify the mock is set up — the listener itself may or may not be

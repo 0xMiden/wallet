@@ -22,7 +22,10 @@ if (isExtension()) {
       if (typeof msg === 'object' && msg !== null && (msg as { type?: string }).type === REFRESH_MSGTYPE) {
         const locale = (msg as { locale?: string }).locale;
         if (locale) {
-          i18n.changeLanguage(normalizeLocale(locale));
+          // The service worker has no localStorage to read the saved locale from; pages re-read it.
+          void i18n
+            .changeLanguage(normalizeLocale(locale))
+            .then(() => (typeof localStorage === 'undefined' ? undefined : init()));
         }
       }
     });
@@ -36,6 +39,8 @@ export function onInited(callback: () => void) {
 export async function updateLocale(locale: string) {
   saveLocale(locale);
   await i18n.changeLanguage(normalizeLocale(locale));
+  // getMessage's bundles and the number symbols were picked for the language the app started in.
+  await init();
   notifyOthers(locale);
 }
 

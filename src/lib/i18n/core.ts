@@ -37,8 +37,10 @@ let fetchedLocaleMessages: FetchedLocaleMessages = {
 };
 
 let cldrLocale = cldrjsLocales.en;
+let initRun = 0;
 
 export async function init() {
+  const run = ++initRun;
   const refetched: FetchedLocaleMessages = {
     target: null,
     fallback: null
@@ -56,18 +58,26 @@ export async function init() {
           refetched.target = await fetchLocaleMessages(saved);
         }
       })(),
-      // Fetch fallback locale messages if needed
+      // Fetch fallback locale messages if needed. They back up a fetched target's missing keys only:
+      // with the saved locale the device's own there is no target, getMessage reads the platform's
+      // messages in that language, and a fallback would answer every key in the default language.
       (async () => {
         const deflt = getDefaultLocale();
-        if (!areLocalesEqual(deflt, native) && !areLocalesEqual(deflt, saved)) {
+        if (!areLocalesEqual(saved, native) && !areLocalesEqual(deflt, native) && !areLocalesEqual(deflt, saved)) {
           refetched.fallback = await fetchLocaleMessages(deflt);
         }
       })()
     ]);
   }
 
+  // The language changed again while this run fetched: the newer run owns the state.
+  if (run !== initRun) return;
   fetchedLocaleMessages = refetched;
-  cldrLocale = (cldrjsLocales as Record<string, any>)[getCurrentLocale()] || cldrjsLocales.en;
+  // Keyed like the locale directories (`zh_CN`); a device tag can carry a region the wallet has no
+  // bundle for (`fr-FR`), and the UI is then in that language, so its numbers are too.
+  const locale = getCurrentLocale().replace(/-/g, '_');
+  const cldr = cldrjsLocales as Record<string, any>;
+  cldrLocale = cldr[locale] || cldr[locale.split('_')[0]] || cldrjsLocales.en;
 }
 
 export function getMessage(messageName: string, substitutions?: Substitutions) {

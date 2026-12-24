@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.19.9 (TBD)
+
+- [FIX][all] Keep the wallet's own messages (transaction errors, notifications, dApp and passkey prompts) in the app language when the language saved in Settings is also the device's, instead of English, switch them and the number separators with the language picked in Settings without a restart, and read the numbers of a device language with a region the wallet has no bundle for (`fr-FR`) in that language.
+
 ## 1.19.8 (2026-12-24)
 
 - [FIX][all] Keep swaps available when Binance misses a price by checking Kraken's direct USD markets for all affected tokens. Batch and limit Kraken requests, and keep each previous market price only until its original ten-minute expiry.
