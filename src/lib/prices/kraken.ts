@@ -11,12 +11,17 @@ const RATE_LIMIT_PAUSE_MS = 30_000;
 const MAX_RATE_LIMIT_PAUSE_MS = 5 * 60_000;
 const MAX_TICKER_PAIRS = 50;
 const MARKET_INTERVAL_MS = 1000;
+const HISTORY_INTERVAL_MS = 250;
 
-// Kraken counts public requests by IP, and OHLC separately by IP and pair. Share the
-// limits across refreshes and charts. Keep slow history reads out of the ticker queue.
-const marketQueue = new PQueue({ concurrency: 1, intervalCap: 1, interval: MARKET_INTERVAL_MS, strict: true });
-const historyQueue = new PQueue({ concurrency: 2, intervalCap: 1, interval: 250, strict: true });
+// Kraken counts public requests by IP, and OHLC separately by IP and pair. Enforce
+// spacing with monotonic deadlines so backward wall-clock jumps cannot stall queues.
+const marketQueue = new PQueue({ concurrency: 1 });
+const historyQueue = new PQueue({ concurrency: 2 });
 const nextHistoryRead = new Map<string, number>();
+const historyPairTails = new Map<string, Promise<void>>();
+let nextMarketRead: number | undefined;
+let nextHistoryGlobalRead: number | undefined;
+let globalHistoryTail: Promise<void> = Promise.resolve();
 let pausedUntil: number | undefined;
 
 interface KrakenResponse<T> {
@@ -83,15 +88,29 @@ function recordRateLimit(error: unknown) {
   }
 }
 
-const RETRY_HISTORY_SLOT = Symbol('retry-history-slot');
-
-async function waitForHistoryCooldown(pair: string): Promise<void> {
-  // Other chart ranges for this pair may be waiting too. Recheck after each wake.
+async function waitUntil(getDeadline: () => number | undefined): Promise<void> {
+  // Other callers may extend the deadline while waiting. Recheck after each wake.
   for (;;) {
     if (isPaused()) throw new Error('Kraken rate limit');
-    const delay = (nextHistoryRead.get(pair) ?? -Infinity) - monotonicNowMs();
+    const deadline = getDeadline();
+    const delay = deadline === undefined ? 0 : deadline - monotonicNowMs();
     if (delay <= 0) return;
     await new Promise(resolve => setTimeout(resolve, Math.ceil(delay)));
+  }
+}
+
+async function claimHistoryGlobalSlot(): Promise<void> {
+  const previous = globalHistoryTail;
+  let release!: () => void;
+  globalHistoryTail = new Promise<void>(resolve => {
+    release = resolve;
+  });
+  await previous;
+  try {
+    await waitUntil(() => nextHistoryGlobalRead);
+    nextHistoryGlobalRead = monotonicNowMs() + HISTORY_INTERVAL_MS;
+  } finally {
+    release();
   }
 }
 
@@ -109,24 +128,44 @@ async function sendRequest<T>(endpoint: string, params: Record<string, string | 
   }
 }
 
+async function requestHistory<T>(endpoint: string, params: Record<string, string | number>, pair: string): Promise<T> {
+  const previous = historyPairTails.get(pair) ?? Promise.resolve();
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => {
+    release = resolve;
+  });
+  const tail = previous.then(() => gate);
+  historyPairTails.set(pair, tail);
+  const releasePair = () => {
+    release();
+    if (historyPairTails.get(pair) === tail) historyPairTails.delete(pair);
+  };
+  await previous;
+  try {
+    await waitUntil(() => nextHistoryRead.get(pair));
+    return await historyQueue.add(async () => {
+      try {
+        await claimHistoryGlobalSlot();
+        nextHistoryRead.set(pair, monotonicNowMs() + MARKET_INTERVAL_MS);
+      } finally {
+        releasePair();
+      }
+      return sendRequest<T>(endpoint, params);
+    });
+  } catch (error) {
+    releasePair();
+    throw error;
+  }
+}
+
 async function request<T>(endpoint: string, params: Record<string, string | number>): Promise<T> {
   if (endpoint === 'OHLC' && typeof params.pair === 'string') {
-    const pair = params.pair;
-    for (;;) {
-      await waitForHistoryCooldown(pair);
-      const outcome = await historyQueue.add(async (): Promise<T | typeof RETRY_HISTORY_SLOT> => {
-        if (isPaused()) throw new Error('Kraken rate limit');
-        const now = monotonicNowMs();
-        if ((nextHistoryRead.get(pair) ?? -Infinity) > now) return RETRY_HISTORY_SLOT;
-        nextHistoryRead.set(pair, now + MARKET_INTERVAL_MS);
-        return sendRequest<T>(endpoint, params);
-      });
-      if (outcome !== RETRY_HISTORY_SLOT) return outcome;
-    }
+    return requestHistory<T>(endpoint, params, params.pair);
   }
   if (isPaused()) throw new Error('Kraken rate limit');
   return marketQueue.add(async () => {
-    if (isPaused()) throw new Error('Kraken rate limit');
+    await waitUntil(() => nextMarketRead);
+    nextMarketRead = monotonicNowMs() + MARKET_INTERVAL_MS;
     return sendRequest<T>(endpoint, params);
   });
 }

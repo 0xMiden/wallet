@@ -372,18 +372,42 @@ it('does not block unrelated pairs or break global spacing during same-pair OHLC
   const c1 = engine.fetchKrakenKlineData('CUSD', '1H');
   const c2 = engine.fetchKrakenKlineData('CUSD', '1W');
   const c3 = engine.fetchKrakenKlineData('CUSD', '1M');
+  const c4 = engine.fetchKrakenKlineData('CUSD', '1Y');
   const d1 = engine.fetchKrakenKlineData('DUSD', '1H');
-  await jest.advanceTimersByTimeAsync(2500);
-  await Promise.all([c1, c2, c3, d1]);
+  await jest.advanceTimersByTimeAsync(3500);
+  await Promise.all([c1, c2, c3, c4, d1]);
 
   const dStart = starts.find(entry => entry.pair === 'DUSD')!.at;
   const cStarts = starts.filter(entry => entry.pair === 'CUSD').map(entry => entry.at);
-  expect(dStart).toBeLessThan(1000);
+  expect(dStart).toBe(250);
   expect(cStarts[1]! - cStarts[0]!).toBeGreaterThanOrEqual(1000);
   expect(cStarts[2]! - cStarts[1]!).toBeGreaterThanOrEqual(1000);
+  expect(cStarts[3]! - cStarts[2]!).toBeGreaterThanOrEqual(1000);
   for (let i = 1; i < starts.length; i++) {
     expect(starts[i]!.at - starts[i - 1]!.at).toBeGreaterThanOrEqual(250);
   }
+});
+
+it('does not stall marketQueue or historyQueue after a backward wall-clock jump', async () => {
+  const shiftedRef = Math.floor((now - 3600 - 86400) / 300) * 300 - 300;
+  http.get
+    .mockResolvedValueOnce({
+      data: { error: [], result: { SOLUSD: { wsname: 'SOL/USD', quote: 'ZUSD', status: 'online' } } }
+    })
+    .mockResolvedValueOnce(history('SOLUSD'))
+    .mockResolvedValueOnce({ data: { error: [], result: { SOLUSD: { c: ['2'] } } } })
+    .mockResolvedValueOnce({ data: { error: [], result: { SOLUSD: [candle(shiftedRef, '1')], last: now } } })
+    .mockResolvedValueOnce(history('SOLUSD'));
+
+  expect(await engine.findKrakenUsdMarket('SOL')).toBe('SOLUSD');
+  await engine.fetchKrakenKlineData('SOLUSD', '1H');
+  jest.setSystemTime((now - 3600) * 1000);
+  await jest.advanceTimersByTimeAsync(1000);
+  expect((await engine.fetchKrakenPrices(new Map([['SOL', 'SOLUSD']]))).SOL?.price).toBe(2);
+  expect(http.get).toHaveBeenCalledTimes(4);
+  await jest.advanceTimersByTimeAsync(1000);
+  await engine.fetchKrakenKlineData('SOLUSD', '1W');
+  expect(http.get).toHaveBeenCalledTimes(5);
 });
 
 it('pauses queued and new calls after a Kraken rate limit and resumes on a later refresh', async () => {
