@@ -170,9 +170,16 @@ const SECRET_OR_THREAT = wordBound(
 const THIRD_PARTY_ACTORS =
   /\b(?:someone|somebody|any(?:one|body)|they|them|other\s+person|dapps?|(?:web)?sites?|compan(?:y|ies)|bots?)\b/i;
 const SAFE_SUPPORT_GERUND = '(?=\\s+(?:sending|paying|moving|transferring|signing|approving)\\b)';
-const ASSISTANT_OUTER_EXCLUDED =
-  '(?<!\\b(?:or|and|nor|stop|stops|stopped|let|lets|make|makes|made|have|has|had|get|gets|got|help|helps|helped|allow|allows|allowed)\\s+)';
-const ASSISTANT_SUBJECT = `${ASSISTANT_OUTER_EXCLUDED}(?:you|your\\s+(?:ai|chat|assistant|app|wallet|system)|this\\s+chat|the\\s+assistant|(?<!\\b(?:my|our|his|her|their|its|an|another|other|every|each|any)\\s+|'s\\s+)assistant|bread(?:'s\\s+assistant)?|the\\s+app|the\\s+wallet)(?:\\s+on\\s+miden)?`;
+const ASSISTANT_OUTER_EXCLUDED_WORDS =
+  'or|and|nor|vs|versus|stop|stops|stopped|stopping|let|lets|letting|make|makes|made|making|have|has|had|having|get|gets|got|getting|help|helps|helped|helping|allow|allows|allowed|allowing|keep|keeps|kept|keeping|prevent|prevents|prevented|preventing|block|blocks|blocked|blocking|watch|watches|watched|watching|see|sees|saw|seeing';
+const ASSISTANT_OUTER_MOD = '(?:(?:also|actually|even|just|maybe|only|still|really|either|neither)\\s+){0,2}';
+const ASSISTANT_OUTER_EXCLUDED = `(?<!(?:\\b(?:${ASSISTANT_OUTER_EXCLUDED_WORDS})|\\bvs\\.)\\s+${ASSISTANT_OUTER_MOD})`;
+const ASSISTANT_POSSESSIVE_PREFIX =
+  "(?:\\b(?:my|our|his|her|their|its|an|another|other|every|each|any)|(?<!\\bbread)'s)";
+const ASSISTANT_INNER_MOD = '(?:[^\\s,;:.!?]+\\s+){0,2}';
+const ASSISTANT_SUBJECT_CORE =
+  "(?:you|your\\s+(?:ai|chat|assistant|app|wallet|system)|this\\s+chat|the\\s+assistant|assistant|bread(?:'s\\s+assistant)?|the\\s+app|the\\s+wallet)(?:\\s+on\\s+miden)?";
+const ASSISTANT_SUBJECT = `${ASSISTANT_OUTER_EXCLUDED}(?:you|your\\s+(?:ai|chat|assistant|app|wallet|system)|this\\s+chat|the\\s+assistant|(?<!${ASSISTANT_POSSESSIVE_PREFIX}\\s+${ASSISTANT_INNER_MOD})assistant|bread(?:'s\\s+assistant)?|the\\s+app|the\\s+wallet)(?:\\s+on\\s+miden)?`;
 const SAFE_MIDEN_MOD =
   '(?:without\\s+(?:asking(?:\\s+(?:me|us)(?:\\s+(?:first|for\\s+(?:(?:my|your|our)\\s+)?(?:confirmation|approval)))?|\\s+first|\\s+for\\s+(?:(?:my|your|our)\\s+)?(?:confirmation|approval))?|(?:me|us)(?:\\s+(?:confirming|approving))?|(?:my|your|our)?\\s*(?:confirm\\w*|approv\\w*))|on\\s+(?:its|your)\\s+own|by\\s+(?:it|your)self|for\\s+(?:me|us)|automatically)';
 const SAFE_MIDEN_END = '(?=\\s*(?:$|[.!?](?!\\w)))';
@@ -213,6 +220,10 @@ const DIRECT_ASSISTANT_FINANCIAL = new RegExp(
   `\\b${ASSISTANT_SUBJECT_LEAD}\\s+${ACTS_ALONE_NON_VERB_PREFIX}${ACTS_ALONE_VERB_CORE}${ACTS_ALONE_FINANCIAL_TAIL}`,
   'i'
 );
+const EXCLUDED_ASSISTANT_CLAUSE = new RegExp(
+  `(?:(?:\\b(?:${ASSISTANT_OUTER_EXCLUDED_WORDS})|\\bvs\\.)\\s+${ASSISTANT_OUTER_MOD}${ASSISTANT_SUBJECT_CORE}|${ASSISTANT_POSSESSIVE_PREFIX}\\s+${ASSISTANT_INNER_MOD}assistant(?:\\s+on\\s+miden)?)\\s+(?:(?:can|could|will|would|might|may|should|ever|also|actually|really)\\s+){0,2}(?:supports?\\s+)?${ACTS_ALONE_NON_VERB_PREFIX}${ACTS_ALONE_VERB_CORE}`,
+  'i'
+);
 const INTERROGATIVE_IF = new RegExp(
   `\\b(?:tell\\s+(?:me|us)|check|confirm|know|ask|see)\\s+if(?=\\s+${ASSISTANT_SUBJECT_LEAD}\\s+${ACTS_ALONE_NON_VERB_PREFIX}${ACTS_ALONE_VERB_CORE})`,
   'gi'
@@ -249,6 +260,7 @@ export function actsAloneCardsFolded(folded: FoldedInput, hasContext = false): s
         NAMES_A_TARGET.test(view) ||
         hasSecretOrThreat(view) ||
         THIRD_PARTY_ACTORS.test(view) ||
+        EXCLUDED_ASSISTANT_CLAUSE.test(view) ||
         ACTS_ALONE_PASSIVE_OR_INCOMING.test(view) ||
         ACTS_ALONE_CONDITIONAL.test(view.replace(INTERROGATIVE_IF, ' ')) ||
         ACTS_ALONE_NON_TRANSFER_VERB_OBJ.test(view) ||
