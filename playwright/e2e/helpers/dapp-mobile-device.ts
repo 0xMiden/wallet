@@ -25,7 +25,7 @@ export interface NativeKeyboardControls {
   typeText(
     device: MobileWalletKey,
     value: string,
-    confirmKey?: (prefix: string) => Promise<boolean | void>
+    confirmKey?: (prefix: string, options?: { immediate?: boolean }) => Promise<boolean | void>
   ): Promise<void>;
   keyboardLayout(device: MobileWalletKey, label: string): Promise<NativeKeyboardLayout>;
   dismissKeyboard(device: MobileWalletKey): Promise<void>;
@@ -592,6 +592,11 @@ export function androidDevice(serials: readonly string[], run: AdbRun = adb): Mo
   };
 }
 
+const IOS_AX_TIMEOUT_ERRORS = [
+  "The simulator's accessibility service did not answer within the query's",
+  'did not respond to an accessibility request before it timed out'
+];
+
 /** The simulators share the host's loopback, so nothing is forwarded. */
 export function iosDevice(
   wallets: ReadonlyArray<{ udid: string }>,
@@ -608,10 +613,7 @@ export function iosDevice(
     try {
       return await run(udid, args);
     } catch (error) {
-      if (
-        !(error instanceof Error) ||
-        !error.message.includes("The simulator's accessibility service did not answer within the query's")
-      ) {
+      if (!(error instanceof Error) || !IOS_AX_TIMEOUT_ERRORS.some(substring => error.message.includes(substring))) {
         throw error;
       }
       return run(udid, args);
@@ -643,8 +645,7 @@ export function iosDevice(
         const { x, y } = point(key.frame);
         await run(udid, ['ui', 'tap', '--udid', udid, String(x), String(y)]);
       };
-      let prefix = '';
-      for (const character of value) {
+      const resolveKey = async (character: string): Promise<IosKey> => {
         let key: IosKey | null = null;
         let modeTapped = false;
         let confirmed = false;
@@ -686,14 +687,24 @@ export function iosDevice(
         if (key === null) {
           throw new HarnessFault(`iOS native key not found: ${character} keyMisses=${JSON.stringify(keyMisses)}`);
         }
+        return key;
+      };
+      let prefix = '';
+      for (const character of value) {
+        const key = await resolveKey(character);
         await tapKey(key);
         prefix += character;
         if (confirmKey && (await confirmKey(prefix)) === false) {
-          await tapKey(key);
-          if ((await confirmKey(prefix)) === false) {
-            throw new HarnessFault(
-              `iOS native key tap did not deliver ${JSON.stringify(character)} for ${JSON.stringify(prefix)}`
-            );
+          // Re-resolve before retrying so a Shift or layout change never reuses stale coordinates.
+          const retryKey = await resolveKey(character);
+          // Re-check immediately in case the first tap landed while AX described the screen.
+          if ((await confirmKey(prefix, { immediate: true })) === false) {
+            await tapKey(retryKey);
+            if ((await confirmKey(prefix)) === false) {
+              throw new HarnessFault(
+                `iOS native key tap did not deliver ${JSON.stringify(character)} for ${JSON.stringify(prefix)}`
+              );
+            }
           }
         }
       }

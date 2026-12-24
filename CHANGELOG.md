@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.19.9 (TBD)
+
+- [FIX][e2e] Reduce iOS dApp E2E flakiness by waiting up to 12s and re-checking live state before retrying key taps, retrying both transient accessibility timeouts, disabling autocorrect and spellcheck on the test dApp keyboard input, retrying expired public faucet PoW challenges with a 25s solve deadline, and retrying Homebrew `idb-companion` installation in `e2e-dapp.yml`.
+
 ## 1.19.8 (2026-12-24)
 
 - [FIX][all] Keep swaps available when Binance misses a price by checking Kraken's direct USD markets for all affected tokens. Batch and limit Kraken requests, and keep each previous market price only until its original ten-minute expiry.

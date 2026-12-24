@@ -401,9 +401,17 @@ describe('iOS native typing', () => {
     let droppedOnce = false;
     const observed: string[] = [];
 
-    await keyboard.device.typeText('A', 'Na', async prefix => {
+    await keyboard.device.typeText('A', 'Na', async (prefix, options) => {
       if (prefix === 'Na' && !droppedOnce) {
-        droppedOnce = true;
+        if (options?.immediate) {
+          observed.push(`check:${prefix}`);
+          return false;
+        }
+        if (observed.includes(`check:${prefix}`)) {
+          droppedOnce = true;
+          observed.push(`ok:${prefix}`);
+          return true;
+        }
         observed.push(`drop:${prefix}`);
         return false;
       }
@@ -411,8 +419,59 @@ describe('iOS native typing', () => {
       return true;
     });
 
-    expect(observed).toEqual(['ok:N', 'drop:Na', 'ok:Na']);
+    expect(observed).toEqual(['ok:N', 'drop:Na', 'check:Na', 'ok:Na']);
     expect(keyboard.typed()).toBe('Naa');
+  });
+
+  it('re-resolves fresh key coordinates before retrying a dropped iOS key tap', async () => {
+    const calls: string[][] = [];
+    let describes = 0;
+    const shiftedTree = () => {
+      describes += 1;
+      const offsetX = describes === 1 ? 0 : 12;
+      return JSON.stringify([
+        IOS_SCREEN,
+        iosEditing('Keyboard input', { x: 16, y: 302, width: 370, height: 33 }),
+        IOS_HOST,
+        IOS_DONE,
+        IOS_KEYBOARD,
+        ...iosKeys('upper').map(key => {
+          if (key.AXLabel !== 'N') return key;
+          const frame = key.frame as NativeRect;
+          return { ...key, frame: { ...frame, x: frame.x + offsetX } };
+        })
+      ]);
+    };
+    const run: IdbRun = async (udid, args) => {
+      calls.push([udid, ...args]);
+      return args.includes('describe-all') ? shiftedTree() : '';
+    };
+    const device = iosDevice([{ udid: 'sim-a' }], run);
+    const events: string[] = [];
+    const confirm = jest.fn(async (_prefix: string, options?: { immediate?: boolean }) => {
+      events.push(options?.immediate ? `immediate:${calls.length}` : `confirm:${calls.length}`);
+      return events.length === 3;
+    });
+
+    await device.typeText('A', 'N', confirm);
+
+    expect(calls.filter(call => call[2] === 'tap').map(call => call.slice(5))).toEqual([
+      ['281', '725'],
+      ['293', '725']
+    ]);
+    expect(events).toEqual(['confirm:2', 'immediate:3', 'confirm:4']);
+  });
+
+  it('skips the retry tap when immediate confirmation sees the first tap arrive during describe-all', async () => {
+    const keyboard = simulatedKeyboard();
+    const confirm = jest.fn(async (_prefix: string, options?: { immediate?: boolean }) => options?.immediate === true);
+
+    await keyboard.device.typeText('A', 'N', confirm);
+
+    expect(confirm.mock.calls).toEqual([['N'], ['N', { immediate: true }]]);
+    expect(keyboard.calls.filter(call => call[2] === 'tap')).toHaveLength(1);
+    expect(keyboard.calls.filter(call => call.includes('describe-all'))).toHaveLength(2);
+    expect(keyboard.typed()).toBe('N');
   });
 
   it('faults when an iOS key tap is still not delivered after retrying once', async () => {
@@ -420,14 +479,17 @@ describe('iOS native typing', () => {
     const confirm = jest.fn(async () => false);
 
     await expect(keyboard.device.typeText('A', 'N', confirm)).rejects.toThrow(/iOS native key tap did not deliver/);
-    expect(confirm).toHaveBeenCalledTimes(2);
+    expect(confirm.mock.calls).toEqual([['N'], ['N', { immediate: true }], ['N']]);
   });
 
-  it('retries a timed-out iOS accessibility read before tapping the fresh key', async () => {
+  it.each([
+    ['query timeout', axTimeout],
+    ['accessibility request timeout', 'The app did not respond to an accessibility request before it timed out.']
+  ])('retries a timed-out iOS accessibility read (%s) before tapping the fresh key', async (_label, message) => {
     const calls: string[][] = [];
     const run: IdbRun = async (udid, args) => {
       calls.push([udid, ...args]);
-      if (calls.length === 1) throw new Error(axTimeout);
+      if (calls.length === 1) throw new Error(message);
       return iosTypingTree('upper');
     };
     const device = iosDevice([{ udid: 'sim-a' }], run);
@@ -439,6 +501,11 @@ describe('iOS native typing', () => {
 
   it.each([
     ['repeated timeout', axTimeout, [describe_, describe_]],
+    [
+      'repeated accessibility request timeout',
+      'The app did not respond to an accessibility request before it timed out.',
+      [describe_, describe_]
+    ],
     ['other error', 'idb companion disconnected', [describe_]]
   ])('does not tap a key after a %s', async (_label, message, expectedCalls) => {
     const calls: string[][] = [];
