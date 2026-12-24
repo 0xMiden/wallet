@@ -6,6 +6,7 @@
 
 ## 1.19.8 (2026-12-24)
 
+- [FIX][all] Cap cumulative legacy fallback duration in the command-assistant client at 24 seconds, pre-check oversized `Content-Length` headers before reading bodies, and honor caller aborts occurring right as a request resolves (#2768).
 - [FIX][all] Keep swaps available when Binance misses a price by checking Kraken's direct USD markets for all affected tokens. Batch and limit Kraken requests, and keep each previous market price only until its original ten-minute expiry.
 - [FIX][all] Defer stale follow-up ID rejection until after help selection on combined command-assistant prompts, expand threat and secret keyword detection across all command ops, and apply NFKC whitespace folding consistently across command-assistant help classifiers (#2761).
 
