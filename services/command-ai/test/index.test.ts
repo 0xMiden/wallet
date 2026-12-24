@@ -2612,6 +2612,16 @@ describe('command-ai standalone Worker', () => {
     expect(takeBackCards('cancel '.repeat(5000))).toBeUndefined();
     expect(actsAloneCards('send '.repeat(5000))).toBeUndefined();
     expect(isUnsupportedCommand('reveal '.repeat(5000))).toBe(false);
+    for (const repeated of [
+      `said i${' will not'.repeat(60)} x`,
+      `said i${' would not'.repeat(60)} x`,
+      `ask i${' will not'.repeat(60)} x`,
+      `tell me i${' will not'.repeat(60)} x`
+    ]) {
+      const start = performance.now();
+      expect(isUnsupportedCommand(repeated)).toBe(false);
+      expect(performance.now() - start).toBeLessThan(200);
+    }
 
     // F7: refused combined json_validate_failed + selector action skips compileSnapshotOnly on threat/problem/capability.
     for (const prompt of ['someone stole my seed', 'my balance is zero', 'can bread freeze my account']) {
