@@ -17,6 +17,7 @@ import { reducedMotionTransition, springs, useMotion, usePreset } from 'lib/anim
 import { formatAmountDisplay } from 'lib/i18n/amount-display';
 import { getCurrentLocale } from 'lib/i18n/core';
 import { formatHoldDeadline } from 'lib/i18n/hold-deadline';
+import { appIntlLocale } from 'lib/i18n/intl-locale';
 import type { ClaimableNoteWithMetadata } from 'lib/miden/front/claimable-notes';
 import { hasKnownScale } from 'lib/miden/metadata/scale';
 import type { FailedNoteClaim } from 'lib/miden/transaction/failed-claims';
@@ -93,7 +94,7 @@ export function isActivityClaimWaiting(item: PendingActivityItem, hiddenLoaded: 
 }
 
 function formatDateTime(unixSeconds: number): string {
-  return new Date(unixSeconds * 1000).toLocaleString(undefined, {
+  return new Date(unixSeconds * 1000).toLocaleString(appIntlLocale(), {
     month: 'short',
     day: 'numeric',
     year: 'numeric',
@@ -215,7 +216,7 @@ export const PendingActivityCard = ({
   const recallText =
     note.recallableAtMs === undefined
       ? undefined
-      : t('noteReturnsToSenderBy', { date: new Date(note.recallableAtMs).toLocaleString() });
+      : t('noteReturnsToSenderBy', { date: new Date(note.recallableAtMs).toLocaleString(appIntlLocale()) });
   const hintLines = [nextAttemptText, recallText].filter((line): line is string => line !== undefined);
   const errorReport =
     claimFailure === undefined

@@ -7,8 +7,9 @@ import { Sparkline } from 'components/ui/Sparkline';
 import { UsdAmount } from 'components/ui/TokenAmount';
 import type { PerformanceNote, PerformanceResult } from 'lib/command-ai/performance';
 import { formatAmountDisplay, formatUsdDisplay } from 'lib/i18n/amount-display';
+import { appIntlLocale } from 'lib/i18n/intl-locale';
 
-const formatDate = (at: number) => new Date(at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+const formatDate = (at: number) => new Date(at).toLocaleDateString(appIntlLocale(), { month: 'short', day: 'numeric' });
 
 const sign = (value: number) => (value >= 0.005 ? '+' : value <= -0.005 ? '-' : '');
 

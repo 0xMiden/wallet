@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { AnimatedNumber, SegmentedControl, SectionHeader } from 'components/ui';
 import { formatAmountDisplay } from 'lib/i18n/amount-display';
 import { getNumberSymbols } from 'lib/i18n/core';
+import { appIntlLocale } from 'lib/i18n/intl-locale';
 import { compareAccountIds } from 'lib/miden/activity/utils';
 import { readTransactionIndexChunks, statusTypeIndexSpecs } from 'lib/miden/db/index-query';
 import { ITransactionStatus, type ITransaction } from 'lib/miden/db/types';
@@ -219,7 +220,7 @@ export function CommandPortfolio({
   const sampleIndex = selected === null ? samples.length - 1 : Math.min(selected, samples.length - 1);
   const sample = samples[sampleIndex]?.row;
   const inspected = sample
-    ? `${new Date(sample.capturedAt).toLocaleString()} · ${formatAmountDisplay(sample.value, displayOptions)} USD${sample.coverage === 'partial' ? ` · ${t('commandPartialCoverage')}` : ''}`
+    ? `${new Date(sample.capturedAt).toLocaleString(appIntlLocale())} · ${formatAmountDisplay(sample.value, displayOptions)} USD${sample.coverage === 'partial' ? ` · ${t('commandPartialCoverage')}` : ''}`
     : '';
   const values = samples.map(({ row }) => Number(row.value));
   const min = Math.min(...values);
@@ -257,8 +258,8 @@ export function CommandPortfolio({
       : [{ top: 50, value: min }];
   const formatAxisTime = (ts: number) =>
     rangeMs <= DAY_MS
-      ? new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-      : new Date(ts).toLocaleDateString([], { month: 'short', day: 'numeric' });
+      ? new Date(ts).toLocaleTimeString(appIntlLocale(), { hour: '2-digit', minute: '2-digit' })
+      : new Date(ts).toLocaleDateString(appIntlLocale(), { month: 'short', day: 'numeric' });
   const hasTrace = samples.some((sample, index) => index > 0 && samples[index - 1]?.run === sample.run);
   const chartPoints = samples.map(({ row, run }) => ({
     x: Math.max(0, Math.min(100, (100 * (row.capturedAt - rangeStart)) / rangeMs)),

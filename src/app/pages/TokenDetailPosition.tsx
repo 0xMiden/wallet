@@ -7,6 +7,7 @@ import { DetailCard, DetailRow } from 'components/ui/DetailCard';
 import { SectionHeader } from 'components/ui/SectionHeader';
 import { UsdAmount } from 'components/ui/TokenAmount';
 import { formatUsdDisplay } from 'lib/i18n/amount-display';
+import { appIntlLocale } from 'lib/i18n/intl-locale';
 import { useTrackedPosition } from 'lib/miden/front/use-tracked-position';
 import { provenBadgeNetwork } from 'lib/miden-chain/effective-endpoints';
 import { MIDEN_NETWORK_NAME } from 'lib/miden-chain/networks-config';
@@ -109,7 +110,7 @@ export const TokenDetailPosition: FC<TokenDetailPositionProps> = ({
       </DetailCard>
       {tracked?.trackingSince !== undefined && (
         <p className="px-1 pt-2 text-caption text-muted" data-testid="token-detail-pnl-since">
-          {t('tokenDetailPnlSince', { date: new Date(tracked.trackingSince).toLocaleDateString() })}
+          {t('tokenDetailPnlSince', { date: new Date(tracked.trackingSince).toLocaleDateString(appIntlLocale()) })}
         </p>
       )}
     </section>

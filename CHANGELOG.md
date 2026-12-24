@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.19.9 (TBD)
+
+- [FIX][all] Write the dates on the pending activity card, the token price and position details, the perps chart tooltip, the portfolio chart and the command assistant's results in the app language instead of the device language.
+
 ## 1.19.8 (2026-12-24)
 
 - [FIX][all] Keep swaps available when Binance misses a price by checking Kraken's direct USD markets for all affected tokens. Batch and limit Kraken requests, and keep each previous market price only until its original ten-minute expiry.

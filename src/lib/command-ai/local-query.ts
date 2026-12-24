@@ -1,4 +1,5 @@
 import { formatAmountDisplay } from 'lib/i18n/amount-display';
+import { appIntlLocale } from 'lib/i18n/intl-locale';
 import { formatBigInt } from 'lib/i18n/numbers';
 import { compareAccountIds } from 'lib/miden/activity/utils';
 import { RANGE_ANY, readTransactionIndexChunks } from 'lib/miden/db/index-query';
@@ -277,7 +278,7 @@ export async function executeLocalLedgerQuery(
         : move
           ? move.amount.toString()
           : tx.type;
-    const dateText = new Date(txTimestampMs(tx)).toLocaleDateString();
+    const dateText = new Date(txTimestampMs(tx)).toLocaleDateString(appIntlLocale());
     return {
       id: tx.id,
       primaryText: `${tx.type} · ${amountText}`,

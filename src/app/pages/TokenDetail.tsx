@@ -43,6 +43,7 @@ import { parseAlertDeepLink } from 'lib/alerts/deep-link';
 import { buildAlertScopeKey, useAlertsStore } from 'lib/alerts/store';
 import { isSwapEnabled } from 'lib/feature-flags';
 import { formatAmountDisplay } from 'lib/i18n/amount-display';
+import { appIntlLocale } from 'lib/i18n/intl-locale';
 import { findMetadataByFaucetId, resolveSpotTokenMetadata } from 'lib/markets/metadata-fallback';
 import { buildCanonicalWatchlistSnapshot } from 'lib/markets/selectors';
 import { classifyMarketDelta, EMPTY_METRIC_DASH, formatSignedDeltaPct } from 'lib/markets/sparkline';
@@ -178,7 +179,7 @@ function resolveQuoteContext(
       : { tone: 'neutral', role: 'note' };
     const retrievedAt =
       quote?.observedAt !== undefined && Number.isFinite(quote.observedAt)
-        ? new Date(quote.observedAt).toLocaleString()
+        ? new Date(quote.observedAt).toLocaleString(appIntlLocale())
         : undefined;
     const provider = quote?.kind === 'market' ? providerLabel(quote.provider) : undefined;
 

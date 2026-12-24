@@ -1,4 +1,5 @@
 import { formatUsdDisplay } from 'lib/i18n/amount-display';
+import { appIntlLocale } from 'lib/i18n/intl-locale';
 
 /**
  * Formatting helpers for Perps signed metrics and numeric badges, extracted outside JSX so
@@ -40,7 +41,7 @@ export function formatCandleTooltipTime(ts: number | string): string {
   const raw = typeof ts === 'number' ? ts : Number(ts);
   if (!Number.isFinite(raw) || raw <= 0) return '';
   const ms = raw < 1e12 ? raw * 1000 : raw;
-  return new Date(ms).toLocaleTimeString([], {
+  return new Date(ms).toLocaleTimeString(appIntlLocale(), {
     month: 'short',
     day: 'numeric',
     hour: '2-digit',
