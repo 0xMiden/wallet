@@ -921,6 +921,25 @@ describe('claim-links queue orchestration', () => {
     expect((await Repo.claimPackets.get(packet.packId))?.slots.map(s => s.status)).toEqual(['claimed', 'claimed']);
   });
 
+  it('excludes pending slots carrying a local claim txId from reclaim candidates', async () => {
+    const packet: IClaimPacketRecord = {
+      ...CREATED_WIRE_RESULT.packetRecord,
+      packId: 'pack-self-claim-reclaim',
+      slots: [
+        { ...CREATED_WIRE_RESULT.packetRecord.slots[0]!, status: 'pending', txId: 'local-self-claim' },
+        { ...CREATED_WIRE_RESULT.packetRecord.slots[1]!, status: 'expired' }
+      ]
+    };
+    await Repo.claimPackets.put(packet);
+
+    const reclaim = await queueReclaimRedPacketTransaction({
+      accountId: SENDER,
+      packet,
+      currentBlockHeight: 200
+    });
+    expect(reclaim.noteIds).toEqual(['0xnote1']);
+  });
+
   it('handles explicit createdAtBlock, feeDust metadata, mainnet, spent RPC slots, and invalid endpoints', async () => {
     mockGetRpcEndpoint.mockImplementation(() => {
       throw new Error('no endpoint');

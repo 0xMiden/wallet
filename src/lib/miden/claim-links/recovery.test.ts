@@ -771,7 +771,8 @@ describe('claim-links recovery reconciliation', () => {
           digestHex: '0x04',
           tag: 2,
           amount: '100',
-          status: 'unclaimed'
+          status: 'unclaimed',
+          txId: 'stale-claim-1'
         },
         {
           index: 2,
@@ -781,7 +782,8 @@ describe('claim-links recovery reconciliation', () => {
           digestHex: '0x06',
           tag: 3,
           amount: '100',
-          status: 'expired'
+          status: 'expired',
+          txId: 'stale-claim-2'
         },
         {
           index: 3,
@@ -1063,5 +1065,118 @@ describe('claim-links recovery reconciliation', () => {
       'pending'
     ]);
     expect(synced.find(p => p.packId === 'pack-claimed-pending-rpc')?.slots.map(s => s.status)).toEqual(['pending']);
+  });
+
+  it('preserves active self-claim pending txId on sent packets, skips claimed-role packets in markClaimPacketSlotsObservedSpent, and clears stale txId in syncClaimPacketStatuses', async () => {
+    await Repo.transactions.add({
+      id: 'local-send-self',
+      transactionId: 'chain-send-self',
+      type: 'send',
+      accountId: '0x111111111111111111111111111111',
+      status: ITransactionStatus.Completed,
+      displayIcon: 'SEND',
+      initiatedAt: 1
+    });
+    const sentWithSelfClaim = makePacket('pack-self-claim', {
+      txId: 'chain-send-self',
+      slots: [
+        {
+          index: 0,
+          noteId: '0xsc0',
+          nullifier: '0xnull-sc0',
+          serialHex: '0x01',
+          digestHex: '0x02',
+          tag: 1,
+          amount: '100',
+          status: 'pending',
+          txId: 'local-self-claim-tx'
+        },
+        {
+          index: 1,
+          noteId: '0xsc1',
+          nullifier: '0xnull-sc1',
+          serialHex: '0x03',
+          digestHex: '0x04',
+          tag: 2,
+          amount: '100',
+          status: 'pending'
+        },
+        {
+          index: 2,
+          noteId: '0xsc2',
+          nullifier: '0xnull-sc2',
+          serialHex: '0x05',
+          digestHex: '0x06',
+          tag: 3,
+          amount: '100',
+          status: 'unclaimed',
+          txId: 'stale-failed-claim-tx'
+        }
+      ]
+    });
+    const claimedRolePacket = makePacket('pack-role-claimed-guard', {
+      role: 'claimed',
+      txId: undefined,
+      slots: [
+        {
+          index: 0,
+          noteId: '0xrc-guard',
+          nullifier: '0xnull-rc-guard',
+          serialHex: '0x01',
+          digestHex: '0x02',
+          tag: 1,
+          amount: '100',
+          status: 'unclaimed'
+        }
+      ]
+    });
+    await Repo.claimPackets.bulkAdd([sentWithSelfClaim, claimedRolePacket]);
+
+    const reconciled = await reconcileStoredClaimPackets();
+    const selfReconciled = reconciled.find(p => p.packId === 'pack-self-claim');
+    expect(selfReconciled?.slots[0]).toMatchObject({ status: 'pending', txId: 'local-self-claim-tx' });
+    expect(selfReconciled?.slots[1]).toMatchObject({ status: 'unclaimed' });
+
+    await markClaimPacketSlotsObservedSpent('pack-self-claim', ['0xsc0']);
+    await markClaimPacketSlotsObservedSpent('pack-role-claimed-guard', ['0xrc-guard']);
+    expect((await Repo.claimPackets.get('pack-self-claim'))?.slots[0]).toMatchObject({
+      status: 'pending',
+      txId: 'local-self-claim-tx'
+    });
+    expect((await Repo.claimPackets.get('pack-role-claimed-guard'))?.slots[0]?.status).toBe('unclaimed');
+
+    lookupSpentNullifiers.mockResolvedValueOnce(
+      new Map([
+        ['0xnull-sc0', 50],
+        ['0xnull-sc2', 50]
+      ])
+    );
+    const synced = await syncClaimPacketStatuses({
+      network: 'testnet',
+      lookupSpentNullifiers,
+      currentBlockHeight: 60
+    });
+    expect(lookupSpentNullifiers).toHaveBeenCalledWith(['0xnull-sc1', '0xnull-sc2', '0xnull-rc-guard'], 10);
+    const selfSynced = synced.find(p => p.packId === 'pack-self-claim');
+    expect(selfSynced?.slots[0]).toMatchObject({ status: 'pending', txId: 'local-self-claim-tx' });
+    expect(selfSynced?.slots[2]).toMatchObject({ status: 'claimed', txId: undefined });
+
+    await Repo.transactions.add({
+      id: 'tx-reclaim-sc2',
+      transactionId: 'chain-reclaim-sc2',
+      type: 'consume',
+      accountId: sentWithSelfClaim.senderAccountId,
+      status: ITransactionStatus.Completed,
+      displayIcon: 'RECEIVE',
+      initiatedAt: 2,
+      completedAt: 10,
+      extraInputs: reclaimSettlement('pack-self-claim', '0xsc2')
+    });
+    await reconcileStoredClaimPackets();
+    expect((await Repo.claimPackets.get('pack-self-claim'))?.slots[2]).toMatchObject({
+      status: 'reclaimed',
+      txId: 'chain-reclaim-sc2',
+      claimedAt: 10000
+    });
   });
 });

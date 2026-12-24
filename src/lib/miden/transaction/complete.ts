@@ -1169,12 +1169,14 @@ export const completeSendTransaction = async (tx: SendTransaction, result: Trans
     try {
       await Repo.db.transaction('rw', Repo.claimPackets, async () => {
         const packet = await Repo.claimPackets.get(packId);
-        if (!packet) return;
+        if (!packet || packet.role !== 'sent') return;
         await Repo.claimPackets.put({
           ...packet,
           txId: landedId(),
           updatedAt: Date.now(),
-          slots: packet.slots.map(slot => (slot.status === 'pending' ? { ...slot, status: 'unclaimed' } : slot))
+          slots: packet.slots.map(slot =>
+            slot.status === 'pending' && slot.txId === undefined ? { ...slot, status: 'unclaimed' } : slot
+          )
         });
       });
     } catch {

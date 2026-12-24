@@ -624,7 +624,7 @@ export async function queueReclaimRedPacketTransaction(params: {
   }
 
   const candidates = activePacket.slots
-    .filter(s => s.status === 'unclaimed' || s.status === 'expired' || s.status === 'pending')
+    .filter(s => s.status === 'unclaimed' || s.status === 'expired' || (s.status === 'pending' && s.txId === undefined))
     .slice(0, MAX_RED_PACKET_SLOTS);
 
   if (candidates.length === 0) {

@@ -99,14 +99,17 @@ export async function reconcileStoredClaimPackets(): Promise<IClaimPacketRecord[
       const txRow =
         (await Repo.transactions.where({ id: packet.txId }).first()) ??
         (await Repo.transactions.where({ transactionId: packet.txId }).first());
-      if (txRow?.status === ITransactionStatus.Completed && packet.slots.some(s => s.status === 'pending')) {
-        nextSlots = nextSlots.map(s => (s.status === 'pending' ? { ...s, status: 'unclaimed' } : s));
+      if (
+        txRow?.status === ITransactionStatus.Completed &&
+        packet.slots.some(s => s.status === 'pending' && s.txId === undefined)
+      ) {
+        nextSlots = nextSlots.map(s => (s.status === 'pending' && s.txId === undefined ? { ...s, status: 'unclaimed' } : s));
       } else if (
         txRow?.status === ITransactionStatus.Failed &&
-        packet.slots.some(s => s.status === 'pending' || s.status === 'unclaimed')
+        packet.slots.some(s => (s.status === 'pending' && s.txId === undefined) || s.status === 'unclaimed')
       ) {
         nextSlots = nextSlots.map(s =>
-          s.status === 'pending' || s.status === 'unclaimed' ? { ...s, status: 'expired' } : s
+          (s.status === 'pending' && s.txId === undefined) || s.status === 'unclaimed' ? { ...s, status: 'expired' } : s
         );
       }
     }
@@ -210,12 +213,14 @@ export async function markClaimPacketSlotsObservedSpent(
   const now = Date.now();
   await Repo.db.transaction('rw', Repo.claimPackets, async () => {
     const latest = await Repo.claimPackets.get(packId);
-    if (!latest) return;
+    if (!latest || latest.role !== 'sent') return;
     let changed = false;
     const slots = latest.slots.map(slot => {
       if (
         !spentSet.has(slot.noteId.toLowerCase()) ||
-        (slot.status !== 'pending' && slot.status !== 'unclaimed' && slot.status !== 'expired')
+        (slot.status !== 'unclaimed' &&
+          slot.status !== 'expired' &&
+          !(slot.status === 'pending' && slot.txId === undefined))
       ) {
         return slot;
       }
@@ -250,7 +255,7 @@ export async function syncClaimPacketStatuses(options?: {
               Boolean(slot.nullifier) &&
               (slot.status === 'unclaimed' ||
                 slot.status === 'expired' ||
-                (packet.role === 'sent' && slot.status === 'pending'))
+                (packet.role === 'sent' && slot.status === 'pending' && slot.txId === undefined))
           )
           .map(slot => ({ slot, createdAtBlock: packet.createdAtBlock }))
       );
@@ -277,7 +282,7 @@ export async function syncClaimPacketStatuses(options?: {
         ? await persistClaimPacketSlots(
             packet,
             packet.slots.map(slot => {
-              if (spentSlots.has(slot)) return { ...slot, status: 'claimed', claimedAt: Date.now() };
+              if (spentSlots.has(slot)) return { ...slot, status: 'claimed', claimedAt: Date.now(), txId: undefined };
               if (slot.status === 'unclaimed' && packet.reclaimHeight > 0 && currentBlock >= packet.reclaimHeight) {
                 return { ...slot, status: 'expired' };
               }
