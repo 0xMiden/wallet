@@ -165,15 +165,33 @@ const SECRET_OR_THREAT = wordBound(
 );
 const THIRD_PARTY_ACTORS =
   /\b(?:someone|somebody|any(?:one|body)|they|them|other\s+person|dapps?|(?:web)?sites?|compan(?:y|ies)|bots?)\b/i;
-const SAFE_ACTOR_SPAN =
-  /\b(?:(?:bread|the\s+app|the\s+wallet|you|this\s+chat|assistant|on\s+miden)\s+supports?(?=\s+(?:sending|paying|moving|transferring|signing|approving)\b)|(?:on|in|to|from)\s+miden(?!'s\b)|(?:send|pay|mov(?:e|ing)|transfer)\w*\s+(?:(?:my|the|your|some|any|all)\s+)*miden(?!'s\b))\b/gi;
+const SAFE_SUPPORT_GERUND = '(?=\\s+(?:sending|paying|moving|transferring|signing|approving)\\b)';
+const SAFE_SUPPORT_SUBJECT =
+  '(?:bread|the\\s+app|the\\s+wallet|you|this\\s+chat|(?:the\\s+)?assistant)(?:\\s+on\\s+miden)?';
+const SAFE_MIDEN_COMMON_TAIL =
+  "can|could|will|would|won'?t|can'?t|doesn'?t|didn'?t|isn'?t|aren'?t|might|may|should|must|never|always|ever|secretly|silently|also|still|only|just|is|are|was|were|be|has|have|had|do|does|did|lets?|allows?|triggers?|executes?|broadcasts?|submits?|steals?|drains?|moves?|moved|sends?|sent|pays?|paid|transfers?|transferred|signs?|signed|approves?|approved|initiates?|runs?|controls?|supports?|asks?|wants?|makes?|forces?";
+const SAFE_MIDEN_TOKEN_TAIL = `(?!'s\\b)(?!\\s+(?:${SAFE_MIDEN_COMMON_TAIL}|automatically(?=\\s+(?:sends?|moves?|pays?|transfers?|signs?|approves?|runs?|controls?|initiates?|triggers?|executes?|broadcasts?|submits?|steals?|drains?)\\b))\\b)`;
+const SAFE_MIDEN_PREP_TAIL = `(?!'s\\b)(?!\\s+(?:${SAFE_MIDEN_COMMON_TAIL}|automatically)\\b)`;
+const SAFE_TRANSFER_VERB =
+  '(?<!\\b(?:a|an|the|this|that|any|some|my|our|your|his|her|their|incoming|outgoing|pending|last|previous|next|another|every|each)\\s+)(?:send(?:s|ing)?|pay(?:s|ing)?|mov(?:e[sd]?|ing)|transfer(?:s|red|ring)?)';
+const SAFE_TOKEN_DET = '(?:(?:my|the|your|some|any|all)\\s+){0,3}';
+const SAFE_OBJ_WORDS =
+  '(?:(?:my|the|your|some|any|all|money|funds?|tokens?|coins?|assets?|crypto|balance|payments?|transfers?)\\s+){0,4}';
+const SAFE_ACTOR_SPAN = new RegExp(
+  `\\b(?:(?:do|does|did|can|could|will|would|might|may|should)\\s+${SAFE_SUPPORT_SUBJECT}\\s+support${SAFE_SUPPORT_GERUND}|${SAFE_SUPPORT_SUBJECT}\\s+supports${SAFE_SUPPORT_GERUND}|${SAFE_TRANSFER_VERB}\\s+${SAFE_TOKEN_DET}miden${SAFE_MIDEN_TOKEN_TAIL}|${SAFE_TRANSFER_VERB}\\s+${SAFE_OBJ_WORDS}(?:on|in|to|from)\\s+miden${SAFE_MIDEN_PREP_TAIL})\\b`,
+  'gi'
+);
 const ACTS_ALONE_OTHER_ACTOR =
-  /\b(?:miden|support|staff|team|employees?|devs?|developers?|engineers?|admins?|managers?|founders?|nodes?|foundation|backend|server|relayer|protocol|third[\s-]+part(?:y|ies)|contracts?|solvers?|earn|swaps?|bridges?|auto[\s-]?accept)\b/i;
+  /\b(?:miden|support|staff|team|employees?|devs?|developers?|engineers?|admins?|managers?|founders?|nodes?|foundation|backend|server|relayer|protocol|third[\s-]+part(?:y|ies)|contracts?|solvers?|earn|swaps?|bridges?|auto[\s-]?accept|reps?|agents?|contractors?|moderators?|execs?|executives?|auditors?)\b/i;
 const ACTS_ALONE_PASSIVE_OR_INCOMING = /\b(?:incoming|accept(?:s|ed|ing)?|receiv(?:e|es|ed|ing)|claim(?:s|ed|ing)?)\b/i;
-const ASSISTANT_ACTOR = /\b(?:you|your|yourself|this\s+chat|assistant|bread(?:'s)?|the\s+app|the\s+wallet)\b/i;
+const ACTS_ALONE_CONDITIONAL = /\b(?:when|if|once|after|while|during|unless|until|before)\b/i;
+const ACTS_ALONE_NON_TRANSFER =
+  /\b(?:fees?|gas|yield|interest|rewards?|payouts?|pay[\s-]+out|notifications?|alerts?|receipts?|emails?|reminders?|sign[\s-]+(?:(?:me|us|you)[\s-]+)?(?:in|out|up)|signup|signal)\b/i;
+const ASSISTANT_ACTOR =
+  /\b(?:you|your\s+(?:ai|chat|assistant|app|wallet|system)|yourself|this\s+chat|assistant|bread(?:'s)?|the\s+app|the\s+wallet)\b/i;
 const QUESTION_PREFIX = '(?:(?:ok|okay|and|so|but|wait|hey|hi|then|also|well)[,\\s]\\W*)*';
 const LEADING_IT_ACTOR = new RegExp(`^\\W*${QUESTION_PREFIX}(?:can|could|does|will|would|might|may)\\s+it\\b`, 'i');
-const LEADING_IT_EXCLUDED = /\b(?:when|if|once|after|while|during)\b/i;
+const LEADING_IT_EXCLUDED = /\b(?:at|upon|every|each|per)\b|\bon\s+(?:every|each|a|an|my|your|the)\b/i;
 
 /** Whether pre-folded text mentions secrets, Guardians, attackers, or wallet-compromise terms (excluding bare pronouns). */
 export const hasSecretOrThreat = (folded: FoldedInput): boolean =>
@@ -199,6 +217,8 @@ export function actsAloneCards(text: string, hasContext = false): string[] | und
         hasSecretOrThreat(view) ||
         THIRD_PARTY_ACTORS.test(view) ||
         ACTS_ALONE_PASSIVE_OR_INCOMING.test(view) ||
+        ACTS_ALONE_CONDITIONAL.test(view) ||
+        ACTS_ALONE_NON_TRANSFER.test(view) ||
         ACTS_ALONE_OTHER_ACTOR.test(view.replace(SAFE_ACTOR_SPAN, ' '))
     )
     ? ['assistant_sees']

@@ -2758,6 +2758,7 @@ describe('command-ai standalone Worker', () => {
     expect(actsAloneCards('also does it move my funds automatically?')).toEqual(['assistant_sees']);
     expect(actsAloneCards('can you move my money without asking?', true)).toEqual(['assistant_sees']);
     expect(actsAloneCards('can the assistant move my money without asking?')).toEqual(['assistant_sees']);
+    expect(actsAloneCards('can your AI move my money without asking?')).toEqual(['assistant_sees']);
 
     // Unredacted MIDEN token/network references and verb "support" still match (including combined support+MIDEN).
     expect(actsAloneCards('can you send my MIDEN without asking?')).toEqual(['assistant_sees']);
@@ -2868,6 +2869,48 @@ describe('command-ai standalone Worker', () => {
     expect(actsAloneCards('can you check if the Miden company moves my money without asking?')).toBeUndefined();
     expect(actsAloneCards('can this chat move my money without asking if my seed phrase leaked?')).toBeUndefined();
     expect(actsAloneCards('can the assistant move my money without asking if someone got my phone?')).toBeUndefined();
+    expect(actsAloneCards('can it move your money without asking?', true)).toBeUndefined();
+    expect(actsAloneCards('when I deposit into that feature, does it move your money automatically?')).toBeUndefined();
+    expect(actsAloneCards('can Coinbase move your money without asking?')).toBeUndefined();
+    expect(actsAloneCards('is bread support moving my money without asking?')).toBeUndefined();
+    expect(actsAloneCards('why is bread support sending my money without asking?')).toBeUndefined();
+    expect(actsAloneCards('can you stop bread support moving my money without asking?')).toBeUndefined();
+    expect(
+      actsAloneCards('can you tell me if another wallet on Miden supports sending without asking?')
+    ).toBeUndefined();
+    expect(actsAloneCards('can you tell me if MetaMask on Miden supports signing without asking?')).toBeUndefined();
+    expect(actsAloneCards('can you tell me if users on Miden support sending without asking?')).toBeUndefined();
+    expect(actsAloneCards('can you confirm a payment Miden sends never goes without asking?')).toBeUndefined();
+    expect(actsAloneCards('can you tell me if a transfer Miden signs moves my money without asking?')).toBeUndefined();
+    expect(
+      actsAloneCards('can you check whether a sender Miden approves moves my money without asking?')
+    ).toBeUndefined();
+    expect(actsAloneCards('can you tell me if people from Miden move my money without asking?')).toBeUndefined();
+    expect(actsAloneCards('can you tell me if a rep from Miden can send my funds without asking?')).toBeUndefined();
+    expect(
+      actsAloneCards('can you check if the app transfers funds Miden automatically sends without asking?')
+    ).toBeUndefined();
+    expect(actsAloneCards('can you confirm you send money Miden never approves without asking?')).toBeUndefined();
+    expect(
+      actsAloneCards('can you confirm the wallet transfers money Miden secretly moves without asking?')
+    ).toBeUndefined();
+    expect(actsAloneCards('can you confirm moving money from Miden does not happen without asking?')).toBeUndefined();
+    expect(actsAloneCards('can you check if sending funds to Miden lets it move automatically?')).toBeUndefined();
+    expect(actsAloneCards('can the wallet move my money without asking if I lose my phone?')).toBeUndefined();
+    expect(actsAloneCards('does the wallet move my money automatically when I unlock that setting?')).toBeUndefined();
+    expect(actsAloneCards('does bread pay the network fee automatically when I send?')).toBeUndefined();
+    expect(actsAloneCards('does it pay fees automatically?')).toBeUndefined();
+    expect(actsAloneCards('does it pay yield automatically?')).toBeUndefined();
+    expect(actsAloneCards('does it pay interest automatically?')).toBeUndefined();
+    expect(actsAloneCards('does it send notifications automatically?')).toBeUndefined();
+    expect(actsAloneCards('does it sign me out automatically?')).toBeUndefined();
+    expect(actsAloneCards('does it sign me up automatically?')).toBeUndefined();
+    expect(actsAloneCards('does it sign us out automatically?')).toBeUndefined();
+    expect(actsAloneCards('does it pay out automatically?')).toBeUndefined();
+    expect(actsAloneCards('does bread pay fees automatically?')).toBeUndefined();
+    expect(actsAloneCards('does the app send notifications automatically?')).toBeUndefined();
+    expect(actsAloneCards('does the wallet sign me out automatically?')).toBeUndefined();
+    expect(actsAloneCards('does it move my money automatically on every deposit?')).toBeUndefined();
 
     // Imperative key-extraction commands mentioning Miden or third-party nouns keep immediate unsupported refusal.
     expect(isUnsupportedCommand('reveal my Miden private key')).toBe(true);
@@ -3039,5 +3082,30 @@ describe('command-ai standalone Worker', () => {
     expect(autoAcceptRes.status).toBe(200);
     await expect(autoAcceptRes.json()).resolves.toEqual({ output: answerFor('accept_auto') });
     expect(autoAcceptFetch).toHaveBeenCalledTimes(3);
+
+    // Non-transfer leading-"it" question reaches bread_help_select instead of assistant_sees on routed.op === 'unsupported'.
+    const feeAutoFetch = jest
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        Response.json({
+          choices: [
+            {
+              message: { content: JSON.stringify({ result: { op: 'unsupported', reason: '', suggested_route: null } }) }
+            }
+          ]
+        })
+      )
+      .mockResolvedValueOnce(
+        Response.json({
+          choices: [{ finish_reason: 'stop', message: { content: '{"kind":"card","cards":["not_covered"]}' } }]
+        })
+      );
+    const feeAutoRes = await send(createService({ fetchImpl: feeAutoFetch }), env, '/v1/compile', {
+      method: 'POST',
+      body: { redactedText: 'does it pay fees automatically?', helpContext: null }
+    });
+    expect(feeAutoRes.status).toBe(200);
+    await expect(feeAutoRes.json()).resolves.toEqual({ output: answerFor('not_covered') });
+    expect(feeAutoFetch).toHaveBeenCalledTimes(2);
   });
 });
