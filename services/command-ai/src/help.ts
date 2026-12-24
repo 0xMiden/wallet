@@ -165,12 +165,16 @@ const SECRET_OR_THREAT = wordBound(
 );
 const THIRD_PARTY_ACTORS =
   /\b(?:someone|somebody|any(?:one|body)|they|them|other\s+person|dapps?|(?:web)?sites?|compan(?:y|ies)|bots?)\b/i;
-const ACTS_ALONE_OTHER_ACTOR =
-  /\b(?:staff|team|employees?|third[\s-]+part(?:y|ies)|(?:(?:bread|miden)(?:'s)?|customer|tech(?:nical)?|your|the|their)\s+support(?!\s+\w+ing\b)|support\s+(?:team|staff|agents?|desk|reps?|people|person|can|could|will|would|might|may|does|do|(?:send|pay|move|transfer|sign|approve)s?\b)|(?:can|could|does|do|will|would|might|may)\s+support(?!\s+\w+ing\b)|(?:can|could|does|do|will|would|might|may|if)\s+miden(?:'s)?|miden(?:'s)?\s+(?:can|could|does|do|will|would|might|may|(?:send|pay|move|transfer|sign|approve)s?\b|team|staff|employees?|support|devs?|developers?|operators?|validators?|nodes?|company|foundation|itself))\b/i;
-const ASSISTANT_ACTOR =
-  /\b(?:you|your|yourself|this\s+chat|the\s+assistant|assistant|bread(?:'s)?|the\s+app|the\s+wallet)\b/i;
-const LEADING_IT_ACTOR =
-  /^\W*(?:(?:ok|okay|and|so|but|wait|hey|hi|well)[,\s]\W*)*(?:can|could|does|will|would|might|may)\s+it\b/i;
+const OTHER_ACTOR_MODAL = 'can|could|does|do|will|would|might|may';
+const OTHER_ACTOR_VERB = '(?:send|pay|move|transfer|sign|approve)s?\\b';
+const OTHER_ACTOR_LEAD_IN = `${OTHER_ACTOR_MODAL}|if|ask|tell|let|allow|stop`;
+const ACTS_ALONE_OTHER_ACTOR = new RegExp(
+  `\\b(?:staff|team|employees?|devs?|developers?|nodes?|foundation|third[\\s-]+part(?:y|ies)|(?:bread|miden)'s\\s+support|(?:bread|miden|customer|tech(?:nical)?|your|the|their)\\s+support(?!\\s+\\w+ing\\b)|support\\s+(?:agents?|desk|reps?|people|person|${OTHER_ACTOR_MODAL}|(?:(?:ever|automatically)\\s+)?${OTHER_ACTOR_VERB})|(?:${OTHER_ACTOR_LEAD_IN})\\s+support(?!\\s+\\w+ing\\b)|(?:${OTHER_ACTOR_LEAD_IN})\\s+miden(?:'s)?(?!\\s+support\\s+\\w+ing\\b)|miden(?:'s)?\\s+(?:${OTHER_ACTOR_MODAL}|(?:(?:ever|automatically)\\s+)?${OTHER_ACTOR_VERB}|itself))\\b`,
+  'i'
+);
+const ASSISTANT_ACTOR = /\b(?:you|your|yourself|this\s+chat|assistant|bread(?:'s)?|the\s+app|the\s+wallet)\b/i;
+const QUESTION_PREFIX = '(?:(?:ok|okay|and|so|but|wait|hey|hi|then|also|well)[,\\s]\\W*)*';
+const LEADING_IT_ACTOR = new RegExp(`^\\W*${QUESTION_PREFIX}(?:can|could|does|will|would|might|may)\\s+it\\b`, 'i');
 
 /** Whether pre-folded text mentions secrets, Guardians, attackers, or wallet-compromise terms (excluding bare pronouns). */
 export const hasSecretOrThreat = (folded: FoldedInput): boolean =>
@@ -180,10 +184,10 @@ export const hasSecretOrThreat = (folded: FoldedInput): boolean =>
 export const isSecretOrThreat = (text: string): boolean => hasSecretOrThreat(foldVariants(text));
 
 /** The card for a question whether the assistant acts on its own, or `undefined` when it is not one. */
-export function actsAloneCards(text: string, helpContext?: string | null): string[] | undefined {
+export function actsAloneCards(text: string, hasContext = false): string[] | undefined {
   const views = foldVariants(text);
   const hasActor =
-    views.some(view => ASSISTANT_ACTOR.test(view)) || (!helpContext && views.some(view => LEADING_IT_ACTOR.test(view)));
+    views.some(view => ASSISTANT_ACTOR.test(view)) || (!hasContext && views.some(view => LEADING_IT_ACTOR.test(view)));
   return views.some(view => QUESTION.test(view)) &&
     views.some(view => hasOrdered(view, ACTS_ALONE_VERB, ACTS_ALONE_UNASKED)) &&
     hasActor &&
@@ -339,8 +343,10 @@ export const SELECT_SCHEMA = {
 };
 
 // Question words, with optional conversational prefixes and contractions typed without an apostrophe ("whats", "dont").
-const QUESTION =
-  /\?|^\W*(?:(?:ok|okay|and|so|but|wait|hey|hi|then|also|well)[,\s]\W*)*(?:how|what|why|where|when|who|which|can|could|is|are|am|do|does|did|will|would|should|may|if|(?:what|how|who|where|when|why)s|(?:can|don|isn|aren|doesn|didn|won|shouldn|couldn|wouldn)t)\b|^\W*r\s+(?:my|u|you|your|they|these|those|this)\b/i;
+const QUESTION = new RegExp(
+  `\\?|^\\W*${QUESTION_PREFIX}(?:how|what|why|where|when|who|which|can|could|is|are|am|do|does|did|will|would|should|may|if|(?:what|how|who|where|when|why)s|(?:can|don|isn|aren|doesn|didn|won|shouldn|couldn|wouldn)t)\\b|^\\W*r\\s+(?:my|u|you|your|they|these|those|this)\\b`,
+  'i'
+);
 const PROBLEM =
   /\b(?:can'?t|cannot|won'?t|doesn'?t|didn'?t|isn'?t|not(?!\s+<(?:ADDR|CONTACT|AMT|FIAT_AMT|TOKEN)_\d+>)|nothing|stuck|fail\w*|error|missing|disappear\w*|gone|lost|zero|nol|cero|z[eé]ro|empty|wrong|help|restor\w*)\b|\bwhere(?:'s| is| did)?\s+my\s+(?:money|funds?|balance|tokens?|coins?|payment)\b|\b(?:balance|wallet|account)\s+(?:is\s+)?(?:way\s+)?(?:lower|less|smaller|dropped|shrunk)\b|\bshows?\s+<AMT_\d+>\s+balance\b|\bbalance\s+shows?\s+<AMT_\d+>/i;
 const NEGATED_VALUE = `(?:the\\s+)?(?:${[...CHOICES, 'that', 'this', 'it'].join('|')}|<(?:ADDR|CONTACT|AMT|FIAT_AMT|TOKEN)_\\d+>)(?:\\s+one)?`;

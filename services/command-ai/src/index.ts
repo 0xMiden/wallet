@@ -926,7 +926,7 @@ async function handleCompile(
     const takeBack =
       (TAKE_BACK_OVERRIDES.has(routed.op) ? takeBackCards(redactedText) : undefined) ??
       (TAKE_BACK_OVERRIDES.has(routed.op) || routed.op === 'unsupported'
-        ? actsAloneCards(redactedText, helpContext)
+        ? actsAloneCards(redactedText, Boolean(helpContext || snapshot))
         : undefined);
     const staleId = Boolean(snapshot && !takeBack && keepsStaleId(output, snapshot, redactedText));
     const shouldSelect =
