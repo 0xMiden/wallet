@@ -2,7 +2,7 @@
 
 ## 1.19.9 (TBD)
 
-- [FIX][e2e] Reduce iOS dApp E2E flakiness by waiting up to 12s and re-checking live state before retrying key taps, retrying both transient accessibility timeouts, disabling autocorrect and spellcheck on the test dApp keyboard input, retrying expired public faucet PoW challenges with a 25s solve deadline, and retrying Homebrew `idb-companion` installation in `e2e-dapp.yml`.
+- [FIX][e2e] Reduce iOS dApp E2E flakiness by waiting up to 12s and re-checking live state before retrying key taps, retrying both transient accessibility timeouts, disabling autocorrect and spellcheck on the test dApp keyboard input, retrying expired `/get_tokens` public faucet PoW challenges with a 25s solve deadline, retrying Homebrew `idb-companion` installation in `e2e-dapp.yml`, and gating S1's `providerBeforeLoad` check off on iOS where WKWebView `didFinish` can precede ES-module-delayed `window.load`.
 
 ## 1.19.8 (2026-12-24)
 
