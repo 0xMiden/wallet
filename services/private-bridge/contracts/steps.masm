@@ -1,0 +1,60 @@
+# The steps that epoch.masm and refund.masm share. The linker puts them in each script.
+#
+# note.masm has its own copy: its root must not change, because the wallet pins it.
+
+use miden::core::crypto::hashes::poseidon2
+use miden::protocol::active_account
+use miden::protocol::active_note
+use miden::protocol::asset
+use miden::protocol::output_note
+use miden::protocol::tx
+use miden::standards::notes::tx_fee
+use miden::standards::wallets::basic as wallet
+
+const FEE_DOMAIN = 0x4252454144464545
+
+#! Inputs:  [tag, note_type, RECIPIENT]
+#! Outputs: [note_idx]
+pub proc make_note
+    push.0 movdn.6 push.0 movdn.6 padw padw swapdw
+    call.wallet::create_note
+    movdn.15 dropw dropw dropw drop drop drop
+end
+
+#! Makes the note that pays the fee of this transaction. The note has no assets yet.
+#!
+#! Inputs:  []
+#! Outputs: [note_idx]
+pub proc make_fee_note
+    exec.active_account::get_id exec.tx::get_num_output_notes push.FEE_DOMAIN
+    exec.tx::get_input_notes_commitment
+    exec.poseidon2::merge
+    exec.tx_fee::create_output_note
+end
+
+#! Moves the asset in memory from the active note to the output note.
+#!
+#! Inputs:  [asset_ptr, note_idx]
+#! Outputs: []
+pub proc move_asset
+    exec.asset::load
+    dupw.1 dupw.1 exec.active_note::remove_asset dropw
+    exec.output_note::add_asset
+end
+
+#! Moves all assets that stay in the active note to the output note.
+#!
+#! Inputs:  [note_idx]
+#! Outputs: []
+@locals(128)
+pub proc move_other_assets
+    locaddr.0 exec.active_note::remove_all_assets
+    mul.8 locaddr.0 add locaddr.0
+    dup dup.2 neq
+    while.true
+        dup.2 dup.1 exec.asset::load
+        exec.output_note::add_asset
+        add.8 dup dup.2 neq
+    end
+    drop drop drop
+end

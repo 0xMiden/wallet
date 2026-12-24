@@ -1,0 +1,12 @@
+# The emit component of the passthrough account.
+#
+# The kernel accepts a new attachment only from account code. The basic wallet has no procedure for it.
+
+use miden::protocol::output_note
+
+#! Inputs:  [scheme, COMMITMENT, note_idx, pad(10)]
+#! Outputs: [pad(16)]
+@account_procedure
+pub proc add_note_attachment
+    exec.output_note::add_attachment
+end

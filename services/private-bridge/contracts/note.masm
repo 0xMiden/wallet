@@ -1,0 +1,125 @@
+# The script of the private bridge-out note.
+#
+# The first note argument selects the action:
+# - 0: the passthrough account makes the burn note, the fee sponsorship of the burn, and the transaction fee note.
+# - 1: the sender of this note takes the money back.
+#
+# Note storage (40 items):
+# - [0..3]   recipient of the burn note
+# - [4..11]  asset of the transaction fee note (ID, then value)
+# - [12..19] commitments of the two burn attachments
+# - [20..21] ID of the passthrough account (suffix, then prefix)
+# - [22..23] tag and type of the burn note
+# - [24..25] schemes of the two burn attachments
+# - [26..27] tag of the sponsorship, then 0
+# - [28..31] recipient of the sponsorship
+# - [32..39] asset of the sponsorship (ID, then value)
+#
+# The burn gets all the assets that stay in the note after the fee and the sponsorship.
+
+use miden::core::crypto::hashes::poseidon2
+use miden::protocol::active_account
+use miden::protocol::active_note
+use miden::protocol::asset
+use miden::protocol::output_note
+use miden::protocol::tx
+use miden::standards::note::note_target
+use miden::standards::notes::tx_fee
+use miden::standards::wallets::basic as wallet
+use bread::passthrough::emit
+
+const NUM_ITEMS = 40
+const FEE_DOMAIN = 0x4252454144464545
+const ERR_ARGS = "bridge-out note expects action 0 or 1"
+const ERR_STORAGE = "bridge-out note has the wrong storage length"
+
+@note_script
+pub proc main(note_args: word)
+    movup.3 assertz.err=ERR_ARGS movup.2 assertz.err=ERR_ARGS swap assertz.err=ERR_ARGS
+    dup u32lte.1 assert.err=ERR_ARGS
+    # => [action]
+    push.NUM_ITEMS push.0 exec.active_note::get_bounded_storage
+    eq.NUM_ITEMS assert.err=ERR_STORAGE
+    if.true
+        exec.active_note::get_sender exec.note_target::assert_active_account_is_target_account
+        exec.wallet::move_note_assets_to_account
+    else
+        mem_load.21 mem_load.20 exec.note_target::assert_active_account_is_target_account
+        padw mem_loadw_le.0 mem_load.23 mem_load.22
+        # => [tag, note_type, RECIPIENT]
+        exec.make_note
+        # => [note_idx]
+        push.4 exec.asset::load exec.pay_fee
+        exec.sponsor
+        dup exec.fund
+        # => [note_idx]
+        dup padw mem_loadw_le.12 mem_load.24 exec.attach
+        dup padw mem_loadw_le.16 mem_load.25 exec.attach
+        # Nobody can change the burn note after this point.
+        exec.output_note::seal
+    end
+end
+
+#! Inputs:  [tag, note_type, RECIPIENT]
+#! Outputs: [note_idx]
+proc make_note
+    push.0 movdn.6 push.0 movdn.6 padw padw swapdw
+    call.wallet::create_note
+    movdn.15 dropw dropw dropw drop drop drop
+end
+
+#! Makes the note that pays the USDCx faucet for the burn.
+#!
+#! Inputs:  []
+#! Outputs: []
+proc sponsor
+    padw mem_loadw_le.28 mem_load.23 mem_load.26 exec.make_note
+    dup push.32 exec.asset::load
+    # => [ASSET_ID, ASSET_VALUE, note_idx, note_idx]
+    dupw.1 dupw.1 exec.active_note::remove_asset dropw
+    exec.output_note::add_asset
+    exec.output_note::seal
+end
+
+#! Inputs:  [scheme, COMMITMENT, note_idx]
+#! Outputs: []
+proc attach
+    repeat.10
+        push.0 movdn.6
+    end
+    call.emit::add_note_attachment
+    dropw dropw dropw dropw
+end
+
+#! Makes the note that pays the fee of this transaction.
+#!
+#! Inputs:  [ASSET_ID, ASSET_VALUE]
+#! Outputs: []
+@locals(8)
+proc pay_fee
+    dupw.1 dupw.1 exec.active_note::remove_asset dropw
+    locaddr.0 exec.asset::store
+    exec.active_account::get_id exec.tx::get_num_output_notes push.FEE_DOMAIN
+    exec.tx::get_input_notes_commitment
+    exec.poseidon2::merge
+    exec.tx_fee::create_output_note
+    locaddr.0 exec.asset::load
+    exec.output_note::add_asset
+end
+
+#! Moves the other assets of this note to the output note.
+#!
+#! Inputs:  [note_idx]
+#! Outputs: []
+@locals(128)
+proc fund
+    locaddr.0 exec.active_note::remove_all_assets
+    mul.8 locaddr.0 add locaddr.0
+    dup dup.2 neq
+    while.true
+        dup.2 dup.1 exec.asset::load
+        exec.output_note::add_asset
+        add.8 dup dup.2 neq
+    end
+    drop drop drop
+end

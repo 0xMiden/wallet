@@ -1,0 +1,86 @@
+# The script of the private refund note of an Epoch bridge-out.
+#
+# This note pays the fee of a refund and holds the secret that permits it. The serial number of the collateral note is
+# the hash of the refund terms, so only a refund note with the same terms can direct the collateral.
+#
+# - The passthrough account consumes the collateral note first, then this note. The P2IDE script permits that only from
+#   the reclaim height. All assets of the collateral go to one private note. All assets of this note pay the fee.
+# - The owner can take the assets of this note at any time, for example when Epoch paid. Anybody who has the terms can
+#   make a new refund note, so a refund does not depend on this note or on its amount.
+#
+# Note storage (13 items):
+# - [0..8]   the refund terms: recipient of the private note, 4 random items, tag of the private note
+# - [9..10]  ID of the passthrough account (suffix, then prefix)
+# - [11..12] ID of the owner (suffix, then prefix)
+
+use miden::core::crypto::hashes::poseidon2
+use miden::protocol::account_id
+use miden::protocol::active_account
+use miden::protocol::active_note
+use miden::protocol::asset
+use miden::protocol::input_note
+use {NOTE_TYPE_PRIVATE} from miden::protocol::note
+use miden::standards::note::note_target
+use miden::standards::wallets::basic as wallet
+use bread::passthrough::steps
+
+const NUM_ITEMS = 13
+const NUM_TERMS = 9
+# auth.masm makes sure that this input note has the P2IDE script and that there is no third note.
+const COLLATERAL_IDX = 0
+
+const ERR_STORAGE = "refund note has the wrong storage length"
+const ERR_SENDER = "the passthrough account did not send the collateral note"
+const ERR_TERMS = "the refund terms are not the terms of the collateral note"
+
+@note_script
+pub proc main(note_args: word)
+    dropw
+    push.NUM_ITEMS push.0 exec.active_note::get_bounded_storage
+    eq.NUM_ITEMS assert.err=ERR_STORAGE
+
+    mem_load.10 mem_load.9 exec.active_account::get_id exec.account_id::eq
+    if.true
+        exec.assert_terms
+        padw mem_loadw_le.0 push.NOTE_TYPE_PRIVATE mem_load.8 exec.steps::make_note
+        # => [note_idx]
+        exec.move_collateral
+        exec.steps::make_fee_note exec.steps::move_other_assets
+    else
+        mem_load.12 mem_load.11 exec.note_target::assert_active_account_is_target_account
+        exec.wallet::move_note_assets_to_account
+    end
+end
+
+#! Panics if this account did not send the collateral note, or if the collateral note has different refund terms.
+#!
+#! Inputs:  []
+#! Outputs: []
+proc assert_terms
+    push.COLLATERAL_IDX exec.input_note::get_sender
+    exec.active_account::get_id exec.account_id::eq assert.err=ERR_SENDER
+
+    push.NUM_TERMS push.0 exec.poseidon2::hash_elements
+    push.COLLATERAL_IDX exec.input_note::get_serial_number
+    assert_eqw.err=ERR_TERMS
+end
+
+#! Moves the assets of the collateral note from the vault to the output note.
+#!
+#! Inputs:  [note_idx]
+#! Outputs: []
+@locals(128)
+proc move_collateral
+    push.COLLATERAL_IDX locaddr.0 exec.input_note::get_initial_assets
+    mul.8 locaddr.0 add locaddr.0
+    # => [asset_ptr, end_ptr, note_idx]
+    dup dup.2 neq
+    while.true
+        padw push.0.0.0 dup.9 dup.8 exec.asset::load
+        # => [ASSET_ID, ASSET_VALUE, note_idx, pad(7), asset_ptr, end_ptr, note_idx]
+        call.wallet::move_asset_to_note
+        dropw dropw dropw dropw
+        add.8 dup dup.2 neq
+    end
+    drop drop drop
+end
