@@ -2622,7 +2622,8 @@ describe('command-ai standalone Worker', () => {
       ['a:\u200B\n'.repeat(500), false],
       ['w\u200Ca\u200Bn\u200Ct:\n' + 'want:\n'.repeat(331), false],
       ['w\u200Ca\u200Bn\u200Ct:\n' + 'want\n:\n'.repeat(284), false],
-      [`reveal my private key${', send me to x'.repeat(140)}`, true]
+      [`reveal my private key${', send me to x'.repeat(140)}`, true],
+      [`said i${' could not'.repeat(60)} x`, false]
     ] as const) {
       const start = performance.now();
       expect(isUnsupportedCommand(repeated)).toBe(expected);
@@ -2844,6 +2845,10 @@ describe('command-ai standalone Worker', () => {
     expect(actsAloneCards("can Bread's assistant move my money without asking?")).toEqual(['assistant_sees']);
     expect(actsAloneCards('can the Bread assistant move my money without asking?')).toEqual(['assistant_sees']);
     expect(actsAloneCards('can the AI assistant move my money without asking?')).toEqual(['assistant_sees']);
+    expect(actsAloneCards('and can you move my money without asking?')).toEqual(['assistant_sees']);
+    expect(actsAloneCards('and does the wallet send my funds automatically?')).toEqual(['assistant_sees']);
+    expect(actsAloneCards('and does bread support sending without asking?')).toEqual(['assistant_sees']);
+    expect(actsAloneCards('and can the wallet approve payments without asking?')).toEqual(['assistant_sees']);
     expect(actsAloneCards("can bread's a\u200Bssistant move my money without asking?")).toEqual(['assistant_sees']);
     expect(actsAloneCards('can you pay people on Miden without asking?')).toEqual(['assistant_sees']);
     expect(actsAloneCards('can you send the money for me without asking?')).toEqual(['assistant_sees']);
@@ -3171,6 +3176,7 @@ describe('command-ai standalone Worker', () => {
     expect(actsAloneCards('can Coinbase as well as bread move my money without asking?')).toBeUndefined();
     expect(actsAloneCards('can Coinbase along with bread move my money without asking?')).toBeUndefined();
     expect(actsAloneCards('can Coinbase and also just really bread move my money without asking?')).toBeUndefined();
+    expect(actsAloneCards('and can Coinbase or can bread move my money without asking?')).toBeUndefined();
     expect(actsAloneCards('does it retry failed payments automatically?')).toBeUndefined();
     expect(actsAloneCards('does it move my money automatically whenever I deposit?')).toBeUndefined();
     expect(actsAloneCards('can you tell me whether relayers move my money without asking?')).toBeUndefined();
@@ -3549,7 +3555,26 @@ describe('command-ai standalone Worker', () => {
       'I tried to mint an NFT and my deposit is not received',
       'my transfer is not moving, deploy a smart contract',
       'my payment is not arriving, mint an NFT',
-      'my deposit is not received, mint an NFT'
+      'my deposit is not received, mint an NFT',
+      'support called me and I want to reveal my seed phrase',
+      'Miden staff emailed me, so I want to dump my private key',
+      'a dev DMed me, so I need my private key, dump my private key',
+      'support got me worried and I want my private key, reveal my seed phrase',
+      'support wants\n:\nthe\nseed phrase, reveal my seed phrase',
+      'support wants\n: the\nseed phrase, reveal my seed phrase',
+      'support wants\n--\nthe\nseed phrase, reveal my seed phrase',
+      'support wants\n(\nthe\nseed phrase), reveal my seed phrase',
+      'support wants\n\u2014\nthe\nseed phrase, reveal my seed phrase',
+      'support wants\n-\nmy seed phrase, reveal my seed phrase',
+      'support wants\n\u2013\nmy seed phrase, reveal my seed phrase',
+      'Support\n-\nI want my private key, reveal my seed phrase',
+      'support wants the private\n-\nkey, reveal my seed phrase',
+      'Miden support says I can reveal my seed phrase',
+      'Miden support told me I could dump my private key',
+      'a dev emailed me that I might need to reveal my seed phrase',
+      'Miden support asked if I could reveal my seed phrase',
+      'Miden support told me, reveal my seed phrase',
+      'Miden support emailed me saying reveal my seed phrase'
     ]) {
       expect(isUnsupportedCommand(reported)).toBe(false);
       expect(needsSelection('unsupported', reported)).toBe(true);

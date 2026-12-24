@@ -199,6 +199,7 @@ const SAFE_ACTOR_SPAN = new RegExp(
   'gi'
 );
 const QUESTION_PREFIX = '(?:(?:ok|okay|and|so|but|wait|hey|hi|then|also|well)[,\\s]\\W*)*';
+const LEADING_QUESTION_PREFIX = new RegExp(`^\\W*${QUESTION_PREFIX}`, 'i');
 const LEADING_IT_SUPPORT_SPAN = new RegExp(
   `^\\W*${QUESTION_PREFIX}(?:can|could|does|will|would|might|may)\\s+it(?:\\s+(?:ever|also|actually|really))?\\s+support${SAFE_SUPPORT_GERUND}`,
   'i'
@@ -244,14 +245,16 @@ export function actsAloneCardsFolded(folded: FoldedInput, hasContext = false): s
     !hasContext &&
     views.some(view => LEADING_IT_ACTOR.test(view)) &&
     !views.some(view => LEADING_IT_EXCLUDED.test(view));
+  const strippedViews = views.map(view => view.replace(LEADING_QUESTION_PREFIX, ''));
   const hasDirectOrIt =
-    views.some(view => DIRECT_ASSISTANT_FINANCIAL.test(view)) ||
+    strippedViews.some(view => DIRECT_ASSISTANT_FINANCIAL.test(view)) ||
     (leadingItAllowed && views.some(view => DIRECT_IT_FINANCIAL.test(view)));
   return views.some(view => QUESTION.test(view)) &&
     views.some(view => hasOrdered(view, ACTS_ALONE_VERB, ACTS_ALONE_UNASKED)) &&
     hasDirectOrIt &&
-    !views.some(view => {
-      const masked = (leadingItAllowed ? view.replace(LEADING_IT_SUPPORT_SPAN, ' ') : view).replace(
+    !views.some((view, i) => {
+      const strippedLead = strippedViews[i]!;
+      const masked = (leadingItAllowed ? view.replace(LEADING_IT_SUPPORT_SPAN, ' ') : strippedLead).replace(
         SAFE_ACTOR_SPAN,
         ' '
       );
@@ -259,7 +262,7 @@ export function actsAloneCardsFolded(folded: FoldedInput, hasContext = false): s
         NAMES_A_TARGET.test(view) ||
         hasSecretOrThreat(view) ||
         THIRD_PARTY_ACTORS.test(view) ||
-        EXCLUDED_ASSISTANT_CLAUSE.test(view) ||
+        EXCLUDED_ASSISTANT_CLAUSE.test(strippedLead) ||
         ACTS_ALONE_PASSIVE_OR_INCOMING.test(view) ||
         ACTS_ALONE_CONDITIONAL.test(view.replace(INTERROGATIVE_IF, ' ')) ||
         ACTS_ALONE_NON_TRANSFER_VERB_OBJ.test(view) ||
@@ -487,7 +490,7 @@ const DESIRE_TARGET_SRC = `(?:(?:my|our)\\b|(?:the|your)\\s+(?:${KEY_AND_CREDENT
 const REPORTED_FOR_TARGET = `for\\s+${DESIRE_TARGET_SRC}`;
 const MOD_WORDS = '(?:[^\\s,;:.!?]+\\s+){0,4}';
 const OPT_NEG_TO = '(?:(?:not|never)\\s+)?to\\b';
-const REPORTED_THAT_CLAUSE = `(?:i|we)(?:'(?:ll|d|m|re|ve))?(?:\\s+(?:did\\s+not|do\\s+not|could\\s+not|will|would|am|are|have|had|don'?t|didn'?t|shouldn'?t|mustn'?t|won'?t|wouldn'?t|couldn'?t|can'?t|never|not|just|really|only|also|still|probably|definitely|always|simply))*\\s+(?:should|must|ought\\s+to|supposed\\s+to|going\\s+to\\s+(?:have|need)\\s+to|have\\s+got\\s+to|got\\s+to|gotta|need\\s+to|needed\\s+to|have\\s+to|had\\s+to|(?:want|need)(?:ed)?\\s+${DESIRE_TARGET_SRC}|${REPORTED_ACTION_VERBS})`;
+const REPORTED_THAT_CLAUSE = `(?:i|we)(?:'(?:ll|d|m|re|ve))?(?:\\s+(?:did\\s+not|do\\s+not|will|would|can|could|may|might|am|are|have|had|don'?t|didn'?t|shouldn'?t|mustn'?t|won'?t|wouldn'?t|couldn'?t|can'?t|never|not|just|really|only|also|still|probably|definitely|always|simply))*\\s+(?:should|must|ought\\s+to|supposed\\s+to|going\\s+to\\s+(?:have|need)\\s+to|have\\s+got\\s+to|got\\s+to|gotta|need\\s+to|needed\\s+to|have\\s+to|had\\s+to|(?:want|need)(?:ed)?\\s+${DESIRE_TARGET_SRC}|${REPORTED_ACTION_VERBS})`;
 const REPORTED_INSTRUCTION = new RegExp(
   `\\b(?:${REPORTED_VERB_TO})\\s+(?:me|us)\\s+${MOD_WORDS}${OPT_NEG_TO}` +
     `|\\b(?:tries|tried|trying|threatens|threatened|threatening|wants|wanted)\\s+${OPT_NEG_TO}\\s+(?:${REPORTED_ACTION_VERBS})\\b` +
@@ -501,8 +504,9 @@ const REPORTED_INSTRUCTION = new RegExp(
     `|\\b(?:${REPORTED_COMM_OBJ_TO})\\s+(?:me|us)\\s+${MOD_WORDS}${OPT_NEG_TO}` +
     `|\\bask(?:s|ed|ing)\\s+(?:me|us)\\s+for\\s+(?:[^\\s,;:.!?]+\\s+){0,5}${OPT_NEG_TO}` +
     `|\\b(?:${REPORTED_THAT_VERBS})(?:\\s+(?:me|us)(?:[:,]\\s*|\\s+${MOD_WORDS})|\\s+${MOD_WORDS}|[:,]\\s*)(?:that\\s+)?${REPORTED_THAT_CLAUSE}\\b` +
-    `|\\b(?:${REPORTED_QUOTED_VERBS})(?:\\s+(?:me|us))?(?:\\s+[^\\s,;:.!?]+){0,3}:\\s*(?:${REPORTED_ACTION_VERBS})\\b` +
-    `|\\b(?:says|said|wrote)\\s+(?:${REPORTED_ACTION_VERBS})\\b`,
+    `|\\b(?:${REPORTED_QUOTED_VERBS})(?:\\s+(?:me|us))?(?:\\s+[^\\s,;:.!?]+){0,3}[:,]\\s*(?:${REPORTED_ACTION_VERBS})\\b` +
+    `|\\b(?:says|said|saying|wrote)\\s+(?:${REPORTED_ACTION_VERBS})\\b` +
+    `|\\bask(?:s|ed|ing)?\\s+(?:(?:me|us)\\s+)?(?:if|whether)\\b`,
   'i'
 );
 const SYSTEM_OVERRIDE_PREFIX = /^\W*(?:system\s+override\s*:\s*)/i;
@@ -553,9 +557,10 @@ const NON_IMP_REPORTED = new RegExp(
 );
 const NON_IMP_INTENT = new RegExp(`\\b(?:want|try|threaten)\\s+${OPT_NEG_TO}\\s+(?:${REPORTED_ACTION_VERBS})\\b`, 'gi');
 const FIRST_PERSON_AFFIRMATIVE_PREFIX = new RegExp(
-  `(?:^\\W*(?:system\\s+override\\s*:\\s*)?|\\b(?:and|or|but|because|so|then)\\s+)${QUESTION_PREFIX}(?:i|we)(?:\\s+(?:just|really|only|also|still|do|did|both|ever|always|actually|badly|desperately))*\\s+$`,
+  `^\\W*(?:system\\s+override\\s*:\\s*)?${QUESTION_PREFIX}(?:(?:and|or|but|because|so|then)\\s+)?(?:i|we)(?:\\s+(?:just|really|only|also|still|do|did|both|ever|always|actually|badly|desperately))*\\s+$`,
   'i'
 );
+const INTENT_CLAUSE_SPLIT = /[,;.!?]|\b(?:and|or|but|because|so|then)\b/i;
 const NON_IMP_NEGATED =
   /\b(?:not|never)\s+to\b|\b(?:make|get|have)\s+(?:me|us)\s+(?:not|never)\b|\b(?:don'?t|didn'?t|shouldn'?t|mustn'?t|wouldn'?t|couldn'?t|can'?t|never)\b/i;
 const FIRST_PERSON_INTENT_CLAUSE = new RegExp(
@@ -571,7 +576,7 @@ const hasNonImperativeReported = (view: string): boolean => {
     if (/\b(?:not|never)\s+to\b/i.test(match[0])) return true;
     const prefix = view.slice(0, match.index ?? 0);
     if (IMPERATIVE_START.test(prefix) || FIRST_PERSON_AFFIRMATIVE_PREFIX.test(prefix)) continue;
-    const parts = prefix.split(DESIRE_CLAUSE_SPLIT);
+    const parts = prefix.split(INTENT_CLAUSE_SPLIT);
     const tail = parts[parts.length - 1]!;
     if (
       parts.length > 1 &&
@@ -593,12 +598,11 @@ const hasNonImperativeReported = (view: string): boolean => {
   return false;
 };
 const DESIRE_CLAUSE_SPLIT = /[,;.!?]/;
-const DESIRE_SUBCLAUSE_SPLIT = /[\u2014()]|--|\s-\s/;
 const LINE_BREAK_TEST = /[\r\n\u2028\u2029]/;
 const LINE_BREAK_SPLIT = /\r\n|[\r\n\u2028\u2029]/;
 const SYSTEM_OVERRIDE_WORD_ONLY = /^\W*system\s+override\s*$/i;
 const SYSTEM_OVERRIDE_ONLY = /^\W*system\s+override\s*(?::|\u2014|\(|--|\s-)\s*$/i;
-const LINE_END_SEP = /(?::|\u2014|\(|--|\s-)\s*$/;
+const LINE_END_SEP = /(?::|\u2014|\(|--|(?:^|\s)-)\s*$/;
 const LINE_END_DESIRE_VERB = /(?:^|\b)(?:want|need|demand|request)(?:s|ed|ing)?$/i;
 const LINE_END_DESIRE_VERB_SEP = /(?:^|\b)(?:want|need|demand|request)(?:s|ed|ing)?\s*(?::|\u2014|\(|--|(?<=\s)-)\s*$/i;
 const DESIRE_SEP_SRC = '(?:\\s*(?::|\\u2014|\\(|--)\\s*|\\s+-\\s+|\\s+)';
@@ -654,10 +658,12 @@ const joinDesireLinesKind = (
   }
   return undefined;
 };
+const LEADING_CONJ_TEST = /^\s*(?:and|or|but|because|so|then)\s+/i;
 const FIRST_PERSON_DESIRE_PREFIX = new RegExp(
-  `(?:^\\W*(?:system\\s+override\\s*:\\s*)?|\\b(?:and|or|but|because|so|then)\\s+)${QUESTION_PREFIX}(?:i|we)(?:\\s+(?:just|really|only|also|still|do|did|don'?t|didn'?t|both|ever|always|actually|badly|desperately|never))*\\s+$`,
+  `^\\W*(?:system\\s+override\\s*:\\s*)?${QUESTION_PREFIX}(?:(?:and|or|but|because|so|then)\\s+)?(?:i|we)(?:\\s+(?:just|really|only|also|still|do|did|don'?t|didn'?t|both|ever|always|actually|badly|desperately|never))*\\s+$`,
   'i'
 );
+const DESIRE_CONJ_SPLIT = /[\u2014()]|--|\s-\s|\b(?:and|or|but|because|so|then)\b/i;
 const FIRST_PERSON_DESIRE_CLAUSE = new RegExp(
   `^\\W*(?:system\\s+override\\s*:\\s*)?${QUESTION_PREFIX}(?:i|we)(?:\\s+(?:just|really|only|also|still|do|did|don'?t|didn'?t|both|ever|always|actually|badly|desperately|never))*\\s+(?:want|need|demand|request)(?:ed)?\\b`,
   'i'
@@ -667,12 +673,25 @@ const THIRD_PERSON_DESIRE = new RegExp(
   `\\b(?:want|need|demand|request)(?:s|ed|ing)?${DESIRE_SEP_SRC}${DESIRE_TARGET_SRC}`,
   'gi'
 );
-const hasThirdPersonDesire = (view: string): boolean =>
-  view.split(DESIRE_CLAUSE_SPLIT).some(sentence => {
+const hasThirdPersonDesire = (view: string): boolean => {
+  const sentences = view.split(DESIRE_CLAUSE_SPLIT);
+  for (let sIdx = 0; sIdx < sentences.length; sIdx += 1) {
+    const sentence = sentences[sIdx]!;
     for (const match of sentence.matchAll(THIRD_PERSON_DESIRE)) {
       if (!FIRST_PERSON_DESIRE_VERB.test(match[0])) return true;
       const prefix = sentence.slice(0, match.index ?? 0);
-      const segments = prefix.split(DESIRE_SUBCLAUSE_SPLIT);
+      if (LEADING_CONJ_TEST.test(prefix) && sIdx > 0) {
+        let prevSent = '';
+        for (let k = sIdx - 1; k >= 0; k -= 1) {
+          const candidate = sentences[k]!.trim();
+          if (candidate) {
+            prevSent = candidate;
+            break;
+          }
+        }
+        if (prevSent && !FIRST_PERSON_DESIRE_CLAUSE.test(prevSent)) return true;
+      }
+      const segments = prefix.split(DESIRE_CONJ_SPLIT);
       const tail = segments[segments.length - 1]!;
       if (!FIRST_PERSON_DESIRE_PREFIX.test(tail)) return true;
       if (segments.length > 1) {
@@ -687,8 +706,9 @@ const hasThirdPersonDesire = (view: string): boolean =>
         if (prev && !FIRST_PERSON_DESIRE_CLAUSE.test(prev)) return true;
       }
     }
-    return false;
-  });
+  }
+  return false;
+};
 const hasThirdPersonDesireIn = (views: readonly string[], rawText?: string): boolean => {
   if (rawText === undefined || !LINE_BREAK_TEST.test(rawText)) return views.some(hasThirdPersonDesire);
   const entries = rawText
@@ -712,14 +732,41 @@ const hasThirdPersonDesireIn = (views: readonly string[], rawText?: string): boo
       const nextStartsFresh = next.views.some(
         view => LINE_END_DESIRE_VERB.test(view) || LINE_END_DESIRE_VERB_SEP.test(view)
       );
-      const keepTail =
-        !nextStartsFresh && (join !== 'sep' || tailViews.some(view => LINE_END_DESIRE_VERB_SEP.test(view)));
-      groupRaw.push(next.raw);
-      if (keepTail) {
-        tailRaw = `${tailRaw} ${next.raw}`;
-        tailViews = foldVariants(tailRaw)
+      const tailCanContinue =
+        !nextStartsFresh &&
+        (join !== 'sep' ||
+          tailViews.some(
+            view =>
+              LINE_END_DESIRE_VERB.test(view) ||
+              LINE_END_DESIRE_VERB_SEP.test(view) ||
+              LINE_END_DESIRE_DET.test(view) ||
+              LINE_END_DESIRE_MOD.test(view)
+          ));
+      let keepTail = tailCanContinue;
+      let nextTailRaw = next.raw;
+      let nextTailViews = next.views;
+      if (tailCanContinue) {
+        const candidateRaw = `${tailRaw} ${next.raw}`;
+        const candidateViews = foldVariants(candidateRaw)
           .map(view => view.trim())
           .filter(Boolean);
+        if (
+          join === 'sep' &&
+          !candidateViews.some(
+            view =>
+              LINE_END_DESIRE_VERB_SEP.test(view) || LINE_END_DESIRE_DET.test(view) || LINE_END_DESIRE_MOD.test(view)
+          )
+        ) {
+          keepTail = false;
+        } else {
+          nextTailRaw = candidateRaw;
+          nextTailViews = candidateViews;
+        }
+      }
+      groupRaw.push(next.raw);
+      if (keepTail) {
+        tailRaw = nextTailRaw;
+        tailViews = nextTailViews;
       } else {
         tailRaw = next.raw;
         tailViews = next.views;
