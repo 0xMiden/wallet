@@ -1,0 +1,618 @@
+import { Endpoint, NoteId, RpcClient } from '@miden-sdk/miden-sdk';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import {
+  createPublicClient,
+  createWalletClient,
+  erc20Abi,
+  formatUnits,
+  getAddress,
+  http,
+  isHash,
+  parseEventLogs,
+  type Address
+} from 'viem';
+import { privateKeyToAccount } from 'viem/accounts';
+import { arbitrum } from 'viem/chains';
+
+import {
+  assertOneClickQuoteBinding,
+  fetchOneClickStatus,
+  requestOneClickQuote,
+  submitOneClickDeposit
+} from '../../../../src/lib/one-click/client';
+import { assertOneClickFundingDeadline } from '../../../../src/lib/one-click/deadline';
+import type { OneClickQuoteRequest, OneClickStatusResponse } from '../../../../src/lib/one-click/types';
+import { getEnvironmentConfig } from '../../config/environments';
+import { expect, test } from '../../fixtures/two-wallets';
+import {
+  fromBaseUnits,
+  vaultBalanceByFaucetId,
+  walletDiscoveredBaseFee,
+  walletDiscoveredNativeFaucetId
+} from '../../helpers/balance-truth';
+import { readTransactionRowsWithBytes, TxStatus, waitForSendRow } from '../../helpers/history';
+import { mainnetRpc } from '../../helpers/mainnet-bridge-sources';
+import { MAINNET_LOOP_LOSS_CAP, realizedMainnetLoopLoss } from '../../helpers/mainnet-loop-budget';
+import { canonicalMainnetLoopFaucet } from '../../helpers/mainnet-loop-config';
+import { waitForMainnetMidenOwnNoteCreator } from '../../helpers/mainnet-miden-indexer';
+import { matchesMainnetNearMidenSource } from '../../helpers/mainnet-near-evm';
+import { signedMainnetNearFees, usesMainnetNearSignedEconomics } from '../../helpers/mainnet-near-plan';
+import { loadMainnetOneClickSetup } from '../../helpers/mainnet-one-click-config';
+import { readMainnetEvmHolding } from '../../helpers/mainnet-one-click-evm';
+import { createMainnetOneClickOriginFetcher } from '../../helpers/mainnet-one-click-origin';
+import {
+  MAINNET_ONE_CLICK_DRY_PROBES_PER_CANDIDATE,
+  searchSmallestViableAmount,
+  tokenValueUsdMicro
+} from '../../helpers/mainnet-one-click-plan';
+import { fetchMainnetOneClickUsdPrices, mainnetOneClickPriceId } from '../../helpers/mainnet-one-click-prices';
+import {
+  captureMainnetNearIntentsQuote,
+  openMainnetNearIntentsDeposit,
+  readMainnetNearIntentsDeposit
+} from '../../helpers/mainnet-one-click-ui';
+import { armRecallBlocks } from '../../helpers/recall';
+import { nightlyAmount, nightlyDuration, observeNightly, observedStage } from '../../reporting/nightly-observation';
+
+const ARBITRUM_CHAIN_ID = 42161;
+/** 15-minute quote deadline so normal Miden proving and block inclusion do not trigger QUOTE_EXPIRED refunds. */
+const NEAR_QUOTE_DEADLINE_MS = 15 * 60_000;
+const SETTLE_TIMEOUT_MS = 20 * 60_000;
+const MIDEN_TX_FEE_MULTIPLE = 30n;
+const MIDEN_TX_COUNT = 2n;
+
+test.use({ injectFeeFaucet: false });
+test.describe.configure({ mode: 'serial', retries: 0 });
+test.skip(process.env.E2E_NETWORK !== 'mainnet', 'mainnet NEAR 1Click Arbitrum loop');
+test.skip(!process.env.E2E_MAINNET_EVM_KEY, 'E2E_MAINNET_EVM_KEY is unset');
+
+function writeNearSummary(summary: Record<string, unknown>, lines: string[]): void {
+  mkdirSync('test-results', { recursive: true });
+  writeFileSync('test-results/mainnet-near-summary.json', `${JSON.stringify(summary, null, 2)}\n`);
+  writeFileSync('test-results/mainnet-near-summary.md', `${lines.join('\n')}\n`);
+}
+
+function extractErc20Received(
+  logs: Parameters<typeof parseEventLogs>[0]['logs'],
+  token: Address,
+  recipient: Address
+): bigint {
+  const transfers = parseEventLogs({ abi: erc20Abi, eventName: 'Transfer', logs, strict: true }).filter(
+    log =>
+      log.address.toLowerCase() === token.toLowerCase() &&
+      log.args.to.toLowerCase() === recipient.toLowerCase() &&
+      log.args.from.toLowerCase() !== recipient.toLowerCase()
+  );
+  const transfer = transfers[0];
+  if (!transfer || transfers.length !== 1) {
+    throw new Error(`Expected exactly one Arbitrum USDC Transfer to ${recipient}, found ${transfers.length}`);
+  }
+  return transfer.args.value;
+}
+
+/** Exclude both the creator tx hash and output note id when identifying 1Click refund hashes. */
+function extractRefundHashes(settled: OneClickStatusResponse, sourceHash: string, sourceNoteId: string): string[] {
+  const excluded = new Set([sourceHash.toLowerCase(), sourceNoteId.toLowerCase()]);
+  const all = [...settled.swapDetails.destinationChainTxHashes, ...settled.swapDetails.originChainTxHashes].map(
+    entry => entry.hash
+  );
+  return [...new Set(all.filter(hash => !excluded.has(hash.toLowerCase())))];
+}
+
+async function resolvePrincipalOutputNoteId(
+  outputNoteIds: readonly string[],
+  faucetHex: string,
+  principal: bigint
+): Promise<string> {
+  if (outputNoteIds.length === 1 && outputNoteIds[0]) return outputNoteIds[0];
+  const rpc = new RpcClient(new Endpoint(getEnvironmentConfig().rpcUrl));
+  const parsed = outputNoteIds.map(id => NoteId.fromHex(id));
+  const notes = await rpc.getNotesById(parsed);
+  const matches = notes.filter(note =>
+    (note.note?.assets().fungibleAssets() ?? []).some(
+      asset => asset.faucetId().toString().toLowerCase() === faucetHex.toLowerCase() && asset.amount() === principal
+    )
+  );
+  if (matches.length !== 1 || !matches[0]) {
+    throw new Error(`Expected exactly one output note carrying ${principal} of ${faucetHex}, found ${matches.length}`);
+  }
+  return matches[0].noteId.toString();
+}
+
+test('Guardian bridges USDCX to Arbitrum USDC and back via NEAR 1Click', async ({ walletB }, info) => {
+  test.setTimeout(2_100_000);
+  const keyPair = process.env.E2E_MAINNET_GUARDIAN_KEY_PAIR?.trim();
+  const rawEvmKey = (process.env.E2E_MAINNET_EVM_KEY?.trim() ?? '').replace(/^0x/, '');
+  if (!keyPair || !/^[0-9a-f]{64}$/i.test(rawEvmKey)) {
+    throw new Error('E2E_MAINNET_GUARDIAN_KEY_PAIR and valid E2E_MAINNET_EVM_KEY are required');
+  }
+
+  const observeForward = observeNightly(info, {
+    key: 'near-forward',
+    kind: 'bridge',
+    surface: 'wallet_ui',
+    provider: 'NEAR',
+    sourceNetwork: 'Miden',
+    destinationNetwork: 'Arbitrum'
+  });
+  const observeReverse = observeNightly(info, {
+    key: 'near-reverse',
+    kind: 'bridge',
+    surface: 'wallet_ui_and_helper',
+    provider: 'NEAR',
+    sourceNetwork: 'Arbitrum',
+    destinationNetwork: 'Miden'
+  });
+
+  const evmAccount = privateKeyToAccount(`0x${rawEvmKey}`);
+  const publicClient = createPublicClient({
+    chain: arbitrum,
+    transport: http(mainnetRpc(ARBITRUM_CHAIN_ID), { retryCount: 0 })
+  });
+  const walletClient = createWalletClient({
+    account: evmAccount,
+    chain: arbitrum,
+    transport: http(mainnetRpc(ARBITRUM_CHAIN_ID), { retryCount: 0 })
+  });
+
+  // Automatically sweeps any pending refund note (such as a prior expired 1Click refund) before reading balances.
+  await walletB.recoverGuardianFromHotKey(keyPair);
+  await walletB.triggerSync(true);
+  await walletB.claimAllNotes(600_000);
+  await walletB.refreshBalancesLanded(90_000);
+
+  const guardianAddress = await walletB.getAccountAddress();
+  const guardianHex = canonicalMainnetLoopFaucet(guardianAddress);
+  const setup = await loadMainnetOneClickSetup(fetch, fetch, walletB.extensionId);
+  if (!setup) throw new Error('Owned nightly token/config overlay is required for NEAR 1Click');
+
+  const nativeFaucet = await walletDiscoveredNativeFaucetId(walletB.page);
+  const baseFee = await walletDiscoveredBaseFee(walletB.page);
+  if (!nativeFaucet || baseFee === null || baseFee < 1) throw new Error('Missing native fee asset or base fee');
+  const nativeHex = canonicalMainnetLoopFaucet(nativeFaucet);
+  const verifiedNative = setup.config.midenAssets.find(
+    asset => canonicalMainnetLoopFaucet(asset.faucetId) === nativeHex
+  );
+  const nativeAsset = setup.assets.find(asset => asset.assetId === verifiedNative?.assetId);
+  const arbAsset = setup.assets.find(
+    asset =>
+      asset.chainId === ARBITRUM_CHAIN_ID &&
+      asset.symbol.toUpperCase() === 'USDC' &&
+      asset.decimals === 6 &&
+      asset.contractAddress &&
+      asset.contractAddress !== 'native'
+  );
+  if (!verifiedNative || !nativeAsset || !arbAsset?.contractAddress) {
+    throw new Error('Missing verified NEAR 1Click USDCX <-> Arbitrum USDC asset binding');
+  }
+  const arbUsdc = getAddress(arbAsset.contractAddress);
+
+  const midenBefore = await vaultBalanceByFaucetId(walletB.page, nativeFaucet);
+  const evmBefore = await readMainnetEvmHolding(arbAsset, evmAccount.address);
+  const midenFeeBudget = BigInt(baseFee) * MIDEN_TX_FEE_MULTIPLE * MIDEN_TX_COUNT;
+  const evmGasFloor = evmBefore.gasReserveWei * 2n;
+  if (evmBefore.nativeBalanceWei < evmGasFloor) {
+    throw new Error(`Arbitrum ETH ${evmBefore.nativeBalanceWei} is below gas floor ${evmGasFloor}`);
+  }
+  if (midenBefore <= midenFeeBudget) {
+    throw new Error(`Guardian USDCX ${midenBefore} cannot cover reserve ${midenFeeBudget}`);
+  }
+
+  const nativePriceId = mainnetOneClickPriceId(nativeAsset, verifiedNative);
+  const tokenPriceId = mainnetOneClickPriceId(arbAsset, verifiedNative);
+  const prices = await fetchMainnetOneClickUsdPrices([...new Set([nativePriceId, tokenPriceId, 'ethereum'])]);
+  const nativePrice = prices.usdMicrosById[nativePriceId];
+  const tokenPrice = prices.usdMicrosById[tokenPriceId];
+  const ethPrice = prices.usdMicrosById.ethereum;
+  if (!nativePrice || !tokenPrice || !ethPrice) throw new Error('Missing USD prices for NEAR reserve checks');
+
+  const fetcher = createMainnetOneClickOriginFetcher(setup.config.serviceUrl, walletB.extensionId);
+  const signedEconomics = usesMainnetNearSignedEconomics(setup.config);
+  const available = midenBefore - midenFeeBudget;
+  const maxPrincipal = (10_000_000n * 1_000_000n) / nativePrice;
+  const quoteLoss = (quote: Awaited<ReturnType<typeof requestOneClickQuote>>, inPrice: bigint, outPrice: bigint) => {
+    const input = tokenValueUsdMicro(BigInt(quote.quote.amountIn), 6, inPrice, true);
+    const output = tokenValueUsdMicro(BigInt(quote.quote.minAmountOut), 6, outPrice, false);
+    const market = input > output ? input - output : 0n;
+    if (signedEconomics) return market + signedMainnetNearFees(quote, inPrice, outPrice);
+    return (
+      market +
+      tokenValueUsdMicro(BigInt(quote.quote.refundFee ?? '0'), 6, inPrice, true) +
+      tokenValueUsdMicro(BigInt(quote.quote.withdrawFee ?? '0'), 6, outPrice, true)
+    );
+  };
+
+  const makeDryRequest = (
+    originAsset: typeof nativeAsset,
+    destinationAsset: typeof arbAsset,
+    amount: bigint,
+    refundTo: string,
+    recipient: string
+  ): OneClickQuoteRequest => ({
+    originAsset,
+    destinationAsset,
+    amount: amount.toString(),
+    refundTo,
+    recipient,
+    deadline: new Date(Date.now() + NEAR_QUOTE_DEADLINE_MS).toISOString(),
+    slippageTolerance: 100
+  });
+
+  const planned = await searchSmallestViableAmount({
+    firstAmount: 1n,
+    maximumAmount: available < maxPrincipal ? available : maxPrincipal,
+    attempts: MAINNET_ONE_CLICK_DRY_PROBES_PER_CANDIDATE,
+    quote: async amount => {
+      const forward = await requestOneClickQuote(
+        setup.config,
+        makeDryRequest(nativeAsset, arbAsset, amount, guardianAddress, evmAccount.address),
+        !signedEconomics,
+        fetcher
+      ).catch(() => undefined);
+      if (!forward || BigInt(forward.quote.minAmountOut) <= 0n) return undefined;
+      const reverse = await requestOneClickQuote(
+        setup.config,
+        makeDryRequest(arbAsset, nativeAsset, BigInt(forward.quote.minAmountOut), evmAccount.address, guardianAddress),
+        !signedEconomics,
+        fetcher
+      ).catch(() => undefined);
+      if (!reverse || BigInt(reverse.quote.minAmountOut) <= 0n) return undefined;
+      const worstCase =
+        quoteLoss(forward, nativePrice, tokenPrice) +
+        quoteLoss(reverse, tokenPrice, nativePrice) +
+        tokenValueUsdMicro(midenFeeBudget, 6, nativePrice, true) +
+        tokenValueUsdMicro(evmBefore.gasReserveWei, 18, ethPrice, true);
+      if (worstCase > MAINNET_LOOP_LOSS_CAP) return undefined;
+      return { forward, reverse, worstCase };
+    }
+  });
+
+  // Request fresh wet forward quote with a 15-minute deadline so Miden proving latency does not expire quotes.
+  const forwardTiming = nightlyDuration();
+  const forwardRequest: OneClickQuoteRequest = {
+    originAsset: nativeAsset,
+    destinationAsset: arbAsset,
+    amount: planned.amount.toString(),
+    refundTo: guardianAddress,
+    recipient: evmAccount.address,
+    deadline: new Date(Date.now() + NEAR_QUOTE_DEADLINE_MS).toISOString(),
+    slippageTolerance: 100
+  };
+  const forwardQuote = await requestOneClickQuote(setup.config, forwardRequest, false, fetcher);
+  const depositAddress = forwardQuote.quote.depositAddress;
+  if (!depositAddress || forwardQuote.quote.depositMemo !== undefined || !forwardQuote.quoteRequest.deadline) {
+    throw new Error('NEAR forward quote requires a simple deposit address and deadline');
+  }
+  assertOneClickQuoteBinding(
+    { ...forwardRequest, deadline: forwardQuote.quoteRequest.deadline },
+    forwardQuote,
+    false,
+    setup.config
+  );
+  assertOneClickFundingDeadline(forwardQuote.quoteRequest.deadline, forwardQuote.quote.deadline);
+  const forwardLoss =
+    quoteLoss(forwardQuote, nativePrice, tokenPrice) +
+    tokenValueUsdMicro(midenFeeBudget, 6, nativePrice, true) +
+    tokenValueUsdMicro(evmBefore.gasReserveWei, 18, ethPrice, true);
+  if (forwardLoss > MAINNET_LOOP_LOSS_CAP) {
+    throw new Error(`NEAR forward quote loss $${formatUnits(forwardLoss, 6)} exceeds cap`);
+  }
+
+  // Send principal as plain P2ID via the real wallet Send UI.
+  await armRecallBlocks(walletB.page, null);
+  await walletB.prepareSendReview({
+    recipientAddress: depositAddress,
+    amount: fromBaseUnits(planned.amount, 6),
+    isPrivate: false,
+    tokenSymbol: 'USDCX'
+  });
+  await expect(walletB.page.getByTestId('review-recall-note')).toHaveCount(0);
+  await observedStage(observeForward, { key: 'submission', origin: 'wallet_ui', errorCode: 'submission_failed' }, () =>
+    walletB.submitSendReview()
+  );
+  observeForward({
+    outcome: 'executed',
+    offered: nightlyAmount({ symbol: 'USDCx', decimals: 6 }, planned.amount),
+    minimum: nightlyAmount({ symbol: 'USDC', decimals: 6 }, BigInt(forwardQuote.quote.minAmountOut))
+  });
+
+  const queued = await waitForSendRow(walletB.page, {
+    recipient: depositAddress,
+    amountBaseUnits: planned.amount,
+    status: TxStatus.Completed,
+    requireTransactionId: true,
+    timeoutMs: 300_000
+  });
+  const row = (await readTransactionRowsWithBytes(walletB.page, 'send')).find(entry => entry.id === queued.id);
+  if (!row?.transactionId || !isHash(row.transactionId) || !row.outputNoteIds?.length) {
+    throw new Error('Completed NEAR forward send row is missing tx hash or output notes');
+  }
+  const sourceNoteId = await resolvePrincipalOutputNoteId(row.outputNoteIds, nativeHex, planned.amount);
+  const creator = await waitForMainnetMidenOwnNoteCreator(sourceNoteId, guardianHex, AbortSignal.timeout(120_000));
+  const sourceHash = creator.transactionId.toLowerCase();
+  if (sourceHash !== row.transactionId.toLowerCase()) {
+    throw new Error(`NEAR forward creator tx ${sourceHash} differs from wallet row ${row.transactionId}`);
+  }
+
+  await submitOneClickDeposit(setup.config, depositAddress, sourceHash, undefined, forwardQuote, fetcher).catch(
+    () => undefined
+  );
+
+  let settledForward: OneClickStatusResponse | undefined;
+  await observedStage(
+    observeForward,
+    { key: 'bridge_finality', origin: 'provider', timeoutMs: SETTLE_TIMEOUT_MS, errorCode: 'bridge_failed' },
+    async () => {
+      await expect
+        .poll(
+          async () => {
+            settledForward = await fetchOneClickStatus(setup.config, depositAddress, undefined, forwardQuote, fetcher);
+            return settledForward.status === 'SUCCESS' ||
+              settledForward.status === 'REFUNDED' ||
+              settledForward.status === 'FAILED'
+              ? settledForward.status
+              : 'PENDING';
+          },
+          {
+            timeout: SETTLE_TIMEOUT_MS,
+            intervals: [10_000],
+            message: `NEAR forward quote timed out after ${SETTLE_TIMEOUT_MS}ms`
+          }
+        )
+        .not.toBe('PENDING');
+      if (settledForward?.status === 'REFUNDED') {
+        const matchedSource = matchesMainnetNearMidenSource(
+          settledForward.swapDetails.originChainTxHashes,
+          sourceHash,
+          sourceNoteId
+        );
+        const refundHashes = extractRefundHashes(settledForward, sourceHash, sourceNoteId);
+        await walletB.triggerSync(true);
+        await walletB.claimAllNotes(600_000);
+        writeNearSummary(
+          {
+            status: 'refunded',
+            pair: 'Miden USDCX -> Arbitrum USDC -> Miden USDCX',
+            sourceHash,
+            sourceNoteId,
+            sourceMatched: matchedSource,
+            refundReason: settledForward.swapDetails.refundReason ?? null,
+            refundedAmount: settledForward.swapDetails.refundedAmount ?? null,
+            refundHashes
+          },
+          [
+            '### Mainnet NEAR 1Click (USDCX <-> Arbitrum USDC)',
+            '- Status: FAIL (forward refunded and swept)',
+            `- Source tx/note: ${sourceHash} / ${sourceNoteId} (matched=${matchedSource})`,
+            `- Refund reason: ${settledForward.swapDetails.refundReason ?? 'unknown'}`,
+            `- Refund hashes: ${refundHashes.join(', ') || 'none'}`
+          ]
+        );
+        throw new Error(
+          `NEAR forward quote refunded (reason=${settledForward.swapDetails.refundReason ?? 'unknown'}, ` +
+            `sourceMatched=${matchedSource}, refundHashes=${refundHashes.join(',') || 'none'})`
+        );
+      }
+      if (settledForward?.status === 'FAILED') {
+        throw new Error(`NEAR forward quote failed (${settledForward.swapDetails.refundReason ?? 'no reason'})`);
+      }
+    }
+  );
+
+  if (
+    !settledForward ||
+    !matchesMainnetNearMidenSource(settledForward.swapDetails.originChainTxHashes, sourceHash, sourceNoteId)
+  ) {
+    throw new Error('NEAR forward settlement did not correlate with source Miden tx hash or output note id');
+  }
+  const forwardDestHashes = settledForward.swapDetails.destinationChainTxHashes;
+  const forwardEvmHash = forwardDestHashes[0]?.hash.toLowerCase();
+  if (forwardDestHashes.length !== 1 || !forwardEvmHash || !isHash(forwardEvmHash)) {
+    throw new Error('NEAR forward settlement missing unique Arbitrum destination tx hash');
+  }
+  const forwardReceipt = await publicClient.waitForTransactionReceipt({ hash: forwardEvmHash, timeout: 180_000 });
+  if (forwardReceipt.status !== 'success') {
+    throw new Error(`NEAR Arbitrum destination tx ${forwardEvmHash} reverted`);
+  }
+  const receivedUsdc = extractErc20Received(forwardReceipt.logs, arbUsdc, evmAccount.address);
+  expect(receivedUsdc, 'NEAR Arbitrum USDC received below quoted minimum').toBeGreaterThanOrEqual(
+    BigInt(forwardQuote.quote.minAmountOut)
+  );
+  observeForward(
+    { outcome: 'usable_receipt', received: nightlyAmount({ symbol: 'USDC', decimals: 6 }, receivedUsdc) },
+    { key: 'usable_receipt', origin: 'wallet_assertion', status: 'passed', ...forwardTiming() }
+  );
+
+  // Reverse leg: real wallet Deposit Address UI + viem ERC-20 transfer on Arbitrum.
+  const reverseTiming = nightlyDuration();
+  await openMainnetNearIntentsDeposit(walletB);
+  const reverseQuote = await captureMainnetNearIntentsQuote(
+    walletB,
+    {
+      chainId: arbAsset.blockchain,
+      originAssetId: arbAsset.assetId,
+      outputAssetId: nativeAsset.assetId,
+      outputSymbol: nativeAsset.symbol,
+      amount: fromBaseUnits(receivedUsdc, 6),
+      refundAddress: evmAccount.address
+    },
+    {
+      originAsset: arbAsset.assetId,
+      destinationAsset: nativeAsset.assetId,
+      amount: receivedUsdc,
+      refundTo: evmAccount.address,
+      recipient: guardianAddress
+    }
+  );
+  const deposit = await readMainnetNearIntentsDeposit(walletB.page);
+  if (
+    deposit.hasMemo ||
+    !reverseQuote.quote.depositAddress ||
+    deposit.address.toLowerCase() !== reverseQuote.quote.depositAddress.toLowerCase() ||
+    !reverseQuote.quoteRequest.deadline
+  ) {
+    throw new Error('NEAR reverse deposit page differs from wet quote');
+  }
+  assertOneClickQuoteBinding(
+    {
+      originAsset: arbAsset,
+      destinationAsset: nativeAsset,
+      amount: receivedUsdc.toString(),
+      refundTo: evmAccount.address,
+      recipient: guardianAddress,
+      deadline: reverseQuote.quoteRequest.deadline,
+      slippageTolerance: 100
+    },
+    reverseQuote,
+    false,
+    setup.config
+  );
+  assertOneClickFundingDeadline(reverseQuote.quoteRequest.deadline, reverseQuote.quote.deadline);
+  const reverseLoss =
+    tokenValueUsdMicro(planned.amount, 6, nativePrice, true) -
+    tokenValueUsdMicro(BigInt(reverseQuote.quote.minAmountOut), 6, nativePrice, false) +
+    (signedEconomics
+      ? signedMainnetNearFees(reverseQuote, tokenPrice, nativePrice)
+      : tokenValueUsdMicro(BigInt(reverseQuote.quote.refundFee ?? '0'), 6, tokenPrice, true) +
+        tokenValueUsdMicro(BigInt(reverseQuote.quote.withdrawFee ?? '0'), 6, nativePrice, true)) +
+    tokenValueUsdMicro(midenFeeBudget, 6, nativePrice, true) +
+    tokenValueUsdMicro(evmBefore.gasReserveWei, 18, ethPrice, true);
+  if (reverseLoss > MAINNET_LOOP_LOSS_CAP) {
+    throw new Error(`NEAR reverse quote pushes worst-case loss to $${formatUnits(reverseLoss, 6)} above cap`);
+  }
+
+  const reverseTxHash = await observedStage(
+    observeReverse,
+    { key: 'submission', origin: 'sdk_read', errorCode: 'submission_failed' },
+    () =>
+      walletClient.writeContract({
+        address: arbUsdc,
+        abi: erc20Abi,
+        functionName: 'transfer',
+        args: [getAddress(reverseQuote.quote.depositAddress!), receivedUsdc]
+      })
+  );
+  const reverseReceipt = await publicClient.waitForTransactionReceipt({ hash: reverseTxHash, timeout: 180_000 });
+  if (reverseReceipt.status !== 'success') {
+    throw new Error(`NEAR reverse Arbitrum transfer ${reverseTxHash} reverted`);
+  }
+  observeReverse({ outcome: 'executed', offered: nightlyAmount({ symbol: 'USDC', decimals: 6 }, receivedUsdc) });
+
+  let settledReverse: OneClickStatusResponse | undefined;
+  await observedStage(
+    observeReverse,
+    { key: 'bridge_finality', origin: 'provider', timeoutMs: SETTLE_TIMEOUT_MS, errorCode: 'bridge_failed' },
+    async () => {
+      await expect
+        .poll(
+          async () => {
+            settledReverse = await fetchOneClickStatus(
+              setup.config,
+              reverseQuote.quote.depositAddress!,
+              undefined,
+              reverseQuote,
+              fetcher
+            );
+            return settledReverse.status === 'SUCCESS' ||
+              settledReverse.status === 'FAILED' ||
+              settledReverse.status === 'REFUNDED'
+              ? settledReverse.status
+              : 'PENDING';
+          },
+          {
+            timeout: SETTLE_TIMEOUT_MS,
+            intervals: [10_000],
+            message: `NEAR reverse quote timed out after ${SETTLE_TIMEOUT_MS}ms`
+          }
+        )
+        .not.toBe('PENDING');
+      if (settledReverse?.status === 'FAILED' || settledReverse?.status === 'REFUNDED') {
+        throw new Error(
+          `NEAR reverse transfer ended in ${settledReverse.status} (${settledReverse.swapDetails.refundReason ?? 'no reason'})`
+        );
+      }
+    }
+  );
+
+  // Wait for the returned USDCX note on Miden and claim through the real wallet Claim UI.
+  const reverseOriginHashes = settledReverse?.swapDetails.originChainTxHashes ?? [];
+  if (reverseOriginHashes.length !== 1 || reverseOriginHashes[0]?.hash.toLowerCase() !== reverseTxHash.toLowerCase()) {
+    throw new Error('NEAR reverse settlement did not match the Arbitrum ERC-20 transfer');
+  }
+  const reverseDestHash = settledReverse?.swapDetails.destinationChainTxHashes[0]?.hash;
+  await observedStage(
+    observeReverse,
+    { key: 'claim', origin: 'wallet_ui', timeoutMs: 600_000, errorCode: 'claim_unconfirmed' },
+    async () => {
+      const minExpectedAfter = midenBefore - planned.amount - midenFeeBudget + BigInt(reverseQuote.quote.minAmountOut);
+      await expect
+        .poll(
+          async () => {
+            await walletB.triggerSync(true);
+            await walletB.claimAllNotes(600_000);
+            await walletB.refreshBalancesLanded(90_000);
+            return vaultBalanceByFaucetId(walletB.page, nativeFaucet);
+          },
+          { timeout: 600_000, intervals: [10_000] }
+        )
+        .toBeGreaterThanOrEqual(minExpectedAfter);
+    }
+  );
+
+  const midenAfter = await vaultBalanceByFaucetId(walletB.page, nativeFaucet);
+  const evmAfter = await readMainnetEvmHolding(arbAsset, evmAccount.address);
+  const lossUsdMicros = realizedMainnetLoopLoss([
+    { identity: `miden:${nativeHex}`, decimals: 6, usdMicros: nativePrice, before: midenBefore, after: midenAfter },
+    {
+      identity: `evm:${ARBITRUM_CHAIN_ID}:${arbUsdc.toLowerCase()}`,
+      decimals: 6,
+      usdMicros: tokenPrice,
+      before: evmBefore.balanceBaseUnits,
+      after: evmAfter.balanceBaseUnits
+    },
+    {
+      identity: `evm:${ARBITRUM_CHAIN_ID}:native`,
+      decimals: 18,
+      usdMicros: ethPrice,
+      before: evmBefore.nativeBalanceWei,
+      after: evmAfter.nativeBalanceWei
+    }
+  ]);
+  expect(
+    lossUsdMicros,
+    `NEAR round-trip loss $${formatUnits(lossUsdMicros, 6)} exceeded $${formatUnits(MAINNET_LOOP_LOSS_CAP, 6)}`
+  ).toBeLessThanOrEqual(MAINNET_LOOP_LOSS_CAP);
+
+  observeReverse(
+    {
+      outcome: 'bridge_completion_asserted',
+      received: nightlyAmount({ symbol: 'USDCx', decimals: 6 }, BigInt(reverseQuote.quote.minAmountOut))
+    },
+    { key: 'usable_receipt', origin: 'wallet_assertion', status: 'passed', ...reverseTiming() }
+  );
+
+  writeNearSummary(
+    {
+      status: 'passed',
+      pair: 'Miden USDCX -> Arbitrum USDC -> Miden USDCX',
+      principal: planned.amount.toString(),
+      sourceHash,
+      sourceNoteId,
+      forwardEvmHash,
+      receivedUsdc: receivedUsdc.toString(),
+      reverseTxHash,
+      reverseDestHash: reverseDestHash ?? null,
+      lossUsdMicros: lossUsdMicros.toString(),
+      lossCapUsdMicros: MAINNET_LOOP_LOSS_CAP.toString()
+    },
+    [
+      '### Mainnet NEAR 1Click (USDCX <-> Arbitrum USDC)',
+      '- Status: PASS',
+      `- Principal: ${formatUnits(planned.amount, 6)} USDCX`,
+      `- Forward fill (Arbitrum): ${forwardEvmHash} (received ${formatUnits(receivedUsdc, 6)} USDC)`,
+      `- Reverse deposit (Arbitrum): ${reverseTxHash}`,
+      `- Reverse return (Miden): ${reverseDestHash ?? 'confirmed'}`,
+      `- Realized loss: $${formatUnits(lossUsdMicros, 6)} / $${formatUnits(MAINNET_LOOP_LOSS_CAP, 6)} cap`
+    ]
+  );
+});

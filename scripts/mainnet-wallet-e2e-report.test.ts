@@ -346,6 +346,35 @@ describe('wallet report command boundary', () => {
     expect(logical.attempts.map(({ status }: { status: string }) => status)).toEqual(['failed', 'passed']);
     expect(logical.attempts.every(({ operations }: { operations: unknown[] }) => operations.length === 1)).toBe(true);
   }, 30_000);
+  it('assembles a simplified nightly report with swap-nightly counting freshSwapsStarted', async () => {
+    const { env, report } = sandbox();
+    const simplifiedEnv = {
+      ...env,
+      REPORT_SIMPLIFIED: 'true',
+      REPORT_RUN_SWAP: 'true',
+      REPORT_RUN_EPOCH: 'true',
+      REPORT_RUN_NEAR: 'true',
+      REPORT_RUN_USDCX: 'true'
+    };
+    await main(simplifiedEnv, ['initialize']);
+    await main(
+      {
+        ...simplifiedEnv,
+        REPORT_BUILD_OUTCOME: 'success',
+        REPORT_INVOCATION_SWAP_NIGHTLY: 'success',
+        REPORT_INVOCATION_EPOCH_NIGHTLY: 'success',
+        REPORT_INVOCATION_NEAR_NIGHTLY: 'failure',
+        REPORT_INVOCATION_USDCX_ROUND_TRIP: 'success'
+      },
+      ['assemble']
+    );
+    const assembled = JSON.parse(report());
+    expect(assembled.coverage.swap.selection).toBe('selected');
+    expect(assembled.coverage.bridge.selection).toBe('selected');
+    expect(assembled.coverage.swap.reason).not.toBe('blocked_by_recovery');
+    expect(assembled.coverage.bridge.reason).not.toBe('blocked_by_recovery');
+    assertSanitized(report());
+  });
 });
 
 describe('nightly workflow report wiring', () => {
@@ -355,52 +384,36 @@ describe('nightly workflow report wiring', () => {
     return Object.fromEntries(Object.entries(value));
   }
 
-  it('keeps invocation ids stable and gives every background stage one launcher and waiter', () => {
+  it('wires every simplified invocation id into run.sh and assemble env', () => {
     const calls = Array.from(
-      source.matchAll(/scripts\/wallet-e2e\/run\.sh ([a-z-]+) xvfb-run -a yarn playwright test/g)
+      source.matchAll(/scripts\/wallet-e2e\/run\.sh ([a-z-]+) xvfb-run -a yarn playwright test/g),
+      call => call[1]
     );
-    expect(calls.map(call => call[1]).sort()).toEqual(Array.from(INVOCATIONS.keys()).sort());
-    const stages = [
-      'epoch-forward',
-      'epoch-recover',
-      'epoch-reverse',
-      'near-forward',
-      'near-recover',
-      'near-reverse',
-      'swap-forward',
-      'swap-recover',
-      'swap-recovered-return',
-      'swap-reverse'
+    const expectedIds = [
+      'agglayer-round-trip',
+      'epoch-nightly',
+      'native-round-trip',
+      'near-nightly',
+      'perps-round-trip',
+      'predictions-round-trip',
+      'swap-nightly',
+      'usdcx-round-trip'
     ];
-    const launched = Array.from(source.matchAll(/start_mainnet_loop "\$RUNNER_TEMP\/([a-z-]+)"/g), call => call[1]);
-    const waited = Array.from(source.matchAll(/wait_mainnet_loop "\$RUNNER_TEMP\/([a-z-]+)"/g), call => call[1]);
-    expect(launched.sort()).toEqual(stages);
-    expect(waited.sort()).toEqual(stages);
-  });
+    expect(calls.sort()).toEqual(expectedIds);
+    for (const id of expectedIds) expect(INVOCATIONS.has(id)).toBe(true);
 
-  it('projects the original provider recovery steps into the report without changing their verdicts', () => {
     const jobs = record(record(YAML.parse(source)).jobs);
     const mainJob = record(jobs['mainnet-nightly']);
-    if (!Array.isArray(mainJob.steps)) throw new Error('Expected mainnet steps');
-    const steps = mainJob.steps.map(record);
-    const assemble = steps.find(step => step.name === 'Assemble Wallet E2E report');
-    const variables = record(assemble?.env);
-    const authorizationOutcomes = String(variables.REPORT_RECOVERY_AUTH_OUTCOMES);
-    expect(authorizationOutcomes).toContain('${{ steps.epoch-recover-auth.outcome }}');
-    expect(authorizationOutcomes).toContain('${{ steps.near-recover-auth.outcome }}');
-    const referenced = Array.from(authorizationOutcomes.matchAll(/steps\.([a-z0-9-]+)\.outcome/g), match => match[1]);
-    const recoveryBarrier = steps.findIndex(step => step.id === 'recovery-barrier');
-    for (const id of referenced) {
-      const index = steps.findIndex(step => step.id === id);
-      expect(index).toBeGreaterThanOrEqual(0);
-      expect(index).toBeLessThan(recoveryBarrier);
-      expect(steps[index]?.['continue-on-error']).toBeUndefined();
-    }
-    expect(variables).toMatchObject({
-      REPORT_INVOCATION_NEAR_RECOVER: '${{ steps.wallet-observe-near-recover.outcome }}',
-      REPORT_WAIT_NEAR_RECOVER: '${{ steps.near-recovered.outcome }}',
-      REPORT_BARRIER_OUTCOME: '${{ steps.recovery-barrier.outcome }}',
-      REPORT_INVOCATION_SWAP_FORWARD: '${{ steps.swap-forward-run.outcome }}'
+    const mainSteps = (mainJob.steps as unknown[]).map(record);
+    const assemble = mainSteps.find(step => step.name === 'Assemble Wallet E2E report');
+    expect(record(assemble?.env)).toMatchObject({
+      REPORT_INVOCATION_NATIVE_ROUND_TRIP: '${{ steps.native-roundtrip.outcome }}',
+      REPORT_INVOCATION_SWAP_NIGHTLY: '${{ steps.swap-nightly.outcome }}',
+      REPORT_INVOCATION_EPOCH_NIGHTLY: '${{ steps.epoch-nightly.outcome }}',
+      REPORT_INVOCATION_NEAR_NIGHTLY: '${{ steps.near-nightly.outcome }}',
+      REPORT_INVOCATION_USDCX_ROUND_TRIP: '${{ steps.usdcx-round-trip.outcome }}',
+      REPORT_INVOCATION_PERPS_ROUND_TRIP: '${{ steps.perps-round-trip.outcome }}',
+      REPORT_INVOCATION_PREDICTIONS_ROUND_TRIP: '${{ steps.predictions-round-trip.outcome }}'
     });
   });
 

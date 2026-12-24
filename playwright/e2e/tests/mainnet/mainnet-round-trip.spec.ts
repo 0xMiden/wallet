@@ -1,3 +1,4 @@
+import { Address } from '@miden-sdk/miden-sdk';
 import type { Page } from '@playwright/test';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 
@@ -12,9 +13,7 @@ import { expect, test } from '../../fixtures/two-wallets';
 import type { GuardianAwareWalletPage } from '../../fixtures/two-wallets';
 import {
   fromBaseUnits,
-  pendingNoteTotal,
   vaultBalanceByFaucetId,
-  waitForPendingNoteTotal,
   walletDiscoveredBaseFee,
   walletDiscoveredNativeFaucetId
 } from '../../helpers/balance-truth';
@@ -78,7 +77,7 @@ async function discoveredFee(page: Page): Promise<number> {
 async function syncDataHasNotes(page: Page): Promise<boolean> {
   const pending = await page.evaluate(async () => {
     const storage = await new Promise<any>(resolve => {
-      chrome.storage.local.get(['miden_sync_data'], resolve);
+      chrome.storage.local.get(['miden_sync_data'], items => resolve(items));
     });
     const notes = storage?.miden_sync_data?.notes;
     return Array.isArray(notes) ? notes.length : 0;
@@ -117,6 +116,64 @@ async function roundTripBalance(wallet: GuardianAwareWalletPage, faucetId: strin
   );
 }
 
+type PendingNoteSnapshot = { id: string; faucetId: string; amountBaseUnits: string; senderAddress: string };
+
+async function readPendingNotes(page: Page): Promise<PendingNoteSnapshot[]> {
+  return page.evaluate(async () => {
+    const storage = await new Promise<{ miden_sync_data?: { notes?: Array<Record<string, unknown>> } }>(resolve => {
+      chrome.storage.local.get(['miden_sync_data'], items => resolve(items));
+    });
+    const notes = storage?.miden_sync_data?.notes;
+    if (!Array.isArray(notes)) return [];
+    return notes.map(note => ({
+      id: String(note?.id ?? ''),
+      faucetId: String(note?.faucetId ?? ''),
+      amountBaseUnits: String(note?.amountBaseUnits ?? '0'),
+      senderAddress: String(note?.senderAddress ?? '')
+    }));
+  });
+}
+
+function accountHexOf(address: string): string {
+  const ref = address.split('_')[0] ?? address;
+  return ref.startsWith('0x') ? ref.toLowerCase() : Address.fromBech32(ref).accountId().toString().toLowerCase();
+}
+
+async function waitForTransferNote(
+  recipient: GuardianAwareWalletPage,
+  senderAddress: string,
+  faucetId: string,
+  amountBaseUnits: bigint,
+  knownNoteIds: ReadonlySet<string>
+): Promise<PendingNoteSnapshot> {
+  const expectedSender = accountHexOf(senderAddress);
+  const expectedFaucet = accountHexOf(faucetId);
+  const deadline = Date.now() + 180_000;
+  while (Date.now() < deadline) {
+    await recipient.triggerSync();
+    const notes = await readPendingNotes(recipient.page);
+    const match = notes.find(note => {
+      if (!note.id || knownNoteIds.has(note.id) || note.amountBaseUnits !== amountBaseUnits.toString()) return false;
+      try {
+        return (
+          accountHexOf(note.faucetId) === expectedFaucet &&
+          Boolean(note.senderAddress) &&
+          accountHexOf(note.senderAddress) === expectedSender
+        );
+      } catch {
+        return false;
+      }
+    });
+    if (match) return match;
+    await recipient.page.waitForTimeout(2_000);
+  }
+  const seen = await readPendingNotes(recipient.page).catch(() => []);
+  throw new Error(
+    `transfer note from ${senderAddress} for ${amountBaseUnits} base units of ${faucetId} did not arrive on ` +
+      `${await recipient.getAccountAddress()} within 180000ms (pending=${seen.length})`
+  );
+}
+
 async function exchange(
   sender: GuardianAwareWalletPage,
   recipient: GuardianAwareWalletPage,
@@ -126,6 +183,10 @@ async function exchange(
   const amount = fromBaseUnits(SEND_BASE_UNITS, holding.decimals);
   const senderAddress = await sender.getAccountAddress();
   const recipientAddress = await recipient.getAccountAddress();
+  // Drain any unrelated notes before capturing baselines so the shared Guardian account stays isolated.
+  await recipient.triggerSync(true);
+  await recipient.claimAllNotes(600_000);
+  const existingNoteIds = new Set((await readPendingNotes(recipient.page)).map(note => note.id));
   const senderBefore = await roundTripBalance(sender, holding.faucetId);
   const recipientBefore = await roundTripBalance(recipient, holding.faucetId);
   expect(senderBefore, `${senderAddress} cannot cover one ${holding.symbol} send`).toBeGreaterThanOrEqual(
@@ -137,20 +198,21 @@ async function exchange(
     isPrivate: false,
     tokenId: holding.faucetId
   });
-  await waitForPendingNoteTotal(recipient.page, holding.symbol, SEND_BASE_UNITS, {
-    timeoutMs: 180_000,
-    decimals: holding.decimals,
-    diagnoseFrom: sender.page
-  });
+  const note = await waitForTransferNote(recipient, senderAddress, holding.faucetId, SEND_BASE_UNITS, existingNoteIds);
   const drop = senderBefore - (await roundTripBalance(sender, holding.faucetId));
   expect(drop, `${senderAddress} ${holding.symbol} debit`).toBeGreaterThanOrEqual(SEND_BASE_UNITS);
   expect(drop, `${senderAddress} ${holding.symbol} debit above the fee budget`).toBeLessThanOrEqual(
     SEND_BASE_UNITS + perTx
   );
-  await recipient.claimAllNotes();
-  await expect.poll(async () => pendingNoteTotal(recipient.page, holding.symbol), { timeout: 180_000 }).toBe(0n);
+  await recipient.claimAllNotes(600_000);
+  await expect
+    .poll(async () => (await readPendingNotes(recipient.page)).some(pending => pending.id === note.id), {
+      timeout: 180_000,
+      message: `transfer note ${note.id} stayed pending on ${recipientAddress} after claiming`
+    })
+    .toBe(false);
+  // Tolerate unrelated positive inflows (top-ups, matured Epoch/Swap/NEAR notes) on the shared Guardian account.
   const gained = (await roundTripBalance(recipient, holding.faucetId)) - recipientBefore;
-  expect(gained, `${recipientAddress} gained more than the payment`).toBeLessThanOrEqual(SEND_BASE_UNITS);
   expect(gained, `${recipientAddress} lost more than the fee budget claiming`).toBeGreaterThanOrEqual(
     SEND_BASE_UNITS - perTx
   );

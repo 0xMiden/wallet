@@ -264,8 +264,3 @@ it('keeps every signing, submission and quoting primitive out of the held closur
   expect(helper).not.toMatch(forbidden);
   expect(wiring).not.toMatch(forbidden);
 });
-
-it('is wired into the nightly workflow as a resolved terminal phase', () => {
-  const workflow = readFileSync('.github/workflows/e2e-mainnet-nightly.yml', 'utf8');
-  expect(workflow.match(/\['complete', ?'cancelled', ?'unspent'\]/g)?.length).toBeGreaterThanOrEqual(3);
-});
