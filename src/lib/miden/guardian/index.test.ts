@@ -3652,6 +3652,46 @@ describe('MultisigService', () => {
       expect(multisig.createSwitchGuardianProposal).not.toHaveBeenCalled();
     });
 
+    it('wraps getOnChainCommitment node RPC failures inside adoptGuardianStateOnce without masking guardian errors', async () => {
+      const nodeError = new Error('failed to fetch');
+      const phase: ProposalSyncPhase = { syncing: false, abandoned: false };
+      let syncingDuringNodeRead: boolean | undefined;
+      const multisig = makeMultisig({
+        getOnChainCommitment: jest.fn(async () => {
+          syncingDuringNodeRead = phase.syncing;
+          throw nodeError;
+        }),
+        syncState: jest.fn(async function (this: { getOnChainCommitment: () => Promise<unknown> }) {
+          expect(phase.syncing).toBe(false);
+          return this.getOnChainCommitment();
+        })
+      });
+      const service = new MultisigService(multisig as never, {} as never, 'https://old');
+      guardianConfig.getPubkey.mockResolvedValueOnce({ commitment: NEW_GUARDIAN_COMMITMENT, pubkey: 'new-pubkey' });
+
+      const thrown = await service.createSwitchGuardianProposal('https://new', phase).catch(error => error);
+      expect(thrown).toBeInstanceOf(ProposalChainSyncError);
+      expect(isProposalChainSyncError(thrown)).toBe(true);
+      expect((thrown as ProposalChainSyncError).cause).toBe(nodeError);
+      expect(snapshotCrashDiagnostics(thrown)).toMatchObject({ proposalStep: 'chain_sync' });
+      expect(syncingDuringNodeRead).toBe(true);
+      expect(phase.syncing).toBe(false);
+      expect(multisig.createSwitchGuardianProposal).not.toHaveBeenCalled();
+
+      // Restores the original getOnChainCommitment method after adopt finishes.
+      const getOnChainCommitment = (multisig as { getOnChainCommitment?: () => Promise<unknown> }).getOnChainCommitment;
+      expect(getOnChainCommitment).toBeDefined();
+      const afterError = await getOnChainCommitment!().catch(error => error);
+      expect(afterError).toBe(nodeError);
+
+      // An outgoing guardian rejection during syncState still bypasses ProposalChainSyncError.
+      const refusal = Object.assign(new Error('Bad Gateway'), { status: 502 });
+      multisig.syncState.mockRejectedValueOnce(refusal);
+      guardianConfig.getPubkey.mockResolvedValueOnce({ commitment: NEW_GUARDIAN_COMMITMENT, pubkey: 'new-pubkey' });
+      await expect(service.createSwitchGuardianProposal('https://new', phase)).rejects.toBe(refusal);
+      expect(directSwitchTriggerFor(refusal)).toBe('unreachable');
+    });
+
     it('does not mask a new guardian key-fetch rejection with an outgoing guardian sync failure', async () => {
       const newGuardianRefusal = Object.assign(new Error('Forbidden'), { status: 403 });
       const outgoingError = Object.assign(new Error('Bad Gateway'), { status: 502 });

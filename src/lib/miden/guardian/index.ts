@@ -2415,6 +2415,34 @@ export class MultisigService {
           throw new Error(`${abandonLabel}: abandoned by its caller before guardian adopt`);
         }
         const heldFrom = monotonicNowMs();
+        const multisigWithHook = this.multisig as unknown as {
+          getOnChainCommitment?: (...args: unknown[]) => Promise<unknown>;
+        };
+        const hadOwnCommitmentHook = Object.prototype.hasOwnProperty.call(multisigWithHook, 'getOnChainCommitment');
+        const originalCommitmentDesc = hadOwnCommitmentHook
+          ? Object.getOwnPropertyDescriptor(multisigWithHook, 'getOnChainCommitment')
+          : undefined;
+        const originalCommitmentRead = phase && multisigWithHook.getOnChainCommitment;
+        const wrappedCommitmentRead =
+          phase && typeof originalCommitmentRead === 'function'
+            ? async (...args: unknown[]) => {
+                const wasSyncing = phase.syncing;
+                phase.syncing = true;
+                try {
+                  return await originalCommitmentRead.apply(multisigWithHook, args);
+                } catch (error) {
+                  if (isWasmTrap(error) || isPipelineKillLink(error)) throw error;
+                  const failed = new ProposalChainSyncError(error);
+                  annotateCrash(failed, { proposalStep: 'chain_sync' });
+                  throw failed;
+                } finally {
+                  phase.syncing = wasSyncing;
+                }
+              }
+            : undefined;
+        if (wrappedCommitmentRead) {
+          multisigWithHook.getOnChainCommitment = wrappedCommitmentRead;
+        }
         try {
           // As in runSync: a Guardian-sourced sync that changed the local copy is an adoption.
           const before = localAccountCommitment(this.multisig);
@@ -2423,6 +2451,13 @@ export class MultisigService {
           const after = localAccountCommitment(this.multisig);
           return after !== null && after !== before;
         } finally {
+          if (wrappedCommitmentRead) {
+            if (hadOwnCommitmentHook && originalCommitmentDesc) {
+              Object.defineProperty(multisigWithHook, 'getOnChainCommitment', originalCommitmentDesc);
+            } else {
+              delete multisigWithHook.getOnChainCommitment;
+            }
+          }
           onHeld?.(monotonicNowMs() - heldFrom);
         }
       },
