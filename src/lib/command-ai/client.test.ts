@@ -1305,4 +1305,281 @@ describe('command-ai client', () => {
       jest.useRealTimers();
     }
   });
+
+  it('enforces abort and timeout guards during body reads and when remaining fallback budget hits zero', async () => {
+    // Body-read-phase caller abort preempts CommandAiClientError('invalid_response') (client.ts:248 above 249).
+    const callerOnBadJson = new AbortController();
+    global.fetch = jest.fn(async () => ({
+      ok: true,
+      status: 200,
+      text: async () => {
+        callerOnBadJson.abort();
+        return '{bad json';
+      }
+    })) as unknown as typeof fetch;
+    await expect(
+      compileCommandPrompt({
+        redactedText: 'cancel',
+        endpoint: 'https://body-abort-json.example',
+        signal: callerOnBadJson.signal
+      })
+    ).rejects.toMatchObject({ code: 'aborted' });
+
+    // Body-read-phase caller abort on valid 200 (client.ts:245 caller-abort arm).
+    const callerOnOk = new AbortController();
+    global.fetch = jest.fn(async () => ({
+      ok: true,
+      status: 200,
+      text: async () => {
+        callerOnOk.abort();
+        return JSON.stringify({ output: { op: 'cancel' } });
+      }
+    })) as unknown as typeof fetch;
+    await expect(
+      compileCommandPrompt({
+        redactedText: 'cancel',
+        endpoint: 'https://body-abort-ok.example',
+        signal: callerOnOk.signal
+      })
+    ).rejects.toMatchObject({ code: 'aborted' });
+
+    // Body-read-phase caller abort on 400 'Unexpected field: answers.' must not retry or cache noAnswersUntil.
+    const callerOnAnswers = new AbortController();
+    const answersBodies: Record<string, unknown>[] = [];
+    const answersFetch = jest
+      .fn()
+      .mockImplementationOnce(async () => ({
+        ok: false,
+        status: 400,
+        text: async () => {
+          callerOnAnswers.abort();
+          return JSON.stringify({ message: 'Unexpected field: answers.' });
+        }
+      }))
+      .mockImplementationOnce(async (_url: string, init?: RequestInit) => {
+        answersBodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({ output: { op: 'cancel' } })
+        };
+      });
+    global.fetch = answersFetch as unknown as typeof fetch;
+    await expect(
+      compileCommandPrompt({
+        redactedText: 'cancel',
+        helpContext: null,
+        snapshot: sampleSnapshot,
+        endpoint: 'https://body-abort-answers.example',
+        signal: callerOnAnswers.signal
+      })
+    ).rejects.toMatchObject({ code: 'aborted' });
+    expect(answersFetch).toHaveBeenCalledTimes(1);
+    await expect(
+      compileCommandPrompt({
+        redactedText: 'cancel',
+        helpContext: null,
+        snapshot: sampleSnapshot,
+        endpoint: 'https://body-abort-answers.example'
+      })
+    ).resolves.toEqual({ op: 'cancel' });
+    expect(answersBodies[0]).toHaveProperty('answers');
+
+    jest.useFakeTimers();
+    try {
+      // Body-read-phase timeout preempts CommandAiClientError('invalid_response') (client.ts:248 above 249).
+      global.fetch = jest.fn(async () => ({
+        ok: true,
+        status: 200,
+        text: async () => {
+          jest.advanceTimersByTime(12_000);
+          return '{bad json';
+        }
+      })) as unknown as typeof fetch;
+      await expect(
+        compileCommandPrompt({ redactedText: 'cancel', endpoint: 'https://body-timeout-json.example' })
+      ).rejects.toMatchObject({ code: 'timeout' });
+
+      // Body-read-phase timeout on Attempt 3 rejects timeout without caching noCombinedUntil (client.ts:245).
+      for (const terminalPayload of [
+        { op: 'unsupported', reason: '', suggested_route: null },
+        { op: 'explain', topic: 'Privacy', answer: 'Private notes.' }
+      ]) {
+        resetCommandAiCapabilityCacheForTests();
+        const followUpBodies: Record<string, unknown>[] = [];
+        global.fetch = jest
+          .fn()
+          .mockImplementationOnce(async () => {
+            jest.advanceTimersByTime(11_000);
+            return {
+              ok: false,
+              status: 400,
+              text: async () => JSON.stringify({ message: 'Unexpected field: answers.' })
+            };
+          })
+          .mockImplementationOnce(async () => {
+            jest.advanceTimersByTime(11_000);
+            return {
+              ok: false,
+              status: 400,
+              text: async () => JSON.stringify({ message: 'Invalid help context.' })
+            };
+          })
+          .mockImplementationOnce(async () => ({
+            ok: true,
+            status: 200,
+            text: async () => {
+              jest.advanceTimersByTime(3_000);
+              return JSON.stringify({ output: terminalPayload });
+            }
+          }))
+          .mockImplementationOnce(async (_url: string, init?: RequestInit) => {
+            followUpBodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+            return {
+              ok: true,
+              status: 200,
+              text: async () => JSON.stringify({ output: { op: 'cancel' } })
+            };
+          }) as unknown as typeof fetch;
+        await expect(
+          compileCommandPrompt({
+            redactedText: 'cancel',
+            helpContext: null,
+            snapshot: sampleSnapshot,
+            endpoint: 'https://body-timeout-attempt3.example'
+          })
+        ).rejects.toMatchObject({ code: 'timeout' });
+        await expect(
+          compileCommandPrompt({
+            redactedText: 'cancel',
+            helpContext: null,
+            snapshot: sampleSnapshot,
+            endpoint: 'https://body-timeout-attempt3.example'
+          })
+        ).resolves.toEqual({ op: 'cancel' });
+        expect(followUpBodies[0]).toHaveProperty('snapshot');
+      }
+
+      // Body-read-phase timeout on combined 400 'Invalid help context.' stops before legacy retry (client.ts:245/325).
+      resetCommandAiCapabilityCacheForTests();
+      const combinedTimeoutFetch = jest.fn().mockImplementationOnce(async () => ({
+        ok: false,
+        status: 400,
+        text: async () => {
+          jest.advanceTimersByTime(12_000);
+          return JSON.stringify({ message: 'Invalid help context.' });
+        }
+      }));
+      global.fetch = combinedTimeoutFetch as unknown as typeof fetch;
+      await expect(
+        compileCommandPrompt({
+          redactedText: 'cancel',
+          helpContext: null,
+          snapshot: sampleSnapshot,
+          endpoint: 'https://body-timeout-combined-400.example'
+        })
+      ).rejects.toMatchObject({ code: 'timeout' });
+      expect(combinedTimeoutFetch).toHaveBeenCalledTimes(1);
+
+      // Body-read-phase timeout on cached-legacy 400 'Invalid help context.' does not clear noCombinedUntil.
+      resetCommandAiCapabilityCacheForTests();
+      const legacyBodies: Record<string, unknown>[] = [];
+      global.fetch = jest
+        .fn()
+        .mockResolvedValueOnce({
+          ok: false,
+          status: 400,
+          text: async () => JSON.stringify({ message: 'Invalid help context.' })
+        })
+        .mockResolvedValueOnce({
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({ output: { op: 'explain', topic: 'Privacy', answer: 'Private notes.' } })
+        })
+        .mockImplementationOnce(async () => ({
+          ok: false,
+          status: 400,
+          text: async () => {
+            jest.advanceTimersByTime(12_000);
+            return JSON.stringify({ message: 'Invalid help context.' });
+          }
+        }))
+        .mockImplementationOnce(async (_url: string, init?: RequestInit) => {
+          legacyBodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+          return {
+            ok: true,
+            status: 200,
+            text: async () => JSON.stringify({ output: { op: 'explain', topic: 'Privacy', answer: 'Still cached.' } })
+          };
+        }) as unknown as typeof fetch;
+      await expect(
+        compileCommandPrompt({
+          redactedText: 'How private is it?',
+          helpContext: 'Privacy',
+          snapshot: sampleSnapshot,
+          endpoint: 'https://body-timeout-legacy-400.example'
+        })
+      ).resolves.toEqual({ op: 'explain', topic: 'Privacy', answer: 'Private notes.' });
+      await expect(
+        compileCommandPrompt({
+          redactedText: 'cancel',
+          helpContext: 'Privacy',
+          snapshot: sampleSnapshot,
+          endpoint: 'https://body-timeout-legacy-400.example'
+        })
+      ).rejects.toMatchObject({ code: 'timeout' });
+      await expect(
+        compileCommandPrompt({
+          redactedText: 'How private is it?',
+          helpContext: 'Privacy',
+          snapshot: sampleSnapshot,
+          endpoint: 'https://body-timeout-legacy-400.example'
+        })
+      ).resolves.toEqual({ op: 'explain', topic: 'Privacy', answer: 'Still cached.' });
+      expect(legacyBodies[0]).not.toHaveProperty('snapshot');
+
+      // Direct remainingMs <= 0 guard (client.ts:228-230): advance final 2 ms after Attempt 2 clears its timer.
+      resetCommandAiCapabilityCacheForTests();
+      let attempt2Signal: AbortSignal | undefined;
+      const exhaustedFetch = jest
+        .fn()
+        .mockImplementationOnce(async () => {
+          jest.advanceTimersByTime(11_999);
+          return {
+            ok: false,
+            status: 400,
+            text: async () => JSON.stringify({ message: 'Unexpected field: answers.' })
+          };
+        })
+        .mockImplementationOnce(async (_url: string, init?: RequestInit) => {
+          attempt2Signal = init?.signal ?? undefined;
+          init?.signal?.addEventListener(
+            'abort',
+            () => {
+              jest.advanceTimersByTime(2);
+            },
+            { once: true }
+          );
+          jest.advanceTimersByTime(11_999);
+          return {
+            ok: false,
+            status: 400,
+            text: async () => JSON.stringify({ message: 'Invalid help context.' })
+          };
+        });
+      global.fetch = exhaustedFetch as unknown as typeof fetch;
+      await expect(
+        compileCommandPrompt({
+          redactedText: 'cancel',
+          helpContext: null,
+          snapshot: sampleSnapshot,
+          endpoint: 'https://remaining-zero.example'
+        })
+      ).rejects.toMatchObject({ code: 'timeout' });
+      expect(attempt2Signal?.reason).not.toBe('timeout');
+      expect(exhaustedFetch).toHaveBeenCalledTimes(2);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
 });
