@@ -8,6 +8,8 @@ import { sameSpendingLimitIdentity } from 'lib/miden/spending-limits/identity';
 import { admitOutgoingTransaction, hasSpendingLimits, resolveOutgoingSpendUsd } from 'lib/miden/spending-limits/queue';
 import { spendingLimitAssessmentFromError, type SpendingLimitAuthorization } from 'lib/miden/spending-limits/types';
 import { NoteTypeEnum } from 'lib/miden/types';
+import { getEffectiveNetworkName, getEffectiveRpcUrl } from 'lib/miden-chain/effective-endpoints';
+import { withRpcTimeout } from 'lib/miden-chain/rpc-timeout';
 import { isExtension } from 'lib/platform';
 import { withRequestTimeout } from 'lib/remote-json';
 import { u8ToB64 } from 'lib/shared/helpers';
@@ -606,6 +608,18 @@ export async function listPendingRedPacketReclaimPackIds(): Promise<Set<string>>
   return new Set((await pendingRedPacketReclaims().toArray()).flatMap(row => reclaimPacketId(row) ?? []));
 }
 
+const activeReclaimReadEndpoints = new Set<string>();
+
+const findPendingReclaim = (accountId: string, packId: string) =>
+  pendingRedPacketReclaims()
+    .filter(row => row.accountId === accountId && reclaimPacketId(row) === packId)
+    .first();
+
+const pendingReclaimReply = (existing: ITransaction) => ({
+  txId: existing.id,
+  noteIds: existing.noteIds ?? (existing.noteId ? [existing.noteId] : [])
+});
+
 export async function queueReclaimRedPacketTransaction(params: {
   accountId: string;
   packet: IClaimPacketRecord;
@@ -616,6 +630,9 @@ export async function queueReclaimRedPacketTransaction(params: {
   if (packet.reclaimHeight <= 0 || currentBlockHeight < packet.reclaimHeight) {
     throw new ClaimPacketPayloadError('Red Packet is not eligible for sender reclaim yet');
   }
+
+  const existingBeforeRead = await findPendingReclaim(params.accountId, packet.packId);
+  if (existingBeforeRead) return pendingReclaimReply(existingBeforeRead);
 
   await reconcileStoredClaimPackets();
   const activePacket = (await Repo.claimPackets.get(packet.packId)) ?? packet;
@@ -631,7 +648,19 @@ export async function queueReclaimRedPacketTransaction(params: {
     throw new ClaimPacketSpentError('No unclaimed Red Packet slots left to reclaim');
   }
 
-  const liveStatuses = await withClaimRpcClient(rpcClient =>
+  let endpoint: string | undefined;
+  let networkName: string | undefined;
+  try {
+    endpoint = getEffectiveRpcUrl();
+    networkName = getEffectiveNetworkName();
+  } catch {
+    endpoint = undefined;
+  }
+  if (endpoint && activeReclaimReadEndpoints.has(endpoint)) {
+    throw new ClaimPacketStatusUnavailableError();
+  }
+  if (endpoint) activeReclaimReadEndpoints.add(endpoint);
+  const read = withClaimRpcClient(rpcClient =>
     rpcClient
       ? checkPacketSlotStatuses({
           slots: candidates.map(s => ({ noteId: s.noteId, nullifierHex: s.nullifier })),
@@ -639,7 +668,13 @@ export async function queueReclaimRedPacketTransaction(params: {
           rpcClient
         })
       : Promise.resolve(undefined)
-  );
+  ).finally(() => {
+    if (endpoint) activeReclaimReadEndpoints.delete(endpoint);
+  });
+  const liveStatuses = await withRpcTimeout(() => read, 'red packet reclaim availability', { retries: 0 });
+  if (endpoint !== undefined && (getEffectiveNetworkName() !== networkName || getEffectiveRpcUrl() !== endpoint)) {
+    throw new ClaimPacketStatusUnavailableError();
+  }
   const spentNoteIds =
     liveStatuses && liveStatuses.size > 0
       ? candidates.filter(s => liveStatuses.get(s.noteId.toLowerCase())?.isSpent === true).map(s => s.noteId)
@@ -693,15 +728,11 @@ export async function queueReclaimRedPacketTransaction(params: {
   };
 
   const existing = await Repo.db.transaction('rw', Repo.transactions, async () => {
-    const pending = await pendingRedPacketReclaims()
-      .filter(row => row.accountId === params.accountId && reclaimPacketId(row) === activePacket.packId)
-      .first();
+    const pending = await findPendingReclaim(params.accountId, activePacket.packId);
     if (!pending) await Repo.transactions.add(tx);
     return pending;
   });
-  if (existing) {
-    return { txId: existing.id, noteIds: existing.noteIds ?? (existing.noteId ? [existing.noteId] : []) };
-  }
+  if (existing) return pendingReclaimReply(existing);
   await triggerRedPacketTransactionProcessing();
 
   return {
