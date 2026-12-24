@@ -2413,34 +2413,38 @@ export class MultisigService {
           throw new Error(`${abandonLabel}: abandoned by its caller before guardian adopt`);
         }
         const heldFrom = monotonicNowMs();
-        const multisigWithHook = this.multisig as unknown as {
-          getOnChainCommitment?: (...args: unknown[]) => Promise<unknown>;
+        const restoreHooks: Array<() => void> = [];
+        const wrapNodeHook = (methodName: 'getOnChainCommitment' | 'syncChain') => {
+          if (!phase) return;
+          const target = this.multisig as unknown as Record<string, unknown>;
+          const original = target[methodName];
+          if (typeof original !== 'function') return;
+          const hadOwn = Object.prototype.hasOwnProperty.call(target, methodName);
+          const descriptor = hadOwn ? Object.getOwnPropertyDescriptor(target, methodName) : undefined;
+          target[methodName] = async (...args: unknown[]) => {
+            const wasSyncing = phase.syncing;
+            phase.syncing = true;
+            try {
+              return await (original as (...callArgs: unknown[]) => unknown).apply(target, args);
+            } catch (error) {
+              if (isWasmTrap(error) || isPipelineKillLink(error)) throw error;
+              const failed = new ProposalChainSyncError(error);
+              annotateCrash(failed, { proposalStep: 'chain_sync' });
+              throw failed;
+            } finally {
+              phase.syncing = wasSyncing;
+            }
+          };
+          restoreHooks.push(() => {
+            if (hadOwn && descriptor) {
+              Object.defineProperty(target, methodName, descriptor);
+            } else {
+              delete target[methodName];
+            }
+          });
         };
-        const hadOwnCommitmentHook = Object.prototype.hasOwnProperty.call(multisigWithHook, 'getOnChainCommitment');
-        const originalCommitmentDesc = hadOwnCommitmentHook
-          ? Object.getOwnPropertyDescriptor(multisigWithHook, 'getOnChainCommitment')
-          : undefined;
-        const originalCommitmentRead = phase && multisigWithHook.getOnChainCommitment;
-        const wrappedCommitmentRead =
-          phase && typeof originalCommitmentRead === 'function'
-            ? async (...args: unknown[]) => {
-                const wasSyncing = phase.syncing;
-                phase.syncing = true;
-                try {
-                  return await originalCommitmentRead.apply(multisigWithHook, args);
-                } catch (error) {
-                  if (isWasmTrap(error) || isPipelineKillLink(error)) throw error;
-                  const failed = new ProposalChainSyncError(error);
-                  annotateCrash(failed, { proposalStep: 'chain_sync' });
-                  throw failed;
-                } finally {
-                  phase.syncing = wasSyncing;
-                }
-              }
-            : undefined;
-        if (wrappedCommitmentRead) {
-          multisigWithHook.getOnChainCommitment = wrappedCommitmentRead;
-        }
+        wrapNodeHook('getOnChainCommitment');
+        wrapNodeHook('syncChain');
         try {
           // As in runSync: a Guardian-sourced sync that changed the local copy is an adoption.
           const before = localAccountCommitment(this.multisig);
@@ -2449,13 +2453,7 @@ export class MultisigService {
           const after = localAccountCommitment(this.multisig);
           return after !== null && after !== before;
         } finally {
-          if (wrappedCommitmentRead) {
-            if (hadOwnCommitmentHook && originalCommitmentDesc) {
-              Object.defineProperty(multisigWithHook, 'getOnChainCommitment', originalCommitmentDesc);
-            } else {
-              delete multisigWithHook.getOnChainCommitment;
-            }
-          }
+          for (const restore of restoreHooks) restore();
           onHeld?.(monotonicNowMs() - heldFrom);
         }
       },

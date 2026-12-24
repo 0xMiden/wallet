@@ -3692,6 +3692,38 @@ describe('MultisigService', () => {
       expect(directSwitchTriggerFor(refusal)).toBe('unreachable');
     });
 
+    it('wraps syncChain node RPC failures inside adoptGuardianStateOnce and restores the method', async () => {
+      const nodeError = new Error('syncChain timed out');
+      const phase: ProposalSyncPhase = { syncing: false, abandoned: false };
+      let syncingDuringSyncChain: boolean | undefined;
+      const multisig = makeMultisig({
+        syncChain: jest.fn(async () => {
+          syncingDuringSyncChain = phase.syncing;
+          throw nodeError;
+        }),
+        syncState: jest.fn(async function (this: { syncChain: () => Promise<unknown> }) {
+          expect(phase.syncing).toBe(false);
+          return this.syncChain();
+        })
+      });
+      const service = new MultisigService(multisig as never, {} as never, 'https://old');
+      guardianConfig.getPubkey.mockResolvedValueOnce({ commitment: NEW_GUARDIAN_COMMITMENT, pubkey: 'new-pubkey' });
+
+      const thrown = await service.createSwitchGuardianProposal('https://new', phase).catch(error => error);
+      expect(thrown).toBeInstanceOf(ProposalChainSyncError);
+      expect(isProposalChainSyncError(thrown)).toBe(true);
+      expect((thrown as ProposalChainSyncError).cause).toBe(nodeError);
+      expect(snapshotCrashDiagnostics(thrown)).toMatchObject({ proposalStep: 'chain_sync' });
+      expect(syncingDuringSyncChain).toBe(true);
+      expect(phase.syncing).toBe(false);
+      expect(multisig.createSwitchGuardianProposal).not.toHaveBeenCalled();
+
+      const syncChain = (multisig as { syncChain?: () => Promise<unknown> }).syncChain;
+      expect(syncChain).toBeDefined();
+      const afterError = await syncChain!().catch(error => error);
+      expect(afterError).toBe(nodeError);
+    });
+
     it('does not mask a new guardian key-fetch rejection with an outgoing guardian sync failure', async () => {
       const newGuardianRefusal = Object.assign(new Error('Forbidden'), { status: 403 });
       const outgoingError = Object.assign(new Error('Bad Gateway'), { status: 502 });
