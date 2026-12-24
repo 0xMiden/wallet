@@ -1092,15 +1092,15 @@
   },
   "earnMetricTotalEarned": {
     "message": "Total des revenus perçus",
-    "englishSource": "Total Earned"
+    "englishSource": "Total earned"
   },
   "earnMetricDailyAvg": {
     "message": "Moyenne quotidienne",
-    "englishSource": "Daily Avg"
+    "englishSource": "Daily avg"
   },
   "earnMetricTimeActive": {
     "message": "Durée d'activité",
-    "englishSource": "Time Active"
+    "englishSource": "Time active"
   },
   "earnMetricStarted": {
     "message": "Lancé",
@@ -1148,7 +1148,7 @@
   },
   "earnWithdrawAmount": {
     "message": "Montant du retrait",
-    "englishSource": "Withdraw Amount"
+    "englishSource": "Withdraw amount"
   },
   "earnWithdrawalLabel": {
     "message": "Retrait",
@@ -1224,7 +1224,7 @@
   },
   "earnDepositAmountTitle": {
     "message": "Montant du dépôt",
-    "englishSource": "Deposit Amount"
+    "englishSource": "Deposit amount"
   },
   "earnOpenPosition": {
     "message": "Position ouverte",
@@ -1354,11 +1354,11 @@
   },
   "earnTotalDeposited": {
     "message": "Total des dépôts",
-    "englishSource": "Total Deposited"
+    "englishSource": "Total deposited"
   },
   "earnEstimatedRewards": {
     "message": "Récompenses estimées",
-    "englishSource": "Estimated Rewards"
+    "englishSource": "Estimated rewards"
   },
   "earnPositionsTitle": {
     "message": "Mes positions",
@@ -1403,11 +1403,11 @@
   },
   "earnDepositAmountLabel": {
     "message": "Montant du dépôt",
-    "englishSource": "Deposit Amount"
+    "englishSource": "Deposit amount"
   },
   "earnSeeAll": {
     "message": "Tout afficher",
-    "englishSource": "See All"
+    "englishSource": "See all"
   },
   "earnNoActivePositionsTitle": {
     "message": "Aucune position ouverte",
@@ -1423,7 +1423,7 @@
   },
   "earnVaultsTitle": {
     "message": "Coffres-forts disponibles",
-    "englishSource": "Available Vaults"
+    "englishSource": "Available vaults"
   },
   "earnApyLabel": {
     "message": "APY",
@@ -1458,7 +1458,7 @@
   },
   "earnCurrentPositionsTitle": {
     "message": "Positions actuelles",
-    "englishSource": "Current Positions"
+    "englishSource": "Current positions"
   },
   "advanced": {
     "message": "Avancé",
@@ -1474,7 +1474,7 @@
   },
   "createAccount": {
     "message": "Créer un compte",
-    "englishSource": "Create Account"
+    "englishSource": "Create account"
   },
   "me": {
     "message": "Moi",
@@ -1600,7 +1600,7 @@
   },
   "badgeFirstDeposit": {
     "message": "Premier dépôt",
-    "englishSource": "First Deposit"
+    "englishSource": "First deposit"
   },
   "badgeFirstDepositDescription": {
     "message": "Ajoutez des fonds et attendez de pouvoir les dépenser.",
@@ -1608,7 +1608,7 @@
   },
   "badgeFirstReceive": {
     "message": "Première réception",
-    "englishSource": "First Receive"
+    "englishSource": "First receive"
   },
   "badgeFirstReceiveDescription": {
     "message": "Acceptez et réclamez un transfert vers ce compte.",
@@ -1616,7 +1616,7 @@
   },
   "badgeFirstSend": {
     "message": "Premier envoi",
-    "englishSource": "First Send"
+    "englishSource": "First send"
   },
   "badgeFirstSendDescription": {
     "message": "Confirmez un transfert Miden sortant.",
@@ -1624,7 +1624,7 @@
   },
   "badgeFirstSwap": {
     "message": "Premier échange",
-    "englishSource": "First Swap"
+    "englishSource": "First swap"
   },
   "badgeFirstSwapDescription": {
     "message": "Effectuez un échange et recevez des fonds disponibles.",
@@ -1632,7 +1632,7 @@
   },
   "badgeRecoveryChecked": {
     "message": "Récupération vérifiée",
-    "englishSource": "Recovery Checked"
+    "englishSource": "Recovery checked"
   },
   "badgeRecoveryCheckedDescription": {
     "message": "Vérifiez la sauvegarde de récupération de ce compte.",
@@ -1640,7 +1640,7 @@
   },
   "badgeMiniappExplorer": {
     "message": "Explorateur de mini-apps",
-    "englishSource": "Miniapp Explorer"
+    "englishSource": "Miniapp explorer"
   },
   "badgeMiniappExplorerDescription": {
     "message": "Terminez une activité dans une mini-app prise en charge.",
@@ -1678,11 +1678,11 @@
   },
   "cardColor": {
     "message": "Couleur de la carte",
-    "englishSource": "Card Color"
+    "englishSource": "Card color"
   },
   "cardDesign": {
     "message": "Design de la carte",
-    "englishSource": "Card Design"
+    "englishSource": "Card design"
   },
   "cardDesignBlank": {
     "message": "Unie",
@@ -2033,7 +2033,7 @@
   },
   "resetExtension": {
     "message": "Réinitialiser l'extension",
-    "englishSource": "Reset Extension"
+    "englishSource": "Reset extension"
   },
   "resetExtensionConfirmation": {
     "message": "Êtes-vous sûr de vouloir réinitialiser le Bread ?\nCela entraînera la suppression de toutes vos données.",
@@ -2061,7 +2061,7 @@
   },
   "editAccountName": {
     "message": "Modifier le nom du compte",
-    "englishSource": "Edit Account Name"
+    "englishSource": "Edit account name"
   },
   "delegate": {
     "message": "Délégué",
@@ -2105,11 +2105,11 @@
   },
   "fastTransaction": {
     "message": "Vitesse de transaction",
-    "englishSource": "Transaction Speed"
+    "englishSource": "Transaction speed"
   },
   "generatingTransaction": {
     "message": "Génération d'une transaction",
-    "englishSource": "Generating Transaction"
+    "englishSource": "Generating transaction"
   },
   "generatingTransactionDescription": {
     "message": "Cela peut prendre un instant, en fonction du trafic sur le réseau. Vous pouvez fermer cette fenêtre : nous vous avertirons lorsque l'opération sera terminée.",
@@ -2121,11 +2121,11 @@
   },
   "transactionTitleSend": {
     "message": "Envoi d'un paiement",
-    "englishSource": "Sending Payment"
+    "englishSource": "Sending payment"
   },
   "transactionTitleSwap": {
     "message": "Génération d'un swap",
-    "englishSource": "Generating Swap"
+    "englishSource": "Generating swap"
   },
   "transactionStepGuardianApproved": {
     "message": "Guardian approuvé",
@@ -2328,7 +2328,7 @@
   },
   "privateKey": {
     "message": "Clé privée",
-    "englishSource": "Private Key"
+    "englishSource": "Private key"
   },
   "mnemonic": {
     "message": "Mnémonique",
@@ -2448,11 +2448,11 @@
   },
   "revealPrivateKey": {
     "message": "Afficher la clé privée",
-    "englishSource": "Reveal Private Key"
+    "englishSource": "Reveal private key"
   },
   "advancedSettings": {
     "message": "Paramètres avancés",
-    "englishSource": "Advanced Settings"
+    "englishSource": "Advanced settings"
   },
   "resync": {
     "message": "Resynchronisation",
@@ -2492,11 +2492,11 @@
   },
   "privacyPolicy": {
     "message": "Politique de confidentialité",
-    "englishSource": "Privacy Policy"
+    "englishSource": "Privacy policy"
   },
   "termsOfService": {
     "message": "Conditions d'utilisation",
-    "englishSource": "Terms of Service"
+    "englishSource": "Terms of service"
   },
   "support": {
     "message": "Assistance",
@@ -2508,11 +2508,11 @@
   },
   "termsOfUse": {
     "message": "Conditions d'utilisation",
-    "englishSource": "Terms of Use"
+    "englishSource": "Terms of use"
   },
   "recoveryPhrase": {
     "message": "Phrase de récupération",
-    "englishSource": "Recovery Phrase"
+    "englishSource": "Recovery phrase"
   },
   "viewThisInPrivatePlace": {
     "message": "Consultez cette page dans un endroit où vous êtes seul(e)",
@@ -2532,11 +2532,11 @@
   },
   "hideRecoveryPhrase": {
     "message": "Masquer la phrase de récupération",
-    "englishSource": "Hide Recovery Phrase"
+    "englishSource": "Hide recovery phrase"
   },
   "dAppsInteraction": {
     "message": "Interaction entre les DApps",
-    "englishSource": "DApps Interaction"
+    "englishSource": "DApps interaction"
   },
   "none": {
     "message": "Aucun",
@@ -2611,7 +2611,7 @@
   },
   "termsOfUsage": {
     "message": "Conditions d'utilisation",
-    "englishSource": "Terms of Usage"
+    "englishSource": "Terms of usage"
   },
   "file": {
     "message": "Fichier",
@@ -2619,7 +2619,7 @@
   },
   "filePassword": {
     "message": "Mot de passe du fichier",
-    "englishSource": "File Password"
+    "englishSource": "File password"
   },
   "create": {
     "message": "Créer",
@@ -2663,7 +2663,7 @@
   },
   "seedPhrase": {
     "message": "Phrase de récupération",
-    "englishSource": "Recovery Phrase"
+    "englishSource": "Recovery phrase"
   },
   "keepSeedPhraseSecret": {
     "message": "Garde ça pour toi.",
@@ -2778,7 +2778,7 @@
   },
   "delegateProofSettings": {
     "message": "Génération de preuves de délégation",
-    "englishSource": "Delegate Proof Generation"
+    "englishSource": "Delegate proof generation"
   },
   "delegateProofSettingsDescription": {
     "message": "Activé par défaut. Lorsque cette option est activée, le portefeuille envoie les détails des transactions à un service distant afin de générer des preuves. Lorsqu’elle est désactivée, le portefeuille valide les transactions localement sur votre appareil, à l’exception des retraits via le pont et des dépôts « Earn », qui continuent de faire appel à ce service distant. Si le service n’est pas disponible, la validation locale est possible.",
@@ -2873,7 +2873,7 @@
   },
   "addressBook": {
     "message": "Carnet d'adresses",
-    "englishSource": "Address Book"
+    "englishSource": "Address book"
   },
   "paste": {
     "message": "Coller",
@@ -2917,7 +2917,7 @@
   },
   "selectAmount": {
     "message": "Sélectionnez un montant",
-    "englishSource": "Select Amount"
+    "englishSource": "Select amount"
   },
   "enterAmount": {
     "message": "Saisir le montant",
@@ -2963,7 +2963,7 @@
   },
   "reviewDetails": {
     "message": "Détails de l'avis",
-    "englishSource": "Review Details"
+    "englishSource": "Review details"
   },
   "swap": {
     "message": "Échange",
@@ -2979,19 +2979,19 @@
   },
   "reviewSwap": {
     "message": "Échange d'avis",
-    "englishSource": "Review Swap"
+    "englishSource": "Review swap"
   },
   "youPay": {
     "message": "C'est vous qui payez",
-    "englishSource": "You Pay"
+    "englishSource": "You pay"
   },
   "youReceive": {
     "message": "Vous recevez",
-    "englishSource": "You Receive"
+    "englishSource": "You receive"
   },
   "youSend": {
     "message": "Vous envoyez",
-    "englishSource": "You Send"
+    "englishSource": "You send"
   },
   "youAreSending": {
     "message": "Vous envoyez",
@@ -3226,7 +3226,7 @@
   },
   "expirationDate": {
     "message": "Date d'expiration",
-    "englishSource": "Expiration Date"
+    "englishSource": "Expiration date"
   },
   "recallEstimated": {
     "message": "Estimé",
@@ -3277,7 +3277,7 @@
   },
   "addContact": {
     "message": "Ajouter un contact",
-    "englishSource": "Add Contact"
+    "englishSource": "Add contact"
   },
   "contactNamePlaceholder": {
     "message": "Qui est-ce ?",
@@ -3310,7 +3310,7 @@
   },
   "currentContacts": {
     "message": "Contacts actuels",
-    "englishSource": "Current Contacts"
+    "englishSource": "Current contacts"
   },
   "searchContacts": {
     "message": "Rechercher",
@@ -3995,7 +3995,7 @@
   },
   "selectTheDefaultTransactionType": {
     "message": "Sélectionnez le type de transaction par défaut",
-    "englishSource": "Select the Default Transaction Type"
+    "englishSource": "Select the default transaction type"
   },
   "popular": {
     "message": "Populaire",
@@ -4391,7 +4391,7 @@
   },
   "additionalDownloads": {
     "message": "Autres téléchargements",
-    "englishSource": "Additional Downloads"
+    "englishSource": "Additional downloads"
   },
   "600megabytes": {
     "message": "Plus de 600 mégaoctets",
@@ -4399,7 +4399,7 @@
   },
   "transactionSpeed": {
     "message": "Vitesse de transaction",
-    "englishSource": "Transaction Speed"
+    "englishSource": "Transaction speed"
   },
   "transactionSpeedMins": {
     "message": "1 à 10 minutes",
@@ -4407,7 +4407,7 @@
   },
   "maximumPrivacy": {
     "message": "Confidentialité maximale",
-    "englishSource": "Maximum Privacy"
+    "englishSource": "Maximum privacy"
   },
   "vpnLevelPrivacy": {
     "message": "Confidentialité au niveau du VPN",
@@ -4427,11 +4427,11 @@
   },
   "delegateTransactions": {
     "message": "Déléguer\nTransactions",
-    "englishSource": "Delegate\nTransactions"
+    "englishSource": "Delegate\ntransactions"
   },
   "generateTransactionsLocally": {
     "message": "Générer des transactions\nen local",
-    "englishSource": "Generate Transactions\nLocally"
+    "englishSource": "Generate transactions\nlocally"
   },
   "resetRequired": {
     "message": "Réinitialisation du portefeuille requise",
@@ -4463,7 +4463,7 @@
   },
   "biometricUnlockRequired": {
     "message": "Déverrouillage biométrique requis",
-    "englishSource": "Biometric Unlock Required"
+    "englishSource": "Biometric unlock required"
   },
   "biometricUnlockRequiredDescription": {
     "message": "Ce portefeuille utilise exclusivement l'authentification biométrique. Utilisez Face ID, Touch ID ou le code d'accès de votre appareil pour le déverrouiller. Pour accéder à votre portefeuille sur un autre appareil, utilisez votre phrase de récupération de 12 mots.",
@@ -4471,7 +4471,7 @@
   },
   "resetWallet": {
     "message": "Réinitialiser le portefeuille",
-    "englishSource": "Reset Wallet"
+    "englishSource": "Reset wallet"
   },
   "signOut": {
     "message": "Se déconnecter",
@@ -4483,7 +4483,7 @@
   },
   "encryptedWalletFile": {
     "message": "Fichier de portefeuille chiffré",
-    "englishSource": "Encrypted Wallet File"
+    "englishSource": "Encrypted wallet file"
   },
   "guardianBadge": {
     "message": "Guardian",
@@ -4491,7 +4491,7 @@
   },
   "guardianSettings": {
     "message": "Guardian Paramètres",
-    "englishSource": "Guardian Settings"
+    "englishSource": "Guardian settings"
   },
   "currentLabel": {
     "message": "Actuel",
@@ -4499,7 +4499,7 @@
   },
   "newGuardianEndpoint": {
     "message": "Nouveau point de terminaison Guardian",
-    "englishSource": "New Guardian Endpoint"
+    "englishSource": "New Guardian endpoint"
   },
   "guardianEndpointUnchanged": {
     "message": "C’est déjà votre « Guardian » actuel.",
@@ -4567,7 +4567,7 @@
   },
   "signatureSchemeChecking": {
     "message": "Vérification des clés de votre portefeuille…",
-    "englishSource": "Checking your Wallet keys…"
+    "englishSource": "Checking your wallet keys…"
   },
   "signatureSchemeGuardianRequired": {
     "message": "Le changement à la même adresse est disponible pour les comptes Guardian éligibles.",
@@ -5154,15 +5154,19 @@
   },
   "encryptedWalletFileDescription": {
     "message": "Saisissez votre mot de passe pour accéder à votre fichier de portefeuille chiffré.",
-    "englishSource": "Enter your password to access your Encrypted Wallet File."
+    "englishSource": "Enter your password to access your encrypted wallet file."
   },
   "encryptedWalletFileDescriptionHardware": {
     "message": "Déverrouillez à l'aide de votre code d'accès pour accéder à votre fichier de portefeuille crypté.",
-    "englishSource": "Unlock with your passcode to access your Encrypted Wallet File."
+    "englishSource": "Unlock with your passcode to access your encrypted wallet file."
+  },
+  "encryptedWalletFilePasscodeNeeded": {
+    "message": "Vous aurez besoin de votre code d’accès pour continuer.",
+    "englishSource": "You will need your passcode to continue."
   },
   "encryptedWalletFileConfirmation": {
     "message": "Je ne partagerai mon fichier de portefeuille crypté avec personne, pas même avec Bread.",
-    "englishSource": "I will not share my Encrypted Wallet File with anyone, including Bread."
+    "englishSource": "I will not share my encrypted wallet file with anyone, including Bread."
   },
   "encryptedWalletFileGuardianTitle": {
     "message": "L'état du compte $accountNames$ figure dans ce fichier",
@@ -5175,7 +5179,7 @@
   },
   "encryptedWalletFileGuardianDesc": {
     "message": "Le fichier contient votre phrase de récupération et l’état du compte que votre opérateur Guardian conserve habituellement pour vous ; ainsi, toute personne disposant du fichier et de son mot de passe peut consulter ces deux éléments. Il ne contient aucune clé courante : après la restauration, le portefeuille la remplace via votre opérateur Guardian, ou vous pouvez utiliser une paire de clés courantes enregistrée (Paramètres → Clés → Afficher la clé privée). Ce fichier est un instantané : après chaque envoi ou réception, enregistrez-en un nouveau, car un fichier plus ancien ne permet pas de restaurer les opérations effectuées après sa création.",
-    "englishSource": "The file holds your recovery phrase and the account state your Guardian operator otherwise keeps for you, so anyone with the file and its password can read both. It holds no everyday key: after restoring, the wallet replaces it through your Guardian operator, or you can use a saved everyday key pair (Settings → Keys → Reveal Private Key). The file is a snapshot: after you send or receive, save a new one, because an older file cannot restore what happened after it."
+    "englishSource": "The file holds your recovery phrase and the account state your Guardian operator otherwise keeps for you, so anyone with the file and its password can read both. It holds no everyday key: after restoring, the wallet replaces it through your Guardian operator, or you can use a saved everyday key pair (Settings → Keys → Reveal private key). The file is a snapshot: after you send or receive, save a new one, because an older file cannot restore what happened after it."
   },
   "hotKeyRotationImportBusy": {
     "message": "Une rotation est toujours en cours. Attendez qu’elle se termine, puis réessayez.",
@@ -5196,7 +5200,7 @@
   },
   "encryptedWalletFileExcludedDesc": {
     "message": "Guardian Les comptes importés avec des clés privées ne peuvent pas être restaurés à partir d’un fichier de portefeuille, et un portefeuille restauré à partir de ce fichier ne peut pas les ajouter. Ils sont restaurés sous la forme d’un portefeuille distinct, configuré avec l’importation des clés privées ainsi que leurs clés quotidiennes Miden et leurs clés privées EVM. Conservez ces clés en lieu sûr : affichez-les dans Paramètres → Clés → Afficher la clé privée après avoir sélectionné ce compte.",
-    "englishSource": "Guardian accounts imported with private keys cannot be restored from a wallet file, and a wallet restored from this file cannot add them. They are restored as a separate wallet, set up with Import private keys and their Miden everyday and EVM private keys. Keep those keys safe: reveal them in Settings → Keys → Reveal Private Key with that account selected."
+    "englishSource": "Guardian accounts imported with private keys cannot be restored from a wallet file, and a wallet restored from this file cannot add them. They are restored as a separate wallet, set up with Import private keys and their Miden everyday and EVM private keys. Keep those keys safe: reveal them in Settings → Keys → Reveal private key with that account selected."
   },
   "enterPasswordToEncrypt": {
     "message": "Saisissez un mot de passe pour crypter le fichier de votre portefeuille.",
@@ -5263,8 +5267,8 @@
     "englishSource": "New recipient"
   },
   "networkFee": {
-    "message": "Network Fee",
-    "englishSource": "Network Fee"
+    "message": "Network fee",
+    "englishSource": "Network fee"
   },
   "sendFee": {
     "message": "Frais",
@@ -5324,7 +5328,7 @@
   },
   "encryptedWalletFileExportFailedTitle": {
     "message": "Échec de l’exportation",
-    "englishSource": "Export Failed"
+    "englishSource": "Export failed"
   },
   "encryptedWalletFileExportFailedDesc": {
     "message": "Votre fichier de portefeuille n’a pas pu être créé ; rien n’a donc été enregistré. Veuillez réessayer l’exportation.",
@@ -5341,7 +5345,7 @@
   },
   "encryptedWalletFileNotSavedTitle": {
     "message": "Pas encore enregistré",
-    "englishSource": "Not Saved Yet"
+    "englishSource": "Not saved yet"
   },
   "encryptedWalletFileNotSavedDesc": {
     "message": "Le fichier de votre portefeuille est prêt, mais vous avez fermé la feuille de partage avant d’avoir choisi où l’enregistrer.",
@@ -5349,11 +5353,11 @@
   },
   "encryptedWalletFileSaveAgain": {
     "message": "Choisissez où enregistrer",
-    "englishSource": "Choose Where to Save"
+    "englishSource": "Choose where to save"
   },
   "encryptedWalletFileExportedTitle1": {
     "message": "Fichier de portefeuille chiffré",
-    "englishSource": "Encrypted Wallet File"
+    "englishSource": "Encrypted wallet file"
   },
   "encryptedWalletFileExportedTitle2": {
     "message": "Exporté !",
@@ -5373,11 +5377,11 @@
   },
   "saveEncryptedWalletFile": {
     "message": "Enregistrer le fichier de portefeuille chiffré",
-    "englishSource": "Save Encrypted Wallet File"
+    "englishSource": "Save encrypted wallet file"
   },
   "permissionLabel": {
     "message": "Autorisation relative aux données personnelles",
-    "englishSource": "Private Data Permission"
+    "englishSource": "Private data permission"
   },
   "confirmPrivateDataPermissionDescription": {
     "message": "Cela permet au site d’accéder en permanence aux données de votre compte sans avoir à vous le demander à nouveau. Vous pouvez révoquer cette autorisation à tout moment dans Paramètres → DApps autorisées.",
@@ -5405,11 +5409,11 @@
   },
   "privateDataAccessAuto": {
     "message": "Accès aux données privées : automatique",
-    "englishSource": "Private Data Access: Automatic"
+    "englishSource": "Private data access: Automatic"
   },
   "privateDataAccessUponRequest": {
     "message": "Accès aux données à caractère personnel : sur demande",
-    "englishSource": "Private Data Access: Upon Request"
+    "englishSource": "Private data access: Upon request"
   },
   "accessWillBeGranted": {
     "message": "L'accès aux données suivantes sera accordé",
@@ -5421,11 +5425,11 @@
   },
   "transactionCompleted": {
     "message": "Transaction terminée",
-    "englishSource": "Transaction Completed"
+    "englishSource": "Transaction completed"
   },
   "transactionFailed": {
     "message": "Échec de la transaction",
-    "englishSource": "Transaction Failed"
+    "englishSource": "Transaction failed"
   },
   "doNotCloseWindowNavigateHome": {
     "message": "Ne fermez pas cette fenêtre tant que la transaction n'a pas été générée.",
@@ -5453,7 +5457,7 @@
   },
   "paymentSent": {
     "message": "Paiement envoyé !",
-    "englishSource": "Payment Sent!"
+    "englishSource": "Payment sent!"
   },
   "bridgeWithdrawalSuccessful": {
     "message": "Retrait effectué avec succès",
@@ -5485,7 +5489,7 @@
   },
   "swapOrderCreated": {
     "message": "Ordre d'échange créé !",
-    "englishSource": "Swap Order Created!"
+    "englishSource": "Swap order created!"
   },
   "swapReviewHeadline": {
     "message": "Échanger $offer$ contre environ $request$",
@@ -5501,7 +5505,7 @@
   },
   "swapReviewHeadlinePrivate": {
     "message": "Échanger $offer$ en privé contre environ $request$",
-    "englishSource": "Swap Privately $offer$ for about $request$",
+    "englishSource": "Swap privately $offer$ for about $request$",
     "placeholders": {
       "offer": {
         "content": "$1"
@@ -5558,7 +5562,7 @@
   },
   "youreEarning": {
     "message": "Vous gagnez de l'argent !",
-    "englishSource": "You're Earning!"
+    "englishSource": "You're earning!"
   },
   "viewInActivities": {
     "message": "Afficher dans « Activités »",
@@ -5566,7 +5570,7 @@
   },
   "viewDetails": {
     "message": "Voir les détails",
-    "englishSource": "View Details"
+    "englishSource": "View details"
   },
   "chooseRecoveryMethod": {
     "message": "Configurer la récupération de compte",
@@ -5752,7 +5756,7 @@
   },
   "inProgress": {
     "message": "En cours",
-    "englishSource": "In Progress"
+    "englishSource": "In progress"
   },
   "you": {
     "message": "Toi",
@@ -5768,7 +5772,7 @@
   },
   "downloadPrivateNoteData": {
     "message": "Télécharger les données de la Note privée",
-    "englishSource": "Download Private Note Data"
+    "englishSource": "Download private note data"
   },
   "failedToParseSigningPayload": {
     "message": "Échec de l'analyse de la charge utile de signature",
@@ -5953,11 +5957,11 @@
   },
   "signArbitraryPayload": {
     "message": "Faut-il signer la charge utile arbitraire ?",
-    "englishSource": "Sign the Arbitrary payload?"
+    "englishSource": "Sign the arbitrary payload?"
   },
   "signBlindCommitment": {
     "message": "Signer l'engagement « Blind » ?",
-    "englishSource": "Sign the Blind commitment?"
+    "englishSource": "Sign the blind commitment?"
   },
   "signMessageTitle": {
     "message": "Demande de signature d’un message",
@@ -5990,7 +5994,7 @@
   },
   "requestPrivateNotes": {
     "message": "Demande de Notes confidentielles",
-    "englishSource": "Request Private Notes"
+    "englishSource": "Request private notes"
   },
   "requestsPrivateNotes": {
     "message": "Demande des notes confidentielles",
@@ -5998,7 +6002,7 @@
   },
   "confirmSignature": {
     "message": "Confirmer la signature",
-    "englishSource": "Confirm Signature"
+    "englishSource": "Confirm signature"
   },
   "requestsYourSignature": {
     "message": "Demande votre signature",
@@ -6024,7 +6028,7 @@
   },
   "requestAssets": {
     "message": "Demander des ressources",
-    "englishSource": "Request Assets"
+    "englishSource": "Request assets"
   },
   "requestsAssets": {
     "message": "Demande des ressources",
@@ -6032,7 +6036,7 @@
   },
   "requestImportPrivateNote": {
     "message": "Demande d'importation d'une Note confidentielle",
-    "englishSource": "Request Import Private Note"
+    "englishSource": "Request import private note"
   },
   "importPrivateNote": {
     "message": "Importer des fichiers «note » privés",
@@ -6040,7 +6044,7 @@
   },
   "requestConsumableNotes": {
     "message": "Demande de Notes consommables",
-    "englishSource": "Request Consumable Notes"
+    "englishSource": "Request consumable notes"
   },
   "requestsConsumableNotes": {
     "message": "Demande des notes consommables",
@@ -6140,7 +6144,7 @@
   },
   "sendPayment": {
     "message": "Effectuer un paiement",
-    "englishSource": "Send Payment"
+    "englishSource": "Send payment"
   },
   "pendingAssetsCount": {
     "message": "actifs",
@@ -6159,16 +6163,16 @@
     "englishSource": "Get tokens"
   },
   "midenFaucet": {
-    "message": "Miden Faucet",
-    "englishSource": "Miden Faucet"
+    "message": "Miden faucet",
+    "englishSource": "Miden faucet"
   },
   "accountPublicKey": {
     "message": "Clé publique du compte",
-    "englishSource": "Account Public Key"
+    "englishSource": "Account public key"
   },
   "editMidenFaucetId": {
     "message": "Modifier l'identifiant du Faucet Miden",
-    "englishSource": "Edit Miden Faucet ID"
+    "englishSource": "Edit Miden faucet ID"
   },
   "faucetId": {
     "message": "Faucet ID",
@@ -6176,11 +6180,11 @@
   },
   "faucetIdOffered": {
     "message": "Faucet ID offert",
-    "englishSource": "Offered Faucet ID"
+    "englishSource": "Offered faucet ID"
   },
   "faucetIdRequested": {
     "message": "Faucet ID demandé",
-    "englishSource": "Requested Faucet ID"
+    "englishSource": "Requested faucet ID"
   },
   "faucetIds": {
     "message": "Faucet IDs",
@@ -6188,7 +6192,7 @@
   },
   "setNewFaucetId": {
     "message": "Définir un nouvel identifiant de Faucet",
-    "englishSource": "Set new Faucet ID"
+    "englishSource": "Set new faucet ID"
   },
   "setNewFaucetIdDescription": {
     "message": "Saisissez l'identifiant d'un miden : faucet",
@@ -6196,15 +6200,15 @@
   },
   "addAccount": {
     "message": "Ajouter un compte",
-    "englishSource": "Add Account"
+    "englishSource": "Add account"
   },
   "addAccountComingSoon": {
     "message": "Ajouter un compte (à venir)",
-    "englishSource": "Add Account (Coming Soon)"
+    "englishSource": "Add account (coming soon)"
   },
   "faucetIdUpdated": {
     "message": "Faucet Mise à jour de l'identifiant",
-    "englishSource": "Faucet ID Updated"
+    "englishSource": "Faucet ID updated"
   },
   "connectivityNetworkTitle": {
     "message": "Vous semblez être hors ligne",
@@ -6346,7 +6350,7 @@
   },
   "dappBrowser": {
     "message": "Navigateur DApp",
-    "englishSource": "DApp Browser"
+    "englishSource": "DApp browser"
   },
   "go": {
     "message": "Aller",
@@ -6660,11 +6664,11 @@
   },
   "continueWithPassword": {
     "message": "Continuer avec le mot de passe",
-    "englishSource": "Continue with Password"
+    "englishSource": "Continue with password"
   },
   "tryBiometricAgain": {
     "message": "Réessayer la reconnaissance biométrique",
-    "englishSource": "Try Biometric Again"
+    "englishSource": "Try biometric again"
   },
   "fingerprint": {
     "message": "Empreinte digitale",
@@ -6732,7 +6736,7 @@
   },
   "hapticFeedback": {
     "message": "Retour haptique",
-    "englishSource": "Haptic Feedback"
+    "englishSource": "Haptic feedback"
   },
   "noteReceivedTitle": {
     "message": "Vous avez un transfert entrant",
@@ -6785,7 +6789,7 @@
   },
   "faucetRequest": {
     "message": "Faucet Demande",
-    "englishSource": "Faucet Request"
+    "englishSource": "Faucet request"
   },
   "activityGroupsUnavailable": {
     "message": "Groups could not be displayed",
@@ -6796,8 +6800,8 @@
     "englishSource": "Try again or return to List to view your activity."
   },
   "activityReturnToList": {
-    "message": "Return to List",
-    "englishSource": "Return to List"
+    "message": "Return to list",
+    "englishSource": "Return to list"
   },
   "activity": {
     "message": "Activité",
@@ -6813,7 +6817,7 @@
   },
   "permissionUponRequest": {
     "message": "Sur demande",
-    "englishSource": "Upon Request"
+    "englishSource": "Upon request"
   },
   "permissionAutomatic": {
     "message": "Automatique",
@@ -6837,7 +6841,7 @@
   },
   "transferDetails": {
     "message": "Détails du virement",
-    "englishSource": "Transfer Details"
+    "englishSource": "Transfer details"
   },
   "advancedDetails": {
     "message": "Informations détaillées",
@@ -6861,7 +6865,7 @@
   },
   "enterAddress": {
     "message": "Saisir l'adresse",
-    "englishSource": "Enter Address"
+    "englishSource": "Enter address"
   },
   "testnet": {
     "message": "Réseau de test",
@@ -6991,7 +6995,7 @@
   },
   "orderTracking": {
     "message": "Suivi de commande",
-    "englishSource": "Order Tracking"
+    "englishSource": "Order tracking"
   },
   "orderStatus": {
     "message": "Statut",
@@ -7261,7 +7265,7 @@
   },
   "faucetRequestTitle": {
     "message": "Faucet Demande",
-    "englishSource": "Faucet Request"
+    "englishSource": "Faucet request"
   },
   "share": {
     "message": "Partager",
@@ -7387,7 +7391,7 @@
   },
   "confirmDeposit": {
     "message": "Confirmer le versement",
-    "englishSource": "Confirm Deposit"
+    "englishSource": "Confirm deposit"
   },
   "bridgeDepositProcessing": {
     "message": "Confirmation d’un dépôt via un pont",
@@ -7504,7 +7508,7 @@
   },
   "claimAsset": {
     "message": "Réclamer un actif",
-    "englishSource": "Claim Asset"
+    "englishSource": "Claim asset"
   },
   "claimAssetSubmitted": {
     "message": "Réclamation soumise — les fonds se trouvent sur le portefeuille EVM associé.",
@@ -7783,7 +7787,7 @@
   },
   "receivingTx": {
     "message": "Réception Tx",
-    "englishSource": "Receiving Tx"
+    "englishSource": "Receiving tx"
   },
   "preparing": {
     "message": "Établissement de la connexion…",
@@ -7896,7 +7900,7 @@
   },
   "withdrawalStarted": {
     "message": "Retrait lancé !",
-    "englishSource": "Withdrawal Started!"
+    "englishSource": "Withdrawal started!"
   },
   "withdrawalStartedDescription": {
     "message": "Vos fonds sont en cours de transfert vers Miden. Suivez la progression de la transaction dans la rubrique « Activité ».",
@@ -7904,7 +7908,7 @@
   },
   "withdrawalProcessing": {
     "message": "Traitement d’un retrait",
-    "englishSource": "Processing Withdrawal"
+    "englishSource": "Processing withdrawal"
   },
   "withdrawalProcessingDescription": {
     "message": "Signature et soumission de l’intention de retrait sans frais de gaz à Epoch. Cela prend généralement quelques secondes.",
@@ -7912,19 +7916,19 @@
   },
   "withdrawalFailed": {
     "message": "Échec du retrait",
-    "englishSource": "Withdrawal Failed"
+    "englishSource": "Withdrawal failed"
   },
   "transactionComplete": {
     "message": "Transaction terminée !",
-    "englishSource": "Transaction Complete!"
+    "englishSource": "Transaction complete!"
   },
   "totalPaid": {
     "message": "Total payé",
-    "englishSource": "Total Paid"
+    "englishSource": "Total paid"
   },
   "totalConsumed": {
     "message": "Total accepté",
-    "englishSource": "Total Accepted"
+    "englishSource": "Total accepted"
   },
   "notesConsumed": {
     "message": "ID de transfert",
@@ -7935,8 +7939,8 @@
     "englishSource": "Consumed"
   },
   "noteTypeLabel": {
-    "message": "Note Type",
-    "englishSource": "Note Type"
+    "message": "Note type",
+    "englishSource": "Note type"
   },
   "sourceTx": {
     "message": "Identifiant de transaction",
@@ -7944,7 +7948,7 @@
   },
   "developerSettingsTitle": {
     "message": "Paramètres du développeur",
-    "englishSource": "Developer Settings"
+    "englishSource": "Developer settings"
   },
   "developerSettingsWarningTitle": {
     "message": "Pour les utilisateurs avancés",
@@ -8271,7 +8275,7 @@
   },
   "activityAcceptTransfer": {
     "message": "Accepter le transfert",
-    "englishSource": "Accept Transfer"
+    "englishSource": "Accept transfer"
   },
   "activityDateUnavailable": {
     "message": "Date indisponible",
@@ -8315,7 +8319,7 @@
   },
   "acceptAll": {
     "message": "Tout accepter",
-    "englishSource": "Accept All"
+    "englishSource": "Accept all"
   },
   "networkNoticeBody": {
     "message": "Cet environnement est destiné aux tests. Tout ce que vous détenez ici est un jeton de test sans valeur monétaire.",
@@ -8594,7 +8598,7 @@
   },
   "pendingNotesPromptAction": {
     "message": "Voir maintenant",
-    "englishSource": "See Now"
+    "englishSource": "See now"
   },
   "updateNotificationTitle": {
     "message": "Update available",
@@ -8874,7 +8878,7 @@
   },
   "earnTitle": {
     "message": "Vos gains",
-    "englishSource": "Your Earnings"
+    "englishSource": "Your earnings"
   },
   "moreInfoAbout": {
     "message": "Plus d'informations sur $label$",
@@ -9323,7 +9327,7 @@
   },
   "bridgeRankBestPrice": {
     "message": "Meilleur prix",
-    "englishSource": "Best Price"
+    "englishSource": "Best price"
   },
   "bridgeRankBestValue": {
     "message": "Meilleur rapport qualité-prix",
@@ -10624,19 +10628,19 @@
   },
   "epochAwaitingReturn": {
     "message": "En attente de retour",
-    "englishSource": "Awaiting Return"
+    "englishSource": "Awaiting return"
   },
   "epochReadyToClaim": {
     "message": "Prêt à réclamer",
-    "englishSource": "Ready to Claim"
+    "englishSource": "Ready to claim"
   },
   "epochReturningFunds": {
     "message": "Remboursement des fonds",
-    "englishSource": "Returning Funds"
+    "englishSource": "Returning funds"
   },
   "epochFundsReturned": {
     "message": "Fonds restitués",
-    "englishSource": "Funds Returned"
+    "englishSource": "Funds returned"
   },
   "epochReturnWaiting": {
     "message": "Vos fonds restent sur Miden. Vous pourrez les récupérer après le bloc $block$.",
@@ -12291,7 +12295,7 @@
   },
   "transactionTitleRegisterName": {
     "message": "Enregistrement du nom",
-    "englishSource": "Registering Name"
+    "englishSource": "Registering name"
   },
   "historyRegisteredName": {
     "message": "$name$ enregistré",
@@ -12702,7 +12706,7 @@
   },
   "perpsOnboardingContinue": {
     "message": "Commencer",
-    "englishSource": "Start Trading"
+    "englishSource": "Start trading"
   },
   "perpsCloseOnlyTitle": {
     "message": "Mode Fermeture Uniquement",
@@ -12714,11 +12718,11 @@
   },
   "perpsTotalEquity": {
     "message": "Équité totale",
-    "englishSource": "Total Equity"
+    "englishSource": "Total equity"
   },
   "perpsMarginUsed": {
     "message": "Marge utilisée",
-    "englishSource": "Margin Used"
+    "englishSource": "Margin used"
   },
   "perpsWithdrawable": {
     "message": "Retirable",
@@ -12742,15 +12746,15 @@
   },
   "perpsOpenPositions": {
     "message": "Positions ouvertes",
-    "englishSource": "Open Positions"
+    "englishSource": "Open positions"
   },
   "perpsOpenOrders": {
     "message": "Ordres ouverts",
-    "englishSource": "Open Orders"
+    "englishSource": "Open orders"
   },
   "perpsOpenOrdersCount": {
     "message": "$count$ ordres ouverts",
-    "englishSource": "$count$ Open Orders",
+    "englishSource": "$count$ open orders",
     "placeholders": {
       "count": {
         "content": "$1"
@@ -12770,8 +12774,8 @@
     "englishSource": "Could not cancel order"
   },
   "perpsReduceOnlyTag": {
-    "message": "Reduce-Only",
-    "englishSource": "Reduce-Only"
+    "message": "Reduce-only",
+    "englishSource": "Reduce-only"
   },
   "perpsMarkets": {
     "message": "Marchés",
@@ -12828,7 +12832,7 @@
   },
   "perpsSettingsTitle": {
     "message": "Paramètres Perps",
-    "englishSource": "Perps Settings"
+    "englishSource": "Perps settings"
   },
   "perpsSettingsButton": {
     "message": "Paramètres Perps",
@@ -12836,7 +12840,7 @@
   },
   "perpsProModeLabel": {
     "message": "Mode Pro",
-    "englishSource": "Pro Mode"
+    "englishSource": "Pro mode"
   },
   "perpsProModeDescription": {
     "message": "Afficher chandeliers, carnet L2, ordres limit/stop et TIF.",
@@ -12844,11 +12848,11 @@
   },
   "perpsSlippageLabel": {
     "message": "Glissement max par défaut",
-    "englishSource": "Default Max Slippage"
+    "englishSource": "Default max slippage"
   },
   "perpsBuilderFeeLabel": {
     "message": "Frais Builder Wallet",
-    "englishSource": "Wallet Builder Fee"
+    "englishSource": "Wallet builder fee"
   },
   "perpsBuilderFeeValue": {
     "message": "$bps$ bps",
@@ -12861,7 +12865,7 @@
   },
   "perpsRecoveryLinkTitle": {
     "message": "Récupération d'adresses",
-    "englishSource": "Address Recovery"
+    "englishSource": "Address recovery"
   },
   "perpsRecoveryLinkSubtitle": {
     "message": "Scanner les adresses déterministes pour retrouver vos fonds.",
@@ -12869,7 +12873,7 @@
   },
   "perpsTradingAddressTitle": {
     "message": "Adresses de trading",
-    "englishSource": "Trading Addresses"
+    "englishSource": "Trading addresses"
   },
   "perpsSwitchAddressLabel": {
     "message": "Changer d'adresse de trading",
@@ -12877,7 +12881,7 @@
   },
   "perpsDefaultAddressName": {
     "message": "Adresse de trading #$num$",
-    "englishSource": "Trading Address #$num$",
+    "englishSource": "Trading address #$num$",
     "placeholders": {
       "num": {
         "content": "$1"
@@ -12906,7 +12910,7 @@
   },
   "perpsCreateAddress": {
     "message": "Créer une adresse",
-    "englishSource": "Create New Address"
+    "englishSource": "Create new address"
   },
   "perpsCreateAddressCapReached": {
     "message": "5 adresses vides consécutives atteintes. Approvisionnez-en une avant d'en créer.",
@@ -12914,7 +12918,7 @@
   },
   "perpsCreateWarningTitle": {
     "message": "Frais d'activation HyperCore de 1,00 $",
-    "englishSource": "HyperCore $1.00 Activation Fee"
+    "englishSource": "HyperCore $1.00 activation fee"
   },
   "perpsCreateWarningBody": {
     "message": "Une nouvelle adresse garde vos positions dissociées on-chain, mais HyperCore facture 1,00 $ USDC au premier dépôt. Les adresses activées ont 0 $ de frais.",
@@ -13011,7 +13015,7 @@
   },
   "perps24hChange": {
     "message": "Var. 24h",
-    "englishSource": "24h Change"
+    "englishSource": "24h change"
   },
   "perpsFundingRate": {
     "message": "Funding / h",
@@ -13019,7 +13023,7 @@
   },
   "perpsOpenInterest": {
     "message": "Intérêt ouvert",
-    "englishSource": "Open Interest"
+    "englishSource": "Open interest"
   },
   "perpsChartTab": {
     "message": "Graphique",
@@ -13027,7 +13031,7 @@
   },
   "perpsOrderBookTab": {
     "message": "Carnet L2",
-    "englishSource": "Order Book"
+    "englishSource": "Order book"
   },
   "perpsPriceColumn": {
     "message": "Prix",
@@ -13117,12 +13121,12 @@
     "englishSource": "Limit"
   },
   "perpsOrderTypeStopMarket": {
-    "message": "Stop Mkt",
-    "englishSource": "Stop Mkt"
+    "message": "Stop mkt",
+    "englishSource": "Stop mkt"
   },
   "perpsOrderTypeStopLimit": {
-    "message": "Stop Lmt",
-    "englishSource": "Stop Lmt"
+    "message": "Stop lmt",
+    "englishSource": "Stop lmt"
   },
   "perpsMarginCross": {
     "message": "Croisée",
@@ -13178,16 +13182,16 @@
     "englishSource": "ALO"
   },
   "perpsReduceOnlyLabel": {
-    "message": "Reduce-Only",
-    "englishSource": "Reduce-Only"
+    "message": "Reduce-only",
+    "englishSource": "Reduce-only"
   },
   "perpsTpLabel": {
     "message": "Take Profit (optionnel)",
-    "englishSource": "Take Profit (optional)"
+    "englishSource": "Take profit (optional)"
   },
   "perpsSlLabel": {
     "message": "Stop Loss (optionnel)",
-    "englishSource": "Stop Loss (optional)"
+    "englishSource": "Stop loss (optional)"
   },
   "perpsPricePlaceholder": {
     "message": "0.00",
@@ -13319,11 +13323,11 @@
   },
   "perpsSwipeLong": {
     "message": "Glisser pour Long",
-    "englishSource": "Swipe to Long"
+    "englishSource": "Swipe to long"
   },
   "perpsSwipeShort": {
     "message": "Glisser pour Short",
-    "englishSource": "Swipe to Short"
+    "englishSource": "Swipe to short"
   },
   "perpsSwipeSubmitting": {
     "message": "Envoi en cours…",
@@ -13339,7 +13343,7 @@
   },
   "perpsQuickFundTitle": {
     "message": "Alimenter l'adresse",
-    "englishSource": "Fund Trading Address"
+    "englishSource": "Fund trading address"
   },
   "perpsFundingRailNear": {
     "message": "Miden USDCx -> HyperCore (NEAR 1Click)",
@@ -13430,7 +13434,7 @@
   },
   "perpsClosePositionCta": {
     "message": "Fermer",
-    "englishSource": "Close Position"
+    "englishSource": "Close position"
   },
   "perpsReversePositionCta": {
     "message": "Inverser",
@@ -13479,7 +13483,7 @@
   },
   "perpsMarginDrawerTitle": {
     "message": "Ajuster la marge ($coin$)",
-    "englishSource": "Adjust Margin ($coin$)",
+    "englishSource": "Adjust margin ($coin$)",
     "placeholders": {
       "coin": {
         "content": "$1"
@@ -13500,11 +13504,11 @@
   },
   "perpsMarginConfirmCta": {
     "message": "Mettre à jour",
-    "englishSource": "Update Margin"
+    "englishSource": "Update margin"
   },
   "perpsReverseDrawerTitle": {
     "message": "Inverser $coin$",
-    "englishSource": "Reverse $coin$ Position",
+    "englishSource": "Reverse $coin$ position",
     "placeholders": {
       "coin": {
         "content": "$1"
@@ -13551,7 +13555,7 @@
   },
   "perpsShareModalTitle": {
     "message": "Partager le PnL",
-    "englishSource": "Share Position PnL"
+    "englishSource": "Share position PnL"
   },
   "perpsShareShowDollarLabel": {
     "message": "Afficher le montant en $",
@@ -13563,7 +13567,7 @@
   },
   "perpsShareCopyCta": {
     "message": "Copier l'image",
-    "englishSource": "Copy Image"
+    "englishSource": "Copy image"
   },
   "perpsShareCopied": {
     "message": "Image copiée",
@@ -13583,7 +13587,7 @@
   },
   "perpsDepositConfirmCta": {
     "message": "Envoyer le dépôt",
-    "englishSource": "Submit Deposit"
+    "englishSource": "Submit deposit"
   },
   "perpsDepositSubmitted": {
     "message": "Dépôt envoyé",
@@ -13660,7 +13664,7 @@
   },
   "perpsHistoryTitle": {
     "message": "Historique Perps",
-    "englishSource": "Perps History"
+    "englishSource": "Perps history"
   },
   "perpsHistoryTabFills": {
     "message": "Exécutions",
@@ -13702,7 +13706,7 @@
   },
   "perpsRecoveryTitle": {
     "message": "Récupération d'adresses",
-    "englishSource": "Trading Address Recovery"
+    "englishSource": "Trading address recovery"
   },
   "perpsRecoveryDescription": {
     "message": "Scanne les adresses déterministes jusqu'à l'écart limite 5 sur HyperCore.",
@@ -13710,7 +13714,7 @@
   },
   "perpsRecoveryRunScan": {
     "message": "Lancer le scan",
-    "englishSource": "Run Gap-Limit Scan"
+    "englishSource": "Run gap-limit scan"
   },
   "perpsRecoveryScanNext": {
     "message": "Scanner 10 de plus",
@@ -13967,7 +13971,7 @@
   },
   "predictionsCloseOnlyBadge": {
     "message": "Clôture seule",
-    "englishSource": "Close-Only"
+    "englishSource": "Close-only"
   },
   "predictionsCloseOnlyBannerBody": {
     "message": "Les nouveaux dépôts et achats sont désactivés dans votre région. Vous pouvez vendre et retirer vos USDC.",
@@ -14126,7 +14130,7 @@
   },
   "predictionsFundingRailCctp": {
     "message": "Pont USDC Arbitrum",
-    "englishSource": "Arbitrum USDC Bridge"
+    "englishSource": "Arbitrum USDC bridge"
   },
   "predictionsFundingRailLabel": {
     "message": "Canal de transfert",
@@ -15097,7 +15101,7 @@
   },
   "perpsOpenOrdersCountOne": {
     "message": "1 ordre ouvert",
-    "englishSource": "1 Open Order"
+    "englishSource": "1 open order"
   },
   "marketsSearchAllVenues": {
     "message": "Rechercher sur tous les marchés ($count$)",
@@ -15131,7 +15135,7 @@
   },
   "redPacketsClaimCta": {
     "message": "Réclamer le lien",
-    "englishSource": "Claim Link"
+    "englishSource": "Claim link"
   },
   "redPacketsClaimFailed": {
     "message": "Échec de la réclamation de l’Enveloppe Rouge",
@@ -15163,7 +15167,7 @@
   },
   "redPacketsCreateSubmit": {
     "message": "Créer et partager l’Enveloppe Rouge",
-    "englishSource": "Create & Share Red Packet"
+    "englishSource": "Create & share Red Packet"
   },
   "redPacketsCreateTitle": {
     "message": "Nouvelle Enveloppe Rouge",
@@ -15346,7 +15350,7 @@
   },
   "redPacketsReclaimLockedUntil": {
     "message": "Verrouillé jusqu’au bloc #$block$ (~$duration$)",
-    "englishSource": "Locked until Block #$block$ (~$duration$)",
+    "englishSource": "Locked until block #$block$ (~$duration$)",
     "placeholders": {
       "block": {
         "content": "$1"
@@ -15374,7 +15378,7 @@
   },
   "redPacketsSealedGiftFallback": {
     "message": "Cadeau Miden Scellé",
-    "englishSource": "Sealed Miden Gift"
+    "englishSource": "Sealed Miden gift"
   },
   "redPacketsSealedOnboardingHint": {
     "message": "Créez ou importez un portefeuille pour ouvrir votre cadeau — il reste en attente ici.",
@@ -15426,7 +15430,7 @@
   },
   "redPacketsSendIMessageLink": {
     "message": "Envoyer le lien dans Messages",
-    "englishSource": "Send Link in Messages"
+    "englishSource": "Send link in Messages"
   },
   "redPacketsIMessageCardReady": {
     "message": "Carte prête. Dans Messages, ouvrez une conversation, touchez +, puis Bread Red Packet. Choisissez le cadeau à ajouter au brouillon.",
@@ -15446,7 +15450,7 @@
   },
   "redPacketsShareCopy": {
     "message": "Copier le lien",
-    "englishSource": "Copy Link"
+    "englishSource": "Copy link"
   },
   "redPacketsShareFailed": {
     "message": "Impossible d’ouvrir la cible de partage",
@@ -15466,7 +15470,7 @@
   },
   "redPacketsShareQr": {
     "message": "Code QR",
-    "englishSource": "QR Code"
+    "englishSource": "QR code"
   },
   "redPacketsShareSignal": {
     "message": "Signal",
@@ -15506,11 +15510,11 @@
   },
   "redPacketsSplitEqual": {
     "message": "Partage égal",
-    "englishSource": "Equal Split"
+    "englishSource": "Equal split"
   },
   "redPacketsSplitLucky": {
     "message": "Aléatoire porte-bonheur",
-    "englishSource": "Lucky Random"
+    "englishSource": "Lucky random"
   },
   "redPacketsSplitModeLabel": {
     "message": "Répartition du montant",
@@ -15526,7 +15530,7 @@
   },
   "redPacketsTapToUnwrap": {
     "message": "Appuyez pour ouvrir l’enveloppe",
-    "englishSource": "Tap to Unwrap Envelope"
+    "englishSource": "Tap to unwrap envelope"
   },
   "redPacketsTitle": {
     "message": "Enveloppes Rouges",
@@ -15542,7 +15546,7 @@
   },
   "redPacketsUnwrappedBadge": {
     "message": "Enveloppe ouverte",
-    "englishSource": "Envelope Unwrapped"
+    "englishSource": "Envelope unwrapped"
   },
   "alertsActionAddMargin": {
     "message": "Ajouter de la marge",
@@ -15550,7 +15554,7 @@
   },
   "alertsActionReview": {
     "message": "Voir les détails",
-    "englishSource": "View Details"
+    "englishSource": "View details"
   },
   "alertsActionTrade": {
     "message": "Trader",
@@ -15558,15 +15562,15 @@
   },
   "alertsActionViewMarket": {
     "message": "Voir le marché",
-    "englishSource": "View Market"
+    "englishSource": "View market"
   },
   "alertsAddRuleCta": {
     "message": "Ajouter une alerte",
-    "englishSource": "Add Alert"
+    "englishSource": "Add alert"
   },
   "alertsBellMutedAria": {
     "message": "Alertes (en sourdine)",
-    "englishSource": "Alerts (Muted)"
+    "englishSource": "Alerts (muted)"
   },
   "alertsBellUnreadAria": {
     "message": "Alertes ($count$ non lues)",
@@ -15579,7 +15583,7 @@
   },
   "alertsBridgeSettlementRuleTitle": {
     "message": "État du règlement du transfert interchaînes",
-    "englishSource": "Bridge Settlement Update"
+    "englishSource": "Bridge settlement update"
   },
   "alertsBurnerWatchDesc": {
     "message": "Surveillez vos positions ouvertes sur les marchés de Perps et de Prédictions lorsque l’application est fermée.",
@@ -15587,11 +15591,11 @@
   },
   "alertsBurnerWatchTitle": {
     "message": "Surveiller les comptes de trading",
-    "englishSource": "Watch Trading Accounts"
+    "englishSource": "Watch trading accounts"
   },
   "alertsCategoriesSectionTitle": {
     "message": "Catégories d’alertes",
-    "englishSource": "Alert Categories"
+    "englishSource": "Alert categories"
   },
   "alertsCategoryPerps": {
     "message": "Perps",
@@ -15619,19 +15623,19 @@
   },
   "alertsCreateCta": {
     "message": "Créer une alerte",
-    "englishSource": "Create Alert"
+    "englishSource": "Create alert"
   },
   "alertsCreateRuleCta": {
     "message": "Créer une alerte",
-    "englishSource": "Create Alert"
+    "englishSource": "Create alert"
   },
   "alertsCrossMarginCloseCta": {
     "message": "Réduire ou clôturer la position",
-    "englishSource": "Reduce or Close Position"
+    "englishSource": "Reduce or close position"
   },
   "alertsCrossMarginDepositCta": {
     "message": "Déposer une garantie",
-    "englishSource": "Deposit Collateral"
+    "englishSource": "Deposit collateral"
   },
   "alertsCrossMarginRescueBody": {
     "message": "Votre position $coin$-USD utilise la marge croisée et partage la garantie de votre compte. Déposez une garantie supplémentaire ou réduisez votre exposition.",
@@ -15644,11 +15648,11 @@
   },
   "alertsCrossMarginRescueNoticeTitle": {
     "message": "Protection de la marge croisée",
-    "englishSource": "Cross-Margin Protection"
+    "englishSource": "Cross-margin protection"
   },
   "alertsCrossMarginRescueTitle": {
     "message": "Renforcer la marge de $coin$-USD",
-    "englishSource": "$coin$-USD Margin Rescue",
+    "englishSource": "$coin$-USD margin rescue",
     "placeholders": {
       "coin": {
         "content": "$1"
@@ -15657,7 +15661,7 @@
   },
   "alertsCrossMarginTpSlCta": {
     "message": "Modifier le Take Profit / Stop Loss",
-    "englishSource": "Edit Take Profit / Stop Loss"
+    "englishSource": "Edit take profit / stop loss"
   },
   "alertsCurrentOddsLabel": {
     "message": "Probabilité actuelle de $side$",
@@ -15723,7 +15727,7 @@
   },
   "alertsEnableOsNotifications": {
     "message": "Activer les notifications",
-    "englishSource": "Enable Notifications"
+    "englishSource": "Enable notifications"
   },
   "alertsExistingForTarget": {
     "message": "Alertes sur cet actif",
@@ -15751,7 +15755,7 @@
   },
   "alertsFocusMuteLabel": {
     "message": "Silence concentration",
-    "englishSource": "Focus Mute"
+    "englishSource": "Focus mute"
   },
   "alertsFocusMutedBannerBody": {
     "message": "Les sons et bannières d’alerte sont en pause.",
@@ -15759,7 +15763,7 @@
   },
   "alertsFocusMutedBannerTitle": {
     "message": "Silence concentration activé",
-    "englishSource": "Focus Mute active"
+    "englishSource": "Focus mute active"
   },
   "alertsFocusOff": {
     "message": "Désactivé",
@@ -15808,7 +15812,7 @@
   },
   "alertsMasterToggleTitle": {
     "message": "Activer les alertes",
-    "englishSource": "Enable Alerts"
+    "englishSource": "Enable alerts"
   },
   "alertsMismatchBody": {
     "message": "Cette notification concerne $account$. Changez de compte pour voir tous les détails.",
@@ -15830,11 +15834,11 @@
   },
   "alertsModePctMove": {
     "message": "Variation sur 24 h (%)",
-    "englishSource": "24h % Move"
+    "englishSource": "24h % move"
   },
   "alertsModePriceTarget": {
     "message": "Objectif de prix",
-    "englishSource": "Price Target"
+    "englishSource": "Price target"
   },
   "alertsNoteTagWakeupDesc": {
     "message": "Réveil à la réception de Notes, avec protection de la confidentialité (préfixe de 14 bits).",
@@ -15842,11 +15846,11 @@
   },
   "alertsNoteTagWakeupTitle": {
     "message": "Notification push à la réception d’une Note",
-    "englishSource": "Note Wakeup Push"
+    "englishSource": "Note wakeup push"
   },
   "alertsNoteWakeupRuleTitle": {
     "message": "Réveil à la réception d’une Note",
-    "englishSource": "Incoming Note Wakeup"
+    "englishSource": "Incoming note wakeup"
   },
   "alertsOsPermissionLabel": {
     "message": "Autorisation système",
@@ -15917,7 +15921,7 @@
   },
   "alertsPermissionDeniedTitle": {
     "message": "Notifications système bloquées",
-    "englishSource": "OS Notifications Blocked"
+    "englishSource": "OS notifications blocked"
   },
   "alertsPermissionPrimerBody": {
     "message": "Autorisez les notifications système pour que Bread puisse vous avertir même si l’application est réduite ou l’appareil verrouillé.",
@@ -15933,7 +15937,7 @@
   },
   "alertsPerpsFillsRuleTitle": {
     "message": "Exécutions d’ordres sur les Perps",
-    "englishSource": "Perps Order Fills"
+    "englishSource": "Perps order fills"
   },
   "alertsPickAssetEmpty": {
     "message": "Aucun jeton ni marché correspondant.",
@@ -15945,19 +15949,19 @@
   },
   "alertsPickAssetTitle": {
     "message": "Choisir un actif",
-    "englishSource": "Choose Asset"
+    "englishSource": "Choose asset"
   },
   "alertsPredictionFillsRuleTitle": {
     "message": "Exécutions d’ordres sur les Prédictions",
-    "englishSource": "Prediction Order Fills"
+    "englishSource": "Prediction order fills"
   },
   "alertsPredictionSettlementRuleTitle": {
     "message": "Règlements des prédictions",
-    "englishSource": "Prediction Settlements"
+    "englishSource": "Prediction settlements"
   },
   "alertsPreviewLockscreenBadge": {
     "message": "Aperçu sur l’écran verrouillé",
-    "englishSource": "Lockscreen Preview"
+    "englishSource": "Lockscreen preview"
   },
   "alertsPreviewRedactedBody": {
     "message": "Ouvrez Bread pour consulter les détails en toute confidentialité.",
@@ -15993,7 +15997,7 @@
   },
   "alertsPrivacyRichTitle": {
     "message": "Aperçu détaillé",
-    "englishSource": "Rich Preview"
+    "englishSource": "Rich preview"
   },
   "alertsPrivacySectionSubtitle": {
     "message": "Choisissez comment afficher les alertes lorsque votre appareil est verrouillé.",
@@ -16001,7 +16005,7 @@
   },
   "alertsPrivacySectionTitle": {
     "message": "Confidentialité sur l’écran verrouillé",
-    "englishSource": "Lockscreen Privacy"
+    "englishSource": "Lockscreen privacy"
   },
   "alertsQuickTitleOdds": {
     "message": "Alerter lorsque $side$ atteint le seuil",
@@ -16014,7 +16018,7 @@
   },
   "alertsQuickTitlePrice": {
     "message": "Alerte de prix pour $asset$",
-    "englishSource": "$asset$ Price Alert",
+    "englishSource": "$asset$ price alert",
     "placeholders": {
       "asset": {
         "content": "$1"
@@ -16027,7 +16031,7 @@
   },
   "alertsQuietAllowUrgentTitle": {
     "message": "Autoriser les alertes urgentes",
-    "englishSource": "Allow Urgent Alerts"
+    "englishSource": "Allow urgent alerts"
   },
   "alertsQuietEndLabel": {
     "message": "Fin",
@@ -16035,7 +16039,7 @@
   },
   "alertsQuietHoursSectionTitle": {
     "message": "Heures de silence",
-    "englishSource": "Quiet Hours"
+    "englishSource": "Quiet hours"
   },
   "alertsQuietHoursToggleDesc": {
     "message": "Coupez les alertes non urgentes pendant les heures programmées.",
@@ -16043,7 +16047,7 @@
   },
   "alertsQuietHoursToggleTitle": {
     "message": "Activer les heures de silence",
-    "englishSource": "Enable Quiet Hours"
+    "englishSource": "Enable quiet hours"
   },
   "alertsQuietStartLabel": {
     "message": "Démarrer",
@@ -16059,7 +16063,7 @@
   },
   "alertsRemotePushSectionTitle": {
     "message": "Relais push en arrière-plan",
-    "englishSource": "Background Push Relay"
+    "englishSource": "Background push relay"
   },
   "alertsRemotePushToggleDesc": {
     "message": "Synchronisez vos règles de prix et recevez des signaux de réveil push chiffrés de bout en bout.",
@@ -16067,7 +16071,7 @@
   },
   "alertsRemotePushToggleTitle": {
     "message": "Activer les notifications push chiffrées de bout en bout",
-    "englishSource": "Enable E2EE Push Notifications"
+    "englishSource": "Enable E2EE push notifications"
   },
   "alertsRemotePushUnavailableDesc": {
     "message": "Le relais push n’est pas configuré pour cette version. Les alertes locales restent actives.",
@@ -16079,7 +16083,7 @@
   },
   "alertsRepeatLabel": {
     "message": "Répéter l’alerte",
-    "englishSource": "Repeat Alert"
+    "englishSource": "Repeat alert"
   },
   "alertsResumeAlerts": {
     "message": "Reprendre",
@@ -16099,7 +16103,7 @@
   },
   "alertsRuleSavedTitle": {
     "message": "Alerte créée",
-    "englishSource": "Alert Created"
+    "englishSource": "Alert created"
   },
   "alertsRulesEmptyDesc": {
     "message": "Fixez des objectifs pour un jeton, un marché de Perps ou un résultat de prédiction.",
@@ -16115,7 +16119,7 @@
   },
   "alertsSendTestCta": {
     "message": "Envoyer une notification de test",
-    "englishSource": "Send Test Notification"
+    "englishSource": "Send test notification"
   },
   "alertsSettingsTitle": {
     "message": "Notifications",
@@ -16155,7 +16159,7 @@
   },
   "alertsSwitchAccount": {
     "message": "Changer de compte",
-    "englishSource": "Switch Account"
+    "englishSource": "Switch account"
   },
   "alertsTabInbox": {
     "message": "Boîte de réception",
@@ -16291,7 +16295,7 @@
   },
   "alertsClearConfirmCta": {
     "message": "Vider la boîte de réception",
-    "englishSource": "Clear Inbox"
+    "englishSource": "Clear inbox"
   },
   "alertsClearConfirmTitle": {
     "message": "Effacer toutes les alertes ?",
@@ -16503,7 +16507,7 @@
   },
   "alertsEnginePredictionsBatchFillTitle": {
     "message": "$count$ ordres de Prédictions exécutés",
-    "englishSource": "$count$ Prediction orders filled",
+    "englishSource": "$count$ prediction orders filled",
     "placeholders": {
       "count": {
         "content": "$1"
@@ -16669,7 +16673,7 @@
   },
   "alertsSaveChangesCta": {
     "message": "Enregistrer les modifications",
-    "englishSource": "Save Changes"
+    "englishSource": "Save changes"
   },
   "alertsTestPushAccepted": {
     "message": "Le fournisseur de notifications push a accepté l’alerte de test.",
@@ -16977,7 +16981,7 @@
   },
   "rewardsQuestCtaBridge": {
     "message": "Déposer / Bridge",
-    "englishSource": "Deposit / Bridge"
+    "englishSource": "Deposit / bridge"
   },
   "rewardsQuestCtaEarn": {
     "message": "Ouvrir Earn",
@@ -16985,11 +16989,11 @@
   },
   "rewardsQuestCtaExplore": {
     "message": "Voir Récompenses",
-    "englishSource": "View Rewards"
+    "englishSource": "View rewards"
   },
   "rewardsQuestCtaName": {
     "message": "Réclamer un nom",
-    "englishSource": "Claim Name"
+    "englishSource": "Claim name"
   },
   "rewardsQuestCtaPerps": {
     "message": "Trader Perps",
@@ -17334,7 +17338,7 @@
   },
   "rewardsRecapTitle": {
     "message": "Récapitulatif Saison $number$",
-    "englishSource": "Season $number$ Recap",
+    "englishSource": "Season $number$ recap",
     "placeholders": {
       "number": {
         "content": "$1"
@@ -17790,7 +17794,7 @@
   },
   "rewardsTierUpTitle": {
     "message": "Palier $tier$ débloqué",
-    "englishSource": "$tier$ Tier Unlocked",
+    "englishSource": "$tier$ tier unlocked",
     "placeholders": {
       "tier": {
         "content": "$1"
@@ -17905,7 +17909,7 @@
   },
   "marketDepositSuccessTitle": {
     "message": "Dépôt terminé !",
-    "englishSource": "Deposit Complete!"
+    "englishSource": "Deposit complete!"
   },
   "marketDepositAvailableDescription": {
     "message": "Vos fonds sont maintenant disponibles sur Hyperliquid.",
@@ -17913,7 +17917,7 @@
   },
   "marketDepositFailedTitle": {
     "message": "Échec du dépôt",
-    "englishSource": "Deposit Failed"
+    "englishSource": "Deposit failed"
   },
   "marketDepositStartNew": {
     "message": "Démarrer un nouveau dépôt",
@@ -18195,11 +18199,11 @@
   },
   "shieldBurnAndRetire": {
     "message": "Rapatrier et retirer",
-    "englishSource": "Burn & Retire"
+    "englishSource": "Burn & retire"
   },
   "shieldBurnSweepButton": {
     "message": "Vider et retirer",
-    "englishSource": "Burn & Sweep"
+    "englishSource": "Burn & sweep"
   },
   "shieldBurnSweepSubtitle": {
     "message": "Rapatrier $site$ ($address$) vers Miden privé",
@@ -18215,7 +18219,7 @@
   },
   "shieldBurnSweepTitle": {
     "message": "Rapatrier vers Miden",
-    "englishSource": "Burn & Sweep to Miden"
+    "englishSource": "Burn & sweep to Miden"
   },
   "shieldBurnerActive": {
     "message": "Actif",
@@ -18223,7 +18227,7 @@
   },
   "shieldBurnerAddressLabel": {
     "message": "Adresse EVM",
-    "englishSource": "EVM Address"
+    "englishSource": "EVM address"
   },
   "shieldBurnerEpochLabel": {
     "message": "Emplacement d'identité",
@@ -18349,7 +18353,7 @@
   },
   "shieldFundFirstButton": {
     "message": "Approvisionner d’abord",
-    "englishSource": "Fund First"
+    "englishSource": "Fund first"
   },
   "shieldFundGaslessNote": {
     "message": "Relais sans gaz activé : les frais EVM sont payés en USDC du burner sans ETH natif.",
@@ -18369,7 +18373,7 @@
   },
   "shieldFundSubmit": {
     "message": "Approvisionner le burner",
-    "englishSource": "Fund Burner"
+    "englishSource": "Fund burner"
   },
   "shieldFundSubmitted": {
     "message": "Approvisionnement envoyé à Miden Transit",
@@ -18425,7 +18429,7 @@
   },
   "shieldModeOneShot": {
     "message": "Usage unique",
-    "englishSource": "One-Shot"
+    "englishSource": "One-shot"
   },
   "shieldModeSticky": {
     "message": "Persistant",
@@ -18496,7 +18500,7 @@
   },
   "shieldRecoveryScanButton": {
     "message": "Lancer l’analyse",
-    "englishSource": "Scan Recovery"
+    "englishSource": "Scan recovery"
   },
   "shieldRecoveryScanFailed": {
     "message": "Impossible d’analyser les emplacements dérivés. Vérifiez la connexion RPC et réessayez.",
@@ -18504,7 +18508,7 @@
   },
   "shieldRecoveryScanMore": {
     "message": "Analyser les $count$ suivants",
-    "englishSource": "Scan Next $count$",
+    "englishSource": "Scan next $count$",
     "placeholders": {
       "count": {
         "content": "$1"
@@ -18541,7 +18545,7 @@
   },
   "shieldRevokeAndFund": {
     "message": "Révoquer et approvisionner",
-    "englishSource": "Revoke & Fund"
+    "englishSource": "Revoke & fund"
   },
   "shieldRotateButton": {
     "message": "Changer",
@@ -18601,7 +18605,7 @@
   },
   "shieldSweepAndRotate": {
     "message": "Vider et changer",
-    "englishSource": "Sweep & Rotate"
+    "englishSource": "Sweep & rotate"
   },
   "shieldSweepIlliquidBlocked": {
     "message": "Transférez les actifs NFT/LP ou confirmez l’archivage avant le retrait.",
@@ -18670,7 +18674,7 @@
   },
   "shieldZonePublicLabel": {
     "message": "Burner public",
-    "englishSource": "Public Burner"
+    "englishSource": "Public burner"
   },
   "shieldZonePublicShort": {
     "message": "Publique",

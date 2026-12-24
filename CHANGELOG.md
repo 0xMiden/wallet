@@ -20,6 +20,8 @@
 - [FEAT][mobile] Swipe down on the Send amount and review pages to close the send and return Home, and move the recipient field, pills and Recent list together when a recipient is picked.
 - [FEAT][mobile] Swipe down on the Deposit page to close it and return Home.
 - [FIX][all] Make screens match: one filter row on Markets, Alerts and Red Packets, plain Markets rows with full token names, dashed empty states, dark token headings, round network tags, grey weekdays in Activity, uncut letters in pills, and Deposit as the one name for bridging in.
+- [CHANGE][all] Write titles, rows and buttons in sentence case, show locked badges in a neutral tag, and ask for the passcode in the unlock sheet when exporting the wallet file.
+- [FEAT][all] Add motion to finished transactions, dismissed Home cards, loading buttons, the watchlist star and the price chart's time ranges.
 - [FEAT][all] Lead the Send Add Contact sheet with the contact's avatar and name, with the full address and a network pill below.
 - [FEAT][all] Remove the token/USD switch beside the Swap amounts; the token picker already names the token and the dollar value stays under the amount.
 - [FEAT][mobile] Add the 25/50/75/Max row to the Swap keyboard for the amount you pay, and keep the row off other fields' keyboards.

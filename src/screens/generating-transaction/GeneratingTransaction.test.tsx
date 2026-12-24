@@ -13,6 +13,7 @@ import {
 } from 'lib/miden/transaction/constants';
 import { GuardianHoldRetryError } from 'lib/miden/transaction/retry-refusal';
 import { GUARDIAN_PENDING_HOLD_SEC } from 'lib/miden/transaction/verdict-rules';
+import { hapticError, hapticSuccess } from 'lib/mobile/haptics';
 import { WalletStatus } from 'lib/shared/types';
 import { reportUserVisibleError } from 'lib/telemetry/user-visible-error';
 import { CommandWorkbench } from 'screens/command/CommandWorkbench';
@@ -26,6 +27,12 @@ jest.mock('lib/telemetry/user-visible-error', () => ({
 }));
 
 let mockFeeCopy = 'worker-fee-copy';
+jest.mock('lib/mobile/haptics', () => ({
+  ...jest.requireActual('lib/mobile/haptics'),
+  hapticSuccess: jest.fn(),
+  hapticError: jest.fn()
+}));
+
 jest.mock('lib/i18n', () => ({
   ...jest.requireActual('lib/i18n'),
   getMessage: (key: string) => (key === 'insufficientFeeAsset' ? mockFeeCopy : key)
@@ -2467,6 +2474,32 @@ describe('user-visible transaction errors', () => {
     expect(reportUserVisibleError).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ['success', ITransactionStatus.Completed, hapticSuccess, hapticError],
+    ['failure', ITransactionStatus.Failed, hapticError, hapticSuccess]
+  ])('taps once for a %s the user watched settle', async (_outcome, status, fired, silent) => {
+    jest.mocked(hapticSuccess).mockClear();
+    jest.mocked(hapticError).mockClear();
+    mockRowState = { row: makeTx({ id: `watched-${status}` }), loaded: true };
+    await renderPage();
+    expect(fired).not.toHaveBeenCalled();
+    mockRowState = { row: makeTx({ id: `watched-${status}`, status }), loaded: true };
+    await renderPage();
+    await renderPage();
+    expect(fired).toHaveBeenCalledTimes(1);
+    expect(silent).not.toHaveBeenCalled();
+  });
+
+  it('does not tap for a transaction opened after it settled', async () => {
+    jest.mocked(hapticSuccess).mockClear();
+    jest.mocked(hapticError).mockClear();
+    mockRowState = { row: undefined, loaded: false };
+    await renderPage();
+    mockRowState = { row: makeTx({ id: 'opened-later', status: ITransactionStatus.Completed }), loaded: true };
+    await renderPage();
+    expect(hapticSuccess).not.toHaveBeenCalled();
+  });
+
   it('reports neither a failure nor a refusal for a refused row it shows as not confirmed (#2060)', async () => {
     await renderPage();
     mockRowState = {
@@ -2480,7 +2513,7 @@ describe('user-visible transaction errors', () => {
       loaded: true
     };
     await renderPage();
-    expect(container.querySelector('h2')?.textContent).toBe('notConfirmed');
+    expect(container.querySelector('h2 > :last-child')?.textContent).toBe('notConfirmed');
     act(() => jest.advanceTimersByTime(2000));
     expect(reportUserVisibleError).not.toHaveBeenCalled();
   });
@@ -2492,7 +2525,7 @@ describe('user-visible transaction errors', () => {
       loaded: true
     };
     await renderPage();
-    expect(container.querySelector('h2')?.textContent).toBe('notConfirmed');
+    expect(container.querySelector('h2 > :last-child')?.textContent).toBe('notConfirmed');
     act(() => jest.advanceTimersByTime(2000));
     expect(reportUserVisibleError).not.toHaveBeenCalled();
   });
@@ -2516,7 +2549,7 @@ describe('user-visible transaction errors', () => {
       loaded: true
     };
     await renderPage();
-    expect(container.querySelector('h2')?.textContent).toBe('transactionFailed');
+    expect(container.querySelector('h2 > :last-child')?.textContent).toBe('transactionFailed');
     act(() => jest.advanceTimersByTime(2000));
     expect(jest.mocked(reportUserVisibleError).mock.calls).toEqual(
       expect.arrayContaining([

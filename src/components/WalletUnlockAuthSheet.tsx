@@ -25,7 +25,8 @@ export interface WalletUnlockAuthSheetProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   title: string;
-  subtitle: string;
+  /** Left out, the title alone says what the passcode is for. */
+  subtitle?: string;
   accent?: FlowAccent;
   submitting?: boolean;
   error?: string | null;
@@ -48,7 +49,7 @@ function isCanceledPasskeyError(err: unknown): boolean {
 }
 
 /**
- * Standard wallet-unlock authentication drawer reusing the Unlock screen's artwork, password
+ * Standard wallet-unlock authentication drawer reusing the Unlock screen's artwork (not on mobile), password
  * field (with visibility toggle), passkey ceremony on eligible extension surfaces, and 6-digit
  * passcode keypad on mobile.
  */
@@ -244,13 +245,14 @@ export const WalletUnlockAuthSheet: FC<WalletUnlockAuthSheetProps> = ({
 
         <div className="flex flex-col gap-4 px-4 pb-6">
           <div className="flex flex-col items-center gap-2 text-center">
-            <img src={unlockArt} alt="" draggable={false} className="h-auto w-36 select-none" />
-            <p className="text-body-sm text-muted">{subtitle}</p>
+            {/* The keypad needs the height on a phone: with the art above it, its last row falls off the screen. */}
+            {!mobile && <img src={unlockArt} alt="" draggable={false} className="h-auto w-36 select-none" />}
+            {subtitle && <p className="text-body-sm text-muted">{subtitle}</p>}
           </div>
 
           {mobile ? (
             <PasscodeEntry
-              subtitle={t('enterYourPasscode')}
+              subtitle={subtitle ? t('enterYourPasscode') : undefined}
               error={displayError}
               errorId={displayErrorId}
               disabled={busy}

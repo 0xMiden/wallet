@@ -1,12 +1,12 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 
 import { cva } from 'class-variance-authority';
-import { motion } from 'framer-motion';
+import { motion, useReducedMotion } from 'framer-motion';
 
 import { IconName } from 'app/icons/v2';
 import { ACCENT_CLASSES, FlowAccent } from 'components/flow/accent';
 import { Loader } from 'components/Loader';
-import { usePreset } from 'lib/animation';
+import { durations, easings, springs, usePreset } from 'lib/animation';
 import { hapticLight } from 'lib/mobile/haptics';
 import { cn } from 'lib/ui/util';
 import { IconOrComponent } from 'utils/icon-or-component';
@@ -53,6 +53,14 @@ export interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElemen
   /** Optional E2E hook, forwarded to the root <button>. Set by specific callers. */
   'data-testid'?: string;
 }
+
+/** The label and the spinner trading places. */
+const handover = {
+  scale: springs.snappy,
+  opacity: { duration: durations.fast, ease: easings.easeOutCubic }
+};
+/** Long enough for `handover` to come to rest. */
+const HANDOVER_MS = durations.normal * 1000;
 
 const buttonVariants = cva(
   [
@@ -117,6 +125,16 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(function 
   ref
 ) {
   const press = usePreset('press');
+  const reduceMotion = useReducedMotion();
+  // The label and the spinner trade places when loading starts or ends. A button that mounts loading shows the
+  // spinner at once, and one at rest holds its content as direct children, so its own layout applies to them.
+  const [settledLoading, setSettledLoading] = useState(Boolean(isLoading));
+  const handingOver = !reduceMotion && settledLoading !== Boolean(isLoading);
+  useEffect(() => {
+    if (settledLoading === Boolean(isLoading)) return;
+    const timer = setTimeout(() => setSettledLoading(Boolean(isLoading)), HANDOVER_MS);
+    return () => clearTimeout(timer);
+  }, [isLoading, settledLoading]);
 
   const content = children ?? (
     <>
@@ -177,16 +195,31 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(function 
       {...motionButtonProps}
       onClick={onClick}
     >
-      {isLoading ? (
+      {isLoading || handingOver ? (
         <>
           {/* The label stays laid out but transparent, so the button holds its width and keeps
               its accessible name (`invisible` would drop it from the accessibility tree). */}
-          <span className={cn('flex items-center justify-center gap-x-2 opacity-0', multiline && 'flex-col gap-y-0.5')}>
+          <motion.span
+            className={cn(
+              'flex items-center justify-center gap-x-2',
+              isLoading && 'opacity-0',
+              multiline && 'flex-col gap-y-0.5'
+            )}
+            initial={handingOver && { opacity: 1, scale: 1 }}
+            animate={isLoading ? { opacity: 0, scale: 0.92 } : { opacity: 1, scale: 1 }}
+            transition={handover}
+          >
             {content}
-          </span>
-          <span aria-hidden="true" className="absolute inset-0 flex items-center justify-center">
+          </motion.span>
+          <motion.span
+            aria-hidden="true"
+            className="absolute inset-0 flex items-center justify-center"
+            initial={handingOver && { opacity: 0, scale: 0.6 }}
+            animate={isLoading ? { opacity: 1, scale: 1 } : { opacity: 0, scale: 0.6 }}
+            transition={handover}
+          >
             <Loader color="currentColor" />
-          </span>
+          </motion.span>
         </>
       ) : (
         content

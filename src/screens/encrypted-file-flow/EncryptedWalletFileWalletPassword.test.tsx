@@ -157,6 +157,28 @@ jest.mock('components/PasscodeEntry', () =>
   })()
 );
 
+// The unlock sheet around the keypad has its own suite; here it is its open state, its error and what it confirms.
+jest.mock('components/WalletUnlockAuthSheet', () => ({
+  WalletUnlockAuthSheet: ({
+    open,
+    submitting,
+    error,
+    errorId,
+    onConfirm
+  }: import('components/WalletUnlockAuthSheet').WalletUnlockAuthSheetProps) => {
+    const { PasscodeEntry } = jest.requireMock<typeof import('components/PasscodeEntry')>('components/PasscodeEntry');
+    return open ? (
+      <PasscodeEntry
+        onSubmit={code => void onConfirm({ credential: code })}
+        error={error}
+        errorId={errorId}
+        disabled={submitting}
+        isSubmitting={submitting}
+      />
+    ) : null;
+  }
+}));
+
 jest.mock('app/icons/v2', () => ({
   Icon: ({ name }: { name: string }) => <span data-testid="icon" data-name={name} />,
   IconName: { Eye: 'Eye', EyeOff: 'EyeOff' }
@@ -473,6 +495,7 @@ describe('EncryptedWalletFileWalletPassword', () => {
     mockUnlock.mockRejectedValue(new Error('pc-fail'));
     await renderComp(makeProps());
     clickConfirm();
+    fireEvent.click(screen.getByTestId('action-button'));
     fireEvent.click(screen.getByTestId('passcode-submit'));
 
     await waitFor(() => expect(screen.getByTestId('passcode-error')).toHaveTextContent('pc-fail'));
@@ -486,25 +509,37 @@ describe('EncryptedWalletFileWalletPassword', () => {
     await renderComp(makeProps({ onGoNext, onPasswordChange }));
 
     expect(screen.queryByTestId('encrypted-file-wallet-password-input')).not.toBeInTheDocument();
-    expect(screen.queryByTestId('action-button')).not.toBeInTheDocument();
-    expect(screen.getByTestId('passcode-entry')).toBeInTheDocument();
+    expect(screen.queryByTestId('passcode-entry')).not.toBeInTheDocument();
 
     clickConfirm();
-    expect(screen.getByTestId('passcode-submit')).toBeEnabled();
-
-    fireEvent.click(screen.getByTestId('passcode-change'));
-    expect(onPasswordChange).toHaveBeenCalledWith('12');
-
+    fireEvent.click(screen.getByTestId('action-button'));
     fireEvent.click(screen.getByTestId('passcode-submit'));
     await waitFor(() => expect(onGoNext).toHaveBeenCalledTimes(1));
+    // The export at the end of the flow reads the passcode from the flow's form.
+    expect(onPasswordChange).toHaveBeenCalledWith('123456');
+    expect(screen.queryByTestId('passcode-entry')).not.toBeInTheDocument();
     expect(mockUnlock).toHaveBeenCalledWith('123456');
   });
 
-  it('disables the passcode numpad until the confirmation is checked', async () => {
+  it('asks for the passcode only once the confirmation is checked', async () => {
     mockIsMobile = true;
     await renderComp(makeProps());
-    expect(screen.getByTestId('passcode-entry')).toHaveAttribute('data-disabled', 'true');
-    expect(screen.getByTestId('passcode-submit')).toBeDisabled();
+    expect(screen.getByTestId('action-button')).toBeDisabled();
+    clickConfirm();
+    expect(screen.getByTestId('action-button')).toBeEnabled();
+  });
+
+  it('closes the passcode sheet on a lockout, so the page can say how long the wait is', async () => {
+    mockIsMobile = true;
+    mockStore[ATTEMPT_KEY] = 3;
+    mockUnlock.mockRejectedValue(new Error('pc-fail'));
+    await renderComp(makeProps());
+    clickConfirm();
+    fireEvent.click(screen.getByTestId('action-button'));
+    fireEvent.click(screen.getByTestId('passcode-submit'));
+    await waitFor(() => expect(screen.queryByTestId('passcode-entry')).not.toBeInTheDocument());
+    expect(noticeBody()).toHaveTextContent('unlockPasswordErrorDelay');
+    expect(screen.getByTestId('action-button')).toBeDisabled();
   });
 
   it('submits on Enter only when confirmed and ignores other keys', async () => {
@@ -695,6 +730,7 @@ describe('EncryptedWalletFileWalletPassword', () => {
       mockUnlock.mockRejectedValueOnce(new Error(privateErrorFixture));
       await renderComp(makeProps());
       clickConfirm();
+      fireEvent.click(screen.getByTestId('action-button'));
       for (const digit of '123456') fireEvent.click(screen.getByRole('button', { name: digit }));
       await act(async () => {
         jest.advanceTimersByTime(150);

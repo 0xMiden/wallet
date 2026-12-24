@@ -1428,7 +1428,7 @@ describe('TokenDetail', () => {
       expect(screen.getByTestId('token-detail-price-change')).toBeInTheDocument();
     });
 
-    it('does not show a previous range under the newly selected timeframe', async () => {
+    it('keeps the previous line dimmed, busy and without prices until the selected timeframe has loaded', async () => {
       const hour = deferred<{ series: KlineSeries; provider: 'binance' }>();
       const now = Date.now();
       const candles = (start: number, end: number) => ({
@@ -1456,11 +1456,16 @@ describe('TokenDetail', () => {
 
       fireEvent.click(screen.getByTestId('token-detail-timeframe-1H'));
       await waitFor(() => expect(mockFetchSourcedKlineSeries).toHaveBeenCalledWith('ETH', '1H', 'binance'));
-      expect(screen.queryByTestId('line-chart')).not.toBeInTheDocument();
-      expect(screen.getByTestId('token-detail-price').querySelector('[data-slot="skeleton"]')).not.toBeNull();
+      const chart = screen.getByTestId('chart-container').parentElement;
+      expect(chart).toHaveClass('opacity-40', 'pointer-events-none');
+      expect(chart).toHaveAttribute('aria-busy', 'true');
+      expect(screen.getByTestId('tt-active-time')).toBeEmptyDOMElement();
 
       await act(async () => hour.resolve(candles(30, 40)));
       await waitFor(() => expect(screen.getByTestId('yaxis')).toHaveAttribute('data-domain', '[29.5,40.5]'));
+      expect(chart).not.toHaveClass('opacity-40');
+      expect(chart).not.toHaveAttribute('aria-busy');
+      expect(screen.getByTestId('tt-active-time')).not.toBeEmptyDOMElement();
     });
 
     it.each([

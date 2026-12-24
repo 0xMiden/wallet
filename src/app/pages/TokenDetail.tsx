@@ -2,6 +2,7 @@ import React, { FC, useEffect, useId, useMemo, useRef, useState } from 'react';
 
 import classNames from 'clsx';
 import { format } from 'date-fns';
+import { useReducedMotion } from 'framer-motion';
 import { useTranslation } from 'react-i18next';
 import { Area, AreaChart, ReferenceLine, Tooltip, YAxis } from 'recharts';
 
@@ -41,6 +42,7 @@ import { TokenAmount, UsdAmount } from 'components/ui/TokenAmount';
 import { UnverifiedTokenSheet } from 'components/UnverifiedTokenSheet';
 import { parseAlertDeepLink } from 'lib/alerts/deep-link';
 import { buildAlertScopeKey, useAlertsStore } from 'lib/alerts/store';
+import { durations } from 'lib/animation';
 import { isSwapEnabled } from 'lib/feature-flags';
 import { formatAmountDisplay } from 'lib/i18n/amount-display';
 import { findMetadataByFaucetId, resolveSpotTokenMetadata } from 'lib/markets/metadata-fallback';
@@ -942,6 +944,9 @@ function priceChange(percentageChange24h: number): { tone: PillTone; label: stri
   return { tone: 'neutral', label: (0).toFixed(1) };
 }
 
+/** The line bending from one range's shape to the next. */
+const LINE_BEND_MS = durations.normal * 1000;
+
 const PriceChart: FC<{
   symbol: string;
   tokenId?: string;
@@ -985,17 +990,34 @@ const PriceChart: FC<{
     [basket, candles, priceInfo.price, symbol]
   );
   const loading = candles === undefined;
-  const hasChartData = chartData.length > 0;
+  const seriesId = symbols.join();
+  // The last line drawn. A tapped range that is still loading keeps it, dimmed, until its own line can move in.
+  const drawn = useRef<{ seriesId: string; timeframe: Timeframe; points: KlinePoint[] } | null>(null);
+  const held = loading && drawn.current?.seriesId === seriesId ? drawn.current : null;
+  const line = held?.points ?? chartData;
+  const hasChartData = line.length > 0;
+  useEffect(() => {
+    if (!loading) drawn.current = chartData.length > 0 ? { seriesId, timeframe, points: chartData } : null;
+  }, [chartData, loading, seriesId, timeframe]);
+  // Only a tapped range bends the line: the first draw and a price refresh are drawn at once.
+  const reduceMotion = useReducedMotion();
+  const [bendTo, setBendTo] = useState<Timeframe | null>(null);
+  const bending = bendTo === timeframe && !loading && !reduceMotion;
+  useEffect(() => {
+    if (!bending) return;
+    const timer = setTimeout(() => setBendTo(null), LINE_BEND_MS + 100);
+    return () => clearTimeout(timer);
+  }, [bending]);
   const visibleSpotAlertTargets = useMemo(() => {
     if (!hasChartData || spotAlertTargets.length === 0) return [];
-    const values = chartData.map(d => d.value);
+    const values = line.map(d => d.value);
     const low = Math.min(...values) * 0.7;
     const high = Math.max(...values) * 1.35;
     return spotAlertTargets.filter(target => target.price >= low && target.price <= high);
-  }, [chartData, hasChartData, spotAlertTargets]);
+  }, [hasChartData, line, spotAlertTargets]);
   const yDomain: [number, number] | undefined = hasChartData
     ? (() => {
-        const values = chartData.map(d => d.value);
+        const values = line.map(d => d.value);
         for (const target of visibleSpotAlertTargets) {
           values.push(target.price);
         }
@@ -1042,8 +1064,15 @@ const PriceChart: FC<{
           </div>
         </>
       )}
-      <div className={hideHeader ? 'h-32' : 'mt-4 h-28'}>
-        {loading ? (
+      <div
+        className={classNames(
+          hideHeader ? 'h-32' : 'mt-4 h-28',
+          'transition-opacity duration-180 motion-reduce:transition-none',
+          held && 'pointer-events-none opacity-40'
+        )}
+        aria-busy={loading || undefined}
+      >
+        {loading && !held ? (
           <Skeleton className="h-full w-full rounded-2xl" />
         ) : !hasChartData ? (
           <div
@@ -1055,7 +1084,7 @@ const PriceChart: FC<{
           </div>
         ) : (
           <ChartContainer config={CHART_CONFIG} className="h-full w-full aspect-auto">
-            <AreaChart data={chartData}>
+            <AreaChart data={line}>
               <defs>
                 {/* The line's own colour fading to nothing: an area, not a second colour. */}
                 <linearGradient id="token-price-fill" x1="0" y1="0" x2="0" y2="1">
@@ -1066,7 +1095,8 @@ const PriceChart: FC<{
               <YAxis domain={yDomain} hide />
               <Tooltip
                 content={({ active, payload }) => {
-                  if (!active || !payload?.[0]) return null;
+                  // A dimmed line is the range before: its prices are not read out as the new one's.
+                  if (held || !active || !payload?.[0]) return null;
                   const point = payload[0].payload;
                   return (
                     <div className="rounded-xl bg-ink px-2 py-1 text-xs text-page">
@@ -1089,7 +1119,9 @@ const PriceChart: FC<{
                 strokeWidth={2}
                 fill="url(#token-price-fill)"
                 dot={false}
-                isAnimationActive={false}
+                isAnimationActive={bending}
+                animationDuration={LINE_BEND_MS}
+                animationEasing="ease-in-out"
                 activeDot={{ r: 4, stroke: CHART_STROKE, fill: 'var(--ds-page)', strokeWidth: 2 }}
               />
               {visibleSpotAlertTargets.map(target => (
@@ -1111,7 +1143,10 @@ const PriceChart: FC<{
       <SegmentedControl
         items={TIMEFRAME_ITEMS}
         value={timeframe}
-        onChange={setTimeframe}
+        onChange={next => {
+          setBendTo(next);
+          setTimeframe(next);
+        }}
         size={marketsStyle ? 'lg' : 'md'}
         bubble={marketsStyle ? 'tint' : 'solid'}
         layout="fill"

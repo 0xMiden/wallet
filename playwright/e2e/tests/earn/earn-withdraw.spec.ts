@@ -344,7 +344,7 @@ function defineEarnWithdrawSuite(axis: AccountAxis): void {
           }
         );
         await survivorPage.bringToFront();
-        await expect(survivorPage.getByRole('heading', { name: 'Processing Withdrawal', exact: true })).toBeVisible({
+        await expect(survivorPage.getByRole('heading', { name: 'Processing withdrawal', exact: true })).toBeVisible({
           timeout: 30_000
         });
         expect(await survivorPage.evaluate(() => document.visibilityState)).toBe('visible');

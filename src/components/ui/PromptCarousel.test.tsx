@@ -393,6 +393,48 @@ describe('PromptCarousel', () => {
     });
   });
 
+  describe('a dismissed card', () => {
+    const Cards = ({ ids, onDismiss }: { ids: string[]; onDismiss: (id: string) => void }) => {
+      const [shown, setShown] = React.useState(ids);
+      return (
+        <PromptCarousel>
+          {shown.map(id => (
+            <PromptCard
+              key={id}
+              title={id}
+              body={id}
+              onDismiss={() => {
+                onDismiss(id);
+                setShown(current => current.filter(other => other !== id));
+              }}
+            />
+          ))}
+        </PromptCarousel>
+      );
+    };
+    const dismissFirst = () => fireEvent.click(screen.getAllByRole('button', { name: 'promptCardDismiss' })[0]!);
+
+    it('is dismissed at once, and stays inert in its place until it has left', () => {
+      const onDismiss = jest.fn();
+      render(<Cards ids={['one']} onDismiss={onDismiss} />);
+      dismissFirst();
+      expect(onDismiss).toHaveBeenCalledTimes(1);
+      expect(screen.getAllByText('one')[0]!.closest('[inert]')).not.toBeNull();
+      act(() => jest.advanceTimersByTime(600));
+      expect(screen.queryByText('one')).not.toBeInTheDocument();
+    });
+
+    it('brings the next card in, then places it first without moving it again', () => {
+      render(<Cards ids={['one', 'two']} onDismiss={jest.fn()} />);
+      clearTrackCalls();
+      dismissFirst();
+      expect(screen.getAllByText('two')[0]!.closest('[inert]')).toBeNull();
+      act(() => jest.advanceTimersByTime(600));
+      expect(screen.queryByText('one')).not.toBeInTheDocument();
+      expect(mockTrackX.jump).toHaveBeenLastCalledWith(-0);
+    });
+  });
+
   it('shows dots only once there is a second slide to page to', () => {
     const { rerender } = render(
       <PromptCarousel>

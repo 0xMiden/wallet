@@ -1091,15 +1091,15 @@
   },
   "earnMetricTotalEarned": {
     "message": "総獲得額",
-    "englishSource": "Total Earned"
+    "englishSource": "Total earned"
   },
   "earnMetricDailyAvg": {
     "message": "1日平均",
-    "englishSource": "Daily Avg"
+    "englishSource": "Daily avg"
   },
   "earnMetricTimeActive": {
     "message": "アクティブ時間",
-    "englishSource": "Time Active"
+    "englishSource": "Time active"
   },
   "earnMetricStarted": {
     "message": "開始しました",
@@ -1147,7 +1147,7 @@
   },
   "earnWithdrawAmount": {
     "message": "出金金額",
-    "englishSource": "Withdraw Amount"
+    "englishSource": "Withdraw amount"
   },
   "earnWithdrawalLabel": {
     "message": "出金",
@@ -1223,7 +1223,7 @@
   },
   "earnDepositAmountTitle": {
     "message": "預入金額",
-    "englishSource": "Deposit Amount"
+    "englishSource": "Deposit amount"
   },
   "earnOpenPosition": {
     "message": "ポジションを開く",
@@ -1353,11 +1353,11 @@
   },
   "earnTotalDeposited": {
     "message": "預入総額",
-    "englishSource": "Total Deposited"
+    "englishSource": "Total deposited"
   },
   "earnEstimatedRewards": {
     "message": "予想報酬",
-    "englishSource": "Estimated Rewards"
+    "englishSource": "Estimated rewards"
   },
   "earnPositionsTitle": {
     "message": "マイポジション",
@@ -1402,11 +1402,11 @@
   },
   "earnDepositAmountLabel": {
     "message": "預入金額",
-    "englishSource": "Deposit Amount"
+    "englishSource": "Deposit amount"
   },
   "earnSeeAll": {
     "message": "すべて表示",
-    "englishSource": "See All"
+    "englishSource": "See all"
   },
   "earnNoActivePositionsTitle": {
     "message": "アクティブなポジションはありません",
@@ -1422,7 +1422,7 @@
   },
   "earnVaultsTitle": {
     "message": "利用可能な金庫",
-    "englishSource": "Available Vaults"
+    "englishSource": "Available vaults"
   },
   "earnApyLabel": {
     "message": "APY",
@@ -1457,7 +1457,7 @@
   },
   "earnCurrentPositionsTitle": {
     "message": "現在のポジション",
-    "englishSource": "Current Positions"
+    "englishSource": "Current positions"
   },
   "advanced": {
     "message": "上級",
@@ -1473,7 +1473,7 @@
   },
   "createAccount": {
     "message": "アカウントを作成する",
-    "englishSource": "Create Account"
+    "englishSource": "Create account"
   },
   "me": {
     "message": "自分",
@@ -1599,7 +1599,7 @@
   },
   "badgeFirstDeposit": {
     "message": "初めての入金",
-    "englishSource": "First Deposit"
+    "englishSource": "First deposit"
   },
   "badgeFirstDepositDescription": {
     "message": "資金を追加し、使用可能になるまで待ちましょう。",
@@ -1607,7 +1607,7 @@
   },
   "badgeFirstReceive": {
     "message": "初めての受け取り",
-    "englishSource": "First Receive"
+    "englishSource": "First receive"
   },
   "badgeFirstReceiveDescription": {
     "message": "このアカウントへの送金を承認し、受け取りましょう。",
@@ -1615,7 +1615,7 @@
   },
   "badgeFirstSend": {
     "message": "初めての送金",
-    "englishSource": "First Send"
+    "englishSource": "First send"
   },
   "badgeFirstSendDescription": {
     "message": "Midenの送金を確定しましょう。",
@@ -1623,7 +1623,7 @@
   },
   "badgeFirstSwap": {
     "message": "初めてのスワップ",
-    "englishSource": "First Swap"
+    "englishSource": "First swap"
   },
   "badgeFirstSwapDescription": {
     "message": "スワップを完了し、使用可能な資金を受け取りましょう。",
@@ -1631,7 +1631,7 @@
   },
   "badgeRecoveryChecked": {
     "message": "復元を確認済み",
-    "englishSource": "Recovery Checked"
+    "englishSource": "Recovery checked"
   },
   "badgeRecoveryCheckedDescription": {
     "message": "このアカウントの復元用バックアップを確認しましょう。",
@@ -1639,7 +1639,7 @@
   },
   "badgeMiniappExplorer": {
     "message": "ミニアプリ探検家",
-    "englishSource": "Miniapp Explorer"
+    "englishSource": "Miniapp explorer"
   },
   "badgeMiniappExplorerDescription": {
     "message": "対応するミニアプリの体験を完了しましょう。",
@@ -1677,11 +1677,11 @@
   },
   "cardColor": {
     "message": "カードの色",
-    "englishSource": "Card Color"
+    "englishSource": "Card color"
   },
   "cardDesign": {
     "message": "カードのデザイン",
-    "englishSource": "Card Design"
+    "englishSource": "Card design"
   },
   "cardDesignBlank": {
     "message": "無地",
@@ -2032,7 +2032,7 @@
   },
   "resetExtension": {
     "message": "拡張機能のリセット",
-    "englishSource": "Reset Extension"
+    "englishSource": "Reset extension"
   },
   "resetExtensionConfirmation": {
     "message": "「Bread」をリセットしてもよろしいですか？\nこれにより、すべてのデータが削除されます。",
@@ -2060,7 +2060,7 @@
   },
   "editAccountName": {
     "message": "アカウント名の編集",
-    "englishSource": "Edit Account Name"
+    "englishSource": "Edit account name"
   },
   "delegate": {
     "message": "委任者",
@@ -2104,11 +2104,11 @@
   },
   "fastTransaction": {
     "message": "取引速度",
-    "englishSource": "Transaction Speed"
+    "englishSource": "Transaction speed"
   },
   "generatingTransaction": {
     "message": "トランザクションの生成",
-    "englishSource": "Generating Transaction"
+    "englishSource": "Generating transaction"
   },
   "generatingTransactionDescription": {
     "message": "ネットワークの混雑状況によっては、少し時間がかかる場合があります。この画面を閉じていただいて構いません。完了次第、お知らせいたします。",
@@ -2120,11 +2120,11 @@
   },
   "transactionTitleSend": {
     "message": "支払いの送金",
-    "englishSource": "Sending Payment"
+    "englishSource": "Sending payment"
   },
   "transactionTitleSwap": {
     "message": "スワップの生成",
-    "englishSource": "Generating Swap"
+    "englishSource": "Generating swap"
   },
   "transactionStepGuardianApproved": {
     "message": "Guardian 承認済み",
@@ -2327,7 +2327,7 @@
   },
   "privateKey": {
     "message": "秘密鍵",
-    "englishSource": "Private Key"
+    "englishSource": "Private key"
   },
   "mnemonic": {
     "message": "ニーモニック",
@@ -2447,11 +2447,11 @@
   },
   "revealPrivateKey": {
     "message": "秘密鍵を表示する",
-    "englishSource": "Reveal Private Key"
+    "englishSource": "Reveal private key"
   },
   "advancedSettings": {
     "message": "詳細設定",
-    "englishSource": "Advanced Settings"
+    "englishSource": "Advanced settings"
   },
   "resync": {
     "message": "再同期",
@@ -2491,11 +2491,11 @@
   },
   "privacyPolicy": {
     "message": "プライバシーポリシー",
-    "englishSource": "Privacy Policy"
+    "englishSource": "Privacy policy"
   },
   "termsOfService": {
     "message": "利用規約",
-    "englishSource": "Terms of Service"
+    "englishSource": "Terms of service"
   },
   "support": {
     "message": "サポート",
@@ -2507,11 +2507,11 @@
   },
   "termsOfUse": {
     "message": "利用規約",
-    "englishSource": "Terms of Use"
+    "englishSource": "Terms of use"
   },
   "recoveryPhrase": {
     "message": "リカバリーフレーズ",
-    "englishSource": "Recovery Phrase"
+    "englishSource": "Recovery phrase"
   },
   "viewThisInPrivatePlace": {
     "message": "人目につかない場所でこれを見る",
@@ -2531,11 +2531,11 @@
   },
   "hideRecoveryPhrase": {
     "message": "復元フレーズを非表示にする",
-    "englishSource": "Hide Recovery Phrase"
+    "englishSource": "Hide recovery phrase"
   },
   "dAppsInteraction": {
     "message": "DApps間の連携",
-    "englishSource": "DApps Interaction"
+    "englishSource": "DApps interaction"
   },
   "none": {
     "message": "なし",
@@ -2610,7 +2610,7 @@
   },
   "termsOfUsage": {
     "message": "利用規約",
-    "englishSource": "Terms of Usage"
+    "englishSource": "Terms of usage"
   },
   "file": {
     "message": "ファイル",
@@ -2618,7 +2618,7 @@
   },
   "filePassword": {
     "message": "ファイルのパスワード",
-    "englishSource": "File Password"
+    "englishSource": "File password"
   },
   "create": {
     "message": "作成",
@@ -2662,7 +2662,7 @@
   },
   "seedPhrase": {
     "message": "リカバリーフレーズ",
-    "englishSource": "Recovery Phrase"
+    "englishSource": "Recovery phrase"
   },
   "keepSeedPhraseSecret": {
     "message": "内緒にしておいてください。",
@@ -2777,7 +2777,7 @@
   },
   "delegateProofSettings": {
     "message": "デリゲート・プルーフの生成",
-    "englishSource": "Delegate Proof Generation"
+    "englishSource": "Delegate proof generation"
   },
   "delegateProofSettingsDescription": {
     "message": "デフォルトではオンになっています。オンになっている場合、ウォレットは取引の詳細をリモートサービスに送信してプルーフを生成します。オフになっている場合、ウォレットはデバイス上でローカルに取引のプルーフを生成しますが、ブリッジによる出金および「Earn」への入金については、引き続きリモートサービスを利用します。サービスが利用できない場合でも、ローカルでのプルーフ生成が可能です。",
@@ -2872,7 +2872,7 @@
   },
   "addressBook": {
     "message": "アドレス帳",
-    "englishSource": "Address Book"
+    "englishSource": "Address book"
   },
   "paste": {
     "message": "貼り付け",
@@ -2916,7 +2916,7 @@
   },
   "selectAmount": {
     "message": "金額を選択してください",
-    "englishSource": "Select Amount"
+    "englishSource": "Select amount"
   },
   "enterAmount": {
     "message": "金額を入力",
@@ -2962,7 +2962,7 @@
   },
   "reviewDetails": {
     "message": "レビューの詳細",
-    "englishSource": "Review Details"
+    "englishSource": "Review details"
   },
   "swap": {
     "message": "スワップ",
@@ -2978,19 +2978,19 @@
   },
   "reviewSwap": {
     "message": "レビューの交換",
-    "englishSource": "Review Swap"
+    "englishSource": "Review swap"
   },
   "youPay": {
     "message": "お支払いください",
-    "englishSource": "You Pay"
+    "englishSource": "You pay"
   },
   "youReceive": {
     "message": "受け取るもの",
-    "englishSource": "You Receive"
+    "englishSource": "You receive"
   },
   "youSend": {
     "message": "送信",
-    "englishSource": "You Send"
+    "englishSource": "You send"
   },
   "youAreSending": {
     "message": "送信中",
@@ -3225,7 +3225,7 @@
   },
   "expirationDate": {
     "message": "有効期限",
-    "englishSource": "Expiration Date"
+    "englishSource": "Expiration date"
   },
   "recallEstimated": {
     "message": "推定",
@@ -3276,7 +3276,7 @@
   },
   "addContact": {
     "message": "連絡先を追加",
-    "englishSource": "Add Contact"
+    "englishSource": "Add contact"
   },
   "contactNamePlaceholder": {
     "message": "この人は誰ですか？",
@@ -3309,7 +3309,7 @@
   },
   "currentContacts": {
     "message": "現在の連絡先",
-    "englishSource": "Current Contacts"
+    "englishSource": "Current contacts"
   },
   "searchContacts": {
     "message": "検索",
@@ -3994,7 +3994,7 @@
   },
   "selectTheDefaultTransactionType": {
     "message": "「デフォルトの取引タイプ」を選択してください",
-    "englishSource": "Select the Default Transaction Type"
+    "englishSource": "Select the default transaction type"
   },
   "popular": {
     "message": "人気",
@@ -4390,7 +4390,7 @@
   },
   "additionalDownloads": {
     "message": "その他のダウンロード",
-    "englishSource": "Additional Downloads"
+    "englishSource": "Additional downloads"
   },
   "600megabytes": {
     "message": "600メガバイト以上",
@@ -4398,7 +4398,7 @@
   },
   "transactionSpeed": {
     "message": "取引速度",
-    "englishSource": "Transaction Speed"
+    "englishSource": "Transaction speed"
   },
   "transactionSpeedMins": {
     "message": "1～10分",
@@ -4406,7 +4406,7 @@
   },
   "maximumPrivacy": {
     "message": "最大限のプライバシー",
-    "englishSource": "Maximum Privacy"
+    "englishSource": "Maximum privacy"
   },
   "vpnLevelPrivacy": {
     "message": "VPNレベルのプライバシー",
@@ -4426,11 +4426,11 @@
   },
   "delegateTransactions": {
     "message": "デリゲート\nトランザクション",
-    "englishSource": "Delegate\nTransactions"
+    "englishSource": "Delegate\ntransactions"
   },
   "generateTransactionsLocally": {
     "message": "トランザクションを生成する\nローカルで",
-    "englishSource": "Generate Transactions\nLocally"
+    "englishSource": "Generate transactions\nlocally"
   },
   "resetRequired": {
     "message": "ウォレットのリセットが必要です",
@@ -4462,7 +4462,7 @@
   },
   "biometricUnlockRequired": {
     "message": "生体認証によるロック解除が必要です",
-    "englishSource": "Biometric Unlock Required"
+    "englishSource": "Biometric unlock required"
   },
   "biometricUnlockRequiredDescription": {
     "message": "このウォレットは生体認証のみを使用します。ロックを解除するには、Face ID、Touch ID、またはデバイスのパスコードを使用してください。別のデバイスでウォレットにアクセスするには、12語のリカバリーフレーズを使用してください。",
@@ -4470,7 +4470,7 @@
   },
   "resetWallet": {
     "message": "ウォレットをリセットする",
-    "englishSource": "Reset Wallet"
+    "englishSource": "Reset wallet"
   },
   "signOut": {
     "message": "ログアウト",
@@ -4482,7 +4482,7 @@
   },
   "encryptedWalletFile": {
     "message": "暗号化されたウォレットファイル",
-    "englishSource": "Encrypted Wallet File"
+    "englishSource": "Encrypted wallet file"
   },
   "guardianBadge": {
     "message": "Guardian",
@@ -4490,7 +4490,7 @@
   },
   "guardianSettings": {
     "message": "Guardian 設定",
-    "englishSource": "Guardian Settings"
+    "englishSource": "Guardian settings"
   },
   "currentLabel": {
     "message": "現在",
@@ -4498,7 +4498,7 @@
   },
   "newGuardianEndpoint": {
     "message": "新しいGuardianエンドポイント",
-    "englishSource": "New Guardian Endpoint"
+    "englishSource": "New Guardian endpoint"
   },
   "guardianEndpointUnchanged": {
     "message": "それはすでに現在のGuardianです。",
@@ -4566,7 +4566,7 @@
   },
   "signatureSchemeChecking": {
     "message": "ウォレットの鍵を確認中…",
-    "englishSource": "Checking your Wallet keys…"
+    "englishSource": "Checking your wallet keys…"
   },
   "signatureSchemeGuardianRequired": {
     "message": "同一アドレスでの切り替えは、対象となるGuardianアカウントで利用可能です。",
@@ -5153,15 +5153,19 @@
   },
   "encryptedWalletFileDescription": {
     "message": "暗号化されたウォレットファイルにアクセスするには、パスワードを入力してください。",
-    "englishSource": "Enter your password to access your Encrypted Wallet File."
+    "englishSource": "Enter your password to access your encrypted wallet file."
   },
   "encryptedWalletFileDescriptionHardware": {
     "message": "パスコードを入力してロックを解除し、暗号化されたウォレットファイルにアクセスしてください。",
-    "englishSource": "Unlock with your passcode to access your Encrypted Wallet File."
+    "englishSource": "Unlock with your passcode to access your encrypted wallet file."
+  },
+  "encryptedWalletFilePasscodeNeeded": {
+    "message": "続行するにはパスコードが必要です。",
+    "englishSource": "You will need your passcode to continue."
   },
   "encryptedWalletFileConfirmation": {
     "message": "私は、Breadを含め、誰に対しても自分の暗号化されたウォレットファイルを共有することはありません。",
-    "englishSource": "I will not share my Encrypted Wallet File with anyone, including Bread."
+    "englishSource": "I will not share my encrypted wallet file with anyone, including Bread."
   },
   "encryptedWalletFileGuardianTitle": {
     "message": "$accountNames$のアカウント状態はこのファイルに記載されています",
@@ -5174,7 +5178,7 @@
   },
   "encryptedWalletFileGuardianDesc": {
     "message": "このファイルには、リカバリーフレーズと、Guardianオペレーターが通常管理しているアカウントの状態が保存されているため、ファイルとそのパスワードを所持する者なら誰でも両方を閲覧できます。日常的に使用する鍵は含まれていません。復元後、ウォレットはGuardianオペレーターを通じて鍵を再発行します。あるいは、保存済みの日常用鍵ペアを使用することも可能です（設定 → 鍵 → 秘密鍵を表示）。 このファイルはスナップショットです。送受信を行った後は、新しいファイルを保存してください。古いファイルでは、その後に発生した事象を復元することはできません。",
-    "englishSource": "The file holds your recovery phrase and the account state your Guardian operator otherwise keeps for you, so anyone with the file and its password can read both. It holds no everyday key: after restoring, the wallet replaces it through your Guardian operator, or you can use a saved everyday key pair (Settings → Keys → Reveal Private Key). The file is a snapshot: after you send or receive, save a new one, because an older file cannot restore what happened after it."
+    "englishSource": "The file holds your recovery phrase and the account state your Guardian operator otherwise keeps for you, so anyone with the file and its password can read both. It holds no everyday key: after restoring, the wallet replaces it through your Guardian operator, or you can use a saved everyday key pair (Settings → Keys → Reveal private key). The file is a snapshot: after you send or receive, save a new one, because an older file cannot restore what happened after it."
   },
   "hotKeyRotationImportBusy": {
     "message": "ローテーションがまだ実行中です。完了するまで待ってから、再度お試しください。",
@@ -5195,7 +5199,7 @@
   },
   "encryptedWalletFileExcludedDesc": {
     "message": "Guardian 秘密鍵でインポートされたアカウントは、ウォレットファイルから復元することはできません。また、このファイルから復元されたウォレットには、それらを追加することもできません。これらは独立したウォレットとして復元され、「秘密鍵のインポート」機能を使用して、Midenの日常用秘密鍵およびEVM秘密鍵が設定されます。これらの鍵は安全に保管してください。表示するには、そのアカウントを選択した状態で、「設定」→「鍵」→「秘密鍵を表示」を選択してください。",
-    "englishSource": "Guardian accounts imported with private keys cannot be restored from a wallet file, and a wallet restored from this file cannot add them. They are restored as a separate wallet, set up with Import private keys and their Miden everyday and EVM private keys. Keep those keys safe: reveal them in Settings → Keys → Reveal Private Key with that account selected."
+    "englishSource": "Guardian accounts imported with private keys cannot be restored from a wallet file, and a wallet restored from this file cannot add them. They are restored as a separate wallet, set up with Import private keys and their Miden everyday and EVM private keys. Keep those keys safe: reveal them in Settings → Keys → Reveal private key with that account selected."
   },
   "enterPasswordToEncrypt": {
     "message": "ウォレットファイルを暗号化するには、パスワードを入力してください。",
@@ -5262,8 +5266,8 @@
     "englishSource": "New recipient"
   },
   "networkFee": {
-    "message": "Network Fee",
-    "englishSource": "Network Fee"
+    "message": "Network fee",
+    "englishSource": "Network fee"
   },
   "sendFee": {
     "message": "手数料",
@@ -5323,7 +5327,7 @@
   },
   "encryptedWalletFileExportFailedTitle": {
     "message": "エクスポートに失敗しました",
-    "englishSource": "Export Failed"
+    "englishSource": "Export failed"
   },
   "encryptedWalletFileExportFailedDesc": {
     "message": "ウォレットファイルを作成できなかったため、何も保存されませんでした。再度エクスポートをお試しください。",
@@ -5340,7 +5344,7 @@
   },
   "encryptedWalletFileNotSavedTitle": {
     "message": "まだ保存されていません",
-    "englishSource": "Not Saved Yet"
+    "englishSource": "Not saved yet"
   },
   "encryptedWalletFileNotSavedDesc": {
     "message": "ウォレットファイルの準備は完了していますが、保存先を選択する前に共有シートを閉じてしまいました。",
@@ -5348,11 +5352,11 @@
   },
   "encryptedWalletFileSaveAgain": {
     "message": "保存先を選択してください",
-    "englishSource": "Choose Where to Save"
+    "englishSource": "Choose where to save"
   },
   "encryptedWalletFileExportedTitle1": {
     "message": "暗号化されたウォレットファイル",
-    "englishSource": "Encrypted Wallet File"
+    "englishSource": "Encrypted wallet file"
   },
   "encryptedWalletFileExportedTitle2": {
     "message": "エクスポートされました！",
@@ -5372,11 +5376,11 @@
   },
   "saveEncryptedWalletFile": {
     "message": "暗号化されたウォレットファイルを保存する",
-    "englishSource": "Save Encrypted Wallet File"
+    "englishSource": "Save encrypted wallet file"
   },
   "permissionLabel": {
     "message": "個人データの権限",
-    "englishSource": "Private Data Permission"
+    "englishSource": "Private data permission"
   },
   "confirmPrivateDataPermissionDescription": {
     "message": "これにより、サイトは再度許可を求めることなく、継続的にお客様のアカウントデータにアクセスできるようになります。この権限は、「設定」→「承認済みDApps」からいつでも取り消すことができます。",
@@ -5404,11 +5408,11 @@
   },
   "privateDataAccessAuto": {
     "message": "個人データへのアクセス：自動",
-    "englishSource": "Private Data Access: Automatic"
+    "englishSource": "Private data access: Automatic"
   },
   "privateDataAccessUponRequest": {
     "message": "個人データへのアクセス：ご請求に応じて",
-    "englishSource": "Private Data Access: Upon Request"
+    "englishSource": "Private data access: Upon request"
   },
   "accessWillBeGranted": {
     "message": "以下のデータへのアクセス権限が付与されます",
@@ -5420,11 +5424,11 @@
   },
   "transactionCompleted": {
     "message": "取引完了",
-    "englishSource": "Transaction Completed"
+    "englishSource": "Transaction completed"
   },
   "transactionFailed": {
     "message": "取引に失敗しました",
-    "englishSource": "Transaction Failed"
+    "englishSource": "Transaction failed"
   },
   "doNotCloseWindowNavigateHome": {
     "message": "トランザクションが生成されるまで、このウィンドウを閉じないでください",
@@ -5452,7 +5456,7 @@
   },
   "paymentSent": {
     "message": "お支払いが完了しました！",
-    "englishSource": "Payment Sent!"
+    "englishSource": "Payment sent!"
   },
   "bridgeWithdrawalSuccessful": {
     "message": "出金に成功しました",
@@ -5484,7 +5488,7 @@
   },
   "swapOrderCreated": {
     "message": "スワップ注文が作成されました！",
-    "englishSource": "Swap Order Created!"
+    "englishSource": "Swap order created!"
   },
   "swapReviewHeadline": {
     "message": "$offer$ を約 $request$ にスワップ",
@@ -5500,7 +5504,7 @@
   },
   "swapReviewHeadlinePrivate": {
     "message": "$offer$ を約 $request$ に非公開でスワップ",
-    "englishSource": "Swap Privately $offer$ for about $request$",
+    "englishSource": "Swap privately $offer$ for about $request$",
     "placeholders": {
       "offer": {
         "content": "$1"
@@ -5557,7 +5561,7 @@
   },
   "youreEarning": {
     "message": "収入が増えています！",
-    "englishSource": "You're Earning!"
+    "englishSource": "You're earning!"
   },
   "viewInActivities": {
     "message": "「アクティビティ」で表示",
@@ -5565,7 +5569,7 @@
   },
   "viewDetails": {
     "message": "詳細を見る",
-    "englishSource": "View Details"
+    "englishSource": "View details"
   },
   "chooseRecoveryMethod": {
     "message": "アカウントの復旧設定",
@@ -5751,7 +5755,7 @@
   },
   "inProgress": {
     "message": "進行中",
-    "englishSource": "In Progress"
+    "englishSource": "In progress"
   },
   "you": {
     "message": "あなた",
@@ -5767,7 +5771,7 @@
   },
   "downloadPrivateNoteData": {
     "message": "Noteの非公開データをダウンロード",
-    "englishSource": "Download Private Note Data"
+    "englishSource": "Download private note data"
   },
   "failedToParseSigningPayload": {
     "message": "署名ペイロードの解析に失敗しました",
@@ -5948,11 +5952,11 @@
   },
   "signArbitraryPayload": {
     "message": "「任意のペイロード」に署名しますか？",
-    "englishSource": "Sign the Arbitrary payload?"
+    "englishSource": "Sign the arbitrary payload?"
   },
   "signBlindCommitment": {
     "message": "「ブラインド・コミットメント」に署名しますか？",
-    "englishSource": "Sign the Blind commitment?"
+    "englishSource": "Sign the blind commitment?"
   },
   "signMessageTitle": {
     "message": "メッセージ署名リクエスト",
@@ -5985,7 +5989,7 @@
   },
   "requestPrivateNotes": {
     "message": "Notesへの非公開リクエスト",
-    "englishSource": "Request Private Notes"
+    "englishSource": "Request private notes"
   },
   "requestsPrivateNotes": {
     "message": "notes のプライベートリクエスト",
@@ -5993,7 +5997,7 @@
   },
   "confirmSignature": {
     "message": "署名の確認",
-    "englishSource": "Confirm Signature"
+    "englishSource": "Confirm signature"
   },
   "requestsYourSignature": {
     "message": "署名をお願いします",
@@ -6019,7 +6023,7 @@
   },
   "requestAssets": {
     "message": "アセットのリクエスト",
-    "englishSource": "Request Assets"
+    "englishSource": "Request assets"
   },
   "requestsAssets": {
     "message": "アセットをリクエストします",
@@ -6027,7 +6031,7 @@
   },
   "requestImportPrivateNote": {
     "message": "Note のインポートをリクエスト",
-    "englishSource": "Request Import Private Note"
+    "englishSource": "Request import private note"
   },
   "importPrivateNote": {
     "message": "note をプライベートでインポートする",
@@ -6035,7 +6039,7 @@
   },
   "requestConsumableNotes": {
     "message": "消耗品の請求 Notes",
-    "englishSource": "Request Consumable Notes"
+    "englishSource": "Request consumable notes"
   },
   "requestsConsumableNotes": {
     "message": "消耗品の注文 notes",
@@ -6135,7 +6139,7 @@
   },
   "sendPayment": {
     "message": "支払いを行う",
-    "englishSource": "Send Payment"
+    "englishSource": "Send payment"
   },
   "pendingAssetsCount": {
     "message": "資産",
@@ -6154,16 +6158,16 @@
     "englishSource": "Get tokens"
   },
   "midenFaucet": {
-    "message": "Miden Faucet",
-    "englishSource": "Miden Faucet"
+    "message": "Miden faucet",
+    "englishSource": "Miden faucet"
   },
   "accountPublicKey": {
     "message": "アカウントの公開鍵",
-    "englishSource": "Account Public Key"
+    "englishSource": "Account public key"
   },
   "editMidenFaucetId": {
     "message": "MidenのFaucet IDを編集",
-    "englishSource": "Edit Miden Faucet ID"
+    "englishSource": "Edit Miden faucet ID"
   },
   "faucetId": {
     "message": "Faucet ID",
@@ -6171,11 +6175,11 @@
   },
   "faucetIdOffered": {
     "message": "提供する Faucet ID",
-    "englishSource": "Offered Faucet ID"
+    "englishSource": "Offered faucet ID"
   },
   "faucetIdRequested": {
     "message": "要求する Faucet ID",
-    "englishSource": "Requested Faucet ID"
+    "englishSource": "Requested faucet ID"
   },
   "faucetIds": {
     "message": "Faucet IDs",
@@ -6183,7 +6187,7 @@
   },
   "setNewFaucetId": {
     "message": "FaucetのIDを新規に設定する",
-    "englishSource": "Set new Faucet ID"
+    "englishSource": "Set new faucet ID"
   },
   "setNewFaucetIdDescription": {
     "message": "ミデンのIDを入力してください faucet",
@@ -6191,15 +6195,15 @@
   },
   "addAccount": {
     "message": "アカウントを追加",
-    "englishSource": "Add Account"
+    "englishSource": "Add account"
   },
   "addAccountComingSoon": {
     "message": "アカウントを追加（近日公開予定）",
-    "englishSource": "Add Account (Coming Soon)"
+    "englishSource": "Add account (coming soon)"
   },
   "faucetIdUpdated": {
     "message": "Faucet IDが更新されました",
-    "englishSource": "Faucet ID Updated"
+    "englishSource": "Faucet ID updated"
   },
   "connectivityNetworkTitle": {
     "message": "オフラインのようです",
@@ -6341,7 +6345,7 @@
   },
   "dappBrowser": {
     "message": "DAppブラウザ",
-    "englishSource": "DApp Browser"
+    "englishSource": "DApp browser"
   },
   "go": {
     "message": "Go",
@@ -6655,11 +6659,11 @@
   },
   "continueWithPassword": {
     "message": "パスワードを入力して続行",
-    "englishSource": "Continue with Password"
+    "englishSource": "Continue with password"
   },
   "tryBiometricAgain": {
     "message": "生体認証をもう一度試してみてください",
-    "englishSource": "Try Biometric Again"
+    "englishSource": "Try biometric again"
   },
   "fingerprint": {
     "message": "指紋",
@@ -6727,7 +6731,7 @@
   },
   "hapticFeedback": {
     "message": "ハプティックフィードバック",
-    "englishSource": "Haptic Feedback"
+    "englishSource": "Haptic feedback"
   },
   "noteReceivedTitle": {
     "message": "送金が届いています",
@@ -6780,7 +6784,7 @@
   },
   "faucetRequest": {
     "message": "Faucet リクエスト",
-    "englishSource": "Faucet Request"
+    "englishSource": "Faucet request"
   },
   "activityGroupsUnavailable": {
     "message": "Groups could not be displayed",
@@ -6791,8 +6795,8 @@
     "englishSource": "Try again or return to List to view your activity."
   },
   "activityReturnToList": {
-    "message": "Return to List",
-    "englishSource": "Return to List"
+    "message": "Return to list",
+    "englishSource": "Return to list"
   },
   "activity": {
     "message": "アクティビティ",
@@ -6808,7 +6812,7 @@
   },
   "permissionUponRequest": {
     "message": "ご要望に応じて",
-    "englishSource": "Upon Request"
+    "englishSource": "Upon request"
   },
   "permissionAutomatic": {
     "message": "自動",
@@ -6832,7 +6836,7 @@
   },
   "transferDetails": {
     "message": "移籍の詳細",
-    "englishSource": "Transfer Details"
+    "englishSource": "Transfer details"
   },
   "advancedDetails": {
     "message": "詳細情報",
@@ -6856,7 +6860,7 @@
   },
   "enterAddress": {
     "message": "住所を入力してください",
-    "englishSource": "Enter Address"
+    "englishSource": "Enter address"
   },
   "testnet": {
     "message": "テストネット",
@@ -6986,7 +6990,7 @@
   },
   "orderTracking": {
     "message": "注文状況の確認",
-    "englishSource": "Order Tracking"
+    "englishSource": "Order tracking"
   },
   "orderStatus": {
     "message": "ステータス",
@@ -7256,7 +7260,7 @@
   },
   "faucetRequestTitle": {
     "message": "Faucet リクエスト",
-    "englishSource": "Faucet Request"
+    "englishSource": "Faucet request"
   },
   "share": {
     "message": "シェア",
@@ -7382,7 +7386,7 @@
   },
   "confirmDeposit": {
     "message": "入金確認",
-    "englishSource": "Confirm Deposit"
+    "englishSource": "Confirm deposit"
   },
   "bridgeDepositProcessing": {
     "message": "ブリッジへの預入確認",
@@ -7499,7 +7503,7 @@
   },
   "claimAsset": {
     "message": "資産の請求",
-    "englishSource": "Claim Asset"
+    "englishSource": "Claim asset"
   },
   "claimAssetSubmitted": {
     "message": "請求が送信されました — 資金は接続されたEVMウォレットにあります。",
@@ -7778,7 +7782,7 @@
   },
   "receivingTx": {
     "message": "受信 Tx",
-    "englishSource": "Receiving Tx"
+    "englishSource": "Receiving tx"
   },
   "preparing": {
     "message": "接続の準備中…",
@@ -7891,7 +7895,7 @@
   },
   "withdrawalStarted": {
     "message": "出金が開始されました！",
-    "englishSource": "Withdrawal Started!"
+    "englishSource": "Withdrawal started!"
   },
   "withdrawalStartedDescription": {
     "message": "お客様の資金はMidenへブリッジ中（送金中）です。「アクティビティ」で送金状況を追跡してください。",
@@ -7899,7 +7903,7 @@
   },
   "withdrawalProcessing": {
     "message": "出金の処理",
-    "englishSource": "Processing Withdrawal"
+    "englishSource": "Processing withdrawal"
   },
   "withdrawalProcessingDescription": {
     "message": "ガス料金不要の引き出し意向を署名し、Epochに送信します。これには通常、数秒かかります。",
@@ -7907,19 +7911,19 @@
   },
   "withdrawalFailed": {
     "message": "出金に失敗しました",
-    "englishSource": "Withdrawal Failed"
+    "englishSource": "Withdrawal failed"
   },
   "transactionComplete": {
     "message": "取引が完了しました！",
-    "englishSource": "Transaction Complete!"
+    "englishSource": "Transaction complete!"
   },
   "totalPaid": {
     "message": "支払総額",
-    "englishSource": "Total Paid"
+    "englishSource": "Total paid"
   },
   "totalConsumed": {
     "message": "受取合計",
-    "englishSource": "Total Accepted"
+    "englishSource": "Total accepted"
   },
   "notesConsumed": {
     "message": "送金 ID",
@@ -7931,7 +7935,7 @@
   },
   "noteTypeLabel": {
     "message": "Note タイプ",
-    "englishSource": "Note Type"
+    "englishSource": "Note type"
   },
   "sourceTx": {
     "message": "トランザクションID",
@@ -7939,7 +7943,7 @@
   },
   "developerSettingsTitle": {
     "message": "開発者向け設定",
-    "englishSource": "Developer Settings"
+    "englishSource": "Developer settings"
   },
   "developerSettingsWarningTitle": {
     "message": "上級者向け",
@@ -8266,7 +8270,7 @@
   },
   "activityAcceptTransfer": {
     "message": "送金を受け入れる",
-    "englishSource": "Accept Transfer"
+    "englishSource": "Accept transfer"
   },
   "activityDateUnavailable": {
     "message": "日付不明",
@@ -8310,7 +8314,7 @@
   },
   "acceptAll": {
     "message": "すべて承諾",
-    "englishSource": "Accept All"
+    "englishSource": "Accept all"
   },
   "networkNoticeBody": {
     "message": "この環境はテスト用です。ここで保有しているものはすべて、金銭的価値のないテスト用トークンです。",
@@ -8589,7 +8593,7 @@
   },
   "pendingNotesPromptAction": {
     "message": "今すぐ見る",
-    "englishSource": "See Now"
+    "englishSource": "See now"
   },
   "updateNotificationTitle": {
     "message": "Update available",
@@ -8869,7 +8873,7 @@
   },
   "earnTitle": {
     "message": "あなたの収益",
-    "englishSource": "Your Earnings"
+    "englishSource": "Your earnings"
   },
   "moreInfoAbout": {
     "message": "$label$ の詳細",
@@ -9318,7 +9322,7 @@
   },
   "bridgeRankBestPrice": {
     "message": "ベストプライス",
-    "englishSource": "Best Price"
+    "englishSource": "Best price"
   },
   "bridgeRankBestValue": {
     "message": "ベストバリュー",
@@ -10619,19 +10623,19 @@
   },
   "epochAwaitingReturn": {
     "message": "返却待ち",
-    "englishSource": "Awaiting Return"
+    "englishSource": "Awaiting return"
   },
   "epochReadyToClaim": {
     "message": "請求の準備完了",
-    "englishSource": "Ready to Claim"
+    "englishSource": "Ready to claim"
   },
   "epochReturningFunds": {
     "message": "資金の返還",
-    "englishSource": "Returning Funds"
+    "englishSource": "Returning funds"
   },
   "epochFundsReturned": {
     "message": "返還された資金",
-    "englishSource": "Funds Returned"
+    "englishSource": "Funds returned"
   },
   "epochReturnWaiting": {
     "message": "お客様の資金はMidenに残っています。ブロック$block$以降に、それらを引き出すことができます。",
@@ -12286,7 +12290,7 @@
   },
   "transactionTitleRegisterName": {
     "message": "名称の登録",
-    "englishSource": "Registering Name"
+    "englishSource": "Registering name"
   },
   "historyRegisteredName": {
     "message": "登録済み $name$",
@@ -12697,7 +12701,7 @@
   },
   "perpsOnboardingContinue": {
     "message": "取引を開始",
-    "englishSource": "Start Trading"
+    "englishSource": "Start trading"
   },
   "perpsCloseOnlyTitle": {
     "message": "クローズ専用セーフモード",
@@ -12709,11 +12713,11 @@
   },
   "perpsTotalEquity": {
     "message": "総資産",
-    "englishSource": "Total Equity"
+    "englishSource": "Total equity"
   },
   "perpsMarginUsed": {
     "message": "使用中証拠金",
-    "englishSource": "Margin Used"
+    "englishSource": "Margin used"
   },
   "perpsWithdrawable": {
     "message": "出金可能額",
@@ -12737,15 +12741,15 @@
   },
   "perpsOpenPositions": {
     "message": "保有ポジション",
-    "englishSource": "Open Positions"
+    "englishSource": "Open positions"
   },
   "perpsOpenOrders": {
     "message": "未約定注文",
-    "englishSource": "Open Orders"
+    "englishSource": "Open orders"
   },
   "perpsOpenOrdersCount": {
     "message": "$count$ 件の注文",
-    "englishSource": "$count$ Open Orders",
+    "englishSource": "$count$ open orders",
     "placeholders": {
       "count": {
         "content": "$1"
@@ -12766,7 +12770,7 @@
   },
   "perpsReduceOnlyTag": {
     "message": "決済限定",
-    "englishSource": "Reduce-Only"
+    "englishSource": "Reduce-only"
   },
   "perpsMarkets": {
     "message": "市場",
@@ -12823,7 +12827,7 @@
   },
   "perpsSettingsTitle": {
     "message": "Perps 設定",
-    "englishSource": "Perps Settings"
+    "englishSource": "Perps settings"
   },
   "perpsSettingsButton": {
     "message": "Perps 設定",
@@ -12831,7 +12835,7 @@
   },
   "perpsProModeLabel": {
     "message": "プロモード",
-    "englishSource": "Pro Mode"
+    "englishSource": "Pro mode"
   },
   "perpsProModeDescription": {
     "message": "ローソク足・板情報（L2）・指値/逆指値・TIF を表示。",
@@ -12839,11 +12843,11 @@
   },
   "perpsSlippageLabel": {
     "message": "デフォルト最大スリッページ",
-    "englishSource": "Default Max Slippage"
+    "englishSource": "Default max slippage"
   },
   "perpsBuilderFeeLabel": {
     "message": "ウォレットビルダー手数料",
-    "englishSource": "Wallet Builder Fee"
+    "englishSource": "Wallet builder fee"
   },
   "perpsBuilderFeeValue": {
     "message": "$bps$ bps",
@@ -12856,7 +12860,7 @@
   },
   "perpsRecoveryLinkTitle": {
     "message": "アドレス復元",
-    "englishSource": "Address Recovery"
+    "englishSource": "Address recovery"
   },
   "perpsRecoveryLinkSubtitle": {
     "message": "残高のある決定論的アドレスをスキャンします。",
@@ -12864,7 +12868,7 @@
   },
   "perpsTradingAddressTitle": {
     "message": "取引アドレス",
-    "englishSource": "Trading Addresses"
+    "englishSource": "Trading addresses"
   },
   "perpsSwitchAddressLabel": {
     "message": "取引アドレスを切替",
@@ -12872,7 +12876,7 @@
   },
   "perpsDefaultAddressName": {
     "message": "取引アドレス #$num$",
-    "englishSource": "Trading Address #$num$",
+    "englishSource": "Trading address #$num$",
     "placeholders": {
       "num": {
         "content": "$1"
@@ -12901,7 +12905,7 @@
   },
   "perpsCreateAddress": {
     "message": "新規アドレスを作成",
-    "englishSource": "Create New Address"
+    "englishSource": "Create new address"
   },
   "perpsCreateAddressCapReached": {
     "message": "未使用アドレスが連続 5 件あります。作成前にいずれかへ入金してください。",
@@ -12909,7 +12913,7 @@
   },
   "perpsCreateWarningTitle": {
     "message": "HyperCore $1.00 有効化手数料",
-    "englishSource": "HyperCore $1.00 Activation Fee"
+    "englishSource": "HyperCore $1.00 activation fee"
   },
   "perpsCreateWarningBody": {
     "message": "新しい取引アドレスはオンチェーンの関連性を分離しますが、初回入金時に HyperCore が $1.00 USDC を徴収します。有効化済みアドレスは初期手数料 $0 です。",
@@ -13006,7 +13010,7 @@
   },
   "perps24hChange": {
     "message": "24時間変動",
-    "englishSource": "24h Change"
+    "englishSource": "24h change"
   },
   "perpsFundingRate": {
     "message": "資金調達率/時",
@@ -13014,7 +13018,7 @@
   },
   "perpsOpenInterest": {
     "message": "建玉残高",
-    "englishSource": "Open Interest"
+    "englishSource": "Open interest"
   },
   "perpsChartTab": {
     "message": "チャート",
@@ -13022,7 +13026,7 @@
   },
   "perpsOrderBookTab": {
     "message": "注文板",
-    "englishSource": "Order Book"
+    "englishSource": "Order book"
   },
   "perpsPriceColumn": {
     "message": "価格",
@@ -13113,11 +13117,11 @@
   },
   "perpsOrderTypeStopMarket": {
     "message": "逆指値成行",
-    "englishSource": "Stop Mkt"
+    "englishSource": "Stop mkt"
   },
   "perpsOrderTypeStopLimit": {
     "message": "逆指値指値",
-    "englishSource": "Stop Lmt"
+    "englishSource": "Stop lmt"
   },
   "perpsMarginCross": {
     "message": "クロス",
@@ -13174,15 +13178,15 @@
   },
   "perpsReduceOnlyLabel": {
     "message": "決済限定 (Reduce-Only)",
-    "englishSource": "Reduce-Only"
+    "englishSource": "Reduce-only"
   },
   "perpsTpLabel": {
     "message": "利確 (任意)",
-    "englishSource": "Take Profit (optional)"
+    "englishSource": "Take profit (optional)"
   },
   "perpsSlLabel": {
     "message": "損切り (任意)",
-    "englishSource": "Stop Loss (optional)"
+    "englishSource": "Stop loss (optional)"
   },
   "perpsPricePlaceholder": {
     "message": "0.00",
@@ -13314,11 +13318,11 @@
   },
   "perpsSwipeLong": {
     "message": "スワイプで Long",
-    "englishSource": "Swipe to Long"
+    "englishSource": "Swipe to long"
   },
   "perpsSwipeShort": {
     "message": "スワイプで Short",
-    "englishSource": "Swipe to Short"
+    "englishSource": "Swipe to short"
   },
   "perpsSwipeSubmitting": {
     "message": "送信中…",
@@ -13334,7 +13338,7 @@
   },
   "perpsQuickFundTitle": {
     "message": "取引アドレスへ入金",
-    "englishSource": "Fund Trading Address"
+    "englishSource": "Fund trading address"
   },
   "perpsFundingRailNear": {
     "message": "Miden USDCx -> HyperCore (NEAR 1Click)",
@@ -13425,7 +13429,7 @@
   },
   "perpsClosePositionCta": {
     "message": "決済",
-    "englishSource": "Close Position"
+    "englishSource": "Close position"
   },
   "perpsReversePositionCta": {
     "message": "反転",
@@ -13474,7 +13478,7 @@
   },
   "perpsMarginDrawerTitle": {
     "message": "証拠金調整 ($coin$)",
-    "englishSource": "Adjust Margin ($coin$)",
+    "englishSource": "Adjust margin ($coin$)",
     "placeholders": {
       "coin": {
         "content": "$1"
@@ -13495,11 +13499,11 @@
   },
   "perpsMarginConfirmCta": {
     "message": "証拠金を更新",
-    "englishSource": "Update Margin"
+    "englishSource": "Update margin"
   },
   "perpsReverseDrawerTitle": {
     "message": "$coin$ ポジションを反転",
-    "englishSource": "Reverse $coin$ Position",
+    "englishSource": "Reverse $coin$ position",
     "placeholders": {
       "coin": {
         "content": "$1"
@@ -13546,7 +13550,7 @@
   },
   "perpsShareModalTitle": {
     "message": "損益カードを共有",
-    "englishSource": "Share Position PnL"
+    "englishSource": "Share position PnL"
   },
   "perpsShareShowDollarLabel": {
     "message": "$ 損益額を表示",
@@ -13558,7 +13562,7 @@
   },
   "perpsShareCopyCta": {
     "message": "画像をコピー",
-    "englishSource": "Copy Image"
+    "englishSource": "Copy image"
   },
   "perpsShareCopied": {
     "message": "コピーしました",
@@ -13578,7 +13582,7 @@
   },
   "perpsDepositConfirmCta": {
     "message": "入金を送信",
-    "englishSource": "Submit Deposit"
+    "englishSource": "Submit deposit"
   },
   "perpsDepositSubmitted": {
     "message": "入金送信済",
@@ -13655,7 +13659,7 @@
   },
   "perpsHistoryTitle": {
     "message": "Perps 履歴",
-    "englishSource": "Perps History"
+    "englishSource": "Perps history"
   },
   "perpsHistoryTabFills": {
     "message": "約定",
@@ -13697,7 +13701,7 @@
   },
   "perpsRecoveryTitle": {
     "message": "取引アドレス復元",
-    "englishSource": "Trading Address Recovery"
+    "englishSource": "Trading address recovery"
   },
   "perpsRecoveryDescription": {
     "message": "ギャップ上限 5 まで決定論的アドレスをスキャンし、HyperCore の残高・有効化を確認します。",
@@ -13705,7 +13709,7 @@
   },
   "perpsRecoveryRunScan": {
     "message": "スキャン開始",
-    "englishSource": "Run Gap-Limit Scan"
+    "englishSource": "Run gap-limit scan"
   },
   "perpsRecoveryScanNext": {
     "message": "次の10件をスキャン",
@@ -13962,7 +13966,7 @@
   },
   "predictionsCloseOnlyBadge": {
     "message": "決済専用",
-    "englishSource": "Close-Only"
+    "englishSource": "Close-only"
   },
   "predictionsCloseOnlyBannerBody": {
     "message": "お住まいの地域では新規入金と購入が無効です。保有ポジションの売却とUSDCの出金は可能です。",
@@ -14121,7 +14125,7 @@
   },
   "predictionsFundingRailCctp": {
     "message": "Arbitrum USDCブリッジ",
-    "englishSource": "Arbitrum USDC Bridge"
+    "englishSource": "Arbitrum USDC bridge"
   },
   "predictionsFundingRailLabel": {
     "message": "送金ルート",
@@ -15092,7 +15096,7 @@
   },
   "perpsOpenOrdersCountOne": {
     "message": "未約定注文 1件",
-    "englishSource": "1 Open Order"
+    "englishSource": "1 open order"
   },
   "marketsSearchAllVenues": {
     "message": "すべての市場を検索 ($count$)",
@@ -15126,7 +15130,7 @@
   },
   "redPacketsClaimCta": {
     "message": "リンクを受け取る",
-    "englishSource": "Claim Link"
+    "englishSource": "Claim link"
   },
   "redPacketsClaimFailed": {
     "message": "レッドパケットの受け取りに失敗しました",
@@ -15158,7 +15162,7 @@
   },
   "redPacketsCreateSubmit": {
     "message": "レッドパケットを作成して共有",
-    "englishSource": "Create & Share Red Packet"
+    "englishSource": "Create & share Red Packet"
   },
   "redPacketsCreateTitle": {
     "message": "新しいレッドパケット",
@@ -15341,7 +15345,7 @@
   },
   "redPacketsReclaimLockedUntil": {
     "message": "ブロック #$block$ までロック中（約 $duration$）",
-    "englishSource": "Locked until Block #$block$ (~$duration$)",
+    "englishSource": "Locked until block #$block$ (~$duration$)",
     "placeholders": {
       "block": {
         "content": "$1"
@@ -15369,7 +15373,7 @@
   },
   "redPacketsSealedGiftFallback": {
     "message": "封印されたMidenギフト",
-    "englishSource": "Sealed Miden Gift"
+    "englishSource": "Sealed Miden gift"
   },
   "redPacketsSealedOnboardingHint": {
     "message": "ギフトを開くにはウォレットを作成またはインポートしてください — ここで待機しています。",
@@ -15421,7 +15425,7 @@
   },
   "redPacketsSendIMessageLink": {
     "message": "メッセージでリンクを送信",
-    "englishSource": "Send Link in Messages"
+    "englishSource": "Send link in Messages"
   },
   "redPacketsIMessageCardReady": {
     "message": "カードを準備しました。メッセージで会話を開き、＋、Bread Red Packet の順にタップします。ギフトを選んで下書きに追加してください。",
@@ -15441,7 +15445,7 @@
   },
   "redPacketsShareCopy": {
     "message": "リンクをコピー",
-    "englishSource": "Copy Link"
+    "englishSource": "Copy link"
   },
   "redPacketsShareFailed": {
     "message": "共有先を開けません",
@@ -15461,7 +15465,7 @@
   },
   "redPacketsShareQr": {
     "message": "QRコード",
-    "englishSource": "QR Code"
+    "englishSource": "QR code"
   },
   "redPacketsShareSignal": {
     "message": "Signal",
@@ -15501,11 +15505,11 @@
   },
   "redPacketsSplitEqual": {
     "message": "均等割り",
-    "englishSource": "Equal Split"
+    "englishSource": "Equal split"
   },
   "redPacketsSplitLucky": {
     "message": "ラッキーランダム",
-    "englishSource": "Lucky Random"
+    "englishSource": "Lucky random"
   },
   "redPacketsSplitModeLabel": {
     "message": "金額の配分方法",
@@ -15521,7 +15525,7 @@
   },
   "redPacketsTapToUnwrap": {
     "message": "タップして封筒を開封",
-    "englishSource": "Tap to Unwrap Envelope"
+    "englishSource": "Tap to unwrap envelope"
   },
   "redPacketsTitle": {
     "message": "レッドパケット",
@@ -15537,7 +15541,7 @@
   },
   "redPacketsUnwrappedBadge": {
     "message": "開封済み",
-    "englishSource": "Envelope Unwrapped"
+    "englishSource": "Envelope unwrapped"
   },
   "alertsActionAddMargin": {
     "message": "証拠金を追加",
@@ -15545,7 +15549,7 @@
   },
   "alertsActionReview": {
     "message": "詳細を見る",
-    "englishSource": "View Details"
+    "englishSource": "View details"
   },
   "alertsActionTrade": {
     "message": "取引",
@@ -15553,15 +15557,15 @@
   },
   "alertsActionViewMarket": {
     "message": "市場を見る",
-    "englishSource": "View Market"
+    "englishSource": "View market"
   },
   "alertsAddRuleCta": {
     "message": "アラートを追加",
-    "englishSource": "Add Alert"
+    "englishSource": "Add alert"
   },
   "alertsBellMutedAria": {
     "message": "アラート（ミュート中）",
-    "englishSource": "Alerts (Muted)"
+    "englishSource": "Alerts (muted)"
   },
   "alertsBellUnreadAria": {
     "message": "アラート（未読$count$件）",
@@ -15574,7 +15578,7 @@
   },
   "alertsBridgeSettlementRuleTitle": {
     "message": "ブリッジ決済の更新",
-    "englishSource": "Bridge Settlement Update"
+    "englishSource": "Bridge settlement update"
   },
   "alertsBurnerWatchDesc": {
     "message": "アプリを閉じている間も、無期限先物と予測市場の保有ポジションを監視します。",
@@ -15582,11 +15586,11 @@
   },
   "alertsBurnerWatchTitle": {
     "message": "取引アカウントを監視",
-    "englishSource": "Watch Trading Accounts"
+    "englishSource": "Watch trading accounts"
   },
   "alertsCategoriesSectionTitle": {
     "message": "アラートのカテゴリ",
-    "englishSource": "Alert Categories"
+    "englishSource": "Alert categories"
   },
   "alertsCategoryPerps": {
     "message": "Perps",
@@ -15614,19 +15618,19 @@
   },
   "alertsCreateCta": {
     "message": "アラートを作成",
-    "englishSource": "Create Alert"
+    "englishSource": "Create alert"
   },
   "alertsCreateRuleCta": {
     "message": "アラートを作成",
-    "englishSource": "Create Alert"
+    "englishSource": "Create alert"
   },
   "alertsCrossMarginCloseCta": {
     "message": "ポジションを縮小または決済",
-    "englishSource": "Reduce or Close Position"
+    "englishSource": "Reduce or close position"
   },
   "alertsCrossMarginDepositCta": {
     "message": "担保を入金",
-    "englishSource": "Deposit Collateral"
+    "englishSource": "Deposit collateral"
   },
   "alertsCrossMarginRescueBody": {
     "message": "$coin$-USDのポジションは、口座の担保を共有するクロスマージンを使用しています。担保を入金するか、ポジションを縮小してください。",
@@ -15639,11 +15643,11 @@
   },
   "alertsCrossMarginRescueNoticeTitle": {
     "message": "クロスマージンの保護",
-    "englishSource": "Cross-Margin Protection"
+    "englishSource": "Cross-margin protection"
   },
   "alertsCrossMarginRescueTitle": {
     "message": "$coin$-USDの証拠金不足への対処",
-    "englishSource": "$coin$-USD Margin Rescue",
+    "englishSource": "$coin$-USD margin rescue",
     "placeholders": {
       "coin": {
         "content": "$1"
@@ -15652,7 +15656,7 @@
   },
   "alertsCrossMarginTpSlCta": {
     "message": "利確・損切りを編集",
-    "englishSource": "Edit Take Profit / Stop Loss"
+    "englishSource": "Edit take profit / stop loss"
   },
   "alertsCurrentOddsLabel": {
     "message": "現在の$side$の確率",
@@ -15718,7 +15722,7 @@
   },
   "alertsEnableOsNotifications": {
     "message": "通知を有効にする",
-    "englishSource": "Enable Notifications"
+    "englishSource": "Enable notifications"
   },
   "alertsExistingForTarget": {
     "message": "この資産のアラート",
@@ -15746,7 +15750,7 @@
   },
   "alertsFocusMuteLabel": {
     "message": "集中ミュート",
-    "englishSource": "Focus Mute"
+    "englishSource": "Focus mute"
   },
   "alertsFocusMutedBannerBody": {
     "message": "アラートの通知音とバナー表示を停止しています。",
@@ -15754,7 +15758,7 @@
   },
   "alertsFocusMutedBannerTitle": {
     "message": "集中ミュート中",
-    "englishSource": "Focus Mute active"
+    "englishSource": "Focus mute active"
   },
   "alertsFocusOff": {
     "message": "オフ",
@@ -15803,7 +15807,7 @@
   },
   "alertsMasterToggleTitle": {
     "message": "アラートを有効にする",
-    "englishSource": "Enable Alerts"
+    "englishSource": "Enable alerts"
   },
   "alertsMismatchBody": {
     "message": "この通知は$account$のアラートです。詳細を確認するにはアカウントを切り替えてください。",
@@ -15825,11 +15829,11 @@
   },
   "alertsModePctMove": {
     "message": "24時間の変動率（%）",
-    "englishSource": "24h % Move"
+    "englishSource": "24h % move"
   },
   "alertsModePriceTarget": {
     "message": "目標価格",
-    "englishSource": "Price Target"
+    "englishSource": "Price target"
   },
   "alertsNoteTagWakeupDesc": {
     "message": "プライバシーを保ちながら、Noteの受信時にアプリを起動します（14ビットのプレフィックス）。",
@@ -15837,11 +15841,11 @@
   },
   "alertsNoteTagWakeupTitle": {
     "message": "Note受信の起動プッシュ",
-    "englishSource": "Note Wakeup Push"
+    "englishSource": "Note wakeup push"
   },
   "alertsNoteWakeupRuleTitle": {
     "message": "Note受信時の起動",
-    "englishSource": "Incoming Note Wakeup"
+    "englishSource": "Incoming note wakeup"
   },
   "alertsOsPermissionLabel": {
     "message": "システムの通知権限",
@@ -15912,7 +15916,7 @@
   },
   "alertsPermissionDeniedTitle": {
     "message": "システム通知がブロックされています",
-    "englishSource": "OS Notifications Blocked"
+    "englishSource": "OS notifications blocked"
   },
   "alertsPermissionPrimerBody": {
     "message": "Breadを最小化したり端末をロックしたりしている間もアラートが届くように、システム通知を許可してください。",
@@ -15928,7 +15932,7 @@
   },
   "alertsPerpsFillsRuleTitle": {
     "message": "無期限先物の注文約定",
-    "englishSource": "Perps Order Fills"
+    "englishSource": "Perps order fills"
   },
   "alertsPickAssetEmpty": {
     "message": "一致するトークンまたは市場が見つかりません。",
@@ -15940,19 +15944,19 @@
   },
   "alertsPickAssetTitle": {
     "message": "資産を選択",
-    "englishSource": "Choose Asset"
+    "englishSource": "Choose asset"
   },
   "alertsPredictionFillsRuleTitle": {
     "message": "予測市場の注文約定",
-    "englishSource": "Prediction Order Fills"
+    "englishSource": "Prediction order fills"
   },
   "alertsPredictionSettlementRuleTitle": {
     "message": "予測市場の決済",
-    "englishSource": "Prediction Settlements"
+    "englishSource": "Prediction settlements"
   },
   "alertsPreviewLockscreenBadge": {
     "message": "ロック画面のプレビュー",
-    "englishSource": "Lockscreen Preview"
+    "englishSource": "Lockscreen preview"
   },
   "alertsPreviewRedactedBody": {
     "message": "Breadを開いて詳細を確認してください。",
@@ -15988,7 +15992,7 @@
   },
   "alertsPrivacyRichTitle": {
     "message": "詳細プレビュー",
-    "englishSource": "Rich Preview"
+    "englishSource": "Rich preview"
   },
   "alertsPrivacySectionSubtitle": {
     "message": "端末のロック中に表示するアラートの内容を設定します",
@@ -15996,7 +16000,7 @@
   },
   "alertsPrivacySectionTitle": {
     "message": "ロック画面のプライバシー",
-    "englishSource": "Lockscreen Privacy"
+    "englishSource": "Lockscreen privacy"
   },
   "alertsQuickTitleOdds": {
     "message": "$side$が目標に達したら通知",
@@ -16009,7 +16013,7 @@
   },
   "alertsQuickTitlePrice": {
     "message": "$asset$の価格アラート",
-    "englishSource": "$asset$ Price Alert",
+    "englishSource": "$asset$ price alert",
     "placeholders": {
       "asset": {
         "content": "$1"
@@ -16022,7 +16026,7 @@
   },
   "alertsQuietAllowUrgentTitle": {
     "message": "緊急アラートを許可",
-    "englishSource": "Allow Urgent Alerts"
+    "englishSource": "Allow urgent alerts"
   },
   "alertsQuietEndLabel": {
     "message": "終了",
@@ -16030,7 +16034,7 @@
   },
   "alertsQuietHoursSectionTitle": {
     "message": "通知を停止する時間帯",
-    "englishSource": "Quiet Hours"
+    "englishSource": "Quiet hours"
   },
   "alertsQuietHoursToggleDesc": {
     "message": "指定した時間帯は緊急以外のアラートをミュートします。",
@@ -16038,7 +16042,7 @@
   },
   "alertsQuietHoursToggleTitle": {
     "message": "指定した時間帯の通知を停止",
-    "englishSource": "Enable Quiet Hours"
+    "englishSource": "Enable quiet hours"
   },
   "alertsQuietStartLabel": {
     "message": "開始",
@@ -16054,7 +16058,7 @@
   },
   "alertsRemotePushSectionTitle": {
     "message": "バックグラウンド通知リレー",
-    "englishSource": "Background Push Relay"
+    "englishSource": "Background push relay"
   },
   "alertsRemotePushToggleDesc": {
     "message": "価格ルールを同期し、エンドツーエンドで暗号化された起動用プッシュ通知を受け取ります。",
@@ -16062,7 +16066,7 @@
   },
   "alertsRemotePushToggleTitle": {
     "message": "エンドツーエンド暗号化プッシュ通知を有効にする",
-    "englishSource": "Enable E2EE Push Notifications"
+    "englishSource": "Enable E2EE push notifications"
   },
   "alertsRemotePushUnavailableDesc": {
     "message": "このビルドではプッシュ通知リレーが設定されていません。ローカルアラートは引き続き有効です。",
@@ -16074,7 +16078,7 @@
   },
   "alertsRepeatLabel": {
     "message": "繰り返し通知",
-    "englishSource": "Repeat Alert"
+    "englishSource": "Repeat alert"
   },
   "alertsResumeAlerts": {
     "message": "再開",
@@ -16094,7 +16098,7 @@
   },
   "alertsRuleSavedTitle": {
     "message": "アラートを作成しました",
-    "englishSource": "Alert Created"
+    "englishSource": "Alert created"
   },
   "alertsRulesEmptyDesc": {
     "message": "トークン、無期限先物市場、予測結果に目標を設定できます。",
@@ -16110,7 +16114,7 @@
   },
   "alertsSendTestCta": {
     "message": "テスト通知を送信",
-    "englishSource": "Send Test Notification"
+    "englishSource": "Send test notification"
   },
   "alertsSettingsTitle": {
     "message": "通知",
@@ -16150,7 +16154,7 @@
   },
   "alertsSwitchAccount": {
     "message": "アカウントを切り替え",
-    "englishSource": "Switch Account"
+    "englishSource": "Switch account"
   },
   "alertsTabInbox": {
     "message": "受信トレイ",
@@ -16286,7 +16290,7 @@
   },
   "alertsClearConfirmCta": {
     "message": "受信トレイを空にする",
-    "englishSource": "Clear Inbox"
+    "englishSource": "Clear inbox"
   },
   "alertsClearConfirmTitle": {
     "message": "すべてのアラートを削除しますか？",
@@ -16498,7 +16502,7 @@
   },
   "alertsEnginePredictionsBatchFillTitle": {
     "message": "予測市場の注文が$count$件約定しました",
-    "englishSource": "$count$ Prediction orders filled",
+    "englishSource": "$count$ prediction orders filled",
     "placeholders": {
       "count": {
         "content": "$1"
@@ -16664,7 +16668,7 @@
   },
   "alertsSaveChangesCta": {
     "message": "変更を保存",
-    "englishSource": "Save Changes"
+    "englishSource": "Save changes"
   },
   "alertsTestPushAccepted": {
     "message": "プッシュ通知プロバイダーがテストアラートを受け付けました。",
@@ -16972,7 +16976,7 @@
   },
   "rewardsQuestCtaBridge": {
     "message": "入金 / ブリッジ",
-    "englishSource": "Deposit / Bridge"
+    "englishSource": "Deposit / bridge"
   },
   "rewardsQuestCtaEarn": {
     "message": "Earn を開く",
@@ -16980,11 +16984,11 @@
   },
   "rewardsQuestCtaExplore": {
     "message": "リワードを見る",
-    "englishSource": "View Rewards"
+    "englishSource": "View rewards"
   },
   "rewardsQuestCtaName": {
     "message": "ネーム取得",
-    "englishSource": "Claim Name"
+    "englishSource": "Claim name"
   },
   "rewardsQuestCtaPerps": {
     "message": "Perps を取引",
@@ -17329,7 +17333,7 @@
   },
   "rewardsRecapTitle": {
     "message": "シーズン $number$ まとめ",
-    "englishSource": "Season $number$ Recap",
+    "englishSource": "Season $number$ recap",
     "placeholders": {
       "number": {
         "content": "$1"
@@ -17785,7 +17789,7 @@
   },
   "rewardsTierUpTitle": {
     "message": "$tier$ティア解放",
-    "englishSource": "$tier$ Tier Unlocked",
+    "englishSource": "$tier$ tier unlocked",
     "placeholders": {
       "tier": {
         "content": "$1"
@@ -17900,7 +17904,7 @@
   },
   "marketDepositSuccessTitle": {
     "message": "入金完了！",
-    "englishSource": "Deposit Complete!"
+    "englishSource": "Deposit complete!"
   },
   "marketDepositAvailableDescription": {
     "message": "資金はHyperliquidで利用可能になりました。",
@@ -17908,7 +17912,7 @@
   },
   "marketDepositFailedTitle": {
     "message": "入金に失敗しました",
-    "englishSource": "Deposit Failed"
+    "englishSource": "Deposit failed"
   },
   "marketDepositStartNew": {
     "message": "新しい入金を開始",
@@ -18189,11 +18193,11 @@
   },
   "shieldBurnAndRetire": {
     "message": "回収して退役",
-    "englishSource": "Burn & Retire"
+    "englishSource": "Burn & retire"
   },
   "shieldBurnSweepButton": {
     "message": "全額回収",
-    "englishSource": "Burn & Sweep"
+    "englishSource": "Burn & sweep"
   },
   "shieldBurnSweepSubtitle": {
     "message": "$site$ ($address$) の資産をプライベートな Miden へ回収します",
@@ -18209,7 +18213,7 @@
   },
   "shieldBurnSweepTitle": {
     "message": "Miden へ回収・退役",
-    "englishSource": "Burn & Sweep to Miden"
+    "englishSource": "Burn & sweep to Miden"
   },
   "shieldBurnerActive": {
     "message": "有効",
@@ -18217,7 +18221,7 @@
   },
   "shieldBurnerAddressLabel": {
     "message": "EVM アドレス",
-    "englishSource": "EVM Address"
+    "englishSource": "EVM address"
   },
   "shieldBurnerEpochLabel": {
     "message": "ID スロット",
@@ -18343,7 +18347,7 @@
   },
   "shieldFundFirstButton": {
     "message": "先に入金",
-    "englishSource": "Fund First"
+    "englishSource": "Fund first"
   },
   "shieldFundGaslessNote": {
     "message": "ガスレスリレー有効: ネイティブ ETH 不要でバーナーの USDC から EVM 手数料を支払います。",
@@ -18363,7 +18367,7 @@
   },
   "shieldFundSubmit": {
     "message": "バーナーに入金",
-    "englishSource": "Fund Burner"
+    "englishSource": "Fund burner"
   },
   "shieldFundSubmitted": {
     "message": "Miden Transit へ入金を送信しました",
@@ -18419,7 +18423,7 @@
   },
   "shieldModeOneShot": {
     "message": "ワンショット",
-    "englishSource": "One-Shot"
+    "englishSource": "One-shot"
   },
   "shieldModeSticky": {
     "message": "固定",
@@ -18490,7 +18494,7 @@
   },
   "shieldRecoveryScanButton": {
     "message": "スキャン開始",
-    "englishSource": "Scan Recovery"
+    "englishSource": "Scan recovery"
   },
   "shieldRecoveryScanFailed": {
     "message": "導出スロットをスキャンできませんでした。RPC 接続を確認して再試行してください。",
@@ -18498,7 +18502,7 @@
   },
   "shieldRecoveryScanMore": {
     "message": "次の $count$ 件をスキャン",
-    "englishSource": "Scan Next $count$",
+    "englishSource": "Scan next $count$",
     "placeholders": {
       "count": {
         "content": "$1"
@@ -18535,7 +18539,7 @@
   },
   "shieldRevokeAndFund": {
     "message": "取り消して入金",
-    "englishSource": "Revoke & Fund"
+    "englishSource": "Revoke & fund"
   },
   "shieldRotateButton": {
     "message": "ローテーション",
@@ -18595,7 +18599,7 @@
   },
   "shieldSweepAndRotate": {
     "message": "回収してローテーション",
-    "englishSource": "Sweep & Rotate"
+    "englishSource": "Sweep & rotate"
   },
   "shieldSweepIlliquidBlocked": {
     "message": "退役前に NFT / LP 資産を移動するか、アーカイブ確認を有効にしてください。",
@@ -18664,7 +18668,7 @@
   },
   "shieldZonePublicLabel": {
     "message": "公開バーナー",
-    "englishSource": "Public Burner"
+    "englishSource": "Public burner"
   },
   "shieldZonePublicShort": {
     "message": "公開",
