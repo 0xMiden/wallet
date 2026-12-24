@@ -90,6 +90,7 @@ export const RedPacketsScreen: FC = () => {
   activeNetwork.current = network;
   const refreshActive = useRef(false);
   const refreshQueued = useRef(false);
+  const liveQueryVersion = useRef(0);
   const refreshInFlight = useRef<{ id: symbol; network?: ClaimPacketNetwork; request: Promise<void> }>();
   const unstagedPacketIds = useRef(new Set<string>());
   const prevPendingReclaimIds = useRef(new Set<string>());
@@ -111,79 +112,84 @@ export const RedPacketsScreen: FC = () => {
     availableSlotIndices?: readonly number[];
   }>({ open: false, urls: [], packId: null });
 
-  const refreshPackets = useCallback(() => {
-    if (!refreshActive.current || activeNetwork.current !== network) return Promise.resolve();
-    const current = refreshInFlight.current;
-    if (current && current.network === network) {
-      refreshQueued.current = true;
-      return current.request;
-    }
+  const refreshPackets = useCallback(
+    (options?: { passive?: boolean }) => {
+      if (!refreshActive.current || activeNetwork.current !== network) return Promise.resolve();
+      const current = refreshInFlight.current;
+      if (current && current.network === network) {
+        if (!options?.passive) refreshQueued.current = true;
+        return current.request;
+      }
 
-    const id = Symbol();
-    const isCurrent = () => refreshInFlight.current?.id === id && activeNetwork.current === network;
-    const clearLoadError = () => setErrorState(error => (error?.id === 'redPacketsLoadError' ? null : error));
-    const request = (async () => {
-      try {
-        const storedPackets = await reconcileStoredClaimPackets();
-        if (!isCurrent()) return;
-        setPackets(storedPackets);
-        setLoading(false);
-        if (network === undefined) {
+      const id = Symbol();
+      const startedLiveVersion = liveQueryVersion.current;
+      const isCurrent = () => refreshInFlight.current?.id === id && activeNetwork.current === network;
+      const isLiveCurrent = () => isCurrent() && liveQueryVersion.current === startedLiveVersion;
+      const clearLoadError = () => setErrorState(error => (error?.id === 'redPacketsLoadError' ? null : error));
+      const request = (async () => {
+        try {
+          const storedPackets = await reconcileStoredClaimPackets();
+          if (!isCurrent()) return;
+          if (isLiveCurrent()) setPackets(storedPackets);
+          setLoading(false);
+          if (network === undefined) {
+            clearLoadError();
+            return;
+          }
+
+          const blockHeight = await getClaimPacketSyncHeight();
+          if (!isCurrent()) return;
+          if (blockHeight > 0) setKnownHeight({ network, block: blockHeight });
+
+          const list = await syncClaimPacketStatuses({
+            network,
+            currentBlockHeight: blockHeight,
+            storedPackets,
+            lookupSpentNullifiers: createClaimHistorySpentLookup(network)
+          });
+          if (!isCurrent()) return;
+          if (isLiveCurrent()) setPackets(list);
           clearLoadError();
-          return;
-        }
 
-        const blockHeight = await getClaimPacketSyncHeight();
-        if (!isCurrent()) return;
-        if (blockHeight > 0) setKnownHeight({ network, block: blockHeight });
-
-        const list = await syncClaimPacketStatuses({
-          network,
-          currentBlockHeight: blockHeight,
-          storedPackets,
-          lookupSpentNullifiers: createClaimHistorySpentLookup(network)
-        });
-        if (!isCurrent()) return;
-        setPackets(list);
-        clearLoadError();
-
-        for (const packet of list) {
-          if (
-            packet.network === network &&
-            packet.role === 'sent' &&
-            !unstagedPacketIds.current.has(packet.packId) &&
-            packet.slots.length > 0 &&
-            packet.slots.every(s => s.status === 'claimed' || s.status === 'reclaimed')
-          ) {
-            unstagedPacketIds.current.add(packet.packId);
-            void unstageIMessagePacket(packet.packId).then(unstaged => {
-              if (!unstaged) unstagedPacketIds.current.delete(packet.packId);
+          for (const packet of list) {
+            if (
+              packet.network === network &&
+              packet.role === 'sent' &&
+              !unstagedPacketIds.current.has(packet.packId) &&
+              packet.slots.length > 0 &&
+              packet.slots.every(s => s.status === 'claimed' || s.status === 'reclaimed')
+            ) {
+              unstagedPacketIds.current.add(packet.packId);
+              void unstageIMessagePacket(packet.packId).then(unstaged => {
+                if (!unstaged) unstagedPacketIds.current.delete(packet.packId);
+              });
+            }
+          }
+        } catch (error) {
+          if (isCurrent()) {
+            setErrorState({
+              id: 'redPacketsLoadError',
+              message: redactClaimUrl(error instanceof Error ? error.message : tRef.current('redPacketsLoadError'))
             });
           }
-        }
-      } catch (error) {
-        if (isCurrent()) {
-          setErrorState({
-            id: 'redPacketsLoadError',
-            message: redactClaimUrl(error instanceof Error ? error.message : tRef.current('redPacketsLoadError'))
-          });
-        }
-      } finally {
-        if (isCurrent()) setLoading(false);
-        if (refreshInFlight.current?.id === id) {
-          refreshInFlight.current = undefined;
-          if (refreshQueued.current) {
-            refreshQueued.current = false;
-            if (refreshActive.current && activeNetwork.current === network) {
-              void refreshPackets();
+        } finally {
+          if (isCurrent()) setLoading(false);
+          if (refreshInFlight.current?.id === id) {
+            refreshInFlight.current = undefined;
+            if (refreshQueued.current) {
+              refreshQueued.current = false;
+              if (refreshActive.current && activeNetwork.current === network) {
+                void refreshPackets();
+              }
             }
           }
         }
-      }
-    })();
-    refreshInFlight.current = { id, network, request };
-    return request;
-  }, [network]);
+      })();
+      refreshInFlight.current = { id, network, request };
+      return request;
+    },
+    [network]
+  );
 
   useEffect(() => {
     if (!pageActive) return;
@@ -191,7 +197,7 @@ export const RedPacketsScreen: FC = () => {
     setLoading(true);
     void refreshPackets();
     const refreshVisible = () => {
-      if (!document.hidden) void refreshPackets();
+      if (!document.hidden) void refreshPackets({ passive: true });
     };
     const timer = window.setInterval(refreshVisible, PACKET_REFRESH_MS);
     document.addEventListener('visibilitychange', refreshVisible);
@@ -217,6 +223,7 @@ export const RedPacketsScreen: FC = () => {
     () =>
       subscribeToLiveQuery(() => Repo.claimPackets.orderBy('createdAt').reverse().toArray(), {
         next: stored => {
+          liveQueryVersion.current += 1;
           setPackets(stored);
           if (stored.length > 0) setLoading(false);
         },

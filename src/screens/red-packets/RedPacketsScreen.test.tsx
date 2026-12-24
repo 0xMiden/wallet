@@ -32,20 +32,20 @@ jest.mock('lib/miden/claim-links/recovery', () => ({
 
 const mockQueueReclaim = jest.fn<Promise<{ txId: string }>, [unknown]>(async () => ({ txId: 'reclaim-1' }));
 const mockGetClaimPacketSyncHeight = jest.fn<Promise<number>, []>(async () => 250);
-const mockListPendingReclaimPackIds = jest.fn(async () => new Set<string>());
 jest.mock('lib/miden/claim-links/queue', () => ({
   getClaimPacketSyncHeight: () => mockGetClaimPacketSyncHeight(),
-  listPendingRedPacketReclaimPackIds: () => mockListPendingReclaimPackIds(),
+  listPendingRedPacketReclaimPackIds: jest.fn(async () => new Set<string>()),
   queueReclaimRedPacketTransaction: (arg: unknown) => mockQueueReclaim(arg)
 }));
 
 let mockNotifyPendingReclaims: (ids: Set<string>) => void;
 let mockNotifyStoredPackets: ((packets: IClaimPacketRecord[]) => void) | undefined;
-let mockLiveQueryCallCount = 0;
 jest.mock('lib/dexie-live-query', () => ({
-  subscribeToLiveQuery: (_query: unknown, observer: { next: (value: unknown) => void }) => {
-    const idx = mockLiveQueryCallCount++;
-    if (idx % 2 === 0) {
+  subscribeToLiveQuery: (query: unknown, observer: { next: (value: unknown) => void }) => {
+    const queueMock = jest.requireMock('lib/miden/claim-links/queue') as {
+      listPendingRedPacketReclaimPackIds: unknown;
+    };
+    if (query === queueMock.listPendingRedPacketReclaimPackIds) {
       mockNotifyPendingReclaims = observer.next as (ids: Set<string>) => void;
     } else {
       mockNotifyStoredPackets = observer.next as (packets: IClaimPacketRecord[]) => void;
@@ -203,7 +203,6 @@ const PACKETS: IClaimPacketRecord[] = [
 describe('RedPacketsScreen', () => {
   beforeEach(() => {
     jest.clearAllMocks();
-    mockLiveQueryCallCount = 0;
     mockNotifyStoredPackets = undefined;
     mockReconcileStoredClaimPackets.mockReset().mockResolvedValue([]);
     mockSyncClaimPacketStatuses.mockResolvedValue(PACKETS);
@@ -782,5 +781,51 @@ describe('RedPacketsScreen', () => {
     const card = await screen.findByTestId('packet-card-pack-sent-1');
     expect(card).toHaveTextContent('redPacketsProgressWithReclaimed:{"claimed":1,"total":2,"reclaimed":1}');
     expect(card.querySelector('[role="progressbar"]')).not.toBeNull();
+  });
+
+  it('does not overwrite a newer liveQuery snapshot with a stale resolving refresh', async () => {
+    let finishChain = (_packets: IClaimPacketRecord[]) => {};
+    mockReconcileStoredClaimPackets.mockResolvedValueOnce(PACKETS);
+    mockSyncClaimPacketStatuses.mockReturnValueOnce(
+      new Promise<IClaimPacketRecord[]>(resolve => {
+        finishChain = resolve;
+      })
+    );
+
+    render(<RedPacketsScreen />);
+    await waitFor(() => expect(mockSyncClaimPacketStatuses).toHaveBeenCalledTimes(1));
+
+    const inserted: IClaimPacketRecord = { ...PACKETS[0]!, packId: 'pack-live-inserted' };
+    act(() => mockNotifyStoredPackets?.([inserted, ...PACKETS]));
+    expect(screen.getByTestId('packet-card-pack-live-inserted')).toBeInTheDocument();
+
+    await act(async () => finishChain(PACKETS));
+    expect(screen.getByTestId('packet-card-pack-live-inserted')).toBeInTheDocument();
+  });
+
+  it('does not queue a duplicate trailing RPC refresh for passive timer or visibility polls', async () => {
+    jest.useFakeTimers();
+    try {
+      let finishFirst = (_packets: IClaimPacketRecord[]) => {};
+      mockSyncClaimPacketStatuses.mockReturnValueOnce(
+        new Promise<IClaimPacketRecord[]>(resolve => {
+          finishFirst = resolve;
+        })
+      );
+
+      render(<RedPacketsScreen />);
+      await waitFor(() => expect(mockSyncClaimPacketStatuses).toHaveBeenCalledTimes(1));
+
+      await act(async () => {
+        jest.advanceTimersByTime(30_000);
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+      await act(async () => finishFirst(PACKETS));
+      await Promise.resolve();
+
+      expect(mockSyncClaimPacketStatuses).toHaveBeenCalledTimes(1);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });
