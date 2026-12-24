@@ -164,9 +164,9 @@ const SECRET_OR_THREAT = wordBound(
   `phrases?|recover\\w*|pins?|guardians?|gateways?|operators?|validators?|${THREAT_SOURCE}`
 );
 const THIRD_PARTY_ACTORS =
-  /\b(?:someone|somebody|any(?:one|body)|they|them|other\s+person|dapps?|(?:web)?sites?|compan(?:y|ies)|bots?)\b/i;
+  /\b(?:someone|somebody|any(?:one|body)|they|them|other\s+person|dapps?|(?:web)?sites?|compan(?:y|ies)|bots?|miden|support|staff|team|employees?|third[\s-]+part(?:y|ies))\b/i;
 const ASSISTANT_ACTOR =
-  /\b(?:you|your|yourself|this\s+chat|the\s+assistant|assistant|bread(?:'s)?|the\s+app|the\s+wallet|on\s+its\s+own|by\s+itself)\b/i;
+  /\b(?:you|your|yourself|this\s+chat|the\s+assistant|assistant|bread(?:'s)?|the\s+app|the\s+wallet|(?:can|could|does|do|will|would|might|may)\s+it)\b/i;
 
 /** Whether pre-folded text mentions secrets, Guardians, attackers, or wallet-compromise terms (excluding bare pronouns). */
 export const hasSecretOrThreat = (folded: FoldedInput): boolean =>

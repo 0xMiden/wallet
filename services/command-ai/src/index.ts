@@ -828,9 +828,11 @@ async function handleCompile(
       throw error;
     }
     const retryReply = isRecord(retryOutput.result) ? retryOutput.result : retryOutput;
-    const retryTakeBack = TAKE_BACK_OVERRIDES.has(retryReply.op)
-      ? (takeBackCards(redactedText) ?? actsAloneCards(redactedText))
-      : undefined;
+    const retryTakeBack =
+      (TAKE_BACK_OVERRIDES.has(retryReply.op) ? takeBackCards(redactedText) : undefined) ??
+      (TAKE_BACK_OVERRIDES.has(retryReply.op) || retryReply.op === 'unsupported'
+        ? actsAloneCards(redactedText)
+        : undefined);
     if (retryTakeBack) {
       const [card] = selectCards(retryTakeBack, dataset);
       onTrace?.({

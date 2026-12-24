@@ -2748,4 +2748,63 @@ describe('command-ai standalone Worker', () => {
     await expect(emDashPerfRes.json()).resolves.toEqual({ output: perfQuery });
     expect(emDashPerfFetch).toHaveBeenCalledTimes(1);
   });
+
+  it('narrows ASSISTANT_ACTOR/THIRD_PARTY_ACTORS (F71/F73) and applies actsAloneCards on compileSnapshotOnly unsupported (F59)', async () => {
+    // F71 & F73: explicit assistant actors match while third-party/non-assistant actors and threat exclusions do not.
+    expect(actsAloneCards('can this chat send money on its own?')).toEqual(['assistant_sees']);
+    expect(actsAloneCards('could it sign a transfer by itself without me?')).toEqual(['assistant_sees']);
+    expect(actsAloneCards('can Miden move my money on its own?')).toBeUndefined();
+    expect(actsAloneCards('can bread support move my money without asking?')).toBeUndefined();
+    expect(actsAloneCards('can this chat move my money without asking if my seed phrase leaked?')).toBeUndefined();
+    expect(actsAloneCards('can the assistant move my money without asking if someone got my phone?')).toBeUndefined();
+
+    // F60: isProblem triggers needsSelection on patch_slots.
+    expect(needsSelection('patch_slots', 'my transfer is stuck and failed')).toBe(true);
+
+    // F59: compileSnapshotOnly honors actsAloneCards when the snapshot-only retry returns unsupported.
+    const { env } = makeEnv();
+    const sendSnapshot = {
+      missingSlot: 'note_type',
+      draft: {
+        action: 'send',
+        asset: 'USDC',
+        to_asset: null,
+        from_chain: null,
+        to_chain: null,
+        hasAmount: true,
+        hasRecipient: true,
+        provider: null,
+        note_type: null,
+        earn_op: null
+      }
+    };
+    const unsupportedRetryFetch = jest
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        Response.json({
+          choices: [{ message: { content: JSON.stringify({ result: { op: 'help', cards: ['assistant_sees'] } }) } }]
+        })
+      )
+      .mockResolvedValueOnce(
+        Response.json({
+          choices: [{ finish_reason: 'stop', message: { content: '{"kind":"action","cards":[]}' } }]
+        })
+      )
+      .mockResolvedValueOnce(
+        Response.json({
+          choices: [
+            {
+              message: { content: JSON.stringify({ result: { op: 'unsupported', reason: '', suggested_route: null } }) }
+            }
+          ]
+        })
+      );
+    const res = await send(createService({ fetchImpl: unsupportedRetryFetch }), env, '/v1/compile', {
+      method: 'POST',
+      body: { redactedText: 'can this chat move my money without asking?', helpContext: null, snapshot: sendSnapshot }
+    });
+    expect(res.status).toBe(200);
+    await expect(res.json()).resolves.toEqual({ output: answerFor('assistant_sees') });
+    expect(unsupportedRetryFetch).toHaveBeenCalledTimes(2);
+  });
 });
