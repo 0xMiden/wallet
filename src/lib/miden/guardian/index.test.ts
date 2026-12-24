@@ -78,6 +78,16 @@ const skipRetryBackoffs = () => {
   };
 };
 
+const mockGetEffectiveRpcUrl = jest.fn<string, []>();
+jest.mock('lib/miden-chain/effective-endpoints', () => {
+  const actual = jest.requireActual('lib/miden-chain/effective-endpoints');
+  return {
+    ...actual,
+    getEffectiveRpcUrl: () =>
+      mockGetEffectiveRpcUrl.getMockImplementation() ? mockGetEffectiveRpcUrl() : actual.getEffectiveRpcUrl()
+  };
+});
+
 const mockRefreshVerificationBaseFee = jest.fn(async (): Promise<number | null> => 10);
 const mockCacheScope = jest.fn(() => 'testnet-scope');
 const mockIsVerificationBaseFeeKnownAbsent = jest.fn(() => false);
@@ -6342,6 +6352,140 @@ describe('MultisigService', () => {
       await expect(service.observeAccountCommitmentRelation()).resolves.toBe('unavailable');
       expect(mockGetAccountDetails).not.toHaveBeenCalled();
       expect(getCanonicalNonce).not.toHaveBeenCalled();
+    });
+
+    it('frees the borrowed AccountId handle on success, sync throw, and timeout, and skips free on WASM trap', async () => {
+      const prevAccountRef = mockAccountRefToSdk.getMockImplementation();
+      const accountIdFree = jest.fn();
+      mockAccountRefToSdk.mockImplementation((ref: string) => ({
+        toString: () => `sdk(${ref})`,
+        free: accountIdFree
+      }));
+      try {
+        const detailsFree = jest.fn();
+        const commitmentFree = jest.fn();
+        mockGetAccountDetails.mockResolvedValueOnce({
+          commitment: () => ({ toHex: () => CHAIN, free: commitmentFree }),
+          free: detailsFree
+        });
+        const getCanonicalNonce = jest.fn(async () => ({ nonce: 7, commitment: CHAIN }));
+        const service = new MultisigService(
+          makeMultisig() as never,
+          { guardianClient: { getCanonicalNonce } } as never,
+          'https://old'
+        );
+        (service as unknown as { preSubmitAccountSnapshot?: unknown }).preSubmitAccountSnapshot = {
+          localCommitment: LOCAL,
+          localNonce: 6n
+        };
+        await expect(service.observeAccountCommitmentRelation()).resolves.toBe('local_behind_chain');
+        expect(accountIdFree).toHaveBeenCalledTimes(1);
+        expect(commitmentFree).toHaveBeenCalledTimes(1);
+        expect(detailsFree).toHaveBeenCalledTimes(1);
+        expect(mockRpcFree).toHaveBeenCalledTimes(1);
+
+        // Synchronous throw from getAccountDetails still frees AccountId and RpcClient.
+        accountIdFree.mockClear();
+        mockRpcFree.mockClear();
+        mockGetAccountDetails.mockImplementationOnce(() => {
+          throw new Error('sync failure');
+        });
+        await expect(service.observeAccountCommitmentRelation()).resolves.toBe('unavailable');
+        expect(accountIdFree).toHaveBeenCalledTimes(1);
+        expect(mockRpcFree).toHaveBeenCalledTimes(1);
+
+        // WASM trap skips freeing AccountId, commitment, details, and RpcClient.
+        accountIdFree.mockClear();
+        mockRpcFree.mockClear();
+        const trapDetailsFree = jest.fn();
+        const trapCommitFree = jest.fn();
+        mockGetAccountDetails.mockResolvedValueOnce({
+          commitment: () => ({
+            toHex: () => {
+              throw new WebAssembly.RuntimeError('unreachable');
+            },
+            free: trapCommitFree
+          }),
+          free: trapDetailsFree
+        });
+        await expect(service.observeAccountCommitmentRelation()).resolves.toBe('unavailable');
+        expect(accountIdFree).not.toHaveBeenCalled();
+        expect(trapCommitFree).not.toHaveBeenCalled();
+        expect(trapDetailsFree).not.toHaveBeenCalled();
+        expect(mockRpcFree).not.toHaveBeenCalled();
+
+        // getCanonicalNonce rejection / malformed payload falls back to unavailable.
+        mockGetAccountDetails.mockResolvedValueOnce({
+          commitment: () => ({ toHex: () => CHAIN, free: jest.fn() }),
+          free: jest.fn()
+        });
+        getCanonicalNonce.mockRejectedValueOnce(new Error('guardian down'));
+        await expect(service.observeAccountCommitmentRelation()).resolves.toBe('unavailable');
+      } finally {
+        if (prevAccountRef) mockAccountRefToSdk.mockImplementation(prevAccountRef);
+      }
+    });
+
+    it('defers rpc.free on timeout until settlement and discards results after a mid-request RPC URL change', async () => {
+      const prevAccountRef = mockAccountRefToSdk.getMockImplementation();
+      const accountIdFree = jest.fn();
+      mockAccountRefToSdk.mockImplementation((ref: string) => ({
+        toString: () => `sdk(${ref})`,
+        free: accountIdFree
+      }));
+      mockGetEffectiveRpcUrl.mockImplementation(() => 'https://rpc-a.test');
+      jest.useFakeTimers();
+      try {
+        let resolveLate: (value: unknown) => void = () => {};
+        const lateDetailsFree = jest.fn();
+        mockGetAccountDetails.mockImplementationOnce(
+          () =>
+            new Promise(resolve => {
+              resolveLate = resolve;
+            })
+        );
+        const getCanonicalNonce = jest.fn(async () => ({ nonce: 7, commitment: CHAIN }));
+        const service = new MultisigService(
+          makeMultisig() as never,
+          { guardianClient: { getCanonicalNonce } } as never,
+          'https://old'
+        );
+        (service as unknown as { preSubmitAccountSnapshot?: unknown }).preSubmitAccountSnapshot = {
+          localCommitment: LOCAL,
+          localNonce: 6n
+        };
+
+        const timedOut = service.observeAccountCommitmentRelation();
+        await jest.advanceTimersByTimeAsync(5_001);
+        await expect(timedOut).resolves.toBe('unavailable');
+        expect(accountIdFree).toHaveBeenCalledTimes(1);
+        expect(mockRpcFree).not.toHaveBeenCalled();
+
+        resolveLate({ commitment: () => ({ toHex: () => CHAIN, free: jest.fn() }), free: lateDetailsFree });
+        await jest.runAllTimersAsync();
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(lateDetailsFree).toHaveBeenCalledTimes(1);
+        expect(mockRpcFree).toHaveBeenCalledTimes(1);
+
+        // Mid-request RPC URL change returns unavailable while freeing handles.
+        mockRpcFree.mockClear();
+        const staleDetailsFree = jest.fn();
+        mockGetAccountDetails.mockImplementationOnce(async () => {
+          mockGetEffectiveRpcUrl.mockImplementation(() => 'https://rpc-b.test');
+          return {
+            commitment: () => ({ toHex: () => CHAIN, free: jest.fn() }),
+            free: staleDetailsFree
+          };
+        });
+        await expect(service.observeAccountCommitmentRelation()).resolves.toBe('unavailable');
+        expect(staleDetailsFree).toHaveBeenCalledTimes(1);
+        expect(mockRpcFree).toHaveBeenCalledTimes(1);
+      } finally {
+        jest.useRealTimers();
+        mockGetEffectiveRpcUrl.mockReset();
+        if (prevAccountRef) mockAccountRefToSdk.mockImplementation(prevAccountRef);
+      }
     });
   });
 });

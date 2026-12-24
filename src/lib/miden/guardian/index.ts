@@ -185,7 +185,7 @@ const parseNonceBigInt = (value: unknown): bigint | undefined => {
   return undefined;
 };
 
-/** Classify pre-submit local, Guardian, and chain account commitments into a closed diagnostic enum. */
+/** Compare the pre-submit local commitment against Guardian and chain commitments read on state_conflict rejection. */
 export function classifyAccountCommitmentRelation(snapshot: AccountCommitmentSnapshot): AccountCommitmentRelation {
   const local = parseCommitmentWord(snapshot.localCommitment);
   const guardian = parseCommitmentWord(snapshot.guardianCommitment);
@@ -235,6 +235,7 @@ const freeHandleSafely = (handle: { free?: () => void } | undefined, skip: boole
 
 async function readAccountDetailsCommitment(accountId: string): Promise<string | undefined> {
   let rpc: RpcClient | undefined;
+  let accountIdHandle: ReturnType<typeof accountRefToSdk> | undefined;
   let request: ReturnType<RpcClient['getAccountDetails']> | undefined;
   let requestSettled = false;
   let fetched: Awaited<ReturnType<RpcClient['getAccountDetails']>> | undefined;
@@ -247,7 +248,9 @@ async function readAccountDetailsCommitment(accountId: string): Promise<string |
     fetched = await withRpcTimeout(
       () => {
         try {
-          request = rpc!.getAccountDetails(accountRefToSdk(accountId));
+          // RpcClient.getAccountDetails borrows AccountId without destroying it (miden-sdk Cargo-CVOmAst7.js:23981-23985).
+          accountIdHandle = accountRefToSdk(accountId);
+          request = rpc!.getAccountDetails(accountIdHandle);
         } catch (error) {
           if (isWasmTrap(error)) wasmTrapped = true;
           throw error;
@@ -258,6 +261,7 @@ async function readAccountDetailsCommitment(accountId: string): Promise<string |
       { timeoutMs: STATE_CONFLICT_DIAGNOSTIC_TIMEOUT_MS, retries: 0 }
     );
     requestSettled = true;
+    if (getEffectiveRpcUrl() !== rpcUrl) return undefined;
     if (!fetched || typeof fetched.commitment !== 'function') return undefined;
     commitmentHandle = fetched.commitment();
     return parseCommitmentWord(commitmentHandle.toHex());
@@ -265,6 +269,7 @@ async function readAccountDetailsCommitment(accountId: string): Promise<string |
     if (isWasmTrap(error)) wasmTrapped = true;
     return undefined;
   } finally {
+    freeHandleSafely(accountIdHandle, wasmTrapped);
     if (request && !requestSettled) {
       freeHandleSafely(commitmentHandle, wasmTrapped);
       freeHandleSafely(fetched, wasmTrapped);
