@@ -19,9 +19,21 @@ export const readNotes = ({ sdk, body }) => ({
  */
 export async function committedInputNote({ sdk, rpcUrl, body }) {
   const rpc = new sdk.RpcClient(new sdk.Endpoint(rpcUrl));
-  const { note: privateNote } = readNotes({ sdk, body });
+  const privateNote = note(sdk, body.note);
   const [fetched] = await rpc.getNotesById([privateNote.id()]);
   return fetched ? sdk.InputNote.authenticated(privateNote, field(fetched, 'inclusionProof')) : null;
+}
+
+/** The advice map with the attachment preimages of a release body. */
+function attachmentAdvice(sdk, attachments) {
+  const advice = new sdk.AdviceMap();
+  for (const { commitment, felts } of attachments) {
+    advice.insert(
+      sdk.Word.fromHex(commitment),
+      felts.map(value => new sdk.Felt(BigInt(value)))
+    );
+  }
+  return advice;
 }
 
 /**
@@ -32,19 +44,36 @@ export async function committedInputNote({ sdk, rpcUrl, body }) {
  */
 export function releaseRequest({ sdk, body, inputNote, builder = new sdk.TransactionRequestBuilder() }) {
   const { burn, sponsorship } = readNotes({ sdk, body });
-  const advice = new sdk.AdviceMap();
-  for (const { commitment, felts } of body.attachments) {
-    advice.insert(
-      sdk.Word.fromHex(commitment),
-      felts.map(value => new sdk.Felt(BigInt(value)))
-    );
-  }
   return builder
     .withExplicitInputNote(inputNote, new sdk.Word([ACTION_RELEASE, 0n, 0n, 0n]))
-    .extendAdviceMap(advice)
+    .extendAdviceMap(attachmentAdvice(sdk, body.attachments))
     .withExpectedOutputRecipients([burn.recipient(), sponsorship.recipient()]);
 }
 
-/** The request builder of the user account: it takes the money back. */
+/**
+ * The same as `releaseRequest`, for the Epoch route. It does not need the details of the refund note.
+ *
+ * @param {{ sdk: object, body: import('./epoch-bridge-out.mjs').EpochReleaseBody, inputNote: object,
+ *   builder?: object }} args
+ */
+export const epochReleaseRequest = ({ sdk, body, inputNote, builder = new sdk.TransactionRequestBuilder() }) =>
+  builder
+    .withExplicitInputNote(inputNote, new sdk.Word([ACTION_RELEASE, 0n, 0n, 0n]))
+    .extendAdviceMap(attachmentAdvice(sdk, body.attachments))
+    .withExpectedOutputRecipients([note(sdk, body.collateral).recipient()]);
+
+/**
+ * The request builder of the passthrough account for a refund. The network accepts it from the reclaim height, if Epoch
+ * did not take the collateral. The account needs the two notes in this order.
+ *
+ * @param {{ sdk: object, collateral: object, refundNote: object }} args two InputNotes
+ */
+export const refundRequest = ({ sdk, collateral, refundNote, builder = new sdk.TransactionRequestBuilder() }) =>
+  builder.withExplicitInputNote(collateral).withExplicitInputNote(refundNote);
+
+/**
+ * The request builder of the user account: it takes back the money of a private bridge-out note of each route, or of a
+ * refund note.
+ */
 export const takeBackRequest = ({ sdk, inputNote }) =>
   new sdk.TransactionRequestBuilder().withExplicitInputNote(inputNote, new sdk.Word([ACTION_TAKE_BACK, 0n, 0n, 0n]));

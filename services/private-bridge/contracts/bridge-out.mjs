@@ -1,12 +1,20 @@
 // Makes the private note of a bridge-out and the release body of the README.
-import crypto from 'node:crypto';
 import fs from 'node:fs';
 
 import { compileNoteScript } from './contracts.mjs';
 import { RPC_URL } from './network.mjs';
+import {
+  assetFelts,
+  attachmentPreimages,
+  attachmentsBody,
+  PASSTHROUGH_FEE,
+  randomTag,
+  randomWord,
+  sendNote,
+  toHex
+} from './note-parts.mjs';
 
-/** The fee of the passthrough transaction, in USDCx base units. See the check of the fee margin. */
-export const PASSTHROUGH_FEE = 10_000n;
+export { PASSTHROUGH_FEE };
 
 /**
  * The burn note pays this many times the burn price of now, because the price can go up while the note waits. The
@@ -15,7 +23,6 @@ export const PASSTHROUGH_FEE = 10_000n;
 const BURN_PRICE_MARGIN = 10n;
 
 const FEE_SCHEDULE_SLOT = 'miden::standards::fees::policies::basic_constant_fee::fee_schedule';
-const FIELD_MODULUS = 0xffffffff00000001n;
 
 const NOTE_TYPE_PUBLIC = 1n;
 // The schemes of the two burn attachments, in the order of `burn.attachments()`.
@@ -27,7 +34,6 @@ const artifactUrl = new URL('./passthrough.testnet.json', import.meta.url);
 /** The generated artifact. */
 export const loadArtifact = () => JSON.parse(fs.readFileSync(artifactUrl, 'utf8'));
 
-const toHex = object => Buffer.from(object.serialize()).toString('hex');
 const field = (object, name) => (typeof object[name] === 'function' ? object[name]() : object[name]);
 
 /**
@@ -88,14 +94,10 @@ export async function makeBridgeOut({
   const paid = sponsorshipAmount ?? (await readBurnPrice({ sdk, faucetId })) * BURN_PRICE_MARGIN;
   const burn = sdk.Note.createXReserveBurnNote(passthroughId, faucetId, amount, domain, recipient);
   const sponsorship = sdk.Note.createFeeSponsorshipNote(passthroughId, faucetId, burn.id(), usdcx(paid));
-  const attachments = burn.attachments().map(attachment => {
-    const felts = attachment.toWords().flatMap(word => word.toFelts());
-    return { commitment: sdk.Poseidon2.hashElements(felts), felts };
-  });
+  const attachments = attachmentPreimages({ sdk, note: burn });
   if (attachments.length !== 2) throw new Error('The burn note must have two attachments');
 
   const felt = value => new sdk.Felt(BigInt(value));
-  const assetFelts = asset => [...asset.vaultKey().toFelts(), ...asset.intoWord().toFelts()];
   // The order is the storage layout of note.masm.
   const storage = [
     ...burn.recipient().digest().toFelts(),
@@ -118,27 +120,15 @@ export async function makeBridgeOut({
   const note = new sdk.Note(
     new sdk.NoteAssets([usdcx(total)]),
     new sdk.NoteMetadata(userId, sdk.NoteType.Private, new sdk.NoteTag(randomTag())),
-    new sdk.NoteRecipient(randomSerial(sdk), script, new sdk.NoteStorage(storage))
+    new sdk.NoteRecipient(randomWord(sdk), script, new sdk.NoteStorage(storage))
   );
 
   const body = {
     note: toHex(note),
     burn: toHex(burn),
     sponsorship: toHex(sponsorship),
-    attachments: attachments.map(({ commitment, felts }) => ({
-      commitment: commitment.toHex(),
-      felts: felts.map(value => String(value.asInt()))
-    })),
+    attachments: attachmentsBody(attachments),
     releaseAt
-  };
-
-  const send = async ({ timeout = 60_000 } = {}) => {
-    // The USDCx faucet runs a callback, so the execution needs a recent block.
-    await client.sync();
-    const request = new sdk.TransactionRequestBuilder().withOwnOutputNotes([note]).build();
-    const { txId } = await client.transactions.submit(userId, request);
-    await client.transactions.waitFor(txId.toHex(), { timeout });
-    return { txId: txId.toHex() };
   };
 
   return {
@@ -147,7 +137,7 @@ export async function makeBridgeOut({
     burn,
     sponsorship,
     total,
-    send
+    send: options => sendNote({ client, sdk, userId, note, ...options })
   };
 }
 
@@ -173,18 +163,4 @@ function evmRecipient(evmAddress) {
   const recipient = new Uint8Array(32);
   recipient.set(Buffer.from(evmAddress.slice(2), 'hex'), 12);
   return recipient;
-}
-
-/** A tag with the shape of a normal private send: 14 random bits, then 18 zero bits. */
-const randomTag = () => (crypto.randomInt(0, 16384) << 18) >>> 0;
-
-/** Four uniform field elements. A value that is too large is discarded, because a modulo gives a bias. */
-function randomSerial(sdk) {
-  const felts = Array.from({ length: 4 }, () => {
-    for (;;) {
-      const value = crypto.randomBytes(8).readBigUInt64LE();
-      if (value < FIELD_MODULUS) return value;
-    }
-  });
-  return new sdk.Word(felts);
 }

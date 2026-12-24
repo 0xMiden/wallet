@@ -9,6 +9,6 @@
     "build:artifact": "node contracts/build-artifact.mjs",
     "dev": "npx wrangler@4.151.3 dev --var LOCAL_PROVER_URL:http://127.0.0.1:8798",
     "dev:prover": "node dev/prover-bridge.mjs",
-    "test": "node --test test/notes.node.mjs && npx jest --config ../../jest.config.ts --rootDir ../.. services/private-bridge/test"
+    "test": "node --test test/notes.node.mjs test/contracts.node.mjs && npx jest --config ../../jest.config.ts --rootDir ../.. services/private-bridge/test"
   }
 }

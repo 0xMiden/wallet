@@ -12,9 +12,9 @@ The user sends a private note to the passthrough account. The wallet gives the n
 
 | Path                                          | Content                                                                                                              |
 | --------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| `contracts/*.masm`                            | The auth component and the emit component of the passthrough account, and the note script                            |
-| `contracts/*.mjs`                             | Compile the contracts, make the private note, the release body and the transaction requests                          |
-| `contracts/passthrough.testnet.json`          | The generated artifact: the passthrough account, its ID, and the note script root                                    |
+| `contracts/*.masm`                            | The auth component and the emit component of the passthrough account, and the note scripts                           |
+| `contracts/*.mjs`                             | Compile the contracts, make the private notes, the release bodies and the transaction requests                       |
+| `contracts/passthrough.testnet.json`          | The generated artifact: the passthrough account, its ID, and the script roots                                        |
 | `src/index.ts`, `src/cors.ts`, `src/parse.ts` | The front Worker: origins, rate limits, body size, cheap checks. It uses no WebAssembly                              |
 | `src/state.ts`                                | The state machine and all its times. It has no I/O                                                                   |
 | `src/release.ts`, `src/release-object.ts`     | One release: row, encrypted body, one alarm. One Durable Object per release                                          |
@@ -24,28 +24,60 @@ The user sends a private note to the passthrough account. The wallet gives the n
 | `src/sdk-session.ts`                          | The SDK instance: request time limits, in-memory databases, silent console                                           |
 | `src/local.ts`, `dev/prover-bridge.mjs`       | For `wrangler dev` only                                                                                              |
 | `vendor-sdk.mjs`                              | Makes `vendor/` (ignored by git) from the installed SDK. It fails if the SDK does not have the text that it replaces |
-| `test/`                                       | Jest tests (`*.test.ts`), and `notes.node.mjs`, which uses the real SDK                                              |
+| `test/`                                       | Jest tests (`*.test.ts`), and `*.node.mjs`, which use the real SDK                                                   |
 | `checks/`                                     | Checks against testnet. They are not a part of CI                                                                    |
 
 ## The contract
 
 The passthrough account has no key, so anybody can run a transaction with it. Its auth procedure is the only guard:
 
-- each input note must have the note script of this directory;
+- the input notes must be one of the two sets below;
 - a transaction script is refused;
 - the account state must not change, and the vault must be empty at the end.
 
-The note script has two actions. Action 0 runs only on the passthrough account. It makes the burn note, the note that pays the USDCx faucet for the burn, and the fee note of the transaction. All values come from the note storage, so the caller cannot change them. Action 1 runs only on the account that sent the note, and gives the money back.
+| Input notes                                               | Transaction                    |
+| --------------------------------------------------------- | ------------------------------ |
+| One note with the script `note.masm`                      | The release of a USDCx burn    |
+| One note with the script `epoch.masm`                     | The release of an Epoch bridge |
+| A P2IDE note, then one note with the script `refund.masm` | The refund of an Epoch bridge  |
+
+One transaction handles one bridge-out. With more notes, one note could use the money that another note put in the vault.
+
+### The USDCx burn
+
+`note.masm` has two actions. Action 0 runs only on the passthrough account. It makes the burn note, the note that pays the USDCx faucet for the burn, and the fee note of the transaction. All values come from the note storage, so the caller cannot change them. Action 1 runs only on the account that sent the note, and gives the money back.
 
 The burn note pays 10 times the burn price of now, because the price can go up while the note waits. If a burn pays too little, the faucet does not consume it. Then a second fee sponsorship note for the same burn, from any account, corrects it.
 
+### The Epoch route
+
+The contracts and their builders have this route. The Worker and the wallet do not have it yet.
+
+`epoch.masm` has the same two actions. Action 0 makes three notes, and all values come from the note storage:
+
+1. The collateral note: a public P2IDE note to the Epoch allocator, with the hash of the order as its attachment. It gets all the money after the two fees, in USDCx or in a different asset such as ETH.
+2. The refund note: a private note that holds the fee of a possible refund, in USDCx.
+3. The fee note of the transaction, in USDCx.
+
+If Epoch does not take the collateral, the passthrough account can take it back from the reclaim height. The public would see the user as the reclaimer, so the passthrough account is the reclaimer. This is how the money goes to the correct person:
+
+- The refund terms are the recipient of a private return note, 4 random items, and the tag of the return note. The serial number of the collateral note is the hash of the terms. It looks like a random serial number.
+- The refund note has the terms in its private storage. In a refund, its script compares the hash of the terms with the serial number of the collateral note, and the sender of the collateral note with the passthrough account. Then it moves all of the collateral to the return note.
+- The fee comes only from the refund note. Thus a runner cannot take a fee from the collateral, and a refund of ETH works too.
+- Anybody who has the terms can run a refund, but the money always goes to the return note. If the refund note is lost, or its fee is too small, the user sends a new one from their own account (`makeRefundNote`).
+- If Epoch pays, the user takes the money of the refund note back. The storage names the user as its owner.
+
+**Only the terms can release the collateral.** `makeEpochBridgeOut` gives them in `refund`. The wallet must store `refund` before it sends the private note. The release body does not contain the terms, so a releaser cannot run a refund and does not see the return note. Nobody can take the collateral back if the terms are lost and Epoch does not pay.
+
+The account accepts only the P2IDE script of `p2ideScriptRoot`. If an SDK update changes that script, `makeEpochBridgeOut` stops with an error, because this account could not take such a note back.
+
 ### The artifact
 
-`contracts/passthrough.testnet.json` has these fields: `network`, `rpcUrl`, `proverUrl`, `usdcxFaucetId`, `passthroughId`, `noteScriptRoot`, and `passthroughAccount` (the serialized account in hex, without `0x`). The Worker imports this file. It does not compile MASM.
+`contracts/passthrough.testnet.json` has these fields: `network`, `rpcUrl`, `proverUrl`, `usdcxFaucetId`, `passthroughId`, `noteScriptRoot`, `epochScriptRoot`, `refundScriptRoot`, `p2ideScriptRoot`, and `passthroughAccount` (the serialized account in hex, without `0x`). The Worker imports this file. It does not compile MASM.
 
 `passthroughAccount` is the account before its first transaction (nonce 0). The first transaction sets the nonce to 1, and then the network refuses a transaction that starts from nonce 0. Thus each client first imports the account from the network by `passthroughId`. It uses `passthroughAccount` only when the network does not have the account.
 
-`npm run build:artifact` makes the file again. After a change of `note.masm` or `emit.masm`, add `-- --update-root`. A change of the contracts gives a new account ID. `test/notes.node.mjs` fails when the file is not the build of the contracts.
+`npm run build:artifact` makes the file again. After a change of a note script, `steps.masm`, `emit.masm` or the P2IDE script of the SDK, add `-- --update-root`. A change of the contracts gives a new account ID. The wallet pins `noteScriptRoot`, so do not change `note.masm` or `emit.masm` without a change of the wallet. `test/notes.node.mjs` fails when the file is not the build of the contracts.
 
 ## The API
 

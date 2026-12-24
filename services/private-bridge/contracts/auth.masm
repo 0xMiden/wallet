@@ -2,6 +2,12 @@
 #
 # The account has no key: anybody can run a transaction with it. Thus this procedure decides which transactions are
 # possible. The kernel calls it one time, after the notes and the transaction script.
+#
+# A transaction has one of these sets of input notes, and no transaction script:
+# - one bridge-out note (note.masm or epoch.masm): the release;
+# - a P2IDE note, then its refund note (refund.masm): the refund of an Epoch collateral note.
+#
+# Each of these scripts moves all the money that it handles. A larger set would let one note use the money of another.
 
 use miden::core::word
 use miden::protocol::active_account
@@ -9,13 +15,19 @@ use miden::protocol::input_note
 use miden::protocol::native_account
 use miden::protocol::tx
 
-# The root of the compiled note.masm. The build fails if it is different.
+# The roots of the compiled scripts, and of the P2IDE script of the SDK. The build fails if they are different.
 const NOTE_SCRIPT_ROOT = [11852622824066516734, 535162955166771482, 14195604850405585848, 9922496605099058952]
+const EPOCH_SCRIPT_ROOT = [12346181162485411006, 10173819188141009479, 16067590442720563914, 10089893486631703072]
+const REFUND_SCRIPT_ROOT = [13039693752139817859, 10406719005480188888, 5407971196679657686, 11318648914049974533]
+const P2IDE_SCRIPT_ROOT = [10240367075411254391, 4881207403901518003, 906859478514727070, 4829615553834113598]
 
 const EMPTY_VAULT_ROOT = [3975378004049472045, 2532873049833957132, 2640800763532531478, 11158234471980764993]
 
 const ERR_NO_INPUT_NOTE = "passthrough transaction must consume a bridge-out note"
 const ERR_FOREIGN_NOTE = "passthrough account accepts only bridge-out notes"
+const ERR_NUM_NOTES = "passthrough account accepts one bridge-out note or the two notes of a refund"
+const ERR_NOT_COLLATERAL = "the first note of a refund must be a P2IDE note"
+const ERR_NOT_REFUND = "the second note of a refund must be a refund note"
 const ERR_TX_SCRIPT = "passthrough account does not accept a transaction script"
 const ERR_STATE_CHANGED = "passthrough account state must remain unchanged"
 const ERR_VAULT_NOT_EMPTY = "passthrough account vault must be empty"
@@ -25,7 +37,7 @@ const ERR_VAULT_NOT_EMPTY = "passthrough account vault must be empty"
 @auth_script
 pub proc auth_passthrough(auth_args: word)
     dropw
-    exec.assert_only_bridge_out_notes
+    exec.assert_permitted_notes
 
     # A script runs after the notes and could make more output notes with this account as the sender.
     exec.tx::get_tx_script_root exec.word::eqz assert.err=ERR_TX_SCRIPT
@@ -41,25 +53,30 @@ pub proc auth_passthrough(auth_args: word)
     end
 end
 
-#! Panics if there is no input note, or if an input note has a different script.
+#! Panics if the input notes are not one of the two permitted sets.
 #!
-#! With a different script, a stranger could make this account take back a note that has it as the sender.
+#! With a different script, a stranger could make this account take back a note that has it as the sender, or take the
+#! collateral from the vault during a refund.
 #!
 #! Inputs:  []
 #! Outputs: []
-proc assert_only_bridge_out_notes
+proc assert_permitted_notes
     exec.tx::get_num_input_notes
     dup neq.0 assert.err=ERR_NO_INPUT_NOTE
-    # => [num_notes_left]
-
-    push.1
-    while.true
-        sub.1
-        dup exec.input_note::get_script_root push.NOTE_SCRIPT_ROOT
-        # => [NOTE_SCRIPT_ROOT, SCRIPT_ROOT, note_idx]
-        assert_eqw.err=ERR_FOREIGN_NOTE
-        dup neq.0
-        # => [has_more, num_notes_left]
+    dup eq.1
+    # => [is_release, num_notes]
+    if.true
+        drop
+        push.0 exec.input_note::get_script_root
+        dupw push.NOTE_SCRIPT_ROOT exec.word::eq
+        # => [is_bridge_note, SCRIPT_ROOT]
+        movdn.4 push.EPOCH_SCRIPT_ROOT exec.word::eq
+        or assert.err=ERR_FOREIGN_NOTE
+    else
+        eq.2 assert.err=ERR_NUM_NOTES
+        push.0 exec.input_note::get_script_root push.P2IDE_SCRIPT_ROOT
+        assert_eqw.err=ERR_NOT_COLLATERAL
+        push.1 exec.input_note::get_script_root push.REFUND_SCRIPT_ROOT
+        assert_eqw.err=ERR_NOT_REFUND
     end
-    drop
 end

@@ -1,6 +1,5 @@
 // Runs attacks against the passthrough contract. It executes transactions and submits nothing. It needs no money.
 // Usage: node checks/contract-attacks.mjs
-import { blake3 } from '@noble/hashes/blake3';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -8,24 +7,24 @@ import path from 'node:path';
 
 import { artifact, sdk } from './lib/chain.mjs';
 import { BASE_SEPOLIA_DOMAIN } from './lib/test-user.mjs';
+import { AUTH_ERROR, NOTE_ERROR, vmErrorReason } from './lib/vm-error.mjs';
 import { makeBridgeOut, PASSTHROUGH_FEE } from '../contracts/bridge-out.mjs';
-import { buildContracts, emitLibrary } from '../contracts/contracts.mjs';
+import { authSourceWith, buildContracts, buildPassthrough, emitLibrary } from '../contracts/contracts.mjs';
+import { makeEpochBridgeOut, REFUND_FEE } from '../contracts/epoch-bridge-out.mjs';
 import { loadPassthrough } from '../contracts/passthrough.mjs';
-import { readNotes, releaseRequest, takeBackRequest } from '../contracts/release-request.mjs';
+import {
+  epochReleaseRequest,
+  readNotes,
+  refundRequest,
+  releaseRequest,
+  takeBackRequest
+} from '../contracts/release-request.mjs';
 
-const FOREIGN_NOTE = 'passthrough account accepts only bridge-out notes';
-const NO_INPUT_NOTE = 'passthrough transaction must consume a bridge-out note';
-const TX_SCRIPT = 'passthrough account does not accept a transaction script';
-const STATE_CHANGED = 'passthrough account state must remain unchanged';
-const WRONG_TARGET = 'active account is not the target account';
-// The core library gives no text when the data does not have the committed hash.
-const BAD_PREIMAGE = 'error code 0';
-const SEALED = 'sealed output notes cannot be modified';
+const { FOREIGN_NOTE, NO_INPUT_NOTE, NOT_COLLATERAL, STATE_CHANGED, TX_SCRIPT } = AUTH_ERROR;
+const { BAD_PREIMAGE, SEALED, WRONG_TARGET } = NOTE_ERROR;
 
 // The base fee can go up while the note waits.
 const MIN_FEE_MARGIN = 10;
-
-const FIELD_MODULUS = 0xffffffff00000001n;
 
 const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'private-bridge-check-'));
 const client = await sdk.MidenClient.create({
@@ -77,7 +76,7 @@ async function check(name, accountId, builder, expected, verify = () => true) {
     const { result } = await client.transactions.executeRequest(accountId, builder.build());
     good = expected === null && verify(result.executedTransaction());
   } catch (error) {
-    outcome = reason(error, [FOREIGN_NOTE, NO_INPUT_NOTE, TX_SCRIPT, STATE_CHANGED]);
+    outcome = vmErrorReason(error);
     good = expected !== null && outcome.includes(expected);
   }
   if (!good) failures += 1;
@@ -87,6 +86,39 @@ async function check(name, accountId, builder, expected, verify = () => true) {
 // --- Honest use ---
 await check('honest release', passthroughId, release(), null, checkHonestRelease);
 await check('the user takes the money back', userId, takeBackRequest({ sdk, inputNote }), null);
+
+// --- The Epoch route. Only this check runs it with the callback of USDCx, which the mock chain does not have ---
+const epoch = await makeEpochBridgeOut({
+  client,
+  sdk,
+  userId,
+  asset: usdcx(6_000_000n),
+  // Each account ID can be the allocator here.
+  allocatorId: strangerId,
+  bindingFelts: [1n, 2n, 3n, 4n, 5n],
+  // A block in the past, so the refund is possible now.
+  reclaimHeight: 1
+});
+const epochInput = sdk.InputNote.unauthenticated(epoch.note);
+await check(
+  'Epoch release',
+  passthroughId,
+  epochReleaseRequest({ sdk, body: epoch.body, inputNote: epochInput }),
+  null,
+  transaction => hasOutputs(transaction, [epoch.collateral, epoch.refundNote], PASSTHROUGH_FEE)
+);
+await check('the user takes the Epoch money back', userId, takeBackRequest({ sdk, inputNote: epochInput }), null);
+await check(
+  'Epoch refund',
+  passthroughId,
+  refundRequest({
+    sdk,
+    collateral: sdk.InputNote.unauthenticated(epoch.collateral),
+    refundNote: sdk.InputNote.unauthenticated(epoch.refundNote)
+  }),
+  null,
+  transaction => hasOutputs(transaction, [epoch.returnNote], REFUND_FEE)
+);
 
 // --- Our note, used in a wrong way ---
 await check('a stranger releases to their account', strangerId, release(), WRONG_TARGET);
@@ -127,12 +159,12 @@ await check('a note that makes an output note', passthroughId, foreign(forwardin
 await check('  the same note without the new rules', weakId, foreign(forwarding), null);
 
 const second = sdk.InputNote.unauthenticated(forwarding);
-await check('our note, then a foreign note', passthroughId, release().withExplicitInputNote(second), FOREIGN_NOTE);
+await check('our note, then a foreign note', passthroughId, release().withExplicitInputNote(second), NOT_COLLATERAL);
 await check(
   'a foreign note, then our note',
   passthroughId,
   releaseRequest({ sdk, body, inputNote, builder: foreign(forwarding) }),
-  FOREIGN_NOTE
+  NOT_COLLATERAL
 );
 
 // --- Transaction scripts ---
@@ -189,11 +221,16 @@ console.log(failures === 0 ? 'All checks passed' : `${failures} checks failed`);
 process.exit(failures === 0 ? 0 : 1);
 
 function checkHonestRelease(transaction) {
+  const { burn, sponsorship } = readNotes({ sdk, body });
+  return hasOutputs(transaction, [burn, sponsorship], PASSTHROUGH_FEE);
+}
+
+/** The transaction must make the given notes and one fee note, and `fee` must have the margin. */
+function hasOutputs(transaction, notes, fee) {
   const ids = transaction
     .outputNotes()
     .notes()
     .map(output => output.id().toString());
-  const { burn, sponsorship } = readNotes({ sdk, body });
   // The kernel formula: the base fee times the number of bits of the cycle count.
   const { totalCycles } = transaction.measurements();
   const needed = transaction.blockHeader().verificationBaseFee() * totalCycles.toString(2).length;
@@ -203,13 +240,12 @@ function checkHonestRelease(transaction) {
     '->',
     nonceOf(transaction.finalAccountHeader())
   );
-  console.log('     cycles', totalCycles, '| needed fee', needed, '| paid fee', PASSTHROUGH_FEE);
+  console.log('     cycles', totalCycles, '| needed fee', needed, '| paid fee', fee);
   return (
-    ids.length === 3 &&
-    ids.includes(burn.id().toString()) &&
-    ids.includes(sponsorship.id().toString()) &&
-    Boolean(transaction.feeNote()) &&
-    PASSTHROUGH_FEE >= BigInt(needed * MIN_FEE_MARGIN)
+    ids.length === notes.length + 1 &&
+    notes.every(expected => ids.includes(expected.id().toString())) &&
+    transaction.feeNote()?.assets()?.fungibleAssets()[0]?.amount() === fee &&
+    fee >= BigInt(needed * MIN_FEE_MARGIN)
   );
 }
 
@@ -241,33 +277,10 @@ end`
 
 /** The passthrough without the two new rules. It shows that the attack works without them. */
 async function insertAccountWithoutNewRules() {
-  const source = fs
-    .readFileSync(new URL('../contracts/auth.masm', import.meta.url), 'utf8')
-    .replace('    exec.assert_only_bridge_out_notes\n', '')
+  const authSource = authSourceWith({})
+    .replace('    exec.assert_permitted_notes\n', '')
     .replace(/ {4}exec\.tx::get_tx_script_root .*\n/, '');
-  const auth = await client.compile.component({ code: source, namespace: 'check::weak::auth' });
-  const emit = await client.compile.component({ code: emitLibrary().code, namespace: emitLibrary().namespace });
-  const { account } = new sdk.AccountBuilder(new Uint8Array(32).fill(7))
-    .storageMode(sdk.AccountStorageMode.public())
-    .withAuthComponent(auth)
-    .withComponent(emit)
-    .withBasicWalletComponent()
-    .build();
+  const account = await buildPassthrough({ client, sdk, authSource, seed: new Uint8Array(32).fill(7) });
   await client.accounts.insert({ account });
   return account.id();
-}
-
-/**
- * The part of an SDK error that gives the reason. The SDK does not keep the error texts of account code, so the VM
- * reports only a code: the start of the BLAKE3 hash of the text. `texts` are the texts that this function can find.
- */
-function reason(error, texts = []) {
-  const message = String(error.message);
-  const code = message.match(/assertion failed with error code: (\d+)/)?.[1];
-  if (code) return texts.find(text => String(errorCode(text)) === code) ?? `error code ${code}`;
-  return message.match(/error message: ([^\n]*)/)?.[1] ?? message;
-}
-
-function errorCode(text) {
-  return Buffer.from(blake3(new TextEncoder().encode(text))).readBigUInt64LE() % FIELD_MODULUS;
 }

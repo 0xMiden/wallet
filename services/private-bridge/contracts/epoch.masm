@@ -1,0 +1,68 @@
+# The script of the private Epoch bridge-out note.
+#
+# The first note argument selects the action:
+# - 0: the passthrough account makes the collateral note for Epoch, the refund note, and the transaction fee note.
+# - 1: the sender of this note takes the money back.
+#
+# Note storage (33 items):
+# - [0..3]   recipient of the collateral note, which is a public P2IDE note
+# - [4..11]  asset of the transaction fee note (ID, then value)
+# - [12..15] commitment of the collateral attachment: the hash of the Epoch order
+# - [16..17] ID of the passthrough account (suffix, then prefix)
+# - [18..19] tag of the collateral note, then the scheme of its attachment
+# - [20..23] recipient of the refund note (refund.masm), which is private
+# - [24..31] asset of the refund note (ID, then value)
+# - [32]     tag of the refund note
+#
+# The collateral note gets all the assets that stay in the note after the fee and the refund note.
+
+use miden::protocol::active_note
+use {NOTE_TYPE_PRIVATE, NOTE_TYPE_PUBLIC} from miden::protocol::note
+use miden::protocol::output_note
+use miden::standards::note::note_target
+use miden::standards::wallets::basic as wallet
+use bread::passthrough::emit
+use bread::passthrough::steps
+
+const NUM_ITEMS = 33
+const ERR_ARGS = "Epoch bridge-out note expects action 0 or 1"
+const ERR_STORAGE = "Epoch bridge-out note has the wrong storage length"
+
+@note_script
+pub proc main(note_args: word)
+    movup.3 assertz.err=ERR_ARGS movup.2 assertz.err=ERR_ARGS swap assertz.err=ERR_ARGS
+    dup u32lte.1 assert.err=ERR_ARGS
+    # => [action]
+    push.NUM_ITEMS push.0 exec.active_note::get_bounded_storage
+    eq.NUM_ITEMS assert.err=ERR_STORAGE
+    if.true
+        exec.active_note::get_sender exec.note_target::assert_active_account_is_target_account
+        exec.wallet::move_note_assets_to_account
+    else
+        mem_load.17 mem_load.16 exec.note_target::assert_active_account_is_target_account
+        padw mem_loadw_le.0 push.NOTE_TYPE_PUBLIC mem_load.18 exec.steps::make_note
+        # => [collateral_idx]
+
+        exec.steps::make_fee_note push.4 exec.steps::move_asset
+
+        padw mem_loadw_le.20 push.NOTE_TYPE_PRIVATE mem_load.32 exec.steps::make_note
+        dup push.24 exec.steps::move_asset
+        exec.output_note::seal
+        # => [collateral_idx]
+
+        dup exec.steps::move_other_assets
+        dup padw mem_loadw_le.12 mem_load.19 exec.attach
+        # Nobody can change the collateral note after this point.
+        exec.output_note::seal
+    end
+end
+
+#! Inputs:  [scheme, COMMITMENT, note_idx]
+#! Outputs: []
+proc attach
+    repeat.10
+        push.0 movdn.6
+    end
+    call.emit::add_note_attachment
+    dropw dropw dropw dropw
+end
