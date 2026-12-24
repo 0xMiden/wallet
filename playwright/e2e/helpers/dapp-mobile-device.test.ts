@@ -401,9 +401,17 @@ describe('iOS native typing', () => {
     let droppedOnce = false;
     const observed: string[] = [];
 
-    await keyboard.device.typeText('A', 'Na', async prefix => {
+    await keyboard.device.typeText('A', 'Na', async (prefix, options) => {
       if (prefix === 'Na' && !droppedOnce) {
-        droppedOnce = true;
+        if (options?.immediate) {
+          observed.push(`check:${prefix}`);
+          return false;
+        }
+        if (observed.includes(`check:${prefix}`)) {
+          droppedOnce = true;
+          observed.push(`ok:${prefix}`);
+          return true;
+        }
         observed.push(`drop:${prefix}`);
         return false;
       }
@@ -411,8 +419,287 @@ describe('iOS native typing', () => {
       return true;
     });
 
-    expect(observed).toEqual(['ok:N', 'drop:Na', 'ok:Na']);
+    expect(observed).toEqual(['ok:N', 'drop:Na', 'check:Na', 'ok:Na']);
     expect(keyboard.typed()).toBe('Naa');
+  });
+
+  it('re-resolves fresh key coordinates before retrying a dropped iOS key tap', async () => {
+    const calls: string[][] = [];
+    let describes = 0;
+    const shiftedTree = () => {
+      describes += 1;
+      const offsetX = describes === 1 ? 0 : 12;
+      return JSON.stringify([
+        IOS_SCREEN,
+        iosEditing('Keyboard input', { x: 16, y: 302, width: 370, height: 33 }),
+        IOS_HOST,
+        IOS_DONE,
+        IOS_KEYBOARD,
+        ...iosKeys('upper').map(key => {
+          if (key.AXLabel !== 'N') return key;
+          const frame = key.frame as NativeRect;
+          return { ...key, frame: { ...frame, x: frame.x + offsetX } };
+        })
+      ]);
+    };
+    const run: IdbRun = async (udid, args) => {
+      calls.push([udid, ...args]);
+      return args.includes('describe-all') ? shiftedTree() : '';
+    };
+    const device = iosDevice([{ udid: 'sim-a' }], run);
+    const events: string[] = [];
+    const confirm = jest.fn(async (_prefix: string, options?: { immediate?: boolean }) => {
+      events.push(options?.immediate ? `immediate:${calls.length}` : `confirm:${calls.length}`);
+      return events.length === 3;
+    });
+
+    await device.typeText('A', 'N', confirm);
+
+    expect(calls.filter(call => call[2] === 'tap').map(call => call.slice(5))).toEqual([
+      ['281', '725'],
+      ['293', '725']
+    ]);
+    expect(events).toEqual(['confirm:2', 'immediate:3', 'confirm:4']);
+  });
+
+  it('skips the retry tap when immediate confirmation sees the first tap arrive during describe-all', async () => {
+    const keyboard = simulatedKeyboard();
+    const confirm = jest.fn(async (_prefix: string, options?: { immediate?: boolean }) => options?.immediate === true);
+
+    await keyboard.device.typeText('A', 'N', confirm);
+
+    expect(confirm.mock.calls).toEqual([['N'], ['N', { immediate: true }]]);
+    expect(keyboard.calls.filter(call => call[2] === 'tap')).toHaveLength(1);
+    expect(keyboard.calls.filter(call => call.includes('describe-all'))).toHaveLength(2);
+    expect(keyboard.typed()).toBe('N');
+  });
+
+  it('aborts retry before tapping shift when a late uppercase tap already auto-lowered Shift', async () => {
+    const calls: string[][] = [];
+    let mode: IosKeyMode = 'upper';
+    let typed = '';
+    const run: IdbRun = async (udid, args) => {
+      calls.push([udid, ...args]);
+      if (args.includes('describe-all')) return iosTypingTree(mode);
+      if (args[1] !== 'tap') return '';
+      const key = iosKeys(mode).find(node => center(node.frame).join() === [args[4], args[5]].join());
+      const label = String(key?.AXLabel);
+      if (label === 'shift') mode = mode === 'upper' ? 'lower' : 'upper';
+      else {
+        typed += label;
+        if (label === 'N') mode = 'lower';
+      }
+      return '';
+    };
+    const device = iosDevice([{ udid: 'sim-a' }], run);
+    const confirm = jest.fn(async (prefix: string, options?: { immediate?: boolean }) =>
+      prefix === 'N' ? options?.immediate === true : true
+    );
+
+    await device.typeText('A', 'Na', confirm);
+
+    const taps = calls.filter(call => call[2] === 'tap').map(call => call.slice(5));
+    const lowerA = iosKeys('lower').find(key => key.AXLabel === 'a');
+    expect(taps).toEqual([['281', '725'], center(lowerA?.frame)]);
+    expect(calls.filter(call => call.includes('describe-all'))).toHaveLength(3);
+    expect(confirm.mock.calls).toEqual([['N'], ['N', { immediate: true }], ['Na']]);
+    expect(typed).toBe('Na');
+  });
+
+  it('aborts retry before tapping shift when delivery lands after attempt 0 immediate check', async () => {
+    const calls: string[][] = [];
+    let mode: IosKeyMode = 'upper';
+    let typed = '';
+    let immediateChecks = 0;
+    const run: IdbRun = async (udid, args) => {
+      calls.push([udid, ...args]);
+      if (args.includes('describe-all')) return iosTypingTree(mode);
+      if (args[1] !== 'tap') return '';
+      const key = iosKeys(mode).find(node => center(node.frame).join() === [args[4], args[5]].join());
+      const label = String(key?.AXLabel);
+      if (label === 'shift') mode = mode === 'upper' ? 'lower' : 'upper';
+      else {
+        typed += label;
+        if (label === 'N') mode = 'lower';
+      }
+      return '';
+    };
+    const device = iosDevice([{ udid: 'sim-a' }], run);
+    const confirm = jest.fn(async (prefix: string, options?: { immediate?: boolean }) => {
+      if (prefix !== 'N') return true;
+      if (!options?.immediate) return false;
+      immediateChecks += 1;
+      return immediateChecks >= 2;
+    });
+
+    await device.typeText('A', 'Na', confirm);
+
+    const taps = calls.filter(call => call[2] === 'tap').map(call => call.slice(5));
+    const lowerA = iosKeys('lower').find(key => key.AXLabel === 'a');
+    expect(taps).toEqual([['281', '725'], center(lowerA?.frame)]);
+    expect(calls.filter(call => call.includes('describe-all'))).toHaveLength(4);
+    expect(immediateChecks).toBe(2);
+    expect(typed).toBe('Na');
+  });
+
+  it('still taps shift and retries when a genuinely dropped uppercase tap finds lowercase mode', async () => {
+    const calls: string[][] = [];
+    let mode: IosKeyMode = 'upper';
+    let tapsForN = 0;
+    const run: IdbRun = async (udid, args) => {
+      calls.push([udid, ...args]);
+      if (args.includes('describe-all')) return iosTypingTree(mode);
+      if (args[1] !== 'tap') return '';
+      const key = iosKeys(mode).find(node => center(node.frame).join() === [args[4], args[5]].join());
+      const label = String(key?.AXLabel);
+      if (label === 'shift') mode = mode === 'upper' ? 'lower' : 'upper';
+      else if (label === 'N') {
+        tapsForN += 1;
+        mode = 'lower';
+      }
+      return '';
+    };
+    const device = iosDevice([{ udid: 'sim-a' }], run);
+    const confirm = jest.fn(async (_prefix: string, options?: { immediate?: boolean }) => {
+      if (options?.immediate) return false;
+      return tapsForN >= 2;
+    });
+
+    await device.typeText('A', 'N', confirm);
+
+    expect(calls.filter(call => call[2] === 'tap').map(call => call.slice(5))).toEqual([
+      ['281', '725'],
+      ['30', '725'],
+      ['281', '725']
+    ]);
+    expect(tapsForN).toBe(2);
+  });
+
+  it.each([
+    ['no editing field', JSON.stringify([IOS_SCREEN, IOS_HOST, IOS_DONE, IOS_KEYBOARD, ...iosKeys('upper')])],
+    [
+      'missing target key with no mode switch',
+      JSON.stringify([
+        IOS_SCREEN,
+        iosEditing('Keyboard input', { x: 16, y: 302, width: 370, height: 33 }),
+        IOS_HOST,
+        IOS_DONE,
+        IOS_KEYBOARD,
+        ...iosKeys('upper').filter(key => key.AXLabel !== 'N')
+      ])
+    ],
+    ['missing keyboard', JSON.stringify([IOS_SCREEN])]
+  ])('aborts retry after one read on %s when immediate confirmation returns true', async (_label, retryTree) => {
+    const calls: string[][] = [];
+    let describes = 0;
+    const run: IdbRun = async (udid, args) => {
+      calls.push([udid, ...args]);
+      if (!args.includes('describe-all')) return '';
+      describes += 1;
+      return describes === 1 ? iosTypingTree('upper') : retryTree;
+    };
+    const device = iosDevice([{ udid: 'sim-a' }], run);
+    const confirm = jest.fn(async (_prefix: string, options?: { immediate?: boolean }) => options?.immediate === true);
+
+    await expect(device.typeText('A', 'N', confirm)).resolves.toBeUndefined();
+
+    expect(calls.filter(call => call.includes('describe-all'))).toHaveLength(2);
+    expect(calls.filter(call => call[2] === 'tap')).toHaveLength(1);
+    expect(confirm.mock.calls).toEqual([['N'], ['N', { immediate: true }]]);
+  });
+
+  it('aborts retry on first AX timeout without a second describe-all when immediate confirmation returns true', async () => {
+    const calls: string[][] = [];
+    let describes = 0;
+    const run: IdbRun = async (udid, args) => {
+      calls.push([udid, ...args]);
+      if (!args.includes('describe-all')) return '';
+      describes += 1;
+      if (describes === 1) return iosTypingTree('upper');
+      throw new Error(axTimeout);
+    };
+    const device = iosDevice([{ udid: 'sim-a' }], run);
+    const confirm = jest.fn(async (_prefix: string, options?: { immediate?: boolean }) => options?.immediate === true);
+
+    await expect(device.typeText('A', 'N', confirm)).resolves.toBeUndefined();
+
+    expect(calls.filter(call => call.includes('describe-all'))).toHaveLength(2);
+    expect(calls.filter(call => call[2] === 'tap')).toHaveLength(1);
+    expect(confirm.mock.calls).toEqual([['N'], ['N', { immediate: true }]]);
+  });
+
+  it('aborts retry after a repeated AX timeout when immediate confirmation flips true', async () => {
+    const calls: string[][] = [];
+    let describes = 0;
+    let immediateCalls = 0;
+    const run: IdbRun = async (udid, args) => {
+      calls.push([udid, ...args]);
+      if (!args.includes('describe-all')) return '';
+      describes += 1;
+      if (describes === 1) return iosTypingTree('upper');
+      throw new Error(axTimeout);
+    };
+    const device = iosDevice([{ udid: 'sim-a' }], run);
+    const confirm = jest.fn(async (_prefix: string, options?: { immediate?: boolean }) => {
+      if (!options?.immediate) return false;
+      immediateCalls += 1;
+      return immediateCalls >= 2;
+    });
+
+    await expect(device.typeText('A', 'N', confirm)).resolves.toBeUndefined();
+
+    expect(calls.filter(call => call.includes('describe-all'))).toHaveLength(3);
+    expect(calls.filter(call => call[2] === 'tap')).toHaveLength(1);
+    expect(immediateCalls).toBe(2);
+  });
+
+  it('rethrows a repeated AX timeout during retry when immediate confirmation stays false', async () => {
+    const calls: string[][] = [];
+    let describes = 0;
+    const run: IdbRun = async (udid, args) => {
+      calls.push([udid, ...args]);
+      if (!args.includes('describe-all')) return '';
+      describes += 1;
+      if (describes === 1) return iosTypingTree('upper');
+      throw new Error(axTimeout);
+    };
+    const device = iosDevice([{ udid: 'sim-a' }], run);
+    const confirm = jest.fn(async () => false);
+
+    await expect(device.typeText('A', 'N', confirm)).rejects.toThrow(axTimeout);
+
+    expect(calls.filter(call => call.includes('describe-all'))).toHaveLength(3);
+    expect(confirm.mock.calls).toEqual([['N'], ['N', { immediate: true }], ['N', { immediate: true }]]);
+  });
+
+  it('aborts retry before the post-mode-tap describe-all when delivery lands during tapKey(mode)', async () => {
+    const calls: string[][] = [];
+    let mode: IosKeyMode = 'upper';
+    let shiftTapped = false;
+    const run: IdbRun = async (udid, args) => {
+      calls.push([udid, ...args]);
+      if (args.includes('describe-all')) return iosTypingTree(mode);
+      if (args[1] !== 'tap') return '';
+      const key = iosKeys(mode).find(node => center(node.frame).join() === [args[4], args[5]].join());
+      const label = String(key?.AXLabel);
+      if (label === 'shift') {
+        shiftTapped = true;
+        mode = 'upper';
+      } else if (label === 'N') {
+        mode = 'lower';
+      }
+      return '';
+    };
+    const device = iosDevice([{ udid: 'sim-a' }], run);
+    const confirm = jest.fn(async (_prefix: string, options?: { immediate?: boolean }) =>
+      options?.immediate ? shiftTapped : false
+    );
+
+    await expect(device.typeText('A', 'N', confirm)).resolves.toBeUndefined();
+
+    expect(shiftTapped).toBe(true);
+    expect(calls.filter(call => call.includes('describe-all'))).toHaveLength(3);
+    expect(calls.filter(call => call[2] === 'tap')).toHaveLength(2);
   });
 
   it('faults when an iOS key tap is still not delivered after retrying once', async () => {
@@ -420,14 +707,17 @@ describe('iOS native typing', () => {
     const confirm = jest.fn(async () => false);
 
     await expect(keyboard.device.typeText('A', 'N', confirm)).rejects.toThrow(/iOS native key tap did not deliver/);
-    expect(confirm).toHaveBeenCalledTimes(2);
+    expect(confirm.mock.calls).toEqual([['N'], ['N', { immediate: true }], ['N']]);
   });
 
-  it('retries a timed-out iOS accessibility read before tapping the fresh key', async () => {
+  it.each([
+    ['query timeout', axTimeout],
+    ['accessibility request timeout', 'The app did not respond to an accessibility request before it timed out.']
+  ])('retries a timed-out iOS accessibility read (%s) before tapping the fresh key', async (_label, message) => {
     const calls: string[][] = [];
     const run: IdbRun = async (udid, args) => {
       calls.push([udid, ...args]);
-      if (calls.length === 1) throw new Error(axTimeout);
+      if (calls.length === 1) throw new Error(message);
       return iosTypingTree('upper');
     };
     const device = iosDevice([{ udid: 'sim-a' }], run);
@@ -439,6 +729,11 @@ describe('iOS native typing', () => {
 
   it.each([
     ['repeated timeout', axTimeout, [describe_, describe_]],
+    [
+      'repeated accessibility request timeout',
+      'The app did not respond to an accessibility request before it timed out.',
+      [describe_, describe_]
+    ],
     ['other error', 'idb companion disconnected', [describe_]]
   ])('does not tap a key after a %s', async (_label, message, expectedCalls) => {
     const calls: string[][] = [];

@@ -253,9 +253,22 @@ jobs:
         with:
           python-version: '3.11'
       - name: Install and verify idb for native simulator input
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+          HOMEBREW_NO_INSTALL_CLEANUP: '1'
         run: |
-          brew trust facebook/fb || true
-          brew install facebook/fb/idb-companion
+          for attempt in 1 2 3; do
+            brew trust facebook/fb || true
+            if brew install facebook/fb/idb-companion; then
+              break
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              echo "Failed to install idb-companion after 3 attempts" >&2
+              exit 1
+            fi
+            echo "brew install attempt $attempt failed; retrying in 10s"
+            sleep 10
+          done
           python3 -m pip install fb-idb
           command -v idb_companion
           idb ui tap --help >/dev/null
