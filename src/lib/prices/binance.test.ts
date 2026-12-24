@@ -237,7 +237,7 @@ it('ignores stale in-flight exchangeInfo responses after a -1121 invalidation', 
       await new Promise<void>(resolve => {
         releaseBadTicker = resolve;
       });
-      throw { response: { status: 400, data: { code: -1121 } } };
+      throw Object.assign(new Error('invalid symbol'), { response: { status: 400, data: { code: -1121 } } });
     }
     if (symbols?.includes('ETHUSDT')) {
       tickersStartedCount += 1;
@@ -245,10 +245,12 @@ it('ignores stale in-flight exchangeInfo responses after a -1121 invalidation', 
       await new Promise<void>(resolve => {
         releaseEthTicker = resolve;
       });
-      throw { response: { status: 400, data: { code: -1121 } } };
+      throw Object.assign(new Error('invalid symbol'), { response: { status: 400, data: { code: -1121 } } });
     }
     if (symbol === 'ETHUSDC') return { data: ticker('ETHUSDC', '2500') };
-    if (symbol === 'ETHUSDT' || symbol === 'BADUSDT') throw { response: { status: 400, data: { code: -1121 } } };
+    if (symbol === 'ETHUSDT' || symbol === 'BADUSDT') {
+      throw Object.assign(new Error('invalid symbol'), { response: { status: 400, data: { code: -1121 } } });
+    }
     if (symbol === 'USDCUSD') return { data: ticker('USDCUSD', '1') };
     if (symbol === 'USDTUSD') return { data: ticker('USDTUSD', '1') };
     return { data: [ticker('USDTUSD', '1'), ticker('USDCUSD', '1'), ticker('ARBUSDT', '2')] };
