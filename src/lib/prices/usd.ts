@@ -54,15 +54,22 @@ let cacheWrite: Promise<UsdPriceCache> = Promise.resolve({});
 const mergeIntoCache = (
   prices: TokenPrices,
   now: number,
-  requested: readonly string[] = []
+  requested: readonly string[] = [],
+  writeNow: number = now
 ): Promise<UsdPriceCache> => {
-  const run = () => mergePrices(prices, now, requested);
+  const run = () => mergePrices(prices, now, requested, writeNow);
   cacheWrite = cacheWrite.then(run, run);
   return cacheWrite;
 };
 
-const mergePrices = async (prices: TokenPrices, now: number, requested: readonly string[]): Promise<UsdPriceCache> => {
+const mergePrices = async (
+  prices: TokenPrices,
+  now: number,
+  requested: readonly string[],
+  writeNow: number = now
+): Promise<UsdPriceCache> => {
   const cache = await readCache();
+  const overrides: UsdPriceCache = {};
   for (const [symbol, info] of Object.entries(prices)) {
     // Only an exchange quote may value a spend: a basket's value or a nominal rate is for display.
     if (info.kind !== 'market') continue;
@@ -75,7 +82,12 @@ const mergePrices = async (prices: TokenPrices, now: number, requested: readonly
     if (!Number.isSafeInteger(observed) || observed < 0 || (requested.length === 0 && observed > now)) continue;
     const fetchedAt = Math.min(now, observed);
     const previous = cacheEntry(cache, symbol);
-    if (previous && previous.fetchedAt <= now && previous.fetchedAt > fetchedAt) continue;
+    if (previous && previous.fetchedAt <= writeNow && previous.fetchedAt > fetchedAt) {
+      // Preserve a valid write that landed while this fetch awaited, while still letting
+      // the caller evaluate the fetched quote at its original `now` snapshot.
+      if (previous.fetchedAt > now) overrides[symbol] = { priceMicro: priceMicro.toString(), fetchedAt };
+      continue;
+    }
     cache[symbol] = { priceMicro: priceMicro.toString(), fetchedAt };
   }
   try {
@@ -83,7 +95,7 @@ const mergePrices = async (prices: TokenPrices, now: number, requested: readonly
   } catch {
     // A cache that cannot be written is a slower next read, never a wrong verdict.
   }
-  return cache;
+  return Object.keys(overrides).length > 0 ? { ...cache, ...overrides } : cache;
 };
 
 /** Write-through used by the foreground provider so the backend rarely has to fetch. */
@@ -125,9 +137,12 @@ const inFlightRefresh = new Map<string, Promise<UsdPriceCache>>();
 const refresh = (now: number, symbols: readonly string[]): Promise<UsdPriceCache[]> => {
   const missing = [...new Set(symbols)].filter(symbol => !inFlightRefresh.has(symbol));
   if (missing.length > 0) {
+    const startedAt = Date.now();
     const pending = (async () => {
       try {
-        return await mergeIntoCache(await fetchTokenPrices(missing), now, missing);
+        const fetched = await fetchTokenPrices(missing);
+        const writeNow = now + Math.max(0, Math.floor((Date.now() - startedAt) / 1000));
+        return await mergeIntoCache(fetched, now, missing, writeNow);
       } catch {
         return await readCache();
       } finally {

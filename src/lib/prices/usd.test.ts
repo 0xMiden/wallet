@@ -271,6 +271,43 @@ describe('writeUsdPriceCache', () => {
 
     expect(mockedWrite).toHaveBeenCalledWith('usd_price_cache', {});
   });
+
+  it('preserves a newer foreground write during a slow cold refresh while still resolving the caller', async () => {
+    jest.useFakeTimers().setSystemTime(1_000_000);
+    let stored: Record<string, { priceMicro: string; fetchedAt: number }> = {};
+    mockedRead.mockImplementation(async () => ({ ...stored }));
+    mockedWrite.mockImplementation(async (_key, value) => {
+      stored = typeof value === 'object' && value !== null ? Object.assign({}, value) : {};
+    });
+    let resolveFetch!: (prices: TokenPrices) => void;
+    let markFetchStarted!: () => void;
+    const fetchStarted = new Promise<void>(resolve => {
+      markFetchStarted = resolve;
+    });
+    mockedFetch.mockImplementationOnce(() => {
+      markFetchStarted();
+      return new Promise<TokenPrices>(resolve => {
+        resolveFetch = resolve;
+      });
+    });
+
+    const pending = getPriceMicro('ETH', 1_000);
+    await fetchStarted;
+    jest.setSystemTime(1_005_000);
+    await writeUsdPriceCache({ ETH: { price: 2100, change24h: 0, percentageChange24h: 0, kind: 'market' } }, 1_005);
+    resolveFetch({ ETH: { price: 2000, change24h: 0, percentageChange24h: 0, kind: 'market', observedAt: 1_002_000 } });
+
+    await expect(pending).resolves.toBe(2_000_000_000n);
+    expect(stored.ETH).toEqual({ priceMicro: '2100000000', fetchedAt: 1_005 });
+
+    // A genuinely future-dated entry beyond writeNow is still replaced.
+    stored = { ETH: { priceMicro: '9999000000', fetchedAt: 9_999 } };
+    mockedFetch.mockResolvedValueOnce({
+      ETH: { price: 2200, change24h: 0, percentageChange24h: 0, kind: 'market', observedAt: 1_005_000 }
+    });
+    await expect(getPriceMicro('ETH', 1_005)).resolves.toBe(2_200_000_000n);
+    expect(stored.ETH).toEqual({ priceMicro: '2200000000', fetchedAt: 1_005 });
+  });
 });
 
 describe('fixed USDCX micro-dollar price', () => {
