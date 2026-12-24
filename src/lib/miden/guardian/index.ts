@@ -196,12 +196,10 @@ export function classifyAccountCommitmentRelation(snapshot: AccountCommitmentSna
   if (localMatchesChain && guardianMatchesChain) return 'matched_before_submit';
   if (!localMatchesChain && guardianMatchesChain) return 'local_behind_chain';
   if (localMatchesChain && !guardianMatchesChain) {
-    if (
-      snapshot.localNonce !== undefined &&
-      snapshot.guardianNonce !== undefined &&
-      snapshot.localNonce > snapshot.guardianNonce
-    ) {
-      return 'local_ahead_of_guardian';
+    if (snapshot.localNonce !== undefined && snapshot.guardianNonce !== undefined) {
+      if (snapshot.localNonce > snapshot.guardianNonce) return 'local_ahead_of_guardian';
+      // Concurrent chain and Guardian reads are non-atomic; avoid labeling a newer Guardian head as behind chain.
+      if (snapshot.guardianNonce > snapshot.localNonce) return 'unavailable';
     }
     return 'guardian_behind_chain';
   }
