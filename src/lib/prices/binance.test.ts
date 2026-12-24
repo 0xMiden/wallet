@@ -119,6 +119,24 @@ it('does not treat a request failure as absence and retries market lookup', asyn
   expect(http.get.mock.calls.filter(call => call[0].includes('/exchangeInfo'))).toHaveLength(2);
 });
 
+it('shares a failed metadata request across the whole list and tries again on the next refresh', async () => {
+  const symbols = ['ARB', 'BTC', 'ETH', 'NEAR', 'SOL', 'PAXG', 'OTHER'];
+  http.get.mockImplementation(async url => {
+    if (url.endsWith('/exchangeInfo')) throw new Error('timeout');
+    return { data: [ticker('USDTUSD', '1')] };
+  });
+  const prices = await engine.fetchTokenPrices(symbols);
+  expect(prices.USDT?.price).toBe(1);
+  expect(prices.ETH).toBeUndefined();
+  expect(symbols.every(engine.isListedSymbol)).toBe(true);
+  expect(http.get.mock.calls.filter(([url]) => url.endsWith('/exchangeInfo'))).toHaveLength(1);
+
+  http.get.mockResolvedValueOnce(market('ETH')).mockResolvedValueOnce({
+    data: [ticker('USDTUSD', '1'), ticker('ETHUSDT', '2000')]
+  });
+  expect((await engine.fetchTokenPrices(symbols)).ETH?.price).toBe(2000);
+});
+
 it('does not price an asset when its denominator is missing or invalid', async () => {
   http.get.mockResolvedValueOnce(market('CCC')).mockResolvedValueOnce({ data: [ticker('CCCUSDT', '50')] });
   expect(await engine.fetchTokenPrices(['CCC'])).toEqual({});
@@ -131,6 +149,131 @@ it('returns an empty map when the ticker request fails', async () => {
   http.get.mockRejectedValueOnce(new Error('offline'));
   expect(await engine.fetchTokenPrices()).toEqual({});
   warn.mockRestore();
+});
+
+it.each([null, undefined])('does not throw on HTTP 400 with %s response data', async data => {
+  const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+  http.isAxiosError.mockReturnValue(true);
+  http.get.mockResolvedValueOnce(market('ETH')).mockRejectedValueOnce({ response: { status: 400, data } });
+  expect(await engine.fetchTokenPrices(['ETH'])).toEqual({});
+
+  // Same guard inside the single-pair retry after a -1121 batch rejection.
+  http.get
+    .mockRejectedValueOnce({ response: { status: 400, data: { code: -1121 } } })
+    .mockRejectedValueOnce(new Error('metadata offline'))
+    .mockRejectedValueOnce({ response: { status: 400, data } })
+    .mockResolvedValueOnce({ data: ticker('USDCUSD', '1') })
+    .mockResolvedValueOnce({ data: ticker('ETHUSDT', '2000') });
+  const retried = await engine.fetchTokenPrices(['ETH']);
+  expect(retried.USDC?.price).toBe(1);
+  expect(retried.ETH).toBeUndefined();
+  warn.mockRestore();
+});
+
+it('ignores stale in-flight exchangeInfo responses after a -1121 invalidation', async () => {
+  let releaseBadTicker!: () => void;
+  let releaseEthTicker!: () => void;
+  let releaseStale!: () => void;
+  let releaseFresh!: () => void;
+  let markStaleStarted!: () => void;
+  let markFreshStarted!: () => void;
+  let markTickersStarted!: () => void;
+  let tickersStartedCount = 0;
+  const tickersStarted = new Promise<void>(resolve => {
+    markTickersStarted = resolve;
+  });
+  const staleStarted = new Promise<void>(resolve => {
+    markStaleStarted = resolve;
+  });
+  const freshStarted = new Promise<void>(resolve => {
+    markFreshStarted = resolve;
+  });
+  let infoCalls = 0;
+  http.isAxiosError.mockReturnValue(true);
+  http.get.mockImplementation(async (url, config) => {
+    if (url.endsWith('/exchangeInfo')) {
+      infoCalls += 1;
+      if (infoCalls === 1) {
+        return {
+          data: {
+            symbols: [
+              { symbol: 'ETHUSDT', status: 'TRADING', baseAsset: 'ETH', quoteAsset: 'USDT' },
+              { symbol: 'BADUSDT', status: 'TRADING', baseAsset: 'BAD', quoteAsset: 'USDT' }
+            ]
+          }
+        };
+      }
+      if (infoCalls === 2) {
+        markStaleStarted();
+        await new Promise<void>(resolve => {
+          releaseStale = resolve;
+        });
+        return market('SOL');
+      }
+      markFreshStarted();
+      await new Promise<void>(resolve => {
+        releaseFresh = resolve;
+      });
+      return {
+        data: {
+          symbols: [
+            { symbol: 'ETHUSDC', status: 'TRADING', baseAsset: 'ETH', quoteAsset: 'USDC' },
+            { symbol: 'ARBUSDT', status: 'TRADING', baseAsset: 'ARB', quoteAsset: 'USDT' }
+          ]
+        }
+      };
+    }
+    const params = config?.params;
+    const symbols =
+      typeof params === 'object' && params !== null && 'symbols' in params ? String(params.symbols) : undefined;
+    const symbol =
+      typeof params === 'object' && params !== null && 'symbol' in params ? String(params.symbol) : undefined;
+    if (symbols?.includes('ETHUSDT') && symbols.includes('BADUSDT')) {
+      return { data: [ticker('USDTUSD', '1'), ticker('USDCUSD', '1'), ticker('ETHUSDT', '2000')] };
+    }
+    if (symbols?.includes('BADUSDT')) {
+      tickersStartedCount += 1;
+      if (tickersStartedCount === 2) markTickersStarted();
+      await new Promise<void>(resolve => {
+        releaseBadTicker = resolve;
+      });
+      throw Object.assign(new Error('invalid symbol'), { response: { status: 400, data: { code: -1121 } } });
+    }
+    if (symbols?.includes('ETHUSDT')) {
+      tickersStartedCount += 1;
+      if (tickersStartedCount === 2) markTickersStarted();
+      await new Promise<void>(resolve => {
+        releaseEthTicker = resolve;
+      });
+      throw Object.assign(new Error('invalid symbol'), { response: { status: 400, data: { code: -1121 } } });
+    }
+    if (symbol === 'ETHUSDC') return { data: ticker('ETHUSDC', '2500') };
+    if (symbol === 'ETHUSDT' || symbol === 'BADUSDT') {
+      throw Object.assign(new Error('invalid symbol'), { response: { status: 400, data: { code: -1121 } } });
+    }
+    if (symbol === 'USDCUSD') return { data: ticker('USDCUSD', '1') };
+    if (symbol === 'USDTUSD') return { data: ticker('USDTUSD', '1') };
+    return { data: [ticker('USDTUSD', '1'), ticker('USDCUSD', '1'), ticker('ARBUSDT', '2')] };
+  });
+
+  await engine.fetchTokenPrices(['ETH', 'BAD']);
+  const badCall = engine.fetchTokenPrices(['BAD']);
+  const ethCall = engine.fetchTokenPrices(['ETH']);
+  await tickersStarted;
+  releaseBadTicker();
+  await staleStarted;
+  releaseEthTicker();
+  await freshStarted;
+  releaseStale();
+  await Promise.resolve();
+  // A concurrent lookup while #3 is still pending must join #3, not start #4.
+  const joinerCall = engine.fetchTokenPrices(['ARB']);
+  releaseFresh();
+  const [, ethPrices, joined] = await Promise.all([badCall, ethCall, joinerCall]);
+
+  expect(infoCalls).toBe(3);
+  expect(ethPrices.ETH?.price).toBe(2500);
+  expect(joined.ARB?.price).toBe(2);
 });
 
 it.each<[Timeframe, string, number]>([

@@ -895,7 +895,7 @@ describe('CommandAiBar', () => {
     expect(navigate).not.toHaveBeenCalled();
   });
 
-  it('asks the model for a help topic without sending a pending clarification', async () => {
+  it('asks the model for a help topic while sending and keeping the pending clarification', async () => {
     jest.mocked(compileCommandPrompt).mockResolvedValueOnce({
       op: 'set_intent',
       action: 'bridge',

@@ -1,6 +1,16 @@
 # Changelog
 
-## 1.19.8 (TBD)
+## 1.19.9 (TBD)
+
+- [FIX][all] Narrow `actsAloneCards` assistant matching to explicit assistant nouns or leading subject-pronoun questions without a follow-up topic or snapshot, scope `miden`/support/staff/team/employee/third-party exclusions to `actsAloneCards` so imperative key-extraction refusals and unredacted `MIDEN` token references stay intact, and remove the `actsAloneCards` fallback from `compileSnapshotOnly` so retry handling matches the `hasContext`-scoped primary check (#2770).
+- [FIX][e2e] Reduce iOS dApp E2E flakiness by waiting up to 12s and re-checking live state before retrying key taps, retrying both transient accessibility timeouts, disabling autocorrect and spellcheck on the test dApp keyboard input, retrying expired `/get_tokens` public faucet PoW challenges with a 25s solve deadline, retrying Homebrew `idb-companion` installation in `e2e-dapp.yml`, and gating S1's `providerBeforeLoad` check off on iOS where WKWebView `didFinish` can precede ES-module-delayed `window.load`.
+- [FIX][all] Bound command-assistant legacy fallback probes with a 24-second monotonic cumulative deadline, reject oversized `Content-Length` responses before reading the body, and enforce abort and timeout checks before reading bodies, returning results, mutating capability caches, or propagating client errors (#2768).
+- [FIX][all] Cap `allowedOptionIds` at 12 in command-assistant clarification snapshots, abort `evm-relay` requests cleanly in `finally`, and add a `legacyApp` + `snapshot` evaluation fixture (#2769).
+
+## 1.19.8 (2026-12-24)
+
+- [FIX][all] Keep swaps available when Binance misses a price by checking Kraken's direct USD markets for all affected tokens. Batch and limit Kraken requests, and keep each previous market price only until its original ten-minute expiry.
+- [FIX][all] Defer stale follow-up ID rejection until after help selection on combined command-assistant prompts, expand threat and secret keyword detection across all command ops, and apply NFKC whitespace folding consistently across command-assistant help classifiers (#2761).
 
 - [FEAT][service] Add the private bridge-out Worker (`services/private-bridge`), for Miden testnet only: it keeps an encrypted private note until the time that the user selects, and then releases it through a keyless passthrough account as a USDCx burn. The wallet does not use it yet.
 

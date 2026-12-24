@@ -240,13 +240,14 @@ test.describe('Address Book send', () => {
           isPrivate: false
         });
 
-        // The one hop no other spec covers: the address a user NEVER typed — it
-        // came out of the address book — is what the send is addressed to. The
-        // review route renders the raw address (no contact lookup lives here), so
-        // assert it EXACTLY, both in the route params and on screen. Broadcasting
-        // from here is send-public.spec.ts's job, on this same route.
+        // The one hop no other spec covers: the address a user never typed (it
+        // came out of the address book) is what the send is addressed to. The
+        // review route truncates the recipient row and shows the raw address in
+        // a popover bubble on tap, so assert it in the route params and bubble.
+        // Broadcasting from here is send-public.spec.ts's job, on this same route.
         expect(review.params.to).toBe(addressB!);
-        expect(review.text).toContain(addressB!);
+        await walletA.page.getByTestId('review-recipient-address').click();
+        await expect(walletA.page.getByTestId('review-recipient-address-bubble')).toHaveText(addressB!);
 
         timeline.emit({
           category: 'ui_assertion',

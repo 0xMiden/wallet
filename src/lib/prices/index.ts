@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useSyncExternalStore } from 'react';
+import { useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 
 import { useMidenContext } from 'lib/miden/front';
 import { getPriceAssets } from 'lib/miden/swap/tokens';
@@ -9,6 +9,7 @@ import { useRetryableSWR } from 'lib/swr';
 import { peekTokenBaskets, peekTokenDecimals, peekTokenSymbols } from 'lib/token-list/runtime';
 import { useLoadedList } from 'lib/token-list/useLoadedList';
 
+import { usdQuoteStatus } from './amount';
 import { basketKlines } from './basket';
 import { basketPriceSources, fetchBasketPrices } from './basket-nav';
 import type { KlineSeries, Timeframe, TokenPriceInfo, TokenPrices } from './binance';
@@ -73,7 +74,7 @@ export function useBasketSparkline(quote: TokenPriceInfo | undefined, prices: To
 const sameKey = (a: string | undefined, b: string | undefined): boolean => a === b;
 
 /**
- * PriceProvider - Fetches token prices from Binance and syncs to Zustand store.
+ * PriceProvider - Fetches token prices from the market feed and syncs to the Zustand store.
  * Mount it once, outside the wallet-ready gate: prices are public, so the fetch can start before unlock. It reads
  * nothing until a wallet exists, so onboarding makes no price request.
  */
@@ -114,21 +115,36 @@ export function PriceProvider() {
     { refreshInterval: 5 * 60_000, dedupingInterval: 30_000, keepPreviousData: false }
   );
 
+  const previous = useRef<TokenPrices>({});
   // A list change that only moves a basket or its decimals clears its old value too, not only a price asset change.
   useEffect(() => {
+    previous.current = {};
     setTokenPrices({});
   }, [network, assetKey, listKey, setTokenPrices]);
 
   useEffect(() => {
     if (enabled && prices?.network === network && prices.assetKey === assetKey && prices.listKey === listKey) {
-      setTokenPrices({ ...prices.basketPrices, ...prices.prices });
+      const current = { ...prices.basketPrices, ...prices.prices };
+      // Bridge a missed refresh only until each market quote's original expiry. Keeping the
+      // carried quotes out of both storage writes prevents extending their lifetime.
+      const available = { ...current };
+      for (const [symbol, quote] of Object.entries(previous.current)) {
+        if (
+          !current[symbol] &&
+          quote.kind === 'market' &&
+          usdQuoteStatus(quote) === 'ready' &&
+          !hasNoUsdMarket(symbol)
+        ) {
+          available[symbol] = quote;
+        }
+      }
+      previous.current = available;
+      setTokenPrices(available);
       // The enforcement path runs in the backend realm and cannot see this store. Writing through
       // is what keeps the cache warm enough that the backend rarely fetches on the send path.
       // The cache keeps `market` quotes only: a basket's value is for display and never values a spend.
       writeUsdPriceCache(prices.prices).catch(() => undefined);
-      writeDisplayFeed(network, { ...prices.basketPrices, ...prices.prices }, prices.unquoted ?? [], listKey).catch(
-        () => undefined
-      );
+      writeDisplayFeed(network, current, prices.unquoted ?? [], listKey).catch(() => undefined);
     }
   }, [enabled, network, assetKey, listKey, prices, setTokenPrices]);
 
