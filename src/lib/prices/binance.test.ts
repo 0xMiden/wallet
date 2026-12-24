@@ -170,6 +170,110 @@ it.each([null, undefined])('does not throw on HTTP 400 with %s response data', a
   warn.mockRestore();
 });
 
+it('ignores stale in-flight exchangeInfo responses after a -1121 invalidation', async () => {
+  let releaseBadTicker!: () => void;
+  let releaseEthTicker!: () => void;
+  let releaseStale!: () => void;
+  let releaseFresh!: () => void;
+  let markStaleStarted!: () => void;
+  let markFreshStarted!: () => void;
+  let markTickersStarted!: () => void;
+  let tickersStartedCount = 0;
+  const tickersStarted = new Promise<void>(resolve => {
+    markTickersStarted = resolve;
+  });
+  const staleStarted = new Promise<void>(resolve => {
+    markStaleStarted = resolve;
+  });
+  const freshStarted = new Promise<void>(resolve => {
+    markFreshStarted = resolve;
+  });
+  let infoCalls = 0;
+  http.isAxiosError.mockReturnValue(true);
+  http.get.mockImplementation(async (url, config) => {
+    if (url.endsWith('/exchangeInfo')) {
+      infoCalls += 1;
+      if (infoCalls === 1) {
+        return {
+          data: {
+            symbols: [
+              { symbol: 'ETHUSDT', status: 'TRADING', baseAsset: 'ETH', quoteAsset: 'USDT' },
+              { symbol: 'BADUSDT', status: 'TRADING', baseAsset: 'BAD', quoteAsset: 'USDT' }
+            ]
+          }
+        };
+      }
+      if (infoCalls === 2) {
+        markStaleStarted();
+        await new Promise<void>(resolve => {
+          releaseStale = resolve;
+        });
+        return market('SOL');
+      }
+      markFreshStarted();
+      await new Promise<void>(resolve => {
+        releaseFresh = resolve;
+      });
+      return {
+        data: {
+          symbols: [
+            { symbol: 'ETHUSDC', status: 'TRADING', baseAsset: 'ETH', quoteAsset: 'USDC' },
+            { symbol: 'ARBUSDT', status: 'TRADING', baseAsset: 'ARB', quoteAsset: 'USDT' }
+          ]
+        }
+      };
+    }
+    const params = config?.params;
+    const symbols =
+      typeof params === 'object' && params !== null && 'symbols' in params ? String(params.symbols) : undefined;
+    const symbol =
+      typeof params === 'object' && params !== null && 'symbol' in params ? String(params.symbol) : undefined;
+    if (symbols?.includes('ETHUSDT') && symbols.includes('BADUSDT')) {
+      return { data: [ticker('USDTUSD', '1'), ticker('USDCUSD', '1'), ticker('ETHUSDT', '2000')] };
+    }
+    if (symbols?.includes('BADUSDT')) {
+      tickersStartedCount += 1;
+      if (tickersStartedCount === 2) markTickersStarted();
+      await new Promise<void>(resolve => {
+        releaseBadTicker = resolve;
+      });
+      throw { response: { status: 400, data: { code: -1121 } } };
+    }
+    if (symbols?.includes('ETHUSDT')) {
+      tickersStartedCount += 1;
+      if (tickersStartedCount === 2) markTickersStarted();
+      await new Promise<void>(resolve => {
+        releaseEthTicker = resolve;
+      });
+      throw { response: { status: 400, data: { code: -1121 } } };
+    }
+    if (symbol === 'ETHUSDC') return { data: ticker('ETHUSDC', '2500') };
+    if (symbol === 'ETHUSDT' || symbol === 'BADUSDT') throw { response: { status: 400, data: { code: -1121 } } };
+    if (symbol === 'USDCUSD') return { data: ticker('USDCUSD', '1') };
+    if (symbol === 'USDTUSD') return { data: ticker('USDTUSD', '1') };
+    return { data: [ticker('USDTUSD', '1'), ticker('USDCUSD', '1'), ticker('ARBUSDT', '2')] };
+  });
+
+  await engine.fetchTokenPrices(['ETH', 'BAD']);
+  const badCall = engine.fetchTokenPrices(['BAD']);
+  const ethCall = engine.fetchTokenPrices(['ETH']);
+  await tickersStarted;
+  releaseBadTicker();
+  await staleStarted;
+  releaseEthTicker();
+  await freshStarted;
+  releaseStale();
+  await Promise.resolve();
+  // A concurrent lookup while #3 is still pending must join #3, not start #4.
+  const joinerCall = engine.fetchTokenPrices(['ARB']);
+  releaseFresh();
+  const [, ethPrices, joined] = await Promise.all([badCall, ethCall, joinerCall]);
+
+  expect(infoCalls).toBe(3);
+  expect(ethPrices.ETH?.price).toBe(2500);
+  expect(joined.ARB?.price).toBe(2);
+});
+
 it.each<[Timeframe, string, number]>([
   ['1H', '1m', 60],
   ['1D', '5m', 288],

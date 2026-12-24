@@ -61,6 +61,15 @@ const markets = new Map<string, ResolvedMarket | null>();
 const pendingMarkets = new Map<string, Promise<ResolvedMarket | null>>();
 let exchangeMarkets: ReadonlyMap<string, BinanceMarket> | undefined;
 let pendingExchangeMarkets: Promise<ReadonlyMap<string, BinanceMarket>> | undefined;
+let exchangeMarketsVersion = 0;
+
+function invalidateExchangeMarkets(): void {
+  exchangeMarkets = undefined;
+  pendingExchangeMarkets = undefined;
+  markets.clear();
+  pendingMarkets.clear();
+  exchangeMarketsVersion += 1;
+}
 
 function validSymbol(symbol: string): boolean {
   return /^[A-Z0-9]{1,30}$/.test(symbol);
@@ -69,6 +78,7 @@ function validSymbol(symbol: string): boolean {
 async function readExchangeMarkets(): Promise<ReadonlyMap<string, BinanceMarket>> {
   if (exchangeMarkets) return exchangeMarkets;
   if (pendingExchangeMarkets) return pendingExchangeMarkets;
+  const version = exchangeMarketsVersion;
   const request = async (): Promise<ReadonlyMap<string, BinanceMarket>> => {
     // A missing pair's HTTP error can omit CORS headers. Read successful bulk metadata instead.
     const { data } = await axios.get<{ symbols?: BinanceMarket[] }>(`${BINANCE_API_BASE}/exchangeInfo`, {
@@ -93,14 +103,15 @@ async function readExchangeMarkets(): Promise<ReadonlyMap<string, BinanceMarket>
       throw new Error('Binance market metadata is invalid');
     }
     const result = new Map(data.symbols.map(market => [market.symbol, market]));
-    exchangeMarkets = result;
+    if (version === exchangeMarketsVersion) exchangeMarkets = result;
     return result;
   };
-  pendingExchangeMarkets = request();
+  const pending = request();
+  pendingExchangeMarkets = pending;
   try {
-    return await pendingExchangeMarkets;
+    return await pending;
   } finally {
-    pendingExchangeMarkets = undefined;
+    if (pendingExchangeMarkets === pending) pendingExchangeMarkets = undefined;
   }
 }
 
@@ -128,15 +139,16 @@ async function resolveMarket(symbol: string): Promise<ResolvedMarket | null> {
   if (markets.has(symbol)) return markets.get(symbol) ?? null;
   const pending = pendingMarkets.get(symbol);
   if (pending) return pending;
+  const version = exchangeMarketsVersion;
   const request = findMarket(symbol).then(market => {
-    markets.set(symbol, market);
+    if (version === exchangeMarketsVersion) markets.set(symbol, market);
     return market;
   });
   pendingMarkets.set(symbol, request);
   try {
     return await request;
   } finally {
-    pendingMarkets.delete(symbol);
+    if (pendingMarkets.get(symbol) === request) pendingMarkets.delete(symbol);
   }
 }
 
@@ -191,8 +203,7 @@ export async function fetchTokenPrices(symbols: readonly string[] = []): Promise
         continue;
       }
       // Refresh metadata once so a removed market cannot block all future batches.
-      exchangeMarkets = undefined;
-      markets.clear();
+      invalidateExchangeMarkets();
       let metadataAvailable = false;
       try {
         await readExchangeMarkets();
