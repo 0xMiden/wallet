@@ -805,14 +805,10 @@ export class MultisigService {
     // after the storage read, and no client call follows it inside this hold, so
     // no ownership re-check is needed after it; add one if a read ever follows.
     const coldPublicKey = walletAccount.coldPublicKey;
-    const { commitment, signerCommitments, preSubmitAccountSnapshot } = await withWasmClientLock(async () => {
+    const { commitment, signerCommitments } = await withWasmClientLock(async () => {
       const allCommitments = getSignerCommitmentsFromAccount(account);
       const ownCold = await findOwnSignerCommitment(account, coldPublicKey);
-      return {
-        commitment: ownCold,
-        signerCommitments: allCommitments,
-        preSubmitAccountSnapshot: readLocalAccountSnapshot(account)
-      };
+      return { commitment: ownCold, signerCommitments: allCommitments };
     }, lockOptions);
     if (commitment === undefined) {
       throw new Error(
@@ -840,9 +836,6 @@ export class MultisigService {
       )
     );
     service.authFacts = authFacts;
-    if (service.preSubmitAccountSnapshot === undefined && preSubmitAccountSnapshot !== undefined) {
-      service.preSubmitAccountSnapshot = preSubmitAccountSnapshot;
-    }
     return service;
   }
 
@@ -2364,6 +2357,7 @@ export class MultisigService {
     requestBytes?: Uint8Array,
     lockOptions?: Parameters<typeof withWasmClientLock>[1]
   ): Promise<TransactionRequest> {
+    this.preSubmitAccountSnapshot = undefined;
     return withProposalStep('sign_lock', () =>
       withWasmClientLock(async hold => {
         const proposal = await this.proposalStep('proposal_sign', () => this.multisig.signProposal(id));
@@ -2376,6 +2370,7 @@ export class MultisigService {
             this.multisig.prepareCustomExecution(id, requestBytes)
           );
           assertWasmHoldCurrent(hold, 'guardian request: after custom advice preparation');
+          this.preSubmitAccountSnapshot = readLocalAccountSnapshot(this.multisig.account);
           return withProposalStep('custom_request_build', async () => {
             const request = TransactionRequest.deserialize(requestBytes);
             return request.extendAdviceMap(advice);
@@ -2385,8 +2380,7 @@ export class MultisigService {
           this.multisig.createTransactionProposalRequest(id)
         );
         assertWasmHoldCurrent(hold, 'guardian request: after proposal request preparation');
-        const snapshot = readLocalAccountSnapshot(this.multisig.account);
-        if (snapshot !== undefined) this.preSubmitAccountSnapshot = snapshot;
+        this.preSubmitAccountSnapshot = readLocalAccountSnapshot(this.multisig.account);
         if (proposal.metadata.proposalType === 'switch_guardian') this.switchProposalId = id;
         return request;
       }, lockOptions)

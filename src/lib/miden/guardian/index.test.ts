@@ -2051,6 +2051,67 @@ describe('MultisigService', () => {
       expect(tx).toBe('tx-req');
     });
 
+    it('refreshes preSubmitAccountSnapshot on custom proposals and clears stale snapshots when unreadable', async () => {
+      const STALE = `0x${'aa'.repeat(32)}`;
+      const FRESH = `0x${'bb'.repeat(32)}`;
+      const CHAIN = `0x${'cc'.repeat(32)}`;
+      let currentCommitment: string | undefined = FRESH;
+      let currentNonce = 9n;
+      const multisig = makeMultisig({
+        account: {
+          to_commitment: () => ({ toHex: () => currentCommitment }),
+          nonce: () => ({ asInt: () => currentNonce })
+        },
+        signProposal: jest.fn(async () => ({ metadata: { proposalType: 'custom' } })),
+        prepareCustomExecution: jest.fn(async () => ({ kind: 'advice' }))
+      });
+      mockTransactionRequestDeserialize.mockReturnValueOnce({
+        extendAdviceMap: jest.fn(() => 'extended-req')
+      });
+      mockGetAccountDetails.mockResolvedValueOnce({
+        commitment: () => ({ toHex: () => CHAIN, free: jest.fn() }),
+        free: jest.fn()
+      });
+      const getCanonicalNonce = jest.fn(async () => ({ nonce: 9, commitment: CHAIN }));
+      const service = new MultisigService(
+        multisig as never,
+        { guardianClient: { getCanonicalNonce } } as never,
+        'https://x'
+      );
+      (service as unknown as { preSubmitAccountSnapshot?: unknown }).preSubmitAccountSnapshot = {
+        localCommitment: STALE,
+        localNonce: 1n
+      };
+
+      await expect(service.signAndCreateTransactionRequest('p-custom', new Uint8Array([1]))).resolves.toBe(
+        'extended-req'
+      );
+      await expect(service.observeAccountCommitmentRelation()).resolves.toBe('local_behind_chain');
+      expect(mockGetAccountDetails).toHaveBeenCalledTimes(1);
+
+      // Unreadable snapshot on custom proposal clears the previous value instead of keeping it.
+      mockGetAccountDetails.mockClear();
+      getCanonicalNonce.mockClear();
+      currentCommitment = undefined;
+      mockTransactionRequestDeserialize.mockReturnValueOnce({
+        extendAdviceMap: jest.fn(() => 'extended-req-2')
+      });
+      await service.signAndCreateTransactionRequest('p-custom-2', new Uint8Array([2]));
+      await expect(service.observeAccountCommitmentRelation()).resolves.toBe('unavailable');
+      expect(mockGetAccountDetails).not.toHaveBeenCalled();
+      expect(getCanonicalNonce).not.toHaveBeenCalled();
+
+      // Same clear behavior on the standard non-custom branch.
+      (service as unknown as { preSubmitAccountSnapshot?: unknown }).preSubmitAccountSnapshot = {
+        localCommitment: FRESH,
+        localNonce: 9n
+      };
+      multisig.signProposal.mockResolvedValueOnce({ metadata: { proposalType: 'send' } } as never);
+      await service.signAndCreateTransactionRequest('p-std');
+      await expect(service.observeAccountCommitmentRelation()).resolves.toBe('unavailable');
+      expect(mockGetAccountDetails).not.toHaveBeenCalled();
+    });
+
     it('requires custom request bytes and holds the client lock during preparation', async () => {
       const preparationError = new Error('preparation failed');
       const prepareCustomExecution = jest.fn(async () => {
@@ -5236,6 +5297,21 @@ describe('MultisigService', () => {
 
       // Both holds the build takes: the cold-commitment read and `init`'s.
       expect(wasmLockOptionsSeen).toEqual([options, options, undefined, undefined]);
+    });
+
+    it('never reads mutable commitment or nonce fields from the pre-lock account handle', async () => {
+      const toCommitment = jest.fn(() => ({ toHex: () => `0x${'11'.repeat(32)}` }));
+      const nonce = jest.fn(() => ({ asInt: () => 5n }));
+      const account = { id: () => ({ toString: () => 'acc-id' }), to_commitment: toCommitment, nonce } as never;
+      const walletAccount = { publicKey: 'acc-id', coldPublicKey: 'cold-pub' } as never;
+      mockFindOwnSignerCommitment.mockResolvedValueOnce('cold-commit');
+      multisigClientConfig.load.mockResolvedValueOnce(undefined);
+
+      const svc = await MultisigService.buildColdMultisigService(account, walletAccount, async () => 'sig');
+
+      expect(toCommitment).not.toHaveBeenCalled();
+      expect(nonce).not.toHaveBeenCalled();
+      expect((svc as unknown as { preSubmitAccountSnapshot?: unknown }).preSubmitAccountSnapshot).toBeUndefined();
     });
   });
 
