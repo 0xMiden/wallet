@@ -194,7 +194,17 @@ export function classifyAccountCommitmentRelation(snapshot: AccountCommitmentSna
   const localMatchesChain = local === chain;
   const guardianMatchesChain = guardian === chain;
   if (localMatchesChain && guardianMatchesChain) return 'matched_before_submit';
-  if (!localMatchesChain && guardianMatchesChain) return 'local_behind_chain';
+  if (!localMatchesChain && guardianMatchesChain) {
+    // Non-atomic reads can catch a lagged chain/Guardian pair behind a newer local nonce; never report local behind.
+    if (
+      snapshot.localNonce !== undefined &&
+      snapshot.guardianNonce !== undefined &&
+      snapshot.localNonce > snapshot.guardianNonce
+    ) {
+      return 'unavailable';
+    }
+    return 'local_behind_chain';
+  }
   if (localMatchesChain && !guardianMatchesChain) {
     if (snapshot.localNonce !== undefined && snapshot.guardianNonce !== undefined) {
       if (snapshot.localNonce > snapshot.guardianNonce) return 'local_ahead_of_guardian';

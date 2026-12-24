@@ -6324,6 +6324,15 @@ describe('MultisigService', () => {
       ).toBe('local_behind_chain');
       expect(
         classifyAccountCommitmentRelation({
+          localCommitment: LOCAL,
+          localNonce: 6n,
+          guardianCommitment: CHAIN,
+          guardianNonce: 5n,
+          chainCommitment: CHAIN
+        })
+      ).toBe('unavailable');
+      expect(
+        classifyAccountCommitmentRelation({
           localCommitment: CHAIN,
           localNonce: 5n,
           guardianCommitment: GUARDIAN,
