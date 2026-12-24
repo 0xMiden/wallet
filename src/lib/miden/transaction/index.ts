@@ -7007,6 +7007,23 @@ const generateGuardianTransaction = async (
         proposalId: proposalResult.id
       };
     }
+    // Observe commitments immediately on state_conflict before abandonCandidate can block up to 30s or mutate state.
+    if (
+      guardianCoSignReturned &&
+      !isApplyAfterSubmitError(error) &&
+      submitRejectedNodeError(error) === 'state_conflict' &&
+      typeof service.observeAccountCommitmentRelation === 'function'
+    ) {
+      try {
+        const accountCommitmentRelation = await service.observeAccountCommitmentRelation();
+        annotateStateConflictReport(error, {
+          ...snapshotStateConflictReport(error),
+          accountCommitmentRelation
+        });
+      } catch {
+        // Diagnostic observation must never mask the transaction error.
+      }
+    }
     // A Guardian `commitment_mismatch` refused the push before it wrote a candidate, so there is nothing to abandon.
     if (!submitResolved && !keptForVerdict && !isGuardianCommitmentMismatch(error)) {
       try {
@@ -7090,22 +7107,6 @@ const generateGuardianTransaction = async (
         )}`
       );
       return;
-    }
-    if (
-      guardianCoSignReturned &&
-      !isApplyAfterSubmitError(error) &&
-      submitRejectedNodeError(error) === 'state_conflict' &&
-      typeof service.observeAccountCommitmentRelation === 'function'
-    ) {
-      try {
-        const accountCommitmentRelation = await service.observeAccountCommitmentRelation();
-        annotateStateConflictReport(error, {
-          ...snapshotStateConflictReport(error),
-          accountCommitmentRelation
-        });
-      } catch {
-        // Diagnostic observation must never mask the transaction error.
-      }
     }
     throw error;
   } finally {
