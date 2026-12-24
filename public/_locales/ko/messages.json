@@ -2154,6 +2154,10 @@
     "message": "Guardian는 여전히 이전 거래를 처리 중입니다. 이번 거래는 자동으로 이어집니다.",
     "englishSource": "Your Guardian is still finishing your previous transaction. This one continues automatically."
   },
+  "guardianBusyClaimDescription": {
+    "message": "Guardian이 수신된 클레임을 아직 완료하는 중입니다. 이 거래는 자동으로 계속됩니다.",
+    "englishSource": "Your Guardian is still finishing an incoming claim. This transaction continues automatically."
+  },
   "transactionStepDurationSec": {
     "message": "$seconds$ 초",
     "englishSource": "$seconds$ sec",

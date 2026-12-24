@@ -427,6 +427,7 @@
   "transactionStepDeliveringNote": "Dostarczenie do odbiorcy",
   "guardianBusyStep": "Czekasz na swój Guardian",
   "guardianBusyDescription": "Twój portfel Guardian nadal finalizuje poprzednią transakcję. Ta transakcja jest kontynuowana automatycznie.",
+  "guardianBusyClaimDescription": "Twój Guardian wciąż kończy przychodzące roszczenie. Ta transakcja będzie kontynuowana automatycznie.",
   "transactionStepDurationSec": "$seconds$ sek.",
   "transactionStageSyncing": "Synchronizacja konta",
   "transactionStageSyncingDescription": "Pobieranie aktualnego stanu konta.",

@@ -426,6 +426,7 @@
   "transactionStepDeliveringNote": "Доставка получателю",
   "guardianBusyStep": "В ожидании вашего «Guardian»",
   "guardianBusyDescription": "Ваш «Guardian» все еще завершает вашу предыдущую транзакцию. Эта транзакция продолжается автоматически.",
+  "guardianBusyClaimDescription": "Ваш Guardian всё ещё завершает входящее получение. Эта транзакция продолжится автоматически.",
   "transactionStepDurationSec": "$seconds$ сек",
   "transactionStageSyncing": "Синхронизация учетной записи",
   "transactionStageSyncingDescription": "Загрузка данных о текущем состоянии вашего счета.",

@@ -1619,6 +1619,55 @@ describe('GeneratingTransaction stage + state rendering', () => {
     act(() => root.unmount());
   });
 
+  it('a Queued Guardian send behind an incoming claim enters waiting immediately and names the claim (#2509)', async () => {
+    const { container, root } = await renderInto(
+      <GeneratingTransaction
+        isGuardian={true}
+        onDoneClick={() => {}}
+        transactionComplete={false}
+        activeStage={undefined}
+        activeType="send"
+        queuedBehind="claim"
+        activeTransaction={makeTx({ status: ITransactionStatus.Queued }) as never}
+      />
+    );
+    const rows = Array.from(container.querySelectorAll('[data-transaction-step]'));
+
+    expect(rows.map(row => row.getAttribute('data-state'))).toEqual(['pending', 'pending', 'pending', 'pending']);
+    expect(rows[0]?.textContent).toContain('guardianBusyStep');
+    expect(container.querySelector('[data-transaction-step] [data-testid="flow-spinner"]')).toBeNull();
+    const helper = Array.from(container.querySelectorAll('p')).find(paragraph =>
+      paragraph.classList.contains('font-bold')
+    );
+    expect(helper?.textContent).toBe('guardianBusyClaimDescription');
+    expect(container.querySelector('[aria-live="polite"]')?.textContent).toContain('guardianBusyClaimDescription');
+    expect(container.textContent).not.toContain('guardianBusyDescription');
+    act(() => root.unmount());
+  });
+
+  it('a Queued Guardian send behind an earlier transaction enters waiting immediately without stepping backwards (#2509)', async () => {
+    const { container, root } = await renderInto(
+      <GeneratingTransaction
+        isGuardian={true}
+        onDoneClick={() => {}}
+        transactionComplete={false}
+        activeStage={undefined}
+        activeType="send"
+        queuedBehind="transaction"
+        activeTransaction={makeTx({ status: ITransactionStatus.Queued }) as never}
+      />
+    );
+    const rows = Array.from(container.querySelectorAll('[data-transaction-step]'));
+
+    expect(rows.map(row => row.getAttribute('data-state'))).toEqual(['pending', 'pending', 'pending', 'pending']);
+    expect(rows[0]?.textContent).toContain('guardianBusyStep');
+    const helper = Array.from(container.querySelectorAll('p')).find(paragraph =>
+      paragraph.classList.contains('font-bold')
+    );
+    expect(helper?.textContent).toBe('guardianBusyDescription');
+    act(() => root.unmount());
+  });
+
   // The commit wait and relay of a private send ran under "Syncing with Guardian", which read as a 5 s Guardian
   // sync (#1492). They are a step of their own, and the sync finishing ticks the sync step only.
   it.each(['guardian-synced', 'confirming', 'delivering'])(

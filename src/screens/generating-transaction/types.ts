@@ -5,6 +5,7 @@ import type { UserErrorId } from 'lib/telemetry/user-visible-error';
 
 import type { TransactionStepDef } from './constants';
 import type { MarketDepositTransferLike } from './helper';
+import type { QueuedBehindReason } from './useQueuedBehind';
 
 export interface GeneratingTransactionPageProps {
   /** Id of the transaction this page tracks; comes from the `/:txId` route param. */
@@ -62,6 +63,8 @@ export interface GeneratingTransactionProps {
   marketDepositTransfer?: MarketDepositTransferLike;
   /** True once the target burner snapshot on Hyperliquid has refreshed after deposit completion. */
   marketDepositBalanceSynced?: boolean;
+  /** What is ahead of this Queued Guardian row on the same account, if anything (#2509). */
+  queuedBehind?: QueuedBehindReason;
 }
 
 export type TransactionStepState = 'complete' | 'active' | 'pending' | 'failed';

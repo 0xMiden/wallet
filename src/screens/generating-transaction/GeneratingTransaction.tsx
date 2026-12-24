@@ -86,6 +86,7 @@ import type {
   TransactionStepState
 } from './types';
 import { useMarketDepositTracking } from './useMarketDepositTracking';
+import { useQueuedBehind } from './useQueuedBehind';
 import { useTransactionRow } from './useTransactionRow';
 
 export type { GeneratingTransactionPageProps, GeneratingTransactionProps } from './types';
@@ -228,6 +229,7 @@ export const GeneratingTransactionPage: FC<GeneratingTransactionPageProps> = ({ 
     ? (accounts.find(a => sameWalletAccountId(a.publicKey, active.accountId))?.type ?? currentAccountType)
     : currentAccountType;
   const isGuardian = txAccountType === WalletType.Guardian;
+  const queuedBehind = useQueuedBehind(active, isGuardian);
   const marketDepositForOtherAccount = Boolean(
     marketDeposit &&
     active?.accountId &&
@@ -420,6 +422,7 @@ export const GeneratingTransactionPage: FC<GeneratingTransactionPageProps> = ({ 
           retryErrorDiagnostics={shownRefusal?.diagnostics}
           marketDepositTransfer={marketDepositTransfer}
           marketDepositBalanceSynced={marketDepositBalanceSynced}
+          queuedBehind={queuedBehind}
         />
       </div>
     </div>
@@ -447,7 +450,8 @@ export const GeneratingTransaction: React.FC<GeneratingTransactionProps> = ({
   retryErrorId,
   retryErrorDiagnostics,
   marketDepositTransfer,
-  marketDepositBalanceSynced = false
+  marketDepositBalanceSynced = false,
+  queuedBehind
 }) => {
   const [showSuccessReceipt, setShowSuccessReceipt] = useState(false);
   useUserVisibleError(
@@ -519,10 +523,15 @@ export const GeneratingTransaction: React.FC<GeneratingTransactionProps> = ({
   const submission = failedRow !== undefined ? shownSubmissionFeedback(failedRow) : undefined;
   const unconfirmed = transactionComplete && hasErrors && failedRow !== undefined && readsAsNotConfirmed(failedRow);
   const stageTimestamps = activeTransaction?.stageTimestamps ?? completedTransaction?.stageTimestamps;
-  // The pipeline requeued this row while its Guardian settles the account's previous transaction (#312): say so
-  // instead of spinning the approval step. Only a Queued row counts, since the mark survives a Failed end.
+  // The pipeline requeued this row while its Guardian settles the account's previous transaction (#312), or another
+  // transaction on the same account is already ahead of this Queued row (#2509): enter the waiting state right away
+  // instead of spinning the approval step and stepping backwards. Only a Queued row counts, since the mark survives
+  // a Failed end.
   const guardianBusy =
-    isGuardian && activeTransaction?.status === ITransactionStatus.Queued && activeTransaction.guardianBusy === true;
+    isGuardian &&
+    activeTransaction?.status === ITransactionStatus.Queued &&
+    (activeTransaction.guardianBusy === true || queuedBehind !== undefined);
+  const guardianWaitingOnClaim = guardianBusy && queuedBehind === 'claim';
 
   useEffect(() => {
     if (!transactionComplete || hasErrors) {
@@ -642,6 +651,7 @@ export const GeneratingTransaction: React.FC<GeneratingTransactionProps> = ({
             defaultValue: 'Bridging your deposit to Hyperliquid.'
           });
     }
+    if (guardianWaitingOnClaim) return t('guardianBusyClaimDescription');
     if (guardianBusy) return t('guardianBusyDescription');
     return t(getStageDescriptionKey(activeStage));
   }, [
@@ -662,6 +672,7 @@ export const GeneratingTransaction: React.FC<GeneratingTransactionProps> = ({
     stepHasErrors,
     marketStepStates.creditingState,
     guardianBusy,
+    guardianWaitingOnClaim,
     submission
   ]);
 

@@ -2156,6 +2156,10 @@
     "message": "Ваш «Guardian» все еще завершает вашу предыдущую транзакцию. Эта транзакция продолжается автоматически.",
     "englishSource": "Your Guardian is still finishing your previous transaction. This one continues automatically."
   },
+  "guardianBusyClaimDescription": {
+    "message": "Ваш Guardian всё ещё завершает входящее получение. Эта транзакция продолжится автоматически.",
+    "englishSource": "Your Guardian is still finishing an incoming claim. This transaction continues automatically."
+  },
   "transactionStepDurationSec": {
     "message": "$seconds$ сек",
     "englishSource": "$seconds$ sec",

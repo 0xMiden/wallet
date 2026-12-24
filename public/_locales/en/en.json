@@ -428,6 +428,7 @@
   "transactionStepDeliveringNote": "Delivering to recipient",
   "guardianBusyStep": "Waiting for your Guardian",
   "guardianBusyDescription": "Your Guardian is still finishing your previous transaction. This one continues automatically.",
+  "guardianBusyClaimDescription": "Your Guardian is still finishing an incoming claim. This transaction continues automatically.",
   "transactionStepDurationSec": "$seconds$ sec",
   "transactionStageSyncing": "Syncing account",
   "transactionStageSyncingDescription": "Fetching your latest account state.",

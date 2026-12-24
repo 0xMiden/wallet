@@ -427,6 +427,7 @@
   "transactionStepDeliveringNote": "Lieferung an den Empfänger",
   "guardianBusyStep": "Warten auf Ihren „Guardian“",
   "guardianBusyDescription": "Ihr „Guardian“ schließt gerade noch Ihre vorherige Transaktion ab. Diese wird automatisch fortgesetzt.",
+  "guardianBusyClaimDescription": "Ihr Guardian schließt noch eine eingehende Auszahlung ab. Diese Transaktion wird automatisch fortgesetzt.",
   "transactionStepDurationSec": "$seconds$ Sek.",
   "transactionStageSyncing": "Konto synchronisieren",
   "transactionStageSyncingDescription": "Der aktuelle Kontostand wird abgerufen.",

@@ -428,6 +428,7 @@
   "transactionStepDeliveringNote": "Alıcıya teslimat",
   "guardianBusyStep": "Guardian'ınızı bekliyorsunuz",
   "guardianBusyDescription": "Guardian'ınız hala önceki işleminizi tamamlamaktadır. Bu işlem otomatik olarak devam eder.",
+  "guardianBusyClaimDescription": "Guardian'ınız hâlâ gelen bir talebi tamamlıyor. Bu işlem otomatik olarak devam edecek.",
   "transactionStepDurationSec": "$seconds$ sn",
   "transactionStageSyncing": "Hesap senkronizasyonu",
   "transactionStageSyncingDescription": "En son hesap durumunuz alınıyor.",

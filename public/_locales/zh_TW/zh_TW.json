@@ -428,6 +428,7 @@
   "transactionStepDeliveringNote": "交付給收件人",
   "guardianBusyStep": "等待您的 Guardian",
   "guardianBusyDescription": "您的 Guardian 仍在處理您之前的交易。這筆交易將自動繼續進行。",
+  "guardianBusyClaimDescription": "您的 Guardian 仍在完成一筆傳入的領取。此交易將自動繼續。",
   "transactionStepDurationSec": "$seconds$ sec",
   "transactionStageSyncing": "同步帳戶",
   "transactionStageSyncingDescription": "正在擷取您的最新帳戶狀態。",

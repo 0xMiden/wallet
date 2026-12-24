@@ -2154,6 +2154,10 @@
     "message": "您的Guardian仍在处理之前的交易。本次交易将自动继续进行。",
     "englishSource": "Your Guardian is still finishing your previous transaction. This one continues automatically."
   },
+  "guardianBusyClaimDescription": {
+    "message": "您的 Guardian 仍在完成一笔传入的领取。此交易将自动继续。",
+    "englishSource": "Your Guardian is still finishing an incoming claim. This transaction continues automatically."
+  },
   "transactionStepDurationSec": {
     "message": "$seconds$ 秒",
     "englishSource": "$seconds$ sec",

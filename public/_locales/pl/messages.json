@@ -2155,6 +2155,10 @@
     "message": "Twój portfel Guardian nadal finalizuje poprzednią transakcję. Ta transakcja jest kontynuowana automatycznie.",
     "englishSource": "Your Guardian is still finishing your previous transaction. This one continues automatically."
   },
+  "guardianBusyClaimDescription": {
+    "message": "Twój Guardian wciąż kończy przychodzące roszczenie. Ta transakcja będzie kontynuowana automatycznie.",
+    "englishSource": "Your Guardian is still finishing an incoming claim. This transaction continues automatically."
+  },
   "transactionStepDurationSec": {
     "message": "$seconds$ sek.",
     "englishSource": "$seconds$ sec",
