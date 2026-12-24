@@ -307,6 +307,26 @@ export const completeConsumeTransaction = async (id: string, result: Transaction
     displayMessage = packetReclaim ? 'Red Packet reclaimed' : 'Red Packet claimed';
   }
   const secondaryAccountId = reclaimed ? undefined : sender;
+  if (packetReclaim && 'error' in bytes && consumedNoteIds?.length && claimPacketSlots?.length) {
+    const executedIds = new Set(consumedNoteIds);
+    const matched = claimPacketSlots.filter(slot => executedIds.has(slot.noteId.toLowerCase()));
+    const firstMatched = matched[0];
+    if (firstMatched) {
+      const nextSettlement = {
+        packId: firstMatched.packId,
+        noteIds: [...new Set(matched.map(slot => slot.noteId.toLowerCase()))]
+      };
+      try {
+        await Repo.transactions.where({ id }).modify(row => {
+          if (row.type !== 'consume' || row.extraInputs?.claimPacketReclaimSettlement !== undefined) return false;
+          row.extraInputs = { ...row.extraInputs, claimPacketReclaimSettlement: nextSettlement };
+          return undefined;
+        });
+      } catch (stampErr) {
+        console.warn('[claim-packets] could not persist reclaim settlement before serialize error', { id, stampErr });
+      }
+    }
+  }
   const { resultBytes, deliveries } = await withCompletionStep('result_serialize', async () => keptOrThrow(bytes));
   const deliveryNoteIds = keptValue(deliveries)?.map(note => note.id.toLowerCase());
   const executedNoteIds = consumedNoteIds?.length ? consumedNoteIds : deliveryNoteIds;

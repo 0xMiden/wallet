@@ -25,6 +25,7 @@ import { isPrivateNoteType, toNoteTypeString } from '../helpers';
 import { swapOrderOf } from '../sdk/apply-after-submit';
 import { getBech32AddressFromAccountId } from '../sdk/helpers';
 import { retireLandedTrap } from '../sdk/landed-trap-retirement';
+import { rethrowTrapOrKill } from '../sdk/sdk-error-code';
 import { isPrivateSwapOrder } from '../swap/order-note-type';
 import { NoteTypeEnum } from '../types';
 
@@ -338,6 +339,7 @@ const readConsumeResult = (result: TransactionResult, landing: string) => {
         consumedNoteIds.push(executed.id().toString().toLowerCase());
       } catch (error) {
         retireLandedTrap(error, landing, result);
+        rethrowTrapOrKill(error);
         consumedNoteIds = undefined;
       }
     }

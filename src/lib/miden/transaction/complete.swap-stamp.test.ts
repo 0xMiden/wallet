@@ -499,6 +499,50 @@ it('settleLandedClaimPacketConsume syncs single-slot reclaims, existing settleme
   expect(signalTransactionCompleted).toHaveBeenCalledTimes(1);
 });
 
+it('persists claimPacketReclaimSettlement from consumedNoteIds before result_serialize throws on multi-slot reclaim', async () => {
+  const packId = 'pack-multi-serialize-throw';
+  const consumedNoteId = `0x${'c'.repeat(64)}`;
+  const skippedNoteId = `0x${'d'.repeat(64)}`;
+  const claimPacketReclaimSlots = [skippedNoteId, consumedNoteId].map((noteId, slotIndex) => ({
+    packId,
+    slotIndex,
+    noteId,
+    faucetId: 'offer',
+    amount: '70',
+    senderAccountId: 'account',
+    serialHex: '0x01',
+    digestHex: '0x02',
+    tag: slotIndex + 1,
+    createdAtBlock: 1,
+    reclaimHeight: 100,
+    isReclaim: true
+  }));
+  await Repo.transactions.put({
+    id: 'multi-serialize-throw-row',
+    type: 'consume',
+    accountId: 'account',
+    status: ITransactionStatus.GeneratingTransaction,
+    displayIcon: 'RECEIVE',
+    initiatedAt: 1,
+    extraInputs: { claimPacketReclaimSlots }
+  } as ITransaction);
+  const base = reclaimOfOrderNote(consumedNoteId);
+  const throwingSerialize: TransactionResult = Object.create(null);
+  Object.assign(throwingSerialize, {
+    executedTransaction: base.executedTransaction,
+    serialize: () => {
+      throw new Error('serialize boom');
+    }
+  });
+
+  await expect(completeConsumeTransaction('multi-serialize-throw-row', throwingSerialize)).rejects.toThrow(
+    'serialize boom'
+  );
+  expect((await Repo.transactions.get('multi-serialize-throw-row'))?.extraInputs?.claimPacketReclaimSettlement).toEqual(
+    { packId, noteIds: [consumedNoteId] }
+  );
+});
+
 it('upserts settled fallback slot 1 as claimed while removing superseded pending slot 0 and survives backup/import', async () => {
   await Repo.claimPackets.clear();
   await Repo.transactions.put({
