@@ -167,6 +167,54 @@ it('shares overlapping quotes and reuses the rolling window for the 1D chart', a
   expect(http.get).toHaveBeenCalledTimes(3);
 });
 
+it('settles finished and omitted pairs without waiting for slower pairs in the same batch', async () => {
+  let releaseSlow: (() => void) | undefined;
+  const pairOf = (config: { params?: unknown } | undefined) =>
+    typeof config?.params === 'object' && config.params !== null && 'pair' in config.params
+      ? config.params.pair
+      : undefined;
+  http.get.mockImplementation(async (url, config) => {
+    if (url.endsWith('/Ticker')) {
+      return { data: { error: [], result: { FASTUSD: { c: ['2'] }, SLOWUSD: { c: ['5'] } } } };
+    }
+    if (pairOf(config) === 'SLOWUSD') {
+      await new Promise<void>(resolve => {
+        releaseSlow = resolve;
+      });
+      return history('SLOWUSD');
+    }
+    return history('FASTUSD');
+  });
+
+  const batch = engine.fetchKrakenPrices(
+    new Map([
+      ['MISSING', 'MISSINGUSD'],
+      ['FAST', 'FASTUSD'],
+      ['SLOW', 'SLOWUSD']
+    ])
+  );
+  let missingResult: Record<string, unknown> | undefined;
+  let fastResult: Record<string, { price: number }> | undefined;
+  let slowSettled = false;
+  const missingOnly = engine.fetchKrakenPrices(new Map([['MISSING', 'MISSINGUSD']])).then(result => {
+    missingResult = result;
+  });
+  const fastOnly = engine.fetchKrakenPrices(new Map([['FAST', 'FASTUSD']])).then(result => {
+    fastResult = result;
+  });
+  const trackedBatch = batch.then(result => {
+    slowSettled = true;
+    return result;
+  });
+  await jest.advanceTimersByTimeAsync(250);
+  expect(missingResult).toEqual({});
+  expect(fastResult?.FAST?.price).toBe(2);
+  expect(slowSettled).toBe(false);
+  releaseSlow?.();
+  await Promise.all([missingOnly, fastOnly]);
+  expect((await trackedBatch).SLOW?.price).toBe(5);
+});
+
 it('does not clear a newer 1D history window when an older queued quote finishes across a boundary', async () => {
   const nextWindowNow = Math.floor(now / 300) * 300 + 301;
   const nextReference = Math.floor((nextWindowNow - 86400) / 300) * 300 - 300;

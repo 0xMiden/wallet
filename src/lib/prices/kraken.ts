@@ -275,39 +275,60 @@ async function readTickers(pairs: readonly string[]): Promise<Record<string, Kra
 
 const pendingQuotes = new Map<string, Promise<MarketQuote | undefined>>();
 
-async function readPairPrices(pairs: readonly string[]): Promise<Map<string, MarketQuote>> {
-  const tickers = await readTickers(pairs);
-  const observedAt = Date.now();
-  const prices = new Map<string, MarketQuote>();
-  const queue = pairs.values();
-  const readNext = async (): Promise<void> => {
-    for (const pair of queue) {
-      const ticker = tickers[pair];
-      if (!ticker) continue;
-      try {
-        const quote = await quoteWithHistory(pair, ticker, observedAt);
-        if (quote) prices.set(pair, quote);
-      } catch {
-        // A failed history request has no usable 24-hour quote.
+async function readPairPrices(
+  pairs: readonly string[],
+  settle: (pair: string, quote: MarketQuote | undefined) => void
+): Promise<void> {
+  try {
+    const tickers = await readTickers(pairs);
+    const observedAt = Date.now();
+    const queue = pairs.values();
+    const readNext = async (): Promise<void> => {
+      for (const pair of queue) {
+        const ticker = tickers[pair];
+        if (!ticker) {
+          settle(pair, undefined);
+          continue;
+        }
+        let quote: MarketQuote | undefined;
+        try {
+          quote = await quoteWithHistory(pair, ticker, observedAt);
+        } catch {
+          // A failed history request has no usable 24-hour quote.
+        }
+        settle(pair, quote);
       }
-    }
-  };
-  await Promise.all([readNext(), readNext()]);
-  return prices;
+    };
+    await Promise.all([readNext(), readNext()]);
+  } catch {
+    // A failed ticker batch has no usable quotes.
+  } finally {
+    for (const pair of pairs) settle(pair, undefined);
+  }
 }
 
 /** Share overlapping reads by market, including when two symbols use the same pair. */
 export async function fetchKrakenPrices(markets: ReadonlyMap<string, string>): Promise<Record<string, MarketQuote>> {
   const missing = [...new Set(markets.values())].filter(pair => !pendingQuotes.has(pair));
   if (missing.length > 0) {
-    const batch = readPairPrices(missing);
+    const resolvers = new Map<string, (quote: MarketQuote | undefined) => void>();
     for (const pair of missing) {
-      const quote = batch.then(prices => prices.get(pair)).catch(() => undefined);
-      pendingQuotes.set(
-        pair,
-        quote.finally(() => pendingQuotes.delete(pair))
-      );
+      let resolvePair!: (quote: MarketQuote | undefined) => void;
+      const entry = new Promise<MarketQuote | undefined>(resolve => {
+        resolvePair = resolve;
+      }).finally(() => {
+        if (pendingQuotes.get(pair) === entry) pendingQuotes.delete(pair);
+      });
+      resolvers.set(pair, resolvePair);
+      pendingQuotes.set(pair, entry);
     }
+    const settle = (pair: string, quote: MarketQuote | undefined) => {
+      const resolve = resolvers.get(pair);
+      if (!resolve) return;
+      resolvers.delete(pair);
+      resolve(quote);
+    };
+    void readPairPrices(missing, settle);
   }
 
   const prices: Record<string, MarketQuote> = {};
