@@ -163,7 +163,21 @@ const ZERO_COMMITMENT_WORD = `0x${'0'.repeat(64)}`;
 interface LocalAccountSnapshot {
   localCommitment: string;
   localNonce?: bigint;
+  rpcUrl?: string;
 }
+
+type AdoptNodeHookName = 'getOnChainCommitment' | 'syncChain';
+interface SavedAdoptNodeHook {
+  hadOwn: boolean;
+  descriptor?: PropertyDescriptor;
+  original: (...args: unknown[]) => unknown;
+}
+interface ActiveAdoptSync {
+  phase: ProposalSyncPhase;
+  hold: object;
+  saved: Partial<Record<AdoptNodeHookName, SavedAdoptNodeHook>>;
+}
+const activeAdoptSyncs = new WeakMap<object, ActiveAdoptSync>();
 
 export interface AccountCommitmentSnapshot {
   localCommitment?: string;
@@ -225,7 +239,12 @@ function readLocalAccountSnapshot(account: Account | undefined): LocalAccountSna
       typeof account.nonce === 'function'
         ? parseNonceBigInt(readWasmHandle(account.nonce(), nonce => nonce.asInt()))
         : undefined;
-    return { localCommitment, ...(localNonce !== undefined ? { localNonce } : {}) };
+    const rpcUrl = getEffectiveRpcUrl();
+    return {
+      localCommitment,
+      ...(localNonce !== undefined ? { localNonce } : {}),
+      ...(rpcUrl ? { rpcUrl } : {})
+    };
   } catch (error) {
     rethrowTrapOrKill(error);
     return undefined;
@@ -241,7 +260,7 @@ const freeHandleSafely = (handle: { free?: () => void } | undefined, skip: boole
   }
 };
 
-async function readAccountDetailsCommitment(accountId: string): Promise<string | undefined> {
+async function readAccountDetailsCommitment(accountId: string, expectedRpcUrl?: string): Promise<string | undefined> {
   let rpc: RpcClient | undefined;
   let accountIdHandle: ReturnType<typeof accountRefToSdk> | undefined;
   let request: ReturnType<RpcClient['getAccountDetails']> | undefined;
@@ -251,7 +270,7 @@ async function readAccountDetailsCommitment(accountId: string): Promise<string |
   let wasmTrapped = false;
   try {
     const rpcUrl = getEffectiveRpcUrl();
-    if (!rpcUrl) return undefined;
+    if (!rpcUrl || (expectedRpcUrl !== undefined && rpcUrl !== expectedRpcUrl)) return undefined;
     rpc = new RpcClient(new Endpoint(rpcUrl));
     fetched = await withRpcTimeout(
       () => {
@@ -2423,38 +2442,47 @@ export class MultisigService {
           throw new Error(`${abandonLabel}: abandoned by its caller before guardian adopt`);
         }
         const heldFrom = monotonicNowMs();
-        const restoreHooks: Array<() => void> = [];
-        const wrapNodeHook = (methodName: 'getOnChainCommitment' | 'syncChain') => {
-          if (!phase) return;
-          const target = this.multisig as unknown as Record<string, unknown>;
-          const original = target[methodName];
-          if (typeof original !== 'function') return;
-          const hadOwn = Object.prototype.hasOwnProperty.call(target, methodName);
-          const descriptor = hadOwn ? Object.getOwnPropertyDescriptor(target, methodName) : undefined;
-          target[methodName] = async (...args: unknown[]) => {
-            const wasSyncing = phase.syncing;
-            phase.syncing = true;
-            try {
-              return await (original as (...callArgs: unknown[]) => unknown).apply(target, args);
-            } catch (error) {
-              if (isWasmTrap(error) || isPipelineKillLink(error)) throw error;
-              const failed = new ProposalChainSyncError(error);
-              annotateCrash(failed, { proposalStep: 'chain_sync' });
-              throw failed;
-            } finally {
-              phase.syncing = wasSyncing;
-            }
+        const target = this.multisig as unknown as Record<string, unknown>;
+        let activeEntry: ActiveAdoptSync | undefined;
+        if (phase) {
+          const existing = activeAdoptSyncs.get(target);
+          if (existing && existing.phase !== phase) {
+            existing.phase.syncing = false;
+          }
+          const saved = existing?.saved ?? {};
+          activeEntry = { phase, hold, saved };
+          activeAdoptSyncs.set(target, activeEntry);
+          const installNodeHook = (methodName: AdoptNodeHookName) => {
+            if (methodName in saved) return;
+            const original = target[methodName];
+            if (typeof original !== 'function') return;
+            const hadOwn = Object.prototype.hasOwnProperty.call(target, methodName);
+            const descriptor = hadOwn ? Object.getOwnPropertyDescriptor(target, methodName) : undefined;
+            saved[methodName] = { hadOwn, descriptor, original: original as (...callArgs: unknown[]) => unknown };
+            target[methodName] = async (...args: unknown[]) => {
+              const activeAtCall = activeAdoptSyncs.get(target);
+              if (!activeAtCall || getCurrentWasmLockHold() !== activeAtCall.hold) {
+                return await (original as (...callArgs: unknown[]) => unknown).apply(target, args);
+              }
+              const wasSyncing = activeAtCall.phase.syncing;
+              activeAtCall.phase.syncing = true;
+              try {
+                return await (original as (...callArgs: unknown[]) => unknown).apply(target, args);
+              } catch (error) {
+                if (isWasmTrap(error) || isPipelineKillLink(error)) throw error;
+                const failed = new ProposalChainSyncError(error);
+                annotateCrash(failed, { proposalStep: 'chain_sync' });
+                throw failed;
+              } finally {
+                if (activeAdoptSyncs.get(target) === activeAtCall) {
+                  activeAtCall.phase.syncing = wasSyncing;
+                }
+              }
+            };
           };
-          restoreHooks.push(() => {
-            if (hadOwn && descriptor) {
-              Object.defineProperty(target, methodName, descriptor);
-            } else {
-              delete target[methodName];
-            }
-          });
-        };
-        wrapNodeHook('getOnChainCommitment');
-        wrapNodeHook('syncChain');
+          installNodeHook('getOnChainCommitment');
+          installNodeHook('syncChain');
+        }
         try {
           // As in runSync: a Guardian-sourced sync that changed the local copy is an adoption.
           const before = localAccountCommitment(this.multisig);
@@ -2463,7 +2491,18 @@ export class MultisigService {
           const after = localAccountCommitment(this.multisig);
           return after !== null && after !== before;
         } finally {
-          for (const restore of restoreHooks) restore();
+          if (activeEntry && activeAdoptSyncs.get(target) === activeEntry) {
+            activeAdoptSyncs.delete(target);
+            for (const methodName of Object.keys(activeEntry.saved) as AdoptNodeHookName[]) {
+              const hook = activeEntry.saved[methodName];
+              if (!hook) continue;
+              if (hook.hadOwn && hook.descriptor) {
+                Object.defineProperty(target, methodName, hook.descriptor);
+              } else {
+                delete target[methodName];
+              }
+            }
+          }
           onHeld?.(monotonicNowMs() - heldFrom);
         }
       },
@@ -2649,10 +2688,13 @@ export class MultisigService {
   async observeAccountCommitmentRelation(): Promise<AccountCommitmentRelation> {
     const local = this.preSubmitAccountSnapshot;
     if (!local?.localCommitment) return 'unavailable';
+    if (this.boundClientGeneration !== wasmClientGeneration()) return 'unavailable';
+    const activeRpcUrl = getEffectiveRpcUrl();
+    if (!activeRpcUrl || (local.rpcUrl !== undefined && local.rpcUrl !== activeRpcUrl)) return 'unavailable';
     try {
       const guardian = this.registrationGuardian ?? this.client?.guardianClient;
       const [chainCommitment, head] = await Promise.all([
-        readAccountDetailsCommitment(this.accountId),
+        readAccountDetailsCommitment(this.accountId, local.rpcUrl),
         readGuardianCanonicalHead(guardian, this.accountId)
       ]);
       return classifyAccountCommitmentRelation({

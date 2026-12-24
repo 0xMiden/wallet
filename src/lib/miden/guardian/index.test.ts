@@ -3724,6 +3724,77 @@ describe('MultisigService', () => {
       expect(afterError).toBe(nodeError);
     });
 
+    it('never stacks node wrappers or mutates an abandoned phase when adopt calls overlap after lock eviction', async () => {
+      const phase1: ProposalSyncPhase = { syncing: false, abandoned: false };
+      const phase2: ProposalSyncPhase = { syncing: false, abandoned: false };
+      const rawError = new Error('second node failure');
+      let resolveFirst = () => {};
+      let firstEntered = () => {};
+      const firstStarted = new Promise<void>(resolve => {
+        firstEntered = resolve;
+      });
+      const firstBlocked = new Promise<void>(resolve => {
+        resolveFirst = resolve;
+      });
+      let calls = 0;
+      const originalGetOnChainCommitment = jest.fn(async () => {
+        calls += 1;
+        if (calls === 1) {
+          firstEntered();
+          await firstBlocked;
+          return '0x11';
+        }
+        throw rawError;
+      });
+      const multisig = makeMultisig({
+        getOnChainCommitment: originalGetOnChainCommitment,
+        syncState: jest.fn(async function (this: { getOnChainCommitment: () => Promise<unknown> }) {
+          return this.getOnChainCommitment();
+        })
+      });
+      const service = new MultisigService(multisig as never, {} as never, 'https://old');
+
+      // Start first guarded adopt and hold until it is inside getOnChainCommitment.
+      const first = service.adoptGuardianStateOnce(undefined, phase1);
+      await firstStarted;
+      phase1.abandoned = true;
+
+      // Simulate watchdog eviction releasing the mutex while first is still awaiting getOnChainCommitment.
+      wasmLockTail = Promise.resolve();
+      let releaseSecond = () => {};
+      let secondEntered = () => {};
+      const secondStarted = new Promise<void>(resolve => {
+        secondEntered = resolve;
+      });
+      const secondBlocked = new Promise<void>(resolve => {
+        releaseSecond = resolve;
+      });
+      const secondError = new Error('second node failure');
+      originalGetOnChainCommitment.mockImplementationOnce(async () => {
+        secondEntered();
+        await secondBlocked;
+        throw secondError;
+      });
+      const second = service.adoptGuardianStateOnce(undefined, phase2);
+      await secondStarted;
+      expect(phase2.syncing).toBe(true);
+      expect(phase1.syncing).toBe(false);
+
+      // First settles mid-flight while second is still running: must not strip second's wrapper.
+      resolveFirst();
+      await first;
+      expect(phase2.syncing).toBe(true);
+
+      // Second fails once: must wrap rawError once (never double-wrap) and restore the original method.
+      releaseSecond();
+      const thrown2 = await second.catch(error => error);
+      expect(thrown2).toBeInstanceOf(ProposalChainSyncError);
+      expect((thrown2 as ProposalChainSyncError).cause).toBe(secondError);
+      expect(phase1.syncing).toBe(false);
+      expect(phase2.syncing).toBe(false);
+      expect((multisig as { getOnChainCommitment?: unknown }).getOnChainCommitment).toBe(originalGetOnChainCommitment);
+    });
+
     it('does not mask a new guardian key-fetch rejection with an outgoing guardian sync failure', async () => {
       const newGuardianRefusal = Object.assign(new Error('Forbidden'), { status: 403 });
       const outgoingError = Object.assign(new Error('Bad Gateway'), { status: 502 });
@@ -6571,6 +6642,35 @@ describe('MultisigService', () => {
         await expect(service.observeAccountCommitmentRelation()).resolves.toBe('unavailable');
         expect(staleDetailsFree).toHaveBeenCalledTimes(1);
         expect(mockRpcFree).toHaveBeenCalledTimes(1);
+
+        // Endpoint change between snapshot capture and observation returns unavailable without issuing RPC/Guardian calls.
+        mockGetEffectiveRpcUrl.mockImplementation(() => 'https://rpc-a.test');
+        mockGetAccountDetails.mockClear();
+        getCanonicalNonce.mockClear();
+        const customMultisig = makeMultisig({
+          account: {
+            to_commitment: () => ({ toHex: () => LOCAL }),
+            nonce: () => ({ asInt: () => 6n })
+          },
+          signProposal: jest.fn(async () => ({ metadata: { proposalType: 'custom' } })),
+          prepareCustomExecution: jest.fn(async () => ({
+            transactionRequestBytes: new Uint8Array([1]),
+            deltaBytes: new Uint8Array([2])
+          }))
+        });
+        mockTransactionRequestDeserialize.mockReturnValueOnce({
+          extendAdviceMap: jest.fn(() => 'extended-req-rpc-change')
+        });
+        const freshService = new MultisigService(
+          customMultisig as never,
+          { guardianClient: { getCanonicalNonce } } as never,
+          'https://old'
+        );
+        await freshService.signAndCreateTransactionRequest('p-rpc-change', new Uint8Array([1]));
+        mockGetEffectiveRpcUrl.mockImplementation(() => 'https://rpc-b.test');
+        await expect(freshService.observeAccountCommitmentRelation()).resolves.toBe('unavailable');
+        expect(mockGetAccountDetails).not.toHaveBeenCalled();
+        expect(getCanonicalNonce).not.toHaveBeenCalled();
       } finally {
         jest.useRealTimers();
         mockGetEffectiveRpcUrl.mockReset();
