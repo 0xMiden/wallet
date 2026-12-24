@@ -160,18 +160,29 @@ const refreshedPriceMicro = (results: readonly MergeResult[], symbol: string, no
   return undefined;
 };
 
-/** Refresh one valuation's cold symbols in a single feed request, so pricing several assets waits once. */
-export const prefetchUsdPrices = async (symbols: readonly string[], now?: number): Promise<void> => {
+/** Refresh one valuation's cold symbols in a single feed request, returning resolved prices at `now`. */
+export const prefetchUsdPrices = async (symbols: readonly string[], now?: number): Promise<Map<string, bigint>> => {
   const startedAt = Date.now();
   const effectiveNow = now ?? Math.floor(startedAt / 1000);
   const cache = await readCache();
-  const cold = symbols.filter(
-    symbol =>
-      fixedQuote(symbol) === undefined &&
-      !isE2eFixtureSymbol(symbol) &&
-      cachedPriceMicro(cache, symbol, effectiveNow) === undefined
-  );
-  if (cold.length > 0) await refresh(effectiveNow, cold, startedAt);
+  const resolved = new Map<string, bigint>();
+  const cold = symbols.filter(symbol => {
+    if (fixedQuote(symbol) !== undefined || isE2eFixtureSymbol(symbol)) return false;
+    const cached = cachedPriceMicro(cache, symbol, effectiveNow);
+    if (cached !== undefined) {
+      resolved.set(symbol, cached);
+      return false;
+    }
+    return true;
+  });
+  if (cold.length > 0) {
+    const results = await refresh(effectiveNow, cold, startedAt);
+    for (const symbol of cold) {
+      const price = refreshedPriceMicro(results, symbol, effectiveNow);
+      if (price !== undefined) resolved.set(symbol, price);
+    }
+  }
+  return resolved;
 };
 
 /**
