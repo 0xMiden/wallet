@@ -1,3 +1,4 @@
+import { monotonicNowMs } from '../miden/sync-backoff';
 import { readCappedText, ResponseTooLargeError } from '../remote-json';
 import { type AiCompilerOutput, type CommandHelpTopic, parseAiCompilerOutput } from './schema';
 
@@ -215,7 +216,7 @@ export async function compileCommandPrompt(req: CompileCommandRequest): Promise<
     throw new CommandAiClientError('unconfigured', 'AI command proxy endpoint is not configured');
   }
 
-  const deadline = Date.now() + TOTAL_FALLBACK_BUDGET_MS;
+  const deadline = monotonicNowMs() + TOTAL_FALLBACK_BUDGET_MS;
 
   const runAttempt = async <T>(
     execute: (signal: AbortSignal, throwIfAborted: () => void) => Promise<T>
@@ -223,7 +224,7 @@ export async function compileCommandPrompt(req: CompileCommandRequest): Promise<
     if (req.signal?.aborted) {
       throw new CommandAiClientError('aborted', 'AI command request was aborted');
     }
-    const remainingMs = Math.min(REQUEST_TIMEOUT_MS, deadline - Date.now());
+    const remainingMs = Math.min(REQUEST_TIMEOUT_MS, deadline - monotonicNowMs());
     if (remainingMs <= 0) {
       throw new CommandAiClientError('timeout', 'AI command request timed out');
     }

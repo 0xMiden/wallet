@@ -1198,4 +1198,111 @@ describe('command-ai client', () => {
       jest.useRealTimers();
     }
   });
+
+  it('tracks the cumulative fallback budget with monotonic time across wall-clock jumps', async () => {
+    jest.useFakeTimers();
+    const realDateNow = Date.now;
+    let wallClockOffset = 0;
+    const dateNowSpy = jest.spyOn(Date, 'now').mockImplementation(() => realDateNow() + wallClockOffset);
+    try {
+      // Forward +60s wall-clock jump must not expire the 24s fallback budget early.
+      const forwardFetch = jest
+        .fn()
+        .mockImplementationOnce(async () => {
+          jest.advanceTimersByTime(11_000);
+          wallClockOffset += 60_000;
+          return {
+            ok: false,
+            status: 400,
+            text: async () => JSON.stringify({ message: 'Unexpected field: answers.' })
+          };
+        })
+        .mockImplementationOnce(async () => {
+          jest.advanceTimersByTime(1_000);
+          return {
+            ok: true,
+            status: 200,
+            text: async () => JSON.stringify({ output: { op: 'cancel' } })
+          };
+        });
+      global.fetch = forwardFetch as unknown as typeof fetch;
+      await expect(
+        compileCommandPrompt({
+          redactedText: 'cancel',
+          helpContext: null,
+          snapshot: sampleSnapshot,
+          endpoint: 'https://mono-forward.example'
+        })
+      ).resolves.toEqual({ op: 'cancel' });
+      expect(forwardFetch).toHaveBeenCalledTimes(2);
+
+      // Backward -60s wall-clock jump must not stretch the 24s fallback budget past Attempt 3.
+      resetCommandAiCapabilityCacheForTests();
+      wallClockOffset = 0;
+      let attempt3Signal: AbortSignal | undefined;
+      const followUpBodies: Record<string, unknown>[] = [];
+      const backwardFetch = jest
+        .fn()
+        .mockImplementationOnce(async () => {
+          jest.advanceTimersByTime(11_000);
+          wallClockOffset -= 60_000;
+          return {
+            ok: false,
+            status: 400,
+            text: async () => JSON.stringify({ message: 'Unexpected field: answers.' })
+          };
+        })
+        .mockImplementationOnce(async () => {
+          jest.advanceTimersByTime(11_000);
+          wallClockOffset -= 60_000;
+          return {
+            ok: false,
+            status: 400,
+            text: async () => JSON.stringify({ message: 'Invalid help context.' })
+          };
+        })
+        .mockImplementationOnce(async (_url: string, init?: RequestInit) => {
+          attempt3Signal = init?.signal ?? undefined;
+          jest.advanceTimersByTime(3_000);
+          return {
+            ok: true,
+            status: 200,
+            text: async () => JSON.stringify({ output: { op: 'unsupported', reason: '', suggested_route: null } })
+          };
+        })
+        .mockImplementationOnce(async (_url: string, init?: RequestInit) => {
+          followUpBodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+          return {
+            ok: true,
+            status: 200,
+            text: async () => JSON.stringify({ output: { op: 'cancel' } })
+          };
+        });
+      global.fetch = backwardFetch as unknown as typeof fetch;
+
+      await expect(
+        compileCommandPrompt({
+          redactedText: 'cancel',
+          helpContext: null,
+          snapshot: sampleSnapshot,
+          endpoint: 'https://mono-backward.example'
+        })
+      ).rejects.toMatchObject({ code: 'timeout' });
+      expect(backwardFetch).toHaveBeenCalledTimes(3);
+      expect(attempt3Signal?.aborted).toBe(true);
+
+      await expect(
+        compileCommandPrompt({
+          redactedText: 'cancel',
+          helpContext: null,
+          snapshot: sampleSnapshot,
+          endpoint: 'https://mono-backward.example'
+        })
+      ).resolves.toEqual({ op: 'cancel' });
+      expect(followUpBodies[0]).toHaveProperty('snapshot');
+    } finally {
+      dateNowSpy.mockRestore();
+      jest.useRealTimers();
+    }
+  });
 });
