@@ -217,7 +217,9 @@ export async function compileCommandPrompt(req: CompileCommandRequest): Promise<
 
   const deadline = Date.now() + TOTAL_FALLBACK_BUDGET_MS;
 
-  const runAttempt = async <T>(execute: (signal: AbortSignal) => Promise<T>): Promise<T> => {
+  const runAttempt = async <T>(
+    execute: (signal: AbortSignal, throwIfAborted: () => void) => Promise<T>
+  ): Promise<T> => {
     if (req.signal?.aborted) {
       throw new CommandAiClientError('aborted', 'AI command request was aborted');
     }
@@ -228,21 +230,22 @@ export async function compileCommandPrompt(req: CompileCommandRequest): Promise<
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort('timeout'), remainingMs);
     const onExternalAbort = () => controller.abort('external');
-    req.signal?.addEventListener('abort', onExternalAbort, { once: true });
-    try {
-      const result = await execute(controller.signal);
+    const throwIfAborted = () => {
       if (req.signal?.aborted) {
         throw new CommandAiClientError('aborted', 'AI command request was aborted');
       }
-      return result;
-    } catch (error) {
-      if (error instanceof CommandAiClientError) throw error;
       if (controller.signal.aborted) {
-        if (req.signal?.aborted) {
-          throw new CommandAiClientError('aborted', 'AI command request was aborted');
-        }
         throw new CommandAiClientError('timeout', 'AI command request timed out');
       }
+    };
+    req.signal?.addEventListener('abort', onExternalAbort, { once: true });
+    try {
+      const result = await execute(controller.signal, throwIfAborted);
+      throwIfAborted();
+      return result;
+    } catch (error) {
+      throwIfAborted();
+      if (error instanceof CommandAiClientError) throw error;
       throw new CommandAiClientError('unavailable', 'AI command service unreachable');
     } finally {
       clearTimeout(timeout);
@@ -252,7 +255,7 @@ export async function compileCommandPrompt(req: CompileCommandRequest): Promise<
   };
 
   const postCompile = (options: { answers: boolean; includeHelp: boolean; includeSnapshot: boolean }) =>
-    runAttempt(async signal => {
+    runAttempt(async (signal, throwIfAborted) => {
       const response = await fetch(`${endpoint}/v1/compile`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -265,6 +268,7 @@ export async function compileCommandPrompt(req: CompileCommandRequest): Promise<
         }),
         signal
       });
+      throwIfAborted();
       if (response.status === 400) {
         const badRequest = await readBadRequestMessage(response, signal);
         return { kind: 'bad_request' as const, response, badRequest };
