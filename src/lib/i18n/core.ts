@@ -1,4 +1,4 @@
-import { enUS, enGB, fr, zhCN, zhTW, ja, ko, uk, ru, Locale } from 'date-fns/locale';
+import { de, enUS, enGB, es, fr, zhCN, zhTW, ja, ko, pl, ptBR, uk, ru, tr, Locale } from 'date-fns/locale';
 import i18n from 'i18next';
 import type { Browser } from 'webextension-polyfill';
 
@@ -19,16 +19,23 @@ async function getBrowser(): Promise<Browser> {
   return browserInstance;
 }
 
+// One entry per language the wallet ships (LanguageSettings' list, plus en_GB). The Portuguese bundle is
+// written in Brazilian Portuguese ("você", "tela"), so its dates are too.
 const dateFnsLocales: Record<string, Locale> = {
   en: enUS,
   en_GB: enGB,
+  de,
+  es,
   fr,
   zh_CN: zhCN,
   zh_TW: zhTW,
   ja,
   ko,
+  pl,
+  pt: ptBR,
   uk,
-  ru
+  ru,
+  tr
 };
 
 let fetchedLocaleMessages: FetchedLocaleMessages = {
@@ -108,7 +115,11 @@ export function getMessage(messageName: string, substitutions?: Substitutions) {
 }
 
 export function getDateFnsLocale() {
-  return dateFnsLocales[getCurrentLocale()] || enUS;
+  // The table is keyed the way the locale directories are (`zh_CN`), but the current locale can come
+  // straight from the device with a region the wallet has no bundle for (`fr-FR`, `de_AT`): the UI
+  // is then in that language, so its dates are too.
+  const locale = getCurrentLocale().replace(/-/g, '_');
+  return dateFnsLocales[locale] || dateFnsLocales[locale.split('_')[0]] || enUS;
 }
 
 export function getCldrLocale() {

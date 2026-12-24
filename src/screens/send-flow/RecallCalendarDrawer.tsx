@@ -6,6 +6,7 @@ import { useTranslation } from 'react-i18next';
 
 import { Button } from 'components/ui/Button';
 import { Pill } from 'components/ui/Pill';
+import { getDateFnsLocale } from 'lib/i18n';
 import { ESTIMATED_MS_PER_BLOCK } from 'lib/miden/helpers';
 import { useUserVisibleError } from 'lib/telemetry/use-user-visible-error';
 import { Calendar } from 'lib/ui/calendar';
@@ -183,6 +184,7 @@ export const RecallCalendarDrawer: React.FC<RecallCalendarDrawerProps> = ({
         <div className="no-scrollbar flex max-h-[75vh] flex-col gap-4 overflow-y-auto px-4 pb-4">
           <Calendar
             mode="single"
+            locale={getDateFnsLocale()}
             selected={recallDate}
             onSelect={date => {
               if (date) {

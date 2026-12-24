@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.19.9 (TBD)
+
+- [FIX][all] Write dates in German, Spanish, Polish, Portuguese and Turkish in that language (Activity times, the Send expiry date, the swap's start time), read a device language with a region the wallet has no bundle for (`fr-FR`, `de-AT`) in that language, and draw the Send expiry calendar in the app language.
+
 ## 1.19.8 (2026-12-24)
 
 - [FIX][all] Keep swaps available when Binance misses a price by checking Kraken's direct USD markets for all affected tokens. Batch and limit Kraken requests, and keep each previous market price only until its original ten-minute expiry.

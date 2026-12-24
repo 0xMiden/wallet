@@ -77,8 +77,10 @@ jest.mock('lib/ui/calendar', () => ({
     onSelect,
     month,
     onMonthChange,
-    disabled
+    disabled,
+    locale
   }: {
+    locale?: { code?: string };
     selected?: Date;
     onSelect: (date: Date | undefined) => void;
     month: Date;
@@ -88,6 +90,7 @@ jest.mock('lib/ui/calendar', () => ({
     <div data-testid="calendar">
       <span data-testid="calendar-selected">{selected ? selected.toISOString() : 'none'}</span>
       <span data-testid="calendar-month">{month.toISOString()}</span>
+      <span data-testid="calendar-locale">{locale?.code ?? 'none'}</span>
       <span data-testid="calendar-disabled-before">{disabled.before instanceof Date ? 'date' : 'other'}</span>
       <button data-testid="calendar-select-date" onClick={() => onSelect(new Date('2030-06-15T09:00:00'))} />
       <button data-testid="calendar-select-undefined" onClick={() => onSelect(undefined)} />
@@ -265,6 +268,16 @@ describe('RecallCalendarDrawer', () => {
     const recallDate = new Date('2030-06-15T00:00:00');
     await renderDrawer(makeProps({ recallDate }));
     expect(screen.getByTestId('calendar-selected')).toHaveTextContent(recallDate.toISOString());
+  });
+
+  it('draws the calendar in the app language', async () => {
+    localStorage.setItem('locale', 'de');
+    try {
+      await renderDrawer();
+      expect(screen.getByTestId('calendar-locale')).toHaveTextContent('de');
+    } finally {
+      localStorage.removeItem('locale');
+    }
   });
 
   it('anchors the visible month to the selected date, not the current month', async () => {
