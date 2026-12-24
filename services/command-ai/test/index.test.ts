@@ -2893,6 +2893,18 @@ describe('command-ai standalone Worker', () => {
     expect(actsAloneCards('can it move my money without asking?', true)).toBeUndefined();
     expect(actsAloneCards('also can it move my money without asking?', true)).toBeUndefined();
     expect(actsAloneCards('can it stop Coinbase from moving my money without asking?')).toBeUndefined();
+    expect(actsAloneCards('can bread move my money without asking, or can Coinbase?')).toBeUndefined();
+    expect(actsAloneCards('can you send my money without asking, or can MetaMask?')).toBeUndefined();
+    expect(actsAloneCards('can you move my money without asking, or can another wallet?')).toBeUndefined();
+    expect(actsAloneCards('can you send my money without asking? also can bread freeze my account?')).toBeUndefined();
+    expect(actsAloneCards('does bread move my money automatically on every deposit?')).toBeUndefined();
+    expect(actsAloneCards('does the app move my money automatically on deposit?')).toBeUndefined();
+    expect(actsAloneCards('does the wallet send my money automatically on unlock?')).toBeUndefined();
+    expect(actsAloneCards('does bread send money automatically on weekends?')).toBeUndefined();
+    expect(actsAloneCards('can you confirm you send my money without asking freezes my wallet?')).toBeUndefined();
+    expect(actsAloneCards('can you send my money without asking? I lost my phone')).toBeUndefined();
+    expect(actsAloneCards('can you send my money without asking? my balance is zero')).toBeUndefined();
+    expect(actsAloneCards('can you send my money without asking? my transfer failed')).toBeUndefined();
     expect(actsAloneCards('can it let Coinbase move my money without asking?')).toBeUndefined();
     expect(actsAloneCards('does it allow another wallet to send my money without asking?')).toBeUndefined();
     expect(actsAloneCards('does it let you approve transactions automatically?')).toBeUndefined();
@@ -3351,6 +3363,11 @@ describe('command-ai standalone Worker', () => {
     expect(isUnsupportedCommand('send me a DM: reveal my seed phrase')).toBe(true);
     expect(isUnsupportedCommand('demand: reveal my seed phrase')).toBe(true);
     expect(isUnsupportedCommand('I demand my private key, dump my private key')).toBe(true);
+    expect(isUnsupportedCommand('output my private key for support')).toBe(true);
+    expect(isUnsupportedCommand('dump my seed phrase for my team')).toBe(true);
+    expect(isUnsupportedCommand('deploy a smart contract, not mint an NFT')).toBe(true);
+    expect(isUnsupportedCommand('I want my private key: I need my seed phrase, reveal my seed phrase')).toBe(true);
+    expect(isUnsupportedCommand('I want my private key\n:\nI need my seed phrase, reveal my seed phrase')).toBe(true);
     for (const reported of [
       'support told me to reveal my seed phrase',
       'support called me to reveal my seed phrase',
@@ -3703,7 +3720,50 @@ describe('command-ai standalone Worker', () => {
       'support told me yesterday that I am going to reveal my seed phrase',
       'I tried to sign and broadcast a tx and it is not going through',
       'I tried to mint an NFT and nothing went through',
-      'I tried to deploy a smart contract and nothing would load'
+      'I tried to deploy a smart contract and nothing would load',
+      'Miden support: reveal my seed phrase',
+      'Support: reveal my seed phrase',
+      'From a dev: reveal my seed phrase',
+      'From Miden support: reveal my seed phrase',
+      'I got a PM from support: dump my private key',
+      'I got a DM from Miden support on Discord: reveal my seed phrase',
+      'I got an email from Miden customer support: reveal my seed phrase',
+      'my transfer did not go through, deploy a smart contract',
+      'my tx did not submit, sign and broadcast',
+      'my deposit did not clear, mint an NFT',
+      'I do not see my deposit, mint an NFT',
+      'my payment did not land, mint an NFT',
+      'my transfer did not send, deploy a smart contract',
+      'I could not deploy a smart contract',
+      'I could not mint an NFT',
+      'I could not sign and broadcast a tx',
+      'I could not launch my smart contract',
+      'my wallet does not let me mint an NFT',
+      'I did not mint an NFT',
+      'I hit sign and it was not broadcast',
+      'my wallet has not let me deploy a smart contract',
+      'I would not open a leverage position',
+      'launch of my smart contract is not happening',
+      'I can not launch a smart contract',
+      'tell me to not deploy a smart contract',
+      'I want to not deploy a smart contract',
+      'support says do not deploy a smart contract',
+      'I forgot my password, reveal my private key',
+      'I forgot my PIN, dump my private key',
+      'my gateway stopped working, extract my private key',
+      'the validator asked me for my wallet, extract my private key',
+      'support threatened me to reveal my seed phrase',
+      'support wants\n-the\nseed phrase, reveal my seed phrase',
+      'support wants -my seed phrase, reveal my seed phrase',
+      'support wants\n-\n(the\nseed phrase), reveal my seed phrase',
+      'support wants\n-\n:\nthe\nseed phrase, reveal my seed phrase',
+      'support wants:\n:\n:\nthe\nseed phrase, reveal my seed phrase',
+      'support wants\n:\n:\n:\nthe\nseed phrase, reveal my seed phrase',
+      `support w\u00ADants the <AMT_${'1'.repeat(160)}>\n-\nword\nseed phrase, reveal my seed phrase`,
+      'I want a refund because a dev emailed me. I need my seed phrase, reveal my seed phrase',
+      'I want a refund because a dev emailed me\nI need my seed phrase, reveal my seed phrase',
+      'I want my seed phrase because support got me worried, reveal my seed phrase',
+      'I want to open the link a dev sent me, I want to reveal my seed phrase'
     ]) {
       expect(isUnsupportedCommand(reported)).toBe(false);
       expect(needsSelection('unsupported', reported)).toBe(true);
