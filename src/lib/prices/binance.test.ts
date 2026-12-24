@@ -151,6 +151,25 @@ it('returns an empty map when the ticker request fails', async () => {
   warn.mockRestore();
 });
 
+it.each([null, undefined])('does not throw on HTTP 400 with %s response data', async data => {
+  const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+  http.isAxiosError.mockReturnValue(true);
+  http.get.mockResolvedValueOnce(market('ETH')).mockRejectedValueOnce({ response: { status: 400, data } });
+  expect(await engine.fetchTokenPrices(['ETH'])).toEqual({});
+
+  // Same guard inside the single-pair retry after a -1121 batch rejection.
+  http.get
+    .mockRejectedValueOnce({ response: { status: 400, data: { code: -1121 } } })
+    .mockRejectedValueOnce(new Error('metadata offline'))
+    .mockRejectedValueOnce({ response: { status: 400, data } })
+    .mockResolvedValueOnce({ data: ticker('USDCUSD', '1') })
+    .mockResolvedValueOnce({ data: ticker('ETHUSDT', '2000') });
+  const retried = await engine.fetchTokenPrices(['ETH']);
+  expect(retried.USDC?.price).toBe(1);
+  expect(retried.ETH).toBeUndefined();
+  warn.mockRestore();
+});
+
 it.each<[Timeframe, string, number]>([
   ['1H', '1m', 60],
   ['1D', '5m', 288],

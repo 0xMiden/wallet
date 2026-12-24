@@ -185,7 +185,7 @@ export async function fetchTokenPrices(symbols: readonly string[] = []): Promise
       if (
         !axios.isAxiosError<{ code?: number }>(error) ||
         error.response?.status !== 400 ||
-        error.response.data.code !== -1121
+        error.response.data?.code !== -1121
       ) {
         console.warn('[Binance] Failed to fetch prices:', error);
         continue;
@@ -212,7 +212,7 @@ export async function fetchTokenPrices(symbols: readonly string[] = []): Promise
           if (
             !axios.isAxiosError<{ code?: number }>(pairError) ||
             pairError.response?.status !== 400 ||
-            pairError.response.data.code !== -1121
+            pairError.response.data?.code !== -1121
           ) {
             continue;
           }
