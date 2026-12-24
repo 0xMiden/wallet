@@ -37,6 +37,7 @@ import {
 } from 'lib/telemetry/reap-start-diagnostics';
 import { reportOperation } from 'lib/telemetry/report-operation';
 import {
+  snapshotStateConflictReport,
   validateStoredPreflightSyncErrorClass,
   type ConcurrentActiveTxState,
   type PreflightSyncErrorClass,
@@ -477,6 +478,10 @@ export const cancelTransaction = async (
     const concurrentActiveTx = trackSubmitConflict ? await observeConcurrentActiveTx(committed) : undefined;
     const conflictNowMono = trackSubmitConflict ? monotonicNowMs() : 0;
     const recentStateConflict = trackSubmitConflict ? readRecentStateConflict(committed, conflictNowMono) : undefined;
+    const accountCommitmentRelation =
+      submitNodeError === 'state_conflict'
+        ? (snapshotStateConflictReport(error)?.accountCommitmentRelation ?? 'unavailable')
+        : undefined;
     if (submitNodeError === 'state_conflict') recordRecentStateConflict(committed, conflictNowMono);
     reportTransactionFailure({
       point: 'pipeline',
@@ -505,6 +510,7 @@ export const cancelTransaction = async (
         : {}),
       ...(concurrentActiveTx !== undefined ? { concurrentActiveTx } : {}),
       ...(recentStateConflict !== undefined ? { recentStateConflict } : {}),
+      ...(accountCommitmentRelation !== undefined ? { accountCommitmentRelation } : {}),
       submitCrossing: attemptSubmitCrossing(committed),
       reap:
         reapContext === undefined

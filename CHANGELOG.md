@@ -6,6 +6,7 @@
 - [FIX][e2e] Reduce iOS dApp E2E flakiness by waiting up to 12s and re-checking live state before retrying key taps, retrying both transient accessibility timeouts, disabling autocorrect and spellcheck on the test dApp keyboard input, retrying expired `/get_tokens` public faucet PoW challenges with a 25s solve deadline, retrying Homebrew `idb-companion` installation in `e2e-dapp.yml`, and gating S1's `providerBeforeLoad` check off on iOS where WKWebView `didFinish` can precede ES-module-delayed `window.load`.
 - [FIX][all] Bound command-assistant legacy fallback probes with a 24-second monotonic cumulative deadline, reject oversized `Content-Length` responses before reading the body, and enforce abort and timeout checks before reading bodies, returning results, mutating capability caches, or propagating client errors (#2768).
 - [FIX][all] Cap `allowedOptionIds` at 12 in command-assistant clarification snapshots, abort `evm-relay` requests cleanly in `finally`, and add a `legacyApp` + `snapshot` evaluation fixture (#2769).
+- [FIX][all] Sync Guardian account state before building a switch-guardian proposal, and attach a closed-enum `accountCommitmentRelation` diagnostic on `state_conflict` submit refusals without sending raw hashes or identifiers.
 
 ## 1.19.8 (2026-12-24)
 

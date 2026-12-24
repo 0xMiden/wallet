@@ -23,8 +23,10 @@ import { installHiddenDocument } from 'lib/mobile/testing/hidden-document';
 import type { GuardianSignatureSwitchTerms } from 'lib/shared/types';
 import { snapshotCrashDiagnostics, withProposalStep } from 'lib/telemetry/crash-diagnostics';
 
+import { directSwitchTriggerFor } from './direct-switch';
 import { OUTGOING_GUARDIAN_DEADLINE_MS } from './discover';
 import {
+  classifyAccountCommitmentRelation,
   GuardianReRegisterRefusedError,
   isGuardianAuthRejection,
   isProposalChainSyncError,
@@ -75,6 +77,16 @@ const skipRetryBackoffs = () => {
     (global as unknown as { setTimeout: typeof setTimeout }).setTimeout = original;
   };
 };
+
+const mockGetEffectiveRpcUrl = jest.fn<string, []>();
+jest.mock('lib/miden-chain/effective-endpoints', () => {
+  const actual = jest.requireActual('lib/miden-chain/effective-endpoints');
+  return {
+    ...actual,
+    getEffectiveRpcUrl: () =>
+      mockGetEffectiveRpcUrl.getMockImplementation() ? mockGetEffectiveRpcUrl() : actual.getEffectiveRpcUrl()
+  };
+});
 
 const mockRefreshVerificationBaseFee = jest.fn(async (): Promise<number | null> => 10);
 const mockCacheScope = jest.fn(() => 'testnet-scope');
@@ -245,6 +257,7 @@ const guardianConfig: {
   pushDelta: jest.Mock;
   configure: jest.Mock;
   getStatus?: jest.Mock;
+  getCanonicalNonce?: jest.Mock;
 } = {
   getPubkey: jest.fn(),
   getState: jest.fn(),
@@ -252,7 +265,8 @@ const guardianConfig: {
   getDeltaProposal: jest.fn(),
   pushDelta: jest.fn(),
   configure: jest.fn(),
-  getStatus: undefined
+  getStatus: undefined,
+  getCanonicalNonce: undefined
 };
 const multisigClientConfig: { load: jest.Mock } = {
   load: jest.fn()
@@ -281,7 +295,10 @@ jest.mock('@openzeppelin/miden-multisig-client', () => ({
     getDeltaProposal: guardianConfig.getDeltaProposal,
     pushDelta: guardianConfig.pushDelta,
     configure: guardianConfig.configure,
-    ...(guardianConfig.getStatus ? { getStatus: (...a: unknown[]) => guardianConfig.getStatus!(...a) } : {})
+    ...(guardianConfig.getStatus ? { getStatus: (...a: unknown[]) => guardianConfig.getStatus!(...a) } : {}),
+    ...(guardianConfig.getCanonicalNonce
+      ? { getCanonicalNonce: (...a: unknown[]) => guardianConfig.getCanonicalNonce!(...a) }
+      : {})
   })),
   MultisigClient: jest.fn().mockImplementation(() => ({
     load: (...a: unknown[]) => multisigClientConfig.load(...a)
@@ -336,6 +353,7 @@ jest.mock('./legacy-abandon', () => ({
 // The chain wait in front of a switch's registration, covered against the node read in direct-switch.test.ts.
 const mockWaitForStateOnChain = jest.fn(async (_accountId: string, _commitmentHex: string) => true);
 jest.mock('./direct-switch', () => ({
+  ...jest.requireActual('./direct-switch'),
   waitForStateOnChain: (accountId: string, commitmentHex: string) => mockWaitForStateOnChain(accountId, commitmentHex)
 }));
 const { mockProbeVerdicts, resetMockProbes } =
@@ -354,6 +372,8 @@ const mockTransactionRequestDeserialize = jest.fn();
 const mockTransactionSummaryDeserialize = jest.fn();
 const mockWordFromFelts = jest.fn();
 const mockNoteArray = jest.fn((notes: unknown) => ({ kind: 'note-array', notes }));
+const mockGetAccountDetails = jest.fn();
+const mockRpcFree = jest.fn();
 jest.mock('@miden-sdk/miden-sdk/lazy', () => {
   const actual = jest.requireActual('../../../../__mocks__/wasmMock.js');
   return {
@@ -362,6 +382,11 @@ jest.mock('@miden-sdk/miden-sdk/lazy', () => {
       ...(actual.Account ?? {}),
       deserialize: (...args: unknown[]) => mockAccountDeserialize(...args)
     },
+    Endpoint: jest.fn((url: string) => ({ url })),
+    RpcClient: jest.fn(() => ({
+      getAccountDetails: (...args: unknown[]) => mockGetAccountDetails(...args),
+      free: () => mockRpcFree()
+    })),
     TransactionRequest: {
       deserialize: (...args: unknown[]) => mockTransactionRequestDeserialize(...args)
     },
@@ -382,6 +407,11 @@ jest.mock('@miden-sdk/miden-sdk', () => {
       ...(actual.Account ?? {}),
       deserialize: (...args: unknown[]) => mockAccountDeserialize(...args)
     },
+    Endpoint: jest.fn((url: string) => ({ url })),
+    RpcClient: jest.fn(() => ({
+      getAccountDetails: (...args: unknown[]) => mockGetAccountDetails(...args),
+      free: () => mockRpcFree()
+    })),
     TransactionRequest: {
       deserialize: (...args: unknown[]) => mockTransactionRequestDeserialize(...args)
     },
@@ -2031,6 +2061,67 @@ describe('MultisigService', () => {
       expect(tx).toBe('tx-req');
     });
 
+    it('refreshes preSubmitAccountSnapshot on custom proposals and clears stale snapshots when unreadable', async () => {
+      const STALE = `0x${'aa'.repeat(32)}`;
+      const FRESH = `0x${'bb'.repeat(32)}`;
+      const CHAIN = `0x${'cc'.repeat(32)}`;
+      let currentCommitment: string | undefined = FRESH;
+      let currentNonce = 9n;
+      const multisig = makeMultisig({
+        account: {
+          to_commitment: () => ({ toHex: () => currentCommitment }),
+          nonce: () => ({ asInt: () => currentNonce })
+        },
+        signProposal: jest.fn(async () => ({ metadata: { proposalType: 'custom' } })),
+        prepareCustomExecution: jest.fn(async () => ({ kind: 'advice' }))
+      });
+      mockTransactionRequestDeserialize.mockReturnValueOnce({
+        extendAdviceMap: jest.fn(() => 'extended-req')
+      });
+      mockGetAccountDetails.mockResolvedValueOnce({
+        commitment: () => ({ toHex: () => CHAIN, free: jest.fn() }),
+        free: jest.fn()
+      });
+      const getCanonicalNonce = jest.fn(async () => ({ nonce: 9, commitment: CHAIN }));
+      const service = new MultisigService(
+        multisig as never,
+        { guardianClient: { getCanonicalNonce } } as never,
+        'https://x'
+      );
+      (service as unknown as { preSubmitAccountSnapshot?: unknown }).preSubmitAccountSnapshot = {
+        localCommitment: STALE,
+        localNonce: 1n
+      };
+
+      await expect(service.signAndCreateTransactionRequest('p-custom', new Uint8Array([1]))).resolves.toBe(
+        'extended-req'
+      );
+      await expect(service.observeAccountCommitmentRelation()).resolves.toBe('local_behind_chain');
+      expect(mockGetAccountDetails).toHaveBeenCalledTimes(1);
+
+      // Unreadable snapshot on custom proposal clears the previous value instead of keeping it.
+      mockGetAccountDetails.mockClear();
+      getCanonicalNonce.mockClear();
+      currentCommitment = undefined;
+      mockTransactionRequestDeserialize.mockReturnValueOnce({
+        extendAdviceMap: jest.fn(() => 'extended-req-2')
+      });
+      await service.signAndCreateTransactionRequest('p-custom-2', new Uint8Array([2]));
+      await expect(service.observeAccountCommitmentRelation()).resolves.toBe('unavailable');
+      expect(mockGetAccountDetails).not.toHaveBeenCalled();
+      expect(getCanonicalNonce).not.toHaveBeenCalled();
+
+      // Same clear behavior on the standard non-custom branch.
+      (service as unknown as { preSubmitAccountSnapshot?: unknown }).preSubmitAccountSnapshot = {
+        localCommitment: FRESH,
+        localNonce: 9n
+      };
+      multisig.signProposal.mockResolvedValueOnce({ metadata: { proposalType: 'send' } } as never);
+      await service.signAndCreateTransactionRequest('p-std');
+      await expect(service.observeAccountCommitmentRelation()).resolves.toBe('unavailable');
+      expect(mockGetAccountDetails).not.toHaveBeenCalled();
+    });
+
     it('requires custom request bytes and holds the client lock during preparation', async () => {
       const preparationError = new Error('preparation failed');
       const prepareCustomExecution = jest.fn(async () => {
@@ -3485,6 +3576,299 @@ describe('MultisigService', () => {
       expect(multisig.createProposal).not.toHaveBeenCalled();
       // On mobile the new endpoint stays routed through native HTTP once its key checks out.
       expect(mockProbeVerdicts).toEqual([['https://new', true]]);
+    });
+
+    it('syncs chain and adopts guardian state before creating a switch-guardian proposal', async () => {
+      const order: string[] = [];
+      mockSyncState.mockImplementationOnce(async () => {
+        order.push('chainSync');
+      });
+      const multisig = makeMultisig({
+        syncState: jest.fn(async () => {
+          order.push('guardianAdopt');
+          return { source: 'local' };
+        }),
+        createSwitchGuardianProposal: jest.fn(async () => {
+          order.push('createProposal');
+          return { id: 'switch-proposal', nonce: 7 };
+        })
+      });
+      const service = new MultisigService(multisig as never, {} as never, 'https://old');
+      guardianConfig.getPubkey.mockResolvedValueOnce({ commitment: NEW_GUARDIAN_COMMITMENT, pubkey: 'new-pubkey' });
+
+      await service.createSwitchGuardianProposal('https://new');
+
+      expect(order).toEqual(['chainSync', 'guardianAdopt', 'createProposal']);
+    });
+
+    it('continues switch-guardian proposal creation when guardian adopt throws a canonicalization error', async () => {
+      const multisig = makeMultisig({
+        syncState: jest.fn(async () => {
+          throw new Error('Refusing to overwrite local state: incoming commitment does not match on-chain commitment');
+        })
+      });
+      const service = new MultisigService(multisig as never, {} as never, 'https://old');
+      guardianConfig.getPubkey.mockResolvedValueOnce({ commitment: NEW_GUARDIAN_COMMITMENT, pubkey: 'new-pubkey' });
+
+      const result = await service.createSwitchGuardianProposal('https://new');
+
+      expect(result.newEndpoint).toBe('https://new');
+      expect(multisig.createSwitchGuardianProposal).toHaveBeenCalledWith('https://new', NEW_GUARDIAN_COMMITMENT);
+    });
+
+    it('preserves directSwitchTriggerFor on outgoing guardian sync failures during switch-guardian proposal creation', async () => {
+      const refusal = Object.assign(new Error('Unauthorized'), { status: 401 });
+      const phase: ProposalSyncPhase = { syncing: false, abandoned: false };
+      const multisig = makeMultisig({
+        syncState: jest.fn(async () => {
+          expect(phase.syncing).toBe(false);
+          throw refusal;
+        })
+      });
+      const service = new MultisigService(multisig as never, {} as never, 'https://old');
+      guardianConfig.getPubkey.mockResolvedValueOnce({ commitment: NEW_GUARDIAN_COMMITMENT, pubkey: 'new-pubkey' });
+
+      await expect(service.createSwitchGuardianProposal('https://new', phase)).rejects.toBe(refusal);
+      expect(isNewGuardianAnswer(refusal)).toBe(false);
+      expect(isProposalChainSyncError(refusal)).toBe(false);
+      expect(directSwitchTriggerFor(refusal)).toBe('refused the request');
+      expect(multisig.createSwitchGuardianProposal).not.toHaveBeenCalled();
+    });
+
+    it('wraps node chain-sync failures in ProposalChainSyncError so direct switch does not trigger', async () => {
+      const nodeError = new Error('failed to fetch');
+      const phase: ProposalSyncPhase = { syncing: false, abandoned: false };
+      mockSyncState.mockImplementationOnce(async () => {
+        expect(phase.syncing).toBe(true);
+        throw nodeError;
+      });
+      const multisig = makeMultisig();
+      const service = new MultisigService(multisig as never, {} as never, 'https://old');
+      guardianConfig.getPubkey.mockResolvedValueOnce({ commitment: NEW_GUARDIAN_COMMITMENT, pubkey: 'new-pubkey' });
+
+      await expect(service.createSwitchGuardianProposal('https://new', phase)).rejects.toThrow(ProposalChainSyncError);
+      expect(phase.syncing).toBe(false);
+      expect(multisig.syncState).not.toHaveBeenCalled();
+      expect(multisig.createSwitchGuardianProposal).not.toHaveBeenCalled();
+    });
+
+    it('wraps getOnChainCommitment node RPC failures inside adoptGuardianStateOnce without masking guardian errors', async () => {
+      const nodeError = new Error('failed to fetch');
+      const phase: ProposalSyncPhase = { syncing: false, abandoned: false };
+      let syncingDuringNodeRead: boolean | undefined;
+      const multisig = makeMultisig({
+        getOnChainCommitment: jest.fn(async () => {
+          syncingDuringNodeRead = phase.syncing;
+          throw nodeError;
+        }),
+        syncState: jest.fn(async function (this: { getOnChainCommitment: () => Promise<unknown> }) {
+          expect(phase.syncing).toBe(false);
+          return this.getOnChainCommitment();
+        })
+      });
+      const service = new MultisigService(multisig as never, {} as never, 'https://old');
+      guardianConfig.getPubkey.mockResolvedValueOnce({ commitment: NEW_GUARDIAN_COMMITMENT, pubkey: 'new-pubkey' });
+
+      const thrown = await service.createSwitchGuardianProposal('https://new', phase).catch(error => error);
+      expect(thrown).toBeInstanceOf(ProposalChainSyncError);
+      expect(isProposalChainSyncError(thrown)).toBe(true);
+      expect((thrown as ProposalChainSyncError).cause).toBe(nodeError);
+      expect(snapshotCrashDiagnostics(thrown)).toMatchObject({ proposalStep: 'chain_sync' });
+      expect(syncingDuringNodeRead).toBe(true);
+      expect(phase.syncing).toBe(false);
+      expect(multisig.createSwitchGuardianProposal).not.toHaveBeenCalled();
+
+      // Restores the original getOnChainCommitment method after adopt finishes.
+      const getOnChainCommitment = (multisig as { getOnChainCommitment?: () => Promise<unknown> }).getOnChainCommitment;
+      expect(getOnChainCommitment).toBeDefined();
+      const afterError = await getOnChainCommitment!().catch(error => error);
+      expect(afterError).toBe(nodeError);
+
+      // An outgoing guardian rejection during syncState still bypasses ProposalChainSyncError.
+      const refusal = Object.assign(new Error('Bad Gateway'), { status: 502 });
+      multisig.syncState.mockRejectedValueOnce(refusal);
+      guardianConfig.getPubkey.mockResolvedValueOnce({ commitment: NEW_GUARDIAN_COMMITMENT, pubkey: 'new-pubkey' });
+      await expect(service.createSwitchGuardianProposal('https://new', phase)).rejects.toBe(refusal);
+      expect(directSwitchTriggerFor(refusal)).toBe('unreachable');
+    });
+
+    it('wraps syncChain node RPC failures inside adoptGuardianStateOnce and restores the method', async () => {
+      const nodeError = new Error('syncChain timed out');
+      const phase: ProposalSyncPhase = { syncing: false, abandoned: false };
+      let syncingDuringSyncChain: boolean | undefined;
+      const multisig = makeMultisig({
+        syncChain: jest.fn(async () => {
+          syncingDuringSyncChain = phase.syncing;
+          throw nodeError;
+        }),
+        syncState: jest.fn(async function (this: { syncChain: () => Promise<unknown> }) {
+          expect(phase.syncing).toBe(false);
+          return this.syncChain();
+        })
+      });
+      const service = new MultisigService(multisig as never, {} as never, 'https://old');
+      guardianConfig.getPubkey.mockResolvedValueOnce({ commitment: NEW_GUARDIAN_COMMITMENT, pubkey: 'new-pubkey' });
+
+      const thrown = await service.createSwitchGuardianProposal('https://new', phase).catch(error => error);
+      expect(thrown).toBeInstanceOf(ProposalChainSyncError);
+      expect(isProposalChainSyncError(thrown)).toBe(true);
+      expect((thrown as ProposalChainSyncError).cause).toBe(nodeError);
+      expect(snapshotCrashDiagnostics(thrown)).toMatchObject({ proposalStep: 'chain_sync' });
+      expect(syncingDuringSyncChain).toBe(true);
+      expect(phase.syncing).toBe(false);
+      expect(multisig.createSwitchGuardianProposal).not.toHaveBeenCalled();
+
+      const syncChain = (multisig as { syncChain?: () => Promise<unknown> }).syncChain;
+      expect(syncChain).toBeDefined();
+      const afterError = await syncChain!().catch(error => error);
+      expect(afterError).toBe(nodeError);
+    });
+
+    it('never stacks node wrappers or mutates an abandoned phase when adopt calls overlap after lock eviction', async () => {
+      const phase1: ProposalSyncPhase = { syncing: false, abandoned: false };
+      const phase2: ProposalSyncPhase = { syncing: false, abandoned: false };
+      const rawError = new Error('second node failure');
+      let resolveFirst = () => {};
+      let firstEntered = () => {};
+      const firstStarted = new Promise<void>(resolve => {
+        firstEntered = resolve;
+      });
+      const firstBlocked = new Promise<void>(resolve => {
+        resolveFirst = resolve;
+      });
+      let calls = 0;
+      const originalGetOnChainCommitment = jest.fn(async () => {
+        calls += 1;
+        if (calls === 1) {
+          firstEntered();
+          await firstBlocked;
+          return '0x11';
+        }
+        throw rawError;
+      });
+      const multisig = makeMultisig({
+        getOnChainCommitment: originalGetOnChainCommitment,
+        syncState: jest.fn(async function (this: { getOnChainCommitment: () => Promise<unknown> }) {
+          return this.getOnChainCommitment();
+        })
+      });
+      const service = new MultisigService(multisig as never, {} as never, 'https://old');
+
+      // Start first guarded adopt and hold until it is inside getOnChainCommitment.
+      const first = service.adoptGuardianStateOnce(undefined, phase1);
+      await firstStarted;
+      phase1.abandoned = true;
+
+      // Simulate watchdog eviction releasing the mutex while first is still awaiting getOnChainCommitment.
+      wasmLockTail = Promise.resolve();
+      let releaseSecond = () => {};
+      let secondEntered = () => {};
+      const secondStarted = new Promise<void>(resolve => {
+        secondEntered = resolve;
+      });
+      const secondBlocked = new Promise<void>(resolve => {
+        releaseSecond = resolve;
+      });
+      const secondError = new Error('second node failure');
+      originalGetOnChainCommitment.mockImplementationOnce(async () => {
+        secondEntered();
+        await secondBlocked;
+        throw secondError;
+      });
+      const second = service.adoptGuardianStateOnce(undefined, phase2);
+      await secondStarted;
+      expect(phase2.syncing).toBe(true);
+      expect(phase1.syncing).toBe(false);
+
+      // First settles mid-flight while second is still running: must not strip second's wrapper.
+      resolveFirst();
+      await first;
+      expect(phase2.syncing).toBe(true);
+
+      // Second fails once: must wrap rawError once (never double-wrap) and restore the original method.
+      releaseSecond();
+      const thrown2 = await second.catch(error => error);
+      expect(thrown2).toBeInstanceOf(ProposalChainSyncError);
+      expect((thrown2 as ProposalChainSyncError).cause).toBe(secondError);
+      expect(phase1.syncing).toBe(false);
+      expect(phase2.syncing).toBe(false);
+      expect((multisig as { getOnChainCommitment?: unknown }).getOnChainCommitment).toBe(originalGetOnChainCommitment);
+    });
+
+    it('does not mask a new guardian key-fetch rejection with an outgoing guardian sync failure', async () => {
+      const newGuardianRefusal = Object.assign(new Error('Forbidden'), { status: 403 });
+      const outgoingError = Object.assign(new Error('Bad Gateway'), { status: 502 });
+      const multisig = makeMultisig({
+        syncState: jest.fn(async () => {
+          throw outgoingError;
+        })
+      });
+      const service = new MultisigService(multisig as never, {} as never, 'https://old');
+      guardianConfig.getPubkey.mockRejectedValueOnce(newGuardianRefusal);
+
+      await expect(service.createSwitchGuardianProposal('https://new')).rejects.toBe(newGuardianRefusal);
+      expect(isNewGuardianAnswer(newGuardianRefusal)).toBe(true);
+      expect(directSwitchTriggerFor(newGuardianRefusal)).toBeUndefined();
+      expect(multisig.syncState).not.toHaveBeenCalled();
+      expect(multisig.createSwitchGuardianProposal).not.toHaveBeenCalled();
+    });
+
+    it('stops before adopting guardian state when the switch-guardian sync phase is abandoned mid-sync', async () => {
+      const phase: ProposalSyncPhase = { syncing: false, abandoned: false };
+      mockSyncState.mockImplementationOnce(async () => {
+        phase.abandoned = true;
+      });
+      const multisig = makeMultisig();
+      const service = new MultisigService(multisig as never, {} as never, 'https://old');
+      guardianConfig.getPubkey.mockResolvedValueOnce({ commitment: NEW_GUARDIAN_COMMITMENT, pubkey: 'new-pubkey' });
+
+      await expect(service.createSwitchGuardianProposal('https://new', phase)).rejects.toThrow(/abandoned/i);
+      expect(multisig.syncState).not.toHaveBeenCalled();
+      expect(multisig.createSwitchGuardianProposal).not.toHaveBeenCalled();
+    });
+
+    it('keeps phase.syncing false while queued for the WASM lock and skips sync and adopt if abandoned in queue', async () => {
+      const phase: ProposalSyncPhase = { syncing: false, abandoned: false };
+      let releaseHolder = () => {};
+      const lockHeld = new Promise<void>(resolve => {
+        releaseHolder = resolve;
+      });
+      const holder = withWasmClientLock(() => lockHeld);
+      const multisig = makeMultisig();
+      const service = new MultisigService(multisig as never, {} as never, 'https://old');
+      guardianConfig.getPubkey.mockResolvedValueOnce({ commitment: NEW_GUARDIAN_COMMITMENT, pubkey: 'new-pubkey' });
+
+      const pending = service.createSwitchGuardianProposal('https://new', phase);
+      await new Promise(resolve => setTimeout(resolve, 0));
+      expect(phase.syncing).toBe(false);
+      phase.abandoned = true;
+      releaseHolder();
+
+      await holder;
+      await expect(pending).rejects.toThrow(/abandoned/i);
+      expect(mockSyncState).not.toHaveBeenCalled();
+      expect(multisig.syncState).not.toHaveBeenCalled();
+      expect(multisig.createSwitchGuardianProposal).not.toHaveBeenCalled();
+    });
+
+    it('skips signalGuardianStateAdopted and proposal creation when abandoned during guardian adopt', async () => {
+      const phase: ProposalSyncPhase = { syncing: false, abandoned: false };
+      let commitment = `0x${'11'.repeat(32)}`;
+      const multisig = makeMultisig({
+        account: { to_commitment: () => ({ toHex: () => commitment }) },
+        syncState: jest.fn(async () => {
+          commitment = `0x${'22'.repeat(32)}`;
+          phase.abandoned = true;
+          return { source: 'guardian' };
+        })
+      });
+      const service = new MultisigService(multisig as never, {} as never, 'https://old');
+      guardianConfig.getPubkey.mockResolvedValueOnce({ commitment: NEW_GUARDIAN_COMMITMENT, pubkey: 'new-pubkey' });
+      jest.mocked(signalGuardianStateAdopted).mockClear();
+
+      await expect(service.createSwitchGuardianProposal('https://new', phase)).rejects.toThrow(/abandoned/i);
+      expect(signalGuardianStateAdopted).not.toHaveBeenCalled();
+      expect(multisig.createSwitchGuardianProposal).not.toHaveBeenCalled();
     });
 
     it('returns the SDK export captured under the switch creation hold', async () => {
@@ -5111,6 +5495,21 @@ describe('MultisigService', () => {
       // Both holds the build takes: the cold-commitment read and `init`'s.
       expect(wasmLockOptionsSeen).toEqual([options, options, undefined, undefined]);
     });
+
+    it('never reads mutable commitment or nonce fields from the pre-lock account handle', async () => {
+      const toCommitment = jest.fn(() => ({ toHex: () => `0x${'11'.repeat(32)}` }));
+      const nonce = jest.fn(() => ({ asInt: () => 5n }));
+      const account = { id: () => ({ toString: () => 'acc-id' }), to_commitment: toCommitment, nonce } as never;
+      const walletAccount = { publicKey: 'acc-id', coldPublicKey: 'cold-pub' } as never;
+      mockFindOwnSignerCommitment.mockResolvedValueOnce('cold-commit');
+      multisigClientConfig.load.mockResolvedValueOnce(undefined);
+
+      const svc = await MultisigService.buildColdMultisigService(account, walletAccount, async () => 'sig');
+
+      expect(toCommitment).not.toHaveBeenCalled();
+      expect(nonce).not.toHaveBeenCalled();
+      expect((svc as unknown as { preSubmitAccountSnapshot?: unknown }).preSubmitAccountSnapshot).toBeUndefined();
+    });
   });
 
   describe('createReplaceHotKeyProposal', () => {
@@ -5964,6 +6363,319 @@ describe('MultisigService', () => {
       expect(reported).not.toContain(accountId);
       expect(reported).not.toContain(hex);
       expect(reported).not.toContain(amount);
+    });
+  });
+
+  describe('accountCommitmentRelation diagnostics', () => {
+    const LOCAL = `0x${'11'.repeat(32)}`;
+    const GUARDIAN = `0x${'22'.repeat(32)}`;
+    const CHAIN = `0x${'33'.repeat(32)}`;
+    const ZERO = `0x${'00'.repeat(32)}`;
+
+    beforeEach(() => {
+      mockGetAccountDetails.mockReset();
+      mockRpcFree.mockReset();
+      guardianConfig.getCanonicalNonce = jest.fn();
+    });
+
+    it('classifies every closed commitment relation accurately and rejects malformed inputs', () => {
+      expect(
+        classifyAccountCommitmentRelation({
+          localCommitment: CHAIN,
+          guardianCommitment: CHAIN.toUpperCase().slice(2),
+          chainCommitment: CHAIN
+        })
+      ).toBe('matched_before_submit');
+      expect(
+        classifyAccountCommitmentRelation({
+          localCommitment: LOCAL,
+          guardianCommitment: CHAIN,
+          chainCommitment: CHAIN
+        })
+      ).toBe('local_behind_chain');
+      expect(
+        classifyAccountCommitmentRelation({
+          localCommitment: LOCAL,
+          localNonce: 6n,
+          guardianCommitment: CHAIN,
+          guardianNonce: 5n,
+          chainCommitment: CHAIN
+        })
+      ).toBe('unavailable');
+      expect(
+        classifyAccountCommitmentRelation({
+          localCommitment: CHAIN,
+          localNonce: 5n,
+          guardianCommitment: GUARDIAN,
+          guardianNonce: 5n,
+          chainCommitment: CHAIN
+        })
+      ).toBe('guardian_behind_chain');
+      expect(
+        classifyAccountCommitmentRelation({
+          localCommitment: CHAIN,
+          localNonce: 6n,
+          guardianCommitment: GUARDIAN,
+          guardianNonce: 5n,
+          chainCommitment: CHAIN
+        })
+      ).toBe('local_ahead_of_guardian');
+      expect(
+        classifyAccountCommitmentRelation({
+          localCommitment: CHAIN,
+          localNonce: 5n,
+          guardianCommitment: GUARDIAN,
+          guardianNonce: 6n,
+          chainCommitment: CHAIN
+        })
+      ).toBe('unavailable');
+      expect(
+        classifyAccountCommitmentRelation({
+          localCommitment: LOCAL,
+          guardianCommitment: GUARDIAN,
+          chainCommitment: CHAIN
+        })
+      ).toBe('both_behind_chain');
+      expect(
+        classifyAccountCommitmentRelation({
+          localCommitment: LOCAL,
+          guardianCommitment: CHAIN,
+          chainCommitment: ZERO
+        })
+      ).toBe('unavailable');
+      expect(
+        classifyAccountCommitmentRelation({
+          localCommitment: 'not-hex',
+          guardianCommitment: CHAIN,
+          chainCommitment: CHAIN
+        })
+      ).toBe('unavailable');
+      expect(classifyAccountCommitmentRelation({ localCommitment: LOCAL, chainCommitment: CHAIN })).toBe('unavailable');
+    });
+
+    it('reads chain details and guardian canonical head without throwing or leaking handles', async () => {
+      const detailsFree = jest.fn();
+      const commitmentFree = jest.fn();
+      mockGetAccountDetails.mockResolvedValueOnce({
+        commitment: () => ({ toHex: () => CHAIN, free: commitmentFree }),
+        free: detailsFree
+      });
+      const getCanonicalNonce = jest.fn(async () => ({ nonce: 7, commitment: CHAIN }));
+      const multisig = makeMultisig({
+        account: {
+          to_commitment: () => ({ toHex: () => LOCAL }),
+          nonce: () => ({ asInt: () => 6n })
+        }
+      });
+      const service = new MultisigService(
+        multisig as never,
+        { guardianClient: { getCanonicalNonce } } as never,
+        'https://old'
+      );
+      (service as unknown as { preSubmitAccountSnapshot?: unknown }).preSubmitAccountSnapshot = {
+        localCommitment: LOCAL,
+        localNonce: 6n
+      };
+
+      await expect(service.observeAccountCommitmentRelation()).resolves.toBe('local_behind_chain');
+      expect(mockGetAccountDetails).toHaveBeenCalledTimes(1);
+      expect(getCanonicalNonce).toHaveBeenCalledWith('acc-id');
+      expect(commitmentFree).toHaveBeenCalledTimes(1);
+      expect(detailsFree).toHaveBeenCalledTimes(1);
+      expect(mockRpcFree).toHaveBeenCalledTimes(1);
+    });
+
+    it('falls back to unavailable when getAccountDetails or getCanonicalNonce fails', async () => {
+      mockGetAccountDetails.mockRejectedValueOnce(new Error('rpc down'));
+      const getCanonicalNonce = jest.fn(async () => ({ nonce: 7, commitment: CHAIN }));
+      const service = new MultisigService(
+        makeMultisig() as never,
+        { guardianClient: { getCanonicalNonce } } as never,
+        'https://old'
+      );
+      (service as unknown as { preSubmitAccountSnapshot?: unknown }).preSubmitAccountSnapshot = {
+        localCommitment: LOCAL,
+        localNonce: 6n
+      };
+
+      await expect(service.observeAccountCommitmentRelation()).resolves.toBe('unavailable');
+      expect(mockRpcFree).toHaveBeenCalledTimes(1);
+    });
+
+    it('skips network reads when no pre-submit local commitment was captured', async () => {
+      const getCanonicalNonce = jest.fn();
+      const service = new MultisigService(
+        makeMultisig() as never,
+        { guardianClient: { getCanonicalNonce } } as never,
+        'https://old'
+      );
+
+      await expect(service.observeAccountCommitmentRelation()).resolves.toBe('unavailable');
+      expect(mockGetAccountDetails).not.toHaveBeenCalled();
+      expect(getCanonicalNonce).not.toHaveBeenCalled();
+    });
+
+    it('frees the borrowed AccountId handle on success, sync throw, and timeout, and skips free on WASM trap', async () => {
+      const prevAccountRef = mockAccountRefToSdk.getMockImplementation();
+      const accountIdFree = jest.fn();
+      mockAccountRefToSdk.mockImplementation((ref: string) => ({
+        toString: () => `sdk(${ref})`,
+        free: accountIdFree
+      }));
+      try {
+        const detailsFree = jest.fn();
+        const commitmentFree = jest.fn();
+        mockGetAccountDetails.mockResolvedValueOnce({
+          commitment: () => ({ toHex: () => CHAIN, free: commitmentFree }),
+          free: detailsFree
+        });
+        const getCanonicalNonce = jest.fn(async () => ({ nonce: 7, commitment: CHAIN }));
+        const service = new MultisigService(
+          makeMultisig() as never,
+          { guardianClient: { getCanonicalNonce } } as never,
+          'https://old'
+        );
+        (service as unknown as { preSubmitAccountSnapshot?: unknown }).preSubmitAccountSnapshot = {
+          localCommitment: LOCAL,
+          localNonce: 6n
+        };
+        await expect(service.observeAccountCommitmentRelation()).resolves.toBe('local_behind_chain');
+        expect(accountIdFree).toHaveBeenCalledTimes(1);
+        expect(commitmentFree).toHaveBeenCalledTimes(1);
+        expect(detailsFree).toHaveBeenCalledTimes(1);
+        expect(mockRpcFree).toHaveBeenCalledTimes(1);
+
+        // Synchronous throw from getAccountDetails still frees AccountId and RpcClient.
+        accountIdFree.mockClear();
+        mockRpcFree.mockClear();
+        mockGetAccountDetails.mockImplementationOnce(() => {
+          throw new Error('sync failure');
+        });
+        await expect(service.observeAccountCommitmentRelation()).resolves.toBe('unavailable');
+        expect(accountIdFree).toHaveBeenCalledTimes(1);
+        expect(mockRpcFree).toHaveBeenCalledTimes(1);
+
+        // WASM trap skips freeing AccountId, commitment, details, and RpcClient.
+        accountIdFree.mockClear();
+        mockRpcFree.mockClear();
+        const trapDetailsFree = jest.fn();
+        const trapCommitFree = jest.fn();
+        mockGetAccountDetails.mockResolvedValueOnce({
+          commitment: () => ({
+            toHex: () => {
+              throw new WebAssembly.RuntimeError('unreachable');
+            },
+            free: trapCommitFree
+          }),
+          free: trapDetailsFree
+        });
+        await expect(service.observeAccountCommitmentRelation()).resolves.toBe('unavailable');
+        expect(accountIdFree).not.toHaveBeenCalled();
+        expect(trapCommitFree).not.toHaveBeenCalled();
+        expect(trapDetailsFree).not.toHaveBeenCalled();
+        expect(mockRpcFree).not.toHaveBeenCalled();
+
+        // getCanonicalNonce rejection / malformed payload falls back to unavailable.
+        mockGetAccountDetails.mockResolvedValueOnce({
+          commitment: () => ({ toHex: () => CHAIN, free: jest.fn() }),
+          free: jest.fn()
+        });
+        getCanonicalNonce.mockRejectedValueOnce(new Error('guardian down'));
+        await expect(service.observeAccountCommitmentRelation()).resolves.toBe('unavailable');
+      } finally {
+        if (prevAccountRef) mockAccountRefToSdk.mockImplementation(prevAccountRef);
+      }
+    });
+
+    it('defers rpc.free on timeout until settlement and discards results after a mid-request RPC URL change', async () => {
+      const prevAccountRef = mockAccountRefToSdk.getMockImplementation();
+      const accountIdFree = jest.fn();
+      mockAccountRefToSdk.mockImplementation((ref: string) => ({
+        toString: () => `sdk(${ref})`,
+        free: accountIdFree
+      }));
+      mockGetEffectiveRpcUrl.mockImplementation(() => 'https://rpc-a.test');
+      jest.useFakeTimers();
+      try {
+        let resolveLate: (value: unknown) => void = () => {};
+        const lateDetailsFree = jest.fn();
+        mockGetAccountDetails.mockImplementationOnce(
+          () =>
+            new Promise(resolve => {
+              resolveLate = resolve;
+            })
+        );
+        const getCanonicalNonce = jest.fn(async () => ({ nonce: 7, commitment: CHAIN }));
+        const service = new MultisigService(
+          makeMultisig() as never,
+          { guardianClient: { getCanonicalNonce } } as never,
+          'https://old'
+        );
+        (service as unknown as { preSubmitAccountSnapshot?: unknown }).preSubmitAccountSnapshot = {
+          localCommitment: LOCAL,
+          localNonce: 6n
+        };
+
+        const timedOut = service.observeAccountCommitmentRelation();
+        await jest.advanceTimersByTimeAsync(5_001);
+        await expect(timedOut).resolves.toBe('unavailable');
+        expect(accountIdFree).toHaveBeenCalledTimes(1);
+        expect(mockRpcFree).not.toHaveBeenCalled();
+
+        resolveLate({ commitment: () => ({ toHex: () => CHAIN, free: jest.fn() }), free: lateDetailsFree });
+        await jest.runAllTimersAsync();
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(lateDetailsFree).toHaveBeenCalledTimes(1);
+        expect(mockRpcFree).toHaveBeenCalledTimes(1);
+
+        // Mid-request RPC URL change returns unavailable while freeing handles.
+        mockRpcFree.mockClear();
+        const staleDetailsFree = jest.fn();
+        mockGetAccountDetails.mockImplementationOnce(async () => {
+          mockGetEffectiveRpcUrl.mockImplementation(() => 'https://rpc-b.test');
+          return {
+            commitment: () => ({ toHex: () => CHAIN, free: jest.fn() }),
+            free: staleDetailsFree
+          };
+        });
+        await expect(service.observeAccountCommitmentRelation()).resolves.toBe('unavailable');
+        expect(staleDetailsFree).toHaveBeenCalledTimes(1);
+        expect(mockRpcFree).toHaveBeenCalledTimes(1);
+
+        // Endpoint change between snapshot capture and observation returns unavailable without issuing RPC/Guardian calls.
+        mockGetEffectiveRpcUrl.mockImplementation(() => 'https://rpc-a.test');
+        mockGetAccountDetails.mockClear();
+        getCanonicalNonce.mockClear();
+        const customMultisig = makeMultisig({
+          account: {
+            to_commitment: () => ({ toHex: () => LOCAL }),
+            nonce: () => ({ asInt: () => 6n })
+          },
+          signProposal: jest.fn(async () => ({ metadata: { proposalType: 'custom' } })),
+          prepareCustomExecution: jest.fn(async () => ({
+            transactionRequestBytes: new Uint8Array([1]),
+            deltaBytes: new Uint8Array([2])
+          }))
+        });
+        mockTransactionRequestDeserialize.mockReturnValueOnce({
+          extendAdviceMap: jest.fn(() => 'extended-req-rpc-change')
+        });
+        const freshService = new MultisigService(
+          customMultisig as never,
+          { guardianClient: { getCanonicalNonce } } as never,
+          'https://old'
+        );
+        await freshService.signAndCreateTransactionRequest('p-rpc-change', new Uint8Array([1]));
+        mockGetEffectiveRpcUrl.mockImplementation(() => 'https://rpc-b.test');
+        await expect(freshService.observeAccountCommitmentRelation()).resolves.toBe('unavailable');
+        expect(mockGetAccountDetails).not.toHaveBeenCalled();
+        expect(getCanonicalNonce).not.toHaveBeenCalled();
+      } finally {
+        jest.useRealTimers();
+        mockGetEffectiveRpcUrl.mockReset();
+        if (prevAccountRef) mockAccountRefToSdk.mockImplementation(prevAccountRef);
+      }
     });
   });
 });

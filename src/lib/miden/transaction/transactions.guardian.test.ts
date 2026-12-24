@@ -63,6 +63,7 @@ import { WalletAccount } from 'lib/shared/types';
 import { captureDiagnosticLog } from 'lib/telemetry/crash';
 import { snapshotCrashDiagnostics } from 'lib/telemetry/crash-diagnostics';
 import { _resetDiagnosticLogLimitsForTest } from 'lib/telemetry/diagnostic-log';
+import { snapshotStateConflictReport } from 'lib/telemetry/state-conflict-diagnostics';
 import { WalletType } from 'screens/onboarding/types';
 
 import {
@@ -2338,6 +2339,76 @@ describe('generateTransaction - Guardian routing', () => {
       stage: 'confirming',
       extraInputs: { newHotPublicKey: 'a1'.repeat(897) },
       submitEvidence: [expect.objectContaining({ candidateKept: true, guardianProposalNonce: 7 })]
+    });
+  });
+
+  it('observes accountCommitmentRelation before abandonCandidate on state_conflict without masking throws', async () => {
+    const conflictMessage =
+      'failed to submit proven transaction: grpc request failed for submit_proven_transaction: invalid request parameters (transaction conflicts with current state: initial account commitment 0xaa does not match the current commitment 0xbb for account acc-1)';
+    const runCase = async (
+      err: Error,
+      observeImpl: () => Promise<
+        | 'local_behind_chain'
+        | 'guardian_behind_chain'
+        | 'both_behind_chain'
+        | 'local_ahead_of_guardian'
+        | 'matched_before_submit'
+        | 'unavailable'
+      >
+    ) => {
+      const order: string[] = [];
+      const { tx, row, client, coldService, provider } = arrangeRotation(proposalFor());
+      const observeAccountCommitmentRelation = jest.fn(async () => {
+        order.push('observe');
+        return observeImpl();
+      });
+      Object.assign(coldService, { observeAccountCommitmentRelation });
+      coldService.abandonCandidate.mockImplementation(async () => {
+        order.push('abandon');
+      });
+      client.transactions.submitProven.mockRejectedValue(err);
+      await generateTransaction(
+        tx as never,
+        jest.fn(async () => new Uint8Array([1])),
+        false,
+        provider as never
+      );
+      return { order, row: row(), observeAccountCommitmentRelation, client };
+    };
+
+    const conflictErr = new Error(conflictMessage);
+    const first = await runCase(conflictErr, async () => 'local_behind_chain');
+    expect(first.order.slice(0, 2)).toEqual(['observe', 'abandon']);
+    expect(first.row).toMatchObject({
+      status: ITransactionStatus.Failed,
+      error: expect.stringContaining('transaction conflicts with current state')
+    });
+    expect(snapshotStateConflictReport(conflictErr)).toEqual({ accountCommitmentRelation: 'local_behind_chain' });
+    // replace-hot-key retries once on state_conflict, observing before abandonCandidate on both attempts.
+    expect(first.client.transactions.submitProven).toHaveBeenCalledTimes(2);
+    expect(first.order).toEqual(['observe', 'abandon', 'observe', 'abandon']);
+
+    // A throwing observer must never mask the original transaction rejection.
+    const conflictErr2 = new Error(conflictMessage);
+    const second = await runCase(conflictErr2, async () => {
+      throw new Error('observer boom');
+    });
+    expect(second.order.slice(0, 2)).toEqual(['observe', 'abandon']);
+    expect(second.row).toMatchObject({
+      status: ITransactionStatus.Failed,
+      error: expect.stringContaining('transaction conflicts with current state')
+    });
+    expect(String(second.row?.error)).not.toContain('observer boom');
+
+    // Non-state_conflict rejections skip observation.
+    const authErr = new Error(
+      'failed to submit proven transaction: grpc request failed for submit_proven_transaction: invalid request parameters (failed to authenticate transaction: rejected)'
+    );
+    const third = await runCase(authErr, async () => 'local_behind_chain');
+    expect(third.observeAccountCommitmentRelation).not.toHaveBeenCalled();
+    expect(third.row).toMatchObject({
+      status: ITransactionStatus.Failed,
+      error: expect.stringContaining('failed to authenticate transaction')
     });
   });
 

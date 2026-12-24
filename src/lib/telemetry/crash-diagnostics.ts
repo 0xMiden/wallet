@@ -858,6 +858,7 @@ export function snapshotCrashDiagnostics(error: unknown): CrashDiagnostics {
     'stateConflictKind',
     'concurrentActiveTx',
     'recentStateConflict',
+    'accountCommitmentRelation',
     'queueHidden',
     'reapStartRelation',
     'reapTrigger',

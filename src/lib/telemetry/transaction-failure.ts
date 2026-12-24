@@ -59,10 +59,12 @@ import type {
   ReapTrigger
 } from './reap-start-diagnostics';
 import {
+  ACCOUNT_COMMITMENT_RELATIONS,
   annotateStateConflictReport,
   CONCURRENT_ACTIVE_TX_STATES,
   RECENT_STATE_CONFLICT_STATES,
   TX_GUARDIAN_ACTIONS,
+  type AccountCommitmentRelation,
   type ConcurrentActiveTxState,
   type PreflightSyncErrorClass,
   type RecentStateConflictState,
@@ -471,6 +473,8 @@ export interface TransactionFailure {
   concurrentActiveTx?: ConcurrentActiveTxState;
   /** Whether a recent `state_conflict` occurred on the same note or account before this submit refusal. */
   recentStateConflict?: RecentStateConflictState;
+  /** Closed comparison of pre-submit local, Guardian, and chain account commitments on `state_conflict`. */
+  accountCommitmentRelation?: AccountCommitmentRelation;
   /** Hidden time this process recorded while the row waited. */
   queueHidden?: QueueHiddenBucket;
   /** Hidden share of the way from the proposal to the submit stamp; absent on a row that never reached a submit. */
@@ -1355,10 +1359,16 @@ export function reportTransactionFailure(failure: TransactionFailure): void {
       stateConflictNode || authFailedNode
         ? RECENT_STATE_CONFLICT_STATES.find(value => value === safeOwnDiagnosticData(failure, 'recentStateConflict'))
         : undefined;
+    const accountCommitmentRelation = stateConflictNode
+      ? ACCOUNT_COMMITMENT_RELATIONS.find(
+          value => value === safeOwnDiagnosticData(failure, 'accountCommitmentRelation')
+        )
+      : undefined;
     if (
       parsedRefusal?.stateConflictKind !== undefined ||
       concurrentActiveTx !== undefined ||
       recentStateConflict !== undefined ||
+      accountCommitmentRelation !== undefined ||
       txGuardianAction !== undefined
     ) {
       annotateStateConflictReport(report, {
@@ -1367,6 +1377,7 @@ export function reportTransactionFailure(failure: TransactionFailure): void {
           : {}),
         ...(concurrentActiveTx !== undefined ? { concurrentActiveTx } : {}),
         ...(recentStateConflict !== undefined ? { recentStateConflict } : {}),
+        ...(accountCommitmentRelation !== undefined ? { accountCommitmentRelation } : {}),
         ...(txGuardianAction !== undefined ? { securityChange: txGuardianAction } : {})
       });
     }

@@ -3649,6 +3649,7 @@ it('sends only closed state-conflict, preflight-sync, and tx_guardian subtype di
     stage: 'submitting',
     concurrentActiveTx: 'same_note',
     recentStateConflict: 'same_note',
+    accountCommitmentRelation: 'guardian_behind_chain',
     error: new Error(
       `failed to submit proven transaction: grpc request failed for submit_proven_transaction: invalid request parameters (transaction conflicts with current state: initial account commitment ${privateHex} does not match the current commitment ${privateHex} for account ${privateAddress})`
     )
@@ -3673,6 +3674,7 @@ it('sends only closed state-conflict, preflight-sync, and tx_guardian subtype di
       stateConflictKind: 'account_state',
       concurrentActiveTx: 'same_note',
       recentStateConflict: 'same_note',
+      accountCommitmentRelation: 'guardian_behind_chain',
       securityChange: 'replace-hot-key'
     })
   );

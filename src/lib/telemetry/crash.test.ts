@@ -1735,6 +1735,7 @@ it('emits closed state-conflict, preflight-sync, and tx_guardian subtype fields 
     stage: 'submitting',
     concurrentActiveTx: 'same_note',
     recentStateConflict: 'same_account',
+    accountCommitmentRelation: 'local_behind_chain',
     error: new Error(
       `failed to submit proven transaction: grpc request failed for submit_proven_transaction: invalid request parameters (transaction conflicts with current state: initial account commitment ${rawSecret} does not match the current commitment ${rawSecret} for account ${ADDRESS})`
     )
@@ -1752,7 +1753,12 @@ it('emits closed state-conflict, preflight-sync, and tx_guardian subtype fields 
 
   const conflictEvent: Record<string, unknown> = {
     exception: { values: [{ type: (captured[0] as Error).name, value: (captured[0] as Error).message }] },
-    extra: { walletDiagnostics: { stateConflictKind: `forged-${rawSecret}` } }
+    extra: {
+      walletDiagnostics: {
+        stateConflictKind: `forged-${rawSecret}`,
+        accountCommitmentRelation: `forged-${ADDRESS}`
+      }
+    }
   };
   scrubEvent(conflictEvent, { originalException: captured[0] });
   expect(conflictEvent.extra).toEqual({
@@ -1760,6 +1766,7 @@ it('emits closed state-conflict, preflight-sync, and tx_guardian subtype fields 
       stateConflictKind: 'account_state',
       concurrentActiveTx: 'same_note',
       recentStateConflict: 'same_account',
+      accountCommitmentRelation: 'local_behind_chain',
       securityChange: 'replace-hot-key'
     })
   });

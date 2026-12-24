@@ -132,7 +132,11 @@ import {
 } from 'lib/telemetry/diagnostic-log';
 import { annotateGuardianProving, type GuardianProvingSubstep } from 'lib/telemetry/guardian-proving-diagnostics';
 import { reportProve } from 'lib/telemetry/report-operation';
-import { type PreflightSyncIpcErrorClass } from 'lib/telemetry/state-conflict-diagnostics';
+import {
+  annotateStateConflictReport,
+  snapshotStateConflictReport,
+  type PreflightSyncIpcErrorClass
+} from 'lib/telemetry/state-conflict-diagnostics';
 import {
   DEFERRAL_COUNT_MAX_STORED,
   headOfLineStageOf,
@@ -146,7 +150,11 @@ import {
   annotateTransactionExecution,
   unobservedTransactionExecution
 } from 'lib/telemetry/transaction-execution-diagnostics';
-import { type ConsumeDeferralCause, reportTransactionFailure } from 'lib/telemetry/transaction-failure';
+import {
+  type ConsumeDeferralCause,
+  reportTransactionFailure,
+  submitRejectedNodeError
+} from 'lib/telemetry/transaction-failure';
 import { operationOfType } from 'lib/telemetry/transaction-operation';
 import {
   annotateVaultShortfall,
@@ -6998,6 +7006,23 @@ const generateGuardianTransaction = async (
         proposalNonce: proposalResult.nonce,
         proposalId: proposalResult.id
       };
+    }
+    // Observe commitments immediately on state_conflict before abandonCandidate can block up to 30s or mutate state.
+    if (
+      guardianCoSignReturned &&
+      !isApplyAfterSubmitError(error) &&
+      submitRejectedNodeError(error) === 'state_conflict' &&
+      typeof service.observeAccountCommitmentRelation === 'function'
+    ) {
+      try {
+        const accountCommitmentRelation = await service.observeAccountCommitmentRelation();
+        annotateStateConflictReport(error, {
+          ...snapshotStateConflictReport(error),
+          accountCommitmentRelation
+        });
+      } catch {
+        // Diagnostic observation must never mask the transaction error.
+      }
     }
     // A Guardian `commitment_mismatch` refused the push before it wrote a candidate, so there is nothing to abandon.
     if (!submitResolved && !keptForVerdict && !isGuardianCommitmentMismatch(error)) {

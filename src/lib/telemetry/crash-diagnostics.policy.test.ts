@@ -75,6 +75,7 @@ import {
   RELAY_VISIBILITY
 } from './relay-diagnostics';
 import {
+  ACCOUNT_COMMITMENT_RELATIONS,
   CONCURRENT_ACTIVE_TX_STATES,
   PREFLIGHT_SYNC_ERROR_CLASSES,
   RECENT_STATE_CONFLICT_STATES,
@@ -311,6 +312,7 @@ it.each<[string, readonly string[]]>([
   ['stateConflictKind', STATE_CONFLICT_KINDS],
   ['concurrentActiveTx', CONCURRENT_ACTIVE_TX_STATES],
   ['recentStateConflict', RECENT_STATE_CONFLICT_STATES],
+  ['accountCommitmentRelation', ACCOUNT_COMMITMENT_RELATIONS],
   ['backpressureReason', BACKPRESSURE_REASONS],
   ['deferralCount', DEFERRAL_COUNT_BUCKETS],
   ['headOfLineType', HEAD_OF_LINE_TYPES],
@@ -342,6 +344,7 @@ it('sends the closed submit report under names and values the default scrub leav
     'stateConflictKind',
     'concurrentActiveTx',
     'recentStateConflict',
+    'accountCommitmentRelation',
     'preflightSyncErrorClass',
     'backpressureReason',
     'deferralCount',
@@ -366,6 +369,7 @@ it('sends the closed submit report under names and values the default scrub leav
     ...STATE_CONFLICT_KINDS,
     ...CONCURRENT_ACTIVE_TX_STATES,
     ...RECENT_STATE_CONFLICT_STATES,
+    ...ACCOUNT_COMMITMENT_RELATIONS,
     ...PREFLIGHT_SYNC_ERROR_CLASSES,
     ...BACKPRESSURE_REASONS,
     ...DEFERRAL_COUNT_BUCKETS,
