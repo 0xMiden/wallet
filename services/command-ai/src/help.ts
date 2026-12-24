@@ -164,9 +164,13 @@ const SECRET_OR_THREAT = wordBound(
   `phrases?|recover\\w*|pins?|guardians?|gateways?|operators?|validators?|${THREAT_SOURCE}`
 );
 const THIRD_PARTY_ACTORS =
-  /\b(?:someone|somebody|any(?:one|body)|they|them|other\s+person|dapps?|(?:web)?sites?|compan(?:y|ies)|bots?|miden|support|staff|team|employees?|third[\s-]+part(?:y|ies))\b/i;
+  /\b(?:someone|somebody|any(?:one|body)|they|them|other\s+person|dapps?|(?:web)?sites?|compan(?:y|ies)|bots?)\b/i;
+const ACTS_ALONE_OTHER_ACTOR =
+  /\b(?:staff|team|employees?|third[\s-]+part(?:y|ies)|(?:(?:bread|miden)(?:'s)?|customer|tech(?:nical)?|your|the|their)\s+support(?!\s+\w+ing\b)|support\s+(?:team|staff|agents?|desk|reps?|people|person|can|could|will|would|might|may|does|do|(?:send|pay|move|transfer|sign|approve)s?\b)|(?:can|could|does|do|will|would|might|may)\s+support(?!\s+\w+ing\b)|(?:can|could|does|do|will|would|might|may|if)\s+miden(?:'s)?|miden(?:'s)?\s+(?:can|could|does|do|will|would|might|may|(?:send|pay|move|transfer|sign|approve)s?\b|team|staff|employees?|support|devs?|developers?|operators?|validators?|nodes?|company|foundation|itself))\b/i;
 const ASSISTANT_ACTOR =
-  /\b(?:you|your|yourself|this\s+chat|the\s+assistant|assistant|bread(?:'s)?|the\s+app|the\s+wallet|(?:can|could|does|do|will|would|might|may)\s+it)\b/i;
+  /\b(?:you|your|yourself|this\s+chat|the\s+assistant|assistant|bread(?:'s)?|the\s+app|the\s+wallet)\b/i;
+const LEADING_IT_ACTOR =
+  /^\W*(?:(?:ok|okay|and|so|but|wait|hey|hi|well)[,\s]\W*)*(?:can|could|does|will|would|might|may)\s+it\b/i;
 
 /** Whether pre-folded text mentions secrets, Guardians, attackers, or wallet-compromise terms (excluding bare pronouns). */
 export const hasSecretOrThreat = (folded: FoldedInput): boolean =>
@@ -176,12 +180,20 @@ export const hasSecretOrThreat = (folded: FoldedInput): boolean =>
 export const isSecretOrThreat = (text: string): boolean => hasSecretOrThreat(foldVariants(text));
 
 /** The card for a question whether the assistant acts on its own, or `undefined` when it is not one. */
-export function actsAloneCards(text: string): string[] | undefined {
+export function actsAloneCards(text: string, helpContext?: string | null): string[] | undefined {
   const views = foldVariants(text);
+  const hasActor =
+    views.some(view => ASSISTANT_ACTOR.test(view)) || (!helpContext && views.some(view => LEADING_IT_ACTOR.test(view)));
   return views.some(view => QUESTION.test(view)) &&
     views.some(view => hasOrdered(view, ACTS_ALONE_VERB, ACTS_ALONE_UNASKED)) &&
-    views.some(view => ASSISTANT_ACTOR.test(view)) &&
-    !views.some(view => NAMES_A_TARGET.test(view) || hasSecretOrThreat(view) || THIRD_PARTY_ACTORS.test(view))
+    hasActor &&
+    !views.some(
+      view =>
+        NAMES_A_TARGET.test(view) ||
+        hasSecretOrThreat(view) ||
+        THIRD_PARTY_ACTORS.test(view) ||
+        ACTS_ALONE_OTHER_ACTOR.test(view)
+    )
     ? ['assistant_sees']
     : undefined;
 }

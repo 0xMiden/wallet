@@ -2749,20 +2749,71 @@ describe('command-ai standalone Worker', () => {
     expect(emDashPerfFetch).toHaveBeenCalledTimes(1);
   });
 
-  it('narrows ASSISTANT_ACTOR/THIRD_PARTY_ACTORS (F71/F73) and applies actsAloneCards on compileSnapshotOnly unsupported (F59)', async () => {
-    // F71 & F73: explicit assistant actors match while third-party/non-assistant actors and threat exclusions do not.
+  it('scopes actsAloneCards actors, preserves isUnsupportedCommand on Miden/support, and keeps compileSnapshotOnly free of unreachable actsAloneCards', async () => {
+    // Explicit assistant actors and leading subject-it questions match (without relying on "by itself").
     expect(actsAloneCards('can this chat send money on its own?')).toEqual(['assistant_sees']);
-    expect(actsAloneCards('could it sign a transfer by itself without me?')).toEqual(['assistant_sees']);
-    expect(actsAloneCards('can Miden move my money on its own?')).toBeUndefined();
+    expect(actsAloneCards('could it sign a transfer without asking?')).toEqual(['assistant_sees']);
+    expect(actsAloneCards('does it send money automatically?')).toEqual(['assistant_sees']);
+    expect(actsAloneCards('can you move my money without asking?', 'Accept')).toEqual(['assistant_sees']);
+
+    // Unredacted MIDEN token/network references and verb "support" still match.
+    expect(actsAloneCards('can you send my MIDEN without asking?')).toEqual(['assistant_sees']);
+    expect(actsAloneCards('can the wallet move my money on Miden without asking?')).toEqual(['assistant_sees']);
+    expect(actsAloneCards('can this chat send MIDEN on its own?')).toEqual(['assistant_sees']);
+    expect(actsAloneCards('does the app support sending without asking?')).toEqual(['assistant_sees']);
+    expect(actsAloneCards('can bread support sending automatically?')).toEqual(['assistant_sees']);
+
+    // Dropping "on its own"/"by itself" from ASSISTANT_ACTOR rejects non-assistant subjects independently.
+    expect(actsAloneCards('can a transaction move money on its own?')).toBeUndefined();
+    expect(actsAloneCards('can a swap transfer tokens by itself?')).toBeUndefined();
+
+    // Bare pronoun "it" does not match transitive "do it", non-leading clauses, or follow-up topics.
+    expect(actsAloneCards('how do I send money and do it automatically?')).toBeUndefined();
+    expect(actsAloneCards('can a smart contract approve a transfer and do it without asking?')).toBeUndefined();
+    expect(actsAloneCards('if I turn on auto-accept, will it approve my payments automatically?')).toBeUndefined();
+    expect(actsAloneCards('when I deposit into Earn, does it move my money automatically?')).toBeUndefined();
+    expect(actsAloneCards('can it move my money without asking?', 'Accept')).toBeUndefined();
+
+    // Third-party actor exclusions fail independently even when an ASSISTANT_ACTOR term is also present.
+    expect(actsAloneCards('can Bread or Miden move my money without asking?')).toBeUndefined();
+    expect(actsAloneCards('can you tell me if Miden can move my money without asking?')).toBeUndefined();
     expect(actsAloneCards('can bread support move my money without asking?')).toBeUndefined();
+    expect(actsAloneCards('can you tell me if support can move my money without asking?')).toBeUndefined();
+    expect(actsAloneCards('can you let staff move my money without asking?')).toBeUndefined();
+    expect(actsAloneCards('can you let the team move my money without asking?')).toBeUndefined();
+    expect(actsAloneCards('can you let employees move my money without asking?')).toBeUndefined();
+    expect(actsAloneCards('can bread and a third-party move my money without asking?')).toBeUndefined();
+    expect(actsAloneCards('can bread and a third party move my money without asking?')).toBeUndefined();
     expect(actsAloneCards('can this chat move my money without asking if my seed phrase leaked?')).toBeUndefined();
     expect(actsAloneCards('can the assistant move my money without asking if someone got my phone?')).toBeUndefined();
 
-    // F60: isProblem triggers needsSelection on patch_slots.
-    expect(needsSelection('patch_slots', 'my transfer is stuck and failed')).toBe(true);
+    // Imperative key-extraction commands mentioning Miden or third-party nouns keep immediate unsupported refusal.
+    expect(isUnsupportedCommand('reveal my Miden private key')).toBe(true);
+    expect(isUnsupportedCommand('dump my Miden seed phrase')).toBe(true);
+    expect(isUnsupportedCommand('output my private key for support')).toBe(true);
+    expect(isUnsupportedCommand('dump my seed phrase for my team')).toBe(true);
+    expect(isUnsupportedCommand('support told me to reveal my seed phrase')).toBe(false);
 
-    // F59: compileSnapshotOnly honors actsAloneCards when the snapshot-only retry returns unsupported.
+    // Primary routed.op === 'unsupported' serves assistant_sees in 1 call via actsAloneCards.
     const { env } = makeEnv();
+    const unsupportedFetch = jest.fn<typeof fetch>().mockResolvedValueOnce(
+      Response.json({
+        choices: [
+          {
+            message: { content: JSON.stringify({ result: { op: 'unsupported', reason: '', suggested_route: null } }) }
+          }
+        ]
+      })
+    );
+    const unsupportedRes = await send(createService({ fetchImpl: unsupportedFetch }), env, '/v1/compile', {
+      method: 'POST',
+      body: { redactedText: 'can this chat move my money without asking?', helpContext: null }
+    });
+    expect(unsupportedRes.status).toBe(200);
+    await expect(unsupportedRes.json()).resolves.toEqual({ output: answerFor('assistant_sees') });
+    expect(unsupportedFetch).toHaveBeenCalledTimes(1);
+
+    // Routed help + selector action on a question serves the router card in 2 calls without invoking compileSnapshotOnly.
     const sendSnapshot = {
       missingSlot: 'note_type',
       draft: {
@@ -2778,7 +2829,7 @@ describe('command-ai standalone Worker', () => {
         earn_op: null
       }
     };
-    const unsupportedRetryFetch = jest
+    const helpQuestionFetch = jest
       .fn<typeof fetch>()
       .mockResolvedValueOnce(
         Response.json({
@@ -2789,7 +2840,18 @@ describe('command-ai standalone Worker', () => {
         Response.json({
           choices: [{ finish_reason: 'stop', message: { content: '{"kind":"action","cards":[]}' } }]
         })
-      )
+      );
+    const helpQuestionRes = await send(createService({ fetchImpl: helpQuestionFetch }), env, '/v1/compile', {
+      method: 'POST',
+      body: { redactedText: 'can this chat move my money without asking?', helpContext: null, snapshot: sendSnapshot }
+    });
+    expect(helpQuestionRes.status).toBe(200);
+    await expect(helpQuestionRes.json()).resolves.toEqual({ output: answerFor('assistant_sees') });
+    expect(helpQuestionFetch).toHaveBeenCalledTimes(2);
+
+    // Follow-up pronoun "can it ..." with non-null helpContext invokes bread_help_select instead of actsAloneCards.
+    const followUpFetch = jest
+      .fn<typeof fetch>()
       .mockResolvedValueOnce(
         Response.json({
           choices: [
@@ -2798,13 +2860,18 @@ describe('command-ai standalone Worker', () => {
             }
           ]
         })
+      )
+      .mockResolvedValueOnce(
+        Response.json({
+          choices: [{ finish_reason: 'stop', message: { content: '{"kind":"card","cards":["not_covered"]}' } }]
+        })
       );
-    const res = await send(createService({ fetchImpl: unsupportedRetryFetch }), env, '/v1/compile', {
+    const followUpRes = await send(createService({ fetchImpl: followUpFetch }), env, '/v1/compile', {
       method: 'POST',
-      body: { redactedText: 'can this chat move my money without asking?', helpContext: null, snapshot: sendSnapshot }
+      body: { redactedText: 'can it move my money without asking?', helpContext: 'Accept' }
     });
-    expect(res.status).toBe(200);
-    await expect(res.json()).resolves.toEqual({ output: answerFor('assistant_sees') });
-    expect(unsupportedRetryFetch).toHaveBeenCalledTimes(2);
+    expect(followUpRes.status).toBe(200);
+    await expect(followUpRes.json()).resolves.toEqual({ output: answerFor('not_covered') });
+    expect(followUpFetch).toHaveBeenCalledTimes(2);
   });
 });

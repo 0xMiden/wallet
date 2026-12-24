@@ -828,11 +828,7 @@ async function handleCompile(
       throw error;
     }
     const retryReply = isRecord(retryOutput.result) ? retryOutput.result : retryOutput;
-    const retryTakeBack =
-      (TAKE_BACK_OVERRIDES.has(retryReply.op) ? takeBackCards(redactedText) : undefined) ??
-      (TAKE_BACK_OVERRIDES.has(retryReply.op) || retryReply.op === 'unsupported'
-        ? actsAloneCards(redactedText)
-        : undefined);
+    const retryTakeBack = TAKE_BACK_OVERRIDES.has(retryReply.op) ? takeBackCards(redactedText) : undefined;
     if (retryTakeBack) {
       const [card] = selectCards(retryTakeBack, dataset);
       onTrace?.({
@@ -929,7 +925,9 @@ async function handleCompile(
     const bareAction = routed.op === 'help' || routed.op === 'unsupported' ? bareActionIntent(redactedText) : undefined;
     const takeBack =
       (TAKE_BACK_OVERRIDES.has(routed.op) ? takeBackCards(redactedText) : undefined) ??
-      (TAKE_BACK_OVERRIDES.has(routed.op) || routed.op === 'unsupported' ? actsAloneCards(redactedText) : undefined);
+      (TAKE_BACK_OVERRIDES.has(routed.op) || routed.op === 'unsupported'
+        ? actsAloneCards(redactedText, helpContext)
+        : undefined);
     const staleId = Boolean(snapshot && !takeBack && keepsStaleId(output, snapshot, redactedText));
     const shouldSelect =
       !bareAction &&
