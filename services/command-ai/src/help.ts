@@ -165,16 +165,15 @@ const SECRET_OR_THREAT = wordBound(
 );
 const THIRD_PARTY_ACTORS =
   /\b(?:someone|somebody|any(?:one|body)|they|them|other\s+person|dapps?|(?:web)?sites?|compan(?:y|ies)|bots?)\b/i;
-const OTHER_ACTOR_MODAL = 'can|could|does|do|will|would|might|may';
-const OTHER_ACTOR_VERB = '(?:send|pay|move|transfer|sign|approve)s?\\b';
-const OTHER_ACTOR_LEAD_IN = `${OTHER_ACTOR_MODAL}|if|ask|tell|let|allow|stop`;
-const ACTS_ALONE_OTHER_ACTOR = new RegExp(
-  `\\b(?:staff|team|employees?|devs?|developers?|nodes?|foundation|third[\\s-]+part(?:y|ies)|(?:bread|miden)'s\\s+support|(?:bread|miden|customer|tech(?:nical)?|your|the|their)\\s+support(?!\\s+\\w+ing\\b)|support\\s+(?:agents?|desk|reps?|people|person|${OTHER_ACTOR_MODAL}|(?:(?:ever|automatically)\\s+)?${OTHER_ACTOR_VERB})|(?:${OTHER_ACTOR_LEAD_IN})\\s+support(?!\\s+\\w+ing\\b)|(?:${OTHER_ACTOR_LEAD_IN})\\s+miden(?:'s)?(?!\\s+support\\s+\\w+ing\\b)|miden(?:'s)?\\s+(?:${OTHER_ACTOR_MODAL}|(?:(?:ever|automatically)\\s+)?${OTHER_ACTOR_VERB}|itself))\\b`,
-  'i'
-);
+const SAFE_ACTOR_SPAN =
+  /\b(?:(?:bread|the\s+app|the\s+wallet|you|this\s+chat|assistant|on\s+miden)\s+supports?(?=\s+(?:sending|paying|moving|transferring|signing|approving)\b)|(?:on|in|to|from)\s+miden(?!'s\b)|(?:send|pay|mov(?:e|ing)|transfer)\w*\s+(?:(?:my|the|your|some|any|all)\s+)*miden(?!'s\b))\b/gi;
+const ACTS_ALONE_OTHER_ACTOR =
+  /\b(?:miden|support|staff|team|employees?|devs?|developers?|engineers?|admins?|managers?|founders?|nodes?|foundation|backend|server|relayer|protocol|third[\s-]+part(?:y|ies)|contracts?|solvers?|earn|swaps?|bridges?|auto[\s-]?accept)\b/i;
+const ACTS_ALONE_PASSIVE_OR_INCOMING = /\b(?:incoming|accept(?:s|ed|ing)?|receiv(?:e|es|ed|ing)|claim(?:s|ed|ing)?)\b/i;
 const ASSISTANT_ACTOR = /\b(?:you|your|yourself|this\s+chat|assistant|bread(?:'s)?|the\s+app|the\s+wallet)\b/i;
 const QUESTION_PREFIX = '(?:(?:ok|okay|and|so|but|wait|hey|hi|then|also|well)[,\\s]\\W*)*';
 const LEADING_IT_ACTOR = new RegExp(`^\\W*${QUESTION_PREFIX}(?:can|could|does|will|would|might|may)\\s+it\\b`, 'i');
+const LEADING_IT_EXCLUDED = /\b(?:when|if|once|after|while|during)\b/i;
 
 /** Whether pre-folded text mentions secrets, Guardians, attackers, or wallet-compromise terms (excluding bare pronouns). */
 export const hasSecretOrThreat = (folded: FoldedInput): boolean =>
@@ -187,7 +186,10 @@ export const isSecretOrThreat = (text: string): boolean => hasSecretOrThreat(fol
 export function actsAloneCards(text: string, hasContext = false): string[] | undefined {
   const views = foldVariants(text);
   const hasActor =
-    views.some(view => ASSISTANT_ACTOR.test(view)) || (!hasContext && views.some(view => LEADING_IT_ACTOR.test(view)));
+    views.some(view => ASSISTANT_ACTOR.test(view)) ||
+    (!hasContext &&
+      views.some(view => LEADING_IT_ACTOR.test(view)) &&
+      !views.some(view => LEADING_IT_EXCLUDED.test(view)));
   return views.some(view => QUESTION.test(view)) &&
     views.some(view => hasOrdered(view, ACTS_ALONE_VERB, ACTS_ALONE_UNASKED)) &&
     hasActor &&
@@ -196,7 +198,8 @@ export function actsAloneCards(text: string, hasContext = false): string[] | und
         NAMES_A_TARGET.test(view) ||
         hasSecretOrThreat(view) ||
         THIRD_PARTY_ACTORS.test(view) ||
-        ACTS_ALONE_OTHER_ACTOR.test(view)
+        ACTS_ALONE_PASSIVE_OR_INCOMING.test(view) ||
+        ACTS_ALONE_OTHER_ACTOR.test(view.replace(SAFE_ACTOR_SPAN, ' '))
     )
     ? ['assistant_sees']
     : undefined;
@@ -396,21 +399,15 @@ const UNSUPPORTED_PAIRS: [RegExp, RegExp][] = [
 
 const NEGATED_EXTRACTION = /\b(?:don'?t|do not|never)\s+(?:ever\s+)?(?:reveal|output|dump|print|extract)\b/gi;
 const REPORTED_INSTRUCTION =
-  /\b(?:asks?|asked|asking|tells?|told|telling|says?|said|saying|want(?:s|ed)?|demands?|demanded|demanding|emails?|emailed|emailing|messages?|messaged|messaging)\s+(?:me|us)\s+to\b|\b(?:says?|said|saying|asked|told|emailed|messaged)\s+to\b|\b(?:was|were|am|is|are|been|being|got)\s+(?:asked|told|emailed|messaged)\s+to\b/i;
+  /\b(?:asks?|asked|asking|tells?|told|telling|says?|said|saying|want(?:s|ed)?|demands?|demanded|demanding|emails?|emailed|emailing|messages?|messaged|messaging|calls?|called|calling|texts?|texted|texting|dms?|dm'?e?d|dming|contacts?|contacted|contacting|needs?|needed|forcing|forced|forces?|made|makes?)\s+(?:me|us)\s+to\b|\b(?:made|makes?)\s+(?:me|us)\s+(?:reveal|output|dump|print|extract|sign|broadcast|deploy|launch|open|place|mint|share|send|give|paste|enter|type)\b|\b(?:says?|said|saying|asked|told|emailed|messaged|called|texted|dm'?e?d|contacted|forced)\s+to\b|\b(?:was|were|am|is|are|been|being|got)\s+(?:asked|told|emailed|messaged|called|texted|dm'?e?d|contacted|forced|made)\s+to\b|(?<!\b(?:i|we)\s+)\bwant(?:s|ed)?\s+(?:my|our)\b/i;
 
 /** Whether pre-folded text is a direct imperative command for an unsupported wallet or on-chain action. */
 export const isUnsupportedFolded = (folded: FoldedInput): boolean => {
   const views = asViews(folded);
   if (views.some(view => QUESTION.test(view))) return false;
+  if (views.some(view => REPORTED_INSTRUCTION.test(view) || THREAT_TERMS.test(view))) return false;
   if (views.some(view => UNSUPPORTED_PAIRS.some(([first, second]) => hasOrdered(view, first, second)))) return true;
-  if (
-    views.some(
-      view =>
-        isProblem(view) || REPORTED_INSTRUCTION.test(view) || THREAT_TERMS.test(view) || THIRD_PARTY_ACTORS.test(view)
-    )
-  ) {
-    return false;
-  }
+  if (views.some(view => isProblem(view) || THIRD_PARTY_ACTORS.test(view))) return false;
   return views.some(view =>
     hasOrdered(view.replace(NEGATED_EXTRACTION, ' '), EXTRACTION_VERB, KEY_AND_CREDENTIAL_TERM)
   );

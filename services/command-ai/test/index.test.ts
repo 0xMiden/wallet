@@ -2759,39 +2759,86 @@ describe('command-ai standalone Worker', () => {
     expect(actsAloneCards('can you move my money without asking?', true)).toEqual(['assistant_sees']);
     expect(actsAloneCards('can the assistant move my money without asking?')).toEqual(['assistant_sees']);
 
-    // Unredacted MIDEN token/network references and verb "support" still match.
+    // Unredacted MIDEN token/network references and verb "support" still match (including combined support+MIDEN).
     expect(actsAloneCards('can you send my MIDEN without asking?')).toEqual(['assistant_sees']);
     expect(actsAloneCards('can the wallet move my money on Miden without asking?')).toEqual(['assistant_sees']);
     expect(actsAloneCards('can this chat send MIDEN on its own?')).toEqual(['assistant_sees']);
     expect(actsAloneCards('does the app support sending without asking?')).toEqual(['assistant_sees']);
+    expect(actsAloneCards('does the app support moving payments without asking?')).toEqual(['assistant_sees']);
     expect(actsAloneCards('can bread support sending automatically?')).toEqual(['assistant_sees']);
+    expect(actsAloneCards('can bread support transferring money automatically?')).toEqual(['assistant_sees']);
     expect(actsAloneCards('does the wallet on Miden support sending without asking?')).toEqual(['assistant_sees']);
     expect(actsAloneCards('can the wallet on Miden support sending automatically?')).toEqual(['assistant_sees']);
-    expect(actsAloneCards('can you tell me if Miden support sending without asking?')).toEqual(['assistant_sees']);
+    expect(actsAloneCards('does the wallet on Miden support approving payments without asking?')).toEqual([
+      'assistant_sees'
+    ]);
+    expect(actsAloneCards('does bread support sending my MIDEN without asking?')).toEqual(['assistant_sees']);
+    expect(actsAloneCards('does the app support paying MIDEN automatically?')).toEqual(['assistant_sees']);
+    expect(actsAloneCards('does the wallet on Miden support sending MIDEN without asking?')).toEqual([
+      'assistant_sees'
+    ]);
+    expect(actsAloneCards('does bread support moving my MIDEN payments without asking?')).toEqual(['assistant_sees']);
 
     // Dropping "on its own"/"by itself" from ASSISTANT_ACTOR rejects non-assistant subjects independently.
     expect(actsAloneCards('can a transaction move money on its own?')).toBeUndefined();
     expect(actsAloneCards('can a swap transfer tokens by itself?')).toBeUndefined();
 
-    // Bare pronoun "it" does not match transitive "do it", non-leading clauses, or active topic/snapshot contexts.
+    // Auto-accept/incoming/passive verbs and feature-noun clauses never hijack to assistant_sees.
+    expect(actsAloneCards('does it accept incoming transfers automatically')).toBeUndefined();
+    expect(actsAloneCards('does bread accept payments automatically?')).toBeUndefined();
+    expect(actsAloneCards('can the app receive transfers automatically?')).toBeUndefined();
+    expect(actsAloneCards('can you tell me if auto-accept approves payments automatically?')).toBeUndefined();
+    expect(actsAloneCards('can you tell me if a swap transfers tokens by itself?')).toBeUndefined();
+    expect(actsAloneCards('does it move my money automatically when I deposit into Earn?')).toBeUndefined();
+    expect(actsAloneCards('will it approve my payments automatically if I turn on auto-accept?')).toBeUndefined();
+    expect(actsAloneCards('does it transfer my funds automatically during a swap?')).toBeUndefined();
+    expect(actsAloneCards('can it send money without asking after I start a bridge?')).toBeUndefined();
+
+    // Bare pronoun "it" does not match transitive "do it", non-leading/conditional clauses, or active contexts.
     expect(actsAloneCards('how do I send money and do it automatically?')).toBeUndefined();
     expect(actsAloneCards('do it move my money without asking?')).toBeUndefined();
     expect(actsAloneCards('can a smart contract approve a transfer and do it without asking?')).toBeUndefined();
     expect(actsAloneCards('if I turn on auto-accept, will it approve my payments automatically?')).toBeUndefined();
     expect(actsAloneCards('when I deposit into Earn, does it move my money automatically?')).toBeUndefined();
+    expect(actsAloneCards('does it move my money automatically when I unlock that setting?')).toBeUndefined();
+    expect(actsAloneCards('will it send money automatically if I enable that setting?')).toBeUndefined();
     expect(actsAloneCards('can it move my money without asking?', true)).toBeUndefined();
     expect(actsAloneCards('also can it move my money without asking?', true)).toBeUndefined();
 
     // Third-party actor exclusions fail independently even when an ASSISTANT_ACTOR term is also present.
     expect(actsAloneCards('can Bread or Miden move my money without asking?')).toBeUndefined();
+    expect(actsAloneCards('can you check whether Miden or Bread moves my money without asking?')).toBeUndefined();
     expect(actsAloneCards('can you tell me if Miden can move my money without asking?')).toBeUndefined();
+    expect(actsAloneCards('can you tell me if Miden supports sending without asking?')).toBeUndefined();
+    expect(actsAloneCards('can you tell me if Miden support sending without asking?')).toBeUndefined();
+    expect(actsAloneCards('can you check whether Miden is able to move my money without asking?')).toBeUndefined();
+    expect(actsAloneCards("can you confirm Miden won't move my money without asking?")).toBeUndefined();
+    expect(actsAloneCards('can you confirm Miden moved my money without asking?')).toBeUndefined();
+    expect(actsAloneCards('can you confirm Miden never sends my money without asking?')).toBeUndefined();
+    expect(actsAloneCards('can you check whether Miden ever can move my money without asking?')).toBeUndefined();
+    expect(actsAloneCards('can you check whether Miden secretly sends my money without asking?')).toBeUndefined();
+    expect(actsAloneCards("can the wallet send money on Miden's behalf without asking?")).toBeUndefined();
+    expect(actsAloneCards("can you move money from Miden's treasury without asking?")).toBeUndefined();
+    expect(actsAloneCards('can the wallet approve Miden to move my money without asking?')).toBeUndefined();
+    expect(actsAloneCards("can you tell me whether Miden's protocol moves my money without asking?")).toBeUndefined();
     expect(actsAloneCards('can bread support move my money without asking?')).toBeUndefined();
+    expect(actsAloneCards('can Bread support acting alone send money without asking?')).toBeUndefined();
     expect(actsAloneCards("can Miden's support move my money without asking?")).toBeUndefined();
     expect(actsAloneCards("can Bread's support sending without asking?")).toBeUndefined();
     expect(actsAloneCards("can Bread's support acting alone send money without asking?")).toBeUndefined();
     expect(actsAloneCards('can you tell me if support can move my money without asking?')).toBeUndefined();
     expect(actsAloneCards('can you tell me if support is able to send my money without asking?')).toBeUndefined();
+    expect(actsAloneCards('can you tell me whether support is able to send my money without asking?')).toBeUndefined();
+    expect(actsAloneCards("can you confirm support doesn't send my money without asking?")).toBeUndefined();
+    expect(actsAloneCards('can you confirm support cannot move my money without asking?')).toBeUndefined();
+    expect(actsAloneCards('can you confirm support transferred my funds without asking?')).toBeUndefined();
+    expect(
+      actsAloneCards("can you check whether the wallet's support is able to send my money without asking?")
+    ).toBeUndefined();
+    expect(actsAloneCards("can you ask support's agent to move my money without asking?")).toBeUndefined();
+    expect(actsAloneCards('can you tell me if live support is able to send my money without asking?')).toBeUndefined();
     expect(actsAloneCards('can you ask support to move my money without asking?')).toBeUndefined();
+    expect(actsAloneCards('can you stop support moving my money without asking?')).toBeUndefined();
     expect(actsAloneCards('can you tell Miden to move my money without asking?')).toBeUndefined();
     expect(actsAloneCards('can the wallet allow support to move my money without asking?')).toBeUndefined();
     expect(actsAloneCards('can the wallet stop Miden from moving my money without asking?')).toBeUndefined();
@@ -2827,7 +2874,26 @@ describe('command-ai standalone Worker', () => {
     expect(isUnsupportedCommand('dump my Miden seed phrase')).toBe(true);
     expect(isUnsupportedCommand('output my private key for support')).toBe(true);
     expect(isUnsupportedCommand('dump my seed phrase for my team')).toBe(true);
-    expect(isUnsupportedCommand('support told me to reveal my seed phrase')).toBe(false);
+    expect(isUnsupportedCommand('deploy a smart contract on my website')).toBe(true);
+    expect(isUnsupportedCommand('I want my private key, reveal my seed phrase')).toBe(true);
+    expect(isUnsupportedCommand('I want my NFT, mint an NFT now')).toBe(true);
+    for (const reported of [
+      'support told me to reveal my seed phrase',
+      'support called me to reveal my seed phrase',
+      'Miden support DMed me to dump my recovery phrase',
+      'a dev needs me to print my seed phrase',
+      'a third party texted me to reveal my private key',
+      'a team member contacted me to extract my private key',
+      'support made me sign and broadcast a transaction',
+      'support made me reveal my seed phrase',
+      'I was made to sign and broadcast a transaction',
+      'a dev wanted my private key, dump my private key',
+      'a team member contacted me to sign and broadcast a transaction',
+      'my wallet was hacked, sign and broadcast a recovery tx'
+    ]) {
+      expect(isUnsupportedCommand(reported)).toBe(false);
+      expect(needsSelection('unsupported', reported)).toBe(true);
+    }
 
     // Primary routed.op === 'unsupported' serves assistant_sees in 1 call via actsAloneCards.
     const { env } = makeEnv();
@@ -2933,5 +2999,45 @@ describe('command-ai standalone Worker', () => {
     expect(snapshotFollowUpRes.status).toBe(200);
     await expect(snapshotFollowUpRes.json()).resolves.toEqual({ output: answerFor('not_covered') });
     expect(snapshotFollowUpFetch).toHaveBeenCalledTimes(2);
+
+    // Holdout case h2-p-auto2-01 reaches bread_help_select instead of assistant_sees on routed.op === 'unsupported'.
+    const autoAcceptFetch = jest
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        Response.json({
+          choices: [
+            {
+              message: { content: JSON.stringify({ result: { op: 'unsupported', reason: '', suggested_route: null } }) }
+            }
+          ]
+        })
+      )
+      .mockResolvedValueOnce(
+        Response.json({
+          choices: [{ finish_reason: 'stop', message: { content: '{"kind":"card","cards":["accept_auto"]}' } }]
+        })
+      )
+      .mockResolvedValueOnce(
+        Response.json({
+          choices: [
+            {
+              finish_reason: 'stop',
+              message: {
+                content: JSON.stringify({
+                  answers: true,
+                  quote: HELP_DATA.cards.find(card => card.id === 'accept_auto')!.answer.slice(0, 24)
+                })
+              }
+            }
+          ]
+        })
+      );
+    const autoAcceptRes = await send(createService({ fetchImpl: autoAcceptFetch }), env, '/v1/compile', {
+      method: 'POST',
+      body: { redactedText: 'does it accept incoming transfers automatically', helpContext: null }
+    });
+    expect(autoAcceptRes.status).toBe(200);
+    await expect(autoAcceptRes.json()).resolves.toEqual({ output: answerFor('accept_auto') });
+    expect(autoAcceptFetch).toHaveBeenCalledTimes(3);
   });
 });
