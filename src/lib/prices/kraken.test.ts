@@ -98,6 +98,7 @@ it('isolates a removed market from the other ticker and history results', async 
     .mockResolvedValueOnce({ data: { error: ['EQuery:Unknown asset pair'], result: {} } })
     .mockResolvedValueOnce({ data: { error: [], result: { PYUSDUSD: { c: ['1.01'] } } } })
     .mockResolvedValueOnce(history('PYUSDUSD'));
+  const beforeVersion = engine.krakenMarketCatalogVersion();
   const pending = engine.fetchKrakenPrices(
     new Map([
       ['MISSING', 'MISSINGUSD'],
@@ -110,6 +111,27 @@ it('isolates a removed market from the other ticker and history results', async 
   expect(http.get).toHaveBeenCalledTimes(3);
   expect(prices.MISSING).toBeUndefined();
   expect(prices.PYUSD?.price).toBe(1.01);
+  expect(engine.krakenMarketCatalogVersion()).toBeGreaterThan(beforeVersion);
+});
+
+it('invalidates cached AssetPairs metadata on single-pair unknown market and refreshes on next lookup', async () => {
+  http.get
+    .mockResolvedValueOnce({
+      data: { error: [], result: { OLDUSD: { wsname: 'OLD/USD', quote: 'ZUSD', status: 'online' } } }
+    })
+    .mockResolvedValueOnce({ data: { error: ['EQuery:Unknown asset pair'], result: {} } })
+    .mockResolvedValueOnce({
+      data: { error: [], result: { NEWUSD: { wsname: 'NEW/USD', quote: 'ZUSD', status: 'online' } } }
+    });
+
+  const beforeVersion = engine.krakenMarketCatalogVersion();
+  expect(await engine.findKrakenUsdMarket('OLD')).toBe('OLDUSD');
+  await jest.advanceTimersByTimeAsync(1000);
+  expect(await engine.fetchKrakenPrices(new Map([['OLD', 'OLDUSD']]))).toEqual({});
+  expect(engine.krakenMarketCatalogVersion()).toBeGreaterThan(beforeVersion);
+  await jest.advanceTimersByTimeAsync(1000);
+  expect(await engine.findKrakenUsdMarket('NEW')).toBe('NEWUSD');
+  expect(http.get.mock.calls.filter(([url]) => url.endsWith('/AssetPairs'))).toHaveLength(2);
 });
 
 it('does not return a quote when current price or reference is invalid', async () => {

@@ -133,10 +133,23 @@ async function request<T>(endpoint: string, params: Record<string, string | numb
 
 let usdMarkets: ReadonlyMap<string, string> | undefined;
 let pendingUsdMarkets: Promise<ReadonlyMap<string, string>> | undefined;
+let usdMarketsVersion = 0;
+
+/** Monotonic catalog version incremented whenever Kraken reports an unknown asset pair. */
+export function krakenMarketCatalogVersion(): number {
+  return usdMarketsVersion;
+}
+
+function invalidateUsdMarkets(): void {
+  usdMarkets = undefined;
+  pendingUsdMarkets = undefined;
+  usdMarketsVersion += 1;
+}
 
 async function readUsdMarkets(): Promise<ReadonlyMap<string, string>> {
   if (usdMarkets) return usdMarkets;
   if (pendingUsdMarkets) return pendingUsdMarkets;
+  const version = usdMarketsVersion;
   const read = async (): Promise<ReadonlyMap<string, string>> => {
     // Missing-pair errors can omit CORS headers. Read successful bulk metadata instead.
     const result = await request<Record<string, KrakenMarket>>('AssetPairs', {});
@@ -166,14 +179,15 @@ async function readUsdMarkets(): Promise<ReadonlyMap<string, string>> {
         markets.set(market.wsname, pair);
       }
     }
-    usdMarkets = markets;
+    if (version === usdMarketsVersion) usdMarkets = markets;
     return markets;
   };
-  pendingUsdMarkets = read();
+  const pending = read();
+  pendingUsdMarkets = pending;
   try {
-    return await pendingUsdMarkets;
+    return await pending;
   } finally {
-    pendingUsdMarkets = undefined;
+    if (pendingUsdMarkets === pending) pendingUsdMarkets = undefined;
   }
 }
 
@@ -265,7 +279,9 @@ async function readTickers(pairs: readonly string[]): Promise<Record<string, Kra
     try {
       return await request('Ticker', { pair: pairs.join(',') });
     } catch (error) {
-      if (pairs.length === 1 || !(error instanceof Error) || !hasUnknownPair(error)) throw error;
+      if (!(error instanceof Error) || !hasUnknownPair(error)) throw error;
+      invalidateUsdMarkets();
+      if (pairs.length === 1) throw error;
     }
   }
   // An empty filter returns all pairs. One bulk read also isolates a removed pair

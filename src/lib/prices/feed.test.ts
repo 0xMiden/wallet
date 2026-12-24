@@ -102,6 +102,21 @@ it('caches an unsupported market but retries a failed Kraken lookup', async () =
   expect(fallback.findKrakenUsdMarket.mock.calls.map(([symbol]) => symbol)).toEqual(['ABSENT', 'RETRY', 'RETRY']);
 });
 
+it('clears cached Kraken market verdicts when the catalog version advances', async () => {
+  primary.isListedSymbol.mockReturnValue(false);
+  fallback.krakenMarketCatalogVersion.mockReturnValue(0);
+  fallback.findKrakenUsdMarket.mockResolvedValueOnce(null);
+  await fetchTokenPrices(['RELIST']);
+  expect(hasNoUsdMarket('RELIST')).toBe(true);
+
+  fallback.krakenMarketCatalogVersion.mockReturnValue(1);
+  expect(hasNoUsdMarket('RELIST')).toBe(false);
+  fallback.findKrakenUsdMarket.mockResolvedValueOnce('RELISTUSD');
+  fallback.fetchKrakenPrices.mockResolvedValueOnce({ RELIST: dollars });
+  expect((await fetchTokenPrices(['RELIST'])).RELIST).toEqual(krakenDollars);
+  expect(fallback.findKrakenUsdMarket).toHaveBeenCalledTimes(2);
+});
+
 it('keeps Binance quotes when Kraken fails', async () => {
   primary.isListedSymbol.mockReturnValue(false);
   fallback.findKrakenUsdMarket.mockResolvedValueOnce('FAILUREUSD');
