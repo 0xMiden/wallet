@@ -1,4 +1,4 @@
-import { fetchFromStorage, putToStorage } from 'lib/miden/front/storage';
+import { fetchFromStorage, inStorageTurn, putToStorage } from 'lib/miden/front/storage';
 import { getPriceSymbols } from 'lib/miden/swap/tokens';
 
 import type { TokenPrices } from './binance';
@@ -48,19 +48,14 @@ const readCache = async (): Promise<UsdPriceCache> => {
   }
 };
 
-let cacheWrite: Promise<UsdPriceCache> = Promise.resolve({});
-
 // `requested` are symbols whose coverage the caller already decided, possibly for another network.
 const mergeIntoCache = (
   prices: TokenPrices,
   now: number,
   requested: readonly string[] = [],
   writeNow: number = now
-): Promise<UsdPriceCache> => {
-  const run = () => mergePrices(prices, now, requested, writeNow);
-  cacheWrite = cacheWrite.then(run, run);
-  return cacheWrite;
-};
+): Promise<UsdPriceCache> =>
+  inStorageTurn(PRICE_CACHE_STORAGE_KEY, () => mergePrices(prices, now, requested, writeNow));
 
 const mergePrices = async (
   prices: TokenPrices,
@@ -200,5 +195,4 @@ export const getPriceMicro = async (
 /** Test seam: the single-flight handle is module state and would leak between cases. */
 export const __resetUsdPriceCacheForTests = (): void => {
   inFlightRefresh.clear();
-  cacheWrite = Promise.resolve({});
 };

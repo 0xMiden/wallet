@@ -1,4 +1,4 @@
-import { fetchFromStorage, putToStorage } from 'lib/miden/front/storage';
+import { fetchFromStorage, inStorageTurn, putToStorage } from 'lib/miden/front/storage';
 
 import type { TokenPrices } from './binance';
 import { fetchTokenPrices } from './feed';
@@ -14,7 +14,13 @@ import {
 
 jest.mock('lib/miden/swap/tokens', () => ({ getPriceSymbols: () => ['ARB'] }));
 jest.mock('./feed', () => ({ fetchTokenPrices: jest.fn() }));
-jest.mock('lib/miden/front/storage', () => ({ fetchFromStorage: jest.fn(), putToStorage: jest.fn() }));
+jest.mock('lib/miden/front/storage', () => ({
+  fetchFromStorage: jest.fn(),
+  putToStorage: jest.fn(),
+  inStorageTurn: jest.fn((_name: string, operation: () => Promise<unknown>) => operation())
+}));
+
+const mockedTurn = jest.mocked(inStorageTurn);
 
 const mockedFetch = jest.mocked(fetchTokenPrices);
 const mockedRead = jest.mocked(fetchFromStorage);
@@ -307,6 +313,39 @@ describe('writeUsdPriceCache', () => {
     });
     await expect(getPriceMicro('ETH', 1_005)).resolves.toBe(2_200_000_000n);
     expect(stored.ETH).toEqual({ priceMicro: '2200000000', fetchedAt: 1_005 });
+  });
+
+  it('serializes updates through inStorageTurn for the cache key', async () => {
+    const actual = jest.requireActual<typeof import('lib/miden/front/storage')>('lib/miden/front/storage');
+    mockedTurn.mockImplementationOnce((name, op) => actual.inStorageTurn(name, op));
+    mockedTurn.mockImplementationOnce((name, op) => actual.inStorageTurn(name, op));
+    let stored: Record<string, { priceMicro: string; fetchedAt: number }> = {};
+    let releaseFirstRead!: () => void;
+    let firstReadStarted = false;
+    mockedRead.mockImplementation(async () => {
+      if (!firstReadStarted) {
+        firstReadStarted = true;
+        await new Promise<void>(resolve => {
+          releaseFirstRead = resolve;
+        });
+      }
+      return { ...stored };
+    });
+    mockedWrite.mockImplementation(async (_key, value) => {
+      stored = typeof value === 'object' && value !== null ? Object.assign({}, value) : {};
+    });
+
+    const first = writeUsdPriceCache({ ETH: { price: 2000, change24h: 0, percentageChange24h: 0, kind: 'market' } }, 20);
+    const second = writeUsdPriceCache({ BTC: { price: 50000, change24h: 0, percentageChange24h: 0, kind: 'market' } }, 21);
+    await Promise.resolve();
+    releaseFirstRead();
+    await Promise.all([first, second]);
+
+    expect(mockedTurn).toHaveBeenCalledWith('usd_price_cache', expect.any(Function));
+    expect(stored).toEqual({
+      ETH: { priceMicro: '2000000000', fetchedAt: 20 },
+      BTC: { priceMicro: '50000000000', fetchedAt: 21 }
+    });
   });
 });
 
