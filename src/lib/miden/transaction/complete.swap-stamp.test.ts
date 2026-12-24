@@ -1,11 +1,14 @@
 import type { TransactionResult } from '@miden-sdk/miden-sdk/lazy';
 
+import { signalTransactionCompleted } from 'lib/backup/adopt-signal';
 import { peekEphemeralClaimSecret, setEphemeralClaimSecret } from 'lib/miden/claim-links/ephemeral-secrets';
 import { type ITransaction, ITransactionStatus } from 'lib/miden/db/types';
 import * as Repo from 'lib/miden/repo';
 
 import { completeConsumeTransaction, settleLandedClaimPacketConsume } from './complete';
 import { isOpenRecoveredOrder } from '../swap/recovered-order';
+
+jest.mock('lib/backup/adopt-signal', () => ({ signalTransactionCompleted: jest.fn() }));
 
 jest.mock('../activity/bridge-in', () => ({
   adoptBridgeDeliveries: jest.fn(async () => undefined)
@@ -438,6 +441,62 @@ it('settleLandedClaimPacketConsume syncs single-slot reclaims, existing settleme
   await settleLandedClaimPacketConsume('tx-rc');
   expect(peekEphemeralClaimSecret('tx-rc')).toBeUndefined();
   expect((await Repo.claimPackets.get('pack-rc'))?.slots[0]).toMatchObject({ status: 'claimed', txId: 'chain-rc' });
+
+  // 5. Skips non-Completed and restoredFromBackup rows, signals backup once on stamp, and falls back past empty reclaim array
+  jest.mocked(signalTransactionCompleted).mockClear();
+  await Repo.claimPackets.put(makePacket('pack-guard-pending', 'sent', ['0xg0']));
+  await Repo.transactions.put({
+    id: 'tx-guard-pending',
+    type: 'consume',
+    accountId: 'account',
+    status: ITransactionStatus.Unconfirmed,
+    displayIcon: 'RECEIVE',
+    initiatedAt: 1,
+    extraInputs: { claimPacketClaim: makeLink('pack-guard-pending', '0xg0', true) }
+  } as ITransaction);
+  setEphemeralClaimSecret('tx-guard-pending', new Uint8Array(32).fill(3));
+  await settleLandedClaimPacketConsume('tx-guard-pending');
+  expect(peekEphemeralClaimSecret('tx-guard-pending')).toBeDefined();
+  expect((await Repo.claimPackets.get('pack-guard-pending'))?.slots[0]?.status).toBe('expired');
+  expect((await Repo.transactions.get('tx-guard-pending'))?.extraInputs?.claimPacketReclaimSettlement).toBeUndefined();
+  expect(signalTransactionCompleted).not.toHaveBeenCalled();
+
+  await Repo.transactions.put({
+    id: 'tx-guard-restored',
+    type: 'consume',
+    accountId: 'account',
+    status: ITransactionStatus.Completed,
+    restoredFromBackup: true,
+    displayIcon: 'RECEIVE',
+    initiatedAt: 1,
+    extraInputs: { claimPacketClaim: makeLink('pack-guard-pending', '0xg0', true) }
+  } as ITransaction);
+  await settleLandedClaimPacketConsume('tx-guard-restored');
+  expect((await Repo.claimPackets.get('pack-guard-pending'))?.slots[0]?.status).toBe('expired');
+  expect(signalTransactionCompleted).not.toHaveBeenCalled();
+
+  await Repo.claimPackets.put(makePacket('pack-empty-arr', 'sent', ['0xea0']));
+  await Repo.transactions.put({
+    id: 'tx-empty-arr',
+    transactionId: 'chain-empty-arr',
+    type: 'consume',
+    accountId: 'account',
+    status: ITransactionStatus.Completed,
+    displayIcon: 'RECEIVE',
+    initiatedAt: 1,
+    extraInputs: {
+      claimPacketReclaimSlots: [],
+      claimPacketClaim: makeLink('pack-empty-arr', '0xea0', true)
+    }
+  } as ITransaction);
+  await settleLandedClaimPacketConsume('tx-empty-arr');
+  expect((await Repo.claimPackets.get('pack-empty-arr'))?.slots[0]).toMatchObject({
+    status: 'reclaimed',
+    txId: 'chain-empty-arr'
+  });
+  expect(signalTransactionCompleted).toHaveBeenCalledTimes(1);
+  await settleLandedClaimPacketConsume('tx-empty-arr');
+  expect(signalTransactionCompleted).toHaveBeenCalledTimes(1);
 });
 
 it('upserts settled fallback slot 1 as claimed while removing superseded pending slot 0 and survives backup/import', async () => {

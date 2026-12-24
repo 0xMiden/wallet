@@ -1,15 +1,39 @@
+import { signalTransactionCompleted } from 'lib/backup/adopt-signal';
 import { deleteEphemeralClaimSecret } from 'lib/miden/claim-links/ephemeral-secrets';
 import type { IConsumeClaimPacketLink } from 'lib/miden/claim-links/types';
-import type { IConsumeClaimPacketExtraInputs, ITransaction } from 'lib/miden/db/types';
+import { type IConsumeClaimPacketExtraInputs, type ITransaction, ITransactionStatus } from 'lib/miden/db/types';
 import * as Repo from 'lib/miden/repo';
 
-export const claimPacketSlotsOf = (dbTransaction: ITransaction | undefined): IConsumeClaimPacketLink[] | undefined =>
-  dbTransaction?.type === 'consume'
-    ? ((dbTransaction.extraInputs?.claimPacketReclaimSlots as IConsumeClaimPacketLink[] | undefined) ??
-      (dbTransaction.extraInputs?.claimPacketClaim
-        ? [dbTransaction.extraInputs.claimPacketClaim as IConsumeClaimPacketLink]
-        : undefined))
-    : undefined;
+export const claimPacketSlotsOf = (dbTransaction: ITransaction | undefined): IConsumeClaimPacketLink[] | undefined => {
+  if (dbTransaction?.type !== 'consume') return undefined;
+  const extra = dbTransaction.extraInputs;
+  if (extra?.claimPacketReclaimSlots?.length) {
+    return extra.claimPacketReclaimSlots;
+  }
+  if (extra?.claimPacketClaim) {
+    return [extra.claimPacketClaim];
+  }
+  return undefined;
+};
+
+/**
+ * Returns an explicit `claimPacketReclaimSettlement` when recorded, or derives one for a
+ * single-slot reclaim row. Multi-slot reclaims without executed note IDs stay unattributed
+ * so RPC nullifier sync never misattributes recipient-claimed slots.
+ */
+export const reclaimSettlementOf = (
+  row: ITransaction | undefined
+): IConsumeClaimPacketExtraInputs['claimPacketReclaimSettlement'] => {
+  if (row?.type !== 'consume') return undefined;
+  if (row.extraInputs?.claimPacketReclaimSettlement !== undefined) {
+    return row.extraInputs.claimPacketReclaimSettlement;
+  }
+  const slots = claimPacketSlotsOf(row);
+  if (slots?.length === 1 && slots[0]!.isReclaim === true) {
+    return { packId: slots[0]!.packId, noteIds: [slots[0]!.noteId.toLowerCase()] };
+  }
+  return undefined;
+};
 
 /**
  * Keeps Repo.claimPackets synchronized with active fallback or settled claim/reclaim slots so UI progress,
@@ -122,17 +146,24 @@ export const syncClaimPacketSlotRecords = async (params: {
 export const settleLandedClaimPacketConsume = async (txId: string): Promise<void> => {
   try {
     const dbTransaction = await Repo.transactions.where({ id: txId }).first();
+    if (
+      !dbTransaction ||
+      dbTransaction.type !== 'consume' ||
+      dbTransaction.status !== ITransactionStatus.Completed ||
+      dbTransaction.restoredFromBackup === true
+    ) {
+      return;
+    }
     const claimPacketSlots = claimPacketSlotsOf(dbTransaction);
-    if (!dbTransaction || !claimPacketSlots?.length) return;
+    if (!claimPacketSlots?.length) return;
     deleteEphemeralClaimSecret(txId);
 
     const recordedTxId = dbTransaction.transactionId ?? txId;
-    const settlement: IConsumeClaimPacketExtraInputs['claimPacketReclaimSettlement'] =
-      dbTransaction.type === 'consume' ? dbTransaction.extraInputs?.claimPacketReclaimSettlement : undefined;
-    if (settlement) {
-      const settledIds = new Set(settlement.noteIds.map(noteId => noteId.toLowerCase()));
+    const explicitSettlement = dbTransaction.extraInputs?.claimPacketReclaimSettlement;
+    if (explicitSettlement) {
+      const settledIds = new Set(explicitSettlement.noteIds.map(noteId => noteId.toLowerCase()));
       const settledSlots = claimPacketSlots.filter(
-        slot => slot.packId === settlement.packId && settledIds.has(slot.noteId.toLowerCase())
+        slot => slot.packId === explicitSettlement.packId && settledIds.has(slot.noteId.toLowerCase())
       );
       if (settledSlots.length > 0) {
         await syncClaimPacketSlotRecords({
@@ -156,17 +187,26 @@ export const settleLandedClaimPacketConsume = async (txId: string): Promise<void
       return;
     }
 
-    if (claimPacketSlots.length === 1) {
-      const single = claimPacketSlots[0]!;
-      const nextSettlement = { packId: single.packId, noteIds: [single.noteId.toLowerCase()] };
+    const derivedSettlement = reclaimSettlementOf(dbTransaction);
+    if (derivedSettlement) {
+      let stamped = false;
       await Repo.transactions.where({ id: txId }).modify(row => {
-        if (row.type !== 'consume' || row.extraInputs?.claimPacketReclaimSettlement !== undefined) return false;
-        row.extraInputs = { ...row.extraInputs, claimPacketReclaimSettlement: nextSettlement };
+        if (
+          row.type !== 'consume' ||
+          row.status !== ITransactionStatus.Completed ||
+          row.restoredFromBackup === true ||
+          row.extraInputs?.claimPacketReclaimSettlement !== undefined
+        ) {
+          return false;
+        }
+        row.extraInputs = { ...row.extraInputs, claimPacketReclaimSettlement: derivedSettlement };
+        stamped = true;
         return undefined;
       });
+      if (stamped) signalTransactionCompleted();
       await syncClaimPacketSlotRecords({
         localTxId: txId,
-        claimPacketSlots: [single],
+        claimPacketSlots,
         targetStatus: 'reclaimed',
         recordedTxId
       });

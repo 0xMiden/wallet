@@ -1,5 +1,6 @@
-import { type IConsumeClaimPacketExtraInputs, type ITransaction, ITransactionStatus } from 'lib/miden/db/types';
+import { type ITransaction, ITransactionStatus } from 'lib/miden/db/types';
 import * as Repo from 'lib/miden/repo';
+import { reclaimSettlementOf } from 'lib/miden/transaction/claim-packet-settlement';
 
 import type { ClaimHistorySpentLookup } from './transport';
 import type { ClaimPacketNetwork, IClaimPacketRecord, IClaimPacketSlotRecord } from './types';
@@ -120,32 +121,17 @@ export async function reconcileStoredClaimPackets(): Promise<IClaimPacketRecord[
       nextSlots.some(slot => slot.status !== 'reclaimed' && (slot.status !== 'claimed' || slot.txId === undefined))
     ) {
       reclaimTxs ??= await Repo.transactions
-        .where({ type: 'consume' })
-        .filter(row => {
-          if (row.status !== ITransactionStatus.Completed) return false;
-          if (row.extraInputs?.claimPacketReclaimSettlement !== undefined) return true;
-          const reclaimSlots = row.extraInputs?.claimPacketReclaimSlots;
-          if (reclaimSlots?.length === 1 && reclaimSlots[0]?.isReclaim === true) return true;
-          return !reclaimSlots?.length && row.extraInputs?.claimPacketClaim?.isReclaim === true;
-        })
+        .where('[status+type]')
+        .equals([ITransactionStatus.Completed, 'consume'])
+        .filter(row => reclaimSettlementOf(row) !== undefined)
         .toArray();
       for (const tx of reclaimTxs) {
-        const settlement: IConsumeClaimPacketExtraInputs['claimPacketReclaimSettlement'] =
-          tx.extraInputs?.claimPacketReclaimSettlement;
+        const settlement = reclaimSettlementOf(tx);
+        if (!settlement || settlement.packId !== packet.packId) continue;
         const recordedTxId = tx.transactionId ?? tx.id;
         const claimedAt = tx.completedAt === undefined ? Date.now() : tx.completedAt * 1000;
-        if (settlement) {
-          if (settlement.packId !== packet.packId) continue;
-          for (const noteId of settlement.noteIds) {
-            reclaims.set(noteId.toLowerCase(), { txId: recordedTxId, claimedAt });
-          }
-          continue;
-        }
-        const singleSlot = tx.extraInputs?.claimPacketReclaimSlots?.length
-          ? tx.extraInputs.claimPacketReclaimSlots[0]
-          : tx.extraInputs?.claimPacketClaim;
-        if (singleSlot?.isReclaim === true && singleSlot.packId === packet.packId) {
-          reclaims.set(singleSlot.noteId.toLowerCase(), { txId: recordedTxId, claimedAt });
+        for (const noteId of settlement.noteIds) {
+          reclaims.set(noteId.toLowerCase(), { txId: recordedTxId, claimedAt });
         }
       }
     }
