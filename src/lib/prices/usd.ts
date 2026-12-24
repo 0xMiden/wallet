@@ -1,4 +1,4 @@
-import { fetchFromStorage, putToStorage } from 'lib/miden/front/storage';
+import { fetchFromStorage, inStorageTurn, putToStorage } from 'lib/miden/front/storage';
 import { getPriceSymbols } from 'lib/miden/swap/tokens';
 
 import type { TokenPrices } from './binance';
@@ -27,6 +27,11 @@ interface CachedUsdPrice {
 
 type UsdPriceCache = Record<string, CachedUsdPrice>;
 
+interface MergeResult {
+  cache: UsdPriceCache;
+  overrides: UsdPriceCache;
+}
+
 /** Accept fixed quotes, fixture quotes, existing feed assets, and assets from verified faucet mappings. */
 export const isCoveredSymbol = (symbol: string): boolean =>
   typeof KNOWN_SYMBOLS[symbol] === 'string' ||
@@ -48,43 +53,57 @@ const readCache = async (): Promise<UsdPriceCache> => {
   }
 };
 
-let cacheWrite: Promise<UsdPriceCache> = Promise.resolve({});
-
 // `requested` are symbols whose coverage the caller already decided, possibly for another network.
 const mergeIntoCache = (
   prices: TokenPrices,
   now: number,
-  requested: readonly string[] = []
-): Promise<UsdPriceCache> => {
-  const run = () => mergePrices(prices, now, requested);
-  cacheWrite = cacheWrite.then(run, run);
-  return cacheWrite;
-};
+  requested: readonly string[] = [],
+  startedAt: number = Date.now()
+): Promise<MergeResult> => inStorageTurn(PRICE_CACHE_STORAGE_KEY, () => mergePrices(prices, now, requested, startedAt));
 
-const mergePrices = async (prices: TokenPrices, now: number, requested: readonly string[]): Promise<UsdPriceCache> => {
+const mergePrices = async (
+  prices: TokenPrices,
+  now: number,
+  requested: readonly string[],
+  startedAt: number
+): Promise<MergeResult> => {
   const cache = await readCache();
+  // Compute the future-clock boundary inside the lock after reading storage, using whole-second
+  // ticks so sub-second boundary crossings and lock waits never regress a newer concurrent write.
+  const writeNow = now + Math.max(0, Math.floor(Date.now() / 1000) - Math.floor(startedAt / 1000));
+  const overrides: UsdPriceCache = {};
   for (const [symbol, info] of Object.entries(prices)) {
     // Only an exchange quote may value a spend: a basket's value or a nominal rate is for display.
     if (info.kind !== 'market') continue;
     if (!requested.includes(symbol) && !isCoveredSymbol(symbol)) continue;
     const priceMicro = toPriceMicro(info.price);
     if (priceMicro === undefined) continue;
-    cache[symbol] = { priceMicro: priceMicro.toString(), fetchedAt: now };
+    // Queued history reads can finish after the ticker. Keep its original age, and
+    // never move the backend's valuation time forward while a cold fetch runs.
+    const observed = info.observedAt === undefined ? now : Math.floor(info.observedAt / 1000);
+    if (!Number.isSafeInteger(observed) || observed < 0 || (requested.length === 0 && observed > now)) continue;
+    const fetchedAt = Math.min(now, observed);
+    const previous = cacheEntry(cache, symbol);
+    if (previous && previous.fetchedAt <= writeNow && previous.fetchedAt > fetchedAt) {
+      // Preserve a valid write that landed while this fetch awaited, while still letting
+      // the caller evaluate the fetched quote at its original `now` snapshot.
+      if (previous.fetchedAt > now) overrides[symbol] = { priceMicro: priceMicro.toString(), fetchedAt };
+      continue;
+    }
+    cache[symbol] = { priceMicro: priceMicro.toString(), fetchedAt };
   }
   try {
     await putToStorage(PRICE_CACHE_STORAGE_KEY, cache);
   } catch {
     // A cache that cannot be written is a slower next read, never a wrong verdict.
   }
-  return cache;
+  return { cache, overrides };
 };
 
 /** Write-through used by the foreground provider so the backend rarely has to fetch. */
-export const writeUsdPriceCache = async (
-  prices: TokenPrices,
-  now: number = Math.floor(Date.now() / 1000)
-): Promise<void> => {
-  await mergeIntoCache(prices, now);
+export const writeUsdPriceCache = async (prices: TokenPrices, now?: number): Promise<void> => {
+  const startedAt = Date.now();
+  await mergeIntoCache(prices, now ?? Math.floor(startedAt / 1000), [], startedAt);
 };
 
 const cacheEntry = (cache: UsdPriceCache, symbol: string): { priceMicro: bigint; fetchedAt: number } | undefined => {
@@ -112,17 +131,18 @@ export const readCachedUsdPrice = async (
 ): Promise<{ priceMicro: bigint; fetchedAt: number } | undefined> => cacheEntry(await readCache(), symbol);
 
 // A symbol in flight shares its request with every caller. Cache writes run in order across requests.
-const inFlightRefresh = new Map<string, Promise<UsdPriceCache>>();
+const inFlightRefresh = new Map<string, Promise<MergeResult>>();
 
 /** One request for the symbols not already in flight; resolves to the caches that hold `symbols`. */
-const refresh = (now: number, symbols: readonly string[]): Promise<UsdPriceCache[]> => {
+const refresh = (now: number, symbols: readonly string[], startedAt: number): Promise<MergeResult[]> => {
   const missing = [...new Set(symbols)].filter(symbol => !inFlightRefresh.has(symbol));
   if (missing.length > 0) {
-    const pending = (async () => {
+    const pending = (async (): Promise<MergeResult> => {
       try {
-        return await mergeIntoCache(await fetchTokenPrices(missing), now, missing);
+        const fetched = await fetchTokenPrices(missing);
+        return await mergeIntoCache(fetched, now, missing, startedAt);
       } catch {
-        return await readCache();
+        return { cache: await readCache(), overrides: {} };
       } finally {
         for (const symbol of missing) inFlightRefresh.delete(symbol);
       }
@@ -132,27 +152,37 @@ const refresh = (now: number, symbols: readonly string[]): Promise<UsdPriceCache
   return Promise.all(new Set(symbols.flatMap(symbol => inFlightRefresh.get(symbol) ?? [])));
 };
 
-const refreshedPriceMicro = (caches: readonly UsdPriceCache[], symbol: string, now: number): bigint | undefined => {
-  for (const cache of caches) {
-    const price = cachedPriceMicro(cache, symbol, now);
+const refreshedPriceMicro = (results: readonly MergeResult[], symbol: string, now: number): bigint | undefined => {
+  for (const result of results) {
+    const price = cachedPriceMicro(result.cache, symbol, now) ?? cachedPriceMicro(result.overrides, symbol, now);
     if (price !== undefined) return price;
   }
   return undefined;
 };
 
-/** Refresh one valuation's cold symbols in a single feed request, so pricing several assets waits once. */
-export const prefetchUsdPrices = async (
-  symbols: readonly string[],
-  now: number = Math.floor(Date.now() / 1000)
-): Promise<void> => {
+/** Refresh one valuation's cold symbols in a single feed request, returning resolved prices at `now`. */
+export const prefetchUsdPrices = async (symbols: readonly string[], now?: number): Promise<Map<string, bigint>> => {
+  const startedAt = Date.now();
+  const effectiveNow = now ?? Math.floor(startedAt / 1000);
   const cache = await readCache();
-  const cold = symbols.filter(
-    symbol =>
-      fixedQuote(symbol) === undefined &&
-      !isE2eFixtureSymbol(symbol) &&
-      cachedPriceMicro(cache, symbol, now) === undefined
-  );
-  if (cold.length > 0) await refresh(now, cold);
+  const resolved = new Map<string, bigint>();
+  const cold = symbols.filter(symbol => {
+    if (fixedQuote(symbol) !== undefined || isE2eFixtureSymbol(symbol)) return false;
+    const cached = cachedPriceMicro(cache, symbol, effectiveNow);
+    if (cached !== undefined) {
+      resolved.set(symbol, cached);
+      return false;
+    }
+    return true;
+  });
+  if (cold.length > 0) {
+    const results = await refresh(effectiveNow, cold, startedAt);
+    for (const symbol of cold) {
+      const price = refreshedPriceMicro(results, symbol, effectiveNow);
+      if (price !== undefined) resolved.set(symbol, price);
+    }
+  }
+  return resolved;
 };
 
 /**
@@ -163,20 +193,18 @@ export const prefetchUsdPrices = async (
  * tell "nobody prices this asset" from "the price is missing right now", and those two cases have
  * opposite consequences.
  */
-export const getPriceMicro = async (
-  symbol: string,
-  now: number = Math.floor(Date.now() / 1000)
-): Promise<bigint | undefined> => {
+export const getPriceMicro = async (symbol: string, now?: number): Promise<bigint | undefined> => {
+  const startedAt = Date.now();
+  const effectiveNow = now ?? Math.floor(startedAt / 1000);
   const fixed = fixedQuote(symbol);
   if (fixed !== undefined) return toPriceMicro(fixed.price);
   if (isE2eFixtureSymbol(symbol)) return USD_SCALE;
-  const cached = cachedPriceMicro(await readCache(), symbol, now);
+  const cached = cachedPriceMicro(await readCache(), symbol, effectiveNow);
   if (cached !== undefined) return cached;
-  return refreshedPriceMicro(await refresh(now, [symbol]), symbol, now);
+  return refreshedPriceMicro(await refresh(effectiveNow, [symbol], startedAt), symbol, effectiveNow);
 };
 
 /** Test seam: the single-flight handle is module state and would leak between cases. */
 export const __resetUsdPriceCacheForTests = (): void => {
   inFlightRefresh.clear();
-  cacheWrite = Promise.resolve({});
 };

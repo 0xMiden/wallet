@@ -1,12 +1,10 @@
 import type { KlinePoint, KlineSeries, Timeframe, TokenPriceInfo, TokenPrices } from './binance';
 import { binanceSource } from './binance-source';
+import { fixedQuote } from './fixed';
 import { krakenSource } from './kraken-source';
 import type { PriceProvider, PriceSource } from './source';
 
-/**
- * The feed's sources in order of priority. A source is asked only about a symbol every earlier source has ruled out,
- * and an earlier quote wins over a later one. Adding an exchange is one file and one entry here.
- */
+/** Sources in priority order. The first usable quote for each asset wins. */
 const SOURCES: readonly PriceSource[] = [binanceSource, krakenSource];
 
 const MARKETS = SOURCES.filter(source => source.kind === 'market');
@@ -28,25 +26,20 @@ export function usdMarketPending(symbol: string | undefined): boolean {
   return !MARKETS.filter(source => source.serves(symbol)).every(source => ruledOut(source, symbol));
 }
 
-/** Ask each source in turn, then stamp every quote with one retrieval time. */
+/** Ask each source for the markets still missing a quote, including after a transient failure. */
 export async function fetchTokenPrices(symbols: readonly string[] = []): Promise<TokenPrices> {
   const prices = new Map<string, TokenPriceInfo>();
-  const open = [...new Set(symbols)];
-  const asked: PriceSource[] = [];
+  const open = [...new Set(symbols)].filter(symbol => !fixedQuote(symbol));
   for (const source of SOURCES) {
-    // PYUSD has a Kraken USD market but no Binance USDT or USDC market.
-    // Use this fallback only when every earlier market is absent, not when a request fails.
-    const candidates = open.filter(
-      symbol => source.serves(symbol) && !prices.has(symbol) && asked.every(earlier => ruledOut(earlier, symbol))
-    );
+    const candidates = open.filter(symbol => !prices.has(symbol) && source.serves(symbol));
     await source.resolve(candidates);
-    for (const [symbol, quote] of Object.entries(await source.fetchQuotes(candidates))) {
-      if (!prices.has(symbol)) prices.set(symbol, { ...quote, provider: source.id });
+    const quotes = await source.fetchQuotes(candidates);
+    const observedAt = Date.now();
+    for (const [symbol, quote] of Object.entries(quotes)) {
+      if (!prices.has(symbol)) prices.set(symbol, { observedAt, ...quote, provider: source.id });
     }
-    asked.push(source);
   }
-  const observedAt = Date.now();
-  return Object.fromEntries([...prices].map(([symbol, quote]) => [symbol, { ...quote, observedAt }]));
+  return Object.fromEntries(prices);
 }
 
 /** Read history from the quoted exchange, or use the ordered market lookup when no quote identifies it. */

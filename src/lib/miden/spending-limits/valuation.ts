@@ -235,7 +235,7 @@ export const resolveSpendsUsd = async (spends: readonly IConsumedAssetTotal[], n
     }
     priced.push({ ...asset, priceSymbol: asset.priceSymbol, label: spend.faucetId, amount: spend.amount });
   }
-  await prefetchUsdPrices([...new Set(priced.map(entry => entry.priceSymbol))], now);
+  const prefetched = await prefetchUsdPrices([...new Set(priced.map(entry => entry.priceSymbol))], now);
   let total = 0n;
   for (const entry of priced) {
     if (entry.nativeId !== undefined) {
@@ -251,7 +251,9 @@ export const resolveSpendsUsd = async (spends: readonly IConsumedAssetTotal[], n
     }
     const allowsUnlistedZero = fixedQuote(entry.priceSymbol) === undefined && !isE2eFixtureSymbol(entry.priceSymbol);
     const noUsdMarket = allowsUnlistedZero && hasNoUsdMarket(entry.priceSymbol);
-    const priceMicro = noUsdMarket ? undefined : await getPriceMicro(entry.priceSymbol, now);
+    const priceMicro = noUsdMarket
+      ? undefined
+      : (prefetched?.get(entry.priceSymbol) ?? (await getPriceMicro(entry.priceSymbol, now)));
     if (priceMicro === undefined) {
       // A verified symbol that neither market lists has no price, like a faucet the wallet does not price.
       if (noUsdMarket) continue;
