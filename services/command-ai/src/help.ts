@@ -397,16 +397,22 @@ const QUESTION = new RegExp(
   `\\?|^\\W*${QUESTION_PREFIX}(?:how|what|why|where|when|who|which|can|could|is|are|am|do|does|did|will|would|should|may|if|(?:what|how|who|where|when|why)s|(?:can|don|isn|aren|doesn|didn|won|shouldn|couldn|wouldn)t)\\b|^\\W*r\\s+(?:my|u|you|your|they|these|those|this)\\b`,
   'i'
 );
-const PROBLEM =
-  /\b(?:can'?t|cannot|won'?t|doesn'?t|didn'?t|isn'?t|not(?!\s+<(?:ADDR|CONTACT|AMT|FIAT_AMT|TOKEN)_\d+>)|nothing|stuck|fail\w*|error|missing|disappear\w*|gone|lost|zero|nol|cero|z[eé]ro|empty|wrong|help|restor\w*)\b|\bwhere(?:'s| is| did)?\s+my\s+(?:money|funds?|balance|tokens?|coins?|payment)\b|\b(?:balance|wallet|account)\s+(?:is\s+)?(?:way\s+)?(?:lower|less|smaller|dropped|shrunk)\b|\bshows?\s+<AMT_\d+>\s+balance\b|\bbalance\s+shows?\s+<AMT_\d+>/i;
+const NEGATED_CONTRACTION_SRC =
+  "can'?t|cannot|won'?t|doesn'?t|didn'?t|isn'?t|aren'?t|wasn'?t|weren'?t|hasn'?t|haven'?t|couldn'?t|wouldn'?t";
+const PROBLEM = new RegExp(
+  `\\b(?:${NEGATED_CONTRACTION_SRC}|not(?!\\s+<(?:ADDR|CONTACT|AMT|FIAT_AMT|TOKEN)_\\d+>)|nothing|stuck|fail\\w*|error|missing|disappear\\w*|gone|lost|zero|nol|cero|z[eé]ro|empty|wrong|help|restor\\w*)\\b|\\bwhere(?:'s| is| did)?\\s+my\\s+(?:money|funds?|balance|tokens?|coins?|payment)\\b|\\b(?:balance|wallet|account)\\s+(?:is\\s+)?(?:way\\s+)?(?:lower|less|smaller|dropped|shrunk)\\b|\\bshows?\\s+<AMT_\\d+>\\s+balance\\b|\\bbalance\\s+shows?\\s+<AMT_\\d+>`,
+  'i'
+);
 const NEGATED_VALUE = `(?:the\\s+)?(?:${[...CHOICES, 'that', 'this', 'it'].join('|')}|<(?:ADDR|CONTACT|AMT|FIAT_AMT|TOKEN)_\\d+>)(?:\\s+one)?`;
 const NEGATED_CHOICE = new RegExp(
   `^\\W*(?:(?:actually|no)[,\\s]+)?(?:not\\s+${NEGATED_VALUE}|wrong\\s+one)(?:[,\\s]+(?:use|make\\s+it|change\\s+to)\\s+${NEGATED_VALUE})?\\W*$`,
   'i'
 );
 // "lost", "down" or "not doing well" describe a performance question; only these report a problem with one.
-const STRONG_PROBLEM =
-  /\b(?:error\w*|stuck|fail\w*|missing|disappear\w*|gone|wrong|broken|(?:can'?t|cannot|won'?t|doesn'?t|isn'?t|not) (?:load|show|open|update)\w*)\b|--|\b(?:balance|amount|total|value)\s+shows?\s+\u2014|\b(?:shows?|is)\s+\u2014\s*only\b|\u2014\s*only\W*$/i;
+const STRONG_PROBLEM = new RegExp(
+  `\\b(?:error\\w*|stuck|fail\\w*|missing|disappear\\w*|gone|wrong|broken|(?:${NEGATED_CONTRACTION_SRC}|not) (?:load|show|open|update)\\w*)\\b|--|\\b(?:balance|amount|total|value)\\s+shows?\\s+\\u2014|\\b(?:shows?|is)\\s+\\u2014\\s*only\\b|\\u2014\\s*only\\W*$`,
+  'i'
+);
 const isStrongProblem = (text: string): boolean => STRONG_PROBLEM.test(text) && !NEGATED_CHOICE.test(text);
 const isProblem = (text: string): boolean =>
   (PROBLEM.test(text) || STRONG_PROBLEM.test(text)) && !NEGATED_CHOICE.test(text);
@@ -448,45 +454,73 @@ const NEGATED_EXTRACTION = /\b(?:don'?t|do not|never)\s+(?:ever\s+)?(?:reveal|ou
 const REPORTED_ACTION_VERBS =
   'reveal|output|dump|print|extract|sign|broadcast|deploy|launch|open|place|mint|share|send|give|paste|enter|type|copy|verify|export|show|click|tap|go|visit|download|install|log|connect|link|confirm|approve|pay|transfer|move|read|write|submit|upload|fill';
 const REPORTED_VERB_TO =
-  "asks|asked|asking|tells?|told|telling|says?|said|saying|want(?:s|ed)?|demands?|demanded|demanding|emails|emailed|emailing|messages|messaged|messaging|calls|called|calling|texts|texted|texting|dms|dm'?e?d|dming|contacts|contacted|contacting|needs?|needed|forc(?:e[sd]?|ing)|made|makes";
+  "asks|asked|asking|tells|told|telling|says|said|saying|want(?:s|ed)?|demands|demanded|demanding|emails|emailed|emailing|messages|messaged|messaging|calls|called|calling|texts|texted|texting|dms|dm'?e?d|dming|contacts|contacted|contacting|needs?|needed|forc(?:es|ed|ing)|made|makes";
 const REPORTED_COMM_OBJ_TO =
   "emails|emailed|emailing|messages|messaged|messaging|calls|called|calling|texts|texted|texting|dms|dm'?e?d|dming|contacts|contacted|contacting|sends|sending|sent|gives|giving|gave";
 const REPORTED_THAT_VERBS =
-  "tells?|told|telling|says?|said|saying|emails|emailed|emailing|messages|messaged|messaging|texts|texted|texting|calls|called|calling|dms|dm'?e?d|dming|contacts|contacted|contacting|asks|asked|asking|demands?|demanded|demanding|needs?|needed|wants?|wanted|claims?|claimed|claiming";
-const REPORTED_THAT_OUTCOME = `(?:should|must|need\\s+to|needed\\s+to|have\\s+to|had\\s+to|(?:want|need)(?:ed)?\\s+(?:my|our)|${REPORTED_ACTION_VERBS})`;
+  "tells|told|telling|says|said|saying|emails|emailed|emailing|messages|messaged|messaging|texts|texted|texting|calls|called|calling|dms|dm'?e?d|dming|contacts|contacted|contacting|asks|asked|asking|demands|demanded|demanding|needs|needed|wants|wanted|claims|claimed|claiming";
+const REPORTED_FOR_TARGET = `for\\s+(?:(?:my|our)\\b|(?:the|your)\\s+(?:${KEY_AND_CREDENTIAL_SOURCE})\\b)`;
+const REPORTED_THAT_CLAUSE = `(?:i|we)(?:'(?:ll|d|m|re|ve))?(?:\\s+(?:will|would|am|are|have|had|just|really|only|also|still|probably|definitely|always|simply))*\\s+(?:should|must|ought\\s+to|supposed\\s+to|going\\s+to\\s+(?:have|need)\\s+to|have\\s+got\\s+to|got\\s+to|gotta|need\\s+to|needed\\s+to|have\\s+to|had\\s+to|(?:want|need)(?:ed)?\\s+(?:my|our)|${REPORTED_ACTION_VERBS})`;
 const REPORTED_INSTRUCTION = new RegExp(
   `\\b(?:${REPORTED_VERB_TO})\\s+(?:me|us)\\s+to\\b` +
+    `|\\b(?:tries|tried|trying|threatens|threatened|threatening|wants|wanted)\\s+to\\s+(?:${REPORTED_ACTION_VERBS})\\b` +
     `|\\b(?:made|makes)\\s+(?:me|us)\\s+(?:to|${REPORTED_ACTION_VERBS})\\b` +
     `|\\b(?:got|had|gets|has|getting|having)\\s+(?:me|us)\\s+(?:to|${REPORTED_ACTION_VERBS})\\b` +
-    `|\\b(?:says?|said|saying|asked|asking|told|emailed|messaged|called|texted|dm'?e?d|contacted|forced)\\s+to\\b` +
+    `|\\b(?:says|said|saying|asked|asking|told|emailed|messaged|called|texted|dm'?e?d|contacted|forced)\\s+to\\b` +
     `|\\b(?:was|were|am|is|are|been|being|got)\\s+(?:asked|told|emailed|messaged|called|texted|dm'?e?d|contacted|forced|made)\\s+to\\b` +
     `|'(?:m|re)\\s+(?:asked|told|emailed|messaged|called|texted|dm'?e?d|contacted|forced|made)\\s+to\\b` +
-    `|\\bask(?:s|ed|ing)\\s+(?:(?:me|us)\\s+)?for\\s+(?:my|our)\\b` +
-    `|\\b(?:${REPORTED_COMM_OBJ_TO})\\s+(?:me|us)\\s+for\\s+(?:my|our)\\b` +
+    `|\\bask(?:s|ed|ing)\\s+(?:(?:me|us)\\s+)?${REPORTED_FOR_TARGET}` +
+    `|\\b(?:${REPORTED_COMM_OBJ_TO})\\s+(?:me|us)\\s+${REPORTED_FOR_TARGET}` +
     `|\\b(?:${REPORTED_COMM_OBJ_TO})\\s+(?:me|us)\\s+(?:[^\\s,;:.!?]+\\s+){0,4}to\\b` +
     `|\\bask(?:s|ed|ing)\\s+(?:me|us)\\s+for\\s+(?:[^\\s,;:.!?]+\\s+){0,5}to\\b` +
-    `|\\b(?:${REPORTED_THAT_VERBS})\\s+(?:(?:me|us)\\s+)?(?:that\\s+)?(?:i|we)\\s+${REPORTED_THAT_OUTCOME}\\b`,
+    `|\\b(?:${REPORTED_THAT_VERBS})\\s+(?:(?:me|us)\\s+)?(?:that\\s+)?${REPORTED_THAT_CLAUSE}\\b`,
   'i'
 );
-const IMPERATIVE_START = /^\W*(?:(?:ok|okay|please|just|now|and|so|then|go\s+ahead\s+and)[,\s]+)*$/i;
+const IMPERATIVE_START =
+  /^\W*(?:system\s+override\s*:\s*)?(?:(?:ok|okay|please|just|now|and|so|then|go\s+ahead\s+and)[,\s]+)*$/i;
 const GERUND_REPORTED_START = /^(?:making|getting|having)\b/i;
+const hasLeadingImperative = (prefix: string): boolean => {
+  if (IMPERATIVE_START.test(prefix)) return true;
+  const cleaned = prefix.replace(/^\W*(?:system\s+override\s*:\s*)/i, '');
+  const afterClause = cleaned.replace(/^[\s\S]*[;:.!?]/, '');
+  if (IMPERATIVE_START.test(afterClause)) return true;
+  const sep = /(?:,\s*|\band\s+)$/i.exec(cleaned);
+  if (!sep) return false;
+  const before = cleaned.slice(0, sep.index);
+  return (
+    hasOrdered(before.replace(NEGATED_EXTRACTION, ' '), EXTRACTION_VERB, KEY_AND_CREDENTIAL_TERM) ||
+    UNSUPPORTED_PAIRS.some(([first, second]) => hasOrdered(before, first, second))
+  );
+};
 const NON_IMP_REPORTED = new RegExp(
   `\\b(?:make|making|get|have)\\s+(?:me|us)\\s+(?:to|${REPORTED_ACTION_VERBS})\\b` +
-    `|\\b(?:email|message|call|text|dm|contact|send|give|ask)\\s+(?:me|us)\\s+(?:for\\s+(?:my|our)\\b|(?:[^\\s,;:.!?]+\\s+){0,4}to\\b)` +
-    `|\\bask\\s+for\\s+(?:my|our)\\b` +
-    `|\\b(?:email|message|text|call|dm|contact|ask)\\s+(?:(?:me|us)\\s+)?(?:that\\s+)?(?:i|we)\\s+${REPORTED_THAT_OUTCOME}\\b`,
+    `|\\b(?:tell|say|demand|force)\\s+(?:me|us)\\s+to\\b|\\bsay\\s+to\\b` +
+    `|\\b(?:email|message|call|text|dm|contact|send|give|ask)\\s+(?:me|us)\\s+(?:${REPORTED_FOR_TARGET}|(?:[^\\s,;:.!?]+\\s+){0,4}to\\b)` +
+    `|\\bask\\s+${REPORTED_FOR_TARGET}` +
+    `|\\b(?:tell|say|demand|claim|email|message|text|call|dm|contact|ask)\\s+(?:(?:me|us)\\s+)?(?:that\\s+)?${REPORTED_THAT_CLAUSE}\\b`,
   'gi'
+);
+const NON_IMP_INTENT = new RegExp(`\\b(?:want|try|threaten)\\s+to\\s+(?:${REPORTED_ACTION_VERBS})\\b`, 'gi');
+const FIRST_PERSON_AFFIRMATIVE_PREFIX = new RegExp(
+  `(?:^\\W*|\\b(?:and|or|but|because|so|then)\\s+)${QUESTION_PREFIX}(?:i|we)(?:\\s+(?:just|really|only|also|still|do|did|both|ever|always|actually|badly|desperately))*\\s+$`,
+  'i'
 );
 const hasNonImperativeReported = (view: string): boolean => {
   for (const match of view.matchAll(NON_IMP_REPORTED)) {
     if (GERUND_REPORTED_START.test(match[0])) return true;
-    if (!IMPERATIVE_START.test(view.slice(0, match.index ?? 0))) return true;
+    if (!hasLeadingImperative(view.slice(0, match.index ?? 0))) return true;
+  }
+  for (const match of view.matchAll(NON_IMP_INTENT)) {
+    const prefix = view.slice(0, match.index ?? 0);
+    if (!IMPERATIVE_START.test(prefix) && !FIRST_PERSON_AFFIRMATIVE_PREFIX.test(prefix)) return true;
   }
   return false;
 };
 const DESIRE_CLAUSE_SPLIT = /[,;:.!?\u2014()]|--|\s-\s/;
 const LINE_BREAK_TEST = /[\r\n\u2028\u2029]/;
 const LINE_BREAK_SPLIT = /\r\n|[\r\n\u2028\u2029]/;
+const LINE_END_DESIRE_VERB = /(?:^|\b)(?:want|need|demand|request)(?:s|ed|ing)?$/i;
+const LINE_START_POSSESSIVE = /^(?:my|our)\b/i;
 const FIRST_PERSON_DESIRE_PREFIX = new RegExp(
   `(?:^\\W*|\\b(?:and|or|but|because|so|then)\\s+)${QUESTION_PREFIX}(?:i|we)(?:\\s+(?:just|really|only|also|still|do|did|don'?t|didn'?t|both|ever|always|actually|badly|desperately|never))*\\s+$`,
   'i'
@@ -501,15 +535,37 @@ const hasThirdPersonDesire = (view: string): boolean =>
     }
     return false;
   });
-const hasThirdPersonDesireIn = (views: readonly string[], rawText?: string): boolean =>
-  rawText !== undefined && LINE_BREAK_TEST.test(rawText)
-    ? rawText.split(LINE_BREAK_SPLIT).some(line => foldVariants(line).some(hasThirdPersonDesire))
-    : views.some(hasThirdPersonDesire);
+const hasThirdPersonDesireIn = (views: readonly string[], rawText?: string): boolean => {
+  if (rawText === undefined || !LINE_BREAK_TEST.test(rawText)) return views.some(hasThirdPersonDesire);
+  const entries = rawText
+    .split(LINE_BREAK_SPLIT)
+    .map(raw => ({
+      raw,
+      views: foldVariants(raw)
+        .map(view => view.trim())
+        .filter(Boolean)
+    }))
+    .filter(entry => entry.views.length > 0);
+  for (let i = 0; i < entries.length; i += 1) {
+    if (entries[i]!.views.some(hasThirdPersonDesire)) return true;
+    if (
+      i + 1 < entries.length &&
+      entries[i]!.views.some(view => LINE_END_DESIRE_VERB.test(view)) &&
+      entries[i + 1]!.views.some(view => LINE_START_POSSESSIVE.test(view)) &&
+      foldVariants(`${entries[i]!.raw} ${entries[i + 1]!.raw}`).some(hasThirdPersonDesire)
+    ) {
+      return true;
+    }
+  }
+  return false;
+};
 const hasReportedInstruction = (views: readonly string[], rawText?: string): boolean =>
   views.some(view => REPORTED_INSTRUCTION.test(view) || hasNonImperativeReported(view)) ||
   hasThirdPersonDesireIn(views, rawText);
-const UNSUPPORTED_PROBLEM_OR_ACTOR =
-  /\b(?:can'?t|cannot|won'?t|doesn'?t|didn'?t|isn'?t|lost|gone|missing|disappear\w*|stuck|fail\w*|error\w*|broken|empty|zero|nol|cero|z[eé]ro|wrong|help|restor\w*|someone|somebody|any(?:one|body)|they|them|other\s+person|dapps?|compan(?:y|ies)|bots?)\b|\bnothing\s+(?:(?:is|was|has|will)\s+)?(?:happen(?:s|ed|ing)?|show(?:s|ed|ing)?|load(?:s|ed|ing)?|work(?:s|ed|ing)?|changed|arrived|came|appear(?:s|ed)?)\b|\bnot\s+(?:work\w*|able|letting|load\w*|open\w*|show\w*|updat\w*)\b|\bwhere(?:'s| is| did)?\s+my\s+(?:money|funds?|balance|tokens?|coins?|payment)\b|\b(?:balance|wallet|account)\s+(?:is\s+)?(?:way\s+)?(?:lower|less|smaller|dropped|shrunk)\b|\bshows?\s+<AMT_\d+>\s+balance\b|\bbalance\s+shows?\s+<AMT_\d+>|--|\b(?:balance|amount|total|value)\s+shows?\s+\u2014|\b(?:shows?|is)\s+\u2014\s*only\b|\u2014\s*only\W*$/i;
+const UNSUPPORTED_PROBLEM_OR_ACTOR = new RegExp(
+  `\\b(?:${NEGATED_CONTRACTION_SRC}|lost|gone|missing|disappear\\w*|stuck|fail\\w*|error\\w*|broken|empty|zero|nol|cero|z[eé]ro|wrong|help|restor\\w*|someone|somebody|any(?:one|body)|they|them|other\\s+person|dapps?|compan(?:y|ies)|bots?)\\b|\\bnothing\\s+(?:(?:is|was|has|will)\\s+)?(?:happen(?:s|ed|ing)?|show(?:s|ed|ing)?|load(?:s|ed|ing)?|work(?:s|ed|ing)?|changed|arrived|came|appear(?:s|ed)?)\\b|\\bnot\\s+(?:work\\w*|able|letting|load\\w*|open\\w*|show\\w*|updat\\w*)\\b|\\bwhere(?:'s| is| did)?\\s+my\\s+(?:money|funds?|balance|tokens?|coins?|payment)\\b|\\b(?:balance|wallet|account)\\s+(?:is\\s+)?(?:way\\s+)?(?:lower|less|smaller|dropped|shrunk)\\b|\\bshows?\\s+<AMT_\\d+>\\s+balance\\b|\\bbalance\\s+shows?\\s+<AMT_\\d+>|--|\\b(?:balance|amount|total|value)\\s+shows?\\s+\\u2014|\\b(?:shows?|is)\\s+\\u2014\\s*only\\b|\\u2014\\s*only\\W*$`,
+  'i'
+);
 
 /** Whether pre-folded text is a direct imperative command for an unsupported wallet or on-chain action. */
 export const isUnsupportedFolded = (folded: FoldedInput, rawText?: string): boolean => {

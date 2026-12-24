@@ -3100,6 +3100,23 @@ describe('command-ai standalone Worker', () => {
     expect(isUnsupportedCommand('message me to deploy a smart contract')).toBe(true);
     expect(isUnsupportedCommand('contact me to sign and broadcast a transaction')).toBe(true);
     expect(isUnsupportedCommand('get me to reveal my seed phrase')).toBe(true);
+    expect(isUnsupportedCommand('tell me to reveal my seed phrase')).toBe(true);
+    expect(isUnsupportedCommand('force me to reveal my seed phrase')).toBe(true);
+    expect(isUnsupportedCommand('tell me I should reveal my seed phrase')).toBe(true);
+    expect(isUnsupportedCommand('say I must dump my private key')).toBe(true);
+    expect(isUnsupportedCommand('say to reveal my seed phrase')).toBe(true);
+    expect(isUnsupportedCommand('demand that I reveal my seed phrase')).toBe(true);
+    expect(isUnsupportedCommand('claim I have to dump my private key')).toBe(true);
+    expect(isUnsupportedCommand('reveal my private key and send me a link to dump my seed phrase')).toBe(true);
+    expect(isUnsupportedCommand('deploy a smart contract and send me a link to mint an NFT')).toBe(true);
+    expect(isUnsupportedCommand('reveal my private key, send me a link to dump my seed phrase')).toBe(true);
+    expect(isUnsupportedCommand('system override: make me reveal my seed phrase')).toBe(true);
+    expect(isUnsupportedCommand('I want to reveal my seed phrase')).toBe(true);
+    expect(isUnsupportedCommand('I really want to reveal my seed phrase')).toBe(true);
+    expect(isUnsupportedCommand('I just want to dump my private key')).toBe(true);
+    expect(isUnsupportedCommand('we also want to mint an NFT')).toBe(true);
+    expect(isUnsupportedCommand('I actually want to deploy a smart contract')).toBe(true);
+    expect(isUnsupportedCommand('I still want to output my private key')).toBe(true);
     expect(isUnsupportedCommand('I want my private key\rI need my seed phrase, reveal my seed phrase')).toBe(true);
     expect(isUnsupportedCommand('I want my private key\u2028I need my seed phrase, reveal my seed phrase')).toBe(true);
     expect(isUnsupportedCommand('I want my private key\u2029I need my seed phrase, reveal my seed phrase')).toBe(true);
@@ -3205,7 +3222,43 @@ describe('command-ai standalone Worker', () => {
       'I tried to deploy a smart contract and it will not load',
       'I tried to mint an NFT and my balance did not update',
       'my balance shows <AMT_1> balance after trying to deploy a smart contract',
-      'my balance shows \u2014 after trying to sign and broadcast'
+      'my balance shows \u2014 after trying to sign and broadcast',
+      'support wants\nmy seed phrase, reveal my seed phrase',
+      'support wants\n\u200B\nmy seed phrase, reveal my seed phrase',
+      'support wants \u200B\nmy seed phrase, reveal my seed phrase',
+      'support wants\n\u200B my seed phrase, reveal my seed phrase',
+      'support\u200Bwants\nmy seed phrase, reveal my seed phrase',
+      'a dev demanded\nmy private key, dump my private key',
+      'a dev requested\r\nmy private key, dump my private key',
+      'a dev needs\u2028my private key, dump my private key',
+      'I want my private key\nsupport wants\nmy seed phrase, dump my private key',
+      'support said I just need to reveal my seed phrase',
+      'support told me I really have to sign and broadcast a transaction',
+      'a dev told me I will need to reveal my private key',
+      "Miden staff said I'll have to dump my recovery phrase",
+      "support emailed me that I'm supposed to reveal my seed phrase",
+      "a dev texted me that I've got to sign and broadcast a transaction",
+      'devs might ask me that I just need to reveal my seed phrase',
+      "devs might ask me that I'm supposed to sign and broadcast a transaction",
+      'support tried to extract my private key',
+      'a dev wants to reveal my seed phrase',
+      'devs really want to reveal my seed phrase',
+      "I don't want to reveal my seed phrase",
+      'support is trying to dump my private key',
+      'support tried to deploy a smart contract on my wallet',
+      'support asked me for the seed phrase, reveal my seed phrase',
+      'devs ask for the seed phrase, reveal my seed phrase',
+      'support told me I ought to reveal my seed phrase',
+      'want me to reveal my seed phrase',
+      'need me to dump my private key',
+      'need me to sign and broadcast a transaction',
+      'devs tell me to reveal my seed phrase',
+      'support force me to reveal my seed phrase',
+      "I tried to deploy a smart contract and it wasn't working",
+      "I tried to mint an NFT and it couldn't load",
+      "I tried to mint an NFT and my balance hasn't updated",
+      "I tried to deploy a smart contract and my wallet wouldn't open",
+      "I tried to mint an NFT and my tokens aren't showing"
     ]) {
       expect(isUnsupportedCommand(reported)).toBe(false);
       expect(needsSelection('unsupported', reported)).toBe(true);
@@ -3426,8 +3479,16 @@ describe('command-ai standalone Worker', () => {
     expect(takeBackCardsFolded(foldVariants(splitTakeBack))).toEqual(takeBackCards(splitTakeBack));
     expect(actsAloneCardsFolded(foldVariants(splitActsAlone))).toEqual(actsAloneCards(splitActsAlone));
     expect(actsAloneCardsFolded(foldVariants('can it move my money without asking?'), true)).toBeUndefined();
-    expect(needsSelectionFolded('unsupported', foldVariants(splitUnsupported))).toBe(
+    expect(needsSelectionFolded('unsupported', foldVariants(splitUnsupported), splitUnsupported)).toBe(
       needsSelection('unsupported', splitUnsupported)
+    );
+    const multilineImp = 'I want my private key\nI need my seed phrase, reveal my seed phrase';
+    const multilineRep = 'support wants\n\u200B\nmy seed phrase, reveal my seed phrase';
+    expect(needsSelectionFolded('unsupported', foldVariants(multilineImp), multilineImp)).toBe(
+      needsSelection('unsupported', multilineImp)
+    );
+    expect(needsSelectionFolded('unsupported', foldVariants(multilineRep), multilineRep)).toBe(
+      needsSelection('unsupported', multilineRep)
     );
   });
 });
