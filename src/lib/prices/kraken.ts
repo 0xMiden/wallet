@@ -1,11 +1,14 @@
 import axios from 'axios';
 import PQueue from 'p-queue';
 
+import { monotonicNowMs } from 'lib/miden/sync-backoff';
+
 import type { KlinePoint, MarketQuote, Timeframe } from './binance';
 
 const KRAKEN_API_BASE = 'https://api.kraken.com/0/public';
 const REQUEST_TIMEOUT = 10_000;
 const RATE_LIMIT_PAUSE_MS = 30_000;
+const MAX_RATE_LIMIT_PAUSE_MS = 5 * 60_000;
 const MAX_TICKER_PAIRS = 50;
 const MARKET_INTERVAL_MS = 1000;
 
@@ -14,7 +17,7 @@ const MARKET_INTERVAL_MS = 1000;
 const marketQueue = new PQueue({ concurrency: 1, intervalCap: 1, interval: MARKET_INTERVAL_MS, strict: true });
 const historyQueue = new PQueue({ concurrency: 2, intervalCap: 1, interval: 250, strict: true });
 const nextHistoryRead = new Map<string, number>();
-let pausedUntil = 0;
+let pausedUntil: number | undefined;
 
 interface KrakenResponse<T> {
   error: string[];
@@ -48,15 +51,35 @@ function hasUnknownPair(error: Error): boolean {
   );
 }
 
+function isPaused(): boolean {
+  return pausedUntil !== undefined && monotonicNowMs() < pausedUntil;
+}
+
+function parseRetryAfterPauseMs(header: unknown): number {
+  if (typeof header !== 'string') return RATE_LIMIT_PAUSE_MS;
+  const trimmed = header.trim();
+  let delayMs: number;
+  if (/^\d+$/.test(trimmed)) {
+    delayMs = Number(trimmed) * 1000;
+  } else if (trimmed.endsWith(' GMT')) {
+    const retryAt = Date.parse(trimmed);
+    if (Number.isNaN(retryAt)) return RATE_LIMIT_PAUSE_MS;
+    delayMs = Math.max(0, retryAt - Date.now());
+  } else {
+    return RATE_LIMIT_PAUSE_MS;
+  }
+  return Math.max(RATE_LIMIT_PAUSE_MS, Math.min(delayMs, MAX_RATE_LIMIT_PAUSE_MS));
+}
+
 function recordRateLimit(error: unknown) {
-  const now = Date.now();
+  let pauseMs: number | undefined;
   if (axios.isAxiosError(error) && error.response?.status === 429) {
-    const header = error.response.headers?.['retry-after'];
-    const seconds = Number(header);
-    const retryAt = Number.isFinite(seconds) ? now + seconds * 1000 : Date.parse(String(header));
-    pausedUntil = Math.max(pausedUntil, now + RATE_LIMIT_PAUSE_MS, Number.isFinite(retryAt) ? retryAt : 0);
+    pauseMs = parseRetryAfterPauseMs(error.response.headers?.['retry-after']);
   } else if (error instanceof KrakenApiError && error.errors.some(message => /rate limit|throttled/i.test(message))) {
-    pausedUntil = Math.max(pausedUntil, now + RATE_LIMIT_PAUSE_MS);
+    pauseMs = RATE_LIMIT_PAUSE_MS;
+  }
+  if (pauseMs !== undefined) {
+    pausedUntil = Math.max(pausedUntil ?? -Infinity, monotonicNowMs() + pauseMs);
   }
 }
 
@@ -75,10 +98,10 @@ async function waitForHistorySlot(pair: string) {
 
 async function request<T>(endpoint: string, params: Record<string, string | number>): Promise<T> {
   const queue = endpoint === 'OHLC' ? historyQueue : marketQueue;
-  if (Date.now() < pausedUntil) throw new Error('Kraken rate limit');
+  if (isPaused()) throw new Error('Kraken rate limit');
   return queue.add(async () => {
     if (endpoint === 'OHLC' && typeof params.pair === 'string') await waitForHistorySlot(params.pair);
-    if (Date.now() < pausedUntil) throw new Error('Kraken rate limit');
+    if (isPaused()) throw new Error('Kraken rate limit');
     try {
       const { data } = await axios.get<KrakenResponse<T>>(`${KRAKEN_API_BASE}/${endpoint}`, {
         params,

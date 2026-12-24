@@ -287,12 +287,23 @@ it('pauses queued and new calls after a Kraken rate limit and resumes on a later
 
 it.each([
   ['seconds', '60', 60_000],
+  ['short seconds floored', '1', 30_000],
   ['HTTP date', new Date((now + 60) * 1000).toUTCString(), 60_000],
+  ['past HTTP date floored', new Date((now - 60) * 1000).toUTCString(), 30_000],
+  ['oversized seconds capped', '86400', 300_000],
+  ['overflowing seconds capped', '9'.repeat(400), 300_000],
+  ['far-future HTTP date capped', 'Wed, 01 Jan 2099 00:00:00 GMT', 300_000],
+  ['scientific notation rejected', '1e9', 30_000],
+  ['negative seconds rejected', '-5', 30_000],
+  ['non-GMT date rejected', '2099-01-01', 30_000],
+  ['empty header', '', 30_000],
   ['missing header', undefined, 30_000]
 ])('pauses both market discovery and history on HTTP 429 with Retry-After in %s', async (_format, header, pause) => {
   http.isAxiosError.mockReturnValueOnce(true);
   http.get.mockRejectedValueOnce({ response: { status: 429, headers: { 'retry-after': header } } });
   await expect(engine.findKrakenUsdMarket('SOL')).rejects.toMatchObject({ response: { status: 429 } });
+  // A backward wall-clock jump must not extend the active pause.
+  jest.setSystemTime((now - 3600) * 1000);
   await jest.advanceTimersByTimeAsync(Number(pause) - 1);
   expect(await engine.fetchKrakenKlineData('SOLUSD', '1H')).toEqual([]);
   expect(http.get).toHaveBeenCalledTimes(1);
