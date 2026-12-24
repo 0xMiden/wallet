@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.19.9 (TBD)
+
+- [FIX][all] Bound command-assistant legacy fallback probes with a 24-second monotonic cumulative deadline, reject oversized `Content-Length` responses before reading the body, and enforce abort and timeout checks before reading bodies, returning results, mutating capability caches, or propagating client errors (#2768).
+
 ## 1.19.8 (2026-12-24)
 
 - [FIX][all] Keep swaps available when Binance misses a price by checking Kraken's direct USD markets for all affected tokens. Batch and limit Kraken requests, and keep each previous market price only until its original ten-minute expiry.
