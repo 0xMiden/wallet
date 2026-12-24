@@ -1202,6 +1202,13 @@ describe('createClarificationSnapshot', () => {
     for (const localValue of [...ids, 'PEPE']) expect(sent).not.toContain(localValue);
   });
 
+  it('caps allowedOptionIds at 12 to keep snapshots bounded', () => {
+    const manyIds = Array.from({ length: 25 }, (_, i) => `contact:id-${i}`);
+    const snapshot = createClarificationSnapshot({ action: 'send', assetQuery: 'USDC' }, 'recipient', manyIds);
+    expect(snapshot.allowedOptionIds).toEqual(Array.from({ length: 12 }, (_, i) => `option_${i + 1}`));
+    expect(JSON.stringify(snapshot)).not.toContain('contact:id-');
+  });
+
   it('applies the same rule to the target symbol', () => {
     const snapshot = createClarificationSnapshot({ action: 'swap', toAssetQuery: 'PEPE' }, 'amount', []);
 

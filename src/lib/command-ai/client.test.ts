@@ -936,4 +936,650 @@ describe('command-ai client', () => {
       parseSpy.mockRestore();
     }
   });
+
+  it('rejects oversized Content-Length before reading body, enforces post-resolve abort, and caps cumulative fallback budget', async () => {
+    // F53: oversized Content-Length header short-circuits before reading body on 200 and 400.
+    const text200 = jest.fn(async () => JSON.stringify({ output: { op: 'cancel' } }));
+    const text400 = jest.fn(async () => JSON.stringify({ message: 'Invalid help context.' }));
+    const getReader400 = jest.fn();
+    let oversized400Signal: AbortSignal | undefined;
+    const exact200 = jest.fn(async () => JSON.stringify({ output: { op: 'cancel' } }));
+    const exact400 = jest.fn(async () => JSON.stringify({ message: 'Invalid help context.' }));
+    const fetchCL = jest
+      .fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        headers: new Headers({ 'content-length': String(64 * 1024 + 1) }),
+        text: text200
+      })
+      .mockImplementationOnce(async (_url: string, init?: RequestInit) => {
+        oversized400Signal = init?.signal ?? undefined;
+        return {
+          ok: false,
+          status: 400,
+          headers: new Headers({ 'content-length': String(64 * 1024 + 1) }),
+          body: { getReader: getReader400 },
+          text: text400
+        };
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        headers: new Headers({ 'content-length': String(64 * 1024) }),
+        text: exact200
+      })
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 400,
+        headers: new Headers({ 'content-length': String(64 * 1024) }),
+        text: exact400
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({ output: { op: 'unsupported', reason: '', suggested_route: null } })
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({ output: { op: 'cancel' } })
+      });
+    global.fetch = fetchCL as unknown as typeof fetch;
+
+    await expect(
+      compileCommandPrompt({ redactedText: 'cancel', endpoint: 'https://cl-200.example' })
+    ).rejects.toMatchObject({ code: 'invalid_response' });
+    expect(text200).not.toHaveBeenCalled();
+
+    fetchCL.mockClear();
+    await expect(
+      compileCommandPrompt({
+        redactedText: 'cancel',
+        helpContext: null,
+        snapshot: sampleSnapshot,
+        endpoint: 'https://cl-400.example'
+      })
+    ).rejects.toMatchObject({ code: 'unavailable' });
+    expect(fetchCL).toHaveBeenCalledTimes(1);
+    expect(getReader400).not.toHaveBeenCalled();
+    expect(text400).not.toHaveBeenCalled();
+    expect(oversized400Signal?.aborted).toBe(true);
+
+    // Exact 64 KiB boundary is accepted and read on both 200 and 400.
+    await expect(
+      compileCommandPrompt({ redactedText: 'cancel', endpoint: 'https://cl-exact-200.example' })
+    ).resolves.toEqual({ op: 'cancel' });
+    expect(exact200).toHaveBeenCalledTimes(1);
+
+    await expect(
+      compileCommandPrompt({
+        redactedText: 'cancel',
+        helpContext: null,
+        snapshot: sampleSnapshot,
+        endpoint: 'https://cl-exact-400.example'
+      })
+    ).resolves.toEqual({ op: 'cancel' });
+    expect(exact400).toHaveBeenCalledTimes(1);
+
+    // F76: caller abort occurring right as fetch resolves throws aborted without reading the body.
+    const caller = new AbortController();
+    const abortedText = jest.fn(async () => JSON.stringify({ output: { op: 'cancel' } }));
+    global.fetch = jest.fn(async () => {
+      caller.abort();
+      return {
+        ok: true,
+        status: 200,
+        text: abortedText
+      };
+    }) as unknown as typeof fetch;
+    await expect(
+      compileCommandPrompt({ redactedText: 'cancel', endpoint: 'https://post-abort.example', signal: caller.signal })
+    ).rejects.toMatchObject({ code: 'aborted' });
+    expect(abortedText).not.toHaveBeenCalled();
+
+    // Caller abort preempts CommandAiClientError (e.g. 500 or 429 or invalid JSON).
+    for (const badResponse of [
+      { ok: false, status: 500, text: async () => '' },
+      { ok: false, status: 429, text: async () => '' },
+      { ok: true, status: 200, text: async () => '{bad json' }
+    ]) {
+      const abortOnErr = new AbortController();
+      global.fetch = jest.fn(async () => {
+        abortOnErr.abort();
+        return badResponse;
+      }) as unknown as typeof fetch;
+      await expect(
+        compileCommandPrompt({
+          redactedText: 'cancel',
+          endpoint: 'https://abort-error.example',
+          signal: abortOnErr.signal
+        })
+      ).rejects.toMatchObject({ code: 'aborted' });
+    }
+
+    // F36/F61: cumulative 24s fallback budget clamps Attempt 3's timer to remaining 2s budget.
+    jest.useFakeTimers();
+    try {
+      let attempt3Signal: AbortSignal | undefined;
+      const slowFetch = jest
+        .fn()
+        .mockImplementationOnce(async () => {
+          jest.advanceTimersByTime(11_000);
+          return {
+            ok: false,
+            status: 400,
+            text: async () => JSON.stringify({ message: 'Unexpected field: answers.' })
+          };
+        })
+        .mockImplementationOnce(async () => {
+          jest.advanceTimersByTime(11_000);
+          return {
+            ok: false,
+            status: 400,
+            text: async () => JSON.stringify({ message: 'Invalid help context.' })
+          };
+        })
+        .mockImplementationOnce(
+          (_url: string, init?: RequestInit) =>
+            new Promise<Response>((resolve, reject) => {
+              attempt3Signal = init?.signal ?? undefined;
+              const timer = setTimeout(
+                () =>
+                  resolve({
+                    ok: true,
+                    status: 200,
+                    text: async () =>
+                      JSON.stringify({ output: { op: 'unsupported', reason: '', suggested_route: null } })
+                  } as Response),
+                3_000
+              );
+              init?.signal?.addEventListener(
+                'abort',
+                () => {
+                  clearTimeout(timer);
+                  const err = new Error('aborted');
+                  err.name = 'AbortError';
+                  reject(err);
+                },
+                { once: true }
+              );
+            })
+        );
+      global.fetch = slowFetch as unknown as typeof fetch;
+
+      const budgetPromise = compileCommandPrompt({
+        redactedText: 'cancel',
+        helpContext: null,
+        snapshot: sampleSnapshot,
+        endpoint: 'https://slow-budget.example'
+      });
+      await Promise.all([
+        expect(budgetPromise).rejects.toMatchObject({ code: 'timeout' }),
+        jest.advanceTimersByTimeAsync(2_000)
+      ]);
+      expect(slowFetch).toHaveBeenCalledTimes(3);
+      expect(attempt3Signal?.aborted).toBe(true);
+
+      // Post-resolve timeout when Attempt 3 ignores signal: rejects timeout without caching noCombinedUntil.
+      for (const terminalPayload of [
+        { op: 'unsupported', reason: '', suggested_route: null },
+        { op: 'explain', topic: 'Privacy', answer: 'Private notes.' }
+      ]) {
+        resetCommandAiCapabilityCacheForTests();
+        const lateText = jest.fn(async () => JSON.stringify({ output: terminalPayload }));
+        const lateBodies: Record<string, unknown>[] = [];
+        global.fetch = jest
+          .fn()
+          .mockImplementationOnce(async () => {
+            jest.advanceTimersByTime(11_000);
+            return {
+              ok: false,
+              status: 400,
+              text: async () => JSON.stringify({ message: 'Unexpected field: answers.' })
+            };
+          })
+          .mockImplementationOnce(async () => {
+            jest.advanceTimersByTime(11_000);
+            return {
+              ok: false,
+              status: 400,
+              text: async () => JSON.stringify({ message: 'Invalid help context.' })
+            };
+          })
+          .mockImplementationOnce(async () => {
+            jest.advanceTimersByTime(3_000);
+            return {
+              ok: true,
+              status: 200,
+              text: lateText
+            };
+          })
+          .mockImplementationOnce(async (_url: string, init?: RequestInit) => {
+            lateBodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+            return {
+              ok: true,
+              status: 200,
+              text: async () => JSON.stringify({ output: { op: 'cancel' } })
+            };
+          }) as unknown as typeof fetch;
+
+        await expect(
+          compileCommandPrompt({
+            redactedText: 'cancel',
+            helpContext: null,
+            snapshot: sampleSnapshot,
+            endpoint: 'https://late-timeout.example'
+          })
+        ).rejects.toMatchObject({ code: 'timeout' });
+        expect(lateText).not.toHaveBeenCalled();
+
+        await expect(
+          compileCommandPrompt({
+            redactedText: 'cancel',
+            helpContext: null,
+            snapshot: sampleSnapshot,
+            endpoint: 'https://late-timeout.example'
+          })
+        ).resolves.toEqual({ op: 'cancel' });
+        expect(lateBodies[0]).toHaveProperty('snapshot');
+      }
+
+      // Timeout preempts CommandAiClientError when response arrives after the 12s timer fired.
+      resetCommandAiCapabilityCacheForTests();
+      global.fetch = jest.fn(async () => {
+        jest.advanceTimersByTime(12_000);
+        return { ok: false, status: 500, text: async () => '' };
+      }) as unknown as typeof fetch;
+      await expect(
+        compileCommandPrompt({ redactedText: 'cancel', endpoint: 'https://timeout-error.example' })
+      ).rejects.toMatchObject({ code: 'timeout' });
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('tracks the cumulative fallback budget with monotonic time across wall-clock jumps', async () => {
+    jest.useFakeTimers();
+    const realDateNow = Date.now;
+    let wallClockOffset = 0;
+    const dateNowSpy = jest.spyOn(Date, 'now').mockImplementation(() => realDateNow() + wallClockOffset);
+    try {
+      // Forward +60s wall-clock jump must not expire the 24s fallback budget early.
+      const forwardFetch = jest
+        .fn()
+        .mockImplementationOnce(async () => {
+          jest.advanceTimersByTime(11_000);
+          wallClockOffset += 60_000;
+          return {
+            ok: false,
+            status: 400,
+            text: async () => JSON.stringify({ message: 'Unexpected field: answers.' })
+          };
+        })
+        .mockImplementationOnce(async () => {
+          jest.advanceTimersByTime(1_000);
+          return {
+            ok: true,
+            status: 200,
+            text: async () => JSON.stringify({ output: { op: 'cancel' } })
+          };
+        });
+      global.fetch = forwardFetch as unknown as typeof fetch;
+      await expect(
+        compileCommandPrompt({
+          redactedText: 'cancel',
+          helpContext: null,
+          snapshot: sampleSnapshot,
+          endpoint: 'https://mono-forward.example'
+        })
+      ).resolves.toEqual({ op: 'cancel' });
+      expect(forwardFetch).toHaveBeenCalledTimes(2);
+
+      // Backward -60s wall-clock jump must not stretch the 24s fallback budget past Attempt 3.
+      resetCommandAiCapabilityCacheForTests();
+      wallClockOffset = 0;
+      let attempt3Signal: AbortSignal | undefined;
+      const followUpBodies: Record<string, unknown>[] = [];
+      const backwardFetch = jest
+        .fn()
+        .mockImplementationOnce(async () => {
+          jest.advanceTimersByTime(11_000);
+          wallClockOffset -= 60_000;
+          return {
+            ok: false,
+            status: 400,
+            text: async () => JSON.stringify({ message: 'Unexpected field: answers.' })
+          };
+        })
+        .mockImplementationOnce(async () => {
+          jest.advanceTimersByTime(11_000);
+          wallClockOffset -= 60_000;
+          return {
+            ok: false,
+            status: 400,
+            text: async () => JSON.stringify({ message: 'Invalid help context.' })
+          };
+        })
+        .mockImplementationOnce(async (_url: string, init?: RequestInit) => {
+          attempt3Signal = init?.signal ?? undefined;
+          jest.advanceTimersByTime(3_000);
+          return {
+            ok: true,
+            status: 200,
+            text: async () => JSON.stringify({ output: { op: 'unsupported', reason: '', suggested_route: null } })
+          };
+        })
+        .mockImplementationOnce(async (_url: string, init?: RequestInit) => {
+          followUpBodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+          return {
+            ok: true,
+            status: 200,
+            text: async () => JSON.stringify({ output: { op: 'cancel' } })
+          };
+        });
+      global.fetch = backwardFetch as unknown as typeof fetch;
+
+      await expect(
+        compileCommandPrompt({
+          redactedText: 'cancel',
+          helpContext: null,
+          snapshot: sampleSnapshot,
+          endpoint: 'https://mono-backward.example'
+        })
+      ).rejects.toMatchObject({ code: 'timeout' });
+      expect(backwardFetch).toHaveBeenCalledTimes(3);
+      expect(attempt3Signal?.aborted).toBe(true);
+
+      await expect(
+        compileCommandPrompt({
+          redactedText: 'cancel',
+          helpContext: null,
+          snapshot: sampleSnapshot,
+          endpoint: 'https://mono-backward.example'
+        })
+      ).resolves.toEqual({ op: 'cancel' });
+      expect(followUpBodies[0]).toHaveProperty('snapshot');
+    } finally {
+      dateNowSpy.mockRestore();
+      jest.useRealTimers();
+    }
+  });
+
+  it('enforces abort and timeout guards during body reads and when remaining fallback budget hits zero', async () => {
+    // Body-read-phase caller abort preempts CommandAiClientError('invalid_response') (client.ts:248 above 249).
+    const callerOnBadJson = new AbortController();
+    global.fetch = jest.fn(async () => ({
+      ok: true,
+      status: 200,
+      text: async () => {
+        callerOnBadJson.abort();
+        return '{bad json';
+      }
+    })) as unknown as typeof fetch;
+    await expect(
+      compileCommandPrompt({
+        redactedText: 'cancel',
+        endpoint: 'https://body-abort-json.example',
+        signal: callerOnBadJson.signal
+      })
+    ).rejects.toMatchObject({ code: 'aborted' });
+
+    // Body-read-phase caller abort on valid 200 (client.ts:245 caller-abort arm).
+    const callerOnOk = new AbortController();
+    global.fetch = jest.fn(async () => ({
+      ok: true,
+      status: 200,
+      text: async () => {
+        callerOnOk.abort();
+        return JSON.stringify({ output: { op: 'cancel' } });
+      }
+    })) as unknown as typeof fetch;
+    await expect(
+      compileCommandPrompt({
+        redactedText: 'cancel',
+        endpoint: 'https://body-abort-ok.example',
+        signal: callerOnOk.signal
+      })
+    ).rejects.toMatchObject({ code: 'aborted' });
+
+    // Body-read-phase caller abort on 400 'Unexpected field: answers.' must not retry or cache noAnswersUntil.
+    const callerOnAnswers = new AbortController();
+    const answersBodies: Record<string, unknown>[] = [];
+    const answersFetch = jest
+      .fn()
+      .mockImplementationOnce(async () => ({
+        ok: false,
+        status: 400,
+        text: async () => {
+          callerOnAnswers.abort();
+          return JSON.stringify({ message: 'Unexpected field: answers.' });
+        }
+      }))
+      .mockImplementationOnce(async (_url: string, init?: RequestInit) => {
+        answersBodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({ output: { op: 'cancel' } })
+        };
+      });
+    global.fetch = answersFetch as unknown as typeof fetch;
+    await expect(
+      compileCommandPrompt({
+        redactedText: 'cancel',
+        helpContext: null,
+        snapshot: sampleSnapshot,
+        endpoint: 'https://body-abort-answers.example',
+        signal: callerOnAnswers.signal
+      })
+    ).rejects.toMatchObject({ code: 'aborted' });
+    expect(answersFetch).toHaveBeenCalledTimes(1);
+    await expect(
+      compileCommandPrompt({
+        redactedText: 'cancel',
+        helpContext: null,
+        snapshot: sampleSnapshot,
+        endpoint: 'https://body-abort-answers.example'
+      })
+    ).resolves.toEqual({ op: 'cancel' });
+    expect(answersBodies[0]).toHaveProperty('answers');
+
+    jest.useFakeTimers();
+    try {
+      // Body-read-phase timeout preempts CommandAiClientError('invalid_response') (client.ts:248 above 249).
+      global.fetch = jest.fn(async () => ({
+        ok: true,
+        status: 200,
+        text: async () => {
+          jest.advanceTimersByTime(12_000);
+          return '{bad json';
+        }
+      })) as unknown as typeof fetch;
+      await expect(
+        compileCommandPrompt({ redactedText: 'cancel', endpoint: 'https://body-timeout-json.example' })
+      ).rejects.toMatchObject({ code: 'timeout' });
+
+      // Body-read-phase timeout on Attempt 3 rejects timeout without caching noCombinedUntil (client.ts:245).
+      for (const terminalPayload of [
+        { op: 'unsupported', reason: '', suggested_route: null },
+        { op: 'explain', topic: 'Privacy', answer: 'Private notes.' }
+      ]) {
+        resetCommandAiCapabilityCacheForTests();
+        const followUpBodies: Record<string, unknown>[] = [];
+        global.fetch = jest
+          .fn()
+          .mockImplementationOnce(async () => {
+            jest.advanceTimersByTime(11_000);
+            return {
+              ok: false,
+              status: 400,
+              text: async () => JSON.stringify({ message: 'Unexpected field: answers.' })
+            };
+          })
+          .mockImplementationOnce(async () => {
+            jest.advanceTimersByTime(11_000);
+            return {
+              ok: false,
+              status: 400,
+              text: async () => JSON.stringify({ message: 'Invalid help context.' })
+            };
+          })
+          .mockImplementationOnce(async () => ({
+            ok: true,
+            status: 200,
+            text: async () => {
+              jest.advanceTimersByTime(3_000);
+              return JSON.stringify({ output: terminalPayload });
+            }
+          }))
+          .mockImplementationOnce(async (_url: string, init?: RequestInit) => {
+            followUpBodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+            return {
+              ok: true,
+              status: 200,
+              text: async () => JSON.stringify({ output: { op: 'cancel' } })
+            };
+          }) as unknown as typeof fetch;
+        await expect(
+          compileCommandPrompt({
+            redactedText: 'cancel',
+            helpContext: null,
+            snapshot: sampleSnapshot,
+            endpoint: 'https://body-timeout-attempt3.example'
+          })
+        ).rejects.toMatchObject({ code: 'timeout' });
+        await expect(
+          compileCommandPrompt({
+            redactedText: 'cancel',
+            helpContext: null,
+            snapshot: sampleSnapshot,
+            endpoint: 'https://body-timeout-attempt3.example'
+          })
+        ).resolves.toEqual({ op: 'cancel' });
+        expect(followUpBodies[0]).toHaveProperty('snapshot');
+      }
+
+      // Body-read-phase timeout on combined 400 'Invalid help context.' stops before legacy retry (client.ts:245/325).
+      resetCommandAiCapabilityCacheForTests();
+      const combinedTimeoutFetch = jest.fn().mockImplementationOnce(async () => ({
+        ok: false,
+        status: 400,
+        text: async () => {
+          jest.advanceTimersByTime(12_000);
+          return JSON.stringify({ message: 'Invalid help context.' });
+        }
+      }));
+      global.fetch = combinedTimeoutFetch as unknown as typeof fetch;
+      await expect(
+        compileCommandPrompt({
+          redactedText: 'cancel',
+          helpContext: null,
+          snapshot: sampleSnapshot,
+          endpoint: 'https://body-timeout-combined-400.example'
+        })
+      ).rejects.toMatchObject({ code: 'timeout' });
+      expect(combinedTimeoutFetch).toHaveBeenCalledTimes(1);
+
+      // Body-read-phase timeout on cached-legacy 400 'Invalid help context.' does not clear noCombinedUntil.
+      resetCommandAiCapabilityCacheForTests();
+      const legacyBodies: Record<string, unknown>[] = [];
+      global.fetch = jest
+        .fn()
+        .mockResolvedValueOnce({
+          ok: false,
+          status: 400,
+          text: async () => JSON.stringify({ message: 'Invalid help context.' })
+        })
+        .mockResolvedValueOnce({
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({ output: { op: 'explain', topic: 'Privacy', answer: 'Private notes.' } })
+        })
+        .mockImplementationOnce(async () => ({
+          ok: false,
+          status: 400,
+          text: async () => {
+            jest.advanceTimersByTime(12_000);
+            return JSON.stringify({ message: 'Invalid help context.' });
+          }
+        }))
+        .mockImplementationOnce(async (_url: string, init?: RequestInit) => {
+          legacyBodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+          return {
+            ok: true,
+            status: 200,
+            text: async () => JSON.stringify({ output: { op: 'explain', topic: 'Privacy', answer: 'Still cached.' } })
+          };
+        }) as unknown as typeof fetch;
+      await expect(
+        compileCommandPrompt({
+          redactedText: 'How private is it?',
+          helpContext: 'Privacy',
+          snapshot: sampleSnapshot,
+          endpoint: 'https://body-timeout-legacy-400.example'
+        })
+      ).resolves.toEqual({ op: 'explain', topic: 'Privacy', answer: 'Private notes.' });
+      await expect(
+        compileCommandPrompt({
+          redactedText: 'cancel',
+          helpContext: 'Privacy',
+          snapshot: sampleSnapshot,
+          endpoint: 'https://body-timeout-legacy-400.example'
+        })
+      ).rejects.toMatchObject({ code: 'timeout' });
+      await expect(
+        compileCommandPrompt({
+          redactedText: 'How private is it?',
+          helpContext: 'Privacy',
+          snapshot: sampleSnapshot,
+          endpoint: 'https://body-timeout-legacy-400.example'
+        })
+      ).resolves.toEqual({ op: 'explain', topic: 'Privacy', answer: 'Still cached.' });
+      expect(legacyBodies[0]).not.toHaveProperty('snapshot');
+
+      // Direct remainingMs <= 0 guard (client.ts:228-230): advance final 2 ms after Attempt 2 clears its timer.
+      resetCommandAiCapabilityCacheForTests();
+      let attempt2Signal: AbortSignal | undefined;
+      const exhaustedFetch = jest
+        .fn()
+        .mockImplementationOnce(async () => {
+          jest.advanceTimersByTime(11_999);
+          return {
+            ok: false,
+            status: 400,
+            text: async () => JSON.stringify({ message: 'Unexpected field: answers.' })
+          };
+        })
+        .mockImplementationOnce(async (_url: string, init?: RequestInit) => {
+          attempt2Signal = init?.signal ?? undefined;
+          init?.signal?.addEventListener(
+            'abort',
+            () => {
+              jest.advanceTimersByTime(2);
+            },
+            { once: true }
+          );
+          jest.advanceTimersByTime(11_999);
+          return {
+            ok: false,
+            status: 400,
+            text: async () => JSON.stringify({ message: 'Invalid help context.' })
+          };
+        });
+      global.fetch = exhaustedFetch as unknown as typeof fetch;
+      await expect(
+        compileCommandPrompt({
+          redactedText: 'cancel',
+          helpContext: null,
+          snapshot: sampleSnapshot,
+          endpoint: 'https://remaining-zero.example'
+        })
+      ).rejects.toMatchObject({ code: 'timeout' });
+      expect(attempt2Signal?.reason).not.toBe('timeout');
+      expect(exhaustedFetch).toHaveBeenCalledTimes(2);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
 });
