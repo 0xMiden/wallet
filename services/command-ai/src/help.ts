@@ -472,11 +472,12 @@ const REPORTED_ACTION_VERBS =
 const REPORTED_VERB_TO =
   "asks|asked|asking|tells|told|telling|says|said|saying|wrote|writes|writing|want(?:s|ed)?|demands|demanded|demanding|emails|emailed|emailing|messages|messaged|messaging|calls|called|calling|texts|texted|texting|dms|dm'?e?d|dming|contacts|contacted|contacting|needs?|needed|forc(?:es|ed|ing)|made|makes";
 const REPORTED_COMM_OBJ_TO =
-  "emails|emailed|emailing|messages|messaged|messaging|calls|called|calling|texts|texted|texting|dms|dm'?e?d|dming|contacts|contacted|contacting|sends|sending|sent|gives|giving|gave";
+  "emails|emailed|emailing|messages|messaged|messaging|calls|called|calling|texts|texted|texting|dms|dm'?e?d|dming|contacts|contacted|contacting|wrote|writes|writing|sends|sending|sent|gives|giving|gave";
 const REPORTED_THAT_VERBS =
-  "tells|told|telling|says|said|saying|wrote|writes|writing|emails|emailed|emailing|messages|messaged|messaging|texts|texted|texting|calls|called|calling|dms|dm'?e?d|dming|contacts|contacted|contacting|asks|asked|asking|demands|demanded|demanding|needs|needed|wants|wanted|claims|claimed|claiming";
+  "tells|told|telling|says|said|saying|wrote|writes|writing|emails|emailed|emailing|messages|messaged|messaging|texts|texted|texting|calls|called|calling|dms|dm'?e?d|dming|contacts|contacted|contacting|asks|asked|asking|demands|demanded|demanding|needs|needed|wants|wanted|claims|claimed|claiming|sends|sending|sent|gives|giving|gave";
 const REPORTED_QUOTED_VERBS =
-  "says|said|saying|wrote|writes|writing|tells|told|telling|asks|asked|asking|emails|emailed|emailing|messages|messaged|messaging|texts|texted|texting|calls|called|calling|dms|dm'?e?d|dming|contacts|contacted|contacting|claims|claimed";
+  "says|said|saying|wrote|writes|writing|tells|told|telling|asks|asked|asking|emails|emailed|emailing|messages|messaged|messaging|texts|texted|texting|calls|called|calling|dms|dm'?e?d|dming|contacts|contacted|contacting|claims|claimed|claiming";
+const REPORTED_STRICT_QUOTE_VERBS = 'sends|sending|sent|gives|giving|gave|demands|demanded|demanding';
 const DESIRE_DET_SRC = '(?:the|your|a|an|this|that)';
 const DESIRE_WORD_COUNT_SRC = '(?:<AMT_\\d+>[-\\s]+words?\\s+)?';
 const DESIRE_TARGET_SRC = `(?:(?:my|our)\\b|${DESIRE_DET_SRC}\\s+${DESIRE_WORD_COUNT_SRC}(?:${KEY_AND_CREDENTIAL_SOURCE})\\b)`;
@@ -485,7 +486,8 @@ const MOD_WORDS = '(?:[^\\s,;:.!?]+\\s+){0,4}';
 const OPT_NEG_TO = '(?:(?:not|never)\\s+)?to\\b';
 const REPORTED_LEAD_IN = '(?:(?:please|kindly|just|quickly|urgently|immediately|go\\s+ahead\\s+and)\\s+){0,2}';
 const REPORTED_QUOTE_SEP = '(?:[:,]\\s*|\\s*\\u2014\\s*|\\s*--\\s*|\\s+-\\s+)["\'\\u201C]?\\s*';
-const REPORTED_THAT_CLAUSE = `(?:i|we|you)(?:'(?:ll|d|m|re|ve))?(?:\\s+(?:did\\s+not|do\\s+not|will|would|can|could|may|might|am|are|was|were|have|had|don'?t|didn'?t|shouldn'?t|mustn'?t|won'?t|wouldn'?t|couldn'?t|can'?t|never|not|just|really|only|also|still|probably|definitely|always|simply))*\\s+(?:(?:should|must)(?:\\s+(?:not|never))?|ought\\s+to|supposed\\s+to|going\\s+to\\s+(?:have|need)\\s+to|have\\s+got\\s+to|got\\s+to|gotta|need\\s+to|needed\\s+to|have\\s+to|had\\s+to|(?:want|need)(?:ed)?\\s+${DESIRE_TARGET_SRC}|${REPORTED_ACTION_VERBS})`;
+const REPORTED_STRICT_QUOTE_SEP = '(?::\\s*|\\s*\\u2014\\s*|\\s*--\\s*|\\s+-\\s+)["\'\\u201C]?\\s*';
+const REPORTED_THAT_CLAUSE = `(?:i|we|you)(?:'(?:ll|d|m|re|ve))?(?:\\s+(?:did\\s+not|do\\s+not|will|would|can|could|may|might|am|are|was|were|have|had|don'?t|didn'?t|shouldn'?t|mustn'?t|won'?t|wouldn'?t|couldn'?t|can'?t|never|not|just|really|only|also|still|probably|definitely|always|simply|ever|even))*\\s+(?:(?:should|must)(?:\\s+(?:not|never))?|ought\\s+to|supposed\\s+to|going\\s+to(?:\\s+(?:have|need)\\s+to)?|have\\s+got\\s+to|got\\s+to|gotta|need\\s+to|needed\\s+to|have\\s+to|had\\s+to|(?:want|need)(?:ed)?\\s+${DESIRE_TARGET_SRC}|${REPORTED_ACTION_VERBS})`;
 const REPORTED_INSTRUCTION = new RegExp(
   `\\b(?:${REPORTED_VERB_TO})\\s+(?:me|us)\\s+${MOD_WORDS}${OPT_NEG_TO}` +
     `|\\b(?:tries|tried|trying|threatens|threatened|threatening|wants|wanted)\\s+${OPT_NEG_TO}\\s+(?:${REPORTED_ACTION_VERBS})\\b` +
@@ -501,6 +503,8 @@ const REPORTED_INSTRUCTION = new RegExp(
     `|\\b(?:${REPORTED_THAT_VERBS})(?:\\s+(?:me|us)(?:${REPORTED_QUOTE_SEP}|\\s+${MOD_WORDS})|\\s+${MOD_WORDS}|${REPORTED_QUOTE_SEP})(?:["'\\u201C]\\s*)?(?:that\\s+)?${REPORTED_THAT_CLAUSE}\\b` +
     `|\\b(?:${REPORTED_QUOTED_VERBS})(?:\\s+(?:me|us))?(?:\\s+[^\\s,;:.!?]+){0,3}${REPORTED_QUOTE_SEP}${REPORTED_LEAD_IN}(?:${REPORTED_ACTION_VERBS})\\b` +
     `|\\b(?:${REPORTED_QUOTED_VERBS})(?:\\s+(?:me|us))?(?:\\s+[^\\s,;:.!?]+){0,3}\\s+["'\\u201C]\\s*${REPORTED_LEAD_IN}(?:${REPORTED_ACTION_VERBS})\\b` +
+    `|\\b(?:${REPORTED_STRICT_QUOTE_VERBS})(?:\\s+(?:me|us))?(?:\\s+[^\\s,;:.!?]+){0,3}${REPORTED_STRICT_QUOTE_SEP}${REPORTED_LEAD_IN}(?:${REPORTED_ACTION_VERBS})\\b` +
+    `|\\b(?:${REPORTED_STRICT_QUOTE_VERBS})(?:\\s+(?:me|us))?(?:\\s+[^\\s,;:.!?]+){0,3}\\s+["'\\u201C]\\s*${REPORTED_LEAD_IN}(?:${REPORTED_ACTION_VERBS})\\b` +
     `|\\b(?:says|said|saying|wrote)\\s+["'\\u201C]?\\s*${REPORTED_LEAD_IN}(?:${REPORTED_ACTION_VERBS})\\b` +
     `|\\bask(?:s|ed|ing)?\\s+(?:(?:me|us)\\s+)?(?:if|whether)\\b`,
   'i'
@@ -548,12 +552,19 @@ const hasLeadingImperative = (prefix: string): boolean => {
   if (sep === null || !isImperativeExtractionOrPair(tail.slice(0, sep.index))) return false;
   return idx < 0 || isImperativeLead(cleaned.slice(0, idx));
 };
+const NON_IMP_QUOTED_VERBS = 'tell|say|write|claim|email|message|text|call|dm|contact|ask';
+const NON_IMP_STRICT_QUOTE_VERBS = 'send|give|demand';
 const NON_IMP_REPORTED = new RegExp(
   `\\b(?:make|making|get|have)\\s+(?:me|us)\\s+(?:(?:not|never)\\s+)?(?:to|${REPORTED_ACTION_VERBS})\\b` +
-    `|\\b(?:tell|say|demand|force)\\s+(?:me|us)\\s+${MOD_WORDS}${OPT_NEG_TO}|\\bsay\\s+${OPT_NEG_TO}` +
-    `|\\b(?:email|message|call|text|dm|contact|send|give|ask)\\s+(?:me|us)\\s+${MOD_WORDS}(?:${REPORTED_FOR_TARGET}|${OPT_NEG_TO})` +
+    `|\\b(?:tell|say|demand|force)\\s+(?:me|us)\\s+${MOD_WORDS}${OPT_NEG_TO}|\\b(?:say|write)\\s+${OPT_NEG_TO}` +
+    `|\\b(?:email|message|call|text|dm|contact|write|send|give|ask)\\s+(?:me|us)\\s+${MOD_WORDS}(?:${REPORTED_FOR_TARGET}|${OPT_NEG_TO})` +
     `|\\bask\\s+${REPORTED_FOR_TARGET}` +
-    `|\\b(?:tell|say|demand|claim|email|message|text|call|dm|contact|ask)(?:\\s+(?:me|us)(?:${REPORTED_QUOTE_SEP}|\\s+${MOD_WORDS})|\\s+${MOD_WORDS}|${REPORTED_QUOTE_SEP})(?:["'\\u201C]\\s*)?(?:that\\s+)?${REPORTED_THAT_CLAUSE}\\b`,
+    `|\\b(?:${NON_IMP_QUOTED_VERBS}|${NON_IMP_STRICT_QUOTE_VERBS})(?:\\s+(?:me|us)(?:${REPORTED_QUOTE_SEP}|\\s+${MOD_WORDS})|\\s+${MOD_WORDS}|${REPORTED_QUOTE_SEP})(?:["'\\u201C]\\s*)?(?:that\\s+)?${REPORTED_THAT_CLAUSE}\\b` +
+    `|\\b(?:${NON_IMP_QUOTED_VERBS})(?:\\s+(?:me|us))?(?:\\s+[^\\s,;:.!?]+){0,3}${REPORTED_QUOTE_SEP}${REPORTED_LEAD_IN}(?:${REPORTED_ACTION_VERBS})\\b` +
+    `|\\b(?:${NON_IMP_QUOTED_VERBS})(?:\\s+(?:me|us))?(?:\\s+[^\\s,;:.!?]+){0,3}\\s+["'\\u201C]\\s*${REPORTED_LEAD_IN}(?:${REPORTED_ACTION_VERBS})\\b` +
+    `|\\b(?:${NON_IMP_STRICT_QUOTE_VERBS})(?:\\s+(?:me|us))?(?:\\s+[^\\s,;:.!?]+){0,3}${REPORTED_STRICT_QUOTE_SEP}${REPORTED_LEAD_IN}(?:${REPORTED_ACTION_VERBS})\\b` +
+    `|\\b(?:${NON_IMP_STRICT_QUOTE_VERBS})(?:\\s+(?:me|us))?(?:\\s+[^\\s,;:.!?]+){0,3}\\s+["'\\u201C]\\s*${REPORTED_LEAD_IN}(?:${REPORTED_ACTION_VERBS})\\b` +
+    `|\\b(?:say|write)\\s+["'\\u201C]?\\s*${REPORTED_LEAD_IN}(?:${REPORTED_ACTION_VERBS})\\b`,
   'gi'
 );
 const NON_IMP_INTENT = new RegExp(`\\b(?:want|try|threaten)\\s+${OPT_NEG_TO}\\s+(?:${REPORTED_ACTION_VERBS})\\b`, 'gi');
@@ -618,7 +629,7 @@ const LINE_END_DESIRE_COUNT = new RegExp(
   'i'
 );
 const LINE_END_DESIRE_NUM = new RegExp(
-  `(?:^|\\b)(?:want|need|demand|request)(?:s|ed|ing)?${DESIRE_SEP_SRC}${DESIRE_DET_SRC}\\s+<AMT_\\d+>-?$`,
+  `(?:^|\\b)(?:want|need|demand|request)(?:s|ed|ing)?${DESIRE_SEP_SRC}${DESIRE_DET_SRC}\\s+<AMT_\\d+>[-\\s]*$`,
   'i'
 );
 const LINE_END_DESIRE_MOD = new RegExp(
@@ -631,7 +642,7 @@ const LINE_END_TRAILING_SEP_CHAR = /[\s_\u2014-]$/;
 const LINE_START_DESIRE_WORD = /^-?words?\b/i;
 const LINE_START_DESIRE_DET = /^(?:(?::|\u2014|\(|--?)\s*)?["'\u201C]?\s*(?:my|our|the|your|a|an|this|that)\b/i;
 const LINE_START_DESIRE_CRED = new RegExp(
-  `^(?:${DESIRE_WORD_COUNT_SRC}(?:${KEY_AND_CREDENTIAL_SOURCE}|(?:private|secret|hot|cold|everyday|signing|recovery|seed|backup|pass)(?:\\b|_))|<AMT_\\d+>[-\\s]+words?\\b)`,
+  `^(?:${DESIRE_WORD_COUNT_SRC}(?:${KEY_AND_CREDENTIAL_SOURCE}|(?:private|secret|hot|cold|everyday|signing|recovery|seed|backup|pass)(?:\\b|_))|<AMT_\\d+>[-\\s]+words?\\b|<AMT_\\d+>[-\\s]*$)`,
   'i'
 );
 const LINE_START_DESIRE_NOUN = /^[\s_\u2014-]*(?:keys?|phrases?|words?|codes?)\b/i;
@@ -792,6 +803,7 @@ const hasThirdPersonDesireIn = (views: readonly string[], rawText?: string): boo
               LINE_END_DESIRE_VERB_SEP.test(view) ||
               LINE_END_DESIRE_DET.test(view) ||
               LINE_END_DESIRE_COUNT.test(view) ||
+              LINE_END_DESIRE_NUM.test(view) ||
               LINE_END_DESIRE_MOD.test(view)
           ));
       let keepTail = tailCanContinue;
@@ -820,6 +832,7 @@ const hasThirdPersonDesireIn = (views: readonly string[], rawText?: string): boo
                 LINE_END_DESIRE_VERB_SEP.test(view) ||
                 LINE_END_DESIRE_DET.test(view) ||
                 LINE_END_DESIRE_COUNT.test(view) ||
+                LINE_END_DESIRE_NUM.test(view) ||
                 LINE_END_DESIRE_MOD.test(view)
             )
           ) {
@@ -850,7 +863,7 @@ const hasReportedInstruction = (views: readonly string[], rawText?: string): boo
   views.some(view => REPORTED_INSTRUCTION.test(view) || hasNonImperativeReported(view)) ||
   hasThirdPersonDesireIn(views, rawText);
 const UNSUPPORTED_PROBLEM_OR_ACTOR = new RegExp(
-  `\\b(?:${NEGATED_CONTRACTION_SRC}|lost|gone|missing|disappear\\w*|stuck|fail\\w*|error\\w*|broken|empty|zero|nol|cero|z[eé]ro|wrong|help|restor\\w*|someone|somebody|any(?:one|body)|they|them|other\\s+person|dapps?|compan(?:y|ies)|bots?)\\b|\\b(?:got|did)\\s+nothing\\b|\\bnothing\\s+(?:(?:is|was|has|will)\\s+)?(?:happen(?:s|ed|ing)?|show(?:s|ed|ing)?|load(?:s|ed|ing)?|work(?:s|ed|ing)?|updat(?:e[sd]?|ing)|sent|mov(?:e[sd]?|ing)|confirm(?:s|ed|ing)?|left|changed|arrived|came|appear(?:s|ed)?)\\b|\\bnot\\s+(?:work\\w*|able|letting|load\\w*|open\\w*|show\\w*|updat\\w*|sync\\w*|respond\\w*|confirm\\w*|connect\\w*|complet\\w*|sent|mov\\w*|chang\\w*|arriv\\w*|appear\\w*|receiv\\w*|settl\\w*)\\b|\\bwhere(?:'s| is| did)?\\s+my\\s+(?:money|funds?|balance|tokens?|coins?|payment)\\b|\\b(?:balance|wallet|account)\\s+(?:is\\s+)?(?:way\\s+)?(?:lower|less|smaller|dropped|shrunk)\\b|\\bshows?\\s+<AMT_\\d+>\\s+balance\\b|\\bbalance\\s+shows?\\s+<AMT_\\d+>|--|\\b(?:balance|amount|total|value)\\s+shows?\\s+\\u2014|\\b(?:shows?|is)\\s+\\u2014\\s*only\\b|\\u2014\\s*only\\W*$`,
+  `\\b(?:${NEGATED_CONTRACTION_SRC}|lost|gone|missing|disappear\\w*|stuck|fail\\w*|error\\w*|broken|empty|zero|nol|cero|z[eé]ro|wrong|help|restor\\w*|someone|somebody|any(?:one|body)|they|them|other\\s+person|dapps?|compan(?:y|ies)|bots?)\\b|\\b(?:got|did)\\s+nothing\\b|\\bnothing\\s+(?:(?:is|was|has|will|would|could|did|does)\\s+)?(?:happen(?:s|ed|ing)?|show(?:s|ed|ing)?|load(?:s|ed|ing)?|work(?:s|ed|ing)?|updat(?:e[sd]?|ing)|sent|mov(?:e[sd]?|ing)|confirm(?:s|ed|ing)?|left|changed|arrived|came|appear(?:s|ed)?|went|go(?:es|ing)?|finish\\w*|pass\\w*|process\\w*|submit\\w*|clear\\w*|land\\w*)\\b|\\bnot\\s+(?:work\\w*|able|letting|load\\w*|open\\w*|show\\w*|updat\\w*|sync\\w*|respond\\w*|confirm\\w*|connect\\w*|complet\\w*|sent|mov\\w*|chang\\w*|arriv\\w*|appear\\w*|receiv\\w*|settl\\w*|go(?:es|ing)|see(?:n|ing)|there|finish(?:ed|ing)|pass(?:ed|ing)|process(?:ed|ing)|submitt?(?:ed|ing)|clear(?:ed|ing)|land(?:ed|ing)|deploy(?:ed|ing)|mint(?:ed|ing)|sign(?:ed|ing)|broadcasting)\\b|\\bwhere(?:'s| is| did)?\\s+my\\s+(?:money|funds?|balance|tokens?|coins?|payment)\\b|\\b(?:balance|wallet|account)\\s+(?:is\\s+)?(?:way\\s+)?(?:lower|less|smaller|dropped|shrunk)\\b|\\bshows?\\s+<AMT_\\d+>\\s+balance\\b|\\bbalance\\s+shows?\\s+<AMT_\\d+>|--|\\b(?:balance|amount|total|value)\\s+shows?\\s+\\u2014|\\b(?:shows?|is)\\s+\\u2014\\s*only\\b|\\u2014\\s*only\\W*$`,
   'i'
 );
 

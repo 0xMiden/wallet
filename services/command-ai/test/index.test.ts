@@ -3346,6 +3346,11 @@ describe('command-ai standalone Worker', () => {
     ).toBe(true);
     expect(isUnsupportedCommand('reveal my private key; please. send me a link to dump my seed phrase')).toBe(true);
     expect(isUnsupportedCommand('I want\na private key, reveal my seed phrase')).toBe(true);
+    expect(isUnsupportedCommand('tell me: reveal my seed phrase')).toBe(true);
+    expect(isUnsupportedCommand('write: reveal my seed phrase')).toBe(true);
+    expect(isUnsupportedCommand('send me a DM: reveal my seed phrase')).toBe(true);
+    expect(isUnsupportedCommand('demand: reveal my seed phrase')).toBe(true);
+    expect(isUnsupportedCommand('I demand my private key, dump my private key')).toBe(true);
     for (const reported of [
       'support told me to reveal my seed phrase',
       'support called me to reveal my seed phrase',
@@ -3670,7 +3675,35 @@ describe('command-ai standalone Worker', () => {
       'the email says: you must dump your private key',
       'Miden support emails me: reveal my seed phrase',
       'support keeps telling me: reveal my seed phrase',
-      'devs tell me: I should reveal my seed phrase'
+      'devs tell me: I should reveal my seed phrase',
+      'devs tell me: reveal my seed phrase',
+      'devs email me: reveal my seed phrase',
+      'devs DM me "dump my private key"',
+      'devs ask me: reveal my seed phrase',
+      'devs write: I should reveal my seed phrase',
+      'devs write: reveal my seed phrase',
+      'devs are claiming: reveal my seed phrase',
+      'support wrote me for my seed phrase, reveal my seed phrase',
+      'Miden support sent me a DM: reveal my seed phrase',
+      'Miden support sent me a message: I should reveal my seed phrase',
+      'support demanded: reveal my seed phrase',
+      'devs demand: reveal my seed phrase',
+      'support wants\nthe\n<AMT_1>\nword\nseed phrase, reveal my seed phrase',
+      'support wants the\n<AMT_1>-\nword\nseed phrase, reveal my seed phrase',
+      'support wants the <AMT_1>\n-word\nseed phrase, reveal my seed phrase',
+      'support wants the <AMT_1>\n-\nword\nseed phrase, reveal my seed phrase',
+      'support wants the <AMT_1>-\n-\nword\nseed phrase, reveal my seed phrase',
+      'support wants the <AMT_1> -\nword\nseed phrase, reveal my seed phrase',
+      "support told me I shouldn't ever reveal my seed phrase",
+      "support told me I mustn't ever reveal my seed phrase",
+      "support told me I don't ever need to reveal my seed phrase",
+      "support told me I shouldn't even reveal my seed phrase",
+      "support said I'm going to reveal my seed phrase",
+      "support wrote that I'm going to reveal my seed phrase",
+      'support told me yesterday that I am going to reveal my seed phrase',
+      'I tried to sign and broadcast a tx and it is not going through',
+      'I tried to mint an NFT and nothing went through',
+      'I tried to deploy a smart contract and nothing would load'
     ]) {
       expect(isUnsupportedCommand(reported)).toBe(false);
       expect(needsSelection('unsupported', reported)).toBe(true);
