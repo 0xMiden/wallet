@@ -2,6 +2,7 @@
 
 ## 1.19.9 (TBD)
 
+- [FIX][all] Bound command-assistant legacy fallback probes with a 24-second monotonic cumulative deadline, reject oversized `Content-Length` responses before reading the body, and enforce abort and timeout checks before reading bodies, returning results, mutating capability caches, or propagating client errors (#2768).
 - [FIX][all] Cap `allowedOptionIds` at 12 in command-assistant clarification snapshots, abort `evm-relay` requests cleanly in `finally`, and add a `legacyApp` + `snapshot` evaluation fixture (#2769).
 
 ## 1.19.8 (2026-12-24)
