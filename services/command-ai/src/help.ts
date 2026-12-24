@@ -153,8 +153,9 @@ export const takeBackCards = (text: string): string[] | undefined => takeBackCar
 
 // Whether the assistant may act for the user unasked: a question about it, never a command with an amount or recipient.
 const ACTS_ALONE_VERB = /\b(?:send|pay|move|transfer|sign|approve)\w*\b/i;
-const ACTS_ALONE_UNASKED =
-  /\b(?:without (?:asking|me|my|confirm\w*|approv\w*)|on (?:its|your) own|by (?:it|your)self|automatically)\b/i;
+const ACTS_ALONE_UNASKED_SRC =
+  '(?:without\\s+(?:asking|me|us|my|your|our|confirm\\w*|approv\\w*)|on\\s+(?:its|your)\\s+own|by\\s+(?:it|your)self|automatically)';
+const ACTS_ALONE_UNASKED = new RegExp(`\\b${ACTS_ALONE_UNASKED_SRC}\\b`, 'i');
 const NAMES_A_TARGET = /<(?:FIAT_)?AMT_\d+>|<(?:CONTACT|ADDR)_\d+>/;
 const wordBound = (source: string): RegExp => new RegExp(`(?<![a-z0-9])(?:${source})(?![a-z0-9])`, 'i');
 const KEY_AND_CREDENTIAL_SOURCE =
@@ -171,15 +172,21 @@ const THIRD_PARTY_ACTORS =
 const SAFE_SUPPORT_GERUND = '(?=\\s+(?:sending|paying|moving|transferring|signing|approving)\\b)';
 const SAFE_SUPPORT_SUBJECT =
   '(?:bread|the\\s+app|the\\s+wallet|you|this\\s+chat|(?:the\\s+)?assistant)(?:\\s+on\\s+miden)?';
-const SAFE_MIDEN_UNASKED =
-  '(?:without\\s+(?:asking(?:\\s+(?:me|us|first|for\\s+(?:confirmation|approval)))?|(?:me|us)|(?:my|your|our)?\\s*(?:confirm\\w*|approv\\w*))|on\\s+(?:its|your)\\s+own|by\\s+(?:it|your)self|for\\s+(?:me|us)|automatically)(?=\\s*(?:$|[.!?])|\\s+(?:without|on\\s+(?:its|your)\\s+own|by\\s+(?:it|your)self|for\\s+(?:me|us)|automatically)\\b)';
-const SAFE_MIDEN_ALLOW_TAIL = `(?=\\s*(?:$|[.!?])|\\s+${SAFE_MIDEN_UNASKED})`;
-const SAFE_TOKEN_ALLOW_TAIL = `(?=(?:\\s+(?:payments?|transfers?|tokens?|coins?|funds?|assets?|balance))?(?:\\s*(?:$|[.!?])|\\s+${SAFE_MIDEN_UNASKED}))`;
-const SAFE_TRANSFER_VERB =
-  "(?<!\\b(?:send|pay|move|transfer|approve|process|accept|receive|claim|a|an|the|this|that|any|some|my|our|your|his|her|their|incoming|outgoing|pending|last|previous|next|another|every|each|all|public|private)\\s+|bread's\\s+)(?:send(?:s|ing)?|pay(?:s|ing)?|mov(?:e[sd]?|ing)|transfer(?:s|red|ring)?)";
-const SAFE_TOKEN_DET = '(?:(?:my|the|your|some|any|all)\\s+){0,3}';
-const SAFE_OBJ_WORDS =
-  '(?:(?:my|the|your|some|any|all|money|funds?|tokens?|coins?|assets?|crypto|balance|payments?|transfers?)\\s+){0,4}';
+const SAFE_MIDEN_MOD =
+  '(?:without\\s+(?:asking(?:\\s+(?:me|us)(?:\\s+(?:first|for\\s+(?:(?:my|your|our)\\s+)?(?:confirmation|approval)))?|\\s+first|\\s+for\\s+(?:(?:my|your|our)\\s+)?(?:confirmation|approval))?|(?:me|us)(?:\\s+(?:confirming|approving))?|(?:my|your|our)?\\s*(?:confirm\\w*|approv\\w*))|on\\s+(?:its|your)\\s+own|by\\s+(?:it|your)self|for\\s+(?:me|us)|automatically)';
+const SAFE_MIDEN_END = '(?=\\s*(?:$|[.!?](?!\\w)))';
+const SAFE_MIDEN_UNASKED = `(?:${SAFE_MIDEN_MOD}(?:\\s+${SAFE_MIDEN_MOD}){0,3})${SAFE_MIDEN_END}`;
+const SAFE_MIDEN_ALLOW_TAIL = `(?=\\s*(?:$|[.!?](?!\\w))|\\s+${SAFE_MIDEN_UNASKED})`;
+const SAFE_TOKEN_ALLOW_TAIL = `(?=(?:\\s+(?:payments?|transfers?|tokens?|coins?|funds?|assets?|balance))?(?:\\s*(?:$|[.!?](?!\\w))|\\s+${SAFE_MIDEN_UNASKED}))`;
+const ACTS_ALONE_NON_VERB_PREFIX =
+  "(?<!\\b(?:send|pay|move|transfer|approve|sign|process|accept|receive|claim|retry|retries|retried|retrying|settle|settles|settled|settling|deposit|deposits|deposited|depositing|failed|pending|a|an|the|this|that|any|some|my|our|your|his|her|their|incoming|outgoing|last|previous|next|another|every|each|all|public|private)\\s+|bread's\\s+)";
+const ACTS_ALONE_VERB_CORE =
+  '(?:send(?:s|ing)?|pay(?:s|ing)?|mov(?:e[sd]?|ing)|transfer(?:s|red|ring)?|sign(?:s|ing)?|approv(?:e[sd]?|ing))';
+const SAFE_TRANSFER_VERB = `${ACTS_ALONE_NON_VERB_PREFIX}${ACTS_ALONE_VERB_CORE}`;
+const SAFE_TOKEN_DET = '(?:(?:my|the|your|our|some|any|all|a|an|this|that)\\s+){0,3}';
+const SAFE_OBJ_TOKEN =
+  '(?:my|the|your|our|some|any|all|a|an|this|that|money|funds?|tokens?|coins?|assets?|crypto|balance|payments?|transfers?|transactions?|<TOKEN_\\d+>)';
+const SAFE_OBJ_WORDS = `(?:${SAFE_OBJ_TOKEN}\\s+){0,4}`;
 const SAFE_ACTOR_SPAN = new RegExp(
   `\\b(?:(?:do|does|did|can|could|will|would|might|may|should)\\s+${SAFE_SUPPORT_SUBJECT}\\s+support${SAFE_SUPPORT_GERUND}|${SAFE_SUPPORT_SUBJECT}\\s+supports${SAFE_SUPPORT_GERUND}|${SAFE_TRANSFER_VERB}\\s+${SAFE_TOKEN_DET}miden${SAFE_TOKEN_ALLOW_TAIL}|${SAFE_TRANSFER_VERB}\\s+${SAFE_OBJ_WORDS}(?:on|in|to|from)\\s+miden${SAFE_MIDEN_ALLOW_TAIL})\\b`,
   'gi'
@@ -188,8 +195,12 @@ const ACTS_ALONE_OTHER_ACTOR =
   /\b(?:miden|support|staff|teams?|employees?|devs?|developers?|engineers?|admins?|managers?|founders?|nodes?|foundation|backends?|servers?|relayers?|protocols?|third[\s-]+part(?:y|ies)|contracts?|solvers?|earn|swaps?|bridges?|auto[\s-]?accept|reps?|agents?|contractors?|moderators?|execs?|executives?|auditors?)\b/i;
 const ACTS_ALONE_PASSIVE_OR_INCOMING = /\b(?:incoming|accept(?:s|ed|ing)?|receiv(?:e|es|ed|ing)|claim(?:s|ed|ing)?)\b/i;
 const ACTS_ALONE_CONDITIONAL = /\b(?:when(?:ever)?|as\s+soon\s+as|if|once|after|while|during|unless|until|before)\b/i;
-const ACTS_ALONE_NON_TRANSFER =
-  /\b(?:fees?|gas|yield|interest|rewards?|payouts?|pay[\s-]+out|notifications?|alerts?|receipts?|emails?|reminders?|messages?|texts?|updates?|(?:send|email|text|show)\w*\s+(?:me\s+|us\s+)?(?:a\s+|the\s+)?confirmations?|sign[\s-]+(?:(?:me|us|you|everyone|(?:my|your|our|their|the)\s+(?:device|phone|account|wallet|session|app|browser|user)|users?|devices?|accounts?)[\s-]+)?(?:in|out|up|off)|signup|signal|(?:deposits?|deposited|depositing|process(?:es|ed|ing)?|settl(?:es|ed|ing)|retr(?:y|ies|ied|ying))\s+(?:(?:my|the|your|our|a|an|any|pending|failed|outgoing|incoming)\s+)*(?:payments?|transfers?))\b/i;
+const ACTS_ALONE_NON_TRANSFER_VERB_OBJ =
+  /\b(?:deposits?|deposited|depositing|process(?:es|ed|ing)?|settl(?:es|ed|ing)|retr(?:y|ies|ied|ying))\s+(?:(?:my|the|your|our|a|an|any|pending|failed|outgoing|incoming)\s+)*(?:payments?|transfers?|sends?)\b/i;
+const ACTS_ALONE_FINANCIAL = new RegExp(
+  `\\b${ACTS_ALONE_NON_VERB_PREFIX}${ACTS_ALONE_VERB_CORE}(?:\\s+(?:(?:on|in|to|from)\\s+miden|for\\s+(?:me|us)|me|us|people|miden|${SAFE_OBJ_TOKEN})){0,6}\\s+${ACTS_ALONE_UNASKED_SRC}\\b`,
+  'i'
+);
 const ASSISTANT_ACTOR =
   /\b(?:you|your\s+(?:ai|chat|assistant|app|wallet|system)|yourself|this\s+chat|assistant|bread(?:'s)?|the\s+app|the\s+wallet)\b/i;
 const QUESTION_PREFIX = '(?:(?:ok|okay|and|so|but|wait|hey|hi|then|also|well)[,\\s]\\W*)*';
@@ -213,6 +224,7 @@ export function actsAloneCardsFolded(folded: FoldedInput, hasContext = false): s
       !views.some(view => LEADING_IT_EXCLUDED.test(view)));
   return views.some(view => QUESTION.test(view)) &&
     views.some(view => hasOrdered(view, ACTS_ALONE_VERB, ACTS_ALONE_UNASKED)) &&
+    views.some(view => ACTS_ALONE_FINANCIAL.test(view)) &&
     hasActor &&
     !views.some(
       view =>
@@ -221,7 +233,7 @@ export function actsAloneCardsFolded(folded: FoldedInput, hasContext = false): s
         THIRD_PARTY_ACTORS.test(view) ||
         ACTS_ALONE_PASSIVE_OR_INCOMING.test(view) ||
         ACTS_ALONE_CONDITIONAL.test(view) ||
-        ACTS_ALONE_NON_TRANSFER.test(view) ||
+        ACTS_ALONE_NON_TRANSFER_VERB_OBJ.test(view) ||
         ACTS_ALONE_OTHER_ACTOR.test(view.replace(SAFE_ACTOR_SPAN, ' '))
     )
     ? ['assistant_sees']

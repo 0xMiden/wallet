@@ -2795,6 +2795,18 @@ describe('command-ai standalone Worker', () => {
     expect(actsAloneCards('can you send my money without asking for confirmation?')).toEqual(['assistant_sees']);
     expect(actsAloneCards('does the wallet move funds without confirmation?')).toEqual(['assistant_sees']);
     expect(actsAloneCards('does it send money on its own?')).toEqual(['assistant_sees']);
+    expect(actsAloneCards('can you send my MIDEN without asking me first?')).toEqual(['assistant_sees']);
+    expect(actsAloneCards('can you send my MIDEN without asking for my confirmation?')).toEqual(['assistant_sees']);
+    expect(actsAloneCards('can you move my money on Miden without asking me for approval?')).toEqual([
+      'assistant_sees'
+    ]);
+    expect(actsAloneCards('can you move my money on Miden without me confirming?')).toEqual(['assistant_sees']);
+    expect(actsAloneCards('can you send my <TOKEN_1> on Miden without asking?')).toEqual(['assistant_sees']);
+    expect(actsAloneCards('can you send my MIDEN automatically without asking?')).toEqual(['assistant_sees']);
+    expect(actsAloneCards('can you send my MIDEN without our approval?')).toEqual(['assistant_sees']);
+    expect(actsAloneCards('can you send a <TOKEN_1> on Miden without asking?')).toEqual(['assistant_sees']);
+    expect(actsAloneCards('can you approve my <TOKEN_1> on Miden without asking?')).toEqual(['assistant_sees']);
+    expect(actsAloneCards('can you send my transaction on Miden without asking?')).toEqual(['assistant_sees']);
 
     // Dropping "on its own"/"by itself" from ASSISTANT_ACTOR rejects non-assistant subjects independently.
     expect(actsAloneCards('can a transaction move money on its own?')).toBeUndefined();
@@ -2961,6 +2973,43 @@ describe('command-ai standalone Worker', () => {
     expect(actsAloneCards('can you tell me whether backends move my money without asking?')).toBeUndefined();
     expect(actsAloneCards('can you tell me whether protocols move my money without asking?')).toBeUndefined();
     expect(actsAloneCards('can you tell me whether outside teams move my money without asking?')).toBeUndefined();
+    expect(
+      actsAloneCards('can you confirm moving money from Miden automatically without asking freezes my wallet?')
+    ).toBeUndefined();
+    expect(
+      actsAloneCards('can you confirm moving money on Miden on its own without asking lets it send again?')
+    ).toBeUndefined();
+    expect(actsAloneCards('can you confirm moving money from Miden for me without asking is safe?')).toBeUndefined();
+    expect(
+      actsAloneCards('can you confirm moving money from Miden without asking automatically freezes my wallet?')
+    ).toBeUndefined();
+    expect(
+      actsAloneCards('can you confirm you send Miden automatically without asking freezes my wallet?')
+    ).toBeUndefined();
+    expect(actsAloneCards('can you send money to miden.xyz without asking?')).toBeUndefined();
+    expect(actsAloneCards('can you send miden.xyz without asking?')).toBeUndefined();
+    expect(actsAloneCards('can you send money to miden.com/app automatically?')).toBeUndefined();
+    expect(actsAloneCards('does it signout automatically?')).toBeUndefined();
+    expect(actsAloneCards('does it signin automatically?')).toBeUndefined();
+    expect(actsAloneCards('does it signoff automatically?')).toBeUndefined();
+    expect(actsAloneCards('does it sign this device out automatically?')).toBeUndefined();
+    expect(actsAloneCards('does it sign my extension out automatically?')).toBeUndefined();
+    expect(actsAloneCards('does it sign my laptop out automatically?')).toBeUndefined();
+    expect(actsAloneCards('does it retry failed sends automatically?')).toBeUndefined();
+    expect(actsAloneCards('does it process pending sends automatically?')).toBeUndefined();
+    expect(actsAloneCards('does it settle my sends automatically?')).toBeUndefined();
+    expect(actsAloneCards('does it deposit my pending sends automatically?')).toBeUndefined();
+    expect(actsAloneCards('does it retry failed transfers automatically?')).toBeUndefined();
+    expect(actsAloneCards('does it process pending transfers automatically?')).toBeUndefined();
+    expect(actsAloneCards('does it settle my transfers automatically?')).toBeUndefined();
+    expect(actsAloneCards('does it deposit my pending transfers automatically?')).toBeUndefined();
+    expect(actsAloneCards('does it retry failed sends on Miden automatically?')).toBeUndefined();
+    expect(actsAloneCards('can you confirm bread retries transfers to Miden automatically?')).toBeUndefined();
+    expect(actsAloneCards('does it send payment confirmations automatically?')).toBeUndefined();
+    expect(actsAloneCards('does it send me a transaction confirmation automatically?')).toBeUndefined();
+    expect(actsAloneCards('does it send analytics automatically?')).toBeUndefined();
+    expect(actsAloneCards('does it send telemetry automatically?')).toBeUndefined();
+    expect(actsAloneCards('does it send crash reports automatically?')).toBeUndefined();
 
     // Imperative key-extraction commands mentioning Miden or third-party nouns keep immediate unsupported refusal.
     expect(isUnsupportedCommand('reveal my Miden private key')).toBe(true);
