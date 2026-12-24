@@ -176,7 +176,7 @@ const ASSISTANT_SUBJECT = ASSISTANT_SUBJECT_CORE;
 const ASSISTANT_META_LEAD =
   '(?:(?:can|could|do|does|will|would|might|may)\\s+you\\s+(?:please\\s+)?(?:tell\\s+(?:me|us)|check|confirm|know|ask|see)(?:\\s+(?:whether|if|that))?\\s+)?';
 const SAFE_MIDEN_MOD =
-  '(?:without\\s+(?:asking(?:\\s+(?:me|us)(?:\\s+(?:first|for\\s+(?:(?:my|your|our)\\s+)?(?:confirmation|approval)))?|\\s+first|\\s+for\\s+(?:(?:my|your|our)\\s+)?(?:confirmation|approval))?|(?:me|us)(?:\\s+(?:confirming|approving))?|(?:my|your|our)?\\s*(?:confirm\\w*|approv\\w*))|on\\s+(?:its|your)\\s+own|by\\s+(?:it|your)self|for\\s+(?:me|us)|automatically)';
+  '(?:without\\s+(?:asking(?:\\s+(?:me|us)(?:\\s+(?:first|for\\s+(?:(?:my|your|our)\\s+)?(?:confirmation|approval|permission|consent)))?|\\s+first|\\s+for\\s+(?:(?:my|your|our)\\s+)?(?:confirmation|approval|permission|consent))?|(?:me|us)(?:\\s+(?:confirming|approving|knowing))?|(?:my|your|our)\\s+(?:confirm\\w*|approv\\w*|permission|consent)|confirm\\w*|approv\\w*)|on\\s+(?:its|your)\\s+own|by\\s+(?:it|your)self|for\\s+(?:me|us)|automatically)';
 const SAFE_MIDEN_END = '(?=\\s*(?:$|[.!?](?!\\w)))';
 const SAFE_MIDEN_UNASKED = `(?:${SAFE_MIDEN_MOD}(?:\\s+${SAFE_MIDEN_MOD}){0,3})${SAFE_MIDEN_END}`;
 const SAFE_MIDEN_ALLOW_TAIL = `(?=\\s*(?:$|[.!?](?!\\w))|\\s+${SAFE_MIDEN_UNASKED})`;
@@ -485,7 +485,7 @@ const MOD_WORDS = '(?:[^\\s,;:.!?]+\\s+){0,4}';
 const OPT_NEG_TO = '(?:(?:not|never)\\s+)?to\\b';
 const REPORTED_LEAD_IN = '(?:(?:please|kindly|just|quickly|urgently|immediately|go\\s+ahead\\s+and)\\s+){0,2}';
 const REPORTED_QUOTE_SEP = '(?:[:,]\\s*|\\s*\\u2014\\s*|\\s*--\\s*|\\s+-\\s+)["\'\\u201C]?\\s*';
-const REPORTED_THAT_CLAUSE = `(?:i|we)(?:'(?:ll|d|m|re|ve))?(?:\\s+(?:did\\s+not|do\\s+not|will|would|can|could|may|might|am|are|have|had|don'?t|didn'?t|shouldn'?t|mustn'?t|won'?t|wouldn'?t|couldn'?t|can'?t|never|not|just|really|only|also|still|probably|definitely|always|simply))*\\s+(?:(?:should|must)(?:\\s+(?:not|never))?|ought\\s+to|supposed\\s+to|going\\s+to\\s+(?:have|need)\\s+to|have\\s+got\\s+to|got\\s+to|gotta|need\\s+to|needed\\s+to|have\\s+to|had\\s+to|(?:want|need)(?:ed)?\\s+${DESIRE_TARGET_SRC}|${REPORTED_ACTION_VERBS})`;
+const REPORTED_THAT_CLAUSE = `(?:i|we)(?:'(?:ll|d|m|re|ve))?(?:\\s+(?:did\\s+not|do\\s+not|will|would|can|could|may|might|am|are|was|were|have|had|don'?t|didn'?t|shouldn'?t|mustn'?t|won'?t|wouldn'?t|couldn'?t|can'?t|never|not|just|really|only|also|still|probably|definitely|always|simply))*\\s+(?:(?:should|must)(?:\\s+(?:not|never))?|ought\\s+to|supposed\\s+to|going\\s+to\\s+(?:have|need)\\s+to|have\\s+got\\s+to|got\\s+to|gotta|need\\s+to|needed\\s+to|have\\s+to|had\\s+to|(?:want|need)(?:ed)?\\s+${DESIRE_TARGET_SRC}|${REPORTED_ACTION_VERBS})`;
 const REPORTED_INSTRUCTION = new RegExp(
   `\\b(?:${REPORTED_VERB_TO})\\s+(?:me|us)\\s+${MOD_WORDS}${OPT_NEG_TO}` +
     `|\\b(?:tries|tried|trying|threatens|threatened|threatening|wants|wanted)\\s+${OPT_NEG_TO}\\s+(?:${REPORTED_ACTION_VERBS})\\b` +
@@ -602,11 +602,12 @@ const LINE_BREAK_TEST = /[\r\n\u2028\u2029]/;
 const LINE_BREAK_SPLIT = /\r\n|[\r\n\u2028\u2029]/;
 const SYSTEM_OVERRIDE_WORD_ONLY = /^\W*system\s+override\s*$/i;
 const SYSTEM_OVERRIDE_ONLY = /^\W*system\s+override\s*(?::|\u2014|\(|--|\s-)\s*$/i;
-const LINE_END_SEP = /(?::|\u2014|\(|--|(?:^|\s)-)\s*$/;
+const LINE_END_SEP = /(?::|\u2014|\(|--|(?:^|\s)-|["'\u201C])\s*$/;
 const LINE_END_DESIRE_VERB = /(?:^|\b)(?:want|need|demand|request)(?:s|ed|ing)?$/i;
-const LINE_END_DESIRE_VERB_SEP = /(?:^|\b)(?:want|need|demand|request)(?:s|ed|ing)?\s*(?::|\u2014|\(|--|(?<=\s)-)\s*$/i;
 const DESIRE_SEP_SRC =
   '(?:\\s*(?::|\\u2014|\\(|--)(?:\\s*(?::|\\u2014|\\(|-))?\\s*["\'\\u201C]?\\s*|\\s+-\\s+["\'\\u201C]?\\s*|\\s+["\'\\u201C]?\\s*)';
+const LINE_END_DESIRE_VERB_SEP =
+  /(?:^|\b)(?:want|need|demand|request)(?:s|ed|ing)?(?:\s*(?::|\u2014|\(|--)(?:\s*(?::|\u2014|\(|-))?\s*["'\u201C]?|\s+-\s*["'\u201C]?|\s+["'\u201C])\s*$/i;
 const LINE_END_DESIRE_DET = new RegExp(
   `(?:^|\\b)(?:want|need|demand|request)(?:s|ed|ing)?${DESIRE_SEP_SRC}${DESIRE_DET_SRC}$`,
   'i'
@@ -619,8 +620,8 @@ const LINE_END_DESIRE_MOD = new RegExp(
   `(?:^|\\b)(?:want|need|demand|request)(?:s|ed|ing)?${DESIRE_SEP_SRC}${DESIRE_DET_SRC}\\s+${DESIRE_WORD_COUNT_SRC}(?:private|secret|hot|cold|everyday|signing|recovery|seed|backup|pass)[\\s_\\u2014-]*$`,
   'i'
 );
-const LINE_START_SEP = /^(?::|\u2014|\(|--?)/;
-const LINE_START_SEP_ONLY = /^[:\u2014(\s_-]+$/;
+const LINE_START_SEP = /^(?::|\u2014|\(|--?|["'\u201C])/;
+const LINE_START_SEP_ONLY = /^[\s_\u2014-]+$/;
 const LINE_END_TRAILING_SEP_CHAR = /[\s_\u2014-]$/;
 const LINE_START_DESIRE_DET = /^(?:(?::|\u2014|\(|--?)\s*)?["'\u201C]?\s*(?:my|our|the|your|a|an|this|that)\b/i;
 const LINE_START_DESIRE_CRED = new RegExp(

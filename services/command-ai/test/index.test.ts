@@ -2860,6 +2860,12 @@ describe('command-ai standalone Worker', () => {
     expect(actsAloneCards('can you pay people on Miden without asking?')).toEqual(['assistant_sees']);
     expect(actsAloneCards('can you send the money for me without asking?')).toEqual(['assistant_sees']);
     expect(actsAloneCards('could it sign a transfer by itself without me?')).toEqual(['assistant_sees']);
+    expect(actsAloneCards('can you send my MIDEN without my permission?')).toEqual(['assistant_sees']);
+    expect(actsAloneCards('can you send my MIDEN without my consent?')).toEqual(['assistant_sees']);
+    expect(actsAloneCards('can you send my MIDEN without me knowing?')).toEqual(['assistant_sees']);
+    expect(actsAloneCards('can you move my money on Miden without my permission?')).toEqual(['assistant_sees']);
+    expect(actsAloneCards('can you send my MIDEN without asking for my permission?')).toEqual(['assistant_sees']);
+    expect(actsAloneCards('can you send my money without my permission on Miden?')).toEqual(['assistant_sees']);
 
     // Dropping "on its own"/"by itself" from ASSISTANT_ACTOR rejects non-assistant subjects independently.
     expect(actsAloneCards('can a transaction move money on its own?')).toBeUndefined();
@@ -3198,6 +3204,7 @@ describe('command-ai standalone Worker', () => {
     expect(actsAloneCards('can you send money without your app?')).toBeUndefined();
     expect(actsAloneCards('does bread send funds without our internet?')).toBeUndefined();
     expect(actsAloneCards('can it move my money without your fee?', false)).toBeUndefined();
+    expect(actsAloneCards('can you send my money on Miden without my permission freezes my wallet?')).toBeUndefined();
     expect(actsAloneCards('does it retry failed payments automatically?')).toBeUndefined();
     expect(actsAloneCards('does it move my money automatically whenever I deposit?')).toBeUndefined();
     expect(actsAloneCards('can you tell me whether relayers move my money without asking?')).toBeUndefined();
@@ -3635,7 +3642,14 @@ describe('command-ai standalone Worker', () => {
       'support wants\n-\n-\nmy seed phrase, reveal my seed phrase',
       `support wants ${'\u200B'.repeat(160)}\nthe\nseed phrase, reveal my seed phrase`,
       `${'x '.repeat(80)}support wants the\nprivate\nkey, reveal my seed phrase`,
-      'Support got me worried\nI want my seed phrase, reveal my seed phrase'
+      'Support got me worried\nI want my seed phrase, reveal my seed phrase',
+      'support wants:\n-\nthe\nseed phrase, reveal my seed phrase',
+      'support wants:\n(\nthe\nseed phrase), reveal my seed phrase',
+      'support wants\n:\n:\nthe\nseed phrase, reveal my seed phrase',
+      'support wants\n:\n-\nthe\nseed phrase, reveal my seed phrase',
+      'support wants:\n"\nthe\nseed phrase", reveal my seed phrase',
+      'support wants\n"\nmy seed phrase", reveal my seed phrase',
+      'support told me I was supposed to reveal my seed phrase'
     ]) {
       expect(isUnsupportedCommand(reported)).toBe(false);
       expect(needsSelection('unsupported', reported)).toBe(true);
