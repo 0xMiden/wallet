@@ -821,8 +821,13 @@ describe('RedPacketsScreen', () => {
         document.dispatchEvent(new Event('visibilitychange'));
       });
       await act(async () => finishFirst(PACKETS));
-      await Promise.resolve();
+      await act(async () => {
+        for (let i = 0; i < 6; i++) {
+          await Promise.resolve();
+        }
+      });
 
+      expect(mockReconcileStoredClaimPackets).toHaveBeenCalledTimes(1);
       expect(mockSyncClaimPacketStatuses).toHaveBeenCalledTimes(1);
     } finally {
       jest.useRealTimers();

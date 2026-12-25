@@ -441,4 +441,44 @@ describe('claim packet settlement on landed consume paths without TransactionRes
 
     expect((await Repo.claimPackets.get(packId))?.slots[0]?.status).toBe('reclaimed');
   });
+
+  it('settles a single-slot reclaim when a concurrent writer marks the row Completed before updateTransactionStatus runs', async () => {
+    await Repo.transactions.put(
+      mintConsume({
+        noteId,
+        noteIds: [noteId],
+        status: ITransactionStatus.GeneratingTransaction,
+        processingStartedAt: NOW - 30,
+        extraInputs: singleReclaimExtra
+      })
+    );
+    mockGetInputNoteDetails.mockImplementationOnce(async () => {
+      await Repo.transactions.update('consume', { status: ITransactionStatus.Completed, completedAt: NOW });
+      return [{ state: 'ConsumedAuthenticatedLocal' }];
+    });
+
+    await verifyStuckTransactionsFromNode();
+
+    expect((await Repo.claimPackets.get(packId))?.slots[0]?.status).toBe('reclaimed');
+  });
+
+  it('does not settle a single-slot reclaim when a concurrent writer marks the row Failed before updateTransactionStatus runs', async () => {
+    await Repo.transactions.put(
+      mintConsume({
+        noteId,
+        noteIds: [noteId],
+        status: ITransactionStatus.GeneratingTransaction,
+        processingStartedAt: NOW - 30,
+        extraInputs: singleReclaimExtra
+      })
+    );
+    mockGetInputNoteDetails.mockImplementationOnce(async () => {
+      await Repo.transactions.update('consume', { status: ITransactionStatus.Failed });
+      return [{ state: 'ConsumedAuthenticatedLocal' }];
+    });
+
+    await verifyStuckTransactionsFromNode();
+
+    expect((await Repo.claimPackets.get(packId))?.slots[0]?.status).toBe('expired');
+  });
 });

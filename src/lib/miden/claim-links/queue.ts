@@ -678,11 +678,12 @@ export async function queueReclaimRedPacketTransaction(params: {
     throw new ClaimPacketStatusUnavailableError();
   }
   if (endpoint) activeReclaimReadEndpoints.add(endpoint);
+  const checkableCandidates = candidates.filter(s => Boolean(s.nullifier));
   const read = withClaimRpcClient(rpcClient => {
     if (!isCurrentEndpoint()) throw new ClaimPacketStatusUnavailableError();
-    return rpcClient
+    return rpcClient && checkableCandidates.length > 0
       ? checkPacketSlotStatuses({
-          slots: candidates.map(s => ({ noteId: s.noteId, nullifierHex: s.nullifier })),
+          slots: checkableCandidates.map(s => ({ noteId: s.noteId, nullifierHex: s.nullifier })),
           createdAtBlock: activePacket.createdAtBlock,
           rpcClient
         })

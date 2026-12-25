@@ -1263,6 +1263,31 @@ describe('claim-links queue orchestration', () => {
     expect(await Repo.transactions.count()).toBe(0);
   });
 
+  it('skips blank-nullifier slots when checking reclaim status on chain so valid slots can still be reclaimed', async () => {
+    const packet: IClaimPacketRecord = {
+      ...CREATED_WIRE_RESULT.packetRecord,
+      packId: 'pack-blank-nullifier-reclaim',
+      slots: [
+        { ...CREATED_WIRE_RESULT.packetRecord.slots[0]!, status: 'expired', nullifier: '' },
+        { ...CREATED_WIRE_RESULT.packetRecord.slots[1]!, status: 'expired' }
+      ]
+    };
+    await Repo.claimPackets.put(packet);
+    jest.mocked(checkPacketSlotStatuses).mockClear();
+
+    const reply = await queueReclaimRedPacketTransaction({
+      accountId: SENDER,
+      packet,
+      currentBlockHeight: 200
+    });
+
+    expect(reply.txId).toBeDefined();
+    expect(checkPacketSlotStatuses).toHaveBeenCalledTimes(1);
+    expect(jest.mocked(checkPacketSlotStatuses).mock.calls[0]![0].slots).toEqual([
+      { noteId: packet.slots[1]!.noteId, nullifierHex: packet.slots[1]!.nullifier }
+    ]);
+  });
+
   it('returns an existing Unconfirmed reclaim without running RPC or marking slots spent', async () => {
     const packet = CREATED_WIRE_RESULT.packetRecord;
     await Repo.claimPackets.put(packet);

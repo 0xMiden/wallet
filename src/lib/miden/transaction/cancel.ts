@@ -1839,7 +1839,6 @@ const verifyStuckTransactions = async (): Promise<number> => {
         });
         resolvedCount++;
         await adoptLandedConsume(tx.id);
-        await settleLandedClaimPacketConsume(tx.id);
       } catch (e) {
         // Deliberately not diagnosed as "no longer in progress": the throw is
         // also what a deleted row ('No transaction found to update') and a real
@@ -1847,6 +1846,7 @@ const verifyStuckTransactions = async (): Promise<number> => {
         // cause it does not have is the defect the ceiling's log was fixed for.
         console.warn(`[verifyStuckTransactions] could not complete ${tx.id}; it may have been settled or removed`, e);
       }
+      await settleLandedClaimPacketConsume(tx.id);
     } else if (verdict === 'invalid') {
       // Note is invalid - it can never be consumed, so fail immediately with the
       // specific reason instead of waiting out the grace window (restores the

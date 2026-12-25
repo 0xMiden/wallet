@@ -14,6 +14,7 @@ import {
   swapCompletionRead
 } from './landed-completion-reads';
 import { TX_FEE_NOTE_TAG } from '../activity/fee-notes';
+import { OperationAbortedError } from '../back/offscreen-codec';
 import type { BridgedSendTransaction, ITransaction, SendTransaction, SwapTransaction } from '../db/types';
 
 jest.mock('../sdk/helpers', () => ({
@@ -254,8 +255,37 @@ describe("a consume's read", () => {
     expect(read.bytes).toEqual({ error: failure });
   });
 
+  it('lowercases mixed-case consumedNoteIds recorded from executed input notes', () => {
+    const executed = {
+      id: () => ({ toHex: () => 'landed-id' }),
+      inputNotes: () => ({
+        notes: () => [
+          {
+            note: () => ({
+              id: () => ({ toString: () => '0xAbCdUserNote' }),
+              metadata: () => ({ sender: () => 'sender', noteType: () => NoteType.Public }),
+              assets: () => ({
+                fungibleAssets: () => [{ faucetId: () => 'faucet', amount: () => 5n }],
+                nonFungibleAssets: () => []
+              })
+            })
+          }
+        ]
+      })
+    };
+    const result: TransactionResult = Object.create(null);
+    Object.assign(result, {
+      executedTransaction: () => executed,
+      serialize: () => new Uint8Array([7])
+    });
+
+    const read = keptOrThrow(consumeCompletionRead('row-id-case', result));
+    expect(read.consumedNoteIds).toEqual(['0xabcdusernote']);
+  });
+
   it('propagates a WebAssembly trap or pipeline kill on note id without reading assets, while plain errors fall back', () => {
     const trap = new WebAssembly.RuntimeError('unreachable');
+    const kill = new OperationAbortedError('op-kill', 'deadline');
     const assetsSpy = jest.fn(() => ({
       fungibleAssets: () => [{ faucetId: () => 'faucet', amount: () => 5n }],
       nonFungibleAssets: () => []
@@ -291,6 +321,13 @@ describe("a consume's read", () => {
     expect('error' in trapped && trapped.error).toBe(trap);
     expect(retire).toHaveBeenCalledWith(trap, 'row-id-trap');
     // Only the pre-loop firstInputNote fungible/non-fungible asset checks ran; the loop aborted before executed.assets().
+    expect(assetsSpy).toHaveBeenCalledTimes(2);
+
+    retire.mockClear();
+    assetsSpy.mockClear();
+    const killed = consumeCompletionRead('row-id-kill', makeResult(kill));
+    expect('error' in killed && killed.error).toBe(kill);
+    expect(retire).not.toHaveBeenCalled();
     expect(assetsSpy).toHaveBeenCalledTimes(2);
 
     assetsSpy.mockClear();
