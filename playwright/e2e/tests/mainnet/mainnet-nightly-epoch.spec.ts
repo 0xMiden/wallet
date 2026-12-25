@@ -236,12 +236,8 @@ test('Guardian bridges USDCX to Arbitrum USDC and back via Epoch', async ({ wall
         continue;
       }
       const quotedForwardOut = quote?.success ? parseEpochTokenOutBaseUnits(quote.tokenOut, 6) : null;
-      if (
-        !quote?.success ||
-        quote.tokenIn !== candidate.toString() ||
-        quotedForwardOut === null ||
-        quotedForwardOut <= 0n
-      ) {
+      const quotedForwardIn = quote?.success ? parseEpochTokenOutBaseUnits(quote.tokenIn, 6) : null;
+      if (!quote?.success || quotedForwardIn !== candidate || quotedForwardOut === null || quotedForwardOut <= 0n) {
         lastQuoteError = `Forward quote unusable for ${candidate}: success=${String(quote?.success)} tokenOut=${String(quote?.tokenOut ?? '')}`;
         continue;
       }

@@ -348,25 +348,14 @@ test('Guardian bridges USDCX to Arbitrum USDC and back via NEAR 1Click', async (
           if (worstCase > MAINNET_LOOP_LOSS_CAP) return undefined;
           return { forward, reverse, worstCase };
         } catch (error) {
-          if (isTransientOneClickError(error)) throw error;
           if (
-            error instanceof OneClickHttpError &&
-            (error.status === 401 || error.status === 403 || /invalid_recipient|invalid_asset/i.test(error.code ?? ''))
+            !(error instanceof OneClickHttpError) ||
+            error.status !== 400 ||
+            /invalid_recipient|invalid_asset/i.test(error.code ?? '')
           ) {
             throw error;
           }
-          const message = error instanceof Error ? error.message : String(error);
-          if (
-            /missing (?:valid )?refundFee|lacks a bounded|signed execution terms|signature|binding|deadline|config/i.test(
-              message
-            )
-          ) {
-            throw error;
-          }
-          lastQuoteError =
-            error instanceof OneClickHttpError && error.code
-              ? new Error(`${message} (code=${error.code})`, { cause: error })
-              : error;
+          lastQuoteError = error.code ? new Error(`${error.message} (code=${error.code})`, { cause: error }) : error;
           return undefined;
         }
       }
@@ -739,9 +728,11 @@ test('Guardian bridges USDCX to Arbitrum USDC and back via NEAR 1Click', async (
           )
           .not.toBe('PENDING');
         if (settledReverse?.status === 'FAILED' || settledReverse?.status === 'REFUNDED') {
-          throw new Error(
-            `NEAR reverse transfer ended in ${settledReverse.status} (${settledReverse.swapDetails.refundReason ?? 'no reason'})`
+          const safeReverseReason = sanitizedErrorCause(
+            { message: String(settledReverse.swapDetails.refundReason ?? 'no reason') },
+            process.env
           );
+          throw new Error(`NEAR reverse transfer ended in ${settledReverse.status} (${safeReverseReason})`);
         }
       }
     );

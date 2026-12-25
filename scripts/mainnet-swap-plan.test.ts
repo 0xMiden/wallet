@@ -239,6 +239,18 @@ describe('reverse swap loss and receipt guards', () => {
         reverseMinimumReceive: 995_000n
       })
     ).toThrow(/reverse floor/);
+    // When reverseFloor passes due to a large forward debit, roundTripFloor still catches the overall shortfall.
+    expect(() =>
+      assertMainnetSwapReverseReceipt({
+        usdcxBefore: 10_000_000n,
+        usdcxAfterForward: 8_999_000n,
+        usdcxAfter: 9_993_940n,
+        principal: 1_000_000n,
+        roundTripFeeBudget: 180n,
+        reverseFeeReserve: 60n,
+        reverseMinimumReceive: 995_000n
+      })
+    ).toThrow(/expected floor/);
     expect(() =>
       assertMainnetSwapReverseReceipt({
         usdcxBefore: 10_000_000n,

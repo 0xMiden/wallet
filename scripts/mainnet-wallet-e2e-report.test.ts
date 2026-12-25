@@ -486,10 +486,8 @@ describe('wallet report command boundary', () => {
     );
     const assembled = JSON.parse(report());
     expect(assembled.coverage.freshSwapsStarted).toEqual({ value: 1, reason: null });
-    expect(assembled.coverage.swap).toMatchObject({ selection: 'selected', status: 'passed' });
-    expect(assembled.coverage.bridge).toMatchObject({ selection: 'selected', status: 'failed' });
-    expect(assembled.coverage.swap.reason).not.toBe('blocked_by_recovery');
-    expect(assembled.coverage.bridge.reason).not.toBe('blocked_by_recovery');
+    expect(assembled.coverage.swap).toMatchObject({ selection: 'selected', status: 'passed', reason: null });
+    expect(assembled.coverage.bridge).toMatchObject({ selection: 'selected', status: 'failed', reason: null });
     assertSanitized(report());
 
     const skippedBox = sandbox();
@@ -498,7 +496,13 @@ describe('wallet report command boundary', () => {
     await main({ ...skippedEnv, REPORT_BUILD_OUTCOME: 'failure', REPORT_INVOCATION_SWAP_NIGHTLY: 'skipped' }, [
       'assemble'
     ]);
-    expect(JSON.parse(skippedBox.report()).coverage.freshSwapsStarted).toEqual({ value: 0, reason: null });
+    const skippedReport = JSON.parse(skippedBox.report());
+    expect(skippedReport.coverage.freshSwapsStarted).toEqual({ value: 0, reason: null });
+    expect(skippedReport.coverage.swap).toMatchObject({
+      selection: 'selected',
+      status: 'not_started',
+      reason: 'blocked_by_setup'
+    });
 
     const setupFailedBox = sandbox();
     const setupFailedEnv = { ...setupFailedBox.env, REPORT_SIMPLIFIED: 'true', REPORT_RUN_SWAP: 'true' };
