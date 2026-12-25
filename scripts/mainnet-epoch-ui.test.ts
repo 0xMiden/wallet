@@ -269,8 +269,68 @@ describe('ensureErc20AllowanceSettled', () => {
     await expect(settled).resolves.toBeUndefined();
 
     expect(publicClient.readContract).toHaveBeenCalledTimes(3);
+    for (let i = 1; i <= 3; i += 1) {
+      expect(publicClient.readContract).toHaveBeenNthCalledWith(i, {
+        address: token,
+        abi: erc20Abi,
+        functionName: 'allowance',
+        args: [account.address, spender]
+      });
+    }
     expect(walletClient.writeContract).not.toHaveBeenCalled();
     expect(publicClient.waitForTransactionReceipt).not.toHaveBeenCalled();
+  });
+
+  it('retries transient RPC errors during the initial check before skipping approve', async () => {
+    const publicClient = {
+      readContract: jest
+        .fn()
+        .mockResolvedValueOnce(999_716n)
+        .mockRejectedValueOnce(new Error('RPC timeout'))
+        .mockResolvedValueOnce(999_716n)
+        .mockResolvedValueOnce(999_716n)
+        .mockResolvedValueOnce(999_716n),
+      waitForTransactionReceipt: jest.fn()
+    };
+    const walletClient = { writeContract: jest.fn() };
+
+    const settled = ensureErc20AllowanceSettled({
+      publicClient,
+      walletClient,
+      account,
+      chain: arbitrum,
+      token,
+      spender,
+      requiredAmount: 999_716n
+    });
+    await jest.advanceTimersByTimeAsync(4_000);
+    await expect(settled).resolves.toBeUndefined();
+
+    expect(publicClient.readContract).toHaveBeenCalledTimes(5);
+    expect(walletClient.writeContract).not.toHaveBeenCalled();
+  });
+
+  it('throws with last error when initial RPC errors persist past the settle deadline', async () => {
+    const publicClient = {
+      readContract: jest.fn().mockRejectedValue(new Error('RPC timeout')),
+      waitForTransactionReceipt: jest.fn()
+    };
+    const walletClient = { writeContract: jest.fn() };
+
+    const settled = ensureErc20AllowanceSettled({
+      publicClient,
+      walletClient,
+      account,
+      chain: arbitrum,
+      token,
+      spender,
+      requiredAmount: 999_716n
+    }).catch((error: unknown) => error);
+    await jest.advanceTimersByTimeAsync(60_000);
+    await expect(settled).resolves.toMatchObject({
+      message: expect.stringMatching(/did not settle.*last error: RPC timeout/)
+    });
+    expect(walletClient.writeContract).not.toHaveBeenCalled();
   });
 
   it('does not short-circuit on a stale-high initial read and resets streak on stale reads and transient errors', async () => {
@@ -280,7 +340,9 @@ describe('ensureErc20AllowanceSettled', () => {
         .mockResolvedValueOnce(999_716n)
         .mockResolvedValueOnce(0n)
         .mockResolvedValueOnce(999_716n)
+        .mockResolvedValueOnce(999_716n)
         .mockResolvedValueOnce(0n)
+        .mockResolvedValueOnce(999_716n)
         .mockResolvedValueOnce(999_716n)
         .mockRejectedValueOnce(new Error('RPC timeout'))
         .mockResolvedValueOnce(999_716n)
@@ -299,7 +361,7 @@ describe('ensureErc20AllowanceSettled', () => {
       spender,
       requiredAmount: 999_716n
     });
-    await jest.advanceTimersByTimeAsync(7_000);
+    await jest.advanceTimersByTimeAsync(9_000);
     await expect(settled).resolves.toBeUndefined();
 
     expect(walletClient.writeContract).toHaveBeenCalledWith({
@@ -315,7 +377,15 @@ describe('ensureErc20AllowanceSettled', () => {
       confirmations: 4,
       timeout: 180_000
     });
-    expect(publicClient.readContract).toHaveBeenCalledTimes(9);
+    expect(publicClient.readContract).toHaveBeenCalledTimes(11);
+    for (let i = 1; i <= 11; i += 1) {
+      expect(publicClient.readContract).toHaveBeenNthCalledWith(i, {
+        address: token,
+        abi: erc20Abi,
+        functionName: 'allowance',
+        args: [account.address, spender]
+      });
+    }
   });
 
   it('throws when the approve transaction receipt is reverted', async () => {
@@ -379,6 +449,35 @@ describe('ensureErc20AllowanceSettled', () => {
     await jest.advanceTimersByTimeAsync(60_000);
     await expect(settled).resolves.toMatchObject({
       message: expect.stringMatching(/did not settle.*last error: 429 rate limited/)
+    });
+  });
+
+  it('clears a prior RPC error when subsequent stale reads persist until the settle deadline', async () => {
+    const publicClient = {
+      readContract: jest
+        .fn()
+        .mockResolvedValueOnce(0n)
+        .mockRejectedValueOnce(new Error('429 rate limited'))
+        .mockResolvedValue(5n),
+      waitForTransactionReceipt: jest.fn().mockResolvedValue({ status: 'success' })
+    };
+    const walletClient = { writeContract: jest.fn().mockResolvedValue(txHash) };
+
+    const settled = ensureErc20AllowanceSettled({
+      publicClient,
+      walletClient,
+      account,
+      chain: arbitrum,
+      token,
+      spender,
+      requiredAmount: 999_716n
+    }).catch((error: unknown) => error);
+    await jest.advanceTimersByTimeAsync(60_000);
+    await expect(settled).resolves.toMatchObject({
+      message: expect.stringMatching(/did not settle.*last allowance: 5/)
+    });
+    await expect(settled).resolves.toMatchObject({
+      message: expect.not.stringMatching(/last error:/)
     });
   });
 });
