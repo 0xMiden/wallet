@@ -244,29 +244,38 @@ export function useAllBalances(address: string, tokenMetadatas: Record<string, A
   // Fetch balances function that respects deduping. The read itself is the store's
   // fetchBalances action, which every reader goes through and which holds the in-flight entry
   // On extension, balances arrive via SyncCompleted broadcast — skip WASM polling
-  const fetchBalancesWithDeduping = useCallback(async () => {
-    if (isExtension() || useWalletStore.getState().storageUnavailable) return;
+  const fetchBalancesWithDeduping = useCallback(
+    async (options?: { waitForLock?: boolean }) => {
+      if (isExtension() || useWalletStore.getState().storageUnavailable) return;
 
-    // Another reader already has this address in flight; the action would skip it anyway
-    if (fetchingAddresses.has(address)) return;
+      const waitForLock = options?.waitForLock === true;
+      // Another reader already has this address in flight; unless this caller wants a lock-waiting
+      // refresh (which queues a follow-up in the store), skip.
+      if (!waitForLock && fetchingAddresses.has(address)) return;
 
-    // Read current value from store (not ref) to catch updates from prefetch
-    const now = Date.now();
-    const currentLastFetched = useWalletStore.getState().balancesLastFetched[address] ?? 0;
-    if (now - currentLastFetched < DEDUPING_INTERVAL) {
-      return;
-    }
+      // Read current value from store (not ref) to catch updates from prefetch
+      if (!waitForLock) {
+        const now = Date.now();
+        const currentLastFetched = useWalletStore.getState().balancesLastFetched[address] ?? 0;
+        if (now - currentLastFetched < DEDUPING_INTERVAL) {
+          return;
+        }
+      }
 
-    try {
-      // The action stores what lands, and the shared read outcome, whether or not this component is
-      // still mounted: every other reader skipped the address in favour of this read (#1123).
-      await useWalletStore.getState().fetchBalances(address, tokenMetadatasRef.current);
-    } catch (error) {
-      // Loading is left as it was: with nothing read yet, clearing it would show the zero
-      // placeholder as a real "$0.00". The next tick retries.
-      console.error('Failed to fetch balances:', error);
-    }
-  }, [address]);
+      try {
+        // The action stores what lands, and the shared read outcome, whether or not this component is
+        // still mounted: every other reader skipped the address in favour of this read (#1123).
+        await useWalletStore
+          .getState()
+          .fetchBalances(address, tokenMetadatasRef.current, waitForLock ? { waitForLock: true } : undefined);
+      } catch (error) {
+        // Loading is left as it was: with nothing read yet, clearing it would show the zero
+        // placeholder as a real "$0.00". The next tick retries.
+        console.error('Failed to fetch balances:', error);
+      }
+    },
+    [address]
+  );
 
   // Manual mutate function for compatibility
   const mutate = useCallback(() => {
@@ -333,7 +342,7 @@ export function useAllBalances(address: string, tokenMetadatas: Record<string, A
     useWalletStore.setState(state => ({
       balancesLastFetched: { ...state.balancesLastFetched, [address]: 0 }
     }));
-    return fetchBalancesWithDeduping();
+    return fetchBalancesWithDeduping({ waitForLock: true });
   }, [address, extension, fetchBalancesWithDeduping, readFailed, updateReadStatus]);
 
   // Initial fetch and polling

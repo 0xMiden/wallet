@@ -1,8 +1,10 @@
 import '../../../test/jest-mocks';
 
+import { signalTransactionCompleted } from 'lib/backup/adopt-signal';
 import type { TokenBalanceData } from 'lib/miden/front/balance';
 import { __resetSyncFuseStateForTests, noteSyncParked } from 'lib/miden/front/sync-fuse';
 import type { MidenState } from 'lib/miden/types';
+import { isExtension } from 'lib/platform';
 import { type WalletAccount, WalletStatus } from 'lib/shared/types';
 import { WalletType } from 'screens/onboarding/types';
 
@@ -595,5 +597,97 @@ describe('the store fetchBalances action', () => {
     expect(useWalletStore.getState().balanceReadFailed.pk1).toBeUndefined();
     expect(useWalletStore.getState().balanceRefreshFailed.pk1).toBeUndefined();
     expect(useWalletStore.getState().balanceReadInFlight.pk1).toBe(false);
+  });
+});
+
+describe('post-transaction balance refresh (#2518)', () => {
+  beforeEach(() => {
+    mockFetchBalances.mockReset();
+    jest.mocked(isExtension).mockReturnValue(false);
+    fetchingAddresses.clear();
+    useWalletStore.setState({
+      status: WalletStatus.Ready,
+      accounts: [account],
+      currentAccount: account,
+      storageUnavailable: undefined,
+      storageFailure: undefined,
+      balances: { pk1: [row] },
+      balancesLoading: { pk1: false },
+      balancesLastFetched: { pk1: Date.now() },
+      balanceReadFailed: {},
+      balanceRefreshFailed: {},
+      balanceReadInFlight: {}
+    });
+  });
+
+  it('requests a lock-waiting balance read when a transaction completes even with cached balances on screen', async () => {
+    const updatedRow = { ...row, balance: 1.71 } as TokenBalanceData;
+    mockFetchBalances.mockResolvedValueOnce([updatedRow]);
+
+    signalTransactionCompleted();
+    await flush();
+
+    expect(mockFetchBalances).toHaveBeenCalledTimes(1);
+    expect(mockFetchBalances).toHaveBeenCalledWith(
+      'pk1',
+      expect.anything(),
+      expect.objectContaining({ waitForLock: true })
+    );
+    expect(useWalletStore.getState().balances.pk1?.[0]?.balance).toBe(1.71);
+  });
+
+  it('queues a lock-waiting follow-up read when a transaction completes while a non-blocking poll is in flight', async () => {
+    let resolveInFlight!: (value: TokenBalanceData[] | null) => void;
+    const inFlightRead = new Promise<TokenBalanceData[] | null>(resolve => {
+      resolveInFlight = resolve;
+    });
+    const updatedRow = { ...row, balance: 1.71 } as TokenBalanceData;
+
+    mockFetchBalances.mockReturnValueOnce(inFlightRead).mockResolvedValueOnce([updatedRow]);
+
+    const pollPromise = useWalletStore.getState().fetchBalances('pk1', {});
+    expect(mockFetchBalances).toHaveBeenCalledTimes(1);
+    expect(mockFetchBalances).toHaveBeenNthCalledWith(
+      1,
+      'pk1',
+      expect.anything(),
+      expect.objectContaining({ waitForLock: false })
+    );
+
+    // Transaction finishes while the non-blocking poll is still running.
+    signalTransactionCompleted();
+    expect(mockFetchBalances).toHaveBeenCalledTimes(1);
+
+    // The poll skips because the WASM lock was busy; the queued lock-waiting read must follow immediately.
+    resolveInFlight(null);
+    await pollPromise;
+    await flush();
+
+    expect(mockFetchBalances).toHaveBeenCalledTimes(2);
+    expect(mockFetchBalances).toHaveBeenNthCalledWith(
+      2,
+      'pk1',
+      expect.anything(),
+      expect.objectContaining({ waitForLock: true })
+    );
+    expect(useWalletStore.getState().balances.pk1?.[0]?.balance).toBe(1.71);
+  });
+
+  it('skips post-transaction refresh on extension, when locked, or when storage is unavailable', async () => {
+    jest.mocked(isExtension).mockReturnValue(true);
+    signalTransactionCompleted();
+    await flush();
+    expect(mockFetchBalances).not.toHaveBeenCalled();
+
+    jest.mocked(isExtension).mockReturnValue(false);
+    useWalletStore.setState({ status: WalletStatus.Locked });
+    signalTransactionCompleted();
+    await flush();
+    expect(mockFetchBalances).not.toHaveBeenCalled();
+
+    useWalletStore.setState({ status: WalletStatus.Ready, storageUnavailable: true });
+    signalTransactionCompleted();
+    await flush();
+    expect(mockFetchBalances).not.toHaveBeenCalled();
   });
 });

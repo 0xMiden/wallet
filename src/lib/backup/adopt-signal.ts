@@ -45,7 +45,18 @@ type SignalHandler = (
   badgeWitnesses?: Partial<Record<BadgeId, BadgeWitness>>
 ) => Promise<BackupRefreshOutcome | undefined> | BackupRefreshOutcome | undefined;
 
+type TransactionCompletedListener = () => void;
+
 let handler: SignalHandler | null = null;
+const transactionCompletedListeners = new Set<TransactionCompletedListener>();
+
+/** Subscribe to local transaction completions in this realm (e.g. balance refresh, #2518). */
+export function onTransactionCompleted(listener: TransactionCompletedListener): () => void {
+  transactionCompletedListeners.add(listener);
+  return () => {
+    transactionCompletedListeners.delete(listener);
+  };
+}
 
 /** Install the backend realm's handler, or remove it with null. */
 export function installBackupSignalHandler(next: SignalHandler | null): void {
@@ -121,6 +132,13 @@ export function signalGuardianStateAdopted(): void {
  * when the backup is off.
  */
 export function signalTransactionCompleted(): void {
+  for (const listener of transactionCompletedListeners) {
+    try {
+      listener();
+    } catch (error) {
+      console.warn('[backup] transaction completion listener failed', error);
+    }
+  }
   signal('transaction-completed', 'transaction completion');
 }
 

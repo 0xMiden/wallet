@@ -456,7 +456,11 @@ export interface WalletActions {
  * Asset actions
  */
 export interface BalanceActions {
-  fetchBalances: (accountAddress: string, tokenMetadatas: Record<string, AssetMetadata>) => Promise<void>;
+  fetchBalances: (
+    accountAddress: string,
+    tokenMetadatas: Record<string, AssetMetadata>,
+    options?: { waitForLock?: boolean }
+  ) => Promise<void>;
   setBalancesLoading: (accountAddress: string, isLoading: boolean) => void;
   /**
    * Drops every address's balances, loading flag, last fetch, balanceReadFailed, balanceRefreshFailed and

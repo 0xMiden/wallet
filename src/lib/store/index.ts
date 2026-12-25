@@ -4,6 +4,7 @@ import { create } from 'zustand';
 import { subscribeWithSelector } from 'zustand/middleware';
 
 import { fromSimulatedEffectsWire } from 'app/confirm/simulated-wire';
+import { onTransactionCompleted } from 'lib/backup/adopt-signal';
 import { installFaucetAddressTestHook } from 'lib/e2e/faucet-address';
 import { createIntercomClient, IIntercomClient } from 'lib/intercom/client';
 import { clearPersistedSeenNoteIds, persistSeenNoteIds } from 'lib/miden/back/note-checker-storage';
@@ -45,6 +46,8 @@ import { balanceReadStateForTest, fetchBalances, fetchingAddresses } from './uti
 
 // Singleton intercom client
 let intercom: IIntercomClient | null = null;
+// Addresses that requested a lock-waiting balance refresh while another read was already in flight (#2518).
+const pendingForcedBalanceRefresh = new Set<string>();
 function getIntercom(): IIntercomClient {
   if (!intercom) {
     intercom = createIntercomClient();
@@ -1476,12 +1479,16 @@ export const useWalletStore = create<WalletStore>()(
     },
 
     // Balance actions
-    fetchBalances: async (accountAddress, tokenMetadatas) => {
-      // The one implementation of a balance read: the Ready-time read and the useAllBalances poll
-      // both come through here. The in-flight guard, not `balancesLoading`: Home shows its skeleton
-      // while loading, so a refresh that set it would swap the figures on screen for it (#1123).
+    fetchBalances: async (accountAddress, tokenMetadatas, options) => {
+      // The one implementation of a balance read: the Ready-time read, post-transaction refresh (#2518),
+      // and the useAllBalances poll all come through here. The in-flight guard, not `balancesLoading`:
+      // Home shows its skeleton while loading, so a refresh that set it would swap the figures on screen for it (#1123).
       if (get().storageUnavailable) return;
-      if (fetchingAddresses.has(accountAddress)) return;
+      const waitForLock = options?.waitForLock === true;
+      if (fetchingAddresses.has(accountAddress)) {
+        if (waitForLock) pendingForcedBalanceRefresh.add(accountAddress);
+        return;
+      }
       fetchingAddresses.add(accountAddress);
       const startStorageEpoch = storageHealthEpoch;
       const isStorageEpochCurrent = () => !get().storageUnavailable && storageHealthEpoch === startStorageEpoch;
@@ -1525,7 +1532,7 @@ export const useWalletStore = create<WalletStore>()(
             snapshot = value;
           },
           tokenPrices: get().tokenPrices,
-          waitForLock: get().balances[accountAddress] === undefined,
+          waitForLock: waitForLock || get().balances[accountAddress] === undefined,
           isCurrent: isStorageEpochCurrent
         });
         // `null` = a refresh found the lock busy or the balance probe is fused; keep any
@@ -1588,6 +1595,11 @@ export const useWalletStore = create<WalletStore>()(
           balanceReadInFlight: { ...state.balanceReadInFlight, [accountAddress]: false }
         }));
         fetchingAddresses.delete(accountAddress);
+        if (pendingForcedBalanceRefresh.delete(accountAddress) && isStorageEpochCurrent()) {
+          void get()
+            .fetchBalances(accountAddress, get().assetsMetadata, { waitForLock: true })
+            .catch(error => console.warn('[store] follow-up balance refresh failed:', error));
+        }
       }
     },
 
@@ -1598,6 +1610,7 @@ export const useWalletStore = create<WalletStore>()(
     },
 
     clearBalances: () => {
+      pendingForcedBalanceRefresh.clear();
       set({
         balances: {},
         balancesLoading: {},
@@ -1807,6 +1820,7 @@ useWalletStore.subscribe(
   ([unavailable, failure], [prevUnavailable, prevFailure]) => {
     if ((unavailable && !prevUnavailable) || failure !== prevFailure) {
       storageHealthEpoch += 1;
+      pendingForcedBalanceRefresh.clear();
     }
   },
   { equalityFn: (a, b) => a[0] === b[0] && a[1] === b[1] }
@@ -1818,6 +1832,25 @@ useWalletStore.subscribe(
 subscribeNominalUnquotedPrice(() => {
   useWalletStore.setState(state => ({ tokenPrices: { ...state.tokenPrices } }));
 });
+
+// After a transaction completes on mobile/desktop, queue a lock-waiting balance read for the
+// active account so Home does not keep showing a pre-transaction figure if the 5 s poll hits
+// a busy WASM lock (#2518). No-op on extension, which pushes balances via SyncCompleted.
+if (typeof onTransactionCompleted === 'function') {
+  onTransactionCompleted(() => {
+    if (isExtension()) return;
+    const state = useWalletStore.getState();
+    if (state.storageUnavailable || state.status !== WalletStatus.Ready) return;
+    const address = state.currentAccount?.publicKey;
+    if (!address) return;
+    useWalletStore.setState(current => ({
+      balancesLastFetched: { ...current.balancesLastFetched, [address]: 0 }
+    }));
+    void state
+      .fetchBalances(address, state.assetsMetadata, { waitForLock: true })
+      .catch(error => console.warn('[store] post-transaction balance refresh failed:', error));
+  });
+}
 
 // Export the intercom getter for use in sync hook
 export { getIntercom };
