@@ -1,6 +1,9 @@
-import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { Address } from '@miden-sdk/miden-sdk';
+import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
 
+import { sanitizedErrorCause } from '../../../../scripts/mainnet-log-tail.mjs';
+import { publishVerifiedForwardUnspent } from '../../../../scripts/mainnet-swap-forward-unspent.mjs';
+import { getEnvironmentConfig } from '../../config/environments';
 import { expect, test, type GuardianAwareWalletPage } from '../../fixtures/two-wallets';
 import {
   vaultBalanceByFaucetId,
@@ -15,9 +18,16 @@ import {
   TxStatus,
   type TransactionRowSnapshot
 } from '../../helpers/history';
+import {
+  armMainnetConsumeAuthorization,
+  releaseMainnetConsumeAuthorization
+} from '../../helpers/mainnet-consume-authorization';
+import { mainnetConsumeRequestHash } from '../../helpers/mainnet-epoch-request';
+import { remainingMainnetLoopBudget } from '../../helpers/mainnet-loop-budget';
+import { restoreMainnetLoopGuardian } from '../../helpers/mainnet-loop-wallet';
 import { readMainnetMidenOwnNoteCreator } from '../../helpers/mainnet-miden-indexer';
 import { fetchMainnetOneClickUsdPrices } from '../../helpers/mainnet-one-click-prices';
-import { remainingMainnetLoopBudget } from '../../helpers/mainnet-loop-budget';
+import { armMainnetSendAuthorization, releaseMainnetSendAuthorization } from '../../helpers/mainnet-send-authorization';
 import {
   loadMainnetSwapCheckpoint,
   saveMainnetSwapCheckpoint,
@@ -29,6 +39,19 @@ import {
   type SavedSwapHolding,
   type SwapOrderEvidence
 } from '../../helpers/mainnet-swap-checkpoint';
+import {
+  assertRecoveryOfferMeetsWalletMinimum,
+  authorizeMainnetSwapRecoveryReturn,
+  authorizeMainnetSwapReturnReplacement,
+  prepareMainnetSwapClaimRecovery,
+  readMainnetSwapReturnAbsence,
+  readMainnetSwapPayback,
+  requireRecoveredCanaryClaimRow,
+  type MainnetSwapBalances,
+  type MainnetSwapPaybackEvidence,
+  type MainnetSwapPaybackScope
+} from '../../helpers/mainnet-swap-claim';
+import { AUDITED_HELD_SWAP, closeSwapHeldDust } from '../../helpers/mainnet-swap-held';
 import {
   chooseMainnetSwapLoop,
   planMainnetSwapLoop,
@@ -52,32 +75,9 @@ import {
   stopsPairAmountSearch,
   swapQuoteRefusal
 } from '../../helpers/mainnet-swap-ui';
-import { exportPublicInputNote } from '../../helpers/swap';
-import { AUDITED_HELD_SWAP, closeSwapHeldDust } from '../../helpers/mainnet-swap-held';
-import { sanitizedErrorCause } from '../../../../scripts/mainnet-log-tail.mjs';
-import { publishVerifiedForwardUnspent } from '../../../../scripts/mainnet-swap-forward-unspent.mjs';
-import { getEnvironmentConfig } from '../../config/environments';
-import {
-  assertRecoveryOfferMeetsWalletMinimum,
-  authorizeMainnetSwapRecoveryReturn,
-  authorizeMainnetSwapReturnReplacement,
-  prepareMainnetSwapClaimRecovery,
-  readMainnetSwapReturnAbsence,
-  readMainnetSwapPayback,
-  requireRecoveredCanaryClaimRow,
-  type MainnetSwapBalances,
-  type MainnetSwapPaybackEvidence,
-  type MainnetSwapPaybackScope
-} from '../../helpers/mainnet-swap-claim';
-import { mainnetConsumeRequestHash } from '../../helpers/mainnet-epoch-request';
-import {
-  armMainnetConsumeAuthorization,
-  releaseMainnetConsumeAuthorization
-} from '../../helpers/mainnet-consume-authorization';
 import { isCanaryMode, runCanary, type CanaryBrowser } from '../../helpers/mainnet-wallet-canary';
-import { restoreMainnetLoopGuardian } from '../../helpers/mainnet-loop-wallet';
+import { exportPublicInputNote } from '../../helpers/swap';
 import { nightlyAmount, nightlyDuration, observeNightly, observedStage } from '../../reporting/nightly-observation';
-import { armMainnetSendAuthorization, releaseMainnetSendAuthorization } from '../../helpers/mainnet-send-authorization';
 
 const STATE_PATH = 'test-results/mainnet-swap-state/roundtrip.json';
 const PRICE_IDS: Record<string, string> = {
@@ -936,7 +936,25 @@ async function submitAuthorizedSwap(
       const reviewed = await observedStage(
         observe,
         { key: 'preparation', origin: 'wallet_ui', errorCode: 'preparation_failed' },
-        () => prepareMainnetSwapReview(walletB, snapshot.service, offered, requested, amount, minimum, observe)
+        () =>
+          prepareMainnetSwapReview(
+            walletB,
+            snapshot.service,
+            offered,
+            requested,
+            amount,
+            minimum,
+            observe,
+            '7d',
+            () => {
+              observe(undefined, {
+                key: 'execution',
+                origin: 'wallet_ui',
+                status: 'in_progress',
+                startAt: new Date().toISOString()
+              });
+            }
+          )
       );
       observe({
         outcome: 'prepared',
@@ -963,12 +981,6 @@ async function submitAuthorizedSwap(
         canary?.beforeSpend();
         const controller = new AbortController();
         try {
-          observe(undefined, {
-            key: 'execution',
-            origin: 'wallet_ui',
-            status: 'in_progress',
-            startAt: new Date().toISOString()
-          });
           const authorization = [
             observedStage(observe, { key: 'approval', origin: 'wallet_ui', errorCode: 'execution_failed' }, () =>
               reviewed.submit()

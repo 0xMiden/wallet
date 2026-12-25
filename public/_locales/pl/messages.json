@@ -15320,6 +15320,21 @@
       }
     }
   },
+  "redPacketsProgressWithReclaimed": {
+    "message": "$claimed$ z $total$ zgłoszonego, $reclaimed$ odzyskanego",
+    "englishSource": "$claimed$ of $total$ claimed, $reclaimed$ reclaimed",
+    "placeholders": {
+      "claimed": {
+        "content": "$1"
+      },
+      "total": {
+        "content": "$2"
+      },
+      "reclaimed": {
+        "content": "$3"
+      }
+    }
+  },
   "redPacketsQrHint": {
     "message": "Zeskanuj w Bread lub dowolnym aparatem, aby odebrać",
     "englishSource": "Scan in Bread or any camera to claim"

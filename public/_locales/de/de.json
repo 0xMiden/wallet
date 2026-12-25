@@ -3238,6 +3238,7 @@
   "redPacketsOpenGiftButton": "Rotes Paket öffnen",
   "redPacketsPasteLinkLabel": "Link zum Roten Paket",
   "redPacketsProgressSummary": "$claimed$ von $total$ eingelöst",
+  "redPacketsProgressWithReclaimed": "$claimed$ von $total$ beansprucht, $reclaimed$ zurückgefordert",
   "redPacketsQrHint": "In Bread oder mit jeder Kamera zum Einlösen scannen",
   "redPacketsReclaimButton": "Nicht eingelöste zurückfordern",
   "redPacketsReclaimFailed": "Nicht eingelöste notes konnten nicht zurückgefordert werden",

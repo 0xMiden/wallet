@@ -6,11 +6,13 @@ import { expect, test, type GuardianAwareWalletPage } from '../../fixtures/two-w
 import { ERC20_ABI } from '../../helpers/arc-usdcx';
 import { fromBaseUnits, vaultBalance } from '../../helpers/balance-truth';
 import { readBridgedSendRows } from '../../helpers/bridge';
+import { isOwnTransactionRow } from '../../helpers/history';
 import { depositXReserve } from '../../helpers/mainnet-bridge-evm';
 import {
   bridgeLoops,
   LOOP_USDC,
   midenFeeReserve,
+  selectUsdcxLoops,
   usdcxLoopsOrFail,
   usdcxShortfall,
   type UsdcxLoop
@@ -22,7 +24,6 @@ import {
   openPlainAccount
 } from '../../helpers/mainnet-bridge-run';
 import { burnUsdcxToAddress, tokenIdBySymbol } from '../../helpers/mainnet-bridge-send';
-import { nightlyAmount, nightlyDuration, observeNightly, observedStage } from '../../reporting/nightly-observation';
 import {
   executorSource,
   mainnetChain,
@@ -33,6 +34,7 @@ import {
 import { readMainnetGatewaySource, verifyMainnetPayout } from '../../helpers/mainnet-usdcx-payout';
 import { quoteL2Deposit, readL2KeyFunds, submitL2Deposit } from '../../helpers/usdcx-l2-deposit';
 import { recordPayoutFee } from '../../helpers/usdcx-payout-summary';
+import { nightlyAmount, nightlyDuration, observeNightly, observedStage } from '../../reporting/nightly-observation';
 
 // The AggLayer route runs in its own job (mainnet-agglayer-loop.spec.ts): its exit takes longer than this whole test.
 test.use({ injectFeeFaucet: false });
@@ -78,15 +80,19 @@ interface MainnetBurn {
 
 test('loops the minimum on every mainnet USDCx route', async ({ walletA }) => {
   const started = Date.now();
-  test.setTimeout(4_800_000);
   const signer = mainnetEvmKey();
   const evm = privateKeyToAccount(signer);
   const doc = await loadMainnetDocument();
-  const loops = usdcxLoopsOrFail(bridgeLoops(Object.values(doc.supportedEvmChains)));
+  const loops = selectUsdcxLoops(
+    usdcxLoopsOrFail(bridgeLoops(Object.values(doc.supportedEvmChains))),
+    process.env.E2E_MAINNET_USDCX_CHAINS
+  );
+  test.setTimeout(loops.length === 1 ? 2_700_000 : 4_800_000);
   const { address, accountId } = await openPlainAccount(walletA);
   const problems: string[] = [];
-  // Four USDCx burns, plus the four claims of what they minted.
-  const fee = await midenFeeProblem(walletA, address, baseFee => midenFeeReserve(baseFee, 4n, 4n));
+  // Scale the Miden fee reserve to the selected USDCx loop count (one burn + one claim per loop).
+  const loopCount = BigInt(loops.length);
+  const fee = await midenFeeProblem(walletA, address, baseFee => midenFeeReserve(baseFee, loopCount, loopCount));
   if (fee) problems.push(fee);
   for (const loop of loops) {
     const problem = await usdcxProblem(doc, loop, evm.address, accountId);
@@ -294,7 +300,7 @@ async function runUsdcx(
     .toBeGreaterThanOrEqual(LOOP_USDC);
   const tokenId = await tokenIdBySymbol(wallet.page, 'USDCx');
   if (!tokenId) throw new Error(`${loop.name} minted no USDCx row to burn`);
-  const before = new Set((await readBridgedSendRows(wallet.page)).map(row => row.id));
+  const before = new Set((await readBridgedSendRows(wallet.page)).filter(isOwnTransactionRow).map(row => row.id));
   await burnUsdcxToAddress(wallet, {
     tokenId,
     amount: fromBaseUnits(LOOP_USDC, 6),
@@ -303,7 +309,7 @@ async function runUsdcx(
     networkName: mainnetChain(loop.chainId).name
   });
   const fresh = (await readBridgedSendRows(wallet.page)).filter(
-    row => row.extraInputs?.provider === 'usdcx' && !before.has(row.id)
+    row => row.extraInputs?.provider === 'usdcx' && isOwnTransactionRow(row) && !before.has(row.id)
   );
   const [row] = fresh;
   if (fresh.length !== 1 || !row)

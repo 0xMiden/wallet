@@ -3246,6 +3246,7 @@
   "redPacketsOpenGiftButton": "Kırmızı Paketi Aç",
   "redPacketsPasteLinkLabel": "Kırmızı Paket bağlantısı",
   "redPacketsProgressSummary": "$total$ içinden $claimed$ talep edildi",
+  "redPacketsProgressWithReclaimed": "$claimed$'lık $total$ talep edildi, $reclaimed$ geri alındı",
   "redPacketsQrHint": "Talep etmek için Bread veya herhangi bir kamera ile tarayın",
   "redPacketsReclaimButton": "Talep edilmeyenleri geri al",
   "redPacketsReclaimFailed": "Talep edilmeyen notes geri alınamadı",

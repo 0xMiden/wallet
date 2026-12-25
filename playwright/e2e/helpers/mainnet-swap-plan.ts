@@ -85,7 +85,8 @@ export function planMainnetSwapLoop(candidate: SwapLoopCandidate): SwapLoopPlan 
     if (leg.offer < SWAP_MIN_BASE_UNITS || leg.minimumReceive < SWAP_MIN_BASE_UNITS)
       throw new SwapRouteOutsideLimits('Swap leg is dust-sized and may not be quotable');
     const input = swapValue(leg.offered, leg.offer);
-    if (swapValue(leg.offered, leg.offer, false) < 1_000_000n) throw new SwapRouteOutsideLimits('Swap below $1 minimum');
+    if (swapValue(leg.offered, leg.offer, false) < 1_000_000n)
+      throw new SwapRouteOutsideLimits('Swap below $1 minimum');
     const output = swapValue(leg.requested, leg.minimumReceive, false);
     loss += input > output ? input - output : 0n;
   }
@@ -141,6 +142,69 @@ export function realizedSwapLoss(samples: readonly { before: SwapHolding; after:
   return loss > 0n ? loss : 0n;
 }
 
+export function attributedForwardProceeds(received: bigint, minimumReceive: bigint): bigint {
+  if (minimumReceive <= 0n || received < minimumReceive) {
+    throw new Error(`Forward swap proceeds ${received} fell below minimum ${minimumReceive}`);
+  }
+  return received <= minimumReceive * 2n ? received : minimumReceive;
+}
+
+export function attributeSwapUsdtAfter(usdtAfter: bigint, excessUsdtDeposit: bigint): bigint {
+  if (usdtAfter < 0n || excessUsdtDeposit < 0n) {
+    throw new Error('Invalid swap USDT attribution balance');
+  }
+  return usdtAfter > excessUsdtDeposit ? usdtAfter - excessUsdtDeposit : 0n;
+}
+
+export function assertMainnetSwapReverseCap(input: {
+  forwardOffer: SwapHolding & { amount: bigint };
+  reverseOffer: SwapHolding & { amount: bigint };
+  reverseMinimumReceive: bigint;
+  native: SwapHolding;
+  baseFee: bigint;
+  recoveryTxs: bigint;
+}): bigint {
+  validateHolding(input.forwardOffer);
+  validateHolding(input.reverseOffer);
+  validateHolding(input.native);
+  if (input.baseFee <= 0n || input.recoveryTxs !== 2n) throw new Error('Invalid swap fee budget');
+  if (input.forwardOffer.amount <= 0n) throw new Error('Invalid forward swap principal');
+  if (input.reverseOffer.amount < SWAP_MIN_BASE_UNITS || input.reverseMinimumReceive < SWAP_MIN_BASE_UNITS) {
+    throw new SwapRouteOutsideLimits('Reverse swap offer or minimum output is dust-sized');
+  }
+  const forwardOfferedUsd = swapValue(input.forwardOffer, input.forwardOffer.amount, true);
+  const reverseOfferedUsd = swapValue(input.reverseOffer, input.reverseOffer.amount, true);
+  const returnedUsd = swapValue(input.forwardOffer, input.reverseMinimumReceive, false);
+  const perTx = input.baseFee * SWAP_TX_FEE_MULTIPLE;
+  const feeUsd = (4n + input.recoveryTxs) * swapValue(input.native, perTx);
+  const roundTripSpread = forwardOfferedUsd > returnedUsd ? forwardOfferedUsd - returnedUsd : 0n;
+  const reverseSpread = reverseOfferedUsd > returnedUsd ? reverseOfferedUsd - returnedUsd : 0n;
+  const worstCase = (roundTripSpread > reverseSpread ? roundTripSpread : reverseSpread) + feeUsd;
+  if (worstCase > SWAP_LOSS_CAP) {
+    throw new SwapRouteOutsideLimits('Reverse swap exceeds $2 round-trip loss cap');
+  }
+  return worstCase;
+}
+
+export function assertMainnetSwapReverseReceipt(input: {
+  usdcxBefore: bigint;
+  usdcxAfterForward: bigint;
+  usdcxAfter: bigint;
+  principal: bigint;
+  roundTripFeeBudget: bigint;
+  reverseFeeReserve: bigint;
+  reverseMinimumReceive: bigint;
+}): void {
+  const reverseFloor = input.usdcxAfterForward - input.reverseFeeReserve + input.reverseMinimumReceive;
+  if (input.usdcxAfter < reverseFloor) {
+    throw new Error(`Reverse swap USDCX balance ${input.usdcxAfter} fell below reverse floor ${reverseFloor}`);
+  }
+  const roundTripFloor = input.usdcxBefore - input.principal - input.roundTripFeeBudget + input.reverseMinimumReceive;
+  if (input.usdcxAfter < roundTripFloor) {
+    throw new Error(`Reverse swap USDCX balance ${input.usdcxAfter} fell below expected floor ${roundTripFloor}`);
+  }
+}
+
 export function swapSearchAmounts(holding: SwapHolding): bigint[] {
   validateHolding(holding);
   const scale = 10n ** BigInt(holding.decimals);
@@ -150,5 +214,7 @@ export function swapSearchAmounts(holding: SwapHolding): bigint[] {
         cents => (cents * 10_000n * scale + holding.usdMicros - 1n) / holding.usdMicros
       )
     )
-  ].filter(amount => amount >= SWAP_MIN_BASE_UNITS && amount <= holding.balance && swapValue(holding, amount) <= SWAP_LOSS_CAP);
+  ].filter(
+    amount => amount >= SWAP_MIN_BASE_UNITS && amount <= holding.balance && swapValue(holding, amount) <= SWAP_LOSS_CAP
+  );
 }

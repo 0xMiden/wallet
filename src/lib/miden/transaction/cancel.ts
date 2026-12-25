@@ -69,6 +69,7 @@ import {
 } from 'lib/telemetry/transaction-failure';
 import { elapsedMsSince, operationOfType, stepOfStage } from 'lib/telemetry/transaction-operation';
 
+import { settleLandedClaimPacketConsume } from './claim-packet-settlement';
 import {
   CLAIM_VAULT_SHORTFALL_ERROR,
   formatTransactionErrorChain,
@@ -1845,6 +1846,7 @@ const verifyStuckTransactions = async (): Promise<number> => {
         // cause it does not have is the defect the ceiling's log was fixed for.
         console.warn(`[verifyStuckTransactions] could not complete ${tx.id}; it may have been settled or removed`, e);
       }
+      await settleLandedClaimPacketConsume(tx.id);
     } else if (verdict === 'invalid') {
       // Note is invalid - it can never be consumed, so fail immediately with the
       // specific reason instead of waiting out the grace window (restores the

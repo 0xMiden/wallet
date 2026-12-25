@@ -3240,6 +3240,7 @@
   "redPacketsOpenGiftButton": "Abrir Sobre Rojo",
   "redPacketsPasteLinkLabel": "Enlace del Sobre Rojo",
   "redPacketsProgressSummary": "$claimed$ de $total$ reclamados",
+  "redPacketsProgressWithReclaimed": "$claimed$ de $total$ reclamado, $reclaimed$ recuperado",
   "redPacketsQrHint": "Escanea en Bread o con cualquier cámara para reclamar",
   "redPacketsReclaimButton": "Recuperar no reclamados",
   "redPacketsReclaimFailed": "No se pudieron recuperar las notes sin reclamar",

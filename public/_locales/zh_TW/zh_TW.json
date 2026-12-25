@@ -3248,6 +3248,7 @@
   "redPacketsOpenGiftButton": "開啟紅包",
   "redPacketsPasteLinkLabel": "紅包連結",
   "redPacketsProgressSummary": "已領取 $claimed$ / $total$",
+  "redPacketsProgressWithReclaimed": "$claimed$ 已申領的 $total$ 總額，$reclaimed$ 已收回的",
   "redPacketsQrHint": "使用 Bread 或任何相機掃描即可領取",
   "redPacketsReclaimButton": "收回未領取項目",
   "redPacketsReclaimFailed": "未能取回未領取的 notes",

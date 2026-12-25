@@ -1,9 +1,8 @@
+import type { ConsoleMessage } from '@playwright/test';
 import { createHmac, randomBytes } from 'node:crypto';
 import { writeFileSync } from 'node:fs';
 
-import type { ConsoleMessage } from '@playwright/test';
-
-import { sanitizedTail } from '../../../scripts/mainnet-log-tail.mjs';
+import { sanitizedErrorCause } from '../../../scripts/mainnet-log-tail.mjs';
 
 type ErrorMetadata = {
   kind: 'api-error' | 'transaction-error' | 'compact-sdk-error' | 'unknown';
@@ -44,6 +43,7 @@ export function epochSolveFailureMetadata(value: unknown): ErrorMetadata {
     }
     const rootName = own(root, 'name');
     const rootMessage = own(root, 'message');
+    // Must stay self-contained for Playwright error.evaluate(); Node-side publicCause() sanitizes rawCause before export.
     result.cause = `${typeof rootName === 'string' ? rootName : ''}: ${
       typeof rootMessage === 'string' ? rootMessage.split('\n')[0] : ''
     }`.slice(0, 400);
@@ -56,14 +56,7 @@ export function epochSolveFailureMetadata(value: unknown): ErrorMetadata {
 
 // The browser-side cause is bounded text; it still goes through the public log sanitizer before it is saved or printed.
 function publicCause(raw: string): string {
-  const secrets = Object.entries(process.env)
-    .filter(([key]) => key.startsWith('E2E_MAINNET_'))
-    .map(([, value]) => value ?? '');
-  return sanitizedTail(raw, secrets)
-    .replace(/https?:\/\/\S+/gi, '[url]')
-    .replace(/\?\S+/g, '?[query]')
-    .replace(/\s+/g, ' ')
-    .slice(0, 300);
+  return sanitizedErrorCause({ message: raw }, process.env);
 }
 
 // Keeps the generic unresolved message but carries a sanitized name and first message line as its cause.
@@ -75,7 +68,7 @@ export function unresolvedSubmissionError(raw: unknown): Error {
     const rawName = record && Object.getOwnPropertyDescriptor(record, 'name')?.value;
     const rawMessage = record ? Object.getOwnPropertyDescriptor(record, 'message')?.value : raw;
     if (typeof rawName === 'string') name = publicCause(rawName.slice(0, 80));
-    if (typeof rawMessage === 'string') text = publicCause((rawMessage.split('\n')[0] ?? '').slice(0, 400));
+    if (typeof rawMessage === 'string') text = publicCause(rawMessage.slice(0, 4096));
   } catch {
     // A hostile error object must not replace the unresolved-submission failure.
   }
@@ -120,7 +113,7 @@ export function observeEpochSolveFailure(source: ConsoleSource, checkpointPath: 
           }
           let cause: string | undefined;
           if (kind !== 'unknown' && typeof rawCause === 'string') {
-            cause = publicCause(rawCause.slice(0, 400));
+            cause = publicCause(rawCause.slice(0, 4096));
             console.error(`Epoch solve failure cause: ${cause}`);
           }
           writeFileSync(

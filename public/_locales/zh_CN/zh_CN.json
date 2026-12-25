@@ -3248,6 +3248,7 @@
   "redPacketsOpenGiftButton": "打开红包",
   "redPacketsPasteLinkLabel": "红包链接",
   "redPacketsProgressSummary": "已领取 $claimed$ / $total$",
+  "redPacketsProgressWithReclaimed": "已申领 $claimed$（占 $total$），已收回 $reclaimed$",
   "redPacketsQrHint": "在 Bread 或任意相机中扫码领取",
   "redPacketsReclaimButton": "收回未领取资产",
   "redPacketsReclaimFailed": "未能取回未领取的 notes",

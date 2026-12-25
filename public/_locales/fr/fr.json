@@ -3243,6 +3243,7 @@
   "redPacketsOpenGiftButton": "Ouvrir l’Enveloppe Rouge",
   "redPacketsPasteLinkLabel": "Lien de l’Enveloppe Rouge",
   "redPacketsProgressSummary": "$claimed$ sur $total$ réclamés",
+  "redPacketsProgressWithReclaimed": "$claimed$ sur $total$ réclamé, $reclaimed$ récupéré",
   "redPacketsQrHint": "Scannez dans Bread ou avec n’importe quelle caméra pour réclamer",
   "redPacketsReclaimButton": "Récupérer les non réclamés",
   "redPacketsReclaimFailed": "Échec de la récupération des notes non réclamées",

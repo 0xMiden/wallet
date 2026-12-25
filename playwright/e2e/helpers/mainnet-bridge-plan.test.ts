@@ -10,6 +10,7 @@ import {
   midenFeeReserve,
   ROUND_TRIP_TXS,
   roundTripReserve,
+  selectUsdcxLoops,
   TX_FEE_MULTIPLE,
   usdcReserve,
   usdcxLoopsOrFail,
@@ -165,5 +166,14 @@ describe('usdcxLoopsOrFail', () => {
     expect(() => usdcxLoopsOrFail(bridgeLoops([]))).toThrow(
       'the mainnet config names no USDCx route with deposits enabled, so the bridge loop would test nothing'
     );
+  });
+
+  it('filters USDCx loops by E2E_MAINNET_USDCX_CHAINS', () => {
+    const loops = usdcxLoopsOrFail(bridgeLoops(CHAINS));
+    expect(selectUsdcxLoops(loops, undefined)).toEqual(loops);
+    expect(selectUsdcxLoops(loops, '   ')).toEqual(loops);
+    expect(selectUsdcxLoops(loops, 'arbitrum').map(loop => loop.chainId)).toEqual([42161]);
+    expect(selectUsdcxLoops(loops, 'Arbitrum, base').map(loop => loop.name)).toEqual(['arbitrum', 'base']);
+    expect(() => selectUsdcxLoops(loops, 'solana')).toThrow(/solana/i);
   });
 });

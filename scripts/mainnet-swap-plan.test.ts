@@ -1,5 +1,9 @@
 /** @jest-environment node */
 import {
+  assertMainnetSwapReverseCap,
+  assertMainnetSwapReverseReceipt,
+  attributedForwardProceeds,
+  attributeSwapUsdtAfter,
   chooseMainnetSwapLoop,
   planMainnetSwapLoop,
   swapSearchAmounts,
@@ -155,5 +159,119 @@ describe('nightly swap cost gate', () => {
       2_000_000n
     ]);
     expect(swapSearchAmounts(holding('a', 1_015_000n))).toEqual([1_000_000n, 1_010_000n]);
+  });
+});
+
+describe('reverse swap loss and receipt guards', () => {
+  it('caps attributed forward proceeds against concurrent inbound deposits', () => {
+    expect(attributedForwardProceeds(1_050_000n, 1_000_000n)).toBe(1_050_000n);
+    expect(attributedForwardProceeds(2_000_001n, 1_000_000n)).toBe(1_000_000n);
+    expect(() => attributedForwardProceeds(999_999n, 1_000_000n)).toThrow(/below minimum/);
+  });
+
+  it('refuses a degraded reverse quote above the $2 loss cap before submitting', () => {
+    const usdcx = holding('usdcx', 10_000_000n);
+    const usdt = holding('usdt', 10_000_000n);
+    expect(
+      assertMainnetSwapReverseCap({
+        forwardOffer: { ...usdcx, amount: 3_000_000n },
+        reverseOffer: { ...usdt, amount: 2_990_000n },
+        reverseMinimumReceive: 1_000_180n,
+        native: usdcx,
+        baseFee: 1n,
+        recoveryTxs: 2n
+      })
+    ).toBe(2_000_000n);
+    expect(() =>
+      assertMainnetSwapReverseCap({
+        forwardOffer: { ...usdcx, amount: 3_000_000n },
+        reverseOffer: { ...usdt, amount: 2_990_000n },
+        reverseMinimumReceive: 1_000_179n,
+        native: usdcx,
+        baseFee: 1n,
+        recoveryTxs: 2n
+      })
+    ).toThrow(/cap/);
+    // Concurrent inbound USDT inflating reverseOffer up to 2x forward minimum cannot burn past $2.
+    expect(() =>
+      assertMainnetSwapReverseCap({
+        forwardOffer: { ...usdcx, amount: 2_000_000n },
+        reverseOffer: { ...usdt, amount: 3_960_000n },
+        reverseMinimumReceive: 100_000n,
+        native: usdcx,
+        baseFee: 1n,
+        recoveryTxs: 2n
+      })
+    ).toThrow(/cap/);
+    expect(() =>
+      assertMainnetSwapReverseCap({
+        forwardOffer: { ...usdcx, amount: 0n },
+        reverseOffer: { ...usdt, amount: 1_000_000n },
+        reverseMinimumReceive: 1_000_000n,
+        native: usdcx,
+        baseFee: 1n,
+        recoveryTxs: 2n
+      })
+    ).toThrow(/principal/);
+  });
+
+  it('fails a $1 round trip when reverse USDCx proceeds never arrive or a forward deposit masks a missing reverse receipt', () => {
+    expect(() =>
+      assertMainnetSwapReverseReceipt({
+        usdcxBefore: 10_000_000n,
+        usdcxAfterForward: 8_999_940n,
+        usdcxAfter: 8_999_940n,
+        principal: 1_000_000n,
+        roundTripFeeBudget: 180n,
+        reverseFeeReserve: 60n,
+        reverseMinimumReceive: 995_000n
+      })
+    ).toThrow(/reverse floor/);
+    // Unrelated 1_000_000n USDCx deposit swept during the forward leg cannot mask a missing reverse receipt.
+    expect(() =>
+      assertMainnetSwapReverseReceipt({
+        usdcxBefore: 10_000_000n,
+        usdcxAfterForward: 9_999_940n,
+        usdcxAfter: 9_999_940n,
+        principal: 1_000_000n,
+        roundTripFeeBudget: 180n,
+        reverseFeeReserve: 60n,
+        reverseMinimumReceive: 995_000n
+      })
+    ).toThrow(/reverse floor/);
+    // When reverseFloor passes due to a large forward debit, roundTripFloor still catches the overall shortfall.
+    expect(() =>
+      assertMainnetSwapReverseReceipt({
+        usdcxBefore: 10_000_000n,
+        usdcxAfterForward: 8_999_000n,
+        usdcxAfter: 9_993_940n,
+        principal: 1_000_000n,
+        roundTripFeeBudget: 180n,
+        reverseFeeReserve: 60n,
+        reverseMinimumReceive: 995_000n
+      })
+    ).toThrow(/expected floor/);
+    expect(() =>
+      assertMainnetSwapReverseReceipt({
+        usdcxBefore: 10_000_000n,
+        usdcxAfterForward: 8_999_940n,
+        usdcxAfter: 9_994_880n,
+        principal: 1_000_000n,
+        roundTripFeeBudget: 180n,
+        reverseFeeReserve: 60n,
+        reverseMinimumReceive: 995_000n
+      })
+    ).not.toThrow();
+  });
+
+  it('excludes excess concurrent inbound USDT deposits via attributeSwapUsdtAfter', () => {
+    expect(attributeSwapUsdtAfter(5_100_000n, 5_000_000n)).toBe(100_000n);
+    expect(attributeSwapUsdtAfter(100_000n, 5_000_000n)).toBe(0n);
+    expect(
+      realizedSwapLoss([
+        { before: holding('usdcx', 10_000_000n), after: 7_500_000n },
+        { before: holding('usdt', 100_000n), after: attributeSwapUsdtAfter(5_100_000n, 5_000_000n) }
+      ])
+    ).toBe(2_500_000n);
   });
 });

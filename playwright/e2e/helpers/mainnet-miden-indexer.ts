@@ -1,7 +1,14 @@
+import { Address } from '@miden-sdk/miden-sdk';
 import { setTimeout as delay } from 'node:timers/promises';
 
-import { Address } from '@miden-sdk/miden-sdk';
 import { isRecord } from '../../../src/lib/update/guards';
+
+export class TransientIndexerError extends Error {
+  constructor(message: string, options?: ErrorOptions) {
+    super(message, options);
+    this.name = 'TransientIndexerError';
+  }
+}
 
 export interface MainnetMidenOutputCandidates {
   transactionId: string;
@@ -28,8 +35,17 @@ async function read(
       signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(10_000)]) : AbortSignal.timeout(10_000),
       redirect: 'error'
     });
-    if (!response.ok || !response.headers.get('content-type')?.includes('application/json') || !response.body)
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => {});
+      if (response.status === 429 || response.status >= 500) {
+        throw new TransientIndexerError(`Indexer HTTP ${response.status}`);
+      }
       throw new Error('Invalid indexer response');
+    }
+    if (!response.headers.get('content-type')?.includes('application/json') || !response.body) {
+      await response.body?.cancel().catch(() => {});
+      throw new Error('Invalid indexer response');
+    }
     const reader = response.body.getReader();
     const decoder = new TextDecoder();
     let bytes = 0;
@@ -74,7 +90,15 @@ async function read(
     )
       throw new Error('Indexer returned lookup errors');
     return result.data;
-  } catch {
+  } catch (error) {
+    if (signal?.aborted) throw signal.reason;
+    if (error instanceof TransientIndexerError) throw error;
+    if (
+      error instanceof TypeError ||
+      (error instanceof Error && (error.name === 'AbortError' || error.name === 'TimeoutError'))
+    ) {
+      throw new TransientIndexerError('Public mainnet maker lookup temporarily unavailable', { cause: error });
+    }
     throw new Error('Public mainnet maker lookup failed; no settlement inferred');
   }
 }
@@ -94,7 +118,8 @@ function makerLocation(senderAddress: unknown, blockText: unknown) {
 }
 async function makerOutputs(
   location: ReturnType<typeof makerLocation>,
-  fetcher: typeof fetch
+  fetcher: typeof fetch,
+  signal?: AbortSignal
 ): Promise<MainnetMidenOutputCandidates> {
   const { senderAddress, senderHex, blockText, blockNumber } = location;
   // The official indexer exposes no direct tx-note links; any second transaction makes this association ambiguous.
@@ -105,7 +130,9 @@ async function makerOutputs(
     notes(first:100,input:{sender:$account,block_number:$height,order_by:asc,sort_by:timestamp}){
       edges{node{note_id sender block_number}} pageInfo{hasNextPage}}}`,
     { account: senderAddress, height: blockText },
-    fetcher
+    fetcher,
+    undefined,
+    signal
   );
   if (
     !isRecord(found) ||
@@ -155,16 +182,20 @@ export async function readMainnetMidenOwnNoteCreator(
   if (!hash(noteId) || !/^0x[0-9a-f]{30}$/.test(walletAccountHex))
     throw new Error('Invalid original note creator scope');
   let initial: unknown;
-  for (let attempt = 0; attempt < 6; attempt++) {
+  for (let attempt = 0; readinessSignal || attempt < 6; attempt++) {
     readinessSignal?.throwIfAborted();
-    initial = await read(
-      'query($id:DigestString!){note(input:{note_id:$id}){note_id sender block_number}}',
-      { id: noteId },
-      fetcher,
-      readinessSignal ? 'note' : undefined,
-      readinessSignal
-    );
-    if (initial !== null || attempt === 5) break;
+    try {
+      initial = await read(
+        'query($id:DigestString!){note(input:{note_id:$id}){note_id sender block_number}}',
+        { id: noteId },
+        fetcher,
+        readinessSignal ? 'note' : undefined,
+        readinessSignal
+      );
+      if (initial !== null || (!readinessSignal && attempt === 5)) break;
+    } catch (error) {
+      if (!readinessSignal || !(error instanceof TransientIndexerError)) throw error;
+    }
     await delay(2_000, undefined, { signal: readinessSignal });
   }
   readinessSignal?.throwIfAborted();
@@ -172,7 +203,17 @@ export async function readMainnetMidenOwnNoteCreator(
     throw new Error('Exact original note not found');
   const location = makerLocation(initial.note.sender, initial.note.block_number);
   if (location.senderHex !== walletAccountHex) throw new Error('Original note was not created by the funded wallet');
-  const found = await makerOutputs(location, fetcher);
+  let found: MainnetMidenOutputCandidates | undefined;
+  for (;;) {
+    readinessSignal?.throwIfAborted();
+    try {
+      found = await makerOutputs(location, fetcher, readinessSignal);
+      break;
+    } catch (error) {
+      if (!readinessSignal || !(error instanceof TransientIndexerError)) throw error;
+      await delay(2_000, undefined, { signal: readinessSignal });
+    }
+  }
   if (!found.noteIds.includes(noteId)) throw new Error('Original note is missing from its actual maker block');
   return found;
 }
@@ -203,7 +244,8 @@ export async function readMainnetMidenOutputCandidates(
     const lookup = await read(
       'query($id:DigestString!){note(input:{note_id:$id}){note_id sender block_number}}',
       { id: transactionId },
-      fetcher
+      fetcher,
+      'note'
     );
     if (!isRecord(lookup) || !isRecord(lookup.note) || lookup.note.note_id !== transactionId)
       throw new Error('Missing exact provider return note');
