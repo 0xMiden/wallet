@@ -1053,11 +1053,12 @@ describe('installBadgeEarnedHandler', () => {
     };
   };
 
-  it('clicks badge-earned-done without a redundant sheet.waitFor call and is idempotent per page', async () => {
+  it('clicks badge-earned-done with noWaitAfter, without sheet.waitFor, and is idempotent per page', async () => {
     const mock = makeOverlayPage({ doneCount: 1, sheetVisibleAfter: false });
     await installBadgeEarnedHandler(mock.page);
     await installBadgeEarnedHandler(mock.page);
     expect(mock.addLocatorHandler).toHaveBeenCalledTimes(1);
+    expect(mock.addLocatorHandler).toHaveBeenCalledWith(expect.anything(), expect.any(Function), { noWaitAfter: true });
     await mock.run();
     expect(mock.doneClick).toHaveBeenCalledTimes(1);
     expect(mock.sheetWaitFor).not.toHaveBeenCalled();
@@ -1087,16 +1088,23 @@ describe('installBadgeEarnedHandler', () => {
     await expect(missing.run()).rejects.toThrow(/badge-earned-done/);
   });
 
-  it('propagates BadgeEarnedSheetError out of claimAllNotes even when Playwright does not reject click', async () => {
+  it('propagates BadgeEarnedSheetError raised during click and clears stale errors on subsequent calls', async () => {
     const mock = makeOverlayPage({ doneCount: 0, sheetVisibleAfter: true });
     await installBadgeEarnedHandler(mock.page);
-    await expect(mock.run()).rejects.toThrow(BadgeEarnedSheetError);
 
+    let triggerStuck = true;
+    let pending = 1;
     const acceptAllIdle = {
       waitFor: jest.fn(async () => undefined),
       isVisible: jest.fn(async () => true),
       click: jest.fn(async () => {
-        throw new Error('click timed out');
+        if (triggerStuck) {
+          triggerStuck = false;
+          await mock.run().catch(() => {});
+          pending = 0;
+          return;
+        }
+        pending = 0;
       })
     };
     const page = Object.assign(mock.page, {
@@ -1106,14 +1114,24 @@ describe('installBadgeEarnedHandler', () => {
       waitForFunction: jest.fn(async () => undefined),
       goto: jest.fn(async () => undefined),
       evaluate: jest.fn(async (fn: (...args: unknown[]) => unknown) =>
-        typeof fn === 'function' && fn.name === 'readTransactionRowsInPage' ? [] : 1
+        typeof fn === 'function' && fn.name === 'readTransactionRowsInPage' ? [] : pending
       ),
-      getByTestId: jest.fn(() => ({ isVisible: jest.fn(async () => false) })),
+      getByTestId: jest.fn((id: string) =>
+        id === 'badge-earned-sheet'
+          ? { isVisible: jest.fn(async () => triggerStuck), waitFor: mock.sheetWaitFor }
+          : id === 'badge-earned-done'
+            ? { count: jest.fn(async () => 0), first: () => ({ click: mock.doneClick }) }
+            : { isVisible: jest.fn(async () => false) }
+      ),
       locator: jest.fn(() => acceptAllIdle),
       waitForTimeout: jest.fn(async () => undefined)
     });
 
     await expect(new ChromeWalletPage(page, 'test').claimAllNotes(5_000)).rejects.toThrow(BadgeEarnedSheetError);
     expect(acceptAllIdle.click).toHaveBeenCalledTimes(1);
+
+    pending = 1;
+    await expect(new ChromeWalletPage(page, 'test').claimAllNotes(5_000)).resolves.toBeUndefined();
+    expect(acceptAllIdle.click).toHaveBeenCalledTimes(2);
   });
 });

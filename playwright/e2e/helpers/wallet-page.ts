@@ -703,29 +703,38 @@ const badgeHandlerErrors = new WeakMap<Page, BadgeEarnedSheetError>();
 export async function installBadgeEarnedHandler(page: Page): Promise<void> {
   if (badgeHandlerPages.has(page)) return;
   const sheet = page.getByTestId('badge-earned-sheet');
-  await page.addLocatorHandler(sheet, async () => {
-    const done = page.getByTestId('badge-earned-done');
-    if ((await done.count().catch(() => 0)) === 0) {
-      await sheet.waitFor({ state: 'hidden', timeout: 1_000 }).catch(() => {});
-      if (await sheet.isVisible().catch(() => false)) {
-        const error = new BadgeEarnedSheetError('BadgeEarnedSheet stayed visible without a badge-earned-done button');
-        badgeHandlerErrors.set(page, error);
-        throw error;
+  await page.addLocatorHandler(
+    sheet,
+    async () => {
+      const done = page.getByTestId('badge-earned-done');
+      if ((await done.count().catch(() => 0)) === 0) {
+        await sheet.waitFor({ state: 'hidden', timeout: 1_000 }).catch(() => {});
+        if (await sheet.isVisible().catch(() => false)) {
+          const error = new BadgeEarnedSheetError('BadgeEarnedSheet stayed visible without a badge-earned-done button');
+          badgeHandlerErrors.set(page, error);
+          throw error;
+        }
+        badgeHandlerErrors.delete(page);
+        return;
       }
-      return;
-    }
-    try {
-      await done.first().click({ timeout: 5_000 });
-    } catch (error) {
-      await sheet.waitFor({ state: 'hidden', timeout: 1_000 }).catch(() => {});
-      if (await sheet.isVisible().catch(() => false)) {
-        const reason = error instanceof Error ? error.message : String(error);
-        const sheetError = new BadgeEarnedSheetError(`BadgeEarnedSheet failed to dismiss: ${reason}`, { cause: error });
-        badgeHandlerErrors.set(page, sheetError);
-        throw sheetError;
+      try {
+        await done.first().click({ timeout: 5_000 });
+        badgeHandlerErrors.delete(page);
+      } catch (error) {
+        await sheet.waitFor({ state: 'hidden', timeout: 1_000 }).catch(() => {});
+        if (await sheet.isVisible().catch(() => false)) {
+          const reason = error instanceof Error ? error.message : String(error);
+          const sheetError = new BadgeEarnedSheetError(`BadgeEarnedSheet failed to dismiss: ${reason}`, {
+            cause: error
+          });
+          badgeHandlerErrors.set(page, sheetError);
+          throw sheetError;
+        }
+        badgeHandlerErrors.delete(page);
       }
-    }
-  });
+    },
+    { noWaitAfter: true }
+  );
   badgeHandlerPages.add(page);
 }
 
@@ -2810,11 +2819,13 @@ export class ChromeWalletPage implements ChromeWalletPageApi {
         // Bounded and non-fatal. The row re-renders as transfers change state, so the control can
         // go busy between the visibility read and the click; losing that race costs one lap of the
         // drain, where letting it run to the default 30s costs the whole spec.
+        badgeHandlerErrors.delete(this.page);
         const clicked = await acceptAllIdle
           .click({ timeout: 10_000 })
           .then(() => true)
           .catch(() => false);
         const badgeError = badgeHandlerErrors.get(this.page);
+        badgeHandlerErrors.delete(this.page);
         if (badgeError) throw badgeError;
         if (!clicked) {
           console.log(`[WalletPage.claimAllNotes] iter=${iteration} pending=${pending} Accept All went busy mid-click`);
