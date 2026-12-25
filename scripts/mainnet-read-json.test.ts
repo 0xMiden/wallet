@@ -178,6 +178,44 @@ describe('readMainnetJson', () => {
       ).resolves.toEqual({ ok: 3 });
       expect(dateHeader429).toHaveBeenCalledTimes(2);
 
+      const rfc850Retry429 = jest
+        .fn()
+        .mockResolvedValueOnce(
+          new Response('slow down', {
+            status: 429,
+            headers: { date: dateNow, 'retry-after': 'Thursday, 01-Jan-26 00:00:00 GMT' }
+          })
+        )
+        .mockResolvedValueOnce(new Response(JSON.stringify({ ok: 4 }), { status: 200 }));
+      await expect(
+        readMainnetJson('https://example.test/data', {
+          fetchImpl: rfc850Retry429,
+          label: 'fixture',
+          timeoutMs: 1_000,
+          delays: [5]
+        })
+      ).resolves.toEqual({ ok: 4 });
+      expect(rfc850Retry429).toHaveBeenCalledTimes(2);
+
+      const asctimeRetry429 = jest
+        .fn()
+        .mockResolvedValueOnce(
+          new Response('slow down', {
+            status: 429,
+            headers: { date: dateNow, 'retry-after': 'Thu Jan  1 00:00:00 2026' }
+          })
+        )
+        .mockResolvedValueOnce(new Response(JSON.stringify({ ok: 5 }), { status: 200 }));
+      await expect(
+        readMainnetJson('https://example.test/data', {
+          fetchImpl: asctimeRetry429,
+          label: 'fixture',
+          timeoutMs: 1_000,
+          delays: [5]
+        })
+      ).resolves.toEqual({ ok: 5 });
+      expect(asctimeRetry429).toHaveBeenCalledTimes(2);
+
       const badDate = jest.fn(
         async () => new Response('slow down', { status: 429, headers: { date: dateNow, 'retry-after': 'not-a-date' } })
       );
@@ -207,6 +245,25 @@ describe('readMainnetJson', () => {
         })
       ).rejects.toThrow('HTTP 429');
       expect(impossibleDate).toHaveBeenCalledTimes(1);
+
+      for (const badHeaderDate of [
+        'Thu, 32 Jan 2026 00:00:00 GMT',
+        'Friday, 01-Jan-26 00:00:00 GMT',
+        'Fri Jan  1 00:00:00 2026'
+      ]) {
+        const badWithDate = jest.fn(
+          async () => new Response(JSON.stringify({ ok: true }), { status: 200, headers: { date: badHeaderDate } })
+        );
+        await expect(
+          readMainnetJson('https://example.test/data', {
+            fetchImpl: badWithDate,
+            label: 'fixture',
+            timeoutMs: 1_000,
+            delays: [1],
+            withDate: true
+          })
+        ).rejects.toThrow('no server date');
+      }
 
       // Missing x-ratelimit-reset with x-ratelimit-remaining: 0 stops immediately even on 429 with retry-after: 0.
       const missingReset = jest.fn(

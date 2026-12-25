@@ -21,6 +21,10 @@ const DYNAMIC_SRC_PATTERNS: Record<string, { file: string; snippet: string }[]> 
     { file: 'src/components/ui/DetailCard.tsx', snippet: '`${dataTestId}-toggle`' },
     { file: 'src/screens/swap-flow/ReviewSwap.tsx', snippet: 'data-testid="swap-advanced-options"' }
   ],
+  'review-advanced-options-toggle': [
+    { file: 'src/components/ui/DetailCard.tsx', snippet: '`${dataTestId}-toggle`' },
+    { file: 'src/screens/send-flow/ReviewTransaction.tsx', snippet: 'data-testid="review-advanced-options"' }
+  ],
   'transfer-type-public': [
     { file: 'src/screens/send-flow/TransferTypeDrawer.tsx', snippet: '`transfer-type-${type}`' }
   ],
@@ -30,9 +34,14 @@ const DYNAMIC_SRC_PATTERNS: Record<string, { file: string; snippet: string }[]> 
   ]
 };
 
-const DYNAMIC_TEMPLATE_PREFIXES = ['swap-token-', 'swap-expiry-preset-', 'deposit-token-'];
-
-const DYNAMIC_NETWORK_FIELD_CHECKS = [
+const DYNAMIC_FILE_SNIPPETS = [
+  { file: 'src/screens/swap-flow/SelectSwapToken.tsx', snippet: 'data-testid={`swap-token-${token.symbol}`}' },
+  { file: 'src/screens/swap-flow/ReviewSwap.tsx', snippet: "'data-testid': `swap-expiry-preset-${candidate.id}`" },
+  { file: 'src/screens/deposit-flow/DepositTokenSheet.tsx', snippet: 'data-testid={`deposit-token-${option.id}`}' },
+  {
+    file: 'src/screens/deposit-flow/DepositTokenSheet.tsx',
+    snippet: 'data-testid={`deposit-token-network-${network.id}`}'
+  },
   { file: 'src/screens/send-flow/NetworkField.tsx', snippet: '`${testIdPrefix}-network-picker`' },
   { file: 'src/screens/send-flow/NetworkField.tsx', snippet: '`${testIdPrefix}-network-' },
   { file: 'src/screens/send-flow/SelectRecipient.tsx', snippet: 'testIdPrefix="send"' },
@@ -100,14 +109,9 @@ describe('mainnet UI helper data-testid selectors', () => {
     expect(missing).toEqual([]);
   });
 
-  it('keeps dynamic testid prefixes used by mainnet helpers present in src/', () => {
-    const missing = DYNAMIC_TEMPLATE_PREFIXES.filter(prefix => {
-      const prefixPattern = new RegExp(
-        `['"]?(?:data-testid|dataTestId|testId)['"]?\\s*[:=]\\s*\\{?\\s*\`[^\`]*${prefix}`
-      );
-      return !prefixPattern.test(srcCorpus);
-    });
-    for (const { file, snippet } of DYNAMIC_NETWORK_FIELD_CHECKS) {
+  it('keeps dynamic testid snippets used by mainnet helpers pinned to exact source files', () => {
+    const missing: string[] = [];
+    for (const { file, snippet } of DYNAMIC_FILE_SNIPPETS) {
       if (!readFileSync(resolve(ROOT, file), 'utf8').includes(snippet)) {
         missing.push(`${file}:${snippet}`);
       }

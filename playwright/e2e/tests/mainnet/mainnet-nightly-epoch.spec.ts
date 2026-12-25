@@ -63,10 +63,11 @@ function loadCounterpartySdk(): CounterpartySdk {
   );
 }
 
-function parsePositiveInteger(value: unknown): bigint | undefined {
-  if (typeof value !== 'string' || !/^[1-9]\d{0,77}$/.test(value)) return undefined;
-  const parsed = BigInt(value);
-  return parsed > 0n && parsed < 1n << 256n ? parsed : undefined;
+function isTransientPollError(error: unknown): boolean {
+  if (error instanceof TypeError) return true;
+  if (error instanceof Error && (error.name === 'AbortError' || error.name === 'TimeoutError')) return true;
+  const message = error instanceof Error ? error.message : String(error);
+  return /timed out|timeout|ECONNRESET|ETIMEDOUT|fetch failed|\b(?:429|502|503|504)\b/i.test(message);
 }
 
 async function readArbitrumHolding(
@@ -234,8 +235,13 @@ test('Guardian bridges USDCX to Arbitrum USDC and back via Epoch', async ({ wall
         lastQuoteError = `Forward quote error for ${candidate}: ${sanitizedErrorCause(error, process.env)}`;
         continue;
       }
-      const quotedForwardOut = quote?.success ? parsePositiveInteger(quote.tokenOut) : undefined;
-      if (!quote?.success || quote.tokenIn !== candidate.toString() || quotedForwardOut === undefined) {
+      const quotedForwardOut = quote?.success ? parseEpochTokenOutBaseUnits(quote.tokenOut, 6) : null;
+      if (
+        !quote?.success ||
+        quote.tokenIn !== candidate.toString() ||
+        quotedForwardOut === null ||
+        quotedForwardOut <= 0n
+      ) {
         lastQuoteError = `Forward quote unusable for ${candidate}: success=${String(quote?.success)} tokenOut=${String(quote?.tokenOut ?? '')}`;
         continue;
       }
@@ -265,11 +271,17 @@ test('Guardian bridges USDCX to Arbitrum USDC and back via Epoch', async ({ wall
         lastQuoteError = `Reverse quote error for ${quotedForwardOut}: ${sanitizedErrorCause(error, process.env)}`;
         continue;
       }
-      const quotedReverseOut = reversePreflight?.success ? parsePositiveInteger(reversePreflight.tokenOut) : undefined;
+      const quotedReverseOut = reversePreflight?.success
+        ? parseEpochTokenOutBaseUnits(reversePreflight.tokenOut, 6)
+        : null;
+      const quotedReverseIn = reversePreflight?.success
+        ? parseEpochTokenOutBaseUnits(reversePreflight.tokenIn, 6)
+        : null;
       if (
         !reversePreflight?.success ||
-        quotedReverseOut === undefined ||
-        parsePositiveInteger(reversePreflight.tokenIn) !== quotedForwardOut
+        quotedReverseOut === null ||
+        quotedReverseOut <= 0n ||
+        quotedReverseIn !== quotedForwardOut
       ) {
         lastQuoteError = `Reverse quote unusable for ${quotedForwardOut}: success=${String(reversePreflight?.success)} tokenIn=${String(reversePreflight?.tokenIn ?? '')} tokenOut=${String(reversePreflight?.tokenOut ?? '')}`;
         continue;
@@ -436,11 +448,17 @@ test('Guardian bridges USDCX to Arbitrum USDC and back via Epoch', async ({ wall
         expect
           .poll(
             async () => {
-              const status = await readOnly.sdk.getIntentStatus(
-                forwardProvider.config,
-                evmAccount.address,
-                resolvedForwardNonce
-              );
+              let status: Awaited<ReturnType<typeof readOnly.sdk.getIntentStatus>>;
+              try {
+                status = await readOnly.sdk.getIntentStatus(
+                  forwardProvider.config,
+                  evmAccount.address,
+                  resolvedForwardNonce
+                );
+              } catch (error) {
+                if (isTransientPollError(error)) return '';
+                throw error;
+              }
               if (!Array.isArray(status)) return '';
               const leg = status.find(
                 entry =>
@@ -495,25 +513,29 @@ test('Guardian bridges USDCX to Arbitrum USDC and back via Epoch', async ({ wall
       intentData: discoveryTask.intentData,
       isNative: false
     });
-    if (!discoveryQuote.success || !discoveryQuote.tokenOut || BigInt(discoveryQuote.tokenOut) <= 0n) {
+    const reverseMinOut = discoveryQuote.success ? parseEpochTokenOutBaseUnits(discoveryQuote.tokenOut, 6) : null;
+    if (!discoveryQuote.success || reverseMinOut === null || reverseMinOut <= 0n) {
       throw new Error(`Epoch reverse discovery quote failed for ${receivedUsdc} Arbitrum USDC`);
     }
-    const reverseMinOut = BigInt(discoveryQuote.tokenOut);
-    const reverseTask = await baseReverseTask(discoveryQuote.tokenOut);
+    const reverseTask = await baseReverseTask(reverseMinOut.toString());
     const reverseQuote = await sdk.getIntentQuote({
       sponsorAddress: evmAccount.address,
       taskTypeString: reverseTask.taskTypeString,
       intentData: reverseTask.intentData,
       isNative: false
     });
+    const reverseQuoteIn = reverseQuote.success ? parseEpochTokenOutBaseUnits(reverseQuote.tokenIn, 6) : null;
+    const reverseQuoteOut = reverseQuote.success ? parseEpochTokenOutBaseUnits(reverseQuote.tokenOut, 6) : null;
     if (
       !reverseQuote.success ||
-      BigInt(reverseQuote.tokenIn ?? '0') !== receivedUsdc ||
-      BigInt(reverseQuote.tokenOut ?? '0') < reverseMinOut
+      reverseQuoteIn !== receivedUsdc ||
+      reverseQuoteOut === null ||
+      reverseQuoteOut < reverseMinOut
     ) {
       throw new Error('Epoch reverse quote failed, drifted from received Arbitrum USDC, or fell below reverse minimum');
     }
-    const reversePrincipalUsd = tokenValueUsdMicro(principal, 6, stablePrice, true);
+    const reverseInput = principal > receivedUsdc ? principal : receivedUsdc;
+    const reversePrincipalUsd = tokenValueUsdMicro(reverseInput, 6, stablePrice, true);
     const reverseDiscoveredUsd = tokenValueUsdMicro(reverseMinOut, 6, stablePrice, false);
     const reverseWorstCaseLoss =
       (reversePrincipalUsd > reverseDiscoveredUsd ? reversePrincipalUsd - reverseDiscoveredUsd : 0n) +
@@ -557,7 +579,13 @@ test('Guardian bridges USDCX to Arbitrum USDC and back via Epoch', async ({ wall
         expect
           .poll(
             async () => {
-              const status = await sdk.getIntentStatus(evmAccount.address, reverseNonce!);
+              let status: Awaited<ReturnType<typeof sdk.getIntentStatus>>;
+              try {
+                status = await sdk.getIntentStatus(evmAccount.address, reverseNonce!);
+              } catch (error) {
+                if (isTransientPollError(error)) return '';
+                throw error;
+              }
               if (!Array.isArray(status)) return '';
               const leg = status.find(
                 entry =>
@@ -601,13 +629,11 @@ test('Guardian bridges USDCX to Arbitrum USDC and back via Epoch', async ({ wall
             return ids.some(id => id.toLowerCase() === normalizedReturnNoteId);
           });
         const claimDeadline = Date.now() + CLAIM_TIMEOUT_MS;
-        let sawReturn = false;
         await expect
           .poll(
             async () => {
               await walletB.triggerSync(true);
               const beforeClaim = await readPendingState();
-              if (beforeClaim.hasReturn) sawReturn = true;
               const remainingMs = claimDeadline - Date.now();
               if (remainingMs > 0 && beforeClaim.hasReturn) {
                 await walletB
@@ -619,8 +645,7 @@ test('Guardian bridges USDCX to Arbitrum USDC and back via Epoch', async ({ wall
                 await walletB.refreshBalancesLanded(Math.max(1, Math.min(90_000, refreshMs)));
               }
               const afterClaim = await readPendingState();
-              if (afterClaim.hasReturn) sawReturn = true;
-              const consumed = sawReturn || (await hasCompletedConsume());
+              const consumed = await hasCompletedConsume();
               const balance = await vaultBalanceByFaucetId(walletB.page, nativeFaucet);
               return consumed && !afterClaim.hasReturn && balance >= minExpectedAfter;
             },

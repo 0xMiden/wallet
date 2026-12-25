@@ -7,9 +7,9 @@ const MAX_LINE = 400;
 
 const escapeRegex = text => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-// Between words: any punctuation, whitespace or a short bracketed log prefix, so reflowed, comma-joined or prefixed phrases match.
-const SEPARATOR = `(?:[^A-Za-z0-9\\[]|\\[[^\\]\\n]{0,40}\\]|\\\\[nrt])+`;
-const LINE_SEPARATOR = `(?:[^A-Za-z0-9\\[\\n]|\\[[^\\]\\n]{0,40}\\]|\\\\[nrt])+`;
+// Between words: disjoint alternatives prevent backtracking on escaped newline/word runs.
+const SEPARATOR = `(?:[^A-Za-z0-9\\[\\\\]|\\\\(?![nrt])|\\[[^\\]\\n]{0,40}\\]|\\\\[nrt])+`;
+const LINE_SEPARATOR = `(?:[^A-Za-z0-9\\[\\\\\\n]|\\\\(?![nrt])|\\[[^\\]\\n]{0,40}\\]|\\\\[nrt])+`;
 
 function collectLeaves(node, out) {
   if (typeof node === 'string') out.push(node);

@@ -5,9 +5,11 @@ import { privateKeyToAccount } from 'viem/accounts';
 import { arbitrum } from 'viem/chains';
 
 import { sanitizedErrorCause } from '../../../../scripts/mainnet-log-tail.mjs';
+import { withRpcTimeout } from '../../../../src/lib/miden-chain/rpc-timeout';
 import {
   assertOneClickQuoteBinding,
   fetchOneClickStatus,
+  OneClickHttpError,
   requestOneClickQuote,
   submitOneClickDeposit
 } from '../../../../src/lib/one-click/client';
@@ -78,6 +80,13 @@ function extractRefundHashes(settled: OneClickStatusResponse, sourceHash: string
   return [...new Set(all.filter(hash => !excluded.has(hash.toLowerCase())))];
 }
 
+function isTransientOneClickError(error: unknown): boolean {
+  if (error instanceof OneClickHttpError) return error.status === 429 || error.status >= 500;
+  if (error instanceof TypeError) return true;
+  if (error instanceof Error && (error.name === 'AbortError' || error.name === 'TimeoutError')) return true;
+  return error instanceof Error && /1Click request timed out/i.test(error.message);
+}
+
 async function resolvePrincipalOutputNoteId(
   outputNoteIds: readonly string[],
   faucetHex: string,
@@ -86,6 +95,9 @@ async function resolvePrincipalOutputNoteId(
 ): Promise<string> {
   if (outputNoteIds.length === 1 && outputNoteIds[0]) return outputNoteIds[0];
   const rpc = new RpcClient(new Endpoint(getEnvironmentConfig().rpcUrl));
+  const deadline = Date.now() + timeoutMs;
+  let inFlight: Promise<unknown> | undefined;
+  let runtimeError = false;
   try {
     let matchedId = '';
     let lastCount = 0;
@@ -93,10 +105,21 @@ async function resolvePrincipalOutputNoteId(
     await expect
       .poll(
         async () => {
+          const remainingMs = deadline - Date.now();
+          if (remainingMs <= 0) return '';
           try {
             // Allocate fresh NoteId handles per attempt because getNotesById moves handles into Rust/WASM.
             const parsed = outputNoteIds.map(id => NoteId.fromHex(id));
-            const notes = await rpc.getNotesById(parsed);
+            const notes = await withRpcTimeout(
+              () => {
+                const call = rpc.getNotesById(parsed);
+                inFlight = call;
+                return call;
+              },
+              'NEAR output note lookup',
+              { timeoutMs: Math.max(1, Math.min(15_000, remainingMs)), retries: 0 }
+            );
+            inFlight = undefined;
             const matches = notes.filter(note =>
               (note.note?.assets().fungibleAssets() ?? []).some(
                 asset =>
@@ -108,6 +131,7 @@ async function resolvePrincipalOutputNoteId(
             matchedId = matches.length === 1 && matches[0] ? matches[0].noteId.toString() : '';
             return matchedId;
           } catch (error) {
+            if (error instanceof WebAssembly.RuntimeError) runtimeError = true;
             lastError = error;
             return '';
           }
@@ -128,12 +152,32 @@ async function resolvePrincipalOutputNoteId(
       });
     return matchedId;
   } finally {
-    rpc.free();
+    let settled = inFlight === undefined;
+    if (inFlight) {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      await Promise.race([
+        inFlight.then(
+          () => {
+            settled = true;
+          },
+          () => {
+            settled = true;
+          }
+        ),
+        new Promise<void>(resolve => {
+          timer = setTimeout(resolve, 2_000);
+        })
+      ]).finally(() => {
+        if (timer !== undefined) clearTimeout(timer);
+      });
+    }
+    if (settled && !runtimeError) rpc.free();
   }
 }
 
 test('Guardian bridges USDCX to Arbitrum USDC and back via NEAR 1Click', async ({ walletB }, info) => {
   test.setTimeout(2_100_000);
+  const testDeadline = Date.now() + 1_950_000;
   const keyPair = process.env.E2E_MAINNET_GUARDIAN_KEY_PAIR?.trim();
   const rawEvmKey = (process.env.E2E_MAINNET_EVM_KEY?.trim() ?? '').replace(/^0x/, '');
   if (!keyPair || !/^[0-9a-f]{64}$/i.test(rawEvmKey)) {
@@ -296,8 +340,12 @@ test('Guardian bridges USDCX to Arbitrum USDC and back via NEAR 1Click', async (
           if (worstCase > MAINNET_LOOP_LOSS_CAP) return undefined;
           return { forward, reverse, worstCase };
         } catch (error) {
+          if (isTransientOneClickError(error)) throw error;
+          if (error instanceof OneClickHttpError && (error.status === 401 || error.status === 403)) throw error;
           const message = error instanceof Error ? error.message : String(error);
-          if (/missing refundFee|signature|binding/i.test(message)) throw error;
+          if (/missing refundFee|signature|binding|deadline|config|invalid_recipient|invalid_asset/i.test(message)) {
+            throw error;
+          }
           lastQuoteError = error;
           return undefined;
         }
@@ -353,6 +401,8 @@ test('Guardian bridges USDCX to Arbitrum USDC and back via NEAR 1Click', async (
       isPrivate: false,
       tokenSymbol: 'USDCX'
     });
+    await walletB.page.getByTestId('review-advanced-options-toggle').click();
+    await expect(walletB.page.getByTestId('review-row-expiration')).toBeVisible();
     await expect(walletB.page.getByTestId('review-recall-note')).toHaveCount(0);
     await observedStage(
       observeForward,
@@ -408,13 +458,18 @@ test('Guardian bridges USDCX to Arbitrum USDC and back via NEAR 1Click', async (
         await expect
           .poll(
             async () => {
-              settledForward = await fetchOneClickStatus(
-                setup.config,
-                depositAddress,
-                undefined,
-                forwardQuote,
-                fetcher
-              );
+              try {
+                settledForward = await fetchOneClickStatus(
+                  setup.config,
+                  depositAddress,
+                  undefined,
+                  forwardQuote,
+                  fetcher
+                );
+              } catch (error) {
+                if (isTransientOneClickError(error)) return 'PENDING';
+                throw error;
+              }
               return settledForward.status === 'SUCCESS' ||
                 settledForward.status === 'REFUNDED' ||
                 settledForward.status === 'FAILED'
@@ -441,12 +496,19 @@ test('Guardian bridges USDCX to Arbitrum USDC and back via NEAR 1Click', async (
           const refundHashes = extractRefundHashes(settledForward, resolvedSourceHash, resolvedSourceNoteId).map(
             hash => (/^(?:0x)?[0-9a-f]{64}$/i.test(hash) ? hash : sanitizedErrorCause({ message: hash }, process.env))
           );
-          const beforeRefundBalance = await vaultBalanceByFaucetId(walletB.page, nativeFaucet);
+          const remainingRefundMs = testDeadline - Date.now();
           await walletB.triggerSync(true);
-          await walletB.claimAllNotes(MAX_CLAIM_CALL_MS).catch(() => {});
-          await walletB.refreshBalancesLanded(90_000);
+          if (remainingRefundMs > 0) {
+            await walletB
+              .claimAllNotes(Math.min(Math.max(1, Math.floor(remainingRefundMs / 2)), MAX_CLAIM_CALL_MS))
+              .catch(() => {});
+          }
+          const refreshRefundMs = testDeadline - Date.now();
+          if (refreshRefundMs > 0) {
+            await walletB.refreshBalancesLanded(Math.max(1, Math.min(90_000, refreshRefundMs)));
+          }
           const afterRefundBalance = await vaultBalanceByFaucetId(walletB.page, nativeFaucet);
-          const refundDelta = afterRefundBalance > beforeRefundBalance ? afterRefundBalance - beforeRefundBalance : 0n;
+          const refundDelta = afterRefundBalance > midenAfterForward ? afterRefundBalance - midenAfterForward : 0n;
           const sweepConfirmed = refundDelta > 0n;
           const statusLabel = sweepConfirmed
             ? 'FAIL (forward refunded and swept)'
@@ -462,7 +524,7 @@ test('Guardian bridges USDCX to Arbitrum USDC and back via NEAR 1Click', async (
               refundedAmount: settledForward.swapDetails.refundedAmount ?? null,
               refundHashes,
               sweepConfirmed,
-              beforeRefundBalance: beforeRefundBalance.toString(),
+              beforeRefundBalance: midenAfterForward.toString(),
               afterRefundBalance: afterRefundBalance.toString(),
               refundDelta: refundDelta.toString()
             },
@@ -471,7 +533,7 @@ test('Guardian bridges USDCX to Arbitrum USDC and back via NEAR 1Click', async (
               `- Status: ${statusLabel}`,
               `- Source tx/note: ${sourceHash} / ${sourceNoteId} (matched=${matchedSource})`,
               `- Refund reason: ${safeRefundReason}`,
-              `- Refund sweep: confirmed=${sweepConfirmed} (before=${beforeRefundBalance}, after=${afterRefundBalance}, delta=${refundDelta})`,
+              `- Refund sweep: confirmed=${sweepConfirmed} (before=${midenAfterForward}, after=${afterRefundBalance}, delta=${refundDelta})`,
               `- Refund hashes: ${refundHashes.join(', ') || 'none'}`
             ]
           );
@@ -572,7 +634,8 @@ test('Guardian bridges USDCX to Arbitrum USDC and back via NEAR 1Click', async (
     if (!signedEconomics && reverseQuote.quote.refundFee === undefined) {
       throw new Error('Unsigned NEAR reverse quote is missing refundFee');
     }
-    const plannedInputUsd = tokenValueUsdMicro(planned.amount, 6, nativePrice, true);
+    const reverseInput = planned.amount > receivedUsdc ? planned.amount : receivedUsdc;
+    const plannedInputUsd = tokenValueUsdMicro(reverseInput, 6, nativePrice, true);
     const reverseOutUsd = tokenValueUsdMicro(reverseMinOut, 6, nativePrice, false);
     const reverseSpread = plannedInputUsd > reverseOutUsd ? plannedInputUsd - reverseOutUsd : 0n;
     const reverseLoss =
@@ -615,13 +678,18 @@ test('Guardian bridges USDCX to Arbitrum USDC and back via NEAR 1Click', async (
         await expect
           .poll(
             async () => {
-              settledReverse = await fetchOneClickStatus(
-                setup.config,
-                reverseQuote.quote.depositAddress!,
-                undefined,
-                reverseQuote,
-                fetcher
-              );
+              try {
+                settledReverse = await fetchOneClickStatus(
+                  setup.config,
+                  reverseQuote.quote.depositAddress!,
+                  undefined,
+                  reverseQuote,
+                  fetcher
+                );
+              } catch (error) {
+                if (isTransientOneClickError(error)) return 'PENDING';
+                throw error;
+              }
               return settledReverse.status === 'SUCCESS' ||
                 settledReverse.status === 'FAILED' ||
                 settledReverse.status === 'REFUNDED'
@@ -726,13 +794,11 @@ test('Guardian bridges USDCX to Arbitrum USDC and back via NEAR 1Click', async (
             const ids = [...(row.noteIds ?? []), ...(row.noteId ? [row.noteId] : [])];
             return ids.some(id => reverseNoteIds.includes(id.toLowerCase()));
           });
-        let sawReturn = false;
         await expect
           .poll(
             async () => {
               await walletB.triggerSync(true);
               const beforeClaim = await readPendingState();
-              if (beforeClaim.hasReturn) sawReturn = true;
               const remainingMs = claimDeadline - Date.now();
               if (remainingMs > 0 && beforeClaim.hasReturn) {
                 await walletB
@@ -744,8 +810,7 @@ test('Guardian bridges USDCX to Arbitrum USDC and back via NEAR 1Click', async (
                 await walletB.refreshBalancesLanded(Math.max(1, Math.min(90_000, refreshMs)));
               }
               const afterClaim = await readPendingState();
-              if (afterClaim.hasReturn) sawReturn = true;
-              const consumed = sawReturn || (await hasCompletedConsume());
+              const consumed = await hasCompletedConsume();
               const balance = await vaultBalanceByFaucetId(walletB.page, nativeFaucet);
               return consumed && !afterClaim.hasReturn && balance >= minExpectedAfter;
             },

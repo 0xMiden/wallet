@@ -101,13 +101,21 @@ describe('mainnet log tail sanitization', () => {
     expect(sanitizedErrorCause({ message: 'failed /path?token=abc123' })).toBe('failed /path?[query]');
   });
 
-  it('avoids catastrophic backtracking on long separator runs after a secret prefix word', () => {
+  it('avoids catastrophic backtracking on long separator runs and escaped newline-word runs', () => {
     const start = Date.now();
     const cleaned = sanitizedTail(`abandon${'-'.repeat(80)}mismatch`, [
       'abandon ability able about above absent absorb abstract absurd abuse access accident'
     ]);
+    const escapedWords = Array.from({ length: 12 }, () => 'abandon').join('\\n');
+    const escapedRun = `${Array.from({ length: 22 }, () => 'abc').join('\\n')}!`;
+    const escapedStart = Date.now();
+    const escapedCleaned = sanitizedTail(`${escapedWords}\n${escapedRun}\nalpha\\tbeta\\ngamma`, ['alpha beta gamma']);
     expect(Date.now() - start).toBeLessThan(1_000);
+    expect(Date.now() - escapedStart).toBeLessThan(1_000);
     expect(cleaned).toContain('abandon');
+    expect(escapedCleaned).not.toContain('abandon\\nabandon');
+    expect(escapedCleaned).toContain('[redacted-words]');
+    expect(escapedCleaned).not.toContain('alpha\\tbeta\\ngamma');
   });
 
   it('reports sanitized tails for existing files and notes missing files', () => {
