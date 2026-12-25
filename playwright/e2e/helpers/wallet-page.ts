@@ -2899,6 +2899,7 @@ export class ChromeWalletPage implements ChromeWalletPageApi {
     if (stableZero >= STABLE_ZERO_THRESHOLD || verdict === 'continue') {
       console.log(`[WalletPage.claimAllNotes] drained in ${iteration} iteration(s)`);
     } else {
+      await this.throwIfBadgeSheetStuck();
       await this.confirmDrainedOrThrow('claimAllNotes', {
         readPendingCount,
         timeoutMs,
