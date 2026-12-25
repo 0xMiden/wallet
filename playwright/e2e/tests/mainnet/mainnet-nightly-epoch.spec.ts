@@ -131,7 +131,7 @@ test('Guardian bridges USDCX to Arbitrum USDC and back via Epoch', async ({ wall
   const evmAccount = privateKeyToAccount(`0x${rawEvmKey}`);
   const publicClient = createPublicClient({
     chain: arbitrum,
-    transport: http(mainnetRpc(ARBITRUM_CHAIN_ID), { retryCount: 0 })
+    transport: http(mainnetRpc(ARBITRUM_CHAIN_ID), { retryCount: 2 })
   });
   const walletClient = createWalletClient({
     account: evmAccount,
@@ -141,6 +141,7 @@ test('Guardian bridges USDCX to Arbitrum USDC and back via Epoch', async ({ wall
 
   let forwardNonce: string | undefined;
   let forwardFillHash: Hash | undefined;
+  let reverseApproveHash: Hash | undefined;
   let reverseNonce: string | undefined;
   let returnNoteId: string | undefined;
   try {
@@ -591,7 +592,10 @@ test('Guardian bridges USDCX to Arbitrum USDC and back via Epoch', async ({ wall
           chain: arbitrum,
           token: arbUsdc,
           spender: compactAddress,
-          requiredAmount: receivedUsdc
+          requiredAmount: receivedUsdc,
+          onApproveSubmitted: hash => {
+            reverseApproveHash = hash;
+          }
         });
       }
     );
@@ -768,6 +772,7 @@ test('Guardian bridges USDCX to Arbitrum USDC and back via Epoch', async ({ wall
         forwardNonce,
         forwardFillHash,
         receivedUsdc: receivedUsdc.toString(),
+        reverseApproveHash: reverseApproveHash ?? null,
         reverseNonce,
         returnNoteId,
         observedReverseReceived: observedReverseReceived.toString(),
@@ -779,6 +784,7 @@ test('Guardian bridges USDCX to Arbitrum USDC and back via Epoch', async ({ wall
         '- Status: PASS',
         `- Principal: ${formatUnits(principal, 6)} USDCX`,
         `- Forward fill (Arbitrum): ${forwardFillHash} (received ${formatUnits(receivedUsdc, 6)} USDC)`,
+        `- Reverse approve (Arbitrum): ${reverseApproveHash ?? 'skipped'}`,
         `- Reverse return note (Miden): ${returnNoteId}`,
         `- Realized loss: $${formatUnits(lossUsdMicros, 6)} / $${formatUnits(MAINNET_LOOP_LOSS_CAP, 6)} cap`
       ]
@@ -791,6 +797,7 @@ test('Guardian bridges USDCX to Arbitrum USDC and back via Epoch', async ({ wall
         pair: 'Miden USDCX -> Arbitrum USDC -> Miden USDCX',
         forwardNonce: forwardNonce ?? null,
         forwardFillHash: forwardFillHash ?? null,
+        reverseApproveHash: reverseApproveHash ?? null,
         reverseNonce: reverseNonce ?? null,
         returnNoteId: returnNoteId ?? null,
         error: reason
@@ -799,7 +806,7 @@ test('Guardian bridges USDCX to Arbitrum USDC and back via Epoch', async ({ wall
         '### Mainnet Epoch Intents (USDCX <-> Arbitrum USDC)',
         '- Status: FAIL',
         `- Forward nonce/fill: ${forwardNonce ?? 'none'} / ${forwardFillHash ?? 'none'}`,
-        `- Reverse nonce/note: ${reverseNonce ?? 'none'} / ${returnNoteId ?? 'none'}`,
+        `- Reverse approve/nonce/note: ${reverseApproveHash ?? 'none'} / ${reverseNonce ?? 'none'} / ${returnNoteId ?? 'none'}`,
         `- Error: ${reason}`
       ]
     );

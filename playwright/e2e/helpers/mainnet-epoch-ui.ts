@@ -227,8 +227,9 @@ export async function ensureErc20AllowanceSettled(params: {
   token: Address;
   spender: Address;
   requiredAmount: bigint;
+  onApproveSubmitted: (hash: Hash) => void;
 }): Promise<void> {
-  const { publicClient, walletClient, account, chain, token, spender, requiredAmount } = params;
+  const { publicClient, walletClient, account, chain, token, spender, requiredAmount, onApproveSubmitted } = params;
 
   if (requiredAmount <= 0n) {
     throw new Error(`requiredAmount must be positive, got ${requiredAmount}`);
@@ -242,7 +243,11 @@ export async function ensureErc20AllowanceSettled(params: {
       args: [account.address, spender]
     });
 
-  const pollAllowanceSettled = async (stopWhenShort: boolean): Promise<boolean> => {
+  const pollAllowanceSettled = async (
+    stopWhenShort: boolean,
+    phase: 'initial check' | 'post-approve settle',
+    approveHash?: Hash
+  ): Promise<boolean> => {
     const deadline = Date.now() + ALLOWANCE_SETTLE_TIMEOUT_MS;
     let streak = 0;
     let lastAllowance = 0n;
@@ -269,15 +274,16 @@ export async function ensureErc20AllowanceSettled(params: {
           lastError !== undefined
             ? `last error: ${lastError instanceof Error ? lastError.message : String(lastError)}`
             : `last allowance: ${lastAllowance}`;
+        const txDetail = approveHash ? ` (approve tx ${approveHash})` : '';
         throw new Error(
-          `ERC20 allowance for ${token} spender ${spender} did not settle to >= ${requiredAmount} within ${ALLOWANCE_SETTLE_TIMEOUT_MS}ms (${detail})`
+          `ERC20 allowance for ${token} spender ${spender} did not settle to >= ${requiredAmount} during ${phase}${txDetail} within ${ALLOWANCE_SETTLE_TIMEOUT_MS}ms (${detail})`
         );
       }
       await new Promise<void>(resolve => setTimeout(resolve, Math.min(ALLOWANCE_POLL_INTERVAL_MS, remainingMs)));
     }
   };
 
-  if (await pollAllowanceSettled(true)) return;
+  if (await pollAllowanceSettled(true, 'initial check')) return;
 
   const hash = await walletClient.writeContract({
     address: token,
@@ -287,15 +293,24 @@ export async function ensureErc20AllowanceSettled(params: {
     account,
     chain
   });
+  onApproveSubmitted(hash);
 
-  const receipt = await publicClient.waitForTransactionReceipt({
-    hash,
-    confirmations: ALLOWANCE_CONFIRMATIONS,
-    timeout: ALLOWANCE_RECEIPT_TIMEOUT_MS
-  });
+  let receipt: { status: 'success' | 'reverted' };
+  try {
+    receipt = await publicClient.waitForTransactionReceipt({
+      hash,
+      confirmations: ALLOWANCE_CONFIRMATIONS,
+      timeout: ALLOWANCE_RECEIPT_TIMEOUT_MS
+    });
+  } catch (error) {
+    throw new Error(
+      `ERC20 approve transaction ${hash} receipt wait failed: ${error instanceof Error ? error.message : String(error)}`,
+      { cause: error }
+    );
+  }
   if (receipt.status !== 'success') {
     throw new Error(`ERC20 approve transaction ${hash} did not succeed (status=${receipt.status})`);
   }
 
-  await pollAllowanceSettled(false);
+  await pollAllowanceSettled(false, 'post-approve settle', hash);
 }
