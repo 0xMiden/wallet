@@ -1571,4 +1571,107 @@ describe('claim-links recovery reconciliation', () => {
     await markClaimPacketSlotsObservedSpent('pack-rmg', ['0xrmg0']);
     expect((await Repo.claimPackets.get('pack-rmg'))?.slots[0]?.status).toBe('expired');
   });
+
+  it('holds Failed reclaim rows with checkable submitEvidence as active and keeps unconfirmed Failed sends pending', async () => {
+    const nowSec = Math.floor(Date.now() / 1000);
+    await Repo.transactions.bulkAdd([
+      {
+        id: 'tx-failed-reclaim-verdict',
+        type: 'consume',
+        accountId: '0x111111111111111111111111111111',
+        status: ITransactionStatus.Failed,
+        displayIcon: 'RECEIVE',
+        initiatedAt: nowSec - 30,
+        noteIds: ['0xfrv0'],
+        submitEvidence: [
+          {
+            attemptId: 'a1',
+            capturedAt: nowSec - 30,
+            source: 'stage',
+            transactionId: `0x${'1'.repeat(64)}`,
+            initialCommitment: `0x${'2'.repeat(64)}`,
+            finalCommitment: `0x${'3'.repeat(64)}`,
+            initialNonce: '1',
+            outputNoteIds: [],
+            nullifiers: [],
+            refBlock: 100,
+            refBlockCommitment: `0x${'4'.repeat(64)}`,
+            expirationBlock: 700
+          }
+        ],
+        extraInputs: {
+          claimPacketReclaimSlots: [
+            {
+              packId: 'pack-frv',
+              slotIndex: 0,
+              noteId: '0xfrv0',
+              faucetId: '0x02',
+              amount: '100',
+              senderAccountId: '0x111111111111111111111111111111',
+              serialHex: '0x01',
+              digestHex: '0x02',
+              tag: 1,
+              createdAtBlock: 10,
+              reclaimHeight: 100,
+              isReclaim: true
+            }
+          ]
+        }
+      },
+      {
+        id: 'tx-send-unconf-fail',
+        type: 'send',
+        accountId: '0x111111111111111111111111111111',
+        status: ITransactionStatus.Failed,
+        mayHaveSubmitted: true,
+        displayIcon: 'SEND',
+        initiatedAt: nowSec - 20
+      }
+    ]);
+    await Repo.claimPackets.bulkAdd([
+      makePacket('pack-frv', {
+        slots: [
+          {
+            index: 0,
+            noteId: '0xfrv0',
+            nullifier: '0xnull-frv0',
+            serialHex: '0x01',
+            digestHex: '0x02',
+            tag: 1,
+            amount: '100',
+            status: 'expired'
+          }
+        ]
+      }),
+      makePacket('pack-send-unconf-fail', {
+        txId: 'tx-send-unconf-fail',
+        slots: [
+          {
+            index: 0,
+            noteId: '0xsuf0',
+            nullifier: '0xnull-suf0',
+            serialHex: '0x01',
+            digestHex: '0x02',
+            tag: 1,
+            amount: '100',
+            status: 'pending'
+          }
+        ]
+      })
+    ]);
+
+    await markClaimPacketSlotsObservedSpent('pack-frv', ['0xfrv0']);
+    expect((await Repo.claimPackets.get('pack-frv'))?.slots[0]?.status).toBe('expired');
+
+    lookupSpentNullifiers.mockResolvedValueOnce(new Map([['0xnull-frv0', 50]]));
+    const synced = await syncClaimPacketStatuses({
+      network: 'testnet',
+      lookupSpentNullifiers,
+      currentBlockHeight: 120
+    });
+    expect(synced.find(p => p.packId === 'pack-frv')?.slots[0]?.status).toBe('expired');
+
+    const reconciled = await reconcileStoredClaimPackets();
+    expect(reconciled.find(p => p.packId === 'pack-send-unconf-fail')?.slots[0]?.status).toBe('pending');
+  });
 });

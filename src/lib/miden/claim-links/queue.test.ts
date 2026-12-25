@@ -1187,6 +1187,23 @@ describe('claim-links queue orchestration', () => {
     expect(status.state).toBe('already-claimed');
   });
 
+  it('rejects reclaim when effective network does not match packet network', async () => {
+    const packet: IClaimPacketRecord = {
+      ...CREATED_WIRE_RESULT.packetRecord,
+      packId: 'pack-network-mismatch-reclaim',
+      network: 'mainnet',
+      slots: [{ ...CREATED_WIRE_RESULT.packetRecord.slots[0]!, status: 'expired' }]
+    };
+    await Repo.claimPackets.put(packet);
+    jest.mocked(checkPacketSlotStatuses).mockClear();
+
+    await expect(
+      queueReclaimRedPacketTransaction({ accountId: SENDER, packet, currentBlockHeight: 200 })
+    ).rejects.toThrow(ClaimPacketStatusUnavailableError);
+    expect(checkPacketSlotStatuses).not.toHaveBeenCalled();
+    expect(await Repo.transactions.count()).toBe(0);
+  });
+
   it('returns an existing Unconfirmed reclaim without running RPC or marking slots spent', async () => {
     const packet = CREATED_WIRE_RESULT.packetRecord;
     await Repo.claimPackets.put(packet);
@@ -1468,6 +1485,7 @@ describe('claim-links queue orchestration', () => {
     const dustPacket = {
       ...createdMainnet.packetRecord,
       packId: '0xpack_dust_reclaim',
+      network: 'testnet' as const,
       feeDustFaucetId: FAUCET,
       slots: [
         {

@@ -5,6 +5,7 @@ import { type IConsumeClaimPacketExtraInputs, type ITransaction, ITransactionSta
 import * as Repo from 'lib/miden/repo';
 
 import { TERMINAL_STATUS_WRITE_ATTEMPTS, TERMINAL_STATUS_WRITE_BACKOFF_MS } from './terminal-write';
+import { holdsNotes } from './verdict-rules';
 
 export const claimPacketSlotsOf = (dbTransaction: ITransaction | undefined): IConsumeClaimPacketLink[] | undefined => {
   if (dbTransaction?.type !== 'consume') return undefined;
@@ -27,11 +28,15 @@ export function reclaimPacketId(row: ITransaction): string | undefined {
 }
 
 export const pendingRedPacketReclaims = () =>
-  Repo.transactions.where('[status+type]').anyOf([
-    [ITransactionStatus.Queued, 'consume'],
-    [ITransactionStatus.GeneratingTransaction, 'consume'],
-    [ITransactionStatus.Unconfirmed, 'consume']
-  ]);
+  Repo.transactions
+    .where('[status+type]')
+    .anyOf([
+      [ITransactionStatus.Queued, 'consume'],
+      [ITransactionStatus.GeneratingTransaction, 'consume'],
+      [ITransactionStatus.Unconfirmed, 'consume'],
+      [ITransactionStatus.Failed, 'consume']
+    ])
+    .filter(row => row.status !== ITransactionStatus.Failed || holdsNotes(row));
 
 export async function listPendingRedPacketReclaimPackIds(): Promise<Set<string>> {
   return new Set((await pendingRedPacketReclaims().toArray()).flatMap(row => reclaimPacketId(row) ?? []));

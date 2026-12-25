@@ -643,6 +643,7 @@ export async function queueReclaimRedPacketTransaction(params: {
     throw new ClaimPacketSpentError('No unclaimed Red Packet slots left to reclaim');
   }
 
+  const expectedNetwork = activePacket.network === 'local' ? 'localnet' : activePacket.network;
   let endpoint: string | undefined;
   let networkName: string | undefined;
   try {
@@ -651,10 +652,16 @@ export async function queueReclaimRedPacketTransaction(params: {
   } catch {
     endpoint = undefined;
   }
-  const isCurrentEndpoint = (): boolean => {
-    if (endpoint === undefined) return true;
+  if (networkName !== undefined && networkName !== expectedNetwork) {
+    throw new ClaimPacketStatusUnavailableError();
+  }
+  const isCurrentEndpoint = (packetNetwork: IClaimPacketRecord['network'] = activePacket.network): boolean => {
+    const targetNetwork = packetNetwork === 'local' ? 'localnet' : packetNetwork;
     try {
-      return getEffectiveNetworkName() === networkName && getEffectiveRpcUrl() === endpoint;
+      const currentNetwork = getEffectiveNetworkName();
+      if (currentNetwork !== targetNetwork) return false;
+      if (endpoint === undefined) return true;
+      return currentNetwork === networkName && getEffectiveRpcUrl() === endpoint;
     } catch {
       return false;
     }
@@ -731,10 +738,13 @@ export async function queueReclaimRedPacketTransaction(params: {
   const result = await Repo.db.transaction('rw', [Repo.claimPackets, Repo.transactions], async () => {
     const pending = await findPendingReclaim(activePacket.packId);
     if (pending) return { existing: pending, spent: false, reply: undefined };
+    const latestPacket = (await Repo.claimPackets.get(activePacket.packId)) ?? activePacket;
+    if (!isCurrentEndpoint(latestPacket.network)) {
+      throw new ClaimPacketStatusUnavailableError();
+    }
     if (spentNoteIds.length > 0) {
       await markClaimPacketSlotsObservedSpent(activePacket.packId, spentNoteIds);
     }
-    const latestPacket = (await Repo.claimPackets.get(activePacket.packId)) ?? activePacket;
     const stillEligible = latestPacket.slots
       .filter(slot => isReclaimablePacketSlot(slot) && eligibleNoteIds.has(slot.noteId.toLowerCase()))
       .slice(0, MAX_RED_PACKET_SLOTS);

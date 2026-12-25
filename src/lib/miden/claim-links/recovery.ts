@@ -19,9 +19,10 @@ const HISTORY_RPC_BATCH_SIZE = 32;
 
 function resolveRestoredSlotStatus(
   sendStatus: ITransactionStatus,
-  slotStatus?: IClaimPacketSlotRecord['status']
+  slotStatus?: IClaimPacketSlotRecord['status'],
+  sendUnconfirmed = false
 ): IClaimPacketSlotRecord['status'] {
-  if (sendStatus === ITransactionStatus.Failed) {
+  if (sendStatus === ITransactionStatus.Failed && !sendUnconfirmed) {
     return !slotStatus || slotStatus === 'pending' || slotStatus === 'unclaimed' ? 'expired' : slotStatus;
   }
   if (sendStatus === ITransactionStatus.Completed) {
@@ -84,7 +85,7 @@ export async function restoreClaimPacketsFromHistoryTransactions(): Promise<void
         tag: s.tag,
         amount: s.amount,
         ...(s.feeDustAmount ? { feeDustAmount: s.feeDustAmount } : {}),
-        status: resolveRestoredSlotStatus(tx.status, s.status)
+        status: resolveRestoredSlotStatus(tx.status, s.status, readsAsNotConfirmed(tx))
       }))
     };
 
@@ -161,6 +162,7 @@ export async function reconcileStoredClaimPackets(): Promise<IClaimPacketRecord[
         );
       } else if (
         txRow?.status === ITransactionStatus.Failed &&
+        !readsAsNotConfirmed(txRow) &&
         nextSlots.some(s => (s.status === 'pending' && s.txId === undefined) || s.status === 'unclaimed')
       ) {
         nextSlots = nextSlots.map(s =>
@@ -258,7 +260,7 @@ async function persistClaimPacketSlots(
         latest.claimedSlotIndex === slot.index &&
         slot.status === 'pending' &&
         slot.txId !== undefined &&
-        change.status === 'unclaimed' &&
+        (change.status === 'unclaimed' || change.status === 'expired') &&
         change.txId === undefined
       ) {
         clearClaimedSlotIndex = true;
