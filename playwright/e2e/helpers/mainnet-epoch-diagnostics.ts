@@ -43,12 +43,10 @@ export function epochSolveFailureMetadata(value: unknown): ErrorMetadata {
     }
     const rootName = own(root, 'name');
     const rootMessage = own(root, 'message');
-    result.cause = publicCause(
-      `${typeof rootName === 'string' ? rootName : ''}: ${typeof rootMessage === 'string' ? rootMessage : ''}`.slice(
-        0,
-        4096
-      )
-    );
+    // Must stay self-contained for Playwright error.evaluate(); Node-side publicCause() sanitizes rawCause before export.
+    result.cause = `${typeof rootName === 'string' ? rootName : ''}: ${
+      typeof rootMessage === 'string' ? rootMessage.split('\n')[0] : ''
+    }`.slice(0, 400);
     return result;
   } catch {
     // Error descriptors may be hostile; never invoke private getters or export their failures.
@@ -115,7 +113,7 @@ export function observeEpochSolveFailure(source: ConsoleSource, checkpointPath: 
           }
           let cause: string | undefined;
           if (kind !== 'unknown' && typeof rawCause === 'string') {
-            cause = publicCause(rawCause.slice(0, 400));
+            cause = publicCause(rawCause.slice(0, 4096));
             console.error(`Epoch solve failure cause: ${cause}`);
           }
           writeFileSync(

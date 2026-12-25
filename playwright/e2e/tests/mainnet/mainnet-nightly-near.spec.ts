@@ -313,7 +313,7 @@ test('Guardian bridges USDCX to Arbitrum USDC and back via NEAR 1Click', async (
       slippageTolerance: 100
     });
 
-    let lastQuoteError: unknown;
+    let lastQuoteError: string | undefined;
     const planned = await searchSmallestViableAmount({
       firstAmount: 1n,
       maximumAmount: available < maxPrincipal ? available : maxPrincipal,
@@ -355,18 +355,15 @@ test('Guardian bridges USDCX to Arbitrum USDC and back via NEAR 1Click', async (
           ) {
             throw error;
           }
-          lastQuoteError = error.code ? new Error(`${error.message} (code=${error.code})`, { cause: error }) : error;
+          lastQuoteError = error.code ? `${error.message} (code=${error.code})` : error.message;
           return undefined;
         }
       }
     }).catch(error => {
-      if (lastQuoteError !== undefined) {
-        throw new Error(
-          `${error instanceof Error ? error.message : String(error)} (${sanitizedErrorCause(lastQuoteError, process.env)})`,
-          {
-            cause: lastQuoteError
-          }
-        );
+      const errorMessage = error instanceof Error ? error.message : String(error);
+      if (lastQuoteError !== undefined && errorMessage.includes('No viable 1Click quote found')) {
+        const safeLast = sanitizedErrorCause({ message: lastQuoteError }, process.env);
+        throw new Error(`${errorMessage} (${safeLast})`, { cause: error });
       }
       throw error;
     });
@@ -505,8 +502,8 @@ test('Guardian bridges USDCX to Arbitrum USDC and back via NEAR 1Click', async (
           const refundHashes = extractRefundHashes(settledForward, resolvedSourceHash, resolvedSourceNoteId).map(
             hash => (/^(?:0x)?[0-9a-f]{64}$/i.test(hash) ? hash : sanitizedErrorCause({ message: hash }, process.env))
           );
-          const remainingRefundMs = testDeadline - Date.now();
           await walletB.triggerSync(true);
+          const remainingRefundMs = testDeadline - Date.now();
           if (remainingRefundMs > 0) {
             await walletB
               .claimAllNotes(Math.min(Math.max(1, Math.floor(remainingRefundMs / 2)), MAX_CLAIM_CALL_MS))
@@ -557,7 +554,11 @@ test('Guardian bridges USDCX to Arbitrum USDC and back via NEAR 1Click', async (
           );
         }
         if (settledForward?.status === 'FAILED') {
-          throw new Error(`NEAR forward quote failed (${settledForward.swapDetails.refundReason ?? 'no reason'})`);
+          const safeFailReason = sanitizedErrorCause(
+            { message: String(settledForward.swapDetails.refundReason ?? 'no reason') },
+            process.env
+          );
+          throw new Error(`NEAR forward quote failed (${safeFailReason})`);
         }
       }
     );

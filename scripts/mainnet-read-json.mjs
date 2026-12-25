@@ -99,6 +99,9 @@ export async function readMainnetJson(url, { fetchImpl = fetch, headers, label, 
       if (!(error instanceof TypeError || error?.name === 'AbortError' || error?.name === 'TimeoutError')) throw error;
       if (attempt === delays.length) throw new Error(`${label} transport failed`, { cause: error });
     }
+    if (response && !response.ok) {
+      await response.body?.cancel().catch(() => {});
+    }
     const minimumDelay = response?.ok || !response ? 0 : advertisedDelay(response);
     if (!Number.isFinite(minimumDelay) || minimumDelay > largestDelay || attempt === delays.length) {
       throw new Error(`${label} failed: HTTP ${response.status}`);

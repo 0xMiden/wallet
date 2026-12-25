@@ -81,7 +81,7 @@ export function sanitizedErrorCause(error, env = process.env) {
   } catch {
     return 'Unstringifiable error';
   }
-  const firstLine = sanitizeText(raw, secrets).split('\n')[0] ?? '';
+  const firstLine = sanitizeText(raw.slice(0, MAX_BYTES), secrets).split('\n')[0] ?? '';
   return firstLine
     .replace(/https?:\/\/\S+/gi, '[url]')
     .replace(/\?\S+/g, '?[query]')

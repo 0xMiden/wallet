@@ -145,7 +145,10 @@ test('Guardian bridges USDCX to Arbitrum USDC and back via Epoch', async ({ wall
 
     const guardianAddress = await walletB.getAccountAddress();
     const guardianHex = canonicalMainnetLoopFaucet(guardianAddress);
-    const configRes = await fetch(mainnetConfigSource(), { headers: { Accept: 'application/json' } });
+    const configRes = await fetch(mainnetConfigSource(), {
+      headers: { Accept: 'application/json' },
+      signal: AbortSignal.timeout(30_000)
+    });
     if (!configRes.ok) throw new Error(`Epoch wallet config unavailable (${configRes.status})`);
     const document = parseBridgeConfig(await configRes.json(), 'mainnet');
     const allocatorUrl = document?.['bridge-providers'].epoch?.allocatorUrl;
