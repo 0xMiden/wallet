@@ -10,6 +10,7 @@ const HELPER_AND_SPEC_FILES = [
   'playwright/e2e/helpers/mainnet-bridge-send.ts',
   'playwright/e2e/helpers/command-send.ts',
   'playwright/e2e/helpers/contact-network.ts',
+  'playwright/e2e/tests/mainnet/mainnet-nightly-swap.spec.ts',
   'playwright/e2e/tests/mainnet/mainnet-nightly-epoch.spec.ts',
   'playwright/e2e/tests/mainnet/mainnet-nightly-near.spec.ts'
 ];
@@ -51,17 +52,36 @@ function collectSourceFiles(dir: string, out: string[] = []): string[] {
   return out;
 }
 
+function extractTestIdsFromTestFile(content: string, out: Set<string>): void {
+  for (const match of content.matchAll(/getByTestId\(\s*['"]([^'"]+)['"]\s*\)/g)) {
+    if (match[1]) out.add(match[1]);
+  }
+  for (const match of content.matchAll(/getByTestId\([^)]*\?\s*['"]([^'"]+)['"]\s*:\s*['"]([^'"]+)['"]\s*\)/g)) {
+    if (match[1]) out.add(match[1]);
+    if (match[2]) out.add(match[2]);
+  }
+  for (const match of content.matchAll(/\[data-testid=['"]([^'"$]+)['"]\]/g)) {
+    if (match[1]) out.add(match[1]);
+  }
+}
+
+function extractDeclaredTestIds(corpus: string): Set<string> {
+  const declared = new Set<string>();
+  for (const match of corpus.matchAll(/(?:data-testid|dataTestId|testId)\s*[:=]\s*\{?\s*['"]([^'"]+)['"]/g)) {
+    if (match[1]) declared.add(match[1]);
+  }
+  return declared;
+}
+
 describe('mainnet UI helper data-testid selectors', () => {
   const srcFiles = collectSourceFiles(resolve(ROOT, 'src'));
   const srcCorpus = srcFiles.map(file => readFileSync(file, 'utf8')).join('\n');
+  const declaredTestIds = extractDeclaredTestIds(srcCorpus);
 
-  it('finds every static getByTestId selector used by the mainnet helpers and specs in src/', () => {
+  it('finds every static, ternary, and CSS data-testid selector used by mainnet helpers and specs in src/', () => {
     const testIds = new Set<string>();
     for (const relPath of HELPER_AND_SPEC_FILES) {
-      const content = readFileSync(resolve(ROOT, relPath), 'utf8');
-      for (const match of content.matchAll(/getByTestId\(\s*['"]([^'"]+)['"]\s*\)/g)) {
-        if (match[1]) testIds.add(match[1]);
-      }
+      extractTestIdsFromTestFile(readFileSync(resolve(ROOT, relPath), 'utf8'), testIds);
     }
     expect(testIds.size).toBeGreaterThan(20);
 
@@ -73,7 +93,7 @@ describe('mainnet UI helper data-testid selectors', () => {
         if (!ok) missing.push(`${id} (dynamic contract broken)`);
         continue;
       }
-      if (!srcCorpus.includes(id)) {
+      if (!declaredTestIds.has(id)) {
         missing.push(id);
       }
     }
@@ -81,7 +101,12 @@ describe('mainnet UI helper data-testid selectors', () => {
   });
 
   it('keeps dynamic testid prefixes used by mainnet helpers present in src/', () => {
-    const missing = DYNAMIC_TEMPLATE_PREFIXES.filter(prefix => !srcCorpus.includes(prefix));
+    const missing = DYNAMIC_TEMPLATE_PREFIXES.filter(prefix => {
+      const prefixPattern = new RegExp(
+        `['"]?(?:data-testid|dataTestId|testId)['"]?\\s*[:=]\\s*\\{?\\s*\`[^\`]*${prefix}`
+      );
+      return !prefixPattern.test(srcCorpus);
+    });
     for (const { file, snippet } of DYNAMIC_NETWORK_FIELD_CHECKS) {
       if (!readFileSync(resolve(ROOT, file), 'utf8').includes(snippet)) {
         missing.push(`${file}:${snippet}`);

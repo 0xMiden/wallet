@@ -140,7 +140,7 @@ describe('mainnet nightly workflow', () => {
     expect(stepTimeout('epoch-nightly')).toBeGreaterThan(30);
     expect(stepTimeout('near-nightly')).toBeGreaterThan(35);
     expect(stepTimeout('usdcx-round-trip')).toBeGreaterThan(45);
-    expect(stepTimeout('markets-build')).toBeGreaterThan(0);
+    expect(stepTimeout('markets-build')).toBeGreaterThanOrEqual(10);
     expect(stepTimeout('markets-preview')).toBeGreaterThan(4);
     expect(stepTimeout('perps-round-trip')).toBeGreaterThan(20);
     expect(stepTimeout('predictions-round-trip')).toBeGreaterThan(20);

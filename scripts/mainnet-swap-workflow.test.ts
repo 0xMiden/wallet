@@ -151,4 +151,32 @@ globalThis.fetch = async url => {
       rmSync(bin, { recursive: true, force: true });
     }
   });
+
+  it('uploads only safe summary and report artifact paths across all nightly jobs', () => {
+    const forbidden = /profile|trace|note[-.]file|process[-.]log|results\.json/i;
+    const uploads: { job: string; path: string }[] = [];
+    for (const [jobName, rawJob] of Object.entries(jobs)) {
+      const steps = object(rawJob).steps;
+      if (!Array.isArray(steps)) continue;
+      for (const step of steps.filter(record)) {
+        if (typeof step.uses === 'string' && step.uses.startsWith('actions/upload-artifact@')) {
+          const uploadPath = object(step.with).path;
+          if (typeof uploadPath !== 'string') throw new Error(`Upload artifact path missing in ${jobName}`);
+          for (const line of uploadPath
+            .split('\n')
+            .map(entry => entry.trim())
+            .filter(Boolean)) {
+            uploads.push({ job: jobName, path: line });
+          }
+        }
+      }
+    }
+    expect(uploads.length).toBeGreaterThanOrEqual(4);
+    for (const { path } of uploads) {
+      expect(path).not.toMatch(forbidden);
+      const isEncryptedVideo = path.endsWith('.mp4.cms');
+      const isSafeReport = /\.(json|md)$/.test(path);
+      expect(isEncryptedVideo || isSafeReport).toBe(true);
+    }
+  });
 });
