@@ -444,3 +444,61 @@ test('fails with HTTP status after exhausting retries on 5xx and immediately on 
   );
   assert.equal(calls404, 1);
 });
+
+test('retries transient body-read failures, fails fast on invalid JSON, and cancels terminal non-ok bodies', async () => {
+  let bodyCalls = 0;
+  const fixture = await start({
+    retryDelayMs: 0,
+    fetchImpl: async () => {
+      bodyCalls += 1;
+      if (bodyCalls === 1) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () => {
+            throw new TypeError('body stream reset');
+          },
+          body: { cancel: async () => {} }
+        };
+      }
+      return new Response(JSON.stringify(document('testnet', 19)));
+    }
+  });
+  assert.equal(bodyCalls, 2);
+  assert.equal((await (await fetch(`${fixture.url}/testnet.json`)).json()).version, 19);
+
+  let badJsonCalls = 0;
+  await assert.rejects(
+    createEligibilityFixture({
+      networks: ['testnet'],
+      retryDelayMs: 0,
+      fetchImpl: async () => {
+        badJsonCalls += 1;
+        return new Response('{not-json', { status: 200 });
+      }
+    }),
+    SyntaxError
+  );
+  assert.equal(badJsonCalls, 1);
+
+  for (const status of [404, 503]) {
+    let cancelled = 0;
+    await assert.rejects(
+      createEligibilityFixture({
+        networks: ['testnet'],
+        retryDelayMs: 0,
+        fetchImpl: async () => ({
+          ok: false,
+          status,
+          body: {
+            cancel: async () => {
+              cancelled += 1;
+            }
+          }
+        })
+      }),
+      new RegExp(`HTTP ${status}`)
+    );
+    assert.equal(cancelled, status === 404 ? 1 : 3, `HTTP ${status} must cancel response.body on every attempt`);
+  }
+});

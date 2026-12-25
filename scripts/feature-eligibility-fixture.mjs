@@ -152,22 +152,26 @@ export async function createEligibilityFixture({
   const readSource = async network => {
     const url = `${source.replace(/\/$/, '')}/${network}.json`;
     for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
-      let response;
+      let text;
+      let terminalError;
       try {
-        response = await fetchImpl(url, {
+        const response = await fetchImpl(url, {
           signal: AbortSignal.timeout(10_000)
         });
+        if (!response.ok) {
+          await response.body?.cancel?.().catch(() => {});
+          const retryable = response.status === 429 || response.status >= 500;
+          if (!retryable || attempt === maxAttempts) {
+            terminalError = new Error(`fixture policy source failed for ${network} (HTTP ${response.status})`);
+          }
+        } else {
+          text = await response.text();
+        }
       } catch (error) {
         if (attempt === maxAttempts) throw error;
-        if (retryDelayMs > 0) await new Promise(resolve => setTimeout(resolve, retryDelayMs));
-        continue;
       }
-      if (response.ok) return prepare(await response.json(), network);
-      const retryable = response.status === 429 || response.status >= 500;
-      if (!retryable || attempt === maxAttempts) {
-        throw new Error(`fixture policy source failed for ${network} (HTTP ${response.status})`);
-      }
-      void response.body?.cancel?.().catch(() => {});
+      if (terminalError) throw terminalError;
+      if (text !== undefined) return prepare(JSON.parse(text), network);
       if (retryDelayMs > 0) await new Promise(resolve => setTimeout(resolve, retryDelayMs));
     }
   };
