@@ -1,3 +1,5 @@
+import { erc20Abi, getAddress, type Account, type Address, type Chain, type Hash } from 'viem';
+
 import { parseMainnetEpochCheckpoint, type MainnetEpochCheckpoint } from './mainnet-epoch-checkpoint';
 import { planOneClickRoundTrip, tokenValueUsdMicro, type OneClickRoundTripPlan } from './mainnet-one-click-plan';
 import { parseEpochTokenOutBaseUnits } from '../../../src/lib/epoch/quote-output';
@@ -184,4 +186,204 @@ export function validateEpochForwardWalletQuote(
     throw new Error(`Epoch wallet review quote ${exactReviewedOut} fell below capped preflight quote ${forwardMinOut}`);
   }
   return exactReviewedOut;
+}
+
+const DEFAULT_HEALTH_TIMEOUT_MS = 30_000;
+const DEFAULT_ALLOWANCE_CONFIRMATIONS = 4;
+const DEFAULT_ALLOWANCE_STABLE_READS = 3;
+const DEFAULT_ALLOWANCE_POLL_INTERVAL_MS = 1_000;
+const DEFAULT_ALLOWANCE_RECEIPT_TIMEOUT_MS = 180_000;
+const DEFAULT_ALLOWANCE_SETTLE_TIMEOUT_MS = 60_000;
+
+export async function resolveEpochCompactAddress(
+  allocatorUrl: string,
+  chainId: number,
+  fetchImpl: typeof fetch = fetch
+): Promise<Address> {
+  const url = `${allocatorUrl.replace(/\/+$/, '')}/health`;
+  const response = await fetchImpl(url, {
+    headers: { Accept: 'application/json' },
+    signal: AbortSignal.timeout(DEFAULT_HEALTH_TIMEOUT_MS)
+  });
+  if (!response.ok) {
+    await response.body?.cancel().catch(() => undefined);
+    throw new Error(`Epoch /health request failed with HTTP ${response.status}`);
+  }
+  let health: unknown;
+  try {
+    health = await response.json();
+  } catch {
+    throw new Error('Epoch /health returned invalid JSON');
+  }
+  const status = readField(health, 'status');
+  if (status !== 'healthy') {
+    throw new Error(`Epoch /health reported unhealthy status: ${String(status ?? '')}`);
+  }
+  const compactAddresses = readField(health, 'compactAddresses');
+  const chainKey = String(chainId);
+  const rawAddress =
+    isPlainObject(compactAddresses) && Object.hasOwn(compactAddresses, chainKey)
+      ? readField(compactAddresses, chainKey)
+      : undefined;
+  if (typeof rawAddress !== 'string' || rawAddress.trim() === '') {
+    throw new Error(`Epoch /health missing compactAddresses[${chainId}]`);
+  }
+  try {
+    return getAddress(rawAddress);
+  } catch {
+    throw new Error(`Epoch /health returned invalid Compact address for chain ${chainId}: ${rawAddress}`);
+  }
+}
+
+export interface Erc20AllowancePublicClient {
+  readContract: (params: {
+    address: Address;
+    abi: typeof erc20Abi;
+    functionName: 'allowance';
+    args: readonly [Address, Address];
+  }) => Promise<bigint>;
+  waitForTransactionReceipt: (params: {
+    hash: Hash;
+    confirmations: number;
+    timeout: number;
+  }) => Promise<{ status: 'success' | 'reverted' }>;
+}
+
+export interface Erc20AllowanceWalletClient {
+  writeContract: (params: {
+    address: Address;
+    abi: typeof erc20Abi;
+    functionName: 'approve';
+    args: readonly [Address, bigint];
+    account: Account;
+    chain: Chain;
+  }) => Promise<Hash>;
+}
+
+export interface EnsureErc20AllowanceSettledParams {
+  publicClient: Erc20AllowancePublicClient;
+  walletClient: Erc20AllowanceWalletClient;
+  account: Account;
+  chain: Chain;
+  token: Address;
+  spender: Address;
+  requiredAmount: bigint;
+  confirmations?: number;
+  stableReads?: number;
+  pollIntervalMs?: number;
+  receiptTimeoutMs?: number;
+  settleTimeoutMs?: number;
+  sleep?: (ms: number) => Promise<void>;
+  now?: () => number;
+}
+
+export type EnsureErc20AllowanceSettledResult =
+  | { approved: false; allowance: bigint }
+  | { approved: true; txHash: Hash; allowance: bigint };
+
+const defaultSleep = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
+
+export async function ensureErc20AllowanceSettled(
+  params: EnsureErc20AllowanceSettledParams
+): Promise<EnsureErc20AllowanceSettledResult> {
+  const {
+    publicClient,
+    walletClient,
+    account,
+    chain,
+    token,
+    spender,
+    requiredAmount,
+    confirmations = DEFAULT_ALLOWANCE_CONFIRMATIONS,
+    stableReads = DEFAULT_ALLOWANCE_STABLE_READS,
+    pollIntervalMs = DEFAULT_ALLOWANCE_POLL_INTERVAL_MS,
+    receiptTimeoutMs = DEFAULT_ALLOWANCE_RECEIPT_TIMEOUT_MS,
+    settleTimeoutMs = DEFAULT_ALLOWANCE_SETTLE_TIMEOUT_MS,
+    sleep = defaultSleep,
+    now = Date.now
+  } = params;
+
+  if (requiredAmount <= 0n) {
+    throw new Error(`requiredAmount must be positive, got ${requiredAmount}`);
+  }
+  if (!Number.isInteger(confirmations) || confirmations < 1) {
+    throw new Error(`confirmations must be a positive integer, got ${confirmations}`);
+  }
+  if (!Number.isInteger(stableReads) || stableReads < 1) {
+    throw new Error(`stableReads must be a positive integer, got ${stableReads}`);
+  }
+  if (!Number.isFinite(pollIntervalMs) || pollIntervalMs < 0) {
+    throw new Error(`pollIntervalMs must be a non-negative finite number, got ${pollIntervalMs}`);
+  }
+  if (!Number.isFinite(receiptTimeoutMs) || receiptTimeoutMs <= 0) {
+    throw new Error(`receiptTimeoutMs must be a positive finite number, got ${receiptTimeoutMs}`);
+  }
+  if (!Number.isFinite(settleTimeoutMs) || settleTimeoutMs < 0) {
+    throw new Error(`settleTimeoutMs must be a non-negative finite number, got ${settleTimeoutMs}`);
+  }
+
+  const readAllowance = () =>
+    publicClient.readContract({
+      address: token,
+      abi: erc20Abi,
+      functionName: 'allowance',
+      args: [account.address, spender]
+    });
+
+  const initialAllowance = await readAllowance();
+  if (initialAllowance >= requiredAmount) {
+    return { approved: false, allowance: initialAllowance };
+  }
+
+  const hash = await walletClient.writeContract({
+    address: token,
+    abi: erc20Abi,
+    functionName: 'approve',
+    args: [spender, requiredAmount],
+    account,
+    chain
+  });
+
+  const receipt = await publicClient.waitForTransactionReceipt({
+    hash,
+    confirmations,
+    timeout: receiptTimeoutMs
+  });
+  if (receipt.status !== 'success') {
+    throw new Error(`ERC20 approve transaction ${hash} did not succeed (status=${receipt.status})`);
+  }
+
+  const deadline = now() + settleTimeoutMs;
+  let streak = 0;
+  let lastAllowance = 0n;
+  let lastError: unknown;
+  while (true) {
+    try {
+      const allowance = await readAllowance();
+      lastAllowance = allowance;
+      lastError = undefined;
+      if (allowance >= requiredAmount) {
+        streak += 1;
+        if (streak >= stableReads) {
+          return { approved: true, txHash: hash, allowance: lastAllowance };
+        }
+      } else {
+        streak = 0;
+      }
+    } catch (error) {
+      lastError = error;
+      streak = 0;
+    }
+    const remainingMs = deadline - now();
+    if (remainingMs <= 0) {
+      const detail =
+        lastError !== undefined
+          ? `last error: ${lastError instanceof Error ? lastError.message : String(lastError)}`
+          : `last allowance: ${lastAllowance}`;
+      throw new Error(
+        `ERC20 allowance for ${token} spender ${spender} did not settle to >= ${requiredAmount} within ${settleTimeoutMs}ms (${detail})`
+      );
+    }
+    await sleep(Math.min(pollIntervalMs, remainingMs));
+  }
 }

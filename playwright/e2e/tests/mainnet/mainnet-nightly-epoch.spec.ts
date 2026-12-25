@@ -30,7 +30,12 @@ import { reviewQueryParam, waitForReviewSubmitEnabled } from '../../helpers/brid
 import { isOwnTransactionRow, readTransactionRows, TxStatus, waitForTransactionRow } from '../../helpers/history';
 import { mainnetRpc } from '../../helpers/mainnet-bridge-sources';
 import { epochReadOnlyProvider } from '../../helpers/mainnet-epoch-provider';
-import { validateEpochForwardWalletQuote, type EpochForwardQuoteExchange } from '../../helpers/mainnet-epoch-ui';
+import {
+  ensureErc20AllowanceSettled,
+  resolveEpochCompactAddress,
+  validateEpochForwardWalletQuote,
+  type EpochForwardQuoteExchange
+} from '../../helpers/mainnet-epoch-ui';
 import { extractForwardErc20Received } from '../../helpers/mainnet-erc20-receipt';
 import { MAINNET_LOOP_LOSS_CAP, realizedMainnetLoopLoss } from '../../helpers/mainnet-loop-budget';
 import { canonicalMainnetLoopFaucet } from '../../helpers/mainnet-loop-config';
@@ -490,7 +495,11 @@ test('Guardian bridges USDCX to Arbitrum USDC and back via Epoch', async ({ wall
     );
     forwardFillHash = localForwardFillHash;
 
-    const forwardReceipt = await publicClient.waitForTransactionReceipt({ hash: forwardFillHash!, timeout: 180_000 });
+    const forwardReceipt = await publicClient.waitForTransactionReceipt({
+      hash: forwardFillHash!,
+      confirmations: 3,
+      timeout: 180_000
+    });
     const receivedUsdc = extractForwardErc20Received(forwardReceipt, forwardFillHash!, arbUsdc, evmAccount.address);
     expect(receivedUsdc, 'Epoch Arbitrum USDC received below reviewed minimum').toBeGreaterThanOrEqual(
       reviewedForwardFloor
@@ -507,6 +516,22 @@ test('Guardian bridges USDCX to Arbitrum USDC and back via Epoch', async ({ wall
 
     // Reverse leg: external Arbitrum -> Miden counterparty execution via EpochIntentSDK + viem directly.
     const reverseTiming = nightlyDuration();
+    await observedStage(
+      observeReverse,
+      { key: 'approval', origin: 'sdk_read', errorCode: 'execution_failed' },
+      async () => {
+        const compactAddress = await resolveEpochCompactAddress(allocatorUrl, ARBITRUM_CHAIN_ID);
+        await ensureErc20AllowanceSettled({
+          publicClient,
+          walletClient,
+          account: evmAccount,
+          chain: arbitrum,
+          token: arbUsdc,
+          spender: compactAddress,
+          requiredAmount: receivedUsdc
+        });
+      }
+    );
     const sdkMod = loadCounterpartySdk();
     const sdk = new sdkMod.EpochIntentSDK({ apiBaseUrl: allocatorUrl, walletClient });
     const baseReverseTask = (minTokenOut: string) =>
