@@ -226,6 +226,8 @@ export interface BridgeConfig {
     encryptedBackup?: boolean;
     /** The deposit-address relay; only there when the document sets it, absent means off, and `relay` exists exactly when true. */
     relayDeposit?: boolean;
+    /** The private USDCx bridge-out; absent means off, and `privateBridge` exists exactly when true. */
+    privateBridge?: boolean;
     openFullscreen?: boolean;
     /** Hyperliquid Perps trading enable switch; Close-Only Safe Mode ignores when `perps` endpoints exist. */
     perps?: boolean;
@@ -285,6 +287,11 @@ export interface BridgeConfig {
    * `selectRelayConfig` / `getRelayConfig` (`values.ts`).
    */
   relay?: RelayConfig;
+  /**
+   * The private USDCx bridge-out. Present exactly when `features.privateBridge` is true. Read it through
+   * `selectPrivateBridgeConfig` / `getPrivateBridgeConfig` (`values.ts`).
+   */
+  privateBridge?: PrivateBridgeConfig;
   /**
    * The Deposit UI that the wallet shows, and whether the user can change it. Only there when the document sets the
    * section. Read it through `selectDepositModeConfig` / `getDepositModeConfig` (`values.ts`), which give
@@ -390,6 +397,28 @@ export const DEFAULT_DEPOSIT_MODE_CONFIG: DepositModeConfig = Object.freeze({
 export interface BackupConfig {
   /** The service's base URL: absolute `https:`, without credentials, query, fragment or trailing slash. */
   baseUrl: string;
+}
+
+/** The longest wait of a private bridge-out, in hours. The release service refuses a later time. */
+export const MAX_PRIVATE_BRIDGE_HOURS = 72;
+
+/** The senders of private notes in the last `hours` hours, the user included. */
+export interface PrivateBridgeCrowdPoint {
+  hours: number;
+  /** On a typical day. */
+  typical: number;
+  /** On a quiet day. Never more than `typical`. */
+  quiet: number;
+}
+
+/** The private USDCx bridge-out (`services/private-bridge`). */
+export interface PrivateBridgeConfig {
+  /** The base URL of the release service, with the rule of `BackupConfig.baseUrl`. */
+  baseUrl: string;
+  /** The keyless Miden account that makes the burn: lowercase hex. */
+  passthroughId: string;
+  /** Two or more points with ascending `hours`. The counts do not decrease. */
+  crowd: PrivateBridgeCrowdPoint[];
 }
 
 /** A 32-byte hash, lowercase. */
@@ -816,6 +845,34 @@ function readRelay(value: ConfigValue, enabled: boolean): RelayConfig | undefine
   if (value === undefined) return enabled ? invalid() : undefined;
   if (!enabled) return invalid();
   return parseRelayFields(value);
+}
+
+// `previous` is the point before this one: the hours go up, and no count goes down.
+function crowdPoint(value: ConfigValue, previous: PrivateBridgeCrowdPoint | undefined): PrivateBridgeCrowdPoint {
+  const { hours, typical, quiet } = record(value);
+  if (
+    !isSafeIntegerInRange(hours, (previous?.hours ?? 0) + 1, MAX_PRIVATE_BRIDGE_HOURS) ||
+    !isSafeIntegerInRange(typical, previous?.typical ?? 0, Number.MAX_SAFE_INTEGER) ||
+    !isSafeIntegerInRange(quiet, previous?.quiet ?? 0, typical)
+  ) {
+    return invalid();
+  }
+  return { hours, typical, quiet };
+}
+
+/**
+ * The private bridge-out (`services/private-bridge`): the section exists exactly while `features.privateBridge` is
+ * on. Unknown keys are ignored, as in the other sections. A bad section rejects the document.
+ */
+function readPrivateBridge(value: ConfigValue, enabled: boolean): PrivateBridgeConfig | undefined {
+  if (value === undefined) return enabled ? invalid() : undefined;
+  if (!enabled) return invalid();
+  const input = record(value);
+  if (!Array.isArray(input.crowd) || input.crowd.length < 2) return invalid();
+  const crowd: PrivateBridgeCrowdPoint[] = [];
+  // The hours are different integers from 1 to 72, so the list cannot be longer than 72 points.
+  for (const point of input.crowd) crowd.push(crowdPoint(point, crowd[crowd.length - 1]));
+  return { baseUrl: backupBaseUrl(input.baseUrl), passthroughId: midenAccountId(input.passthroughId), crowd };
 }
 
 function readPerpsPlatforms(value: unknown): Record<PerpsPlatform, boolean> {
@@ -1382,6 +1439,7 @@ function readConfig(
   const arcade = readArcade(body.arcade, featureSwitch(features, 'arcadeGcPurchase'));
   const backup = readBackup(body.backup, featureSwitch(features, 'encryptedBackup'));
   const relay = readRelay(body.relay, featureSwitch(features, 'relayDeposit'));
+  const privateBridge = readPrivateBridge(body.privateBridge, featureSwitch(features, 'privateBridge'));
   const deposit = readDeposit(body.deposit);
   const perpsEnabled = featureSwitch(features, 'perps');
   const perps = readPerps(body.perps, perpsEnabled, network, allowLocalHttp, allowOneClickLocalE2E);
@@ -1434,6 +1492,7 @@ function readConfig(
           'arcadeGcPurchase',
           'encryptedBackup',
           'relayDeposit',
+          'privateBridge',
           'openFullscreen',
           'perps',
           'predictions',
@@ -1454,6 +1513,7 @@ function readConfig(
     ...(arcade === undefined ? {} : { arcade }),
     ...(backup === undefined ? {} : { backup }),
     ...(relay === undefined ? {} : { relay }),
+    ...(privateBridge === undefined ? {} : { privateBridge }),
     ...(deposit === undefined ? {} : { deposit }),
     ...(perps === undefined ? {} : { perps }),
     ...(predictions === undefined ? {} : { predictions }),
