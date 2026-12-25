@@ -74,7 +74,8 @@ describe('getActiveStepIndex', () => {
     // Offline rotation: hot+cold sign locally, so this replaces
     // `signing-proposal` on that path and owns the same step.
     ['signing-locally', 0],
-    ['sending', 1],
+    // Stamped at pickup, before the proposal: in the proof step it ticked the approval and then took the tick back (#2509).
+    ['sending', 0],
     ['executing', 1],
     ['proving', 1],
     ['submitting', 2],

@@ -30,6 +30,8 @@ export const durations = {
   shimmer: 1.2,
   /** One breath of a looping pulse — an unread indicator asking to be looked at (`presets.pulse`) */
   pulse: 2.4,
+  /** One loop of the bread that waits with a queued transaction (`playBreadWait`) */
+  breadWait: 3.6,
   /** Seconds a slow decorative drift takes to move one tile along (the Finance hero's tile band, run on the Web Animations API) */
   driftPerTile: 3
 } as const;
