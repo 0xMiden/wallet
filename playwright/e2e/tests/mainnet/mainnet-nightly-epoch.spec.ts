@@ -32,7 +32,6 @@ import { mainnetRpc } from '../../helpers/mainnet-bridge-sources';
 import { epochReadOnlyProvider } from '../../helpers/mainnet-epoch-provider';
 import {
   ensureErc20AllowanceSettled,
-  resolveEpochCompactAddress,
   validateEpochForwardWalletQuote,
   type EpochForwardQuoteExchange
 } from '../../helpers/mainnet-epoch-ui';
@@ -516,22 +515,6 @@ test('Guardian bridges USDCX to Arbitrum USDC and back via Epoch', async ({ wall
 
     // Reverse leg: external Arbitrum -> Miden counterparty execution via EpochIntentSDK + viem directly.
     const reverseTiming = nightlyDuration();
-    await observedStage(
-      observeReverse,
-      { key: 'approval', origin: 'sdk_read', errorCode: 'execution_failed' },
-      async () => {
-        const compactAddress = await resolveEpochCompactAddress(allocatorUrl, ARBITRUM_CHAIN_ID);
-        await ensureErc20AllowanceSettled({
-          publicClient,
-          walletClient,
-          account: evmAccount,
-          chain: arbitrum,
-          token: arbUsdc,
-          spender: compactAddress,
-          requiredAmount: receivedUsdc
-        });
-      }
-    );
     const sdkMod = loadCounterpartySdk();
     const sdk = new sdkMod.EpochIntentSDK({ apiBaseUrl: allocatorUrl, walletClient });
     const baseReverseTask = (minTokenOut: string) =>
@@ -593,6 +576,25 @@ test('Guardian bridges USDCX to Arbitrum USDC and back via Epoch', async ({ wall
         `Epoch round-trip worst-case loss $${formatUnits(reverseWorstCaseLoss, 6)} exceeds $${formatUnits(MAINNET_LOOP_LOSS_CAP, 6)}`
       );
     }
+
+    // Approve only after quote and loss-cap guards pass. Settling here reduces stale-RPC races
+    // before solveIntent, though epoch-intents-sdk@2.3.0 still does one unpinned allowance read.
+    await observedStage(
+      observeReverse,
+      { key: 'approval', origin: 'sdk_read', errorCode: 'execution_failed' },
+      async () => {
+        const compactAddress = await readOnly.sdk.resolveCompactAddress(readOnly.config, ARBITRUM_CHAIN_ID);
+        await ensureErc20AllowanceSettled({
+          publicClient,
+          walletClient,
+          account: evmAccount,
+          chain: arbitrum,
+          token: arbUsdc,
+          spender: compactAddress,
+          requiredAmount: receivedUsdc
+        });
+      }
+    );
 
     const solveResult = await observedStage(
       observeReverse,

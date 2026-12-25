@@ -6,7 +6,6 @@ import { epochCheckpointFixture, epochForwardRequestAuthorityFixture } from './h
 import {
   ensureErc20AllowanceSettled,
   planEpochRoundTrip,
-  resolveEpochCompactAddress,
   validateEpochForwardWalletQuote
 } from '../playwright/e2e/helpers/mainnet-epoch-ui';
 
@@ -221,136 +220,64 @@ describe('validateEpochForwardWalletQuote', () => {
   });
 });
 
-describe('resolveEpochCompactAddress', () => {
-  const lowerCompact = '0x00000000000000171ede64904551eedf3c6c9788';
-  const checksumCompact = getAddress(lowerCompact);
-
-  const makeResponse = (status: number, body: unknown, cancel = jest.fn().mockResolvedValue(undefined)) =>
-    ({
-      ok: status >= 200 && status < 300,
-      status,
-      body: { cancel },
-      json: jest.fn().mockResolvedValue(body)
-    }) as unknown as Response;
-
-  it('strips trailing slashes and returns the checksummed Compact address for the chain', async () => {
-    const fetchImpl = jest.fn().mockResolvedValue(
-      makeResponse(200, {
-        status: 'healthy',
-        compactAddresses: { 42161: lowerCompact }
-      })
-    ) as unknown as typeof fetch;
-
-    await expect(resolveEpochCompactAddress('https://allocator.example///', 42161, fetchImpl)).resolves.toBe(
-      checksumCompact
-    );
-    expect(fetchImpl).toHaveBeenCalledWith(
-      'https://allocator.example/health',
-      expect.objectContaining({ headers: { Accept: 'application/json' } })
-    );
-  });
-
-  it('cancels the response body and throws with HTTP status on non-ok responses', async () => {
-    const cancel = jest.fn().mockResolvedValue(undefined);
-    const fetchImpl = jest.fn().mockResolvedValue(makeResponse(503, {}, cancel)) as unknown as typeof fetch;
-
-    await expect(resolveEpochCompactAddress('https://allocator.example', 42161, fetchImpl)).rejects.toThrow(/503/);
-    expect(cancel).toHaveBeenCalledTimes(1);
-  });
-
-  it('rejects unhealthy status, missing chain entry, invalid address, and invalid JSON', async () => {
-    const unhealthy = jest
-      .fn()
-      .mockResolvedValue(
-        makeResponse(200, { status: 'degraded', compactAddresses: { 42161: lowerCompact } })
-      ) as unknown as typeof fetch;
-    await expect(resolveEpochCompactAddress('https://allocator.example', 42161, unhealthy)).rejects.toThrow(
-      /unhealthy/
-    );
-
-    const missing = jest
-      .fn()
-      .mockResolvedValue(
-        makeResponse(200, { status: 'healthy', compactAddresses: { 1: lowerCompact } })
-      ) as unknown as typeof fetch;
-    await expect(resolveEpochCompactAddress('https://allocator.example', 42161, missing)).rejects.toThrow(
-      /compactAddresses\[42161\]/
-    );
-
-    const invalid = jest
-      .fn()
-      .mockResolvedValue(
-        makeResponse(200, { status: 'healthy', compactAddresses: { 42161: 'not-an-address' } })
-      ) as unknown as typeof fetch;
-    await expect(resolveEpochCompactAddress('https://allocator.example', 42161, invalid)).rejects.toThrow(
-      /invalid Compact address/
-    );
-
-    const badJson = jest.fn().mockResolvedValue({
-      ok: true,
-      status: 200,
-      json: jest.fn().mockRejectedValue(new SyntaxError('Unexpected token'))
-    } as unknown as Response) as unknown as typeof fetch;
-    await expect(resolveEpochCompactAddress('https://allocator.example', 42161, badJson)).rejects.toThrow(
-      /invalid JSON/
-    );
-  });
-});
-
 describe('ensureErc20AllowanceSettled', () => {
   const account = { address: getAddress('0x1111111111111111111111111111111111111111') } as Account;
   const token = getAddress('0xaf88d065e77c8cc2239327c5edb3a432268e5831') as Address;
   const spender = getAddress('0x00000000000000171ede64904551eedf3c6c9788') as Address;
   const txHash = `0x${'ab'.repeat(32)}` as Hash;
 
-  it('rejects non-positive requiredAmount and invalid confirmations or stableReads', async () => {
+  beforeEach(() => {
+    jest.useFakeTimers();
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  it('rejects non-positive requiredAmount without reading or writing on-chain', async () => {
     const publicClient = { readContract: jest.fn(), waitForTransactionReceipt: jest.fn() };
     const walletClient = { writeContract: jest.fn() };
     const base = { publicClient, walletClient, account, chain: arbitrum, token, spender };
 
     await expect(ensureErc20AllowanceSettled({ ...base, requiredAmount: 0n })).rejects.toThrow(/requiredAmount/);
     await expect(ensureErc20AllowanceSettled({ ...base, requiredAmount: -1n })).rejects.toThrow(/requiredAmount/);
-    await expect(ensureErc20AllowanceSettled({ ...base, requiredAmount: 100n, confirmations: 0 })).rejects.toThrow(
-      /confirmations/
-    );
-    await expect(ensureErc20AllowanceSettled({ ...base, requiredAmount: 100n, stableReads: 0 })).rejects.toThrow(
-      /stableReads/
-    );
     expect(publicClient.readContract).not.toHaveBeenCalled();
     expect(walletClient.writeContract).not.toHaveBeenCalled();
   });
 
-  it('skips approve when initial allowance already covers requiredAmount', async () => {
+  it('skips approve only after three consecutive reads cover requiredAmount', async () => {
     const publicClient = {
-      readContract: jest.fn().mockResolvedValue(1_000_000n),
+      readContract: jest
+        .fn()
+        .mockResolvedValueOnce(999_716n)
+        .mockResolvedValueOnce(999_716n)
+        .mockResolvedValueOnce(1_000_000n),
       waitForTransactionReceipt: jest.fn()
     };
     const walletClient = { writeContract: jest.fn() };
 
-    await expect(
-      ensureErc20AllowanceSettled({
-        publicClient,
-        walletClient,
-        account,
-        chain: arbitrum,
-        token,
-        spender,
-        requiredAmount: 999_716n
-      })
-    ).resolves.toEqual({ approved: false, allowance: 1_000_000n });
+    const settled = ensureErc20AllowanceSettled({
+      publicClient,
+      walletClient,
+      account,
+      chain: arbitrum,
+      token,
+      spender,
+      requiredAmount: 999_716n
+    });
+    await jest.advanceTimersByTimeAsync(2_000);
+    await expect(settled).resolves.toBeUndefined();
 
+    expect(publicClient.readContract).toHaveBeenCalledTimes(3);
     expect(walletClient.writeContract).not.toHaveBeenCalled();
     expect(publicClient.waitForTransactionReceipt).not.toHaveBeenCalled();
   });
 
-  it('approves, waits for confirmations, resets streak on stale reads and transient errors, and converges', async () => {
-    let clock = 0;
-    const sleep = jest.fn(async (ms: number) => {
-      clock += ms;
-    });
+  it('does not short-circuit on a stale-high initial read and resets streak on stale reads and transient errors', async () => {
     const publicClient = {
       readContract: jest
         .fn()
+        .mockResolvedValueOnce(999_716n)
         .mockResolvedValueOnce(0n)
         .mockResolvedValueOnce(999_716n)
         .mockResolvedValueOnce(0n)
@@ -363,24 +290,17 @@ describe('ensureErc20AllowanceSettled', () => {
     };
     const walletClient = { writeContract: jest.fn().mockResolvedValue(txHash) };
 
-    await expect(
-      ensureErc20AllowanceSettled({
-        publicClient,
-        walletClient,
-        account,
-        chain: arbitrum,
-        token,
-        spender,
-        requiredAmount: 999_716n,
-        confirmations: 4,
-        stableReads: 3,
-        pollIntervalMs: 1_000,
-        receiptTimeoutMs: 180_000,
-        settleTimeoutMs: 60_000,
-        sleep,
-        now: () => clock
-      })
-    ).resolves.toEqual({ approved: true, txHash, allowance: 999_716n });
+    const settled = ensureErc20AllowanceSettled({
+      publicClient,
+      walletClient,
+      account,
+      chain: arbitrum,
+      token,
+      spender,
+      requiredAmount: 999_716n
+    });
+    await jest.advanceTimersByTimeAsync(7_000);
+    await expect(settled).resolves.toBeUndefined();
 
     expect(walletClient.writeContract).toHaveBeenCalledWith({
       address: token,
@@ -395,8 +315,7 @@ describe('ensureErc20AllowanceSettled', () => {
       confirmations: 4,
       timeout: 180_000
     });
-    expect(publicClient.readContract).toHaveBeenCalledTimes(8);
-    expect(sleep).toHaveBeenCalledTimes(6);
+    expect(publicClient.readContract).toHaveBeenCalledTimes(9);
   });
 
   it('throws when the approve transaction receipt is reverted', async () => {
@@ -419,33 +338,47 @@ describe('ensureErc20AllowanceSettled', () => {
     ).rejects.toThrow(/reverted/);
   });
 
-  it('throws when settleTimeoutMs expires before reaching stableReads', async () => {
-    let clock = 0;
-    const sleep = jest.fn(async (ms: number) => {
-      clock += ms;
-    });
+  it('throws with last allowance when the settle deadline expires on stale reads', async () => {
     const publicClient = {
-      readContract: jest.fn().mockResolvedValueOnce(0n).mockResolvedValue(0n),
+      readContract: jest.fn().mockResolvedValueOnce(0n).mockResolvedValue(5n),
       waitForTransactionReceipt: jest.fn().mockResolvedValue({ status: 'success' })
     };
     const walletClient = { writeContract: jest.fn().mockResolvedValue(txHash) };
 
-    await expect(
-      ensureErc20AllowanceSettled({
-        publicClient,
-        walletClient,
-        account,
-        chain: arbitrum,
-        token,
-        spender,
-        requiredAmount: 999_716n,
-        stableReads: 3,
-        pollIntervalMs: 1_000,
-        settleTimeoutMs: 2_500,
-        sleep,
-        now: () => clock
-      })
-    ).rejects.toThrow(/did not settle/);
-    expect(clock).toBe(2_500);
+    const settled = ensureErc20AllowanceSettled({
+      publicClient,
+      walletClient,
+      account,
+      chain: arbitrum,
+      token,
+      spender,
+      requiredAmount: 999_716n
+    }).catch((error: unknown) => error);
+    await jest.advanceTimersByTimeAsync(60_000);
+    await expect(settled).resolves.toMatchObject({
+      message: expect.stringMatching(/did not settle.*last allowance: 5/)
+    });
+  });
+
+  it('throws with last error when the settle deadline expires on RPC errors', async () => {
+    const publicClient = {
+      readContract: jest.fn().mockResolvedValueOnce(0n).mockRejectedValue(new Error('429 rate limited')),
+      waitForTransactionReceipt: jest.fn().mockResolvedValue({ status: 'success' })
+    };
+    const walletClient = { writeContract: jest.fn().mockResolvedValue(txHash) };
+
+    const settled = ensureErc20AllowanceSettled({
+      publicClient,
+      walletClient,
+      account,
+      chain: arbitrum,
+      token,
+      spender,
+      requiredAmount: 999_716n
+    }).catch((error: unknown) => error);
+    await jest.advanceTimersByTimeAsync(60_000);
+    await expect(settled).resolves.toMatchObject({
+      message: expect.stringMatching(/did not settle.*last error: 429 rate limited/)
+    });
   });
 });
