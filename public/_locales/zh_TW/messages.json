@@ -15312,8 +15312,8 @@
     }
   },
   "redPacketsProgressWithReclaimed": {
-    "message": "$claimed$ of $total$ claimed, $reclaimed$ reclaimed",
-    "englishSource": "(untranslated)",
+    "message": "$claimed$ 已申領的 $total$ 總額，$reclaimed$ 已收回的",
+    "englishSource": "$claimed$ of $total$ claimed, $reclaimed$ reclaimed",
     "placeholders": {
       "claimed": {
         "content": "$1"

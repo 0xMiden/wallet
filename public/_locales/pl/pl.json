@@ -3242,6 +3242,7 @@
   "redPacketsOpenGiftButton": "Otwórz Czerwoną Kopertę",
   "redPacketsPasteLinkLabel": "Link do Czerwonej Koperty",
   "redPacketsProgressSummary": "Odebrano $claimed$ z $total$",
+  "redPacketsProgressWithReclaimed": "$claimed$ z $total$ zgłoszonego, $reclaimed$ odzyskanego",
   "redPacketsQrHint": "Zeskanuj w Bread lub dowolnym aparatem, aby odebrać",
   "redPacketsReclaimButton": "Odzyskaj nieodebrane",
   "redPacketsReclaimFailed": "Nie udało się odzyskać nieodebranych notes",

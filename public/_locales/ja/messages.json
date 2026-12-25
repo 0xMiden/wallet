@@ -15312,8 +15312,8 @@
     }
   },
   "redPacketsProgressWithReclaimed": {
-    "message": "$claimed$ of $total$ claimed, $reclaimed$ reclaimed",
-    "englishSource": "(untranslated)",
+    "message": "$claimed$の$total$が請求済み、$reclaimed$が回収済み",
+    "englishSource": "$claimed$ of $total$ claimed, $reclaimed$ reclaimed",
     "placeholders": {
       "claimed": {
         "content": "$1"

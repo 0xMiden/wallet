@@ -3247,6 +3247,7 @@
   "redPacketsOpenGiftButton": "레드 패킷 열기",
   "redPacketsPasteLinkLabel": "레드 패킷 링크",
   "redPacketsProgressSummary": "총 $total$개 중 $claimed$개 수령됨",
+  "redPacketsProgressWithReclaimed": "$claimed$의 $total$이 청구되었으며, $reclaimed$이 회수되었습니다.",
   "redPacketsQrHint": "Bread 또는 카메라로 스캔하여 받기",
   "redPacketsReclaimButton": "미수령 회수",
   "redPacketsReclaimFailed": "미수령 notes 회수에 실패했습니다",

@@ -15317,8 +15317,8 @@
     }
   },
   "redPacketsProgressWithReclaimed": {
-    "message": "$claimed$ of $total$ claimed, $reclaimed$ reclaimed",
-    "englishSource": "(untranslated)",
+    "message": "$claimed$ sur $total$ réclamé, $reclaimed$ récupéré",
+    "englishSource": "$claimed$ of $total$ claimed, $reclaimed$ reclaimed",
     "placeholders": {
       "claimed": {
         "content": "$1"
