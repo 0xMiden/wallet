@@ -17,6 +17,9 @@ const DEFINITIONS = [
   ['near-forward', 'forward', 'near', '1click-loop', 21],
   ['near-reverse', 'reverse', 'near', '1click-loop', 21],
   ['native-round-trip', 'round_trip', 'native', 'round-trip'],
+  ['swap-nightly', 'round_trip', 'solver', 'nightly-swap', 30],
+  ['epoch-nightly', 'round_trip', 'epoch', 'nightly-epoch', 30],
+  ['near-nightly', 'round_trip', 'near', 'nightly-near', 35],
   ['usdcx-round-trip', 'round_trip', 'usdcx', 'bridge-loop'],
   ['agglayer-round-trip', 'round_trip', 'agglayer', 'agglayer-loop'],
   ['perps-round-trip', 'round_trip', 'perps', 'perps-loop'],
@@ -38,9 +41,27 @@ const INVOCATIONS = new Map(
 );
 
 const TITLES = new Map([
-  ['solver', ['real Guardian mainnet solver swaps out and back with recycled principal']],
-  ['epoch', ['mainnet Epoch staged round trip']],
-  ['near', ['mainnet NEAR staged round trip']],
+  [
+    'solver',
+    [
+      'real Guardian mainnet solver swaps out and back with recycled principal',
+      'Guardian swaps USDCX to USDT and back through the wallet UI'
+    ]
+  ],
+  [
+    'epoch',
+    [
+      'mainnet Epoch staged round trip',
+      'Guardian bridges USDCX to Arbitrum USDC and back via Epoch'
+    ]
+  ],
+  [
+    'near',
+    [
+      'mainnet NEAR staged round trip',
+      'Guardian bridges USDCX to Arbitrum USDC and back via NEAR 1Click'
+    ]
+  ],
   [
     'native',
     ['register the two long-lived mainnet accounts', 'plain and guardian exchange one base unit of the native asset']

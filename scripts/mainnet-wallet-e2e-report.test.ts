@@ -4,13 +4,23 @@ import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-
 import YAML from 'yaml';
 
 import { recoveryFixture } from './wallet-e2e/fixtures/generate.cjs';
 import { INVOCATIONS } from './wallet-e2e/invocations.cjs';
 import { main } from './wallet-e2e/job.cjs';
-import { REPORT_FILENAME, errorFor, formatReport } from './wallet-e2e/report.cjs';
+import {
+  REPORT_FILENAME,
+  createOperation,
+  createStage,
+  errorFor,
+  formatReport,
+  known,
+  matches,
+  schema,
+  testId,
+  unknown
+} from './wallet-e2e/report.cjs';
 
 const cwd = resolve(__dirname, '..');
 const roots: string[] = [];
@@ -346,6 +356,170 @@ describe('wallet report command boundary', () => {
     expect(logical.attempts.map(({ status }: { status: string }) => status)).toEqual(['failed', 'passed']);
     expect(logical.attempts.every(({ operations }: { operations: unknown[] }) => operations.length === 1)).toBe(true);
   }, 30_000);
+  it('assembles a simplified nightly report with swap-nightly counting freshSwapsStarted', async () => {
+    const writeInvocationFixture = (
+      root: string,
+      id: string,
+      title: string,
+      status: 'passed' | 'failed',
+      exitCode: number,
+      stages: unknown[]
+    ) => {
+      const meta = INVOCATIONS.get(id)!;
+      const dir = join(root, 'invocations', id);
+      mkdirSync(dir, { recursive: true });
+      const now = new Date().toISOString();
+      writeFileSync(join(dir, 'start.json'), JSON.stringify({ startAt: now }));
+      writeFileSync(join(dir, 'exit.json'), JSON.stringify({ endAt: now, code: exitCode }));
+      const opKey =
+        id === 'swap-nightly'
+          ? 'swap-forward'
+          : id === 'usdcx-round-trip'
+            ? 'usdcx-arbitrum'
+            : id.replace('-nightly', '-forward');
+      const operation = createOperation({
+        key: opKey,
+        kind: id === 'swap-nightly' ? 'swap' : 'bridge',
+        surface: 'wallet_ui',
+        provider:
+          id === 'swap-nightly'
+            ? 'solver'
+            : id === 'usdcx-round-trip'
+              ? 'Circle USDCx'
+              : id === 'near-nightly'
+                ? 'NEAR'
+                : 'Epoch',
+        sourceNetwork: 'Miden',
+        destinationNetwork: id === 'swap-nightly' ? 'Miden' : 'Arbitrum',
+        outcome: status === 'passed' ? 'usable_receipt' : 'unknown'
+      });
+      operation.stages.push(...stages);
+      const invocationPayload = {
+        id: meta.id,
+        mode: meta.mode,
+        suite: meta.suite,
+        spec: meta.spec,
+        shard: unknown('not_applicable'),
+        status,
+        startAt: known(now),
+        endAt: known(now),
+        elapsedMs: known(1_000),
+        deadlineAt: unknown('not_observed'),
+        timeoutMs: meta.timeoutMs === undefined ? unknown('not_applicable') : known(meta.timeoutMs),
+        exitCode: known(exitCode),
+        playwrightOutcome: known(status),
+        tests: [
+          {
+            id: testId(meta.spec, title),
+            title,
+            project: 'default',
+            status,
+            outcome: status === 'passed' ? 'expected' : 'unexpected',
+            attempts: [
+              {
+                retry: 0,
+                worker: known(0),
+                status,
+                expectedStatus: 'passed',
+                startAt: known(now),
+                endAt: known(now),
+                elapsedMs: known(1_000),
+                timeoutMs: meta.timeoutMs === undefined ? unknown('not_applicable') : known(meta.timeoutMs),
+                error: status === 'failed' ? errorFor('test_failed') : null,
+                operations: [operation]
+              }
+            ]
+          }
+        ]
+      };
+      expect(matches(invocationPayload, schema.$defs.invocation)).toBe(true);
+      writeFileSync(join(dir, 'playwright.json'), JSON.stringify(invocationPayload));
+    };
+
+    const { env, root, report } = sandbox();
+    const simplifiedEnv = {
+      ...env,
+      REPORT_SIMPLIFIED: 'true',
+      REPORT_RUN_SWAP: 'true',
+      REPORT_RUN_EPOCH: 'true',
+      REPORT_RUN_NEAR: 'true',
+      REPORT_RUN_USDCX: 'true'
+    };
+    await main(simplifiedEnv, ['initialize']);
+    writeInvocationFixture(
+      root,
+      'swap-nightly',
+      'Guardian swaps USDCX to USDT and back through the wallet UI',
+      'passed',
+      0,
+      [createStage({ key: 'execution', origin: 'wallet_ui', status: 'in_progress' })]
+    );
+    writeInvocationFixture(
+      root,
+      'epoch-nightly',
+      'Guardian bridges USDCX to Arbitrum USDC and back via Epoch',
+      'passed',
+      0,
+      [createStage({ key: 'usable_receipt', origin: 'wallet_assertion', status: 'passed' })]
+    );
+    writeInvocationFixture(
+      root,
+      'near-nightly',
+      'Guardian bridges USDCX to Arbitrum USDC and back via NEAR 1Click',
+      'failed',
+      1,
+      [createStage({ key: 'bridge_finality', origin: 'provider', status: 'failed', errorCode: 'bridge_failed' })]
+    );
+    writeInvocationFixture(root, 'usdcx-round-trip', 'loops the minimum on every mainnet USDCx route', 'passed', 0, [
+      createStage({ key: 'usable_receipt', origin: 'wallet_assertion', status: 'passed' })
+    ]);
+    await main(
+      {
+        ...simplifiedEnv,
+        REPORT_BUILD_OUTCOME: 'success',
+        REPORT_INVOCATION_SWAP_NIGHTLY: 'success',
+        REPORT_INVOCATION_EPOCH_NIGHTLY: 'success',
+        REPORT_INVOCATION_NEAR_NIGHTLY: 'failure',
+        REPORT_INVOCATION_USDCX_ROUND_TRIP: 'success'
+      },
+      ['assemble']
+    );
+    const assembled = JSON.parse(report());
+    expect(assembled.coverage.freshSwapsStarted).toEqual({ value: 1, reason: null });
+    expect(assembled.coverage.swap).toMatchObject({ selection: 'selected', status: 'passed', reason: null });
+    expect(assembled.coverage.bridge).toMatchObject({ selection: 'selected', status: 'failed', reason: null });
+    assertSanitized(report());
+
+    const skippedBox = sandbox();
+    const skippedEnv = { ...skippedBox.env, REPORT_SIMPLIFIED: 'true', REPORT_RUN_SWAP: 'true' };
+    await main(skippedEnv, ['initialize']);
+    await main({ ...skippedEnv, REPORT_BUILD_OUTCOME: 'failure', REPORT_INVOCATION_SWAP_NIGHTLY: 'skipped' }, [
+      'assemble'
+    ]);
+    const skippedReport = JSON.parse(skippedBox.report());
+    expect(skippedReport.coverage.freshSwapsStarted).toEqual({ value: 0, reason: null });
+    expect(skippedReport.coverage.swap).toMatchObject({
+      selection: 'selected',
+      status: 'not_started',
+      reason: 'blocked_by_setup'
+    });
+
+    const setupFailedBox = sandbox();
+    const setupFailedEnv = { ...setupFailedBox.env, REPORT_SIMPLIFIED: 'true', REPORT_RUN_SWAP: 'true' };
+    await main(setupFailedEnv, ['initialize']);
+    writeInvocationFixture(
+      setupFailedBox.root,
+      'swap-nightly',
+      'Guardian swaps USDCX to USDT and back through the wallet UI',
+      'failed',
+      1,
+      [createStage({ key: 'wallet_session', origin: 'wallet_ui', status: 'failed', errorCode: 'test_failed' })]
+    );
+    await main({ ...setupFailedEnv, REPORT_BUILD_OUTCOME: 'success', REPORT_INVOCATION_SWAP_NIGHTLY: 'failure' }, [
+      'assemble'
+    ]);
+    expect(JSON.parse(setupFailedBox.report()).coverage.freshSwapsStarted).toEqual({ value: 0, reason: null });
+  });
 });
 
 describe('nightly workflow report wiring', () => {
@@ -355,52 +529,39 @@ describe('nightly workflow report wiring', () => {
     return Object.fromEntries(Object.entries(value));
   }
 
-  it('keeps invocation ids stable and gives every background stage one launcher and waiter', () => {
+  it('wires every simplified invocation id into run.sh and assemble env', () => {
     const calls = Array.from(
-      source.matchAll(/scripts\/wallet-e2e\/run\.sh ([a-z-]+) xvfb-run -a yarn playwright test/g)
+      source.matchAll(/scripts\/wallet-e2e\/run\.sh ([a-z-]+) xvfb-run -a yarn playwright test/g),
+      call => call[1]
     );
-    expect(calls.map(call => call[1]).sort()).toEqual(Array.from(INVOCATIONS.keys()).sort());
-    const stages = [
-      'epoch-forward',
-      'epoch-recover',
-      'epoch-reverse',
-      'near-forward',
-      'near-recover',
-      'near-reverse',
-      'swap-forward',
-      'swap-recover',
-      'swap-recovered-return',
-      'swap-reverse'
+    const expectedIds = [
+      'agglayer-round-trip',
+      'epoch-nightly',
+      'native-round-trip',
+      'near-nightly',
+      'perps-round-trip',
+      'predictions-round-trip',
+      'swap-nightly',
+      'usdcx-round-trip'
     ];
-    const launched = Array.from(source.matchAll(/start_mainnet_loop "\$RUNNER_TEMP\/([a-z-]+)"/g), call => call[1]);
-    const waited = Array.from(source.matchAll(/wait_mainnet_loop "\$RUNNER_TEMP\/([a-z-]+)"/g), call => call[1]);
-    expect(launched.sort()).toEqual(stages);
-    expect(waited.sort()).toEqual(stages);
-  });
+    expect(calls.sort()).toEqual(expectedIds);
+    for (const id of expectedIds) expect(INVOCATIONS.has(id)).toBe(true);
+    const mainnetInvocationCount = [...INVOCATIONS.values()].filter(entry => entry.jobKey === 'mainnet').length;
+    const schemaInvocations = record(record(schema.properties).invocations);
+    expect(schemaInvocations.maxItems).toBeGreaterThanOrEqual(mainnetInvocationCount);
 
-  it('projects the original provider recovery steps into the report without changing their verdicts', () => {
     const jobs = record(record(YAML.parse(source)).jobs);
     const mainJob = record(jobs['mainnet-nightly']);
-    if (!Array.isArray(mainJob.steps)) throw new Error('Expected mainnet steps');
-    const steps = mainJob.steps.map(record);
-    const assemble = steps.find(step => step.name === 'Assemble Wallet E2E report');
-    const variables = record(assemble?.env);
-    const authorizationOutcomes = String(variables.REPORT_RECOVERY_AUTH_OUTCOMES);
-    expect(authorizationOutcomes).toContain('${{ steps.epoch-recover-auth.outcome }}');
-    expect(authorizationOutcomes).toContain('${{ steps.near-recover-auth.outcome }}');
-    const referenced = Array.from(authorizationOutcomes.matchAll(/steps\.([a-z0-9-]+)\.outcome/g), match => match[1]);
-    const recoveryBarrier = steps.findIndex(step => step.id === 'recovery-barrier');
-    for (const id of referenced) {
-      const index = steps.findIndex(step => step.id === id);
-      expect(index).toBeGreaterThanOrEqual(0);
-      expect(index).toBeLessThan(recoveryBarrier);
-      expect(steps[index]?.['continue-on-error']).toBeUndefined();
-    }
-    expect(variables).toMatchObject({
-      REPORT_INVOCATION_NEAR_RECOVER: '${{ steps.wallet-observe-near-recover.outcome }}',
-      REPORT_WAIT_NEAR_RECOVER: '${{ steps.near-recovered.outcome }}',
-      REPORT_BARRIER_OUTCOME: '${{ steps.recovery-barrier.outcome }}',
-      REPORT_INVOCATION_SWAP_FORWARD: '${{ steps.swap-forward-run.outcome }}'
+    const mainSteps = (mainJob.steps as unknown[]).map(record);
+    const assemble = mainSteps.find(step => step.name === 'Assemble Wallet E2E report');
+    expect(record(assemble?.env)).toMatchObject({
+      REPORT_INVOCATION_NATIVE_ROUND_TRIP: '${{ steps.native-roundtrip.outcome }}',
+      REPORT_INVOCATION_SWAP_NIGHTLY: '${{ steps.swap-nightly.outcome }}',
+      REPORT_INVOCATION_EPOCH_NIGHTLY: '${{ steps.epoch-nightly.outcome }}',
+      REPORT_INVOCATION_NEAR_NIGHTLY: '${{ steps.near-nightly.outcome }}',
+      REPORT_INVOCATION_USDCX_ROUND_TRIP: '${{ steps.usdcx-round-trip.outcome }}',
+      REPORT_INVOCATION_PERPS_ROUND_TRIP: '${{ steps.perps-round-trip.outcome }}',
+      REPORT_INVOCATION_PREDICTIONS_ROUND_TRIP: '${{ steps.predictions-round-trip.outcome }}'
     });
   });
 

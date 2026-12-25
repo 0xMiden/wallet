@@ -4,6 +4,14 @@ import {
   readMainnetMidenOwnNoteCreator,
   waitForMainnetMidenOwnNoteCreator
 } from '../playwright/e2e/helpers/mainnet-miden-indexer';
+jest.mock('node:timers/promises', () => ({
+  setTimeout: jest.fn((_ms?: number, _value?: unknown, options?: { signal?: AbortSignal }) => {
+    if (options?.signal?.aborted) {
+      return Promise.reject(options.signal.reason ?? new Error('aborted'));
+    }
+    return Promise.resolve();
+  })
+}));
 jest.mock('@miden-sdk/miden-sdk', () => ({
   Address: { fromBech32: () => ({ accountId: () => ({ toString: () => '0x593c167bec26769178dcbd1f9bcb40' }) }) }
 }));
@@ -53,6 +61,15 @@ it('binds a NEAR return note to its unique maker without admitting sibling notes
     transactionId: txId,
     noteIds: [noteId]
   });
+});
+it('throws Missing exact provider return note when both transaction and note are absent', async () => {
+  fetcher
+    .mockReset()
+    .mockResolvedValueOnce(json({ data: null, errors: [{ message: 'transaction not found', path: ['transaction'] }] }))
+    .mockResolvedValueOnce(json({ data: null, errors: [{ message: 'note not found', path: ['note'] }] }));
+  await expect(readMainnetMidenOutputCandidates(noteId, self, fetcher, true)).rejects.toThrow(
+    'Missing exact provider return note'
+  );
 });
 it('does not interpret an indexer failure as a missing transaction', async () => {
   fetcher
@@ -157,15 +174,57 @@ it('waits for exact indexer note absence, then verifies the original creator', a
     .mockResolvedValueOnce(json({ data: null, errors: [{ message: 'note not found', path: ['note'] }] }))
     .mockResolvedValueOnce(json({ data: { note: { note_id: noteId, sender, block_number: '828100' } } }))
     .mockResolvedValueOnce(json(reply()));
-  await expect(waitForMainnetMidenOwnNoteCreator(noteId, senderHex, new AbortController().signal, fetcher))
-    .resolves.toMatchObject({ transactionId: txId, noteIds: [noteId] });
+  await expect(
+    waitForMainnetMidenOwnNoteCreator(noteId, senderHex, new AbortController().signal, fetcher)
+  ).resolves.toMatchObject({ transactionId: txId, noteIds: [noteId] });
   expect(fetcher).toHaveBeenCalledTimes(3);
 });
+it('waits past six missing-note responses when an AbortSignal is provided', async () => {
+  fetcher.mockReset();
+  for (let i = 0; i < 8; i++) {
+    fetcher.mockResolvedValueOnce(json({ data: null, errors: [{ message: 'note not found', path: ['note'] }] }));
+  }
+  fetcher
+    .mockResolvedValueOnce(json({ data: { note: { note_id: noteId, sender, block_number: '828100' } } }))
+    .mockResolvedValueOnce(json(reply()));
+  const controller = new AbortController();
+  await expect(waitForMainnetMidenOwnNoteCreator(noteId, senderHex, controller.signal, fetcher)).resolves.toMatchObject(
+    { transactionId: txId, noteIds: [noteId] }
+  );
+  expect(fetcher).toHaveBeenCalledTimes(10);
+});
+it('stops waiting when the AbortSignal fires during missing-note polling', async () => {
+  const controller = new AbortController();
+  let calls = 0;
+  fetcher.mockReset().mockImplementation(async () => {
+    calls += 1;
+    if (calls === 8) controller.abort();
+    return json({ data: null, errors: [{ message: 'note not found', path: ['note'] }] });
+  });
+  await expect(waitForMainnetMidenOwnNoteCreator(noteId, senderHex, controller.signal, fetcher)).rejects.toThrow();
+  expect(calls).toBe(8);
+});
 it('does not poll a non-absence indexer failure', async () => {
-  fetcher.mockReset().mockResolvedValueOnce(json({ data: null, errors: [{ message: 'indexer failed', path: ['note'] }] }));
-  await expect(waitForMainnetMidenOwnNoteCreator(noteId, senderHex, new AbortController().signal, fetcher))
-    .rejects.toThrow('Public mainnet maker lookup failed');
+  fetcher
+    .mockReset()
+    .mockResolvedValueOnce(json({ data: null, errors: [{ message: 'indexer failed', path: ['note'] }] }));
+  await expect(
+    waitForMainnetMidenOwnNoteCreator(noteId, senderHex, new AbortController().signal, fetcher)
+  ).rejects.toThrow('Public mainnet maker lookup failed');
   expect(fetcher).toHaveBeenCalledTimes(1);
+});
+it('retries transient HTTP 429/5xx and network errors while polling for own note creator', async () => {
+  fetcher
+    .mockReset()
+    .mockResolvedValueOnce(new Response('rate limited', { status: 429 }))
+    .mockRejectedValueOnce(new TypeError('network reset'))
+    .mockResolvedValueOnce(json({ data: { note: { note_id: noteId, sender, block_number: '828100' } } }))
+    .mockResolvedValueOnce(new Response('bad gateway', { status: 502 }))
+    .mockResolvedValueOnce(json(reply()));
+  await expect(
+    waitForMainnetMidenOwnNoteCreator(noteId, senderHex, new AbortController().signal, fetcher)
+  ).resolves.toMatchObject({ transactionId: txId, noteIds: [noteId] });
+  expect(fetcher).toHaveBeenCalledTimes(5);
 });
 it('refuses invalid provider fingerprints without contacting an indexer', async () => {
   await expect(readMainnetMidenOutputCandidates('not-a-hash', self, fetcher)).rejects.toThrow();

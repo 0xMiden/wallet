@@ -1,9 +1,23 @@
 import { setTimeout as wait } from 'node:timers/promises';
 
 const IMF_FIXDATE = /^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun), \d{2} [A-Z][a-z]{2} \d{4} \d{2}:\d{2}:\d{2} GMT$/;
-const RFC850_DATE =
-  /^(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday), \d{2}-[A-Z][a-z]{2}-\d{2} \d{2}:\d{2}:\d{2} GMT$/;
-const ASCTIME_DATE = /^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun) [A-Z][a-z]{2} (?: \d|\d{2}) \d{2}:\d{2}:\d{2} \d{4}$/;
+
+const WEEKDAYS_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const WEEKDAYS_LONG = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+function matchesUtcFields(timestamp, weekday, month, day, hour, minute, second, weekdays) {
+  if (!Number.isFinite(timestamp)) return false;
+  const date = new Date(timestamp);
+  return (
+    weekdays[date.getUTCDay()] === weekday &&
+    MONTHS[date.getUTCMonth()] === month &&
+    date.getUTCDate() === Number(day) &&
+    date.getUTCHours() === Number(hour) &&
+    date.getUTCMinutes() === Number(minute) &&
+    date.getUTCSeconds() === Number(second)
+  );
+}
 
 function parseHttpDate(value) {
   if (value == null) return NaN;
@@ -11,9 +25,34 @@ function parseHttpDate(value) {
     const timestamp = Date.parse(value);
     return new Date(timestamp).toUTCString() === value ? timestamp : NaN;
   }
-  if (RFC850_DATE.test(value)) return Date.parse(value);
+  const rfc850 =
+    /^(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday), (\d{2})-([A-Z][a-z]{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2}) GMT$/.exec(
+      value
+    );
+  if (rfc850) {
+    const timestamp = Date.parse(value);
+    return matchesUtcFields(timestamp, rfc850[1], rfc850[3], rfc850[2], rfc850[5], rfc850[6], rfc850[7], WEEKDAYS_LONG)
+      ? timestamp
+      : NaN;
+  }
   // RFC 9110 assigns UTC to the asctime form.
-  return ASCTIME_DATE.test(value) ? Date.parse(`${value} GMT`) : NaN;
+  const asctime = /^(Mon|Tue|Wed|Thu|Fri|Sat|Sun) ([A-Z][a-z]{2}) ( \d|\d{2}) (\d{2}):(\d{2}):(\d{2}) (\d{4})$/.exec(
+    value
+  );
+  if (!asctime) return NaN;
+  const timestamp = Date.parse(`${value} GMT`);
+  return matchesUtcFields(
+    timestamp,
+    asctime[1],
+    asctime[2],
+    asctime[3].trim(),
+    asctime[4],
+    asctime[5],
+    asctime[6],
+    WEEKDAYS_SHORT
+  ) && new Date(timestamp).getUTCFullYear() === Number(asctime[7])
+    ? timestamp
+    : NaN;
 }
 
 function retryAfterDelay(value, now) {
@@ -51,7 +90,7 @@ export async function readMainnetJson(url, { fetchImpl = fetch, headers, label, 
       if (response.ok) {
         const body = await response.json();
         if (!withDate) return body;
-        const date = Date.parse(response.headers?.get('date') ?? '');
+        const date = parseHttpDate(response.headers?.get('date'));
         if (!Number.isSafeInteger(date)) throw new Error(`${label} response has no server date`);
         return { body, date };
       }
@@ -59,6 +98,9 @@ export async function readMainnetJson(url, { fetchImpl = fetch, headers, label, 
       if (error instanceof SyntaxError) throw new Error(`${label} returned invalid JSON`, { cause: error });
       if (!(error instanceof TypeError || error?.name === 'AbortError' || error?.name === 'TimeoutError')) throw error;
       if (attempt === delays.length) throw new Error(`${label} transport failed`, { cause: error });
+    }
+    if (response && !response.ok) {
+      await response.body?.cancel().catch(() => {});
     }
     const minimumDelay = response?.ok || !response ? 0 : advertisedDelay(response);
     if (!Number.isFinite(minimumDelay) || minimumDelay > largestDelay || attempt === delays.length) {
