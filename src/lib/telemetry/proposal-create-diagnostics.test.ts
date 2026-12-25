@@ -182,6 +182,52 @@ it('validates proposalCreateNoteVerifyReason strictly and keeps it clear of Sent
     )
   ])
     expect(validateProposalCreateDiagnostics(invalid)).toBeUndefined();
+  let familyReads = 0;
+  const flippingProxy = new Proxy(
+    {
+      proposalCreateApi: 'consume_notes',
+      proposalCreateFamily: 'sdk_account_read',
+      proposalCreateNoteVerifyReason: 'post_sync_unverified'
+    },
+    {
+      getOwnPropertyDescriptor(target, prop) {
+        if (prop === 'proposalCreateFamily') {
+          familyReads += 1;
+          return {
+            configurable: true,
+            enumerable: true,
+            writable: false,
+            value: familyReads === 1 ? 'sdk_account_read' : 'consume_note_not_verified'
+          };
+        }
+        return Object.getOwnPropertyDescriptor(target, prop);
+      }
+    }
+  );
+  expect(validateProposalCreateDiagnostics(flippingProxy)).toBeUndefined();
+  let reverseReads = 0;
+  const reverseFlippingProxy = new Proxy(
+    {
+      proposalCreateApi: 'consume_notes',
+      proposalCreateFamily: 'consume_note_not_verified',
+      proposalCreateNoteVerifyReason: 'post_sync_unverified'
+    },
+    {
+      getOwnPropertyDescriptor(target, prop) {
+        if (prop === 'proposalCreateFamily') {
+          reverseReads += 1;
+          return {
+            configurable: true,
+            enumerable: true,
+            writable: false,
+            value: reverseReads === 1 ? 'consume_note_not_verified' : 'sdk_account_read'
+          };
+        }
+        return Object.getOwnPropertyDescriptor(target, prop);
+      }
+    }
+  );
+  expect(validateProposalCreateDiagnostics(reverseFlippingProxy)).toBeUndefined();
 });
 
 it('accepts all closed proposalCreateApi values and maps custom proposal types strictly', () => {

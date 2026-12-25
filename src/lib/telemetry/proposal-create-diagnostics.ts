@@ -5,7 +5,7 @@ import {
   type ProposalCreateNoteVerifyReason
 } from 'lib/miden/sdk/proposal-create-error-family';
 
-import { ownDiagnosticData, rootDiagnosticStore } from './closed-root-diagnostics';
+import { closedDiagnosticPair, rootDiagnosticStore, safeOwnDiagnosticData } from './closed-root-diagnostics';
 export { PROPOSAL_CREATE_NOTE_VERIFY_REASONS } from 'lib/miden/sdk/proposal-create-error-family';
 export type { ProposalCreateFamily, ProposalCreateNoteVerifyReason } from 'lib/miden/sdk/proposal-create-error-family';
 export const PROPOSAL_CREATE_APIS = [
@@ -48,32 +48,25 @@ export interface ProposalCreateDiagnostics {
   proposalCreateFamily: ProposalCreateWireFamily;
   proposalCreateNoteVerifyReason?: ProposalCreateNoteVerifyReason;
 }
-const PROPOSAL_CREATE_KEYS = ['proposalCreateApi', 'proposalCreateFamily', 'proposalCreateNoteVerifyReason'];
-export const validateProposalCreateDiagnostics = (value: unknown): ProposalCreateDiagnostics | undefined => {
-  try {
-    if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined;
-    const ownKeys = Reflect.ownKeys(value);
-    if (ownKeys.some(key => typeof key !== 'string' || !PROPOSAL_CREATE_KEYS.includes(key))) return undefined;
-    const api = PROPOSAL_CREATE_APIS.find(item => item === ownDiagnosticData(value, 'proposalCreateApi'));
-    const family = PROPOSAL_CREATE_WIRE_FAMILIES.find(
-      item => item === ownDiagnosticData(value, 'proposalCreateFamily')
-    );
-    if (api === undefined || family === undefined) return undefined;
-    if (family !== 'consume_note_not_verified') {
-      return ownKeys.includes('proposalCreateNoteVerifyReason')
-        ? undefined
-        : { proposalCreateApi: api, proposalCreateFamily: family };
-    }
-    const reason = PROPOSAL_CREATE_NOTE_VERIFY_REASONS.find(
-      item => item === ownDiagnosticData(value, 'proposalCreateNoteVerifyReason')
-    );
-    return reason === undefined
-      ? undefined
-      : { proposalCreateApi: api, proposalCreateFamily: family, proposalCreateNoteVerifyReason: reason };
-  } catch {
-    return undefined;
-  }
+const PROPOSAL_CREATE_WIRE_FAMILIES_WITHOUT_VERIFY = PROPOSAL_CREATE_WIRE_FAMILIES.filter(
+  family => family !== 'consume_note_not_verified'
+);
+const BASE_DIAGNOSTIC_FIELDS = {
+  proposalCreateApi: PROPOSAL_CREATE_APIS,
+  proposalCreateFamily: PROPOSAL_CREATE_WIRE_FAMILIES_WITHOUT_VERIFY
 };
+const NOTE_VERIFY_DIAGNOSTIC_FIELDS = {
+  proposalCreateApi: PROPOSAL_CREATE_APIS,
+  proposalCreateFamily: ['consume_note_not_verified'] as const,
+  proposalCreateNoteVerifyReason: PROPOSAL_CREATE_NOTE_VERIFY_REASONS
+};
+export const validateProposalCreateDiagnostics = (value: unknown): ProposalCreateDiagnostics | undefined =>
+  closedDiagnosticPair(
+    value,
+    safeOwnDiagnosticData(value, 'proposalCreateFamily') === 'consume_note_not_verified'
+      ? NOTE_VERIFY_DIAGNOSTIC_FIELDS
+      : BASE_DIAGNOSTIC_FIELDS
+  );
 const store = rootDiagnosticStore(validateProposalCreateDiagnostics);
 export const snapshotProposalCreateDiagnostics = store.snapshot;
 export function observeProposalCreateRejection(error: unknown, api: ProposalCreateApi = 'consume_notes'): void {
