@@ -158,8 +158,16 @@ export function validateEpochForwardWalletQuote(
   ) {
     const pathQuote = parseQuoteFromPath(exchange.body.path[0]);
     if (pathQuote) {
+      const usedPathTokenOut = isBlankQuoteValue(responseTokenOut);
       if (isBlankQuoteValue(responseTokenIn)) responseTokenIn = pathQuote.tokenIn;
-      if (isBlankQuoteValue(responseTokenOut)) responseTokenOut = pathQuote.tokenOut;
+      if (usedPathTokenOut) {
+        if (parseEpochTokenOutBaseUnits(pathQuote.tokenIn, 6) !== principal) {
+          throw new Error(
+            `Epoch wallet review quote path[0].tokenIn ${String(pathQuote.tokenIn)} did not match principal ${principal}`
+          );
+        }
+        responseTokenOut = pathQuote.tokenOut;
+      }
     }
   }
   if (!isBlankQuoteValue(responseTokenIn) && parseEpochTokenOutBaseUnits(responseTokenIn, 6) !== principal) {

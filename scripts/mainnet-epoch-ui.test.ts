@@ -187,6 +187,13 @@ describe('validateEpochForwardWalletQuote', () => {
       )
     ).toThrow(/fell below capped preflight quote 995000/);
     expect(() =>
+      validateEpochForwardWalletQuote(
+        validExchange({ body: { success: true, tokenIn: '1000000', path: makePath('999999', '996000') } }),
+        1_000_000n,
+        995_000n
+      )
+    ).toThrow(/path\[0\]\.tokenIn 999999 did not match principal 1000000/);
+    expect(() =>
       validateEpochForwardWalletQuote(validExchange({ body: { success: true, path: [[[]]] } }), 1_000_000n, 995_000n)
     ).toThrow(/tokenOut is unusable/);
   });
