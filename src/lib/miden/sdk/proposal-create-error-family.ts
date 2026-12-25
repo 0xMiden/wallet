@@ -28,10 +28,9 @@ export const PROPOSAL_CREATE_NOTE_VERIFY_REASONS = [
   'unreadable'
 ] as const;
 export type ProposalCreateNoteVerifyReason = (typeof PROPOSAL_CREATE_NOTE_VERIFY_REASONS)[number];
-const CONSUME_NOTE_AUTH_PAIR = ['ConsumeNoteNotAuthenticatedError', 'consume_notes_note_not_authenticated'] as const;
 const typed: ReadonlyArray<readonly [string, string, ProposalCreateFamily]> = [
   ['LegacyConsumeNotesNoteMissingError', 'consume_notes_legacy_note_missing', 'consume_note_missing'],
-  [CONSUME_NOTE_AUTH_PAIR[0], CONSUME_NOTE_AUTH_PAIR[1], 'consume_note_authentication'],
+  ['ConsumeNoteNotAuthenticatedError', 'consume_notes_note_not_authenticated', 'consume_note_authentication'],
   ['ConsumeNotesMetadataOversizeError', 'consume_notes_metadata_oversize', 'consume_metadata_oversize'],
   ['MultisigAuthArgsMissingError', 'multisig_auth_args_missing', 'multisig_auth_args_missing'],
   ['BoundBlockNotDeclaredError', 'bound_block_not_declared', 'bound_block_not_declared'],
@@ -81,18 +80,6 @@ export function classifyProposalCreateRejection(error: unknown): ProposalCreateF
   } catch {
     return 'unreadable';
   }
-}
-export function classifyConsumeNoteVerifyReason(error: unknown): ProposalCreateNoteVerifyReason | undefined {
-  try {
-    if (
-      ownDiagnosticData(error, 'name') !== CONSUME_NOTE_AUTH_PAIR[0] ||
-      ownDiagnosticData(error, 'code') !== CONSUME_NOTE_AUTH_PAIR[1]
-    )
-      return undefined;
-  } catch {
-    return undefined;
-  }
-  return readConsumeNoteVerifyReason(error);
 }
 export function classifyProposalCreateFailure(error: unknown): {
   family: ProposalCreateFamily;
