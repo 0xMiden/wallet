@@ -242,20 +242,42 @@ export async function ensureErc20AllowanceSettled(params: {
       args: [account.address, spender]
     });
 
-  let initialStreak = 0;
-  let needsApprove = false;
-  while (initialStreak < ALLOWANCE_STABLE_READS) {
-    const allowance = await readAllowance();
-    if (allowance < requiredAmount) {
-      needsApprove = true;
-      break;
+  const pollAllowanceSettled = async (stopWhenShort: boolean): Promise<boolean> => {
+    const deadline = Date.now() + ALLOWANCE_SETTLE_TIMEOUT_MS;
+    let streak = 0;
+    let lastAllowance = 0n;
+    let lastError: unknown;
+    while (true) {
+      try {
+        const allowance = await readAllowance();
+        lastAllowance = allowance;
+        lastError = undefined;
+        if (allowance >= requiredAmount) {
+          streak += 1;
+          if (streak >= ALLOWANCE_STABLE_READS) return true;
+        } else {
+          if (stopWhenShort) return false;
+          streak = 0;
+        }
+      } catch (error) {
+        lastError = error;
+        streak = 0;
+      }
+      const remainingMs = deadline - Date.now();
+      if (remainingMs <= 0) {
+        const detail =
+          lastError !== undefined
+            ? `last error: ${lastError instanceof Error ? lastError.message : String(lastError)}`
+            : `last allowance: ${lastAllowance}`;
+        throw new Error(
+          `ERC20 allowance for ${token} spender ${spender} did not settle to >= ${requiredAmount} within ${ALLOWANCE_SETTLE_TIMEOUT_MS}ms (${detail})`
+        );
+      }
+      await new Promise<void>(resolve => setTimeout(resolve, Math.min(ALLOWANCE_POLL_INTERVAL_MS, remainingMs)));
     }
-    initialStreak += 1;
-    if (initialStreak < ALLOWANCE_STABLE_READS) {
-      await new Promise<void>(resolve => setTimeout(resolve, ALLOWANCE_POLL_INTERVAL_MS));
-    }
-  }
-  if (!needsApprove) return;
+  };
+
+  if (await pollAllowanceSettled(true)) return;
 
   const hash = await walletClient.writeContract({
     address: token,
@@ -275,35 +297,5 @@ export async function ensureErc20AllowanceSettled(params: {
     throw new Error(`ERC20 approve transaction ${hash} did not succeed (status=${receipt.status})`);
   }
 
-  const deadline = Date.now() + ALLOWANCE_SETTLE_TIMEOUT_MS;
-  let streak = 0;
-  let lastAllowance = 0n;
-  let lastError: unknown;
-  while (true) {
-    try {
-      const allowance = await readAllowance();
-      lastAllowance = allowance;
-      lastError = undefined;
-      if (allowance >= requiredAmount) {
-        streak += 1;
-        if (streak >= ALLOWANCE_STABLE_READS) return;
-      } else {
-        streak = 0;
-      }
-    } catch (error) {
-      lastError = error;
-      streak = 0;
-    }
-    const remainingMs = deadline - Date.now();
-    if (remainingMs <= 0) {
-      const detail =
-        lastError !== undefined
-          ? `last error: ${lastError instanceof Error ? lastError.message : String(lastError)}`
-          : `last allowance: ${lastAllowance}`;
-      throw new Error(
-        `ERC20 allowance for ${token} spender ${spender} did not settle to >= ${requiredAmount} within ${ALLOWANCE_SETTLE_TIMEOUT_MS}ms (${detail})`
-      );
-    }
-    await new Promise<void>(resolve => setTimeout(resolve, Math.min(ALLOWANCE_POLL_INTERVAL_MS, remainingMs)));
-  }
+  await pollAllowanceSettled(false);
 }
