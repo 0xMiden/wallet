@@ -2154,6 +2154,56 @@
     "message": "Guardian'ınız hala önceki işleminizi tamamlamaktadır. Bu işlem otomatik olarak devam eder.",
     "englishSource": "Your Guardian is still finishing your previous transaction. This one continues automatically."
   },
+  "aheadClaimingNotes": {
+    "message": "$count$ tutarındaki notes'u talep etme: $amount$",
+    "englishSource": "Claiming $count$ notes: $amount$",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      },
+      "amount": {
+        "content": "$2"
+      }
+    }
+  },
+  "aheadSending": {
+    "message": "$amount$ gönderme",
+    "englishSource": "Sending $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "aheadSwapping": {
+    "message": "$amount$ tutarında takas",
+    "englishSource": "Swapping $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "aheadOther": {
+    "message": "Başka bir işlemin tamamlanması",
+    "englishSource": "Finishing another transaction"
+  },
+  "aheadClaimStep": {
+    "message": "Gelen bir talebin beklenmesi",
+    "englishSource": "Waiting for an incoming claim"
+  },
+  "aheadStep": {
+    "message": "Başka bir işlemin gerçekleşmesini beklemek",
+    "englishSource": "Waiting for another transaction"
+  },
+  "aheadClaimDescription": {
+    "message": "Cüzdanınız gelen bir talebi tamamlıyor. Bu işlem, talebin ardından otomatik olarak başlar.",
+    "englishSource": "Your wallet is finishing an incoming claim. This transaction starts automatically after it."
+  },
+  "aheadDescription": {
+    "message": "Cüzdanınız başka bir işlemi tamamlıyor. Bu işlem, o işlem bittikten sonra otomatik olarak başlayacaktır.",
+    "englishSource": "Your wallet is finishing another transaction. This one starts automatically after it."
+  },
   "transactionStepDurationSec": {
     "message": "$seconds$ sn",
     "englishSource": "$seconds$ sec",

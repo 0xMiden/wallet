@@ -2154,6 +2154,65 @@
     "message": "您的 Guardian 仍在處理您之前的交易。這筆交易將自動繼續進行。",
     "englishSource": "Your Guardian is still finishing your previous transaction. This one continues automatically."
   },
+  "aheadClaimingNote": {
+    "message": "申領面額為 note 的票據（note $amount$）",
+    "englishSource": "Claiming a note of $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "aheadClaimingNotes": {
+    "message": "申領 $count$ 張 notes：$amount$",
+    "englishSource": "Claiming $count$ notes: $amount$",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      },
+      "amount": {
+        "content": "$2"
+      }
+    }
+  },
+  "aheadSending": {
+    "message": "發送 $amount$",
+    "englishSource": "Sending $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "aheadSwapping": {
+    "message": "交換 $amount$",
+    "englishSource": "Swapping $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "aheadOther": {
+    "message": "完成另一筆交易",
+    "englishSource": "Finishing another transaction"
+  },
+  "aheadClaimStep": {
+    "message": "等待待處理的索賠",
+    "englishSource": "Waiting for an incoming claim"
+  },
+  "aheadStep": {
+    "message": "等待另一筆交易",
+    "englishSource": "Waiting for another transaction"
+  },
+  "aheadClaimDescription": {
+    "message": "您的錢包正在處理一筆收到的索賠。此交易將在該索賠處理完畢後自動啟動。",
+    "englishSource": "Your wallet is finishing an incoming claim. This transaction starts automatically after it."
+  },
+  "aheadDescription": {
+    "message": "您的錢包正在完成另一筆交易。這筆交易將在該筆交易結束後自動開始。",
+    "englishSource": "Your wallet is finishing another transaction. This one starts automatically after it."
+  },
   "transactionStepDurationSec": {
     "message": "$seconds$ sec",
     "englishSource": "$seconds$ sec",
