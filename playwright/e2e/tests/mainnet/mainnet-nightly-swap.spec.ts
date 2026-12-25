@@ -166,7 +166,9 @@ async function executeSwapLeg(
   reverseFeeReserve = 0n
 ): Promise<{ orderId: string; minimumReceive: bigint }> {
   const beforeIds = new Set(
-    (await readTransactionRows(wallet.page)).filter(row => row.type === 'swap').map(row => row.id)
+    (await readTransactionRows(wallet.page))
+      .filter(row => row.type === 'swap' && !row.restoredFromBackup && !row.recovered)
+      .map(row => row.id)
   );
   const prepared = await prepareMainnetSwapReview(
     wallet,
@@ -198,7 +200,7 @@ async function executeSwapLeg(
     .poll(
       async () => {
         const fresh = (await readTransactionRows(wallet.page)).filter(
-          row => row.type === 'swap' && !beforeIds.has(row.id)
+          row => row.type === 'swap' && !row.restoredFromBackup && !row.recovered && !beforeIds.has(row.id)
         );
         if (fresh.length > 1) throw new Error(`Ambiguous ${label} swap rows (${fresh.length})`);
         rowId = fresh[0]?.id;

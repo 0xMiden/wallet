@@ -341,6 +341,20 @@ async function waitForExtensionServiceWorker(context: BrowserContext) {
   return serviceWorker;
 }
 
+async function installBadgeEarnedHandler(page: Page): Promise<void> {
+  const sheet = page.getByTestId('badge-earned-sheet');
+  await page.addLocatorHandler(sheet, async () => {
+    const done = page.getByTestId('badge-earned-done');
+    if ((await done.count().catch(() => 0)) > 0) {
+      await done
+        .first()
+        .click({ timeout: 5_000 })
+        .catch(() => {});
+    }
+    await sheet.waitFor({ state: 'hidden', timeout: 5_000 }).catch(() => {});
+  });
+}
+
 // Relaunch a wallet's persistent context on the SAME userDataDir after its
 // Chromium process DIED mid-test (an intermittent browser crash -- not OOM,
 // confirmed via CI dmesg/free -- that the guardian recovery specs hit at
@@ -561,6 +575,7 @@ export async function launchWalletInstance(
     const existingPage = context.pages().find(p => p.url().includes(extensionId));
     let page: Page = existingPage ?? (await context.newPage());
     activePage = page;
+    await installBadgeEarnedHandler(page);
 
     // Close any other pages (about:blank, etc.)
     for (const p of context.pages()) {
@@ -732,7 +747,8 @@ export async function launchWalletInstance(
       page = next.page;
       faults = next.faults;
       if (guardianLedger) faults.trackGuardianCommitments(guardianLedger);
-      // Fresh Page instance -- re-install the screen-change capture binding.
+      // Fresh Page instance -- re-install the badge overlay handler and screen-change capture binding.
+      await installBadgeEarnedHandler(next.page);
       await installScreenCapture(page, label, outputDir);
       return page;
     };

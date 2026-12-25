@@ -30,6 +30,7 @@ import { reviewQueryParam, waitForReviewSubmitEnabled } from '../../helpers/brid
 import { readTransactionRows, TxStatus, waitForTransactionRow } from '../../helpers/history';
 import { mainnetRpc } from '../../helpers/mainnet-bridge-sources';
 import { epochReadOnlyProvider } from '../../helpers/mainnet-epoch-provider';
+import { validateEpochForwardWalletQuote, type EpochForwardQuoteExchange } from '../../helpers/mainnet-epoch-ui';
 import { extractForwardErc20Received } from '../../helpers/mainnet-erc20-receipt';
 import { MAINNET_LOOP_LOSS_CAP, realizedMainnetLoopLoss } from '../../helpers/mainnet-loop-budget';
 import { canonicalMainnetLoopFaucet } from '../../helpers/mainnet-loop-config';
@@ -308,7 +309,9 @@ test('Guardian bridges USDCX to Arbitrum USDC and back via Epoch', async ({ wall
     // Route.tsx replaces bridge-route-fast with Circle USDCx on #/send for Arbitrum; navigate to the explicit Epoch review URL.
     const forwardTiming = nightlyDuration();
     const beforeRows = new Set(
-      (await readTransactionRows(walletB.page)).filter(row => row.type === 'bridged-send').map(row => row.id)
+      (await readTransactionRows(walletB.page))
+        .filter(row => row.type === 'bridged-send' && !row.restoredFromBackup && !row.recovered)
+        .map(row => row.id)
     );
     const reviewParams = new URLSearchParams({
       amount: formatUnits(principal, 6),
@@ -318,9 +321,7 @@ test('Guardian bridges USDCX to Arbitrum USDC and back via Epoch', async ({ wall
       route: 'epoch'
     });
     const expectedQuoteEndpoint = `${allocatorUrl.replace(/\/+$/, '')}/checkIfDepositNeeded`.toLowerCase();
-    let latestQuote:
-      | { ready: Promise<{ ok: boolean; status: number; body: Record<string, unknown> | null }> }
-      | undefined;
+    let latestQuote: { ready: Promise<EpochForwardQuoteExchange> } | undefined;
     const onQuoteResponse = (response: import('@playwright/test').Response) => {
       if (response.request().method() !== 'POST') return;
       let parsedUrl: URL;
@@ -332,15 +333,22 @@ test('Guardian bridges USDCX to Arbitrum USDC and back via Epoch', async ({ wall
       if (`${parsedUrl.origin}${parsedUrl.pathname}`.toLowerCase() !== expectedQuoteEndpoint) {
         return;
       }
+      let requestBody: unknown = null;
+      try {
+        requestBody = response.request().postDataJSON();
+      } catch {
+        requestBody = null;
+      }
       latestQuote = {
         ready: response
           .json()
           .then(body => ({
             ok: response.ok(),
             status: response.status(),
+            requestBody,
             body: body && typeof body === 'object' ? (body as Record<string, unknown>) : null
           }))
-          .catch(() => ({ ok: response.ok(), status: response.status(), body: null }))
+          .catch(() => ({ ok: response.ok(), status: response.status(), requestBody, body: null }))
       };
     };
     walletB.page.on('response', onQuoteResponse);
@@ -366,27 +374,7 @@ test('Guardian bridges USDCX to Arbitrum USDC and back via Epoch', async ({ wall
       ]).finally(() => {
         if (timeoutHandle !== undefined) clearTimeout(timeoutHandle);
       });
-      if (!walletQuote.ok || !walletQuote.body || walletQuote.body.success === false) {
-        throw new Error(
-          `Epoch wallet review quote failed (status=${walletQuote.status}, success=${String(walletQuote.body?.success)})`
-        );
-      }
-      if (parseEpochTokenOutBaseUnits(walletQuote.body.tokenIn, 6) !== principal) {
-        throw new Error(
-          `Epoch wallet review quote tokenIn ${String(walletQuote.body.tokenIn ?? '')} did not match principal ${principal}`
-        );
-      }
-      // Parse exact 6-decimal allocator quote output (integer or decimal) rather than the 2dp rounded-down UI display string.
-      const exactReviewedOut = parseEpochTokenOutBaseUnits(walletQuote.body.tokenOut, 6);
-      if (exactReviewedOut === null || exactReviewedOut <= 0n) {
-        throw new Error(`Epoch wallet review quote tokenOut is unusable: ${String(walletQuote.body.tokenOut ?? '')}`);
-      }
-      if (exactReviewedOut < forwardMinOut) {
-        throw new Error(
-          `Epoch wallet review quote ${exactReviewedOut} fell below capped preflight quote ${forwardMinOut}`
-        );
-      }
-      reviewedForwardFloor = exactReviewedOut;
+      reviewedForwardFloor = validateEpochForwardWalletQuote(walletQuote, principal, forwardMinOut);
     } finally {
       walletB.page.off('response', onQuoteResponse);
     }
@@ -405,7 +393,7 @@ test('Guardian bridges USDCX to Arbitrum USDC and back via Epoch', async ({ wall
       .poll(
         async () => {
           const fresh = (await readTransactionRows(walletB.page)).filter(
-            row => row.type === 'bridged-send' && !beforeRows.has(row.id)
+            row => row.type === 'bridged-send' && !row.restoredFromBackup && !row.recovered && !beforeRows.has(row.id)
           );
           if (fresh.length > 1) throw new Error(`Ambiguous Epoch bridged-send rows (${fresh.length})`);
           forwardRowId = fresh[0]?.id;

@@ -299,7 +299,9 @@ async function runUsdcx(
     .toBeGreaterThanOrEqual(LOOP_USDC);
   const tokenId = await tokenIdBySymbol(wallet.page, 'USDCx');
   if (!tokenId) throw new Error(`${loop.name} minted no USDCx row to burn`);
-  const before = new Set((await readBridgedSendRows(wallet.page)).map(row => row.id));
+  const before = new Set(
+    (await readBridgedSendRows(wallet.page)).filter(row => !row.restoredFromBackup && !row.recovered).map(row => row.id)
+  );
   await burnUsdcxToAddress(wallet, {
     tokenId,
     amount: fromBaseUnits(LOOP_USDC, 6),
@@ -308,7 +310,7 @@ async function runUsdcx(
     networkName: mainnetChain(loop.chainId).name
   });
   const fresh = (await readBridgedSendRows(wallet.page)).filter(
-    row => row.extraInputs?.provider === 'usdcx' && !before.has(row.id)
+    row => row.extraInputs?.provider === 'usdcx' && !row.restoredFromBackup && !row.recovered && !before.has(row.id)
   );
   const [row] = fresh;
   if (fresh.length !== 1 || !row)

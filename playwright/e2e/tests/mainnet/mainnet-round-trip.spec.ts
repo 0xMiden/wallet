@@ -179,7 +179,7 @@ async function waitForTransferNoteOrAutoConsume(
     if (pendingMatch) return { noteId: pendingMatch.id };
 
     const consumeRows = (await readTransactionRows(recipient.page)).filter(
-      row => row.type === 'consume' && !knownConsumeIds.has(row.id)
+      row => row.type === 'consume' && !row.restoredFromBackup && !row.recovered && !knownConsumeIds.has(row.id)
     );
     for (const row of consumeRows) {
       const rowNotes = [...(row.noteIds ?? []), ...(row.noteId ? [row.noteId] : [])];
@@ -211,11 +211,13 @@ async function exchange(
   const existingNoteIds = new Set((await readPendingNotes(recipient.page)).map(note => note.id));
   const beforeSendIds = new Set(
     (await readTransactionRows(sender.page))
-      .filter(row => row.type === 'send' && !row.restoredFromBackup)
+      .filter(row => row.type === 'send' && !row.restoredFromBackup && !row.recovered)
       .map(row => row.id)
   );
   const beforeConsumeIds = new Set(
-    (await readTransactionRows(recipient.page)).filter(row => row.type === 'consume').map(row => row.id)
+    (await readTransactionRows(recipient.page))
+      .filter(row => row.type === 'consume' && !row.restoredFromBackup && !row.recovered)
+      .map(row => row.id)
   );
   const senderBefore = await roundTripBalance(sender, holding.faucetId);
   const recipientBefore = await roundTripBalance(recipient, holding.faucetId);
@@ -233,7 +235,7 @@ async function exchange(
     .poll(
       async () => {
         const fresh = (await readTransactionRows(sender.page)).filter(
-          row => row.type === 'send' && !row.restoredFromBackup && !beforeSendIds.has(row.id)
+          row => row.type === 'send' && !row.restoredFromBackup && !row.recovered && !beforeSendIds.has(row.id)
         );
         if (fresh.length > 1) throw new Error(`Ambiguous ${senderAddress} send rows (${fresh.length})`);
         sendRowId = fresh[0]?.id;

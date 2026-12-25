@@ -385,3 +385,62 @@ test('supports Perps and Predictions capability detection and per-feature allowe
   });
   assert.equal(badOverride.status, 400);
 });
+
+test('retries transient fetch errors, HTTP 429, and HTTP 5xx up to 3 attempts when reading upstream policy', async () => {
+  const scenarios = [
+    [
+      () => Promise.reject(new TypeError('fetch failed')),
+      () => Promise.resolve(new Response('rate limited', { status: 429 })),
+      () => Promise.resolve(new Response(JSON.stringify(document())))
+    ],
+    [
+      () => Promise.resolve(new Response('bad gateway', { status: 502 })),
+      () => Promise.resolve(new Response('unavailable', { status: 503 })),
+      () => Promise.resolve(new Response(JSON.stringify(document('testnet', 17))))
+    ]
+  ];
+  for (const [index, responses] of scenarios.entries()) {
+    let calls = 0;
+    const fixture = await start({
+      retryDelayMs: 0,
+      fetchImpl: () => {
+        const next = responses[calls];
+        calls += 1;
+        return next();
+      }
+    });
+    assert.equal(calls, 3, `scenario ${index} must retry until attempt 3 succeeds`);
+    const config = await (await fetch(`${fixture.url}/testnet.json`)).json();
+    assert.equal(config.version, index === 0 ? 13 : 17);
+  }
+});
+
+test('fails with HTTP status after exhausting retries on 5xx and immediately on non-retryable 4xx', async () => {
+  let calls503 = 0;
+  await assert.rejects(
+    createEligibilityFixture({
+      networks: ['testnet'],
+      retryDelayMs: 0,
+      fetchImpl: async () => {
+        calls503 += 1;
+        return new Response('unavailable', { status: 503 });
+      }
+    }),
+    /fixture policy source failed for testnet \(HTTP 503\)/
+  );
+  assert.equal(calls503, 3);
+
+  let calls404 = 0;
+  await assert.rejects(
+    createEligibilityFixture({
+      networks: ['testnet'],
+      retryDelayMs: 0,
+      fetchImpl: async () => {
+        calls404 += 1;
+        return new Response('not found', { status: 404 });
+      }
+    }),
+    /fixture policy source failed for testnet \(HTTP 404\)/
+  );
+  assert.equal(calls404, 1);
+});

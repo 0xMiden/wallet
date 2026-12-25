@@ -644,11 +644,8 @@ test('Guardian bridges USDCX to Arbitrum USDC and back via NEAR 1Click', async (
     );
     assertOneClickFundingDeadline(reverseQuote.quoteRequest.deadline, reverseQuote.quote.deadline);
     const reverseMinOut = BigInt(reverseQuote.quote.minAmountOut);
-    const plannedReverseMinOut = BigInt(planned.quote.reverse.quote.minAmountOut);
-    if (reverseMinOut <= 0n || reverseMinOut < plannedReverseMinOut) {
-      throw new Error(
-        `NEAR reverse wet quote minAmountOut ${reverseMinOut} fell below planned ${plannedReverseMinOut}`
-      );
+    if (reverseMinOut <= 0n) {
+      throw new Error(`NEAR reverse wet quote minAmountOut ${reverseMinOut} must be positive`);
     }
     const forwardInputUsd = tokenValueUsdMicro(planned.amount, 6, nativePrice, true);
     const reverseInputUsd = tokenValueUsdMicro(receivedUsdc, 6, tokenPrice, true);

@@ -2769,7 +2769,7 @@ export class ChromeWalletPage implements ChromeWalletPageApi {
         // go busy between the visibility read and the click; losing that race costs one lap of the
         // drain, where letting it run to the default 30s costs the whole spec.
         const clicked = await acceptAllIdle
-          .click({ timeout: 5_000 })
+          .click({ timeout: 10_000 })
           .then(() => true)
           .catch(() => false);
         if (!clicked) {

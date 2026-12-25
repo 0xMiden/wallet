@@ -1,6 +1,6 @@
 /** @jest-environment node */
-import { planEpochRoundTrip } from '../playwright/e2e/helpers/mainnet-epoch-ui';
 import { epochCheckpointFixture, epochForwardRequestAuthorityFixture } from './helpers/mainnet-epoch-fixture';
+import { planEpochRoundTrip, validateEpochForwardWalletQuote } from '../playwright/e2e/helpers/mainnet-epoch-ui';
 
 const candidate = () => ({ ...epochCheckpointFixture(), forwardMinimum: '1001000' });
 
@@ -58,4 +58,72 @@ it('does not use a profitable quote to enlarge the shared loss allowance', () =>
       1_000_501n
     )
   ).toThrow();
+});
+
+describe('validateEpochForwardWalletQuote', () => {
+  const validExchange = (overrides: Partial<Parameters<typeof validateEpochForwardWalletQuote>[0]> = {}) => ({
+    ok: true,
+    status: 200,
+    requestBody: { compact: { mandate: { tokenInAmount: '1000000' } } },
+    body: { success: true, tokenOut: '995000' },
+    ...overrides
+  });
+
+  it('accepts a live quote whose request compact.mandate.tokenInAmount matches principal without echoed tokenIn', () => {
+    expect(validateEpochForwardWalletQuote(validExchange(), 1_000_000n, 995_000n)).toBe(995_000n);
+  });
+
+  it('accepts an empty echoed tokenIn and a matching non-empty tokenIn', () => {
+    expect(
+      validateEpochForwardWalletQuote(
+        validExchange({ body: { success: true, tokenIn: '', tokenOut: '995000' } }),
+        1_000_000n,
+        995_000n
+      )
+    ).toBe(995_000n);
+    expect(
+      validateEpochForwardWalletQuote(
+        validExchange({ body: { success: true, tokenIn: '1.0', tokenOut: '996000' } }),
+        1_000_000n,
+        995_000n
+      )
+    ).toBe(996_000n);
+  });
+
+  it('rejects missing or mismatched compact.mandate.tokenInAmount', () => {
+    expect(() => validateEpochForwardWalletQuote(validExchange({ requestBody: null }), 1_000_000n, 995_000n)).toThrow(
+      /compact\.mandate\.tokenInAmount/
+    );
+    expect(() =>
+      validateEpochForwardWalletQuote(
+        validExchange({ requestBody: { compact: { mandate: { tokenInAmount: '999999' } } } }),
+        1_000_000n,
+        995_000n
+      )
+    ).toThrow(/compact\.mandate\.tokenInAmount/);
+  });
+
+  it('rejects mismatched non-empty echoed tokenIn, failed quotes, and tokenOut below forwardMinOut', () => {
+    expect(() =>
+      validateEpochForwardWalletQuote(
+        validExchange({ body: { success: true, tokenIn: '999999', tokenOut: '995000' } }),
+        1_000_000n,
+        995_000n
+      )
+    ).toThrow(/tokenIn 999999/);
+    expect(() =>
+      validateEpochForwardWalletQuote(
+        validExchange({ ok: false, status: 500, body: { success: false } }),
+        1_000_000n,
+        995_000n
+      )
+    ).toThrow(/status=500/);
+    expect(() =>
+      validateEpochForwardWalletQuote(
+        validExchange({ body: { success: true, tokenOut: '994999' } }),
+        1_000_000n,
+        995_000n
+      )
+    ).toThrow(/fell below capped preflight quote 995000/);
+  });
 });

@@ -128,6 +128,7 @@ export async function createEligibilityFixture({
   lazySource = false,
   prelaunchTestnet = false,
   fetchImpl = fetch,
+  retryDelayMs = 1000,
   onRequestWaiting
 } = {}) {
   if (!networks.length || networks.some(network => !NETWORKS.has(network))) throw new Error('invalid fixture networks');
@@ -147,12 +148,28 @@ export async function createEligibilityFixture({
   let lastEligibilityOrigin;
   let mode = 'allowed';
   let allowedOverrides;
+  const maxAttempts = 3;
   const readSource = async network => {
-    const response = await fetchImpl(`${source.replace(/\/$/, '')}/${network}.json`, {
-      signal: AbortSignal.timeout(10_000)
-    });
-    if (!response.ok) throw new Error('fixture policy source failed');
-    return prepare(await response.json(), network);
+    const url = `${source.replace(/\/$/, '')}/${network}.json`;
+    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+      let response;
+      try {
+        response = await fetchImpl(url, {
+          signal: AbortSignal.timeout(10_000)
+        });
+      } catch (error) {
+        if (attempt === maxAttempts) throw error;
+        if (retryDelayMs > 0) await new Promise(resolve => setTimeout(resolve, retryDelayMs));
+        continue;
+      }
+      if (response.ok) return prepare(await response.json(), network);
+      const retryable = response.status === 429 || response.status >= 500;
+      if (!retryable || attempt === maxAttempts) {
+        throw new Error(`fixture policy source failed for ${network} (HTTP ${response.status})`);
+      }
+      void response.body?.cancel?.().catch(() => {});
+      if (retryDelayMs > 0) await new Promise(resolve => setTimeout(resolve, retryDelayMs));
+    }
   };
   if (!lazySource) {
     await Promise.all(

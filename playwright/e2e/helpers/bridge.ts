@@ -362,6 +362,8 @@ export interface BridgedSendRow {
   resultBytes?: string;
   resultReleasedAt?: number;
   submitEvidence?: JsonValue[];
+  restoredFromBackup?: boolean;
+  recovered?: boolean;
   extraInputs?: BridgedSendExtraInputsRow;
 }
 
@@ -509,6 +511,8 @@ export function bridgedSendRowOf(row: TransactionRowSnapshot): BridgedSendRow {
     resultBytes: row.resultBytes,
     resultReleasedAt: row.resultReleasedAt,
     submitEvidence: row.submitEvidence,
+    restoredFromBackup: row.restoredFromBackup,
+    recovered: row.recovered,
     extraInputs:
       extra === undefined
         ? undefined
