@@ -103,7 +103,7 @@ describe('validateEpochForwardWalletQuote', () => {
     ).toThrow(/compact\.mandate\.tokenInAmount/);
   });
 
-  it('rejects mismatched non-empty echoed tokenIn, failed quotes, and tokenOut below forwardMinOut', () => {
+  it('rejects mismatched non-empty echoed tokenIn, HTTP 500, HTTP 200 success=false, unusable tokenOut, and tokenOut below forwardMinOut', () => {
     expect(() =>
       validateEpochForwardWalletQuote(
         validExchange({ body: { success: true, tokenIn: '999999', tokenOut: '995000' } }),
@@ -113,11 +113,23 @@ describe('validateEpochForwardWalletQuote', () => {
     ).toThrow(/tokenIn 999999/);
     expect(() =>
       validateEpochForwardWalletQuote(
-        validExchange({ ok: false, status: 500, body: { success: false } }),
+        validExchange({ ok: false, status: 500, body: { tokenOut: '995000' } }),
         1_000_000n,
         995_000n
       )
     ).toThrow(/status=500/);
+    expect(() =>
+      validateEpochForwardWalletQuote(
+        validExchange({ ok: true, status: 200, body: { success: false, tokenOut: '995000' } }),
+        1_000_000n,
+        995_000n
+      )
+    ).toThrow(/success=false/);
+    for (const tokenOut of [undefined, 'abc', '0']) {
+      expect(() =>
+        validateEpochForwardWalletQuote(validExchange({ body: { success: true, tokenOut } }), 1_000_000n, 995_000n)
+      ).toThrow(/tokenOut is unusable/);
+    }
     expect(() =>
       validateEpochForwardWalletQuote(
         validExchange({ body: { success: true, tokenOut: '994999' } }),
@@ -125,5 +137,63 @@ describe('validateEpochForwardWalletQuote', () => {
         995_000n
       )
     ).toThrow(/fell below capped preflight quote 995000/);
+  });
+
+  it('falls back to path[0] when top-level tokenIn or tokenOut is absent or blank', () => {
+    const makePath = (tokenIn: string, tokenOut: string) => [
+      [
+        [[{ name: 'Miden' }], [{ name: 'USDCX', token: { amount: tokenIn, decimals: 6 } }], [{ name: 'calldata' }]],
+        [[{ name: 'Arbitrum' }], [{ name: 'USDC', token: { amount: tokenOut, decimals: 6 } }], [{ name: 'calldata' }]]
+      ]
+    ];
+
+    expect(
+      validateEpochForwardWalletQuote(
+        validExchange({ body: { success: true, path: makePath('1000000', '996000') } }),
+        1_000_000n,
+        995_000n
+      )
+    ).toBe(996_000n);
+    expect(
+      validateEpochForwardWalletQuote(
+        validExchange({ body: { success: true, tokenIn: '', tokenOut: '  ', path: makePath('1000000', '997000') } }),
+        1_000_000n,
+        995_000n
+      )
+    ).toBe(997_000n);
+    expect(
+      validateEpochForwardWalletQuote(
+        validExchange({
+          body: { success: true, tokenIn: '1000000', tokenOut: '998000', path: makePath('999999', '1') }
+        }),
+        1_000_000n,
+        995_000n
+      )
+    ).toBe(998_000n);
+    expect(() =>
+      validateEpochForwardWalletQuote(
+        validExchange({ body: { success: true, tokenIn: '', path: makePath('999999', '996000') } }),
+        1_000_000n,
+        995_000n
+      )
+    ).toThrow(/tokenIn 999999/);
+    expect(() =>
+      validateEpochForwardWalletQuote(
+        validExchange({ body: { success: true, path: makePath('1000000', '994000') } }),
+        1_000_000n,
+        995_000n
+      )
+    ).toThrow(/fell below capped preflight quote 995000/);
+    expect(() =>
+      validateEpochForwardWalletQuote(validExchange({ body: { success: true, path: [[[]]] } }), 1_000_000n, 995_000n)
+    ).toThrow(/tokenOut is unusable/);
+  });
+
+  it('rejects array or non-object request envelopes', () => {
+    for (const requestBody of [[], 'bad', { compact: [] }, { compact: { mandate: [] } }]) {
+      expect(() => validateEpochForwardWalletQuote(validExchange({ requestBody }), 1_000_000n, 995_000n)).toThrow(
+        /compact\.mandate\.tokenInAmount/
+      );
+    }
   });
 });

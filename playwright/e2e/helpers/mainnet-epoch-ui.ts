@@ -90,6 +90,45 @@ export interface EpochForwardQuoteExchange {
   body: Record<string, unknown> | null;
 }
 
+function isPlainObject(value: unknown): value is object {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function readField(value: unknown, key: string): unknown {
+  return isPlainObject(value) ? Reflect.get(value, key) : undefined;
+}
+
+function isBlankQuoteValue(value: unknown): boolean {
+  return value === undefined || value === null || (typeof value === 'string' && value.trim() === '');
+}
+
+/** Mirror `@epoch-protocol/epoch-commons-sdk`'s `parseQuoteFromPath` without importing the transitive package. */
+function parseQuoteFromPath(path: unknown): { tokenIn: unknown; tokenOut: unknown } | null {
+  if (!Array.isArray(path) || path.length === 0) return null;
+  let tokenIn: unknown;
+  for (const chainPath of path) {
+    if (!Array.isArray(chainPath)) continue;
+    for (const entityRow of chainPath) {
+      if (!Array.isArray(entityRow)) continue;
+      for (const item of entityRow) {
+        const amount = readField(readField(item, 'token'), 'amount');
+        if (amount) {
+          tokenIn = amount;
+          break;
+        }
+      }
+      if (tokenIn) break;
+    }
+    if (tokenIn) break;
+  }
+  const lastChain = path.at(-1);
+  const tokenRow = Array.isArray(lastChain) ? lastChain.at(-2) : undefined;
+  const lastItem = Array.isArray(tokenRow) ? tokenRow.at(-1) : undefined;
+  const tokenOut = readField(readField(lastItem, 'token'), 'amount');
+  if (tokenIn && tokenOut) return { tokenIn, tokenOut };
+  return null;
+}
+
 /** Validate a captured wallet review `POST /checkIfDepositNeeded` exchange against principal and floor. */
 export function validateEpochForwardWalletQuote(
   exchange: EpochForwardQuoteExchange,
@@ -101,38 +140,37 @@ export function validateEpochForwardWalletQuote(
       `Epoch wallet review quote failed (status=${exchange.status}, success=${String(exchange.body?.success)})`
     );
   }
-  const requestRecord =
-    exchange.requestBody && typeof exchange.requestBody === 'object' && !Array.isArray(exchange.requestBody)
-      ? (exchange.requestBody as Record<string, unknown>)
-      : null;
-  const compact =
-    requestRecord?.compact && typeof requestRecord.compact === 'object' && !Array.isArray(requestRecord.compact)
-      ? (requestRecord.compact as Record<string, unknown>)
-      : null;
-  const mandate =
-    compact?.mandate && typeof compact.mandate === 'object' && !Array.isArray(compact.mandate)
-      ? (compact.mandate as Record<string, unknown>)
-      : null;
-  const requestTokenInAmount = mandate?.tokenInAmount;
+  const requestTokenInAmount = readField(
+    readField(readField(exchange.requestBody, 'compact'), 'mandate'),
+    'tokenInAmount'
+  );
   if (requestTokenInAmount !== principal.toString()) {
     throw new Error(
       `Epoch wallet review quote request compact.mandate.tokenInAmount ${String(requestTokenInAmount ?? '')} did not match principal ${principal}`
     );
   }
-  const responseTokenIn = exchange.body.tokenIn;
-  const hasResponseTokenIn =
-    responseTokenIn !== undefined &&
-    responseTokenIn !== null &&
-    !(typeof responseTokenIn === 'string' && responseTokenIn.trim() === '');
-  if (hasResponseTokenIn && parseEpochTokenOutBaseUnits(responseTokenIn, 6) !== principal) {
+  let responseTokenIn = exchange.body.tokenIn;
+  let responseTokenOut = exchange.body.tokenOut;
+  if (
+    (isBlankQuoteValue(responseTokenIn) || isBlankQuoteValue(responseTokenOut)) &&
+    Array.isArray(exchange.body.path) &&
+    exchange.body.path.length > 0
+  ) {
+    const pathQuote = parseQuoteFromPath(exchange.body.path[0]);
+    if (pathQuote) {
+      if (isBlankQuoteValue(responseTokenIn)) responseTokenIn = pathQuote.tokenIn;
+      if (isBlankQuoteValue(responseTokenOut)) responseTokenOut = pathQuote.tokenOut;
+    }
+  }
+  if (!isBlankQuoteValue(responseTokenIn) && parseEpochTokenOutBaseUnits(responseTokenIn, 6) !== principal) {
     throw new Error(
       `Epoch wallet review quote tokenIn ${String(responseTokenIn)} did not match principal ${principal}`
     );
   }
   // Parse exact 6-decimal allocator quote output (integer or decimal) rather than the 2dp rounded-down UI display string.
-  const exactReviewedOut = parseEpochTokenOutBaseUnits(exchange.body.tokenOut, 6);
+  const exactReviewedOut = parseEpochTokenOutBaseUnits(responseTokenOut, 6);
   if (exactReviewedOut === null || exactReviewedOut <= 0n) {
-    throw new Error(`Epoch wallet review quote tokenOut is unusable: ${String(exchange.body.tokenOut ?? '')}`);
+    throw new Error(`Epoch wallet review quote tokenOut is unusable: ${String(responseTokenOut ?? '')}`);
   }
   if (exactReviewedOut < forwardMinOut) {
     throw new Error(`Epoch wallet review quote ${exactReviewedOut} fell below capped preflight quote ${forwardMinOut}`);
