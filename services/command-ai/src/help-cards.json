@@ -2344,7 +2344,7 @@
       "src": ["wallet@6515ab61d:src/lib/command-ai/client.ts", "wallet@6515ab61d:src/screens/command/CommandAiBar.tsx"]
     },
     "app.as.blocks": {
-      "text": "Before your message leaves your device, Bread blocks recovery phrases and keys, and swaps addresses, contact names, amounts and less common token names you hold for placeholders.",
+      "text": "Before your message leaves your device, Bread tries to block recovery phrases and keys, and to replace addresses, contact names, amounts and less common token names you hold with placeholders.",
       "src": [
         "wallet@6515ab61d:src/lib/command-ai/help.ts",
         "wallet@6515ab61d:src/lib/command-ai/redactor.ts",
@@ -3597,7 +3597,7 @@
       "limit": ["app.as.avoid"],
       "required": ["app.as.avoid"],
       "forbid": [],
-      "answer": "Bread keeps what you share with the assistant to a minimum. Before your message leaves your device, Bread blocks recovery phrases and keys, and swaps addresses, contact names, amounts and less common token names you hold for placeholders. Your balances and history are never sent to the assistant: those answers are worked out locally. Bread's assistant service does not store what you type. Your message, with those placeholders, goes to an AI provider only to understand your request. Avoid typing personal details you would not want to share."
+      "answer": "Bread keeps what you share with the assistant to a minimum. Before your message leaves your device, Bread tries to block recovery phrases and keys, and to replace addresses, contact names, amounts and less common token names you hold with placeholders. Your balances and history are never sent to the assistant: those answers are worked out locally. Bread's assistant service does not store what you type. Your message, with those placeholders, goes to an AI provider only to understand your request. Avoid typing personal details you would not want to share."
     },
     {
       "id": "apps_connect",
