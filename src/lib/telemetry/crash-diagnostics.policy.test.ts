@@ -439,6 +439,28 @@ it('documents the exact retry notice origins', () => {
   );
 });
 
+const crashReportBullet = (heading: string): string =>
+  crashReportPolicy()
+    .split('\n')
+    .find(line => line.startsWith(`- **${heading}**`)) ?? '';
+
+it('scopes the proposal-creation trio to the Creating a proposal bullet rather than Vault shortfalls', () => {
+  const creating = crashReportBullet('Creating a proposal');
+  const shortfalls = crashReportBullet('Vault shortfalls');
+  for (const phrase of [
+    'the proposal-creation API',
+    'the proposal-creation error family',
+    'the consume-note verification failure reason'
+  ]) {
+    expect(creating).toContain(phrase);
+    expect(shortfalls).not.toContain(phrase);
+  }
+  expect(creating).toContain('consume_notes');
+  for (const api of PROPOSAL_CREATE_APIS.filter(name => name !== 'consume_notes')) {
+    expect(creating).toContain(`\`${api}\``);
+  }
+});
+
 const closedTerminalPolicy = (): string => {
   const policy = readFileSync(join(__dirname, '..', '..', '..', 'docs/privacy/index.md'), 'utf8');
   return policy.slice(policy.indexOf('### Closed terminal transaction observations'));
