@@ -203,6 +203,12 @@ test('loops ETH from Ethereum to Miden and back over AggLayer', async ({ walletA
     exitCursor(await fetchIndexedDeposits(AGGLAYER_INDEXER, evm.address), target)
   );
   record({ bridgedText: BRIDGE_OUT_ETH, bridgedWei: AGGLAYER_LOOP_WEI.toString(), exitCursor: cursor });
+  let beforeRows: Set<string> | undefined;
+  try {
+    beforeRows = new Set((await readBridgedSendRows(walletA.page)).filter(isOwnTransactionRow).map(row => row.id));
+  } catch {
+    beforeRows = undefined;
+  }
   await bridgeOutSlow(walletA, {
     destAddress: evm.address,
     tokenSymbol: 'ETH',
