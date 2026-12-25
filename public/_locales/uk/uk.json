@@ -3245,6 +3245,7 @@
   "redPacketsOpenGiftButton": "Відкрити червоний конверт",
   "redPacketsPasteLinkLabel": "Посилання червоного конверта",
   "redPacketsProgressSummary": "Отримано $claimed$ з $total$",
+  "redPacketsProgressWithReclaimed": "$claimed$ із $total$ заявлено, $reclaimed$ відкликано",
   "redPacketsQrHint": "Відскануйте у Bread або будь-якою камерою, щоб отримати",
   "redPacketsReclaimButton": "Повернути незатребуване",
   "redPacketsReclaimFailed": "Не вдалося повернути незатребувані notes",

@@ -10,6 +10,8 @@ import { OperationAbortedError } from '../back/offscreen-codec';
 import { ITransaction, ITransactionStatus } from '../db/types';
 
 const mockConsumeNoteId = jest.fn();
+const mockBuildClaimPacketConsumeRequest = jest.fn(async () => new Uint8Array([1]));
+const mockNewTransaction = jest.fn();
 const mockGetInputNoteDetails = jest.fn();
 const mockDispatchGuardianPipeline = jest.fn();
 
@@ -34,8 +36,11 @@ jest.mock('../back/miden-client-proxy', () => ({
   midenClientProxy: {
     syncState: jest.fn(async () => {}),
     consumeNoteId: (...a: unknown[]) => mockConsumeNoteId(...a),
+    buildClaimPacketConsumeRequest: () => mockBuildClaimPacketConsumeRequest(),
+    newTransaction: (...a: unknown[]) => mockNewTransaction(...a),
     getInputNoteDetails: (...a: unknown[]) => mockGetInputNoteDetails(...a)
-  }
+  },
+  runsWasmInThisRealm: () => true
 }));
 jest.mock('../back/offscreen-prover', () => ({ isOffscreenAvailable: () => true }));
 let mockHold: object | null = null;
@@ -287,4 +292,193 @@ it('a delegated Guardian consume lands its bridge deposit', async () => {
 
   expect(mockService.executeViaGuardian).toHaveBeenCalled();
   expect(await outcome()).toEqual(LANDED);
+});
+
+describe('claim packet settlement on landed consume paths without TransactionResult', () => {
+  const packId = 'pack-landed-fallback';
+  const noteId = '0xnote-reclaim-1';
+  const singleReclaimExtra = {
+    claimPacketClaim: {
+      packId,
+      slotIndex: 0,
+      noteId,
+      faucetId: 'faucet',
+      amount: '10',
+      senderAccountId: 'account',
+      serialHex: '0x01',
+      digestHex: '0x02',
+      tag: 1,
+      createdAtBlock: 1,
+      reclaimHeight: 50,
+      isReclaim: true
+    }
+  };
+
+  beforeEach(async () => {
+    await Repo.claimPackets.clear();
+    await Repo.claimPackets.put({
+      packId,
+      role: 'sent',
+      mode: 'group',
+      network: 'testnet',
+      senderAccountId: 'account',
+      faucetId: 'faucet',
+      totalAmount: '10',
+      slotCount: 1,
+      createdAtBlock: 1,
+      reclaimHeight: 50,
+      createdAt: 1,
+      updatedAt: 1,
+      slots: [
+        {
+          index: 0,
+          noteId,
+          nullifier: '0xnull-reclaim-1',
+          serialHex: '0x01',
+          digestHex: '0x02',
+          tag: 1,
+          amount: '10',
+          status: 'expired'
+        }
+      ]
+    });
+  });
+
+  it('settles a single-slot reclaim when the unconfirmed reconciler lands the consume', async () => {
+    await Repo.transactions.put(
+      mintConsume({
+        noteId,
+        noteIds: [noteId],
+        status: ITransactionStatus.Unconfirmed,
+        completedAt: NOW - 30,
+        mayHaveSubmitted: true,
+        extraInputs: singleReclaimExtra,
+        submitEvidence: [
+          {
+            attemptId: 'a1',
+            capturedAt: NOW - 30,
+            source: 'stage',
+            transactionId: hex(2),
+            initialCommitment: hex(10),
+            finalCommitment: hex(11),
+            initialNonce: '5',
+            outputNoteIds: [],
+            nullifiers: [],
+            refBlock: 100,
+            refBlockCommitment: hex(1),
+            expirationBlock: 700
+          }
+        ]
+      })
+    );
+    const node: NodeReads = {
+      blockCommitment: async () => hex(1),
+      account: async () => ({ ok: true, state: { blockNum: 150, commitment: hex(11) } }),
+      noteInclusions: async () => new Map(),
+      nullifierHeight: async () => null
+    };
+
+    expect((await judgeAndWrite('consume', { node, nowSec: NOW, cadenceMs: 3_000 })).kind).toBe('landed');
+    expect((await Repo.claimPackets.get(packId))?.slots[0]?.status).toBe('reclaimed');
+    expect((await Repo.transactions.get('consume'))?.extraInputs?.claimPacketReclaimSettlement).toEqual({
+      packId,
+      noteIds: [noteId]
+    });
+  });
+
+  it('settles a single-slot reclaim when the stuck-consume reaper completes the consume', async () => {
+    await Repo.transactions.put(
+      mintConsume({
+        noteId,
+        noteIds: [noteId],
+        status: ITransactionStatus.GeneratingTransaction,
+        processingStartedAt: NOW - 30,
+        extraInputs: singleReclaimExtra
+      })
+    );
+    mockGetInputNoteDetails.mockResolvedValue([{ state: 'ConsumedAuthenticatedLocal' }]);
+
+    await verifyStuckTransactionsFromNode();
+
+    expect((await Repo.claimPackets.get(packId))?.slots[0]?.status).toBe('reclaimed');
+  });
+
+  it('settles a single-slot reclaim when a killed consume is confirmed landed', async () => {
+    await Repo.transactions.put(mintConsume({ noteId, noteIds: [noteId], extraInputs: singleReclaimExtra }));
+    mockNewTransaction.mockRejectedValueOnce(new OperationAbortedError('op-kill', 'deadline'));
+    mockGetInputNoteDetails.mockResolvedValue([{ state: 'ConsumedAuthenticatedLocal' }]);
+
+    await generateTransactionsLoop(signCallback, false, provider);
+
+    expect((await Repo.claimPackets.get(packId))?.slots[0]?.status).toBe('reclaimed');
+  });
+
+  it('settles a single-slot reclaim when a landed consume fails local apply', async () => {
+    await Repo.transactions.put(mintConsume({ noteId, noteIds: [noteId], extraInputs: singleReclaimExtra }));
+    const applyFailed = Object.assign(new Error('local apply failed after submit'), {
+      errorCode: 'ApplyTransactionAfterSubmitFailed',
+      landed: { transactionId: hex(2) }
+    });
+    mockNewTransaction.mockRejectedValueOnce(applyFailed);
+
+    await generateTransactionsLoop(signCallback, false, provider);
+
+    expect((await Repo.claimPackets.get(packId))?.slots[0]?.status).toBe('reclaimed');
+  });
+
+  it('settles a single-slot reclaim even when the row was already Completed before writeLandedCompleted ran', async () => {
+    await Repo.transactions.put(mintConsume({ noteId, noteIds: [noteId], extraInputs: singleReclaimExtra }));
+    const applyFailed = Object.assign(new Error('post-write failure'), {
+      errorCode: 'ApplyTransactionAfterSubmitFailed',
+      landed: { transactionId: hex(2) }
+    });
+    mockNewTransaction.mockImplementationOnce(async () => {
+      await Repo.transactions.update('consume', { status: ITransactionStatus.Completed, completedAt: NOW });
+      throw applyFailed;
+    });
+
+    await generateTransactionsLoop(signCallback, false, provider);
+
+    expect((await Repo.claimPackets.get(packId))?.slots[0]?.status).toBe('reclaimed');
+  });
+
+  it('settles a single-slot reclaim when a concurrent writer marks the row Completed before updateTransactionStatus runs', async () => {
+    await Repo.transactions.put(
+      mintConsume({
+        noteId,
+        noteIds: [noteId],
+        status: ITransactionStatus.GeneratingTransaction,
+        processingStartedAt: NOW - 30,
+        extraInputs: singleReclaimExtra
+      })
+    );
+    mockGetInputNoteDetails.mockImplementationOnce(async () => {
+      await Repo.transactions.update('consume', { status: ITransactionStatus.Completed, completedAt: NOW });
+      return [{ state: 'ConsumedAuthenticatedLocal' }];
+    });
+
+    await verifyStuckTransactionsFromNode();
+
+    expect((await Repo.claimPackets.get(packId))?.slots[0]?.status).toBe('reclaimed');
+  });
+
+  it('does not settle a single-slot reclaim when a concurrent writer marks the row Failed before updateTransactionStatus runs', async () => {
+    await Repo.transactions.put(
+      mintConsume({
+        noteId,
+        noteIds: [noteId],
+        status: ITransactionStatus.GeneratingTransaction,
+        processingStartedAt: NOW - 30,
+        extraInputs: singleReclaimExtra
+      })
+    );
+    mockGetInputNoteDetails.mockImplementationOnce(async () => {
+      await Repo.transactions.update('consume', { status: ITransactionStatus.Failed });
+      return [{ state: 'ConsumedAuthenticatedLocal' }];
+    });
+
+    await verifyStuckTransactionsFromNode();
+
+    expect((await Repo.claimPackets.get(packId))?.slots[0]?.status).toBe('expired');
+  });
 });

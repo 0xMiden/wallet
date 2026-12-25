@@ -15311,6 +15311,21 @@
       }
     }
   },
+  "redPacketsProgressWithReclaimed": {
+    "message": "$claimed$の$total$が請求済み、$reclaimed$が回収済み",
+    "englishSource": "$claimed$ of $total$ claimed, $reclaimed$ reclaimed",
+    "placeholders": {
+      "claimed": {
+        "content": "$1"
+      },
+      "total": {
+        "content": "$2"
+      },
+      "reclaimed": {
+        "content": "$3"
+      }
+    }
+  },
   "redPacketsQrHint": {
     "message": "Breadまたはカメラでスキャンして受け取る",
     "englishSource": "Scan in Bread or any camera to claim"

@@ -3247,6 +3247,7 @@
   "redPacketsOpenGiftButton": "Open Red Packet",
   "redPacketsPasteLinkLabel": "Red Packet link",
   "redPacketsProgressSummary": "$claimed$ of $total$ claimed",
+  "redPacketsProgressWithReclaimed": "$claimed$ of $total$ claimed, $reclaimed$ reclaimed",
   "redPacketsQrHint": "Scan in Bread or any camera to claim",
   "redPacketsReclaimButton": "Reclaim unclaimed",
   "redPacketsReclaimFailed": "Failed to reclaim unclaimed notes",

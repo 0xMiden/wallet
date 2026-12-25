@@ -3247,6 +3247,7 @@
   "redPacketsOpenGiftButton": "レッドパケットを開く",
   "redPacketsPasteLinkLabel": "レッドパケットリンク",
   "redPacketsProgressSummary": "$total$ 件中 $claimed$ 件受取済み",
+  "redPacketsProgressWithReclaimed": "$claimed$の$total$が請求済み、$reclaimed$が回収済み",
   "redPacketsQrHint": "Breadまたはカメラでスキャンして受け取る",
   "redPacketsReclaimButton": "未受取分を回収",
   "redPacketsReclaimFailed": "未請求の notes の回収に失敗しました",

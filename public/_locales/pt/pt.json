@@ -3239,6 +3239,7 @@
   "redPacketsOpenGiftButton": "Abrir Envelope Vermelho",
   "redPacketsPasteLinkLabel": "Link do Envelope Vermelho",
   "redPacketsProgressSummary": "$claimed$ de $total$ resgatados",
+  "redPacketsProgressWithReclaimed": "$claimed$ de $total$ reivindicado, $reclaimed$ recuperado",
   "redPacketsQrHint": "Escaneie no Bread ou em qualquer câmera para resgatar",
   "redPacketsReclaimButton": "Recuperar não resgatados",
   "redPacketsReclaimFailed": "Falha ao recuperar notes não resgatadas",
