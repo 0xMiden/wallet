@@ -503,17 +503,18 @@ test('Guardian bridges USDCX to Arbitrum USDC and back via NEAR 1Click', async (
           const refundHashes = extractRefundHashes(settledForward, resolvedSourceHash, resolvedSourceNoteId).map(
             hash => (/^(?:0x)?[0-9a-f]{64}$/i.test(hash) ? hash : sanitizedErrorCause({ message: hash }, process.env))
           );
+          let refundBadgeError: BadgeEarnedSheetError | undefined;
           await walletB.triggerSync(true);
           const remainingRefundMs = testDeadline - Date.now();
           if (remainingRefundMs > 0) {
             await walletB
               .claimAllNotes(Math.min(Math.max(1, Math.floor(remainingRefundMs / 2)), MAX_CLAIM_CALL_MS))
               .catch((error: unknown) => {
-                if (error instanceof BadgeEarnedSheetError) throw error;
+                if (error instanceof BadgeEarnedSheetError) refundBadgeError = error;
               });
           }
           const refreshRefundMs = testDeadline - Date.now();
-          if (refreshRefundMs > 0) {
+          if (!refundBadgeError && refreshRefundMs > 0) {
             await walletB.refreshBalancesLanded(Math.max(1, Math.min(90_000, refreshRefundMs)));
           }
           const afterRefundBalance = await vaultBalanceByFaucetId(walletB.page, nativeFaucet);
@@ -551,6 +552,13 @@ test('Guardian bridges USDCX to Arbitrum USDC and back via NEAR 1Click', async (
             ]
           );
           wroteSummary = true;
+          if (refundBadgeError) {
+            throw new BadgeEarnedSheetError(
+              `${refundBadgeError.message} (NEAR forward quote refunded, reason=${safeRefundReason}, ` +
+                `sourceMatched=${matchedSource}, sweepConfirmed=${sweepConfirmed}, refundHashes=${refundHashes.join(',') || 'none'})`,
+              { cause: refundBadgeError }
+            );
+          }
           throw new Error(
             `NEAR forward quote refunded (reason=${safeRefundReason}, ` +
               `sourceMatched=${matchedSource}, sweepConfirmed=${sweepConfirmed}, refundHashes=${refundHashes.join(',') || 'none'})`
