@@ -2154,6 +2154,65 @@
     "message": "Guardianは、まだ前回の取引を処理中です。今回の取引は自動的に続行されます。",
     "englishSource": "Your Guardian is still finishing your previous transaction. This one continues automatically."
   },
+  "aheadClaimingNote": {
+    "message": "noteの$amount$を請求する",
+    "englishSource": "Claiming a note of $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "aheadClaimingNotes": {
+    "message": "$count$のnotesを請求：$amount$",
+    "englishSource": "Claiming $count$ notes: $amount$",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      },
+      "amount": {
+        "content": "$2"
+      }
+    }
+  },
+  "aheadSending": {
+    "message": "$amount$の送金",
+    "englishSource": "Sending $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "aheadSwapping": {
+    "message": "$amount$のスワップ",
+    "englishSource": "Swapping $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "aheadOther": {
+    "message": "別の取引の完了",
+    "englishSource": "Finishing another transaction"
+  },
+  "aheadClaimStep": {
+    "message": "クレームの受信待ち",
+    "englishSource": "Waiting for an incoming claim"
+  },
+  "aheadStep": {
+    "message": "別の取引を待機中",
+    "englishSource": "Waiting for another transaction"
+  },
+  "aheadClaimDescription": {
+    "message": "お使いのウォレットは、受信した請求の処理を完了しようとしています。このトランザクションは、その処理終了後に自動的に開始されます。",
+    "englishSource": "Your wallet is finishing an incoming claim. This transaction starts automatically after it."
+  },
+  "aheadDescription": {
+    "message": "お使いのウォレットは別の取引を完了しようとしています。この取引は、その直後に自動的に開始されます。",
+    "englishSource": "Your wallet is finishing another transaction. This one starts automatically after it."
+  },
   "transactionStepDurationSec": {
     "message": "$seconds$ 秒",
     "englishSource": "$seconds$ sec",

@@ -2154,6 +2154,65 @@
     "message": "Tu «Guardian» todavía está completando tu transacción anterior. Esta continúa automáticamente.",
     "englishSource": "Your Guardian is still finishing your previous transaction. This one continues automatically."
   },
+  "aheadClaimingNote": {
+    "message": "Reclamar un note de $amount$",
+    "englishSource": "Claiming a note of $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "aheadClaimingNotes": {
+    "message": "Reclamar $count$ notes: $amount$",
+    "englishSource": "Claiming $count$ notes: $amount$",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      },
+      "amount": {
+        "content": "$2"
+      }
+    }
+  },
+  "aheadSending": {
+    "message": "Enviar $amount$",
+    "englishSource": "Sending $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "aheadSwapping": {
+    "message": "Intercambio de $amount$",
+    "englishSource": "Swapping $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "aheadOther": {
+    "message": "Finalización de otra transacción",
+    "englishSource": "Finishing another transaction"
+  },
+  "aheadClaimStep": {
+    "message": "A la espera de una reclamación entrante",
+    "englishSource": "Waiting for an incoming claim"
+  },
+  "aheadStep": {
+    "message": "A la espera de otra transacción",
+    "englishSource": "Waiting for another transaction"
+  },
+  "aheadClaimDescription": {
+    "message": "Tu monedero está completando una reclamación entrante. Esta transacción se inicia automáticamente a continuación.",
+    "englishSource": "Your wallet is finishing an incoming claim. This transaction starts automatically after it."
+  },
+  "aheadDescription": {
+    "message": "Tu monedero está finalizando otra transacción. Esta se inicia automáticamente después de aquella.",
+    "englishSource": "Your wallet is finishing another transaction. This one starts automatically after it."
+  },
   "transactionStepDurationSec": {
     "message": "$seconds$ seg",
     "englishSource": "$seconds$ sec",

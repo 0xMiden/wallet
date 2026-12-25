@@ -53,7 +53,9 @@ export const GUARDIAN_TRANSACTION_STEPS = [
     // entries only keep the coordinated set from mistiming such a row if a future
     // caller reaches it another way — they are not evidence that it can.
     fallbackStartStage: 'signing-locally',
-    activeStages: ['syncing', 'creating-proposal', 'signing-proposal', 'signing-locally']
+    // The pickup stamps `sending` on every row, and a Guardian row makes its proposal after it. In the proof step it
+    // ticked the approval, and `creating-proposal` then took the tick back (#2509).
+    activeStages: ['syncing', 'sending', 'creating-proposal', 'signing-proposal', 'signing-locally']
   },
   {
     id: 'generating-proof',
@@ -63,7 +65,7 @@ export const GUARDIAN_TRANSACTION_STEPS = [
     // stamps `executing`, but the offscreen copy's stamps are fire-and-forget, so a lost one falls back here.
     startStage: 'executing',
     fallbackStartStage: 'proving',
-    activeStages: ['sending', 'executing', 'proving']
+    activeStages: ['executing', 'proving']
   },
   {
     id: 'submitting',
@@ -140,7 +142,7 @@ export const DIRECT_SWITCH_TRANSACTION_STEPS = [
     // signature alone — a couple of seconds standing in for half a minute.
     startStage: 'creating-proposal',
     fallbackStartStage: 'signing-locally',
-    activeStages: ['syncing', 'creating-proposal', 'signing-proposal', 'signing-locally']
+    activeStages: ['syncing', 'sending', 'creating-proposal', 'signing-proposal', 'signing-locally']
   },
   ...GUARDIAN_TRANSACTION_STEPS.slice(1)
 ] as const satisfies readonly TransactionStepDef[];

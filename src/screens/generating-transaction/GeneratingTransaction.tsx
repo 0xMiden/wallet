@@ -77,8 +77,10 @@ import {
   resolveMarketDepositReturnPath,
   waitsToDeliverNote
 } from './helper';
+import { waitCopyKeys } from './transaction-ahead';
 import { TransactionSuccess } from './TransactionSuccess';
 import { TransactionSummaryBadge, useTransactionSummaryBadgeContent } from './TransactionSummaryBadge';
+import { TransactionHeroSlot } from './TransactionWaitScene';
 import type {
   GeneratingTransactionPageProps,
   GeneratingTransactionProps,
@@ -87,6 +89,7 @@ import type {
 } from './types';
 import { useMarketDepositTracking } from './useMarketDepositTracking';
 import { useTransactionRow } from './useTransactionRow';
+import { useTransactionWait } from './useTransactionWait';
 
 export type { GeneratingTransactionPageProps, GeneratingTransactionProps } from './types';
 
@@ -228,6 +231,7 @@ export const GeneratingTransactionPage: FC<GeneratingTransactionPageProps> = ({ 
     ? (accounts.find(a => sameWalletAccountId(a.publicKey, active.accountId))?.type ?? currentAccountType)
     : currentAccountType;
   const isGuardian = txAccountType === WalletType.Guardian;
+  const transactionWait = useTransactionWait(active, isGuardian);
   const marketDepositForOtherAccount = Boolean(
     marketDeposit &&
     active?.accountId &&
@@ -420,6 +424,7 @@ export const GeneratingTransactionPage: FC<GeneratingTransactionPageProps> = ({ 
           retryErrorDiagnostics={shownRefusal?.diagnostics}
           marketDepositTransfer={marketDepositTransfer}
           marketDepositBalanceSynced={marketDepositBalanceSynced}
+          transactionWait={transactionWait}
         />
       </div>
     </div>
@@ -447,7 +452,8 @@ export const GeneratingTransaction: React.FC<GeneratingTransactionProps> = ({
   retryErrorId,
   retryErrorDiagnostics,
   marketDepositTransfer,
-  marketDepositBalanceSynced = false
+  marketDepositBalanceSynced = false,
+  transactionWait
 }) => {
   const [showSuccessReceipt, setShowSuccessReceipt] = useState(false);
   useUserVisibleError(
@@ -519,10 +525,14 @@ export const GeneratingTransaction: React.FC<GeneratingTransactionProps> = ({
   const submission = failedRow !== undefined ? shownSubmissionFeedback(failedRow) : undefined;
   const unconfirmed = transactionComplete && hasErrors && failedRow !== undefined && readsAsNotConfirmed(failedRow);
   const stageTimestamps = activeTransaction?.stageTimestamps ?? completedTransaction?.stageTimestamps;
-  // The pipeline requeued this row while its Guardian settles the account's previous transaction (#312): say so
-  // instead of spinning the approval step. Only a Queued row counts, since the mark survives a Failed end.
+  // The row waits its turn behind another transaction of its account (#2509), or its Guardian refused it as busy and
+  // the wallet cannot name the transaction that is settling (#312). Only a Queued row counts for the mark, since the
+  // mark survives a Failed end.
   const guardianBusy =
     isGuardian && activeTransaction?.status === ITransactionStatus.Queued && activeTransaction.guardianBusy === true;
+  const wait = transactionComplete ? undefined : (transactionWait ?? (guardianBusy ? {} : undefined));
+  const waitCopy = wait && waitCopyKeys(wait);
+  const waitDescriptionKey = waitCopy?.description;
 
   useEffect(() => {
     if (!transactionComplete || hasErrors) {
@@ -642,7 +652,7 @@ export const GeneratingTransaction: React.FC<GeneratingTransactionProps> = ({
             defaultValue: 'Bridging your deposit to Hyperliquid.'
           });
     }
-    if (guardianBusy) return t('guardianBusyDescription');
+    if (waitDescriptionKey !== undefined) return t(waitDescriptionKey);
     return t(getStageDescriptionKey(activeStage));
   }, [
     bridgeTerminalStatus,
@@ -661,7 +671,7 @@ export const GeneratingTransaction: React.FC<GeneratingTransactionProps> = ({
     stepTransactionComplete,
     stepHasErrors,
     marketStepStates.creditingState,
-    guardianBusy,
+    waitDescriptionKey,
     submission
   ]);
 
@@ -680,7 +690,7 @@ export const GeneratingTransaction: React.FC<GeneratingTransactionProps> = ({
   const visibleTitle = transactionComplete ? headerText() : t(processingTitleKey);
   const processingTitle = t('transactionProcessingHeader', { defaultValue: 'Processing' });
   const footerDescription =
-    transactionComplete || guardianBusy || (marketDeposit !== undefined && stepTransactionComplete && !stepHasErrors)
+    transactionComplete || wait || (marketDeposit !== undefined && stepTransactionComplete && !stepHasErrors)
       ? descriptionText()
       : t('generatingTransactionDescription');
   // On failure the row's stage freezes at the failing phase (setTransactionStage
@@ -693,8 +703,8 @@ export const GeneratingTransaction: React.FC<GeneratingTransactionProps> = ({
   // the spinner — while the title already reads "Transaction completed".
   const failedHeroState: TransactionHeroState = unconfirmed ? 'unconfirmed' : 'failed';
   const heroState: TransactionHeroState = !transactionComplete ? 'processing' : hasErrors ? failedHeroState : 'success';
-  // While the Guardian is busy, its step waits rather than spinning (#312).
-  const guardianWaitState: TransactionStepState = 'pending';
+  // While the row waits its turn, the Guardian's step waits rather than spinning (#312).
+  const waitState: TransactionStepState = 'pending';
   const actionTitle = transactionComplete ? t('done') : t('hide');
   const offersRetry = transactionComplete && hasErrors && canRetry && onRetry !== undefined;
   const heldByGuardian = guardianHoldUntil !== undefined;
@@ -849,12 +859,15 @@ export const GeneratingTransaction: React.FC<GeneratingTransactionProps> = ({
                 {transactionComplete && !hasErrors ? t(processingTitleKey) : visibleTitle}
               </h2>
               {privateSwapOrder && <SwapOrderTypeTag orderType="private" size="sm" className="mt-2" />}
+              <TransactionHeroSlot wait={wait} />
             </>
           ) : (
             <>
-              <div className="tx-stage-hero">
-                <TransactionHeroIcon state={heroState} accent={accent} />
-              </div>
+              <TransactionHeroSlot wait={wait}>
+                <div className="tx-stage-hero">
+                  <TransactionHeroIcon state={heroState} accent={accent} />
+                </div>
+              </TransactionHeroSlot>
 
               <h2 className="mt-5 w-full px-1 text-center font-heading text-[1.75rem] font-bold leading-none text-ink">
                 {visibleTitle}
@@ -891,9 +904,9 @@ export const GeneratingTransaction: React.FC<GeneratingTransactionProps> = ({
             )}
             {/* For a NEAR Intents send these are the sub-steps of "Sending to deposit address". */}
             {steps.map((step, index) => {
-              const waitingOnGuardian = guardianBusy && index === 0;
-              const state = waitingOnGuardian
-                ? guardianWaitState
+              const stepWaitCopy = index === 0 ? waitCopy : undefined;
+              const state = stepWaitCopy
+                ? waitState
                 : getTransactionStepState(
                     index,
                     activeStepIndex,
@@ -906,7 +919,7 @@ export const GeneratingTransaction: React.FC<GeneratingTransactionProps> = ({
                   key={step.id}
                   step={step}
                   state={state}
-                  label={waitingOnGuardian ? t('guardianBusyStep') : undefined}
+                  label={stepWaitCopy && t(stepWaitCopy.step)}
                   accent={accent}
                   isLast={index === steps.length - 1 && marketDeposit === undefined}
                   meta={state === 'complete' ? stepDurationLabels[index] : undefined}

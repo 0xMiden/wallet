@@ -1593,6 +1593,32 @@ describe('GeneratingTransaction stage + state rendering', () => {
     act(() => root.unmount());
   });
 
+  it.each(['send', 'swap'] as const)(
+    'a %s behind a claim waits, also once the pipeline picked it up (#2509)',
+    async type => {
+      const { container, root } = await renderInto(
+        <GeneratingTransaction
+          isGuardian={true}
+          onDoneClick={() => {}}
+          transactionComplete={false}
+          activeStage="creating-proposal"
+          activeType={type}
+          activeTransaction={
+            makeTx({ type, status: ITransactionStatus.GeneratingTransaction, stage: 'creating-proposal' }) as never
+          }
+          transactionWait={{ ahead: makeTx({ id: 'claim', type: 'consume' }) as never }}
+        />
+      );
+      const rows = Array.from(container.querySelectorAll('[data-transaction-step]'));
+
+      expect(rows.map(row => row.getAttribute('data-state'))).toEqual(['pending', 'pending', 'pending', 'pending']);
+      expect(rows[0]?.textContent).toContain('aheadClaimStep');
+      expect(container.querySelector('[data-testid="transaction-wait"]')).not.toBeNull();
+      expect(container.querySelector('[aria-live="polite"]')?.textContent).toContain('aheadClaimDescription');
+      act(() => root.unmount());
+    }
+  );
+
   it('a row being processed shows the working step and the usual copy, whatever its busy mark says (#312)', async () => {
     const { container, root } = await renderInto(
       <GeneratingTransaction
