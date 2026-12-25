@@ -41,6 +41,7 @@ const DYNAMIC_SRC_PATTERNS: Record<string, { file: string; snippet: string }[]> 
 
 const DYNAMIC_FILE_SNIPPETS = [
   { file: 'src/screens/swap-flow/SelectSwapToken.tsx', snippet: 'data-testid={`swap-token-${token.symbol}`}' },
+  { file: 'src/screens/send-flow/SelectToken.tsx', snippet: 'data-testid={`send-token-${b.metadata.symbol}`}' },
   { file: 'src/screens/swap-flow/ReviewSwap.tsx', snippet: "'data-testid': `swap-expiry-preset-${candidate.id}`" },
   { file: 'src/screens/deposit-flow/DepositTokenSheet.tsx', snippet: 'data-testid={`deposit-token-${option.id}`}' },
   {

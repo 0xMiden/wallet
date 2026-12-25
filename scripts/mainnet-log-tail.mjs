@@ -67,13 +67,19 @@ export function sanitizedErrorCause(error, env = process.env) {
     .map(([, value]) => value ?? '');
   let root = error;
   for (let depth = 0; depth < 5 && root instanceof Error && root.cause !== undefined; depth++) root = root.cause;
-  const raw =
-    root instanceof Error
-      ? `${root.name}: ${root.message}`
-      : typeof root?.message === 'string'
-        ? root.message
-        : String(root);
-  return sanitizedTail(raw.split('\n')[0] ?? '', secrets)
+  let raw;
+  try {
+    raw =
+      root instanceof Error
+        ? `${root.name}: ${root.message}`
+        : typeof root?.message === 'string'
+          ? root.message
+          : String(root);
+  } catch {
+    return 'Unstringifiable error';
+  }
+  const firstLine = sanitizedTail(raw, secrets).split('\n')[0] ?? '';
+  return firstLine
     .replace(/https?:\/\/\S+/gi, '[url]')
     .replace(/\?\S+/g, '?[query]')
     .replace(/\s+/g, ' ')

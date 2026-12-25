@@ -99,6 +99,10 @@ describe('mainnet log tail sanitization', () => {
     });
     expect(sanitizedErrorCause(deep)).toContain('l1');
     expect(sanitizedErrorCause({ message: 'failed /path?token=abc123' })).toBe('failed /path?[query]');
+    expect(sanitizedErrorCause(Object.create(null))).toBe('Unstringifiable error');
+    expect(
+      sanitizedErrorCause(new Error('prefix line1\nline2'), { E2E_MAINNET_MULTILINE: 'line1\nline2' })
+    ).not.toContain('line1');
   });
 
   it('avoids catastrophic backtracking on long separator runs and escaped newline-word runs', () => {

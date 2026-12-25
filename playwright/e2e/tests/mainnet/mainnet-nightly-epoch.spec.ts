@@ -372,7 +372,7 @@ test('Guardian bridges USDCX to Arbitrum USDC and back via Epoch', async ({ wall
           `Epoch wallet review quote failed (status=${walletQuote.status}, success=${String(walletQuote.body?.success)})`
         );
       }
-      if (String(walletQuote.body.tokenIn ?? '') !== principal.toString()) {
+      if (parseEpochTokenOutBaseUnits(walletQuote.body.tokenIn, 6) !== principal) {
         throw new Error(
           `Epoch wallet review quote tokenIn ${String(walletQuote.body.tokenIn ?? '')} did not match principal ${principal}`
         );
@@ -460,10 +460,18 @@ test('Guardian bridges USDCX to Arbitrum USDC and back via Epoch', async ({ wall
                 throw error;
               }
               if (!Array.isArray(status)) return '';
+              const failed = status.find(
+                entry =>
+                  entry.chainId === ARBITRUM_CHAIN_ID &&
+                  ['failed', 'error', 'reverted', 'refunded'].includes(String(entry.status ?? '').toLowerCase())
+              );
+              if (failed) {
+                throw new Error(`Epoch forward intent ended in status ${String(failed.status)}`);
+              }
               const legs = status.filter(
                 entry =>
                   entry.chainId === ARBITRUM_CHAIN_ID &&
-                  ['success', 'completed'].includes(entry.status) &&
+                  ['success', 'completed'].includes(String(entry.status ?? '').toLowerCase()) &&
                   typeof entry.transactionHash === 'string' &&
                   isHash(entry.transactionHash)
               );
@@ -537,11 +545,14 @@ test('Guardian bridges USDCX to Arbitrum USDC and back via Epoch', async ({ wall
     const reverseQuoteOut = reverseQuote.success ? parseEpochTokenOutBaseUnits(reverseQuote.tokenOut, 6) : null;
     if (
       !reverseQuote.success ||
+      reverseQuote.resourceLockRequired !== true ||
       reverseQuoteIn !== receivedUsdc ||
       reverseQuoteOut === null ||
       reverseQuoteOut < reverseMinOut
     ) {
-      throw new Error('Epoch reverse quote failed, drifted from received Arbitrum USDC, or fell below reverse minimum');
+      throw new Error(
+        'Epoch reverse quote failed, omitted resourceLockRequired, drifted from received Arbitrum USDC, or fell below reverse minimum'
+      );
     }
     const reverseInput = principal > receivedUsdc ? principal : receivedUsdc;
     const reversePrincipalUsd = tokenValueUsdMicro(reverseInput, 6, stablePrice, true);
@@ -596,10 +607,18 @@ test('Guardian bridges USDCX to Arbitrum USDC and back via Epoch', async ({ wall
                 throw error;
               }
               if (!Array.isArray(status)) return '';
+              const failed = status.find(
+                entry =>
+                  entry.chainId === sdkMod.MIDEN_VIRTUAL_CHAIN_ID &&
+                  ['failed', 'error', 'reverted', 'refunded'].includes(String(entry.status ?? '').toLowerCase())
+              );
+              if (failed) {
+                throw new Error(`Epoch reverse intent ended in status ${String(failed.status)}`);
+              }
               const legs = status.filter(
                 entry =>
                   entry.chainId === sdkMod.MIDEN_VIRTUAL_CHAIN_ID &&
-                  ['success', 'completed'].includes(entry.status) &&
+                  ['success', 'completed'].includes(String(entry.status ?? '').toLowerCase()) &&
                   typeof Reflect.get(entry, 'midenNoteId') === 'string' &&
                   isHash(String(Reflect.get(entry, 'midenNoteId')))
               );

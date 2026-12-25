@@ -149,7 +149,8 @@ async function resolvePrincipalOutputNoteId(
                 () => {
                   settled = true;
                 },
-                () => {
+                err => {
+                  if (err instanceof WebAssembly.RuntimeError) runtimeError = true;
                   settled = true;
                 }
               ),
@@ -355,7 +356,11 @@ test('Guardian bridges USDCX to Arbitrum USDC and back via NEAR 1Click', async (
             throw error;
           }
           const message = error instanceof Error ? error.message : String(error);
-          if (/missing (?:valid )?refundFee|signature|binding|deadline|config/i.test(message)) {
+          if (
+            /missing (?:valid )?refundFee|lacks a bounded|signed execution terms|signature|binding|deadline|config/i.test(
+              message
+            )
+          ) {
             throw error;
           }
           lastQuoteError =

@@ -213,6 +213,19 @@ it('does not poll a non-absence indexer failure', async () => {
   ).rejects.toThrow('Public mainnet maker lookup failed');
   expect(fetcher).toHaveBeenCalledTimes(1);
 });
+it('retries transient HTTP 429/5xx and network errors while polling for own note creator', async () => {
+  fetcher
+    .mockReset()
+    .mockResolvedValueOnce(new Response('rate limited', { status: 429 }))
+    .mockRejectedValueOnce(new TypeError('network reset'))
+    .mockResolvedValueOnce(json({ data: { note: { note_id: noteId, sender, block_number: '828100' } } }))
+    .mockResolvedValueOnce(new Response('bad gateway', { status: 502 }))
+    .mockResolvedValueOnce(json(reply()));
+  await expect(
+    waitForMainnetMidenOwnNoteCreator(noteId, senderHex, new AbortController().signal, fetcher)
+  ).resolves.toMatchObject({ transactionId: txId, noteIds: [noteId] });
+  expect(fetcher).toHaveBeenCalledTimes(5);
+});
 it('refuses invalid provider fingerprints without contacting an indexer', async () => {
   await expect(readMainnetMidenOutputCandidates('not-a-hash', self, fetcher)).rejects.toThrow();
   expect(fetcher).not.toHaveBeenCalled();
