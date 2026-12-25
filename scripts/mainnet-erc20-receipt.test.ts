@@ -31,9 +31,7 @@ describe('extractErc20Received', () => {
       transferLog(TOKEN, RECIPIENT, RECIPIENT, 30n)
     ];
     expect(() => extractErc20Received(noise, TOKEN, RECIPIENT)).toThrow('found 0');
-    expect(
-      extractErc20Received([...noise, transferLog(TOKEN, SENDER, RECIPIENT, 999n)], TOKEN, RECIPIENT)
-    ).toBe(999n);
+    expect(extractErc20Received([...noise, transferLog(TOKEN, SENDER, RECIPIENT, 999n)], TOKEN, RECIPIENT)).toBe(999n);
   });
 
   it('fails when multiple matching Transfer logs are present', () => {
