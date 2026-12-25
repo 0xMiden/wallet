@@ -192,7 +192,13 @@ describe('validateEpochForwardWalletQuote', () => {
   });
 
   it('rejects array or non-object request envelopes', () => {
-    for (const requestBody of [[], 'bad', { compact: [] }, { compact: { mandate: [] } }]) {
+    const validMandate = { tokenInAmount: '1000000' };
+    for (const requestBody of [
+      Object.assign([], { compact: { mandate: validMandate } }),
+      'bad',
+      { compact: Object.assign([], { mandate: validMandate }) },
+      { compact: { mandate: Object.assign([], validMandate) } }
+    ]) {
       expect(() => validateEpochForwardWalletQuote(validExchange({ requestBody }), 1_000_000n, 995_000n)).toThrow(
         /compact\.mandate\.tokenInAmount/
       );

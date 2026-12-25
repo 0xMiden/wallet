@@ -343,8 +343,8 @@ test('Guardian bridges USDCX to Arbitrum USDC and back via Epoch', async ({ wall
     const onQuoteResponse = (response: import('@playwright/test').Response) => {
       const request = response.request();
       if (!isQuoteRequest(request)) return;
-      const seq = requestSeqs.get(request) ?? ++requestSeq;
-      if (seq < latestQuoteSeq) return;
+      const seq = requestSeqs.get(request);
+      if (seq === undefined || seq < latestQuoteSeq) return;
       latestQuoteSeq = seq;
       let requestBody: unknown = null;
       try {
