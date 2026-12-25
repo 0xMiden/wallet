@@ -85,7 +85,8 @@ export function planMainnetSwapLoop(candidate: SwapLoopCandidate): SwapLoopPlan 
     if (leg.offer < SWAP_MIN_BASE_UNITS || leg.minimumReceive < SWAP_MIN_BASE_UNITS)
       throw new SwapRouteOutsideLimits('Swap leg is dust-sized and may not be quotable');
     const input = swapValue(leg.offered, leg.offer);
-    if (swapValue(leg.offered, leg.offer, false) < 1_000_000n) throw new SwapRouteOutsideLimits('Swap below $1 minimum');
+    if (swapValue(leg.offered, leg.offer, false) < 1_000_000n)
+      throw new SwapRouteOutsideLimits('Swap below $1 minimum');
     const output = swapValue(leg.requested, leg.minimumReceive, false);
     loss += input > output ? input - output : 0n;
   }
@@ -141,6 +142,51 @@ export function realizedSwapLoss(samples: readonly { before: SwapHolding; after:
   return loss > 0n ? loss : 0n;
 }
 
+export function attributedForwardProceeds(received: bigint, minimumReceive: bigint): bigint {
+  if (minimumReceive <= 0n || received < minimumReceive) {
+    throw new Error(`Forward swap proceeds ${received} fell below minimum ${minimumReceive}`);
+  }
+  return received <= minimumReceive * 2n ? received : minimumReceive;
+}
+
+export function assertMainnetSwapReverseCap(input: {
+  forwardOffer: SwapHolding & { amount: bigint };
+  reverseMinimumReceive: bigint;
+  native: SwapHolding;
+  baseFee: bigint;
+  recoveryTxs: bigint;
+}): bigint {
+  validateHolding(input.forwardOffer);
+  validateHolding(input.native);
+  if (input.baseFee <= 0n || input.recoveryTxs !== 2n) throw new Error('Invalid swap fee budget');
+  if (input.reverseMinimumReceive < SWAP_MIN_BASE_UNITS) {
+    throw new SwapRouteOutsideLimits('Reverse swap minimum output is dust-sized');
+  }
+  const offeredUsd = swapValue(input.forwardOffer, input.forwardOffer.amount, true);
+  const returnedUsd = swapValue(input.forwardOffer, input.reverseMinimumReceive, false);
+  const perTx = input.baseFee * SWAP_TX_FEE_MULTIPLE;
+  const worstCase =
+    (offeredUsd > returnedUsd ? offeredUsd - returnedUsd : 0n) +
+    (4n + input.recoveryTxs) * swapValue(input.native, perTx);
+  if (worstCase > SWAP_LOSS_CAP) {
+    throw new SwapRouteOutsideLimits('Reverse swap exceeds $2 round-trip loss cap');
+  }
+  return worstCase;
+}
+
+export function assertMainnetSwapReverseReceipt(input: {
+  usdcxBefore: bigint;
+  usdcxAfter: bigint;
+  principal: bigint;
+  feeReserve: bigint;
+  reverseMinimumReceive: bigint;
+}): void {
+  const minExpectedAfter = input.usdcxBefore - input.principal - input.feeReserve + input.reverseMinimumReceive;
+  if (input.usdcxAfter < minExpectedAfter) {
+    throw new Error(`Reverse swap USDCX balance ${input.usdcxAfter} fell below expected floor ${minExpectedAfter}`);
+  }
+}
+
 export function swapSearchAmounts(holding: SwapHolding): bigint[] {
   validateHolding(holding);
   const scale = 10n ** BigInt(holding.decimals);
@@ -150,5 +196,7 @@ export function swapSearchAmounts(holding: SwapHolding): bigint[] {
         cents => (cents * 10_000n * scale + holding.usdMicros - 1n) / holding.usdMicros
       )
     )
-  ].filter(amount => amount >= SWAP_MIN_BASE_UNITS && amount <= holding.balance && swapValue(holding, amount) <= SWAP_LOSS_CAP);
+  ].filter(
+    amount => amount >= SWAP_MIN_BASE_UNITS && amount <= holding.balance && swapValue(holding, amount) <= SWAP_LOSS_CAP
+  );
 }

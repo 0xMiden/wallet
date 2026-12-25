@@ -589,6 +589,7 @@ describe('prepareMainnetSwapReview order type and readiness gate', () => {
   it('throws during preparation so runPreparedSwap marks the attempt unspent when swap-submit stays disabled', async () => {
     const { wallet } = createReviewFixture({ allowPublicEnable: false });
     const unspent = jest.fn();
+    const onBeforeSubmit = jest.fn();
     await expect(
       runPreparedSwap(async () => {
         const prepared = await Reflect.apply(prepareMainnetSwapReview, undefined, [
@@ -597,12 +598,38 @@ describe('prepareMainnetSwapReview order type and readiness gate', () => {
           assetA,
           assetB,
           1_010_000n,
-          1_009_000n
+          1_009_000n,
+          () => {},
+          '7d',
+          onBeforeSubmit
         ]);
         return prepared.submit;
       }, unspent)
     ).rejects.toThrow('The wallet refused the live swap review');
+    expect(onBeforeSubmit).not.toHaveBeenCalled();
     expect(unspent).toHaveBeenCalledTimes(1);
+  });
+
+  it('calls onBeforeSubmit only after submitButton stays enabled inside submit()', async () => {
+    const { wallet, clicked } = createReviewFixture({ allowPublicEnable: true });
+    const onBeforeSubmit = jest.fn(() => {
+      expect(clicked.at(-1)).not.toBe('swap-submit');
+    });
+    const prepared = await Reflect.apply(prepareMainnetSwapReview, undefined, [
+      wallet,
+      'https://solver.example',
+      assetA,
+      assetB,
+      1_010_000n,
+      1_009_000n,
+      () => {},
+      '7d',
+      onBeforeSubmit
+    ]);
+    expect(onBeforeSubmit).not.toHaveBeenCalled();
+    await prepared.submit();
+    expect(onBeforeSubmit).toHaveBeenCalledTimes(1);
+    expect(clicked.at(-1)).toBe('swap-submit');
   });
 });
 
