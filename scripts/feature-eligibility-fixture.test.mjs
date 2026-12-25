@@ -518,3 +518,55 @@ test('keeps default eager retry budget below start-e2e-eligibility 30s readiness
     `worst-case retry budget ${worstCaseMs}ms must stay below launcher deadline ${launcherDeadlineMs}ms`
   );
 });
+
+test('aborts retrying siblings on eager failure and coalesces or cancels lazySource retries on close', async () => {
+  let siblingAborted = false;
+  await assert.rejects(
+    createEligibilityFixture({
+      networks: ['mainnet', 'testnet'],
+      retryDelayMs: 5_000,
+      fetchImpl: async (url, init) => {
+        if (url.endsWith('/mainnet.json')) {
+          return new Response('missing', { status: 404 });
+        }
+        init.signal.addEventListener('abort', () => {
+          siblingAborted = true;
+        });
+        return new Response('unavailable', { status: 503 });
+      }
+    }),
+    /HTTP 404/
+  );
+  assert.equal(siblingAborted, true);
+
+  let lazyCalls = 0;
+  let releaseFirst;
+  const firstStarted = new Promise(resolve => {
+    releaseFirst = resolve;
+  });
+  let lazyAborted = false;
+  const fixture = await createEligibilityFixture({
+    networks: ['testnet'],
+    lazySource: true,
+    retryDelayMs: 5_000,
+    fetchImpl: async (_url, init) => {
+      lazyCalls += 1;
+      init.signal.addEventListener('abort', () => {
+        lazyAborted = true;
+      });
+      releaseFirst();
+      return new Response('unavailable', { status: 503 });
+    }
+  });
+  await fixture.listen(0);
+  const req1 = fetch(`${fixture.url}/testnet.json`).catch(() => undefined);
+  const req2 = fetch(`${fixture.url}/testnet.json`).catch(() => undefined);
+  await firstStarted;
+  await new Promise(resolve => setTimeout(resolve, 25));
+  assert.equal(lazyCalls, 1);
+  const startedClose = Date.now();
+  await fixture.close();
+  await Promise.all([req1, req2]);
+  assert.equal(lazyAborted, true);
+  assert.ok(Date.now() - startedClose < 1_000, 'close() must abort retryDelayMs immediately');
+});

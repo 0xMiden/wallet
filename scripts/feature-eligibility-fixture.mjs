@@ -1,4 +1,5 @@
 import { createServer } from 'node:http';
+import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 
 const PUBLISHED_SOURCE = 'https://raw.githubusercontent.com/0xMiden/wallet-config/main';
@@ -150,16 +151,19 @@ export async function createEligibilityFixture({
   let allowedOverrides;
   const maxAttempts = 3;
   const attemptTimeoutMs = 8_000;
-  const readSource = async network => {
+  const shutdown = new AbortController();
+  const inFlight = new Map();
+  const readSource = async (network, outerSignal = shutdown.signal) => {
     const url = `${source.replace(/\/$/, '')}/${network}.json`;
     for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+      if (outerSignal.aborted) throw outerSignal.reason;
       let text;
       let terminalError;
       let attemptFailure;
       try {
         // 3 * 8s + 2 * 1s = 26s max, staying under start-e2e-eligibility.mjs's 30s readiness deadline.
         const response = await fetchImpl(url, {
-          signal: AbortSignal.timeout(attemptTimeoutMs)
+          signal: AbortSignal.any([outerSignal, AbortSignal.timeout(attemptTimeoutMs)])
         });
         if (!response.ok) {
           await response.body?.cancel?.().catch(() => {});
@@ -173,7 +177,7 @@ export async function createEligibilityFixture({
           text = await response.text();
         }
       } catch (error) {
-        if (attempt === maxAttempts) throw error;
+        if (outerSignal.aborted || attempt === maxAttempts) throw error;
         attemptFailure = error instanceof Error ? error.message : String(error);
       }
       if (terminalError) throw terminalError;
@@ -183,17 +187,35 @@ export async function createEligibilityFixture({
           `Eligibility fixture attempt ${attempt}/${maxAttempts} failed for ${network}: ${attemptFailure}\n`
         );
       }
-      if (retryDelayMs > 0) await new Promise(resolve => setTimeout(resolve, retryDelayMs));
+      if (retryDelayMs > 0) await delay(retryDelayMs, undefined, { signal: outerSignal });
     }
   };
   if (!lazySource) {
+    const startup = new AbortController();
+    const startupSignal = AbortSignal.any([shutdown.signal, startup.signal]);
     await Promise.all(
       networks.map(async network => {
-        documents.set(network, network === 'localnet' ? localnetDocument() : await readSource(network));
+        try {
+          documents.set(
+            network,
+            network === 'localnet' ? localnetDocument() : await readSource(network, startupSignal)
+          );
+        } catch (error) {
+          startup.abort(error);
+          throw error;
+        }
       })
     );
   }
-  const read = async network => documents.get(network) ?? (lazySource ? readSource(network) : undefined);
+  const read = network => {
+    if (documents.has(network)) return Promise.resolve(documents.get(network));
+    if (!lazySource) return Promise.resolve(undefined);
+    if (!inFlight.has(network)) {
+      const pending = readSource(network).finally(() => inFlight.delete(network));
+      inFlight.set(network, pending);
+    }
+    return inFlight.get(network);
+  };
   const send = (response, status, body) => {
     response.writeHead(status, HEADERS);
     response.end(JSON.stringify(body));
@@ -310,6 +332,7 @@ export async function createEligibilityFixture({
       }),
     close: () =>
       new Promise((resolve, reject) => {
+        shutdown.abort(new Error('eligibility fixture closed'));
         waiting.forEach(({ response }) => response.destroy());
         server.close(error => (error ? reject(error) : resolve()));
         server.closeAllConnections();
