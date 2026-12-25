@@ -816,14 +816,31 @@ describe('claim-links queue orchestration', () => {
     expect(await Repo.transactions.count()).toBe(1);
 
     const firstRow = await Repo.transactions.get(first.txId);
+    const nowSec = Math.floor(Date.now() / 1000);
     await Repo.transactions.update(first.txId, {
       status: ITransactionStatus.Unconfirmed,
+      submitEvidence: [
+        {
+          attemptId: 'a-first',
+          capturedAt: nowSec - 30,
+          source: 'stage',
+          transactionId: `0x${'1'.repeat(64)}`,
+          initialCommitment: `0x${'2'.repeat(64)}`,
+          finalCommitment: `0x${'3'.repeat(64)}`,
+          initialNonce: '1',
+          outputNoteIds: [],
+          nullifiers: [],
+          refBlock: 100,
+          refBlockCommitment: `0x${'4'.repeat(64)}`,
+          expirationBlock: 700
+        }
+      ],
       extraInputs: { claimPacketReclaimSlots: firstRow?.extraInputs?.claimPacketReclaimSlots }
     });
     expect(await queueReclaimRedPacketTransaction(params)).toEqual(first);
     expect(await Repo.transactions.count()).toBe(1);
 
-    await Repo.transactions.update(first.txId, { status: ITransactionStatus.Failed });
+    await Repo.transactions.update(first.txId, { status: ITransactionStatus.Failed, submitEvidence: [] });
     const retried = await queueReclaimRedPacketTransaction(params);
     expect(retried.txId).not.toBe(first.txId);
     expect(retried.noteIds).toEqual(first.noteIds);
@@ -1030,8 +1047,24 @@ describe('claim-links queue orchestration', () => {
       accountId: SENDER,
       status: ITransactionStatus.Unconfirmed,
       displayIcon: 'RECEIVE',
-      initiatedAt: 1,
+      initiatedAt: Math.floor(Date.now() / 1000) - 30,
       noteIds: ['0xnote0', '0xnote1'],
+      submitEvidence: [
+        {
+          attemptId: 'a-conc',
+          capturedAt: Math.floor(Date.now() / 1000) - 30,
+          source: 'stage',
+          transactionId: `0x${'5'.repeat(64)}`,
+          initialCommitment: `0x${'6'.repeat(64)}`,
+          finalCommitment: `0x${'7'.repeat(64)}`,
+          initialNonce: '1',
+          outputNoteIds: [],
+          nullifiers: [],
+          refBlock: 100,
+          refBlockCommitment: `0x${'8'.repeat(64)}`,
+          expirationBlock: 700
+        }
+      ],
       extraInputs: {
         claimPacketReclaimSlots: packet.slots.map(slot => ({
           packId: packet.packId,
@@ -1205,6 +1238,12 @@ describe('claim-links queue orchestration', () => {
       ]
     });
     expect((await inspectClaimPacketAvailability(payload)).state).toBe('already-claimed');
+
+    await Repo.transactions.update('tx-unconf-self-q', {
+      status: ITransactionStatus.Unconfirmed,
+      submitEvidence: []
+    });
+    expect((await inspectClaimPacketAvailability(payload)).state).toBe('available');
   });
 
   it('rejects reclaim when effective network does not match packet network', async () => {
@@ -1233,8 +1272,24 @@ describe('claim-links queue orchestration', () => {
       accountId: SENDER,
       status: ITransactionStatus.Unconfirmed,
       displayIcon: 'RECEIVE',
-      initiatedAt: 1,
+      initiatedAt: Math.floor(Date.now() / 1000) - 30,
       noteIds: ['0xnote0', '0xnote1'],
+      submitEvidence: [
+        {
+          attemptId: 'a-unconf',
+          capturedAt: Math.floor(Date.now() / 1000) - 30,
+          source: 'stage',
+          transactionId: `0x${'9'.repeat(64)}`,
+          initialCommitment: `0x${'a'.repeat(64)}`,
+          finalCommitment: `0x${'b'.repeat(64)}`,
+          initialNonce: '1',
+          outputNoteIds: [],
+          nullifiers: [],
+          refBlock: 100,
+          refBlockCommitment: `0x${'c'.repeat(64)}`,
+          expirationBlock: 700
+        }
+      ],
       extraInputs: {
         claimPacketReclaimSlots: packet.slots.map(slot => ({
           packId: packet.packId,

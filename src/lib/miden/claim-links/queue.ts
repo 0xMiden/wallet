@@ -2,7 +2,13 @@ import Dexie from 'dexie';
 import { v4 as uuid } from 'uuid';
 
 import { requestSWTransactionProcessing } from 'lib/miden/activity';
-import { ConsumeTransaction, type ITransaction, ITransactionStatus, SendTransaction } from 'lib/miden/db/types';
+import {
+  ConsumeTransaction,
+  isLiveTransaction,
+  type ITransaction,
+  ITransactionStatus,
+  SendTransaction
+} from 'lib/miden/db/types';
 import * as Repo from 'lib/miden/repo';
 import { sameSpendingLimitIdentity } from 'lib/miden/spending-limits/identity';
 import { admitOutgoingTransaction, hasSpendingLimits, resolveOutgoingSpendUsd } from 'lib/miden/spending-limits/queue';
@@ -135,7 +141,9 @@ async function hasActiveOrCompletedLocalClaim(
   for (const slot of existingPack?.slots ?? []) {
     if (slot.status === 'pending' && slot.txId) {
       const txRow = await Repo.transactions.get(slot.txId);
-      if (txRow && (txRow.status !== ITransactionStatus.Failed || holdsNotes(txRow))) return true;
+      if (txRow && (isLiveTransaction(txRow) || txRow.status === ITransactionStatus.Completed || holdsNotes(txRow))) {
+        return true;
+      }
     }
   }
 

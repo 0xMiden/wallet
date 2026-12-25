@@ -1,7 +1,12 @@
 import { signalTransactionCompleted } from 'lib/backup/adopt-signal';
 import { deleteEphemeralClaimSecret } from 'lib/miden/claim-links/ephemeral-secrets';
 import type { IConsumeClaimPacketLink } from 'lib/miden/claim-links/types';
-import { type IConsumeClaimPacketExtraInputs, type ITransaction, ITransactionStatus } from 'lib/miden/db/types';
+import {
+  type IConsumeClaimPacketExtraInputs,
+  isLiveTransaction,
+  type ITransaction,
+  ITransactionStatus
+} from 'lib/miden/db/types';
 import * as Repo from 'lib/miden/repo';
 
 import { TERMINAL_STATUS_WRITE_ATTEMPTS, TERMINAL_STATUS_WRITE_BACKOFF_MS } from './terminal-write';
@@ -36,7 +41,7 @@ export const pendingRedPacketReclaims = () =>
       [ITransactionStatus.Unconfirmed, 'consume'],
       [ITransactionStatus.Failed, 'consume']
     ])
-    .filter(row => row.status !== ITransactionStatus.Failed || holdsNotes(row));
+    .filter(row => isLiveTransaction(row) || holdsNotes(row));
 
 export async function listPendingRedPacketReclaimPackIds(): Promise<Set<string>> {
   return new Set((await pendingRedPacketReclaims().toArray()).flatMap(row => reclaimPacketId(row) ?? []));

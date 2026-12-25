@@ -1217,8 +1217,24 @@ describe('claim-links recovery reconciliation', () => {
         accountId: '0x111111111111111111111111111111',
         status: ITransactionStatus.Unconfirmed,
         displayIcon: 'RECEIVE',
-        initiatedAt: 4,
-        noteIds: ['0xlive0']
+        initiatedAt: Math.floor(Date.now() / 1000) - 30,
+        noteIds: ['0xlive0'],
+        submitEvidence: [
+          {
+            attemptId: 'a-live',
+            capturedAt: Math.floor(Date.now() / 1000) - 30,
+            source: 'stage',
+            transactionId: `0x${'1'.repeat(64)}`,
+            initialCommitment: `0x${'2'.repeat(64)}`,
+            finalCommitment: `0x${'3'.repeat(64)}`,
+            initialNonce: '1',
+            outputNoteIds: [],
+            nullifiers: [],
+            refBlock: 100,
+            refBlockCommitment: `0x${'4'.repeat(64)}`,
+            expirationBlock: 700
+          }
+        ]
       }
     ]);
     await Repo.claimPackets.put(
@@ -1393,8 +1409,24 @@ describe('claim-links recovery reconciliation', () => {
         accountId: '0x111111111111111111111111111111',
         status: ITransactionStatus.Unconfirmed,
         displayIcon: 'RECEIVE',
-        initiatedAt: 2,
+        initiatedAt: Math.floor(Date.now() / 1000) - 30,
         noteIds: ['0xars0'],
+        submitEvidence: [
+          {
+            attemptId: 'a-ars',
+            capturedAt: Math.floor(Date.now() / 1000) - 30,
+            source: 'stage',
+            transactionId: `0x${'5'.repeat(64)}`,
+            initialCommitment: `0x${'6'.repeat(64)}`,
+            finalCommitment: `0x${'7'.repeat(64)}`,
+            initialNonce: '1',
+            outputNoteIds: [],
+            nullifiers: [],
+            refBlock: 100,
+            refBlockCommitment: `0x${'8'.repeat(64)}`,
+            expirationBlock: 700
+          }
+        ],
         extraInputs: {
           claimPacketReclaimSlots: [
             {
@@ -1534,8 +1566,24 @@ describe('claim-links recovery reconciliation', () => {
         accountId: '0x999999999999999999999999999999',
         status: ITransactionStatus.Unconfirmed,
         displayIcon: 'RECEIVE',
-        initiatedAt: 2,
+        initiatedAt: nowSec - 30,
         noteIds: ['0xrmg0'],
+        submitEvidence: [
+          {
+            attemptId: 'a-rmg',
+            capturedAt: nowSec - 30,
+            source: 'stage',
+            transactionId: `0x${'9'.repeat(64)}`,
+            initialCommitment: `0x${'a'.repeat(64)}`,
+            finalCommitment: `0x${'b'.repeat(64)}`,
+            initialNonce: '1',
+            outputNoteIds: [],
+            nullifiers: [],
+            refBlock: 100,
+            refBlockCommitment: `0x${'c'.repeat(64)}`,
+            expirationBlock: 700
+          }
+        ],
         extraInputs: {
           claimPacketReclaimSlots: [
             {
@@ -1719,5 +1767,104 @@ describe('claim-links recovery reconciliation', () => {
 
     const reconciled = await reconcileStoredClaimPackets();
     expect(reconciled.find(p => p.packId === 'pack-send-unconf-fail')?.slots[0]?.status).toBe('pending');
+  });
+
+  it('releases unreconcilable Unconfirmed reclaims and self-claims when holdsNotes is false', async () => {
+    const nowSec = Math.floor(Date.now() / 1000);
+    await Repo.transactions.bulkAdd([
+      {
+        id: 'tx-dead-unconf-reclaim',
+        type: 'consume',
+        accountId: '0x111111111111111111111111111111',
+        status: ITransactionStatus.Unconfirmed,
+        displayIcon: 'RECEIVE',
+        initiatedAt: nowSec - 60,
+        noteIds: ['0xdur0'],
+        submitEvidence: [
+          {
+            attemptId: 'a-dur',
+            capturedAt: nowSec - 60,
+            source: 'stage',
+            transactionId: `0x${'1'.repeat(64)}`,
+            initialCommitment: `0x${'2'.repeat(64)}`,
+            finalCommitment: `0x${'3'.repeat(64)}`,
+            initialNonce: '1',
+            outputNoteIds: [],
+            nullifiers: [],
+            refBlock: 100,
+            refBlockCommitment: `0x${'4'.repeat(64)}`,
+            expirationBlock: 700,
+            verdict: 'unresolvable'
+          }
+        ],
+        extraInputs: {
+          claimPacketReclaimSlots: [
+            {
+              packId: 'pack-dur',
+              slotIndex: 0,
+              noteId: '0xdur0',
+              faucetId: '0x02',
+              amount: '100',
+              senderAccountId: '0x111111111111111111111111111111',
+              serialHex: '0x01',
+              digestHex: '0x02',
+              tag: 1,
+              createdAtBlock: 10,
+              reclaimHeight: 100,
+              isReclaim: true
+            }
+          ]
+        }
+      },
+      {
+        id: 'tx-dead-unconf-self',
+        type: 'consume',
+        accountId: '0x111111111111111111111111111111',
+        status: ITransactionStatus.Unconfirmed,
+        displayIcon: 'RECEIVE',
+        initiatedAt: nowSec - 60,
+        noteIds: ['0xdus0']
+      }
+    ]);
+    await Repo.claimPackets.bulkAdd([
+      makePacket('pack-dur', {
+        slots: [
+          {
+            index: 0,
+            noteId: '0xdur0',
+            nullifier: '0xnull-dur0',
+            serialHex: '0x01',
+            digestHex: '0x02',
+            tag: 1,
+            amount: '100',
+            status: 'expired'
+          }
+        ]
+      }),
+      makePacket('pack-dus', {
+        claimedSlotIndex: 0,
+        slots: [
+          {
+            index: 0,
+            noteId: '0xdus0',
+            nullifier: '0xnull-dus0',
+            serialHex: '0x01',
+            digestHex: '0x02',
+            tag: 1,
+            amount: '100',
+            status: 'pending',
+            txId: 'tx-dead-unconf-self'
+          }
+        ]
+      })
+    ]);
+
+    await markClaimPacketSlotsObservedSpent('pack-dur', ['0xdur0']);
+    expect((await Repo.claimPackets.get('pack-dur'))?.slots[0]?.status).toBe('claimed');
+
+    const reconciled = await reconcileStoredClaimPackets();
+    const dus = reconciled.find(p => p.packId === 'pack-dus');
+    expect(dus?.claimedSlotIndex).toBeUndefined();
+    expect(dus?.slots[0]).toMatchObject({ status: 'unclaimed', txId: undefined });
   });
 });

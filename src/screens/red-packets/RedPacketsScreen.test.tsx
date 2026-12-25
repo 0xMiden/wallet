@@ -853,7 +853,7 @@ describe('RedPacketsScreen', () => {
   });
 
   it('hides reclaim-locked banner when the only remaining sent slot is a pending self-claim carrying txId', async () => {
-    mockGetClaimPacketSyncHeight.mockResolvedValue(50);
+    mockGetClaimPacketSyncHeight.mockResolvedValueOnce(50);
     const selfClaimLocked: IClaimPacketRecord = {
       ...PACKETS[0]!,
       packId: 'pack-self-claim-locked',
