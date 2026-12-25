@@ -135,7 +135,7 @@ export function validateEpochForwardWalletQuote(
   principal: bigint,
   forwardMinOut: bigint
 ): bigint {
-  if (!exchange.ok || !exchange.body || exchange.body.success === false) {
+  if (!exchange.ok || !exchange.body || exchange.body.success !== true) {
     throw new Error(
       `Epoch wallet review quote failed (status=${exchange.status}, success=${String(exchange.body?.success)})`
     );

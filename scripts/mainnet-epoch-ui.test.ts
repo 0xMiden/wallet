@@ -118,13 +118,15 @@ describe('validateEpochForwardWalletQuote', () => {
         995_000n
       )
     ).toThrow(/status=500/);
-    expect(() =>
-      validateEpochForwardWalletQuote(
-        validExchange({ ok: true, status: 200, body: { success: false, tokenOut: '995000' } }),
-        1_000_000n,
-        995_000n
-      )
-    ).toThrow(/success=false/);
+    for (const success of [false, undefined, null, 0, 'false']) {
+      expect(() =>
+        validateEpochForwardWalletQuote(
+          validExchange({ ok: true, status: 200, body: { success, tokenOut: '995000' } }),
+          1_000_000n,
+          995_000n
+        )
+      ).toThrow(new RegExp(`success=${String(success)}`));
+    }
     for (const tokenOut of [undefined, 'abc', '0']) {
       expect(() =>
         validateEpochForwardWalletQuote(validExchange({ body: { success: true, tokenOut } }), 1_000_000n, 995_000n)
