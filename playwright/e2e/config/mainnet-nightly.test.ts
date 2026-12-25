@@ -117,6 +117,38 @@ describe('mainnet nightly workflow', () => {
     expect(gate.run).toContain('exit "$failed"');
   });
 
+  it('runs Markets even when lane is agglayer, fails fast without EVM key, and keeps step timeouts above spec timeouts', () => {
+    const main = parsed.jobs['mainnet-nightly']!;
+    expect(main.if).toContain('|| inputs.run_markets');
+    expect(main['timeout-minutes']).toBe("${{ github.event_name == 'workflow_dispatch' && 260 || 215 }}");
+    expect(main.env?.WALLETCONNECT_PROJECT_ID).toBe('${{ secrets.WALLETCONNECT_ONE_CLICK_E2E_PROJECT_ID }}');
+    const evmGuardIdx = main.steps.findIndex(step => step.name === 'Require the Ethereum key');
+    const initIdx = main.steps.findIndex(step => step.id === 'wallet-report-init');
+    expect(evmGuardIdx).toBe(0);
+    expect(evmGuardIdx).toBeLessThan(initIdx);
+    const evmGuard = main.steps[evmGuardIdx]!;
+    for (const lane of ['epoch', 'near', 'usdcx', 'all']) {
+      expect(evmGuard.if).toContain(`inputs.lane == '${lane}'`);
+    }
+    const stepTimeout = (id: string) => {
+      const step = main.steps.find(item => item.id === id) as { 'timeout-minutes'?: number } | undefined;
+      if (typeof step?.['timeout-minutes'] !== 'number') throw new Error(`Missing timeout-minutes on ${id}`);
+      return step['timeout-minutes'];
+    };
+    expect(stepTimeout('native-roundtrip')).toBeGreaterThan(30);
+    expect(stepTimeout('swap-nightly')).toBeGreaterThan(30);
+    expect(stepTimeout('epoch-nightly')).toBeGreaterThan(30);
+    expect(stepTimeout('near-nightly')).toBeGreaterThan(35);
+    expect(stepTimeout('usdcx-round-trip')).toBeGreaterThan(45);
+    expect(stepTimeout('markets-build')).toBeGreaterThan(0);
+    expect(stepTimeout('markets-preview')).toBeGreaterThan(4);
+    expect(stepTimeout('perps-round-trip')).toBeGreaterThan(20);
+    expect(stepTimeout('predictions-round-trip')).toBeGreaterThan(20);
+
+    const jobCjs = readFileSync(resolve(__dirname, '../../../scripts/wallet-e2e/job.cjs'), 'utf8');
+    expect(jobCjs).toContain("['mainnet', { scheduled: 215, manual: 260 }]");
+  });
+
   it('builds both the read-only and counterparty Epoch SDK bundles', () => {
     const buildSdks = parsed.jobs['mainnet-nightly']!.steps.find(step => step.id === 'setup-build-epoch-sdks')!;
     expect(buildSdks.run).toContain('scripts/helpers/mainnet-epoch-readonly-sdk.ts');

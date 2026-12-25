@@ -1036,7 +1036,7 @@ describe('every install a push or a dispatch can run injects the linked PRs firs
       'e2e-dapp.yml dapp-e2e-ios: push 160, dispatch 245',
       'e2e-dapp.yml dapp-e2e-android: push 145, dispatch 190',
       'e2e-deposit-address.yml deposit-address-e2e: push 165, dispatch 210',
-      'e2e-mainnet-nightly.yml mainnet-nightly: push 200, dispatch 245',
+      'e2e-mainnet-nightly.yml mainnet-nightly: push 215, dispatch 260',
       'e2e-mainnet-nightly.yml mainnet-agglayer: push 185, dispatch 230',
       'e2e-multi-device.yml build: push 40, dispatch 70',
       'e2e-multi-device.yml suite: push 210, dispatch 255',

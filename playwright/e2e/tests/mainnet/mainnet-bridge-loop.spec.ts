@@ -79,7 +79,6 @@ interface MainnetBurn {
 
 test('loops the minimum on every mainnet USDCx route', async ({ walletA }) => {
   const started = Date.now();
-  test.setTimeout(4_800_000);
   const signer = mainnetEvmKey();
   const evm = privateKeyToAccount(signer);
   const doc = await loadMainnetDocument();
@@ -87,6 +86,7 @@ test('loops the minimum on every mainnet USDCx route', async ({ walletA }) => {
     usdcxLoopsOrFail(bridgeLoops(Object.values(doc.supportedEvmChains))),
     process.env.E2E_MAINNET_USDCX_CHAINS
   );
+  test.setTimeout(loops.length === 1 ? 2_700_000 : 4_800_000);
   const { address, accountId } = await openPlainAccount(walletA);
   const problems: string[] = [];
   // Scale the Miden fee reserve to the selected USDCx loop count (one burn + one claim per loop).

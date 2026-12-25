@@ -26,7 +26,7 @@ const JOB_CODES = new Map([
   ['mainnet-agglayer', 'agglayer']
 ]);
 const JOB_TIMEOUT_MINUTES = new Map([
-  ['mainnet', { scheduled: 180, manual: 210 }],
+  ['mainnet', { scheduled: 215, manual: 260 }],
   ['agglayer', { scheduled: 185, manual: 230 }]
 ]);
 

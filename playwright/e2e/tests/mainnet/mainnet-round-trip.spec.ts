@@ -222,7 +222,7 @@ test.describe('nightly round trip', () => {
   test.skip(process.env.E2E_MAINNET_BOOTSTRAP === '1', 'registration does not spend');
 
   test('plain and guardian exchange one base unit of the native asset', async ({ walletA, walletB }) => {
-    test.setTimeout(2_700_000);
+    test.setTimeout(1_800_000);
     const seed = process.env.E2E_MAINNET_PLAIN_SEED;
     const keyPair = process.env.E2E_MAINNET_GUARDIAN_KEY_PAIR;
     if (!seed || !keyPair) throw new Error('E2E_MAINNET_PLAIN_SEED or E2E_MAINNET_GUARDIAN_KEY_PAIR is unset');
