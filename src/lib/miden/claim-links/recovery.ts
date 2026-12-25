@@ -282,13 +282,15 @@ async function persistClaimPacketSlots(
 
 export async function markClaimPacketSlotsObservedSpent(
   packId: string,
-  spentNoteIds: readonly string[]
+  spentNoteIds: readonly string[],
+  options?: { skipActiveReclaimCheck?: boolean }
 ): Promise<void> {
   if (spentNoteIds.length === 0) return;
   const spentSet = new Set(spentNoteIds.map(noteId => noteId.toLowerCase()));
   const now = Date.now();
-  await Repo.db.transaction('rw', [Repo.claimPackets, Repo.transactions], async () => {
-    if ((await listPendingRedPacketReclaimPackIds()).has(packId)) return;
+  const tables = options?.skipActiveReclaimCheck ? [Repo.claimPackets] : [Repo.claimPackets, Repo.transactions];
+  await Repo.db.transaction('rw', tables, async () => {
+    if (!options?.skipActiveReclaimCheck && (await listPendingRedPacketReclaimPackIds()).has(packId)) return;
     const latest = await Repo.claimPackets.get(packId);
     if (!latest || latest.role !== 'sent') return;
     let changed = false;

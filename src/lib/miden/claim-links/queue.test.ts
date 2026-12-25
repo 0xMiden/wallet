@@ -1139,11 +1139,12 @@ describe('claim-links queue orchestration', () => {
     }
   });
 
-  it('treats a Failed-but-unconfirmed self-claim row as still active in inspectClaimPacketAvailability', async () => {
+  it('aligns hasActiveOrCompletedLocalClaim with holdsNotes across verdict-bound and unreconcilable Failed self-claims', async () => {
     const payload = claimPayload();
     const slot0 = await reconstructPacketSlotFromPayload(payload, 0);
     const slot1 = await reconstructPacketSlotFromPayload(payload, 1);
     const packId = await computePackId([slot0.noteId, slot1.noteId]);
+    const nowSec = Math.floor(Date.now() / 1000);
     await Repo.transactions.add({
       id: 'tx-unconf-self-q',
       type: 'consume',
@@ -1151,7 +1152,7 @@ describe('claim-links queue orchestration', () => {
       status: ITransactionStatus.Failed,
       mayHaveSubmitted: true,
       displayIcon: 'RECEIVE',
-      initiatedAt: 1,
+      initiatedAt: nowSec - 30,
       noteIds: [slot0.noteId]
     } as ITransaction);
     await Repo.claimPackets.put({
@@ -1183,8 +1184,27 @@ describe('claim-links queue orchestration', () => {
       ]
     });
 
-    const status = await inspectClaimPacketAvailability(payload);
-    expect(status.state).toBe('already-claimed');
+    expect((await inspectClaimPacketAvailability(payload)).state).toBe('available');
+
+    await Repo.transactions.update('tx-unconf-self-q', {
+      submitEvidence: [
+        {
+          attemptId: 'a1',
+          capturedAt: nowSec - 30,
+          source: 'stage',
+          transactionId: `0x${'1'.repeat(64)}`,
+          initialCommitment: `0x${'2'.repeat(64)}`,
+          finalCommitment: `0x${'3'.repeat(64)}`,
+          initialNonce: '1',
+          outputNoteIds: [],
+          nullifiers: [],
+          refBlock: 100,
+          refBlockCommitment: `0x${'4'.repeat(64)}`,
+          expirationBlock: 700
+        }
+      ]
+    });
+    expect((await inspectClaimPacketAvailability(payload)).state).toBe('already-claimed');
   });
 
   it('rejects reclaim when effective network does not match packet network', async () => {

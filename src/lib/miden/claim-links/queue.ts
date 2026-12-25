@@ -12,7 +12,7 @@ import {
   pendingRedPacketReclaims,
   reclaimPacketId
 } from 'lib/miden/transaction/claim-packet-settlement';
-import { readsAsNotConfirmed } from 'lib/miden/transaction/submission-feedback';
+import { holdsNotes } from 'lib/miden/transaction/verdict-rules';
 import { NoteTypeEnum } from 'lib/miden/types';
 import { getEffectiveNetworkName, getEffectiveRpcUrl } from 'lib/miden-chain/effective-endpoints';
 import { withRpcTimeout } from 'lib/miden-chain/rpc-timeout';
@@ -135,7 +135,7 @@ async function hasActiveOrCompletedLocalClaim(
   for (const slot of existingPack?.slots ?? []) {
     if (slot.status === 'pending' && slot.txId) {
       const txRow = await Repo.transactions.get(slot.txId);
-      if (txRow && (txRow.status !== ITransactionStatus.Failed || readsAsNotConfirmed(txRow))) return true;
+      if (txRow && (txRow.status !== ITransactionStatus.Failed || holdsNotes(txRow))) return true;
     }
   }
 
@@ -743,7 +743,7 @@ export async function queueReclaimRedPacketTransaction(params: {
       throw new ClaimPacketStatusUnavailableError();
     }
     if (spentNoteIds.length > 0) {
-      await markClaimPacketSlotsObservedSpent(activePacket.packId, spentNoteIds);
+      await markClaimPacketSlotsObservedSpent(activePacket.packId, spentNoteIds, { skipActiveReclaimCheck: true });
     }
     const stillEligible = latestPacket.slots
       .filter(slot => isReclaimablePacketSlot(slot) && eligibleNoteIds.has(slot.noteId.toLowerCase()))
