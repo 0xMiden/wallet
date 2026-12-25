@@ -1,4 +1,3 @@
-import { Address } from '@miden-sdk/miden-sdk';
 import type { Page } from '@playwright/test';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 
@@ -18,6 +17,7 @@ import {
   walletDiscoveredNativeFaucetId
 } from '../../helpers/balance-truth';
 import { landedVaultSample, roundTripReserve, TX_FEE_MULTIPLE } from '../../helpers/mainnet-bridge-plan';
+import { canonicalMainnetLoopFaucet } from '../../helpers/mainnet-loop-config';
 import { settledRoundTripBalance } from '../../helpers/mainnet-roundtrip-balance';
 
 const SEND_BASE_UNITS = 1n;
@@ -134,9 +134,43 @@ async function readPendingNotes(page: Page): Promise<PendingNoteSnapshot[]> {
   });
 }
 
-function accountHexOf(address: string): string {
-  const ref = address.split('_')[0] ?? address;
-  return ref.startsWith('0x') ? ref.toLowerCase() : Address.fromBech32(ref).accountId().toString().toLowerCase();
+async function syncWithoutConsume(page: Page, force = true): Promise<void> {
+  const seenBefore = await page
+    .evaluate(async forceSync => {
+      const w = window as unknown as {
+        __TEST_INTERCOM__?: {
+          request(payload: { type: string; force?: boolean }): Promise<unknown>;
+          subscribe(callback: (data: { type?: string }) => void): () => void;
+        };
+        __E2E_SYNC_COMPLETED_COUNT__?: number;
+      };
+      const intercom = w.__TEST_INTERCOM__;
+      if (!intercom) return null;
+      if (w.__E2E_SYNC_COMPLETED_COUNT__ === undefined) {
+        w.__E2E_SYNC_COMPLETED_COUNT__ = 0;
+        intercom.subscribe(data => {
+          if (data?.type === 'SYNC_COMPLETED') {
+            w.__E2E_SYNC_COMPLETED_COUNT__ = (w.__E2E_SYNC_COMPLETED_COUNT__ ?? 0) + 1;
+          }
+        });
+      }
+      const seen = w.__E2E_SYNC_COMPLETED_COUNT__;
+      await intercom.request({ type: 'SYNC_REQUEST', force: forceSync });
+      return seen;
+    }, force)
+    .catch(() => null);
+  if (seenBefore === null) {
+    await page.waitForTimeout(2_000);
+    return;
+  }
+  await page
+    .waitForFunction(
+      seen =>
+        ((window as unknown as { __E2E_SYNC_COMPLETED_COUNT__?: number }).__E2E_SYNC_COMPLETED_COUNT__ ?? 0) > seen,
+      seenBefore,
+      { timeout: 15_000 }
+    )
+    .catch(() => {});
 }
 
 async function waitForTransferNote(
@@ -146,19 +180,20 @@ async function waitForTransferNote(
   amountBaseUnits: bigint,
   knownNoteIds: ReadonlySet<string>
 ): Promise<PendingNoteSnapshot> {
-  const expectedSender = accountHexOf(senderAddress);
-  const expectedFaucet = accountHexOf(faucetId);
+  const expectedSender = canonicalMainnetLoopFaucet(senderAddress);
+  const expectedFaucet = canonicalMainnetLoopFaucet(faucetId);
   const deadline = Date.now() + 180_000;
   while (Date.now() < deadline) {
-    await recipient.triggerSync();
+    // Send SYNC_REQUEST only so PROCESS_TRANSACTIONS_REQUEST cannot auto-consume the note before readPendingNotes sees it.
+    await syncWithoutConsume(recipient.page, true);
     const notes = await readPendingNotes(recipient.page);
     const match = notes.find(note => {
       if (!note.id || knownNoteIds.has(note.id) || note.amountBaseUnits !== amountBaseUnits.toString()) return false;
       try {
         return (
-          accountHexOf(note.faucetId) === expectedFaucet &&
+          canonicalMainnetLoopFaucet(note.faucetId) === expectedFaucet &&
           Boolean(note.senderAddress) &&
-          accountHexOf(note.senderAddress) === expectedSender
+          canonicalMainnetLoopFaucet(note.senderAddress) === expectedSender
         );
       } catch {
         return false;

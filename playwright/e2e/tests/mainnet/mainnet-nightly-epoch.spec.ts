@@ -4,12 +4,10 @@ import { join } from 'node:path';
 import {
   createPublicClient,
   createWalletClient,
-  erc20Abi,
   formatUnits,
   getAddress,
   http,
   isHash,
-  parseEventLogs,
   type Address,
   type Hash,
   type Hex
@@ -30,6 +28,7 @@ import { selectSendNetwork } from '../../helpers/contact-network';
 import { readTransactionRows, TxStatus, waitForTransactionRow } from '../../helpers/history';
 import { mainnetChain, mainnetRpc } from '../../helpers/mainnet-bridge-sources';
 import { epochReadOnlyProvider } from '../../helpers/mainnet-epoch-provider';
+import { extractErc20Received } from '../../helpers/mainnet-erc20-receipt';
 import { MAINNET_LOOP_LOSS_CAP, realizedMainnetLoopLoss } from '../../helpers/mainnet-loop-budget';
 import { canonicalMainnetLoopFaucet } from '../../helpers/mainnet-loop-config';
 import { loadMainnetOneClickSetup, mainnetConfigSource } from '../../helpers/mainnet-one-click-config';
@@ -62,24 +61,6 @@ function writeEpochSummary(summary: Record<string, unknown>, lines: string[]): v
   mkdirSync('test-results', { recursive: true });
   writeFileSync('test-results/mainnet-epoch-summary.json', `${JSON.stringify(summary, null, 2)}\n`);
   writeFileSync('test-results/mainnet-epoch-summary.md', `${lines.join('\n')}\n`);
-}
-
-function extractErc20Received(
-  logs: Parameters<typeof parseEventLogs>[0]['logs'],
-  token: Address,
-  recipient: Address
-): bigint {
-  const transfers = parseEventLogs({ abi: erc20Abi, eventName: 'Transfer', logs, strict: true }).filter(
-    log =>
-      log.address.toLowerCase() === token.toLowerCase() &&
-      log.args.to.toLowerCase() === recipient.toLowerCase() &&
-      log.args.from.toLowerCase() !== recipient.toLowerCase()
-  );
-  const transfer = transfers[0];
-  if (!transfer || transfers.length !== 1) {
-    throw new Error(`Expected exactly one Arbitrum USDC Transfer to ${recipient}, found ${transfers.length}`);
-  }
-  return transfer.args.value;
 }
 
 test('Guardian bridges USDCX to Arbitrum USDC and back via Epoch', async ({ walletB }, info) => {

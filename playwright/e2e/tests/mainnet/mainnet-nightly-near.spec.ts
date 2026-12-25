@@ -7,9 +7,7 @@ import {
   formatUnits,
   getAddress,
   http,
-  isHash,
-  parseEventLogs,
-  type Address
+  isHash
 } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
 import { arbitrum } from 'viem/chains';
@@ -32,6 +30,7 @@ import {
 } from '../../helpers/balance-truth';
 import { readTransactionRowsWithBytes, TxStatus, waitForSendRow } from '../../helpers/history';
 import { mainnetRpc } from '../../helpers/mainnet-bridge-sources';
+import { extractErc20Received } from '../../helpers/mainnet-erc20-receipt';
 import { MAINNET_LOOP_LOSS_CAP, realizedMainnetLoopLoss } from '../../helpers/mainnet-loop-budget';
 import { canonicalMainnetLoopFaucet } from '../../helpers/mainnet-loop-config';
 import { waitForMainnetMidenOwnNoteCreator } from '../../helpers/mainnet-miden-indexer';
@@ -70,24 +69,6 @@ function writeNearSummary(summary: Record<string, unknown>, lines: string[]): vo
   mkdirSync('test-results', { recursive: true });
   writeFileSync('test-results/mainnet-near-summary.json', `${JSON.stringify(summary, null, 2)}\n`);
   writeFileSync('test-results/mainnet-near-summary.md', `${lines.join('\n')}\n`);
-}
-
-function extractErc20Received(
-  logs: Parameters<typeof parseEventLogs>[0]['logs'],
-  token: Address,
-  recipient: Address
-): bigint {
-  const transfers = parseEventLogs({ abi: erc20Abi, eventName: 'Transfer', logs, strict: true }).filter(
-    log =>
-      log.address.toLowerCase() === token.toLowerCase() &&
-      log.args.to.toLowerCase() === recipient.toLowerCase() &&
-      log.args.from.toLowerCase() !== recipient.toLowerCase()
-  );
-  const transfer = transfers[0];
-  if (!transfer || transfers.length !== 1) {
-    throw new Error(`Expected exactly one Arbitrum USDC Transfer to ${recipient}, found ${transfers.length}`);
-  }
-  return transfer.args.value;
 }
 
 /** Exclude both the creator tx hash and output note id when identifying 1Click refund hashes. */
