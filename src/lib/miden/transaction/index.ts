@@ -191,6 +191,7 @@ import {
   notesConsumedOutsideClient,
   removeClaimMadeElsewhere
 } from './claim-made-elsewhere';
+import { claimPacketSlotsOf, settleLandedClaimPacketConsume } from './claim-packet-settlement';
 import {
   completeBridgedSendTransaction,
   completeConsumeTransaction,
@@ -2182,6 +2183,7 @@ async function tryCompleteKilledConsume(transaction: Transaction, error: unknown
     completedAt: Math.floor(Date.now() / 1000) // seconds
   });
   await adoptLandedConsume(transaction.id);
+  await settleLandedClaimPacketConsume(transaction.id);
   return true;
 }
 
@@ -2293,20 +2295,6 @@ const requireClaimPacketRecordedRequest = (transaction: ITransaction): Uint8Arra
   return transaction.requestBytes;
 };
 
-const claimPacketConsumeSlotsOf = (transaction: ITransaction): IConsumeClaimPacketLink[] | undefined => {
-  if (transaction.type !== 'consume') return undefined;
-  const extra = transaction.extraInputs as
-    | { claimPacketReclaimSlots?: IConsumeClaimPacketLink[]; claimPacketClaim?: IConsumeClaimPacketLink }
-    | undefined;
-  if (extra?.claimPacketReclaimSlots?.length) {
-    return extra.claimPacketReclaimSlots;
-  }
-  if (extra?.claimPacketClaim) {
-    return [extra.claimPacketClaim];
-  }
-  return undefined;
-};
-
 const isNoteAlreadySpentOrNullifiedError = (error: unknown): boolean => {
   const msg = error instanceof Error ? error.message : String(error ?? '');
   return /already\s*(spent|consumed|nullified|exists)|nullifier|note\s+is\s+(spent|consumed)|input\s+notes?\s+.*\b(spent|consumed|invalid)/i.test(
@@ -2315,7 +2303,7 @@ const isNoteAlreadySpentOrNullifiedError = (error: unknown): boolean => {
 };
 
 const isNonReclaimClaimPacketConsume = (transaction: ITransaction): boolean => {
-  const slots = claimPacketConsumeSlotsOf(transaction);
+  const slots = claimPacketSlotsOf(transaction);
   return Boolean(slots && slots.length > 0 && !slots.every(slot => slot.isReclaim === true));
 };
 
@@ -2490,7 +2478,10 @@ const settleLandedValueRow = async (txId: string, error: unknown, attemptId: str
   // only the private notes it owes.
   const written = await writeLandedCompleted(txId, error, attemptId);
   if (written) reportLandedTail(written, error);
-  if (tx.type === 'consume') await adoptLandedConsume(tx.id);
+  if (tx.type === 'consume') {
+    await adoptLandedConsume(tx.id);
+    await settleLandedClaimPacketConsume(tx.id);
+  }
 };
 
 const isOwnedNativeBridge = (transaction: ITransaction): boolean =>
@@ -3270,7 +3261,7 @@ const generateTransactionWithProvider = async (
           // Only an eligible claim is stamped: a rotation-funding claim shares this leaf, and an entry on it would decide
           // nothing while its crossing relabelled it Not confirmed with no verdict ever coming (#1081).
           const attempt = canAwaitVerdict(transaction) ? attemptContextOf(transaction) : undefined;
-          const claimPacketSlots = claimPacketConsumeSlotsOf(transaction);
+          const claimPacketSlots = claimPacketSlotsOf(transaction);
           if (claimPacketSlots && claimPacketSlots.length > 0) {
             const isReclaim = claimPacketSlots.every(slot => slot.isReclaim === true);
             if (!isReclaim && transaction.delegateTransaction === true) {
@@ -4900,7 +4891,7 @@ const generateGuardianTransactionOnFreshState = async (
   signCallback: (publicKey: string, signingInputs: string) => Promise<Uint8Array>,
   guardianProvider: GuardianAccountProvider
 ): Promise<void> => {
-  const claimPacketSlots = transaction.type === 'consume' ? claimPacketConsumeSlotsOf(transaction) : undefined;
+  const claimPacketSlots = transaction.type === 'consume' ? claimPacketSlotsOf(transaction) : undefined;
   if (claimPacketSlots && claimPacketSlots.length > 0) {
     const isReclaim = claimPacketSlots.every(slot => slot.isReclaim === true);
     if (!isReclaim && transaction.delegateTransaction === true) {

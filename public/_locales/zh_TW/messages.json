@@ -15311,6 +15311,21 @@
       }
     }
   },
+  "redPacketsProgressWithReclaimed": {
+    "message": "$claimed$ 已申領的 $total$ 總額，$reclaimed$ 已收回的",
+    "englishSource": "$claimed$ of $total$ claimed, $reclaimed$ reclaimed",
+    "placeholders": {
+      "claimed": {
+        "content": "$1"
+      },
+      "total": {
+        "content": "$2"
+      },
+      "reclaimed": {
+        "content": "$3"
+      }
+    }
+  },
   "redPacketsQrHint": {
     "message": "使用 Bread 或任何相機掃描即可領取",
     "englishSource": "Scan in Bread or any camera to claim"

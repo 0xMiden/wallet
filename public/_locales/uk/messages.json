@@ -15313,6 +15313,21 @@
       }
     }
   },
+  "redPacketsProgressWithReclaimed": {
+    "message": "$claimed$ із $total$ заявлено, $reclaimed$ відкликано",
+    "englishSource": "$claimed$ of $total$ claimed, $reclaimed$ reclaimed",
+    "placeholders": {
+      "claimed": {
+        "content": "$1"
+      },
+      "total": {
+        "content": "$2"
+      },
+      "reclaimed": {
+        "content": "$3"
+      }
+    }
+  },
   "redPacketsQrHint": {
     "message": "Відскануйте у Bread або будь-якою камерою, щоб отримати",
     "englishSource": "Scan in Bread or any camera to claim"

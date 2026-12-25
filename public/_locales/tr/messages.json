@@ -15313,6 +15313,21 @@
       }
     }
   },
+  "redPacketsProgressWithReclaimed": {
+    "message": "$claimed$'lık $total$ talep edildi, $reclaimed$ geri alındı",
+    "englishSource": "$claimed$ of $total$ claimed, $reclaimed$ reclaimed",
+    "placeholders": {
+      "claimed": {
+        "content": "$1"
+      },
+      "total": {
+        "content": "$2"
+      },
+      "reclaimed": {
+        "content": "$3"
+      }
+    }
+  },
   "redPacketsQrHint": {
     "message": "Talep etmek için Bread veya herhangi bir kamera ile tarayın",
     "englishSource": "Scan in Bread or any camera to claim"
