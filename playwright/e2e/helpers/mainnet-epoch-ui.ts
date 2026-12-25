@@ -1,3 +1,5 @@
+import { erc20Abi, type Account, type Address, type Chain, type Hash } from 'viem';
+
 import { parseMainnetEpochCheckpoint, type MainnetEpochCheckpoint } from './mainnet-epoch-checkpoint';
 import { planOneClickRoundTrip, tokenValueUsdMicro, type OneClickRoundTripPlan } from './mainnet-one-click-plan';
 import { parseEpochTokenOutBaseUnits } from '../../../src/lib/epoch/quote-output';
@@ -184,4 +186,131 @@ export function validateEpochForwardWalletQuote(
     throw new Error(`Epoch wallet review quote ${exactReviewedOut} fell below capped preflight quote ${forwardMinOut}`);
   }
   return exactReviewedOut;
+}
+
+const ALLOWANCE_CONFIRMATIONS = 4;
+const ALLOWANCE_STABLE_READS = 3;
+const ALLOWANCE_POLL_INTERVAL_MS = 1_000;
+const ALLOWANCE_RECEIPT_TIMEOUT_MS = 180_000;
+const ALLOWANCE_SETTLE_TIMEOUT_MS = 60_000;
+
+/**
+ * Ensures an ERC-20 allowance for a direct-approve token (such as Arbitrum USDC)
+ * has settled across load-balanced RPC replicas before submitting a dependent tx.
+ */
+export async function ensureErc20AllowanceSettled(params: {
+  publicClient: {
+    readContract: (args: {
+      address: Address;
+      abi: typeof erc20Abi;
+      functionName: 'allowance';
+      args: readonly [Address, Address];
+    }) => Promise<bigint>;
+    waitForTransactionReceipt: (args: {
+      hash: Hash;
+      confirmations: number;
+      timeout: number;
+    }) => Promise<{ status: 'success' | 'reverted' }>;
+  };
+  walletClient: {
+    writeContract: (args: {
+      address: Address;
+      abi: typeof erc20Abi;
+      functionName: 'approve';
+      args: readonly [Address, bigint];
+      account: Account;
+      chain: Chain;
+    }) => Promise<Hash>;
+  };
+  account: Account;
+  chain: Chain;
+  token: Address;
+  spender: Address;
+  requiredAmount: bigint;
+  onApproveSubmitted: (hash: Hash) => void;
+}): Promise<void> {
+  const { publicClient, walletClient, account, chain, token, spender, requiredAmount, onApproveSubmitted } = params;
+
+  if (requiredAmount <= 0n) {
+    throw new Error(`requiredAmount must be positive, got ${requiredAmount}`);
+  }
+
+  const readAllowance = () =>
+    publicClient.readContract({
+      address: token,
+      abi: erc20Abi,
+      functionName: 'allowance',
+      args: [account.address, spender]
+    });
+
+  const pollAllowanceSettled = async (
+    stopWhenShort: boolean,
+    phase: 'initial check' | 'post-approve settle',
+    approveHash?: Hash
+  ): Promise<boolean> => {
+    const deadline = Date.now() + ALLOWANCE_SETTLE_TIMEOUT_MS;
+    let streak = 0;
+    let lastAllowance = 0n;
+    let lastError: unknown;
+    while (true) {
+      try {
+        const allowance = await readAllowance();
+        lastAllowance = allowance;
+        lastError = undefined;
+        if (allowance >= requiredAmount) {
+          streak += 1;
+          if (streak >= ALLOWANCE_STABLE_READS) return true;
+        } else {
+          if (stopWhenShort) return false;
+          streak = 0;
+        }
+      } catch (error) {
+        lastError = error;
+        streak = 0;
+      }
+      const remainingMs = deadline - Date.now();
+      if (remainingMs <= 0) {
+        const detail =
+          lastError !== undefined
+            ? `last error: ${lastError instanceof Error ? lastError.message : String(lastError)}`
+            : `last allowance: ${lastAllowance}`;
+        const txDetail = approveHash ? ` (approve tx ${approveHash})` : '';
+        throw new Error(
+          `ERC20 allowance for ${token} spender ${spender} did not settle to >= ${requiredAmount} during ${phase}${txDetail} within ${ALLOWANCE_SETTLE_TIMEOUT_MS}ms (${detail})`
+        );
+      }
+      await new Promise<void>(resolve => setTimeout(resolve, Math.min(ALLOWANCE_POLL_INTERVAL_MS, remainingMs)));
+    }
+  };
+
+  if (await pollAllowanceSettled(true, 'initial check')) return;
+
+  const hash = await walletClient.writeContract({
+    address: token,
+    abi: erc20Abi,
+    functionName: 'approve',
+    args: [spender, requiredAmount],
+    account,
+    chain
+  });
+  onApproveSubmitted(hash);
+
+  let receipt: { status: 'success' | 'reverted' };
+  try {
+    receipt = await publicClient.waitForTransactionReceipt({
+      hash,
+      confirmations: ALLOWANCE_CONFIRMATIONS,
+      timeout: ALLOWANCE_RECEIPT_TIMEOUT_MS
+    });
+  } catch (error) {
+    throw new Error(
+      `ERC20 approve transaction ${hash} receipt wait failed: ${error instanceof Error ? error.message : String(error)}`,
+      { cause: error }
+    );
+  }
+  if (receipt.status !== 'success') {
+    throw new Error(`ERC20 approve transaction ${hash} did not succeed (status=${receipt.status})`);
+  }
+
+  await pollAllowanceSettled(false, 'post-approve settle', hash);
 }

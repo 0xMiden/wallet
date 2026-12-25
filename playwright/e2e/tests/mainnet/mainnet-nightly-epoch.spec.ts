@@ -30,7 +30,11 @@ import { reviewQueryParam, waitForReviewSubmitEnabled } from '../../helpers/brid
 import { isOwnTransactionRow, readTransactionRows, TxStatus, waitForTransactionRow } from '../../helpers/history';
 import { mainnetRpc } from '../../helpers/mainnet-bridge-sources';
 import { epochReadOnlyProvider } from '../../helpers/mainnet-epoch-provider';
-import { validateEpochForwardWalletQuote, type EpochForwardQuoteExchange } from '../../helpers/mainnet-epoch-ui';
+import {
+  ensureErc20AllowanceSettled,
+  validateEpochForwardWalletQuote,
+  type EpochForwardQuoteExchange
+} from '../../helpers/mainnet-epoch-ui';
 import { extractForwardErc20Received } from '../../helpers/mainnet-erc20-receipt';
 import { MAINNET_LOOP_LOSS_CAP, realizedMainnetLoopLoss } from '../../helpers/mainnet-loop-budget';
 import { canonicalMainnetLoopFaucet } from '../../helpers/mainnet-loop-config';
@@ -127,7 +131,7 @@ test('Guardian bridges USDCX to Arbitrum USDC and back via Epoch', async ({ wall
   const evmAccount = privateKeyToAccount(`0x${rawEvmKey}`);
   const publicClient = createPublicClient({
     chain: arbitrum,
-    transport: http(mainnetRpc(ARBITRUM_CHAIN_ID), { retryCount: 0 })
+    transport: http(mainnetRpc(ARBITRUM_CHAIN_ID), { retryCount: 2 })
   });
   const walletClient = createWalletClient({
     account: evmAccount,
@@ -137,6 +141,7 @@ test('Guardian bridges USDCX to Arbitrum USDC and back via Epoch', async ({ wall
 
   let forwardNonce: string | undefined;
   let forwardFillHash: Hash | undefined;
+  let reverseApproveHash: Hash | undefined;
   let reverseNonce: string | undefined;
   let returnNoteId: string | undefined;
   try {
@@ -490,7 +495,11 @@ test('Guardian bridges USDCX to Arbitrum USDC and back via Epoch', async ({ wall
     );
     forwardFillHash = localForwardFillHash;
 
-    const forwardReceipt = await publicClient.waitForTransactionReceipt({ hash: forwardFillHash!, timeout: 180_000 });
+    const forwardReceipt = await publicClient.waitForTransactionReceipt({
+      hash: forwardFillHash!,
+      confirmations: 3,
+      timeout: 180_000
+    });
     const receivedUsdc = extractForwardErc20Received(forwardReceipt, forwardFillHash!, arbUsdc, evmAccount.address);
     expect(receivedUsdc, 'Epoch Arbitrum USDC received below reviewed minimum').toBeGreaterThanOrEqual(
       reviewedForwardFloor
@@ -568,6 +577,28 @@ test('Guardian bridges USDCX to Arbitrum USDC and back via Epoch', async ({ wall
         `Epoch round-trip worst-case loss $${formatUnits(reverseWorstCaseLoss, 6)} exceeds $${formatUnits(MAINNET_LOOP_LOSS_CAP, 6)}`
       );
     }
+
+    // Approve only after quote and loss-cap guards pass. Settling here reduces stale-RPC races
+    // before solveIntent, though epoch-intents-sdk@2.3.0 still does one unpinned allowance read.
+    await observedStage(
+      observeReverse,
+      { key: 'approval', origin: 'sdk_read', errorCode: 'execution_failed' },
+      async () => {
+        const compactAddress = await readOnly.sdk.resolveCompactAddress(readOnly.config, ARBITRUM_CHAIN_ID);
+        await ensureErc20AllowanceSettled({
+          publicClient,
+          walletClient,
+          account: evmAccount,
+          chain: arbitrum,
+          token: arbUsdc,
+          spender: compactAddress,
+          requiredAmount: receivedUsdc,
+          onApproveSubmitted: hash => {
+            reverseApproveHash = hash;
+          }
+        });
+      }
+    );
 
     const solveResult = await observedStage(
       observeReverse,
@@ -741,6 +772,7 @@ test('Guardian bridges USDCX to Arbitrum USDC and back via Epoch', async ({ wall
         forwardNonce,
         forwardFillHash,
         receivedUsdc: receivedUsdc.toString(),
+        reverseApproveHash: reverseApproveHash ?? null,
         reverseNonce,
         returnNoteId,
         observedReverseReceived: observedReverseReceived.toString(),
@@ -752,6 +784,7 @@ test('Guardian bridges USDCX to Arbitrum USDC and back via Epoch', async ({ wall
         '- Status: PASS',
         `- Principal: ${formatUnits(principal, 6)} USDCX`,
         `- Forward fill (Arbitrum): ${forwardFillHash} (received ${formatUnits(receivedUsdc, 6)} USDC)`,
+        `- Reverse approve (Arbitrum): ${reverseApproveHash ?? 'skipped'}`,
         `- Reverse return note (Miden): ${returnNoteId}`,
         `- Realized loss: $${formatUnits(lossUsdMicros, 6)} / $${formatUnits(MAINNET_LOOP_LOSS_CAP, 6)} cap`
       ]
@@ -764,6 +797,7 @@ test('Guardian bridges USDCX to Arbitrum USDC and back via Epoch', async ({ wall
         pair: 'Miden USDCX -> Arbitrum USDC -> Miden USDCX',
         forwardNonce: forwardNonce ?? null,
         forwardFillHash: forwardFillHash ?? null,
+        reverseApproveHash: reverseApproveHash ?? null,
         reverseNonce: reverseNonce ?? null,
         returnNoteId: returnNoteId ?? null,
         error: reason
@@ -772,7 +806,7 @@ test('Guardian bridges USDCX to Arbitrum USDC and back via Epoch', async ({ wall
         '### Mainnet Epoch Intents (USDCX <-> Arbitrum USDC)',
         '- Status: FAIL',
         `- Forward nonce/fill: ${forwardNonce ?? 'none'} / ${forwardFillHash ?? 'none'}`,
-        `- Reverse nonce/note: ${reverseNonce ?? 'none'} / ${returnNoteId ?? 'none'}`,
+        `- Reverse approve/nonce/note: ${reverseApproveHash ?? 'none'} / ${reverseNonce ?? 'none'} / ${returnNoteId ?? 'none'}`,
         `- Error: ${reason}`
       ]
     );
