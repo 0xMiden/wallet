@@ -502,3 +502,19 @@ test('retries transient body-read failures, fails fast on invalid JSON, and canc
     assert.equal(cancelled, status === 404 ? 1 : 3, `HTTP ${status} must cancel response.body on every attempt`);
   }
 });
+
+test('keeps default eager retry budget below start-e2e-eligibility 30s readiness deadline', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const fixtureSource = await readFile(new URL('./feature-eligibility-fixture.mjs', import.meta.url), 'utf8');
+  const launcherSource = await readFile(new URL('./start-e2e-eligibility.mjs', import.meta.url), 'utf8');
+  const maxAttempts = Number(/const maxAttempts = (\d+);/.exec(fixtureSource)?.[1]);
+  const attemptTimeoutMs = Number(/const attemptTimeoutMs = ([\d_]+);/.exec(fixtureSource)?.[1].replaceAll('_', ''));
+  const retryDelayMs = Number(/retryDelayMs = ([\d_]+)/.exec(fixtureSource)?.[1].replaceAll('_', ''));
+  const launcherDeadlineMs = Number(/Date\.now\(\) \+ ([\d_]+)/.exec(launcherSource)?.[1].replaceAll('_', ''));
+  assert.ok(maxAttempts > 0 && attemptTimeoutMs > 0 && retryDelayMs >= 0 && launcherDeadlineMs > 0);
+  const worstCaseMs = maxAttempts * attemptTimeoutMs + (maxAttempts - 1) * retryDelayMs;
+  assert.ok(
+    worstCaseMs < launcherDeadlineMs,
+    `worst-case retry budget ${worstCaseMs}ms must stay below launcher deadline ${launcherDeadlineMs}ms`
+  );
+});

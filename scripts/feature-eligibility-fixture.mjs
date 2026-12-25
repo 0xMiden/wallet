@@ -149,29 +149,40 @@ export async function createEligibilityFixture({
   let mode = 'allowed';
   let allowedOverrides;
   const maxAttempts = 3;
+  const attemptTimeoutMs = 8_000;
   const readSource = async network => {
     const url = `${source.replace(/\/$/, '')}/${network}.json`;
     for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
       let text;
       let terminalError;
+      let attemptFailure;
       try {
+        // 3 * 8s + 2 * 1s = 26s max, staying under start-e2e-eligibility.mjs's 30s readiness deadline.
         const response = await fetchImpl(url, {
-          signal: AbortSignal.timeout(10_000)
+          signal: AbortSignal.timeout(attemptTimeoutMs)
         });
         if (!response.ok) {
           await response.body?.cancel?.().catch(() => {});
           const retryable = response.status === 429 || response.status >= 500;
           if (!retryable || attempt === maxAttempts) {
             terminalError = new Error(`fixture policy source failed for ${network} (HTTP ${response.status})`);
+          } else {
+            attemptFailure = `HTTP ${response.status}`;
           }
         } else {
           text = await response.text();
         }
       } catch (error) {
         if (attempt === maxAttempts) throw error;
+        attemptFailure = error instanceof Error ? error.message : String(error);
       }
       if (terminalError) throw terminalError;
       if (text !== undefined) return prepare(JSON.parse(text), network);
+      if (attemptFailure) {
+        process.stderr.write(
+          `Eligibility fixture attempt ${attempt}/${maxAttempts} failed for ${network}: ${attemptFailure}\n`
+        );
+      }
       if (retryDelayMs > 0) await new Promise(resolve => setTimeout(resolve, retryDelayMs));
     }
   };
