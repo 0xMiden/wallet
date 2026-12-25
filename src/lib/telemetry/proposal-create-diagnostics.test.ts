@@ -186,8 +186,7 @@ it('validates proposalCreateNoteVerifyReason strictly and keeps it clear of Sent
   const flippingProxy = new Proxy(
     {
       proposalCreateApi: 'consume_notes',
-      proposalCreateFamily: 'sdk_account_read',
-      proposalCreateNoteVerifyReason: 'post_sync_unverified'
+      proposalCreateFamily: 'sdk_account_read'
     },
     {
       getOwnPropertyDescriptor(target, prop) {
@@ -205,6 +204,7 @@ it('validates proposalCreateNoteVerifyReason strictly and keeps it clear of Sent
     }
   );
   expect(validateProposalCreateDiagnostics(flippingProxy)).toBeUndefined();
+  expect(familyReads).toBe(2);
   let reverseReads = 0;
   const reverseFlippingProxy = new Proxy(
     {
@@ -228,6 +228,7 @@ it('validates proposalCreateNoteVerifyReason strictly and keeps it clear of Sent
     }
   );
   expect(validateProposalCreateDiagnostics(reverseFlippingProxy)).toBeUndefined();
+  expect(reverseReads).toBe(2);
 });
 
 it('accepts all closed proposalCreateApi values and maps custom proposal types strictly', () => {
