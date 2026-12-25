@@ -369,10 +369,39 @@ it.each([
   await expect(loaded.createConsumeNotesProposal(ids)).rejects.toBe(error);
   expect(mockConsumeProposal).toHaveBeenCalledTimes(1);
   expect(mockConsumeProposal).toHaveBeenCalledWith(ids);
-  expect(snapshotCrashDiagnostics(error)).toMatchObject({
+  const snapshot = snapshotCrashDiagnostics(error);
+  expect(snapshot).toMatchObject({
     proposalStep: 'proposal_create',
     proposalCreateApi: 'consume_notes',
     proposalCreateFamily: family
+  });
+  expect(Object.prototype.hasOwnProperty.call(snapshot, 'proposalCreateNoteVerifyReason')).toBe(
+    family === 'consume_note_not_verified'
+  );
+  expect(snapshot.proposalCreateNoteVerifyReason).toBe(
+    family === 'consume_note_not_verified' ? 'unmatched' : undefined
+  );
+});
+
+it('observes the exact consume-note verify reason for a 0.22.0 ConsumeNoteNotAuthenticatedError', async () => {
+  const loaded = await service();
+  const noteId = `0x${'12'.repeat(32)}`;
+  const error = Object.assign(
+    new Error(
+      `consume_notes: note ${noteId} could not be authenticated: the local store holds no inclusion proof to pin it with`
+    ),
+    {
+      name: 'ConsumeNoteNotAuthenticatedError',
+      code: 'consume_notes_note_not_authenticated'
+    }
+  );
+  mockConsumeProposal.mockRejectedValueOnce(error);
+  await expect(loaded.createConsumeNotesProposal(['private-note'])).rejects.toBe(error);
+  expect(snapshotCrashDiagnostics(error)).toEqual({
+    proposalStep: 'proposal_create',
+    proposalCreateApi: 'consume_notes',
+    proposalCreateFamily: 'consume_note_not_verified',
+    proposalCreateNoteVerifyReason: 'local_proof_missing'
   });
 });
 

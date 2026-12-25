@@ -826,6 +826,7 @@ export function snapshotCrashDiagnostics(error: unknown): CrashDiagnostics {
     'proofWaitAvailability',
     'proposalCreateApi',
     'proposalCreateFamily',
+    'proposalCreateNoteVerifyReason',
     'proofFreshnessReason',
     'proofFreshnessPhase',
     'proofFreshnessAttempts',

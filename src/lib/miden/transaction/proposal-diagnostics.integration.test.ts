@@ -979,7 +979,8 @@ it.each(['extension', 'mobile'])(
       {
         proposalStep: 'proposal_create',
         proposalCreateApi: 'consume_notes',
-        proposalCreateFamily: 'consume_note_not_verified'
+        proposalCreateFamily: 'consume_note_not_verified',
+        proposalCreateNoteVerifyReason: 'unmatched'
       },
       'stage signing'
     );
