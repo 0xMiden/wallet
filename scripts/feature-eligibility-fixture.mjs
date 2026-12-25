@@ -193,7 +193,9 @@ export async function createEligibilityFixture({
   if (!lazySource) {
     const startup = new AbortController();
     const startupSignal = AbortSignal.any([shutdown.signal, startup.signal]);
-    await Promise.all(
+    let firstError;
+    let hasError = false;
+    await Promise.allSettled(
       networks.map(async network => {
         try {
           documents.set(
@@ -201,11 +203,15 @@ export async function createEligibilityFixture({
             network === 'localnet' ? localnetDocument() : await readSource(network, startupSignal)
           );
         } catch (error) {
+          if (!hasError) {
+            hasError = true;
+            firstError = error;
+          }
           startup.abort(error);
-          throw error;
         }
       })
     );
+    if (hasError) throw firstError;
   }
   const read = network => {
     if (documents.has(network)) return Promise.resolve(documents.get(network));
@@ -217,6 +223,7 @@ export async function createEligibilityFixture({
     return inFlight.get(network);
   };
   const send = (response, status, body) => {
+    if (response.destroyed) return;
     response.writeHead(status, HEADERS);
     response.end(JSON.stringify(body));
   };
@@ -330,13 +337,16 @@ export async function createEligibilityFixture({
         server.once('error', reject);
         server.listen(port, '127.0.0.1', resolve);
       }),
-    close: () =>
-      new Promise((resolve, reject) => {
-        shutdown.abort(new Error('eligibility fixture closed'));
-        waiting.forEach(({ response }) => response.destroy());
+    close: async () => {
+      shutdown.abort(new Error('eligibility fixture closed'));
+      waiting.forEach(({ response }) => response.destroy());
+      const closeServer = new Promise((resolve, reject) => {
         server.close(error => (error ? reject(error) : resolve()));
         server.closeAllConnections();
-      })
+      });
+      await Promise.allSettled([closeServer, ...inFlight.values()]);
+      await closeServer;
+    }
   };
 }
 

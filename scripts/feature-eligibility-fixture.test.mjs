@@ -521,6 +521,7 @@ test('keeps default eager retry budget below start-e2e-eligibility 30s readiness
 
 test('aborts retrying siblings on eager failure and coalesces or cancels lazySource retries on close', async () => {
   let siblingAborted = false;
+  const startedEager = Date.now();
   await assert.rejects(
     createEligibilityFixture({
       networks: ['mainnet', 'testnet'],
@@ -538,6 +539,7 @@ test('aborts retrying siblings on eager failure and coalesces or cancels lazySou
     /HTTP 404/
   );
   assert.equal(siblingAborted, true);
+  assert.ok(Date.now() - startedEager < 1_000, 'eager failure must abort sibling retryDelayMs immediately');
 
   let lazyCalls = 0;
   let releaseFirst;
@@ -569,4 +571,48 @@ test('aborts retrying siblings on eager failure and coalesces or cancels lazySou
   await Promise.all([req1, req2]);
   assert.equal(lazyAborted, true);
   assert.ok(Date.now() - startedClose < 1_000, 'close() must abort retryDelayMs immediately');
+
+  let coalesceCalls = 0;
+  let releaseDoc;
+  let markStarted;
+  const docStarted = new Promise(resolve => {
+    markStarted = resolve;
+  });
+  const docReady = new Promise(resolve => {
+    releaseDoc = resolve;
+  });
+  const coalescingFixture = await createEligibilityFixture({
+    networks: ['testnet'],
+    lazySource: true,
+    retryDelayMs: 0,
+    fetchImpl: async () => {
+      coalesceCalls += 1;
+      markStarted();
+      await docReady;
+      return new Response(
+        JSON.stringify({
+          network: 'testnet',
+          version: 1,
+          'bridge-providers': { epoch: {}, agglayer: {}, usdcx: {} },
+          supportedEvmChains: {},
+          features: { earn: false },
+          geo: { wallet: {} }
+        }),
+        { status: 200 }
+      );
+    }
+  });
+  await coalescingFixture.listen(0);
+  const both = Promise.all([
+    fetch(`${coalescingFixture.url}/testnet.json`).then(res => res.json()),
+    fetch(`${coalescingFixture.url}/testnet.json`).then(res => res.json())
+  ]);
+  await docStarted;
+  await new Promise(resolve => setTimeout(resolve, 50));
+  releaseDoc();
+  const [doc1, doc2] = await both;
+  await coalescingFixture.close();
+  assert.equal(coalesceCalls, 1);
+  assert.equal(doc1.version, 1);
+  assert.equal(doc2.version, 1);
 });
