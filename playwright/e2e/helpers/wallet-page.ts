@@ -697,6 +697,7 @@ export class BadgeEarnedSheetError extends Error {
 }
 
 const badgeHandlerPages = new WeakSet<Page>();
+const badgeHandlerErrors = new WeakMap<Page, BadgeEarnedSheetError>();
 
 /** Dismiss asynchronous BadgeEarnedSheet overlays on a wallet page without masking stuck sheets. */
 export async function installBadgeEarnedHandler(page: Page): Promise<void> {
@@ -707,7 +708,9 @@ export async function installBadgeEarnedHandler(page: Page): Promise<void> {
     if ((await done.count().catch(() => 0)) === 0) {
       await sheet.waitFor({ state: 'hidden', timeout: 1_000 }).catch(() => {});
       if (await sheet.isVisible().catch(() => false)) {
-        throw new BadgeEarnedSheetError('BadgeEarnedSheet stayed visible without a badge-earned-done button');
+        const error = new BadgeEarnedSheetError('BadgeEarnedSheet stayed visible without a badge-earned-done button');
+        badgeHandlerErrors.set(page, error);
+        throw error;
       }
       return;
     }
@@ -717,7 +720,9 @@ export async function installBadgeEarnedHandler(page: Page): Promise<void> {
       await sheet.waitFor({ state: 'hidden', timeout: 1_000 }).catch(() => {});
       if (await sheet.isVisible().catch(() => false)) {
         const reason = error instanceof Error ? error.message : String(error);
-        throw new BadgeEarnedSheetError(`BadgeEarnedSheet failed to dismiss: ${reason}`, { cause: error });
+        const sheetError = new BadgeEarnedSheetError(`BadgeEarnedSheet failed to dismiss: ${reason}`, { cause: error });
+        badgeHandlerErrors.set(page, sheetError);
+        throw sheetError;
       }
     }
   });
@@ -2808,10 +2813,9 @@ export class ChromeWalletPage implements ChromeWalletPageApi {
         const clicked = await acceptAllIdle
           .click({ timeout: 10_000 })
           .then(() => true)
-          .catch((error: unknown) => {
-            if (error instanceof BadgeEarnedSheetError) throw error;
-            return false;
-          });
+          .catch(() => false);
+        const badgeError = badgeHandlerErrors.get(this.page);
+        if (badgeError) throw badgeError;
         if (!clicked) {
           console.log(`[WalletPage.claimAllNotes] iter=${iteration} pending=${pending} Accept All went busy mid-click`);
           continue;

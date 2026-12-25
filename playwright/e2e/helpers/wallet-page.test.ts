@@ -1087,16 +1087,19 @@ describe('installBadgeEarnedHandler', () => {
     await expect(missing.run()).rejects.toThrow(/badge-earned-done/);
   });
 
-  it('propagates BadgeEarnedSheetError out of claimAllNotes instead of swallowing it as busy', async () => {
-    const stuckError = new BadgeEarnedSheetError('BadgeEarnedSheet stayed visible without a badge-earned-done button');
+  it('propagates BadgeEarnedSheetError out of claimAllNotes even when Playwright does not reject click', async () => {
+    const mock = makeOverlayPage({ doneCount: 0, sheetVisibleAfter: true });
+    await installBadgeEarnedHandler(mock.page);
+    await expect(mock.run()).rejects.toThrow(BadgeEarnedSheetError);
+
     const acceptAllIdle = {
       waitFor: jest.fn(async () => undefined),
       isVisible: jest.fn(async () => true),
       click: jest.fn(async () => {
-        throw stuckError;
+        throw new Error('click timed out');
       })
     };
-    const page = {
+    const page = Object.assign(mock.page, {
       url: () => 'chrome-extension://test/fullpage.html#/history?filter=pending',
       reload: jest.fn(async () => undefined),
       waitForSelector: jest.fn(async () => undefined),
@@ -1108,9 +1111,9 @@ describe('installBadgeEarnedHandler', () => {
       getByTestId: jest.fn(() => ({ isVisible: jest.fn(async () => false) })),
       locator: jest.fn(() => acceptAllIdle),
       waitForTimeout: jest.fn(async () => undefined)
-    } as unknown as Page;
+    });
 
-    await expect(new ChromeWalletPage(page, 'test').claimAllNotes(5_000)).rejects.toBe(stuckError);
+    await expect(new ChromeWalletPage(page, 'test').claimAllNotes(5_000)).rejects.toThrow(BadgeEarnedSheetError);
     expect(acceptAllIdle.click).toHaveBeenCalledTimes(1);
   });
 });

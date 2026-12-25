@@ -38,6 +38,7 @@ import { readMainnetMidenBlock } from '../../helpers/mainnet-miden-read';
 import { mainnetConfigSource } from '../../helpers/mainnet-one-click-config';
 import { tokenValueUsdMicro } from '../../helpers/mainnet-one-click-plan';
 import { fetchMainnetOneClickUsdPrices } from '../../helpers/mainnet-one-click-prices';
+import { BadgeEarnedSheetError } from '../../helpers/wallet-page';
 import { nightlyAmount, nightlyDuration, observeNightly, observedStage } from '../../reporting/nightly-observation';
 
 type CounterpartySdk = typeof import('../../../../scripts/helpers/mainnet-epoch-counterparty-sdk');
@@ -321,21 +322,33 @@ test('Guardian bridges USDCX to Arbitrum USDC and back via Epoch', async ({ wall
       route: 'epoch'
     });
     const expectedQuoteEndpoint = `${allocatorUrl.replace(/\/+$/, '')}/checkIfDepositNeeded`.toLowerCase();
+    let requestSeq = 0;
+    let latestQuoteSeq = 0;
+    const requestSeqs = new WeakMap<import('@playwright/test').Request, number>();
     let latestQuote: { ready: Promise<EpochForwardQuoteExchange> } | undefined;
-    const onQuoteResponse = (response: import('@playwright/test').Response) => {
-      if (response.request().method() !== 'POST') return;
-      let parsedUrl: URL;
+    const isQuoteRequest = (request: import('@playwright/test').Request): boolean => {
+      if (request.method() !== 'POST') return false;
       try {
-        parsedUrl = new URL(response.url());
+        const parsedUrl = new URL(request.url());
+        return `${parsedUrl.origin}${parsedUrl.pathname}`.toLowerCase() === expectedQuoteEndpoint;
       } catch {
-        return;
+        return false;
       }
-      if (`${parsedUrl.origin}${parsedUrl.pathname}`.toLowerCase() !== expectedQuoteEndpoint) {
-        return;
-      }
+    };
+    const onQuoteRequest = (request: import('@playwright/test').Request) => {
+      if (!isQuoteRequest(request)) return;
+      requestSeq += 1;
+      requestSeqs.set(request, requestSeq);
+    };
+    const onQuoteResponse = (response: import('@playwright/test').Response) => {
+      const request = response.request();
+      if (!isQuoteRequest(request)) return;
+      const seq = requestSeqs.get(request) ?? ++requestSeq;
+      if (seq < latestQuoteSeq) return;
+      latestQuoteSeq = seq;
       let requestBody: unknown = null;
       try {
-        requestBody = response.request().postDataJSON();
+        requestBody = request.postDataJSON();
       } catch {
         requestBody = null;
       }
@@ -351,6 +364,7 @@ test('Guardian bridges USDCX to Arbitrum USDC and back via Epoch', async ({ wall
           .catch(() => ({ ok: response.ok(), status: response.status(), requestBody, body: null }))
       };
     };
+    walletB.page.on('request', onQuoteRequest);
     walletB.page.on('response', onQuoteResponse);
     let reviewedForwardFloor: bigint;
     try {
@@ -376,6 +390,7 @@ test('Guardian bridges USDCX to Arbitrum USDC and back via Epoch', async ({ wall
       });
       reviewedForwardFloor = validateEpochForwardWalletQuote(walletQuote, principal, forwardMinOut);
     } finally {
+      walletB.page.off('request', onQuoteRequest);
       walletB.page.off('response', onQuoteResponse);
     }
     await observedStage(
@@ -658,7 +673,9 @@ test('Guardian bridges USDCX to Arbitrum USDC and back via Epoch', async ({ wall
               if (remainingMs > 0 && beforeClaim.hasReturn) {
                 await walletB
                   .claimAllNotes(Math.min(Math.max(1, Math.floor(remainingMs / 2)), MAX_CLAIM_CALL_MS))
-                  .catch(() => {});
+                  .catch((error: unknown) => {
+                    if (error instanceof BadgeEarnedSheetError) throw error;
+                  });
               }
               const refreshMs = claimDeadline - Date.now();
               if (refreshMs > 0) {

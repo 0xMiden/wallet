@@ -50,6 +50,7 @@ import {
   readMainnetNearIntentsDeposit
 } from '../../helpers/mainnet-one-click-ui';
 import { armRecallBlocks } from '../../helpers/recall';
+import { BadgeEarnedSheetError } from '../../helpers/wallet-page';
 import { nightlyAmount, nightlyDuration, observeNightly, observedStage } from '../../reporting/nightly-observation';
 
 const ARBITRUM_CHAIN_ID = 42161;
@@ -507,7 +508,9 @@ test('Guardian bridges USDCX to Arbitrum USDC and back via NEAR 1Click', async (
           if (remainingRefundMs > 0) {
             await walletB
               .claimAllNotes(Math.min(Math.max(1, Math.floor(remainingRefundMs / 2)), MAX_CLAIM_CALL_MS))
-              .catch(() => {});
+              .catch((error: unknown) => {
+                if (error instanceof BadgeEarnedSheetError) throw error;
+              });
           }
           const refreshRefundMs = testDeadline - Date.now();
           if (refreshRefundMs > 0) {
@@ -827,7 +830,9 @@ test('Guardian bridges USDCX to Arbitrum USDC and back via NEAR 1Click', async (
               if (remainingMs > 0 && beforeClaim.hasReturn) {
                 await walletB
                   .claimAllNotes(Math.min(Math.max(1, Math.floor(remainingMs / 2)), MAX_CLAIM_CALL_MS))
-                  .catch(() => {});
+                  .catch((error: unknown) => {
+                    if (error instanceof BadgeEarnedSheetError) throw error;
+                  });
               }
               const refreshMs = claimDeadline - Date.now();
               if (refreshMs > 0) {

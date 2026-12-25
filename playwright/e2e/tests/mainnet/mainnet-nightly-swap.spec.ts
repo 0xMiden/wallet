@@ -29,6 +29,7 @@ import {
   swapDisplayAmount
 } from '../../helpers/mainnet-swap-ui';
 import { readLineage } from '../../helpers/swap';
+import { BadgeEarnedSheetError } from '../../helpers/wallet-page';
 import { nightlyAmount, nightlyDuration, observeNightly, observedStage } from '../../reporting/nightly-observation';
 
 const PRICE_IDS: Record<string, string> = {
@@ -246,7 +247,9 @@ async function executeSwapLeg(
             if (hasPending && remainingMs > 0) {
               await wallet
                 .claimAllNotes(Math.min(Math.max(1, Math.floor(remainingMs / 2)), MAX_CLAIM_CALL_MS))
-                .catch(() => {});
+                .catch((error: unknown) => {
+                  if (error instanceof BadgeEarnedSheetError) throw error;
+                });
             }
             const refreshMs = claimDeadline - Date.now();
             if (refreshMs > 0) {
