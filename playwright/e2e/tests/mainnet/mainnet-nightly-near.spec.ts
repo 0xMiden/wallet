@@ -514,8 +514,11 @@ test('Guardian bridges USDCX to Arbitrum USDC and back via NEAR 1Click', async (
               });
           }
           const refreshRefundMs = testDeadline - Date.now();
-          if (!refundBadgeError && refreshRefundMs > 0) {
-            await walletB.refreshBalancesLanded(Math.max(1, Math.min(90_000, refreshRefundMs)));
+          if (refreshRefundMs > 0) {
+            // refreshBalancesLanded runs pure JS store reads, so keep refreshing even after a stuck badge sheet.
+            await walletB.refreshBalancesLanded(Math.max(1, Math.min(90_000, refreshRefundMs))).catch(error => {
+              if (!refundBadgeError) throw error;
+            });
           }
           const afterRefundBalance = await vaultBalanceByFaucetId(walletB.page, nativeFaucet);
           const refundDelta = afterRefundBalance > midenAfterForward ? afterRefundBalance - midenAfterForward : 0n;
