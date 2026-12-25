@@ -12,6 +12,7 @@ import {
   pendingRedPacketReclaims,
   reclaimPacketId
 } from 'lib/miden/transaction/claim-packet-settlement';
+import { readsAsNotConfirmed } from 'lib/miden/transaction/submission-feedback';
 import { NoteTypeEnum } from 'lib/miden/types';
 import { getEffectiveNetworkName, getEffectiveRpcUrl } from 'lib/miden-chain/effective-endpoints';
 import { withRpcTimeout } from 'lib/miden-chain/rpc-timeout';
@@ -134,7 +135,7 @@ async function hasActiveOrCompletedLocalClaim(
   for (const slot of existingPack?.slots ?? []) {
     if (slot.status === 'pending' && slot.txId) {
       const txRow = await Repo.transactions.get(slot.txId);
-      if (txRow && txRow.status !== ITransactionStatus.Failed) return true;
+      if (txRow && (txRow.status !== ITransactionStatus.Failed || readsAsNotConfirmed(txRow))) return true;
     }
   }
 
@@ -606,9 +607,9 @@ export { listPendingRedPacketReclaimPackIds };
 
 const activeReclaimReadEndpoints = new Set<string>();
 
-const findPendingReclaim = (accountId: string, packId: string) =>
+const findPendingReclaim = (packId: string) =>
   pendingRedPacketReclaims()
-    .filter(row => row.accountId === accountId && reclaimPacketId(row) === packId)
+    .filter(row => reclaimPacketId(row) === packId)
     .first();
 
 const pendingReclaimReply = (existing: ITransaction) => ({
@@ -627,7 +628,7 @@ export async function queueReclaimRedPacketTransaction(params: {
     throw new ClaimPacketPayloadError('Red Packet is not eligible for sender reclaim yet');
   }
 
-  const existingBeforeRead = await findPendingReclaim(params.accountId, packet.packId);
+  const existingBeforeRead = await findPendingReclaim(packet.packId);
   if (existingBeforeRead) return pendingReclaimReply(existingBeforeRead);
 
   await reconcileStoredClaimPackets();
@@ -728,7 +729,7 @@ export async function queueReclaimRedPacketTransaction(params: {
   };
 
   const result = await Repo.db.transaction('rw', [Repo.claimPackets, Repo.transactions], async () => {
-    const pending = await findPendingReclaim(params.accountId, activePacket.packId);
+    const pending = await findPendingReclaim(activePacket.packId);
     if (pending) return { existing: pending, spent: false, reply: undefined };
     if (spentNoteIds.length > 0) {
       await markClaimPacketSlotsObservedSpent(activePacket.packId, spentNoteIds);

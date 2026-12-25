@@ -1489,4 +1489,86 @@ describe('claim-links recovery reconciliation', () => {
       txSpy.mockRestore();
     }
   });
+
+  it('keeps a Failed-but-unconfirmed self-claim slot pending and blocks markClaimPacketSlotsObservedSpent during an active reclaim', async () => {
+    await Repo.transactions.bulkAdd([
+      {
+        id: 'tx-unconf-failed-self',
+        type: 'consume',
+        accountId: '0x111111111111111111111111111111',
+        status: ITransactionStatus.Failed,
+        mayHaveSubmitted: true,
+        displayIcon: 'RECEIVE',
+        initiatedAt: 1,
+        noteIds: ['0xufs0']
+      },
+      {
+        id: 'tx-reclaim-other-account',
+        type: 'consume',
+        accountId: '0x999999999999999999999999999999',
+        status: ITransactionStatus.Unconfirmed,
+        displayIcon: 'RECEIVE',
+        initiatedAt: 2,
+        noteIds: ['0xrmg0'],
+        extraInputs: {
+          claimPacketReclaimSlots: [
+            {
+              packId: 'pack-rmg',
+              slotIndex: 0,
+              noteId: '0xrmg0',
+              faucetId: '0x02',
+              amount: '100',
+              senderAccountId: '0x111111111111111111111111111111',
+              serialHex: '0x01',
+              digestHex: '0x02',
+              tag: 1,
+              createdAtBlock: 10,
+              reclaimHeight: 100,
+              isReclaim: true
+            }
+          ]
+        }
+      }
+    ]);
+    await Repo.claimPackets.bulkAdd([
+      makePacket('pack-unconf-failed-self', {
+        claimedSlotIndex: 0,
+        slots: [
+          {
+            index: 0,
+            noteId: '0xufs0',
+            nullifier: '0xnull-ufs0',
+            serialHex: '0x01',
+            digestHex: '0x02',
+            tag: 1,
+            amount: '100',
+            status: 'pending',
+            txId: 'tx-unconf-failed-self'
+          }
+        ]
+      }),
+      makePacket('pack-rmg', {
+        slots: [
+          {
+            index: 0,
+            noteId: '0xrmg0',
+            nullifier: '0xnull-rmg0',
+            serialHex: '0x01',
+            digestHex: '0x02',
+            tag: 1,
+            amount: '100',
+            status: 'expired'
+          }
+        ]
+      })
+    ]);
+
+    const reconciled = await reconcileStoredClaimPackets();
+    const unconfPack = reconciled.find(p => p.packId === 'pack-unconf-failed-self');
+    expect(unconfPack?.claimedSlotIndex).toBe(0);
+    expect(unconfPack?.slots[0]).toMatchObject({ status: 'pending', txId: 'tx-unconf-failed-self' });
+
+    await markClaimPacketSlotsObservedSpent('pack-rmg', ['0xrmg0']);
+    expect((await Repo.claimPackets.get('pack-rmg'))?.slots[0]?.status).toBe('expired');
+  });
 });

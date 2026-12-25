@@ -5,6 +5,7 @@ import {
   listPendingRedPacketReclaimPackIds,
   reclaimSettlementOf
 } from 'lib/miden/transaction/claim-packet-settlement';
+import { readsAsNotConfirmed } from 'lib/miden/transaction/submission-feedback';
 
 import type { ClaimHistorySpentLookup } from './transport';
 import {
@@ -111,7 +112,9 @@ export async function reconcileStoredClaimPackets(): Promise<IClaimPacketRecord[
         const claimRow = await Repo.transactions.get(slot.txId);
         if (!claimRow) return slot;
         if (claimRow.status === ITransactionStatus.Failed) {
-          return packet.role === 'sent' ? { ...slot, status: 'unclaimed' as const, txId: undefined } : slot;
+          return packet.role === 'sent' && !readsAsNotConfirmed(claimRow)
+            ? { ...slot, status: 'unclaimed' as const, txId: undefined }
+            : slot;
         }
         if (claimRow.status === ITransactionStatus.Completed && claimRow.type === 'consume') {
           const executedIds = claimRow.inputNoteIds?.length
@@ -281,7 +284,8 @@ export async function markClaimPacketSlotsObservedSpent(
   if (spentNoteIds.length === 0) return;
   const spentSet = new Set(spentNoteIds.map(noteId => noteId.toLowerCase()));
   const now = Date.now();
-  await Repo.db.transaction('rw', Repo.claimPackets, async () => {
+  await Repo.db.transaction('rw', [Repo.claimPackets, Repo.transactions], async () => {
+    if ((await listPendingRedPacketReclaimPackIds()).has(packId)) return;
     const latest = await Repo.claimPackets.get(packId);
     if (!latest || latest.role !== 'sent') return;
     let changed = false;

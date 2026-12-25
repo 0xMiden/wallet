@@ -451,7 +451,6 @@ export const RedPacketsScreen: FC = () => {
             const resolvedDisplay = resolvePacketRecordAmountDisplay(packet, allTokensMetadata, nativeFeeFaucetId);
             const symbol = resolvedDisplay.symbol ?? t('redPacketsUnknownToken');
             const safeMemo = sanitizeClaimMemo(packet.memo);
-            const hasRemaining = summary.unclaimed + summary.pending + summary.expired > 0;
             const hasReclaimable = packet.slots.some(isReclaimablePacketSlot);
             const claimPending = packet.role === 'claimed' && summary.claimed === 0;
             const canShare = packet.role === 'sent' && packet.network === network && packet.slots.some(isShareableSlot);
@@ -462,7 +461,10 @@ export const RedPacketsScreen: FC = () => {
               packet.reclaimHeight > 0 &&
               currentBlock >= packet.reclaimHeight;
             const isReclaimLocked =
-              reclaimMatchesNetwork && hasRemaining && packet.reclaimHeight > 0 && currentBlock < packet.reclaimHeight;
+              reclaimMatchesNetwork &&
+              hasReclaimable &&
+              packet.reclaimHeight > 0 &&
+              currentBlock < packet.reclaimHeight;
             const allReclaimed = packet.role === 'sent' && summary.total > 0 && summary.reclaimed === summary.total;
             const subtitle = claimPending
               ? t('pending')

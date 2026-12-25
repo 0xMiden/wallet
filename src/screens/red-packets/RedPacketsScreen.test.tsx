@@ -851,4 +851,30 @@ describe('RedPacketsScreen', () => {
     expect(screen.queryByTestId('reclaim-packet-pack-self-claim-btn')).toBeNull();
     expect(screen.getByTestId('reclaim-packet-pack-creation-pending-btn')).toBeInTheDocument();
   });
+
+  it('hides reclaim-locked banner when the only remaining sent slot is a pending self-claim carrying txId', async () => {
+    mockGetClaimPacketSyncHeight.mockResolvedValue(50);
+    const selfClaimLocked: IClaimPacketRecord = {
+      ...PACKETS[0]!,
+      packId: 'pack-self-claim-locked',
+      reclaimHeight: 200,
+      slots: [
+        { ...PACKETS[0]!.slots[0]!, status: 'claimed' },
+        { ...PACKETS[0]!.slots[1]!, status: 'pending', txId: 'local-self-claim' }
+      ]
+    };
+    const creationLocked: IClaimPacketRecord = {
+      ...PACKETS[0]!,
+      packId: 'pack-creation-locked',
+      reclaimHeight: 200,
+      slots: [{ ...PACKETS[0]!.slots[0]!, status: 'pending', txId: undefined }]
+    };
+    mockReconcileStoredClaimPackets.mockResolvedValue([selfClaimLocked, creationLocked]);
+    mockSyncClaimPacketStatuses.mockResolvedValue([selfClaimLocked, creationLocked]);
+
+    render(<RedPacketsScreen />);
+    await screen.findByTestId('packet-card-pack-self-claim-locked');
+    expect(screen.queryByTestId('reclaim-locked-pack-self-claim-locked')).toBeNull();
+    expect(screen.getByTestId('reclaim-locked-pack-creation-locked')).toBeInTheDocument();
+  });
 });

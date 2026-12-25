@@ -1139,6 +1139,54 @@ describe('claim-links queue orchestration', () => {
     }
   });
 
+  it('treats a Failed-but-unconfirmed self-claim row as still active in inspectClaimPacketAvailability', async () => {
+    const payload = claimPayload();
+    const slot0 = await reconstructPacketSlotFromPayload(payload, 0);
+    const slot1 = await reconstructPacketSlotFromPayload(payload, 1);
+    const packId = await computePackId([slot0.noteId, slot1.noteId]);
+    await Repo.transactions.add({
+      id: 'tx-unconf-self-q',
+      type: 'consume',
+      accountId: SENDER,
+      status: ITransactionStatus.Failed,
+      mayHaveSubmitted: true,
+      displayIcon: 'RECEIVE',
+      initiatedAt: 1,
+      noteIds: [slot0.noteId]
+    } as ITransaction);
+    await Repo.claimPackets.put({
+      ...CREATED_WIRE_RESULT.packetRecord,
+      packId,
+      claimedSlotIndex: 0,
+      slots: [
+        {
+          index: 0,
+          noteId: slot0.noteId,
+          nullifier: slot0.nullifierHex,
+          serialHex: slot0.serialHex,
+          digestHex: slot0.digestHex,
+          tag: slot0.tag,
+          amount: '100',
+          status: 'pending',
+          txId: 'tx-unconf-self-q'
+        },
+        {
+          index: 1,
+          noteId: slot1.noteId,
+          nullifier: slot1.nullifierHex,
+          serialHex: slot1.serialHex,
+          digestHex: slot1.digestHex,
+          tag: slot1.tag,
+          amount: '100',
+          status: 'unclaimed'
+        }
+      ]
+    });
+
+    const status = await inspectClaimPacketAvailability(payload);
+    expect(status.state).toBe('already-claimed');
+  });
+
   it('returns an existing Unconfirmed reclaim without running RPC or marking slots spent', async () => {
     const packet = CREATED_WIRE_RESULT.packetRecord;
     await Repo.claimPackets.put(packet);
