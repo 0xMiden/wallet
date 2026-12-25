@@ -4,6 +4,14 @@ import {
   readMainnetMidenOwnNoteCreator,
   waitForMainnetMidenOwnNoteCreator
 } from '../playwright/e2e/helpers/mainnet-miden-indexer';
+jest.mock('node:timers/promises', () => ({
+  setTimeout: jest.fn((_ms?: number, _value?: unknown, options?: { signal?: AbortSignal }) => {
+    if (options?.signal?.aborted) {
+      return Promise.reject(options.signal.reason ?? new Error('aborted'));
+    }
+    return Promise.resolve();
+  })
+}));
 jest.mock('@miden-sdk/miden-sdk', () => ({
   Address: { fromBech32: () => ({ accountId: () => ({ toString: () => '0x593c167bec26769178dcbd1f9bcb40' }) }) }
 }));
@@ -157,14 +165,43 @@ it('waits for exact indexer note absence, then verifies the original creator', a
     .mockResolvedValueOnce(json({ data: null, errors: [{ message: 'note not found', path: ['note'] }] }))
     .mockResolvedValueOnce(json({ data: { note: { note_id: noteId, sender, block_number: '828100' } } }))
     .mockResolvedValueOnce(json(reply()));
-  await expect(waitForMainnetMidenOwnNoteCreator(noteId, senderHex, new AbortController().signal, fetcher))
-    .resolves.toMatchObject({ transactionId: txId, noteIds: [noteId] });
+  await expect(
+    waitForMainnetMidenOwnNoteCreator(noteId, senderHex, new AbortController().signal, fetcher)
+  ).resolves.toMatchObject({ transactionId: txId, noteIds: [noteId] });
   expect(fetcher).toHaveBeenCalledTimes(3);
 });
+it('waits past six missing-note responses when an AbortSignal is provided', async () => {
+  fetcher.mockReset();
+  for (let i = 0; i < 8; i++) {
+    fetcher.mockResolvedValueOnce(json({ data: null, errors: [{ message: 'note not found', path: ['note'] }] }));
+  }
+  fetcher
+    .mockResolvedValueOnce(json({ data: { note: { note_id: noteId, sender, block_number: '828100' } } }))
+    .mockResolvedValueOnce(json(reply()));
+  const controller = new AbortController();
+  await expect(waitForMainnetMidenOwnNoteCreator(noteId, senderHex, controller.signal, fetcher)).resolves.toMatchObject(
+    { transactionId: txId, noteIds: [noteId] }
+  );
+  expect(fetcher).toHaveBeenCalledTimes(10);
+});
+it('stops waiting when the AbortSignal fires during missing-note polling', async () => {
+  const controller = new AbortController();
+  let calls = 0;
+  fetcher.mockReset().mockImplementation(async () => {
+    calls += 1;
+    if (calls === 8) controller.abort();
+    return json({ data: null, errors: [{ message: 'note not found', path: ['note'] }] });
+  });
+  await expect(waitForMainnetMidenOwnNoteCreator(noteId, senderHex, controller.signal, fetcher)).rejects.toThrow();
+  expect(calls).toBe(8);
+});
 it('does not poll a non-absence indexer failure', async () => {
-  fetcher.mockReset().mockResolvedValueOnce(json({ data: null, errors: [{ message: 'indexer failed', path: ['note'] }] }));
-  await expect(waitForMainnetMidenOwnNoteCreator(noteId, senderHex, new AbortController().signal, fetcher))
-    .rejects.toThrow('Public mainnet maker lookup failed');
+  fetcher
+    .mockReset()
+    .mockResolvedValueOnce(json({ data: null, errors: [{ message: 'indexer failed', path: ['note'] }] }));
+  await expect(
+    waitForMainnetMidenOwnNoteCreator(noteId, senderHex, new AbortController().signal, fetcher)
+  ).rejects.toThrow('Public mainnet maker lookup failed');
   expect(fetcher).toHaveBeenCalledTimes(1);
 });
 it('refuses invalid provider fingerprints without contacting an indexer', async () => {

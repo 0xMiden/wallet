@@ -1,14 +1,6 @@
 import { Endpoint, NoteId, RpcClient } from '@miden-sdk/miden-sdk';
 import { mkdirSync, writeFileSync } from 'node:fs';
-import {
-  createPublicClient,
-  createWalletClient,
-  erc20Abi,
-  formatUnits,
-  getAddress,
-  http,
-  isHash
-} from 'viem';
+import { createPublicClient, createWalletClient, erc20Abi, formatUnits, getAddress, http, isHash } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
 import { arbitrum } from 'viem/chains';
 
@@ -83,21 +75,40 @@ function extractRefundHashes(settled: OneClickStatusResponse, sourceHash: string
 async function resolvePrincipalOutputNoteId(
   outputNoteIds: readonly string[],
   faucetHex: string,
-  principal: bigint
+  principal: bigint,
+  timeoutMs = 60_000
 ): Promise<string> {
   if (outputNoteIds.length === 1 && outputNoteIds[0]) return outputNoteIds[0];
   const rpc = new RpcClient(new Endpoint(getEnvironmentConfig().rpcUrl));
-  const parsed = outputNoteIds.map(id => NoteId.fromHex(id));
-  const notes = await rpc.getNotesById(parsed);
-  const matches = notes.filter(note =>
-    (note.note?.assets().fungibleAssets() ?? []).some(
-      asset => asset.faucetId().toString().toLowerCase() === faucetHex.toLowerCase() && asset.amount() === principal
-    )
-  );
-  if (matches.length !== 1 || !matches[0]) {
-    throw new Error(`Expected exactly one output note carrying ${principal} of ${faucetHex}, found ${matches.length}`);
+  try {
+    const parsed = outputNoteIds.map(id => NoteId.fromHex(id));
+    let matchedId = '';
+    let lastCount = 0;
+    await expect
+      .poll(
+        async () => {
+          const notes = await rpc.getNotesById(parsed);
+          const matches = notes.filter(note =>
+            (note.note?.assets().fungibleAssets() ?? []).some(
+              asset =>
+                asset.faucetId().toString().toLowerCase() === faucetHex.toLowerCase() && asset.amount() === principal
+            )
+          );
+          lastCount = matches.length;
+          matchedId = matches.length === 1 && matches[0] ? matches[0].noteId.toString() : '';
+          return matchedId;
+        },
+        {
+          timeout: timeoutMs,
+          intervals: [2_000],
+          message: `Expected exactly one output note carrying ${principal} of ${faucetHex} within ${timeoutMs}ms (last=${lastCount})`
+        }
+      )
+      .not.toBe('');
+    return matchedId;
+  } finally {
+    rpc.free();
   }
-  return matches[0].noteId.toString();
 }
 
 test('Guardian bridges USDCX to Arbitrum USDC and back via NEAR 1Click', async ({ walletB }, info) => {
@@ -196,14 +207,17 @@ test('Guardian bridges USDCX to Arbitrum USDC and back via NEAR 1Click', async (
     const output = tokenValueUsdMicro(BigInt(quote.quote.minAmountOut), 6, outPrice, false);
     const market = input > output ? input - output : 0n;
     if (signedEconomics) return market + signedMainnetNearFees(quote, inPrice, outPrice);
+    if (quote.quote.refundFee === undefined) {
+      throw new Error('Unsigned 1Click quote is missing refundFee');
+    }
     return (
       market +
-      tokenValueUsdMicro(BigInt(quote.quote.refundFee ?? '0'), 6, inPrice, true) +
+      tokenValueUsdMicro(BigInt(quote.quote.refundFee), 6, inPrice, true) +
       tokenValueUsdMicro(BigInt(quote.quote.withdrawFee ?? '0'), 6, outPrice, true)
     );
   };
 
-  const makeDryRequest = (
+  const makeQuoteRequest = (
     originAsset: typeof nativeAsset,
     destinationAsset: typeof arbAsset,
     amount: bigint,
@@ -224,59 +238,67 @@ test('Guardian bridges USDCX to Arbitrum USDC and back via NEAR 1Click', async (
     maximumAmount: available < maxPrincipal ? available : maxPrincipal,
     attempts: MAINNET_ONE_CLICK_DRY_PROBES_PER_CANDIDATE,
     quote: async amount => {
-      const forward = await requestOneClickQuote(
-        setup.config,
-        makeDryRequest(nativeAsset, arbAsset, amount, guardianAddress, evmAccount.address),
-        !signedEconomics,
-        fetcher
-      ).catch(() => undefined);
-      if (!forward || BigInt(forward.quote.minAmountOut) <= 0n) return undefined;
-      const reverse = await requestOneClickQuote(
-        setup.config,
-        makeDryRequest(arbAsset, nativeAsset, BigInt(forward.quote.minAmountOut), evmAccount.address, guardianAddress),
-        !signedEconomics,
-        fetcher
-      ).catch(() => undefined);
-      if (!reverse || BigInt(reverse.quote.minAmountOut) <= 0n) return undefined;
-      const worstCase =
-        quoteLoss(forward, nativePrice, tokenPrice) +
-        quoteLoss(reverse, tokenPrice, nativePrice) +
-        tokenValueUsdMicro(midenFeeBudget, 6, nativePrice, true) +
-        tokenValueUsdMicro(evmBefore.gasReserveWei, 18, ethPrice, true);
-      if (worstCase > MAINNET_LOOP_LOSS_CAP) return undefined;
-      return { forward, reverse, worstCase };
+      try {
+        const forward = await requestOneClickQuote(
+          setup.config,
+          makeQuoteRequest(nativeAsset, arbAsset, amount, guardianAddress, evmAccount.address),
+          !signedEconomics,
+          fetcher
+        );
+        if (BigInt(forward.quote.minAmountOut) <= 0n) return undefined;
+        const reverse = await requestOneClickQuote(
+          setup.config,
+          makeQuoteRequest(
+            arbAsset,
+            nativeAsset,
+            BigInt(forward.quote.minAmountOut),
+            evmAccount.address,
+            guardianAddress
+          ),
+          !signedEconomics,
+          fetcher
+        );
+        if (BigInt(reverse.quote.minAmountOut) <= 0n) return undefined;
+        const worstCase =
+          quoteLoss(forward, nativePrice, tokenPrice) +
+          quoteLoss(reverse, tokenPrice, nativePrice) +
+          tokenValueUsdMicro(midenFeeBudget, 6, nativePrice, true) +
+          tokenValueUsdMicro(evmBefore.gasReserveWei, 18, ethPrice, true);
+        if (worstCase > MAINNET_LOOP_LOSS_CAP) return undefined;
+        return { forward, reverse, worstCase };
+      } catch {
+        return undefined;
+      }
     }
   });
 
-  // Request fresh wet forward quote with a 15-minute deadline so Miden proving latency does not expire quotes.
+  // Reuse the signed-economics wet quote directly; otherwise request a fresh wet quote with a 15-minute deadline.
   const forwardTiming = nightlyDuration();
-  const forwardRequest: OneClickQuoteRequest = {
-    originAsset: nativeAsset,
-    destinationAsset: arbAsset,
-    amount: planned.amount.toString(),
-    refundTo: guardianAddress,
-    recipient: evmAccount.address,
-    deadline: new Date(Date.now() + NEAR_QUOTE_DEADLINE_MS).toISOString(),
-    slippageTolerance: 100
-  };
-  const forwardQuote = await requestOneClickQuote(setup.config, forwardRequest, false, fetcher);
+  const forwardQuote = signedEconomics
+    ? planned.quote.forward
+    : await requestOneClickQuote(
+        setup.config,
+        makeQuoteRequest(nativeAsset, arbAsset, planned.amount, guardianAddress, evmAccount.address),
+        false,
+        fetcher
+      );
   const depositAddress = forwardQuote.quote.depositAddress;
   if (!depositAddress || forwardQuote.quote.depositMemo !== undefined || !forwardQuote.quoteRequest.deadline) {
     throw new Error('NEAR forward quote requires a simple deposit address and deadline');
   }
-  assertOneClickQuoteBinding(
-    { ...forwardRequest, deadline: forwardQuote.quoteRequest.deadline },
-    forwardQuote,
-    false,
-    setup.config
-  );
   assertOneClickFundingDeadline(forwardQuote.quoteRequest.deadline, forwardQuote.quote.deadline);
-  const forwardLoss =
+  const forwardMinOut = BigInt(forwardQuote.quote.minAmountOut);
+  const plannedForwardMinOut = BigInt(planned.quote.forward.quote.minAmountOut);
+  if (forwardMinOut <= 0n || forwardMinOut < plannedForwardMinOut) {
+    throw new Error(`NEAR forward wet quote minAmountOut ${forwardMinOut} fell below planned ${plannedForwardMinOut}`);
+  }
+  const forwardRoundTripLoss =
     quoteLoss(forwardQuote, nativePrice, tokenPrice) +
+    quoteLoss(planned.quote.reverse, tokenPrice, nativePrice) +
     tokenValueUsdMicro(midenFeeBudget, 6, nativePrice, true) +
     tokenValueUsdMicro(evmBefore.gasReserveWei, 18, ethPrice, true);
-  if (forwardLoss > MAINNET_LOOP_LOSS_CAP) {
-    throw new Error(`NEAR forward quote loss $${formatUnits(forwardLoss, 6)} exceeds cap`);
+  if (forwardRoundTripLoss > MAINNET_LOOP_LOSS_CAP) {
+    throw new Error(`NEAR forward quote combined loss $${formatUnits(forwardRoundTripLoss, 6)} exceeds cap`);
   }
 
   // Send principal as plain P2ID via the real wallet Send UI.
@@ -449,12 +471,22 @@ test('Guardian bridges USDCX to Arbitrum USDC and back via NEAR 1Click', async (
     setup.config
   );
   assertOneClickFundingDeadline(reverseQuote.quoteRequest.deadline, reverseQuote.quote.deadline);
+  const reverseMinOut = BigInt(reverseQuote.quote.minAmountOut);
+  const plannedReverseMinOut = BigInt(planned.quote.reverse.quote.minAmountOut);
+  if (reverseMinOut <= 0n || reverseMinOut < plannedReverseMinOut) {
+    throw new Error(`NEAR reverse wet quote minAmountOut ${reverseMinOut} fell below planned ${plannedReverseMinOut}`);
+  }
+  if (!signedEconomics && reverseQuote.quote.refundFee === undefined) {
+    throw new Error('Unsigned NEAR reverse quote is missing refundFee');
+  }
+  const plannedInputUsd = tokenValueUsdMicro(planned.amount, 6, nativePrice, true);
+  const reverseOutUsd = tokenValueUsdMicro(reverseMinOut, 6, nativePrice, false);
+  const reverseSpread = plannedInputUsd > reverseOutUsd ? plannedInputUsd - reverseOutUsd : 0n;
   const reverseLoss =
-    tokenValueUsdMicro(planned.amount, 6, nativePrice, true) -
-    tokenValueUsdMicro(BigInt(reverseQuote.quote.minAmountOut), 6, nativePrice, false) +
+    reverseSpread +
     (signedEconomics
       ? signedMainnetNearFees(reverseQuote, tokenPrice, nativePrice)
-      : tokenValueUsdMicro(BigInt(reverseQuote.quote.refundFee ?? '0'), 6, tokenPrice, true) +
+      : tokenValueUsdMicro(BigInt(reverseQuote.quote.refundFee!), 6, tokenPrice, true) +
         tokenValueUsdMicro(BigInt(reverseQuote.quote.withdrawFee ?? '0'), 6, nativePrice, true)) +
     tokenValueUsdMicro(midenFeeBudget, 6, nativePrice, true) +
     tokenValueUsdMicro(evmBefore.gasReserveWei, 18, ethPrice, true);
@@ -525,12 +557,22 @@ test('Guardian bridges USDCX to Arbitrum USDC and back via NEAR 1Click', async (
     observeReverse,
     { key: 'claim', origin: 'wallet_ui', timeoutMs: 600_000, errorCode: 'claim_unconfirmed' },
     async () => {
-      const minExpectedAfter = midenBefore - planned.amount - midenFeeBudget + BigInt(reverseQuote.quote.minAmountOut);
+      const minExpectedAfter = midenBefore - planned.amount - midenFeeBudget + reverseMinOut;
+      const claimDeadline = Date.now() + 600_000;
+      const hasPendingNotes = () =>
+        walletB.page.evaluate(async () => {
+          const storage = await new Promise<{ miden_sync_data?: { notes?: unknown[] } }>(resolve => {
+            chrome.storage.local.get(['miden_sync_data'], items => resolve(items));
+          });
+          return Array.isArray(storage?.miden_sync_data?.notes) && storage.miden_sync_data.notes.length > 0;
+        });
       await expect
         .poll(
           async () => {
             await walletB.triggerSync(true);
-            await walletB.claimAllNotes(600_000);
+            if (await hasPendingNotes()) {
+              await walletB.claimAllNotes(Math.max(1, claimDeadline - Date.now()));
+            }
             await walletB.refreshBalancesLanded(90_000);
             return vaultBalanceByFaucetId(walletB.page, nativeFaucet);
           },

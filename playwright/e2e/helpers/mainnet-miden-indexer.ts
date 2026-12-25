@@ -1,6 +1,6 @@
+import { Address } from '@miden-sdk/miden-sdk';
 import { setTimeout as delay } from 'node:timers/promises';
 
-import { Address } from '@miden-sdk/miden-sdk';
 import { isRecord } from '../../../src/lib/update/guards';
 
 export interface MainnetMidenOutputCandidates {
@@ -155,7 +155,7 @@ export async function readMainnetMidenOwnNoteCreator(
   if (!hash(noteId) || !/^0x[0-9a-f]{30}$/.test(walletAccountHex))
     throw new Error('Invalid original note creator scope');
   let initial: unknown;
-  for (let attempt = 0; attempt < 6; attempt++) {
+  for (let attempt = 0; readinessSignal || attempt < 6; attempt++) {
     readinessSignal?.throwIfAborted();
     initial = await read(
       'query($id:DigestString!){note(input:{note_id:$id}){note_id sender block_number}}',
@@ -164,7 +164,7 @@ export async function readMainnetMidenOwnNoteCreator(
       readinessSignal ? 'note' : undefined,
       readinessSignal
     );
-    if (initial !== null || attempt === 5) break;
+    if (initial !== null || (!readinessSignal && attempt === 5)) break;
     await delay(2_000, undefined, { signal: readinessSignal });
   }
   readinessSignal?.throwIfAborted();
