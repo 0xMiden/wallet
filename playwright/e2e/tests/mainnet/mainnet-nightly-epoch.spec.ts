@@ -29,7 +29,7 @@ import { reviewQueryParam, waitForReviewSubmitEnabled } from '../../helpers/brid
 import { readTransactionRows, TxStatus, waitForTransactionRow } from '../../helpers/history';
 import { mainnetRpc } from '../../helpers/mainnet-bridge-sources';
 import { epochReadOnlyProvider } from '../../helpers/mainnet-epoch-provider';
-import { extractErc20Received } from '../../helpers/mainnet-erc20-receipt';
+import { extractForwardErc20Received } from '../../helpers/mainnet-erc20-receipt';
 import { MAINNET_LOOP_LOSS_CAP, realizedMainnetLoopLoss } from '../../helpers/mainnet-loop-budget';
 import { canonicalMainnetLoopFaucet } from '../../helpers/mainnet-loop-config';
 import { readMainnetMidenBlock } from '../../helpers/mainnet-miden-read';
@@ -62,10 +62,18 @@ function loadCounterpartySdk(): CounterpartySdk {
 
 function parsePositiveUsdc(value: unknown): bigint | undefined {
   if (typeof value !== 'string') return undefined;
-  const match = value.match(/(?:^|[^\d.])((?:0|[1-9]\d*)(?:\.\d{1,6})?)(?:[^\d.]|$)/);
-  if (!match?.[1]) return undefined;
-  const parsed = parseUnits(match[1], 6);
+  const trimmed = value.trim();
+  if (!/^(?:0|[1-9]\d*)(?:\.\d{1,6})?$/.test(trimmed)) return undefined;
+  const parsed = parseUnits(trimmed, 6);
   return parsed > 0n ? parsed : undefined;
+}
+
+function parseDisplayedUsdc(text: string): bigint | undefined {
+  const token = text
+    .replace(/\bUSDCx?\b/gi, '')
+    .replace(/^~\s*/, '')
+    .trim();
+  return parsePositiveUsdc(token);
 }
 
 async function readArbitrumHolding(
@@ -291,10 +299,7 @@ test('Guardian bridges USDCX to Arbitrum USDC and back via Epoch', async ({ wall
   expect(reviewQueryParam(walletB.page.url(), 'network')).toBe('arbitrum');
   expect(reviewQueryParam(walletB.page.url(), 'route')).toBe('epoch');
   await waitForReviewSubmitEnabled(walletB.page, 120_000);
-  const reviewedReceiveText = await walletB.page
-    .getByTestId('review-row-you-receive')
-    .innerText()
-    .catch(() => '');
+  const reviewedReceiveText = await walletB.page.getByTestId('review-row-you-receive').innerText();
   await observedStage(
     observeForward,
     { key: 'submission', origin: 'wallet_ui', errorCode: 'submission_failed' },
@@ -372,9 +377,14 @@ test('Guardian bridges USDCX to Arbitrum USDC and back via Epoch', async ({ wall
   if (forwardReceipt.status !== 'success') {
     throw new Error(`Epoch Arbitrum fill tx ${forwardFillHash} reverted`);
   }
-  const receivedUsdc = extractErc20Received(forwardReceipt.logs, arbUsdc, evmAccount.address);
+  const receivedUsdc = extractForwardErc20Received(forwardReceipt, forwardFillHash!, arbUsdc, evmAccount.address);
   const reviewedForwardFloor =
-    parsePositiveUsdc(completedForward.extraInputs?.outputAmount) ?? parsePositiveUsdc(reviewedReceiveText) ?? 1n;
+    parsePositiveUsdc(completedForward.extraInputs?.outputAmount) ?? parseDisplayedUsdc(reviewedReceiveText);
+  if (reviewedForwardFloor === undefined) {
+    throw new Error(
+      `Epoch forward reviewed minimum output is missing or unparseable (outputAmount=${String(completedForward.extraInputs?.outputAmount ?? '')}, ui=${reviewedReceiveText})`
+    );
+  }
   expect(receivedUsdc, 'Epoch Arbitrum USDC received below reviewed minimum').toBeGreaterThanOrEqual(
     reviewedForwardFloor
   );
@@ -489,7 +499,8 @@ test('Guardian bridges USDCX to Arbitrum USDC and back via Epoch', async ({ wall
 
   // Wait for the returned USDCX note to arrive on Miden, then claim it through the real wallet Claim UI.
   const normalizedReturnNoteId = returnNoteId!.toLowerCase();
-  const minExpectedAfter = midenBefore - principal - midenFeeBudget + reverseMinOut;
+  const claimFeeBudget = BigInt(baseFee) * MIDEN_TX_FEE_MULTIPLE;
+  const minExpectedAfter = midenAfterForward + reverseMinOut - claimFeeBudget;
   await observedStage(
     observeReverse,
     { key: 'claim', origin: 'wallet_ui', timeoutMs: 600_000, errorCode: 'claim_unconfirmed' },
@@ -532,6 +543,9 @@ test('Guardian bridges USDCX to Arbitrum USDC and back via Epoch', async ({ wall
   await walletB.refreshBalancesLanded(90_000);
   const midenAfter = await vaultBalanceByFaucetId(walletB.page, nativeFaucet);
   const observedReverseReceived = midenAfter > midenAfterForward ? midenAfter - midenAfterForward : 0n;
+  expect(observedReverseReceived, 'Epoch reverse USDCX received below expected floor').toBeGreaterThanOrEqual(
+    reverseMinOut - claimFeeBudget > 0n ? reverseMinOut - claimFeeBudget : 1n
+  );
   const evmAfter = await readArbitrumHolding(publicClient, arbUsdc, evmAccount.address);
   const lossUsdMicros = realizedMainnetLoopLoss([
     { identity: `miden:${nativeHex}`, decimals: 6, usdMicros: stablePrice, before: midenBefore, after: midenAfter },

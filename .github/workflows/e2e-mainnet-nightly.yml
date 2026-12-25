@@ -47,7 +47,7 @@ jobs:
     name: Chrome mainnet round trip
     if: ${{ github.event_name == 'schedule' || inputs.lane != 'agglayer' || inputs.run_markets }}
     runs-on: ${{ github.event_name == 'workflow_dispatch' && inputs.runner || 'warp-ubuntu-latest-x64-8x' }}
-    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && 260 || 215 }}
+    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && 355 || 255 }}
     env:
       E2E_NETWORK: mainnet
       E2E_WALLET_REPORT_JOB_KEY: mainnet
@@ -199,7 +199,7 @@ jobs:
         id: usdcx-round-trip
         if: ${{ !cancelled() && steps.wallet-build.outcome == 'success' && (github.event_name == 'schedule' || inputs.lane == 'all' || inputs.lane == 'usdcx') }}
         continue-on-error: true
-        timeout-minutes: 50
+        timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && (inputs.usdcx_chains == '' || contains(inputs.usdcx_chains, ',')) && 85 || 50 }}
         env:
           E2E_MAINNET_USDCX_CHAINS: ${{ github.event_name == 'workflow_dispatch' && inputs.usdcx_chains || 'arbitrum' }}
         run: |

@@ -403,7 +403,7 @@ export async function prepareMainnetSwapReview(
   minimum: bigint,
   observe: ObserveNightly = () => {},
   expiry: ExpiryPresetId = '7d',
-  onBeforeSubmit?: () => void
+  onBeforeSubmit?: (minimumReceive: string) => void
 ): Promise<{ minimumReceive: string; submit: () => Promise<void> }> {
   const page = wallet.page;
   await page.goto(`chrome-extension://${wallet.extensionId}/fullpage.html#/swap`);
@@ -546,7 +546,7 @@ export async function prepareMainnetSwapReview(
     minimumReceive: actualMinimum.toString(),
     submit: submitSwapOnce(async () => {
       if (!(await submitButton.isEnabled())) throw new Error('The wallet refused the live swap review');
-      onBeforeSubmit?.();
+      onBeforeSubmit?.(actualMinimum.toString());
       await submitButton.click();
       await page.waitForURL(/generating-transaction/, { timeout: 60_000 });
     })

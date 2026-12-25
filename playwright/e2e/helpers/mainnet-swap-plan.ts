@@ -149,25 +149,37 @@ export function attributedForwardProceeds(received: bigint, minimumReceive: bigi
   return received <= minimumReceive * 2n ? received : minimumReceive;
 }
 
+export function attributeSwapUsdtAfter(usdtAfter: bigint, excessUsdtDeposit: bigint): bigint {
+  if (usdtAfter < 0n || excessUsdtDeposit < 0n) {
+    throw new Error('Invalid swap USDT attribution balance');
+  }
+  return usdtAfter > excessUsdtDeposit ? usdtAfter - excessUsdtDeposit : 0n;
+}
+
 export function assertMainnetSwapReverseCap(input: {
   forwardOffer: SwapHolding & { amount: bigint };
+  reverseOffer: SwapHolding & { amount: bigint };
   reverseMinimumReceive: bigint;
   native: SwapHolding;
   baseFee: bigint;
   recoveryTxs: bigint;
 }): bigint {
   validateHolding(input.forwardOffer);
+  validateHolding(input.reverseOffer);
   validateHolding(input.native);
   if (input.baseFee <= 0n || input.recoveryTxs !== 2n) throw new Error('Invalid swap fee budget');
-  if (input.reverseMinimumReceive < SWAP_MIN_BASE_UNITS) {
-    throw new SwapRouteOutsideLimits('Reverse swap minimum output is dust-sized');
+  if (input.forwardOffer.amount <= 0n) throw new Error('Invalid forward swap principal');
+  if (input.reverseOffer.amount < SWAP_MIN_BASE_UNITS || input.reverseMinimumReceive < SWAP_MIN_BASE_UNITS) {
+    throw new SwapRouteOutsideLimits('Reverse swap offer or minimum output is dust-sized');
   }
-  const offeredUsd = swapValue(input.forwardOffer, input.forwardOffer.amount, true);
+  const forwardOfferedUsd = swapValue(input.forwardOffer, input.forwardOffer.amount, true);
+  const reverseOfferedUsd = swapValue(input.reverseOffer, input.reverseOffer.amount, true);
   const returnedUsd = swapValue(input.forwardOffer, input.reverseMinimumReceive, false);
   const perTx = input.baseFee * SWAP_TX_FEE_MULTIPLE;
-  const worstCase =
-    (offeredUsd > returnedUsd ? offeredUsd - returnedUsd : 0n) +
-    (4n + input.recoveryTxs) * swapValue(input.native, perTx);
+  const feeUsd = (4n + input.recoveryTxs) * swapValue(input.native, perTx);
+  const roundTripSpread = forwardOfferedUsd > returnedUsd ? forwardOfferedUsd - returnedUsd : 0n;
+  const reverseSpread = reverseOfferedUsd > returnedUsd ? reverseOfferedUsd - returnedUsd : 0n;
+  const worstCase = (roundTripSpread > reverseSpread ? roundTripSpread : reverseSpread) + feeUsd;
   if (worstCase > SWAP_LOSS_CAP) {
     throw new SwapRouteOutsideLimits('Reverse swap exceeds $2 round-trip loss cap');
   }

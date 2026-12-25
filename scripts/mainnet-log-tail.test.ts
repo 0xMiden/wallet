@@ -27,6 +27,7 @@ describe('mainnet log tail sanitization', () => {
     ].join('\n');
 
     const cleaned = sanitizedTail(raw, [rawSecret, 'alpha beta gamma delta']);
+    expect(cleaned).not.toContain('\x1b');
     expect(cleaned).not.toContain(rawSecret);
     expect(cleaned).not.toContain('alpha%20beta');
     expect(cleaned).not.toContain('ab'.repeat(16));
@@ -55,7 +56,7 @@ describe('mainnet log tail sanitization', () => {
 
   it('extracts and sanitizes the deepest wrapped error cause on one bounded line', () => {
     const secret = 'e2e-mainnet-secret-9999';
-    const root = new TypeError(`fetch https://rpc.example.com?token=${secret} failed`);
+    const root = new TypeError(`rpc failed for ${secret} at https://rpc.example.com?k=1`);
     const wrapped = new Error('outer failure', { cause: root });
     const cause = sanitizedErrorCause(wrapped, { E2E_MAINNET_TOKEN: secret });
     expect(cause).not.toContain(secret);

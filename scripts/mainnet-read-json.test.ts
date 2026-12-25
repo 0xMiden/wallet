@@ -55,26 +55,68 @@ describe('readMainnetJson', () => {
     expect(badJson).toHaveBeenCalledTimes(1);
   });
 
-  it('retries retryable 5xx responses and honors Retry-After bounds', async () => {
-    const fetchImpl = jest
-      .fn()
-      .mockResolvedValueOnce(new Response('busy', { status: 503, headers: { 'retry-after': '0' } }))
-      .mockResolvedValueOnce(new Response(JSON.stringify({ ok: 1 }), { status: 200 }));
-    await expect(
-      readMainnetJson('https://example.test/data', { fetchImpl, label: 'fixture', timeoutMs: 1_000, delays: [5] })
-    ).resolves.toEqual({ ok: 1 });
-    expect(fetchImpl).toHaveBeenCalledTimes(2);
-
-    const throttled = jest.fn(async () => new Response('slow down', { status: 429, headers: { 'retry-after': '60' } }));
+  it('honors Retry-After overrides and x-ratelimit-reset bounds instead of status defaults', async () => {
+    // 503 normally defaults to immediate retry (0ms); retry-after: 60 exceeds delays: [5] so it must stop after 1 call.
+    const slow503 = jest.fn(async () => new Response('busy', { status: 503, headers: { 'retry-after': '60' } }));
     await expect(
       readMainnetJson('https://example.test/data', {
-        fetchImpl: throttled,
+        fetchImpl: slow503,
         label: 'fixture',
         timeoutMs: 1_000,
         delays: [5]
       })
-    ).rejects.toThrow('HTTP 429');
-    expect(throttled).toHaveBeenCalledTimes(1);
+    ).rejects.toThrow('HTTP 503');
+    expect(slow503).toHaveBeenCalledTimes(1);
+
+    // 429 normally defaults to 60_000ms (> delays: [5]); retry-after: 0 overrides it so retry succeeds.
+    const fast429 = jest
+      .fn()
+      .mockResolvedValueOnce(new Response('slow down', { status: 429, headers: { 'retry-after': '0' } }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ ok: 1 }), { status: 200 }));
+    await expect(
+      readMainnetJson('https://example.test/data', {
+        fetchImpl: fast429,
+        label: 'fixture',
+        timeoutMs: 1_000,
+        delays: [5]
+      })
+    ).resolves.toEqual({ ok: 1 });
+    expect(fast429).toHaveBeenCalledTimes(2);
+
+    // HTTP-date Retry-After relative to the Date header.
+    const dateNow = 'Thu, 01 Jan 2026 00:00:00 GMT';
+    const retryLater = 'Thu, 01 Jan 2026 00:01:00 GMT';
+    const dateHeader503 = jest.fn(
+      async () => new Response('busy', { status: 503, headers: { date: dateNow, 'retry-after': retryLater } })
+    );
+    await expect(
+      readMainnetJson('https://example.test/data', {
+        fetchImpl: dateHeader503,
+        label: 'fixture',
+        timeoutMs: 1_000,
+        delays: [5]
+      })
+    ).rejects.toThrow('HTTP 503');
+    expect(dateHeader503).toHaveBeenCalledTimes(1);
+
+    // x-ratelimit-remaining: 0 with future reset exceeds largestDelay and stops immediately.
+    const nowSec = Math.floor(Date.parse(dateNow) / 1000);
+    const rateLimited = jest.fn(
+      async () =>
+        new Response('limited', {
+          status: 403,
+          headers: { date: dateNow, 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': String(nowSec + 120) }
+        })
+    );
+    await expect(
+      readMainnetJson('https://example.test/data', {
+        fetchImpl: rateLimited,
+        label: 'fixture',
+        timeoutMs: 1_000,
+        delays: [5]
+      })
+    ).rejects.toThrow('HTTP 403');
+    expect(rateLimited).toHaveBeenCalledTimes(1);
   });
 
   it('wraps exhausted transport errors', async () => {

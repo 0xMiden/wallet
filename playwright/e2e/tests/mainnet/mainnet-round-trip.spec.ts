@@ -16,6 +16,12 @@ import {
   walletDiscoveredBaseFee,
   walletDiscoveredNativeFaucetId
 } from '../../helpers/balance-truth';
+import {
+  readTransactionRows,
+  readTransactionRowsWithBytes,
+  TxStatus,
+  waitForTransactionRow
+} from '../../helpers/history';
 import { landedVaultSample, roundTripReserve, TX_FEE_MULTIPLE } from '../../helpers/mainnet-bridge-plan';
 import { canonicalMainnetLoopFaucet } from '../../helpers/mainnet-loop-config';
 import { settledRoundTripBalance } from '../../helpers/mainnet-roundtrip-balance';
@@ -134,60 +140,24 @@ async function readPendingNotes(page: Page): Promise<PendingNoteSnapshot[]> {
   });
 }
 
-async function syncWithoutConsume(page: Page, force = true): Promise<void> {
-  const seenBefore = await page
-    .evaluate(async forceSync => {
-      const w = window as unknown as {
-        __TEST_INTERCOM__?: {
-          request(payload: { type: string; force?: boolean }): Promise<unknown>;
-          subscribe(callback: (data: { type?: string }) => void): () => void;
-        };
-        __E2E_SYNC_COMPLETED_COUNT__?: number;
-      };
-      const intercom = w.__TEST_INTERCOM__;
-      if (!intercom) return null;
-      if (w.__E2E_SYNC_COMPLETED_COUNT__ === undefined) {
-        w.__E2E_SYNC_COMPLETED_COUNT__ = 0;
-        intercom.subscribe(data => {
-          if (data?.type === 'SYNC_COMPLETED') {
-            w.__E2E_SYNC_COMPLETED_COUNT__ = (w.__E2E_SYNC_COMPLETED_COUNT__ ?? 0) + 1;
-          }
-        });
-      }
-      const seen = w.__E2E_SYNC_COMPLETED_COUNT__;
-      await intercom.request({ type: 'SYNC_REQUEST', force: forceSync });
-      return seen;
-    }, force)
-    .catch(() => null);
-  if (seenBefore === null) {
-    await page.waitForTimeout(2_000);
-    return;
-  }
-  await page
-    .waitForFunction(
-      seen =>
-        ((window as unknown as { __E2E_SYNC_COMPLETED_COUNT__?: number }).__E2E_SYNC_COMPLETED_COUNT__ ?? 0) > seen,
-      seenBefore,
-      { timeout: 15_000 }
-    )
-    .catch(() => {});
-}
-
-async function waitForTransferNote(
+async function waitForTransferNoteOrAutoConsume(
   recipient: GuardianAwareWalletPage,
   senderAddress: string,
   faucetId: string,
   amountBaseUnits: bigint,
-  knownNoteIds: ReadonlySet<string>
-): Promise<PendingNoteSnapshot> {
+  knownNoteIds: ReadonlySet<string>,
+  senderOutputNoteIds: readonly string[],
+  knownConsumeIds: ReadonlySet<string>
+): Promise<{ noteId: string; consumeRowId?: string }> {
   const expectedSender = canonicalMainnetLoopFaucet(senderAddress);
   const expectedFaucet = canonicalMainnetLoopFaucet(faucetId);
+  const normalizedOutputs = new Set(senderOutputNoteIds.map(id => id.toLowerCase()));
   const deadline = Date.now() + 180_000;
   while (Date.now() < deadline) {
-    // Send SYNC_REQUEST only so PROCESS_TRANSACTIONS_REQUEST cannot auto-consume the note before readPendingNotes sees it.
-    await syncWithoutConsume(recipient.page, true);
+    // doSync(true) may auto-consume the note when a co-pending native note lifts the batch above the fee floor.
+    await recipient.triggerSync(true);
     const notes = await readPendingNotes(recipient.page);
-    const match = notes.find(note => {
+    const pendingMatch = notes.find(note => {
       if (!note.id || knownNoteIds.has(note.id) || note.amountBaseUnits !== amountBaseUnits.toString()) return false;
       try {
         return (
@@ -199,7 +169,16 @@ async function waitForTransferNote(
         return false;
       }
     });
-    if (match) return match;
+    if (pendingMatch) return { noteId: pendingMatch.id };
+
+    const consumeRows = (await readTransactionRows(recipient.page)).filter(
+      row => row.type === 'consume' && !knownConsumeIds.has(row.id)
+    );
+    for (const row of consumeRows) {
+      const rowNotes = [...(row.noteIds ?? []), ...(row.noteId ? [row.noteId] : [])];
+      const consumedId = rowNotes.find(id => normalizedOutputs.has(id.toLowerCase()));
+      if (consumedId) return { noteId: consumedId, consumeRowId: row.id };
+    }
     await recipient.page.waitForTimeout(2_000);
   }
   const seen = await readPendingNotes(recipient.page).catch(() => []);
@@ -222,6 +201,10 @@ async function exchange(
   await recipient.triggerSync(true);
   await recipient.claimAllNotes(600_000);
   const existingNoteIds = new Set((await readPendingNotes(recipient.page)).map(note => note.id));
+  const beforeSendIds = new Set((await readTransactionRowsWithBytes(sender.page, 'send')).map(row => row.id));
+  const beforeConsumeIds = new Set(
+    (await readTransactionRows(recipient.page)).filter(row => row.type === 'consume').map(row => row.id)
+  );
   const senderBefore = await roundTripBalance(sender, holding.faucetId);
   const recipientBefore = await roundTripBalance(recipient, holding.faucetId);
   expect(senderBefore, `${senderAddress} cannot cover one ${holding.symbol} send`).toBeGreaterThanOrEqual(
@@ -233,17 +216,60 @@ async function exchange(
     isPrivate: false,
     tokenId: holding.faucetId
   });
-  const note = await waitForTransferNote(recipient, senderAddress, holding.faucetId, SEND_BASE_UNITS, existingNoteIds);
+  let sendRowId: string | undefined;
+  await expect
+    .poll(
+      async () => {
+        const fresh = (await readTransactionRowsWithBytes(sender.page, 'send')).filter(
+          row => !beforeSendIds.has(row.id)
+        );
+        sendRowId = fresh[0]?.id;
+        return sendRowId ?? '';
+      },
+      { timeout: 120_000, message: `${senderAddress} send row did not appear` }
+    )
+    .not.toBe('');
+  const completedSend = await waitForTransactionRow(
+    sender.page,
+    sendRowId!,
+    row => row?.status === TxStatus.Completed || row?.status === TxStatus.Failed,
+    { what: `${senderAddress} native round-trip send`, timeoutMs: 300_000 }
+  );
+  if (completedSend.status !== TxStatus.Completed) {
+    throw new Error(`${senderAddress} native round-trip send failed (error=${completedSend.error ?? 'none'})`);
+  }
+  const sendRowWithBytes = (await readTransactionRowsWithBytes(sender.page, 'send')).find(row => row.id === sendRowId);
+  const arrived = await waitForTransferNoteOrAutoConsume(
+    recipient,
+    senderAddress,
+    holding.faucetId,
+    SEND_BASE_UNITS,
+    existingNoteIds,
+    sendRowWithBytes?.outputNoteIds ?? [],
+    beforeConsumeIds
+  );
   const drop = senderBefore - (await roundTripBalance(sender, holding.faucetId));
   expect(drop, `${senderAddress} ${holding.symbol} debit`).toBeGreaterThanOrEqual(SEND_BASE_UNITS);
   expect(drop, `${senderAddress} ${holding.symbol} debit above the fee budget`).toBeLessThanOrEqual(
     SEND_BASE_UNITS + perTx
   );
-  await recipient.claimAllNotes(600_000);
+  if (arrived.consumeRowId) {
+    const consumed = await waitForTransactionRow(
+      recipient.page,
+      arrived.consumeRowId,
+      row => row?.status === TxStatus.Completed || row?.status === TxStatus.Failed,
+      { what: `auto-consume of ${arrived.noteId}`, timeoutMs: 300_000 }
+    );
+    if (consumed.status !== TxStatus.Completed) {
+      throw new Error(`auto-consume of ${arrived.noteId} failed (error=${consumed.error ?? 'none'})`);
+    }
+  } else {
+    await recipient.claimAllNotes(600_000);
+  }
   await expect
-    .poll(async () => (await readPendingNotes(recipient.page)).some(pending => pending.id === note.id), {
+    .poll(async () => (await readPendingNotes(recipient.page)).some(pending => pending.id === arrived.noteId), {
       timeout: 180_000,
-      message: `transfer note ${note.id} stayed pending on ${recipientAddress} after claiming`
+      message: `transfer note ${arrived.noteId} stayed pending on ${recipientAddress} after claiming`
     })
     .toBe(false);
   // Tolerate unrelated positive inflows (top-ups, matured Epoch/Swap/NEAR notes) on the shared Guardian account.

@@ -120,7 +120,7 @@ describe('mainnet nightly workflow', () => {
   it('runs Markets even when lane is agglayer, fails fast without EVM key, and keeps step timeouts above spec timeouts', () => {
     const main = parsed.jobs['mainnet-nightly']!;
     expect(main.if).toContain('|| inputs.run_markets');
-    expect(main['timeout-minutes']).toBe("${{ github.event_name == 'workflow_dispatch' && 260 || 215 }}");
+    expect(main['timeout-minutes']).toBe("${{ github.event_name == 'workflow_dispatch' && 355 || 255 }}");
     expect(main.env?.WALLETCONNECT_PROJECT_ID).toBe('${{ secrets.WALLETCONNECT_ONE_CLICK_E2E_PROJECT_ID }}');
     const evmGuardIdx = main.steps.findIndex(step => step.name === 'Require the Ethereum key');
     const initIdx = main.steps.findIndex(step => step.id === 'wallet-report-init');
@@ -131,22 +131,46 @@ describe('mainnet nightly workflow', () => {
       expect(evmGuard.if).toContain(`inputs.lane == '${lane}'`);
     }
     const stepTimeout = (id: string) => {
-      const step = main.steps.find(item => item.id === id) as { 'timeout-minutes'?: number } | undefined;
-      if (typeof step?.['timeout-minutes'] !== 'number') throw new Error(`Missing timeout-minutes on ${id}`);
+      const step = main.steps.find(item => item.id === id) as { 'timeout-minutes'?: number | string } | undefined;
+      if (typeof step?.['timeout-minutes'] !== 'number') throw new Error(`Missing numeric timeout-minutes on ${id}`);
       return step['timeout-minutes'];
     };
+    const usdcxStep = main.steps.find(item => item.id === 'usdcx-round-trip') as
+      | { 'timeout-minutes'?: number | string }
+      | undefined;
+    expect(usdcxStep?.['timeout-minutes']).toBe(
+      "${{ github.event_name == 'workflow_dispatch' && (inputs.usdcx_chains == '' || contains(inputs.usdcx_chains, ',')) && 85 || 50 }}"
+    );
     expect(stepTimeout('native-roundtrip')).toBeGreaterThan(30);
     expect(stepTimeout('swap-nightly')).toBeGreaterThan(30);
     expect(stepTimeout('epoch-nightly')).toBeGreaterThan(30);
     expect(stepTimeout('near-nightly')).toBeGreaterThan(35);
-    expect(stepTimeout('usdcx-round-trip')).toBeGreaterThan(45);
     expect(stepTimeout('markets-build')).toBeGreaterThanOrEqual(10);
     expect(stepTimeout('markets-preview')).toBeGreaterThan(4);
     expect(stepTimeout('perps-round-trip')).toBeGreaterThan(20);
     expect(stepTimeout('predictions-round-trip')).toBeGreaterThan(20);
 
+    const commonBounded = main.steps
+      .filter(
+        step =>
+          step.id !== 'usdcx-round-trip' &&
+          !['markets-build', 'markets-preview', 'perps-round-trip', 'predictions-round-trip'].includes(
+            String(step.id ?? '')
+          )
+      )
+      .reduce((sum, step) => {
+        const value = (step as { 'timeout-minutes'?: unknown })['timeout-minutes'];
+        return sum + (typeof value === 'number' ? value : 0);
+      }, 0);
+    const marketsBounded = ['markets-build', 'markets-preview', 'perps-round-trip', 'predictions-round-trip'].reduce(
+      (sum, id) => sum + stepTimeout(id),
+      0
+    );
+    expect(255).toBeGreaterThanOrEqual(commonBounded + 50);
+    expect(355).toBeGreaterThanOrEqual(commonBounded + 85 + marketsBounded);
+
     const jobCjs = readFileSync(resolve(__dirname, '../../../scripts/wallet-e2e/job.cjs'), 'utf8');
-    expect(jobCjs).toContain("['mainnet', { scheduled: 215, manual: 260 }]");
+    expect(jobCjs).toContain("['mainnet', { scheduled: 255, manual: 355 }]");
   });
 
   it('builds both the read-only and counterparty Epoch SDK bundles', () => {

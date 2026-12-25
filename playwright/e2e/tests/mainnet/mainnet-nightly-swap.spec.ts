@@ -14,6 +14,7 @@ import {
   assertMainnetSwapReverseCap,
   assertMainnetSwapReverseReceipt,
   attributedForwardProceeds,
+  attributeSwapUsdtAfter,
   planMainnetSwapLoop,
   realizedSwapLoss,
   SWAP_LOSS_CAP,
@@ -171,12 +172,12 @@ async function executeSwapLeg(
     minimum,
     observe,
     '7d',
-    () => {
+    minimumReceive => {
       observe(
         {
           outcome: 'executed',
           offered: nightlyAmount(offered, amount),
-          minimum: nightlyAmount(requested, minimum)
+          minimum: nightlyAmount(requested, BigInt(minimumReceive))
         },
         { key: 'execution', origin: 'wallet_ui', status: 'in_progress' }
       );
@@ -347,6 +348,7 @@ test('Guardian swaps USDCX to USDT and back through the wallet UI', async ({ wal
   const reverseQuote = await readLiveSwapLeg(live.service, live.usdt, live.usdcx, reverseOffer, observeReverse);
   assertMainnetSwapReverseCap({
     forwardOffer: { ...toSwapHolding({ ...live.usdcx, balance: usdcxBefore.toString() }), amount: selected.amount },
+    reverseOffer: { ...toSwapHolding({ ...live.usdt, balance: usdtAfterForward.toString() }), amount: reverseOffer },
     reverseMinimumReceive: reverseQuote.minimumReceive,
     native: toSwapHolding({ ...live.usdcx, balance: usdcxBefore.toString() }),
     baseFee: live.baseFee,
@@ -373,7 +375,7 @@ test('Guardian swaps USDCX to USDT and back through the wallet UI', async ({ wal
     feeReserve: roundTripFeeBudget,
     reverseMinimumReceive: reverseLeg.minimumReceive
   });
-  const attributedUsdtAfter = usdtAfter > excessUsdtDeposit ? usdtAfter - excessUsdtDeposit : 0n;
+  const attributedUsdtAfter = attributeSwapUsdtAfter(usdtAfter, excessUsdtDeposit);
   const observedUsdcxReceived = usdcxAfter > usdcxAfterForward ? usdcxAfter - usdcxAfterForward : 0n;
 
   const lossUsdMicros = realizedSwapLoss([

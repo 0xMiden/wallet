@@ -1,8 +1,7 @@
-'use strict';
-
 const { createHash } = require('node:crypto');
 const { createReadStream, readFileSync, readdirSync, rmSync, statSync } = require('node:fs');
 const { join, resolve } = require('node:path');
+
 const { INVOCATIONS } = require('./invocations.cjs');
 const {
   MAX_REPORT_BYTES,
@@ -26,7 +25,7 @@ const JOB_CODES = new Map([
   ['mainnet-agglayer', 'agglayer']
 ]);
 const JOB_TIMEOUT_MINUTES = new Map([
-  ['mainnet', { scheduled: 215, manual: 260 }],
+  ['mainnet', { scheduled: 255, manual: 355 }],
   ['agglayer', { scheduled: 185, manual: 230 }]
 ]);
 
@@ -351,9 +350,8 @@ function assemble(root, identity, env) {
           invocations.find(invocation => invocation.id === 'swap-nightly'),
           env.REPORT_INVOCATION_SWAP_NIGHTLY
         );
-    const blocked = observations.stages.find(stage => stage.key === 'setup')?.status === 'failed'
-      ? 'blocked_by_setup'
-      : undefined;
+    const blocked =
+      observations.stages.find(stage => stage.key === 'setup')?.status === 'failed' ? 'blocked_by_setup' : undefined;
     coverage = {
       swap: agglayer
         ? { selection: 'not_selected', status: 'not_started', reason: 'outside_job' }
@@ -382,8 +380,18 @@ function assemble(root, identity, env) {
     coverage = {
       swap: agglayer
         ? { selection: 'not_selected', status: 'not_started', reason: 'outside_job' }
-        : coverageFor(!job.bridgesOnly && !job.approvalsOnly && !job.marketsOnly, swapExpected, dispositions, observations.blocked),
-      bridge: coverageFor(!job.swapsOnly && !job.approvalsOnly && !job.marketsOnly, bridges, dispositions, observations.blocked),
+        : coverageFor(
+            !job.bridgesOnly && !job.approvalsOnly && !job.marketsOnly,
+            swapExpected,
+            dispositions,
+            observations.blocked
+          ),
+      bridge: coverageFor(
+        !job.swapsOnly && !job.approvalsOnly && !job.marketsOnly,
+        bridges,
+        dispositions,
+        observations.blocked
+      ),
       freshSwapsStarted: agglayer ? unknown('not_applicable') : verifiedForwardSkip ? known(0) : freshSwapsStarted
     };
   }
