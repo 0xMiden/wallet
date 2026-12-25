@@ -1,20 +1,79 @@
 import {
   observeProposalCreateRejection,
   PROPOSAL_CREATE_APIS,
+  PROPOSAL_CREATE_NOTE_VERIFY_REASONS,
+  PROPOSAL_CREATE_WIRE_FAMILIES,
   proposalCreateApiOfType,
   snapshotProposalCreateDiagnostics,
   validateProposalCreateDiagnostics
 } from './proposal-create-diagnostics';
 
 it.each([
-  ['ConsumeNoteNotAuthenticatedError', 'consume_notes_note_not_authenticated', 'consume_note_not_verified'],
-  ['MultisigAuthArgsMissingError', 'multisig_auth_args_missing', 'multisig_required_args_missing']
-])('publishes a finite unfiltered category for %s', (name, code, expected) => {
+  [
+    'ConsumeNoteNotAuthenticatedError',
+    'consume_notes_note_not_authenticated',
+    'consume_note_not_verified',
+    'unreadable'
+  ],
+  ['MultisigAuthArgsMissingError', 'multisig_auth_args_missing', 'multisig_required_args_missing', undefined]
+])('publishes a finite unfiltered category for %s', (name, code, expected, reason) => {
   const error = Object.assign(new Error('private canary'), { name, code });
   observeProposalCreateRejection(error);
   expect(snapshotProposalCreateDiagnostics(error)).toEqual({
     proposalCreateApi: 'consume_notes',
-    proposalCreateFamily: expected
+    proposalCreateFamily: expected,
+    ...(reason === undefined ? {} : { proposalCreateNoteVerifyReason: reason })
+  });
+});
+
+it('records proposalCreateNoteVerifyReason only for consume_note_not_verified without raw text', () => {
+  const noteId = `0x${'cd'.repeat(32)}`;
+  const reason =
+    'its inclusion proof was imported but the local store could not verify it against the chain even after a sync';
+  const error = Object.assign(new Error(`consume_notes: note ${noteId} could not be authenticated: ${reason}`), {
+    name: 'ConsumeNoteNotAuthenticatedError',
+    code: 'consume_notes_note_not_authenticated',
+    noteId,
+    reason
+  });
+  observeProposalCreateRejection(error);
+  expect(snapshotProposalCreateDiagnostics(error)).toEqual({
+    proposalCreateApi: 'consume_notes',
+    proposalCreateFamily: 'consume_note_not_verified',
+    proposalCreateNoteVerifyReason: 'post_sync_unverified'
+  });
+
+  const reads = new Map<PropertyKey, number>();
+  const singleReadError = new Proxy(error, {
+    getOwnPropertyDescriptor(target, prop) {
+      reads.set(prop, (reads.get(prop) ?? 0) + 1);
+      return Object.getOwnPropertyDescriptor(target, prop);
+    }
+  });
+  observeProposalCreateRejection(singleReadError);
+  expect(reads.get('name')).toBe(1);
+  expect(reads.get('code')).toBe(1);
+  expect(reads.get('reason')).toBe(1);
+  expect(snapshotProposalCreateDiagnostics(singleReadError)).toEqual({
+    proposalCreateApi: 'consume_notes',
+    proposalCreateFamily: 'consume_note_not_verified',
+    proposalCreateNoteVerifyReason: 'post_sync_unverified'
+  });
+
+  const throwingReason = Object.defineProperty(
+    { name: 'ConsumeNoteNotAuthenticatedError', code: 'consume_notes_note_not_authenticated' },
+    'reason',
+    {
+      get() {
+        throw new Error('private');
+      }
+    }
+  );
+  observeProposalCreateRejection(throwingReason);
+  expect(snapshotProposalCreateDiagnostics(throwingReason)).toEqual({
+    proposalCreateApi: 'consume_notes',
+    proposalCreateFamily: 'consume_note_not_verified',
+    proposalCreateNoteVerifyReason: 'unreadable'
   });
 });
 
@@ -52,8 +111,125 @@ it.each([
   'unmatched',
   'unreadable'
 ])('accepts the closed wire category %s', family => {
-  const pair = { proposalCreateApi: 'consume_notes', proposalCreateFamily: family };
+  const pair =
+    family === 'consume_note_not_verified'
+      ? {
+          proposalCreateApi: 'consume_notes',
+          proposalCreateFamily: family,
+          proposalCreateNoteVerifyReason: 'local_proof_missing'
+        }
+      : { proposalCreateApi: 'consume_notes', proposalCreateFamily: family };
   expect(validateProposalCreateDiagnostics(pair)).toEqual(pair);
+});
+
+it('validates proposalCreateNoteVerifyReason strictly and keeps it clear of Sentry default scrub patterns', () => {
+  const sensitive = /auth|token|secret|password|passwd|pwd|credential|api_?key|private_?key|bearer|session/i;
+  expect(
+    ['proposalCreateNoteVerifyReason', ...PROPOSAL_CREATE_NOTE_VERIFY_REASONS].filter(v => sensitive.test(v))
+  ).toEqual([]);
+  for (const reason of PROPOSAL_CREATE_NOTE_VERIFY_REASONS) {
+    const valid = {
+      proposalCreateApi: 'consume_notes',
+      proposalCreateFamily: 'consume_note_not_verified',
+      proposalCreateNoteVerifyReason: reason
+    };
+    expect(validateProposalCreateDiagnostics(valid)).toEqual(valid);
+  }
+  for (const family of PROPOSAL_CREATE_WIRE_FAMILIES) {
+    if (family === 'consume_note_not_verified') continue;
+    expect(
+      validateProposalCreateDiagnostics({
+        proposalCreateApi: 'consume_notes',
+        proposalCreateFamily: family,
+        proposalCreateNoteVerifyReason: 'post_sync_unverified'
+      })
+    ).toBeUndefined();
+    expect(
+      validateProposalCreateDiagnostics({
+        proposalCreateApi: 'consume_notes',
+        proposalCreateFamily: family,
+        proposalCreateNoteVerifyReason: undefined
+      })
+    ).toBeUndefined();
+  }
+  for (const invalid of [
+    { proposalCreateApi: 'consume_notes', proposalCreateFamily: 'consume_note_not_verified' },
+    {
+      proposalCreateApi: 'consume_notes',
+      proposalCreateFamily: 'consume_note_not_verified',
+      proposalCreateNoteVerifyReason: 'unlisted'
+    },
+    {
+      proposalCreateApi: 'consume_notes',
+      proposalCreateFamily: 'consume_note_not_verified',
+      proposalCreateNoteVerifyReason: 'post_sync_unverified',
+      extra: 'canary'
+    },
+    {
+      proposalCreateApi: 'consume_notes',
+      proposalCreateFamily: 'consume_note_not_verified',
+      proposalCreateNoteVerifyReason: 'post_sync_unverified',
+      [Symbol('extra')]: 'canary'
+    },
+    Object.defineProperty(
+      { proposalCreateApi: 'consume_notes', proposalCreateFamily: 'consume_note_not_verified' },
+      'proposalCreateNoteVerifyReason',
+      {
+        enumerable: true,
+        get() {
+          throw new Error('accessor');
+        }
+      }
+    )
+  ])
+    expect(validateProposalCreateDiagnostics(invalid)).toBeUndefined();
+  let familyReads = 0;
+  const flippingProxy = new Proxy(
+    {
+      proposalCreateApi: 'consume_notes',
+      proposalCreateFamily: 'sdk_account_read'
+    },
+    {
+      getOwnPropertyDescriptor(target, prop) {
+        if (prop === 'proposalCreateFamily') {
+          familyReads += 1;
+          return {
+            configurable: true,
+            enumerable: true,
+            writable: false,
+            value: familyReads === 1 ? 'sdk_account_read' : 'consume_note_not_verified'
+          };
+        }
+        return Object.getOwnPropertyDescriptor(target, prop);
+      }
+    }
+  );
+  expect(validateProposalCreateDiagnostics(flippingProxy)).toBeUndefined();
+  expect(familyReads).toBe(2);
+  let reverseReads = 0;
+  const reverseFlippingProxy = new Proxy(
+    {
+      proposalCreateApi: 'consume_notes',
+      proposalCreateFamily: 'consume_note_not_verified',
+      proposalCreateNoteVerifyReason: 'post_sync_unverified'
+    },
+    {
+      getOwnPropertyDescriptor(target, prop) {
+        if (prop === 'proposalCreateFamily') {
+          reverseReads += 1;
+          return {
+            configurable: true,
+            enumerable: true,
+            writable: false,
+            value: reverseReads === 1 ? 'consume_note_not_verified' : 'sdk_account_read'
+          };
+        }
+        return Object.getOwnPropertyDescriptor(target, prop);
+      }
+    }
+  );
+  expect(validateProposalCreateDiagnostics(reverseFlippingProxy)).toBeUndefined();
+  expect(reverseReads).toBe(2);
 });
 
 it('accepts all closed proposalCreateApi values and maps custom proposal types strictly', () => {

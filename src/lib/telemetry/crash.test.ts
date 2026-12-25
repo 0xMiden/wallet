@@ -1179,6 +1179,7 @@ it('restores only root producer evidence after SDK and native-style enrichment b
       walletDiagnostics: {
         proposalCreateApi: 'consume_notes',
         proposalCreateFamily: 'private-canary',
+        proposalCreateNoteVerifyReason: 'private-canary',
         guardianProvingSubstep: 'private-canary',
         offscreenDeadlineMethod: ADDRESS,
         reapStartRelation: ADDRESS,
@@ -1195,6 +1196,7 @@ it('restores only root producer evidence after SDK and native-style enrichment b
   const firstWire = JSON.stringify(event);
   expect(firstWire).not.toContain('private-canary');
   expect(firstWire).not.toContain(ADDRESS);
+  expect(firstWire).not.toContain('proposalCreateNoteVerifyReason');
   expect(firstWire).not.toContain('guardianProvingSubstep');
   expect(firstWire).not.toContain('offscreenDeadlineMethod');
   expect(firstWire).not.toContain('reapStartRelation');
@@ -1210,13 +1212,19 @@ it('restores only root producer evidence after SDK and native-style enrichment b
     })
   });
   event.extra = {
-    walletDiagnostics: { proposalCreateFamily: 'sdk_account_read', raw: ADDRESS },
+    walletDiagnostics: {
+      proposalCreateFamily: 'sdk_account_read',
+      proposalCreateNoteVerifyReason: 'post_sync_unverified',
+      raw: ADDRESS
+    },
     nativePrivate: ADDRESS
   };
   scrubEvent(event, { originalException: reportable });
   const wire = JSON.stringify(event);
   expect(wire).toContain('sdk_input_note_read');
   expect(wire).not.toContain('sdk_account_read');
+  expect(wire).not.toContain('proposalCreateNoteVerifyReason');
+  expect(wire).not.toContain('post_sync_unverified');
   expect(wire).not.toContain('private-canary');
   expect(wire).not.toContain(ADDRESS);
   expect(wire).not.toContain('guardianProvingSubstep');
@@ -1227,6 +1235,48 @@ it('restores only root producer evidence after SDK and native-style enrichment b
   expect(wire).not.toContain('reapFurthestStage');
   expect(wire).not.toContain('reapGuardianCandidate');
   expect(wire).not.toContain('reapMayHaveSubmitted');
+});
+
+it('retains proposalCreateNoteVerifyReason while stripping note ID, address, URL, and amounts', async () => {
+  initCrashReporting();
+  const noteId = `0x${'ef'.repeat(32)}`;
+  const rpcUrl = 'https://rpc.mainnet.example.invalid/v1';
+  const amount = '987654321';
+  const reason = `failed to fetch inclusion proofs from the node: ${rpcUrl} ${ADDRESS} amount=${amount}`;
+  const error = Object.assign(new Error(`consume_notes: note ${noteId} could not be authenticated: ${reason}`), {
+    name: 'ConsumeNoteNotAuthenticatedError',
+    code: 'consume_notes_note_not_authenticated',
+    noteId,
+    reason
+  });
+  observeProposalCreateRejection(error);
+  annotateCrash(error, { proposalStep: 'proposal_create' });
+  reportTransactionFailure({
+    type: 'consume',
+    stage: 'creating-proposal',
+    entryPoint: 'swap_settlement',
+    error
+  });
+  await flushMicrotasks();
+  expect(captured).toHaveLength(1);
+  const event: Record<string, unknown> = {
+    extra: {
+      walletDiagnostics: {
+        proposalCreateNoteVerifyReason: 'forged-canary',
+        raw: `${noteId} ${ADDRESS} ${rpcUrl} ${amount}`
+      }
+    }
+  };
+  scrubEvent(event, { originalException: captured[0] });
+  expect(event.extra).toEqual({
+    walletDiagnostics: expect.objectContaining({
+      proposalCreateApi: 'consume_notes',
+      proposalCreateFamily: 'consume_note_not_verified',
+      proposalCreateNoteVerifyReason: 'proof_fetch_failed'
+    })
+  });
+  const wire = JSON.stringify(event);
+  for (const canary of [noteId, ADDRESS, rpcUrl, amount, 'forged-canary']) expect(wire).not.toContain(canary);
 });
 
 it.each([

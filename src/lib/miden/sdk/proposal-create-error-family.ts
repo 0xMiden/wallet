@@ -18,6 +18,16 @@ export const PROPOSAL_CREATE_FAMILIES = [
   'unreadable'
 ] as const;
 export type ProposalCreateFamily = (typeof PROPOSAL_CREATE_FAMILIES)[number];
+export const PROPOSAL_CREATE_NOTE_VERIFY_REASONS = [
+  'proof_fetch_failed',
+  'no_node_proof',
+  'proof_import_failed',
+  'post_sync_unverified',
+  'local_proof_missing',
+  'unmatched',
+  'unreadable'
+] as const;
+export type ProposalCreateNoteVerifyReason = (typeof PROPOSAL_CREATE_NOTE_VERIFY_REASONS)[number];
 const typed: ReadonlyArray<readonly [string, string, ProposalCreateFamily]> = [
   ['LegacyConsumeNotesNoteMissingError', 'consume_notes_legacy_note_missing', 'consume_note_missing'],
   ['ConsumeNoteNotAuthenticatedError', 'consume_notes_note_not_authenticated', 'consume_note_authentication'],
@@ -33,6 +43,29 @@ const prefixes: ReadonlyArray<readonly [string, ProposalCreateFamily]> = [
   ['failed to read the registered protocol configuration: ', 'sdk_protocol_config_read'],
   ['failed to build transaction request: ', 'sdk_request_build']
 ];
+const consumeNoteVerifyExact: ReadonlyArray<readonly [string, ProposalCreateNoteVerifyReason]> = [
+  ['the node has no inclusion proof for it (not committed on chain yet)', 'no_node_proof'],
+  [
+    'its inclusion proof was imported but the local store could not verify it against the chain even after a sync',
+    'post_sync_unverified'
+  ],
+  ['the local store holds no inclusion proof to pin it with', 'local_proof_missing']
+];
+const consumeNoteVerifyPrefixes: ReadonlyArray<readonly [string, ProposalCreateNoteVerifyReason]> = [
+  ['failed to fetch inclusion proofs from the node: ', 'proof_fetch_failed'],
+  ['failed to import it with its inclusion proof: ', 'proof_import_failed']
+];
+function readConsumeNoteVerifyReason(error: unknown): ProposalCreateNoteVerifyReason {
+  try {
+    const reason = ownDiagnosticData(error, 'reason');
+    if (typeof reason !== 'string') return 'unreadable';
+    const exact = consumeNoteVerifyExact.find(([template]) => reason === template)?.[1];
+    if (exact) return exact;
+    return consumeNoteVerifyPrefixes.find(([prefix]) => reason.startsWith(prefix))?.[1] ?? 'unmatched';
+  } catch {
+    return 'unreadable';
+  }
+}
 export function classifyProposalCreateRejection(error: unknown): ProposalCreateFamily {
   try {
     const name = ownDiagnosticData(error, 'name');
@@ -47,4 +80,13 @@ export function classifyProposalCreateRejection(error: unknown): ProposalCreateF
   } catch {
     return 'unreadable';
   }
+}
+export function classifyProposalCreateFailure(error: unknown): {
+  family: ProposalCreateFamily;
+  noteVerifyReason?: ProposalCreateNoteVerifyReason;
+} {
+  const family = classifyProposalCreateRejection(error);
+  return family === 'consume_note_authentication'
+    ? { family, noteVerifyReason: readConsumeNoteVerifyReason(error) }
+    : { family };
 }

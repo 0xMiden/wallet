@@ -1,4 +1,8 @@
-import { classifyProposalCreateRejection } from './proposal-create-error-family';
+import {
+  classifyProposalCreateFailure,
+  classifyProposalCreateRejection,
+  PROPOSAL_CREATE_NOTE_VERIFY_REASONS
+} from './proposal-create-error-family';
 
 const pairs = [
   ['LegacyConsumeNotesNoteMissingError', 'consume_notes_legacy_note_missing', 'consume_note_missing'],
@@ -57,4 +61,143 @@ it('never invokes accessors or coercion and contains reflective failures', () =>
   expect(read).toHaveBeenCalledTimes(1);
   for (const value of [null, undefined, 'private', 7, Symbol('private')])
     expect(classifyProposalCreateRejection(value)).toBe('unmatched');
+});
+
+describe('classifyProposalCreateFailure', () => {
+  const noteId = `0x${'ab'.repeat(32)}`;
+  const authError = (reason: string, id = noteId) =>
+    Object.assign(new Error(`consume_notes: note ${id} could not be authenticated: ${reason}`), {
+      name: 'ConsumeNoteNotAuthenticatedError',
+      code: 'consume_notes_note_not_authenticated',
+      noteId: id,
+      reason
+    });
+  const verify = (family: string, noteVerifyReason: string) => ({ family, noteVerifyReason });
+
+  it('matches every @openzeppelin/miden-multisig-client@0.22.0 template verbatim', () => {
+    expect(PROPOSAL_CREATE_NOTE_VERIFY_REASONS).toEqual([
+      'proof_fetch_failed',
+      'no_node_proof',
+      'proof_import_failed',
+      'post_sync_unverified',
+      'local_proof_missing',
+      'unmatched',
+      'unreadable'
+    ]);
+    expect(
+      classifyProposalCreateFailure(
+        authError(`failed to fetch inclusion proofs from the node: https://rpc.mainnet.miden.io timeout amount=12345`)
+      )
+    ).toEqual(verify('consume_note_authentication', 'proof_fetch_failed'));
+    expect(classifyProposalCreateFailure(authError('failed to fetch inclusion proofs from the node: '))).toEqual(
+      verify('consume_note_authentication', 'proof_fetch_failed')
+    );
+    expect(
+      classifyProposalCreateFailure(authError('the node has no inclusion proof for it (not committed on chain yet)'))
+    ).toEqual(verify('consume_note_authentication', 'no_node_proof'));
+    expect(
+      classifyProposalCreateFailure(
+        authError(`failed to import it with its inclusion proof: store rejected ${noteId} amount=42`)
+      )
+    ).toEqual(verify('consume_note_authentication', 'proof_import_failed'));
+    expect(classifyProposalCreateFailure(authError('failed to import it with its inclusion proof: '))).toEqual(
+      verify('consume_note_authentication', 'proof_import_failed')
+    );
+    expect(
+      classifyProposalCreateFailure(
+        authError(
+          'its inclusion proof was imported but the local store could not verify it against the chain even after a sync'
+        )
+      )
+    ).toEqual(verify('consume_note_authentication', 'post_sync_unverified'));
+    expect(classifyProposalCreateFailure(authError('the local store holds no inclusion proof to pin it with'))).toEqual(
+      verify('consume_note_authentication', 'local_proof_missing')
+    );
+    expect(
+      classifyProposalCreateFailure(authError('the local store holds no inclusion proof to pin it with', 'mtst1nonhex'))
+    ).toEqual(verify('consume_note_authentication', 'local_proof_missing'));
+  });
+
+  it('returns unmatched for unrecognized reason strings or trailing text on exact templates', () => {
+    for (const reason of [
+      'unknown future reason',
+      'the local store holds no inclusion proof to pin it with extra',
+      'the node has no inclusion proof for it (not committed on chain yet) extra',
+      'its inclusion proof was imported but the local store could not verify it against the chain even after a sync extra',
+      `consume_notes: note ${noteId} could not be authenticated: the local store holds no inclusion proof to pin it with`,
+      ''
+    ])
+      expect(classifyProposalCreateFailure(authError(reason))).toEqual(
+        verify('consume_note_authentication', 'unmatched')
+      );
+  });
+
+  it('returns unreadable for throwing, missing, or non-string own reason without invoking getters', () => {
+    const read = jest.fn(() => {
+      throw new Error('private');
+    });
+    const throwingReason = Object.defineProperty(
+      { name: 'ConsumeNoteNotAuthenticatedError', code: 'consume_notes_note_not_authenticated' },
+      'reason',
+      { get: read }
+    );
+    expect(classifyProposalCreateFailure(throwingReason)).toEqual(verify('consume_note_authentication', 'unreadable'));
+    expect(read).not.toHaveBeenCalled();
+    expect(
+      classifyProposalCreateFailure({
+        name: 'ConsumeNoteNotAuthenticatedError',
+        code: 'consume_notes_note_not_authenticated',
+        reason: 42
+      })
+    ).toEqual(verify('consume_note_authentication', 'unreadable'));
+    expect(
+      classifyProposalCreateFailure({
+        name: 'ConsumeNoteNotAuthenticatedError',
+        code: 'consume_notes_note_not_authenticated'
+      })
+    ).toEqual(verify('consume_note_authentication', 'unreadable'));
+    const throwingProxy = new Proxy(
+      {},
+      {
+        getOwnPropertyDescriptor(_target, prop) {
+          if (prop === 'name') return { configurable: true, value: 'ConsumeNoteNotAuthenticatedError' };
+          if (prop === 'code') return { configurable: true, value: 'consume_notes_note_not_authenticated' };
+          throw new Error('private');
+        }
+      }
+    );
+    expect(classifyProposalCreateFailure(throwingProxy)).toEqual(verify('consume_note_authentication', 'unreadable'));
+  });
+
+  it('omits noteVerifyReason for non-matching errors, wrong pairs, primitives, or throwing identity reads', () => {
+    const read = jest.fn(() => {
+      throw new Error('private');
+    });
+    for (const error of [
+      new Error('private'),
+      {
+        name: 'ConsumeNoteNotAuthenticatedError',
+        code: 'wrong',
+        reason: 'the local store holds no inclusion proof to pin it with'
+      },
+      {
+        name: 'WrongError',
+        code: 'consume_notes_note_not_authenticated',
+        reason: 'the local store holds no inclusion proof to pin it with'
+      },
+      null,
+      undefined,
+      'private',
+      7,
+      Symbol('private')
+    ]) {
+      const result = classifyProposalCreateFailure(error);
+      expect(result).toEqual({ family: 'unmatched' });
+      expect(Object.prototype.hasOwnProperty.call(result, 'noteVerifyReason')).toBe(false);
+    }
+    const throwingIdentity = classifyProposalCreateFailure(Object.defineProperty({}, 'name', { get: read }));
+    expect(throwingIdentity).toEqual({ family: 'unreadable' });
+    expect(Object.prototype.hasOwnProperty.call(throwingIdentity, 'noteVerifyReason')).toBe(false);
+    expect(read).not.toHaveBeenCalled();
+  });
 });

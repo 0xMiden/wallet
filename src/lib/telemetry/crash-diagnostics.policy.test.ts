@@ -56,7 +56,11 @@ import {
   STALE_PROOF_REEXECUTIONS
 } from './proof-freshness-diagnostics';
 import { PROOF_WAIT_AVAILABILITIES } from './proof-wait-availability-diagnostics';
-import { PROPOSAL_CREATE_APIS, PROPOSAL_CREATE_WIRE_FAMILIES } from './proposal-create-diagnostics';
+import {
+  PROPOSAL_CREATE_APIS,
+  PROPOSAL_CREATE_NOTE_VERIFY_REASONS,
+  PROPOSAL_CREATE_WIRE_FAMILIES
+} from './proposal-create-diagnostics';
 import { PURCHASE_BUILD_REASONS } from './purchase-build-diagnostics';
 import {
   REAP_AGE_BUCKETS,
@@ -191,6 +195,7 @@ const FIELDS: ReadonlyArray<readonly [string, readonly string[]]> = [
   ['the stale-proof prove pace', STALE_PROOF_PACES],
   ['the proposal-creation API', PROPOSAL_CREATE_APIS],
   ['the proposal-creation error family', PROPOSAL_CREATE_WIRE_FAMILIES],
+  ['the consume-note verification failure reason', PROPOSAL_CREATE_NOTE_VERIFY_REASONS],
   ['the vault-shortfall kind', VAULT_SHORTFALL_KINDS],
   ['the vault balance state', VAULT_SHORTFALL_BALANCE_STATES],
   ['whether another unfinished outgoing transaction was queued or in progress', VAULT_SHORTFALL_PENDING_SENDS],
@@ -434,12 +439,35 @@ it('documents the exact retry notice origins', () => {
   );
 });
 
+const crashReportBullet = (heading: string): string =>
+  crashReportPolicy()
+    .split('\n')
+    .find(line => line.startsWith(`- **${heading}**`)) ?? '';
+
+it('scopes the proposal-creation trio to the Creating a proposal bullet rather than Vault shortfalls', () => {
+  const creating = crashReportBullet('Creating a proposal');
+  const shortfalls = crashReportBullet('Vault shortfalls');
+  for (const phrase of [
+    'the proposal-creation API',
+    'the proposal-creation error family',
+    'the consume-note verification failure reason'
+  ]) {
+    expect(creating).toContain(phrase);
+    expect(shortfalls).not.toContain(phrase);
+  }
+  expect(creating).toContain('consume_notes');
+  for (const api of PROPOSAL_CREATE_APIS.filter(name => name !== 'consume_notes')) {
+    expect(creating).toContain(`\`${api}\``);
+  }
+});
+
 const closedTerminalPolicy = (): string => {
   const policy = readFileSync(join(__dirname, '..', '..', '..', 'docs/privacy/index.md'), 'utf8');
   return policy.slice(policy.indexOf('### Closed terminal transaction observations'));
 };
 
 it.each<[string, readonly string[]]>([
+  ['proposalCreateNoteVerifyReason', PROPOSAL_CREATE_NOTE_VERIFY_REASONS],
   ['reapStartRelation', REAP_START_RELATIONS],
   ['reapTrigger', REAP_TRIGGERS],
   ['reapAgeBucket', REAP_AGE_BUCKETS],
@@ -453,12 +481,14 @@ it.each<[string, readonly string[]]>([
 it('keeps closed stuck-reap names and values clear of Sentry default scrub patterns', () => {
   const sensitive = /auth|token|secret|password|passwd|pwd|credential|api_?key|private_?key|bearer|session/i;
   const sent = [
+    'proposalCreateNoteVerifyReason',
     'reapStartRelation',
     'reapTrigger',
     'reapAgeBucket',
     'reapFurthestStage',
     'reapGuardianCandidate',
     'reapMayHaveSubmitted',
+    ...PROPOSAL_CREATE_NOTE_VERIFY_REASONS,
     ...REAP_START_RELATIONS,
     ...REAP_TRIGGERS,
     ...REAP_AGE_BUCKETS,
