@@ -1490,8 +1490,34 @@ describe('claim-links recovery reconciliation', () => {
     }
   });
 
-  it('keeps a Failed-but-unconfirmed self-claim slot pending and blocks markClaimPacketSlotsObservedSpent during an active reclaim', async () => {
+  it('keeps a verdict-bound Failed self-claim pending, releases an unreconcilable one, and blocks markClaimPacketSlotsObservedSpent during an active reclaim', async () => {
+    const nowSec = Math.floor(Date.now() / 1000);
     await Repo.transactions.bulkAdd([
+      {
+        id: 'tx-verdict-failed-self',
+        type: 'consume',
+        accountId: '0x111111111111111111111111111111',
+        status: ITransactionStatus.Failed,
+        displayIcon: 'RECEIVE',
+        initiatedAt: nowSec - 30,
+        noteIds: ['0xvfs0'],
+        submitEvidence: [
+          {
+            attemptId: 'a1',
+            capturedAt: nowSec - 30,
+            source: 'stage',
+            transactionId: `0x${'a'.repeat(64)}`,
+            initialCommitment: `0x${'b'.repeat(64)}`,
+            finalCommitment: `0x${'c'.repeat(64)}`,
+            initialNonce: '1',
+            outputNoteIds: [],
+            nullifiers: [],
+            refBlock: 100,
+            refBlockCommitment: `0x${'d'.repeat(64)}`,
+            expirationBlock: 700
+          }
+        ]
+      },
       {
         id: 'tx-unconf-failed-self',
         type: 'consume',
@@ -1531,6 +1557,22 @@ describe('claim-links recovery reconciliation', () => {
       }
     ]);
     await Repo.claimPackets.bulkAdd([
+      makePacket('pack-verdict-failed-self', {
+        claimedSlotIndex: 0,
+        slots: [
+          {
+            index: 0,
+            noteId: '0xvfs0',
+            nullifier: '0xnull-vfs0',
+            serialHex: '0x01',
+            digestHex: '0x02',
+            tag: 1,
+            amount: '100',
+            status: 'pending',
+            txId: 'tx-verdict-failed-self'
+          }
+        ]
+      }),
       makePacket('pack-unconf-failed-self', {
         claimedSlotIndex: 0,
         slots: [
@@ -1564,9 +1606,13 @@ describe('claim-links recovery reconciliation', () => {
     ]);
 
     const reconciled = await reconcileStoredClaimPackets();
+    const verdictPack = reconciled.find(p => p.packId === 'pack-verdict-failed-self');
+    expect(verdictPack?.claimedSlotIndex).toBe(0);
+    expect(verdictPack?.slots[0]).toMatchObject({ status: 'pending', txId: 'tx-verdict-failed-self' });
+
     const unconfPack = reconciled.find(p => p.packId === 'pack-unconf-failed-self');
-    expect(unconfPack?.claimedSlotIndex).toBe(0);
-    expect(unconfPack?.slots[0]).toMatchObject({ status: 'pending', txId: 'tx-unconf-failed-self' });
+    expect(unconfPack?.claimedSlotIndex).toBeUndefined();
+    expect(unconfPack?.slots[0]).toMatchObject({ status: 'unclaimed', txId: undefined });
 
     await markClaimPacketSlotsObservedSpent('pack-rmg', ['0xrmg0']);
     expect((await Repo.claimPackets.get('pack-rmg'))?.slots[0]?.status).toBe('expired');

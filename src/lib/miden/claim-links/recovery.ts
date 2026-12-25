@@ -6,6 +6,7 @@ import {
   reclaimSettlementOf
 } from 'lib/miden/transaction/claim-packet-settlement';
 import { readsAsNotConfirmed } from 'lib/miden/transaction/submission-feedback';
+import { holdsNotes } from 'lib/miden/transaction/verdict-rules';
 
 import type { ClaimHistorySpentLookup } from './transport';
 import {
@@ -113,7 +114,7 @@ export async function reconcileStoredClaimPackets(): Promise<IClaimPacketRecord[
         const claimRow = await Repo.transactions.get(slot.txId);
         if (!claimRow) return slot;
         if (claimRow.status === ITransactionStatus.Failed) {
-          return packet.role === 'sent' && !readsAsNotConfirmed(claimRow)
+          return packet.role === 'sent' && !holdsNotes(claimRow)
             ? { ...slot, status: 'unclaimed' as const, txId: undefined }
             : slot;
         }
