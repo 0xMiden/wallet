@@ -370,13 +370,16 @@ test('Guardian swaps USDCX to USDT and back through the wallet UI', async ({ wal
   const usdtAfter = await vaultBalanceByFaucetId(walletB.page, live.usdt.faucetId);
   assertMainnetSwapReverseReceipt({
     usdcxBefore,
+    usdcxAfterForward,
     usdcxAfter,
     principal: selected.amount,
-    feeReserve: roundTripFeeBudget,
+    roundTripFeeBudget,
+    reverseFeeReserve: 2n * perTx,
     reverseMinimumReceive: reverseLeg.minimumReceive
   });
   const attributedUsdtAfter = attributeSwapUsdtAfter(usdtAfter, excessUsdtDeposit);
   const observedUsdcxReceived = usdcxAfter > usdcxAfterForward ? usdcxAfter - usdcxAfterForward : 0n;
+  expect(observedUsdcxReceived, 'Reverse swap observed USDCX delta must be positive').toBeGreaterThanOrEqual(1n);
 
   const lossUsdMicros = realizedSwapLoss([
     { before: toSwapHolding({ ...live.usdcx, balance: usdcxBefore.toString() }), after: usdcxAfter },

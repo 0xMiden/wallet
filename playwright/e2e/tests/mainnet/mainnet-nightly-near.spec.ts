@@ -20,7 +20,7 @@ import {
   walletDiscoveredBaseFee,
   walletDiscoveredNativeFaucetId
 } from '../../helpers/balance-truth';
-import { readTransactionRowsWithBytes, TxStatus, waitForSendRow } from '../../helpers/history';
+import { readTransactionRows, readTransactionRowsWithBytes, TxStatus, waitForSendRow } from '../../helpers/history';
 import { mainnetRpc } from '../../helpers/mainnet-bridge-sources';
 import { extractForwardErc20Received } from '../../helpers/mainnet-erc20-receipt';
 import { MAINNET_LOOP_LOSS_CAP, realizedMainnetLoopLoss } from '../../helpers/mainnet-loop-budget';
@@ -51,7 +51,9 @@ import { nightlyAmount, nightlyDuration, observeNightly, observedStage } from '.
 const ARBITRUM_CHAIN_ID = 42161;
 /** 15-minute quote deadline so normal Miden proving and block inclusion do not trigger QUOTE_EXPIRED refunds. */
 const NEAR_QUOTE_DEADLINE_MS = 15 * 60_000;
-const SETTLE_TIMEOUT_MS = 20 * 60_000;
+const SETTLE_TIMEOUT_MS = 12 * 60_000;
+const CLAIM_TIMEOUT_MS = 6 * 60_000;
+const MAX_CLAIM_CALL_MS = 240_000;
 const MIDEN_TX_FEE_MULTIPLE = 30n;
 const MIDEN_TX_COUNT = 2n;
 
@@ -86,21 +88,28 @@ async function resolvePrincipalOutputNoteId(
   try {
     let matchedId = '';
     let lastCount = 0;
+    let lastError: unknown;
     await expect
       .poll(
         async () => {
-          // Allocate fresh NoteId handles per attempt because getNotesById moves handles into Rust/WASM.
-          const parsed = outputNoteIds.map(id => NoteId.fromHex(id));
-          const notes = await rpc.getNotesById(parsed);
-          const matches = notes.filter(note =>
-            (note.note?.assets().fungibleAssets() ?? []).some(
-              asset =>
-                asset.faucetId().toString().toLowerCase() === faucetHex.toLowerCase() && asset.amount() === principal
-            )
-          );
-          lastCount = matches.length;
-          matchedId = matches.length === 1 && matches[0] ? matches[0].noteId.toString() : '';
-          return matchedId;
+          try {
+            // Allocate fresh NoteId handles per attempt because getNotesById moves handles into Rust/WASM.
+            const parsed = outputNoteIds.map(id => NoteId.fromHex(id));
+            const notes = await rpc.getNotesById(parsed);
+            const matches = notes.filter(note =>
+              (note.note?.assets().fungibleAssets() ?? []).some(
+                asset =>
+                  asset.faucetId().toString().toLowerCase() === faucetHex.toLowerCase() && asset.amount() === principal
+              )
+            );
+            lastCount = matches.length;
+            lastError = undefined;
+            matchedId = matches.length === 1 && matches[0] ? matches[0].noteId.toString() : '';
+            return matchedId;
+          } catch (error) {
+            lastError = error;
+            return '';
+          }
         },
         {
           timeout: timeoutMs,
@@ -110,8 +119,10 @@ async function resolvePrincipalOutputNoteId(
       )
       .not.toBe('')
       .catch(() => {
+        const detail = lastError ? ` error=${lastError instanceof Error ? lastError.message : String(lastError)}` : '';
         throw new Error(
-          `Expected exactly one output note carrying ${principal} of ${faucetHex} within ${timeoutMs}ms (last=${lastCount})`
+          `Expected exactly one output note carrying ${principal} of ${faucetHex} within ${timeoutMs}ms (last=${lastCount}${detail})`,
+          lastError ? { cause: lastError } : undefined
         );
       });
     return matchedId;
@@ -159,7 +170,7 @@ test('Guardian bridges USDCX to Arbitrum USDC and back via NEAR 1Click', async (
   // Automatically sweeps any pending refund note (such as a prior expired 1Click refund) before reading balances.
   await walletB.recoverGuardianFromHotKey(keyPair);
   await walletB.triggerSync(true);
-  await walletB.claimAllNotes(600_000);
+  await walletB.claimAllNotes(MAX_CLAIM_CALL_MS);
   await walletB.refreshBalancesLanded(90_000);
 
   const guardianAddress = await walletB.getAccountAddress();
@@ -382,7 +393,7 @@ test('Guardian bridges USDCX to Arbitrum USDC and back via NEAR 1Click', async (
         );
         const refundHashes = extractRefundHashes(settledForward, sourceHash, sourceNoteId);
         await walletB.triggerSync(true);
-        await walletB.claimAllNotes(600_000);
+        await walletB.claimAllNotes(MAX_CLAIM_CALL_MS);
         writeNearSummary(
           {
             status: 'refunded',
@@ -425,9 +436,6 @@ test('Guardian bridges USDCX to Arbitrum USDC and back via NEAR 1Click', async (
     throw new Error('NEAR forward settlement missing unique Arbitrum destination tx hash');
   }
   const forwardReceipt = await publicClient.waitForTransactionReceipt({ hash: forwardEvmHash, timeout: 180_000 });
-  if (forwardReceipt.status !== 'success') {
-    throw new Error(`NEAR Arbitrum destination tx ${forwardEvmHash} reverted`);
-  }
   const receivedUsdc = extractForwardErc20Received(forwardReceipt, forwardEvmHash, arbUsdc, evmAccount.address);
   expect(receivedUsdc, 'NEAR Arbitrum USDC received below quoted minimum').toBeGreaterThanOrEqual(
     BigInt(forwardQuote.quote.minAmountOut)
@@ -569,14 +577,23 @@ test('Guardian bridges USDCX to Arbitrum USDC and back via NEAR 1Click', async (
     throw new Error('NEAR reverse settlement missing unique Miden destination tx hash');
   }
   let reverseNoteIds: string[] = [];
+  let lastCandidateError: unknown;
   await expect
     .poll(
       async () => {
-        const candidates = await readMainnetMidenOutputCandidates(reverseDestHash, guardianHex, fetch, true).catch(
-          () => undefined
-        );
-        reverseNoteIds = (candidates?.noteIds ?? []).map(id => id.toLowerCase());
-        return reverseNoteIds.length;
+        try {
+          const candidates = await readMainnetMidenOutputCandidates(reverseDestHash, guardianHex, fetch, true);
+          reverseNoteIds = candidates.noteIds.map(id => id.toLowerCase());
+          lastCandidateError = undefined;
+          return reverseNoteIds.length;
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          if (!/not found|missing|absent/i.test(message)) {
+            throw error;
+          }
+          lastCandidateError = error;
+          return 0;
+        }
       },
       {
         timeout: 120_000,
@@ -584,15 +601,25 @@ test('Guardian bridges USDCX to Arbitrum USDC and back via NEAR 1Click', async (
         message: `NEAR reverse destination ${reverseDestHash} produced no indexed Miden return note`
       }
     )
-    .toBeGreaterThanOrEqual(1);
+    .toBeGreaterThanOrEqual(1)
+    .catch(error => {
+      if (lastCandidateError) {
+        const msg = lastCandidateError instanceof Error ? lastCandidateError.message : String(lastCandidateError);
+        throw new Error(`NEAR reverse destination ${reverseDestHash} produced no indexed Miden return note (${msg})`, {
+          cause: lastCandidateError
+        });
+      }
+      throw error;
+    });
 
   const claimFeeBudget = BigInt(baseFee) * MIDEN_TX_FEE_MULTIPLE;
-  const minExpectedAfter = midenAfterForward + reverseMinOut - claimFeeBudget;
+  const expectedReverseDelta = reverseMinOut > claimFeeBudget ? reverseMinOut - claimFeeBudget : 1n;
+  const minExpectedAfter = midenAfterForward + expectedReverseDelta;
   await observedStage(
     observeReverse,
-    { key: 'claim', origin: 'wallet_ui', timeoutMs: 600_000, errorCode: 'claim_unconfirmed' },
+    { key: 'claim', origin: 'wallet_ui', timeoutMs: CLAIM_TIMEOUT_MS, errorCode: 'claim_unconfirmed' },
     async () => {
-      const claimDeadline = Date.now() + 600_000;
+      const claimDeadline = Date.now() + CLAIM_TIMEOUT_MS;
       const readPendingState = () =>
         walletB.page.evaluate(async targetIds => {
           const storage = await new Promise<{ miden_sync_data?: { notes?: Array<{ id?: string }> } }>(resolve => {
@@ -604,23 +631,34 @@ test('Guardian bridges USDCX to Arbitrum USDC and back via NEAR 1Click', async (
             hasReturn: notes.some(note => targetIds.includes(String(note.id ?? '').toLowerCase()))
           };
         }, reverseNoteIds);
+      const hasCompletedConsume = async () =>
+        (await readTransactionRows(walletB.page)).some(row => {
+          if (row.type !== 'consume' || row.status !== TxStatus.Completed) return false;
+          const ids = [...(row.noteIds ?? []), ...(row.noteId ? [row.noteId] : [])];
+          return ids.some(id => reverseNoteIds.includes(id.toLowerCase()));
+        });
+      let sawReturn = false;
       await expect
         .poll(
           async () => {
             await walletB.triggerSync(true);
             const beforeClaim = await readPendingState();
-            if (beforeClaim.hasPending) {
-              await walletB.claimAllNotes(Math.max(1, claimDeadline - Date.now()));
+            if (beforeClaim.hasReturn) sawReturn = true;
+            const remainingMs = claimDeadline - Date.now();
+            if (remainingMs > 0 && beforeClaim.hasPending) {
+              await walletB.claimAllNotes(Math.min(remainingMs, MAX_CLAIM_CALL_MS));
             }
             await walletB.refreshBalancesLanded(90_000);
             const afterClaim = await readPendingState();
+            if (afterClaim.hasReturn) sawReturn = true;
+            const consumed = sawReturn || (await hasCompletedConsume());
             const balance = await vaultBalanceByFaucetId(walletB.page, nativeFaucet);
-            return !afterClaim.hasReturn && balance >= minExpectedAfter;
+            return consumed && !afterClaim.hasReturn && balance >= minExpectedAfter;
           },
           {
-            timeout: 600_000,
+            timeout: CLAIM_TIMEOUT_MS,
             intervals: [10_000],
-            message: `NEAR reverse return note(s) ${reverseNoteIds.join(',')} did not settle within 600000ms`
+            message: `NEAR reverse return note(s) ${reverseNoteIds.join(',')} did not settle within ${CLAIM_TIMEOUT_MS}ms`
           }
         )
         .toBe(true);
@@ -630,7 +668,7 @@ test('Guardian bridges USDCX to Arbitrum USDC and back via NEAR 1Click', async (
   const midenAfter = await vaultBalanceByFaucetId(walletB.page, nativeFaucet);
   const observedReverseReceived = midenAfter > midenAfterForward ? midenAfter - midenAfterForward : 0n;
   expect(observedReverseReceived, 'NEAR reverse USDCX received below expected floor').toBeGreaterThanOrEqual(
-    reverseMinOut - claimFeeBudget > 0n ? reverseMinOut - claimFeeBudget : 1n
+    expectedReverseDelta
   );
   const evmAfter = await readMainnetEvmHolding(arbAsset, evmAccount.address);
   const lossUsdMicros = realizedMainnetLoopLoss([

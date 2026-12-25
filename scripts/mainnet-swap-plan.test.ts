@@ -215,22 +215,38 @@ describe('reverse swap loss and receipt guards', () => {
     ).toThrow(/principal/);
   });
 
-  it('fails a $1 round trip when reverse USDCx proceeds never arrive even though loss is under $2', () => {
+  it('fails a $1 round trip when reverse USDCx proceeds never arrive or a forward deposit masks a missing reverse receipt', () => {
     expect(() =>
       assertMainnetSwapReverseReceipt({
         usdcxBefore: 10_000_000n,
-        usdcxAfter: 9_000_000n,
+        usdcxAfterForward: 8_999_940n,
+        usdcxAfter: 8_999_940n,
         principal: 1_000_000n,
-        feeReserve: 180n,
+        roundTripFeeBudget: 180n,
+        reverseFeeReserve: 60n,
         reverseMinimumReceive: 995_000n
       })
-    ).toThrow(/expected floor/);
+    ).toThrow(/reverse floor/);
+    // Unrelated 1_000_000n USDCx deposit swept during the forward leg cannot mask a missing reverse receipt.
     expect(() =>
       assertMainnetSwapReverseReceipt({
         usdcxBefore: 10_000_000n,
-        usdcxAfter: 9_994_820n,
+        usdcxAfterForward: 9_999_940n,
+        usdcxAfter: 9_999_940n,
         principal: 1_000_000n,
-        feeReserve: 180n,
+        roundTripFeeBudget: 180n,
+        reverseFeeReserve: 60n,
+        reverseMinimumReceive: 995_000n
+      })
+    ).toThrow(/reverse floor/);
+    expect(() =>
+      assertMainnetSwapReverseReceipt({
+        usdcxBefore: 10_000_000n,
+        usdcxAfterForward: 8_999_940n,
+        usdcxAfter: 9_994_880n,
+        principal: 1_000_000n,
+        roundTripFeeBudget: 180n,
+        reverseFeeReserve: 60n,
         reverseMinimumReceive: 995_000n
       })
     ).not.toThrow();

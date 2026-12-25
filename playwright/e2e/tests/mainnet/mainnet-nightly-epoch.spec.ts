@@ -45,7 +45,9 @@ const ARBITRUM_MAX_TRANSFER_GAS = 1_000_000n;
 const GAS_PRICE_HEADROOM = 2n;
 const ZERO_ADDRESS: Address = '0x0000000000000000000000000000000000000000';
 const ZERO_HASH: Hex = `0x${'0'.repeat(64)}`;
-const SETTLE_TIMEOUT_MS = 10 * 60_000;
+const SETTLE_TIMEOUT_MS = 8 * 60_000;
+const CLAIM_TIMEOUT_MS = 6 * 60_000;
+const MAX_CLAIM_CALL_MS = 240_000;
 const MIDEN_TX_FEE_MULTIPLE = 30n;
 const MIDEN_TX_COUNT = 4n;
 
@@ -60,20 +62,21 @@ function loadCounterpartySdk(): CounterpartySdk {
   );
 }
 
-function parsePositiveUsdc(value: unknown): bigint | undefined {
-  if (typeof value !== 'string') return undefined;
-  const trimmed = value.trim();
-  if (!/^(?:0|[1-9]\d*)(?:\.\d{1,6})?$/.test(trimmed)) return undefined;
-  const parsed = parseUnits(trimmed, 6);
-  return parsed > 0n ? parsed : undefined;
+function parsePositiveInteger(value: unknown): bigint | undefined {
+  if (typeof value !== 'string' || !/^[1-9]\d{0,77}$/.test(value)) return undefined;
+  const parsed = BigInt(value);
+  return parsed > 0n && parsed < 1n << 256n ? parsed : undefined;
 }
 
 function parseDisplayedUsdc(text: string): bigint | undefined {
   const token = text
-    .replace(/\bUSDCx?\b/gi, '')
-    .replace(/^~\s*/, '')
+    .replace(/^[\u2248~]\s*/, '')
+    .replace(/\s*USDCx?\s*$/i, '')
+    .replaceAll(',', '')
     .trim();
-  return parsePositiveUsdc(token);
+  if (!/^(?:0|[1-9]\d*)(?:\.\d{1,6})?$/.test(token)) return undefined;
+  const parsed = parseUnits(token, 6);
+  return parsed > 0n ? parsed : undefined;
 }
 
 async function readArbitrumHolding(
@@ -141,7 +144,7 @@ test('Guardian bridges USDCX to Arbitrum USDC and back via Epoch', async ({ wall
 
   await walletB.recoverGuardianFromHotKey(keyPair);
   await walletB.triggerSync(true);
-  await walletB.claimAllNotes(600_000);
+  await walletB.claimAllNotes(MAX_CLAIM_CALL_MS);
   await walletB.refreshBalancesLanded(90_000);
 
   const guardianAddress = await walletB.getAccountAddress();
@@ -192,6 +195,7 @@ test('Guardian bridges USDCX to Arbitrum USDC and back via Epoch', async ({ wall
     throw new Error(`Invalid Epoch reclaim height ${reclaimHeight}`);
   }
   let principal: bigint | undefined;
+  let forwardMinOut: bigint | undefined;
   let lastQuoteError: string | undefined;
   for (const usdMicros of [1_000_000n, 2_000_000n, 5_000_000n]) {
     const candidate = (usdMicros * 1_000_000n + stablePrice - 1n) / stablePrice;
@@ -231,7 +235,8 @@ test('Guardian bridges USDCX to Arbitrum USDC and back via Epoch', async ({ wall
       lastQuoteError = `Forward quote error for ${candidate}: ${error instanceof Error ? error.message : String(error)}`;
       continue;
     }
-    if (!quote?.success || quote.tokenIn !== candidate.toString() || !quote.tokenOut || BigInt(quote.tokenOut) <= 0n) {
+    const quotedForwardOut = quote?.success ? parsePositiveInteger(quote.tokenOut) : undefined;
+    if (!quote?.success || quote.tokenIn !== candidate.toString() || quotedForwardOut === undefined) {
       lastQuoteError = `Forward quote unusable for ${candidate}: success=${String(quote?.success)} tokenOut=${String(quote?.tokenOut ?? '')}`;
       continue;
     }
@@ -240,7 +245,7 @@ test('Guardian bridges USDCX to Arbitrum USDC and back via Epoch', async ({ wall
       intentData: {
         isNative: false,
         depositTokenAddress: arbUsdc,
-        tokenInAmount: quote.tokenOut,
+        tokenInAmount: quotedForwardOut.toString(),
         outputTokenAddress: ZERO_ADDRESS,
         minTokenOut: '0',
         destinationChainId: String(readOnly.sdk.MIDEN_VIRTUAL_CHAIN_ID),
@@ -258,25 +263,28 @@ test('Guardian bridges USDCX to Arbitrum USDC and back via Epoch', async ({ wall
         isNative: false
       });
     } catch (error) {
-      lastQuoteError = `Reverse quote error for ${quote.tokenOut}: ${error instanceof Error ? error.message : String(error)}`;
+      lastQuoteError = `Reverse quote error for ${quotedForwardOut}: ${error instanceof Error ? error.message : String(error)}`;
       continue;
     }
-    if (!reversePreflight?.success || !reversePreflight.tokenOut || BigInt(reversePreflight.tokenOut) <= 0n) {
-      lastQuoteError = `Reverse quote unusable for ${quote.tokenOut}: success=${String(reversePreflight?.success)} tokenOut=${String(reversePreflight?.tokenOut ?? '')}`;
+    const quotedReverseOut = reversePreflight?.success ? parsePositiveInteger(reversePreflight.tokenOut) : undefined;
+    if (!reversePreflight?.success || quotedReverseOut === undefined) {
+      lastQuoteError = `Reverse quote unusable for ${quotedForwardOut}: success=${String(reversePreflight?.success)} tokenOut=${String(reversePreflight?.tokenOut ?? '')}`;
       continue;
     }
+    const candidateUsd = tokenValueUsdMicro(candidate, 6, stablePrice, true);
+    const reverseOutUsd = tokenValueUsdMicro(quotedReverseOut, 6, stablePrice, false);
     const worstCaseLoss =
-      tokenValueUsdMicro(candidate, 6, stablePrice, true) -
-      tokenValueUsdMicro(BigInt(reversePreflight.tokenOut), 6, stablePrice, false) +
+      (candidateUsd > reverseOutUsd ? candidateUsd - reverseOutUsd : 0n) +
       tokenValueUsdMicro(midenFeeBudget, 6, stablePrice, true) +
       tokenValueUsdMicro(evmGasFloor, 18, ethPrice, true);
     if (worstCaseLoss <= MAINNET_LOOP_LOSS_CAP) {
       principal = candidate;
+      forwardMinOut = quotedForwardOut;
       break;
     }
     lastQuoteError = `Combined worst-case loss $${formatUnits(worstCaseLoss, 6)} exceeds cap for ${candidate}`;
   }
-  if (!principal) {
+  if (!principal || !forwardMinOut) {
     throw new Error(
       `No funded Epoch USDCX <-> Arbitrum USDC quote fits $${formatUnits(MAINNET_LOOP_LOSS_CAP, 6)} cap` +
         (lastQuoteError ? ` (${lastQuoteError})` : '')
@@ -299,7 +307,19 @@ test('Guardian bridges USDCX to Arbitrum USDC and back via Epoch', async ({ wall
   expect(reviewQueryParam(walletB.page.url(), 'network')).toBe('arbitrum');
   expect(reviewQueryParam(walletB.page.url(), 'route')).toBe('epoch');
   await waitForReviewSubmitEnabled(walletB.page, 120_000);
-  const reviewedReceiveText = await walletB.page.getByTestId('review-row-you-receive').innerText();
+  const reviewedReceiveText = await walletB.page
+    .getByTestId('review-row-you-receive')
+    .locator('[data-slot="value"]')
+    .innerText();
+  const reviewedForwardFloor = parseDisplayedUsdc(reviewedReceiveText);
+  if (reviewedForwardFloor === undefined) {
+    throw new Error(`Epoch forward reviewed minimum output is unparseable (ui=${reviewedReceiveText})`);
+  }
+  if (reviewedForwardFloor < forwardMinOut) {
+    throw new Error(
+      `Epoch wallet review output ${reviewedForwardFloor} fell below capped preflight quote ${forwardMinOut}`
+    );
+  }
   await observedStage(
     observeForward,
     { key: 'submission', origin: 'wallet_ui', errorCode: 'submission_failed' },
@@ -374,17 +394,7 @@ test('Guardian bridges USDCX to Arbitrum USDC and back via Epoch', async ({ wall
   );
 
   const forwardReceipt = await publicClient.waitForTransactionReceipt({ hash: forwardFillHash!, timeout: 180_000 });
-  if (forwardReceipt.status !== 'success') {
-    throw new Error(`Epoch Arbitrum fill tx ${forwardFillHash} reverted`);
-  }
   const receivedUsdc = extractForwardErc20Received(forwardReceipt, forwardFillHash!, arbUsdc, evmAccount.address);
-  const reviewedForwardFloor =
-    parsePositiveUsdc(completedForward.extraInputs?.outputAmount) ?? parseDisplayedUsdc(reviewedReceiveText);
-  if (reviewedForwardFloor === undefined) {
-    throw new Error(
-      `Epoch forward reviewed minimum output is missing or unparseable (outputAmount=${String(completedForward.extraInputs?.outputAmount ?? '')}, ui=${reviewedReceiveText})`
-    );
-  }
   expect(receivedUsdc, 'Epoch Arbitrum USDC received below reviewed minimum').toBeGreaterThanOrEqual(
     reviewedForwardFloor
   );
@@ -438,9 +448,10 @@ test('Guardian bridges USDCX to Arbitrum USDC and back via Epoch', async ({ wall
   ) {
     throw new Error('Epoch reverse quote failed, drifted from received Arbitrum USDC, or fell below reverse minimum');
   }
+  const reversePrincipalUsd = tokenValueUsdMicro(principal, 6, stablePrice, true);
+  const reverseDiscoveredUsd = tokenValueUsdMicro(reverseMinOut, 6, stablePrice, false);
   const reverseWorstCaseLoss =
-    tokenValueUsdMicro(principal, 6, stablePrice, true) -
-    tokenValueUsdMicro(BigInt(discoveryQuote.tokenOut), 6, stablePrice, false) +
+    (reversePrincipalUsd > reverseDiscoveredUsd ? reversePrincipalUsd - reverseDiscoveredUsd : 0n) +
     tokenValueUsdMicro(midenFeeBudget, 6, stablePrice, true) +
     tokenValueUsdMicro(evmGasFloor, 18, ethPrice, true);
   if (reverseWorstCaseLoss > MAINNET_LOOP_LOSS_CAP) {
@@ -500,10 +511,11 @@ test('Guardian bridges USDCX to Arbitrum USDC and back via Epoch', async ({ wall
   // Wait for the returned USDCX note to arrive on Miden, then claim it through the real wallet Claim UI.
   const normalizedReturnNoteId = returnNoteId!.toLowerCase();
   const claimFeeBudget = BigInt(baseFee) * MIDEN_TX_FEE_MULTIPLE;
-  const minExpectedAfter = midenAfterForward + reverseMinOut - claimFeeBudget;
+  const expectedReverseDelta = reverseMinOut > claimFeeBudget ? reverseMinOut - claimFeeBudget : 1n;
+  const minExpectedAfter = midenAfterForward + expectedReverseDelta;
   await observedStage(
     observeReverse,
-    { key: 'claim', origin: 'wallet_ui', timeoutMs: 600_000, errorCode: 'claim_unconfirmed' },
+    { key: 'claim', origin: 'wallet_ui', timeoutMs: CLAIM_TIMEOUT_MS, errorCode: 'claim_unconfirmed' },
     async () => {
       const readPendingState = () =>
         walletB.page.evaluate(async id => {
@@ -516,24 +528,35 @@ test('Guardian bridges USDCX to Arbitrum USDC and back via Epoch', async ({ wall
             hasReturn: notes.some(note => String(note.id ?? '').toLowerCase() === id)
           };
         }, normalizedReturnNoteId);
-      const claimDeadline = Date.now() + 600_000;
+      const hasCompletedConsume = async () =>
+        (await readTransactionRows(walletB.page)).some(row => {
+          if (row.type !== 'consume' || row.status !== TxStatus.Completed) return false;
+          const ids = [...(row.noteIds ?? []), ...(row.noteId ? [row.noteId] : [])];
+          return ids.some(id => id.toLowerCase() === normalizedReturnNoteId);
+        });
+      const claimDeadline = Date.now() + CLAIM_TIMEOUT_MS;
+      let sawReturn = false;
       await expect
         .poll(
           async () => {
             await walletB.triggerSync(true);
             const beforeClaim = await readPendingState();
-            if (beforeClaim.hasPending) {
-              await walletB.claimAllNotes(Math.max(1, claimDeadline - Date.now()));
+            if (beforeClaim.hasReturn) sawReturn = true;
+            const remainingMs = claimDeadline - Date.now();
+            if (remainingMs > 0 && beforeClaim.hasPending) {
+              await walletB.claimAllNotes(Math.min(remainingMs, MAX_CLAIM_CALL_MS));
             }
             await walletB.refreshBalancesLanded(90_000);
             const afterClaim = await readPendingState();
+            if (afterClaim.hasReturn) sawReturn = true;
+            const consumed = sawReturn || (await hasCompletedConsume());
             const balance = await vaultBalanceByFaucetId(walletB.page, nativeFaucet);
-            return !afterClaim.hasReturn && balance >= minExpectedAfter;
+            return consumed && !afterClaim.hasReturn && balance >= minExpectedAfter;
           },
           {
-            timeout: 600_000,
+            timeout: CLAIM_TIMEOUT_MS,
             intervals: [10_000],
-            message: `Epoch return note ${returnNoteId} did not settle into Guardian vault within 600000ms`
+            message: `Epoch return note ${returnNoteId} did not settle into Guardian vault within ${CLAIM_TIMEOUT_MS}ms`
           }
         )
         .toBe(true);
@@ -544,7 +567,7 @@ test('Guardian bridges USDCX to Arbitrum USDC and back via Epoch', async ({ wall
   const midenAfter = await vaultBalanceByFaucetId(walletB.page, nativeFaucet);
   const observedReverseReceived = midenAfter > midenAfterForward ? midenAfter - midenAfterForward : 0n;
   expect(observedReverseReceived, 'Epoch reverse USDCX received below expected floor').toBeGreaterThanOrEqual(
-    reverseMinOut - claimFeeBudget > 0n ? reverseMinOut - claimFeeBudget : 1n
+    expectedReverseDelta
   );
   const evmAfter = await readArbitrumHolding(publicClient, arbUsdc, evmAccount.address);
   const lossUsdMicros = realizedMainnetLoopLoss([

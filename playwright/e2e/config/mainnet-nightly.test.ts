@@ -106,7 +106,7 @@ describe('mainnet nightly workflow', () => {
     }
     const usdcx = main.steps.find(step => step.id === 'usdcx-round-trip')!;
     expect(usdcx.env?.E2E_MAINNET_USDCX_CHAINS).toBe(
-      "${{ github.event_name == 'workflow_dispatch' && inputs.usdcx_chains || 'arbitrum' }}"
+      "${{ github.event_name == 'schedule' && 'arbitrum' || inputs.usdcx_chains }}"
     );
 
     const gateIdx = main.steps.findIndex(step => step.name === 'Enforce lane results');
@@ -138,8 +138,9 @@ describe('mainnet nightly workflow', () => {
     const usdcxStep = main.steps.find(item => item.id === 'usdcx-round-trip') as
       | { 'timeout-minutes'?: number | string }
       | undefined;
-    expect(usdcxStep?.['timeout-minutes']).toBe(
-      "${{ github.event_name == 'workflow_dispatch' && (inputs.usdcx_chains == '' || contains(inputs.usdcx_chains, ',')) && 85 || 50 }}"
+    expect(usdcxStep?.['timeout-minutes']).toBe("${{ github.event_name == 'workflow_dispatch' && 85 || 50 }}");
+    expect((usdcxStep as { env?: Record<string, string> } | undefined)?.env?.E2E_MAINNET_USDCX_CHAINS).toBe(
+      "${{ github.event_name == 'schedule' && 'arbitrum' || inputs.usdcx_chains }}"
     );
     expect(stepTimeout('native-roundtrip')).toBeGreaterThan(30);
     expect(stepTimeout('swap-nightly')).toBeGreaterThan(30);

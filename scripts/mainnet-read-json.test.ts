@@ -99,13 +99,18 @@ describe('readMainnetJson', () => {
     ).rejects.toThrow('HTTP 503');
     expect(dateHeader503).toHaveBeenCalledTimes(1);
 
-    // x-ratelimit-remaining: 0 with future reset exceeds largestDelay and stops immediately.
+    // x-ratelimit-remaining: 0 with future reset exceeds largestDelay even when retry-after is 0.
     const nowSec = Math.floor(Date.parse(dateNow) / 1000);
     const rateLimited = jest.fn(
       async () =>
         new Response('limited', {
           status: 403,
-          headers: { date: dateNow, 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': String(nowSec + 120) }
+          headers: {
+            date: dateNow,
+            'retry-after': '0',
+            'x-ratelimit-remaining': '0',
+            'x-ratelimit-reset': String(nowSec + 120)
+          }
         })
     );
     await expect(
@@ -117,6 +122,49 @@ describe('readMainnetJson', () => {
       })
     ).rejects.toThrow('HTTP 403');
     expect(rateLimited).toHaveBeenCalledTimes(1);
+
+    // Missing x-ratelimit-reset with x-ratelimit-remaining: 0 stops immediately even on 429 with retry-after: 0.
+    const missingReset = jest.fn(
+      async () =>
+        new Response('limited', {
+          status: 429,
+          headers: { date: dateNow, 'retry-after': '0', 'x-ratelimit-remaining': '0' }
+        })
+    );
+    await expect(
+      readMainnetJson('https://example.test/data', {
+        fetchImpl: missingReset,
+        label: 'fixture',
+        timeoutMs: 1_000,
+        delays: [5]
+      })
+    ).rejects.toThrow('HTTP 429');
+    expect(missingReset).toHaveBeenCalledTimes(1);
+
+    // Short x-ratelimit-reset overrides 429 status default (60_000ms) and retries once.
+    const shortReset = jest
+      .fn()
+      .mockResolvedValueOnce(
+        new Response('limited', {
+          status: 429,
+          headers: {
+            date: dateNow,
+            'retry-after': '0',
+            'x-ratelimit-remaining': '0',
+            'x-ratelimit-reset': String(nowSec)
+          }
+        })
+      )
+      .mockResolvedValueOnce(new Response(JSON.stringify({ ok: 2 }), { status: 200 }));
+    await expect(
+      readMainnetJson('https://example.test/data', {
+        fetchImpl: shortReset,
+        label: 'fixture',
+        timeoutMs: 1_000,
+        delays: [5]
+      })
+    ).resolves.toEqual({ ok: 2 });
+    expect(shortReset).toHaveBeenCalledTimes(2);
   });
 
   it('wraps exhausted transport errors', async () => {

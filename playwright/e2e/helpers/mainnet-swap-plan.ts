@@ -188,14 +188,20 @@ export function assertMainnetSwapReverseCap(input: {
 
 export function assertMainnetSwapReverseReceipt(input: {
   usdcxBefore: bigint;
+  usdcxAfterForward: bigint;
   usdcxAfter: bigint;
   principal: bigint;
-  feeReserve: bigint;
+  roundTripFeeBudget: bigint;
+  reverseFeeReserve: bigint;
   reverseMinimumReceive: bigint;
 }): void {
-  const minExpectedAfter = input.usdcxBefore - input.principal - input.feeReserve + input.reverseMinimumReceive;
-  if (input.usdcxAfter < minExpectedAfter) {
-    throw new Error(`Reverse swap USDCX balance ${input.usdcxAfter} fell below expected floor ${minExpectedAfter}`);
+  const reverseFloor = input.usdcxAfterForward - input.reverseFeeReserve + input.reverseMinimumReceive;
+  if (input.usdcxAfter < reverseFloor) {
+    throw new Error(`Reverse swap USDCX balance ${input.usdcxAfter} fell below reverse floor ${reverseFloor}`);
+  }
+  const roundTripFloor = input.usdcxBefore - input.principal - input.roundTripFeeBudget + input.reverseMinimumReceive;
+  if (input.usdcxAfter < roundTripFloor) {
+    throw new Error(`Reverse swap USDCX balance ${input.usdcxAfter} fell below expected floor ${roundTripFloor}`);
   }
 }
 

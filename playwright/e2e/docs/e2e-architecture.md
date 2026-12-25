@@ -14,29 +14,27 @@ The rest of this page walks through each group of tests: what it verifies, which
 
 ---
 
-## Funded mainnet provider loops
+## Funded mainnet nightly lanes
 
-By default, `e2e-mainnet-nightly.yml` recovers the solver swap, Epoch and NEAR before authorizing fresh spending, then runs them serially in that order with the existing Guardian and EVM accounts. One shared $2 loss/fee allowance covers all three added loops: each successor subtracts the exact same-run/account predecessor costs, and profits never expand it. Principal is recycled; no account or funding is added. Each return spends only its own attributed proceeds, leaving existing intermediate tokens untouched and bounding gas fees against the original reserve.
+`e2e-mainnet-nightly.yml` runs statelessly from live on-chain balances across six lanes (one pairing each, with `concurrency: { group: e2e-mainnet-nightly, cancel-in-progress: false }` and `--retries=0 --workers=1` on every spending spec):
 
-The solver discovers priced supported pairs and tests amounts from $1.00 to $2.00 in eight bounded steps; both offers must clear the wallet's $1 minimum. Epoch and NEAR require exact published native USDCX/6 and EVM token identities, actual quote pairs, independent token/gas prices and pre-existing gas. NEAR is enabled only by the owned job-local `MIDEN_REMOTE_CONFIG_URL` overlay, which writes the `nearIntents` section; public configuration and defaults remain unchanged. The Miden leg is paid with a normal Send to the 1Click deposit address, and the return leg takes its deposit address from the Receive "Near Intents" tab and pays it from the nightly's own EVM key. Requested unavailable coverage fails rather than silently skipping.
+- **Native Miden** (`mainnet-round-trip.spec.ts`): Plain <-> Guardian 1 base unit round trip.
+- **Solver Swap** (`mainnet-nightly-swap.spec.ts`): Guardian `USDCX -> USDT -> USDCX` (`Public` order) through the wallet Swap UI.
+- **Epoch Intents** (`mainnet-nightly-epoch.spec.ts`): Guardian `Miden USDCX -> Arbitrum USDC -> Miden USDCX` via the explicit `#/send/review?...&route=epoch` UI and counterparty Epoch SDK/viem leg.
+- **NEAR 1Click** (`mainnet-nightly-near.spec.ts`): Guardian `Miden USDCX -> Arbitrum USDC -> Miden USDCX` via the wallet Send UI and Deposit Address UI (15-minute quote deadline).
+- **Circle USDCx** (`mainnet-bridge-loop.spec.ts`): Defaults to Arbitrum (`usdcx_chains: arbitrum`) on scheduled runs.
+- **AggLayer** (`mainnet-agglayer-loop.spec.ts`): Runs in its own `mainnet-agglayer` job (`needs: mainnet-nightly`, `if: always() && !cancelled() && ...`) so failures in earlier lanes never skip it.
 
-The stages are **recover -> prepare -> authorize forward -> forward -> authorize return -> reverse -> claim**. The same live request remains held while its exact public checkpoint is snapshotted, uploaded, downloaded and SHA-verified. Actual native SDK fingerprints and every signed EVM hash are durable before execution or one zero-retry broadcast; native claims/refunds have their own actual-byte upload gate. Harness checkpoints retain fingerprints only; private note/request bytes are never logged or uploaded. Final settlement requires actual chain receipts, canonical provider-correlated notes with historical RPC inclusion proofs and exact three-asset portfolio reconciliation, never labels, amount-only matching or inferred fees.
+Each lane syncs the wallet, drains pending notes (auto-sweeping prior refunds or matured collateral), enforces reserve floors and a `$2` round-trip loss cap before spending, runs sequentially inside `mainnet-nightly` with `continue-on-error: true`, publishes a Markdown lane summary and `wallet-e2e-v1` report artifact, and fails the job in `Enforce lane results` if any selected lane failed.
 
-Authorizations and final checkpoints are separate 90-day artifacts, including failed runs. Discovery searches every branch's runs of the same workflow and never skips a newer potentially funded run to use an older complete checkpoint. Recovery retains original actors, run, caps, prices, nonces and authority; it does not renew an ambiguous submission. Legacy v1 1Click execution is read-only, never reinterpreted as native NEAR v2. Missing exact authority blocks spending. No seed, key, browser profile, trace, video, screenshot or private process log is uploaded.
+Dispatch inputs on `.github/workflows/e2e-mainnet-nightly.yml`:
 
-A restored order resumes its original Auto accept intent only after its account, pair, amounts and order identity match the checkpoint. Filled paybacks must reconcile with settled vault balances and actual native fees. Unfilled principal can be reclaimed, and sufficiently large partial proceeds can be returned within the remaining budget; a cancellation is not passing swap coverage. Intermediate dust below the $1 minimum, an ambiguous submission or an exhausted recovery budget needs operator intervention. A recovery-only night reports incomplete fresh coverage and does not run unrelated sends or bridges on changing balances.
+- `runner`: GitHub-hosted runner choice (`ubuntu-latest` or `warp-ubuntu-latest-x64-8x`).
+- `lane`: `all` (default) or a single lane (`native`, `swap`, `epoch`, `near`, `usdcx`, `agglayer`).
+- `usdcx_chains`: Comma-separated USDCx chains to test (default `arbitrum`; empty runs all enabled chains on `workflow_dispatch`).
+- `run_markets`: Opt-in boolean (default `false`) to run funded Hyperliquid Perps and Predictions round trips.
 
-Select the group on the same workflow, preserving its checkpoint history and shared wallet lock:
-
-- **Mainnet nightly:** leave `swaps_only` and `bridges_only` false; both groups run by default, including scheduled runs.
-- **Mainnet swaps:** set `swaps_only=true`; no fresh bridge or legacy send fees.
-- **Mainnet bridges:** set `bridges_only=true`; no fresh solver swap or its SDK create/claim uploads. Original swap recovery still runs before bridge spending. A missing or resolved historical swap checkpoint adds no fresh cost; unexpected same-run swap cost is rejected. NEAR still requires the exact completed same-run/account Epoch cost.
-
-Do not combine `swaps_only` with `bridges_only`. `loops_only=true` still excludes legacy send/USDCx/AggLayer coverage: alone it selects the three added loops; combined with `bridges_only=true` it selects only Epoch and NEAR. It cannot be combined with `swaps_only=true`. Separate manual runs must pass the actual audited remaining allowance through `loss_budget_usd_micros`; the default is not permission to reset a session's shared cap.
-
-A normal scheduled run retains legacy coverage after a second barrier proves no new provider principal remains unresolved; AggLayer also requires both positive barriers. Recovery-only work never masquerades as fresh coverage or starts unrelated spending. A bridge-only run is not three-provider acceptance: combined qualification needs its own same-run swap evidence. Bridge ordering remains Epoch then NEAR, so an earlier provider failure can leave later coverage unexecuted; report that gap explicitly.
-
-Never rerun a funded job with `gh run rerun`: create a new serialized workflow dispatch so recovery inspects the original attempt. Inspect `mainnet-swap-final-<run_id>`, `mainnet-epoch-final-<run_id>` and `mainnet-1click-final-<run_id>` (or their latest exact authorizations), and verify the recorded receipts and claims on chain before any manual recovery transaction. Do not delete a checkpoint or substitute an older successful one to unblock a run. Focused keyless checks do not replace full current-head CI/95% coverage, independent review or actual funded acceptance.
+Lane summary artifacts are uploaded under `mainnet-nightly-<run_id>` (plus `wallet-e2e-v1-<run_id>-<run_attempt>-mainnet` and `-agglayer`). No seed, key, browser profile, trace, or private process log is uploaded. The standalone wallet canary (`e2e-mainnet-wallet-canary.yml`) remains separate and keeps its checkpointed `mainnet-swap-loop.spec.ts` harness.
 
 ## The cast of characters
 

@@ -1,3 +1,5 @@
+'use strict';
+
 const { createHash } = require('node:crypto');
 const { createReadStream, readFileSync, readdirSync, rmSync, statSync } = require('node:fs');
 const { join, resolve } = require('node:path');

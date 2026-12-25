@@ -26,7 +26,7 @@ on:
           - usdcx
           - agglayer
       usdcx_chains:
-        description: Comma-separated USDCx chains to test (default arbitrum).
+        description: Comma-separated USDCx chains to test (default arbitrum; empty runs all).
         type: string
         default: arbitrum
       run_markets:
@@ -199,9 +199,9 @@ jobs:
         id: usdcx-round-trip
         if: ${{ !cancelled() && steps.wallet-build.outcome == 'success' && (github.event_name == 'schedule' || inputs.lane == 'all' || inputs.lane == 'usdcx') }}
         continue-on-error: true
-        timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && (inputs.usdcx_chains == '' || contains(inputs.usdcx_chains, ',')) && 85 || 50 }}
+        timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && 85 || 50 }}
         env:
-          E2E_MAINNET_USDCX_CHAINS: ${{ github.event_name == 'workflow_dispatch' && inputs.usdcx_chains || 'arbitrum' }}
+          E2E_MAINNET_USDCX_CHAINS: ${{ github.event_name == 'schedule' && 'arbitrum' || inputs.usdcx_chains }}
         run: |
           start=$(date +%s); status=0
           E2E_PLAYWRIGHT_OUTPUT_DIR=test-results/mainnet-bridge-loop bash scripts/wallet-e2e/run.sh usdcx-round-trip xvfb-run -a yarn playwright test mainnet-bridge-loop.spec.ts --config playwright.mainnet.config.ts --retries=0 --workers=1 || status=$?
@@ -255,8 +255,10 @@ jobs:
           EPOCH_OUTCOME: ${{ steps.epoch-nightly.outcome }}
           NEAR_OUTCOME: ${{ steps.near-nightly.outcome }}
           USDCX_OUTCOME: ${{ steps.usdcx-round-trip.outcome }}
-          USDCX_CHAINS: ${{ github.event_name == 'workflow_dispatch' && inputs.usdcx_chains || 'arbitrum' }}
+          USDCX_CHAINS: ${{ github.event_name == 'schedule' && 'arbitrum' || inputs.usdcx_chains }}
         run: |
+          USDCX_LABEL="$(printf '%s' "$USDCX_CHAINS" | xargs)"
+          [ -n "$USDCX_LABEL" ] || USDCX_LABEL='all'
           {
             echo '### Mainnet Nightly Summary'
             echo
@@ -281,7 +283,7 @@ jobs:
             echo "| Solver Swap (USDCX <-> USDT) | $(label_for "$SWAP_OUTCOME") | $(duration_for swap) |"
             echo "| Epoch Intents (Arbitrum) | $(label_for "$EPOCH_OUTCOME") | $(duration_for epoch) |"
             echo "| NEAR 1Click (Arbitrum) | $(label_for "$NEAR_OUTCOME") | $(duration_for near) |"
-            echo "| Circle USDCx ($USDCX_CHAINS) | $(label_for "$USDCX_OUTCOME") | $(duration_for usdcx) |"
+            echo "| Circle USDCx ($USDCX_LABEL) | $(label_for "$USDCX_OUTCOME") | $(duration_for usdcx) |"
             echo
           } >> "$GITHUB_STEP_SUMMARY"
           for file in \

@@ -66,6 +66,42 @@ describe('mainnet log tail sanitization', () => {
     expect(cause.length).toBeLessThanOrEqual(300);
   });
 
+  it('handles short/trimmed/escaped/reflowed secrets, non-Error causes, deep cause chains, and standalone queries', () => {
+    const cleaned = sanitizedTail(
+      [
+        'short ok123 kept',
+        'padded  trimmed-secret-xyz ',
+        'form-plus alpha+beta+gamma+delta',
+        'reflowed alpha [ts] beta\n[ts] gamma delta',
+        'escaped line1\\nline2',
+        'mnemonic ["abandon","ability","able","about","above","absent","absorb","abstract","absurd","abuse","access","accident"]',
+        '    at fn (native)'
+      ].join('\n'),
+      ['ok123', '  trimmed-secret-xyz  ', 'alpha beta gamma delta', 'line1\nline2']
+    );
+    expect(cleaned).toContain('ok123');
+    expect(cleaned).not.toContain('trimmed-secret-xyz');
+    expect(cleaned).not.toContain('alpha+beta+gamma+delta');
+    expect(cleaned).not.toContain('[ts] beta');
+    expect(cleaned).not.toContain('line1\\nline2');
+    expect(cleaned).not.toContain('abandon');
+    expect(cleaned).toContain('at fn (native)');
+
+    const deep = new Error('l6', {
+      cause: new Error('l5', {
+        cause: new Error('l4', {
+          cause: new Error('l3', {
+            cause: new Error('l2', {
+              cause: new Error('l1', { cause: new Error('l0-ignored') })
+            })
+          })
+        })
+      })
+    });
+    expect(sanitizedErrorCause(deep)).toContain('l1');
+    expect(sanitizedErrorCause({ message: 'failed /path?token=abc123' })).toBe('failed /path?[query]');
+  });
+
   it('reports sanitized tails for existing files and notes missing files', () => {
     const dir = mkdtempSync(join(tmpdir(), 'mainnet-log-tail-'));
     tempDirs.push(dir);

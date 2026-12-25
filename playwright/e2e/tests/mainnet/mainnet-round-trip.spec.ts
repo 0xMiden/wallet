@@ -27,6 +27,7 @@ import { canonicalMainnetLoopFaucet } from '../../helpers/mainnet-loop-config';
 import { settledRoundTripBalance } from '../../helpers/mainnet-roundtrip-balance';
 
 const SEND_BASE_UNITS = 1n;
+const MAX_CLAIM_CALL_MS = 240_000;
 
 test.use({ injectFeeFaucet: false });
 test.describe.configure({ mode: 'serial' });
@@ -199,9 +200,13 @@ async function exchange(
   const recipientAddress = await recipient.getAccountAddress();
   // Drain any unrelated notes before capturing baselines so the shared Guardian account stays isolated.
   await recipient.triggerSync(true);
-  await recipient.claimAllNotes(600_000);
+  await recipient.claimAllNotes(MAX_CLAIM_CALL_MS);
   const existingNoteIds = new Set((await readPendingNotes(recipient.page)).map(note => note.id));
-  const beforeSendIds = new Set((await readTransactionRowsWithBytes(sender.page, 'send')).map(row => row.id));
+  const beforeSendIds = new Set(
+    (await readTransactionRows(sender.page))
+      .filter(row => row.type === 'send' && !row.restoredFromBackup)
+      .map(row => row.id)
+  );
   const beforeConsumeIds = new Set(
     (await readTransactionRows(recipient.page)).filter(row => row.type === 'consume').map(row => row.id)
   );
@@ -220,9 +225,10 @@ async function exchange(
   await expect
     .poll(
       async () => {
-        const fresh = (await readTransactionRowsWithBytes(sender.page, 'send')).filter(
-          row => !beforeSendIds.has(row.id)
+        const fresh = (await readTransactionRows(sender.page)).filter(
+          row => row.type === 'send' && !row.restoredFromBackup && !beforeSendIds.has(row.id)
         );
+        if (fresh.length > 1) throw new Error(`Ambiguous ${senderAddress} send rows (${fresh.length})`);
         sendRowId = fresh[0]?.id;
         return sendRowId ?? '';
       },
@@ -264,7 +270,7 @@ async function exchange(
       throw new Error(`auto-consume of ${arrived.noteId} failed (error=${consumed.error ?? 'none'})`);
     }
   } else {
-    await recipient.claimAllNotes(600_000);
+    await recipient.claimAllNotes(MAX_CLAIM_CALL_MS);
   }
   await expect
     .poll(async () => (await readPendingNotes(recipient.page)).some(pending => pending.id === arrived.noteId), {
@@ -300,9 +306,9 @@ test.describe('nightly round trip', () => {
     // reserve; subtract it only when that wallet had notes to drain, so a skip cannot pass one
     // transaction budget below the two-night figure.
     const fundingConsumePaidA = await syncDataHasNotes(walletA.page);
-    await walletA.claimAllNotes(600_000);
+    await walletA.claimAllNotes(MAX_CLAIM_CALL_MS);
     const fundingConsumePaidB = await syncDataHasNotes(walletB.page);
-    await walletB.claimAllNotes(600_000);
+    await walletB.claimAllNotes(MAX_CLAIM_CALL_MS);
     const fee = await discoveredFee(walletA.page);
     const oneTx = TX_FEE_MULTIPLE * BigInt(fee);
     const requiredA = roundTripReserve(SEND_BASE_UNITS, BigInt(fee), fundingConsumePaidA);
