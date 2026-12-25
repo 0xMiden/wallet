@@ -689,6 +689,29 @@ const DEVICE_ROLE_OPTION_TESTID: Record<DeviceRole, string> = {
 };
 
 /** The Keep action of `RecoveryPhraseKeepPrompt` (src/app/templates/RecoveryPhraseKeepPrompt.tsx). */
+const badgeHandlerPages = new WeakSet<Page>();
+
+/** Dismiss asynchronous BadgeEarnedSheet overlays on a wallet page without masking stuck sheets. */
+export async function installBadgeEarnedHandler(page: Page): Promise<void> {
+  if (badgeHandlerPages.has(page)) return;
+  const sheet = page.getByTestId('badge-earned-sheet');
+  await page.addLocatorHandler(sheet, async () => {
+    const done = page.getByTestId('badge-earned-done');
+    if ((await done.count().catch(() => 0)) === 0) {
+      if (await sheet.isVisible().catch(() => false)) {
+        throw new Error('BadgeEarnedSheet stayed visible without a badge-earned-done button');
+      }
+      return;
+    }
+    try {
+      await done.first().click({ timeout: 5_000 });
+    } catch (error) {
+      if (await sheet.isVisible().catch(() => false)) throw error;
+    }
+  });
+  badgeHandlerPages.add(page);
+}
+
 const RECOVERY_PHRASE_KEEP_TESTID = 'recovery-phrase-keep-keep';
 
 /**
@@ -2012,6 +2035,7 @@ export class ChromeWalletPage implements ChromeWalletPageApi {
     };
     const freshPage = await openFreshPage();
     this.currentPage = freshPage;
+    await installBadgeEarnedHandler(freshPage);
     // A locator handler belongs to one page. The recovery phrase keep prompt can
     // open on this new page, so the policy of the last role answer goes with it.
     if (this.recoveryPhrasePrompt !== null) await this.applyRecoveryPhrasePromptPolicy(this.recoveryPhrasePrompt);

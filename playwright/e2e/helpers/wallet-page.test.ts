@@ -1,7 +1,7 @@
 import type { Page } from '@playwright/test';
 
 import { fakeConfirmationApp, type CreateAttemptOutcome } from './confirmation-app-fake';
-import { ChromeWalletPage } from './wallet-page';
+import { ChromeWalletPage, installBadgeEarnedHandler } from './wallet-page';
 
 jest.mock('@playwright/test', () => ({
   expect: (locator: {
@@ -1016,5 +1016,66 @@ describe('ChromeWalletPage.openImportSeedPhraseScreen', () => {
     ).openImportSeedPhraseScreen();
     expect(pending).toEqual([]);
     expect(log).toEqual(['click #import-link', 'click [data-testid="import-type-seed-phrase"]']);
+  });
+});
+
+describe('installBadgeEarnedHandler', () => {
+  const makeOverlayPage = (opts: { doneCount: number; clickError?: Error; sheetVisibleAfter: boolean }) => {
+    let registered: (() => Promise<void>) | undefined;
+    const sheetWaitFor = jest.fn(async () => undefined);
+    const doneClick = jest.fn(async () => {
+      if (opts.clickError) throw opts.clickError;
+    });
+    const sheet = {
+      waitFor: sheetWaitFor,
+      isVisible: jest.fn(async () => opts.sheetVisibleAfter)
+    };
+    const done = {
+      count: jest.fn(async () => opts.doneCount),
+      first: () => ({ click: doneClick })
+    };
+    const addLocatorHandler = jest.fn(async (_locator: unknown, handler: () => Promise<void>) => {
+      registered = handler;
+    });
+    const page = {
+      getByTestId: jest.fn((id: string) => (id === 'badge-earned-sheet' ? sheet : done)),
+      addLocatorHandler
+    } as unknown as Page;
+    return {
+      page,
+      addLocatorHandler,
+      sheetWaitFor,
+      doneClick,
+      run: async () => {
+        if (!registered) throw new Error('handler was not registered');
+        await registered();
+      }
+    };
+  };
+
+  it('clicks badge-earned-done without a redundant sheet.waitFor call and is idempotent per page', async () => {
+    const mock = makeOverlayPage({ doneCount: 1, sheetVisibleAfter: false });
+    await installBadgeEarnedHandler(mock.page);
+    await installBadgeEarnedHandler(mock.page);
+    expect(mock.addLocatorHandler).toHaveBeenCalledTimes(1);
+    await mock.run();
+    expect(mock.doneClick).toHaveBeenCalledTimes(1);
+    expect(mock.sheetWaitFor).not.toHaveBeenCalled();
+  });
+
+  it('ignores click failure when the sheet closed on its own', async () => {
+    const mock = makeOverlayPage({ doneCount: 1, clickError: new Error('detached'), sheetVisibleAfter: false });
+    await installBadgeEarnedHandler(mock.page);
+    await expect(mock.run()).resolves.toBeUndefined();
+  });
+
+  it('rethrows click failure and throws on missing dismiss button when the sheet remains visible', async () => {
+    const failing = makeOverlayPage({ doneCount: 1, clickError: new Error('blocked'), sheetVisibleAfter: true });
+    await installBadgeEarnedHandler(failing.page);
+    await expect(failing.run()).rejects.toThrow('blocked');
+
+    const missing = makeOverlayPage({ doneCount: 0, sheetVisibleAfter: true });
+    await installBadgeEarnedHandler(missing.page);
+    await expect(missing.run()).rejects.toThrow(/badge-earned-done/);
   });
 });

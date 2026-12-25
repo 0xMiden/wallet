@@ -60,7 +60,7 @@ import type {
   WalletSnapshot
 } from '../harness/types';
 import { MidenCli, resolveCliPath } from '../helpers/miden-cli';
-import { ChromeWalletPage, type ChromeWalletPageApi } from '../helpers/wallet-page';
+import { ChromeWalletPage, installBadgeEarnedHandler, type ChromeWalletPageApi } from '../helpers/wallet-page';
 
 // ── Types ───────────────────────────────────────────────────────────────────
 
@@ -339,20 +339,6 @@ async function waitForExtensionServiceWorker(context: BrowserContext) {
     }
   }
   return serviceWorker;
-}
-
-async function installBadgeEarnedHandler(page: Page): Promise<void> {
-  const sheet = page.getByTestId('badge-earned-sheet');
-  await page.addLocatorHandler(sheet, async () => {
-    const done = page.getByTestId('badge-earned-done');
-    if ((await done.count().catch(() => 0)) > 0) {
-      await done
-        .first()
-        .click({ timeout: 5_000 })
-        .catch(() => {});
-    }
-    await sheet.waitFor({ state: 'hidden', timeout: 5_000 }).catch(() => {});
-  });
 }
 
 // Relaunch a wallet's persistent context on the SAME userDataDir after its
