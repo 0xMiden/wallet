@@ -6,7 +6,14 @@ import 'fake-indexeddb/auto';
 import { readFileSync } from 'fs';
 import { join } from 'path';
 
-import { describeTransactionRow, readTransactionRowsInPage, TxStatus, txStatusName, waitForSendRow } from './history';
+import {
+  describeTransactionRow,
+  isOwnTransactionRow,
+  readTransactionRowsInPage,
+  TxStatus,
+  txStatusName,
+  waitForSendRow
+} from './history';
 
 it('names the Unconfirmed status instead of printing its number', () => {
   expect(TxStatus.Unconfirmed).toBe(4);
@@ -27,6 +34,32 @@ it('is the only status-name lookup', () => {
   for (const file of ['multi-device', 'multi-device-backup', 'multi-device-claims', 'multi-device-swap']) {
     expect(readFileSync(join(__dirname, `${file}.ts`), 'utf8')).not.toMatch(/return 'Queued'|0: 'Queued'/);
   }
+});
+
+it('marks restoredFromBackup and recovered rows in describeTransactionRow', () => {
+  expect(describeTransactionRow({ id: 'r1', status: TxStatus.Completed })).not.toMatch(/restored|recovered/);
+  expect(describeTransactionRow({ id: 'r2', status: TxStatus.Completed, restoredFromBackup: true })).toContain(
+    ' restored'
+  );
+  expect(describeTransactionRow({ id: 'r3', status: TxStatus.Completed, recovered: true })).toContain(' recovered');
+  const both = describeTransactionRow({
+    id: 'r4',
+    status: TxStatus.Completed,
+    restoredFromBackup: true,
+    recovered: true
+  });
+  expect(both).toContain(' restored');
+  expect(both).toContain(' recovered');
+});
+
+it.each([
+  [{}, true],
+  [{ restoredFromBackup: false, recovered: false }, true],
+  [{ restoredFromBackup: true }, false],
+  [{ recovered: true }, false],
+  [{ restoredFromBackup: true, recovered: true }, false]
+])('isOwnTransactionRow(%o) === %s', (row, expected) => {
+  expect(isOwnTransactionRow(row)).toBe(expected);
 });
 
 describe('readTransactionRowsInPage', () => {
@@ -117,8 +150,8 @@ describe('readTransactionRowsInPage', () => {
       transactionId: '0xabc'
     };
     await seed([
-      { id: 'restored-send', ...shared, restoredFromBackup: true },
-      { id: 'recovered-send', ...shared, recovered: true }
+      { id: 'row-a', ...shared, restoredFromBackup: true },
+      { id: 'row-b', ...shared, recovered: true }
     ]);
     const page = {
       evaluate: (fn: (arg: { dbName: string; storeName: string }) => Promise<unknown>, arg: { storeName: string }) =>
@@ -134,7 +167,7 @@ describe('readTransactionRowsInPage', () => {
         requireTransactionId: true,
         timeoutMs: 0
       })
-    ).rejects.toThrow(/waitForSendRow timed out/);
+    ).rejects.toThrow(/waitForSendRow timed out[\s\S]* restored[\s\S]* recovered/);
   });
 
   it('carries extraInputs JSON-safe: bigints as decimal strings and bytes as base64, at any depth', async () => {

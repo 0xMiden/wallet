@@ -8,7 +8,7 @@ import {
   walletDiscoveredNativeFaucetId
 } from '../../helpers/balance-truth';
 import { hexFaucetToBech32 } from '../../helpers/faucet-address';
-import { readTransactionRows, TxStatus, waitForTransactionRow } from '../../helpers/history';
+import { isOwnTransactionRow, readTransactionRows, TxStatus, waitForTransactionRow } from '../../helpers/history';
 import { fetchMainnetOneClickUsdPrices } from '../../helpers/mainnet-one-click-prices';
 import type { SavedSwapHolding } from '../../helpers/mainnet-swap-checkpoint';
 import {
@@ -167,7 +167,7 @@ async function executeSwapLeg(
 ): Promise<{ orderId: string; minimumReceive: bigint }> {
   const beforeIds = new Set(
     (await readTransactionRows(wallet.page))
-      .filter(row => row.type === 'swap' && !row.restoredFromBackup && !row.recovered)
+      .filter(row => row.type === 'swap' && isOwnTransactionRow(row))
       .map(row => row.id)
   );
   const prepared = await prepareMainnetSwapReview(
@@ -200,7 +200,7 @@ async function executeSwapLeg(
     .poll(
       async () => {
         const fresh = (await readTransactionRows(wallet.page)).filter(
-          row => row.type === 'swap' && !row.restoredFromBackup && !row.recovered && !beforeIds.has(row.id)
+          row => row.type === 'swap' && isOwnTransactionRow(row) && !beforeIds.has(row.id)
         );
         if (fresh.length > 1) throw new Error(`Ambiguous ${label} swap rows (${fresh.length})`);
         rowId = fresh[0]?.id;

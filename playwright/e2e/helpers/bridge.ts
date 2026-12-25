@@ -6,7 +6,12 @@ import { formatUnits, parseUnits, type Hash } from 'viem';
 import { commandSendForm, confirmCommandSendReview, openCommandSendDetails } from './command-send';
 import { SEPOLIA_NETWORK, selectSendNetwork, type FieldNetwork } from './contact-network';
 import { captureEpochTraffic, fastFeeExpectation, waitForFastQuote } from './epoch-quote';
-import { readTransactionRowsWithBytes, type JsonValue, type TransactionRowSnapshot } from './history';
+import {
+  isOwnTransactionRow,
+  readTransactionRowsWithBytes,
+  type JsonValue,
+  type TransactionRowSnapshot
+} from './history';
 import type { MidenCli } from './miden-cli';
 import { swOf } from './swap';
 import {
@@ -912,7 +917,7 @@ export async function bridgeOutUsdcx(wallet: Wallet, opts: BridgeOutUsdcxOptions
   const routeFees = enText('usdcxMidenFees', { symbol: opts.nativeSymbol });
   const sponsorshipFee = enText('usdcxSponsorshipFee', { symbol: opts.nativeSymbol });
   const notice = enText('usdcxCircleWithdrawalNotice');
-  const rowsBefore = new Set((await readBridgedSendRows(page)).map(row => row.id));
+  const rowsBefore = new Set((await readBridgedSendRows(page)).filter(isOwnTransactionRow).map(row => row.id));
   fs.mkdirSync(opts.screenshotDir, { recursive: true });
 
   await page.goto(
@@ -972,7 +977,7 @@ export async function bridgeOutUsdcx(wallet: Wallet, opts: BridgeOutUsdcxOptions
     .not.toBe('waiting');
   if (!generating.test(page.url())) {
     const fresh = (await readBridgedSendRows(page)).filter(
-      row => row.extraInputs?.provider === 'usdcx' && !rowsBefore.has(row.id)
+      row => row.extraInputs?.provider === 'usdcx' && isOwnTransactionRow(row) && !rowsBefore.has(row.id)
     );
     throw new Error(burnSubmitFailure(payoutChain, reviewError, fresh.length));
   }

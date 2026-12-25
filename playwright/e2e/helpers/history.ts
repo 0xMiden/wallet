@@ -364,6 +364,11 @@ export async function readTransactionRow(page: Page, rowId: string): Promise<Tra
   return rows.find(row => row.id === rowId) ?? null;
 }
 
+/** True when a row originated on this device rather than backup restore or Guardian history recovery. */
+export function isOwnTransactionRow(row: Pick<TransactionRowSnapshot, 'restoredFromBackup' | 'recovered'>): boolean {
+  return !row.restoredFromBackup && !row.recovered;
+}
+
 /** Compact one-line rendering of a row, for timeout diagnostics. */
 export function describeTransactionRow(row: TransactionRowSnapshot): string {
   const status = row.status === undefined ? 'no-status' : (txStatusName(row.status) ?? `status=${row.status}`);
@@ -371,6 +376,8 @@ export function describeTransactionRow(row: TransactionRowSnapshot): string {
     `${row.id} type=${row.type ?? '?'} ${status} amount=${row.amount ?? '-'} ` +
     `to=${row.secondaryAccountId ?? '-'} txHash=${row.transactionId ?? '-'} ` +
     `stage=${row.stage ?? '-'} processingStartedAt=${row.processingStartedAt ?? '-'}` +
+    (row.restoredFromBackup ? ' restored' : '') +
+    (row.recovered ? ' recovered' : '') +
     (row.error ? ` error=${JSON.stringify(row.error)}` : '')
   );
 }
@@ -406,8 +413,7 @@ export async function waitForSendRow(page: Page, query: SendRowQuery): Promise<T
     seen = rows.filter(row => row.type === 'send');
     const match = seen.find(
       row =>
-        !row.restoredFromBackup &&
-        !row.recovered &&
+        isOwnTransactionRow(row) &&
         row.secondaryAccountId === query.recipient &&
         row.amount === wantAmount &&
         row.status === query.status &&

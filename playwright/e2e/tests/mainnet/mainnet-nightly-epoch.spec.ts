@@ -27,7 +27,7 @@ import {
   walletDiscoveredNativeFaucetId
 } from '../../helpers/balance-truth';
 import { reviewQueryParam, waitForReviewSubmitEnabled } from '../../helpers/bridge';
-import { readTransactionRows, TxStatus, waitForTransactionRow } from '../../helpers/history';
+import { isOwnTransactionRow, readTransactionRows, TxStatus, waitForTransactionRow } from '../../helpers/history';
 import { mainnetRpc } from '../../helpers/mainnet-bridge-sources';
 import { epochReadOnlyProvider } from '../../helpers/mainnet-epoch-provider';
 import { validateEpochForwardWalletQuote, type EpochForwardQuoteExchange } from '../../helpers/mainnet-epoch-ui';
@@ -310,7 +310,7 @@ test('Guardian bridges USDCX to Arbitrum USDC and back via Epoch', async ({ wall
     const forwardTiming = nightlyDuration();
     const beforeRows = new Set(
       (await readTransactionRows(walletB.page))
-        .filter(row => row.type === 'bridged-send' && !row.restoredFromBackup && !row.recovered)
+        .filter(row => row.type === 'bridged-send' && isOwnTransactionRow(row))
         .map(row => row.id)
     );
     const reviewParams = new URLSearchParams({
@@ -393,7 +393,7 @@ test('Guardian bridges USDCX to Arbitrum USDC and back via Epoch', async ({ wall
       .poll(
         async () => {
           const fresh = (await readTransactionRows(walletB.page)).filter(
-            row => row.type === 'bridged-send' && !row.restoredFromBackup && !row.recovered && !beforeRows.has(row.id)
+            row => row.type === 'bridged-send' && isOwnTransactionRow(row) && !beforeRows.has(row.id)
           );
           if (fresh.length > 1) throw new Error(`Ambiguous Epoch bridged-send rows (${fresh.length})`);
           forwardRowId = fresh[0]?.id;
