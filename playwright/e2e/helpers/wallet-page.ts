@@ -688,7 +688,14 @@ const DEVICE_ROLE_OPTION_TESTID: Record<DeviceRole, string> = {
   main: 'device-role-main'
 };
 
-/** The Keep action of `RecoveryPhraseKeepPrompt` (src/app/templates/RecoveryPhraseKeepPrompt.tsx). */
+/** Raised when BadgeEarnedSheet stays visible and blocks actions after a dismissal attempt. */
+export class BadgeEarnedSheetError extends Error {
+  constructor(message: string, options?: ErrorOptions) {
+    super(message, options);
+    this.name = 'BadgeEarnedSheetError';
+  }
+}
+
 const badgeHandlerPages = new WeakSet<Page>();
 
 /** Dismiss asynchronous BadgeEarnedSheet overlays on a wallet page without masking stuck sheets. */
@@ -698,20 +705,26 @@ export async function installBadgeEarnedHandler(page: Page): Promise<void> {
   await page.addLocatorHandler(sheet, async () => {
     const done = page.getByTestId('badge-earned-done');
     if ((await done.count().catch(() => 0)) === 0) {
+      await sheet.waitFor({ state: 'hidden', timeout: 1_000 }).catch(() => {});
       if (await sheet.isVisible().catch(() => false)) {
-        throw new Error('BadgeEarnedSheet stayed visible without a badge-earned-done button');
+        throw new BadgeEarnedSheetError('BadgeEarnedSheet stayed visible without a badge-earned-done button');
       }
       return;
     }
     try {
       await done.first().click({ timeout: 5_000 });
     } catch (error) {
-      if (await sheet.isVisible().catch(() => false)) throw error;
+      await sheet.waitFor({ state: 'hidden', timeout: 1_000 }).catch(() => {});
+      if (await sheet.isVisible().catch(() => false)) {
+        const reason = error instanceof Error ? error.message : String(error);
+        throw new BadgeEarnedSheetError(`BadgeEarnedSheet failed to dismiss: ${reason}`, { cause: error });
+      }
     }
   });
   badgeHandlerPages.add(page);
 }
 
+/** The Keep action of `RecoveryPhraseKeepPrompt` (src/app/templates/RecoveryPhraseKeepPrompt.tsx). */
 const RECOVERY_PHRASE_KEEP_TESTID = 'recovery-phrase-keep-keep';
 
 /**
@@ -2795,7 +2808,10 @@ export class ChromeWalletPage implements ChromeWalletPageApi {
         const clicked = await acceptAllIdle
           .click({ timeout: 10_000 })
           .then(() => true)
-          .catch(() => false);
+          .catch((error: unknown) => {
+            if (error instanceof BadgeEarnedSheetError) throw error;
+            return false;
+          });
         if (!clicked) {
           console.log(`[WalletPage.claimAllNotes] iter=${iteration} pending=${pending} Accept All went busy mid-click`);
           continue;
