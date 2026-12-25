@@ -257,8 +257,17 @@ jobs:
           USDCX_OUTCOME: ${{ steps.usdcx-round-trip.outcome }}
           USDCX_CHAINS: ${{ github.event_name == 'schedule' && 'arbitrum' || inputs.usdcx_chains }}
         run: |
-          USDCX_LABEL="$(printf '%s' "$USDCX_CHAINS" | xargs)"
-          [ -n "$USDCX_LABEL" ] || USDCX_LABEL='all'
+          USDCX_CLEAN="${USDCX_CHAINS//|/ }"
+          USDCX_CLEAN="${USDCX_CLEAN//$'\r'/ }"
+          USDCX_CLEAN="${USDCX_CLEAN//$'\n'/ }"
+          USDCX_CHECK="${USDCX_CLEAN//,/}"
+          USDCX_CHECK="${USDCX_CHECK//[[:space:]]/}"
+          if [ -z "$USDCX_CHECK" ]; then
+            USDCX_LABEL='all'
+          else
+            USDCX_LABEL="${USDCX_CLEAN#"${USDCX_CLEAN%%[![:space:]]*}"}"
+            USDCX_LABEL="${USDCX_LABEL%"${USDCX_LABEL##*[![:space:]]}"}"
+          fi
           {
             echo '### Mainnet Nightly Summary'
             echo

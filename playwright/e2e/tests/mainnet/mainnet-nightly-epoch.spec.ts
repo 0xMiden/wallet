@@ -9,7 +9,6 @@ import {
   getAddress,
   http,
   isHash,
-  parseUnits,
   type Address,
   type Hash,
   type Hex
@@ -66,17 +65,6 @@ function parsePositiveInteger(value: unknown): bigint | undefined {
   if (typeof value !== 'string' || !/^[1-9]\d{0,77}$/.test(value)) return undefined;
   const parsed = BigInt(value);
   return parsed > 0n && parsed < 1n << 256n ? parsed : undefined;
-}
-
-function parseDisplayedUsdc(text: string): bigint | undefined {
-  const token = text
-    .replace(/^[\u2248~]\s*/, '')
-    .replace(/\s*USDCx?\s*$/i, '')
-    .replaceAll(',', '')
-    .trim();
-  if (!/^(?:0|[1-9]\d*)(?:\.\d{1,6})?$/.test(token)) return undefined;
-  const parsed = parseUnits(token, 6);
-  return parsed > 0n ? parsed : undefined;
 }
 
 async function readArbitrumHolding(
@@ -142,485 +130,539 @@ test('Guardian bridges USDCX to Arbitrum USDC and back via Epoch', async ({ wall
     transport: http(mainnetRpc(ARBITRUM_CHAIN_ID), { retryCount: 0 })
   });
 
-  await walletB.recoverGuardianFromHotKey(keyPair);
-  await walletB.triggerSync(true);
-  await walletB.claimAllNotes(MAX_CLAIM_CALL_MS);
-  await walletB.refreshBalancesLanded(90_000);
+  let forwardNonce: string | undefined;
+  let forwardFillHash: Hash | undefined;
+  let reverseNonce: string | undefined;
+  let returnNoteId: string | undefined;
+  try {
+    await walletB.recoverGuardianFromHotKey(keyPair);
+    await walletB.triggerSync(true);
+    await walletB.claimAllNotes(MAX_CLAIM_CALL_MS);
+    await walletB.refreshBalancesLanded(90_000);
 
-  const guardianAddress = await walletB.getAccountAddress();
-  const guardianHex = canonicalMainnetLoopFaucet(guardianAddress);
-  const configRes = await fetch(mainnetConfigSource(), { headers: { Accept: 'application/json' } });
-  if (!configRes.ok) throw new Error(`Epoch wallet config unavailable (${configRes.status})`);
-  const document = parseBridgeConfig(await configRes.json(), 'mainnet');
-  const allocatorUrl = document?.['bridge-providers'].epoch?.allocatorUrl;
-  const arbChain = Object.values(document?.supportedEvmChains ?? {}).find(c => c.chainId === ARBITRUM_CHAIN_ID);
-  const epochBridge = arbChain?.bridges.epoch;
-  const arbTokenConfig = epochBridge?.tokens.USDC;
-  if (
-    !document ||
-    !allocatorUrl ||
-    !epochBridge?.depositEnabled ||
-    !epochBridge.withdrawalEnabled ||
-    arbTokenConfig?.midenSymbol !== 'USDCX'
-  ) {
-    throw new Error('Published mainnet config does not enable Epoch USDCX <-> Arbitrum USDC');
-  }
-
-  const nativeFaucet = await walletDiscoveredNativeFaucetId(walletB.page);
-  const baseFee = await walletDiscoveredBaseFee(walletB.page);
-  if (!nativeFaucet || baseFee === null || baseFee < 1) throw new Error('Missing native fee asset or base fee');
-  const nativeHex = canonicalMainnetLoopFaucet(nativeFaucet);
-  const arbUsdc = getAddress(arbTokenConfig.contractAddress);
-  const prices = await fetchMainnetOneClickUsdPrices(['usd-coin', 'ethereum']);
-  const stablePrice = prices.usdMicrosById['usd-coin'];
-  const ethPrice = prices.usdMicrosById.ethereum;
-  if (!stablePrice || !ethPrice) throw new Error('Missing USD prices for Epoch reserve checks');
-
-  const midenBefore = await vaultBalanceByFaucetId(walletB.page, nativeFaucet);
-  const evmBefore = await readArbitrumHolding(publicClient, arbUsdc, evmAccount.address);
-  const midenFeeBudget = BigInt(baseFee) * MIDEN_TX_FEE_MULTIPLE * MIDEN_TX_COUNT;
-  const evmGasFloor = evmBefore.gasReserveWei * 5n;
-  if (evmBefore.nativeBalanceWei < evmGasFloor) {
-    throw new Error(`Arbitrum ETH ${evmBefore.nativeBalanceWei} is below gas floor ${evmGasFloor}`);
-  }
-
-  const readOnly = epochReadOnlyProvider(allocatorUrl, ARBITRUM_CHAIN_ID, evmAccount.address);
-  const forwardProvider = epochReadOnlyProvider(allocatorUrl, readOnly.sdk.MIDEN_VIRTUAL_CHAIN_ID, evmAccount.address);
-  const [currentBlock, collateral] = await Promise.all([
-    readMainnetMidenBlock(getEnvironmentConfig().rpcUrl),
-    readOnly.sdk.getMidenCollateralConfig(forwardProvider.config)
-  ]);
-  const reclaimHeight = currentBlock + collateral.minReclaimBlocks + collateral.recallBufferBlocks;
-  if (!Number.isSafeInteger(reclaimHeight) || reclaimHeight <= 0 || reclaimHeight > 0xffff_ffff) {
-    throw new Error(`Invalid Epoch reclaim height ${reclaimHeight}`);
-  }
-  let principal: bigint | undefined;
-  let forwardMinOut: bigint | undefined;
-  let lastQuoteError: string | undefined;
-  for (const usdMicros of [1_000_000n, 2_000_000n, 5_000_000n]) {
-    const candidate = (usdMicros * 1_000_000n + stablePrice - 1n) / stablePrice;
-    if (midenBefore < candidate + midenFeeBudget) {
-      lastQuoteError = `Guardian USDCX ${midenBefore} below candidate ${candidate} + fee reserve ${midenFeeBudget}`;
-      continue;
+    const guardianAddress = await walletB.getAccountAddress();
+    const guardianHex = canonicalMainnetLoopFaucet(guardianAddress);
+    const configRes = await fetch(mainnetConfigSource(), { headers: { Accept: 'application/json' } });
+    if (!configRes.ok) throw new Error(`Epoch wallet config unavailable (${configRes.status})`);
+    const document = parseBridgeConfig(await configRes.json(), 'mainnet');
+    const allocatorUrl = document?.['bridge-providers'].epoch?.allocatorUrl;
+    const arbChain = Object.values(document?.supportedEvmChains ?? {}).find(c => c.chainId === ARBITRUM_CHAIN_ID);
+    const epochBridge = arbChain?.bridges.epoch;
+    const arbTokenConfig = epochBridge?.tokens.USDC;
+    if (
+      !document ||
+      !allocatorUrl ||
+      !epochBridge?.depositEnabled ||
+      !epochBridge.withdrawalEnabled ||
+      arbTokenConfig?.midenSymbol !== 'USDCX'
+    ) {
+      throw new Error('Published mainnet config does not enable Epoch USDCX <-> Arbitrum USDC');
     }
-    const task = readOnly.sdk.getTaskData({
-      taskType: readOnly.sdk.TaskType.GetTokenOut,
-      intentData: {
-        isNative: false,
-        depositTokenAddress: ZERO_ADDRESS,
-        tokenInAmount: candidate.toString(),
-        outputTokenAddress: arbUsdc,
-        minTokenOut: '0',
-        destinationChainId: String(ARBITRUM_CHAIN_ID),
-        protocolHashIdentifier: ZERO_HASH,
-        recipient: evmAccount.address
-      },
-      extraDataTypestring: `uint256 midenReclaimHeight,${readOnly.sdk.MIDEN_TO_EVM_EXTRA_TYPESTRING}`,
-      extraData: {
-        midenSourceAccount: guardianHex,
-        midenFaucetId: nativeHex,
-        midenNoteType: 'P2IDE',
-        midenNoteId: '',
-        midenReclaimHeight: String(reclaimHeight)
+
+    const nativeFaucet = await walletDiscoveredNativeFaucetId(walletB.page);
+    const baseFee = await walletDiscoveredBaseFee(walletB.page);
+    if (!nativeFaucet || baseFee === null || baseFee < 1) throw new Error('Missing native fee asset or base fee');
+    const nativeHex = canonicalMainnetLoopFaucet(nativeFaucet);
+    const arbUsdc = getAddress(arbTokenConfig.contractAddress);
+    const prices = await fetchMainnetOneClickUsdPrices(['usd-coin', 'ethereum']);
+    const stablePrice = prices.usdMicrosById['usd-coin'];
+    const ethPrice = prices.usdMicrosById.ethereum;
+    if (!stablePrice || !ethPrice) throw new Error('Missing USD prices for Epoch reserve checks');
+
+    const midenBefore = await vaultBalanceByFaucetId(walletB.page, nativeFaucet);
+    const evmBefore = await readArbitrumHolding(publicClient, arbUsdc, evmAccount.address);
+    const midenFeeBudget = BigInt(baseFee) * MIDEN_TX_FEE_MULTIPLE * MIDEN_TX_COUNT;
+    const evmGasFloor = evmBefore.gasReserveWei * 5n;
+    if (evmBefore.nativeBalanceWei < evmGasFloor) {
+      throw new Error(`Arbitrum ETH ${evmBefore.nativeBalanceWei} is below gas floor ${evmGasFloor}`);
+    }
+
+    const readOnly = epochReadOnlyProvider(allocatorUrl, ARBITRUM_CHAIN_ID, evmAccount.address);
+    const forwardProvider = epochReadOnlyProvider(
+      allocatorUrl,
+      readOnly.sdk.MIDEN_VIRTUAL_CHAIN_ID,
+      evmAccount.address
+    );
+    const [currentBlock, collateral] = await Promise.all([
+      readMainnetMidenBlock(getEnvironmentConfig().rpcUrl),
+      readOnly.sdk.getMidenCollateralConfig(forwardProvider.config)
+    ]);
+    const reclaimHeight = currentBlock + collateral.minReclaimBlocks + collateral.recallBufferBlocks;
+    if (!Number.isSafeInteger(reclaimHeight) || reclaimHeight <= 0 || reclaimHeight > 0xffff_ffff) {
+      throw new Error(`Invalid Epoch reclaim height ${reclaimHeight}`);
+    }
+    let principal: bigint | undefined;
+    let forwardMinOut: bigint | undefined;
+    let lastQuoteError: string | undefined;
+    for (const usdMicros of [1_000_000n, 2_000_000n, 5_000_000n]) {
+      const candidate = (usdMicros * 1_000_000n + stablePrice - 1n) / stablePrice;
+      if (midenBefore < candidate + midenFeeBudget) {
+        lastQuoteError = `Guardian USDCX ${midenBefore} below candidate ${candidate} + fee reserve ${midenFeeBudget}`;
+        continue;
       }
-    });
-    let quote: Awaited<ReturnType<typeof readOnly.sdk.getIntentQuote>>;
-    try {
-      quote = await readOnly.sdk.getIntentQuote(forwardProvider.config, {
-        ...task,
-        sponsorAddress: evmAccount.address,
-        isNative: false
+      const task = readOnly.sdk.getTaskData({
+        taskType: readOnly.sdk.TaskType.GetTokenOut,
+        intentData: {
+          isNative: false,
+          depositTokenAddress: ZERO_ADDRESS,
+          tokenInAmount: candidate.toString(),
+          outputTokenAddress: arbUsdc,
+          minTokenOut: '0',
+          destinationChainId: String(ARBITRUM_CHAIN_ID),
+          protocolHashIdentifier: ZERO_HASH,
+          recipient: evmAccount.address
+        },
+        extraDataTypestring: `uint256 midenReclaimHeight,${readOnly.sdk.MIDEN_TO_EVM_EXTRA_TYPESTRING}`,
+        extraData: {
+          midenSourceAccount: guardianHex,
+          midenFaucetId: nativeHex,
+          midenNoteType: 'P2IDE',
+          midenNoteId: '',
+          midenReclaimHeight: String(reclaimHeight)
+        }
       });
-    } catch (error) {
-      lastQuoteError = `Forward quote error for ${candidate}: ${error instanceof Error ? error.message : String(error)}`;
-      continue;
-    }
-    const quotedForwardOut = quote?.success ? parsePositiveInteger(quote.tokenOut) : undefined;
-    if (!quote?.success || quote.tokenIn !== candidate.toString() || quotedForwardOut === undefined) {
-      lastQuoteError = `Forward quote unusable for ${candidate}: success=${String(quote?.success)} tokenOut=${String(quote?.tokenOut ?? '')}`;
-      continue;
-    }
-    const reversePreflightTask = readOnly.sdk.getTaskData({
-      taskType: readOnly.sdk.TaskType.GetTokenOut,
-      intentData: {
-        isNative: false,
-        depositTokenAddress: arbUsdc,
-        tokenInAmount: quotedForwardOut.toString(),
-        outputTokenAddress: ZERO_ADDRESS,
-        minTokenOut: '0',
-        destinationChainId: String(readOnly.sdk.MIDEN_VIRTUAL_CHAIN_ID),
-        protocolHashIdentifier: ZERO_HASH,
-        recipient: evmAccount.address
-      },
-      extraDataTypestring: readOnly.sdk.EVM_TO_MIDEN_EXTRA_TYPESTRING,
-      extraData: { midenRecipientAccount: guardianHex, midenFaucetId: nativeHex }
-    });
-    let reversePreflight: Awaited<ReturnType<typeof readOnly.sdk.getIntentQuote>>;
-    try {
-      reversePreflight = await readOnly.sdk.getIntentQuote(readOnly.config, {
-        ...reversePreflightTask,
-        sponsorAddress: evmAccount.address,
-        isNative: false
+      let quote: Awaited<ReturnType<typeof readOnly.sdk.getIntentQuote>>;
+      try {
+        quote = await readOnly.sdk.getIntentQuote(forwardProvider.config, {
+          ...task,
+          sponsorAddress: evmAccount.address,
+          isNative: false
+        });
+      } catch (error) {
+        lastQuoteError = `Forward quote error for ${candidate}: ${error instanceof Error ? error.message : String(error)}`;
+        continue;
+      }
+      const quotedForwardOut = quote?.success ? parsePositiveInteger(quote.tokenOut) : undefined;
+      if (!quote?.success || quote.tokenIn !== candidate.toString() || quotedForwardOut === undefined) {
+        lastQuoteError = `Forward quote unusable for ${candidate}: success=${String(quote?.success)} tokenOut=${String(quote?.tokenOut ?? '')}`;
+        continue;
+      }
+      const reversePreflightTask = readOnly.sdk.getTaskData({
+        taskType: readOnly.sdk.TaskType.GetTokenOut,
+        intentData: {
+          isNative: false,
+          depositTokenAddress: arbUsdc,
+          tokenInAmount: quotedForwardOut.toString(),
+          outputTokenAddress: ZERO_ADDRESS,
+          minTokenOut: '0',
+          destinationChainId: String(readOnly.sdk.MIDEN_VIRTUAL_CHAIN_ID),
+          protocolHashIdentifier: ZERO_HASH,
+          recipient: evmAccount.address
+        },
+        extraDataTypestring: readOnly.sdk.EVM_TO_MIDEN_EXTRA_TYPESTRING,
+        extraData: { midenRecipientAccount: guardianHex, midenFaucetId: nativeHex }
       });
-    } catch (error) {
-      lastQuoteError = `Reverse quote error for ${quotedForwardOut}: ${error instanceof Error ? error.message : String(error)}`;
-      continue;
+      let reversePreflight: Awaited<ReturnType<typeof readOnly.sdk.getIntentQuote>>;
+      try {
+        reversePreflight = await readOnly.sdk.getIntentQuote(readOnly.config, {
+          ...reversePreflightTask,
+          sponsorAddress: evmAccount.address,
+          isNative: false
+        });
+      } catch (error) {
+        lastQuoteError = `Reverse quote error for ${quotedForwardOut}: ${error instanceof Error ? error.message : String(error)}`;
+        continue;
+      }
+      const quotedReverseOut = reversePreflight?.success ? parsePositiveInteger(reversePreflight.tokenOut) : undefined;
+      if (
+        !reversePreflight?.success ||
+        quotedReverseOut === undefined ||
+        parsePositiveInteger(reversePreflight.tokenIn) !== quotedForwardOut
+      ) {
+        lastQuoteError = `Reverse quote unusable for ${quotedForwardOut}: success=${String(reversePreflight?.success)} tokenIn=${String(reversePreflight?.tokenIn ?? '')} tokenOut=${String(reversePreflight?.tokenOut ?? '')}`;
+        continue;
+      }
+      const candidateUsd = tokenValueUsdMicro(candidate, 6, stablePrice, true);
+      const reverseOutUsd = tokenValueUsdMicro(quotedReverseOut, 6, stablePrice, false);
+      const worstCaseLoss =
+        (candidateUsd > reverseOutUsd ? candidateUsd - reverseOutUsd : 0n) +
+        tokenValueUsdMicro(midenFeeBudget, 6, stablePrice, true) +
+        tokenValueUsdMicro(evmGasFloor, 18, ethPrice, true);
+      if (worstCaseLoss <= MAINNET_LOOP_LOSS_CAP) {
+        principal = candidate;
+        forwardMinOut = quotedForwardOut;
+        break;
+      }
+      lastQuoteError = `Combined worst-case loss $${formatUnits(worstCaseLoss, 6)} exceeds cap for ${candidate}`;
     }
-    const quotedReverseOut = reversePreflight?.success ? parsePositiveInteger(reversePreflight.tokenOut) : undefined;
-    if (!reversePreflight?.success || quotedReverseOut === undefined) {
-      lastQuoteError = `Reverse quote unusable for ${quotedForwardOut}: success=${String(reversePreflight?.success)} tokenOut=${String(reversePreflight?.tokenOut ?? '')}`;
-      continue;
+    if (!principal || !forwardMinOut) {
+      throw new Error(
+        `No funded Epoch USDCX <-> Arbitrum USDC quote fits $${formatUnits(MAINNET_LOOP_LOSS_CAP, 6)} cap` +
+          (lastQuoteError ? ` (${lastQuoteError})` : '')
+      );
     }
-    const candidateUsd = tokenValueUsdMicro(candidate, 6, stablePrice, true);
-    const reverseOutUsd = tokenValueUsdMicro(quotedReverseOut, 6, stablePrice, false);
-    const worstCaseLoss =
-      (candidateUsd > reverseOutUsd ? candidateUsd - reverseOutUsd : 0n) +
+
+    // Route.tsx replaces bridge-route-fast with Circle USDCx on #/send for Arbitrum; navigate to the explicit Epoch review URL.
+    const forwardTiming = nightlyDuration();
+    const beforeRows = new Set(
+      (await readTransactionRows(walletB.page)).filter(row => row.type === 'bridged-send').map(row => row.id)
+    );
+    const reviewParams = new URLSearchParams({
+      amount: formatUnits(principal, 6),
+      to: evmAccount.address,
+      tokenId: nativeFaucet,
+      network: 'arbitrum',
+      route: 'epoch'
+    });
+    const allocatorOrigin = new URL(allocatorUrl).origin;
+    const walletQuotePromise = walletB.page.waitForResponse(
+      response =>
+        response.url().startsWith(allocatorOrigin) &&
+        response.url().toLowerCase().includes('/checkifdepositneeded') &&
+        response.ok(),
+      { timeout: 120_000 }
+    );
+    void walletQuotePromise.catch(() => {});
+    await walletB.page.goto(`chrome-extension://${walletB.extensionId}/fullpage.html#/send/review?${reviewParams}`);
+    expect(reviewQueryParam(walletB.page.url(), 'network')).toBe('arbitrum');
+    expect(reviewQueryParam(walletB.page.url(), 'route')).toBe('epoch');
+    await waitForReviewSubmitEnabled(walletB.page, 120_000);
+    // Compare exact 6-decimal allocator quote output rather than the 2dp rounded-down UI display string.
+    const walletQuoteBody = await walletQuotePromise
+      .then(response => response.json() as Promise<Record<string, unknown>>)
+      .catch(() => undefined);
+    const exactReviewedOut = parsePositiveInteger(
+      walletQuoteBody?.tokenOut !== undefined ? String(walletQuoteBody.tokenOut) : undefined
+    );
+    if (exactReviewedOut !== undefined && exactReviewedOut < forwardMinOut) {
+      throw new Error(
+        `Epoch wallet review quote ${exactReviewedOut} fell below capped preflight quote ${forwardMinOut}`
+      );
+    }
+    const reviewedForwardFloor = exactReviewedOut ?? forwardMinOut;
+    await observedStage(
+      observeForward,
+      { key: 'submission', origin: 'wallet_ui', errorCode: 'submission_failed' },
+      async () => {
+        await walletB.page.getByTestId('send-review-submit').click({ timeout: 30_000 });
+        await walletB.page.waitForURL(/generating-transaction/, { timeout: 180_000 });
+      }
+    );
+    observeForward({ outcome: 'executed', offered: nightlyAmount({ symbol: 'USDCx', decimals: 6 }, principal) });
+
+    let forwardRowId: string | undefined;
+    await expect
+      .poll(
+        async () => {
+          const fresh = (await readTransactionRows(walletB.page)).filter(
+            row => row.type === 'bridged-send' && !beforeRows.has(row.id)
+          );
+          if (fresh.length > 1) throw new Error(`Ambiguous Epoch bridged-send rows (${fresh.length})`);
+          forwardRowId = fresh[0]?.id;
+          return forwardRowId ?? '';
+        },
+        { timeout: 120_000, message: 'Epoch forward bridged-send row did not appear' }
+      )
+      .not.toBe('');
+
+    const completedForward = await waitForTransactionRow(
+      walletB.page,
+      forwardRowId!,
+      row =>
+        row?.status === TxStatus.Failed ||
+        row?.extraInputs?.epochStatus === 'failed' ||
+        (row?.status === TxStatus.Completed &&
+          typeof row?.extraInputs?.intentNonce === 'string' &&
+          row.extraInputs.intentNonce.length > 0),
+      { what: 'Epoch forward bridged-send transaction and persisted intentNonce', timeoutMs: 300_000 }
+    );
+    if (completedForward.status === TxStatus.Failed || completedForward.extraInputs?.epochStatus === 'failed') {
+      throw new Error(
+        `Epoch forward failed (status=${completedForward.status}, epochStatus=${String(completedForward.extraInputs?.epochStatus ?? 'none')}, error=${completedForward.error ?? 'none'})`
+      );
+    }
+    const resolvedForwardNonce = String(completedForward.extraInputs?.intentNonce ?? '');
+    if (!resolvedForwardNonce) {
+      throw new Error('Could not determine persisted Epoch forward intentNonce to track Arbitrum delivery');
+    }
+    forwardNonce = resolvedForwardNonce;
+    await walletB.refreshBalancesLanded(90_000);
+    const midenAfterForward = await vaultBalanceByFaucetId(walletB.page, nativeFaucet);
+
+    let localForwardFillHash: Hash | undefined;
+    await observedStage(
+      observeForward,
+      { key: 'bridge_finality', origin: 'provider', timeoutMs: SETTLE_TIMEOUT_MS, errorCode: 'bridge_failed' },
+      () =>
+        expect
+          .poll(
+            async () => {
+              const status = await readOnly.sdk.getIntentStatus(
+                forwardProvider.config,
+                evmAccount.address,
+                resolvedForwardNonce
+              );
+              if (!Array.isArray(status)) return '';
+              const leg = status.find(
+                entry =>
+                  entry.chainId === ARBITRUM_CHAIN_ID &&
+                  ['success', 'completed'].includes(entry.status) &&
+                  typeof entry.transactionHash === 'string' &&
+                  isHash(entry.transactionHash)
+              );
+              localForwardFillHash = leg?.transactionHash as Hash | undefined;
+              return localForwardFillHash ?? '';
+            },
+            { timeout: SETTLE_TIMEOUT_MS, intervals: [5_000, 10_000, 15_000] }
+          )
+          .not.toBe('')
+    );
+    forwardFillHash = localForwardFillHash;
+
+    const forwardReceipt = await publicClient.waitForTransactionReceipt({ hash: forwardFillHash!, timeout: 180_000 });
+    const receivedUsdc = extractForwardErc20Received(forwardReceipt, forwardFillHash!, arbUsdc, evmAccount.address);
+    expect(receivedUsdc, 'Epoch Arbitrum USDC received below reviewed minimum').toBeGreaterThanOrEqual(
+      reviewedForwardFloor
+    );
+    observeForward(
+      { outcome: 'usable_receipt', received: nightlyAmount({ symbol: 'USDC', decimals: 6 }, receivedUsdc) },
+      { key: 'usable_receipt', origin: 'wallet_assertion', status: 'passed', ...forwardTiming() }
+    );
+
+    // Reverse leg: external Arbitrum -> Miden counterparty execution via EpochIntentSDK + viem directly.
+    const reverseTiming = nightlyDuration();
+    const sdkMod = loadCounterpartySdk();
+    const sdk = new sdkMod.EpochIntentSDK({ apiBaseUrl: allocatorUrl, walletClient });
+    const baseReverseTask = (minTokenOut: string) =>
+      sdk.getTaskData({
+        taskType: sdkMod.TaskType.GetTokenOut,
+        intentData: {
+          isNative: false,
+          depositTokenAddress: arbUsdc,
+          tokenInAmount: receivedUsdc.toString(),
+          outputTokenAddress: ZERO_ADDRESS,
+          minTokenOut,
+          destinationChainId: String(sdkMod.MIDEN_VIRTUAL_CHAIN_ID),
+          protocolHashIdentifier: ZERO_HASH,
+          recipient: evmAccount.address
+        },
+        extraDataTypestring: sdkMod.EVM_TO_MIDEN_EXTRA_TYPESTRING,
+        extraData: { midenRecipientAccount: guardianHex, midenFaucetId: nativeHex }
+      });
+    const discoveryTask = await baseReverseTask('0');
+    const discoveryQuote = await sdk.getIntentQuote({
+      sponsorAddress: evmAccount.address,
+      taskTypeString: discoveryTask.taskTypeString,
+      intentData: discoveryTask.intentData,
+      isNative: false
+    });
+    if (!discoveryQuote.success || !discoveryQuote.tokenOut || BigInt(discoveryQuote.tokenOut) <= 0n) {
+      throw new Error(`Epoch reverse discovery quote failed for ${receivedUsdc} Arbitrum USDC`);
+    }
+    const reverseMinOut = BigInt(discoveryQuote.tokenOut);
+    const reverseTask = await baseReverseTask(discoveryQuote.tokenOut);
+    const reverseQuote = await sdk.getIntentQuote({
+      sponsorAddress: evmAccount.address,
+      taskTypeString: reverseTask.taskTypeString,
+      intentData: reverseTask.intentData,
+      isNative: false
+    });
+    if (
+      !reverseQuote.success ||
+      BigInt(reverseQuote.tokenIn ?? '0') !== receivedUsdc ||
+      BigInt(reverseQuote.tokenOut ?? '0') < reverseMinOut
+    ) {
+      throw new Error('Epoch reverse quote failed, drifted from received Arbitrum USDC, or fell below reverse minimum');
+    }
+    const reversePrincipalUsd = tokenValueUsdMicro(principal, 6, stablePrice, true);
+    const reverseDiscoveredUsd = tokenValueUsdMicro(reverseMinOut, 6, stablePrice, false);
+    const reverseWorstCaseLoss =
+      (reversePrincipalUsd > reverseDiscoveredUsd ? reversePrincipalUsd - reverseDiscoveredUsd : 0n) +
       tokenValueUsdMicro(midenFeeBudget, 6, stablePrice, true) +
       tokenValueUsdMicro(evmGasFloor, 18, ethPrice, true);
-    if (worstCaseLoss <= MAINNET_LOOP_LOSS_CAP) {
-      principal = candidate;
-      forwardMinOut = quotedForwardOut;
-      break;
+    if (reverseWorstCaseLoss > MAINNET_LOOP_LOSS_CAP) {
+      throw new Error(
+        `Epoch round-trip worst-case loss $${formatUnits(reverseWorstCaseLoss, 6)} exceeds $${formatUnits(MAINNET_LOOP_LOSS_CAP, 6)}`
+      );
     }
-    lastQuoteError = `Combined worst-case loss $${formatUnits(worstCaseLoss, 6)} exceeds cap for ${candidate}`;
-  }
-  if (!principal || !forwardMinOut) {
-    throw new Error(
-      `No funded Epoch USDCX <-> Arbitrum USDC quote fits $${formatUnits(MAINNET_LOOP_LOSS_CAP, 6)} cap` +
-        (lastQuoteError ? ` (${lastQuoteError})` : '')
-    );
-  }
 
-  // Route.tsx replaces bridge-route-fast with Circle USDCx on #/send for Arbitrum; navigate to the explicit Epoch review URL.
-  const forwardTiming = nightlyDuration();
-  const beforeRows = new Set(
-    (await readTransactionRows(walletB.page)).filter(row => row.type === 'bridged-send').map(row => row.id)
-  );
-  const reviewParams = new URLSearchParams({
-    amount: formatUnits(principal, 6),
-    to: evmAccount.address,
-    tokenId: nativeFaucet,
-    network: 'arbitrum',
-    route: 'epoch'
-  });
-  await walletB.page.goto(`chrome-extension://${walletB.extensionId}/fullpage.html#/send/review?${reviewParams}`);
-  expect(reviewQueryParam(walletB.page.url(), 'network')).toBe('arbitrum');
-  expect(reviewQueryParam(walletB.page.url(), 'route')).toBe('epoch');
-  await waitForReviewSubmitEnabled(walletB.page, 120_000);
-  const reviewedReceiveText = await walletB.page
-    .getByTestId('review-row-you-receive')
-    .locator('[data-slot="value"]')
-    .innerText();
-  const reviewedForwardFloor = parseDisplayedUsdc(reviewedReceiveText);
-  if (reviewedForwardFloor === undefined) {
-    throw new Error(`Epoch forward reviewed minimum output is unparseable (ui=${reviewedReceiveText})`);
-  }
-  if (reviewedForwardFloor < forwardMinOut) {
-    throw new Error(
-      `Epoch wallet review output ${reviewedForwardFloor} fell below capped preflight quote ${forwardMinOut}`
+    const solveResult = await observedStage(
+      observeReverse,
+      { key: 'submission', origin: 'sdk_read', errorCode: 'submission_failed' },
+      () =>
+        sdk.solveIntent({
+          isNative: false,
+          sponsorAddress: evmAccount.address,
+          taskTypeString: reverseTask.taskTypeString,
+          intentData: reverseTask.intentData,
+          quoteResult: reverseQuote,
+          collateralType: sdkMod.CollateralType.EVM
+        })
     );
-  }
-  await observedStage(
-    observeForward,
-    { key: 'submission', origin: 'wallet_ui', errorCode: 'submission_failed' },
-    async () => {
-      await walletB.page.getByTestId('send-review-submit').click({ timeout: 30_000 });
-      await walletB.page.waitForURL(/generating-transaction/, { timeout: 180_000 });
+    reverseNonce = String(
+      solveResult?.nonce ??
+        solveResult?.submittedIntentData?.nonce ??
+        solveResult?.intentRequestData?.compact?.nonce ??
+        ''
+    );
+    if (!/^\d+$/.test(reverseNonce)) {
+      throw new Error('Epoch reverse solveIntent did not return an intent nonce');
     }
-  );
-  observeForward({ outcome: 'executed', offered: nightlyAmount({ symbol: 'USDCx', decimals: 6 }, principal) });
+    observeReverse({ outcome: 'executed', offered: nightlyAmount({ symbol: 'USDC', decimals: 6 }, receivedUsdc) });
 
-  let forwardRowId: string | undefined;
-  await expect
-    .poll(
+    let localReturnNoteId: string | undefined;
+    await observedStage(
+      observeReverse,
+      { key: 'bridge_finality', origin: 'provider', timeoutMs: SETTLE_TIMEOUT_MS, errorCode: 'bridge_failed' },
+      () =>
+        expect
+          .poll(
+            async () => {
+              const status = await sdk.getIntentStatus(evmAccount.address, reverseNonce!);
+              if (!Array.isArray(status)) return '';
+              const leg = status.find(
+                entry =>
+                  entry.chainId === sdkMod.MIDEN_VIRTUAL_CHAIN_ID &&
+                  ['success', 'completed'].includes(entry.status) &&
+                  typeof Reflect.get(entry, 'midenNoteId') === 'string'
+              );
+              localReturnNoteId = leg ? String(Reflect.get(leg, 'midenNoteId')) : undefined;
+              return localReturnNoteId ?? '';
+            },
+            { timeout: SETTLE_TIMEOUT_MS, intervals: [5_000, 10_000, 15_000] }
+          )
+          .not.toBe('')
+    );
+    returnNoteId = localReturnNoteId;
+
+    // Wait for the returned USDCX note to arrive on Miden, then claim it through the real wallet Claim UI.
+    const normalizedReturnNoteId = returnNoteId!.toLowerCase();
+    const claimFeeBudget = BigInt(baseFee) * MIDEN_TX_FEE_MULTIPLE;
+    const expectedReverseDelta = reverseMinOut > claimFeeBudget ? reverseMinOut - claimFeeBudget : 1n;
+    const minExpectedAfter = midenAfterForward + expectedReverseDelta;
+    await observedStage(
+      observeReverse,
+      { key: 'claim', origin: 'wallet_ui', timeoutMs: CLAIM_TIMEOUT_MS, errorCode: 'claim_unconfirmed' },
       async () => {
-        const fresh = (await readTransactionRows(walletB.page)).filter(
-          row => row.type === 'bridged-send' && !beforeRows.has(row.id)
-        );
-        if (fresh.length > 1) throw new Error(`Ambiguous Epoch bridged-send rows (${fresh.length})`);
-        forwardRowId = fresh[0]?.id;
-        return forwardRowId ?? '';
-      },
-      { timeout: 120_000, message: 'Epoch forward bridged-send row did not appear' }
-    )
-    .not.toBe('');
-
-  const completedForward = await waitForTransactionRow(
-    walletB.page,
-    forwardRowId!,
-    row =>
-      row?.status === TxStatus.Failed ||
-      row?.extraInputs?.epochStatus === 'failed' ||
-      (row?.status === TxStatus.Completed &&
-        typeof row?.extraInputs?.intentNonce === 'string' &&
-        row.extraInputs.intentNonce.length > 0),
-    { what: 'Epoch forward bridged-send transaction and persisted intentNonce', timeoutMs: 300_000 }
-  );
-  if (completedForward.status === TxStatus.Failed || completedForward.extraInputs?.epochStatus === 'failed') {
-    throw new Error(
-      `Epoch forward failed (status=${completedForward.status}, epochStatus=${String(completedForward.extraInputs?.epochStatus ?? 'none')}, error=${completedForward.error ?? 'none'})`
-    );
-  }
-  const forwardNonce = String(completedForward.extraInputs?.intentNonce ?? '');
-  if (!forwardNonce) {
-    throw new Error('Could not determine persisted Epoch forward intentNonce to track Arbitrum delivery');
-  }
-  await walletB.refreshBalancesLanded(90_000);
-  const midenAfterForward = await vaultBalanceByFaucetId(walletB.page, nativeFaucet);
-
-  let forwardFillHash: Hash | undefined;
-  await observedStage(
-    observeForward,
-    { key: 'bridge_finality', origin: 'provider', timeoutMs: SETTLE_TIMEOUT_MS, errorCode: 'bridge_failed' },
-    () =>
-      expect
-        .poll(
-          async () => {
-            const status = await readOnly.sdk.getIntentStatus(forwardProvider.config, evmAccount.address, forwardNonce);
-            if (!Array.isArray(status)) return '';
-            const leg = status.find(
-              entry =>
-                entry.chainId === ARBITRUM_CHAIN_ID &&
-                ['success', 'completed'].includes(entry.status) &&
-                typeof entry.transactionHash === 'string' &&
-                isHash(entry.transactionHash)
-            );
-            forwardFillHash = leg?.transactionHash as Hash | undefined;
-            return forwardFillHash ?? '';
-          },
-          { timeout: SETTLE_TIMEOUT_MS, intervals: [5_000, 10_000, 15_000] }
-        )
-        .not.toBe('')
-  );
-
-  const forwardReceipt = await publicClient.waitForTransactionReceipt({ hash: forwardFillHash!, timeout: 180_000 });
-  const receivedUsdc = extractForwardErc20Received(forwardReceipt, forwardFillHash!, arbUsdc, evmAccount.address);
-  expect(receivedUsdc, 'Epoch Arbitrum USDC received below reviewed minimum').toBeGreaterThanOrEqual(
-    reviewedForwardFloor
-  );
-  observeForward(
-    { outcome: 'usable_receipt', received: nightlyAmount({ symbol: 'USDC', decimals: 6 }, receivedUsdc) },
-    { key: 'usable_receipt', origin: 'wallet_assertion', status: 'passed', ...forwardTiming() }
-  );
-
-  // Reverse leg: external Arbitrum -> Miden counterparty execution via EpochIntentSDK + viem directly.
-  const reverseTiming = nightlyDuration();
-  const sdkMod = loadCounterpartySdk();
-  const sdk = new sdkMod.EpochIntentSDK({ apiBaseUrl: allocatorUrl, walletClient });
-  const baseReverseTask = (minTokenOut: string) =>
-    sdk.getTaskData({
-      taskType: sdkMod.TaskType.GetTokenOut,
-      intentData: {
-        isNative: false,
-        depositTokenAddress: arbUsdc,
-        tokenInAmount: receivedUsdc.toString(),
-        outputTokenAddress: ZERO_ADDRESS,
-        minTokenOut,
-        destinationChainId: String(sdkMod.MIDEN_VIRTUAL_CHAIN_ID),
-        protocolHashIdentifier: ZERO_HASH,
-        recipient: evmAccount.address
-      },
-      extraDataTypestring: sdkMod.EVM_TO_MIDEN_EXTRA_TYPESTRING,
-      extraData: { midenRecipientAccount: guardianHex, midenFaucetId: nativeHex }
-    });
-  const discoveryTask = await baseReverseTask('0');
-  const discoveryQuote = await sdk.getIntentQuote({
-    sponsorAddress: evmAccount.address,
-    taskTypeString: discoveryTask.taskTypeString,
-    intentData: discoveryTask.intentData,
-    isNative: false
-  });
-  if (!discoveryQuote.success || !discoveryQuote.tokenOut || BigInt(discoveryQuote.tokenOut) <= 0n) {
-    throw new Error(`Epoch reverse discovery quote failed for ${receivedUsdc} Arbitrum USDC`);
-  }
-  const reverseMinOut = BigInt(discoveryQuote.tokenOut);
-  const reverseTask = await baseReverseTask(discoveryQuote.tokenOut);
-  const reverseQuote = await sdk.getIntentQuote({
-    sponsorAddress: evmAccount.address,
-    taskTypeString: reverseTask.taskTypeString,
-    intentData: reverseTask.intentData,
-    isNative: false
-  });
-  if (
-    !reverseQuote.success ||
-    BigInt(reverseQuote.tokenIn ?? '0') !== receivedUsdc ||
-    BigInt(reverseQuote.tokenOut ?? '0') < reverseMinOut
-  ) {
-    throw new Error('Epoch reverse quote failed, drifted from received Arbitrum USDC, or fell below reverse minimum');
-  }
-  const reversePrincipalUsd = tokenValueUsdMicro(principal, 6, stablePrice, true);
-  const reverseDiscoveredUsd = tokenValueUsdMicro(reverseMinOut, 6, stablePrice, false);
-  const reverseWorstCaseLoss =
-    (reversePrincipalUsd > reverseDiscoveredUsd ? reversePrincipalUsd - reverseDiscoveredUsd : 0n) +
-    tokenValueUsdMicro(midenFeeBudget, 6, stablePrice, true) +
-    tokenValueUsdMicro(evmGasFloor, 18, ethPrice, true);
-  if (reverseWorstCaseLoss > MAINNET_LOOP_LOSS_CAP) {
-    throw new Error(
-      `Epoch round-trip worst-case loss $${formatUnits(reverseWorstCaseLoss, 6)} exceeds $${formatUnits(MAINNET_LOOP_LOSS_CAP, 6)}`
-    );
-  }
-
-  const solveResult = await observedStage(
-    observeReverse,
-    { key: 'submission', origin: 'sdk_read', errorCode: 'submission_failed' },
-    () =>
-      sdk.solveIntent({
-        isNative: false,
-        sponsorAddress: evmAccount.address,
-        taskTypeString: reverseTask.taskTypeString,
-        intentData: reverseTask.intentData,
-        quoteResult: reverseQuote,
-        collateralType: sdkMod.CollateralType.EVM
-      })
-  );
-  const reverseNonce = String(
-    solveResult?.nonce ??
-      solveResult?.submittedIntentData?.nonce ??
-      solveResult?.intentRequestData?.compact?.nonce ??
-      ''
-  );
-  if (!/^\d+$/.test(reverseNonce)) {
-    throw new Error('Epoch reverse solveIntent did not return an intent nonce');
-  }
-  observeReverse({ outcome: 'executed', offered: nightlyAmount({ symbol: 'USDC', decimals: 6 }, receivedUsdc) });
-
-  let returnNoteId: string | undefined;
-  await observedStage(
-    observeReverse,
-    { key: 'bridge_finality', origin: 'provider', timeoutMs: SETTLE_TIMEOUT_MS, errorCode: 'bridge_failed' },
-    () =>
-      expect
-        .poll(
-          async () => {
-            const status = await sdk.getIntentStatus(evmAccount.address, reverseNonce);
-            if (!Array.isArray(status)) return '';
-            const leg = status.find(
-              entry =>
-                entry.chainId === sdkMod.MIDEN_VIRTUAL_CHAIN_ID &&
-                ['success', 'completed'].includes(entry.status) &&
-                typeof Reflect.get(entry, 'midenNoteId') === 'string'
-            );
-            returnNoteId = leg ? String(Reflect.get(leg, 'midenNoteId')) : undefined;
-            return returnNoteId ?? '';
-          },
-          { timeout: SETTLE_TIMEOUT_MS, intervals: [5_000, 10_000, 15_000] }
-        )
-        .not.toBe('')
-  );
-
-  // Wait for the returned USDCX note to arrive on Miden, then claim it through the real wallet Claim UI.
-  const normalizedReturnNoteId = returnNoteId!.toLowerCase();
-  const claimFeeBudget = BigInt(baseFee) * MIDEN_TX_FEE_MULTIPLE;
-  const expectedReverseDelta = reverseMinOut > claimFeeBudget ? reverseMinOut - claimFeeBudget : 1n;
-  const minExpectedAfter = midenAfterForward + expectedReverseDelta;
-  await observedStage(
-    observeReverse,
-    { key: 'claim', origin: 'wallet_ui', timeoutMs: CLAIM_TIMEOUT_MS, errorCode: 'claim_unconfirmed' },
-    async () => {
-      const readPendingState = () =>
-        walletB.page.evaluate(async id => {
-          const storage = await new Promise<{ miden_sync_data?: { notes?: Array<{ id?: string }> } }>(resolve => {
-            chrome.storage.local.get(['miden_sync_data'], items => resolve(items));
+        const readPendingState = () =>
+          walletB.page.evaluate(async id => {
+            const storage = await new Promise<{ miden_sync_data?: { notes?: Array<{ id?: string }> } }>(resolve => {
+              chrome.storage.local.get(['miden_sync_data'], items => resolve(items));
+            });
+            const notes = storage?.miden_sync_data?.notes ?? [];
+            return {
+              hasPending: notes.length > 0,
+              hasReturn: notes.some(note => String(note.id ?? '').toLowerCase() === id)
+            };
+          }, normalizedReturnNoteId);
+        const hasCompletedConsume = async () =>
+          (await readTransactionRows(walletB.page)).some(row => {
+            if (row.type !== 'consume' || row.status !== TxStatus.Completed) return false;
+            const ids = [...(row.noteIds ?? []), ...(row.noteId ? [row.noteId] : [])];
+            return ids.some(id => id.toLowerCase() === normalizedReturnNoteId);
           });
-          const notes = storage?.miden_sync_data?.notes ?? [];
-          return {
-            hasPending: notes.length > 0,
-            hasReturn: notes.some(note => String(note.id ?? '').toLowerCase() === id)
-          };
-        }, normalizedReturnNoteId);
-      const hasCompletedConsume = async () =>
-        (await readTransactionRows(walletB.page)).some(row => {
-          if (row.type !== 'consume' || row.status !== TxStatus.Completed) return false;
-          const ids = [...(row.noteIds ?? []), ...(row.noteId ? [row.noteId] : [])];
-          return ids.some(id => id.toLowerCase() === normalizedReturnNoteId);
-        });
-      const claimDeadline = Date.now() + CLAIM_TIMEOUT_MS;
-      let sawReturn = false;
-      await expect
-        .poll(
-          async () => {
-            await walletB.triggerSync(true);
-            const beforeClaim = await readPendingState();
-            if (beforeClaim.hasReturn) sawReturn = true;
-            const remainingMs = claimDeadline - Date.now();
-            if (remainingMs > 0 && beforeClaim.hasPending) {
-              await walletB.claimAllNotes(Math.min(remainingMs, MAX_CLAIM_CALL_MS));
+        const claimDeadline = Date.now() + CLAIM_TIMEOUT_MS;
+        let sawReturn = false;
+        await expect
+          .poll(
+            async () => {
+              await walletB.recoverGuardianFromHotKey(keyPair);
+              await walletB.triggerSync(true);
+              const beforeClaim = await readPendingState();
+              if (beforeClaim.hasReturn) sawReturn = true;
+              const remainingMs = claimDeadline - Date.now();
+              if (remainingMs > 0 && beforeClaim.hasReturn) {
+                await walletB
+                  .claimAllNotes(Math.min(Math.max(1, Math.floor(remainingMs / 2)), MAX_CLAIM_CALL_MS))
+                  .catch(() => {});
+              }
+              await walletB.refreshBalancesLanded(90_000);
+              const afterClaim = await readPendingState();
+              if (afterClaim.hasReturn) sawReturn = true;
+              const consumed = sawReturn || (await hasCompletedConsume());
+              const balance = await vaultBalanceByFaucetId(walletB.page, nativeFaucet);
+              return consumed && !afterClaim.hasReturn && balance >= minExpectedAfter;
+            },
+            {
+              timeout: CLAIM_TIMEOUT_MS,
+              intervals: [10_000],
+              message: `Epoch return note ${returnNoteId} did not settle into Guardian vault within ${CLAIM_TIMEOUT_MS}ms`
             }
-            await walletB.refreshBalancesLanded(90_000);
-            const afterClaim = await readPendingState();
-            if (afterClaim.hasReturn) sawReturn = true;
-            const consumed = sawReturn || (await hasCompletedConsume());
-            const balance = await vaultBalanceByFaucetId(walletB.page, nativeFaucet);
-            return consumed && !afterClaim.hasReturn && balance >= minExpectedAfter;
-          },
-          {
-            timeout: CLAIM_TIMEOUT_MS,
-            intervals: [10_000],
-            message: `Epoch return note ${returnNoteId} did not settle into Guardian vault within ${CLAIM_TIMEOUT_MS}ms`
-          }
-        )
-        .toBe(true);
-    }
-  );
+          )
+          .toBe(true);
+      }
+    );
 
-  await walletB.refreshBalancesLanded(90_000);
-  const midenAfter = await vaultBalanceByFaucetId(walletB.page, nativeFaucet);
-  const observedReverseReceived = midenAfter > midenAfterForward ? midenAfter - midenAfterForward : 0n;
-  expect(observedReverseReceived, 'Epoch reverse USDCX received below expected floor').toBeGreaterThanOrEqual(
-    expectedReverseDelta
-  );
-  const evmAfter = await readArbitrumHolding(publicClient, arbUsdc, evmAccount.address);
-  const lossUsdMicros = realizedMainnetLoopLoss([
-    { identity: `miden:${nativeHex}`, decimals: 6, usdMicros: stablePrice, before: midenBefore, after: midenAfter },
-    {
-      identity: `evm:${ARBITRUM_CHAIN_ID}:${arbUsdc.toLowerCase()}`,
-      decimals: 6,
-      usdMicros: stablePrice,
-      before: evmBefore.balanceBaseUnits,
-      after: evmAfter.balanceBaseUnits
-    },
-    {
-      identity: `evm:${ARBITRUM_CHAIN_ID}:native`,
-      decimals: 18,
-      usdMicros: ethPrice,
-      before: evmBefore.nativeBalanceWei,
-      after: evmAfter.nativeBalanceWei
-    }
-  ]);
-  expect(
-    lossUsdMicros,
-    `Epoch round-trip loss $${formatUnits(lossUsdMicros, 6)} exceeded $${formatUnits(MAINNET_LOOP_LOSS_CAP, 6)}`
-  ).toBeLessThanOrEqual(MAINNET_LOOP_LOSS_CAP);
+    await walletB.refreshBalancesLanded(90_000);
+    const midenAfter = await vaultBalanceByFaucetId(walletB.page, nativeFaucet);
+    const observedReverseReceived = midenAfter > midenAfterForward ? midenAfter - midenAfterForward : 0n;
+    expect(observedReverseReceived, 'Epoch reverse USDCX received below expected floor').toBeGreaterThanOrEqual(
+      expectedReverseDelta
+    );
+    const evmAfter = await readArbitrumHolding(publicClient, arbUsdc, evmAccount.address);
+    const lossUsdMicros = realizedMainnetLoopLoss([
+      { identity: `miden:${nativeHex}`, decimals: 6, usdMicros: stablePrice, before: midenBefore, after: midenAfter },
+      {
+        identity: `evm:${ARBITRUM_CHAIN_ID}:${arbUsdc.toLowerCase()}`,
+        decimals: 6,
+        usdMicros: stablePrice,
+        before: evmBefore.balanceBaseUnits,
+        after: evmAfter.balanceBaseUnits
+      },
+      {
+        identity: `evm:${ARBITRUM_CHAIN_ID}:native`,
+        decimals: 18,
+        usdMicros: ethPrice,
+        before: evmBefore.nativeBalanceWei,
+        after: evmAfter.nativeBalanceWei
+      }
+    ]);
+    expect(
+      lossUsdMicros,
+      `Epoch round-trip loss $${formatUnits(lossUsdMicros, 6)} exceeded $${formatUnits(MAINNET_LOOP_LOSS_CAP, 6)}`
+    ).toBeLessThanOrEqual(MAINNET_LOOP_LOSS_CAP);
 
-  observeReverse(
-    {
-      outcome: 'bridge_completion_asserted',
-      received: nightlyAmount({ symbol: 'USDCx', decimals: 6 }, observedReverseReceived)
-    },
-    { key: 'usable_receipt', origin: 'wallet_assertion', status: 'passed', ...reverseTiming() }
-  );
+    observeReverse(
+      {
+        outcome: 'bridge_completion_asserted',
+        received: nightlyAmount({ symbol: 'USDCx', decimals: 6 }, observedReverseReceived)
+      },
+      { key: 'usable_receipt', origin: 'wallet_assertion', status: 'passed', ...reverseTiming() }
+    );
 
-  writeEpochSummary(
-    {
-      status: 'passed',
-      pair: 'Miden USDCX -> Arbitrum USDC -> Miden USDCX',
-      principal: principal.toString(),
-      forwardNonce,
-      forwardFillHash,
-      receivedUsdc: receivedUsdc.toString(),
-      reverseNonce,
-      returnNoteId,
-      observedReverseReceived: observedReverseReceived.toString(),
-      lossUsdMicros: lossUsdMicros.toString(),
-      lossCapUsdMicros: MAINNET_LOOP_LOSS_CAP.toString()
-    },
-    [
-      '### Mainnet Epoch Intents (USDCX <-> Arbitrum USDC)',
-      '- Status: PASS',
-      `- Principal: ${formatUnits(principal, 6)} USDCX`,
-      `- Forward fill (Arbitrum): ${forwardFillHash} (received ${formatUnits(receivedUsdc, 6)} USDC)`,
-      `- Reverse return note (Miden): ${returnNoteId}`,
-      `- Realized loss: $${formatUnits(lossUsdMicros, 6)} / $${formatUnits(MAINNET_LOOP_LOSS_CAP, 6)} cap`
-    ]
-  );
+    writeEpochSummary(
+      {
+        status: 'passed',
+        pair: 'Miden USDCX -> Arbitrum USDC -> Miden USDCX',
+        principal: principal.toString(),
+        forwardNonce,
+        forwardFillHash,
+        receivedUsdc: receivedUsdc.toString(),
+        reverseNonce,
+        returnNoteId,
+        observedReverseReceived: observedReverseReceived.toString(),
+        lossUsdMicros: lossUsdMicros.toString(),
+        lossCapUsdMicros: MAINNET_LOOP_LOSS_CAP.toString()
+      },
+      [
+        '### Mainnet Epoch Intents (USDCX <-> Arbitrum USDC)',
+        '- Status: PASS',
+        `- Principal: ${formatUnits(principal, 6)} USDCX`,
+        `- Forward fill (Arbitrum): ${forwardFillHash} (received ${formatUnits(receivedUsdc, 6)} USDC)`,
+        `- Reverse return note (Miden): ${returnNoteId}`,
+        `- Realized loss: $${formatUnits(lossUsdMicros, 6)} / $${formatUnits(MAINNET_LOOP_LOSS_CAP, 6)} cap`
+      ]
+    );
+  } catch (error) {
+    const reason = (error instanceof Error ? error.message : String(error)).replace(/\s+/g, ' ').slice(0, 200);
+    writeEpochSummary(
+      {
+        status: 'failed',
+        pair: 'Miden USDCX -> Arbitrum USDC -> Miden USDCX',
+        forwardNonce: forwardNonce ?? null,
+        forwardFillHash: forwardFillHash ?? null,
+        reverseNonce: reverseNonce ?? null,
+        returnNoteId: returnNoteId ?? null,
+        error: reason
+      },
+      [
+        '### Mainnet Epoch Intents (USDCX <-> Arbitrum USDC)',
+        '- Status: FAIL',
+        `- Forward nonce/fill: ${forwardNonce ?? 'none'} / ${forwardFillHash ?? 'none'}`,
+        `- Reverse nonce/note: ${reverseNonce ?? 'none'} / ${returnNoteId ?? 'none'}`,
+        `- Error: ${reason}`
+      ]
+    );
+    throw error;
+  }
 });

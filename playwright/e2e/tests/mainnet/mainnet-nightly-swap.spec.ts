@@ -36,6 +36,8 @@ const PRICE_IDS: Record<string, string> = {
   USDT: 'tether'
 };
 const FILL_TIMEOUT_MS = 10 * 60_000;
+const CLAIM_TIMEOUT_MS = 6 * 60_000;
+const MAX_CLAIM_CALL_MS = 240_000;
 
 test.use({ injectFeeFaucet: false });
 test.describe.configure({ mode: 'serial', retries: 0 });
@@ -158,7 +160,8 @@ async function executeSwapLeg(
   amount: bigint,
   minimum: bigint,
   label: 'forward' | 'reverse',
-  observe: ReturnType<typeof observeNightly>
+  observe: ReturnType<typeof observeNightly>,
+  expectedReceiveFloor: bigint
 ): Promise<{ orderId: string; minimumReceive: bigint }> {
   const beforeIds = new Set(
     (await readTransactionRows(wallet.page)).filter(row => row.type === 'swap').map(row => row.id)
@@ -221,10 +224,35 @@ async function executeSwapLeg(
   );
   await observedStage(
     observe,
-    { key: 'claim', origin: 'wallet_ui', timeoutMs: 600_000, errorCode: 'claim_unconfirmed' },
+    { key: 'claim', origin: 'wallet_ui', timeoutMs: CLAIM_TIMEOUT_MS, errorCode: 'claim_unconfirmed' },
     async () => {
-      await wallet.triggerSync(true);
-      await wallet.claimAllNotes(600_000);
+      const claimDeadline = Date.now() + CLAIM_TIMEOUT_MS;
+      await expect
+        .poll(
+          async () => {
+            await wallet.triggerSync(true);
+            const hasPending = await wallet.page.evaluate(async () => {
+              const storage = await new Promise<{ miden_sync_data?: { notes?: unknown[] } }>(resolve => {
+                chrome.storage.local.get(['miden_sync_data'], items => resolve(items));
+              });
+              return Array.isArray(storage?.miden_sync_data?.notes) && storage.miden_sync_data.notes.length > 0;
+            });
+            const remainingMs = claimDeadline - Date.now();
+            if (hasPending && remainingMs > 0) {
+              await wallet
+                .claimAllNotes(Math.min(Math.max(1, Math.floor(remainingMs / 2)), MAX_CLAIM_CALL_MS))
+                .catch(() => {});
+            }
+            await wallet.refreshBalancesLanded(90_000);
+            return vaultBalanceByFaucetId(wallet.page, requested.faucetId);
+          },
+          {
+            timeout: CLAIM_TIMEOUT_MS,
+            intervals: [10_000],
+            message: `${label} swap payback for order ${orderId} did not settle to ${expectedReceiveFloor}`
+          }
+        )
+        .toBeGreaterThanOrEqual(expectedReceiveFloor);
     }
   );
   return { orderId, minimumReceive: BigInt(prepared.minimumReceive) };
@@ -252,170 +280,196 @@ test('Guardian swaps USDCX to USDT and back through the wallet UI', async ({ wal
     destinationNetwork: 'Miden'
   });
 
-  const { live, usdcxBefore, usdtBefore } = await observedStage(
-    observeForward,
-    { key: 'wallet_session', origin: 'wallet_ui', errorCode: 'test_failed' },
-    async () => {
-      await walletB.recoverGuardianFromHotKey(keyPair);
-      await walletB.triggerSync(true);
-      await walletB.claimAllNotes(600_000);
-      await walletB.refreshBalancesLanded(90_000);
-      const hydrated = await hydrateSolverUsdcxUsdt(walletB);
-      return {
-        live: hydrated,
-        usdcxBefore: await vaultBalanceByFaucetId(walletB.page, hydrated.usdcx.faucetId),
-        usdtBefore: await vaultBalanceByFaucetId(walletB.page, hydrated.usdt.faucetId)
-      };
-    }
-  );
-  const perTx = SWAP_TX_FEE_MULTIPLE * live.baseFee;
-  const roundTripFeeBudget = 6n * perTx;
-  const feeReserve = 2n * roundTripFeeBudget;
-  const searchAmounts = swapSearchAmounts(toSwapHolding({ ...live.usdcx, balance: usdcxBefore.toString() }));
-  if (searchAmounts.length === 0 || usdcxBefore < (searchAmounts[0] ?? 0n) + feeReserve) {
-    throw new Error(`Guardian USDCX balance ${usdcxBefore} is below the swap minimum plus reserve ${feeReserve}`);
-  }
-
-  let selected:
-    | {
-        amount: bigint;
-        forwardMinimum: bigint;
-        reverseMinimum: bigint;
-        worstCaseLossUsdMicros: bigint;
+  let forwardOrderId: string | undefined;
+  let reverseOrderId: string | undefined;
+  try {
+    const { live, usdcxBefore, usdtBefore } = await observedStage(
+      observeForward,
+      { key: 'wallet_session', origin: 'wallet_ui', errorCode: 'test_failed' },
+      async () => {
+        await walletB.recoverGuardianFromHotKey(keyPair);
+        await walletB.triggerSync(true);
+        await walletB.claimAllNotes(MAX_CLAIM_CALL_MS);
+        await walletB.refreshBalancesLanded(90_000);
+        const hydrated = await hydrateSolverUsdcxUsdt(walletB);
+        return {
+          live: hydrated,
+          usdcxBefore: await vaultBalanceByFaucetId(walletB.page, hydrated.usdcx.faucetId),
+          usdtBefore: await vaultBalanceByFaucetId(walletB.page, hydrated.usdt.faucetId)
+        };
       }
-    | undefined;
-  let lastError: unknown;
-  for (const amount of searchAmounts) {
-    if (usdcxBefore < amount + feeReserve) break;
-    try {
-      const forward = await readLiveSwapLeg(live.service, live.usdcx, live.usdt, amount, observeForward);
-      const reverse = await readLiveSwapLeg(
-        live.service,
-        live.usdt,
-        live.usdcx,
-        forward.minimumReceive,
-        observeReverse
-      );
-      const plan = planMainnetSwapLoop({
-        forward,
-        reverse,
-        native: toSwapHolding({ ...live.usdcx, balance: usdcxBefore.toString() }),
-        baseFee: live.baseFee,
-        recoveryTxs: 2n
-      });
-      selected = {
-        amount,
-        forwardMinimum: forward.minimumReceive,
-        reverseMinimum: reverse.minimumReceive,
-        worstCaseLossUsdMicros: plan.worstCaseLossUsdMicros
-      };
-      break;
-    } catch (error) {
-      lastError = error;
-    }
-  }
-  if (!selected) {
-    throw new Error(
-      `No fillable USDCX <-> USDT round-trip quote within $${swapDisplayAmount(SWAP_LOSS_CAP, 6)}: ` +
-        `${lastError instanceof Error ? lastError.message : String(lastError)}`
     );
+    const perTx = SWAP_TX_FEE_MULTIPLE * live.baseFee;
+    const roundTripFeeBudget = 6n * perTx;
+    const feeReserve = 2n * roundTripFeeBudget;
+    const searchAmounts = swapSearchAmounts(toSwapHolding({ ...live.usdcx, balance: usdcxBefore.toString() }));
+    if (searchAmounts.length === 0 || usdcxBefore < (searchAmounts[0] ?? 0n) + feeReserve) {
+      throw new Error(`Guardian USDCX balance ${usdcxBefore} is below the swap minimum plus reserve ${feeReserve}`);
+    }
+
+    let selected:
+      | {
+          amount: bigint;
+          forwardMinimum: bigint;
+          reverseMinimum: bigint;
+          worstCaseLossUsdMicros: bigint;
+        }
+      | undefined;
+    let lastError: unknown;
+    for (const amount of searchAmounts) {
+      if (usdcxBefore < amount + feeReserve) break;
+      try {
+        const forward = await readLiveSwapLeg(live.service, live.usdcx, live.usdt, amount, observeForward);
+        const reverse = await readLiveSwapLeg(
+          live.service,
+          live.usdt,
+          live.usdcx,
+          forward.minimumReceive,
+          observeReverse
+        );
+        const plan = planMainnetSwapLoop({
+          forward,
+          reverse,
+          native: toSwapHolding({ ...live.usdcx, balance: usdcxBefore.toString() }),
+          baseFee: live.baseFee,
+          recoveryTxs: 2n
+        });
+        selected = {
+          amount,
+          forwardMinimum: forward.minimumReceive,
+          reverseMinimum: reverse.minimumReceive,
+          worstCaseLossUsdMicros: plan.worstCaseLossUsdMicros
+        };
+        break;
+      } catch (error) {
+        lastError = error;
+      }
+    }
+    if (!selected) {
+      throw new Error(
+        `No fillable USDCX <-> USDT round-trip quote within $${swapDisplayAmount(SWAP_LOSS_CAP, 6)}: ` +
+          `${lastError instanceof Error ? lastError.message : String(lastError)}`
+      );
+    }
+
+    const forwardTiming = nightlyDuration();
+    const forwardLeg = await executeSwapLeg(
+      walletB,
+      live.service,
+      live.usdcx,
+      live.usdt,
+      selected.amount,
+      selected.forwardMinimum,
+      'forward',
+      observeForward,
+      usdtBefore + selected.forwardMinimum
+    );
+    forwardOrderId = forwardLeg.orderId;
+    await walletB.refreshBalancesLanded(90_000);
+    const usdcxAfterForward = await vaultBalanceByFaucetId(walletB.page, live.usdcx.faucetId);
+    const usdtAfterForward = await vaultBalanceByFaucetId(walletB.page, live.usdt.faucetId);
+    const usdtReceived = usdtAfterForward - usdtBefore;
+    expect(usdtReceived, 'USDT received from forward swap').toBeGreaterThanOrEqual(forwardLeg.minimumReceive);
+    observeForward(
+      { outcome: 'usable_receipt', received: nightlyAmount(live.usdt, usdtReceived) },
+      { key: 'usable_receipt', origin: 'wallet_assertion', status: 'passed', ...forwardTiming() }
+    );
+
+    // Use the exact received delta (capped against an unrelated inbound USDT deposit during the forward leg).
+    const reverseOffer = attributedForwardProceeds(usdtReceived, forwardLeg.minimumReceive);
+    const excessUsdtDeposit = usdtReceived - reverseOffer;
+    const reverseQuote = await readLiveSwapLeg(live.service, live.usdt, live.usdcx, reverseOffer, observeReverse);
+    assertMainnetSwapReverseCap({
+      forwardOffer: { ...toSwapHolding({ ...live.usdcx, balance: usdcxBefore.toString() }), amount: selected.amount },
+      reverseOffer: { ...toSwapHolding({ ...live.usdt, balance: usdtAfterForward.toString() }), amount: reverseOffer },
+      reverseMinimumReceive: reverseQuote.minimumReceive,
+      native: toSwapHolding({ ...live.usdcx, balance: usdcxBefore.toString() }),
+      baseFee: live.baseFee,
+      recoveryTxs: 2n
+    });
+    const reverseTiming = nightlyDuration();
+    const reverseLeg = await executeSwapLeg(
+      walletB,
+      live.service,
+      live.usdt,
+      live.usdcx,
+      reverseOffer,
+      reverseQuote.minimumReceive,
+      'reverse',
+      observeReverse,
+      usdcxAfterForward - 2n * perTx + reverseQuote.minimumReceive
+    );
+    reverseOrderId = reverseLeg.orderId;
+    await walletB.refreshBalancesLanded(90_000);
+    const usdcxAfter = await vaultBalanceByFaucetId(walletB.page, live.usdcx.faucetId);
+    const usdtAfter = await vaultBalanceByFaucetId(walletB.page, live.usdt.faucetId);
+    assertMainnetSwapReverseReceipt({
+      usdcxBefore,
+      usdcxAfterForward,
+      usdcxAfter,
+      principal: selected.amount,
+      roundTripFeeBudget,
+      reverseFeeReserve: 2n * perTx,
+      reverseMinimumReceive: reverseLeg.minimumReceive
+    });
+    const attributedUsdtAfter = attributeSwapUsdtAfter(usdtAfter, excessUsdtDeposit);
+    const observedUsdcxReceived = usdcxAfter > usdcxAfterForward ? usdcxAfter - usdcxAfterForward : 0n;
+    expect(observedUsdcxReceived, 'Reverse swap observed USDCX delta must be positive').toBeGreaterThanOrEqual(1n);
+
+    const lossUsdMicros = realizedSwapLoss([
+      { before: toSwapHolding({ ...live.usdcx, balance: usdcxBefore.toString() }), after: usdcxAfter },
+      { before: toSwapHolding({ ...live.usdt, balance: usdtBefore.toString() }), after: attributedUsdtAfter }
+    ]);
+    expect(
+      lossUsdMicros,
+      `round-trip loss $${swapDisplayAmount(lossUsdMicros, 6)} exceeded $${swapDisplayAmount(SWAP_LOSS_CAP, 6)}`
+    ).toBeLessThanOrEqual(SWAP_LOSS_CAP);
+
+    observeReverse(
+      { outcome: 'full_swap_asserted', received: nightlyAmount(live.usdcx, observedUsdcxReceived) },
+      { key: 'usable_receipt', origin: 'wallet_assertion', status: 'passed', ...reverseTiming() }
+    );
+
+    writeSwapSummary(
+      {
+        status: 'passed',
+        pair: 'USDCX -> USDT -> USDCX',
+        principal: selected.amount.toString(),
+        usdtReceived: usdtReceived.toString(),
+        reverseOffer: reverseOffer.toString(),
+        observedUsdcxReceived: observedUsdcxReceived.toString(),
+        forwardOrderId: forwardLeg.orderId,
+        reverseOrderId: reverseLeg.orderId,
+        lossUsdMicros: lossUsdMicros.toString(),
+        lossCapUsdMicros: SWAP_LOSS_CAP.toString(),
+        pricedAt: live.pricedAt
+      },
+      [
+        '### Mainnet solver swap (USDCX <-> USDT)',
+        '- Status: PASS',
+        `- Principal: ${swapDisplayAmount(selected.amount, live.usdcx.decimals)} USDCX`,
+        `- Forward order: ${forwardLeg.orderId} (received ${swapDisplayAmount(usdtReceived, live.usdt.decimals)} USDT)`,
+        `- Reverse order: ${reverseLeg.orderId}`,
+        `- Realized loss: $${swapDisplayAmount(lossUsdMicros, 6)} / $${swapDisplayAmount(SWAP_LOSS_CAP, 6)} cap`
+      ]
+    );
+  } catch (error) {
+    const reason = (error instanceof Error ? error.message : String(error)).replace(/\s+/g, ' ').slice(0, 200);
+    writeSwapSummary(
+      {
+        status: 'failed',
+        pair: 'USDCX -> USDT -> USDCX',
+        forwardOrderId: forwardOrderId ?? null,
+        reverseOrderId: reverseOrderId ?? null,
+        error: reason
+      },
+      [
+        '### Mainnet solver swap (USDCX <-> USDT)',
+        '- Status: FAIL',
+        `- Forward/reverse orders: ${forwardOrderId ?? 'none'} / ${reverseOrderId ?? 'none'}`,
+        `- Error: ${reason}`
+      ]
+    );
+    throw error;
   }
-
-  const forwardTiming = nightlyDuration();
-  const forwardLeg = await executeSwapLeg(
-    walletB,
-    live.service,
-    live.usdcx,
-    live.usdt,
-    selected.amount,
-    selected.forwardMinimum,
-    'forward',
-    observeForward
-  );
-  await walletB.refreshBalancesLanded(90_000);
-  const usdcxAfterForward = await vaultBalanceByFaucetId(walletB.page, live.usdcx.faucetId);
-  const usdtAfterForward = await vaultBalanceByFaucetId(walletB.page, live.usdt.faucetId);
-  const usdtReceived = usdtAfterForward - usdtBefore;
-  expect(usdtReceived, 'USDT received from forward swap').toBeGreaterThanOrEqual(forwardLeg.minimumReceive);
-  observeForward(
-    { outcome: 'usable_receipt', received: nightlyAmount(live.usdt, usdtReceived) },
-    { key: 'usable_receipt', origin: 'wallet_assertion', status: 'passed', ...forwardTiming() }
-  );
-
-  // Use the exact received delta (capped against an unrelated inbound USDT deposit during the forward leg).
-  const reverseOffer = attributedForwardProceeds(usdtReceived, forwardLeg.minimumReceive);
-  const excessUsdtDeposit = usdtReceived - reverseOffer;
-  const reverseQuote = await readLiveSwapLeg(live.service, live.usdt, live.usdcx, reverseOffer, observeReverse);
-  assertMainnetSwapReverseCap({
-    forwardOffer: { ...toSwapHolding({ ...live.usdcx, balance: usdcxBefore.toString() }), amount: selected.amount },
-    reverseOffer: { ...toSwapHolding({ ...live.usdt, balance: usdtAfterForward.toString() }), amount: reverseOffer },
-    reverseMinimumReceive: reverseQuote.minimumReceive,
-    native: toSwapHolding({ ...live.usdcx, balance: usdcxBefore.toString() }),
-    baseFee: live.baseFee,
-    recoveryTxs: 2n
-  });
-  const reverseTiming = nightlyDuration();
-  const reverseLeg = await executeSwapLeg(
-    walletB,
-    live.service,
-    live.usdt,
-    live.usdcx,
-    reverseOffer,
-    reverseQuote.minimumReceive,
-    'reverse',
-    observeReverse
-  );
-  await walletB.refreshBalancesLanded(90_000);
-  const usdcxAfter = await vaultBalanceByFaucetId(walletB.page, live.usdcx.faucetId);
-  const usdtAfter = await vaultBalanceByFaucetId(walletB.page, live.usdt.faucetId);
-  assertMainnetSwapReverseReceipt({
-    usdcxBefore,
-    usdcxAfterForward,
-    usdcxAfter,
-    principal: selected.amount,
-    roundTripFeeBudget,
-    reverseFeeReserve: 2n * perTx,
-    reverseMinimumReceive: reverseLeg.minimumReceive
-  });
-  const attributedUsdtAfter = attributeSwapUsdtAfter(usdtAfter, excessUsdtDeposit);
-  const observedUsdcxReceived = usdcxAfter > usdcxAfterForward ? usdcxAfter - usdcxAfterForward : 0n;
-  expect(observedUsdcxReceived, 'Reverse swap observed USDCX delta must be positive').toBeGreaterThanOrEqual(1n);
-
-  const lossUsdMicros = realizedSwapLoss([
-    { before: toSwapHolding({ ...live.usdcx, balance: usdcxBefore.toString() }), after: usdcxAfter },
-    { before: toSwapHolding({ ...live.usdt, balance: usdtBefore.toString() }), after: attributedUsdtAfter }
-  ]);
-  expect(
-    lossUsdMicros,
-    `round-trip loss $${swapDisplayAmount(lossUsdMicros, 6)} exceeded $${swapDisplayAmount(SWAP_LOSS_CAP, 6)}`
-  ).toBeLessThanOrEqual(SWAP_LOSS_CAP);
-
-  observeReverse(
-    { outcome: 'full_swap_asserted', received: nightlyAmount(live.usdcx, observedUsdcxReceived) },
-    { key: 'usable_receipt', origin: 'wallet_assertion', status: 'passed', ...reverseTiming() }
-  );
-
-  writeSwapSummary(
-    {
-      status: 'passed',
-      pair: 'USDCX -> USDT -> USDCX',
-      principal: selected.amount.toString(),
-      usdtReceived: usdtReceived.toString(),
-      reverseOffer: reverseOffer.toString(),
-      observedUsdcxReceived: observedUsdcxReceived.toString(),
-      forwardOrderId: forwardLeg.orderId,
-      reverseOrderId: reverseLeg.orderId,
-      lossUsdMicros: lossUsdMicros.toString(),
-      lossCapUsdMicros: SWAP_LOSS_CAP.toString(),
-      pricedAt: live.pricedAt
-    },
-    [
-      '### Mainnet solver swap (USDCX <-> USDT)',
-      '- Status: PASS',
-      `- Principal: ${swapDisplayAmount(selected.amount, live.usdcx.decimals)} USDCX`,
-      `- Forward order: ${forwardLeg.orderId} (received ${swapDisplayAmount(usdtReceived, live.usdt.decimals)} USDT)`,
-      `- Reverse order: ${reverseLeg.orderId}`,
-      `- Realized loss: $${swapDisplayAmount(lossUsdMicros, 6)} / $${swapDisplayAmount(SWAP_LOSS_CAP, 6)} cap`
-    ]
-  );
 });

@@ -38,6 +38,7 @@ async function expectFundingQuote(
 }
 
 test('a Chrome mainnet wallet finds Markets and gets live funding quotes in the sidebar', async ({ walletA }) => {
+  test.setTimeout(240_000);
   const config = parseBridgeConfig(await loadMainnetDocument(), 'mainnet');
   if (!config) {
     throw new Error('Published mainnet policy could not be parsed');

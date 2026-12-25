@@ -83,88 +83,122 @@ describe('readMainnetJson', () => {
     ).resolves.toEqual({ ok: 1 });
     expect(fast429).toHaveBeenCalledTimes(2);
 
-    // HTTP-date Retry-After relative to the Date header.
+    // HTTP-date Retry-After relative to the Date header (over-budget, within-budget, and malformed).
     const dateNow = 'Thu, 01 Jan 2026 00:00:00 GMT';
     const retryLater = 'Thu, 01 Jan 2026 00:01:00 GMT';
-    const dateHeader503 = jest.fn(
-      async () => new Response('busy', { status: 503, headers: { date: dateNow, 'retry-after': retryLater } })
-    );
-    await expect(
-      readMainnetJson('https://example.test/data', {
-        fetchImpl: dateHeader503,
-        label: 'fixture',
-        timeoutMs: 1_000,
-        delays: [5]
-      })
-    ).rejects.toThrow('HTTP 503');
-    expect(dateHeader503).toHaveBeenCalledTimes(1);
-
-    // x-ratelimit-remaining: 0 with future reset exceeds largestDelay even when retry-after is 0.
-    const nowSec = Math.floor(Date.parse(dateNow) / 1000);
-    const rateLimited = jest.fn(
-      async () =>
-        new Response('limited', {
-          status: 403,
-          headers: {
-            date: dateNow,
-            'retry-after': '0',
-            'x-ratelimit-remaining': '0',
-            'x-ratelimit-reset': String(nowSec + 120)
-          }
+    const nowSpy = jest.spyOn(Date, 'now').mockReturnValue(Date.parse(dateNow));
+    try {
+      const dateHeader503 = jest.fn(
+        async () => new Response('busy', { status: 503, headers: { date: dateNow, 'retry-after': retryLater } })
+      );
+      await expect(
+        readMainnetJson('https://example.test/data', {
+          fetchImpl: dateHeader503,
+          label: 'fixture',
+          timeoutMs: 1_000,
+          delays: [5]
         })
-    );
-    await expect(
-      readMainnetJson('https://example.test/data', {
-        fetchImpl: rateLimited,
-        label: 'fixture',
-        timeoutMs: 1_000,
-        delays: [5]
-      })
-    ).rejects.toThrow('HTTP 403');
-    expect(rateLimited).toHaveBeenCalledTimes(1);
+      ).rejects.toThrow('HTTP 503');
+      expect(dateHeader503).toHaveBeenCalledTimes(1);
 
-    // Missing x-ratelimit-reset with x-ratelimit-remaining: 0 stops immediately even on 429 with retry-after: 0.
-    const missingReset = jest.fn(
-      async () =>
-        new Response('limited', {
-          status: 429,
-          headers: { date: dateNow, 'retry-after': '0', 'x-ratelimit-remaining': '0' }
+      const dateHeader429 = jest
+        .fn()
+        .mockResolvedValueOnce(
+          new Response('slow down', { status: 429, headers: { date: dateNow, 'retry-after': dateNow } })
+        )
+        .mockResolvedValueOnce(new Response(JSON.stringify({ ok: 3 }), { status: 200 }));
+      await expect(
+        readMainnetJson('https://example.test/data', {
+          fetchImpl: dateHeader429,
+          label: 'fixture',
+          timeoutMs: 1_000,
+          delays: [5]
         })
-    );
-    await expect(
-      readMainnetJson('https://example.test/data', {
-        fetchImpl: missingReset,
-        label: 'fixture',
-        timeoutMs: 1_000,
-        delays: [5]
-      })
-    ).rejects.toThrow('HTTP 429');
-    expect(missingReset).toHaveBeenCalledTimes(1);
+      ).resolves.toEqual({ ok: 3 });
+      expect(dateHeader429).toHaveBeenCalledTimes(2);
 
-    // Short x-ratelimit-reset overrides 429 status default (60_000ms) and retries once.
-    const shortReset = jest
-      .fn()
-      .mockResolvedValueOnce(
-        new Response('limited', {
-          status: 429,
-          headers: {
-            date: dateNow,
-            'retry-after': '0',
-            'x-ratelimit-remaining': '0',
-            'x-ratelimit-reset': String(nowSec)
-          }
+      const badDate = jest.fn(
+        async () => new Response('slow down', { status: 429, headers: { date: dateNow, 'retry-after': 'not-a-date' } })
+      );
+      await expect(
+        readMainnetJson('https://example.test/data', {
+          fetchImpl: badDate,
+          label: 'fixture',
+          timeoutMs: 1_000,
+          delays: [5]
         })
-      )
-      .mockResolvedValueOnce(new Response(JSON.stringify({ ok: 2 }), { status: 200 }));
-    await expect(
-      readMainnetJson('https://example.test/data', {
-        fetchImpl: shortReset,
-        label: 'fixture',
-        timeoutMs: 1_000,
-        delays: [5]
-      })
-    ).resolves.toEqual({ ok: 2 });
-    expect(shortReset).toHaveBeenCalledTimes(2);
+      ).rejects.toThrow('HTTP 429');
+      expect(badDate).toHaveBeenCalledTimes(1);
+
+      // x-ratelimit-remaining: 0 with future reset exceeds largestDelay even when retry-after is 0.
+      const nowSec = Math.floor(Date.parse(dateNow) / 1000);
+      const rateLimited = jest.fn(
+        async () =>
+          new Response('limited', {
+            status: 403,
+            headers: {
+              date: dateNow,
+              'retry-after': '0',
+              'x-ratelimit-remaining': '0',
+              'x-ratelimit-reset': String(nowSec + 120)
+            }
+          })
+      );
+      await expect(
+        readMainnetJson('https://example.test/data', {
+          fetchImpl: rateLimited,
+          label: 'fixture',
+          timeoutMs: 1_000,
+          delays: [5]
+        })
+      ).rejects.toThrow('HTTP 403');
+      expect(rateLimited).toHaveBeenCalledTimes(1);
+
+      // Missing x-ratelimit-reset with x-ratelimit-remaining: 0 stops immediately even on 429 with retry-after: 0.
+      const missingReset = jest.fn(
+        async () =>
+          new Response('limited', {
+            status: 429,
+            headers: { date: dateNow, 'retry-after': '0', 'x-ratelimit-remaining': '0' }
+          })
+      );
+      await expect(
+        readMainnetJson('https://example.test/data', {
+          fetchImpl: missingReset,
+          label: 'fixture',
+          timeoutMs: 1_000,
+          delays: [5]
+        })
+      ).rejects.toThrow('HTTP 429');
+      expect(missingReset).toHaveBeenCalledTimes(1);
+
+      // Short x-ratelimit-reset overrides 429 status default (60_000ms) and retries once.
+      const shortReset = jest
+        .fn()
+        .mockResolvedValueOnce(
+          new Response('limited', {
+            status: 429,
+            headers: {
+              date: dateNow,
+              'retry-after': '0',
+              'x-ratelimit-remaining': '0',
+              'x-ratelimit-reset': String(nowSec)
+            }
+          })
+        )
+        .mockResolvedValueOnce(new Response(JSON.stringify({ ok: 2 }), { status: 200 }));
+      await expect(
+        readMainnetJson('https://example.test/data', {
+          fetchImpl: shortReset,
+          label: 'fixture',
+          timeoutMs: 1_000,
+          delays: [5]
+        })
+      ).resolves.toEqual({ ok: 2 });
+      expect(shortReset).toHaveBeenCalledTimes(2);
+    } finally {
+      nowSpy.mockRestore();
+    }
   });
 
   it('wraps exhausted transport errors', async () => {

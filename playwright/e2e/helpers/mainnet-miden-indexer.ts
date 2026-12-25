@@ -203,7 +203,8 @@ export async function readMainnetMidenOutputCandidates(
     const lookup = await read(
       'query($id:DigestString!){note(input:{note_id:$id}){note_id sender block_number}}',
       { id: transactionId },
-      fetcher
+      fetcher,
+      'note'
     );
     if (!isRecord(lookup) || !isRecord(lookup.note) || lookup.note.note_id !== transactionId)
       throw new Error('Missing exact provider return note');

@@ -161,7 +161,11 @@ describe('mainnet nightly workflow', () => {
       )
       .reduce((sum, step) => {
         const value = (step as { 'timeout-minutes'?: unknown })['timeout-minutes'];
-        return sum + (typeof value === 'number' ? value : 0);
+        if (value === undefined) return sum;
+        if (typeof value !== 'number') {
+          throw new Error(`Unexpected non-numeric timeout-minutes on ${String(step.id ?? step.name ?? 'step')}`);
+        }
+        return sum + value;
       }, 0);
     const marketsBounded = ['markets-build', 'markets-preview', 'perps-round-trip', 'predictions-round-trip'].reduce(
       (sum, id) => sum + stepTimeout(id),
@@ -169,6 +173,9 @@ describe('mainnet nightly workflow', () => {
     );
     expect(255).toBeGreaterThanOrEqual(commonBounded + 50);
     expect(355).toBeGreaterThanOrEqual(commonBounded + 85 + marketsBounded);
+
+    const summaryStep = main.steps.find(step => step.name === 'Publish lane summaries');
+    expect(summaryStep?.run).not.toContain('xargs');
 
     const jobCjs = readFileSync(resolve(__dirname, '../../../scripts/wallet-e2e/job.cjs'), 'utf8');
     expect(jobCjs).toContain("['mainnet', { scheduled: 255, manual: 355 }]");

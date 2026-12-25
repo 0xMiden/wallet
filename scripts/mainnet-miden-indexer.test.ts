@@ -62,6 +62,15 @@ it('binds a NEAR return note to its unique maker without admitting sibling notes
     noteIds: [noteId]
   });
 });
+it('throws Missing exact provider return note when both transaction and note are absent', async () => {
+  fetcher
+    .mockReset()
+    .mockResolvedValueOnce(json({ data: null, errors: [{ message: 'transaction not found', path: ['transaction'] }] }))
+    .mockResolvedValueOnce(json({ data: null, errors: [{ message: 'note not found', path: ['note'] }] }));
+  await expect(readMainnetMidenOutputCandidates(noteId, self, fetcher, true)).rejects.toThrow(
+    'Missing exact provider return note'
+  );
+});
 it('does not interpret an indexer failure as a missing transaction', async () => {
   fetcher
     .mockReset()

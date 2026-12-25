@@ -8,9 +8,8 @@ const MAX_LINE = 400;
 const escapeRegex = text => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 // Between words: any punctuation, whitespace or a short bracketed log prefix, so reflowed, comma-joined or prefixed phrases match.
-const separator = lines => `(?:[^A-Za-z0-9\\[${lines ? '' : '\\n'}]|\\[[^\\]\\n]{0,40}\\])+`;
-const SEPARATOR = `(?:${separator(true)}|\\\\[nrt])+`;
-const LINE_SEPARATOR = separator(false);
+const SEPARATOR = `(?:[^A-Za-z0-9\\[]|\\[[^\\]\\n]{0,40}\\]|\\\\[nrt])+`;
+const LINE_SEPARATOR = `(?:[^A-Za-z0-9\\[\\n]|\\[[^\\]\\n]{0,40}\\]|\\\\[nrt])+`;
 
 function collectLeaves(node, out) {
   if (typeof node === 'string') out.push(node);

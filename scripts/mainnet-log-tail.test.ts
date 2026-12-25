@@ -102,6 +102,15 @@ describe('mainnet log tail sanitization', () => {
     expect(sanitizedErrorCause({ message: 'failed /path?token=abc123' })).toBe('failed /path?[query]');
   });
 
+  it('avoids catastrophic backtracking on long separator runs after a secret prefix word', () => {
+    const start = Date.now();
+    const cleaned = sanitizedTail(`abandon${'-'.repeat(80)}mismatch`, [
+      'abandon ability able about above absent absorb abstract absurd abuse access accident'
+    ]);
+    expect(Date.now() - start).toBeLessThan(1_000);
+    expect(cleaned).toContain('abandon');
+  });
+
   it('reports sanitized tails for existing files and notes missing files', () => {
     const dir = mkdtempSync(join(tmpdir(), 'mainnet-log-tail-'));
     tempDirs.push(dir);
