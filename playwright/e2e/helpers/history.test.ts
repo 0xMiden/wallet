@@ -121,9 +121,9 @@ describe('readTransactionRowsInPage', () => {
       transactionId: '0xabc'
     };
     await seed([
-      { id: 'restored-send', ...shared, restoredFromBackup: true },
-      { id: 'recovered-send', ...shared, recovered: true },
-      { id: 'fresh-send', ...shared }
+      { id: 'a-restored-send', ...shared, restoredFromBackup: true },
+      { id: 'b-recovered-send', ...shared, recovered: true },
+      { id: 'z-fresh-send', ...shared }
     ]);
     const page = {
       evaluate: (fn: (arg: { dbName: string; storeName: string }) => Promise<unknown>, arg: { storeName: string }) =>
@@ -138,7 +138,7 @@ describe('readTransactionRowsInPage', () => {
       requireTransactionId: true,
       timeoutMs: 1_000
     });
-    expect(found.id).toBe('fresh-send');
+    expect(found.id).toBe('z-fresh-send');
   });
 
   it('times out in waitForSendRow when only restored or recovered send rows match', async () => {

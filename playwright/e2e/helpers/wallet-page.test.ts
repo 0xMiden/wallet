@@ -1075,16 +1075,129 @@ describe('installBadgeEarnedHandler', () => {
     expect(mock.sheetWaitFor).not.toHaveBeenCalled();
   });
 
-  it('ignores missing dismiss button or click failure when the sheet hides during exit', async () => {
-    const detached = makeOverlayPage({ doneCount: 1, clickError: new Error('detached'), sheetVisibleAfter: false });
-    await installBadgeEarnedHandler(detached.page);
-    await expect(detached.run()).resolves.toBeUndefined();
-    expect(detached.sheetWaitFor).toHaveBeenCalledWith({ state: 'hidden', timeout: 1_000 });
+  it('clears prior badge errors when the button is missing, click fails while hiding, or click succeeds', async () => {
+    for (const mode of ['missing-hides', 'click-error-hides', 'click-succeeds'] as const) {
+      let doneCount = 0;
+      let clickError: Error | undefined;
+      let sheetVisibleAfter = true;
+      let registered: (() => Promise<void>) | undefined;
+      const sheetWaitFor = jest.fn(async () => undefined);
+      const doneClick = jest.fn(async () => {
+        if (clickError) throw clickError;
+      });
+      const done = {
+        count: jest.fn(async () => doneCount),
+        first: () => ({ click: doneClick })
+      };
+      const sheet = {
+        waitFor: sheetWaitFor,
+        isVisible: jest.fn(async () => sheetVisibleAfter),
+        getByTestId: jest.fn(() => done)
+      };
+      let pending = 1;
+      let ran = false;
+      const acceptAllIdle = {
+        waitFor: jest.fn(async () => {
+          if (ran || !registered) return;
+          ran = true;
+          // Seed a prior BadgeEarnedSheetError before exercising the clearing branch.
+          doneCount = 0;
+          sheetVisibleAfter = true;
+          await registered();
+          sheetWaitFor.mockClear();
 
-    const closing = makeOverlayPage({ doneCount: 0, sheetVisibleAfter: false });
-    await installBadgeEarnedHandler(closing.page);
-    await expect(closing.run()).resolves.toBeUndefined();
-    expect(closing.sheetWaitFor).toHaveBeenCalledWith({ state: 'hidden', timeout: 1_000 });
+          if (mode === 'missing-hides') {
+            sheetVisibleAfter = false;
+          } else if (mode === 'click-error-hides') {
+            doneCount = 1;
+            clickError = new Error('detached');
+            sheetVisibleAfter = false;
+          } else {
+            doneCount = 1;
+            clickError = undefined;
+            sheetVisibleAfter = true;
+          }
+          await registered();
+          // Flip back to visible so throwIfBadgeSheetStuck() rejects if the branch failed to delete the error.
+          sheetVisibleAfter = true;
+        }),
+        isVisible: jest.fn(async () => true),
+        click: jest.fn(async () => {
+          pending = 0;
+        })
+      };
+      const page = {
+        url: () => 'chrome-extension://test/fullpage.html#/history?filter=pending',
+        reload: jest.fn(async () => undefined),
+        waitForSelector: jest.fn(async () => undefined),
+        waitForFunction: jest.fn(async () => undefined),
+        goto: jest.fn(async () => undefined),
+        evaluate: jest.fn(async (fn: (...args: unknown[]) => unknown) =>
+          typeof fn === 'function' && fn.name === 'readTransactionRowsInPage' ? [] : pending
+        ),
+        getByTestId: jest.fn(() => ({ isVisible: jest.fn(async () => false) })),
+        locator: jest.fn((selector: string) => (selector === OPEN_SHEET_SELECTOR ? sheet : acceptAllIdle)),
+        addLocatorHandler: jest.fn(async (_locator: unknown, handler: () => Promise<void>) => {
+          registered = handler;
+        }),
+        waitForTimeout: jest.fn(async () => undefined)
+      } as unknown as Page;
+      await installBadgeEarnedHandler(page);
+
+      await expect(new ChromeWalletPage(page, 'test').claimAllNotes(5_000)).resolves.toBeUndefined();
+      expect(sheetWaitFor.mock.calls).toEqual(mode === 'click-succeeds' ? [] : [[{ state: 'hidden', timeout: 1_000 }]]);
+      expect(acceptAllIdle.click).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it('deletes a transient badge error inside throwIfBadgeSheetStuck without an intervening reload', async () => {
+    let sheetVisible = true;
+    let registered: (() => Promise<void>) | undefined;
+    const sheet = {
+      waitFor: jest.fn(async () => undefined),
+      isVisible: jest.fn(async () => sheetVisible),
+      getByTestId: jest.fn(() => ({ count: jest.fn(async () => 0), first: () => ({ click: jest.fn() }) }))
+    };
+    let pending = 1;
+    let lap = 0;
+    const acceptAllIdle = {
+      waitFor: jest.fn(async () => {
+        lap += 1;
+        if (lap === 1 && registered) {
+          sheetVisible = true;
+          await registered();
+          // Hide before lap 1's throwIfBadgeSheetStuck() reads visibility, then re-expose on lap 2.
+          sheetVisible = false;
+        } else if (lap === 2) {
+          sheetVisible = true;
+        }
+      }),
+      isVisible: jest.fn(async () => lap >= 2),
+      click: jest.fn(async () => {
+        pending = 0;
+      })
+    };
+    const page = {
+      url: () => 'chrome-extension://test/fullpage.html#/history?filter=pending',
+      reload: jest.fn(async () => undefined),
+      waitForSelector: jest.fn(async () => undefined),
+      waitForFunction: jest.fn(async () => undefined),
+      goto: jest.fn(async () => undefined),
+      evaluate: jest.fn(async (fn: (...args: unknown[]) => unknown) =>
+        typeof fn === 'function' && fn.name === 'readTransactionRowsInPage' ? [] : pending
+      ),
+      getByTestId: jest.fn(() => ({ isVisible: jest.fn(async () => false) })),
+      locator: jest.fn((selector: string) => (selector === OPEN_SHEET_SELECTOR ? sheet : acceptAllIdle)),
+      addLocatorHandler: jest.fn(async (_locator: unknown, handler: () => Promise<void>) => {
+        registered = handler;
+      }),
+      waitForTimeout: jest.fn(async () => undefined)
+    } as unknown as Page;
+    await installBadgeEarnedHandler(page);
+
+    await expect(new ChromeWalletPage(page, 'test').claimAllNotes(5_000)).resolves.toBeUndefined();
+    expect(page.reload).toHaveBeenCalledTimes(1);
+    expect(acceptAllIdle.click).toHaveBeenCalledTimes(1);
   });
 
   it('records BadgeEarnedSheetError without throwing an unhandled rejection and drains it in claimAllNotes', async () => {
@@ -1160,7 +1273,6 @@ describe('installBadgeEarnedHandler', () => {
     });
     await expect(new ChromeWalletPage(page, 'test').claimAllNotes(5_000)).rejects.toThrow(/blocked/);
     expect(acceptAllIdle.click).toHaveBeenCalledTimes(1);
-    pending = 0;
   });
 
   it('clears pre-reload badge errors in reloadAndPreparePending instead of aborting claimAllNotes', async () => {
@@ -1189,11 +1301,17 @@ describe('installBadgeEarnedHandler', () => {
     await installBadgeEarnedHandler(transient.page);
 
     let pending = 1;
+    let clicks = 0;
     const acceptAllIdle = {
       waitFor: jest.fn(async () => undefined),
       isVisible: jest.fn(async () => true),
       click: jest.fn(async () => {
-        await transient.run();
+        clicks += 1;
+        if (clicks === 1) {
+          await transient.run();
+          // Keep pending = 1 so lap 2 reaches throwIfBadgeSheetStuck() and fails if the error was not cleared.
+          return;
+        }
         pending = 0;
       })
     };
@@ -1213,6 +1331,6 @@ describe('installBadgeEarnedHandler', () => {
       waitForTimeout: jest.fn(async () => undefined)
     });
     await expect(new ChromeWalletPage(page, 'test').claimAllNotes(5_000)).resolves.toBeUndefined();
-    expect(acceptAllIdle.click).toHaveBeenCalledTimes(1);
+    expect(acceptAllIdle.click).toHaveBeenCalledTimes(2);
   });
 });
