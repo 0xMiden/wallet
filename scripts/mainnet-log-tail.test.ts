@@ -70,21 +70,20 @@ describe('mainnet log tail sanitization', () => {
     const cleaned = sanitizedTail(
       [
         'short ok123 kept',
-        'padded  trimmed-secret-xyz ',
-        'form-plus alpha+beta+gamma+delta',
+        'form-plus alpha%3Fbeta+gamma',
         'reflowed alpha [ts] beta\n[ts] gamma delta',
-        'escaped line1\\nline2',
-        'mnemonic ["abandon","ability","able","about","above","absent","absorb","abstract","absurd","abuse","access","accident"]',
+        'escaped foo\\"bar baz',
+        '["abandon","ability","able","about","above","absent","absorb","abstract","absurd","abuse","access","accident"]',
         '    at fn (native)'
       ].join('\n'),
-      ['ok123', '  trimmed-secret-xyz  ', 'alpha beta gamma delta', 'line1\nline2']
+      ['   ok123   ', 'alpha?beta gamma', 'alpha beta gamma delta', 'foo"bar baz']
     );
     expect(cleaned).toContain('ok123');
-    expect(cleaned).not.toContain('trimmed-secret-xyz');
-    expect(cleaned).not.toContain('alpha+beta+gamma+delta');
+    expect(cleaned).not.toContain('alpha%3Fbeta+gamma');
     expect(cleaned).not.toContain('[ts] beta');
-    expect(cleaned).not.toContain('line1\\nline2');
+    expect(cleaned).not.toContain('foo\\"bar');
     expect(cleaned).not.toContain('abandon');
+    expect(cleaned).toContain('[redacted-words]');
     expect(cleaned).toContain('at fn (native)');
 
     const deep = new Error('l6', {

@@ -176,6 +176,13 @@ describe('mainnet nightly workflow', () => {
 
     const summaryStep = main.steps.find(step => step.name === 'Publish lane summaries');
     expect(summaryStep?.run).not.toContain('xargs');
+    const enforceStep = main.steps.find(step => step.name === 'Enforce lane results');
+    const enforcedOutcomes = Object.keys(enforceStep?.env ?? {}).filter(key => key.endsWith('_OUTCOME'));
+    expect(enforcedOutcomes.length).toBeGreaterThanOrEqual(9);
+    for (const key of enforcedOutcomes) {
+      expect(summaryStep?.env?.[key]).toBe(enforceStep?.env?.[key]);
+      expect(summaryStep?.run).toContain(`label_for "$${key}"`);
+    }
 
     const jobCjs = readFileSync(resolve(__dirname, '../../../scripts/wallet-e2e/job.cjs'), 'utf8');
     expect(jobCjs).toContain("['mainnet', { scheduled: 255, manual: 355 }]");

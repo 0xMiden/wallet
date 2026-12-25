@@ -16,6 +16,8 @@ import {
 import { privateKeyToAccount } from 'viem/accounts';
 import { arbitrum } from 'viem/chains';
 
+import { sanitizedErrorCause } from '../../../../scripts/mainnet-log-tail.mjs';
+import { parseEpochTokenOutBaseUnits } from '../../../../src/lib/epoch/quote-output';
 import { parseBridgeConfig } from '../../../../src/lib/remote-config/schema';
 import { getEnvironmentConfig } from '../../config/environments';
 import { expect, test } from '../../fixtures/two-wallets';
@@ -229,7 +231,7 @@ test('Guardian bridges USDCX to Arbitrum USDC and back via Epoch', async ({ wall
           isNative: false
         });
       } catch (error) {
-        lastQuoteError = `Forward quote error for ${candidate}: ${error instanceof Error ? error.message : String(error)}`;
+        lastQuoteError = `Forward quote error for ${candidate}: ${sanitizedErrorCause(error, process.env)}`;
         continue;
       }
       const quotedForwardOut = quote?.success ? parsePositiveInteger(quote.tokenOut) : undefined;
@@ -260,7 +262,7 @@ test('Guardian bridges USDCX to Arbitrum USDC and back via Epoch', async ({ wall
           isNative: false
         });
       } catch (error) {
-        lastQuoteError = `Reverse quote error for ${quotedForwardOut}: ${error instanceof Error ? error.message : String(error)}`;
+        lastQuoteError = `Reverse quote error for ${quotedForwardOut}: ${sanitizedErrorCause(error, process.env)}`;
         continue;
       }
       const quotedReverseOut = reversePreflight?.success ? parsePositiveInteger(reversePreflight.tokenOut) : undefined;
@@ -305,31 +307,78 @@ test('Guardian bridges USDCX to Arbitrum USDC and back via Epoch', async ({ wall
       route: 'epoch'
     });
     const allocatorOrigin = new URL(allocatorUrl).origin;
-    const walletQuotePromise = walletB.page.waitForResponse(
-      response =>
-        response.url().startsWith(allocatorOrigin) &&
-        response.url().toLowerCase().includes('/checkifdepositneeded') &&
-        response.ok(),
-      { timeout: 120_000 }
-    );
-    void walletQuotePromise.catch(() => {});
-    await walletB.page.goto(`chrome-extension://${walletB.extensionId}/fullpage.html#/send/review?${reviewParams}`);
-    expect(reviewQueryParam(walletB.page.url(), 'network')).toBe('arbitrum');
-    expect(reviewQueryParam(walletB.page.url(), 'route')).toBe('epoch');
-    await waitForReviewSubmitEnabled(walletB.page, 120_000);
-    // Compare exact 6-decimal allocator quote output rather than the 2dp rounded-down UI display string.
-    const walletQuoteBody = await walletQuotePromise
-      .then(response => response.json() as Promise<Record<string, unknown>>)
-      .catch(() => undefined);
-    const exactReviewedOut = parsePositiveInteger(
-      walletQuoteBody?.tokenOut !== undefined ? String(walletQuoteBody.tokenOut) : undefined
-    );
-    if (exactReviewedOut !== undefined && exactReviewedOut < forwardMinOut) {
-      throw new Error(
-        `Epoch wallet review quote ${exactReviewedOut} fell below capped preflight quote ${forwardMinOut}`
-      );
+    let latestQuote:
+      | { ready: Promise<{ ok: boolean; status: number; body: Record<string, unknown> | null }> }
+      | undefined;
+    const onQuoteResponse = (response: import('@playwright/test').Response) => {
+      if (response.request().method() !== 'POST') return;
+      let parsedUrl: URL;
+      try {
+        parsedUrl = new URL(response.url());
+      } catch {
+        return;
+      }
+      if (parsedUrl.origin !== allocatorOrigin || parsedUrl.pathname.toLowerCase() !== '/checkifdepositneeded') {
+        return;
+      }
+      latestQuote = {
+        ready: response
+          .json()
+          .then(body => ({
+            ok: response.ok(),
+            status: response.status(),
+            body: body && typeof body === 'object' ? (body as Record<string, unknown>) : null
+          }))
+          .catch(() => ({ ok: response.ok(), status: response.status(), body: null }))
+      };
+    };
+    walletB.page.on('response', onQuoteResponse);
+    let reviewedForwardFloor: bigint;
+    try {
+      await walletB.page.goto(`chrome-extension://${walletB.extensionId}/fullpage.html#/send/review?${reviewParams}`);
+      expect(reviewQueryParam(walletB.page.url(), 'network')).toBe('arbitrum');
+      expect(reviewQueryParam(walletB.page.url(), 'route')).toBe('epoch');
+      await waitForReviewSubmitEnabled(walletB.page, 120_000);
+      if (!latestQuote) {
+        throw new Error('Epoch wallet review did not capture a POST /checkIfDepositNeeded quote response');
+      }
+      const capturedQuote = latestQuote;
+      let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
+      const walletQuote = await Promise.race([
+        capturedQuote.ready,
+        new Promise<never>((_, reject) => {
+          timeoutHandle = setTimeout(
+            () => reject(new Error('Timed out reading Epoch /checkIfDepositNeeded JSON')),
+            10_000
+          );
+        })
+      ]).finally(() => {
+        if (timeoutHandle !== undefined) clearTimeout(timeoutHandle);
+      });
+      if (!walletQuote.ok || !walletQuote.body || walletQuote.body.success === false) {
+        throw new Error(
+          `Epoch wallet review quote failed (status=${walletQuote.status}, success=${String(walletQuote.body?.success)})`
+        );
+      }
+      if (String(walletQuote.body.tokenIn ?? '') !== principal.toString()) {
+        throw new Error(
+          `Epoch wallet review quote tokenIn ${String(walletQuote.body.tokenIn ?? '')} did not match principal ${principal}`
+        );
+      }
+      // Parse exact 6-decimal allocator quote output (integer or decimal) rather than the 2dp rounded-down UI display string.
+      const exactReviewedOut = parseEpochTokenOutBaseUnits(walletQuote.body.tokenOut, 6);
+      if (exactReviewedOut === null || exactReviewedOut <= 0n) {
+        throw new Error(`Epoch wallet review quote tokenOut is unusable: ${String(walletQuote.body.tokenOut ?? '')}`);
+      }
+      if (exactReviewedOut < forwardMinOut) {
+        throw new Error(
+          `Epoch wallet review quote ${exactReviewedOut} fell below capped preflight quote ${forwardMinOut}`
+        );
+      }
+      reviewedForwardFloor = exactReviewedOut;
+    } finally {
+      walletB.page.off('response', onQuoteResponse);
     }
-    const reviewedForwardFloor = exactReviewedOut ?? forwardMinOut;
     await observedStage(
       observeForward,
       { key: 'submission', origin: 'wallet_ui', errorCode: 'submission_failed' },
@@ -362,8 +411,8 @@ test('Guardian bridges USDCX to Arbitrum USDC and back via Epoch', async ({ wall
         row?.status === TxStatus.Failed ||
         row?.extraInputs?.epochStatus === 'failed' ||
         (row?.status === TxStatus.Completed &&
-          typeof row?.extraInputs?.intentNonce === 'string' &&
-          row.extraInputs.intentNonce.length > 0),
+          ((typeof row?.extraInputs?.intentNonce === 'string' && row.extraInputs.intentNonce.length > 0) ||
+            (typeof row?.extraInputs?.intentNonce === 'number' && Number.isFinite(row.extraInputs.intentNonce)))),
       { what: 'Epoch forward bridged-send transaction and persisted intentNonce', timeoutMs: 300_000 }
     );
     if (completedForward.status === TxStatus.Failed || completedForward.extraInputs?.epochStatus === 'failed') {
@@ -556,7 +605,6 @@ test('Guardian bridges USDCX to Arbitrum USDC and back via Epoch', async ({ wall
         await expect
           .poll(
             async () => {
-              await walletB.recoverGuardianFromHotKey(keyPair);
               await walletB.triggerSync(true);
               const beforeClaim = await readPendingState();
               if (beforeClaim.hasReturn) sawReturn = true;
@@ -566,7 +614,10 @@ test('Guardian bridges USDCX to Arbitrum USDC and back via Epoch', async ({ wall
                   .claimAllNotes(Math.min(Math.max(1, Math.floor(remainingMs / 2)), MAX_CLAIM_CALL_MS))
                   .catch(() => {});
               }
-              await walletB.refreshBalancesLanded(90_000);
+              const refreshMs = claimDeadline - Date.now();
+              if (refreshMs > 0) {
+                await walletB.refreshBalancesLanded(Math.max(1, Math.min(90_000, refreshMs)));
+              }
               const afterClaim = await readPendingState();
               if (afterClaim.hasReturn) sawReturn = true;
               const consumed = sawReturn || (await hasCompletedConsume());
@@ -644,7 +695,7 @@ test('Guardian bridges USDCX to Arbitrum USDC and back via Epoch', async ({ wall
       ]
     );
   } catch (error) {
-    const reason = (error instanceof Error ? error.message : String(error)).replace(/\s+/g, ' ').slice(0, 200);
+    const reason = sanitizedErrorCause(error, process.env);
     writeEpochSummary(
       {
         status: 'failed',

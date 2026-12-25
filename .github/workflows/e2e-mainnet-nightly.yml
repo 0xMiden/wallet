@@ -255,6 +255,10 @@ jobs:
           EPOCH_OUTCOME: ${{ steps.epoch-nightly.outcome }}
           NEAR_OUTCOME: ${{ steps.near-nightly.outcome }}
           USDCX_OUTCOME: ${{ steps.usdcx-round-trip.outcome }}
+          MARKETS_BUILD_OUTCOME: ${{ steps.markets-build.outcome }}
+          MARKETS_PREVIEW_OUTCOME: ${{ steps.markets-preview.outcome }}
+          PERPS_OUTCOME: ${{ steps.perps-round-trip.outcome }}
+          PREDICTIONS_OUTCOME: ${{ steps.predictions-round-trip.outcome }}
           USDCX_CHAINS: ${{ github.event_name == 'schedule' && 'arbitrum' || inputs.usdcx_chains }}
         run: |
           USDCX_CLEAN="${USDCX_CHAINS//|/ }"
@@ -293,6 +297,10 @@ jobs:
             echo "| Epoch Intents (Arbitrum) | $(label_for "$EPOCH_OUTCOME") | $(duration_for epoch) |"
             echo "| NEAR 1Click (Arbitrum) | $(label_for "$NEAR_OUTCOME") | $(duration_for near) |"
             echo "| Circle USDCx ($USDCX_LABEL) | $(label_for "$USDCX_OUTCOME") | $(duration_for usdcx) |"
+            echo "| Markets build | $(label_for "$MARKETS_BUILD_OUTCOME") | $(duration_for markets-build) |"
+            echo "| Markets preview | $(label_for "$MARKETS_PREVIEW_OUTCOME") | $(duration_for markets-preview) |"
+            echo "| Perps (Hyperliquid) | $(label_for "$PERPS_OUTCOME") | $(duration_for perps) |"
+            echo "| Predictions | $(label_for "$PREDICTIONS_OUTCOME") | $(duration_for predictions) |"
             echo
           } >> "$GITHUB_STEP_SUMMARY"
           for file in \

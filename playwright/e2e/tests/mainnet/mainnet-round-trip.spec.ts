@@ -29,6 +29,12 @@ import { settledRoundTripBalance } from '../../helpers/mainnet-roundtrip-balance
 const SEND_BASE_UNITS = 1n;
 const MAX_CLAIM_CALL_MS = 240_000;
 
+function claimBudget(deadline: number): number {
+  const remainingMs = deadline - Date.now();
+  if (remainingMs <= 0) throw new Error('Native round-trip deadline exhausted before claiming notes');
+  return Math.min(Math.max(1, Math.floor(remainingMs / 2)), MAX_CLAIM_CALL_MS);
+}
+
 test.use({ injectFeeFaucet: false });
 test.describe.configure({ mode: 'serial' });
 test.skip(process.env.E2E_NETWORK !== 'mainnet', 'this spec spends long-lived mainnet accounts');
@@ -193,14 +199,15 @@ async function exchange(
   sender: GuardianAwareWalletPage,
   recipient: GuardianAwareWalletPage,
   holding: NativeHolding,
-  perTx: bigint
+  perTx: bigint,
+  testDeadline: number
 ): Promise<void> {
   const amount = fromBaseUnits(SEND_BASE_UNITS, holding.decimals);
   const senderAddress = await sender.getAccountAddress();
   const recipientAddress = await recipient.getAccountAddress();
   // Drain any unrelated notes before capturing baselines so the shared Guardian account stays isolated.
   await recipient.triggerSync(true);
-  await recipient.claimAllNotes(MAX_CLAIM_CALL_MS);
+  await recipient.claimAllNotes(claimBudget(testDeadline));
   const existingNoteIds = new Set((await readPendingNotes(recipient.page)).map(note => note.id));
   const beforeSendIds = new Set(
     (await readTransactionRows(sender.page))
@@ -270,7 +277,7 @@ async function exchange(
       throw new Error(`auto-consume of ${arrived.noteId} failed (error=${consumed.error ?? 'none'})`);
     }
   } else {
-    await recipient.claimAllNotes(MAX_CLAIM_CALL_MS);
+    await recipient.claimAllNotes(claimBudget(testDeadline));
   }
   await expect
     .poll(async () => (await readPendingNotes(recipient.page)).some(pending => pending.id === arrived.noteId), {
@@ -290,6 +297,7 @@ test.describe('nightly round trip', () => {
 
   test('plain and guardian exchange one base unit of the native asset', async ({ walletA, walletB }) => {
     test.setTimeout(1_800_000);
+    const testDeadline = Date.now() + 1_650_000;
     const seed = process.env.E2E_MAINNET_PLAIN_SEED;
     const keyPair = process.env.E2E_MAINNET_GUARDIAN_KEY_PAIR;
     if (!seed || !keyPair) throw new Error('E2E_MAINNET_PLAIN_SEED or E2E_MAINNET_GUARDIAN_KEY_PAIR is unset');
@@ -306,9 +314,9 @@ test.describe('nightly round trip', () => {
     // reserve; subtract it only when that wallet had notes to drain, so a skip cannot pass one
     // transaction budget below the two-night figure.
     const fundingConsumePaidA = await syncDataHasNotes(walletA.page);
-    await walletA.claimAllNotes(MAX_CLAIM_CALL_MS);
+    await walletA.claimAllNotes(claimBudget(testDeadline));
     const fundingConsumePaidB = await syncDataHasNotes(walletB.page);
-    await walletB.claimAllNotes(MAX_CLAIM_CALL_MS);
+    await walletB.claimAllNotes(claimBudget(testDeadline));
     const fee = await discoveredFee(walletA.page);
     const oneTx = TX_FEE_MULTIPLE * BigInt(fee);
     const requiredA = roundTripReserve(SEND_BASE_UNITS, BigInt(fee), fundingConsumePaidA);
@@ -346,8 +354,8 @@ test.describe('nightly round trip', () => {
       plain: await roundTripBalance(walletA, plainHolding.faucetId),
       guardian: await roundTripBalance(walletB, plainHolding.faucetId)
     };
-    await exchange(walletA, walletB, plainHolding, oneTx);
-    await exchange(walletB, walletA, plainHolding, oneTx);
+    await exchange(walletA, walletB, plainHolding, oneTx, testDeadline);
+    await exchange(walletB, walletA, plainHolding, oneTx, testDeadline);
     const after = {
       plain: await roundTripBalance(walletA, plainHolding.faucetId),
       guardian: await roundTripBalance(walletB, plainHolding.faucetId)

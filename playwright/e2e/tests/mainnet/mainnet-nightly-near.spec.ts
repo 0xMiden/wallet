@@ -4,6 +4,7 @@ import { createPublicClient, createWalletClient, erc20Abi, formatUnits, getAddre
 import { privateKeyToAccount } from 'viem/accounts';
 import { arbitrum } from 'viem/chains';
 
+import { sanitizedErrorCause } from '../../../../scripts/mainnet-log-tail.mjs';
 import {
   assertOneClickQuoteBinding,
   fetchOneClickStatus,
@@ -260,6 +261,7 @@ test('Guardian bridges USDCX to Arbitrum USDC and back via NEAR 1Click', async (
       slippageTolerance: 100
     });
 
+    let lastQuoteError: unknown;
     const planned = await searchSmallestViableAmount({
       firstAmount: 1n,
       maximumAmount: available < maxPrincipal ? available : maxPrincipal,
@@ -293,10 +295,23 @@ test('Guardian bridges USDCX to Arbitrum USDC and back via NEAR 1Click', async (
             tokenValueUsdMicro(evmBefore.gasReserveWei, 18, ethPrice, true);
           if (worstCase > MAINNET_LOOP_LOSS_CAP) return undefined;
           return { forward, reverse, worstCase };
-        } catch {
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          if (/missing refundFee|signature|binding/i.test(message)) throw error;
+          lastQuoteError = error;
           return undefined;
         }
       }
+    }).catch(error => {
+      if (lastQuoteError !== undefined) {
+        throw new Error(
+          `${error instanceof Error ? error.message : String(error)} (${sanitizedErrorCause(lastQuoteError, process.env)})`,
+          {
+            cause: lastQuoteError
+          }
+        );
+      }
+      throw error;
     });
 
     // Reuse the signed-economics wet quote directly; otherwise request a fresh wet quote with a 15-minute deadline.
@@ -419,9 +434,23 @@ test('Guardian bridges USDCX to Arbitrum USDC and back via NEAR 1Click', async (
             resolvedSourceHash,
             resolvedSourceNoteId
           );
-          const refundHashes = extractRefundHashes(settledForward, resolvedSourceHash, resolvedSourceNoteId);
+          const safeRefundReason = sanitizedErrorCause(
+            { message: String(settledForward.swapDetails.refundReason ?? 'unknown') },
+            process.env
+          );
+          const refundHashes = extractRefundHashes(settledForward, resolvedSourceHash, resolvedSourceNoteId).map(
+            hash => (/^(?:0x)?[0-9a-f]{64}$/i.test(hash) ? hash : sanitizedErrorCause({ message: hash }, process.env))
+          );
+          const beforeRefundBalance = await vaultBalanceByFaucetId(walletB.page, nativeFaucet);
           await walletB.triggerSync(true);
-          await walletB.claimAllNotes(MAX_CLAIM_CALL_MS);
+          await walletB.claimAllNotes(MAX_CLAIM_CALL_MS).catch(() => {});
+          await walletB.refreshBalancesLanded(90_000);
+          const afterRefundBalance = await vaultBalanceByFaucetId(walletB.page, nativeFaucet);
+          const refundDelta = afterRefundBalance > beforeRefundBalance ? afterRefundBalance - beforeRefundBalance : 0n;
+          const sweepConfirmed = refundDelta > 0n;
+          const statusLabel = sweepConfirmed
+            ? 'FAIL (forward refunded and swept)'
+            : 'FAIL (forward refunded, sweep unconfirmed)';
           writeNearSummary(
             {
               status: 'refunded',
@@ -429,22 +458,27 @@ test('Guardian bridges USDCX to Arbitrum USDC and back via NEAR 1Click', async (
               sourceHash,
               sourceNoteId,
               sourceMatched: matchedSource,
-              refundReason: settledForward.swapDetails.refundReason ?? null,
+              refundReason: safeRefundReason,
               refundedAmount: settledForward.swapDetails.refundedAmount ?? null,
-              refundHashes
+              refundHashes,
+              sweepConfirmed,
+              beforeRefundBalance: beforeRefundBalance.toString(),
+              afterRefundBalance: afterRefundBalance.toString(),
+              refundDelta: refundDelta.toString()
             },
             [
               '### Mainnet NEAR 1Click (USDCX <-> Arbitrum USDC)',
-              '- Status: FAIL (forward refunded and swept)',
+              `- Status: ${statusLabel}`,
               `- Source tx/note: ${sourceHash} / ${sourceNoteId} (matched=${matchedSource})`,
-              `- Refund reason: ${settledForward.swapDetails.refundReason ?? 'unknown'}`,
+              `- Refund reason: ${safeRefundReason}`,
+              `- Refund sweep: confirmed=${sweepConfirmed} (before=${beforeRefundBalance}, after=${afterRefundBalance}, delta=${refundDelta})`,
               `- Refund hashes: ${refundHashes.join(', ') || 'none'}`
             ]
           );
           wroteSummary = true;
           throw new Error(
-            `NEAR forward quote refunded (reason=${settledForward.swapDetails.refundReason ?? 'unknown'}, ` +
-              `sourceMatched=${matchedSource}, refundHashes=${refundHashes.join(',') || 'none'})`
+            `NEAR forward quote refunded (reason=${safeRefundReason}, ` +
+              `sourceMatched=${matchedSource}, sweepConfirmed=${sweepConfirmed}, refundHashes=${refundHashes.join(',') || 'none'})`
           );
         }
         if (settledForward?.status === 'FAILED') {
@@ -705,7 +739,10 @@ test('Guardian bridges USDCX to Arbitrum USDC and back via NEAR 1Click', async (
                   .claimAllNotes(Math.min(Math.max(1, Math.floor(remainingMs / 2)), MAX_CLAIM_CALL_MS))
                   .catch(() => {});
               }
-              await walletB.refreshBalancesLanded(90_000);
+              const refreshMs = claimDeadline - Date.now();
+              if (refreshMs > 0) {
+                await walletB.refreshBalancesLanded(Math.max(1, Math.min(90_000, refreshMs)));
+              }
               const afterClaim = await readPendingState();
               if (afterClaim.hasReturn) sawReturn = true;
               const consumed = sawReturn || (await hasCompletedConsume());
@@ -787,7 +824,7 @@ test('Guardian bridges USDCX to Arbitrum USDC and back via NEAR 1Click', async (
     wroteSummary = true;
   } catch (error) {
     if (!wroteSummary) {
-      const reason = (error instanceof Error ? error.message : String(error)).replace(/\s+/g, ' ').slice(0, 200);
+      const reason = sanitizedErrorCause(error, process.env);
       writeNearSummary(
         {
           status: 'failed',

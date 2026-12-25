@@ -83,11 +83,13 @@ describe('readMainnetJson', () => {
     ).resolves.toEqual({ ok: 1 });
     expect(fast429).toHaveBeenCalledTimes(2);
 
-    // HTTP-date Retry-After relative to the Date header (over-budget, within-budget, and malformed).
+    // HTTP-date Retry-After and x-ratelimit-reset relative to the Date header with Date.now() skewed away from Date.
     const dateNow = 'Thu, 01 Jan 2026 00:00:00 GMT';
     const retryLater = 'Thu, 01 Jan 2026 00:01:00 GMT';
-    const nowSpy = jest.spyOn(Date, 'now').mockReturnValue(Date.parse(dateNow));
+    const nowSec = Math.floor(Date.parse(dateNow) / 1000);
+    const nowSpy = jest.spyOn(Date, 'now').mockReturnValue(Date.parse(dateNow) + 120_000);
     try {
+      // With Date.now() 2m ahead of headers.date, falling back to local time would yield 0ms and retry.
       const dateHeader503 = jest.fn(
         async () => new Response('busy', { status: 503, headers: { date: dateNow, 'retry-after': retryLater } })
       );
@@ -101,6 +103,65 @@ describe('readMainnetJson', () => {
       ).rejects.toThrow('HTTP 503');
       expect(dateHeader503).toHaveBeenCalledTimes(1);
 
+      const rfc850503 = jest.fn(
+        async () =>
+          new Response('busy', {
+            status: 503,
+            headers: { date: dateNow, 'retry-after': 'Thursday, 01-Jan-26 00:01:00 GMT' }
+          })
+      );
+      await expect(
+        readMainnetJson('https://example.test/data', {
+          fetchImpl: rfc850503,
+          label: 'fixture',
+          timeoutMs: 1_000,
+          delays: [5]
+        })
+      ).rejects.toThrow('HTTP 503');
+      expect(rfc850503).toHaveBeenCalledTimes(1);
+
+      const asctime503 = jest.fn(
+        async () =>
+          new Response('busy', {
+            status: 503,
+            headers: { date: dateNow, 'retry-after': 'Thu Jan  1 00:01:00 2026' }
+          })
+      );
+      await expect(
+        readMainnetJson('https://example.test/data', {
+          fetchImpl: asctime503,
+          label: 'fixture',
+          timeoutMs: 1_000,
+          delays: [5]
+        })
+      ).rejects.toThrow('HTTP 503');
+      expect(asctime503).toHaveBeenCalledTimes(1);
+
+      // x-ratelimit-remaining: 0 with future reset relative to headers.date exceeds largestDelay even when Date.now() is past reset.
+      const rateLimited = jest.fn(
+        async () =>
+          new Response('limited', {
+            status: 403,
+            headers: {
+              date: dateNow,
+              'retry-after': '0',
+              'x-ratelimit-remaining': '0',
+              'x-ratelimit-reset': String(nowSec + 60)
+            }
+          })
+      );
+      await expect(
+        readMainnetJson('https://example.test/data', {
+          fetchImpl: rateLimited,
+          label: 'fixture',
+          timeoutMs: 1_000,
+          delays: [5]
+        })
+      ).rejects.toThrow('HTTP 403');
+      expect(rateLimited).toHaveBeenCalledTimes(1);
+
+      // With Date.now() 2m behind headers.date, falling back to local time would yield 120s and refuse to retry.
+      nowSpy.mockReturnValue(Date.parse(dateNow) - 120_000);
       const dateHeader429 = jest
         .fn()
         .mockResolvedValueOnce(
@@ -130,29 +191,22 @@ describe('readMainnetJson', () => {
       ).rejects.toThrow('HTTP 429');
       expect(badDate).toHaveBeenCalledTimes(1);
 
-      // x-ratelimit-remaining: 0 with future reset exceeds largestDelay even when retry-after is 0.
-      const nowSec = Math.floor(Date.parse(dateNow) / 1000);
-      const rateLimited = jest.fn(
+      const impossibleDate = jest.fn(
         async () =>
-          new Response('limited', {
-            status: 403,
-            headers: {
-              date: dateNow,
-              'retry-after': '0',
-              'x-ratelimit-remaining': '0',
-              'x-ratelimit-reset': String(nowSec + 120)
-            }
+          new Response('slow down', {
+            status: 429,
+            headers: { date: dateNow, 'retry-after': 'Thu, 32 Jan 2026 00:00:00 GMT' }
           })
       );
       await expect(
         readMainnetJson('https://example.test/data', {
-          fetchImpl: rateLimited,
+          fetchImpl: impossibleDate,
           label: 'fixture',
           timeoutMs: 1_000,
           delays: [5]
         })
-      ).rejects.toThrow('HTTP 403');
-      expect(rateLimited).toHaveBeenCalledTimes(1);
+      ).rejects.toThrow('HTTP 429');
+      expect(impossibleDate).toHaveBeenCalledTimes(1);
 
       // Missing x-ratelimit-reset with x-ratelimit-remaining: 0 stops immediately even on 429 with retry-after: 0.
       const missingReset = jest.fn(
@@ -172,7 +226,7 @@ describe('readMainnetJson', () => {
       ).rejects.toThrow('HTTP 429');
       expect(missingReset).toHaveBeenCalledTimes(1);
 
-      // Short x-ratelimit-reset overrides 429 status default (60_000ms) and retries once.
+      // Short x-ratelimit-reset relative to headers.date overrides both 429 default and behind-skewed Date.now().
       const shortReset = jest
         .fn()
         .mockResolvedValueOnce(

@@ -1,5 +1,6 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 
+import { sanitizedErrorCause } from '../../../../scripts/mainnet-log-tail.mjs';
 import { expect, test, type GuardianAwareWalletPage } from '../../fixtures/two-wallets';
 import {
   vaultBalanceByFaucetId,
@@ -161,7 +162,8 @@ async function executeSwapLeg(
   minimum: bigint,
   label: 'forward' | 'reverse',
   observe: ReturnType<typeof observeNightly>,
-  expectedReceiveFloor: bigint
+  receiveBase: bigint,
+  reverseFeeReserve = 0n
 ): Promise<{ orderId: string; minimumReceive: bigint }> {
   const beforeIds = new Set(
     (await readTransactionRows(wallet.page)).filter(row => row.type === 'swap').map(row => row.id)
@@ -186,6 +188,7 @@ async function executeSwapLeg(
       );
     }
   );
+  const expectedReceiveFloor = receiveBase - reverseFeeReserve + BigInt(prepared.minimumReceive);
   await observedStage(observe, { key: 'submission', origin: 'wallet_ui', errorCode: 'submission_failed' }, () =>
     prepared.submit()
   );
@@ -362,7 +365,7 @@ test('Guardian swaps USDCX to USDT and back through the wallet UI', async ({ wal
       selected.forwardMinimum,
       'forward',
       observeForward,
-      usdtBefore + selected.forwardMinimum
+      usdtBefore
     );
     forwardOrderId = forwardLeg.orderId;
     await walletB.refreshBalancesLanded(90_000);
@@ -397,7 +400,8 @@ test('Guardian swaps USDCX to USDT and back through the wallet UI', async ({ wal
       reverseQuote.minimumReceive,
       'reverse',
       observeReverse,
-      usdcxAfterForward - 2n * perTx + reverseQuote.minimumReceive
+      usdcxAfterForward,
+      2n * perTx
     );
     reverseOrderId = reverseLeg.orderId;
     await walletB.refreshBalancesLanded(90_000);
@@ -454,7 +458,7 @@ test('Guardian swaps USDCX to USDT and back through the wallet UI', async ({ wal
       ]
     );
   } catch (error) {
-    const reason = (error instanceof Error ? error.message : String(error)).replace(/\s+/g, ' ').slice(0, 200);
+    const reason = sanitizedErrorCause(error, process.env);
     writeSwapSummary(
       {
         status: 'failed',
