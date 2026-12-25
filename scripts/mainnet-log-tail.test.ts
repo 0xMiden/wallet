@@ -107,7 +107,7 @@ describe('mainnet log tail sanitization', () => {
       'abandon ability able about above absent absorb abstract absurd abuse access accident'
     ]);
     const escapedWords = Array.from({ length: 12 }, () => 'abandon').join('\\n');
-    const escapedRun = `${Array.from({ length: 22 }, () => 'abc').join('\\n')}!`;
+    const escapedRun = `${Array.from({ length: 22 }, () => 'abc').join('\\n')}abcdefghi`;
     const escapedStart = Date.now();
     const escapedCleaned = sanitizedTail(`${escapedWords}\n${escapedRun}\nalpha\\tbeta\\ngamma`, ['alpha beta gamma']);
     expect(Date.now() - start).toBeLessThan(1_000);

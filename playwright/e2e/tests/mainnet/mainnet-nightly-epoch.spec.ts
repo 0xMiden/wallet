@@ -318,7 +318,7 @@ test('Guardian bridges USDCX to Arbitrum USDC and back via Epoch', async ({ wall
       network: 'arbitrum',
       route: 'epoch'
     });
-    const allocatorOrigin = new URL(allocatorUrl).origin;
+    const expectedQuoteEndpoint = `${allocatorUrl.replace(/\/+$/, '')}/checkIfDepositNeeded`.toLowerCase();
     let latestQuote:
       | { ready: Promise<{ ok: boolean; status: number; body: Record<string, unknown> | null }> }
       | undefined;
@@ -330,7 +330,7 @@ test('Guardian bridges USDCX to Arbitrum USDC and back via Epoch', async ({ wall
       } catch {
         return;
       }
-      if (parsedUrl.origin !== allocatorOrigin || parsedUrl.pathname.toLowerCase() !== '/checkifdepositneeded') {
+      if (`${parsedUrl.origin}${parsedUrl.pathname}`.toLowerCase() !== expectedQuoteEndpoint) {
         return;
       }
       latestQuote = {
@@ -460,14 +460,18 @@ test('Guardian bridges USDCX to Arbitrum USDC and back via Epoch', async ({ wall
                 throw error;
               }
               if (!Array.isArray(status)) return '';
-              const leg = status.find(
+              const legs = status.filter(
                 entry =>
                   entry.chainId === ARBITRUM_CHAIN_ID &&
                   ['success', 'completed'].includes(entry.status) &&
                   typeof entry.transactionHash === 'string' &&
                   isHash(entry.transactionHash)
               );
-              localForwardFillHash = leg?.transactionHash as Hash | undefined;
+              const hashes = [...new Set(legs.map(entry => String(entry.transactionHash).toLowerCase()))];
+              if (hashes.length > 1) {
+                throw new Error(`Ambiguous Epoch forward fill hashes: ${hashes.length}`);
+              }
+              localForwardFillHash = hashes[0] as Hash | undefined;
               return localForwardFillHash ?? '';
             },
             { timeout: SETTLE_TIMEOUT_MS, intervals: [5_000, 10_000, 15_000] }
@@ -481,6 +485,11 @@ test('Guardian bridges USDCX to Arbitrum USDC and back via Epoch', async ({ wall
     expect(receivedUsdc, 'Epoch Arbitrum USDC received below reviewed minimum').toBeGreaterThanOrEqual(
       reviewedForwardFloor
     );
+    const evmAfterForward = await readArbitrumHolding(publicClient, arbUsdc, evmAccount.address);
+    expect(
+      evmAfterForward.balanceBaseUnits,
+      'Epoch Arbitrum USDC balance did not increase by receipt payout'
+    ).toBeGreaterThanOrEqual(evmBefore.balanceBaseUnits + receivedUsdc);
     observeForward(
       { outcome: 'usable_receipt', received: nightlyAmount({ symbol: 'USDC', decimals: 6 }, receivedUsdc) },
       { key: 'usable_receipt', origin: 'wallet_assertion', status: 'passed', ...forwardTiming() }
@@ -587,13 +596,18 @@ test('Guardian bridges USDCX to Arbitrum USDC and back via Epoch', async ({ wall
                 throw error;
               }
               if (!Array.isArray(status)) return '';
-              const leg = status.find(
+              const legs = status.filter(
                 entry =>
                   entry.chainId === sdkMod.MIDEN_VIRTUAL_CHAIN_ID &&
                   ['success', 'completed'].includes(entry.status) &&
-                  typeof Reflect.get(entry, 'midenNoteId') === 'string'
+                  typeof Reflect.get(entry, 'midenNoteId') === 'string' &&
+                  isHash(String(Reflect.get(entry, 'midenNoteId')))
               );
-              localReturnNoteId = leg ? String(Reflect.get(leg, 'midenNoteId')) : undefined;
+              const noteIds = [...new Set(legs.map(entry => String(Reflect.get(entry, 'midenNoteId')).toLowerCase()))];
+              if (noteIds.length > 1) {
+                throw new Error(`Ambiguous Epoch reverse return notes: ${noteIds.length}`);
+              }
+              localReturnNoteId = noteIds[0];
               return localReturnNoteId ?? '';
             },
             { timeout: SETTLE_TIMEOUT_MS, intervals: [5_000, 10_000, 15_000] }

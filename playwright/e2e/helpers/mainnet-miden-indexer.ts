@@ -3,6 +3,13 @@ import { setTimeout as delay } from 'node:timers/promises';
 
 import { isRecord } from '../../../src/lib/update/guards';
 
+export class TransientIndexerError extends Error {
+  constructor(message: string, options?: ErrorOptions) {
+    super(message, options);
+    this.name = 'TransientIndexerError';
+  }
+}
+
 export interface MainnetMidenOutputCandidates {
   transactionId: string;
   senderAddress: string;
@@ -28,7 +35,13 @@ async function read(
       signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(10_000)]) : AbortSignal.timeout(10_000),
       redirect: 'error'
     });
-    if (!response.ok || !response.headers.get('content-type')?.includes('application/json') || !response.body)
+    if (!response.ok) {
+      if (response.status === 429 || response.status >= 500) {
+        throw new TransientIndexerError(`Indexer HTTP ${response.status}`);
+      }
+      throw new Error('Invalid indexer response');
+    }
+    if (!response.headers.get('content-type')?.includes('application/json') || !response.body)
       throw new Error('Invalid indexer response');
     const reader = response.body.getReader();
     const decoder = new TextDecoder();
@@ -74,7 +87,15 @@ async function read(
     )
       throw new Error('Indexer returned lookup errors');
     return result.data;
-  } catch {
+  } catch (error) {
+    if (signal?.aborted) throw signal.reason;
+    if (error instanceof TransientIndexerError) throw error;
+    if (
+      error instanceof TypeError ||
+      (error instanceof Error && (error.name === 'AbortError' || error.name === 'TimeoutError'))
+    ) {
+      throw new TransientIndexerError('Public mainnet maker lookup temporarily unavailable', { cause: error });
+    }
     throw new Error('Public mainnet maker lookup failed; no settlement inferred');
   }
 }

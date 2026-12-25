@@ -246,7 +246,10 @@ async function executeSwapLeg(
                 .claimAllNotes(Math.min(Math.max(1, Math.floor(remainingMs / 2)), MAX_CLAIM_CALL_MS))
                 .catch(() => {});
             }
-            await wallet.refreshBalancesLanded(90_000);
+            const refreshMs = claimDeadline - Date.now();
+            if (refreshMs > 0) {
+              await wallet.refreshBalancesLanded(Math.max(1, Math.min(90_000, refreshMs)));
+            }
             return vaultBalanceByFaucetId(wallet.page, requested.faucetId);
           },
           {

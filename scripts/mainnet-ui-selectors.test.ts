@@ -8,6 +8,7 @@ const HELPER_AND_SPEC_FILES = [
   'playwright/e2e/helpers/mainnet-swap-ui.ts',
   'playwright/e2e/helpers/mainnet-one-click-ui.ts',
   'playwright/e2e/helpers/mainnet-bridge-send.ts',
+  'playwright/e2e/helpers/bridge.ts',
   'playwright/e2e/helpers/command-send.ts',
   'playwright/e2e/helpers/contact-network.ts',
   'playwright/e2e/tests/mainnet/mainnet-nightly-swap.spec.ts',
@@ -30,6 +31,10 @@ const DYNAMIC_SRC_PATTERNS: Record<string, { file: string; snippet: string }[]> 
   ],
   'send-network-options': [
     { file: 'src/screens/send-flow/NetworkField.tsx', snippet: 'data-testid={`${testIdPrefix}-network-options`}' },
+    { file: 'src/screens/send-flow/SelectRecipient.tsx', snippet: 'testIdPrefix="send"' }
+  ],
+  'send-network-picker': [
+    { file: 'src/screens/send-flow/NetworkField.tsx', snippet: '`${testIdPrefix}-network-picker`' },
     { file: 'src/screens/send-flow/SelectRecipient.tsx', snippet: 'testIdPrefix="send"' }
   ]
 };

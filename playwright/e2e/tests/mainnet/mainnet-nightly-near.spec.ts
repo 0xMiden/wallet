@@ -30,6 +30,7 @@ import { MAINNET_LOOP_LOSS_CAP, realizedMainnetLoopLoss } from '../../helpers/ma
 import { canonicalMainnetLoopFaucet } from '../../helpers/mainnet-loop-config';
 import {
   readMainnetMidenOutputCandidates,
+  TransientIndexerError,
   waitForMainnetMidenOwnNoteCreator
 } from '../../helpers/mainnet-miden-indexer';
 import { matchesMainnetNearMidenSource } from '../../helpers/mainnet-near-evm';
@@ -94,85 +95,89 @@ async function resolvePrincipalOutputNoteId(
   timeoutMs = 60_000
 ): Promise<string> {
   if (outputNoteIds.length === 1 && outputNoteIds[0]) return outputNoteIds[0];
-  const rpc = new RpcClient(new Endpoint(getEnvironmentConfig().rpcUrl));
   const deadline = Date.now() + timeoutMs;
-  let inFlight: Promise<unknown> | undefined;
-  let runtimeError = false;
-  try {
-    let matchedId = '';
-    let lastCount = 0;
-    let lastError: unknown;
-    await expect
-      .poll(
-        async () => {
-          const remainingMs = deadline - Date.now();
-          if (remainingMs <= 0) return '';
-          try {
-            // Allocate fresh NoteId handles per attempt because getNotesById moves handles into Rust/WASM.
-            const parsed = outputNoteIds.map(id => NoteId.fromHex(id));
-            const notes = await withRpcTimeout(
-              () => {
-                const call = rpc.getNotesById(parsed);
-                inFlight = call;
-                return call;
-              },
-              'NEAR output note lookup',
-              { timeoutMs: Math.max(1, Math.min(15_000, remainingMs)), retries: 0 }
-            );
-            inFlight = undefined;
-            const matches = notes.filter(note =>
-              (note.note?.assets().fungibleAssets() ?? []).some(
-                asset =>
-                  asset.faucetId().toString().toLowerCase() === faucetHex.toLowerCase() && asset.amount() === principal
-              )
-            );
-            lastCount = matches.length;
-            lastError = undefined;
-            matchedId = matches.length === 1 && matches[0] ? matches[0].noteId.toString() : '';
-            return matchedId;
-          } catch (error) {
-            if (error instanceof WebAssembly.RuntimeError) runtimeError = true;
+  const endpointUrl = getEnvironmentConfig().rpcUrl;
+  let matchedId = '';
+  let lastCount = 0;
+  let lastError: unknown;
+  await expect
+    .poll(
+      async () => {
+        const remainingMs = deadline - Date.now();
+        if (remainingMs <= 0) return '';
+        // Fresh RpcClient per non-overlapping attempt prevents reusing a timed-out or trapped WASM handle.
+        const rpc = new RpcClient(new Endpoint(endpointUrl));
+        let inFlight: Promise<unknown> | undefined;
+        let runtimeError = false;
+        try {
+          // Allocate fresh NoteId handles per attempt because getNotesById moves handles into Rust/WASM.
+          const parsed = outputNoteIds.map(id => NoteId.fromHex(id));
+          const notes = await withRpcTimeout(
+            () => {
+              const call = rpc.getNotesById(parsed);
+              inFlight = call;
+              return call;
+            },
+            'NEAR output note lookup',
+            { timeoutMs: Math.max(1, Math.min(15_000, remainingMs)), retries: 0 }
+          );
+          inFlight = undefined;
+          const matches = notes.filter(note =>
+            (note.note?.assets().fungibleAssets() ?? []).some(
+              asset =>
+                asset.faucetId().toString().toLowerCase() === faucetHex.toLowerCase() && asset.amount() === principal
+            )
+          );
+          lastCount = matches.length;
+          lastError = undefined;
+          matchedId = matches.length === 1 && matches[0] ? matches[0].noteId.toString() : '';
+          return matchedId;
+        } catch (error) {
+          if (error instanceof WebAssembly.RuntimeError) {
+            runtimeError = true;
             lastError = error;
-            return '';
+            throw error;
           }
-        },
-        {
-          timeout: timeoutMs,
-          intervals: [2_000],
-          message: `Expected exactly one output note carrying ${principal} of ${faucetHex} within ${timeoutMs}ms`
+          lastError = error;
+          return '';
+        } finally {
+          let settled = inFlight === undefined;
+          if (inFlight) {
+            let timer: ReturnType<typeof setTimeout> | undefined;
+            await Promise.race([
+              inFlight.then(
+                () => {
+                  settled = true;
+                },
+                () => {
+                  settled = true;
+                }
+              ),
+              new Promise<void>(resolve => {
+                timer = setTimeout(resolve, 2_000);
+              })
+            ]).finally(() => {
+              if (timer !== undefined) clearTimeout(timer);
+            });
+          }
+          if (settled && !runtimeError) rpc.free();
         }
-      )
-      .not.toBe('')
-      .catch(() => {
-        const detail = lastError ? ` error=${lastError instanceof Error ? lastError.message : String(lastError)}` : '';
-        throw new Error(
-          `Expected exactly one output note carrying ${principal} of ${faucetHex} within ${timeoutMs}ms (last=${lastCount}${detail})`,
-          lastError ? { cause: lastError } : undefined
-        );
-      });
-    return matchedId;
-  } finally {
-    let settled = inFlight === undefined;
-    if (inFlight) {
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      await Promise.race([
-        inFlight.then(
-          () => {
-            settled = true;
-          },
-          () => {
-            settled = true;
-          }
-        ),
-        new Promise<void>(resolve => {
-          timer = setTimeout(resolve, 2_000);
-        })
-      ]).finally(() => {
-        if (timer !== undefined) clearTimeout(timer);
-      });
-    }
-    if (settled && !runtimeError) rpc.free();
-  }
+      },
+      {
+        timeout: timeoutMs,
+        intervals: [2_000],
+        message: `Expected exactly one output note carrying ${principal} of ${faucetHex} within ${timeoutMs}ms`
+      }
+    )
+    .not.toBe('')
+    .catch(() => {
+      const detail = lastError ? ` error=${lastError instanceof Error ? lastError.message : String(lastError)}` : '';
+      throw new Error(
+        `Expected exactly one output note carrying ${principal} of ${faucetHex} within ${timeoutMs}ms (last=${lastCount}${detail})`,
+        lastError ? { cause: lastError } : undefined
+      );
+    });
+  return matchedId;
 }
 
 test('Guardian bridges USDCX to Arbitrum USDC and back via NEAR 1Click', async ({ walletB }, info) => {
@@ -279,13 +284,15 @@ test('Guardian bridges USDCX to Arbitrum USDC and back via NEAR 1Click', async (
       const output = tokenValueUsdMicro(BigInt(quote.quote.minAmountOut), 6, outPrice, false);
       const market = input > output ? input - output : 0n;
       if (signedEconomics) return market + signedMainnetNearFees(quote, inPrice, outPrice);
-      if (quote.quote.refundFee === undefined) {
-        throw new Error('Unsigned 1Click quote is missing refundFee');
+      const refundFeeRaw = quote.quote.refundFee;
+      const withdrawFeeRaw = quote.quote.withdrawFee ?? '0';
+      if (typeof refundFeeRaw !== 'string' || !/^\d+$/.test(refundFeeRaw) || !/^\d+$/.test(withdrawFeeRaw)) {
+        throw new Error('Unsigned 1Click quote is missing valid refundFee/withdrawFee');
       }
       return (
         market +
-        tokenValueUsdMicro(BigInt(quote.quote.refundFee), 6, inPrice, true) +
-        tokenValueUsdMicro(BigInt(quote.quote.withdrawFee ?? '0'), 6, outPrice, true)
+        tokenValueUsdMicro(BigInt(refundFeeRaw), 6, inPrice, true) +
+        tokenValueUsdMicro(BigInt(withdrawFeeRaw), 6, outPrice, true)
       );
     };
 
@@ -341,12 +348,20 @@ test('Guardian bridges USDCX to Arbitrum USDC and back via NEAR 1Click', async (
           return { forward, reverse, worstCase };
         } catch (error) {
           if (isTransientOneClickError(error)) throw error;
-          if (error instanceof OneClickHttpError && (error.status === 401 || error.status === 403)) throw error;
-          const message = error instanceof Error ? error.message : String(error);
-          if (/missing refundFee|signature|binding|deadline|config|invalid_recipient|invalid_asset/i.test(message)) {
+          if (
+            error instanceof OneClickHttpError &&
+            (error.status === 401 || error.status === 403 || /invalid_recipient|invalid_asset/i.test(error.code ?? ''))
+          ) {
             throw error;
           }
-          lastQuoteError = error;
+          const message = error instanceof Error ? error.message : String(error);
+          if (/missing (?:valid )?refundFee|signature|binding|deadline|config/i.test(message)) {
+            throw error;
+          }
+          lastQuoteError =
+            error instanceof OneClickHttpError && error.code
+              ? new Error(`${message} (code=${error.code})`, { cause: error })
+              : error;
           return undefined;
         }
       }
@@ -521,7 +536,11 @@ test('Guardian bridges USDCX to Arbitrum USDC and back via NEAR 1Click', async (
               sourceNoteId,
               sourceMatched: matchedSource,
               refundReason: safeRefundReason,
-              refundedAmount: settledForward.swapDetails.refundedAmount ?? null,
+              refundedAmount:
+                typeof settledForward.swapDetails.refundedAmount === 'string' &&
+                /^\d+$/.test(settledForward.swapDetails.refundedAmount)
+                  ? settledForward.swapDetails.refundedAmount
+                  : null,
               refundHashes,
               sweepConfirmed,
               beforeRefundBalance: midenAfterForward.toString(),
@@ -574,6 +593,11 @@ test('Guardian bridges USDCX to Arbitrum USDC and back via NEAR 1Click', async (
     expect(receivedUsdc, 'NEAR Arbitrum USDC received below quoted minimum').toBeGreaterThanOrEqual(
       BigInt(forwardQuote.quote.minAmountOut)
     );
+    const evmAfterForward = await readMainnetEvmHolding(arbAsset, evmAccount.address);
+    expect(
+      evmAfterForward.balanceBaseUnits,
+      'NEAR Arbitrum USDC balance did not increase by receipt payout'
+    ).toBeGreaterThanOrEqual(evmBefore.balanceBaseUnits + receivedUsdc);
     observeForward(
       { outcome: 'usable_receipt', received: nightlyAmount({ symbol: 'USDC', decimals: 6 }, receivedUsdc) },
       { key: 'usable_receipt', origin: 'wallet_assertion', status: 'passed', ...forwardTiming() }
@@ -631,19 +655,25 @@ test('Guardian bridges USDCX to Arbitrum USDC and back via NEAR 1Click', async (
         `NEAR reverse wet quote minAmountOut ${reverseMinOut} fell below planned ${plannedReverseMinOut}`
       );
     }
-    if (!signedEconomics && reverseQuote.quote.refundFee === undefined) {
-      throw new Error('Unsigned NEAR reverse quote is missing refundFee');
-    }
-    const reverseInput = planned.amount > receivedUsdc ? planned.amount : receivedUsdc;
-    const plannedInputUsd = tokenValueUsdMicro(reverseInput, 6, nativePrice, true);
+    const forwardInputUsd = tokenValueUsdMicro(planned.amount, 6, nativePrice, true);
+    const reverseInputUsd = tokenValueUsdMicro(receivedUsdc, 6, tokenPrice, true);
+    const maxInputUsd = forwardInputUsd > reverseInputUsd ? forwardInputUsd : reverseInputUsd;
     const reverseOutUsd = tokenValueUsdMicro(reverseMinOut, 6, nativePrice, false);
-    const reverseSpread = plannedInputUsd > reverseOutUsd ? plannedInputUsd - reverseOutUsd : 0n;
+    const reverseSpread = maxInputUsd > reverseOutUsd ? maxInputUsd - reverseOutUsd : 0n;
+    const reverseRefundFee = reverseQuote.quote.refundFee;
+    const reverseWithdrawFee = reverseQuote.quote.withdrawFee ?? '0';
+    if (
+      !signedEconomics &&
+      (typeof reverseRefundFee !== 'string' || !/^\d+$/.test(reverseRefundFee) || !/^\d+$/.test(reverseWithdrawFee))
+    ) {
+      throw new Error('Unsigned NEAR reverse quote is missing valid refundFee/withdrawFee');
+    }
     const reverseLoss =
       reverseSpread +
       (signedEconomics
         ? signedMainnetNearFees(reverseQuote, tokenPrice, nativePrice)
-        : tokenValueUsdMicro(BigInt(reverseQuote.quote.refundFee!), 6, tokenPrice, true) +
-          tokenValueUsdMicro(BigInt(reverseQuote.quote.withdrawFee ?? '0'), 6, nativePrice, true)) +
+        : tokenValueUsdMicro(BigInt(reverseRefundFee!), 6, tokenPrice, true) +
+          tokenValueUsdMicro(BigInt(reverseWithdrawFee), 6, nativePrice, true)) +
       tokenValueUsdMicro(midenFeeBudget, 6, nativePrice, true) +
       tokenValueUsdMicro(evmBefore.gasReserveWei, 18, ethPrice, true);
     if (reverseLoss > MAINNET_LOOP_LOSS_CAP) {
@@ -742,7 +772,7 @@ test('Guardian bridges USDCX to Arbitrum USDC and back via NEAR 1Click', async (
             return reverseNoteIds.length;
           } catch (error) {
             const message = error instanceof Error ? error.message : String(error);
-            if (!/not found|missing|absent/i.test(message)) {
+            if (!(error instanceof TransientIndexerError) && !/not found|missing|absent/i.test(message)) {
               throw error;
             }
             lastCandidateError = error;

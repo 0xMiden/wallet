@@ -542,6 +542,9 @@ describe('nightly workflow report wiring', () => {
     ];
     expect(calls.sort()).toEqual(expectedIds);
     for (const id of expectedIds) expect(INVOCATIONS.has(id)).toBe(true);
+    const mainnetInvocationCount = [...INVOCATIONS.values()].filter(entry => entry.jobKey === 'mainnet').length;
+    const schemaInvocations = record(record(schema.properties).invocations);
+    expect(schemaInvocations.maxItems).toBeGreaterThanOrEqual(mainnetInvocationCount);
 
     const jobs = record(record(YAML.parse(source)).jobs);
     const mainJob = record(jobs['mainnet-nightly']);

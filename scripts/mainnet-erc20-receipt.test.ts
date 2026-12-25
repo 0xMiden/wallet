@@ -32,6 +32,13 @@ describe('extractErc20Received', () => {
     expect(() => extractErc20Received([transferLog(TOKEN, RECIPIENT, RECIPIENT, 30n)], TOKEN, RECIPIENT)).toThrow(
       'self-filled'
     );
+    expect(() =>
+      extractErc20Received(
+        [transferLog(TOKEN, SENDER, RECIPIENT, 30n), transferLog(TOKEN, RECIPIENT, OTHER_RECIPIENT, 30n)],
+        TOKEN,
+        RECIPIENT
+      )
+    ).toThrow('debited in the same tx');
     expect(extractErc20Received([...noise, transferLog(TOKEN, SENDER, RECIPIENT, 999n)], TOKEN, RECIPIENT)).toBe(999n);
   });
 

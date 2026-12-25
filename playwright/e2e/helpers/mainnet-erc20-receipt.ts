@@ -6,12 +6,13 @@ export function extractErc20Received(
   token: Address,
   recipient: Address
 ): bigint {
-  const transfers = parseEventLogs({ abi: erc20Abi, eventName: 'Transfer', logs, strict: true }).filter(
-    log => log.address.toLowerCase() === token.toLowerCase() && log.args.to.toLowerCase() === recipient.toLowerCase()
+  const tokenLogs = parseEventLogs({ abi: erc20Abi, eventName: 'Transfer', logs, strict: true }).filter(
+    log => log.address.toLowerCase() === token.toLowerCase()
   );
-  if (transfers.some(log => log.args.from.toLowerCase() === recipient.toLowerCase())) {
-    throw new Error(`ERC-20 Transfer to ${recipient} cannot be self-filled`);
+  if (tokenLogs.some(log => log.args.from.toLowerCase() === recipient.toLowerCase())) {
+    throw new Error(`ERC-20 Transfer from ${recipient} cannot be self-filled or debited in the same tx`);
   }
+  const transfers = tokenLogs.filter(log => log.args.to.toLowerCase() === recipient.toLowerCase());
   const transfer = transfers[0];
   if (!transfer || transfers.length !== 1) {
     throw new Error(`Expected exactly one ERC-20 Transfer to ${recipient}, found ${transfers.length}`);
