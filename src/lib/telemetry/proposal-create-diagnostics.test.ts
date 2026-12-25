@@ -13,7 +13,7 @@ it.each([
     'ConsumeNoteNotAuthenticatedError',
     'consume_notes_note_not_authenticated',
     'consume_note_not_verified',
-    'unmatched'
+    'unreadable'
   ],
   ['MultisigAuthArgsMissingError', 'multisig_auth_args_missing', 'multisig_required_args_missing', undefined]
 ])('publishes a finite unfiltered category for %s', (name, code, expected, reason) => {
@@ -28,20 +28,51 @@ it.each([
 
 it('records proposalCreateNoteVerifyReason only for consume_note_not_verified without raw text', () => {
   const noteId = `0x${'cd'.repeat(32)}`;
-  const error = Object.assign(
-    new Error(
-      `consume_notes: note ${noteId} could not be authenticated: its inclusion proof was imported but the local store could not verify it against the chain even after a sync`
-    ),
-    {
-      name: 'ConsumeNoteNotAuthenticatedError',
-      code: 'consume_notes_note_not_authenticated'
-    }
-  );
+  const reason =
+    'its inclusion proof was imported but the local store could not verify it against the chain even after a sync';
+  const error = Object.assign(new Error(`consume_notes: note ${noteId} could not be authenticated: ${reason}`), {
+    name: 'ConsumeNoteNotAuthenticatedError',
+    code: 'consume_notes_note_not_authenticated',
+    noteId,
+    reason
+  });
   observeProposalCreateRejection(error);
   expect(snapshotProposalCreateDiagnostics(error)).toEqual({
     proposalCreateApi: 'consume_notes',
     proposalCreateFamily: 'consume_note_not_verified',
     proposalCreateNoteVerifyReason: 'post_sync_unverified'
+  });
+
+  const reads = new Map<PropertyKey, number>();
+  const singleReadError = new Proxy(error, {
+    getOwnPropertyDescriptor(target, prop) {
+      reads.set(prop, (reads.get(prop) ?? 0) + 1);
+      return Object.getOwnPropertyDescriptor(target, prop);
+    }
+  });
+  observeProposalCreateRejection(singleReadError);
+  expect(reads.get('name')).toBe(1);
+  expect(reads.get('code')).toBe(1);
+  expect(snapshotProposalCreateDiagnostics(singleReadError)).toEqual({
+    proposalCreateApi: 'consume_notes',
+    proposalCreateFamily: 'consume_note_not_verified',
+    proposalCreateNoteVerifyReason: 'post_sync_unverified'
+  });
+
+  const throwingReason = Object.defineProperty(
+    { name: 'ConsumeNoteNotAuthenticatedError', code: 'consume_notes_note_not_authenticated' },
+    'reason',
+    {
+      get() {
+        throw new Error('private');
+      }
+    }
+  );
+  observeProposalCreateRejection(throwingReason);
+  expect(snapshotProposalCreateDiagnostics(throwingReason)).toEqual({
+    proposalCreateApi: 'consume_notes',
+    proposalCreateFamily: 'consume_note_not_verified',
+    proposalCreateNoteVerifyReason: 'unreadable'
   });
 });
 

@@ -1242,15 +1242,13 @@ it('retains proposalCreateNoteVerifyReason while stripping note ID, address, URL
   const noteId = `0x${'ef'.repeat(32)}`;
   const rpcUrl = 'https://rpc.mainnet.example.invalid/v1';
   const amount = '987654321';
-  const error = Object.assign(
-    new Error(
-      `consume_notes: note ${noteId} could not be authenticated: failed to fetch inclusion proofs from the node: ${rpcUrl} ${ADDRESS} amount=${amount}`
-    ),
-    {
-      name: 'ConsumeNoteNotAuthenticatedError',
-      code: 'consume_notes_note_not_authenticated'
-    }
-  );
+  const reason = `failed to fetch inclusion proofs from the node: ${rpcUrl} ${ADDRESS} amount=${amount}`;
+  const error = Object.assign(new Error(`consume_notes: note ${noteId} could not be authenticated: ${reason}`), {
+    name: 'ConsumeNoteNotAuthenticatedError',
+    code: 'consume_notes_note_not_authenticated',
+    noteId,
+    reason
+  });
   observeProposalCreateRejection(error);
   annotateCrash(error, { proposalStep: 'proposal_create' });
   reportTransactionFailure({

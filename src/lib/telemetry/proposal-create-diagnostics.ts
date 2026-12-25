@@ -1,6 +1,5 @@
 import {
-  classifyConsumeNoteVerifyReason,
-  classifyProposalCreateRejection,
+  classifyProposalCreateFailure,
   PROPOSAL_CREATE_NOTE_VERIFY_REASONS,
   type ProposalCreateFamily,
   type ProposalCreateNoteVerifyReason
@@ -78,16 +77,17 @@ export const validateProposalCreateDiagnostics = (value: unknown): ProposalCreat
 const store = rootDiagnosticStore(validateProposalCreateDiagnostics);
 export const snapshotProposalCreateDiagnostics = store.snapshot;
 export function observeProposalCreateRejection(error: unknown, api: ProposalCreateApi = 'consume_notes'): void {
-  const family = wireFamilies[classifyProposalCreateRejection(error)];
+  const { family, noteVerifyReason } = classifyProposalCreateFailure(error);
+  const wireFamily = wireFamilies[family];
   store.annotate(
     error,
-    family === 'consume_note_not_verified'
+    noteVerifyReason !== undefined
       ? {
           proposalCreateApi: api,
-          proposalCreateFamily: family,
-          proposalCreateNoteVerifyReason: classifyConsumeNoteVerifyReason(error) ?? 'unreadable'
+          proposalCreateFamily: wireFamily,
+          proposalCreateNoteVerifyReason: noteVerifyReason
         }
-      : { proposalCreateApi: api, proposalCreateFamily: family }
+      : { proposalCreateApi: api, proposalCreateFamily: wireFamily }
   );
 }
 export function clearProposalCreateDiagnostics(error: unknown): void {

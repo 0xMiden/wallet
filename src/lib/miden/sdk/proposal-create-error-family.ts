@@ -28,9 +28,10 @@ export const PROPOSAL_CREATE_NOTE_VERIFY_REASONS = [
   'unreadable'
 ] as const;
 export type ProposalCreateNoteVerifyReason = (typeof PROPOSAL_CREATE_NOTE_VERIFY_REASONS)[number];
+const CONSUME_NOTE_AUTH_PAIR = ['ConsumeNoteNotAuthenticatedError', 'consume_notes_note_not_authenticated'] as const;
 const typed: ReadonlyArray<readonly [string, string, ProposalCreateFamily]> = [
   ['LegacyConsumeNotesNoteMissingError', 'consume_notes_legacy_note_missing', 'consume_note_missing'],
-  ['ConsumeNoteNotAuthenticatedError', 'consume_notes_note_not_authenticated', 'consume_note_authentication'],
+  [CONSUME_NOTE_AUTH_PAIR[0], CONSUME_NOTE_AUTH_PAIR[1], 'consume_note_authentication'],
   ['ConsumeNotesMetadataOversizeError', 'consume_notes_metadata_oversize', 'consume_metadata_oversize'],
   ['MultisigAuthArgsMissingError', 'multisig_auth_args_missing', 'multisig_auth_args_missing'],
   ['BoundBlockNotDeclaredError', 'bound_block_not_declared', 'bound_block_not_declared'],
@@ -43,8 +44,6 @@ const prefixes: ReadonlyArray<readonly [string, ProposalCreateFamily]> = [
   ['failed to read the registered protocol configuration: ', 'sdk_protocol_config_read'],
   ['failed to build transaction request: ', 'sdk_request_build']
 ];
-const CONSUME_NOTE_VERIFY_PREFIX = 'consume_notes: note ';
-const CONSUME_NOTE_VERIFY_DELIMITER = ' could not be authenticated: ';
 const consumeNoteVerifyExact: ReadonlyArray<readonly [string, ProposalCreateNoteVerifyReason]> = [
   ['the node has no inclusion proof for it (not committed on chain yet)', 'no_node_proof'],
   [
@@ -57,6 +56,17 @@ const consumeNoteVerifyPrefixes: ReadonlyArray<readonly [string, ProposalCreateN
   ['failed to fetch inclusion proofs from the node: ', 'proof_fetch_failed'],
   ['failed to import it with its inclusion proof: ', 'proof_import_failed']
 ];
+function readConsumeNoteVerifyReason(error: unknown): ProposalCreateNoteVerifyReason {
+  try {
+    const reason = ownDiagnosticData(error, 'reason');
+    if (typeof reason !== 'string') return 'unreadable';
+    const exact = consumeNoteVerifyExact.find(([template]) => reason === template)?.[1];
+    if (exact) return exact;
+    return consumeNoteVerifyPrefixes.find(([prefix]) => reason.startsWith(prefix))?.[1] ?? 'unmatched';
+  } catch {
+    return 'unreadable';
+  }
+}
 export function classifyProposalCreateRejection(error: unknown): ProposalCreateFamily {
   try {
     const name = ownDiagnosticData(error, 'name');
@@ -75,26 +85,21 @@ export function classifyProposalCreateRejection(error: unknown): ProposalCreateF
 export function classifyConsumeNoteVerifyReason(error: unknown): ProposalCreateNoteVerifyReason | undefined {
   try {
     if (
-      ownDiagnosticData(error, 'name') !== 'ConsumeNoteNotAuthenticatedError' ||
-      ownDiagnosticData(error, 'code') !== 'consume_notes_note_not_authenticated'
+      ownDiagnosticData(error, 'name') !== CONSUME_NOTE_AUTH_PAIR[0] ||
+      ownDiagnosticData(error, 'code') !== CONSUME_NOTE_AUTH_PAIR[1]
     )
       return undefined;
   } catch {
     return undefined;
   }
-  try {
-    const message = ownDiagnosticData(error, 'message');
-    if (typeof message !== 'string') return 'unreadable';
-    if (!message.startsWith(CONSUME_NOTE_VERIFY_PREFIX)) return 'unmatched';
-    const delimiter = message.indexOf(CONSUME_NOTE_VERIFY_DELIMITER, CONSUME_NOTE_VERIFY_PREFIX.length);
-    if (delimiter === -1) return 'unmatched';
-    const noteId = message.slice(CONSUME_NOTE_VERIFY_PREFIX.length, delimiter);
-    if (!/^0x[0-9a-f]+$/.test(noteId)) return 'unmatched';
-    const reason = message.slice(delimiter + CONSUME_NOTE_VERIFY_DELIMITER.length);
-    const exact = consumeNoteVerifyExact.find(([template]) => reason === template)?.[1];
-    if (exact) return exact;
-    return consumeNoteVerifyPrefixes.find(([prefix]) => reason.startsWith(prefix))?.[1] ?? 'unmatched';
-  } catch {
-    return 'unreadable';
-  }
+  return readConsumeNoteVerifyReason(error);
+}
+export function classifyProposalCreateFailure(error: unknown): {
+  family: ProposalCreateFamily;
+  noteVerifyReason?: ProposalCreateNoteVerifyReason;
+} {
+  const family = classifyProposalCreateRejection(error);
+  return family === 'consume_note_authentication'
+    ? { family, noteVerifyReason: readConsumeNoteVerifyReason(error) }
+    : { family };
 }
