@@ -698,21 +698,25 @@ export class BadgeEarnedSheetError extends Error {
 
 const badgeHandlerPages = new WeakSet<Page>();
 const badgeHandlerErrors = new WeakMap<Page, BadgeEarnedSheetError>();
+const BADGE_EARNED_OPEN_SHEET = '[data-testid="badge-earned-sheet"][data-state="open"]';
 
 /** Dismiss asynchronous BadgeEarnedSheet overlays on a wallet page without masking stuck sheets. */
 export async function installBadgeEarnedHandler(page: Page): Promise<void> {
   if (badgeHandlerPages.has(page)) return;
-  const sheet = page.getByTestId('badge-earned-sheet');
+  const sheet = page.locator(BADGE_EARNED_OPEN_SHEET);
   await page.addLocatorHandler(
     sheet,
     async () => {
-      const done = page.getByTestId('badge-earned-done');
+      const done = sheet.getByTestId('badge-earned-done');
       if ((await done.count().catch(() => 0)) === 0) {
         await sheet.waitFor({ state: 'hidden', timeout: 1_000 }).catch(() => {});
         if (await sheet.isVisible().catch(() => false)) {
-          const error = new BadgeEarnedSheetError('BadgeEarnedSheet stayed visible without a badge-earned-done button');
-          badgeHandlerErrors.set(page, error);
-          throw error;
+          // Record instead of throwing: Playwright dispatches locator handlers fire-and-forget.
+          badgeHandlerErrors.set(
+            page,
+            new BadgeEarnedSheetError('BadgeEarnedSheet stayed visible without a badge-earned-done button')
+          );
+          return;
         }
         badgeHandlerErrors.delete(page);
         return;
@@ -724,11 +728,11 @@ export async function installBadgeEarnedHandler(page: Page): Promise<void> {
         await sheet.waitFor({ state: 'hidden', timeout: 1_000 }).catch(() => {});
         if (await sheet.isVisible().catch(() => false)) {
           const reason = error instanceof Error ? error.message : String(error);
-          const sheetError = new BadgeEarnedSheetError(`BadgeEarnedSheet failed to dismiss: ${reason}`, {
-            cause: error
-          });
-          badgeHandlerErrors.set(page, sheetError);
-          throw sheetError;
+          badgeHandlerErrors.set(
+            page,
+            new BadgeEarnedSheetError(`BadgeEarnedSheet failed to dismiss: ${reason}`, { cause: error })
+          );
+          return;
         }
         badgeHandlerErrors.delete(page);
       }
@@ -2729,12 +2733,19 @@ export class ChromeWalletPage implements ChromeWalletPageApi {
     await this.waitForStoreReady(3_000);
   }
 
+  private throwIfBadgeSheetStuck(): void {
+    const badgeError = badgeHandlerErrors.get(this.page);
+    badgeHandlerErrors.delete(this.page);
+    if (badgeError) throw badgeError;
+  }
+
   async claimAllNotes(requestedTimeoutMs: number = 120_000): Promise<void> {
     const STABLE_ZERO_THRESHOLD = 2;
     const timeoutMs = effectiveClaimBudgetMs(requestedTimeoutMs);
 
     // Fresh reload + metadata injection + land on the Pending list. See reloadAndPreparePending.
     await this.reloadAndPreparePending();
+    this.throwIfBadgeSheetStuck();
 
     // Outside a running test, test.info() throws.
     let testInfo: TestInfo | undefined;
@@ -2810,6 +2821,7 @@ export class ChromeWalletPage implements ChromeWalletPageApi {
       const acceptAllBtn = this.page.getByTestId('pending-row-accept-all');
       const acceptAllIdle = this.page.locator('[data-testid="pending-row-accept-all"]:not([aria-busy="true"])');
       await acceptAllIdle.waitFor({ state: 'visible', timeout: 2_000 }).catch(() => {});
+      this.throwIfBadgeSheetStuck();
 
       // The Pending list has exactly ONE bulk action: Accept All takes every waiting transfer
       // whatever its asset or sender. The two-level per-asset claim the old pages offered is
@@ -2819,14 +2831,11 @@ export class ChromeWalletPage implements ChromeWalletPageApi {
         // Bounded and non-fatal. The row re-renders as transfers change state, so the control can
         // go busy between the visibility read and the click; losing that race costs one lap of the
         // drain, where letting it run to the default 30s costs the whole spec.
-        badgeHandlerErrors.delete(this.page);
         const clicked = await acceptAllIdle
           .click({ timeout: 10_000 })
           .then(() => true)
           .catch(() => false);
-        const badgeError = badgeHandlerErrors.get(this.page);
-        badgeHandlerErrors.delete(this.page);
-        if (badgeError) throw badgeError;
+        this.throwIfBadgeSheetStuck();
         if (!clicked) {
           console.log(`[WalletPage.claimAllNotes] iter=${iteration} pending=${pending} Accept All went busy mid-click`);
           continue;

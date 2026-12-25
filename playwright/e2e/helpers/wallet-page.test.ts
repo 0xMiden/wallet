@@ -1020,29 +1020,39 @@ describe('ChromeWalletPage.openImportSeedPhraseScreen', () => {
 });
 
 describe('installBadgeEarnedHandler', () => {
+  const OPEN_SHEET_SELECTOR = '[data-testid="badge-earned-sheet"][data-state="open"]';
   const makeOverlayPage = (opts: { doneCount: number; clickError?: Error; sheetVisibleAfter: boolean }) => {
     let registered: (() => Promise<void>) | undefined;
     const sheetWaitFor = jest.fn(async () => undefined);
     const doneClick = jest.fn(async () => {
       if (opts.clickError) throw opts.clickError;
     });
-    const sheet = {
-      waitFor: sheetWaitFor,
-      isVisible: jest.fn(async () => opts.sheetVisibleAfter)
-    };
     const done = {
       count: jest.fn(async () => opts.doneCount),
       first: () => ({ click: doneClick })
     };
+    const sheet = {
+      waitFor: sheetWaitFor,
+      isVisible: jest.fn(async () => opts.sheetVisibleAfter),
+      getByTestId: jest.fn((id: string) => {
+        expect(id).toBe('badge-earned-done');
+        return done;
+      })
+    };
+    const locator = jest.fn((selector: string) => {
+      expect(selector).toBe(OPEN_SHEET_SELECTOR);
+      return sheet;
+    });
     const addLocatorHandler = jest.fn(async (_locator: unknown, handler: () => Promise<void>) => {
       registered = handler;
     });
     const page = {
-      getByTestId: jest.fn((id: string) => (id === 'badge-earned-sheet' ? sheet : done)),
+      locator,
       addLocatorHandler
     } as unknown as Page;
     return {
       page,
+      locator,
       addLocatorHandler,
       sheetWaitFor,
       doneClick,
@@ -1053,10 +1063,11 @@ describe('installBadgeEarnedHandler', () => {
     };
   };
 
-  it('clicks badge-earned-done with noWaitAfter, without sheet.waitFor, and is idempotent per page', async () => {
+  it('scopes to open sheets, clicks badge-earned-done with noWaitAfter, and is idempotent per page', async () => {
     const mock = makeOverlayPage({ doneCount: 1, sheetVisibleAfter: false });
     await installBadgeEarnedHandler(mock.page);
     await installBadgeEarnedHandler(mock.page);
+    expect(mock.locator).toHaveBeenCalledWith(OPEN_SHEET_SELECTOR);
     expect(mock.addLocatorHandler).toHaveBeenCalledTimes(1);
     expect(mock.addLocatorHandler).toHaveBeenCalledWith(expect.anything(), expect.any(Function), { noWaitAfter: true });
     await mock.run();
@@ -1076,34 +1087,22 @@ describe('installBadgeEarnedHandler', () => {
     expect(closing.sheetWaitFor).toHaveBeenCalledWith({ state: 'hidden', timeout: 1_000 });
   });
 
-  it('throws BadgeEarnedSheetError when dismissal fails or button is absent while the sheet remains visible', async () => {
-    const failing = makeOverlayPage({ doneCount: 1, clickError: new Error('blocked'), sheetVisibleAfter: true });
-    await installBadgeEarnedHandler(failing.page);
-    await expect(failing.run()).rejects.toThrow(BadgeEarnedSheetError);
-    await expect(failing.run()).rejects.toThrow('blocked');
-
-    const missing = makeOverlayPage({ doneCount: 0, sheetVisibleAfter: true });
-    await installBadgeEarnedHandler(missing.page);
-    await expect(missing.run()).rejects.toThrow(BadgeEarnedSheetError);
-    await expect(missing.run()).rejects.toThrow(/badge-earned-done/);
-  });
-
-  it('propagates BadgeEarnedSheetError raised during click and clears stale errors on subsequent calls', async () => {
+  it('records BadgeEarnedSheetError without throwing an unhandled rejection and drains it in claimAllNotes', async () => {
     const mock = makeOverlayPage({ doneCount: 0, sheetVisibleAfter: true });
     await installBadgeEarnedHandler(mock.page);
 
-    let triggerStuck = true;
+    let triggerDuringWait = true;
     let pending = 1;
     const acceptAllIdle = {
-      waitFor: jest.fn(async () => undefined),
+      waitFor: jest.fn(async () => {
+        if (triggerDuringWait) {
+          triggerDuringWait = false;
+          // Mirrors Playwright's fire-and-forget locatorHandlerTriggered: handler resolves without throwing.
+          await mock.run();
+        }
+      }),
       isVisible: jest.fn(async () => true),
       click: jest.fn(async () => {
-        if (triggerStuck) {
-          triggerStuck = false;
-          await mock.run().catch(() => {});
-          pending = 0;
-          return;
-        }
         pending = 0;
       })
     };
@@ -1116,22 +1115,35 @@ describe('installBadgeEarnedHandler', () => {
       evaluate: jest.fn(async (fn: (...args: unknown[]) => unknown) =>
         typeof fn === 'function' && fn.name === 'readTransactionRowsInPage' ? [] : pending
       ),
-      getByTestId: jest.fn((id: string) =>
-        id === 'badge-earned-sheet'
-          ? { isVisible: jest.fn(async () => triggerStuck), waitFor: mock.sheetWaitFor }
-          : id === 'badge-earned-done'
-            ? { count: jest.fn(async () => 0), first: () => ({ click: mock.doneClick }) }
-            : { isVisible: jest.fn(async () => false) }
+      getByTestId: jest.fn(() => ({ isVisible: jest.fn(async () => false) })),
+      locator: jest.fn((selector: string) =>
+        selector === OPEN_SHEET_SELECTOR ? mock.locator(selector) : acceptAllIdle
       ),
-      locator: jest.fn(() => acceptAllIdle),
       waitForTimeout: jest.fn(async () => undefined)
     });
 
     await expect(new ChromeWalletPage(page, 'test').claimAllNotes(5_000)).rejects.toThrow(BadgeEarnedSheetError);
-    expect(acceptAllIdle.click).toHaveBeenCalledTimes(1);
+    expect(acceptAllIdle.click).not.toHaveBeenCalled();
 
     pending = 1;
     await expect(new ChromeWalletPage(page, 'test').claimAllNotes(5_000)).resolves.toBeUndefined();
-    expect(acceptAllIdle.click).toHaveBeenCalledTimes(2);
+    expect(acceptAllIdle.click).toHaveBeenCalledTimes(1);
+  });
+
+  it('records click failure details in BadgeEarnedSheetError when the open sheet remains visible', async () => {
+    const failing = makeOverlayPage({ doneCount: 1, clickError: new Error('blocked'), sheetVisibleAfter: true });
+    await installBadgeEarnedHandler(failing.page);
+    await expect(failing.run()).resolves.toBeUndefined();
+    const page = Object.assign(failing.page, {
+      url: () => 'chrome-extension://test/fullpage.html#/history?filter=pending',
+      reload: jest.fn(async () => undefined),
+      waitForSelector: jest.fn(async () => undefined),
+      waitForFunction: jest.fn(async () => undefined),
+      goto: jest.fn(async () => undefined),
+      evaluate: jest.fn(async () => 0),
+      getByTestId: jest.fn(() => ({ isVisible: jest.fn(async () => false) })),
+      waitForTimeout: jest.fn(async () => undefined)
+    });
+    await expect(new ChromeWalletPage(page, 'test').claimAllNotes(5_000)).rejects.toThrow(/blocked/);
   });
 });
