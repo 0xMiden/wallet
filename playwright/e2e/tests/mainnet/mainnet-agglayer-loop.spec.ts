@@ -8,6 +8,7 @@ import { isAgglayerDepositClaimed, type AgglayerDeposit } from '../../../../src/
 import { expect, test } from '../../fixtures/two-wallets';
 import { vaultBalance } from '../../helpers/balance-truth';
 import { bridgeOutSlow, readBridgedSendRows } from '../../helpers/bridge';
+import { isOwnTransactionRow } from '../../helpers/history';
 import {
   agglayerNightMarkdown,
   claimPaysExit,
@@ -202,6 +203,12 @@ test('loops ETH from Ethereum to Miden and back over AggLayer', async ({ walletA
     exitCursor(await fetchIndexedDeposits(AGGLAYER_INDEXER, evm.address), target)
   );
   record({ bridgedText: BRIDGE_OUT_ETH, bridgedWei: AGGLAYER_LOOP_WEI.toString(), exitCursor: cursor });
+  let beforeRows: Set<string> | undefined;
+  try {
+    beforeRows = new Set((await readBridgedSendRows(walletA.page)).filter(isOwnTransactionRow).map(row => row.id));
+  } catch {
+    beforeRows = undefined;
+  }
   await bridgeOutSlow(walletA, {
     destAddress: evm.address,
     tokenSymbol: 'ETH',
@@ -209,14 +216,19 @@ test('loops ETH from Ethereum to Miden and back over AggLayer', async ({ walletA
     network: { id: 'ethereum', name: chain.name }
   });
   record({ bridgeOutAt: iso() });
-  // One read of the row this bridge-out wrote. The hash only narrows: a throw, or a row with none, leaves it unset.
+  // One read of the row this bridge-out wrote. The hash only narrows: a throw, or no unique fresh row, leaves it unset.
   let exitTxHash: string | undefined;
-  try {
-    const rows = await readBridgedSendRows(walletA.page);
-    const agglayer = rows.filter(row => row.extraInputs?.provider === 'agglayer');
-    exitTxHash = agglayer[agglayer.length - 1]?.extraInputs?.agglayerExitTxHash;
-  } catch {
-    exitTxHash = undefined;
+  if (beforeRows) {
+    const baseline = beforeRows;
+    try {
+      const rows = await readBridgedSendRows(walletA.page);
+      const fresh = rows.filter(
+        row => row.extraInputs?.provider === 'agglayer' && isOwnTransactionRow(row) && !baseline.has(row.id)
+      );
+      exitTxHash = fresh.length === 1 ? fresh[0]?.extraInputs?.agglayerExitTxHash : undefined;
+    } catch {
+      exitTxHash = undefined;
+    }
   }
 
   const readClaim = (hash: Hex) => retried(() => readEthereumClaim({ chain, rpcUrl: mainnetRpc(1), hash }));

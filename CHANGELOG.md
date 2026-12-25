@@ -2,6 +2,8 @@
 
 ## 1.19.9 (TBD)
 
+- [FIX][e2e] Fix live `E2E Mainnet Nightly` failures: dismiss `BadgeEarnedSheet` overlays via Playwright locator handler (and give `Accept All` click headroom), project and exclude `recovered` and `restoredFromBackup` rows from fresh-row assertions, validate Epoch forward `POST /checkIfDepositNeeded` `compact.mandate.tokenInAmount` (and `tokenIn` only when echoed), retry transient fetches with HTTP status diagnostics in the eligibility fixture, and let `MAINNET_LOOP_LOSS_CAP` govern NEAR 1Click reverse quote drift (#2779).
+
 - [CHANGE][ci] Simplify `E2E Mainnet Nightly` into six stateless, UI-driven lanes (native Miden, solver swap `USDCX -> USDT -> USDCX`, Epoch `USDCX -> Arbitrum USDC -> USDCX`, NEAR 1Click `USDCX -> Arbitrum USDC -> USDCX` with a 15-minute quote deadline and refund-source correlation, Circle USDCx on Arbitrum via `E2E_MAINNET_USDCX_CHAINS`, and AggLayer), remove cross-run artifact recovery latches, tolerate unrelated inbound notes in the native round trip, and add a PR-time `data-testid` selector check for the mainnet UI helpers (#2776).
 
 - [FIX][all] Keep Red Packet reclaim state in sync after completion, reconciliation, or RPC-observed spends: refresh when pending reclaims finish (with a trailing follow-up pass), subscribe read-only to stored packets, reconcile before reclaiming and persist spent slots, settle landed claim-packet consumes across all completion paths using `consumedNoteIds` with safe single-slot recovery, check pending nullifiers for sent packets, and show reclaimed progress (#2775).

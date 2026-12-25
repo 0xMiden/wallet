@@ -8,7 +8,7 @@ import {
   walletDiscoveredNativeFaucetId
 } from '../../helpers/balance-truth';
 import { hexFaucetToBech32 } from '../../helpers/faucet-address';
-import { readTransactionRows, TxStatus, waitForTransactionRow } from '../../helpers/history';
+import { isOwnTransactionRow, readTransactionRows, TxStatus, waitForTransactionRow } from '../../helpers/history';
 import { fetchMainnetOneClickUsdPrices } from '../../helpers/mainnet-one-click-prices';
 import type { SavedSwapHolding } from '../../helpers/mainnet-swap-checkpoint';
 import {
@@ -29,6 +29,7 @@ import {
   swapDisplayAmount
 } from '../../helpers/mainnet-swap-ui';
 import { readLineage } from '../../helpers/swap';
+import { BadgeEarnedSheetError } from '../../helpers/wallet-page';
 import { nightlyAmount, nightlyDuration, observeNightly, observedStage } from '../../reporting/nightly-observation';
 
 const PRICE_IDS: Record<string, string> = {
@@ -166,7 +167,9 @@ async function executeSwapLeg(
   reverseFeeReserve = 0n
 ): Promise<{ orderId: string; minimumReceive: bigint }> {
   const beforeIds = new Set(
-    (await readTransactionRows(wallet.page)).filter(row => row.type === 'swap').map(row => row.id)
+    (await readTransactionRows(wallet.page))
+      .filter(row => row.type === 'swap' && isOwnTransactionRow(row))
+      .map(row => row.id)
   );
   const prepared = await prepareMainnetSwapReview(
     wallet,
@@ -198,7 +201,7 @@ async function executeSwapLeg(
     .poll(
       async () => {
         const fresh = (await readTransactionRows(wallet.page)).filter(
-          row => row.type === 'swap' && !beforeIds.has(row.id)
+          row => row.type === 'swap' && isOwnTransactionRow(row) && !beforeIds.has(row.id)
         );
         if (fresh.length > 1) throw new Error(`Ambiguous ${label} swap rows (${fresh.length})`);
         rowId = fresh[0]?.id;
@@ -244,7 +247,9 @@ async function executeSwapLeg(
             if (hasPending && remainingMs > 0) {
               await wallet
                 .claimAllNotes(Math.min(Math.max(1, Math.floor(remainingMs / 2)), MAX_CLAIM_CALL_MS))
-                .catch(() => {});
+                .catch((error: unknown) => {
+                  if (error instanceof BadgeEarnedSheetError) throw error;
+                });
             }
             const refreshMs = claimDeadline - Date.now();
             if (refreshMs > 0) {
