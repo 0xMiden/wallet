@@ -53,6 +53,7 @@ it('records proposalCreateNoteVerifyReason only for consume_note_not_verified wi
   observeProposalCreateRejection(singleReadError);
   expect(reads.get('name')).toBe(1);
   expect(reads.get('code')).toBe(1);
+  expect(reads.get('reason')).toBe(1);
   expect(snapshotProposalCreateDiagnostics(singleReadError)).toEqual({
     proposalCreateApi: 'consume_notes',
     proposalCreateFamily: 'consume_note_not_verified',
