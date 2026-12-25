@@ -2718,6 +2718,8 @@ export class ChromeWalletPage implements ChromeWalletPageApi {
    * the loop sees pending notes but no usable button.
    */
   private async reloadAndPreparePending(): Promise<void> {
+    // Discard any badge error recorded against the previous document before reloading it.
+    badgeHandlerErrors.delete(this.page);
     await this.page.reload({ waitUntil: 'domcontentloaded' });
     await this.page.waitForSelector('#root > *', { timeout: 15_000 }).catch(() => {});
     // injectClaimableMetadata writes into `__TEST_STORE__`, so wait for the store
@@ -2733,10 +2735,18 @@ export class ChromeWalletPage implements ChromeWalletPageApi {
     await this.waitForStoreReady(3_000);
   }
 
-  private throwIfBadgeSheetStuck(): void {
+  private async throwIfBadgeSheetStuck(): Promise<void> {
     const badgeError = badgeHandlerErrors.get(this.page);
     badgeHandlerErrors.delete(this.page);
-    if (badgeError) throw badgeError;
+    if (!badgeError) return;
+    if (
+      await this.page
+        .locator(BADGE_EARNED_OPEN_SHEET)
+        .isVisible()
+        .catch(() => false)
+    ) {
+      throw badgeError;
+    }
   }
 
   async claimAllNotes(requestedTimeoutMs: number = 120_000): Promise<void> {
@@ -2745,7 +2755,7 @@ export class ChromeWalletPage implements ChromeWalletPageApi {
 
     // Fresh reload + metadata injection + land on the Pending list. See reloadAndPreparePending.
     await this.reloadAndPreparePending();
-    this.throwIfBadgeSheetStuck();
+    await this.throwIfBadgeSheetStuck();
 
     // Outside a running test, test.info() throws.
     let testInfo: TestInfo | undefined;
@@ -2821,7 +2831,7 @@ export class ChromeWalletPage implements ChromeWalletPageApi {
       const acceptAllBtn = this.page.getByTestId('pending-row-accept-all');
       const acceptAllIdle = this.page.locator('[data-testid="pending-row-accept-all"]:not([aria-busy="true"])');
       await acceptAllIdle.waitFor({ state: 'visible', timeout: 2_000 }).catch(() => {});
-      this.throwIfBadgeSheetStuck();
+      await this.throwIfBadgeSheetStuck();
 
       // The Pending list has exactly ONE bulk action: Accept All takes every waiting transfer
       // whatever its asset or sender. The two-level per-asset claim the old pages offered is
@@ -2835,11 +2845,13 @@ export class ChromeWalletPage implements ChromeWalletPageApi {
           .click({ timeout: 10_000 })
           .then(() => true)
           .catch(() => false);
-        this.throwIfBadgeSheetStuck();
         if (!clicked) {
+          await this.throwIfBadgeSheetStuck();
           console.log(`[WalletPage.claimAllNotes] iter=${iteration} pending=${pending} Accept All went busy mid-click`);
           continue;
         }
+        // A landed click means the sheet no longer blocked submission; clear any transient error from retries.
+        badgeHandlerErrors.delete(this.page);
         drainingIters = 0;
         // LEFT AS A SLEEP: head start for the consume the click enqueued. No
         // usable signal — the pending count only moves on the NEXT sync, and the
