@@ -2,6 +2,7 @@
 
 ## 1.19.9 (TBD)
 
+- [FIX][mobile] Home no longer keeps an old balance until the app restarts when a native storage reply is lost during a balance refresh: the refresh and each token metadata write now have a time limit, and a refresh writes only new token metadata (#2518).
 - [FIX][e2e] Resolve Epoch's Arbitrum Compact spender via `readOnly.sdk.resolveCompactAddress` and settle Arbitrum USDC `approve` with receipt confirmations and consecutive allowance reads after reverse quote and loss-cap checks (before `solveIntent`), and wait for 3 confirmations on the forward Arbitrum fill receipt in `mainnet-nightly-epoch.spec.ts` (#2781).
 
 - [FIX][e2e] Fix live `E2E Mainnet Nightly` failures: dismiss `BadgeEarnedSheet` overlays via Playwright locator handler (and give `Accept All` click headroom), project and exclude `recovered` and `restoredFromBackup` rows from fresh-row assertions, validate Epoch forward `POST /checkIfDepositNeeded` `compact.mandate.tokenInAmount` (and `tokenIn` only when echoed), retry transient fetches with HTTP status diagnostics in the eligibility fixture, and let `MAINNET_LOOP_LOSS_CAP` govern NEAR 1Click reverse quote drift (#2779).
