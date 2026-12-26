@@ -1,5 +1,7 @@
 import PQueue from 'p-queue';
 
+import { withStorageDeadline } from 'lib/miden/storage-deadline';
+
 import { AssetMetadata } from './types';
 
 export const TOKENS_BASE_METADATA_STORAGE_KEY = 'tokens_base_metadata';
@@ -13,6 +15,9 @@ export const TOKENS_METADATA_SCHEMA_STORAGE_KEY = 'tokens_base_metadata_schema';
 export const TOKENS_METADATA_SCHEMA_VERSION = 2;
 
 const tokensBaseMetadataWriteQueue = new PQueue({ concurrency: 1 });
+
+/** The most time one job holds the write queue. Without it, one lost storage reply stops each later job (#2518). */
+export const METADATA_QUEUE_JOB_TIMEOUT_MS = 10_000;
 
 const ALWAYS_TRUE = () => true;
 
@@ -33,12 +38,19 @@ export async function updateTokensBaseMetadata(
   writeMetadata: (metadata: Record<string, AssetMetadata>) => Promise<void>,
   shouldProceed?: () => boolean
 ): Promise<void> {
-  await tokensBaseMetadataWriteQueue.add(async () => {
-    if (shouldProceed && !shouldProceed()) return;
-    const cached = (await readMetadata()) ?? {};
-    if (shouldProceed && !shouldProceed()) return;
-    await writeMetadata({ ...cached, ...toSet });
-  });
+  await tokensBaseMetadataWriteQueue.add(() =>
+    withStorageDeadline(
+      async isLive => {
+        if (shouldProceed && !shouldProceed()) return;
+        const cached = (await readMetadata()) ?? {};
+        // After the time limit, a later job can have written. This job's copy of the cache is then old.
+        if (!isLive() || (shouldProceed && !shouldProceed())) return;
+        await writeMetadata({ ...cached, ...toSet });
+      },
+      'token-metadata-write',
+      METADATA_QUEUE_JOB_TIMEOUT_MS
+    )
+  );
 }
 
 /**
@@ -71,17 +83,24 @@ export function ensureTokensMetadataSchema(
     return false;
   };
   run = tokensBaseMetadataWriteQueue
-    .add(async () => {
-      if (!anyGuardAllows(guards)) return abortCheck();
-      const version = await read(TOKENS_METADATA_SCHEMA_STORAGE_KEY);
-      // Storage is not typed, so the check also refuses a value that is not a number.
-      if (typeof version === 'number' && version >= TOKENS_METADATA_SCHEMA_VERSION) return true;
-      if (!anyGuardAllows(guards)) return abortCheck();
-      await write(TOKENS_BASE_METADATA_STORAGE_KEY, {});
-      // The old `detailed_asset_metadata_*` keys stay. The storage API cannot list keys, and nothing reads them.
-      await write(TOKENS_METADATA_SCHEMA_STORAGE_KEY, TOKENS_METADATA_SCHEMA_VERSION);
-      return true;
-    })
+    .add(() =>
+      withStorageDeadline(
+        async isLive => {
+          if (!anyGuardAllows(guards)) return abortCheck();
+          const version = await read(TOKENS_METADATA_SCHEMA_STORAGE_KEY);
+          // Storage is not typed, so the check also refuses a value that is not a number.
+          if (typeof version === 'number' && version >= TOKENS_METADATA_SCHEMA_VERSION) return true;
+          // After the time limit, a later check can have cleared the cache and a job can have filled it again.
+          if (!isLive() || !anyGuardAllows(guards)) return abortCheck();
+          await write(TOKENS_BASE_METADATA_STORAGE_KEY, {});
+          // The old `detailed_asset_metadata_*` keys stay. The storage API cannot list keys, and nothing reads them.
+          await write(TOKENS_METADATA_SCHEMA_STORAGE_KEY, TOKENS_METADATA_SCHEMA_VERSION);
+          return true;
+        },
+        'token-metadata-schema-check',
+        METADATA_QUEUE_JOB_TIMEOUT_MS
+      )
+    )
     .then(completed => {
       if (schemaCheckGuards === guards) schemaCheckGuards = null;
       if (!completed && run !== undefined && schemaCheck === run) schemaCheck = null;

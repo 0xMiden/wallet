@@ -27,6 +27,7 @@ import {
   type WasmLockHold
 } from 'lib/miden/sdk/miden-client';
 import { WASM_LOCK_SYNC_WATCHDOG_MS, WasmClientPoisonedError } from 'lib/miden/sdk/wasm-client-poison';
+import { withStorageDeadline } from 'lib/miden/storage-deadline';
 import { getEffectiveNetworkName, getEffectiveRpcUrl } from 'lib/miden-chain/effective-endpoints';
 import { getNativeAssetIdSync } from 'lib/miden-chain/native-asset';
 import { withRpcTimeout } from 'lib/miden-chain/rpc-timeout';
@@ -70,6 +71,12 @@ export interface FetchBalancesOptions {
  * behind another's read. It releases the address in `finally`.
  */
 export const fetchingAddresses = new Set<string>();
+
+/**
+ * The most time a read takes after it releases the WASM lock. It is longer than the network waits in that part,
+ * which have their own limits: the native faucet discovery (two attempts of 15 s) and the metadata lookups (15 s).
+ */
+export const BALANCE_ROWS_TIMEOUT_MS = 60_000;
 
 /** Plain diagnostics only: observing a skipped E2E read must not take the lock or grant a fused probe. */
 export function balanceReadStateForTest(address: string) {
@@ -206,16 +213,11 @@ export async function fetchBalances(
   options: FetchBalancesOptions = {}
 ): Promise<TokenBalanceData[] | null> {
   const {
-    setAssetsMetadata,
     faucetMetadataOf = (faucetId: string) => tokenMetadatas[faucetId],
-    onOverrideApplied,
-    onDisplayFaucetId,
     onSnapshot,
-    tokenPrices = {},
     waitForLock = false,
     isCurrent = () => true
   } = options;
-  const balances: TokenBalanceData[] = [];
 
   // The faucets' own records, never a store entry an override made: the overrides read from storage
   // apply on top, so a reset that landed while this read was in flight is not undone by it.
@@ -309,12 +311,42 @@ export async function fetchBalances(
   const { account, assets } = read.value;
   onSnapshot?.(read.value.snapshot);
 
-  // This read writes the cached records back below. Clear an old-shape cache first, so they do not survive the clear.
-  await (
-    options.isCurrent
-      ? ensureTokensMetadataSchema(fetchFromStorage, putToStorage, isCurrent)
-      : ensureTokensMetadataSchema(fetchFromStorage, putToStorage)
-  ).catch(error => console.warn('Token metadata cache check failed', error));
+  // The lock is free from here, so its watchdog does not limit the storage waits below. The caller holds the
+  // address in `fetchingAddresses` until this settles: without a limit, one lost reply stops each later refresh.
+  return withStorageDeadline(
+    isLive =>
+      buildBalanceRows(address, account, assets, localMetadatas, {
+        ...options,
+        faucetMetadataOf,
+        isCurrent: () => isLive() && isCurrent()
+      }),
+    'balance-rows',
+    BALANCE_ROWS_TIMEOUT_MS
+  );
+}
+
+/** Builds the rows of a landed account read. It runs outside the WASM lock and stops when `isCurrent` is false. */
+async function buildBalanceRows(
+  address: string,
+  account: SdkAccount | null,
+  assets: FungibleAsset[],
+  localMetadatas: Record<string, AssetMetadata>,
+  options: FetchBalancesOptions & Required<Pick<FetchBalancesOptions, 'faucetMetadataOf' | 'isCurrent'>>
+): Promise<TokenBalanceData[] | null> {
+  const {
+    setAssetsMetadata,
+    faucetMetadataOf,
+    onOverrideApplied,
+    onDisplayFaucetId,
+    tokenPrices = {},
+    isCurrent
+  } = options;
+  const balances: TokenBalanceData[] = [];
+
+  // This read publishes the cached records below. Clear an old-shape cache first, so they do not survive the clear.
+  await ensureTokensMetadataSchema(fetchFromStorage, putToStorage, isCurrent).catch(error =>
+    console.warn('Token metadata cache check failed', error)
+  );
   if (!isCurrent()) return null;
   const cachedMetadatas =
     (await fetchFromStorage<Record<string, AssetMetadata>>(ALL_TOKENS_BASE_METADATA_STORAGE_KEY)) || {};
@@ -366,7 +398,7 @@ export async function fetchBalances(
           // accepts the lookup and never answers would otherwise hold it for the session. A slow
           // answer still lands in the metadata cache for the next read.
           const tokenMetadata = await withRpcTimeout(
-            () => (options.isCurrent ? fetchTokenMetadata(assetId, isCurrent) : fetchTokenMetadata(assetId)),
+            () => fetchTokenMetadata(assetId, isCurrent),
             'balance-token-metadata',
             {
               retries: 0
@@ -414,9 +446,8 @@ export async function fetchBalances(
   for (const [id, metadata] of Object.entries(fetchedMetadatas)) {
     if (!isCurrent()) return null;
     localMetadatas[id] = metadata;
-    await (options.isCurrent
-      ? setTokensBaseMetadata({ [id]: metadata }, isCurrent)
-      : setTokensBaseMetadata({ [id]: metadata }));
+    // A record that came from the cache is already stored: only a record this read resolved needs a write.
+    if (metadata !== cachedMetadatas[id]) await setTokensBaseMetadata({ [id]: metadata }, isCurrent);
     if (!isCurrent()) return null;
     setAssetsMetadata?.({ [id]: metadata });
   }

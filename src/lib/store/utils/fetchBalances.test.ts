@@ -542,7 +542,10 @@ describe('fetchBalances', () => {
         balance: 5,
         metadata: { name: 'Mine', symbol: 'MN', decimals: 8 }
       });
-      expect(setTokensBaseMetadata).toHaveBeenCalledWith({ 'bech32-custom-faucet': customMetadata });
+      expect(setTokensBaseMetadata).toHaveBeenCalledWith(
+        { 'bech32-custom-faucet': customMetadata },
+        expect.any(Function)
+      );
     });
 
     it('gives a quantity to a token whose faucet could not be read, once the user states its decimals', async () => {
@@ -714,7 +717,7 @@ describe('fetchBalances', () => {
     await fetchBalances('my-address', {}, { setAssetsMetadata: mockSetAssetsMetadata });
 
     // Should call fetchTokenMetadata with the bech32 asset id
-    expect(mockFetchTokenMetadata).toHaveBeenCalledWith('bech32-new-faucet');
+    expect(mockFetchTokenMetadata).toHaveBeenCalledWith('bech32-new-faucet', expect.any(Function));
     // Should call setAssetsMetadata with fetched metadata
     expect(mockSetAssetsMetadata).toHaveBeenCalledWith({
       'bech32-new-faucet': expect.objectContaining({
@@ -752,7 +755,7 @@ describe('fetchBalances', () => {
     await fetchBalances('my-address', {}, { setAssetsMetadata: mockSetAssetsMetadata });
 
     // Should delegate metadata fetching to fetchTokenMetadata
-    expect(mockFetchTokenMetadata).toHaveBeenCalledWith('bech32-new-faucet');
+    expect(mockFetchTokenMetadata).toHaveBeenCalledWith('bech32-new-faucet', expect.any(Function));
     // Should call setAssetsMetadata with fetched metadata
     expect(mockSetAssetsMetadata).toHaveBeenCalledWith({
       'bech32-new-faucet': expect.objectContaining({
@@ -1085,7 +1088,7 @@ describe('actual native balance with a separate legacy display selection', () =>
       },
       { tokenPrices: {}, setAssetsMetadata }
     ))!;
-    expect(mockFetchTokenMetadata.mock.calls).toEqual([[legacy]]);
+    expect(mockFetchTokenMetadata.mock.calls).toEqual([[legacy, expect.any(Function)]]);
     expect(setAssetsMetadata).toHaveBeenCalledWith({ [legacy]: legacyMetadata });
     expect(balances.find(row => row.tokenId === legacy)).toMatchObject({
       balance: 1.25,
@@ -1166,12 +1169,13 @@ describe('actual native balance with a separate legacy display selection', () =>
     await expect(
       fetchBalances('aborted-during-rpc', {}, { isCurrent: isCurrentRpc, setAssetsMetadata })
     ).resolves.toBeNull();
-    expect(mockFetchTokenMetadata).toHaveBeenCalledWith('bech32-abort-faucet', isCurrentRpc);
-    expect(mockEnsureTokensMetadataSchema).toHaveBeenCalledWith(
-      expect.any(Function),
-      expect.any(Function),
-      isCurrentRpc
-    );
+    // The read wraps the caller's guard with its own time limit, so the guards it passes on follow the caller's.
+    expect(mockFetchTokenMetadata).toHaveBeenCalledWith('bech32-abort-faucet', expect.any(Function));
+    const schemaGuard = mockEnsureTokensMetadataSchema.mock.calls.at(-1)?.[2];
+    expect(schemaGuard?.()).toBe(false);
+    current = true;
+    expect(schemaGuard?.()).toBe(true);
+    current = false;
     expect(setTokensBaseMetadata).not.toHaveBeenCalled();
     expect(setAssetsMetadata).not.toHaveBeenCalled();
 
@@ -1197,7 +1201,7 @@ describe('actual native balance with a separate legacy display selection', () =>
       fetchBalances('aborted-during-persist', {}, { isCurrent: isCurrentPersist, setAssetsMetadata })
     ).resolves.toBeNull();
     expect(setTokensBaseMetadata).toHaveBeenCalledTimes(1);
-    expect(setTokensBaseMetadata).toHaveBeenCalledWith(expect.any(Object), isCurrentPersist);
+    expect(setTokensBaseMetadata).toHaveBeenCalledWith(expect.any(Object), expect.any(Function));
     expect(setAssetsMetadata).not.toHaveBeenCalled();
 
     // 5. Intermediate checks abort before subsequent storage reads or callbacks.
