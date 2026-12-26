@@ -2042,6 +2042,50 @@ describe('USDCx burn review', () => {
     expect(screen.getByText('usdcxInvalidAmount')).toBeInTheDocument();
   });
 
+  it.each([
+    ['5.', 5_000_000n],
+    ['5.0000000', 5_000_000n],
+    ['5.5000000', 5_500_000n]
+  ])(
+    'accepts valid USDCx burn amount "%s" that AmountInput and SendManager allow',
+    async (amount, expectedBaseUnits) => {
+      mockSearch = mockSearch.replace('amount=5.000001', `amount=${amount}`);
+      render(<ReviewTransaction />);
+      await flush();
+      expect(screen.queryByText('usdcxInvalidAmount')).not.toBeInTheDocument();
+      expect(screen.getByTestId('send-review-submit')).toBeEnabled();
+      fireEvent.click(screen.getByTestId('send-review-submit'));
+      await waitFor(() =>
+        expect(initiateUsdcxBurn).toHaveBeenCalledWith(expect.objectContaining({ amount: expectedBaseUnits }))
+      );
+    }
+  );
+
+  it('parses leading-dot USDCx burn amount ".5" instead of rejecting it as invalid', async () => {
+    mockBurnMinimum = 1_000_000n;
+    mockSearch = mockSearch.replace('amount=5.000001', 'amount=.5');
+    render(<ReviewTransaction />);
+    await flush();
+    expect(screen.queryByText('usdcxInvalidAmount')).not.toBeInTheDocument();
+    expect(screen.getByTestId('review-error')).toHaveTextContent('usdcxBelowMinimumBurn|1');
+  });
+
+  it('trims padded EVM destination addresses before calling initiateUsdcxBurn', async () => {
+    mockSearch = mockSearch.replace(
+      'to=0x1111111111111111111111111111111111111111',
+      'to=%200x1111111111111111111111111111111111111111%20'
+    );
+    render(<ReviewTransaction />);
+    await flush();
+    expect(screen.getByTestId('send-review-submit')).toBeEnabled();
+    fireEvent.click(screen.getByTestId('send-review-submit'));
+    await waitFor(() =>
+      expect(initiateUsdcxBurn).toHaveBeenCalledWith(
+        expect.objectContaining({ destinationAddress: '0x1111111111111111111111111111111111111111' })
+      )
+    );
+  });
+
   it('marks the withdrawal notice for the e2e harness', async () => {
     render(<ReviewTransaction />);
     await flush();

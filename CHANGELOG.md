@@ -2,6 +2,7 @@
 
 ## 1.19.9 (TBD)
 
+- [FIX][all] Trim EVM destination addresses before quoting or handing off cross-chain sends (`SendManager` and `ReviewTransaction`) so padded pasted addresses do not fail after confirmation on USDCx, AggLayer, or Epoch, and accept valid trailing-dot or trailing-zero USDCx burn amounts (`"10."`, `"10.0000000"`, `".5"`) that `AmountInput` and `SendManager` already allow.
 - [FIX][e2e] Resolve Epoch's Arbitrum Compact spender via `readOnly.sdk.resolveCompactAddress` and settle Arbitrum USDC `approve` with receipt confirmations and consecutive allowance reads after reverse quote and loss-cap checks (before `solveIntent`), and wait for 3 confirmations on the forward Arbitrum fill receipt in `mainnet-nightly-epoch.spec.ts` (#2781).
 
 - [FIX][e2e] Fix live `E2E Mainnet Nightly` failures: dismiss `BadgeEarnedSheet` overlays via Playwright locator handler (and give `Accept All` click headroom), project and exclude `recovered` and `restoredFromBackup` rows from fresh-row assertions, validate Epoch forward `POST /checkIfDepositNeeded` `compact.mandate.tokenInAmount` (and `tokenIn` only when echoed), retry transient fetches with HTTP status diagnostics in the eligibility fixture, and let `MAINNET_LOOP_LOSS_CAP` govern NEAR 1Click reverse quote drift (#2779).

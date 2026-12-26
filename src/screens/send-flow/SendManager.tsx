@@ -734,12 +734,13 @@ export const SendManager: React.FC<SendManagerProps> = ({
     [usdcxPayout]
   );
 
+  const trimmedRecipient = recipientAddress?.trim() ?? '';
   const epochQuoteEnabled = isBridge && isValidRecipient && bridgeChainId !== undefined && !usdcxAvailable;
   const epochQuote = useEpochQuote({
     destinationChainId: bridgeChainId,
     amount: amountBaseUnits,
     faucetId: token?.id,
-    destinationAddress: recipientAddress,
+    destinationAddress: trimmedRecipient,
     senderPublicKey: publicKey ?? undefined,
     enabled: epochQuoteEnabled
   });
@@ -757,7 +758,6 @@ export const SendManager: React.FC<SendManagerProps> = ({
 
   // The NEAR Intents quote input of the Route step, when NEAR Intents serves the selected network.
   const nearIntentsChainId = selectedNetwork?.nearIntentsChainId;
-  const trimmedRecipient = recipientAddress?.trim() ?? '';
   const nearIntents = useMemo(
     () =>
       nearIntentsChainId !== undefined && networkKind !== undefined
@@ -1275,7 +1275,7 @@ export const SendManager: React.FC<SendManagerProps> = ({
     }
     // A route the user confirmed is theirs: a later Epoch recovery no longer moves it, as for a restored draft.
     routeMovedOffEpochRef.current = false;
-    const rawResolvedTo = resolvedMidenName?.address ?? recipientAddress;
+    const rawResolvedTo = (resolvedMidenName?.address ?? recipientAddress).trim();
     const resolvedTo = isBridge ? rawResolvedTo : normalizeMidenAddress(rawResolvedTo);
     const reviewDraft = {
       amount,
