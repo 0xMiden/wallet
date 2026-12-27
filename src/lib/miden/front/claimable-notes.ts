@@ -858,8 +858,9 @@ function ensureStoredV2HydrationForKey(
     isLive => readStoredV2Snapshot(isLive),
     'stored-v2-metadata-hydrate',
     METADATA_QUEUE_JOB_TIMEOUT_MS
-  ).then(
-    result => {
+  )
+    .catch((): StoredV2ReadResult => ({ ok: false }))
+    .then(result => {
       if (generation !== storedV2HydrationGeneration || storedV2HydrationPromise !== pending) return;
       storedV2HydrationPromise = null;
       const waiters = Array.from(pendingStoredV2Waiters.entries());
@@ -907,13 +908,7 @@ function ensureStoredV2HydrationForKey(
           }
         }
       }
-    },
-    () => {
-      if (generation !== storedV2HydrationGeneration || storedV2HydrationPromise !== pending) return;
-      storedV2HydrationPromise = null;
-      pendingStoredV2Waiters.clear();
-    }
-  );
+    });
   storedV2HydrationPromise = pending;
 }
 

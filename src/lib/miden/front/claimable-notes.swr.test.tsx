@@ -11,6 +11,7 @@ import { __resetSyncFuseStateForTests, isSyncFused, noteSyncWatchdogEviction } f
 import * as nativeMetadata from 'lib/miden/metadata/native';
 import { TOKENS_METADATA_OVERRIDES_STORAGE_KEY } from 'lib/miden/metadata/overrides';
 import {
+  METADATA_QUEUE_JOB_TIMEOUT_MS,
   TOKENS_BASE_METADATA_STORAGE_KEY,
   TOKENS_METADATA_SCHEMA_STORAGE_KEY,
   TOKENS_METADATA_SCHEMA_VERSION
@@ -2097,7 +2098,7 @@ describe('useLocalClaimableNotes (real SWR integration)', () => {
     hAfterUnmount.unmount();
   });
 
-  it('times out a lost stored-v2 hydration reply, stops follow-up reads, and retries on the next refresh', async () => {
+  it('times out a lost stored-v2 hydration reply, stops follow-up reads, drains waiters, and retries on the next refresh', async () => {
     _g.__cnSwrTest.kv[TOKENS_METADATA_SCHEMA_STORAGE_KEY] = TOKENS_METADATA_SCHEMA_VERSION;
     _g.__cnSwrTest.kv[TOKENS_BASE_METADATA_STORAGE_KEY] = {
       'tok-timeout': { decimals: 6, symbol: 'TTO', name: 'Timeout Token' }
@@ -2114,6 +2115,7 @@ describe('useLocalClaimableNotes (real SWR integration)', () => {
       return _g.__cnSwrTest.kv[key] ?? null;
     };
 
+    mockRunWhenClientIdle.mockClear();
     const hook = renderHook(() => useClaimableNotes('pk-stored-v2-timeout'), { wrapper: createWrapper() });
     await act(async () => {
       await flushMicrotasks(12);
@@ -2121,13 +2123,16 @@ describe('useLocalClaimableNotes (real SWR integration)', () => {
     expect(_g.__cnSwrTest.fetchFromStorageCalls).toContain(TOKENS_METADATA_SCHEMA_STORAGE_KEY);
 
     await act(async () => {
-      jest.advanceTimersByTime(10_000);
+      jest.advanceTimersByTime(METADATA_QUEUE_JOB_TIMEOUT_MS);
       await flushMicrotasks(12);
     });
+    // Timeout drains active waiters so metadata prefetch still runs instead of being dropped.
+    expect(mockRunWhenClientIdle).toHaveBeenCalled();
 
     const baseReadsBeforeRelease = _g.__cnSwrTest.fetchFromStorageCalls.filter(
       (k: string) => k === TOKENS_BASE_METADATA_STORAGE_KEY
     ).length;
+    expect(baseReadsBeforeRelease).toBe(0);
     releaseSchema(TOKENS_METADATA_SCHEMA_VERSION);
     await act(async () => {
       await flushMicrotasks(12);
@@ -2135,15 +2140,50 @@ describe('useLocalClaimableNotes (real SWR integration)', () => {
     const baseReadsAfterRelease = _g.__cnSwrTest.fetchFromStorageCalls.filter(
       (k: string) => k === TOKENS_BASE_METADATA_STORAGE_KEY
     ).length;
-    expect(baseReadsAfterRelease).toBe(baseReadsBeforeRelease);
+    expect(baseReadsAfterRelease).toBe(0);
 
+    // Retry hanging on TOKENS_BASE_METADATA_STORAGE_KEY stops before reading overrides.
+    let releaseBase: ((value: unknown) => void) | undefined;
+    let hangBase = true;
+    _g.__cnSwrTest.fetchFromStorageOverride = async (key: string) => {
+      if (hangBase && key === TOKENS_BASE_METADATA_STORAGE_KEY) {
+        hangBase = false;
+        return new Promise(resolve => (releaseBase = resolve));
+      }
+      return _g.__cnSwrTest.kv[key] ?? null;
+    };
+    await act(async () => {
+      requestNotesRefresh();
+      await flushMicrotasks(12);
+      // Let any coordinated refresh debounce fire so readStoredV2Snapshot actually enters the hung base read.
+      jest.advanceTimersByTime(1_000);
+      await flushMicrotasks(12);
+    });
+    expect(releaseBase).toBeDefined();
+    await act(async () => {
+      jest.advanceTimersByTime(METADATA_QUEUE_JOB_TIMEOUT_MS);
+      await flushMicrotasks(12);
+    });
+    const overrideReadsBefore = _g.__cnSwrTest.fetchFromStorageCalls.filter(
+      (k: string) => k === TOKENS_METADATA_OVERRIDES_STORAGE_KEY
+    ).length;
+    releaseBase?.(_g.__cnSwrTest.kv[TOKENS_BASE_METADATA_STORAGE_KEY]);
+    await act(async () => {
+      await flushMicrotasks(12);
+    });
+    expect(
+      _g.__cnSwrTest.fetchFromStorageCalls.filter((k: string) => k === TOKENS_METADATA_OVERRIDES_STORAGE_KEY).length
+    ).toBe(overrideReadsBefore);
+
+    // Final retry hydrates normally when replies arrive.
+    _g.__cnSwrTest.fetchFromStorageOverride = async (key: string) => _g.__cnSwrTest.kv[key] ?? null;
     await act(async () => {
       requestNotesRefresh();
       await flushMicrotasks(12);
     });
     expect(
       _g.__cnSwrTest.fetchFromStorageCalls.filter((k: string) => k === TOKENS_BASE_METADATA_STORAGE_KEY).length
-    ).toBeGreaterThan(baseReadsAfterRelease);
+    ).toBeGreaterThan(1);
     hook.unmount();
   });
 });
