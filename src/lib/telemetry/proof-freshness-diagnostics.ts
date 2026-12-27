@@ -20,11 +20,27 @@ export const PROOF_FRESHNESS_ERROR_CLASSES = [
 ] as const;
 export type ProofFreshnessErrorClass = (typeof PROOF_FRESHNESS_ERROR_CLASSES)[number];
 
+export const PROOF_FRESHNESS_TIMEOUT_PATHS = ['timer_fired', 'late_resolve'] as const;
+export type ProofFreshnessTimeoutPath = (typeof PROOF_FRESHNESS_TIMEOUT_PATHS)[number];
+
+export const PROOF_FRESHNESS_ELAPSED_BUCKETS = ['3_to_5s', '5_to_15s', 'over_15s'] as const;
+export type ProofFreshnessElapsedBucket = (typeof PROOF_FRESHNESS_ELAPSED_BUCKETS)[number];
+
+export const PROOF_FRESHNESS_REEXECUTIONS = ['0', '1', '2'] as const;
+export type ProofFreshnessReexecution = (typeof PROOF_FRESHNESS_REEXECUTIONS)[number];
+
+export const PROOF_FRESHNESS_UNSETTLED_TIP_READS = ['0', '1', '2', '3'] as const;
+export type ProofFreshnessUnsettledTipReads = (typeof PROOF_FRESHNESS_UNSETTLED_TIP_READS)[number];
+
 export interface ProofFreshnessUnknownDiagnostics {
   proofFreshnessReason: ProofFreshnessReason;
   proofFreshnessPhase: ProofFreshnessPhase;
   proofFreshnessAttempts: ProofFreshnessAttempts;
   proofFreshnessErrorClass: ProofFreshnessErrorClass;
+  proofFreshnessTimeoutPath?: ProofFreshnessTimeoutPath;
+  proofFreshnessElapsedBucket?: ProofFreshnessElapsedBucket;
+  proofFreshnessReexecution?: ProofFreshnessReexecution;
+  proofFreshnessUnsettledTipReads?: ProofFreshnessUnsettledTipReads;
 }
 
 export const STALE_PROOF_REASONS = ['max_reexecutions', 'budget_exceeded', 'retract_failed'] as const;
@@ -46,20 +62,50 @@ export interface StaleProofDiagnostics {
   staleProofPace: StaleProofPace;
 }
 
+const BASE_PROOF_FRESHNESS_UNKNOWN_FIELDS = {
+  proofFreshnessReason: PROOF_FRESHNESS_REASONS,
+  proofFreshnessPhase: PROOF_FRESHNESS_PHASES,
+  proofFreshnessAttempts: PROOF_FRESHNESS_ATTEMPTS,
+  proofFreshnessErrorClass: PROOF_FRESHNESS_ERROR_CLASSES
+};
+
+const SILENT_TIMEOUT_DETAIL_KEYS = [
+  'proofFreshnessTimeoutPath',
+  'proofFreshnessElapsedBucket',
+  'proofFreshnessReexecution',
+  'proofFreshnessUnsettledTipReads'
+] as const;
+
 export const validateProofFreshnessUnknownDiagnostics = (
   value: unknown
 ): ProofFreshnessUnknownDiagnostics | undefined => {
-  const safe = closedDiagnosticPair<ProofFreshnessUnknownDiagnostics>(value, {
-    proofFreshnessReason: PROOF_FRESHNESS_REASONS,
-    proofFreshnessPhase: PROOF_FRESHNESS_PHASES,
-    proofFreshnessAttempts: PROOF_FRESHNESS_ATTEMPTS,
-    proofFreshnessErrorClass: PROOF_FRESHNESS_ERROR_CLASSES
-  });
-  if (!safe) return undefined;
-  if ((safe.proofFreshnessReason === 'timeout_silent') !== (safe.proofFreshnessErrorClass === 'none')) return undefined;
-  if (safe.proofFreshnessReason === 'timeout_silent' && safe.proofFreshnessAttempts !== '1') return undefined;
-  if (safe.proofFreshnessReason === 'rejected' && safe.proofFreshnessAttempts !== '2') return undefined;
-  return safe;
+  try {
+    if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined;
+    const hasSilentDetails = SILENT_TIMEOUT_DETAIL_KEYS.some(key => Object.prototype.hasOwnProperty.call(value, key));
+    if (!hasSilentDetails) {
+      const safe = closedDiagnosticPair<ProofFreshnessUnknownDiagnostics>(value, BASE_PROOF_FRESHNESS_UNKNOWN_FIELDS);
+      if (!safe) return undefined;
+      if ((safe.proofFreshnessReason === 'timeout_silent') !== (safe.proofFreshnessErrorClass === 'none')) {
+        return undefined;
+      }
+      if (safe.proofFreshnessReason === 'timeout_silent' && safe.proofFreshnessAttempts !== '1') return undefined;
+      if (safe.proofFreshnessReason === 'rejected' && safe.proofFreshnessAttempts !== '2') return undefined;
+      return safe;
+    }
+    const hasUnsettledTipReads = Object.prototype.hasOwnProperty.call(value, 'proofFreshnessUnsettledTipReads');
+    return closedDiagnosticPair<ProofFreshnessUnknownDiagnostics>(value, {
+      ...BASE_PROOF_FRESHNESS_UNKNOWN_FIELDS,
+      proofFreshnessReason: ['timeout_silent'],
+      proofFreshnessAttempts: ['1'],
+      proofFreshnessErrorClass: ['none'],
+      proofFreshnessTimeoutPath: PROOF_FRESHNESS_TIMEOUT_PATHS,
+      proofFreshnessElapsedBucket: PROOF_FRESHNESS_ELAPSED_BUCKETS,
+      proofFreshnessReexecution: PROOF_FRESHNESS_REEXECUTIONS,
+      ...(hasUnsettledTipReads ? { proofFreshnessUnsettledTipReads: PROOF_FRESHNESS_UNSETTLED_TIP_READS } : {})
+    });
+  } catch {
+    return undefined;
+  }
 };
 
 export const validateStaleProofDiagnostics = (value: unknown): StaleProofDiagnostics | undefined => {

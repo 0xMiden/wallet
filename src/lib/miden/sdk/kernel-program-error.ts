@@ -2,7 +2,8 @@ import {
   PROTOCOL_EVENT_SLUGS,
   type KernelProgramDiagnostics,
   type KernelProgramEvent,
-  type KernelProgramSubcause
+  type KernelProgramSubcause,
+  type KernelProgramUnknownReason
 } from 'lib/telemetry/kernel-program-diagnostics';
 
 import { errorMessageParts, isKilledPipeline, opaqueErrorBoundary } from './sdk-error-code';
@@ -120,15 +121,62 @@ const NON_EVENT_SUBCAUSE_TEXT: ReadonlyArray<readonly [KernelProgramSubcause, Re
   ['vm_internal', /failed to execute the (?:program|operation) for internal reason:/]
 ];
 
-function kernelSafePart(part: string): string {
+type OpaqueKind = 'data_store' | 'storage' | 'rpc';
+
+const OPAQUE_KIND_AT_START: ReadonlyArray<readonly [OpaqueKind, RegExp]> = [
+  ['data_store', new RegExp(`^${LINE_OR_MIETTE_PREFIX}data store error(?=:|$|\\r|\\n)`)],
+  ['storage', new RegExp(`^${LINE_OR_MIETTE_PREFIX}storage error(?=:|$|\\r|\\n)`)],
+  ['rpc', new RegExp(`^${LINE_OR_MIETTE_PREFIX}RPC error(?=:|$|\\r|\\n)`)]
+];
+
+interface SafeKernelPart {
+  text: string;
+  truncatedByLimit: boolean;
+  opaqueKind?: OpaqueKind;
+}
+
+function opaqueKindAt(clean: string, opaqueAt: number): OpaqueKind | undefined {
+  if (opaqueAt >= clean.length) return undefined;
+  const tail = clean.slice(opaqueAt);
+  for (const [kind, pattern] of OPAQUE_KIND_AT_START) {
+    if (pattern.test(tail)) return kind;
+  }
+  return undefined;
+}
+
+function kernelSafePart(part: string): SafeKernelPart {
+  const truncatedByLimit = part.length > KERNEL_TEXT_LIMIT;
   const clean = part.slice(0, KERNEL_TEXT_LIMIT).replace(ANSI_CSI, '');
   const sharedOpaqueAt = opaqueErrorBoundary(clean);
   const mietteOpaque = MIETTE_OPAQUE_BOUNDARY.exec(clean);
   const opaqueAt = mietteOpaque === null ? sharedOpaqueAt : Math.min(sharedOpaqueAt, mietteOpaque.index);
+  const opaqueKind = opaqueKindAt(clean, opaqueAt);
   const withoutOpaque = clean.slice(0, opaqueAt + (clean[opaqueAt] === ':' ? 1 : 0));
   const assertionHeader = ASSERTION_MESSAGE_HEADERS.exec(withoutOpaque);
-  if (assertionHeader === null) return withoutOpaque;
-  return withoutOpaque.slice(0, assertionHeader.index + assertionHeader[0].length);
+  if (assertionHeader === null) return { text: withoutOpaque, truncatedByLimit, opaqueKind };
+  return {
+    text: withoutOpaque.slice(0, assertionHeader.index + assertionHeader[0].length),
+    truncatedByLimit,
+    opaqueKind
+  };
+}
+
+function unknownReasonFor(
+  parts: readonly SafeKernelPart[],
+  markerPart: number,
+  kernelParts: readonly string[]
+): KernelProgramUnknownReason {
+  for (let index = parts.length - 1; index >= markerPart; index--) {
+    const kind = parts[index]?.opaqueKind;
+    if (kind !== undefined) return `truncated_opaque_${kind}`;
+  }
+  for (let index = markerPart; index < parts.length; index++) {
+    if (parts[index]?.truncatedByLimit) return 'truncated_limit';
+  }
+  if (kernelParts.length === 0 || kernelParts.every(part => /^[:\s]*$/.test(part))) {
+    return 'empty_after_marker';
+  }
+  return 'unmatched_text';
 }
 
 /**
@@ -142,7 +190,7 @@ export function classifyKernelProgramDiagnostics(error: unknown): KernelProgramD
     const parts = errorMessageParts(error).map(kernelSafePart);
     let marker: { part: number; end: number } | undefined;
     for (const [index, part] of parts.entries()) {
-      for (const match of part.matchAll(KERNEL_PROGRAM_MARKER)) {
+      for (const match of part.text.matchAll(KERNEL_PROGRAM_MARKER)) {
         const end = match.index + match[0].length;
         if (marker === undefined || index > marker.part || (index === marker.part && end > marker.end)) {
           marker = { part: index, end };
@@ -156,8 +204,8 @@ export function classifyKernelProgramDiagnostics(error: unknown): KernelProgramD
       const part = parts[index];
       if (part === undefined) continue;
       const start = index === marker.part ? marker.end : 0;
-      if (start < part.length) {
-        kernelParts.push(part.slice(start));
+      if (start < part.text.length) {
+        kernelParts.push(part.text.slice(start));
       }
     }
 
@@ -191,7 +239,11 @@ export function classifyKernelProgramDiagnostics(error: unknown): KernelProgramD
       }
     }
 
-    return { kernelProgramSubcause: 'unknown', kernelProgramEvent: 'none' };
+    return {
+      kernelProgramSubcause: 'unknown',
+      kernelProgramEvent: 'none',
+      kernelProgramUnknownReason: unknownReasonFor(parts, marker.part, kernelParts)
+    };
   } catch {
     return undefined;
   }

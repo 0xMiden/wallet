@@ -930,8 +930,87 @@ describe('withFreshProof', () => {
         proofFreshnessReason: 'timeout_silent',
         proofFreshnessPhase: 'before_gate',
         proofFreshnessAttempts: '1',
-        proofFreshnessErrorClass: 'none'
+        proofFreshnessErrorClass: 'none',
+        proofFreshnessTimeoutPath: 'timer_fired',
+        proofFreshnessElapsedBucket: '3_to_5s',
+        proofFreshnessReexecution: '0'
       });
+    });
+
+    it('annotates silent timeout elapsed buckets, re-execution index, and clamped unsettled tip reads', async () => {
+      jest.useFakeTimers();
+      let now = 1_000;
+      const nowSpy = jest.spyOn(performance, 'now').mockImplementation(() => now);
+      let execs = 0;
+      let secondTipStarted!: () => void;
+      const secondTipWaiting = new Promise<void>(resolve => {
+        secondTipStarted = resolve;
+      });
+      try {
+        const delayedPending = withFreshProof({
+          executeAndProve: async () => {
+            execs += 1;
+            return { expirationBlock: execs === 1 ? STALE : FRESH };
+          },
+          expirationBlockOf: proof => proof.expirationBlock,
+          readTip: () => {
+            if (execs === 1) return Promise.resolve(TIP);
+            secondTipStarted();
+            return new Promise<number>(() => {});
+          },
+          getUnsettledTipReads: () => 5,
+          assertLive: () => {},
+          budgetMs: OFFSCREEN_PROOF_BUDGET_MS
+        });
+        const delayedCaught = delayedPending.catch((err: unknown) => err);
+        await secondTipWaiting;
+        now = 1_000 + 6_500;
+        await jest.advanceTimersByTimeAsync(CHAIN_TIP_READ_TIMEOUT_MS);
+        expect(snapshotProofFreshnessUnknown(await delayedCaught)).toEqual({
+          proofFreshnessReason: 'timeout_silent',
+          proofFreshnessPhase: 'before_gate',
+          proofFreshnessAttempts: '1',
+          proofFreshnessErrorClass: 'none',
+          proofFreshnessTimeoutPath: 'timer_fired',
+          proofFreshnessElapsedBucket: '5_to_15s',
+          proofFreshnessReexecution: '1',
+          proofFreshnessUnsettledTipReads: '3'
+        });
+
+        now = 10_000;
+        let stalledTipStarted!: () => void;
+        const stalledTipWaiting = new Promise<void>(resolve => {
+          stalledTipStarted = resolve;
+        });
+        const stalledPending = withFreshProof({
+          executeAndProve: async () => ({ expirationBlock: FRESH }),
+          expirationBlockOf: proof => proof.expirationBlock,
+          readTip: () => {
+            stalledTipStarted();
+            return new Promise<number>(() => {});
+          },
+          getUnsettledTipReads: () => {
+            throw new Error('unreadable count');
+          },
+          assertLive: () => {},
+          budgetMs: OFFSCREEN_PROOF_BUDGET_MS
+        });
+        const stalledCaught = stalledPending.catch((err: unknown) => err);
+        await stalledTipWaiting;
+        now = 10_000 + 20_000;
+        await jest.advanceTimersByTimeAsync(CHAIN_TIP_READ_TIMEOUT_MS);
+        expect(snapshotProofFreshnessUnknown(await stalledCaught)).toEqual({
+          proofFreshnessReason: 'timeout_silent',
+          proofFreshnessPhase: 'before_gate',
+          proofFreshnessAttempts: '1',
+          proofFreshnessErrorClass: 'none',
+          proofFreshnessTimeoutPath: 'timer_fired',
+          proofFreshnessElapsedBucket: 'over_15s',
+          proofFreshnessReexecution: '0'
+        });
+      } finally {
+        nowSpy.mockRestore();
+      }
     });
 
     it('annotates late resolve on attempt 1 as timeout_silent', async () => {
@@ -944,6 +1023,7 @@ describe('withFreshProof', () => {
           new Promise<number>(resolve => {
             resolveTip = resolve;
           }),
+        getUnsettledTipReads: () => 2,
         assertLive: () => {},
         budgetMs: OFFSCREEN_PROOF_BUDGET_MS
       });
@@ -958,7 +1038,11 @@ describe('withFreshProof', () => {
           proofFreshnessReason: 'timeout_silent',
           proofFreshnessPhase: 'before_gate',
           proofFreshnessAttempts: '1',
-          proofFreshnessErrorClass: 'none'
+          proofFreshnessErrorClass: 'none',
+          proofFreshnessTimeoutPath: 'late_resolve',
+          proofFreshnessElapsedBucket: '3_to_5s',
+          proofFreshnessReexecution: '0',
+          proofFreshnessUnsettledTipReads: '2'
         });
       } finally {
         spy.mockRestore();
@@ -1056,7 +1140,10 @@ describe('withFreshProof', () => {
           proofFreshnessReason: 'timeout_silent',
           proofFreshnessPhase: 'before_gate',
           proofFreshnessAttempts: '1',
-          proofFreshnessErrorClass: 'none'
+          proofFreshnessErrorClass: 'none',
+          proofFreshnessTimeoutPath: 'timer_fired',
+          proofFreshnessElapsedBucket: '3_to_5s',
+          proofFreshnessReexecution: '0'
         });
         const warnCountAtSettle = warnSpy.mock.calls.length;
         rejectFirst(new Error('late reject inside sub-1ms gap'));

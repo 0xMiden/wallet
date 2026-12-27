@@ -2,6 +2,7 @@
 
 ## 1.19.9 (TBD)
 
+- [FIX][all] Attach closed-enum `timeout_silent` proof-freshness diagnostics (`proofFreshnessTimeoutPath`, `proofFreshnessElapsedBucket`, `proofFreshnessReexecution`, `proofFreshnessUnsettledTipReads`) on unreadable-tip stops and `kernelProgramUnknownReason` on unclassified `kernel_program` failures without sending raw error text, URLs, exact durations, or identifiers.
 - [FIX][all] Attach closed-enum `storageFailureSite` and `storageGenerationMismatchKind` diagnostics on `generation_mismatch` storage-unavailable reports and `perpsOrderSubmitOrigin` and `perpsOrderErrorCode` diagnostics on `perpsOrderSubmitFailed` inline warnings without sending generation identifiers, order details, addresses, or raw error text.
 - [FIX][extension] Fail only a queued non-critical offscreen operation that reaches its dispatch deadline while a started `syncState` is running, instead of closing the offscreen document and aborting the active sync.
 

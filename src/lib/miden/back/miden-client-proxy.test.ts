@@ -6717,6 +6717,44 @@ describe('the errorBeforeSubmit tag across the bus (#1081)', () => {
     fireReady();
     expect(snapshotProofFreshnessUnknown(await unknownP)).toEqual(validUnknown);
 
+    const validSilentUnknown = {
+      proofFreshnessReason: 'timeout_silent',
+      proofFreshnessPhase: 'before_gate',
+      proofFreshnessAttempts: '1',
+      proofFreshnessErrorClass: 'none',
+      proofFreshnessTimeoutPath: 'timer_fired',
+      proofFreshnessElapsedBucket: '3_to_5s',
+      proofFreshnessReexecution: '0',
+      proofFreshnessUnsettledTipReads: '1'
+    };
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string }) => ({
+      ok: false,
+      op_id: env.op_id,
+      error: 'tip unknown',
+      errorName: 'ProofFreshnessUnknownError',
+      errorProofFreshnessUnknown: validSilentUnknown
+    }));
+    const silentUnknownP = __test
+      .dispatchCritical('guardianPipeline', ['acct', new Uint8Array([1])], null)
+      .promise.catch((e: unknown) => e);
+    await flush();
+    fireReady();
+    expect(snapshotProofFreshnessUnknown(await silentUnknownP)).toEqual(validSilentUnknown);
+
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string }) => ({
+      ok: false,
+      op_id: env.op_id,
+      error: 'tip unknown',
+      errorName: 'ProofFreshnessUnknownError',
+      errorProofFreshnessUnknown: { ...validSilentUnknown, proofFreshnessElapsedBucket: 'invalid' }
+    }));
+    const badSilentUnknownP = __test
+      .dispatchCritical('guardianPipeline', ['acct', new Uint8Array([1])], null)
+      .promise.catch((e: unknown) => e);
+    await flush();
+    fireReady();
+    expect(snapshotProofFreshnessUnknown(await badSilentUnknownP)).toBeUndefined();
+
     fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string }) => ({
       ok: false,
       op_id: env.op_id,
@@ -7936,7 +7974,36 @@ describe('MidenClientProxy - a deadline re-armed or blocked while its close wait
       expect(snapshotKernelProgram(await p)).toEqual(validPayload);
     }
 
+    const validUnknownKernel = {
+      kernelProgramSubcause: 'unknown',
+      kernelProgramEvent: 'none',
+      kernelProgramUnknownReason: 'truncated_opaque_rpc'
+    };
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string }) => ({
+      ok: false,
+      op_id: env.op_id,
+      error: 'failed to execute transaction: failed to execute transaction kernel program',
+      errorKernelProgram: validUnknownKernel
+    }));
+    const unknownKernelP = midenClientProxy.call('guardianPipeline', [], { deadlineMs: 1000 }).catch((e: unknown) => e);
+    await flush();
+    fireReady();
+    expect(snapshotKernelProgram(await unknownKernelP)).toEqual(validUnknownKernel);
+
     const rejectedCases: Array<{ method: string; build: (op_id: string) => Record<string, unknown> }> = [
+      {
+        method: 'guardianPipeline',
+        build: op_id => ({
+          ok: false,
+          op_id,
+          error: 'kernel',
+          errorKernelProgram: {
+            kernelProgramSubcause: 'divide_by_zero',
+            kernelProgramEvent: 'none',
+            kernelProgramUnknownReason: 'unmatched_text'
+          }
+        })
+      },
       {
         method: 'getAccount',
         build: op_id => ({ ok: false, op_id, error: 'kernel', errorKernelProgram: validPayload })

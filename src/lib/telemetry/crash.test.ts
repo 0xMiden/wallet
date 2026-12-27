@@ -1549,10 +1549,14 @@ it('emits only closed proof_freshness_unknown and stale_proof diagnostics and re
   const rawTipSecret = '0x' + 'ef'.repeat(32);
   const unknownError = new Error(`Could not establish proof freshness: ${rawTipSecret} from ${ADDRESS}`);
   annotateProofFreshnessUnknown(unknownError, {
-    proofFreshnessReason: 'rejected',
-    proofFreshnessPhase: 'after_gate',
-    proofFreshnessAttempts: '2',
-    proofFreshnessErrorClass: 'unsettled_read_cap'
+    proofFreshnessReason: 'timeout_silent',
+    proofFreshnessPhase: 'before_gate',
+    proofFreshnessAttempts: '1',
+    proofFreshnessErrorClass: 'none',
+    proofFreshnessTimeoutPath: 'timer_fired',
+    proofFreshnessElapsedBucket: '5_to_15s',
+    proofFreshnessReexecution: '1',
+    proofFreshnessUnsettledTipReads: '2'
   });
   reportTransactionFailure({
     type: 'consume',
@@ -1592,10 +1596,14 @@ it('emits only closed proof_freshness_unknown and stale_proof diagnostics and re
   scrubEvent(unknownEvent, { originalException: captured[0] });
   expect(unknownEvent.extra).toEqual({
     walletDiagnostics: expect.objectContaining({
-      proofFreshnessReason: 'rejected',
-      proofFreshnessPhase: 'after_gate',
-      proofFreshnessAttempts: '2',
-      proofFreshnessErrorClass: 'unsettled_read_cap'
+      proofFreshnessReason: 'timeout_silent',
+      proofFreshnessPhase: 'before_gate',
+      proofFreshnessAttempts: '1',
+      proofFreshnessErrorClass: 'none',
+      proofFreshnessTimeoutPath: 'timer_fired',
+      proofFreshnessElapsedBucket: '5_to_15s',
+      proofFreshnessReexecution: '1',
+      proofFreshnessUnsettledTipReads: '2'
     })
   });
   const unknownWire = JSON.stringify(unknownEvent);
@@ -1876,8 +1884,9 @@ it('emits only closed kernelProgramSubcause and kernelProgramEvent diagnostics a
 
   const annotated = new Error('failed to execute transaction: failed to execute transaction kernel program: unknown');
   annotateKernelProgram(annotated, {
-    kernelProgramSubcause: 'event_note_storage',
-    kernelProgramEvent: 'note_before_created'
+    kernelProgramSubcause: 'unknown',
+    kernelProgramEvent: 'none',
+    kernelProgramUnknownReason: 'truncated_opaque_storage'
   });
   reportTransactionFailure({ type: 'consume', stage: 'sending', error: annotated });
   await flushMicrotasks();
@@ -1889,8 +1898,9 @@ it('emits only closed kernelProgramSubcause and kernelProgramEvent diagnostics a
   scrubEvent(annotatedEvent, { originalException: captured[1] });
   expect(annotatedEvent.extra).toEqual({
     walletDiagnostics: expect.objectContaining({
-      kernelProgramSubcause: 'event_note_storage',
-      kernelProgramEvent: 'note_before_created'
+      kernelProgramSubcause: 'unknown',
+      kernelProgramEvent: 'none',
+      kernelProgramUnknownReason: 'truncated_opaque_storage'
     })
   });
 });

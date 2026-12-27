@@ -46,8 +46,7 @@ describe('classifyKernelProgramDiagnostics', () => {
       ['procedure_not_found', 'procedure with root digest 0xabc could not be found'],
       ['stark_proving_error', 'failed to generate STARK proof: invalid trace'],
       ['host_error', "attempted to add event handler for 'custom::foo' (already registered)"],
-      ['vm_internal', 'failed to execute the program for internal reason: internal bug'],
-      ['unknown', 'brand new unrecognized vm failure with 0xdeadbeef']
+      ['vm_internal', 'failed to execute the program for internal reason: internal bug']
     ];
     for (const [subcause, body] of cases) {
       expect(classifyKernelProgramDiagnostics(new Error(ansi(body)))).toEqual({
@@ -55,6 +54,13 @@ describe('classifyKernelProgramDiagnostics', () => {
         kernelProgramEvent: 'none'
       });
     }
+    expect(
+      classifyKernelProgramDiagnostics(new Error(ansi('brand new unrecognized vm failure with 0xdeadbeef')))
+    ).toEqual({
+      kernelProgramSubcause: 'unknown',
+      kernelProgramEvent: 'none',
+      kernelProgramUnknownReason: 'unmatched_text'
+    });
   });
 
   it('classifies event errors with closed TransactionEventId slugs, unlisted, and unavailable', () => {
@@ -154,7 +160,39 @@ describe('classifyKernelProgramDiagnostics', () => {
           'failed to execute transaction kernel program:\n  x data store error: division by zero: divisor must be non-zero for division or modulo operations'
         )
       )
-    ).toEqual({ kernelProgramSubcause: 'unknown', kernelProgramEvent: 'none' });
+    ).toEqual({
+      kernelProgramSubcause: 'unknown',
+      kernelProgramEvent: 'none',
+      kernelProgramUnknownReason: 'truncated_opaque_data_store'
+    });
+    expect(
+      classifyKernelProgramDiagnostics(
+        new Error('failed to execute transaction kernel program:\n  x storage error: bad')
+      )
+    ).toEqual({
+      kernelProgramSubcause: 'unknown',
+      kernelProgramEvent: 'none',
+      kernelProgramUnknownReason: 'truncated_opaque_storage'
+    });
+    expect(
+      classifyKernelProgramDiagnostics(
+        new Error('failed to execute transaction kernel program:\n  x RPC error: data store error: bad')
+      )
+    ).toEqual({
+      kernelProgramSubcause: 'unknown',
+      kernelProgramEvent: 'none',
+      kernelProgramUnknownReason: 'truncated_opaque_rpc'
+    });
+    expect(classifyKernelProgramDiagnostics(new Error('failed to execute transaction kernel program'))).toEqual({
+      kernelProgramSubcause: 'unknown',
+      kernelProgramEvent: 'none',
+      kernelProgramUnknownReason: 'empty_after_marker'
+    });
+    expect(classifyKernelProgramDiagnostics(new Error('failed to execute transaction kernel program:   \n '))).toEqual({
+      kernelProgramSubcause: 'unknown',
+      kernelProgramEvent: 'none',
+      kernelProgramUnknownReason: 'empty_after_marker'
+    });
     expect(
       classifyKernelProgramDiagnostics(
         new Error(
@@ -188,7 +226,14 @@ describe('classifyKernelProgramDiagnostics', () => {
     const oversized = `failed to execute transaction kernel program: ${'a'.repeat(9000)} division by zero: divisor must be non-zero for division or modulo operations`;
     expect(classifyKernelProgramDiagnostics(new Error(oversized))).toEqual({
       kernelProgramSubcause: 'unknown',
-      kernelProgramEvent: 'none'
+      kernelProgramEvent: 'none',
+      kernelProgramUnknownReason: 'truncated_limit'
+    });
+    const opaqueBeforeLimit = `failed to execute transaction kernel program: data store error: ${'a'.repeat(9000)}`;
+    expect(classifyKernelProgramDiagnostics(new Error(opaqueBeforeLimit))).toEqual({
+      kernelProgramSubcause: 'unknown',
+      kernelProgramEvent: 'none',
+      kernelProgramUnknownReason: 'truncated_opaque_data_store'
     });
 
     const killed = new WasmClientPoisonedError(
