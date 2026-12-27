@@ -2154,6 +2154,15 @@
     "message": "Guardian'ınız hala önceki işleminizi tamamlamaktadır. Bu işlem otomatik olarak devam eder.",
     "englishSource": "Your Guardian is still finishing your previous transaction. This one continues automatically."
   },
+  "aheadClaimingNote": {
+    "message": "$amount$ tutarındaki bir note'u talep etme",
+    "englishSource": "Claiming a note of $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
   "aheadClaimingNotes": {
     "message": "$count$ tutarındaki notes'u talep etme: $amount$",
     "englishSource": "Claiming $count$ notes: $amount$",

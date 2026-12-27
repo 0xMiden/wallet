@@ -428,6 +428,7 @@
   "transactionStepDeliveringNote": "Alıcıya teslimat",
   "guardianBusyStep": "Guardian'ınızı bekliyorsunuz",
   "guardianBusyDescription": "Guardian'ınız hala önceki işleminizi tamamlamaktadır. Bu işlem otomatik olarak devam eder.",
+  "aheadClaimingNote": "$amount$ tutarındaki bir note'u talep etme",
   "aheadClaimingNotes": "$count$ tutarındaki notes'u talep etme: $amount$",
   "aheadSending": "$amount$ gönderme",
   "aheadSwapping": "$amount$ tutarında takas",
