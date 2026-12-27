@@ -29,6 +29,7 @@ import { getEffectiveNetworkName, getEffectiveRpcUrl } from 'lib/miden-chain/eff
 import { hapticLight } from 'lib/mobile/haptics';
 import { useSpeechInput } from 'lib/mobile/speech-input';
 import { useCloseOnBack } from 'lib/mobile/useCloseOnBack';
+import { useUserVisibleError } from 'lib/telemetry/use-user-visible-error';
 import { cn } from 'lib/ui/util';
 import { navigate } from 'lib/woozie';
 
@@ -180,6 +181,7 @@ const HelperCard: FC<{
   };
 
   const { state, errorState, busy } = ai;
+  useUserVisibleError(errorState ? 'raw_command_ai_failed' : null, 'inline');
   const lastAsked = [...ai.turns].reverse().find(turn => turn.role === 'user');
   const asked = lastAsked && 'text' in lastAsked ? lastAsked.text : null;
   const help = ai.helpAnswer === 'topics' ? null : ai.helpAnswer;

@@ -11,6 +11,7 @@ import type { TokenBalanceData } from 'lib/miden/front/balance';
 import type { AccountScope } from 'lib/miden-chain/account-scope';
 import { hapticLight } from 'lib/mobile/haptics';
 import type { TokenPrices } from 'lib/prices';
+import { useUserVisibleError } from 'lib/telemetry/use-user-visible-error';
 import { navigate } from 'lib/woozie';
 
 import { stepDisplayLabels, useOptionalCommandAiPlan } from './command-ai-plan';
@@ -130,6 +131,7 @@ export function CommandAiBar({
     dismiss,
     getWalletContext
   } = useCommandAi({ scope, assets, tokenPrices, openHandoff, planCtx });
+  useUserVisibleError(errorState ? 'raw_command_ai_failed' : null, 'inline');
   const [expanded, setExpanded] = useState(false);
   const [focused, setFocused] = useState(false);
 

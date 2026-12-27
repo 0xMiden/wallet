@@ -28,7 +28,6 @@ import { COMMAND_AI_MAX_TEXT_CHARS, type AiCompilerOutput } from 'lib/command-ai
 import type { TokenBalanceData } from 'lib/miden/front/balance';
 import type { AccountScope } from 'lib/miden-chain/account-scope';
 import type { TokenPrices } from 'lib/prices';
-import { useUserVisibleError } from 'lib/telemetry/use-user-visible-error';
 
 import { useCommandAiWalletData } from './command-ai-context';
 import type { CommandAiPlanControls } from './command-ai-plan';
@@ -109,7 +108,6 @@ export function useCommandAi({ scope, assets, tokenPrices, openHandoff, planCtx 
   } | null>(null);
   const requestError = requestFailure?.state === state && requestFailure.plan === plan ? requestFailure.error : null;
   const errorState = requestError ?? (state.kind === 'error' ? state : null);
-  useUserVisibleError(errorState ? 'raw_command_ai_failed' : null, 'inline');
   const [turns, setTurns] = useState<CommandAiTurn[]>([]);
   const activeAbortRef = useRef<AbortController | null>(null);
   // A request that outlives the view must not apply its result or navigate.
