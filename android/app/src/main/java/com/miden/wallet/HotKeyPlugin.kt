@@ -270,9 +270,13 @@ class HotKeyPlugin : Plugin() {
             return
         }
 
+        var wrapFormat = HotKeyLogic.WrapFormat.UNKNOWN
+        var opStage = HotKeyLogic.OpStage.PARSE
         try {
             // 1. Strict parse: format, alias and payload.
             val blob = parseBlob(ciphertext)
+            wrapFormat = HotKeyLogic.wrapFormatOf(blob.format)
+            opStage = HotKeyLogic.OpStage.OTHER
             val falcon = blob.format.falcon
 
             // 2. Decode the digest (caller passes it 0x-prefixed, matching
@@ -299,21 +303,21 @@ class HotKeyPlugin : Plugin() {
             //    here — route it through the BiometricPrompt fallback.
             val unwrapped: ByteArray
             if (blob.format.legacy) {
-                val privateKey = keyForAlias(blob.alias)
+                val privateKey = keyForAlias(blob.alias) { opStage = it }
                 if (privateKey == null) {
                     Log.e(TAG, "signWithHotKey: Keystore key not found at ${blob.alias}")
                     call.reject("Hot-key Keystore key not found", "KEY_NOT_FOUND")
                     return
                 }
                 try {
-                    unwrapped = unwrapHotKey(privateKey, blob.payload, falcon)
+                    unwrapped = unwrapHotKey(privateKey, blob.payload, falcon) { opStage = it }
                 } catch (e: UserNotAuthenticatedException) {
                     if (falcon) throw e
                     promptForLegacyKey(call, privateKey, blob.payload, digestBytes, PendingOp.LEGACY_SIGN, "Sign transaction")
                     return
                 }
             } else {
-                val opened = openAesBlob(blob)
+                val opened = openAesBlob(blob) { opStage = it }
                 if (opened == null) {
                     Log.e(TAG, "signWithHotKey: Keystore key not found at ${blob.alias}")
                     call.reject("Hot-key Keystore key not found", "KEY_NOT_FOUND")
@@ -321,6 +325,7 @@ class HotKeyPlugin : Plugin() {
                 }
                 unwrapped = opened
             }
+            opStage = HotKeyLogic.OpStage.OTHER
 
             try {
                 if (unwrapped.size != secretSize(falcon)) {
@@ -347,7 +352,7 @@ class HotKeyPlugin : Plugin() {
             }
         } catch (e: Exception) {
             Log.e(TAG, "signWithHotKey failed: ${e.message}", e)
-            rejectClassified(call, "Hot-key sign failed", e)
+            rejectClassified(call, "Hot-key sign failed", e, wrapFormat, opStage)
         }
     }
 
@@ -369,27 +374,31 @@ class HotKeyPlugin : Plugin() {
             return
         }
 
+        var wrapFormat = HotKeyLogic.WrapFormat.UNKNOWN
+        var opStage = HotKeyLogic.OpStage.PARSE
         try {
             val blob = parseBlob(ciphertext)
+            wrapFormat = HotKeyLogic.wrapFormatOf(blob.format)
+            opStage = HotKeyLogic.OpStage.OTHER
             val falcon = blob.format.falcon
 
             val unwrapped: ByteArray
             if (blob.format.legacy) {
-                val privateKey = keyForAlias(blob.alias)
+                val privateKey = keyForAlias(blob.alias) { opStage = it }
                 if (privateKey == null) {
                     Log.e(TAG, "revealHotKey: Keystore key not found at ${blob.alias}")
                     call.reject("Hot-key Keystore key not found", "KEY_NOT_FOUND")
                     return
                 }
                 try {
-                    unwrapped = unwrapHotKey(privateKey, blob.payload, falcon)
+                    unwrapped = unwrapHotKey(privateKey, blob.payload, falcon) { opStage = it }
                 } catch (e: UserNotAuthenticatedException) {
                     if (falcon) throw e
                     promptForLegacyKey(call, privateKey, blob.payload, null, PendingOp.LEGACY_REVEAL, "Reveal device key")
                     return
                 }
             } else {
-                val opened = openAesBlob(blob)
+                val opened = openAesBlob(blob) { opStage = it }
                 if (opened == null) {
                     Log.e(TAG, "revealHotKey: Keystore key not found at ${blob.alias}")
                     call.reject("Hot-key Keystore key not found", "KEY_NOT_FOUND")
@@ -397,6 +406,7 @@ class HotKeyPlugin : Plugin() {
                 }
                 unwrapped = opened
             }
+            opStage = HotKeyLogic.OpStage.OTHER
 
             if (unwrapped.size != secretSize(falcon)) {
                 zero(unwrapped)
@@ -408,7 +418,7 @@ class HotKeyPlugin : Plugin() {
             confirmPresenceThenReveal(call, unwrapped)
         } catch (e: Exception) {
             Log.e(TAG, "revealHotKey failed: ${e.message}", e)
-            rejectClassified(call, "Hot-key reveal failed", e)
+            rejectClassified(call, "Hot-key reveal failed", e, wrapFormat, opStage)
         }
     }
 
@@ -416,7 +426,39 @@ class HotKeyPlugin : Plugin() {
     /// on, raw provider messages sanitized). The classification itself is pure
     /// and JUnit-covered — see HotKeyLogic.classify / RejectCode for the code
     /// semantics.
-    private fun rejectClassified(call: PluginCall, prefix: String, e: Exception) {
+    @androidx.annotation.RequiresApi(Build.VERSION_CODES.TIRAMISU)
+    private object KeystoreTransientApi33 {
+        fun isTransientFailure(cause: Throwable): Boolean? =
+            if (cause is android.security.KeyStoreException) cause.isTransientFailure else null
+    }
+
+    private fun readKeystoreTransient(e: Throwable): HotKeyLogic.KeystoreTransient =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            HotKeyLogic.keystoreTransient(e, Build.VERSION.SDK_INT, KeystoreTransientApi33::isTransientFailure)
+        } else {
+            HotKeyLogic.KeystoreTransient.UNAVAILABLE
+        }
+
+    private fun hardwareUnavailableData(
+        e: Throwable,
+        wrapFormat: HotKeyLogic.WrapFormat,
+        opStage: HotKeyLogic.OpStage
+    ): JSObject {
+        val data = JSObject()
+        data.put("hotKeyWrapFormat", wrapFormat.wire)
+        data.put("hotKeyOpStage", opStage.wire)
+        HotKeyLogic.hardwareUnavailableClass(e)?.let { data.put("hotKeyHardwareClass", it.wire) }
+        data.put("hotKeyKeystoreTransient", readKeystoreTransient(e).wire)
+        return data
+    }
+
+    private fun rejectClassified(
+        call: PluginCall,
+        prefix: String,
+        e: Exception,
+        wrapFormat: HotKeyLogic.WrapFormat = HotKeyLogic.WrapFormat.UNKNOWN,
+        opStage: HotKeyLogic.OpStage = HotKeyLogic.OpStage.OTHER
+    ) {
         when (HotKeyLogic.classify(e)) {
             HotKeyLogic.RejectCode.BAD_CIPHERTEXT ->
                 call.reject("$prefix: ${describeThrowable(e)}", "BAD_CIPHERTEXT")
@@ -425,7 +467,11 @@ class HotKeyPlugin : Plugin() {
             HotKeyLogic.RejectCode.KEY_INVALIDATED ->
                 call.reject("$prefix: hot key was invalidated by the OS", "KEY_INVALIDATED")
             HotKeyLogic.RejectCode.HARDWARE_UNAVAILABLE ->
-                call.reject("Secure hardware unavailable: ${describeThrowable(e)}", ERR_HARDWARE_UNAVAILABLE)
+                call.reject(
+                    "Secure hardware unavailable: ${describeThrowable(e)}",
+                    ERR_HARDWARE_UNAVAILABLE,
+                    hardwareUnavailableData(e, wrapFormat, opStage)
+                )
             HotKeyLogic.RejectCode.GENERIC ->
                 call.reject("$prefix: ${describeThrowable(e)}")
         }
@@ -527,15 +573,16 @@ class HotKeyPlugin : Plugin() {
         // Step 1: unwrap with the legacy RSA key. A failure here maps like a
         // sign failure: the legacy blob itself has a problem.
         val secret: ByteArray
+        var opStage = HotKeyLogic.OpStage.OTHER
         try {
-            val privateKey = keyForAlias(blob.alias)
+            val privateKey = keyForAlias(blob.alias) { opStage = it }
             if (privateKey == null) {
                 Log.e(TAG, "rewrapHotKey: Keystore key not found at ${blob.alias}")
                 call.reject("Hot-key Keystore key not found", "KEY_NOT_FOUND")
                 return
             }
             try {
-                secret = unwrapHotKey(privateKey, blob.payload, falcon)
+                secret = unwrapHotKey(privateKey, blob.payload, falcon) { opStage = it }
             } catch (e: UserNotAuthenticatedException) {
                 // An auth-bound legacy key. Sign keeps its prompt path; the
                 // migration does not prompt, so the key stays legacy.
@@ -545,7 +592,7 @@ class HotKeyPlugin : Plugin() {
             }
         } catch (e: Exception) {
             Log.e(TAG, "rewrapHotKey legacy unwrap failed: ${describeThrowable(e)}")
-            rejectClassified(call, "Hot-key rewrap failed", e)
+            rejectClassified(call, "Hot-key rewrap failed", e, HotKeyLogic.wrapFormatOf(blob.format), opStage)
             return
         }
 
@@ -933,22 +980,32 @@ class HotKeyPlugin : Plugin() {
     /// UnwrapFailedException (UNWRAP_FAILED). KeyPermanentlyInvalidatedException
     /// and Keystore faults go up unchanged, so classify gives KEY_INVALIDATED
     /// or HARDWARE_UNAVAILABLE.
-    private fun openAesBlob(blob: ParsedHotKeyBlob): ByteArray? {
-        val key = aesKeyForAlias(blob.alias) ?: return null
+    private fun openAesBlob(
+        blob: ParsedHotKeyBlob,
+        onStage: (HotKeyLogic.OpStage) -> Unit = {}
+    ): ByteArray? {
+        val key = aesKeyForAlias(blob.alias, onStage) ?: return null
         val payload = blob.payload
         val nonceBytes = HotKeyLogic.AES_NONCE_BYTES
         try {
+            onStage(HotKeyLogic.OpStage.CIPHER_INIT)
             val cipher = Cipher.getInstance(AES_GCM_TRANSFORMATION)
             cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(HotKeyLogic.AES_TAG_BYTES * 8, payload, 0, nonceBytes))
+            onStage(HotKeyLogic.OpStage.CIPHER_FINAL)
             return cipher.doFinal(payload, nonceBytes, payload.size - nonceBytes)
         } catch (e: AEADBadTagException) {
             throw UnwrapFailedException("hot-key AES-GCM authentication failed", e)
         }
     }
 
-    private fun aesKeyForAlias(alias: String): SecretKey? {
+    private fun aesKeyForAlias(
+        alias: String,
+        onStage: (HotKeyLogic.OpStage) -> Unit = {}
+    ): SecretKey? {
+        onStage(HotKeyLogic.OpStage.KEYSTORE_LOAD)
         val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE)
         keyStore.load(null)
+        onStage(HotKeyLogic.OpStage.GET_KEY)
         return keyStore.getKey(alias, null) as? SecretKey
     }
 
@@ -1020,15 +1077,22 @@ class HotKeyPlugin : Plugin() {
 
     /// Legacy unwrap. ECDSA: the OAEP payload is the secret. Falcon: the OAEP
     /// payload is an AES key, and AES-GCM with that key opens the secret.
-    private fun unwrapHotKey(privateKey: PrivateKey, payload: ByteArray, falcon: Boolean): ByteArray {
-        if (!falcon) return unwrapSecret(privateKey, payload)
+    private fun unwrapHotKey(
+        privateKey: PrivateKey,
+        payload: ByteArray,
+        falcon: Boolean,
+        onStage: (HotKeyLogic.OpStage) -> Unit = {}
+    ): ByteArray {
+        if (!falcon) return unwrapSecret(privateKey, payload, onStage)
         val nonceOffset = HotKeyLogic.RSA_PAYLOAD_BYTES
         val secretOffset = nonceOffset + HotKeyLogic.FALCON_NONCE_BYTES
-        val aesKey = unwrapSecret(privateKey, payload.copyOfRange(0, nonceOffset))
+        val aesKey = unwrapSecret(privateKey, payload.copyOfRange(0, nonceOffset), onStage)
         try {
+            onStage(HotKeyLogic.OpStage.CIPHER_INIT)
             val cipher = Cipher.getInstance(AES_GCM_TRANSFORMATION)
             val params = GCMParameterSpec(HotKeyLogic.FALCON_AUTH_TAG_BYTES * 8, payload, nonceOffset, HotKeyLogic.FALCON_NONCE_BYTES)
             cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(aesKey, "AES"), params)
+            onStage(HotKeyLogic.OpStage.CIPHER_FINAL)
             return cipher.doFinal(payload, secretOffset, payload.size - secretOffset)
         } catch (e: Exception) {
             throw UnwrapFailedException("Falcon hot-key payload authentication failed", e)
@@ -1037,9 +1101,14 @@ class HotKeyPlugin : Plugin() {
         }
     }
 
-    private fun keyForAlias(alias: String): PrivateKey? {
+    private fun keyForAlias(
+        alias: String,
+        onStage: (HotKeyLogic.OpStage) -> Unit = {}
+    ): PrivateKey? {
+        onStage(HotKeyLogic.OpStage.KEYSTORE_LOAD)
         val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE)
         keyStore.load(null)
+        onStage(HotKeyLogic.OpStage.GET_KEY)
         return keyStore.getKey(alias, null) as? PrivateKey
     }
 
@@ -1052,12 +1121,18 @@ class HotKeyPlugin : Plugin() {
     /// UserNotAuthenticatedException (legacy auth-bound key) and
     /// KeyPermanentlyInvalidatedException propagate so callers can route to
     /// BiometricPrompt / KEY_INVALIDATED respectively.
-    private fun unwrapSecret(privateKey: PrivateKey, payload: ByteArray): ByteArray {
+    private fun unwrapSecret(
+        privateKey: PrivateKey,
+        payload: ByteArray,
+        onStage: (HotKeyLogic.OpStage) -> Unit = {}
+    ): ByteArray {
         var lastError: Exception? = null
         for (mgf1 in listOf(MGF1ParameterSpec.SHA1, MGF1ParameterSpec.SHA256)) {
             try {
+                onStage(HotKeyLogic.OpStage.CIPHER_INIT)
                 val cipher = Cipher.getInstance(OAEP_TRANSFORMATION)
                 cipher.init(Cipher.DECRYPT_MODE, privateKey, oaepParams(mgf1))
+                onStage(HotKeyLogic.OpStage.CIPHER_FINAL)
                 return cipher.doFinal(payload)
             } catch (e: UserNotAuthenticatedException) {
                 throw e

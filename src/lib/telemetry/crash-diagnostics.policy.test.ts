@@ -45,6 +45,12 @@ import {
   DIAGNOSTIC_STEPS
 } from './diagnostic-log-contract';
 import {
+  HOT_KEY_HARDWARE_CLASSES,
+  HOT_KEY_KEYSTORE_TRANSIENTS,
+  HOT_KEY_OP_STAGES,
+  HOT_KEY_WRAP_FORMATS
+} from './hot-key-diagnostics';
+import {
   KERNEL_PROGRAM_EVENTS,
   KERNEL_PROGRAM_SUBCAUSES,
   KERNEL_PROGRAM_UNKNOWN_REASONS
@@ -342,6 +348,10 @@ it.each<[string, readonly string[]]>([
   ['headOfLineStage', HEAD_OF_LINE_STAGES],
   ['headOfLineAgeBucket', HEAD_OF_LINE_AGE_BUCKETS],
   ['queueLoopIdleReason', QUEUE_LOOP_IDLE_REASONS],
+  ['hotKeyWrapFormat', HOT_KEY_WRAP_FORMATS],
+  ['hotKeyOpStage', HOT_KEY_OP_STAGES],
+  ['hotKeyHardwareClass', HOT_KEY_HARDWARE_CLASSES],
+  ['hotKeyKeystoreTransient', HOT_KEY_KEYSTORE_TRANSIENTS],
   ['kernelProgramSubcause', KERNEL_PROGRAM_SUBCAUSES],
   ['kernelProgramEvent', KERNEL_PROGRAM_EVENTS],
   ['kernelProgramUnknownReason', KERNEL_PROGRAM_UNKNOWN_REASONS],
@@ -377,6 +387,10 @@ it('sends the closed submit report under names and values the default scrub leav
     'headOfLineStage',
     'headOfLineAgeBucket',
     'queueLoopIdleReason',
+    'hotKeyWrapFormat',
+    'hotKeyOpStage',
+    'hotKeyHardwareClass',
+    'hotKeyKeystoreTransient',
     'kernelProgramSubcause',
     'kernelProgramEvent',
     'kernelProgramUnknownReason',
@@ -410,6 +424,10 @@ it('sends the closed submit report under names and values the default scrub leav
     ...HEAD_OF_LINE_STAGES,
     ...HEAD_OF_LINE_AGE_BUCKETS,
     ...QUEUE_LOOP_IDLE_REASONS,
+    ...HOT_KEY_WRAP_FORMATS,
+    ...HOT_KEY_OP_STAGES,
+    ...HOT_KEY_HARDWARE_CLASSES,
+    ...HOT_KEY_KEYSTORE_TRANSIENTS,
     ...KERNEL_PROGRAM_SUBCAUSES,
     ...KERNEL_PROGRAM_EVENTS,
     ...KERNEL_PROGRAM_UNKNOWN_REASONS,

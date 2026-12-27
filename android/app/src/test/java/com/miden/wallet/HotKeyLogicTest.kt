@@ -480,4 +480,106 @@ class HotKeyLogicTest {
             HotKeyLogic.describeThrowable(FakeKeyStoreException("code -1000"))
         )
     }
+
+    // -- hardware-unavailable diagnostics -------------------------------------
+
+    private class FakeStrongBoxKeyStoreException(message: String?) : Exception(message)
+
+    @Test
+    fun wrapFormatOf_mapsAllBlobFormatsAndNull() {
+        assertEquals(HotKeyLogic.WrapFormat.AES_V2, HotKeyLogic.wrapFormatOf(HotKeyBlobFormat.AES_ECDSA))
+        assertEquals(HotKeyLogic.WrapFormat.AES_V2, HotKeyLogic.wrapFormatOf(HotKeyBlobFormat.AES_FALCON))
+        assertEquals(HotKeyLogic.WrapFormat.LEGACY_RSA, HotKeyLogic.wrapFormatOf(HotKeyBlobFormat.LEGACY_ECDSA))
+        assertEquals(HotKeyLogic.WrapFormat.LEGACY_RSA, HotKeyLogic.wrapFormatOf(HotKeyBlobFormat.LEGACY_FALCON))
+        assertEquals(HotKeyLogic.WrapFormat.UNKNOWN, HotKeyLogic.wrapFormatOf(null))
+    }
+
+    @Test
+    fun hardwareUnavailableClass_distinguishesEachCauseClass() {
+        assertEquals(
+            HotKeyLogic.HardwareClass.STRONGBOX_UNAVAILABLE,
+            HotKeyLogic.hardwareUnavailableClass(FakeStrongBoxKeyStoreException("x"))
+        )
+        assertEquals(
+            HotKeyLogic.HardwareClass.KEYSTORE_EXCEPTION,
+            HotKeyLogic.hardwareUnavailableClass(FakeKeyStoreException(null))
+        )
+        assertEquals(
+            HotKeyLogic.HardwareClass.PROVIDER_EXCEPTION,
+            HotKeyLogic.hardwareUnavailableClass(ProviderException("outer", FakeKeyStoreException(null)))
+        )
+        assertEquals(
+            HotKeyLogic.HardwareClass.NO_SUCH_ALGORITHM,
+            HotKeyLogic.hardwareUnavailableClass(java.security.NoSuchAlgorithmException("x"))
+        )
+        assertEquals(
+            HotKeyLogic.HardwareClass.NO_SUCH_PROVIDER,
+            HotKeyLogic.hardwareUnavailableClass(java.security.NoSuchProviderException("x"))
+        )
+        assertEquals(
+            HotKeyLogic.HardwareClass.MESSAGE_MATCH,
+            HotKeyLogic.hardwareUnavailableClass(Exception("Keymaster HAL returned -62"))
+        )
+        assertEquals(null, HotKeyLogic.hardwareUnavailableClass(RuntimeException("boom")))
+    }
+
+    @Test
+    fun hardwareUnavailableClass_guardsCauseCycles() {
+        val a = RuntimeException("a")
+        val b = RuntimeException("b", a)
+        a.initCause(b)
+        assertEquals(null, HotKeyLogic.hardwareUnavailableClass(a))
+    }
+
+    @Test
+    fun keystoreTransient_respectsApiLevelWalksChainAndGuardsCycles() {
+        val wrapped = ProviderException("outer", FakeKeyStoreException("inner"))
+        assertEquals(
+            HotKeyLogic.KeystoreTransient.UNAVAILABLE,
+            HotKeyLogic.keystoreTransient(wrapped, 32) { throw AssertionError("must not run below API 33") }
+        )
+        assertEquals(
+            HotKeyLogic.KeystoreTransient.TRUE,
+            HotKeyLogic.keystoreTransient(wrapped, 33) { if (it is FakeKeyStoreException) true else null }
+        )
+        assertEquals(
+            HotKeyLogic.KeystoreTransient.FALSE,
+            HotKeyLogic.keystoreTransient(wrapped, 35) { if (it is FakeKeyStoreException) false else null }
+        )
+        assertEquals(
+            HotKeyLogic.KeystoreTransient.UNAVAILABLE,
+            HotKeyLogic.keystoreTransient(ProviderException("no ks"), 33) { null }
+        )
+        val a = RuntimeException("a")
+        val b = RuntimeException("b", a)
+        a.initCause(b)
+        assertEquals(
+            HotKeyLogic.KeystoreTransient.UNAVAILABLE,
+            HotKeyLogic.keystoreTransient(a, 33) { null }
+        )
+    }
+
+    @Test
+    fun hardwareDiagnosticEnums_matchClosedWireValues() {
+        assertEquals(listOf("aes_v2", "legacy_rsa", "unknown"), HotKeyLogic.WrapFormat.values().map { it.wire })
+        assertEquals(
+            listOf("parse", "keystore_load", "get_key", "cipher_init", "cipher_final", "other"),
+            HotKeyLogic.OpStage.values().map { it.wire }
+        )
+        assertEquals(
+            listOf(
+                "strongbox_unavailable",
+                "keystore_exception",
+                "provider_exception",
+                "no_such_algorithm",
+                "no_such_provider",
+                "message_match"
+            ),
+            HotKeyLogic.HardwareClass.values().map { it.wire }
+        )
+        assertEquals(
+            listOf("true", "false", "unavailable"),
+            HotKeyLogic.KeystoreTransient.values().map { it.wire }
+        )
+    }
 }

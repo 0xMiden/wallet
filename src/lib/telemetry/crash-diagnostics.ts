@@ -30,6 +30,7 @@ import {
   snapshotGuardianProving,
   type GuardianProvingDiagnostics
 } from './guardian-proving-diagnostics';
+import { snapshotHotKeyHardware, type HotKeyHardwareDiagnostics } from './hot-key-diagnostics';
 import { snapshotKernelProgram, type KernelProgramDiagnostics } from './kernel-program-diagnostics';
 import { snapshotOffscreenDeadlineForCrash, type OffscreenDeadlineDiagnostics } from './offscreen-deadline-diagnostics';
 import {
@@ -223,6 +224,7 @@ export const PAGE_VISIBILITY: readonly PageVisibility[] = ['visible', 'hidden', 
 export type CrashDiagnostics = Partial<
   ProposalCreateDiagnostics &
     GuardianProvingDiagnostics &
+    HotKeyHardwareDiagnostics &
     KernelProgramDiagnostics &
     OffscreenDeadlineDiagnostics &
     ProofFreshnessUnknownDiagnostics &
@@ -867,6 +869,10 @@ export function snapshotCrashDiagnostics(error: unknown): CrashDiagnostics {
     'hasPendingSend',
     'consumeNoteCount',
     'guardianProvingSubstep',
+    'hotKeyWrapFormat',
+    'hotKeyOpStage',
+    'hotKeyHardwareClass',
+    'hotKeyKeystoreTransient',
     'kernelProgramSubcause',
     'kernelProgramEvent',
     'kernelProgramUnknownReason',
@@ -909,6 +915,7 @@ export function snapshotCrashDiagnostics(error: unknown): CrashDiagnostics {
   if (snapshot.completionStep === undefined) Object.assign(snapshot, snapshotVaultShortfall(error));
   Object.assign(snapshot, snapshotProofFreshnessUnknown(error), snapshotStaleProof(error));
   Object.assign(snapshot, snapshotGuardianProving(error));
+  Object.assign(snapshot, snapshotHotKeyHardware(error));
   Object.assign(snapshot, snapshotKernelProgram(error));
   Object.assign(snapshot, snapshotOffscreenDeadlineForCrash(error));
   Object.assign(snapshot, snapshotTerminalReport(error));

@@ -38,6 +38,7 @@ import { resolveTelemetryContext } from './context';
 import { captureCrash } from './crash';
 import { annotateCrash, errorChain, snapshotCrashDiagnostics } from './crash-diagnostics';
 import { annotateGuardianProving, snapshotGuardianProving } from './guardian-proving-diagnostics';
+import { annotateHotKeyHardware, snapshotHotKeyHardware, type HotKeyHardwareDiagnostics } from './hot-key-diagnostics';
 import { annotateKernelProgram, snapshotKernelProgram } from './kernel-program-diagnostics';
 import { transferOffscreenDeadline } from './offscreen-deadline-diagnostics';
 import {
@@ -583,13 +584,23 @@ export const HOT_KEY_CODES = [
 const listedCode = (code: unknown, allowed: readonly string[]): string =>
   typeof code === 'string' ? diagnostic(code, allowed, 'other') : 'none';
 
+type RejectionMatch = {
+  identity: string;
+  hotKeyHardware?: HotKeyHardwareDiagnostics;
+};
+
 // Read structurally, never from the text: a rejection's message, body and status text can carry account ids, URLs
 // and server internals.
-function rejectionIdentity(error: unknown, outer: string | undefined): string | undefined {
+function rejectionMatch(error: unknown, outer: string | undefined): RejectionMatch | undefined {
   for (const link of errorChain(error)) {
     try {
       if (isHotKeyFailure(link)) {
-        return `${coined('hot_key')}; hot key code ${listedCode(Reflect.get(link, 'code'), HOT_KEY_CODES)}`;
+        const code = listedCode(Reflect.get(link, 'code'), HOT_KEY_CODES);
+        const hotKeyHardware = code === 'HARDWARE_UNAVAILABLE' ? snapshotHotKeyHardware(link) : undefined;
+        return {
+          identity: `${coined('hot_key')}; hot key code ${code}`,
+          ...(hotKeyHardware !== undefined ? { hotKeyHardware } : {})
+        };
       }
       if (link.name === 'GuardianHttpError') {
         const status: unknown = Reflect.get(link, 'status');
@@ -604,7 +615,7 @@ function rejectionIdentity(error: unknown, outer: string | undefined): string | 
         // text may not repeat it, or may carry another failure's code.
         const own: unknown = Reflect.get(link, 'message');
         const protocol = (typeof own === 'string' ? protocolIdentity(own) : undefined) ?? outer;
-        return protocol === undefined ? refusal : `${refusal}; ${protocol}`;
+        return { identity: protocol === undefined ? refusal : `${refusal}; ${protocol}` };
       }
     } catch {
       // A throwing accessor costs this link, not the report.
@@ -990,7 +1001,7 @@ function parseSubmitRefusal(refusal: { endpoint: string; kind: string }): Parsed
 }
 
 type IdentityPrefix =
-  | { kind: 'identity'; identity: string }
+  | { kind: 'identity'; identity: string; hotKeyHardware?: HotKeyHardwareDiagnostics }
   | { kind: 'indefinite_submit' }
   | { kind: 'submit_refusal'; parsed: ParsedSubmitRefusal }
   | { kind: 'none'; protocol: string | undefined };
@@ -1001,8 +1012,14 @@ function resolveIdentityPrefix(error: unknown): IdentityPrefix {
     .map(protocolIdentity)
     .find(identity => identity !== undefined);
   // Ahead of the text arms: a Guardian refusal's message carries the server's own text, which can read as any of them.
-  const rejection = rejectionIdentity(error, protocol);
-  if (rejection !== undefined) return { kind: 'identity', identity: rejection };
+  const rejection = rejectionMatch(error, protocol);
+  if (rejection !== undefined) {
+    return {
+      kind: 'identity',
+      identity: rejection.identity,
+      ...(rejection.hotKeyHardware !== undefined ? { hotKeyHardware: rejection.hotKeyHardware } : {})
+    };
+  }
   const kill = killIdentity(error);
   if (kill !== undefined) return { kind: 'identity', identity: kill };
   if (isIndefiniteSubmitOutcomeError(error)) return { kind: 'indefinite_submit' };
@@ -1053,10 +1070,16 @@ function priorIdentity(failure: TransactionFailure): string {
 function resolveFailureIdentity(failure: TransactionFailure): {
   identity: string;
   parsedRefusal?: ParsedSubmitRefusal;
+  hotKeyHardware?: HotKeyHardwareDiagnostics;
 } {
   const { error } = failure;
   const prefix = resolveIdentityPrefix(error);
-  if (prefix.kind === 'identity') return { identity: prefix.identity };
+  if (prefix.kind === 'identity') {
+    return {
+      identity: prefix.identity,
+      ...(prefix.hotKeyHardware !== undefined ? { hotKeyHardware: prefix.hotKeyHardware } : {})
+    };
+  }
   if (prefix.kind === 'indefinite_submit') {
     return { identity: submitOutcomeIdentity(error, failure.hiddenDuringSubmit, failure.submitLegMs) };
   }
@@ -1276,10 +1299,12 @@ export function reportTransactionFailure(failure: TransactionFailure): void {
         : `; submit crossing ${diagnostic<string>(failure.submitCrossing, SUBMIT_CROSSINGS, 'unavailable')}`;
     let reportedNeverCommittedRule: string | undefined;
     let parsedRefusal: ParsedSubmitRefusal | undefined;
+    let hotKeyHardware: HotKeyHardwareDiagnostics | undefined;
     let identity: string;
     if (reason === undefined) {
       const resolved = resolveFailureIdentity(failure);
       parsedRefusal = resolved.parsedRefusal;
+      hotKeyHardware = resolved.hotKeyHardware;
       // Only an expiry has a window to measure the wait against; keep this out of submitRefusalIdentity so a prior refusal cannot nest a second clause.
       identity =
         parsedRefusal?.node === 'expired'
@@ -1338,6 +1363,7 @@ export function reportTransactionFailure(failure: TransactionFailure): void {
       annotateProofFreshnessUnknown(report, snapshotProofFreshnessUnknown(failure.error));
     if (reason === 'stale_proof') annotateStaleProof(report, snapshotStaleProof(failure.error));
     annotateGuardianProving(report, snapshotGuardianProving(failure.error));
+    if (hotKeyHardware !== undefined) annotateHotKeyHardware(report, hotKeyHardware);
     if (reason === undefined && identity === `${coined('transaction_execution_failed')}; cause kernel_program`) {
       const kernelProgram = snapshotKernelProgram(failure.error) ?? classifyKernelProgramDiagnostics(failure.error);
       if (kernelProgram !== undefined) annotateKernelProgram(report, kernelProgram);

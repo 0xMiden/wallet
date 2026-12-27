@@ -6,6 +6,7 @@
 
 import { isAndroid, isIOS } from 'lib/platform';
 import type { AuthScheme } from 'lib/shared/types';
+import { annotateHotKeyHardware, extractHotKeyHardwareDiagnostics } from 'lib/telemetry/hot-key-diagnostics';
 
 import { commitmentFromPublicKeyHex } from './commitment';
 import { markHotKeyFailure } from './failure';
@@ -25,6 +26,8 @@ async function pluginCall<T>(call: () => Promise<T>): Promise<T> {
     return await call();
   } catch (error) {
     markHotKeyFailure(error);
+    const hardwareDiagnostics = extractHotKeyHardwareDiagnostics(error);
+    if (hardwareDiagnostics !== undefined) annotateHotKeyHardware(error, hardwareDiagnostics);
     throw error;
   }
 }
