@@ -134,16 +134,53 @@ describe('transactionWaitOf', () => {
 
   it('does not blame a settled transaction for a requeue with another cause', () => {
     expect(transactionWaitOf(row({ lastDeferral: 'guardian_rate_limited' }), [settled(NOW)], NOW)).toBeUndefined();
+    expect(transactionWaitOf(row({ lastDeferral: 'guardian_rate_limited' }), [claim()], NOW)).toBeUndefined();
+    expect(
+      transactionWaitOf(
+        row({ lastDeferral: 'guardian_rate_limited' }),
+        [row({ id: 'earlier', initiatedAt: NOW - 2 })],
+        NOW
+      )
+    ).toBeUndefined();
   });
 
-  it('does not blame a local settled transaction during claim_history_pending', () => {
+  it('does not blame a running or queued transaction while the tracked row is in its own cooldown', () => {
+    const cooling = row({ nextEligibleAt: NOW + 45 });
+    const earlier = row({ id: 'earlier', initiatedAt: NOW - 5 });
+    expect(transactionWaitOf(cooling, [claim()], NOW)).toBeUndefined();
+    expect(transactionWaitOf(cooling, [earlier], NOW)).toBeUndefined();
+    expect(transactionWaitOf(cooling, [earlier], NOW + 45)?.ahead?.id).toBe('earlier');
+
+    const refusedCooling = row({
+      guardianBusy: true,
+      lastDeferral: 'guardian_backpressure',
+      nextEligibleAt: NOW + 10
+    });
+    expect(transactionWaitOf(refusedCooling, [claim()], NOW)).toEqual({});
+    expect(transactionWaitOf(refusedCooling, [settled(NOW - 5)], NOW)?.ahead?.id).toBe('claim');
+  });
+
+  it('does not blame a local running, queued, or settled transaction during claim_history_pending', () => {
     const pendingHistory = row({
       type: 'consume',
       guardianBusy: true,
       lastDeferral: 'guardian_backpressure',
       backpressureReason: 'claim_history_pending'
     });
+    const earlier = row({ id: 'earlier', initiatedAt: NOW - 5 });
     expect(transactionWaitOf(pendingHistory, [settled(NOW - 5)], NOW)).toEqual({});
+    expect(transactionWaitOf(pendingHistory, [claim()], NOW)).toEqual({});
+    expect(transactionWaitOf(pendingHistory, [earlier], NOW)).toEqual({});
+  });
+
+  it('skips an earlier switch-signature-scheme row when the active provider cannot finalize it', () => {
+    const switchRow = row({
+      id: 'switch',
+      type: 'switch-signature-scheme',
+      initiatedAt: NOW - 5
+    });
+    expect(transactionWaitOf(row(), [switchRow], NOW, false)).toBeUndefined();
+    expect(transactionWaitOf(row(), [switchRow], NOW, true)?.ahead?.id).toBe('switch');
   });
 
   it('does not blame a settled transaction that is older than the window from nowSec', () => {

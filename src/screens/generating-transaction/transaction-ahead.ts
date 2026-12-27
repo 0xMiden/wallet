@@ -74,9 +74,20 @@ const wasRefusedAsBusy = (row: ITransaction): boolean =>
 export const transactionWaitOf = (
   row: ITransaction,
   others: readonly ITransaction[],
-  nowSec: number
+  nowSec: number,
+  canFinalizeSignatureSwitch?: boolean
 ): TransactionWait | undefined => {
   if (!isBeforeApproval(row)) return undefined;
+  // Waiting for Guardian history to record a claim consumed on another device is not a local transaction conflict.
+  if (row.backpressureReason === 'claim_history_pending') return {};
+
+  const refused = wasRefusedAsBusy(row);
+  // Requeued for another reason (an outage, a rate limit): the row does not wait for a transaction.
+  if (!refused && row.lastDeferral !== undefined) return undefined;
+  const selfCoolingDown =
+    row.status === ITransactionStatus.Queued && row.nextEligibleAt !== undefined && row.nextEligibleAt > nowSec;
+  if (selfCoolingDown && !refused) return undefined;
+
   const sameAccount = others.filter(
     other =>
       other.id !== row.id &&
@@ -85,22 +96,19 @@ export const transactionWaitOf = (
       sameWalletAccountId(other.accountId, row.accountId)
   );
 
-  if (row.status === ITransactionStatus.Queued) {
+  // While the row itself cools down, the queue skips it, so running or earlier queued rows are not what block it.
+  if (row.status === ITransactionStatus.Queued && !selfCoolingDown) {
     const running = sameAccount.find(other => other.status === ITransactionStatus.GeneratingTransaction);
     if (running) return { ahead: running };
-    // A row that backs off or waits for a recovery phrase does not hold this one up: the queue goes past it.
+    // A row that backs off, waits for a recovery phrase, or cannot finalize here does not hold this one up.
     const [next] = sameAccount
-      .filter(other => isQueuedRowEligible(other, nowSec) && compareQueuedOrder(other, row) < 0)
+      .filter(
+        other => isQueuedRowEligible(other, nowSec, canFinalizeSignatureSwitch) && compareQueuedOrder(other, row) < 0
+      )
       .sort(compareQueuedOrder);
     if (next) return { ahead: next };
   }
 
-  // Waiting for Guardian history to record a claim consumed on another device is not a local settled delta conflict.
-  if (row.backpressureReason === 'claim_history_pending') return {};
-
-  const refused = wasRefusedAsBusy(row);
-  // Requeued for another reason (an outage, a rate limit): the row does not wait for a transaction.
-  if (!refused && row.lastDeferral !== undefined) return undefined;
   const maxAge = refused ? REFUSED_SETTLING_WINDOW_SEC : SETTLING_WINDOW_SEC;
   const settlingSince = Math.max(row.initiatedAt - maxAge, nowSec - maxAge);
   // `processingStartedAt` is set only on a row the pipeline ran, so a receipt that was written complete is left out.
@@ -114,4 +122,58 @@ export const transactionWaitOf = (
     .sort((a, b) => (b.completedAt ?? 0) - (a.completedAt ?? 0));
   if (settling) return { ahead: settling };
   return refused ? {} : undefined;
+};
+
+/**
+ * Earliest future unix second at which `transactionWaitOf` can change purely from elapsed time
+ * (a cooldown ending or a settling window expiring), or `undefined` when no timer is needed.
+ */
+export const nextTransactionWaitBoundarySec = (
+  row: ITransaction,
+  others: readonly ITransaction[],
+  nowSec: number,
+  canFinalizeSignatureSwitch?: boolean
+): number | undefined => {
+  if (!isBeforeApproval(row) || row.backpressureReason === 'claim_history_pending') return undefined;
+  const refused = wasRefusedAsBusy(row);
+  if (!refused && row.lastDeferral !== undefined) return undefined;
+
+  let earliest: number | undefined;
+  const consider = (sec: number | undefined) => {
+    if (sec !== undefined && sec > nowSec && (earliest === undefined || sec < earliest)) {
+      earliest = sec;
+    }
+  };
+
+  if (row.status === ITransactionStatus.Queued) {
+    consider(row.nextEligibleAt);
+  }
+  const maxAge = refused ? REFUSED_SETTLING_WINDOW_SEC : SETTLING_WINDOW_SEC;
+  for (const other of others) {
+    if (
+      other.id === row.id ||
+      other.restoredFromBackup ||
+      other.recovered ||
+      !sameWalletAccountId(other.accountId, row.accountId)
+    ) {
+      continue;
+    }
+    if (
+      row.status === ITransactionStatus.Queued &&
+      other.status === ITransactionStatus.Queued &&
+      !other.awaitingRecoverySeed &&
+      (canFinalizeSignatureSwitch !== false || other.type !== 'switch-signature-scheme') &&
+      compareQueuedOrder(other, row) < 0
+    ) {
+      consider(other.nextEligibleAt);
+    }
+    if (
+      other.status === ITransactionStatus.Completed &&
+      other.processingStartedAt !== undefined &&
+      other.completedAt !== undefined
+    ) {
+      consider(other.completedAt + maxAge + 1);
+    }
+  }
+  return earliest;
 };
