@@ -127,20 +127,43 @@ export const KERNEL_PROGRAM_EVENTS: readonly KernelProgramEvent[] = [
   ...Object.values(PROTOCOL_EVENT_SLUGS)
 ];
 
+export const KERNEL_PROGRAM_UNKNOWN_REASONS = [
+  'empty_after_marker',
+  'truncated_limit',
+  'truncated_opaque_data_store',
+  'truncated_opaque_storage',
+  'truncated_opaque_rpc',
+  'unmatched_text'
+] as const;
+export type KernelProgramUnknownReason = (typeof KERNEL_PROGRAM_UNKNOWN_REASONS)[number];
+
 export interface KernelProgramDiagnostics {
   kernelProgramSubcause: KernelProgramSubcause;
   kernelProgramEvent: KernelProgramEvent;
+  kernelProgramUnknownReason?: KernelProgramUnknownReason;
 }
 
 export const validateKernelProgramDiagnostics = (value: unknown): KernelProgramDiagnostics | undefined => {
-  const safe = closedDiagnosticPair<KernelProgramDiagnostics>(value, {
-    kernelProgramSubcause: KERNEL_PROGRAM_SUBCAUSES,
-    kernelProgramEvent: KERNEL_PROGRAM_EVENTS
-  });
-  if (!safe) return undefined;
-  const isEventSubcause = safe.kernelProgramSubcause.startsWith('event_');
-  if (isEventSubcause ? safe.kernelProgramEvent === 'none' : safe.kernelProgramEvent !== 'none') return undefined;
-  return safe;
+  try {
+    if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined;
+    if (Object.prototype.hasOwnProperty.call(value, 'kernelProgramUnknownReason')) {
+      return closedDiagnosticPair<KernelProgramDiagnostics>(value, {
+        kernelProgramSubcause: ['unknown'],
+        kernelProgramEvent: ['none'],
+        kernelProgramUnknownReason: KERNEL_PROGRAM_UNKNOWN_REASONS
+      });
+    }
+    const safe = closedDiagnosticPair<KernelProgramDiagnostics>(value, {
+      kernelProgramSubcause: KERNEL_PROGRAM_SUBCAUSES,
+      kernelProgramEvent: KERNEL_PROGRAM_EVENTS
+    });
+    if (!safe) return undefined;
+    const isEventSubcause = safe.kernelProgramSubcause.startsWith('event_');
+    if (isEventSubcause ? safe.kernelProgramEvent === 'none' : safe.kernelProgramEvent !== 'none') return undefined;
+    return safe;
+  } catch {
+    return undefined;
+  }
 };
 
 const store = rootDiagnosticStore(validateKernelProgramDiagnostics);

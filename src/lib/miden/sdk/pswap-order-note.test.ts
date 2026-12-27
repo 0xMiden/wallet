@@ -10,6 +10,7 @@ import {
 
 import {
   GC_SALE_SCRIPT_ROOT,
+  getUnsettledChainTipReadCount,
   isPswapReadUnsettledError,
   readChainTip,
   readPrivateOrderPaybacks,
@@ -1070,6 +1071,7 @@ describe('readChainTip', () => {
     jest.useFakeTimers();
     try {
       mockRpcUrl = 'https://node-tip-cap';
+      expect(getUnsettledChainTipReadCount()).toBe(0);
       const releases: Array<(header: { blockNum: () => number }) => void> = [];
       for (let i = 0; i < 4; i++) {
         mockGetBlockHeaderByNumber.mockImplementationOnce(
@@ -1083,18 +1085,22 @@ describe('readChainTip', () => {
 
       for (let i = 0; i < 4; i++) {
         const attempt = readChainTip().catch((error: unknown) => error);
+        expect(getUnsettledChainTipReadCount()).toBe(Math.min(i + 1, 3));
         await jest.advanceTimersByTimeAsync(5_000);
         expect(await attempt).toBeInstanceOf(Error);
       }
 
+      expect(getUnsettledChainTipReadCount()).toBe(3);
       await expect(readChainTip()).rejects.toThrow('too many unsettled node reads');
       expect(mockGetBlockHeaderByNumber).toHaveBeenCalledTimes(4);
       expect(RpcClient).toHaveBeenCalledTimes(4);
 
       mockRpcUrl = 'https://node-tip-other';
+      expect(getUnsettledChainTipReadCount()).toBe(0);
       await expect(readChainTip()).resolves.toBe(999);
 
       mockRpcUrl = 'https://node-tip-cap';
+      expect(getUnsettledChainTipReadCount()).toBe(3);
       releases.shift()!({ blockNum: () => 900 });
       await Promise.resolve();
       await Promise.resolve();
@@ -1109,6 +1115,7 @@ describe('readChainTip', () => {
 
       releases.forEach((resolve, index) => resolve({ blockNum: () => 901 + index }));
       await expect(refilled).resolves.toBe(904);
+      expect(getUnsettledChainTipReadCount()).toBe(0);
       mockGetBlockHeaderByNumber.mockResolvedValueOnce({ blockNum: () => 1_000 });
       await expect(readChainTip()).resolves.toBe(1_000);
     } finally {
