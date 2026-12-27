@@ -374,7 +374,8 @@ async function discover(keepFeeOnFailedRead = false): Promise<string> {
     try {
       await queueStorageMutation(async isLive => {
         await writeScoped(adopted, NATIVE_ASSET_ID_CACHE, id, isLive);
-        if (isLive() && baseFee !== null) await writeScoped(adopted, NATIVE_ASSET_FEE_CACHE, { faucetId: id, baseFee }, isLive);
+        if (isLive() && baseFee !== null)
+          await writeScoped(adopted, NATIVE_ASSET_FEE_CACHE, { faucetId: id, baseFee }, isLive);
       });
     } catch (err) {
       console.warn('native-asset storage write failed', err);
@@ -396,7 +397,9 @@ async function discoverMetadata(id: string): Promise<NativeAssetChainMetadata | 
     metaMemCache = meta;
     emit();
     try {
-      await queueStorageMutation(isLive => writeScoped(snapshot, NATIVE_ASSET_META_CACHE, { ...meta, faucetId: id }, isLive));
+      await queueStorageMutation(isLive =>
+        writeScoped(snapshot, NATIVE_ASSET_META_CACHE, { ...meta, faucetId: id }, isLive)
+      );
     } catch (err) {
       console.warn('native-asset meta storage write failed', err);
     }

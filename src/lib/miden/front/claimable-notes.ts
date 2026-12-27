@@ -12,8 +12,8 @@ import {
   TOKENS_METADATA_SCHEMA_STORAGE_KEY,
   TOKENS_METADATA_SCHEMA_VERSION
 } from 'lib/miden/metadata/storage';
-import { withStorageDeadline } from 'lib/miden/storage-deadline';
 import { getQuarantinedNoteIds } from 'lib/miden/note-quarantine';
+import { withStorageDeadline } from 'lib/miden/storage-deadline';
 import type { AccountScope } from 'lib/miden-chain/account-scope';
 import { getBlockTimestamps } from 'lib/miden-chain/block-timestamps';
 import { getEffectiveNetworkName, getEffectiveRpcUrl } from 'lib/miden-chain/effective-endpoints';
