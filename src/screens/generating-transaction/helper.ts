@@ -19,6 +19,7 @@ import type { OneClickAsset } from 'lib/one-click/types';
 import { formatNearIntentsAmount } from 'screens/send-flow/near-intents-format';
 
 import type { TransactionStepDef } from './constants';
+import { hasPostProposalStamp } from './transaction-ahead';
 import type { TransactionStepState } from './types';
 
 /**
@@ -29,10 +30,13 @@ import type { TransactionStepState } from './types';
 export const getActiveStepIndex = (
   steps: readonly TransactionStepDef[],
   stage: ITransactionStage | undefined,
-  transactionComplete: boolean
+  transactionComplete: boolean,
+  stageTimestamps?: Partial<Record<ITransactionStage, number>>
 ): number => {
   if (transactionComplete || stage === 'complete') return steps.length;
   if (!stage) return 0;
+  // The pickup stamps `sending` before a proposal exists; hold it on step 0 until a post-proposal stamp lands (#2509).
+  if (stage === 'sending' && !hasPostProposalStamp(stageTimestamps)) return 0;
   const idx = steps.findIndex(step => step.activeStages.includes(stage));
   if (idx !== -1) return idx;
   // In a set where no step owns 'guardian-synced', the Guardian sync is the last

@@ -2997,6 +2997,22 @@ describe('kernel-program subcause diagnostics', () => {
       },
       'tx_receive',
       { kernelProgramSubcause: 'event_foreign_account_inputs', kernelProgramEvent: 'account_before_foreign_load' }
+    ],
+    [
+      'tx_receive unknown opaque',
+      {
+        type: 'consume' as const,
+        stage: 'sending' as const,
+        error: new Error(
+          'failed to execute transaction: transaction execution failed: failed to execute transaction kernel program:\n  x data store error: private dapp secret'
+        )
+      },
+      'tx_receive',
+      {
+        kernelProgramSubcause: 'unknown',
+        kernelProgramEvent: 'none',
+        kernelProgramUnknownReason: 'truncated_opaque_data_store'
+      }
     ]
   ])(
     'attaches closed kernel-program diagnostics for %s without mutating the message',

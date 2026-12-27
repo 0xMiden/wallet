@@ -3708,13 +3708,23 @@ it('sends only closed kernel-program subcause and event diagnostics through the 
       `failed to execute transaction: transaction execution failed: failed to execute transaction kernel program:\n  x assertion failed with error message: private ${privateHex} ${privateAddress}`
     )
   });
+  reportTransactionFailure({
+    type: 'send',
+    stage: 'executing',
+    error: new Error(
+      `failed to execute transaction: transaction execution failed: failed to execute transaction kernel program:\n  x data store error: private ${privateHex} ${privateAddress}`
+    )
+  });
   await flushEgress();
 
   const events = sentryEvents();
-  expect(events).toHaveLength(2);
+  expect(events).toHaveLength(3);
   const first = events[0];
   const second = events[1];
-  if (first === undefined || second === undefined) throw new Error('Expected two Sentry events');
+  const third = events[2];
+  if (first === undefined || second === undefined || third === undefined) {
+    throw new Error('Expected three Sentry events');
+  }
   expect(objectAt(objectAt(first, 'extra'), 'walletDiagnostics')).toEqual(
     expect.objectContaining({
       kernelProgramSubcause: 'event_summary_build',
@@ -3727,9 +3737,62 @@ it('sends only closed kernel-program subcause and event diagnostics through the 
       kernelProgramEvent: 'none'
     })
   );
+  expect(objectAt(objectAt(third, 'extra'), 'walletDiagnostics')).toEqual(
+    expect.objectContaining({
+      kernelProgramSubcause: 'unknown',
+      kernelProgramEvent: 'none',
+      kernelProgramUnknownReason: 'truncated_opaque_data_store'
+    })
+  );
   expect(wireText()).not.toContain(privateHex);
   expect(wireText()).not.toContain(privateAddress);
   expect(wireText()).not.toContain('999999');
+  expect(leaksIn(wireText())).toEqual([]);
+});
+
+it('sends only closed timeout_silent proof-freshness diagnostics through the Sentry envelope', async () => {
+  consentOn();
+  const privateHex = '0x' + 'cd'.repeat(32);
+  const privateAddress = 'mtst1qprivatefresh00000000000000';
+  const { annotateProofFreshnessUnknown } = await import('./proof-freshness-diagnostics');
+  const error = new Error(`Could not establish proof freshness: ${privateHex} ${privateAddress}`);
+  annotateProofFreshnessUnknown(error, {
+    proofFreshnessReason: 'timeout_silent',
+    proofFreshnessPhase: 'before_gate',
+    proofFreshnessAttempts: '1',
+    proofFreshnessErrorClass: 'none',
+    proofFreshnessTimeoutPath: 'timer_fired',
+    proofFreshnessElapsedBucket: '5_to_15s',
+    proofFreshnessReexecution: '1',
+    proofFreshnessUnsettledTipReads: '2'
+  });
+  reportTransactionFailure({
+    type: 'consume',
+    stage: 'sending',
+    entryPoint: 'auto_consume',
+    reason: 'proof_freshness_unknown',
+    error
+  });
+  await flushEgress();
+
+  const events = sentryEvents();
+  expect(events).toHaveLength(1);
+  const event = events[0];
+  if (event === undefined) throw new Error('Expected one Sentry event');
+  expect(objectAt(objectAt(event, 'extra'), 'walletDiagnostics')).toEqual(
+    expect.objectContaining({
+      proofFreshnessReason: 'timeout_silent',
+      proofFreshnessPhase: 'before_gate',
+      proofFreshnessAttempts: '1',
+      proofFreshnessErrorClass: 'none',
+      proofFreshnessTimeoutPath: 'timer_fired',
+      proofFreshnessElapsedBucket: '5_to_15s',
+      proofFreshnessReexecution: '1',
+      proofFreshnessUnsettledTipReads: '2'
+    })
+  );
+  expect(wireText()).not.toContain(privateHex);
+  expect(wireText()).not.toContain(privateAddress);
   expect(leaksIn(wireText())).toEqual([]);
 });
 

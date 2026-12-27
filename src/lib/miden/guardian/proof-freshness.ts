@@ -6,7 +6,10 @@ import { runningNow, setRunningTimeout } from 'lib/mobile/background-time';
 import {
   annotateProofFreshnessUnknown,
   annotateStaleProof,
+  type ProofFreshnessElapsedBucket,
   type ProofFreshnessErrorClass,
+  type ProofFreshnessTimeoutPath,
+  type ProofFreshnessUnsettledTipReads,
   type StaleProofPace,
   type StaleProofReexecutions
 } from 'lib/telemetry/proof-freshness-diagnostics';
@@ -120,7 +123,7 @@ const FAST_PROVE_PACE_MS = MAINNET_PROOF_WINDOW_MS / 3;
 const staleProofPaceOf = (provePace: number): StaleProofPace =>
   provePace < FAST_PROVE_PACE_MS ? 'under_16s' : provePace < MAINNET_PROOF_WINDOW_MS ? '16_to_48s' : 'over_48s';
 
-const staleProofReexecutionsOf = (reexecutions: number): StaleProofReexecutions =>
+const proofReexecutionsOf = (reexecutions: number): StaleProofReexecutions =>
   reexecutions === 0 ? '0' : reexecutions === 1 ? '1' : '2';
 
 const classifyTipReadError = (
@@ -171,30 +174,69 @@ const classifyTipReadError = (
   return 'other';
 };
 
-type TipReadOutcome =
-  | { ok: true; tip: number }
-  | { ok: false; timedOut: boolean; attempts: 1 | 2; rejection?: { error: unknown } };
+const elapsedBucketOf = (elapsedMs: number): ProofFreshnessElapsedBucket =>
+  elapsedMs < 5_000 ? '3_to_5s' : elapsedMs < 15_000 ? '5_to_15s' : 'over_15s';
+
+const unsettledTipReadsOf = (getUnsettledTipReads?: () => number): ProofFreshnessUnsettledTipReads | undefined => {
+  if (!getUnsettledTipReads) return undefined;
+  try {
+    const count = getUnsettledTipReads();
+    if (typeof count !== 'number' || !Number.isFinite(count)) return undefined;
+    return count <= 0 ? '0' : count === 1 ? '1' : count === 2 ? '2' : '3';
+  } catch {
+    return undefined;
+  }
+};
+
+type TipReadSilentTimeout = {
+  ok: false;
+  timedOut: true;
+  attempts: 1;
+  timeoutPath: ProofFreshnessTimeoutPath;
+  elapsedMs: number;
+  unsettledTipReads?: ProofFreshnessUnsettledTipReads;
+};
+
+type TipReadRejection = {
+  ok: false;
+  timedOut: boolean;
+  attempts: 1 | 2;
+  rejection: { error: unknown };
+};
+
+type TipReadOutcome = { ok: true; tip: number } | TipReadSilentTimeout | TipReadRejection;
 
 const buildProofFreshnessUnknownError = (
-  outcome: Extract<TipReadOutcome, { ok: false }>,
+  outcome: TipReadSilentTimeout | TipReadRejection,
   afterGate: boolean,
+  reexecutions: number,
   isUnsettledTipRead?: (error: unknown) => boolean
 ): ProofFreshnessUnknownError => {
-  const error = !outcome.rejection
-    ? new ProofFreshnessUnknownError()
-    : new ProofFreshnessUnknownError(
-        outcome.timedOut
-          ? `Could not establish proof freshness within ${CHAIN_TIP_READ_TIMEOUT_MS} ms: ${summarizeTipReadError(outcome.rejection.error)}`
-          : `Could not establish proof freshness: ${summarizeTipReadError(outcome.rejection.error)}`,
-        { cause: outcome.rejection.error }
-      );
+  if ('rejection' in outcome) {
+    const error = new ProofFreshnessUnknownError(
+      outcome.timedOut
+        ? `Could not establish proof freshness within ${CHAIN_TIP_READ_TIMEOUT_MS} ms: ${summarizeTipReadError(outcome.rejection.error)}`
+        : `Could not establish proof freshness: ${summarizeTipReadError(outcome.rejection.error)}`,
+      { cause: outcome.rejection.error }
+    );
+    annotateProofFreshnessUnknown(error, {
+      proofFreshnessReason: outcome.timedOut ? 'timeout_after_error' : 'rejected',
+      proofFreshnessPhase: afterGate ? 'after_gate' : 'before_gate',
+      proofFreshnessAttempts: outcome.attempts === 1 ? '1' : '2',
+      proofFreshnessErrorClass: classifyTipReadError(outcome.rejection.error, isUnsettledTipRead)
+    });
+    return error;
+  }
+  const error = new ProofFreshnessUnknownError();
   annotateProofFreshnessUnknown(error, {
-    proofFreshnessReason: !outcome.rejection ? 'timeout_silent' : outcome.timedOut ? 'timeout_after_error' : 'rejected',
+    proofFreshnessReason: 'timeout_silent',
     proofFreshnessPhase: afterGate ? 'after_gate' : 'before_gate',
-    proofFreshnessAttempts: outcome.attempts === 1 ? '1' : '2',
-    proofFreshnessErrorClass: !outcome.rejection
-      ? 'none'
-      : classifyTipReadError(outcome.rejection.error, isUnsettledTipRead)
+    proofFreshnessAttempts: '1',
+    proofFreshnessErrorClass: 'none',
+    proofFreshnessTimeoutPath: outcome.timeoutPath,
+    proofFreshnessElapsedBucket: elapsedBucketOf(outcome.elapsedMs),
+    proofFreshnessReexecution: proofReexecutionsOf(reexecutions),
+    ...(outcome.unsettledTipReads !== undefined ? { proofFreshnessUnsettledTipReads: outcome.unsettledTipReads } : {})
   });
   return error;
 };
@@ -220,16 +262,26 @@ const readTipInTime = (readTip: () => Promise<number>): Promise<TipReadOutcome> 
     };
     const accept = (tip: number): void => {
       if (settled) return;
-      if (runningNow() - startedAt >= CHAIN_TIP_READ_TIMEOUT_MS) {
+      const elapsedMs = runningNow() - startedAt;
+      if (elapsedMs >= CHAIN_TIP_READ_TIMEOUT_MS) {
         console.warn('[Guardian] chain tip read outlasted its bound; freshness is unknown');
-        finish({ ok: false, timedOut: true, attempts, rejection: priorRejection });
+        finish(
+          priorRejection !== undefined
+            ? { ok: false, timedOut: true, attempts, rejection: priorRejection }
+            : { ok: false, timedOut: true, attempts: 1, timeoutPath: 'late_resolve', elapsedMs }
+        );
       } else {
         finish({ ok: true, tip });
       }
     };
     cancelBound = setRunningTimeout(() => {
+      const elapsedMs = runningNow() - startedAt;
       console.warn('[Guardian] chain tip read outlasted its bound; freshness is unknown');
-      finish({ ok: false, timedOut: true, attempts, rejection: priorRejection });
+      finish(
+        priorRejection !== undefined
+          ? { ok: false, timedOut: true, attempts, rejection: priorRejection }
+          : { ok: false, timedOut: true, attempts: 1, timeoutPath: 'timer_fired', elapsedMs }
+      );
     }, CHAIN_TIP_READ_TIMEOUT_MS);
     void (async () => {
       try {
@@ -278,6 +330,8 @@ interface FreshProofSteps<T> {
   readTip: () => Promise<number>;
   /** Identifies the caller's unsettled-read concurrency-cap refusal without coupling this module to the SDK reader. */
   isUnsettledTipRead?: (error: unknown) => boolean;
+  /** Snapshots active unsettled chain-tip reads prior to this call for closed `timeout_silent` diagnostics. */
+  getUnsettledTipReads?: () => number;
   /** Throws once the caller's WASM hold is gone. */
   assertLive: () => void;
   /** Running time the leaf's passes may reach before the limit that watches it. */
@@ -310,6 +364,7 @@ export async function withFreshProof<T>({
   expirationBlockOf,
   readTip,
   isUnsettledTipRead,
+  getUnsettledTipReads,
   assertLive,
   budgetMs,
   submitGate
@@ -322,9 +377,12 @@ export async function withFreshProof<T>({
     paceFrom = runningNow();
   };
   const readFreshTip = async (): Promise<TipReadOutcome> => {
+    const unsettledTipReads = unsettledTipReadsOf(getUnsettledTipReads);
     const tipRead = await readTipInTime(readTip);
     assertLive();
-    return tipRead;
+    return tipRead.ok || 'rejection' in tipRead || unsettledTipReads === undefined
+      ? tipRead
+      : { ...tipRead, unsettledTipReads };
   };
   const retractBestEffort = async (): Promise<void> => {
     if (!submitGate) return;
@@ -350,7 +408,7 @@ export async function withFreshProof<T>({
       annotateStaleProof(error, {
         staleProofReason: reexecutions === MAX_PROOF_REEXECUTIONS ? 'max_reexecutions' : 'budget_exceeded',
         staleProofPhase: afterGate ? 'after_gate' : 'before_gate',
-        staleProofReexecutions: staleProofReexecutionsOf(reexecutions),
+        staleProofReexecutions: proofReexecutionsOf(reexecutions),
         staleProofPace: staleProofPaceOf(provePace)
       });
       throw error;
@@ -365,7 +423,7 @@ export async function withFreshProof<T>({
         annotateStaleProof(error, {
           staleProofReason: 'retract_failed',
           staleProofPhase: 'after_gate',
-          staleProofReexecutions: staleProofReexecutionsOf(reexecutions),
+          staleProofReexecutions: proofReexecutionsOf(reexecutions),
           staleProofPace: staleProofPaceOf(provePace)
         });
         throw error;
@@ -399,7 +457,8 @@ export async function withFreshProof<T>({
       return proven;
     }
     const tipRead = await readFreshTip();
-    if (!tipRead.ok) throw markErrorBeforeSubmit(buildProofFreshnessUnknownError(tipRead, false, isUnsettledTipRead));
+    if (!tipRead.ok)
+      throw markErrorBeforeSubmit(buildProofFreshnessUnknownError(tipRead, false, reexecutions, isUnsettledTipRead));
     const provePace = runningNow() - paceFrom;
     if (isProofStale(expirationBlock, tipRead.tip)) {
       await advanceOrThrowStale(reexecutions, provePace, expirationBlock, tipRead.tip, false);
@@ -417,7 +476,7 @@ export async function withFreshProof<T>({
     }
     if (!postTipRead.ok) {
       await retractBestEffort();
-      throw markErrorBeforeSubmit(buildProofFreshnessUnknownError(postTipRead, true, isUnsettledTipRead));
+      throw markErrorBeforeSubmit(buildProofFreshnessUnknownError(postTipRead, true, reexecutions, isUnsettledTipRead));
     }
     if (!isProofStale(expirationBlock, postTipRead.tip)) return proven;
     await advanceOrThrowStale(reexecutions, provePace, expirationBlock, postTipRead.tip, true);
