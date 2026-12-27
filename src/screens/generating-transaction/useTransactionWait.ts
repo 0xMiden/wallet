@@ -76,8 +76,7 @@ export const useTransactionWait = (row: ITransaction | undefined, isGuardian: bo
   const rowId = watched?.id;
   const accountId = watched?.accountId;
   const initiatedAt = watched?.initiatedAt;
-  const scope =
-    watched === undefined ? undefined : `${rowId}:${accountId}:${initiatedAt}:${skipCompleted ? '1' : '0'}`;
+  const scope = watched === undefined ? undefined : `${rowId}:${accountId}:${initiatedAt}:${skipCompleted ? '1' : '0'}`;
 
   useEffect(() => {
     if (scope === undefined || rowId === undefined || accountId === undefined || initiatedAt === undefined) {

@@ -1647,7 +1647,11 @@ describe('GeneratingTransaction stage + state rendering', () => {
         activeStage="creating-proposal"
         activeType="swap"
         activeTransaction={
-          makeTx({ type: 'swap', status: ITransactionStatus.GeneratingTransaction, stage: 'creating-proposal' }) as never
+          makeTx({
+            type: 'swap',
+            status: ITransactionStatus.GeneratingTransaction,
+            stage: 'creating-proposal'
+          }) as never
         }
       />
     );
