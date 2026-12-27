@@ -182,7 +182,7 @@ describe('storage-recovery diagnostics', () => {
     expect(closedNames.has('retain_generation_check')).toBe(false);
     expect(closedNames.has('stored_missing')).toBe(false);
     expect(closedNames.has('stored_diverged')).toBe(false);
-    expect(closedNames.has('journal_changed_during_capture')).toBe(false);
+    expect(closedNames.has('journal_changed_during_retain')).toBe(false);
   });
 
   it('validates generationMismatchKind only on generation_mismatch without unknown keys or accessors', () => {

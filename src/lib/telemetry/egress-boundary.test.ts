@@ -4000,7 +4000,7 @@ it('exports closed generation_mismatch site and kind tags without changing group
   _resetStorageRecoveryTelemetryForTest();
   reportWalletStorageUnavailable('generation_mismatch', {
     site: 'retain_generation_check',
-    generationMismatchKind: 'journal_changed_during_capture'
+    generationMismatchKind: 'journal_changed_during_retain'
   });
   _resetStorageRecoveryTelemetryForTest();
   reportWalletStorageUnavailable('generation_mismatch', {
@@ -4038,7 +4038,7 @@ it('exports closed generation_mismatch site and kind tags without changing group
     expect.objectContaining({
       storage_failure_reason: 'generation_mismatch',
       storage_failure_site: 'retain_generation_check',
-      storage_generation_mismatch_kind: 'journal_changed_during_capture'
+      storage_generation_mismatch_kind: 'journal_changed_during_retain'
     })
   );
   expect(changedEvent.fingerprint).toEqual(['WalletStorageDiagnostic', 'unavailable', 'generation_mismatch']);

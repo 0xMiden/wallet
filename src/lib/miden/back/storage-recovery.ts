@@ -232,7 +232,7 @@ async function retainCapturedSnapshot(
     if (previous.walletStoreGeneration && previous.walletStoreGeneration !== walletStoreGeneration) {
       await markWalletStorageUnavailable('generation_mismatch', undefined, {
         site: 'retain_generation_check',
-        generationMismatchKind: 'journal_changed_during_capture'
+        generationMismatchKind: 'journal_changed_during_retain'
       });
       setCause?.('storage_error');
       throw new WalletStorageUnavailableError();

@@ -103,8 +103,8 @@ export const WALLET_STORAGE_FAILURE_SITES = Object.freeze<
 export type WalletStorageFailureSite = (typeof WALLET_STORAGE_FAILURE_SITES)[number];
 
 export const WALLET_STORAGE_GENERATION_MISMATCH_KINDS = Object.freeze<
-  readonly ['stored_missing', 'stored_diverged', 'journal_changed_during_capture', 'unknown']
->(['stored_missing', 'stored_diverged', 'journal_changed_during_capture', 'unknown']);
+  readonly ['stored_missing', 'stored_diverged', 'journal_changed_during_retain', 'unknown']
+>(['stored_missing', 'stored_diverged', 'journal_changed_during_retain', 'unknown']);
 
 export type WalletStorageGenerationMismatchKind = (typeof WALLET_STORAGE_GENERATION_MISMATCH_KINDS)[number];
 

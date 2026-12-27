@@ -1805,8 +1805,46 @@ it('observes SDK QuotaExceededError during capture and marks generation_mismatch
   await flushAsync();
   expect(mockReportWalletStorageUnavailable).toHaveBeenCalledWith('generation_mismatch', {
     site: 'retain_generation_check',
-    generationMismatchKind: 'journal_changed_during_capture'
+    generationMismatchKind: 'journal_changed_during_retain'
   });
+});
+
+it('reports journal_changed_during_retain when rebuildWalletStorage without a journal hits a retain generation conflict', async () => {
+  const flushAsync = () => new Promise(resolve => setTimeout(resolve, 0));
+  mockReportWalletStorageUnavailable.mockClear();
+  mockReportWalletStorageRecoveryFailed.mockClear();
+  const liveId = testAccount.publicKey;
+  const liveState = {
+    id: () => ({ toString: () => liveId }),
+    to_commitment: () => ({ toHex: () => '0xlive' }),
+    isNew: () => false,
+    serialize: () => accountBytes,
+    free: jest.fn()
+  };
+  mockJournal.read.mockResolvedValueOnce(undefined);
+  mockJournal.retain.mockImplementationOnce(
+    async (update: (data: typeof retained) => typeof retained, assertCurrent: () => void) => {
+      assertCurrent();
+      return update({ ...retained, walletStoreGeneration: 'concurrent-other-generation' });
+    }
+  );
+  jest
+    .mocked(readAccountChainStates)
+    .mockResolvedValueOnce(new Map([[liveId, { kind: 'deployed', commitment: '0xlive' }]]));
+  jest.mocked(Repo.readWalletStoreGeneration).mockResolvedValue(undefined);
+  mockProxyGetAccount.mockResolvedValueOnce(liveState);
+  mockProxyListRecoveryNoteFilesPage.mockImplementationOnce(async () => ({
+    files: [],
+    consumed: [],
+    nextCursor: null
+  }));
+  await expect(rebuildWalletStorage()).rejects.toThrow(storageHealth.WalletStorageUnavailableError);
+  await flushAsync();
+  expect(mockReportWalletStorageUnavailable).toHaveBeenCalledWith('generation_mismatch', {
+    site: 'retain_generation_check',
+    generationMismatchKind: 'journal_changed_during_retain'
+  });
+  expect(mockReportWalletStorageRecoveryFailed).toHaveBeenCalledWith('journal_write', false, 'storage_error');
 });
 
 it('reports generation_mismatch and account_missing_in_store during capture', async () => {
