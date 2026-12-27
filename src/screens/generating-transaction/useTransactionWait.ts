@@ -9,6 +9,7 @@ import { sameWalletAccountId } from 'lib/miden/sdk/helpers';
 
 import {
   isBeforeApproval,
+  nextTransactionWaitBoundarySec,
   REFUSED_SETTLING_WINDOW_SEC,
   type TransactionWait,
   transactionWaitOf
@@ -63,8 +64,13 @@ const readRowsAhead = async ({
  * The wait of the tracked row behind another transaction of its account, live (#2509). It reads only for a Guardian
  * account, skips queued rows waiting for a recovery phrase, and stops as soon as the Guardian takes the proposal.
  */
-export const useTransactionWait = (row: ITransaction | undefined, isGuardian: boolean): TransactionWait | undefined => {
+export const useTransactionWait = (
+  row: ITransaction | undefined,
+  isGuardian: boolean,
+  canFinalizeSignatureSwitch?: boolean
+): TransactionWait | undefined => {
   const [snapshot, setSnapshot] = useState<{ scope: string; rows: readonly ITransaction[] } | null>(null);
+  const [, setTick] = useState(0);
   const watched =
     isGuardian &&
     row !== undefined &&
@@ -97,5 +103,18 @@ export const useTransactionWait = (row: ITransaction | undefined, isGuardian: bo
   }, [scope, rowId, accountId, initiatedAt, skipCompleted]);
 
   const others = snapshot !== null && snapshot.scope === scope ? snapshot.rows : [];
-  return watched === undefined ? undefined : transactionWaitOf(watched, others, Math.floor(Date.now() / 1000));
+  const nowSec = Math.floor(Date.now() / 1000);
+  const nextBoundarySec =
+    watched === undefined
+      ? undefined
+      : nextTransactionWaitBoundarySec(watched, others, nowSec, canFinalizeSignatureSwitch);
+
+  useEffect(() => {
+    if (nextBoundarySec === undefined) return;
+    const delayMs = Math.min(Math.max(0, nextBoundarySec * 1000 - Date.now()), 0x7fffffff);
+    const timer = setTimeout(() => setTick(tick => tick + 1), delayMs);
+    return () => clearTimeout(timer);
+  }, [nextBoundarySec]);
+
+  return watched === undefined ? undefined : transactionWaitOf(watched, others, nowSec, canFinalizeSignatureSwitch);
 };

@@ -197,3 +197,75 @@ it('reads only the newest matching same-account completed row', async () => {
   expect(checkedIds).toContain('newer-claim');
   expect(checkedIds).not.toContain('older-claim');
 });
+
+describe('elapsed-time reevaluation', () => {
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  it('clears a settled blocker when the 30s and 120s windows expire without a database write', async () => {
+    const baseMs = nowSec * 1000;
+    const settledClaim = row({
+      id: 'settled-claim',
+      type: 'consume',
+      status: ITransactionStatus.Completed,
+      completedAt: nowSec,
+      processingStartedAt: nowSec - 2
+    });
+    await transactions.bulkPut([settledClaim, row()]);
+
+    jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate'] });
+    jest.setSystemTime(baseMs);
+
+    const { result, rerender } = renderHook(({ tx }) => useTransactionWait(tx, true), {
+      initialProps: { tx: row() }
+    });
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(20);
+    });
+    expect(result.current?.ahead?.id).toBe('settled-claim');
+
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(31_000);
+    });
+    expect(result.current).toBeUndefined();
+
+    rerender({ tx: row({ guardianBusy: true, lastDeferral: 'guardian_backpressure' }) });
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(20);
+    });
+    expect(result.current?.ahead?.id).toBe('settled-claim');
+
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(90_000);
+    });
+    expect(result.current).toEqual({});
+  });
+
+  it('shows an earlier queued row once its cooldown ends without a database write', async () => {
+    const baseMs = nowSec * 1000;
+    const coolingEarlier = row({
+      id: 'earlier-cooling',
+      type: 'consume',
+      initiatedAt: nowSec - 5,
+      nextEligibleAt: nowSec + 10
+    });
+    await transactions.bulkPut([coolingEarlier, row()]);
+
+    jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate'] });
+    jest.setSystemTime(baseMs);
+
+    const { result } = renderHook(({ tx }) => useTransactionWait(tx, true), {
+      initialProps: { tx: row() }
+    });
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(20);
+    });
+    expect(result.current).toBeUndefined();
+
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(10_000);
+    });
+    expect(result.current?.ahead?.id).toBe('earlier-cooling');
+  });
+});
