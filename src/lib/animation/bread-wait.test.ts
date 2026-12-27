@@ -1,4 +1,5 @@
 import { breadWaitTimeline, playBreadWait } from './bread-wait';
+import { durations } from './durations';
 
 const layers: [string, Keyframe[]][] = Object.entries(breadWaitTimeline);
 
@@ -18,25 +19,48 @@ it.each(layers)('%s moves only what the compositor can move, and ends where it s
   const last = keyframes[keyframes.length - 1];
   const hidden = first?.opacity === 0 && last?.opacity === 0;
   expect(hidden || first?.transform === last?.transform).toBe(true);
+  expect(hidden || first?.opacity === last?.opacity).toBe(true);
 });
 
 it('plays every layer it finds in an endless loop, and cancels them all', () => {
   const root = document.createElement('div');
   const cancel = jest.fn();
-  const animate = jest.fn(() => ({ cancel, startTime: null }));
-  layers.slice(1).forEach(([layer]) => {
+  const animations: { cancel: jest.Mock; startTime: number | null }[] = [];
+  const animate = jest.fn(() => {
+    const animation = { cancel, startTime: null as number | null };
+    animations.push(animation);
+    return animation;
+  });
+  layers.forEach(([layer]) => {
     const el = document.createElement('div');
     el.dataset.breadLayer = layer;
     Object.defineProperty(el, 'animate', { value: animate });
     root.append(el);
   });
 
-  const stop = playBreadWait(root);
-  expect(animate).toHaveBeenCalledTimes(layers.length - 1);
-  expect(animate).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ iterations: Infinity }));
-  expect(cancel).not.toHaveBeenCalled();
-  stop();
-  expect(cancel).toHaveBeenCalledTimes(layers.length - 1);
+  const timelineDescriptor = Object.getOwnPropertyDescriptor(document, 'timeline');
+  Object.defineProperty(document, 'timeline', {
+    configurable: true,
+    value: { currentTime: 1234 }
+  });
+  try {
+    const stop = playBreadWait(root);
+    expect(animate).toHaveBeenCalledTimes(layers.length);
+    expect(animate).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ duration: durations.breadWait * 1000, iterations: Infinity })
+    );
+    expect(animations.map(animation => animation.startTime)).toEqual(layers.map(() => 1234));
+    expect(cancel).not.toHaveBeenCalled();
+    stop();
+    expect(cancel).toHaveBeenCalledTimes(layers.length);
+  } finally {
+    if (timelineDescriptor) {
+      Object.defineProperty(document, 'timeline', timelineDescriptor);
+    } else {
+      Reflect.deleteProperty(document, 'timeline');
+    }
+  }
 });
 
 it('leaves the bread at rest where the Web Animations API is missing', () => {
