@@ -1619,6 +1619,31 @@ describe('GeneratingTransaction stage + state rendering', () => {
     }
   );
 
+  it('keeps post-proposal sending on step 1 without re-showing the wait UI (#2509)', async () => {
+    const { container, root } = await renderInto(
+      <GeneratingTransaction
+        isGuardian={true}
+        onDoneClick={() => {}}
+        transactionComplete={false}
+        activeStage="sending"
+        activeType="send"
+        activeTransaction={
+          makeTx({
+            type: 'send',
+            status: ITransactionStatus.GeneratingTransaction,
+            stage: 'sending',
+            stageTimestamps: { 'signing-proposal': 1, proving: 2 }
+          }) as never
+        }
+      />
+    );
+    const rows = Array.from(container.querySelectorAll('[data-transaction-step]'));
+
+    expect(rows.map(row => row.getAttribute('data-state'))).toEqual(['complete', 'active', 'pending', 'pending']);
+    expect(container.querySelector('[data-testid="transaction-wait"]')).toBeNull();
+    act(() => root.unmount());
+  });
+
   it('a row being processed shows the working step and the usual copy, whatever its busy mark says (#312)', async () => {
     const { container, root } = await renderInto(
       <GeneratingTransaction

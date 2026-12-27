@@ -87,6 +87,23 @@ describe('getActiveStepIndex', () => {
     expect(getActiveStepIndex(GUARDIAN_TRANSACTION_STEPS, stage, false)).toBe(expected);
   });
 
+  it.each([
+    ['GUARDIAN_TRANSACTION_STEPS', GUARDIAN_TRANSACTION_STEPS],
+    ['DIRECT_SWITCH_TRANSACTION_STEPS', DIRECT_SWITCH_TRANSACTION_STEPS]
+  ])('keeps %s sending on step 0 without a post-proposal stamp', (_label, steps) => {
+    expect(getActiveStepIndex(steps, 'sending', false)).toBe(0);
+    expect(getActiveStepIndex(steps, 'sending', false, {})).toBe(0);
+    expect(getActiveStepIndex(steps, 'sending', false, { syncing: 1 })).toBe(0);
+  });
+
+  it.each(['signing-proposal', 'signing-locally', 'executing', 'proving', 'submitting'] as const)(
+    'advances sending to step 1 once %s is stamped',
+    stamped => {
+      expect(getActiveStepIndex(GUARDIAN_TRANSACTION_STEPS, 'sending', false, { [stamped]: 1 })).toBe(1);
+      expect(getActiveStepIndex(DIRECT_SWITCH_TRANSACTION_STEPS, 'sending', false, { [stamped]: 1 })).toBe(1);
+    }
+  );
+
   // The Guardian sync finishing is not the end of a private send: its commit wait and relay follow, as a step of
   // their own, so the sync ticks only its own step rather than every step done and then one back (#1492).
   it('keeps a private send on its delivery step once the Guardian sync is done (#1492)', () => {

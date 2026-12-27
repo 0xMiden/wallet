@@ -696,8 +696,8 @@ export const GeneratingTransaction: React.FC<GeneratingTransactionProps> = ({
   // On failure the row's stage freezes at the failing phase (setTransactionStage
   // never writes past a terminal status), so it pins the cross to the right step.
   const activeStepIndex = stepHasErrors
-    ? Math.min(getActiveStepIndex(steps, activeStage, false), steps.length - 1)
-    : getActiveStepIndex(steps, activeStage, stepTransactionComplete);
+    ? Math.min(getActiveStepIndex(steps, activeStage, false, stageTimestamps), steps.length - 1)
+    : getActiveStepIndex(steps, activeStage, stepTransactionComplete, stageTimestamps);
   // A successful tx still renders here for SUCCESS_RECEIPT_DELAY_MS before the
   // receipt takes over, so the hero has to show a settled success state — not
   // the spinner — while the title already reads "Transaction completed".

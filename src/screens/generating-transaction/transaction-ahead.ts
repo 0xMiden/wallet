@@ -15,6 +15,26 @@ export const REFUSED_SETTLING_WINDOW_SEC = 120;
 /** The stages a Guardian row goes through before its Guardian has taken its proposal. */
 const BEFORE_APPROVAL: ReadonlySet<ITransactionStage> = new Set(['syncing', 'sending', 'creating-proposal']);
 
+/** Stages stamped once a Guardian proposal has been taken (or signed locally) and beyond. */
+const POST_PROPOSAL_STAGES: readonly ITransactionStage[] = [
+  'signing-proposal',
+  'signing-locally',
+  'executing',
+  'proving',
+  'submitting',
+  'confirming',
+  'registering-guardian',
+  'delivering',
+  'guardian-syncing',
+  'guardian-synced',
+  'complete'
+];
+
+/** Whether any post-proposal stage has been stamped on the row. */
+export const hasPostProposalStamp = (
+  stageTimestamps: Partial<Record<ITransactionStage, number>> | undefined
+): boolean => stageTimestamps !== undefined && POST_PROPOSAL_STAGES.some(stage => stageTimestamps[stage] !== undefined);
+
 /** A Guardian row that waits its turn, with the transaction it waits for when the wallet knows it. */
 export interface TransactionWait {
   ahead?: ITransaction;
@@ -33,10 +53,11 @@ export const waitCopyKeys = ({ ahead }: TransactionWait): { step: string; descri
 };
 
 /** Whether the Guardian has not yet taken this row's proposal, so another transaction can still hold it up. */
-export const isBeforeApproval = (row: Pick<ITransaction, 'status' | 'stage'>): boolean =>
+export const isBeforeApproval = (row: Pick<ITransaction, 'status' | 'stage' | 'stageTimestamps'>): boolean =>
   row.status === ITransactionStatus.Queued ||
   (row.status === ITransactionStatus.GeneratingTransaction &&
-    (row.stage === undefined || BEFORE_APPROVAL.has(row.stage)));
+    (row.stage === undefined ||
+      (BEFORE_APPROVAL.has(row.stage) && (row.stage !== 'sending' || !hasPostProposalStamp(row.stageTimestamps)))));
 
 /** Whether the row's last requeue came from its Guardian still settling an earlier delta. A pickup keeps the cause. */
 const wasRefusedAsBusy = (row: ITransaction): boolean =>

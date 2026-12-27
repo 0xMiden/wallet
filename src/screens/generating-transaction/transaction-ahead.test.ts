@@ -1,6 +1,12 @@
 import { type ITransaction, ITransactionStatus } from 'lib/miden/db/types';
 
-import { REFUSED_SETTLING_WINDOW_SEC, SETTLING_WINDOW_SEC, transactionWaitOf, waitCopyKeys } from './transaction-ahead';
+import {
+  REFUSED_SETTLING_WINDOW_SEC,
+  SETTLING_WINDOW_SEC,
+  isBeforeApproval,
+  transactionWaitOf,
+  waitCopyKeys
+} from './transaction-ahead';
 
 jest.mock('lib/miden/sdk/helpers', () => ({ sameWalletAccountId: (a: string, b: string) => a === b }));
 
@@ -76,6 +82,42 @@ describe('transactionWaitOf', () => {
 
     const accepted = row({ status: GeneratingTransaction, stage: 'signing-proposal', ...refused });
     expect(transactionWaitOf(accepted, [settled(NOW + 3)], NOW + 20)).toBeUndefined();
+  });
+
+  it.each([
+    'signing-proposal',
+    'signing-locally',
+    'executing',
+    'proving',
+    'submitting',
+    'confirming',
+    'registering-guardian',
+    'delivering',
+    'guardian-syncing',
+    'guardian-synced',
+    'complete'
+  ] as const)('does not re-enter the wait when stage returns to sending after %s is stamped', stamped => {
+    const postProposalSending = row({
+      status: ITransactionStatus.GeneratingTransaction,
+      stage: 'sending',
+      stageTimestamps: { syncing: NOW + 1, [stamped]: NOW + 10 },
+      lastDeferral: 'guardian_backpressure'
+    });
+    expect(isBeforeApproval(postProposalSending)).toBe(false);
+    expect(transactionWaitOf(postProposalSending, [settled(NOW + 3)], NOW + 20)).toBeUndefined();
+  });
+
+  it('still waits on pickup sending when stageTimestamps only records syncing or is absent', () => {
+    const absentStamps = row({ status: ITransactionStatus.GeneratingTransaction, stage: 'sending' });
+    const pickupSending = row({
+      status: ITransactionStatus.GeneratingTransaction,
+      stage: 'sending',
+      stageTimestamps: { syncing: NOW + 1 }
+    });
+    expect(isBeforeApproval(absentStamps)).toBe(true);
+    expect(isBeforeApproval(pickupSending)).toBe(true);
+    expect(transactionWaitOf(absentStamps, [settled(NOW + 3)], NOW + 5)?.ahead?.id).toBe('claim');
+    expect(transactionWaitOf(pickupSending, [settled(NOW + 3)], NOW + 5)?.ahead?.id).toBe('claim');
   });
 
   it('names the newest settled transaction', () => {
