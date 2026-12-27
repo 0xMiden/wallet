@@ -70,7 +70,7 @@ export const useTransactionWait = (
   canFinalizeSignatureSwitch?: boolean
 ): TransactionWait | undefined => {
   const [snapshot, setSnapshot] = useState<{ scope: string; rows: readonly ITransaction[] } | null>(null);
-  const [, setTick] = useState(0);
+  const [tick, setTick] = useState(0);
   const watched =
     isGuardian &&
     row !== undefined &&
@@ -111,10 +111,11 @@ export const useTransactionWait = (
 
   useEffect(() => {
     if (nextBoundarySec === undefined) return;
-    const delayMs = Math.min(Math.max(0, nextBoundarySec * 1000 - Date.now()), 0x7fffffff);
-    const timer = setTimeout(() => setTick(tick => tick + 1), delayMs);
+    // Clamp below to 1ms to avoid spinning on backward clock jumps, and include `tick` so early wakes or 32-bit timer caps re-arm.
+    const delayMs = Math.min(Math.max(1, nextBoundarySec * 1000 - Date.now()), 0x7fffffff);
+    const timer = setTimeout(() => setTick(prev => prev + 1), delayMs);
     return () => clearTimeout(timer);
-  }, [nextBoundarySec]);
+  }, [nextBoundarySec, tick]);
 
   return watched === undefined ? undefined : transactionWaitOf(watched, others, nowSec, canFinalizeSignatureSwitch);
 };

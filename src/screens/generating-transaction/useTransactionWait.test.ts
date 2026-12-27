@@ -268,4 +268,88 @@ describe('elapsed-time reevaluation', () => {
     });
     expect(result.current?.ahead?.id).toBe('earlier-cooling');
   });
+
+  it('re-arms the timer when a wake fires 1ms before the boundary', async () => {
+    const baseMs = nowSec * 1000;
+    const settledClaim = row({
+      id: 'settled-early',
+      type: 'consume',
+      status: ITransactionStatus.Completed,
+      completedAt: nowSec,
+      processingStartedAt: nowSec - 2
+    });
+    await transactions.bulkPut([settledClaim, row()]);
+
+    jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate'] });
+    jest.setSystemTime(baseMs);
+
+    const origSetTimeout = globalThis.setTimeout;
+    let shiftedOnce = false;
+    const timeoutSpy = jest.spyOn(globalThis, 'setTimeout').mockImplementation(((
+      fn: (...args: unknown[]) => void,
+      ms?: number,
+      ...args: unknown[]
+    ) => {
+      if (!shiftedOnce && typeof ms === 'number' && ms >= 30_000) {
+        shiftedOnce = true;
+        return origSetTimeout(fn, ms - 1, ...args);
+      }
+      return origSetTimeout(fn, ms, ...args);
+    }) as typeof globalThis.setTimeout);
+
+    const { result } = renderHook(({ tx }) => useTransactionWait(tx, true), {
+      initialProps: { tx: row() }
+    });
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(20);
+    });
+    expect(result.current?.ahead?.id).toBe('settled-early');
+
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(30_979);
+    });
+    expect(result.current?.ahead?.id).toBe('settled-early');
+
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(1);
+    });
+    expect(result.current).toBeUndefined();
+    timeoutSpy.mockRestore();
+  });
+
+  it('re-arms when a cooldown exceeds the 32-bit setTimeout cap', async () => {
+    const baseMs = nowSec * 1000;
+    const farCooldownSec = 2_200_000; // ~25.5 days (> 0x7fffffff ms)
+    const farEarlier = row({
+      id: 'far-earlier',
+      type: 'consume',
+      initiatedAt: nowSec - 5,
+      nextEligibleAt: nowSec + farCooldownSec
+    });
+    await transactions.bulkPut([farEarlier, row()]);
+
+    jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate'] });
+    jest.setSystemTime(baseMs);
+
+    const { result } = renderHook(({ tx }) => useTransactionWait(tx, true), {
+      initialProps: { tx: row() }
+    });
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(20);
+    });
+    expect(result.current).toBeUndefined();
+
+    // First clamped wake fires after 0x7fffffff ms (~24.85 days) while still before farCooldownSec.
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(0x7fffffff);
+    });
+    expect(result.current).toBeUndefined();
+
+    // Remaining delay fires cleanly and exposes the newly eligible row.
+    const remainingMs = farCooldownSec * 1000 - (20 + 0x7fffffff);
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(remainingMs);
+    });
+    expect(result.current?.ahead?.id).toBe('far-earlier');
+  });
 });
