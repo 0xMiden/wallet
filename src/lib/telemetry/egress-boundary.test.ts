@@ -4165,3 +4165,50 @@ it('exports only closed perpsOrderSubmitFailed UI producer diagnostics through t
   expect(wireText()).not.toContain('42000');
   expect(leaksIn(wireText())).toEqual([]);
 });
+
+it('sends only closed hot-key hardware diagnostics through the Sentry envelope', async () => {
+  consentOn();
+  const { markHotKeyFailure } = await import('lib/secure-hot-key/failure');
+  const { annotateHotKeyHardware, extractHotKeyHardwareDiagnostics } = await import('./hot-key-diagnostics');
+  const privateAlias = 'com.miden.wallet.hot.aes.CANARYALIAS123456';
+  const privateError = 'Keymaster HAL error -62 mtst1qprivatehotkey0000000000';
+  const hotKeyError = Object.assign(new Error(`Secure hardware unavailable: ${privateError}`), {
+    code: 'HARDWARE_UNAVAILABLE',
+    data: {
+      hotKeyWrapFormat: 'aes_v2',
+      hotKeyOpStage: 'cipher_final',
+      hotKeyHardwareClass: 'provider_exception',
+      hotKeyKeystoreTransient: 'false',
+      alias: privateAlias,
+      rawMessage: privateError
+    }
+  });
+  markHotKeyFailure(hotKeyError);
+  const extracted = extractHotKeyHardwareDiagnostics(hotKeyError);
+  if (extracted === undefined) throw new Error('Expected closed hot-key hardware diagnostics');
+  annotateHotKeyHardware(hotKeyError, extracted);
+
+  reportTransactionFailure({
+    type: 'consume',
+    stage: 'signing-proposal',
+    error: new Error('outer wrapper', { cause: hotKeyError })
+  });
+  await flushEgress();
+
+  const events = sentryEvents();
+  expect(events).toHaveLength(1);
+  const event = events[0];
+  if (!event) throw new Error('Expected one Sentry event');
+  expect(objectAt(objectAt(event, 'extra'), 'walletDiagnostics')).toEqual(
+    expect.objectContaining({
+      hotKeyWrapFormat: 'aes_v2',
+      hotKeyOpStage: 'cipher_final',
+      hotKeyHardwareClass: 'provider_exception',
+      hotKeyKeystoreTransient: 'false'
+    })
+  );
+  expect(wireText()).not.toContain(privateAlias);
+  expect(wireText()).not.toContain('Keymaster');
+  expect(wireText()).not.toContain('mtst1qprivatehotkey');
+  expect(leaksIn(wireText())).toEqual([]);
+});

@@ -21,6 +21,7 @@ import {
   withCompletionStep,
   withProposalStep
 } from './crash-diagnostics';
+import { annotateHotKeyHardware } from './hot-key-diagnostics';
 import { annotateKernelProgram } from './kernel-program-diagnostics';
 import { annotateProofFreshnessUnknown, annotateStaleProof } from './proof-freshness-diagnostics';
 import { annotatePurchaseBuild, snapshotPurchaseBuild } from './purchase-build-diagnostics';
@@ -1354,6 +1355,10 @@ it('keeps proof-freshness diagnostics on the root error only and ignores forged 
     concurrentActiveTx: 'same_note',
     recentStateConflict: 'same_note',
     preflightSyncErrorClass: 'network',
+    hotKeyWrapFormat: 'aes_v2',
+    hotKeyOpStage: 'cipher_final',
+    hotKeyHardwareClass: 'keystore_exception',
+    hotKeyKeystoreTransient: 'true',
     kernelProgramSubcause: 'divide_by_zero',
     kernelProgramEvent: 'none',
     kernelProgramUnknownReason: 'unmatched_text'
@@ -1383,6 +1388,23 @@ it('keeps kernel-program diagnostics strictly on the root error', () => {
   expect(snapshotCrashDiagnostics(new Error('wrapper', { cause: unknownRoot }))).not.toHaveProperty(
     'kernelProgramUnknownReason'
   );
+});
+
+it('keeps hot-key hardware diagnostics strictly on the root error', () => {
+  const root = new Error('hot-key failed');
+  const diag = {
+    hotKeyWrapFormat: 'aes_v2',
+    hotKeyOpStage: 'cipher_final',
+    hotKeyHardwareClass: 'keystore_exception',
+    hotKeyKeystoreTransient: 'true'
+  } as const;
+  annotateHotKeyHardware(root, diag);
+  expect(snapshotCrashDiagnostics(root)).toEqual(diag);
+  const wrapped = snapshotCrashDiagnostics(new Error('wrapper', { cause: root }));
+  expect(wrapped).not.toHaveProperty('hotKeyWrapFormat');
+  expect(wrapped).not.toHaveProperty('hotKeyOpStage');
+  expect(wrapped).not.toHaveProperty('hotKeyHardwareClass');
+  expect(wrapped).not.toHaveProperty('hotKeyKeystoreTransient');
 });
 
 it('keeps vault-shortfall diagnostics root-only, clears on completionStep, and ignores forged annotateCrash fields', () => {
