@@ -203,6 +203,21 @@ describe('elapsed-time reevaluation', () => {
     jest.useRealTimers();
   });
 
+  // `fake-indexeddb` resolves IDB requests via real `setImmediate`, so drain real turns after advancing fake timers.
+  const waitForQuery = async (check: () => void) => {
+    for (let i = 0; i < 40; i++) {
+      try {
+        check();
+        return;
+      } catch {
+        await act(async () => {
+          await new Promise<void>(resolve => setImmediate(resolve));
+        });
+      }
+    }
+    check();
+  };
+
   it('clears a settled blocker when the 30s and 120s windows expire without a database write', async () => {
     const baseMs = nowSec * 1000;
     const settledClaim = row({
@@ -223,7 +238,7 @@ describe('elapsed-time reevaluation', () => {
     await act(async () => {
       await jest.advanceTimersByTimeAsync(20);
     });
-    expect(result.current?.ahead?.id).toBe('settled-claim');
+    await waitForQuery(() => expect(result.current?.ahead?.id).toBe('settled-claim'));
 
     await act(async () => {
       await jest.advanceTimersByTimeAsync(31_000);
@@ -234,7 +249,7 @@ describe('elapsed-time reevaluation', () => {
     await act(async () => {
       await jest.advanceTimersByTimeAsync(20);
     });
-    expect(result.current?.ahead?.id).toBe('settled-claim');
+    await waitForQuery(() => expect(result.current?.ahead?.id).toBe('settled-claim'));
 
     await act(async () => {
       await jest.advanceTimersByTimeAsync(90_000);
@@ -266,7 +281,7 @@ describe('elapsed-time reevaluation', () => {
     await act(async () => {
       await jest.advanceTimersByTimeAsync(10_000);
     });
-    expect(result.current?.ahead?.id).toBe('earlier-cooling');
+    await waitForQuery(() => expect(result.current?.ahead?.id).toBe('earlier-cooling'));
   });
 
   it('re-arms the timer when a wake fires 1ms before the boundary', async () => {
@@ -303,7 +318,7 @@ describe('elapsed-time reevaluation', () => {
     await act(async () => {
       await jest.advanceTimersByTimeAsync(20);
     });
-    expect(result.current?.ahead?.id).toBe('settled-early');
+    await waitForQuery(() => expect(result.current?.ahead?.id).toBe('settled-early'));
 
     await act(async () => {
       await jest.advanceTimersByTimeAsync(30_979);
@@ -350,6 +365,31 @@ describe('elapsed-time reevaluation', () => {
     await act(async () => {
       await jest.advanceTimersByTimeAsync(remainingMs);
     });
-    expect(result.current?.ahead?.id).toBe('far-earlier');
+    await waitForQuery(() => expect(result.current?.ahead?.id).toBe('far-earlier'));
+  });
+
+  it('shows a running claim when a rate-limited row finishes its cooldown without a database write', async () => {
+    const baseMs = nowSec * 1000;
+    const rateLimited = row({
+      lastDeferral: 'guardian_rate_limited',
+      nextEligibleAt: nowSec + 10
+    });
+    await transactions.bulkPut([claim, rateLimited]);
+
+    jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate'] });
+    jest.setSystemTime(baseMs);
+
+    const { result } = renderHook(({ tx }) => useTransactionWait(tx, true), {
+      initialProps: { tx: rateLimited }
+    });
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(20);
+    });
+    expect(result.current).toBeUndefined();
+
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(10_000);
+    });
+    await waitForQuery(() => expect(result.current?.ahead?.id).toBe('claim'));
   });
 });

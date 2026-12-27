@@ -82,8 +82,6 @@ export const transactionWaitOf = (
   if (row.backpressureReason === 'claim_history_pending') return {};
 
   const refused = wasRefusedAsBusy(row);
-  // Requeued for another reason (an outage, a rate limit): the row does not wait for a transaction.
-  if (!refused && row.lastDeferral !== undefined) return undefined;
   const selfCoolingDown =
     row.status === ITransactionStatus.Queued && row.nextEligibleAt !== undefined && row.nextEligibleAt > nowSec;
   if (selfCoolingDown && !refused) return undefined;
@@ -108,6 +106,9 @@ export const transactionWaitOf = (
       .sort(compareQueuedOrder);
     if (next) return { ahead: next };
   }
+
+  // Requeued for another reason (an outage, a rate limit): do not blame a historical settled transaction.
+  if (!refused && row.lastDeferral !== undefined) return undefined;
 
   const maxAge = refused ? REFUSED_SETTLING_WINDOW_SEC : SETTLING_WINDOW_SEC;
   const settlingSince = Math.max(row.initiatedAt - maxAge, nowSec - maxAge);
@@ -136,7 +137,7 @@ export const nextTransactionWaitBoundarySec = (
 ): number | undefined => {
   if (!isBeforeApproval(row) || row.backpressureReason === 'claim_history_pending') return undefined;
   const refused = wasRefusedAsBusy(row);
-  if (!refused && row.lastDeferral !== undefined) return undefined;
+  const checkSettling = refused || row.lastDeferral === undefined;
 
   let earliest: number | undefined;
   const consider = (sec: number | undefined) => {
@@ -168,6 +169,7 @@ export const nextTransactionWaitBoundarySec = (
       consider(other.nextEligibleAt);
     }
     if (
+      checkSettling &&
       other.status === ITransactionStatus.Completed &&
       other.processingStartedAt !== undefined &&
       other.completedAt !== undefined

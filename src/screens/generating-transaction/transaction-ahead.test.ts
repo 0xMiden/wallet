@@ -132,16 +132,15 @@ describe('transactionWaitOf', () => {
     expect(transactionWaitOf(refused, [settled(NOW - REFUSED_SETTLING_WINDOW_SEC - 1)], NOW)).toEqual({});
   });
 
-  it('does not blame a settled transaction for a requeue with another cause', () => {
-    expect(transactionWaitOf(row({ lastDeferral: 'guardian_rate_limited' }), [settled(NOW)], NOW)).toBeUndefined();
-    expect(transactionWaitOf(row({ lastDeferral: 'guardian_rate_limited' }), [claim()], NOW)).toBeUndefined();
-    expect(
-      transactionWaitOf(
-        row({ lastDeferral: 'guardian_rate_limited' }),
-        [row({ id: 'earlier', initiatedAt: NOW - 2 })],
-        NOW
-      )
-    ).toBeUndefined();
+  it('does not blame a settled transaction for a non-busy requeue, but shows live blockers once eligible', () => {
+    const rateLimited = row({ lastDeferral: 'guardian_rate_limited', nextEligibleAt: NOW + 45 });
+    const earlier = row({ id: 'earlier', initiatedAt: NOW - 2 });
+    expect(transactionWaitOf(rateLimited, [settled(NOW)], NOW)).toBeUndefined();
+    expect(transactionWaitOf(rateLimited, [settled(NOW)], NOW + 45)).toBeUndefined();
+    expect(transactionWaitOf(rateLimited, [claim()], NOW)).toBeUndefined();
+    expect(transactionWaitOf(rateLimited, [earlier], NOW)).toBeUndefined();
+    expect(transactionWaitOf(rateLimited, [claim()], NOW + 45)?.ahead?.id).toBe('claim');
+    expect(transactionWaitOf(rateLimited, [earlier], NOW + 45)?.ahead?.id).toBe('earlier');
   });
 
   it('does not blame a running or queued transaction while the tracked row is in its own cooldown', () => {
