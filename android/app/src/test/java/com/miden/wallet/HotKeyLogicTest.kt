@@ -394,6 +394,10 @@ class HotKeyLogicTest {
             Exception("INCOMPATIBLE_MGF_DIGEST")
         )
         assertEquals(HotKeyLogic.RejectCode.UNWRAP_FAILED, HotKeyLogic.classify(e))
+        assertEquals(
+            HotKeyLogic.RejectCode.UNWRAP_FAILED,
+            HotKeyLogic.classify(UnwrapFailedException("hot-key unwrap failed", FakeKeyStoreException(null)))
+        )
     }
 
     @Test

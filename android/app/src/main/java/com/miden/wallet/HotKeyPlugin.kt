@@ -310,9 +310,10 @@ class HotKeyPlugin : Plugin() {
                     return
                 }
                 try {
-                    unwrapped = unwrapHotKey(privateKey, blob.payload, falcon) { opStage = it }
+                    unwrapped = unwrapHotKey(privateKey, blob.payload, falcon)
                 } catch (e: UserNotAuthenticatedException) {
                     if (falcon) throw e
+                    opStage = HotKeyLogic.OpStage.OTHER
                     promptForLegacyKey(call, privateKey, blob.payload, digestBytes, PendingOp.LEGACY_SIGN, "Sign transaction")
                     return
                 }
@@ -391,9 +392,10 @@ class HotKeyPlugin : Plugin() {
                     return
                 }
                 try {
-                    unwrapped = unwrapHotKey(privateKey, blob.payload, falcon) { opStage = it }
+                    unwrapped = unwrapHotKey(privateKey, blob.payload, falcon)
                 } catch (e: UserNotAuthenticatedException) {
                     if (falcon) throw e
+                    opStage = HotKeyLogic.OpStage.OTHER
                     promptForLegacyKey(call, privateKey, blob.payload, null, PendingOp.LEGACY_REVEAL, "Reveal device key")
                     return
                 }
@@ -582,7 +584,7 @@ class HotKeyPlugin : Plugin() {
                 return
             }
             try {
-                secret = unwrapHotKey(privateKey, blob.payload, falcon) { opStage = it }
+                secret = unwrapHotKey(privateKey, blob.payload, falcon)
             } catch (e: UserNotAuthenticatedException) {
                 // An auth-bound legacy key. Sign keeps its prompt path; the
                 // migration does not prompt, so the key stays legacy.
@@ -1080,19 +1082,16 @@ class HotKeyPlugin : Plugin() {
     private fun unwrapHotKey(
         privateKey: PrivateKey,
         payload: ByteArray,
-        falcon: Boolean,
-        onStage: (HotKeyLogic.OpStage) -> Unit = {}
+        falcon: Boolean
     ): ByteArray {
-        if (!falcon) return unwrapSecret(privateKey, payload, onStage)
+        if (!falcon) return unwrapSecret(privateKey, payload)
         val nonceOffset = HotKeyLogic.RSA_PAYLOAD_BYTES
         val secretOffset = nonceOffset + HotKeyLogic.FALCON_NONCE_BYTES
-        val aesKey = unwrapSecret(privateKey, payload.copyOfRange(0, nonceOffset), onStage)
+        val aesKey = unwrapSecret(privateKey, payload.copyOfRange(0, nonceOffset))
         try {
-            onStage(HotKeyLogic.OpStage.CIPHER_INIT)
             val cipher = Cipher.getInstance(AES_GCM_TRANSFORMATION)
             val params = GCMParameterSpec(HotKeyLogic.FALCON_AUTH_TAG_BYTES * 8, payload, nonceOffset, HotKeyLogic.FALCON_NONCE_BYTES)
             cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(aesKey, "AES"), params)
-            onStage(HotKeyLogic.OpStage.CIPHER_FINAL)
             return cipher.doFinal(payload, secretOffset, payload.size - secretOffset)
         } catch (e: Exception) {
             throw UnwrapFailedException("Falcon hot-key payload authentication failed", e)
@@ -1121,18 +1120,12 @@ class HotKeyPlugin : Plugin() {
     /// UserNotAuthenticatedException (legacy auth-bound key) and
     /// KeyPermanentlyInvalidatedException propagate so callers can route to
     /// BiometricPrompt / KEY_INVALIDATED respectively.
-    private fun unwrapSecret(
-        privateKey: PrivateKey,
-        payload: ByteArray,
-        onStage: (HotKeyLogic.OpStage) -> Unit = {}
-    ): ByteArray {
+    private fun unwrapSecret(privateKey: PrivateKey, payload: ByteArray): ByteArray {
         var lastError: Exception? = null
         for (mgf1 in listOf(MGF1ParameterSpec.SHA1, MGF1ParameterSpec.SHA256)) {
             try {
-                onStage(HotKeyLogic.OpStage.CIPHER_INIT)
                 val cipher = Cipher.getInstance(OAEP_TRANSFORMATION)
                 cipher.init(Cipher.DECRYPT_MODE, privateKey, oaepParams(mgf1))
-                onStage(HotKeyLogic.OpStage.CIPHER_FINAL)
                 return cipher.doFinal(payload)
             } catch (e: UserNotAuthenticatedException) {
                 throw e
