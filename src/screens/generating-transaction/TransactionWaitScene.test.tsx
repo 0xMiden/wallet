@@ -72,6 +72,45 @@ it.each([
   expect(screen.getByTestId('transaction-wait').textContent).toBe(caption);
 });
 
+it.each(['send', 'bridged-send'] as const)(
+  'uses the saved quote for a NEAR Intents %s row even without faucet metadata',
+  type => {
+    const ahead = tx({
+      type,
+      faucetId: 'unknown-scale',
+      amount: 1n,
+      extraInputs: {
+        ...(type === 'bridged-send' ? { provider: 'near-intents' } : {}),
+        oneClick: {
+          direction: 'miden-to-evm',
+          originAsset: { symbol: 'USDC', decimals: 6 },
+          destinationAsset: { symbol: 'ETH', decimals: 18 },
+          quote: { quote: { amountIn: '2500000', amountOut: '1000', minAmountOut: '900' } }
+        }
+      } as ITransaction['extraInputs']
+    });
+    render(<TransactionHeroSlot wait={{ ahead }} />);
+    expect(screen.getByTestId('transaction-wait').textContent).toBe('aheadSending 2.5 USDC');
+  }
+);
+
+it('falls back to generic wait copy when a NEAR Intents quote lacks a formatted amount', () => {
+  const ahead = tx({
+    type: 'send',
+    faucetId: 'unknown-scale',
+    extraInputs: {
+      oneClick: {
+        direction: 'miden-to-evm',
+        originAsset: { symbol: 'USDC', decimals: 6 },
+        destinationAsset: { symbol: 'ETH', decimals: 18 },
+        quote: { quote: { amountIn: '', amountOut: '1000', minAmountOut: '900' } }
+      }
+    } as ITransaction['extraInputs']
+  });
+  render(<TransactionHeroSlot wait={{ ahead }} />);
+  expect(screen.getByTestId('transaction-wait').textContent).toBe('aheadOther');
+});
+
 it('plays one loop while it waits, and stops it with the scene', () => {
   const { rerender, unmount } = render(<TransactionHeroSlot wait={{ ahead: tx({}) }} />);
   rerender(<TransactionHeroSlot wait={{ ahead: tx({ type: 'send' }) }} />);

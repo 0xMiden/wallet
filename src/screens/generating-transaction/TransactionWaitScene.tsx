@@ -16,6 +16,7 @@ import { useBridgeConfigSnapshot } from 'lib/remote-config/use-feature-availabil
 import { useWalletStore } from 'lib/store';
 import { cn } from 'lib/ui/util';
 
+import { nearIntentsSendTracking, nearIntentsSentText } from './helper';
 import type { TransactionWait } from './transaction-ahead';
 import { formatConsumeAssetParts, resolveSwapAsset } from './TransactionSummaryBadge';
 
@@ -36,6 +37,12 @@ const outgoingAmount = (tx: ITransaction, { assetsMetadata, bridgeConfig, native
 
 /** One line that says what the transaction ahead does. */
 const aheadText = (tx: ITransaction | undefined, sources: AssetSources, t: TFunction): string => {
+  // Legacy `send` and current `bridged-send` NEAR Intents rows carry their own quote; faucet metadata may be absent.
+  const nearIntents = nearIntentsSendTracking(tx);
+  if (nearIntents) {
+    const amount = nearIntentsSentText(nearIntents);
+    return amount ? t('aheadSending', { amount }) : t('aheadOther');
+  }
   switch (tx?.type) {
     case 'consume': {
       const { assetsMetadata, bridgeConfig, nativeFaucetId } = sources;
