@@ -1,7 +1,13 @@
-import { classifyProposalCreateRejection, type ProposalCreateFamily } from 'lib/miden/sdk/proposal-create-error-family';
+import {
+  classifyProposalCreateFailure,
+  PROPOSAL_CREATE_NOTE_VERIFY_REASONS,
+  type ProposalCreateFamily,
+  type ProposalCreateNoteVerifyReason
+} from 'lib/miden/sdk/proposal-create-error-family';
 
-import { closedDiagnosticPair, rootDiagnosticStore } from './closed-root-diagnostics';
-export type { ProposalCreateFamily } from 'lib/miden/sdk/proposal-create-error-family';
+import { closedDiagnosticPair, rootDiagnosticStore, safeOwnDiagnosticData } from './closed-root-diagnostics';
+export { PROPOSAL_CREATE_NOTE_VERIFY_REASONS } from 'lib/miden/sdk/proposal-create-error-family';
+export type { ProposalCreateFamily, ProposalCreateNoteVerifyReason } from 'lib/miden/sdk/proposal-create-error-family';
 export const PROPOSAL_CREATE_APIS = [
   'consume_notes',
   'send_p2id',
@@ -40,19 +46,42 @@ export function proposalCreateApiOfType(proposalType: string): ProposalCreateApi
 export interface ProposalCreateDiagnostics {
   proposalCreateApi: ProposalCreateApi;
   proposalCreateFamily: ProposalCreateWireFamily;
+  proposalCreateNoteVerifyReason?: ProposalCreateNoteVerifyReason;
 }
+const PROPOSAL_CREATE_WIRE_FAMILIES_WITHOUT_VERIFY = PROPOSAL_CREATE_WIRE_FAMILIES.filter(
+  family => family !== 'consume_note_not_verified'
+);
+const BASE_DIAGNOSTIC_FIELDS = {
+  proposalCreateApi: PROPOSAL_CREATE_APIS,
+  proposalCreateFamily: PROPOSAL_CREATE_WIRE_FAMILIES_WITHOUT_VERIFY
+};
+const NOTE_VERIFY_DIAGNOSTIC_FIELDS = {
+  proposalCreateApi: PROPOSAL_CREATE_APIS,
+  proposalCreateFamily: ['consume_note_not_verified'] as const,
+  proposalCreateNoteVerifyReason: PROPOSAL_CREATE_NOTE_VERIFY_REASONS
+};
 export const validateProposalCreateDiagnostics = (value: unknown): ProposalCreateDiagnostics | undefined =>
-  closedDiagnosticPair(value, {
-    proposalCreateApi: PROPOSAL_CREATE_APIS,
-    proposalCreateFamily: PROPOSAL_CREATE_WIRE_FAMILIES
-  });
+  closedDiagnosticPair(
+    value,
+    safeOwnDiagnosticData(value, 'proposalCreateFamily') === 'consume_note_not_verified'
+      ? NOTE_VERIFY_DIAGNOSTIC_FIELDS
+      : BASE_DIAGNOSTIC_FIELDS
+  );
 const store = rootDiagnosticStore(validateProposalCreateDiagnostics);
 export const snapshotProposalCreateDiagnostics = store.snapshot;
 export function observeProposalCreateRejection(error: unknown, api: ProposalCreateApi = 'consume_notes'): void {
-  store.annotate(error, {
-    proposalCreateApi: api,
-    proposalCreateFamily: wireFamilies[classifyProposalCreateRejection(error)]
-  });
+  const { family, noteVerifyReason } = classifyProposalCreateFailure(error);
+  const wireFamily = wireFamilies[family];
+  store.annotate(
+    error,
+    noteVerifyReason !== undefined
+      ? {
+          proposalCreateApi: api,
+          proposalCreateFamily: wireFamily,
+          proposalCreateNoteVerifyReason: noteVerifyReason
+        }
+      : { proposalCreateApi: api, proposalCreateFamily: wireFamily }
+  );
 }
 export function clearProposalCreateDiagnostics(error: unknown): void {
   store.annotate(error, undefined);
