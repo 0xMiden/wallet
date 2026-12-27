@@ -1600,4 +1600,16 @@ describe('native-asset lost storage reply recovery (#2518)', () => {
       warn.mockRestore();
     }
   });
+
+  it('rethrows non-timeout errors from getNativeAssetMetadata', async () => {
+    await resetNativeAssetCache();
+    _g.__nativeAssetTest.configured = false;
+    _g.__nativeAssetTest.feeFaucetId = undefined;
+    const { ensureSdkWasmReady } = jest.requireMock('lib/miden-chain/constants') as {
+      ensureSdkWasmReady: jest.Mock;
+    };
+    ensureSdkWasmReady.mockRejectedValueOnce(new Error('wasm init failed'));
+
+    await expect(getNativeAssetMetadata()).rejects.toThrow('wasm init failed');
+  });
 });

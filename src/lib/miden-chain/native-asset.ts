@@ -552,6 +552,7 @@ export async function getNativeAssetMetadata(): Promise<NativeAssetChainMetadata
       const id = await getNativeAssetId();
       return await discoverMetadata(id);
     } catch (err) {
+      if (!(err instanceof StorageTimeoutError)) throw err;
       console.warn('native-asset metadata hydration failed', err);
       return null;
     } finally {
