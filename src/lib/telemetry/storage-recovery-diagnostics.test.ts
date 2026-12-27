@@ -24,6 +24,7 @@ import {
 import { _resetUserVisibleErrorLimitsForTest, reportUserVisibleError } from './user-visible-error';
 
 let throwNextAnnotation = false;
+const capturedAnnotations: Array<Record<string, unknown>> = [];
 jest.mock('./crash-diagnostics', () => {
   const actual = jest.requireActual('./crash-diagnostics');
   return {
@@ -33,6 +34,9 @@ jest.mock('./crash-diagnostics', () => {
         throwNextAnnotation = false;
         throw new Error('annotation boom');
       }
+      if (typeof args[1] === 'object' && args[1] !== null) {
+        capturedAnnotations.push(args[1] as Record<string, unknown>);
+      }
       return actual.annotateCrash(...args);
     }
   };
@@ -41,6 +45,7 @@ jest.mock('./crash', () => ({ captureCrash: jest.fn() }));
 
 beforeEach(() => {
   jest.clearAllMocks();
+  capturedAnnotations.length = 0;
   throwNextAnnotation = false;
   jest.useFakeTimers();
   jest.setSystemTime(0);
@@ -248,16 +253,18 @@ describe('storage-recovery diagnostics', () => {
     });
 
     jest.advanceTimersByTime(60_000);
+    capturedAnnotations.length = 0;
     reportWalletStorageUnavailable('dexie_storage_error', {
       site: 'dexie_open',
       generationMismatchKind: 'stored_missing'
     });
+    expect(capturedAnnotations[0]).not.toHaveProperty('storageGenerationMismatchKind');
     expect(snapshotCrashDiagnostics(jest.mocked(captureCrash).mock.calls[5]![0])).toEqual({
       storageFailureReason: 'dexie_storage_error',
       storageFailureSite: 'dexie_open'
     });
 
-    // crash-diagnostics.ts also cleans up generationMismatchKind across updates and cause chains.
+    // Round-trip reason toggle must not resurrect stale storageGenerationMismatchKind.
     const err = new Error('diagnostic');
     annotateCrash(err, {
       storageFailureReason: 'generation_mismatch',
@@ -271,16 +278,78 @@ describe('storage-recovery diagnostics', () => {
     expect(snapshotCrashDiagnostics(err)).toEqual({
       storageFailureReason: 'dexie_storage_error'
     });
+    annotateCrash(err, { storageFailureReason: 'generation_mismatch' });
+    expect(snapshotCrashDiagnostics(err)).toEqual({
+      storageFailureReason: 'generation_mismatch'
+    });
+
+    // Same-reason invalid/accessor overwrite and site change clear stale storageGenerationMismatchKind.
+    annotateCrash(err, {
+      storageFailureReason: 'generation_mismatch',
+      storageFailureSite: 'capture_generation_check',
+      storageGenerationMismatchKind: 'stored_diverged'
+    });
+    annotateCrash(err, {
+      storageFailureReason: 'generation_mismatch',
+      storageGenerationMismatchKind: 'invalid' as never
+    });
+    expect(snapshotCrashDiagnostics(err)).toEqual({
+      storageFailureReason: 'generation_mismatch',
+      storageFailureSite: 'capture_generation_check'
+    });
+    annotateCrash(err, {
+      storageFailureReason: 'generation_mismatch',
+      storageGenerationMismatchKind: 'stored_diverged'
+    });
+    const sameReasonGetter = jest.fn(() => 'stored_missing');
+    annotateCrash(
+      err,
+      Object.defineProperty({ storageFailureReason: 'generation_mismatch' }, 'storageGenerationMismatchKind', {
+        enumerable: true,
+        get: sameReasonGetter
+      })
+    );
+    expect(sameReasonGetter).not.toHaveBeenCalled();
+    expect(snapshotCrashDiagnostics(err)).toEqual({
+      storageFailureReason: 'generation_mismatch',
+      storageFailureSite: 'capture_generation_check'
+    });
+    annotateCrash(err, {
+      storageFailureReason: 'generation_mismatch',
+      storageGenerationMismatchKind: 'stored_diverged'
+    });
+    annotateCrash(err, {
+      storageFailureReason: 'generation_mismatch',
+      storageFailureSite: 'retain_generation_check'
+    });
+    expect(snapshotCrashDiagnostics(err)).toEqual({
+      storageFailureReason: 'generation_mismatch',
+      storageFailureSite: 'retain_generation_check'
+    });
 
     const cause = new Error('inner');
     annotateCrash(cause, {
       storageFailureReason: 'generation_mismatch',
+      storageFailureSite: 'capture_generation_check',
       storageGenerationMismatchKind: 'stored_missing'
     });
-    const wrapper = new Error('outer', { cause });
-    annotateCrash(wrapper, { storageFailureReason: 'journal_read_failed' });
-    expect(snapshotCrashDiagnostics(wrapper)).toEqual({
-      storageFailureReason: 'journal_read_failed'
+    const reasonWrapper = new Error('outer-reason', { cause });
+    annotateCrash(reasonWrapper, { storageFailureReason: 'journal_read_failed' });
+    expect(snapshotCrashDiagnostics(reasonWrapper)).toEqual({
+      storageFailureReason: 'journal_read_failed',
+      storageFailureSite: 'capture_generation_check'
+    });
+    const sameReasonWrapper = new Error('outer-same-reason', { cause });
+    annotateCrash(sameReasonWrapper, { storageFailureReason: 'generation_mismatch' });
+    expect(snapshotCrashDiagnostics(sameReasonWrapper)).toEqual({
+      storageFailureReason: 'generation_mismatch',
+      storageFailureSite: 'capture_generation_check'
+    });
+    const siteWrapper = new Error('outer-site', { cause });
+    annotateCrash(siteWrapper, { storageFailureSite: 'dexie_open' });
+    expect(snapshotCrashDiagnostics(siteWrapper)).toEqual({
+      storageFailureReason: 'generation_mismatch',
+      storageFailureSite: 'dexie_open'
     });
 
     const mismatchErr = new Error('accessor');

@@ -507,6 +507,8 @@ function annotateCrashAtBoundary(
     const effectiveFailureReason = safe.storageFailureReason ?? previous.storageFailureReason;
     if (
       effectiveFailureReason !== 'generation_mismatch' ||
+      safe.storageFailureReason !== undefined ||
+      safe.storageFailureSite !== undefined ||
       Object.prototype.hasOwnProperty.call(diagnostics, 'storageGenerationMismatchKind')
     ) {
       delete previous.storageGenerationMismatchKind;
@@ -793,6 +795,9 @@ export function snapshotCrashDiagnostics(error: unknown): CrashDiagnostics {
     const stored = diagnosticsByError.get(link);
     const { storageOwner, storageOperation, ...other } = stored ?? {};
     clearNativeDiagnostics(other);
+    if ('storageFailureReason' in other || 'storageFailureSite' in other) {
+      delete snapshot.storageGenerationMismatchKind;
+    }
     Object.assign(snapshot, other);
     const native: CrashDiagnostics = stored === undefined ? {} : nativeDiagnostics(stored);
     if (native.reownNativeOrigin !== undefined) {
