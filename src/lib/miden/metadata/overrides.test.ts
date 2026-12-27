@@ -255,7 +255,7 @@ describe('persistence', () => {
     expect(mockWrite.mock.calls.every(([key]) => key === TOKENS_METADATA_OVERRIDES_STORAGE_KEY)).toBe(true);
   });
 
-  it('releases overridesWriteQueue and skips stale writes after a lost get or set reply', async () => {
+  it('releases overridesWriteQueue after a lost get or set reply and skips stale write after a lost get reply', async () => {
     jest.useFakeTimers({ doNotFake: ['queueMicrotask', 'nextTick'] });
     mockRead.mockImplementation(async (key: string) => (mockItems.has(key) ? mockItems.get(key) : null));
     mockWrite.mockImplementation(async (key: string, value: unknown) => {
@@ -290,7 +290,8 @@ describe('persistence', () => {
       await nextAfterWrite;
       releaseWrite();
       await jest.advanceTimersByTimeAsync(0);
-      expect(mockItems.get(TOKENS_METADATA_OVERRIDES_STORAGE_KEY)).toMatchObject({
+      expect(mockItems.get(TOKENS_METADATA_OVERRIDES_STORAGE_KEY)).toEqual({
+        mtst1b: { name: 'New', symbol: 'NEW' },
         mtst1d: { name: 'D', symbol: 'DDD' }
       });
     } finally {

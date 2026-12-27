@@ -2175,15 +2175,25 @@ describe('useLocalClaimableNotes (real SWR integration)', () => {
       _g.__cnSwrTest.fetchFromStorageCalls.filter((k: string) => k === TOKENS_METADATA_OVERRIDES_STORAGE_KEY).length
     ).toBe(overrideReadsBefore);
 
-    // Final retry hydrates normally when replies arrive.
+    // Final retry hydrates normally when replies arrive and refreshes note display metadata.
+    const overrideReadsBeforeRetry = _g.__cnSwrTest.fetchFromStorageCalls.filter(
+      (k: string) => k === TOKENS_METADATA_OVERRIDES_STORAGE_KEY
+    ).length;
     _g.__cnSwrTest.fetchFromStorageOverride = async (key: string) => _g.__cnSwrTest.kv[key] ?? null;
     await act(async () => {
       requestNotesRefresh();
       await flushMicrotasks(12);
+      jest.advanceTimersByTime(1_000);
+      await flushMicrotasks(12);
     });
     expect(
-      _g.__cnSwrTest.fetchFromStorageCalls.filter((k: string) => k === TOKENS_BASE_METADATA_STORAGE_KEY).length
-    ).toBeGreaterThan(1);
+      _g.__cnSwrTest.fetchFromStorageCalls.filter((k: string) => k === TOKENS_METADATA_OVERRIDES_STORAGE_KEY).length
+    ).toBeGreaterThan(overrideReadsBeforeRetry);
+    expect(hook.result.current.data?.find(n => n.id === 'n-timeout')?.metadata).toEqual({
+      decimals: 6,
+      symbol: 'TTO',
+      name: 'Timeout Token'
+    });
     hook.unmount();
   });
 });
