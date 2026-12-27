@@ -1620,7 +1620,7 @@ describe('GeneratingTransaction stage + state rendering', () => {
     }
   );
 
-  it('adds top clearance above the wait scene on a waiting swap only (#2509)', async () => {
+  it('reserves top clearance inside the slot box on a waiting swap only (#2509)', async () => {
     const waiting = await renderInto(
       <GeneratingTransaction
         isGuardian={true}
@@ -1636,7 +1636,8 @@ describe('GeneratingTransaction stage + state rendering', () => {
     );
     const waitEl = waiting.container.querySelector('[data-testid="transaction-wait"]');
     const waitingSlot = waitEl?.parentElement?.parentElement;
-    expect(waitingSlot?.className).toContain('mt-6');
+    expect(waitingSlot?.className).toContain('pt-6');
+    expect(waitingSlot?.className).not.toContain('mt-6');
     act(() => waiting.root.unmount());
 
     const active = await renderInto(
@@ -1657,6 +1658,7 @@ describe('GeneratingTransaction stage + state rendering', () => {
     );
     const stepsList = active.container.querySelector('.tx-stage-list');
     const activeSlot = stepsList?.previousElementSibling;
+    expect(activeSlot?.className).not.toContain('pt-6');
     expect(activeSlot?.className).not.toContain('mt-6');
     act(() => active.root.unmount());
   });

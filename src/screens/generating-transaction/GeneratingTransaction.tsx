@@ -231,7 +231,11 @@ export const GeneratingTransactionPage: FC<GeneratingTransactionPageProps> = ({ 
     ? (accounts.find(a => sameWalletAccountId(a.publicKey, active.accountId))?.type ?? currentAccountType)
     : currentAccountType;
   const isGuardian = txAccountType === WalletType.Guardian;
-  const transactionWait = useTransactionWait(active, isGuardian);
+  const transactionWait = useTransactionWait(
+    active,
+    isGuardian,
+    isExtension() || zustandProvider.finalizeSignatureSwitch !== undefined
+  );
   const marketDepositForOtherAccount = Boolean(
     marketDeposit &&
     active?.accountId &&
@@ -855,7 +859,7 @@ export const GeneratingTransaction: React.FC<GeneratingTransactionProps> = ({
                 {transactionComplete && !hasErrors ? t(processingTitleKey) : visibleTitle}
               </h2>
               {privateSwapOrder && <SwapOrderTypeTag orderType="private" size="sm" className="mt-2" />}
-              <TransactionHeroSlot wait={wait} className={wait ? 'mt-6' : undefined} />
+              <TransactionHeroSlot wait={wait} className={wait ? 'pt-6' : undefined} />
             </>
           ) : (
             <>
