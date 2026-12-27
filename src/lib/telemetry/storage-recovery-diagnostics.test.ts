@@ -283,14 +283,13 @@ describe('storage-recovery diagnostics', () => {
       storageFailureReason: 'generation_mismatch'
     });
 
-    // Same-reason invalid/accessor overwrite and site change clear stale storageGenerationMismatchKind.
+    // Standalone invalid/accessor overwrite and site change clear stale storageGenerationMismatchKind.
     annotateCrash(err, {
       storageFailureReason: 'generation_mismatch',
       storageFailureSite: 'capture_generation_check',
       storageGenerationMismatchKind: 'stored_diverged'
     });
     annotateCrash(err, {
-      storageFailureReason: 'generation_mismatch',
       storageGenerationMismatchKind: 'invalid' as never
     });
     expect(snapshotCrashDiagnostics(err)).toEqual({
@@ -304,7 +303,7 @@ describe('storage-recovery diagnostics', () => {
     const sameReasonGetter = jest.fn(() => 'stored_missing');
     annotateCrash(
       err,
-      Object.defineProperty({ storageFailureReason: 'generation_mismatch' }, 'storageGenerationMismatchKind', {
+      Object.defineProperty({}, 'storageGenerationMismatchKind', {
         enumerable: true,
         get: sameReasonGetter
       })
@@ -319,7 +318,6 @@ describe('storage-recovery diagnostics', () => {
       storageGenerationMismatchKind: 'stored_diverged'
     });
     annotateCrash(err, {
-      storageFailureReason: 'generation_mismatch',
       storageFailureSite: 'retain_generation_check'
     });
     expect(snapshotCrashDiagnostics(err)).toEqual({
