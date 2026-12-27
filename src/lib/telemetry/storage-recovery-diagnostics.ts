@@ -47,14 +47,16 @@ const CLOSED_NAMES = buildClosedNames(
   [...WALLET_STORAGE_FAILURE_REASONS, ...WALLET_STORAGE_RECOVERY_STAGES],
   ['Wallet', 'storage', 'unavailable', 'recovery', 'failed', 'retained', 'yes', 'no']
 );
-const ALLOWED_UNAVAILABLE_DETAIL_KEYS = new Set<string | symbol>([
-  'kind',
-  'phase',
-  'site',
-  'generationMismatchKind',
-  'storageOwner',
-  'storageOperation'
-]);
+const UNAVAILABLE_DETAIL_KEY_MAP: Readonly<Record<keyof WalletStorageUnavailableDetails, true>> = {
+  kind: true,
+  phase: true,
+  site: true,
+  generationMismatchKind: true,
+  storageOwner: true,
+  storageOperation: true
+};
+
+const ALLOWED_UNAVAILABLE_DETAIL_KEYS = new Set<string | symbol>(Object.keys(UNAVAILABLE_DETAIL_KEY_MAP));
 
 const limiter = createDiagnosticRateLimiter();
 
@@ -94,7 +96,7 @@ export function reportWalletStorageUnavailable(
             }
           }
         } catch {
-          // Hostile descriptors or Proxy traps must not drop the rest of the storage diagnostic.
+          // Hostile descriptors or Proxy traps on generationMismatchKind must not drop the rest of the storage diagnostic.
         }
       }
     }
