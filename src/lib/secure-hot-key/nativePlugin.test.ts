@@ -411,11 +411,24 @@ describe('secure-hot-key nativePlugin (failure marking, through the facade)', ()
       data: {
         hotKeyWrapFormat: 'raw-canary',
         hotKeyOpStage: 'cipher_final',
-        hotKeyHardwareClass: 'keystore_exception'
+        hotKeyHardwareClass: 'keystore_exception',
+        hotKeyKeystoreTransient: 'true'
       }
     });
     mockSignWithHotKey.mockRejectedValueOnce(invalidData);
     await expect(nativePlugin.signHotDigest('v2:tag:payload', '0x00')).rejects.toBe(invalidData);
     expect(snapshotHotKeyHardware(invalidData)).toBeUndefined();
+
+    const missingTransient = Object.assign(new Error('hw'), {
+      code: 'HARDWARE_UNAVAILABLE',
+      data: {
+        hotKeyWrapFormat: 'aes_v2',
+        hotKeyOpStage: 'cipher_final',
+        hotKeyHardwareClass: 'keystore_exception'
+      }
+    });
+    mockSignWithHotKey.mockRejectedValueOnce(missingTransient);
+    await expect(nativePlugin.signHotDigest('v2:tag:payload', '0x00')).rejects.toBe(missingTransient);
+    expect(snapshotHotKeyHardware(missingTransient)).toBeUndefined();
   });
 });

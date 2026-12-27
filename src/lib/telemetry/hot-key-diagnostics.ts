@@ -28,29 +28,16 @@ export interface HotKeyHardwareDiagnostics {
   hotKeyWrapFormat: HotKeyWrapFormat;
   hotKeyOpStage: HotKeyOpStage;
   hotKeyHardwareClass: HotKeyHardwareClass;
-  hotKeyKeystoreTransient?: HotKeyKeystoreTransient;
+  hotKeyKeystoreTransient: HotKeyKeystoreTransient;
 }
 
-export const validateHotKeyHardwareDiagnostics = (value: unknown): HotKeyHardwareDiagnostics | undefined => {
-  try {
-    if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined;
-    if (Object.prototype.hasOwnProperty.call(value, 'hotKeyKeystoreTransient')) {
-      return closedDiagnosticPair<HotKeyHardwareDiagnostics>(value, {
-        hotKeyWrapFormat: HOT_KEY_WRAP_FORMATS,
-        hotKeyOpStage: HOT_KEY_OP_STAGES,
-        hotKeyHardwareClass: HOT_KEY_HARDWARE_CLASSES,
-        hotKeyKeystoreTransient: HOT_KEY_KEYSTORE_TRANSIENTS
-      });
-    }
-    return closedDiagnosticPair<HotKeyHardwareDiagnostics>(value, {
-      hotKeyWrapFormat: HOT_KEY_WRAP_FORMATS,
-      hotKeyOpStage: HOT_KEY_OP_STAGES,
-      hotKeyHardwareClass: HOT_KEY_HARDWARE_CLASSES
-    });
-  } catch {
-    return undefined;
-  }
-};
+export const validateHotKeyHardwareDiagnostics = (value: unknown): HotKeyHardwareDiagnostics | undefined =>
+  closedDiagnosticPair<HotKeyHardwareDiagnostics>(value, {
+    hotKeyWrapFormat: HOT_KEY_WRAP_FORMATS,
+    hotKeyOpStage: HOT_KEY_OP_STAGES,
+    hotKeyHardwareClass: HOT_KEY_HARDWARE_CLASSES,
+    hotKeyKeystoreTransient: HOT_KEY_KEYSTORE_TRANSIENTS
+  });
 
 /**
  * Extracts only allowlisted closed-enum fields from a native Capacitor
@@ -61,16 +48,12 @@ export function extractHotKeyHardwareDiagnostics(error: unknown): HotKeyHardware
     if (safeOwnDiagnosticData(error, 'code') !== 'HARDWARE_UNAVAILABLE') return undefined;
     const data = safeOwnDiagnosticData(error, 'data');
     if (typeof data !== 'object' || data === null || Array.isArray(data)) return undefined;
-    const picked: Record<string, unknown> = {
+    return validateHotKeyHardwareDiagnostics({
       hotKeyWrapFormat: ownDiagnosticData(data, 'hotKeyWrapFormat'),
       hotKeyOpStage: ownDiagnosticData(data, 'hotKeyOpStage'),
-      hotKeyHardwareClass: ownDiagnosticData(data, 'hotKeyHardwareClass')
-    };
-    if (Object.prototype.hasOwnProperty.call(data, 'hotKeyKeystoreTransient')) {
-      const transient = ownDiagnosticData(data, 'hotKeyKeystoreTransient');
-      if (transient !== undefined) picked.hotKeyKeystoreTransient = transient;
-    }
-    return validateHotKeyHardwareDiagnostics(picked);
+      hotKeyHardwareClass: ownDiagnosticData(data, 'hotKeyHardwareClass'),
+      hotKeyKeystoreTransient: ownDiagnosticData(data, 'hotKeyKeystoreTransient')
+    });
   } catch {
     return undefined;
   }

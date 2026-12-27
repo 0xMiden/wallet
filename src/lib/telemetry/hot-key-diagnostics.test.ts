@@ -10,12 +10,12 @@ import {
 } from './hot-key-diagnostics';
 
 describe('hot-key-diagnostics', () => {
-  it('validates all closed-enum combinations with and without hotKeyKeystoreTransient', () => {
+  it('validates all closed-enum combinations and rejects missing hotKeyKeystoreTransient', () => {
     for (const hotKeyWrapFormat of HOT_KEY_WRAP_FORMATS) {
       for (const hotKeyOpStage of HOT_KEY_OP_STAGES) {
         for (const hotKeyHardwareClass of HOT_KEY_HARDWARE_CLASSES) {
           const base = { hotKeyWrapFormat, hotKeyOpStage, hotKeyHardwareClass };
-          expect(validateHotKeyHardwareDiagnostics(base)).toEqual(base);
+          expect(validateHotKeyHardwareDiagnostics(base)).toBeUndefined();
           for (const hotKeyKeystoreTransient of HOT_KEY_KEYSTORE_TRANSIENTS) {
             const full = { ...base, hotKeyKeystoreTransient };
             expect(validateHotKeyHardwareDiagnostics(full)).toEqual(full);
@@ -33,6 +33,7 @@ describe('hot-key-diagnostics', () => {
         hotKeyWrapFormat: 'aes_v2',
         hotKeyOpStage: 'cipher_final',
         hotKeyHardwareClass: 'keystore_exception',
+        hotKeyKeystoreTransient: 'true',
         extra: 'alias'
       })
     ).toBeUndefined();
@@ -55,7 +56,8 @@ describe('hot-key-diagnostics', () => {
 
     const getterObject = {
       hotKeyWrapFormat: 'aes_v2',
-      hotKeyOpStage: 'cipher_final'
+      hotKeyOpStage: 'cipher_final',
+      hotKeyKeystoreTransient: 'true'
     };
     Object.defineProperty(getterObject, 'hotKeyHardwareClass', {
       enumerable: true,
@@ -65,7 +67,8 @@ describe('hot-key-diagnostics', () => {
 
     const inherited = Object.assign(Object.create({ hotKeyWrapFormat: 'aes_v2' }), {
       hotKeyOpStage: 'cipher_final',
-      hotKeyHardwareClass: 'keystore_exception'
+      hotKeyHardwareClass: 'keystore_exception',
+      hotKeyKeystoreTransient: 'true'
     });
     expect(validateHotKeyHardwareDiagnostics(inherited)).toBeUndefined();
   });
@@ -89,7 +92,7 @@ describe('hot-key-diagnostics', () => {
       hotKeyKeystoreTransient: 'true'
     });
 
-    const withoutOptional = Object.assign(new Error('Secure hardware unavailable'), {
+    const missingTransient = Object.assign(new Error('Secure hardware unavailable'), {
       code: 'HARDWARE_UNAVAILABLE',
       data: {
         hotKeyWrapFormat: 'legacy_rsa',
@@ -98,18 +101,15 @@ describe('hot-key-diagnostics', () => {
         hotKeyKeystoreTransient: undefined
       }
     });
-    expect(extractHotKeyHardwareDiagnostics(withoutOptional)).toEqual({
-      hotKeyWrapFormat: 'legacy_rsa',
-      hotKeyOpStage: 'get_key',
-      hotKeyHardwareClass: 'provider_exception'
-    });
+    expect(extractHotKeyHardwareDiagnostics(missingTransient)).toBeUndefined();
 
     const wrongCode = Object.assign(new Error('cancelled'), {
       code: 'USER_CANCELLED',
       data: {
         hotKeyWrapFormat: 'aes_v2',
         hotKeyOpStage: 'cipher_final',
-        hotKeyHardwareClass: 'keystore_exception'
+        hotKeyHardwareClass: 'keystore_exception',
+        hotKeyKeystoreTransient: 'true'
       }
     });
     expect(extractHotKeyHardwareDiagnostics(wrongCode)).toBeUndefined();
@@ -131,7 +131,8 @@ describe('hot-key-diagnostics', () => {
       get: () => ({
         hotKeyWrapFormat: 'aes_v2',
         hotKeyOpStage: 'cipher_final',
-        hotKeyHardwareClass: 'keystore_exception'
+        hotKeyHardwareClass: 'keystore_exception',
+        hotKeyKeystoreTransient: 'true'
       })
     });
     expect(extractHotKeyHardwareDiagnostics(getterData)).toBeUndefined();
