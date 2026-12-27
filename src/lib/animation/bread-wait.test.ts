@@ -1,7 +1,12 @@
 import { breadWaitTimeline, playBreadWait } from './bread-wait';
 import { durations } from './durations';
 
+const EXPECTED_LAYERS = ['body', 'shadow', 'eyes', 'steam-1', 'steam-2', 'steam-3'] as const;
 const layers: [string, Keyframe[]][] = Object.entries(breadWaitTimeline);
+
+it('defines all expected bread wait layers', () => {
+  expect(layers.map(([layer]) => layer)).toEqual(EXPECTED_LAYERS);
+});
 
 it.each(layers)('%s moves only what the compositor can move, and ends where it starts', (_layer, keyframes) => {
   const animated = new Set(keyframes.flatMap(frame => Object.keys(frame)));
@@ -45,15 +50,15 @@ it('plays every layer it finds in an endless loop, and cancels them all', () => 
   });
   try {
     const stop = playBreadWait(root);
-    expect(animate).toHaveBeenCalledTimes(layers.length);
+    expect(animate).toHaveBeenCalledTimes(EXPECTED_LAYERS.length);
     expect(animate).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({ duration: durations.breadWait * 1000, iterations: Infinity })
     );
-    expect(animations.map(animation => animation.startTime)).toEqual(layers.map(() => 1234));
+    expect(animations.map(animation => animation.startTime)).toEqual(EXPECTED_LAYERS.map(() => 1234));
     expect(cancel).not.toHaveBeenCalled();
     stop();
-    expect(cancel).toHaveBeenCalledTimes(layers.length);
+    expect(cancel).toHaveBeenCalledTimes(EXPECTED_LAYERS.length);
   } finally {
     if (timelineDescriptor) {
       Object.defineProperty(document, 'timeline', timelineDescriptor);
