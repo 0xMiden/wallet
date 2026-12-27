@@ -38,6 +38,20 @@ export interface ClaimNotesState {
 }
 
 const EMPTY_IDS: ReadonlySet<string> = new Set<string>();
+const EMPTY_TX_IDS: ReadonlyMap<string, string> = new Map();
+const EMPTY_NOTE_IDS = new Set<string>();
+type ClaimCheckState = {
+  accountId: string;
+  retriableTxIds: ReadonlyMap<string, string>;
+  invalidNoteIds: Set<string>;
+  checkingNoteIds: Set<string>;
+};
+const emptyCheckState = (accountId: string): ClaimCheckState => ({
+  accountId,
+  retriableTxIds: EMPTY_TX_IDS,
+  invalidNoteIds: EMPTY_NOTE_IDS,
+  checkingNoteIds: EMPTY_NOTE_IDS
+});
 /** The last published invalid set per account, read by the tab's unread mark. */
 const publishedInvalid = new Map<string, ReadonlySet<string>>();
 /** Each account's newest check, so an older run that resolves late cannot overwrite it. */
@@ -93,10 +107,12 @@ export function useClaimNotes(sharedRead?: ScopedClaimableNotesRead): ClaimNotes
     [claimableNotes]
   );
 
-  const [retriableTxIds, setRetriableTxIds] = useState<ReadonlyMap<string, string>>(new Map());
+  const [checkState, setCheckState] = useState<ClaimCheckState>(() => emptyCheckState(address));
+  const activeCheckState = checkState.accountId === address ? checkState : undefined;
+  const retriableTxIds = activeCheckState?.retriableTxIds ?? EMPTY_TX_IDS;
   const retriableNoteIds = useMemo(() => new Set(retriableTxIds.keys()), [retriableTxIds]);
-  const [invalidNoteIds, setInvalidNoteIds] = useState<Set<string>>(new Set());
-  const [checkingNoteIds, setCheckingNoteIds] = useState<Set<string>>(new Set());
+  const invalidNoteIds = activeCheckState?.invalidNoteIds ?? EMPTY_NOTE_IDS;
+  const checkingNoteIds = activeCheckState?.checkingNoteIds ?? EMPTY_NOTE_IDS;
 
   // Poll for stuck transactions and verify their state from the node.
   // On extension, skip — the SW handles stuck transaction cleanup via generateTransactionsLoop.
@@ -126,6 +142,8 @@ export function useClaimNotes(sharedRead?: ScopedClaimableNotesRead): ClaimNotes
   safeClaimableNotesRef.current = safeClaimableNotes;
   const addressRef = useRef(address);
   addressRef.current = address;
+  const latestInstanceRunRef = useRef(0);
+  const lastCheckedAccountRef = useRef(address);
 
   // Check for failed/unavailable notes from both local IndexedDB (retriable —
   // a failed consume that a retry can recover) and node/client state (terminal
@@ -142,17 +160,26 @@ export function useClaimNotes(sharedRead?: ScopedClaimableNotesRead): ClaimNotes
     // to the account whose notes it checked.
     const accountId = addressRef.current;
     const run = ++runCounter;
+    const instanceRun = ++latestInstanceRunRef.current;
     latestRun.set(accountId, run);
+    const accountChanged = lastCheckedAccountRef.current !== accountId;
+    if (accountChanged) lastCheckedAccountRef.current = accountId;
+    if (accountChanged || notes.length === 0) {
+      setCheckState(emptyCheckState(accountId));
+    }
     if (notes.length === 0) {
       // Nothing claimable: drop any stale flags so old badges don't linger.
-      setRetriableTxIds(new Map());
-      setInvalidNoteIds(new Set());
       publishInvalid(accountId, run, EMPTY_IDS);
       return;
     }
 
     const claimableNoteIds = new Set(notes.map(n => n.id));
-    if (showSpinner) setCheckingNoteIds(new Set(claimableNoteIds));
+    if (showSpinner) {
+      setCheckState(prev => ({
+        ...(prev.accountId === accountId ? prev : emptyCheckState(accountId)),
+        checkingNoteIds: new Set(claimableNoteIds)
+      }));
+    }
 
     const retriableIds = new Map<string, string>();
     const invalidIds = new Set<string>();
@@ -222,13 +249,26 @@ export function useClaimNotes(sharedRead?: ScopedClaimableNotesRead): ClaimNotes
       // REPLACE (not union), scoped to the ids still claimable right now. A note
       // reported Invalid is terminal and takes precedence over a retriable flag.
       const scopedInvalidIds = new Set([...invalidIds].filter(id => claimableNoteIds.has(id)));
-      setInvalidNoteIds(scopedInvalidIds);
+      // addressRef guards render-to-effect switches; instanceRun avoids cross-mount starvation.
+      if (addressRef.current === accountId && latestInstanceRunRef.current === instanceRun) {
+        setCheckState(prev => ({
+          accountId,
+          retriableTxIds: new Map([...retriableIds].filter(([id]) => claimableNoteIds.has(id) && !invalidIds.has(id))),
+          invalidNoteIds: scopedInvalidIds,
+          checkingNoteIds: prev.accountId === accountId ? prev.checkingNoteIds : EMPTY_NOTE_IDS
+        }));
+      }
       publishInvalid(accountId, run, scopedInvalidIds);
-      setRetriableTxIds(new Map([...retriableIds].filter(([id]) => claimableNoteIds.has(id) && !invalidIds.has(id))));
     } catch (err) {
       console.warn('[useClaimNotes] Error checking failed notes:', err);
     } finally {
-      if (showSpinner) setCheckingNoteIds(new Set());
+      if (showSpinner || latestInstanceRunRef.current === instanceRun) {
+        setCheckState(prev =>
+          prev.accountId !== accountId || prev.checkingNoteIds.size === 0
+            ? prev
+            : { ...prev, checkingNoteIds: EMPTY_NOTE_IDS }
+        );
+      }
     }
   }, []);
 
