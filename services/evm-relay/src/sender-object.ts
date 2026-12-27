@@ -27,7 +27,7 @@ import type { GasMode } from './config';
 import { durableSettings, SettingsStore, type RpcWrite, type RpcWriteResult, type SettingsRecord } from './gas-mode';
 import type { Hex } from './parse';
 import { SenderEndpoints } from './rpc-settings';
-import { relayerAddress } from './secrets';
+import { relayerAddress, relayerKey } from './secrets';
 import {
   ChainPausedError,
   RelaySender,
@@ -44,8 +44,6 @@ import {
 } from './sender';
 import type { Env } from './types';
 
-const PRIVATE_KEY = /^0x[0-9a-fA-F]{64}$/;
-
 export class RelaySenderObject extends DurableObject<Env> {
   private readonly sql: SqlDatabase;
   /** Built at the first call that needs it. */
@@ -55,7 +53,7 @@ export class RelaySenderObject extends DurableObject<Env> {
   /** Built at the first alert call: only the settings instance gets one. */
   private alertsInstance: AlertStore | null = null;
   /** The signer of the last key read. A new key value builds a new signer. */
-  private signer: { key: string; account: PrivateKeyAccount } | null = null;
+  private signer: { key: Hex; account: PrivateKeyAccount } | null = null;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -216,9 +214,9 @@ export class RelaySenderObject extends DurableObject<Env> {
   }
 
   private sign(transaction: RelayTransaction): Promise<Hex> {
-    const key = this.env.RELAYER_PRIVATE_KEY;
-    if (typeof key !== 'string' || !PRIVATE_KEY.test(key)) throw new Error('RELAYER_PRIVATE_KEY is not valid.');
-    if (this.signer?.key !== key) this.signer = { key, account: privateKeyToAccount(`0x${key.slice(2)}`) };
+    const key = relayerKey(this.env);
+    if (key === null) throw new Error('RELAYER_PRIVATE_KEY is not valid.');
+    if (this.signer?.key !== key) this.signer = { key, account: privateKeyToAccount(key) };
     return this.signer.account.signTransaction(transaction);
   }
 }

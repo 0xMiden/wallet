@@ -68,7 +68,7 @@ export interface Env {
   DEPLOYMENT_REVISION?: string;
   GAS_MODE?: string;
   RELAY_CONFIG?: string;
-  /** Secret: the key of the relayer account, `0x` and 64 hex characters. */
+  /** Secret: the key of the relayer account, 64 hex characters with or without `0x`. Read it with `relayerKey`. */
   RELAYER_PRIVATE_KEY?: string;
   /**
    * The operator dashboard (`/admin`). It is on only when the variables of one sign-in provider are set
