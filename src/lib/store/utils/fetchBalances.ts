@@ -8,7 +8,7 @@ import { fetchFromStorage, putToStorage } from 'lib/miden/front';
 import { TokenBalanceData } from 'lib/miden/front/balance';
 import { isSyncFused, noteProbeFailure, noteSyncSuccess, syncFuseUntilMs } from 'lib/miden/front/sync-fuse';
 import { getGuardianCommitmentFromAccount } from 'lib/miden/guardian/account';
-import { AssetMetadata, DEFAULT_TOKEN_METADATA, fetchTokenMetadata } from 'lib/miden/metadata';
+import { AssetMetadata, DEFAULT_TOKEN_METADATA, fetchChainTokenMetadata } from 'lib/miden/metadata';
 import { getNativeDisplayMetadataSync } from 'lib/miden/metadata/native';
 import {
   applyOverrideFor,
@@ -73,10 +73,11 @@ export interface FetchBalancesOptions {
 export const fetchingAddresses = new Set<string>();
 
 /**
- * The most time a read takes after it releases the WASM lock. It is longer than the network waits in that part,
- * which have their own limits: the native faucet discovery (two attempts of 15 s) and the metadata lookups (15 s).
+ * The most time a read takes after it releases the WASM lock. It exceeds the sequential inner deadlines in that part:
+ * schema check (10 s) + native-asset hydration (10 s) + native faucet discovery (two attempts of 15 s) +
+ * native-asset write (10 s) + metadata lookups (15 s) + batched metadata write (10 s) = 85 s, plus 5 s margin.
  */
-export const BALANCE_ROWS_TIMEOUT_MS = 60_000;
+export const BALANCE_ROWS_TIMEOUT_MS = 90_000;
 
 /** Plain diagnostics only: observing a skipped E2E read must not take the lock or grant a fused probe. */
 export function balanceReadStateForTest(address: string) {
@@ -387,7 +388,7 @@ async function buildBalanceRows(
         // the RPC or the WASM client is unavailable, and it RETURNS the
         // placeholder when the faucet was reached but could not be read. The
         // second is the one that hid here — it lands on the success path, so it
-        // was persisted despite `fetchTokenMetadata` deliberately not caching
+        // was persisted despite `fetchChainTokenMetadata` deliberately not caching
         // it "so a later fetch can retry".
         //
         // Either way the placeholder is used for THIS refresh only: it goes to
@@ -395,10 +396,11 @@ async function buildBalanceRows(
         // `fetchedMetadatas`, which is what gets persisted and published.
         try {
           // Bounded to one attempt: this read holds the address's in-flight entry, and a node that
-          // accepts the lookup and never answers would otherwise hold it for the session. A slow
-          // answer still lands in the metadata cache for the next read.
+          // accepts the lookup and never answers would otherwise hold it for the session.
+          // Pass `() => false` so `fetchChainTokenMetadata` skips side-effect persistence inside the RPC wait;
+          // `buildBalanceRows` persists all newly resolved records once in a single batch below.
           const tokenMetadata = await withRpcTimeout(
-            () => fetchTokenMetadata(assetId, isCurrent),
+            () => fetchChainTokenMetadata(assetId, () => false),
             'balance-token-metadata',
             {
               retries: 0
@@ -443,11 +445,21 @@ async function buildBalanceRows(
   }
 
   // Update metadata stores with newly fetched metadata (outside the lock)
+  const toPersist: Record<string, AssetMetadata> = {};
   for (const [id, metadata] of Object.entries(fetchedMetadatas)) {
-    if (!isCurrent()) return null;
     localMetadatas[id] = metadata;
     // A record that came from the cache is already stored: only a record this read resolved needs a write.
-    if (metadata !== cachedMetadatas[id]) await setTokensBaseMetadata({ [id]: metadata }, isCurrent);
+    if (metadata !== cachedMetadatas[id]) toPersist[id] = metadata;
+  }
+  if (Object.keys(toPersist).length > 0) {
+    if (!isCurrent()) return null;
+    try {
+      await setTokensBaseMetadata(toPersist, isCurrent);
+    } catch (error) {
+      console.warn('Failed to persist token metadata', error);
+    }
+  }
+  for (const [id, metadata] of Object.entries(fetchedMetadatas)) {
     if (!isCurrent()) return null;
     setAssetsMetadata?.({ [id]: metadata });
   }
