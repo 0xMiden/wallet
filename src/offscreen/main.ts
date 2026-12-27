@@ -120,7 +120,7 @@ import {
 } from 'lib/miden/sdk/miden-client-interface';
 import { classifyPreflightSyncError } from 'lib/miden/sdk/preflight-sync-error';
 import { reducePswapLineage } from 'lib/miden/sdk/pswap-lineage';
-import { isPswapReadUnsettledError, readChainTip } from 'lib/miden/sdk/pswap-order-note';
+import { getUnsettledChainTipReadCount, isPswapReadUnsettledError, readChainTip } from 'lib/miden/sdk/pswap-order-note';
 import {
   extractLanded,
   extractSdkErrorCode,
@@ -1581,6 +1581,7 @@ const DISPATCH: Record<string, DispatchFn> = {
           expirationBlockOf: proven => proven.evidence.expirationBlock,
           readTip: readChainTip,
           isUnsettledTipRead: isPswapReadUnsettledError,
+          getUnsettledTipReads: getUnsettledChainTipReadCount,
           assertLive: () => assertWasmHoldCurrent(hold, 'in the guardian pipeline after reading the chain tip'),
           budgetMs: OFFSCREEN_PROOF_BUDGET_MS,
           submitGate: {

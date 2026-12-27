@@ -7,6 +7,7 @@ import {
   KERNEL_PROGRAM_EVENTS,
   KERNEL_PROGRAM_OFFSCREEN_METHODS,
   KERNEL_PROGRAM_SUBCAUSES,
+  KERNEL_PROGRAM_UNKNOWN_REASONS,
   snapshotKernelProgram,
   validateKernelProgramDiagnostics
 } from './kernel-program-diagnostics';
@@ -74,6 +75,54 @@ describe('kernel-program-diagnostics', () => {
       kernelProgramEvent: 'none'
     });
     expect(validateKernelProgramDiagnostics(inherited)).toBeUndefined();
+
+    for (const reason of KERNEL_PROGRAM_UNKNOWN_REASONS) {
+      expect(
+        validateKernelProgramDiagnostics({
+          kernelProgramSubcause: 'unknown',
+          kernelProgramEvent: 'none',
+          kernelProgramUnknownReason: reason
+        })
+      ).toEqual({
+        kernelProgramSubcause: 'unknown',
+        kernelProgramEvent: 'none',
+        kernelProgramUnknownReason: reason
+      });
+    }
+    expect(
+      validateKernelProgramDiagnostics({
+        kernelProgramSubcause: 'divide_by_zero',
+        kernelProgramEvent: 'none',
+        kernelProgramUnknownReason: 'unmatched_text'
+      })
+    ).toBeUndefined();
+    expect(
+      validateKernelProgramDiagnostics({
+        kernelProgramSubcause: 'unknown',
+        kernelProgramEvent: 'signer_request',
+        kernelProgramUnknownReason: 'unmatched_text'
+      })
+    ).toBeUndefined();
+    expect(
+      validateKernelProgramDiagnostics({
+        kernelProgramSubcause: 'unknown',
+        kernelProgramEvent: 'none',
+        kernelProgramUnknownReason: undefined
+      })
+    ).toBeUndefined();
+    expect(
+      validateKernelProgramDiagnostics({
+        kernelProgramSubcause: 'unknown',
+        kernelProgramEvent: 'none',
+        kernelProgramUnknownReason: 'bogus'
+      })
+    ).toBeUndefined();
+    const unknownGetter = { kernelProgramSubcause: 'unknown', kernelProgramEvent: 'none' };
+    Object.defineProperty(unknownGetter, 'kernelProgramUnknownReason', {
+      enumerable: true,
+      get: () => 'unmatched_text'
+    });
+    expect(validateKernelProgramDiagnostics(unknownGetter)).toBeUndefined();
   });
 
   it('recognizes only the real transaction-execution offscreen methods and stores root-only values', () => {
