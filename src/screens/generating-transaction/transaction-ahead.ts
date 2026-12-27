@@ -1,6 +1,6 @@
 import { type ITransaction, type ITransactionStage, ITransactionStatus } from 'lib/miden/db/types';
 import { sameWalletAccountId } from 'lib/miden/sdk/helpers';
-import { compareQueuedOrder } from 'lib/miden/transaction/queue-admission-diagnostics';
+import { compareQueuedOrder, isQueuedRowEligible } from 'lib/miden/transaction/queue-admission-diagnostics';
 
 /**
  * How long, in seconds, a completed transaction still counts as the one the Guardian is settling. The wallet completes
@@ -90,21 +90,19 @@ export const transactionWaitOf = (
     if (running) return { ahead: running };
     // A row that backs off or waits for a recovery phrase does not hold this one up: the queue goes past it.
     const [next] = sameAccount
-      .filter(
-        other =>
-          other.status === ITransactionStatus.Queued &&
-          !other.awaitingRecoverySeed &&
-          (other.nextEligibleAt ?? 0) <= nowSec &&
-          compareQueuedOrder(other, row) < 0
-      )
+      .filter(other => isQueuedRowEligible(other, nowSec) && compareQueuedOrder(other, row) < 0)
       .sort(compareQueuedOrder);
     if (next) return { ahead: next };
   }
 
+  // Waiting for Guardian history to record a claim consumed on another device is not a local settled delta conflict.
+  if (row.backpressureReason === 'claim_history_pending') return {};
+
   const refused = wasRefusedAsBusy(row);
   // Requeued for another reason (an outage, a rate limit): the row does not wait for a transaction.
   if (!refused && row.lastDeferral !== undefined) return undefined;
-  const settlingSince = row.initiatedAt - (refused ? REFUSED_SETTLING_WINDOW_SEC : SETTLING_WINDOW_SEC);
+  const maxAge = refused ? REFUSED_SETTLING_WINDOW_SEC : SETTLING_WINDOW_SEC;
+  const settlingSince = Math.max(row.initiatedAt - maxAge, nowSec - maxAge);
   // `processingStartedAt` is set only on a row the pipeline ran, so a receipt that was written complete is left out.
   const [settling] = sameAccount
     .filter(

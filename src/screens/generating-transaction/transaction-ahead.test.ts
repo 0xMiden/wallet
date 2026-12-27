@@ -135,6 +135,27 @@ describe('transactionWaitOf', () => {
   it('does not blame a settled transaction for a requeue with another cause', () => {
     expect(transactionWaitOf(row({ lastDeferral: 'guardian_rate_limited' }), [settled(NOW)], NOW)).toBeUndefined();
   });
+
+  it('does not blame a local settled transaction during claim_history_pending', () => {
+    const pendingHistory = row({
+      type: 'consume',
+      guardianBusy: true,
+      lastDeferral: 'guardian_backpressure',
+      backpressureReason: 'claim_history_pending'
+    });
+    expect(transactionWaitOf(pendingHistory, [settled(NOW - 5)], NOW)).toEqual({});
+  });
+
+  it('does not blame a settled transaction that is older than the window from nowSec', () => {
+    const delayed = row({ initiatedAt: NOW - 500 });
+    expect(transactionWaitOf(delayed, [settled(NOW - 500)], NOW)).toBeUndefined();
+    const refusedDelayed = row({
+      initiatedAt: NOW - 500,
+      guardianBusy: true,
+      lastDeferral: 'guardian_backpressure'
+    });
+    expect(transactionWaitOf(refusedDelayed, [settled(NOW - REFUSED_SETTLING_WINDOW_SEC - 1)], NOW)).toEqual({});
+  });
 });
 
 it('blames a claim only for a claim, and nothing it cannot name', () => {
