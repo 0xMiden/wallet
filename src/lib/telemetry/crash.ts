@@ -242,6 +242,9 @@ function restoreDiagnostics(event: Record<string, unknown>, reportable: Error, d
       ? {}
       : { storage_failure_phase: diagnostics.storageFailurePhase }),
     ...(diagnostics.storageFailureSite === undefined ? {} : { storage_failure_site: diagnostics.storageFailureSite }),
+    ...(diagnostics.storageGenerationMismatchKind === undefined
+      ? {}
+      : { storage_generation_mismatch_kind: diagnostics.storageGenerationMismatchKind }),
     ...(diagnostics.storageRecoveryStage === undefined
       ? {}
       : { storage_recovery_stage: diagnostics.storageRecoveryStage }),

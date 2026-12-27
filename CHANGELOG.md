@@ -3,6 +3,7 @@
 ## 1.19.9 (TBD)
 
 - [FIX][mobile] Home no longer keeps an old balance until the app restarts when a native storage reply is lost during a balance refresh: the refresh and each token metadata write now have a time limit, and a refresh writes only new token metadata (#2518).
+- [FIX][all] Attach closed-enum `storageFailureSite` and `storageGenerationMismatchKind` diagnostics on `generation_mismatch` storage-unavailable reports and `perpsOrderSubmitOrigin` and `perpsOrderErrorCode` diagnostics on `perpsOrderSubmitFailed` inline warnings without sending generation identifiers, order details, addresses, or raw error text.
 - [FIX][extension] Fail only a queued non-critical offscreen operation that reaches its dispatch deadline while a started `syncState` is running, instead of closing the offscreen document and aborting the active sync.
 
 - [FIX][all] Attach a closed-enum `proposalCreateNoteVerifyReason` diagnostic on `consume_note_not_verified` proposal-creation failures without sending note IDs, URLs, or raw error text.
