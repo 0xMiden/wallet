@@ -90,6 +90,7 @@ import {
   WALLET_STORAGE_FAILURE_PHASES,
   WALLET_STORAGE_FAILURE_REASONS,
   WALLET_STORAGE_FAILURE_SITES,
+  WALLET_STORAGE_GENERATION_MISMATCH_KINDS,
   WALLET_STORAGE_RECOVERY_CAUSES,
   WALLET_STORAGE_RECOVERY_STAGES
 } from './storage-recovery-contract';
@@ -122,7 +123,9 @@ import {
   INVALID_AMOUNT_PRODUCERS,
   BACKUP_EXPORT_FAILURE_STAGES,
   BACKUP_NETWORK_FAILURE_STAGES,
-  GUARDIAN_OUTAGE_REASONS
+  GUARDIAN_OUTAGE_REASONS,
+  PERPS_ORDER_ERROR_CODES,
+  PERPS_ORDER_SUBMIT_ORIGINS
 } from './ui-producer-diagnostics';
 import { USER_ERROR_IDS, USER_ERROR_SURFACES } from './user-visible-error';
 import {
@@ -304,7 +307,9 @@ it.each([
   ['invalidAmountProducer', INVALID_AMOUNT_PRODUCERS],
   ['backupExportFailureStage', BACKUP_EXPORT_FAILURE_STAGES],
   ['backupNetworkFailureStage', BACKUP_NETWORK_FAILURE_STAGES],
-  ['guardianOutageReason', GUARDIAN_OUTAGE_REASONS]
+  ['guardianOutageReason', GUARDIAN_OUTAGE_REASONS],
+  ['perpsOrderSubmitOrigin', PERPS_ORDER_SUBMIT_ORIGINS],
+  ['perpsOrderErrorCode', PERPS_ORDER_ERROR_CODES]
 ] as const)('documents the exact closed UI producer values for %s', (field, values) => {
   expect(new Set(listedAfter(crashReportPolicy(), field))).toEqual(new Set(values));
 });
@@ -331,6 +336,7 @@ it.each<[string, readonly string[]]>([
   ['storageFailureKind', WALLET_STORAGE_FAILURE_KINDS],
   ['storageFailurePhase', WALLET_STORAGE_FAILURE_PHASES],
   ['storageFailureSite', WALLET_STORAGE_FAILURE_SITES],
+  ['storageGenerationMismatchKind', WALLET_STORAGE_GENERATION_MISMATCH_KINDS],
   ['storageRecoveryStage', WALLET_STORAGE_RECOVERY_STAGES],
   ['storageRecoveryHasJournal', ['true', 'false']],
   ['storageRecoveryCause', WALLET_STORAGE_RECOVERY_CAUSES]
@@ -364,9 +370,12 @@ it('sends the closed submit report under names and values the default scrub leav
     'storageFailureKind',
     'storageFailurePhase',
     'storageFailureSite',
+    'storageGenerationMismatchKind',
     'storageRecoveryStage',
     'storageRecoveryHasJournal',
     'storageRecoveryCause',
+    'perpsOrderSubmitOrigin',
+    'perpsOrderErrorCode',
     ...QUEUE_HIDDEN_BUCKETS,
     ...PROOF_WINDOW_BUCKETS,
     ...SUBMIT_HIDDEN_ANSWERS,
@@ -389,8 +398,11 @@ it('sends the closed submit report under names and values the default scrub leav
     ...WALLET_STORAGE_FAILURE_KINDS,
     ...WALLET_STORAGE_FAILURE_PHASES,
     ...WALLET_STORAGE_FAILURE_SITES,
+    ...WALLET_STORAGE_GENERATION_MISMATCH_KINDS,
     ...WALLET_STORAGE_RECOVERY_STAGES,
-    ...WALLET_STORAGE_RECOVERY_CAUSES
+    ...WALLET_STORAGE_RECOVERY_CAUSES,
+    ...PERPS_ORDER_SUBMIT_ORIGINS,
+    ...PERPS_ORDER_ERROR_CODES
   ];
   expect(sent.filter(text => sensitive.test(text))).toEqual([]);
 });

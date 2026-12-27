@@ -3,6 +3,7 @@
 ## 1.19.9 (TBD)
 
 - [FIX][all] Show a Guardian transaction that waits behind another one (an incoming claim, a send, a swap) as waiting from the start, with a bread animation and a line that names what runs first, and stop its progress from ticking "Guardian approved" and then going back (#2509).
+- [FIX][all] Attach closed-enum `storageFailureSite` and `storageGenerationMismatchKind` diagnostics on `generation_mismatch` storage-unavailable reports and `perpsOrderSubmitOrigin` and `perpsOrderErrorCode` diagnostics on `perpsOrderSubmitFailed` inline warnings without sending generation identifiers, order details, addresses, or raw error text.
 - [FIX][extension] Fail only a queued non-critical offscreen operation that reaches its dispatch deadline while a started `syncState` is running, instead of closing the offscreen document and aborting the active sync.
 
 - [FIX][all] Attach a closed-enum `proposalCreateNoteVerifyReason` diagnostic on `consume_note_not_verified` proposal-creation failures without sending note IDs, URLs, or raw error text.
