@@ -2677,6 +2677,35 @@
     "message": "Derzeit haben Sie keine Transaktionen.",
     "englishSource": "You don't currently have any transactions."
   },
+  "activityEmptyPending": {
+    "message": "Nichts ausstehend",
+    "englishSource": "Nothing pending"
+  },
+  "activityEmptyTransfer": {
+    "message": "Noch keine Übertragungen",
+    "englishSource": "No transfers yet"
+  },
+  "activityEmptySwap": {
+    "message": "Noch keine Swaps",
+    "englishSource": "No swaps yet"
+  },
+  "activityEmptyEarn": {
+    "message": "Noch nichts in Earn",
+    "englishSource": "Nothing in Earn yet"
+  },
+  "activityEmptyOthers": {
+    "message": "Hier ist noch nichts",
+    "englishSource": "Nothing here yet"
+  },
+  "activityEmptySearch": {
+    "message": "Keine Treffer für „$query$“",
+    "englishSource": "Nothing matches \"$query$\"",
+    "placeholders": {
+      "query": {
+        "content": "$1"
+      }
+    }
+  },
   "remove": {
     "message": "Entfernen",
     "englishSource": "Remove"

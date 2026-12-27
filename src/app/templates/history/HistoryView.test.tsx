@@ -4,7 +4,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { format } from 'date-fns';
 
 import { PageActiveContext, TabActiveContext } from 'app/layouts/page-active';
-import { springs, tabBarSwap } from 'lib/animation';
+import { durations, easings, springs, tabBarSwap } from 'lib/animation';
 import { paymentTracking } from 'lib/one-click/testing/payment-tracking';
 import { resetActivityReadState } from 'lib/settings/activity-read';
 import { navigate } from 'lib/woozie';
@@ -113,7 +113,7 @@ jest.mock('components/ui', () => {
       };
       status?: string;
       timestamp?: string;
-      onClick?: () => void;
+      onClick?: (row: HTMLElement) => void;
       className?: string;
       leading?: React.ReactNode;
     }) => (
@@ -133,7 +133,7 @@ jest.mock('components/ui', () => {
         data-status={status}
         data-timestamp={timestamp}
         data-clickable={onClick ? 'yes' : 'no'}
-        onClick={onClick}
+        onClick={event => onClick?.(event.currentTarget)}
       >
         {leading}
         {icon}
@@ -959,11 +959,13 @@ describe('HistoryView full-history rows (buildRowProps branches)', () => {
   it('animates each date group position only, so a removed row cannot scale the group', () => {
     const { container } = renderFull();
 
-    const groups = container.querySelectorAll('[data-layout]');
-    expect(groups.length).toBeGreaterThan(0);
-    // Exact value on both sides: bare `layout` is `layout={true}` and stringifies
-    // to 'true', so a not-'position' check alone would prove nothing.
-    groups.forEach(group => expect(group).toHaveAttribute('data-layout', 'position'));
+    const layouts = Array.from(container.querySelectorAll('[data-layout]')).map(node =>
+      node.getAttribute('data-layout')
+    );
+    expect(layouts).toContain('position');
+    // Exact values: bare `layout` is `layout={true}` and stringifies to 'true', so a not-'position'
+    // check alone would prove nothing. A row's wrapper takes none: the row inside brings its own.
+    layouts.forEach(layout => expect(['position', 'undefined']).toContain(layout));
   });
 
   it('renders the Smart Withdraw row with its phase chip and positive amount', () => {
@@ -2259,6 +2261,8 @@ describe('HistoryView Miden Name rows', () => {
 // again (#1198): the date groups and pending cards that survive take their new places at once there,
 // and slide on the settle spring on any other change.
 describe('HistoryView - its tab shown again', () => {
+  /** An arriving row waits for the leaving ones to clear. */
+  const ROW_FADE = { duration: durations.fast, delay: durations.exit, ease: easings.easeOutCubic };
   const pending: PendingActivityItem = {
     note: {
       id: 'swap-note',
@@ -2298,7 +2302,7 @@ describe('HistoryView - its tab shown again', () => {
     </PageActiveContext.Provider>
   );
   const groupMoves = (container: HTMLElement) =>
-    Array.from(container.querySelectorAll('[data-layout]'))
+    Array.from(container.querySelectorAll('[data-layout="position"]'))
       .filter(node => !node.hasAttribute('data-pending-note-id'))
       .map(node => JSON.parse(node.getAttribute('data-transition') ?? 'null'));
 
@@ -2309,7 +2313,10 @@ describe('HistoryView - its tab shown again', () => {
 
     const groups = groupMoves(container);
     expect(groups.length).toBeGreaterThan(0);
-    groups.forEach(transition => expect(transition).toEqual({ ...springs.settle, layout: tabBarSwap }));
+    // The rows that came or went while it was hidden take their places without the fade either.
+    groups.forEach(transition =>
+      expect(transition).toEqual({ ...springs.settle, layout: tabBarSwap, opacity: tabBarSwap })
+    );
     expect(mockPendingWrapper.props?.transition).toEqual({ ...springs.settle, layout: tabBarSwap });
   });
 
@@ -2319,13 +2326,13 @@ describe('HistoryView - its tab shown again', () => {
     rerender(view(true));
     rerender(view(true));
     expect(groupMoves(container).length).toBeGreaterThan(0);
-    groupMoves(container).forEach(transition => expect(transition).toEqual(springs.settle));
+    groupMoves(container).forEach(transition => expect(transition).toEqual({ ...springs.settle, opacity: ROW_FADE }));
     expect(mockPendingWrapper.props?.transition).toEqual(springs.settle);
 
     rerender(view(true, false));
     rerender(view(true, true));
     expect(groupMoves(container).length).toBeGreaterThan(0);
-    groupMoves(container).forEach(transition => expect(transition).toEqual(springs.settle));
+    groupMoves(container).forEach(transition => expect(transition).toEqual({ ...springs.settle, opacity: ROW_FADE }));
     expect(mockPendingWrapper.props?.transition).toEqual(springs.settle);
   });
 

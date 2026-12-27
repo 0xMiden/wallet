@@ -2676,6 +2676,35 @@
     "message": "現在、取引は登録されていません。",
     "englishSource": "You don't currently have any transactions."
   },
+  "activityEmptyPending": {
+    "message": "保留中の取引はありません",
+    "englishSource": "Nothing pending"
+  },
+  "activityEmptyTransfer": {
+    "message": "まだ送受金はありません",
+    "englishSource": "No transfers yet"
+  },
+  "activityEmptySwap": {
+    "message": "まだスワップはありません",
+    "englishSource": "No swaps yet"
+  },
+  "activityEmptyEarn": {
+    "message": "まだ Earn の取引はありません",
+    "englishSource": "Nothing in Earn yet"
+  },
+  "activityEmptyOthers": {
+    "message": "まだ何もありません",
+    "englishSource": "Nothing here yet"
+  },
+  "activityEmptySearch": {
+    "message": "「$query$」に一致するものはありません",
+    "englishSource": "Nothing matches \"$query$\"",
+    "placeholders": {
+      "query": {
+        "content": "$1"
+      }
+    }
+  },
   "remove": {
     "message": "削除",
     "englishSource": "Remove"

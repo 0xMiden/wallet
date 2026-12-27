@@ -2676,6 +2676,35 @@
     "message": "Şu anda herhangi bir işleminiz bulunmamaktadır.",
     "englishSource": "You don't currently have any transactions."
   },
+  "activityEmptyPending": {
+    "message": "Bekleyen işlem yok",
+    "englishSource": "Nothing pending"
+  },
+  "activityEmptyTransfer": {
+    "message": "Henüz transfer yok",
+    "englishSource": "No transfers yet"
+  },
+  "activityEmptySwap": {
+    "message": "Henüz takas yok",
+    "englishSource": "No swaps yet"
+  },
+  "activityEmptyEarn": {
+    "message": "Earn’de henüz bir şey yok",
+    "englishSource": "Nothing in Earn yet"
+  },
+  "activityEmptyOthers": {
+    "message": "Burada henüz bir şey yok",
+    "englishSource": "Nothing here yet"
+  },
+  "activityEmptySearch": {
+    "message": "\"$query$\" ile eşleşen bir şey yok",
+    "englishSource": "Nothing matches \"$query$\"",
+    "placeholders": {
+      "query": {
+        "content": "$1"
+      }
+    }
+  },
   "remove": {
     "message": "Kaldır",
     "englishSource": "Remove"

@@ -2676,6 +2676,35 @@
     "message": "현재 거래 내역이 없습니다.",
     "englishSource": "You don't currently have any transactions."
   },
+  "activityEmptyPending": {
+    "message": "처리 중인 내역이 없습니다",
+    "englishSource": "Nothing pending"
+  },
+  "activityEmptyTransfer": {
+    "message": "아직 이체 내역이 없습니다",
+    "englishSource": "No transfers yet"
+  },
+  "activityEmptySwap": {
+    "message": "아직 스왑 내역이 없습니다",
+    "englishSource": "No swaps yet"
+  },
+  "activityEmptyEarn": {
+    "message": "아직 Earn 내역이 없습니다",
+    "englishSource": "Nothing in Earn yet"
+  },
+  "activityEmptyOthers": {
+    "message": "아직 아무것도 없습니다",
+    "englishSource": "Nothing here yet"
+  },
+  "activityEmptySearch": {
+    "message": "\"$query$\"와 일치하는 내역이 없습니다",
+    "englishSource": "Nothing matches \"$query$\"",
+    "placeholders": {
+      "query": {
+        "content": "$1"
+      }
+    }
+  },
   "remove": {
     "message": "제거",
     "englishSource": "Remove"

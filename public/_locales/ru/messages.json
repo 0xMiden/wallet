@@ -2678,6 +2678,35 @@
     "message": "В настоящее время у вас нет никаких транзакций.",
     "englishSource": "You don't currently have any transactions."
   },
+  "activityEmptyPending": {
+    "message": "Ничего не ожидает обработки",
+    "englishSource": "Nothing pending"
+  },
+  "activityEmptyTransfer": {
+    "message": "Переводов пока нет",
+    "englishSource": "No transfers yet"
+  },
+  "activityEmptySwap": {
+    "message": "Обменов пока нет",
+    "englishSource": "No swaps yet"
+  },
+  "activityEmptyEarn": {
+    "message": "В Earn пока ничего нет",
+    "englishSource": "Nothing in Earn yet"
+  },
+  "activityEmptyOthers": {
+    "message": "Здесь пока ничего нет",
+    "englishSource": "Nothing here yet"
+  },
+  "activityEmptySearch": {
+    "message": "Ничего не найдено по запросу «$query$»",
+    "englishSource": "Nothing matches \"$query$\"",
+    "placeholders": {
+      "query": {
+        "content": "$1"
+      }
+    }
+  },
   "remove": {
     "message": "Удалить",
     "englishSource": "Remove"

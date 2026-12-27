@@ -2676,6 +2676,35 @@
     "message": "您目前没有交易记录。",
     "englishSource": "You don't currently have any transactions."
   },
+  "activityEmptyPending": {
+    "message": "没有待处理的交易",
+    "englishSource": "Nothing pending"
+  },
+  "activityEmptyTransfer": {
+    "message": "暂无转账",
+    "englishSource": "No transfers yet"
+  },
+  "activityEmptySwap": {
+    "message": "暂无兑换",
+    "englishSource": "No swaps yet"
+  },
+  "activityEmptyEarn": {
+    "message": "Earn 中暂无记录",
+    "englishSource": "Nothing in Earn yet"
+  },
+  "activityEmptyOthers": {
+    "message": "这里暂无内容",
+    "englishSource": "Nothing here yet"
+  },
+  "activityEmptySearch": {
+    "message": "没有与“$query$”匹配的内容",
+    "englishSource": "Nothing matches \"$query$\"",
+    "placeholders": {
+      "query": {
+        "content": "$1"
+      }
+    }
+  },
   "remove": {
     "message": "删除",
     "englishSource": "Remove"

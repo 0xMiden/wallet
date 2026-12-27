@@ -57,11 +57,24 @@ function settlePageBeneath(page: HTMLElement): () => void {
  * (a flick counts) it leaves and calls `onClose`, short of that it glides back. A touch in a portaled sheet, on a
  * control marked `data-owns-touch`, at the left edge (the back swipe) or in scrolled content is left alone.
  * Under reduced motion the page stays put and closes on release.
+ *
+ * A close that has not moved the route by the time `onClose` returns counts as refused, and the page comes back.
+ * `onClose` returns true for one that is on its way: a router Back lands on a later task.
+ *
+ * `takeOver` is asked first, as the finger lifts on a swipe that closes. It returns true when it has closed the page
+ * itself: the page is then left where the finger let go, to fade out from there.
  */
-export function useSwipeDownToClose(ref: RefObject<HTMLElement | null>, onClose: () => void, enabled = true): void {
+export function useSwipeDownToClose(
+  ref: RefObject<HTMLElement | null>,
+  onClose: () => boolean | void,
+  enabled = true,
+  takeOver?: () => boolean
+): void {
   const reduce = useReducedMotion();
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
+  const takeOverRef = useRef(takeOver);
+  takeOverRef.current = takeOver;
 
   useEffect(() => {
     if (!enabled || !isMobile()) return;
@@ -143,9 +156,9 @@ export function useSwipeDownToClose(ref: RefObject<HTMLElement | null>, onClose:
       const close = () => {
         const here = window.location.href;
         const unsettle = reduce ? undefined : settlePageBeneath(page);
-        onCloseRef.current();
+        const onItsWay = onCloseRef.current() === true;
         // Refused (a send already on its way): the page is still the one on screen, so it comes back.
-        if (window.location.href === here) {
+        if (!onItsWay && window.location.href === here) {
           unsettle?.();
           restore();
         }
@@ -155,6 +168,7 @@ export function useSwipeDownToClose(ref: RefObject<HTMLElement | null>, onClose:
         else restore();
         return;
       }
+      if (closes && takeOverRef.current?.()) return;
       const to = closes ? page.offsetHeight * 0.6 : 0;
       const animation = page.animate([frame(page, at), frame(page, to)], {
         duration: durations.normal * 1000,

@@ -104,6 +104,7 @@ import RotateGuardianReview from './pages/RotateGuardianReview';
 import TokenDetail from './pages/TokenDetail';
 import { resolveRootView } from './root-view';
 import { HistoryDetails } from './templates/history/HistoryDetails';
+import { receiptOpenedFromRow } from './templates/history/receipt-flight';
 
 interface RouteContext {
   popup: boolean;
@@ -452,7 +453,11 @@ const ROUTE_MAP = Woozie.Router.createMap<RouteContext>([
       ctx.command ? (
         <HistoryDetails key={transactionId} transactionId={transactionId!} />
       ) : (
-        <FullScreenPage key={`history-details-${transactionId}`} entrance="slide">
+        <FullScreenPage
+          key={`history-details-${transactionId}`}
+          // Opened from its Activity row, the page fades in around the row's icon and amount on their way up.
+          entrance={receiptOpenedFromRow(transactionId!) ? 'dissolve' : 'slide'}
+        >
           <HistoryDetails key={transactionId} transactionId={transactionId!} />
         </FullScreenPage>
       )

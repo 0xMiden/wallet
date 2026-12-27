@@ -1,6 +1,6 @@
 import React, { useRef } from 'react';
 
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 import { peekSwipeBackHandoff } from 'app/layouts/swipe-back-handoff';
 
@@ -8,9 +8,17 @@ import { useSwipeDownToClose } from './useSwipeDownToClose';
 
 jest.mock('lib/platform', () => ({ ...jest.requireActual('lib/platform'), isMobile: () => true }));
 
-const Page = ({ onClose, enabled }: { onClose: () => void; enabled?: boolean }) => {
+const Page = ({
+  onClose,
+  enabled,
+  takeOver
+}: {
+  onClose: () => boolean | void;
+  enabled?: boolean;
+  takeOver?: () => boolean;
+}) => {
   const ref = useRef<HTMLDivElement>(null);
-  useSwipeDownToClose(ref, onClose, enabled);
+  useSwipeDownToClose(ref, onClose, enabled, takeOver);
   return (
     <>
       <div ref={ref} data-testid="page">
@@ -73,6 +81,46 @@ describe('useSwipeDownToClose', () => {
     render(<Page onClose={() => undefined} />);
     swipe('body', [0, 300]);
     expect(screen.getByTestId('page').style.transform).toBe('');
+  });
+
+  describe('with motion', () => {
+    const animate = jest.fn(() => ({ finished: Promise.resolve(), cancel: jest.fn() }));
+    beforeEach(() => {
+      animate.mockClear();
+      Object.defineProperty(HTMLElement.prototype, 'animate', { configurable: true, value: animate });
+    });
+    afterEach(() => Reflect.deleteProperty(HTMLElement.prototype, 'animate'));
+
+    it('leaves the page where the finger let go when the owner takes over a closing swipe', async () => {
+      const onClose = jest.fn(() => true);
+      const takeOver = jest.fn(() => true);
+      const { rerender } = render(<Page onClose={onClose} takeOver={takeOver} />);
+      swipe('body', [0, 300]);
+      expect(takeOver).toHaveBeenCalledTimes(1);
+      expect(animate).not.toHaveBeenCalled();
+      expect(onClose).not.toHaveBeenCalled();
+      expect(screen.getByTestId('page').style.transform).toBe('translateY(300px)');
+
+      rerender(<Page onClose={onClose} takeOver={() => false} />);
+      swipe('body', [0, 300]);
+      expect(animate).toHaveBeenCalledTimes(1);
+      await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    });
+
+    it('does not ask the owner about a swipe too short to close', () => {
+      const takeOver = jest.fn(() => true);
+      render(<Page onClose={jest.fn()} takeOver={takeOver} />);
+      swipe('body', [0, 100]);
+      expect(takeOver).not.toHaveBeenCalled();
+    });
+
+    it('keeps a page whose close is on its way where the swipe left it', async () => {
+      const onClose = jest.fn(() => true);
+      render(<Page onClose={onClose} />);
+      swipe('body', [0, 300]);
+      await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+      expect(screen.getByTestId('page').style.transform).toBe('translateY(480px)');
+    });
   });
 
   describe('over another page', () => {

@@ -67,7 +67,12 @@ export interface ActivityRowProps {
    * start at the same x down the whole list.
    */
   leading?: ReactNode;
-  onClick?: () => void;
+  /** Called with the row's own element, which a page that opens out of the row starts from. */
+  onClick?: (row: HTMLElement) => void;
+  /**
+   * What the row shows, when its icon and amount travel into the page it opens (`data-carry`, components/flow/carry).
+   */
+  carryValue?: string;
   /**
    * Layout, or the surface a `Card asChild` draws onto the row. Merged with `cn`, so a card's
    * padding replaces the row's own `py-4` instead of fighting it.
@@ -112,6 +117,7 @@ export const ActivityRow: FC<ActivityRowProps> = ({
   timestamp,
   leading,
   onClick,
+  carryValue,
   className,
   testId,
   entryKey
@@ -125,10 +131,10 @@ export const ActivityRow: FC<ActivityRowProps> = ({
   // collapses it to an instant tween, so a filter change still swaps the
   // list, only without the movement.
   const transition = useSettleLayoutTransition();
-  const handleClick = () => {
+  const handleClick = (event: React.MouseEvent<HTMLElement>) => {
     if (!onClick) return;
     hapticLight();
-    onClick();
+    onClick(event.currentTarget);
   };
   // A "Claim All" can sweep up any number of distinct assets, and this row has
   // one line for them; past a couple the amount column starves the title beside
@@ -160,6 +166,8 @@ export const ActivityRow: FC<ActivityRowProps> = ({
       {leading}
       <div className={classNames('flex min-w-0 flex-1 items-center', inList ? 'gap-3.5' : 'gap-2')}>
         <div
+          data-carry={carryValue && 'transaction-icon'}
+          data-carry-value={carryValue}
           className={classNames(
             'shrink-0 flex items-center justify-center rounded-full text-pure-white',
             inList ? 'size-12 [&_svg]:size-5' : 'size-10 [&_svg]:size-4',
@@ -188,10 +196,12 @@ export const ActivityRow: FC<ActivityRowProps> = ({
         {amount && (
           <span
             data-testid={testId && `${testId}-amount`}
+            data-carry={carryValue && 'transaction-amount'}
+            data-carry-value={carryValue}
             className="max-w-full truncate text-value text-right text-ink"
           >
             {amount.value !== '' && (
-              <span className={amountColor}>
+              <span className={amountColor} data-carry-tint={carryValue && ''}>
                 {amount.preformatted ? (
                   amount.value
                 ) : (

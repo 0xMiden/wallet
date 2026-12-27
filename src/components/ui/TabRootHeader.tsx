@@ -26,9 +26,9 @@ export interface TabRootHeaderProps<T extends string = string> {
   backTestId?: TabHeaderProps['backTestId'];
   /** Focus the title heading on mount when pushed onto the stack. */
   focusTitleOnMount?: TabHeaderProps['focusTitleOnMount'];
-  /** Icon actions on the right of the title, e.g. a `TabHeaderAction` search toggle. */
+  /** Icon actions on the right of the title, e.g. a `TabHeaderAction` that opens a menu. */
   actions?: ReactNode;
-  /** In-header search: while open the field takes the title's place in the same row. */
+  /** In-header search: its button opens into the field, which takes the title's place in the same row. */
   search?: TabHeaderProps['search'];
   /** The filter row under the title. Omitted on a tab root that does not filter (Settings). */
   filter?: TabRootFilter<T>;

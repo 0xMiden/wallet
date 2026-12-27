@@ -9,8 +9,11 @@ import { durations, easings, springKeyframes, springs } from 'lib/animation';
  * a text field, which may hold the long form of what the other screen shows short. `data-carry-lead`
  * carries only the text before the first space (an amount), and its rest (the unit) fades beside it.
  *
- * A value can also be a picture (a token's logo): a marked element that holds an image and no text. It is carried
- * while both screens show the same image.
+ * A value can also be a picture (a token's logo, a transaction's icon): a marked element that holds an image or a
+ * drawing and no text. It is carried while both screens show the same image, or mark the same `data-carry-value`.
+ *
+ * `data-carry-tint` marks a number, inside a carried amount, drawn in a colour of its own (an outgoing amount's red):
+ * the copy's number changes from one side's colour to the other's on the way.
  *
  * What moves is a copy on a layer of its own; the real elements are hidden until it lands, so taps,
  * focus and screen readers only ever meet the real screen.
@@ -19,7 +22,7 @@ import { durations, easings, springKeyframes, springs } from 'lib/animation';
 interface CarriedValue {
   name: string;
   el: HTMLElement;
-  /** Null for a text field: the other side's text is drawn there. The image's address for a picture. */
+  /** Null for a text field: the other side's text is drawn there. The image's address for a picture, or '' for a drawing. */
   text: string | null;
   /** Optional canonical numeric value so grouped ("1,250") and ungrouped ("1250") amounts match. */
   value?: string;
@@ -35,6 +38,8 @@ interface CarriedValue {
   fontFamily: string;
   fontWeight: string;
   color: string;
+  /** The number's own colour, where it has one. */
+  tint?: string;
 }
 
 export type CarrySnapshot = CarriedValue[];
@@ -72,13 +77,14 @@ function read(el: HTMLElement): CarriedValue | null {
     return { ...base, text: null, tail: '', left, centerX: left, centerY: box.top + px(style.paddingTop) + line / 2 };
   }
   const full = el.textContent ?? '';
-  const image = full ? null : el.querySelector('img');
+  const image = full ? null : el.querySelector('img, svg');
   if (image) {
     const box = el.getBoundingClientRect();
     if (!box.width) return null;
     return {
       ...base,
-      text: image.src,
+      text: image instanceof HTMLImageElement ? image.src : '',
+      value: el.dataset.carryValue,
       picture: true,
       tail: '',
       fontSize: box.width,
@@ -87,6 +93,7 @@ function read(el: HTMLElement): CarriedValue | null {
       centerY: box.top + box.height / 2
     };
   }
+  const tinted = el.querySelector('[data-carry-tint]');
   const range = document.createRange();
   range.selectNodeContents(el);
   let text = full;
@@ -106,6 +113,7 @@ function read(el: HTMLElement): CarriedValue | null {
     ...base,
     text,
     value: el.dataset.carryValue,
+    tint: tinted ? getComputedStyle(tinted).color : undefined,
     tail: full.slice(text.length),
     left: box.left,
     centerX: box.left + box.width / 2,
@@ -128,6 +136,15 @@ function copyOfText(drawn: CarriedValue, text: string, size: number): HTMLElemen
   copy.style.letterSpacing = `${(drawn.letterSpacing * size) / drawn.fontSize}px`;
   copy.style.color = drawn.color;
   return copy;
+}
+
+/** Gives the copy's number (the text before the first space) an element of its own, to take its own colour. */
+function splitNumber(copy: HTMLElement): HTMLElement {
+  const [number = ''] = (copy.textContent ?? '').split(' ');
+  const el = document.createElement('span');
+  el.textContent = number;
+  copy.replaceChildren(el, (copy.textContent ?? '').slice(number.length));
+  return el;
 }
 
 function copyOfPicture(el: HTMLElement): HTMLElement {
@@ -158,7 +175,8 @@ function carries(start: CarriedValue, end: CarriedValue): boolean {
   if (start.value !== undefined && end.value !== undefined) {
     return normalizeCarryValue(start.value) === normalizeCarryValue(end.value);
   }
-  return start.text === end.text;
+  // Two drawings have no address to compare: only a shared value says they are the same.
+  return start.text === end.text && !(start.picture && !start.text);
 }
 
 let landCurrent: (() => void) | undefined;
@@ -204,6 +222,7 @@ export function flyCarried(from: CarrySnapshot, to: HTMLElement, ghost?: HTMLEle
     const copy = drawn.picture
       ? copyOfPicture(start.fontSize > end.fontSize ? start.el : end.el)
       : copyOfText(drawn, drawn.text, size);
+    const tinted = !drawn.picture && (start.tint || end.tint) ? splitNumber(copy) : null;
     layer.append(copy);
     if (!layer.isConnected) document.body.append(layer);
 
@@ -232,6 +251,11 @@ export function flyCarried(from: CarrySnapshot, to: HTMLElement, ghost?: HTMLEle
       continue;
     }
     play(copy, flight.keyframes, { duration: flight.duration, easing: 'linear' });
+
+    if (tinted) {
+      const colors = [{ color: start.tint ?? start.color }, { color: end.tint ?? end.color }];
+      play(tinted, colors, { duration: durations.normal * 1000, easing: 'ease-out' });
+    }
 
     const tail = end.tail || start.tail;
     if (tail) {

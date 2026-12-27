@@ -4,6 +4,7 @@
 
 - [FEAT][all] Add a plus button beside the bottom navigation: a tap turns the screen to glass with Send, Receive, Swap, Deposit and Withdraw as large names, and the one picked flies into its tab.
 - [FEAT][all] Hold the plus button to open Bread helps, a card that grows out of the button and takes a request by message, or by voice on iPhone: it answers questions about your activity and opens Send, Swap or Earn already filled in.
+- [FEAT][all] Smooth out Activity: rows fade as a filter changes, an empty filter or search says what it looked for, the search button opens into the field (on Explore and Markets too), and on mobile a transaction opens out of its row and folds back into it on Back, and a swipe down closes it.
 - [CHANGE][all] Flatten the Deposit, Withdraw and Red Packets tiles on Home.
 - [CHANGE][mobile] Show new Bread artwork on the load screen.
 

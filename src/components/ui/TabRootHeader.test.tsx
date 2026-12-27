@@ -52,7 +52,14 @@ it('is a 60px title band — 56px row plus the 4px rule — over the filter row'
 });
 
 it('is the same band, class for class, with search closed and open', () => {
-  const search = { open: false, value: '', onChange: jest.fn(), placeholder: 'Search' };
+  const search = {
+    open: false,
+    value: '',
+    onChange: jest.fn(),
+    onToggle: jest.fn(),
+    toggleLabel: 'Search',
+    placeholder: 'Search'
+  };
   const band = (root: HTMLElement) => {
     const header = root.querySelector('header')!;
     const rule = header.nextElementSibling!;
@@ -77,11 +84,11 @@ it('is the same band, class for class, with search closed and open', () => {
   );
 
   // Nothing about the band changes when the field takes the title's place: the row is a fixed
-  // 56px with no padding to grow by, and title and field share one 36px wrapper — so the
+  // 56px with no padding to grow by, and title and field share one 44px slot — so the
   // rule, the filter row and everything under them stay exactly where they were.
   expect(band(container)).toEqual(closed);
   const slot = screen.getByTestId('tab-header-search').parentElement!;
-  expect(slot).toHaveClass('relative', 'h-9');
+  expect(slot).toHaveClass('relative', 'h-11');
   expect(screen.getByTestId('tab-header-title').parentElement).toBe(slot);
 });
 

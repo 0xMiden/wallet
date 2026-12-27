@@ -2676,6 +2676,35 @@
     "message": "Наразі у вас немає жодних транзакцій.",
     "englishSource": "You don't currently have any transactions."
   },
+  "activityEmptyPending": {
+    "message": "Нічого не очікує обробки",
+    "englishSource": "Nothing pending"
+  },
+  "activityEmptyTransfer": {
+    "message": "Переказів поки немає",
+    "englishSource": "No transfers yet"
+  },
+  "activityEmptySwap": {
+    "message": "Обмінів поки немає",
+    "englishSource": "No swaps yet"
+  },
+  "activityEmptyEarn": {
+    "message": "В Earn поки нічого немає",
+    "englishSource": "Nothing in Earn yet"
+  },
+  "activityEmptyOthers": {
+    "message": "Тут поки нічого немає",
+    "englishSource": "Nothing here yet"
+  },
+  "activityEmptySearch": {
+    "message": "Нічого не знайдено за запитом «$query$»",
+    "englishSource": "Nothing matches \"$query$\"",
+    "placeholders": {
+      "query": {
+        "content": "$1"
+      }
+    }
+  },
   "remove": {
     "message": "Видалити",
     "englishSource": "Remove"

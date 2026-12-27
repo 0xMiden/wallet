@@ -81,6 +81,49 @@ describe('carry', () => {
     expect(to.querySelector<HTMLElement>('[data-carry]')?.style.opacity).toBe('');
   });
 
+  it('flies a drawn icon only between two that name the same value', () => {
+    const icon = (value: string) =>
+      screenWith(`<div data-carry="transaction-icon" data-carry-value="${value}"><svg></svg></div>`);
+    const to = icon('tx-1');
+
+    flyCarried(snapshotCarried(icon('tx-2')), to);
+    expect(layer()).toBeNull();
+    // With no value to compare, two drawings are not known to be the same one.
+    flyCarried(
+      snapshotCarried(screenWith('<div data-carry="transaction-icon"><svg></svg></div>')),
+      screenWith('<div data-carry="transaction-icon"><svg></svg></div>')
+    );
+    expect(layer()).toBeNull();
+
+    flyCarried(snapshotCarried(icon('tx-1')), to);
+    expect(layer()?.querySelector('svg')).not.toBeNull();
+  });
+
+  it("changes a number's own colour to the other side's on the way", () => {
+    const played: Array<{ text: string | null; keyframes: Keyframe[] }> = [];
+    Object.defineProperty(HTMLElement.prototype, 'animate', {
+      configurable: true,
+      value(this: HTMLElement, keyframes: Keyframe[]) {
+        played.push({ text: this.textContent, keyframes });
+        return { finished: new Promise<void>(() => {}), cancel: jest.fn() };
+      }
+    });
+    const from = screenWith(
+      '<span data-carry="amount" data-carry-value="tx-1"><span data-carry-tint style="color: rgb(200, 0, 0)">-0.5</span> MDN</span>'
+    );
+    const to = screenWith(
+      '<p data-carry="amount" data-carry-value="tx-1" style="color: rgb(0, 0, 0); font-size: 32px">0.5 MDN</p>'
+    );
+
+    flyCarried(snapshotCarried(from), to);
+
+    expect(layer()).toHaveTextContent('0.5 MDN');
+    expect(played.find(({ keyframes }) => keyframes[0]?.color)).toEqual({
+      text: '0.5',
+      keyframes: [{ color: 'rgb(200, 0, 0)' }, { color: 'rgb(0, 0, 0)' }]
+    });
+  });
+
   it('draws the values in flight above the fading picture of the screen they left', () => {
     const from = screenWith('<span data-carry="amount">0.5</span>');
     const to = screenWith('<span data-carry="amount">0.5</span>');

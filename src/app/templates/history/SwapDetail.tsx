@@ -395,7 +395,9 @@ export const SwapDetail: FC<SwapDetailProps> = ({
       <div className={command ? 'flex-1 pb-4' : 'flex-1 overflow-y-auto pb-4'}>
         <section className="flex flex-col items-center pt-4">
           <div className="[&>div]:rounded-full">
-            <TransactionIcon entry={entry} size="lg" />
+            <span className="flex" data-carry="transaction-icon" data-carry-value={rowId}>
+              <TransactionIcon entry={entry} size="lg" />
+            </span>
           </div>
 
           {/* Each side (amount, name and its (i)) is one unit, so a hero too wide for the popup wraps
