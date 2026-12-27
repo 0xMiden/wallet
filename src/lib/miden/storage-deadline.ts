@@ -1,3 +1,5 @@
+import { setRunningTimeout } from 'lib/mobile/background-time';
+
 export class StorageTimeoutError extends Error {
   constructor(label: string, ms: number) {
     super(`Storage work "${label}" timed out after ${ms}ms`);
@@ -19,12 +21,27 @@ export function withStorageDeadline<T>(
 ): Promise<T> {
   let live = true;
   return new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(() => {
+    const cancelTimer = setRunningTimeout(() => {
       live = false;
       reject(new StorageTimeoutError(label, ms));
     }, ms);
-    work(() => live)
-      .then(resolve, reject)
-      .finally(() => clearTimeout(timer));
+    let pending: Promise<T>;
+    try {
+      pending = work(() => live);
+    } catch (error) {
+      cancelTimer();
+      reject(error);
+      return;
+    }
+    pending.then(
+      value => {
+        cancelTimer();
+        resolve(value);
+      },
+      error => {
+        cancelTimer();
+        reject(error);
+      }
+    );
   });
 }
