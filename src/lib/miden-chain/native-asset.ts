@@ -8,7 +8,7 @@ import {
 } from 'lib/miden/front/storage';
 import { hasKnownScale } from 'lib/miden/metadata/scale';
 import { accountRefToSdk, getBech32AddressFromAccountId } from 'lib/miden/sdk/helpers';
-import { StorageTimeoutError, withStorageDeadline } from 'lib/miden/storage-deadline';
+import { DEFAULT_STORAGE_DEADLINE_MS, StorageTimeoutError, withStorageDeadline } from 'lib/miden/storage-deadline';
 import {
   getEffectiveFeeFaucetId,
   getEffectiveNetworkName,
@@ -62,12 +62,14 @@ let storageMutations: Promise<void> = Promise.resolve();
 const localWrites = new Map<string, { value: unknown; snapshot: NativeAssetSnapshot }>();
 
 /** Maximum time one native-asset storage read or queued write waits before abandoning a lost reply (#2518). */
-export const NATIVE_ASSET_STORAGE_TIMEOUT_MS = 10_000;
+export const NATIVE_ASSET_STORAGE_TIMEOUT_MS = DEFAULT_STORAGE_DEADLINE_MS;
+const PUBLISHER_QUEUE_TIMEOUT_MS = 20_000;
 
-function queueStorageMutation(action: (isLive: () => boolean) => Promise<void>): Promise<void> {
-  const next = storageMutations.then(() =>
-    withStorageDeadline(action, 'native-asset-storage-write', NATIVE_ASSET_STORAGE_TIMEOUT_MS)
-  );
+function queueStorageMutation(
+  action: (isLive: () => boolean) => Promise<void>,
+  timeoutMs: number = NATIVE_ASSET_STORAGE_TIMEOUT_MS
+): Promise<void> {
+  const next = storageMutations.then(() => withStorageDeadline(action, 'native-asset-storage-write', timeoutMs));
   storageMutations = next.catch(() => {});
   return next;
 }
@@ -311,24 +313,27 @@ export async function recordSyncedFeeFaucetId(
   let acknowledged = !publisher && persistedSyncedId === resolved;
   try {
     if (publisher || persistedSyncedId !== resolved) {
-      await queueStorageMutation(async isLive => {
-        if (!isLive()) return;
-        assertLive();
-        if (!isCurrent(adopted)) return;
-        if (publisher) await publisher(id, snapshot.scope);
-        else {
-          await writeScoped(adopted, NATIVE_ASSET_SYNCED_ID_CACHE, resolved, isLive);
+      await queueStorageMutation(
+        async isLive => {
           if (!isLive()) return;
           assertLive();
-          await writeScoped(adopted, NATIVE_ASSET_ID_CACHE, resolved, isLive);
-        }
-        if (!isLive()) return;
-        assertLive();
-        if (isCurrent(adopted)) {
-          persistedSyncedId = resolved;
-          acknowledged = true;
-        }
-      });
+          if (!isCurrent(adopted)) return;
+          if (publisher) await publisher(id, snapshot.scope);
+          else {
+            await writeScoped(adopted, NATIVE_ASSET_SYNCED_ID_CACHE, resolved, isLive);
+            if (!isLive()) return;
+            assertLive();
+            await writeScoped(adopted, NATIVE_ASSET_ID_CACHE, resolved, isLive);
+          }
+          if (!isLive()) return;
+          assertLive();
+          if (isCurrent(adopted)) {
+            persistedSyncedId = resolved;
+            acknowledged = true;
+          }
+        },
+        publisher ? PUBLISHER_QUEUE_TIMEOUT_MS : NATIVE_ASSET_STORAGE_TIMEOUT_MS
+      );
     }
   } catch (err) {
     if (err instanceof WebAssembly.RuntimeError) throw err;
@@ -469,13 +474,16 @@ export function getClaimFloorBaseFeeSync(): number | null {
 export async function getVerificationBaseFee(): Promise<number | null> {
   invalidateOnEndpointChange();
   if (feeMemCache !== null) return feeMemCache;
+  const snapshot = captureNativeAssetSnapshot();
   try {
     if (!hydrated) await hydrateFromStorage();
     if (feeMemCache !== null) return feeMemCache;
     await getNativeAssetId();
   } catch (err) {
     console.warn('native-asset fee discovery failed', err);
-    feeProbeRetryAfterMs = Date.now() + FEE_PROBE_RETRY_COOLDOWN_MS;
+    if (!(err instanceof StorageTimeoutError) && isCurrent(snapshot)) {
+      feeProbeRetryAfterMs = Date.now() + FEE_PROBE_RETRY_COOLDOWN_MS;
+    }
     return null;
   }
   if (feeMemCache !== null || feeProbedScope === cacheScope() || Date.now() < feeProbeRetryAfterMs) return feeMemCache;
@@ -491,13 +499,16 @@ export async function getVerificationBaseFee(): Promise<number | null> {
 export async function refreshVerificationBaseFee(maxAgeMs: number = CHAIN_FEE_MAX_AGE_MS): Promise<number | null> {
   invalidateOnEndpointChange();
   const fresh = () => feeProbedScope === cacheScope() && Date.now() - feeProbedAt <= maxAgeMs;
+  const snapshot = captureNativeAssetSnapshot();
   try {
     if (!hydrated) await hydrateFromStorage();
     if (fresh()) return feeMemCache;
     await getNativeAssetId();
   } catch (err) {
     console.warn('native-asset fee discovery failed', err);
-    feeProbeRetryAfterMs = Date.now() + FEE_PROBE_RETRY_COOLDOWN_MS;
+    if (!(err instanceof StorageTimeoutError) && isCurrent(snapshot)) {
+      feeProbeRetryAfterMs = Date.now() + FEE_PROBE_RETRY_COOLDOWN_MS;
+    }
     return null;
   }
   if (fresh()) return feeMemCache;

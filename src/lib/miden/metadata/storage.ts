@@ -1,6 +1,6 @@
 import PQueue from 'p-queue';
 
-import { withStorageDeadline } from 'lib/miden/storage-deadline';
+import { DEFAULT_STORAGE_DEADLINE_MS, withStorageDeadline } from 'lib/miden/storage-deadline';
 
 import { AssetMetadata } from './types';
 
@@ -17,7 +17,7 @@ export const TOKENS_METADATA_SCHEMA_VERSION = 2;
 const tokensBaseMetadataWriteQueue = new PQueue({ concurrency: 1 });
 
 /** The most time one job holds the write queue. Without it, one lost storage reply stops each later job (#2518). */
-export const METADATA_QUEUE_JOB_TIMEOUT_MS = 10_000;
+export const METADATA_QUEUE_JOB_TIMEOUT_MS = DEFAULT_STORAGE_DEADLINE_MS;
 
 const ALWAYS_TRUE = () => true;
 

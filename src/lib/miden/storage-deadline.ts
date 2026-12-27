@@ -1,5 +1,8 @@
 import { setRunningTimeout } from 'lib/mobile/background-time';
 
+/** Default running-time deadline for one storage operation that can lose its native reply (#2518). */
+export const DEFAULT_STORAGE_DEADLINE_MS = 10_000;
+
 export class StorageTimeoutError extends Error {
   constructor(label: string, ms: number) {
     super(`Storage work "${label}" timed out after ${ms}ms`);

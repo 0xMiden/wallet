@@ -1578,6 +1578,24 @@ describe('native-asset lost storage reply recovery (#2518)', () => {
         await expect(pending).resolves.toBeNull();
         expect(_g.__nativeAssetTest.fetchFromStorage.mock.calls).toHaveLength(4);
       }
+
+      // Cold hydration timeout must not arm the 60s RPC fee-probe cooldown when a stored ID has no cached fee.
+      _g.__nativeAssetTest.configured = false;
+      _g.__nativeAssetTest.feeFaucetId = undefined;
+      _g.__nativeAssetTest.rpcHeader = {
+        feeFaucetId: () => ({ _id: 'native-acc' }),
+        verificationBaseFee: () => 42
+      };
+      await resetNativeAssetCache();
+      _g.__nativeAssetTest.storage = {
+        'native_asset_id:v4:rpc-testnet|testnet': 'bech32-stored'
+      };
+      _g.__nativeAssetTest.fetchFromStorage.mockImplementationOnce(() => new Promise(() => {}));
+      const timedOut = getVerificationBaseFee();
+      await jest.advanceTimersByTimeAsync(NATIVE_ASSET_STORAGE_TIMEOUT_MS);
+      await expect(timedOut).resolves.toBeNull();
+
+      await expect(getVerificationBaseFee()).resolves.toBe(42);
     } finally {
       warn.mockRestore();
     }
