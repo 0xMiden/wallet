@@ -13,6 +13,8 @@ export const easings = {
   easeOutCubic: [0.16, 1, 0.3, 1] as const,
   /** Symmetrical, balanced */
   easeInOut: [0.65, 0, 0.35, 1] as const,
+  /** Something read already going back the way it came: moves at once, and is gone before it slows */
+  leave: [0.35, 0.1, 0.65, 0.9] as const,
   /** Slight overshoot — used for the bubble pop-in on park */
   easeOutBack: [0.34, 1.56, 0.64, 1] as const,
   /** Material standard curve — the stacked-page slide (`presets.page`) */

@@ -36,6 +36,8 @@ import { EmptyState } from './EmptyState';
 import { ErrorDetails } from './ErrorDetails';
 import { ErrorLine } from './ErrorLine';
 import { FactRow, IconCircle } from './FactRow';
+import { FloatingActionMenu } from './FloatingActionMenu';
+import { CardStage, carrySource, GrowingCard } from './GrowingCard';
 import { HeaderRule } from './HeaderRule';
 import { Hero } from './Hero';
 import { IconButton } from './IconButton';
@@ -146,6 +148,9 @@ describe('components/ui barrel', () => {
     Notice,
     SectionHeader,
     FactRow,
+    FloatingActionMenu,
+    CardStage,
+    GrowingCard,
     IconCircle,
     Card,
     CardButton,
@@ -173,7 +178,7 @@ describe('components/ui barrel', () => {
   // Runtime values the barrel forwards that are NOT components. `ButtonVariant` is a real `enum`,
   // so it is an object on the module - it belongs in the key set but would fail the renderable
   // check below.
-  const EXPECTED_NON_COMPONENT_VALUES = { ButtonVariant } as const;
+  const EXPECTED_NON_COMPONENT_VALUES = { ButtonVariant, carrySource } as const;
 
   it('re-exports every component under its own name, tied to the source module', () => {
     (Object.keys(EXPECTED_COMPONENTS) as Array<keyof typeof EXPECTED_COMPONENTS>).forEach(name => {

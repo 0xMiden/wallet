@@ -24,7 +24,7 @@ interface MoveTileProps {
 
 const MoveTile: React.FC<MoveTileProps> = ({ icon, title, hint, tone, onClick, disabled, ...rest }) => (
   <CardButton
-    surface="chunky"
+    surface="outline"
     padding="row"
     onClick={onClick}
     disabled={disabled}

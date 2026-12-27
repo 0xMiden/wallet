@@ -24,8 +24,8 @@ const cardVariants = cva('rounded-2xl text-left', {
       fill: 'bg-fill',
       // On `page` with a hairline edge: Activity's rows and pending transfers.
       outline: outlineSurfaceClassName,
-      // On `page`, glossy with an outline and a soft drop, shrinking a little when pressed: Home's Deposit
-      // and Withdraw.
+      // On `page`, glossy with an outline and a soft drop, shrinking a little when pressed: Receive's
+      // actions and the Arcade.
       chunky: [
         'bg-page bg-[image:var(--ds-chunky-gloss)] shadow-chunky transition-[box-shadow,background-color] duration-150 ease-hover',
         'active:shadow-chunky-pressed',
@@ -138,7 +138,7 @@ export interface CardButtonProps extends Omit<
 > {
   /**
    * `fill` (default), `outline`: a hairline edge on `page` (Earn's position cards and vault rows), or
-   * `chunky`: a key that stands on a solid edge and sinks onto it when pressed (Home's Deposit and Withdraw).
+   * `chunky`: a key that stands on a solid edge and sinks onto it when pressed (Receive's actions, the Arcade).
    */
   surface?: CardSurface;
   padding?: CardPadding;

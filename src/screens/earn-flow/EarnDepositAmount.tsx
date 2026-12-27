@@ -8,6 +8,7 @@ import { Button } from 'components/Button';
 import { FeatureUnavailableNotice } from 'components/FeatureUnavailable';
 import { useFlowPresentation } from 'components/flow/FlowPresentation';
 import { SubPageSection } from 'components/ui/SubPageLayout';
+import { amountFromQuery } from 'lib/amount-query';
 import { normalizeMidenIdToHex } from 'lib/epoch';
 import { typedAmountExceedsBalance } from 'lib/i18n/numbers';
 import { hasNoFeeAsset, maxSendableNative } from 'lib/miden/fees/spendable';
@@ -17,7 +18,7 @@ import { tokenQuote } from 'lib/miden/swap/tokens';
 import { useFeatureAvailability } from 'lib/remote-config/use-feature-availability';
 import { useWalletStore } from 'lib/store';
 import { enterRouteFlow, reportRouteFlowStep, settleRouteFlow } from 'lib/telemetry/route-flow';
-import { navigate } from 'lib/woozie';
+import { navigate, useLocation } from 'lib/woozie';
 import { useOptionalCommandDrafts } from 'screens/command/command-drafts';
 import { useCommandWorkbenchSlots } from 'screens/command/CommandWorkbench';
 import { SelectAmount } from 'screens/send-flow/SelectAmount';
@@ -42,9 +43,10 @@ const EarnDepositAmount: FC<EarnDepositAmountProps> = ({ vaultId }) => {
   const command = useFlowPresentation() === 'command';
   const drafts = useOptionalCommandDrafts();
   const saved = drafts?.readDraft('earn');
+  const { search } = useLocation();
   const [input, setInput] = useState(() => ({
     vaultId,
-    amount: saved?.mode === 'deposit' && saved.subjectId === vaultId ? saved.amount : ''
+    amount: saved?.mode === 'deposit' && saved.subjectId === vaultId ? saved.amount : amountFromQuery(search)
   }));
   const amount = drafts
     ? saved?.mode === 'deposit' && saved.subjectId === vaultId

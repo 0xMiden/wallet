@@ -45,6 +45,7 @@ const Segment: FC<SegmentProps> = ({ item, active, onSelect, motionTokens, swap 
         type="button"
         role="tab"
         aria-selected={active}
+        data-segment={item.id}
         aria-label={item.label}
         onClick={() => onSelect(item.id)}
         // One spring drives the pill AND the segment widths (Framer `layout`), so the active
@@ -77,6 +78,7 @@ const Segment: FC<SegmentProps> = ({ item, active, onSelect, motionTokens, swap 
           // gliding on the pop spring.
           transition={{ ...pop.transition, layout: motionTokens.highlight }}
           onAnimationComplete={pop.onAnimationComplete}
+          data-slot="icon"
           className="relative flex h-5 w-5 shrink-0 items-center justify-center [&>svg]:h-full [&>svg]:w-full"
         >
           {item.icon}
@@ -84,6 +86,7 @@ const Segment: FC<SegmentProps> = ({ item, active, onSelect, motionTokens, swap 
         {active && (
           <motion.span
             key={`${item.id}-label`}
+            data-slot="label"
             layout="position"
             // `leading-5` puts the label on a 20px line, so `truncate`'s hidden overflow keeps its descenders.
             className="relative truncate font-bold text-pill leading-5 max-[374px]:text-badge"

@@ -8,6 +8,8 @@
 export const durations = {
   /** The delay between one item and the next when a group comes in together. */
   stagger: 0.03,
+  /** Something read already leaving ahead of the surface it was on */
+  exit: 0.09,
   fast: 0.18,
   normal: 0.28,
   slow: 0.42,

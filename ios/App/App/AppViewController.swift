@@ -38,6 +38,7 @@ class AppViewController: CAPBridgeViewController, UIGestureRecognizerDelegate {
         bridge?.registerPluginInstance(WalletPaymentsPlugin())
         bridge?.registerPluginInstance(BackgroundExecutionPlugin())
         bridge?.registerPluginInstance(PushAlertsPlugin())
+        bridge?.registerPluginInstance(SpeechInputPlugin())
 
         let backGesture = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(handleBackGesture(_:)))
         backGesture.edges = .left

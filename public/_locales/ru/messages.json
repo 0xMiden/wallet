@@ -10386,6 +10386,89 @@
     "message": "Игры, которые стоит попробовать",
     "englishSource": "Games to try"
   },
+  "quickActions": {
+    "message": "Быстрые действия",
+    "englishSource": "Quick actions"
+  },
+  "helperName": {
+    "message": "Bread поможет",
+    "englishSource": "Bread helps"
+  },
+  "helperHeading": {
+    "message": "Что вы хотите сделать со своими деньгами?",
+    "englishSource": "What do you want to do with your money?"
+  },
+  "helperHint": {
+    "message": "Спрашивайте как угодно.",
+    "englishSource": "Ask any way you like."
+  },
+  "helperPlaceholder": {
+    "message": "Сообщение для Bread",
+    "englishSource": "Message Bread"
+  },
+  "helperSpeak": {
+    "message": "Говорить",
+    "englishSource": "Speak"
+  },
+  "helperListening": {
+    "message": "Слушаю…",
+    "englishSource": "Listening…"
+  },
+  "helperStopListening": {
+    "message": "Перестать слушать",
+    "englishSource": "Stop listening"
+  },
+  "helperMicDenied": {
+    "message": "Разрешите микрофон и распознавание речи в Настройках, чтобы говорить с Bread.",
+    "englishSource": "Allow the microphone and speech recognition in Settings to talk to Bread."
+  },
+  "helperMicFailed": {
+    "message": "Не расслышал. Повторите или напишите.",
+    "englishSource": "I didn’t catch that. Try again, or type it."
+  },
+  "helperUnavailable": {
+    "message": "Сейчас не могу ответить. Попробуйте чуть позже.",
+    "englishSource": "I can’t answer right now. Try again in a moment."
+  },
+  "helperUnclear": {
+    "message": "Не понял. Скажите иначе.",
+    "englishSource": "I didn’t get that. Try saying it another way."
+  },
+  "helperSuggestSwap": {
+    "message": "Обменять $amount$ $from$ на $to$",
+    "englishSource": "Swap $amount$ $from$ to $to$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      },
+      "from": {
+        "content": "$2"
+      },
+      "to": {
+        "content": "$3"
+      }
+    }
+  },
+  "helperSuggestWeek": {
+    "message": "Как изменились мои деньги за неделю?",
+    "englishSource": "How did my money do this week?"
+  },
+  "helperSuggestSent": {
+    "message": "Сколько я отправил в этом месяце?",
+    "englishSource": "How much did I send this month?"
+  },
+  "helperStepsHeading": {
+    "message": "Вот план. Откройте каждый шаг.",
+    "englishSource": "Here’s the plan. Open each step."
+  },
+  "helperRecipientHint": {
+    "message": "Введите имя или вставьте адрес.",
+    "englishSource": "Type a name or paste an address."
+  },
+  "helperHoldHint": {
+    "message": "Удерживайте, чтобы спросить Bread",
+    "englishSource": "Hold to ask Bread"
+  },
   "arcadeQuickActions": {
     "message": "Сокращения в Arcade",
     "englishSource": "Arcade shortcuts"

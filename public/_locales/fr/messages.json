@@ -10385,6 +10385,89 @@
     "message": "Jeux à essayer",
     "englishSource": "Games to try"
   },
+  "quickActions": {
+    "message": "Actions rapides",
+    "englishSource": "Quick actions"
+  },
+  "helperName": {
+    "message": "Bread vous aide",
+    "englishSource": "Bread helps"
+  },
+  "helperHeading": {
+    "message": "Que voulez-vous faire de votre argent ?",
+    "englishSource": "What do you want to do with your money?"
+  },
+  "helperHint": {
+    "message": "Demandez comme vous voulez.",
+    "englishSource": "Ask any way you like."
+  },
+  "helperPlaceholder": {
+    "message": "Écrire à Bread",
+    "englishSource": "Message Bread"
+  },
+  "helperSpeak": {
+    "message": "Parler",
+    "englishSource": "Speak"
+  },
+  "helperListening": {
+    "message": "J’écoute…",
+    "englishSource": "Listening…"
+  },
+  "helperStopListening": {
+    "message": "Arrêter l’écoute",
+    "englishSource": "Stop listening"
+  },
+  "helperMicDenied": {
+    "message": "Autorisez le micro et la reconnaissance vocale dans Réglages pour parler à Bread.",
+    "englishSource": "Allow the microphone and speech recognition in Settings to talk to Bread."
+  },
+  "helperMicFailed": {
+    "message": "Je n’ai pas entendu. Réessayez ou écrivez-le.",
+    "englishSource": "I didn’t catch that. Try again, or type it."
+  },
+  "helperUnavailable": {
+    "message": "Je ne peux pas répondre pour le moment. Réessayez dans un instant.",
+    "englishSource": "I can’t answer right now. Try again in a moment."
+  },
+  "helperUnclear": {
+    "message": "Je n’ai pas compris. Dites-le autrement.",
+    "englishSource": "I didn’t get that. Try saying it another way."
+  },
+  "helperSuggestSwap": {
+    "message": "Échanger $amount$ $from$ contre $to$",
+    "englishSource": "Swap $amount$ $from$ to $to$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      },
+      "from": {
+        "content": "$2"
+      },
+      "to": {
+        "content": "$3"
+      }
+    }
+  },
+  "helperSuggestWeek": {
+    "message": "Comment mon argent a-t-il évolué cette semaine ?",
+    "englishSource": "How did my money do this week?"
+  },
+  "helperSuggestSent": {
+    "message": "Combien ai-je envoyé ce mois-ci ?",
+    "englishSource": "How much did I send this month?"
+  },
+  "helperStepsHeading": {
+    "message": "Voici le plan. Ouvrez chaque étape.",
+    "englishSource": "Here’s the plan. Open each step."
+  },
+  "helperRecipientHint": {
+    "message": "Saisissez un nom ou collez une adresse.",
+    "englishSource": "Type a name or paste an address."
+  },
+  "helperHoldHint": {
+    "message": "Maintenez pour demander à Bread",
+    "englishSource": "Hold to ask Bread"
+  },
   "arcadeQuickActions": {
     "message": "Raccourcis d’Arcade",
     "englishSource": "Arcade shortcuts"

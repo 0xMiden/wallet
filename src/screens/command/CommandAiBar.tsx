@@ -1,84 +1,25 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { useReducedMotion } from 'framer-motion';
 import { useTranslation } from 'react-i18next';
 
 import { Icon, IconName } from 'app/icons/v2';
-import { CommandAiClientError, compileCommandPrompt, type CommandAiErrorCode } from 'lib/command-ai/client';
-import { COMMAND_HELP_TOPICS, containsCommandSecret } from 'lib/command-ai/help';
-import { executeLocalLedgerQuery, type LocalQueryResult } from 'lib/command-ai/local-query';
-import {
-  applyChipSelection,
-  compileOutputToResolution,
-  createClarificationSnapshot,
-  resolveDraftToAction,
-  type ClarificationChip,
-  type EarnSubjectSummary,
-  type HydratedIntentDraft,
-  type OrchestratorResolution
-} from 'lib/command-ai/orchestrator';
-import { loadPerformance, type PerformanceResult } from 'lib/command-ai/performance';
-import {
-  mergeRedactionMaps,
-  redactPrompt,
-  verifyProvenance,
-  type RedactedKind,
-  type RedactionMap
-} from 'lib/command-ai/redactor';
-import { COMMAND_AI_MAX_TEXT_CHARS, commandHelpTopicIds, type AiCompilerOutput } from 'lib/command-ai/schema';
+import { COMMAND_HELP_TOPICS } from 'lib/command-ai/help';
+import type { CommandPrefillHandoff } from 'lib/command-ai/orchestrator';
+import { commandHelpTopicIds } from 'lib/command-ai/schema';
 import type { TokenBalanceData } from 'lib/miden/front/balance';
 import type { AccountScope } from 'lib/miden-chain/account-scope';
 import { hapticLight } from 'lib/mobile/haptics';
 import type { TokenPrices } from 'lib/prices';
-import { useUserVisibleError } from 'lib/telemetry/use-user-visible-error';
 import { navigate } from 'lib/woozie';
 
-import { useCommandAiWalletData } from './command-ai-context';
 import { stepDisplayLabels, useOptionalCommandAiPlan } from './command-ai-plan';
 import { useOptionalCommandDrafts } from './command-drafts';
-import type { CommandAction } from './command-routes';
 import { AnswerCardShell } from './CommandAiAnswerCard';
 import { CommandAiChip } from './CommandAiChip';
 import { PerformanceAnswer, performanceSummary, performanceTitle } from './CommandAiPerformance';
 import { COMMAND_DESTINATIONS } from './CommandDock';
-
-type BarTurn = { id: string; role: 'user' | 'assistant' } & ({ text: string } | { performance: PerformanceResult });
-
-type AiBarState =
-  | { kind: 'idle' }
-  | {
-      kind: 'clarifying';
-      slot: string;
-      questionKey: string;
-      questionParams?: Record<string, string>;
-      chips: ClarificationChip[];
-      draft: HydratedIntentDraft;
-      map: RedactionMap;
-      allowedOptionIds: string[];
-      redactedKinds: RedactedKind[];
-    }
-  | { kind: 'query_result'; result: LocalQueryResult; redactedKinds: RedactedKind[] }
-  | { kind: 'performance_result'; result: PerformanceResult; redactedKinds: RedactedKind[] }
-  | {
-      kind: 'error';
-      messageKey: string;
-      messageParams?: Record<string, string>;
-      fallbackAction?: CommandAction;
-      redactedKinds: RedactedKind[];
-    };
-
-function clientErrorToMessageKey(code: CommandAiErrorCode): string {
-  switch (code) {
-    case 'unconfigured':
-      return 'commandAiUnconfigured';
-    case 'rate_limited':
-      return 'commandAiRateLimited';
-    case 'invalid_response':
-      return 'commandAiInvalidModelOutput';
-    default:
-      return 'commandAiServiceUnavailable';
-  }
-}
+import { useCommandAi } from './useCommandAi';
 
 type TypingPhase = 'typing' | 'holding' | 'erasing' | 'pausing';
 
@@ -155,307 +96,42 @@ export function CommandAiBar({
   );
   const drafts = useOptionalCommandDrafts();
   const planCtx = useOptionalCommandAiPlan();
-  const { contacts, heldNicheTickers, getWalletContext, loadEarnPositions } = useCommandAiWalletData(
-    scope,
-    assets,
-    tokenPrices
+  const openHandoff = useCallback(
+    (handoff: CommandPrefillHandoff) => {
+      if (handoff.action === 'send') {
+        drafts?.writeDraft('send', handoff.draft);
+      } else if (handoff.action === 'swap') {
+        drafts?.writeDraft('swap', handoff.draft);
+      } else if (handoff.action === 'bridge') {
+        drafts?.writeDraft('bridge', handoff.draft);
+      } else if (handoff.action === 'earn') {
+        drafts?.writeDraft('earn', handoff.draft);
+      } else if (handoff.action === 'receive' && handoff.draft) {
+        drafts?.writeDraft('receive', handoff.draft);
+      }
+      navigate(handoff.path);
+    },
+    [drafts]
   );
-
-  const [input, setInput] = useState('');
+  const {
+    input,
+    setInput,
+    state,
+    turns,
+    helpAnswer,
+    setHelpAnswer,
+    pendingKinds,
+    busy,
+    requestError,
+    errorState,
+    clearRequestError,
+    submitPrompt,
+    handleChipClick,
+    dismiss,
+    getWalletContext
+  } = useCommandAi({ scope, assets, tokenPrices, openHandoff, planCtx });
   const [expanded, setExpanded] = useState(false);
   const [focused, setFocused] = useState(false);
-  const [state, setState] = useState<AiBarState>({ kind: 'idle' });
-  const [pendingKinds, setPendingKinds] = useState<RedactedKind[] | null>(null);
-  const [helpAnswer, setHelpAnswer] = useState<Extract<AiCompilerOutput, { op: 'explain' }> | 'topics' | null>(null);
-  const plan = planCtx?.plan;
-  const [requestFailure, setRequestFailure] = useState<{
-    error: Extract<AiBarState, { kind: 'error' }>;
-    state: AiBarState;
-    plan: typeof plan;
-  } | null>(null);
-  const requestError = requestFailure?.state === state && requestFailure.plan === plan ? requestFailure.error : null;
-  const errorState = requestError ?? (state.kind === 'error' ? state : null);
-  useUserVisibleError(errorState ? 'raw_command_ai_failed' : null, 'inline');
-  const [turns, setTurns] = useState<BarTurn[]>([]);
-  const activeAbortRef = useRef<AbortController | null>(null);
-  // A request that outlives the view must not apply its result or navigate.
-  useEffect(() => () => activeAbortRef.current?.abort(), []);
-
-  const applyResolution = useCallback(
-    (resolution: OrchestratorResolution, redactedKinds: RedactedKind[], earnPositions: EarnSubjectSummary[] = []) => {
-      if (resolution.kind === 'plan') {
-        setState({ kind: 'idle' });
-        setInput('');
-        if (planCtx) {
-          planCtx.startPlan(resolution.steps, resolution.map, redactedKinds, getWalletContext(earnPositions));
-          return;
-        }
-        const firstStep = resolution.steps[0];
-        if (firstStep) {
-          applyResolution(
-            resolveDraftToAction(firstStep, resolution.map, getWalletContext(earnPositions)),
-            redactedKinds
-          );
-        }
-        return;
-      }
-
-      if (resolution.kind === 'handoff') {
-        const { handoff } = resolution;
-        if (handoff.action === 'send') {
-          drafts?.writeDraft('send', handoff.draft);
-        } else if (handoff.action === 'swap') {
-          drafts?.writeDraft('swap', handoff.draft);
-        } else if (handoff.action === 'bridge') {
-          drafts?.writeDraft('bridge', handoff.draft);
-        } else if (handoff.action === 'earn') {
-          drafts?.writeDraft('earn', handoff.draft);
-        } else if (handoff.action === 'receive' && handoff.draft) {
-          drafts?.writeDraft('receive', handoff.draft);
-        }
-        setState({ kind: 'idle' });
-        setInput('');
-        navigate(handoff.path);
-        return;
-      }
-
-      if (resolution.kind === 'clarifying') {
-        const questionText = t(resolution.questionKey, resolution.questionParams);
-        setTurns(prev => [...prev.slice(-7), { id: `a-${Date.now()}`, role: 'assistant', text: questionText }]);
-        setState({
-          kind: 'clarifying',
-          slot: resolution.slot,
-          questionKey: resolution.questionKey,
-          questionParams: resolution.questionParams,
-          chips: resolution.chips,
-          draft: resolution.draft,
-          map: resolution.map,
-          allowedOptionIds: resolution.allowedOptionIds,
-          redactedKinds
-        });
-        setInput('');
-        return;
-      }
-
-      if (resolution.kind === 'cancelled') {
-        planCtx?.dismissPlan();
-        setState({ kind: 'idle' });
-        setInput('');
-        return;
-      }
-
-      if (resolution.kind === 'error') {
-        const msg = t(resolution.messageKey, resolution.messageParams);
-        setTurns(prev => [...prev.slice(-7), { id: `e-${Date.now()}`, role: 'assistant', text: msg }]);
-        setState({
-          kind: 'error',
-          messageKey: resolution.messageKey,
-          messageParams: resolution.messageParams,
-          fallbackAction: resolution.fallbackAction,
-          redactedKinds
-        });
-      }
-    },
-    [drafts, getWalletContext, planCtx, t]
-  );
-
-  const dismiss = useCallback(() => {
-    activeAbortRef.current?.abort();
-    activeAbortRef.current = null;
-    setPendingKinds(null);
-    setState({ kind: 'idle' });
-  }, []);
-
-  const handleChipClick = useCallback(
-    (chip: ClarificationChip) => {
-      if (state.kind !== 'clarifying' || pendingKinds !== null) return;
-      const nextResolution = applyChipSelection(
-        {
-          kind: 'clarifying',
-          slot: state.slot,
-          questionKey: state.questionKey,
-          questionParams: state.questionParams,
-          chips: state.chips,
-          draft: state.draft,
-          map: state.map,
-          allowedOptionIds: state.allowedOptionIds
-        },
-        chip,
-        getWalletContext()
-      );
-      applyResolution(nextResolution, state.redactedKinds);
-    },
-    [state, pendingKinds, getWalletContext, applyResolution]
-  );
-
-  const submitPrompt = useCallback(
-    async (prompt: string, topic?: keyof typeof COMMAND_HELP_TOPICS) => {
-      if (!prompt || activeAbortRef.current) return;
-      const helpOnly = topic !== undefined;
-      const setRequestError = (error: Extract<AiBarState, { kind: 'error' }> | null) => {
-        const nextState: AiBarState = error && state.kind === 'error' ? { kind: 'idle' } : state;
-        if (nextState !== state) setState(nextState);
-        setRequestFailure(error && { error, state: nextState, plan: planCtx?.plan });
-      };
-      if (prompt.length > COMMAND_AI_MAX_TEXT_CHARS) {
-        setRequestError({
-          kind: 'error',
-          messageKey: 'commandAiInputTooLong',
-          messageParams: { limit: String(COMMAND_AI_MAX_TEXT_CHARS) },
-          redactedKinds: []
-        });
-        return;
-      }
-      const raw = prompt.trim();
-      if (!raw) return;
-      if (containsCommandSecret(raw)) {
-        setRequestError({ kind: 'error', messageKey: 'commandAiHelpSecret', redactedKinds: [] });
-        setInput('');
-        return;
-      }
-
-      const previousClarifying = state.kind === 'clarifying' ? state : undefined;
-      const controller = new AbortController();
-      activeAbortRef.current = controller;
-
-      const redaction = redactPrompt(raw, { contacts, heldNicheTickers });
-      const activeMap = previousClarifying ? mergeRedactionMaps(previousClarifying.map, redaction.map) : redaction.map;
-      const redactedKinds = redaction.redactedTokensSummary;
-
-      setTurns(prev => [...prev.slice(-7), { id: `u-${Date.now()}`, role: 'user', text: raw }]);
-      setPendingKinds(redactedKinds);
-
-      try {
-        const helpContext = topic ?? (helpAnswer === 'topics' ? null : (helpAnswer?.topic ?? null));
-        const snapshot =
-          !helpOnly && previousClarifying
-            ? createClarificationSnapshot(
-                previousClarifying.draft,
-                previousClarifying.slot,
-                previousClarifying.allowedOptionIds
-              )
-            : undefined;
-        const output = await compileCommandPrompt({
-          redactedText: redaction.redactedText,
-          helpContext,
-          ...(snapshot ? { snapshot } : {}),
-          signal: controller.signal
-        });
-        if (controller.signal.aborted) return;
-        setRequestError(null);
-        if (output.op === 'explain') {
-          if (topic !== undefined && output.topic !== topic) {
-            throw new CommandAiClientError('invalid_response', 'The service returned a different help topic');
-          }
-          if (state.kind === 'error') setState({ kind: 'idle' });
-          setHelpAnswer(output);
-          if (!helpOnly) setInput(current => (current.trim() === raw ? '' : current));
-          return;
-        }
-        if (helpOnly) throw new CommandAiClientError('invalid_response', 'The service did not return an explanation');
-        if (previousClarifying && output.op === 'unsupported') {
-          setRequestError({ kind: 'error', messageKey: 'commandAiUnsupported', redactedKinds });
-          return;
-        }
-
-        if (output.op === 'query_ledger') {
-          if (!verifyProvenance(output, redaction.map)) {
-            setHelpAnswer(null);
-            setState({
-              kind: 'error',
-              messageKey: 'commandAiInvalidModelOutput',
-              redactedKinds
-            });
-            return;
-          }
-          const result = await executeLocalLedgerQuery(output, {
-            accountId: scope.accountId,
-            balances: assets,
-            tokenPrices,
-            map: redaction.map
-          });
-          if (controller.signal.aborted) return;
-          planCtx?.dismissPlan();
-          setHelpAnswer(null);
-          setTurns(prev => [...prev.slice(-7), { id: `q-${Date.now()}`, role: 'assistant', text: result.summaryText }]);
-          setState({ kind: 'query_result', result, redactedKinds });
-          setInput('');
-          return;
-        }
-
-        if (output.op === 'query_performance') {
-          if (!verifyProvenance(output, redaction.map)) {
-            setHelpAnswer(null);
-            setState({ kind: 'error', messageKey: 'commandAiInvalidModelOutput', redactedKinds });
-            return;
-          }
-          const result = await loadPerformance(output, {
-            scope,
-            balances: assets,
-            tokenPrices,
-            map: redaction.map
-          });
-          if (controller.signal.aborted) return;
-          planCtx?.dismissPlan();
-          setHelpAnswer(null);
-          setTurns(prev => [...prev.slice(-7), { id: `p-${Date.now()}`, role: 'assistant', performance: result }]);
-          setState({ kind: 'performance_result', result, redactedKinds });
-          setInput('');
-          return;
-        }
-
-        const isEarnWithdraw =
-          (output.op === 'set_intent' && output.action === 'earn' && output.earn_op === 'withdraw') ||
-          (output.op === 'set_plan' && output.steps.some(s => s.action === 'earn' && s.earn_op === 'withdraw')) ||
-          (output.op === 'patch_slots' &&
-            (output.patch.earn_op === 'withdraw' || previousClarifying?.draft.earnOp === 'withdraw') &&
-            (output.patch.action === 'earn' || previousClarifying?.draft.action === 'earn'));
-        const earnPositions = isEarnWithdraw ? await loadEarnPositions() : [];
-        if (controller.signal.aborted) return;
-        setHelpAnswer(null);
-
-        const effectiveMap = output.op === 'patch_slots' ? activeMap : redaction.map;
-        const resolution = compileOutputToResolution(
-          output,
-          effectiveMap,
-          getWalletContext(earnPositions),
-          output.op === 'patch_slots' ? previousClarifying?.draft : undefined
-        );
-        applyResolution(resolution, redactedKinds, earnPositions);
-        if (output.op !== 'set_plan' && resolution.kind !== 'cancelled') {
-          planCtx?.dismissPlan();
-        }
-      } catch (error) {
-        if (controller.signal.aborted) return;
-        const messageKey =
-          error instanceof CommandAiClientError ? clientErrorToMessageKey(error.code) : 'commandAiServiceUnavailable';
-        setRequestError({
-          kind: 'error',
-          messageKey,
-          fallbackAction: helpOnly ? undefined : previousClarifying?.draft.action,
-          redactedKinds
-        });
-      } finally {
-        if (activeAbortRef.current === controller) {
-          activeAbortRef.current = null;
-          setPendingKinds(null);
-        }
-      }
-    },
-    [
-      state,
-      helpAnswer,
-      contacts,
-      heldNicheTickers,
-      scope,
-      assets,
-      tokenPrices,
-      loadEarnPositions,
-      planCtx,
-      getWalletContext,
-      applyResolution
-    ]
-  );
 
   const handleSubmit = (event?: React.FormEvent) => {
     event?.preventDefault();
@@ -463,7 +139,6 @@ export function CommandAiBar({
   };
 
   const activeRedactedKinds = pendingKinds ?? (state.kind === 'idle' ? [] : state.redactedKinds);
-  const busy = pendingKinds !== null;
   const activePlan = state.kind === 'idle' ? planCtx?.plan : null;
   const answer = helpAnswer === 'topics' ? null : helpAnswer;
   const help = answer ? COMMAND_HELP_TOPICS[answer.topic] : null;
@@ -899,7 +574,7 @@ export function CommandAiBar({
           eyebrow={t('commandAiAssistantName')}
           title={t(errorState.messageKey, errorState.messageParams)}
           redactedKinds={errorState.redactedKinds}
-          onDismiss={requestError ? () => setRequestFailure(null) : dismiss}
+          onDismiss={requestError ? clearRequestError : dismiss}
           tone="error"
         >
           {errorState.fallbackAction && (

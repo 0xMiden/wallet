@@ -10381,6 +10381,89 @@
     "message": "Denemeniz gereken oyunlar",
     "englishSource": "Games to try"
   },
+  "quickActions": {
+    "message": "Hızlı işlemler",
+    "englishSource": "Quick actions"
+  },
+  "helperName": {
+    "message": "Bread yardımcı olur",
+    "englishSource": "Bread helps"
+  },
+  "helperHeading": {
+    "message": "Paranla ne yapmak istiyorsun?",
+    "englishSource": "What do you want to do with your money?"
+  },
+  "helperHint": {
+    "message": "İstediğin gibi sor.",
+    "englishSource": "Ask any way you like."
+  },
+  "helperPlaceholder": {
+    "message": "Bread’e yaz",
+    "englishSource": "Message Bread"
+  },
+  "helperSpeak": {
+    "message": "Konuş",
+    "englishSource": "Speak"
+  },
+  "helperListening": {
+    "message": "Dinliyorum…",
+    "englishSource": "Listening…"
+  },
+  "helperStopListening": {
+    "message": "Dinlemeyi durdur",
+    "englishSource": "Stop listening"
+  },
+  "helperMicDenied": {
+    "message": "Bread ile konuşmak için Ayarlar’da mikrofona ve konuşma tanımaya izin ver.",
+    "englishSource": "Allow the microphone and speech recognition in Settings to talk to Bread."
+  },
+  "helperMicFailed": {
+    "message": "Duyamadım. Tekrar dene veya yaz.",
+    "englishSource": "I didn’t catch that. Try again, or type it."
+  },
+  "helperUnavailable": {
+    "message": "Şu anda yanıt veremiyorum. Birazdan tekrar dene.",
+    "englishSource": "I can’t answer right now. Try again in a moment."
+  },
+  "helperUnclear": {
+    "message": "Anlayamadım. Başka şekilde söyle.",
+    "englishSource": "I didn’t get that. Try saying it another way."
+  },
+  "helperSuggestSwap": {
+    "message": "$amount$ $from$ karşılığında $to$ al",
+    "englishSource": "Swap $amount$ $from$ to $to$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      },
+      "from": {
+        "content": "$2"
+      },
+      "to": {
+        "content": "$3"
+      }
+    }
+  },
+  "helperSuggestWeek": {
+    "message": "Param bu hafta nasıldı?",
+    "englishSource": "How did my money do this week?"
+  },
+  "helperSuggestSent": {
+    "message": "Bu ay ne kadar gönderdim?",
+    "englishSource": "How much did I send this month?"
+  },
+  "helperStepsHeading": {
+    "message": "Plan bu. Her adımı aç.",
+    "englishSource": "Here’s the plan. Open each step."
+  },
+  "helperRecipientHint": {
+    "message": "Bir ad yaz veya adres yapıştır.",
+    "englishSource": "Type a name or paste an address."
+  },
+  "helperHoldHint": {
+    "message": "Bread’e sormak için basılı tut",
+    "englishSource": "Hold to ask Bread"
+  },
   "arcadeQuickActions": {
     "message": "Arcade kısayolları",
     "englishSource": "Arcade shortcuts"

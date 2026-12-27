@@ -3,6 +3,8 @@ import React, { FC, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { Icon, IconName } from 'app/icons/v2';
+import { CardButton } from 'components/ui/Card';
+import { IconCircle } from 'components/ui/FactRow';
 import { subscribeToLiveQuery } from 'lib/dexie-live-query';
 import { hasSidebarCachedHome, isBridgeConfigReady } from 'lib/extension/sidebar-home-strips';
 import * as Repo from 'lib/miden/repo';
@@ -58,19 +60,20 @@ export const RedPacketsHomeStrip: FC<RedPacketsHomeStripProps> = ({ reveal }) =>
   return (
     <div data-home-reveal={reveal ? '' : undefined}>
       {sidebarPending && <span hidden data-sidebar-home-card-pending="red-packets" />}
-      <button
-        type="button"
+      <CardButton
+        surface="outline"
+        padding="row"
         data-testid="red-packets-home-strip"
         onClick={() => navigate('/red-packets')}
-        className="flex w-full items-center justify-between gap-3 rounded-2xl border border-hairline bg-accent-packet-tint px-4 py-3 text-left transition-colors hover:bg-fill-pressed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-packet"
+        className="flex w-full items-center justify-between gap-3"
       >
-        <div className="flex min-w-0 items-center gap-2.5">
-          <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-page text-accent-packet">
-            <Icon name={IconName.Send} size="sm" />
-          </span>
+        <div className="flex min-w-0 items-center gap-3">
+          <IconCircle size="lg" className="bg-accent-packet text-accent-packet-on">
+            <Icon name={IconName.Send} />
+          </IconCircle>
           <div className="min-w-0">
-            <div className="text-row-title font-semibold text-accent-packet-ink">{t('redPacketsTitle')}</div>
-            <div className="truncate text-caption text-muted">{t('redPacketsHomeHint')}</div>
+            <div className="text-row-title font-extrabold text-ink">{t('redPacketsTitle')}</div>
+            <div className="truncate text-caption-heading text-muted">{t('redPacketsHomeHint')}</div>
           </div>
         </div>
         <div className="flex shrink-0 items-center gap-2">
@@ -82,9 +85,9 @@ export const RedPacketsHomeStrip: FC<RedPacketsHomeStripProps> = ({ reveal }) =>
               {t('redPacketsActiveCount', { count: activeCount })}
             </span>
           )}
-          <Icon name={IconName.ChevronRightLucide} size="xs" className="text-muted" aria-hidden="true" />
+          <Icon name={IconName.ChevronRightLucide} size="xs" className="text-ink" aria-hidden="true" />
         </div>
-      </button>
+      </CardButton>
     </div>
   );
 };

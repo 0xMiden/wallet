@@ -10380,6 +10380,89 @@
     "message": "해볼 만한 게임들",
     "englishSource": "Games to try"
   },
+  "quickActions": {
+    "message": "빠른 작업",
+    "englishSource": "Quick actions"
+  },
+  "helperName": {
+    "message": "Bread가 도와드려요",
+    "englishSource": "Bread helps"
+  },
+  "helperHeading": {
+    "message": "돈으로 무엇을 하고 싶으세요?",
+    "englishSource": "What do you want to do with your money?"
+  },
+  "helperHint": {
+    "message": "편하게 물어보세요.",
+    "englishSource": "Ask any way you like."
+  },
+  "helperPlaceholder": {
+    "message": "Bread에게 메시지",
+    "englishSource": "Message Bread"
+  },
+  "helperSpeak": {
+    "message": "말하기",
+    "englishSource": "Speak"
+  },
+  "helperListening": {
+    "message": "듣고 있어요…",
+    "englishSource": "Listening…"
+  },
+  "helperStopListening": {
+    "message": "듣기 중지",
+    "englishSource": "Stop listening"
+  },
+  "helperMicDenied": {
+    "message": "Bread와 대화하려면 설정에서 마이크와 음성 인식을 허용하세요.",
+    "englishSource": "Allow the microphone and speech recognition in Settings to talk to Bread."
+  },
+  "helperMicFailed": {
+    "message": "잘 듣지 못했어요. 다시 말하거나 입력해 주세요.",
+    "englishSource": "I didn’t catch that. Try again, or type it."
+  },
+  "helperUnavailable": {
+    "message": "지금은 답할 수 없어요. 잠시 후 다시 시도해 주세요.",
+    "englishSource": "I can’t answer right now. Try again in a moment."
+  },
+  "helperUnclear": {
+    "message": "이해하지 못했어요. 다르게 말해 주세요.",
+    "englishSource": "I didn’t get that. Try saying it another way."
+  },
+  "helperSuggestSwap": {
+    "message": "$amount$ $from$를 $to$로 스왑",
+    "englishSource": "Swap $amount$ $from$ to $to$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      },
+      "from": {
+        "content": "$2"
+      },
+      "to": {
+        "content": "$3"
+      }
+    }
+  },
+  "helperSuggestWeek": {
+    "message": "이번 주 내 돈은 어땠어?",
+    "englishSource": "How did my money do this week?"
+  },
+  "helperSuggestSent": {
+    "message": "이번 달에 얼마를 보냈어?",
+    "englishSource": "How much did I send this month?"
+  },
+  "helperStepsHeading": {
+    "message": "이렇게 진행해요. 각 단계를 열어 주세요.",
+    "englishSource": "Here’s the plan. Open each step."
+  },
+  "helperRecipientHint": {
+    "message": "이름을 입력하거나 주소를 붙여넣으세요.",
+    "englishSource": "Type a name or paste an address."
+  },
+  "helperHoldHint": {
+    "message": "길게 눌러 Bread에게 물어보기",
+    "englishSource": "Hold to ask Bread"
+  },
   "arcadeQuickActions": {
     "message": "아케이드 단축키",
     "englishSource": "Arcade shortcuts"

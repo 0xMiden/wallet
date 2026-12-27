@@ -45,7 +45,7 @@ export interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElemen
   isLoading?: boolean;
   /**
    * The brand `primary` as a chunky key: it stands on a darker orange edge and sinks onto it when
-   * pressed, like the chunky cards (Home's Deposit and Withdraw).
+   * pressed, like the chunky cards (Receive's actions, the Arcade).
    */
   chunky?: boolean;
   /** Stacks button contents vertically with automatic height for multi-line CTAs. */

@@ -10382,6 +10382,89 @@
     "message": "Ігри, які варто спробувати",
     "englishSource": "Games to try"
   },
+  "quickActions": {
+    "message": "Швидкі дії",
+    "englishSource": "Quick actions"
+  },
+  "helperName": {
+    "message": "Bread допоможе",
+    "englishSource": "Bread helps"
+  },
+  "helperHeading": {
+    "message": "Що ви хочете зробити зі своїми грошима?",
+    "englishSource": "What do you want to do with your money?"
+  },
+  "helperHint": {
+    "message": "Запитуйте як завгодно.",
+    "englishSource": "Ask any way you like."
+  },
+  "helperPlaceholder": {
+    "message": "Повідомлення для Bread",
+    "englishSource": "Message Bread"
+  },
+  "helperSpeak": {
+    "message": "Говорити",
+    "englishSource": "Speak"
+  },
+  "helperListening": {
+    "message": "Слухаю…",
+    "englishSource": "Listening…"
+  },
+  "helperStopListening": {
+    "message": "Припинити слухати",
+    "englishSource": "Stop listening"
+  },
+  "helperMicDenied": {
+    "message": "Дозвольте мікрофон і розпізнавання мовлення в Налаштуваннях, щоб говорити з Bread.",
+    "englishSource": "Allow the microphone and speech recognition in Settings to talk to Bread."
+  },
+  "helperMicFailed": {
+    "message": "Не розчув. Повторіть або напишіть.",
+    "englishSource": "I didn’t catch that. Try again, or type it."
+  },
+  "helperUnavailable": {
+    "message": "Зараз не можу відповісти. Спробуйте трохи пізніше.",
+    "englishSource": "I can’t answer right now. Try again in a moment."
+  },
+  "helperUnclear": {
+    "message": "Не зрозумів. Скажіть інакше.",
+    "englishSource": "I didn’t get that. Try saying it another way."
+  },
+  "helperSuggestSwap": {
+    "message": "Обміняти $amount$ $from$ на $to$",
+    "englishSource": "Swap $amount$ $from$ to $to$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      },
+      "from": {
+        "content": "$2"
+      },
+      "to": {
+        "content": "$3"
+      }
+    }
+  },
+  "helperSuggestWeek": {
+    "message": "Як змінилися мої гроші за тиждень?",
+    "englishSource": "How did my money do this week?"
+  },
+  "helperSuggestSent": {
+    "message": "Скільки я надіслав цього місяця?",
+    "englishSource": "How much did I send this month?"
+  },
+  "helperStepsHeading": {
+    "message": "Ось план. Відкрийте кожен крок.",
+    "englishSource": "Here’s the plan. Open each step."
+  },
+  "helperRecipientHint": {
+    "message": "Введіть ім’я або вставте адресу.",
+    "englishSource": "Type a name or paste an address."
+  },
+  "helperHoldHint": {
+    "message": "Утримуйте, щоб запитати Bread",
+    "englishSource": "Hold to ask Bread"
+  },
   "arcadeQuickActions": {
     "message": "Скорочення в Arcade",
     "englishSource": "Arcade shortcuts"

@@ -108,23 +108,14 @@
         background-color: #fbfbfb;
       }
 
-      .miden-splash-brand {
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        gap: 44px;
-        width: 100%;
-      }
-
-      .miden-splash-mark {
-        width: min(56vw, 220px);
+      /* The picture of the iOS launch screen (Splash.imageset), at the size and place that screen draws it:
+         1084px wide and 126px above the middle of a 2732px square that fills the window's longer side. The handover then shows no jump. */
+      .miden-splash-art {
+        width: 39.68vmax;
+        max-width: none;
         height: auto;
-      }
-
-      .miden-splash-wordmark {
-        width: min(58vw, 220px);
-        height: auto;
-        object-fit: contain;
+        flex-shrink: 0;
+        transform: translateY(-4.61vmax);
       }
     </style>
   </head>
@@ -135,10 +126,7 @@
       removes #miden-splash after the React render call returns.
     -->
     <div id="miden-splash">
-      <div class="miden-splash-brand" aria-hidden="true">
-        <img class="miden-splash-mark" src="misc/brand/new-bread.svg" alt="" />
-        <img class="miden-splash-wordmark" src="misc/brand/bread-text.svg" alt="" />
-      </div>
+      <img class="miden-splash-art" src="misc/brand/load-screen.webp" alt="" />
     </div>
     <div id="root"></div>
     <script type="module" src="/src/mobile-app.tsx"></script>

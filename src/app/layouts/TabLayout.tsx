@@ -27,6 +27,7 @@ import {
   usePageRevealedByLayer
 } from 'app/layouts/page-active';
 import { announceFooterMounted } from 'app/pages/Browser/peek-footer';
+import { QuickActions } from 'app/templates/QuickActions';
 import { BottomNav, BottomNavItem, SegmentedActionBar } from 'components/ui';
 import { pagerMotion, playKeyframes, usePreset, useTabBarMotion } from 'lib/animation';
 import { useHasUnreadBadges } from 'lib/badges/useWalletBadges';
@@ -213,10 +214,10 @@ const FloatingNavBar = forwardRef<FloatingNavBarHandle, FloatingNavBarProps>(
       <div
         data-navbar-presentation={mobile ? presentation : undefined}
         className={classNames(
-          'pointer-events-none flex-1 min-w-0 flex justify-center',
+          'pointer-events-none flex-1 min-w-0 flex justify-center gap-2',
           'px-4',
           !isIOS() && 'pb-2',
-          mobile && 'items-end'
+          mobile ? 'items-end' : 'items-center'
         )}
       >
         <BottomNav
@@ -228,7 +229,9 @@ const FloatingNavBar = forwardRef<FloatingNavBarHandle, FloatingNavBarProps>(
             onChange(id);
           }}
           className="pointer-events-auto"
+          shared
         />
+        <QuickActions condensed={mobile && condensed} className="pointer-events-auto" />
       </div>
     );
   }

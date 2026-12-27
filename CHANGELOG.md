@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.19.9 (TBD)
+
+- [FEAT][all] Add a plus button beside the bottom navigation: a tap turns the screen to glass with Send, Receive, Swap, Deposit and Withdraw as large names, and the one picked flies into its tab.
+- [FEAT][all] Hold the plus button to open Bread helps, a card that grows out of the button and takes a request by message, or by voice on iPhone: it answers questions about your activity and opens Send, Swap or Earn already filled in.
+- [CHANGE][all] Flatten the Deposit, Withdraw and Red Packets tiles on Home.
+- [CHANGE][mobile] Show new Bread artwork on the load screen.
+
 ## 1.19.8 (TBD)
 
 - [FIX][all] Fall back to the Guardian account's hot signing key during storage recovery rebuilds (skipping the cold key whenever the seed phrase is not stored, and falling back from cold to hot on signing or HTTP 401/403 refusals after re-checking that the vault and RPC are still current), short-circuit absent chain floors before remote fetches, and attach a closed-enum `storageRecoveryCause` tag on `WalletStorageDiagnostic` recovery failure reports without changing Sentry grouping.

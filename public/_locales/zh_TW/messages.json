@@ -10380,6 +10380,89 @@
     "message": "值得一試的遊戲",
     "englishSource": "Games to try"
   },
+  "quickActions": {
+    "message": "快速操作",
+    "englishSource": "Quick actions"
+  },
+  "helperName": {
+    "message": "Bread 來幫忙",
+    "englishSource": "Bread helps"
+  },
+  "helperHeading": {
+    "message": "你想用你的錢做什麼？",
+    "englishSource": "What do you want to do with your money?"
+  },
+  "helperHint": {
+    "message": "想怎麼問都可以。",
+    "englishSource": "Ask any way you like."
+  },
+  "helperPlaceholder": {
+    "message": "傳訊息給 Bread",
+    "englishSource": "Message Bread"
+  },
+  "helperSpeak": {
+    "message": "說話",
+    "englishSource": "Speak"
+  },
+  "helperListening": {
+    "message": "正在聆聽…",
+    "englishSource": "Listening…"
+  },
+  "helperStopListening": {
+    "message": "停止聆聽",
+    "englishSource": "Stop listening"
+  },
+  "helperMicDenied": {
+    "message": "請在「設定」中允許麥克風和語音辨識，以便與 Bread 對話。",
+    "englishSource": "Allow the microphone and speech recognition in Settings to talk to Bread."
+  },
+  "helperMicFailed": {
+    "message": "沒聽清楚。請再說一次，或直接輸入。",
+    "englishSource": "I didn’t catch that. Try again, or type it."
+  },
+  "helperUnavailable": {
+    "message": "目前無法回答，請稍後再試。",
+    "englishSource": "I can’t answer right now. Try again in a moment."
+  },
+  "helperUnclear": {
+    "message": "沒聽懂，請換個說法。",
+    "englishSource": "I didn’t get that. Try saying it another way."
+  },
+  "helperSuggestSwap": {
+    "message": "將 $amount$ $from$ 兌換為 $to$",
+    "englishSource": "Swap $amount$ $from$ to $to$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      },
+      "from": {
+        "content": "$2"
+      },
+      "to": {
+        "content": "$3"
+      }
+    }
+  },
+  "helperSuggestWeek": {
+    "message": "這週我的錢表現如何？",
+    "englishSource": "How did my money do this week?"
+  },
+  "helperSuggestSent": {
+    "message": "這個月我轉出了多少？",
+    "englishSource": "How much did I send this month?"
+  },
+  "helperStepsHeading": {
+    "message": "計畫如下，請逐步開啟。",
+    "englishSource": "Here’s the plan. Open each step."
+  },
+  "helperRecipientHint": {
+    "message": "輸入名稱或貼上地址。",
+    "englishSource": "Type a name or paste an address."
+  },
+  "helperHoldHint": {
+    "message": "長按詢問 Bread",
+    "englishSource": "Hold to ask Bread"
+  },
   "arcadeQuickActions": {
     "message": "Arcade 快捷鍵",
     "englishSource": "Arcade shortcuts"
