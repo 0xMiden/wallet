@@ -14,6 +14,7 @@ import {
   writeTokenMetadataOverride
 } from './overrides';
 import { hasKnownScale } from './scale';
+import { METADATA_QUEUE_JOB_TIMEOUT_MS } from './storage';
 import type { AssetMetadata } from './types';
 
 // The testnet document's swap registry (IETH priced at ETH), in place of the one the wallet used to compile in.
@@ -268,7 +269,7 @@ describe('persistence', () => {
       );
       const nextAfterRead = writeTokenMetadataOverride('mtst1b', { name: 'New', symbol: 'NEW' });
 
-      await jest.advanceTimersByTimeAsync(10_000);
+      await jest.advanceTimersByTimeAsync(METADATA_QUEUE_JOB_TIMEOUT_MS);
       expect(await stalledRead).toMatchObject({ name: 'StorageTimeoutError' });
       await nextAfterRead;
       releaseRead({ mtst1a: { name: 'Stale', symbol: 'STL' } });
@@ -284,7 +285,7 @@ describe('persistence', () => {
       );
       const nextAfterWrite = writeTokenMetadataOverride('mtst1d', { name: 'D', symbol: 'DDD' });
 
-      await jest.advanceTimersByTimeAsync(10_000);
+      await jest.advanceTimersByTimeAsync(METADATA_QUEUE_JOB_TIMEOUT_MS);
       expect(await stalledWrite).toMatchObject({ name: 'StorageTimeoutError' });
       await nextAfterWrite;
       releaseWrite();

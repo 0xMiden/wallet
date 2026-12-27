@@ -185,7 +185,8 @@ describe('a balance refresh whose native storage reply is lost (#2518)', () => {
         inFlight: false
       });
 
-      // Capture counts right before releasing the abandoned reply: isLive() must stop all post-timeout side effects.
+      // Capture counts right before releasing the abandoned reply: for 'get', isLive() must stop all post-timeout
+      // side effects; for 'set', the write queue has already timed out and released so counts stay stable.
       const setAssetsBefore = setAssetsSpy.mock.calls.length;
       const prefsSetBefore = prefsSetSpy.mock.calls.length;
       const prefsGetBefore = prefsGetSpy.mock.calls.length;
