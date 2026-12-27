@@ -3,10 +3,14 @@ import '../../../../test/jest-mocks';
 import { act, renderHook } from '@testing-library/react';
 
 import { useAllBalances } from 'lib/miden/front/balance';
-import { TOKENS_BASE_METADATA_STORAGE_KEY, TOKENS_METADATA_SCHEMA_STORAGE_KEY } from 'lib/miden/metadata/storage';
+import {
+  METADATA_QUEUE_JOB_TIMEOUT_MS,
+  TOKENS_BASE_METADATA_STORAGE_KEY,
+  TOKENS_METADATA_SCHEMA_STORAGE_KEY
+} from 'lib/miden/metadata/storage';
 import { __resetFaucetAssetsMetadataForTest, useWalletStore } from 'lib/store';
 
-import { fetchingAddresses } from './fetchBalances';
+import { BALANCE_ROWS_TIMEOUT_MS, fetchingAddresses } from './fetchBalances';
 
 /**
  * Repro for #2518: Home keeps the balance from before a withdrawal until the app restarts.
@@ -69,9 +73,11 @@ jest.mock('lib/miden/assets', () => ({
 }));
 
 // A token with no cached record makes the refresh write its metadata.
+const mockFetchChainTokenMetadata = jest.fn(async (id: string) => ({ name: id, symbol: 'NEW', decimals: 6 }));
 jest.mock('lib/miden/metadata', () => ({
   ...jest.requireActual('lib/miden/metadata'),
-  fetchTokenMetadata: async (id: string) => ({ name: id, symbol: 'NEW', decimals: 6 })
+  fetchChainTokenMetadata: (...args: unknown[]) => mockFetchChainTokenMetadata(...(args as [string])),
+  fetchTokenMetadata: (...args: unknown[]) => mockFetchChainTokenMetadata(...(args as [string]))
 }));
 
 jest.mock('lib/miden/sdk/helpers', () => ({
@@ -154,6 +160,10 @@ describe('a balance refresh whose native storage reply is lost (#2518)', () => {
   it.each<BridgeMethod>(['get', 'set'])(
     'shows the new balance after the burn when one Preferences.%s reply was lost',
     async method => {
+      const { Preferences } = jest.requireMock<typeof import('@capacitor/preferences')>('@capacitor/preferences');
+      const setAssetsSpy = jest.spyOn(useWalletStore.getState(), 'setAssetsMetadata');
+      const prefsSetSpy = jest.spyOn(Preferences, 'set');
+      const prefsGetSpy = jest.spyOn(Preferences, 'get');
       const { unmount } = renderHook(() => useAllBalances(ADDRESS, {}));
       await advance(0);
       expect(usdcxOf(ADDRESS)).toBe(6.713681);
@@ -165,17 +175,33 @@ describe('a balance refresh whose native storage reply is lost (#2518)', () => {
       expect(mockLostReplies).toHaveLength(1);
 
       mockVault = { [USDCX]: AFTER_BURN, [NEW_TOKEN]: 1n };
-      await advance(REPORTED_STALE_MS);
-
+      // Queue timeout releases a lost 'set' reply well before BALANCE_ROWS_TIMEOUT_MS; a lost 'get' waits for it.
+      const waitMs =
+        method === 'set' ? METADATA_QUEUE_JOB_TIMEOUT_MS + 2 * POLL_MS : BALANCE_ROWS_TIMEOUT_MS + 2 * POLL_MS;
+      expect(METADATA_QUEUE_JOB_TIMEOUT_MS + 2 * POLL_MS).toBeLessThan(BALANCE_ROWS_TIMEOUT_MS);
+      await advance(waitMs);
       expect({ usdcx: usdcxOf(ADDRESS), inFlight: fetchingAddresses.has(ADDRESS) }).toEqual({
         usdcx: 1.713681,
         inFlight: false
       });
 
-      // The abandoned refresh read the vault before the burn: a late reply must not bring that balance back.
+      // Capture counts right before releasing the abandoned reply: isLive() must stop all post-timeout side effects.
+      const setAssetsBefore = setAssetsSpy.mock.calls.length;
+      const prefsSetBefore = prefsSetSpy.mock.calls.length;
+      const prefsGetBefore = prefsGetSpy.mock.calls.length;
       releaseLostReplies();
       await advance(0);
+      expect(setAssetsSpy.mock.calls.length).toBe(setAssetsBefore);
+      expect(prefsSetSpy.mock.calls.length).toBe(prefsSetBefore);
+      expect(prefsGetSpy.mock.calls.length).toBe(prefsGetBefore);
       expect(usdcxOf(ADDRESS)).toBe(1.713681);
+
+      // Still correct after the full 12 minutes reported in #2518.
+      await advance(REPORTED_STALE_MS);
+      expect(usdcxOf(ADDRESS)).toBe(1.713681);
+      setAssetsSpy.mockRestore();
+      prefsSetSpy.mockRestore();
+      prefsGetSpy.mockRestore();
       unmount();
     }
   );
@@ -192,7 +218,7 @@ describe('a balance refresh whose native storage reply is lost (#2518)', () => {
     // This account has its own in-flight entry, and its token needs a write. Only the shared queue can stop its read.
     mockVault = { [USDCX]: BEFORE_BURN, [OTHER_NEW_TOKEN]: 1n };
     const second = renderHook(() => useAllBalances(OTHER_ADDRESS, {}));
-    await advance(REPORTED_STALE_MS);
+    await advance(METADATA_QUEUE_JOB_TIMEOUT_MS + 2 * POLL_MS);
 
     expect(usdcxOf(OTHER_ADDRESS)).toBe(6.713681);
     second.unmount();
