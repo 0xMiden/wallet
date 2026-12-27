@@ -231,11 +231,9 @@ export const GeneratingTransactionPage: FC<GeneratingTransactionPageProps> = ({ 
     ? (accounts.find(a => sameWalletAccountId(a.publicKey, active.accountId))?.type ?? currentAccountType)
     : currentAccountType;
   const isGuardian = txAccountType === WalletType.Guardian;
-  const transactionWait = useTransactionWait(
-    active,
-    isGuardian,
-    isExtension() || zustandProvider.finalizeSignatureSwitch !== undefined
-  );
+  // On extension the SW runs `vaultGuardianProvider`, and off-extension `in-process-request-handler.ts` starts the
+  // same vault processor for unlocks and signature switches, so queued `switch-signature-scheme` rows count everywhere.
+  const transactionWait = useTransactionWait(active, isGuardian);
   const marketDepositForOtherAccount = Boolean(
     marketDeposit &&
     active?.accountId &&
