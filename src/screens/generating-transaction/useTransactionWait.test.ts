@@ -59,3 +59,141 @@ it('reads nothing for an account with no Guardian, or once the proposal is accep
   expect(result.current).toBeUndefined();
   expect(where).not.toHaveBeenCalled();
 });
+
+it('drops stale rows across a post-approval gap and requeue before the next liveQuery emits', async () => {
+  await transactions.bulkPut([claim, row()]);
+  const { result, rerender } = renderHook(({ tx }) => useTransactionWait(tx, true), { initialProps: { tx: row() } });
+  await waitFor(() => expect(result.current?.ahead?.id).toBe('claim'));
+
+  // Leave the wait at signing-proposal and remove the ahead row while unsubscribed.
+  rerender({ tx: row({ status: ITransactionStatus.GeneratingTransaction, stage: 'signing-proposal' }) });
+  expect(result.current).toBeUndefined();
+  await act(async () => {
+    await transactions.delete('claim');
+  });
+
+  // Re-enter Queued: stale claim must not flash before Dexie emits the empty query result.
+  rerender({ tx: row({ status: ITransactionStatus.Queued, stage: 'creating-proposal' }) });
+  expect(result.current).toBeUndefined();
+});
+
+it('drops stale rows immediately when switching to a different txId on another account', async () => {
+  await transactions.bulkPut([claim, row({ id: 'tx-a', accountId: 'account-a' })]);
+  const { result, rerender } = renderHook(({ tx }) => useTransactionWait(tx, true), {
+    initialProps: { tx: row({ id: 'tx-a', accountId: 'account-a' }) }
+  });
+  await waitFor(() => expect(result.current?.ahead?.id).toBe('claim'));
+
+  rerender({ tx: row({ id: 'tx-b', accountId: 'account-b' }) });
+  expect(result.current).toBeUndefined();
+});
+
+it('clears previously loaded rows when liveQuery errors', async () => {
+  const errorLog = jest.spyOn(console, 'error').mockImplementation(() => {});
+  await transactions.bulkPut([claim, row()]);
+  const { result } = renderHook(({ tx }) => useTransactionWait(tx, true), { initialProps: { tx: row() } });
+  await waitFor(() => expect(result.current?.ahead?.id).toBe('claim'));
+
+  const whereSpy = jest.spyOn(transactions, 'where').mockImplementationOnce(() => {
+    throw new Error('db read failed');
+  });
+  await act(async () => {
+    await transactions.put({ ...claim, stage: 'proving' });
+  });
+  await waitFor(() => expect(result.current).toBeUndefined());
+  whereSpy.mockRestore();
+  errorLog.mockRestore();
+});
+
+it('does not query Dexie while a queued row awaits its recovery phrase', async () => {
+  const where = jest.spyOn(transactions, 'where');
+  const { result } = renderHook(() => useTransactionWait(row({ awaitingRecoverySeed: true }), true));
+  await act(async () => {
+    await new Promise(resolve => setTimeout(resolve, 20));
+  });
+  expect(result.current).toBeUndefined();
+  expect(where).not.toHaveBeenCalled();
+});
+
+it('skips the completed index scan during claim_history_pending', async () => {
+  const where = jest.spyOn(transactions, 'where');
+  const { result } = renderHook(() =>
+    useTransactionWait(
+      row({
+        type: 'consume',
+        guardianBusy: true,
+        lastDeferral: 'guardian_backpressure',
+        backpressureReason: 'claim_history_pending'
+      }),
+      true
+    )
+  );
+  await waitFor(() => expect(where).toHaveBeenCalledWith('status'));
+  expect(result.current).toEqual({});
+  expect(where).not.toHaveBeenCalledWith('[status+completedAt]');
+});
+
+it('reads only the newest matching same-account completed row', async () => {
+  const older = row({
+    id: 'older-claim',
+    type: 'consume',
+    status: ITransactionStatus.Completed,
+    completedAt: nowSec - 10,
+    processingStartedAt: nowSec - 12
+  });
+  const newer = row({
+    id: 'newer-claim',
+    type: 'consume',
+    status: ITransactionStatus.Completed,
+    completedAt: nowSec - 2,
+    processingStartedAt: nowSec - 4
+  });
+  const otherAccount = row({
+    id: 'other-account-claim',
+    type: 'consume',
+    accountId: 'account-b',
+    status: ITransactionStatus.Completed,
+    completedAt: nowSec - 1,
+    processingStartedAt: nowSec - 3
+  });
+  await transactions.bulkPut([older, newer, otherAccount, row()]);
+
+  const origWhere = transactions.where.bind(transactions);
+  const checkedIds: string[] = [];
+  let completedLimit: number | undefined;
+  let completedReversed = false;
+  jest.spyOn(transactions, 'where').mockImplementation(((index: string) => {
+    const res = origWhere(index as never);
+    if (index === '[status+completedAt]') {
+      const origBetween = res.between.bind(res);
+      res.between = ((...args: Parameters<typeof origBetween>) => {
+        const col = origBetween(...args);
+        const origReverse = col.reverse.bind(col);
+        col.reverse = () => {
+          completedReversed = true;
+          return origReverse();
+        };
+        const origFilter = col.filter.bind(col);
+        col.filter = (predicate: (value: ITransaction) => boolean) =>
+          origFilter(value => {
+            checkedIds.push(value.id);
+            return predicate(value);
+          });
+        const origLimit = col.limit.bind(col);
+        col.limit = (count: number) => {
+          completedLimit = count;
+          return origLimit(count);
+        };
+        return col;
+      }) as typeof res.between;
+    }
+    return res;
+  }) as typeof transactions.where);
+
+  const { result } = renderHook(({ tx }) => useTransactionWait(tx, true), { initialProps: { tx: row() } });
+  await waitFor(() => expect(result.current?.ahead?.id).toBe('newer-claim'));
+  expect(completedReversed).toBe(true);
+  expect(completedLimit).toBe(1);
+  expect(checkedIds).toContain('newer-claim');
+  expect(checkedIds).not.toContain('older-claim');
+});
