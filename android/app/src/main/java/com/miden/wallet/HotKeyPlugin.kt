@@ -444,12 +444,13 @@ class HotKeyPlugin : Plugin() {
     private fun hardwareUnavailableData(
         e: Throwable,
         wrapFormat: HotKeyLogic.WrapFormat,
-        opStage: HotKeyLogic.OpStage
+        opStage: HotKeyLogic.OpStage,
+        hardwareClass: HotKeyLogic.HardwareClass
     ): JSObject {
         val data = JSObject()
         data.put("hotKeyWrapFormat", wrapFormat.wire)
         data.put("hotKeyOpStage", opStage.wire)
-        HotKeyLogic.hardwareUnavailableClass(e)?.let { data.put("hotKeyHardwareClass", it.wire) }
+        data.put("hotKeyHardwareClass", hardwareClass.wire)
         data.put("hotKeyKeystoreTransient", readKeystoreTransient(e).wire)
         return data
     }
@@ -458,8 +459,8 @@ class HotKeyPlugin : Plugin() {
         call: PluginCall,
         prefix: String,
         e: Exception,
-        wrapFormat: HotKeyLogic.WrapFormat = HotKeyLogic.WrapFormat.UNKNOWN,
-        opStage: HotKeyLogic.OpStage = HotKeyLogic.OpStage.OTHER
+        wrapFormat: HotKeyLogic.WrapFormat? = null,
+        opStage: HotKeyLogic.OpStage? = null
     ) {
         when (HotKeyLogic.classify(e)) {
             HotKeyLogic.RejectCode.BAD_CIPHERTEXT ->
@@ -468,12 +469,18 @@ class HotKeyPlugin : Plugin() {
                 call.reject("$prefix: ${describeThrowable(e)}", "UNWRAP_FAILED")
             HotKeyLogic.RejectCode.KEY_INVALIDATED ->
                 call.reject("$prefix: hot key was invalidated by the OS", "KEY_INVALIDATED")
-            HotKeyLogic.RejectCode.HARDWARE_UNAVAILABLE ->
-                call.reject(
-                    "Secure hardware unavailable: ${describeThrowable(e)}",
-                    ERR_HARDWARE_UNAVAILABLE,
-                    hardwareUnavailableData(e, wrapFormat, opStage)
-                )
+            HotKeyLogic.RejectCode.HARDWARE_UNAVAILABLE -> {
+                val hardwareClass = HotKeyLogic.hardwareUnavailableClass(e)
+                if (wrapFormat != null && opStage != null && hardwareClass != null) {
+                    call.reject(
+                        "Secure hardware unavailable: ${describeThrowable(e)}",
+                        ERR_HARDWARE_UNAVAILABLE,
+                        hardwareUnavailableData(e, wrapFormat, opStage, hardwareClass)
+                    )
+                } else {
+                    call.reject("Secure hardware unavailable: ${describeThrowable(e)}", ERR_HARDWARE_UNAVAILABLE)
+                }
+            }
             HotKeyLogic.RejectCode.GENERIC ->
                 call.reject("$prefix: ${describeThrowable(e)}")
         }
@@ -575,9 +582,8 @@ class HotKeyPlugin : Plugin() {
         // Step 1: unwrap with the legacy RSA key. A failure here maps like a
         // sign failure: the legacy blob itself has a problem.
         val secret: ByteArray
-        var opStage = HotKeyLogic.OpStage.OTHER
         try {
-            val privateKey = keyForAlias(blob.alias) { opStage = it }
+            val privateKey = keyForAlias(blob.alias)
             if (privateKey == null) {
                 Log.e(TAG, "rewrapHotKey: Keystore key not found at ${blob.alias}")
                 call.reject("Hot-key Keystore key not found", "KEY_NOT_FOUND")
@@ -594,7 +600,7 @@ class HotKeyPlugin : Plugin() {
             }
         } catch (e: Exception) {
             Log.e(TAG, "rewrapHotKey legacy unwrap failed: ${describeThrowable(e)}")
-            rejectClassified(call, "Hot-key rewrap failed", e, HotKeyLogic.wrapFormatOf(blob.format), opStage)
+            rejectClassified(call, "Hot-key rewrap failed", e)
             return
         }
 
