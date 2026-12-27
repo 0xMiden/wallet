@@ -49,7 +49,7 @@ export type StaleProofReason = (typeof STALE_PROOF_REASONS)[number];
 export const STALE_PROOF_PHASES = ['before_gate', 'after_gate'] as const;
 export type StaleProofPhase = (typeof STALE_PROOF_PHASES)[number];
 
-export const STALE_PROOF_REEXECUTIONS = ['0', '1', '2'] as const;
+export const STALE_PROOF_REEXECUTIONS = PROOF_FRESHNESS_REEXECUTIONS;
 export type StaleProofReexecutions = (typeof STALE_PROOF_REEXECUTIONS)[number];
 
 export const STALE_PROOF_PACES = ['under_16s', '16_to_48s', 'over_48s'] as const;
