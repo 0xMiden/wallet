@@ -188,6 +188,7 @@ export const PERPS_ORDER_SUBMIT_ORIGINS = [
   'partial_errors',
   'ensure_agent_approved',
   'update_leverage',
+  'prepare_order',
   'approve_builder_fee',
   'place_order'
 ] as const;

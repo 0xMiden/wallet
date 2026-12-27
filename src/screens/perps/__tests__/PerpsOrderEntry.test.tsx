@@ -598,6 +598,29 @@ describe('PerpsOrderEntry', () => {
     }
   });
 
+  it('reports prepare_order when local quantization throws before placeOrder', async () => {
+    mockReportUserVisibleError.mockClear();
+    jest.useFakeTimers();
+    try {
+      usePerpsStore.setState({
+        proMode: true,
+        markets: [{ ...BTC_MARKET, markPx: '0' }],
+        mids: {}
+      });
+      render(<PerpsOrderEntry coin="BTC" />);
+      fireEvent.change(screen.getByTestId('perps-size-input'), { target: { value: '0.002' } });
+      fireEvent.click(screen.getByTestId('perps-reduce-only-toggle'));
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('perps-order-swipe'), { detail: 0 });
+      });
+      await act(async () => {
+        jest.advanceTimersByTime(1000);
+      });
+      expect(mockPlaceOrder).not.toHaveBeenCalled();
+      expect(screen.getByRole('alert')).toHaveTextContent('perpsOrderSubmitFailed');
+      expect(mockReportUserVisibleError).toHaveBeenCalledWith('perpsOrderSubmitFailed', 'inline', {
+        kind: 'perps_order_submit',
+        perpsOrderSubmitOrigin: 'prepare_order',
         perpsOrderErrorCode: 'unknown'
       });
     } finally {

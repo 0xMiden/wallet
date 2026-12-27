@@ -580,7 +580,7 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
         if (!isSubmissionCurrent()) return;
       }
 
-      submitStep = 'place_order';
+      submitStep = 'prepare_order';
       const quantizedSize = quantizePerpsSize(sizeStr, szDecimals);
       let primaryOrderType: HyperliquidWireOrderType;
       let primaryPrice: string;
