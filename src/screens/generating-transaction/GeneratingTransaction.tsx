@@ -525,12 +525,8 @@ export const GeneratingTransaction: React.FC<GeneratingTransactionProps> = ({
   const submission = failedRow !== undefined ? shownSubmissionFeedback(failedRow) : undefined;
   const unconfirmed = transactionComplete && hasErrors && failedRow !== undefined && readsAsNotConfirmed(failedRow);
   const stageTimestamps = activeTransaction?.stageTimestamps ?? completedTransaction?.stageTimestamps;
-  // The row waits its turn behind another transaction of its account (#2509), or its Guardian refused it as busy and
-  // the wallet cannot name the transaction that is settling (#312). Only a Queued row counts for the mark, since the
-  // mark survives a Failed end.
-  const guardianBusy =
-    isGuardian && activeTransaction?.status === ITransactionStatus.Queued && activeTransaction.guardianBusy === true;
-  const wait = transactionComplete ? undefined : (transactionWait ?? (guardianBusy ? {} : undefined));
+  // The row waits its turn behind another transaction of its account (#2509); `useTransactionWait` owns busy attribution.
+  const wait = transactionComplete ? undefined : transactionWait;
   const waitCopy = wait && waitCopyKeys(wait);
   const waitDescriptionKey = waitCopy?.description;
 

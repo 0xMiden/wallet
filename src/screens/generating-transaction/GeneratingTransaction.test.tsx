@@ -1577,6 +1577,7 @@ describe('GeneratingTransaction stage + state rendering', () => {
         activeTransaction={
           makeTx({ status: ITransactionStatus.Queued, stage: 'creating-proposal', guardianBusy: true }) as never
         }
+        transactionWait={{}}
       />
     );
     const rows = Array.from(container.querySelectorAll('[data-transaction-step]'));
