@@ -2096,4 +2096,54 @@ describe('useLocalClaimableNotes (real SWR integration)', () => {
     expect(hAfterUnmount.result.current.debugInfo?.error).toContain('SWR error:');
     hAfterUnmount.unmount();
   });
+
+  it('times out a lost stored-v2 hydration reply, stops follow-up reads, and retries on the next refresh', async () => {
+    _g.__cnSwrTest.kv[TOKENS_METADATA_SCHEMA_STORAGE_KEY] = TOKENS_METADATA_SCHEMA_VERSION;
+    _g.__cnSwrTest.kv[TOKENS_BASE_METADATA_STORAGE_KEY] = {
+      'tok-timeout': { decimals: 6, symbol: 'TTO', name: 'Timeout Token' }
+    };
+    _g.__cnSwrTest.proxyGetConsumableNotes = jest.fn(async () => [makeNote('n-timeout', 'tok-timeout')]);
+
+    let releaseSchema!: (value: number) => void;
+    let hangFirst = true;
+    _g.__cnSwrTest.fetchFromStorageOverride = async (key: string) => {
+      if (hangFirst && key === TOKENS_METADATA_SCHEMA_STORAGE_KEY) {
+        hangFirst = false;
+        return new Promise<number>(resolve => (releaseSchema = resolve));
+      }
+      return _g.__cnSwrTest.kv[key] ?? null;
+    };
+
+    const hook = renderHook(() => useClaimableNotes('pk-stored-v2-timeout'), { wrapper: createWrapper() });
+    await act(async () => {
+      await flushMicrotasks(12);
+    });
+    expect(_g.__cnSwrTest.fetchFromStorageCalls).toContain(TOKENS_METADATA_SCHEMA_STORAGE_KEY);
+
+    await act(async () => {
+      jest.advanceTimersByTime(10_000);
+      await flushMicrotasks(12);
+    });
+
+    const baseReadsBeforeRelease = _g.__cnSwrTest.fetchFromStorageCalls.filter(
+      (k: string) => k === TOKENS_BASE_METADATA_STORAGE_KEY
+    ).length;
+    releaseSchema(TOKENS_METADATA_SCHEMA_VERSION);
+    await act(async () => {
+      await flushMicrotasks(12);
+    });
+    const baseReadsAfterRelease = _g.__cnSwrTest.fetchFromStorageCalls.filter(
+      (k: string) => k === TOKENS_BASE_METADATA_STORAGE_KEY
+    ).length;
+    expect(baseReadsAfterRelease).toBe(baseReadsBeforeRelease);
+
+    await act(async () => {
+      requestNotesRefresh();
+      await flushMicrotasks(12);
+    });
+    expect(
+      _g.__cnSwrTest.fetchFromStorageCalls.filter((k: string) => k === TOKENS_BASE_METADATA_STORAGE_KEY).length
+    ).toBeGreaterThan(baseReadsAfterRelease);
+    hook.unmount();
+  });
 });
