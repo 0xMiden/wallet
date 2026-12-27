@@ -281,6 +281,100 @@ describe('ensureTokensMetadataSchema', () => {
   });
 });
 
+describe('a queue job whose storage reply does not come in time (#2518)', () => {
+  const fresh = { decimals: 8, symbol: 'NEW', name: 'New Token' };
+
+  beforeEach(() => {
+    jest.useFakeTimers({ doNotFake: ['queueMicrotask', 'nextTick'] });
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  it('releases the queue, and its late reply does not write over a later job', async () => {
+    const { updateTokensBaseMetadata, METADATA_QUEUE_JOB_TIMEOUT_MS } = loadStorageModule();
+    const storage = memoryStorage({});
+    let replyLate!: () => void;
+    const slow = updateTokensBaseMetadata(
+      { 'faucet-1': fresh },
+      () => new Promise(resolve => (replyLate = () => resolve({}))),
+      storage.writeMetadata
+    ).catch((error: unknown) => error);
+    const later = updateTokensBaseMetadata({ 'faucet-2': fresh }, storage.readMetadata, storage.writeMetadata);
+
+    await jest.advanceTimersByTimeAsync(METADATA_QUEUE_JOB_TIMEOUT_MS);
+    expect(await slow).toMatchObject({ name: 'StorageTimeoutError' });
+    await later;
+    replyLate();
+    await jest.advanceTimersByTimeAsync(0);
+
+    expect(storage.items.metadata).toEqual({ 'faucet-2': fresh });
+  });
+
+  it('runs the schema check again, and the late check does not clear the new cache', async () => {
+    const { ensureTokensMetadataSchema, updateTokensBaseMetadata, METADATA_QUEUE_JOB_TIMEOUT_MS } = loadStorageModule();
+    const storage = memoryStorage({ 'faucet-1': oldShapeRecord });
+    let replyLate!: () => void;
+    storage.read.mockImplementationOnce(() => new Promise(resolve => (replyLate = () => resolve(null))));
+    const slow = ensureTokensMetadataSchema(storage.read, storage.write).catch((error: unknown) => error);
+
+    await jest.advanceTimersByTimeAsync(METADATA_QUEUE_JOB_TIMEOUT_MS);
+    expect(await slow).toMatchObject({ name: 'StorageTimeoutError' });
+    await ensureTokensMetadataSchema(storage.read, storage.write);
+    await updateTokensBaseMetadata({ 'faucet-2': fresh }, storage.readMetadata, storage.writeMetadata);
+    replyLate();
+    await jest.advanceTimersByTimeAsync(0);
+
+    expect(storage.items.metadata).toEqual({ 'faucet-2': fresh });
+  });
+
+  it('does not write the schema marker when waiter guards turn false during the clear write', async () => {
+    const { ensureTokensMetadataSchema, TOKENS_METADATA_SCHEMA_VERSION } = loadStorageModule();
+    const storage = memoryStorage({ 'faucet-1': oldShapeRecord });
+    let releaseClear!: () => void;
+    let proceed = true;
+    storage.write.mockImplementationOnce(async (key, value) => {
+      if (key === METADATA_KEY && typeof value === 'object') storage.items.metadata = value;
+      await new Promise<void>(resolve => (releaseClear = resolve));
+    });
+
+    const aborted = ensureTokensMetadataSchema(storage.read, storage.write, () => proceed);
+    await jest.advanceTimersByTimeAsync(0);
+    proceed = false;
+    releaseClear();
+    await aborted;
+
+    expect(storage.write).not.toHaveBeenCalledWith(SCHEMA_KEY, TOKENS_METADATA_SCHEMA_VERSION);
+    await ensureTokensMetadataSchema(storage.read, storage.write, () => true);
+    expect(storage.items.metadata).toEqual({});
+    expect(storage.items.schema).toBe(TOKENS_METADATA_SCHEMA_VERSION);
+  });
+
+  it('does not write the schema marker when the clear write settles after timeout', async () => {
+    const { ensureTokensMetadataSchema, METADATA_QUEUE_JOB_TIMEOUT_MS, TOKENS_METADATA_SCHEMA_VERSION } =
+      loadStorageModule();
+    const storage = memoryStorage({ 'faucet-1': oldShapeRecord });
+    let releaseClear!: () => void;
+    storage.write.mockImplementationOnce(async (key, value) => {
+      if (key === METADATA_KEY && typeof value === 'object') storage.items.metadata = value;
+      await new Promise<void>(resolve => (releaseClear = resolve));
+    });
+
+    const slow = ensureTokensMetadataSchema(storage.read, storage.write).catch((error: unknown) => error);
+    await jest.advanceTimersByTimeAsync(METADATA_QUEUE_JOB_TIMEOUT_MS);
+    expect(await slow).toMatchObject({ name: 'StorageTimeoutError' });
+    releaseClear();
+    await jest.advanceTimersByTimeAsync(0);
+
+    expect(storage.write).not.toHaveBeenCalledWith(SCHEMA_KEY, TOKENS_METADATA_SCHEMA_VERSION);
+    expect(storage.items.schema).toBeNull();
+    await ensureTokensMetadataSchema(storage.read, storage.write);
+    expect(storage.items.metadata).toEqual({});
+    expect(storage.items.schema).toBe(TOKENS_METADATA_SCHEMA_VERSION);
+  });
+});
+
 describe('the cache key', () => {
   it('is the constant front/assets exports, so the schema check clears the key its readers read', async () => {
     // A stand-in value for this module's constant. An importer with its own literal keeps the real value.

@@ -3,6 +3,7 @@
 ## 1.19.9 (TBD)
 
 - [FIX][android] Attach closed-enum diagnostics (`hotKeyWrapFormat`, `hotKeyOpStage`, `hotKeyHardwareClass`, `hotKeyKeystoreTransient`) on Android `HotKeyPlugin` `HARDWARE_UNAVAILABLE` rejections without sending raw error text, exception messages, aliases, keys, or identifiers.
+- [FIX][mobile] Home no longer keeps an old balance until the app restarts when a native storage reply is lost during a balance refresh: the refresh and each token metadata write now have a time limit, and a refresh writes only new token metadata (#2518).
 - [FIX][all] Show a Guardian transaction that waits behind another one (an incoming claim, a send, a swap) as waiting from the start, with a bread animation and a line that names what runs first, and stop its progress from ticking "Guardian approved" and then going back (#2509).
 - [FIX][all] Attach closed-enum `timeout_silent` proof-freshness diagnostics (`proofFreshnessTimeoutPath`, `proofFreshnessElapsedBucket`, `proofFreshnessReexecution`, `proofFreshnessUnsettledTipReads`) on unreadable-tip stops and `kernelProgramUnknownReason` on unclassified `kernel_program` failures without sending raw error text, URLs, exact durations, or identifiers.
 - [FIX][all] Catch and warn on errors from the non-extension 3-second stuck-transaction verification poll and the failed-notes check IndexedDB reads in `useClaimNotes` across all platforms so transient IndexedDB closes do not surface as unhandled promise rejections.

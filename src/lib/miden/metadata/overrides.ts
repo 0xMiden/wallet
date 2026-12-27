@@ -1,11 +1,13 @@
 import PQueue from 'p-queue';
 
 import { fetchFromStorage, putToStorage } from 'lib/miden/front/storage';
+import { withStorageDeadline } from 'lib/miden/storage-deadline';
 import { getNativeAssetIdSync } from 'lib/miden-chain/native-asset';
 import { getBridgeConfigSnapshot } from 'lib/remote-config/runtime';
 import { midenTokenLabelFor } from 'lib/remote-config/token-labels';
 
 import { hasKnownScale } from './scale';
+import { METADATA_QUEUE_JOB_TIMEOUT_MS } from './storage';
 import { AssetMetadata } from './types';
 
 /**
@@ -137,11 +139,18 @@ export async function writeTokenMetadataOverride(
   if (!canOverrideMetadata(faucetId)) {
     throw new Error('The metadata of this token cannot be overridden');
   }
-  return overridesWriteQueue.add(async () => {
-    const next = await getTokenMetadataOverrides();
-    if (override === undefined) delete next[faucetId];
-    else next[faucetId] = override;
-    await putToStorage(TOKENS_METADATA_OVERRIDES_STORAGE_KEY, next);
-    return next;
-  });
+  return overridesWriteQueue.add(() =>
+    withStorageDeadline(
+      async isLive => {
+        const next = await getTokenMetadataOverrides();
+        if (!isLive()) return next;
+        if (override === undefined) delete next[faucetId];
+        else next[faucetId] = override;
+        await putToStorage(TOKENS_METADATA_OVERRIDES_STORAGE_KEY, next);
+        return next;
+      },
+      'token-metadata-override-write',
+      METADATA_QUEUE_JOB_TIMEOUT_MS
+    )
+  );
 }
