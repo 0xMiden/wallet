@@ -1,3 +1,4 @@
+import { safeOwnDiagnosticData } from './closed-root-diagnostics';
 import { captureCrash } from './crash';
 import { annotateCrash } from './crash-diagnostics';
 import { buildClosedNames, createDiagnosticRateLimiter } from './diagnostic-limit';
@@ -8,6 +9,7 @@ import {
   isWalletStorageFailurePhase,
   isWalletStorageFailureReason,
   isWalletStorageFailureSite,
+  isWalletStorageGenerationMismatchKind,
   isWalletStorageRecoveryCause,
   isWalletStorageRecoveryStage,
   type WalletStorageFailureReason,
@@ -21,18 +23,21 @@ export {
   WALLET_STORAGE_FAILURE_PHASES,
   WALLET_STORAGE_FAILURE_REASONS,
   WALLET_STORAGE_FAILURE_SITES,
+  WALLET_STORAGE_GENERATION_MISMATCH_KINDS,
   WALLET_STORAGE_RECOVERY_CAUSES,
   WALLET_STORAGE_RECOVERY_STAGES,
   isWalletStorageFailureKind,
   isWalletStorageFailurePhase,
   isWalletStorageFailureReason,
   isWalletStorageFailureSite,
+  isWalletStorageGenerationMismatchKind,
   isWalletStorageRecoveryCause,
   isWalletStorageRecoveryStage,
   type WalletStorageFailureKind,
   type WalletStorageFailurePhase,
   type WalletStorageFailureReason,
   type WalletStorageFailureSite,
+  type WalletStorageGenerationMismatchKind,
   type WalletStorageRecoveryCause,
   type WalletStorageRecoveryStage,
   type WalletStorageUnavailableDetails
@@ -42,6 +47,15 @@ const CLOSED_NAMES = buildClosedNames(
   [...WALLET_STORAGE_FAILURE_REASONS, ...WALLET_STORAGE_RECOVERY_STAGES],
   ['Wallet', 'storage', 'unavailable', 'recovery', 'failed', 'retained', 'yes', 'no']
 );
+const ALLOWED_UNAVAILABLE_DETAIL_KEYS = new Set<string | symbol>([
+  'kind',
+  'phase',
+  'site',
+  'generationMismatchKind',
+  'storageOwner',
+  'storageOperation'
+]);
+
 const limiter = createDiagnosticRateLimiter();
 
 export function reportWalletStorageUnavailable(
@@ -53,7 +67,7 @@ export function reportWalletStorageUnavailable(
     const key = `unavailable:${safeReason}`;
     if (!limiter.allow(key)) return;
     const annotation: Record<string, unknown> = { storageFailureReason: safeReason };
-    if (typeof details === 'object' && details !== null) {
+    if (typeof details === 'object' && details !== null && !Array.isArray(details)) {
       const { kind, phase, site, storageOwner, storageOperation } = details;
       if (kind !== undefined) {
         annotation.storageFailureKind = isWalletStorageFailureKind(kind) ? kind : 'unknown';
@@ -66,6 +80,23 @@ export function reportWalletStorageUnavailable(
       }
       if (storageOwner !== undefined) annotation.storageOwner = storageOwner;
       if (storageOperation !== undefined) annotation.storageOperation = storageOperation;
+      if (safeReason === 'generation_mismatch') {
+        try {
+          if (
+            Object.prototype.hasOwnProperty.call(details, 'generationMismatchKind') &&
+            Reflect.ownKeys(details).every(detailKey => ALLOWED_UNAVAILABLE_DETAIL_KEYS.has(detailKey))
+          ) {
+            const mismatchKind = safeOwnDiagnosticData(details, 'generationMismatchKind');
+            if (mismatchKind !== undefined) {
+              annotation.storageGenerationMismatchKind = isWalletStorageGenerationMismatchKind(mismatchKind)
+                ? mismatchKind
+                : 'unknown';
+            }
+          }
+        } catch {
+          // Hostile descriptors or Proxy traps must not drop the rest of the storage diagnostic.
+        }
+      }
     }
     const report = new Error(`Wallet storage unavailable: ${safeReason}`);
     report.name = 'WalletStorageDiagnostic';

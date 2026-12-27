@@ -81,6 +81,8 @@ export const WALLET_STORAGE_FAILURE_SITES = Object.freeze<
     'sdk_on_failure',
     'sync_notes_read',
     'recovery_capture',
+    'capture_generation_check',
+    'retain_generation_check',
     'dexie_middleware',
     'dexie_open',
     'dexie_generation',
@@ -90,6 +92,8 @@ export const WALLET_STORAGE_FAILURE_SITES = Object.freeze<
   'sdk_on_failure',
   'sync_notes_read',
   'recovery_capture',
+  'capture_generation_check',
+  'retain_generation_check',
   'dexie_middleware',
   'dexie_open',
   'dexie_generation',
@@ -98,10 +102,17 @@ export const WALLET_STORAGE_FAILURE_SITES = Object.freeze<
 
 export type WalletStorageFailureSite = (typeof WALLET_STORAGE_FAILURE_SITES)[number];
 
+export const WALLET_STORAGE_GENERATION_MISMATCH_KINDS = Object.freeze<
+  readonly ['stored_missing', 'stored_diverged', 'journal_changed_during_capture', 'unknown']
+>(['stored_missing', 'stored_diverged', 'journal_changed_during_capture', 'unknown']);
+
+export type WalletStorageGenerationMismatchKind = (typeof WALLET_STORAGE_GENERATION_MISMATCH_KINDS)[number];
+
 export interface WalletStorageUnavailableDetails {
   kind?: WalletStorageFailureKind;
   phase?: WalletStorageFailurePhase;
   site?: WalletStorageFailureSite;
+  generationMismatchKind?: WalletStorageGenerationMismatchKind;
   storageOwner?: StorageOwner;
   storageOperation?: StorageOperation;
 }
@@ -198,6 +209,10 @@ export function isWalletStorageFailurePhase(value: unknown): value is WalletStor
 
 export function isWalletStorageFailureSite(value: unknown): value is WalletStorageFailureSite {
   return WALLET_STORAGE_FAILURE_SITES.some(site => site === value);
+}
+
+export function isWalletStorageGenerationMismatchKind(value: unknown): value is WalletStorageGenerationMismatchKind {
+  return WALLET_STORAGE_GENERATION_MISMATCH_KINDS.some(kind => kind === value);
 }
 
 export function isWalletStorageRecoveryStage(value: unknown): value is WalletStorageRecoveryStage {

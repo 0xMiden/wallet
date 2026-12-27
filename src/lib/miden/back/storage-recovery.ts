@@ -230,7 +230,10 @@ async function retainCapturedSnapshot(
   let savedNoteCount = 0;
   await vault.storageJournal.retain(async (previous: RecoveryData) => {
     if (previous.walletStoreGeneration && previous.walletStoreGeneration !== walletStoreGeneration) {
-      await markWalletStorageUnavailable('generation_mismatch');
+      await markWalletStorageUnavailable('generation_mismatch', undefined, {
+        site: 'retain_generation_check',
+        generationMismatchKind: 'journal_changed_during_capture'
+      });
       setCause?.('storage_error');
       throw new WalletStorageUnavailableError();
     }
@@ -296,7 +299,11 @@ export async function captureWalletAccounts(
   const storedGeneration = await Repo.readWalletStoreGeneration();
   assertCurrent();
   if (retained?.walletStoreGeneration && retained.walletStoreGeneration !== storedGeneration) {
-    await markWalletStorageUnavailable('generation_mismatch');
+    await markWalletStorageUnavailable('generation_mismatch', undefined, {
+      site: 'capture_generation_check',
+      generationMismatchKind:
+        storedGeneration === undefined || storedGeneration === '' ? 'stored_missing' : 'stored_diverged'
+    });
     return;
   }
   await getWasmOrThrow();

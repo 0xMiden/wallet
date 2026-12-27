@@ -1,16 +1,18 @@
 import { captureCrash } from './crash';
-import { snapshotCrashDiagnostics } from './crash-diagnostics';
+import { annotateCrash, snapshotCrashDiagnostics } from './crash-diagnostics';
 import {
   WALLET_STORAGE_FAILURE_KINDS,
   WALLET_STORAGE_FAILURE_PHASES,
   WALLET_STORAGE_FAILURE_REASONS,
   WALLET_STORAGE_FAILURE_SITES,
+  WALLET_STORAGE_GENERATION_MISMATCH_KINDS,
   WALLET_STORAGE_RECOVERY_CAUSES,
   WALLET_STORAGE_RECOVERY_STAGES,
   isWalletStorageFailureKind,
   isWalletStorageFailurePhase,
   isWalletStorageFailureReason,
   isWalletStorageFailureSite,
+  isWalletStorageGenerationMismatchKind,
   isWalletStorageRecoveryCause,
   isWalletStorageRecoveryStage
 } from './storage-recovery-contract';
@@ -64,6 +66,9 @@ describe('storage-recovery diagnostics', () => {
     for (const site of WALLET_STORAGE_FAILURE_SITES) {
       expect(isWalletStorageFailureSite(site)).toBe(true);
     }
+    for (const kind of WALLET_STORAGE_GENERATION_MISMATCH_KINDS) {
+      expect(isWalletStorageGenerationMismatchKind(kind)).toBe(true);
+    }
     for (const stage of WALLET_STORAGE_RECOVERY_STAGES) {
       expect(isWalletStorageRecoveryStage(stage)).toBe(true);
     }
@@ -74,12 +79,14 @@ describe('storage-recovery diagnostics', () => {
     expect(isWalletStorageFailureKind('QuotaExceededError')).toBe(false);
     expect(isWalletStorageFailurePhase('tx_write mtst1abc')).toBe(false);
     expect(isWalletStorageFailureSite('src/lib/miden/repo.ts:715')).toBe(false);
+    expect(isWalletStorageGenerationMismatchKind('gen-uuid-0xdeadbeef')).toBe(false);
     expect(isWalletStorageRecoveryStage('https://node.invalid/rpc')).toBe(false);
     expect(isWalletStorageRecoveryCause('guardian_http_500 mtst1abc')).toBe(false);
     expect(isWalletStorageFailureReason({ toString: () => 'unknown' })).toBe(false);
     expect(isWalletStorageFailureKind({ toString: () => 'quota' })).toBe(false);
     expect(isWalletStorageFailurePhase({ toString: () => 'read' })).toBe(false);
     expect(isWalletStorageFailureSite({ toString: () => 'dexie_open' })).toBe(false);
+    expect(isWalletStorageGenerationMismatchKind({ toString: () => 'stored_missing' })).toBe(false);
     expect(isWalletStorageRecoveryCause({ toString: () => 'guardian_denied' })).toBe(false);
   });
 
@@ -171,6 +178,124 @@ describe('storage-recovery diagnostics', () => {
     expect(closedNames.has('dexie_middleware')).toBe(false);
     expect(closedNames.has('dexie_open')).toBe(false);
     expect(closedNames.has('dexie_generation')).toBe(false);
+    expect(closedNames.has('capture_generation_check')).toBe(false);
+    expect(closedNames.has('retain_generation_check')).toBe(false);
+    expect(closedNames.has('stored_missing')).toBe(false);
+    expect(closedNames.has('stored_diverged')).toBe(false);
+    expect(closedNames.has('journal_changed_during_capture')).toBe(false);
+  });
+
+  it('validates generationMismatchKind only on generation_mismatch without unknown keys or accessors', () => {
+    const rawGen = '9f1c2b3a-4d5e-6f70-8192-a3b4c5d6e7f8';
+    const rawAccount = 'mtst1aqsjql4cyylvpu2d2cwpxumpvvw5depe';
+    const getter = jest.fn(() => 'stored_missing');
+
+    reportWalletStorageUnavailable('generation_mismatch', {
+      site: 'capture_generation_check',
+      generationMismatchKind: 'stored_missing'
+    });
+    expect(snapshotCrashDiagnostics(jest.mocked(captureCrash).mock.calls[0]![0])).toEqual({
+      storageFailureReason: 'generation_mismatch',
+      storageFailureSite: 'capture_generation_check',
+      storageGenerationMismatchKind: 'stored_missing'
+    });
+
+    jest.advanceTimersByTime(60_000);
+    reportWalletStorageUnavailable('generation_mismatch', {
+      site: 'retain_generation_check',
+      generationMismatchKind: `${rawGen} ${rawAccount}` as never
+    });
+    const invalidSnapshot = snapshotCrashDiagnostics(jest.mocked(captureCrash).mock.calls[1]![0]);
+    expect(invalidSnapshot).toEqual({
+      storageFailureReason: 'generation_mismatch',
+      storageFailureSite: 'retain_generation_check',
+      storageGenerationMismatchKind: 'unknown'
+    });
+    expect(JSON.stringify(invalidSnapshot)).not.toContain(rawGen);
+    expect(JSON.stringify(invalidSnapshot)).not.toContain(rawAccount);
+
+    jest.advanceTimersByTime(60_000);
+    reportWalletStorageUnavailable('generation_mismatch', {
+      site: 'capture_generation_check',
+      generationMismatchKind: 'stored_diverged',
+      raw: rawGen
+    } as never);
+    expect(snapshotCrashDiagnostics(jest.mocked(captureCrash).mock.calls[2]![0])).toEqual({
+      storageFailureReason: 'generation_mismatch',
+      storageFailureSite: 'capture_generation_check'
+    });
+
+    jest.advanceTimersByTime(60_000);
+    const accessorDetails = Object.defineProperty({ site: 'capture_generation_check' }, 'generationMismatchKind', {
+      enumerable: true,
+      get: getter
+    });
+    reportWalletStorageUnavailable('generation_mismatch', accessorDetails as never);
+    expect(getter).not.toHaveBeenCalled();
+    expect(snapshotCrashDiagnostics(jest.mocked(captureCrash).mock.calls[3]![0])).toEqual({
+      storageFailureReason: 'generation_mismatch',
+      storageFailureSite: 'capture_generation_check'
+    });
+
+    jest.advanceTimersByTime(60_000);
+    const inheritedDetails = Object.assign(Object.create({ generationMismatchKind: 'stored_missing' }), {
+      site: 'capture_generation_check'
+    });
+    reportWalletStorageUnavailable('generation_mismatch', inheritedDetails);
+    expect(snapshotCrashDiagnostics(jest.mocked(captureCrash).mock.calls[4]![0])).toEqual({
+      storageFailureReason: 'generation_mismatch',
+      storageFailureSite: 'capture_generation_check'
+    });
+
+    jest.advanceTimersByTime(60_000);
+    reportWalletStorageUnavailable('dexie_storage_error', {
+      site: 'dexie_open',
+      generationMismatchKind: 'stored_missing'
+    });
+    expect(snapshotCrashDiagnostics(jest.mocked(captureCrash).mock.calls[5]![0])).toEqual({
+      storageFailureReason: 'dexie_storage_error',
+      storageFailureSite: 'dexie_open'
+    });
+
+    // crash-diagnostics.ts also cleans up generationMismatchKind across updates and cause chains.
+    const err = new Error('diagnostic');
+    annotateCrash(err, {
+      storageFailureReason: 'generation_mismatch',
+      storageGenerationMismatchKind: 'stored_diverged'
+    });
+    expect(snapshotCrashDiagnostics(err)).toEqual({
+      storageFailureReason: 'generation_mismatch',
+      storageGenerationMismatchKind: 'stored_diverged'
+    });
+    annotateCrash(err, { storageFailureReason: 'dexie_storage_error' });
+    expect(snapshotCrashDiagnostics(err)).toEqual({
+      storageFailureReason: 'dexie_storage_error'
+    });
+
+    const cause = new Error('inner');
+    annotateCrash(cause, {
+      storageFailureReason: 'generation_mismatch',
+      storageGenerationMismatchKind: 'stored_missing'
+    });
+    const wrapper = new Error('outer', { cause });
+    annotateCrash(wrapper, { storageFailureReason: 'journal_read_failed' });
+    expect(snapshotCrashDiagnostics(wrapper)).toEqual({
+      storageFailureReason: 'journal_read_failed'
+    });
+
+    const mismatchErr = new Error('accessor');
+    const crashGetter = jest.fn(() => 'stored_missing');
+    annotateCrash(
+      mismatchErr,
+      Object.defineProperty({ storageFailureReason: 'generation_mismatch' }, 'storageGenerationMismatchKind', {
+        enumerable: true,
+        get: crashGetter
+      })
+    );
+    expect(crashGetter).not.toHaveBeenCalled();
+    expect(snapshotCrashDiagnostics(mismatchErr)).toEqual({
+      storageFailureReason: 'generation_mismatch'
+    });
   });
 
   it('reports storage-unavailable events with closed reason and no stack or cause', () => {

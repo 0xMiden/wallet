@@ -24,6 +24,7 @@ import {
   type BridgeOrphanCheck,
   type BridgeSourceRoute
 } from './bridge-receive-failure';
+import { safeOwnDiagnosticData } from './closed-root-diagnostics';
 import {
   annotateGuardianProving,
   snapshotGuardianProving,
@@ -61,6 +62,7 @@ import {
   isWalletStorageFailurePhase,
   isWalletStorageFailureReason,
   isWalletStorageFailureSite,
+  isWalletStorageGenerationMismatchKind,
   isWalletStorageRecoveryCause,
   isWalletStorageRecoveryStage,
   type StorageOperation,
@@ -69,6 +71,7 @@ import {
   type WalletStorageFailurePhase,
   type WalletStorageFailureReason,
   type WalletStorageFailureSite,
+  type WalletStorageGenerationMismatchKind,
   type WalletStorageRecoveryCause,
   type WalletStorageRecoveryStage
 } from './storage-recovery-contract';
@@ -257,6 +260,7 @@ export type CrashDiagnostics = Partial<
     storageFailureKind?: WalletStorageFailureKind;
     storageFailurePhase?: WalletStorageFailurePhase;
     storageFailureSite?: WalletStorageFailureSite;
+    storageGenerationMismatchKind?: WalletStorageGenerationMismatchKind;
     storageRecoveryStage?: WalletStorageRecoveryStage;
     storageRecoveryHasJournal?: boolean;
     storageRecoveryCause?: WalletStorageRecoveryCause;
@@ -499,6 +503,19 @@ function annotateCrashAtBoundary(
       delete previous.proposalStep;
       delete previous.proposalGuard;
       delete previous.securityChange;
+    }
+    const effectiveFailureReason = safe.storageFailureReason ?? previous.storageFailureReason;
+    if (
+      effectiveFailureReason !== 'generation_mismatch' ||
+      Object.prototype.hasOwnProperty.call(diagnostics, 'storageGenerationMismatchKind')
+    ) {
+      delete previous.storageGenerationMismatchKind;
+    }
+    if (effectiveFailureReason === 'generation_mismatch') {
+      const suppliedMismatchKind = safeOwnDiagnosticData(diagnostics, 'storageGenerationMismatchKind');
+      if (isWalletStorageGenerationMismatchKind(suppliedMismatchKind)) {
+        safe.storageGenerationMismatchKind = suppliedMismatchKind;
+      }
     }
     if (
       isStorageOwner(suppliedOwner) &&
@@ -888,6 +905,7 @@ export function snapshotCrashDiagnostics(error: unknown): CrashDiagnostics {
   Object.assign(snapshot, snapshotStateConflictReport(error));
   for (const key of UI_PRODUCER_KEYS) delete snapshot[key];
   Object.assign(snapshot, snapshotUiProducer(error, own?.userErrorId, own?.userErrorSurface));
+  if (snapshot.storageFailureReason !== 'generation_mismatch') delete snapshot.storageGenerationMismatchKind;
   const proofWaitAvailability = snapshotProofWaitAvailability(error);
   if (proofWaitAvailability !== undefined) snapshot.proofWaitAvailability = proofWaitAvailability;
   return snapshot;

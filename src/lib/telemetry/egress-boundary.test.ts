@@ -3985,3 +3985,120 @@ it('exports closed storageRecoveryCause tag without changing recovery grouping o
   expect(wireText()).not.toContain(rawDigest);
   expect(leaksIn(wireText())).toEqual([]);
 });
+
+it('exports closed generation_mismatch site and kind tags without changing grouping or leaking raw input', async () => {
+  consentOn();
+  _resetStorageRecoveryTelemetryForTest();
+  const rawGen = '9f1c2b3a-4d5e-6f70-8192-a3b4c5d6e7f8';
+  const rawAccount = 'mtst1aqsjql4cyylvpu2d2cwpxumpvvw5depe';
+  const rawDigest = '0x' + 'ab'.repeat(32);
+
+  reportWalletStorageUnavailable('generation_mismatch', {
+    site: 'capture_generation_check',
+    generationMismatchKind: 'stored_missing'
+  });
+  _resetStorageRecoveryTelemetryForTest();
+  reportWalletStorageUnavailable('generation_mismatch', {
+    site: 'retain_generation_check',
+    generationMismatchKind: 'journal_changed_during_capture'
+  });
+  _resetStorageRecoveryTelemetryForTest();
+  reportWalletStorageUnavailable('generation_mismatch', {
+    site: 'capture_generation_check',
+    generationMismatchKind: `${rawGen}:${rawAccount}:${rawDigest}:42000` as never
+  });
+  reportWalletStorageUnavailable('dexie_storage_error', {
+    site: 'dexie_open',
+    generationMismatchKind: 'stored_missing'
+  });
+  await flushEgress();
+
+  const events = sentryEvents();
+  expect(events).toHaveLength(4);
+  const [missingEvent, changedEvent, hostileEvent, dexieEvent] = events;
+  if (!missingEvent || !changedEvent || !hostileEvent || !dexieEvent) throw new Error('Expected four Sentry events');
+
+  expect(objectAt(missingEvent, 'tags')).toEqual(
+    expect.objectContaining({
+      storage_failure_reason: 'generation_mismatch',
+      storage_failure_site: 'capture_generation_check',
+      storage_generation_mismatch_kind: 'stored_missing'
+    })
+  );
+  expect(objectAt(objectAt(missingEvent, 'extra'), 'walletDiagnostics')).toEqual(
+    expect.objectContaining({
+      storageFailureReason: 'generation_mismatch',
+      storageFailureSite: 'capture_generation_check',
+      storageGenerationMismatchKind: 'stored_missing'
+    })
+  );
+  expect(missingEvent.fingerprint).toEqual(['WalletStorageDiagnostic', 'unavailable', 'generation_mismatch']);
+
+  expect(objectAt(changedEvent, 'tags')).toEqual(
+    expect.objectContaining({
+      storage_failure_reason: 'generation_mismatch',
+      storage_failure_site: 'retain_generation_check',
+      storage_generation_mismatch_kind: 'journal_changed_during_capture'
+    })
+  );
+  expect(changedEvent.fingerprint).toEqual(['WalletStorageDiagnostic', 'unavailable', 'generation_mismatch']);
+
+  expect(objectAt(hostileEvent, 'tags')).toEqual(
+    expect.objectContaining({
+      storage_failure_reason: 'generation_mismatch',
+      storage_failure_site: 'capture_generation_check',
+      storage_generation_mismatch_kind: 'unknown'
+    })
+  );
+  expect(objectAt(dexieEvent, 'tags')).not.toHaveProperty('storage_generation_mismatch_kind');
+  expect(objectAt(objectAt(dexieEvent, 'extra'), 'walletDiagnostics')).not.toHaveProperty(
+    'storageGenerationMismatchKind'
+  );
+  expect(wireText()).not.toContain(rawGen);
+  expect(wireText()).not.toContain(rawAccount);
+  expect(wireText()).not.toContain(rawDigest);
+  expect(wireText()).not.toContain('42000');
+  expect(leaksIn(wireText())).toEqual([]);
+});
+
+it('exports only closed perpsOrderSubmitFailed UI producer diagnostics through the Sentry envelope', async () => {
+  consentOn();
+  _resetUserVisibleErrorLimitsForTest();
+  const rawAccount = 'mtst1aqsjql4cyylvpu2d2cwpxumpvvw5depe';
+  const rawDigest = '0x' + 'ef'.repeat(32);
+
+  reportUserVisibleError('perpsOrderSubmitFailed', 'inline', {
+    kind: 'perps_order_submit',
+    perpsOrderSubmitOrigin: 'place_order',
+    perpsOrderErrorCode: 'insufficient_margin'
+  });
+  _resetUserVisibleErrorLimitsForTest();
+  reportUserVisibleError('perpsOrderSubmitFailed', 'inline', {
+    kind: 'perps_order_submit',
+    perpsOrderSubmitOrigin: `${rawAccount}:${rawDigest}` as never,
+    perpsOrderErrorCode: '42000 BTC' as never
+  });
+  await flushEgress();
+
+  const events = sentryEvents();
+  expect(events).toHaveLength(2);
+  const [validEvent, hostileEvent] = events;
+  if (!validEvent || !hostileEvent) throw new Error('Expected two Sentry events');
+
+  expect(objectAt(objectAt(validEvent, 'extra'), 'walletDiagnostics')).toEqual(
+    expect.objectContaining({
+      userErrorId: 'perpsOrderSubmitFailed',
+      userErrorSurface: 'inline',
+      perpsOrderSubmitOrigin: 'place_order',
+      perpsOrderErrorCode: 'insufficient_margin'
+    })
+  );
+  expect(validEvent.fingerprint).toEqual(['WalletUserVisibleError', 'perpsOrderSubmitFailed', 'inline']);
+
+  expect(objectAt(objectAt(hostileEvent, 'extra'), 'walletDiagnostics')).not.toHaveProperty('perpsOrderSubmitOrigin');
+  expect(objectAt(objectAt(hostileEvent, 'extra'), 'walletDiagnostics')).not.toHaveProperty('perpsOrderErrorCode');
+  expect(wireText()).not.toContain(rawAccount);
+  expect(wireText()).not.toContain(rawDigest);
+  expect(wireText()).not.toContain('42000');
+  expect(leaksIn(wireText())).toEqual([]);
+});

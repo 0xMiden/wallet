@@ -2,6 +2,8 @@
 
 ## 1.19.9 (TBD)
 
+- [FIX][all] Attach closed-enum `storageFailureSite` and `storageGenerationMismatchKind` diagnostics on `generation_mismatch` storage-unavailable reports and `perpsOrderSubmitOrigin` and `perpsOrderErrorCode` diagnostics on `perpsOrderSubmitFailed` inline warnings without sending generation identifiers, order details, addresses, or raw error text.
+
 - [FIX][all] Attach a closed-enum `proposalCreateNoteVerifyReason` diagnostic on `consume_note_not_verified` proposal-creation failures without sending note IDs, URLs, or raw error text.
 
 - [FIX][e2e] Resolve Epoch's Arbitrum Compact spender via `readOnly.sdk.resolveCompactAddress` and settle Arbitrum USDC `approve` with receipt confirmations and consecutive allowance reads after reverse quote and loss-cap checks (before `solveIntent`), and wait for 3 confirmations on the forward Arbitrum fill receipt in `mainnet-nightly-epoch.spec.ts` (#2781).

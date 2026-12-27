@@ -1803,7 +1803,10 @@ it('observes SDK QuotaExceededError during capture and marks generation_mismatch
     )
   ).rejects.toThrow(storageHealth.WalletStorageUnavailableError);
   await flushAsync();
-  expect(mockReportWalletStorageUnavailable).toHaveBeenCalledWith('generation_mismatch');
+  expect(mockReportWalletStorageUnavailable).toHaveBeenCalledWith('generation_mismatch', {
+    site: 'retain_generation_check',
+    generationMismatchKind: 'journal_changed_during_capture'
+  });
 });
 
 it('reports generation_mismatch and account_missing_in_store during capture', async () => {
@@ -1836,14 +1839,45 @@ it('reports generation_mismatch and account_missing_in_store during capture', as
   expect(reportedText).not.toContain('/tmp/wallet.db');
 
   mockReportWalletStorageUnavailable.mockClear();
-  jest.mocked(Repo.readWalletStoreGeneration).mockResolvedValueOnce('other-generation');
+  const rawGeneration = 'other-generation-mtst1aqsjql4cyylvpu2d2cwpxumpvvw5depe';
+  jest.mocked(Repo.readWalletStoreGeneration).mockResolvedValueOnce(rawGeneration);
   await captureWalletAccounts(
     mockSession.vault as unknown as Parameters<typeof captureWalletAccounts>[0],
     mockSession.accounts,
     () => {}
   );
   await flushAsync();
-  expect(mockReportWalletStorageUnavailable).toHaveBeenCalledWith('generation_mismatch');
+  expect(mockReportWalletStorageUnavailable).toHaveBeenCalledWith('generation_mismatch', {
+    site: 'capture_generation_check',
+    generationMismatchKind: 'stored_diverged'
+  });
+  expect(JSON.stringify(mockReportWalletStorageUnavailable.mock.calls)).not.toContain(rawGeneration);
+
+  mockReportWalletStorageUnavailable.mockClear();
+  jest.mocked(Repo.readWalletStoreGeneration).mockResolvedValueOnce(undefined);
+  await captureWalletAccounts(
+    mockSession.vault as unknown as Parameters<typeof captureWalletAccounts>[0],
+    mockSession.accounts,
+    () => {}
+  );
+  await flushAsync();
+  expect(mockReportWalletStorageUnavailable).toHaveBeenCalledWith('generation_mismatch', {
+    site: 'capture_generation_check',
+    generationMismatchKind: 'stored_missing'
+  });
+
+  mockReportWalletStorageUnavailable.mockClear();
+  jest.mocked(Repo.readWalletStoreGeneration).mockResolvedValueOnce('');
+  await captureWalletAccounts(
+    mockSession.vault as unknown as Parameters<typeof captureWalletAccounts>[0],
+    mockSession.accounts,
+    () => {}
+  );
+  await flushAsync();
+  expect(mockReportWalletStorageUnavailable).toHaveBeenCalledWith('generation_mismatch', {
+    site: 'capture_generation_check',
+    generationMismatchKind: 'stored_missing'
+  });
 
   mockReportWalletStorageUnavailable.mockClear();
   jest.mocked(Repo.readWalletStoreGeneration).mockResolvedValueOnce(retained.walletStoreGeneration);
