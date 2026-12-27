@@ -93,6 +93,7 @@ export function ensureTokensMetadataSchema(
           // After the time limit, a later check can have cleared the cache and a job can have filled it again.
           if (!isLive() || !anyGuardAllows(guards)) return abortCheck();
           await write(TOKENS_BASE_METADATA_STORAGE_KEY, {});
+          if (!isLive() || !anyGuardAllows(guards)) return abortCheck();
           // The old `detailed_asset_metadata_*` keys stay. The storage API cannot list keys, and nothing reads them.
           await write(TOKENS_METADATA_SCHEMA_STORAGE_KEY, TOKENS_METADATA_SCHEMA_VERSION);
           return true;
