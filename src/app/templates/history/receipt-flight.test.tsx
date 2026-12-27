@@ -2,19 +2,12 @@ import React, { useRef } from 'react';
 
 import { fireEvent, render, screen } from '@testing-library/react';
 
-import { PageActiveContext } from 'app/layouts/page-active';
-import type { SwipeBackHandoff } from 'app/layouts/swipe-back-handoff';
 import { flyCarried, snapshotCarried } from 'components/flow/carry';
 
-import { receiptOpenedFromRow, skipReceiptReturn, useReceiptArrival, useReceiptRows } from './receipt-flight';
+import { receiptOpenedFromRow, useReceiptArrival, useReceiptRows } from './receipt-flight';
 
-const mockEnv: { mobile: boolean; reduce: boolean; handoff: SwipeBackHandoff | null } = {
-  mobile: true,
-  reduce: false,
-  handoff: null
-};
+const mockEnv = { mobile: true, reduce: false };
 jest.mock('lib/platform', () => ({ ...jest.requireActual('lib/platform'), isMobile: () => mockEnv.mobile }));
-jest.mock('app/layouts/swipe-back-handoff', () => ({ peekSwipeBackHandoff: () => mockEnv.handoff }));
 jest.mock('framer-motion', () => ({
   ...jest.requireActual('framer-motion'),
   useReducedMotion: () => mockEnv.reduce
@@ -29,13 +22,8 @@ const fly = jest.mocked(flyCarried);
 const from = (testId: string) => [{ name: testId }];
 
 const List = () => {
-  const ref = useRef<HTMLDivElement>(null);
-  const open = useReceiptRows(ref);
-  return (
-    <div ref={ref}>
-      <button data-testid="row" data-entry-key="tx-1-key" onClick={event => open('tx-1', event.currentTarget)} />
-    </div>
-  );
+  const open = useReceiptRows();
+  return <button data-testid="row" onClick={event => open('tx-1', event.currentTarget)} />;
 };
 
 const Receipt = ({ txId, ready }: { txId: string; ready: boolean }) => {
@@ -46,9 +34,7 @@ const Receipt = ({ txId, ready }: { txId: string; ready: boolean }) => {
 
 const app = (receipt?: { txId: string; ready: boolean }) => (
   <>
-    <PageActiveContext.Provider value={!receipt}>
-      <List />
-    </PageActiveContext.Provider>
+    <List />
     {receipt && <Receipt {...receipt} />}
   </>
 );
@@ -58,11 +44,10 @@ beforeEach(() => {
   jest.mocked(snapshotCarried).mockClear();
   mockEnv.mobile = true;
   mockEnv.reduce = false;
-  mockEnv.handoff = null;
 });
 afterEach(() => jest.restoreAllMocks());
 
-it("flies the row's values into the page once its hero is drawn, and home again on Back", () => {
+it("flies the row's values into the page once its hero is drawn, and leaves nothing to fly back", () => {
   const { rerender } = render(app());
   fireEvent.click(screen.getByTestId('row'));
   expect(receiptOpenedFromRow('tx-1')).toBe(true);
@@ -76,36 +61,10 @@ it("flies the row's values into the page once its hero is drawn, and home again 
   expect(fly).toHaveBeenCalledTimes(1);
   expect(fly).toHaveBeenLastCalledWith(from('row'), receipt);
 
-  rerender(
-    <>
-      <PageActiveContext.Provider value>
-        <List />
-      </PageActiveContext.Provider>
-      <Receipt txId="tx-1" ready />
-    </>
-  );
-  expect(fly).toHaveBeenCalledTimes(2);
-  expect(fly).toHaveBeenLastCalledWith(from('receipt'), screen.getByTestId('row'));
-
+  // Back only shows the list again.
   rerender(app());
+  expect(fly).toHaveBeenCalledTimes(1);
   expect(receiptOpenedFromRow('tx-1')).toBe(false);
-});
-
-it('only shows the list again after a close that skips the flight home', () => {
-  const { rerender } = render(app());
-  fireEvent.click(screen.getByTestId('row'));
-  rerender(app({ txId: 'tx-1', ready: true }));
-  fly.mockClear();
-  skipReceiptReturn();
-  rerender(
-    <>
-      <PageActiveContext.Provider value>
-        <List />
-      </PageActiveContext.Provider>
-      <Receipt txId="tx-1" ready />
-    </>
-  );
-  expect(fly).not.toHaveBeenCalled();
 });
 
 it('leaves a page opened any other way alone', () => {
@@ -120,23 +79,6 @@ it('does not fly into a page that took too long to load', () => {
   fireEvent.click(screen.getByTestId('row'));
   now.mockReturnValue(601);
   rerender(app({ txId: 'tx-1', ready: true }));
-  expect(fly).not.toHaveBeenCalled();
-});
-
-it('does not fly back after a swipe has already moved the page away', () => {
-  const { rerender } = render(app());
-  fireEvent.click(screen.getByTestId('row'));
-  rerender(app({ txId: 'tx-1', ready: true }));
-  fly.mockClear();
-  mockEnv.handoff = { leavingX: 200, leavingEndX: 390, coveredX: -40, dim: 0.1, duration: 0.2 };
-  rerender(
-    <>
-      <PageActiveContext.Provider value>
-        <List />
-      </PageActiveContext.Provider>
-      <Receipt txId="tx-1" ready />
-    </>
-  );
   expect(fly).not.toHaveBeenCalled();
 });
 

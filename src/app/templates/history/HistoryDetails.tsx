@@ -104,7 +104,7 @@ import { BridgeClaimSection } from './BridgeClaimSection';
 import { DetailSection } from './DetailSection';
 import { guardianHistoryIcon, guardianRecoveredActionKey } from './guardianHistoryLabels';
 import { HistoryEntryType, IHistoryEntry, midenNameActivityOf, midenNameLabelOf } from './IHistoryEntry';
-import { receiptOpenedFromRow, skipReceiptReturn, useReceiptArrival } from './receipt-flight';
+import { receiptOpenedFromRow, useReceiptArrival } from './receipt-flight';
 import { SwapDetail } from './SwapDetail';
 import { deriveSwapReceipt } from './swapReceipt';
 import { swapSolverRefusalReturnsFunds } from './swapSolverPost';
@@ -655,11 +655,9 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
   const receiptRef = useRef<HTMLDivElement>(null);
   // iOS edge swipe goes back the same way the header chevron does. A command-bar view has no page to leave.
   useEdgeSwipePageBack(handleBack, { enabled: !command });
-  // So does a swipe down. Over the list it was opened from, the page fades out where the finger lets go, with no
-  // flight back into the row: the finger has already made the move.
+  // So does a swipe down. Over the list it was opened from, the page fades out where the finger lets go.
   const pageRef = useRef<HTMLDivElement>(null);
   const goBackOnSwipe = () => {
-    skipReceiptReturn();
     handleBack();
     return true;
   };

@@ -1,4 +1,4 @@
-import React, { memo, RefObject, useMemo, useRef } from 'react';
+import React, { memo, RefObject, useMemo } from 'react';
 
 import classNames from 'clsx';
 import { format } from 'date-fns';
@@ -630,8 +630,7 @@ const HistoryView = memo<HistoryViewProps>(
     const layoutTransition = useSettleLayoutTransition();
     const shownAgain = useTabShownAgain();
     const instant = !!useReducedMotion() || shownAgain;
-    const listRef = useRef<HTMLDivElement>(null);
-    const openReceipt = useReceiptRows(listRef);
+    const openReceipt = useReceiptRows();
     const readState = useActivityReadState();
     const bridgeConfig = useBridgeConfigSnapshot({ load: false });
     const timeline = useMemo<TimelineEntry[]>(() => {
@@ -893,7 +892,7 @@ const HistoryView = memo<HistoryViewProps>(
     );
 
     return (
-      <div ref={listRef} className={classNames('w-full pb-6 flex flex-col', className)}>
+      <div className={classNames('w-full pb-6 flex flex-col', className)}>
         {loadErrorNotice}
         {scrollParentRef ? (
           <InfiniteScroll
