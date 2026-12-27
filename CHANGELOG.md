@@ -3,6 +3,7 @@
 ## 1.19.9 (TBD)
 
 - [FIX][all] Catch and warn on errors from the non-extension 3-second stuck-transaction verification poll and the failed-notes check IndexedDB reads in `useClaimNotes` across all platforms so transient IndexedDB closes do not surface as unhandled promise rejections.
+- [FIX][extension] Fail only a queued non-critical offscreen operation that reaches its dispatch deadline while a started `syncState` is running, instead of closing the offscreen document and aborting the active sync.
 
 - [FIX][all] Attach a closed-enum `proposalCreateNoteVerifyReason` diagnostic on `consume_note_not_verified` proposal-creation failures without sending note IDs, URLs, or raw error text.
 

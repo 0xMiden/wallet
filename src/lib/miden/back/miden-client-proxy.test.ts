@@ -3189,7 +3189,11 @@ describe('MidenClientProxy — deadline kill', () => {
     expect(__test.inFlightSize()).toBe(0);
   });
 
-  it('lets a running sync finish when a queued delivery check reaches its deadline', async () => {
+  it.each([
+    ['isOutputNoteConsumed', 'mock-note'],
+    ['getAccount', 'mock-account'],
+    ['getConsumableNotes', 'mock-account']
+  ] as const)('lets a running sync finish when a queued %s read reaches its deadline', async (method, arg) => {
     jest.useFakeTimers();
     try {
       const { midenClientProxy, markOpStarted } = await loadProxy(true);
@@ -3197,14 +3201,20 @@ describe('MidenClientProxy — deadline kill', () => {
       const syncWork = new Promise<void>(resolve => {
         finishSync = resolve;
       });
-      fakeChrome.runtime.sendMessage.mockImplementation(async (env: { method: string; op_id: string }) => {
-        if (env.method === 'syncState') {
-          markOpStarted(env.op_id);
-          await syncWork;
-          return { ok: true, op_id: env.op_id, resultB64: null, durationMs: 20_000 };
+      let readOpId = '';
+      fakeChrome.runtime.sendMessage.mockImplementation(
+        async (env: { type?: string; method?: string; op_id: string }) => {
+          if (env.method === 'syncState') {
+            markOpStarted(env.op_id);
+            await syncWork;
+            return { ok: true, op_id: env.op_id, resultB64: null, durationMs: 20_000 };
+          }
+          if (env.method === method) {
+            readOpId = env.op_id;
+          }
+          return new Promise(() => {});
         }
-        return new Promise(() => {});
-      });
+      );
 
       const sync = midenClientProxy.syncState();
       void sync.catch(() => {});
@@ -3213,19 +3223,59 @@ describe('MidenClientProxy — deadline kill', () => {
       await jest.advanceTimersByTimeAsync(0);
       expect(fakeChrome.runtime.sendMessage).toHaveBeenCalledWith(expect.objectContaining({ method: 'syncState' }));
 
-      const delivery = midenClientProxy.isOutputNoteConsumed('mock-note').catch((error: unknown) => error);
+      const read = midenClientProxy[method](arg).catch((error: unknown) => error);
       await jest.advanceTimersByTimeAsync(0);
       expect(fakeChrome.runtime.sendMessage).toHaveBeenCalledWith(
-        expect.objectContaining({ method: 'isOutputNoteConsumed', deadline_ms: 15_000 })
+        expect.objectContaining({ method, deadline_ms: 15_000 })
       );
 
       await jest.advanceTimersByTimeAsync(15_000);
-      fireReady();
-      await expect(delivery).resolves.toMatchObject({ reason: 'deadline-no-kill', facts: { started: false } });
+      await expect(read).resolves.toMatchObject({
+        reason: 'deadline-no-kill',
+        facts: { started: false, deadline: { owner: 'own', timer: 'dispatch', killer: 'read' } }
+      });
+      expect(fakeChrome.runtime.sendMessage).toHaveBeenCalledWith(
+        expect.objectContaining({ target: 'offscreen', type: 'OFFSCREEN_CANCEL', op_id: readOpId })
+      );
       expect(fakeChrome.offscreen.closeDocument).not.toHaveBeenCalled();
 
       finishSync();
       await expect(sync).resolves.toBeUndefined();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('closes and reopens offscreen when a started syncState reaches its own 45s deadline', async () => {
+    jest.useFakeTimers();
+    try {
+      const { midenClientProxy, markOpStarted, __test } = await loadProxy(true);
+      const { OperationAbortedError } = await import('./offscreen-codec');
+      fakeChrome.runtime.sendMessage.mockImplementation((env: { method?: string; op_id: string }) => {
+        if (env.method === 'syncState') markOpStarted(env.op_id);
+        return new Promise(() => {});
+      });
+
+      const sync = midenClientProxy.syncState().catch((error: unknown) => error);
+      await jest.advanceTimersByTimeAsync(0);
+      fireReady();
+      await jest.advanceTimersByTimeAsync(0);
+      expect(fakeChrome.runtime.sendMessage).toHaveBeenCalledWith(
+        expect.objectContaining({ method: 'syncState', deadline_ms: 45_000 })
+      );
+
+      await jest.advanceTimersByTimeAsync(45_000);
+      fireReady();
+
+      const error = await sync;
+      expect(error).toBeInstanceOf(OperationAbortedError);
+      expect(error).toMatchObject({
+        reason: 'deadline',
+        facts: { started: true, deadline: { owner: 'own', timer: 'started', killer: 'read' } }
+      });
+      expect(fakeChrome.offscreen.closeDocument).toHaveBeenCalledTimes(1);
+      expect(fakeChrome.offscreen.createDocument).toHaveBeenCalledTimes(2);
+      expect(__test.inFlightSize()).toBe(0);
     } finally {
       jest.useRealTimers();
     }
