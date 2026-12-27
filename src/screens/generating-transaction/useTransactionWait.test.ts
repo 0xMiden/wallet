@@ -199,11 +199,13 @@ it('reads only the newest matching same-account completed row', async () => {
 });
 
 describe('elapsed-time reevaluation', () => {
+  const realSetTimeout = globalThis.setTimeout;
+
   afterEach(() => {
     jest.useRealTimers();
   });
 
-  // `fake-indexeddb` resolves IDB requests via real `setImmediate`, so drain real turns after advancing fake timers.
+  // `fake-indexeddb` resolves IDB requests on real event-loop turns, so yield with a captured real timer.
   const waitForQuery = async (check: () => void) => {
     for (let i = 0; i < 40; i++) {
       try {
@@ -211,7 +213,7 @@ describe('elapsed-time reevaluation', () => {
         return;
       } catch {
         await act(async () => {
-          await new Promise<void>(resolve => setImmediate(resolve));
+          await new Promise<void>(resolve => realSetTimeout(resolve, 5));
         });
       }
     }
