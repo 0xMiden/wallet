@@ -104,9 +104,13 @@ export function useClaimNotes(sharedRead?: ScopedClaimableNotesRead): ClaimNotes
     if (isExtension()) return;
 
     const checkStuckTransactions = async () => {
-      const resolved = await verifyStuckTransactionsFromNode();
-      if (resolved > 0) {
-        mutateClaimableNotes();
+      try {
+        const resolved = await verifyStuckTransactionsFromNode();
+        if (resolved > 0) {
+          mutateClaimableNotes();
+        }
+      } catch (err) {
+        console.warn('[useClaimNotes] Error verifying stuck transactions:', err);
       }
     };
 

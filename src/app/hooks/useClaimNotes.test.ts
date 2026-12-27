@@ -11,13 +11,14 @@ import { __resetClaimChecksForTest, useClaimCheckInvalidNoteIds, useClaimNotes }
 const mockGetFailedTransactions = jest.fn();
 const mockGetUnconfirmedTransactions = jest.fn(async (..._args: unknown[]): Promise<unknown[]> => []);
 const mockGetInputNoteDetails = jest.fn();
+const mockVerifyStuckTransactionsFromNode = jest.fn(async (): Promise<number> => 0);
 const mockLockOptions: unknown[] = [];
 
 jest.mock('lib/miden/activity', () => ({
   getFailedTransactions: (...args: unknown[]) => mockGetFailedTransactions(...args),
   getUnconfirmedTransactions: (...args: unknown[]) => mockGetUnconfirmedTransactions(...args),
   isFailedClaim: jest.requireActual('lib/miden/transaction/verdict-rules').isFailedClaim,
-  verifyStuckTransactionsFromNode: jest.fn().mockResolvedValue(0)
+  verifyStuckTransactionsFromNode: () => mockVerifyStuckTransactionsFromNode()
 }));
 
 jest.mock('lib/miden/back/miden-client-proxy', () => ({
@@ -502,5 +503,73 @@ describe('useClaimNotes publishes its invalid set per account', () => {
 
     await act(async () => gate.resolve([]));
     await waitFor(() => expect(storeA.current.has('a')).toBe(true));
+  });
+});
+
+describe('useClaimNotes stuck-transaction poll error handling', () => {
+  const realSetTimeout = setTimeout;
+  const flushUnhandled = () => new Promise<void>(resolve => realSetTimeout(resolve, 0));
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    jest.useFakeTimers();
+    mockGetFailedTransactions.mockResolvedValue([]);
+    mockGetUnconfirmedTransactions.mockResolvedValue([]);
+    mockGetInputNoteDetails.mockResolvedValue([]);
+    mockVerifyStuckTransactionsFromNode.mockReset();
+    mockVerifyStuckTransactionsFromNode.mockResolvedValue(0);
+    setNotes('a');
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  it('catches and warns on rejections on mount and 3s interval while subsequent ticks continue', async () => {
+    const dbClosed = () =>
+      Object.assign(new Error('AbortError The connection was closed.'), { name: 'DatabaseClosedError' });
+    const mountError = dbClosed();
+    const intervalError = dbClosed();
+    const mutate = jest.fn().mockResolvedValue([]);
+    mockUseClaimableNotes.mockReturnValue({ data: [note('a')], mutate });
+    mockVerifyStuckTransactionsFromNode
+      .mockRejectedValueOnce(mountError)
+      .mockRejectedValueOnce(intervalError)
+      .mockResolvedValueOnce(1);
+
+    // Node reports an unhandled rejection to Jest only after a macrotask, so flush via a real setTimeout.
+    const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
+
+    try {
+      const { unmount } = renderHook(() => useClaimNotes());
+      await act(async () => {
+        await flushUnhandled();
+      });
+
+      expect(mockVerifyStuckTransactionsFromNode).toHaveBeenCalledTimes(1);
+      expect(warnSpy).toHaveBeenCalledTimes(1);
+      expect(warnSpy).toHaveBeenLastCalledWith('[useClaimNotes] Error verifying stuck transactions:', mountError);
+
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(3000);
+        await flushUnhandled();
+      });
+
+      expect(mockVerifyStuckTransactionsFromNode).toHaveBeenCalledTimes(2);
+      expect(warnSpy).toHaveBeenCalledTimes(2);
+      expect(warnSpy).toHaveBeenLastCalledWith('[useClaimNotes] Error verifying stuck transactions:', intervalError);
+
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(3000);
+        await flushUnhandled();
+      });
+
+      expect(mockVerifyStuckTransactionsFromNode).toHaveBeenCalledTimes(3);
+      expect(mutate).toHaveBeenCalledTimes(1);
+
+      unmount();
+    } finally {
+      warnSpy.mockRestore();
+    }
   });
 });

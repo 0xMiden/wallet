@@ -2,6 +2,8 @@
 
 ## 1.19.9 (TBD)
 
+- [FIX][all] Catch and warn on errors from the 3-second stuck-transaction verification poll in `useClaimNotes` on non-extension platforms so transient IndexedDB closes do not surface as unhandled promise rejections.
+
 - [FIX][all] Attach a closed-enum `proposalCreateNoteVerifyReason` diagnostic on `consume_note_not_verified` proposal-creation failures without sending note IDs, URLs, or raw error text.
 
 - [FIX][e2e] Resolve Epoch's Arbitrum Compact spender via `readOnly.sdk.resolveCompactAddress` and settle Arbitrum USDC `approve` with receipt confirmations and consecutive allowance reads after reverse quote and loss-cap checks (before `solveIntent`), and wait for 3 confirmations on the forward Arbitrum fill receipt in `mainnet-nightly-epoch.spec.ts` (#2781).
