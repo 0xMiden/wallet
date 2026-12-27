@@ -28,7 +28,7 @@ import { formatUsdDisplay } from 'lib/i18n/amount-display';
 import { useKeyboardOpen } from 'lib/mobile/keyboard-inset';
 import type { HyperliquidOrderGrouping, HyperliquidWireOrderType } from 'lib/perps/canonicalize';
 import { PERPS_MIN_ORDER_NOTIONAL_USD } from 'lib/perps/config';
-import { classifyHyperliquidError } from 'lib/perps/errors';
+import { classifyHyperliquidError, PerpsError } from 'lib/perps/errors';
 import type { PlaceOrderLegInput } from 'lib/perps/exchange-client';
 import {
   classifyPositionHealth,
@@ -99,7 +99,12 @@ function parseQueryOrderInit(search: string): {
 
 function perpsOrderErrorCodeOf(error: unknown): PerpsOrderErrorCode {
   try {
-    return toPerpsOrderErrorCode(classifyHyperliquidError(error).code);
+    const classified = classifyHyperliquidError(error);
+    const code =
+      classified.code === 'UNKNOWN' && error instanceof PerpsError
+        ? classifyHyperliquidError(error.message).code
+        : classified.code;
+    return toPerpsOrderErrorCode(code);
   } catch {
     return 'unknown';
   }

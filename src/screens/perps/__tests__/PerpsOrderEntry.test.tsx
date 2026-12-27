@@ -6,6 +6,7 @@ import { PageActiveContext } from 'app/layouts/page-active';
 import { FlowPresentationProvider } from 'components/flow/FlowPresentation';
 import { putToStorage } from 'lib/miden/front/storage';
 import { PERPS_PREFS_STORAGE_KEY } from 'lib/perps/config';
+import { PerpsError } from 'lib/perps/errors';
 import { usePerpsStore } from 'lib/perps/store';
 import type { PerpsMarket, PerpsOrderDraft } from 'lib/perps/types';
 import { isMobile } from 'lib/platform';
@@ -467,7 +468,10 @@ describe('PerpsOrderEntry', () => {
     },
     {
       step: 'approve_builder_fee',
-      setup: () => mockApproveBuilderFee.mockRejectedValueOnce(new Error('User rejected signature 0xabcdef')),
+      setup: () =>
+        mockApproveBuilderFee.mockRejectedValueOnce(
+          new PerpsError('UNKNOWN', 'perpsErrorUnknown', 'User rejected signature 0xabcdef', false)
+        ),
       expectedCode: 'user_rejected',
       needsBuilder: true,
       reduceOnly: false
@@ -553,6 +557,47 @@ describe('PerpsOrderEntry', () => {
       expect(mockReportUserVisibleError).toHaveBeenCalledWith('perpsOrderSubmitFailed', 'inline', {
         kind: 'perps_order_submit',
         perpsOrderSubmitOrigin: 'place_order',
+        perpsOrderErrorCode: 'unknown'
+      });
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('keeps unknown code for unclassifiable PerpsError UNKNOWN messages', async () => {
+    mockReportUserVisibleError.mockClear();
+    const prevConfig = mockRuntime.perpsConfig;
+    jest.useFakeTimers();
+    try {
+      (mockRuntime as { perpsConfig: typeof prevConfig & { builderAddress?: string } }).perpsConfig = {
+        ...prevConfig,
+        maxBuilderFeeBps: 5,
+        builderAddress: '0x3333333333333333333333333333333333333333'
+      };
+      usePerpsStore.setState({ builderFeeConsentedBps: 0, builderFeeConsentedByAddress: {} });
+      mockApproveBuilderFee.mockRejectedValueOnce(
+        new PerpsError('UNKNOWN', 'perpsErrorUnknown', 'unrecognized local failure', false)
+      );
+      render(<PerpsOrderEntry coin="BTC" />);
+      fireEvent.change(screen.getByTestId('perps-size-input'), { target: { value: '0.002' } });
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('perps-order-swipe'), { detail: 0 });
+      });
+      await act(async () => {
+        jest.advanceTimersByTime(1000);
+      });
+      expect(screen.getByRole('alert')).toHaveTextContent('perpsOrderSubmitFailed');
+      expect(mockReportUserVisibleError).toHaveBeenCalledWith('perpsOrderSubmitFailed', 'inline', {
+        kind: 'perps_order_submit',
+        perpsOrderSubmitOrigin: 'approve_builder_fee',
+        perpsOrderErrorCode: 'unknown'
+      });
+    } finally {
+      mockRuntime.perpsConfig = prevConfig;
+      jest.useRealTimers();
+    }
+  });
+
         perpsOrderErrorCode: 'unknown'
       });
     } finally {
