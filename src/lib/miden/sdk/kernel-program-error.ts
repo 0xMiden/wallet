@@ -18,7 +18,7 @@ const EVENT_ERROR_PATTERN = new RegExp(
   `${LINE_OR_MIETTE_PREFIX}error during processing of event(?:\\s+'([^'\\n]{1,160})'(?:\\s+\\(ID:\\s*\\d{1,20}\\))?|\\s+with ID:\\s*\\d{1,20})?`
 );
 const MIETTE_OPAQUE_BOUNDARY = new RegExp(
-  `${LINE_OR_MIETTE_PREFIX}(?:data store error|storage error|RPC error)(?=:|$|\\r|\\n)`
+  `${LINE_OR_MIETTE_PREFIX}(data store error|storage error|RPC error)(?=:|$|\\r|\\n)`
 );
 // Truncate untrusted contract/note message payloads immediately after their fixed VM header so nothing inside
 // `err_msg` can spoof a deeper kernel marker, protocol event, or earlier VM subcause.
@@ -123,25 +123,16 @@ const NON_EVENT_SUBCAUSE_TEXT: ReadonlyArray<readonly [KernelProgramSubcause, Re
 
 type OpaqueKind = 'data_store' | 'storage' | 'rpc';
 
-const OPAQUE_KIND_AT_START: ReadonlyArray<readonly [OpaqueKind, RegExp]> = [
-  ['data_store', new RegExp(`^${LINE_OR_MIETTE_PREFIX}data store error(?=:|$|\\r|\\n)`)],
-  ['storage', new RegExp(`^${LINE_OR_MIETTE_PREFIX}storage error(?=:|$|\\r|\\n)`)],
-  ['rpc', new RegExp(`^${LINE_OR_MIETTE_PREFIX}RPC error(?=:|$|\\r|\\n)`)]
-];
+const OPAQUE_KIND_BY_LABEL = new Map<string, OpaqueKind>([
+  ['data store error', 'data_store'],
+  ['storage error', 'storage'],
+  ['RPC error', 'rpc']
+]);
 
 interface SafeKernelPart {
   text: string;
   truncatedByLimit: boolean;
   opaqueKind?: OpaqueKind;
-}
-
-function opaqueKindAt(clean: string, opaqueAt: number): OpaqueKind | undefined {
-  if (opaqueAt >= clean.length) return undefined;
-  const tail = clean.slice(opaqueAt);
-  for (const [kind, pattern] of OPAQUE_KIND_AT_START) {
-    if (pattern.test(tail)) return kind;
-  }
-  return undefined;
 }
 
 function kernelSafePart(part: string): SafeKernelPart {
@@ -150,7 +141,10 @@ function kernelSafePart(part: string): SafeKernelPart {
   const sharedOpaqueAt = opaqueErrorBoundary(clean);
   const mietteOpaque = MIETTE_OPAQUE_BOUNDARY.exec(clean);
   const opaqueAt = mietteOpaque === null ? sharedOpaqueAt : Math.min(sharedOpaqueAt, mietteOpaque.index);
-  const opaqueKind = opaqueKindAt(clean, opaqueAt);
+  const opaqueKind =
+    mietteOpaque !== null && mietteOpaque.index <= sharedOpaqueAt
+      ? OPAQUE_KIND_BY_LABEL.get(mietteOpaque[1] ?? '')
+      : undefined;
   const withoutOpaque = clean.slice(0, opaqueAt + (clean[opaqueAt] === ':' ? 1 : 0));
   const assertionHeader = ASSERTION_MESSAGE_HEADERS.exec(withoutOpaque);
   if (assertionHeader === null) return { text: withoutOpaque, truncatedByLimit, opaqueKind };
