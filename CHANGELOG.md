@@ -2,7 +2,7 @@
 
 ## 1.19.9 (TBD)
 
-- [FIX][all] Catch and warn on errors from the 3-second stuck-transaction verification poll in `useClaimNotes` on non-extension platforms so transient IndexedDB closes do not surface as unhandled promise rejections.
+- [FIX][all] Catch and warn on errors from the non-extension 3-second stuck-transaction verification poll and the failed-notes check IndexedDB reads in `useClaimNotes` across all platforms so transient IndexedDB closes do not surface as unhandled promise rejections.
 
 - [FIX][all] Attach a closed-enum `proposalCreateNoteVerifyReason` diagnostic on `consume_note_not_verified` proposal-creation failures without sending note IDs, URLs, or raw error text.
 

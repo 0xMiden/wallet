@@ -225,6 +225,8 @@ export function useClaimNotes(sharedRead?: ScopedClaimableNotesRead): ClaimNotes
       setInvalidNoteIds(scopedInvalidIds);
       publishInvalid(accountId, run, scopedInvalidIds);
       setRetriableTxIds(new Map([...retriableIds].filter(([id]) => claimableNoteIds.has(id) && !invalidIds.has(id))));
+    } catch (err) {
+      console.warn('[useClaimNotes] Error checking failed notes:', err);
     } finally {
       if (showSpinner) setCheckingNoteIds(new Set());
     }
