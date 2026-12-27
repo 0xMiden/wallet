@@ -33,24 +33,23 @@ export interface ClaimNotesState {
   /** The row each retriable note last failed on: what its card may say follows that row (#2060). */
   retriableTxIds: ReadonlyMap<string, string>;
   /** Notes the node/client reports as terminally Invalid — a retry cannot help. */
-  invalidNoteIds: Set<string>;
-  checkingNoteIds: Set<string>;
+  invalidNoteIds: ReadonlySet<string>;
+  checkingNoteIds: ReadonlySet<string>;
 }
 
 const EMPTY_IDS: ReadonlySet<string> = new Set<string>();
 const EMPTY_TX_IDS: ReadonlyMap<string, string> = new Map();
-const EMPTY_NOTE_IDS = new Set<string>();
 type ClaimCheckState = {
   accountId: string;
   retriableTxIds: ReadonlyMap<string, string>;
-  invalidNoteIds: Set<string>;
-  checkingNoteIds: Set<string>;
+  invalidNoteIds: ReadonlySet<string>;
+  checkingNoteIds: ReadonlySet<string>;
 };
 const emptyCheckState = (accountId: string): ClaimCheckState => ({
   accountId,
   retriableTxIds: EMPTY_TX_IDS,
-  invalidNoteIds: EMPTY_NOTE_IDS,
-  checkingNoteIds: EMPTY_NOTE_IDS
+  invalidNoteIds: EMPTY_IDS,
+  checkingNoteIds: EMPTY_IDS
 });
 /** The last published invalid set per account, read by the tab's unread mark. */
 const publishedInvalid = new Map<string, ReadonlySet<string>>();
@@ -111,8 +110,8 @@ export function useClaimNotes(sharedRead?: ScopedClaimableNotesRead): ClaimNotes
   const activeCheckState = checkState.accountId === address ? checkState : undefined;
   const retriableTxIds = activeCheckState?.retriableTxIds ?? EMPTY_TX_IDS;
   const retriableNoteIds = useMemo(() => new Set(retriableTxIds.keys()), [retriableTxIds]);
-  const invalidNoteIds = activeCheckState?.invalidNoteIds ?? EMPTY_NOTE_IDS;
-  const checkingNoteIds = activeCheckState?.checkingNoteIds ?? EMPTY_NOTE_IDS;
+  const invalidNoteIds = activeCheckState?.invalidNoteIds ?? EMPTY_IDS;
+  const checkingNoteIds = activeCheckState?.checkingNoteIds ?? EMPTY_IDS;
 
   // Poll for stuck transactions and verify their state from the node.
   // On extension, skip — the SW handles stuck transaction cleanup via generateTransactionsLoop.
@@ -255,18 +254,18 @@ export function useClaimNotes(sharedRead?: ScopedClaimableNotesRead): ClaimNotes
           accountId,
           retriableTxIds: new Map([...retriableIds].filter(([id]) => claimableNoteIds.has(id) && !invalidIds.has(id))),
           invalidNoteIds: scopedInvalidIds,
-          checkingNoteIds: prev.accountId === accountId ? prev.checkingNoteIds : EMPTY_NOTE_IDS
+          checkingNoteIds: prev.accountId === accountId ? prev.checkingNoteIds : EMPTY_IDS
         }));
       }
       publishInvalid(accountId, run, scopedInvalidIds);
     } catch (err) {
       console.warn('[useClaimNotes] Error checking failed notes:', err);
     } finally {
-      if (showSpinner || latestInstanceRunRef.current === instanceRun) {
+      if (addressRef.current === accountId && latestInstanceRunRef.current === instanceRun) {
         setCheckState(prev =>
           prev.accountId !== accountId || prev.checkingNoteIds.size === 0
             ? prev
-            : { ...prev, checkingNoteIds: EMPTY_NOTE_IDS }
+            : { ...prev, checkingNoteIds: EMPTY_IDS }
         );
       }
     }
