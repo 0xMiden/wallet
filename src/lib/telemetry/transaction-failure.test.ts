@@ -6,6 +6,7 @@ import { TRANSACTION_STAGES } from 'lib/miden/db/types';
 import { WasmClientPoisonedError } from 'lib/miden/sdk/wasm-client-poison';
 import { isDesktop, isIOS } from 'lib/platform';
 import { signHotDigest } from 'lib/secure-hot-key';
+import { markHotKeyFailure } from 'lib/secure-hot-key/failure';
 import { HotKey } from 'lib/secure-hot-key/hotKeyPlugin';
 import { signHotDigest as fallbackSignHotDigest } from 'lib/secure-hot-key/jsFallback';
 import {
@@ -21,6 +22,7 @@ import {
 import { resolveTelemetryContext } from './context';
 import { captureCrash } from './crash';
 import { annotateCrash, snapshotCrashDiagnostics } from './crash-diagnostics';
+import { annotateHotKeyHardware } from './hot-key-diagnostics';
 import { annotateKernelProgram } from './kernel-program-diagnostics';
 import assertions from './protocol-assertions.json';
 import {
@@ -3228,5 +3230,33 @@ describe('kernel-program subcause diagnostics', () => {
     const cancelledReport = jest.mocked(captureCrash).mock.calls[0]?.[0] as Error;
     expect(cancelledReport.message).toContain('; point pipeline; hot_key; hot key code USER_CANCELLED. ');
     expect(snapshotCrashDiagnostics(cancelledReport)).toEqual({});
+
+    jest.mocked(captureCrash).mockClear();
+    const directCancelled = Object.assign(new Error('cancelled'), { code: 'USER_CANCELLED' });
+    markHotKeyFailure(directCancelled);
+    annotateHotKeyHardware(directCancelled, {
+      hotKeyWrapFormat: 'aes_v2',
+      hotKeyOpStage: 'cipher_final',
+      hotKeyHardwareClass: 'keystore_exception',
+      hotKeyKeystoreTransient: 'true'
+    });
+    reportTransactionFailure({ type: 'consume', stage: 'signing-proposal', error: directCancelled });
+    const directCancelledReport = jest.mocked(captureCrash).mock.calls[0]?.[0] as Error;
+    expect(directCancelledReport.message).toContain('; point pipeline; hot_key; hot key code USER_CANCELLED. ');
+    expect(snapshotCrashDiagnostics(directCancelledReport)).toEqual({});
+
+    jest.mocked(captureCrash).mockClear();
+    const getterCode = new Error('getter');
+    Object.defineProperty(getterCode, 'code', { enumerable: true, get: () => 'HARDWARE_UNAVAILABLE' });
+    markHotKeyFailure(getterCode);
+    annotateHotKeyHardware(getterCode, {
+      hotKeyWrapFormat: 'aes_v2',
+      hotKeyOpStage: 'cipher_final',
+      hotKeyHardwareClass: 'keystore_exception',
+      hotKeyKeystoreTransient: 'true'
+    });
+    reportTransactionFailure({ type: 'consume', stage: 'signing-proposal', error: getterCode });
+    const getterCodeReport = jest.mocked(captureCrash).mock.calls[0]?.[0] as Error;
+    expect(snapshotCrashDiagnostics(getterCodeReport)).toEqual({});
   });
 });

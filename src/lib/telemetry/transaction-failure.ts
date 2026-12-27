@@ -595,8 +595,9 @@ function rejectionMatch(error: unknown, outer: string | undefined): RejectionMat
   for (const link of errorChain(error)) {
     try {
       if (isHotKeyFailure(link)) {
-        const code = listedCode(Reflect.get(link, 'code'), HOT_KEY_CODES);
-        const hotKeyHardware = code === 'HARDWARE_UNAVAILABLE' ? snapshotHotKeyHardware(link) : undefined;
+        const ownCode = safeOwnDiagnosticData(link, 'code');
+        const code = listedCode(ownCode, HOT_KEY_CODES);
+        const hotKeyHardware = ownCode === 'HARDWARE_UNAVAILABLE' ? snapshotHotKeyHardware(link) : undefined;
         return {
           identity: `${coined('hot_key')}; hot key code ${code}`,
           ...(hotKeyHardware !== undefined ? { hotKeyHardware } : {})
