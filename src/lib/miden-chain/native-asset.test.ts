@@ -103,7 +103,8 @@ import {
   getVerificationBaseFeeSync,
   isVerificationBaseFeeKnownAbsent,
   getClaimFloorBaseFee,
-  getClaimFloorBaseFeeSync
+  getClaimFloorBaseFeeSync,
+  NATIVE_ASSET_STORAGE_TIMEOUT_MS
 } from './native-asset';
 
 beforeEach(async () => {
@@ -1468,7 +1469,7 @@ describe('native-asset lost storage reply recovery (#2518)', () => {
       );
 
       const first = getNativeAssetId().catch((err: unknown) => err);
-      await jest.advanceTimersByTimeAsync(10_000);
+      await jest.advanceTimersByTimeAsync(NATIVE_ASSET_STORAGE_TIMEOUT_MS);
       expect(await first).toMatchObject({ name: 'StorageTimeoutError' });
 
       // Late reply must not adopt stale identity or set hydrated.
@@ -1494,7 +1495,7 @@ describe('native-asset lost storage reply recovery (#2518)', () => {
     );
     const snapshot = captureNativeAssetSnapshot();
     const first = recordSyncedFeeFaucetId('synced-1', snapshot);
-    await jest.advanceTimersByTimeAsync(10_000);
+    await jest.advanceTimersByTimeAsync(NATIVE_ASSET_STORAGE_TIMEOUT_MS);
     await expect(first).resolves.toBe(false);
 
     // Next queued write must run immediately without waiting for the lost reply.
@@ -1524,12 +1525,25 @@ describe('native-asset lost storage reply recovery (#2518)', () => {
       () => new Promise<void>(resolve => (releaseDiscover = resolve))
     );
     const disc = getNativeAssetId();
-    await jest.advanceTimersByTimeAsync(10_000);
+    await jest.advanceTimersByTimeAsync(NATIVE_ASSET_STORAGE_TIMEOUT_MS);
     await expect(disc).resolves.toBe('bech32-native-acc');
     const callsAfterDiscoverTimeout = _g.__nativeAssetTest.putToStorage.mock.calls.length;
     releaseDiscover();
     await jest.advanceTimersByTimeAsync(0);
     expect(_g.__nativeAssetTest.putToStorage.mock.calls.length).toBe(callsAfterDiscoverTimeout);
+
+    // discoverMetadata() lost write reply unblocks storageMutations and returns metadata.
+    let releaseMeta!: () => void;
+    _g.__nativeAssetTest.putToStorage.mockImplementationOnce(
+      () => new Promise<void>(resolve => (releaseMeta = resolve))
+    );
+    const meta = getNativeAssetMetadata();
+    await jest.advanceTimersByTimeAsync(NATIVE_ASSET_STORAGE_TIMEOUT_MS);
+    await expect(meta).resolves.toEqual({ symbol: 'MIDEN', decimals: 6 });
+    const callsAfterMetaTimeout = _g.__nativeAssetTest.putToStorage.mock.calls.length;
+    releaseMeta();
+    await jest.advanceTimersByTimeAsync(0);
+    expect(_g.__nativeAssetTest.putToStorage.mock.calls.length).toBe(callsAfterMetaTimeout);
 
     // resetNativeAssetCache() lost write reply stops writing remaining keys after timeout.
     let releaseReset!: () => void;
@@ -1537,11 +1551,35 @@ describe('native-asset lost storage reply recovery (#2518)', () => {
       () => new Promise<void>(resolve => (releaseReset = resolve))
     );
     const reset = resetNativeAssetCache();
-    await jest.advanceTimersByTimeAsync(10_000);
+    await jest.advanceTimersByTimeAsync(NATIVE_ASSET_STORAGE_TIMEOUT_MS);
     await expect(reset).resolves.toBeUndefined();
     const callsAfterResetTimeout = _g.__nativeAssetTest.putToStorage.mock.calls.length;
     releaseReset();
     await jest.advanceTimersByTimeAsync(0);
     expect(_g.__nativeAssetTest.putToStorage.mock.calls.length).toBe(callsAfterResetTimeout);
+  });
+
+  it('returns null instead of throwing StorageTimeoutError from fee and metadata getters when cold hydration hangs', async () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      for (const call of [
+        getVerificationBaseFee,
+        refreshVerificationBaseFee,
+        getClaimFloorBaseFee,
+        getNativeAssetMetadata
+      ]) {
+        await resetNativeAssetCache();
+        _g.__nativeAssetTest.fetchFromStorage.mockClear();
+        _g.__nativeAssetTest.fetchFromStorage.mockImplementationOnce(() => new Promise(() => {}));
+
+        const pending = call();
+        await jest.advanceTimersByTimeAsync(NATIVE_ASSET_STORAGE_TIMEOUT_MS);
+
+        await expect(pending).resolves.toBeNull();
+        expect(_g.__nativeAssetTest.fetchFromStorage.mock.calls).toHaveLength(4);
+      }
+    } finally {
+      warn.mockRestore();
+    }
   });
 });

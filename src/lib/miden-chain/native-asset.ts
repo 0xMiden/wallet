@@ -469,9 +469,9 @@ export function getClaimFloorBaseFeeSync(): number | null {
 export async function getVerificationBaseFee(): Promise<number | null> {
   invalidateOnEndpointChange();
   if (feeMemCache !== null) return feeMemCache;
-  if (!hydrated) await hydrateFromStorage();
-  if (feeMemCache !== null) return feeMemCache;
   try {
+    if (!hydrated) await hydrateFromStorage();
+    if (feeMemCache !== null) return feeMemCache;
     await getNativeAssetId();
   } catch (err) {
     console.warn('native-asset fee discovery failed', err);
@@ -490,10 +490,10 @@ export async function getVerificationBaseFee(): Promise<number | null> {
  */
 export async function refreshVerificationBaseFee(maxAgeMs: number = CHAIN_FEE_MAX_AGE_MS): Promise<number | null> {
   invalidateOnEndpointChange();
-  if (!hydrated) await hydrateFromStorage();
   const fresh = () => feeProbedScope === cacheScope() && Date.now() - feeProbedAt <= maxAgeMs;
-  if (fresh()) return feeMemCache;
   try {
+    if (!hydrated) await hydrateFromStorage();
+    if (fresh()) return feeMemCache;
     await getNativeAssetId();
   } catch (err) {
     console.warn('native-asset fee discovery failed', err);
@@ -540,6 +540,9 @@ export async function getNativeAssetMetadata(): Promise<NativeAssetChainMetadata
       if (metaMemCache) return metaMemCache;
       const id = await getNativeAssetId();
       return await discoverMetadata(id);
+    } catch (err) {
+      console.warn('native-asset metadata hydration failed', err);
+      return null;
     } finally {
       if (metaInflight === pending) metaInflight = null;
     }
