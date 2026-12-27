@@ -3,6 +3,8 @@
 ## 1.19.9 (TBD)
 
 - [FIX][mobile] Home no longer keeps an old balance until the app restarts when a native storage reply is lost during a balance refresh: the refresh and each token metadata write now have a time limit, and a refresh writes only new token metadata (#2518).
+- [FIX][extension] Fail only a queued non-critical offscreen operation that reaches its dispatch deadline while a started `syncState` is running, instead of closing the offscreen document and aborting the active sync.
+
 - [FIX][all] Attach a closed-enum `proposalCreateNoteVerifyReason` diagnostic on `consume_note_not_verified` proposal-creation failures without sending note IDs, URLs, or raw error text.
 
 - [FIX][e2e] Resolve Epoch's Arbitrum Compact spender via `readOnly.sdk.resolveCompactAddress` and settle Arbitrum USDC `approve` with receipt confirmations and consecutive allowance reads after reverse quote and loss-cap checks (before `solveIntent`), and wait for 3 confirmations on the forward Arbitrum fill receipt in `mainnet-nightly-epoch.spec.ts` (#2781).
