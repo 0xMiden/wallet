@@ -1619,6 +1619,43 @@ describe('GeneratingTransaction stage + state rendering', () => {
     }
   );
 
+  it('adds top clearance above the wait scene on a waiting swap only (#2509)', async () => {
+    const waiting = await renderInto(
+      <GeneratingTransaction
+        isGuardian={true}
+        onDoneClick={() => {}}
+        transactionComplete={false}
+        activeStage="creating-proposal"
+        activeType="swap"
+        activeTransaction={
+          makeTx({ type: 'swap', status: ITransactionStatus.Queued, stage: 'creating-proposal' }) as never
+        }
+        transactionWait={{ ahead: makeTx({ id: 'claim', type: 'consume' }) as never }}
+      />
+    );
+    const waitEl = waiting.container.querySelector('[data-testid="transaction-wait"]');
+    const waitingSlot = waitEl?.parentElement?.parentElement;
+    expect(waitingSlot?.className).toContain('mt-6');
+    act(() => waiting.root.unmount());
+
+    const active = await renderInto(
+      <GeneratingTransaction
+        isGuardian={true}
+        onDoneClick={() => {}}
+        transactionComplete={false}
+        activeStage="creating-proposal"
+        activeType="swap"
+        activeTransaction={
+          makeTx({ type: 'swap', status: ITransactionStatus.GeneratingTransaction, stage: 'creating-proposal' }) as never
+        }
+      />
+    );
+    const stepsList = active.container.querySelector('.tx-stage-list');
+    const activeSlot = stepsList?.previousElementSibling;
+    expect(activeSlot?.className).not.toContain('mt-6');
+    act(() => active.root.unmount());
+  });
+
   it('keeps post-proposal sending on step 1 without re-showing the wait UI (#2509)', async () => {
     const { container, root } = await renderInto(
       <GeneratingTransaction

@@ -6,7 +6,7 @@ import { useTranslation } from 'react-i18next';
 
 import useMidenFaucetId from 'app/hooks/useMidenFaucetId';
 import { BreadLoaf } from 'components/BreadLoaf';
-import { type BreadWaitLayer, playBreadWait, playSpring, springs, usePreset } from 'lib/animation';
+import { type BreadWaitLayer, cancelSpring, playBreadWait, playSpring, springs, usePreset } from 'lib/animation';
 import { formatAmountDisplay } from 'lib/i18n/amount-display';
 import type { ITransaction } from 'lib/miden/db/types';
 import type { AssetMetadata } from 'lib/miden/metadata/types';
@@ -136,37 +136,71 @@ const TransactionWaitScene: React.FC<{ ahead?: ITransaction }> = ({ ahead }) => 
 export interface TransactionHeroSlotProps {
   /** Set while the transaction waits its turn: the slot shows the wait instead of its children. */
   wait?: TransactionWait;
+  /** Optional class on the slot container so callers can reserve clearance only when waiting. */
+  className?: string;
   /** The hero of a transaction that runs. A swap has its own hero above the slot, so it passes nothing. */
   children?: React.ReactNode;
 }
+
+/** The drawn vertical translation of `el` (in px), including any running compositor animation. */
+const readTranslateY = (el: HTMLElement): number => {
+  const { transform } = getComputedStyle(el);
+  if (!transform || transform === 'none' || typeof DOMMatrixReadOnly !== 'function') return 0;
+  return new DOMMatrixReadOnly(transform).m42;
+};
 
 /**
  * The place of the progress screen's hero. The wait and the hero have different heights, so when one replaces the
  * other, the content under the slot slides to its new place on the compositor and does not jump.
  */
-export const TransactionHeroSlot: React.FC<TransactionHeroSlotProps> = ({ wait, children }) => {
+export const TransactionHeroSlot: React.FC<TransactionHeroSlotProps> = ({ wait, className, children }) => {
   const ref = useRef<HTMLDivElement>(null);
   const height = useRef<number>();
+  const animatedRef = useRef<Set<HTMLElement>>(new Set());
   const reduceMotion = useReducedMotion();
   const pop = usePreset('pop');
   const waiting = wait !== undefined;
 
+  const cancelAnimated = () => {
+    animatedRef.current.forEach(el => cancelSpring(el));
+    animatedRef.current.clear();
+  };
+
+  // Cancel active springs only on unmount (not when `waiting` flips, so mid-flight reversals can read drawn translateY).
+  useLayoutEffect(() => () => cancelAnimated(), []);
+
   useLayoutEffect(() => {
     const slot = ref.current;
     if (!slot) return;
-    const from = height.current;
-    height.current = slot.offsetHeight;
-    const moved = from === undefined ? 0 : from - height.current;
-    if (moved === 0 || reduceMotion) return;
-    for (let el = slot.nextElementSibling; el; el = el.nextElementSibling) {
-      if (el instanceof HTMLElement) {
-        playSpring(el, springs.standard, moved, 0, y => ({ transform: `translateY(${y}px)` }), 'px');
+
+    const syncHeight = () => {
+      const from = height.current;
+      const next = slot.offsetHeight;
+      height.current = next;
+      const delta = from === undefined ? 0 : from - next;
+      if (reduceMotion) {
+        cancelAnimated();
+        return;
       }
-    }
+      if (delta === 0) return;
+      for (let el = slot.nextElementSibling; el; el = el.nextElementSibling) {
+        if (el instanceof HTMLElement) {
+          const startY = readTranslateY(el) + delta;
+          animatedRef.current.add(el);
+          playSpring(el, springs.standard, startY, 0, y => ({ transform: `translateY(${y}px)` }), 'px');
+        }
+      }
+    };
+
+    syncHeight();
+    if (typeof ResizeObserver !== 'function') return;
+    const observer = new ResizeObserver(syncHeight);
+    observer.observe(slot);
+    return () => observer.disconnect();
   }, [waiting, reduceMotion]);
 
   return (
-    <div ref={ref} className="relative flex w-full justify-center">
+    <div ref={ref} className={cn('relative flex w-full justify-center', className)}>
       <AnimatePresence initial={false} mode="popLayout">
         {wait ? (
           <motion.div key="wait" className="w-full" {...pop}>

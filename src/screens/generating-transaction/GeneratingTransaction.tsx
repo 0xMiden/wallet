@@ -859,7 +859,7 @@ export const GeneratingTransaction: React.FC<GeneratingTransactionProps> = ({
                 {transactionComplete && !hasErrors ? t(processingTitleKey) : visibleTitle}
               </h2>
               {privateSwapOrder && <SwapOrderTypeTag orderType="private" size="sm" className="mt-2" />}
-              <TransactionHeroSlot wait={wait} />
+              <TransactionHeroSlot wait={wait} className={wait ? 'mt-6' : undefined} />
             </>
           ) : (
             <>

@@ -2,7 +2,7 @@ import React from 'react';
 
 import { render, screen } from '@testing-library/react';
 
-import { playBreadWait, playSpring } from 'lib/animation';
+import { cancelSpring, playBreadWait, playSpring } from 'lib/animation';
 import { type ITransaction, ITransactionStatus } from 'lib/miden/db/types';
 
 import { TransactionHeroSlot } from './TransactionWaitScene';
@@ -16,6 +16,7 @@ jest.mock('framer-motion', () => ({
 }));
 jest.mock('lib/animation', () => ({
   ...jest.requireActual('lib/animation'),
+  cancelSpring: jest.fn(),
   playBreadWait: jest.fn(() => mockStop),
   playSpring: jest.fn()
 }));
@@ -105,6 +106,34 @@ describe('when the wait gives way to the hero', () => {
     height.mockRestore();
   };
 
+  const origResizeObserver = globalThis.ResizeObserver;
+  const origDOMMatrixReadOnly = globalThis.DOMMatrixReadOnly;
+  let resizeCallback: ResizeObserverCallback | undefined;
+  const disconnect = jest.fn();
+
+  beforeEach(() => {
+    resizeCallback = undefined;
+    disconnect.mockClear();
+    globalThis.ResizeObserver = jest.fn((callback: ResizeObserverCallback) => {
+      resizeCallback = callback;
+      return { observe: jest.fn(), unobserve: jest.fn(), disconnect };
+    }) as unknown as typeof ResizeObserver;
+    if (typeof globalThis.DOMMatrixReadOnly !== 'function') {
+      globalThis.DOMMatrixReadOnly = class {
+        m42: number;
+        constructor(transform: string) {
+          const match = /matrix\([^,]+,[^,]+,[^,]+,[^,]+,[^,]+,\s*([^)]+)\)/.exec(transform);
+          this.m42 = match ? Number(match[1]) : 0;
+        }
+      } as unknown as typeof DOMMatrixReadOnly;
+    }
+  });
+
+  afterEach(() => {
+    globalThis.ResizeObserver = origResizeObserver;
+    globalThis.DOMMatrixReadOnly = origDOMMatrixReadOnly;
+  });
+
   it('slides the content under the slot by the height it lost', () => {
     swapHeights();
     expect(screen.getByText('hero')).toBeTruthy();
@@ -112,6 +141,76 @@ describe('when the wait gives way to the hero', () => {
       ['title', 92, 0],
       ['steps', 92, 0]
     ]);
+  });
+
+  it('slides siblings when the slot height changes mid-wait', () => {
+    const height = jest.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(156);
+    render(page({}));
+    expect(resizeCallback).toBeDefined();
+    height.mockReturnValue(180);
+    resizeCallback?.([], {} as ResizeObserver);
+    height.mockRestore();
+
+    expect(jest.mocked(playSpring).mock.calls.map(([el, , from, to]) => [el.textContent, from, to])).toEqual([
+      ['title', -24, 0],
+      ['steps', -24, 0]
+    ]);
+  });
+
+  it('adds drawn translateY to the height delta on a mid-flight reversal', () => {
+    const height = jest.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(156);
+    const { rerender } = render(page({}));
+    height.mockReturnValue(64);
+    rerender(page());
+
+    const origGetComputedStyle = window.getComputedStyle.bind(window);
+    const styleSpy = jest.spyOn(window, 'getComputedStyle').mockImplementation(el => {
+      if (el.tagName === 'H2' || el.tagName === 'P') {
+        return { ...origGetComputedStyle(el), transform: 'matrix(1, 0, 0, 1, 0, 40)' } as CSSStyleDeclaration;
+      }
+      return origGetComputedStyle(el);
+    });
+    jest.mocked(playSpring).mockClear();
+
+    height.mockReturnValue(156);
+    rerender(page({}));
+    styleSpy.mockRestore();
+    height.mockRestore();
+
+    expect(jest.mocked(playSpring).mock.calls.map(([el, , from, to]) => [el.textContent, from, to])).toEqual([
+      ['title', -52, 0],
+      ['steps', -52, 0]
+    ]);
+  });
+
+  it('cancels sibling springs when reduced motion turns on and on unmount', () => {
+    const height = jest.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(156);
+    const { rerender, unmount } = render(page({}));
+    height.mockReturnValue(64);
+    rerender(page());
+    height.mockRestore();
+
+    expect(playSpring).toHaveBeenCalledTimes(2);
+    mockReduceMotion = true;
+    rerender(page());
+    expect(jest.mocked(cancelSpring).mock.calls.map(([el]) => el.textContent)).toEqual(['title', 'steps']);
+
+    jest.mocked(cancelSpring).mockClear();
+    unmount();
+    expect(disconnect).toHaveBeenCalled();
+  });
+
+  it('cancels active sibling springs on unmount', () => {
+    const height = jest.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(156);
+    const { rerender, unmount } = render(page({}));
+    height.mockReturnValue(64);
+    rerender(page());
+    height.mockRestore();
+
+    expect(cancelSpring).not.toHaveBeenCalled();
+    unmount();
+    expect(jest.mocked(cancelSpring).mock.calls.map(([el]) => el.textContent)).toEqual(['title', 'steps']);
+    expect(disconnect).toHaveBeenCalled();
   });
 
   it('does not slide under reduced motion', () => {
