@@ -8410,36 +8410,57 @@ describe('MidenClientProxy - a deadline re-armed or blocked while its close wait
     expect(plainGetterErr).toMatchObject({ name: 'Error' });
     expect(snapshotOffscreenGuardian(plainGetterErr)).toEqual(validPayload);
 
-    // Null response, throwing/inherited ok/resultB64, and non-stringifiable error values must reject cleanly.
+    // Null response, throwing/inherited ok/resultB64, and non-stringifiable error values must reject cleanly
+    // through a real critical dispatch without leaking criticalOpCount, inFlight entries, or timers.
     const { isCriticalOpInFlight } = await import('./offscreen-prover');
+    const { hasErrorBeforeSubmit } = await import('lib/miden/sdk/sdk-error-code');
+    const { __test: proxyTest } = await import('./miden-client-proxy');
     type RaceResult =
       | { status: 'resolved'; value: string | null }
       | { status: 'rejected'; error: unknown }
       | { status: 'hung' };
     const raceCall = async (buildResponse: (op_id: string) => unknown): Promise<RaceResult> => {
-      fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string }) => buildResponse(env.op_id));
+      fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string }) => {
+        expect(isCriticalOpInFlight()).toBe(true);
+        expect(proxyTest.inFlightSize()).toBe(1);
+        expect(proxyTest.hasOpTimer(env.op_id)).toBe(true);
+        return buildResponse(env.op_id);
+      });
       let timer: ReturnType<typeof setTimeout> | undefined;
-      const promise = Promise.race<RaceResult>([
-        midenClientProxy.call('guardianPipeline', [], { deadlineMs: 1000 }).then<RaceResult, RaceResult>(
-          value => ({ status: 'resolved', value }),
-          error => ({ status: 'rejected', error })
-        ),
+      const { op_id: dispatchedOpId, promise } = proxyTest.dispatchCritical('guardianPipeline', [], 1000);
+      const opPromise = promise.then<RaceResult, RaceResult>(
+        value => ({ status: 'resolved', value }),
+        error => ({ status: 'rejected', error })
+      );
+      const racePromise = Promise.race<RaceResult>([
+        opPromise,
         new Promise<RaceResult>(resolve => {
           timer = setTimeout(() => resolve({ status: 'hung' }), 250);
         })
       ]).finally(() => {
         if (timer !== undefined) clearTimeout(timer);
       });
+      expect(isCriticalOpInFlight()).toBe(true);
       await flush();
       fireReady();
-      return promise;
+      const outcome = await racePromise;
+      expect(isCriticalOpInFlight()).toBe(false);
+      expect(proxyTest.inFlightSize()).toBe(0);
+      expect(proxyTest.hasOpTimer(dispatchedOpId)).toBe(false);
+      return outcome;
     };
 
     const nullRes = await raceCall(() => null);
-    expect(nullRes.status).toBe('rejected');
+    expect(nullRes).toMatchObject({
+      status: 'rejected',
+      error: expect.objectContaining({ message: expect.stringContaining('unreadable response') })
+    });
 
     const inheritedOkRes = await raceCall(() => Object.create({ ok: true, resultB64: 'AQID' }));
-    expect(inheritedOkRes.status).toBe('rejected');
+    expect(inheritedOkRes).toMatchObject({
+      status: 'rejected',
+      error: expect.objectContaining({ message: expect.stringContaining('unreadable response') })
+    });
 
     const throwingOkRes = await raceCall(() => {
       const response = {};
@@ -8451,7 +8472,10 @@ describe('MidenClientProxy - a deadline re-armed or blocked while its close wait
       });
       return response;
     });
-    expect(throwingOkRes.status).toBe('rejected');
+    expect(throwingOkRes).toMatchObject({
+      status: 'rejected',
+      error: expect.objectContaining({ message: expect.stringContaining('unreadable response') })
+    });
 
     const throwingResultRes = await raceCall(() => {
       const response = { ok: true };
@@ -8463,13 +8487,40 @@ describe('MidenClientProxy - a deadline re-armed or blocked while its close wait
       });
       return response;
     });
-    expect(throwingResultRes.status).toBe('rejected');
+    expect(throwingResultRes).toMatchObject({
+      status: 'rejected',
+      error: expect.objectContaining({ message: expect.stringContaining('unreadable response') })
+    });
 
-    const symbolErrorRes = await raceCall(op_id => ({ ok: false, op_id, error: Symbol('secret') }));
-    expect(symbolErrorRes.status).toBe('rejected');
+    const symbolErrorRes = await raceCall(op_id => ({
+      ok: false,
+      op_id,
+      error: Symbol('secret'),
+      errorBeforeSubmit: true,
+      errorOffscreenGuardian: validPayload
+    }));
+    expect(symbolErrorRes).toMatchObject({
+      status: 'rejected',
+      error: expect.objectContaining({ message: expect.stringContaining('Symbol(secret)') })
+    });
+    const symbolErr = symbolErrorRes.status === 'rejected' ? symbolErrorRes.error : undefined;
+    expect(hasErrorBeforeSubmit(symbolErr)).toBe(true);
+    expect(snapshotOffscreenGuardian(symbolErr)).toEqual(validPayload);
 
-    const nullProtoErrorRes = await raceCall(op_id => ({ ok: false, op_id, error: Object.create(null) }));
-    expect(nullProtoErrorRes.status).toBe('rejected');
+    const nullProtoErrorRes = await raceCall(op_id => ({
+      ok: false,
+      op_id,
+      error: Object.create(null),
+      errorBeforeSubmit: true,
+      errorOffscreenGuardian: validPayload
+    }));
+    expect(nullProtoErrorRes).toMatchObject({
+      status: 'rejected',
+      error: expect.objectContaining({ message: expect.stringContaining('unreadable error') })
+    });
+    const nullProtoErr = nullProtoErrorRes.status === 'rejected' ? nullProtoErrorRes.error : undefined;
+    expect(hasErrorBeforeSubmit(nullProtoErr)).toBe(true);
+    expect(snapshotOffscreenGuardian(nullProtoErr)).toEqual(validPayload);
 
     const throwingToStringRes = await raceCall(op_id => ({
       ok: false,
@@ -8483,12 +8534,14 @@ describe('MidenClientProxy - a deadline re-armed or blocked while its close wait
     }));
     expect(throwingToStringRes).toMatchObject({
       status: 'rejected',
-      error: expect.objectContaining({ reason: 'watchdog' })
+      error: expect.objectContaining({
+        reason: 'watchdog',
+        cause: expect.objectContaining({ message: 'unreadable error' })
+      })
     });
     expect(throwingToStringRes.status === 'rejected' ? throwingToStringRes.error : undefined).toBeInstanceOf(
       WasmClientPoisonedError
     );
-    expect(isCriticalOpInFlight()).toBe(false);
   });
 
   it('routes storage-recovery note paging, public account import, and verified store restore over offscreen IPC', async () => {

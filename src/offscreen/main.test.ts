@@ -8152,6 +8152,7 @@ describe('offscreen/main — WASM lock recovery hook', () => {
         const opBWait = new Promise<void>(resolve => {
           releaseOpB = resolve;
         });
+        let secondSignErr: unknown;
         let execCalls = 0;
         G.__off.guardianExecuteRequest = jest.fn(async () => {
           execCalls += 1;
@@ -8175,6 +8176,8 @@ describe('offscreen/main — WASM lock recovery hook', () => {
             await liveSign(new Uint8Array([1]), new Uint8Array([2]));
           } catch {
             await opBWait;
+            // Re-invoke after op A's late reply settles: op B's ambient currentOpId must still be set.
+            secondSignErr = await liveSign(new Uint8Array([1]), new Uint8Array([2])).catch((err: unknown) => err);
             throw new Error('sdk wrapped locked error');
           }
           throw new Error('expected sign rejection');
@@ -8204,6 +8207,7 @@ describe('offscreen/main — WASM lock recovery hook', () => {
         await flush();
         releaseOpB();
         const opBResult = await replyB;
+        expect(secondSignErr).toMatchObject({ message: expect.stringContaining('vault locked') });
         expect(opBResult).toMatchObject({
           ok: false,
           errorOffscreenGuardian: {

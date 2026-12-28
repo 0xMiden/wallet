@@ -2369,8 +2369,10 @@ async function handleCall(msg: OffscreenCallRequest, sendResponse: (r?: unknown)
         // settle long after a successor installed its own id; clearing blindly
         // would leave the healthy successor with no ambient id, so its
         // mid-execute sign would fail on the no-ambient-id guard (issue #775).
-        if (currentOpId === msg.op_id) currentOpId = null;
-        if (currentDispatchContext === context) currentDispatchContext = null;
+        if (currentDispatchContext === context) {
+          currentDispatchContext = null;
+          currentOpId = null;
+        }
         recordProveTiming(`call '${msg.method}' dispatch settled; releasing WASM mutex`);
       }
     };
@@ -2415,8 +2417,13 @@ async function handleCall(msg: OffscreenCallRequest, sendResponse: (r?: unknown)
     // re-tags onto the successor's own error. Clear it while it is still
     // provably ours; a corpse sign then fails loudly on the no-ambient-id guard.
     if (activeContext) activeContext.lastSignFailure = undefined;
-    if (currentDispatchContext === activeContext) currentDispatchContext = null;
-    if (currentOpId === msg?.op_id) {
+    if (activeContext) {
+      if (currentDispatchContext === activeContext) {
+        currentDispatchContext = null;
+        currentOpId = null;
+        reassertCurrentOpId = () => {};
+      }
+    } else if (currentDispatchContext === null && currentOpId === msg?.op_id) {
       currentOpId = null;
       reassertCurrentOpId = () => {};
     }
