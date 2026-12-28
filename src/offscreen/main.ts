@@ -735,12 +735,29 @@ type GuardianLeafAttempt = {
   canarySubmitDeadline?: number;
 };
 
+const wrappedPreSubmitPrimitives = new WeakMap<object, unknown>();
+
+function tagBeforeSubmit(error: unknown): unknown {
+  const tagged = markErrorBeforeSubmit(error);
+  if ((typeof error !== 'object' || error === null) && tagged !== error && typeof tagged === 'object' && tagged !== null) {
+    wrappedPreSubmitPrimitives.set(tagged, error);
+  }
+  return tagged;
+}
+
+function unwrapBeforeSubmitPrimitive(error: unknown): unknown {
+  if (typeof error === 'object' && error !== null && wrappedPreSubmitPrimitives.has(error)) {
+    return wrappedPreSubmitPrimitives.get(error);
+  }
+  return error;
+}
+
 // A write's arguments decoded before its leaf runs: a failure here is before the submit by construction (#1081).
 function decodeBeforeSubmit<T>(decode: () => T): T {
   try {
     return decode();
   } catch (error) {
-    throw markErrorBeforeSubmit(error);
+    throw tagBeforeSubmit(error);
   }
 }
 
@@ -749,7 +766,7 @@ async function stepBeforeSubmit<T>(step: () => Promise<T>): Promise<T> {
   try {
     return await step();
   } catch (error) {
-    throw markErrorBeforeSubmit(error);
+    throw tagBeforeSubmit(error);
   }
 }
 
@@ -1707,7 +1724,7 @@ const DISPATCH: Record<string, DispatchFn> = {
       } catch (preSubmitError) {
         // Everything above precedes the submit call, so this attempt provably never crossed (#1081). A kill keeps its
         // own shape: markErrorBeforeSubmit never tags one.
-        const tagged = markErrorBeforeSubmit(preSubmitError);
+        const tagged = tagBeforeSubmit(preSubmitError);
         if (escaped !== undefined && Object.is(escaped.error, preSubmitError)) {
           escaped = { ...escaped, error: tagged };
         }
@@ -1739,7 +1756,7 @@ const DISPATCH: Record<string, DispatchFn> = {
       annotateOffscreenGuardian(
         error,
         buildOffscreenGuardianDiagnostics(
-          error,
+          unwrapBeforeSubmitPrimitive(error),
           matched?.substep ?? 'unobserved',
           matched?.pass ?? 'unavailable',
           matched?.signReason
@@ -2429,7 +2446,8 @@ async function handleCall(msg: OffscreenCallRequest, sendResponse: (r?: unknown)
           : undefined,
       errorOffscreenGuardian:
         msg?.method === 'guardianPipeline' && (errorName === undefined || !isOffscreenReconstructedErrorName(errorName))
-          ? (snapshotOffscreenGuardian(err) ?? buildOffscreenGuardianDiagnostics(err, 'unobserved', 'unavailable'))
+          ? (snapshotOffscreenGuardian(err) ??
+            buildOffscreenGuardianDiagnostics(unwrapBeforeSubmitPrimitive(err), 'unobserved', 'unavailable'))
           : undefined,
       errorTransactionExecution: snapshotTransactionExecution(err),
       // The error CLASS, for the classifications that key off it rather than off
