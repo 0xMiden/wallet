@@ -860,7 +860,7 @@ const HistoryView = memo<HistoryViewProps>(
               afterExit
               className="flex flex-col pt-4"
             >
-              {canPage ? <Spinner /> : emptyCard}
+              {canPage ? <Spinner className="self-center" /> : emptyCard}
             </ListItem>
           ) : (
             dateGroups.map(([dateMs, dateEntries], index) => (

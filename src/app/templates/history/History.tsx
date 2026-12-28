@@ -305,7 +305,9 @@ const History = memo<HistoryProps>(
     const [isLoading, setIsLoading] = useState(false);
     // Rows and their raw continuation cursor share a scope. Reset them during
     // layout so a page from the previous account or token cannot be rendered.
-    const [scopedRest, setScopedRest] = useSafeState<ScopedEntries>(NO_SCOPED_ENTRIES);
+    // Plain state: `useSafeState` drops a write made before its mount effect, and on a warm cache (Home reads the
+    // same key) the layout effect below records the only head page there will be in this list's first commit.
+    const [scopedRest, setScopedRest] = useState<ScopedEntries>(NO_SCOPED_ENTRIES);
     const scopedRestRef = useRef(scopedRest);
     scopedRestRef.current = scopedRest;
     const activeRest = scopedRest.key === safeStateKey ? scopedRest : { ...NO_SCOPED_ENTRIES, key: safeStateKey };
