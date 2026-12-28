@@ -7,9 +7,18 @@ const options = { appId: '6789341854', bundleId: 'com.miden.bread', version: '1.
 const app = { type: 'apps', id: options.appId, attributes: { bundleId: options.bundleId } };
 const version = (number, state = 'PREPARE_FOR_SUBMISSION') => ({
   type: 'appStoreVersions',
-  id: `version-${number}`,
+  id: `version-${number.replaceAll('.', '-')}`,
   attributes: { versionString: number, platform: 'IOS', appStoreState: state, releaseType: 'AFTER_APPROVAL' }
 });
+const review = (id, state, overrides = {}) => ({
+  type: 'reviewSubmissions',
+  id,
+  attributes: { platform: 'IOS', state },
+  relationships: { app: { data: { type: 'apps', id: options.appId } } },
+  ...overrides
+});
+const activeReviewStates = 'READY_FOR_REVIEW,WAITING_FOR_REVIEW,IN_REVIEW,UNRESOLVED_ISSUES,CANCELING,COMPLETING';
+const origin = 'https://api.appstoreconnect.apple.com';
 function transport(versions, created = version(options.version)) {
   const calls = [];
   return {
@@ -29,7 +38,7 @@ test('reuses the existing 1.17.7 draft without changing screenshots or metadata'
   const client = transport([version('1.17.7')]);
   const result = await prepare(client, options);
   assert.equal(result.reused, true);
-  assert.equal(result.versionId, 'version-1.17.7');
+  assert.equal(result.versionId, 'version-1-17-7');
   assert.equal(result.metadataPreserved, true);
   assert.equal(client.calls.filter(c => c.method !== 'GET').length, 0);
 });
@@ -65,7 +74,10 @@ test('refuses a different outstanding draft', async () => {
 
 test('refuses downgrade and ambiguous matching versions', async () => {
   await assert.rejects(prepare(transport([version('1.17.8', 'READY_FOR_SALE')]), options), /newer/);
-  await assert.rejects(prepare(transport([version('1.17.7'), version('1.17.7')]), options), /ambiguous/);
+  await assert.rejects(
+    prepare(transport([version('1.17.7'), { ...version('1.17.7'), id: 'version-1-17-7-copy' }]), options),
+    /ambiguous/
+  );
 });
 
 test('does not recreate an existing in-review or released version', async () => {
@@ -152,7 +164,7 @@ test('renames a single strictly older DEVELOPER_REJECTED draft in place and deta
   };
   const client = renameTransport({
     versions: [draft, version('1.17.5', 'READY_FOR_SALE')],
-    reviews: [{ type: 'reviewSubmissions', id: 'review-done', attributes: { state: 'COMPLETE' } }]
+    reviews: [review('review-done', 'COMPLETE')]
   });
   const result = await prepare(client, options);
   assert.deepEqual(result, {
@@ -160,24 +172,39 @@ test('renames a single strictly older DEVELOPER_REJECTED draft in place and deta
     appId: options.appId,
     version: '1.17.7',
     previousVersion: '1.17.6',
-    versionId: 'version-1.17.6',
+    versionId: 'version-1-17-6',
     state: 'DEVELOPER_REJECTED',
     reused: true,
     renamed: true,
     metadataPreserved: true,
     published: false
   });
+  const reviewsUrl = new URL(
+    client.calls.find(c => c.method === 'GET' && c.path.startsWith('/v1/reviewSubmissions?')).path,
+    origin
+  );
+  assert.deepEqual(Object.fromEntries(reviewsUrl.searchParams), {
+    'filter[app]': options.appId,
+    include: 'app',
+    'filter[state]': activeReviewStates,
+    limit: '200'
+  });
+  const rereadUrl = new URL(
+    client.calls.find(c => c.method === 'GET' && c.path.startsWith('/v1/appStoreVersions/version-1-17-6?')).path,
+    origin
+  );
+  assert.deepEqual(Object.fromEntries(rereadUrl.searchParams), { include: 'build' });
   assert.deepEqual(
     client.calls.filter(c => c.method !== 'GET').map(c => [c.method, c.path, c.data?.body]),
     [
-      ['PATCH', '/v1/appStoreVersions/version-1.17.6/relationships/build', { data: null }],
+      ['PATCH', '/v1/appStoreVersions/version-1-17-6/relationships/build', { data: null }],
       [
         'PATCH',
-        '/v1/appStoreVersions/version-1.17.6',
+        '/v1/appStoreVersions/version-1-17-6',
         {
           data: {
             type: 'appStoreVersions',
-            id: 'version-1.17.6',
+            id: 'version-1-17-6',
             attributes: { versionString: '1.17.7', releaseType: 'AFTER_APPROVAL' }
           }
         }
@@ -197,7 +224,7 @@ test('renames a single strictly older DEVELOPER_REJECTED draft without detaching
   assert.equal(result.previousVersion, '1.17.6');
   assert.deepEqual(
     client.calls.filter(c => c.method !== 'GET').map(c => c.path),
-    ['/v1/appStoreVersions/version-1.17.6']
+    ['/v1/appStoreVersions/version-1-17-6']
   );
 });
 
@@ -205,6 +232,12 @@ test('refuses to rename when target is not strictly newer or when multiple unrel
   const notNewer = renameTransport({ versions: [version('1.17.8', 'DEVELOPER_REJECTED')] });
   await assert.rejects(prepare(notNewer, options), /newer/);
   assert.equal(notNewer.calls.filter(c => c.method !== 'GET').length, 0);
+
+  const multiNotNewer = renameTransport({
+    versions: [version('1.17.6', 'DEVELOPER_REJECTED'), version('1.17.8', 'READY_FOR_SALE')]
+  });
+  await assert.rejects(prepare(multiNotNewer, options), /newer/);
+  assert.equal(multiNotNewer.calls.filter(c => c.method !== 'GET').length, 0);
 
   const multiple = renameTransport({
     versions: [version('1.17.5', 'DEVELOPER_REJECTED'), version('1.17.6', 'DEVELOPER_REJECTED')]
@@ -216,7 +249,7 @@ test('refuses to rename when target is not strictly newer or when multiple unrel
 test('refuses to rename while an active review submission exists or pagination is unsafe', async () => {
   const active = renameTransport({
     versions: [version('1.17.6', 'DEVELOPER_REJECTED')],
-    reviews: [{ type: 'reviewSubmissions', id: 'review-1', attributes: { state: 'CANCELING' } }]
+    reviews: [review('review-1', 'CANCELING')]
   });
   await assert.rejects(prepare(active, options), /active Apple review submission/);
   assert.equal(active.calls.filter(c => c.method !== 'GET').length, 0);
@@ -225,9 +258,8 @@ test('refuses to rename while an active review submission exists or pagination i
     versions: [version('1.17.6', 'DEVELOPER_REJECTED')],
     onRequest(method, path) {
       if (path.startsWith('/v1/reviewSubmissions?') && !path.includes('cursor=2'))
-        return { data: [], links: { next: '/v1/reviewSubmissions?cursor=2' } };
-      if (path === '/v1/reviewSubmissions?cursor=2')
-        return { data: [{ type: 'reviewSubmissions', id: 'review-2', attributes: { state: 'IN_REVIEW' } }] };
+        return { data: [], links: { next: '?cursor=2' } };
+      if (path === '/v1/reviewSubmissions?cursor=2') return { data: [review('review-2', 'IN_REVIEW')] };
     }
   });
   await assert.rejects(prepare(pagedActive, options), /active Apple review submission/);
@@ -242,6 +274,112 @@ test('refuses to rename while an active review submission exists or pagination i
   });
   await assert.rejects(prepare(unsafePage, options), /pagination/);
   assert.equal(unsafePage.calls.filter(c => c.method !== 'GET').length, 0);
+
+  const wrongPathPage = renameTransport({
+    versions: [version('1.17.6', 'DEVELOPER_REJECTED')],
+    onRequest(method, path) {
+      if (path.startsWith('/v1/reviewSubmissions?'))
+        return { data: [], links: { next: `${origin}/v1/users?cursor=2` } };
+    }
+  });
+  await assert.rejects(prepare(wrongPathPage, options), /pagination/);
+  assert.equal(wrongPathPage.calls.filter(c => c.method !== 'GET').length, 0);
+
+  for (const next of [
+    `${origin}/v1/reviewSubmissions?filter%5Bapp%5D=999999&cursor=2`,
+    `${origin}/v1/reviewSubmissions?filter%5Bapp%5D=${options.appId}&filter%5Bapp%5D=${options.appId}&cursor=2`,
+    `${origin}/v1/reviewSubmissions?filter%5Bstate%5D=COMPLETE&cursor=2`,
+    `${origin}/v1/reviewSubmissions?filter%5Bstate%5D=${encodeURIComponent(activeReviewStates)}&filter%5Bstate%5D=COMPLETE&cursor=2`
+  ]) {
+    const alteredFilter = renameTransport({
+      versions: [version('1.17.6', 'DEVELOPER_REJECTED')],
+      onRequest(method, path) {
+        if (path.startsWith('/v1/reviewSubmissions?')) return { data: [], links: { next } };
+      }
+    });
+    await assert.rejects(prepare(alteredFilter, options), /pagination/);
+    assert.equal(alteredFilter.calls.filter(c => c.method !== 'GET').length, 0);
+  }
+});
+
+test('refuses duplicate paginated IDs, malformed IDs, wrong /app type, and mismatched COMPLETE review app', async () => {
+  const duplicateVersion = renameTransport({
+    versions: [version('1.17.5', 'READY_FOR_SALE')],
+    onRequest(method, path) {
+      if (path.includes('/appStoreVersions?') && !path.includes('cursor=2'))
+        return { data: [version('1.17.5', 'READY_FOR_SALE')], links: { next: '?cursor=2' } };
+      if (path.includes('/appStoreVersions?cursor=2')) return { data: [version('1.17.5', 'READY_FOR_SALE')] };
+    }
+  });
+  await assert.rejects(prepare(duplicateVersion, options), /Duplicate Apple/);
+  assert.equal(duplicateVersion.calls.filter(c => c.method !== 'GET').length, 0);
+
+  const badId = transport([{ ...version('1.17.7'), id: '../other' }]);
+  await assert.rejects(prepare(badId, options), /Malformed Apple/);
+  assert.equal(badId.calls.filter(c => c.method !== 'GET').length, 0);
+
+  const wrongAppType = renameTransport({
+    versions: [version('1.17.6', 'DEVELOPER_REJECTED')],
+    relatedApp: { ...app, type: 'users' }
+  });
+  await assert.rejects(prepare(wrongAppType, options), /Malformed Apple/);
+
+  const wrongCompleteApp = renameTransport({
+    versions: [version('1.17.6', 'DEVELOPER_REJECTED')],
+    reviews: [review('review-done', 'COMPLETE', { relationships: { app: { data: { type: 'apps', id: '999999' } } } })]
+  });
+  await assert.rejects(prepare(wrongCompleteApp, options), /app relationship/);
+  assert.equal(wrongCompleteApp.calls.filter(c => c.method !== 'GET').length, 0);
+
+  const missingCompleteApp = renameTransport({
+    versions: [version('1.17.6', 'DEVELOPER_REJECTED')],
+    reviews: [review('review-done', 'COMPLETE', { relationships: {} })]
+  });
+  await assert.rejects(prepare(missingCompleteApp, options), /app relationship/);
+  assert.equal(missingCompleteApp.calls.filter(c => c.method !== 'GET').length, 0);
+});
+
+test('reads version state from appVersionState first and falls back to appStoreState', async () => {
+  const versionOnly = {
+    type: 'appStoreVersions',
+    id: 'version-1-17-6',
+    attributes: { versionString: '1.17.6', platform: 'IOS', appVersionState: 'DEVELOPER_REJECTED', releaseType: 'AFTER_APPROVAL' }
+  };
+  const renameClient = renameTransport({ versions: [versionOnly] });
+  const renamed = await prepare(renameClient, options);
+  assert.equal(renamed.renamed, true);
+  assert.equal(renamed.state, 'DEVELOPER_REJECTED');
+
+  const precedenceDraft = {
+    type: 'appStoreVersions',
+    id: 'version-1-17-6',
+    attributes: {
+      versionString: '1.17.6',
+      platform: 'IOS',
+      appVersionState: 'DEVELOPER_REJECTED',
+      appStoreState: 'READY_FOR_SALE',
+      releaseType: 'AFTER_APPROVAL'
+    }
+  };
+  const precedenceClient = renameTransport({ versions: [precedenceDraft] });
+  const precedenceRenamed = await prepare(precedenceClient, options);
+  assert.equal(precedenceRenamed.renamed, true);
+  assert.equal(precedenceRenamed.state, 'DEVELOPER_REJECTED');
+
+  const precedenceCompleted = {
+    type: 'appStoreVersions',
+    id: 'version-1-17-6',
+    attributes: {
+      versionString: '1.17.6',
+      platform: 'IOS',
+      appVersionState: 'READY_FOR_SALE',
+      appStoreState: 'DEVELOPER_REJECTED',
+      releaseType: 'AFTER_APPROVAL'
+    }
+  };
+  const createClient = transport([precedenceCompleted]);
+  const created = await prepare(createClient, options);
+  assert.equal(created.reused, false);
 });
 
 test('refuses to rename when draft drifts on re-read, PATCH response is invalid, or app mismatches', async () => {
@@ -252,11 +390,40 @@ test('refuses to rename when draft drifts on re-read, PATCH response is invalid,
   await assert.rejects(prepare(drifted, options), /changed/);
   assert.equal(drifted.calls.filter(c => c.method !== 'GET').length, 0);
 
+  const wrongCurrentId = renameTransport({
+    versions: [version('1.17.6', 'DEVELOPER_REJECTED')],
+    current: { ...version('1.17.6', 'DEVELOPER_REJECTED'), id: 'version-other' }
+  });
+  await assert.rejects(prepare(wrongCurrentId, options), /changed/);
+  assert.equal(wrongCurrentId.calls.filter(c => c.method !== 'GET').length, 0);
+
+  const wrongCurrentVersion = renameTransport({
+    versions: [version('1.17.6', 'DEVELOPER_REJECTED')],
+    current: { ...version('1.17.6', 'DEVELOPER_REJECTED'), attributes: { ...version('1.17.5', 'DEVELOPER_REJECTED').attributes } }
+  });
+  await assert.rejects(prepare(wrongCurrentVersion, options), /changed/);
+  assert.equal(wrongCurrentVersion.calls.filter(c => c.method !== 'GET').length, 0);
+
   const badPatch = renameTransport({
     versions: [version('1.17.6', 'DEVELOPER_REJECTED')],
     updated: { ...version('1.17.6', 'READY_FOR_REVIEW'), attributes: { ...version('1.17.7', 'READY_FOR_REVIEW').attributes } }
   });
   await assert.rejects(prepare(badPatch, options), /renamed version/);
+
+  const wrongUpdatedId = renameTransport({
+    versions: [version('1.17.6', 'DEVELOPER_REJECTED')],
+    updated: { ...version('1.17.7', 'DEVELOPER_REJECTED'), id: 'version-other' }
+  });
+  await assert.rejects(prepare(wrongUpdatedId, options), /renamed version/);
+
+  const wrongUpdatedRelease = renameTransport({
+    versions: [version('1.17.6', 'DEVELOPER_REJECTED')],
+    updated: {
+      ...version('1.17.6', 'DEVELOPER_REJECTED'),
+      attributes: { ...version('1.17.7', 'DEVELOPER_REJECTED').attributes, releaseType: 'MANUAL' }
+    }
+  });
+  await assert.rejects(prepare(wrongUpdatedRelease, options), /renamed version/);
 
   const wrongApp = renameTransport({
     versions: [version('1.17.6', 'DEVELOPER_REJECTED')],

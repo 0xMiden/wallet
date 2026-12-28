@@ -1,3 +1,5 @@
+import { activeReviews, list, resource, stateOf } from './apple.mjs';
+
 const completedStates = new Set([
   'READY_FOR_SALE',
   'READY_FOR_DISTRIBUTION',
@@ -27,63 +29,36 @@ function newerThan(left, right) {
 }
 
 function checkedVersion(value) {
+  resource(value, 'appStoreVersions');
   if (
-    value?.type !== 'appStoreVersions' ||
-    !value.id ||
     value.attributes?.platform !== 'IOS' ||
     typeof value.attributes.versionString !== 'string' ||
-    typeof value.attributes.appStoreState !== 'string'
+    typeof stateOf(value) !== 'string'
   ) {
     throw new Error('Apple version information is incomplete');
   }
   return value;
 }
 
-const origin = 'https://api.appstoreconnect.apple.com';
-const activeReviewStates = 'READY_FOR_REVIEW,WAITING_FOR_REVIEW,IN_REVIEW,UNRESOLVED_ISSUES,CANCELING,COMPLETING';
-
-async function fetchPages(client, initialPath, expectedPathname, mapItem, listError) {
-  const items = [];
-  let path = initialPath;
-  const visited = new Set();
-  while (path) {
-    if (visited.has(path) || visited.size >= 20) throw new Error('Apple pagination is incomplete');
-    visited.add(path);
-    const page = await client.request('GET', path);
-    if (!Array.isArray(page?.data)) throw new Error(listError);
-    items.push(...page.data.map(mapItem));
-    if (page.links?.next) {
-      const next = new URL(page.links.next, new URL(path, origin));
-      if (next.origin !== origin || next.pathname !== expectedPathname) {
-        throw new Error('Apple pagination points outside the selected app');
-      }
-      path = next.pathname + next.search;
-    } else path = undefined;
-  }
-  return items;
-}
-
 async function verifyVersionApp(client, versionId, options) {
   const related = await client.request('GET', `/v1/appStoreVersions/${versionId}/app`);
-  if (related?.data?.id !== options.appId || related.data.attributes?.bundleId !== options.bundleId) {
-    throw new Error('Apple created version has an unexpected app identity');
+  const app = resource(related?.data, 'apps');
+  if (app.id !== options.appId || app.attributes?.bundleId !== options.bundleId) {
+    throw new Error('Apple version has an unexpected app identity');
   }
 }
 
 export async function prepare(client, options) {
   checkedOptions(options);
   const appPath = `/v1/apps/${options.appId}`;
-  const { data: app } = await client.request('GET', appPath);
-  if (app?.type !== 'apps' || app.id !== options.appId || app.attributes?.bundleId !== options.bundleId) {
+  const { data } = await client.request('GET', appPath);
+  const app = resource(data, 'apps');
+  if (app.id !== options.appId || app.attributes?.bundleId !== options.bundleId) {
     throw new Error('Apple app identity does not match the configured Bread app');
   }
-  const versions = await fetchPages(
-    client,
-    `${appPath}/appStoreVersions?filter%5Bplatform%5D=IOS&limit=200`,
-    `${appPath}/appStoreVersions`,
-    checkedVersion,
-    'Apple version list is unavailable'
-  );
+  const versions = (
+    await list(client, `${appPath}/appStoreVersions?filter%5Bplatform%5D=IOS&limit=200`, 'appStoreVersions')
+  ).map(checkedVersion);
   const matching = versions.filter(value => value.attributes.versionString === options.version);
   if (matching.length > 1) throw new Error('Apple version selection is ambiguous');
   if (matching.length === 1) {
@@ -92,36 +67,24 @@ export async function prepare(client, options) {
       appId: options.appId,
       version: options.version,
       versionId: matching[0].id,
-      state: matching[0].attributes.appStoreState,
+      state: stateOf(matching[0]),
       reused: true,
       metadataPreserved: true,
       published: false
     };
   }
-  const unreleased = versions.filter(value => !completedStates.has(value.attributes.appStoreState));
-  if (unreleased.length === 1 && unreleased[0].attributes.appStoreState === 'DEVELOPER_REJECTED') {
+  const unreleased = versions.filter(value => !completedStates.has(stateOf(value)));
+  const canRename = unreleased.length === 1 && stateOf(unreleased[0]) === 'DEVELOPER_REJECTED';
+  if (unreleased.length > 0 && !canRename) {
+    throw new Error('Another unreleased Apple version must be resolved before creating a new skeleton');
+  }
+  if (!versions.every(value => newerThan(options.version, value.attributes.versionString))) {
+    throw new Error('The new Apple version must be newer than every existing version');
+  }
+  if (canRename) {
     const draft = unreleased[0];
-    if (!versions.every(value => newerThan(options.version, value.attributes.versionString))) {
-      throw new Error('The new Apple version must be newer than every existing version');
-    }
-    const reviewsQuery = new URLSearchParams({
-      'filter[app]': options.appId,
-      'filter[state]': activeReviewStates,
-      limit: '200'
-    });
-    const reviews = await fetchPages(
-      client,
-      `/v1/reviewSubmissions?${reviewsQuery}`,
-      '/v1/reviewSubmissions',
-      item => {
-        if (item?.type !== 'reviewSubmissions' || !item.id || typeof item.attributes?.state !== 'string') {
-          throw new Error('Apple review submission information is incomplete');
-        }
-        return item;
-      },
-      'Apple review submission list is unavailable'
-    );
-    if (reviews.some(review => review.attributes?.state !== 'COMPLETE')) {
+    const reviews = await activeReviews(client, options);
+    if (reviews.length > 0) {
       throw new Error('An active Apple review submission must finish before renaming the draft');
     }
     const currentReply = await client.request('GET', `/v1/appStoreVersions/${draft.id}?include=build`);
@@ -129,7 +92,7 @@ export async function prepare(client, options) {
     if (
       current.id !== draft.id ||
       current.attributes.versionString !== draft.attributes.versionString ||
-      current.attributes.appStoreState !== 'DEVELOPER_REJECTED'
+      stateOf(current) !== 'DEVELOPER_REJECTED'
     ) {
       throw new Error('Apple draft changed before renaming it in place');
     }
@@ -152,7 +115,7 @@ export async function prepare(client, options) {
       updated.id !== draft.id ||
       updated.attributes.versionString !== options.version ||
       updated.attributes.releaseType !== 'AFTER_APPROVAL' ||
-      !['DEVELOPER_REJECTED', 'PREPARE_FOR_SUBMISSION'].includes(updated.attributes.appStoreState)
+      !['DEVELOPER_REJECTED', 'PREPARE_FOR_SUBMISSION'].includes(stateOf(updated))
     ) {
       throw new Error('Apple renamed version does not match the requested automatic-release draft');
     }
@@ -163,18 +126,12 @@ export async function prepare(client, options) {
       version: options.version,
       previousVersion: draft.attributes.versionString,
       versionId: updated.id,
-      state: updated.attributes.appStoreState,
+      state: stateOf(updated),
       reused: true,
       renamed: true,
       metadataPreserved: true,
       published: false
     };
-  }
-  if (unreleased.length > 0) {
-    throw new Error('Another unreleased Apple version must be resolved before creating a new skeleton');
-  }
-  if (versions.some(value => !newerThan(options.version, value.attributes.versionString))) {
-    throw new Error('The new Apple version must be newer than every existing version');
   }
   const response = await client.request('POST', '/v1/appStoreVersions', {
     body: {
@@ -189,7 +146,7 @@ export async function prepare(client, options) {
   if (
     created.attributes.versionString !== options.version ||
     created.attributes.releaseType !== 'AFTER_APPROVAL' ||
-    created.attributes.appStoreState !== 'PREPARE_FOR_SUBMISSION'
+    stateOf(created) !== 'PREPARE_FOR_SUBMISSION'
   ) {
     throw new Error('Apple created version does not match the requested automatic-release skeleton');
   }
@@ -199,7 +156,7 @@ export async function prepare(client, options) {
     appId: options.appId,
     version: options.version,
     versionId: created.id,
-    state: created.attributes.appStoreState,
+    state: stateOf(created),
     reused: false,
     published: false,
     metadataRequiresVerification: true

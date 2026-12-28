@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { cancelReview, release, status, submit, upload } from './apple.mjs';
+import { activeReviews, cancelReview, list, release, status, submit, upload } from './apple.mjs';
 const options = {
   appId: '123456789',
   bundleId: 'com.miden.bread',
@@ -570,6 +570,47 @@ test('list pagination is followed only on the same official resource and detects
     await assert.rejects(status(broken.client, options), /pagination|page/i);
     assert.deepEqual(mutations(broken.calls), []);
   }
+});
+
+test('list rejects altered or duplicated filter[app] and filter[state] next links while allowing cursor-only links', async () => {
+  const initialPath = `/v1/reviewSubmissions?filter%5Bapp%5D=${options.appId}&filter%5Bstate%5D=WAITING_FOR_REVIEW&limit=200`;
+  const paged = fixture({
+    respond(method, url) {
+      if (method === 'GET' && url.pathname === '/v1/reviewSubmissions' && !url.searchParams.has('cursor')) {
+        return { data: [], links: { next: '?cursor=next' } };
+      }
+    }
+  });
+  assert.deepEqual(await list(paged.client, initialPath, 'reviewSubmissions'), []);
+  assert.equal(paged.calls[1].path, '/v1/reviewSubmissions?cursor=next');
+
+  for (const next of [
+    '/v1/reviewSubmissions?filter%5Bapp%5D=999999&cursor=next',
+    `/v1/reviewSubmissions?filter%5Bapp%5D=${options.appId}&filter%5Bapp%5D=${options.appId}&cursor=next`,
+    '/v1/reviewSubmissions?filter%5Bstate%5D=COMPLETE&cursor=next',
+    '/v1/reviewSubmissions?filter%5Bstate%5D=WAITING_FOR_REVIEW&filter%5Bstate%5D=COMPLETE&cursor=next'
+  ]) {
+    const broken = fixture({
+      respond(method, url) {
+        if (method === 'GET' && url.pathname === '/v1/reviewSubmissions') return { data: [], links: { next } };
+      }
+    });
+    await assert.rejects(list(broken.client, initialPath, 'reviewSubmissions'), /pagination|page/i);
+  }
+});
+
+test('activeReviews rejects COMPLETE submissions with wrong or missing app relationships', async () => {
+  const wrongApp = matchingDraft();
+  wrongApp.attributes.state = 'COMPLETE';
+  wrongApp.relationships.app.data.id = '999999';
+  const f1 = fixture({ reviews: [wrongApp] });
+  await assert.rejects(activeReviews(f1.client, options), /app relationship/i);
+
+  const missingApp = matchingDraft();
+  missingApp.attributes.state = 'COMPLETE';
+  delete missingApp.relationships.app;
+  const f2 = fixture({ reviews: [missingApp] });
+  await assert.rejects(activeReviews(f2.client, options), /app relationship/i);
 });
 
 test('malformed API list and resource replies fail closed before mutations', async () => {

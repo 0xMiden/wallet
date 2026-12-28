@@ -39,22 +39,39 @@ function requireTarget(options, mutation = false, { requireBuildNumber = true } 
   }
 }
 
-function resource(value, type) {
+export function resource(value, type) {
   if (!value || value.type !== type || typeof value.id !== 'string' || !/^[a-zA-Z0-9-]+$/.test(value.id)) {
     throw new Error(`Malformed Apple ${type} resource identity`);
   }
   return value;
 }
 
-async function list(client, path, type) {
+const PINNED_FILTERS = ['filter[app]', 'filter[state]'];
+
+export async function list(client, path, type) {
   const initial = new URL(path, ORIGIN);
+  const initialFilters = PINNED_FILTERS.filter(key => initial.searchParams.has(key)).map(key => [
+    key,
+    initial.searchParams.getAll(key)
+  ]);
   const visited = new Set();
   const ids = new Set();
   const records = [];
   let next = initial;
   while (next) {
     // Follow pagination only within the original official API collection.
-    if (next.origin !== ORIGIN || next.pathname !== initial.pathname || visited.has(next.href) || visited.size >= 100) {
+    const filterMismatch = initialFilters.some(([key, values]) => {
+      if (!next.searchParams.has(key)) return false;
+      const nextValues = next.searchParams.getAll(key);
+      return nextValues.length !== values.length || nextValues.some((value, index) => value !== values[index]);
+    });
+    if (
+      next.origin !== ORIGIN ||
+      next.pathname !== initial.pathname ||
+      filterMismatch ||
+      visited.has(next.href) ||
+      visited.size >= 100
+    ) {
       throw new Error('Unsafe or repeated Apple pagination page');
     }
     visited.add(next.href);
@@ -100,7 +117,7 @@ function buildsPath(options) {
   });
 }
 
-const stateOf = version => version.attributes?.appVersionState ?? version.attributes?.appStoreState;
+export const stateOf = version => version.attributes?.appVersionState ?? version.attributes?.appStoreState;
 
 export const DEFAULT_RELEASE_NOTES = 'Various Fixes & Improvements';
 
@@ -282,15 +299,19 @@ async function reconcileSubmittedReview(client, options, version, build, review,
   return { data: received };
 }
 
-function requireReviewIdentity(review, options, label) {
-  if (review.attributes?.platform !== null && review.attributes?.platform !== 'IOS')
-    throw new Error(`Apple ${label} has an unexpected platform`);
+function requireReviewApp(review, options, label) {
   if (review.relationships?.app?.data?.type !== 'apps' || review.relationships.app.data.id !== options.appId) {
     throw new Error(`Apple ${label} app relationship does not match the requested app`);
   }
 }
 
-async function activeReviews(client, options) {
+function requireReviewIdentity(review, options, label) {
+  if (review.attributes?.platform !== null && review.attributes?.platform !== 'IOS')
+    throw new Error(`Apple ${label} has an unexpected platform`);
+  requireReviewApp(review, options, label);
+}
+
+export async function activeReviews(client, options) {
   const reviews = await list(
     client,
     pathWithQuery('/v1/reviewSubmissions', {
@@ -301,12 +322,11 @@ async function activeReviews(client, options) {
     }),
     'reviewSubmissions'
   );
-  if (
-    reviews.some(
-      review => !ACTIVE_REVIEW_STATES.has(review.attributes?.state) && review.attributes?.state !== 'COMPLETE'
-    )
-  ) {
-    throw new Error('Apple review submission has an unknown state');
+  for (const review of reviews) {
+    if (!ACTIVE_REVIEW_STATES.has(review.attributes?.state) && review.attributes?.state !== 'COMPLETE') {
+      throw new Error('Apple review submission has an unknown state');
+    }
+    requireReviewApp(review, options, 'review submission');
   }
   return reviews.filter(review => review.attributes.state !== 'COMPLETE');
 }
