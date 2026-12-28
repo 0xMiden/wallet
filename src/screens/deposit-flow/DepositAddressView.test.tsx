@@ -162,6 +162,7 @@ describe('DepositAddressView on mobile', () => {
       });
       expect(reportUserVisibleError).toHaveBeenLastCalledWith('raw_bridge_deposit_failed', 'notice');
 
+      jest.mocked(reportUserVisibleError).mockClear();
       rerender(
         <DepositAddressView
           {...props({
@@ -186,14 +187,15 @@ describe('DepositAddressView on mobile', () => {
         bridgeDepositNoticeRoute: 'usdcx',
         bridgeDepositNoticeReason: 'chain_not_served'
       } as const;
+      jest.mocked(reportUserVisibleError).mockClear();
       rerender(
         <DepositAddressView
           {...props({
             status: {
               kind: 'failed',
-              title: 'Unavailable',
-              reason: 'Chain not served',
-              errorId: 'raw_bridge_deposit_failed',
+              title: 'Default',
+              reason: 'Default id',
+              errorId: undefined,
               errorDiagnostics: diagnostics
             }
           })}
@@ -204,6 +206,7 @@ describe('DepositAddressView on mobile', () => {
       });
       expect(reportUserVisibleError).toHaveBeenLastCalledWith('raw_bridge_deposit_failed', 'notice', diagnostics);
 
+      jest.mocked(reportUserVisibleError).mockClear();
       rerender(
         <DepositAddressView
           {...props({
@@ -212,6 +215,25 @@ describe('DepositAddressView on mobile', () => {
               title: 'Expired',
               reason: 'Expired',
               errorId: null,
+              errorDiagnostics: diagnostics
+            }
+          })}
+        />
+      );
+      act(() => {
+        jest.advanceTimersByTime(1000);
+      });
+      expect(reportUserVisibleError).not.toHaveBeenCalled();
+
+      jest.mocked(reportUserVisibleError).mockClear();
+      rerender(
+        <DepositAddressView
+          {...props({
+            status: {
+              kind: 'failed',
+              title: 'Unavailable',
+              reason: 'Chain not served',
+              errorId: 'raw_bridge_deposit_failed',
               errorDiagnostics: diagnostics
             }
           })}
