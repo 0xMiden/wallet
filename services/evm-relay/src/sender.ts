@@ -588,7 +588,7 @@ export class RelaySender {
     const due = rows.filter(row => minedOf(row, mined) === null && this.actionOf(row, relayer) !== 'resend');
     const quote = due.length > 0 ? await this.quote(chainId) : null;
     const simulations = quote === null ? new Map<Hex, RetrySimulation>() : await this.simulateRetries(chainId, due, relayer);
-    const outgoing = await this.exclusive(() => this.apply(chainId, mined, quote, simulations, relayer));
+    const outgoing = await this.exclusive(() => this.apply(chainId, mined, quote, simulations));
     for (const { id, raw } of outgoing) await this.send(chainId, id, raw);
   }
 
@@ -638,10 +638,11 @@ export class RelaySender {
     chainId: number,
     mined: ReadonlyMap<Hex, ReceiptStatus>,
     quote: FeeQuote | null,
-    simulations: ReadonlyMap<Hex, RetrySimulation>,
-    relayer: Hex | null
+    simulations: ReadonlyMap<Hex, RetrySimulation>
   ): Promise<Outgoing[]> {
     const outgoing: Outgoing[] = [];
+    // Re-read the relayer inside `exclusive` in case the key changed while awaiting fees or simulations.
+    const relayer = this.currentRelayer();
     // Read the rows again: a submit can have stored one since the receipt read. It has no receipt in `mined`.
     for (const row of this.pendingRows()) {
       const receipt = minedOf(row, mined);

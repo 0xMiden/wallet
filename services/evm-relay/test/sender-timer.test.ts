@@ -88,6 +88,7 @@ async function signedAuthorization(nonce: number): Promise<RelayAuthorization> {
 class World {
   now = START;
   key: PrivateKeyAccount = KEY_A;
+  relayerError: Error | null = null;
   alarm: number | null = null;
   readonly schedules: number[] = [];
   readonly sent: Hex[] = [];
@@ -119,7 +120,10 @@ class World {
   constructor() {
     this.sender = new RelaySender({
       sql: this.db,
-      relayer: () => lower(this.key.address),
+      relayer: () => {
+        if (this.relayerError !== null) throw this.relayerError;
+        return lower(this.key.address);
+      },
       sign: async transaction => {
         this.signing += 1;
         this.maxSigning = Math.max(this.maxSigning, this.signing);
@@ -861,6 +865,34 @@ describe('RelaySender retry simulation', () => {
     expect(priority * 115n).toBeGreaterThan(cap * 100n);
     // 1.15^9 = 3.5 and 1.15^10 = 4.05: the original and nine replacements in three hours.
     expect(world.rows()[0]?.attempts).toBe(10);
+  });
+
+  it('re-reads the current relayer inside exclusive so a mid-tick key rotation does not sign for the old row', async () => {
+    const world = new World();
+    world.quote = SPIKE;
+    await world.submit();
+    world.simulate = () => {
+      world.key = KEY_B;
+      return 'succeeds';
+    };
+    world.now = START + T;
+    await world.fire();
+    expect(world.rows()[0]).toMatchObject({ relayer: RELAYER_A, attempts: 1, cancel_hashes: '[]' });
+    expect(world.sent).toEqual([world.sentAt(0), world.sentAt(0)]);
+  });
+
+  it('re-reads the current relayer inside exclusive when relayer() throws mid-tick', async () => {
+    const world = new World();
+    world.quote = SPIKE;
+    await world.submit();
+    world.simulate = () => {
+      world.relayerError = new Error('missing key');
+      return 'succeeds';
+    };
+    world.now = START + T;
+    await world.fire();
+    expect(world.rows()[0]).toMatchObject({ relayer: RELAYER_A, attempts: 1, cancel_hashes: '[]' });
+    expect(world.sent).toEqual([world.sentAt(0), world.sentAt(0)]);
   });
 
   // Ethereum, 2026-12-28: signed at 19:00:14 with a low fee. Gas went up, and the Circle fee quote inside the batch
