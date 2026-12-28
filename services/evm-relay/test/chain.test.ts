@@ -28,6 +28,7 @@ import {
   OP_STACK_GAS_PRICE_ORACLE,
   OP_STACK_GAS_PRICE_ORACLE_ABI,
   RpcUnavailableError,
+  SIMULATION_PAUSE_MS,
   broadcastTransaction,
   createRpcReader,
   readFees,
@@ -118,6 +119,10 @@ class FakeNode {
   unoverriddenBalance = 2_500_000n;
   /** The failure of a whole batch that holds a balance slot probe call, when it is not null. */
   probeFailWith: Failure | null = null;
+  /** The answer of a gas simulation of `count` calls: a `result` or an `error`. */
+  simulation: (count: number) => Record<string, unknown> = simulationOf;
+  /** The failure of a whole batch that holds a gas simulation, when it is not null. */
+  simulationFailWith: Failure | null = null;
   /** The `eth_getTransactionReceipt` result of each hash. A missing hash answers null. */
   readonly receipts = new Map<string, unknown>();
 
@@ -127,7 +132,9 @@ class FakeNode {
     if (!Array.isArray(parsed)) throw new Error('The request is not a batch');
     const calls = parsed.map(toRequest);
     this.batches.push(calls);
-    const failWith = this.probeFailWith !== null && calls.some(isProbeCall) ? this.probeFailWith : this.failWith;
+    const simulates = calls.some(call => call.method === 'eth_simulateV1');
+    const readFailWith = simulates ? (this.simulationFailWith ?? this.failWith) : this.failWith;
+    const failWith = this.probeFailWith !== null && calls.some(isProbeCall) ? this.probeFailWith : readFailWith;
     switch (failWith) {
       case 'reject':
         throw new Error(`connect failed: ${url}`);
@@ -153,6 +160,8 @@ class FakeNode {
         const error = self && this.selfEstimateError !== null ? this.selfEstimateError : this.estimateError;
         return error === null ? { jsonrpc: '2.0', id, result: '0x30d40' } : { jsonrpc: '2.0', id, error };
       }
+      case 'eth_simulateV1':
+        return { jsonrpc: '2.0', id, ...this.simulation(simulatedCallsOf(call).length) };
       case 'eth_call':
         if (isDecimalsCall(call)) {
           if (this.decimals === null) return { jsonrpc: '2.0', id, result: null };
@@ -249,6 +258,29 @@ class FakeNode {
   }
 }
 
+/** The gas of the batch, and of the calibration batch as itself and signed. */
+const MAIN_GAS = [150_000n, 24_000n, 61_000n];
+/** The gas of the calibration batch with the authorization. */
+const AUTHORIZED_GAS = [86_000n];
+
+/** The `eth_simulateV1` result of one block whose calls pass with these gas values. */
+function passed(gas: readonly bigint[]): Record<string, unknown> {
+  return { result: [{ calls: gas.map(used => ({ status: '0x1', gasUsed: numberToHex(used), returnData: '0x' })) }] };
+}
+
+function simulationOf(count: number): Record<string, unknown> {
+  return passed(count === 1 ? AUTHORIZED_GAS : MAIN_GAS);
+}
+
+/** The calls of the one block of an `eth_simulateV1`. */
+function simulatedCallsOf({ params }: RpcRequest): unknown[] {
+  const [input] = params;
+  if (!isRecord(input) || !Array.isArray(input.blockStateCalls)) throw new Error('Bad eth_simulateV1');
+  const block: unknown = input.blockStateCalls[0];
+  if (!isRecord(block) || !Array.isArray(block.calls)) throw new Error('Bad eth_simulateV1');
+  return block.calls;
+}
+
 /** True for an `eth_call` of `decimals()`. */
 function isDecimalsCall({ params }: RpcRequest): boolean {
   const [transaction] = params;
@@ -284,8 +316,9 @@ function setup(
   decimals = new Map<string, number>(),
   balanceSlots: BalanceSlots = new Map()
 ) {
-  const reader = createRpcReader(ENV, { fetcher: node.fetcher, cache, decimals, balanceSlots });
-  return { node, cache, decimals, balanceSlots, reader };
+  const simulationPauses = new Map<number, number>();
+  const reader = createRpcReader(ENV, { fetcher: node.fetcher, cache, decimals, balanceSlots, simulationPauses });
+  return { node, cache, decimals, balanceSlots, simulationPauses, reader };
 }
 
 describe('createRpcReader', () => {
@@ -662,6 +695,8 @@ describe('createRpcReader quote read', () => {
       batchEstimate: 200_000n,
       sequence: 9n,
       calibration: { self: 200_000n, signed: 200_000n, signedWithAuthorization: 200_000n },
+      // Sequence 9 and no authorization: signed less self, less the first nonce write.
+      simulated: { batch: 150_000n, overhead: 61_000n - 24_000n - 17_000n, l1: 0n },
       relayerBalance: 100n,
       feeTokenDecimals: 6,
       l1Fee: 0n
@@ -707,7 +742,9 @@ describe('createRpcReader quote read', () => {
         'latest'
       ]
     });
-    expect(node.batches[0]).toEqual([
+    // The two gas simulations are at the end.
+    expect(node.batches[0]?.slice(12).map(call => call.method)).toEqual(['eth_simulateV1', 'eth_simulateV1']);
+    expect(node.batches[0]?.slice(0, 12)).toEqual([
       { method: 'eth_getCode', params: [ADDRESS, 'latest'] },
       { method: 'eth_feeHistory', params: ['0x5', 'latest', [10]] },
       { method: 'eth_maxPriorityFeePerGas', params: [] },
@@ -779,7 +816,7 @@ describe('createRpcReader quote read', () => {
     expect(state.delegated).toBe(false);
     expect(state.feeTokenDecimals).toBe(18);
     expect(state.l1Fee).toBe(250n);
-    expect(node.batches[0]).toHaveLength(11);
+    expect(node.batches[0]).toHaveLength(13);
   });
 
   it('sends only the requested OP-Stack L1 fee transaction type when authorization is explicit, and selects by delegation otherwise', async () => {
@@ -791,14 +828,14 @@ describe('createRpcReader quote read', () => {
       authorization: null
     });
     expect(autoDelegated.l1Fee).toBe(100n);
-    expect(delegatedNoAuth.batches[0]).toHaveLength(12);
+    expect(delegatedNoAuth.batches[0]).toHaveLength(14);
 
     const explicitAuth = new FakeNode();
     explicitAuth.l1Fee = 100n;
     explicitAuth.l1FeeWithAuth = 250n;
     const withAuth = await setup(explicitAuth).reader.readQuote(chainOf(), { ...quoteCall, authorization: true });
     expect(withAuth.l1Fee).toBe(250n);
-    expect(explicitAuth.batches[0]).toHaveLength(11);
+    expect(explicitAuth.batches[0]).toHaveLength(13);
 
     const explicitNoAuth = new FakeNode();
     explicitNoAuth.accountCode = '0x';
@@ -806,7 +843,8 @@ describe('createRpcReader quote read', () => {
     explicitNoAuth.l1FeeWithAuth = 250n;
     const withoutAuth = await setup(explicitNoAuth).reader.readQuote(chainOf(), { ...quoteCall, authorization: false });
     expect(withoutAuth.l1Fee).toBe(100n);
-    expect(explicitNoAuth.batches[0]).toHaveLength(11);
+    // No simulation with the authorization.
+    expect(explicitNoAuth.batches[0]).toHaveLength(12);
   });
 
   it('caches the fee token decimals after the first quote', async () => {
@@ -814,7 +852,7 @@ describe('createRpcReader quote read', () => {
     await reader.readQuote(chainOf(), quoteCall);
     expect(decimals.get(`8453:${USDC}`)).toBe(6);
     expect((await reader.readQuote(chainOf(), quoteCall)).feeTokenDecimals).toBe(6);
-    expect(node.batches[1]).toHaveLength(11);
+    expect(node.batches[1]).toHaveLength(13);
   });
 
   it.each([37, { code: -32000, message: 'execution reverted' }])(
@@ -865,7 +903,7 @@ describe('createRpcReader quote read', () => {
     expect(state.delegated).toBe(true);
     expect(node.batches).toHaveLength(1);
     const [batch] = node.batches;
-    expect(batch).toHaveLength(11);
+    expect(batch).toHaveLength(13);
     expect(batch?.[0]).toEqual({ method: 'eth_getCode', params: [ADDRESS, 'latest'] });
     expect(batch?.[3]).toEqual({
       method: 'eth_estimateGas',
@@ -894,6 +932,131 @@ describe('createRpcReader quote read', () => {
       simulateAs: RELAYER
     });
     expect(state.batchEstimate).toBeNull();
+  });
+
+  describe('the gas simulations', () => {
+    const DELEGATED = { code: DELEGATION };
+    const UNSUPPORTED: RpcError = { code: -32601, message: 'the method eth_simulateV1 does not exist' };
+    const simulate = (block: Record<string, unknown>) => ({
+      method: 'eth_simulateV1',
+      params: [{ blockStateCalls: [block] }, 'latest']
+    });
+
+    it('run the batch as the address itself, then the calibration batch as itself and signed', async () => {
+      const { node, reader } = setup();
+      await reader.readQuote(chainOf(), quoteCall);
+      const batch = node.batches[0] ?? [];
+      expect(batch[12]).toEqual(
+        simulate({
+          stateOverrides: { [ADDRESS]: DELEGATED, [CALIBRATION_ADDRESS]: DELEGATED },
+          calls: [
+            { from: ADDRESS, to: ADDRESS, data: DATA, value: '0x0' },
+            { from: CALIBRATION_ADDRESS, to: CALIBRATION_ADDRESS, data: '0x99e1d0', value: '0x0' },
+            { from: RELAYER, to: CALIBRATION_ADDRESS, data: '0xc3c16e', value: '0x0' }
+          ]
+        })
+      );
+      // The same transaction as the estimate with the authorization.
+      expect(batch[13]).toEqual(simulate({ stateOverrides: {}, calls: [batch[6]?.params[0]] }));
+    });
+
+    it('run the batch of an estimate as the relayer, with the simulated balance', async () => {
+      const node = new FakeNode();
+      node.balanceSlot = 9n;
+      await setup(node).reader.readQuote(chainOf(), { ...quoteCall, simulateAs: RELAYER });
+      const batch = node.batches[1] ?? [];
+      const [input] = batch.find(call => call.method === 'eth_simulateV1')?.params ?? [];
+      const balance = numberToHex(SIMULATED_BALANCE, { size: 32 });
+      expect(input).toMatchObject({
+        blockStateCalls: [
+          {
+            stateOverrides: {
+              [USDC]: { stateDiff: { [balanceSlotKey(RELAYER, 9n)]: balance } },
+              [RELAYER]: DELEGATED,
+              [CALIBRATION_ADDRESS]: DELEGATED
+            },
+            calls: [
+              { from: RELAYER, to: RELAYER, data: DATA },
+              { from: CALIBRATION_ADDRESS, to: CALIBRATION_ADDRESS },
+              { from: RELAYER, to: CALIBRATION_ADDRESS }
+            ]
+          }
+        ]
+      });
+    });
+
+    it('add the authorization when the relay carries one', async () => {
+      const node = new FakeNode();
+      node.accountCode = '0x';
+      const state = await setup(node).reader.readQuote(chainOf(), quoteCall);
+      expect(state.simulated?.overhead).toBe(86_000n - 24_000n - 17_000n);
+    });
+
+    it('stop for 5 minutes on a node that does not know the method, with one log line', async () => {
+      const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const node = new FakeNode();
+      node.simulation = () => ({ error: UNSUPPORTED });
+      let clock = 1_000;
+      const reader = createRpcReader(ENV, {
+        fetcher: node.fetcher,
+        simulationPauses: new Map(),
+        now: () => clock
+      });
+      const state = await reader.readQuote(chainOf(), quoteCall);
+      expect(state).toMatchObject({ batchEstimate: 200_000n, simulated: null });
+      const simulations = () => node.batches.map(calls => calls.some(call => call.method === 'eth_simulateV1'));
+      await reader.readQuote(chainOf(), quoteCall);
+      expect(simulations()).toEqual([true, false]);
+      clock += SIMULATION_PAUSE_MS + 1;
+      await reader.readQuote(chainOf(), quoteCall);
+      expect(simulations()).toEqual([true, false, true]);
+      const line = 'evm-relay: no gas simulation on chain 8453 (method not supported): the fees use the gas estimate.';
+      expect(warn.mock.calls).toEqual([[line], [line]]);
+      warn.mockRestore();
+    });
+
+    it.each<[string, (count: number) => Record<string, unknown>]>([
+      ['an error', () => ({ error: { code: -32000, message: 'out of gas budget' } })],
+      ['a revert of the batch', () => ({ result: [{ calls: [{ status: '0x0', gasUsed: '0x30d40' }] }] })],
+      ['a malformed answer', () => ({ result: 'nothing' })]
+    ])('give no gas and do not fail the quote or stop the next one after %s', async (_name, simulation) => {
+      const node = new FakeNode();
+      node.simulation = simulation;
+      const { reader, simulationPauses } = setup(node);
+      const state = await reader.readQuote(chainOf(), quoteCall);
+      expect(state).toMatchObject({ batchEstimate: 200_000n, simulated: null });
+      expect(node.batches).toHaveLength(1);
+      expect(simulationPauses.size).toBe(0);
+    });
+
+    it.each(FAILURES)(
+      'go away when the node refuses the whole batch (%s): the reads go again alone',
+      async failWith => {
+        const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+        const node = new FakeNode();
+        node.simulationFailWith = failWith;
+        const { reader } = setup(node);
+        const state = await reader.readQuote(chainOf(), quoteCall);
+        expect(state).toMatchObject({ batchEstimate: 200_000n, simulated: null });
+        expect(node.batches.map(calls => calls.length)).toEqual([14, 12]);
+        // The next quote does not try the simulations.
+        await reader.readQuote(chainOf(), quoteCall);
+        expect(node.batches).toHaveLength(3);
+        expect(warn.mock.calls).toEqual([
+          ['evm-relay: no gas simulation on chain 8453 (batch refused): the fees use the gas estimate.']
+        ]);
+        warn.mockRestore();
+      }
+    );
+
+    it('are not blamed when the reads fail without them too', async () => {
+      const node = new FakeNode();
+      node.failWith = 'status';
+      const { reader, simulationPauses } = setup(node);
+      await expect(reader.readQuote(chainOf(), quoteCall)).rejects.toBeInstanceOf(RpcUnavailableError);
+      expect(node.batches).toHaveLength(2);
+      expect(simulationPauses.size).toBe(0);
+    });
   });
 
   describe('the simulated fee token balance of an estimate', () => {

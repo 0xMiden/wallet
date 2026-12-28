@@ -433,6 +433,8 @@ describe('Burner Shield relay extensions', () => {
               return { jsonrpc: '2.0', id, result: '0x5f5e100' };
             case 'eth_estimateGas':
               return { jsonrpc: '2.0', id, result: '0x30d40' };
+            case 'eth_simulateV1':
+              return { jsonrpc: '2.0', id, result: [] };
             case 'eth_call': {
               if (!isRecord(first) || typeof first.data !== 'string') throw new Error('Bad eth_call');
               if (first.to === OP_STACK_GAS_PRICE_ORACLE) {

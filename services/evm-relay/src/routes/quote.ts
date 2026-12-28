@@ -1,5 +1,6 @@
 // POST /v1/quote: the fee that a `deduct` batch must pay, before the wallet signs it. The route simulates the calls
-// with a fee call at their end (quote-gas.ts) and prices the gas in the fee token (pricing.ts), with no margin.
+// with a fee call at their end (quote-gas.ts) and prices the gas that they use (simulated-gas.ts) in the fee token
+// (pricing.ts), with no margin.
 // Sign the quote so the relay can honor the price when it receives the batch.
 // POST /v1/estimate: the same fee, for display only, when the funds are not at the deposit address yet. It simulates
 // the batch as the relayer and signs nothing.
@@ -24,6 +25,7 @@ import { feeIn, isFeeToken } from '../pricing';
 import { calibrationFor, encodeDummySignedExecution, encodeSelfExecution, quoteGasOf } from '../quote-gas';
 import { limitReadAddress } from '../rate-limit';
 import { relayerAddress } from '../secrets';
+import { ARBITRUM_CHAIN_IDS, chargedGasOf } from '../simulated-gas';
 import type { EstimateResponse, QuoteResponse, RequestContext } from '../types';
 import { checkAllowedCalls, parseCall, parsed } from './relay';
 
@@ -141,7 +143,7 @@ async function batchFee(context: RequestContext, simulateAs: SimulationAccount):
     evmAddress: request.evmAddress,
     relayer,
     data,
-    ...(OP_STACK_CHAIN_IDS.has(chain.chainId)
+    ...(OP_STACK_CHAIN_IDS.has(chain.chainId) || ARBITRUM_CHAIN_IDS.has(chain.chainId)
       ? { l1FeeData: encodeDummySignedExecution(chain, relayer, request.evmAddress, calls, request.nonceKey) }
       : {}),
     feeToken: request.feeToken,
@@ -160,18 +162,20 @@ async function batchFee(context: RequestContext, simulateAs: SimulationAccount):
     if (state.relayerBalance < state.calibration.signed * maxFeePerGas + l1Fee) throw relayerUnfunded(chain);
     throw new ApiError(409, 'simulation_failed', 'The batch fails in simulation.');
   }
+  const size = { calls: calls.length, dataBytes: (data.length - 2) / 2 };
   const gas = quoteGasOf({
     batchEstimate: state.batchEstimate,
     calibration: state.calibration,
     authorization: request.authorization ?? !state.delegated,
-    calls: calls.length,
-    dataBytes: (data.length - 2) / 2
+    ...size
   });
   // The relay route refuses a batch whose gas the relayer cannot pay. Refuse here with the same code, so the wallet
   // knows it before the user sends funds to the deposit address. The relay route keeps its own exact check.
   if (state.relayerBalance < gas * maxFeePerGas + l1Fee) throw relayerUnfunded(chain);
+  // The answer keeps the estimated gas: the relay route checks its own estimate against it. Only the fee uses the
+  // simulated gas.
   const exact = await feeIn(context.prices, chain, request.feeToken, {
-    gas,
+    gas: chargedGasOf({ quoteGas: gas, simulated: state.simulated, ...size }),
     gasPrice: state.baseFee + state.priorityFee,
     tokenDecimals: state.feeTokenDecimals,
     ...(l1Fee > 0n ? { l1FeeWei: l1Fee } : {})

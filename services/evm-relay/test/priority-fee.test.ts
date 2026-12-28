@@ -94,6 +94,8 @@ function resultOf(chainId: number, fees: NodeFees, method: unknown, first: unkno
       return numberToHex(fees.suggested);
     case 'eth_estimateGas':
       return numberToHex(200_000n);
+    case 'eth_simulateV1':
+      return [];
     case 'eth_call':
       if (!isRecord(first) || typeof first.data !== 'string') throw new Error('Bad eth_call');
       if (first.to === OP_STACK_GAS_PRICE_ORACLE) return numberToHex(0n, { size: 32 });
