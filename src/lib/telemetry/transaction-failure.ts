@@ -41,6 +41,7 @@ import { annotateGuardianProving, snapshotGuardianProving } from './guardian-pro
 import { annotateHotKeyHardware, snapshotHotKeyHardware, type HotKeyHardwareDiagnostics } from './hot-key-diagnostics';
 import { annotateKernelProgram, snapshotKernelProgram } from './kernel-program-diagnostics';
 import { transferOffscreenDeadline } from './offscreen-deadline-diagnostics';
+import { annotateOffscreenGuardian, snapshotOffscreenGuardian } from './offscreen-guardian-diagnostics';
 import {
   annotateProofFreshnessUnknown,
   annotateStaleProof,
@@ -1364,6 +1365,7 @@ export function reportTransactionFailure(failure: TransactionFailure): void {
       annotateProofFreshnessUnknown(report, snapshotProofFreshnessUnknown(failure.error));
     if (reason === 'stale_proof') annotateStaleProof(report, snapshotStaleProof(failure.error));
     annotateGuardianProving(report, snapshotGuardianProving(failure.error));
+    if (realm === 'offscreen') annotateOffscreenGuardian(report, snapshotOffscreenGuardian(failure.error));
     if (hotKeyHardware !== undefined) annotateHotKeyHardware(report, hotKeyHardware);
     if (reason === undefined && identity === `${coined('transaction_execution_failed')}; cause kernel_program`) {
       const kernelProgram = snapshotKernelProgram(failure.error) ?? classifyKernelProgramDiagnostics(failure.error);

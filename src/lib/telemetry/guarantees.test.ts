@@ -1163,6 +1163,7 @@ describe('the background service worker never imports the telemetry barrel', () 
       'src/lib/telemetry/hot-key-diagnostics.ts',
       'src/lib/telemetry/kernel-program-diagnostics.ts',
       'src/lib/telemetry/offscreen-deadline-diagnostics.ts',
+      'src/lib/telemetry/offscreen-guardian-diagnostics.ts',
       'src/lib/telemetry/proof-freshness-diagnostics.ts',
       'src/lib/telemetry/proof-wait-availability-diagnostics.ts',
       'src/lib/telemetry/proposal-create-diagnostics.ts',

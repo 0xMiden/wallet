@@ -56,6 +56,12 @@ import {
   KERNEL_PROGRAM_UNKNOWN_REASONS
 } from './kernel-program-diagnostics';
 import {
+  OFFSCREEN_GUARDIAN_ERROR_CLASSES,
+  OFFSCREEN_GUARDIAN_PASSES,
+  OFFSCREEN_GUARDIAN_SIGN_REASONS,
+  OFFSCREEN_GUARDIAN_SUBSTEPS
+} from './offscreen-guardian-diagnostics';
+import {
   PROOF_FRESHNESS_ATTEMPTS,
   PROOF_FRESHNESS_ELAPSED_BUCKETS,
   PROOF_FRESHNESS_ERROR_CLASSES,
@@ -526,7 +532,11 @@ it.each<[string, readonly string[]]>([
   ['reapAgeBucket', REAP_AGE_BUCKETS],
   ['reapFurthestStage', REAP_FURTHEST_STAGES],
   ['reapGuardianCandidate', REAP_GUARDIAN_CANDIDATES],
-  ['reapMayHaveSubmitted', REAP_MAY_HAVE_SUBMITTED]
+  ['reapMayHaveSubmitted', REAP_MAY_HAVE_SUBMITTED],
+  ['offscreenGuardianSubstep', OFFSCREEN_GUARDIAN_SUBSTEPS],
+  ['offscreenGuardianPass', OFFSCREEN_GUARDIAN_PASSES],
+  ['offscreenGuardianErrorClass', OFFSCREEN_GUARDIAN_ERROR_CLASSES],
+  ['offscreenGuardianSignReason', OFFSCREEN_GUARDIAN_SIGN_REASONS]
 ])('documents the exact closed stuck-reap values for %s', (field, values) => {
   expect(new Set(listedAfter(closedTerminalPolicy(), field))).toEqual(new Set(values));
 });
@@ -541,13 +551,21 @@ it('keeps closed stuck-reap names and values clear of Sentry default scrub patte
     'reapFurthestStage',
     'reapGuardianCandidate',
     'reapMayHaveSubmitted',
+    'offscreenGuardianSubstep',
+    'offscreenGuardianPass',
+    'offscreenGuardianErrorClass',
+    'offscreenGuardianSignReason',
     ...PROPOSAL_CREATE_NOTE_VERIFY_REASONS,
     ...REAP_START_RELATIONS,
     ...REAP_TRIGGERS,
     ...REAP_AGE_BUCKETS,
     ...REAP_FURTHEST_STAGES,
     ...REAP_GUARDIAN_CANDIDATES,
-    ...REAP_MAY_HAVE_SUBMITTED
+    ...REAP_MAY_HAVE_SUBMITTED,
+    ...OFFSCREEN_GUARDIAN_SUBSTEPS,
+    ...OFFSCREEN_GUARDIAN_PASSES,
+    ...OFFSCREEN_GUARDIAN_ERROR_CLASSES,
+    ...OFFSCREEN_GUARDIAN_SIGN_REASONS
   ];
   expect(sent.filter(text => sensitive.test(text))).toEqual([]);
 });

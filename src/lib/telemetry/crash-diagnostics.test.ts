@@ -23,6 +23,7 @@ import {
 } from './crash-diagnostics';
 import { annotateHotKeyHardware } from './hot-key-diagnostics';
 import { annotateKernelProgram } from './kernel-program-diagnostics';
+import { annotateOffscreenGuardian } from './offscreen-guardian-diagnostics';
 import { annotateProofFreshnessUnknown, annotateStaleProof } from './proof-freshness-diagnostics';
 import { annotatePurchaseBuild, snapshotPurchaseBuild } from './purchase-build-diagnostics';
 import { USER_ERROR_SURFACES } from './user-visible-error';
@@ -1427,6 +1428,33 @@ it('keeps vault-shortfall diagnostics root-only, clears on completionStep, and i
   expect(snapshotCrashDiagnostics(completed)).toEqual({ completionStep: 'result_read' });
 
   const forged = new Error('assertion failed with error code: 644413868907058392');
+  annotateCrash(forged, diag);
+  expect(snapshotCrashDiagnostics(forged)).toEqual({});
+});
+
+it('keeps offscreen guardian diagnostics root-only, clears on proposalStep, and ignores forged annotateCrash fields', () => {
+  const diag = {
+    offscreenGuardianSubstep: 'execute_request',
+    offscreenGuardianPass: 'initial',
+    offscreenGuardianErrorClass: 'offscreen_sign_failed',
+    offscreenGuardianSignReason: 'internal'
+  } as const;
+  const root = new Error('offscreen failed');
+  annotateOffscreenGuardian(root, diag);
+  expect(snapshotCrashDiagnostics(root)).toEqual(diag);
+  expect(snapshotCrashDiagnostics(new Error('wrapper', { cause: root }))).toEqual({});
+
+  const proposed = new Error('proposal failed');
+  annotateOffscreenGuardian(proposed, diag);
+  annotateCrash(proposed, { proposalStep: 'proposal_create' });
+  expect(snapshotCrashDiagnostics(proposed)).not.toHaveProperty('offscreenGuardianSubstep');
+
+  const completed = new Error('completion failed');
+  annotateOffscreenGuardian(completed, diag);
+  annotateCrash(completed, { completionStep: 'result_read' });
+  expect(snapshotCrashDiagnostics(completed)).not.toHaveProperty('offscreenGuardianSubstep');
+
+  const forged = new Error('forged');
   annotateCrash(forged, diag);
   expect(snapshotCrashDiagnostics(forged)).toEqual({});
 });
