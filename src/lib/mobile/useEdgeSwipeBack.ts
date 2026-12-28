@@ -27,20 +27,22 @@ import {
   releaseEdgeSwipe,
   type BackHandlerTier
 } from './back-handler';
+import {
+  AXIS_LOCK_PX,
+  coveredLayerOf,
+  pageLayerOf,
+  PROJECTION_MS,
+  touchById,
+  VELOCITY_WINDOW_MS
+} from './page-gesture';
 import { useMobileBackHandler } from './useMobileBackHandler';
 
-/** Travel before the gesture picks an axis, so a scroll that starts at the edge stays a scroll. */
-const AXIS_LOCK_PX = 8;
 /** The page beneath rests this far left (`pageSlideParallax`, -24%) while it is covered. */
 const COVERED_OFFSET = 0.24;
-/** How far ahead a release is projected along its velocity, in ms (UIKit's deceleration feel). */
-const PROJECTION_MS = 200;
 /** The quickest a committed or cancelled swipe finishes, in seconds: never a snap. */
 const MIN_SETTLE_S = 0.12;
 /** How far a swipe with no page beneath to drag (a cold open, reduced motion) must travel to go back. */
 const FALLBACK_BACK_PX = 60;
-/** Only movement this recent counts towards the release velocity, in ms. */
-const VELOCITY_WINDOW_MS = 100;
 
 const sheetCurve = `cubic-bezier(${easings.sheet.join(',')})`;
 
@@ -54,24 +56,12 @@ interface Layers {
   restore: { page: string; covered: string; dim: string };
 }
 
-// The routed layer on screen that a touch landed in. A portaled drawer or popover is in none.
-function pageLayerOf(target: EventTarget | null): HTMLElement | null {
-  return target instanceof Element ? target.closest<HTMLElement>('[data-page-layer]:not([aria-hidden])') : null;
-}
-
-function touchById(touches: TouchList, id: number): Touch | undefined {
-  return Array.from(touches).find(touch => touch.identifier === id);
-}
-
 // The routed layer this page is drawn in, and the one it covers (the stack keeps the page beneath
 // mounted, inert, as the layer just before it). No page beneath means there is nothing to reveal.
 function findLayers(target: EventTarget | null): Layers | null {
   const page = pageLayerOf(target);
-  let covered = page?.previousElementSibling ?? null;
-  while (covered && !(covered instanceof HTMLElement && covered.matches('[data-page-layer][aria-hidden]'))) {
-    covered = covered.previousElementSibling;
-  }
-  if (!page || !(covered instanceof HTMLElement)) return null;
+  const covered = page && coveredLayerOf(page);
+  if (!page || !covered) return null;
   const dim = covered.lastElementChild instanceof HTMLElement ? covered.lastElementChild : null;
   return {
     page,

@@ -92,6 +92,28 @@ function handlersForTier(options: BackHandlerOptions): BackHandler[] {
 }
 
 /**
+ * Offer a back to the handlers: overlays, pages, page fallbacks, then root, the most recently registered first within
+ * each tier. Returns whether one took it. The native listener calls this, as does a page swiped down.
+ */
+export function runMobileBack(source?: 'edge_swipe'): boolean {
+  for (const tier of [overlayHandlers, handlers, pageFallbackHandlers, rootHandlers]) {
+    for (let i = tier.length - 1; i >= 0; i--) {
+      const handler = tier[i];
+      /* c8 ignore next -- defensive guard for sparse array, mobile-only */ if (!handler) continue;
+      const result = tier !== overlayHandlers && source ? handler(source) : handler();
+      if (result === true) return true;
+    }
+    if (tier === overlayHandlers && source === 'edge_swipe' && edgeSwipeOwnsGesture()) return true;
+  }
+  return false;
+}
+
+/** Whether the page on screen takes a back itself, for a step inside it or work in flight. */
+export function pageTakesBack(): boolean {
+  return handlers.length > 0;
+}
+
+/**
  * Initialize the mobile back button listener.
  * Call once at app start (in mobile-app.tsx).
  */
@@ -116,21 +138,7 @@ export async function initMobileBackHandler(): Promise<void> {
         ? 'edge_swipe'
         : undefined;
 
-    // Overlays -> pages -> page fallbacks -> root; most recently registered first within each tier.
-    for (const tier of [overlayHandlers, handlers, pageFallbackHandlers, rootHandlers]) {
-      for (let i = tier.length - 1; i >= 0; i--) {
-        const handler = tier[i];
-        /* c8 ignore next -- defensive guard for sparse array, mobile-only */ if (!handler) continue;
-        const result = tier !== overlayHandlers && source ? handler(source) : handler();
-        if (result === true) {
-          // Handler consumed the event
-          return;
-        }
-      }
-      if (tier === overlayHandlers && source === 'edge_swipe' && edgeSwipeOwnsGesture()) {
-        return;
-      }
-    }
+    if (runMobileBack(source)) return;
 
     // No handler consumed the event
     if (android) {

@@ -19,6 +19,8 @@ export interface SegmentedActionBarProps {
   items: SegmentedActionBarItem[];
   activeId: string;
   onChange: (id: string) => void;
+  /** Take a new `activeId` at once, with no motion: the bar is changing out of sight. */
+  instant?: boolean;
   className?: string;
 }
 
@@ -102,10 +104,17 @@ const Segment: FC<SegmentProps> = ({ item, active, onSelect, motionTokens, swap 
   );
 };
 
-export const SegmentedActionBar: FC<SegmentedActionBarProps> = ({ items, activeId, onChange, className }) => {
+export const SegmentedActionBar: FC<SegmentedActionBarProps> = ({
+  items,
+  activeId,
+  onChange,
+  instant = false,
+  className
+}) => {
   const tabBarMotion = useTabBarMotion();
   // A Home tab shown again takes its new segment at once, as the panes under it do.
-  const swap = useTabShownAgain();
+  const shownAgain = useTabShownAgain();
+  const swap = shownAgain || instant;
   const motionTokens = swap ? { ...tabBarMotion, highlight: tabBarSwap, label: tabBarSwap } : tabBarMotion;
 
   // A tap on another segment buzzes once, here; a route change from anywhere else (back, a link) is

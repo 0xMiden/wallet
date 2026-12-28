@@ -14,6 +14,7 @@ import { useHydrateMarketsWatchlist } from 'lib/markets/use-hydrate-watchlist';
 import { useMarketsWatchlistStore } from 'lib/markets/watchlist-store';
 import { useCloseOnBack } from 'lib/mobile/useCloseOnBack';
 import { useEdgeSwipePageBack } from 'lib/mobile/useEdgeSwipeBack';
+import { useSwipeDownToClose } from 'lib/mobile/useSwipeDownToClose';
 import { selectDisplayQuotes } from 'lib/prices/display-cache';
 import { cn } from 'lib/ui/util';
 import { PerpsRoot } from 'screens/perps/PerpsRoot';
@@ -117,6 +118,7 @@ export const MarketsRoot: FC<MarketsRootProps> = ({ initialLens, routePath }) =>
   // Markets is pushed from the Home top bar, so it carries a back button and the edge swipe.
   const handleBack = useBackWithFallback('/');
   useEdgeSwipePageBack(handleBack, { enabled: !searchActive && !isCommand });
+  useSwipeDownToClose({ onClose: handleBack, enabled: !searchActive });
 
   // Sync explicit route lenses on mount/revisit and publish active route lens override for PageRouter PerpsRuntimeProvider
   const routeLensOverrideCleared = routeLensOverride === null;

@@ -759,10 +759,36 @@ body[data-home-band][data-hide-home-actions]::before {
   background-color: var(--color-app-bg);
 }
 
+/* A page swiped down (lib/mobile/swipe-down-card) is a card over the page it returns to, so the tab bar that page
+ * has is under it from the first pixel, whatever the card itself holds hidden. When that page is Home, so are its
+ * top bar and the band above it (the rule after Home's own band). */
+body[data-page-card] [data-tabbar-footer='true'] {
+  opacity: 1;
+  visibility: visible;
+  transition: none;
+}
+body[data-page-card-home] [data-home-actions='true'] {
+  display: block;
+}
+
 /* Home's top action bar band continues up through the status-bar safe area,
  * which body paints above #root. TabLayout sets the attribute while Home is
  * the active tab on mobile and its layer is fully on screen. */
 body[data-home-band]::before {
+  content: '';
+  position: fixed;
+  z-index: 0;
+  top: 0;
+  right: 0;
+  left: 0;
+  height: env(safe-area-inset-top);
+  background-color: var(--ds-action-bar);
+  pointer-events: none;
+}
+
+/* The same band under a card that returns to Home. It is a rule of its own because the sidebar's cached first paint
+ * mirrors the one above by its exact selector, and it names both attributes to outrank the hidden-actions colour. */
+body[data-page-card][data-page-card-home]::before {
   content: '';
   position: fixed;
   z-index: 0;

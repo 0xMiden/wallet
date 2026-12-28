@@ -24,6 +24,7 @@
  *   small overshoot (~3%)
  * - `sheetOpen`: a vaul bottom sheet rising into place (`lib/animation/sheet.ts`), critically
  *   damped so it never passes its resting edge
+ * - `pageCard`: a page swiped down, let go (`lib/mobile/swipe-down-card.ts`)
  * - `morphExpand` / `morphCollapse` / `morphRelease`: the native dApp morph
  *   (`lib/animation/morph.ts`), run by the plugin with the same physics
  */
@@ -57,6 +58,10 @@ const morphExpand = responseSpring(0.42, 0.88);
 const morphCollapse = responseSpring(0.38, 0.9);
 const morphRelease = responseSpring(0.4, 0.82);
 
+// A page swiped down leaving the screen, or coming back: critically damped, so it gathers speed from the finger's
+// and never passes its rest.
+const pageCard = responseSpring(0.45, 1);
+
 export const springs = {
   snappy: { type: 'spring', stiffness: 500, damping: 38, mass: 1 } as Transition,
   standard: { type: 'spring', stiffness: 322, damping: 32, mass: 1 } as Transition,
@@ -70,7 +75,8 @@ export const springs = {
   tuckRelease: { type: 'spring', stiffness: 330, damping: 27, mass: 1 } as Transition,
   morphExpand,
   morphCollapse,
-  morphRelease
+  morphRelease,
+  pageCard
 };
 
 export type SpringName = keyof typeof springs;

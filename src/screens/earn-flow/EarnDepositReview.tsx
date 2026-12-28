@@ -39,6 +39,7 @@ import {
 } from 'lib/miden/spending-limits/types';
 import { normalizedFaucetId } from 'lib/miden/swap/faucet-ids';
 import { useMobileBackHandler } from 'lib/mobile/useMobileBackHandler';
+import { useSwipeDownToClose } from 'lib/mobile/useSwipeDownToClose';
 import { throwIfAborted } from 'lib/shared/abort';
 import { useWalletStore } from 'lib/store';
 import { classifyError } from 'lib/telemetry';
@@ -559,6 +560,7 @@ const EarnDepositReview: FC<EarnDepositReviewProps> = ({ vaultId }) => {
     handleBack();
     return true;
   }, [handleBack, spendingLimitChallenge]);
+  useSwipeDownToClose({ onClose: handleBack, enabled: !isSubmitting && spendingLimitChallenge === undefined });
 
   // `Button` fires the tap haptic itself; calling it here too would buzz twice.
   const handleOpenPosition = async () => {
