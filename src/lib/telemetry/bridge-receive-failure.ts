@@ -1,5 +1,7 @@
 import { readReownNativeFailure, type ReownNativeFailure } from 'lib/walletconnect/native-request-failure';
 
+import { safeOwnDiagnosticData } from './closed-root-diagnostics';
+
 export {
   REOWN_NATIVE_ORIGINS,
   REOWN_WALLET_RESPONSE_CODES,
@@ -139,15 +141,6 @@ export const BRIDGE_TIMEOUT_DIAGNOSTIC_KEYS = [
   'bridgeTimeoutCctpReopened'
 ] as const;
 
-function readOwnData(source: object, key: string): unknown {
-  try {
-    const desc = Object.getOwnPropertyDescriptor(source, key);
-    return desc && 'value' in desc ? desc.value : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
 function pickClosed<const T extends readonly string[]>(value: unknown, allowed: T): T[number] | undefined {
   return allowed.find(entry => entry === value);
 }
@@ -156,31 +149,43 @@ function pickClosed<const T extends readonly string[]>(value: unknown, allowed: 
 export function sanitizeBridgeTimeoutDiagnostics(source: unknown): BridgeTimeoutDiagnostics {
   if (typeof source !== 'object' || source === null || Array.isArray(source)) return {};
   const result: BridgeTimeoutDiagnostics = {};
-  const phase = pickClosed(readOwnData(source, 'bridgeTimeoutPhase'), BRIDGE_TIMEOUT_PHASES);
+  const phase = pickClosed(safeOwnDiagnosticData(source, 'bridgeTimeoutPhase'), BRIDGE_TIMEOUT_PHASES);
   if (phase !== undefined) result.bridgeTimeoutPhase = phase;
-  const cutoffBasis = pickClosed(readOwnData(source, 'bridgeTimeoutCutoffBasis'), BRIDGE_TIMEOUT_CUTOFF_BASES);
+  const cutoffBasis = pickClosed(
+    safeOwnDiagnosticData(source, 'bridgeTimeoutCutoffBasis'),
+    BRIDGE_TIMEOUT_CUTOFF_BASES
+  );
   if (cutoffBasis !== undefined) result.bridgeTimeoutCutoffBasis = cutoffBasis;
-  const mintClaim = pickClosed(readOwnData(source, 'bridgeTimeoutMintClaim'), BRIDGE_TIMEOUT_MINT_CLAIMS);
+  const mintClaim = pickClosed(safeOwnDiagnosticData(source, 'bridgeTimeoutMintClaim'), BRIDGE_TIMEOUT_MINT_CLAIMS);
   if (mintClaim !== undefined) result.bridgeTimeoutMintClaim = mintClaim;
-  const sourceHash = pickClosed(readOwnData(source, 'bridgeTimeoutSourceHash'), BRIDGE_TIMEOUT_PRESENCE);
+  const sourceHash = pickClosed(safeOwnDiagnosticData(source, 'bridgeTimeoutSourceHash'), BRIDGE_TIMEOUT_PRESENCE);
   if (sourceHash !== undefined) result.bridgeTimeoutSourceHash = sourceHash;
-  const owned = pickClosed(readOwnData(source, 'bridgeTimeoutOwned'), BRIDGE_TIMEOUT_YES_NO);
+  const owned = pickClosed(safeOwnDiagnosticData(source, 'bridgeTimeoutOwned'), BRIDGE_TIMEOUT_YES_NO);
   if (owned !== undefined) result.bridgeTimeoutOwned = owned;
-  const cctpLeg = pickClosed(readOwnData(source, 'bridgeTimeoutCctpLeg'), BRIDGE_TIMEOUT_PRESENCE);
+  const cctpLeg = pickClosed(safeOwnDiagnosticData(source, 'bridgeTimeoutCctpLeg'), BRIDGE_TIMEOUT_PRESENCE);
   if (cctpLeg !== undefined) result.bridgeTimeoutCctpLeg = cctpLeg;
   if (cctpLeg === 'present') {
-    const forwarded = pickClosed(readOwnData(source, 'bridgeTimeoutCctpForwarded'), BRIDGE_TIMEOUT_CCTP_FORWARDED);
+    const forwarded = pickClosed(
+      safeOwnDiagnosticData(source, 'bridgeTimeoutCctpForwarded'),
+      BRIDGE_TIMEOUT_CCTP_FORWARDED
+    );
     if (forwarded !== undefined) result.bridgeTimeoutCctpForwarded = forwarded;
     const forwardState = pickClosed(
-      readOwnData(source, 'bridgeTimeoutCctpForwardState'),
+      safeOwnDiagnosticData(source, 'bridgeTimeoutCctpForwardState'),
       BRIDGE_TIMEOUT_CCTP_FORWARD_STATES
     );
     if (forwardState !== undefined) result.bridgeTimeoutCctpForwardState = forwardState;
-    const proof = pickClosed(readOwnData(source, 'bridgeTimeoutCctpProof'), BRIDGE_TIMEOUT_CCTP_PROOFS);
+    const proof = pickClosed(safeOwnDiagnosticData(source, 'bridgeTimeoutCctpProof'), BRIDGE_TIMEOUT_CCTP_PROOFS);
     if (proof !== undefined) result.bridgeTimeoutCctpProof = proof;
-    const executeHash = pickClosed(readOwnData(source, 'bridgeTimeoutCctpExecuteHash'), BRIDGE_TIMEOUT_PRESENCE);
+    const executeHash = pickClosed(
+      safeOwnDiagnosticData(source, 'bridgeTimeoutCctpExecuteHash'),
+      BRIDGE_TIMEOUT_PRESENCE
+    );
     if (executeHash !== undefined) result.bridgeTimeoutCctpExecuteHash = executeHash;
-    const reopened = pickClosed(readOwnData(source, 'bridgeTimeoutCctpReopened'), BRIDGE_TIMEOUT_CCTP_REOPENED);
+    const reopened = pickClosed(
+      safeOwnDiagnosticData(source, 'bridgeTimeoutCctpReopened'),
+      BRIDGE_TIMEOUT_CCTP_REOPENED
+    );
     if (reopened !== undefined) result.bridgeTimeoutCctpReopened = reopened;
   }
   return result;
@@ -481,8 +486,7 @@ export function readNativeSessionPrecheck(cause: unknown): NativeSessionPrecheck
   return undefined;
 }
 
-const listed = (value: unknown, allowed: readonly string[]): string =>
-  allowed.find(entry => entry === value) ?? 'other';
+const listed = (value: unknown, allowed: readonly string[]): string => pickClosed(value, allowed) ?? 'other';
 
 /** `via <route>; failed at <step>; evm error <error>`, each from its closed list; the error from the cause alone. */
 export function bridgeReceiveIdentity(failure: BridgeReceiveFailure): string {
