@@ -10,6 +10,7 @@
 - [CHANGE][all] Stand Deposit and Withdraw on Home, Share and Deposit on Receive, and the balance card on a thin solid edge, and flatten the Red Packets tile.
 - [CHANGE][all] Give the bottom navigation's selected tab and the plus button a soft, rounded finish.
 - [CHANGE][mobile] Show new Bread artwork on the load screen.
+- [FEAT][mobile] Open the wallet in one motion: the load screen art settles over the passcode, and the filled dots join and open into the balance card.
 
 ## 1.19.8 (TBD)
 

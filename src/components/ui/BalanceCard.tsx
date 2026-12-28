@@ -225,6 +225,7 @@ export const BalanceCard: FC<BalanceCardProps> = ({
   return (
     <motion.div
       data-pressed={pressed || undefined}
+      aria-busy={isLoading || undefined}
       animate={{ scale: pressed ? CARD_PRESS_SCALE : 1 }}
       transition={press.transition}
       className={classNames(

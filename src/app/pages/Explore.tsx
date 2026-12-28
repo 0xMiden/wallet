@@ -8,7 +8,7 @@ import useMidenFaucetId from 'app/hooks/useMidenFaucetId';
 import useNativeFeeFaucetId from 'app/hooks/useNativeFeeFaucetId';
 import { useClaimFloorBaseFee } from 'app/hooks/useVerificationBaseFee';
 import { Icon, IconName } from 'app/icons/v2';
-import { takeHomeReveal } from 'app/pages/home-reveal';
+import { takeHomeReveal, takeWalletOpening } from 'app/pages/home-reveal';
 import Balance from 'app/templates/Balance';
 import { HomeMoveActions } from 'app/templates/HomeMoveActions';
 import HomePrompts from 'app/templates/HomePrompts';
@@ -773,7 +773,9 @@ const HomeOverview: FC<HomeOverviewProps> = ({
   useLayoutEffect(() => {
     const column = firstPieceRef.current?.parentElement;
     if (!reveal || !column) return undefined;
-    return playHomeReveal(Array.from(column.querySelectorAll<HTMLElement>(':scope > [data-home-reveal]')));
+    const pieces = Array.from(column.querySelectorAll<HTMLElement>(':scope > [data-home-reveal]'));
+    // From the passcode, its dot opens into the balance card and the rest follows.
+    return takeWalletOpening()?.openInto(pieces) ?? playHomeReveal(pieces);
     // Once, on the mount that took the reveal.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);

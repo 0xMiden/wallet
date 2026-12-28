@@ -25,6 +25,7 @@
  * - `sheetOpen`: a vaul bottom sheet rising into place (`lib/animation/sheet.ts`), critically
  *   damped so it never passes its resting edge
  * - `pageCard`: a page swiped down, let go (`lib/mobile/swipe-down-card.ts`)
+ * - `loadArt` / `walletOpen`: the app opening (`lib/animation/wallet-opening.ts`)
  * - `morphExpand` / `morphCollapse` / `morphRelease`: the native dApp morph
  *   (`lib/animation/morph.ts`), run by the plugin with the same physics
  */
@@ -62,6 +63,11 @@ const morphRelease = responseSpring(0.4, 0.82);
 // and never passes its rest.
 const pageCard = responseSpring(0.45, 1);
 
+// The load screen's art shrinking into its place over the passcode: a wide move, with one small overshoot.
+const loadArt = responseSpring(0.62, 0.84);
+// The passcode's dot opening into Home's balance card.
+const walletOpen = responseSpring(0.52, 0.96);
+
 export const springs = {
   snappy: { type: 'spring', stiffness: 500, damping: 38, mass: 1 } as Transition,
   standard: { type: 'spring', stiffness: 322, damping: 32, mass: 1 } as Transition,
@@ -76,7 +82,9 @@ export const springs = {
   morphExpand,
   morphCollapse,
   morphRelease,
-  pageCard
+  pageCard,
+  loadArt,
+  walletOpen
 };
 
 export type SpringName = keyof typeof springs;
