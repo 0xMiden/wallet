@@ -10488,9 +10488,9 @@
     "message": "输入名称或粘贴地址。",
     "englishSource": "Type a name or paste an address."
   },
-  "helperHoldHint": {
-    "message": "长按询问 Bread",
-    "englishSource": "Hold to ask Bread"
+  "quickActionsHoldHint": {
+    "message": "长按打开快捷操作",
+    "englishSource": "Hold for quick actions"
   },
   "arcadeQuickActions": {
     "message": "Arcade 快捷键",

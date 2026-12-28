@@ -10488,9 +10488,9 @@
     "message": "이름을 입력하거나 주소를 붙여넣으세요.",
     "englishSource": "Type a name or paste an address."
   },
-  "helperHoldHint": {
-    "message": "길게 눌러 Bread에게 물어보기",
-    "englishSource": "Hold to ask Bread"
+  "quickActionsHoldHint": {
+    "message": "길게 눌러 빠른 작업 열기",
+    "englishSource": "Hold for quick actions"
   },
   "arcadeQuickActions": {
     "message": "아케이드 단축키",

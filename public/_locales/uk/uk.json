@@ -2268,7 +2268,7 @@
   "helperSuggestSent": "Скільки я надіслав цього місяця?",
   "helperStepsHeading": "Ось план. Відкрийте кожен крок.",
   "helperRecipientHint": "Введіть ім’я або вставте адресу.",
-  "helperHoldHint": "Утримуйте, щоб запитати Bread",
+  "quickActionsHoldHint": "Утримуйте, щоб відкрити швидкі дії",
   "arcadeQuickActions": "Скорочення в Arcade",
   "arcadeRankings": "Рейтинги",
   "arcadeCoins": "Ігрові монети",

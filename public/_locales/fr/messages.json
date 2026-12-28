@@ -10493,9 +10493,9 @@
     "message": "Saisissez un nom ou collez une adresse.",
     "englishSource": "Type a name or paste an address."
   },
-  "helperHoldHint": {
-    "message": "Maintenez pour demander à Bread",
-    "englishSource": "Hold to ask Bread"
+  "quickActionsHoldHint": {
+    "message": "Maintenez pour afficher les actions rapides",
+    "englishSource": "Hold for quick actions"
   },
   "arcadeQuickActions": {
     "message": "Raccourcis d’Arcade",

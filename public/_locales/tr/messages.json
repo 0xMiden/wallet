@@ -10489,9 +10489,9 @@
     "message": "Bir ad yaz veya adres yapıştır.",
     "englishSource": "Type a name or paste an address."
   },
-  "helperHoldHint": {
-    "message": "Bread’e sormak için basılı tut",
-    "englishSource": "Hold to ask Bread"
+  "quickActionsHoldHint": {
+    "message": "Hızlı işlemler için basılı tut",
+    "englishSource": "Hold for quick actions"
   },
   "arcadeQuickActions": {
     "message": "Arcade kısayolları",

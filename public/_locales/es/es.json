@@ -2264,7 +2264,7 @@
   "helperSuggestSent": "¿Cuánto envié este mes?",
   "helperStepsHeading": "Este es el plan. Abre cada paso.",
   "helperRecipientHint": "Escribe un nombre o pega una dirección.",
-  "helperHoldHint": "Mantén pulsado para preguntar a Bread",
+  "quickActionsHoldHint": "Mantén pulsado para ver las acciones rápidas",
   "arcadeQuickActions": "Atajos de Arcade",
   "arcadeRankings": "Clasificaciones",
   "arcadeCoins": "Monedas del juego",

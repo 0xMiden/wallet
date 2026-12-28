@@ -34,21 +34,23 @@ export interface FloatingActionMenuProps {
   /** Follows the bottom bar beside it: 58px, 54px while the bar is condensed. */
   condensed?: boolean;
   className?: string;
-  /** What a hold on the button opens; a tap still opens the menu. */
-  onHold?: (button: HTMLElement) => void;
-  /** Tells assistive tech what a hold does. */
+  /** What a tap on the button opens. The menu then opens on a hold; without this it opens on the tap. */
+  tap?: { label: string; onTap: (button: HTMLElement) => void };
+  /** Tells assistive tech that a hold opens the menu. */
   holdHint?: string;
-  /** The button is drawn elsewhere for now: it has grown into the card a hold opens. */
+  /** The button is drawn elsewhere for now: it has grown into the card a tap opens. */
   away?: boolean;
 }
 
-/** Where the button is drawn, as distances from the window's edges, and the row the names can fill. */
+/** Where the button rests, as distances from the window's edges, and the row the names can fill. */
 interface Anchor {
   right: number;
   bottom: number;
   size: number;
   rowLeft: number;
   rowWidth: number;
+  /** How much larger than its rest the hold has made it. */
+  held: number;
 }
 
 /** The gap between the button and the last action. */
@@ -65,8 +67,8 @@ const LEAVE_FADE_S = 0.19;
 const GLASS_LEAVE_S = 0.25;
 const GLASS_LEAVE_DELAY_S = 0.15;
 /**
- * The button swells under a finger that stays, and is still swelling when the card it becomes takes over. A CSS
- * transition, so it runs on through the frames the card's first render takes. The delay leaves a tap alone.
+ * The button swells under a finger that stays, and the menu's button goes on from that size. A CSS transition, so it
+ * runs on through the frames the menu's first render takes. The delay leaves a tap alone.
  */
 const SWELL_SCALE = 1.22;
 const SWELL_TRANSITION = 'transform 460ms cubic-bezier(0.4, 0, 0.6, 1) 80ms';
@@ -75,7 +77,7 @@ const UNSWELL_TRANSITION = 'transform 180ms cubic-bezier(0.16, 1, 0.3, 1)';
 const NAME_SIZE_PX = 50;
 const NAME_MIN_SIZE_PX = 24;
 
-/** The whole screen turned to glass, behind the menu and behind the card a hold opens. */
+/** The whole screen turned to glass, behind the menu and behind the card a tap opens. */
 export const glassScreenClassName = cn(
   'fixed inset-0 bg-page/60',
   '[backdrop-filter:blur(28px)_saturate(1.9)] [-webkit-backdrop-filter:blur(28px)_saturate(1.9)]',
@@ -91,7 +93,7 @@ const BUTTON_CLASS_NAME = [
 ].join(' ');
 
 /**
- * The round button beside the bottom bar, in the soft finish of the bar's selected tab. A tap turns the whole screen to
+ * The round button beside the bottom bar, in the soft finish of the bar's selected tab. Its menu turns the whole screen to
  * glass and brings its actions in from the right as big names, one line each: the icon in its colour, then the name. The
  * menu is drawn in a portal over the bar, so it draws the button again in the same place, turned into its close.
  */
@@ -101,7 +103,7 @@ export const FloatingActionMenu: FC<FloatingActionMenuProps> = ({
   closeLabel,
   condensed = false,
   className,
-  onHold,
+  tap,
   holdHint,
   away = false
 }) => {
@@ -118,13 +120,15 @@ export const FloatingActionMenu: FC<FloatingActionMenuProps> = ({
   const motionSprings = useSprings();
   const { press } = useTabBarMotion();
 
-  const hold = () => {
-    if (triggerRef.current) onHold?.(triggerRef.current);
-  };
-  const { holding, handlers } = useLongPress(onHold && hold, () => {
-    hapticLight();
+  const openMenu = () => {
     setDrawnByMenu(true);
     setOpen(true);
+  };
+  // A hold has its own haptic.
+  const { holding, handlers } = useLongPress(tap && openMenu, () => {
+    hapticLight();
+    if (!tap) openMenu();
+    else if (triggerRef.current) tap.onTap(triggerRef.current);
   });
 
   const select = (action: FloatingAction, row: HTMLElement) => {
@@ -145,12 +149,16 @@ export const FloatingActionMenu: FC<FloatingActionMenuProps> = ({
       const rect = triggerRef.current?.getBoundingClientRect();
       const row = triggerRef.current?.parentElement?.getBoundingClientRect();
       if (!rect || !row) return;
+      const size = triggerRef.current?.offsetWidth || rect.width;
+      // The button can still be swollen from the hold, around its own centre.
+      const grown = (rect.width - size) / 2;
       setAnchor({
-        right: window.innerWidth - rect.right,
-        bottom: window.innerHeight - rect.bottom,
-        size: rect.width,
+        right: window.innerWidth - rect.right + grown,
+        bottom: window.innerHeight - rect.bottom + grown,
+        size,
         rowLeft: row.left,
-        rowWidth: row.width
+        rowWidth: row.width,
+        held: size > 0 ? rect.width / size : 1
       });
     };
     measure();
@@ -196,12 +204,12 @@ export const FloatingActionMenu: FC<FloatingActionMenuProps> = ({
       <button
         ref={triggerRef}
         type="button"
-        aria-label={label}
+        aria-label={tap?.label ?? label}
         aria-haspopup="dialog"
         aria-expanded={open}
-        title={onHold ? holdHint : undefined}
+        title={tap ? holdHint : undefined}
         style={
-          onHold && !reduceMotion
+          tap && !reduceMotion
             ? {
                 transform: holding ? `scale(${SWELL_SCALE})` : 'none',
                 transition: holding ? SWELL_TRANSITION : UNSWELL_TRANSITION
@@ -298,8 +306,11 @@ export const FloatingActionMenu: FC<FloatingActionMenuProps> = ({
                       </motion.li>
                     ))}
                   </ul>
-                  <button
+                  <motion.button
                     type="button"
+                    initial={{ scale: reduceMotion ? 1 : anchor.held }}
+                    animate={{ scale: 1 }}
+                    transition={motionSprings.snappy}
                     aria-label={closeLabel}
                     onClick={toggle}
                     data-testid="quick-actions-close"
@@ -315,7 +326,7 @@ export const FloatingActionMenu: FC<FloatingActionMenuProps> = ({
                     >
                       <Icon name={IconName.PlusBold} size="lg" />
                     </motion.span>
-                  </button>
+                  </motion.button>
                 </>
               )}
             </Dialog.Content>

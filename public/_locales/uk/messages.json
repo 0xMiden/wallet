@@ -10490,9 +10490,9 @@
     "message": "Введіть ім’я або вставте адресу.",
     "englishSource": "Type a name or paste an address."
   },
-  "helperHoldHint": {
-    "message": "Утримуйте, щоб запитати Bread",
-    "englishSource": "Hold to ask Bread"
+  "quickActionsHoldHint": {
+    "message": "Утримуйте, щоб відкрити швидкі дії",
+    "englishSource": "Hold for quick actions"
   },
   "arcadeQuickActions": {
     "message": "Скорочення в Arcade",

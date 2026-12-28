@@ -11,7 +11,7 @@ import { useBridgeConfigSnapshot } from 'lib/remote-config/use-feature-availabil
 import { isBridgeInOfferedOnNetwork, useBridgeInAvailability } from 'lib/usdcx/use-bridge-in-availability';
 import { navigate } from 'lib/woozie';
 
-// The helper brings the request logic with it, so it loads on the first hold.
+// The helper brings the request logic with it, so it loads on the first tap.
 const FinancialHelper = lazy(() => import('screens/command/FinancialHelper'));
 
 /** A Home tab once it is the selected one: what its action's icon and name fly into. */
@@ -26,7 +26,7 @@ const homeTab = (id: string) => () => {
  * The bottom bar's plus button, on every tab: Send, Receive, Swap, Deposit and Withdraw. Swap and Deposit follow
  * the rules they have on Home: Swap is feature-gated, Deposit is hidden where the network has no bridge-in route
  * and greyed while that route is unavailable. The icons take Home's action colours.
- * A hold opens the helper instead, on builds that have its service.
+ * On builds that have the helper's service a tap opens the helper, and a hold opens these.
  */
 export const QuickActions: FC<{ condensed?: boolean; className?: string }> = ({ condensed, className }) => {
   const { t } = useTranslation();
@@ -91,8 +91,12 @@ export const QuickActions: FC<{ condensed?: boolean; className?: string }> = ({ 
         closeLabel={t('close')}
         condensed={condensed}
         className={className}
-        onHold={resolveCommandAiEndpoint() ? button => setHelper({ button, open: true }) : undefined}
-        holdHint={t('helperHoldHint')}
+        tap={
+          resolveCommandAiEndpoint()
+            ? { label: t('helperName'), onTap: button => setHelper({ button, open: true }) }
+            : undefined
+        }
+        holdHint={t('quickActionsHoldHint')}
         away={helperShown}
       />
       {helper && (

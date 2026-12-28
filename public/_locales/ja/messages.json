@@ -10488,9 +10488,9 @@
     "message": "名前を入力するか、アドレスを貼り付けてください。",
     "englishSource": "Type a name or paste an address."
   },
-  "helperHoldHint": {
-    "message": "長押しして Bread に聞く",
-    "englishSource": "Hold to ask Bread"
+  "quickActionsHoldHint": {
+    "message": "長押しでクイックアクションを表示",
+    "englishSource": "Hold for quick actions"
   },
   "arcadeQuickActions": {
     "message": "Arcadeのショートカット",

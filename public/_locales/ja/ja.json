@@ -2270,7 +2270,7 @@
   "helperSuggestSent": "今月はいくら送った？",
   "helperStepsHeading": "手順はこちらです。順番に開いてください。",
   "helperRecipientHint": "名前を入力するか、アドレスを貼り付けてください。",
-  "helperHoldHint": "長押しして Bread に聞く",
+  "quickActionsHoldHint": "長押しでクイックアクションを表示",
   "arcadeQuickActions": "Arcadeのショートカット",
   "arcadeRankings": "ランキング",
   "arcadeCoins": "ゲームコイン",

@@ -10494,9 +10494,9 @@
     "message": "Escribe un nombre o pega una dirección.",
     "englishSource": "Type a name or paste an address."
   },
-  "helperHoldHint": {
-    "message": "Mantén pulsado para preguntar a Bread",
-    "englishSource": "Hold to ask Bread"
+  "quickActionsHoldHint": {
+    "message": "Mantén pulsado para ver las acciones rápidas",
+    "englishSource": "Hold for quick actions"
   },
   "arcadeQuickActions": {
     "message": "Atajos de Arcade",

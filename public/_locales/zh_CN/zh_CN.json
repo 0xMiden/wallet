@@ -2270,7 +2270,7 @@
   "helperSuggestSent": "这个月我转出了多少？",
   "helperStepsHeading": "计划如下，请逐步打开。",
   "helperRecipientHint": "输入名称或粘贴地址。",
-  "helperHoldHint": "长按询问 Bread",
+  "quickActionsHoldHint": "长按打开快捷操作",
   "arcadeQuickActions": "Arcade 快捷键",
   "arcadeRankings": "排名",
   "arcadeCoins": "游戏币",

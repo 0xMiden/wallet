@@ -2270,7 +2270,7 @@
   "helperSuggestSent": "這個月我轉出了多少？",
   "helperStepsHeading": "計畫如下，請逐步開啟。",
   "helperRecipientHint": "輸入名稱或貼上地址。",
-  "helperHoldHint": "長按詢問 Bread",
+  "quickActionsHoldHint": "長按開啟快速操作",
   "arcadeQuickActions": "Arcade 快捷鍵",
   "arcadeRankings": "排名",
   "arcadeCoins": "遊戲幣",

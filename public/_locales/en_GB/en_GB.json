@@ -2270,7 +2270,7 @@
   "helperSuggestSent": "How much did I send this month?",
   "helperStepsHeading": "Here’s the plan. Open each step.",
   "helperRecipientHint": "Type a name or paste an address.",
-  "helperHoldHint": "Hold to ask Bread",
+  "quickActionsHoldHint": "Hold for quick actions",
   "arcadeQuickActions": "Arcade shortcuts",
   "arcadeRankings": "Rankings",
   "arcadeCoins": "Game Coins",

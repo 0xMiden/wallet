@@ -10494,9 +10494,9 @@
     "message": "Введите имя или вставьте адрес.",
     "englishSource": "Type a name or paste an address."
   },
-  "helperHoldHint": {
-    "message": "Удерживайте, чтобы спросить Bread",
-    "englishSource": "Hold to ask Bread"
+  "quickActionsHoldHint": {
+    "message": "Удерживайте, чтобы открыть быстрые действия",
+    "englishSource": "Hold for quick actions"
   },
   "arcadeQuickActions": {
     "message": "Сокращения в Arcade",

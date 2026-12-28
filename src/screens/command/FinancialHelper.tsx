@@ -41,7 +41,7 @@ import { openCompactHandoff } from './compact-handoff';
 import { useCommandAi } from './useCommandAi';
 import { useCommandPortfolio } from './useCommandPortfolio';
 
-/** A request of several steps. It outlives the card, so holding the button again brings back what is left to do. */
+/** A request of several steps. It outlives the card, so tapping the button again brings back what is left to do. */
 interface HelperPlan {
   steps: HydratedIntentDraft[];
   opened: number[];

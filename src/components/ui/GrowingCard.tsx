@@ -56,7 +56,7 @@ export interface GrowingCardProps {
 }
 
 const CARD_RADIUS_PX = 28;
-/** The speed the card leaves the button at, so it goes on from the swell of the hold and not from a standstill. */
+/** The speed the card leaves the button at, so it answers the tap at once and not from a standstill. */
 const OPENING_SPEED = 2;
 /** How far below its place the content starts, rising with the card's top edge. */
 const RISE_PX = 28;
@@ -204,7 +204,7 @@ const GrowingSurface: FC<GrowingCardProps> = ({
       const card = cardRef.current?.getBoundingClientRect();
       if (!card) return;
       const box = button.getBoundingClientRect();
-      // It leaves the button as large as the hold has made it, and goes back to one at rest.
+      // It leaves the button as large as the press has made it, and goes back to one at rest.
       const size = opening ? box.width : button.offsetWidth;
       from.current = {
         left: box.left + (box.width - size) / 2 - card.left,
