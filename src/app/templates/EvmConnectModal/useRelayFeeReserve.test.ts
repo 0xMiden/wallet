@@ -117,6 +117,16 @@ describe('readRelayFeeEstimate', () => {
     expect(mockEstimate).toHaveBeenCalledWith(RELAY_ADDRESS, 8453, [CALL], { address: USDC, decimals: 6 });
   });
 
+  it('preserves tokenValue when estimateRelayFee returns one', async () => {
+    const tokenValue = { decimals: 6, priceMicroUsd: 500_000n };
+    mockEstimate.mockResolvedValueOnce({ fee: 60_000n, tokenValue });
+    await expect(readRelayFeeEstimate(RELAY_ADDRESS, 8453, [CALL], { address: USDC, decimals: 6 })).resolves.toEqual({
+      kind: 'fee',
+      fee: 60_000n,
+      tokenValue
+    });
+  });
+
   it('gives no-price for fee-price-unavailable, and a warned failure for any other error', async () => {
     mockEstimate.mockRejectedValueOnce(new RelayRefusedError('fee-price-unavailable'));
     await expect(readRelayFeeEstimate(RELAY_ADDRESS, 8453, [CALL], { address: USDC, decimals: 6 })).resolves.toEqual({
@@ -349,6 +359,86 @@ describe('useRelayFeeReserve', () => {
     await waitFor(() => expect(result.current.status).toBe('unavailable'));
 
     expect(result.current.circleEstimate).toBeUndefined();
+  });
+
+  it('updates the limit from a fresh estimate tokenValue on price dip and recovery without ratcheting', async () => {
+    mockPrice.mockResolvedValueOnce(1_000_000n);
+    mockEstimate
+      .mockResolvedValueOnce({ fee: 60_000n, tokenValue: { decimals: 6, priceMicroUsd: 500_000n } })
+      .mockResolvedValueOnce({ fee: 20_000n, tokenValue: { decimals: 6, priceMicroUsd: 1_000_000n } });
+    const { result, rerender } = renderHook(props => useRelayFeeReserve(props), {
+      initialProps: input({ resetKey: 1, estimateCalls: AGGLAYER_CALLS })
+    });
+
+    await waitFor(() => expect(result.current.perRelay.agglayer).toBe(100_000n));
+    expect(result.current.perRelay.epoch).toBe(100_000n);
+    expect(result.current.perRelay.usdcx).toBe(100_000n);
+
+    rerender(input({ resetKey: 2, estimateCalls: AGGLAYER_CALLS }));
+    await waitFor(() => expect(result.current.perRelay.epoch).toBe(50_000n));
+    expect(result.current.perRelay.agglayer).toBe(40_000n);
+    expect(result.current.perRelay.usdcx).toBe(50_000n);
+  });
+
+  it('does not let a slower initial readRelayFeeLimit overwrite a fresher estimate limit or keep retrying', async () => {
+    jest.useFakeTimers();
+    let resolvePrice: ((price: bigint | undefined) => void) | undefined;
+    mockPrice.mockImplementationOnce(
+      () =>
+        new Promise<bigint | undefined>(resolve => {
+          resolvePrice = resolve;
+        })
+    );
+    mockEstimate.mockResolvedValueOnce({ fee: 60_000n, tokenValue: { decimals: 6, priceMicroUsd: 500_000n } });
+
+    const { result } = renderHook(() => useRelayFeeReserve(input({ estimateCalls: AGGLAYER_CALLS })));
+    await flush();
+    expect(result.current.status).toBe('ready');
+    expect(result.current.perRelay.agglayer).toBe(100_000n);
+
+    await act(async () => {
+      resolvePrice?.(undefined);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(result.current.status).toBe('ready');
+    expect(result.current.perRelay.agglayer).toBe(100_000n);
+
+    await act(async () => {
+      jest.advanceTimersByTime(3 * RELAY_FEE_RESERVE_RETRY_MS);
+    });
+    expect(mockPrice).toHaveBeenCalledTimes(1);
+  });
+
+  it('ignores a stale in-flight estimate tokenValue after switching limitKey A -> B -> A', async () => {
+    let resolveFirstEstimate: ((value: unknown) => void) | undefined;
+    mockPrice.mockResolvedValue(1_000_000n);
+    mockEstimate
+      .mockImplementationOnce(
+        () =>
+          new Promise(resolve => {
+            resolveFirstEstimate = resolve;
+          })
+      )
+      .mockResolvedValue({ fee: 10_000n, tokenValue: { decimals: 6, priceMicroUsd: 1_000_000n } });
+
+    const { result, rerender } = renderHook(props => useRelayFeeReserve(props), {
+      initialProps: input({ token: USDC, resetKey: 1, estimateCalls: AGGLAYER_CALLS })
+    });
+    await waitFor(() => expect(result.current.status).toBe('ready'));
+
+    rerender(input({ token: NATIVE, resetKey: 2, estimateCalls: AGGLAYER_CALLS }));
+    await waitFor(() => expect(result.current.perRelay.agglayer).toBe(20_000n));
+
+    rerender(input({ token: USDC, resetKey: 3, estimateCalls: AGGLAYER_CALLS }));
+    await waitFor(() => expect(result.current.perRelay.epoch).toBe(50_000n));
+
+    await act(async () => {
+      resolveFirstEstimate?.({ fee: 60_000n, tokenValue: { decimals: 6, priceMicroUsd: 500_000n } });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(result.current.perRelay.epoch).toBe(50_000n);
   });
 
   it('asks nothing while it is not active', async () => {
