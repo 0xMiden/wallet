@@ -3189,7 +3189,11 @@ describe('MidenClientProxy — deadline kill', () => {
     expect(__test.inFlightSize()).toBe(0);
   });
 
-  it('lets a running sync finish when a queued delivery check reaches its deadline', async () => {
+  it.each([
+    ['isOutputNoteConsumed', 'mock-note'],
+    ['getAccount', 'mock-account'],
+    ['getConsumableNotes', 'mock-account']
+  ] as const)('lets a running sync finish when a queued %s read reaches its deadline', async (method, arg) => {
     jest.useFakeTimers();
     try {
       const { midenClientProxy, markOpStarted } = await loadProxy(true);
@@ -3197,14 +3201,20 @@ describe('MidenClientProxy — deadline kill', () => {
       const syncWork = new Promise<void>(resolve => {
         finishSync = resolve;
       });
-      fakeChrome.runtime.sendMessage.mockImplementation(async (env: { method: string; op_id: string }) => {
-        if (env.method === 'syncState') {
-          markOpStarted(env.op_id);
-          await syncWork;
-          return { ok: true, op_id: env.op_id, resultB64: null, durationMs: 20_000 };
+      let readOpId = '';
+      fakeChrome.runtime.sendMessage.mockImplementation(
+        async (env: { type?: string; method?: string; op_id: string }) => {
+          if (env.method === 'syncState') {
+            markOpStarted(env.op_id);
+            await syncWork;
+            return { ok: true, op_id: env.op_id, resultB64: null, durationMs: 20_000 };
+          }
+          if (env.method === method) {
+            readOpId = env.op_id;
+          }
+          return new Promise(() => {});
         }
-        return new Promise(() => {});
-      });
+      );
 
       const sync = midenClientProxy.syncState();
       void sync.catch(() => {});
@@ -3213,19 +3223,59 @@ describe('MidenClientProxy — deadline kill', () => {
       await jest.advanceTimersByTimeAsync(0);
       expect(fakeChrome.runtime.sendMessage).toHaveBeenCalledWith(expect.objectContaining({ method: 'syncState' }));
 
-      const delivery = midenClientProxy.isOutputNoteConsumed('mock-note').catch((error: unknown) => error);
+      const read = midenClientProxy[method](arg).catch((error: unknown) => error);
       await jest.advanceTimersByTimeAsync(0);
       expect(fakeChrome.runtime.sendMessage).toHaveBeenCalledWith(
-        expect.objectContaining({ method: 'isOutputNoteConsumed', deadline_ms: 15_000 })
+        expect.objectContaining({ method, deadline_ms: 15_000 })
       );
 
       await jest.advanceTimersByTimeAsync(15_000);
-      fireReady();
-      await expect(delivery).resolves.toMatchObject({ reason: 'deadline-no-kill', facts: { started: false } });
+      await expect(read).resolves.toMatchObject({
+        reason: 'deadline-no-kill',
+        facts: { started: false, deadline: { owner: 'own', timer: 'dispatch', killer: 'read' } }
+      });
+      expect(fakeChrome.runtime.sendMessage).toHaveBeenCalledWith(
+        expect.objectContaining({ target: 'offscreen', type: 'OFFSCREEN_CANCEL', op_id: readOpId })
+      );
       expect(fakeChrome.offscreen.closeDocument).not.toHaveBeenCalled();
 
       finishSync();
       await expect(sync).resolves.toBeUndefined();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('closes and reopens offscreen when a started syncState reaches its own 45s deadline', async () => {
+    jest.useFakeTimers();
+    try {
+      const { midenClientProxy, markOpStarted, __test } = await loadProxy(true);
+      const { OperationAbortedError } = await import('./offscreen-codec');
+      fakeChrome.runtime.sendMessage.mockImplementation((env: { method?: string; op_id: string }) => {
+        if (env.method === 'syncState') markOpStarted(env.op_id);
+        return new Promise(() => {});
+      });
+
+      const sync = midenClientProxy.syncState().catch((error: unknown) => error);
+      await jest.advanceTimersByTimeAsync(0);
+      fireReady();
+      await jest.advanceTimersByTimeAsync(0);
+      expect(fakeChrome.runtime.sendMessage).toHaveBeenCalledWith(
+        expect.objectContaining({ method: 'syncState', deadline_ms: 45_000 })
+      );
+
+      await jest.advanceTimersByTimeAsync(45_000);
+      fireReady();
+
+      const error = await sync;
+      expect(error).toBeInstanceOf(OperationAbortedError);
+      expect(error).toMatchObject({
+        reason: 'deadline',
+        facts: { started: true, deadline: { owner: 'own', timer: 'started', killer: 'read' } }
+      });
+      expect(fakeChrome.offscreen.closeDocument).toHaveBeenCalledTimes(1);
+      expect(fakeChrome.offscreen.createDocument).toHaveBeenCalledTimes(2);
+      expect(__test.inFlightSize()).toBe(0);
     } finally {
       jest.useRealTimers();
     }
@@ -6667,6 +6717,44 @@ describe('the errorBeforeSubmit tag across the bus (#1081)', () => {
     fireReady();
     expect(snapshotProofFreshnessUnknown(await unknownP)).toEqual(validUnknown);
 
+    const validSilentUnknown = {
+      proofFreshnessReason: 'timeout_silent',
+      proofFreshnessPhase: 'before_gate',
+      proofFreshnessAttempts: '1',
+      proofFreshnessErrorClass: 'none',
+      proofFreshnessTimeoutPath: 'timer_fired',
+      proofFreshnessElapsedBucket: '3_to_5s',
+      proofFreshnessReexecution: '0',
+      proofFreshnessUnsettledTipReads: '1'
+    };
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string }) => ({
+      ok: false,
+      op_id: env.op_id,
+      error: 'tip unknown',
+      errorName: 'ProofFreshnessUnknownError',
+      errorProofFreshnessUnknown: validSilentUnknown
+    }));
+    const silentUnknownP = __test
+      .dispatchCritical('guardianPipeline', ['acct', new Uint8Array([1])], null)
+      .promise.catch((e: unknown) => e);
+    await flush();
+    fireReady();
+    expect(snapshotProofFreshnessUnknown(await silentUnknownP)).toEqual(validSilentUnknown);
+
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string }) => ({
+      ok: false,
+      op_id: env.op_id,
+      error: 'tip unknown',
+      errorName: 'ProofFreshnessUnknownError',
+      errorProofFreshnessUnknown: { ...validSilentUnknown, proofFreshnessElapsedBucket: 'invalid' }
+    }));
+    const badSilentUnknownP = __test
+      .dispatchCritical('guardianPipeline', ['acct', new Uint8Array([1])], null)
+      .promise.catch((e: unknown) => e);
+    await flush();
+    fireReady();
+    expect(snapshotProofFreshnessUnknown(await badSilentUnknownP)).toBeUndefined();
+
     fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string }) => ({
       ok: false,
       op_id: env.op_id,
@@ -7886,7 +7974,36 @@ describe('MidenClientProxy - a deadline re-armed or blocked while its close wait
       expect(snapshotKernelProgram(await p)).toEqual(validPayload);
     }
 
+    const validUnknownKernel = {
+      kernelProgramSubcause: 'unknown',
+      kernelProgramEvent: 'none',
+      kernelProgramUnknownReason: 'truncated_opaque_rpc'
+    };
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string }) => ({
+      ok: false,
+      op_id: env.op_id,
+      error: 'failed to execute transaction: failed to execute transaction kernel program',
+      errorKernelProgram: validUnknownKernel
+    }));
+    const unknownKernelP = midenClientProxy.call('guardianPipeline', [], { deadlineMs: 1000 }).catch((e: unknown) => e);
+    await flush();
+    fireReady();
+    expect(snapshotKernelProgram(await unknownKernelP)).toEqual(validUnknownKernel);
+
     const rejectedCases: Array<{ method: string; build: (op_id: string) => Record<string, unknown> }> = [
+      {
+        method: 'guardianPipeline',
+        build: op_id => ({
+          ok: false,
+          op_id,
+          error: 'kernel',
+          errorKernelProgram: {
+            kernelProgramSubcause: 'divide_by_zero',
+            kernelProgramEvent: 'none',
+            kernelProgramUnknownReason: 'unmatched_text'
+          }
+        })
+      },
       {
         method: 'getAccount',
         build: op_id => ({ ok: false, op_id, error: 'kernel', errorKernelProgram: validPayload })

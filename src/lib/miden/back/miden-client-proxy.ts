@@ -852,13 +852,7 @@ function shouldDowngradeReadDeadline(op: InFlightOp): boolean {
   if (!op.started && activeOps.some(active => active !== op && active.started && active.method === 'importNoteBytes')) {
     return true;
   }
-  return (
-    !op.started &&
-    (op.method === 'isOutputNoteConsumed' ||
-      op.method === 'verifyUnverifiedSwapNotes' ||
-      op.method === 'importNoteBytes') &&
-    activeOps.some(active => active.started && active.method === 'syncState')
-  );
+  return !op.started && activeOps.some(active => active !== op && active.started && active.method === 'syncState');
 }
 
 function downgradeReadDeadline(op_id: string, op: InFlightOp): boolean {
@@ -874,8 +868,8 @@ function downgradeReadDeadline(op_id: string, op: InFlightOp): boolean {
  *     DOWNGRADE to a reject-without-kill of just this op; the realm (and the live
  *     write / prove) survives. This is the whole point of `criticalOpCount`.
  *   - a critical op's OWN deadline (the wedge case #260 targets) → MAY kill.
- *   - a queued delivery check's deadline during an observed sync → fail only that check.
- *   - other read deadlines with no critical op in flight → kill + reopen as before.
+ *   - a queued non-critical op's deadline during an observed sync → fail only that op.
+ *   - other read deadlines with no critical or protected started op in flight → kill + reopen as before.
  */
 async function onDeadline(op_id: string): Promise<void> {
   const op = inFlight.get(op_id);

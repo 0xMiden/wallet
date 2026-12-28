@@ -44,12 +44,26 @@ import {
   DIAGNOSTIC_STEP_OUTCOMES,
   DIAGNOSTIC_STEPS
 } from './diagnostic-log-contract';
-import { KERNEL_PROGRAM_EVENTS, KERNEL_PROGRAM_SUBCAUSES } from './kernel-program-diagnostics';
+import {
+  HOT_KEY_HARDWARE_CLASSES,
+  HOT_KEY_KEYSTORE_TRANSIENTS,
+  HOT_KEY_OP_STAGES,
+  HOT_KEY_WRAP_FORMATS
+} from './hot-key-diagnostics';
+import {
+  KERNEL_PROGRAM_EVENTS,
+  KERNEL_PROGRAM_SUBCAUSES,
+  KERNEL_PROGRAM_UNKNOWN_REASONS
+} from './kernel-program-diagnostics';
 import {
   PROOF_FRESHNESS_ATTEMPTS,
+  PROOF_FRESHNESS_ELAPSED_BUCKETS,
   PROOF_FRESHNESS_ERROR_CLASSES,
   PROOF_FRESHNESS_PHASES,
   PROOF_FRESHNESS_REASONS,
+  PROOF_FRESHNESS_REEXECUTIONS,
+  PROOF_FRESHNESS_TIMEOUT_PATHS,
+  PROOF_FRESHNESS_UNSETTLED_TIP_READS,
   STALE_PROOF_PACES,
   STALE_PROOF_PHASES,
   STALE_PROOF_REASONS,
@@ -90,6 +104,7 @@ import {
   WALLET_STORAGE_FAILURE_PHASES,
   WALLET_STORAGE_FAILURE_REASONS,
   WALLET_STORAGE_FAILURE_SITES,
+  WALLET_STORAGE_GENERATION_MISMATCH_KINDS,
   WALLET_STORAGE_RECOVERY_CAUSES,
   WALLET_STORAGE_RECOVERY_STAGES
 } from './storage-recovery-contract';
@@ -122,7 +137,9 @@ import {
   INVALID_AMOUNT_PRODUCERS,
   BACKUP_EXPORT_FAILURE_STAGES,
   BACKUP_NETWORK_FAILURE_STAGES,
-  GUARDIAN_OUTAGE_REASONS
+  GUARDIAN_OUTAGE_REASONS,
+  PERPS_ORDER_ERROR_CODES,
+  PERPS_ORDER_SUBMIT_ORIGINS
 } from './ui-producer-diagnostics';
 import { USER_ERROR_IDS, USER_ERROR_SURFACES } from './user-visible-error';
 import {
@@ -189,6 +206,10 @@ const FIELDS: ReadonlyArray<readonly [string, readonly string[]]> = [
   ['the proof-freshness gate phase', PROOF_FRESHNESS_PHASES],
   ['the proof-freshness read attempts', PROOF_FRESHNESS_ATTEMPTS],
   ['the tip-read error class', PROOF_FRESHNESS_ERROR_CLASSES],
+  ['the proof-freshness timeout path', PROOF_FRESHNESS_TIMEOUT_PATHS],
+  ['the proof-freshness elapsed bucket', PROOF_FRESHNESS_ELAPSED_BUCKETS],
+  ['the proof-freshness re-execution', PROOF_FRESHNESS_REEXECUTIONS],
+  ['the proof-freshness unsettled tip reads', PROOF_FRESHNESS_UNSETTLED_TIP_READS],
   ['the stale-proof stop reason', STALE_PROOF_REASONS],
   ['the stale-proof gate phase', STALE_PROOF_PHASES],
   ['the stale-proof re-executions', STALE_PROOF_REEXECUTIONS],
@@ -304,7 +325,9 @@ it.each([
   ['invalidAmountProducer', INVALID_AMOUNT_PRODUCERS],
   ['backupExportFailureStage', BACKUP_EXPORT_FAILURE_STAGES],
   ['backupNetworkFailureStage', BACKUP_NETWORK_FAILURE_STAGES],
-  ['guardianOutageReason', GUARDIAN_OUTAGE_REASONS]
+  ['guardianOutageReason', GUARDIAN_OUTAGE_REASONS],
+  ['perpsOrderSubmitOrigin', PERPS_ORDER_SUBMIT_ORIGINS],
+  ['perpsOrderErrorCode', PERPS_ORDER_ERROR_CODES]
 ] as const)('documents the exact closed UI producer values for %s', (field, values) => {
   expect(new Set(listedAfter(crashReportPolicy(), field))).toEqual(new Set(values));
 });
@@ -325,12 +348,18 @@ it.each<[string, readonly string[]]>([
   ['headOfLineStage', HEAD_OF_LINE_STAGES],
   ['headOfLineAgeBucket', HEAD_OF_LINE_AGE_BUCKETS],
   ['queueLoopIdleReason', QUEUE_LOOP_IDLE_REASONS],
+  ['hotKeyWrapFormat', HOT_KEY_WRAP_FORMATS],
+  ['hotKeyOpStage', HOT_KEY_OP_STAGES],
+  ['hotKeyHardwareClass', HOT_KEY_HARDWARE_CLASSES],
+  ['hotKeyKeystoreTransient', HOT_KEY_KEYSTORE_TRANSIENTS],
   ['kernelProgramSubcause', KERNEL_PROGRAM_SUBCAUSES],
   ['kernelProgramEvent', KERNEL_PROGRAM_EVENTS],
+  ['kernelProgramUnknownReason', KERNEL_PROGRAM_UNKNOWN_REASONS],
   ['storageFailureReason', WALLET_STORAGE_FAILURE_REASONS],
   ['storageFailureKind', WALLET_STORAGE_FAILURE_KINDS],
   ['storageFailurePhase', WALLET_STORAGE_FAILURE_PHASES],
   ['storageFailureSite', WALLET_STORAGE_FAILURE_SITES],
+  ['storageGenerationMismatchKind', WALLET_STORAGE_GENERATION_MISMATCH_KINDS],
   ['storageRecoveryStage', WALLET_STORAGE_RECOVERY_STAGES],
   ['storageRecoveryHasJournal', ['true', 'false']],
   ['storageRecoveryCause', WALLET_STORAGE_RECOVERY_CAUSES]
@@ -358,15 +387,27 @@ it('sends the closed submit report under names and values the default scrub leav
     'headOfLineStage',
     'headOfLineAgeBucket',
     'queueLoopIdleReason',
+    'hotKeyWrapFormat',
+    'hotKeyOpStage',
+    'hotKeyHardwareClass',
+    'hotKeyKeystoreTransient',
     'kernelProgramSubcause',
     'kernelProgramEvent',
+    'kernelProgramUnknownReason',
+    'proofFreshnessTimeoutPath',
+    'proofFreshnessElapsedBucket',
+    'proofFreshnessReexecution',
+    'proofFreshnessUnsettledTipReads',
     'storageFailureReason',
     'storageFailureKind',
     'storageFailurePhase',
     'storageFailureSite',
+    'storageGenerationMismatchKind',
     'storageRecoveryStage',
     'storageRecoveryHasJournal',
     'storageRecoveryCause',
+    'perpsOrderSubmitOrigin',
+    'perpsOrderErrorCode',
     ...QUEUE_HIDDEN_BUCKETS,
     ...PROOF_WINDOW_BUCKETS,
     ...SUBMIT_HIDDEN_ANSWERS,
@@ -383,14 +424,26 @@ it('sends the closed submit report under names and values the default scrub leav
     ...HEAD_OF_LINE_STAGES,
     ...HEAD_OF_LINE_AGE_BUCKETS,
     ...QUEUE_LOOP_IDLE_REASONS,
+    ...HOT_KEY_WRAP_FORMATS,
+    ...HOT_KEY_OP_STAGES,
+    ...HOT_KEY_HARDWARE_CLASSES,
+    ...HOT_KEY_KEYSTORE_TRANSIENTS,
     ...KERNEL_PROGRAM_SUBCAUSES,
     ...KERNEL_PROGRAM_EVENTS,
+    ...KERNEL_PROGRAM_UNKNOWN_REASONS,
+    ...PROOF_FRESHNESS_TIMEOUT_PATHS,
+    ...PROOF_FRESHNESS_ELAPSED_BUCKETS,
+    ...PROOF_FRESHNESS_REEXECUTIONS,
+    ...PROOF_FRESHNESS_UNSETTLED_TIP_READS,
     ...WALLET_STORAGE_FAILURE_REASONS,
     ...WALLET_STORAGE_FAILURE_KINDS,
     ...WALLET_STORAGE_FAILURE_PHASES,
     ...WALLET_STORAGE_FAILURE_SITES,
+    ...WALLET_STORAGE_GENERATION_MISMATCH_KINDS,
     ...WALLET_STORAGE_RECOVERY_STAGES,
-    ...WALLET_STORAGE_RECOVERY_CAUSES
+    ...WALLET_STORAGE_RECOVERY_CAUSES,
+    ...PERPS_ORDER_SUBMIT_ORIGINS,
+    ...PERPS_ORDER_ERROR_CODES
   ];
   expect(sent.filter(text => sensitive.test(text))).toEqual([]);
 });

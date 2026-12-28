@@ -11,6 +11,8 @@
  *    type prefix (currently hardcoded as 0x01).
  */
 
+import { snapshotHotKeyHardware } from 'lib/telemetry/hot-key-diagnostics';
+
 import { isHotKeyFailure } from './failure';
 import * as secureHotKey from './index';
 import * as nativePlugin from './nativePlugin';
@@ -364,5 +366,69 @@ describe('secure-hot-key nativePlugin (failure marking, through the facade)', ()
 
     expect(rejection).toEqual(new Error('unexpected public key length 3 (expected 33)'));
     expect(isHotKeyFailure(rejection)).toBe(false);
+  });
+
+  it('attaches only allowlisted closed-enum diagnostics on HARDWARE_UNAVAILABLE rejections', async () => {
+    const rejection = Object.assign(new Error('Secure hardware unavailable: KeyStoreException'), {
+      code: 'HARDWARE_UNAVAILABLE',
+      data: {
+        hotKeyWrapFormat: 'aes_v2',
+        hotKeyOpStage: 'cipher_final',
+        hotKeyHardwareClass: 'keystore_exception',
+        hotKeyKeystoreTransient: 'false',
+        alias: 'com.miden.wallet.hot.aes.CANARY',
+        extra: 'raw vendor text'
+      }
+    });
+    mockSignWithHotKey.mockRejectedValueOnce(rejection);
+
+    await expect(nativePlugin.signHotDigest('v2:tag:payload', '0x00')).rejects.toBe(rejection);
+    expect(isHotKeyFailure(rejection)).toBe(true);
+    expect(snapshotHotKeyHardware(rejection)).toEqual({
+      hotKeyWrapFormat: 'aes_v2',
+      hotKeyOpStage: 'cipher_final',
+      hotKeyHardwareClass: 'keystore_exception',
+      hotKeyKeystoreTransient: 'false'
+    });
+  });
+
+  it('ignores diagnostic data on non-HARDWARE_UNAVAILABLE rejections or invalid payloads', async () => {
+    const nonHardware = Object.assign(new Error('cancelled'), {
+      code: 'USER_CANCELLED',
+      data: {
+        hotKeyWrapFormat: 'aes_v2',
+        hotKeyOpStage: 'cipher_final',
+        hotKeyHardwareClass: 'keystore_exception',
+        hotKeyKeystoreTransient: 'true'
+      }
+    });
+    mockSignWithHotKey.mockRejectedValueOnce(nonHardware);
+    await expect(nativePlugin.signHotDigest('v2:tag:payload', '0x00')).rejects.toBe(nonHardware);
+    expect(snapshotHotKeyHardware(nonHardware)).toBeUndefined();
+
+    const invalidData = Object.assign(new Error('hw'), {
+      code: 'HARDWARE_UNAVAILABLE',
+      data: {
+        hotKeyWrapFormat: 'raw-canary',
+        hotKeyOpStage: 'cipher_final',
+        hotKeyHardwareClass: 'keystore_exception',
+        hotKeyKeystoreTransient: 'true'
+      }
+    });
+    mockSignWithHotKey.mockRejectedValueOnce(invalidData);
+    await expect(nativePlugin.signHotDigest('v2:tag:payload', '0x00')).rejects.toBe(invalidData);
+    expect(snapshotHotKeyHardware(invalidData)).toBeUndefined();
+
+    const missingTransient = Object.assign(new Error('hw'), {
+      code: 'HARDWARE_UNAVAILABLE',
+      data: {
+        hotKeyWrapFormat: 'aes_v2',
+        hotKeyOpStage: 'cipher_final',
+        hotKeyHardwareClass: 'keystore_exception'
+      }
+    });
+    mockSignWithHotKey.mockRejectedValueOnce(missingTransient);
+    await expect(nativePlugin.signHotDigest('v2:tag:payload', '0x00')).rejects.toBe(missingTransient);
+    expect(snapshotHotKeyHardware(missingTransient)).toBeUndefined();
   });
 });

@@ -3,6 +3,14 @@
 ## 1.19.9 (TBD)
 
 - [FIX][all] Trim EVM destination addresses before quoting or handing off cross-chain sends (`SendManager` and `ReviewTransaction`) so padded pasted addresses do not fail after confirmation on USDCx, AggLayer, or Epoch, and accept valid trailing-dot or trailing-zero USDCx burn amounts (`"10."`, `"10.0000000"`, `".5"`) that `AmountInput` and `SendManager` already allow.
+- [FIX][android] Attach closed-enum diagnostics (`hotKeyWrapFormat`, `hotKeyOpStage`, `hotKeyHardwareClass`, `hotKeyKeystoreTransient`) on Android `HotKeyPlugin` `HARDWARE_UNAVAILABLE` rejections without sending raw error text, exception messages, aliases, keys, or identifiers.
+- [FIX][mobile] Home no longer keeps an old balance until the app restarts when a native storage reply is lost during a balance refresh: the refresh and each token metadata write now have a time limit, and a refresh writes only new token metadata (#2518).
+- [FIX][all] Show a Guardian transaction that waits behind another one (an incoming claim, a send, a swap) as waiting from the start, with a bread animation and a line that names what runs first, and stop its progress from ticking "Guardian approved" and then going back (#2509).
+- [FIX][all] Attach closed-enum `timeout_silent` proof-freshness diagnostics (`proofFreshnessTimeoutPath`, `proofFreshnessElapsedBucket`, `proofFreshnessReexecution`, `proofFreshnessUnsettledTipReads`) on unreadable-tip stops and `kernelProgramUnknownReason` on unclassified `kernel_program` failures without sending raw error text, URLs, exact durations, or identifiers.
+- [FIX][all] Catch and warn on errors from the non-extension 3-second stuck-transaction verification poll and the failed-notes check IndexedDB reads in `useClaimNotes` across all platforms so transient IndexedDB closes do not surface as unhandled promise rejections.
+- [FIX][all] Attach closed-enum `storageFailureSite` and `storageGenerationMismatchKind` diagnostics on `generation_mismatch` storage-unavailable reports and `perpsOrderSubmitOrigin` and `perpsOrderErrorCode` diagnostics on `perpsOrderSubmitFailed` inline warnings without sending generation identifiers, order details, addresses, or raw error text.
+- [FIX][extension] Fail only a queued non-critical offscreen operation that reaches its dispatch deadline while a started `syncState` is running, instead of closing the offscreen document and aborting the active sync.
+
 - [FIX][all] Attach a closed-enum `proposalCreateNoteVerifyReason` diagnostic on `consume_note_not_verified` proposal-creation failures without sending note IDs, URLs, or raw error text.
 
 - [FIX][e2e] Resolve Epoch's Arbitrum Compact spender via `readOnly.sdk.resolveCompactAddress` and settle Arbitrum USDC `approve` with receipt confirmations and consecutive allowance reads after reverse quote and loss-cap checks (before `solveIntent`), and wait for 3 confirmations on the forward Arbitrum fill receipt in `mainnet-nightly-epoch.spec.ts` (#2781).

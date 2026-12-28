@@ -95,6 +95,12 @@ export const isPswapReadUnsettledError = (error: unknown): boolean =>
 
 const MAX_UNSETTLED_CHAIN_TIP_READS = 4;
 
+/** Active unsettled chain-tip reads on the effective RPC node, clamped to 0..3 for closed diagnostics. */
+export function getUnsettledChainTipReadCount(): 0 | 1 | 2 | 3 {
+  const count = unsettledReads.get(`${getEffectiveRpcUrl()} chain-tip`) ?? 0;
+  return count <= 0 ? 0 : count === 1 ? 1 : count === 2 ? 2 : 3;
+}
+
 function boundedRead<T>(
   slot: string,
   limit: number,

@@ -1358,7 +1358,7 @@ describe('useClaimableNotes (local mode — mobile/desktop)', () => {
         metadata: expect.objectContaining({ symbol: 'USDCX', decimals: 6 })
       })
     ]);
-    expect(mockRunWhenClientIdle).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(mockRunWhenClientIdle).toHaveBeenCalledTimes(1));
     await mockRunWhenClientIdle.mock.calls[0]![0]();
     expect(_g.__cnTest.fetchMetadata).toHaveBeenCalledTimes(1);
     expect(_g.__cnTest.fetchMetadata).toHaveBeenCalledWith('legacy-B');
@@ -1410,7 +1410,7 @@ describe('useClaimableNotes (local mode — mobile/desktop)', () => {
     _g.__cnTest.consumableNotes = [makeMockNote({ id: 'overridden-note', faucetId: 'overridden-faucet' })];
     renderHook(() => useClaimableNotes('pk-1'));
     await _g.__cnTest.lastFetchPromise;
-    expect(mockRunWhenClientIdle).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(mockRunWhenClientIdle).toHaveBeenCalledTimes(1));
     await mockRunWhenClientIdle.mock.calls[0]![0]();
     expect(_g.__cnTest.fetchMetadata).toHaveBeenCalledWith('overridden-faucet');
     expect(_g.__cnTest.setTokensBaseMetadata).toHaveBeenCalledWith({
@@ -1422,7 +1422,7 @@ describe('useClaimableNotes (local mode — mobile/desktop)', () => {
     _g.__cnTest.consumableNotes = [makeMockNote({ id: 'unknown-note', faucetId: 'unknown-faucet' })];
     renderHook(() => useClaimableNotes('pk-1'));
     await _g.__cnTest.lastFetchPromise;
-    expect(mockRunWhenClientIdle).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(mockRunWhenClientIdle).toHaveBeenCalledTimes(1));
     // Run the scheduled idle callback to exercise the prefetch + persist path.
     const idleCb = mockRunWhenClientIdle.mock.calls[0]![0];
     await idleCb();
@@ -1439,6 +1439,7 @@ describe('useClaimableNotes (local mode — mobile/desktop)', () => {
     _g.__cnTest.consumableNotes = [makeMockNote({ id: 'unknown-note', faucetId: 'unknown-faucet' })];
     renderHook(() => useClaimableNotes('pk-1'));
     await _g.__cnTest.lastFetchPromise;
+    await waitFor(() => expect(mockRunWhenClientIdle).toHaveBeenCalledTimes(1));
     const idleCb = mockRunWhenClientIdle.mock.calls[0]![0];
     await idleCb();
     expect(_g.__cnTest.fetchMetadata).toHaveBeenCalledWith('unknown-faucet');

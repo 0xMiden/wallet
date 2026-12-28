@@ -6127,6 +6127,47 @@ describe('offscreen/main — OFFSCREEN_CALL dispatch (issue #260)', () => {
       expect(G.__off.guardianSubmitted).toBe(false);
     });
 
+    it('stops before its gate with closed timeout_silent diagnostics when the tip hangs', async () => {
+      await arrange([1_000], 1_100);
+      jest.useFakeTimers();
+      try {
+        let tipStarted!: () => void;
+        const waitingForTip = new Promise<void>(resolve => {
+          tipStarted = resolve;
+        });
+        G.__off.readChainTip = jest.fn(() => {
+          tipStarted();
+          return new Promise<number>(() => {});
+        });
+        const sendResponse = jest.fn();
+        callGuardianPipeline(sendResponse);
+        await waitingForTip;
+        await jest.advanceTimersByTimeAsync(3_000);
+        for (let i = 0; i < 20 && sendResponse.mock.calls.length === 0; i++) {
+          // eslint-disable-next-line no-await-in-loop
+          await jest.advanceTimersByTimeAsync(0);
+        }
+
+        expect(sendResponse.mock.calls[0][0]).toMatchObject({
+          ok: false,
+          errorName: 'ProofFreshnessUnknownError',
+          errorBeforeSubmit: true,
+          errorProofFreshnessUnknown: {
+            proofFreshnessReason: 'timeout_silent',
+            proofFreshnessPhase: 'before_gate',
+            proofFreshnessAttempts: '1',
+            proofFreshnessErrorClass: 'none',
+            proofFreshnessTimeoutPath: 'timer_fired',
+            proofFreshnessElapsedBucket: '3_to_5s',
+            proofFreshnessReexecution: '0',
+            proofFreshnessUnsettledTipReads: '0'
+          }
+        });
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
     it('reads no tip for a proof with no expiration', async () => {
       await loadModule();
       const sendResponse = jest.fn();
@@ -8869,6 +8910,25 @@ describe('actual execution producer through offscreen encoder, proxy, cancellati
 
       const readReply = await dispatchAndAwait('getAccount', [encodeArg('acc')], 'op-read-kernel');
       expect(readReply.errorKernelProgram).toBeUndefined();
+
+      G.__off.clientConsumeNoteId = jest.fn(async () => {
+        throw new Error(
+          'failed to execute transaction: failed to execute transaction kernel program:\n  x RPC error: boom'
+        );
+      });
+      const unknownKernelReply = await dispatchAndAwait(
+        'consumeNoteId',
+        [encodeArg({ accountId: 'acc', noteId: 'n', noteIds: ['n'] })],
+        'op-consume-kernel-unknown'
+      );
+      expect(unknownKernelReply).toMatchObject({
+        ok: false,
+        errorKernelProgram: {
+          kernelProgramSubcause: 'unknown',
+          kernelProgramEvent: 'none',
+          kernelProgramUnknownReason: 'truncated_opaque_rpc'
+        }
+      });
 
       G.__off.clientConsumeNoteId = jest.fn(async () => {
         throw new Error('plain write error');
