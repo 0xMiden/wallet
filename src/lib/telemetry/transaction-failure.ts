@@ -27,10 +27,8 @@ import {
   annotateBridgeTimeout,
   type BridgeReceiveFailure,
   type BridgeRelayDiagnostics,
-  bridgeReceiveIdentity,
-  bridgeReceiveLibraryError,
   bridgeReceiveNativeFailure,
-  classifyBridgeRelayError,
+  describeBridgeReceiveFailure,
   REOWN_NATIVE_ORIGINS,
   REOWN_WALLET_RESPONSE_CODES,
   REOWN_REQUEST_AGES,
@@ -1241,7 +1239,9 @@ export function reportTransactionFailure(failure: TransactionFailure): void {
         : 'unknown';
     const proving: (typeof PROVING_PREFERENCES)[number] =
       failure.delegateTransaction === true ? 'delegated' : failure.delegateTransaction === false ? 'local' : 'unknown';
-    const bridge = failure.bridgeReceive === undefined ? '' : `; ${bridgeReceiveIdentity(failure.bridgeReceive)}`;
+    const bridgeDetails =
+      failure.bridgeReceive === undefined ? undefined : describeBridgeReceiveFailure(failure.bridgeReceive);
+    const bridge = bridgeDetails === undefined ? '' : `; ${bridgeDetails.identity}`;
     const claim =
       type === 'consume'
         ? [
@@ -1471,16 +1471,13 @@ export function reportTransactionFailure(failure: TransactionFailure): void {
       if (bridgeSource.step === 'delivery_timed_out') {
         annotateBridgeTimeout(report, bridgeSource.timeout);
       }
-      const bridgeRelayError =
-        bridgeSource.requestClient === 'relay' && bridgeReceiveLibraryError(bridgeSource.cause) === 'reverted'
-          ? classifyBridgeRelayError(bridgeSource.cause)
-          : undefined;
+      const bridgeRelayError = bridgeDetails?.relayError;
       const bridgeRelay: BridgeRelayDiagnostics = {
         ...(bridgeRelayError === undefined ? {} : { bridgeRelayError }),
         ...(bridgeSource.origin === undefined ? {} : { bridgeReceiveFailureOrigin: bridgeSource.origin }),
         ...(bridgeSource.sourceNetwork === undefined ? {} : { bridgeSourceNetwork: bridgeSource.sourceNetwork })
       };
-      if (Object.keys(bridgeRelay).length > 0) annotateBridgeRelayDiagnostics(report, bridgeRelay);
+      annotateBridgeRelayDiagnostics(report, bridgeRelay);
     }
     const candidate =
       type === 'bridged-receive' && (platform === 'android' || platform === 'ios')

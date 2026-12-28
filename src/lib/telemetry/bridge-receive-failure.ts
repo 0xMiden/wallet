@@ -395,6 +395,14 @@ const INSUFFICIENT_FUNDS =
 const TIMED_OUT =
   /The request took too long to respond\.|Timed out while waiting for transaction with hash|^RPC "[^"\n]{0,200}" timed out after \d{1,9}ms|Transaction simulation failed after \d{1,9}ms/m;
 
+function isRevertedLink(link: Link): boolean {
+  return (
+    REVERTED_ERRORS.has(link.name) ||
+    /\breverted\b/i.test(link.text) ||
+    (link.name === 'RelayProviderRpcError' && link.code === 3)
+  );
+}
+
 // viem 2.55.4's classes and wording, the native Reown plugins' rejections, the wallet's RPC timeout and the Epoch SDK's
 // simulation timeout. A user rejection comes first: viem wraps one that carries no code, as the native plugins send it,
 // in an unknown RPC error.
@@ -408,7 +416,7 @@ const LIBRARY_ERROR_RULES: ReadonlyArray<readonly [LibraryError, (link: Link) =>
   ['no_session', link => link.text.includes('No WalletConnect session is connected')],
   ['request_expired', link => /\bRequest expired\b/.test(link.text)],
   ['insufficient_funds', link => link.name === 'InsufficientFundsError' || INSUFFICIENT_FUNDS.test(link.text)],
-  ['reverted', link => REVERTED_ERRORS.has(link.name) || /\breverted\b/i.test(link.text)],
+  ['reverted', isRevertedLink],
   ['receipt_timeout', link => link.name === 'WaitForTransactionReceiptTimeoutError'],
   ['timeout', link => TIMEOUT_ERRORS.has(link.name) || TIMED_OUT.test(link.text)],
   ...PROVIDER_ERROR_RULES.map(
@@ -442,26 +450,35 @@ function readLink(source: object): Link {
 
 // The cause chain, objects included: an EIP-1193 rejection's code sits on the provider's plain error object. A link the
 // wallet raised is no answer, so only what it wraps is read.
-function linksOf(error: unknown): Link[] {
+function inspectCause(error: unknown): { chain: Link[]; precheck: NativeSessionPrecheck | undefined } {
   const chain: Link[] = [];
+  let precheck: NativeSessionPrecheck | undefined;
+  let readLinks = true;
   const seen = new Set<unknown>();
   let current = error;
   while (seen.size < MAX_LINKS && !seen.has(current)) {
     seen.add(current);
     if (typeof current === 'string') {
-      if (current !== '') chain.push({ text: current.slice(0, TEXT_LIMIT) });
+      if (readLinks && current !== '') chain.push({ text: current.slice(0, TEXT_LIMIT) });
       break;
     }
-    if (typeof current !== 'object' || current === null) break;
+    if (current === null || (typeof current !== 'object' && typeof current !== 'function')) break;
+    // A thrown function can carry a WeakMap precheck mark, while link extraction stops at non-objects.
+    if (typeof current === 'function') readLinks = false;
+    if (precheck === undefined) precheck = SESSION_PRECHECKS.get(current);
     try {
-      if (Reflect.get(current, WALLET_RAISED) !== true) chain.push(readLink(current));
+      if (readLinks && Reflect.get(current, WALLET_RAISED) !== true) chain.push(readLink(current));
       current = Reflect.get(current, 'cause');
     } catch {
       // A throwing accessor ends the chain, not the report.
       break;
     }
   }
-  return chain;
+  return { chain, precheck };
+}
+
+function linksOf(error: unknown): Link[] {
+  return inspectCause(error).chain;
 }
 
 function httpStatus(link: Link): string {
@@ -469,40 +486,39 @@ function httpStatus(link: Link): string {
   return Number.isInteger(status) && status >= 100 && status <= 599 ? String(status) : 'other';
 }
 
-function isRevertedLink(link: Link): boolean {
-  return (
-    REVERTED_ERRORS.has(link.name) ||
-    /\breverted\b/i.test(link.text) ||
-    (link.name === 'RelayProviderRpcError' && link.code === 3)
-  );
-}
-
-/** Classifies the error class behind a reverted inbound bridge failure without forwarding error text. */
-export function classifyBridgeRelayError(error: unknown): BridgeRelayError | undefined {
-  const revertedLinks = linksOf(error).filter(isRevertedLink);
+function relayErrorFromLinks(chain: readonly Link[]): BridgeRelayError | undefined {
+  const revertedLinks = chain.filter(isRevertedLink);
   if (revertedLinks.length === 0) return undefined;
   if (revertedLinks.some(link => link.name === 'RelayRevertedError')) return 'relay_reverted';
-  if (revertedLinks.some(link => link.name === 'RelayProviderRpcError')) return 'relay_provider_reverted';
+  if (revertedLinks.some(link => link.name === 'RelayProviderRpcError' && link.code === 3)) {
+    return 'relay_provider_reverted';
+  }
   if (revertedLinks.some(link => link.name === 'EvmTransactionRevertedError')) return 'evm_tx_reverted';
   if (
-    revertedLinks.some(
-      link => link.name === 'ExecutionRevertedError' || link.name === 'ContractFunctionRevertedError'
-    )
+    revertedLinks.some(link => link.name === 'ExecutionRevertedError' || link.name === 'ContractFunctionRevertedError')
   ) {
     return 'viem_reverted';
   }
   return 'other';
 }
 
-/** The library error a failure names, matched against fixed wording and error classes; its text is never returned. */
-export function bridgeReceiveLibraryError(error: unknown): string {
-  const chain = linksOf(error);
+function libraryErrorFromLinks(chain: readonly Link[]): string {
   if (chain.length === 0) return 'none';
   for (const [identity, matches] of LIBRARY_ERROR_RULES) {
     const link = chain.find(matches);
     if (link !== undefined) return identity === 'http_' ? `http_${httpStatus(link)}` : identity;
   }
   return 'other';
+}
+
+/** Classifies the error class behind a reverted inbound bridge failure without forwarding error text. */
+export function classifyBridgeRelayError(error: unknown): BridgeRelayError | undefined {
+  return relayErrorFromLinks(linksOf(error));
+}
+
+/** The library error a failure names, matched against fixed wording and error classes; its text is never returned. */
+export function bridgeReceiveLibraryError(error: unknown): string {
+  return libraryErrorFromLinks(linksOf(error));
 }
 
 /** The nearest boundary-marked native snapshot, independently of wallet-authored display text. */
@@ -610,13 +626,14 @@ export function readNativeSessionPrecheck(cause: unknown): NativeSessionPrecheck
 
 const listed = (value: unknown, allowed: readonly string[]): string => pickClosed(value, allowed) ?? 'other';
 
-/** `via <route>; failed at <step>; evm error <error>`, each from its closed list; the error from the cause alone. */
-export function bridgeReceiveIdentity(failure: BridgeReceiveFailure): string {
+function formatBridgeReceiveIdentity(
+  failure: BridgeReceiveFailure,
+  error: string,
+  precheck: NativeSessionPrecheck | undefined
+): string {
   const route = listed(failure.route, BRIDGE_RECEIVE_ROUTES);
   const step = listed(failure.step, BRIDGE_RECEIVE_STEPS);
   // Never the row's stored text: for a failure the wallet raised, that is the App's own words, not an answer.
-  const error = bridgeReceiveLibraryError(failure.cause);
-  const precheck = readNativeSessionPrecheck(failure.cause);
   const requestClient =
     failure.requestClient === undefined ||
     (step !== 'wallet_approve' && step !== 'wallet_deposit' && step !== 'epoch_solve')
@@ -632,4 +649,24 @@ export function bridgeReceiveIdentity(failure: BridgeReceiveFailure): string {
           NATIVE_SESSION_PRECHECK_RECOVERIES
         )};`;
   return `via ${route}; failed at ${step};${attempt}${requestClient} evm error ${error}`;
+}
+
+/** Walks `failure.cause` once to produce both the identity sentence and any closed relay revert error class. */
+export function describeBridgeReceiveFailure(failure: BridgeReceiveFailure): {
+  identity: string;
+  relayError?: BridgeRelayError;
+} {
+  const { chain, precheck } = inspectCause(failure.cause);
+  const libraryError = libraryErrorFromLinks(chain);
+  return {
+    identity: formatBridgeReceiveIdentity(failure, libraryError, precheck),
+    relayError:
+      failure.requestClient === 'relay' && libraryError === 'reverted' ? relayErrorFromLinks(chain) : undefined
+  };
+}
+
+/** `via <route>; failed at <step>; evm error <error>`, each from its closed list; the error from the cause alone. */
+export function bridgeReceiveIdentity(failure: BridgeReceiveFailure): string {
+  const { chain, precheck } = inspectCause(failure.cause);
+  return formatBridgeReceiveIdentity(failure, libraryErrorFromLinks(chain), precheck);
 }

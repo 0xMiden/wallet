@@ -833,6 +833,11 @@ it('classifies bridge source networks, relay revert classes, and failure origins
   const genericReverted = new Error(`reverted for ${noisyAddr} amount ${noisyAmount} tx ${noisyHex}`);
 
   expect(classifyBridgeRelayError(relayReverted)).toBe('relay_reverted');
+  expect(classifyBridgeRelayError(relayProviderCode3)).toBe('relay_provider_reverted');
+  expect(bridgeReceiveLibraryError(relayProviderCode3)).toBe('reverted');
+  expect(classifyBridgeRelayError(named('RelayProviderRpcError', 'reverted', { code: 4200 }, viemReverted))).toBe(
+    'viem_reverted'
+  );
   expect(classifyBridgeRelayError(named('ExecutionRevertedError', 'reverted', {}, relayProviderCode3))).toBe(
     'relay_provider_reverted'
   );
@@ -870,6 +875,24 @@ it('classifies bridge source networks, relay revert classes, and failure origins
   });
   const sent = JSON.stringify([report.message, snapshotCrashDiagnostics(report)]);
   for (const fragment of [noisyHex, noisyAddr, noisyAmount, 'relay: batch']) expect(sent).not.toContain(fragment);
+
+  // Bare code-3 RelayProviderRpcError without "reverted" text still reports reverted and relay_provider_reverted.
+  const bareCode3Message = reportBridge({
+    route: 'usdcx',
+    step: 'wallet_deposit',
+    requestClient: 'relay',
+    sourceNetwork: 'optimism',
+    origin: 'deposit_screen',
+    cause: relayProviderCode3
+  });
+  expect(bareCode3Message).toContain(
+    '; via usdcx; failed at wallet_deposit; wallet request client relay; evm error reverted. '
+  );
+  expect(snapshotCrashDiagnostics(jest.mocked(captureCrash).mock.calls.at(-1)?.[0])).toEqual({
+    bridgeRelayError: 'relay_provider_reverted',
+    bridgeReceiveFailureOrigin: 'deposit_screen',
+    bridgeSourceNetwork: 'optimism'
+  });
 
   // Non-relay or non-reverted failures do not attach bridgeRelayError.
   reportBridge({

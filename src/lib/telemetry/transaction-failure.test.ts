@@ -3397,5 +3397,50 @@ describe('bridge relay diagnostics', () => {
       }
     });
     expect(snapshotCrashDiagnostics(jest.mocked(captureCrash).mock.calls[0]?.[0])).toEqual({});
+
+    // Unwrapped code-3 RelayProviderRpcError without "reverted" wording still walks cause once and emits bridgeRelayError.
+    let causeReads = 0;
+    const bareCode3 = Object.assign(new Error(`vm fail ${'0x' + 'ef'.repeat(20)} 12.34`), {
+      name: 'RelayProviderRpcError',
+      code: 3
+    });
+    const getterHolder: Record<string, unknown> = {};
+    Object.defineProperty(getterHolder, 'cause', {
+      enumerable: true,
+      get() {
+        causeReads += 1;
+        return bareCode3;
+      }
+    });
+    jest.mocked(captureCrash).mockClear();
+    reportTransactionFailure({
+      type: 'bridged-receive',
+      point: 'bridge_receive_settlement',
+      error: 'localized text',
+      bridgeReceive: {
+        route: 'usdcx',
+        step: 'wallet_deposit',
+        requestClient: 'relay',
+        cause: getterHolder
+      }
+    });
+    const bareReport = jest.mocked(captureCrash).mock.calls[0]?.[0] as Error;
+    expect(bareReport.message).toContain(
+      '; via usdcx; failed at wallet_deposit; wallet request client relay; evm error reverted.'
+    );
+    expect(snapshotCrashDiagnostics(bareReport)).toEqual({
+      bridgeRelayError: 'relay_provider_reverted'
+    });
+    expect(causeReads).toBe(1);
+
+    // Empty bridgeRelay leaves no bridgeRelay diagnostics attached.
+    jest.mocked(captureCrash).mockClear();
+    reportTransactionFailure({
+      type: 'bridged-receive',
+      point: 'bridge_receive_settlement',
+      error: 'no diagnostics',
+      bridgeReceive: { route: 'usdcx', step: 'wallet_deposit' }
+    });
+    expect(snapshotCrashDiagnostics(jest.mocked(captureCrash).mock.calls[0]?.[0])).toEqual({});
   });
 });
