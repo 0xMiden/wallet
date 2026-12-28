@@ -181,7 +181,12 @@ export async function prepare(client, options) {
     `/v1/appStoreVersions/${created.id}?include=app&fields%5Bapps%5D=name%2CbundleId`
   );
   const verified = checkedVersion(related?.data);
-  if (verified.id !== created.id) {
+  if (
+    verified.id !== created.id ||
+    verified.attributes.versionString !== options.version ||
+    verified.attributes.releaseType !== 'AFTER_APPROVAL' ||
+    stateOf(verified) !== 'PREPARE_FOR_SUBMISSION'
+  ) {
     throw new Error('Apple created version identity changed');
   }
   verifyIncludedApp(related, options);

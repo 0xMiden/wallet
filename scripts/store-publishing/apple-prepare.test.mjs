@@ -534,7 +534,10 @@ test('tags Apple prepare failures with closed operation stages', async () => {
       throw Object.assign(new Error('verify app boom'), { status: 503 });
     return verifyRequest(method, path, data);
   };
-  await assert.rejects(prepare(postCreateVerify, options), error => error.stage === 'apple-version-create');
+  await assert.rejects(
+    prepare(postCreateVerify, options),
+    error => error.stage === 'apple-version-create' && error.status === 503 && error.message === 'verify app boom'
+  );
 });
 
 test('refuses rename and create when included app identity or relationship is invalid', async () => {
@@ -568,13 +571,20 @@ test('refuses rename and create when included app identity or relationship is in
   }
 
   const created = version(options.version);
-  const mismatchedCreatedId = transport([version('1.17.6', 'READY_FOR_SALE')], created, {
-    data: withAppLink({ ...created, id: 'version-other' }),
-    included: [app]
-  });
-  await assert.rejects(prepare(mismatchedCreatedId, options), /identity/);
-  assert.equal(mismatchedCreatedId.calls.filter(c => c.method === 'POST').length, 1);
-  assert.equal(hasNoVersionAppSubresource(mismatchedCreatedId.calls), true);
+  for (const drifted of [
+    { ...created, id: 'version-other' },
+    { ...created, attributes: { ...created.attributes, versionString: '1.17.8' } },
+    { ...created, attributes: { ...created.attributes, releaseType: 'MANUAL' } },
+    { ...created, attributes: { ...created.attributes, appStoreState: 'WAITING_FOR_REVIEW' } }
+  ]) {
+    const driftedCreated = transport([version('1.17.6', 'READY_FOR_SALE')], created, {
+      data: withAppLink(drifted),
+      included: [app]
+    });
+    await assert.rejects(prepare(driftedCreated, options), /identity/);
+    assert.equal(driftedCreated.calls.filter(c => c.method === 'POST').length, 1);
+    assert.equal(hasNoVersionAppSubresource(driftedCreated.calls), true);
+  }
 
   for (const createdReply of [
     { data: created, included: [app] },
@@ -587,4 +597,25 @@ test('refuses rename and create when included app identity or relationship is in
     assert.equal(client.calls.filter(c => c.method === 'POST').length, 1);
     assert.equal(hasNoVersionAppSubresource(client.calls), true);
   }
+
+  const linkedDraft = {
+    ...version('1.17.6', 'DEVELOPER_REJECTED'),
+    relationships: { build: { data: { type: 'builds', id: 'build-1' } } }
+  };
+  const buildFirstHappy = renameTransport({
+    versions: [linkedDraft],
+    currentReply: { data: withAppLink(linkedDraft), included: [{ type: 'builds', id: 'build-1' }, app] }
+  });
+  assert.equal((await prepare(buildFirstHappy, options)).renamed, true);
+  assert.equal(buildFirstHappy.calls.filter(c => c.method === 'PATCH').length, 2);
+
+  const buildFirstMismatch = renameTransport({
+    versions: [linkedDraft],
+    currentReply: {
+      data: withAppLink(linkedDraft),
+      included: [{ type: 'builds', id: 'build-1' }, { ...app, attributes: { bundleId: 'another.app' } }]
+    }
+  });
+  await assert.rejects(prepare(buildFirstMismatch, options), /app identity/);
+  assert.equal(buildFirstMismatch.calls.filter(c => c.method !== 'GET').length, 0);
 });
