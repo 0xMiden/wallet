@@ -262,8 +262,10 @@ export function useRelayFeeReserve(input: RelayFeeReserveInput): RelayFeeReserve
     readRelayFeeLimit(chainId, address, decimals).then(limit => {
       if (cancelled || gen !== limitGenRef.current) return;
       if (seq >= lastLimitSeqRef.current && !(limit.status !== 'ready' && readyLimitGenRef.current === gen)) {
-        lastLimitSeqRef.current = seq;
-        if (limit.status === 'ready') readyLimitGenRef.current = gen;
+        if (limit.status === 'ready') {
+          lastLimitSeqRef.current = seq;
+          readyLimitGenRef.current = gen;
+        }
         setRead({ key: limitKey, limit });
       }
       if (limit.status === 'unavailable' && readyLimitGenRef.current !== gen) {
@@ -397,7 +399,7 @@ export function useRelayFeeReserve(input: RelayFeeReserveInput): RelayFeeReserve
     return () => {
       cancelRetryTimers(canRetryRef.current);
     };
-  }, [active, address, amountTyped, chainId, decimals, estimateTick, source, wantedCallsKey]);
+  }, [active, address, amountTyped, chainId, decimals, estimateTick, limitKey, source, wantedCallsKey]);
 
   const sponsorKey = gasMode === 'sponsor' && source !== null ? `${chainId}:${source}` : null;
   useEffect(() => {
