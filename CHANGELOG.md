@@ -17,6 +17,7 @@
 - [FEAT][all] Redesign the token page: the logo, name and price centred over a chart coloured by its direction, hold the chart to read a moment's price, what you hold in boxes under it, then recent activity in one card with each row's own date, with the token's details folded at the bottom and Send and Receive pinned.
 - [FIX][all] Round the dollar value of what you hold down everywhere, so Home, Markets, Send, Swap and the token page show the same figure and never more than you have.
 - [FEAT][all] Add motion to finished transactions, dismissed Home cards, loading buttons, the watchlist star and the price chart's time ranges.
+- [CHANGE][mobile] Refresh Home with the iPhone's own spinner as you pull down, in dark mode too, and stop a swipe on the Accounts sheet from pulling Home behind it.
 
 ## 1.19.8 (TBD)
 

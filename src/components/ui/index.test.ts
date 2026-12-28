@@ -55,6 +55,7 @@ import { PositionHealthBar } from './PositionHealthBar';
 import { ProgressMeter } from './ProgressMeter';
 import { PromptCard } from './PromptCard';
 import { PromptCarousel } from './PromptCarousel';
+import { PullToRefresh } from './PullToRefresh';
 import { SearchInput } from './SearchInput';
 import { SectionHeader } from './SectionHeader';
 import { SeedPhraseGrid } from './SeedPhraseGrid';
@@ -113,6 +114,7 @@ describe('components/ui barrel', () => {
     CopyLabel,
     ProgressMeter,
     PromptCard,
+    PullToRefresh,
     PromptCarousel,
     AssetListItem,
     AssetListItemSkeleton,

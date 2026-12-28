@@ -49,6 +49,7 @@ export {
   isPrimaryPress,
   playKeyframes,
   playSpring,
+  scaleKeyframe,
   springKeyframes,
   useCompositorPress,
   type CompositorPressHandlers,
