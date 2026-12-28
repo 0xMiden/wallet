@@ -918,7 +918,8 @@ const failedAt = (
     step,
     cause: expect.any(Error),
     ...(BALANCE_CHECK_OF[errorId] === undefined ? {} : { balanceCheck: BALANCE_CHECK_OF[errorId] }),
-    ...(requestClient === undefined ? {} : { requestClient })
+    ...(requestClient === undefined ? {} : { requestClient }),
+    origin: 'deposit_screen'
   }
 });
 /** The library error the crash report names for the cause the last failure write handed it. */
@@ -1469,7 +1470,7 @@ describe('EvmBridgeDepositScreen deposit reporting', () => {
       expect(updateBridgedReceivePhase).toHaveBeenCalledWith('bridge-tx', 'failed', {
         error: 'The connected EVM wallet provider is unavailable.',
         errorId: 'raw_bridge_deposit_failed',
-        failure: { step: 'provider_unavailable' }
+        failure: { step: 'provider_unavailable', origin: 'deposit_screen' }
       })
     );
     expect(mockMutateAsync).not.toHaveBeenCalled();

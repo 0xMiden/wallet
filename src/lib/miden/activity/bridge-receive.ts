@@ -218,7 +218,10 @@ async function reconcileEpochRelayJob(
     await updateBridgedReceivePhase(
       row.id,
       'failed',
-      { error: EPOCH_INTERRUPTED_BEFORE_INTENT, failure: { step: 'submission_interrupted', orphanCheck } },
+      {
+        error: EPOCH_INTERRUPTED_BEFORE_INTENT,
+        failure: { step: 'submission_interrupted', orphanCheck, origin: 'reconciler' }
+      },
       undefined,
       { canUpdate }
     );
@@ -264,7 +267,7 @@ async function reconcileAgglayerRow(
     }
     await updateBridgedReceivePhase(row.id, 'failed', {
       error: INTERRUPTED_BEFORE_HASH,
-      failure: { step: 'submission_interrupted', orphanCheck }
+      failure: { step: 'submission_interrupted', orphanCheck, origin: 'reconciler' }
     });
     return;
   }
@@ -290,7 +293,7 @@ async function reconcileAgglayerRow(
       const revert = new EvmTransactionRevertedError(chain.name);
       await updateBridgedReceivePhase(row.id, 'failed', {
         error: revert.message,
-        failure: { step: 'reconciler_receipt', cause: revert }
+        failure: { step: 'reconciler_receipt', cause: revert, origin: 'reconciler' }
       });
       return;
     }
@@ -335,7 +338,7 @@ async function reconcileEpochRow(
     }
     await updateBridgedReceivePhase(row.id, 'failed', {
       error: EPOCH_INTERRUPTED_BEFORE_INTENT,
-      failure: { step: 'submission_interrupted', orphanCheck }
+      failure: { step: 'submission_interrupted', orphanCheck, origin: 'reconciler' }
     });
     return;
   }
@@ -360,7 +363,7 @@ async function reconcileEpochRow(
     if (midenLeg && midenLeg.status.toLowerCase() === 'failed') {
       await updateBridgedReceivePhase(row.id, 'failed', {
         error: 'The Epoch bridge intent failed.',
-        failure: { step: 'epoch_intent_failed' }
+        failure: { step: 'epoch_intent_failed', origin: 'reconciler' }
       });
     }
   } catch (error) {
@@ -459,7 +462,8 @@ async function reconcileUsdcxRow(
       failure: {
         step: 'submission_interrupted',
         orphanCheck,
-        sourceRoute: readRecordedBridgeSourceRoute(inputs.usdcxSource?.route) ?? 'unrecorded'
+        sourceRoute: readRecordedBridgeSourceRoute(inputs.usdcxSource?.route) ?? 'unrecorded',
+        origin: 'reconciler'
       }
     });
     return;
@@ -481,7 +485,7 @@ async function reconcileUsdcxRow(
       case 'mismatch':
         await updateBridgedReceivePhase(row.id, 'failed', {
           error: USDCX_MISMATCH_ERRORS[verdict.field],
-          failure: { step: USDCX_MISMATCH_STEPS[verdict.field] }
+          failure: { step: USDCX_MISMATCH_STEPS[verdict.field], origin: 'reconciler' }
         });
         return;
       case 'unreadable':
@@ -858,6 +862,7 @@ async function reconcileRow(
         error: BRIDGE_DELIVERY_TIMED_OUT,
         failure: {
           step: 'delivery_timed_out',
+          origin: 'reconciler',
           timeout
         }
       },

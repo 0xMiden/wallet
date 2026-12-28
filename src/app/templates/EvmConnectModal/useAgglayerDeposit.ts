@@ -99,7 +99,7 @@ export function useAgglayerDeposit({
         await updateBridgedReceivePhase(trackingTxId, 'failed', {
           error: message,
           errorId: 'raw_bridge_deposit_failed',
-          failure: { step: 'provider_unavailable' }
+          failure: { step: 'provider_unavailable', origin: 'deposit_screen' }
         });
         return;
       }

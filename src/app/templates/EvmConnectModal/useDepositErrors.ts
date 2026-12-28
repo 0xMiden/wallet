@@ -123,14 +123,11 @@ export function useDepositErrors({
       await updateBridgedReceivePhase(trackingTxId, 'failed', {
         error: failure.text,
         errorId: failure.id,
-        failure: {
-          ...failureSource(
-            step,
-            err,
-            step === 'wallet_approve' || step === 'wallet_deposit' ? depositSource.client : undefined
-          ),
-          origin: 'deposit_screen'
-        }
+        failure: failureSource(
+          step,
+          err,
+          step === 'wallet_approve' || step === 'wallet_deposit' ? depositSource.client : undefined
+        )
       }).catch(() => undefined);
     },
     // The state setters keep one identity for the life of the screen, so they never make a new callback.
