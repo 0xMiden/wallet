@@ -150,14 +150,15 @@ async function releaseNotesTarget(client, version, notes) {
   return english[0];
 }
 
-export function stagedClient(client, stageFor) {
+export function stagedClient(client, stageFor, initialStage) {
+  let currentStage = initialStage;
   return {
     async request(method, path, init) {
-      const stage = stageFor(method, path);
+      currentStage = stageFor(method, path) ?? currentStage;
       try {
         return await client.request(method, path, init);
       } catch (error) {
-        if (error && typeof error === 'object') error.stage = stage;
+        if (error && typeof error === 'object') error.stage = currentStage;
         throw error;
       }
     }
@@ -406,8 +407,11 @@ export async function status(client, options) {
 export async function cancelReview(client, options) {
   requireTarget(options, true, { requireBuildNumber: false });
   if (options.buildNumber !== undefined) throw new Error('Apple cancel-review does not accept buildNumber');
-  client = stagedClient(client, (method, path) =>
-    method === 'PATCH' && path.startsWith('/v1/reviewSubmissions/') ? 'apple-review-cancel' : 'apple-cancel-preflight'
+  client = stagedClient(
+    client,
+    (method, path) =>
+      method === 'PATCH' && path.startsWith('/v1/reviewSubmissions/') ? 'apple-review-cancel' : undefined,
+    'apple-cancel-preflight'
   );
   await appIdentity(client, options);
   const version = await exactVersion(client, options);
@@ -503,14 +507,19 @@ export async function upload(client, options) {
 export async function submit(client, options) {
   requireTarget(options, true);
   const notes = validateReleaseNotes(options.releaseNotes) ?? DEFAULT_RELEASE_NOTES;
-  client = stagedClient(client, (method, path) => {
-    if (method === 'PATCH' && path.startsWith('/v1/appStoreVersionLocalizations/')) return 'apple-release-notes-update';
-    if (method === 'PATCH' && path.startsWith('/v1/appStoreVersions/')) return 'apple-build-link';
-    if (method === 'POST' && path === '/v1/reviewSubmissions') return 'apple-review-create';
-    if (method === 'POST' && path === '/v1/reviewSubmissionItems') return 'apple-review-item-create';
-    if (method === 'PATCH' && path.startsWith('/v1/reviewSubmissions/')) return 'apple-review-submit';
-    return 'apple-submit-preflight';
-  });
+  client = stagedClient(
+    client,
+    (method, path) => {
+      if (method === 'PATCH' && path.startsWith('/v1/appStoreVersionLocalizations/'))
+        return 'apple-release-notes-update';
+      if (method === 'PATCH' && path.startsWith('/v1/appStoreVersions/')) return 'apple-build-link';
+      if (method === 'POST' && path === '/v1/reviewSubmissions') return 'apple-review-create';
+      if (method === 'POST' && path === '/v1/reviewSubmissionItems') return 'apple-review-item-create';
+      if (method === 'PATCH' && path.startsWith('/v1/reviewSubmissions/')) return 'apple-review-submit';
+      return undefined;
+    },
+    'apple-submit-preflight'
+  );
   const policy = options.releasePolicy ?? 'after-approval';
   if (!['preserve-existing', 'manual', 'after-approval'].includes(policy))
     throw new Error('Invalid Apple release policy');

@@ -50,12 +50,16 @@ async function verifyVersionApp(client, versionId, options) {
 
 export async function prepare(client, options) {
   checkedOptions(options);
-  client = stagedClient(client, (method, path) => {
-    if (method === 'PATCH' && path.endsWith('/relationships/build')) return 'apple-build-detach';
-    if (method === 'PATCH' && path.startsWith('/v1/appStoreVersions/')) return 'apple-version-rename';
-    if (method === 'POST' && path === '/v1/appStoreVersions') return 'apple-version-create';
-    return 'apple-prepare-preflight';
-  });
+  client = stagedClient(
+    client,
+    (method, path) => {
+      if (method === 'PATCH' && path.endsWith('/relationships/build')) return 'apple-build-detach';
+      if (method === 'PATCH' && path.startsWith('/v1/appStoreVersions/')) return 'apple-version-rename';
+      if (method === 'POST' && path === '/v1/appStoreVersions') return 'apple-version-create';
+      return undefined;
+    },
+    'apple-prepare-preflight'
+  );
   const appPath = `/v1/apps/${options.appId}`;
   const { data } = await client.request('GET', appPath);
   const app = resource(data, 'apps');

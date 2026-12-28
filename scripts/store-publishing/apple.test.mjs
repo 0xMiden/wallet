@@ -1081,6 +1081,39 @@ test('cancelReview tags preflight and cancel stages accurately', async () => {
   });
   await assert.rejects(cancelReview(patchFail.client, cancelOptions), error => error.stage === 'apple-review-cancel');
   assert.equal(patchFail.calls.at(-1).method, 'PATCH');
+
+  let cancelPatched = false;
+  const postCancelVerify = cancelFixture('WAITING_FOR_REVIEW', 'WAITING_FOR_REVIEW', {
+    respond(method, url) {
+      if (method === 'PATCH' && url.pathname === '/v1/reviewSubmissions/review-1') {
+        cancelPatched = true;
+        return { data: { type: 'reviewSubmissions', id: 'review-1', attributes: { state: 'COMPLETE' } } };
+      }
+      if (cancelPatched && method === 'GET' && url.pathname === '/v1/appStoreVersions/version-1')
+        throw Object.assign(new Error('verify boom'), { status: 503 });
+    }
+  });
+  await assert.rejects(
+    cancelReview(postCancelVerify.client, cancelOptions),
+    error => error.stage === 'apple-review-cancel'
+  );
+
+  let notesPatched = false;
+  const postNotesVerify = fixture({
+    respond(method, url) {
+      if (method === 'PATCH' && url.pathname === '/v1/appStoreVersionLocalizations/locale-1') {
+        notesPatched = true;
+        return { data: { type: 'appStoreVersionLocalizations', id: 'locale-1' } };
+      }
+      if (notesPatched && method === 'GET' && url.pathname.endsWith('/appStoreVersionLocalizations'))
+        throw Object.assign(new Error('notes verify boom'), { status: 503 });
+    }
+  });
+  postNotesVerify.state.localizations[0].attributes.whatsNew = '';
+  await assert.rejects(
+    submit(postNotesVerify.client, { ...options, releaseNotes: 'Notes' }),
+    error => error.stage === 'apple-release-notes-update'
+  );
 });
 
 test('cancelReview reconciles transport and 5xx errors without replaying PATCH', async () => {

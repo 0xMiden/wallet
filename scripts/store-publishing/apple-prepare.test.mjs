@@ -492,4 +492,13 @@ test('tags Apple prepare failures with closed operation stages', async () => {
     return request(method, path, data);
   };
   await assert.rejects(prepare(create, options), error => error.stage === 'apple-version-create');
+
+  const postCreateVerify = transport([version('1.17.6', 'READY_FOR_SALE')]);
+  const verifyRequest = postCreateVerify.request.bind(postCreateVerify);
+  postCreateVerify.request = async (method, path, data) => {
+    if (method === 'GET' && path === '/v1/appStoreVersions/version-1-17-7/app')
+      throw Object.assign(new Error('verify app boom'), { status: 503 });
+    return verifyRequest(method, path, data);
+  };
+  await assert.rejects(prepare(postCreateVerify, options), error => error.stage === 'apple-version-create');
 });
