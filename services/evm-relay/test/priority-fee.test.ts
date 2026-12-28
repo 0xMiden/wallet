@@ -301,7 +301,8 @@ describe('the priority fee', () => {
     expect(quoteResponse.status).toBe(200);
     const quoted = await bodyOf(quoteResponse);
     const amount = BigInt(String(quoted.fee));
-    expect(amount).toBe(BigInt(String(quoted.gas)) * (STRANDED.baseFee + ETHEREUM_CAP));
+    // The gas cost and the fee margin of 10 %.
+    expect(amount * 100n).toBe(BigInt(String(quoted.gas)) * (STRANDED.baseFee + ETHEREUM_CAP) * 110n);
 
     const calls = [BRIDGE_CALL, buildFeeCall({ token: NATIVE, recipient: FEE_RECIPIENT, amount })];
     const batchNonce = batchNonceOf(7n);
