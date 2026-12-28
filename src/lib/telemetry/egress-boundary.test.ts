@@ -32,6 +32,7 @@ import {
 } from 'screens/send-flow/send-telemetry';
 
 import { resolveTelemetryContext } from './context';
+import { BRIDGE_TIMEOUT_DIAGNOSTIC_KEYS } from './bridge-receive-failure';
 import { captureCrash, initCrashReporting, stopCrashReporting } from './crash';
 import { getCrashBuildIdentity } from './crash-build';
 import { annotateCrash } from './crash-diagnostics';
@@ -3681,8 +3682,10 @@ it('sends only closed delivery_timed_out diagnostics in walletDiagnostics withou
   expect(walletDiagnostics).toMatchObject({ bridgeSourceRoute: 'cctp_executor', ...timeout });
   expect(walletDiagnostics).not.toHaveProperty('extraLeak');
   const tags = objectAt(event, 'tags');
-  expect(tags).not.toHaveProperty('bridgeTimeoutPhase');
-  expect(tags).not.toHaveProperty('bridgeTimeoutCctpForwardState');
+  for (const key of BRIDGE_TIMEOUT_DIAGNOSTIC_KEYS) {
+    expect(tags).not.toHaveProperty(key);
+    expect(tags).not.toHaveProperty(key.replace(/[A-Z]/g, match => `_${match.toLowerCase()}`));
+  }
   for (const text of [
     privateText,
     'tx-9988',
