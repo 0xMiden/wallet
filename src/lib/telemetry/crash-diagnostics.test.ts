@@ -21,6 +21,7 @@ import {
   withCompletionStep,
   withProposalStep
 } from './crash-diagnostics';
+import { annotateBridgeTimeout } from './bridge-receive-failure';
 import { annotateHotKeyHardware } from './hot-key-diagnostics';
 import { annotateKernelProgram } from './kernel-program-diagnostics';
 import { annotateOffscreenGuardian } from './offscreen-guardian-diagnostics';
@@ -1459,7 +1460,7 @@ it('keeps offscreen guardian diagnostics root-only, clears on proposalStep, and 
   expect(snapshotCrashDiagnostics(forged)).toEqual({});
 });
 
-it('keeps bridge delivery timeout diagnostics root-only', () => {
+it('keeps bridge delivery timeout diagnostics root-only, clears invalid updates, and ignores forged annotateCrash fields', () => {
   const diag = {
     bridgeTimeoutPhase: 'delivering',
     bridgeTimeoutCutoffBasis: 'initiated_at',
@@ -1474,7 +1475,22 @@ it('keeps bridge delivery timeout diagnostics root-only', () => {
     bridgeTimeoutCctpReopened: 'none'
   } as const;
   const root = new Error('timeout');
-  annotateCrash(root, diag);
+  annotateBridgeTimeout(root, diag);
   expect(snapshotCrashDiagnostics(root)).toEqual(diag);
   expect(snapshotCrashDiagnostics(new Error('wrapper', { cause: root }))).toEqual({});
+
+  annotateBridgeTimeout(root, { bridgeTimeoutPhase: 'invalid' });
+  expect(snapshotCrashDiagnostics(root)).toEqual({});
+
+  annotateBridgeTimeout(root, diag);
+  annotateBridgeTimeout(root, { bridgeTimeoutCctpForwarded: 'yes' });
+  expect(snapshotCrashDiagnostics(root)).toEqual({});
+
+  annotateBridgeTimeout(root, diag);
+  annotateBridgeTimeout(root, undefined);
+  expect(snapshotCrashDiagnostics(root)).toEqual({});
+
+  const forged = new Error('forged');
+  annotateCrash(forged, diag);
+  expect(snapshotCrashDiagnostics(forged)).toEqual({});
 });

@@ -1,6 +1,6 @@
 import { readReownNativeFailure, type ReownNativeFailure } from 'lib/walletconnect/native-request-failure';
 
-import { safeOwnDiagnosticData } from './closed-root-diagnostics';
+import { rootDiagnosticStore, safeOwnDiagnosticData } from './closed-root-diagnostics';
 
 export {
   REOWN_NATIVE_ORIGINS,
@@ -190,6 +190,15 @@ export function sanitizeBridgeTimeoutDiagnostics(source: unknown): BridgeTimeout
   }
   return result;
 }
+
+function validateBridgeTimeoutDiagnostics(source: unknown): BridgeTimeoutDiagnostics | undefined {
+  const safe = sanitizeBridgeTimeoutDiagnostics(source);
+  return Object.keys(safe).length > 0 ? safe : undefined;
+}
+
+const bridgeTimeoutStore = rootDiagnosticStore(validateBridgeTimeoutDiagnostics);
+export const annotateBridgeTimeout = bridgeTimeoutStore.annotate;
+export const snapshotBridgeTimeout = bridgeTimeoutStore.snapshot;
 
 /** What failed an inbound bridge's row, as its writer knows it. Only the row's crash report reads it; it is never stored. */
 export interface BridgeReceiveFailureSource {
