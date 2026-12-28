@@ -19,6 +19,7 @@ import {
   REOWN_BACKGROUND_ANSWERS
 } from 'lib/walletconnect/native-request-failure';
 
+import { annotateBridgeTimeout } from './bridge-receive-failure';
 import { resolveTelemetryContext } from './context';
 import { captureCrash } from './crash';
 import { annotateCrash, snapshotCrashDiagnostics } from './crash-diagnostics';
@@ -3295,5 +3296,52 @@ describe('kernel-program subcause diagnostics', () => {
     });
     const inlineReport = jest.mocked(captureCrash).mock.calls[0]?.[0] as Error;
     expect(snapshotCrashDiagnostics(inlineReport)).not.toHaveProperty('offscreenGuardianSubstep');
+  });
+});
+
+describe('delivery timeout diagnostics', () => {
+  it('forwards closed delivery timeout diagnostics only for delivery_timed_out and ignores upstream error annotations', () => {
+    const timeout = {
+      bridgeTimeoutPhase: 'ready',
+      bridgeTimeoutCutoffBasis: 'ready_at',
+      bridgeTimeoutMintClaim: 'read_failed',
+      bridgeTimeoutSourceHash: 'present',
+      bridgeTimeoutOwned: 'yes',
+      bridgeTimeoutCctpLeg: 'absent'
+    } as const;
+    jest.mocked(captureCrash).mockClear();
+    reportTransactionFailure({
+      type: 'bridged-receive',
+      point: 'bridge_receive_settlement',
+      error: 'Bridge delivery timed out.',
+      bridgeReceive: {
+        route: 'usdcx',
+        step: 'delivery_timed_out',
+        sourceRoute: 'cctp_executor',
+        timeout
+      }
+    });
+    const timeoutReport = jest.mocked(captureCrash).mock.calls[0]?.[0] as Error;
+    expect(snapshotCrashDiagnostics(timeoutReport)).toEqual({
+      bridgeSourceRoute: 'cctp_executor',
+      ...timeout
+    });
+
+    jest.mocked(captureCrash).mockClear();
+    const upstreamError = new Error('Wallet deposit request failed');
+    annotateBridgeTimeout(upstreamError, timeout);
+    reportTransactionFailure({
+      type: 'bridged-receive',
+      point: 'bridge_receive_settlement',
+      error: upstreamError,
+      bridgeReceive: {
+        route: 'usdcx',
+        step: 'wallet_deposit',
+        sourceRoute: 'cctp_executor',
+        timeout
+      }
+    });
+    const otherReport = jest.mocked(captureCrash).mock.calls[0]?.[0] as Error;
+    expect(snapshotCrashDiagnostics(otherReport)).toEqual({ bridgeSourceRoute: 'cctp_executor' });
   });
 });

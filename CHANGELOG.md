@@ -2,6 +2,8 @@
 
 ## 1.19.9 (TBD)
 
+- [FIX][all] Attach closed-enum diagnostics (`bridgeTimeoutPhase`, `bridgeTimeoutCutoffBasis`, `bridgeTimeoutMintClaim`, `bridgeTimeoutSourceHash`, `bridgeTimeoutOwned`, `bridgeTimeoutCctpLeg`, `bridgeTimeoutCctpForwarded`, `bridgeTimeoutCctpForwardState`, `bridgeTimeoutCctpProof`, `bridgeTimeoutCctpExecuteHash`, `bridgeTimeoutCctpReopened`) on `delivery_timed_out` inbound bridge reports without sending raw text, timestamps, hashes, messages, attestations, domains, fees, or identifiers.
+
 - [FIX][all] The EVM relay takes the Ethereum tip from recent blocks, leaves more room for a base fee rise, retries a deposit without a receipt after about 30 seconds, and simulates it first: a deposit that would revert is cancelled. The relay fee now pays for the gas that the deposit uses in a simulation, not for the higher gas estimate.
 - [FIX][extension] Attach closed-enum diagnostics (`offscreenGuardianSubstep`, `offscreenGuardianPass`, `offscreenGuardianErrorClass`, `offscreenGuardianSignReason`) on escaping offscreen `guardianPipeline` failures without sending raw error text, identifiers, hex, or amounts.
 
