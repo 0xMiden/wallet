@@ -927,7 +927,7 @@ export function authorizationRpcOf({
   nonce: number;
   r: Hex;
   s: Hex;
-  yParity?: number;
+  yParity?: number | undefined;
 }): Record<string, Hex> {
   if (yParity === undefined) throw new Error('The authorization has no yParity.');
   // The RPC reads the signature values as quantities. Remove leading zeros.

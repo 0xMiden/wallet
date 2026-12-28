@@ -133,17 +133,18 @@ describe('simulateRetries', () => {
 
   it('chunks calls sequentially at SIMULATE_BATCH_SIZE and isolates chunk failures', async () => {
     expect(SIMULATE_BATCH_SIZE).toBe(10);
-    const calls = Array.from({ length: 12 }, (_unused, index) => ({
+    const calls: RetryCall[] = Array.from({ length: 12 }, (_unused, index) => ({
       ...CALL,
-      to: `0x${(index + 1).toString(16).padStart(40, '0')}` as Hex
+      to: `0x${(index + 1).toString(16).padStart(40, '0')}`
     }));
     const batchSizes: number[] = [];
     const fetcher: Fetcher = async (_url, init) => {
-      const body = JSON.parse(String(init.body)) as { id: number }[];
-      batchSizes.push(body.length);
+      const parsed: unknown = JSON.parse(String(init.body));
+      if (!Array.isArray(parsed)) throw new Error('Expected a JSON-RPC batch');
+      batchSizes.push(parsed.length);
       if (batchSizes.length === 1) return new Response('down', { status: 503 });
       return Response.json(
-        body.map(({ id }) => ({
+        parsed.map((_item, id) => ({
           jsonrpc: '2.0',
           id,
           ...(id === 0 ? { result: '0x30d40' } : { error: { code: 3, message: 'execution reverted' } })
