@@ -23,6 +23,7 @@ import { isHotKeyFailure } from 'lib/secure-hot-key/failure';
 import { isReownIOSFailure } from 'lib/walletconnect/native-request-failure';
 
 import {
+  annotateBridgeTimeout,
   type BridgeReceiveFailure,
   bridgeReceiveIdentity,
   bridgeReceiveNativeFailure,
@@ -1463,6 +1464,9 @@ export function reportTransactionFailure(failure: TransactionFailure): void {
         bridgeOrphanCheck: bridgeSource.orphanCheck,
         bridgeSourceRoute: bridgeSource.sourceRoute
       });
+      if (bridgeSource.step === 'delivery_timed_out') {
+        annotateBridgeTimeout(report, bridgeSource.timeout);
+      }
     }
     const candidate =
       type === 'bridged-receive' && (platform === 'android' || platform === 'ios')

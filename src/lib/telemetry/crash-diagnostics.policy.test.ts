@@ -15,7 +15,18 @@ import {
   REOWN_BACKGROUND_ANSWERS
 } from 'lib/walletconnect/native-request-failure';
 
-import { BRIDGE_RECEIVE_REQUEST_CLIENTS } from './bridge-receive-failure';
+import {
+  BRIDGE_RECEIVE_REQUEST_CLIENTS,
+  BRIDGE_TIMEOUT_CCTP_FORWARDED,
+  BRIDGE_TIMEOUT_CCTP_FORWARD_STATES,
+  BRIDGE_TIMEOUT_CCTP_PROOFS,
+  BRIDGE_TIMEOUT_CCTP_REOPENED,
+  BRIDGE_TIMEOUT_CUTOFF_BASES,
+  BRIDGE_TIMEOUT_MINT_CLAIMS,
+  BRIDGE_TIMEOUT_PHASES,
+  BRIDGE_TIMEOUT_PRESENCE,
+  BRIDGE_TIMEOUT_YES_NO
+} from './bridge-receive-failure';
 import {
   BACKGROUND_AGES,
   COMPLETION_GUARDS,
@@ -253,7 +264,18 @@ const FIELDS: ReadonlyArray<readonly [string, readonly string[]]> = [
   ['; request age', REOWN_REQUEST_AGES],
   ['; publication observation', REOWN_PUBLICATIONS],
   ['; background observation', REOWN_BACKGROUND_ANSWERS],
-  ['wallet request client', BRIDGE_RECEIVE_REQUEST_CLIENTS]
+  ['wallet request client', BRIDGE_RECEIVE_REQUEST_CLIENTS],
+  ['the timeout phase', BRIDGE_TIMEOUT_PHASES],
+  ['the timeout cutoff basis', BRIDGE_TIMEOUT_CUTOFF_BASES],
+  ['the timeout mint-claim check', BRIDGE_TIMEOUT_MINT_CLAIMS],
+  ['the timeout source hash', BRIDGE_TIMEOUT_PRESENCE],
+  ['the timeout ownership', BRIDGE_TIMEOUT_YES_NO],
+  ['the timeout CCTP leg', BRIDGE_TIMEOUT_PRESENCE],
+  ['whether the burn requested forwarding', BRIDGE_TIMEOUT_CCTP_FORWARDED],
+  ['the timeout CCTP forward state', BRIDGE_TIMEOUT_CCTP_FORWARD_STATES],
+  ['the timeout CCTP proof presence', BRIDGE_TIMEOUT_CCTP_PROOFS],
+  ['the timeout CCTP execute hash', BRIDGE_TIMEOUT_PRESENCE],
+  ['the timeout CCTP reopen history', BRIDGE_TIMEOUT_CCTP_REOPENED]
 ];
 
 it.each(FIELDS)('the privacy policy lists exactly the values a crash report can carry after "%s"', (phrase, values) => {

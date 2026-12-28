@@ -89,6 +89,11 @@ export interface DepositAmountViewProps {
   received?: DepositAmountValue;
   /** `received` in USD. */
   receivedUsd?: number;
+  /**
+   * The lowest amount that arrives, in `receivedToken` units. When it is set, `received` is an estimate: the total
+   * reads "≈" and this amount has its own row.
+   */
+  receivedMinimum?: DepositAmountValue;
   /** The deposit would take the wallet over its cap: the cap notice shows with the cap in USD. */
   depositCapUsd?: number;
   /**
@@ -132,6 +137,7 @@ export const DepositAmountView: React.FC<DepositAmountViewProps> = ({
   relayFeeEstimate,
   received,
   receivedUsd,
+  receivedMinimum,
   depositCapUsd,
   depositCapUnpriced,
   field,
@@ -262,6 +268,15 @@ export const DepositAmountView: React.FC<DepositAmountViewProps> = ({
               <DepositFeeValue fee={relayFee} symbol={sourceToken.symbol} minusSign={bridgeFeeDeducted} />
             </DepositFactRow>
           )}
+          {receivedMinimum !== undefined && (
+            <DepositFactRow
+              label={t('oneClickMinimumReceived')}
+              token={{ faucetId: receivedToken.logoFaucetId }}
+              data-testid="deposit-receipt-received-minimum"
+            >
+              <DepositAmount value={receivedMinimum} symbol={receivedToken.symbol} rounding="down" />
+            </DepositFactRow>
+          )}
           <div className={cn(s.TOT, ext && s.TOT_EXT)} data-testid="deposit-receipt-total">
             <span className={s.TOT_LABEL}>{t('depositFlowYouReceive')}</span>
             <b className={s.TOT_VALUE}>
@@ -274,7 +289,12 @@ export const DepositAmountView: React.FC<DepositAmountViewProps> = ({
               >
                 <TokenLogo faucetId={receivedToken.logoFaucetId} size="sm" className="shrink-0" />
                 {received ? (
-                  <DepositAmount value={received} symbol={receivedToken.symbol} rounding="down" />
+                  <DepositAmount
+                    value={received}
+                    symbol={receivedToken.symbol}
+                    rounding="down"
+                    estimated={receivedMinimum !== undefined}
+                  />
                 ) : (
                   `${totalText} ${receivedToken.symbol}`
                 )}

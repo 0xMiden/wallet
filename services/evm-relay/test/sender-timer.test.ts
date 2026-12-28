@@ -88,6 +88,7 @@ async function signedAuthorization(nonce: number): Promise<RelayAuthorization> {
 class World {
   now = START;
   key: PrivateKeyAccount = KEY_A;
+  relayerError: Error | null = null;
   alarm: number | null = null;
   readonly schedules: number[] = [];
   readonly sent: Hex[] = [];
@@ -102,6 +103,9 @@ class World {
   signError: Error | null = null;
   scheduleError: Error | null = null;
   readonly simulated: { chainId: number; call: RetryCall }[] = [];
+  readonly simulateBatches: { chainId: number; calls: RetryCall[] }[] = [];
+  /** Optional override for the batched simulate call itself (for throw / length-mismatch tests). */
+  simulateBatchOverride: ((chainId: number, calls: readonly RetryCall[]) => Promise<RetrySimulation[]>) | null = null;
   /** The answer of the fake chain to a simulation. It can also change the world, as time does on a real chain. */
   simulate: (call: RetryCall) => RetrySimulation | Promise<RetrySimulation> = () => 'succeeds';
   /** The stored `raw_tx` of every row at the start of each broadcast. */
@@ -116,7 +120,10 @@ class World {
   constructor() {
     this.sender = new RelaySender({
       sql: this.db,
-      relayer: () => lower(this.key.address),
+      relayer: () => {
+        if (this.relayerError !== null) throw this.relayerError;
+        return lower(this.key.address);
+      },
       sign: async transaction => {
         this.signing += 1;
         this.maxSigning = Math.max(this.maxSigning, this.signing);
@@ -144,9 +151,15 @@ class World {
         if (this.feeError !== null) throw this.feeError;
         return this.quote;
       },
-      simulate: async (chainId, call) => {
-        this.simulated.push({ chainId, call });
-        return this.simulate(call);
+      simulate: async (chainId, calls) => {
+        this.simulateBatches.push({ chainId, calls: [...calls] });
+        if (this.simulateBatchOverride !== null) return this.simulateBatchOverride(chainId, calls);
+        const results: RetrySimulation[] = [];
+        for (const call of calls) {
+          this.simulated.push({ chainId, call });
+          results.push(await this.simulate(call));
+        }
+        return results;
       },
       alarmAt: async () => this.alarm,
       schedule: async atMs => {
@@ -580,21 +593,35 @@ describe('RelaySender retry simulation', () => {
     }
   );
 
-  it('cancels a row whose batch reverts now, before its deadline, and ends it as expired', async () => {
+  it('cancels a row after two consecutive reverting simulations before its deadline, and ends it as expired', async () => {
     const world = new World();
     const old = await world.submit();
-    // Its fees are not below the market: the batch would still revert when it is mined.
+    // First revert holds the stored bytes without cancelling or re-signing the batch.
     world.simulate = () => 'reverts';
     world.now = START + T;
     await world.fire();
-    const cancel = world.sentAt(1);
+    expect(world.sent).toEqual([world.sentAt(0), world.sentAt(0)]);
+    expect(world.rows()[0]).toMatchObject({
+      state: 'pending',
+      raw_tx: world.sentAt(0),
+      cancel_hashes: '[]',
+      attempts: 1,
+      revert_seen: 1
+    });
+    expect(console.warn).not.toHaveBeenCalled();
+
+    // Second consecutive revert cancels the nonce.
+    world.now += T;
+    await world.fire();
+    const cancel = world.sentAt(2);
     expect(isCancel(cancel)).toBe(true);
     expect(parseTransaction(cancel).nonce).toBe(5);
     expect(world.rows()[0]).toMatchObject({
       state: 'pending',
       raw_tx: cancel,
       sent_hashes: JSON.stringify([old, keccak256(cancel)]),
-      cancel_hashes: JSON.stringify([keccak256(cancel)])
+      cancel_hashes: JSON.stringify([keccak256(cancel)]),
+      revert_seen: 0
     });
     expect(jest.mocked(console.warn).mock.calls).toEqual([
       ['evm-relay: cancelled nonce 5 on chain 8453 because its batch reverts in simulation, attempt 1.']
@@ -605,14 +632,57 @@ describe('RelaySender retry simulation', () => {
     world.quote = SPIKE;
     world.now += T;
     await world.fire();
-    expect(world.simulated).toHaveLength(1);
-    expect(isCancel(world.sentAt(2))).toBe(true);
+    expect(world.simulated).toHaveLength(2);
+    expect(isCancel(world.sentAt(3))).toBe(true);
 
-    world.status.set(keccak256(world.sentAt(2)), 'success');
+    world.status.set(keccak256(world.sentAt(3)), 'success');
     world.now += T;
     await world.fire();
-    expect(world.sender.get(idOf('01'))).toMatchObject({ state: 'expired', txHash: keccak256(world.sentAt(2)) });
+    expect(world.sender.get(idOf('01'))).toMatchObject({ state: 'expired', txHash: keccak256(world.sentAt(3)) });
     expect(world.alarm).toBeNull();
+  });
+
+  it.each<[string, RetrySimulation]>([
+    ['succeeds', 'succeeds'],
+    ['returns unknown', 'unknown']
+  ])('clears revert_seen when the next tick %s instead of cancelling', async (_name, secondVerdict) => {
+    const world = new World();
+    await world.submit();
+    world.simulate = () => 'reverts';
+    world.now = START + T;
+    await world.fire();
+    expect(world.rows()[0]?.revert_seen).toBe(1);
+
+    world.simulate = () => secondVerdict;
+    world.now += T;
+    await world.fire();
+    expect(world.rows()[0]).toMatchObject({ cancel_hashes: '[]', revert_seen: 0 });
+
+    // A later revert starts confirmation over instead of cancelling on the first tick back.
+    world.simulate = () => 'reverts';
+    world.now += T;
+    await world.fire();
+    expect(world.rows()[0]).toMatchObject({ raw_tx: world.sentAt(0), cancel_hashes: '[]', revert_seen: 1 });
+  });
+
+  it('keeps revert_seen set when signing the cancel fails so the next reverting tick retries immediately', async () => {
+    const world = new World();
+    await world.submit();
+    world.simulate = () => 'reverts';
+    world.now = START + T;
+    await world.fire();
+    expect(world.rows()[0]?.revert_seen).toBe(1);
+
+    world.signError = new Error('signer down');
+    world.now += T;
+    await world.fire();
+    expect(world.rows()[0]).toMatchObject({ raw_tx: world.sentAt(0), cancel_hashes: '[]', revert_seen: 1 });
+
+    world.signError = null;
+    world.now += T;
+    await world.fire();
+    expect(isCancel(world.sentAt(world.sent.length - 1))).toBe(true);
+    expect(world.rows()[0]?.revert_seen).toBe(0);
   });
 
   it.each<[string, () => RetrySimulation]>([
@@ -646,14 +716,22 @@ describe('RelaySender retry simulation', () => {
     async (status, state) => {
       const world = new World();
       const old = await world.submit();
-      // The receipt read of this tick is over. The batch nonce is now used, so the batch reverts, and the node refuses
-      // the cancel because the relayer nonce is used.
+      // First revert sets revert_seen; the second tick confirms the revert right after the batch was mined, so the
+      // node refuses the cancel because the relayer nonce is used.
+      let simCount = 0;
       world.simulate = () => {
-        world.status.set(old, status);
-        world.sendOutcome = 'nonce_used';
+        simCount += 1;
+        if (simCount === 2) {
+          world.status.set(old, status);
+          world.sendOutcome = 'nonce_used';
+        }
         return 'reverts';
       };
       world.now = START + T;
+      await world.fire();
+      expect(world.rows()[0]?.revert_seen).toBe(1);
+
+      world.now += T;
       await world.fire();
       expect(world.sender.get(idOf('01'))?.state).toBe('pending');
       expect(world.rows()[0]?.nonce_used).toBe(1);
@@ -709,9 +787,17 @@ describe('RelaySender retry simulation', () => {
     world.now = START + T;
     await world.fire();
     const [first, second, third] = world.sent.slice(3).map(raw => parseTransaction(raw));
-    expect(first).toMatchObject({ nonce: 5, to: RELAYER_A, gas: CANCEL_GAS });
+    expect(first).toMatchObject({ nonce: 5, to: ADDRESS_A, maxFeePerGas: 2_100_000_000n });
     expect(second).toMatchObject({ nonce: 6, to: ADDRESS_B, maxFeePerGas: maxFeeOf(SPIKE) });
     expect(third).toMatchObject({ nonce: 7, to: ADDRESS_C, maxFeePerGas: 2_100_000_000n });
+    expect(world.rows()[0]?.revert_seen).toBe(1);
+    world.now += T;
+    await world.fire();
+    expect(parseTransaction(world.sentAt(6))).toMatchObject({
+      nonce: 5,
+      to: RELAYER_A,
+      gas: CANCEL_GAS
+    });
     expect(world.meta('next_nonce')).toBe('8');
   });
 
@@ -725,10 +811,45 @@ describe('RelaySender retry simulation', () => {
     };
     world.now = START + T;
     await world.fire();
-    expect(world.rows().map(row => [row.id, row.nonce, row.attempts])).toEqual([
-      [idOf('01'), 5, 2],
-      [idOf('02'), 6, 1]
+    expect(world.rows().map(row => [row.id, row.nonce, row.attempts, row.revert_seen])).toEqual([
+      [idOf('01'), 5, 1, 1],
+      [idOf('02'), 6, 1, 0]
     ]);
+  });
+
+  it('skips simulations when the fee read fails', async () => {
+    const world = new World();
+    await world.submit();
+    world.feeError = new Error('fees down');
+    world.now = START + T;
+    await world.fire();
+    expect(world.simulateBatches).toEqual([]);
+    expect(world.sent).toEqual([world.sentAt(0), world.sentAt(0)]);
+  });
+
+  it('batches all due retry rows into one simulate call and isolates decode errors', async () => {
+    const world = new World();
+    world.quote = SPIKE;
+    await world.submit();
+    await world.submit({ id: idOf('02'), evmAddress: ADDRESS_B });
+    await world.submit({ id: idOf('03'), evmAddress: ADDRESS_C });
+    world.db.run('UPDATE inflight SET raw_tx = ? WHERE id = ?', '0xdead', idOf('02'));
+    world.now = START + T;
+    await world.fire();
+    expect(world.simulateBatches).toHaveLength(1);
+    expect(world.simulateBatches[0]?.calls.map(call => call.to)).toEqual([ADDRESS_A, ADDRESS_C]);
+    expect(world.rows().map(row => row.attempts)).toEqual([2, 1, 2]);
+  });
+
+  it('falls back to unknown when simulate returns a mismatched length', async () => {
+    const world = new World();
+    world.quote = SPIKE;
+    await world.submit();
+    await world.submit({ id: idOf('02'), evmAddress: ADDRESS_B });
+    world.simulateBatchOverride = async () => ['reverts'];
+    world.now = START + T;
+    await world.fire();
+    expect(world.rows().map(row => row.attempts)).toEqual([1, 1]);
   });
 
   it('stops the escalation at the priority fee cap while the market is calm', async () => {
@@ -745,6 +866,72 @@ describe('RelaySender retry simulation', () => {
     expect(priority * 115n).toBeGreaterThan(cap * 100n);
     // 1.15^9 = 3.5 and 1.15^10 = 4.05: the original and nine replacements in three hours.
     expect(world.rows()[0]?.attempts).toBe(10);
+  });
+
+  it('re-reads the current relayer inside exclusive so a mid-tick key rotation does not sign for the old row', async () => {
+    const world = new World();
+    world.quote = SPIKE;
+    await world.submit();
+    world.simulate = () => {
+      world.key = KEY_B;
+      return 'succeeds';
+    };
+    world.now = START + T;
+    await world.fire();
+    expect(world.rows()[0]).toMatchObject({ relayer: RELAYER_A, attempts: 1, cancel_hashes: '[]' });
+    expect(world.sent).toEqual([world.sentAt(0), world.sentAt(0)]);
+  });
+
+  it('re-reads the current relayer inside exclusive when relayer() throws mid-tick', async () => {
+    const world = new World();
+    world.quote = SPIKE;
+    await world.submit();
+    world.simulate = () => {
+      world.relayerError = new Error('missing key');
+      return 'succeeds';
+    };
+    world.now = START + T;
+    await world.fire();
+    expect(world.rows()[0]).toMatchObject({ relayer: RELAYER_A, attempts: 1, cancel_hashes: '[]' });
+    expect(world.sent).toEqual([world.sentAt(0), world.sentAt(0)]);
+  });
+
+  it('escalates a zero-tip row up to MAX_PRIORITY_FEE_MULTIPLE wei when quote priorityFee is 0n', async () => {
+    const world = new World();
+    world.quote = { baseFee: 1_000n, priorityFee: 0n };
+    await world.submit({
+      maxFeePerGas: maxFeeOf(world.quote),
+      maxPriorityFeePerGas: 0n,
+      deadline: START / 1000 + 24 * 60 * 60
+    });
+    for (let step = 1; step <= 6; step += 1) {
+      world.now = START + step * ESCALATE_AFTER_MS;
+      await world.fire();
+    }
+    const tips = world.rows()[0];
+    expect(tips?.max_priority_fee).toBe(MAX_PRIORITY_FEE_MULTIPLE.toString());
+    expect(tips?.attempts).toBe(5);
+  });
+
+  it('escalates a zero-tip cancel up to MAX_PRIORITY_FEE_MULTIPLE wei when quote priorityFee is 0n', async () => {
+    const world = new World();
+    world.quote = { baseFee: 1_000n, priorityFee: 0n };
+    const deadline = START / 1000 + 60;
+    await world.submit({
+      maxFeePerGas: maxFeeOf(world.quote),
+      maxPriorityFeePerGas: 0n,
+      deadline
+    });
+    const cancelAt = deadline * 1000 + CANCEL_AFTER_DEADLINE_MS + 1;
+    world.now = cancelAt;
+    await world.fire();
+    expect(world.rows()[0]?.max_priority_fee).toBe('1');
+    for (let step = 1; step <= 5; step += 1) {
+      world.now = cancelAt + step * ESCALATE_AFTER_MS;
+      await world.fire();
+    }
+    expect(world.rows()[0]?.max_priority_fee).toBe(MAX_PRIORITY_FEE_MULTIPLE.toString());
+    expect(world.rows()[0]?.attempts).toBe(5);
   });
 
   // Ethereum, 2026-12-28: signed at 19:00:14 with a low fee. Gas went up, and the Circle fee quote inside the batch
@@ -791,6 +978,10 @@ describe('RelaySender retry simulation', () => {
       }
       world.feeError = null;
       world.now = START + 180_000;
+      await world.fire();
+      expect(world.rows()[0]?.revert_seen).toBe(1);
+      expect(world.sent.every(raw => raw === world.sentAt(0))).toBe(true);
+      world.now += T;
       await world.fire();
       const cancel = world.sentAt(world.sent.length - 1);
       expect(isCancel(cancel)).toBe(true);

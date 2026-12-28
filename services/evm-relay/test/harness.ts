@@ -376,7 +376,7 @@ export class TestSenders {
       receipts: async (_target, hashes) =>
         hashes.map(hash => fakeReceipt(this.receipts.get(hash), this.costs.get(hash))),
       fees: async () => ({ baseFee: 1_000_000_000n, priorityFee: 100_000_000n }),
-      simulate: async () => 'succeeds',
+      simulate: async (_target, calls) => calls.map(() => 'succeeds'),
       alarmAt: async () => this.alarms.get(chainId) ?? null,
       schedule: async atMs => {
         this.alarms.set(chainId, atMs);

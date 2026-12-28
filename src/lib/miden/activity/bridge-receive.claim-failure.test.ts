@@ -137,4 +137,20 @@ describe('the delivery timeout of an attested USDCx deposit', () => {
     expect((await Repo.transactions.get(id))?.error).toBe(BRIDGE_DELIVERY_TIMED_OUT);
     warn.mockRestore();
   });
+
+  it('aborts the timeout if the row updates concurrently during the mint-claim read', async () => {
+    const { id, attestedAt } = await addStaleReadyDeposit();
+    const freshReadyAt = Math.floor(Date.now() / 1000);
+    mockGetNativeAssetId.mockImplementationOnce(async () => {
+      await Repo.transactions.update(id, { 'extraInputs.readyAt': freshReadyAt });
+      return '0x4cbdcaffe75f0a317482224dae6436';
+    });
+
+    await reconcileBridgedReceives();
+
+    const row = await Repo.transactions.get(id);
+    expect(row?.extraInputs).toMatchObject({ phase: 'ready', readyAt: freshReadyAt });
+    expect(row?.error).not.toBe(BRIDGE_DELIVERY_TIMED_OUT);
+    expect(attestedAt).toBeLessThan(freshReadyAt);
+  });
 });

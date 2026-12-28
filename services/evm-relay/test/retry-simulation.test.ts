@@ -6,7 +6,7 @@ import type { Hex } from 'viem';
 
 import { CALIBUR_ADDRESS, TEST_EXECUTOR, TEST_RPC_URL } from './harness';
 import type { Fetcher } from '../src/chain';
-import { simulateRetry, type RetryCall } from '../src/retry-simulation';
+import { SIMULATE_BATCH_SIZE, simulateRetries, simulateRetry, type RetryCall } from '../src/retry-simulation';
 import type { Env } from '../src/types';
 
 const ENV: Env = Object.assign({ GAS_MODE: 'sponsor' }, { RPC_URL_1: TEST_RPC_URL });
@@ -38,6 +38,14 @@ afterEach(() => {
 });
 
 describe('simulateRetry', () => {
+  it('simulates a gas bridge with the value that it sends', async () => {
+    const node = nodeOf([{ jsonrpc: '2.0', id: 0, result: '0x5208' }]);
+    await simulateRetry(ENV, 1, { ...CALL, data: '0x', value: 1_000_000_000_000_000n }, node.fetcher);
+    expect(node.requests[0]?.body).toMatchObject([
+      { params: [{ ...SENT_CALL, data: '0x', value: '0x38d7ea4c68000' }, 'latest'] }
+    ]);
+  });
+
   it('estimates the call on the latest state with its own gas limit and no fee fields', async () => {
     const node = nodeOf([{ jsonrpc: '2.0', id: 0, result: '0x30d40' }]);
     await expect(simulateRetry(ENV, 1, CALL, node.fetcher)).resolves.toBe('succeeds');
@@ -91,6 +99,8 @@ describe('simulateRetry', () => {
     ['an unknown method', errorBody(-32601, 'the method does not exist')],
     ['an error with no code', [{ jsonrpc: '2.0', id: 0, error: { message: 'execution reverted' } }]],
     ['a result that is not hex', [{ jsonrpc: '2.0', id: 0, result: null }]],
+    ['an empty hex result', [{ jsonrpc: '2.0', id: 0, result: '0x' }]],
+    ['a mismatched batch id', [{ jsonrpc: '2.0', id: 1, result: '0x30d40' }]],
     ['an empty batch', []],
     ['one error for the batch', { jsonrpc: '2.0', id: null, error: { code: 3, message: 'execution reverted' } }]
   ])('answers unknown for %s', async (_name, body) => {
@@ -109,5 +119,49 @@ describe('simulateRetry', () => {
     expect(unused.requests).toEqual([]);
     expect(warn).not.toHaveBeenCalled();
     expect(error).not.toHaveBeenCalled();
+  });
+
+  it.each([429, 503])('cancels response.body on HTTP %i and answers unknown', async status => {
+    const cancel = jest.fn(async () => undefined);
+    const fetcher: Fetcher = async () => {
+      const response = new Response(JSON.stringify(errorBody(3, 'execution reverted')), { status });
+      Object.defineProperty(response, 'body', { value: { cancel } });
+      return response;
+    };
+    await expect(simulateRetry(ENV, 1, CALL, fetcher)).resolves.toBe('unknown');
+    expect(cancel).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('simulateRetries', () => {
+  it('returns an empty array without calling fetch when given no calls', async () => {
+    const node = nodeOf([]);
+    await expect(simulateRetries(ENV, 1, [], node.fetcher)).resolves.toEqual([]);
+    expect(node.requests).toEqual([]);
+  });
+
+  it('chunks calls sequentially at SIMULATE_BATCH_SIZE and isolates chunk failures', async () => {
+    expect(SIMULATE_BATCH_SIZE).toBe(10);
+    const calls: RetryCall[] = Array.from({ length: 12 }, (_unused, index) => ({
+      ...CALL,
+      to: `0x${(index + 1).toString(16).padStart(40, '0')}`
+    }));
+    const batchSizes: number[] = [];
+    const fetcher: Fetcher = async (_url, init) => {
+      const parsed: unknown = JSON.parse(String(init.body));
+      if (!Array.isArray(parsed)) throw new Error('Expected a JSON-RPC batch');
+      batchSizes.push(parsed.length);
+      if (batchSizes.length === 1) return new Response('down', { status: 503 });
+      return Response.json(
+        parsed.map((_item, id) => ({
+          jsonrpc: '2.0',
+          id,
+          ...(id === 0 ? { result: '0x30d40' } : { error: { code: 3, message: 'execution reverted' } })
+        }))
+      );
+    };
+    const results = await simulateRetries(ENV, 1, calls, fetcher);
+    expect(batchSizes).toEqual([10, 2]);
+    expect(results).toEqual([...Array(10).fill('unknown'), 'succeeds', 'reverts']);
   });
 });

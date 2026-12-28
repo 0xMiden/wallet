@@ -4,6 +4,7 @@ import { STRUCTURAL_GUARDIAN_TYPES } from 'lib/miden/db/types';
 import { MidenMessageType } from 'lib/miden/types';
 import { WalletMessageType } from 'lib/shared/types';
 
+import { annotateBridgeTimeout } from './bridge-receive-failure';
 import {
   COMPLETION_GUARDS,
   COMPLETION_STEPS,
@@ -1453,6 +1454,41 @@ it('keeps offscreen guardian diagnostics root-only, clears on proposalStep, and 
   annotateOffscreenGuardian(completed, diag);
   annotateCrash(completed, { completionStep: 'result_read' });
   expect(snapshotCrashDiagnostics(completed)).not.toHaveProperty('offscreenGuardianSubstep');
+
+  const forged = new Error('forged');
+  annotateCrash(forged, diag);
+  expect(snapshotCrashDiagnostics(forged)).toEqual({});
+});
+
+it('keeps bridge delivery timeout diagnostics root-only, clears invalid updates, and ignores forged annotateCrash fields', () => {
+  const diag = {
+    bridgeTimeoutPhase: 'delivering',
+    bridgeTimeoutCutoffBasis: 'initiated_at',
+    bridgeTimeoutMintClaim: 'not_checked',
+    bridgeTimeoutSourceHash: 'present',
+    bridgeTimeoutOwned: 'no',
+    bridgeTimeoutCctpLeg: 'present',
+    bridgeTimeoutCctpForwarded: 'yes',
+    bridgeTimeoutCctpForwardState: 'pending',
+    bridgeTimeoutCctpProof: 'none',
+    bridgeTimeoutCctpExecuteHash: 'absent',
+    bridgeTimeoutCctpReopened: 'none'
+  } as const;
+  const root = new Error('timeout');
+  annotateBridgeTimeout(root, diag);
+  expect(snapshotCrashDiagnostics(root)).toEqual(diag);
+  expect(snapshotCrashDiagnostics(new Error('wrapper', { cause: root }))).toEqual({});
+
+  annotateBridgeTimeout(root, { bridgeTimeoutPhase: 'invalid' });
+  expect(snapshotCrashDiagnostics(root)).toEqual({});
+
+  annotateBridgeTimeout(root, diag);
+  annotateBridgeTimeout(root, { bridgeTimeoutCctpForwarded: 'yes' });
+  expect(snapshotCrashDiagnostics(root)).toEqual({});
+
+  annotateBridgeTimeout(root, diag);
+  annotateBridgeTimeout(root, undefined);
+  expect(snapshotCrashDiagnostics(root)).toEqual({});
 
   const forged = new Error('forged');
   annotateCrash(forged, diag);

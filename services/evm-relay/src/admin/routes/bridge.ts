@@ -18,7 +18,14 @@
 import { encodeAbiParameters, keccak256, numberToHex, parseAbiParameters } from 'viem';
 
 import { tokenAmountText } from '../../audit';
-import { FEE_HISTORY, maxFeeOf, PRIORITY_FEE, RpcUnavailableError, type RpcCall, type RpcOutcome } from '../../chain';
+import {
+  feeHistoryCall,
+  maxFeeOf,
+  PRIORITY_FEE,
+  RpcUnavailableError,
+  type RpcCall,
+  type RpcOutcome
+} from '../../chain';
 import { USD_SYMBOL, type ChainConfig, type PriceSymbol } from '../../config';
 import { ApiError, invalidRequest, unsupportedChain } from '../../errors';
 import type { Decimal } from '../../fee';
@@ -224,7 +231,7 @@ function sourceCalls(relayer: Hex): RpcCall[] {
   return [
     { method: 'eth_getTransactionCount', params: [relayer, 'pending'] },
     { method: 'eth_getBalance', params: [relayer, 'latest'] },
-    FEE_HISTORY,
+    feeHistoryCall(BRIDGE_SOURCE_CHAIN_ID),
     PRIORITY_FEE
   ];
 }

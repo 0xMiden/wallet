@@ -74,8 +74,8 @@ export interface SenderDeps {
   receipts(chainId: number, hashes: readonly Hex[]): Promise<(MinedReceipt | null)[]>;
   /** The fees that the node suggests now. */
   fees(chainId: number): Promise<FeeQuote>;
-  /** Simulate the transaction of a late row on the latest state of the chain. */
-  simulate(chainId: number, call: RetryCall): Promise<RetrySimulation>;
+  /** Simulate the transactions of late rows on the latest state of the chain, in call order. */
+  simulate(chainId: number, calls: readonly RetryCall[]): Promise<RetrySimulation[]>;
   /** The time of the armed alarm, or null when none is armed. */
   alarmAt(): Promise<number | null>;
   /** Arm the alarm at this time, in place of an armed one. */
@@ -88,8 +88,8 @@ export interface SenderDeps {
  * key of the address itself clears or replaces its EIP-7702 delegation after the route read the chain and before
  * inclusion, the type-2 call runs no Calibur code and, in deduct mode, no fee call. Only that key can do this.
  * `expired`: the batch was not executed and never will be. A cancel transaction took its relayer nonce, and `txHash` is
- * that cancel transaction. The Sender cancels after the batch deadline, or before it when the batch of a late row
- * reverts in simulation.
+ * that cancel transaction. The Sender cancels after the batch deadline, or before it after two consecutive reverting
+ * simulations of a late row.
  */
 export type RelayJobState = 'pending' | 'succeeded' | 'reverted' | 'expired';
 
@@ -369,6 +369,7 @@ const SCHEMA = [
     state TEXT NOT NULL CHECK (state IN ('pending', 'succeeded', 'reverted', 'expired')),
     attempts INTEGER NOT NULL,
     nonce_used INTEGER NOT NULL DEFAULT 0,
+    revert_seen INTEGER NOT NULL DEFAULT 0,
     created_at INTEGER NOT NULL,
     signed_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL,
@@ -479,6 +480,7 @@ interface PendingRow {
   deadline: number;
   attempts: number;
   nonceUsed: boolean;
+  revertSeen: boolean;
   signedAt: number;
   /** Every hash broadcast for the row, the current one last. */
   hashes: Hex[];
@@ -767,6 +769,7 @@ function pendingRowOf(row: Record<string, unknown>): PendingRow {
     deadline: integerOf(row.deadline),
     attempts: integerOf(row.attempts),
     nonceUsed: integerOf(row.nonce_used) !== 0,
+    revertSeen: integerOf(row.revert_seen) !== 0,
     signedAt: integerOf(row.signed_at),
     hashes: hashesOf(row.sent_hashes),
     cancelHashes: hashesOf(row.cancel_hashes),
@@ -846,7 +849,8 @@ function replacementFees(row: PendingRow, quote: FeeQuote): Fees {
 function needsHigherFees(row: PendingRow, quote: FeeQuote, now: number): boolean {
   if (row.maxPriorityFee < quote.priorityFee || row.maxFee < quote.baseFee + quote.priorityFee) return true;
   if (now - row.signedAt < ESCALATE_AFTER_MS) return false;
-  return bumped(row.maxPriorityFee) <= MAX_PRIORITY_FEE_MULTIPLE * quote.priorityFee;
+  const capBase = quote.priorityFee > 0n ? quote.priorityFee : 1n;
+  return bumped(row.maxPriorityFee) <= MAX_PRIORITY_FEE_MULTIPLE * capBase;
 }
 
 /** The cancel transaction of a row: 0 from the relayer to itself, with no data, at the row's nonce. */
@@ -903,6 +907,10 @@ export class RelaySender {
 
   constructor(private readonly deps: SenderDeps) {
     for (const statement of SCHEMA) deps.sql.run(statement);
+    const columns = deps.sql.run('PRAGMA table_info(inflight)');
+    if (!columns.some(column => column.name === 'revert_seen')) {
+      deps.sql.run('ALTER TABLE inflight ADD COLUMN revert_seen INTEGER NOT NULL DEFAULT 0');
+    }
   }
 
   /** The stored relay, or null. */
@@ -1227,11 +1235,10 @@ export class RelaySender {
     );
     const relayer = this.currentRelayer();
     const due = rows.filter(row => minedOf(row, mined) === null && this.actionOf(row, relayer) !== 'resend');
-    const [quote, simulations] = await Promise.all([
-      due.length > 0 ? this.quote(chainId) : null,
-      this.simulateRetries(chainId, due, relayer)
-    ]);
-    const outgoing = await this.exclusive(() => this.apply(chainId, mined, quote, simulations, relayer));
+    const quote = due.length > 0 ? await this.quote(chainId) : null;
+    const simulations =
+      quote === null ? new Map<Hex, RetrySimulation>() : await this.simulateRetries(chainId, due, relayer);
+    const outgoing = await this.exclusive(() => this.apply(chainId, mined, quote, simulations));
     for (const { id, raw } of outgoing) await this.send(chainId, id, raw);
   }
 
@@ -1253,21 +1260,27 @@ export class RelaySender {
     due: readonly PendingRow[],
     relayer: Hex | null
   ): Promise<ReadonlyMap<Hex, RetrySimulation>> {
-    const retries = due.filter(row => this.actionOf(row, relayer) === 'retry');
-    return new Map(
-      await Promise.all(
-        retries.map(async (row): Promise<[Hex, RetrySimulation]> => [row.id, await this.simulate(chainId, row)])
-      )
-    );
-  }
-
-  /** The simulation of the row's transaction. Bytes that do not decode and a failed read are `unknown`. */
-  private async simulate(chainId: number, row: PendingRow): Promise<RetrySimulation> {
-    try {
-      return await this.deps.simulate(chainId, { from: row.relayer, ...callOf(row) });
-    } catch {
-      return 'unknown';
+    const valid: { id: Hex; call: RetryCall }[] = [];
+    for (const row of due) {
+      if (this.actionOf(row, relayer) !== 'retry') continue;
+      try {
+        valid.push({ id: row.id, call: { from: row.relayer, ...callOf(row) } });
+      } catch {
+        // Unparseable stored bytes stay `unknown` without aborting the batch.
+      }
     }
+    if (valid.length === 0) return new Map();
+    let verdicts: RetrySimulation[];
+    try {
+      verdicts = await this.deps.simulate(
+        chainId,
+        valid.map(({ call }) => call)
+      );
+    } catch {
+      return new Map();
+    }
+    if (verdicts.length !== valid.length) return new Map();
+    return new Map(valid.map(({ id }, index) => [id, verdicts[index] ?? 'unknown']));
   }
 
   /** The node's fees, or null when the read fails: the rows are then sent again with their old fees. */
@@ -1287,10 +1300,11 @@ export class RelaySender {
     chainId: number,
     mined: ReadonlyMap<Hex, MinedReceipt>,
     quote: FeeQuote | null,
-    simulations: ReadonlyMap<Hex, RetrySimulation>,
-    relayer: Hex | null
+    simulations: ReadonlyMap<Hex, RetrySimulation>
   ): Promise<Outgoing[]> {
     const outgoing: Outgoing[] = [];
+    // Re-read the relayer inside `exclusive` in case the key changed while awaiting fees or simulations.
+    const relayer = this.currentRelayer();
     // Read the rows again: a submit can have stored one since the receipt read. It has no receipt in `mined`.
     for (const row of this.pendingRows()) {
       if (this.settle(row, mined)) continue;
@@ -1332,20 +1346,38 @@ export class RelaySender {
   }
 
   /**
-   * The bytes to send for a late row, by the simulation of its batch. A batch that reverts now is never signed again:
-   * a cancel takes its nonce, so the relayer pays 21000 gas and not the gas of a reverted batch. The original can be
-   * mined before the cancel, or before the simulation, which then reverts because the batch nonce is used. The nonce
-   * then refuses the cancel, and a later tick reads the receipt of the original.
+   * The bytes to send for a late row, by the simulation of its batch. A batch that reverts twice in a row is never
+   * signed again: a cancel takes its nonce, so the relayer pays 21000 gas and not the gas of a reverted batch. The
+   * first revert sets `revert_seen` and keeps the stored bytes without cancelling or replacing, so one lagging RPC
+   * replica cannot kill a valid deposit. The original can be mined before the cancel, or before the simulation, which
+   * then reverts because the batch nonce is used. The nonce then refuses the cancel, and a later tick reads the receipt
+   * of the original.
    */
   private async retry(chainId: number, row: PendingRow, quote: FeeQuote, simulation: RetrySimulation): Promise<Hex> {
     switch (simulation) {
       case 'succeeds':
+        if (row.revertSeen) this.setRevertSeen(row.id, false);
         return needsHigherFees(row, quote, this.deps.now()) ? this.replace(chainId, row, quote) : row.raw;
       case 'reverts':
+        if (!row.revertSeen) {
+          this.setRevertSeen(row.id, true);
+          return row.raw;
+        }
         return this.cancel(chainId, row, quote);
       case 'unknown':
+        if (row.revertSeen) this.setRevertSeen(row.id, false);
         return row.raw;
     }
+  }
+
+  /** Record whether the previous retry simulation reverted. */
+  private setRevertSeen(id: Hex, seen: boolean): void {
+    this.deps.sql.run(
+      "UPDATE inflight SET revert_seen = ?, updated_at = ? WHERE id = ? AND state = 'pending'",
+      seen ? 1 : 0,
+      this.deps.now(),
+      id
+    );
   }
 
   /**
@@ -1471,7 +1503,8 @@ export class RelaySender {
       const now = this.deps.now();
       this.deps.sql.run(
         `UPDATE inflight SET tx_hash = ?, sent_hashes = ?, cancel_hashes = ?, raw_tx = ?, max_fee = ?,
-          max_priority_fee = ?, attempts = ?, signed_at = ?, updated_at = ? WHERE id = ? AND state = 'pending'`,
+          max_priority_fee = ?, attempts = ?, revert_seen = 0, signed_at = ?, updated_at = ?
+          WHERE id = ? AND state = 'pending'`,
         txHash,
         JSON.stringify([...row.hashes, txHash]),
         JSON.stringify(cancels),
@@ -1507,7 +1540,7 @@ export class RelaySender {
       const now = this.deps.now();
       this.deps.sql.run(
         `UPDATE inflight SET tx_hash = ?, sent_hashes = ?, raw_tx = ?, max_fee = ?, max_priority_fee = ?, attempts = ?,
-          signed_at = ?, updated_at = ? WHERE id = ? AND state = 'pending'`,
+          revert_seen = 0, signed_at = ?, updated_at = ? WHERE id = ? AND state = 'pending'`,
         txHash,
         JSON.stringify([...row.hashes, txHash]),
         raw,

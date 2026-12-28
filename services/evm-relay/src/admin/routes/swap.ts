@@ -21,7 +21,14 @@ import {
 } from 'viem';
 
 import { symbolText, tokenAmountText } from '../../audit';
-import { FEE_HISTORY, maxFeeOf, PRIORITY_FEE, RpcUnavailableError, type RpcCall, type RpcOutcome } from '../../chain';
+import {
+  feeHistoryCall,
+  maxFeeOf,
+  PRIORITY_FEE,
+  RpcUnavailableError,
+  type RpcCall,
+  type RpcOutcome
+} from '../../chain';
 import { USD_SYMBOL, type ChainConfig, type PriceSymbol } from '../../config';
 import { ApiError, invalidRequest } from '../../errors';
 import { MAX_TOKEN_DECIMALS, NATIVE_DECIMALS, type Decimal } from '../../fee';
@@ -261,7 +268,7 @@ async function readRebalance(
     ),
     { method: 'eth_getTransactionCount', params: [relayer, 'pending'] },
     { method: 'eth_getBalance', params: [relayer, 'latest'] },
-    FEE_HISTORY,
+    feeHistoryCall(chain.chainId),
     PRIORITY_FEE,
     ...FEE_TIERS.map(fee => ethCall(deployment.quoter, quoteCalldata(deployment, token, amountIn, fee)))
   ];

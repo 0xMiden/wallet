@@ -225,7 +225,8 @@ const NO_FLOOR: PriorityFeeRule = { floor: 0n, rewardCap: null };
 /**
  * The user pays the tip in the quoted fee, so each value is as small as the blocks of the chain accept (README, Gas
  * price). Ethereum does not use the suggestion of the node: it was 65 wei while full blocks took 0.1 gwei and more.
- * A chain that is not in the map has no floor: Arbitrum, Robinhood and Arc take transactions with no tip.
+ * Unmapped chains, including Arbitrum, Robinhood, Arc, Optimism (10) and testnets (84532, 11155111), default to
+ * `NO_FLOOR`.
  */
 const PRIORITY_FEE_RULES: ReadonlyMap<number, PriorityFeeRule> = new Map([
   [1, { floor: 10_000_000n, rewardCap: 500_000_000n }],
@@ -297,9 +298,13 @@ export type RpcOutcome = { result: unknown } | { error: { code: number; message:
 const IMPLEMENTATION_CACHE = new Map<string, CachedCode>();
 const DECIMALS_CACHE = new Map<string, number>();
 const SIMULATION_PAUSES = new Map<number, number>();
-const defaultFetcher: Fetcher = (url, init) => fetch(url, init);
-/** The base fees of the last 5 blocks and of the next one, and the 10th percentile tip of each of the 5 blocks. */
-export const FEE_HISTORY: RpcCall = { method: 'eth_feeHistory', params: ['0x5', 'latest', [10]] };
+export const defaultFetcher: Fetcher = (url, init) => fetch(url, init);
+/** The base fees of the next block, plus the 10th percentile tip of the last 5 blocks on chains with a reward cap. */
+export function feeHistoryCall(chainId: number): RpcCall {
+  return priorityFeeRuleOf(chainId).rewardCap !== null
+    ? { method: 'eth_feeHistory', params: ['0x5', 'latest', [10]] }
+    : { method: 'eth_feeHistory', params: ['0x1', 'latest', []] };
+}
 export const PRIORITY_FEE: RpcCall = { method: 'eth_maxPriorityFeePerGas', params: [] };
 
 function unavailable(): RpcUnavailableError {
@@ -323,7 +328,10 @@ async function sendBatch(fetcher: Fetcher, url: string, calls: RpcCall[], signal
       body: JSON.stringify(calls.map((call, id) => ({ jsonrpc: '2.0', id, ...call }))),
       signal
     });
-    if (!response.ok) throw new RpcUnavailableError(`RPC HTTP ${response.status}`);
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => undefined);
+      throw new RpcUnavailableError(`RPC HTTP ${response.status}`);
+    }
     payload = await response.json();
   } catch (error) {
     if (error instanceof RpcUnavailableError) throw error;
@@ -539,7 +547,7 @@ export function createRpcReader(env: Env, options: ReaderOptions = {}): ChainRea
     const fundsCalls: RpcCall[] =
       relayer === undefined
         ? []
-        : [{ method: 'eth_getBalance', params: [relayer, 'latest'] }, FEE_HISTORY, PRIORITY_FEE];
+        : [{ method: 'eth_getBalance', params: [relayer, 'latest'] }, feeHistoryCall(chain.chainId), PRIORITY_FEE];
     const first = await sendBatch(
       fetcher,
       url,
@@ -616,7 +624,7 @@ export function createRpcReader(env: Env, options: ReaderOptions = {}): ChainRea
         { method: 'eth_getTransactionCount', params: [evmAddress, 'pending'] },
         { method: 'eth_getTransactionCount', params: [relayer, 'pending'] },
         { method: 'eth_getBalance', params: [relayer, 'latest'] },
-        FEE_HISTORY,
+        feeHistoryCall(chain.chainId),
         PRIORITY_FEE,
         { method: 'eth_estimateGas', params: [estimateOf(call)] },
         getSeqCall(evmAddress, delegation, call.nonceKey),
@@ -658,6 +666,12 @@ export function createRpcReader(env: Env, options: ReaderOptions = {}): ChainRea
     console.warn(`evm-relay: no gas simulation on chain ${chainId} (${reason}): the fees use the gas estimate.`);
   }
 
+  /** Ignore errors on unused fallback `eth_maxPriorityFeePerGas` (index 2) when reward history already supplied tips. */
+  function hasQuoteNodeError(chainId: number, answers: RpcOutcome[]): boolean {
+    const hasHistoryTip = priorityFeeRuleOf(chainId).rewardCap !== null && recentTip(answers[1]) !== null;
+    return answers.some((outcome, index) => isNodeError(outcome) && !(hasHistoryTip && index === 2));
+  }
+
   /**
    * Send the reads of a quote with its gas simulations at the end of the same JSON-RPC batch. A node can refuse or
    * delay the whole batch because of the simulations, or answer each read with an error (a limit on the batch). The
@@ -673,7 +687,7 @@ export function createRpcReader(env: Env, options: ReaderOptions = {}): ChainRea
       const signal = AbortSignal.timeout(SIMULATION_TIMEOUT_MS);
       const outcomes = await sendBatch(fetcher, url, [...reads, ...simulations], signal);
       const answers = outcomes.slice(0, reads.length);
-      if (answers.some(isNodeError)) throw unavailable();
+      if (hasQuoteNodeError(chainId, answers)) throw unavailable();
       if (isSimulationUnsupported(outcomes[reads.length])) pauseSimulations(chainId, 'method not supported');
       return { reads: answers, simulations: outcomes.slice(reads.length) };
     } catch (error) {
@@ -681,7 +695,7 @@ export function createRpcReader(env: Env, options: ReaderOptions = {}): ChainRea
       const signal = AbortSignal.timeout(RPC_TIMEOUT_MS - SIMULATION_TIMEOUT_MS);
       const answers = await sendBatch(fetcher, url, reads, signal);
       // When the reads fail again, the simulations are not the cause.
-      if (!answers.some(isNodeError)) pauseSimulations(chainId, 'batch refused');
+      if (!hasQuoteNodeError(chainId, answers)) pauseSimulations(chainId, 'batch refused');
       return { reads: answers, simulations: [] };
     }
   }
@@ -721,7 +735,7 @@ export function createRpcReader(env: Env, options: ReaderOptions = {}): ChainRea
       url,
       [
         getCode(evmAddress),
-        FEE_HISTORY,
+        feeHistoryCall(chain.chainId),
         PRIORITY_FEE,
         selfEstimate(batchAccount, call.data, delegationCode, feeBalance),
         selfEstimate(calibration.address, calibration.selfData, delegationCode),
@@ -916,22 +930,39 @@ function calibrationEstimateOf(outcome: RpcOutcome | undefined): bigint {
   return estimate;
 }
 
+/** Format an EIP-7702 authorization for JSON-RPC `authorizationList` with signature values as hex quantities. */
+export function authorizationRpcOf({
+  address,
+  chainId,
+  nonce,
+  r,
+  s,
+  yParity
+}: {
+  address: Hex;
+  chainId: number;
+  nonce: number;
+  r: Hex;
+  s: Hex;
+  yParity?: number | undefined;
+}): Record<string, Hex> {
+  if (yParity === undefined) throw new Error('The authorization has no yParity.');
+  // The RPC reads the signature values as quantities. Remove leading zeros.
+  return {
+    address,
+    chainId: numberToHex(chainId),
+    nonce: numberToHex(nonce),
+    r: numberToHex(hexToBigInt(r)),
+    s: numberToHex(hexToBigInt(s)),
+    yParity: numberToHex(yParity)
+  };
+}
+
 /** The `eth_estimateGas` transaction of a relay call. */
 function estimateOf({ evmAddress, relayer, data, authorization }: RelayCall): Record<string, unknown> {
   const transaction: Record<string, unknown> = { from: relayer, to: evmAddress, data, value: '0x0' };
   if (authorization !== null) {
-    const { address, chainId, nonce, r, s, yParity } = authorization;
-    // The RPC reads the signature values as quantities. Remove leading zeros.
-    transaction.authorizationList = [
-      {
-        address,
-        chainId: numberToHex(chainId),
-        nonce: numberToHex(nonce),
-        r: numberToHex(hexToBigInt(r)),
-        s: numberToHex(hexToBigInt(s)),
-        yParity: numberToHex(yParity)
-      }
-    ];
+    transaction.authorizationList = [authorizationRpcOf(authorization)];
   }
   return transaction;
 }
@@ -953,7 +984,7 @@ function recentTip(history: RpcOutcome | undefined): bigint | null {
   if (!Array.isArray(reward)) return null;
   const tips = reward.flatMap((block: unknown) => {
     const tip: unknown = Array.isArray(block) ? block[0] : null;
-    return isHex(tip) ? [decoded(() => hexToBigInt(tip))] : [];
+    return isHex(tip) && tip.length > 2 ? [decoded(() => hexToBigInt(tip))] : [];
   });
   return tips.length === 0 ? null : tips.reduce((highest, tip) => (tip > highest ? tip : highest));
 }
@@ -968,8 +999,8 @@ export function priorityFeeOf(
   suggestion: RpcOutcome | undefined
 ): bigint {
   const { floor, rewardCap } = priorityFeeRuleOf(chainId);
-  const suggested = decoded(() => hexToBigInt(hexOf(suggestion)));
-  const tip = rewardCap === null ? suggested : (recentTip(history) ?? suggested);
+  const fromHistory = rewardCap === null ? null : recentTip(history);
+  const tip = fromHistory ?? decoded(() => hexToBigInt(hexOf(suggestion)));
   const capped = rewardCap !== null && tip > rewardCap ? rewardCap : tip;
   return capped > floor ? capped : floor;
 }
@@ -991,13 +1022,13 @@ function isNodeError(outcome: RpcOutcome): boolean {
 }
 
 /** The gas estimate, or null when the call reverts. Any other error is an RPC failure. */
-function gasEstimateOf(outcome: RpcOutcome | undefined): bigint | null {
+export function gasEstimateOf(outcome: RpcOutcome | undefined): bigint | null {
   if (outcome !== undefined && 'error' in outcome && isRevert(outcome.error)) return null;
   return decoded(() => hexToBigInt(hexOf(outcome)));
 }
 
 /** Send the calls of the Sender as one JSON-RPC batch to the chain's RPC URL. */
-function senderBatch(env: Env, chainId: number, calls: RpcCall[], fetcher: Fetcher): Promise<RpcOutcome[]> {
+export function senderBatch(env: Env, chainId: number, calls: RpcCall[], fetcher: Fetcher): Promise<RpcOutcome[]> {
   const url = rpcUrlOf(env, chainId);
   if (url === null) throw unavailable();
   return sendBatch(fetcher, url, calls, AbortSignal.timeout(RPC_TIMEOUT_MS));
@@ -1103,6 +1134,6 @@ export async function readReceipts(
 
 /** The base fee of the next block and the priority fee, in one JSON-RPC batch. */
 export async function readFees(env: Env, chainId: number, fetcher: Fetcher = defaultFetcher): Promise<FeeQuote> {
-  const [history, priority] = await senderBatch(env, chainId, [FEE_HISTORY, PRIORITY_FEE], fetcher);
+  const [history, priority] = await senderBatch(env, chainId, [feeHistoryCall(chainId), PRIORITY_FEE], fetcher);
   return { baseFee: nextBaseFee(history), priorityFee: priorityFeeOf(chainId, history, priority) };
 }

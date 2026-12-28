@@ -5,7 +5,7 @@
 import { decodeFunctionResult, encodeFunctionData, erc20Abi, hexToBigInt, isHex } from 'viem';
 
 import {
-  FEE_HISTORY,
+  feeHistoryCall,
   PRIORITY_FEE,
   priorityFeeOf,
   RpcUnavailableError,
@@ -224,7 +224,11 @@ export async function readChainFunds(
   relayer: Hex,
   cache: TokenFactsCache
 ): Promise<ChainFunds> {
-  const calls: RpcCall[] = [{ method: 'eth_getBalance', params: [relayer, 'latest'] }, FEE_HISTORY, PRIORITY_FEE];
+  const calls: RpcCall[] = [
+    { method: 'eth_getBalance', params: [relayer, 'latest'] },
+    feeHistoryCall(chain.chainId),
+    PRIORITY_FEE
+  ];
   const slotOf = (call: RpcCall): number => calls.push(call) - 1;
   const balanceData = encodeFunctionData({ abi: erc20Abi, functionName: 'balanceOf', args: [relayer] });
   const symbolData = encodeFunctionData({ abi: erc20Abi, functionName: 'symbol' });

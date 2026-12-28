@@ -61,7 +61,7 @@ function quietDeps(db: MemoryDatabase): SenderDeps {
     broadcast: async () => 'accepted',
     receipts: async (_chainId, hashes) => hashes.map(() => null),
     fees: async () => ({ baseFee: 1n, priorityFee: 1n }),
-    simulate: async () => 'succeeds',
+    simulate: async (_chainId, calls) => calls.map(() => 'succeeds'),
     alarmAt: async () => null,
     schedule: async () => undefined,
     now: () => NOW
@@ -128,6 +128,7 @@ describe('RelaySender', () => {
       state: 'pending',
       attempts: 1,
       nonce_used: 0,
+      revert_seen: 0,
       created_at: NOW,
       signed_at: NOW,
       updated_at: NOW
@@ -147,6 +148,59 @@ describe('RelaySender', () => {
     });
     expect(transaction.authorizationList).toBeUndefined();
     await expect(transactionSigner(raw)).resolves.toBe(TEST_EXECUTOR);
+  });
+
+  it('migrates an existing inflight table created before revert_seen', async () => {
+    const db = memoryDatabase();
+    db.run(`CREATE TABLE inflight (
+      id TEXT PRIMARY KEY,
+      evm_address TEXT NOT NULL,
+      relayer TEXT NOT NULL,
+      tx_hash TEXT NOT NULL,
+      sent_hashes TEXT NOT NULL,
+      cancel_hashes TEXT NOT NULL DEFAULT '[]',
+      raw_tx TEXT,
+      nonce INTEGER NOT NULL,
+      max_fee TEXT NOT NULL,
+      max_priority_fee TEXT NOT NULL,
+      deadline INTEGER NOT NULL,
+      state TEXT NOT NULL CHECK (state IN ('pending', 'succeeded', 'reverted', 'expired')),
+      attempts INTEGER NOT NULL,
+      nonce_used INTEGER NOT NULL DEFAULT 0,
+      created_at INTEGER NOT NULL,
+      signed_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL,
+      CHECK (state <> 'pending' OR raw_tx IS NOT NULL)
+    )`);
+    const raw = await RELAYER.signTransaction({
+      type: 'eip1559',
+      chainId: 8453,
+      nonce: 5,
+      to: ADDRESS_A,
+      value: 0n,
+      data: '0xdeadbeef',
+      gas: 240_000n,
+      maxFeePerGas: 2_100_000_000n,
+      maxPriorityFeePerGas: 100_000_000n
+    });
+    const hash = keccak256(raw);
+    db.run(
+      `INSERT INTO inflight (id, evm_address, relayer, tx_hash, sent_hashes, cancel_hashes, raw_tx, nonce, max_fee,
+        max_priority_fee, deadline, state, attempts, nonce_used, created_at, signed_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, '[]', ?, 5, '2100000000', '100000000', 1900000000, 'pending', 1, 0, ?, ?, ?)`,
+      idOf('01'),
+      ADDRESS_A,
+      TEST_EXECUTOR,
+      hash,
+      JSON.stringify([hash]),
+      raw,
+      NOW,
+      NOW,
+      NOW
+    );
+    const sender = new RelaySender(quietDeps(db));
+    await sender.tick();
+    expect(rows(db)[0]?.revert_seen).toBe(0);
   });
 
   it('signs a type 4 transaction with the authorization when one is given', async () => {

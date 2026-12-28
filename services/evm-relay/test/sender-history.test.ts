@@ -114,9 +114,9 @@ class World {
       receipts: async (_chainId, hashes) =>
         hashes.map(hash => fakeReceipt(this.status.get(hash), this.costs.get(hash))),
       fees: async () => ({ baseFee: 1_000_000_000n, priorityFee: 100_000_000n }),
-      simulate: async (_chainId, call) => {
-        this.simulated.push(call);
-        return this.simulation;
+      simulate: async (_chainId, calls) => {
+        this.simulated.push(...calls);
+        return calls.map(() => this.simulation);
       },
       alarmAt: async () => this.alarm,
       schedule: async atMs => {
@@ -748,7 +748,15 @@ describe('RelaySender on a store of the first deploy', () => {
     const columns = db.run('PRAGMA table_info(inflight)');
 
     const world = new World(db);
-    expect(db.run('PRAGMA table_info(inflight)')).toEqual(columns);
+    // The old columns stay as they are. The Sender adds only `revert_seen`, and a stored row has 0 in it.
+    expect(db.run('PRAGMA table_info(inflight)')).toEqual([
+      ...columns,
+      expect.objectContaining({ name: 'revert_seen', type: 'INTEGER', notnull: 1, dflt_value: '0' })
+    ]);
+    expect(db.run('SELECT id, revert_seen FROM inflight ORDER BY id')).toEqual([
+      { id: idOf('01'), revert_seen: 0 },
+      { id: idOf('02'), revert_seen: 0 }
+    ]);
     expect(world.page(10)).toEqual({
       pending: [expect.objectContaining({ id: idOf('01'), kind: 'relay', state: 'pending', nonce: 7, txHash: hash })],
       rows: [],
@@ -902,13 +910,17 @@ describe('RelaySender gas bridge', () => {
     expect(world.page(10).pending.map(row => row.attempts)).toEqual([2]);
   });
 
-  it('cancels a late bridge that reverts in simulation, and the cancel carries no value', async () => {
+  it('cancels a late bridge that reverts in two simulations, and the cancel carries no value', async () => {
     const world = new World();
     await world.submit(bridgeJob());
     world.simulation = 'reverts';
     world.now = START + REPLACE_AFTER_MS;
     await world.fire();
-    const cancel = world.sentAt(1);
+    // The first revert sends the same bytes again.
+    expect(world.sentAt(1)).toBe(world.sentAt(0));
+    world.now += T;
+    await world.fire();
+    const cancel = world.sentAt(2);
     expect(parseTransaction(cancel)).toMatchObject({ to: TEST_EXECUTOR, nonce: 5, gas: CANCEL_GAS });
     expect(parseTransaction(cancel).value ?? 0n).toBe(0n);
 
