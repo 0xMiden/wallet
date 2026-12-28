@@ -226,9 +226,9 @@ describe('the priority fee', () => {
   ])(
     'uses Ethereum history tips across all four fee reads when eth_maxPriorityFeePerGas returns %s',
     async (_name, suggestedOutcome) => {
-      await expect(
-        priorityFeeOn(1, { suggested: 0n, suggestedOutcome, reward: rewards(40_000_000n) })
-      ).resolves.toBe(40_000_000n);
+      await expect(priorityFeeOn(1, { suggested: 0n, suggestedOutcome, reward: rewards(40_000_000n) })).resolves.toBe(
+        40_000_000n
+      );
     }
   );
 

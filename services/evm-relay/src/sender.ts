@@ -588,7 +588,8 @@ export class RelaySender {
     const relayer = this.currentRelayer();
     const due = rows.filter(row => minedOf(row, mined) === null && this.actionOf(row, relayer) !== 'resend');
     const quote = due.length > 0 ? await this.quote(chainId) : null;
-    const simulations = quote === null ? new Map<Hex, RetrySimulation>() : await this.simulateRetries(chainId, due, relayer);
+    const simulations =
+      quote === null ? new Map<Hex, RetrySimulation>() : await this.simulateRetries(chainId, due, relayer);
     const outgoing = await this.exclusive(() => this.apply(chainId, mined, quote, simulations));
     for (const { id, raw } of outgoing) await this.send(chainId, id, raw);
   }
