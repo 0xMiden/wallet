@@ -419,32 +419,44 @@ describe('reconcileBridgedReceives', () => {
 
     await reconcileBridgedReceives();
 
-    expect(updatePhase).toHaveBeenCalledWith('stale-agg', 'failed', {
-      error: 'Bridge delivery timed out.',
-      failure: {
-        step: 'delivery_timed_out',
-        timeout: {
-          bridgeTimeoutPhase: 'delivering',
-          bridgeTimeoutCutoffBasis: 'initiated_at',
-          bridgeTimeoutMintClaim: 'not_checked',
-          bridgeTimeoutSourceHash: 'present',
-          bridgeTimeoutOwned: 'no'
+    expect(updatePhase).toHaveBeenCalledWith(
+      'stale-agg',
+      'failed',
+      {
+        error: 'Bridge delivery timed out.',
+        failure: {
+          step: 'delivery_timed_out',
+          timeout: {
+            bridgeTimeoutPhase: 'delivering',
+            bridgeTimeoutCutoffBasis: 'initiated_at',
+            bridgeTimeoutMintClaim: 'not_checked',
+            bridgeTimeoutSourceHash: 'present',
+            bridgeTimeoutOwned: 'no'
+          }
         }
-      }
-    });
-    expect(updatePhase).toHaveBeenCalledWith('stale-epoch', 'failed', {
-      error: 'Bridge delivery timed out.',
-      failure: {
-        step: 'delivery_timed_out',
-        timeout: {
-          bridgeTimeoutPhase: 'delivering',
-          bridgeTimeoutCutoffBasis: 'initiated_at',
-          bridgeTimeoutMintClaim: 'not_checked',
-          bridgeTimeoutSourceHash: 'absent',
-          bridgeTimeoutOwned: 'no'
+      },
+      undefined,
+      { canUpdate: expect.any(Function) }
+    );
+    expect(updatePhase).toHaveBeenCalledWith(
+      'stale-epoch',
+      'failed',
+      {
+        error: 'Bridge delivery timed out.',
+        failure: {
+          step: 'delivery_timed_out',
+          timeout: {
+            bridgeTimeoutPhase: 'delivering',
+            bridgeTimeoutCutoffBasis: 'initiated_at',
+            bridgeTimeoutMintClaim: 'not_checked',
+            bridgeTimeoutSourceHash: 'absent',
+            bridgeTimeoutOwned: 'no'
+          }
         }
-      }
-    });
+      },
+      undefined,
+      { canUpdate: expect.any(Function) }
+    );
     expect(registerBridgeIn).not.toHaveBeenCalled();
   });
 
@@ -531,19 +543,25 @@ describe('reconcileBridgedReceives', () => {
     await reconcileBridgedReceives();
 
     expect(readOutcome).not.toHaveBeenCalled();
-    expect(updatePhase).toHaveBeenCalledWith('agg-stale-submitting', 'failed', {
-      error: 'Bridge delivery timed out.',
-      failure: {
-        step: 'delivery_timed_out',
-        timeout: {
-          bridgeTimeoutPhase: 'submitting',
-          bridgeTimeoutCutoffBasis: 'initiated_at',
-          bridgeTimeoutMintClaim: 'not_checked',
-          bridgeTimeoutSourceHash: 'present',
-          bridgeTimeoutOwned: 'no'
+    expect(updatePhase).toHaveBeenCalledWith(
+      'agg-stale-submitting',
+      'failed',
+      {
+        error: 'Bridge delivery timed out.',
+        failure: {
+          step: 'delivery_timed_out',
+          timeout: {
+            bridgeTimeoutPhase: 'submitting',
+            bridgeTimeoutCutoffBasis: 'initiated_at',
+            bridgeTimeoutMintClaim: 'not_checked',
+            bridgeTimeoutSourceHash: 'present',
+            bridgeTimeoutOwned: 'no'
+          }
         }
-      }
-    });
+      },
+      undefined,
+      { canUpdate: expect.any(Function) }
+    );
   });
 
   it('leaves an AggLayer row pending when the indexer is unreachable', async () => {
@@ -1155,20 +1173,26 @@ describe('reconcileBridgedReceives with a USDCx row', () => {
 
     await reconcileBridgedReceives();
 
-    expect(updatePhase).toHaveBeenCalledWith('usdcx-stale-ready', 'failed', {
-      error: 'Bridge delivery timed out.',
-      failure: {
-        step: 'delivery_timed_out',
-        timeout: {
-          bridgeTimeoutPhase: 'ready',
-          bridgeTimeoutCutoffBasis: 'ready_at',
-          bridgeTimeoutMintClaim: 'none',
-          bridgeTimeoutSourceHash: 'present',
-          bridgeTimeoutOwned: 'no',
-          bridgeTimeoutCctpLeg: 'absent'
+    expect(updatePhase).toHaveBeenCalledWith(
+      'usdcx-stale-ready',
+      'failed',
+      {
+        error: 'Bridge delivery timed out.',
+        failure: {
+          step: 'delivery_timed_out',
+          timeout: {
+            bridgeTimeoutPhase: 'ready',
+            bridgeTimeoutCutoffBasis: 'ready_at',
+            bridgeTimeoutMintClaim: 'none',
+            bridgeTimeoutSourceHash: 'present',
+            bridgeTimeoutOwned: 'no',
+            bridgeTimeoutCctpLeg: 'absent'
+          }
         }
-      }
-    });
+      },
+      undefined,
+      { canUpdate: expect.any(Function) }
+    );
   });
 
   it('times out a ready USDCx row with read_failed when reading its mint claim throws', async () => {
@@ -1180,20 +1204,26 @@ describe('reconcileBridgedReceives with a USDCx row', () => {
 
     await reconcileBridgedReceives();
 
-    expect(updatePhase).toHaveBeenCalledWith('usdcx-claim-read-failed', 'failed', {
-      error: 'Bridge delivery timed out.',
-      failure: {
-        step: 'delivery_timed_out',
-        timeout: {
-          bridgeTimeoutPhase: 'ready',
-          bridgeTimeoutCutoffBasis: 'ready_at',
-          bridgeTimeoutMintClaim: 'read_failed',
-          bridgeTimeoutSourceHash: 'present',
-          bridgeTimeoutOwned: 'no',
-          bridgeTimeoutCctpLeg: 'absent'
+    expect(updatePhase).toHaveBeenCalledWith(
+      'usdcx-claim-read-failed',
+      'failed',
+      {
+        error: 'Bridge delivery timed out.',
+        failure: {
+          step: 'delivery_timed_out',
+          timeout: {
+            bridgeTimeoutPhase: 'ready',
+            bridgeTimeoutCutoffBasis: 'ready_at',
+            bridgeTimeoutMintClaim: 'read_failed',
+            bridgeTimeoutSourceHash: 'present',
+            bridgeTimeoutOwned: 'no',
+            bridgeTimeoutCctpLeg: 'absent'
+          }
         }
-      }
-    });
+      },
+      undefined,
+      { canUpdate: expect.any(Function) }
+    );
     warn.mockRestore();
   });
 
@@ -1202,20 +1232,26 @@ describe('reconcileBridgedReceives with a USDCx row', () => {
 
     await reconcileBridgedReceives();
 
-    expect(updatePhase).toHaveBeenCalledWith('usdcx-legacy-ready', 'failed', {
-      error: 'Bridge delivery timed out.',
-      failure: {
-        step: 'delivery_timed_out',
-        timeout: {
-          bridgeTimeoutPhase: 'ready',
-          bridgeTimeoutCutoffBasis: 'initiated_at',
-          bridgeTimeoutMintClaim: 'not_checked',
-          bridgeTimeoutSourceHash: 'present',
-          bridgeTimeoutOwned: 'no',
-          bridgeTimeoutCctpLeg: 'absent'
+    expect(updatePhase).toHaveBeenCalledWith(
+      'usdcx-legacy-ready',
+      'failed',
+      {
+        error: 'Bridge delivery timed out.',
+        failure: {
+          step: 'delivery_timed_out',
+          timeout: {
+            bridgeTimeoutPhase: 'ready',
+            bridgeTimeoutCutoffBasis: 'initiated_at',
+            bridgeTimeoutMintClaim: 'not_checked',
+            bridgeTimeoutSourceHash: 'present',
+            bridgeTimeoutOwned: 'no',
+            bridgeTimeoutCctpLeg: 'absent'
+          }
         }
-      }
-    });
+      },
+      undefined,
+      { canUpdate: expect.any(Function) }
+    );
   });
 
   it('never asks Circle again about a fresh ready USDCx row, nor writes it', async () => {
@@ -1259,20 +1295,26 @@ describe('reconcileBridgedReceives with a USDCx row', () => {
 
     await reconcileBridgedReceives();
 
-    expect(updatePhase).toHaveBeenCalledWith('usdcx-old', 'failed', {
-      error: 'Bridge delivery timed out.',
-      failure: {
-        step: 'delivery_timed_out',
-        timeout: {
-          bridgeTimeoutPhase: 'delivering',
-          bridgeTimeoutCutoffBasis: 'initiated_at',
-          bridgeTimeoutMintClaim: 'not_checked',
-          bridgeTimeoutSourceHash: 'present',
-          bridgeTimeoutOwned: 'no',
-          bridgeTimeoutCctpLeg: 'absent'
+    expect(updatePhase).toHaveBeenCalledWith(
+      'usdcx-old',
+      'failed',
+      {
+        error: 'Bridge delivery timed out.',
+        failure: {
+          step: 'delivery_timed_out',
+          timeout: {
+            bridgeTimeoutPhase: 'delivering',
+            bridgeTimeoutCutoffBasis: 'initiated_at',
+            bridgeTimeoutMintClaim: 'not_checked',
+            bridgeTimeoutSourceHash: 'present',
+            bridgeTimeoutOwned: 'no',
+            bridgeTimeoutCctpLeg: 'absent'
+          }
         }
-      }
-    });
+      },
+      undefined,
+      { canUpdate: expect.any(Function) }
+    );
   });
 });
 
@@ -1496,25 +1538,122 @@ describe('reconcileBridgedReceives with a USDCx executor row', () => {
 
     await reconcileBridgedReceives();
 
-    expect(updatePhase).toHaveBeenCalledWith('usdcx-executor-row', 'failed', {
+    expect(updatePhase).toHaveBeenCalledWith(
+      'usdcx-executor-row',
+      'failed',
+      {
+        error: 'Bridge delivery timed out.',
+        failure: {
+          step: 'delivery_timed_out',
+          timeout: {
+            bridgeTimeoutPhase: 'delivering',
+            bridgeTimeoutCutoffBasis: 'initiated_at',
+            bridgeTimeoutMintClaim: 'not_checked',
+            bridgeTimeoutSourceHash: 'present',
+            bridgeTimeoutOwned: 'no',
+            bridgeTimeoutCctpLeg: 'present',
+            bridgeTimeoutCctpForwarded: 'unrecorded',
+            bridgeTimeoutCctpForwardState: 'absent',
+            bridgeTimeoutCctpProof: 'none',
+            bridgeTimeoutCctpExecuteHash: 'absent',
+            bridgeTimeoutCctpReopened: 'none'
+          }
+        }
+      },
+      undefined,
+      { canUpdate: expect.any(Function) }
+    );
+  });
+
+  it('guards timeout commits with canUpdate and classifies owned rows and unknown phases', async () => {
+    const ownedRow = {
+      id: 'owned-timeout-row',
+      type: 'bridged-receive',
+      accountId: 'miden-account',
+      initiatedAt: WEEK_AGO_SEC,
+      extraInputs: {
+        provider: 'usdcx',
+        phase: 'weird-phase',
+        sourceChainId: 5042002,
+        evmTxHash: BURN_HASH,
+        usdcxSource: { route: 'xreserve' },
+        bridgeOperation: undefined,
+        cctp: { sourceDomain: 6, forwarded: true, forwardState: 'PENDING' }
+      }
+    };
+    rows.push(ownedRow);
+
+    await reconcileBridgedReceives();
+
+    expect(updatePhase).toHaveBeenCalledTimes(1);
+    const call = updatePhase.mock.calls[0];
+    expect(call?.[0]).toBe('owned-timeout-row');
+    expect(call?.[2]).toEqual({
       error: 'Bridge delivery timed out.',
       failure: {
         step: 'delivery_timed_out',
         timeout: {
-          bridgeTimeoutPhase: 'delivering',
+          bridgeTimeoutPhase: 'other',
           bridgeTimeoutCutoffBasis: 'initiated_at',
           bridgeTimeoutMintClaim: 'not_checked',
           bridgeTimeoutSourceHash: 'present',
-          bridgeTimeoutOwned: 'no',
+          bridgeTimeoutOwned: 'yes',
           bridgeTimeoutCctpLeg: 'present',
-          bridgeTimeoutCctpForwarded: 'unrecorded',
-          bridgeTimeoutCctpForwardState: 'absent',
+          bridgeTimeoutCctpForwarded: 'yes',
+          bridgeTimeoutCctpForwardState: 'pending',
           bridgeTimeoutCctpProof: 'none',
           bridgeTimeoutCctpExecuteHash: 'absent',
           bridgeTimeoutCctpReopened: 'none'
         }
       }
     });
+    const canUpdate = call?.[4]?.canUpdate as (current: Record<string, unknown>) => boolean;
+    expect(canUpdate(ownedRow)).toBe(true);
+    expect(
+      canUpdate({
+        ...ownedRow,
+        extraInputs: { ...ownedRow.extraInputs, phase: 'ready', readyAt: Math.floor(Date.now() / 1000) }
+      })
+    ).toBe(false);
+    expect(
+      canUpdate({
+        ...ownedRow,
+        extraInputs: { ...ownedRow.extraInputs, usdcxSource: { route: 'cctp-executor' } }
+      })
+    ).toBe(false);
+    expect(
+      canUpdate({
+        ...ownedRow,
+        extraInputs: {
+          ...ownedRow.extraInputs,
+          cctp: { sourceDomain: 6, forwarded: true, forwardState: 'COMPLETE' }
+        }
+      })
+    ).toBe(false);
+    expect(
+      canUpdate({
+        ...ownedRow,
+        extraInputs: {
+          ...ownedRow.extraInputs,
+          phase: 'delivering',
+          usdcxSource: { route: 'cctp-executor' },
+          cctp: { sourceDomain: 6, message: '0x1234', attestation: '0xabcd' }
+        }
+      })
+    ).toBe(false);
+    expect(
+      canUpdate({
+        ...ownedRow,
+        extraInputs: {
+          provider: 'usdcx',
+          phase: 'weird-phase',
+          sourceChainId: 5042002,
+          evmTxHash: BURN_HASH,
+          usdcxSource: { route: 'xreserve' },
+          cctp: { sourceDomain: 6, forwarded: true, forwardState: 'PENDING' }
+        }
+      })
+    ).toBe(false);
   });
 
   it.each([
@@ -1537,25 +1676,31 @@ describe('reconcileBridgedReceives with a USDCx executor row', () => {
 
     await reconcileBridgedReceives();
 
-    expect(updatePhase).toHaveBeenCalledWith('usdcx-executor-row', 'failed', {
-      error: 'Bridge delivery timed out.',
-      failure: {
-        step: 'delivery_timed_out',
-        timeout: {
-          bridgeTimeoutPhase: 'delivering',
-          bridgeTimeoutCutoffBasis: 'initiated_at',
-          bridgeTimeoutMintClaim: 'not_checked',
-          bridgeTimeoutSourceHash: 'present',
-          bridgeTimeoutOwned: 'no',
-          bridgeTimeoutCctpLeg: 'present',
-          bridgeTimeoutCctpForwarded: 'yes',
-          bridgeTimeoutCctpForwardState: expected,
-          bridgeTimeoutCctpProof: 'message_only',
-          bridgeTimeoutCctpExecuteHash: 'absent',
-          bridgeTimeoutCctpReopened: 'stalled'
+    expect(updatePhase).toHaveBeenCalledWith(
+      'usdcx-executor-row',
+      'failed',
+      {
+        error: 'Bridge delivery timed out.',
+        failure: {
+          step: 'delivery_timed_out',
+          timeout: {
+            bridgeTimeoutPhase: 'delivering',
+            bridgeTimeoutCutoffBasis: 'initiated_at',
+            bridgeTimeoutMintClaim: 'not_checked',
+            bridgeTimeoutSourceHash: 'present',
+            bridgeTimeoutOwned: 'no',
+            bridgeTimeoutCctpLeg: 'present',
+            bridgeTimeoutCctpForwarded: 'yes',
+            bridgeTimeoutCctpForwardState: expected,
+            bridgeTimeoutCctpProof: 'message_only',
+            bridgeTimeoutCctpExecuteHash: 'absent',
+            bridgeTimeoutCctpReopened: 'stalled'
+          }
         }
-      }
-    });
+      },
+      undefined,
+      { canUpdate: expect.any(Function) }
+    );
   });
 
   it('classifies attestation_only and both reopened flags on executor timeout', async () => {
@@ -1573,25 +1718,31 @@ describe('reconcileBridgedReceives with a USDCx executor row', () => {
 
     await reconcileBridgedReceives();
 
-    expect(updatePhase).toHaveBeenCalledWith('usdcx-executor-row', 'failed', {
-      error: 'Bridge delivery timed out.',
-      failure: {
-        step: 'delivery_timed_out',
-        timeout: {
-          bridgeTimeoutPhase: 'delivering',
-          bridgeTimeoutCutoffBasis: 'reverted_at',
-          bridgeTimeoutMintClaim: 'not_checked',
-          bridgeTimeoutSourceHash: 'present',
-          bridgeTimeoutOwned: 'no',
-          bridgeTimeoutCctpLeg: 'present',
-          bridgeTimeoutCctpForwarded: 'no',
-          bridgeTimeoutCctpForwardState: 'absent',
-          bridgeTimeoutCctpProof: 'attestation_only',
-          bridgeTimeoutCctpExecuteHash: 'absent',
-          bridgeTimeoutCctpReopened: 'both'
+    expect(updatePhase).toHaveBeenCalledWith(
+      'usdcx-executor-row',
+      'failed',
+      {
+        error: 'Bridge delivery timed out.',
+        failure: {
+          step: 'delivery_timed_out',
+          timeout: {
+            bridgeTimeoutPhase: 'delivering',
+            bridgeTimeoutCutoffBasis: 'reverted_at',
+            bridgeTimeoutMintClaim: 'not_checked',
+            bridgeTimeoutSourceHash: 'present',
+            bridgeTimeoutOwned: 'no',
+            bridgeTimeoutCctpLeg: 'present',
+            bridgeTimeoutCctpForwarded: 'no',
+            bridgeTimeoutCctpForwardState: 'absent',
+            bridgeTimeoutCctpProof: 'attestation_only',
+            bridgeTimeoutCctpExecuteHash: 'absent',
+            bridgeTimeoutCctpReopened: 'both'
+          }
         }
-      }
-    });
+      },
+      undefined,
+      { canUpdate: expect.any(Function) }
+    );
   });
 
   // An execute that mined but whose deposit Circle attests to something else never reopens: without a week from its
@@ -1612,25 +1763,31 @@ describe('reconcileBridgedReceives with a USDCx executor row', () => {
 
     await reconcileBridgedReceives();
 
-    expect(updatePhase).toHaveBeenCalledWith('usdcx-executor-row', 'failed', {
-      error: 'Bridge delivery timed out.',
-      failure: {
-        step: 'delivery_timed_out',
-        timeout: {
-          bridgeTimeoutPhase: 'delivering',
-          bridgeTimeoutCutoffBasis: 'execute_saved_at',
-          bridgeTimeoutMintClaim: 'not_checked',
-          bridgeTimeoutSourceHash: 'present',
-          bridgeTimeoutOwned: 'no',
-          bridgeTimeoutCctpLeg: 'present',
-          bridgeTimeoutCctpForwarded: 'unrecorded',
-          bridgeTimeoutCctpForwardState: 'absent',
-          bridgeTimeoutCctpProof: 'both',
-          bridgeTimeoutCctpExecuteHash: 'present',
-          bridgeTimeoutCctpReopened: 'none'
+    expect(updatePhase).toHaveBeenCalledWith(
+      'usdcx-executor-row',
+      'failed',
+      {
+        error: 'Bridge delivery timed out.',
+        failure: {
+          step: 'delivery_timed_out',
+          timeout: {
+            bridgeTimeoutPhase: 'delivering',
+            bridgeTimeoutCutoffBasis: 'execute_saved_at',
+            bridgeTimeoutMintClaim: 'not_checked',
+            bridgeTimeoutSourceHash: 'present',
+            bridgeTimeoutOwned: 'no',
+            bridgeTimeoutCctpLeg: 'present',
+            bridgeTimeoutCctpForwarded: 'unrecorded',
+            bridgeTimeoutCctpForwardState: 'absent',
+            bridgeTimeoutCctpProof: 'both',
+            bridgeTimeoutCctpExecuteHash: 'present',
+            bridgeTimeoutCctpReopened: 'none'
+          }
         }
-      }
-    });
+      },
+      undefined,
+      { canUpdate: expect.any(Function) }
+    );
   });
 
   it('keeps an old executor deposit whose execute hash was saved this week', async () => {
@@ -1685,25 +1842,31 @@ describe('reconcileBridgedReceives with a USDCx executor row', () => {
 
     await reconcileBridgedReceives();
 
-    expect(updatePhase).toHaveBeenCalledWith('usdcx-executor-row', 'failed', {
-      error: 'Bridge delivery timed out.',
-      failure: {
-        step: 'delivery_timed_out',
-        timeout: {
-          bridgeTimeoutPhase: 'delivering',
-          bridgeTimeoutCutoffBasis: 'reverted_at',
-          bridgeTimeoutMintClaim: 'not_checked',
-          bridgeTimeoutSourceHash: 'present',
-          bridgeTimeoutOwned: 'no',
-          bridgeTimeoutCctpLeg: 'present',
-          bridgeTimeoutCctpForwarded: 'no',
-          bridgeTimeoutCctpForwardState: 'absent',
-          bridgeTimeoutCctpProof: 'none',
-          bridgeTimeoutCctpExecuteHash: 'absent',
-          bridgeTimeoutCctpReopened: 'reverted'
+    expect(updatePhase).toHaveBeenCalledWith(
+      'usdcx-executor-row',
+      'failed',
+      {
+        error: 'Bridge delivery timed out.',
+        failure: {
+          step: 'delivery_timed_out',
+          timeout: {
+            bridgeTimeoutPhase: 'delivering',
+            bridgeTimeoutCutoffBasis: 'reverted_at',
+            bridgeTimeoutMintClaim: 'not_checked',
+            bridgeTimeoutSourceHash: 'present',
+            bridgeTimeoutOwned: 'no',
+            bridgeTimeoutCctpLeg: 'present',
+            bridgeTimeoutCctpForwarded: 'no',
+            bridgeTimeoutCctpForwardState: 'absent',
+            bridgeTimeoutCctpProof: 'none',
+            bridgeTimeoutCctpExecuteHash: 'absent',
+            bridgeTimeoutCctpReopened: 'reverted'
+          }
         }
-      }
-    });
+      },
+      undefined,
+      { canUpdate: expect.any(Function) }
+    );
   });
 
   it('never adopts a reverted forward again and offers the execute with the attested message', async () => {

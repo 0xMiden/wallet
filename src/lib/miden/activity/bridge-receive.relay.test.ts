@@ -244,7 +244,9 @@ describe('an AggLayer row that holds a relay job', () => {
             bridgeTimeoutOwned: 'no'
           }
         }
-      })
+      }),
+      undefined,
+      { canUpdate: expect.any(Function) }
     );
   });
 

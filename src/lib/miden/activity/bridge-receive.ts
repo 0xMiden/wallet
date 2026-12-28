@@ -753,6 +753,34 @@ function buildDeliveryTimeoutDiagnostics(
   };
 }
 
+function sameTimeoutDiagnostics(left: BridgeTimeoutDiagnostics, right: BridgeTimeoutDiagnostics): boolean {
+  const leftKeys = Object.keys(left) as (keyof BridgeTimeoutDiagnostics)[];
+  const rightKeys = Object.keys(right) as (keyof BridgeTimeoutDiagnostics)[];
+  return leftKeys.length === rightKeys.length && leftKeys.every(key => left[key] === right[key]);
+}
+
+function canCommitDeliveryTimeout(
+  snapshot: IBridgedReceiveExtraInputs,
+  expectedTimeout: BridgeTimeoutDiagnostics,
+  mintClaim: BridgeTimeoutMintClaim,
+  cutoffSec: number
+): (current: ITransaction) => boolean {
+  return current => {
+    const latest: IBridgedReceiveExtraInputs | undefined = current.extraInputs;
+    if (latest === undefined || latest.provider !== snapshot.provider || latest.readyAt !== snapshot.readyAt) {
+      return false;
+    }
+    if (
+      readRecordedBridgeSourceRoute(latest.usdcxSource?.route) !==
+      readRecordedBridgeSourceRoute(snapshot.usdcxSource?.route)
+    ) {
+      return false;
+    }
+    if (withinDeliveryWindow(current, latest, cutoffSec)) return false;
+    return sameTimeoutDiagnostics(buildDeliveryTimeoutDiagnostics(current, latest, mintClaim), expectedTimeout);
+  };
+}
+
 /**
  * Whether the minted note of an attested deposit is assigned to it (`getDepositMintClaim`). A read that fails gives
  * `read_failed`, so the row times out as before: a timed-out attested deposit still takes its note.
@@ -822,13 +850,20 @@ async function reconcileRow(
       if (claimStatus === 'present') return;
       mintClaim = claimStatus;
     }
-    await updateBridgedReceivePhase(row.id, 'failed', {
-      error: BRIDGE_DELIVERY_TIMED_OUT,
-      failure: {
-        step: 'delivery_timed_out',
-        timeout: buildDeliveryTimeoutDiagnostics(row, inputs, mintClaim)
-      }
-    });
+    const timeout = buildDeliveryTimeoutDiagnostics(row, inputs, mintClaim);
+    await updateBridgedReceivePhase(
+      row.id,
+      'failed',
+      {
+        error: BRIDGE_DELIVERY_TIMED_OUT,
+        failure: {
+          step: 'delivery_timed_out',
+          timeout
+        }
+      },
+      undefined,
+      { canUpdate: canCommitDeliveryTimeout(inputs, timeout, mintClaim, cutoffSec) }
+    );
     return;
   }
   // Circle already attested a ready row; only its mint's consume moves it on.
