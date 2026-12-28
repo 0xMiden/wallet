@@ -1312,3 +1312,39 @@ test('dry-run prepare and screenshot synchronization cannot load or persist muta
     );
   }
 });
+
+test('iOS cancel-review parses, restricts to iOS, skips build/screenshots/attestation, and dispatches cancelReview', async () => {
+  assert.match(await cli.run(['--help']), /cancel-review/);
+  assert.equal(cli.parseArgs(['ios', 'cancel-review', ...common, '--confirm', '1.17.7']).action, 'cancel-review');
+  for (const platform of ['chrome', 'android']) {
+    const c = context(platform);
+    await assert.rejects(
+      cli.run([platform, 'cancel-review', ...common, '--confirm', '1.17.7'], c.deps),
+      /does not support/
+    );
+    assert.equal(c.calls.length, 0);
+  }
+  const c = context('ios');
+  c.deps.loadAttestation = async () => undefined;
+  c.deps.verifyScreenshotSource = async () => {
+    throw new Error('unexpected screenshot source check');
+  };
+  c.deps.operations.ios.cancelReview = async (client, options) => {
+    c.calls.push(['cancelReview', options]);
+    return { platform: 'ios', cancelRequested: true, state: 'CANCELING', published: false };
+  };
+  const result = await cli.run(
+    ['ios', 'cancel-review', '--version', '1.17.8', '--network', 'testnet', '--source-sha', sha, '--confirm', '1.17.8'],
+    c.deps
+  );
+  assert.equal(result.cancelRequested, true);
+  assert.deepEqual(c.calls.find(call => call[0] === 'cancelReview')[1], {
+    appId: config.apple.appId,
+    bundleId: config.apple.bundleId,
+    version: '1.17.8'
+  });
+  assert.equal(
+    c.calls.some(call => call[0] === 'inspect'),
+    false
+  );
+});

@@ -1064,3 +1064,91 @@ test('CLI rejects invalid screenshot deadlines before source or credential acces
     );
   }
 });
+
+test('iOS cancel-review validates as iOS-only with no producer, state, build, edit, or acknowledgement', () => {
+  const plan = validatePublishRequest({ ...input, platform: 'ios', action: 'cancel-review', producerRunId: '' });
+  assert.equal(plan.needsProducer, false);
+  assert.equal(plan.needsState, false);
+  assert.equal(plan.buildNumber, undefined);
+  assert.equal(plan.acknowledgement, 'none');
+  for (const override of [
+    { platform: 'chrome' },
+    { platform: 'android' },
+    { producerRunId: '42' },
+    { stateRunId: '80' },
+    { editId: 'edit-1' },
+    { acknowledgement: 'create-new-play-edit' },
+    { network: 'devnet' }
+  ]) {
+    assert.throws(() =>
+      validatePublishRequest({ ...input, platform: 'ios', action: 'cancel-review', producerRunId: '', ...override })
+    );
+  }
+  const text = readFileSync(new URL('../../.github/workflows/publish-stores.yml', import.meta.url), 'utf8');
+  assert.match(text, /options:.*cancel-review/);
+  assert.match(text, /options: \[none, create-new-play-edit, submit-pending-play-changes\]/);
+});
+
+test('cancel-review execute omits screenshot flags and safeResult allowlists new Apple fields', async t => {
+  const { env, root } = await workspace(t);
+  Object.assign(env, {
+    PLATFORM: 'ios',
+    STORE_ACTION: 'cancel-review',
+    PRODUCER_RUN_ID: ''
+  });
+  let args;
+  await main('execute', env, {
+    run: async value => {
+      args = value;
+      return {
+        platform: 'ios',
+        version: '1.17.7',
+        versionId: 'version-1',
+        previousVersion: '1.17.6',
+        appStoreVersionId: 'version-1',
+        submittedDate: '2026-12-28T00:00:00Z',
+        cancelRequested: true,
+        cancelReconciled: true,
+        reused: true,
+        renamed: true,
+        metadataPreserved: true,
+        metadataRequiresVerification: false,
+        submissionReconciled: true,
+        reviewSubmissions: [
+          {
+            id: 'review-1',
+            platform: 'IOS',
+            state: 'CANCELING',
+            submittedDate: '2026-12-28T00:00:00Z',
+            secret: 'strip-me',
+            items: [{ id: 'item-1', state: 'READY_FOR_REVIEW', appStoreVersionId: 'version-1', token: 'strip-me' }]
+          }
+        ],
+        unexpectedField: 'strip-me'
+      };
+    }
+  });
+  assert.equal(args[args.indexOf('--confirm') + 1], '1.17.7');
+  assert.equal(args.includes('--screenshots-root'), false);
+  assert.equal(args.includes('--preserve-legacy-screenshots'), false);
+  const result = JSON.parse(await readFile(join(root, 'result.json')));
+  assert.equal(result.versionId, 'version-1');
+  assert.equal(result.previousVersion, '1.17.6');
+  assert.equal(result.cancelRequested, true);
+  assert.equal(result.cancelReconciled, true);
+  assert.equal(result.reused, true);
+  assert.equal(result.renamed, true);
+  assert.equal(result.metadataPreserved, true);
+  assert.equal(result.metadataRequiresVerification, false);
+  assert.equal(result.submissionReconciled, true);
+  assert.deepEqual(result.reviewSubmissions, [
+    {
+      id: 'review-1',
+      platform: 'IOS',
+      state: 'CANCELING',
+      submittedDate: '2026-12-28T00:00:00Z',
+      items: [{ id: 'item-1', state: 'READY_FOR_REVIEW', appStoreVersionId: 'version-1' }]
+    }
+  ]);
+  assert.doesNotMatch(JSON.stringify(result), /strip-me|unexpectedField/);
+});

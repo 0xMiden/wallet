@@ -472,3 +472,9 @@ test('Apple errors expose only known codes and a closed operation stage', async 
     return true;
   });
 });
+
+test('safeStoreFailure allows Apple cancel preflight and cancel stages', () => {
+  for (const stage of ['apple-cancel-preflight', 'apple-review-cancel']) {
+    assert.deepEqual(safeStoreFailure({ stage, status: 409 }), { stage, httpStatus: 409 });
+  }
+});

@@ -60,11 +60,13 @@ const appleCodes = new Set([
 ]);
 const failureStages = new Set([
   'apple-submit-preflight',
+  'apple-cancel-preflight',
   'apple-release-notes-update',
   'apple-build-link',
   'apple-review-create',
   'apple-review-item-create',
   'apple-review-submit',
+  'apple-review-cancel',
   'store-operation',
   'play-submit-track-read',
   'play-submit-track-update',

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { release, status, submit, upload } from './apple.mjs';
+import { cancelReview, release, status, submit, upload } from './apple.mjs';
 const options = {
   appId: '123456789',
   bundleId: 'com.miden.bread',
@@ -793,4 +793,238 @@ test('standard submit changes an existing manual draft to automatic publication 
   assert.equal(result.autoReleaseAfterApproval, true);
   assert.equal(version.attributes.releaseType, 'AFTER_APPROVAL');
   assert.equal(mutations(calls)[0].body.data.attributes.releaseType, 'AFTER_APPROVAL');
+});
+
+const cancelOptions = { appId: options.appId, bundleId: options.bundleId, version: options.version };
+
+function cancelFixture(reviewState = 'WAITING_FOR_REVIEW', versionState = 'WAITING_FOR_REVIEW', overrides = {}) {
+  const review = {
+    ...matchingDraft(),
+    attributes: { platform: 'IOS', state: reviewState, submittedDate: '2026-12-28T00:00:00Z' }
+  };
+  const item = { ...matchingItem(), attributes: { state: 'READY_FOR_REVIEW' } };
+  const f = fixture({ reviews: [review], items: [item], ...overrides });
+  f.version.attributes.appStoreState = versionState;
+  return { ...f, review, item };
+}
+
+test('status reports reviewSubmissions with items only for active submissions', async () => {
+  const active = {
+    ...matchingDraft(),
+    id: 'review-active',
+    attributes: { platform: 'IOS', state: 'WAITING_FOR_REVIEW', submittedDate: '2026-12-28T01:00:00Z' }
+  };
+  const complete = {
+    ...matchingDraft(),
+    id: 'review-complete',
+    attributes: { platform: 'IOS', state: 'COMPLETE', submittedDate: '2026-12-20T01:00:00Z' }
+  };
+  const item = { ...matchingItem(), attributes: { state: 'READY_FOR_REVIEW' } };
+  const f = fixture({ reviews: [active, complete], items: [item] });
+  const result = await status(f.client, options);
+  assert.deepEqual(result.reviewSubmissions, [
+    {
+      id: 'review-active',
+      platform: 'IOS',
+      state: 'WAITING_FOR_REVIEW',
+      submittedDate: '2026-12-28T01:00:00Z',
+      items: [{ id: 'item-1', state: 'READY_FOR_REVIEW', appStoreVersionId: 'version-1' }]
+    },
+    {
+      id: 'review-complete',
+      platform: 'IOS',
+      state: 'COMPLETE',
+      submittedDate: '2026-12-20T01:00:00Z'
+    }
+  ]);
+  const itemCalls = f.calls.filter(call => call.path.includes('/items'));
+  assert.deepEqual(
+    itemCalls.map(call => new URL(call.path, 'https://api.appstoreconnect.apple.com').pathname),
+    ['/v1/reviewSubmissions/review-active/items']
+  );
+  assert.deepEqual(mutations(f.calls), []);
+});
+
+test('status fails closed on unsafe reviewSubmissions pagination or malformed list', async () => {
+  const badPage = fixture({
+    respond(method, url) {
+      if (method === 'GET' && url.pathname === '/v1/reviewSubmissions')
+        return { data: [], links: { next: 'https://outside.example/reviews' } };
+    }
+  });
+  await assert.rejects(status(badPage.client, options), /pagination|page/i);
+  const malformed = fixture({
+    respond(method, url) {
+      if (method === 'GET' && url.pathname === '/v1/reviewSubmissions') return { data: null };
+    }
+  });
+  await assert.rejects(status(malformed.client, options), /Malformed Apple reviewSubmissions list/);
+});
+
+test('cancelReview cancels one exact active review without requiring a buildNumber', async () => {
+  for (const [reviewState, versionState] of [
+    ['WAITING_FOR_REVIEW', 'WAITING_FOR_REVIEW'],
+    ['IN_REVIEW', 'IN_REVIEW'],
+    ['UNRESOLVED_ISSUES', 'REJECTED'],
+    ['UNRESOLVED_ISSUES', 'METADATA_REJECTED']
+  ]) {
+    const f = cancelFixture(reviewState, versionState, {
+      respond(method, url) {
+        if (method === 'PATCH' && url.pathname === '/v1/reviewSubmissions/review-1')
+          return { data: { type: 'reviewSubmissions', id: 'review-1', attributes: { state: 'CANCELING' } } };
+      }
+    });
+    const result = await cancelReview(f.client, cancelOptions);
+    assert.deepEqual(result, {
+      platform: 'ios',
+      appId: options.appId,
+      version: options.version,
+      versionId: 'version-1',
+      reviewSubmissionId: 'review-1',
+      cancelRequested: true,
+      state: 'CANCELING',
+      published: false
+    });
+    assert.deepEqual(mutations(f.calls), [
+      {
+        method: 'PATCH',
+        path: '/v1/reviewSubmissions/review-1',
+        body: { data: { type: 'reviewSubmissions', id: 'review-1', attributes: { canceled: true } } }
+      }
+    ]);
+  }
+});
+
+test('cancelReview returns idempotently without PATCH when submission is already CANCELING', async () => {
+  const f = cancelFixture('CANCELING', 'WAITING_FOR_REVIEW');
+  const result = await cancelReview(f.client, cancelOptions);
+  assert.deepEqual(result, {
+    platform: 'ios',
+    appId: options.appId,
+    version: options.version,
+    versionId: 'version-1',
+    reviewSubmissionId: 'review-1',
+    cancelRequested: true,
+    state: 'CANCELING',
+    published: false
+  });
+  assert.deepEqual(mutations(f.calls), []);
+});
+
+test('cancelReview refuses invalid targets, wrong counts, identities, items, and states before PATCH', async () => {
+  const invalidBuild = cancelFixture();
+  await assert.rejects(cancelReview(invalidBuild.client, { ...cancelOptions, buildNumber: 'bad' }), /buildNumber/i);
+  assert.equal(invalidBuild.calls.length, 0);
+
+  for (const [name, setup] of [
+    ['zero active', f => (f.state.reviews = [])],
+    ['only complete', f => (f.review.attributes.state = 'COMPLETE')],
+    ['multiple active', f => f.state.reviews.push({ ...f.review, id: 'review-2' })],
+    ['wrong platform', f => (f.review.attributes.platform = 'MAC_OS')],
+    ['wrong app', f => (f.review.relationships.app.data.id = '999')],
+    ['wrong item version', f => (f.item.relationships.appStoreVersion.data.id = 'other-version')],
+    ['multiple items', f => f.state.items.push({ ...f.item, id: 'item-2' })],
+    ['ready review', f => (f.review.attributes.state = 'READY_FOR_REVIEW')],
+    ['completing review', f => (f.review.attributes.state = 'COMPLETING')],
+    ['non-cancelable version', f => (f.version.attributes.appStoreState = 'PREPARE_FOR_SUBMISSION')]
+  ]) {
+    const f = cancelFixture();
+    setup(f);
+    await assert.rejects(cancelReview(f.client, cancelOptions), () => true, name);
+    assert.deepEqual(mutations(f.calls), [], name);
+  }
+});
+
+test('cancelReview refuses version state drift on pre-mutation re-read', async () => {
+  let versionReads = 0;
+  const f = cancelFixture('WAITING_FOR_REVIEW', 'WAITING_FOR_REVIEW', {
+    respond(method, url) {
+      if (method === 'GET' && url.pathname === '/v1/appStoreVersions/version-1') {
+        versionReads += 1;
+        return {
+          data: { ...f.version, attributes: { ...f.version.attributes, appStoreState: 'READY_FOR_SALE' } }
+        };
+      }
+    }
+  });
+  await assert.rejects(cancelReview(f.client, cancelOptions), /no longer in a cancelable state/i);
+  assert.equal(versionReads, 1);
+  assert.deepEqual(mutations(f.calls), []);
+});
+
+test('cancelReview tags preflight and cancel stages accurately', async () => {
+  const preflight = cancelFixture('WAITING_FOR_REVIEW', 'WAITING_FOR_REVIEW', {
+    respond(method, url) {
+      if (method === 'GET' && url.pathname === '/v1/reviewSubmissions')
+        throw Object.assign(new Error('preflight boom'), { status: 403 });
+    }
+  });
+  await assert.rejects(cancelReview(preflight.client, cancelOptions), error => error.stage === 'apple-cancel-preflight');
+
+  const patchFail = cancelFixture('WAITING_FOR_REVIEW', 'WAITING_FOR_REVIEW', {
+    respond(method, url) {
+      if (method === 'PATCH' && url.pathname === '/v1/reviewSubmissions/review-1')
+        throw Object.assign(new Error('cancel boom'), { status: 409 });
+    }
+  });
+  await assert.rejects(cancelReview(patchFail.client, cancelOptions), error => error.stage === 'apple-review-cancel');
+  assert.equal(patchFail.calls.at(-1).method, 'PATCH');
+});
+
+test('cancelReview reconciles transport and 5xx errors without replaying PATCH', async () => {
+  for (const [error, reconciledState, versionStateAfter] of [
+    [new Error('lost socket'), 'CANCELING', 'WAITING_FOR_REVIEW'],
+    [Object.assign(new Error('server error'), { status: 503 }), 'COMPLETE', 'DEVELOPER_REJECTED']
+  ]) {
+    let patched = false;
+    const f = cancelFixture('WAITING_FOR_REVIEW', 'WAITING_FOR_REVIEW', {
+      respond(method, url) {
+        if (method === 'PATCH' && url.pathname === '/v1/reviewSubmissions/review-1') {
+          patched = true;
+          f.review.attributes.state = reconciledState;
+          f.version.attributes.appStoreState = versionStateAfter;
+          throw error;
+        }
+        if (patched && method === 'GET' && url.pathname === '/v1/reviewSubmissions/review-1')
+          return { data: f.review };
+      }
+    });
+    const result = await cancelReview(f.client, cancelOptions);
+    assert.equal(result.cancelRequested, true);
+    assert.equal(result.cancelReconciled, true);
+    assert.equal(result.state, reconciledState);
+    assert.equal(f.calls.filter(call => call.method === 'PATCH').length, 1);
+    const patchIndex = f.calls.findIndex(call => call.method === 'PATCH');
+    assert.ok(f.calls.slice(patchIndex + 1).every(call => call.method === 'GET'));
+    assert.ok(f.calls.slice(patchIndex + 1).length <= 6);
+  }
+});
+
+test('cancelReview rethrows original error when reconciliation evidence is insufficient', async () => {
+  for (const [reconciledState, versionStateAfter, mutateReview] of [
+    ['WAITING_FOR_REVIEW', 'WAITING_FOR_REVIEW', () => {}],
+    ['COMPLETE', 'WAITING_FOR_REVIEW', () => {}],
+    ['CANCELING', 'WAITING_FOR_REVIEW', r => (r.relationships.app.data.id = '999')],
+    ['CANCELING', 'WAITING_FOR_REVIEW', r => (r.attributes.platform = 'MAC_OS')]
+  ]) {
+    const error = Object.assign(new Error('lost response'), { status: 502 });
+    let patched = false;
+    const f = cancelFixture('WAITING_FOR_REVIEW', 'WAITING_FOR_REVIEW', {
+      respond(method, url) {
+        if (method === 'PATCH' && url.pathname === '/v1/reviewSubmissions/review-1') {
+          patched = true;
+          f.review.attributes.state = reconciledState;
+          f.version.attributes.appStoreState = versionStateAfter;
+          mutateReview(f.review);
+          throw error;
+        }
+        if (patched && method === 'GET' && url.pathname === '/v1/reviewSubmissions/review-1')
+          return { data: f.review };
+      }
+    });
+    await assert.rejects(
+      cancelReview(f.client, cancelOptions),
+      thrown => thrown === error && thrown.stage === 'apple-review-cancel'
+    );
+  }
 });
