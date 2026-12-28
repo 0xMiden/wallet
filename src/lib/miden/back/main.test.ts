@@ -13,15 +13,20 @@ const _g = globalThis as any;
 _g.__mainTest = {
   onRequest: jest.fn(),
   onNotFound: jest.fn(),
+  onDisconnect: jest.fn(),
   broadcast: jest.fn(),
   storeWatch: jest.fn(),
   doSync: jest.fn(),
   resetSyncBackoffForEndpointChange: jest.fn(),
+  releaseGuardianRecoveriesOnEndpointChange: jest.fn(),
   startTransactionProcessing: jest.fn(),
   resetMidenClient: jest.fn(),
   loadEndpointOverrides: jest.fn(),
   initBridgeConfig: jest.fn(async () => undefined),
+  burnerShieldEnabled: true,
+  bridgeConfigListeners: [] as Array<() => void>,
   swSignCallback: jest.fn(async () => new Uint8Array([0xab, 0xcd])),
+  retrySwapPaybackVerification: jest.fn(async (_txId: string) => true),
   client: {
     importNoteBytes: jest.fn(),
     syncState: jest.fn(),
@@ -30,10 +35,20 @@ _g.__mainTest = {
   }
 };
 
+jest.mock('lib/miden/storage-health', () => {
+  const actual = jest.requireActual('lib/miden/storage-health');
+  return {
+    ...actual,
+    markWalletStorageUnavailable: jest.fn(actual.markWalletStorageUnavailable)
+  };
+});
+
 jest.mock('lib/miden/back/defaults', () => ({
+  PublicError: jest.requireActual('lib/miden/back/public-error').PublicError,
   intercom: {
     onRequest: (cb: any) => (globalThis as any).__mainTest.onRequest(cb),
     onNotFound: (cb: any) => (globalThis as any).__mainTest.onNotFound(cb),
+    onDisconnect: (port: any, cb: any) => (globalThis as any).__mainTest.onDisconnect(port, cb),
     broadcast: (msg: any) => (globalThis as any).__mainTest.broadcast(msg),
     isConnected: () => true
   }
@@ -45,12 +60,26 @@ jest.mock('lib/miden/back/store', () => ({
     watch: jest.fn(),
     map: () => ({ watch: (cb: any) => (globalThis as any).__mainTest.storeWatch(cb) })
   },
+  withUnlocked: (run: (state: { vault: unknown }) => unknown) => {
+    const state = (globalThis as any).__mainTest.sidebarStoreState ?? { vault: null, currentAccount: null };
+    if (!state.vault) throw new Error('Wallet is locked');
+    return run({ vault: state.vault });
+  },
   toFront: jest.fn()
 }));
 
 jest.mock('./sync-manager', () => ({
   doSync: (force?: boolean) => (globalThis as any).__mainTest.doSync(force),
   resetSyncBackoffForEndpointChange: () => (globalThis as any).__mainTest.resetSyncBackoffForEndpointChange()
+}));
+
+jest.mock('./guardian-recovery', () => ({
+  releaseGuardianRecoveriesOnEndpointChange: () =>
+    (globalThis as any).__mainTest.releaseGuardianRecoveriesOnEndpointChange()
+}));
+
+jest.mock('lib/miden/swap/payback-claim', () => ({
+  retrySwapPaybackVerification: (txId: string) => (globalThis as any).__mainTest.retrySwapPaybackVerification(txId)
 }));
 
 jest.mock('./transaction-processor', () => ({
@@ -72,6 +101,7 @@ jest.mock('lib/miden/back/miden-client-proxy', () => {
   return {
     ...actual,
     markOpStarted: jest.fn(),
+    acknowledgeRecoveryImportStart: jest.fn(() => undefined),
     handleOffscreenStageEvent: jest.fn(),
     handleOffscreenSubmitGate: jest.fn(async () => ({ ok: true })),
     reloadOffscreenEndpointOverrides: jest.fn(async () => true)
@@ -150,15 +180,36 @@ jest.mock('../sdk/miden-client', () => ({
 
 jest.mock('lib/miden-chain/effective-endpoints', () => ({
   getEffectiveNetworkName: () => 'testnet',
+  getEffectiveRpcUrl: () => (globalThis as any).__mainTest.recoveryRpc ?? 'https://node.invalid',
+  getEndpointState: () => ({ override: null, feeFaucetId: undefined }),
+  whenEndpointOverridesLoaded: async () => undefined,
   loadEndpointOverrides: async () => (globalThis as any).__mainTest.loadEndpointOverrides(),
   subscribeEffectiveEndpoints: jest.fn(),
   // The delivery sweep's pass reads it; without it every pass throws and leaves no idle finding to test.
   isNoteTransportConfigured: () => true
 }));
 
-jest.mock('lib/remote-config/runtime', () => ({
-  ...jest.requireActual('lib/remote-config/runtime'),
-  initBridgeConfig: async () => (globalThis as any).__mainTest.initBridgeConfig()
+jest.mock('@miden-sdk/miden-sdk/lazy', () => ({
+  ...jest.requireActual('@miden-sdk/miden-sdk/lazy'),
+  getWasmOrThrow: async () => ({}),
+  NoteFile: { deserialize: () => ({ noteType: () => 'NoteDetails', noteId: () => undefined, free: () => {} }) }
+}));
+
+jest.mock('lib/remote-config/runtime', () => {
+  const actual = jest.requireActual('lib/remote-config/runtime');
+  return {
+    ...actual,
+    initBridgeConfig: async () => (globalThis as any).__mainTest.initBridgeConfig(),
+    subscribeBridgeConfig: (listener: () => void) => {
+      (globalThis as any).__mainTest.bridgeConfigListeners.push(listener);
+      return actual.subscribeBridgeConfig(listener);
+    }
+  };
+});
+
+jest.mock('lib/remote-config/values', () => ({
+  ...jest.requireActual('lib/remote-config/values'),
+  isBurnerShieldEnabled: () => (globalThis as any).__mainTest.burnerShieldEnabled
 }));
 
 const mockOnRequest = _g.__mainTest.onRequest;
@@ -263,6 +314,17 @@ jest.mock('lib/miden/back/actions', () => ({
   predictionsSignL1Action: jest.fn(),
   predictionsSignUserAction: jest.fn(),
   predictionsSignBurnerEvmOp: jest.fn(),
+  shieldGetOrCreateBurner: jest.fn(),
+  shieldRotateBurner: jest.fn(),
+  shieldRetireBurner: jest.fn(),
+  shieldListBurners: jest.fn(),
+  shieldUpdateBurner: jest.fn(),
+  shieldPreviewAddresses: jest.fn(),
+  shieldSignEvmOp: jest.fn(),
+  shieldSignPersonalMessage: jest.fn(),
+  shieldSignTypedData: jest.fn(),
+  shieldGetTransitRingStatus: jest.fn(),
+  shieldEnsureTransitRing: jest.fn(),
   getAlertsPublicKey: jest.fn(),
   signAlertsLogin: jest.fn(),
   getAlertsE2eePublicKey: jest.fn(),
@@ -286,6 +348,7 @@ import { PLATFORM_RESET_STORAGE_KEY } from 'lib/platform-auth/types';
 import { WalletMessageType, WalletStatus } from 'lib/shared/types';
 
 import { start } from './main';
+import { shieldBackRouter } from './shield-router';
 import { CONNECTIVITY_CATEGORIES } from '../activity/connectivity-state';
 import { ICON_BY_TYPE, ITransaction, ITransactionStatus, TRANSACTION_STAGES } from '../db/types';
 import { __resetNoteDeliverySweepForTests, sweepNoteDeliveries } from '../transaction/note-delivery-sweep';
@@ -302,6 +365,8 @@ beforeEach(async () => {
   mockPlatformStartup.mockReset().mockResolvedValue(undefined);
   _g.__mainTest.nativeScope = 'rpc|devnet';
   _g.__mainTest.nativeRevision = 0;
+  _g.__mainTest.burnerShieldEnabled = true;
+  _g.__mainTest.bridgeConfigListeners = [];
   for (const k of Object.keys(_g.__mainConnStore)) delete _g.__mainConnStore[k];
   // `current` in connectivity-state is module state that nothing else here resets, and
   // the real mutators run in this suite. Reset it from the HARNESS, not as a side
@@ -869,9 +934,16 @@ describe('processRequest', () => {
     // just stopped pointing at. A fused SW that keeps them syncs once per 30 min against
     // the new endpoint and withholds the success that is the fuse's only exit (#777).
     expect(_g.__mainTest.resetSyncBackoffForEndpointChange).toHaveBeenCalledTimes(1);
+    expect(_g.__mainTest.releaseGuardianRecoveriesOnEndpointChange).toHaveBeenCalledTimes(1);
     // Before the client is replaced, so the next probe cannot be turned away by a
     // window the old node earned.
     expect(_g.__mainTest.resetSyncBackoffForEndpointChange.mock.invocationCallOrder[0]).toBeLessThan(
+      mockResetMidenClient.mock.invocationCallOrder[0]
+    );
+    expect(mockLoadEndpointOverrides.mock.invocationCallOrder[0]).toBeLessThan(
+      _g.__mainTest.releaseGuardianRecoveriesOnEndpointChange.mock.invocationCallOrder[0]
+    );
+    expect(_g.__mainTest.releaseGuardianRecoveriesOnEndpointChange.mock.invocationCallOrder[0]).toBeLessThan(
       mockResetMidenClient.mock.invocationCallOrder[0]
     );
   });
@@ -968,6 +1040,18 @@ describe('processRequest', () => {
     expect(mockClient.syncState).not.toHaveBeenCalled();
   });
 
+  it('ImportNoteBytesRequest queues the bytes and rethrows WalletStorageUnavailableError', async () => {
+    const { WalletStorageUnavailableError } = await import('../storage-health');
+    const noteBytes = Buffer.from([1, 2, 3]).toString('base64');
+    const error = new WalletStorageUnavailableError();
+    mockClient.importNoteBytes.mockRejectedValueOnce(error);
+
+    await expect(dispatch({ type: WalletMessageType.ImportNoteBytesRequest, noteBytes })).rejects.toBe(error);
+
+    expect(mockQueueNoteImport).toHaveBeenCalledWith(noteBytes);
+    expect(mockClient.syncState).not.toHaveBeenCalled();
+  });
+
   // #788 follow-up: the Activity notice's Retry drains the dead-letter store in
   // the realm that owns the import pass — here, the SW.
   it('RetryDeadletteredNotesRequest runs the drain action and reports the requeued count', async () => {
@@ -980,6 +1064,44 @@ describe('processRequest', () => {
     expect(Actions.retryDeadletteredNotes).toHaveBeenCalledTimes(1);
   });
 
+  it('RetrySwapPaybackVerificationRequest triggers forced sync only when applied and swallows sync failures', async () => {
+    const mockRetry = _g.__mainTest.retrySwapPaybackVerification as jest.Mock;
+    mockRetry.mockReset();
+    mockDoSync.mockClear();
+
+    mockRetry.mockResolvedValueOnce(true);
+    mockDoSync.mockRejectedValueOnce(new Error('sync busy'));
+    const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const appliedRes = await dispatch({
+        type: WalletMessageType.RetrySwapPaybackVerificationRequest,
+        transactionId: 'swap-1'
+      });
+      await Promise.resolve();
+      expect(appliedRes).toEqual({
+        type: WalletMessageType.RetrySwapPaybackVerificationResponse,
+        applied: true
+      });
+      expect(mockRetry).toHaveBeenCalledWith('swap-1');
+      expect(mockDoSync).toHaveBeenCalledWith(true);
+
+      mockDoSync.mockClear();
+      mockRetry.mockResolvedValueOnce(false);
+      const skippedRes = await dispatch({
+        type: WalletMessageType.RetrySwapPaybackVerificationRequest,
+        transactionId: 'swap-2'
+      });
+      expect(skippedRes).toEqual({
+        type: WalletMessageType.RetrySwapPaybackVerificationResponse,
+        applied: false
+      });
+      expect(mockRetry).toHaveBeenCalledWith('swap-2');
+      expect(mockDoSync).not.toHaveBeenCalled();
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
+
   it('ExportNoteRequest returns base64-encoded export bytes', async () => {
     const res = await dispatch({
       type: WalletMessageType.ExportNoteRequest,
@@ -987,6 +1109,146 @@ describe('processRequest', () => {
     });
     expect(res.type).toBe(WalletMessageType.ExportNoteResponse);
     expect(res.noteBytes).toBe(Buffer.from([1, 2, 3]).toString('base64'));
+  });
+
+  it('ExportNoteRequest falls back to delegatedNoteFileBytes when local export fails', async () => {
+    const noteBytes = new Uint8Array([9, 8, 7]);
+    mockClient.exportNote.mockRejectedValueOnce(new Error('output note not found'));
+    await Repo.transactions.put({
+      id: 'delegated-send-1',
+      type: 'send',
+      accountId: 'acct-1',
+      status: ITransactionStatus.Completed,
+      initiatedAt: 1,
+      displayIcon: ICON_BY_TYPE.send,
+      outputNoteIds: ['0xNoteABC'],
+      noteDelivery: 'undelivered',
+      delegatedNoteFileBytes: noteBytes
+    } as ITransaction);
+
+    try {
+      const res = await dispatch({
+        type: WalletMessageType.ExportNoteRequest,
+        noteId: '0xnoteabc'
+      });
+      expect(res.type).toBe(WalletMessageType.ExportNoteResponse);
+      expect(res.noteBytes).toBe(Buffer.from(noteBytes).toString('base64'));
+    } finally {
+      await Repo.transactions.delete('delegated-send-1');
+    }
+  });
+
+  it('ExportNoteRequest rethrows when local export fails with no delegated fallback or when killed', async () => {
+    mockClient.exportNote.mockRejectedValueOnce(new Error('output note not found'));
+    await expect(
+      dispatch({
+        type: WalletMessageType.ExportNoteRequest,
+        noteId: 'missing-note'
+      })
+    ).rejects.toThrow('output note not found');
+
+    mockClient.exportNote.mockRejectedValueOnce(new Error('output note not found'));
+    await Repo.transactions.put({
+      id: 'delegated-send-multi',
+      type: 'send',
+      accountId: 'acct-1',
+      status: ITransactionStatus.Completed,
+      initiatedAt: 1,
+      displayIcon: ICON_BY_TYPE.send,
+      outputNoteIds: ['0xNoteMulti1', '0xNoteMulti2'],
+      noteDelivery: 'undelivered',
+      delegatedNoteFileBytes: new Uint8Array([4, 5, 6])
+    } as ITransaction);
+    try {
+      await expect(
+        dispatch({
+          type: WalletMessageType.ExportNoteRequest,
+          noteId: '0xnotemulti1'
+        })
+      ).rejects.toThrow('output note not found');
+    } finally {
+      await Repo.transactions.delete('delegated-send-multi');
+    }
+
+    mockClient.exportNote.mockRejectedValueOnce(new Error('output note not found'));
+    await Repo.transactions.put({
+      id: 'delegated-send-scoped',
+      type: 'send',
+      accountId: 'acct-1',
+      status: ITransactionStatus.Completed,
+      initiatedAt: 1,
+      displayIcon: ICON_BY_TYPE.send,
+      outputNoteIds: ['0xFeeNote', '0xNoteScoped'],
+      relayNoteIds: ['0xNoteScoped'],
+      noteDelivery: 'undelivered',
+      delegatedNoteFileBytes: new Uint8Array([7, 8, 9])
+    } as ITransaction);
+    try {
+      const res = await dispatch({
+        type: WalletMessageType.ExportNoteRequest,
+        noteId: '0xnotescoped'
+      });
+      expect(res).toEqual({
+        type: WalletMessageType.ExportNoteResponse,
+        noteBytes: Buffer.from(new Uint8Array([7, 8, 9])).toString('base64')
+      });
+      mockClient.exportNote.mockRejectedValueOnce(new Error('output note not found'));
+      await expect(
+        dispatch({
+          type: WalletMessageType.ExportNoteRequest,
+          noteId: '0xfeenote'
+        })
+      ).rejects.toThrow('output note not found');
+    } finally {
+      await Repo.transactions.delete('delegated-send-scoped');
+    }
+
+    mockClient.exportNote.mockRejectedValueOnce(new WasmClientPoisonedError('watchdog'));
+    await Repo.transactions.put({
+      id: 'delegated-send-2',
+      type: 'send',
+      accountId: 'acct-1',
+      status: ITransactionStatus.Completed,
+      initiatedAt: 1,
+      displayIcon: ICON_BY_TYPE.send,
+      outputNoteIds: ['0xNoteDEF'],
+      noteDelivery: 'undelivered',
+      delegatedNoteFileBytes: new Uint8Array([1, 2, 3])
+    } as ITransaction);
+    try {
+      await expect(
+        dispatch({
+          type: WalletMessageType.ExportNoteRequest,
+          noteId: '0xnotedef'
+        })
+      ).rejects.toThrow('WASM client poisoned (watchdog)');
+    } finally {
+      await Repo.transactions.delete('delegated-send-2');
+    }
+
+    const trap = new WebAssembly.RuntimeError('unreachable');
+    mockClient.exportNote.mockRejectedValueOnce(trap);
+    await Repo.transactions.put({
+      id: 'delegated-send-trap',
+      type: 'send',
+      accountId: 'acct-1',
+      status: ITransactionStatus.Completed,
+      initiatedAt: 1,
+      displayIcon: ICON_BY_TYPE.send,
+      outputNoteIds: ['0xNoteTRAP'],
+      noteDelivery: 'undelivered',
+      delegatedNoteFileBytes: new Uint8Array([7, 8, 9])
+    } as ITransaction);
+    try {
+      await expect(
+        dispatch({
+          type: WalletMessageType.ExportNoteRequest,
+          noteId: '0xnotetrap'
+        })
+      ).rejects.toBe(trap);
+    } finally {
+      await Repo.transactions.delete('delegated-send-trap');
+    }
   });
 
   it('GetInputNoteDetailsRequest with empty noteIds returns []', async () => {
@@ -1528,6 +1790,532 @@ describe('processRequest', () => {
     });
   });
 
+  it('dispatches all Shield requests to Actions', async () => {
+    const shieldBurner = {
+      origin: 'https://app.uniswap.org',
+      accountPublicKey: 'pk',
+      siteIndex: 0,
+      epoch: 0,
+      retry: 0,
+      address: '0x1111111111111111111111111111111111111111',
+      mode: 'sticky',
+      chainId: 8453,
+      dirtyApprovals: false,
+      activeApprovals: [],
+      createdAt: 1,
+      lastActiveAt: 1
+    };
+    const transitStatus = { enabled: true, accounts: [] };
+
+    Actions.shieldGetOrCreateBurner.mockResolvedValueOnce(shieldBurner);
+    expect(
+      await dispatch({
+        type: WalletMessageType.ShieldGetOrCreateBurnerRequest,
+        accountPublicKey: 'pk',
+        origin: 'https://app.uniswap.org',
+        chainId: 8453
+      })
+    ).toEqual({ type: WalletMessageType.ShieldGetOrCreateBurnerResponse, burner: shieldBurner });
+
+    Actions.shieldRotateBurner.mockResolvedValueOnce(shieldBurner);
+    expect(
+      await dispatch({
+        type: WalletMessageType.ShieldRotateBurnerRequest,
+        accountPublicKey: 'pk',
+        origin: 'https://app.uniswap.org',
+        chainId: 8453
+      })
+    ).toEqual({ type: WalletMessageType.ShieldRotateBurnerResponse, burner: shieldBurner });
+
+    Actions.shieldRetireBurner.mockResolvedValueOnce(shieldBurner);
+    expect(
+      await dispatch({
+        type: WalletMessageType.ShieldRetireBurnerRequest,
+        accountPublicKey: 'pk',
+        origin: 'https://app.uniswap.org'
+      })
+    ).toEqual({ type: WalletMessageType.ShieldRetireBurnerResponse, burner: shieldBurner });
+
+    Actions.shieldListBurners.mockResolvedValueOnce([shieldBurner]);
+    expect(
+      await dispatch({ type: WalletMessageType.ShieldListBurnersRequest, accountPublicKey: 'pk', includeRetired: true })
+    ).toEqual({ type: WalletMessageType.ShieldListBurnersResponse, burners: [shieldBurner] });
+
+    Actions.shieldUpdateBurner.mockResolvedValueOnce(shieldBurner);
+    expect(
+      await dispatch({
+        type: WalletMessageType.ShieldUpdateBurnerRequest,
+        accountPublicKey: 'pk',
+        origin: 'https://app.uniswap.org',
+        patch: { dirtyApprovals: true }
+      })
+    ).toEqual({ type: WalletMessageType.ShieldUpdateBurnerResponse, burner: shieldBurner });
+
+    Actions.shieldPreviewAddresses.mockResolvedValueOnce([{ siteIndex: 0, epoch: 0, address: shieldBurner.address }]);
+    expect(
+      await dispatch({
+        type: WalletMessageType.ShieldDerivePreviewRequest,
+        accountPublicKey: 'pk',
+        startSiteIndex: 0,
+        siteCount: 1,
+        epochsPerSite: 1
+      })
+    ).toEqual({
+      type: WalletMessageType.ShieldDerivePreviewResponse,
+      addresses: [{ siteIndex: 0, epoch: 0, address: shieldBurner.address }]
+    });
+
+    Actions.shieldSignEvmOp.mockResolvedValueOnce({ op: 'authorization', signature: '0x03' });
+    expect(
+      await dispatch({
+        type: WalletMessageType.ShieldSignEvmOpRequest,
+        accountPublicKey: 'pk',
+        origin: 'https://app.uniswap.org',
+        chainId: 8453,
+        request: { op: 'authorization', chainId: 8453, nonce: 0 }
+      })
+    ).toEqual({
+      type: WalletMessageType.ShieldSignEvmOpResponse,
+      result: { op: 'authorization', signature: '0x03' }
+    });
+
+    Actions.shieldSignPersonalMessage.mockResolvedValueOnce({
+      signature: '0x04',
+      erc1271Signature: '0x04',
+      address: shieldBurner.address
+    });
+    expect(
+      await dispatch({
+        type: WalletMessageType.ShieldSignPersonalMessageRequest,
+        accountPublicKey: 'pk',
+        origin: 'https://app.uniswap.org',
+        message: 'hi'
+      })
+    ).toEqual({
+      type: WalletMessageType.ShieldSignPersonalMessageResponse,
+      result: { signature: '0x04', erc1271Signature: '0x04', address: shieldBurner.address }
+    });
+
+    Actions.shieldSignTypedData.mockResolvedValueOnce({
+      signature: '0x05',
+      erc1271Signature: '0x05',
+      address: shieldBurner.address
+    });
+    expect(
+      await dispatch({
+        type: WalletMessageType.ShieldSignTypedDataRequest,
+        accountPublicKey: 'pk',
+        origin: 'https://app.uniswap.org',
+        chainId: 8453,
+        typedData: {}
+      })
+    ).toEqual({
+      type: WalletMessageType.ShieldSignTypedDataResponse,
+      result: { signature: '0x05', erc1271Signature: '0x05', address: shieldBurner.address }
+    });
+
+    Actions.shieldGetTransitRingStatus.mockResolvedValueOnce(transitStatus);
+    expect(
+      await dispatch({ type: WalletMessageType.ShieldGetTransitRingStatusRequest, accountPublicKey: 'pk' })
+    ).toEqual({ type: WalletMessageType.ShieldGetTransitRingStatusResponse, status: transitStatus });
+
+    Actions.shieldEnsureTransitRing.mockResolvedValueOnce(transitStatus);
+    expect(await dispatch({ type: WalletMessageType.ShieldEnsureTransitRingRequest, accountPublicKey: 'pk' })).toEqual({
+      type: WalletMessageType.ShieldEnsureTransitRingResponse,
+      status: transitStatus
+    });
+
+    Actions.shieldListBurners.mockResolvedValueOnce([shieldBurner]);
+    Actions.processDApp.mockClear();
+    const tabRes = await dispatch(
+      {
+        type: MidenMessageType.PageRequest,
+        origin: 'https://app.uniswap.org',
+        payload: { __shield: true, kind: 'tab-active', title: 'Uniswap' }
+      },
+      { sender: { id: 'ext-1', url: 'https://app.uniswap.org/swap' } }
+    );
+    expect(tabRes).toEqual({ type: MidenMessageType.PageResponse, payload: { __shield: true, ok: true } });
+    expect(Actions.processDApp).not.toHaveBeenCalled();
+
+    const mismatchRes = await dispatch(
+      {
+        type: MidenMessageType.PageRequest,
+        origin: 'https://app.uniswap.org',
+        payload: { __shield: true, kind: 'tab-active', title: 'Spoof' }
+      },
+      { sender: { id: 'ext-1', url: 'https://evil.example/phish' } }
+    );
+    expect(mismatchRes).toEqual({
+      type: MidenMessageType.PageResponse,
+      payload: { error: { code: 4100, message: 'Sender origin mismatch' } }
+    });
+
+    const missingSenderRes = await dispatch(
+      {
+        type: MidenMessageType.PageRequest,
+        origin: 'https://app.uniswap.org',
+        payload: { __shield: true, kind: 'tab-active', title: 'Missing' }
+      },
+      { sender: { id: 'ext-1' } }
+    );
+    expect(missingSenderRes).toEqual({
+      type: MidenMessageType.PageResponse,
+      payload: { error: { code: 4100, message: 'Missing sender origin' } }
+    });
+
+    Actions.isDAppEnabled.mockResolvedValueOnce(false);
+    const disabledRes = await dispatch(
+      {
+        type: MidenMessageType.PageRequest,
+        origin: 'https://app.uniswap.org',
+        payload: { __shield: true, kind: 'tab-active', title: 'Disabled' }
+      },
+      { sender: { id: 'ext-1', url: 'https://app.uniswap.org/swap' } }
+    );
+    expect(disabledRes).toEqual({
+      type: MidenMessageType.PageResponse,
+      payload: { error: { code: 4100, message: 'dApp connections are disabled in settings' } }
+    });
+
+    expect(await dispatch({ type: WalletMessageType.ShieldSetSidePanelOpenRequest, open: true })).toEqual({
+      type: WalletMessageType.ShieldSetSidePanelOpenResponse
+    });
+    const activeStateRes = await dispatch({ type: WalletMessageType.ShieldGetActiveTabStateRequest });
+    expect(activeStateRes.type).toBe(WalletMessageType.ShieldGetActiveTabStateResponse);
+
+    (_g.__mainTest.onDisconnect as jest.Mock).mockClear();
+    const setPanelSpy = jest.spyOn(shieldBackRouter, 'setSidePanelOpen');
+    let panelDisconnectCb: (() => void) | undefined;
+    (_g.__mainTest.onDisconnect as jest.Mock).mockImplementationOnce((_port: any, cb: () => void) => {
+      panelDisconnectCb = cb;
+    });
+    const sidePanelPort = {
+      name: 'sidepanel',
+      sender: { id: 'ext-1', url: 'chrome-extension://ext-1/sidepanel.html' },
+      onDisconnect: { addListener: jest.fn() }
+    };
+    await dispatch({ type: WalletMessageType.ShieldSetSidePanelOpenRequest, open: true }, sidePanelPort);
+    await dispatch({ type: WalletMessageType.ShieldSetSidePanelOpenRequest, open: true }, sidePanelPort);
+    expect(_g.__mainTest.onDisconnect).toHaveBeenCalledTimes(1);
+    expect(_g.__mainTest.onDisconnect).toHaveBeenCalledWith(sidePanelPort, expect.any(Function));
+    expect((shieldBackRouter as any).deps().hasActiveSidePanel()).toBe(true);
+    panelDisconnectCb?.();
+    expect(setPanelSpy).toHaveBeenLastCalledWith(false, sidePanelPort);
+    shieldBackRouter.setSidePanelOpen(false);
+    expect((shieldBackRouter as any).deps().hasActiveSidePanel()).toBe(false);
+    setPanelSpy.mockRestore();
+
+    const handlePageSpy = jest
+      .spyOn(shieldBackRouter, 'handlePageRequest')
+      .mockRejectedValueOnce(new Error('unexpected router crash'));
+    const wrappedErrRes = await dispatch(
+      {
+        type: MidenMessageType.PageRequest,
+        origin: 'https://app.uniswap.org',
+        payload: { __shield: true, kind: 'rpc', method: 'eth_chainId' }
+      },
+      { sender: { id: 'ext-1', url: 'https://app.uniswap.org/swap' } }
+    );
+    expect(wrappedErrRes).toEqual({
+      type: MidenMessageType.PageResponse,
+      payload: { error: { code: 4900, message: 'unexpected router crash' } }
+    });
+    handlePageSpy.mockRestore();
+
+    const order: string[] = [];
+    let releaseHydrate!: () => void;
+    let releaseRotate!: () => void;
+    let releaseRetire!: () => void;
+    let releaseUpdate!: () => void;
+    const hydrateSpy = jest.spyOn(shieldBackRouter, 'ensureSessionHydrated').mockImplementationOnce(
+      () =>
+        new Promise<void>(r => {
+          releaseHydrate = () => {
+            order.push('hydrated');
+            r();
+          };
+        })
+    );
+    const rotSpy = jest.spyOn(shieldBackRouter, 'onBurnerRotated').mockImplementationOnce(
+      () =>
+        new Promise<void>(r => {
+          releaseRotate = () => {
+            order.push('rotated');
+            r();
+          };
+        })
+    );
+    const retSpy = jest.spyOn(shieldBackRouter, 'onBurnerRetired').mockImplementationOnce(
+      () =>
+        new Promise<void>(r => {
+          releaseRetire = () => {
+            order.push('retired');
+            r();
+          };
+        })
+    );
+    const updSpy = jest.spyOn(shieldBackRouter, 'onBurnerUpdated').mockImplementationOnce(
+      () =>
+        new Promise<void>(r => {
+          releaseUpdate = () => {
+            order.push('updated');
+            r();
+          };
+        })
+    );
+    try {
+      const pState = dispatch({ type: WalletMessageType.ShieldGetActiveTabStateRequest }).then(() =>
+        order.push('reply:state')
+      );
+      await new Promise(r => setTimeout(r, 0));
+      expect(order).toEqual([]);
+      releaseHydrate();
+      await pState;
+      expect(order).toEqual(['hydrated', 'reply:state']);
+
+      order.length = 0;
+      Actions.shieldRotateBurner.mockResolvedValueOnce(shieldBurner);
+      const pRot = dispatch({
+        type: WalletMessageType.ShieldRotateBurnerRequest,
+        accountPublicKey: 'pk',
+        origin: 'https://app.uniswap.org',
+        chainId: 8453
+      }).then(() => order.push('reply:rot'));
+      await new Promise(r => setTimeout(r, 0));
+      expect(order).toEqual([]);
+      releaseRotate();
+      await pRot;
+      expect(order).toEqual(['rotated', 'reply:rot']);
+
+      order.length = 0;
+      Actions.shieldRetireBurner.mockResolvedValueOnce(shieldBurner);
+      const pRet = dispatch({
+        type: WalletMessageType.ShieldRetireBurnerRequest,
+        accountPublicKey: 'pk',
+        origin: 'https://app.uniswap.org'
+      }).then(() => order.push('reply:ret'));
+      await new Promise(r => setTimeout(r, 0));
+      expect(order).toEqual([]);
+      releaseRetire();
+      await pRet;
+      expect(order).toEqual(['retired', 'reply:ret']);
+
+      order.length = 0;
+      Actions.shieldUpdateBurner.mockResolvedValueOnce(shieldBurner);
+      const pUpd = dispatch({
+        type: WalletMessageType.ShieldUpdateBurnerRequest,
+        accountPublicKey: 'pk',
+        origin: 'https://app.uniswap.org',
+        patch: { dirtyApprovals: true }
+      }).then(() => order.push('reply:upd'));
+      await new Promise(r => setTimeout(r, 0));
+      expect(order).toEqual([]);
+      releaseUpdate();
+      await pUpd;
+      expect(order).toEqual(['updated', 'reply:upd']);
+    } finally {
+      hydrateSpy.mockRestore();
+      rotSpy.mockRestore();
+      retSpy.mockRestore();
+      updSpy.mockRestore();
+    }
+  });
+
+  it('answers ShieldEnabledRequest, fails closed when disabled, drops broadcasts, and resets on true-to-false toggle', async () => {
+    expect(await dispatch({ type: MidenMessageType.ShieldEnabledRequest })).toEqual({
+      type: MidenMessageType.ShieldEnabledResponse,
+      enabled: true
+    });
+
+    const resetSpy = jest.spyOn(shieldBackRouter, 'resetSession').mockImplementation(() => undefined);
+    const setPanelSpy = jest.spyOn(shieldBackRouter, 'setSidePanelOpen');
+    const handlePageSpy = jest.spyOn(shieldBackRouter, 'handlePageRequest');
+
+    try {
+      _g.__mainTest.burnerShieldEnabled = false;
+      for (const listener of _g.__mainTest.bridgeConfigListeners) listener();
+      expect(resetSpy).toHaveBeenCalledTimes(1);
+      expect(resetSpy).toHaveBeenCalledWith({ clearPersistedSession: true });
+
+      expect(await dispatch({ type: MidenMessageType.ShieldEnabledRequest })).toEqual({
+        type: MidenMessageType.ShieldEnabledResponse,
+        enabled: false
+      });
+
+      mockBroadcast.mockClear();
+      (shieldBackRouter as any).broadcastFn?.({
+        tabId: 1,
+        origin: 'https://app.uniswap.org',
+        zone: 'public',
+        chainId: 8453,
+        burner: null,
+        pendingConfirm: null
+      });
+      expect(mockBroadcast).not.toHaveBeenCalled();
+
+      Actions.isDAppEnabled.mockClear();
+      const pageRes = await dispatch(
+        {
+          type: MidenMessageType.PageRequest,
+          origin: 'https://app.uniswap.org',
+          payload: { __shield: true, kind: 'rpc', method: 'eth_chainId' }
+        },
+        { sender: { id: 'ext-1', url: 'https://app.uniswap.org/swap' } }
+      );
+      expect(pageRes).toEqual({
+        type: MidenMessageType.PageResponse,
+        payload: { error: { code: 4100, message: 'Burner Shield is disabled' } }
+      });
+      expect(Actions.isDAppEnabled).not.toHaveBeenCalled();
+      expect(handlePageSpy).not.toHaveBeenCalled();
+
+      const reqs = [
+        {
+          type: WalletMessageType.ShieldGetOrCreateBurnerRequest,
+          accountPublicKey: 'pk',
+          origin: 'https://app.uniswap.org',
+          chainId: 8453
+        },
+        {
+          type: WalletMessageType.ShieldRotateBurnerRequest,
+          accountPublicKey: 'pk',
+          origin: 'https://app.uniswap.org',
+          chainId: 8453
+        },
+        {
+          type: WalletMessageType.ShieldRetireBurnerRequest,
+          accountPublicKey: 'pk',
+          origin: 'https://app.uniswap.org'
+        },
+        { type: WalletMessageType.ShieldListBurnersRequest, accountPublicKey: 'pk' },
+        {
+          type: WalletMessageType.ShieldUpdateBurnerRequest,
+          accountPublicKey: 'pk',
+          origin: 'https://app.uniswap.org',
+          patch: { dirtyApprovals: true }
+        },
+        {
+          type: WalletMessageType.ShieldDerivePreviewRequest,
+          accountPublicKey: 'pk',
+          startSiteIndex: 0,
+          siteCount: 1,
+          epochsPerSite: 1
+        },
+        {
+          type: WalletMessageType.ShieldSignEvmOpRequest,
+          accountPublicKey: 'pk',
+          origin: 'https://app.uniswap.org',
+          chainId: 8453,
+          request: { op: 'authorization', chainId: 8453, nonce: 0 }
+        },
+        {
+          type: WalletMessageType.ShieldSignPersonalMessageRequest,
+          accountPublicKey: 'pk',
+          origin: 'https://app.uniswap.org',
+          message: '0x1234'
+        },
+        {
+          type: WalletMessageType.ShieldSignTypedDataRequest,
+          accountPublicKey: 'pk',
+          origin: 'https://app.uniswap.org',
+          chainId: 8453,
+          typedData: {}
+        },
+        { type: WalletMessageType.ShieldGetTransitRingStatusRequest, accountPublicKey: 'pk' },
+        { type: WalletMessageType.ShieldEnsureTransitRingRequest, accountPublicKey: 'pk' },
+        { type: WalletMessageType.ShieldResolveConfirmRequest, confirmId: 'c1', approved: true },
+        { type: WalletMessageType.ShieldGetPendingConfirmRequest, confirmId: 'c1' },
+        {
+          type: WalletMessageType.ShieldConnectTabRequest,
+          accountPublicKey: 'pk',
+          origin: 'https://app.uniswap.org',
+          chainId: 8453
+        },
+        { type: WalletMessageType.ShieldDisconnectTabRequest, origin: 'https://app.uniswap.org' },
+        {
+          type: WalletMessageType.ShieldSwitchChainRequest,
+          accountPublicKey: 'pk',
+          origin: 'https://app.uniswap.org',
+          chainId: 42161
+        },
+        {
+          type: WalletMessageType.ShieldSetModeRequest,
+          accountPublicKey: 'pk',
+          origin: 'https://app.uniswap.org',
+          mode: 'oneshot'
+        },
+        {
+          type: WalletMessageType.ShieldSubmitInternalBatchRequest,
+          accountPublicKey: 'pk',
+          origin: 'https://app.uniswap.org',
+          chainId: 8453,
+          calls: []
+        }
+      ];
+      for (const r of reqs) {
+        await expect(dispatch(r)).rejects.toThrow('Burner Shield is disabled');
+      }
+
+      expect(await dispatch({ type: WalletMessageType.ShieldGetActiveTabStateRequest })).toEqual({
+        type: WalletMessageType.ShieldGetActiveTabStateResponse,
+        state: {
+          tabId: null,
+          origin: null,
+          zone: 'private',
+          chainId: 8453,
+          burner: null,
+          pendingConfirm: null
+        }
+      });
+
+      setPanelSpy.mockClear();
+      expect(await dispatch({ type: WalletMessageType.ShieldSetSidePanelOpenRequest, open: true })).toEqual({
+        type: WalletMessageType.ShieldSetSidePanelOpenResponse
+      });
+      expect(setPanelSpy).not.toHaveBeenCalled();
+    } finally {
+      resetSpy.mockRestore();
+      setPanelSpy.mockRestore();
+      handlePageSpy.mockRestore();
+    }
+  });
+
+  it('clears stale shield_connected_origins_v1 on startup when bridge config is ready and burnerShield is disabled', async () => {
+    const browser = (await import('webextension-polyfill')).default;
+    const prevStorage = (browser as any).storage;
+    const sessionGet = jest.fn<Promise<Record<string, unknown>>, [string]>(async () => ({
+      shield_connected_origins_v1: ['pk-1::https://app.uniswap.org']
+    }));
+    const sessionRemove = jest.fn(async () => undefined);
+    (browser as any).storage = {
+      ...prevStorage,
+      session: { get: sessionGet, set: jest.fn(async () => undefined), remove: sessionRemove }
+    };
+    const resetSpy = jest.spyOn(shieldBackRouter, 'resetSession');
+    _g.__mainTest.burnerShieldEnabled = false;
+    mockInitBridgeConfig.mockResolvedValueOnce({ status: 'ready' });
+    try {
+      await start();
+      expect(sessionGet).toHaveBeenCalledWith('shield_connected_origins_v1');
+      expect(resetSpy).toHaveBeenCalledWith({ clearPersistedSession: true });
+      expect(sessionRemove).toHaveBeenCalledWith('shield_connected_origins_v1');
+
+      // When session storage has no stale origins, default disabled startup performs zero removals.
+      resetSpy.mockClear();
+      sessionRemove.mockClear();
+      sessionGet.mockResolvedValueOnce({});
+      mockInitBridgeConfig.mockResolvedValueOnce({ status: 'ready' });
+      await start();
+      expect(resetSpy).not.toHaveBeenCalled();
+      expect(sessionRemove).not.toHaveBeenCalled();
+    } finally {
+      _g.__mainTest.burnerShieldEnabled = true;
+      resetSpy.mockRestore();
+      (browser as any).storage = prevStorage;
+    }
+  });
+
   it('GetAuthSecretKeyRequest returns the key from Actions', async () => {
     const res = await dispatch({
       type: WalletMessageType.GetAuthSecretKeyRequest,
@@ -1684,6 +2472,16 @@ describe('processRequest', () => {
     expect(Actions.refreshBackup).toHaveBeenCalledWith('transaction-completed');
     expect(Actions.deleteBackup).not.toHaveBeenCalled();
     expect(res).toEqual({ type: WalletMessageType.BackupRefreshResponse, outcome: 'updated' });
+
+    const badgeWitnesses = { 'first-send': { transactionIds: ['a'.repeat(64)], verifiedAt: 1 } };
+    Actions.refreshBackup.mockResolvedValueOnce('unchanged');
+    const badgeRes = await dispatch({
+      type: WalletMessageType.BackupRefreshRequest,
+      reason: 'badges-changed',
+      badgeWitnesses
+    });
+    expect(Actions.refreshBackup).toHaveBeenLastCalledWith('badges-changed', badgeWitnesses);
+    expect(badgeRes).toEqual({ type: WalletMessageType.BackupRefreshResponse, outcome: 'unchanged' });
   });
 
   it('BackupDeleteProfileRequest deletes the backup profile and answers its outcome', async () => {
@@ -2114,6 +2912,27 @@ describe('registerOffscreenSignHandler (reverse-IPC sign channel, issue #260 sli
     expect(_g.__mainTest.swSignCallback).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ['accepted', () => Promise.resolve({ ok: true }), true],
+    ['denied', () => Promise.resolve({ ok: false }), false],
+    ['invalid', () => Promise.resolve({ ok: true, generation: 'gen-secret' }), false],
+    ['rejected', () => Promise.reject(new Error('port closed')), false]
+  ] as const)('answers a %s recovery import acknowledgement', async (_name, reply, ok) => {
+    proxyMock.acknowledgeRecoveryImportStart.mockImplementationOnce(reply);
+    const sendResponse = jest.fn();
+
+    const ret = signListener()(
+      { target: 'sw', type: 'OFFSCREEN_OP_STARTED', op_id: 'op-import' },
+      ownSender,
+      sendResponse
+    );
+
+    expect(ret).toBe(true);
+    expect(proxyMock.markOpStarted).toHaveBeenCalledWith('op-import');
+    await flushMicro();
+    expect(sendResponse).toHaveBeenCalledWith({ ok });
+  });
+
   it('routes an OFFSCREEN_TELEMETRY_EVENT to the telemetry handler and returns false', async () => {
     // The offscreen document is the one realm that can neither install a page
     // transport nor be detected as the worker — it has a `window` and never
@@ -2157,7 +2976,14 @@ describe('registerOffscreenSignHandler (reverse-IPC sign channel, issue #260 sli
     });
 
     it('refuses an op-started signal from another extension, so a write deadline cannot be armed remotely', () => {
-      const ret = signListener()({ target: 'sw', type: 'OFFSCREEN_OP_STARTED', op_id: 'not-ours' }, foreign, jest.fn());
+      const sendResponse = jest.fn();
+      const ret = signListener()(
+        { target: 'sw', type: 'OFFSCREEN_OP_STARTED', op_id: 'not-ours' },
+        foreign,
+        sendResponse
+      );
+      expect(proxyMock.acknowledgeRecoveryImportStart).not.toHaveBeenCalled();
+      expect(sendResponse).not.toHaveBeenCalled();
 
       expect(ret).toBe(false);
       expect(proxyMock.markOpStarted).not.toHaveBeenCalled();
@@ -2276,7 +3102,10 @@ describe('registerOffscreenSignHandler (reverse-IPC sign channel, issue #260 sli
   });
 
   it('ignores an OFFSCREEN_OP_STARTED with a non-string op_id (no markOpStarted, no crash)', () => {
-    const ret = signListener()({ target: 'sw', type: 'OFFSCREEN_OP_STARTED' }, ownSender, jest.fn());
+    const sendResponse = jest.fn();
+    const ret = signListener()({ target: 'sw', type: 'OFFSCREEN_OP_STARTED' }, ownSender, sendResponse);
+    expect(proxyMock.acknowledgeRecoveryImportStart).not.toHaveBeenCalled();
+    expect(sendResponse).not.toHaveBeenCalled();
     expect(ret).toBe(false);
     expect(proxyMock.markOpStarted).not.toHaveBeenCalled();
   });
@@ -2567,6 +3396,172 @@ describe('registerOffscreenSignHandler (reverse-IPC sign channel, issue #260 sli
   });
 });
 
+describe('offscreen recovery note retention', () => {
+  function makeVault() {
+    const writes: string[][] = [];
+    const retain = async (
+      change: (data: {
+        accounts: unknown[];
+        notes: string[];
+        transfers: Record<string, unknown>;
+        limits: unknown[];
+      }) =>
+        | { accounts: unknown[]; notes: string[]; transfers: Record<string, unknown>; limits: unknown[] }
+        | Promise<{ accounts: unknown[]; notes: string[]; transfers: Record<string, unknown>; limits: unknown[] }>,
+      assertCurrent: () => void
+    ) => {
+      assertCurrent();
+      const data = await change({ accounts: [], notes: [], transfers: {}, limits: [] });
+      assertCurrent();
+      writes.push(data.notes);
+    };
+    return { storageJournal: { retain }, writes };
+  }
+
+  it.each([
+    { name: 'retains a body-bearing note in the initiating vault', replaceVault: false },
+    { name: 'refuses retention after the initiating vault is replaced at the same RPC', replaceVault: true }
+  ])('$name', async ({ replaceVault }) => {
+    const vaultA = makeVault();
+    const vaultB = makeVault();
+    _g.__mainTest.recoveryRpc = 'https://node.invalid';
+    _g.__mainTest.sidebarStoreState = { vault: vaultA, currentAccount: null, status: WalletStatus.Ready };
+    const offscreen = Object.getOwnPropertyDescriptor(chrome, 'offscreen');
+    const sendMessage = Object.getOwnPropertyDescriptor(chrome.runtime, 'sendMessage');
+    const noteBytes = Uint8Array.of(1, 2, 3);
+    const noteB64 = 'AQID';
+    const resultB64 = 'bm90ZS1pZA==';
+    let finishCall: (response: { ok: true; op_id: string; resultB64: string; durationMs: number }) => void = () => {};
+    const send = jest.fn(
+      (_message: { op_id: string }) =>
+        new Promise<{ ok: true; op_id: string; resultB64: string; durationMs: number }>(resolve => {
+          finishCall = resolve;
+        })
+    );
+    Object.defineProperty(chrome, 'offscreen', {
+      configurable: true,
+      value: { hasDocument: async () => true, createDocument: jest.fn() }
+    });
+    Object.defineProperty(chrome.runtime, 'sendMessage', { configurable: true, value: send });
+    const pending: Promise<string | null> = proxyMock.midenClientProxy.call('importNoteBytes', [noteBytes]);
+
+    try {
+      await flushStorage();
+      expect(send).toHaveBeenCalledTimes(1);
+      const [{ op_id: opId }] = send.mock.calls[0]!;
+      expect(opId).toEqual(expect.any(String));
+      if (replaceVault) {
+        _g.__mainTest.sidebarStoreState = { vault: vaultB, currentAccount: null, status: WalletStatus.Ready };
+      }
+
+      const reply = jest.fn();
+      expect(
+        capturedRuntimeListeners[0]!(
+          {
+            target: 'sw',
+            type: 'OFFSCREEN_RETAIN_RECOVERY_NOTES',
+            op_id: opId,
+            scope: 'https://node.invalid',
+            notes: [noteB64]
+          },
+          ownSender,
+          reply
+        )
+      ).toBe(true);
+      await flushStorage();
+
+      expect({ reply: reply.mock.calls, writesA: vaultA.writes, writesB: vaultB.writes }).toEqual({
+        reply: [[!replaceVault]],
+        writesA: replaceVault ? [] : [[noteB64]],
+        writesB: []
+      });
+    } finally {
+      finishCall({ ok: true, op_id: send.mock.calls[0]?.[0].op_id ?? '', resultB64, durationMs: 0 });
+      delete _g.__mainTest.sidebarStoreState;
+      delete _g.__mainTest.recoveryRpc;
+      if (offscreen) Object.defineProperty(chrome, 'offscreen', offscreen);
+      else Reflect.deleteProperty(chrome, 'offscreen');
+      if (sendMessage) Object.defineProperty(chrome.runtime, 'sendMessage', sendMessage);
+      else Reflect.deleteProperty(chrome.runtime, 'sendMessage');
+      await pending;
+    }
+  });
+
+  it('validates OFFSCREEN_STORAGE_FAILURE kind and phase strictly and drops raw IPC strings', async () => {
+    const storageHealth = await import('lib/miden/storage-health');
+    const spy = jest.mocked(storageHealth.markWalletStorageUnavailable);
+    spy.mockClear();
+    spy.mockResolvedValue(undefined);
+    try {
+      const reply1 = jest.fn();
+      expect(
+        capturedRuntimeListeners[0]!(
+          {
+            target: 'sw',
+            type: 'OFFSCREEN_STORAGE_FAILURE',
+            kind: 'quota',
+            phase: 'write',
+            errorName: 'QuotaExceededError mtst1aqsjql4cyylvpu2d2cwpxumpvvw5depe'
+          },
+          ownSender,
+          reply1
+        )
+      ).toBe(true);
+      await flushStorage();
+      expect(spy).toHaveBeenLastCalledWith('sdk_indexeddb_failure', undefined, {
+        site: 'sdk_on_failure',
+        kind: 'quota',
+        phase: 'write'
+      });
+      expect(reply1).toHaveBeenCalledWith(true);
+
+      const reply2 = jest.fn();
+      const rawSecret = '0x' + 'bb'.repeat(32);
+      expect(
+        capturedRuntimeListeners[0]!(
+          {
+            target: 'sw',
+            type: 'OFFSCREEN_STORAGE_FAILURE',
+            kind: `injected-${rawSecret}`,
+            phase: 'read',
+            errorName: rawSecret
+          },
+          ownSender,
+          reply2
+        )
+      ).toBe(true);
+      await flushStorage();
+      expect(spy).toHaveBeenLastCalledWith('sdk_indexeddb_failure', undefined, {
+        site: 'sdk_on_failure',
+        phase: 'read'
+      });
+      expect(JSON.stringify(spy.mock.calls)).not.toContain(rawSecret);
+      expect(reply2).toHaveBeenCalledWith(true);
+
+      spy.mockRejectedValueOnce(new Error('storage failure rejected'));
+      const reply3 = jest.fn();
+      expect(
+        capturedRuntimeListeners[0]!(
+          {
+            target: 'sw',
+            type: 'OFFSCREEN_STORAGE_FAILURE',
+            kind: 'io',
+            phase: 'commit'
+          },
+          ownSender,
+          reply3
+        )
+      ).toBe(true);
+      await flushStorage();
+      expect(reply3).toHaveBeenCalledWith(false);
+    } finally {
+      const actual = jest.requireActual<typeof import('lib/miden/storage-health')>('lib/miden/storage-health');
+      spy.mockImplementation(actual.markWalletStorageUnavailable);
+      spy.mockClear();
+    }
+  });
+});
+
 describe('bounded E2E offscreen authorization storage', () => {
   const key = 'e2e_mainnet_send_authorization';
   const mode = process.env.MIDEN_E2E_TEST;
@@ -2834,11 +3829,12 @@ describe('sidebar canRead storage cache', () => {
     const connectPublisher = async (visibilityKey = '[]') => {
       const addListener = jest.fn();
       const postMessage = jest.fn();
-      await connect({ ...portBase, name: 'sidebar-home', postMessage, onMessage: { addListener } });
+      const disconnect = jest.fn();
+      await connect({ ...portBase, name: 'sidebar-home', postMessage, disconnect, onMessage: { addListener } });
       await flushStorage();
       const publish = addListener.mock.calls[0][0] as (msg: unknown) => void;
       publish({ ...model, vaultKey, visibilityKey });
-      return { publish, postMessage };
+      return { publish, postMessage, disconnect };
     };
 
     const connectReader = async () => {
@@ -3073,7 +4069,7 @@ describe('sidebar canRead storage cache', () => {
   it('clears cached storage state when effective endpoints change', async () => {
     const h = await setupSidebarHarness();
     try {
-      await h.connectPublisher();
+      const pub = await h.connectPublisher();
       expect(await h.connectReader()).toHaveBeenCalledWith({ ...h.model, networkName: 'testnet' });
       expect(h.getSpy).toHaveBeenCalledTimes(1);
 
@@ -3082,6 +4078,7 @@ describe('sidebar canRead storage cache', () => {
 
       delete h.backingStore[SIDEBAR_SYNC_VAULT_KEY];
       endpointListener?.();
+      expect(pub.disconnect).toHaveBeenCalledTimes(1);
 
       await h.connectPublisher();
       expect(await h.connectReader()).toHaveBeenCalledWith(null);

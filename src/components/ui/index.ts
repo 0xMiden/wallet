@@ -87,6 +87,9 @@ export type { SegmentedControlProps, SegmentedControlItem } from './SegmentedCon
 export { MarketsLensRail } from './MarketsLensRail';
 export type { MarketsLensRailProps, MarketLensOption, MarketLensId } from './MarketsLensRail';
 
+export { BubblePointer } from './BubblePointer';
+export type { BubblePointerProps } from './BubblePointer';
+
 export { BottomNav } from './BottomNav';
 export type { BottomNavProps, BottomNavItem } from './BottomNav';
 

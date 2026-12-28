@@ -1070,7 +1070,7 @@ const guardian = await adapter.requestGuardianInfo();
 // { isGuardianAccount, guardianEndpoint, guardianProvider, guardianSyncStatus }</code></pre></div>
         <ul class="list">
           <li><code>requestPrivateNotes(filter, noteIds?)</code> takes the SDK's <code>NoteFilterTypes</code>; pass <code>NoteFilterTypes.List</code> with ids to ask for specific notes.</li>
-          <li>Every Bread account is a Guardian account. <code>requestGuardianInfo</code> reports its Guardian operator and sync state; the desktop provider does not implement it yet.</li>
+          <li>New Bread accounts are Guardian accounts; <code>requestGuardianInfo</code> reports their Guardian operator and sync state. Non-Guardian (such as imported or older single-key) or missing accounts return <code>isGuardianAccount: false</code> with <code>null</code> for the other fields, and <code>guardianEndpoint</code> and <code>guardianProvider</code> can also be <code>null</code> on a Guardian account when no operator endpoint resolves.</li>
         </ul>
       </section>
 
@@ -1469,7 +1469,7 @@ if (window.bread?.auth) {
             <tr><td>Fullscreen ignored</td><td>The meta tag was added after <code>DOMContentLoaded</code>, for example by a bundle, or its value is not exactly <code>fullscreen</code>.</td></tr>
             <tr><td><code>theme-color</code> ignored</td><td>Bread accepts only <code>#RRGGBB</code>.</td></tr>
             <tr><td>Blank page on Android</td><td>Plain-http dev server. Use https.</td></tr>
-            <tr><td><code>createAccount</code> fails</td><td>Bread does not create accounts for dApps; the extension and phones refuse it, desktop does not define it.</td></tr>
+            <tr><td><code>createAccount</code> fails</td><td>Bread does not create accounts for dApps; the extension, phones and desktop refuse it.</td></tr>
           </tbody>
         </table></div>
       </section>

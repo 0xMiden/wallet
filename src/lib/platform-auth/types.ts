@@ -14,6 +14,11 @@ export interface PlatformUnlockRecord extends PlatformCredentialMetadata {
   wrappedKey: string;
 }
 
+export interface PlatformAuthCredential {
+  credentialId: string;
+  prfSecret: string;
+}
+
 export interface PlatformUnlockState {
   available: boolean;
   hasPassword: boolean;

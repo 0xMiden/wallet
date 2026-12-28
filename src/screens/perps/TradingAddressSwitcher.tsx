@@ -151,7 +151,7 @@ export const TradingAddressSwitcher: FC<TradingAddressSwitcherProps> = ({ open, 
                         placeholder={t('perpsAliasPlaceholder')}
                         maxLength={32}
                         onChange={e => setAliasInput(e.target.value)}
-                        className="h-9 min-w-0 flex-1 rounded-xl border border-hairline bg-page px-3 text-body-sm text-ink outline-none focus-visible:ring-2 focus-visible:ring-accent-perps"
+                        className="h-9 min-w-0 flex-1 rounded-full border border-hairline bg-page px-3 text-body-sm text-ink outline-none focus-visible:ring-2 focus-visible:ring-accent-perps"
                       />
                       <Button
                         size="sm"

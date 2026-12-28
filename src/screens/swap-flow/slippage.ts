@@ -30,10 +30,11 @@ export function slippageBpsToPercent(bps: number): string {
 /**
  * The basis points a typed percent stands for, or undefined when it is not a number with at most
  * two decimals inside the range. Lexical: the two decimal digits are read off the string, so no
- * float can round "0.29" to 28.
+ * float can round "0.29" to 28. The point may be a comma, which is what a decimal keypad types on a
+ * comma-decimal locale.
  */
 export function slippagePercentToBps(draft: string): number | undefined {
-  const match = /^\s*(\d*)(?:\.(\d{0,2}))?\s*$/.exec(draft);
+  const match = /^\s*(\d*)(?:[.,](\d{0,2}))?\s*$/.exec(draft);
   if (!match) return undefined;
   const whole = match[1] ?? '';
   const fraction = match[2] ?? '';

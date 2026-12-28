@@ -668,3 +668,44 @@ test('Apple inventory and verification accept unmanaged IMESSAGE_APP screenshot 
   const ver = await verifyScreenshots(wrappedClient, ios());
   assert.equal(ver.matches, true);
 });
+
+test('Apple screenshot inventory prefers appVersionState over deprecated appStoreState', async () => {
+  for (const [attributes, expectedMatch] of [
+    [{ platform: 'IOS', versionString: '1.17.7', appVersionState: 'DEVELOPER_REJECTED' }, true],
+    [
+      {
+        platform: 'IOS',
+        versionString: '1.17.7',
+        appVersionState: 'DEVELOPER_REJECTED',
+        appStoreState: 'READY_FOR_SALE'
+      },
+      true
+    ],
+    [
+      {
+        platform: 'IOS',
+        versionString: '1.17.7',
+        appVersionState: 'READY_FOR_SALE',
+        appStoreState: 'PREPARE_FOR_SUBMISSION'
+      },
+      false
+    ]
+  ]) {
+    const c = appleClient();
+    const baseRequest = c.client.request;
+    const wrappedClient = {
+      async request(method, path, options) {
+        if (method === 'GET' && path.includes('/appStoreVersions?')) {
+          return { data: [{ type: 'appStoreVersions', id: 'version', attributes }] };
+        }
+        return baseRequest(method, path, options);
+      }
+    };
+    const options = { ...ios(), allowWrites: true, pollMs: 0, wait: async () => {} };
+    if (expectedMatch) {
+      assert.equal((await syncScreenshots(wrappedClient, options)).matches, true);
+    } else {
+      await assert.rejects(syncScreenshots(wrappedClient, options), /eligible editable draft/);
+    }
+  }
+});

@@ -107,6 +107,8 @@ export interface TransactionRowSnapshot {
   transactionId?: string;
   /** Set on a receipt imported from a peer device or recovered from Guardian history. */
   restoredFromBackup?: boolean;
+  /** Set on a row recovered from Guardian history. */
+  recovered?: boolean;
   /** Set atomically with the flip to GeneratingTransaction — the "it started building" tripwire. */
   processingStartedAt?: number;
   /** First written by `setTransactionStage(id, 'syncing')`, before the status flip. */
@@ -322,6 +324,7 @@ export async function readTransactionRowsInPage(query: TransactionRowsQuery): Pr
           secondaryAccountId: row.secondaryAccountId === undefined ? undefined : String(row.secondaryAccountId),
           transactionId: row.transactionId === undefined ? undefined : String(row.transactionId),
           restoredFromBackup: row.restoredFromBackup === true ? true : undefined,
+          recovered: row.recovered === true ? true : undefined,
           processingStartedAt: row.processingStartedAt === undefined ? undefined : Number(row.processingStartedAt),
           stage: row.stage === undefined ? undefined : String(row.stage),
           nextEligibleAt: row.nextEligibleAt === undefined ? undefined : Number(row.nextEligibleAt),
@@ -361,6 +364,11 @@ export async function readTransactionRow(page: Page, rowId: string): Promise<Tra
   return rows.find(row => row.id === rowId) ?? null;
 }
 
+/** True when a row originated on this device rather than backup restore or Guardian history recovery. */
+export function isOwnTransactionRow(row: Pick<TransactionRowSnapshot, 'restoredFromBackup' | 'recovered'>): boolean {
+  return !row.restoredFromBackup && !row.recovered;
+}
+
 /** Compact one-line rendering of a row, for timeout diagnostics. */
 export function describeTransactionRow(row: TransactionRowSnapshot): string {
   const status = row.status === undefined ? 'no-status' : (txStatusName(row.status) ?? `status=${row.status}`);
@@ -368,6 +376,8 @@ export function describeTransactionRow(row: TransactionRowSnapshot): string {
     `${row.id} type=${row.type ?? '?'} ${status} amount=${row.amount ?? '-'} ` +
     `to=${row.secondaryAccountId ?? '-'} txHash=${row.transactionId ?? '-'} ` +
     `stage=${row.stage ?? '-'} processingStartedAt=${row.processingStartedAt ?? '-'}` +
+    (row.restoredFromBackup ? ' restored' : '') +
+    (row.recovered ? ' recovered' : '') +
     (row.error ? ` error=${JSON.stringify(row.error)}` : '')
   );
 }
@@ -403,6 +413,7 @@ export async function waitForSendRow(page: Page, query: SendRowQuery): Promise<T
     seen = rows.filter(row => row.type === 'send');
     const match = seen.find(
       row =>
+        isOwnTransactionRow(row) &&
         row.secondaryAccountId === query.recipient &&
         row.amount === wantAmount &&
         row.status === query.status &&

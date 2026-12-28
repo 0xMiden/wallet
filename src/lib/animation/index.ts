@@ -6,6 +6,7 @@ export { springKeyframeStops, springToLinearEasing, supportsLinearEasing } from 
 export { MORPH_TIMING, springProgressAt, springTimeToReach, type MorphTiming, type SpringSample } from './morph';
 export { presets, presetNames, usePreset, resolvePreset, type MotionPreset, type PresetName } from './presets';
 export {
+  pageDissolve,
   pageSlideEntrance,
   pageSlideParallax,
   pageSlideCovered,
@@ -35,6 +36,7 @@ export {
   type ExploreMotion
 } from './explore';
 export { homeReveal, playHomeReveal } from './home-reveal';
+export { playBreadWait, type BreadWaitLayer } from './bread-wait';
 export { copyMotion, COPY_FEEDBACK_MS, type CopyMotion, type CopySwapMotion } from './copy';
 export { installSheetKeyframes, sheetKeyframesCss, sheetMotion, sheetMotionVars, type SheetCurve } from './sheet';
 export { pagerMotion } from './pager';

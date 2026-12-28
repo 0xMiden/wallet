@@ -32,12 +32,18 @@ import {
   canSupplyRecipientEvidence,
   IPerpsTransfer,
   IPredictionsTransfer,
+  IShieldBurner,
+  IShieldRelayJob,
   ITransaction,
   ITransactionStatus,
   type ITransactionType,
   storedSendRecipientAddress
 } from './db/types';
 import { PersistedSpendingLimit } from './spending-limits/types';
+import { observeWalletStorageError, WalletStorageUnavailableError } from './storage-health';
+import type { orderFromSavedRequest } from './transaction/pinned-replay-check';
+import type { RowJudgement } from './transaction/reconcile-judge';
+import { evidenceKey } from './transaction/verdict-rules';
 import { type IRewardsReceipt, REWARDS_ALL_KV_KEYS } from '../rewards/types';
 
 export enum Table {
@@ -52,7 +58,10 @@ export enum Table {
   RewardsReceipts = 'rewardsReceipts',
   RewardsTransactionRevision = 'rewardsTransactionRevision',
   RewardsPerpsTransferRevision = 'rewardsPerpsTransferRevision',
-  RewardsPredictionTransferRevision = 'rewardsPredictionTransferRevision'
+  RewardsPredictionTransferRevision = 'rewardsPredictionTransferRevision',
+  Recovery = 'recovery',
+  ShieldBurners = 'shieldBurners',
+  ShieldRelayJobs = 'shieldRelayJobs'
 }
 
 type RewardsEvidenceSource = Table.Transactions | Table.PerpsTransfers | Table.PredictionsTransfers;
@@ -126,12 +135,22 @@ export const PREDICTIONS_TRANSFERS_V3_9_STORE = 'id,accountId,[accountId+burnerI
 export const CLAIM_PACKETS_V4_STORE = 'packId,role,senderAccountId,createdAt,reclaimHeight';
 export const REWARDS_RECEIPTS_V4_STORE =
   'id,seasonId,accountId,vertical,settledAt,[seasonId+vertical],[seasonId+utcDay]';
+export const SHIELD_BURNERS_V5_3_STORE =
+  '[accountPublicKey+origin],origin,accountPublicKey,[accountPublicKey+siteIndex],address,retiredAt,lastActiveAt';
+export const SHIELD_RELAY_JOBS_V5_3_STORE =
+  'jobId,chainId,burnerAddress,*sentHashes,finalTxHash,batchId,status,updatedAt';
 
 /** The current `spendingLimits` shape (1.9), exported for the same reason as the 1.7 constants above. */
 export const SPENDING_LIMITS_V19_STORE = indexes('accountId', 'revision');
 
 // Types a badge is built from, beside the predicate below. The repo test locks this list to the badge module's union.
-export const BADGE_EVIDENCE_ROW_TYPES: readonly ITransactionType[] = ['send', 'swap', 'consume', 'bridged-receive'];
+export const BADGE_EVIDENCE_ROW_TYPES: readonly ITransactionType[] = [
+  'send',
+  'swap',
+  'consume',
+  'bridged-receive',
+  'bridged-send'
+];
 
 const BADGE_EVIDENCE_ROW_TYPE_SET: ReadonlySet<string> = new Set(BADGE_EVIDENCE_ROW_TYPES);
 
@@ -564,6 +583,12 @@ function defineSchema(target: Dexie): void {
   target.version(5).stores({});
   // Reapply the revision stores to databases already on main version 5.
   target.version(5.1).stores({});
+  target.version(5.2).stores({ [Table.Recovery]: 'id' });
+  // v5.3 - local-only Burner Shield per-origin registry and relay job/hash tracker (never exported in backups).
+  target.version(5.3).stores({
+    [Table.ShieldBurners]: SHIELD_BURNERS_V5_3_STORE,
+    [Table.ShieldRelayJobs]: SHIELD_RELAY_JOBS_V5_3_STORE
+  });
 
   // Every new transaction row is inserted with add or bulkAdd, so the placeable-`initiatedAt` check
   // (#1007) sits on `add` alone. It is a middleware, not a `creating` hook, because any hook routes
@@ -610,7 +635,7 @@ function defineSchema(target: Dexie): void {
 // concerns collide. It applies to every `modify` on this database, including the schema upgrades
 // above, which walk the whole table.
 function buildTridentDb(name: string): Dexie {
-  const target = new Dexie(name, { modifyChunkSize: 25 });
+  const target = new Dexie(name, { modifyChunkSize: 25, chromeTransactionDurability: 'strict' });
   defineSchema(target);
   installRewardsEvidenceRevisions(target);
   installWalletStorageDiagnostics(target);
@@ -687,10 +712,20 @@ function observeWalletStorage<T>(
   try {
     // Keep the invoked promise's chain and Dexie's active transaction zone.
     return invoke().then(undefined, (error: unknown) => {
+      observeWalletStorageError(error, 'dexie_storage_error', {
+        site: 'dexie_middleware',
+        storageOwner: owner,
+        storageOperation: operation
+      });
       annotateCrash(error, { storageOwner: owner, storageOperation: operation });
       throw error;
     });
   } catch (error) {
+    observeWalletStorageError(error, 'dexie_storage_error', {
+      site: 'dexie_middleware',
+      storageOwner: owner,
+      storageOperation: operation
+    });
     annotateCrash(error, { storageOwner: owner, storageOperation: operation });
     throw error;
   }
@@ -716,9 +751,25 @@ function installWalletStorageDiagnostics(target: Dexie): void {
         const [stores] = args;
         const store = stores.length === 1 ? stores[0] : undefined;
         const owner = store === undefined ? 'wallet_database' : (walletTableOwner(store) ?? 'wallet_database');
+        const site = store === Table.Recovery ? 'dexie_generation' : 'dexie_middleware';
         try {
-          return down.transaction(...args);
+          const tx = down.transaction(...args);
+          if (typeof (tx as IDBTransaction).addEventListener === 'function') {
+            (tx as IDBTransaction).addEventListener('abort', () =>
+              observeWalletStorageError((tx as IDBTransaction).error, 'dexie_storage_error', {
+                site,
+                storageOwner: owner,
+                storageOperation: 'transaction'
+              })
+            );
+          }
+          return tx;
         } catch (error) {
+          observeWalletStorageError(error, 'dexie_storage_error', {
+            site,
+            storageOwner: owner,
+            storageOperation: 'transaction'
+          });
           annotateCrash(error, { storageOwner: owner, storageOperation: 'transaction' });
           throw error;
         }
@@ -745,7 +796,18 @@ function installWalletStorageDiagnostics(target: Dexie): void {
             observeWalletStorage(() => table.mutate(...args), owner, 'mutate').then(
               (response: DBCoreMutateResponse) => {
                 // DBCore resolves partial failures; Dexie builds the public aggregate later.
+                let observed = false;
                 for (const failure of Object.values(response.failures)) {
+                  if (
+                    !observed &&
+                    observeWalletStorageError(failure, 'dexie_storage_error', {
+                      site: 'dexie_middleware',
+                      storageOwner: owner,
+                      storageOperation: 'mutate'
+                    })
+                  ) {
+                    observed = true;
+                  }
                   annotateCrash(failure, { storageOwner: owner, storageOperation: 'mutate' });
                 }
                 return response;
@@ -762,7 +824,13 @@ function installWalletStorageDiagnostics(target: Dexie): void {
   const rejectOpen = (error: unknown): never => {
     // A failed upgrade can already identify a table through Dexie's error links.
     const existing: StorageCrashDiagnostics = snapshotCrashDiagnostics(error);
-    if (existing.storageOwner === undefined || existing.storageOperation === undefined) {
+    const hasExistingPair = existing.storageOwner !== undefined && existing.storageOperation !== undefined;
+    observeWalletStorageError(error, 'dexie_storage_error', {
+      site: 'dexie_open',
+      storageOwner: hasExistingPair ? existing.storageOwner : 'wallet_database',
+      storageOperation: hasExistingPair ? existing.storageOperation : 'open'
+    });
+    if (!hasExistingPair) {
       annotateCrash(error, { storageOwner: 'wallet_database', storageOperation: 'open' });
     }
     throw error;
@@ -778,6 +846,34 @@ function installWalletStorageDiagnostics(target: Dexie): void {
 }
 
 export const db = buildTridentDb('TridentMain');
+
+const recovery = db.table<{ id: string; generation: string }, string>(Table.Recovery);
+
+export async function readWalletStoreGeneration(): Promise<string | undefined> {
+  try {
+    return (await recovery.get('wallet'))?.generation;
+  } catch (error) {
+    observeWalletStorageError(error, 'dexie_storage_error', { site: 'dexie_generation' });
+    throw error;
+  }
+}
+
+export async function writeWalletStoreGeneration(generation: string): Promise<void> {
+  try {
+    await db.transaction('rw', recovery, async () => {
+      const active = (await recovery.get('wallet'))?.generation;
+      if (active && active !== generation) throw new Error('Wallet storage generation changed');
+      if (!active) await recovery.add({ id: 'wallet', generation });
+    });
+  } catch (error) {
+    observeWalletStorageError(error, 'dexie_storage_error', {
+      site: 'dexie_generation',
+      storageOwner: 'wallet_database',
+      storageOperation: 'transaction'
+    });
+    throw error;
+  }
+}
 
 export const transactions = db.table<ITransaction, string>(Table.Transactions);
 
@@ -802,16 +898,26 @@ export function readRewardsEvidence<T>(
   });
 }
 
+const RECIPIENT_HISTORY_VERSION = 2;
+
 interface RecipientHistoryProgress {
   id: 'history';
   lastId?: IndexableType;
   complete: boolean;
+  version?: number;
 }
+
+const isRecipientHistoryCurrent = (progress: RecipientHistoryProgress | undefined): boolean =>
+  progress?.complete === true && progress.version === RECIPIENT_HISTORY_VERSION;
 
 const recipientHistory = db.table<RecipientHistoryProgress, string>(Table.RecipientHistory);
 const recipientTransactions = db.table<ITransaction, IndexableType>(Table.Transactions);
 const recipientHistoryBatchSize = 16;
-const finishedRecipientHistory = { id: 'history', complete: true } satisfies RecipientHistoryProgress;
+const finishedRecipientHistory = {
+  id: 'history',
+  complete: true,
+  version: RECIPIENT_HISTORY_VERSION
+} satisfies RecipientHistoryProgress;
 let recipientHistoryPreparation: Promise<void> | undefined;
 
 export function prepareRecipientHistory(): Promise<void> {
@@ -824,28 +930,30 @@ export function prepareRecipientHistory(): Promise<void> {
     await ensureSdkWasmReady();
 
     while (true) {
-      const { progress, keys, rows } = await db.transaction(
+      const { isCurrent, progress, keys, rows } = await db.transaction(
         'r',
         [recipientTransactions, recipientHistory],
         async () => {
           const progress = await recipientHistory.get('history');
-          const pending = progress?.complete
+          const isCurrent = isRecipientHistoryCurrent(progress);
+          const resumeId = progress?.version === RECIPIENT_HISTORY_VERSION ? progress.lastId : undefined;
+          const pending = isCurrent
             ? recipientTransactions.where(recipientEvidencePendingIndex).equals(1)
-            : progress?.lastId === undefined
+            : resumeId === undefined
               ? recipientTransactions.orderBy('id')
-              : recipientTransactions.where('id').above(progress.lastId);
+              : recipientTransactions.where('id').above(resumeId);
           const keys = await pending.limit(recipientHistoryBatchSize).primaryKeys();
-          return { progress, keys, rows: keys.length ? await recipientTransactions.bulkGet(keys) : [] };
+          return { isCurrent, progress, keys, rows: keys.length ? await recipientTransactions.bulkGet(keys) : [] };
         }
       );
-      if (progress?.complete && progress.lastId === undefined && !keys.length) return;
+      if (isCurrent && progress?.lastId === undefined && !keys.length) return;
 
       // Decode outside the write transaction so transaction status updates never wait for WASM.
       const candidates = rows.map(row => {
         const input = recipientEvidenceInput(row);
-        const evidence: ITransaction['recipientEvidence'] = input
-          ? [canonicalWalletAccountId(input[0]), recipientKey(input[1])]
-          : undefined;
+        const sender = input ? canonicalWalletAccountId(input[0]) : '';
+        const key = input ? recipientKey(input[1]) : '';
+        const evidence: ITransaction['recipientEvidence'] = sender && key ? [sender, key] : undefined;
         return { input, evidence };
       });
       await db.transaction('rw', [recipientTransactions, recipientHistory], async tx => {
@@ -856,7 +964,7 @@ export function prepareRecipientHistory(): Promise<void> {
           currentId === undefined || priorId === undefined
             ? currentId === priorId
             : compareIdbKeys(currentId, priorId) === 0;
-        if (current?.complete !== progress?.complete || !sameId) return;
+        if (current?.complete !== progress?.complete || current?.version !== progress?.version || !sameId) return;
 
         const latest = keys.length ? await recipientTransactions.bulkGet(keys) : [];
         const updates = latest.flatMap((row, i) => {
@@ -886,10 +994,10 @@ export function prepareRecipientHistory(): Promise<void> {
           }
         }
 
-        if (!progress?.complete || progress.lastId !== undefined) {
+        if (!isCurrent || progress?.lastId !== undefined) {
           await recipientHistory.put(
-            !progress?.complete && keys.length === recipientHistoryBatchSize
-              ? { id: 'history', lastId: keys.at(-1), complete: false }
+            !isCurrent && keys.length === recipientHistoryBatchSize
+              ? { id: 'history', lastId: keys.at(-1), complete: false, version: RECIPIENT_HISTORY_VERSION }
               : finishedRecipientHistory
           );
         }
@@ -903,12 +1011,23 @@ export function prepareRecipientHistory(): Promise<void> {
 }
 
 export async function hasSentToRecipient(sender: string, recipient: string): Promise<boolean> {
+  if (!sender || !recipient) return false;
+  const { ensureSdkWasmReady } = await import('lib/miden-chain/constants');
+  const { canonicalWalletAccountId } = await import('./sdk/helpers');
+  const { recipientKey } = await import('./transaction/recipient');
+  await ensureSdkWasmReady();
+  const canonicalSender = canonicalWalletAccountId(sender);
+  const canonicalRecipient = recipientKey(recipient);
+  if (!canonicalSender || !canonicalRecipient) return false;
   while (true) {
     const known = await db.transaction('r', [transactions, recipientHistory], async () => {
       // Old wallet builds accepted local-looking fields in backup JSON. Trust the
       // derived index only after every legacy row has been checked.
-      if (!(await recipientHistory.get('history'))?.complete) return undefined;
-      const match = await transactions.where(recipientEvidenceIndex).equals([sender, recipient]).firstKey();
+      if (!isRecipientHistoryCurrent(await recipientHistory.get('history'))) return undefined;
+      const match = await transactions
+        .where(recipientEvidenceIndex)
+        .equals([canonicalSender, canonicalRecipient])
+        .firstKey();
       if (match !== undefined) return true;
       const pending = await transactions.where(recipientEvidencePendingIndex).equals(1).firstKey();
       return pending === undefined ? false : undefined;
@@ -1019,6 +1138,8 @@ export const perpsTransfers = db.table<IPerpsTransfer, string>(Table.PerpsTransf
 export const predictionsTransfers = db.table<IPredictionsTransfer, string>(Table.PredictionsTransfers);
 export const claimPackets = db.table<IClaimPacketRecord, string>(Table.ClaimPackets);
 export const rewardsReceipts = db.table<IRewardsReceipt, string>(Table.RewardsReceipts);
+export const shieldBurners = db.table<IShieldBurner, [string, string]>(Table.ShieldBurners);
+export const shieldRelayJobs = db.table<IShieldRelayJob, string>(Table.ShieldRelayJobs);
 
 /**
  * Builds an independent, uniquely-named database running the exact same version chain as the
@@ -1093,7 +1214,7 @@ const isTaggedBigInt = (value: object): value is TaggedBigInt => {
  * Byte fields are written as plain number arrays (`toSerializable` turns every
  * `Uint8Array` into one) and restored by name.
  */
-const BYTE_FIELDS = new Set(['requestBytes', 'resultBytes']);
+const BYTE_FIELDS = new Set(['requestBytes', 'resultBytes', 'orderNoteBytes']);
 
 /**
  * A transaction row nests two or three levels. The bound exists so a malformed
@@ -1279,6 +1400,217 @@ const neutralizeUnfinishedTransaction = <T extends object>(tx: T): T => {
   };
 };
 
+export function serializeRecoveryTransfer(row: ITransaction): string {
+  const { dappOrigins: _origins, resultBytes: _result, ...rest } = row;
+  return JSON.stringify(mapValues(rest, toSerializable));
+}
+
+export function deserializeRecoveryTransfers(
+  transfers: Readonly<Record<string, string>>,
+  canRestore: (accountId: string) => boolean
+): ITransaction[] {
+  return Object.entries(transfers).map(([id, value]) => {
+    const row = mapValues(JSON.parse(value), fromSerializable) as unknown as ITransaction;
+    if (row.id !== id || typeof row.accountId !== 'string' || !canRestore(row.accountId)) {
+      throw new Error('Invalid retained transfer');
+    }
+    return row;
+  });
+}
+
+type RecoveryStoreGeneration = { observed: string | undefined; verified: string; spendingSince: number };
+export type RecoveryLanding = NonNullable<RowJudgement['landed']> & {
+  savedOrder?: Awaited<ReturnType<typeof orderFromSavedRequest>>;
+};
+
+const hasDifferentRecoveryIdentity = (current: ITransaction, retained: ITransaction): boolean =>
+  current.accountId !== retained.accountId ||
+  current.type !== retained.type ||
+  current.initiatedAt !== retained.initiatedAt ||
+  current.amount !== retained.amount ||
+  current.spentUsd !== retained.spentUsd;
+
+function conflictsWithRecovery(
+  current: ITransaction,
+  retained: ITransaction | undefined,
+  spendingSince: number
+): boolean {
+  const pending =
+    current.mayHaveSubmitted === true &&
+    current.status !== ITransactionStatus.Completed &&
+    current.neverCommittedAt === undefined;
+  if (!retained) {
+    return (
+      pending ||
+      current.status === ITransactionStatus.Queued ||
+      current.status === ITransactionStatus.GeneratingTransaction ||
+      current.status === ITransactionStatus.Unconfirmed ||
+      (current.spentUsd !== undefined &&
+        current.initiatedAt >= spendingSince &&
+        (current.restoredFromBackup !== true || current.retainedRecoverySpend === true))
+    );
+  }
+  return (
+    hasDifferentRecoveryIdentity(current, retained) ||
+    (pending &&
+      (retained.mayHaveSubmitted !== true ||
+        evidenceKey(current.submitEvidence) !== evidenceKey(retained.submitEvidence)))
+  );
+}
+
+async function recoveryLimitValidator(limits: readonly PersistedSpendingLimit[], canRestore: (id: string) => boolean) {
+  const { parsePersistedSpendingLimit } = await import('./spending-limits/types');
+  for (const limit of limits) {
+    if (!canRestore(limit.accountId)) throw new WalletStorageUnavailableError();
+    parsePersistedSpendingLimit(limit);
+  }
+  return parsePersistedSpendingLimit;
+}
+
+async function readRecoveryStoreLimits(
+  transfers: readonly ITransaction[],
+  canRestore: (id: string) => boolean,
+  assertCurrent: () => void,
+  generation: RecoveryStoreGeneration,
+  validateLimit: (limit: PersistedSpendingLimit) => unknown
+): Promise<Map<string, PersistedSpendingLimit>> {
+  assertCurrent();
+  if ((await readWalletStoreGeneration()) !== generation.observed) throw new WalletStorageUnavailableError();
+  const replacingGeneration = generation.observed !== generation.verified;
+  if (replacingGeneration) {
+    const retained = new Map(transfers.map(row => [row.id, row]));
+    const conflict = await transactions
+      .filter(
+        row =>
+          (retained.has(row.id) || canRestore(row.accountId)) &&
+          conflictsWithRecovery(row, retained.get(row.id), generation.spendingSince)
+      )
+      .first();
+    if (conflict) throw new WalletStorageUnavailableError();
+  }
+  const limits = (await spendingLimits.toArray()).filter(limit => canRestore(limit.accountId));
+  if (replacingGeneration) limits.forEach(validateLimit);
+  assertCurrent();
+  return new Map(limits.map(limit => [limit.accountId, limit]));
+}
+
+export async function checkRecoveryStoreCompatibility(
+  transfers: readonly ITransaction[],
+  limits: readonly PersistedSpendingLimit[],
+  canRestore: (id: string) => boolean,
+  assertCurrent: () => void,
+  generation: RecoveryStoreGeneration
+): Promise<void> {
+  const validateLimit = await recoveryLimitValidator(limits, canRestore);
+  await db.transaction('r', transactions, spendingLimits, recovery, () =>
+    readRecoveryStoreLimits(transfers, canRestore, assertCurrent, generation, validateLimit)
+  );
+}
+
+export async function restoreRecoveryTransfers(
+  transfers: readonly ITransaction[],
+  limits: readonly PersistedSpendingLimit[],
+  canRestore: (accountId: string) => boolean,
+  assertCurrent: () => void,
+  generation: RecoveryStoreGeneration & { verifiedTransfers?: ReadonlyMap<string, RecoveryLanding | undefined> }
+): Promise<{ limits: PersistedSpendingLimit[]; transfers: ITransaction[] }> {
+  const rows = transfers.map(row => {
+    const trusted = row.restoredFromBackup !== true || row.retainedRecoverySpend === true;
+    return { ...neutralizeUnfinishedTransaction(row), retainedRecoverySpend: trusted && row.spentUsd !== undefined };
+  });
+  const validateLimit = await recoveryLimitValidator(limits, canRestore);
+  const [
+    { applyVerifiedLanding, countNoteDeliveryWrite, verifiedLandingRowFields },
+    { sameRequestBytes },
+    { recordLandedDeliveryTarget }
+  ] = await Promise.all([
+    import('./transaction/helper'),
+    import('./transaction/pinned-replay-check'),
+    import('./transaction/reconcile-unconfirmed')
+  ]);
+  const retainedTransfers = [...transfers];
+  let deliveryChanged = false;
+  const acceptedLimits = await db.transaction('rw', transactions, spendingLimits, recovery, async () => {
+    const limitsByAccount = await readRecoveryStoreLimits(
+      transfers,
+      canRestore,
+      assertCurrent,
+      generation,
+      validateLimit
+    );
+    const replacingGeneration = generation.observed !== generation.verified;
+
+    for (const [index, row] of rows.entries()) {
+      assertCurrent();
+      const current = await transactions.get(row.id);
+      if (current && current.accountId !== row.accountId) throw new WalletStorageUnavailableError();
+      if (generation.verifiedTransfers?.has(row.id)) {
+        const evidence = row.submitEvidence ?? [];
+        const observed = current?.submitEvidence ?? [];
+        if (
+          current &&
+          (hasDifferentRecoveryIdentity(current, row) ||
+            current.attemptId !== row.attemptId ||
+            observed.some(entry => !evidence.some(saved => evidenceKey([saved]) === evidenceKey([entry]))))
+        ) {
+          throw new WalletStorageUnavailableError();
+        }
+        const landing = generation.verifiedTransfers.get(row.id);
+        if (current?.status === ITransactionStatus.Completed) {
+          if (
+            !landing ||
+            (landing.boundTransactionId !== undefined &&
+              current.transactionId !== undefined &&
+              current.transactionId !== landing.boundTransactionId)
+          ) {
+            throw new WalletStorageUnavailableError();
+          }
+          retainedTransfers[index] = current;
+          continue;
+        }
+        const target = current ?? row;
+        target.completedAt = row.completedAt;
+        target.mayHaveSubmitted = row.mayHaveSubmitted;
+        target.neverCommittedAt = row.neverCommittedAt;
+        target.submitEvidence = evidence.map(
+          entry => observed.find(live => live.attemptId === entry.attemptId) ?? entry
+        );
+        if (landing) {
+          applyVerifiedLanding(
+            target,
+            { ...verifiedLandingRowFields(target), transactionId: landing.boundTransactionId ?? target.transactionId },
+            sameRequestBytes(target.requestBytes, row.requestBytes) ? landing.savedOrder : undefined
+          );
+          recordLandedDeliveryTarget(target, landing);
+          deliveryChanged ||= target.noteDelivery !== undefined;
+        } else {
+          target.status = row.status;
+        }
+        assertCurrent();
+        await transactions.put(target);
+        retainedTransfers[index] = target;
+      } else if (!current || (replacingGeneration && current.status !== ITransactionStatus.Completed)) {
+        assertCurrent();
+        await transactions.put(row);
+      }
+    }
+    for (const limit of limits) {
+      assertCurrent();
+      const current = limitsByAccount.get(limit.accountId);
+      if (!current || (replacingGeneration && BigInt(limit.limit) < BigInt(current.limit))) {
+        await spendingLimits.put(limit);
+        limitsByAccount.set(limit.accountId, limit);
+      }
+    }
+    assertCurrent();
+    if (replacingGeneration) await recovery.put({ id: 'wallet', generation: generation.verified });
+    assertCurrent();
+    return [...limitsByAccount.values()];
+  });
+  if (deliveryChanged) countNoteDeliveryWrite();
+  return { limits: acceptedLimits, transfers: retainedTransfers };
+}
+
 export async function exportDb(): Promise<string> {
   const dump: { [tableName: string]: unknown[] } = {};
   await db.transaction('r', [transactions, perpsTransfers, claimPackets], async () => {
@@ -1291,6 +1623,7 @@ export async function exportDb(): Promise<string> {
         initiatingDappOrigin: _initiatingDappOrigin,
         recoveredBadgeNetwork: _recoveredBadgeNetwork,
         badgeEvidenceRevision: _badgeEvidenceRevision,
+        retainedRecoverySpend: _retainedRecoverySpend,
         recipientEvidence: _recipientEvidence,
         recipientEvidencePending: _recipientEvidencePending,
         ...rest
@@ -1462,6 +1795,12 @@ function sanitizeImportedClaimPacketRecord(
 }
 
 export async function importDb(dump: string): Promise<void> {
+  const { withWalletRecoveryLifetime } = await import('./guardian/history-storage');
+  await withWalletRecoveryLifetime(() => importDbInRecoveryLifetimeTurn(dump));
+}
+
+/** Replaces wallet history while the caller holds the wallet recovery lifetime turn. */
+export async function importDbInRecoveryLifetimeTurn(dump: string): Promise<void> {
   const { invalidateRewardsLifecycle } = await import('lib/rewards/store');
   invalidateRewardsLifecycle();
   const data = JSON.parse(dump);
@@ -1479,6 +1818,7 @@ export async function importDb(dump: string): Promise<void> {
           initiatingDappOrigin: _initiatingDappOrigin,
           recoveredBadgeNetwork: _recoveredBadgeNetwork,
           badgeEvidenceRevision: _badgeEvidenceRevision,
+          retainedRecoverySpend: _retainedRecoverySpend,
           recipientEvidence: _recipientEvidence,
           recipientEvidencePending: _recipientEvidencePending,
           extraInputs,
@@ -1508,13 +1848,22 @@ export async function importDb(dump: string): Promise<void> {
     : null;
 
   if (transactionsToImport) {
-    const { clearGuardianHistoryCheckpoints } = await import('./guardian/history-storage');
-    await clearGuardianHistoryCheckpoints();
+    const { clearGuardianHistoryCheckpointsInTurn } = await import('./guardian/history-storage');
+    await clearGuardianHistoryCheckpointsInTurn();
   }
 
   await db.transaction(
     'rw',
-    [transactions, recipientHistory, perpsTransfers, predictionsTransfers, claimPackets, rewardsReceipts],
+    [
+      transactions,
+      recipientHistory,
+      perpsTransfers,
+      predictionsTransfers,
+      claimPackets,
+      rewardsReceipts,
+      shieldBurners,
+      shieldRelayJobs
+    ],
     async () => {
       if (transactionsToImport) {
         await transactions.clear();
@@ -1535,8 +1884,10 @@ export async function importDb(dump: string): Promise<void> {
           await claimPackets.bulkPut(claimPacketsToImport);
         }
       }
-      // Always wipe local-only seasonal rewards receipts on any backup import, including empty dumps.
+      // Always wipe local-only seasonal rewards receipts and Burner Shield state on any backup import.
       await rewardsReceipts.clear();
+      await shieldBurners.clear();
+      await shieldRelayJobs.clear();
     }
   );
 

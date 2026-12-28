@@ -3,11 +3,16 @@ import { _resetE2eOverridesForTest, setEarnCollateralFaucetOverride } from 'lib/
 import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
 import type { BridgeConfig } from 'lib/remote-config/schema';
 
-import { bridgePriceAllowlist } from './bridge-price-allowlist';
+import { bridgePriceAllowlist, ensureBridgePriceAllowlist, readBridgePriceAllowlist } from './bridge-price-allowlist';
 
 let mockSnapshot: BridgeConfigSnapshot;
+const mockEnsure = jest.fn(
+  async (_network: string, _isReady: (snapshot: BridgeConfigSnapshot) => boolean) => mockSnapshot
+);
 jest.mock('lib/remote-config/runtime', () => ({
-  getBridgeConfigSnapshot: () => mockSnapshot
+  getBridgeConfigSnapshot: jest.fn(() => mockSnapshot),
+  ensureBridgeConfigForNetwork: (network: string, isReady: (snapshot: BridgeConfigSnapshot) => boolean) =>
+    mockEnsure(network, isReady)
 }));
 
 const USDC_FAUCET = '0x537c15a622074e91188aa894456c52';
@@ -161,4 +166,82 @@ it("prices every AggLayer chain's native-ETH faucet at ETH", () => {
     { faucetId: ETH_FAUCET, priceSymbol: 'ETH' },
     { faucetId: BASE_ETH_FAUCET, priceSymbol: 'ETH' }
   ]);
+});
+
+describe('ensureBridgePriceAllowlist', () => {
+  it('returns collapsed ready/none/unavailable status and passes isBridgeAllowlistComplete predicate', async () => {
+    const runtimeMock = jest.requireMock('lib/remote-config/runtime');
+    const lastPredicate = () => mockEnsure.mock.calls.at(-1)?.[1];
+
+    mockSnapshot = { network: 'testnet', status: 'loading', config: null, derived: null, lastFetch: null };
+    await expect(ensureBridgePriceAllowlist('testnet')).resolves.toBe('unavailable');
+    expect(lastPredicate()).toBeDefined();
+    expect(lastPredicate()?.(mockSnapshot)).toBe(false);
+
+    mockSnapshot = snapshot(null, null);
+    await expect(ensureBridgePriceAllowlist('testnet')).resolves.toBe('unavailable');
+    expect(lastPredicate()?.(mockSnapshot)).toBe(false);
+
+    mockSnapshot = snapshot(config(USDC_FAUCET), null);
+    await expect(ensureBridgePriceAllowlist('testnet')).resolves.toBe('unavailable');
+    expect(lastPredicate()?.(mockSnapshot)).toBe(false);
+
+    mockSnapshot = snapshot(config(USDC_FAUCET), derived({ state: 'error', message: 'down' }));
+    await expect(ensureBridgePriceAllowlist('testnet')).resolves.toBe('unavailable');
+    expect(lastPredicate()?.(mockSnapshot)).toBe(false);
+
+    mockSnapshot = snapshot(config(USDC_FAUCET), derived({ state: 'skipped' }));
+    await expect(ensureBridgePriceAllowlist('testnet')).resolves.toBe('unavailable');
+    expect(lastPredicate()?.(mockSnapshot)).toBe(false);
+
+    mockSnapshot = snapshot(config(USDC_FAUCET), { ...registry, version: 99 });
+    await expect(ensureBridgePriceAllowlist('testnet')).resolves.toBe('unavailable');
+    expect(lastPredicate()?.(mockSnapshot)).toBe(false);
+
+    mockSnapshot = snapshot(config(USDC_FAUCET), derived({ state: 'absent' }));
+    await expect(ensureBridgePriceAllowlist('testnet')).resolves.toBe('ready');
+    expect(lastPredicate()?.(mockSnapshot)).toBe(true);
+
+    mockSnapshot = snapshot(config(USDC_FAUCET), registry);
+    await expect(ensureBridgePriceAllowlist('mainnet')).resolves.toBe('ready');
+    expect(lastPredicate()?.(mockSnapshot)).toBe(true);
+    expect(mockEnsure).toHaveBeenLastCalledWith('mainnet', expect.any(Function));
+
+    mockSnapshot = {
+      network: 'localnet',
+      status: 'loading',
+      hydrated: true,
+      config: null,
+      derived: null,
+      lastFetch: null
+    };
+    await expect(ensureBridgePriceAllowlist('localnet')).resolves.toBe('none');
+    expect(lastPredicate()?.(mockSnapshot)).toBe(true);
+
+    mockSnapshot = {
+      network: 'localnet',
+      status: 'loading',
+      hydrated: false,
+      config: null,
+      derived: null,
+      lastFetch: null
+    };
+    await expect(ensureBridgePriceAllowlist('localnet')).resolves.toBe('unavailable');
+    expect(lastPredicate()?.(mockSnapshot)).toBe(false);
+
+    bridgePriceAllowlist('mainnet');
+    expect(runtimeMock.getBridgeConfigSnapshot).toHaveBeenCalledWith('mainnet');
+
+    runtimeMock.getBridgeConfigSnapshot.mockClear();
+    mockSnapshot = snapshot(config(USDC_FAUCET), registry);
+    expect(readBridgePriceAllowlist('mainnet')).toEqual({
+      status: 'ready',
+      entries: [
+        { faucetId: USDC_FAUCET, priceSymbol: 'USDC' },
+        { faucetId: ETH_FAUCET, priceSymbol: 'ETH' }
+      ]
+    });
+    expect(runtimeMock.getBridgeConfigSnapshot).toHaveBeenCalledTimes(1);
+    expect(runtimeMock.getBridgeConfigSnapshot).toHaveBeenCalledWith('mainnet');
+  });
 });

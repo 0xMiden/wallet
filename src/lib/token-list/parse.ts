@@ -15,6 +15,8 @@ export type TokenList = {
    * not the basket and is not itself a basket.
    */
   baskets: Map<string, string[]>;
+  /** Every faucet id declaring a non-nullish `basket` field, even when excluded from `baskets`. */
+  declaredBasketIds: Set<string>;
   /** Each token's decimals as the list writes them. */
   decimals: Map<string, number>;
   /** Each token's symbol as the list writes it, so a token the user does not hold can still be named. */
@@ -55,6 +57,7 @@ export function parseTokenList(value: unknown, network: string): TokenList | nul
   const decimals = new Map<string, number>();
   const symbols = new Map<string, string>();
   const declaredBaskets = new Map<string, string[]>();
+  const declaredBasketIds = new Set<string>();
   // A symbol two tokens share names neither: which one it means is not the list's to say.
   const sharedSymbols = new Set<string>();
   for (const token of tokens) {
@@ -71,6 +74,9 @@ export function parseTokenList(value: unknown, network: string): TokenList | nul
       const places = 'decimals' in token ? token.decimals : undefined;
       if (typeof places === 'number' && Number.isInteger(places) && places >= 0 && places <= 18) {
         decimals.set(faucetId, places);
+      }
+      if ('basket' in token && token.basket !== undefined && token.basket !== null) {
+        declaredBasketIds.add(faucetId);
       }
       const constituents = 'basket' in token ? readConstituents(token.basket) : undefined;
       if (constituents !== undefined) declaredBaskets.set(faucetId, constituents);
@@ -92,5 +98,5 @@ export function parseTokenList(value: unknown, network: string): TokenList | nul
     const usable = constituents.every(id => id !== faucetId && priced(id) && !declaredBaskets.has(id));
     if (usable && priced(faucetId)) baskets.set(faucetId, constituents);
   }
-  return { ids, logos, priceAssets, faucetsBySymbol, baskets, decimals, symbols };
+  return { ids, logos, priceAssets, faucetsBySymbol, baskets, declaredBasketIds, decimals, symbols };
 }

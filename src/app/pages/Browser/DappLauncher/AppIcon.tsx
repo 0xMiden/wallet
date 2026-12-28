@@ -28,15 +28,8 @@ const tileVariants = cva('flex shrink-0 items-center justify-center overflow-hid
   defaultVariants: { size: 'row' }
 });
 
-const imageVariants = cva('object-contain', {
-  variants: {
-    size: {
-      row: 'h-7 w-7',
-      hero: 'h-12 w-12'
-    } satisfies Record<AppIconSize, string>
-  },
-  defaultVariants: { size: 'row' }
-});
+// The image fills the whole tile, edge to edge, clipped to its rounded corners.
+const imageVariants = 'relative h-full w-full object-cover';
 
 const letterVariants = cva('font-heading font-extrabold text-pure-white', {
   variants: {
@@ -68,6 +61,9 @@ export function appInitial(name: string, url: string): string {
   return (Array.from(source)[0] ?? '?').toUpperCase();
 }
 
+/** True for remote HTTP(S) Explore icon URLs that require CORS/no-referrer attributes under COEP require-corp. */
+export const isRemoteIconUrl = (url: string): boolean => /^https?:\/\//i.test(url);
+
 export interface AppIconProps {
   url: string;
   name: string;
@@ -78,7 +74,8 @@ export interface AppIconProps {
 }
 
 export const AppIcon: FC<AppIconProps> = ({ url, name, icon, size = 'row', surface = 'page', className }) => {
-  const [broken, setBroken] = useState(false);
+  const [brokenIcon, setBrokenIcon] = useState<string | null>(null);
+  const broken = Boolean(icon) && brokenIcon === icon;
   const showLetter = !icon || broken;
 
   return (
@@ -86,13 +83,41 @@ export const AppIcon: FC<AppIconProps> = ({ url, name, icon, size = 'row', surfa
       data-slot="app-icon"
       data-letter={showLetter ? 'true' : undefined}
       aria-hidden="true"
-      className={cn(tileVariants({ size }), !showLetter && (surface === 'fill' ? 'bg-page' : 'bg-fill'), className)}
+      className={cn(
+        tileVariants({ size }),
+        'relative',
+        !showLetter && (surface === 'fill' ? 'bg-page' : 'bg-fill'),
+        className
+      )}
       style={showLetter ? { backgroundColor: appTint(url) } : undefined}
     >
+      {!showLetter && icon && (
+        // Behind the image, its own centre magnified to fill the tile: an icon drawn on a transparent
+        // ground (a shield, a badge) sits on its own main colour instead of the grey tile. An opaque
+        // icon covers it completely.
+        <img
+          src={icon}
+          alt=""
+          aria-hidden="true"
+          crossOrigin={isRemoteIconUrl(icon) ? 'anonymous' : undefined}
+          referrerPolicy={isRemoteIconUrl(icon) ? 'no-referrer' : undefined}
+          onError={() => setBrokenIcon(icon)}
+          draggable={false}
+          className="pointer-events-none absolute inset-0 h-full w-full scale-[100] object-cover"
+        />
+      )}
       {showLetter ? (
         <span className={letterVariants({ size })}>{appInitial(name, url)}</span>
       ) : (
-        <img src={icon} alt="" className={imageVariants({ size })} onError={() => setBroken(true)} draggable={false} />
+        <img
+          src={icon}
+          alt=""
+          crossOrigin={isRemoteIconUrl(icon) ? 'anonymous' : undefined}
+          referrerPolicy={isRemoteIconUrl(icon) ? 'no-referrer' : undefined}
+          className={imageVariants}
+          onError={() => setBrokenIcon(icon)}
+          draggable={false}
+        />
       )}
     </span>
   );

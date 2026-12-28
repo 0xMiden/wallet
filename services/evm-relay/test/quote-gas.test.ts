@@ -10,6 +10,7 @@ import { CALIBUR_ADDRESS, TEST_EXECUTOR, oneChainConfig, quoteState } from './ha
 import {
   CALIBUR_ABI,
   RELAY_NONCE_KEY,
+  STANDARD_NONCE_KEY,
   batchNonceOf,
   buildFeeCall,
   encodeExecution,
@@ -28,6 +29,7 @@ import {
   SIGNED_EXTRA_CALLDATA_BYTES,
   VARIABLE_CALLDATA_BYTES,
   calibrationFor,
+  encodeDummySignedExecution,
   encodeSelfExecution,
   quoteGasOf,
   signedOverheadOf
@@ -178,5 +180,33 @@ describe('quoteGasOf', () => {
     // Ethereum Sepolia measured about 125700 for the signed path of an empty batch (README, Quote gas).
     const repriced = { self: 25_000n, signed: 150_700n, signedWithAuthorization: 175_700n };
     expect(signedOverheadOf({ calibration: repriced, authorization: false })).toBe(125_700n);
+  });
+});
+
+describe('encodeDummySignedExecution', () => {
+  const EVM: Hex = `0x${'12'.repeat(20)}`;
+
+  it('uses the requested nonceKey, a Unix-timestamp deadline, and a non-repeating 65-byte signature', () => {
+    const chain = chainOf();
+    const calls = batches()[0] ?? [];
+
+    const defaultData = encodeDummySignedExecution(chain, TEST_EXECUTOR, EVM, calls);
+    const defaultDecoded = decodeFunctionData({ abi: CALIBUR_ABI, data: defaultData });
+    if (defaultDecoded.functionName !== 'execute') throw new Error('Expected execute calldata');
+    const [defaultBatch, defaultWrappedSig] = defaultDecoded.args;
+    expect(defaultBatch.nonce).toBe(batchNonceOf(0n, RELAY_NONCE_KEY));
+    expect(defaultBatch.deadline).toBeGreaterThanOrEqual(1_700_000_000n);
+    expect(defaultBatch.deadline).toBeLessThan(10_000_000_000n);
+
+    const [sig] = decodeAbiParameters([{ type: 'bytes' }, { type: 'bytes' }], defaultWrappedSig);
+    expect(bytesOf(sig)).toBe(65);
+    const sigBytes = Array.from({ length: 65 }, (_unused, index) => sig.slice(2 + index * 2, 4 + index * 2));
+    expect(new Set(sigBytes).size).toBeGreaterThan(32);
+
+    const shieldData = encodeDummySignedExecution(chain, TEST_EXECUTOR, EVM, calls, STANDARD_NONCE_KEY);
+    const shieldDecoded = decodeFunctionData({ abi: CALIBUR_ABI, data: shieldData });
+    if (shieldDecoded.functionName !== 'execute') throw new Error('Expected execute calldata');
+    expect(shieldDecoded.args[0].nonce).toBe(batchNonceOf(0n, STANDARD_NONCE_KEY));
+    expect(bytesOf(shieldData)).toBe(bytesOf(defaultData));
   });
 });

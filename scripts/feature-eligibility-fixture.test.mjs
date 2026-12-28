@@ -385,3 +385,234 @@ test('supports Perps and Predictions capability detection and per-feature allowe
   });
   assert.equal(badOverride.status, 400);
 });
+
+test('retries transient fetch errors, HTTP 429, and HTTP 5xx up to 3 attempts when reading upstream policy', async () => {
+  const scenarios = [
+    [
+      () => Promise.reject(new TypeError('fetch failed')),
+      () => Promise.resolve(new Response('rate limited', { status: 429 })),
+      () => Promise.resolve(new Response(JSON.stringify(document())))
+    ],
+    [
+      () => Promise.resolve(new Response('bad gateway', { status: 502 })),
+      () => Promise.resolve(new Response('unavailable', { status: 503 })),
+      () => Promise.resolve(new Response(JSON.stringify(document('testnet', 17))))
+    ]
+  ];
+  for (const [index, responses] of scenarios.entries()) {
+    let calls = 0;
+    const fixture = await start({
+      retryDelayMs: 0,
+      fetchImpl: () => {
+        const next = responses[calls];
+        calls += 1;
+        return next();
+      }
+    });
+    assert.equal(calls, 3, `scenario ${index} must retry until attempt 3 succeeds`);
+    const config = await (await fetch(`${fixture.url}/testnet.json`)).json();
+    assert.equal(config.version, index === 0 ? 13 : 17);
+  }
+});
+
+test('fails with HTTP status after exhausting retries on 5xx and immediately on non-retryable 4xx', async () => {
+  let calls503 = 0;
+  await assert.rejects(
+    createEligibilityFixture({
+      networks: ['testnet'],
+      retryDelayMs: 0,
+      fetchImpl: async () => {
+        calls503 += 1;
+        return new Response('unavailable', { status: 503 });
+      }
+    }),
+    /fixture policy source failed for testnet \(HTTP 503\)/
+  );
+  assert.equal(calls503, 3);
+
+  let calls404 = 0;
+  await assert.rejects(
+    createEligibilityFixture({
+      networks: ['testnet'],
+      retryDelayMs: 0,
+      fetchImpl: async () => {
+        calls404 += 1;
+        return new Response('not found', { status: 404 });
+      }
+    }),
+    /fixture policy source failed for testnet \(HTTP 404\)/
+  );
+  assert.equal(calls404, 1);
+});
+
+test('retries transient body-read failures, fails fast on invalid JSON, and cancels terminal non-ok bodies', async () => {
+  let bodyCalls = 0;
+  const fixture = await start({
+    retryDelayMs: 0,
+    fetchImpl: async () => {
+      bodyCalls += 1;
+      if (bodyCalls === 1) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () => {
+            throw new TypeError('body stream reset');
+          },
+          body: { cancel: async () => {} }
+        };
+      }
+      return new Response(JSON.stringify(document('testnet', 19)));
+    }
+  });
+  assert.equal(bodyCalls, 2);
+  assert.equal((await (await fetch(`${fixture.url}/testnet.json`)).json()).version, 19);
+
+  let badJsonCalls = 0;
+  await assert.rejects(
+    createEligibilityFixture({
+      networks: ['testnet'],
+      retryDelayMs: 0,
+      fetchImpl: async () => {
+        badJsonCalls += 1;
+        return new Response('{not-json', { status: 200 });
+      }
+    }),
+    SyntaxError
+  );
+  assert.equal(badJsonCalls, 1);
+
+  for (const status of [404, 503]) {
+    let cancelled = 0;
+    await assert.rejects(
+      createEligibilityFixture({
+        networks: ['testnet'],
+        retryDelayMs: 0,
+        fetchImpl: async () => ({
+          ok: false,
+          status,
+          body: {
+            cancel: async () => {
+              cancelled += 1;
+            }
+          }
+        })
+      }),
+      new RegExp(`HTTP ${status}`)
+    );
+    assert.equal(cancelled, status === 404 ? 1 : 3, `HTTP ${status} must cancel response.body on every attempt`);
+  }
+});
+
+test('keeps default eager retry budget below start-e2e-eligibility 30s readiness deadline', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const fixtureSource = await readFile(new URL('./feature-eligibility-fixture.mjs', import.meta.url), 'utf8');
+  const launcherSource = await readFile(new URL('./start-e2e-eligibility.mjs', import.meta.url), 'utf8');
+  const maxAttempts = Number(/const maxAttempts = (\d+);/.exec(fixtureSource)?.[1]);
+  const attemptTimeoutMs = Number(/const attemptTimeoutMs = ([\d_]+);/.exec(fixtureSource)?.[1].replaceAll('_', ''));
+  const retryDelayMs = Number(/retryDelayMs = ([\d_]+)/.exec(fixtureSource)?.[1].replaceAll('_', ''));
+  const launcherDeadlineMs = Number(/Date\.now\(\) \+ ([\d_]+)/.exec(launcherSource)?.[1].replaceAll('_', ''));
+  assert.ok(maxAttempts > 0 && attemptTimeoutMs > 0 && retryDelayMs >= 0 && launcherDeadlineMs > 0);
+  const worstCaseMs = maxAttempts * attemptTimeoutMs + (maxAttempts - 1) * retryDelayMs;
+  assert.ok(
+    worstCaseMs < launcherDeadlineMs,
+    `worst-case retry budget ${worstCaseMs}ms must stay below launcher deadline ${launcherDeadlineMs}ms`
+  );
+});
+
+test('aborts retrying siblings on eager failure and coalesces or cancels lazySource retries on close', async () => {
+  let siblingAborted = false;
+  const startedEager = Date.now();
+  await assert.rejects(
+    createEligibilityFixture({
+      networks: ['mainnet', 'testnet'],
+      retryDelayMs: 5_000,
+      fetchImpl: async (url, init) => {
+        if (url.endsWith('/mainnet.json')) {
+          return new Response('missing', { status: 404 });
+        }
+        init.signal.addEventListener('abort', () => {
+          siblingAborted = true;
+        });
+        return new Response('unavailable', { status: 503 });
+      }
+    }),
+    /HTTP 404/
+  );
+  assert.equal(siblingAborted, true);
+  assert.ok(Date.now() - startedEager < 1_000, 'eager failure must abort sibling retryDelayMs immediately');
+
+  let lazyCalls = 0;
+  let releaseFirst;
+  const firstStarted = new Promise(resolve => {
+    releaseFirst = resolve;
+  });
+  let lazyAborted = false;
+  const fixture = await createEligibilityFixture({
+    networks: ['testnet'],
+    lazySource: true,
+    retryDelayMs: 5_000,
+    fetchImpl: async (_url, init) => {
+      lazyCalls += 1;
+      init.signal.addEventListener('abort', () => {
+        lazyAborted = true;
+      });
+      releaseFirst();
+      return new Response('unavailable', { status: 503 });
+    }
+  });
+  await fixture.listen(0);
+  const req1 = fetch(`${fixture.url}/testnet.json`).catch(() => undefined);
+  const req2 = fetch(`${fixture.url}/testnet.json`).catch(() => undefined);
+  await firstStarted;
+  await new Promise(resolve => setTimeout(resolve, 25));
+  assert.equal(lazyCalls, 1);
+  const startedClose = Date.now();
+  await fixture.close();
+  await Promise.all([req1, req2]);
+  assert.equal(lazyAborted, true);
+  assert.ok(Date.now() - startedClose < 1_000, 'close() must abort retryDelayMs immediately');
+
+  let coalesceCalls = 0;
+  let releaseDoc;
+  let markStarted;
+  const docStarted = new Promise(resolve => {
+    markStarted = resolve;
+  });
+  const docReady = new Promise(resolve => {
+    releaseDoc = resolve;
+  });
+  const coalescingFixture = await createEligibilityFixture({
+    networks: ['testnet'],
+    lazySource: true,
+    retryDelayMs: 0,
+    fetchImpl: async () => {
+      coalesceCalls += 1;
+      markStarted();
+      await docReady;
+      return new Response(
+        JSON.stringify({
+          network: 'testnet',
+          version: 1,
+          'bridge-providers': { epoch: {}, agglayer: {}, usdcx: {} },
+          supportedEvmChains: {},
+          features: { earn: false },
+          geo: { wallet: {} }
+        }),
+        { status: 200 }
+      );
+    }
+  });
+  await coalescingFixture.listen(0);
+  const both = Promise.all([
+    fetch(`${coalescingFixture.url}/testnet.json`).then(res => res.json()),
+    fetch(`${coalescingFixture.url}/testnet.json`).then(res => res.json())
+  ]);
+  await docStarted;
+  await new Promise(resolve => setTimeout(resolve, 50));
+  releaseDoc();
+  const [doc1, doc2] = await both;
+  await coalescingFixture.close();
+  assert.equal(coalesceCalls, 1);
+  assert.equal(doc1.version, 1);
+  assert.equal(doc2.version, 1);
+});

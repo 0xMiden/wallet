@@ -1274,6 +1274,26 @@
       }
     }
   },
+  "earnDepositYouReceive": {
+    "message": "Şunları alırsınız",
+    "englishSource": "You receive"
+  },
+  "earnDepositRouteFee": {
+    "message": "Yol ücreti",
+    "englishSource": "Route fee"
+  },
+  "earnDepositRouteFeeIncluded": {
+    "message": "Aldığınız tutara dahil olanlar",
+    "englishSource": "Included in the amount you receive"
+  },
+  "earnDepositQuoteUnavailable": {
+    "message": "Bu tutar için mevduat teklifi mevcut değildir. Lütfen tekrar deneyin veya sayfayı yenileyin.",
+    "englishSource": "A deposit quote is unavailable for this amount. Try again or refresh."
+  },
+  "earnDepositRefresh": {
+    "message": "Fiyat teklifi değişti. Yeni tutarı inceleyin ve tekrar onaylayın.",
+    "englishSource": "The quote changed. Review the new amount and confirm again."
+  },
   "earnEstimatedTime": {
     "message": "Tahmini süre",
     "englishSource": "Estimated time"
@@ -1503,6 +1523,10 @@
     "message": "Yakında",
     "englishSource": "Coming soon"
   },
+  "badgesStatSoon": {
+    "message": "Yakında",
+    "englishSource": "Soon"
+  },
   "badgesEarnedFraction": {
     "message": "$earned$/$total$",
     "englishSource": "$earned$/$total$",
@@ -1539,6 +1563,14 @@
         "content": "$1"
       }
     }
+  },
+  "newBadge": {
+    "message": "Yeni rozet",
+    "englishSource": "New badge"
+  },
+  "viewMyBadges": {
+    "message": "Rozetlerimi görüntüle",
+    "englishSource": "View my badges"
   },
   "badgeLockedLabel": {
     "message": "$badge$, kilitli",
@@ -1808,6 +1840,48 @@
   "hideFullError": {
     "message": "Hatanın tamamını gizle",
     "englishSource": "Hide full error"
+  },
+  "copyErrorDetails": {
+    "message": "Hata ayrıntılarını kopyala",
+    "englishSource": "Copy error details"
+  },
+  "copyErrorDetailsFailed": {
+    "message": "Kopyalanamadı",
+    "englishSource": "Could not copy"
+  },
+  "claimFailedNextAttempt": {
+    "message": "Cüzdan $time$ sonrasında tekrar dener. Şimdi de tekrar deneyebilirsiniz.",
+    "englishSource": "The wallet tries again after $time$. You can also retry now.",
+    "placeholders": {
+      "time": {
+        "content": "$1"
+      }
+    }
+  },
+  "claimFailedNextAttemptSoon": {
+    "message": "Cüzdan yakında tekrar deneyecek. Şimdi de tekrar deneyebilirsiniz.",
+    "englishSource": "The wallet will try again soon. You can also retry now."
+  },
+  "depositClaimFailedTitle": {
+    "message": "Köprülendi, henüz bakiyenizde değil",
+    "englishSource": "Bridged, not in your balance yet"
+  },
+  "depositClaimFailedDescription": {
+    "message": "Köprü işlemi tamamlandı ve $symbol$ varlığınız Miden'de. Cüzdan bunu bakiyenize ekleyemedi. Fonlarınız güvende.",
+    "englishSource": "The bridge completed and your $symbol$ is on Miden. The wallet could not add it to your balance. Your funds are safe.",
+    "placeholders": {
+      "symbol": {
+        "content": "$1"
+      }
+    }
+  },
+  "depositClaimFailedStatus": {
+    "message": "Bakiyeye eklenmedi",
+    "englishSource": "Not added to balance"
+  },
+  "depositClaimRetryFailed": {
+    "message": "Yeniden deneme başlatılamadı. Tekrar deneyin.",
+    "englishSource": "Could not start the retry. Try again."
   },
   "noteDeliveryPendingTitle": {
     "message": "Teslimat onaylanmadı",
@@ -2080,6 +2154,65 @@
     "message": "Guardian'ınız hala önceki işleminizi tamamlamaktadır. Bu işlem otomatik olarak devam eder.",
     "englishSource": "Your Guardian is still finishing your previous transaction. This one continues automatically."
   },
+  "aheadClaimingNote": {
+    "message": "$amount$ tutarındaki bir note'u talep etme",
+    "englishSource": "Claiming a note of $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "aheadClaimingNotes": {
+    "message": "$count$ tutarındaki notes'u talep etme: $amount$",
+    "englishSource": "Claiming $count$ notes: $amount$",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      },
+      "amount": {
+        "content": "$2"
+      }
+    }
+  },
+  "aheadSending": {
+    "message": "$amount$ gönderme",
+    "englishSource": "Sending $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "aheadSwapping": {
+    "message": "$amount$ tutarında takas",
+    "englishSource": "Swapping $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "aheadOther": {
+    "message": "Başka bir işlemin tamamlanması",
+    "englishSource": "Finishing another transaction"
+  },
+  "aheadClaimStep": {
+    "message": "Gelen bir talebin beklenmesi",
+    "englishSource": "Waiting for an incoming claim"
+  },
+  "aheadStep": {
+    "message": "Başka bir işlemin gerçekleşmesini beklemek",
+    "englishSource": "Waiting for another transaction"
+  },
+  "aheadClaimDescription": {
+    "message": "Cüzdanınız gelen bir talebi tamamlıyor. Bu işlem, talebin ardından otomatik olarak başlar.",
+    "englishSource": "Your wallet is finishing an incoming claim. This transaction starts automatically after it."
+  },
+  "aheadDescription": {
+    "message": "Cüzdanınız başka bir işlemi tamamlıyor. Bu işlem, o işlem bittikten sonra otomatik olarak başlayacaktır.",
+    "englishSource": "Your wallet is finishing another transaction. This one starts automatically after it."
+  },
   "transactionStepDurationSec": {
     "message": "$seconds$ sn",
     "englishSource": "$seconds$ sec",
@@ -2216,6 +2349,36 @@
   "youReceived": {
     "message": "Aldınız",
     "englishSource": "You received"
+  },
+  "youSent": {
+    "message": "Gönderdiniz",
+    "englishSource": "You sent"
+  },
+  "youBridged": {
+    "message": "Köprüyle aktardınız",
+    "englishSource": "You bridged"
+  },
+  "bridgedToNetwork": {
+    "message": "$network$ ağına",
+    "englishSource": "to $network$",
+    "placeholders": {
+      "network": {
+        "content": "$1"
+      }
+    }
+  },
+  "bridgeTrackedInActivity": {
+    "message": "Varlıklarınız Miden'den ayrıldı. Etkinlik, $network$ ağına ulaşana kadar onları takip eder.",
+    "englishSource": "Your funds have left Miden. Activity tracks them until they arrive on $network$.",
+    "placeholders": {
+      "network": {
+        "content": "$1"
+      }
+    }
+  },
+  "bridgeTrackedInActivityNoNetwork": {
+    "message": "Varlıklarınız Miden'den ayrıldı. Etkinlik, ulaşana kadar onları takip eder.",
+    "englishSource": "Your funds have left Miden. Activity tracks them until they arrive."
   },
   "privateKey": {
     "message": "Özel Anahtar",
@@ -2814,6 +2977,15 @@
     "message": "Tutarı girin",
     "englishSource": "Enter amount"
   },
+  "sendAmountAvailable": {
+    "message": "$amount$ kullanılabilir",
+    "englishSource": "$amount$ available",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
   "calculatingQuote": {
     "message": "Hesaplanıyor",
     "englishSource": "Calculating"
@@ -3078,8 +3250,8 @@
     "englishSource": "This pair can no longer be swapped. Go back and choose another token."
   },
   "swapBelowMinimum": {
-    "message": "Takas için en az 1 dolar değerinde varlık sunun.",
-    "englishSource": "Offer at least $1 worth of assets to swap."
+    "message": "En az 1 $ değerinde takas yapın",
+    "englishSource": "Swap at least $1"
   },
   "swapMinimumPriceUnavailable": {
     "message": "USD fiyatı mevcut değil. Bir süre sonra tekrar deneyin.",
@@ -3172,6 +3344,19 @@
   "recent": {
     "message": "Son",
     "englishSource": "Recent"
+  },
+  "recentRecipientSendCountOne": {
+    "message": "1 önceki gönderim",
+    "englishSource": "1 previous send"
+  },
+  "recentRecipientSendCountPlural": {
+    "message": "$sends$ önceki gönderim",
+    "englishSource": "$sends$ previous sends",
+    "placeholders": {
+      "sends": {
+        "content": "$1"
+      }
+    }
   },
   "contactWithTheSameAddressAlreadyExists": {
     "message": "Aynı adresle zaten bir kayıt mevcut",
@@ -3450,8 +3635,8 @@
     "englishSource": "to"
   },
   "breadWalletDescription": {
-    "message": "Bread Wallet, dijital paranızı gizlilik içinde yönetmenin basit ve güvenli bir yoludur.",
-    "englishSource": "Bread Wallet is a simple and secure way to manage your digital money privately."
+    "message": "Miden tarafından sunulan Bread Wallet, dijital paranızı gizlilik içinde yönetmenin basit ve güvenli bir yoludur.",
+    "englishSource": "Bread Wallet by Miden is a simple and secure way to manage your digital money privately."
   },
   "recoverYourAccount": {
     "message": "Hesabınızı geri alın",
@@ -5135,6 +5320,10 @@
     "message": "Network Fee",
     "englishSource": "Network Fee"
   },
+  "sendFee": {
+    "message": "Ücret",
+    "englishSource": "Fee"
+  },
   "networkFeeMax": {
     "message": "Maksimum ağ ücreti",
     "englishSource": "Max network fee"
@@ -5172,8 +5361,8 @@
     "englishSource": "The wallet could not read the network fee, so it did not sign this transaction. Nothing was sent. Try again in a moment."
   },
   "amountMustBeLessThanBalance": {
-    "message": "Tutar, bakiyeden az olmalıdır",
-    "englishSource": "Amount must be less than balance"
+    "message": "Bakiyenizden fazlası",
+    "englishSource": "More than your balance"
   },
   "autoConsumeSettings": {
     "message": "USDCX transferlerini otomatik kabul et",
@@ -5379,6 +5568,18 @@
   "swipeToSwap": {
     "message": "Takas için kaydırın",
     "englishSource": "Swipe to swap"
+  },
+  "swipeToSend": {
+    "message": "Göndermek için kaydırın",
+    "englishSource": "Swipe to send"
+  },
+  "swipeToSendPublicly": {
+    "message": "Herkese açık göndermek için kaydırın",
+    "englishSource": "Swipe to send publicly"
+  },
+  "showFullAddress": {
+    "message": "Adresin tamamını göster",
+    "englishSource": "Show full address"
   },
   "swapOrderCreatedHeadline": {
     "message": "Takas emri oluşturuldu",
@@ -6147,12 +6348,12 @@
     "englishSource": "Tomorrow"
   },
   "inAWeek": {
-    "message": "Bir hafta içinde",
-    "englishSource": "In a week"
+    "message": "7 gün içinde",
+    "englishSource": "In 7 days"
   },
   "in2Weeks": {
-    "message": "2 hafta içinde",
-    "englishSource": "In 2 weeks"
+    "message": "14 gün içinde",
+    "englishSource": "In 14 days"
   },
   "never": {
     "message": "Asla",
@@ -6934,6 +7135,30 @@
   "swapRetryPayback": {
     "message": "Ödemeyi yeniden dene",
     "englishSource": "Retry payout"
+  },
+  "swapPaybackUnverifiedRetrying": {
+    "message": "Bu emir dolduruldu, ancak cüzdan henüz ödemeyi almadı. Ağ üzerinde ödemeyi doğrulayamıyor. Cüzdan otomatik olarak tekrar dener.",
+    "englishSource": "This order is filled, but the wallet has not received the payout yet. It cannot verify the payout on the network. The wallet tries again automatically."
+  },
+  "swapPaybackUnverifiedStopped": {
+    "message": "Bu emir yerine getirildi, ancak cüzdan ödemeyi alamadı. Ağ üzerinde ödemeyi doğrulayamadı ve otomatik yeniden denemeler durdu. Tekrar denemek için \"Retry\" seçeneğini kullanın.",
+    "englishSource": "This order is filled, but the wallet could not receive the payout. It could not verify the payout on the network, and the automatic retries stopped. Retry to try again."
+  },
+  "swapPaybackRestoreSearching": {
+    "message": "Bu özel emir, yedeklemenizden geri yüklendi. Cüzdan, ağda ödeme işlemlerini arar ve otomatik olarak tekrar dener. Bulduğu bir ödeme, kabul edilmesi gereken bir transfer olarak gösterilir.",
+    "englishSource": "This private order was restored from your backup. The wallet looks for its payouts on the network and tries again automatically. A payout it finds shows as a transfer to accept."
+  },
+  "swapPaybackSearchSearching": {
+    "message": "Bu emir yerine getirildi, ancak cüzdan henüz ödemeyi almadı. Cüzdan, ağdan ödemeyi alır ve otomatik olarak tekrar dener.",
+    "englishSource": "This order is filled, but the wallet has not received the payout yet. The wallet gets the payout from the network and tries again automatically."
+  },
+  "swapPaybackSearchStopped": {
+    "message": "Bu emir dolduruldu, ancak cüzdan ağdan ödemeyi alamadı ve otomatik yeniden denemeler durdu. Tekrar denemek için \"Retry\" seçeneğini kullanın.",
+    "englishSource": "This order is filled, but the wallet could not get the payout from the network, and the automatic retries stopped. Retry to try again."
+  },
+  "swapPaybackRestoreStopped": {
+    "message": "Bu özel emir, yedeklemenizden geri yüklendi. Cüzdan, ağda tüm ödemelerini bulamadı ve otomatik aramalar durdu. Aramayı tekrar deneyin.",
+    "englishSource": "This private order was restored from your backup. The wallet did not find all of its payouts on the network, and the automatic searches stopped. Retry to search again."
   },
   "swapReturnedAt": {
     "message": "Geri döndü · $time$",
@@ -9003,9 +9228,13 @@
     "message": "Token, tutar ve alıcı adresi Miden üzerinde görünür olacak.",
     "englishSource": "The token, amount, and recipient address will be visible on Miden."
   },
+  "privateTransferHelp": {
+    "message": "Token, tutar ve alıcı gizli kalır.",
+    "englishSource": "Token, amount and recipient stay hidden."
+  },
   "publicTransferHelp": {
-    "message": "Bu transferin token'ını, tutarını ve alıcı adresini Miden üzerinde herkes görebilir.",
-    "englishSource": "Anyone can see this transfer's token, amount, and recipient address on Miden."
+    "message": "Token, tutar ve alıcıyı herkes görebilir.",
+    "englishSource": "Anyone can see the token, amount and recipient."
   },
   "senderAddressPublicNote": {
     "message": "Gönderen adresiniz her iki modda da herkese açıktır.",
@@ -9038,6 +9267,14 @@
   "bridgeInTitle": {
     "message": "Köprü",
     "englishSource": "Bridge in"
+  },
+  "bridgeInBannerTitle": {
+    "message": "Kripto varlıklarınızı Miden'e taşıyın",
+    "englishSource": "Bring your crypto to Miden"
+  },
+  "bridgeInBannerBody": {
+    "message": "Ethereum, Bitcoin ve daha fazlasından.",
+    "englishSource": "From Ethereum, Bitcoin and more."
   },
   "bridgeDepositTokensUnavailable": {
     "message": "Köprünün token listesi yüklenemedi, bu nedenle bazı tokenlar eksik olabilir. Daha sonra tekrar deneyin.",
@@ -10059,6 +10296,15 @@
   "nearIntentsNoLiquidity": {
     "message": "Bu tutar için yeterli likidite yok. Farklı bir tutar deneyin.",
     "englishSource": "Not enough liquidity for this amount. Try a different amount."
+  },
+  "balanceAvailable": {
+    "message": "$amount$ mevcut",
+    "englishSource": "$amount$ available",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
   },
   "availableAmount": {
     "message": "Mevcut: $amount$ $symbol$",
@@ -13572,6 +13818,22 @@
     "message": "Gizliliği koruyan teminat ve emir gerçekleşme uyarıları",
     "englishSource": "Privacy-preserving margin and order execution alerts"
   },
+  "perpsUrgentNotificationChannelName": {
+    "message": "Acil Pozisyon Uyarıları",
+    "englishSource": "Urgent Position Alerts"
+  },
+  "perpsUrgentNotificationChannelDescription": {
+    "message": "Acil marj durumu ve likidasyona yakınlık uyarıları",
+    "englishSource": "Urgent margin health and liquidation proximity alerts"
+  },
+  "priceNotificationChannelName": {
+    "message": "Fiyat Uyarıları",
+    "englishSource": "Price Alerts"
+  },
+  "priceNotificationChannelDescription": {
+    "message": "Token fiyat eşiği ve hareket uyarıları",
+    "englishSource": "Token price threshold and movement alerts"
+  },
   "perpsUnavailableNoEvmKey": {
     "message": "Bu hesabın bir EVM anahtarı olmadığı için Perps kullanılamıyor.",
     "englishSource": "Perps are unavailable for this account because it has no EVM key."
@@ -15107,6 +15369,21 @@
       },
       "total": {
         "content": "$2"
+      }
+    }
+  },
+  "redPacketsProgressWithReclaimed": {
+    "message": "$claimed$'lık $total$ talep edildi, $reclaimed$ geri alındı",
+    "englishSource": "$claimed$ of $total$ claimed, $reclaimed$ reclaimed",
+    "placeholders": {
+      "claimed": {
+        "content": "$1"
+      },
+      "total": {
+        "content": "$2"
+      },
+      "reclaimed": {
+        "content": "$3"
       }
     }
   },
@@ -17708,5 +17985,762 @@
   "marketDepositEstimatedCreditLabel": {
     "message": "Hyperliquid’e aktarılan",
     "englishSource": "Credited to Hyperliquid"
+  },
+  "dappGuardianAuthRequest": {
+    "message": "Bu uygulama, hesabınızın bir Guardian talebini doğrulamasını istiyor",
+    "englishSource": "This app wants your account to authenticate a Guardian request"
+  },
+  "dappMultisigProposalApprovalRequest": {
+    "message": "Bu uygulama, hesabınızın bir çoklu imza (multisig) teklifini onaylamasını istemektedir",
+    "englishSource": "This app wants your account to cosign a multisig proposal"
+  },
+  "confirmGuardianAuth": {
+    "message": "Guardian talebini onayla",
+    "englishSource": "Confirm Guardian request"
+  },
+  "confirmMultisigProposal": {
+    "message": "Çoklu imza önerisini onaylayın",
+    "englishSource": "Approve multisig proposal"
+  },
+  "guardianAuthSessionGrantTitle": {
+    "message": "Guardian oturumunu delege etme",
+    "englishSource": "Delegate Guardian session"
+  },
+  "guardianAuthRevokeAllTitle": {
+    "message": "Tüm Guardian oturumlarını iptal edin",
+    "englishSource": "Revoke all Guardian sessions"
+  },
+  "guardianAuthLookupTitle": {
+    "message": "Guardian hesabını araştırın",
+    "englishSource": "Look up Guardian account"
+  },
+  "guardianAuthAccountRequestTitle": {
+    "message": "Guardian talebini onaylayın",
+    "englishSource": "Authorize Guardian request"
+  },
+  "guardianAuthSessionGrantDescription": {
+    "message": "Bu, $guardian$ üzerinde, süresi dolana kadar bu imzalayan tarafından ortak imzalanmış her hesap için geçerli olabilecek geçici bir oturum anahtarı oluşturur.",
+    "englishSource": "This creates a temporary session key on $guardian$ that can act for every account cosigned by this signer until it expires.",
+    "placeholders": {
+      "guardian": {
+        "content": "$1"
+      }
+    }
+  },
+  "guardianAuthSessionGrantDescriptionNoEndpoint": {
+    "message": "Bu, geçerlilik süresi dolana kadar bu imzalayan tarafından ortak imzalanmış her hesap için kullanılabilecek geçici bir oturum anahtarı oluşturur.",
+    "englishSource": "This creates a temporary session key that can act for every account cosigned by this signer until it expires."
+  },
+  "guardianAuthRevokeAllDescription": {
+    "message": "Bu işlem, $guardian$ adresindeki imza anahtarınızla ilişkili tüm aktif Guardian oturumlarını iptal eder.",
+    "englishSource": "This revokes every active Guardian session associated with your signing key on $guardian$.",
+    "placeholders": {
+      "guardian": {
+        "content": "$1"
+      }
+    }
+  },
+  "guardianAuthRevokeAllDescriptionNoEndpoint": {
+    "message": "Bu işlem, imza anahtarınızla ilişkili tüm aktif Guardian oturumlarını iptal eder.",
+    "englishSource": "This revokes every active Guardian session associated with your signing key."
+  },
+  "guardianAuthLookupDescription": {
+    "message": "Bu, $guardian$ üzerindeki anahtar taahhüdünüz için yapılan bir arama sorgusunu doğrular.",
+    "englishSource": "This authenticates a lookup query for your key commitment on $guardian$.",
+    "placeholders": {
+      "guardian": {
+        "content": "$1"
+      }
+    }
+  },
+  "guardianAuthLookupDescriptionNoEndpoint": {
+    "message": "Bu, anahtar taahhüdünüzle ilgili bir arama sorgusunun doğrulanmasını sağlar.",
+    "englishSource": "This authenticates a lookup query for your key commitment."
+  },
+  "guardianAuthAccountRequestDescription": {
+    "message": "Bu, $guardian$ üzerindeki $account$ çoklu imza hesabı için bir talebin doğrulanmasını sağlar.",
+    "englishSource": "This authenticates a request for multisig account $account$ on $guardian$.",
+    "placeholders": {
+      "account": {
+        "content": "$1"
+      },
+      "guardian": {
+        "content": "$2"
+      }
+    }
+  },
+  "guardianAuthAccountRequestDescriptionNoEndpoint": {
+    "message": "Bu, $account$ çoklu imza hesabı için yapılan bir talebin doğrulanmasını sağlar.",
+    "englishSource": "This authenticates a request for multisig account $account$.",
+    "placeholders": {
+      "account": {
+        "content": "$1"
+      }
+    }
+  },
+  "signerCommitmentLabel": {
+    "message": "İmzalayanın taahhüdü",
+    "englishSource": "Signer commitment"
+  },
+  "sessionKeyLabel": {
+    "message": "Oturum anahtarı",
+    "englishSource": "Session key"
+  },
+  "validFromLabel": {
+    "message": "Geçerlilik tarihi",
+    "englishSource": "Valid from"
+  },
+  "expiresLabel": {
+    "message": "Süresi doldu",
+    "englishSource": "Expires"
+  },
+  "scopeLabel": {
+    "message": "Kapsam",
+    "englishSource": "Scope"
+  },
+  "guardianKeyLabel": {
+    "message": "Guardian anahtarı",
+    "englishSource": "Guardian key"
+  },
+  "actionLabel": {
+    "message": "Eylem",
+    "englishSource": "Action"
+  },
+  "targetAccountLabel": {
+    "message": "Hedef hesap",
+    "englishSource": "Target account"
+  },
+  "timestampLabel": {
+    "message": "Zaman damgası",
+    "englishSource": "Timestamp"
+  },
+  "payloadLabel": {
+    "message": "Yük",
+    "englishSource": "Payload"
+  },
+  "digestLabel": {
+    "message": "Özet",
+    "englishSource": "Digest"
+  },
+  "formatLabel": {
+    "message": "Biçim",
+    "englishSource": "Format"
+  },
+  "guardianAuthLegacyFormat": {
+    "message": "Hesap zaman damgası",
+    "englishSource": "Account timestamp"
+  },
+  "guardianAuthRevokeAllAction": {
+    "message": "Tüm oturumları iptal et",
+    "englishSource": "Revoke all sessions"
+  },
+  "guardianAuthLookupAction": {
+    "message": "Hesap arama",
+    "englishSource": "Account lookup"
+  },
+  "guardianAuthDefaultAction": {
+    "message": "Hesap talebi",
+    "englishSource": "Account request"
+  },
+  "multisigProposalTitle": {
+    "message": "Çoklu imza (multisig) önerisini ortak imzalamak",
+    "englishSource": "Cosign multisig proposal"
+  },
+  "multisigProposalDescription": {
+    "message": "$account$ çoklu imza hesabı için bir işlem teklifini ortak imzalıyorsunuz.",
+    "englishSource": "You are cosigning a transaction proposal for multisig account $account$.",
+    "placeholders": {
+      "account": {
+        "content": "$1"
+      }
+    }
+  },
+  "multisigAccountLabel": {
+    "message": "Çoklu imza hesabı",
+    "englishSource": "Multisig account"
+  },
+  "proposalCommitmentLabel": {
+    "message": "Teklif taahhüdü",
+    "englishSource": "Proposal commitment"
+  },
+  "peerSwapPaybackHoldNotice": {
+    "message": "$time$ sonrasında bu profilde talep edilebilir",
+    "englishSource": "Claimable in this profile after $time$",
+    "placeholders": {
+      "time": {
+        "content": "$1"
+      }
+    }
+  },
+  "peerSwapPaybackHoldDescription": {
+    "message": "Bu takas ödemesi, emri veren cihaz veya profilin ödemeyi ilk olarak talep edebilmesi için bekliyor.",
+    "englishSource": "This swap payout is waiting so the device or profile that placed the order can claim it first."
+  },
+  "peerSwapPaybackHoldHint": {
+    "message": "Bu takas ödemesi, emri veren cihaz veya profilin ödemeyi ilk olarak talep edebilmesi için bekliyor. $time$ sonrasında bu profilde talep edilebilir.",
+    "englishSource": "This swap payout is waiting so the device or profile that placed the order can claim it first. Claimable in this profile after $time$.",
+    "placeholders": {
+      "time": {
+        "content": "$1"
+      }
+    }
+  },
+  "storageRecoveryTitle": {
+    "message": "Cüzdan depolama alanı kullanılamıyor",
+    "englishSource": "Wallet storage unavailable"
+  },
+  "storageRecoveryDescription": {
+    "message": "Bread bu cihazdaki cüzdan verilerinizi okuyamadı. Kurtarma doğrulanana kadar bakiyeler ve cüzdan işlemleri duraklatıldı.",
+    "englishSource": "Bread could not read your wallet data on this device. Balances and wallet actions are paused until recovery is verified."
+  },
+  "storageRecoveryRebuild": {
+    "message": "Kurtarma verilerinden yeniden oluştur",
+    "englishSource": "Rebuild from recovery data"
+  },
+  "storageRecoveryWorking": {
+    "message": "Korunan cüzdan verileri kontrol ediliyor…",
+    "englishSource": "Checking retained wallet data…"
+  },
+  "storageRecoveryVerified": {
+    "message": "Cüzdan depolama alanı kurtarıldı",
+    "englishSource": "Wallet storage recovered"
+  },
+  "storageRecoveryFailed": {
+    "message": "Cüzdan depolama alanı doğrulanamadı. Gerekirse disk alanı açın ve tekrar deneyin. Cüzdan işlemleri duraklatılmış olarak kalır.",
+    "englishSource": "Could not verify wallet storage. Free up disk space if needed, then try again. Wallet actions remain paused."
+  },
+  "storageRecoveryUnlockOptions": {
+    "message": "Kilit açma seçeneklerine dön",
+    "englishSource": "Return to unlock options"
+  },
+  "storageRecoveryProgress": {
+    "message": "$expectedAccounts$ hesaptan $verifiedAccounts$ ve $expectedNotes$ nottan $verifiedNotes$ doğrulandı.",
+    "englishSource": "Verified $verifiedAccounts$ of $expectedAccounts$ accounts and $verifiedNotes$ of $expectedNotes$ notes.",
+    "placeholders": {
+      "verifiedaccounts": {
+        "content": "$1"
+      },
+      "expectedaccounts": {
+        "content": "$2"
+      },
+      "verifiednotes": {
+        "content": "$3"
+      },
+      "expectednotes": {
+        "content": "$4"
+      }
+    }
+  },
+  "burnerShieldSettings": {
+    "message": "Burner Shieldler",
+    "englishSource": "Burner Shields"
+  },
+  "dismiss": {
+    "message": "Kapat",
+    "englishSource": "Dismiss"
+  },
+  "reject": {
+    "message": "Reddet",
+    "englishSource": "Reject"
+  },
+  "shieldAllBurnersTitle": {
+    "message": "Burner kimlikleri",
+    "englishSource": "Burner identities"
+  },
+  "shieldBurnAndRetire": {
+    "message": "Çek ve emekli et",
+    "englishSource": "Burn & Retire"
+  },
+  "shieldBurnSweepButton": {
+    "message": "Temizle ve çek",
+    "englishSource": "Burn & Sweep"
+  },
+  "shieldBurnSweepSubtitle": {
+    "message": "$site$ ($address$) varlıklarını gizli Miden ağına aktar",
+    "englishSource": "Sweep $site$ ($address$) back to private Miden",
+    "placeholders": {
+      "site": {
+        "content": "$1"
+      },
+      "address": {
+        "content": "$2"
+      }
+    }
+  },
+  "shieldBurnSweepTitle": {
+    "message": "Miden ağına geri aktar",
+    "englishSource": "Burn & Sweep to Miden"
+  },
+  "shieldBurnerActive": {
+    "message": "Aktif",
+    "englishSource": "Active"
+  },
+  "shieldBurnerAddressLabel": {
+    "message": "EVM Adresi",
+    "englishSource": "EVM Address"
+  },
+  "shieldBurnerEpochLabel": {
+    "message": "Kimlik yuvası",
+    "englishSource": "Identity slot"
+  },
+  "shieldBurnerRetired": {
+    "message": "Emekli",
+    "englishSource": "Retired"
+  },
+  "shieldChainSelectAria": {
+    "message": "EVM ağı seç",
+    "englishSource": "Select EVM chain"
+  },
+  "shieldClampAmountRequired": {
+    "message": "Onayı kesinleştirmek için pozitif ve tam bir tutar girin.",
+    "englishSource": "Enter a positive exact amount to clamp approval."
+  },
+  "shieldClampDecimalsUnavailable": {
+    "message": "Token ondalık basamağı alınamadı; sınırlandırma devre dışı.",
+    "englishSource": "Token decimals unavailable; clamp disabled for this approval."
+  },
+  "shieldClampInputPlaceholder": {
+    "message": "Tam sınır",
+    "englishSource": "Exact limit"
+  },
+  "shieldClampToExact": {
+    "message": "Tam tutarla sınırla",
+    "englishSource": "Clamp to exact"
+  },
+  "shieldClampedBadge": {
+    "message": "Sınırlandı",
+    "englishSource": "Clamped"
+  },
+  "shieldConfirmExpired": {
+    "message": "Bu Burner Shield onayı süresi dolmuş veya zaten yanıtlanmış.",
+    "englishSource": "This Burner Shield confirmation expired or was already resolved."
+  },
+  "shieldConfirmKindMessage": {
+    "message": "Mesaj imzala",
+    "englishSource": "Sign message"
+  },
+  "shieldConfirmKindTx": {
+    "message": "İşlem",
+    "englishSource": "Transaction"
+  },
+  "shieldConfirmKindTypedData": {
+    "message": "Yapılandırılmış veri imzala",
+    "englishSource": "Sign typed data"
+  },
+  "shieldConnectAction": {
+    "message": "Burner Shield",
+    "englishSource": "Burner Shield"
+  },
+  "shieldConnectZeroFeeCta": {
+    "message": "$0 · Shield Bağla",
+    "englishSource": "$0 · Connect Shield"
+  },
+  "shieldDirtyApprovalsDescription": {
+    "message": "Bu burnerda önceki oturumlardan kalma $count$ etkin token onayı var. Temiz bir burnera geçin veya önce iptal edin.",
+    "englishSource": "This burner has $count$ active token approvals from past sessions. Rotate to a fresh burner or revoke existing approvals first.",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "shieldDirtyApprovalsTitle": {
+    "message": "Etkin onaylar algılandı",
+    "englishSource": "Active approvals detected"
+  },
+  "shieldDisconnectAction": {
+    "message": "Shielddan çık",
+    "englishSource": "Exit Shield"
+  },
+  "shieldExploreZonePublic": {
+    "message": "Açık EVM",
+    "englishSource": "Public EVM"
+  },
+  "shieldFeeGuarantee": {
+    "message": "Tahmini ücret $fee$ (üst sınır $cap$)",
+    "englishSource": "Est. fee $fee$ (max $cap$ cap)",
+    "placeholders": {
+      "fee": {
+        "content": "$1"
+      },
+      "cap": {
+        "content": "$2"
+      }
+    }
+  },
+  "shieldFeeZeroOnRevert": {
+    "message": "İşlem geri alınırsa sıfır ücret",
+    "englishSource": "Zero fee charged if transaction reverts"
+  },
+  "shieldFundAmountLabel": {
+    "message": "Fonlanacak tutar",
+    "englishSource": "Amount to fund"
+  },
+  "shieldFundAmountPlaceholder": {
+    "message": "0.00",
+    "englishSource": "0.00"
+  },
+  "shieldFundAvailableUncapped": {
+    "message": "Kullanılabilir: $amount$ USDC",
+    "englishSource": "Available: $amount$ USDC",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "shieldFundButton": {
+    "message": "Fonla",
+    "englishSource": "Fund"
+  },
+  "shieldFundFailed": {
+    "message": "Fonlama başarısız oldu",
+    "englishSource": "Funding failed"
+  },
+  "shieldFundFeeUnavailable": {
+    "message": "Canlı ağ ücreti tahmini yüklenemedi.",
+    "englishSource": "Could not load live network fee estimate."
+  },
+  "shieldFundFirstButton": {
+    "message": "Önce fonla",
+    "englishSource": "Fund First"
+  },
+  "shieldFundGaslessNote": {
+    "message": "Gazsız aktarım etkin: EVM işlem ücretleri yerel ETH olmadan burner USDC ile ödenir.",
+    "englishSource": "Gasless relay enabled: EVM transaction fees are paid from burner USDC without needing native ETH gas."
+  },
+  "shieldFundInsufficientBalance": {
+    "message": "Bu tutar için kullanılabilir Miden bakiyesi yetersiz.",
+    "englishSource": "Insufficient available Miden balance for this funding amount."
+  },
+  "shieldFundNoMidenUsdc": {
+    "message": "Bu hesapta kullanılabilir Miden USDCx bakiyesi bulunamadı.",
+    "englishSource": "No available Miden USDCx balance found for this account."
+  },
+  "shieldFundRouteUnavailable": {
+    "message": "Bu hedef ağ için etkin fonlama rotası bulunmuyor.",
+    "englishSource": "No active funding route available for this destination chain."
+  },
+  "shieldFundSubmit": {
+    "message": "Burnerı fonla",
+    "englishSource": "Fund Burner"
+  },
+  "shieldFundSubmitted": {
+    "message": "Fonlama Miden Transit ağına gönderildi",
+    "englishSource": "Funding submitted to Miden Transit"
+  },
+  "shieldFundSubmitting": {
+    "message": "Köprüleniyor...",
+    "englishSource": "Bridging..."
+  },
+  "shieldFundSubtitle": {
+    "message": "Gizli Miden bakiyesini $chain$ ($address$) adresine gönder",
+    "englishSource": "Send private Miden funds to $chain$ ($address$)",
+    "placeholders": {
+      "chain": {
+        "content": "$1"
+      },
+      "address": {
+        "content": "$2"
+      }
+    }
+  },
+  "shieldFundTitle": {
+    "message": "Burner Shieldı fonla",
+    "englishSource": "Fund Burner Shield"
+  },
+  "shieldIdleAlertText": {
+    "message": "$site$ üzerinde $amount$ USDC 24 saatten uzun süredir boşta",
+    "englishSource": "$amount$ USDC idle on $site$ (24h+)",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      },
+      "site": {
+        "content": "$2"
+      }
+    }
+  },
+  "shieldInventoryChain": {
+    "message": "Ağ",
+    "englishSource": "Chain"
+  },
+  "shieldLimitedSimulationWarning": {
+    "message": "Kısıtlı simülasyon: bu çağrı için tam durum farkı kullanılamıyor.",
+    "englishSource": "Limited simulation: full state diff unavailable for this call."
+  },
+  "shieldMessagePreviewLabel": {
+    "message": "İmzalanacak mesaj",
+    "englishSource": "Message to sign"
+  },
+  "shieldModeGroupLabel": {
+    "message": "Burner kimlik modu",
+    "englishSource": "Burner identity mode"
+  },
+  "shieldModeOneShot": {
+    "message": "Tek kullanımlık",
+    "englishSource": "One-Shot"
+  },
+  "shieldModeSticky": {
+    "message": "Kalıcı",
+    "englishSource": "Sticky"
+  },
+  "shieldNftAllApprovalDesc": {
+    "message": "$spender$ adresine $token$ koleksiyonundaki tüm NFTleri aktarma izni verir.",
+    "englishSource": "Grants $spender$ permission to transfer all NFTs in collection $token$.",
+    "placeholders": {
+      "spender": {
+        "content": "$1"
+      },
+      "token": {
+        "content": "$2"
+      }
+    }
+  },
+  "shieldNftAllApprovalTitle": {
+    "message": "Uyarı: tüm koleksiyon NFT onayı",
+    "englishSource": "Collection-wide NFT approval warning"
+  },
+  "shieldNoBurnersDescription": {
+    "message": "Her site için etkinliği izole eden tek kullanımlık Burner Shield ile tüm EVM dApplerine bağlanın.",
+    "englishSource": "Connect to any EVM dApp with a disposable Burner Shield to isolate activity per site."
+  },
+  "shieldNoBurnersTitle": {
+    "message": "Henüz Burner Shield yok",
+    "englishSource": "No Burner Shields yet"
+  },
+  "shieldPermit2ApprovalDesc": {
+    "message": "Permit2, $spender$ adresine zincir dışı onay veya imza ile $token$ harcama yetkisi verir.",
+    "englishSource": "Permit2 authorizes $spender$ to spend $token$ via off-chain allowance or signature.",
+    "placeholders": {
+      "spender": {
+        "content": "$1"
+      },
+      "token": {
+        "content": "$2"
+      }
+    }
+  },
+  "shieldPermit2ApprovalTitle": {
+    "message": "Uyarı: Permit2 onayı",
+    "englishSource": "Permit2 approval warning"
+  },
+  "shieldPrivateTabHint": {
+    "message": "Korumalı · $0 anında EVM burner",
+    "englishSource": "Shielded · $0 instant EVM burner"
+  },
+  "shieldRecoveryBatchHint": {
+    "message": "$chain$ ağında $sites$ x $epochs$ yuva tara",
+    "englishSource": "Scan $sites$ x $epochs$ slots on $chain$",
+    "placeholders": {
+      "sites": {
+        "content": "$1"
+      },
+      "epochs": {
+        "content": "$2"
+      },
+      "chain": {
+        "content": "$3"
+      }
+    }
+  },
+  "shieldRecoveryDescription": {
+    "message": "Kurtarma ifadenizden türetilen site bazlı EVM burner yuvalarını deterministik olarak tarayın.",
+    "englishSource": "Deterministically scan derived per-site EVM burner slots from your recovery phrase."
+  },
+  "shieldRecoveryScanButton": {
+    "message": "Kurtarma tara",
+    "englishSource": "Scan Recovery"
+  },
+  "shieldRecoveryScanFailed": {
+    "message": "Türetilmiş yuvalar taranamadı. RPC bağlantısını kontrol edip tekrar deneyin.",
+    "englishSource": "Could not scan derived slots. Check RPC connection and retry."
+  },
+  "shieldRecoveryScanMore": {
+    "message": "Sonraki $count$ taneyi tara",
+    "englishSource": "Scan Next $count$",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "shieldRecoveryScannedSummary": {
+    "message": "$scanned$ yuva tarandı, $found$ bakiyeli/etkin bulundu",
+    "englishSource": "Scanned $scanned$ slots, found $found$ funded/active",
+    "placeholders": {
+      "scanned": {
+        "content": "$1"
+      },
+      "found": {
+        "content": "$2"
+      }
+    }
+  },
+  "shieldRecoveryScanning": {
+    "message": "Taranıyor...",
+    "englishSource": "Scanning..."
+  },
+  "shieldRecoveryTitle": {
+    "message": "Burner Shieldleri kurtar",
+    "englishSource": "Recover Burner Shields"
+  },
+  "shieldRetiredButton": {
+    "message": "Burner Shieldler",
+    "englishSource": "Burner Shields"
+  },
+  "shieldRetryScan": {
+    "message": "Taramayı yenile",
+    "englishSource": "Retry scan"
+  },
+  "shieldRevokeAndFund": {
+    "message": "İptal et ve fonla",
+    "englishSource": "Revoke & Fund"
+  },
+  "shieldRotateButton": {
+    "message": "Değiştir",
+    "englishSource": "Rotate"
+  },
+  "shieldRotateToCleanBurner": {
+    "message": "Temiz burnera geç",
+    "englishSource": "Rotate to clean burner"
+  },
+  "shieldScanningInventory": {
+    "message": "Burner bakiyeleri taranıyor...",
+    "englishSource": "Scanning burner balances..."
+  },
+  "shieldSidePanelBarAria": {
+    "message": "Etkin sekme Burner Shield denetimi",
+    "englishSource": "Burner Shield active tab control"
+  },
+  "shieldSimulationFailed": {
+    "message": "Başarısız olabilir",
+    "englishSource": "May revert"
+  },
+  "shieldSimulationNoBalanceChange": {
+    "message": "Token bakiyesi değişikliği algılanmadı",
+    "englishSource": "No token balance changes detected"
+  },
+  "shieldSimulationSuccess": {
+    "message": "Simülasyon OK",
+    "englishSource": "Simulation OK"
+  },
+  "shieldSimulationTitle": {
+    "message": "İşlem simülasyonu",
+    "englishSource": "Transaction simulation"
+  },
+  "shieldSimulationUnavailable": {
+    "message": "Simülasyon izi kullanılamıyor",
+    "englishSource": "Simulation trace unavailable"
+  },
+  "shieldSimulationUnavailableShort": {
+    "message": "Kullanılamıyor",
+    "englishSource": "Unavailable"
+  },
+  "shieldSiteEpochLabel": {
+    "message": "Site $site$ · Dönem $epoch$",
+    "englishSource": "Site $site$ · Epoch $epoch$",
+    "placeholders": {
+      "site": {
+        "content": "$1"
+      },
+      "epoch": {
+        "content": "$2"
+      }
+    }
+  },
+  "shieldSweepAction": {
+    "message": "Temizle",
+    "englishSource": "Sweep"
+  },
+  "shieldSweepAndRotate": {
+    "message": "Temizle ve değiştir",
+    "englishSource": "Sweep & Rotate"
+  },
+  "shieldSweepIlliquidBlocked": {
+    "message": "Emekli etmeden önce NFT/LP varlıklarını aktarın veya arşiv onayını işaretleyin.",
+    "englishSource": "Transfer NFT/LP assets or confirm the archive override before retiring."
+  },
+  "shieldSweepIlliquidConfirmCheck": {
+    "message": "Bu burneri yine de Emekli Shieldlere taşı (daha sonra kurtarılabilir)",
+    "englishSource": "Move this burner to Retired Shields anyway (I can recover these later)"
+  },
+  "shieldSweepIlliquidDesc": {
+    "message": "USDC’ye otomatik takas edilemeyen $nfts$ NFT ve $lps$ LP pozisyonu algılandı.",
+    "englishSource": "Detected $nfts$ NFT(s) and $lps$ LP position(s) that cannot auto-swap to USDC.",
+    "placeholders": {
+      "nfts": {
+        "content": "$1"
+      },
+      "lps": {
+        "content": "$2"
+      }
+    }
+  },
+  "shieldSweepIlliquidTitle": {
+    "message": "NFT / LP güvenlik kapısı",
+    "englishSource": "NFT / LP safety gate"
+  },
+  "shieldSweepScanFailed": {
+    "message": "Burner bakiyeleri taranamadı. Bağlantıyı kontrol edip tekrar deneyin.",
+    "englishSource": "Could not scan burner balances. Check connection and retry."
+  },
+  "shieldSweepToMiden": {
+    "message": "Miden ağına çek",
+    "englishSource": "Sweep to Miden"
+  },
+  "shieldSweepUnswappedDesc": {
+    "message": "Takas edilmemiş $tokens$ ERC-20 token bakiyesi bulundu. Manuel aktarın veya USDC’yi çekmek için onaylayın.",
+    "englishSource": "Detected $tokens$ unswapped ERC-20 token balance(s). Transfer manually or confirm archive override to sweep USDC.",
+    "placeholders": {
+      "tokens": {
+        "content": "$1"
+      }
+    }
+  },
+  "shieldTypedDataPreviewLabel": {
+    "message": "Yapılandırılmış veri yükü",
+    "englishSource": "Typed data payload"
+  },
+  "shieldUnlimitedApprovalDesc": {
+    "message": "$token$ tokeni $spender$ adresine sınırsız harcama izni veriyor. Tam tutarla sınırlandırın.",
+    "englishSource": "Token $token$ grants unlimited spend to $spender$. Clamp to an exact amount.",
+    "placeholders": {
+      "token": {
+        "content": "$1"
+      },
+      "spender": {
+        "content": "$2"
+      }
+    }
+  },
+  "shieldUnlimitedApprovalTitle": {
+    "message": "Uyarı: sınırsız onay",
+    "englishSource": "Unlimited approval warning"
+  },
+  "shieldZonePrivateShort": {
+    "message": "Gizli",
+    "englishSource": "Private"
+  },
+  "shieldZonePublicLabel": {
+    "message": "Açık Burner",
+    "englishSource": "Public Burner"
+  },
+  "shieldZonePublicShort": {
+    "message": "Açık",
+    "englishSource": "Public"
+  },
+  "shieldSweepNativeDesc": {
+    "message": "$symbol$ bakiyesinde sıfırdan farklı bir değer tespit edildi. Temizlemeden önce takas edin veya arşiv geçersiz kılma işlemini onaylayarak bakiyeyi geride bırakın.",
+    "englishSource": "Detected a non-zero $symbol$ balance. Swap it before sweeping or confirm the archive override to leave it behind.",
+    "placeholders": {
+      "symbol": {
+        "content": "$1"
+      }
+    }
+  },
+  "shieldSweepPendingSettlement": {
+    "message": "Gönderilen ve bekleyen takas işlemlerini toplu olarak aktarın. Takas işlemi tamamlanana kadar \"burner\" aktif kalacaktır.",
+    "englishSource": "Sweep submitted and pending settlement. The burner will stay active until settlement completes."
   }
 }

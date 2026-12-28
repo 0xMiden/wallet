@@ -58,6 +58,55 @@ describe('guardian note recovery progress', () => {
     });
   });
 
+  it('keeps a public scope on public, history, and history-partial steps and drops it on other steps', () => {
+    const entry = (step: string, publicScope: unknown) =>
+      normalizeGuardianNoteRecoveryProgress({ '0xabc': { accountId: '0xabc', step, publicScope } }, '0xabc');
+    expect(entry('public', 'abc')?.publicScope).toBe('abc');
+    expect(entry('history', 'abc')?.publicScope).toBe('abc');
+    expect(entry('history-partial', 'abc')?.publicScope).toBe('abc');
+    expect(entry('public', 7)?.publicScope).toBeUndefined();
+    expect(entry('public', '')?.publicScope).toBeUndefined();
+    expect(entry('history', 7)?.publicScope).toBeUndefined();
+    expect(entry('history', '')?.publicScope).toBeUndefined();
+    expect(entry('history-partial', 7)?.publicScope).toBeUndefined();
+    expect(entry('history-partial', '')?.publicScope).toBeUndefined();
+    expect(entry('transport', 'abc')?.publicScope).toBeUndefined();
+    expect(entry('proposals', 'abc')?.publicScope).toBeUndefined();
+    expect(entry('history-failed', 'abc')?.publicScope).toBeUndefined();
+  });
+
+  it('round-trips a public scope on resumable steps and drops one stored on history-failed', async () => {
+    const scope = 'ab'.repeat(32);
+    mockFetchFromStorage.mockImplementation(async (key: string) => {
+      if (key !== GUARDIAN_NOTE_RECOVERY_PROGRESS_STORAGE_KEY) return null;
+      const stored = mockPutToStorage.mock.calls.filter(call => call[0] === key).at(-1)?.[1];
+      return stored ?? null;
+    });
+
+    await reportGuardianNoteRecoveryProgress({ accountId: '0xabc', step: 'public', publicScope: scope });
+    await expect(fetchGuardianNoteRecoveryProgress('0xabc')).resolves.toMatchObject({
+      step: 'public',
+      publicScope: scope
+    });
+
+    await reportGuardianNoteRecoveryProgress({ accountId: '0xabc', step: 'history', publicScope: scope });
+    await expect(fetchGuardianNoteRecoveryProgress('0xabc')).resolves.toMatchObject({
+      step: 'history',
+      publicScope: scope
+    });
+
+    await reportGuardianNoteRecoveryProgress({ accountId: '0xabc', step: 'history-partial', publicScope: scope });
+    await expect(fetchGuardianNoteRecoveryProgress('0xabc')).resolves.toMatchObject({
+      step: 'history-partial',
+      publicScope: scope
+    });
+
+    await reportGuardianNoteRecoveryProgress({ accountId: '0xabc', step: 'history-failed', publicScope: scope });
+    const failed = await fetchGuardianNoteRecoveryProgress('0xabc');
+    expect(failed?.step).toBe('history-failed');
+    expect(failed?.publicScope).toBeUndefined();
+  });
+
   it('keeps a string history generation and drops a numeric one', () => {
     const entry = (historyGeneration: unknown) =>
       normalizeGuardianNoteRecoveryProgress(

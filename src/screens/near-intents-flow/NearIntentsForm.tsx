@@ -21,7 +21,7 @@ import { amountExceedsTokenDecimals, stringToBigInt } from 'lib/i18n/numbers';
 import { useAccount } from 'lib/miden/front';
 import { getEffectiveNetworkName, getEffectiveRpcUrl } from 'lib/miden-chain/effective-endpoints';
 import { isValidNearIntentsRefundAddress } from 'lib/one-click/address';
-import { OneClickHttpError, requestOneClickQuote } from 'lib/one-click/client';
+import { requestOneClickQuote } from 'lib/one-click/client';
 import { persistNearIntentsDeposit } from 'lib/one-click/tracking';
 import type {
   NearIntentsCatalog,
@@ -30,7 +30,6 @@ import type {
   OneClickQuoteResponse
 } from 'lib/one-click/types';
 import { isMobile } from 'lib/platform';
-import type { OneClickQuoteFailure } from 'lib/telemetry/ui-producer-diagnostics';
 import { navigate } from 'lib/woozie';
 import { useCommandWorkbenchSlots } from 'screens/command/CommandWorkbench';
 
@@ -39,7 +38,7 @@ import { arrivalMinutes, formatQuoteUsd, formatRate } from './format';
 import { isPreviewRefundAddress, previewRefundAddress } from './preview-refund';
 import { ReceiveTokenDrawer } from './ReceiveTokenDrawer';
 import { SendTokenDrawer } from './SendTokenDrawer';
-import { nearIntentsQuoteExpired, useNearIntentsQuote } from './useNearIntentsQuote';
+import { nearIntentsQuoteExpired, quoteFailureCategory, useNearIntentsQuote } from './useNearIntentsQuote';
 
 /** The life of a quote request: the deadline that the wallet asks 1Click for. */
 export const QUOTE_LIFETIME_MS = 5 * 60_000;
@@ -53,12 +52,6 @@ const deadlineFromNow = (): string => new Date(Date.now() + QUOTE_LIFETIME_MS).t
 /** True when 1Click refused the quote because it has no liquidity for the amount (`OneClickHttpError.code`). */
 const isNoLiquidityError = (error: Error | undefined): boolean =>
   error !== undefined && 'code' in error && error.code === 'no_liquidity';
-
-const quoteFailureCategory = (error: Error): OneClickQuoteFailure => {
-  if (!(error instanceof OneClickHttpError)) return 'other';
-  if (error.code === 'no_liquidity' || error.code === 'invalid_recipient') return error.code;
-  return error.status >= 500 && error.status <= 599 ? 'upstream' : 'http_refused';
-};
 
 /** The parts of a request that make the route, without the deadline that moves on each refresh. */
 const routeKey = (request: OneClickQuoteRequest): string =>

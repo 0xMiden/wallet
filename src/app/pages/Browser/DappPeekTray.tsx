@@ -43,6 +43,7 @@ import type { MorphVelocity } from '@miden/dapp-browser';
 import { useDappBrowser } from 'app/providers/DappBrowserProvider';
 import { type DappSession } from 'lib/dapp-browser';
 import { getSnapshot, subscribeSnapshots } from 'lib/dapp-browser/snapshot-store';
+import { useBurnerShieldEnabled } from 'lib/remote-config/use-feature-availability';
 
 import { DappExpanderOverlay } from './DappExpanderOverlay';
 import { CARD_HEIGHT, CARD_STACK_OFFSET, CARD_WIDTH, DappPeekCard } from './DappPeekCard';
@@ -82,7 +83,12 @@ function trayAtRest(tray: HTMLElement): boolean {
   return !transform || transform === 'none' || transform === 'matrix(1, 0, 0, 1, 0, 0)';
 }
 
-export const DappPeekTray: FC = () => {
+export interface DappPeekTrayProps {
+  publicOrigins?: ReadonlySet<string>;
+}
+
+export const DappPeekTray: FC<DappPeekTrayProps> = ({ publicOrigins }) => {
+  const burnerShieldEnabled = useBurnerShieldEnabled();
   const { parkedSessions, sessionStates, motion, restore, close, openSwitcher, reportLandingCard, slotRect } =
     useDappBrowser();
   const [, setSnapshotTick] = useState(0);
@@ -279,6 +285,7 @@ export const DappPeekTray: FC = () => {
               session={session}
               snapshot={getSnapshot(session.id) ?? undefined}
               stackIndex={index}
+              isPublicZone={burnerShieldEnabled && Boolean(publicOrigins?.has(session.origin))}
               // Pass the overflow count to the FRONT card only (index 0).
               // The front card is the most prominent and always fully
               // visible, so a "+N more" badge there reads cleanly. Back

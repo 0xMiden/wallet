@@ -34,8 +34,9 @@ const liveBackHandlers = () => mockRegistrations.filter(r => r.unregister.mock.c
 const ANCHOR_RECT = { top: 10, bottom: 54, left: 300, right: 344, width: 44, height: 44, x: 300, y: 10 };
 
 /** A header-like anchor with a real rect, and a panel holding two focusable rows. */
-const Harness: React.FC<{ empty?: boolean; initiallyOpen?: boolean; onClose?: () => void }> = ({
+const Harness: React.FC<{ empty?: boolean; initiallyOpen?: boolean; onClose?: () => void; pointer?: boolean }> = ({
   empty,
+  pointer,
   initiallyOpen = false,
   onClose
 }) => {
@@ -55,6 +56,7 @@ const Harness: React.FC<{ empty?: boolean; initiallyOpen?: boolean; onClose?: ()
         onClose={close}
         anchorRef={anchorRef}
         align="end"
+        pointer={pointer}
         aria-label="view options"
         data-testid="menu"
       >
@@ -125,6 +127,23 @@ describe('Popover', () => {
     });
     expect(panel().style.width).toBe('');
     expect(panel().style.transformOrigin).toBe('top right');
+  });
+
+  it('draws no pointer on a menu, and scrolls the panel itself', () => {
+    render(<Harness />);
+    openMenu();
+
+    expect(panel().querySelector('[data-slot=pointer]')).toBeNull();
+    expect(panel()).toHaveClass('overflow-y-auto');
+  });
+
+  it('draws the soft pointer when asked, on a panel that does not clip it', () => {
+    render(<Harness pointer />);
+    openMenu();
+
+    expect(panel().querySelector('[data-slot=pointer]')).toHaveClass('bottom-full');
+    expect(panel()).not.toHaveClass('overflow-y-auto');
+    expect(screen.getByRole('button', { name: 'first' }).parentElement).toHaveClass('overflow-y-auto');
   });
 
   it('closes on Escape', async () => {

@@ -475,10 +475,10 @@ export function createEvalWorker({
 
   const estimateOf = (name, fallback = 4000) => heaviest[name] ?? fallback;
 
-  /** Every model one compile may ask: the router (with the card selector and answer check on help), and the writer and checker when a card can be written. */
+  /** Every model one compile may ask: the router (with the card selector and up to two parallel answer checks on help), and the writer and checker when a card can be written. */
   function estimatesFor(data, body) {
-    const help = body.helpContext !== undefined && !body.snapshot;
-    const wanted = { [model]: estimateOf(model) * (help ? 3 : 1) };
+    const help = body.helpContext !== undefined;
+    const wanted = { [model]: estimateOf(model) * (help ? 4 : 1) };
     const { writer, checker, cards } = data.writing;
     if (cards.length > 0 && ![writer, checker].includes(model)) {
       for (const name of [writer, checker]) wanted[name] = (wanted[name] ?? 0) + estimateOf(name);
@@ -1688,9 +1688,10 @@ export async function runEval({
             worker
               ? worker.compile({
                   redactedText: redaction.redactedText,
-                  // The app sends a help context and the answers it renders with every first message, none with a snapshot.
-                  ...(testCase.snapshot
-                    ? { snapshot: testCase.snapshot }
+                  // Non-legacy apps send helpContext and supported answers on every request, including snapshot follow-ups.
+                  ...(testCase.snapshot ? { snapshot: testCase.snapshot } : {}),
+                  ...(testCase.snapshot && testCase.legacyApp
+                    ? {}
                     : { helpContext: testCase.helpContext ?? null, ...(testCase.legacyApp ? {} : APP_ANSWERS) })
                 })
               : proxyMod.compileWithGroq({

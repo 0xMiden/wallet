@@ -7,7 +7,6 @@ import { Button } from 'components/ui/Button';
 import { CardButton } from 'components/ui/Card';
 import { DetailCard, DetailRow } from 'components/ui/DetailCard';
 import { EmptyState } from 'components/ui/EmptyState';
-import { IconCircle } from 'components/ui/FactRow';
 import { Notice } from 'components/ui/Notice';
 import { PromptCarousel } from 'components/ui/PromptCarousel';
 import { SectionHeader } from 'components/ui/SectionHeader';
@@ -17,7 +16,7 @@ import { Drawer, DrawerContent, DrawerDescription, DrawerFooter, DrawerHeader, D
 import { navigate } from 'lib/woozie';
 import { ArcadeQuestStrip } from 'screens/rewards/ArcadeQuestStrip';
 
-import { AppIcon, appTint } from './AppIcon';
+import { AppIcon, appTint, isRemoteIconUrl } from './AppIcon';
 import { AppList } from './AppRow';
 
 const GameCard: React.FC<{ item: ExploreItem; onOpen: (url: string) => void; onDetails: () => void }> = ({
@@ -28,6 +27,8 @@ const GameCard: React.FC<{ item: ExploreItem; onOpen: (url: string) => void; onD
   const { t } = useTranslation();
   const detailsTitleId = useId();
   const detailsNoteId = useId();
+  const [brokenIcon, setBrokenIcon] = useState<string | null>(null);
+  const showIcon = Boolean(item.icon) && brokenIcon !== item.icon;
   return (
     <div className="flex flex-col gap-4 pb-1.5" data-testid="arcade-featured-game">
       {/* The artwork is the button, as on Apple Games: tapping the card opens the game. */}
@@ -36,7 +37,7 @@ const GameCard: React.FC<{ item: ExploreItem; onOpen: (url: string) => void; onD
         padding="none"
         onClick={() => onOpen(item.url)}
         aria-label={`${t('arcadeOpenGame')}: ${item.name}`}
-        className="relative block h-72 w-full overflow-hidden rounded-3xl"
+        className="relative block h-72 w-full overflow-hidden rounded-2xl"
         data-testid="arcade-open-game"
       >
         <span
@@ -44,19 +45,27 @@ const GameCard: React.FC<{ item: ExploreItem; onOpen: (url: string) => void; onD
           className="absolute inset-0"
           style={{ backgroundColor: item.brandColor ?? appTint(item.url) }}
         />
-        {item.icon && (
-          <span
+        {showIcon && item.icon && (
+          <img
+            src={item.icon}
+            alt=""
             aria-hidden
-            className="absolute -inset-1/3 bg-cover bg-center opacity-85 [filter:blur(40px)_saturate(1.5)]"
-            style={{ backgroundImage: `url(${JSON.stringify(item.icon)})` }}
+            draggable={false}
+            crossOrigin={isRemoteIconUrl(item.icon) ? 'anonymous' : undefined}
+            referrerPolicy={isRemoteIconUrl(item.icon) ? 'no-referrer' : undefined}
+            onError={() => setBrokenIcon(item.icon ?? null)}
+            className="pointer-events-none absolute -inset-1/3 h-[167%] w-[167%] max-w-none object-cover opacity-85 [filter:blur(40px)_saturate(1.5)]"
           />
         )}
         <span aria-hidden className="absolute inset-x-0 top-[34%] flex -translate-y-1/2 justify-center">
-          {item.icon ? (
+          {showIcon && item.icon ? (
             <img
               src={item.icon}
               alt=""
               draggable={false}
+              crossOrigin={isRemoteIconUrl(item.icon) ? 'anonymous' : undefined}
+              referrerPolicy={isRemoteIconUrl(item.icon) ? 'no-referrer' : undefined}
+              onError={() => setBrokenIcon(item.icon ?? null)}
               className="size-30 -rotate-6 rounded-[28px] object-cover shadow-[0_10px_24px_rgba(0,0,0,0.45)]"
             />
           ) : (
@@ -133,9 +142,7 @@ export const ArcadeLanding: React.FC<{ catalog: ExploreView; pending: boolean; o
             onClick={() => navigate(action.path)}
             className="flex h-13 min-w-0 flex-1 items-center justify-center gap-2 rounded-full"
           >
-            <IconCircle className="bg-accent-tint text-accent-tint-ink">
-              <Icon name={action.icon} size="sm" />
-            </IconCircle>
+            <Icon name={action.icon} size="sm" className="shrink-0 text-accent-tint-ink" />
             <span className="truncate text-row-title font-extrabold text-ink">{action.label}</span>
           </CardButton>
         ))}

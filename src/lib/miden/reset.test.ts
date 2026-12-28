@@ -15,9 +15,19 @@ const mockPerpsTransfersClear = jest.fn();
 const mockPredictionsTransfersClear = jest.fn();
 const mockRewardsReceiptsClear = jest.fn();
 const mockClaimPacketsClear = jest.fn();
+const mockShieldBurnersClear = jest.fn();
+const mockShieldRelayJobsClear = jest.fn();
 const mockClearMobileAlertsForWalletReset = jest.fn(async () => true);
+const mockClearRecoveredPaybackPriorityQueue = jest.fn();
+const mockClearSwapNoteVerifyPriorityQueue = jest.fn();
 jest.mock('lib/mobile/native-notifications', () => ({
   clearMobileAlertsForWalletReset: () => mockClearMobileAlertsForWalletReset()
+}));
+jest.mock('lib/miden/swap/recovered-private-paybacks', () => ({
+  clearRecoveredPaybackPriorityQueue: () => mockClearRecoveredPaybackPriorityQueue()
+}));
+jest.mock('lib/miden/swap/unverified-swap-notes', () => ({
+  clearSwapNoteVerifyPriorityQueue: () => mockClearSwapNoteVerifyPriorityQueue()
 }));
 
 jest.mock('lib/miden/repo', () => ({
@@ -46,6 +56,12 @@ jest.mock('lib/miden/repo', () => ({
   },
   claimPackets: {
     clear: () => mockClaimPacketsClear()
+  },
+  shieldBurners: {
+    clear: () => mockShieldBurnersClear()
+  },
+  shieldRelayJobs: {
+    clear: () => mockShieldRelayJobsClear()
   }
 }));
 
@@ -239,6 +255,8 @@ beforeEach(() => {
     mockPredictionsTransfersClear,
     mockRewardsReceiptsClear,
     mockClaimPacketsClear,
+    mockShieldBurnersClear,
+    mockShieldRelayJobsClear,
     mockBrowserStorageRemove,
     mockForgetDeveloperNetworkChoice,
     _g.__resetTest.prefStub.remove
@@ -353,6 +371,8 @@ describe('clearStorage', () => {
     expect(mockPerpsTransfersClear).toHaveBeenCalledTimes(1);
     expect(mockPredictionsTransfersClear).toHaveBeenCalledTimes(1);
     expect(mockClaimPacketsClear).toHaveBeenCalledTimes(1);
+    expect(mockShieldBurnersClear).toHaveBeenCalledTimes(1);
+    expect(mockShieldRelayJobsClear).toHaveBeenCalledTimes(1);
   });
   it('clears the transactions table by default and never deletes the DB', async () => {
     await clearStorage();
@@ -364,6 +384,8 @@ describe('clearStorage', () => {
     expect(mockPerpsTransfersClear).toHaveBeenCalled();
     expect(mockPredictionsTransfersClear).toHaveBeenCalled();
     expect(mockClaimPacketsClear).toHaveBeenCalled();
+    expect(mockShieldBurnersClear).toHaveBeenCalled();
+    expect(mockShieldRelayJobsClear).toHaveBeenCalled();
     // db.delete() would force every other open handle closed and leave the
     // page Dexie connection unrecoverable — see commit message.
     expect(mockDbDelete).not.toHaveBeenCalled();
@@ -401,6 +423,8 @@ describe('clearStorage', () => {
     expect(mockReplaceTransactionHistory).not.toHaveBeenCalled();
     expect(mockSpendingLimitsClear).not.toHaveBeenCalled();
     expect(mockPerpsTransfersClear).not.toHaveBeenCalled();
+    expect(mockShieldBurnersClear).not.toHaveBeenCalled();
+    expect(mockShieldRelayJobsClear).not.toHaveBeenCalled();
     expect(mockDbDelete).not.toHaveBeenCalled();
   });
 
@@ -700,7 +724,7 @@ describe('clearStorage', () => {
     );
   });
 
-  it('rejects without clearing the tables when the key-value clear rejects', async () => {
+  it('leaves the tables intact on key-value failure and allows the next reset', async () => {
     jest.mocked(isExtension).mockReturnValue(true);
     mockBrowserStorageGet.mockResolvedValue({ vault_key: 'v' });
     const clearError = new Error('storage clear failed');
@@ -710,6 +734,16 @@ describe('clearStorage', () => {
 
     expect(mockReplaceTransactionHistory).not.toHaveBeenCalled();
     expect(mockSpendingLimitsClear).not.toHaveBeenCalled();
+
+    await clearStorage();
+
+    expect(mockBrowserStorageRemove).toHaveBeenCalledTimes(2);
+    expect(mockBrowserStorageRemove.mock.invocationCallOrder[1]!).toBeLessThan(
+      mockReplaceTransactionHistory.mock.invocationCallOrder[0]!
+    );
+    expect(mockBrowserStorageRemove.mock.invocationCallOrder[1]!).toBeLessThan(
+      mockSpendingLimitsClear.mock.invocationCallOrder[0]!
+    );
   });
 
   it('rediscovers the native asset right after resetting its cache, so the first balance after an import does not wait on it (#1123)', async () => {
@@ -892,6 +926,8 @@ describe('resetStorageDestructive', () => {
     expect(mockPredictionsTransfersClear).toHaveBeenCalledTimes(1);
     expect(mockRewardsReceiptsClear).toHaveBeenCalledTimes(1);
     expect(mockClaimPacketsClear).toHaveBeenCalledTimes(1);
+    expect(mockShieldBurnersClear).toHaveBeenCalledTimes(1);
+    expect(mockShieldRelayJobsClear).toHaveBeenCalledTimes(1);
   });
 
   it('still drops the developer network choice, and rejects with the delete error, when the delete rejects', async () => {
@@ -1010,6 +1046,8 @@ describe('clearClientStorage', () => {
     expect(mockPerpsTransfersClear).toHaveBeenCalledTimes(1);
     expect(mockPredictionsTransfersClear).toHaveBeenCalledTimes(1);
     expect(mockClaimPacketsClear).toHaveBeenCalledTimes(1);
+    expect(mockShieldBurnersClear).toHaveBeenCalledTimes(1);
+    expect(mockShieldRelayJobsClear).toHaveBeenCalledTimes(1);
 
     expect(Object.keys(localStorage)).toEqual(['miden_wallet_endpoint_overrides']);
     expect(sessionStorage.getItem('open-link:taken')).toBe(
@@ -1168,6 +1206,8 @@ describe('clearClientStorageAfterRestore', () => {
 
     expect(mockPositionEventsClear).toHaveBeenCalledTimes(1);
     expect(mockRewardsReceiptsClear).toHaveBeenCalledTimes(1);
+    expect(mockShieldBurnersClear).toHaveBeenCalledTimes(1);
+    expect(mockShieldRelayJobsClear).toHaveBeenCalledTimes(1);
     expect(mockPerpsTransfersClear).not.toHaveBeenCalled();
     expect(Object.keys(localStorage).sort()).toEqual([
       'miden_wallet_accounts',
@@ -1635,4 +1675,97 @@ describe('the Explore catalog version floor', () => {
     expect(mockDeleteRemoteProfile).toHaveBeenCalledWith(expect.anything(), { timeoutMs: 600 });
     expect(mockDbDelete).toHaveBeenCalledTimes(1);
   });
+});
+
+describe('the token list cache', () => {
+  const TOKEN_LIST_KEYS = [
+    'token_list_cache_v2:mainnet',
+    'token_list_cache_v2:testnet',
+    'token_list_cache_v2:devnet',
+    'token_list_cache_v2:localnet'
+  ];
+
+  it('is preserved across wallet setup and reset wipes for every network', () => {
+    for (const key of TOKEN_LIST_KEYS) {
+      expect(PRESERVED_STORAGE_KEYS).toContain(key);
+      expect(SETUP_WIPE_KEPT_KEYS).toContain(key);
+    }
+  });
+
+  it('survives Guardian setup/recovery wipe on extension while removing wallet keys', async () => {
+    jest.mocked(isExtension).mockReturnValue(true);
+    mockBrowserStorageGet.mockResolvedValue({
+      'token_list_cache_v2:mainnet': { fetchedAt: 1, body: { tokens: [] } },
+      'token_list_cache_v2:testnet': { fetchedAt: 1, body: { tokens: [] } },
+      vault_key: 'v',
+      accounts: []
+    });
+
+    await clearStorage(true, SETUP_WIPE_KEPT_KEYS);
+
+    expect(mockBrowserStorageRemove.mock.calls).toEqual([[['vault_key', 'accounts']]]);
+  });
+
+  it('survives the mobile wipe while removing wallet keys', async () => {
+    jest.mocked(isMobile).mockReturnValue(true);
+    _g.__resetTest.prefStub.keys.mockResolvedValue({ keys: ['token_list_cache_v2:mainnet', 'vault_key'] });
+
+    await clearStorage(true, SETUP_WIPE_KEPT_KEYS);
+
+    expect(_g.__resetTest.prefStub.remove.mock.calls).toEqual([[{ key: 'vault_key' }]]);
+  });
+
+  it('survives desktop setup, destructive reset, and recovery wipes in its desktop form', async () => {
+    jest.mocked(isDesktop).mockReturnValue(true);
+    localStorage.setItem('miden_wallet_token_list_cache_v2:mainnet', '{"fetchedAt":1,"body":{"tokens":[]}}');
+    localStorage.setItem('miden_wallet_vault_key', 'v');
+
+    await clearStorage(true, SETUP_WIPE_KEPT_KEYS);
+    expect(localStorage.getItem('miden_wallet_token_list_cache_v2:mainnet')).toBe(
+      '{"fetchedAt":1,"body":{"tokens":[]}}'
+    );
+    expect(localStorage.getItem('miden_wallet_vault_key')).toBeNull();
+
+    localStorage.setItem('miden_wallet_vault_key', 'v');
+    await clearClientStorage();
+    expect(localStorage.getItem('miden_wallet_token_list_cache_v2:mainnet')).toBe(
+      '{"fetchedAt":1,"body":{"tokens":[]}}'
+    );
+    expect(localStorage.getItem('miden_wallet_vault_key')).toBeNull();
+
+    localStorage.setItem('ui_cache', 'stale');
+    await clearClientStorageAfterRestore();
+    expect(localStorage.getItem('miden_wallet_token_list_cache_v2:mainnet')).toBe(
+      '{"fetchedAt":1,"body":{"tokens":[]}}'
+    );
+    expect(localStorage.getItem('ui_cache')).toBeNull();
+  });
+
+  it('survives destructive resets with and without keeping the endpoint override', async () => {
+    jest.mocked(isExtension).mockReturnValue(true);
+    mockBrowserStorageGet.mockResolvedValue({
+      endpoint_overrides: { rpcUrl: 'https://rpc.custom' },
+      'token_list_cache_v2:mainnet': { fetchedAt: 1, body: { tokens: [] } },
+      'bridge_config_v1:mainnet': {},
+      vault_key: 'v'
+    });
+
+    await resetStorageDestructive();
+    expect(mockBrowserStorageRemove.mock.calls).toEqual([[['vault_key']]]);
+
+    mockBrowserStorageRemove.mockClear();
+    await resetStorageDestructive({ keepEndpointOverride: false });
+    expect(mockBrowserStorageRemove.mock.calls).toEqual([
+      [['endpoint_overrides', 'bridge_config_v1:mainnet', 'vault_key']]
+    ]);
+  });
+});
+
+it('clears swap payback priority queues across wallet reset entry points', async () => {
+  await clearStorage();
+  await resetStorageDestructive();
+  await clearClientStorage();
+  await clearClientStorageAfterRestore();
+  expect(mockClearRecoveredPaybackPriorityQueue).toHaveBeenCalledTimes(4);
+  expect(mockClearSwapNoteVerifyPriorityQueue).toHaveBeenCalledTimes(4);
 });

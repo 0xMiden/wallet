@@ -52,7 +52,7 @@ const Options: FC = () => {
 
   return (
     <div className="p-4">
-      <h1 className="mb-2 text-xl font-semibold">{getMessage('leoWalletOptions')}</h1>
+      <h1 className="mb-2 text-xl font-semibold">{getMessage('options')}</h1>
 
       <div className="my-6">
         <button

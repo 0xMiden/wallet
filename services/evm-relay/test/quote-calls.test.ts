@@ -278,7 +278,7 @@ describe('the terms that a quote binds still apply to a batch of other calls', (
 });
 
 describe('the gas limit of the quote protects the relayer from the cost of other calls', () => {
-  // quote.test.ts 'accepts the quoted fee for $name up to the last estimate that the margins cover, and refuses one
+  // quote.test.ts 'accepts the quoted fee for $name up to the last estimate within the gas allowance, and refuses one
   // more' proves the limit for the calls that the route quoted. These tests prove it for a batch of other calls.
   async function relayAtEstimate(scenario: Scenario, estimate: (quoteGas: bigint) => bigint) {
     const harness = harnessFor(scenario);

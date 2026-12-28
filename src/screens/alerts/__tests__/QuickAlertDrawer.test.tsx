@@ -195,6 +195,189 @@ describe('QuickAlertDrawer', () => {
     );
   });
 
+  // A decimal keypad on a comma-decimal locale (de, fr, es, pl, tr, ...) types `,`.
+  it('reads a comma as the decimal separator in the price, odds and percent fields', async () => {
+    (getAlertNotificationPermission as jest.Mock).mockResolvedValue('granted');
+    const onOpenChange = jest.fn();
+    const { rerender } = render(
+      <QuickAlertDrawer
+        open
+        onOpenChange={onOpenChange}
+        target={{ kind: 'spot', symbol: 'MIDEN', tokenId: 'miden-faucet', currentPrice: 1.5 }}
+      />
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    fireEvent.change(screen.getByTestId('quick-alert-target-input'), { target: { value: '0,85' } });
+    expect(screen.getByText('alertsDeltaPctHint:{"pct":"-43.3%"}')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('quick-alert-save-btn'));
+    expect(screen.queryByText('alertsValidationInvalidPrice')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByText('alertsModePctMove'));
+    fireEvent.change(screen.getByTestId('quick-alert-pct-input'), { target: { value: '2,5' } });
+    fireEvent.click(screen.getByTestId('quick-alert-save-btn'));
+    expect(screen.queryByText('alertsValidationInvalidPct')).not.toBeInTheDocument();
+
+    rerender(
+      <QuickAlertDrawer
+        open
+        onOpenChange={onOpenChange}
+        target={{
+          kind: 'prediction',
+          outcomeId: 104,
+          eventId: 104,
+          title: 'Will BTC pass $200k?',
+          side: 0,
+          sideLabel: 'YES',
+          currentProbability: 0.3
+        }}
+      />
+    );
+    fireEvent.change(screen.getByTestId('quick-alert-target-input'), { target: { value: '45,5' } });
+    fireEvent.click(screen.getByTestId('quick-alert-save-btn'));
+    expect(screen.queryByText('alertsValidationInvalidOdds')).not.toBeInTheDocument();
+
+    const params = (useAlertsStore.getState().rulesByScope[SCOPE] ?? []).map(rule => rule.params);
+    expect(params).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ symbol: 'MIDEN', direction: 'below', targetPrice: '0.85' }),
+        expect.objectContaining({ symbol: 'MIDEN', thresholdPct: 2.5 }),
+        expect.objectContaining({ outcomeId: 104, direction: 'above', targetProbability: '0.4550' })
+      ])
+    );
+  });
+
+  it('rejects mixed dot and comma separators and repeated commas without saving a rule', async () => {
+    (getAlertNotificationPermission as jest.Mock).mockResolvedValue('granted');
+    const onOpenChange = jest.fn();
+    const { rerender } = render(
+      <QuickAlertDrawer
+        open
+        onOpenChange={onOpenChange}
+        target={{ kind: 'spot', symbol: 'MIDEN', tokenId: 'miden-faucet', currentPrice: 1.5 }}
+      />
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    // Switch to 'below' first so an unfixed parse of '3.000,50' (3.0005 >= 1.5) visibly flips it to 'above'.
+    const belowRadio = screen.getByRole('radio', { name: 'alertsDirectionBelow' });
+    const aboveRadio = screen.getByRole('radio', { name: 'alertsDirectionAbove' });
+    fireEvent.click(belowRadio);
+    expect(belowRadio).toHaveAttribute('aria-checked', 'true');
+
+    fireEvent.change(screen.getByTestId('quick-alert-target-input'), { target: { value: '3.000,50' } });
+    expect(belowRadio).toHaveAttribute('aria-checked', 'true');
+    expect(screen.queryByText(/alertsDeltaPctHint/)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('quick-alert-save-btn'));
+    expect(screen.getByText('alertsValidationInvalidPrice')).toBeInTheDocument();
+
+    fireEvent.click(aboveRadio);
+    for (const invalidPrice of ['0.1,2', '1,000.50', '0,1,2']) {
+      fireEvent.change(screen.getByTestId('quick-alert-target-input'), { target: { value: invalidPrice } });
+      expect(aboveRadio).toHaveAttribute('aria-checked', 'true');
+      expect(screen.queryByText(/alertsDeltaPctHint/)).not.toBeInTheDocument();
+      fireEvent.click(screen.getByTestId('quick-alert-save-btn'));
+      expect(screen.getByText('alertsValidationInvalidPrice')).toBeInTheDocument();
+    }
+
+    fireEvent.click(screen.getByText('alertsModePctMove'));
+    fireEvent.change(screen.getByTestId('quick-alert-pct-input'), { target: { value: '1.5,5' } });
+    fireEvent.click(screen.getByTestId('quick-alert-save-btn'));
+    expect(screen.getByText('alertsValidationInvalidPct')).toBeInTheDocument();
+
+    rerender(
+      <QuickAlertDrawer
+        open
+        onOpenChange={onOpenChange}
+        target={{
+          kind: 'prediction',
+          outcomeId: 105,
+          eventId: 105,
+          title: 'Will ETH pass $10k?',
+          side: 0,
+          sideLabel: 'YES',
+          currentProbability: 0.6
+        }}
+      />
+    );
+    fireEvent.change(screen.getByTestId('quick-alert-target-input'), { target: { value: '45.5,0' } });
+    expect(screen.getByRole('radio', { name: 'alertsDirectionAbove' })).toHaveAttribute('aria-checked', 'true');
+    expect(screen.queryByText(/alertsDeltaPtsHint/)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('quick-alert-save-btn'));
+    expect(screen.getByText('alertsValidationInvalidOdds')).toBeInTheDocument();
+
+    expect(useAlertsStore.getState().rulesByScope[SCOPE] ?? []).toHaveLength(0);
+  });
+
+  it('keeps scientific notation defaults from defaultPriceInput parseable', async () => {
+    (getAlertNotificationPermission as jest.Mock).mockResolvedValue('granted');
+    const onOpenChange = jest.fn();
+    render(
+      <QuickAlertDrawer
+        open
+        onOpenChange={onOpenChange}
+        target={{ kind: 'spot', symbol: 'TINY', tokenId: 'tiny-faucet', currentPrice: 1e-7 }}
+      />
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(screen.getByTestId('quick-alert-target-input')).toHaveValue('1.05e-7');
+    expect(screen.getByText('alertsDeltaPctHint:{"pct":"+5.0%"}')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('quick-alert-save-btn'));
+    expect(screen.queryByText('alertsValidationInvalidPrice')).not.toBeInTheDocument();
+
+    const rules = useAlertsStore.getState().rulesByScope[SCOPE] ?? [];
+    expect(rules).toHaveLength(1);
+    expect(rules[0]?.params).toEqual(expect.objectContaining({ symbol: 'TINY', targetPrice: '1.05e-7' }));
+  });
+
+  it('normalizes displayed non-mixed comma inputs to dot-decimal form across all alert modes', async () => {
+    (getAlertNotificationPermission as jest.Mock).mockResolvedValue('granted');
+    const onOpenChange = jest.fn();
+    const { rerender } = render(
+      <QuickAlertDrawer open onOpenChange={onOpenChange} target={{ kind: 'spot', symbol: 'BTC' }} />
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    const priceInput = screen.getByTestId('quick-alert-target-input');
+    fireEvent.change(priceInput, { target: { value: '90,000' } });
+    expect(priceInput).toHaveValue('90.000');
+
+    fireEvent.change(priceInput, { target: { value: '3.000,50' } });
+    expect(priceInput).toHaveValue('3.000,50');
+
+    fireEvent.click(screen.getByText('alertsModePctMove'));
+    const pctInput = screen.getByTestId('quick-alert-pct-input');
+    fireEvent.change(pctInput, { target: { value: '1,000' } });
+    expect(pctInput).toHaveValue('1.000');
+
+    rerender(
+      <QuickAlertDrawer
+        open
+        onOpenChange={onOpenChange}
+        target={{
+          kind: 'prediction',
+          outcomeId: 106,
+          eventId: 106,
+          title: 'Will ETH pass $12k?',
+          side: 0,
+          sideLabel: 'YES'
+        }}
+      />
+    );
+    const oddsInput = screen.getByTestId('quick-alert-target-input');
+    fireEvent.change(oddsInput, { target: { value: '1,000' } });
+    expect(oddsInput).toHaveValue('1.000');
+  });
+
   it('covers denied notice, pct mode, perps targets, validations, editing rules, and existing rule actions', async () => {
     (getAlertNotificationPermission as jest.Mock).mockResolvedValueOnce('denied');
     const onOpenChange = jest.fn();

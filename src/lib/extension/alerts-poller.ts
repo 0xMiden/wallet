@@ -38,6 +38,7 @@ import {
   useAlertsStore,
   type AlertsRemoteSyncState
 } from 'lib/alerts/store';
+import { extensionBadgeArbiter } from 'lib/extension/badge-arbiter';
 import { registerAlertsLockListener } from 'lib/miden/back/actions';
 import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
 import { getStorageProvider } from 'lib/platform/storage-adapter';
@@ -130,33 +131,7 @@ export async function clearNotificationTarget(notificationId: string): Promise<v
 }
 
 export function updateExtensionToolbarBadge(unreadCount: number, hasUrgent: boolean): void {
-  const badgeApi = (
-    globalThis as {
-      chrome?: {
-        action?: {
-          setBadgeText?: (d: { text: string }) => Promise<void> | void;
-          setBadgeBackgroundColor?: (d: { color: string }) => Promise<void> | void;
-          setBadgeTextColor?: (d: { color: string }) => Promise<void> | void;
-        };
-        browserAction?: {
-          setBadgeText?: (d: { text: string }) => void;
-          setBadgeBackgroundColor?: (d: { color: string }) => void;
-        };
-      };
-    }
-  ).chrome;
-  const action = badgeApi?.action ?? badgeApi?.browserAction;
-  if (!action?.setBadgeText) return;
-  const text = unreadCount > 0 ? (unreadCount > 99 ? '99+' : String(unreadCount)) : '';
-  try {
-    void action.setBadgeText({ text });
-    void action.setBadgeBackgroundColor?.({ color: hasUrgent ? '#DC2626' : '#F59E0B' });
-    if (badgeApi?.action?.setBadgeTextColor) {
-      void badgeApi.action.setBadgeTextColor({ color: '#FFFFFF' });
-    }
-  } catch {
-    // Ignore unsupported badge calls in tests/older runtimes
-  }
+  extensionBadgeArbiter.updateAlerts(unreadCount, hasUrgent);
 }
 
 export async function syncExtensionBadgeFromStore(accountPublicKey?: string): Promise<void> {

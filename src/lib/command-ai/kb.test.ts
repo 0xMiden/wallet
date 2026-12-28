@@ -102,6 +102,17 @@ describe('knowledge base page (docs/kb)', () => {
     expect(html).not.toMatch(/\sstyle=|<style\b/);
     expect(html).not.toMatch(/\b(?:src|href)="(?:https?:)?\/\/(?!0xmiden\.github\.io|support\.miden\.xyz|github\.com)/);
   });
+
+  it('scopes Retry payout guidance in Payout stuck to Auto accept on', () => {
+    const section = html.match(/<section[^>]*id="pending-and-stuck--payout-stuck"[\s\S]*?<\/section>/)?.[0] ?? '';
+    expect(section).toContain('Payout stuck');
+    const whatToDo = section.match(/<b>What to do\.<\/b>[\s\S]*?<\/p>/)?.[0] ?? '';
+    expect(whatToDo).toMatch(/"Retry payout"[^.]*"Auto accept" on/i);
+    expect(whatToDo).not.toMatch(/Read the reason,\s*then use "Retry payout"\./);
+    expect(whatToDo).toMatch(
+      /With "Auto accept" off,[^.]*unfilled part still comes back automatically[^.]*accept the filled part yourself/i
+    );
+  });
 });
 
 const chapterIds = (page: string) =>

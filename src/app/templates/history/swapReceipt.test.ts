@@ -474,6 +474,17 @@ describe('deriveSwapReceipt', () => {
       expect(view.offerClaimRoute).toBe(true);
     });
 
+    it('survives the wallet returning the remainder of a partly filled order with Auto accept off (#2635)', () => {
+      const view = derive({
+        autoConsume: false,
+        tracking: tracking({ state: 'reclaimed', remainingRequested: 600n }),
+        settlement: settlement({ reclaimed: ['0xtip'] })
+      });
+
+      expect(view.settlementFound).toBe(true);
+      expect(view.offerClaimRoute).toBe(true);
+    });
+
     it('is withheld from a reclaim that is known to have matched nothing', () => {
       const view = derive({
         autoConsume: false,
@@ -510,13 +521,18 @@ describe('deriveSwapReceipt', () => {
       expect(derive({ tracking: null }).offerCancel).toBe(false);
     });
 
-    it('is withheld from an order the wallet was told to leave alone', () => {
-      // `reconcileSwapOrderNotes` skips a manual-consume order before it reads
-      // the expiry at all, so the stamp a Cancel writes would never be acted on.
-      const view = derive({ autoConsume: false, tracking: tracking({ state: 'active' }) });
+    it('does not depend on Auto accept, which decides only who claims the paybacks (#2635)', () => {
+      const open = derive({ autoConsume: false, tracking: tracking({ state: 'active' }) });
+      expect(open.offerCancel).toBe(true);
+      expect(open.reclaimPending).toBe(false);
 
-      expect(view.offerCancel).toBe(false);
-      expect(view.reclaimPending).toBe(false);
+      const lapsed = derive({
+        autoConsume: false,
+        tracking: tracking({ state: 'active' }),
+        nowSeconds: 1_700_000_120
+      });
+      expect(lapsed.offerCancel).toBe(false);
+      expect(lapsed.reclaimPending).toBe(true);
     });
 
     it('becomes the reclaim notice once the expiry has lapsed', () => {

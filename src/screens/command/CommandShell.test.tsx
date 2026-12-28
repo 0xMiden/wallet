@@ -74,6 +74,11 @@ jest.mock('app/hooks/useGuardianSignatureSchemeStatus', () => ({
 let mockPerpsCanOpen: boolean | undefined;
 let mockPredictionsCanOpen: boolean | undefined;
 let mockPaletteBridgeSnapshot: unknown;
+let mockRewardsUiEnabled = false;
+jest.mock('lib/feature-flags', () => ({
+  ...jest.requireActual<typeof import('lib/feature-flags')>('lib/feature-flags'),
+  isRewardsUiEnabled: () => mockRewardsUiEnabled
+}));
 jest.mock('lib/perps/use-perps-availability', () => {
   const actual = jest.requireActual('lib/perps/use-perps-availability');
   return {
@@ -142,6 +147,7 @@ const scope = { accountId: 'account-a', network: 'testnet', rpcUrl: 'https://rpc
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockRewardsUiEnabled = false;
   mockBackdropRead = undefined;
   mockRecentEntries = [];
   mockHistoryInputs = undefined;
@@ -800,6 +806,7 @@ it('tracks palette selection by action ID when Rewards, Perps, or Predictions av
   };
   sync();
 
+  mockRewardsUiEnabled = true;
   try {
     const renderPalette = () => (
       <CommandShell scope={scope} route={{ kind: 'dashboard' }}>
@@ -882,6 +889,7 @@ it('tracks palette selection by action ID when Rewards, Perps, or Predictions av
       expect(navigate).toHaveBeenCalledWith('/browser');
     }
   } finally {
+    mockRewardsUiEnabled = false;
     mockPerpsCanOpen = undefined;
     mockPredictionsCanOpen = undefined;
     mockPaletteBridgeSnapshot = undefined;

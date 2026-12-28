@@ -457,6 +457,8 @@ describe('syncGuardianAccounts', () => {
     expect(mockGetOrCreateMultisigService).toHaveBeenNthCalledWith(1, 'guardian-1', zustandProvider, true);
     expect(mockGetOrCreateMultisigService).toHaveBeenNthCalledWith(2, 'guardian-2', zustandProvider, true);
     expect(sync).toHaveBeenCalledTimes(2);
+    expect(sync).toHaveBeenNthCalledWith(1, { reuseLocalAccount: true });
+    expect(sync).toHaveBeenNthCalledWith(2, { reuseLocalAccount: true });
   });
 
   it('self-heals the update_guardian hardening once per account per session', async () => {

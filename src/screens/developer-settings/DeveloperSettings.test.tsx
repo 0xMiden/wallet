@@ -158,6 +158,11 @@ jest.mock('lib/miden/sync-backoff', () => ({
   retireGuardianWritesForEndpointChange: () => mockRetireGuardianWrites()
 }));
 
+const mockClearGuardianExecutionCache = jest.fn();
+jest.mock('lib/miden/guardian/execution', () => ({
+  clearGuardianExecutionCache: () => mockClearGuardianExecutionCache()
+}));
+
 // The save rebuilds this realm's client on mobile and desktop; spied, since the rebuild is the client module's.
 const mockResetMidenClient = jest.fn();
 jest.mock('lib/miden/sdk/miden-client', () => ({
@@ -399,6 +404,7 @@ describe('DeveloperSettings', () => {
     expect(mockResetMidenClient).toHaveBeenCalledTimes(1);
     expect(mockRetireGuardianSyncPasses).toHaveBeenCalledTimes(1);
     expect(mockRetireGuardianWrites).toHaveBeenCalledTimes(1);
+    expect(mockClearGuardianExecutionCache).toHaveBeenCalledTimes(1);
     expect(fusedWhenResetStarted).toBe(false);
     const [resetAt] = mockResetMidenClient.mock.invocationCallOrder;
     if (resetAt === undefined) throw new Error('the save never started the client reset');

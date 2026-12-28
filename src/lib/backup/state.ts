@@ -46,6 +46,8 @@ export interface FeatureState {
   cursor: number | null;
   /** Per hashed key. PUT acknowledgements write here; they never touch `etag` or `cursor`. */
   entries: Record<string, EntryMark>;
+  /** Digest of a higher-version remote entry preserved on the server without overwriting. */
+  higherVersionDigest?: string;
 }
 
 /** The name of one account as this device last saw it, and when it changed (#850 `nlu`). */
@@ -104,7 +106,8 @@ function emptyFeatures(): Record<BackupFeature, FeatureState> {
   return {
     accounts: { etag: null, cursor: null, entries: {} },
     contacts: { etag: null, cursor: null, entries: {} },
-    history: { etag: null, cursor: null, entries: {} }
+    history: { etag: null, cursor: null, entries: {} },
+    badges: { etag: null, cursor: null, entries: {} }
   };
 }
 
@@ -168,14 +171,27 @@ function readFeatureState(value: unknown): FeatureState | null {
   const etag = readNullableString(value.etag);
   const cursor = value.cursor === null ? null : isNonNegativeInteger(value.cursor) ? value.cursor : undefined;
   const entries = readEntryMarks(value.entries);
-  if (etag === undefined || cursor === undefined || entries === null) return null;
-  return { etag, cursor, entries };
+  const higherVersionDigest =
+    value.higherVersionDigest === undefined
+      ? undefined
+      : typeof value.higherVersionDigest === 'string'
+        ? value.higherVersionDigest
+        : null;
+  if (etag === undefined || cursor === undefined || entries === null || higherVersionDigest === null) return null;
+  return {
+    etag,
+    cursor,
+    entries,
+    ...(higherVersionDigest !== undefined && { higherVersionDigest })
+  };
 }
 
 function readFeatures(value: unknown): Record<BackupFeature, FeatureState> | null {
   if (!isRecord(value)) return null;
   const features = emptyFeatures();
   for (const feature of BACKUP_FEATURES) {
+    // Allow pre-upgrade local snapshots lacking the newly added badges slot to hydrate cleanly.
+    if (feature === 'badges' && value[feature] === undefined) continue;
     const read = readFeatureState(value[feature]);
     if (read === null) return null;
     features[feature] = read;

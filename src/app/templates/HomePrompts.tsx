@@ -23,8 +23,10 @@ import { formatUsdDisplay } from 'lib/i18n/amount-display';
 import { initiateReplaceHotKeyTransaction, requestSWTransactionProcessing } from 'lib/miden/activity';
 import { hasNoFeeAsset } from 'lib/miden/fees/spendable';
 import type { TokenBalanceData } from 'lib/miden/front';
+import { usePeerSwapPaybackNowSec } from 'lib/miden/front/auto-managed-notes';
 import { zustandProvider } from 'lib/miden/front/guardian-sync';
 import { isGuardianDrifted } from 'lib/miden/guardian/sync-guard';
+import { isHeldBackPeerSwapPayback } from 'lib/miden/swap/classification';
 import { isFaucetConfigured } from 'lib/miden-chain/effective-endpoints';
 import {
   FaucetAmountOverCapError,
@@ -402,6 +404,7 @@ export const HomePrompts: FC<HomePromptsProps> = ({
   const hasPendingNotes = pendingNoteIds.length > 0;
   const showPendingNotesPrompt = isLoaded && hiddenSettled && hasPendingNotes;
   const fundingNoteIds = useMemo(() => fundingNotes?.map(note => note.id) ?? [], [fundingNotes]);
+  const peerHoldNowSec = usePeerSwapPaybackNowSec(fundingNotes);
   // No figure when any note has no price: the funded line falls back to its generic copy and the
   // pending card shows its count alone. Nothing minted is no figure either, never $0.00.
   // Read the current verified price assets on each render.
@@ -836,7 +839,9 @@ export const HomePrompts: FC<HomePromptsProps> = ({
     const baseline = new Set(watchedRequest.baselineNoteIds);
     const newMintNotes =
       fundingNotes !== undefined && midenFaucetId !== null
-        ? fundingNotes.filter(note => note.faucetId === midenFaucetId && !baseline.has(note.id))
+        ? fundingNotes.filter(
+            note => note.faucetId === midenFaucetId && note.peerSwapPayback !== true && !baseline.has(note.id)
+          )
         : [];
     if (newMintNotes.length === 0 && !hasBalance) return;
     const { address, requestedAt } = watchedRequest;
@@ -973,7 +978,9 @@ export const HomePrompts: FC<HomePromptsProps> = ({
   const rearmedWhileMintClaimable =
     faucetStatus === WalletPromptStatus.Completed &&
     midenFaucetId !== null &&
-    (fundingNotes ?? []).some(note => note.faucetId === midenFaucetId);
+    (fundingNotes ?? []).some(
+      note => note.faucetId === midenFaucetId && !isHeldBackPeerSwapPayback(note, peerHoldNowSec)
+    );
 
   const fundingReady = fundingNotes !== undefined && markerRead.address === account.publicKey && markerRead.settled;
 

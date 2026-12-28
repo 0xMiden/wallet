@@ -1,16 +1,40 @@
 import type { SyncData } from 'lib/shared/types';
 
+import { readSidebarHomeLogos, type SidebarHomeLogos } from './sidebar-home-logos';
 import type { SidebarVisual } from './sidebar-home-visual';
+
+export type { SidebarCachedLogo, SidebarHomeLogos } from './sidebar-home-logos';
 
 export const SIDEBAR_HOME_PORT = 'sidebar-home';
 export const SIDEBAR_HOME_REFRESH = 'refresh';
 export const SIDEBAR_SYNC_VAULT_KEY = 'sidebar_sync_vault';
 const SIDEBAR_HOME_READER_PORT = 'sidebar-home-read';
 
+export interface SidebarPerpsStripSnapshot {
+  totalExposureUsd: number;
+  positionCount: number;
+  totalUnrealizedPnl: number;
+}
+
+export interface SidebarPredictionsStripSnapshot {
+  totalExposureUsd: number;
+  positionCount: number;
+  totalUnrealizedPnl: number;
+  hasCostBasis: boolean;
+  closeOnly: boolean;
+}
+
+export interface SidebarHomeStrips {
+  perps?: SidebarPerpsStripSnapshot;
+  predictions?: SidebarPredictionsStripSnapshot;
+}
+
 export interface SidebarHomeModel {
   accountId: string;
   visual: SidebarVisual;
   networkName?: string;
+  strips?: SidebarHomeStrips;
+  logos?: SidebarHomeLogos;
 }
 
 interface SidebarHomeScope {
@@ -20,6 +44,66 @@ interface SidebarHomeScope {
   networkName?: string;
 }
 
+function readSidebarPerpsStripSnapshot(value: unknown): SidebarPerpsStripSnapshot | undefined {
+  if (!value || typeof value !== 'object') return undefined;
+  const v = value as Partial<SidebarPerpsStripSnapshot>;
+  if (
+    typeof v.totalExposureUsd !== 'number' ||
+    !Number.isFinite(v.totalExposureUsd) ||
+    v.totalExposureUsd < 0 ||
+    typeof v.positionCount !== 'number' ||
+    !Number.isSafeInteger(v.positionCount) ||
+    v.positionCount < 0 ||
+    typeof v.totalUnrealizedPnl !== 'number' ||
+    !Number.isFinite(v.totalUnrealizedPnl)
+  ) {
+    return undefined;
+  }
+  return {
+    totalExposureUsd: v.totalExposureUsd,
+    positionCount: v.positionCount,
+    totalUnrealizedPnl: v.totalUnrealizedPnl
+  };
+}
+
+function readSidebarPredictionsStripSnapshot(value: unknown): SidebarPredictionsStripSnapshot | undefined {
+  if (!value || typeof value !== 'object') return undefined;
+  const v = value as Partial<SidebarPredictionsStripSnapshot>;
+  if (
+    typeof v.totalExposureUsd !== 'number' ||
+    !Number.isFinite(v.totalExposureUsd) ||
+    v.totalExposureUsd < 0 ||
+    typeof v.positionCount !== 'number' ||
+    !Number.isSafeInteger(v.positionCount) ||
+    v.positionCount < 0 ||
+    typeof v.totalUnrealizedPnl !== 'number' ||
+    !Number.isFinite(v.totalUnrealizedPnl) ||
+    typeof v.hasCostBasis !== 'boolean' ||
+    typeof v.closeOnly !== 'boolean'
+  ) {
+    return undefined;
+  }
+  return {
+    totalExposureUsd: v.totalExposureUsd,
+    positionCount: v.positionCount,
+    totalUnrealizedPnl: v.totalUnrealizedPnl,
+    hasCostBasis: v.hasCostBasis,
+    closeOnly: v.closeOnly
+  };
+}
+
+function readSidebarHomeStrips(value: unknown): SidebarHomeStrips | undefined {
+  if (!value || typeof value !== 'object') return undefined;
+  const raw = value as Record<string, unknown>;
+  const perps = readSidebarPerpsStripSnapshot(raw.perps);
+  const predictions = readSidebarPredictionsStripSnapshot(raw.predictions);
+  if (!perps && !predictions) return undefined;
+  return {
+    ...(perps ? { perps } : {}),
+    ...(predictions ? { predictions } : {})
+  };
+}
+
 export function readSidebarHomeModel(value: unknown): SidebarHomeModel | null {
   if (!value || typeof value !== 'object') return null;
   const model = value as Record<keyof SidebarHomeModel, unknown>;
@@ -27,12 +111,16 @@ export function readSidebarHomeModel(value: unknown): SidebarHomeModel | null {
   if (typeof accountId !== 'string' || !accountId || accountId.length > 256 || !visual || typeof visual !== 'object') {
     return null;
   }
+  const strips = readSidebarHomeStrips(model.strips);
+  const logos = readSidebarHomeLogos(model.logos);
   return {
     accountId,
     visual: visual as SidebarVisual,
     ...(typeof model.networkName === 'string' && /^(mainnet|testnet|devnet|localnet)$/.test(model.networkName)
       ? { networkName: model.networkName }
-      : {})
+      : {}),
+    ...(strips ? { strips } : {}),
+    ...(logos ? { logos } : {})
   };
 }
 
@@ -93,6 +181,23 @@ export function registerSidebarHomeCache(
   const publishers = new Map<chrome.runtime.Port, SidebarHomeScope>();
   let generation = 0;
 
+  const disconnectPort = (port: chrome.runtime.Port) => {
+    try {
+      port.disconnect?.();
+    } catch {
+      // Ignore already-closed ports.
+    }
+  };
+
+  const sendReaderMessage = (port: chrome.runtime.Port, payload: SidebarHomeModel | null) => {
+    try {
+      port.postMessage(payload);
+    } catch {
+      readers.delete(port);
+      disconnectPort(port);
+    }
+  };
+
   subscribeState((revokePublishers = true) => {
     generation++;
     cached = null;
@@ -100,20 +205,18 @@ export function registerSidebarHomeCache(
     for (const [port, publishedScope] of publishers) {
       if (revokePublishers || !sameScope(publishedScope, scope)) {
         publishers.delete(port);
+        disconnectPort(port);
         continue;
       }
       try {
         port.postMessage(SIDEBAR_HOME_REFRESH);
       } catch {
         publishers.delete(port);
+        disconnectPort(port);
       }
     }
     for (const port of readers) {
-      try {
-        port.postMessage(null);
-      } catch {
-        readers.delete(port);
-      }
+      sendReaderMessage(port, null);
     }
   });
 
@@ -144,16 +247,23 @@ export function registerSidebarHomeCache(
         snapshot?.visibilityKey === cached?.visibilityKey &&
         sameScope(connectedScope, scope) &&
         sameScope(cached?.scope, scope);
-      port.postMessage(matches && cached ? { ...cached.model, networkName: scope?.networkName } : null);
+      sendReaderMessage(port, matches && cached ? { ...cached.model, networkName: scope?.networkName } : null);
       return;
     }
 
-    if (!connectedScope) return;
+    if (!connectedScope) {
+      disconnectPort(port);
+      return;
+    }
     publishers.set(port, connectedScope);
     port.onDisconnect.addListener(() => publishers.delete(port));
     port.onMessage.addListener((message: unknown) => {
       const scope = getScope();
-      if (!scope || !sameScope(publishers.get(port), scope)) return;
+      if (!scope || !sameScope(publishers.get(port), scope)) {
+        publishers.delete(port);
+        disconnectPort(port);
+        return;
+      }
       const model = readSidebarHomeModel(message);
       if (!model || model.accountId !== scope.accountId) return;
       const { vaultKey, visibilityKey } = message as { vaultKey?: unknown; visibilityKey?: unknown };

@@ -44,7 +44,52 @@ import {
   DIAGNOSTIC_STEP_OUTCOMES,
   DIAGNOSTIC_STEPS
 } from './diagnostic-log-contract';
+import {
+  HOT_KEY_HARDWARE_CLASSES,
+  HOT_KEY_KEYSTORE_TRANSIENTS,
+  HOT_KEY_OP_STAGES,
+  HOT_KEY_WRAP_FORMATS
+} from './hot-key-diagnostics';
+import {
+  KERNEL_PROGRAM_EVENTS,
+  KERNEL_PROGRAM_SUBCAUSES,
+  KERNEL_PROGRAM_UNKNOWN_REASONS
+} from './kernel-program-diagnostics';
+import {
+  OFFSCREEN_GUARDIAN_ERROR_CLASSES,
+  OFFSCREEN_GUARDIAN_PASSES,
+  OFFSCREEN_GUARDIAN_SIGN_REASONS,
+  OFFSCREEN_GUARDIAN_SUBSTEPS
+} from './offscreen-guardian-diagnostics';
+import {
+  PROOF_FRESHNESS_ATTEMPTS,
+  PROOF_FRESHNESS_ELAPSED_BUCKETS,
+  PROOF_FRESHNESS_ERROR_CLASSES,
+  PROOF_FRESHNESS_PHASES,
+  PROOF_FRESHNESS_REASONS,
+  PROOF_FRESHNESS_REEXECUTIONS,
+  PROOF_FRESHNESS_TIMEOUT_PATHS,
+  PROOF_FRESHNESS_UNSETTLED_TIP_READS,
+  STALE_PROOF_PACES,
+  STALE_PROOF_PHASES,
+  STALE_PROOF_REASONS,
+  STALE_PROOF_REEXECUTIONS
+} from './proof-freshness-diagnostics';
 import { PROOF_WAIT_AVAILABILITIES } from './proof-wait-availability-diagnostics';
+import {
+  PROPOSAL_CREATE_APIS,
+  PROPOSAL_CREATE_NOTE_VERIFY_REASONS,
+  PROPOSAL_CREATE_WIRE_FAMILIES
+} from './proposal-create-diagnostics';
+import { PURCHASE_BUILD_REASONS } from './purchase-build-diagnostics';
+import {
+  REAP_AGE_BUCKETS,
+  REAP_FURTHEST_STAGES,
+  REAP_GUARDIAN_CANDIDATES,
+  REAP_MAY_HAVE_SUBMITTED,
+  REAP_START_RELATIONS,
+  REAP_TRIGGERS
+} from './reap-start-diagnostics';
 import {
   RELAY_CONNECTIVITY,
   RELAY_FAILURE_BUCKETS,
@@ -54,8 +99,31 @@ import {
   RELAY_VISIBILITY
 } from './relay-diagnostics';
 import {
+  ACCOUNT_COMMITMENT_RELATIONS,
+  CONCURRENT_ACTIVE_TX_STATES,
+  PREFLIGHT_SYNC_ERROR_CLASSES,
+  RECENT_STATE_CONFLICT_STATES,
+  STATE_CONFLICT_KINDS
+} from './state-conflict-diagnostics';
+import {
+  WALLET_STORAGE_FAILURE_KINDS,
+  WALLET_STORAGE_FAILURE_PHASES,
+  WALLET_STORAGE_FAILURE_REASONS,
+  WALLET_STORAGE_FAILURE_SITES,
+  WALLET_STORAGE_GENERATION_MISMATCH_KINDS,
+  WALLET_STORAGE_RECOVERY_CAUSES,
+  WALLET_STORAGE_RECOVERY_STAGES
+} from './storage-recovery-contract';
+import {
+  BACKPRESSURE_REASONS,
+  DEFERRAL_COUNT_BUCKETS,
+  HEAD_OF_LINE_AGE_BUCKETS,
+  HEAD_OF_LINE_STAGES,
+  HEAD_OF_LINE_STATUSES,
+  HEAD_OF_LINE_TYPES,
   PROOF_WINDOW_BUCKETS,
   QUEUE_HIDDEN_BUCKETS,
+  QUEUE_LOOP_IDLE_REASONS,
   SUBMIT_HIDDEN_ANSWERS,
   SUBMIT_LEG_BUCKETS
 } from './terminal-report-diagnostics';
@@ -75,10 +143,23 @@ import {
   INVALID_AMOUNT_PRODUCERS,
   BACKUP_EXPORT_FAILURE_STAGES,
   BACKUP_NETWORK_FAILURE_STAGES,
-  GUARDIAN_OUTAGE_REASONS
+  GUARDIAN_OUTAGE_REASONS,
+  PERPS_ORDER_ERROR_CODES,
+  PERPS_ORDER_SUBMIT_ORIGINS
 } from './ui-producer-diagnostics';
 import { USER_ERROR_IDS, USER_ERROR_SURFACES } from './user-visible-error';
-import { EXTENSION_VIEW_COUNTS, SHARED_MEMORY_PROBES } from './wasm-startup';
+import {
+  VAULT_SHORTFALL_BALANCE_STATES,
+  VAULT_SHORTFALL_KINDS,
+  VAULT_SHORTFALL_NOTE_COUNTS,
+  VAULT_SHORTFALL_PENDING_SENDS
+} from './vault-shortfall-diagnostics';
+import {
+  EXTENSION_VIEW_COUNTS,
+  EXTENSION_VIEW_NAMES,
+  OFFSCREEN_VIEW_STATES,
+  SHARED_MEMORY_PROBES
+} from './wasm-startup';
 
 const crashReportPolicy = (): string => {
   const policy = readFileSync(join(__dirname, '..', '..', '..', 'docs/privacy/index.md'), 'utf8');
@@ -113,7 +194,11 @@ const FIELDS: ReadonlyArray<readonly [string, readonly string[]]> = [
   ['which message it was', USER_ERROR_IDS],
   ['which kind of display showed it', USER_ERROR_SURFACES],
   ['shared memory could still grow', SHARED_MEMORY_PROBES],
+  ['non-shared memory could still grow', SHARED_MEMORY_PROBES],
+  ['smaller shared memory could still grow', SHARED_MEMORY_PROBES],
   ["the App's own pages", EXTENSION_VIEW_COUNTS],
+  ['which extension page was open', EXTENSION_VIEW_NAMES],
+  ['hidden offscreen page was open', OFFSCREEN_VIEW_STATES],
   ['the state the background held for that approval', CONFIRMATION_HANDLER_STATES],
   ['the shape of the id the request carried', CONFIRMATION_REQUEST_SHAPES],
   ['what the background still remembered of recent approvals', CONFIRMATION_REGISTRY_STATES],
@@ -122,6 +207,27 @@ const FIELDS: ReadonlyArray<readonly [string, readonly string[]]> = [
   ['reconnected to the background', ['true', 'false']],
   ['the preparation step that failed', PROPOSAL_STEPS],
   ['the service-load phase that failed', PROPOSAL_SERVICE_LOAD_PHASES],
+  ['the GameCoin purchase build failure reason', PURCHASE_BUILD_REASONS],
+  ['the proof-freshness check outcome', PROOF_FRESHNESS_REASONS],
+  ['the proof-freshness gate phase', PROOF_FRESHNESS_PHASES],
+  ['the proof-freshness read attempts', PROOF_FRESHNESS_ATTEMPTS],
+  ['the tip-read error class', PROOF_FRESHNESS_ERROR_CLASSES],
+  ['the proof-freshness timeout path', PROOF_FRESHNESS_TIMEOUT_PATHS],
+  ['the proof-freshness elapsed bucket', PROOF_FRESHNESS_ELAPSED_BUCKETS],
+  ['the proof-freshness re-execution', PROOF_FRESHNESS_REEXECUTIONS],
+  ['the proof-freshness unsettled tip reads', PROOF_FRESHNESS_UNSETTLED_TIP_READS],
+  ['the stale-proof stop reason', STALE_PROOF_REASONS],
+  ['the stale-proof gate phase', STALE_PROOF_PHASES],
+  ['the stale-proof re-executions', STALE_PROOF_REEXECUTIONS],
+  ['the stale-proof prove pace', STALE_PROOF_PACES],
+  ['the proposal-creation API', PROPOSAL_CREATE_APIS],
+  ['the proposal-creation error family', PROPOSAL_CREATE_WIRE_FAMILIES],
+  ['the consume-note verification failure reason', PROPOSAL_CREATE_NOTE_VERIFY_REASONS],
+  ['the vault-shortfall kind', VAULT_SHORTFALL_KINDS],
+  ['the vault balance state', VAULT_SHORTFALL_BALANCE_STATES],
+  ['whether another unfinished outgoing transaction was queued or in progress', VAULT_SHORTFALL_PENDING_SENDS],
+  ['the consumed note count category', VAULT_SHORTFALL_NOTE_COUNTS],
+  ['the preflight-sync error class', PREFLIGHT_SYNC_ERROR_CLASSES],
   ['which check refused it', PROPOSAL_GUARDS],
   ['which security change failed', SECURITY_CHANGE_ACTIONS],
   ['two fixed events', DIAGNOSTIC_LOG_EVENTS],
@@ -225,7 +331,9 @@ it.each([
   ['invalidAmountProducer', INVALID_AMOUNT_PRODUCERS],
   ['backupExportFailureStage', BACKUP_EXPORT_FAILURE_STAGES],
   ['backupNetworkFailureStage', BACKUP_NETWORK_FAILURE_STAGES],
-  ['guardianOutageReason', GUARDIAN_OUTAGE_REASONS]
+  ['guardianOutageReason', GUARDIAN_OUTAGE_REASONS],
+  ['perpsOrderSubmitOrigin', PERPS_ORDER_SUBMIT_ORIGINS],
+  ['perpsOrderErrorCode', PERPS_ORDER_ERROR_CODES]
 ] as const)('documents the exact closed UI producer values for %s', (field, values) => {
   expect(new Set(listedAfter(crashReportPolicy(), field))).toEqual(new Set(values));
 });
@@ -234,7 +342,33 @@ it.each<[string, readonly string[]]>([
   ['submitApproachHidden', QUEUE_HIDDEN_BUCKETS],
   ['proofWindow', PROOF_WINDOW_BUCKETS],
   ['submitHidden', SUBMIT_HIDDEN_ANSWERS],
-  ['submitLeg', SUBMIT_LEG_BUCKETS]
+  ['submitLeg', SUBMIT_LEG_BUCKETS],
+  ['stateConflictKind', STATE_CONFLICT_KINDS],
+  ['concurrentActiveTx', CONCURRENT_ACTIVE_TX_STATES],
+  ['recentStateConflict', RECENT_STATE_CONFLICT_STATES],
+  ['accountCommitmentRelation', ACCOUNT_COMMITMENT_RELATIONS],
+  ['backpressureReason', BACKPRESSURE_REASONS],
+  ['deferralCount', DEFERRAL_COUNT_BUCKETS],
+  ['headOfLineType', HEAD_OF_LINE_TYPES],
+  ['headOfLineStatus', HEAD_OF_LINE_STATUSES],
+  ['headOfLineStage', HEAD_OF_LINE_STAGES],
+  ['headOfLineAgeBucket', HEAD_OF_LINE_AGE_BUCKETS],
+  ['queueLoopIdleReason', QUEUE_LOOP_IDLE_REASONS],
+  ['hotKeyWrapFormat', HOT_KEY_WRAP_FORMATS],
+  ['hotKeyOpStage', HOT_KEY_OP_STAGES],
+  ['hotKeyHardwareClass', HOT_KEY_HARDWARE_CLASSES],
+  ['hotKeyKeystoreTransient', HOT_KEY_KEYSTORE_TRANSIENTS],
+  ['kernelProgramSubcause', KERNEL_PROGRAM_SUBCAUSES],
+  ['kernelProgramEvent', KERNEL_PROGRAM_EVENTS],
+  ['kernelProgramUnknownReason', KERNEL_PROGRAM_UNKNOWN_REASONS],
+  ['storageFailureReason', WALLET_STORAGE_FAILURE_REASONS],
+  ['storageFailureKind', WALLET_STORAGE_FAILURE_KINDS],
+  ['storageFailurePhase', WALLET_STORAGE_FAILURE_PHASES],
+  ['storageFailureSite', WALLET_STORAGE_FAILURE_SITES],
+  ['storageGenerationMismatchKind', WALLET_STORAGE_GENERATION_MISMATCH_KINDS],
+  ['storageRecoveryStage', WALLET_STORAGE_RECOVERY_STAGES],
+  ['storageRecoveryHasJournal', ['true', 'false']],
+  ['storageRecoveryCause', WALLET_STORAGE_RECOVERY_CAUSES]
 ])('documents the exact closed submit report values for %s', (field, values) => {
   expect(new Set(listedAfter(crashReportPolicy(), field))).toEqual(new Set(values));
 });
@@ -247,10 +381,75 @@ it('sends the closed submit report under names and values the default scrub leav
     'proofWindow',
     'submitHidden',
     'submitLeg',
+    'stateConflictKind',
+    'concurrentActiveTx',
+    'recentStateConflict',
+    'accountCommitmentRelation',
+    'preflightSyncErrorClass',
+    'backpressureReason',
+    'deferralCount',
+    'headOfLineType',
+    'headOfLineStatus',
+    'headOfLineStage',
+    'headOfLineAgeBucket',
+    'queueLoopIdleReason',
+    'hotKeyWrapFormat',
+    'hotKeyOpStage',
+    'hotKeyHardwareClass',
+    'hotKeyKeystoreTransient',
+    'kernelProgramSubcause',
+    'kernelProgramEvent',
+    'kernelProgramUnknownReason',
+    'proofFreshnessTimeoutPath',
+    'proofFreshnessElapsedBucket',
+    'proofFreshnessReexecution',
+    'proofFreshnessUnsettledTipReads',
+    'storageFailureReason',
+    'storageFailureKind',
+    'storageFailurePhase',
+    'storageFailureSite',
+    'storageGenerationMismatchKind',
+    'storageRecoveryStage',
+    'storageRecoveryHasJournal',
+    'storageRecoveryCause',
+    'perpsOrderSubmitOrigin',
+    'perpsOrderErrorCode',
     ...QUEUE_HIDDEN_BUCKETS,
     ...PROOF_WINDOW_BUCKETS,
     ...SUBMIT_HIDDEN_ANSWERS,
-    ...SUBMIT_LEG_BUCKETS
+    ...SUBMIT_LEG_BUCKETS,
+    ...STATE_CONFLICT_KINDS,
+    ...CONCURRENT_ACTIVE_TX_STATES,
+    ...RECENT_STATE_CONFLICT_STATES,
+    ...ACCOUNT_COMMITMENT_RELATIONS,
+    ...PREFLIGHT_SYNC_ERROR_CLASSES,
+    ...BACKPRESSURE_REASONS,
+    ...DEFERRAL_COUNT_BUCKETS,
+    ...HEAD_OF_LINE_TYPES,
+    ...HEAD_OF_LINE_STATUSES,
+    ...HEAD_OF_LINE_STAGES,
+    ...HEAD_OF_LINE_AGE_BUCKETS,
+    ...QUEUE_LOOP_IDLE_REASONS,
+    ...HOT_KEY_WRAP_FORMATS,
+    ...HOT_KEY_OP_STAGES,
+    ...HOT_KEY_HARDWARE_CLASSES,
+    ...HOT_KEY_KEYSTORE_TRANSIENTS,
+    ...KERNEL_PROGRAM_SUBCAUSES,
+    ...KERNEL_PROGRAM_EVENTS,
+    ...KERNEL_PROGRAM_UNKNOWN_REASONS,
+    ...PROOF_FRESHNESS_TIMEOUT_PATHS,
+    ...PROOF_FRESHNESS_ELAPSED_BUCKETS,
+    ...PROOF_FRESHNESS_REEXECUTIONS,
+    ...PROOF_FRESHNESS_UNSETTLED_TIP_READS,
+    ...WALLET_STORAGE_FAILURE_REASONS,
+    ...WALLET_STORAGE_FAILURE_KINDS,
+    ...WALLET_STORAGE_FAILURE_PHASES,
+    ...WALLET_STORAGE_FAILURE_SITES,
+    ...WALLET_STORAGE_GENERATION_MISMATCH_KINDS,
+    ...WALLET_STORAGE_RECOVERY_STAGES,
+    ...WALLET_STORAGE_RECOVERY_CAUSES,
+    ...PERPS_ORDER_SUBMIT_ORIGINS,
+    ...PERPS_ORDER_ERROR_CODES
   ];
   expect(sent.filter(text => sensitive.test(text))).toEqual([]);
 });
@@ -297,4 +496,76 @@ it('documents the exact retry notice origins', () => {
   expect(new Set(listedAfter(crashReportPolicy(), 'retryNoticeOrigin'))).toEqual(
     new Set(['history_primary', 'history_earn_receive', 'history_payback', 'status_screen'])
   );
+});
+
+const crashReportBullet = (heading: string): string =>
+  crashReportPolicy()
+    .split('\n')
+    .find(line => line.startsWith(`- **${heading}**`)) ?? '';
+
+it('scopes the proposal-creation trio to the Creating a proposal bullet rather than Vault shortfalls', () => {
+  const creating = crashReportBullet('Creating a proposal');
+  const shortfalls = crashReportBullet('Vault shortfalls');
+  for (const phrase of [
+    'the proposal-creation API',
+    'the proposal-creation error family',
+    'the consume-note verification failure reason'
+  ]) {
+    expect(creating).toContain(phrase);
+    expect(shortfalls).not.toContain(phrase);
+  }
+  expect(creating).toContain('consume_notes');
+  for (const api of PROPOSAL_CREATE_APIS.filter(name => name !== 'consume_notes')) {
+    expect(creating).toContain(`\`${api}\``);
+  }
+});
+
+const closedTerminalPolicy = (): string => {
+  const policy = readFileSync(join(__dirname, '..', '..', '..', 'docs/privacy/index.md'), 'utf8');
+  return policy.slice(policy.indexOf('### Closed terminal transaction observations'));
+};
+
+it.each<[string, readonly string[]]>([
+  ['proposalCreateNoteVerifyReason', PROPOSAL_CREATE_NOTE_VERIFY_REASONS],
+  ['reapStartRelation', REAP_START_RELATIONS],
+  ['reapTrigger', REAP_TRIGGERS],
+  ['reapAgeBucket', REAP_AGE_BUCKETS],
+  ['reapFurthestStage', REAP_FURTHEST_STAGES],
+  ['reapGuardianCandidate', REAP_GUARDIAN_CANDIDATES],
+  ['reapMayHaveSubmitted', REAP_MAY_HAVE_SUBMITTED],
+  ['offscreenGuardianSubstep', OFFSCREEN_GUARDIAN_SUBSTEPS],
+  ['offscreenGuardianPass', OFFSCREEN_GUARDIAN_PASSES],
+  ['offscreenGuardianErrorClass', OFFSCREEN_GUARDIAN_ERROR_CLASSES],
+  ['offscreenGuardianSignReason', OFFSCREEN_GUARDIAN_SIGN_REASONS]
+])('documents the exact closed stuck-reap values for %s', (field, values) => {
+  expect(new Set(listedAfter(closedTerminalPolicy(), field))).toEqual(new Set(values));
+});
+
+it('keeps closed stuck-reap names and values clear of Sentry default scrub patterns', () => {
+  const sensitive = /auth|token|secret|password|passwd|pwd|credential|api_?key|private_?key|bearer|session/i;
+  const sent = [
+    'proposalCreateNoteVerifyReason',
+    'reapStartRelation',
+    'reapTrigger',
+    'reapAgeBucket',
+    'reapFurthestStage',
+    'reapGuardianCandidate',
+    'reapMayHaveSubmitted',
+    'offscreenGuardianSubstep',
+    'offscreenGuardianPass',
+    'offscreenGuardianErrorClass',
+    'offscreenGuardianSignReason',
+    ...PROPOSAL_CREATE_NOTE_VERIFY_REASONS,
+    ...REAP_START_RELATIONS,
+    ...REAP_TRIGGERS,
+    ...REAP_AGE_BUCKETS,
+    ...REAP_FURTHEST_STAGES,
+    ...REAP_GUARDIAN_CANDIDATES,
+    ...REAP_MAY_HAVE_SUBMITTED,
+    ...OFFSCREEN_GUARDIAN_SUBSTEPS,
+    ...OFFSCREEN_GUARDIAN_PASSES,
+    ...OFFSCREEN_GUARDIAN_ERROR_CLASSES,
+    ...OFFSCREEN_GUARDIAN_SIGN_REASONS
+  ];
+  expect(sent.filter(text => sensitive.test(text))).toEqual([]);
 });

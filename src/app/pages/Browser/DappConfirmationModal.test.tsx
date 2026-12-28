@@ -88,11 +88,19 @@ jest.mock('lib/miden/back/protector-probe', () => ({
 
 jest.mock('framer-motion', () => {
   const React = jest.requireActual('react');
-  const passthrough = React.forwardRef(
-    ({ children, ...rest }: { children?: React.ReactNode }, ref: React.Ref<HTMLDivElement>) =>
-      React.createElement('div', { ref, ...rest }, children)
-  );
-  return { motion: new Proxy({}, { get: () => passthrough }), useReducedMotion: () => false };
+  // Each `motion.<tag>` renders its own tag (the shared Button is a `motion.button`), minus framer-only props.
+  const cache: Record<string, unknown> = {};
+  const forTag = (tag: string) =>
+    (cache[tag] ??= React.forwardRef(
+      (
+        { children, whileTap: _whileTap, transition: _transition, ...rest }: Record<string, unknown>,
+        ref: React.Ref<HTMLElement>
+      ) => React.createElement(tag, { ref, ...rest }, children)
+    ));
+  return {
+    motion: new Proxy({}, { get: (_target, tag) => forTag(String(tag)) }),
+    useReducedMotion: () => false
+  };
 });
 
 jest.mock('app/icons/v2', () => ({
@@ -247,7 +255,13 @@ describe('DappConfirmationModal', () => {
     expect(scope.textContent).toContain('privateDataAccessAuto');
     expect(scope.textContent).toContain('accessWillBeGranted');
     expect(scope.textContent).toContain('Assets, Notes');
-    expect(screen.getByLabelText('confirmRisk')).toBeInTheDocument();
+    expect(screen.getByRole('checkbox', { name: 'confirmRisk' })).toBeInTheDocument();
+    expect(scope).toHaveClass('bg-fill');
+    expect(scope).not.toHaveClass('bg-grey-50');
+    expect(scope.querySelector('.text-grey-900')).toBeNull();
+    const accountCard = screen.getByText('account').closest('div');
+    expect(accountCard).toHaveClass('bg-fill');
+    expect(accountCard).not.toHaveClass('bg-grey-50');
   });
 
   it('downgrades an unacknowledged Auto request to UponRequest on Approve', () => {
@@ -263,7 +277,7 @@ describe('DappConfirmationModal', () => {
     const onResolve = jest.fn();
     render(<DappConfirmationModal request={autoRequest()} accountId={FULL_ACCOUNT_ID} onResolve={onResolve} />);
 
-    fireEvent.click(screen.getByLabelText('confirmRisk'));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'confirmRisk' }));
     fireEvent.click(screen.getByRole('button', { name: /approve/i }));
 
     expect(onResolve.mock.calls[0]![0].privateDataPermission).toBe(PrivateDataPermission.Auto);
@@ -276,11 +290,11 @@ describe('DappConfirmationModal', () => {
     const { rerender } = render(
       <DappConfirmationModal request={autoRequest()} accountId={FULL_ACCOUNT_ID} onResolve={onResolve} />
     );
-    fireEvent.click(screen.getByLabelText('confirmRisk'));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'confirmRisk' }));
 
     const next = { ...autoRequest(), id: 'req-2', origin: 'https://other.example' };
     rerender(<DappConfirmationModal request={next} accountId={FULL_ACCOUNT_ID} onResolve={onResolve} />);
-    expect(screen.getByLabelText('confirmRisk')).not.toBeChecked();
+    expect(screen.getByRole('checkbox', { name: 'confirmRisk' })).not.toBeChecked();
     fireEvent.click(screen.getByRole('button', { name: /approve/i }));
 
     expect(onResolve.mock.calls[0]![0].privateDataPermission).toBe(PrivateDataPermission.UponRequest);
@@ -293,7 +307,7 @@ describe('DappConfirmationModal', () => {
     const scope = screen.getByTestId('private-data-scope');
     expect(scope.textContent).toContain('privateDataAccessUponRequest');
     expect(scope.textContent).toContain('confirmationRequired');
-    expect(screen.queryByLabelText('confirmRisk')).toBeNull();
+    expect(screen.queryByRole('checkbox', { name: 'confirmRisk' })).toBeNull();
   });
 
   it('renders no private-data scope box for a transaction confirmation', () => {
@@ -992,6 +1006,64 @@ describe('DappConfirmationModal test ids', () => {
     fireEvent.click(screen.getByTestId('dapp-confirmation-approve'));
     expect(onResolve).toHaveBeenCalledWith(expect.objectContaining({ confirmed: true }), 'req-1');
   });
+
+  it('renders guardianAuth confirmation rows and approves or denies cleanly', () => {
+    const onResolve = jest.fn();
+    render(
+      <DappConfirmationModal
+        request={buildRequest({
+          type: 'guardianAuth',
+          sourcePublicKey: FULL_ACCOUNT_ID,
+          transactionMessages: ['Action, Lookup key', 'Endpoint, https://guardian.testnet.miden.io', 'Digest, 0xabcd']
+        })}
+        accountId={FULL_ACCOUNT_ID}
+        onResolve={onResolve}
+      />
+    );
+    expect(screen.getByText('dappGuardianAuthRequest')).toBeInTheDocument();
+    expect(screen.getByText('Action, Lookup key')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('dapp-confirmation-approve'));
+    expect(onResolve).toHaveBeenCalledWith(expect.objectContaining({ confirmed: true }), 'req-1');
+  });
+
+  it('renders multisigProposalApproval with noteFlow when present and without it when absent', () => {
+    const onResolve = jest.fn();
+    const withFlow = render(
+      <DappConfirmationModal
+        request={buildRequest({
+          type: 'multisigProposalApproval',
+          sourcePublicKey: FULL_ACCOUNT_ID,
+          transactionMessages: ['Multisig account, mtst1multisig', 'Proposal commitment, 0xabcd'],
+          noteFlow: {
+            inputCount: 0,
+            inputs: [],
+            outputs: [{ id: 'note-ms-1', kind: 'P2ID', visibility: 'public', assets: [] }]
+          }
+        })}
+        accountId={FULL_ACCOUNT_ID}
+        onResolve={onResolve}
+      />
+    );
+    expect(screen.getByText('dappMultisigProposalApprovalRequest')).toBeInTheDocument();
+    expect(screen.getByTestId('tx-note-flow')).toBeInTheDocument();
+    expect(screen.getByText('Multisig account, mtst1multisig')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('dapp-confirmation-deny'));
+    expect(onResolve).toHaveBeenCalledWith({ confirmed: false }, 'req-1');
+    withFlow.unmount();
+
+    render(
+      <DappConfirmationModal
+        request={buildRequest({
+          type: 'multisigProposalApproval',
+          sourcePublicKey: FULL_ACCOUNT_ID,
+          transactionMessages: ['Multisig account, mtst1multisig']
+        })}
+        accountId={FULL_ACCOUNT_ID}
+        onResolve={jest.fn()}
+      />
+    );
+    expect(screen.queryByTestId('tx-note-flow')).not.toBeInTheDocument();
+  });
 });
 
 describe('DappConfirmationModal - a login signature', () => {
@@ -1130,7 +1202,8 @@ describe('DappConfirmationModal horizontal overflow protection (#2045)', () => {
     expect(Array.from(bodyOf().querySelectorAll('.wrap-anywhere'))).toEqual([]);
     expect(screen.getByTestId('private-data-scope')).not.toHaveClass('min-w-0');
     expect(screen.getByText(truncateAddress(FULL_ACCOUNT_ID)).parentElement).not.toHaveClass('min-w-0');
-    expect(screen.getByText('confirmRisk')).toHaveClass('min-w-0');
+    // The risk sentence is the shared CheckboxConsent's label and wraps by inheriting the body's wrap-anywhere.
+    expect(bodyOf()).toContainElement(screen.getByRole('checkbox', { name: 'confirmRisk' }));
 
     rerender(<DappConfirmationModal request={buildRequest()} accountId={FULL_ACCOUNT_ID} onResolve={jest.fn()} />);
     expect(Array.from(bodyOf().querySelectorAll('.wrap-anywhere'))).toEqual([]);

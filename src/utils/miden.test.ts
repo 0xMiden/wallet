@@ -55,6 +55,26 @@ describe('Miden and Ethereum address utilities', () => {
     expect(jest.mocked(Address.fromBech32).mock.calls.length - calls).toBe(3);
   });
 
+  it('accepts uniform-uppercase Miden addresses while rejecting mixed-case and preserving wrong-network classification', () => {
+    expect(isValidMidenAddress(TESTNET_ADDRESS.toUpperCase())).toBe(true);
+    expect(isValidMidenAddress(TESTNET_ADDRESS_WITH_ROUTING.toUpperCase())).toBe(true);
+    expect(isValidMidenAddress(`  ${TESTNET_ADDRESS.toUpperCase()}  `)).toBe(true);
+    expect(isValidMidenAddress('MTST1AP2AUTZY2MGKUQT6HX3QSCRKD5HSXEFV_qr7qqq9wr6w')).toBe(true);
+    expect(isValidMidenAddress('mtst1ap2autzy2mgkuqt6hx3qscrkd5hsxefv_QR7QQQ9WR6W')).toBe(true);
+    expect(isValidRecipientAddress(TESTNET_ADDRESS.toUpperCase())).toBe(true);
+
+    expect(reasonOf(MAINNET_ADDRESS.toUpperCase())).toBe('wrong-network');
+    expect(reasonOf(DEVNET_ADDRESS.toUpperCase())).toBe('wrong-network');
+    expect(reasonOf(LOCALNET_ADDRESS.toUpperCase())).toBe('wrong-network');
+    expect(isValidRecipientAddress(MAINNET_ADDRESS.toUpperCase())).toBe(false);
+
+    expect(reasonOf('Mtst1aplqzwh6s4gvcyzsvx726y6xvsgt5qv5qruqqypuyph')).toBe('invalid');
+    expect(reasonOf('mtst1Aplqzwh6s4gvcyzsvx726y6xvsgt5qv5qruqqypuyph')).toBe('invalid');
+    expect(reasonOf('MTST1AP2AUTZY2MGKUQT6HX3QSCRKD5HSXEFV_Qr7qqq9wr6w')).toBe('invalid');
+    expect(isValidRecipientAddress('Mtst1aplqzwh6s4gvcyzsvx726y6xvsgt5qv5qruqqypuyph')).toBe(false);
+    expect(isValidRecipientAddress('mtst1Aplqzwh6s4gvcyzsvx726y6xvsgt5qv5qruqqypuyph')).toBe(false);
+  });
+
   it('throws wrong-network for a well-formed address of another Miden network', () => {
     expect(reasonOf(MAINNET_ADDRESS)).toBe('wrong-network');
     expect(reasonOf(DEVNET_ADDRESS)).toBe('wrong-network');

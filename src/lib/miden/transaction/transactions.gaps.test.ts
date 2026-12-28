@@ -74,6 +74,8 @@ const stagePendingPacketSlot = (txId: string, link: IConsumeClaimPacketLink) =>
     slots: [{ ...link, index: link.slotIndex, nullifier: link.nullifierHex ?? '', status: 'pending', txId }]
   });
 
+jest.mock('../back/storage-recovery', () => ({ retainWalletTransfer: jest.fn(async () => {}) }));
+
 jest.mock('lib/miden/repo', () => ({
   db: {
     transaction: (_mode: string, _table: unknown, cb: () => Promise<unknown>) => cb()
@@ -2161,7 +2163,7 @@ describe('a throw after the leaf resolved', () => {
           noteId: chosenSlot.noteId,
           nullifier: rejectWrite ? '0xnull0' : '0xnull1',
           amount: chosenSlot.amount,
-          txId: id
+          txId: rejectWrite ? id : '0xok'
         })
       ]);
       const stagedSecretAfterFailedWrite = rejectWrite ? peekEphemeralClaimSecret(id) : undefined;
@@ -3993,6 +3995,7 @@ describe('generateTransaction execute + consume default switch arms', () => {
     const guardianManager = require('lib/miden/front/guardian-manager');
     guardianManager.isGuardianAccount.mockResolvedValueOnce(true);
     const fakeMultisigService = {
+      canExecuteViaGuardian: jest.fn(() => false),
       createConsumeNotesProposal: jest.fn(async () => ({ id: 'proposal-1' })),
       signAndCreateTransactionRequest: jest.fn(async () => ({
         serialize: () => new Uint8Array([1]),
@@ -4121,6 +4124,7 @@ describe('generateTransaction execute + consume default switch arms', () => {
     const guardianManager = require('lib/miden/front/guardian-manager');
     guardianManager.isGuardianAccount.mockResolvedValueOnce(true);
     const fakeMultisigService = {
+      canExecuteViaGuardian: jest.fn(() => false),
       createClaimPacketConsumeProposal: jest.fn(
         async (_slots: unknown, _secret?: Uint8Array, onBuilt?: (bytes: Uint8Array) => void) => {
           onBuilt?.(new Uint8Array([7, 8]));
@@ -4227,6 +4231,7 @@ describe('generateTransaction execute + consume default switch arms', () => {
           return { id: 'prop-col-2', nonce: 2 };
         }
       ),
+      canExecuteViaGuardian: jest.fn(() => false),
       signAndCreateTransactionRequest: jest.fn(async () => ({
         serialize: () => new Uint8Array([1]),
         authArg: () => undefined
@@ -4337,6 +4342,7 @@ describe('generateTransaction execute + consume default switch arms', () => {
           notes: () => [
             {
               note: () => ({
+                id: () => ({ toString: () => 'n-1' }),
                 metadata: () => ({ sender: () => 'sender', noteType: () => 0 }),
                 assets: () => ({
                   fungibleAssets: () => [{ faucetId: () => 'f', amount: () => '5' }]
@@ -4648,6 +4654,7 @@ describe('Guardian claim-packet pre-submit slot retry and requestBytes scrub', (
           return { id: `prop-${nonce}`, nonce };
         }
       ),
+      canExecuteViaGuardian: jest.fn(() => false),
       signAndCreateTransactionRequest: jest.fn(async () => ({
         serialize: () => new Uint8Array([1]),
         authArg: () => undefined
@@ -4726,6 +4733,7 @@ describe('Guardian claim-packet pre-submit slot retry and requestBytes scrub', (
     guardianManager.isGuardianAccount.mockResolvedValue(true);
     const fakeService = {
       guardianEndpoint: 'https://guardian.test',
+      canExecuteViaGuardian: jest.fn(() => false),
       createClaimPacketConsumeProposal: jest.fn(
         async (_slots: unknown, _secret?: Uint8Array, onBuilt?: (bytes: Uint8Array) => void) => {
           onBuilt?.(new Uint8Array([7, 8, 9]));
@@ -4786,6 +4794,7 @@ describe('Guardian claim-packet pre-submit slot retry and requestBytes scrub', (
           return { id: 'prop-landed', nonce: 1 };
         }
       ),
+      canExecuteViaGuardian: jest.fn(() => false),
       signAndCreateTransactionRequest: jest.fn(async () => ({
         serialize: () => new Uint8Array([1]),
         authArg: () => undefined

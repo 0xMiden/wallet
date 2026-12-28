@@ -3,7 +3,9 @@ import React, { FC, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { useBackWithFallback } from 'app/hooks/useBackWithFallback';
+import { IconName } from 'app/icons/v2';
 import { Card, Pill, SegmentedControl, StatusBadge, type Status } from 'components/ui';
+import { EmptyState } from 'components/ui/EmptyState';
 import { SubPageLayout } from 'components/ui/SubPageLayout';
 import { formatUsdDisplay } from 'lib/i18n/amount-display';
 import type { IPerpsTransfer, PerpsTransferStatus } from 'lib/miden/db/types';
@@ -109,7 +111,7 @@ export const PerpsHistory: FC = () => {
 
       {tab === 'fills' &&
         (fills.length === 0 ? (
-          <div className="rounded-2xl bg-fill p-6 text-center text-body-sm text-muted">{t('perpsHistoryEmpty')}</div>
+          <EmptyState size="compact" icon={IconName.Activity} title={t('perpsHistoryEmpty')} />
         ) : (
           <div className="flex flex-col gap-2">
             {fills.map(fill => (
@@ -145,7 +147,7 @@ export const PerpsHistory: FC = () => {
 
       {tab === 'funding' &&
         (funding.length === 0 ? (
-          <div className="rounded-2xl bg-fill p-6 text-center text-body-sm text-muted">{t('perpsHistoryEmpty')}</div>
+          <EmptyState size="compact" icon={IconName.Activity} title={t('perpsHistoryEmpty')} />
         ) : (
           <div className="flex flex-col gap-2">
             {funding.map(entry => {
@@ -174,7 +176,7 @@ export const PerpsHistory: FC = () => {
 
       {tab === 'orders' &&
         (openOrders.length === 0 ? (
-          <div className="rounded-2xl bg-fill p-6 text-center text-body-sm text-muted">{t('perpsHistoryEmpty')}</div>
+          <EmptyState size="compact" icon={IconName.Activity} title={t('perpsHistoryEmpty')} />
         ) : (
           <div className="flex flex-col gap-2">
             {openOrders.map(order => (
@@ -195,7 +197,7 @@ export const PerpsHistory: FC = () => {
 
       {tab === 'transfers' &&
         (transfers.length === 0 ? (
-          <div className="rounded-2xl bg-fill p-6 text-center text-body-sm text-muted">{t('perpsHistoryEmpty')}</div>
+          <EmptyState size="compact" icon={IconName.Activity} title={t('perpsHistoryEmpty')} />
         ) : (
           <div className="flex flex-col gap-2">
             {transfers.map(row => (

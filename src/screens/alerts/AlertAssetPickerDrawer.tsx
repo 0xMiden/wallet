@@ -2,7 +2,9 @@ import React, { FC, useMemo, useState } from 'react';
 
 import { useTranslation } from 'react-i18next';
 
+import { IconName } from 'app/icons/v2';
 import { Pill, SearchInput } from 'components/ui';
+import { EmptyState } from 'components/ui/EmptyState';
 import { getSwapTokens, normalizedFaucetId } from 'lib/miden/swap/tokens';
 import { usePerpsStore } from 'lib/perps/store';
 import { usePredictionsStore } from 'lib/predictions/store';
@@ -158,7 +160,7 @@ export const AlertAssetPickerDrawer: FC<AlertAssetPickerDrawerProps> = ({ open, 
           />
           <div className="flex flex-col gap-1.5 overflow-y-auto pr-0.5">
             {filtered.length === 0 ? (
-              <div className="py-6 text-center text-body-sm text-muted">{t('alertsPickAssetEmpty')}</div>
+              <EmptyState size="compact" icon={IconName.Search} title={t('alertsPickAssetEmpty')} />
             ) : (
               filtered.map(item => (
                 <button

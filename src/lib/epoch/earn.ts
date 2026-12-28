@@ -20,6 +20,7 @@ import {
   getEvmChainId,
   selectEpochAllocator
 } from 'lib/remote-config/values';
+import { awaitWithAbort, throwIfAborted, toAbortError } from 'lib/shared/abort';
 
 import { normalizeMidenIdToHex } from './bridge';
 import { getCurrentMidenBlock, MIDEN_MIN_RECLAIM_BLOCKS, MIDEN_RECLAIM_BUFFER_BLOCKS } from './chain';
@@ -31,6 +32,7 @@ import { readEpochIntentStatus } from './intent-status';
 import { marketUidChainId } from './market-uid';
 import { ifHextoBech32, type BridgeNoteDeps } from './miden-note';
 import { startIntentPoll } from './poll-registry';
+import { parseEpochTokenOutBaseUnits } from './quote-output';
 import { getEpochReadOnlySdk } from './sdk';
 import type { IntentResult } from './types';
 
@@ -67,6 +69,11 @@ export interface EarnIntentParams {
   midenReclaimHeight: number;
   /** The lending market the bridge config names. */
   market: EarnMarket;
+  /**
+   * The least the market may credit, in the underlying token's base units. A quote that only reads the credit sends
+   * '0'; the deposit sends the floor of the quote the user reviewed.
+   */
+  minTokenOut: string;
 }
 
 export interface EarnQuote {
@@ -92,7 +99,7 @@ export function buildEarnTaskDataParams(params: EarnIntentParams) {
       depositTokenAddress: ZERO_ADDRESS,
       tokenInAmount: params.depositAmount,
       outputTokenAddress: params.market.underlying,
-      minTokenOut: '0',
+      minTokenOut: params.minTokenOut,
       destinationChainId: String(params.market.chainId),
       protocolHashIdentifier: params.market.protocolHash,
       recipient: params.evmRecipient
@@ -117,22 +124,156 @@ export function buildEarnTaskDataParams(params: EarnIntentParams) {
 export async function getEarnQuote(
   sdk: EpochIntentSDK,
   params: EarnIntentParams,
-  sponsorAddress: `0x${string}`
+  sponsorAddress: `0x${string}`,
+  signal?: AbortSignal
 ): Promise<EarnQuote> {
+  throwIfAborted(signal);
   const taskDataParams = buildEarnTaskDataParams(params);
-  const { taskTypeString, intentData } = await sdk.getTaskData(taskDataParams);
+  try {
+    const { taskTypeString, intentData } = await awaitWithAbort(sdk.getTaskData(taskDataParams), signal);
+    throwIfAborted(signal);
 
-  const quoteResult = await sdk.getIntentQuote({
-    sponsorAddress,
-    taskTypeString,
-    intentData,
-    isNative: false
-  });
-  if (!quoteResult.success) {
-    throw new Error(quoteResult.error ?? 'Quote failed');
+    const quoteResult = await awaitWithAbort(
+      sdk.getIntentQuote({
+        sponsorAddress,
+        taskTypeString,
+        intentData,
+        isNative: false
+      }),
+      signal
+    );
+    throwIfAborted(signal);
+    if (!quoteResult.success) {
+      throw new Error(quoteResult.error ?? 'Quote failed');
+    }
+
+    return { taskTypeString, intentData, quoteResult, params };
+  } catch (err) {
+    throwIfAborted(signal);
+    throw err;
   }
+}
 
-  return { taskTypeString, intentData, quoteResult, params };
+/** The floor below the quoted credit that a deposit accepts: 1%, the same as Epoch's own withdraw helper. */
+const EARN_DEPOSIT_SLIPPAGE_BPS = 100n;
+const BPS_DENOMINATOR = 10_000n;
+/** How long the review shows one quote before it asks for a new one. */
+export const EARN_DEPOSIT_REVIEW_TTL_MS = 60_000;
+
+/**
+ * What the deposit review showed: the credit the market quoted and the floor the deposit intent carries. It is a
+ * display snapshot, not an authorization; `openEarnPosition` quotes again and refuses a credit below the floor.
+ */
+export interface EarnDepositReview {
+  /** Collateral amount in the collateral faucet's base units. */
+  amountAtomic: string;
+  /** The collateral faucet, as hex. */
+  collateralFaucetId: string;
+  marketUid: string;
+  allocatorUrl: string;
+  /** The decimals of the market's underlying token, the unit of the two amounts below. */
+  outputDecimals: number;
+  /** The quoted credit to the position, in the underlying token's base units. */
+  expectedAtomic: string;
+  /** The least the deposit accepts: the quoted credit less 1%. */
+  minimumAtomic: string;
+  expiresAt: number;
+}
+
+/** The quote changed under the review, or the review no longer matches the deposit. Nothing was submitted. */
+export class EarnDepositReviewChangedError extends Error {
+  constructor() {
+    super('earnDepositRefresh');
+    this.name = 'EarnDepositReviewChangedError';
+  }
+}
+
+/** The quoted credit in base units. Epoch can give it as base units or as a decimal amount. */
+function quotedOutputBaseUnits(quote: IntentQuoteResult, decimals: number): bigint | null {
+  if (!quote.success) return null;
+  return parseEpochTokenOutBaseUnits(quote.tokenOut, decimals);
+}
+
+interface EarnDepositTarget {
+  /** Collateral amount in `collateral`'s base units. */
+  amount: bigint;
+  collateral: MidenUsdc;
+  market: EarnMarket;
+  /** 0x EVM address that will own the lending position. */
+  evmAddress: string;
+  /** Sender's Miden account (bech32). */
+  senderPublicKey: string;
+}
+
+async function prepareEarnDeposit(target: EarnDepositTarget, minTokenOut: string, signal?: AbortSignal) {
+  throwIfAborted(signal);
+  if (target.amount <= 0n) {
+    throw new Error('Deposit amount must be greater than zero.');
+  }
+  if (!isEvmAddress(target.evmAddress)) {
+    throw new Error('Enter a valid EVM address (0x followed by 40 hex characters).');
+  }
+  const allocator = selectEpochAllocator(getBridgeConfigSnapshot());
+  if (allocator === null) {
+    throw new BridgeConfigUnavailableError('epoch.allocatorUrl');
+  }
+  const evmRecipient = target.evmAddress;
+  try {
+    const sdk = await awaitWithAbort(getEpochReadOnlySdk(evmRecipient, allocator.allocatorUrl), signal);
+    throwIfAborted(signal);
+    const currentBlock = await awaitWithAbort(getCurrentMidenBlock(), signal);
+    throwIfAborted(signal);
+    const params: EarnIntentParams = {
+      midenSourceAccount: target.senderPublicKey,
+      midenFaucetId: target.collateral.faucetId,
+      depositAmount: target.amount.toString(),
+      evmRecipient,
+      // Mandate-only estimate (hashed into the witness, echoed back by the
+      // allocator). The NOTE's actual reclaim height is NOT derived from this —
+      // it uses the SDK-supplied `recallBlocks` from the mint callback (allocator
+      // minimum + SDK buffer); the allocator validates the note's REMAINING
+      // window against its own chain head, not this exact height.
+      midenReclaimHeight: currentBlock + MIDEN_MIN_RECLAIM_BLOCKS + MIDEN_RECLAIM_BUFFER_BLOCKS,
+      market: target.market,
+      minTokenOut
+    };
+    return { allocator, sdk, params, evmRecipient };
+  } catch (err) {
+    throwIfAborted(signal);
+    throw err;
+  }
+}
+
+/**
+ * Quote a deposit for its review: what the market will credit and the floor the deposit will carry. Nothing is
+ * submitted. Fails with `earnDepositQuoteUnavailable` when Epoch gives no usable credit.
+ */
+export async function quoteEarnDeposit(
+  target: EarnDepositTarget & { outputDecimals: number },
+  signal?: AbortSignal
+): Promise<EarnDepositReview> {
+  throwIfAborted(signal);
+  const { allocator, sdk, params, evmRecipient } = await prepareEarnDeposit(target, '0', signal);
+  throwIfAborted(signal);
+  const quote = await getEarnQuote(sdk, params, evmRecipient, signal).catch((error: unknown) => {
+    throwIfAborted(signal);
+    console.warn('[epoch] earn deposit quote failed', error);
+    throw new Error('earnDepositQuoteUnavailable');
+  });
+  const expected = quotedOutputBaseUnits(quote.quoteResult, target.outputDecimals);
+  const minimum = expected === null ? 0n : (expected * (BPS_DENOMINATOR - EARN_DEPOSIT_SLIPPAGE_BPS)) / BPS_DENOMINATOR;
+  // A zero floor would accept any credit, which is what this review exists to prevent.
+  if (expected === null || minimum <= 0n) throw new Error('earnDepositQuoteUnavailable');
+  return {
+    amountAtomic: target.amount.toString(),
+    collateralFaucetId: normalizeMidenIdToHex(target.collateral.faucetId),
+    marketUid: target.market.marketUid,
+    allocatorUrl: allocator.allocatorUrl,
+    outputDecimals: target.outputDecimals,
+    expectedAtomic: expected.toString(),
+    minimumAtomic: minimum.toString(),
+    expiresAt: Date.now() + EARN_DEPOSIT_REVIEW_TTL_MS
+  };
 }
 
 /** Step 2: submit the lending intent, locking Miden collateral via `createMidenP2IDENote`. */
@@ -151,8 +292,11 @@ export async function buildEarnIntent(
      * on a missing `intentNonce`). Errors are the callback's responsibility.
      */
     persistIntentNonce?: (intentNonce: string) => Promise<void>;
+    /** Pre-row cancellation signal. */
+    signal?: AbortSignal;
   }
 ): Promise<IntentResult> {
+  throwIfAborted(params.signal);
   const midenFaucetHex = normalizeMidenIdToHex(params.midenFaucetId);
   const midenSourceHex = normalizeMidenIdToHex(params.midenSourceAccount);
 
@@ -164,21 +308,31 @@ export async function buildEarnIntent(
     ({ taskTypeString, intentData, quoteResult } = params.preFetchedQuote);
   } else {
     const taskDataParams = buildEarnTaskDataParams(params);
-    ({ taskTypeString, intentData } = await sdk.getTaskData(taskDataParams));
+    try {
+      ({ taskTypeString, intentData } = await awaitWithAbort(sdk.getTaskData(taskDataParams), params.signal));
+      throwIfAborted(params.signal);
+    } catch (err) {
+      throwIfAborted(params.signal);
+      throw err;
+    }
   }
 
   try {
-    const solveResult = await sdk.solveIntent({
-      isNative: false,
-      sponsorAddress: params.evmRecipient,
-      taskTypeString,
-      intentData,
-      quoteResult,
-      collateralType: CollateralType.Miden,
-      midenFaucetId: midenFaucetHex,
-      midenSourceAccount: midenSourceHex,
-      createMidenP2IDENote: params.createMidenP2IDENote
-    });
+    const solveResult = await awaitWithAbort(
+      sdk.solveIntent({
+        isNative: false,
+        sponsorAddress: params.evmRecipient,
+        taskTypeString,
+        intentData,
+        quoteResult,
+        collateralType: CollateralType.Miden,
+        midenFaucetId: midenFaucetHex,
+        midenSourceAccount: midenSourceHex,
+        createMidenP2IDENote: params.createMidenP2IDENote
+      }),
+      params.signal
+    );
+    throwIfAborted(params.signal);
     // The nonce lands on one of several fields depending on the solve path.
     const nonce =
       solveResult?.nonce ?? solveResult?.submittedIntentData?.nonce ?? solveResult?.allocationResponse?.nonce;
@@ -194,6 +348,7 @@ export async function buildEarnIntent(
     }
     return { taskTypeString, intentData, solveResult, intentNonce };
   } catch (err) {
+    throwIfAborted(params.signal);
     console.error('[epoch] earn solveIntent failed:', err);
     return {
       taskTypeString,
@@ -349,9 +504,17 @@ export interface OpenEarnPositionArgs {
   /** Sender's Miden account (bech32). */
   senderPublicKey: string;
   deps: BridgeNoteDeps;
+  /** Pre-commit live validation run inside queueOutgoingTransaction Dexie transaction. */
+  beforeCommit?: () => void;
+  /** Fired once Dexie `Repo.transactions.add` finishes before transaction completion settles. */
+  onRowCommitting?: () => void;
   /** Fired once the `earn-deposit` row is created (mid-solve, before it proves + submits). */
   onRowCreated?: (txId: string) => void;
   spendingLimitAuthorization?: SpendingLimitAuthorization;
+  /** The quote the user reviewed (`quoteEarnDeposit`). Its floor becomes the intent's `minTokenOut`. */
+  review: EarnDepositReview;
+  /** Pre-row cancellation signal. Disarmed once `onRowCreated` marks the collateral row committed. */
+  signal?: AbortSignal;
 }
 
 /**
@@ -366,43 +529,73 @@ export interface OpenEarnPositionArgs {
  * pipeline, then marked "Deposited to lending".
  */
 export async function openEarnPosition(args: OpenEarnPositionArgs): Promise<{ txId?: string }> {
-  if (args.amount <= 0n) {
-    throw new Error('Deposit amount must be greater than zero.');
+  const { review, market, signal } = args;
+  throwIfAborted(signal);
+  const minimum = /^[1-9]\d*$/.test(review.minimumAtomic) ? BigInt(review.minimumAtomic) : 0n;
+  // The floor applies only to the deposit it was quoted for.
+  if (
+    minimum <= 0n ||
+    review.amountAtomic !== args.amount.toString() ||
+    review.collateralFaucetId !== normalizeMidenIdToHex(args.collateral.faucetId) ||
+    review.marketUid !== market.marketUid
+  ) {
+    throw new EarnDepositReviewChangedError();
   }
-  if (!isEvmAddress(args.evmAddress)) {
-    throw new Error('Enter a valid EVM address (0x followed by 40 hex characters).');
-  }
-  const allocator = selectEpochAllocator(getBridgeConfigSnapshot());
-  if (allocator === null) {
-    throw new BridgeConfigUnavailableError('epoch.allocatorUrl');
-  }
+
+  const { allocator, sdk, params, evmRecipient } = await prepareEarnDeposit(args, review.minimumAtomic, signal);
+  throwIfAborted(signal);
   const { allocatorUrl, accountId } = allocator;
-  const evmRecipient = args.evmAddress;
-
-  const { market } = args;
-  const sdk = await getEpochReadOnlySdk(evmRecipient, allocatorUrl);
-  const currentBlock = await getCurrentMidenBlock();
-
-  const params: EarnIntentParams = {
-    midenSourceAccount: args.senderPublicKey,
-    midenFaucetId: args.collateral.faucetId,
-    depositAmount: args.amount.toString(),
-    evmRecipient,
-    // Mandate-only estimate (hashed into the witness, echoed back by the
-    // allocator). The NOTE's actual reclaim height is NOT derived from this —
-    // it uses the SDK-supplied `recallBlocks` from the mint callback (allocator
-    // minimum + SDK buffer); the allocator validates the note's REMAINING
-    // window against its own chain head, not this exact height.
-    midenReclaimHeight: currentBlock + MIDEN_MIN_RECLAIM_BLOCKS + MIDEN_RECLAIM_BUFFER_BLOCKS,
-    market
-  };
+  if (allocatorUrl !== review.allocatorUrl) throw new EarnDepositReviewChangedError();
 
   let earnTxId: string | undefined;
   let noteError: unknown;
-  const quote = await getEarnQuote(sdk, params, evmRecipient);
+  let quote: EarnQuote;
+  try {
+    quote = await getEarnQuote(sdk, params, evmRecipient, signal);
+  } catch (quoteError) {
+    throwIfAborted(signal);
+    // Epoch refuses a minTokenOut floor it can no longer meet; probe with '0' to distinguish
+    // a moved floor from a genuine allocator outage before asking for a new review.
+    const probe = await getEarnQuote(sdk, { ...params, minTokenOut: '0' }, evmRecipient, signal).catch(() => {
+      throwIfAborted(signal);
+      return undefined;
+    });
+    throwIfAborted(signal);
+    if (probe !== undefined) {
+      const liveOutput = quotedOutputBaseUnits(probe.quoteResult, review.outputDecimals);
+      if (liveOutput === null || liveOutput < minimum) throw new EarnDepositReviewChangedError();
+    }
+    throw quoteError;
+  }
+  throwIfAborted(signal);
+  // Refuse before the collateral note exists: a credit below the reviewed floor moves no funds.
+  const output = quotedOutputBaseUnits(quote.quoteResult, review.outputDecimals);
+  if (output === null || output < minimum) throw new EarnDepositReviewChangedError();
+  // Forward `signal` only until the collateral row is committed (`onRowCreated`),
+  // so a navigation-triggered abort cannot interrupt post-row completion, nonce
+  // persistence, or status polling.
+  let preRowLocked = false;
+  const preRowController = signal ? new AbortController() : undefined;
+  const preRowSignal = preRowController?.signal;
+  const onParentAbort = () => {
+    if (!preRowLocked) {
+      preRowController?.abort(signal?.reason);
+    }
+  };
+  const disarmPreRowAbort = () => {
+    signal?.removeEventListener('abort', onParentAbort);
+  };
+  const unlockFailedCommit = () => {
+    preRowLocked = false;
+    if (signal?.aborted) {
+      preRowController?.abort(signal.reason);
+    }
+  };
+  signal?.addEventListener('abort', onParentAbort, { once: true });
   const intent = await buildEarnIntent(sdk, {
     ...params,
     preFetchedQuote: quote,
+    signal: preRowSignal,
     // Persist the nonce onto the row the moment `solveIntent` yields it — before
     // control returns here — so a WebView teardown in that window still leaves a
     // reconcilable row. `earnTxId` is already set by then (the collateral-note
@@ -414,6 +607,10 @@ export async function openEarnPosition(args: OpenEarnPositionArgs): Promise<{ tx
       );
     },
     createMidenP2IDENote: async (faucet, amount, allocatorId, recallBlocks, bindingAttachmentFelts) => {
+      if (preRowSignal?.aborted) {
+        noteError = toAbortError(preRowSignal);
+        return { success: false };
+      }
       // Build the note only for the reviewed collateral and amount, and only for the allocator account that the
       // configuration names.
       const mismatch = collateralNoteMismatch(
@@ -442,18 +639,36 @@ export async function openEarnPosition(args: OpenEarnPositionArgs): Promise<{ tx
           chainId: market.chainId,
           allocatorUrl,
           deps: args.deps,
-          onRowCreated: args.onRowCreated,
-          spendingLimitAuthorization: args.spendingLimitAuthorization
+          beforeCommit: args.beforeCommit,
+          onRowCommitting: () => {
+            preRowLocked = true;
+            args.onRowCommitting?.();
+          },
+          onRowCreated: txId => {
+            earnTxId = txId;
+            disarmPreRowAbort();
+            args.onRowCreated?.(txId);
+          },
+          spendingLimitAuthorization: args.spendingLimitAuthorization,
+          signal: preRowSignal
         });
-        earnTxId = res.txId;
+        earnTxId = res.txId ?? earnTxId;
 
         return { success: res.success, noteId: res.noteId };
       } catch (error) {
         noteError = error;
         return { success: false };
+      } finally {
+        if (!earnTxId) {
+          unlockFailedCommit();
+        }
       }
     }
-  });
+  }).finally(disarmPreRowAbort);
+
+  if (!earnTxId) {
+    throwIfAborted(signal);
+  }
 
   if (noteError !== undefined) throw noteError;
 

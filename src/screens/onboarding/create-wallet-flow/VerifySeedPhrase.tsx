@@ -5,12 +5,12 @@ import { shuffle } from 'lodash';
 import { Trans, useTranslation } from 'react-i18next';
 
 import { Button } from 'components/Button';
-import { Toggle } from 'components/Toggle';
 import { ListGroup } from 'components/ui/ListGroup';
 import { ListRow } from 'components/ui/ListRow';
 import { Pill } from 'components/ui/Pill';
 import { SeedRevealToggle } from 'components/ui/SeedPhraseGrid';
 import { SubPageSection } from 'components/ui/SubPageLayout';
+import { Toggle } from 'components/ui/Toggle';
 import { useScreenshotGuard } from 'lib/mobile/screenshot-guard';
 import { useUserVisibleError } from 'lib/telemetry/use-user-visible-error';
 import { useRevealMask } from 'lib/ui/useRevealMask';
@@ -157,7 +157,13 @@ export const VerifySeedPhraseScreen: React.FC<VerifySeedPhraseScreenProps> = ({
           <ListGroup>
             <ListRow
               title={t('passwordsCanBeInsecure')}
-              trailing={<Toggle value={useBiometric} onChangeValue={onBiometricChange} />}
+              trailing={
+                <Toggle
+                  checked={useBiometric}
+                  onCheckedChange={next => onBiometricChange?.(next)}
+                  aria-label={t('passwordsCanBeInsecure')}
+                />
+              }
             />
           </ListGroup>
         </SubPageSection>

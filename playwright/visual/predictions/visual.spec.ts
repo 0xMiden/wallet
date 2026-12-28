@@ -11,10 +11,10 @@ test('standalone Predictions fixture retains outcome 101 in its watchlist', asyn
   const unsavedMarket = page.getByTestId('predictions-market-card-103');
   await expect(page.getByTestId('predictions-market-card-101')).toBeVisible();
   await expect(unsavedMarket).toBeVisible();
-  await expect(page.getByTestId('predictions-watchlist-toggle-101'), 'fixture outcome 101 starts saved').toHaveAttribute(
-    'aria-pressed',
-    'true'
-  );
+  await expect(
+    page.getByTestId('predictions-watchlist-toggle-101'),
+    'fixture outcome 101 starts saved'
+  ).toHaveAttribute('aria-pressed', 'true');
   await page.getByTestId('predictions-cat-watchlist').click();
   await expect(page.getByTestId('predictions-market-card-101')).toBeVisible();
   await expect(unsavedMarket, 'watchlist excludes unsaved outcome 103').toHaveCount(0);
@@ -53,15 +53,15 @@ async function waitForChartCanvas(page: Page): Promise<void> {
 test('captures redesigned navigation + full predictions visual matrix locally under headless Chrome', async ({
   page
 }) => {
-  // nav-01 & nav-02: 360x600 Popup (dark & light) + 44px touch targets + Activity button X invariance across segment clicks
+  // nav-01 & nav-02: 360x600 Popup (dark & light) + 44px touch targets + Markets button X invariance across segment clicks
   await page.setViewportSize({ width: 360, height: 600 });
   await page.goto('/?screen=nav-home&state=active&surface=extension&unread=1&dark=1');
-  const activityBtn = page.getByTestId('topbar-activity-button');
-  await expect(activityBtn).toBeVisible();
-  await expect(page.getByTestId('topbar-activity-unread')).toBeVisible();
+  const marketsBtn = page.getByTestId('topbar-markets-button');
+  await expect(marketsBtn).toBeVisible();
+  await expect(page.getByTestId('bottom-nav-unread')).toBeVisible();
   await assertNoHorizontalOverflow(page);
 
-  const actBox = (await activityBtn.boundingBox())!;
+  const actBox = (await marketsBtn.boundingBox())!;
   expect(actBox.width).toBeGreaterThanOrEqual(43.5);
   expect(actBox.height).toBeGreaterThanOrEqual(43.5);
   const segWidths = await page.evaluate(() =>
@@ -76,19 +76,19 @@ test('captures redesigned navigation + full predictions visual matrix locally un
   // Click through Send / Receive / Earn / Swap and verify Activity button X coordinate never shifts
   for (const label of ['Send', 'Receive', 'Earn', 'Swap', 'Home']) {
     await page.getByRole('tab', { name: label }).click();
-    const movedBox = (await activityBtn.boundingBox())!;
+    const movedBox = (await marketsBtn.boundingBox())!;
     expect(Math.abs(movedBox.x - actBox.x)).toBeLessThanOrEqual(0.5);
   }
 
   await page.goto('/?screen=nav-home&state=active&surface=extension&unread=1');
-  await expect(activityBtn).toBeVisible();
+  await expect(marketsBtn).toBeVisible();
   await assertNoHorizontalOverflow(page);
   await snap(page, 'nav-02-home-360-popup-light.png');
 
   // Verify narrow (<346px) split/mini viewport keeps >=44px targets without horizontal overflow
   await page.setViewportSize({ width: 320, height: 568 });
   await page.goto('/?screen=nav-home&state=active&surface=extension&unread=1&dark=1');
-  await expect(activityBtn).toBeVisible();
+  await expect(marketsBtn).toBeVisible();
   await assertNoHorizontalOverflow(page);
   const narrowWidths = await page.evaluate(() =>
     Array.from(document.querySelectorAll('[role="tablist"] [role="tab"]')).map(el => el.getBoundingClientRect().width)
@@ -97,31 +97,54 @@ test('captures redesigned navigation + full predictions visual matrix locally un
   for (const w of narrowWidths) {
     expect(w).toBeGreaterThanOrEqual(43.5);
   }
-  expect((await activityBtn.boundingBox())!.width).toBeGreaterThanOrEqual(43.5);
+  expect((await marketsBtn.boundingBox())!.width).toBeGreaterThanOrEqual(43.5);
 
-  // nav-03: 375x812 Mobile expanded BottomNav with 5 labels (Predict must not truncate!)
+  // nav-03: 375x812 Mobile expanded BottomNav with 4 icon-only tabs (Home, Activity, Explore, Profile)
   await page.setViewportSize({ width: 375, height: 812 });
   await page.goto('/?screen=nav-home&state=active&surface=mobile&unread=1&dark=1');
-  await expect(activityBtn).toBeVisible();
+  await expect(marketsBtn).toBeVisible();
   await assertNoHorizontalOverflow(page);
-  const labelOverflow = await page.evaluate(() => {
-    const labels = Array.from(document.querySelectorAll('[data-tabbar-footer] nav button span[aria-hidden]'));
-    return labels.map(el => ({
-      text: el.textContent,
-      scrollWidth: el.scrollWidth,
-      clientWidth: el.clientWidth
-    }));
-  });
-  expect(labelOverflow.map(l => l.text)).toEqual(['Home', 'Perps', 'Predict', 'Explore', 'Profile']);
-  for (const entry of labelOverflow) {
-    expect(entry.scrollWidth).toBeLessThanOrEqual(entry.clientWidth + 1);
+  const nav = page.locator('[data-tabbar-footer] nav');
+  const navRect = (await nav.boundingBox())!;
+  expect(navRect.x).toBeGreaterThanOrEqual(0);
+  expect(navRect.x + navRect.width).toBeLessThanOrEqual(375);
+  const navButtons = nav.locator('button');
+  await expect(navButtons).toHaveCount(4);
+  const navLabels = await navButtons.evaluateAll(buttons =>
+    buttons.map(el => {
+      const rect = el.getBoundingClientRect();
+      return {
+        name: (el.getAttribute('aria-label') ?? '').split(',')[0],
+        left: rect.left,
+        right: rect.right,
+        width: rect.width,
+        height: rect.height,
+        visibleText: (() => {
+          const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+          let node = walker.nextNode();
+          while (node) {
+            if ((node.textContent ?? '').trim() !== '' && !node.parentElement?.closest('.sr-only')) return true;
+            node = walker.nextNode();
+          }
+          return false;
+        })()
+      };
+    })
+  );
+  expect(navLabels.map(l => l.name)).toEqual(['Home', 'Activity', 'Explore', 'Profile']);
+  for (const entry of navLabels) {
+    expect(entry.left).toBeGreaterThanOrEqual(navRect.x - 0.5);
+    expect(entry.right).toBeLessThanOrEqual(navRect.x + navRect.width + 0.5);
+    expect(entry.width).toBeGreaterThanOrEqual(43.5);
+    expect(entry.height).toBeGreaterThanOrEqual(43.5);
+    expect(entry.visibleText).toBe(false);
   }
   await snap(page, 'nav-03-home-375-mobile-expanded-dark.png');
 
   // nav-04: 400x844 Extension sidepanel dark + capture HeaderRule Y coordinate for 60px horizon check
   await page.setViewportSize({ width: 400, height: 844 });
   await page.goto('/?screen=nav-home&state=active&surface=extension&unread=1&dark=1');
-  await expect(activityBtn).toBeVisible();
+  await expect(marketsBtn).toBeVisible();
   const homeRuleY = await page.evaluate(() => {
     const rule = document.querySelector('[data-home-actions="true"] div.bg-fill.h-1');
     return rule ? rule.getBoundingClientRect().y : -1;
@@ -129,10 +152,10 @@ test('captures redesigned navigation + full predictions visual matrix locally un
   expect(homeRuleY).toBeGreaterThan(50);
   await snap(page, 'nav-04-home-400-sidepanel-dark.png');
 
-  // nav-05 & nav-06: Activity pushed screen (60px header-rule Y parity + stationary Search button)
+  // nav-05 & nav-06: Activity tab root screen (no Back button, 60px header-rule Y parity + stationary Search button)
   await page.goto('/?screen=nav-activity&surface=mobile&dark=1');
   await expect(page.getByTestId('activity-page')).toBeVisible();
-  await expect(page.getByTestId('page-back')).toBeVisible();
+  await expect(page.getByTestId('page-back')).toHaveCount(0);
   await expect(page.getByTestId('activity-view-button')).toBeVisible();
   const searchBtn = page.getByTestId('activity-search-toggle');
   const searchBoxBefore = await searchBtn.boundingBox();
@@ -155,11 +178,10 @@ test('captures redesigned navigation + full predictions visual matrix locally un
   await assertNoHorizontalOverflow(page);
   await snap(page, 'nav-06-activity-search-400-dark.png');
 
-  // nav-07 & nav-08: PredictionsRoot inside TabLayout (no Back button, BottomNav visible, conditional unread dot on Home)
+  // nav-07 & nav-08: PredictionsRoot in standalone harness (Back button visible; router footer absence is checked in predictions.spec.ts and PageRouter.test.tsx)
   await page.goto('/?screen=nav-predictions-tab&state=active&surface=mobile&unread=1&dark=1');
   await expect(page.getByTestId('predictions-root')).toBeVisible();
-  await expect(page.getByTestId('page-back')).toHaveCount(0);
-  await expect(page.getByTestId('bottom-nav-unread')).toBeVisible();
+  await expect(page.getByTestId('page-back')).toBeVisible();
   await assertNoHorizontalOverflow(page);
   await snap(page, 'nav-07-predictions-tab-400-dark.png');
 

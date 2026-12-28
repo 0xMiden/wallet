@@ -35,6 +35,9 @@ describe('GuardianIntroScreen', () => {
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('guardianIntroTitle');
     expect(screen.getByText('guardianIntroDescription')).toBeInTheDocument();
     expect(screen.getByTestId('onboarding-guardian-intro').querySelector('img')).toHaveAttribute('alt', '');
+    expect(screen.getByTestId('onboarding-guardian-intro').querySelector('img')?.parentElement).toHaveClass(
+      'overflow-hidden'
+    );
     expect(screen.queryByTestId('guardian-logo-tile')).toBeNull();
   });
 

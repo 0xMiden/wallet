@@ -6,8 +6,10 @@ import { useTranslation } from 'react-i18next';
 import { Icon, IconName } from 'app/icons/v2';
 import { Button, ButtonVariant } from 'components/Button';
 import { GuardianHoldNotice } from 'components/GuardianHoldNotice';
+import { HoldCountdownNotice } from 'components/HoldCountdownNotice';
 import { ActivityRow } from 'components/ui/ActivityRow';
 import { Card } from 'components/ui/Card';
+import { ErrorDetails } from 'components/ui/ErrorDetails';
 import { Notice } from 'components/ui/Notice';
 import type { Status } from 'components/ui/StatusBadge';
 import { UnreadDot } from 'components/ui/UnreadDot';
@@ -17,13 +19,16 @@ import { getCurrentLocale } from 'lib/i18n/core';
 import { formatHoldDeadline } from 'lib/i18n/hold-deadline';
 import type { ClaimableNoteWithMetadata } from 'lib/miden/front/claimable-notes';
 import { hasKnownScale } from 'lib/miden/metadata/scale';
+import type { FailedNoteClaim } from 'lib/miden/transaction/failed-claims';
 import type { SubmissionFeedback } from 'lib/miden/transaction/submission-feedback';
+import { nowSeconds } from 'lib/miden/transaction/verdict-rules';
 import { hapticLight } from 'lib/mobile/haptics';
 import { midenTokenLabel } from 'lib/remote-config/token-labels';
 import { useBridgeConfigSnapshot } from 'lib/remote-config/use-feature-availability';
 import { isActivityRead, markActivityRead, useActivityReadState } from 'lib/settings/activity-read';
 import type { UiEvidenceInput } from 'lib/telemetry/ui-producer-diagnostics';
 import type { UserErrorId } from 'lib/telemetry/user-visible-error-contract';
+import { formatErrorReport } from 'lib/ui/error-report';
 import { truncateAddress } from 'utils/string';
 
 import { pendingNoteUnreadKey } from './activityUnread';
@@ -51,6 +56,15 @@ export interface PendingActivityItem {
   submission?: SubmissionFeedback;
   /** When the Guardian hold on its finished row clears, while one applies: Retry stays off until then (#2060). */
   holdUntil?: number;
+  /** When a peer swap payback hold expires so claiming stays off until then (#2665). */
+  peerPaybackHoldUntil?: number;
+  /** The last failed claim of a failed item's note, from the queue's rows. The card shows its reason and details. */
+  claimFailure?: FailedNoteClaim;
+  /**
+   * An unattended consumer (native auto-consume) claims the note again after `claimFailure.nextAttemptAt`. Only then
+   * does the card give that time: a note that only the user claims has no automatic attempt.
+   */
+  unattendedRetry?: boolean;
 }
 
 interface PendingActivityCardProps {
@@ -71,6 +85,7 @@ function claimActionState(item: PendingActivityItem) {
 }
 
 export function isActivityClaimWaiting(item: PendingActivityItem, hiddenLoaded: boolean): boolean {
+  if (item.peerPaybackHoldUntil !== undefined) return false;
   const { canAccept, feeBlocked, held } = claimActionState(item);
   const canAcceptOrRetry = item.holdUntil === undefined && ((canAccept && !feeBlocked) || held);
   // A failed transfer can still offer Decline during its Guardian hold once hidden notes load.
@@ -117,9 +132,11 @@ export const PendingActivityCard = ({
   // timestamp never falls under the high-water mark, so such a note simply stays unread until
   // that decision is taken.
   const unreadKey = pendingNoteUnreadKey(note.id);
-  const unread = !isActivityRead(readState, unreadKey, note.receivedAt ?? Number.NaN);
+  const unread =
+    item.peerPaybackHoldUntil === undefined && !isActivityRead(readState, unreadKey, note.receivedAt ?? Number.NaN);
   const detailsId = useId();
   const feeNoticeId = useId();
+  const peerHoldNoticeId = useId();
   const [expanded, setExpanded] = useState(initiallyExpanded);
   const sender = senderName ?? (note.senderAddress ? truncateAddress(note.senderAddress, false, 8, 4) : t('unknown'));
   const amount = hasKnownScale(note.metadata)
@@ -136,8 +153,9 @@ export const PendingActivityCard = ({
   // Retry runs only for a held claim (`onRetryHeld`). A claim still in flight keeps its spinner even
   // with a stored submit outcome, and the notice below explains it.
   const busy = (status === 'claiming' && !held) || status === 'checking';
-  const { holdUntil } = item;
+  const { holdUntil, peerPaybackHoldUntil } = item;
   const heldByGuardian = holdUntil !== undefined;
+  const heldPeerPayback = peerPaybackHoldUntil !== undefined;
   const waitingForRetry = status === 'claiming' && !held && item.automaticRetryQueued === true;
   const waitingOnGuardian = status === 'claiming' && !held && item.guardianBusy === true && submission === undefined;
   // The section renders only after a tap, so it always moves on the preset except while a claim is
@@ -167,17 +185,55 @@ export const PendingActivityCard = ({
   // is not confirmed rather than inviting a review (#1081).
   // A stored submit outcome has its own notice outside the fold, so the hint never repeats it.
   const submissionText = submission !== undefined ? (submission.rowCopy ?? t(submission.messageKey)) : undefined;
+  // A failed claim that a row recorded: its reason replaces the generic hint, and its details can be copied.
+  const claimFailure = status === 'failed' ? item.claimFailure : undefined;
+  let showsFailureReason = false;
   let hint = t('activityNotYetAccepted');
   if (item.retryError !== undefined) hint = item.retryError;
   else if (held) hint = t('transactionNotConfirmedHint');
   else if (status === 'failed' && heldByGuardian) {
     hint = t('guardianHoldRetryRefused', { time: formatHoldDeadline(holdUntil, { locale: getCurrentLocale() }) });
-  } else if (status === 'failed' && submission?.kind !== 'guardianHold') hint = t('noteClaimFailedRetry');
-  else if (waitingOnGuardian) hint = t('guardianBusyDescription');
+  } else if (heldPeerPayback) {
+    hint = t('peerSwapPaybackHoldHint', {
+      time: formatHoldDeadline(peerPaybackHoldUntil, { locale: getCurrentLocale() })
+    });
+  } else if (status === 'failed' && submission?.kind !== 'guardianHold') {
+    hint = claimFailure?.error ? claimFailure.error : t('noteClaimFailedRetry');
+    showsFailureReason = true;
+  } else if (waitingOnGuardian) hint = t('guardianBusyDescription');
   else if (waitingForRetry) hint = t('activityClaimQueuedRetry');
+  // The time of the next automatic attempt, only when an unattended consumer will make it. A time already past says
+  // "soon": the consumer takes the note on its next pass.
+  const nextAttemptAt = item.unattendedRetry === true ? claimFailure?.nextAttemptAt : undefined;
+  let nextAttemptText: string | undefined;
+  if (showsFailureReason && nextAttemptAt !== undefined) {
+    nextAttemptText =
+      nextAttemptAt > nowSeconds()
+        ? t('claimFailedNextAttempt', { time: formatHoldDeadline(nextAttemptAt, { locale: getCurrentLocale() }) })
+        : t('claimFailedNextAttemptSoon');
+  }
+  const recallText =
+    note.recallableAtMs === undefined
+      ? undefined
+      : t('noteReturnsToSenderBy', { date: new Date(note.recallableAtMs).toLocaleString() });
+  const hintLines = [nextAttemptText, recallText].filter((line): line is string => line !== undefined);
+  const errorReport =
+    claimFailure === undefined
+      ? undefined
+      : formatErrorReport({
+          context: 'Claim',
+          error: claimFailure.error,
+          rawError: claimFailure.rawError,
+          rowId: claimFailure.claimId,
+          noteIds: [note.id],
+          failedAt: claimFailure.failedAt,
+          nextAttemptAt
+        });
   const negative =
     item.retryError !== undefined ||
-    (submission !== undefined ? submission.kind === 'rejected' : status === 'failed' && !heldByGuardian);
+    (submission !== undefined
+      ? submission.kind === 'rejected'
+      : status === 'failed' && !heldByGuardian && !heldPeerPayback);
   const failureId =
     item.retryError !== undefined ? (item.failure?.id ?? null) : status === 'failed' ? 'noteClaimFailedRetry' : null;
   const [observedFailure, setObservedFailure] = useState<{
@@ -279,7 +335,7 @@ export const PendingActivityCard = ({
               with nothing in flight. It turns only in answer to a tap. */}
             <motion.span
               aria-hidden
-              className="flex h-6 w-6 shrink-0 items-center justify-center text-text-secondary-token"
+              className="flex h-6 w-6 shrink-0 items-center justify-center text-muted"
               initial={false}
               animate={{ rotate: expanded ? 180 : 0 }}
               transition={transition}
@@ -306,7 +362,7 @@ export const PendingActivityCard = ({
                 <dl className="border-t border-hairline divide-y divide-hairline text-sm">
                   {rows.map(row => (
                     <div key={row.key} className="flex items-center justify-between gap-3 px-3 py-3">
-                      <dt className="font-heading text-text-secondary-token">{row.label}</dt>
+                      <dt className="font-heading text-muted">{row.label}</dt>
                       <dd className="min-w-0 truncate text-right font-heading font-bold text-text-primary-token">
                         {row.value}
                       </dd>
@@ -329,10 +385,22 @@ export const PendingActivityCard = ({
                     role={negative ? 'alert' : 'status'}
                     title={hint}
                   >
-                    {note.recallableAtMs === undefined
+                    {hintLines.length === 0
                       ? undefined
-                      : t('noteReturnsToSenderBy', { date: new Date(note.recallableAtMs).toLocaleString() })}
+                      : hintLines.map(line => (
+                          <span key={line} className="block">
+                            {line}
+                          </span>
+                        ))}
                   </Notice>
+                  {errorReport !== undefined && claimFailure !== undefined && (
+                    <ErrorDetails
+                      details={claimFailure.rawError}
+                      report={errorReport}
+                      className="mt-2"
+                      data-testid="pending-activity-error-details"
+                    />
+                  )}
                 </div>
               </motion.div>
             )}
@@ -373,6 +441,22 @@ export const PendingActivityCard = ({
               <GuardianHoldNotice clearsAtSec={holdUntil} variant="inline" />
             </div>
           )}
+          {heldPeerPayback && (
+            <div className="px-4 pb-3">
+              <HoldCountdownNotice
+                clearsAtSec={peerPaybackHoldUntil}
+                variant="inline"
+                id={peerHoldNoticeId}
+                data-testid="pending-activity-peer-payback-hold"
+                countdownTestId="pending-activity-peer-payback-countdown"
+                title={t('peerSwapPaybackHoldNotice', {
+                  time: formatHoldDeadline(peerPaybackHoldUntil, { locale: getCurrentLocale() })
+                })}
+              >
+                {t('peerSwapPaybackHoldDescription')}
+              </HoldCountdownNotice>
+            </div>
+          )}
           {feeBlocked && (
             <div className="px-4 pb-3">
               <Notice id={feeNoticeId} variant="inline" tone="warning" data-testid="pending-activity-fee-notice">
@@ -404,7 +488,7 @@ export const PendingActivityCard = ({
                 size="sm"
                 className="h-12 w-2/5 whitespace-nowrap rounded-none border-0"
                 title={t('activityRejectTransfer')}
-                disabled={!canAccept}
+                disabled={!canAccept || heldPeerPayback}
                 onClick={() => onReject(note)}
               />
             )}
@@ -417,11 +501,19 @@ export const PendingActivityCard = ({
               data-testid="pending-activity-accept"
               title={actionLabel}
               disabled={
-                waitingForRetry || (!canAccept && !held && status !== 'claiming') || feeBlocked || heldByGuardian
+                waitingForRetry ||
+                (!canAccept && !held && status !== 'claiming') ||
+                feeBlocked ||
+                heldByGuardian ||
+                heldPeerPayback
               }
               isLoading={status === 'claiming' && !held && !waitingForRetry}
               aria-busy={busy}
-              aria-describedby={feeBlocked ? feeNoticeId : undefined}
+              aria-describedby={
+                [feeBlocked ? feeNoticeId : undefined, heldPeerPayback ? peerHoldNoticeId : undefined]
+                  .filter(Boolean)
+                  .join(' ') || undefined
+              }
               onClick={() => {
                 // A loading Button refuses only pointer taps, so a keyboard press on a claim in flight stops here.
                 if (busy) return;

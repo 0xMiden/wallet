@@ -429,6 +429,25 @@ describe('Vault Predictions key management and hardened HIP-4 signing', () => {
     expect(mockVerifyProtector).toHaveBeenCalledTimes(3);
     expect(mockVerifyProtector).toHaveBeenLastCalledWith(TEST_PASSWORD, 'predictions-spot-send');
     expect(await isStored(mainnetNonceKey)).toBe(true);
+
+    const platformCredential = { credentialId: 'AQIDBA', prfSecret: 'B'.repeat(43) };
+    await vault.signPredictionsUserAction(
+      TEST_ACC_PUB,
+      0,
+      'mainnet',
+      {
+        type: 'spotSend',
+        hyperliquidChain: 'Mainnet',
+        signatureChainId: '0x66eee',
+        destination: FORWARDER,
+        token: `USDC:${SPOT_USDC_ID}`,
+        amount: '10',
+        time: Date.now()
+      },
+      { closeOnly: true, spotUsdcTokenId: SPOT_USDC_ID, maxBuilderFeeBps: 0, platformCredential }
+    );
+    expect(mockVerifyProtector).toHaveBeenCalledTimes(4);
+    expect(mockVerifyProtector).toHaveBeenLastCalledWith(undefined, 'predictions-spot-send', platformCredential);
   });
 
   it('signs validated Arbitrum Calibur CCTP batch under Predictions burner key and blocks batch in Close-Only', async () => {

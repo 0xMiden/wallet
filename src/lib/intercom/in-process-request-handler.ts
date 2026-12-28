@@ -1,4 +1,5 @@
 import * as Actions from 'lib/miden/back/actions';
+import { handleShieldWalletRequest } from 'lib/miden/back/shield-router';
 import { startTransactionProcessing } from 'lib/miden/back/transaction-processor';
 import { MidenMessageType } from 'lib/miden/types';
 import { WalletMessageType, WalletRequest, WalletResponse } from 'lib/shared/types';
@@ -25,6 +26,10 @@ export async function processInProcessRequest(req: WalletRequest, label: string)
     case WalletMessageType.PlatformUnlockRequest:
     case WalletMessageType.PlatformResetRequest:
       throw new Error('Platform authentication unavailable');
+    case WalletMessageType.RebuildWalletStorageRequest: {
+      const { rebuildWalletStorage } = await import('lib/miden/back/storage-recovery');
+      return { type: WalletMessageType.RebuildWalletStorageResponse, result: await rebuildWalletStorage() };
+    }
     case WalletMessageType.GetStateRequest: {
       const state = await Actions.getFrontState();
       return {
@@ -292,6 +297,9 @@ export async function processInProcessRequest(req: WalletRequest, label: string)
       };
 
     case WalletMessageType.PerpsSignUserActionRequest:
+      if (req.platformCredential !== undefined) {
+        throw new Error('Platform authentication unavailable');
+      }
       return {
         type: WalletMessageType.PerpsSignUserActionResponse,
         result: await Actions.perpsSignUserAction(req.accountPublicKey, req.burnerIndex, req.action, {
@@ -360,6 +368,9 @@ export async function processInProcessRequest(req: WalletRequest, label: string)
       };
 
     case WalletMessageType.PredictionsSignUserActionRequest:
+      if (req.platformCredential !== undefined) {
+        throw new Error('Platform authentication unavailable');
+      }
       return {
         type: WalletMessageType.PredictionsSignUserActionResponse,
         result: await Actions.predictionsSignUserAction(req.accountPublicKey, req.burnerIndex, req.action, {
@@ -443,7 +454,10 @@ export async function processInProcessRequest(req: WalletRequest, label: string)
     case WalletMessageType.BackupRefreshRequest:
       return {
         type: WalletMessageType.BackupRefreshResponse,
-        outcome: await Actions.refreshBackup(req.reason)
+        outcome:
+          req.badgeWitnesses !== undefined
+            ? await Actions.refreshBackup(req.reason, req.badgeWitnesses)
+            : await Actions.refreshBackup(req.reason)
       };
 
     case WalletMessageType.BackupDeleteProfileRequest:
@@ -559,6 +573,11 @@ export async function processInProcessRequest(req: WalletRequest, label: string)
       const { requeued } = await Actions.retryDeadletteredNotes();
       return { type: WalletMessageType.RetryDeadletteredNotesResponse, requeued };
     }
+    case WalletMessageType.RetrySwapPaybackVerificationRequest: {
+      const { retrySwapPaybackVerification } = await import('lib/miden/swap/payback-claim');
+      const applied = await retrySwapPaybackVerification(req.transactionId);
+      return { type: WalletMessageType.RetrySwapPaybackVerificationResponse, applied };
+    }
     // Both in-process adapters must route this: it is the only path telemetry has off
     // mobile and desktop, and a missing arm here fails silently (`default:` returns
     // undefined, no throw, no failing test). See back/main.ts for the SW's own routing.
@@ -598,7 +617,10 @@ export async function processInProcessRequest(req: WalletRequest, label: string)
         syncHeight: await Actions.getClaimPacketSyncHeight()
       };
 
-    default:
+    default: {
+      const shieldRes = await handleShieldWalletRequest(req);
+      if (shieldRes) return shieldRes;
       console.warn(`${label}: Unknown request type`, req?.type);
+    }
   }
 }

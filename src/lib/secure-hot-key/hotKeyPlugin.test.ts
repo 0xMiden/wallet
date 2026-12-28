@@ -4,7 +4,8 @@ const mockPlugin: jest.Mocked<HotKeyPlugin> = {
   generateHotKey: jest.fn(),
   signWithHotKey: jest.fn(),
   deleteHotKey: jest.fn(),
-  revealHotKey: jest.fn()
+  revealHotKey: jest.fn(),
+  rewrapHotKey: jest.fn()
 };
 const mockRegisterPlugin = jest.fn((_name: string) => mockPlugin);
 

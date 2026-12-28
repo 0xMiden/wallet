@@ -141,7 +141,7 @@ function SchemeRadio({ value, label, description, name, art, current, checked, d
           className={cn(
             'pointer-events-none absolute z-0 object-contain',
             featured
-              ? 'top-1/2 right-0 h-[86%] w-1/2 -translate-y-1/2'
+              ? 'top-1/2 -right-3 h-[118%] w-[64%] -translate-y-1/2'
               : '-right-2 -bottom-1.5 h-[101%] w-[57%] object-right-bottom min-[390px]:w-[62%]'
           )}
           src={art}
@@ -181,7 +181,7 @@ function SchemeRadio({ value, label, description, name, art, current, checked, d
         {value !== 'sphincs' && (
           <span
             id={descriptionId}
-            className={cn('mt-1 block text-caption', featured ? 'text-scheme-wash-ink' : 'text-muted')}
+            className={cn('mt-1 block text-caption font-semibold', featured ? 'text-scheme-wash-ink' : 'text-muted')}
           >
             {description}
           </span>
@@ -403,7 +403,7 @@ function CryptographyFlow({ account }: { account: WalletAccount | null }) {
       footer={
         <Button
           type="button"
-          variant={ButtonVariant.Secondary}
+          variant={ButtonVariant.Primary}
           onClick={() => {
             if (pendingId) openRotation(pendingId);
             else setChoosing(true);

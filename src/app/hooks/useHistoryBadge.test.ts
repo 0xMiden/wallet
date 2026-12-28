@@ -123,4 +123,12 @@ describe('useHistoryBadge', () => {
 
     expect(result.current).toBe(true);
   });
+
+  it('returns false when the only native note is a peer swap payback', () => {
+    mockUseClaimableNotes.mockReturnValue({ data: [{ faucetId: MIDEN_FAUCET, peerSwapPayback: true }] });
+
+    const { result } = renderHook(() => useHistoryBadge());
+
+    expect(result.current).toBe(false);
+  });
 });

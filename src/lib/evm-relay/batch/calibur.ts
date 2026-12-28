@@ -66,8 +66,12 @@ export const CALIBUR_ABI = parseAbi([
   'struct SignedBatchedCall { BatchedCall batchedCall; uint256 nonce; bytes32 keyHash; address executor; uint256 deadline; }',
   'function execute(SignedBatchedCall signedBatchedCall, bytes wrappedSignature) payable',
   'function getSeq(uint256 key) view returns (uint256)',
-  'function eip712Domain() view returns (bytes1 fields, string name, string version, uint256 chainId, address verifyingContract, bytes32 salt, uint256[] extensions)'
+  'function eip712Domain() view returns (bytes1 fields, string name, string version, uint256 chainId, address verifyingContract, bytes32 salt, uint256[] extensions)',
+  'function isValidSignature(bytes32 hash, bytes signature) view returns (bytes4)'
 ]);
+
+/** Magic selector returned by Calibur `isValidSignature(bytes32,bytes)` when valid. */
+export const CALIBUR_ERC1271_MAGIC_VALUE: Hex = '0x1626ba7e';
 
 /** The EIP-712 types of a Calibur batch. */
 export const BATCH_TYPES = {
@@ -133,6 +137,22 @@ export function encodeExecution(envelope: BatchEnvelope, calls: BatchCall[], sig
     abi: CALIBUR_ABI,
     functionName: 'execute',
     args: [buildSignedBatch(envelope, calls), wrapSignature(signature)]
+  });
+}
+
+/**
+ * Root-key ERC-1271 signature format for Uniswap Calibur (`0x000000009b1d0af20d8c6d0a44e162d11f9b8f00`):
+ * Calibur verifies raw 65-byte ECDSA signatures (`r || s || v`) directly in `isValidSignature(bytes32,bytes)`.
+ * Do NOT wrap with `wrapSignature` (which is for `execute` / registered secondary keys).
+ */
+export function encodeIsValidSignature(digest: Hex, rawSignature: Hex): Hex {
+  if (!/^0x[0-9a-fA-F]{130}$/.test(rawSignature)) {
+    throw new TypeError('Calibur root-key ERC-1271 signature must be raw 65-byte ECDSA (r || s || v)');
+  }
+  return encodeFunctionData({
+    abi: CALIBUR_ABI,
+    functionName: 'isValidSignature',
+    args: [digest, rawSignature]
   });
 }
 

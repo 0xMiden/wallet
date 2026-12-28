@@ -9,7 +9,6 @@ import { ACCENT_CLASSES } from 'components/flow/accent';
 import { FlowSpinner } from 'components/flow/FlowSpinner';
 import { easings, springs, useMotion } from 'lib/animation';
 
-import { PENDING_STEP_COLOR } from './constants';
 import type {
   StatusIndicatorProps,
   TransactionHeroIconProps,
@@ -126,8 +125,7 @@ const StatusIndicator: React.FC<StatusIndicatorProps> = ({ state, accent = 'bran
         {state === 'pending' && (
           <motion.span
             key="pending"
-            className="absolute inset-0 rounded-full border-2 bg-transparent"
-            style={{ borderColor: PENDING_STEP_COLOR }}
+            className="absolute inset-0 rounded-full border-2 border-fill-pressed bg-transparent"
             initial={{ opacity: 0, scale: 0.92 }}
             animate={{ opacity: 1, scale: 1 }}
             exit={{ opacity: 0, scale: 0.96 }}
@@ -187,7 +185,7 @@ export const TransactionStepRow: React.FC<TransactionStepRowProps> = ({
           className={classNames(
             'min-w-0 truncate font-heading font-bold leading-none',
             nested ? 'text-sm' : 'text-base',
-            state === 'pending' ? 'text-[#8E8A84] dark:text-[#9B968D]' : 'text-[#161513] dark:text-pure-white'
+            state === 'pending' ? 'text-muted' : 'text-ink'
           )}
         >
           {resolvedLabel}
@@ -196,7 +194,7 @@ export const TransactionStepRow: React.FC<TransactionStepRowProps> = ({
       {meta && (
         <span
           className={classNames(
-            'shrink-0 font-heading font-medium leading-none text-[#8E8A84] dark:text-[#9B968D]',
+            'shrink-0 font-heading font-medium leading-none text-muted',
             nested ? 'text-sm' : 'text-base'
           )}
         >

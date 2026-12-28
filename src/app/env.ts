@@ -1,4 +1,14 @@
-import { FC, useCallback, useLayoutEffect, useRef } from 'react';
+import {
+  createContext,
+  createElement,
+  FC,
+  ReactNode,
+  useCallback,
+  useContext,
+  useLayoutEffect,
+  useMemo,
+  useRef
+} from 'react';
 
 import constate from 'constate';
 import type { Browser, Tabs } from 'webextension-polyfill';
@@ -33,7 +43,16 @@ export enum WindowType {
 
 export type BackHandler = () => void;
 
-export const [AppEnvProvider, useAppEnv] = constate((env: AppEnvironment) => {
+const OptionalAppEnvContext = createContext<{ sidePanel: boolean; confirmWindow: boolean }>({
+  sidePanel: false,
+  confirmWindow: false
+});
+
+export function useOptionalAppEnv() {
+  return useContext(OptionalAppEnvContext);
+}
+
+const [BaseAppEnvProvider, useAppEnv] = constate((env: AppEnvironment) => {
   const fullPage = env.windowType === WindowType.FullPage;
   const popup = env.windowType === WindowType.Popup;
   const sidePanel = env.windowType === WindowType.SidePanel;
@@ -72,6 +91,19 @@ export const [AppEnvProvider, useAppEnv] = constate((env: AppEnvironment) => {
     registerBackHandler
   };
 });
+
+export { useAppEnv };
+
+export const AppEnvProvider: FC<AppEnvironment & { children?: ReactNode }> = ({ children, ...env }) => {
+  const sidePanel = env.windowType === WindowType.SidePanel;
+  const confirmWindow = env.confirmWindow ?? false;
+  const optionalValue = useMemo(() => ({ sidePanel, confirmWindow }), [confirmWindow, sidePanel]);
+  return createElement(
+    OptionalAppEnvContext.Provider,
+    { value: optionalValue },
+    createElement(BaseAppEnvProvider, env, children)
+  );
+};
 
 async function prepareChromeSidebarClose() {
   const panel = typeof chrome === 'undefined' ? undefined : chrome.sidePanel;

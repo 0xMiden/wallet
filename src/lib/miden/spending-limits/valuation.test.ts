@@ -2,6 +2,7 @@ import {
   TEST_MIDEN_USDC_FAUCET as MIDEN_USDC_FAUCET,
   TEST_NATIVE_ETH_FAUCET as MIDEN_AGGLAYER_FAUCET_ID
 } from 'lib/epoch/testing/bridge-config';
+import { ensureBridgePriceAllowlist, readBridgePriceAllowlist } from 'lib/miden/swap/bridge-price-allowlist';
 import {
   TEST_SWAP_TOKENS,
   TEST_TOKEN_IBTC,
@@ -21,21 +22,37 @@ import {
 import { hasNoUsdMarket } from 'lib/prices/feed';
 import { getPriceMicro, prefetchUsdPrices } from 'lib/prices/usd';
 import { initBridgeConfig } from 'lib/remote-config/runtime';
-import { loadTokenPriceAssets, peekTokenPriceAssets } from 'lib/token-list/runtime';
+import {
+  ensureTokenPriceAssets,
+  loadTokenPriceAssets,
+  peekDeclaredBasketFaucetIds,
+  peekTokenPriceAssets
+} from 'lib/token-list/runtime';
 
 import { fetchTokenMetadata } from '../metadata';
 import { SpendingLimitPriceUnavailableError } from './types';
-import { resolveSpendsUsd, usdMicroFromAmount } from './valuation';
-jest.mock('lib/token-list/runtime', () => ({
-  loadTokenPriceAssets: jest.fn(async () => null),
-  peekTokenPriceAssets: jest.fn(
-    () =>
-      new Map([
-        ['mtst1azhcg3xy5lqfzy2xv6km5fw96qqklx5k', 'BTC'],
-        ['mtst1ar3nfx83zanxz5ftttzdakrwcuw5fcz0', 'ETH']
-      ])
-  )
-}));
+import { loadValuationContext, resolveSpendsUsd, usdMicroFromAmount } from './valuation';
+jest.mock('lib/token-list/runtime', () => {
+  const defaultAssets = () =>
+    new Map([
+      ['mtst1azhcg3xy5lqfzy2xv6km5fw96qqklx5k', 'BTC'],
+      ['mtst1ar3nfx83zanxz5ftttzdakrwcuw5fcz0', 'ETH']
+    ]);
+  const peekTokenPriceAssetsMock = jest.fn((_network?: string) => defaultAssets());
+  const peekDeclaredBasketFaucetIdsMock = jest.fn(
+    (_network?: string): Set<string> | null | undefined => new Set<string>()
+  );
+  return {
+    ensureTokenPriceAssets: jest.fn(async () => 'ready'),
+    loadTokenPriceAssets: jest.fn(async () => defaultAssets()),
+    peekDeclaredBasketFaucetIds: peekDeclaredBasketFaucetIdsMock,
+    peekTokenPriceAssets: peekTokenPriceAssetsMock,
+    peekTokenPriceAllowlistSnapshot: jest.fn((network: string) => ({
+      priceAssets: peekTokenPriceAssetsMock(network),
+      declaredBasketIds: peekDeclaredBasketFaucetIdsMock(network)
+    }))
+  };
+});
 let mockNetwork: string | undefined;
 jest.mock('lib/miden-chain/effective-endpoints', () => {
   const actual = jest.requireActual('lib/miden-chain/effective-endpoints');
@@ -50,8 +67,15 @@ jest.mock('lib/miden-chain/native-asset', () => ({
   getSdkSyncedNativeAssetIdSync: jest.fn(() => 'native-fee')
 }));
 
-// The bridged price entries the testnet config names (the manual mock beside the module).
-jest.mock('lib/miden/swap/bridge-price-allowlist');
+// The bridged price entries the testnet config names (wrapped so per-case ensure overrides work while tsc checks real exports).
+jest.mock('lib/miden/swap/bridge-price-allowlist', () => {
+  const mockModule = jest.requireActual('lib/miden/swap/__mocks__/bridge-price-allowlist');
+  return {
+    ...mockModule,
+    readBridgePriceAllowlist: jest.fn((network?: string) => mockModule.readBridgePriceAllowlist(network)),
+    ensureBridgePriceAllowlist: jest.fn((network?: string) => mockModule.ensureBridgePriceAllowlist(network))
+  };
+});
 jest.mock('lib/remote-config/runtime', () => ({ initBridgeConfig: jest.fn(() => Promise.resolve()) }));
 jest.mock('lib/prices/usd', () => ({
   ...jest.requireActual('lib/prices/usd'),
@@ -125,13 +149,22 @@ describe('usdMicroFromAmount', () => {
 });
 
 describe('resolveSpendsUsd', () => {
-  it('waits for this realm to hydrate the bridge config before it identifies or prices a spend', async () => {
+  it('keeps loadValuationContext storage-only without calling ensure allowlist loaders', async () => {
+    const context = await loadValuationContext('tx-1');
+    expect(initBridgeConfig).toHaveBeenCalledTimes(1);
+    expect(loadTokenPriceAssets).toHaveBeenCalledWith(context.network);
+    expect(ensureBridgePriceAllowlist).not.toHaveBeenCalled();
+    expect(ensureTokenPriceAssets).not.toHaveBeenCalled();
+    expect(context).not.toHaveProperty('allowlistReady');
+    expect(context).not.toHaveProperty('allowlistCause');
+  });
+
+  it('waits for this realm to load the bridge allowlist before it identifies or prices a spend', async () => {
     let hydrated: () => void = () => undefined;
-    jest.mocked(initBridgeConfig).mockImplementationOnce(
+    jest.mocked(ensureBridgePriceAllowlist).mockImplementationOnce(
       () =>
         new Promise(resolve => {
-          hydrated = () =>
-            resolve({ network: 'testnet', status: 'ready', config: null, derived: null, lastFetch: null });
+          hydrated = () => resolve('ready');
         })
     );
     mockedMetadata.mockResolvedValue(base('USDC', 6));
@@ -356,32 +389,61 @@ describe('resolveSpendsUsd', () => {
     }
   });
 
-  it.each(['SDK readiness', 'metadata'])(
-    'counts a verified spend whose network changes during the %s await',
+  it('counts a verified spend whose network changes during the metadata await', async () => {
+    const defaultAssets = jest.mocked(peekTokenPriceAssets).getMockImplementation();
+    const assets = new Map([['mtst1listed', 'ETH']]);
+    jest.mocked(peekTokenPriceAssets).mockImplementation(network => (network === 'testnet' ? assets : undefined));
+    mockNetwork = 'testnet';
+    try {
+      mockedMetadata.mockImplementation(async () => {
+        mockNetwork = 'devnet';
+        return base('LISTED', 8);
+      });
+      mockedPrice.mockResolvedValue(4_000_000_000n);
+
+      await expect(resolveSpendsUsd([{ faucetId: 'mtst1listed', amount: 100_000_000n }], 10)).resolves.toBe(
+        4_000_000_000n
+      );
+      expect(ensureTokenPriceAssets).toHaveBeenLastCalledWith('testnet');
+    } finally {
+      mockNetwork = undefined;
+      jest.mocked(peekTokenPriceAssets).mockImplementation(defaultAssets);
+    }
+  });
+
+  it.each(['SDK readiness', 'native id', 'native metadata', 'allowlist readiness'] as const)(
+    'refuses a spend when the effective network changes during %s',
     async stage => {
-      const defaultAssets = jest.mocked(peekTokenPriceAssets).getMockImplementation();
-      const assets = new Map([['mtst1listed', 'ETH']]);
-      jest.mocked(peekTokenPriceAssets).mockImplementation(network => (network === 'testnet' ? assets : undefined));
       mockNetwork = 'testnet';
       try {
         if (stage === 'SDK readiness') {
           mockedSdkReady.mockImplementationOnce(async () => {
             mockNetwork = 'devnet';
           });
+        } else if (stage === 'native id') {
+          jest.mocked(getNativeAssetId).mockImplementationOnce(async () => {
+            mockNetwork = 'devnet';
+            return 'native-fee';
+          });
+        } else if (stage === 'native metadata') {
+          jest.mocked(getNativeAssetMetadata).mockImplementationOnce(async () => {
+            mockNetwork = 'devnet';
+            return { symbol: 'MIDEN', decimals: 6 };
+          });
+        } else {
+          jest.mocked(ensureTokenPriceAssets).mockImplementationOnce(async () => {
+            mockNetwork = 'devnet';
+            return 'ready';
+          });
         }
-        mockedMetadata.mockImplementation(async () => {
-          mockNetwork = 'devnet';
-          return base('LISTED', 8);
-        });
+        mockedMetadata.mockResolvedValue(base('LISTED', 8));
         mockedPrice.mockResolvedValue(4_000_000_000n);
 
-        await expect(resolveSpendsUsd([{ faucetId: 'mtst1listed', amount: 100_000_000n }], 10)).resolves.toBe(
-          4_000_000_000n
+        await expect(resolveSpendsUsd([{ faucetId: 'mtst1listed', amount: 100_000_000n }], 10)).rejects.toBeInstanceOf(
+          SpendingLimitPriceUnavailableError
         );
-        expect(loadTokenPriceAssets).toHaveBeenLastCalledWith('testnet');
       } finally {
         mockNetwork = undefined;
-        jest.mocked(peekTokenPriceAssets).mockImplementation(defaultAssets);
       }
     }
   );
@@ -401,6 +463,107 @@ describe('resolveSpendsUsd', () => {
       )
     ).resolves.toBe(0n);
     expect(mockedPrice).not.toHaveBeenCalled();
+  });
+
+  it('refuses unpriced assets when the token list reports unavailable', async () => {
+    jest.mocked(ensureTokenPriceAssets).mockResolvedValueOnce('unavailable');
+    mockedMetadata.mockResolvedValue(base('MIDEN', 6));
+
+    await expect(resolveSpendsUsd([{ faucetId: 'f1', amount: 1_000_000n }], 10)).rejects.toBeInstanceOf(
+      SpendingLimitPriceUnavailableError
+    );
+    expect(mockedPrice).not.toHaveBeenCalled();
+  });
+
+  it('refuses unpriced assets when the bridge allowlist reports unavailable', async () => {
+    jest.mocked(ensureBridgePriceAllowlist).mockResolvedValueOnce('unavailable');
+    mockedMetadata.mockResolvedValue(base('ETH', 18));
+
+    await expect(resolveSpendsUsd([{ faucetId: 'f1', amount: 1_000_000n }], 10)).rejects.toBeInstanceOf(
+      SpendingLimitPriceUnavailableError
+    );
+  });
+
+  it('refuses a verified basket token spend instead of valuing it at zero', async () => {
+    const defaultAssets = jest.mocked(peekTokenPriceAssets).getMockImplementation();
+    jest
+      .mocked(peekTokenPriceAssets)
+      .mockReturnValue(new Map([['mtst1basket', 'BLUEDW'], ...(defaultAssets?.('testnet') ?? [])]));
+    jest.mocked(peekDeclaredBasketFaucetIds).mockReturnValue(new Set(['mtst1basket']));
+    jest.mocked(hasNoUsdMarket).mockImplementation(symbol => symbol === 'BLUEDW');
+    try {
+      mockedMetadata.mockResolvedValue(base('BLUEDW', 6));
+
+      await expect(resolveSpendsUsd([{ faucetId: 'mtst1basket', amount: 1_000_000n }], 10)).rejects.toBeInstanceOf(
+        SpendingLimitPriceUnavailableError
+      );
+      expect(mockedPrice).not.toHaveBeenCalledWith('BLUEDW', 10);
+    } finally {
+      jest.mocked(peekTokenPriceAssets).mockImplementation(defaultAssets);
+      jest.mocked(peekDeclaredBasketFaucetIds).mockReturnValue(new Set());
+      jest.mocked(hasNoUsdMarket).mockImplementation(() => false);
+    }
+  });
+
+  it('refuses a declared basket token even without a price symbol or when basket snapshot is missing', async () => {
+    jest.mocked(peekDeclaredBasketFaucetIds).mockReturnValueOnce(new Set(['mtst1unpricedbasket']));
+    mockedMetadata.mockResolvedValue(base('bsk', 6));
+    await expect(
+      resolveSpendsUsd([{ faucetId: 'mtst1unpricedbasket', amount: 1_000_000n }], 10)
+    ).rejects.toBeInstanceOf(SpendingLimitPriceUnavailableError);
+
+    jest.mocked(peekDeclaredBasketFaucetIds).mockReturnValueOnce(null);
+    mockedMetadata.mockResolvedValue(base('CUSTOM', 6));
+    await expect(resolveSpendsUsd([{ faucetId: 'mtst1custom', amount: 1_000_000n }], 10)).rejects.toBeInstanceOf(
+      SpendingLimitPriceUnavailableError
+    );
+  });
+
+  it('snapshots declared basket ids before metadata awaits so a mid-valuation clear cannot fail open', async () => {
+    let currentBasketIds: Set<string> | null = new Set(['mtst1basket']);
+    jest.mocked(peekDeclaredBasketFaucetIds).mockImplementation(() => currentBasketIds);
+    try {
+      mockedMetadata.mockImplementationOnce(async () => {
+        currentBasketIds = new Set();
+        return base('BLUEDW', 6);
+      });
+      await expect(resolveSpendsUsd([{ faucetId: 'mtst1basket', amount: 1_000_000n }], 10)).rejects.toBeInstanceOf(
+        SpendingLimitPriceUnavailableError
+      );
+    } finally {
+      jest.mocked(peekDeclaredBasketFaucetIds).mockImplementation(() => new Set<string>());
+    }
+  });
+
+  it('snapshots token priceAssets and bridge allowlist entries before metadata awaits', async () => {
+    const defaultAssets = jest.mocked(peekTokenPriceAssets).getMockImplementation();
+    const defaultReadBridge = jest.mocked(readBridgePriceAllowlist).getMockImplementation();
+    let currentAssets: Map<string, string> | null = new Map([['mtst1listed', 'ETH']]);
+    let currentBridge = defaultReadBridge?.() ?? { status: 'ready' as const, entries: [] };
+    jest.mocked(peekTokenPriceAssets).mockImplementation(() => currentAssets);
+    jest.mocked(readBridgePriceAllowlist).mockImplementation(() => currentBridge);
+    try {
+      mockedPrice.mockResolvedValue(4_000_000_000n);
+      mockedMetadata.mockImplementationOnce(async () => {
+        currentAssets = new Map();
+        currentBridge = { status: 'unavailable', entries: [] };
+        return base('ETH', 8);
+      });
+      await expect(resolveSpendsUsd([{ faucetId: 'mtst1listed', amount: 100_000_000n }], 10)).resolves.toBe(
+        4_000_000_000n
+      );
+    } finally {
+      jest.mocked(peekTokenPriceAssets).mockImplementation(defaultAssets);
+      jest.mocked(readBridgePriceAllowlist).mockImplementation(defaultReadBridge);
+    }
+  });
+
+  it('allows unpriced custom assets on localnet when both allowlist sources report none', async () => {
+    jest.mocked(ensureTokenPriceAssets).mockResolvedValueOnce('none');
+    jest.mocked(ensureBridgePriceAllowlist).mockResolvedValueOnce('none');
+    mockedMetadata.mockResolvedValue(base('LOCAL', 6));
+
+    await expect(resolveSpendsUsd([{ faucetId: 'local-custom', amount: 1_000_000n }], 10)).resolves.toBe(0n);
   });
 });
 

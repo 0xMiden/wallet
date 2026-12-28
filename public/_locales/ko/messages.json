@@ -1274,6 +1274,26 @@
       }
     }
   },
+  "earnDepositYouReceive": {
+    "message": "귀하는",
+    "englishSource": "You receive"
+  },
+  "earnDepositRouteFee": {
+    "message": "경로 수수료",
+    "englishSource": "Route fee"
+  },
+  "earnDepositRouteFeeIncluded": {
+    "message": "수령 금액에 포함되는 항목",
+    "englishSource": "Included in the amount you receive"
+  },
+  "earnDepositQuoteUnavailable": {
+    "message": "이 금액에 대한 예금 견적을 확인할 수 없습니다. 다시 시도하거나 페이지를 새로 고침하십시오.",
+    "englishSource": "A deposit quote is unavailable for this amount. Try again or refresh."
+  },
+  "earnDepositRefresh": {
+    "message": "호가가 변경되었습니다. 새로운 금액을 확인하고 다시 한 번 확인해 주십시오.",
+    "englishSource": "The quote changed. Review the new amount and confirm again."
+  },
   "earnEstimatedTime": {
     "message": "예상 소요 시간",
     "englishSource": "Estimated time"
@@ -1503,6 +1523,10 @@
     "message": "곧 제공될 예정",
     "englishSource": "Coming soon"
   },
+  "badgesStatSoon": {
+    "message": "곧",
+    "englishSource": "Soon"
+  },
   "badgesEarnedFraction": {
     "message": "$earned$/$total$",
     "englishSource": "$earned$/$total$",
@@ -1539,6 +1563,14 @@
         "content": "$1"
       }
     }
+  },
+  "newBadge": {
+    "message": "새 배지",
+    "englishSource": "New badge"
+  },
+  "viewMyBadges": {
+    "message": "내 배지 보기",
+    "englishSource": "View my badges"
   },
   "badgeLockedLabel": {
     "message": "$badge$, 잠김",
@@ -1808,6 +1840,48 @@
   "hideFullError": {
     "message": "전체 오류 숨기기",
     "englishSource": "Hide full error"
+  },
+  "copyErrorDetails": {
+    "message": "오류 세부 정보 복사",
+    "englishSource": "Copy error details"
+  },
+  "copyErrorDetailsFailed": {
+    "message": "복사하지 못했습니다",
+    "englishSource": "Could not copy"
+  },
+  "claimFailedNextAttempt": {
+    "message": "지갑이 $time$ 이후에 다시 시도합니다. 지금 바로 재시도할 수도 있습니다.",
+    "englishSource": "The wallet tries again after $time$. You can also retry now.",
+    "placeholders": {
+      "time": {
+        "content": "$1"
+      }
+    }
+  },
+  "claimFailedNextAttemptSoon": {
+    "message": "지갑이 곧 다시 시도합니다. 지금 바로 재시도할 수도 있습니다.",
+    "englishSource": "The wallet will try again soon. You can also retry now."
+  },
+  "depositClaimFailedTitle": {
+    "message": "브리지 완료, 아직 잔액에 없음",
+    "englishSource": "Bridged, not in your balance yet"
+  },
+  "depositClaimFailedDescription": {
+    "message": "브리지가 완료되어 $symbol$ 자산이 Miden에 있습니다. 지갑에서 잔액에 추가하지 못했습니다. 자금은 안전합니다.",
+    "englishSource": "The bridge completed and your $symbol$ is on Miden. The wallet could not add it to your balance. Your funds are safe.",
+    "placeholders": {
+      "symbol": {
+        "content": "$1"
+      }
+    }
+  },
+  "depositClaimFailedStatus": {
+    "message": "잔액에 추가되지 않음",
+    "englishSource": "Not added to balance"
+  },
+  "depositClaimRetryFailed": {
+    "message": "재시도를 시작하지 못했습니다. 다시 시도해 주세요.",
+    "englishSource": "Could not start the retry. Try again."
   },
   "noteDeliveryPendingTitle": {
     "message": "전달 미확인",
@@ -2080,6 +2154,65 @@
     "message": "Guardian는 여전히 이전 거래를 처리 중입니다. 이번 거래는 자동으로 이어집니다.",
     "englishSource": "Your Guardian is still finishing your previous transaction. This one continues automatically."
   },
+  "aheadClaimingNote": {
+    "message": "note 상당의 $amount$ 청구",
+    "englishSource": "Claiming a note of $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "aheadClaimingNotes": {
+    "message": "$count$ notes 청구: $amount$",
+    "englishSource": "Claiming $count$ notes: $amount$",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      },
+      "amount": {
+        "content": "$2"
+      }
+    }
+  },
+  "aheadSending": {
+    "message": "$amount$ 전송",
+    "englishSource": "Sending $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "aheadSwapping": {
+    "message": "$amount$ 스왑",
+    "englishSource": "Swapping $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "aheadOther": {
+    "message": "다른 거래 완료",
+    "englishSource": "Finishing another transaction"
+  },
+  "aheadClaimStep": {
+    "message": "접수될 클레임을 기다리는 중",
+    "englishSource": "Waiting for an incoming claim"
+  },
+  "aheadStep": {
+    "message": "다른 거래를 기다리는 중",
+    "englishSource": "Waiting for another transaction"
+  },
+  "aheadClaimDescription": {
+    "message": "지갑에서 수신된 청구를 처리 중입니다. 이 거래는 해당 청구가 완료된 후 자동으로 시작됩니다.",
+    "englishSource": "Your wallet is finishing an incoming claim. This transaction starts automatically after it."
+  },
+  "aheadDescription": {
+    "message": "지갑에서 다른 거래가 완료되고 있습니다. 이 거래는 그 거래가 끝난 후 자동으로 시작됩니다.",
+    "englishSource": "Your wallet is finishing another transaction. This one starts automatically after it."
+  },
   "transactionStepDurationSec": {
     "message": "$seconds$ 초",
     "englishSource": "$seconds$ sec",
@@ -2216,6 +2349,36 @@
   "youReceived": {
     "message": "귀하께서는",
     "englishSource": "You received"
+  },
+  "youSent": {
+    "message": "보냈습니다",
+    "englishSource": "You sent"
+  },
+  "youBridged": {
+    "message": "브리지했습니다",
+    "englishSource": "You bridged"
+  },
+  "bridgedToNetwork": {
+    "message": "$network$로",
+    "englishSource": "to $network$",
+    "placeholders": {
+      "network": {
+        "content": "$1"
+      }
+    }
+  },
+  "bridgeTrackedInActivity": {
+    "message": "자금이 Miden을 떠났습니다. $network$에 도착할 때까지 활동에서 추적됩니다.",
+    "englishSource": "Your funds have left Miden. Activity tracks them until they arrive on $network$.",
+    "placeholders": {
+      "network": {
+        "content": "$1"
+      }
+    }
+  },
+  "bridgeTrackedInActivityNoNetwork": {
+    "message": "자금이 Miden을 떠났습니다. 도착할 때까지 활동에서 추적됩니다.",
+    "englishSource": "Your funds have left Miden. Activity tracks them until they arrive."
   },
   "privateKey": {
     "message": "개인 키",
@@ -2814,6 +2977,15 @@
     "message": "금액 입력",
     "englishSource": "Enter amount"
   },
+  "sendAmountAvailable": {
+    "message": "$amount$ 사용 가능",
+    "englishSource": "$amount$ available",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
   "calculatingQuote": {
     "message": "계산 중",
     "englishSource": "Calculating"
@@ -3078,8 +3250,8 @@
     "englishSource": "This pair can no longer be swapped. Go back and choose another token."
   },
   "swapBelowMinimum": {
-    "message": "스왑할 자산의 가치가 최소 $1 이상이어야 합니다.",
-    "englishSource": "Offer at least $1 worth of assets to swap."
+    "message": "최소 $1 이상 스왑하세요",
+    "englishSource": "Swap at least $1"
   },
   "swapMinimumPriceUnavailable": {
     "message": "USD 가격은 확인할 수 없습니다. 잠시 후 다시 시도해 주십시오.",
@@ -3172,6 +3344,19 @@
   "recent": {
     "message": "최근",
     "englishSource": "Recent"
+  },
+  "recentRecipientSendCountOne": {
+    "message": "이전 전송 1회",
+    "englishSource": "1 previous send"
+  },
+  "recentRecipientSendCountPlural": {
+    "message": "이전 전송 $sends$회",
+    "englishSource": "$sends$ previous sends",
+    "placeholders": {
+      "sends": {
+        "content": "$1"
+      }
+    }
   },
   "contactWithTheSameAddressAlreadyExists": {
     "message": "동일한 주소의 연락처가 이미 존재합니다.",
@@ -3450,8 +3635,8 @@
     "englishSource": "to"
   },
   "breadWalletDescription": {
-    "message": "Bread Wallet은 디지털 자금을 사생활을 보호하면서 간편하고 안전하게 관리할 수 있는 방법입니다.",
-    "englishSource": "Bread Wallet is a simple and secure way to manage your digital money privately."
+    "message": "Miden의 Bread Wallet은 디지털 자금을 사생활을 보호하면서 간편하고 안전하게 관리할 수 있는 방법입니다.",
+    "englishSource": "Bread Wallet by Miden is a simple and secure way to manage your digital money privately."
   },
   "recoverYourAccount": {
     "message": "계정 복구하기",
@@ -5135,6 +5320,10 @@
     "message": "Network Fee",
     "englishSource": "Network Fee"
   },
+  "sendFee": {
+    "message": "수수료",
+    "englishSource": "Fee"
+  },
   "networkFeeMax": {
     "message": "최대 네트워크 수수료",
     "englishSource": "Max network fee"
@@ -5172,8 +5361,8 @@
     "englishSource": "The wallet could not read the network fee, so it did not sign this transaction. Nothing was sent. Try again in a moment."
   },
   "amountMustBeLessThanBalance": {
-    "message": "금액은 잔액보다 적어야 합니다.",
-    "englishSource": "Amount must be less than balance"
+    "message": "잔액을 초과했습니다",
+    "englishSource": "More than your balance"
   },
   "autoConsumeSettings": {
     "message": "USDCX 이체 자동 수락",
@@ -5379,6 +5568,18 @@
   "swipeToSwap": {
     "message": "밀어서 스왑",
     "englishSource": "Swipe to swap"
+  },
+  "swipeToSend": {
+    "message": "밀어서 보내기",
+    "englishSource": "Swipe to send"
+  },
+  "swipeToSendPublicly": {
+    "message": "밀어서 공개로 보내기",
+    "englishSource": "Swipe to send publicly"
+  },
+  "showFullAddress": {
+    "message": "전체 주소 보기",
+    "englishSource": "Show full address"
   },
   "swapOrderCreatedHeadline": {
     "message": "스왑 주문이 생성되었습니다",
@@ -6146,12 +6347,12 @@
     "englishSource": "Tomorrow"
   },
   "inAWeek": {
-    "message": "일주일 뒤",
-    "englishSource": "In a week"
+    "message": "7일 후",
+    "englishSource": "In 7 days"
   },
   "in2Weeks": {
-    "message": "2주 후",
-    "englishSource": "In 2 weeks"
+    "message": "14일 후",
+    "englishSource": "In 14 days"
   },
   "never": {
     "message": "절대",
@@ -6933,6 +7134,30 @@
   "swapRetryPayback": {
     "message": "지급 재시도",
     "englishSource": "Retry payout"
+  },
+  "swapPaybackUnverifiedRetrying": {
+    "message": "이 주문은 체결되었으나, 지갑은 아직 지급금을 수령하지 못했습니다. 네트워크상에서 지급 내역을 확인할 수 없습니다. 지갑은 자동으로 다시 시도합니다.",
+    "englishSource": "This order is filled, but the wallet has not received the payout yet. It cannot verify the payout on the network. The wallet tries again automatically."
+  },
+  "swapPaybackUnverifiedStopped": {
+    "message": "이 주문은 체결되었으나, 지갑이 지급금을 수령할 수 없었습니다. 네트워크상에서 지급금을 확인할 수 없었으며, 자동 재시도가 중단되었습니다. 다시 시도해 보십시오.",
+    "englishSource": "This order is filled, but the wallet could not receive the payout. It could not verify the payout on the network, and the automatic retries stopped. Retry to try again."
+  },
+  "swapPaybackRestoreSearching": {
+    "message": "이 비공개 주문은 백업에서 복원되었습니다. 지갑은 네트워크에서 해당 지급 내역을 검색한 후 자동으로 다시 시도합니다. 검색된 지급 내역은 수락해야 할 이체로 표시됩니다.",
+    "englishSource": "This private order was restored from your backup. The wallet looks for its payouts on the network and tries again automatically. A payout it finds shows as a transfer to accept."
+  },
+  "swapPaybackSearchSearching": {
+    "message": "이 주문은 체결되었으나, 지갑은 아직 대금을 수령하지 못했습니다. 지갑은 네트워크로부터 대금을 수령하면 자동으로 다시 시도합니다.",
+    "englishSource": "This order is filled, but the wallet has not received the payout yet. The wallet gets the payout from the network and tries again automatically."
+  },
+  "swapPaybackSearchStopped": {
+    "message": "이 주문은 체결되었으나, 지갑이 네트워크로부터 지급금을 수령하지 못했고, 자동 재시도가 중단되었습니다. 다시 시도해 보십시오.",
+    "englishSource": "This order is filled, but the wallet could not get the payout from the network, and the automatic retries stopped. Retry to try again."
+  },
+  "swapPaybackRestoreStopped": {
+    "message": "이 비공개 주문은 백업에서 복원되었습니다. 지갑이 네트워크에서 모든 지급 내역을 찾지 못하여 자동 검색이 중단되었습니다. 다시 검색해 보십시오.",
+    "englishSource": "This private order was restored from your backup. The wallet did not find all of its payouts on the network, and the automatic searches stopped. Retry to search again."
   },
   "swapReturnedAt": {
     "message": "반환됨 · $time$",
@@ -9002,9 +9227,13 @@
     "message": "토큰, 금액, 수신자 주소가 Miden에서 공개됩니다.",
     "englishSource": "The token, amount, and recipient address will be visible on Miden."
   },
+  "privateTransferHelp": {
+    "message": "토큰, 금액, 수신자가 공개되지 않습니다.",
+    "englishSource": "Token, amount and recipient stay hidden."
+  },
   "publicTransferHelp": {
-    "message": "누구나 이 전송의 토큰, 금액, 수신자 주소를 Miden에서 볼 수 있습니다.",
-    "englishSource": "Anyone can see this transfer's token, amount, and recipient address on Miden."
+    "message": "누구나 토큰, 금액, 수신자를 볼 수 있습니다.",
+    "englishSource": "Anyone can see the token, amount and recipient."
   },
   "senderAddressPublicNote": {
     "message": "발신자 주소는 두 모드 모두에서 공개됩니다.",
@@ -9037,6 +9266,14 @@
   "bridgeInTitle": {
     "message": "브리지 인",
     "englishSource": "Bridge in"
+  },
+  "bridgeInBannerTitle": {
+    "message": "암호화폐를 Miden으로 가져오기",
+    "englishSource": "Bring your crypto to Miden"
+  },
+  "bridgeInBannerBody": {
+    "message": "Ethereum, Bitcoin 등 다양한 네트워크에서.",
+    "englishSource": "From Ethereum, Bitcoin and more."
   },
   "bridgeDepositTokensUnavailable": {
     "message": "브리지의 토큰 목록을 불러올 수 없어 일부 토큰이 누락되었을 수 있습니다. 나중에 다시 시도해 주세요.",
@@ -10058,6 +10295,15 @@
   "nearIntentsNoLiquidity": {
     "message": "이 금액에 대한 유동성이 부족합니다. 다른 금액을 시도해 보세요.",
     "englishSource": "Not enough liquidity for this amount. Try a different amount."
+  },
+  "balanceAvailable": {
+    "message": "$amount$ 사용 가능",
+    "englishSource": "$amount$ available",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
   },
   "availableAmount": {
     "message": "사용 가능: $amount$ $symbol$",
@@ -13570,6 +13816,22 @@
     "message": "개인정보를 보호하는 마진 및 주문 체결 알림",
     "englishSource": "Privacy-preserving margin and order execution alerts"
   },
+  "perpsUrgentNotificationChannelName": {
+    "message": "긴급 포지션 알림",
+    "englishSource": "Urgent Position Alerts"
+  },
+  "perpsUrgentNotificationChannelDescription": {
+    "message": "마진 상태 및 청산 임박에 대한 긴급 알림",
+    "englishSource": "Urgent margin health and liquidation proximity alerts"
+  },
+  "priceNotificationChannelName": {
+    "message": "가격 알림",
+    "englishSource": "Price Alerts"
+  },
+  "priceNotificationChannelDescription": {
+    "message": "토큰 가격 임계값 및 변동 알림",
+    "englishSource": "Token price threshold and movement alerts"
+  },
   "perpsUnavailableNoEvmKey": {
     "message": "이 계정에는 EVM 키가 없어 Perps를 사용할 수 없습니다.",
     "englishSource": "Perps are unavailable for this account because it has no EVM key."
@@ -15105,6 +15367,21 @@
       },
       "total": {
         "content": "$2"
+      }
+    }
+  },
+  "redPacketsProgressWithReclaimed": {
+    "message": "$claimed$의 $total$이 청구되었으며, $reclaimed$이 회수되었습니다.",
+    "englishSource": "$claimed$ of $total$ claimed, $reclaimed$ reclaimed",
+    "placeholders": {
+      "claimed": {
+        "content": "$1"
+      },
+      "total": {
+        "content": "$2"
+      },
+      "reclaimed": {
+        "content": "$3"
       }
     }
   },
@@ -17706,5 +17983,762 @@
   "marketDepositEstimatedCreditLabel": {
     "message": "Hyperliquid 반영 금액",
     "englishSource": "Credited to Hyperliquid"
+  },
+  "dappGuardianAuthRequest": {
+    "message": "이 앱은 귀하의 계정이 Guardian 요청을 인증하기를 원합니다",
+    "englishSource": "This app wants your account to authenticate a Guardian request"
+  },
+  "dappMultisigProposalApprovalRequest": {
+    "message": "이 앱은 귀하의 계정이 다중 서명(multisig) 제안에 공동 서명하기를 원합니다.",
+    "englishSource": "This app wants your account to cosign a multisig proposal"
+  },
+  "confirmGuardianAuth": {
+    "message": "Guardian 요청 확인",
+    "englishSource": "Confirm Guardian request"
+  },
+  "confirmMultisigProposal": {
+    "message": "다중 서명(multisig) 제안 승인",
+    "englishSource": "Approve multisig proposal"
+  },
+  "guardianAuthSessionGrantTitle": {
+    "message": "Guardian 세션 위임",
+    "englishSource": "Delegate Guardian session"
+  },
+  "guardianAuthRevokeAllTitle": {
+    "message": "모든 Guardian 세션을 취소하십시오",
+    "englishSource": "Revoke all Guardian sessions"
+  },
+  "guardianAuthLookupTitle": {
+    "message": "Guardian 계정 찾아보기",
+    "englishSource": "Look up Guardian account"
+  },
+  "guardianAuthAccountRequestTitle": {
+    "message": "Guardian 요청 승인",
+    "englishSource": "Authorize Guardian request"
+  },
+  "guardianAuthSessionGrantDescription": {
+    "message": "이렇게 하면 $guardian$에 임시 세션 키가 생성되며, 이 키는 만료될 때까지 이 서명자가 공동 서명한 모든 계정에 대해 작동할 수 있습니다.",
+    "englishSource": "This creates a temporary session key on $guardian$ that can act for every account cosigned by this signer until it expires.",
+    "placeholders": {
+      "guardian": {
+        "content": "$1"
+      }
+    }
+  },
+  "guardianAuthSessionGrantDescriptionNoEndpoint": {
+    "message": "이렇게 하면 만료될 때까지 이 서명자가 공동 서명한 모든 계정에 대해 작동할 수 있는 임시 세션 키가 생성됩니다.",
+    "englishSource": "This creates a temporary session key that can act for every account cosigned by this signer until it expires."
+  },
+  "guardianAuthRevokeAllDescription": {
+    "message": "이 작업은 $guardian$에서 귀하의 서명 키와 연결된 모든 활성 Guardian 세션을 취소합니다.",
+    "englishSource": "This revokes every active Guardian session associated with your signing key on $guardian$.",
+    "placeholders": {
+      "guardian": {
+        "content": "$1"
+      }
+    }
+  },
+  "guardianAuthRevokeAllDescriptionNoEndpoint": {
+    "message": "이 작업은 귀하의 서명 키와 연결된 모든 활성 Guardian 세션을 취소합니다.",
+    "englishSource": "This revokes every active Guardian session associated with your signing key."
+  },
+  "guardianAuthLookupDescription": {
+    "message": "이는 $guardian$에서 귀하의 키 약정에 대한 조회 쿼리를 인증합니다.",
+    "englishSource": "This authenticates a lookup query for your key commitment on $guardian$.",
+    "placeholders": {
+      "guardian": {
+        "content": "$1"
+      }
+    }
+  },
+  "guardianAuthLookupDescriptionNoEndpoint": {
+    "message": "이는 귀하의 키 약정에 대한 조회 쿼리를 인증합니다.",
+    "englishSource": "This authenticates a lookup query for your key commitment."
+  },
+  "guardianAuthAccountRequestDescription": {
+    "message": "이는 $guardian$에 있는 다중 서명 계정 $account$에 대한 요청을 인증합니다.",
+    "englishSource": "This authenticates a request for multisig account $account$ on $guardian$.",
+    "placeholders": {
+      "account": {
+        "content": "$1"
+      },
+      "guardian": {
+        "content": "$2"
+      }
+    }
+  },
+  "guardianAuthAccountRequestDescriptionNoEndpoint": {
+    "message": "이는 다중 서명 계정 $account$에 대한 요청을 인증합니다.",
+    "englishSource": "This authenticates a request for multisig account $account$.",
+    "placeholders": {
+      "account": {
+        "content": "$1"
+      }
+    }
+  },
+  "signerCommitmentLabel": {
+    "message": "서명자의 약속",
+    "englishSource": "Signer commitment"
+  },
+  "sessionKeyLabel": {
+    "message": "세션 키",
+    "englishSource": "Session key"
+  },
+  "validFromLabel": {
+    "message": "유효 기간:",
+    "englishSource": "Valid from"
+  },
+  "expiresLabel": {
+    "message": "만료",
+    "englishSource": "Expires"
+  },
+  "scopeLabel": {
+    "message": "적용 범위",
+    "englishSource": "Scope"
+  },
+  "guardianKeyLabel": {
+    "message": "Guardian 키",
+    "englishSource": "Guardian key"
+  },
+  "actionLabel": {
+    "message": "조치",
+    "englishSource": "Action"
+  },
+  "targetAccountLabel": {
+    "message": "대상 계좌",
+    "englishSource": "Target account"
+  },
+  "timestampLabel": {
+    "message": "타임스탬프",
+    "englishSource": "Timestamp"
+  },
+  "payloadLabel": {
+    "message": "페이로드",
+    "englishSource": "Payload"
+  },
+  "digestLabel": {
+    "message": "요약",
+    "englishSource": "Digest"
+  },
+  "formatLabel": {
+    "message": "서식",
+    "englishSource": "Format"
+  },
+  "guardianAuthLegacyFormat": {
+    "message": "계정 타임스탬프",
+    "englishSource": "Account timestamp"
+  },
+  "guardianAuthRevokeAllAction": {
+    "message": "모든 세션을 취소하십시오",
+    "englishSource": "Revoke all sessions"
+  },
+  "guardianAuthLookupAction": {
+    "message": "계좌 조회",
+    "englishSource": "Account lookup"
+  },
+  "guardianAuthDefaultAction": {
+    "message": "계정 요청",
+    "englishSource": "Account request"
+  },
+  "multisigProposalTitle": {
+    "message": "다중 서명(멀티시그) 제안에 공동 서명하기",
+    "englishSource": "Cosign multisig proposal"
+  },
+  "multisigProposalDescription": {
+    "message": "귀하는 다중 서명 계정 $account$에 대한 거래 제안서에 공동 서명하고 있습니다.",
+    "englishSource": "You are cosigning a transaction proposal for multisig account $account$.",
+    "placeholders": {
+      "account": {
+        "content": "$1"
+      }
+    }
+  },
+  "multisigAccountLabel": {
+    "message": "다중 서명(Multisig) 계정",
+    "englishSource": "Multisig account"
+  },
+  "proposalCommitmentLabel": {
+    "message": "제안서 이행 약속",
+    "englishSource": "Proposal commitment"
+  },
+  "peerSwapPaybackHoldNotice": {
+    "message": "$time$ 이후 이 프로필에서 수령 가능",
+    "englishSource": "Claimable in this profile after $time$",
+    "placeholders": {
+      "time": {
+        "content": "$1"
+      }
+    }
+  },
+  "peerSwapPaybackHoldDescription": {
+    "message": "이 스왑 지급금은 주문을 생성한 기기 또는 프로필이 먼저 수령할 수 있도록 대기 중입니다.",
+    "englishSource": "This swap payout is waiting so the device or profile that placed the order can claim it first."
+  },
+  "peerSwapPaybackHoldHint": {
+    "message": "이 스왑 지급금은 주문을 생성한 기기 또는 프로필이 먼저 수령할 수 있도록 대기 중입니다. $time$ 이후 이 프로필에서 수령할 수 있습니다.",
+    "englishSource": "This swap payout is waiting so the device or profile that placed the order can claim it first. Claimable in this profile after $time$.",
+    "placeholders": {
+      "time": {
+        "content": "$1"
+      }
+    }
+  },
+  "storageRecoveryTitle": {
+    "message": "지갑 저장소를 사용할 수 없음",
+    "englishSource": "Wallet storage unavailable"
+  },
+  "storageRecoveryDescription": {
+    "message": "Bread 에서 이 기기의 지갑 데이터를 읽을 수 없습니다. 복구가 확인될 때까지 잔액 및 지갑 작업이 일시 중지됩니다.",
+    "englishSource": "Bread could not read your wallet data on this device. Balances and wallet actions are paused until recovery is verified."
+  },
+  "storageRecoveryRebuild": {
+    "message": "복구 데이터에서 다시 빌드",
+    "englishSource": "Rebuild from recovery data"
+  },
+  "storageRecoveryWorking": {
+    "message": "보존된 지갑 데이터를 확인하는 중…",
+    "englishSource": "Checking retained wallet data…"
+  },
+  "storageRecoveryVerified": {
+    "message": "지갑 저장소 복구됨",
+    "englishSource": "Wallet storage recovered"
+  },
+  "storageRecoveryFailed": {
+    "message": "지갑 저장소를 확인할 수 없습니다. 필요한 경우 디스크 공간을 확보한 후 다시 시도하세요. 지갑 작업은 계속 일시 중지됩니다.",
+    "englishSource": "Could not verify wallet storage. Free up disk space if needed, then try again. Wallet actions remain paused."
+  },
+  "storageRecoveryUnlockOptions": {
+    "message": "잠금 해제 옵션으로 돌아가기",
+    "englishSource": "Return to unlock options"
+  },
+  "storageRecoveryProgress": {
+    "message": "계정 $expectedAccounts$개 중 $verifiedAccounts$개 및 노트 $expectedNotes$개 중 $verifiedNotes$개 확인됨.",
+    "englishSource": "Verified $verifiedAccounts$ of $expectedAccounts$ accounts and $verifiedNotes$ of $expectedNotes$ notes.",
+    "placeholders": {
+      "verifiedaccounts": {
+        "content": "$1"
+      },
+      "expectedaccounts": {
+        "content": "$2"
+      },
+      "verifiednotes": {
+        "content": "$3"
+      },
+      "expectednotes": {
+        "content": "$4"
+      }
+    }
+  },
+  "burnerShieldSettings": {
+    "message": "Burner Shield 설정",
+    "englishSource": "Burner Shields"
+  },
+  "dismiss": {
+    "message": "닫기",
+    "englishSource": "Dismiss"
+  },
+  "reject": {
+    "message": "거부",
+    "englishSource": "Reject"
+  },
+  "shieldAllBurnersTitle": {
+    "message": "버너 ID 목록",
+    "englishSource": "Burner identities"
+  },
+  "shieldBurnAndRetire": {
+    "message": "회수 및 폐기",
+    "englishSource": "Burn & Retire"
+  },
+  "shieldBurnSweepButton": {
+    "message": "전액 회수",
+    "englishSource": "Burn & Sweep"
+  },
+  "shieldBurnSweepSubtitle": {
+    "message": "$site$ ($address$) 자산을 비공개 Miden으로 회수합니다",
+    "englishSource": "Sweep $site$ ($address$) back to private Miden",
+    "placeholders": {
+      "site": {
+        "content": "$1"
+      },
+      "address": {
+        "content": "$2"
+      }
+    }
+  },
+  "shieldBurnSweepTitle": {
+    "message": "Miden으로 회수 및 폐기",
+    "englishSource": "Burn & Sweep to Miden"
+  },
+  "shieldBurnerActive": {
+    "message": "활성",
+    "englishSource": "Active"
+  },
+  "shieldBurnerAddressLabel": {
+    "message": "EVM 주소",
+    "englishSource": "EVM Address"
+  },
+  "shieldBurnerEpochLabel": {
+    "message": "신원 슬롯",
+    "englishSource": "Identity slot"
+  },
+  "shieldBurnerRetired": {
+    "message": "폐기됨",
+    "englishSource": "Retired"
+  },
+  "shieldChainSelectAria": {
+    "message": "EVM 체인 선택",
+    "englishSource": "Select EVM chain"
+  },
+  "shieldClampAmountRequired": {
+    "message": "승인을 확정하려면 양수인 정확한 금액을 입력하십시오.",
+    "englishSource": "Enter a positive exact amount to clamp approval."
+  },
+  "shieldClampDecimalsUnavailable": {
+    "message": "토큰 소수점 정보를 불러올 수 없어 한도 제한을 사용할 수 없습니다.",
+    "englishSource": "Token decimals unavailable; clamp disabled for this approval."
+  },
+  "shieldClampInputPlaceholder": {
+    "message": "정확한 한도",
+    "englishSource": "Exact limit"
+  },
+  "shieldClampToExact": {
+    "message": "정확한 수량으로 제한",
+    "englishSource": "Clamp to exact"
+  },
+  "shieldClampedBadge": {
+    "message": "제한됨",
+    "englishSource": "Clamped"
+  },
+  "shieldConfirmExpired": {
+    "message": "이 Burner Shield 확인 요청이 만료되었거나 이미 처리되었습니다.",
+    "englishSource": "This Burner Shield confirmation expired or was already resolved."
+  },
+  "shieldConfirmKindMessage": {
+    "message": "메시지 서명",
+    "englishSource": "Sign message"
+  },
+  "shieldConfirmKindTx": {
+    "message": "트랜잭션",
+    "englishSource": "Transaction"
+  },
+  "shieldConfirmKindTypedData": {
+    "message": "구조화 데이터 서명",
+    "englishSource": "Sign typed data"
+  },
+  "shieldConnectAction": {
+    "message": "Burner Shield",
+    "englishSource": "Burner Shield"
+  },
+  "shieldConnectZeroFeeCta": {
+    "message": "$0 · Shield 연결",
+    "englishSource": "$0 · Connect Shield"
+  },
+  "shieldDirtyApprovalsDescription": {
+    "message": "이 버너에 이전 세션의 활성 토큰 승인 $count$건이 남아 있습니다. 새 버너로 교체하거나 먼저 철회하세요.",
+    "englishSource": "This burner has $count$ active token approvals from past sessions. Rotate to a fresh burner or revoke existing approvals first.",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "shieldDirtyApprovalsTitle": {
+    "message": "활성 토큰 승인 감지됨",
+    "englishSource": "Active approvals detected"
+  },
+  "shieldDisconnectAction": {
+    "message": "Shield 종료",
+    "englishSource": "Exit Shield"
+  },
+  "shieldExploreZonePublic": {
+    "message": "공개 EVM",
+    "englishSource": "Public EVM"
+  },
+  "shieldFeeGuarantee": {
+    "message": "예상 수수료 $fee$ (최대 $cap$)",
+    "englishSource": "Est. fee $fee$ (max $cap$ cap)",
+    "placeholders": {
+      "fee": {
+        "content": "$1"
+      },
+      "cap": {
+        "content": "$2"
+      }
+    }
+  },
+  "shieldFeeZeroOnRevert": {
+    "message": "트랜잭션 실패 시 수수료 없음",
+    "englishSource": "Zero fee charged if transaction reverts"
+  },
+  "shieldFundAmountLabel": {
+    "message": "충전할 금액",
+    "englishSource": "Amount to fund"
+  },
+  "shieldFundAmountPlaceholder": {
+    "message": "0.00",
+    "englishSource": "0.00"
+  },
+  "shieldFundAvailableUncapped": {
+    "message": "사용 가능: $amount$ USDC",
+    "englishSource": "Available: $amount$ USDC",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "shieldFundButton": {
+    "message": "충전",
+    "englishSource": "Fund"
+  },
+  "shieldFundFailed": {
+    "message": "충전에 실패했습니다",
+    "englishSource": "Funding failed"
+  },
+  "shieldFundFeeUnavailable": {
+    "message": "실시간 네트워크 수수료 추정을 불러오지 못했습니다.",
+    "englishSource": "Could not load live network fee estimate."
+  },
+  "shieldFundFirstButton": {
+    "message": "먼저 충전",
+    "englishSource": "Fund First"
+  },
+  "shieldFundGaslessNote": {
+    "message": "가스리스 릴레이 활성화됨: 네이티브 ETH 없이 버너 USDC로 EVM 수수료를 지불합니다.",
+    "englishSource": "Gasless relay enabled: EVM transaction fees are paid from burner USDC without needing native ETH gas."
+  },
+  "shieldFundInsufficientBalance": {
+    "message": "이 금액을 충전할 사용 가능한 Miden 잔액이 부족합니다.",
+    "englishSource": "Insufficient available Miden balance for this funding amount."
+  },
+  "shieldFundNoMidenUsdc": {
+    "message": "이 계정에서 사용 가능한 Miden USDCx 잔액을 찾을 수 없습니다.",
+    "englishSource": "No available Miden USDCx balance found for this account."
+  },
+  "shieldFundRouteUnavailable": {
+    "message": "대상 체인으로 연결된 활성 충전 경로가 없습니다.",
+    "englishSource": "No active funding route available for this destination chain."
+  },
+  "shieldFundSubmit": {
+    "message": "버너 충전하기",
+    "englishSource": "Fund Burner"
+  },
+  "shieldFundSubmitted": {
+    "message": "Miden Transit으로 충전 요청을 전송했습니다",
+    "englishSource": "Funding submitted to Miden Transit"
+  },
+  "shieldFundSubmitting": {
+    "message": "브릿징 중...",
+    "englishSource": "Bridging..."
+  },
+  "shieldFundSubtitle": {
+    "message": "비공개 Miden 자금을 $chain$ ($address$)로 전송",
+    "englishSource": "Send private Miden funds to $chain$ ($address$)",
+    "placeholders": {
+      "chain": {
+        "content": "$1"
+      },
+      "address": {
+        "content": "$2"
+      }
+    }
+  },
+  "shieldFundTitle": {
+    "message": "Burner Shield 충전",
+    "englishSource": "Fund Burner Shield"
+  },
+  "shieldIdleAlertText": {
+    "message": "$site$에 $amount$ USDC가 24시간 이상 미사용 상태입니다",
+    "englishSource": "$amount$ USDC idle on $site$ (24h+)",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      },
+      "site": {
+        "content": "$2"
+      }
+    }
+  },
+  "shieldInventoryChain": {
+    "message": "체인",
+    "englishSource": "Chain"
+  },
+  "shieldLimitedSimulationWarning": {
+    "message": "제한된 시뮬레이션: 이 호출의 전체 상태 변경 내역을 확인할 수 없습니다.",
+    "englishSource": "Limited simulation: full state diff unavailable for this call."
+  },
+  "shieldMessagePreviewLabel": {
+    "message": "서명할 메시지",
+    "englishSource": "Message to sign"
+  },
+  "shieldModeGroupLabel": {
+    "message": "버너 ID 모드",
+    "englishSource": "Burner identity mode"
+  },
+  "shieldModeOneShot": {
+    "message": "일회성",
+    "englishSource": "One-Shot"
+  },
+  "shieldModeSticky": {
+    "message": "고정",
+    "englishSource": "Sticky"
+  },
+  "shieldNftAllApprovalDesc": {
+    "message": "$spender$에게 $token$ 컬렉션의 모든 NFT를 전송할 권한을 부여합니다.",
+    "englishSource": "Grants $spender$ permission to transfer all NFTs in collection $token$.",
+    "placeholders": {
+      "spender": {
+        "content": "$1"
+      },
+      "token": {
+        "content": "$2"
+      }
+    }
+  },
+  "shieldNftAllApprovalTitle": {
+    "message": "주의: 컬렉션 전체 NFT 승인",
+    "englishSource": "Collection-wide NFT approval warning"
+  },
+  "shieldNoBurnersDescription": {
+    "message": "일회용 Burner Shield로 사이트별 활동을 격리해 어떤 EVM dApp에도 연결하세요.",
+    "englishSource": "Connect to any EVM dApp with a disposable Burner Shield to isolate activity per site."
+  },
+  "shieldNoBurnersTitle": {
+    "message": "Burner Shield가 아직 없습니다",
+    "englishSource": "No Burner Shields yet"
+  },
+  "shieldPermit2ApprovalDesc": {
+    "message": "Permit2는 $spender$가 오프체인 서명이나 허용을 통해 $token$을 사용하도록 승인합니다.",
+    "englishSource": "Permit2 authorizes $spender$ to spend $token$ via off-chain allowance or signature.",
+    "placeholders": {
+      "spender": {
+        "content": "$1"
+      },
+      "token": {
+        "content": "$2"
+      }
+    }
+  },
+  "shieldPermit2ApprovalTitle": {
+    "message": "주의: Permit2 승인",
+    "englishSource": "Permit2 approval warning"
+  },
+  "shieldPrivateTabHint": {
+    "message": "보호됨 · $0 즉시 EVM 버너",
+    "englishSource": "Shielded · $0 instant EVM burner"
+  },
+  "shieldRecoveryBatchHint": {
+    "message": "$chain$에서 $sites$ × $epochs$ 슬롯 스캔",
+    "englishSource": "Scan $sites$ x $epochs$ slots on $chain$",
+    "placeholders": {
+      "sites": {
+        "content": "$1"
+      },
+      "epochs": {
+        "content": "$2"
+      },
+      "chain": {
+        "content": "$3"
+      }
+    }
+  },
+  "shieldRecoveryDescription": {
+    "message": "복구 문구에서 결정론적으로 파생된 사이트별 EVM 버너 슬롯을 스캔합니다.",
+    "englishSource": "Deterministically scan derived per-site EVM burner slots from your recovery phrase."
+  },
+  "shieldRecoveryScanButton": {
+    "message": "복구 스캔",
+    "englishSource": "Scan Recovery"
+  },
+  "shieldRecoveryScanFailed": {
+    "message": "파생 슬롯을 스캔하지 못했습니다. RPC 연결을 확인하고 다시 시도하세요.",
+    "englishSource": "Could not scan derived slots. Check RPC connection and retry."
+  },
+  "shieldRecoveryScanMore": {
+    "message": "다음 $count$개 스캔",
+    "englishSource": "Scan Next $count$",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "shieldRecoveryScannedSummary": {
+    "message": "$scanned$개 슬롯 스캔 완료, $found$개 잔액 보유/활성 슬롯 발견",
+    "englishSource": "Scanned $scanned$ slots, found $found$ funded/active",
+    "placeholders": {
+      "scanned": {
+        "content": "$1"
+      },
+      "found": {
+        "content": "$2"
+      }
+    }
+  },
+  "shieldRecoveryScanning": {
+    "message": "스캔 중...",
+    "englishSource": "Scanning..."
+  },
+  "shieldRecoveryTitle": {
+    "message": "Burner Shield 복구",
+    "englishSource": "Recover Burner Shields"
+  },
+  "shieldRetiredButton": {
+    "message": "Burner Shields",
+    "englishSource": "Burner Shields"
+  },
+  "shieldRetryScan": {
+    "message": "스캔 재시도",
+    "englishSource": "Retry scan"
+  },
+  "shieldRevokeAndFund": {
+    "message": "철회 후 충전",
+    "englishSource": "Revoke & Fund"
+  },
+  "shieldRotateButton": {
+    "message": "교체",
+    "englishSource": "Rotate"
+  },
+  "shieldRotateToCleanBurner": {
+    "message": "새 버너로 교체",
+    "englishSource": "Rotate to clean burner"
+  },
+  "shieldScanningInventory": {
+    "message": "버너 잔액 스캔 중...",
+    "englishSource": "Scanning burner balances..."
+  },
+  "shieldSidePanelBarAria": {
+    "message": "활성 탭 Burner Shield 제어",
+    "englishSource": "Burner Shield active tab control"
+  },
+  "shieldSimulationFailed": {
+    "message": "실패 가능성",
+    "englishSource": "May revert"
+  },
+  "shieldSimulationNoBalanceChange": {
+    "message": "토큰 잔액 변동이 감지되지 않았습니다",
+    "englishSource": "No token balance changes detected"
+  },
+  "shieldSimulationSuccess": {
+    "message": "시뮬레이션 성공",
+    "englishSource": "Simulation OK"
+  },
+  "shieldSimulationTitle": {
+    "message": "트랜잭션 시뮬레이션",
+    "englishSource": "Transaction simulation"
+  },
+  "shieldSimulationUnavailable": {
+    "message": "시뮬레이션 추적을 사용할 수 없습니다",
+    "englishSource": "Simulation trace unavailable"
+  },
+  "shieldSimulationUnavailableShort": {
+    "message": "사용 불가",
+    "englishSource": "Unavailable"
+  },
+  "shieldSiteEpochLabel": {
+    "message": "사이트 $site$ · 에포크 $epoch$",
+    "englishSource": "Site $site$ · Epoch $epoch$",
+    "placeholders": {
+      "site": {
+        "content": "$1"
+      },
+      "epoch": {
+        "content": "$2"
+      }
+    }
+  },
+  "shieldSweepAction": {
+    "message": "회수",
+    "englishSource": "Sweep"
+  },
+  "shieldSweepAndRotate": {
+    "message": "회수 후 교체",
+    "englishSource": "Sweep & Rotate"
+  },
+  "shieldSweepIlliquidBlocked": {
+    "message": "폐기하기 전에 NFT/LP 자산을 이동하거나 보관 예외를 확인하세요.",
+    "englishSource": "Transfer NFT/LP assets or confirm the archive override before retiring."
+  },
+  "shieldSweepIlliquidConfirmCheck": {
+    "message": "이 버너를 폐기된 Shield로 이동 (나중에 복구 가능)",
+    "englishSource": "Move this burner to Retired Shields anyway (I can recover these later)"
+  },
+  "shieldSweepIlliquidDesc": {
+    "message": "USDC로 자동 스왑할 수 없는 NFT $nfts$개와 LP 포지션 $lps$개가 감지되었습니다.",
+    "englishSource": "Detected $nfts$ NFT(s) and $lps$ LP position(s) that cannot auto-swap to USDC.",
+    "placeholders": {
+      "nfts": {
+        "content": "$1"
+      },
+      "lps": {
+        "content": "$2"
+      }
+    }
+  },
+  "shieldSweepIlliquidTitle": {
+    "message": "NFT / LP 안전 확인",
+    "englishSource": "NFT / LP safety gate"
+  },
+  "shieldSweepScanFailed": {
+    "message": "버너 잔액을 스캔하지 못했습니다. 연결을 확인하고 다시 시도하세요.",
+    "englishSource": "Could not scan burner balances. Check connection and retry."
+  },
+  "shieldSweepToMiden": {
+    "message": "Miden으로 회수",
+    "englishSource": "Sweep to Miden"
+  },
+  "shieldSweepUnswappedDesc": {
+    "message": "스왑되지 않은 ERC-20 토큰 잔액 $tokens$건이 감지되었습니다. 직접 전송하거나 예외 확인 후 USDC를 회수하세요.",
+    "englishSource": "Detected $tokens$ unswapped ERC-20 token balance(s). Transfer manually or confirm archive override to sweep USDC.",
+    "placeholders": {
+      "tokens": {
+        "content": "$1"
+      }
+    }
+  },
+  "shieldTypedDataPreviewLabel": {
+    "message": "구조화 데이터 페이로드",
+    "englishSource": "Typed data payload"
+  },
+  "shieldUnlimitedApprovalDesc": {
+    "message": "토큰 $token$이 $spender$에게 무제한 사용 권한을 부여합니다. 정확한 수량으로 제한하세요.",
+    "englishSource": "Token $token$ grants unlimited spend to $spender$. Clamp to an exact amount.",
+    "placeholders": {
+      "token": {
+        "content": "$1"
+      },
+      "spender": {
+        "content": "$2"
+      }
+    }
+  },
+  "shieldUnlimitedApprovalTitle": {
+    "message": "주의: 무제한 토큰 승인",
+    "englishSource": "Unlimited approval warning"
+  },
+  "shieldZonePrivateShort": {
+    "message": "비공개",
+    "englishSource": "Private"
+  },
+  "shieldZonePublicLabel": {
+    "message": "공개 버너",
+    "englishSource": "Public Burner"
+  },
+  "shieldZonePublicShort": {
+    "message": "공개",
+    "englishSource": "Public"
+  },
+  "shieldSweepNativeDesc": {
+    "message": "$symbol$ 잔액이 0이 아닌 것으로 감지되었습니다. 잔액을 정리하기 전에 스왑하거나, 아카이브 재정의(archive override)를 확인하여 그대로 남겨두십시오.",
+    "englishSource": "Detected a non-zero $symbol$ balance. Swap it before sweeping or confirm the archive override to leave it behind.",
+    "placeholders": {
+      "symbol": {
+        "content": "$1"
+      }
+    }
+  },
+  "shieldSweepPendingSettlement": {
+    "message": "제출된 건과 결제 대기 중인 건을 모두 처리합니다. 버너는 결제가 완료될 때까지 활성 상태를 유지합니다.",
+    "englishSource": "Sweep submitted and pending settlement. The burner will stay active until settlement completes."
   }
 }

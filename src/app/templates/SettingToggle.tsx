@@ -1,11 +1,11 @@
 import React, { FC } from 'react';
 
-import ToggleSwitch from 'app/atoms/ToggleSwitch';
 import { ListRow } from 'components/ui/ListRow';
+import { Toggle } from 'components/ui/Toggle';
 
 interface SettingToggleProps {
   checked: boolean;
-  onChange: (evt: React.ChangeEvent<HTMLInputElement>) => void;
+  onChange: (checked: boolean) => void;
   name: string;
   testID: string;
   title: string;
@@ -18,15 +18,15 @@ interface SettingToggleProps {
  * whole row its label, so a tap anywhere on it flips the switch. Goes in a `ListGroup`; what the
  * setting does goes behind the `info` (i) beside the title.
  *
- * The switch is still `ToggleSwitch` (a real checkbox, so `data-testid` and `checked` are what the
- * E2E helpers read) until the design system's Radix `Toggle` lands.
+ * The switch is the design system's Radix `Toggle` (`role="switch"`, `aria-checked`), the one every
+ * other toggle in the app uses; `data-testid` is the setting's `testID`.
  */
 const SettingToggle: FC<SettingToggleProps> = ({ checked, onChange, name, testID, title, info }) => (
   <ListRow
     title={title}
     titleInfo={info}
     htmlFor={name}
-    trailing={<ToggleSwitch id={name} checked={checked} onChange={onChange} name={name} testID={testID} />}
+    trailing={<Toggle id={name} checked={checked} onCheckedChange={onChange} data-testid={testID} />}
   />
 );
 

@@ -13,7 +13,8 @@ export async function relayStatus(context: RequestContext, id: Hex): Promise<Res
   const query = context.url.searchParams.get('chainId');
   const chainIds = query === null ? [...config.chains.keys()] : [chainOf(config, query).chainId];
   for (const chainId of chainIds) {
-    const job = await context.senders(chainId).get(id);
+    const sender = context.senders(chainId);
+    const job = sender.refresh ? await sender.refresh(id) : await sender.get(id);
     if (job !== null) return answer(job);
   }
   throw new ApiError(404, 'not_found', 'The relay does not exist.');

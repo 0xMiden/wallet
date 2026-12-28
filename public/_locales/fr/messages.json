@@ -1275,6 +1275,26 @@
       }
     }
   },
+  "earnDepositYouReceive": {
+    "message": "Vous recevez",
+    "englishSource": "You receive"
+  },
+  "earnDepositRouteFee": {
+    "message": "Frais de routage",
+    "englishSource": "Route fee"
+  },
+  "earnDepositRouteFeeIncluded": {
+    "message": "Inclus dans le montant que vous recevez",
+    "englishSource": "Included in the amount you receive"
+  },
+  "earnDepositQuoteUnavailable": {
+    "message": "Aucun devis de dépôt n’est disponible pour ce montant. Veuillez réessayer ou actualiser la page.",
+    "englishSource": "A deposit quote is unavailable for this amount. Try again or refresh."
+  },
+  "earnDepositRefresh": {
+    "message": "Le cours a changé. Vérifiez le nouveau montant et confirmez à nouveau.",
+    "englishSource": "The quote changed. Review the new amount and confirm again."
+  },
   "earnEstimatedTime": {
     "message": "Durée estimée",
     "englishSource": "Estimated time"
@@ -1504,6 +1524,10 @@
     "message": "À venir",
     "englishSource": "Coming soon"
   },
+  "badgesStatSoon": {
+    "message": "Bientôt",
+    "englishSource": "Soon"
+  },
   "badgesEarnedFraction": {
     "message": "$earned$/$total$",
     "englishSource": "$earned$/$total$",
@@ -1540,6 +1564,14 @@
         "content": "$1"
       }
     }
+  },
+  "newBadge": {
+    "message": "Nouveau badge",
+    "englishSource": "New badge"
+  },
+  "viewMyBadges": {
+    "message": "Voir mes badges",
+    "englishSource": "View my badges"
   },
   "badgeLockedLabel": {
     "message": "$badge$, verrouillé",
@@ -1809,6 +1841,48 @@
   "hideFullError": {
     "message": "Masquer l'erreur complète",
     "englishSource": "Hide full error"
+  },
+  "copyErrorDetails": {
+    "message": "Copier les détails de l’erreur",
+    "englishSource": "Copy error details"
+  },
+  "copyErrorDetailsFailed": {
+    "message": "Impossible de copier",
+    "englishSource": "Could not copy"
+  },
+  "claimFailedNextAttempt": {
+    "message": "Le portefeuille réessaie après $time$. Vous pouvez aussi réessayer dès maintenant.",
+    "englishSource": "The wallet tries again after $time$. You can also retry now.",
+    "placeholders": {
+      "time": {
+        "content": "$1"
+      }
+    }
+  },
+  "claimFailedNextAttemptSoon": {
+    "message": "Le portefeuille va bientôt réessayer. Vous pouvez aussi réessayer dès maintenant.",
+    "englishSource": "The wallet will try again soon. You can also retry now."
+  },
+  "depositClaimFailedTitle": {
+    "message": "Transféré via le pont, pas encore dans votre solde",
+    "englishSource": "Bridged, not in your balance yet"
+  },
+  "depositClaimFailedDescription": {
+    "message": "Le transfert via le pont est terminé et votre $symbol$ est sur Miden. Le portefeuille n’a pas pu l’ajouter à votre solde. Vos fonds sont en sécurité.",
+    "englishSource": "The bridge completed and your $symbol$ is on Miden. The wallet could not add it to your balance. Your funds are safe.",
+    "placeholders": {
+      "symbol": {
+        "content": "$1"
+      }
+    }
+  },
+  "depositClaimFailedStatus": {
+    "message": "Non ajouté au solde",
+    "englishSource": "Not added to balance"
+  },
+  "depositClaimRetryFailed": {
+    "message": "Impossible de lancer la nouvelle tentative. Réessayez.",
+    "englishSource": "Could not start the retry. Try again."
   },
   "noteDeliveryPendingTitle": {
     "message": "Livraison non confirmée",
@@ -2081,6 +2155,66 @@
     "message": "Votre « Guardian » est encore en train de finaliser votre transaction précédente. Celle-ci se poursuit automatiquement.",
     "englishSource": "Your Guardian is still finishing your previous transaction. This one continues automatically."
   },
+  "aheadClaimingNote": {
+    "message": "Claiming a note of $amount$",
+    "englishSource": "(untranslated)",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    },
+    "rejectedSource": "Claiming a note of $amount$"
+  },
+  "aheadClaimingNotes": {
+    "message": "Réclamer $count$ notes : $amount$",
+    "englishSource": "Claiming $count$ notes: $amount$",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      },
+      "amount": {
+        "content": "$2"
+      }
+    }
+  },
+  "aheadSending": {
+    "message": "Envoi de $amount$",
+    "englishSource": "Sending $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "aheadSwapping": {
+    "message": "Échange de $amount$",
+    "englishSource": "Swapping $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "aheadOther": {
+    "message": "Finalisation d’une autre transaction",
+    "englishSource": "Finishing another transaction"
+  },
+  "aheadClaimStep": {
+    "message": "En attente d’une demande d’indemnisation",
+    "englishSource": "Waiting for an incoming claim"
+  },
+  "aheadStep": {
+    "message": "En attente d’une autre transaction",
+    "englishSource": "Waiting for another transaction"
+  },
+  "aheadClaimDescription": {
+    "message": "Votre portefeuille est en train de finaliser une demande entrante. Cette transaction démarre automatiquement après celle-ci.",
+    "englishSource": "Your wallet is finishing an incoming claim. This transaction starts automatically after it."
+  },
+  "aheadDescription": {
+    "message": "Votre portefeuille est en train de finaliser une autre transaction. Celle-ci démarre automatiquement après celle-ci.",
+    "englishSource": "Your wallet is finishing another transaction. This one starts automatically after it."
+  },
   "transactionStepDurationSec": {
     "message": "$seconds$ sec",
     "englishSource": "$seconds$ sec",
@@ -2217,6 +2351,36 @@
   "youReceived": {
     "message": "Vous avez reçu",
     "englishSource": "You received"
+  },
+  "youSent": {
+    "message": "Vous avez envoyé",
+    "englishSource": "You sent"
+  },
+  "youBridged": {
+    "message": "Vous avez transféré par pont",
+    "englishSource": "You bridged"
+  },
+  "bridgedToNetwork": {
+    "message": "vers $network$",
+    "englishSource": "to $network$",
+    "placeholders": {
+      "network": {
+        "content": "$1"
+      }
+    }
+  },
+  "bridgeTrackedInActivity": {
+    "message": "Vos fonds ont quitté Miden. Activité les suit jusqu'à leur arrivée sur $network$.",
+    "englishSource": "Your funds have left Miden. Activity tracks them until they arrive on $network$.",
+    "placeholders": {
+      "network": {
+        "content": "$1"
+      }
+    }
+  },
+  "bridgeTrackedInActivityNoNetwork": {
+    "message": "Vos fonds ont quitté Miden. Activité les suit jusqu'à leur arrivée.",
+    "englishSource": "Your funds have left Miden. Activity tracks them until they arrive."
   },
   "privateKey": {
     "message": "Clé privée",
@@ -2815,6 +2979,15 @@
     "message": "Saisir le montant",
     "englishSource": "Enter amount"
   },
+  "sendAmountAvailable": {
+    "message": "$amount$ disponible",
+    "englishSource": "$amount$ available",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
   "calculatingQuote": {
     "message": "Calcul en cours",
     "englishSource": "Calculating"
@@ -3079,8 +3252,8 @@
     "englishSource": "This pair can no longer be swapped. Go back and choose another token."
   },
   "swapBelowMinimum": {
-    "message": "Proposez au moins 1 $ d’actifs à échanger.",
-    "englishSource": "Offer at least $1 worth of assets to swap."
+    "message": "Échangez au moins 1 $",
+    "englishSource": "Swap at least $1"
   },
   "swapMinimumPriceUnavailable": {
     "message": "Le cours en USD n’est pas disponible. Veuillez réessayer dans quelques instants.",
@@ -3173,6 +3346,19 @@
   "recent": {
     "message": "Récents",
     "englishSource": "Recent"
+  },
+  "recentRecipientSendCountOne": {
+    "message": "1 envoi précédent",
+    "englishSource": "1 previous send"
+  },
+  "recentRecipientSendCountPlural": {
+    "message": "$sends$ envois précédents",
+    "englishSource": "$sends$ previous sends",
+    "placeholders": {
+      "sends": {
+        "content": "$1"
+      }
+    }
   },
   "contactWithTheSameAddressAlreadyExists": {
     "message": "Un contact portant la même adresse existe déjà",
@@ -3451,8 +3637,8 @@
     "englishSource": "to"
   },
   "breadWalletDescription": {
-    "message": "Bread Wallet est un moyen simple et sécurisé de gérer votre argent numérique en toute confidentialité.",
-    "englishSource": "Bread Wallet is a simple and secure way to manage your digital money privately."
+    "message": "Bread Wallet par Miden est un moyen simple et sécurisé de gérer votre argent numérique en toute confidentialité.",
+    "englishSource": "Bread Wallet by Miden is a simple and secure way to manage your digital money privately."
   },
   "recoverYourAccount": {
     "message": "Récupérer votre compte",
@@ -5136,6 +5322,10 @@
     "message": "Network Fee",
     "englishSource": "Network Fee"
   },
+  "sendFee": {
+    "message": "Frais",
+    "englishSource": "Fee"
+  },
   "networkFeeMax": {
     "message": "Frais de réseau maximaux",
     "englishSource": "Max network fee"
@@ -5173,8 +5363,8 @@
     "englishSource": "The wallet could not read the network fee, so it did not sign this transaction. Nothing was sent. Try again in a moment."
   },
   "amountMustBeLessThanBalance": {
-    "message": "Le montant doit être inférieur au solde",
-    "englishSource": "Amount must be less than balance"
+    "message": "Au-delà de votre solde",
+    "englishSource": "More than your balance"
   },
   "autoConsumeSettings": {
     "message": "Accepter automatiquement les transferts USDCX",
@@ -5380,6 +5570,18 @@
   "swipeToSwap": {
     "message": "Glissez pour échanger",
     "englishSource": "Swipe to swap"
+  },
+  "swipeToSend": {
+    "message": "Glissez pour envoyer",
+    "englishSource": "Swipe to send"
+  },
+  "swipeToSendPublicly": {
+    "message": "Glissez pour envoyer publiquement",
+    "englishSource": "Swipe to send publicly"
+  },
+  "showFullAddress": {
+    "message": "Afficher l'adresse complète",
+    "englishSource": "Show full address"
   },
   "swapOrderCreatedHeadline": {
     "message": "Ordre d’échange créé",
@@ -6151,12 +6353,12 @@
     "englishSource": "Tomorrow"
   },
   "inAWeek": {
-    "message": "Dans une semaine",
-    "englishSource": "In a week"
+    "message": "Dans 7 jours",
+    "englishSource": "In 7 days"
   },
   "in2Weeks": {
-    "message": "Dans deux semaines",
-    "englishSource": "In 2 weeks"
+    "message": "Dans 14 jours",
+    "englishSource": "In 14 days"
   },
   "never": {
     "message": "Jamais",
@@ -6938,6 +7140,30 @@
   "swapRetryPayback": {
     "message": "Réessayer le paiement",
     "englishSource": "Retry payout"
+  },
+  "swapPaybackUnverifiedRetrying": {
+    "message": "Cet ordre est exécuté, mais le portefeuille n’a pas encore reçu le paiement. Il ne peut pas vérifier le paiement sur le réseau. Le portefeuille réessaie automatiquement.",
+    "englishSource": "This order is filled, but the wallet has not received the payout yet. It cannot verify the payout on the network. The wallet tries again automatically."
+  },
+  "swapPaybackUnverifiedStopped": {
+    "message": "Cet ordre a été exécuté, mais le portefeuille n’a pas pu recevoir le paiement. Il n’a pas pu vérifier le paiement sur le réseau, et les tentatives automatiques ont cessé. Réessayez.",
+    "englishSource": "This order is filled, but the wallet could not receive the payout. It could not verify the payout on the network, and the automatic retries stopped. Retry to try again."
+  },
+  "swapPaybackRestoreSearching": {
+    "message": "Cet ordre privé a été restauré à partir de votre sauvegarde. Le portefeuille recherche ses paiements sur le réseau et réessaie automatiquement. Un paiement qu’il trouve s’affiche comme un transfert à accepter.",
+    "englishSource": "This private order was restored from your backup. The wallet looks for its payouts on the network and tries again automatically. A payout it finds shows as a transfer to accept."
+  },
+  "swapPaybackSearchSearching": {
+    "message": "Cet ordre est exécuté, mais le portefeuille n’a pas encore reçu le paiement. Le portefeuille reçoit le paiement du réseau et réessaie automatiquement.",
+    "englishSource": "This order is filled, but the wallet has not received the payout yet. The wallet gets the payout from the network and tries again automatically."
+  },
+  "swapPaybackSearchStopped": {
+    "message": "Cet ordre a été exécuté, mais le portefeuille n’a pas pu recevoir le paiement du réseau, et les tentatives automatiques ont cessé. Réessayez.",
+    "englishSource": "This order is filled, but the wallet could not get the payout from the network, and the automatic retries stopped. Retry to try again."
+  },
+  "swapPaybackRestoreStopped": {
+    "message": "Cet ordre privé a été restauré à partir de votre sauvegarde. Le portefeuille n’a pas trouvé tous ses paiements sur le réseau, et les recherches automatiques se sont arrêtées. Réessayez de lancer une nouvelle recherche.",
+    "englishSource": "This private order was restored from your backup. The wallet did not find all of its payouts on the network, and the automatic searches stopped. Retry to search again."
   },
   "swapReturnedAt": {
     "message": "Renvoyé · $time$",
@@ -9007,9 +9233,13 @@
     "message": "Le jeton, le montant et l'adresse du destinataire seront visibles sur Miden.",
     "englishSource": "The token, amount, and recipient address will be visible on Miden."
   },
+  "privateTransferHelp": {
+    "message": "Le jeton, le montant et le destinataire restent masqués.",
+    "englishSource": "Token, amount and recipient stay hidden."
+  },
   "publicTransferHelp": {
-    "message": "Tout le monde peut voir le jeton, le montant et l'adresse du destinataire de ce transfert sur Miden.",
-    "englishSource": "Anyone can see this transfer's token, amount, and recipient address on Miden."
+    "message": "Tout le monde peut voir le jeton, le montant et le destinataire.",
+    "englishSource": "Anyone can see the token, amount and recipient."
   },
   "senderAddressPublicNote": {
     "message": "Votre adresse d'expéditeur est publique dans les deux modes.",
@@ -9042,6 +9272,14 @@
   "bridgeInTitle": {
     "message": "Bridge in",
     "englishSource": "Bridge in"
+  },
+  "bridgeInBannerTitle": {
+    "message": "Apportez vos cryptos sur Miden",
+    "englishSource": "Bring your crypto to Miden"
+  },
+  "bridgeInBannerBody": {
+    "message": "Depuis Ethereum, Bitcoin et plus encore.",
+    "englishSource": "From Ethereum, Bitcoin and more."
   },
   "bridgeDepositTokensUnavailable": {
     "message": "La liste des jetons du pont n’a pas pu être chargée ; certains jetons peuvent donc manquer. Veuillez réessayer plus tard.",
@@ -10063,6 +10301,15 @@
   "nearIntentsNoLiquidity": {
     "message": "Liquidité insuffisante pour ce montant. Essayez un autre montant.",
     "englishSource": "Not enough liquidity for this amount. Try a different amount."
+  },
+  "balanceAvailable": {
+    "message": "$amount$ disponible",
+    "englishSource": "$amount$ available",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
   },
   "availableAmount": {
     "message": "Disponible : $amount$ $symbol$",
@@ -13575,6 +13822,22 @@
     "message": "Alertes confidentielles de marge et d’exécution d’ordres",
     "englishSource": "Privacy-preserving margin and order execution alerts"
   },
+  "perpsUrgentNotificationChannelName": {
+    "message": "Alertes urgentes sur les positions",
+    "englishSource": "Urgent Position Alerts"
+  },
+  "perpsUrgentNotificationChannelDescription": {
+    "message": "Alertes urgentes concernant l’état de la marge et le risque imminent de liquidation",
+    "englishSource": "Urgent margin health and liquidation proximity alerts"
+  },
+  "priceNotificationChannelName": {
+    "message": "Alertes de prix",
+    "englishSource": "Price Alerts"
+  },
+  "priceNotificationChannelDescription": {
+    "message": "Seuils de prix des jetons et alertes de fluctuation",
+    "englishSource": "Token price threshold and movement alerts"
+  },
   "perpsUnavailableNoEvmKey": {
     "message": "Perps est indisponible pour ce compte car il ne possède pas de clé EVM.",
     "englishSource": "Perps are unavailable for this account because it has no EVM key."
@@ -15110,6 +15373,21 @@
       },
       "total": {
         "content": "$2"
+      }
+    }
+  },
+  "redPacketsProgressWithReclaimed": {
+    "message": "$claimed$ sur $total$ réclamé, $reclaimed$ récupéré",
+    "englishSource": "$claimed$ of $total$ claimed, $reclaimed$ reclaimed",
+    "placeholders": {
+      "claimed": {
+        "content": "$1"
+      },
+      "total": {
+        "content": "$2"
+      },
+      "reclaimed": {
+        "content": "$3"
       }
     }
   },
@@ -17711,5 +17989,763 @@
   "marketDepositEstimatedCreditLabel": {
     "message": "Crédité sur Hyperliquid",
     "englishSource": "Credited to Hyperliquid"
+  },
+  "dappGuardianAuthRequest": {
+    "message": "Cette application souhaite que votre compte authentifie une demande Guardian",
+    "englishSource": "This app wants your account to authenticate a Guardian request"
+  },
+  "dappMultisigProposalApprovalRequest": {
+    "message": "Cette application souhaite que votre compte cosigne une proposition multisig",
+    "englishSource": "This app wants your account to cosign a multisig proposal"
+  },
+  "confirmGuardianAuth": {
+    "message": "Confirmer la demande de Guardian",
+    "englishSource": "Confirm Guardian request"
+  },
+  "confirmMultisigProposal": {
+    "message": "Approuver la proposition multisig",
+    "englishSource": "Approve multisig proposal"
+  },
+  "guardianAuthSessionGrantTitle": {
+    "message": "Delegate Guardian session",
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Delegate Guardian session"
+  },
+  "guardianAuthRevokeAllTitle": {
+    "message": "Révoquer toutes les sessions Guardian",
+    "englishSource": "Revoke all Guardian sessions"
+  },
+  "guardianAuthLookupTitle": {
+    "message": "Consultez la rubrique « Compte Guardian »",
+    "englishSource": "Look up Guardian account"
+  },
+  "guardianAuthAccountRequestTitle": {
+    "message": "Autoriser une demande Guardian",
+    "englishSource": "Authorize Guardian request"
+  },
+  "guardianAuthSessionGrantDescription": {
+    "message": "Cela crée une clé de session temporaire sur $guardian$ qui peut agir pour chaque compte cosigné par ce signataire jusqu’à son expiration.",
+    "englishSource": "This creates a temporary session key on $guardian$ that can act for every account cosigned by this signer until it expires.",
+    "placeholders": {
+      "guardian": {
+        "content": "$1"
+      }
+    }
+  },
+  "guardianAuthSessionGrantDescriptionNoEndpoint": {
+    "message": "Cela crée une clé de session temporaire qui peut être utilisée pour tous les comptes cosignés par ce signataire jusqu’à son expiration.",
+    "englishSource": "This creates a temporary session key that can act for every account cosigned by this signer until it expires."
+  },
+  "guardianAuthRevokeAllDescription": {
+    "message": "Cette opération révoque toutes les sessions Guardian actives associées à votre clé de signature sur $guardian$.",
+    "englishSource": "This revokes every active Guardian session associated with your signing key on $guardian$.",
+    "placeholders": {
+      "guardian": {
+        "content": "$1"
+      }
+    }
+  },
+  "guardianAuthRevokeAllDescriptionNoEndpoint": {
+    "message": "Cela révoque toutes les sessions Guardian actives associées à votre clé de signature.",
+    "englishSource": "This revokes every active Guardian session associated with your signing key."
+  },
+  "guardianAuthLookupDescription": {
+    "message": "Ceci authentifie une requête de recherche concernant votre engagement de clé sur $guardian$.",
+    "englishSource": "This authenticates a lookup query for your key commitment on $guardian$.",
+    "placeholders": {
+      "guardian": {
+        "content": "$1"
+      }
+    }
+  },
+  "guardianAuthLookupDescriptionNoEndpoint": {
+    "message": "Ceci authentifie une requête de recherche concernant votre engagement de clé.",
+    "englishSource": "This authenticates a lookup query for your key commitment."
+  },
+  "guardianAuthAccountRequestDescription": {
+    "message": "Ceci authentifie une requête concernant le compte multisig $account$ sur $guardian$.",
+    "englishSource": "This authenticates a request for multisig account $account$ on $guardian$.",
+    "placeholders": {
+      "account": {
+        "content": "$1"
+      },
+      "guardian": {
+        "content": "$2"
+      }
+    }
+  },
+  "guardianAuthAccountRequestDescriptionNoEndpoint": {
+    "message": "Ceci authentifie une requête concernant le compte multisig $account$.",
+    "englishSource": "This authenticates a request for multisig account $account$.",
+    "placeholders": {
+      "account": {
+        "content": "$1"
+      }
+    }
+  },
+  "signerCommitmentLabel": {
+    "message": "Engagement du signataire",
+    "englishSource": "Signer commitment"
+  },
+  "sessionKeyLabel": {
+    "message": "Clé de session",
+    "englishSource": "Session key"
+  },
+  "validFromLabel": {
+    "message": "Valable à partir du",
+    "englishSource": "Valid from"
+  },
+  "expiresLabel": {
+    "message": "Expire",
+    "englishSource": "Expires"
+  },
+  "scopeLabel": {
+    "message": "Champ d’application",
+    "englishSource": "Scope"
+  },
+  "guardianKeyLabel": {
+    "message": "Clé Guardian",
+    "englishSource": "Guardian key"
+  },
+  "actionLabel": {
+    "message": "Action",
+    "englishSource": "Action"
+  },
+  "targetAccountLabel": {
+    "message": "Compte cible",
+    "englishSource": "Target account"
+  },
+  "timestampLabel": {
+    "message": "Horodatage",
+    "englishSource": "Timestamp"
+  },
+  "payloadLabel": {
+    "message": "Chargement utile",
+    "englishSource": "Payload"
+  },
+  "digestLabel": {
+    "message": "Résumé",
+    "englishSource": "Digest"
+  },
+  "formatLabel": {
+    "message": "Format",
+    "englishSource": "Format"
+  },
+  "guardianAuthLegacyFormat": {
+    "message": "Horodatage du compte",
+    "englishSource": "Account timestamp"
+  },
+  "guardianAuthRevokeAllAction": {
+    "message": "Révoquer toutes les sessions",
+    "englishSource": "Revoke all sessions"
+  },
+  "guardianAuthLookupAction": {
+    "message": "Recherche de compte",
+    "englishSource": "Account lookup"
+  },
+  "guardianAuthDefaultAction": {
+    "message": "Demande relative au compte",
+    "englishSource": "Account request"
+  },
+  "multisigProposalTitle": {
+    "message": "Proposition de cosignature multisig",
+    "englishSource": "Cosign multisig proposal"
+  },
+  "multisigProposalDescription": {
+    "message": "Vous cosignez une proposition de transaction pour le compte multisig $account$.",
+    "englishSource": "You are cosigning a transaction proposal for multisig account $account$.",
+    "placeholders": {
+      "account": {
+        "content": "$1"
+      }
+    }
+  },
+  "multisigAccountLabel": {
+    "message": "Compte multisig",
+    "englishSource": "Multisig account"
+  },
+  "proposalCommitmentLabel": {
+    "message": "Engagement relatif à la proposition",
+    "englishSource": "Proposal commitment"
+  },
+  "peerSwapPaybackHoldNotice": {
+    "message": "Réclamable dans ce profil après $time$",
+    "englishSource": "Claimable in this profile after $time$",
+    "placeholders": {
+      "time": {
+        "content": "$1"
+      }
+    }
+  },
+  "peerSwapPaybackHoldDescription": {
+    "message": "Ce paiement de swap est en attente afin que l’appareil ou le profil qui a passé l’ordre puisse le réclamer en premier.",
+    "englishSource": "This swap payout is waiting so the device or profile that placed the order can claim it first."
+  },
+  "peerSwapPaybackHoldHint": {
+    "message": "Ce paiement de swap est en attente afin que l’appareil ou le profil qui a passé l’ordre puisse le réclamer en premier. Réclamable dans ce profil après $time$.",
+    "englishSource": "This swap payout is waiting so the device or profile that placed the order can claim it first. Claimable in this profile after $time$.",
+    "placeholders": {
+      "time": {
+        "content": "$1"
+      }
+    }
+  },
+  "storageRecoveryTitle": {
+    "message": "Stockage du portefeuille indisponible",
+    "englishSource": "Wallet storage unavailable"
+  },
+  "storageRecoveryDescription": {
+    "message": "Bread n'a pas pu lire les données de votre portefeuille sur cet appareil. Les soldes et les actions du portefeuille sont suspendus jusqu'à la vérification de la récupération.",
+    "englishSource": "Bread could not read your wallet data on this device. Balances and wallet actions are paused until recovery is verified."
+  },
+  "storageRecoveryRebuild": {
+    "message": "Reconstruire à partir des données de récupération",
+    "englishSource": "Rebuild from recovery data"
+  },
+  "storageRecoveryWorking": {
+    "message": "Vérification des données conservées du portefeuille…",
+    "englishSource": "Checking retained wallet data…"
+  },
+  "storageRecoveryVerified": {
+    "message": "Stockage du portefeuille récupéré",
+    "englishSource": "Wallet storage recovered"
+  },
+  "storageRecoveryFailed": {
+    "message": "Impossible de vérifier le stockage du portefeuille. Libérez de l'espace disque si nécessaire, puis réessayez. Les actions du portefeuille restent suspendues.",
+    "englishSource": "Could not verify wallet storage. Free up disk space if needed, then try again. Wallet actions remain paused."
+  },
+  "storageRecoveryUnlockOptions": {
+    "message": "Retour aux options de déverrouillage",
+    "englishSource": "Return to unlock options"
+  },
+  "storageRecoveryProgress": {
+    "message": "$verifiedAccounts$ comptes sur $expectedAccounts$ et $verifiedNotes$ notes sur $expectedNotes$ vérifiés.",
+    "englishSource": "Verified $verifiedAccounts$ of $expectedAccounts$ accounts and $verifiedNotes$ of $expectedNotes$ notes.",
+    "placeholders": {
+      "verifiedaccounts": {
+        "content": "$1"
+      },
+      "expectedaccounts": {
+        "content": "$2"
+      },
+      "verifiednotes": {
+        "content": "$3"
+      },
+      "expectednotes": {
+        "content": "$4"
+      }
+    }
+  },
+  "burnerShieldSettings": {
+    "message": "Burner Shields",
+    "englishSource": "Burner Shields"
+  },
+  "dismiss": {
+    "message": "Ignorer",
+    "englishSource": "Dismiss"
+  },
+  "reject": {
+    "message": "Rejeter",
+    "englishSource": "Reject"
+  },
+  "shieldAllBurnersTitle": {
+    "message": "Identités burner",
+    "englishSource": "Burner identities"
+  },
+  "shieldBurnAndRetire": {
+    "message": "Rapatrier et retirer",
+    "englishSource": "Burn & Retire"
+  },
+  "shieldBurnSweepButton": {
+    "message": "Vider et retirer",
+    "englishSource": "Burn & Sweep"
+  },
+  "shieldBurnSweepSubtitle": {
+    "message": "Rapatrier $site$ ($address$) vers Miden privé",
+    "englishSource": "Sweep $site$ ($address$) back to private Miden",
+    "placeholders": {
+      "site": {
+        "content": "$1"
+      },
+      "address": {
+        "content": "$2"
+      }
+    }
+  },
+  "shieldBurnSweepTitle": {
+    "message": "Rapatrier vers Miden",
+    "englishSource": "Burn & Sweep to Miden"
+  },
+  "shieldBurnerActive": {
+    "message": "Actif",
+    "englishSource": "Active"
+  },
+  "shieldBurnerAddressLabel": {
+    "message": "Adresse EVM",
+    "englishSource": "EVM Address"
+  },
+  "shieldBurnerEpochLabel": {
+    "message": "Emplacement d'identité",
+    "englishSource": "Identity slot"
+  },
+  "shieldBurnerRetired": {
+    "message": "Retiré",
+    "englishSource": "Retired"
+  },
+  "shieldChainSelectAria": {
+    "message": "Sélectionner une chaîne EVM",
+    "englishSource": "Select EVM chain"
+  },
+  "shieldClampAmountRequired": {
+    "message": "Saisissez un montant exact positif pour valider l’approbation.",
+    "englishSource": "Enter a positive exact amount to clamp approval."
+  },
+  "shieldClampDecimalsUnavailable": {
+    "message": "Décimales du jeton indisponibles ; plafonnement désactivé.",
+    "englishSource": "Token decimals unavailable; clamp disabled for this approval."
+  },
+  "shieldClampInputPlaceholder": {
+    "message": "Limite exacte",
+    "englishSource": "Exact limit"
+  },
+  "shieldClampToExact": {
+    "message": "Plafonner au montant exact",
+    "englishSource": "Clamp to exact"
+  },
+  "shieldClampedBadge": {
+    "message": "Plafonné",
+    "englishSource": "Clamped"
+  },
+  "shieldConfirmExpired": {
+    "message": "Cette confirmation Burner Shield a expiré ou a déjà été traitée.",
+    "englishSource": "This Burner Shield confirmation expired or was already resolved."
+  },
+  "shieldConfirmKindMessage": {
+    "message": "Signer le message",
+    "englishSource": "Sign message"
+  },
+  "shieldConfirmKindTx": {
+    "message": "Transaction",
+    "englishSource": "Transaction"
+  },
+  "shieldConfirmKindTypedData": {
+    "message": "Signer les données typées",
+    "englishSource": "Sign typed data"
+  },
+  "shieldConnectAction": {
+    "message": "Burner Shield",
+    "englishSource": "Burner Shield"
+  },
+  "shieldConnectZeroFeeCta": {
+    "message": "$0 · Connecter Shield",
+    "englishSource": "$0 · Connect Shield"
+  },
+  "shieldDirtyApprovalsDescription": {
+    "message": "Ce burner possède $count$ autorisations actives de sessions précédentes. Passez à un burner neuf ou révoquez-les d’abord.",
+    "englishSource": "This burner has $count$ active token approvals from past sessions. Rotate to a fresh burner or revoke existing approvals first.",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "shieldDirtyApprovalsTitle": {
+    "message": "Autorisations actives détectées",
+    "englishSource": "Active approvals detected"
+  },
+  "shieldDisconnectAction": {
+    "message": "Quitter Shield",
+    "englishSource": "Exit Shield"
+  },
+  "shieldExploreZonePublic": {
+    "message": "EVM publique",
+    "englishSource": "Public EVM"
+  },
+  "shieldFeeGuarantee": {
+    "message": "Frais est. $fee$ (plafond $cap$)",
+    "englishSource": "Est. fee $fee$ (max $cap$ cap)",
+    "placeholders": {
+      "fee": {
+        "content": "$1"
+      },
+      "cap": {
+        "content": "$2"
+      }
+    }
+  },
+  "shieldFeeZeroOnRevert": {
+    "message": "Zéro frais en cas d’échec de la transaction",
+    "englishSource": "Zero fee charged if transaction reverts"
+  },
+  "shieldFundAmountLabel": {
+    "message": "Montant à approvisionner",
+    "englishSource": "Amount to fund"
+  },
+  "shieldFundAmountPlaceholder": {
+    "message": "0.00",
+    "englishSource": "0.00"
+  },
+  "shieldFundAvailableUncapped": {
+    "message": "Disponible : $amount$ USDC",
+    "englishSource": "Available: $amount$ USDC",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "shieldFundButton": {
+    "message": "Approvisionner",
+    "englishSource": "Fund"
+  },
+  "shieldFundFailed": {
+    "message": "Échec de l’approvisionnement",
+    "englishSource": "Funding failed"
+  },
+  "shieldFundFeeUnavailable": {
+    "message": "Impossible de charger l’estimation des frais réseau.",
+    "englishSource": "Could not load live network fee estimate."
+  },
+  "shieldFundFirstButton": {
+    "message": "Approvisionner d’abord",
+    "englishSource": "Fund First"
+  },
+  "shieldFundGaslessNote": {
+    "message": "Relais sans gaz activé : les frais EVM sont payés en USDC du burner sans ETH natif.",
+    "englishSource": "Gasless relay enabled: EVM transaction fees are paid from burner USDC without needing native ETH gas."
+  },
+  "shieldFundInsufficientBalance": {
+    "message": "Solde Miden disponible insuffisant pour ce montant.",
+    "englishSource": "Insufficient available Miden balance for this funding amount."
+  },
+  "shieldFundNoMidenUsdc": {
+    "message": "Aucun solde Miden USDCx disponible trouvé pour ce compte.",
+    "englishSource": "No available Miden USDCx balance found for this account."
+  },
+  "shieldFundRouteUnavailable": {
+    "message": "Aucun itinéraire d’approvisionnement actif disponible pour cette chaîne.",
+    "englishSource": "No active funding route available for this destination chain."
+  },
+  "shieldFundSubmit": {
+    "message": "Approvisionner le burner",
+    "englishSource": "Fund Burner"
+  },
+  "shieldFundSubmitted": {
+    "message": "Approvisionnement envoyé à Miden Transit",
+    "englishSource": "Funding submitted to Miden Transit"
+  },
+  "shieldFundSubmitting": {
+    "message": "Transfert...",
+    "englishSource": "Bridging..."
+  },
+  "shieldFundSubtitle": {
+    "message": "Envoyer des fonds Miden privés vers $chain$ ($address$)",
+    "englishSource": "Send private Miden funds to $chain$ ($address$)",
+    "placeholders": {
+      "chain": {
+        "content": "$1"
+      },
+      "address": {
+        "content": "$2"
+      }
+    }
+  },
+  "shieldFundTitle": {
+    "message": "Approvisionner Burner Shield",
+    "englishSource": "Fund Burner Shield"
+  },
+  "shieldIdleAlertText": {
+    "message": "$amount$ USDC inactifs sur $site$ (24h+)",
+    "englishSource": "$amount$ USDC idle on $site$ (24h+)",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      },
+      "site": {
+        "content": "$2"
+      }
+    }
+  },
+  "shieldInventoryChain": {
+    "message": "Chaîne",
+    "englishSource": "Chain"
+  },
+  "shieldLimitedSimulationWarning": {
+    "message": "Simulation limitée : diff d’état complet indisponible pour cet appel.",
+    "englishSource": "Limited simulation: full state diff unavailable for this call."
+  },
+  "shieldMessagePreviewLabel": {
+    "message": "Message à signer",
+    "englishSource": "Message to sign"
+  },
+  "shieldModeGroupLabel": {
+    "message": "Mode d’identité burner",
+    "englishSource": "Burner identity mode"
+  },
+  "shieldModeOneShot": {
+    "message": "Usage unique",
+    "englishSource": "One-Shot"
+  },
+  "shieldModeSticky": {
+    "message": "Persistant",
+    "englishSource": "Sticky"
+  },
+  "shieldNftAllApprovalDesc": {
+    "message": "Accorde à $spender$ la permission de transférer tous les NFT de la collection $token$.",
+    "englishSource": "Grants $spender$ permission to transfer all NFTs in collection $token$.",
+    "placeholders": {
+      "spender": {
+        "content": "$1"
+      },
+      "token": {
+        "content": "$2"
+      }
+    }
+  },
+  "shieldNftAllApprovalTitle": {
+    "message": "Avertissement : autorisation NFT complète",
+    "englishSource": "Collection-wide NFT approval warning"
+  },
+  "shieldNoBurnersDescription": {
+    "message": "Connectez-vous à toute dApp EVM avec un Burner Shield jetable isolé par site.",
+    "englishSource": "Connect to any EVM dApp with a disposable Burner Shield to isolate activity per site."
+  },
+  "shieldNoBurnersTitle": {
+    "message": "Aucun Burner Shield",
+    "englishSource": "No Burner Shields yet"
+  },
+  "shieldPermit2ApprovalDesc": {
+    "message": "Permit2 autorise $spender$ à dépenser $token$ via une signature ou autorisation hors chaîne.",
+    "englishSource": "Permit2 authorizes $spender$ to spend $token$ via off-chain allowance or signature.",
+    "placeholders": {
+      "spender": {
+        "content": "$1"
+      },
+      "token": {
+        "content": "$2"
+      }
+    }
+  },
+  "shieldPermit2ApprovalTitle": {
+    "message": "Avertissement : autorisation Permit2",
+    "englishSource": "Permit2 approval warning"
+  },
+  "shieldPrivateTabHint": {
+    "message": "Protégé · burner EVM instantané à $0",
+    "englishSource": "Shielded · $0 instant EVM burner"
+  },
+  "shieldRecoveryBatchHint": {
+    "message": "Analyser $sites$ x $epochs$ emplacements sur $chain$",
+    "englishSource": "Scan $sites$ x $epochs$ slots on $chain$",
+    "placeholders": {
+      "sites": {
+        "content": "$1"
+      },
+      "epochs": {
+        "content": "$2"
+      },
+      "chain": {
+        "content": "$3"
+      }
+    }
+  },
+  "shieldRecoveryDescription": {
+    "message": "Analysez de manière déterministe les emplacements burner EVM dérivés de votre phrase de récupération.",
+    "englishSource": "Deterministically scan derived per-site EVM burner slots from your recovery phrase."
+  },
+  "shieldRecoveryScanButton": {
+    "message": "Lancer l’analyse",
+    "englishSource": "Scan Recovery"
+  },
+  "shieldRecoveryScanFailed": {
+    "message": "Impossible d’analyser les emplacements dérivés. Vérifiez la connexion RPC et réessayez.",
+    "englishSource": "Could not scan derived slots. Check RPC connection and retry."
+  },
+  "shieldRecoveryScanMore": {
+    "message": "Analyser les $count$ suivants",
+    "englishSource": "Scan Next $count$",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "shieldRecoveryScannedSummary": {
+    "message": "$scanned$ emplacements analysés, $found$ approvisionnés/actifs trouvés",
+    "englishSource": "Scanned $scanned$ slots, found $found$ funded/active",
+    "placeholders": {
+      "scanned": {
+        "content": "$1"
+      },
+      "found": {
+        "content": "$2"
+      }
+    }
+  },
+  "shieldRecoveryScanning": {
+    "message": "Analyse...",
+    "englishSource": "Scanning..."
+  },
+  "shieldRecoveryTitle": {
+    "message": "Récupérer des Burner Shields",
+    "englishSource": "Recover Burner Shields"
+  },
+  "shieldRetiredButton": {
+    "message": "Burner Shields",
+    "englishSource": "Burner Shields"
+  },
+  "shieldRetryScan": {
+    "message": "Relancer l’analyse",
+    "englishSource": "Retry scan"
+  },
+  "shieldRevokeAndFund": {
+    "message": "Révoquer et approvisionner",
+    "englishSource": "Revoke & Fund"
+  },
+  "shieldRotateButton": {
+    "message": "Changer",
+    "englishSource": "Rotate"
+  },
+  "shieldRotateToCleanBurner": {
+    "message": "Passer à un burner neuf",
+    "englishSource": "Rotate to clean burner"
+  },
+  "shieldScanningInventory": {
+    "message": "Analyse des soldes du burner...",
+    "englishSource": "Scanning burner balances..."
+  },
+  "shieldSidePanelBarAria": {
+    "message": "Contrôle de l’onglet Burner Shield actif",
+    "englishSource": "Burner Shield active tab control"
+  },
+  "shieldSimulationFailed": {
+    "message": "Risque d’échec",
+    "englishSource": "May revert"
+  },
+  "shieldSimulationNoBalanceChange": {
+    "message": "Aucun changement de solde de jeton détecté",
+    "englishSource": "No token balance changes detected"
+  },
+  "shieldSimulationSuccess": {
+    "message": "Simulation OK",
+    "englishSource": "Simulation OK"
+  },
+  "shieldSimulationTitle": {
+    "message": "Simulation de transaction",
+    "englishSource": "Transaction simulation"
+  },
+  "shieldSimulationUnavailable": {
+    "message": "Trace de simulation indisponible",
+    "englishSource": "Simulation trace unavailable"
+  },
+  "shieldSimulationUnavailableShort": {
+    "message": "Indisponible",
+    "englishSource": "Unavailable"
+  },
+  "shieldSiteEpochLabel": {
+    "message": "Site $site$ · Époque $epoch$",
+    "englishSource": "Site $site$ · Epoch $epoch$",
+    "placeholders": {
+      "site": {
+        "content": "$1"
+      },
+      "epoch": {
+        "content": "$2"
+      }
+    }
+  },
+  "shieldSweepAction": {
+    "message": "Vider",
+    "englishSource": "Sweep"
+  },
+  "shieldSweepAndRotate": {
+    "message": "Vider et changer",
+    "englishSource": "Sweep & Rotate"
+  },
+  "shieldSweepIlliquidBlocked": {
+    "message": "Transférez les actifs NFT/LP ou confirmez l’archivage avant le retrait.",
+    "englishSource": "Transfer NFT/LP assets or confirm the archive override before retiring."
+  },
+  "shieldSweepIlliquidConfirmCheck": {
+    "message": "Déplacer quand même ce burner vers les Shields retirés (récupérable plus tard)",
+    "englishSource": "Move this burner to Retired Shields anyway (I can recover these later)"
+  },
+  "shieldSweepIlliquidDesc": {
+    "message": "$nfts$ NFT et $lps$ position(s) LP détectés ne pouvant pas être échangés automatiquement en USDC.",
+    "englishSource": "Detected $nfts$ NFT(s) and $lps$ LP position(s) that cannot auto-swap to USDC.",
+    "placeholders": {
+      "nfts": {
+        "content": "$1"
+      },
+      "lps": {
+        "content": "$2"
+      }
+    }
+  },
+  "shieldSweepIlliquidTitle": {
+    "message": "Sécurité NFT / LP",
+    "englishSource": "NFT / LP safety gate"
+  },
+  "shieldSweepScanFailed": {
+    "message": "Impossible d’analyser les soldes du burner. Vérifiez la connexion et réessayez.",
+    "englishSource": "Could not scan burner balances. Check connection and retry."
+  },
+  "shieldSweepToMiden": {
+    "message": "Rapatrier sur Miden",
+    "englishSource": "Sweep to Miden"
+  },
+  "shieldSweepUnswappedDesc": {
+    "message": "$tokens$ solde(s) ERC-20 non échangés détectés. Transférez manuellement ou confirmez pour rapatrier l’USDC.",
+    "englishSource": "Detected $tokens$ unswapped ERC-20 token balance(s). Transfer manually or confirm archive override to sweep USDC.",
+    "placeholders": {
+      "tokens": {
+        "content": "$1"
+      }
+    }
+  },
+  "shieldTypedDataPreviewLabel": {
+    "message": "Données typées",
+    "englishSource": "Typed data payload"
+  },
+  "shieldUnlimitedApprovalDesc": {
+    "message": "Le jeton $token$ accorde une dépense illimitée à $spender$. Plafonnez au montant exact.",
+    "englishSource": "Token $token$ grants unlimited spend to $spender$. Clamp to an exact amount.",
+    "placeholders": {
+      "token": {
+        "content": "$1"
+      },
+      "spender": {
+        "content": "$2"
+      }
+    }
+  },
+  "shieldUnlimitedApprovalTitle": {
+    "message": "Avertissement : autorisation illimitée",
+    "englishSource": "Unlimited approval warning"
+  },
+  "shieldZonePrivateShort": {
+    "message": "Privée",
+    "englishSource": "Private"
+  },
+  "shieldZonePublicLabel": {
+    "message": "Burner public",
+    "englishSource": "Public Burner"
+  },
+  "shieldZonePublicShort": {
+    "message": "Publique",
+    "englishSource": "Public"
+  },
+  "shieldSweepNativeDesc": {
+    "message": "Solde $symbol$ non nul détecté. Effectuez un swap avant le balayage ou confirmez la dérogation d’archivage pour le laisser tel quel.",
+    "englishSource": "Detected a non-zero $symbol$ balance. Swap it before sweeping or confirm the archive override to leave it behind.",
+    "placeholders": {
+      "symbol": {
+        "content": "$1"
+      }
+    }
+  },
+  "shieldSweepPendingSettlement": {
+    "message": "Regroupez les opérations soumises et en attente de règlement. Le « burner » restera actif jusqu’à ce que le règlement soit effectué.",
+    "englishSource": "Sweep submitted and pending settlement. The burner will stay active until settlement completes."
   }
 }

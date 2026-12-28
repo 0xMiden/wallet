@@ -87,6 +87,7 @@ export function useAllBalances(address: string, tokenMetadatas: Record<string, A
   const balanceRefreshFailedFromStore = useWalletStore(s => s.balanceRefreshFailed?.[address] ?? false);
   const balanceReadInFlightFromStore = useWalletStore(s => s.balanceReadInFlight[address] ?? false);
   const hasCompletedInitialSync = useWalletStore(s => s.hasCompletedInitialSync);
+  const storageUnavailable = useWalletStore(s => Boolean(s.storageUnavailable));
   const extension = isExtension();
   const [readStatusByAddress, setReadStatusByAddress] = useState<Record<string, BalanceReadStatus>>({});
   const readStatus = readStatusByAddress[address] ?? EMPTY_BALANCE_READ_STATUS;
@@ -187,8 +188,19 @@ export function useAllBalances(address: string, tokenMetadatas: Record<string, A
   }, [address, hasLandedBalances, updateReadStatus]);
 
   useEffect(() => {
+    if (!extension || !storageUnavailable) return;
+    const retry = extensionRetry.current;
+    if (retry?.address === address) {
+      clearTimeout(retry.timer);
+      extensionRetry.current = null;
+    }
+    updateReadStatus(address, { balanceReadInFlight: false, extensionRetryActive: false });
+  }, [address, extension, storageUnavailable, updateReadStatus]);
+
+  useEffect(() => {
     if (
       !extension ||
+      storageUnavailable ||
       hasLandedBalances ||
       !hasCompletedInitialSync ||
       readStatus.extensionRetryActive ||
@@ -199,7 +211,13 @@ export function useAllBalances(address: string, tokenMetadatas: Record<string, A
     }
     // The popup reads miden_sync_data on its own 3-second poll after the forced sync settles.
     const timer = setTimeout(() => {
-      if (!mounted.current || useWalletStore.getState().balances[address] !== undefined) return;
+      if (
+        !mounted.current ||
+        useWalletStore.getState().storageUnavailable ||
+        useWalletStore.getState().balances[address] !== undefined
+      ) {
+        return;
+      }
       if (extensionRetry.current?.address === address) return;
       updateReadStatus(address, { readFailed: true });
     }, EXTENSION_BALANCE_POLL_INTERVAL);
@@ -212,6 +230,7 @@ export function useAllBalances(address: string, tokenMetadatas: Record<string, A
     hasLandedBalances,
     readStatus.extensionRetryActive,
     readStatus.readFailed,
+    storageUnavailable,
     updateReadStatus
   ]);
 
@@ -226,7 +245,7 @@ export function useAllBalances(address: string, tokenMetadatas: Record<string, A
   // fetchBalances action, which every reader goes through and which holds the in-flight entry
   // On extension, balances arrive via SyncCompleted broadcast — skip WASM polling
   const fetchBalancesWithDeduping = useCallback(async () => {
-    if (isExtension()) return;
+    if (isExtension() || useWalletStore.getState().storageUnavailable) return;
 
     // Another reader already has this address in flight; the action would skip it anyway
     if (fetchingAddresses.has(address)) return;
@@ -251,6 +270,7 @@ export function useAllBalances(address: string, tokenMetadatas: Record<string, A
 
   // Manual mutate function for compatibility
   const mutate = useCallback(() => {
+    if (useWalletStore.getState().storageUnavailable) return Promise.resolve();
     if (extension) {
       if (extensionRetry.current?.address === address) return Promise.resolve();
       const generation = ++retryGeneration.current;
@@ -278,8 +298,25 @@ export function useAllBalances(address: string, tokenMetadatas: Record<string, A
             return;
           }
 
+          if (useWalletStore.getState().storageUnavailable) {
+            extensionRetry.current = null;
+            updateReadStatus(address, {
+              balanceReadInFlight: false,
+              extensionRetryActive: false
+            });
+            return;
+          }
+
           const timer = setTimeout(() => {
             if (!mounted.current || extensionRetry.current?.generation !== generation) return;
+            if (useWalletStore.getState().storageUnavailable) {
+              extensionRetry.current = null;
+              updateReadStatus(address, {
+                balanceReadInFlight: false,
+                extensionRetryActive: false
+              });
+              return;
+            }
             const landed = useWalletStore.getState().balances[address] !== undefined;
             extensionRetry.current = null;
             updateReadStatus(address, {
@@ -301,6 +338,7 @@ export function useAllBalances(address: string, tokenMetadatas: Record<string, A
 
   // Initial fetch and polling
   useEffect(() => {
+    if (storageUnavailable) return;
     // Per run, not per component: an address change re-runs this effect, and a tick the old run
     // deferred must not wake up into the new run's liveness and fetch the old address.
     let live = true;
@@ -325,7 +363,7 @@ export function useAllBalances(address: string, tokenMetadatas: Record<string, A
       live = false;
       clearInterval(intervalId);
     };
-  }, [fetchBalancesWithDeduping]);
+  }, [fetchBalancesWithDeduping, storageUnavailable]);
 
   // Return SWR-compatible shape for backward compatibility
   return {

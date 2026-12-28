@@ -4,7 +4,8 @@ import { useTranslation } from 'react-i18next';
 
 import { useBackWithFallback } from 'app/hooks/useBackWithFallback';
 import { Icon, IconName } from 'app/icons/v2';
-import { Button, ButtonVariant, ErrorLine, Notice, Pill, Skeleton, WaveDots } from 'components/ui';
+import { AmountInput } from 'components/AmountInput';
+import { Button, ButtonVariant, Card, ErrorLine, Notice, Pill, Skeleton, WaveDots } from 'components/ui';
 import { SubPageLayout } from 'components/ui/SubPageLayout';
 import { buildAlertScopeKey, useAlertsStore } from 'lib/alerts/store';
 import { formatUsdDisplay } from 'lib/i18n/amount-display';
@@ -275,17 +276,19 @@ export const PerpsDeposit: FC = () => {
         </Notice>
       )}
 
-      <label className="flex flex-col gap-1">
-        <span className="text-label text-muted">{t('perpsFundingAmountLabel')}</span>
-        <input
-          type="text"
-          inputMode="decimal"
+      <Card surface="fill" padding="tile" className="border border-hairline">
+        <AmountInput
           value={amountUsd}
+          preservePrecision
+          decimalsLimit={6}
+          prefix="$"
+          accent="perps"
+          label={t('perpsFundingAmountLabel')}
+          aria-label={t('perpsFundingAmountLabel')}
           data-testid="perps-deposit-amount"
-          onChange={e => setAmountUsd(e.target.value)}
-          className="h-11 rounded-xl border border-hairline bg-fill px-3 text-value text-ink tabular-nums outline-none focus-visible:ring-2 focus-visible:ring-accent-perps"
+          onValueChange={value => setAmountUsd(value ?? '')}
         />
-      </label>
+      </Card>
 
       {quotePending && <WaveDots label={t('calculatingQuote')} className="px-1 text-muted" />}
       {quote && (

@@ -9,7 +9,15 @@ import { MidenDAppErrorType, MidenDAppMessageType, MidenDAppRequest, MidenDAppRe
 import type { AuthPurpose } from 'lib/auth/auth-purpose';
 import type { StrictAuthenticationProtectors } from 'lib/auth/strict-action-authentication';
 import { installBackupSignalHandler } from 'lib/backup/adopt-signal';
-import { deleteBackupProfile, onBackupLock, runBackupRefresh } from 'lib/backup/refresh';
+import { captureBadgeSyncToken, deleteBackupProfile, onBackupLock, runBackupRefresh } from 'lib/backup/refresh';
+import { backupStorageEpoch } from 'lib/backup/state';
+import {
+  BADGE_STORAGE_KEY,
+  hasAnyBadgeWitness,
+  readBadgeSyncPrivateRecord,
+  type BadgeId,
+  type BadgeWitness
+} from 'lib/badges/types';
 import { getMessage } from 'lib/i18n';
 import { isMainnetAccountAdmitted, redeemMainnetAccessCode } from 'lib/mainnet-access';
 import { importAllNotes, retryDeadletteredNotes as drainNoteDeadletter } from 'lib/miden/activity';
@@ -28,6 +36,7 @@ import {
   toFront,
   store,
   inited,
+  isUnlocked,
   locked,
   unlocked,
   withInited,
@@ -53,6 +62,8 @@ import type {
   IConsumeClaimPacketLink,
   QueuedClaimPacketCreateResult
 } from 'lib/miden/claim-links/types';
+import type { IShieldBurner } from 'lib/miden/db/types';
+import { inStorageTurn } from 'lib/miden/front/storage';
 import type { PerpsBurnerMetadata } from 'lib/miden/perps-key/derive';
 import type { HyperliquidNetwork, HyperliquidUserActionPayload } from 'lib/miden/perps-key/hyperliquid-digest';
 import type { PerpsBurnerEvmWithdrawTarget } from 'lib/miden/perps-key/sign-rules';
@@ -82,6 +93,11 @@ import {
   toPersistedSpendingLimit,
   toSerializedSpendingLimitAssessment
 } from 'lib/miden/spending-limits/types';
+import {
+  assertWalletStorageAvailable,
+  getWalletStorageFailure,
+  observeWalletStorageError
+} from 'lib/miden/storage-health';
 import { buildSdkSignCallback } from 'lib/miden/transaction/sign-callback';
 import { ensureSdkWasmReady } from 'lib/miden-chain/constants';
 import {
@@ -91,7 +107,7 @@ import {
 } from 'lib/miden-chain/effective-endpoints';
 import { MIDEN_NETWORK_NAME } from 'lib/miden-chain/networks-config';
 import { getStorageProvider } from 'lib/platform/storage-adapter';
-import type { PlatformUnlockCommand, PlatformUnlockResult } from 'lib/platform-auth/types';
+import type { PlatformAuthCredential, PlatformUnlockCommand, PlatformUnlockResult } from 'lib/platform-auth/types';
 import { detectPerpsPlatform } from 'lib/remote-config/availability';
 import {
   ensurePerpsBackendEligibility,
@@ -103,6 +119,7 @@ import {
 import type { PerpsCctpFundingConfig, PerpsPlatform, RelayConfig } from 'lib/remote-config/schema';
 import {
   getRelayChain,
+  isBurnerShieldEnabled,
   selectPerpsConfig,
   selectPerpsRelayConfig,
   selectPredictionsConfig,
@@ -131,6 +148,9 @@ import {
   RelaySignRequest,
   RelaySignResult,
   SerializedSpend,
+  ShieldBurnerPatch,
+  ShieldSignedMessageResult,
+  ShieldTransitRingStatus,
   SignEvmOperation,
   WalletAccount,
   WalletMessageType,
@@ -163,9 +183,11 @@ import {
   requestAssets,
   requestImportPrivateNote,
   requestConsumableNotes,
+  requestGuardianAuth,
   requestGuardianInfo,
   requestLoginKey,
   requestLoginSign,
+  requestMultisigProposalApproval,
   waitForTransaction
 } from './dapp';
 
@@ -247,9 +269,7 @@ export async function init() {
     // The encrypted backup's keys live in this realm, so a Guardian adoption or a completed
     // transaction seen here refreshes the history directly; a realm without this handler (the
     // extension popup) forwards the signal here.
-    installBackupSignalHandler(reason => {
-      runBackupRefresh(reason);
-    });
+    installBackupSignalHandler((reason, badgeWitnesses) => refreshBackup(reason, badgeWitnesses));
     const vault = await getVault(); // wait for vault initialization
     const vaultExist = (await vault.isExist()) && (await keepsSetupPendingAdmission());
     console.log('[Actions.init] Vault exists:', vaultExist);
@@ -262,7 +282,13 @@ export async function getFrontState(): Promise<GetStateResponse['state']> {
   try {
     const state = store.getState();
     if (state.inited) {
-      return { ...toFront(state), backendInitialized: true };
+      // A thrown read fails closed with no id. A resolved id, including the volatile one kept when the disk write
+      // fails, is both the boolean and the generation the recovery screen binds to.
+      const storage = await getWalletStorageFailure().then(
+        failure => ({ storageFailure: failure, storageUnavailable: Boolean(failure) }),
+        () => ({ storageFailure: undefined, storageUnavailable: true })
+      );
+      return { ...toFront(state), backendInitialized: true, ...storage };
     }
   } catch {
     // store not initialized yet
@@ -509,6 +535,7 @@ export function registerNewWallet(
           if (unverified.length > 0) await assertEveryMainnetAdmitted(unverified);
         }
         const ownMnemonicFlag = await vault.isOwnMnemonic();
+        await captureBeforeUnlock(vault, accounts);
         unlocked({
           vault,
           accounts,
@@ -563,6 +590,7 @@ export function registerWalletFromHotKey(password?: string, keyPairPayload?: str
           if (unverified.length > 0) await assertEveryMainnetAdmitted(unverified);
         }
         const ownMnemonicFlag = await vault.isOwnMnemonic();
+        await captureBeforeUnlock(vault, accounts);
         unlocked({
           vault,
           accounts,
@@ -605,6 +633,7 @@ export function registerImportedWallet(
         const currentAccount = await vault.getCurrentAccount();
         if (inviteOnly) await assertEveryMainnetAdmitted(accounts);
         const ownMnemonicFlag = await vault.isOwnMnemonic();
+        await captureBeforeUnlock(vault, accounts);
         unlocked({
           vault,
           accounts,
@@ -643,12 +672,29 @@ export function registerAlertsLockListener(fn: () => void): () => void {
   return () => alertsLockListeners.delete(fn);
 }
 
+const shieldResetListeners = new Set<() => void>();
+
+export function registerShieldResetListener(fn: () => void): () => void {
+  shieldResetListeners.add(fn);
+  return () => shieldResetListeners.delete(fn);
+}
+
 function onAlertsLock(): void {
   for (const listener of alertsLockListeners) {
     try {
       listener();
     } catch (error) {
       console.warn('[lock] Alerts lock listener failed:', error);
+    }
+  }
+}
+
+function onShieldReset(): void {
+  for (const listener of shieldResetListeners) {
+    try {
+      listener();
+    } catch (error) {
+      console.warn('[shield] Reset listener failed:', error);
     }
   }
 }
@@ -689,6 +735,7 @@ export async function lockForResetInTurn() {
     onAlertsLock();
     clearEphemeralClaimSecrets();
     locked();
+    onShieldReset();
     // Only the vault being locked gives up its insert-key sink; one an unlock in
     // flight just installed stays (#878).
     vault?.retire();
@@ -701,6 +748,20 @@ export function unlock(password?: string) {
     () => Vault.setup(password),
     () => true
   );
+}
+
+async function captureBeforeUnlock(vault: Vault, accounts: WalletAccount[], canAdopt = () => true) {
+  const rpc = getEffectiveRpcUrl();
+  try {
+    if (!vault.storageJournal || (await getWalletStorageFailure())) return;
+    const { captureWalletAccounts } = await import('./storage-recovery');
+    await captureWalletAccounts(vault, accounts, () => {
+      if (!canAdopt() || getEffectiveRpcUrl() !== rpc) throw new Error('The wallet changed');
+    });
+  } catch (error) {
+    observeWalletStorageError(error);
+    console.warn('[Actions] unlock recovery capture failed:', error);
+  }
 }
 
 function unlockUsing(createVault: () => Promise<Vault>, canAdopt: () => boolean) {
@@ -736,11 +797,15 @@ function unlockUsing(createVault: () => Promise<Vault>, canAdopt: () => boolean)
         await vault
           .backfillRelayEvmAddresses()
           .catch(e => console.warn('[unlock] relay address backfill failed (non-fatal):', e));
+        // Best-effort also: a hot key that stays in an older wrap format still signs.
+        await vault.rewrapHotKeys().catch(e => console.warn('[unlock] hot key rewrap failed (non-fatal):', e));
         const accounts = await vault.fetchAccounts();
         const settings = await vault.fetchSettings();
         const currentAccount = await vault.getCurrentAccount();
         const ownMnemonic = await vault.isOwnMnemonic();
         const seedPhraseStatus = await vault.fetchSeedPhraseStatus();
+        if (!canAdopt()) throw new PublicError(getMessage('passkeyUnlockUnavailable'));
+        await captureBeforeUnlock(vault, accounts, canAdopt);
         if (!canAdopt()) throw new PublicError(getMessage('passkeyUnlockUnavailable'));
         unlocked({
           vault,
@@ -818,6 +883,7 @@ export function updateCurrentAccount(accPublicKey: string) {
   return withUnlocked(async ({ vault }) => {
     const currentAccount = await vault.setCurrentAccount(accPublicKey);
     currentAccountUpdated(currentAccount);
+    onShieldReset();
   });
 }
 
@@ -995,10 +1061,13 @@ export async function saveSpendingLimit(
   observedRevision: string | undefined,
   strictlyAuthenticated: boolean
 ): Promise<PersistedSpendingLimit | undefined> {
+  await assertWalletStorageAvailable();
   const saved = await saveStoredSpendingLimit(parseSerializedSpendingLimitDraft(serializedDraft), {
     observedRevision,
     strictlyAuthenticated
   });
+  const { retainSpendingLimits } = await import('./storage-recovery');
+  await retainSpendingLimits();
   return saved === undefined ? undefined : toPersistedSpendingLimit(saved);
 }
 
@@ -1025,22 +1094,21 @@ export async function verifyStrictActionAuthentication(
   await Vault.verifyProtector(credential, purpose);
 }
 
-export function signTransaction(publicKey: string, signingInputs: string) {
-  return withUnlocked(async ({ vault }) => {
-    return await vault.signTransaction(publicKey, signingInputs);
-  });
+export async function signTransaction(publicKey: string, signingInputs: string) {
+  await assertWalletStorageAvailable();
+  return withUnlocked(({ vault }) => vault.signTransaction(publicKey, signingInputs));
 }
 
-export function signWord(publicKey: string, wordHex: string, transactionId?: string, rotationProposal?: true) {
+export async function signWord(publicKey: string, wordHex: string, transactionId?: string, rotationProposal?: true) {
+  await assertWalletStorageAvailable();
   return withUnlocked(async ({ vault }) => {
     return await vault.signWord(publicKey, wordHex, transactionId, rotationProposal);
   });
 }
 
-export function signEvm(accountPublicKey: string, operation: SignEvmOperation) {
-  return withUnlocked(async ({ vault }) => {
-    return await vault.signEvm(accountPublicKey, operation);
-  });
+export async function signEvm(accountPublicKey: string, operation: SignEvmOperation) {
+  await assertWalletStorageAvailable();
+  return withUnlocked(({ vault }) => vault.signEvm(accountPublicKey, operation));
 }
 
 function signatureParity(yParity: number | undefined): 0 | 1 {
@@ -1061,6 +1129,7 @@ function signatureParity(yParity: number | undefined): 0 | 1 {
  */
 export async function signRelay(accountPublicKey: string, request: RelaySignRequest): Promise<RelaySignResult> {
   try {
+    await assertWalletStorageAvailable();
     const chainId = relaySignChainId(request);
     await initBridgeConfig();
     const chain = getRelayChain(chainId);
@@ -1162,7 +1231,12 @@ interface HyperCoreDomainSpec {
     burnerIndex: number,
     network: HyperliquidNetwork,
     action: HyperliquidUserActionPayload,
-    opts: { closeOnly: boolean; credential?: string; authPurpose?: AuthPurpose },
+    opts: {
+      closeOnly: boolean;
+      credential?: string;
+      platformCredential?: PlatformAuthCredential;
+      authPurpose?: AuthPurpose;
+    },
     domainConfig: HyperCoreDomainPolicyConfig
   ) => Promise<PerpsSignUserActionResult>;
   signBurnerEvmOp: (
@@ -1213,6 +1287,7 @@ const HYPERCORE_DOMAINS: Record<HyperCoreDomainKey, HyperCoreDomainSpec> = {
         allowedBuilder: domainConfig.builderAddress,
         maxBuilderFeeBps: domainConfig.maxBuilderFeeBps,
         credential: opts.credential,
+        ...(opts.platformCredential !== undefined ? { platformCredential: opts.platformCredential } : {}),
         authPurpose: opts.authPurpose
       }),
     signBurnerEvmOp: (vault, accountPublicKey, burnerIndex, request, opts) =>
@@ -1252,7 +1327,8 @@ const HYPERCORE_DOMAINS: Record<HyperCoreDomainKey, HyperCoreDomainSpec> = {
         spotUsdcTokenId: domainConfig.funding?.nearIntents?.spotUsdcTokenId,
         allowedBuilder: domainConfig.builderAddress,
         maxBuilderFeeBps: domainConfig.maxBuilderFeeBps,
-        credential: opts.credential
+        credential: opts.credential,
+        ...(opts.platformCredential !== undefined ? { platformCredential: opts.platformCredential } : {})
       }),
     signBurnerEvmOp: (vault, accountPublicKey, burnerIndex, request, opts) =>
       vault.signPredictionsBurnerEvmOp(accountPublicKey, burnerIndex, request, opts)
@@ -1325,6 +1401,7 @@ async function resolvePerpsWithdrawTarget(
 
 function withPerpsVault<T>(fn: (vault: Vault) => Promise<T>): Promise<T> {
   return withUnlocked(async ({ vault }) => {
+    await assertWalletStorageAvailable();
     try {
       return await fn(vault);
     } finally {
@@ -1414,7 +1491,7 @@ async function hyperCoreSignUserAction(
   accountPublicKey: string,
   burnerIndex: number,
   action: HyperliquidUserActionPayload,
-  opts?: { credential?: string; authPurpose?: AuthPurpose }
+  opts?: { credential?: string; platformCredential?: PlatformAuthCredential; authPurpose?: AuthPurpose }
 ): Promise<PerpsSignUserActionResult> {
   const policy = await resolveHyperCoreBackendPolicy(domain);
   return withPerpsVault(vault =>
@@ -1427,6 +1504,7 @@ async function hyperCoreSignUserAction(
       {
         closeOnly: policy.closeOnly,
         credential: opts?.credential,
+        ...(opts?.platformCredential !== undefined ? { platformCredential: opts.platformCredential } : {}),
         authPurpose: opts?.authPurpose
       },
       policy.domainConfig
@@ -1522,7 +1600,7 @@ export function perpsSignUserAction(
   accountPublicKey: string,
   burnerIndex: number,
   action: HyperliquidUserActionPayload,
-  opts?: { credential?: string; authPurpose?: AuthPurpose }
+  opts?: { credential?: string; platformCredential?: PlatformAuthCredential; authPurpose?: AuthPurpose }
 ): Promise<PerpsSignUserActionResult> {
   return hyperCoreSignUserAction('perps', accountPublicKey, burnerIndex, action, opts);
 }
@@ -1599,7 +1677,7 @@ export function predictionsSignUserAction(
   accountPublicKey: string,
   burnerIndex: number,
   action: HyperliquidUserActionPayload,
-  opts?: { credential?: string }
+  opts?: { credential?: string; platformCredential?: PlatformAuthCredential }
 ): Promise<PredictionsSignUserActionResult> {
   return hyperCoreSignUserAction('predictions', accountPublicKey, burnerIndex, action, opts);
 }
@@ -1610,6 +1688,121 @@ export function predictionsSignBurnerEvmOp(
   request: RelaySignRequest
 ): Promise<RelaySignResult> {
   return hyperCoreSignBurnerEvmOp('predictions', accountPublicKey, burnerIndex, request);
+}
+
+function assertBurnerShieldEnabled(): void {
+  if (!isBurnerShieldEnabled()) {
+    throw new PublicError('Burner Shield is disabled');
+  }
+}
+
+export function shieldGetOrCreateBurner(
+  accountPublicKey: string,
+  origin: string,
+  chainId: number,
+  mode?: IShieldBurner['mode']
+): Promise<IShieldBurner> {
+  assertBurnerShieldEnabled();
+  return withPerpsVault(vault => vault.getOrCreateShieldBurner(accountPublicKey, origin, chainId, mode));
+}
+
+export function shieldRotateBurner(accountPublicKey: string, origin: string, chainId: number): Promise<IShieldBurner> {
+  assertBurnerShieldEnabled();
+  return withPerpsVault(vault => vault.rotateShieldBurner(accountPublicKey, origin, chainId));
+}
+
+export function shieldRetireBurner(accountPublicKey: string, origin: string): Promise<IShieldBurner> {
+  assertBurnerShieldEnabled();
+  return withPerpsVault(vault => vault.retireShieldBurner(accountPublicKey, origin));
+}
+
+export function shieldListBurners(accountPublicKey: string, includeRetired?: boolean): Promise<IShieldBurner[]> {
+  assertBurnerShieldEnabled();
+  return withPerpsVault(vault => vault.listShieldBurners(accountPublicKey, includeRetired));
+}
+
+export function shieldUpdateBurner(
+  accountPublicKey: string,
+  origin: string,
+  patch: ShieldBurnerPatch
+): Promise<IShieldBurner> {
+  assertBurnerShieldEnabled();
+  return withPerpsVault(vault => vault.updateShieldBurner(accountPublicKey, origin, patch));
+}
+
+export function shieldPreviewAddresses(
+  accountPublicKey: string,
+  startSiteIndex: number,
+  siteCount: number,
+  epochsPerSite: number,
+  startEpoch?: number
+): Promise<Array<{ siteIndex: number; epoch: number; address: Address }>> {
+  assertBurnerShieldEnabled();
+  return withPerpsVault(vault =>
+    vault.previewShieldAddresses(accountPublicKey, startSiteIndex, siteCount, epochsPerSite, startEpoch)
+  );
+}
+
+export async function shieldSignEvmOp(
+  accountPublicKey: string,
+  origin: string,
+  chainId: number,
+  request: RelaySignRequest,
+  expected?: { expectedEpoch?: number; expectedAddress?: Address }
+): Promise<RelaySignResult> {
+  await initBridgeConfig();
+  assertBurnerShieldEnabled();
+  const chain = getRelayChain(chainId);
+  if (!chain) throw new PublicError('The relay does not serve this chain');
+  return withPerpsVault(vault => vault.signShieldEvmOp(accountPublicKey, origin, chain, request, expected));
+}
+
+export async function shieldSignSlotEvmOp(
+  accountPublicKey: string,
+  siteIndex: number,
+  epoch: number,
+  chainId: number,
+  request: RelaySignRequest
+): Promise<RelaySignResult> {
+  await initBridgeConfig();
+  assertBurnerShieldEnabled();
+  const chain = getRelayChain(chainId);
+  if (!chain) throw new PublicError('The relay does not serve this chain');
+  return withPerpsVault(vault => vault.signShieldSlotEvmOp(accountPublicKey, siteIndex, epoch, chain, request));
+}
+
+export function shieldSignPersonalMessage(
+  accountPublicKey: string,
+  origin: string,
+  message: string,
+  expected?: { expectedEpoch?: number; expectedAddress?: Address }
+): Promise<ShieldSignedMessageResult> {
+  assertBurnerShieldEnabled();
+  return withPerpsVault(vault => vault.signShieldPersonalMessage(accountPublicKey, origin, message, expected));
+}
+
+export function shieldSignTypedData(
+  accountPublicKey: string,
+  origin: string,
+  chainId: number,
+  typedData: unknown,
+  expected?: { expectedEpoch?: number; expectedAddress?: Address }
+): Promise<ShieldSignedMessageResult> {
+  assertBurnerShieldEnabled();
+  return withPerpsVault(vault => vault.signShieldTypedData(accountPublicKey, origin, chainId, typedData, expected));
+}
+
+export function shieldGetTransitRingStatus(accountPublicKey: string): Promise<ShieldTransitRingStatus> {
+  assertBurnerShieldEnabled();
+  return withUnlocked(({ vault }) => vault.getShieldTransitRingStatus(accountPublicKey, isInviteOnlyNetwork()));
+}
+
+export function shieldEnsureTransitRing(accountPublicKey: string): Promise<ShieldTransitRingStatus> {
+  assertBurnerShieldEnabled();
+  return withUnlocked(async ({ vault }) => {
+    await ensureSdkWasmReady();
+    return vault.ensureShieldTransitRing(accountPublicKey, isInviteOnlyNetwork());
+  });
 }
 
 export function persistNewHotKey(newHotPubKey: string, newHotCiphertext: string) {
@@ -1949,6 +2142,12 @@ export async function processDApp(
     case MidenDAppMessageType.LoginSignRequest:
       return queued(() => requestLoginSign(origin, req, sessionId));
 
+    case MidenDAppMessageType.GuardianAuthRequest:
+      return queued(() => requestGuardianAuth(origin, req, sessionId));
+
+    case MidenDAppMessageType.MultisigProposalApprovalRequest:
+      return queued(() => requestMultisigProposalApproval(origin, req, sessionId));
+
     case MidenDAppMessageType.AssetsRequest:
       return queued(() => requestAssets(origin, req, sessionId));
 
@@ -2049,7 +2248,38 @@ export function removeSeedPhrase(password?: string) {
  * Run the encrypted-backup refresh of one event (lib/backup/refresh.ts). Never
  * throws: the outcome says what happened, and a no-op off mainnet or while locked.
  */
-export function refreshBackup(reason: BackupRefreshReason): Promise<BackupRefreshOutcome> {
+export async function refreshBackup(
+  reason: BackupRefreshReason,
+  badgeWitnesses?: Partial<Record<BadgeId, BadgeWitness>>
+): Promise<BackupRefreshOutcome> {
+  if (reason === 'badges-changed' && hasAnyBadgeWitness(badgeWitnesses)) {
+    const sanitized = readBadgeSyncPrivateRecord({ v: 1, witnesses: badgeWitnesses, credentials: {} }).witnesses;
+    if (hasAnyBadgeWitness(sanitized)) {
+      const initial = store.getState();
+      if (!isUnlocked(initial)) return 'locked';
+      const { vault } = initial;
+      const badgeSyncToken = captureBadgeSyncToken();
+      const witnessSave = await inStorageTurn<'saved' | 'locked' | 'failed'>(BADGE_STORAGE_KEY, async () => {
+        const current = store.getState();
+        if (!isUnlocked(current) || current.vault !== vault || backupStorageEpoch() !== badgeSyncToken.storageEpoch) {
+          return 'locked';
+        }
+        try {
+          await vault.mergeBadgeSyncPrivateRecord({ witnesses: sanitized });
+          return 'saved';
+        } catch (error) {
+          console.warn('[backup] failed to save private badge witnesses', error);
+          return 'failed';
+        }
+      });
+      if (witnessSave !== 'saved') return witnessSave;
+      const after = store.getState();
+      if (!isUnlocked(after) || after.vault !== vault || backupStorageEpoch() !== badgeSyncToken.storageEpoch) {
+        return 'locked';
+      }
+      return runBackupRefresh(reason, badgeSyncToken);
+    }
+  }
   return runBackupRefresh(reason);
 }
 

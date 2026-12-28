@@ -2,7 +2,6 @@ import {
   Account,
   AccountFile,
   type AccountId,
-  Address,
   type AssetVault,
   type AuthSecretKey,
   Endpoint,
@@ -49,7 +48,10 @@ import {
 } from 'lib/miden/claim-links/lifecycle';
 import { importReconstructedPacketNote, reconstructPacketSlotForReclaim } from 'lib/miden/claim-links/transport';
 import type { BuildClaimPacketCreateInput, IConsumeClaimPacketLink } from 'lib/miden/claim-links/types';
+import { readGuardianDriftCommitment } from 'lib/miden/guardian/sync-account-read';
+import { assertIgnoredInputNotesConsumed, EmptyIgnoredInputNotesError } from 'lib/miden/guardian/tip-execution';
 import { assertSwapAccountBalance, getSwapFeeContextSync, type SwapFeeContext } from 'lib/miden/swap/balance';
+import { normalizedFaucetId } from 'lib/miden/swap/faucet-ids';
 import { UnpostablePrivateOrderError, unpostablePrivateOrderError } from 'lib/miden/swap/order-note-type';
 import { computeSyncBackoffMs, monotonicNowMs } from 'lib/miden/sync-backoff';
 import { ensureSdkWasmReady, isOtherNetworkGuardian } from 'lib/miden-chain/constants';
@@ -86,7 +88,12 @@ import { WalletType } from 'screens/onboarding/types';
 
 import { applyAfterSubmit, orderNoteBytesOf, requestOrderOf, type RequestOrder } from './apply-after-submit';
 import { COMMIT_WAIT_POLL_INTERVAL_MS, NoteExportType } from './constants';
-import { type ConsumableNoteDto, isStandardPayment, reduceConsumableNoteRecords } from './consumable-notes';
+import {
+  attachmentOrderAndDepth,
+  type ConsumableNoteDto,
+  isStandardPayment,
+  reduceConsumableNoteRecords
+} from './consumable-notes';
 import { DELEGATED_PROVE_TIMEOUT_MS } from './delegated-prove-timeout';
 import { deriveGuardianColdKey, type DeriveGuardianColdSeed } from './derive-seed';
 import { assertE2eTransactionsAllowed } from './e2e-write-policy';
@@ -119,15 +126,18 @@ import { readPswapOrderNote } from './pswap-order-note';
 import {
   errorMessageParts,
   isAccountNotFoundOnChainError,
+  isAlreadyConsumedError,
   isApplyAfterSubmitError,
+  isKilledPipeline,
   isPipelineKillLink,
   isSubmitCrossingUnrecorded,
+  isWasmTrap,
   markErrorBeforeSubmit,
   markLockEvictedError,
   readWasmHandle,
   rethrowTrapOrKill
 } from './sdk-error-code';
-import { sdkStoreNameFor } from './store-name';
+import { clearSdkRecoveryStorePin as clearMainnetStorePin, pinSdkRecoveryStore, sdkStoreNameFor } from './store-name';
 import { readSubmitEvidence } from './submit-evidence';
 import { bindFeeFaucetClientScope, syncAndRecordFeeFaucet } from './sync-and-record-fee-faucet';
 import { awaitTestConsumeAuthorization } from './test-consume-authorization';
@@ -170,6 +180,7 @@ import {
   reclaimDisabledP2ideTarget,
   resolveSendReclaimHeight
 } from '../helpers';
+import { WalletStorageUnavailableError } from '../storage-health';
 
 /** Construct a lock/client-replacement poison error tagged as lock-evicted for pre-submit tracking. */
 const evictedPoisonError = (message: string): WasmClientPoisonedError => {
@@ -437,6 +448,24 @@ export interface PswapConsumeRequestInputs {
   creatorAccountId: string;
 }
 
+/** The result of one import of an Unverified swap note (`verifyUnverifiedSwapNotes`). */
+export interface SwapNoteVerification {
+  noteId: string;
+  /** The order id that the note's PSWAP attachment names. */
+  orderId: string;
+  /** True when the note is now Committed (it can be consumed) or consumed. */
+  verified: boolean;
+  /** The message of an import that failed. */
+  error?: string;
+}
+
+/** The result of one single-note verification step (`verifyUnverifiedSwapNotes`). */
+export interface SwapNoteVerificationStep {
+  result: SwapNoteVerification | null;
+  /** True when at least one more matching unskipped payback note remains in the unverified listing. */
+  hasMore: boolean;
+}
+
 export interface PswapCancelRequestOptions {
   /**
    * Read the order note from the node when this client's output-note store has no record of it: the order was placed
@@ -619,6 +648,17 @@ type RealmReader = {
 };
 let realmReader: RealmReader | undefined;
 
+export function useSdkRecoveryStore(rpcUrl: string, usesCedarStore: boolean): void {
+  pinSdkRecoveryStore(rpcUrl, usesCedarStore);
+  // An in-flight operation can still own the displaced reader.
+  realmReader = undefined;
+}
+
+export function clearSdkRecoveryStorePin(): void {
+  clearMainnetStorePin();
+  realmReader = undefined;
+}
+
 /**
  * The ONE raw reader client each realm uses (issue #868): the consumability
  * read and the guardian PSWAP request build both go through it.
@@ -784,7 +824,7 @@ export class MidenClientInterface {
     client: MidenClient,
     network: string,
     liveness: ClientLiveness = { disposed: false },
-    scope = cacheScope()
+    private readonly scope = cacheScope()
   ) {
     this.client = client;
     this.network = network;
@@ -818,7 +858,17 @@ export class MidenClientInterface {
       const feeFaucetId = getEffectiveFeeFaucetId();
       const proverUrl = getEffectiveProverUrl();
       const storeName = await sdkStoreNameFor(rpcUrl);
+      const { reportSdkStorageFailure } = await import('./storage-recovery-bridge');
+      const storageRecovery = {
+        indexedDb: {
+          durability: 'strict' as const,
+          onFailure: (failure: unknown) => {
+            if (!liveness.disposed) void reportSdkStorageFailure(failure);
+          }
+        }
+      };
       const midenClient = await MidenClient.create({
+        ...storageRecovery,
         rpcUrl,
         ...(storeName ? { storeName } : {}),
         noteTransportUrl,
@@ -879,7 +929,7 @@ export class MidenClientInterface {
         stage,
         workerMode: useWorker ? 'enabled' : 'disabled',
         ...(stage === 'client_create' ? { clientRole: 'primary' } : {}),
-        ...wasmStartupEvidence(error)
+        ...wasmStartupEvidence(error, { fromWorker: useWorker && stage === 'client_create' })
       });
       throw error;
     }
@@ -1628,18 +1678,86 @@ export class MidenClientInterface {
    * details commitment, not a note ID. A dApp's `requestConsume` accepts it
    * once a sync has committed the note ({@link getDetailsCommitmentMatches}, #1389).
    */
-  async importNoteBytes(noteBytes: Uint8Array, hold: WasmLockHold): Promise<string> {
+  private assertNoteImportCurrent(hold: WasmLockHold): void {
+    assertWasmHoldCurrent(hold, 'during note import');
+    if (this.isDisposed) throw new WasmClientPoisonedError('watchdog', new Error('note import client was replaced'));
+    if (cacheScope() !== this.scope) throw new WalletStorageUnavailableError();
+  }
+
+  private freeBorrowedNoteFile(noteFile: NoteFile, hold: WasmLockHold, rethrowTrap = false): void {
     try {
-      const noteFile = deserializeNoteFileOrNote(noteBytes);
+      noteFile.free();
+    } catch (cleanupError) {
+      if (cleanupError instanceof WebAssembly.RuntimeError) {
+        retireWasmClientForCaughtTrap(hold, cleanupError);
+        if (rethrowTrap) throw cleanupError;
+      }
+    }
+  }
+
+  private async retainNoteFileBeforeImport(
+    noteFile: NoteFile,
+    rpcUrl: string,
+    opId: string | undefined,
+    hold: WasmLockHold
+  ): Promise<void> {
+    if (noteFile.noteType() === 'NoteId') return;
+    const bytes = noteFile.serialize();
+    const { retainIncomingNotes } = await import('./storage-recovery-bridge');
+    this.assertNoteImportCurrent(hold);
+    try {
+      await retainIncomingNotes({ notes: [bytes] }, rpcUrl, opId);
+    } catch (error) {
+      if (error instanceof WebAssembly.RuntimeError) retireWasmClientForCaughtTrap(hold, error);
+      rethrowTrapOrKill(error);
+      if (error instanceof WalletStorageUnavailableError) throw error;
+      throw new WalletStorageUnavailableError({ cause: error });
+    }
+    this.assertNoteImportCurrent(hold);
+  }
+
+  async importNoteBytes(
+    noteBytes: Uint8Array,
+    hold: WasmLockHold,
+    { quarantinedSimulation = false, opId }: { quarantinedSimulation?: boolean; opId?: string } = {}
+  ): Promise<string> {
+    let noteFile: NoteFile | undefined;
+    let primaryError = false;
+    try {
+      this.assertNoteImportCurrent(hold);
+      const rpcUrl = getEffectiveRpcUrl();
+      noteFile = deserializeNoteFileOrNote(noteBytes);
+      if (quarantinedSimulation) {
+        const commitment = typeof noteFile.detailsCommitment === 'function' ? noteFile.detailsCommitment() : undefined;
+        const noteIdHandle = typeof noteFile.noteId === 'function' ? noteFile.noteId() : undefined;
+        const noteId =
+          noteIdHandle == null
+            ? undefined
+            : typeof noteIdHandle === 'string'
+              ? noteIdHandle
+              : readWasmHandle(noteIdHandle, id => id.toString());
+        if (commitment) {
+          const { quarantineNoteDetailsCommitments } = await import('../note-quarantine');
+          this.assertNoteImportCurrent(hold);
+          await quarantineNoteDetailsCommitments([{ commitment, noteId }]);
+          this.assertNoteImportCurrent(hold);
+        }
+      } else {
+        await this.retainNoteFileBeforeImport(noteFile, rpcUrl, opId, hold);
+      }
+
       // String(...) tolerates both return shapes across the 0.15 alpha line:
       // alpha.4 resolves a NoteId object, current `next` resolves the hex
       // string directly.
       return String(await this.client.notes.import(noteFile));
     } catch (error) {
+      primaryError = true;
       // A trap from either deserialize, the fallback's conversion or the import: this hold's callers catch a
       // note's failure and go on, so the lock may never see it.
       if (error instanceof WebAssembly.RuntimeError) retireWasmClientForCaughtTrap(hold, error);
       throw error;
+    } finally {
+      if (noteFile) this.freeBorrowedNoteFile(noteFile, hold, !primaryError);
     }
   }
 
@@ -1660,6 +1778,120 @@ export class MidenClientInterface {
   }
 
   /**
+   * Verify the swap payback notes that the SDK stored as Unverified. The SDK rebuilds a private PSWAP payback
+   * from the order note and the attachment on chain (`discover_pswap_rounds`), and stores it as Unverified when the
+   * sync window holds no header of its block. Nothing promotes an Unverified note later, and `getConsumableNotes`
+   * reads only Committed notes, so settlement never claims it. An import of the note with its inclusion proof fetches
+   * and authenticates that header and stores the note as Committed, or as consumed when the node has its nullifier.
+   *
+   * Only a P2ID payback note (`depth >= 1`, `isStandardPayment`, and matching requested faucet when supplied) whose
+   * PSWAP attachment names one of `orderIds` and is not in `skipNoteIds` is imported, at most one note per call
+   * (preferring `priorityOrderIds` when supplied). Returns `{ result, hasMore }` so callers never need a trailing
+   * empty scan. Traps retire the client through this hold; kills and `WalletStorageUnavailableError` always propagate.
+   */
+  async verifyUnverifiedSwapNotes(
+    orderIds: readonly string[],
+    hold: WasmLockHold,
+    skipNoteIds: readonly string[] = [],
+    orderRequestedFaucets?: Readonly<Record<string, readonly string[]>>,
+    priorityOrderIds?: readonly string[]
+  ): Promise<SwapNoteVerificationStep> {
+    try {
+      this.assertNoteImportCurrent(hold);
+      const records = await this.client.notes.list({ status: 'unverified' });
+      this.assertNoteImportCurrent(hold);
+      if (records.length === 0) return { result: null, hasMore: false };
+      const wanted = new Set(orderIds);
+      const priority = priorityOrderIds && priorityOrderIds.length > 0 ? new Set(priorityOrderIds) : undefined;
+      const skipped = new Set(skipNoteIds);
+      const allowedFaucets = new Map<string, Set<string>>();
+      if (orderRequestedFaucets) {
+        for (const [orderId, faucets] of Object.entries(orderRequestedFaucets)) {
+          allowedFaucets.set(orderId, new Set(faucets.map(normalizedFaucetId)));
+        }
+      }
+      let chosen: { record: InputNoteRecord; noteId: string; orderId: string; isPriority: boolean } | undefined;
+      let matchingCount = 0;
+      for (const record of records) {
+        const noteId = record.id()?.toString();
+        if (!noteId || skipped.has(noteId)) continue;
+        const attached = attachmentOrderAndDepth(record);
+        if (!attached || attached.depth < 1 || !wanted.has(attached.orderId)) continue;
+        let isPayback = false;
+        try {
+          const details = record.details();
+          if (isStandardPayment(details)) {
+            const expectedFaucets = allowedFaucets.get(attached.orderId);
+            if (!expectedFaucets || expectedFaucets.size === 0) {
+              isPayback = true;
+            } else {
+              const [asset, ...otherAssets] = details.assets().fungibleAssets();
+              isPayback =
+                asset !== undefined &&
+                otherAssets.length === 0 &&
+                expectedFaucets.has(getBech32AddressFromAccountId(asset.faucetId()));
+            }
+          }
+        } catch (detailError) {
+          rethrowTrapOrKill(detailError);
+          if (detailError instanceof WalletStorageUnavailableError) throw detailError;
+          isPayback = false;
+        }
+        if (!isPayback) continue;
+        matchingCount += 1;
+        const isPriority = priority?.has(attached.orderId) === true;
+        if (!chosen) {
+          chosen = { record, noteId, orderId: attached.orderId, isPriority };
+          if (!priority || isPriority) {
+            if (matchingCount >= 2) break;
+          }
+        } else if (isPriority && !chosen.isPriority) {
+          chosen = { record, noteId, orderId: attached.orderId, isPriority: true };
+          break;
+        } else if (chosen.isPriority && matchingCount >= 2) {
+          break;
+        }
+      }
+      if (!chosen) return { result: null, hasMore: false };
+      const hasMore = matchingCount >= 2;
+      let noteFile: NoteFile | undefined;
+      let primaryError = false;
+      try {
+        this.assertNoteImportCurrent(hold);
+        noteFile = readWasmHandle(chosen.record.toInputNote(), inputNote => NoteFile.fromInputNote(inputNote));
+        await this.client.notes.import(noteFile);
+        this.assertNoteImportCurrent(hold);
+        const [after] = await this.client.notes.list({ ids: [chosen.noteId] });
+        this.assertNoteImportCurrent(hold);
+        const verified =
+          after !== undefined && !after.isInclusionPending() && (after.isAuthenticated() || after.isConsumed());
+        return { result: { noteId: chosen.noteId, orderId: chosen.orderId, verified }, hasMore };
+      } catch (error) {
+        primaryError = true;
+        rethrowTrapOrKill(error);
+        if (error instanceof WalletStorageUnavailableError) throw error;
+        if (isAlreadyConsumedError(error)) {
+          return { result: { noteId: chosen.noteId, orderId: chosen.orderId, verified: true }, hasMore };
+        }
+        return {
+          result: {
+            noteId: chosen.noteId,
+            orderId: chosen.orderId,
+            verified: false,
+            error: error instanceof Error ? error.message : String(error)
+          },
+          hasMore
+        };
+      } finally {
+        if (noteFile) this.freeBorrowedNoteFile(noteFile, hold, !primaryError);
+      }
+    } catch (error) {
+      if (error instanceof WebAssembly.RuntimeError) retireWasmClientForCaughtTrap(hold, error);
+      throw error;
+    }
+  }
+
+  /**
    * Pending-note recovery source 2 of 3: import serialized notes recovered
    * from pending Guardian `consume_notes` proposals, attaching a node-fetched
    * inclusion proof when one exists.
@@ -1672,7 +1904,8 @@ export class MidenClientInterface {
     encoded: string,
     accountId: string,
     noteId: string,
-    hold: WasmLockHold
+    hold: WasmLockHold,
+    opId?: string
   ): Promise<void> {
     const summary = TransactionSummary.deserialize(new Uint8Array(Buffer.from(encoded, 'base64')));
     try {
@@ -1698,7 +1931,7 @@ export class MidenClientInterface {
         }
         if (!note || note.recipient().script().root().toHex() !== p2ideRoot) continue;
         if (note.metadata().sender().toString() !== owner) continue;
-        const result = await this.importRecoveryNoteBytes([note.serialize()], hold);
+        const result = await this.importRecoveryNoteBytes([note.serialize()], hold, opId);
         if (result.failures > 0) throw new Error('Could not import a recovered P2IDE note');
       }
     } catch (error) {
@@ -1720,9 +1953,11 @@ export class MidenClientInterface {
 
   async importRecoveryNoteBytes(
     proposalNoteBytes: Uint8Array[],
-    hold: WasmLockHold
+    hold: WasmLockHold,
+    opId?: string
   ): Promise<{ imported: number; failures: number }> {
-    const rpc = new RpcClient(new Endpoint(getEffectiveRpcUrl()));
+    const rpcUrl = getEffectiveRpcUrl();
+    const rpc = new RpcClient(new Endpoint(rpcUrl));
     let imported = 0;
     let failures = 0;
 
@@ -1778,10 +2013,21 @@ export class MidenClientInterface {
         const inputNote = inclusionProof
           ? InputNote.authenticated(note, inclusionProof)
           : InputNote.unauthenticated(note);
-        await this.client.notes.import(NoteFile.fromInputNote(inputNote));
+        const noteFile = NoteFile.fromInputNote(inputNote);
+        let primaryError = false;
+        try {
+          await this.retainNoteFileBeforeImport(noteFile, rpcUrl, opId, hold);
+          await this.client.notes.import(noteFile);
+        } catch (error) {
+          primaryError = true;
+          throw error;
+        } finally {
+          this.freeBorrowedNoteFile(noteFile, hold, !primaryError);
+        }
         imported++;
       } catch (error) {
         rethrowClientFault(error, hold);
+        if (error instanceof WalletStorageUnavailableError) throw error;
         failures++;
         console.warn('[GuardianRecovery] Failed to import one proposal note:', error);
       }
@@ -1790,264 +2036,49 @@ export class MidenClientInterface {
   }
 
   /**
-   * Resolve the public-backfill scan range for a recovered account: binary
-   * search block headers for the first block minted after the account was
-   * created (Guardian `createdAt`, seconds), with a margin for clock skew.
-   * Scanning from the creation block instead of genesis keeps the backfill
-   * proportional to the account's age.
+   * Pending-note recovery source 3 of 3: import the public notes the backfill
+   * read kept (`readRecoverablePublicNotes`), as serialized `NoteFile`s that
+   * already carry their inclusion proofs. The read and its filters run without
+   * the lock; this op makes no node request of its own, so it holds the client
+   * only for the store writes.
    */
-  async resolveRecoveryScanRange(createdAtSeconds: number): Promise<{ startBlock: number; latestBlock: number }> {
-    const rpc = new RpcClient(new Endpoint(getEffectiveRpcUrl()));
-    // ~log2(tip) sequential header reads, so each one gets a short bound and no
-    // retry: a slow node must not spend the caller's whole op deadline here,
-    // and the recovery retries the whole range on the next backend start.
-    const header = (blockNum?: number) =>
-      withRpcTimeout(() => rpc.getBlockHeaderByNumber(blockNum), 'recoveryScanRangeHeader', {
-        timeoutMs: 8_000,
-        retries: 0
-      });
-
-    const latestHeader = await header();
-    const latestBlock = latestHeader.blockNum();
-    const clockSkewMarginSeconds = 600;
-    const target = createdAtSeconds - clockSkewMarginSeconds;
-    if (target <= 0) return { startBlock: 0, latestBlock };
-    // Timestamps only ever NARROW the scan, and this scan runs once: whatever
-    // it skips is skipped forever, because a clean pass clears the one-shot
-    // pending flag. `createdAt` comes from the Guardian operator's clock and the
-    // headers come from the node, so every way those two can disagree is
-    // resolved by scanning MORE, never less.
-    if (latestHeader.timestamp() <= target) {
-      // The account claims to be newer than the chain tip, yet it demonstrably
-      // exists on that chain. One of the two clocks is wrong; starting at the
-      // tip would scan a single block, find nothing, and report success. A node
-      // that reports no tip timestamp at all lands here too, since `target` is
-      // positive by this point.
-      console.warn(
-        `[GuardianRecovery] Reported creation time is at or beyond the chain tip (tip ` +
-          `${latestHeader.timestamp()}, target ${target}); scanning from genesis instead`
-      );
-      return { startBlock: 0, latestBlock };
-    }
-    const genesis = await header(0);
-    if (genesis.timestamp() >= target) return { startBlock: 0, latestBlock };
-    // Invariant: timestamp(lo) < target <= timestamp(hi).
-    let lo = 0;
-    let hi = latestBlock;
-    // Deadline as well as a bisection bound: this whole method runs inside one
-    // mutex-held op, and ~log2(tip) reads at 8s each would blow well past the
-    // 60s the chunking design budgets for an op. Stopping early only widens the
-    // scan — `lo` is always a block older than the account, which is exactly
-    // what the backfill needs — so a slow node costs extra scanned blocks
-    // rather than a wedged wallet.
-    const searchDeadline = Date.now() + 20_000;
-    while (lo + 1 < hi) {
-      if (Date.now() > searchDeadline) {
-        console.warn(
-          `[GuardianRecovery] Creation-block search ran out of budget; scanning from block ${lo} (widened range)`
-        );
-        break;
-      }
-      const mid = lo + Math.floor((hi - lo) / 2);
-      const midHeader = await header(mid);
-      const midTimestamp = midHeader.timestamp();
-      // The bisection is only valid over monotonically increasing timestamps.
-      // A zero or absent one breaks that invariant and would push `lo` past the
-      // account's real creation block, silently skipping its history.
-      if (midTimestamp <= 0) {
-        console.warn(`[GuardianRecovery] Block ${mid} reported no timestamp; scanning from genesis instead`);
-        return { startBlock: 0, latestBlock };
-      }
-      if (midTimestamp < target) lo = mid;
-      else hi = mid;
-    }
-    return { startBlock: lo, latestBlock };
-  }
-
-  /**
-   * Pending-note recovery source 3 of 3: import committed public notes whose
-   * tag matches the account, over ONE bounded block range. The SW walks the
-   * full creation-to-tip span in chunks through this method so progress is
-   * reportable and the WASM mutex is released between chunks.
-   *
-   * `saturated` means "this range is too big to do in one op, hand me halves":
-   * either the node refused the span, or the range holds more tag matches than
-   * one op should import. Narrowing is the CALLER's job, not this method's —
-   * every dispatch of it runs under the WASM mutex with the SW's write deadline
-   * already armed (`offscreen/main.ts` `handleCall`), so work it does not
-   * finish inside that one op has to come back as another op, not as recursion
-   * inside this one.
-   */
-  async recoverPublicNotesRange(
-    accountId: string,
-    blockFrom: number,
-    blockTo: number,
-    noteOffset = 0
-  ): Promise<RecoveryRangeResult> {
-    const rpc = new RpcClient(new Endpoint(getEffectiveRpcUrl()));
-    const accountSdkId = walletAccountIdToSdk(accountId);
-    const noteTag = Address.fromAccountId(accountSdkId).toNoteTag();
-    return this.recoverPublicNotesInRange(rpc, noteTag, blockFrom, blockTo, noteOffset);
-  }
-
-  /**
-   * Span at or below which a range is no longer narrowed. A dense range still
-   * has to be imported eventually, and past this point narrowing has stopped
-   * helping (a single block cannot be split); such a range is paged by note
-   * count instead, via `nextNoteOffset`.
-   */
-  private static readonly MIN_SPLIT_SPAN_BLOCKS = 1_000;
-
-  /**
-   * Tag matches one op will import. Past this it reports `saturated` and
-   * imports nothing, so the caller can come back with halves: on mobile and
-   * desktop the op runs inline with no deadline, so an unbounded note count is
-   * an unbounded WASM-mutex hold — every wallet operation behind it, including
-   * a transaction the user is waiting on, stalls for its duration.
-   */
-  private static readonly MAX_NOTES_PER_CHUNK = 200;
-
-  /**
-   * A node that refuses the requested span because it is too wide is reported
-   * as saturated so the caller can retry halves; anything else propagates.
-   * Rate limiting must NOT land here:
-   * "429 Too Many Requests" would otherwise be read as a span complaint and
-   * answered by doubling the number of requests.
-   */
-  private static isBlockSpanTooWide(error: unknown): boolean {
-    const message = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase();
-    const rateLimited =
-      message.includes('too many requests') ||
-      message.includes('rate limit') ||
-      message.includes('resource exhausted') ||
-      message.includes('resourceexhausted') ||
-      message.includes('429');
-    if (rateLimited) return false;
-    return (
-      message.includes('paginationerror') ||
-      message.includes('blockpagination') ||
-      message.includes('safety cap') ||
-      (message.includes('block') && (message.includes('too many') || message.includes('maximum number')))
-    );
-  }
-
-  private async recoverPublicNotesInRange(
-    rpc: RpcClient,
-    noteTag: ReturnType<Address['toNoteTag']>,
-    blockFrom: number,
-    blockTo: number,
-    noteOffset: number
-  ): Promise<RecoveryRangeResult> {
-    const span = blockTo - blockFrom + 1;
-    const splittable = span > MidenClientInterface.MIN_SPLIT_SPAN_BLOCKS;
-
-    let syncInfo;
-    try {
-      // Bounded, no retry: an unbounded await here hangs the WASM mutex on the
-      // inline (mobile/desktop) path, where no op deadline exists to kill it.
-      // The no-retry part is also load-bearing for correctness: this call MOVES
-      // `noteTag` into Rust, so a second attempt would hand it a dead handle.
-      syncInfo = await withRpcTimeout(() => rpc.syncNotes(blockFrom, blockTo, [noteTag]), 'recoverySyncNotes', {
-        timeoutMs: 30_000,
-        retries: 0
-      });
-    } catch (error) {
-      if (splittable && MidenClientInterface.isBlockSpanTooWide(error)) {
-        return { imported: 0, failures: 0, saturated: true };
-      }
-      throw error;
-    }
-
-    const allCommittedNotes = syncInfo.notes();
-    if (splittable && allCommittedNotes.length > MidenClientInterface.MAX_NOTES_PER_CHUNK) {
-      // Nothing imported on purpose: the halves re-scan their own sub-ranges,
-      // and importing a prefix here would only be repeated work (imports are
-      // idempotent) while still holding the mutex for the whole prefix.
-      console.log(
-        `[GuardianRecovery] Public backfill blocks ${blockFrom}-${blockTo}: ${allCommittedNotes.length} tag matches ` +
-          `exceeds ${MidenClientInterface.MAX_NOTES_PER_CHUNK} per op; asking the caller for a narrower range`
-      );
-      return { imported: 0, failures: 0, saturated: true };
-    }
-
-    // Below the split floor a dense range cannot be narrowed further, so it is
-    // paged by NOTE instead: the op imports at most `MAX_NOTES_PER_CHUNK` and
-    // hands back where to continue. Without this, an unsplittable window holding
-    // thousands of matches — which anyone can arrange, since a note tag is a
-    // truncated commitment and volume can be aimed at a victim's — is one
-    // unbounded op: on the extension it outlives its deadline, the realm is
-    // killed, the orchestrator reads that as a deferral and retries the SAME
-    // window forever; on mobile and desktop it holds the only WASM mutex for as
-    // long as it takes.
-    const committedNotes = allCommittedNotes.slice(noteOffset, noteOffset + MidenClientInterface.MAX_NOTES_PER_CHUNK);
-    const consumedTo = noteOffset + committedNotes.length;
-    const nextNoteOffset = consumedTo < allCommittedNotes.length ? consumedTo : undefined;
-
+  async importRecoveryNoteFiles(
+    noteFiles: Uint8Array[],
+    hold: WasmLockHold,
+    opId?: string
+  ): Promise<{ imported: number; failures: number }> {
+    const rpcUrl = getEffectiveRpcUrl();
     let imported = 0;
     let failures = 0;
-    // A PRIVATE tag match carries no body over RPC by design (the SDK documents
-    // `note` as undefined for private notes). It belongs to the transport drain
-    // (source 1), so it is not a failure of this source.
-    let skippedPrivate = 0;
-    let unexpected = 0;
-    const fetchBatchSize = 100;
-    for (let start = 0; start < committedNotes.length; start += fetchBatchSize) {
-      const noteIds = committedNotes.slice(start, start + fetchBatchSize).map(note => note.noteId());
-      // Read BEFORE the call: passing these into `getNotesById` MOVES them into
-      // Rust (wasm-bindgen unwraps every element and zeroes the JS wrapper's
-      // pointer), so afterwards each one is a dead handle and stringifying it
-      // traps. Only the array's length survives the call.
-      //
-      // Resolved BY ID, not by count. A response of the right length can still
-      // be the wrong notes — duplicates of one id, or ids never asked for —
-      // and counting length alone would read that as a clean chunk, letting
-      // the orchestrator clear the one-shot flag over notes never imported.
-      const requestedIds = new Set(noteIds.map(String));
-      const fetchedNotes = await withRpcTimeout(() => rpc.getNotesById(noteIds), 'recoveryGetNotesById', {
-        retries: 0
-      });
-      const answeredIds = new Set<string>();
-      for (const fetched of fetchedNotes) {
-        const noteId = String(fetched.noteId);
-        if (!requestedIds.has(noteId) || answeredIds.has(noteId)) {
-          unexpected++;
-          continue;
-        }
-        answeredIds.add(noteId);
-        const inputNote = fetched.asInputNote();
-        if (!inputNote) {
-          // A body-less PUBLIC note is the node failing to serve what it said
-          // it had, not an expected private note.
-          if (fetched.noteType === NoteType.Public) {
-            failures++;
-            console.warn(`[GuardianRecovery] Node returned public note ${noteId} without a body`);
-          } else {
-            skippedPrivate++;
-          }
-          continue;
-        }
-        try {
-          await this.client.notes.import(NoteFile.fromInputNote(inputNote));
-          imported++;
-        } catch (error) {
-          // A trap or a kill (an eviction, a terminated client) ends the range; the lock this runs under retires a trap.
-          if (isClientFault(error)) throw error;
-          failures++;
-          console.warn('[GuardianRecovery] Failed to import one public note:', error);
-        }
+    for (const bytes of noteFiles) {
+      // Each import parks, and an eviction in between hands the mutex to another flow.
+      assertWasmHoldCurrent(hold, 'importing recovered public notes', 'before a note import');
+      let noteFile: NoteFile | undefined;
+      let primaryError = false;
+      try {
+        noteFile = NoteFile.deserialize(bytes);
+        await this.retainNoteFileBeforeImport(noteFile, rpcUrl, opId, hold);
+        await this.client.notes.import(noteFile);
+        imported++;
+      } catch (error) {
+        primaryError = true;
+        rethrowClientFault(error, hold);
+        if (error instanceof WalletStorageUnavailableError) throw error;
+        failures++;
+        console.warn('[GuardianRecovery] Failed to import one public note:', error);
+      } finally {
+        if (noteFile) this.freeBorrowedNoteFile(noteFile, hold, !primaryError);
       }
-      failures += noteIds.length - answeredIds.size;
     }
-    console.log(
-      `[GuardianRecovery] Public backfill blocks ${blockFrom}-${blockTo} notes ${noteOffset}-${consumedTo} of ` +
-        `${allCommittedNotes.length} tag matches: ${imported} imported, ${skippedPrivate} private, ` +
-        `${unexpected} unrequested/duplicate, ${failures} failed`
-    );
-    return { imported, failures, saturated: false, nextNoteOffset };
+    return { imported, failures };
   }
 
   async getAccount(accountId: string) {
     return await this.client.accounts.get(accountId);
+  }
+
+  async getGuardianDriftCommitment(accountId: string, assertLive: AssertLive): Promise<string | null> {
+    return readGuardianDriftCommitment(this.client.accounts, accountId, assertLive);
   }
 
   async getBalanceVaultSnapshot(
@@ -2227,6 +2258,150 @@ export class MidenClientInterface {
   }
 
   /**
+   * Relay an authenticated private note from serialized `NoteFile` bytes.
+   *
+   * Used after Guardian-delegated execution, where the transaction was proven
+   * and submitted remotely so the note is absent from this client's local
+   * `output_notes` store. `notes.sendPrivate` borrows all three handles, so
+   * they are freed in `finally` unless the call trapped or was killed.
+   */
+  async relayPrivateNoteFileBytes(noteFileBytes: Uint8Array, to: string, assertLive?: () => void): Promise<void> {
+    assertLive?.();
+    const noteFile = NoteFile.deserialize(noteFileBytes);
+    let note: Note | undefined;
+    let inclusionProof: NoteInclusionProof | undefined;
+    let skipFree = false;
+    try {
+      note = noteFile.note();
+      if (!note) {
+        throw new Error('Cannot relay private note: NoteFile is missing full note data');
+      }
+      inclusionProof = noteFile.inclusionProof();
+      if (!inclusionProof) {
+        throw new Error('Cannot relay private note: NoteFile is missing an inclusion proof');
+      }
+      assertLive?.();
+      await this.client.notes.sendPrivate({
+        note,
+        to: accountRefToSdk(to),
+        inclusionProof
+      });
+      assertLive?.();
+    } catch (error) {
+      skipFree = isWasmTrap(error) || isKilledPipeline(error);
+      throw error;
+    } finally {
+      if (!skipFree) {
+        inclusionProof?.free?.();
+        note?.free?.();
+        noteFile.free?.();
+      }
+    }
+  }
+
+  /**
+   * Fetch an inclusion proof by note id for a persisted Guardian-delegated P2ID
+   * `Note`, relay it privately, and return the authenticated `NoteFile` bytes
+   * so subsequent verification pushes skip the RPC lookup.
+   */
+  async relayPrivateNoteB64(noteB64: string, to: string, assertLive?: () => void): Promise<Uint8Array> {
+    assertLive?.();
+    let note: Note | undefined;
+    let noteId: ReturnType<Note['id']> | undefined;
+    let inputNote: InputNote | undefined;
+    let noteFile: NoteFile | undefined;
+    let inclusionProof: NoteInclusionProof | undefined;
+    let skipFree = false;
+    let rpc: RpcClient | undefined;
+    let rpcPending = false;
+    let rpcClosing = false;
+    let rpcFreed = false;
+    const freeRpcIfIdle = () => {
+      if (rpcFreed || skipFree || !rpcClosing || rpcPending || !rpc) return;
+      rpcFreed = true;
+      try {
+        rpc.free?.();
+      } catch (freeError) {
+        console.warn('[relayPrivateNoteB64] could not free RPC client:', freeError);
+      }
+    };
+    try {
+      note = Note.deserialize(new Uint8Array(Buffer.from(noteB64, 'base64')));
+      noteId = note.id();
+      const expectedId = noteId.toString();
+      rpc = new RpcClient(new Endpoint(getEffectiveRpcUrl()));
+      let rawLookup: ReturnType<RpcClient['getNotesById']>;
+      try {
+        // getNotesById moves NoteId into Rust; clear before calling so finally does not free a moved handle.
+        const lookupNoteId = noteId;
+        noteId = undefined;
+        rawLookup = rpc.getNotesById([lookupNoteId]);
+      } catch (syncError) {
+        if (!isWasmTrap(syncError) && !isKilledPipeline(syncError)) {
+          rpcClosing = true;
+          freeRpcIfIdle();
+        }
+        if (isWasmTrap(syncError) || isKilledPipeline(syncError)) throw syncError;
+        const msg = syncError instanceof Error ? syncError.message : String(syncError);
+        throw new Error(`Delegated note proof lookup failed: ${msg}`, { cause: syncError });
+      }
+      rpcPending = true;
+      void rawLookup.then(
+        () => {
+          rpcPending = false;
+          freeRpcIfIdle();
+        },
+        lookupError => {
+          rpcPending = false;
+          if (isWasmTrap(lookupError) || isKilledPipeline(lookupError)) {
+            skipFree = true;
+            return;
+          }
+          freeRpcIfIdle();
+        }
+      );
+      let fetched;
+      try {
+        fetched = await withRpcTimeout(() => rawLookup, 'relayDelegatedPrivateNote', {
+          retries: 0
+        });
+      } catch (rpcError) {
+        if (isWasmTrap(rpcError) || isKilledPipeline(rpcError)) throw rpcError;
+        const msg = rpcError instanceof Error ? rpcError.message : String(rpcError);
+        throw new Error(`Delegated note proof lookup failed: ${msg}`, { cause: rpcError });
+      }
+      assertLive?.();
+      const entry = fetched.find(item => String(item.noteId) === expectedId);
+      inclusionProof = entry?.inclusionProof;
+      if (!inclusionProof) {
+        throw new Error('Cannot relay private note: NoteFile is missing an inclusion proof');
+      }
+      await this.client.notes.sendPrivate({
+        note,
+        to: accountRefToSdk(to),
+        inclusionProof
+      });
+      assertLive?.();
+      inputNote = InputNote.authenticated(note, inclusionProof);
+      noteFile = NoteFile.fromInputNote(inputNote);
+      return noteFile.serialize();
+    } catch (error) {
+      skipFree = isWasmTrap(error) || isKilledPipeline(error);
+      throw error;
+    } finally {
+      rpcClosing = true;
+      freeRpcIfIdle();
+      if (!skipFree) {
+        noteFile?.free?.();
+        inputNote?.free?.();
+        inclusionProof?.free?.();
+        noteId?.free?.();
+        note?.free?.();
+      }
+    }
+  }
+
+  /**
    * Whether one of this client's own output notes has been consumed on chain.
    *
    * This is the wallet's only positive proof that a PRIVATE note was delivered.
@@ -2399,7 +2574,8 @@ export class MidenClientInterface {
     accountId: string,
     slots: readonly IConsumeClaimPacketLink[],
     secretWordBytes32?: Uint8Array,
-    assertLive: AssertLive = noAssertLive
+    assertLive: AssertLive = noAssertLive,
+    opId?: string
   ): Promise<Uint8Array> {
     const rpcClient = this.network !== 'mock' ? new RpcClient(new Endpoint(getEffectiveRpcUrl())) : undefined;
     try {
@@ -2432,7 +2608,8 @@ export class MidenClientInterface {
           reconstructed,
           createdAtBlock: link.createdAtBlock,
           rpcClient,
-          assertLive
+          assertLive,
+          opId
         });
         assertLive('after importing reconstructed claim packet note');
         importedAny = true;
@@ -2733,9 +2910,10 @@ export class MidenClientInterface {
             BigInt(amount),
             accountRefToSdk(extraInputs.requestedFaucetId),
             BigInt(extraInputs.requestedAmount),
-            // The order note takes the row's type. The payback stays public: the solver delivers no note bodies.
+            // The order note and its payback take the row's type. The solver delivers no payback body, and it needs
+            // none: the SDK rebuilds a private payback from the stored order note and the attachment on chain.
             privateOrder ? NoteType.Private : NoteType.Public,
-            NoteType.Public
+            privateOrder ? NoteType.Private : NoteType.Public
           )
         );
         const request = buildPswapCreateRequest(
@@ -2816,6 +2994,8 @@ export class MidenClientInterface {
           const request = TransactionRequest.deserialize(requestBytes);
           execution = observeTransactionExecutionRequest(request, 'ordinary_new_transaction');
           const executed = await this.client.transactions.executeRequest(accountId, request);
+          if (attempt.evicted()) throw evictedPoisonError('operation abandoned after newTransaction executeRequest');
+          assertIgnoredInputNotesConsumed(request, () => executed.result.executedTransaction());
           recordProveTiming('newTransaction staged: executeRequest returned; proving');
           if (attempt.provesInWorker()) return await this.submitWorkerProof(executed, attempt, onStage);
           // A dApp transaction or an Agglayer bridge the node accepted must not end Failed, which
@@ -2859,6 +3039,8 @@ export class MidenClientInterface {
   ): Promise<TransactionResult> {
     const proof = await attempt.proveInWorker(executed.result);
     // Read under the hold that executed and proved it, before the stamp, so the evidence rides the stamp (#1081).
+    // The submitting callback now waits on the submit gate, so the hold is checked again after it returns and
+    // immediately before the proof is submitted.
     if (onStage) {
       await onStage('submitting', {
         evidence: {
@@ -3023,6 +3205,8 @@ export class MidenClientInterface {
         recordProveTiming(
           `proveLocallyViaOffscreen executeTransaction returned in ${(performance.now() - tExec).toFixed(0)}ms`
         );
+        if (attempt.evicted()) throw evictedPoisonError('operation abandoned after offscreen executeTransaction');
+        assertIgnoredInputNotesConsumed(request, () => r.executedTransaction());
         return r;
       });
       recordProveTiming('proveLocallyViaOffscreen exited SDK-lock execute block; serializing');
@@ -3049,13 +3233,13 @@ export class MidenClientInterface {
       if (attempt.evicted()) {
         throw evictedPoisonError('operation abandoned after offscreen prove or submit gate');
       }
-      beforeSubmit?.();
-      // Point of no return — see the identical mark on the inline send path.
-      attempt.markSubmitting();
       await access._withInnerWebClient(async inner => {
         if (attempt.evicted()) {
           throw evictedPoisonError('operation abandoned while acquiring offscreen submit client');
         }
+        beforeSubmit?.();
+        // Point of no return — see the identical mark on the inline send path.
+        attempt.markSubmitting();
         recordProveTiming('proveLocallyViaOffscreen inside SDK lock; submit');
         const height = await inner.submitProvenTransaction(proven, txResult);
         recordProveTiming(`proveLocallyViaOffscreen submit returned height=${height}; applying`);
@@ -3457,6 +3641,8 @@ export async function proveWithFallback<T>(
     if (isOneClickDeadlineError(err)) throw markErrorBeforeSubmit(err);
     // A private order that can never be posted is refused on every build, so it takes no local fallback.
     if (err instanceof UnpostablePrivateOrderError) throw markErrorBeforeSubmit(err);
+    // A tolerant reclaim whose input notes were all dropped fails on every prover, so it takes no local fallback.
+    if (err instanceof EmptyIgnoredInputNotesError) throw markErrorBeforeSubmit(err);
     // A failed crossing write stopped the attempt before its submit, and no prover failed (#1081).
     if (isSubmitCrossingUnrecorded(err)) throw submitReached ? err : markErrorBeforeSubmit(err);
     // `submitReached` / `isApplyAfterSubmitError`: the attempt got far enough that
@@ -3513,6 +3699,10 @@ export async function proveWithFallback<T>(
         reportProve({ startedAt, step: 'prove_fallback' });
         return result;
       } catch (fallbackErr) {
+        // A tolerant reclaim whose input notes were all dropped fails on every prover, so it is no failed fallback.
+        if (fallbackErr instanceof EmptyIgnoredInputNotesError) {
+          throw submitReached ? fallbackErr : markErrorBeforeSubmit(fallbackErr);
+        }
         // The fallback proved and then stopped before its submit, so it is no failed prove (#1081).
         if (isSubmitCrossingUnrecorded(fallbackErr)) {
           throw submitReached ? fallbackErr : markErrorBeforeSubmit(fallbackErr);

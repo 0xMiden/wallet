@@ -53,12 +53,12 @@ concurrency:
 jobs:
   build:
     name: Build extension (testnet)
-    runs-on: warp-ubuntu-latest-x64-8x
+    runs-on: ubuntu-latest
     # About 15 minutes. A dispatch from a pull request's branch can first build a
-    # linked web-sdk PR from source (about 20 minutes on this runner). Only a
-    # dispatch starts this workflow, so the first number applies; the second one is
-    # the base that linked-pr-injection.test.ts adds the injection time to.
-    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && 60 || 40 }}
+    # linked web-sdk PR from source (+30 min on ubuntu-latest). Only a dispatch
+    # starts this workflow, so the first number applies; the second one is the
+    # base that linked-pr-injection.test.ts adds the injection time to.
+    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && 70 || 40 }}
     env:
       E2E_NETWORK: testnet
     steps:
@@ -107,15 +107,15 @@ jobs:
   suite:
     name: Multi-device E2E (${{ matrix.area }})
     needs: build
-    runs-on: warp-ubuntu-latest-x64-8x
+    runs-on: ubuntu-latest
     # Setup is about 15 minutes (30 with a cold miden-client-cli compile) and the smoke
     # spec about 5. The claims area is the longest: about 90 to 120 minutes when each
     # test passes, and its four test limits add up to 200. A dispatch from a pull
-    # request's branch can first build the linked web-sdk PR (about 20 minutes) and a
-    # linked CLI (about 10). Only a dispatch starts this workflow, so the first number
+    # request's branch can first build the linked web-sdk PR (+30 min) and a
+    # linked CLI (+15 min). Only a dispatch starts this workflow, so the first number
     # applies; the second one is the base that linked-pr-injection.test.ts adds the
     # injection time to.
-    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && 240 || 210 }}
+    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && 255 || 210 }}
     strategy:
       fail-fast: false
       matrix:

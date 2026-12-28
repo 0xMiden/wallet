@@ -8,6 +8,7 @@ import {
 } from 'lib/miden/front/storage';
 import { hasKnownScale } from 'lib/miden/metadata/scale';
 import { accountRefToSdk, getBech32AddressFromAccountId } from 'lib/miden/sdk/helpers';
+import { DEFAULT_STORAGE_DEADLINE_MS, StorageTimeoutError, withStorageDeadline } from 'lib/miden/storage-deadline';
 import {
   getEffectiveFeeFaucetId,
   getEffectiveNetworkName,
@@ -60,14 +61,26 @@ let subscriptions: StorageChangeSubscription[] = [];
 let storageMutations: Promise<void> = Promise.resolve();
 const localWrites = new Map<string, { value: unknown; snapshot: NativeAssetSnapshot }>();
 
-function queueStorageMutation(action: () => Promise<void>): Promise<void> {
-  const next = storageMutations.then(action);
+/** Maximum time one native-asset storage read or queued write waits before abandoning a lost reply (#2518). */
+export const NATIVE_ASSET_STORAGE_TIMEOUT_MS = DEFAULT_STORAGE_DEADLINE_MS;
+const PUBLISHER_QUEUE_TIMEOUT_MS = 20_000;
+
+function queueStorageMutation(
+  action: (isLive: () => boolean) => Promise<void>,
+  timeoutMs: number = NATIVE_ASSET_STORAGE_TIMEOUT_MS
+): Promise<void> {
+  const next = storageMutations.then(() => withStorageDeadline(action, 'native-asset-storage-write', timeoutMs));
   storageMutations = next.catch(() => {});
   return next;
 }
 
-async function writeScoped(snapshot: NativeAssetSnapshot, name: string, value: unknown): Promise<void> {
-  if (!isCurrent(snapshot)) return;
+async function writeScoped(
+  snapshot: NativeAssetSnapshot,
+  name: string,
+  value: unknown,
+  isLive: () => boolean = () => true
+): Promise<void> {
+  if (!isLive() || !isCurrent(snapshot)) return;
   const key = cacheKey(name, snapshot.scope);
   localWrites.set(key, { value, snapshot });
   await putToStorage(key, value);
@@ -239,13 +252,18 @@ async function hydrateFromStorage(): Promise<void> {
   let pending!: Promise<void>;
   pending = (async () => {
     try {
-      await Promise.all(subscriptions.map(subscription => subscription.attached));
-      const [id, syncedId, metadata, fee] = await Promise.all([
-        fetchFromStorage<string>(cacheKey(NATIVE_ASSET_ID_CACHE, scope)),
-        fetchFromStorage<string>(cacheKey(NATIVE_ASSET_SYNCED_ID_CACHE, scope)),
-        fetchFromStorage<CachedMetadata>(cacheKey(NATIVE_ASSET_META_CACHE, scope)),
-        fetchFromStorage<CachedFee>(cacheKey(NATIVE_ASSET_FEE_CACHE, scope))
-      ]);
+      const [, id, syncedId, metadata, fee] = await withStorageDeadline(
+        () =>
+          Promise.all([
+            Promise.all(subscriptions.map(subscription => subscription.attached)),
+            fetchFromStorage<string>(cacheKey(NATIVE_ASSET_ID_CACHE, scope)),
+            fetchFromStorage<string>(cacheKey(NATIVE_ASSET_SYNCED_ID_CACHE, scope)),
+            fetchFromStorage<CachedMetadata>(cacheKey(NATIVE_ASSET_META_CACHE, scope)),
+            fetchFromStorage<CachedFee>(cacheKey(NATIVE_ASSET_FEE_CACHE, scope))
+          ]),
+        'native-asset-hydrate',
+        NATIVE_ASSET_STORAGE_TIMEOUT_MS
+      );
       if (!isCurrent(snapshot)) return;
       adoptStoredId(id, false);
       adoptSyncedId(syncedId, false);
@@ -261,6 +279,7 @@ async function hydrateFromStorage(): Promise<void> {
       hydrated = true;
     } catch (err) {
       console.warn('native-asset storage read failed', err);
+      if (err instanceof StorageTimeoutError) throw err;
     } finally {
       if (hydration === pending) hydration = null;
     }
@@ -294,21 +313,27 @@ export async function recordSyncedFeeFaucetId(
   let acknowledged = !publisher && persistedSyncedId === resolved;
   try {
     if (publisher || persistedSyncedId !== resolved) {
-      await queueStorageMutation(async () => {
-        assertLive();
-        if (!isCurrent(adopted)) return;
-        if (publisher) await publisher(id, snapshot.scope);
-        else {
-          await writeScoped(adopted, NATIVE_ASSET_SYNCED_ID_CACHE, resolved);
+      await queueStorageMutation(
+        async isLive => {
+          if (!isLive()) return;
           assertLive();
-          await writeScoped(adopted, NATIVE_ASSET_ID_CACHE, resolved);
-        }
-        assertLive();
-        if (isCurrent(adopted)) {
-          persistedSyncedId = resolved;
-          acknowledged = true;
-        }
-      });
+          if (!isCurrent(adopted)) return;
+          if (publisher) await publisher(id, snapshot.scope);
+          else {
+            await writeScoped(adopted, NATIVE_ASSET_SYNCED_ID_CACHE, resolved, isLive);
+            if (!isLive()) return;
+            assertLive();
+            await writeScoped(adopted, NATIVE_ASSET_ID_CACHE, resolved, isLive);
+          }
+          if (!isLive()) return;
+          assertLive();
+          if (isCurrent(adopted)) {
+            persistedSyncedId = resolved;
+            acknowledged = true;
+          }
+        },
+        publisher ? PUBLISHER_QUEUE_TIMEOUT_MS : NATIVE_ASSET_STORAGE_TIMEOUT_MS
+      );
     }
   } catch (err) {
     if (err instanceof WebAssembly.RuntimeError) throw err;
@@ -352,9 +377,10 @@ async function discover(keepFeeOnFailedRead = false): Promise<string> {
     emit();
     const adopted = captureNativeAssetSnapshot();
     try {
-      await queueStorageMutation(async () => {
-        await writeScoped(adopted, NATIVE_ASSET_ID_CACHE, id);
-        if (baseFee !== null) await writeScoped(adopted, NATIVE_ASSET_FEE_CACHE, { faucetId: id, baseFee });
+      await queueStorageMutation(async isLive => {
+        await writeScoped(adopted, NATIVE_ASSET_ID_CACHE, id, isLive);
+        if (isLive() && baseFee !== null)
+          await writeScoped(adopted, NATIVE_ASSET_FEE_CACHE, { faucetId: id, baseFee }, isLive);
       });
     } catch (err) {
       console.warn('native-asset storage write failed', err);
@@ -376,7 +402,9 @@ async function discoverMetadata(id: string): Promise<NativeAssetChainMetadata | 
     metaMemCache = meta;
     emit();
     try {
-      await queueStorageMutation(() => writeScoped(snapshot, NATIVE_ASSET_META_CACHE, { ...meta, faucetId: id }));
+      await queueStorageMutation(isLive =>
+        writeScoped(snapshot, NATIVE_ASSET_META_CACHE, { ...meta, faucetId: id }, isLive)
+      );
     } catch (err) {
       console.warn('native-asset meta storage write failed', err);
     }
@@ -446,13 +474,16 @@ export function getClaimFloorBaseFeeSync(): number | null {
 export async function getVerificationBaseFee(): Promise<number | null> {
   invalidateOnEndpointChange();
   if (feeMemCache !== null) return feeMemCache;
-  if (!hydrated) await hydrateFromStorage();
-  if (feeMemCache !== null) return feeMemCache;
+  const snapshot = captureNativeAssetSnapshot();
   try {
+    if (!hydrated) await hydrateFromStorage();
+    if (feeMemCache !== null) return feeMemCache;
     await getNativeAssetId();
   } catch (err) {
     console.warn('native-asset fee discovery failed', err);
-    feeProbeRetryAfterMs = Date.now() + FEE_PROBE_RETRY_COOLDOWN_MS;
+    if (!(err instanceof StorageTimeoutError) && isCurrent(snapshot)) {
+      feeProbeRetryAfterMs = Date.now() + FEE_PROBE_RETRY_COOLDOWN_MS;
+    }
     return null;
   }
   if (feeMemCache !== null || feeProbedScope === cacheScope() || Date.now() < feeProbeRetryAfterMs) return feeMemCache;
@@ -467,14 +498,17 @@ export async function getVerificationBaseFee(): Promise<number | null> {
  */
 export async function refreshVerificationBaseFee(maxAgeMs: number = CHAIN_FEE_MAX_AGE_MS): Promise<number | null> {
   invalidateOnEndpointChange();
-  if (!hydrated) await hydrateFromStorage();
   const fresh = () => feeProbedScope === cacheScope() && Date.now() - feeProbedAt <= maxAgeMs;
-  if (fresh()) return feeMemCache;
+  const snapshot = captureNativeAssetSnapshot();
   try {
+    if (!hydrated) await hydrateFromStorage();
+    if (fresh()) return feeMemCache;
     await getNativeAssetId();
   } catch (err) {
     console.warn('native-asset fee discovery failed', err);
-    feeProbeRetryAfterMs = Date.now() + FEE_PROBE_RETRY_COOLDOWN_MS;
+    if (!(err instanceof StorageTimeoutError) && isCurrent(snapshot)) {
+      feeProbeRetryAfterMs = Date.now() + FEE_PROBE_RETRY_COOLDOWN_MS;
+    }
     return null;
   }
   if (fresh()) return feeMemCache;
@@ -517,6 +551,10 @@ export async function getNativeAssetMetadata(): Promise<NativeAssetChainMetadata
       if (metaMemCache) return metaMemCache;
       const id = await getNativeAssetId();
       return await discoverMetadata(id);
+    } catch (err) {
+      if (!(err instanceof StorageTimeoutError)) throw err;
+      console.warn('native-asset metadata hydration failed', err);
+      return null;
     } finally {
       if (metaInflight === pending) metaInflight = null;
     }
@@ -549,13 +587,14 @@ export async function resetNativeAssetCache(): Promise<void> {
   emit();
   const scope = cacheScope();
   try {
-    await queueStorageMutation(async () => {
+    await queueStorageMutation(async isLive => {
       for (const name of [
         NATIVE_ASSET_ID_CACHE,
         NATIVE_ASSET_SYNCED_ID_CACHE,
         NATIVE_ASSET_META_CACHE,
         NATIVE_ASSET_FEE_CACHE
       ]) {
+        if (!isLive()) return;
         const key = cacheKey(name, scope);
         localWrites.set(key, { value: null, snapshot: { scope, revision: -1 } });
         await putToStorage(key, null);

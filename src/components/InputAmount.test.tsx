@@ -61,10 +61,10 @@ describe('InputAmount', () => {
       expect(getInput(container)).toHaveClass('text-ink');
     });
 
-    it('is text-red-500 when error is true', () => {
+    it('is text-negative-ink when error is true', () => {
       const { container } = render(<InputAmount error />);
       const input = getInput(container);
-      expect(input).toHaveClass('text-red-500');
+      expect(input).toHaveClass('text-negative-ink');
       expect(input).not.toHaveClass('text-ink');
     });
   });

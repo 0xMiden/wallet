@@ -4,8 +4,6 @@ export const SUCCESS_RECEIPT_DELAY_MS = 1_500;
 export const TRANSACTION_LOOP_INTERVAL_MS = 10_000;
 export const EXPLORER_TITLE = 'Midenscan';
 
-export const PENDING_STEP_COLOR = '#C7C7CC';
-
 export interface TransactionStepDef {
   id: string;
   labelKey: string;
@@ -55,6 +53,8 @@ export const GUARDIAN_TRANSACTION_STEPS = [
     // entries only keep the coordinated set from mistiming such a row if a future
     // caller reaches it another way — they are not evidence that it can.
     fallbackStartStage: 'signing-locally',
+    // Pickup stamps `sending` before any proposal exists, so `getActiveStepIndex` keeps it on step 0 until a
+    // post-proposal stamp lands (#2509). Post-proposal `sending` (and offscreen `timingOnly` runs) belongs to step 1.
     activeStages: ['syncing', 'creating-proposal', 'signing-proposal', 'signing-locally']
   },
   {

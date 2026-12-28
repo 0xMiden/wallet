@@ -219,12 +219,12 @@ export const ClaimRedPacketScreen: FC = () => {
       data-testid="claim-red-packet-screen"
     >
       {parsedPayload && (
-        <Card surface="outline" padding="tile" className="flex flex-col gap-3">
+        <Card surface="fill" padding="tile" className="flex flex-col gap-3 border border-hairline">
           <div
             ref={envelopePreview}
             data-testid="claim-envelope-preview"
             data-unwrapped={claimed ? 'true' : 'false'}
-            className="red-packet-paper overflow-hidden rounded-2xl border border-amber-300/30 text-pure-white"
+            className="red-packet-paper overflow-hidden rounded-2xl border border-pure-white/25 text-pure-white shadow-sm"
           >
             <RedPacketOpening open={claimed} busy={submitting} />
             {claimed ? (
@@ -233,15 +233,15 @@ export const ClaimRedPacketScreen: FC = () => {
                 role="status"
                 className="red-packet-paper__details red-packet-paper__result px-4 pb-4 pt-3 text-center"
               >
-                <div className="font-heading text-lg font-bold text-pure-white">{t('redPacketsClaimQueuedTitle')}</div>
-                <p className="mt-1 text-caption text-amber-100">{t('redPacketsClaimQueuedBody')}</p>
+                <div className="text-title-section font-bold text-pure-white">{t('redPacketsClaimQueuedTitle')}</div>
+                <p className="mt-1 text-caption text-pure-white/85">{t('redPacketsClaimQueuedBody')}</p>
               </div>
             ) : (
               <div className="red-packet-paper__details px-4 pb-4 pt-3">
                 {parsedPayload.mode === 'group' && parsedPayload.slotCount > 1 && (
-                  <div className="text-caption font-medium text-amber-100">{t('redPacketsPacketTotal')}</div>
+                  <div className="text-caption font-medium text-pure-white/85">{t('redPacketsPacketTotal')}</div>
                 )}
-                <div className="mt-1 font-heading text-2xl font-extrabold text-pure-white">
+                <div className="mt-1 text-hero-value text-pure-white tabular-nums">
                   {previewAmount ? (
                     <TokenAmount
                       amount={previewAmount.amount}
@@ -252,9 +252,9 @@ export const ClaimRedPacketScreen: FC = () => {
                     t('redPacketsSealedGiftFallback')
                   )}
                 </div>
-                <div className="mt-1 flex flex-wrap items-center gap-1.5 text-caption text-amber-100/90">
+                <div className="mt-1 flex flex-wrap items-center gap-1.5 text-caption text-pure-white/90">
                   {previewAmount?.unverified && (
-                    <span className="rounded-full border border-amber-200/25 px-2 py-0.5 text-amber-50">
+                    <span className="rounded-full border border-pure-white/25 px-2 py-0.5 text-pure-white">
                       {t('unverifiedToken')}
                     </span>
                   )}
@@ -267,7 +267,7 @@ export const ClaimRedPacketScreen: FC = () => {
                     parsedPayload.mode === 'group' &&
                     parsedPayload.slotCount > 1 &&
                     availability.remainingSlots > 0 && (
-                      <span className="rounded-full bg-pure-black/25 px-2 py-0.5 text-[11px] font-semibold text-amber-50">
+                      <span className="rounded-full bg-pure-black/25 px-2 py-0.5 text-badge font-semibold text-pure-white">
                         {t('redPacketsSlotsRemaining', {
                           remaining: availability.remainingSlots,
                           total: availability.totalSlots
@@ -275,7 +275,7 @@ export const ClaimRedPacketScreen: FC = () => {
                       </span>
                     )}
                 </div>
-                {safeMemo && <div className="mt-2 text-caption italic text-amber-50">{`"${safeMemo}"`}</div>}
+                {safeMemo && <div className="mt-2 text-caption italic text-pure-white/90">{`"${safeMemo}"`}</div>}
                 <div className="mt-1 flex flex-wrap items-center justify-between gap-2">
                   <button
                     type="button"
@@ -286,7 +286,7 @@ export const ClaimRedPacketScreen: FC = () => {
                       void hapticLight();
                       setDetailsKey(detailsOpen ? undefined : claimKey);
                     }}
-                    className="group -ml-2 inline-flex min-h-9 items-center gap-1 rounded-md px-2 text-left text-caption font-medium text-amber-100 hover:bg-amber-300/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-200"
+                    className="group -ml-2 inline-flex min-h-9 items-center gap-1 rounded-md px-2 text-left text-caption font-medium text-pure-white/85 hover:bg-pure-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-pure-white/60"
                   >
                     {t('redPacketsPreviewGift')}
                     <Icon
@@ -296,11 +296,11 @@ export const ClaimRedPacketScreen: FC = () => {
                       aria-hidden="true"
                     />
                   </button>
-                  <span className="rounded-full bg-pure-black/25 px-2.5 py-0.5 text-caption font-medium text-amber-50">
+                  <span className="rounded-full bg-pure-black/25 px-2.5 py-0.5 text-caption font-medium text-pure-white">
                     {parsedPayload.network}
                   </span>
                 </div>
-                <div id={giftDetailsId} hidden={!detailsOpen} className="space-y-1 text-caption text-amber-100">
+                <div id={giftDetailsId} hidden={!detailsOpen} className="space-y-1 text-caption text-pure-white/85">
                   {parsedPayload.feeDustPerSlot !== undefined && parsedPayload.feeDustPerSlot > 0n && (
                     <p>{t('redPacketsIncludesFeeDust')}</p>
                   )}

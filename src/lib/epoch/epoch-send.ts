@@ -1,5 +1,5 @@
 import { CollateralType, type SolveIntentParams } from '@epoch-protocol/epoch-intents-sdk';
-import { formatUnits, parseUnits } from 'viem';
+import { formatUnits } from 'viem';
 
 import type { QuoteValidity } from 'lib/bridge/core/quote';
 import { assertReviewedBridge } from 'lib/bridge/core/review';
@@ -31,6 +31,7 @@ import { getCurrentMidenBlock, MIDEN_MIN_RECLAIM_BLOCKS, MIDEN_RECLAIM_BUFFER_BL
 import { collateralNoteMismatch, EpochCollateralNoteMismatchError } from './collateral-guard';
 import { readEpochIntentStatus } from './intent-status';
 import { createBridgeP2IDENote, type BridgeNoteDeps } from './miden-note';
+import { parseEpochTokenOutBaseUnits } from './quote-output';
 import { getEpochReadOnlySdk } from './sdk';
 import type { CrossChainIntentParams, EpochReviewedOutput, EpochReviewedQuote } from './types';
 
@@ -302,14 +303,8 @@ export async function bridgeEpochSend(args: EpochSendArgs): Promise<{ txId?: str
   let noteResult: ReturnType<NonNullable<SolveIntentParams['createMidenP2IDENote']>> | undefined;
   const quote = await getCrossChainQuote(sdk, params, args.destinationAddress);
   await assertLive();
-  const output = quote.quoteResult.tokenOut;
-  if (
-    typeof output !== 'string' ||
-    !/^(0|[1-9]\d*)(?:\.\d+)?$/.test(output) ||
-    (output.includes('.') && (output.split('.')[1]?.length ?? 0) > usdc.decimals)
-  )
-    throw new Error('Epoch returned an invalid output quote');
-  const outputBaseUnits = output.includes('.') ? parseUnits(output, usdc.decimals) : BigInt(output);
+  const outputBaseUnits = parseEpochTokenOutBaseUnits(quote.quoteResult.tokenOut, usdc.decimals);
+  if (outputBaseUnits === null) throw new Error('Epoch returned an invalid output quote');
   if (outputBaseUnits < args.minimumOutputBaseUnits) throw new Error('Epoch output is below the reviewed minimum');
   const intent = await buildCrossChainIntent(sdk, {
     ...params,

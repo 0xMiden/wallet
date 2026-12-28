@@ -36,6 +36,7 @@ import type { BridgeConfig } from './schema';
 import {
   bridgeConfigCacheKey,
   fetchAndStoreBridgeConfig,
+  hasPublishedBridgeConfig,
   readStoredBridgeConfig,
   type StoredBridgeConfig
 } from './source';
@@ -70,7 +71,7 @@ interface NetworkState {
   network: string;
   hydration: Promise<void> | null;
   hydrated: boolean;
-  refreshing: Promise<void> | null;
+  refreshing: Promise<boolean> | null;
   stored: StoredBridgeConfig | null;
   derived: DerivedBridgeConfig | null;
   // Newest raw document version whose name section this realm applied.
@@ -82,6 +83,10 @@ interface NetworkState {
   checkedAt: number;
   // Consecutive failed fetches.
   failures: number;
+  // Consecutive failed on-demand readiness checks and when the last one settled (separate from cold startup fetches).
+  onDemandFailures: number;
+  onDemandFailedAt: number;
+  lastFailedRefresh: Promise<boolean> | null;
   // The unavailable reason last logged per feature, so each change is logged once.
   logged: Partial<Record<BridgeFeature, string>>;
   subscriptions: StorageChangeSubscription[];
@@ -141,6 +146,9 @@ function stateFor(network: string): NetworkState {
     attempted: false,
     checkedAt: 0,
     failures: 0,
+    onDemandFailures: 0,
+    onDemandFailedAt: 0,
+    lastFailedRefresh: null,
     logged: {},
     subscriptions: [],
     snapshot: {
@@ -198,9 +206,9 @@ function publish(state: NetworkState): void {
   arm();
 }
 
-/** The current network's snapshot: the same object until something changes, as useSyncExternalStore needs. */
-export function getBridgeConfigSnapshot(): BridgeConfigSnapshot {
-  return stateFor(getEffectiveNetworkName()).snapshot;
+/** The network's snapshot: the same object until something changes, as useSyncExternalStore needs. */
+export function getBridgeConfigSnapshot(network: string = getEffectiveNetworkName()): BridgeConfigSnapshot {
+  return stateFor(network).snapshot;
 }
 
 export function subscribeBridgeConfig(listener: () => void): () => void {
@@ -377,7 +385,7 @@ function keepValuesRead(
   };
 }
 
-async function refresh(state: NetworkState): Promise<void> {
+async function refresh(state: NetworkState): Promise<boolean> {
   // The RPC of the network this refresh is for: a switch while the fetch is out must not point its reads elsewhere.
   const midenRpcUrl = getEffectiveRpcUrl();
   let fetched: StoredBridgeConfig | null = null;
@@ -406,7 +414,7 @@ async function refresh(state: NetworkState): Promise<void> {
   // Across a switch the captured RPC need not be this network's, so the derivation is dropped, not trusted. The
   // fetched document stays stored, and this network's next check derives it: from its own fetch, or read from storage
   // when that fetch fails.
-  if (getEffectiveNetworkName() !== state.network) return;
+  if (getEffectiveNetworkName() !== state.network) return false;
   // A newer document adopted from another realm while this ran stays; the run still counts as a check.
   const superseded = state.stored !== null && target !== null && state.stored.config.version > target.config.version;
   // storedDerived is the target's own version, so only the outer call can cross a version.
@@ -432,15 +440,19 @@ async function refresh(state: NetworkState): Promise<void> {
       console.warn(`[remote-config] could not store the derived snapshot for ${state.network}:`, error)
     );
   }
+  return true;
 }
 
-function startRefresh(state: NetworkState): Promise<void> {
+function startRefresh(state: NetworkState): Promise<boolean> {
   if (!state.refreshing) {
     clearTimer();
-    state.refreshing = refresh(state).finally(() => {
-      state.refreshing = null;
-      arm();
+    const pending: Promise<boolean> = refresh(state).finally(() => {
+      if (state.refreshing === pending) {
+        state.refreshing = null;
+        arm();
+      }
     });
+    state.refreshing = pending;
   }
   return state.refreshing;
 }
@@ -490,6 +502,14 @@ function fire(): void {
   void check('timer');
 }
 
+function settleUnconfigured(state: NetworkState): BridgeConfigSnapshot {
+  if (!state.attempted) {
+    state.attempted = true;
+    publish(state);
+  }
+  return state.snapshot;
+}
+
 // One timer per realm, for the network current when it is set; none while the document is hidden.
 function arm(): void {
   clearTimer();
@@ -501,12 +521,17 @@ function arm(): void {
     return;
   }
   if (!state.hydrated || state.refreshing) return;
+  if (!hasPublishedBridgeConfig(state.network) && !state.stored && state.attempted) return;
   timer = setTimeout(fire, Math.max(0, state.checkedAt + pollInterval(state) - Date.now()));
 }
 
 async function check(kind: 'timer' | 'foreground'): Promise<void> {
   const state = await hydrateCurrent();
   if (document.visibilityState === 'hidden') return;
+  if (!hasPublishedBridgeConfig(state.network) && !state.stored) {
+    settleUnconfigured(state);
+    return;
+  }
   const interval = pollInterval(state);
   // On open and on a return to the foreground, a healthy copy counts as stale after 15 minutes, not 60.
   const threshold = kind === 'foreground' ? foregroundThreshold(interval) : interval;
@@ -527,11 +552,18 @@ function ensureScheduler(): void {
   void check('foreground');
 }
 
-async function hydrateCurrent(): Promise<NetworkState> {
+async function hydrateNetwork(network: string): Promise<NetworkState> {
   for (;;) {
-    const state = stateFor(getEffectiveNetworkName());
+    const state = stateFor(network);
     await hydrate(state);
     // The network can change, and a test reset can forget the entry, while the read is out.
+    if (states.get(network) === state) return state;
+  }
+}
+
+async function hydrateCurrent(): Promise<NetworkState> {
+  for (;;) {
+    const state = await hydrateNetwork(getEffectiveNetworkName());
     if (state.network === getEffectiveNetworkName() && states.get(state.network) === state) return state;
   }
 }
@@ -543,6 +575,7 @@ async function hydrateCurrent(): Promise<NetworkState> {
  */
 export async function initBridgeConfig(): Promise<BridgeConfigSnapshot> {
   const state = await hydrateCurrent();
+  if (!hasPublishedBridgeConfig(state.network) && !state.stored) return settleUnconfigured(state);
   // Every realm refreshes an hour-old copy on use; the service worker, which has no scheduler, depends on it.
   if (isDue(state, state.failures > 0 ? backoffDelay(state.failures) : HEALTHY_POLL_MS)) void startRefresh(state);
   ensureScheduler();
@@ -553,11 +586,59 @@ export async function initBridgeConfig(): Promise<BridgeConfigSnapshot> {
 export async function ensureBridgeConfig(): Promise<BridgeConfigSnapshot> {
   for (;;) {
     const state = await hydrateCurrent();
+    if (!hasPublishedBridgeConfig(state.network) && !state.stored) return settleUnconfigured(state);
     if (!state.stored) await startRefresh(state);
     if (getEffectiveNetworkName() !== state.network) continue;
     ensureScheduler();
     return state.snapshot;
   }
+}
+
+/**
+ * Hydrate `network`'s stored bridge config and await a refresh when `isReady` reports missing or incomplete data.
+ * Skips the network check on networks without a published config unless a document is already stored.
+ */
+export async function ensureBridgeConfigForNetwork(
+  network: string,
+  isReady: (snapshot: BridgeConfigSnapshot) => boolean
+): Promise<BridgeConfigSnapshot> {
+  const state = await hydrateNetwork(network);
+  if (!hasPublishedBridgeConfig(network) && !state.stored) {
+    return settleUnconfigured(state);
+  }
+  if (getEffectiveNetworkName() === network) {
+    if (!isReady(state.snapshot)) {
+      let pending = state.refreshing;
+      if (!pending) {
+        if (state.onDemandFailures > 0 && !isCheckDue(state.onDemandFailedAt, backoffDelay(state.onDemandFailures))) {
+          return state.snapshot;
+        }
+        pending = startRefresh(state);
+      }
+      const completed = await pending;
+      if (completed && getEffectiveNetworkName() === network && states.get(network) === state) {
+        if (isReady(state.snapshot)) {
+          state.onDemandFailures = 0;
+          state.onDemandFailedAt = 0;
+          state.lastFailedRefresh = null;
+        } else if (state.lastFailedRefresh !== pending) {
+          state.lastFailedRefresh = pending;
+          state.onDemandFailures += 1;
+          state.onDemandFailedAt = Date.now();
+        }
+      }
+    } else {
+      state.onDemandFailures = 0;
+      state.onDemandFailedAt = 0;
+      state.lastFailedRefresh = null;
+      // Preserve initBridgeConfig's on-use staleness refresh for documentless realms (the service worker).
+      if (isDue(state, state.failures > 0 ? backoffDelay(state.failures) : HEALTHY_POLL_MS)) {
+        void startRefresh(state);
+      }
+    }
+    ensureScheduler();
+  }
+  return state.snapshot;
 }
 
 /** Keep a valid decision for the page lifetime. A failed startup may recover once when connectivity returns. */

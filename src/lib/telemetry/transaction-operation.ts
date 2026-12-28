@@ -109,7 +109,7 @@ export function operationOfType(type: ITransactionType): TelemetryOperation {
   // The `??` is unreachable through the type system and is here for the wire:
   // rows are read back from IndexedDB, where a row written by an older or newer
   // build can hold a `type` this build has never heard of.
-  return OPERATION_BY_TYPE[type] ?? 'tx_other';
+  return Object.prototype.hasOwnProperty.call(OPERATION_BY_TYPE, type) ? OPERATION_BY_TYPE[type] : 'tx_other';
 }
 
 /** Where a transaction got to, or `undefined` if there is nothing to name. */

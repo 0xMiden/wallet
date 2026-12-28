@@ -2,12 +2,14 @@ import type { Address } from 'viem';
 
 import { RelayMismatchError, RelayRefusedError } from './errors';
 import {
+  SHIELD_MAX_FEE_MICRO_USD,
   assertFeeWithinCap,
   assertRelayAccountMatches,
   assertRelayEstimateMatches,
   assertRelayJobMatches,
   assertRelayQuoteMatches,
   assertRelayTakesFeeToken,
+  assertShieldFeeWithinCap,
   deductFeeRecipient,
   relayFeeMicroUsd,
   relayFeeToken,
@@ -192,6 +194,18 @@ describe('assertRelayQuoteMatches', () => {
   it('refuses a fee token that is not an address with a TypeError', () => {
     expect(() => assertRelayQuoteMatches(quote(), CHAIN, '0x12', USDC_VALUE, NOW)).toThrow(TypeError);
   });
+
+  it('uses an explicit maxFeeMicroUsd override in place of the chain limit', () => {
+    expect(() =>
+      assertRelayQuoteMatches(quote({ fee: 500_000n }), CHAIN, USDC, USDC_VALUE, NOW, 500_000n)
+    ).not.toThrow();
+    expect(
+      thrown(() => assertRelayQuoteMatches(quote({ fee: 500_001n }), CHAIN, USDC, USDC_VALUE, NOW, 500_000n))
+    ).toMatchObject({ name: 'RelayRefusedError', reason: 'fee-not-accepted' });
+    expect(
+      thrown(() => assertRelayQuoteMatches(quote({ fee: 10_001n }), CHAIN, USDC, USDC_VALUE, NOW, 10_000n))
+    ).toMatchObject({ name: 'RelayRefusedError', reason: 'fee-not-accepted' });
+  });
 });
 
 describe('assertRelayEstimateMatches', () => {
@@ -249,6 +263,18 @@ describe('assertRelayEstimateMatches', () => {
 
   it('refuses a fee token that is not an address with a TypeError', () => {
     expect(() => assertRelayEstimateMatches(estimate(), CHAIN, '0x12', USDC_VALUE)).toThrow(TypeError);
+  });
+
+  it('uses an explicit maxFeeMicroUsd override in place of the chain limit', () => {
+    expect(() =>
+      assertRelayEstimateMatches(estimate({ fee: 500_000n }), CHAIN, USDC, USDC_VALUE, 500_000n)
+    ).not.toThrow();
+    expect(
+      thrown(() => assertRelayEstimateMatches(estimate({ fee: 500_001n }), CHAIN, USDC, USDC_VALUE, 500_000n))
+    ).toMatchObject({ name: 'RelayRefusedError', reason: 'fee-not-accepted' });
+    expect(
+      thrown(() => assertRelayEstimateMatches(estimate({ fee: 10_001n }), CHAIN, USDC, USDC_VALUE, 10_000n))
+    ).toMatchObject({ name: 'RelayRefusedError', reason: 'fee-not-accepted' });
   });
 });
 
@@ -336,6 +362,21 @@ describe('assertFeeWithinCap and relayFeeToken', () => {
 
   it('refuses a fee of 0', () => {
     expect(thrown(() => assertFeeWithinCap(CHAIN, 0n, USDC_VALUE))).toMatchObject({ reason: 'fee-not-accepted' });
+  });
+
+  it('honors an explicit maxFeeMicroUsd override and supports minimal chain cap objects', () => {
+    expect(() => assertFeeWithinCap({ maxFeeMicroUsd: 50_000 }, 500_000n, USDC_VALUE, 500_000n)).not.toThrow();
+    expect(thrown(() => assertFeeWithinCap({ maxFeeMicroUsd: 50_000 }, 500_001n, USDC_VALUE, 500_000n))).toMatchObject({
+      reason: 'fee-not-accepted'
+    });
+    expect(thrown(() => assertFeeWithinCap(CHAIN, 10_001n, USDC_VALUE, 10_000n))).toMatchObject({
+      reason: 'fee-not-accepted'
+    });
+    expect(() => assertShieldFeeWithinCap(SHIELD_MAX_FEE_MICRO_USD, USDC_VALUE)).not.toThrow();
+    expect(thrown(() => assertShieldFeeWithinCap(SHIELD_MAX_FEE_MICRO_USD + 1n, USDC_VALUE))).toMatchObject({
+      reason: 'fee-not-accepted'
+    });
+    expect(thrown(() => assertShieldFeeWithinCap(0n, USDC_VALUE))).toMatchObject({ reason: 'fee-not-accepted' });
   });
 
   it('gives the token in lower case and refuses a value that is not an address', () => {

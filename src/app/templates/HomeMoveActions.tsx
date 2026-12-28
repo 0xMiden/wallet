@@ -6,6 +6,7 @@ import { Icon, IconName } from 'app/icons/v2';
 import { isFeatureBlocked } from 'components/FeatureUnavailable';
 import { CardButton } from 'components/ui/Card';
 import { IconCircle } from 'components/ui/FactRow';
+import { hasSidebarCachedHome, isBridgeConfigReady } from 'lib/extension/sidebar-home-strips';
 import { useBridgeConfigSnapshot } from 'lib/remote-config/use-feature-availability';
 import { isBridgeInOfferedOnNetwork, useBridgeInAvailability } from 'lib/usdcx/use-bridge-in-availability';
 import { navigate } from 'lib/woozie';
@@ -47,33 +48,39 @@ const MoveTile: React.FC<MoveTileProps> = ({ icon, title, hint, tone, onClick, d
  */
 export const HomeMoveActions: React.FC = () => {
   const { t } = useTranslation();
-  const hasDocument = useBridgeConfigSnapshot().config !== null;
+  const bridgeSnapshot = useBridgeConfigSnapshot();
+  const hasDocument = bridgeSnapshot.config !== null;
+  const configReady = isBridgeConfigReady(bridgeSnapshot);
+  const sidebarPending = hasSidebarCachedHome() && !configReady;
   const bridgeIn = useBridgeInAvailability({
     hold: availability => isBridgeInOfferedOnNetwork(hasDocument, availability)
   });
   const bridgeInOnNetwork = isBridgeInOfferedOnNetwork(hasDocument, bridgeIn);
 
   return (
-    <div className="flex gap-3 pb-1.5" data-testid="home-move-actions">
-      {bridgeInOnNetwork && (
+    <>
+      {sidebarPending && <span hidden data-sidebar-home-card-pending="move-actions" />}
+      <div className="flex gap-3" data-testid="home-move-actions">
+        {bridgeInOnNetwork && (
+          <MoveTile
+            icon={IconName.BridgeIn}
+            title={t('homeDeposit')}
+            hint={t('homeDepositHint')}
+            tone="bg-tx-received text-pure-white"
+            onClick={() => navigate('/bridge/deposit')}
+            disabled={isFeatureBlocked(bridgeIn)}
+            data-testid="home-deposit"
+          />
+        )}
         <MoveTile
-          icon={IconName.BridgeIn}
-          title={t('homeDeposit')}
-          hint={t('homeDepositHint')}
-          tone="bg-tx-received text-pure-white"
-          onClick={() => navigate('/bridge/deposit')}
-          disabled={isFeatureBlocked(bridgeIn)}
-          data-testid="home-deposit"
+          icon={IconName.BridgeOut}
+          title={t('withdraw')}
+          hint={t('homeWithdrawHint')}
+          tone="bg-tx-sent text-pure-white"
+          onClick={() => navigate('/send')}
+          data-testid="home-withdraw"
         />
-      )}
-      <MoveTile
-        icon={IconName.BridgeOut}
-        title={t('withdraw')}
-        hint={t('homeWithdrawHint')}
-        tone="bg-tx-sent text-pure-white"
-        onClick={() => navigate('/send')}
-        data-testid="home-withdraw"
-      />
-    </div>
+      </div>
+    </>
   );
 };

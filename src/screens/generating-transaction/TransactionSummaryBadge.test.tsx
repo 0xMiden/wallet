@@ -199,7 +199,7 @@ describe('TransactionSummaryBadge component', () => {
   it.each<[ArrowFill, string]>([
     ['#BA839F', '#191919'],
     ['var(--action-swap)', 'var(--accent-swap-on)'],
-    ['#777487', '#ffffff']
+    ['var(--tx-bridge)', '#ffffff']
   ])('strokes the arrow on a %s fill in the ink derived from it', async (fillForArrow, ink) => {
     const { container, root } = await renderInto(
       <TransactionSummaryBadge lhs="a" rhs="b" fillForArrow={fillForArrow} />
@@ -439,7 +439,7 @@ describe('useTransactionSummaryBadgeContent', () => {
         extraInputs: { bridgeIn: { provider: 'agglayer' } }
       })
     );
-    expect(container.querySelector('rect')?.style.fill).toBe('#777487');
+    expect(container.querySelector('rect')?.style.fill).toBe('var(--tx-bridge)');
     act(() => root.unmount());
   });
 
@@ -605,7 +605,7 @@ describe('useTransactionSummaryBadgeContent', () => {
     expect(container.textContent).toContain('1600 USDC');
     expect(container.textContent).not.toContain('Unknown');
     expect(container.textContent).not.toContain('mm1deposit');
-    expect(container.querySelector('rect')?.style.fill).toBe('#777487');
+    expect(container.querySelector('rect')?.style.fill).toBe('var(--tx-bridge)');
     act(() => root.unmount());
   });
 
@@ -907,7 +907,7 @@ describe('the badge paints no activity hue of its own', () => {
   });
 
   it('keeps only the allowed fill spellings and inks in the arrow-ink table', () => {
-    expect([...new Set(hexIn(table))].sort()).toEqual(['#191919', '#777487', '#BA839F', '#ba839f', '#ffffff'].sort());
+    expect([...new Set(hexIn(table))].sort()).toEqual(['#191919', '#BA839F', '#ba839f', '#ffffff'].sort());
   });
 });
 

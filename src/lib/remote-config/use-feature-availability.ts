@@ -11,6 +11,7 @@ import {
   initBridgeConfig,
   subscribeBridgeConfig
 } from './runtime';
+import { selectBurnerShieldEnabled } from './values';
 
 const AVAILABLE: FeatureAvailability = { state: 'available' };
 
@@ -97,4 +98,9 @@ export function useAnyFeatureAvailability(
       head);
   useFastPollWhileUnavailable(availability, resolveHold(hold, availability));
   return availability;
+}
+
+/** Reactive fail-closed Browser Burner Shield switch from remote config. */
+export function useBurnerShieldEnabled(): boolean {
+  return selectBurnerShieldEnabled(useBridgeConfigSnapshot());
 }

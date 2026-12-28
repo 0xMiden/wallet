@@ -35,6 +35,9 @@ const stateAnswer = (commitment: string, accountId = ACCOUNT) => ({
 describe('guardianCommitmentReadOf', () => {
   it.each([
     ['POST', 'http://localhost:3000/delta', 'push'],
+    ['POST', 'http://localhost:3000/delta/proposal/execution', 'execution'],
+    ['GET', `http://localhost:3000/delta/proposal/execution?account_id=${ACCOUNT}&proposal_id=0x1234`, 'execution'],
+    ['GET', `http://localhost:3001/delta/proposal/execution?account_id=${ACCOUNT}&proposal_id=0x1234`, 'execution'],
     ['GET', `http://localhost:3000/state?account_id=${ACCOUNT}`, 'state'],
     ['GET', `http://localhost:3001/state?account_id=${ACCOUNT}`, 'state'],
     ['GET', `http://localhost:3000/state/nonce?account_id=${ACCOUNT}`, 'state'],
@@ -286,5 +289,171 @@ describe('waitForGuardianLedgerSettled', () => {
     ).rejects.toThrow(
       `after 5000ms (state reads observed: 1): account ${bare(ACCOUNT)} pushed ${bare(AFTER)}, canonical ${bare(BEFORE)}`
     );
+  });
+
+  it.each(['pending', 'proving', 'submitted'])(
+    'waits while a delegated execution is %s and settles once committed',
+    async inflightState => {
+      const ledger = createGuardianCommitmentLedger();
+      const proposalId = '0x9999';
+      ledger.record('execution', {
+        account_id: ACCOUNT,
+        proposal_id: proposalId,
+        state: inflightState
+      });
+      expect(ledger.pushedAccounts()).toBe(1);
+      expect(ledger.unsettled()).toEqual([
+        { accountId: bare(ACCOUNT), pushed: undefined, canonical: undefined, pendingExecutions: [bare(proposalId)] }
+      ]);
+
+      const clock = fakeClock(nowMs => {
+        if (nowMs === 3_000) {
+          ledger.record('execution', {
+            account_id: ACCOUNT,
+            proposal_id: proposalId,
+            state: 'committed',
+            delta_nonce: 4
+          });
+        }
+      });
+
+      await expect(waitForGuardianLedgerSettled(ledger, { timeoutMs: 60_000, pollMs: 1_000, ...clock })).resolves.toBe(
+        3_000
+      );
+    }
+  );
+
+  it('clears a pending delegated execution when it reports failed', async () => {
+    const ledger = createGuardianCommitmentLedger();
+    ledger.record('execution', { account_id: ACCOUNT, proposal_id: '0xabcd', state: 'proving' });
+    ledger.record('execution', { account_id: ACCOUNT, proposal_id: '0xabcd', state: 'failed' });
+
+    expect(ledger.pushedAccounts()).toBe(1);
+    expect(ledger.unsettled()).toEqual([]);
+  });
+
+  it('waits when canonical nonce lags a committed execution delta_nonce', async () => {
+    const ledger = createGuardianCommitmentLedger();
+    ledger.record('state', { account_id: ACCOUNT, nonce: 3, commitment: BEFORE });
+    ledger.record('execution', { account_id: ACCOUNT, proposal_id: '0xabcd', state: 'committed', delta_nonce: 4 });
+    expect(ledger.unsettled()).toEqual([
+      {
+        accountId: bare(ACCOUNT),
+        pushed: undefined,
+        canonical: bare(BEFORE),
+        committedExecutionNonce: 4,
+        canonicalNonce: 3
+      }
+    ]);
+
+    const clock = fakeClock(nowMs => {
+      if (nowMs === 2_000) {
+        ledger.record('state', { account_id: ACCOUNT, nonce: 4, commitment: AFTER });
+      }
+    });
+
+    await expect(waitForGuardianLedgerSettled(ledger, { timeoutMs: 60_000, pollMs: 1_000, ...clock })).resolves.toBe(
+      2_000
+    );
+  });
+
+  it('stays unsettled when a later POST /delta is pending after a committed execution', () => {
+    const ledger = createGuardianCommitmentLedger();
+    ledger.record('execution', { account_id: ACCOUNT, proposal_id: '0xabcd', state: 'committed', delta_nonce: 3 });
+    ledger.record('state', { account_id: ACCOUNT, nonce: 3, commitment: BEFORE });
+    ledger.record('push', pushAnswer(AFTER));
+
+    expect(ledger.unsettled()).toEqual([{ accountId: bare(ACCOUNT), pushed: bare(AFTER), canonical: bare(BEFORE) }]);
+  });
+
+  it('ignores execution answers missing account_id or state', () => {
+    const ledger = createGuardianCommitmentLedger();
+    ledger.record('execution', { proposal_id: '0xabcd', state: 'pending' });
+    ledger.record('execution', { account_id: ACCOUNT, proposal_id: '0xabcd' });
+
+    expect(ledger.pushedAccounts()).toBe(0);
+    expect(ledger.unsettled()).toEqual([]);
+  });
+
+  it('tracks deltaPushes separately from deduplicated committed and failed delegated executions', () => {
+    const ledger = createGuardianCommitmentLedger();
+    ledger.record('push', pushAnswer(BEFORE));
+    ledger.record('execution', { account_id: ACCOUNT, proposal_id: '0xAAA1', state: 'pending' });
+    ledger.record('execution', { account_id: ACCOUNT, proposal_id: '0xaaa1', state: 'committed', delta_nonce: 2 });
+    ledger.record('execution', { account_id: ACCOUNT, proposal_id: '0xAAA1', state: 'committed', delta_nonce: 2 });
+    ledger.record('execution', { account_id: ACCOUNT, proposal_id: '0xbbb2', state: 'failed' });
+    ledger.record('execution', { account_id: ACCOUNT, proposal_id: '0xBBB2', state: 'failed' });
+    ledger.record('push', pushAnswer(AFTER));
+
+    expect(ledger.executionCounts()).toEqual({
+      deltaPushes: 2,
+      committedExecutions: 1,
+      failedExecutions: 1,
+      committedProposalIds: ['aaa1']
+    });
+  });
+
+  it('clears a settled POST /delta so a subsequent delegated execution advancing canonical state stays settled', async () => {
+    const ledger = createGuardianCommitmentLedger();
+    ledger.record('push', pushAnswer(BEFORE));
+    ledger.record('state', { account_id: ACCOUNT, nonce: 3, commitment: BEFORE });
+    expect(ledger.unsettled()).toEqual([]);
+    expect(ledger.pushedAccounts()).toBe(1);
+
+    ledger.record('execution', { account_id: ACCOUNT, proposal_id: '0xccc3', state: 'committed', delta_nonce: 4 });
+    ledger.record('state', { account_id: ACCOUNT, nonce: 4, commitment: AFTER });
+
+    await expect(
+      waitForGuardianLedgerSettled(ledger, {
+        timeoutMs: 1_000,
+        now: () => 0,
+        sleep: async () => {
+          throw new Error('settled push followed by committed delegated execution should already be settled');
+        }
+      })
+    ).resolves.toBe(0);
+  });
+
+  it('clears an earlier POST /delta when a committed execution or canonical nonce moves strictly past its nonce', async () => {
+    const ledger = createGuardianCommitmentLedger();
+    ledger.record('push', { account_id: ACCOUNT, nonce: 3, new_commitment: BEFORE });
+    ledger.record('execution', { account_id: ACCOUNT, proposal_id: '0xddd4', state: 'committed', delta_nonce: 4 });
+    ledger.record('state', stateAnswer(AFTER));
+
+    expect(ledger.pushedAccounts()).toBe(1);
+    expect(ledger.unsettled()).toEqual([]);
+  });
+
+  it('ignores out-of-order pending/proving/submitted responses after a proposal is committed', () => {
+    const ledger = createGuardianCommitmentLedger();
+    ledger.record('execution', { account_id: ACCOUNT, proposal_id: '0xeee5', state: 'committed', delta_nonce: 4 });
+    ledger.record('state', { account_id: ACCOUNT, nonce: 4, commitment: AFTER });
+    ledger.record('execution', { account_id: ACCOUNT, proposal_id: '0xEEE5', state: 'pending' });
+    ledger.record('execution', { account_id: ACCOUNT, proposal_id: '0xeee5', state: 'proving' });
+    ledger.record('execution', { account_id: ACCOUNT, proposal_id: '0xeee5', state: 'submitted' });
+
+    expect(ledger.unsettled()).toEqual([]);
+  });
+
+  it('ignores out-of-order pending after failed and clears failed on a newer committed attempt', () => {
+    const ledger = createGuardianCommitmentLedger();
+    ledger.record('execution', { account_id: ACCOUNT, proposal_id: '0xfff6', state: 'failed', attempt: 1 });
+    ledger.record('execution', { account_id: ACCOUNT, proposal_id: '0xfff6', state: 'pending', attempt: 1 });
+    ledger.record('execution', { account_id: ACCOUNT, proposal_id: '0xfff6', state: 'submitted' });
+    expect(ledger.unsettled()).toEqual([]);
+    expect(ledger.executionCounts().failedExecutions).toBe(1);
+
+    ledger.record('execution', { account_id: ACCOUNT, proposal_id: '0xfff6', state: 'pending', attempt: 2 });
+    expect(ledger.unsettled()).toHaveLength(1);
+    ledger.record('execution', {
+      account_id: ACCOUNT,
+      proposal_id: '0xfff6',
+      state: 'committed',
+      attempt: 2,
+      delta_nonce: 5
+    });
+    expect(ledger.unsettled()).toEqual([]);
+    expect(ledger.executionCounts().failedExecutions).toBe(0);
+    expect(ledger.executionCounts().committedExecutions).toBe(1);
   });
 });

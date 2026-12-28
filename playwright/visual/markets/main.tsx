@@ -57,20 +57,20 @@ function parseLensParam(raw: string | null): MarketLensId {
   return 'pulse';
 }
 
-function useMobileBottomNavItems(activeTab: string): BottomNavItem[] {
+function useMobileBottomNavItems(): BottomNavItem[] {
   const { t } = useTranslation();
   const hasUnreadActivity = useHasUnreadActivity();
   return [
     {
       id: 'home',
       label: t('home'),
-      icon: <Icon name={IconName.Home} className="w-6 h-6" fill="currentColor" />,
-      unread: hasUnreadActivity && activeTab !== 'home' ? { label: t('activityUnread') } : undefined
+      icon: <Icon name={IconName.Home} className="w-6 h-6" fill="currentColor" />
     },
     {
-      id: 'markets',
-      label: t('markets'),
-      icon: <Icon name={IconName.Markets} className="w-6 h-6" />
+      id: 'activity',
+      label: t('activity'),
+      icon: <Icon name={IconName.Activity} className="w-6 h-6" />,
+      unread: hasUnreadActivity ? { label: t('activityUnread') } : undefined
     },
     {
       id: 'explore',
@@ -80,13 +80,13 @@ function useMobileBottomNavItems(activeTab: string): BottomNavItem[] {
     {
       id: 'me',
       label: t('profile'),
-      icon: <Icon name={IconName.User} className="w-6 h-6" fill="currentColor" />
+      icon: <Icon name={IconName.UserFill} className="w-6 h-6" fill="currentColor" />
     }
   ];
 }
 
 function MobileBottomNavBar({ activeId }: { activeId: string }) {
-  const items = useMobileBottomNavItems(activeId);
+  const items = useMobileBottomNavItems();
   const mobileSurface = params.get('surface') !== 'extension';
   return (
     <div className="pointer-events-none absolute inset-x-0 bottom-0 z-60 flex" data-tabbar-footer="true">
@@ -107,11 +107,10 @@ function MarketsMobileHarness({ initialLens }: { initialLens: MarketLensId }) {
   const surface = params.get('surface');
   const presentation = surface === 'extension' ? 'compact' : 'mobile';
   return (
-    <div data-tab-layout="floating" className="relative flex h-full w-full flex-col overflow-hidden bg-app-bg text-ink">
+    <div data-page-layer="/markets" className="relative flex h-full w-full flex-col overflow-hidden bg-app-bg text-ink">
       <FlowPresentationProvider value={presentation}>
         <MarketsRoot initialLens={initialLens} />
       </FlowPresentationProvider>
-      <MobileBottomNavBar activeId="markets" />
     </div>
   );
 }

@@ -7,6 +7,8 @@ import { reportUserVisibleError } from 'lib/telemetry/user-visible-error';
 import { AmountInput, normalizeDecimalInput } from './AmountInput';
 
 jest.mock('lib/telemetry/user-visible-error', () => ({ reportUserVisibleError: jest.fn() }));
+let mockMobile = false;
+jest.mock('lib/platform', () => ({ ...jest.requireActual('lib/platform'), isMobile: () => mockMobile }));
 
 // Mock the Icon component / IconName enum used by the error row. Keeps the DOM
 // tiny and lets us assert which icon variant was requested.
@@ -118,7 +120,7 @@ describe('AmountInput', () => {
     it('keeps a cleared invalid input red and accessible without an error row', () => {
       render(<AmountInput value="" invalid helper="Available 200 USDC" data-testid={TESTID} />);
 
-      expect(getInput()).toHaveClass('text-red-500', 'placeholder-red-500');
+      expect(getInput()).toHaveClass('text-negative-ink', 'placeholder-red-500');
       expect(getInput()).toHaveAttribute('aria-invalid', 'true');
       expect(screen.queryByTestId('icon')).not.toBeInTheDocument();
       expect(screen.getByText('Available 200 USDC')).toBeInTheDocument();
@@ -127,7 +129,7 @@ describe('AmountInput', () => {
     it('renders red text/placeholder classes when there is an error', () => {
       render(<AmountInput value="10" error="Too much" data-testid={TESTID} />);
       const input = getInput();
-      expect(input).toHaveClass('text-red-500', 'placeholder-red-500');
+      expect(input).toHaveClass('text-negative-ink', 'placeholder-red-500');
       expect(input).not.toHaveClass('text-ink');
     });
 
@@ -135,7 +137,7 @@ describe('AmountInput', () => {
       render(<AmountInput value="10" data-testid={TESTID} />);
       const input = getInput();
       expect(input).toHaveClass('text-ink');
-      expect(input).not.toHaveClass('text-red-500');
+      expect(input).not.toHaveClass('text-negative-ink');
     });
 
     it('renders grey text/placeholder when there is neither value nor error', () => {
@@ -156,7 +158,7 @@ describe('AmountInput', () => {
       render(<AmountInput label="Select Amount" data-testid={TESTID} />);
       const label = screen.getByText('Select Amount');
       expect(label.tagName).toBe('SPAN');
-      expect(label).toHaveClass('font-heading', 'text-2xl', 'font-bold', 'text-gray');
+      expect(label).toHaveClass('font-heading', 'text-2xl', 'font-bold', 'text-muted');
     });
 
     it('renders a ReactNode label as-is (not wrapped in a heading span)', () => {
@@ -176,10 +178,10 @@ describe('AmountInput', () => {
       const icon = screen.getByTestId('icon');
       expect(icon).toHaveAttribute('data-name', 'InformationFill');
       expect(icon).toHaveAttribute('data-size', 'xs');
-      expect(icon).toHaveClass('text-red-500');
+      expect(icon).toHaveClass('text-negative-ink');
 
       const message = screen.getByText('Insufficient balance');
-      expect(message).toHaveClass('text-red-500', 'text-sm');
+      expect(message).toHaveClass('text-negative-ink', 'text-sm');
     });
 
     it('renders the helper row when a helper is provided and there is no error', () => {
@@ -774,4 +776,48 @@ it('reports fixed producer diagnostics only while its error is visibly rendered'
   await act(async () => jest.advanceTimersByTimeAsync(2000));
   expect(reportUserVisibleError).not.toHaveBeenCalled();
   jest.useRealTimers();
+});
+
+it('tucks the token selector beside the label and steps the figure down', () => {
+  const selector = <button type="button">pick</button>;
+  const view = render(<AmountInput label="Pay" value="25" preservePrecision groupLines tokenSelector={selector} />);
+  const slot = () => screen.getByText('pick').parentElement;
+  expect(slot()).not.toHaveClass('absolute');
+  expect(screen.getByRole('textbox')).toHaveClass('text-[4rem]');
+  const button = screen.getByText('pick');
+  view.rerender(<AmountInput label="Pay" value="25" preservePrecision groupLines tucked tokenSelector={selector} />);
+  expect(slot()).toHaveClass('absolute', 'right-0');
+  expect(screen.getByRole('textbox')).toHaveClass('text-5xl');
+  // The same button: a tap that also closes the keyboard still lands on it.
+  expect(screen.getByText('pick')).toBe(button);
+});
+
+it('puts an error in the place of the first line, so the lines under the amount keep their number', () => {
+  const props = { value: '1', errorInPlace: true, error: 'Too much' };
+  const view = render(<AmountInput {...props} secondary="$1.00" helper="0.5 available" />);
+  expect(screen.getByText('Too much')).toBeInTheDocument();
+  expect(screen.queryByText('$1.00')).not.toBeInTheDocument();
+  expect(screen.getByText('0.5 available')).toBeInTheDocument();
+
+  view.rerender(<AmountInput {...props} helper="0.5 available" />);
+  expect(screen.getByText('Too much')).toBeInTheDocument();
+  expect(screen.queryByText('0.5 available')).not.toBeInTheDocument();
+});
+
+it('clears on a phone without raising a keyboard that was put away, and keeps one that is up', () => {
+  mockMobile = true;
+  const onValueChange = jest.fn();
+  render(<AmountInput value="25" preservePrecision onValueChange={onValueChange} />);
+  const field = screen.getByRole('textbox');
+  act(() => field.focus());
+
+  fireEvent.click(screen.getByRole('button', { name: 'clear' }));
+  expect(onValueChange).toHaveBeenCalledWith(undefined);
+  expect(field).not.toHaveFocus();
+
+  document.documentElement.dataset.keyboardOpen = 'true';
+  fireEvent.click(screen.getByRole('button', { name: 'clear' }));
+  expect(field).toHaveFocus();
+  delete document.documentElement.dataset.keyboardOpen;
+  mockMobile = false;
 });

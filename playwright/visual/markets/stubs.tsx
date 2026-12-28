@@ -823,6 +823,7 @@ export const useAppEnv = () => {
     confirmWindow: false
   };
 };
+export const useOptionalAppEnv = () => useAppEnv();
 export const OpenInFullPage: FC = () => null;
 export const isCapacitor = () => false;
 export const hasExtensionRuntime = () => false;
@@ -948,6 +949,11 @@ export const peekTokenSymbols = () => new Map(FIXTURE_SWAP_TOKENS.map(t => [t.fa
 export const peekTokenDecimals = () => new Map(FIXTURE_SWAP_TOKENS.map(t => [t.faucetId, t.decimals]));
 export const peekTokenPriceAssets = () =>
   new Map(FIXTURE_SWAP_TOKENS.filter(t => t.priceSymbol).map(t => [t.faucetId, t.priceSymbol!]));
+export const peekDeclaredBasketFaucetIds = () => new Set<string>();
+export const peekTokenPriceAllowlistSnapshot = () => ({
+  priceAssets: peekTokenPriceAssets(),
+  declaredBasketIds: peekDeclaredBasketFaucetIds()
+});
 export const useTokenVerification = (): 'verified' => 'verified';
 
 function svgBadgeDataUri(bg: string, fg: string, glyph: string): string {
@@ -1048,6 +1054,7 @@ export const loadTokenLogos = async () => peekTokenLogos();
 export const loadVerifiedFaucetIds = async () => peekVerifiedFaucetIds();
 export const peekTokenBaskets = () => new Map();
 export const loadTokenPriceAssets = async () => undefined;
+export const ensureTokenPriceAssets = async () => 'ready' as const;
 export const loadTokenFaucetsBySymbol = async () => ({});
 export const preloadTokenList = async () => undefined;
 export const isSwapPair = () => true;
@@ -1079,6 +1086,7 @@ export const isNewTransferTokenHeld = () => false;
 export const initFeatureEligibility = async () => undefined;
 export const initBridgeConfig = async () => undefined;
 export const ensureBridgeConfig = async () => null;
+export const ensureBridgeConfigForNetwork = async () => STATIC_BRIDGE_SNAPSHOT;
 export const ensurePerpsBackendEligibility = async () => true;
 export const ensurePredictionsBackendEligibility = async () => true;
 export const runTrackedPerpsTransfer = async () => undefined;
@@ -1163,6 +1171,7 @@ export const STATIC_BRIDGE_SNAPSHOT: BridgeConfigSnapshot = {
 export const useBridgeConfigSnapshot = () => STATIC_BRIDGE_SNAPSHOT;
 export const useFeatureAvailability = () => ({ status: 'ready', allowed: true });
 export const useAnyFeatureAvailability = () => ({ status: 'ready', allowed: true });
+export const useBurnerShieldEnabled = () => false;
 export const subscribeBridgeConfig = () => () => undefined;
 export const getBridgeConfigSnapshot = () => STATIC_BRIDGE_SNAPSHOT;
 export const getEffectiveNetworkName = () => 'testnet';

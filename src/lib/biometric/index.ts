@@ -401,6 +401,13 @@ export interface HardwareDecryptPrompt {
   reason?: string;
   /** Set when the decrypt is the first half of revealing this everyday key (iOS). */
   revealHotKey?: { publicKey: string; onApproval: (approval: string) => void };
+  /**
+   * False tells the platform not to replace an older wrapper in this decrypt (iOS, macOS). The decrypt itself does
+   * not change. The default is true.
+   */
+  rewrap?: boolean;
+  /** Called when the platform tried to replace an older wrapper and could not. The decrypt itself succeeded. */
+  onRewrapFailed?: () => void;
 }
 
 /**
@@ -427,7 +434,8 @@ export async function decryptWithHardwareKey(
   const result = await plugin.decryptWithHardwareKey({
     encrypted,
     ...(prompt?.reason !== undefined && { reason: prompt.reason }),
-    ...(prompt?.revealHotKey && { revealHotKeyPublicKey: prompt.revealHotKey.publicKey })
+    ...(prompt?.revealHotKey && { revealHotKeyPublicKey: prompt.revealHotKey.publicKey }),
+    ...(prompt?.rewrap === false && { rewrap: false })
   });
   console.log('[HardwareSecurity] Decryption successful');
   if ('revealApproval' in result && typeof result.revealApproval === 'string') {
@@ -436,6 +444,9 @@ export async function decryptWithHardwareKey(
   const rewrapped = 'rewrapped' in result ? result.rewrapped : undefined;
   if (typeof rewrapped === 'string') {
     await onRewrapped?.(rewrapped);
+  }
+  if ('rewrapFailed' in result && result.rewrapFailed === true) {
+    prompt?.onRewrapFailed?.();
   }
   return result.decrypted;
 }

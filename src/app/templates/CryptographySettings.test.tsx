@@ -56,6 +56,7 @@ let mockExtension = true;
 let mockMobile = false;
 jest.mock('lib/platform', () => ({
   isExtension: () => mockExtension,
+  hasExtensionRuntime: () => mockExtension,
   isMobile: () => mockMobile,
   isIOS: () => mockMobile,
   isAndroid: () => false
@@ -153,9 +154,9 @@ it('gives both available schemes the same card layout, theme ink for ECDSA and a
   expect(falcon?.querySelector('img')).toHaveClass(
     'absolute',
     'top-1/2',
-    'right-0',
-    'h-[86%]',
-    'w-1/2',
+    '-right-3',
+    'h-[118%]',
+    'w-[64%]',
     'object-contain'
   );
   expect(falcon).toHaveClass('text-scheme-wash-ink');

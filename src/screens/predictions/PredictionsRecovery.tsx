@@ -5,7 +5,9 @@ import { useTranslation } from 'react-i18next';
 import type { Address } from 'viem';
 
 import { useBackWithFallback } from 'app/hooks/useBackWithFallback';
+import { IconName } from 'app/icons/v2';
 import { Button, ButtonVariant, Card, ErrorLine, Pill, UsdAmount } from 'components/ui';
+import { EmptyState } from 'components/ui/EmptyState';
 import { SubPageLayout } from 'components/ui/SubPageLayout';
 import { MAX_PREDICTIONS_BURNER_INDEX } from 'lib/miden/predictions-key/derive';
 import { PREDICTIONS_RECOVERY_BATCH_SIZE } from 'lib/predictions/config';
@@ -202,9 +204,7 @@ export const PredictionsRecovery: FC = () => {
       )}
 
       {highestScanned !== null && discovered.length === 0 && !scanning && (
-        <Card surface="fill" className="p-5 text-center text-body-sm text-muted">
-          {t('predictionsRecoveryNoneFound')}
-        </Card>
+        <EmptyState size="compact" icon={IconName.Search} title={t('predictionsRecoveryNoneFound')} />
       )}
 
       {discovered.length > 0 && (

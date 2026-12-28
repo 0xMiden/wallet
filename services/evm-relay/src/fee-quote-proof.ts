@@ -16,10 +16,11 @@ interface FeeQuoteTerms {
   amount: bigint;
   gas: bigint;
   validUntil: number;
+  l1Fee?: bigint;
 }
 
 function quoteMessage(terms: FeeQuoteTerms): string {
-  return JSON.stringify([
+  const fields: Array<string | number> = [
     'miden.evm-relay.fee-quote.v1',
     terms.chainId,
     terms.evmAddress.toLowerCase(),
@@ -29,7 +30,12 @@ function quoteMessage(terms: FeeQuoteTerms): string {
     terms.amount.toString(),
     terms.gas.toString(),
     terms.validUntil
-  ]);
+  ];
+  // Preserve the 9-field payload hash when no L1 fee applies; bind positive L1 fees into the proof.
+  if (terms.l1Fee !== undefined && terms.l1Fee > 0n) {
+    fields.push(terms.l1Fee.toString());
+  }
+  return JSON.stringify(fields);
 }
 
 /** Sign the terms so any Worker instance can check them until the quote expires. */

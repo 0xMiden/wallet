@@ -51,7 +51,7 @@ export function PrivateKeyPair({ payload, masked = false }: { payload: string; m
   ];
   return (
     <div className="flex flex-1 min-h-0 overflow-y-auto flex-col items-center gap-6 pt-6">
-      <p className="text-sm text-text-secondary-token">{t('privateKeyPairWarning')}</p>
+      <p className="text-sm text-muted">{t('privateKeyPairWarning')}</p>
       {masked ? (
         // The keys and the QR are left out of the DOM entirely, as the masked recovery phrase is.
         <MaskedSecretBox label={t('privateKeyHidden')} className="h-[260px]" />

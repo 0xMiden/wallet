@@ -1494,5 +1494,30 @@
     "expectedRedacted": "how did my portfolio perform last month",
     "forbiddenSubstrings": [],
     "expected": { "op": ["explain", "unsupported", "query_ledger"] }
+  },
+  {
+    "id": "patch_bridge_provider_legacy_app",
+    "category": "golden",
+    "legacyApp": true,
+    "prompt": "use epoch and make it 400",
+    "snapshot": {
+      "missingSlot": "provider",
+      "allowedOptionIds": ["epoch", "agglayer", "xreserve"],
+      "draft": {
+        "action": "bridge",
+        "asset": "USDC",
+        "to_asset": null,
+        "from_chain": "ethereum",
+        "to_chain": "miden",
+        "hasAmount": true,
+        "hasRecipient": false,
+        "provider": null,
+        "note_type": null,
+        "earn_op": null
+      }
+    },
+    "expectedRedacted": "use epoch and make it <AMT_1>",
+    "forbiddenSubstrings": ["400"],
+    "expected": { "op": "patch_slots" }
   }
 ]

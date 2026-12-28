@@ -9,7 +9,14 @@ import {
   PageRevealedByLayerContext
 } from 'app/layouts/page-active';
 import { peekSwipeBackHandoff, SwipeBackHandoff } from 'app/layouts/swipe-back-handoff';
-import { easings, pageSlideCovered, pageSlideDim, reducedMotionTransition, usePreset } from 'lib/animation';
+import {
+  easings,
+  pageDissolve,
+  pageSlideCovered,
+  pageSlideDim,
+  reducedMotionTransition,
+  usePreset
+} from 'lib/animation';
 import { isReturningFromWebview } from 'lib/mobile/webview-state';
 import { PropsWithChildren } from 'lib/props-with-children';
 import { HistoryAction } from 'lib/woozie/history';
@@ -24,6 +31,8 @@ interface LayerStack {
   // False under reduced motion or just after a webview closed. Read live, so a leaving layer, whose
   // own props are frozen, moves instantly too.
   animated: boolean;
+  // The current page fades over the one beneath, which holds still, instead of sliding over it.
+  dissolve: boolean;
   // The layer key of the page a return left. A slide page slides out, and no
   // page a return left stays covered under the page it went back to.
   poppedKey: string | null;
@@ -37,6 +46,7 @@ interface LayerStack {
 const LayerStackContext = createContext<LayerStack>({
   retain: false,
   animated: true,
+  dissolve: false,
   poppedKey: null,
   mounted: new Set(),
   pageKey: ''
@@ -54,6 +64,7 @@ interface PageLayerProps extends PropsWithChildren {
   layerKey: string;
   location: LocationState;
   slide: boolean;
+  dissolve: boolean;
   revealed: boolean;
   returnMount: boolean;
   animated: boolean;
@@ -67,6 +78,7 @@ const PageLayer: FC<PageLayerProps> = ({
   layerKey,
   location,
   slide,
+  dissolve,
   revealed,
   returnMount,
   animated,
@@ -76,6 +88,7 @@ const PageLayer: FC<PageLayerProps> = ({
   const {
     retain,
     animated: stackAnimated,
+    dissolve: underDissolve,
     poppedKey,
     mounted,
     pageKey: currentPageKey
@@ -123,12 +136,18 @@ const PageLayer: FC<PageLayerProps> = ({
       break;
   }
   if (layerMotion === 'uncover') uncovering.current = true;
-  if (layerMotion === 'cover') covered.current = true;
+  // Under a dissolving page this layer rests in place, so it has no way back to finish.
+  if (layerMotion === 'cover') covered.current = !underDissolve;
 
   // A return an edge swipe committed to carries on from where the finger left both layers. Taken once
   // per return, when it starts, so a re-render mid-return never restarts the motion.
+  const prevPoppedRef = useRef<string | null>(poppedKey);
+  const newlyPopped = present && poppedKey !== null && poppedKey !== prevPoppedRef.current;
+  prevPoppedRef.current = poppedKey;
   const returnHandoff = useRef<SwipeBackHandoff | null | undefined>(undefined);
-  const returning = layerMotion === 'uncover' || (present && (layerMotion === 'reveal' || covered.current));
+  const returning =
+    layerMotion === 'uncover' ||
+    (present && (layerMotion === 'reveal' || covered.current || newlyPopped || returnHandoff.current != null));
   if (!returning) returnHandoff.current = undefined;
   else if (returnHandoff.current === undefined) returnHandoff.current = peekSwipeBackHandoff();
   const handoff = stackAnimated ? returnHandoff.current : null;
@@ -179,11 +198,14 @@ const PageLayer: FC<PageLayerProps> = ({
       dim = 0;
       break;
     case 'cover':
+      if (underDissolve) break;
       animate = coveredTarget;
       dim = pageSlideDim;
       break;
     case 'uncover':
-      animate = page.exit;
+      // Both ends named: the layer has had no opacity of its own to start from.
+      animate = dissolve ? { ...page.animate, opacity: [1, 0] } : page.exit;
+      if (dissolve && stackAnimated) transition = pageDissolve;
       zIndex = 3;
       break;
   }
@@ -207,6 +229,7 @@ const PageLayer: FC<PageLayerProps> = ({
       ref={ref}
       className="relative col-start-1 row-start-1 min-h-0 min-w-0"
       data-page-layer={location.pathname}
+      data-page-dissolve={dissolve || undefined}
       aria-hidden={!present || undefined}
       style={{ zIndex, pointerEvents: present ? 'auto' : 'none' }}
       initial={initial}
@@ -221,6 +244,7 @@ const PageLayer: FC<PageLayerProps> = ({
           covered.current = false;
           setOnScreen(true);
         }
+        if (present && returnHandoff.current != null) returnHandoff.current = undefined;
       }}
     >
       <LocationProvider snapshot={location}>
@@ -249,11 +273,14 @@ interface MobilePageLayersProps extends PropsWithChildren {
   location: LocationState;
   pageKey: string;
   slide: boolean;
+  /** With `slide`: the page fades over the one beneath instead of sliding over it. */
+  dissolve?: boolean;
 }
 
 interface PageEntry {
   key: string;
   slide: boolean;
+  dissolve: boolean;
   // A return left a slide page for this page, which is a plain page (kept or fresh) or a slide page whose
   // layer was not kept, so its layer comes back from under the page that left.
   revealed: boolean;
@@ -276,13 +303,14 @@ interface PageEntry {
 const layerKeyOf = (pageKey: string, pops: Record<string, number>) => `${pageKey}#${pops[pageKey] ?? 0}`;
 const retire = (pops: Record<string, number>, pageKey: string) => ({ ...pops, [pageKey]: (pops[pageKey] ?? 0) + 1 });
 
-const MobilePageLayers: FC<MobilePageLayersProps> = ({ pageKey, slide, location, children }) => {
+const MobilePageLayers: FC<MobilePageLayersProps> = ({ pageKey, slide, dissolve = false, location, children }) => {
   const reduce = useReducedMotion();
   const animated = !reduce && !isReturningFromWebview();
   const mounted = useRef(new Set<string>()).current;
   const [entry, setEntry] = useState<PageEntry>({
     key: pageKey,
     slide,
+    dissolve,
     revealed: false,
     returnMount: false,
     poppedKey: null,
@@ -303,7 +331,9 @@ const MobilePageLayers: FC<MobilePageLayersProps> = ({ pageKey, slide, location,
     setEntry({
       key: pageKey,
       slide,
-      revealed: returning && entry.slide && (!slide || !live),
+      dissolve,
+      // A page that dissolves away leaves the one beneath where it is, with nothing to slide back.
+      revealed: returning && entry.slide && !entry.dissolve && (!slide || !live),
       returnMount: returning && !live,
       poppedKey: returning ? layerKeyOf(entry.key, entry.pops) : null,
       // A push to a page outside the stack whose old layer is still mounted opens a new layer.
@@ -314,8 +344,8 @@ const MobilePageLayers: FC<MobilePageLayersProps> = ({ pageKey, slide, location,
   const layerKey = layerKeyOf(pageKey, entry.pops);
   const retain = slide && !reduce;
   const stack = useMemo<LayerStack>(
-    () => ({ retain, animated, poppedKey: entry.poppedKey, mounted, pageKey }),
-    [retain, animated, entry.poppedKey, mounted, pageKey]
+    () => ({ retain, animated, dissolve, poppedKey: entry.poppedKey, mounted, pageKey }),
+    [retain, animated, dissolve, entry.poppedKey, mounted, pageKey]
   );
 
   return (
@@ -328,6 +358,7 @@ const MobilePageLayers: FC<MobilePageLayersProps> = ({ pageKey, slide, location,
             layerKey={layerKey}
             location={location}
             slide={slide}
+            dissolve={dissolve}
             revealed={entry.key === pageKey && entry.revealed}
             returnMount={entry.key === pageKey && entry.returnMount}
             animated={animated}

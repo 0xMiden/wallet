@@ -140,7 +140,7 @@ const FormField = forwardRef<FormFieldRef, FormFieldProps>(
               'outline-none',
               'transition ease-in-out duration-200',
               'leading-tight',
-              'placeholder:text-text-muted placeholder:font-medium placeholder:text-sm',
+              'placeholder:text-muted placeholder:font-medium placeholder:text-sm',
               className
             )}
             style={{
@@ -216,7 +216,7 @@ const ErrorCaption: React.FC<ErrorCaptionProps> = ({ errorCaption }) => {
   const isPasswordStrengthIndicator = errorCaption === PASSWORD_ERROR_CAPTION;
 
   return errorCaption && !isPasswordStrengthIndicator ? (
-    <div className="text-xs text-red-500 wrap-break-word">{errorCaption}</div>
+    <div className="text-xs text-negative-ink wrap-break-word">{errorCaption}</div>
   ) : null;
 };
 

@@ -1,9 +1,11 @@
 import type { GetKeyCallback, InsertKeyCallback, SignCallback } from '@miden-sdk/miden-sdk/lazy';
 
+import { getEffectiveRpcUrl } from 'lib/miden-chain/effective-endpoints';
 import { runningNow, setRunningTimeout } from 'lib/mobile/background-time';
 
 import { installLandedTrapRetirement } from './landed-trap-retirement';
 import { markLockEvictedError } from './sdk-error-code';
+import type { SdkRecoveryStore } from './store-name';
 // This import must stay ABOVE the `./miden-client-interface` one: that import
 // forms a cycle (it imports this module back), and the poison bindings this
 // module's own body reads - the three ceilings in `armWatchdogFor`, the error
@@ -17,9 +19,15 @@ import {
   bumpWasmClientGeneration,
   wasmClientGeneration
 } from './wasm-client-poison';
+import { WalletStorageUnavailableError } from '../storage-health';
 import { buildSdkSignCallback, tagLockedSignReason, type SignCallbackReason } from '../transaction/sign-callback';
 // eslint-disable-next-line import/order -- must load AFTER wasm-client-poison (TDZ safety, see above)
-import { MidenClientInterface, MidenClientCreateOptions } from './miden-client-interface';
+import {
+  clearSdkRecoveryStorePin,
+  MidenClientInterface,
+  MidenClientCreateOptions,
+  useSdkRecoveryStore
+} from './miden-client-interface';
 
 type WasmLockQueueKind = 'note-refresh' | 'guardian-post-submit';
 type WasmLockQueuePreference = WasmLockQueueKind | (() => WasmLockQueueKind | undefined);
@@ -1733,8 +1741,9 @@ class MidenClientSingleton {
    * against the sink its build was retired with (`retiringBuild`), because the
    * SDK has persisted the account by the time it asks; getKey is refused on a
    * replaced client so an abandoned export cannot read from a newer operation's
-   * authenticated callback. A call before the realm installed the callback is a
-   * wiring error, named as such.
+   * authenticated callback. A sign or insertKey call before the realm installed
+   * the callback is a wiring error, named as such; getKey returns null when
+   * uninstalled so SDK account imports probe without reading Vault secrets.
    */
   private keystoreTrampolines(
     generationAtBuild: number
@@ -1804,7 +1813,17 @@ class MidenClientSingleton {
         return sink(key, secretKey);
       },
       getKeyCallback: async key => {
-        const result = await installed('getKey')(key);
+        assertBuildCurrent('getKey');
+        const callback = realmKeystore.getKey;
+        if (!callback) {
+          // @miden-sdk/miden-sdk >= 0.19.1 probes getKey before inserting on
+          // importPublicAccountFromSeed / importAccountFile. Outside an
+          // authenticated export (Actions.exportAccountFile), no reader is
+          // installed, so report an absent key without touching Vault secrets;
+          // exportAccountFile still fails closed via authSecretKeyCount() !== 1.
+          return null;
+        }
+        const result = await callback(key);
         // Replacement can land while an async vault read is parked. Refuse its
         // secret result before it crosses back into the abandoned WASM client.
         assertBuildCurrent('getKey');
@@ -1967,8 +1986,11 @@ export async function getMidenClient(): Promise<MidenClientInterface> {
  * re-reads them. Runs inside `withWasmClientLock` so it can't dispose a
  * client mid-operation.
  */
-export async function resetMidenClient(): Promise<void> {
+export async function resetMidenClient(recoveryStore?: SdkRecoveryStore): Promise<void> {
   await withWasmClientLock(async () => {
+    if (recoveryStore && recoveryStore.rpcUrl !== getEffectiveRpcUrl()) throw new WalletStorageUnavailableError();
     midenClientSingleton.disposeAllInstances();
+    if (recoveryStore) useSdkRecoveryStore(recoveryStore.rpcUrl, recoveryStore.usesCedarStore);
+    else clearSdkRecoveryStorePin();
   });
 }

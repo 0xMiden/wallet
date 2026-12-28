@@ -19,7 +19,7 @@ export const AdvancedDetails: React.FC<AdvancedDetailsProps> = ({ label, childre
       <button
         type="button"
         aria-expanded={open}
-        className="flex w-full items-center justify-between text-sm text-text-muted py-2"
+        className="flex w-full items-center justify-between text-sm text-muted py-2"
         onClick={() => setOpen(o => !o)}
         data-testid="advanced-details-toggle"
       >
@@ -61,7 +61,7 @@ export const FoldableField: React.FC<FoldableFieldProps> = ({ label, value }) =>
   if (!foldable) {
     return (
       <div className="py-0.5">
-        <span className="text-text-muted">{label}: </span>
+        <span className="text-muted">{label}: </span>
         <span className="break-all">{isString ? `"${str}"` : str}</span>
       </div>
     );
@@ -75,10 +75,10 @@ export const FoldableField: React.FC<FoldableFieldProps> = ({ label, value }) =>
         className="flex w-full text-left items-start gap-x-1"
         onClick={() => setOpen(o => !o)}
       >
-        <span aria-hidden className="text-text-muted">
+        <span aria-hidden className="text-muted">
           {open ? CARET_EXPANDED : CARET_COLLAPSED}
         </span>
-        <span className="text-text-muted">{label}:</span>
+        <span className="text-muted">{label}:</span>
         {!open && <span className="break-all">{`"${str.slice(0, FOLD_THRESHOLD)}…"`}</span>}
       </button>
       {open && <div className="pl-4 break-all">{`"${str}"`}</div>}

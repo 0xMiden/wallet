@@ -24,6 +24,11 @@ import {
 
 const mockRpcFree = jest.fn();
 const mockRpcClientCtor = jest.fn((..._args: unknown[]) => ({ free: mockRpcFree }));
+const mockRetainIncomingNotes = jest.fn(async (..._args: unknown[]) => undefined);
+
+jest.mock('lib/miden/sdk/storage-recovery-bridge', () => ({
+  retainIncomingNotes: (...args: unknown[]) => mockRetainIncomingNotes(...args)
+}));
 
 const SENDER = '0x112233445566778899001122334455';
 const FAUCET = '0x998877665544332211009988776655';
@@ -198,8 +203,22 @@ jest.mock('@miden-sdk/miden-sdk/lazy', () => {
     NoteType: { Private: 'Private', Public: 'Public' },
     NoteId: { fromHex: (hex: string) => ({ toString: () => hex }) },
     NoteFile: {
-      fromExpectedNote: jest.fn((details, tag, afterBlock) => ({ kind: 'expected', details, tag, afterBlock })),
-      fromInputNote: jest.fn(inputNote => ({ kind: 'input', inputNote }))
+      fromExpectedNote: jest.fn((details, tag, afterBlock) => ({
+        kind: 'expected',
+        details,
+        tag,
+        afterBlock,
+        noteType: () => 'NoteDetails',
+        serialize: () => Uint8Array.of(1, 2, 3),
+        free: jest.fn()
+      })),
+      fromInputNote: jest.fn(inputNote => ({
+        kind: 'input',
+        inputNote,
+        noteType: () => 'NoteWithProof',
+        serialize: () => Uint8Array.of(4, 5, 6),
+        free: jest.fn()
+      }))
     },
     InputNote: {
       authenticated: jest.fn((note, proof) => ({ note, proof }))
@@ -423,12 +442,19 @@ describe('claim-links lifecycle & transport', () => {
     expect((transportModule as Record<string, unknown>).limbsToHex32).toBeUndefined();
     expect((transportModule as Record<string, unknown>).hex32ToWord).toBeUndefined();
 
+    mockRetainIncomingNotes.mockClear();
     await importReconstructedPacketNote({
       client: fakeClient,
       reconstructed: rec,
       createdAtBlock: 10,
-      rpcClient: mockRpc
+      rpcClient: mockRpc,
+      opId: 'op-claim-1'
     });
+    expect(mockRetainIncomingNotes).toHaveBeenCalledWith(
+      { notes: [Uint8Array.of(4, 5, 6)] },
+      expect.any(String),
+      'op-claim-1'
+    );
     await importReconstructedPacketNote({ client: fakeClient, reconstructed: rec, createdAtBlock: 10 });
     expect((fakeClient.notes.import as jest.Mock).mock.calls).toHaveLength(2);
 
@@ -1145,5 +1171,27 @@ describe('claim-links lifecycle & transport', () => {
     ).rejects.toThrow('import failed after InputNote.authenticated moved note');
     expect(importFail).toHaveBeenCalledTimes(1);
     expect(assetsSpy4).not.toHaveBeenCalled();
+
+    // 5. Synchronous WASM trap from noteFile.free() propagates when no primary error occurred
+    const freeTrapNote = await makeRec();
+    const freeTrap = new WebAssembly.RuntimeError('trap in free');
+    const { NoteFile } = jest.requireMock('@miden-sdk/miden-sdk/lazy');
+    NoteFile.fromInputNote.mockImplementationOnce((inputNote: unknown) => ({
+      kind: 'input',
+      inputNote,
+      noteType: () => 'NoteWithProof',
+      serialize: () => Uint8Array.of(4, 5, 6),
+      free: () => {
+        throw freeTrap;
+      }
+    }));
+    await expect(
+      importReconstructedPacketNote({
+        client: { notes: { import: jest.fn(async () => undefined) } } as unknown as MidenClient,
+        reconstructed: freeTrapNote,
+        createdAtBlock: 10,
+        rpcClient: rpcWithProof
+      })
+    ).rejects.toBe(freeTrap);
   });
 });

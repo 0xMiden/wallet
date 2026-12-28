@@ -41,3 +41,25 @@ it('does not offer shortcuts before a known spendable balance is available', () 
   rerender(<AmountShortcuts balance={10} decimals={6} scaleIsKnown={false} onAmountChange={jest.fn()} />);
   expect(screen.queryByTestId('amount-shortcuts')).not.toBeInTheDocument();
 });
+
+it('keeps a keyboard row in place, disabled, while there is nothing to spend', () => {
+  const onAmountChange = jest.fn();
+  const row = (balance: number | null, scaleIsKnown = true) => (
+    <AmountShortcuts
+      balance={balance}
+      decimals={6}
+      scaleIsKnown={scaleIsKnown}
+      keepWhenEmpty
+      onAmountChange={onAmountChange}
+    />
+  );
+  const { rerender } = render(row(0));
+  for (const balance of [0, null]) {
+    rerender(row(balance));
+    const buttons = screen.getAllByRole('button');
+    expect(buttons).toHaveLength(4);
+    buttons.forEach(button => expect(button).toBeDisabled());
+  }
+  rerender(row(10, false));
+  expect(screen.queryByTestId('amount-shortcuts')).not.toBeInTheDocument();
+});

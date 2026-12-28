@@ -4,12 +4,18 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MotionConfig } from 'framer-motion';
 
 import { FlowPresentationProvider } from 'components/flow/FlowPresentation';
+import { isMobile } from 'lib/platform';
 import { reportUserVisibleError } from 'lib/telemetry/user-visible-error';
 import { Drawer, DrawerContent, DrawerTitle } from 'lib/ui/drawer';
 
 import type { BridgeNetwork } from './bridge-networks';
 import type { NetworkOption } from './NetworkField';
 import { SelectRecipient, SelectRecipientProps } from './SelectRecipient';
+
+jest.mock('lib/platform', () => {
+  const actual = jest.requireActual<typeof import('lib/platform')>('lib/platform');
+  return { ...actual, isMobile: jest.fn(actual.isMobile) };
+});
 
 jest.mock('lib/telemetry/user-visible-error', () => ({ reportUserVisibleError: jest.fn() }));
 
@@ -83,7 +89,7 @@ describe('SelectRecipient', () => {
     renderRecipient({ onScan: jest.fn() });
     const title = screen.getByRole('heading', { level: 1 });
     expect(title).toHaveClass('text-title-tab');
-    expect(screen.getByTestId('send-recipient-input')).toHaveClass('text-hero-name');
+    expect(screen.getByTestId('send-recipient-input')).toHaveClass('text-entry-address');
 
     // The row used to be a sideways scroller bleeding past the page margin, and the bleed let the
     // column be dragged out from under its own title. Scan QR code goes to a second line instead.
@@ -221,7 +227,7 @@ describe('SelectRecipient', () => {
       isValidAddress: true
     });
     expect(screen.getByTestId('send-recipient-input')).toHaveValue('alice.miden');
-    expect(screen.getByTestId('send-recipient-input')).toHaveClass('text-hero-name');
+    expect(screen.getByTestId('send-recipient-input')).toHaveClass('text-entry-address');
     expect(screen.queryByTestId('send-recipient-name')).not.toBeInTheDocument();
     expect(screen.getByTestId('send-resolved-address')).toHaveTextContent(MIDEN_ADDRESS);
   });
@@ -332,10 +338,25 @@ describe('SelectRecipient', () => {
 
 describe('SelectRecipient — recent recipients', () => {
   const RECENTS = [
-    { address: 'mtst1recent_alice', name: 'Alice', chain: 'miden' as const },
-    { address: ETH_ADDRESS, chain: 'ethereum' as const, networkName: 'Sepolia' },
-    { address: '0x1111111111111111111111111111111111111111', chain: 'ethereum' as const }
+    { address: 'mtst1recent_alice', name: 'Alice', chain: 'miden' as const, sendCount: 4 },
+    { address: ETH_ADDRESS, chain: 'ethereum' as const, networkName: 'Sepolia', sendCount: 1 },
+    { address: '0x1111111111111111111111111111111111111111', chain: 'ethereum' as const, sendCount: 0 }
   ];
+
+  it('counts the sends of each row', () => {
+    renderRecipient({ recents: RECENTS });
+
+    const rows = screen.getAllByTestId('send-recent-recipient');
+    expect(rows[0]).toHaveAttribute('aria-label', 'Alice, mtst1recent_alice, recentRecipientSendCountPlural');
+    // The test `t` returns the key, so the plural label is its key; a row with no counted send shows no count.
+    expect(screen.getAllByTestId('send-recent-send-count').map(el => el.textContent)).toEqual([
+      'recentRecipientSendCountPlural',
+      'recentRecipientSendCountOne'
+    ]);
+    expect(rows[1]).toHaveTextContent('Sepolia · recentRecipientSendCountOne');
+    expect(rows[2]!.querySelector('[data-testid="send-recent-send-count"]')).toBeNull();
+    expect(rows[2]).not.toHaveTextContent('·');
+  });
 
   it('lists recents with names, a network badge per row and a network fallback, and fills on tap', () => {
     const onSelectRecent = jest.fn();
@@ -364,9 +385,9 @@ describe('SelectRecipient — recent recipients', () => {
   it('names the chain of a Solana, Bitcoin or NEAR recent, with no network badge', () => {
     renderRecipient({
       recents: [
-        { address: SOLANA_ADDRESS, chain: 'solana', networkName: 'Solana (config)' },
-        { address: 'bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq', chain: 'bitcoin' },
-        { address: 'alice.near', chain: 'near' }
+        { address: SOLANA_ADDRESS, chain: 'solana', networkName: 'Solana (config)', sendCount: 1 },
+        { address: 'bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq', chain: 'bitcoin', sendCount: 1 },
+        { address: 'alice.near', chain: 'near', sendCount: 1 }
       ]
     });
 
@@ -508,6 +529,16 @@ describe('SelectRecipient: clear (#503)', () => {
     expect(screen.getByTestId('send-recipient-input')).toHaveFocus();
   });
 
+  it('leaves the keyboard down on a phone, where it would cover the recents clearing brings back', () => {
+    jest.mocked(isMobile).mockReturnValue(true);
+    renderRecipient({ address: MIDEN_ADDRESS });
+
+    fireEvent.click(screen.getByRole('button', { name: 'clear' }));
+
+    expect(screen.getByTestId('send-recipient-input')).not.toHaveFocus();
+    jest.mocked(isMobile).mockReturnValue(false);
+  });
+
   it('empties the field and drops the button once its owner takes the empty address', () => {
     const Owner = () => {
       const [address, setAddress] = React.useState(MIDEN_ADDRESS);
@@ -556,27 +587,27 @@ describe('SelectRecipient: clear (#503)', () => {
 });
 
 describe('SelectRecipient — address field growth', () => {
-  // The field measures with height:auto, which cannot be interpolated, so the height it is drawn
-  // at has to go back before the new one or the CSS transition is cancelled. Restoring the last
-  // inline target instead snapped the field for a keystroke that landed mid-grow.
-  it('writes back the height it is drawn at before the new height', () => {
+  it('grows from the height it is drawn at, not the last target, when an edit lands mid-grow', () => {
+    const animate = jest.fn((_keyframes: Keyframe[]) => ({ cancel: jest.fn() }));
+    Object.defineProperty(HTMLElement.prototype, 'animate', { configurable: true, value: animate });
     const { rerender } = render(<SelectRecipient {...baseRecipientProps()} address="mtst1a" />);
-    const field = screen.getByTestId('send-recipient-input') as HTMLTextAreaElement;
-
-    // One wrapped line is already applied, and the field is mid-transition at 90px.
+    const field = screen.getByTestId('send-recipient-input');
+    // One wrapped line is already applied, and the field is mid-grow at 90px.
     field.style.height = '120px';
-    jest.spyOn(window, 'getComputedStyle').mockReturnValue({ height: '90px' } as CSSStyleDeclaration);
-    const writes: string[] = [];
-    Object.defineProperty(field.style, 'height', {
-      configurable: true,
-      get: () => writes[writes.length - 1] ?? '120px',
-      set: (value: string) => writes.push(value)
-    });
+    jest
+      .spyOn(window, 'getComputedStyle')
+      .mockReturnValue(Object.assign(document.createElement('i').style, { height: '90px' }));
     Object.defineProperty(field, 'scrollHeight', { value: 150, configurable: true });
+    animate.mockClear();
 
     rerender(<SelectRecipient {...baseRecipientProps()} address="mtst1abcdefghijklmnop" />);
 
-    expect(writes).toEqual(['auto', '90px', '150px']);
+    const frames = animate.mock.calls[0]?.[0] ?? [];
+    expect(frames[0]?.height).toBe('90px');
+    expect(frames[frames.length - 1]?.height).toBe('150px');
+    expect(field.style.height).toBe('150px');
+    Reflect.deleteProperty(HTMLElement.prototype, 'animate');
+    jest.restoreAllMocks();
   });
 });
 

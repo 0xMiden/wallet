@@ -17,7 +17,7 @@
  *
  * TWO CONTROLS, TWO KINDS OF EVIDENCE:
  *
- *   1. Auto-consume (a real ToggleSwitch). Persisted value = `localStorage`
+ *   1. Auto-consume (a real switch). Persisted value = `localStorage`
  *      + the chrome.storage mirror; observable effect = the drawer, closed and
  *      genuinely remounted, renders the new state — which forces a fresh
  *      `isAutoConsumeEnabled()` read rather than the toggle's own local state.
@@ -41,7 +41,7 @@ import {
 } from '../helpers/contacts-receive-settings';
 
 // GeneralSettingsSelectors.AutoConsumeToggle — an analytics label until
-// ToggleSwitch started emitting `testID` as a data-testid too.
+// the setting's switch started carrying `testID` as a data-testid.
 const AUTO_CONSUME_TOGGLE = 'General Settings/AutoConsumeToggle';
 // lib/settings/constants.ts
 const AUTO_CONSUME_KEY = 'auto_consume_setting';
@@ -81,7 +81,7 @@ test.describe('General Settings toggles', () => {
     await steps.step('reopening_the_drawer_still_reads_off', async () => {
       // openSettingsDrawer bounces through home first, so Settings genuinely
       // unmounts and GeneralSettings re-runs isAutoConsumeEnabled() at mount.
-      // Without that bounce this would just be re-reading the ToggleSwitch's own
+      // Without that bounce this would just be re-reading the switch's own
       // component-local state, which flips on click whether or not anything was
       // persisted.
       await openSettingsDrawer(walletA, 'general-settings');

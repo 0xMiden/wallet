@@ -38,6 +38,16 @@ function cutoffStart(row: Pick<ITransaction, 'initiatedAt'>, inputs: IBridgedRec
 }
 
 /**
+ * A tracker that waits for its mint with the time of Circle's attestation on record. The reconciler keeps it open past
+ * its delivery window while the claim of its note fails, and the mint pairing (`takeUsdcxBridgeInInfo`) takes it at any
+ * age, so a claim that succeeds later still finds the row. A `ready` row from before `readyAt` has no such record and
+ * keeps the window.
+ */
+export function isAttestedReady(inputs: IBridgedReceiveExtraInputs): boolean {
+  return inputs.phase === 'ready' && inputs.readyAt !== undefined;
+}
+
+/**
  * Whether the reconciler still tracks an unsettled bridged-receive row, for `cutoffSec` the earliest start an open week
  * can have. It times out a row outside the window, so a delivery may adopt only a row inside it as a live tracker.
  */

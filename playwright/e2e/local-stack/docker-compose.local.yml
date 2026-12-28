@@ -120,6 +120,8 @@ services:
       # spent window failed outright with 429.
       - GUARDIAN_RATE_BURST_PER_SEC=200
       - GUARDIAN_RATE_PER_MIN=5000
+      - GUARDIAN_TX_PROVER_URL=http://localhost:50052
+      - GUARDIAN_PROVING_ENABLED=${GUARDIAN_PROVING_ENABLED:-true}
 
   # --- Tier-3: second guardian for switch/recovery specs (HTTP :3001) --------
   # Discovery (Step 1 of the switch-container task): the guardian image has NO
@@ -220,6 +222,8 @@ services:
       # Same production rate-limit profile as `guardian` above, for the same reason.
       - GUARDIAN_RATE_BURST_PER_SEC=200
       - GUARDIAN_RATE_PER_MIN=5000
+      - GUARDIAN_TX_PROVER_URL=http://localhost:50052
+      - GUARDIAN_PROVING_ENABLED=${GUARDIAN_PROVING_ENABLED:-true}
 
 volumes:
   guardian-keystore:

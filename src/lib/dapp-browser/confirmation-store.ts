@@ -78,7 +78,15 @@ export interface DAppLoginSignConfirmationRequest extends DAppConfirmationReques
 export type DAppConfirmationRequest =
   | DAppLoginSignConfirmationRequest
   | (DAppConfirmationRequestFields & {
-      type: 'connect' | 'sign' | 'transaction' | 'consume' | 'importPrivateNote' | 'privateData';
+      type:
+        | 'connect'
+        | 'sign'
+        | 'guardianAuth'
+        | 'multisigProposalApproval'
+        | 'transaction'
+        | 'consume'
+        | 'importPrivateNote'
+        | 'privateData';
     });
 
 /**
@@ -101,6 +109,10 @@ export function confirmationPromptKey(type: DAppConfirmationRequest['type']): st
       return 'dappSignRequest';
     case 'loginSign':
       return 'dappLoginSignRequest';
+    case 'guardianAuth':
+      return 'dappGuardianAuthRequest';
+    case 'multisigProposalApproval':
+      return 'dappMultisigProposalApprovalRequest';
     case 'importPrivateNote':
       return 'dappImportNoteRequest';
     case 'privateData':

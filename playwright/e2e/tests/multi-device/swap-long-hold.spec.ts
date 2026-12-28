@@ -120,10 +120,20 @@ test.describe('Multi-device swap: placing device closed', () => {
       payback = note;
       const receivedAt = must(note.receivedAt, 'the receive time of the payback');
       const holdEnd = holdEndsAt(receivedAt);
-      // Poll the Pending list itself until the card shows. The watch keeps sampling meanwhile and
-      // records any card, seen-note record or claim row inside the hold.
+      // During the hold Pending Activity still shows the received payout with its wait status and disabled Accept.
+      const card = pendingCard(walletB, note.id);
+      await expect(
+        card.getByTestId('pending-activity-peer-payback-hold'),
+        'B explains why the peer payback is waiting while held'
+      ).toBeVisible({ timeout: 60_000 });
+      await expect(card.getByTestId('pending-activity-accept'), 'B disables Accept during the hold').toBeDisabled();
+      // Poll the Pending list itself until Accept enables. The watch keeps sampling meanwhile and
+      // records any enabled Accept, seen-note record or claim row inside the hold.
       const waitMs = Math.max(0, holdEnd * 1000 - Date.now()) + 180_000;
-      await expect(pendingCard(walletB, note.id), 'B lists the payback once the hold ends').toBeVisible({
+      await expect(
+        card.getByTestId('pending-activity-accept'),
+        'B enables Accept for the payback once the hold ends'
+      ).toBeEnabled({
         timeout: waitMs
       });
       const shownAt = Math.floor(Date.now() / 1000);

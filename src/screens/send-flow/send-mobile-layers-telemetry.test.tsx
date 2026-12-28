@@ -209,6 +209,7 @@ jest.mock('lib/miden/front/use-filtered-contacts.hook', () => ({
   useFilteredContacts: () => mockFilteredContacts
 }));
 jest.mock('lib/miden/sdk/helpers', () => ({
+  ...jest.requireActual('lib/miden/sdk/helpers'),
   accountIdStringToSdk: (id: string) => ({ toString: () => id }),
   sameWalletAccountId: (a: string, b: string) => a === b
 }));
@@ -345,7 +346,14 @@ jest.mock('lib/usdcx/use-burn-fee-reserve', () => ({
 }));
 jest.mock('lib/usdcx/use-burn-minimum', () => ({ useBurnMinimum: () => undefined }));
 jest.mock('components/NetworkModeSheet', () => ({ NetworkModeSheet: () => null }));
-jest.mock('components/NetworkChip', () => ({ NetworkLogo: () => null }));
+jest.mock('components/NetworkChip', () => ({ NetworkLogo: () => null, NetworkChip: () => null }));
+jest.mock('components/ui/SwipeToConfirm', () => ({
+  SwipeToConfirm: ({ label, onConfirm, disabled, loading: _l, accent: _a, ...rest }: any) => (
+    <button type="button" disabled={disabled} onClick={onConfirm} {...rest}>
+      {label}
+    </button>
+  )
+}));
 jest.mock('components/SpendingLimitChallenge', () => ({ SpendingLimitChallenge: () => null }));
 jest.mock('components/Button', () => ({
   ButtonVariant: { Primary: 'primary', Secondary: 'secondary' },

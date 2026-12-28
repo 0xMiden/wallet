@@ -15,8 +15,10 @@ import { priceSymbolFor } from 'lib/miden/swap/tokens';
 import { getNativeAssetIdSync } from 'lib/miden-chain/native-asset';
 import { hapticMedium } from 'lib/mobile/haptics';
 import { useMobileBackHandler } from 'lib/mobile/useMobileBackHandler';
+import { quoteExpiryMs, usdQuoteStatus } from 'lib/prices/amount';
 import { quotedPrice } from 'lib/prices/binance';
 import { evmQuote } from 'lib/prices/evm';
+import { useQuoteClock } from 'lib/prices/use-quote-clock';
 import { evmUsdcLabel } from 'lib/remote-config/token-labels';
 import { selectAgglayerRegistryToken, selectNativeEthFaucet, selectNativeEthToken } from 'lib/remote-config/values';
 import type { UserErrorId } from 'lib/telemetry/user-visible-error-contract';
@@ -186,12 +188,33 @@ export const WalletDepositScreen: React.FC<EvmBridgeDepositScreenProps> = props 
   const quoteFaucetDecimals = quoteToken?.midenDecimals;
   const quoteSymbol = quoteToken?.midenSymbol;
   const quoteDecimals = quoteToken?.decimals;
+  const fastInputQuote =
+    quoteToken?.key === 'USDC' ? undefined : evmQuote(usdPrices, quoteTokenChain, quoteTokenAddress, bridgeConfig);
+  const fastOutputQuote =
+    quoteToken?.key === 'USDC' || !quoteFaucet || quoteSymbol === undefined
+      ? undefined
+      : quotedPrice(usdPrices, priceSymbolFor(quoteFaucet, quoteSymbol));
+  const fastInputExpiry = quoteToken?.key === 'USDC' ? undefined : quoteExpiryMs(fastInputQuote);
+  const fastOutputExpiry = quoteToken?.key === 'USDC' ? undefined : quoteExpiryMs(fastOutputQuote);
+  const fastQuoteExpiry =
+    fastInputExpiry === undefined
+      ? fastOutputExpiry
+      : fastOutputExpiry === undefined
+        ? fastInputExpiry
+        : Math.min(fastInputExpiry, fastOutputExpiry);
+  useQuoteClock(fastQuoteExpiry);
   const fastInputPrice =
-    quoteToken?.key === 'USDC' ? 1 : evmQuote(usdPrices, quoteTokenChain, quoteTokenAddress, bridgeConfig)?.price;
-  const fastOutputPrice = (() => {
-    if (quoteToken?.key === 'USDC' || !quoteFaucet || quoteSymbol === undefined) return 1;
-    return quotedPrice(usdPrices, priceSymbolFor(quoteFaucet, quoteSymbol))?.price;
-  })();
+    quoteToken?.key === 'USDC'
+      ? 1
+      : fastInputQuote && usdQuoteStatus(fastInputQuote) === 'ready'
+        ? fastInputQuote.price
+        : undefined;
+  const fastOutputPrice =
+    quoteToken?.key === 'USDC'
+      ? 1
+      : fastOutputQuote && usdQuoteStatus(fastOutputQuote) === 'ready'
+        ? fastOutputQuote.price
+        : undefined;
   const fastFeeUsd = useMemo(() => {
     const rawIn = currentFastQuote?.quoteResult.tokenIn;
     const rawOut = currentFastQuote?.quoteResult.tokenOut;

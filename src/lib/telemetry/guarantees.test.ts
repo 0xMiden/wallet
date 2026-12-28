@@ -1156,13 +1156,19 @@ describe('the background service worker never imports the telemetry barrel', () 
       'src/lib/telemetry/crash-diagnostics.ts',
       'src/lib/telemetry/crash-frames.ts',
       'src/lib/telemetry/crash.ts',
+      'src/lib/telemetry/diagnostic-limit.ts',
       'src/lib/telemetry/diagnostic-log-contract.ts',
       'src/lib/telemetry/diagnostic-log.ts',
       'src/lib/telemetry/guardian-proving-diagnostics.ts',
+      'src/lib/telemetry/hot-key-diagnostics.ts',
+      'src/lib/telemetry/kernel-program-diagnostics.ts',
       'src/lib/telemetry/offscreen-deadline-diagnostics.ts',
+      'src/lib/telemetry/offscreen-guardian-diagnostics.ts',
+      'src/lib/telemetry/proof-freshness-diagnostics.ts',
       'src/lib/telemetry/proof-wait-availability-diagnostics.ts',
       'src/lib/telemetry/proposal-create-diagnostics.ts',
       'src/lib/telemetry/protocol-assertions.json',
+      'src/lib/telemetry/purchase-build-diagnostics.ts',
       'src/lib/telemetry/reap-start-diagnostics.ts',
       'src/lib/telemetry/redact.ts',
       // Imports nothing: `crash.ts` classifies relay failures with it, and the pages feed it without the crash client.
@@ -1172,6 +1178,9 @@ describe('the background service worker never imports the telemetry barrel', () 
       'src/lib/telemetry/sdk-observer.ts',
       'src/lib/telemetry/serialize.ts',
       'src/lib/telemetry/sink.ts',
+      'src/lib/telemetry/state-conflict-diagnostics.ts',
+      'src/lib/telemetry/storage-recovery-contract.ts',
+      'src/lib/telemetry/storage-recovery-diagnostics.ts',
       'src/lib/telemetry/terminal-report-diagnostics.ts',
       'src/lib/telemetry/transaction-execution-diagnostics.ts',
       'src/lib/telemetry/transaction-failure.ts',
@@ -1180,6 +1189,7 @@ describe('the background service worker never imports the telemetry barrel', () 
       'src/lib/telemetry/ui-producer-diagnostics.ts',
       'src/lib/telemetry/user-visible-error-contract.ts',
       'src/lib/telemetry/user-visible-error.ts',
+      'src/lib/telemetry/vault-shortfall-diagnostics.ts',
       'src/lib/telemetry/wasm-startup.ts'
     ]);
   });

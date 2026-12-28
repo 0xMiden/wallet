@@ -1,6 +1,6 @@
 import React from 'react';
 
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 
 import { SwapTransaction } from 'lib/miden/db/types';
 import { TEST_SWAP_TOKENS, TEST_TOKEN_IETH, TEST_TOKEN_IMIDEN } from 'lib/miden/swap/testing/registry';
@@ -89,11 +89,12 @@ describe('SwapSuccess', () => {
     expect(screen.getByText(/swapOrderReservedNote:1\.23 IMIDEN/)).toBeInTheDocument();
   });
 
-  it('reads as an order still filling: the headline, a Filling status and an estimated receipt', () => {
+  it('reads as an order still filling: the headline, an open-order status pill and an estimated receipt', () => {
     render(<SwapSuccess transaction={swapTx(TEST_TOKEN_IMIDEN.faucetId)} onDoneClick={jest.fn()} />);
 
     expect(screen.getByText('swapOrderCreatedHeadline')).toBeInTheDocument();
-    expect(screen.getByTestId('swap-success-status')).toHaveTextContent('swapStatusFilling');
+    // The Activity-detail Status pill in the order's open state, as the order's Activity page shows it.
+    expect(screen.getByTestId('swap-success-status')).toHaveTextContent('orderStatusActive');
     expect(screen.getByText('swapReceivingEstimate')).toBeInTheDocument();
   });
 
@@ -110,5 +111,33 @@ describe('SwapSuccess', () => {
     render(<SwapSuccess transaction={swapTx(TEST_TOKEN_IMIDEN.faucetId)} onDoneClick={jest.fn()} />);
 
     expect(screen.getByTestId('swap-success-order-type')).toHaveTextContent('public');
+  });
+
+  it('renders plain truncated txHash without a button when onViewExplorer is undefined', () => {
+    render(
+      <SwapSuccess
+        transaction={swapTx(TEST_TOKEN_IMIDEN.faucetId)}
+        txHash="0x1234567890abcdef"
+        onDoneClick={jest.fn()}
+      />
+    );
+
+    expect(screen.getByTestId('swap-success-transaction-id')).toHaveTextContent('0x1234…cdef');
+    expect(screen.queryByRole('button', { name: 'viewOnMidenscan' })).toBeNull();
+  });
+
+  it('renders an explorer button when onViewExplorer is provided', () => {
+    const onViewExplorer = jest.fn();
+    render(
+      <SwapSuccess
+        transaction={swapTx(TEST_TOKEN_IMIDEN.faucetId)}
+        txHash="0x1234567890abcdef"
+        onDoneClick={jest.fn()}
+        onViewExplorer={onViewExplorer}
+      />
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'viewOnMidenscan' }));
+    expect(onViewExplorer).toHaveBeenCalledTimes(1);
   });
 });

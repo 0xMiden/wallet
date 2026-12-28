@@ -103,7 +103,7 @@ export const EMPTY_WALLET_PROMPT_STORAGE: WalletPromptStorage = {
   faucetByAccount: {}
 };
 
-export type PendingNoteValue = Pick<ConsumableNote, 'id' | 'amount' | 'faucetId'> & {
+export type PendingNoteValue = Pick<ConsumableNote, 'id' | 'amount' | 'faucetId' | 'peerSwapPayback' | 'receivedAt'> & {
   metadata: Pick<AssetMetadata, 'decimals' | 'symbol' | 'name' | 'scaleIsUnknown'>;
 };
 

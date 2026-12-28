@@ -1,6 +1,7 @@
 // Strict parse helpers of the config and the request bodies. Each helper narrows a value from `unknown`, or throws
 // ParseError with the path of the value and the rule that it breaks. Every address leaves in lower case.
 import { isRecord } from './http';
+import { RELAY_NONCE_KEY, STANDARD_NONCE_KEY } from '../../../src/lib/evm-relay/batch';
 
 export type Hex = `0x${string}`;
 
@@ -69,4 +70,14 @@ export function amount(value: unknown, path: string): bigint {
   const parsed = BigInt(value);
   if (parsed >= UINT256_LIMIT) fail(path, 'must be below 2^256');
   return parsed;
+}
+
+/** Optional Calibur batch nonce key: `0` (standard) or `RELAY_NONCE_KEY` (default). */
+export function optionalNonceKey(value: unknown, path: string): bigint {
+  if (value === undefined || value === null) return RELAY_NONCE_KEY;
+  let parsed: bigint | null = null;
+  if (value === 0 || value === '0') parsed = STANDARD_NONCE_KEY;
+  else if (typeof value === 'string' && DECIMAL.test(value)) parsed = BigInt(value);
+  if (parsed === STANDARD_NONCE_KEY || parsed === RELAY_NONCE_KEY) return parsed;
+  fail(path, 'must be 0 or the relay nonce key');
 }

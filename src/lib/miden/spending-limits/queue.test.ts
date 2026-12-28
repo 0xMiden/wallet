@@ -580,6 +580,367 @@ describe('default assessment clock', () => {
 
     await expect(transactions.get('tx-1')).resolves.toBeDefined();
   });
+
+  it('guards entry, rw lock, beforeInsert, beforeCommit, and post-add rollback with commitGuards across both branches', async () => {
+    // 1. Entry signal abort never reads policy or writes row.
+    const entryController = new AbortController();
+    entryController.abort();
+    const readSpy = jest.spyOn(spendingLimits, 'get');
+    try {
+      await expect(
+        queueOutgoingTransaction(sendRow(1n, 'tx-entry-abort'), DEFAULT_AUTHORIZED_SPENDS, undefined, NOW, undefined, {
+          signal: entryController.signal
+        })
+      ).rejects.toMatchObject({ name: 'AbortError' });
+      expect(readSpy).not.toHaveBeenCalled();
+    } finally {
+      readSpy.mockRestore();
+    }
+
+    // 2. Entry beforeCommit rejection never reads policy or writes row.
+    const entryGuardSpy = jest.spyOn(spendingLimits, 'get');
+    try {
+      await expect(
+        queueOutgoingTransaction(sendRow(1n, 'tx-entry-guard'), DEFAULT_AUTHORIZED_SPENDS, undefined, NOW, undefined, {
+          beforeCommit: () => {
+            throw Object.assign(new Error('drift at entry'), { name: 'AbortError' });
+          }
+        })
+      ).rejects.toMatchObject({ name: 'AbortError' });
+      expect(entryGuardSpy).not.toHaveBeenCalled();
+    } finally {
+      entryGuardSpy.mockRestore();
+    }
+
+    // 3. No-policy branch: abort during inner readPolicy / lock before beforeInsert skips beforeInsert and add.
+    const noPolicyInnerAbort = new AbortController();
+    let getCalls = 0;
+    const innerReadSpy = jest.spyOn(spendingLimits, 'get').mockImplementation((async () => {
+      getCalls += 1;
+      if (getCalls === 2) {
+        noPolicyInnerAbort.abort();
+      }
+      return undefined;
+    }) as never);
+    const skippedBeforeInsert = jest.fn(async () => {});
+    try {
+      await expect(
+        queueOutgoingTransaction(
+          sendRow(1n, 'tx-np-inner'),
+          DEFAULT_AUTHORIZED_SPENDS,
+          undefined,
+          NOW,
+          skippedBeforeInsert,
+          { signal: noPolicyInnerAbort.signal }
+        )
+      ).rejects.toMatchObject({ name: 'AbortError' });
+      expect(skippedBeforeInsert).not.toHaveBeenCalled();
+      await expect(transactions.get('tx-np-inner')).resolves.toBeUndefined();
+    } finally {
+      innerReadSpy.mockRestore();
+    }
+
+    // 4. No-policy branch: abort during beforeInsert rolls back before Repo.transactions.add and skips onRowCommitting.
+    const npBeforeInsertAbort = new AbortController();
+    const npBeforeInsert = jest.fn(async () => {
+      npBeforeInsertAbort.abort();
+    });
+    const npAddSpy = jest.spyOn(transactions, 'add');
+    const npCommitting = jest.fn();
+    try {
+      await expect(
+        queueOutgoingTransaction(sendRow(1n, 'tx-np-bi'), DEFAULT_AUTHORIZED_SPENDS, undefined, NOW, npBeforeInsert, {
+          signal: npBeforeInsertAbort.signal,
+          onRowCommitting: npCommitting
+        })
+      ).rejects.toMatchObject({ name: 'AbortError' });
+      expect(npBeforeInsert).toHaveBeenCalledTimes(1);
+      expect(npAddSpy).not.toHaveBeenCalled();
+      expect(npCommitting).not.toHaveBeenCalled();
+      await expect(transactions.get('tx-np-bi')).resolves.toBeUndefined();
+    } finally {
+      npAddSpy.mockRestore();
+    }
+
+    // 5. No-policy branch: abort during Repo.transactions.add rolls back atomically and skips onRowCommitting.
+    const npPostAddAbort = new AbortController();
+    const npCommittingRollback = jest.fn();
+    const origNpAdd = transactions.add.bind(transactions);
+    const npPostAddSpy = jest.spyOn(transactions, 'add').mockImplementation((async (
+      row: ITransaction,
+      key?: string
+    ) => {
+      const res = await origNpAdd(row, key as never);
+      npPostAddAbort.abort();
+      return res;
+    }) as never);
+    try {
+      await expect(
+        queueOutgoingTransaction(sendRow(1n, 'tx-np-add-rb'), DEFAULT_AUTHORIZED_SPENDS, undefined, NOW, undefined, {
+          signal: npPostAddAbort.signal,
+          onRowCommitting: npCommittingRollback
+        })
+      ).rejects.toMatchObject({ name: 'AbortError' });
+      expect(npCommittingRollback).not.toHaveBeenCalled();
+      await expect(transactions.get('tx-np-add-rb')).resolves.toBeUndefined();
+    } finally {
+      npPostAddSpy.mockRestore();
+    }
+
+    // 6. No-policy branch: beforeCommit failure right after add also rolls back and skips onRowCommitting.
+    let npAddDone = false;
+    const npGuardRollbackCommitting = jest.fn();
+    const origNpGuardAdd = transactions.add.bind(transactions);
+    const npGuardAddSpy = jest.spyOn(transactions, 'add').mockImplementation((async (
+      row: ITransaction,
+      key?: string
+    ) => {
+      const res = await origNpGuardAdd(row, key as never);
+      npAddDone = true;
+      return res;
+    }) as never);
+    try {
+      await expect(
+        queueOutgoingTransaction(sendRow(1n, 'tx-np-bc-rb'), DEFAULT_AUTHORIZED_SPENDS, undefined, NOW, undefined, {
+          beforeCommit: () => {
+            if (npAddDone) {
+              throw Object.assign(new Error('drift during add'), { name: 'AbortError' });
+            }
+          },
+          onRowCommitting: npGuardRollbackCommitting
+        })
+      ).rejects.toMatchObject({ name: 'AbortError' });
+      expect(npGuardRollbackCommitting).not.toHaveBeenCalled();
+      await expect(transactions.get('tx-np-bc-rb')).resolves.toBeUndefined();
+    } finally {
+      npGuardAddSpy.mockRestore();
+    }
+
+    // 7. No-policy clean insert calls onRowCommitting once and ignores late abort after commit.
+    const npCleanAbort = new AbortController();
+    const npCleanCommitting = jest.fn(() => {
+      npCleanAbort.abort();
+    });
+    await expect(
+      queueOutgoingTransaction(sendRow(1n, 'tx-np-clean'), DEFAULT_AUTHORIZED_SPENDS, undefined, NOW, undefined, {
+        signal: npCleanAbort.signal,
+        beforeCommit: jest.fn(),
+        onRowCommitting: npCleanCommitting
+      })
+    ).resolves.toBeUndefined();
+    expect(npCleanCommitting).toHaveBeenCalledTimes(1);
+    await expect(transactions.get('tx-np-clean')).resolves.toBeDefined();
+
+    // 8. Policy branch guards across outer readPolicy, resolveOutgoingSpendUsd, lock wait, single-call beforeInsert, admitOutgoingTransaction, post-add rollback, error normalization, and clean commit.
+    await saveConfig();
+
+    const outerPolicyAbort = new AbortController();
+    const origOuterGet = spendingLimits.get.bind(spendingLimits);
+    const outerGetSpy = jest.spyOn(spendingLimits, 'get').mockImplementation((async (key: string) => {
+      const res = await origOuterGet(key as never);
+      outerPolicyAbort.abort();
+      return res;
+    }) as never);
+    try {
+      await expect(
+        queueOutgoingTransaction(sendRow(1n, 'tx-p-outer'), DEFAULT_AUTHORIZED_SPENDS, undefined, NOW, undefined, {
+          signal: outerPolicyAbort.signal
+        })
+      ).rejects.toMatchObject({ name: 'AbortError' });
+      expect(mockedResolve).not.toHaveBeenCalled();
+    } finally {
+      outerGetSpy.mockRestore();
+    }
+
+    const resolveAbort = new AbortController();
+    mockedResolve.mockImplementationOnce(async () => {
+      resolveAbort.abort();
+      return 1n;
+    });
+    const skippedPolicyBeforeInsert = jest.fn(async () => {});
+    await expect(
+      queueOutgoingTransaction(
+        sendRow(1n, 'tx-p-resolve'),
+        DEFAULT_AUTHORIZED_SPENDS,
+        undefined,
+        NOW,
+        skippedPolicyBeforeInsert,
+        { signal: resolveAbort.signal }
+      )
+    ).rejects.toMatchObject({ name: 'AbortError' });
+    expect(skippedPolicyBeforeInsert).not.toHaveBeenCalled();
+
+    // Policy 'rw' lock contention: abort arrives while waiting on Dexie 'rw' lock before beforeInsert runs.
+    const lockAbort = new AbortController();
+    const lockBeforeInsert = jest.fn(async () => {});
+    mockedResolve.mockResolvedValueOnce(1n);
+    const origTx = db.transaction.bind(db);
+    const lockTxSpy = jest.spyOn(db, 'transaction').mockImplementationOnce(((...txArgs: unknown[]) => {
+      lockAbort.abort();
+      return (origTx as (...args: unknown[]) => Promise<unknown>)(...txArgs);
+    }) as never);
+    try {
+      await expect(
+        queueOutgoingTransaction(
+          sendRow(1n, 'tx-p-lock'),
+          DEFAULT_AUTHORIZED_SPENDS,
+          undefined,
+          NOW,
+          lockBeforeInsert,
+          { signal: lockAbort.signal }
+        )
+      ).rejects.toMatchObject({ name: 'AbortError' });
+      expect(lockBeforeInsert).not.toHaveBeenCalled();
+    } finally {
+      lockTxSpy.mockRestore();
+    }
+
+    // Policy beforeInsert abort runs beforeInsert at most once and never hits history query.
+    mockedResolve.mockResolvedValueOnce(1n);
+    const pBiAbort = new AbortController();
+    const pBiSpy = jest.fn(async () => {
+      pBiAbort.abort();
+    });
+    const whereSpy = jest.spyOn(transactions, 'where');
+    try {
+      await expect(
+        queueOutgoingTransaction(sendRow(1n, 'tx-p-bi'), DEFAULT_AUTHORIZED_SPENDS, undefined, NOW, pBiSpy, {
+          signal: pBiAbort.signal
+        })
+      ).rejects.toMatchObject({ name: 'AbortError' });
+      expect(pBiSpy).toHaveBeenCalledTimes(1);
+      expect(whereSpy).not.toHaveBeenCalled();
+    } finally {
+      whereSpy.mockRestore();
+    }
+
+    // Policy admitOutgoingTransaction abort (on second spendingLimits.get inside 'rw') rolls back before transactions.add.
+    mockedResolve.mockResolvedValueOnce(1n);
+    const admitAbort = new AbortController();
+    let policyGetCalls = 0;
+    const origGet = spendingLimits.get.bind(spendingLimits);
+    const admitGetSpy = jest.spyOn(spendingLimits, 'get').mockImplementation((async (key: string) => {
+      policyGetCalls += 1;
+      const res = await origGet(key as never);
+      if (policyGetCalls === 2) {
+        admitAbort.abort();
+      }
+      return res;
+    }) as never);
+    const pAdmitAddSpy = jest.spyOn(transactions, 'add');
+    try {
+      await expect(
+        queueOutgoingTransaction(sendRow(1n, 'tx-p-admit'), DEFAULT_AUTHORIZED_SPENDS, undefined, NOW, undefined, {
+          signal: admitAbort.signal
+        })
+      ).rejects.toMatchObject({ name: 'AbortError' });
+      expect(pAdmitAddSpy).not.toHaveBeenCalled();
+      await expect(transactions.get('tx-p-admit')).resolves.toBeUndefined();
+    } finally {
+      admitGetSpy.mockRestore();
+      pAdmitAddSpy.mockRestore();
+    }
+
+    // Policy post-add abort rolls back atomically and skips onRowCommitting.
+    mockedResolve.mockResolvedValueOnce(1n);
+    const pPostAddAbort = new AbortController();
+    const pRollbackCommitting = jest.fn();
+    const origPAdd = transactions.add.bind(transactions);
+    const pPostAddSpy = jest.spyOn(transactions, 'add').mockImplementation((async (row: ITransaction, key?: string) => {
+      const res = await origPAdd(row, key as never);
+      pPostAddAbort.abort();
+      return res;
+    }) as never);
+    try {
+      await expect(
+        queueOutgoingTransaction(sendRow(1n, 'tx-p-add-rb'), DEFAULT_AUTHORIZED_SPENDS, undefined, NOW, undefined, {
+          signal: pPostAddAbort.signal,
+          onRowCommitting: pRollbackCommitting
+        })
+      ).rejects.toMatchObject({ name: 'AbortError' });
+      expect(pRollbackCommitting).not.toHaveBeenCalled();
+      await expect(transactions.get('tx-p-add-rb')).resolves.toBeUndefined();
+    } finally {
+      pPostAddSpy.mockRestore();
+    }
+
+    // Policy beforeCommit rollback right after add skips onRowCommitting.
+    mockedResolve.mockResolvedValueOnce(1n);
+    let pAddDone = false;
+    const pBcRollbackCommitting = jest.fn();
+    const origPBcAdd = transactions.add.bind(transactions);
+    const pBcAddSpy = jest.spyOn(transactions, 'add').mockImplementation((async (row: ITransaction, key?: string) => {
+      const res = await origPBcAdd(row, key as never);
+      pAddDone = true;
+      return res;
+    }) as never);
+    try {
+      await expect(
+        queueOutgoingTransaction(sendRow(1n, 'tx-p-bc-rb'), DEFAULT_AUTHORIZED_SPENDS, undefined, NOW, undefined, {
+          beforeCommit: () => {
+            if (pAddDone) {
+              throw Object.assign(new Error('drift after policy add'), { name: 'AbortError' });
+            }
+          },
+          onRowCommitting: pBcRollbackCommitting
+        })
+      ).rejects.toMatchObject({ name: 'AbortError' });
+      expect(pBcRollbackCommitting).not.toHaveBeenCalled();
+      await expect(transactions.get('tx-p-bc-rb')).resolves.toBeUndefined();
+    } finally {
+      pBcAddSpy.mockRestore();
+    }
+
+    // Direct error normalization: when signal aborts inside admitOutgoingTransaction breach path, throw AbortError instead of SpendingLimitAuthorizationRequiredError.
+    mockedResolve.mockResolvedValueOnce(60_000_000n);
+    const breachAbort = new AbortController();
+    const origWhere = transactions.where.bind(transactions);
+    const breachWhereSpy = jest.spyOn(transactions, 'where').mockImplementation(((index: string) => {
+      breachAbort.abort();
+      return origWhere(index as never);
+    }) as never);
+    try {
+      await expect(
+        queueOutgoingTransaction(
+          sendRow(1n, 'tx-p-breach-abort'),
+          DEFAULT_AUTHORIZED_SPENDS,
+          undefined,
+          NOW,
+          undefined,
+          {
+            signal: breachAbort.signal
+          }
+        )
+      ).rejects.toMatchObject({ name: 'AbortError' });
+    } finally {
+      breachWhereSpy.mockRestore();
+    }
+
+    // Clean policy insert runs beforeInsert ONCE, onRowCommitting ONCE, and commits row despite post-committing abort.
+    mockedResolve.mockResolvedValueOnce(1n);
+    const pCleanAbort = new AbortController();
+    const pCleanBeforeInsert = jest.fn(async () => {});
+    const pCleanCommitting = jest.fn(() => {
+      pCleanAbort.abort();
+    });
+    await expect(
+      queueOutgoingTransaction(
+        sendRow(1n, 'tx-p-clean'),
+        DEFAULT_AUTHORIZED_SPENDS,
+        undefined,
+        NOW,
+        pCleanBeforeInsert,
+        {
+          signal: pCleanAbort.signal,
+          beforeCommit: jest.fn(),
+          onRowCommitting: pCleanCommitting
+        }
+      )
+    ).resolves.toBeUndefined();
+    expect(pCleanBeforeInsert).toHaveBeenCalledTimes(1);
+    expect(pCleanCommitting).toHaveBeenCalledTimes(1);
+    await expect(transactions.get('tx-p-clean')).resolves.toBeDefined();
+  });
 });
 
 describe('assessOutgoingSpendingLimitDetails', () => {

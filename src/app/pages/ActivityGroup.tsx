@@ -20,6 +20,7 @@ import { useActivityClaimList } from 'app/templates/history/useActivityClaimList
 import { SubPageLayout } from 'components/ui/SubPageLayout';
 import { useAccount } from 'lib/miden/front';
 import { useActivityContacts } from 'lib/miden/front/use-filtered-contacts.hook';
+import { useSdkWasmReady } from 'lib/miden/front/use-sdk-wasm-ready';
 import { Redirect } from 'lib/woozie';
 
 // Where the page goes back to when there is no history to pop, and where an unknown group redirects.
@@ -43,6 +44,7 @@ export const ActivityGroupPage: FC<ActivityGroupPageProps> = ({ kind, id }) => {
   const { t } = useTranslation();
   const account = useAccount();
   const activityContacts = useActivityContacts();
+  const wasmReady = useSdkWasmReady();
   const back = useBackWithFallback(ACTIVITY_PATH);
   const bodyRef = useRef<HTMLDivElement>(null);
 
@@ -71,10 +73,10 @@ export const ActivityGroupPage: FC<ActivityGroupPageProps> = ({ kind, id }) => {
     undefined,
     nameOf
   );
-  const claimMatcher = useMemo(
-    () => (isActivityGroupKind(kind) ? activityClaimMatcher(kind, id, activityKeys) : undefined),
-    [kind, id, activityKeys]
-  );
+  const claimMatcher = useMemo(() => {
+    void wasmReady;
+    return isActivityGroupKind(kind) ? activityClaimMatcher(kind, id, activityKeys) : undefined;
+  }, [kind, id, activityKeys, wasmReady]);
   const drawnPendingItems = useMemo(
     () => (claimMatcher ? representedItems.filter(claimMatcher) : []),
     [representedItems, claimMatcher]
@@ -86,6 +88,7 @@ export const ActivityGroupPage: FC<ActivityGroupPageProps> = ({ kind, id }) => {
   const groupDeclinedIds = groupDeclinedItems.map(item => item.note.id);
 
   const filterEntries = useMemo(() => {
+    void wasmReady;
     if (!isActivityGroupKind(kind)) return undefined;
     const claimSenders = [...drawnPendingItems, ...groupDeclinedItems].map(item => item.note.senderAddress);
     return (entries: readonly IHistoryEntry[]) => {
@@ -97,7 +100,7 @@ export const ActivityGroupPage: FC<ActivityGroupPageProps> = ({ kind, id }) => {
       retainActivityKeyMemory(activityKeys, addresses);
       return matched;
     };
-  }, [kind, id, address, activityKeys, drawnPendingItems, groupDeclinedItems]);
+  }, [kind, id, address, activityKeys, wasmReady, drawnPendingItems, groupDeclinedItems]);
 
   // An unknown kind, or an address group with no address: nothing to narrow by, so there is no
   // page to show. Back to the tab rather than an empty list that looks like "no activity".

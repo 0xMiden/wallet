@@ -1,3 +1,5 @@
+import { isRewardsUiEnabled } from 'lib/feature-flags';
+
 export type CommandAction = 'send' | 'receive' | 'swap' | 'earn' | 'markets' | 'bridge' | 'perps' | 'predictions';
 
 export type CommandRoute =
@@ -58,7 +60,7 @@ export function resolveCommandRoute(pathname: string): CommandRoute | null {
   if (perpsRoutes.some(route => route.test(pathname))) return { kind: 'flow', action: 'perps' };
   if (predictionsRoutes.some(route => route.test(pathname))) return { kind: 'flow', action: 'predictions' };
   if (activityRoute.test(pathname)) return { kind: 'activity' };
-  if (rewardsRoute.test(pathname)) return { kind: 'rewards' };
+  if (isRewardsUiEnabled() && rewardsRoute.test(pathname)) return { kind: 'rewards' };
   if (pathname === '/alerts' || pathname === '/settings/notifications') return { kind: 'alerts' };
   for (const route of operationRoutes) {
     const match = route.exec(pathname);

@@ -122,6 +122,7 @@ import { ReactComponent as Time } from './time.svg';
 import { ReactComponent as Tokens } from './tokens.svg';
 import { ReactComponent as UploadFile } from './upload-file.svg';
 import { ReactComponent as UploadedFile } from './uploaded-file.svg';
+import { ReactComponent as UserFill } from './user-fill.svg';
 import { ReactComponent as User } from './user.svg';
 import { ReactComponent as Users } from './users.svg';
 import { ReactComponent as Wallet } from './wallet.svg';
@@ -242,6 +243,7 @@ export enum IconName {
   SwitchArrows = 'switch-arrows',
   Time = 'time',
   User = 'user',
+  UserFill = 'user-fill',
   Users = 'users',
   Wallet = 'wallet',
   WarningFill = 'warning-fill',
@@ -486,6 +488,8 @@ const IconSwitch = (props: IconProps) => {
       return <Time {...props} />;
     case IconName.User:
       return <User {...props} />;
+    case IconName.UserFill:
+      return <UserFill {...props} />;
     case IconName.Users:
       return <Users {...props} />;
     case IconName.Wallet:

@@ -57,6 +57,8 @@ export function RewardsEngineManager(): null {
     let cancelled = false;
 
     const bootstrap = async () => {
+      const eligible = isMainnetEnvironment();
+      const hydratePromise = eligible ? useRewardsStore.getState().hydrate() : null;
       const [{ useWalletStore }, { usePerpsStore }, { usePredictionsStore }] = await Promise.all([
         import('lib/store'),
         import('lib/perps/store'),
@@ -68,8 +70,8 @@ export function RewardsEngineManager(): null {
         getPerpsState: () => usePerpsStore.getState(),
         getPredictionsState: () => usePredictionsStore.getState()
       });
-      if (isMainnetEnvironment()) {
-        await useRewardsStore.getState().hydrate();
+      if (hydratePromise) {
+        await hydratePromise;
         if (!cancelled) await rewardsEngine.refresh();
       } else {
         useRewardsStore.getState().resetMemory();

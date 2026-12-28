@@ -61,8 +61,32 @@ jest.mock('lib/dapp-browser/snapshot-store', () => ({ getSnapshot: () => null })
 jest.mock('lib/mobile/useMobileBackHandler', () => ({ useMobileBackHandler: () => undefined }));
 jest.mock('lib/platform', () => ({ isMobile: () => true }));
 
+let mockBurnerShieldEnabled = false;
+const mockConnectTab = jest.fn();
+const mockDisconnectTab = jest.fn();
+jest.mock('lib/remote-config/use-feature-availability', () => ({
+  useBurnerShieldEnabled: () => mockBurnerShieldEnabled
+}));
+jest.mock('app/components/shield/PublicBurnerSubBar', () => ({
+  PublicBurnerSubBar: () => <div data-testid="public-burner-sub-bar" />
+}));
+jest.mock('lib/miden/front/use-shield', () => ({
+  useShieldTabState: () => ({
+    isReady: mockBurnerShieldEnabled,
+    accountPublicKey: null,
+    state: { tabId: null, origin: null, zone: 'private', chainId: 8453, burner: null, pendingConfirm: null },
+    actions: { connectTab: mockConnectTab, disconnectTab: mockDisconnectTab }
+  })
+}));
+
+let mockCapturedActionsProps: { onToggleShield?: () => void; shieldActive?: boolean } = {};
 jest.mock('./CapsuleBar', () => ({ CapsuleBar: () => null }));
-jest.mock('./DappActionsSheet', () => ({ DappActionsSheet: () => null }));
+jest.mock('./DappActionsSheet', () => ({
+  DappActionsSheet: (props: { onToggleShield?: () => void; shieldActive?: boolean }) => {
+    mockCapturedActionsProps = props;
+    return null;
+  }
+}));
 jest.mock('./ProgressBar', () => ({ ProgressBar: () => null }));
 jest.mock('./NativeWebViewSlot', () => {
   const ReactActual = jest.requireActual<typeof React>('react');
@@ -89,6 +113,10 @@ beforeEach(() => {
   mockSessionStates.length = 0;
   jest.mocked(reportUserVisibleError).mockClear();
   mockSetSlotRect.mockClear();
+  mockBurnerShieldEnabled = false;
+  mockCapturedActionsProps = {};
+  mockConnectTab.mockClear();
+  mockDisconnectTab.mockClear();
   ancestorTransform = 'none';
 
   originalGetComputedStyle = window.getComputedStyle;
@@ -224,4 +252,23 @@ it('reports a dApp load failure only while its host error is visible', async () 
     await jest.advanceTimersByTimeAsync(1);
   });
   expect(reportUserVisibleError).toHaveBeenCalledWith('dappLoadFailed', 'inline');
+});
+
+it('omits PublicBurnerSubBar and onToggleShield when burnerShield is disabled, and enables both when true', () => {
+  mockBurnerShieldEnabled = false;
+  const view = render(<DappActive />);
+  expect(view.queryByTestId('public-burner-sub-bar')).toBeNull();
+  expect(mockCapturedActionsProps.onToggleShield).toBeUndefined();
+  expect(mockCapturedActionsProps.shieldActive).toBe(false);
+
+  mockConnectTab.mockResolvedValueOnce(undefined);
+  mockConnectTab.mockRejectedValueOnce(new Error('connect failed'));
+  mockBurnerShieldEnabled = true;
+  view.rerender(<DappActive />);
+  expect(view.getByTestId('public-burner-sub-bar')).toBeInTheDocument();
+  expect(typeof mockCapturedActionsProps.onToggleShield).toBe('function');
+  mockCapturedActionsProps.onToggleShield?.();
+  expect(mockConnectTab).toHaveBeenCalledWith('https://dapp.example');
+  mockCapturedActionsProps.onToggleShield?.();
+  expect(mockConnectTab).toHaveBeenCalledTimes(2);
 });

@@ -13,7 +13,8 @@ export interface UsdcxDepositStepsProps extends UsdcxDepositStepsInput {
 
 /**
  * The steps between Pending and Confirmed of a USDCx deposit, drawn with the generating-transaction step
- * rows: done, in progress, or still to come. Same rows on the deposit status screen and in Activity.
+ * rows: done, in progress, or still to come. Same rows on the deposit status screen and in Activity. With
+ * `claimFailed`, a failed claim step follows the mint (`usdcxDepositSteps`).
  */
 export const UsdcxDepositSteps: React.FC<UsdcxDepositStepsProps> = ({ className, ...input }) => {
   const { t } = useTranslation();

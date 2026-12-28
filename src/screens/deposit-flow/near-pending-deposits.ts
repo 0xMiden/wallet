@@ -92,6 +92,31 @@ export async function readNearDeposits(accountPublicKey: string): Promise<NearDe
 /** The one empty list, so a render with no answer gives its readers the same list as the render before. */
 const NO_DEPOSITS: NearDepositRecord[] = [];
 
+export function useNearDepositsWithStatus(
+  accountPublicKey: string | undefined,
+  enabled: boolean
+): { deposits: NearDepositRecord[]; loaded: boolean } {
+  const [answer, setAnswer] = useState<{ accountPublicKey: string; deposits: NearDepositRecord[] }>();
+  const [settledAccount, setSettledAccount] = useState<string>();
+  useEffect(() => {
+    if (accountPublicKey === undefined || !enabled) return undefined;
+    return subscribeToLiveQuery(() => readNearDeposits(accountPublicKey), {
+      next: deposits => {
+        setAnswer({ accountPublicKey, deposits });
+        setSettledAccount(accountPublicKey);
+      },
+      // A failed read keeps the last answer.
+      error: error => {
+        console.warn('[deposit-flow] the NEAR Intents deposit read failed', error);
+        setSettledAccount(accountPublicKey);
+      }
+    });
+  }, [accountPublicKey, enabled]);
+  const deposits = answer !== undefined && answer.accountPublicKey === accountPublicKey ? answer.deposits : NO_DEPOSITS;
+  const loaded = !enabled || accountPublicKey === undefined || settledAccount === accountPublicKey;
+  return { deposits, loaded };
+}
+
 /**
  * The NEAR Intents deposits of the account (`readNearDeposits`), through a Dexie live query: a phase that the tracking
  * loop writes in any realm shows at once. It reads only while `enabled` and keeps the last answer while it is off or
@@ -99,16 +124,7 @@ const NO_DEPOSITS: NearDepositRecord[] = [];
  * is empty until that account's own read lands.
  */
 export function useNearDeposits(accountPublicKey: string | undefined, enabled: boolean): NearDepositRecord[] {
-  const [answer, setAnswer] = useState<{ accountPublicKey: string; deposits: NearDepositRecord[] }>();
-  useEffect(() => {
-    if (accountPublicKey === undefined || !enabled) return undefined;
-    return subscribeToLiveQuery(() => readNearDeposits(accountPublicKey), {
-      next: deposits => setAnswer({ accountPublicKey, deposits }),
-      // A failed read keeps the last answer.
-      error: error => console.warn('[deposit-flow] the NEAR Intents deposit read failed', error)
-    });
-  }, [accountPublicKey, enabled]);
-  return answer !== undefined && answer.accountPublicKey === accountPublicKey ? answer.deposits : NO_DEPOSITS;
+  return useNearDepositsWithStatus(accountPublicKey, enabled).deposits;
 }
 
 /**

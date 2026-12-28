@@ -10,6 +10,7 @@ import type {
 } from 'lib/miden/db/types';
 import * as Repo from 'lib/miden/repo';
 import { classifyHyperliquidError } from 'lib/perps/errors';
+import type { PlatformAuthCredential } from 'lib/platform-auth/types';
 import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
 
 import { readMidenTransactionStatus } from './reconciler-core';
@@ -44,6 +45,7 @@ export interface PerpsFundingWithdrawInput {
   amountUsd: string;
   slippageBps: number;
   credential?: string;
+  platformCredential?: PlatformAuthCredential;
 }
 
 export interface PerpsFundingExecutionResult {

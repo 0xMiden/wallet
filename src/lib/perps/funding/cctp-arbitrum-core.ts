@@ -22,6 +22,7 @@ import type { RelayAuthorization } from 'lib/evm-relay/types';
 import type { ITransactionStatus, MarketDepositVenue } from 'lib/miden/db/types';
 import { awaitWithAbort, throwIfAborted, withLinkedSignal, withPerpsMutex } from 'lib/perps/lock';
 import type { PerpsNonFundingLedgerUpdate } from 'lib/perps/types';
+import type { PlatformAuthCredential } from 'lib/platform-auth/types';
 import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
 import type { PerpsCctpFundingConfig, RelayChainConfig, RelayConfig } from 'lib/remote-config/schema';
 import type { RelaySignRequest } from 'lib/shared/types';
@@ -389,6 +390,7 @@ export interface BuildCctpArbitrumCoreOptions<
       amountUsd: string;
       slippageBps: number;
       credential?: string;
+      platformCredential?: PlatformAuthCredential;
     },
     ctx: CctpWithdrawExecContext<TRow>
   ) => Promise<{ transfer: TRow }>;
@@ -1268,6 +1270,7 @@ export function buildCctpArbitrumAdapterCore<TRow extends CctpTransferRowBase, T
       amountUsd: string;
       slippageBps: number;
       credential?: string;
+      platformCredential?: PlatformAuthCredential;
     }) {
       return deps.executeWithdrawCustom(input, { listNonTerminalWithAbort, estimateWithdrawHop2FeeUnits });
     },

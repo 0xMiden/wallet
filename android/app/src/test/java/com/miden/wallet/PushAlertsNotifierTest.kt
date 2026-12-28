@@ -469,4 +469,57 @@ class PushAlertsNotifierTest {
         }
         assertTrue(PushAlertsPendingStore.drainAll(app).isEmpty())
     }
+
+    @Test
+    fun `ensureChannels and buildNotification preserve localized channel copy and seed missing channels`() {
+        val nm = app.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        nm.deleteNotificationChannel("miden_price_alerts")
+        nm.deleteNotificationChannel("miden_perps_urgent")
+        nm.deleteNotificationChannel("miden_perps_alerts")
+        nm.createNotificationChannel(
+            NotificationChannel("miden_price_alerts", "Alertas de precio", NotificationManager.IMPORTANCE_HIGH).apply {
+                description = "Alertas de umbral y movimiento de precios"
+                lockscreenVisibility = Notification.VISIBILITY_PRIVATE
+                enableVibration(true)
+            }
+        )
+        nm.createNotificationChannel(
+            NotificationChannel(
+                "miden_perps_urgent",
+                "Alertas urgentes de posicion",
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = "Alertas urgentes de margen y liquidacion"
+                lockscreenVisibility = Notification.VISIBILITY_PRIVATE
+                enableVibration(true)
+            }
+        )
+
+        PushAlertsNotifier.ensureChannels(app)
+        PushAlertsNotifier.buildNotification(
+            app,
+            PushAlertsDisplayRequest(
+                notificationId = 2201,
+                title = "Margin warning",
+                body = "Review position.",
+                route = "/alerts",
+                primaryRoute = "/perps",
+                primaryLabel = "Open",
+                channelId = "miden_perps_urgent",
+                severity = "urgent",
+                alertId = "a_loc",
+                ruleId = "r_loc",
+                category = "perps"
+            )
+        )
+
+        val priceChannel = requireNotNull(nm.getNotificationChannel("miden_price_alerts"))
+        assertEquals("Alertas de precio", priceChannel.name.toString())
+        assertEquals("Alertas de umbral y movimiento de precios", priceChannel.description)
+        val urgentChannel = requireNotNull(nm.getNotificationChannel("miden_perps_urgent"))
+        assertEquals("Alertas urgentes de posicion", urgentChannel.name.toString())
+        assertEquals("Alertas urgentes de margen y liquidacion", urgentChannel.description)
+        val seededPerps = requireNotNull(nm.getNotificationChannel("miden_perps_alerts"))
+        assertEquals(Notification.VISIBILITY_PRIVATE, seededPerps.lockscreenVisibility)
+    }
 }

@@ -14,7 +14,16 @@
 // imports below are TYPE-ONLY — erased at compile time, so they pull no module
 // into either bundle and the zero-runtime-dependency rule still holds.
 
+import type { KernelProgramDiagnostics } from 'lib/telemetry/kernel-program-diagnostics';
+import type { OffscreenGuardianDiagnostics } from 'lib/telemetry/offscreen-guardian-diagnostics';
+import type {
+  ProofFreshnessUnknownDiagnostics,
+  StaleProofDiagnostics
+} from 'lib/telemetry/proof-freshness-diagnostics';
+import type { PurchaseBuildReason } from 'lib/telemetry/purchase-build-diagnostics';
+import type { PreflightSyncIpcErrorClass } from 'lib/telemetry/state-conflict-diagnostics';
 import type { TransactionExecutionDiagnostics } from 'lib/telemetry/transaction-execution-diagnostics';
+import type { VaultShortfallDiagnostics } from 'lib/telemetry/vault-shortfall-diagnostics';
 
 import type { EndpointState } from '../../miden-chain/effective-endpoints';
 import type { ConnectivityCategory } from '../activity/connectivity-state';
@@ -54,6 +63,12 @@ export const OFFSCREEN_CALL = 'OFFSCREEN_CALL' as const;
  * the stale endpoints) before dispatching, and serializes on the WASM mutex, both
  * of which are exactly what this message exists to avoid. */
 export const OFFSCREEN_RELOAD_ENDPOINTS = 'OFFSCREEN_RELOAD_ENDPOINTS' as const;
+
+/** Fire-and-forget control message (SW -> offscreen): the queued op named by
+ * `op_id` was abandoned via `deadline-no-kill` before it started executing. The
+ * offscreen realm records it in a bounded FIFO set and skips execution once it
+ * wins the WASM mutex. */
+export const OFFSCREEN_CANCEL = 'OFFSCREEN_CANCEL' as const;
 
 /** Message family for a mid-op sign round-trip (offscreen → SW → offscreen).
  * The offscreen client is a singleton whose `keystore.sign` cannot be re-bound
@@ -174,6 +189,13 @@ export const OFFSCREEN_PROVE_MARKER = 'OFFSCREEN_PROVE_MARKER' as const;
  * `submitGated` says the SW registered a submit gate for the op, which a
  * single-key write then asks for its 'submitting' stamp (#1081).
  */
+export interface OffscreenFeeConfig {
+  scope: string;
+  feeFaucetId: string | null;
+  nativeAssetId: string | null;
+  verificationBaseFee: number | null;
+}
+
 export interface OffscreenCallRequest {
   target: typeof OFFSCREEN_TARGET;
   type: typeof OFFSCREEN_CALL;
@@ -182,6 +204,10 @@ export interface OffscreenCallRequest {
   argsB64: string[];
   deadline_ms: number | null;
   endpoints: EndpointState;
+  recoveryUsesCedarStore?: boolean | null;
+  recoveryPinEpoch?: number;
+  recoveryPinSource?: string;
+  feeConfig?: OffscreenFeeConfig;
   submitGated?: true;
 }
 
@@ -223,8 +249,47 @@ export type OffscreenCallResponse =
       errorName?: string;
       errorReason?: string;
       errorBeforeSubmit?: true;
+      errorPurchaseBuildReason?: PurchaseBuildReason;
+      errorProofFreshnessUnknown?: ProofFreshnessUnknownDiagnostics;
+      errorStaleProof?: StaleProofDiagnostics;
+      errorVaultShortfall?: VaultShortfallDiagnostics;
+      errorPreflightSyncErrorClass?: PreflightSyncIpcErrorClass;
+      errorKernelProgram?: KernelProgramDiagnostics;
+      errorOffscreenGuardian?: OffscreenGuardianDiagnostics;
       errorTransactionExecution?: TransactionExecutionDiagnostics;
     };
+
+export const OFFSCREEN_RECONSTRUCTED_ERROR_NAMES = [
+  'WasmClientPoisonedError',
+  'StaleProofError',
+  'ProofFreshnessUnknownError',
+  'CalendarRecallReviewRequiredError',
+  'GuardianHistoryFeeUnavailableError',
+  'GuardianHistoryFeeLookupError',
+  'GuardianHistoryDataError',
+  'RecoveryContextReplacedError',
+  'WalletStorageUnavailableError'
+] as const;
+
+export type OffscreenReconstructedErrorName = (typeof OFFSCREEN_RECONSTRUCTED_ERROR_NAMES)[number];
+
+const OFFSCREEN_RECONSTRUCTED_ERROR_NAME_SET: ReadonlySet<string> = new Set(OFFSCREEN_RECONSTRUCTED_ERROR_NAMES);
+
+export function isOffscreenReconstructedErrorName(name: unknown): name is OffscreenReconstructedErrorName {
+  return typeof name === 'string' && OFFSCREEN_RECONSTRUCTED_ERROR_NAME_SET.has(name);
+}
+
+export const VAULT_SHORTFALL_OFFSCREEN_METHODS = [
+  'consumeNoteId',
+  'sendTransaction',
+  'swapTransaction',
+  'newTransaction',
+  'guardianPipeline'
+] as const;
+
+export function isVaultShortfallOffscreenMethod(method: unknown): boolean {
+  return typeof method === 'string' && (VAULT_SHORTFALL_OFFSCREEN_METHODS as readonly string[]).includes(method);
+}
 
 /**
  * SW → offscreen endpoint reload request. The offscreen realm cannot read
@@ -236,6 +301,9 @@ export interface OffscreenReloadEndpointsRequest {
   target: typeof OFFSCREEN_TARGET;
   type: typeof OFFSCREEN_RELOAD_ENDPOINTS;
   endpoints: EndpointState;
+  recoveryUsesCedarStore?: boolean | null;
+  recoveryPinEpoch?: number;
+  recoveryPinSource?: string;
 }
 
 /**
@@ -249,6 +317,13 @@ export interface OffscreenReloadEndpointsRequest {
  * state with its first call.
  */
 export type OffscreenReloadEndpointsResponse = { ok: true } | { ok: false; error: string };
+
+/** SW -> offscreen cancellation request for a queued op abandoned before execution start. */
+export interface OffscreenCancelRequest {
+  target: typeof OFFSCREEN_TARGET;
+  type: typeof OFFSCREEN_CANCEL;
+  op_id: string;
+}
 
 /**
  * offscreen → SW reverse-IPC sign request (issue #260, slice 5, design §2.3).

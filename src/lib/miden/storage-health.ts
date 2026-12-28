@@ -1,5 +1,230 @@
-import { putToStorage } from 'lib/miden/front/storage';
 import { monotonicNowMs } from 'lib/miden/sync-backoff';
+import {
+  isWalletStorageFailureReason,
+  type WalletStorageFailureKind,
+  type WalletStorageFailureReason,
+  type WalletStorageUnavailableDetails
+} from 'lib/telemetry/storage-recovery-contract';
+
+export {
+  WALLET_STORAGE_FAILURE_REASONS,
+  type WalletStorageFailureReason
+} from 'lib/telemetry/storage-recovery-contract';
+
+export const WALLET_STORAGE_FAILURE_KEY = 'miden_wallet_storage_failure_v1';
+
+let pendingFailure: string | undefined;
+const listeners = new Set<() => void>();
+
+export function onWalletStorageChanged(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
+function notifyWalletStorageChanged() {
+  for (const listener of listeners) listener();
+}
+
+export async function getWalletStorageFailure(): Promise<string | undefined> {
+  if (pendingFailure) return pendingFailure;
+  const { getStorageProvider } = await import('lib/platform/storage-adapter');
+  const stored: unknown = (await getStorageProvider().get([WALLET_STORAGE_FAILURE_KEY]))[WALLET_STORAGE_FAILURE_KEY];
+  if (pendingFailure) return pendingFailure;
+  if (stored !== undefined && stored !== null && (typeof stored !== 'string' || stored.length === 0)) {
+    throw new WalletStorageUnavailableError();
+  }
+  return typeof stored === 'string' ? stored : undefined;
+}
+
+export async function markWalletStorageUnavailable(
+  reason: WalletStorageFailureReason = 'unknown',
+  sourceError?: unknown,
+  details?: WalletStorageUnavailableDetails
+): Promise<void> {
+  if (typeof sourceError === 'object' && sourceError !== null) {
+    if (reportedStorageErrors.has(sourceError)) return;
+    reportedStorageErrors.add(sourceError);
+  }
+  const safeReason: WalletStorageFailureReason = isWalletStorageFailureReason(reason) ? reason : 'unknown';
+  const failure = crypto.randomUUID();
+  pendingFailure = failure;
+  notifyWalletStorageChanged();
+  void import('lib/telemetry/storage-recovery-diagnostics')
+    .then(({ reportWalletStorageUnavailable }) =>
+      details === undefined
+        ? reportWalletStorageUnavailable(safeReason)
+        : reportWalletStorageUnavailable(safeReason, details)
+    )
+    .catch(() => {});
+  try {
+    const { inStorageTurn, putToStorage } = await import('./front/storage');
+    await inStorageTurn(WALLET_STORAGE_FAILURE_KEY, async () => {
+      if (pendingFailure !== failure) return;
+      await putToStorage(WALLET_STORAGE_FAILURE_KEY, failure);
+      if (pendingFailure === failure) pendingFailure = undefined;
+    });
+  } catch {
+    // Even when free space prevents this write, this realm must stop.
+  }
+}
+
+export type ConditionalStorageFailureResult = 'marked' | 'existing' | 'unreadable' | 'aborted';
+
+export async function markWalletStorageUnavailableIfUnset(
+  reason: WalletStorageFailureReason,
+  shouldProceed?: () => boolean
+): Promise<ConditionalStorageFailureResult> {
+  if (pendingFailure) return 'existing';
+  if (shouldProceed && !shouldProceed()) return 'aborted';
+  let inStorageTurn: typeof import('./front/storage').inStorageTurn;
+  let putToStorage: typeof import('./front/storage').putToStorage;
+  let getStorageProvider: typeof import('lib/platform/storage-adapter').getStorageProvider;
+  try {
+    [{ inStorageTurn, putToStorage }, { getStorageProvider }] = await Promise.all([
+      import('./front/storage'),
+      import('lib/platform/storage-adapter')
+    ]);
+  } catch {
+    console.warn('Wallet storage health unreadable at stage: import');
+    return 'unreadable';
+  }
+  let guardError: unknown;
+  let hasGuardError = false;
+  const checkProceed = (): boolean => {
+    if (!shouldProceed) return true;
+    try {
+      return shouldProceed();
+    } catch (error) {
+      hasGuardError = true;
+      guardError = error;
+      throw error;
+    }
+  };
+  try {
+    return await inStorageTurn(WALLET_STORAGE_FAILURE_KEY, async () => {
+      if (pendingFailure) return 'existing';
+      if (!checkProceed()) return 'aborted';
+      let stored: unknown;
+      try {
+        stored = (await getStorageProvider().get([WALLET_STORAGE_FAILURE_KEY]))[WALLET_STORAGE_FAILURE_KEY];
+      } catch {
+        console.warn('Wallet storage health unreadable at stage: read');
+        return 'unreadable';
+      }
+      if (pendingFailure) return 'existing';
+      if (typeof stored === 'string' && stored.length > 0) return 'existing';
+      if (stored !== undefined && stored !== null) {
+        console.warn(`Wallet storage health unreadable at stage: corrupt-marker (${typeof stored})`);
+        return 'unreadable';
+      }
+      if (!checkProceed()) return 'aborted';
+      const safeReason: WalletStorageFailureReason = isWalletStorageFailureReason(reason) ? reason : 'unknown';
+      const failure = crypto.randomUUID();
+      pendingFailure = failure;
+      try {
+        notifyWalletStorageChanged();
+      } catch {
+        // Listener failures must not misclassify an already-recorded failure as unreadable.
+      }
+      void import('lib/telemetry/storage-recovery-diagnostics')
+        .then(({ reportWalletStorageUnavailable }) => reportWalletStorageUnavailable(safeReason))
+        .catch(() => {});
+      try {
+        if (pendingFailure !== failure) return 'marked';
+        await putToStorage(WALLET_STORAGE_FAILURE_KEY, failure);
+        if (pendingFailure === failure) pendingFailure = undefined;
+      } catch {
+        // Even when free space prevents this write, this realm must stop.
+      }
+      return 'marked';
+    });
+  } catch {
+    if (hasGuardError) throw guardError;
+    console.warn('Wallet storage health unreadable at stage: turn');
+    return 'unreadable';
+  }
+}
+
+export class WalletStorageUnavailableError extends Error {
+  constructor(options?: ErrorOptions) {
+    super('Wallet storage unavailable', options);
+    this.name = 'WalletStorageUnavailableError';
+  }
+}
+
+export async function assertWalletStorageAvailable(): Promise<void> {
+  if (await getWalletStorageFailure()) throw new WalletStorageUnavailableError();
+}
+
+const reportedStorageErrors = new WeakSet<object>();
+
+export function observeWalletStorageError(
+  error: unknown,
+  reason: WalletStorageFailureReason = 'unknown',
+  details?: Omit<WalletStorageUnavailableDetails, 'kind'>
+): boolean {
+  const chain: object[] = [];
+  let kind: WalletStorageFailureKind | undefined;
+  let alreadyReported = false;
+  for (let cause = error, depth = 0; typeof cause === 'object' && cause !== null && depth < 5; depth++) {
+    if (chain.includes(cause)) break;
+    chain.push(cause);
+    if (reportedStorageErrors.has(cause)) {
+      alreadyReported = true;
+      break;
+    }
+    const {
+      name,
+      message,
+      cause: next,
+      inner
+    } = cause as {
+      name?: string;
+      message?: string;
+      cause?: unknown;
+      inner?: unknown;
+    };
+    if (kind === undefined) {
+      if (name === 'QuotaExceededError') {
+        kind = 'quota';
+      } else if (
+        name === 'UnknownError' &&
+        /backing[ -]store|I\/?O error|FILE_ERROR_NO_SPACE|database.*corrupt/i.test(message ?? '')
+      ) {
+        kind = 'io';
+      }
+    }
+    cause = next ?? inner;
+  }
+  if (alreadyReported) {
+    for (const link of chain) reportedStorageErrors.add(link);
+    return true;
+  }
+  if (kind !== undefined) {
+    for (const link of chain) reportedStorageErrors.add(link);
+    void markWalletStorageUnavailable(reason, undefined, { ...details, kind });
+    return true;
+  }
+  return false;
+}
+
+export async function clearVerifiedStorageFailure(expected: string, assertCurrent?: () => void): Promise<void> {
+  const { inStorageTurn, putToStorage } = await import('./front/storage');
+  const { getStorageProvider } = await import('lib/platform/storage-adapter');
+  await inStorageTurn(WALLET_STORAGE_FAILURE_KEY, async () => {
+    const stored: unknown = (await getStorageProvider().get([WALLET_STORAGE_FAILURE_KEY]))[WALLET_STORAGE_FAILURE_KEY];
+    const storedMatches = stored === expected;
+    const volatileMatches = (stored === undefined || stored === null) && pendingFailure === expected;
+    if ((!storedMatches && !volatileMatches) || (pendingFailure && pendingFailure !== expected)) {
+      throw new WalletStorageUnavailableError();
+    }
+    assertCurrent?.();
+    await putToStorage(WALLET_STORAGE_FAILURE_KEY, null);
+    if (pendingFailure && pendingFailure !== expected) throw new WalletStorageUnavailableError();
+    pendingFailure = undefined;
+  });
+  notifyWalletStorageChanged();
+}
 
 /** chrome.storage mirror of the stall flag; the popup banner reads it, the service worker is its only writer. */
 export const STORAGE_STALL_KEY = 'miden-storage-stall';
@@ -89,7 +314,7 @@ function syncMirror(): void {
   mirrorWriting = true;
   let write: Promise<unknown>;
   try {
-    write = Promise.resolve(putToStorage(STORAGE_STALL_KEY, next));
+    write = import('lib/miden/front/storage').then(({ putToStorage }) => putToStorage(STORAGE_STALL_KEY, next));
   } catch (err) {
     write = Promise.reject(err);
   }
@@ -149,6 +374,7 @@ export async function isStorageStalledNow(): Promise<boolean> {
 
 /** Test-only: restore the module to its initial state. */
 export function resetStorageHealthForTests(): void {
+  pendingFailure = undefined;
   stalled = false;
   mirrored = null;
   mirrorWriting = false;

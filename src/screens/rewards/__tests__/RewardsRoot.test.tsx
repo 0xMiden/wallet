@@ -44,6 +44,13 @@ let mockPredictionsMaxBps = 0;
 let mockObsidianOmitsBuilder = false;
 let mockRewardsEnabled = true;
 let mockCustomOverride = false;
+let mockRewardsBridgeReady: boolean | undefined;
+let mockRewardsUiEnabled = false;
+
+jest.mock('lib/feature-flags', () => ({
+  ...jest.requireActual<typeof import('lib/feature-flags')>('lib/feature-flags'),
+  isRewardsUiEnabled: () => mockRewardsUiEnabled
+}));
 
 jest.mock('lib/miden-chain/effective-endpoints', () => {
   const actual = jest.requireActual('lib/miden-chain/effective-endpoints');
@@ -137,12 +144,19 @@ jest.mock('lib/rewards/engine', () => ({
 
 jest.mock('lib/remote-config/use-feature-availability', () => ({
   useBridgeConfigSnapshot: () => ({
-    config: {
-      features: { perps: true, predictions: true },
-      perps: { maxBuilderFeeBps: mockPerpsMaxBps },
-      predictions: { maxBuilderFeeBps: mockPredictionsMaxBps },
-      rewards: { enabled: mockRewardsEnabled, obsidianOmitsBuilder: mockObsidianOmitsBuilder }
-    }
+    ...(mockRewardsBridgeReady !== undefined
+      ? { hydrated: mockRewardsBridgeReady, status: mockRewardsBridgeReady ? 'ready' : 'loading' }
+      : {}),
+    ...(mockRewardsBridgeReady !== false
+      ? {
+          config: {
+            features: { perps: true, predictions: true },
+            perps: { maxBuilderFeeBps: mockPerpsMaxBps },
+            predictions: { maxBuilderFeeBps: mockPredictionsMaxBps },
+            rewards: { enabled: mockRewardsEnabled, obsidianOmitsBuilder: mockObsidianOmitsBuilder }
+          }
+        }
+      : {})
   })
 }));
 
@@ -383,6 +397,7 @@ beforeEach(() => {
   mockObsidianOmitsBuilder = false;
   mockRewardsEnabled = true;
   mockCustomOverride = false;
+  mockRewardsUiEnabled = false;
   mockQuestClaimGate.accounts = ['acct-main'];
   mockQuestClaimGate.entries.clear();
   mockQuestClaimGate.listeners.clear();
@@ -755,78 +770,163 @@ describe('RewardsRoot & satellite components', () => {
     expect(rendered).not.toContain('bps');
   });
 
-  it('renders RewardsHomeStrip and ArcadeQuestStrip only when appropriate and navigates on click', () => {
+  it('hides RewardsHomeStrip, sidebar pending marker, and ArcadeQuestStrip by default when Rewards UI flag is disabled', () => {
     seedStore();
-    const { rerender } = render(
-      <>
-        <RewardsHomeStrip reveal />
-        <ArcadeQuestStrip />
-      </>
-    );
+    const cachedHome = document.createElement('main');
+    cachedHome.dataset.sidebarCachedHome = '';
+    document.body.appendChild(cachedHome);
+    try {
+      const { container, rerender } = render(
+        <>
+          <RewardsHomeStrip reveal />
+          <ArcadeQuestStrip />
+        </>
+      );
+      expect(screen.queryByTestId('rewards-home-strip')).toBeNull();
+      expect(screen.queryByTestId('arcade-quest-strip')).toBeNull();
+      expect(container.querySelector('[data-sidebar-home-card-pending="rewards"]')).toBeNull();
 
-    const homeStrip = screen.getByTestId('rewards-home-strip');
-    fireEvent.click(homeStrip);
-    expect(navigate).toHaveBeenCalledWith('/rewards');
+      mockRewardsBridgeReady = false;
+      act(() => {
+        useRewardsStore.setState({ isHydrated: false });
+      });
+      rerender(
+        <>
+          <RewardsHomeStrip reveal />
+          <ArcadeQuestStrip />
+        </>
+      );
+      expect(screen.queryByTestId('rewards-home-strip')).toBeNull();
+      expect(screen.queryByTestId('arcade-quest-strip')).toBeNull();
+      expect(container.querySelector('[data-sidebar-home-card-pending="rewards"]')).toBeNull();
+    } finally {
+      cachedHome.remove();
+      mockRewardsBridgeReady = undefined;
+    }
+  });
 
-    const arcadeStrip = screen.getByTestId('arcade-quest-strip');
-    fireEvent.click(arcadeStrip);
-    expect(navigate).toHaveBeenCalledWith('/rewards/quests');
+  it('renders RewardsHomeStrip and ArcadeQuestStrip only when appropriate and navigates on click', () => {
+    mockRewardsUiEnabled = true;
+    try {
+      seedStore();
+      const { rerender } = render(
+        <>
+          <RewardsHomeStrip reveal />
+          <ArcadeQuestStrip />
+        </>
+      );
 
-    // Hidden when rewards are disabled even if an unclaimed Arcade quest exists
-    mockRewardsEnabled = false;
-    rerender(
-      <>
-        <RewardsHomeStrip reveal />
-        <ArcadeQuestStrip />
-      </>
-    );
-    expect(screen.queryByTestId('rewards-home-strip')).toBeNull();
-    expect(screen.queryByTestId('arcade-quest-strip')).toBeNull();
+      const homeStrip = screen.getByTestId('rewards-home-strip');
+      fireEvent.click(homeStrip);
+      expect(navigate).toHaveBeenCalledWith('/rewards');
 
-    mockRewardsEnabled = true;
-    mockNetworkId = 'testnet';
-    rerender(
-      <>
-        <RewardsHomeStrip reveal />
-        <ArcadeQuestStrip />
-      </>
-    );
-    expect(screen.queryByTestId('rewards-home-strip')).toBeNull();
-    expect(screen.queryByTestId('arcade-quest-strip')).toBeNull();
+      const arcadeStrip = screen.getByTestId('arcade-quest-strip');
+      fireEvent.click(arcadeStrip);
+      expect(navigate).toHaveBeenCalledWith('/rewards/quests');
 
-    mockNetworkId = 'mainnet';
-    mockCustomOverride = true;
-    rerender(
-      <>
-        <RewardsHomeStrip reveal />
-        <ArcadeQuestStrip />
-      </>
-    );
-    expect(screen.queryByTestId('rewards-home-strip')).toBeNull();
-    expect(screen.queryByTestId('arcade-quest-strip')).toBeNull();
+      // Hidden when rewards are disabled even if an unclaimed Arcade quest exists
+      mockRewardsEnabled = false;
+      rerender(
+        <>
+          <RewardsHomeStrip reveal />
+          <ArcadeQuestStrip />
+        </>
+      );
+      expect(screen.queryByTestId('rewards-home-strip')).toBeNull();
+      expect(screen.queryByTestId('arcade-quest-strip')).toBeNull();
 
-    mockCustomOverride = false;
-    rerender(
-      <>
-        <RewardsHomeStrip reveal />
-        <ArcadeQuestStrip />
-      </>
-    );
-    expect(screen.getByTestId('rewards-home-strip')).toBeInTheDocument();
-    expect(screen.getByTestId('arcade-quest-strip')).toBeInTheDocument();
+      mockRewardsEnabled = true;
+      mockNetworkId = 'testnet';
+      rerender(
+        <>
+          <RewardsHomeStrip reveal />
+          <ArcadeQuestStrip />
+        </>
+      );
+      expect(screen.queryByTestId('rewards-home-strip')).toBeNull();
+      expect(screen.queryByTestId('arcade-quest-strip')).toBeNull();
 
-    // Separately hidden when rewards are enabled but every Arcade quest is already claimed
-    mockRewardsEnabled = true;
-    seedStore({
-      quests: makeQuests().map(q => ({ ...q, claimed: true }))
+      mockNetworkId = 'mainnet';
+      mockCustomOverride = true;
+      rerender(
+        <>
+          <RewardsHomeStrip reveal />
+          <ArcadeQuestStrip />
+        </>
+      );
+      expect(screen.queryByTestId('rewards-home-strip')).toBeNull();
+      expect(screen.queryByTestId('arcade-quest-strip')).toBeNull();
+
+      mockCustomOverride = false;
+      rerender(
+        <>
+          <RewardsHomeStrip reveal />
+          <ArcadeQuestStrip />
+        </>
+      );
+      expect(screen.getByTestId('rewards-home-strip')).toBeInTheDocument();
+      expect(screen.getByTestId('arcade-quest-strip')).toBeInTheDocument();
+
+      // Separately hidden when rewards are enabled but every Arcade quest is already claimed
+      mockRewardsEnabled = true;
+      seedStore({
+        quests: makeQuests().map(q => ({ ...q, claimed: true }))
+      });
+      rerender(
+        <>
+          <RewardsHomeStrip reveal />
+          <ArcadeQuestStrip />
+        </>
+      );
+      expect(screen.queryByTestId('arcade-quest-strip')).toBeNull();
+    } finally {
+      mockRewardsUiEnabled = false;
+    }
+  });
+
+  it('marks pending during cached Home until Rewards store and bridge config settle independently', () => {
+    mockRewardsUiEnabled = true;
+    seedStore();
+    const cachedHome = document.createElement('main');
+    cachedHome.dataset.sidebarCachedHome = '';
+    document.body.appendChild(cachedHome);
+    mockRewardsBridgeReady = false;
+    act(() => {
+      useRewardsStore.setState({ isHydrated: true });
     });
-    rerender(
-      <>
-        <RewardsHomeStrip reveal />
-        <ArcadeQuestStrip />
-      </>
-    );
-    expect(screen.queryByTestId('arcade-quest-strip')).toBeNull();
+    try {
+      const { container, rerender } = render(<RewardsHomeStrip />);
+      expect(container.querySelector('[data-sidebar-home-card-pending="rewards"]')).not.toBeNull();
+
+      mockRewardsBridgeReady = true;
+      mockRewardsEnabled = true;
+      act(() => {
+        useRewardsStore.setState({ isHydrated: false });
+      });
+      rerender(<RewardsHomeStrip />);
+      expect(container.querySelector('[data-sidebar-home-card-pending="rewards"]')).not.toBeNull();
+      expect(screen.queryByTestId('rewards-home-strip')).toBeNull();
+
+      act(() => {
+        useRewardsStore.setState({ isHydrated: true });
+      });
+      rerender(<RewardsHomeStrip />);
+      expect(container.querySelector('[data-sidebar-home-card-pending="rewards"]')).toBeNull();
+      expect(screen.getByTestId('rewards-home-strip')).toBeInTheDocument();
+
+      mockRewardsEnabled = false;
+      act(() => {
+        useRewardsStore.setState({ isHydrated: false });
+      });
+      rerender(<RewardsHomeStrip />);
+      expect(container.querySelector('[data-sidebar-home-card-pending="rewards"]')).toBeNull();
+      expect(screen.queryByTestId('rewards-home-strip')).toBeNull();
+    } finally {
+      mockRewardsUiEnabled = false;
+      cachedHome.remove();
+      mockRewardsBridgeReady = undefined;
+      mockRewardsEnabled = true;
+    }
   });
 
   it('dispatches a queued quest claim once when its button is clicked twice', async () => {
@@ -1452,6 +1552,7 @@ describe('RewardsRoot & satellite components', () => {
       useRewardsStore.setState({ setPrefs: setPrefsSpy });
     });
 
+    mockRewardsUiEnabled = true;
     try {
       const { rerender } = render(<RewardsRoot />);
 
@@ -1522,6 +1623,7 @@ describe('RewardsRoot & satellite components', () => {
       expect(screen.getByTestId('rewards-home-strip')).toHaveTextContent('rewardsHomeStripDefault');
       expect(screen.getByTestId('arcade-quest-strip')).toHaveTextContent('rewardsArcadeQuestHint');
     } finally {
+      mockRewardsUiEnabled = false;
       HTMLCanvasElement.prototype.getContext = origGetContext;
       jest.useRealTimers();
     }
@@ -1538,6 +1640,7 @@ describe('RewardsRoot & satellite components', () => {
       () => null
     ) as unknown as typeof HTMLCanvasElement.prototype.getContext;
 
+    mockRewardsUiEnabled = true;
     try {
       // 1. State=null fallback + bogus initialTab + desktop container + seen recap skipped
       seedStore({
@@ -1881,6 +1984,7 @@ describe('RewardsRoot & satellite components', () => {
 
       unmount();
     } finally {
+      mockRewardsUiEnabled = false;
       mockReduceMotion = false;
       mockDesktopPlatform = false;
       mockPerpsMaxBps = 0;

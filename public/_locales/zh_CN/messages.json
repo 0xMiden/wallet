@@ -1274,6 +1274,26 @@
       }
     }
   },
+  "earnDepositYouReceive": {
+    "message": "您将收到",
+    "englishSource": "You receive"
+  },
+  "earnDepositRouteFee": {
+    "message": "路由费",
+    "englishSource": "Route fee"
+  },
+  "earnDepositRouteFeeIncluded": {
+    "message": "您收到的金额包含",
+    "englishSource": "Included in the amount you receive"
+  },
+  "earnDepositQuoteUnavailable": {
+    "message": "该金额暂无存款报价。请重试或刷新页面。",
+    "englishSource": "A deposit quote is unavailable for this amount. Try again or refresh."
+  },
+  "earnDepositRefresh": {
+    "message": "报价已变更。请核对新金额并再次确认。",
+    "englishSource": "The quote changed. Review the new amount and confirm again."
+  },
   "earnEstimatedTime": {
     "message": "预计时间",
     "englishSource": "Estimated time"
@@ -1503,6 +1523,10 @@
     "message": "即将推出",
     "englishSource": "Coming soon"
   },
+  "badgesStatSoon": {
+    "message": "即将",
+    "englishSource": "Soon"
+  },
   "badgesEarnedFraction": {
     "message": "$earned$/$total$",
     "englishSource": "$earned$/$total$",
@@ -1539,6 +1563,14 @@
         "content": "$1"
       }
     }
+  },
+  "newBadge": {
+    "message": "新徽章",
+    "englishSource": "New badge"
+  },
+  "viewMyBadges": {
+    "message": "查看我的徽章",
+    "englishSource": "View my badges"
   },
   "badgeLockedLabel": {
     "message": "$badge$，未解锁",
@@ -1808,6 +1840,48 @@
   "hideFullError": {
     "message": "隐藏完整错误信息",
     "englishSource": "Hide full error"
+  },
+  "copyErrorDetails": {
+    "message": "复制错误详情",
+    "englishSource": "Copy error details"
+  },
+  "copyErrorDetailsFailed": {
+    "message": "无法复制",
+    "englishSource": "Could not copy"
+  },
+  "claimFailedNextAttempt": {
+    "message": "钱包将在 $time$ 之后重试。您也可以立即重试。",
+    "englishSource": "The wallet tries again after $time$. You can also retry now.",
+    "placeholders": {
+      "time": {
+        "content": "$1"
+      }
+    }
+  },
+  "claimFailedNextAttemptSoon": {
+    "message": "钱包很快会重试。您也可以立即重试。",
+    "englishSource": "The wallet will try again soon. You can also retry now."
+  },
+  "depositClaimFailedTitle": {
+    "message": "已桥接，尚未计入您的余额",
+    "englishSource": "Bridged, not in your balance yet"
+  },
+  "depositClaimFailedDescription": {
+    "message": "桥接已完成，您的 $symbol$ 已到达 Miden。钱包未能将其添加到您的余额。您的资金是安全的。",
+    "englishSource": "The bridge completed and your $symbol$ is on Miden. The wallet could not add it to your balance. Your funds are safe.",
+    "placeholders": {
+      "symbol": {
+        "content": "$1"
+      }
+    }
+  },
+  "depositClaimFailedStatus": {
+    "message": "未添加到余额",
+    "englishSource": "Not added to balance"
+  },
+  "depositClaimRetryFailed": {
+    "message": "无法开始重试。请重试。",
+    "englishSource": "Could not start the retry. Try again."
   },
   "noteDeliveryPendingTitle": {
     "message": "交付未确认",
@@ -2080,6 +2154,65 @@
     "message": "您的Guardian仍在处理之前的交易。本次交易将自动继续进行。",
     "englishSource": "Your Guardian is still finishing your previous transaction. This one continues automatically."
   },
+  "aheadClaimingNote": {
+    "message": "申领面额为note的票据$amount$",
+    "englishSource": "Claiming a note of $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "aheadClaimingNotes": {
+    "message": "申领 $count$ 张 notes：$amount$",
+    "englishSource": "Claiming $count$ notes: $amount$",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      },
+      "amount": {
+        "content": "$2"
+      }
+    }
+  },
+  "aheadSending": {
+    "message": "发送 $amount$",
+    "englishSource": "Sending $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "aheadSwapping": {
+    "message": "交换$amount$",
+    "englishSource": "Swapping $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "aheadOther": {
+    "message": "完成另一笔交易",
+    "englishSource": "Finishing another transaction"
+  },
+  "aheadClaimStep": {
+    "message": "等待待处理索赔",
+    "englishSource": "Waiting for an incoming claim"
+  },
+  "aheadStep": {
+    "message": "等待另一笔交易",
+    "englishSource": "Waiting for another transaction"
+  },
+  "aheadClaimDescription": {
+    "message": "您的钱包正在处理一笔入账请求。该交易将在其完成后自动启动。",
+    "englishSource": "Your wallet is finishing an incoming claim. This transaction starts automatically after it."
+  },
+  "aheadDescription": {
+    "message": "您的钱包正在完成另一笔交易。这笔交易将在前一笔交易完成后自动开始。",
+    "englishSource": "Your wallet is finishing another transaction. This one starts automatically after it."
+  },
   "transactionStepDurationSec": {
     "message": "$seconds$ 秒",
     "englishSource": "$seconds$ sec",
@@ -2216,6 +2349,36 @@
   "youReceived": {
     "message": "您收到",
     "englishSource": "You received"
+  },
+  "youSent": {
+    "message": "您已发送",
+    "englishSource": "You sent"
+  },
+  "youBridged": {
+    "message": "您已跨链",
+    "englishSource": "You bridged"
+  },
+  "bridgedToNetwork": {
+    "message": "至 $network$",
+    "englishSource": "to $network$",
+    "placeholders": {
+      "network": {
+        "content": "$1"
+      }
+    }
+  },
+  "bridgeTrackedInActivity": {
+    "message": "您的资金已离开 Miden。活动会一直跟踪，直至抵达 $network$。",
+    "englishSource": "Your funds have left Miden. Activity tracks them until they arrive on $network$.",
+    "placeholders": {
+      "network": {
+        "content": "$1"
+      }
+    }
+  },
+  "bridgeTrackedInActivityNoNetwork": {
+    "message": "您的资金已离开 Miden。活动会一直跟踪，直至抵达。",
+    "englishSource": "Your funds have left Miden. Activity tracks them until they arrive."
   },
   "privateKey": {
     "message": "私钥",
@@ -2814,6 +2977,15 @@
     "message": "输入金额",
     "englishSource": "Enter amount"
   },
+  "sendAmountAvailable": {
+    "message": "$amount$ 可用",
+    "englishSource": "$amount$ available",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
   "calculatingQuote": {
     "message": "计算中",
     "englishSource": "Calculating"
@@ -3078,8 +3250,8 @@
     "englishSource": "This pair can no longer be swapped. Go back and choose another token."
   },
   "swapBelowMinimum": {
-    "message": "请提供价值至少 1 美元的资产用于交换。",
-    "englishSource": "Offer at least $1 worth of assets to swap."
+    "message": "至少进行 1 美元的互换",
+    "englishSource": "Swap at least $1"
   },
   "swapMinimumPriceUnavailable": {
     "message": "美元价格暂不可用。请稍后再试。",
@@ -3172,6 +3344,19 @@
   "recent": {
     "message": "近期",
     "englishSource": "Recent"
+  },
+  "recentRecipientSendCountOne": {
+    "message": "之前 1 次发送",
+    "englishSource": "1 previous send"
+  },
+  "recentRecipientSendCountPlural": {
+    "message": "之前 $sends$ 次发送",
+    "englishSource": "$sends$ previous sends",
+    "placeholders": {
+      "sends": {
+        "content": "$1"
+      }
+    }
   },
   "contactWithTheSameAddressAlreadyExists": {
     "message": "已存在与该地址相同的联系人",
@@ -3450,8 +3635,8 @@
     "englishSource": "to"
   },
   "breadWalletDescription": {
-    "message": "Bread Wallet 是一种简单且安全的方式，可让您私下管理您的数字货币。",
-    "englishSource": "Bread Wallet is a simple and secure way to manage your digital money privately."
+    "message": "Miden 推出的 Bread Wallet 是一种简单且安全的方式，可让您私下管理您的数字货币。",
+    "englishSource": "Bread Wallet by Miden is a simple and secure way to manage your digital money privately."
   },
   "recoverYourAccount": {
     "message": "找回您的账户",
@@ -5135,6 +5320,10 @@
     "message": "Network Fee",
     "englishSource": "Network Fee"
   },
+  "sendFee": {
+    "message": "手续费",
+    "englishSource": "Fee"
+  },
   "networkFeeMax": {
     "message": "最高网络手续费",
     "englishSource": "Max network fee"
@@ -5172,8 +5361,8 @@
     "englishSource": "The wallet could not read the network fee, so it did not sign this transaction. Nothing was sent. Try again in a moment."
   },
   "amountMustBeLessThanBalance": {
-    "message": "金额必须小于余额",
-    "englishSource": "Amount must be less than balance"
+    "message": "超过您的余额",
+    "englishSource": "More than your balance"
   },
   "autoConsumeSettings": {
     "message": "自动接受 USDCX 转账",
@@ -5379,6 +5568,18 @@
   "swipeToSwap": {
     "message": "滑动以兑换",
     "englishSource": "Swipe to swap"
+  },
+  "swipeToSend": {
+    "message": "滑动以发送",
+    "englishSource": "Swipe to send"
+  },
+  "swipeToSendPublicly": {
+    "message": "滑动以公开发送",
+    "englishSource": "Swipe to send publicly"
+  },
+  "showFullAddress": {
+    "message": "显示完整地址",
+    "englishSource": "Show full address"
   },
   "swapOrderCreatedHeadline": {
     "message": "兑换订单已创建",
@@ -6146,12 +6347,12 @@
     "englishSource": "Tomorrow"
   },
   "inAWeek": {
-    "message": "一周后",
-    "englishSource": "In a week"
+    "message": "7天后",
+    "englishSource": "In 7 days"
   },
   "in2Weeks": {
-    "message": "2周后",
-    "englishSource": "In 2 weeks"
+    "message": "14天后",
+    "englishSource": "In 14 days"
   },
   "never": {
     "message": "绝不",
@@ -6933,6 +7134,30 @@
   "swapRetryPayback": {
     "message": "重试支付",
     "englishSource": "Retry payout"
+  },
+  "swapPaybackUnverifiedRetrying": {
+    "message": "该订单已成交，但钱包尚未收到款项。它无法在网络上验证该笔支付。钱包会自动重试。",
+    "englishSource": "This order is filled, but the wallet has not received the payout yet. It cannot verify the payout on the network. The wallet tries again automatically."
+  },
+  "swapPaybackUnverifiedStopped": {
+    "message": "该订单已成交，但钱包无法接收款项。它无法在网络上验证该笔款项，且自动重试已停止。请重试。",
+    "englishSource": "This order is filled, but the wallet could not receive the payout. It could not verify the payout on the network, and the automatic retries stopped. Retry to try again."
+  },
+  "swapPaybackRestoreSearching": {
+    "message": "此私有订单已从您的备份中恢复。钱包会在网络上搜索其支付记录，并自动重试。若找到支付记录，则会显示为待接受的转账。",
+    "englishSource": "This private order was restored from your backup. The wallet looks for its payouts on the network and tries again automatically. A payout it finds shows as a transfer to accept."
+  },
+  "swapPaybackSearchSearching": {
+    "message": "该订单已成交，但钱包尚未收到款项。钱包将从网络获取款项，并自动重试。",
+    "englishSource": "This order is filled, but the wallet has not received the payout yet. The wallet gets the payout from the network and tries again automatically."
+  },
+  "swapPaybackSearchStopped": {
+    "message": "该订单已成交，但钱包无法从网络获取收益，且自动重试已停止。请重试以再次尝试。",
+    "englishSource": "This order is filled, but the wallet could not get the payout from the network, and the automatic retries stopped. Retry to try again."
+  },
+  "swapPaybackRestoreStopped": {
+    "message": "此私有订单已从您的备份中恢复。钱包未能在网络上找到所有支付记录，因此自动搜索已停止。请重试搜索。",
+    "englishSource": "This private order was restored from your backup. The wallet did not find all of its payouts on the network, and the automatic searches stopped. Retry to search again."
   },
   "swapReturnedAt": {
     "message": "已退回 · $time$",
@@ -9002,9 +9227,13 @@
     "message": "代币、金额和收款地址将在 Miden 上公开可见。",
     "englishSource": "The token, amount, and recipient address will be visible on Miden."
   },
+  "privateTransferHelp": {
+    "message": "代币、金额和收款人保持隐藏。",
+    "englishSource": "Token, amount and recipient stay hidden."
+  },
   "publicTransferHelp": {
-    "message": "任何人都可以在 Miden 上看到此次转账的代币、金额和收款地址。",
-    "englishSource": "Anyone can see this transfer's token, amount, and recipient address on Miden."
+    "message": "任何人都可以看到代币、金额和收款人。",
+    "englishSource": "Anyone can see the token, amount and recipient."
   },
   "senderAddressPublicNote": {
     "message": "无论哪种模式，您的发送地址都是公开的。",
@@ -9037,6 +9266,14 @@
   "bridgeInTitle": {
     "message": "桥接",
     "englishSource": "Bridge in"
+  },
+  "bridgeInBannerTitle": {
+    "message": "将您的加密资产转入 Miden",
+    "englishSource": "Bring your crypto to Miden"
+  },
+  "bridgeInBannerBody": {
+    "message": "支持 Ethereum、Bitcoin 等。",
+    "englishSource": "From Ethereum, Bitcoin and more."
   },
   "bridgeDepositTokensUnavailable": {
     "message": "无法加载桥接器的代币列表，因此可能存在部分代币缺失。请稍后重试。",
@@ -10058,6 +10295,15 @@
   "nearIntentsNoLiquidity": {
     "message": "该金额的流动性不足。请尝试其他金额。",
     "englishSource": "Not enough liquidity for this amount. Try a different amount."
+  },
+  "balanceAvailable": {
+    "message": "$amount$ 可用",
+    "englishSource": "$amount$ available",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
   },
   "availableAmount": {
     "message": "可用：$amount$ $symbol$",
@@ -13570,6 +13816,22 @@
     "message": "保护隐私的保证金与订单成交警报",
     "englishSource": "Privacy-preserving margin and order execution alerts"
   },
+  "perpsUrgentNotificationChannelName": {
+    "message": "紧急持仓警报",
+    "englishSource": "Urgent Position Alerts"
+  },
+  "perpsUrgentNotificationChannelDescription": {
+    "message": "紧急保证金健康状况及平仓临界值警报",
+    "englishSource": "Urgent margin health and liquidation proximity alerts"
+  },
+  "priceNotificationChannelName": {
+    "message": "价格提醒",
+    "englishSource": "Price Alerts"
+  },
+  "priceNotificationChannelDescription": {
+    "message": "代币价格阈值和价格变动提醒",
+    "englishSource": "Token price threshold and movement alerts"
+  },
   "perpsUnavailableNoEvmKey": {
     "message": "由于此账户没有 EVM 密钥，无法使用 Perps。",
     "englishSource": "Perps are unavailable for this account because it has no EVM key."
@@ -15105,6 +15367,21 @@
       },
       "total": {
         "content": "$2"
+      }
+    }
+  },
+  "redPacketsProgressWithReclaimed": {
+    "message": "已申领 $claimed$（占 $total$），已收回 $reclaimed$",
+    "englishSource": "$claimed$ of $total$ claimed, $reclaimed$ reclaimed",
+    "placeholders": {
+      "claimed": {
+        "content": "$1"
+      },
+      "total": {
+        "content": "$2"
+      },
+      "reclaimed": {
+        "content": "$3"
       }
     }
   },
@@ -17706,5 +17983,762 @@
   "marketDepositEstimatedCreditLabel": {
     "message": "已计入 Hyperliquid",
     "englishSource": "Credited to Hyperliquid"
+  },
+  "dappGuardianAuthRequest": {
+    "message": "该应用要求您的账户对Guardian请求进行身份验证",
+    "englishSource": "This app wants your account to authenticate a Guardian request"
+  },
+  "dappMultisigProposalApprovalRequest": {
+    "message": "该应用希望您的账户对多签提案进行联署",
+    "englishSource": "This app wants your account to cosign a multisig proposal"
+  },
+  "confirmGuardianAuth": {
+    "message": "确认Guardian请求",
+    "englishSource": "Confirm Guardian request"
+  },
+  "confirmMultisigProposal": {
+    "message": "批准多签提案",
+    "englishSource": "Approve multisig proposal"
+  },
+  "guardianAuthSessionGrantTitle": {
+    "message": "委托Guardian会话",
+    "englishSource": "Delegate Guardian session"
+  },
+  "guardianAuthRevokeAllTitle": {
+    "message": "撤销所有Guardian会话",
+    "englishSource": "Revoke all Guardian sessions"
+  },
+  "guardianAuthLookupTitle": {
+    "message": "查询Guardian账户",
+    "englishSource": "Look up Guardian account"
+  },
+  "guardianAuthAccountRequestTitle": {
+    "message": "授权Guardian请求",
+    "englishSource": "Authorize Guardian request"
+  },
+  "guardianAuthSessionGrantDescription": {
+    "message": "这将在$guardian$上生成一个临时会话密钥，该密钥可在有效期内代表该签名人共同签署的每个账户进行操作。",
+    "englishSource": "This creates a temporary session key on $guardian$ that can act for every account cosigned by this signer until it expires.",
+    "placeholders": {
+      "guardian": {
+        "content": "$1"
+      }
+    }
+  },
+  "guardianAuthSessionGrantDescriptionNoEndpoint": {
+    "message": "这将生成一个临时会话密钥，该密钥在过期前可适用于该签名人共同签署的每个账户。",
+    "englishSource": "This creates a temporary session key that can act for every account cosigned by this signer until it expires."
+  },
+  "guardianAuthRevokeAllDescription": {
+    "message": "此操作将撤销与您在$guardian$上的签名密钥相关的所有活跃Guardian会话。",
+    "englishSource": "This revokes every active Guardian session associated with your signing key on $guardian$.",
+    "placeholders": {
+      "guardian": {
+        "content": "$1"
+      }
+    }
+  },
+  "guardianAuthRevokeAllDescriptionNoEndpoint": {
+    "message": "这将撤销与您的签名密钥关联的所有活跃的Guardian会话。",
+    "englishSource": "This revokes every active Guardian session associated with your signing key."
+  },
+  "guardianAuthLookupDescription": {
+    "message": "这将验证您在$guardian$上对密钥承诺的查询请求。",
+    "englishSource": "This authenticates a lookup query for your key commitment on $guardian$.",
+    "placeholders": {
+      "guardian": {
+        "content": "$1"
+      }
+    }
+  },
+  "guardianAuthLookupDescriptionNoEndpoint": {
+    "message": "这将验证您密钥承诺的查询请求。",
+    "englishSource": "This authenticates a lookup query for your key commitment."
+  },
+  "guardianAuthAccountRequestDescription": {
+    "message": "这用于验证针对 $guardian$ 上的多签账户 $account$ 的请求。",
+    "englishSource": "This authenticates a request for multisig account $account$ on $guardian$.",
+    "placeholders": {
+      "account": {
+        "content": "$1"
+      },
+      "guardian": {
+        "content": "$2"
+      }
+    }
+  },
+  "guardianAuthAccountRequestDescriptionNoEndpoint": {
+    "message": "这验证了针对多签账户 $account$ 的请求。",
+    "englishSource": "This authenticates a request for multisig account $account$.",
+    "placeholders": {
+      "account": {
+        "content": "$1"
+      }
+    }
+  },
+  "signerCommitmentLabel": {
+    "message": "签署方承诺",
+    "englishSource": "Signer commitment"
+  },
+  "sessionKeyLabel": {
+    "message": "会话密钥",
+    "englishSource": "Session key"
+  },
+  "validFromLabel": {
+    "message": "生效日期：",
+    "englishSource": "Valid from"
+  },
+  "expiresLabel": {
+    "message": "过期",
+    "englishSource": "Expires"
+  },
+  "scopeLabel": {
+    "message": "适用范围",
+    "englishSource": "Scope"
+  },
+  "guardianKeyLabel": {
+    "message": "Guardian密钥",
+    "englishSource": "Guardian key"
+  },
+  "actionLabel": {
+    "message": "操作",
+    "englishSource": "Action"
+  },
+  "targetAccountLabel": {
+    "message": "目标账户",
+    "englishSource": "Target account"
+  },
+  "timestampLabel": {
+    "message": "时间戳",
+    "englishSource": "Timestamp"
+  },
+  "payloadLabel": {
+    "message": "有效载荷",
+    "englishSource": "Payload"
+  },
+  "digestLabel": {
+    "message": "摘要",
+    "englishSource": "Digest"
+  },
+  "formatLabel": {
+    "message": "格式",
+    "englishSource": "Format"
+  },
+  "guardianAuthLegacyFormat": {
+    "message": "账户时间戳",
+    "englishSource": "Account timestamp"
+  },
+  "guardianAuthRevokeAllAction": {
+    "message": "撤销所有会话",
+    "englishSource": "Revoke all sessions"
+  },
+  "guardianAuthLookupAction": {
+    "message": "账户查询",
+    "englishSource": "Account lookup"
+  },
+  "guardianAuthDefaultAction": {
+    "message": "账户请求",
+    "englishSource": "Account request"
+  },
+  "multisigProposalTitle": {
+    "message": "多签名联合签署提案",
+    "englishSource": "Cosign multisig proposal"
+  },
+  "multisigProposalDescription": {
+    "message": "您正在为多签账户 $account$ 的交易提案进行联署。",
+    "englishSource": "You are cosigning a transaction proposal for multisig account $account$.",
+    "placeholders": {
+      "account": {
+        "content": "$1"
+      }
+    }
+  },
+  "multisigAccountLabel": {
+    "message": "多签名账户",
+    "englishSource": "Multisig account"
+  },
+  "proposalCommitmentLabel": {
+    "message": "提案承诺",
+    "englishSource": "Proposal commitment"
+  },
+  "peerSwapPaybackHoldNotice": {
+    "message": "$time$ 之后可在此个人资料中领取",
+    "englishSource": "Claimable in this profile after $time$",
+    "placeholders": {
+      "time": {
+        "content": "$1"
+      }
+    }
+  },
+  "peerSwapPaybackHoldDescription": {
+    "message": "此掉期付款正在等待，以便下单的设备或个人资料可以优先领取。",
+    "englishSource": "This swap payout is waiting so the device or profile that placed the order can claim it first."
+  },
+  "peerSwapPaybackHoldHint": {
+    "message": "此掉期付款正在等待，以便下单的设备或个人资料可以优先领取。$time$ 之后可在此个人资料中领取。",
+    "englishSource": "This swap payout is waiting so the device or profile that placed the order can claim it first. Claimable in this profile after $time$.",
+    "placeholders": {
+      "time": {
+        "content": "$1"
+      }
+    }
+  },
+  "storageRecoveryTitle": {
+    "message": "钱包存储不可用",
+    "englishSource": "Wallet storage unavailable"
+  },
+  "storageRecoveryDescription": {
+    "message": "Bread 无法读取此设备上的钱包数据。在恢复得到验证之前，余额和钱包操作已暂停。",
+    "englishSource": "Bread could not read your wallet data on this device. Balances and wallet actions are paused until recovery is verified."
+  },
+  "storageRecoveryRebuild": {
+    "message": "从恢复数据重建",
+    "englishSource": "Rebuild from recovery data"
+  },
+  "storageRecoveryWorking": {
+    "message": "正在检查保留的钱包数据…",
+    "englishSource": "Checking retained wallet data…"
+  },
+  "storageRecoveryVerified": {
+    "message": "钱包存储已恢复",
+    "englishSource": "Wallet storage recovered"
+  },
+  "storageRecoveryFailed": {
+    "message": "无法验证钱包存储。如有需要，请释放磁盘空间后重试。钱包操作仍处于暂停状态。",
+    "englishSource": "Could not verify wallet storage. Free up disk space if needed, then try again. Wallet actions remain paused."
+  },
+  "storageRecoveryUnlockOptions": {
+    "message": "返回解锁选项",
+    "englishSource": "Return to unlock options"
+  },
+  "storageRecoveryProgress": {
+    "message": "已验证 $verifiedAccounts$ / $expectedAccounts$ 个账户和 $verifiedNotes$ / $expectedNotes$ 条票据。",
+    "englishSource": "Verified $verifiedAccounts$ of $expectedAccounts$ accounts and $verifiedNotes$ of $expectedNotes$ notes.",
+    "placeholders": {
+      "verifiedaccounts": {
+        "content": "$1"
+      },
+      "expectedaccounts": {
+        "content": "$2"
+      },
+      "verifiednotes": {
+        "content": "$3"
+      },
+      "expectednotes": {
+        "content": "$4"
+      }
+    }
+  },
+  "burnerShieldSettings": {
+    "message": "Burner Shield 管理",
+    "englishSource": "Burner Shields"
+  },
+  "dismiss": {
+    "message": "忽略",
+    "englishSource": "Dismiss"
+  },
+  "reject": {
+    "message": "拒绝",
+    "englishSource": "Reject"
+  },
+  "shieldAllBurnersTitle": {
+    "message": "Burner 身份列表",
+    "englishSource": "Burner identities"
+  },
+  "shieldBurnAndRetire": {
+    "message": "回收并停用",
+    "englishSource": "Burn & Retire"
+  },
+  "shieldBurnSweepButton": {
+    "message": "清空并撤回",
+    "englishSource": "Burn & Sweep"
+  },
+  "shieldBurnSweepSubtitle": {
+    "message": "将 $site$ ($address$) 资产撤回至隐私 Miden",
+    "englishSource": "Sweep $site$ ($address$) back to private Miden",
+    "placeholders": {
+      "site": {
+        "content": "$1"
+      },
+      "address": {
+        "content": "$2"
+      }
+    }
+  },
+  "shieldBurnSweepTitle": {
+    "message": "清空并撤回至 Miden",
+    "englishSource": "Burn & Sweep to Miden"
+  },
+  "shieldBurnerActive": {
+    "message": "活跃",
+    "englishSource": "Active"
+  },
+  "shieldBurnerAddressLabel": {
+    "message": "EVM 地址",
+    "englishSource": "EVM Address"
+  },
+  "shieldBurnerEpochLabel": {
+    "message": "身份槽位",
+    "englishSource": "Identity slot"
+  },
+  "shieldBurnerRetired": {
+    "message": "已停用",
+    "englishSource": "Retired"
+  },
+  "shieldChainSelectAria": {
+    "message": "选择 EVM 网络",
+    "englishSource": "Select EVM chain"
+  },
+  "shieldClampAmountRequired": {
+    "message": "请输入一个确切的正数金额以锁定批准。",
+    "englishSource": "Enter a positive exact amount to clamp approval."
+  },
+  "shieldClampDecimalsUnavailable": {
+    "message": "无法获取代币小数位数，已禁用此授权的限额修改。",
+    "englishSource": "Token decimals unavailable; clamp disabled for this approval."
+  },
+  "shieldClampInputPlaceholder": {
+    "message": "精确限额",
+    "englishSource": "Exact limit"
+  },
+  "shieldClampToExact": {
+    "message": "限制为精确数量",
+    "englishSource": "Clamp to exact"
+  },
+  "shieldClampedBadge": {
+    "message": "已限额",
+    "englishSource": "Clamped"
+  },
+  "shieldConfirmExpired": {
+    "message": "此 Burner Shield 确认已过期或已处理。",
+    "englishSource": "This Burner Shield confirmation expired or was already resolved."
+  },
+  "shieldConfirmKindMessage": {
+    "message": "签名消息",
+    "englishSource": "Sign message"
+  },
+  "shieldConfirmKindTx": {
+    "message": "交易",
+    "englishSource": "Transaction"
+  },
+  "shieldConfirmKindTypedData": {
+    "message": "签名结构化数据",
+    "englishSource": "Sign typed data"
+  },
+  "shieldConnectAction": {
+    "message": "Burner Shield",
+    "englishSource": "Burner Shield"
+  },
+  "shieldConnectZeroFeeCta": {
+    "message": "$0 · 连接 Shield",
+    "englishSource": "$0 · Connect Shield"
+  },
+  "shieldDirtyApprovalsDescription": {
+    "message": "该 Burner 仍有 $count$ 个历史代币授权。请先轮换到全新 Burner 或撤销现有授权。",
+    "englishSource": "This burner has $count$ active token approvals from past sessions. Rotate to a fresh burner or revoke existing approvals first.",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "shieldDirtyApprovalsTitle": {
+    "message": "检测到活跃代币授权",
+    "englishSource": "Active approvals detected"
+  },
+  "shieldDisconnectAction": {
+    "message": "退出 Shield",
+    "englishSource": "Exit Shield"
+  },
+  "shieldExploreZonePublic": {
+    "message": "公共 EVM",
+    "englishSource": "Public EVM"
+  },
+  "shieldFeeGuarantee": {
+    "message": "预估手续费 $fee$（上限 $cap$）",
+    "englishSource": "Est. fee $fee$ (max $cap$ cap)",
+    "placeholders": {
+      "fee": {
+        "content": "$1"
+      },
+      "cap": {
+        "content": "$2"
+      }
+    }
+  },
+  "shieldFeeZeroOnRevert": {
+    "message": "交易回滚不收取手续费",
+    "englishSource": "Zero fee charged if transaction reverts"
+  },
+  "shieldFundAmountLabel": {
+    "message": "充值金额",
+    "englishSource": "Amount to fund"
+  },
+  "shieldFundAmountPlaceholder": {
+    "message": "0.00",
+    "englishSource": "0.00"
+  },
+  "shieldFundAvailableUncapped": {
+    "message": "可用：$amount$ USDC",
+    "englishSource": "Available: $amount$ USDC",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "shieldFundButton": {
+    "message": "充值",
+    "englishSource": "Fund"
+  },
+  "shieldFundFailed": {
+    "message": "充值失败",
+    "englishSource": "Funding failed"
+  },
+  "shieldFundFeeUnavailable": {
+    "message": "无法加载实时网络手续费估算。",
+    "englishSource": "Could not load live network fee estimate."
+  },
+  "shieldFundFirstButton": {
+    "message": "先充值",
+    "englishSource": "Fund First"
+  },
+  "shieldFundGaslessNote": {
+    "message": "已启用无 Gas 中继：EVM 手续费将从 Burner 的 USDC 扣除，无需原生 ETH。",
+    "englishSource": "Gasless relay enabled: EVM transaction fees are paid from burner USDC without needing native ETH gas."
+  },
+  "shieldFundInsufficientBalance": {
+    "message": "可用 Miden 余额不足，无法完成此次充值。",
+    "englishSource": "Insufficient available Miden balance for this funding amount."
+  },
+  "shieldFundNoMidenUsdc": {
+    "message": "该账户未找到可用的 Miden USDCx 余额。",
+    "englishSource": "No available Miden USDCx balance found for this account."
+  },
+  "shieldFundRouteUnavailable": {
+    "message": "当前目标链暂无可用的充值路由。",
+    "englishSource": "No active funding route available for this destination chain."
+  },
+  "shieldFundSubmit": {
+    "message": "充值 Burner",
+    "englishSource": "Fund Burner"
+  },
+  "shieldFundSubmitted": {
+    "message": "已向 Miden Transit 提交充值",
+    "englishSource": "Funding submitted to Miden Transit"
+  },
+  "shieldFundSubmitting": {
+    "message": "跨链提交中...",
+    "englishSource": "Bridging..."
+  },
+  "shieldFundSubtitle": {
+    "message": "从隐私 Miden 转入 $chain$ ($address$)",
+    "englishSource": "Send private Miden funds to $chain$ ($address$)",
+    "placeholders": {
+      "chain": {
+        "content": "$1"
+      },
+      "address": {
+        "content": "$2"
+      }
+    }
+  },
+  "shieldFundTitle": {
+    "message": "为 Burner Shield 充值",
+    "englishSource": "Fund Burner Shield"
+  },
+  "shieldIdleAlertText": {
+    "message": "$site$ 仍有 $amount$ USDC 闲置超过 24 小时",
+    "englishSource": "$amount$ USDC idle on $site$ (24h+)",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      },
+      "site": {
+        "content": "$2"
+      }
+    }
+  },
+  "shieldInventoryChain": {
+    "message": "网络",
+    "englishSource": "Chain"
+  },
+  "shieldLimitedSimulationWarning": {
+    "message": "受限模拟：无法获取该调用的完整状态变更。",
+    "englishSource": "Limited simulation: full state diff unavailable for this call."
+  },
+  "shieldMessagePreviewLabel": {
+    "message": "待签名消息",
+    "englishSource": "Message to sign"
+  },
+  "shieldModeGroupLabel": {
+    "message": "Burner 身份模式",
+    "englishSource": "Burner identity mode"
+  },
+  "shieldModeOneShot": {
+    "message": "单次模式",
+    "englishSource": "One-Shot"
+  },
+  "shieldModeSticky": {
+    "message": "持久模式",
+    "englishSource": "Sticky"
+  },
+  "shieldNftAllApprovalDesc": {
+    "message": "授权 $spender$ 转移合集 $token$ 中的全部 NFT。",
+    "englishSource": "Grants $spender$ permission to transfer all NFTs in collection $token$.",
+    "placeholders": {
+      "spender": {
+        "content": "$1"
+      },
+      "token": {
+        "content": "$2"
+      }
+    }
+  },
+  "shieldNftAllApprovalTitle": {
+    "message": "警告：全合集 NFT 授权",
+    "englishSource": "Collection-wide NFT approval warning"
+  },
+  "shieldNoBurnersDescription": {
+    "message": "使用按站点隔离的一次性 Burner Shield 连接任意 EVM dApp。",
+    "englishSource": "Connect to any EVM dApp with a disposable Burner Shield to isolate activity per site."
+  },
+  "shieldNoBurnersTitle": {
+    "message": "暂无 Burner Shield",
+    "englishSource": "No Burner Shields yet"
+  },
+  "shieldPermit2ApprovalDesc": {
+    "message": "Permit2 将授权 $spender$ 通过链下许可或签名花费 $token$。",
+    "englishSource": "Permit2 authorizes $spender$ to spend $token$ via off-chain allowance or signature.",
+    "placeholders": {
+      "spender": {
+        "content": "$1"
+      },
+      "token": {
+        "content": "$2"
+      }
+    }
+  },
+  "shieldPermit2ApprovalTitle": {
+    "message": "警告：Permit2 授权",
+    "englishSource": "Permit2 approval warning"
+  },
+  "shieldPrivateTabHint": {
+    "message": "隐私保护 · $0 即时 EVM Burner",
+    "englishSource": "Shielded · $0 instant EVM burner"
+  },
+  "shieldRecoveryBatchHint": {
+    "message": "在 $chain$ 扫描 $sites$ x $epochs$ 个槽位",
+    "englishSource": "Scan $sites$ x $epochs$ slots on $chain$",
+    "placeholders": {
+      "sites": {
+        "content": "$1"
+      },
+      "epochs": {
+        "content": "$2"
+      },
+      "chain": {
+        "content": "$3"
+      }
+    }
+  },
+  "shieldRecoveryDescription": {
+    "message": "基于助记词确定性扫描派生的各站点 EVM Burner 槽位。",
+    "englishSource": "Deterministically scan derived per-site EVM burner slots from your recovery phrase."
+  },
+  "shieldRecoveryScanButton": {
+    "message": "开始扫描",
+    "englishSource": "Scan Recovery"
+  },
+  "shieldRecoveryScanFailed": {
+    "message": "无法扫描派生槽位，请检查 RPC 连接后重试。",
+    "englishSource": "Could not scan derived slots. Check RPC connection and retry."
+  },
+  "shieldRecoveryScanMore": {
+    "message": "扫描下 $count$ 个",
+    "englishSource": "Scan Next $count$",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "shieldRecoveryScannedSummary": {
+    "message": "已扫描 $scanned$ 个槽位，发现 $found$ 个有余额或活跃槽位",
+    "englishSource": "Scanned $scanned$ slots, found $found$ funded/active",
+    "placeholders": {
+      "scanned": {
+        "content": "$1"
+      },
+      "found": {
+        "content": "$2"
+      }
+    }
+  },
+  "shieldRecoveryScanning": {
+    "message": "扫描中...",
+    "englishSource": "Scanning..."
+  },
+  "shieldRecoveryTitle": {
+    "message": "恢复 Burner Shield",
+    "englishSource": "Recover Burner Shields"
+  },
+  "shieldRetiredButton": {
+    "message": "Burner Shield",
+    "englishSource": "Burner Shields"
+  },
+  "shieldRetryScan": {
+    "message": "重试扫描",
+    "englishSource": "Retry scan"
+  },
+  "shieldRevokeAndFund": {
+    "message": "撤销并充值",
+    "englishSource": "Revoke & Fund"
+  },
+  "shieldRotateButton": {
+    "message": "轮换",
+    "englishSource": "Rotate"
+  },
+  "shieldRotateToCleanBurner": {
+    "message": "轮换到干净 Burner",
+    "englishSource": "Rotate to clean burner"
+  },
+  "shieldScanningInventory": {
+    "message": "正在扫描 Burner 余额...",
+    "englishSource": "Scanning burner balances..."
+  },
+  "shieldSidePanelBarAria": {
+    "message": "Burner Shield 当前标签页控制栏",
+    "englishSource": "Burner Shield active tab control"
+  },
+  "shieldSimulationFailed": {
+    "message": "可能回滚",
+    "englishSource": "May revert"
+  },
+  "shieldSimulationNoBalanceChange": {
+    "message": "未检测到代币余额变化",
+    "englishSource": "No token balance changes detected"
+  },
+  "shieldSimulationSuccess": {
+    "message": "模拟通过",
+    "englishSource": "Simulation OK"
+  },
+  "shieldSimulationTitle": {
+    "message": "交易模拟",
+    "englishSource": "Transaction simulation"
+  },
+  "shieldSimulationUnavailable": {
+    "message": "模拟追踪不可用",
+    "englishSource": "Simulation trace unavailable"
+  },
+  "shieldSimulationUnavailableShort": {
+    "message": "不可用",
+    "englishSource": "Unavailable"
+  },
+  "shieldSiteEpochLabel": {
+    "message": "站点 $site$ · 轮次 $epoch$",
+    "englishSource": "Site $site$ · Epoch $epoch$",
+    "placeholders": {
+      "site": {
+        "content": "$1"
+      },
+      "epoch": {
+        "content": "$2"
+      }
+    }
+  },
+  "shieldSweepAction": {
+    "message": "清空",
+    "englishSource": "Sweep"
+  },
+  "shieldSweepAndRotate": {
+    "message": "清空并轮换",
+    "englishSource": "Sweep & Rotate"
+  },
+  "shieldSweepIlliquidBlocked": {
+    "message": "停用前请先转出 NFT/LP 资产或勾选归档确认。",
+    "englishSource": "Transfer NFT/LP assets or confirm the archive override before retiring."
+  },
+  "shieldSweepIlliquidConfirmCheck": {
+    "message": "仍将该 Burner 移至已停用列表（后续仍可找回）",
+    "englishSource": "Move this burner to Retired Shields anyway (I can recover these later)"
+  },
+  "shieldSweepIlliquidDesc": {
+    "message": "检测到 $nfts$ 个 NFT 和 $lps$ 个 LP 仓位，无法自动兑换为 USDC。",
+    "englishSource": "Detected $nfts$ NFT(s) and $lps$ LP position(s) that cannot auto-swap to USDC.",
+    "placeholders": {
+      "nfts": {
+        "content": "$1"
+      },
+      "lps": {
+        "content": "$2"
+      }
+    }
+  },
+  "shieldSweepIlliquidTitle": {
+    "message": "NFT / LP 安全门控",
+    "englishSource": "NFT / LP safety gate"
+  },
+  "shieldSweepScanFailed": {
+    "message": "无法扫描 Burner 余额，请检查网络后重试。",
+    "englishSource": "Could not scan burner balances. Check connection and retry."
+  },
+  "shieldSweepToMiden": {
+    "message": "撤回至 Miden",
+    "englishSource": "Sweep to Miden"
+  },
+  "shieldSweepUnswappedDesc": {
+    "message": "检测到 $tokens$ 项未兑换 ERC-20 代币余额。请手动转出或勾选确认以撤回 USDC。",
+    "englishSource": "Detected $tokens$ unswapped ERC-20 token balance(s). Transfer manually or confirm archive override to sweep USDC.",
+    "placeholders": {
+      "tokens": {
+        "content": "$1"
+      }
+    }
+  },
+  "shieldTypedDataPreviewLabel": {
+    "message": "结构化数据内容",
+    "englishSource": "Typed data payload"
+  },
+  "shieldUnlimitedApprovalDesc": {
+    "message": "代币 $token$ 向 $spender$ 授予了无限额度，建议限制为精确数量。",
+    "englishSource": "Token $token$ grants unlimited spend to $spender$. Clamp to an exact amount.",
+    "placeholders": {
+      "token": {
+        "content": "$1"
+      },
+      "spender": {
+        "content": "$2"
+      }
+    }
+  },
+  "shieldUnlimitedApprovalTitle": {
+    "message": "警告：无限额授权",
+    "englishSource": "Unlimited approval warning"
+  },
+  "shieldZonePrivateShort": {
+    "message": "隐私",
+    "englishSource": "Private"
+  },
+  "shieldZonePublicLabel": {
+    "message": "公共 Burner",
+    "englishSource": "Public Burner"
+  },
+  "shieldZonePublicShort": {
+    "message": "公共",
+    "englishSource": "Public"
+  },
+  "shieldSweepNativeDesc": {
+    "message": "检测到$symbol$余额不为零。请在清空账户前进行兑换，或确认归档覆盖操作以保留该余额。",
+    "englishSource": "Detected a non-zero $symbol$ balance. Swap it before sweeping or confirm the archive override to leave it behind.",
+    "placeholders": {
+      "symbol": {
+        "content": "$1"
+      }
+    }
+  },
+  "shieldSweepPendingSettlement": {
+    "message": "清算已提交和待结算的订单。该“烧币者”账户将保持活跃状态，直至结算完成。",
+    "englishSource": "Sweep submitted and pending settlement. The burner will stay active until settlement completes."
   }
 }

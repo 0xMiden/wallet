@@ -26,6 +26,8 @@ on:
       - 'playwright/e2e/android/fixtures/**'
       - 'playwright/e2e/ios/fixtures/**'
       - '.github/workflows/pr-e2e-force-update.yml'
+      - '.github/actions/select-ios-pr-e2e/**'
+      - 'scripts/ci/select-ios-pr-e2e.mjs'
   workflow_dispatch: {}
 
 permissions:
@@ -37,6 +39,26 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  select-surfaces:
+    name: Select PR iOS E2E
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    outputs:
+      run_ios: ${{ steps.select.outputs.run_ios }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          sparse-checkout: |
+            .github/actions/select-ios-pr-e2e
+            scripts/ci/select-ios-pr-e2e.mjs
+          sparse-checkout-cone-mode: false
+
+      - name: Decide whether iOS E2E is needed
+        id: select
+        uses: ./.github/actions/select-ios-pr-e2e
+        with:
+          mode: force-update
+
   force-update-chrome:
     name: Force Update E2E (Chrome)
     runs-on: ubuntu-latest
@@ -192,6 +214,8 @@ jobs:
 
   force-update-ios:
     name: Force Update E2E (iOS)
+    needs: select-surfaces
+    if: ${{ needs.select-surfaces.outputs.run_ios == 'true' }}
     runs-on: macos-26-xlarge
     timeout-minutes: 90
     env:
@@ -287,13 +311,10 @@ jobs:
           ensure_bootable "$UDID_B"
           xcrun simctl list devices | grep -E "$UDID_A|$UDID_B" || true
 
-      - name: Build iOS app
-        run: |
-          yarn test:e2e:mobile:build || {
-            echo "::warning::iOS build failed; clearing SwiftPM cache and retrying once"
-            rm -rf "$HOME/Library/Caches/org.swift.swiftpm" ios/App/build
-            yarn test:e2e:mobile:build
-          }
+      - name: Build or restore iOS app
+        uses: ./.github/actions/ios-e2e-app
+        with:
+          patched: ${{ steps.inject-web-sdk.outputs.patched == 'true' || steps.inject-guardian.outputs.patched == 'true' }}
 
       - name: Run iOS force-update E2E
         run: yarn playwright test --config playwright.ios.force-update.config.ts --retries=2

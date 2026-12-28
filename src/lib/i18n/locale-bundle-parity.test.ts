@@ -353,6 +353,16 @@ describe('retired keys', () => {
     );
     expect(carriers).toEqual([]);
   });
+
+  it('no locale bundle carries shieldZonePrivateLabel', () => {
+    const carriers = fs.readdirSync(LOCALES_DIR).flatMap(dir =>
+      ['messages.json', `${dir}.json`]
+        .map(file => path.join(LOCALES_DIR, dir, file))
+        .filter(file => fs.existsSync(file) && 'shieldZonePrivateLabel' in JSON.parse(fs.readFileSync(file, 'utf8')))
+        .map(file => path.relative(LOCALES_DIR, file))
+    );
+    expect(carriers).toEqual([]);
+  });
 });
 
 describe('locale files declare each key once', () => {

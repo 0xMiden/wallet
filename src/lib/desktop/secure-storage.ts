@@ -2,14 +2,21 @@
  * Hardware-backed secure storage for desktop app (Tauri)
  *
  * Provides hardware security using:
- * - macOS: Secure Enclave (Touch ID)
- * - Windows: TPM 2.0 (Windows Hello)
+ * - macOS: the data-protection Keychain (Touch ID or the account password)
+ * - Windows: TPM 2.0 (Windows Hello), not yet implemented
  *
- * The hardware key is used to encrypt the vault key, which in turn
- * encrypts all wallet data. This provides defense-in-depth:
- * - Even if encrypted data is stolen from disk, it cannot be decrypted
- *   without the hardware key (which requires biometric authentication)
- * - The hardware key never leaves the Secure Enclave/TPM chip
+ * The protected value is the vault key, which in turn encrypts all wallet data.
+ *
+ * On macOS, each encrypt writes the vault key into a new generic-password item in
+ * the data-protection Keychain and returns a handle (`mvk1:<id>`) that names the
+ * item. The item is available only on this Mac while it is unlocked, is never
+ * synchronized, and needs user presence for each read of its data. The handle holds
+ * no secret.
+ *
+ * Wallets from older builds store a legacy wrapper: the vault key encrypted to a
+ * Secure Enclave P-256 key. That format is read only. A decrypt of a legacy wrapper
+ * also returns a replacement handle, which the caller stores (see
+ * `decryptWithHardwareKey`).
  *
  * IMPORTANT: Only import this module when running in a Tauri context.
  * Use `isDesktop()` from 'lib/platform' to check before importing.
@@ -32,9 +39,22 @@ async function getInvoke() {
 }
 
 /**
+ * What the `decrypt_with_hardware_key` command returns.
+ *
+ * `rewrapped` is a replacement wrapper of the same plaintext in the current format.
+ * It is present only when the given wrapper was a legacy one and the rewrap succeeded.
+ */
+interface HardwareDecryptResult {
+  decrypted: string;
+  rewrapped?: string | null;
+  /** True when the native side tried to make a replacement wrapper and could not. */
+  rewrapFailed?: boolean;
+}
+
+/**
  * Check if hardware security is available on this platform
  *
- * Returns true on macOS (with Secure Enclave) and Windows (with TPM)
+ * Returns true on macOS and Windows
  */
 export async function isHardwareSecurityAvailable(): Promise<boolean> {
   if (!isDesktop()) {
@@ -50,10 +70,11 @@ export async function isHardwareSecurityAvailable(): Promise<boolean> {
 }
 
 /**
- * Check if a hardware key has already been generated
+ * Check if hardware protection material exists
  *
- * This does NOT trigger biometric authentication - it just checks
- * if a key exists in the Secure Enclave/TPM.
+ * This does NOT trigger biometric authentication. On macOS it is true when a
+ * vault-key Keychain item or the legacy Secure Enclave key exists, so a wallet
+ * from an older build and a migrated wallet both try the hardware unlock.
  */
 export async function hasHardwareKey(): Promise<boolean> {
   const invoke = await getInvoke();
@@ -61,15 +82,11 @@ export async function hasHardwareKey(): Promise<boolean> {
 }
 
 /**
- * Generate a new hardware-backed key
+ * Prepare the hardware-backed protection
  *
- * On macOS: Creates an EC P-256 key pair in the Secure Enclave
+ * On macOS: does nothing. Each encrypt makes its own Keychain item, so no key must
+ * exist first.
  * On Windows: Creates a key in the TPM
- *
- * The key is protected by biometric authentication - any use of the
- * key will require Touch ID / Windows Hello.
- *
- * This may prompt for biometric enrollment if not already set up.
  */
 export async function generateHardwareKey(): Promise<void> {
   const invoke = await getInvoke();
@@ -77,18 +94,14 @@ export async function generateHardwareKey(): Promise<void> {
 }
 
 /**
- * Encrypt data using the hardware-backed key
+ * Protect data with the hardware-backed storage
  *
- * This will trigger biometric authentication (Touch ID / Windows Hello).
+ * On macOS this writes the data into a NEW data-protection Keychain item and shows
+ * no prompt. It never changes an item that exists, so a wrapper that is stored now
+ * still decrypts if the caller discards this one.
  *
- * The encryption uses ECIES (Elliptic Curve Integrated Encryption Scheme):
- * 1. Generate ephemeral key pair
- * 2. ECDH with hardware key to derive shared secret
- * 3. Derive AES-256 key from shared secret
- * 4. Encrypt with AES-GCM
- *
- * @param data - The data to encrypt (will be treated as UTF-8 string)
- * @returns Base64-encoded encrypted data
+ * @param data - The data to protect (will be treated as UTF-8 string)
+ * @returns A handle that names the item (`mvk1:<id>`). It holds no secret.
  */
 export async function encryptWithHardwareKey(data: string): Promise<string> {
   const invoke = await getInvoke();
@@ -96,24 +109,47 @@ export async function encryptWithHardwareKey(data: string): Promise<string> {
 }
 
 /**
- * Decrypt data using the hardware-backed key
+ * Decrypt a wrapper from encryptWithHardwareKey (or a legacy wrapper)
  *
  * This will trigger biometric authentication (Touch ID / Windows Hello).
  * If the user cancels authentication, this will throw an error.
  *
- * @param encrypted - Base64-encoded encrypted data from encryptWithHardwareKey
+ * For a legacy Secure Enclave wrapper, the native side also stores the plaintext
+ * in a new Keychain item and returns its handle. This function then awaits
+ * `onRewrapped` with that handle before it returns, so the caller can store it in
+ * place of the legacy wrapper. If the caller keeps the legacy wrapper, the next
+ * decrypt tries the rewrap again.
+ *
+ * @param encrypted - A handle or a legacy base64 wrapper
+ * @param onRewrapped - Stores the replacement wrapper; called only when there is one
+ * @param options - `rewrap: false` tells the native side not to make a replacement in this decrypt;
+ *   `onRewrapFailed` is called when the native side tried to make one and could not
  * @returns The decrypted data as a string
  */
-export async function decryptWithHardwareKey(encrypted: string): Promise<string> {
+export async function decryptWithHardwareKey(
+  encrypted: string,
+  onRewrapped?: (rewrapped: string) => Promise<void>,
+  options?: { rewrap?: boolean; onRewrapFailed?: () => void }
+): Promise<string> {
   const invoke = await getInvoke();
-  return invoke<string>('decrypt_with_hardware_key', { encrypted });
+  const result = await invoke<HardwareDecryptResult>('decrypt_with_hardware_key', {
+    encrypted,
+    ...(options?.rewrap === false && { rewrap: false })
+  });
+  if (typeof result.rewrapped === 'string') {
+    await onRewrapped?.(result.rewrapped);
+  }
+  if (result.rewrapFailed === true) {
+    options?.onRewrapFailed?.();
+  }
+  return result.decrypted;
 }
 
 /**
- * Delete the hardware-backed key
+ * Delete the hardware-backed storage
  *
- * This removes the key from the Secure Enclave/TPM. After this,
- * any data encrypted with the key cannot be decrypted.
+ * On macOS this removes every vault-key Keychain item and the legacy Secure
+ * Enclave key. After this, no stored wrapper can be decrypted.
  *
  * Used when:
  * - User resets their wallet

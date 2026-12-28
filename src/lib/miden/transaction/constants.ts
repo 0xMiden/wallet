@@ -9,9 +9,11 @@ import {
   isStaleProofError
 } from 'lib/miden/guardian/proof-freshness';
 import { isGuardianRequestTimeout } from 'lib/miden/guardian/serialize';
+import { IgnoredInputNotesFeeUnknownError } from 'lib/miden/guardian/tip-execution';
 import { CalendarRecallReviewRequiredError } from 'lib/miden/helpers';
 import { safeOwnDiagnosticData } from 'lib/telemetry/closed-root-diagnostics';
 import { snapshotOffscreenDeadline } from 'lib/telemetry/offscreen-deadline-diagnostics';
+import { isVaultShortfallMessage, VAULT_SHORTFALL_CODE } from 'lib/telemetry/vault-shortfall-diagnostics';
 
 import { canAwaitVerdict, isUnresolvedEntry } from './verdict-rules';
 import {
@@ -21,7 +23,13 @@ import {
   ITransactionStatus,
   STRUCTURAL_GUARDIAN_TYPES
 } from '../db/types';
-import { causeChain, isKilledPipeline, isSubmitCrossingUnrecorded, someInCauseChain } from '../sdk/sdk-error-code';
+import {
+  causeChain,
+  isKilledPipeline,
+  isRequestNoteConsumedError,
+  isSubmitCrossingUnrecorded,
+  someInCauseChain
+} from '../sdk/sdk-error-code';
 
 /**
  * User-facing error messages persisted on `ITransaction.error` (surfaced in
@@ -532,7 +540,7 @@ export function isFeeConversionCommitmentMismatchError(raw: string): boolean {
  * conversion-info code above: the first 8 bytes, little-endian, of blake3 of the
  * message, so matching the code is matching the message.
  */
-export const ERR_VAULT_FUNGIBLE_ASSET_AMOUNT_LESS_THAN_AMOUNT_TO_WITHDRAW_CODE = '644413868907058392';
+export const ERR_VAULT_FUNGIBLE_ASSET_AMOUNT_LESS_THAN_AMOUNT_TO_WITHDRAW_CODE = VAULT_SHORTFALL_CODE;
 
 /**
  * The kernel's generic remove-asset assertion, which says a vault held less of some
@@ -547,10 +555,7 @@ export const ERR_VAULT_FUNGIBLE_ASSET_AMOUNT_LESS_THAN_AMOUNT_TO_WITHDRAW_CODE =
  * — which talked them out of the resync/retry that fixes the stale-state case.
  */
 export function isVaultShortfallError(raw: string): boolean {
-  return (
-    /amount of the asset in the vault is less than the amount to remove/i.test(raw) ||
-    raw.includes(ERR_VAULT_FUNGIBLE_ASSET_AMOUNT_LESS_THAN_AMOUNT_TO_WITHDRAW_CODE)
-  );
+  return isVaultShortfallMessage(raw, Infinity);
 }
 
 /**
@@ -725,11 +730,20 @@ export function isGuardianOutage(error: unknown): boolean {
   // sent (#1313).
   if (isKilledPipeline(error)) return false;
   // After the kill, so a kill that wraps this class stays a kill. Before the transport text, so the class decides.
-  if (someInCauseChain(error, link => link instanceof ProposalFeeUnknownError)) return true;
+  if (
+    someInCauseChain(
+      error,
+      link => link instanceof ProposalFeeUnknownError || link instanceof IgnoredInputNotesFeeUnknownError
+    )
+  ) {
+    return true;
+  }
   // The fetch boundary's cut-off is the Guardian not answering wherever a caller wrapped it, which the message check
   // below cannot see.
   if (isGuardianRequestTimeout(error)) return true;
-  if (!isGuardianUnreachableError(error) || isProverProcedureMismatch(error)) return false;
+  if (!isGuardianUnreachableError(error) || isProverProcedureMismatch(error) || isRequestNoteConsumedError(error)) {
+    return false;
+  }
   const raw = formatRawTransactionError(error);
   return !isFeeConversionInfoMissingError(raw) && !isVaultShortfallError(raw);
 }
@@ -842,6 +856,13 @@ function classifyTransactionError(
   // refused while the row still reads the 'proving' its failed prove left.
   if (error instanceof ProposalFeeUnknownError && stage !== 'creating-proposal' && stage !== 'signing-proposal') {
     return error.displayMessage;
+  }
+  if (
+    error instanceof IgnoredInputNotesFeeUnknownError &&
+    stage !== 'creating-proposal' &&
+    stage !== 'signing-proposal'
+  ) {
+    return getMessage('chainFeeUnknown');
   }
   // Ahead of the prover branches, which would read the stage it left as a failed prove: it stopped before its submit.
   if (isSubmitCrossingUnrecorded(error)) {

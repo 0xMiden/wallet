@@ -4,6 +4,7 @@ import {
   bridgeConfigCacheKey,
   bridgeConfigUrl,
   fetchAndStoreBridgeConfig,
+  hasPublishedBridgeConfig,
   readStoredBridgeConfig
 } from './source';
 
@@ -150,6 +151,16 @@ describe('bridgeConfigUrl', () => {
       if (savedMode === undefined) delete process.env.MODE_ENV;
       else process.env.MODE_ENV = savedMode;
     }
+  });
+  it('reports published config presence for non-localnet networks and E2E localnet overrides', () => {
+    expect(hasPublishedBridgeConfig('mainnet')).toBe(true);
+    expect(hasPublishedBridgeConfig('testnet')).toBe(true);
+    expect(hasPublishedBridgeConfig('devnet')).toBe(true);
+    expect(hasPublishedBridgeConfig('localnet')).toBe(false);
+    setEnv('true', SERVED_BASE);
+    expect(hasPublishedBridgeConfig('localnet')).toBe(true);
+    setEnv('false', SERVED_BASE);
+    expect(hasPublishedBridgeConfig('localnet')).toBe(false);
   });
 });
 

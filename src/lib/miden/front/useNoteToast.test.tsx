@@ -1,6 +1,6 @@
 /* eslint-disable import/first */
 
-import { renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook, waitFor } from '@testing-library/react';
 
 const _g = globalThis as any;
 _g.__noteToastTest = {
@@ -75,6 +75,7 @@ jest.mock('lib/miden/back/note-checker-storage', () => ({
 }));
 
 import { useNoteToastMonitor } from './useNoteToast';
+import { PEER_SWAP_PAYBACK_HOLD_SECONDS } from '../swap/classification';
 
 beforeEach(() => {
   mockCheckForNewNotes.mockReset();
@@ -236,5 +237,50 @@ describe('useNoteToastMonitor', () => {
     await waitFor(() => {
       expect(mockGetPersistedSeenNoteIds).not.toHaveBeenCalled();
     });
+  });
+
+  it('never seeds or toasts a held peer swap payback until its hold ends (#2665)', () => {
+    jest.useFakeTimers();
+    try {
+      jest.setSystemTime(1_800_000_000_000);
+      const nowSec = Math.floor(Date.now() / 1000);
+      const heldPeer = {
+        id: 'peer-payback-held',
+        faucetId: 'faucet-other',
+        peerSwapPayback: true,
+        receivedAt: nowSec - (PEER_SWAP_PAYBACK_HOLD_SECONDS - 10)
+      };
+      // Mount with heldPeer already present: it must not enter seenNoteIds at seed either.
+      _g.__noteToastTest.claimableNotes = [heldPeer];
+      const { rerender } = renderHook(() => useNoteToastMonitor('pk-1'));
+      expect(_g.__noteToastTest.setState).toHaveBeenLastCalledWith({ seenNoteIds: new Set() });
+
+      // Complete initial fetch with an unrelated note so isFirstFetch is cleared (same setup as tests above).
+      _g.__noteToastTest.claimableNotes = [{ id: 'seeded', faucetId: 'faucet-other' }];
+      rerender();
+      mockCheckForNewNotes.mockClear();
+
+      // Add the held peer swap payback while the hold is still active: must not announce or toast.
+      _g.__noteToastTest.claimableNotes = [{ id: 'seeded', faucetId: 'faucet-other' }, heldPeer];
+      rerender();
+      expect(mockCheckForNewNotes).toHaveBeenLastCalledWith(['seeded'], ['seeded']);
+
+      mockCheckForNewNotes.mockClear();
+      act(() => {
+        jest.advanceTimersByTime(5_000);
+      });
+      rerender();
+      expect(mockCheckForNewNotes).not.toHaveBeenCalled();
+
+      act(() => {
+        jest.advanceTimersByTime(6_000);
+      });
+      expect(mockCheckForNewNotes).toHaveBeenLastCalledWith(
+        ['seeded', 'peer-payback-held'],
+        ['seeded', 'peer-payback-held']
+      );
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });

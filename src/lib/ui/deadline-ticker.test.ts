@@ -1,6 +1,6 @@
 import { act, renderHook } from '@testing-library/react';
 
-import { subscribeDeadlineSample, useDeadlineNow } from './deadline-ticker';
+import { subscribeDeadlineSample, useDeadlineExpiredTick, useDeadlineNow } from './deadline-ticker';
 
 const START = Date.parse('2026-10-30T12:00:00Z');
 
@@ -85,5 +85,56 @@ describe('the deadline ticker (#2060)', () => {
     expect(jest.getTimerCount()).toBe(0);
     stopLater();
     stopSooner();
+  });
+
+  it('increments useDeadlineExpiredTick only once the deadline passes', () => {
+    let renders = 0;
+    const { result, unmount } = renderHook(() => {
+      renders += 1;
+      return useDeadlineExpiredTick(START + 3_000);
+    });
+    expect(result.current).toBe(0);
+    expect(renders).toBe(1);
+
+    act(() => {
+      jest.advanceTimersByTime(2_000);
+    });
+    expect(result.current).toBe(0);
+    expect(renders).toBe(1);
+
+    act(() => {
+      jest.advanceTimersByTime(1_000);
+    });
+    expect(result.current).toBe(1);
+    expect(renders).toBe(2);
+
+    // Another subscriber publishing past the same deadline must not bump the tick again.
+    let stopOther!: () => void;
+    act(() => {
+      stopOther = subscribeDeadlineSample(START + 5_000, () => undefined);
+    });
+    expect(result.current).toBe(1);
+    expect(renders).toBe(2);
+    stopOther();
+    unmount();
+  });
+
+  it('re-arms useDeadlineExpiredTick when deadlineMs changes after firing', () => {
+    const { result, rerender, unmount } = renderHook(({ deadline }) => useDeadlineExpiredTick(deadline), {
+      initialProps: { deadline: START + 1_000 }
+    });
+    act(() => {
+      jest.advanceTimersByTime(1_000);
+    });
+    expect(result.current).toBe(1);
+
+    rerender({ deadline: START + 3_000 });
+    expect(result.current).toBe(1);
+
+    act(() => {
+      jest.advanceTimersByTime(2_000);
+    });
+    expect(result.current).toBe(2);
+    unmount();
   });
 });

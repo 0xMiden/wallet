@@ -4,27 +4,30 @@ import { fireEvent, render, screen } from '@testing-library/react';
 
 import SettingToggle from './SettingToggle';
 
-// `app/atoms/ToggleSwitch` pulls in the analytics barrel (SDK-backed) plus the
-// native haptics plugin. SettingToggle is a pure presentational wrapper, so we
-// swap the child for a plain checkbox that echoes the props SettingToggle
-// forwards — letting us assert `checked`, `name`, `onChange` and `testID`
-// without touching native/SDK code. (Sibling tests mock child deps the same
-// way, e.g. stubbing `lib/woozie`'s Link.)
-jest.mock('app/atoms/ToggleSwitch', () => ({
-  __esModule: true,
-  default: ({
+// The Radix `Toggle` pulls in the native haptics plugin. SettingToggle is a pure
+// presentational wrapper, so we swap the child for a plain checkbox that echoes the
+// props SettingToggle forwards — letting us assert `checked`, `id`, `onCheckedChange`
+// and `data-testid` without touching native code.
+jest.mock('components/ui/Toggle', () => ({
+  Toggle: ({
     checked,
-    onChange,
-    name,
+    onCheckedChange,
     id,
-    testID
+    'data-testid': testID
   }: {
     checked: boolean;
-    onChange: (evt: React.ChangeEvent<HTMLInputElement>) => void;
-    name: string;
+    onCheckedChange: (checked: boolean) => void;
     id?: string;
-    testID: string;
-  }) => <input type="checkbox" id={id} data-testid={testID} data-name={name} checked={checked} onChange={onChange} />
+    'data-testid'?: string;
+  }) => (
+    <input
+      type="checkbox"
+      id={id}
+      data-testid={testID}
+      checked={checked}
+      onChange={evt => onCheckedChange(evt.target.checked)}
+    />
+  )
 }));
 
 const baseProps = {
@@ -49,27 +52,28 @@ describe('SettingToggle', () => {
     expect(label).toHaveAttribute('for', 'toggle-name');
   });
 
-  it('forwards `checked`, `name` and `testID` to the ToggleSwitch child', () => {
+  it('forwards `checked`, `name` (as the id) and `testID` to the Toggle child', () => {
     render(<SettingToggle {...baseProps} checked name="my-name" testID="my-test-id" />);
 
     const toggle = screen.getByTestId('my-test-id') as HTMLInputElement;
     expect(toggle).toBeChecked();
-    expect(toggle).toHaveAttribute('data-name', 'my-name');
+    expect(toggle).toHaveAttribute('id', 'my-name');
   });
 
-  it('reflects `checked={false}` on the ToggleSwitch child', () => {
+  it('reflects `checked={false}` on the Toggle child', () => {
     render(<SettingToggle {...baseProps} checked={false} />);
 
     expect(screen.getByTestId('toggle-test-id')).not.toBeChecked();
   });
 
-  it('forwards the `onChange` handler to the ToggleSwitch child', () => {
+  it('forwards the `onChange` handler to the Toggle child, with the next checked state', () => {
     const onChange = jest.fn();
     render(<SettingToggle {...baseProps} onChange={onChange} />);
 
     fireEvent.click(screen.getByTestId('toggle-test-id'));
 
     expect(onChange).toHaveBeenCalledTimes(1);
+    expect(onChange).toHaveBeenCalledWith(true);
   });
 
   it('is a ListRow labelling its switch, so tapping the title flips it', () => {

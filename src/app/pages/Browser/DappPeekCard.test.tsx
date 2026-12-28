@@ -55,6 +55,10 @@ jest.mock('framer-motion', () => {
 });
 jest.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 jest.mock('app/icons/v2', () => ({ Icon: () => null, IconName: { Close: 'Close' } }));
+let mockBurnerShieldEnabled = false;
+jest.mock('lib/remote-config/use-feature-availability', () => ({
+  useBurnerShieldEnabled: () => mockBurnerShieldEnabled
+}));
 jest.mock('lib/mobile/haptics', () => ({ hapticLight: jest.fn(), hapticMedium: jest.fn() }));
 const mockPrepareMorph = jest.fn();
 jest.mock('lib/dapp-browser/morph-boost', () => ({ prepareMorph: (...args: unknown[]) => mockPrepareMorph(...args) }));
@@ -97,6 +101,7 @@ function release(offset: { x: number; y: number }, velocity: { x: number; y: num
 afterEach(() => {
   jest.restoreAllMocks();
   mockReducedMotion = false;
+  mockBurnerShieldEnabled = false;
 });
 
 const chrome = () => Array.from(document.querySelectorAll<HTMLElement>('[data-peek-chrome]'));
@@ -318,4 +323,24 @@ it('leaves instantly when exitInstantly is set', () => {
   renderCard({ exitInstantly: true });
 
   expect(mockMotion.exit).toEqual({ opacity: 0, transition: { duration: 0 } });
+});
+
+it('hides the public zone badge when burnerShield is disabled even if isPublicZone is true', () => {
+  mockBurnerShieldEnabled = false;
+  const { rerender } = renderCard({ overflowCount: 0, isPublicZone: true });
+  expect(screen.queryByTestId('dapp-peek-public-badge')).toBeNull();
+
+  mockBurnerShieldEnabled = true;
+  rerender(
+    <DappPeekCard
+      session={SESSION}
+      stackIndex={0}
+      overflowCount={0}
+      isPublicZone
+      onCommitRestore={jest.fn()}
+      onClose={jest.fn()}
+      onShowAll={jest.fn()}
+    />
+  );
+  expect(screen.getByTestId('dapp-peek-public-badge')).toHaveTextContent('shieldExploreZonePublic');
 });

@@ -398,4 +398,158 @@ describe('markets selectors', () => {
     });
     expect(starterWithBadVol).toEqual([{ kind: 'predictions', id: '803' }]);
   });
+
+  it('covers normalization, invalid rows, search fallbacks, related fallbacks, and offline snapshots', () => {
+    const spotNoPriceSymbol: SpotMarketRow = {
+      ...SPOT[0]!,
+      tokenId: 'faucet-eth-unpriced',
+      canonicalTokenId: 'faucet-eth-unpriced',
+      symbol: 'ETH',
+      title: 'Ethereum Classic',
+      priceSymbol: undefined,
+      priceUsd: undefined,
+      change24hPct: Number.NaN,
+      swappable: false,
+      verified: false
+    };
+    const spotVerifiedNoPrice: SpotMarketRow = {
+      ...spotNoPriceSymbol,
+      tokenId: 'faucet-eth-verified',
+      canonicalTokenId: 'faucet-eth-verified',
+      verified: true
+    };
+    const perpsZeroPx = {
+      ...PERPS[0]!,
+      coin: 'dex:ETH-PERP',
+      markPx: '0',
+      prevDayPx: '0',
+      change24hPct: Number.NaN
+    };
+    const perpsOther = {
+      ...PERPS[1]!,
+      coin: 'xyz:DOGE-PERP',
+      markPx: '0.25',
+      prevDayPx: '0.20',
+      change24hPct: 25
+    };
+
+    const limitedMovers = selectPulseMovers([spotNoPriceSymbol, ...SPOT], [perpsZeroPx, perpsOther], {
+      perpsAvailable: true,
+      limit: 1
+    });
+    expect(limitedMovers).toHaveLength(1);
+    expect(limitedMovers[0]).toMatchObject({ kind: 'perps', symbol: 'DOGE' });
+
+    const prefixSearch = selectUnifiedSearchResults('et', {
+      spot: [spotNoPriceSymbol, SPOT[0]!],
+      perps: PERPS,
+      predictions: PREDICTIONS,
+      perpsAvailable: true,
+      predictionsAvailable: true
+    });
+    expect(prefixSearch.counts.spot).toBe(2);
+
+    const includesSearch = selectUnifiedSearchResults('th', {
+      spot: [SPOT[0]!],
+      perps: PERPS,
+      predictions: PREDICTIONS,
+      perpsAvailable: true,
+      predictionsAvailable: true
+    });
+    expect(includesSearch.counts.spot).toBe(1);
+
+    const emptySearch = selectUnifiedSearchResults('', {
+      spot: [SPOT[0]!, spotNoPriceSymbol],
+      perps: PERPS,
+      predictions: PREDICTIONS,
+      perpsAvailable: true,
+      predictionsAvailable: true
+    });
+    expect(emptySearch.counts).toEqual({ all: 5, spot: 2, perps: 2, predictions: 1 });
+    expect(emptySearch.results.find(r => r.key === 'spot:faucet-eth-unpriced')?.score).toBe(20);
+
+    const idSearch = selectUnifiedSearchResults('77', {
+      spot: [],
+      perps: [],
+      predictions: PREDICTIONS,
+      perpsAvailable: false,
+      predictionsAvailable: true
+    });
+    expect(idSearch.results[0]?.score).toBe(90);
+
+    const relatedFromPerpEdge = selectRelatedMarkets(
+      { kind: 'perps', id: 'ETH' },
+      {
+        spot: [spotVerifiedNoPrice],
+        perps: [],
+        predictions: [
+          { ...PREDICTIONS[0]!, outcomeId: 1, settled: true },
+          { ...PREDICTIONS[0]!, outcomeId: 2, title: 'Unrelated event', shortLabel: 'Unrelated' },
+          { ...PREDICTIONS[0]!, outcomeId: 3, shortLabel: '', change24hPct: Number.NaN }
+        ],
+        perpsAvailable: true,
+        predictionsAvailable: true
+      }
+    );
+    expect(relatedFromPerpEdge).toHaveLength(2);
+    expect(relatedFromPerpEdge[0]).toMatchObject({
+      kind: 'spot',
+      subtitle: 'Spot',
+      subtitleKind: 'spot',
+      metricLabel: undefined
+    });
+    expect(relatedFromPerpEdge[1]).toMatchObject({
+      kind: 'predictions',
+      title: PREDICTIONS[0]!.title,
+      deltaPct: undefined
+    });
+
+    const relatedBadPerp = selectRelatedMarkets(
+      { kind: 'spot', id: 'faucet-eth', symbol: 'ETH' },
+      { spot: [], perps: [perpsZeroPx], predictions: [], perpsAvailable: true, predictionsAvailable: false }
+    );
+    expect(relatedBadPerp[0]?.metricLabel).toBeUndefined();
+
+    const fallbackStarters = buildStarterWatchlistItems({
+      spot: [spotNoPriceSymbol],
+      perps: [perpsOther],
+      predictions: [],
+      perpsAvailable: true,
+      predictionsAvailable: false
+    });
+    expect(fallbackStarters).toEqual([
+      { kind: 'spot', id: spotNoPriceSymbol.tokenId },
+      { kind: 'perps', id: 'xyz:DOGE-PERP' }
+    ]);
+
+    const { entries: fallbackEntries } = resolveWatchlistEntries({
+      items: [
+        { key: 'spot:faucet-eth', kind: 'spot', id: 'faucet-eth', addedAt: 1 },
+        { key: 'spot:missing', kind: 'spot', id: 'missing', addedAt: 2, snapshot: { title: 'Missing Spot' } },
+        { key: 'perps:MISSING', kind: 'perps', id: 'MISSING', addedAt: 3, snapshot: { title: 'Missing Perp' } },
+        {
+          key: 'predictions:999',
+          kind: 'predictions',
+          id: '999',
+          addedAt: 4,
+          snapshot: { title: 'Missing Pred' }
+        }
+      ],
+      spotRows: SPOT,
+      perpsMarkets: [],
+      predictionMarkets: [],
+      perpsAvailable: true,
+      predictionsAvailable: true,
+      venueLabels: { spot: 'Spot', perps: 'Perp', predictions: 'Predict' },
+      formatPerpTitle: coin => `${coin}-PERP`,
+      formatPerpLeverage: lev => `${lev}x`,
+      spotTitleMode: 'symbol'
+    });
+    expect(fallbackEntries).toEqual([
+      expect.objectContaining({ key: 'spot:faucet-eth', title: 'ETH', subtitle: 'Spot' }),
+      expect.objectContaining({ key: 'spot:missing', subtitle: 'Spot', priceLabel: '—' }),
+      expect.objectContaining({ key: 'perps:MISSING', subtitle: 'Perp', priceLabel: '—' }),
+      expect.objectContaining({ key: 'predictions:999', subtitle: 'Predict', priceLabel: '—' })
+    ]);
+  });
 });

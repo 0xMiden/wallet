@@ -1276,6 +1276,26 @@
       }
     }
   },
+  "earnDepositYouReceive": {
+    "message": "Вы получаете",
+    "englishSource": "You receive"
+  },
+  "earnDepositRouteFee": {
+    "message": "Комиссия за маршрутизацию",
+    "englishSource": "Route fee"
+  },
+  "earnDepositRouteFeeIncluded": {
+    "message": "Включено в сумму, которую вы получаете",
+    "englishSource": "Included in the amount you receive"
+  },
+  "earnDepositQuoteUnavailable": {
+    "message": "Котировка по депозиту для этой суммы недоступна. Попробуйте ещё раз или обновите страницу.",
+    "englishSource": "A deposit quote is unavailable for this amount. Try again or refresh."
+  },
+  "earnDepositRefresh": {
+    "message": "Котировка изменилась. Проверьте новую сумму и подтвердите ещё раз.",
+    "englishSource": "The quote changed. Review the new amount and confirm again."
+  },
   "earnEstimatedTime": {
     "message": "Предполагаемое время",
     "englishSource": "Estimated time"
@@ -1505,6 +1525,10 @@
     "message": "Скоро",
     "englishSource": "Coming soon"
   },
+  "badgesStatSoon": {
+    "message": "Скоро",
+    "englishSource": "Soon"
+  },
   "badgesEarnedFraction": {
     "message": "$earned$/$total$",
     "englishSource": "$earned$/$total$",
@@ -1541,6 +1565,14 @@
         "content": "$1"
       }
     }
+  },
+  "newBadge": {
+    "message": "Новый значок",
+    "englishSource": "New badge"
+  },
+  "viewMyBadges": {
+    "message": "Посмотреть мои значки",
+    "englishSource": "View my badges"
   },
   "badgeLockedLabel": {
     "message": "$badge$, заблокирован",
@@ -1810,6 +1842,48 @@
   "hideFullError": {
     "message": "Скрыть полный текст ошибки",
     "englishSource": "Hide full error"
+  },
+  "copyErrorDetails": {
+    "message": "Скопировать детали ошибки",
+    "englishSource": "Copy error details"
+  },
+  "copyErrorDetailsFailed": {
+    "message": "Не удалось скопировать",
+    "englishSource": "Could not copy"
+  },
+  "claimFailedNextAttempt": {
+    "message": "Кошелек повторит попытку после $time$. Вы также можете повторить попытку сейчас.",
+    "englishSource": "The wallet tries again after $time$. You can also retry now.",
+    "placeholders": {
+      "time": {
+        "content": "$1"
+      }
+    }
+  },
+  "claimFailedNextAttemptSoon": {
+    "message": "Кошелек скоро повторит попытку. Вы также можете повторить попытку сейчас.",
+    "englishSource": "The wallet will try again soon. You can also retry now."
+  },
+  "depositClaimFailedTitle": {
+    "message": "Переведено через мост, но еще не на балансе",
+    "englishSource": "Bridged, not in your balance yet"
+  },
+  "depositClaimFailedDescription": {
+    "message": "Перевод через мост завершен, и ваши $symbol$ уже в Miden. Кошелек не смог добавить их на ваш баланс. Ваши средства в безопасности.",
+    "englishSource": "The bridge completed and your $symbol$ is on Miden. The wallet could not add it to your balance. Your funds are safe.",
+    "placeholders": {
+      "symbol": {
+        "content": "$1"
+      }
+    }
+  },
+  "depositClaimFailedStatus": {
+    "message": "Не добавлено на баланс",
+    "englishSource": "Not added to balance"
+  },
+  "depositClaimRetryFailed": {
+    "message": "Не удалось запустить повторную попытку. Попробуйте ещё раз.",
+    "englishSource": "Could not start the retry. Try again."
   },
   "noteDeliveryPendingTitle": {
     "message": "Доставка не подтверждена",
@@ -2082,6 +2156,66 @@
     "message": "Ваш «Guardian» все еще завершает вашу предыдущую транзакцию. Эта транзакция продолжается автоматически.",
     "englishSource": "Your Guardian is still finishing your previous transaction. This one continues automatically."
   },
+  "aheadClaimingNote": {
+    "message": "Claiming a note of $amount$",
+    "englishSource": "(untranslated)",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    },
+    "rejectedSource": "Claiming a note of $amount$"
+  },
+  "aheadClaimingNotes": {
+    "message": "Получение $count$ notes: $amount$",
+    "englishSource": "Claiming $count$ notes: $amount$",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      },
+      "amount": {
+        "content": "$2"
+      }
+    }
+  },
+  "aheadSending": {
+    "message": "Отправка $amount$",
+    "englishSource": "Sending $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "aheadSwapping": {
+    "message": "Обмен $amount$",
+    "englishSource": "Swapping $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "aheadOther": {
+    "message": "Завершение другой транзакции",
+    "englishSource": "Finishing another transaction"
+  },
+  "aheadClaimStep": {
+    "message": "Ожидание поступающего требования",
+    "englishSource": "Waiting for an incoming claim"
+  },
+  "aheadStep": {
+    "message": "Ожидание другой транзакции",
+    "englishSource": "Waiting for another transaction"
+  },
+  "aheadClaimDescription": {
+    "message": "Ваш кошелек завершает обработку входящего запроса. Эта транзакция запускается автоматически сразу после этого.",
+    "englishSource": "Your wallet is finishing an incoming claim. This transaction starts automatically after it."
+  },
+  "aheadDescription": {
+    "message": "Ваш кошелек завершает другую транзакцию. Эта транзакция запускается автоматически сразу после неё.",
+    "englishSource": "Your wallet is finishing another transaction. This one starts automatically after it."
+  },
   "transactionStepDurationSec": {
     "message": "$seconds$ сек",
     "englishSource": "$seconds$ sec",
@@ -2218,6 +2352,36 @@
   "youReceived": {
     "message": "Вы получили",
     "englishSource": "You received"
+  },
+  "youSent": {
+    "message": "Вы отправили",
+    "englishSource": "You sent"
+  },
+  "youBridged": {
+    "message": "Вы перевели через мост",
+    "englishSource": "You bridged"
+  },
+  "bridgedToNetwork": {
+    "message": "в $network$",
+    "englishSource": "to $network$",
+    "placeholders": {
+      "network": {
+        "content": "$1"
+      }
+    }
+  },
+  "bridgeTrackedInActivity": {
+    "message": "Ваши средства покинули Miden. Деятельность отслеживает их до прибытия в $network$.",
+    "englishSource": "Your funds have left Miden. Activity tracks them until they arrive on $network$.",
+    "placeholders": {
+      "network": {
+        "content": "$1"
+      }
+    }
+  },
+  "bridgeTrackedInActivityNoNetwork": {
+    "message": "Ваши средства покинули Miden. Деятельность отслеживает их до прибытия.",
+    "englishSource": "Your funds have left Miden. Activity tracks them until they arrive."
   },
   "privateKey": {
     "message": "Личный ключ",
@@ -2816,6 +2980,15 @@
     "message": "Введите сумму",
     "englishSource": "Enter amount"
   },
+  "sendAmountAvailable": {
+    "message": "Доступно: $amount$",
+    "englishSource": "$amount$ available",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
   "calculatingQuote": {
     "message": "Вычисление",
     "englishSource": "Calculating"
@@ -3080,8 +3253,8 @@
     "englishSource": "This pair can no longer be swapped. Go back and choose another token."
   },
   "swapBelowMinimum": {
-    "message": "Предложите к обмену активы на сумму не менее 1 доллара.",
-    "englishSource": "Offer at least $1 worth of assets to swap."
+    "message": "Своп на сумму не менее 1 доллара",
+    "englishSource": "Swap at least $1"
   },
   "swapMinimumPriceUnavailable": {
     "message": "Цена в долларах США недоступна. Повторите попытку через некоторое время.",
@@ -3174,6 +3347,19 @@
   "recent": {
     "message": "Последние",
     "englishSource": "Recent"
+  },
+  "recentRecipientSendCountOne": {
+    "message": "1 предыдущая отправка",
+    "englishSource": "1 previous send"
+  },
+  "recentRecipientSendCountPlural": {
+    "message": "Предыдущих отправок: $sends$",
+    "englishSource": "$sends$ previous sends",
+    "placeholders": {
+      "sends": {
+        "content": "$1"
+      }
+    }
   },
   "contactWithTheSameAddressAlreadyExists": {
     "message": "Контакт с таким же адресом уже существует",
@@ -3452,8 +3638,8 @@
     "englishSource": "to"
   },
   "breadWalletDescription": {
-    "message": "Bread Wallet — это простой и безопасный способ конфиденциально управлять своими цифровыми деньгами.",
-    "englishSource": "Bread Wallet is a simple and secure way to manage your digital money privately."
+    "message": "Bread Wallet от Miden — это простой и безопасный способ конфиденциально управлять своими цифровыми деньгами.",
+    "englishSource": "Bread Wallet by Miden is a simple and secure way to manage your digital money privately."
   },
   "recoverYourAccount": {
     "message": "Восстановите доступ к своей учетной записи",
@@ -5137,6 +5323,10 @@
     "message": "Network Fee",
     "englishSource": "Network Fee"
   },
+  "sendFee": {
+    "message": "Комиссия",
+    "englishSource": "Fee"
+  },
   "networkFeeMax": {
     "message": "Максимальная комиссия сети",
     "englishSource": "Max network fee"
@@ -5174,8 +5364,8 @@
     "englishSource": "The wallet could not read the network fee, so it did not sign this transaction. Nothing was sent. Try again in a moment."
   },
   "amountMustBeLessThanBalance": {
-    "message": "Сумма должна быть меньше остатка",
-    "englishSource": "Amount must be less than balance"
+    "message": "Больше вашего баланса",
+    "englishSource": "More than your balance"
   },
   "autoConsumeSettings": {
     "message": "Автоматически принимать переводы USDCX",
@@ -5381,6 +5571,18 @@
   "swipeToSwap": {
     "message": "Проведите, чтобы обменять",
     "englishSource": "Swipe to swap"
+  },
+  "swipeToSend": {
+    "message": "Проведите, чтобы отправить",
+    "englishSource": "Swipe to send"
+  },
+  "swipeToSendPublicly": {
+    "message": "Проведите, чтобы отправить публично",
+    "englishSource": "Swipe to send publicly"
+  },
+  "showFullAddress": {
+    "message": "Показать полный адрес",
+    "englishSource": "Show full address"
   },
   "swapOrderCreatedHeadline": {
     "message": "Ордер на обмен создан",
@@ -6152,12 +6354,12 @@
     "englishSource": "Tomorrow"
   },
   "inAWeek": {
-    "message": "Через неделю",
-    "englishSource": "In a week"
+    "message": "Через 7 дней",
+    "englishSource": "In 7 days"
   },
   "in2Weeks": {
-    "message": "Через 2 недели",
-    "englishSource": "In 2 weeks"
+    "message": "Через 14 дней",
+    "englishSource": "In 14 days"
   },
   "never": {
     "message": "Никогда",
@@ -6939,6 +7141,30 @@
   "swapRetryPayback": {
     "message": "Повторная попытка выплаты",
     "englishSource": "Retry payout"
+  },
+  "swapPaybackUnverifiedRetrying": {
+    "message": "Этот ордер исполнен, но кошелек ещё не получил выплату. Он не может подтвердить выплату в сети. Кошелек автоматически повторяет попытку.",
+    "englishSource": "This order is filled, but the wallet has not received the payout yet. It cannot verify the payout on the network. The wallet tries again automatically."
+  },
+  "swapPaybackUnverifiedStopped": {
+    "message": "Этот ордер исполнен, но кошелек не смог получить выплату. Он не смог подтвердить выплату в сети, и автоматические повторные попытки прекратились. Повторите попытку.",
+    "englishSource": "This order is filled, but the wallet could not receive the payout. It could not verify the payout on the network, and the automatic retries stopped. Retry to try again."
+  },
+  "swapPaybackRestoreSearching": {
+    "message": "Этот частный ордер был восстановлен из вашей резервной копии. Кошелек ищет свои выплаты в сети и автоматически повторяет попытку. Найденная выплата отображается как перевод, который необходимо принять.",
+    "englishSource": "This private order was restored from your backup. The wallet looks for its payouts on the network and tries again automatically. A payout it finds shows as a transfer to accept."
+  },
+  "swapPaybackSearchSearching": {
+    "message": "Этот ордер исполнен, но кошелек ещё не получил выплату. Кошелек получает выплату из сети и автоматически повторяет попытку.",
+    "englishSource": "This order is filled, but the wallet has not received the payout yet. The wallet gets the payout from the network and tries again automatically."
+  },
+  "swapPaybackSearchStopped": {
+    "message": "Этот ордер исполнен, но кошелек не смог получить выплату из сети, и автоматические повторные попытки прекратились. Повторите попытку.",
+    "englishSource": "This order is filled, but the wallet could not get the payout from the network, and the automatic retries stopped. Retry to try again."
+  },
+  "swapPaybackRestoreStopped": {
+    "message": "Этот частный ордер был восстановлен из вашей резервной копии. Кошелек не обнаружил в сети всех своих выплат, и автоматический поиск был остановлен. Попробуйте выполнить поиск заново.",
+    "englishSource": "This private order was restored from your backup. The wallet did not find all of its payouts on the network, and the automatic searches stopped. Retry to search again."
   },
   "swapReturnedAt": {
     "message": "Вернуто · $time$",
@@ -9008,9 +9234,13 @@
     "message": "Токен, сумма и адрес получателя будут видны в сети Miden.",
     "englishSource": "The token, amount, and recipient address will be visible on Miden."
   },
+  "privateTransferHelp": {
+    "message": "Токен, сумма и получатель остаются скрытыми.",
+    "englishSource": "Token, amount and recipient stay hidden."
+  },
   "publicTransferHelp": {
-    "message": "Любой может увидеть токен, сумму и адрес получателя этого перевода в сети Miden.",
-    "englishSource": "Anyone can see this transfer's token, amount, and recipient address on Miden."
+    "message": "Любой может увидеть токен, сумму и получателя.",
+    "englishSource": "Anyone can see the token, amount and recipient."
   },
   "senderAddressPublicNote": {
     "message": "Ваш адрес отправителя публичен в обоих режимах.",
@@ -9043,6 +9273,14 @@
   "bridgeInTitle": {
     "message": "Мост в",
     "englishSource": "Bridge in"
+  },
+  "bridgeInBannerTitle": {
+    "message": "Переведите свою криптовалюту в Miden",
+    "englishSource": "Bring your crypto to Miden"
+  },
+  "bridgeInBannerBody": {
+    "message": "Из Ethereum, Bitcoin и других сетей.",
+    "englishSource": "From Ethereum, Bitcoin and more."
   },
   "bridgeDepositTokensUnavailable": {
     "message": "Не удалось загрузить список токенов моста, поэтому некоторые токены могут отсутствовать. Попробуйте позже.",
@@ -10064,6 +10302,15 @@
   "nearIntentsNoLiquidity": {
     "message": "Недостаточная ликвидность для этой суммы. Попробуйте указать другую сумму.",
     "englishSource": "Not enough liquidity for this amount. Try a different amount."
+  },
+  "balanceAvailable": {
+    "message": "Доступно: $amount$",
+    "englishSource": "$amount$ available",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
   },
   "availableAmount": {
     "message": "Доступно: $amount$ $symbol$",
@@ -13576,6 +13823,22 @@
     "message": "Конфиденциальные уведомления о марже и исполнении ордеров",
     "englishSource": "Privacy-preserving margin and order execution alerts"
   },
+  "perpsUrgentNotificationChannelName": {
+    "message": "Срочные оповещения о позициях",
+    "englishSource": "Urgent Position Alerts"
+  },
+  "perpsUrgentNotificationChannelDescription": {
+    "message": "Срочные оповещения о состоянии маржи и приближении ликвидации",
+    "englishSource": "Urgent margin health and liquidation proximity alerts"
+  },
+  "priceNotificationChannelName": {
+    "message": "Ценовые оповещения",
+    "englishSource": "Price Alerts"
+  },
+  "priceNotificationChannelDescription": {
+    "message": "Пороговое значение цены токена и оповещения о движении цены",
+    "englishSource": "Token price threshold and movement alerts"
+  },
   "perpsUnavailableNoEvmKey": {
     "message": "Perps недоступны для этого аккаунта, так как у него нет EVM-ключа.",
     "englishSource": "Perps are unavailable for this account because it has no EVM key."
@@ -15111,6 +15374,21 @@
       },
       "total": {
         "content": "$2"
+      }
+    }
+  },
+  "redPacketsProgressWithReclaimed": {
+    "message": "$claimed$ из $total$ заявлено, $reclaimed$ возвращено",
+    "englishSource": "$claimed$ of $total$ claimed, $reclaimed$ reclaimed",
+    "placeholders": {
+      "claimed": {
+        "content": "$1"
+      },
+      "total": {
+        "content": "$2"
+      },
+      "reclaimed": {
+        "content": "$3"
       }
     }
   },
@@ -17712,5 +17990,762 @@
   "marketDepositEstimatedCreditLabel": {
     "message": "Зачислено в Hyperliquid",
     "englishSource": "Credited to Hyperliquid"
+  },
+  "dappGuardianAuthRequest": {
+    "message": "Это приложение запрашивает у вашей учетной записи авторизацию запроса Guardian",
+    "englishSource": "This app wants your account to authenticate a Guardian request"
+  },
+  "dappMultisigProposalApprovalRequest": {
+    "message": "Это приложение запрашивает у вашей учетной записи соподписание предложения о мультиподписи",
+    "englishSource": "This app wants your account to cosign a multisig proposal"
+  },
+  "confirmGuardianAuth": {
+    "message": "Подтвердить запрос Guardian",
+    "englishSource": "Confirm Guardian request"
+  },
+  "confirmMultisigProposal": {
+    "message": "Утвердить предложение о мультиподписи",
+    "englishSource": "Approve multisig proposal"
+  },
+  "guardianAuthSessionGrantTitle": {
+    "message": "Делегировать сессию Guardian",
+    "englishSource": "Delegate Guardian session"
+  },
+  "guardianAuthRevokeAllTitle": {
+    "message": "Отменить все сессии Guardian",
+    "englishSource": "Revoke all Guardian sessions"
+  },
+  "guardianAuthLookupTitle": {
+    "message": "См. «Счёт Guardian»",
+    "englishSource": "Look up Guardian account"
+  },
+  "guardianAuthAccountRequestTitle": {
+    "message": "Авторизовать запрос Guardian",
+    "englishSource": "Authorize Guardian request"
+  },
+  "guardianAuthSessionGrantDescription": {
+    "message": "Это создаёт временный сессионный ключ на $guardian$, который может действовать для всех счетов, соподписанных этим подписантом, до истечения его срока действия.",
+    "englishSource": "This creates a temporary session key on $guardian$ that can act for every account cosigned by this signer until it expires.",
+    "placeholders": {
+      "guardian": {
+        "content": "$1"
+      }
+    }
+  },
+  "guardianAuthSessionGrantDescriptionNoEndpoint": {
+    "message": "При этом создаётся временный сессионный ключ, который может использоваться для всех счётов, на которых этот подписант является соподписантом, до истечения срока его действия.",
+    "englishSource": "This creates a temporary session key that can act for every account cosigned by this signer until it expires."
+  },
+  "guardianAuthRevokeAllDescription": {
+    "message": "Это отменяет все активные сессии Guardian, связанные с вашим ключом подписи на $guardian$.",
+    "englishSource": "This revokes every active Guardian session associated with your signing key on $guardian$.",
+    "placeholders": {
+      "guardian": {
+        "content": "$1"
+      }
+    }
+  },
+  "guardianAuthRevokeAllDescriptionNoEndpoint": {
+    "message": "Это приводит к аннулированию всех активных сеансов Guardian, связанных с вашим ключом подписи.",
+    "englishSource": "This revokes every active Guardian session associated with your signing key."
+  },
+  "guardianAuthLookupDescription": {
+    "message": "Это подтверждает запрос на поиск вашего ключевого обязательства на $guardian$.",
+    "englishSource": "This authenticates a lookup query for your key commitment on $guardian$.",
+    "placeholders": {
+      "guardian": {
+        "content": "$1"
+      }
+    }
+  },
+  "guardianAuthLookupDescriptionNoEndpoint": {
+    "message": "Это подтверждает подлинность запроса на поиск вашего ключевого обязательства.",
+    "englishSource": "This authenticates a lookup query for your key commitment."
+  },
+  "guardianAuthAccountRequestDescription": {
+    "message": "Это подтверждает подлинность запроса для мультиподписного счёта $account$ на $guardian$.",
+    "englishSource": "This authenticates a request for multisig account $account$ on $guardian$.",
+    "placeholders": {
+      "account": {
+        "content": "$1"
+      },
+      "guardian": {
+        "content": "$2"
+      }
+    }
+  },
+  "guardianAuthAccountRequestDescriptionNoEndpoint": {
+    "message": "Это подтверждает подлинность запроса для счёта с мультиподписью $account$.",
+    "englishSource": "This authenticates a request for multisig account $account$.",
+    "placeholders": {
+      "account": {
+        "content": "$1"
+      }
+    }
+  },
+  "signerCommitmentLabel": {
+    "message": "Обязательство подписанта",
+    "englishSource": "Signer commitment"
+  },
+  "sessionKeyLabel": {
+    "message": "Сессионный ключ",
+    "englishSource": "Session key"
+  },
+  "validFromLabel": {
+    "message": "Действительно с",
+    "englishSource": "Valid from"
+  },
+  "expiresLabel": {
+    "message": "Срок действия",
+    "englishSource": "Expires"
+  },
+  "scopeLabel": {
+    "message": "Сфера применения",
+    "englishSource": "Scope"
+  },
+  "guardianKeyLabel": {
+    "message": "Ключ Guardian",
+    "englishSource": "Guardian key"
+  },
+  "actionLabel": {
+    "message": "Действие",
+    "englishSource": "Action"
+  },
+  "targetAccountLabel": {
+    "message": "Целевой счет",
+    "englishSource": "Target account"
+  },
+  "timestampLabel": {
+    "message": "Временная метка",
+    "englishSource": "Timestamp"
+  },
+  "payloadLabel": {
+    "message": "Поле данных",
+    "englishSource": "Payload"
+  },
+  "digestLabel": {
+    "message": "Резюме",
+    "englishSource": "Digest"
+  },
+  "formatLabel": {
+    "message": "Формат",
+    "englishSource": "Format"
+  },
+  "guardianAuthLegacyFormat": {
+    "message": "Временная метка счёта",
+    "englishSource": "Account timestamp"
+  },
+  "guardianAuthRevokeAllAction": {
+    "message": "Отменить все сессии",
+    "englishSource": "Revoke all sessions"
+  },
+  "guardianAuthLookupAction": {
+    "message": "Поиск счета",
+    "englishSource": "Account lookup"
+  },
+  "guardianAuthDefaultAction": {
+    "message": "Запрос по счету",
+    "englishSource": "Account request"
+  },
+  "multisigProposalTitle": {
+    "message": "Предложение о совместном подписании с мультиподписью",
+    "englishSource": "Cosign multisig proposal"
+  },
+  "multisigProposalDescription": {
+    "message": "Вы совместно подписываете предложение о транзакции для мультиподписного счёта $account$.",
+    "englishSource": "You are cosigning a transaction proposal for multisig account $account$.",
+    "placeholders": {
+      "account": {
+        "content": "$1"
+      }
+    }
+  },
+  "multisigAccountLabel": {
+    "message": "Счёт с мультиподписью",
+    "englishSource": "Multisig account"
+  },
+  "proposalCommitmentLabel": {
+    "message": "Обязательство по предложению",
+    "englishSource": "Proposal commitment"
+  },
+  "peerSwapPaybackHoldNotice": {
+    "message": "Доступно для получения в этом профиле после $time$",
+    "englishSource": "Claimable in this profile after $time$",
+    "placeholders": {
+      "time": {
+        "content": "$1"
+      }
+    }
+  },
+  "peerSwapPaybackHoldDescription": {
+    "message": "Эта выплата по свопу ожидает, чтобы устройство или профиль, разместившие ордер, могли получить её первыми.",
+    "englishSource": "This swap payout is waiting so the device or profile that placed the order can claim it first."
+  },
+  "peerSwapPaybackHoldHint": {
+    "message": "Эта выплата по свопу ожидает, чтобы устройство или профиль, разместившие ордер, могли получить её первыми. Доступно для получения в этом профиле после $time$.",
+    "englishSource": "This swap payout is waiting so the device or profile that placed the order can claim it first. Claimable in this profile after $time$.",
+    "placeholders": {
+      "time": {
+        "content": "$1"
+      }
+    }
+  },
+  "storageRecoveryTitle": {
+    "message": "Хранилище кошелька недоступно",
+    "englishSource": "Wallet storage unavailable"
+  },
+  "storageRecoveryDescription": {
+    "message": "Bread не удалось прочитать данные вашего кошелька на этом устройстве. Балансы и действия кошелька приостановлены до подтверждения восстановления.",
+    "englishSource": "Bread could not read your wallet data on this device. Balances and wallet actions are paused until recovery is verified."
+  },
+  "storageRecoveryRebuild": {
+    "message": "Восстановить из резервных данных",
+    "englishSource": "Rebuild from recovery data"
+  },
+  "storageRecoveryWorking": {
+    "message": "Проверка сохраненных данных кошелька…",
+    "englishSource": "Checking retained wallet data…"
+  },
+  "storageRecoveryVerified": {
+    "message": "Хранилище кошелька восстановлено",
+    "englishSource": "Wallet storage recovered"
+  },
+  "storageRecoveryFailed": {
+    "message": "Не удалось проверить хранилище кошелька. При необходимости освободите место на диске и повторите попытку. Действия кошелька остаются приостановленными.",
+    "englishSource": "Could not verify wallet storage. Free up disk space if needed, then try again. Wallet actions remain paused."
+  },
+  "storageRecoveryUnlockOptions": {
+    "message": "Вернуться к параметрам разблокировки",
+    "englishSource": "Return to unlock options"
+  },
+  "storageRecoveryProgress": {
+    "message": "Проверено $verifiedAccounts$ из $expectedAccounts$ аккаунтов и $verifiedNotes$ из $expectedNotes$ нот.",
+    "englishSource": "Verified $verifiedAccounts$ of $expectedAccounts$ accounts and $verifiedNotes$ of $expectedNotes$ notes.",
+    "placeholders": {
+      "verifiedaccounts": {
+        "content": "$1"
+      },
+      "expectedaccounts": {
+        "content": "$2"
+      },
+      "verifiednotes": {
+        "content": "$3"
+      },
+      "expectednotes": {
+        "content": "$4"
+      }
+    }
+  },
+  "burnerShieldSettings": {
+    "message": "Burner Shields",
+    "englishSource": "Burner Shields"
+  },
+  "dismiss": {
+    "message": "Скрыть",
+    "englishSource": "Dismiss"
+  },
+  "reject": {
+    "message": "Отклонить",
+    "englishSource": "Reject"
+  },
+  "shieldAllBurnersTitle": {
+    "message": "Идентичности burner",
+    "englishSource": "Burner identities"
+  },
+  "shieldBurnAndRetire": {
+    "message": "Вывести и архивировать",
+    "englishSource": "Burn & Retire"
+  },
+  "shieldBurnSweepButton": {
+    "message": "Вывести всё",
+    "englishSource": "Burn & Sweep"
+  },
+  "shieldBurnSweepSubtitle": {
+    "message": "Верните активы $site$ ($address$) в приватный Miden",
+    "englishSource": "Sweep $site$ ($address$) back to private Miden",
+    "placeholders": {
+      "site": {
+        "content": "$1"
+      },
+      "address": {
+        "content": "$2"
+      }
+    }
+  },
+  "shieldBurnSweepTitle": {
+    "message": "Возврат в Miden",
+    "englishSource": "Burn & Sweep to Miden"
+  },
+  "shieldBurnerActive": {
+    "message": "Активен",
+    "englishSource": "Active"
+  },
+  "shieldBurnerAddressLabel": {
+    "message": "EVM-адрес",
+    "englishSource": "EVM Address"
+  },
+  "shieldBurnerEpochLabel": {
+    "message": "Слот идентичности",
+    "englishSource": "Identity slot"
+  },
+  "shieldBurnerRetired": {
+    "message": "Архивирован",
+    "englishSource": "Retired"
+  },
+  "shieldChainSelectAria": {
+    "message": "Выбрать сеть EVM",
+    "englishSource": "Select EVM chain"
+  },
+  "shieldClampAmountRequired": {
+    "message": "Введите точное положительное количество, чтобы зафиксировать одобрение.",
+    "englishSource": "Enter a positive exact amount to clamp approval."
+  },
+  "shieldClampDecimalsUnavailable": {
+    "message": "Десятичные знаки токена недоступны; ограничение отключено.",
+    "englishSource": "Token decimals unavailable; clamp disabled for this approval."
+  },
+  "shieldClampInputPlaceholder": {
+    "message": "Точный лимит",
+    "englishSource": "Exact limit"
+  },
+  "shieldClampToExact": {
+    "message": "Ограничить точной суммой",
+    "englishSource": "Clamp to exact"
+  },
+  "shieldClampedBadge": {
+    "message": "Ограничено",
+    "englishSource": "Clamped"
+  },
+  "shieldConfirmExpired": {
+    "message": "Этот запрос Burner Shield истёк или уже обработан.",
+    "englishSource": "This Burner Shield confirmation expired or was already resolved."
+  },
+  "shieldConfirmKindMessage": {
+    "message": "Подпись сообщения",
+    "englishSource": "Sign message"
+  },
+  "shieldConfirmKindTx": {
+    "message": "Транзакция",
+    "englishSource": "Transaction"
+  },
+  "shieldConfirmKindTypedData": {
+    "message": "Подпись структурированных данных",
+    "englishSource": "Sign typed data"
+  },
+  "shieldConnectAction": {
+    "message": "Burner Shield",
+    "englishSource": "Burner Shield"
+  },
+  "shieldConnectZeroFeeCta": {
+    "message": "$0 · Подключить Shield",
+    "englishSource": "$0 · Connect Shield"
+  },
+  "shieldDirtyApprovalsDescription": {
+    "message": "У этого burner есть $count$ активных разрешений из прошлых сессий. Переключитесь на новый burner или отзовите их сначала.",
+    "englishSource": "This burner has $count$ active token approvals from past sessions. Rotate to a fresh burner or revoke existing approvals first.",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "shieldDirtyApprovalsTitle": {
+    "message": "Обнаружены активные разрешения",
+    "englishSource": "Active approvals detected"
+  },
+  "shieldDisconnectAction": {
+    "message": "Выйти из Shield",
+    "englishSource": "Exit Shield"
+  },
+  "shieldExploreZonePublic": {
+    "message": "Публичная EVM",
+    "englishSource": "Public EVM"
+  },
+  "shieldFeeGuarantee": {
+    "message": "Оц. комиссия $fee$ (макс. $cap$)",
+    "englishSource": "Est. fee $fee$ (max $cap$ cap)",
+    "placeholders": {
+      "fee": {
+        "content": "$1"
+      },
+      "cap": {
+        "content": "$2"
+      }
+    }
+  },
+  "shieldFeeZeroOnRevert": {
+    "message": "Нулевая комиссия при откате транзакции",
+    "englishSource": "Zero fee charged if transaction reverts"
+  },
+  "shieldFundAmountLabel": {
+    "message": "Сумма пополнения",
+    "englishSource": "Amount to fund"
+  },
+  "shieldFundAmountPlaceholder": {
+    "message": "0.00",
+    "englishSource": "0.00"
+  },
+  "shieldFundAvailableUncapped": {
+    "message": "Доступно: $amount$ USDC",
+    "englishSource": "Available: $amount$ USDC",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "shieldFundButton": {
+    "message": "Пополнить",
+    "englishSource": "Fund"
+  },
+  "shieldFundFailed": {
+    "message": "Не удалось пополнить",
+    "englishSource": "Funding failed"
+  },
+  "shieldFundFeeUnavailable": {
+    "message": "Не удалось загрузить оценку комиссии сети.",
+    "englishSource": "Could not load live network fee estimate."
+  },
+  "shieldFundFirstButton": {
+    "message": "Сначала пополнить",
+    "englishSource": "Fund First"
+  },
+  "shieldFundGaslessNote": {
+    "message": "Безгазовый релей включён: комиссии EVM списываются в USDC без необходимости в нативном ETH.",
+    "englishSource": "Gasless relay enabled: EVM transaction fees are paid from burner USDC without needing native ETH gas."
+  },
+  "shieldFundInsufficientBalance": {
+    "message": "Недостаточно доступного баланса Miden для этой суммы.",
+    "englishSource": "Insufficient available Miden balance for this funding amount."
+  },
+  "shieldFundNoMidenUsdc": {
+    "message": "Для этого аккаунта не найден доступный баланс Miden USDCx.",
+    "englishSource": "No available Miden USDCx balance found for this account."
+  },
+  "shieldFundRouteUnavailable": {
+    "message": "Для выбранной сети назначения нет активного маршрута пополнения.",
+    "englishSource": "No active funding route available for this destination chain."
+  },
+  "shieldFundSubmit": {
+    "message": "Пополнить burner",
+    "englishSource": "Fund Burner"
+  },
+  "shieldFundSubmitted": {
+    "message": "Пополнение отправлено в Miden Transit",
+    "englishSource": "Funding submitted to Miden Transit"
+  },
+  "shieldFundSubmitting": {
+    "message": "Отправка...",
+    "englishSource": "Bridging..."
+  },
+  "shieldFundSubtitle": {
+    "message": "Отправить приватные средства Miden на $chain$ ($address$)",
+    "englishSource": "Send private Miden funds to $chain$ ($address$)",
+    "placeholders": {
+      "chain": {
+        "content": "$1"
+      },
+      "address": {
+        "content": "$2"
+      }
+    }
+  },
+  "shieldFundTitle": {
+    "message": "Пополнить Burner Shield",
+    "englishSource": "Fund Burner Shield"
+  },
+  "shieldIdleAlertText": {
+    "message": "$amount$ USDC простаивает на $site$ (более 24ч)",
+    "englishSource": "$amount$ USDC idle on $site$ (24h+)",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      },
+      "site": {
+        "content": "$2"
+      }
+    }
+  },
+  "shieldInventoryChain": {
+    "message": "Сеть",
+    "englishSource": "Chain"
+  },
+  "shieldLimitedSimulationWarning": {
+    "message": "Ограниченная симуляция: полный diff состояния недоступен для этого вызова.",
+    "englishSource": "Limited simulation: full state diff unavailable for this call."
+  },
+  "shieldMessagePreviewLabel": {
+    "message": "Сообщение для подписи",
+    "englishSource": "Message to sign"
+  },
+  "shieldModeGroupLabel": {
+    "message": "Режим идентичности burner",
+    "englishSource": "Burner identity mode"
+  },
+  "shieldModeOneShot": {
+    "message": "Одноразовый",
+    "englishSource": "One-Shot"
+  },
+  "shieldModeSticky": {
+    "message": "Постоянный",
+    "englishSource": "Sticky"
+  },
+  "shieldNftAllApprovalDesc": {
+    "message": "Разрешает $spender$ переводить все NFT из коллекции $token$.",
+    "englishSource": "Grants $spender$ permission to transfer all NFTs in collection $token$.",
+    "placeholders": {
+      "spender": {
+        "content": "$1"
+      },
+      "token": {
+        "content": "$2"
+      }
+    }
+  },
+  "shieldNftAllApprovalTitle": {
+    "message": "Предупреждение: разрешение на всю коллекцию NFT",
+    "englishSource": "Collection-wide NFT approval warning"
+  },
+  "shieldNoBurnersDescription": {
+    "message": "Подключайтесь к любым EVM dApp через изолированный Burner Shield для каждого сайта.",
+    "englishSource": "Connect to any EVM dApp with a disposable Burner Shield to isolate activity per site."
+  },
+  "shieldNoBurnersTitle": {
+    "message": "Burner Shield пока нет",
+    "englishSource": "No Burner Shields yet"
+  },
+  "shieldPermit2ApprovalDesc": {
+    "message": "Permit2 разрешает $spender$ тратить $token$ по офчейн-разрешению или подписи.",
+    "englishSource": "Permit2 authorizes $spender$ to spend $token$ via off-chain allowance or signature.",
+    "placeholders": {
+      "spender": {
+        "content": "$1"
+      },
+      "token": {
+        "content": "$2"
+      }
+    }
+  },
+  "shieldPermit2ApprovalTitle": {
+    "message": "Предупреждение: разрешение Permit2",
+    "englishSource": "Permit2 approval warning"
+  },
+  "shieldPrivateTabHint": {
+    "message": "Под защитой · $0 мгновенный EVM-burner",
+    "englishSource": "Shielded · $0 instant EVM burner"
+  },
+  "shieldRecoveryBatchHint": {
+    "message": "Сканировать $sites$ x $epochs$ слотов в $chain$",
+    "englishSource": "Scan $sites$ x $epochs$ slots on $chain$",
+    "placeholders": {
+      "sites": {
+        "content": "$1"
+      },
+      "epochs": {
+        "content": "$2"
+      },
+      "chain": {
+        "content": "$3"
+      }
+    }
+  },
+  "shieldRecoveryDescription": {
+    "message": "Детерминированное сканирование EVM-слотов burner из вашей сид-фразы.",
+    "englishSource": "Deterministically scan derived per-site EVM burner slots from your recovery phrase."
+  },
+  "shieldRecoveryScanButton": {
+    "message": "Сканировать",
+    "englishSource": "Scan Recovery"
+  },
+  "shieldRecoveryScanFailed": {
+    "message": "Не удалось просканировать слоты. Проверьте RPC-подключение и повторите попытку.",
+    "englishSource": "Could not scan derived slots. Check RPC connection and retry."
+  },
+  "shieldRecoveryScanMore": {
+    "message": "Сканировать следующие $count$",
+    "englishSource": "Scan Next $count$",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "shieldRecoveryScannedSummary": {
+    "message": "Просканировано $scanned$ слотов, найдено $found$ с балансом/активных",
+    "englishSource": "Scanned $scanned$ slots, found $found$ funded/active",
+    "placeholders": {
+      "scanned": {
+        "content": "$1"
+      },
+      "found": {
+        "content": "$2"
+      }
+    }
+  },
+  "shieldRecoveryScanning": {
+    "message": "Сканирование...",
+    "englishSource": "Scanning..."
+  },
+  "shieldRecoveryTitle": {
+    "message": "Восстановить Burner Shields",
+    "englishSource": "Recover Burner Shields"
+  },
+  "shieldRetiredButton": {
+    "message": "Burner Shields",
+    "englishSource": "Burner Shields"
+  },
+  "shieldRetryScan": {
+    "message": "Повторить скан",
+    "englishSource": "Retry scan"
+  },
+  "shieldRevokeAndFund": {
+    "message": "Отозвать и пополнить",
+    "englishSource": "Revoke & Fund"
+  },
+  "shieldRotateButton": {
+    "message": "Сменить",
+    "englishSource": "Rotate"
+  },
+  "shieldRotateToCleanBurner": {
+    "message": "Перейти на чистый burner",
+    "englishSource": "Rotate to clean burner"
+  },
+  "shieldScanningInventory": {
+    "message": "Сканирование балансов burner...",
+    "englishSource": "Scanning burner balances..."
+  },
+  "shieldSidePanelBarAria": {
+    "message": "Управление Burner Shield для активной вкладки",
+    "englishSource": "Burner Shield active tab control"
+  },
+  "shieldSimulationFailed": {
+    "message": "Возможен откат",
+    "englishSource": "May revert"
+  },
+  "shieldSimulationNoBalanceChange": {
+    "message": "Изменений баланса токенов не обнаружено",
+    "englishSource": "No token balance changes detected"
+  },
+  "shieldSimulationSuccess": {
+    "message": "Симуляция ОК",
+    "englishSource": "Simulation OK"
+  },
+  "shieldSimulationTitle": {
+    "message": "Симуляция транзакции",
+    "englishSource": "Transaction simulation"
+  },
+  "shieldSimulationUnavailable": {
+    "message": "Трассировка симуляции недоступна",
+    "englishSource": "Simulation trace unavailable"
+  },
+  "shieldSimulationUnavailableShort": {
+    "message": "Недоступно",
+    "englishSource": "Unavailable"
+  },
+  "shieldSiteEpochLabel": {
+    "message": "Сайт $site$ · Эпоха $epoch$",
+    "englishSource": "Site $site$ · Epoch $epoch$",
+    "placeholders": {
+      "site": {
+        "content": "$1"
+      },
+      "epoch": {
+        "content": "$2"
+      }
+    }
+  },
+  "shieldSweepAction": {
+    "message": "Вывести",
+    "englishSource": "Sweep"
+  },
+  "shieldSweepAndRotate": {
+    "message": "Вывести и сменить",
+    "englishSource": "Sweep & Rotate"
+  },
+  "shieldSweepIlliquidBlocked": {
+    "message": "Переведите NFT/LP-активы или подтвердите архивирование перед закрытием.",
+    "englishSource": "Transfer NFT/LP assets or confirm the archive override before retiring."
+  },
+  "shieldSweepIlliquidConfirmCheck": {
+    "message": "Всё равно переместить burner в архив (можно восстановить позже)",
+    "englishSource": "Move this burner to Retired Shields anyway (I can recover these later)"
+  },
+  "shieldSweepIlliquidDesc": {
+    "message": "Обнаружено $nfts$ NFT и $lps$ LP-позиций без автоконвертации в USDC.",
+    "englishSource": "Detected $nfts$ NFT(s) and $lps$ LP position(s) that cannot auto-swap to USDC.",
+    "placeholders": {
+      "nfts": {
+        "content": "$1"
+      },
+      "lps": {
+        "content": "$2"
+      }
+    }
+  },
+  "shieldSweepIlliquidTitle": {
+    "message": "Защита NFT / LP",
+    "englishSource": "NFT / LP safety gate"
+  },
+  "shieldSweepScanFailed": {
+    "message": "Не удалось просканировать балансы burner. Проверьте соединение и повторите.",
+    "englishSource": "Could not scan burner balances. Check connection and retry."
+  },
+  "shieldSweepToMiden": {
+    "message": "Вывести в Miden",
+    "englishSource": "Sweep to Miden"
+  },
+  "shieldSweepUnswappedDesc": {
+    "message": "Обнаружены неконвертированные ERC-20 ($tokens$). Переведите вручную или подтвердите вывод только USDC.",
+    "englishSource": "Detected $tokens$ unswapped ERC-20 token balance(s). Transfer manually or confirm archive override to sweep USDC.",
+    "placeholders": {
+      "tokens": {
+        "content": "$1"
+      }
+    }
+  },
+  "shieldTypedDataPreviewLabel": {
+    "message": "Структурированные данные",
+    "englishSource": "Typed data payload"
+  },
+  "shieldUnlimitedApprovalDesc": {
+    "message": "Токен $token$ даёт $spender$ безлимитный доступ. Ограничьте точной суммой.",
+    "englishSource": "Token $token$ grants unlimited spend to $spender$. Clamp to an exact amount.",
+    "placeholders": {
+      "token": {
+        "content": "$1"
+      },
+      "spender": {
+        "content": "$2"
+      }
+    }
+  },
+  "shieldUnlimitedApprovalTitle": {
+    "message": "Предупреждение: безлимитное разрешение",
+    "englishSource": "Unlimited approval warning"
+  },
+  "shieldZonePrivateShort": {
+    "message": "Приват",
+    "englishSource": "Private"
+  },
+  "shieldZonePublicLabel": {
+    "message": "Публичный burner",
+    "englishSource": "Public Burner"
+  },
+  "shieldZonePublicShort": {
+    "message": "Публичн.",
+    "englishSource": "Public"
+  },
+  "shieldSweepNativeDesc": {
+    "message": "Обнаружен ненулевой баланс $symbol$. Обменяйте его перед очисткой или подтвердите переопределение архива, чтобы оставить его.",
+    "englishSource": "Detected a non-zero $symbol$ balance. Swap it before sweeping or confirm the archive override to leave it behind.",
+    "placeholders": {
+      "symbol": {
+        "content": "$1"
+      }
+    }
+  },
+  "shieldSweepPendingSettlement": {
+    "message": "Очистить отправленные и ожидающие расчета транзакции. «Бернер» останется активным до завершения расчета.",
+    "englishSource": "Sweep submitted and pending settlement. The burner will stay active until settlement completes."
   }
 }

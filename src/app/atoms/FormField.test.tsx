@@ -188,7 +188,7 @@ describe('FormField', () => {
     it('renders no caption when errorCaption is absent', () => {
       const { container } = render(<FormField />);
 
-      expect(container.querySelector('.text-red-500')).not.toBeInTheDocument();
+      expect(container.querySelector('.text-negative-ink')).not.toBeInTheDocument();
     });
   });
 

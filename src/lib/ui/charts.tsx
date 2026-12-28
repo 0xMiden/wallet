@@ -295,11 +295,11 @@ function getPayloadConfigFromPayload(config: ChartConfig, payload: unknown, key:
 /** The earn charts' hover card: one value over its label, on an inverted surface. */
 function ChartValueTooltip({ value, label }: { value: React.ReactNode; label: React.ReactNode }) {
   return (
-    <div className="rounded-xl bg-ink px-2 py-1 text-pure-white shadow">
+    <div className="rounded-xl bg-ink px-2 py-1 text-page shadow">
       <div className="text-badge">{value}</div>
-      {/* An inverted surface: `muted` is tuned for `page` and `fill`, so the quiet line
-          here is the same white held back. */}
-      <div className="text-caption text-pure-white/70">{label}</div>
+      {/* An inverted surface: `ink` and `page` swap with the theme, so the text stays readable in both.
+          `muted` is tuned for `page` and `fill`, so the quiet line is the same page colour held back. */}
+      <div className="text-caption text-page/70">{label}</div>
     </div>
   );
 }

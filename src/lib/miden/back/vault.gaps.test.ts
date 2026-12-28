@@ -56,6 +56,7 @@ const mockKeystoreInsert = jest.fn(async (_id: any, _secretKey: any) => {});
 // assertWasmHoldCurrent with the real comparison — a no-op would leave the
 // guards untestable, and no export at all would make them a TypeError.
 let currentWasmHold: object | null = null;
+const lockLabels: Array<string | undefined> = [];
 jest.mock('../sdk/miden-client', () => ({
   getMidenClient: jest.fn(async (_options?: any) => ({
     createMidenWallet: (...args: unknown[]) => mockCreateMidenWallet(...(args as [any, Uint8Array])),
@@ -78,7 +79,8 @@ jest.mock('../sdk/miden-client', () => ({
     if (hold !== null && hold === currentWasmHold) return;
     throw new Error(`operation abandoned ${where}`);
   },
-  withWasmClientLock: async <T>(fn: (hold: object) => Promise<T>) => {
+  withWasmClientLock: async <T>(fn: (hold: object) => Promise<T>, options?: { label?: string }) => {
+    lockLabels.push(options?.label);
     const hold = {};
     currentWasmHold = hold;
     try {
@@ -313,6 +315,7 @@ describe('Vault instance signData - Guardian account', () => {
 
   it('signs arbitrary signing inputs via the hot key when routed by accountId', async () => {
     const vault = await seedGuardianVault();
+    lockLabels.length = 0;
 
     // Arbitrary signing inputs (discriminant 0x01) with a three-element preimage, base64-encoded.
     const data = u8ToB64(new Uint8Array([0x01, 0x0a, 0x0b, 0x0c]));
@@ -321,6 +324,7 @@ describe('Vault instance signData - Guardian account', () => {
 
     const sig = await vault.signData(commitment, data, 'signingInputs', GUARDIAN_ADDR);
 
+    expect(lockLabels).toEqual(['dapp-sign-rule', 'sign-data-hot-resolve', 'sign-data-hot-word']);
     // signBytes must return the FULL serialized Signature (scheme tag + raw sig), matching the
     // default path and what @openzeppelin's MidenWalletSigner expects — it strips the leading tag
     // byte itself before handing the raw ECDSA signature to Guardian. `signWord`/`signHotDigest`

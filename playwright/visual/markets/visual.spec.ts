@@ -3,9 +3,8 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import sharp from 'sharp';
 
-import { completeSettledMarketConsent, prepareMarketHubConsent } from '../../e2e/helpers/onboarding-entry';
-
 import { collectScreenAudit, installClsObserver, markClsPhase, type ScreenAuditReport } from './a11y-audit';
+import { completeSettledMarketConsent, prepareMarketHubConsent } from '../../e2e/helpers/onboarding-entry';
 
 const OUTPUT_DIR = 'test-results/markets-visual';
 
@@ -569,10 +568,10 @@ test('captures unified Markets visual matrix and runs Grader v2.0 mechanical aud
     theme: 'dark'
   });
 
-  // 06: Predictions embedded in Markets (compact mobile positions summary ensures >= 2 cards above fold)
+  // 06: Predictions embedded in standalone Markets visual harness (Back button rendered; router footer absence is checked in predictions.spec.ts and PageRouter.test.tsx)
   await page.goto('/?screen=markets-mobile&lens=predictions&surface=mobile&state=active&dark=1');
   await expect(page.getByTestId('predictions-root')).toBeVisible();
-  await expect(page.getByTestId('page-back')).toHaveCount(0);
+  await expect(page.getByTestId('page-back')).toBeVisible();
   const predictReport = await captureWithRail('06-markets-predict-375-dark.png', {
     screen: 'markets-predict-375-dark',
     viewport: { width: 375, height: 812 },

@@ -12,6 +12,7 @@ const NOT_CONFIGURED: FeatureAvailability = { state: 'unavailable', reason: 'not
 
 let mockAvailability: FeatureAvailability = AVAILABLE;
 let mockHasDocument = true;
+let mockBridgeReady: boolean | undefined;
 const mockNavigate = jest.fn();
 const mockUseBridgeInAvailability = jest.fn(
   (_options?: { hold?: boolean | ((availability: FeatureAvailability) => boolean) }) => mockAvailability
@@ -36,7 +37,12 @@ jest.mock('components/ui/Card', () => {
   };
 });
 jest.mock('lib/remote-config/use-feature-availability', () => ({
-  useBridgeConfigSnapshot: () => ({ config: mockHasDocument ? {} : null })
+  useBridgeConfigSnapshot: () => ({
+    config: mockHasDocument ? {} : null,
+    ...(mockBridgeReady !== undefined
+      ? { hydrated: mockBridgeReady, status: mockBridgeReady ? 'ready' : 'loading' }
+      : {})
+  })
 }));
 jest.mock('lib/usdcx/use-bridge-in-availability', () => {
   const actual = jest.requireActual<typeof import('lib/usdcx/use-bridge-in-availability')>(
@@ -60,6 +66,7 @@ const expectBridgeInHold = (expected: boolean) => {
 beforeEach(() => {
   mockAvailability = AVAILABLE;
   mockHasDocument = true;
+  mockBridgeReady = undefined;
   mockNavigate.mockClear();
   mockUseBridgeInAvailability.mockClear();
 });
@@ -102,5 +109,22 @@ describe('HomeMoveActions', () => {
     expectBridgeInHold(true);
     fireEvent.click(deposit);
     expect(mockNavigate).toHaveBeenCalledWith('/bridge/deposit');
+  });
+
+  it('marks pending while cached Home is displayed until bridge config finishes hydrating', () => {
+    const cachedHome = document.createElement('main');
+    cachedHome.dataset.sidebarCachedHome = '';
+    document.body.appendChild(cachedHome);
+    mockBridgeReady = false;
+    try {
+      const { container, rerender } = render(<HomeMoveActions />);
+      expect(container.querySelector('[data-sidebar-home-card-pending="move-actions"]')).not.toBeNull();
+
+      mockBridgeReady = true;
+      rerender(<HomeMoveActions />);
+      expect(container.querySelector('[data-sidebar-home-card-pending="move-actions"]')).toBeNull();
+    } finally {
+      cachedHome.remove();
+    }
   });
 });

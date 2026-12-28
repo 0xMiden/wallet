@@ -92,6 +92,24 @@ jest.mock('lib/swr', () => ({
   useRetryableSWR: jest.fn()
 }));
 
+let mockBurnerShieldEnabled = false;
+let mockBridgeSnapshotStatus: 'loading' | 'ready' = 'ready';
+jest.mock('lib/remote-config/use-feature-availability', () => ({
+  useBurnerShieldEnabled: () => mockBurnerShieldEnabled,
+  useBridgeConfigSnapshot: () => ({
+    status: mockBridgeSnapshotStatus,
+    network: 'mainnet',
+    config: {
+      network: 'mainnet',
+      features: { burnerShield: mockBurnerShieldEnabled }
+    }
+  })
+}));
+jest.mock('app/components/shield/ShieldConfirmSheet', () => ({
+  ShieldConfirmStandalone: ({ confirmId }: { confirmId: string }) => (
+    <div data-testid="shield-confirm-standalone">{confirmId}</div>
+  )
+}));
 jest.mock('lib/woozie', () => ({
   useLocation: jest.fn()
 }));
@@ -1436,6 +1454,180 @@ describe('loginSign payload', () => {
 });
 
 // ---------------------------------------------------------------------------
+// guardianAuth / multisigProposalApproval payloads
+// ---------------------------------------------------------------------------
+
+describe('guardianAuth and multisigProposalApproval payloads', () => {
+  const DIGEST_HEX = `0x${'ab'.repeat(32)}`;
+  const COMMIT_HEX = `0x${'cd'.repeat(32)}`;
+
+  const guardianAuthPayload = (operation: Record<string, unknown>, extra: Record<string, unknown> = {}) => ({
+    type: 'guardianAuth',
+    ...baseFields(),
+    sourcePublicKey: 'pk-1',
+    accountId: ACCOUNT.publicKey,
+    operation,
+    digestHex: DIGEST_HEX,
+    preview: null,
+    ...extra
+  });
+
+  const multisigPayload = (extra: Record<string, unknown> = {}) => ({
+    type: 'multisigProposalApproval',
+    ...baseFields(),
+    sourcePublicKey: 'pk-1',
+    accountId: ACCOUNT.publicKey,
+    multisigAccountId: 'mtst1ms',
+    proposalCommitmentHex: COMMIT_HEX,
+    signingEffects: {
+      view: {
+        account: 'mtst1ms',
+        outgoing: [],
+        incoming: [],
+        outgoingNfts: [],
+        incomingNfts: [],
+        unlistedAssets: 0,
+        inputNotesConsumed: 0,
+        outputNotesCreated: 1,
+        storageChanged: false
+      }
+    },
+    preview: null,
+    ...extra
+  });
+
+  it('renders sessionGrant, sessionRevokeAll, lookup, and accountRequest with AdvancedDetails digest toggle', async () => {
+    setPayload(
+      guardianAuthPayload({
+        kind: 'sessionGrant',
+        guardianEndpoint: 'https://guardian.testnet.miden.io',
+        signerCommitment: `0x${'11'.repeat(32)}`,
+        grant: {
+          signerCommitment: `0x${'11'.repeat(32)}`,
+          sessionPublicKey: `0x02${'22'.repeat(32)}`,
+          issuedAt: 1_700_000_000,
+          expiresAt: 1_700_003_600,
+          guardianCommitment: `0x${'33'.repeat(32)}`,
+          network: 'testnet'
+        }
+      })
+    );
+    const view1 = render(<ConfirmPage />);
+    expect(screen.getByTestId('confirm-guardian-auth-headline')).toHaveTextContent('guardianAuthSessionGrantTitle');
+    expect(screen.getByTestId('confirm-guardian-auth-endpoint')).toHaveTextContent('https://guardian.testnet.miden.io');
+    view1.unmount();
+
+    setPayload(
+      guardianAuthPayload({
+        kind: 'sessionRevokeAll',
+        signerCommitment: `0x${'11'.repeat(32)}`,
+        timestampMs: 1_700_000_000_000
+      })
+    );
+    const view2 = render(<ConfirmPage />);
+    expect(screen.getByTestId('confirm-guardian-auth-headline')).toHaveTextContent('guardianAuthRevokeAllTitle');
+    expect(screen.queryByTestId('confirm-guardian-auth-endpoint')).not.toBeInTheDocument();
+    view2.unmount();
+
+    setPayload(
+      guardianAuthPayload({
+        kind: 'lookup',
+        guardianEndpoint: 'https://guardian.testnet.miden.io',
+        signerCommitment: `0x${'11'.repeat(32)}`,
+        keyCommitment: `0x${'11'.repeat(32)}`,
+        timestampMs: 1_700_000_000_000
+      })
+    );
+    const view3 = render(<ConfirmPage />);
+    expect(screen.getByTestId('confirm-guardian-auth-headline')).toHaveTextContent('guardianAuthLookupTitle');
+    view3.unmount();
+
+    setPayload(
+      guardianAuthPayload(
+        {
+          kind: 'accountRequest',
+          guardianEndpoint: 'https://guardian.testnet.miden.io',
+          signerCommitment: `0x${'11'.repeat(32)}`,
+          accountId: 'mtst1ms',
+          timestamp: 1_700_000_000_000,
+          requestPayload: btoa('{"action":"ping"}')
+        },
+        { requestPayloadPreview: { payloadText: '{"action":"ping"}', byteLength: 17 } }
+      )
+    );
+    const view4 = render(<ConfirmPage />);
+    expect(screen.getByTestId('confirm-guardian-auth-headline')).toHaveTextContent('guardianAuthAccountRequestTitle');
+    expect(screen.getByTestId('confirm-guardian-auth-target')).toHaveTextContent('mtst1ms');
+    expect(screen.getByTestId('confirm-guardian-auth-payload')).toHaveTextContent('{"action":"ping"}');
+    fireEvent.click(screen.getByTestId('advanced-details-toggle'));
+    expect(screen.getByTestId('confirm-guardian-auth-digest')).toHaveTextContent(DIGEST_HEX);
+    view4.unmount();
+
+    setPayload(
+      guardianAuthPayload({
+        kind: 'accountRequest',
+        signerCommitment: `0x${'11'.repeat(32)}`,
+        accountId: 'mtst1ms',
+        timestamp: 1_700_000_000_000
+      })
+    );
+    render(<ConfirmPage />);
+    expect(screen.getByText('guardianAuthLegacyFormat')).toBeInTheDocument();
+  });
+
+  it('approves and declines guardianAuth via confirmDAppSign', async () => {
+    ctx.confirmDAppSign.mockResolvedValue(undefined);
+    setPayload(
+      guardianAuthPayload({
+        kind: 'lookup',
+        guardianEndpoint: 'https://guardian.testnet.miden.io',
+        signerCommitment: `0x${'11'.repeat(32)}`,
+        keyCommitment: `0x${'11'.repeat(32)}`,
+        timestampMs: 1_700_000_000_000
+      })
+    );
+
+    const view = render(<ConfirmPage />);
+    await act(async () => {
+      fireEvent.click(screen.getByTestId(ConfirmPageSelectors.GuardianAuth_AcceptButton));
+    });
+    await waitFor(() => expect(ctx.confirmDAppSign).toHaveBeenCalledWith('req-1', true));
+    view.unmount();
+
+    render(<ConfirmPage />);
+    await act(async () => {
+      fireEvent.click(screen.getByTestId(ConfirmPageSelectors.GuardianAuth_RejectButton));
+    });
+    await waitFor(() => expect(ctx.confirmDAppSign).toHaveBeenCalledWith('req-1', false));
+  });
+
+  it('renders multisigProposalApproval details (with optional endpoint) and approves or declines via confirmDAppSign', async () => {
+    ctx.confirmDAppSign.mockResolvedValue(undefined);
+    setPayload(multisigPayload({ guardianEndpoint: 'https://guardian.testnet.miden.io' }));
+
+    const view = render(<ConfirmPage />);
+    expect(screen.getByTestId('confirm-multisig-proposal-headline')).toHaveTextContent('multisigProposalTitle');
+    expect(screen.getByTestId('confirm-multisig-endpoint')).toHaveTextContent('https://guardian.testnet.miden.io');
+    expect(screen.getByTestId('confirm-multisig-account')).toHaveTextContent('mtst1ms');
+    expect(screen.getByTestId('confirm-multisig-commitment')).toHaveTextContent(COMMIT_HEX);
+    expect(screen.getByTestId('tx-asset-view')).toBeInTheDocument();
+    await act(async () => {
+      fireEvent.click(screen.getByTestId(ConfirmPageSelectors.MultisigProposal_AcceptButton));
+    });
+    await waitFor(() => expect(ctx.confirmDAppSign).toHaveBeenCalledWith('req-1', true));
+    view.unmount();
+
+    setPayload(multisigPayload());
+    render(<ConfirmPage />);
+    expect(screen.queryByTestId('confirm-multisig-endpoint')).not.toBeInTheDocument();
+    await act(async () => {
+      fireEvent.click(screen.getByTestId(ConfirmPageSelectors.MultisigProposal_RejectButton));
+    });
+    await waitFor(() => expect(ctx.confirmDAppSign).toHaveBeenCalledWith('req-1', false));
+  });
+});
+
+// ---------------------------------------------------------------------------
 // assets / importPrivateNote / consumableNotes (noPreview default + onConfirm)
 // ---------------------------------------------------------------------------
 
@@ -1779,5 +1971,41 @@ describe('ConfirmPage opaque signature', () => {
     // The Alert mock (top of file) renders its `description`; `t` echoes keys.
     expect(screen.getByText('opaqueSignatureWarning')).toBeInTheDocument();
     expect(screen.getByText('opaqueSignatureNotATransaction')).toBeInTheDocument();
+  });
+
+  it('ignores shieldConfirm query param when burnerShield is disabled and renders standalone sheet when enabled', () => {
+    mockBurnerShieldEnabled = false;
+    (useLocation as jest.Mock).mockReturnValue({ search: '?id=req-1&shieldConfirm=cfm-1' });
+    setPayload({ type: 'sign', kind: 'word', payload: b64('w'), ...baseFields() });
+    const { rerender } = render(<ConfirmPage />);
+    expect(screen.queryByTestId('shield-confirm-standalone')).toBeNull();
+    expect(screen.getByText('opaqueSignatureWarning')).toBeInTheDocument();
+
+    mockBurnerShieldEnabled = true;
+    try {
+      rerender(<ConfirmPage />);
+      expect(screen.getByTestId('shield-confirm-standalone')).toHaveTextContent('cfm-1');
+    } finally {
+      mockBurnerShieldEnabled = false;
+    }
+  });
+
+  it('waits on loading spinner for shieldConfirm while bridge config status is loading', () => {
+    mockBridgeSnapshotStatus = 'loading';
+    mockBurnerShieldEnabled = false;
+    (useLocation as jest.Mock).mockReturnValue({ search: '?shieldConfirm=cfm-1' });
+    try {
+      const { rerender } = render(<ConfirmPage />);
+      expect(screen.queryByTestId('shield-confirm-standalone')).toBeNull();
+      expect(screen.queryByText('notIdentified')).toBeNull();
+
+      mockBridgeSnapshotStatus = 'ready';
+      mockBurnerShieldEnabled = true;
+      rerender(<ConfirmPage />);
+      expect(screen.getByTestId('shield-confirm-standalone')).toHaveTextContent('cfm-1');
+    } finally {
+      mockBridgeSnapshotStatus = 'ready';
+      mockBurnerShieldEnabled = false;
+    }
   });
 });

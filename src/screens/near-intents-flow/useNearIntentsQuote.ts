@@ -1,7 +1,9 @@
 import { useRef } from 'react';
 
+import { OneClickHttpError } from 'lib/one-click/client';
 import { assertOneClickDeadline, assertOneClickFundingDeadline } from 'lib/one-click/deadline';
 import type { OneClickQuoteRequest, OneClickQuoteResponse } from 'lib/one-click/types';
+import type { OneClickQuoteFailure } from 'lib/telemetry/ui-producer-diagnostics';
 
 import { usePolledPreview } from './usePolledPreview';
 
@@ -40,6 +42,13 @@ export function useNearIntentsQuote(
     return queryRef.current(current, signal);
   });
   return { quote: preview.value, loading: preview.loading, error: preview.error };
+}
+
+/** Maps a dry 1Click quote failure to the closed telemetry category. */
+export function quoteFailureCategory(error: Error): OneClickQuoteFailure {
+  if (!(error instanceof OneClickHttpError)) return 'other';
+  if (error.code === 'no_liquidity' || error.code === 'invalid_recipient') return error.code;
+  return error.status >= 500 && error.status <= 599 ? 'upstream' : 'http_refused';
 }
 
 /** True when the deadline of the quote has passed, so the quote cannot be used. */

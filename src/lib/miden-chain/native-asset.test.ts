@@ -103,7 +103,8 @@ import {
   getVerificationBaseFeeSync,
   isVerificationBaseFeeKnownAbsent,
   getClaimFloorBaseFee,
-  getClaimFloorBaseFeeSync
+  getClaimFloorBaseFeeSync,
+  NATIVE_ASSET_STORAGE_TIMEOUT_MS
 } from './native-asset';
 
 beforeEach(async () => {
@@ -1436,5 +1437,179 @@ describe('refreshVerificationBaseFee', () => {
     });
     await expect(refreshVerificationBaseFee()).resolves.toBeNull();
     expect(getVerificationBaseFeeSync()).toBe(2);
+  });
+});
+
+describe('native-asset lost storage reply recovery (#2518)', () => {
+  beforeEach(() => {
+    jest.useFakeTimers({ doNotFake: ['queueMicrotask', 'nextTick'] });
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  it('clears hydration and inflight after a lost read reply with and without a configured fee faucet', async () => {
+    for (const configured of [false, true]) {
+      _g.__nativeAssetTest.configured = configured;
+      _g.__nativeAssetTest.feeFaucetId = configured ? 'native-acc' : undefined;
+      _g.__nativeAssetTest.rpcHeader = {
+        feeFaucetId: () => ({ _id: 'native-acc' }),
+        verificationBaseFee: () => 5
+      };
+      await resetNativeAssetCache();
+      _g.__nativeAssetTest.storage = {
+        'native_asset_id:v4:rpc-testnet|testnet': 'bech32-stored'
+      };
+      _g.__nativeAssetTest.fetchFromStorage.mockClear();
+
+      let releaseLate!: (val: unknown) => void;
+      _g.__nativeAssetTest.fetchFromStorage.mockImplementationOnce(
+        () => new Promise(resolve => (releaseLate = resolve))
+      );
+
+      const first = getNativeAssetId().catch((err: unknown) => err);
+      await jest.advanceTimersByTimeAsync(NATIVE_ASSET_STORAGE_TIMEOUT_MS);
+      expect(await first).toMatchObject({ name: 'StorageTimeoutError' });
+
+      // Late reply must not adopt stale identity or set hydrated.
+      releaseLate('bech32-stale-late');
+      await jest.advanceTimersByTimeAsync(0);
+      expect(getNativeAssetIdSync()).toBeNull();
+
+      // Next attempt must run a fresh hydration instead of joining the dead inflight promise.
+      const expected = configured ? 'bech32-native-acc' : 'bech32-stored';
+      await expect(getNativeAssetId()).resolves.toBe(expected);
+      expect(_g.__nativeAssetTest.fetchFromStorage.mock.calls.length).toBeGreaterThan(4);
+    }
+  });
+
+  it('returns false without throwing and unblocks storageMutations after a lost write reply in recordSyncedFeeFaucetId', async () => {
+    _g.__nativeAssetTest.configured = false;
+    await resetNativeAssetCache();
+    _g.__nativeAssetTest.putToStorage.mockClear();
+
+    let releaseLate!: () => void;
+    _g.__nativeAssetTest.putToStorage.mockImplementationOnce(
+      () => new Promise<void>(resolve => (releaseLate = resolve))
+    );
+    const snapshot = captureNativeAssetSnapshot();
+    const first = recordSyncedFeeFaucetId('synced-1', snapshot);
+    await jest.advanceTimersByTimeAsync(NATIVE_ASSET_STORAGE_TIMEOUT_MS);
+    await expect(first).resolves.toBe(false);
+
+    // Next queued write must run immediately without waiting for the lost reply.
+    const second = recordSyncedFeeFaucetId('synced-2', captureNativeAssetSnapshot());
+    await jest.advanceTimersByTimeAsync(0);
+    await expect(second).resolves.toBe(true);
+
+    const callsBeforeRelease = _g.__nativeAssetTest.putToStorage.mock.calls.length;
+    releaseLate();
+    await jest.advanceTimersByTimeAsync(0);
+    expect(_g.__nativeAssetTest.putToStorage.mock.calls.length).toBe(callsBeforeRelease);
+    expect(_g.__nativeAssetTest.storage['native_asset_id:v4:rpc-testnet|testnet']).toBe('bech32-synced-2');
+  });
+
+  it('stops late writes in discover, discoverMetadata, and resetNativeAssetCache after timeout', async () => {
+    _g.__nativeAssetTest.configured = true;
+    _g.__nativeAssetTest.feeFaucetId = 'native-acc';
+    _g.__nativeAssetTest.rpcHeader = {
+      feeFaucetId: () => ({ _id: 'native-acc' }),
+      verificationBaseFee: () => 7
+    };
+    _g.__nativeAssetTest.fetchChainTokenMetadata.mockResolvedValue({ symbol: 'MIDEN', decimals: 6 });
+
+    // discover() lost write reply stops writing the second key (fee cache).
+    let releaseDiscover!: () => void;
+    _g.__nativeAssetTest.putToStorage.mockImplementationOnce(
+      () => new Promise<void>(resolve => (releaseDiscover = resolve))
+    );
+    const disc = getNativeAssetId();
+    await jest.advanceTimersByTimeAsync(NATIVE_ASSET_STORAGE_TIMEOUT_MS);
+    await expect(disc).resolves.toBe('bech32-native-acc');
+    const callsAfterDiscoverTimeout = _g.__nativeAssetTest.putToStorage.mock.calls.length;
+    releaseDiscover();
+    await jest.advanceTimersByTimeAsync(0);
+    expect(_g.__nativeAssetTest.putToStorage.mock.calls.length).toBe(callsAfterDiscoverTimeout);
+
+    // discoverMetadata() lost write reply unblocks storageMutations and returns metadata.
+    let releaseMeta!: () => void;
+    _g.__nativeAssetTest.putToStorage.mockImplementationOnce(
+      () => new Promise<void>(resolve => (releaseMeta = resolve))
+    );
+    const meta = getNativeAssetMetadata();
+    await jest.advanceTimersByTimeAsync(NATIVE_ASSET_STORAGE_TIMEOUT_MS);
+    await expect(meta).resolves.toEqual({ symbol: 'MIDEN', decimals: 6 });
+    const callsAfterMetaTimeout = _g.__nativeAssetTest.putToStorage.mock.calls.length;
+    releaseMeta();
+    await jest.advanceTimersByTimeAsync(0);
+    expect(_g.__nativeAssetTest.putToStorage.mock.calls.length).toBe(callsAfterMetaTimeout);
+
+    // resetNativeAssetCache() lost write reply stops writing remaining keys after timeout.
+    let releaseReset!: () => void;
+    _g.__nativeAssetTest.putToStorage.mockImplementationOnce(
+      () => new Promise<void>(resolve => (releaseReset = resolve))
+    );
+    const reset = resetNativeAssetCache();
+    await jest.advanceTimersByTimeAsync(NATIVE_ASSET_STORAGE_TIMEOUT_MS);
+    await expect(reset).resolves.toBeUndefined();
+    const callsAfterResetTimeout = _g.__nativeAssetTest.putToStorage.mock.calls.length;
+    releaseReset();
+    await jest.advanceTimersByTimeAsync(0);
+    expect(_g.__nativeAssetTest.putToStorage.mock.calls.length).toBe(callsAfterResetTimeout);
+  });
+
+  it('returns null instead of throwing StorageTimeoutError from fee and metadata getters when cold hydration hangs', async () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      for (const call of [
+        getVerificationBaseFee,
+        refreshVerificationBaseFee,
+        getClaimFloorBaseFee,
+        getNativeAssetMetadata
+      ]) {
+        await resetNativeAssetCache();
+        _g.__nativeAssetTest.fetchFromStorage.mockClear();
+        _g.__nativeAssetTest.fetchFromStorage.mockImplementationOnce(() => new Promise(() => {}));
+
+        const pending = call();
+        await jest.advanceTimersByTimeAsync(NATIVE_ASSET_STORAGE_TIMEOUT_MS);
+
+        await expect(pending).resolves.toBeNull();
+        expect(_g.__nativeAssetTest.fetchFromStorage.mock.calls).toHaveLength(4);
+      }
+
+      // Cold hydration timeout must not arm the 60s RPC fee-probe cooldown when a stored ID has no cached fee.
+      _g.__nativeAssetTest.configured = false;
+      _g.__nativeAssetTest.feeFaucetId = undefined;
+      _g.__nativeAssetTest.rpcHeader = {
+        feeFaucetId: () => ({ _id: 'native-acc' }),
+        verificationBaseFee: () => 42
+      };
+      await resetNativeAssetCache();
+      _g.__nativeAssetTest.storage = {
+        'native_asset_id:v4:rpc-testnet|testnet': 'bech32-stored'
+      };
+      _g.__nativeAssetTest.fetchFromStorage.mockImplementationOnce(() => new Promise(() => {}));
+      const timedOut = getVerificationBaseFee();
+      await jest.advanceTimersByTimeAsync(NATIVE_ASSET_STORAGE_TIMEOUT_MS);
+      await expect(timedOut).resolves.toBeNull();
+
+      await expect(getVerificationBaseFee()).resolves.toBe(42);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('rethrows non-timeout errors from getNativeAssetMetadata', async () => {
+    await resetNativeAssetCache();
+    _g.__nativeAssetTest.configured = false;
+    _g.__nativeAssetTest.feeFaucetId = undefined;
+    const { ensureSdkWasmReady } = jest.requireMock('lib/miden-chain/constants') as {
+      ensureSdkWasmReady: jest.Mock;
+    };
+    ensureSdkWasmReady.mockRejectedValueOnce(new Error('wasm init failed'));
+
+    await expect(getNativeAssetMetadata()).rejects.toThrow('wasm init failed');
   });
 });

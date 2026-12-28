@@ -14,6 +14,10 @@ export const pageSlideEntrance: Transition = {
   ease: easings.standard
 };
 
+// A page that fades over the one beneath, which holds still, while a value travels between the two
+// (`FullScreenPage`'s `dissolve`). A pop fades it out the same way.
+export const pageDissolve: Transition = { type: 'tween', duration: durations.normal, ease: easings.standard };
+
 // Horizontal offset of the page that sits under a slid-in page.
 export const pageSlideParallax = '-24%';
 

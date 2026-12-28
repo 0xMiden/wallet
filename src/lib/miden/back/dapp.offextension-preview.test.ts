@@ -628,6 +628,39 @@ describe('dApp sign approval names the assets the signature authorizes', () => {
     expectWarningThenLine(sheetRows());
     expect(mockRefreshVerificationBaseFee).not.toHaveBeenCalled();
   });
+
+  it('announces account storage changes when storageChanged is true with no asset moves', async () => {
+    mockSyncFee = 2;
+    mockRefreshVerificationBaseFee.mockResolvedValue(2);
+    const baseSummary = summarySigningInputs([], 0, [], []);
+    sdk.SigningInputs = {
+      deserialize: () => ({
+        ...baseSummary,
+        transactionSummaryPayload: () => {
+          const payload = baseSummary.transactionSummaryPayload();
+          const delta = payload.accountDelta();
+          return {
+            ...payload,
+            accountDelta: () => ({
+              ...delta,
+              storage: () => ({ isEmpty: () => false })
+            })
+          };
+        }
+      })
+    };
+
+    await expect(requestSign(DAPP_ORIGIN, signRequest('signingInputs'), 'session-1')).rejects.toThrow(DECLINED);
+
+    expect(sheetRows()).toEqual([
+      'Kind, signingInputs',
+      'Account, miden-account-1',
+      'Signing, a transaction that changes account storage',
+      'Assets, no fungible asset moves',
+      'Notes, 0 consumed / 0 created',
+      'Changes this account\u2019s stored data'
+    ]);
+  });
 });
 
 // ── 1b. A Guardian account signs only arbitrary signing inputs; a single-key account is unchanged ──

@@ -42,6 +42,8 @@ jest.mock('lib/miden/front/guardian-manager', () => ({
   clearGuardianServiceFor: jest.fn()
 }));
 
+jest.mock('../back/storage-recovery', () => ({ retainWalletTransfer: jest.fn(async () => {}) }));
+
 jest.mock('lib/miden/guardian', () => ({
   MultisigService: { buildColdMultisigService: jest.fn() }
 }));

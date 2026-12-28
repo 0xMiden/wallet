@@ -102,16 +102,9 @@ describe('checkpoint schema', () => {
   });
 });
 
-it('keeps every signing and submission primitive out of the recovery and unmined paths', () => {
+it('keeps every signing and submission primitive out of the unmined path', () => {
   const forbidden =
     /sendRawTransaction|sendTransaction|signTransaction|writeContract|privateKeyToAccount|createEpochEvmSender|solveIntent|runEpochReverse|armMainnet|releaseMainnet/;
   const unminedSource = readFileSync('playwright/e2e/helpers/mainnet-epoch-unmined.ts', 'utf8');
-  const runtime = readFileSync('playwright/e2e/helpers/mainnet-epoch-runtime.ts', 'utf8');
-  const start = runtime.indexOf('export async function recoverEpochReturn');
-  const end = runtime.indexOf('/** Refund-only', start);
-  expect(start).toBeGreaterThan(0);
-  expect(end).toBeGreaterThan(start);
-  expect(runtime.slice(start, end)).toContain('closeEpochUnminedDeposit');
   expect(unminedSource).not.toMatch(forbidden);
-  expect(runtime.slice(start, end)).not.toMatch(forbidden);
 });

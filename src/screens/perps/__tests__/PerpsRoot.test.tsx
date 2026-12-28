@@ -279,30 +279,6 @@ describe('PerpsRoot', () => {
     expect(screen.getByTestId('perps-market-row-ETH')).toBeDisabled();
   });
 
-  it('resets filter and scroll position on markets-tab-reset without standalone header or search', () => {
-    const scrollToSpy = jest.fn();
-    render(
-      <div className="overflow-y-auto" data-testid="perps-scroll-host">
-        <PerpsRoot />
-      </div>
-    );
-    Object.defineProperty(screen.getByTestId('perps-scroll-host'), 'scrollTo', { value: scrollToSpy });
-
-    expect(screen.queryByTestId('perps-market-search')).not.toBeInTheDocument();
-    expect(screen.getByTestId('perps-settings-trigger')).toBeInTheDocument();
-
-    fireEvent.click(screen.getByTestId('perps-filter-watchlist'));
-    expect(screen.queryByTestId('perps-market-row-ETH')).not.toBeInTheDocument();
-
-    act(() => {
-      window.dispatchEvent(new CustomEvent('markets-tab-reset'));
-    });
-
-    expect(screen.getByTestId('perps-filter-all')).toHaveAttribute('aria-selected', 'true');
-    expect(screen.getByTestId('perps-market-row-ETH')).toBeInTheDocument();
-    expect(scrollToSpy).toHaveBeenCalledWith({ top: 0, behavior: 'smooth' });
-  });
-
   it('shows the starred Perps market and hides unstarred markets in the watchlist filter', () => {
     const watched = useMarketsWatchlistStore.getState().items;
     try {
@@ -330,11 +306,6 @@ describe('PerpsRoot', () => {
 
     fireEvent.click(volume);
     expect(volume).toHaveAttribute('aria-selected', 'true');
-    expect(hapticSelection).toHaveBeenCalledTimes(1);
-
-    fireEvent.click(volume);
-    act(() => window.dispatchEvent(new CustomEvent('markets-tab-reset')));
-    expect(all).toHaveAttribute('aria-selected', 'true');
     expect(hapticSelection).toHaveBeenCalledTimes(1);
   });
 

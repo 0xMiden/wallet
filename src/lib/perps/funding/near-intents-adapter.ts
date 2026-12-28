@@ -65,8 +65,21 @@ export function buildNearIntentsPerpsFundingAdapter(deps: NearIntentsPerpsAdapte
         signal !== undefined
           ? deps.exchangeClient.usdClassTransfer(network, acct, idx, addr, amount, toPerp, signal)
           : deps.exchangeClient.usdClassTransfer(network, acct, idx, addr, amount, toPerp),
-      spotSend: (network, acct, idx, addr, dest, token, amount, cred, signal) =>
-        deps.exchangeClient.spotSend(network, acct, idx, addr, dest, token, amount, cred, signal)
+      spotSend: (network, acct, idx, addr, dest, token, amount, cred, signal, platformCredential) =>
+        platformCredential !== undefined
+          ? deps.exchangeClient.spotSend(
+              network,
+              acct,
+              idx,
+              addr,
+              dest,
+              token,
+              amount,
+              cred,
+              signal,
+              platformCredential
+            )
+          : deps.exchangeClient.spotSend(network, acct, idx, addr, dest, token, amount, cred, signal)
     }
   });
 }

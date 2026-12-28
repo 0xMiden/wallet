@@ -29,6 +29,12 @@ export interface HotKeyPlugin {
   // does not prompt again; an approval it no longer holds is rejected. Android
   // ignores it. Used by Settings → Reveal Hot Key.
   revealHotKey(options: { ciphertext: string; approval?: string }): Promise<{ secretKeyHex: string }>;
+
+  // Moves a key to the current wrap format. It never prompts and it is safe to repeat.
+  // For a blob in an older format, it resolves a new blob and keeps the old wrapper key,
+  // because the caller has not stored the new blob yet. For a blob in the current format,
+  // it resolves the same blob and removes the wrapper key that an older blob used.
+  rewrapHotKey(options: { ciphertext: string }): Promise<{ ciphertext: string }>;
 }
 
 export const HotKey = registerPlugin<HotKeyPlugin>('HotKey');

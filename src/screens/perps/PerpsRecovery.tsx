@@ -4,7 +4,9 @@ import { useTranslation } from 'react-i18next';
 import type { Address } from 'viem';
 
 import { useBackWithFallback } from 'app/hooks/useBackWithFallback';
+import { IconName } from 'app/icons/v2';
 import { Button, ButtonVariant, Card, ErrorLine } from 'components/ui';
+import { EmptyState } from 'components/ui/EmptyState';
 import { SubPageLayout } from 'components/ui/SubPageLayout';
 import { formatUsdDisplay } from 'lib/i18n/amount-display';
 import { PERPS_RECOVERY_BATCH_SIZE } from 'lib/perps/config';
@@ -222,9 +224,7 @@ export const PerpsRecovery: FC = () => {
           </div>
 
           {discovered.length === 0 ? (
-            <div className="rounded-2xl bg-fill p-4 text-center text-body-sm text-muted">
-              {t('perpsRecoveryNoneFound')}
-            </div>
+            <EmptyState size="compact" icon={IconName.Search} title={t('perpsRecoveryNoneFound')} />
           ) : (
             discovered.map(item => (
               <Card key={item.index} surface="fill" padding="tile" className="flex items-center justify-between gap-2">
