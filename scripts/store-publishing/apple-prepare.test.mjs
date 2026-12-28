@@ -160,8 +160,11 @@ function renameTransport({
       if (method === 'GET' && path === appIdentityPath) return { data: app };
       if (method === 'GET' && url.pathname === `/v1/apps/${options.appId}/appStoreVersions`) return { data: versions };
       if (method === 'GET' && url.pathname === '/v1/reviewSubmissions') return { data: reviews };
-      if (method === 'GET' && url.pathname === `/v1/appStoreVersions/${versions[0]?.id}`)
-        return currentReply ?? { data: withAppLink(current), included: [relatedApp] };
+      if (method === 'GET' && url.pathname === `/v1/appStoreVersions/${versions[0]?.id}`) {
+        const linked = current.relationships?.build?.data;
+        const included = linked ? [relatedApp, { type: 'builds', id: linked.id }] : [relatedApp];
+        return currentReply ?? { data: withAppLink(current), included };
+      }
       if (method === 'PATCH' && url.pathname === `/v1/appStoreVersions/${versions[0]?.id}/relationships/build`)
         return undefined;
       if (method === 'PATCH' && url.pathname === `/v1/appStoreVersions/${versions[0]?.id}`)
