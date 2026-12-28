@@ -31,8 +31,8 @@ import {
   transitionSendStep
 } from 'screens/send-flow/send-telemetry';
 
-import { resolveTelemetryContext } from './context';
 import { BRIDGE_TIMEOUT_DIAGNOSTIC_KEYS } from './bridge-receive-failure';
+import { resolveTelemetryContext } from './context';
 import { captureCrash, initCrashReporting, stopCrashReporting } from './crash';
 import { getCrashBuildIdentity } from './crash-build';
 import { annotateCrash } from './crash-diagnostics';

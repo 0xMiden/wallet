@@ -4,6 +4,7 @@ import { STRUCTURAL_GUARDIAN_TYPES } from 'lib/miden/db/types';
 import { MidenMessageType } from 'lib/miden/types';
 import { WalletMessageType } from 'lib/shared/types';
 
+import { annotateBridgeTimeout } from './bridge-receive-failure';
 import {
   COMPLETION_GUARDS,
   COMPLETION_STEPS,
@@ -21,7 +22,6 @@ import {
   withCompletionStep,
   withProposalStep
 } from './crash-diagnostics';
-import { annotateBridgeTimeout } from './bridge-receive-failure';
 import { annotateHotKeyHardware } from './hot-key-diagnostics';
 import { annotateKernelProgram } from './kernel-program-diagnostics';
 import { annotateOffscreenGuardian } from './offscreen-guardian-diagnostics';

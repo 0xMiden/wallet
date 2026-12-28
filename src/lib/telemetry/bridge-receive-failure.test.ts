@@ -787,10 +787,12 @@ it('reports closed delivery timeout diagnostics and drops sensitive or unlisted 
   const hadOwnValue = Object.prototype.hasOwnProperty.call(Object.prototype, 'value');
   const prevValue = Object.getOwnPropertyDescriptor(Object.prototype, 'value');
   try {
+    // eslint-disable-next-line no-extend-native
     Object.defineProperty(Object.prototype, 'value', { value: 'delivering', configurable: true, writable: true });
     expect(sanitizeBridgeTimeoutDiagnostics(polluted)).toEqual({});
     expect(pollutedGetter).not.toHaveBeenCalled();
   } finally {
+    // eslint-disable-next-line no-extend-native
     if (hadOwnValue && prevValue) Object.defineProperty(Object.prototype, 'value', prevValue);
     else delete (Object.prototype as Record<string, unknown>).value;
   }
