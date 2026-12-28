@@ -1141,8 +1141,9 @@ describe('the background service worker never imports the telemetry barrel', () 
     //
     // `wasm-startup.ts` imports nothing: the SDK's startup catches read it in
     // every realm that starts the SDK, the worker among them.
-    // `bridge-receive-failure.ts` imports nothing either: the transaction-failure
-    // reporter reads it to name a failed inbound bridge's route, step and error.
+    // `bridge-receive-failure.ts` uses only worker-safe helpers (`lib/walletconnect/native-request-failure`
+    // and `./closed-root-diagnostics`): the transaction-failure reporter reads it to name a failed inbound bridge's
+    // route, step, error and delivery-timeout diagnostics.
     // `crash-diagnostics.ts` uses the worker-safe user-visible error allowlists to validate diagnostics.
     // `diagnostic-log.ts` records the swap steps the pipeline runs here, and its contract imports nothing.
     expect([...backgroundGraph().modules].filter(module => module.startsWith('src/lib/telemetry/')).sort()).toEqual([

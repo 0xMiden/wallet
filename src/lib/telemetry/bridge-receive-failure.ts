@@ -1,5 +1,7 @@
 import { readReownNativeFailure, type ReownNativeFailure } from 'lib/walletconnect/native-request-failure';
 
+import { rootDiagnosticStore, safeOwnDiagnosticData } from './closed-root-diagnostics';
+
 export {
   REOWN_NATIVE_ORIGINS,
   REOWN_WALLET_RESPONSE_CODES,
@@ -68,6 +70,136 @@ export function readRecordedBridgeSourceRoute(route: unknown): BridgeSourceRoute
 export const BRIDGE_RECEIVE_REQUEST_CLIENTS = ['native_reown', 'wagmi', 'relay'] as const;
 export type BridgeReceiveRequestClient = (typeof BRIDGE_RECEIVE_REQUEST_CLIENTS)[number];
 
+/** The wallet's closed phase when an inbound bridge row reaches `delivery_timed_out`. */
+export const BRIDGE_TIMEOUT_PHASES = ['submitting', 'delivering', 'ready', 'other'] as const;
+export type BridgeTimeoutPhase = (typeof BRIDGE_TIMEOUT_PHASES)[number];
+
+/** Which timestamp field drove the delivery-window cutoff check. */
+export const BRIDGE_TIMEOUT_CUTOFF_BASES = [
+  'ready_at',
+  'reallocated_at',
+  'execute_saved_at',
+  'reverted_at',
+  'initiated_at'
+] as const;
+export type BridgeTimeoutCutoffBasis = (typeof BRIDGE_TIMEOUT_CUTOFF_BASES)[number];
+
+/** Result of the attested-ready mint-claim check immediately before timing out a row. */
+export const BRIDGE_TIMEOUT_MINT_CLAIMS = ['not_checked', 'none', 'read_failed'] as const;
+export type BridgeTimeoutMintClaim = (typeof BRIDGE_TIMEOUT_MINT_CLAIMS)[number];
+
+/** Closed presence indicator for optional bridge-row fields at timeout. */
+export const BRIDGE_TIMEOUT_PRESENCE = ['present', 'absent'] as const;
+export type BridgeTimeoutPresence = (typeof BRIDGE_TIMEOUT_PRESENCE)[number];
+
+/** Closed yes/no indicator for bridge-row ownership at timeout. */
+export const BRIDGE_TIMEOUT_YES_NO = ['yes', 'no'] as const;
+export type BridgeTimeoutYesNo = (typeof BRIDGE_TIMEOUT_YES_NO)[number];
+
+/** Whether a CCTP leg recorded that the burn paid Circle's forward fee. */
+export const BRIDGE_TIMEOUT_CCTP_FORWARDED = ['yes', 'no', 'unrecorded'] as const;
+export type BridgeTimeoutCctpForwarded = (typeof BRIDGE_TIMEOUT_CCTP_FORWARDED)[number];
+
+/** Closed classification of Iris's last recorded `forwardState` on a CCTP leg. */
+export const BRIDGE_TIMEOUT_CCTP_FORWARD_STATES = ['absent', 'pending', 'complete', 'failed', 'other'] as const;
+export type BridgeTimeoutCctpForwardState = (typeof BRIDGE_TIMEOUT_CCTP_FORWARD_STATES)[number];
+
+/** Closed presence summary of CCTP `message` and `attestation` fields at timeout. */
+export const BRIDGE_TIMEOUT_CCTP_PROOFS = ['none', 'message_only', 'attestation_only', 'both'] as const;
+export type BridgeTimeoutCctpProof = (typeof BRIDGE_TIMEOUT_CCTP_PROOFS)[number];
+
+/** Closed summary of prior reverted or stalled Arc execute hashes recorded on a CCTP leg. */
+export const BRIDGE_TIMEOUT_CCTP_REOPENED = ['none', 'reverted', 'stalled', 'both'] as const;
+export type BridgeTimeoutCctpReopened = (typeof BRIDGE_TIMEOUT_CCTP_REOPENED)[number];
+
+/** Closed diagnostics attached to `delivery_timed_out` reports in `walletDiagnostics`. */
+export type BridgeTimeoutDiagnostics = {
+  bridgeTimeoutPhase?: BridgeTimeoutPhase;
+  bridgeTimeoutCutoffBasis?: BridgeTimeoutCutoffBasis;
+  bridgeTimeoutMintClaim?: BridgeTimeoutMintClaim;
+  bridgeTimeoutSourceHash?: BridgeTimeoutPresence;
+  bridgeTimeoutOwned?: BridgeTimeoutYesNo;
+  bridgeTimeoutCctpLeg?: BridgeTimeoutPresence;
+  bridgeTimeoutCctpForwarded?: BridgeTimeoutCctpForwarded;
+  bridgeTimeoutCctpForwardState?: BridgeTimeoutCctpForwardState;
+  bridgeTimeoutCctpProof?: BridgeTimeoutCctpProof;
+  bridgeTimeoutCctpExecuteHash?: BridgeTimeoutPresence;
+  bridgeTimeoutCctpReopened?: BridgeTimeoutCctpReopened;
+};
+
+export const BRIDGE_TIMEOUT_DIAGNOSTIC_KEYS = [
+  'bridgeTimeoutPhase',
+  'bridgeTimeoutCutoffBasis',
+  'bridgeTimeoutMintClaim',
+  'bridgeTimeoutSourceHash',
+  'bridgeTimeoutOwned',
+  'bridgeTimeoutCctpLeg',
+  'bridgeTimeoutCctpForwarded',
+  'bridgeTimeoutCctpForwardState',
+  'bridgeTimeoutCctpProof',
+  'bridgeTimeoutCctpExecuteHash',
+  'bridgeTimeoutCctpReopened'
+] as const;
+
+function pickClosed<const T extends readonly string[]>(value: unknown, allowed: T): T[number] | undefined {
+  return allowed.find(entry => entry === value);
+}
+
+/** Filters an arbitrary timeout diagnostic object down to own data properties in the closed sets. */
+export function sanitizeBridgeTimeoutDiagnostics(source: unknown): BridgeTimeoutDiagnostics {
+  if (typeof source !== 'object' || source === null || Array.isArray(source)) return {};
+  const result: BridgeTimeoutDiagnostics = {};
+  const phase = pickClosed(safeOwnDiagnosticData(source, 'bridgeTimeoutPhase'), BRIDGE_TIMEOUT_PHASES);
+  if (phase !== undefined) result.bridgeTimeoutPhase = phase;
+  const cutoffBasis = pickClosed(
+    safeOwnDiagnosticData(source, 'bridgeTimeoutCutoffBasis'),
+    BRIDGE_TIMEOUT_CUTOFF_BASES
+  );
+  if (cutoffBasis !== undefined) result.bridgeTimeoutCutoffBasis = cutoffBasis;
+  const mintClaim = pickClosed(safeOwnDiagnosticData(source, 'bridgeTimeoutMintClaim'), BRIDGE_TIMEOUT_MINT_CLAIMS);
+  if (mintClaim !== undefined) result.bridgeTimeoutMintClaim = mintClaim;
+  const sourceHash = pickClosed(safeOwnDiagnosticData(source, 'bridgeTimeoutSourceHash'), BRIDGE_TIMEOUT_PRESENCE);
+  if (sourceHash !== undefined) result.bridgeTimeoutSourceHash = sourceHash;
+  const owned = pickClosed(safeOwnDiagnosticData(source, 'bridgeTimeoutOwned'), BRIDGE_TIMEOUT_YES_NO);
+  if (owned !== undefined) result.bridgeTimeoutOwned = owned;
+  const cctpLeg = pickClosed(safeOwnDiagnosticData(source, 'bridgeTimeoutCctpLeg'), BRIDGE_TIMEOUT_PRESENCE);
+  if (cctpLeg !== undefined) result.bridgeTimeoutCctpLeg = cctpLeg;
+  if (cctpLeg === 'present') {
+    const forwarded = pickClosed(
+      safeOwnDiagnosticData(source, 'bridgeTimeoutCctpForwarded'),
+      BRIDGE_TIMEOUT_CCTP_FORWARDED
+    );
+    if (forwarded !== undefined) result.bridgeTimeoutCctpForwarded = forwarded;
+    const forwardState = pickClosed(
+      safeOwnDiagnosticData(source, 'bridgeTimeoutCctpForwardState'),
+      BRIDGE_TIMEOUT_CCTP_FORWARD_STATES
+    );
+    if (forwardState !== undefined) result.bridgeTimeoutCctpForwardState = forwardState;
+    const proof = pickClosed(safeOwnDiagnosticData(source, 'bridgeTimeoutCctpProof'), BRIDGE_TIMEOUT_CCTP_PROOFS);
+    if (proof !== undefined) result.bridgeTimeoutCctpProof = proof;
+    const executeHash = pickClosed(
+      safeOwnDiagnosticData(source, 'bridgeTimeoutCctpExecuteHash'),
+      BRIDGE_TIMEOUT_PRESENCE
+    );
+    if (executeHash !== undefined) result.bridgeTimeoutCctpExecuteHash = executeHash;
+    const reopened = pickClosed(
+      safeOwnDiagnosticData(source, 'bridgeTimeoutCctpReopened'),
+      BRIDGE_TIMEOUT_CCTP_REOPENED
+    );
+    if (reopened !== undefined) result.bridgeTimeoutCctpReopened = reopened;
+  }
+  return result;
+}
+
+function validateBridgeTimeoutDiagnostics(source: unknown): BridgeTimeoutDiagnostics | undefined {
+  const safe = sanitizeBridgeTimeoutDiagnostics(source);
+  return Object.keys(safe).length > 0 ? safe : undefined;
+}
+
+const bridgeTimeoutStore = rootDiagnosticStore(validateBridgeTimeoutDiagnostics);
+export const annotateBridgeTimeout = bridgeTimeoutStore.annotate;
+export const snapshotBridgeTimeout = bridgeTimeoutStore.snapshot;
+
 /** What failed an inbound bridge's row, as its writer knows it. Only the row's crash report reads it; it is never stored. */
 export interface BridgeReceiveFailureSource {
   step: BridgeReceiveFailureStep;
@@ -77,6 +209,7 @@ export interface BridgeReceiveFailureSource {
   orphanCheck?: BridgeOrphanCheck;
   sourceRoute?: BridgeSourceRoute;
   requestClient?: BridgeReceiveRequestClient;
+  timeout?: BridgeTimeoutDiagnostics;
 }
 
 /** What a failed inbound bridge's crash report adds: the row's route and what its writer said failed it. */
@@ -362,8 +495,7 @@ export function readNativeSessionPrecheck(cause: unknown): NativeSessionPrecheck
   return undefined;
 }
 
-const listed = (value: unknown, allowed: readonly string[]): string =>
-  allowed.find(entry => entry === value) ?? 'other';
+const listed = (value: unknown, allowed: readonly string[]): string => pickClosed(value, allowed) ?? 'other';
 
 /** `via <route>; failed at <step>; evm error <error>`, each from its closed list; the error from the cause alone. */
 export function bridgeReceiveIdentity(failure: BridgeReceiveFailure): string {

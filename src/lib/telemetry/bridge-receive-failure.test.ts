@@ -25,6 +25,7 @@ import {
   REOWN_REQUEST_AGES,
   REOWN_PUBLICATIONS,
   REOWN_BACKGROUND_ANSWERS,
+  sanitizeBridgeTimeoutDiagnostics,
   walletRaised
 } from './bridge-receive-failure';
 import { resolveTelemetryContext } from './context';
@@ -716,4 +717,88 @@ it('reports a native session precheck from the cause and leaves ids, hex and amo
     reownPublished: 'confirmed',
     reownBackgrounded: 'yes'
   });
+});
+
+it('reports closed delivery timeout diagnostics and drops sensitive or unlisted values', () => {
+  const timeout = {
+    bridgeTimeoutPhase: 'delivering',
+    bridgeTimeoutCutoffBasis: 'initiated_at',
+    bridgeTimeoutMintClaim: 'not_checked',
+    bridgeTimeoutSourceHash: 'present',
+    bridgeTimeoutOwned: 'yes',
+    bridgeTimeoutCctpLeg: 'present',
+    bridgeTimeoutCctpForwarded: 'yes',
+    bridgeTimeoutCctpForwardState: 'pending',
+    bridgeTimeoutCctpProof: 'none',
+    bridgeTimeoutCctpExecuteHash: 'absent',
+    bridgeTimeoutCctpReopened: 'none'
+  } as const;
+  const noisy = `Bridge delivery timed out for 0x${'a'.repeat(64)} mtst1qprivate000000000000 123.45 USDC`;
+  reportBridge(
+    {
+      route: 'usdcx',
+      step: 'delivery_timed_out',
+      sourceRoute: 'cctp_executor',
+      cause: new Error(noisy),
+      timeout
+    },
+    noisy
+  );
+  const report = jest.mocked(captureCrash).mock.calls.at(-1)?.[0];
+  if (!(report instanceof Error)) throw new Error('Missing report');
+  expect(snapshotCrashDiagnostics(report)).toEqual({
+    bridgeSourceRoute: 'cctp_executor',
+    ...timeout
+  });
+  const sent = JSON.stringify([report.message, snapshotCrashDiagnostics(report)]);
+  for (const fragment of ['0xaaaa', 'mtst1qprivate', '123.45', 'Bridge delivery timed out'])
+    expect(sent).not.toContain(fragment);
+
+  const inherited = Object.create({ bridgeTimeoutPhase: 'ready' });
+  expect(sanitizeBridgeTimeoutDiagnostics(inherited)).toEqual({});
+
+  const getter = jest.fn(() => 'ready_at');
+  const accessor = {};
+  Object.defineProperty(accessor, 'bridgeTimeoutCutoffBasis', { get: getter, enumerable: true });
+  expect(sanitizeBridgeTimeoutDiagnostics(accessor)).toEqual({});
+  expect(getter).not.toHaveBeenCalled();
+
+  expect(sanitizeBridgeTimeoutDiagnostics({ bridgeTimeoutCutoffBasis: '1735411999' })).toEqual({});
+  expect(
+    sanitizeBridgeTimeoutDiagnostics({
+      bridgeTimeoutCctpLeg: 'present',
+      bridgeTimeoutCctpForwardState: 'FAILED_0xdeadbeef',
+      bridgeTimeoutCctpProof: 'both'
+    })
+  ).toEqual({
+    bridgeTimeoutCctpLeg: 'present',
+    bridgeTimeoutCctpProof: 'both'
+  });
+  expect(
+    sanitizeBridgeTimeoutDiagnostics({
+      bridgeTimeoutCctpLeg: 'absent',
+      bridgeTimeoutCctpProof: 'both'
+    })
+  ).toEqual({ bridgeTimeoutCctpLeg: 'absent' });
+
+  const pollutedGetter = jest.fn(() => 'ready');
+  const polluted = {};
+  Object.defineProperty(polluted, 'bridgeTimeoutPhase', { get: pollutedGetter, enumerable: true });
+  const hadOwnValue = Object.prototype.hasOwnProperty.call(Object.prototype, 'value');
+  const prevValue = Object.getOwnPropertyDescriptor(Object.prototype, 'value');
+  try {
+    // eslint-disable-next-line no-extend-native
+    Object.defineProperty(Object.prototype, 'value', { value: 'delivering', configurable: true, writable: true });
+    expect(sanitizeBridgeTimeoutDiagnostics(polluted)).toEqual({});
+    expect(pollutedGetter).not.toHaveBeenCalled();
+  } finally {
+    // eslint-disable-next-line no-extend-native
+    if (hadOwnValue && prevValue) Object.defineProperty(Object.prototype, 'value', prevValue);
+    else delete (Object.prototype as Record<string, unknown>).value;
+  }
+
+  reportBridge({ route: 'usdcx', step: 'wallet_deposit', sourceRoute: 'cctp_executor', timeout });
+  const nonTimeout = jest.mocked(captureCrash).mock.calls.at(-1)?.[0];
+  if (!(nonTimeout instanceof Error)) throw new Error('Missing report');
+  expect(snapshotCrashDiagnostics(nonTimeout)).toEqual({ bridgeSourceRoute: 'cctp_executor' });
 });
