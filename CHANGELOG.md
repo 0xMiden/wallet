@@ -3,6 +3,7 @@
 ## 1.19.9 (TBD)
 
 - [FIX][all] In a deposit to a deposit address, "You receive" on the amount and review steps and the high-fee warning now use the estimated relay fee on the Circle and Agglayer routes, and a "Minimum received" row shows the amount at the maximum relay fee. The Agglayer route now also shows the "Estimated relay fee" and "Maximum relay fee" rows.
+- [FIX][all] The EVM relay takes the Ethereum tip from recent blocks, leaves more room for a base fee rise, retries a deposit without a receipt after about 30 seconds, and simulates it first: a deposit that would revert is cancelled. The relay fee now pays for the gas that the deposit uses in a simulation, not for the higher gas estimate.
 - [FIX][extension] Attach closed-enum diagnostics (`offscreenGuardianSubstep`, `offscreenGuardianPass`, `offscreenGuardianErrorClass`, `offscreenGuardianSignReason`) on escaping offscreen `guardianPipeline` failures without sending raw error text, identifiers, hex, or amounts.
 
 - [FIX][android] Attach closed-enum diagnostics (`hotKeyWrapFormat`, `hotKeyOpStage`, `hotKeyHardwareClass`, `hotKeyKeystoreTransient`) on Android `HotKeyPlugin` `HARDWARE_UNAVAILABLE` rejections without sending raw error text, exception messages, aliases, keys, or identifiers.
