@@ -8125,6 +8125,105 @@ describe('MidenClientProxy - a deadline re-armed or blocked while its close wait
     expect(snapshotKernelProgram(getterError)).toBeUndefined();
   });
 
+  it('propagates closed errorOffscreenGuardian only for guardianPipeline matching op_id and generic Error', async () => {
+    const { midenClientProxy } = await loadProxy(true);
+    const { snapshotOffscreenGuardian } = await import('lib/telemetry/offscreen-guardian-diagnostics');
+    const validPayload = {
+      offscreenGuardianSubstep: 'execute_request',
+      offscreenGuardianPass: 'initial',
+      offscreenGuardianErrorClass: 'offscreen_sign_failed',
+      offscreenGuardianSignReason: 'internal'
+    };
+
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string }) => ({
+      ok: false,
+      op_id: env.op_id,
+      error: 'mtst1qsecret 0xabcdef1234 99999',
+      errorName: 'TypeError',
+      errorOffscreenGuardian: validPayload
+    }));
+    const validP = midenClientProxy.call('guardianPipeline', [], { deadlineMs: 1000 }).catch((e: unknown) => e);
+    await flush();
+    fireReady();
+    const validErr = (await validP) as Error;
+    expect(validErr.name).toBe('Error');
+    expect(snapshotOffscreenGuardian(validErr)).toEqual(validPayload);
+
+    for (const bad of [
+      {
+        method: 'swapTransaction',
+        build: (op_id: string) => ({ ok: false, op_id, error: 'boom', errorOffscreenGuardian: validPayload })
+      },
+      {
+        method: 'guardianPipeline',
+        build: () => ({ ok: false, op_id: 'wrong-op', error: 'boom', errorOffscreenGuardian: validPayload })
+      },
+      {
+        method: 'guardianPipeline',
+        build: (op_id: string) => ({
+          ok: false,
+          op_id,
+          error: 'poisoned',
+          errorName: 'WasmClientPoisonedError',
+          errorReason: 'watchdog',
+          errorOffscreenGuardian: validPayload
+        })
+      },
+      {
+        method: 'guardianPipeline',
+        build: (op_id: string) => ({
+          ok: false,
+          op_id,
+          error: 'stale',
+          errorName: 'StaleProofError',
+          errorOffscreenGuardian: validPayload
+        })
+      },
+      {
+        method: 'guardianPipeline',
+        build: (op_id: string) => ({
+          ok: false,
+          op_id,
+          error: 'bad',
+          errorOffscreenGuardian: { ...validPayload, extra: 'nope' }
+        })
+      },
+      {
+        method: 'guardianPipeline',
+        build: (op_id: string) =>
+          Object.assign(Object.create({ errorOffscreenGuardian: validPayload }), {
+            ok: false,
+            op_id,
+            error: 'proto'
+          })
+      }
+    ]) {
+      fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string }) => bad.build(env.op_id));
+      const p = midenClientProxy.call(bad.method, [], { deadlineMs: 1000 }).catch((e: unknown) => e);
+      await flush();
+      fireReady();
+      expect(snapshotOffscreenGuardian(await p)).toBeUndefined();
+    }
+
+    let getterCalls = 0;
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string }) => {
+      const response = { ok: false, op_id: env.op_id, error: 'getter' };
+      Object.defineProperty(response, 'errorOffscreenGuardian', {
+        enumerable: true,
+        get: () => {
+          getterCalls += 1;
+          return validPayload;
+        }
+      });
+      return response;
+    });
+    const getterP = midenClientProxy.call('guardianPipeline', [], { deadlineMs: 1000 }).catch((e: unknown) => e);
+    await flush();
+    fireReady();
+    expect(snapshotOffscreenGuardian(await getterP)).toBeUndefined();
+    expect(getterCalls).toBe(0);
+  });
+
   it('routes storage-recovery note paging, public account import, and verified store restore over offscreen IPC', async () => {
     const { midenClientProxy, reloadOffscreenEndpointOverrides } = await loadProxy(true);
     const { encodeArg } = await import('./offscreen-codec');

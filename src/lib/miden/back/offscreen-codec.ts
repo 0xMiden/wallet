@@ -15,6 +15,7 @@
 // into either bundle and the zero-runtime-dependency rule still holds.
 
 import type { KernelProgramDiagnostics } from 'lib/telemetry/kernel-program-diagnostics';
+import type { OffscreenGuardianDiagnostics } from 'lib/telemetry/offscreen-guardian-diagnostics';
 import type {
   ProofFreshnessUnknownDiagnostics,
   StaleProofDiagnostics
@@ -254,6 +255,7 @@ export type OffscreenCallResponse =
       errorVaultShortfall?: VaultShortfallDiagnostics;
       errorPreflightSyncErrorClass?: PreflightSyncIpcErrorClass;
       errorKernelProgram?: KernelProgramDiagnostics;
+      errorOffscreenGuardian?: OffscreenGuardianDiagnostics;
       errorTransactionExecution?: TransactionExecutionDiagnostics;
     };
 

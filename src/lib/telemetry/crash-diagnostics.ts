@@ -34,6 +34,11 @@ import { snapshotHotKeyHardware, type HotKeyHardwareDiagnostics } from './hot-ke
 import { snapshotKernelProgram, type KernelProgramDiagnostics } from './kernel-program-diagnostics';
 import { snapshotOffscreenDeadlineForCrash, type OffscreenDeadlineDiagnostics } from './offscreen-deadline-diagnostics';
 import {
+  annotateOffscreenGuardian,
+  snapshotOffscreenGuardian,
+  type OffscreenGuardianDiagnostics
+} from './offscreen-guardian-diagnostics';
+import {
   snapshotProofFreshnessUnknown,
   snapshotStaleProof,
   type ProofFreshnessUnknownDiagnostics,
@@ -224,6 +229,7 @@ export const PAGE_VISIBILITY: readonly PageVisibility[] = ['visible', 'hidden', 
 export type CrashDiagnostics = Partial<
   ProposalCreateDiagnostics &
     GuardianProvingDiagnostics &
+    OffscreenGuardianDiagnostics &
     HotKeyHardwareDiagnostics &
     KernelProgramDiagnostics &
     OffscreenDeadlineDiagnostics &
@@ -432,8 +438,10 @@ function annotateCrashAtBoundary(
       hotKeyRotationPending: suppliedRotationPending,
       startupEligibilityRequestFailure: suppliedRequestFailure
     } = diagnostics;
-    if (!preserveInner && (suppliedStep !== undefined || suppliedCompletionStep !== undefined))
+    if (!preserveInner && (suppliedStep !== undefined || suppliedCompletionStep !== undefined)) {
       annotateGuardianProving(error, undefined);
+      annotateOffscreenGuardian(error, undefined);
+    }
     if (
       !preserveInner &&
       (refreshProposal ||
@@ -869,6 +877,10 @@ export function snapshotCrashDiagnostics(error: unknown): CrashDiagnostics {
     'hasPendingSend',
     'consumeNoteCount',
     'guardianProvingSubstep',
+    'offscreenGuardianSubstep',
+    'offscreenGuardianPass',
+    'offscreenGuardianErrorClass',
+    'offscreenGuardianSignReason',
     'hotKeyWrapFormat',
     'hotKeyOpStage',
     'hotKeyHardwareClass',
@@ -915,6 +927,7 @@ export function snapshotCrashDiagnostics(error: unknown): CrashDiagnostics {
   if (snapshot.completionStep === undefined) Object.assign(snapshot, snapshotVaultShortfall(error));
   Object.assign(snapshot, snapshotProofFreshnessUnknown(error), snapshotStaleProof(error));
   Object.assign(snapshot, snapshotGuardianProving(error));
+  Object.assign(snapshot, snapshotOffscreenGuardian(error));
   Object.assign(snapshot, snapshotHotKeyHardware(error));
   Object.assign(snapshot, snapshotKernelProgram(error));
   Object.assign(snapshot, snapshotOffscreenDeadlineForCrash(error));

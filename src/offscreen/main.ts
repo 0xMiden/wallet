@@ -155,6 +155,18 @@ import { withRpcTimeout } from 'lib/miden-chain/rpc-timeout';
 import { assertOneClickDeadline } from 'lib/one-click/deadline';
 import { safeOwnDiagnosticData } from 'lib/telemetry/closed-root-diagnostics';
 import { isKernelProgramOffscreenMethod } from 'lib/telemetry/kernel-program-diagnostics';
+import {
+  annotateOffscreenGuardian,
+  buildOffscreenGuardianDiagnostics,
+  markOffscreenSignFailure,
+  markSubmitGateRefusal,
+  readOffscreenSignReason,
+  snapshotOffscreenGuardian,
+  toOffscreenSignFailureReason,
+  type OffscreenGuardianPass,
+  type OffscreenGuardianSignFailureReason,
+  type OffscreenGuardianSubstep
+} from 'lib/telemetry/offscreen-guardian-diagnostics';
 import { snapshotProofFreshnessUnknown, snapshotStaleProof } from 'lib/telemetry/proof-freshness-diagnostics';
 import { snapshotPurchaseBuild } from 'lib/telemetry/purchase-build-diagnostics';
 import { reportProve, setOperationTransport } from 'lib/telemetry/report-operation';
@@ -429,6 +441,19 @@ ensureInit()
 // in-doc prove-yield): each dispatch that yields captures `reassertCurrentOpId`
 // LOCALLY (below) before its first yield and re-asserts after each one.
 let currentOpId: string | null = null;
+let lastSignFailure: { op_id: string; reason: OffscreenGuardianSignFailureReason } | undefined;
+
+const OMIT_OFFSCREEN_GUARDIAN_NAMES: ReadonlySet<string> = new Set([
+  'WasmClientPoisonedError',
+  'StaleProofError',
+  'ProofFreshnessUnknownError',
+  'CalendarRecallReviewRequiredError',
+  'GuardianHistoryFeeUnavailableError',
+  'GuardianHistoryFeeLookupError',
+  'GuardianHistoryDataError',
+  'RecoveryContextReplacedError',
+  'WalletStorageUnavailableError'
+]);
 
 // Re-asserts `currentOpId` to the op that is currently executing. `handleCall` sets
 // this to a fresh closure BOUND to the op's id (alongside `currentOpId`), and a
@@ -488,7 +513,9 @@ async function offscreenSignViaSW(publicKey: Uint8Array, signingInputs: Uint8Arr
   if (!op_id) {
     // A sign fired outside an OFFSCREEN_CALL — should be impossible (signing only
     // happens inside a dispatched write op). Fail loud rather than sign untagged.
-    throw new Error('offscreen sign: no ambient op_id (sign fired outside an OFFSCREEN_CALL)');
+    const err = new Error('offscreen sign: no ambient op_id (sign fired outside an OFFSCREEN_CALL)');
+    markOffscreenSignFailure(err, 'no_ambient_op');
+    throw err;
   }
   const sign_id = newSignId();
   // A sign that never answers stalls the execute step with the WASM mutex held, and
@@ -508,8 +535,15 @@ async function offscreenSignViaSW(publicKey: Uint8Array, signingInputs: Uint8Arr
     // Throw so the SDK's WebKeyStore captures it (offscreen `lastAuthError`) and
     // the execute fails; the SW-side handler already recorded the classified
     // reason authoritatively for the locked-defer path (design §2.6).
-    throw new Error(`offscreen sign failed: ${resp && !resp.ok ? resp.error : 'no response from SW'}`);
+    const reason: OffscreenGuardianSignFailureReason = !resp
+      ? 'no_response'
+      : toOffscreenSignFailureReason(resp.reason);
+    lastSignFailure = { op_id, reason };
+    const err = new Error(`offscreen sign failed: ${resp && !resp.ok ? resp.error : 'no response from SW'}`);
+    markOffscreenSignFailure(err, reason);
+    throw err;
   }
+  if (lastSignFailure?.op_id === op_id) lastSignFailure = undefined;
   return b64ToBytes(resp.signatureB64);
 }
 
@@ -553,14 +587,18 @@ async function offscreenSignViaSW(publicKey: Uint8Array, signingInputs: Uint8Arr
 async function sendSubmitGate(request: OffscreenSubmitGateRequest, refusalLabel: string): Promise<void> {
   const resp = (await chrome.runtime.sendMessage(request)) as OffscreenSubmitGateResponse | undefined;
   if (resp?.ok !== true) {
-    throw new Error(`${refusalLabel}: ${resp && !resp.ok ? resp.error : 'no response from SW'}`);
+    const err = new Error(`${refusalLabel}: ${resp && !resp.ok ? resp.error : 'no response from SW'}`);
+    markSubmitGateRefusal(err);
+    throw err;
   }
 }
 
 async function passSubmitGate(context: DispatchContext, evidence?: SubmitEvidenceFields): Promise<void> {
   const { op_id } = context;
   if (!op_id || context.settled || context.gateClosed) {
-    throw new Error('offscreen submit gate: no live op to submit for');
+    const err = new Error('offscreen submit gate: no live op to submit for');
+    markSubmitGateRefusal(err);
+    throw err;
   }
   await sendSubmitGate(
     {
@@ -576,7 +614,9 @@ async function passSubmitGate(context: DispatchContext, evidence?: SubmitEvidenc
 async function retractSubmitGate(context: DispatchContext): Promise<void> {
   const { op_id } = context;
   if (!op_id || context.settled || context.gateClosed) {
-    throw new Error('offscreen submit gate retract: no live op to retract');
+    const err = new Error('offscreen submit gate retract: no live op to retract');
+    markSubmitGateRefusal(err);
+    throw err;
   }
   await sendSubmitGate(
     {
@@ -1404,6 +1444,35 @@ const DISPATCH: Record<string, DispatchFn> = {
   // The historical anchor slot remains on the wire; execution uses the request's bound block at the tip.
   guardianPipeline: async (context, client, ...args: GuardianPipelineArgs) => {
     let execution = unobservedTransactionExecution('guardian_signed_request');
+    let escaped:
+      | {
+          error: unknown;
+          substep: OffscreenGuardianSubstep;
+          pass: OffscreenGuardianPass;
+          signReason?: OffscreenGuardianSignFailureReason;
+        }
+      | undefined;
+    let latestPass: OffscreenGuardianPass = 'unavailable';
+    const runSync = <T>(substep: OffscreenGuardianSubstep, pass: OffscreenGuardianPass, fn: () => T): T => {
+      try {
+        return fn();
+      } catch (error) {
+        escaped = { error, substep, pass };
+        throw error;
+      }
+    };
+    const runAsync = async <T>(
+      substep: OffscreenGuardianSubstep,
+      pass: OffscreenGuardianPass,
+      fn: () => Promise<T>
+    ): Promise<T> => {
+      try {
+        return await fn();
+      } catch (error) {
+        escaped = { error, substep, pass };
+        throw error;
+      }
+    };
     try {
       const [accountId, trBytes, delegateTransaction, , oneClickDeadline, oneClickRequired, testAuthorizationKind] =
         args;
@@ -1419,27 +1488,49 @@ const DISPATCH: Record<string, DispatchFn> = {
       // Declared outside the pre-submit try below, because the submit and the apply use it.
       let attempt: GuardianLeafAttempt;
       try {
-        const tr = (sdk as any).TransactionRequest.deserialize(trBytes);
+        const tr = runSync('request_deserialize', 'unavailable', () =>
+          (sdk as any).TransactionRequest.deserialize(trBytes)
+        );
         postStageEvent(context, 'executing');
         const executeAndProve = async ({
           reexecuting,
           proveLocally,
           delegatedProveFailed
         }: ProofPass): Promise<GuardianLeafAttempt> => {
+          const pass: OffscreenGuardianPass = reexecuting ? 'reexecution' : 'initial';
+          latestPass = pass;
           recordProveTiming('guardianPipeline preparing current tip');
-          await prepareGuardianTipExecution(client.client, tr, () =>
-            assertWasmHoldCurrent(hold, 'in the guardian pipeline while preparing tip execution')
+          await runAsync('prepare_tip', pass, () =>
+            prepareGuardianTipExecution(client.client, tr, () =>
+              assertWasmHoldCurrent(hold, 'in the guardian pipeline while preparing tip execution')
+            )
           );
           assertWasmHoldCurrent(hold, 'in the guardian pipeline before executing at the tip');
-          const canarySubmitDeadline = await assertTestGuardianRequestAuthorization(
-            accountId,
-            tr,
-            testAuthorizationKind ?? undefined
+          const canarySubmitDeadline = await runAsync('request_guard', pass, () =>
+            assertTestGuardianRequestAuthorization(accountId, tr, testAuthorizationKind ?? undefined)
           );
           assertWasmHoldCurrent(hold, 'after exact Guardian authorization verification');
           recordProveTiming('guardianPipeline calling executeRequest at current tip');
-          execution = observeTransactionExecutionRequest(tr, 'guardian_signed_request');
-          const executedTx = await client.client.transactions.executeRequest(accountId, tr);
+          execution = runSync('request_observation', pass, () =>
+            observeTransactionExecutionRequest(tr, 'guardian_signed_request')
+          );
+          if (context.op_id && lastSignFailure?.op_id === context.op_id) lastSignFailure = undefined;
+          let executedTx;
+          try {
+            executedTx = await client.client.transactions.executeRequest(accountId, tr);
+          } catch (error) {
+            const directSignReason = readOffscreenSignReason(error);
+            const signReason =
+              directSignReason !== 'none'
+                ? directSignReason
+                : context.op_id && lastSignFailure?.op_id === context.op_id
+                  ? lastSignFailure.reason
+                  : undefined;
+            escaped = { error, substep: 'execute_request', pass, ...(signReason ? { signReason } : {}) };
+            throw error;
+          } finally {
+            if (context.op_id && lastSignFailure?.op_id === context.op_id) lastSignFailure = undefined;
+          }
           recordProveTiming('guardianPipeline executeRequest returned; proving');
           // `executeRequest` is a network round trip on the NORMAL ceiling (the pause
           // brackets below cover proving, not this), so a node that accepts and never
@@ -1449,7 +1540,9 @@ const DISPATCH: Record<string, DispatchFn> = {
           // points that are still provably PRE-SUBMIT, so the throw cannot cost a write
           // that already reached the network.
           assertWasmHoldCurrent(hold, 'in the guardian pipeline before proving');
-          assertIgnoredInputNotesConsumed(tr, () => executedTx.result.executedTransaction());
+          runSync('ignored_input_notes', pass, () =>
+            assertIgnoredInputNotesConsumed(tr, () => executedTx.result.executedTransaction())
+          );
           // A re-execution stays on 'proving', as the inline pipeline does.
           if (!reexecuting) postStageEvent(context, 'proving');
           const txResult = executedTx.result;
@@ -1472,6 +1565,7 @@ const DISPATCH: Record<string, DispatchFn> = {
               reportProve({ startedAt: proveStartedAt, step: 'prove_local' });
             } catch (proveError) {
               reportProve({ startedAt: proveStartedAt, step: 'prove_local', error: proveError });
+              escaped = { error: proveError, substep: 'prove_local', pass };
               throw proveError;
             }
           } else {
@@ -1520,7 +1614,10 @@ const DISPATCH: Record<string, DispatchFn> = {
               assertWasmHoldCurrent(hold, 'in the guardian pipeline before the local prove fallback');
               // A trap is not a prover failure: the dispatch's lock retires it, and a re-prove would run on the trapped
               // client.
-              if (proveError instanceof WebAssembly.RuntimeError) throw proveError;
+              if (proveError instanceof WebAssembly.RuntimeError) {
+                escaped = { error: proveError, substep: 'prove_delegate', pass };
+                throw proveError;
+              }
               console.warn(`${TAG} delegated guardian prove failed; retrying with local prover`, proveError);
               delegatedProveFailed();
               // Marked HERE, in the realm that watched the prove fail, and not left to
@@ -1542,6 +1639,7 @@ const DISPATCH: Record<string, DispatchFn> = {
                 reportProve({ startedAt: proveStartedAt, step: 'prove_fallback' });
               } catch (fallbackError) {
                 reportProve({ startedAt: proveStartedAt, step: 'prove_fallback', error: fallbackError });
+                escaped = { error: fallbackError, substep: 'prove_fallback', pass };
                 throw fallbackError;
               }
             }
@@ -1555,7 +1653,9 @@ const DISPATCH: Record<string, DispatchFn> = {
             txResult,
             submit,
             canarySubmitDeadline,
-            evidence: readSubmitEvidence(txResult, proven, () => getCurrentWasmLockHold() === hold)
+            evidence: runSync('proof_evidence', pass, () =>
+              readSubmitEvidence(txResult, proven, () => getCurrentWasmLockHold() === hold)
+            )
           };
         };
         const startGateRetract = (): Promise<void> => {
@@ -1586,11 +1686,13 @@ const DISPATCH: Record<string, DispatchFn> = {
           budgetMs: OFFSCREEN_PROOF_BUDGET_MS,
           submitGate: {
             commit: async proven => {
-              if (oneClickRequired) assertOneClickDeadline(oneClickDeadline ?? undefined);
+              if (oneClickRequired) {
+                runSync('one_click_deadline', latestPass, () => assertOneClickDeadline(oneClickDeadline ?? undefined));
+              }
               context.retractPreSubmitGate = retractGateBestEffort;
               try {
                 // Read under this op's own hold before the gate, so the service worker can record what the attempt was (#1081).
-                await passSubmitGate(context, proven.evidence);
+                await runAsync('submit_gate', latestPass, () => passSubmitGate(context, proven.evidence));
               } catch (gateError) {
                 context.retractPreSubmitGate = undefined;
                 throw gateError;
@@ -1607,9 +1709,14 @@ const DISPATCH: Record<string, DispatchFn> = {
           }
         });
         try {
-          if (oneClickRequired) assertOneClickDeadline(oneClickDeadline ?? undefined);
-          if (attempt.canarySubmitDeadline !== undefined && Date.now() >= attempt.canarySubmitDeadline)
-            throw new Error('Wallet canary slot expired before submitting the order');
+          if (oneClickRequired) {
+            runSync('one_click_deadline', latestPass, () => assertOneClickDeadline(oneClickDeadline ?? undefined));
+          }
+          if (attempt.canarySubmitDeadline !== undefined && Date.now() >= attempt.canarySubmitDeadline) {
+            const canaryError = new Error('Wallet canary slot expired before submitting the order');
+            escaped = { error: canaryError, substep: 'canary_deadline', pass: latestPass };
+            throw canaryError;
+          }
         } catch (error) {
           await retractGateBestEffort();
           throw error;
@@ -1617,7 +1724,11 @@ const DISPATCH: Record<string, DispatchFn> = {
       } catch (preSubmitError) {
         // Everything above precedes the submit call, so this attempt provably never crossed (#1081). A kill keeps its
         // own shape: markErrorBeforeSubmit never tags one.
-        throw markErrorBeforeSubmit(preSubmitError);
+        const tagged = markErrorBeforeSubmit(preSubmitError);
+        if (escaped !== undefined && Object.is(escaped.error, preSubmitError)) {
+          escaped = { ...escaped, error: tagged };
+        }
+        throw tagged;
       }
       context.retractPreSubmitGate = undefined;
       const submittedTx = await attempt.submit();
@@ -1641,6 +1752,16 @@ const DISPATCH: Record<string, DispatchFn> = {
         consumeNoteCount: 'unavailable'
       });
       annotateTransactionExecution(error, execution);
+      const matched = escaped !== undefined && Object.is(escaped.error, error) ? escaped : undefined;
+      annotateOffscreenGuardian(
+        error,
+        buildOffscreenGuardianDiagnostics(
+          error,
+          matched?.substep ?? 'unobserved',
+          matched?.pass ?? 'unavailable',
+          matched?.signReason
+        )
+      );
       throw error;
     }
   },
@@ -2322,6 +2443,11 @@ async function handleCall(msg: OffscreenCallRequest, sendResponse: (r?: unknown)
       errorKernelProgram:
         isKernelProgramOffscreenMethod(msg?.method) && errorName === undefined
           ? classifyKernelProgramDiagnostics(err)
+          : undefined,
+      errorOffscreenGuardian:
+        msg?.method === 'guardianPipeline' && (errorName === undefined || !OMIT_OFFSCREEN_GUARDIAN_NAMES.has(errorName))
+          ? (snapshotOffscreenGuardian(err) ??
+            buildOffscreenGuardianDiagnostics(err, 'unobserved', 'unavailable', readOffscreenSignReason(err)))
           : undefined,
       errorTransactionExecution: snapshotTransactionExecution(err),
       // The error CLASS, for the classifications that key off it rather than off

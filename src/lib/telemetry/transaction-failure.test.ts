@@ -3259,4 +3259,41 @@ describe('kernel-program subcause diagnostics', () => {
     const getterCodeReport = jest.mocked(captureCrash).mock.calls[0]?.[0] as Error;
     expect(snapshotCrashDiagnostics(getterCodeReport)).toEqual({});
   });
+
+  it('forwards closed offscreen guardian diagnostics only on offscreen realm failures', async () => {
+    const { annotateOffscreenGuardian } = await import('./offscreen-guardian-diagnostics');
+    const diag = {
+      offscreenGuardianSubstep: 'submit_gate',
+      offscreenGuardianPass: 'initial',
+      offscreenGuardianErrorClass: 'submit_gate_refused',
+      offscreenGuardianSignReason: 'none'
+    } as const;
+
+    jest.mocked(captureCrash).mockClear();
+    const offscreenErr = new Error(
+      "Offscreen call 'guardianPipeline' failed: op 0xdeadbeef mtst1qprivate 42000 refused"
+    );
+    annotateOffscreenGuardian(offscreenErr, diag);
+    reportTransactionFailure({
+      type: 'execute',
+      stage: 'sending',
+      delegateTransaction: true,
+      error: offscreenErr
+    });
+    const offscreenReport = jest.mocked(captureCrash).mock.calls[0]?.[0] as Error;
+    expect(offscreenReport.message).toContain('; point pipeline; unknown; thrown error. ');
+    expect(snapshotCrashDiagnostics(offscreenReport)).toEqual(diag);
+
+    jest.mocked(captureCrash).mockClear();
+    const inlineErr = new Error('inline failure');
+    annotateOffscreenGuardian(inlineErr, diag);
+    reportTransactionFailure({
+      type: 'execute',
+      stage: 'sending',
+      delegateTransaction: true,
+      error: inlineErr
+    });
+    const inlineReport = jest.mocked(captureCrash).mock.calls[0]?.[0] as Error;
+    expect(snapshotCrashDiagnostics(inlineReport)).not.toHaveProperty('offscreenGuardianSubstep');
+  });
 });

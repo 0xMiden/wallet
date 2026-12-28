@@ -8967,6 +8967,154 @@ describe('actual execution producer through offscreen encoder, proxy, cancellati
     }
   });
 
+  it('emits closed errorOffscreenGuardian with substep, pass, error class, and sign reason on guardianPipeline failures', async () => {
+    await loadModule();
+    const request = (op_id: string, delegateTransaction = true) => ({
+      target: 'offscreen',
+      type: 'OFFSCREEN_CALL',
+      op_id,
+      method: 'guardianPipeline',
+      argsB64: [
+        encodeArg('acct-1'),
+        encodeArg(new Uint8Array([1, 2, 3])),
+        encodeArg(delegateTransaction),
+        encodeArg(null)
+      ],
+      deadline_ms: 1000,
+      endpoints: SW_ENDPOINTS
+    });
+    const dispatchAndAwait = (op_id: string, delegateTransaction = true) =>
+      new Promise<Record<string, unknown>>(resolve => {
+        capturedListener!(request(op_id, delegateTransaction), {}, resp => resolve(resp as Record<string, unknown>));
+      });
+    const previousExecute = G.__off.guardianExecuteRequest;
+    const previousSendMessage = G.chrome.runtime.sendMessage;
+    try {
+      G.__off.guardianExecuteRequest = jest.fn(async () => {
+        throw new TypeError('mtst1qsecret 0xdeadbeef 42000');
+      });
+      const typeReply = await dispatchAndAwait('op-guardian-type-error');
+      expect(typeReply).toMatchObject({
+        ok: false,
+        errorOffscreenGuardian: {
+          offscreenGuardianSubstep: 'execute_request',
+          offscreenGuardianPass: 'initial',
+          offscreenGuardianErrorClass: 'type_error',
+          offscreenGuardianSignReason: 'none'
+        }
+      });
+
+      G.__off.guardianExecuteRequest = jest.fn(async () => {
+        const signCb = G.__off.createOptions[0].signCallback as (
+          pk: Uint8Array,
+          inp: Uint8Array
+        ) => Promise<Uint8Array>;
+        try {
+          await signCb(new Uint8Array([1]), new Uint8Array([2]));
+        } catch {
+          throw new Error('sdk wrapped mtst1qsecret 0xabcdef 12345');
+        }
+        return {};
+      });
+      G.chrome.runtime.sendMessage = jest.fn(async (msg: { type?: string; sign_id?: string }) => {
+        if (msg?.type === OFFSCREEN_SIGN_REQUEST) {
+          return {
+            ok: false,
+            sign_id: msg.sign_id,
+            error: 'internal vault fault mtst1qsecret',
+            reason: 'internal'
+          };
+        }
+        return msg?.type === OFFSCREEN_SUBMIT_GATE ? { ok: true } : undefined;
+      });
+      const wrappedSignReply = await dispatchAndAwait('op-guardian-sign-wrap');
+      expect(wrappedSignReply).toMatchObject({
+        ok: false,
+        errorOffscreenGuardian: {
+          offscreenGuardianSubstep: 'execute_request',
+          offscreenGuardianPass: 'initial',
+          offscreenGuardianErrorClass: 'error',
+          offscreenGuardianSignReason: 'internal'
+        }
+      });
+
+      G.__off.guardianExecuteRequest = jest.fn(async () => {
+        const signCb = G.__off.createOptions[0].signCallback as (
+          pk: Uint8Array,
+          inp: Uint8Array
+        ) => Promise<Uint8Array>;
+        await signCb(new Uint8Array([1]), new Uint8Array([2]));
+        return {};
+      });
+      const directSignReply = await dispatchAndAwait('op-guardian-sign-direct');
+      expect(directSignReply).toMatchObject({
+        ok: false,
+        errorOffscreenGuardian: {
+          offscreenGuardianSubstep: 'execute_request',
+          offscreenGuardianPass: 'initial',
+          offscreenGuardianErrorClass: 'offscreen_sign_failed',
+          offscreenGuardianSignReason: 'internal'
+        }
+      });
+
+      G.__off.guardianExecuteRequest = jest.fn(async () => {
+        throw Object.assign(new Error('fee unknown mtst1qsecret'), { name: 'IgnoredInputNotesFeeUnknownError' });
+      });
+      const feeReply = await dispatchAndAwait('op-guardian-fee-unknown');
+      expect(feeReply).toMatchObject({
+        ok: false,
+        errorOffscreenGuardian: {
+          offscreenGuardianSubstep: 'execute_request',
+          offscreenGuardianPass: 'initial',
+          offscreenGuardianErrorClass: 'ignored_input_notes_fee_unknown',
+          offscreenGuardianSignReason: 'none'
+        }
+      });
+
+      G.__off.guardianExecuteRequest = jest.fn(async () => ({
+        result: { serialize: () => new Uint8Array([55, 66, 77]) },
+        id: { toHex: () => 'h' },
+        prove: async () => ({ submit: async () => ({ apply: async () => {} }) })
+      }));
+      G.chrome.runtime.sendMessage = jest.fn(async (msg: { type?: string }) => {
+        if (msg?.type === OFFSCREEN_SUBMIT_GATE) {
+          return { ok: false, error: 'gate denied mtst1qsecret 0xabcdef' };
+        }
+        return undefined;
+      });
+      const gateReply = await dispatchAndAwait('op-guardian-gate-refused');
+      expect(gateReply).toMatchObject({
+        ok: false,
+        errorOffscreenGuardian: {
+          offscreenGuardianSubstep: 'submit_gate',
+          offscreenGuardianPass: 'initial',
+          offscreenGuardianErrorClass: 'submit_gate_refused',
+          offscreenGuardianSignReason: 'none'
+        }
+      });
+      const serializedDiagnostics = JSON.stringify([
+        typeReply.errorOffscreenGuardian,
+        wrappedSignReply.errorOffscreenGuardian,
+        directSignReply.errorOffscreenGuardian,
+        feeReply.errorOffscreenGuardian,
+        gateReply.errorOffscreenGuardian
+      ]);
+      for (const secret of ['mtst1qsecret', '0xdeadbeef', '0xabcdef', '42000', '12345']) {
+        expect(serializedDiagnostics).not.toContain(secret);
+      }
+
+      const { WasmClientPoisonedError } = await import('lib/miden/sdk/wasm-client-poison');
+      G.__off.guardianExecuteRequest = jest.fn(async () => {
+        throw new WasmClientPoisonedError('watchdog', new Error('evicted'));
+      });
+      const poisonReply = await dispatchAndAwait('op-guardian-poison');
+      expect(poisonReply.errorOffscreenGuardian).toBeUndefined();
+    } finally {
+      G.__off.guardianExecuteRequest = previousExecute;
+      G.chrome.runtime.sendMessage = previousSendMessage;
+    }
+  });
+
   it('dispatches storage-recovery ops with exact decoded arguments, endpoint pinning, and cedar pin adoption', async () => {
     const expectedRpcUrl = 'https://rpc.testnet.miden.io';
     const page = { files: ['AQID'], consumed: [['0xnote', '0xnull']], nextCursor: '0xnext' };

@@ -113,6 +113,10 @@ import {
   type OffscreenDeadlineStage
 } from 'lib/telemetry/offscreen-deadline-diagnostics';
 import {
+  annotateOffscreenGuardian,
+  validateOffscreenGuardianDiagnostics
+} from 'lib/telemetry/offscreen-guardian-diagnostics';
+import {
   annotateProofFreshnessUnknown,
   annotateStaleProof,
   validateProofFreshnessUnknownDiagnostics,
@@ -662,6 +666,12 @@ function finishOp(op_id: string, resp: OffscreenCallResponse | undefined): void 
           ) {
             const kernelProgram = validateKernelProgramDiagnostics(safeOwnDiagnosticData(resp, 'errorKernelProgram'));
             if (kernelProgram) annotateKernelProgram(error, kernelProgram);
+          }
+          if (op.method === 'guardianPipeline' && error.name === 'Error') {
+            const offscreenGuardian = validateOffscreenGuardianDiagnostics(
+              safeOwnDiagnosticData(resp, 'errorOffscreenGuardian')
+            );
+            if (offscreenGuardian) annotateOffscreenGuardian(error, offscreenGuardian);
           }
         }
       } catch {
