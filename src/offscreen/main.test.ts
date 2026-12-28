@@ -9262,6 +9262,50 @@ describe('actual execution producer through offscreen encoder, proxy, cancellati
           offscreenGuardianSignReason: 'none'
         }
       });
+
+      G.chrome.runtime.sendMessage = jest.fn(async (msg: { type?: string }) => {
+        if (msg?.type === OFFSCREEN_SIGN_REQUEST) {
+          throw new Error('port closed mtst1qsecret');
+        }
+        return undefined;
+      });
+      G.__off.guardianExecuteRequest = jest.fn(async () => {
+        const signCb = G.__off.createOptions.at(-1).signCallback as (
+          pk: Uint8Array,
+          inp: Uint8Array
+        ) => Promise<Uint8Array>;
+        try {
+          await signCb(new Uint8Array([1]), new Uint8Array([2]));
+        } catch {
+          throw new Error('sdk wrapped port closed');
+        }
+        return {};
+      });
+      const rejectedSignReply = await dispatchAndAwait('op-guardian-sign-rejected-ipc');
+      expect(rejectedSignReply).toMatchObject({
+        ok: false,
+        errorOffscreenGuardian: {
+          offscreenGuardianSubstep: 'execute_request',
+          offscreenGuardianPass: 'initial',
+          offscreenGuardianErrorClass: 'error',
+          offscreenGuardianSignReason: 'no_response'
+        }
+      });
+
+      const missingEndpointsReply = await new Promise<Record<string, unknown>>(resolve => {
+        const { endpoints: _none, ...bare } = request('op-guardian-no-endpoints');
+        capturedListener!(bare, {}, resp => resolve(resp as Record<string, unknown>));
+      });
+      expect(missingEndpointsReply).toMatchObject({
+        ok: false,
+        errorBeforeSubmit: true,
+        errorOffscreenGuardian: {
+          offscreenGuardianSubstep: 'unobserved',
+          offscreenGuardianPass: 'unavailable',
+          offscreenGuardianErrorClass: 'error',
+          offscreenGuardianSignReason: 'none'
+        }
+      });
     } finally {
       G.__off.guardianExecuteRequest = previousExecute;
       G.chrome.runtime.sendMessage = previousSendMessage;

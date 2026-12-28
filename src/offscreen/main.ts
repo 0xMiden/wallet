@@ -515,21 +515,28 @@ async function offscreenSignViaSW(
   // is invisible from the SW side because the op's deadline is PAUSED for the whole
   // round-trip (design §2.5) — so it cannot even be distinguished from a slow prove.
   recordProveTiming(`sign requested op=${op_id} sign=${sign_id}`);
-  const resp = (await chrome.runtime.sendMessage({
-    target: SW_TARGET,
-    type: OFFSCREEN_SIGN_REQUEST,
-    op_id,
-    sign_id,
-    publicKeyB64: bytesToB64(publicKey),
-    signingInputsB64: bytesToB64(signingInputs)
-  })) as OffscreenSignResponse | undefined;
-  recordProveTiming(`sign answered op=${op_id} sign=${sign_id} ok=${resp?.ok === true}`);
-  const canUpdateSignContext =
+  const canUpdateSignContext = () =>
     signContext !== null &&
     !liveness.poisoned &&
     !signContext.settled &&
     !signContext.gateClosed &&
     currentDispatchContext === signContext;
+  let resp: OffscreenSignResponse | undefined;
+  try {
+    resp = (await chrome.runtime.sendMessage({
+      target: SW_TARGET,
+      type: OFFSCREEN_SIGN_REQUEST,
+      op_id,
+      sign_id,
+      publicKeyB64: bytesToB64(publicKey),
+      signingInputsB64: bytesToB64(signingInputs)
+    })) as OffscreenSignResponse | undefined;
+  } catch (sendError) {
+    if (canUpdateSignContext()) signContext!.lastSignFailure = 'no_response';
+    markOffscreenSignFailure(sendError, 'no_response');
+    throw sendError;
+  }
+  recordProveTiming(`sign answered op=${op_id} sign=${sign_id} ok=${resp?.ok === true}`);
   if (!resp || !resp.ok) {
     // Throw so the SDK's WebKeyStore captures it (offscreen `lastAuthError`) and
     // the execute fails; the SW-side handler already recorded the classified
@@ -537,12 +544,12 @@ async function offscreenSignViaSW(
     const reason: OffscreenGuardianSignFailureReason = !resp
       ? 'no_response'
       : toOffscreenSignFailureReason(resp.reason);
-    if (canUpdateSignContext) signContext.lastSignFailure = reason;
+    if (canUpdateSignContext()) signContext!.lastSignFailure = reason;
     const err = new Error(`offscreen sign failed: ${resp && !resp.ok ? resp.error : 'no response from SW'}`);
     markOffscreenSignFailure(err, reason);
     throw err;
   }
-  if (canUpdateSignContext) signContext.lastSignFailure = undefined;
+  if (canUpdateSignContext()) signContext!.lastSignFailure = undefined;
   return b64ToBytes(resp.signatureB64);
 }
 
@@ -2128,12 +2135,22 @@ async function handleCall(msg: OffscreenCallRequest, sendResponse: (r?: unknown)
     // On receipt, before any await: a reload that arrives while this call waits on a cold
     // init is newer, and adopting after the await would let this older state win.
     if (!msg.endpoints) {
+      const error = `offscreen call '${msg.method}' carries no network state from the service worker`;
       sendResponse({
         ok: false,
         op_id: msg.op_id,
-        error: `offscreen call '${msg.method}' carries no network state from the service worker`,
+        error,
         errorBeforeSubmit: true,
-        errorPreflightSyncErrorClass: msg.method === 'syncState' ? 'other' : undefined
+        errorPreflightSyncErrorClass: msg.method === 'syncState' ? 'other' : undefined,
+        errorOffscreenGuardian:
+          msg.method === 'guardianPipeline'
+            ? {
+                offscreenGuardianSubstep: 'unobserved',
+                offscreenGuardianPass: 'unavailable',
+                offscreenGuardianErrorClass: 'error',
+                offscreenGuardianSignReason: 'none'
+              }
+            : undefined
       });
       return;
     }
