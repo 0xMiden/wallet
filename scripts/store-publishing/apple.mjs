@@ -405,6 +405,7 @@ export async function status(client, options) {
 /** Cancel one active Apple review submission containing only the requested app version. */
 export async function cancelReview(client, options) {
   requireTarget(options, true, { requireBuildNumber: false });
+  if (options.buildNumber !== undefined) throw new Error('Apple cancel-review does not accept buildNumber');
   client = stagedClient(client, (method, path) =>
     method === 'PATCH' && path.startsWith('/v1/reviewSubmissions/') ? 'apple-review-cancel' : 'apple-cancel-preflight'
   );

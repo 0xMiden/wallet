@@ -984,9 +984,11 @@ test('cancelReview returns idempotently without PATCH when submission is already
 });
 
 test('cancelReview refuses invalid targets, wrong counts, identities, items, and states before PATCH', async () => {
-  const invalidBuild = cancelFixture();
-  await assert.rejects(cancelReview(invalidBuild.client, { ...cancelOptions, buildNumber: 'bad' }), /buildNumber/i);
-  assert.equal(invalidBuild.calls.length, 0);
+  for (const buildNumber of ['19', 'bad']) {
+    const invalidBuild = cancelFixture();
+    await assert.rejects(cancelReview(invalidBuild.client, { ...cancelOptions, buildNumber }), /buildNumber/i);
+    assert.equal(invalidBuild.calls.length, 0);
+  }
 
   for (const [name, setup, pattern] of [
     ['zero active', f => (f.state.reviews = []), /No active Apple review submission exists/],

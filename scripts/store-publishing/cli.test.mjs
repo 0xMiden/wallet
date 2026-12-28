@@ -1324,6 +1324,30 @@ test('iOS cancel-review parses, restricts to iOS, skips build/screenshots/attest
     );
     assert.equal(c.calls.length, 0);
   }
+  for (const buildNumber of ['19', 'bad']) {
+    const rejected = context('ios');
+    await assert.rejects(
+      cli.run(
+        [
+          'ios',
+          'cancel-review',
+          '--version',
+          '1.17.8',
+          '--network',
+          'testnet',
+          '--source-sha',
+          sha,
+          '--confirm',
+          '1.17.8',
+          '--build-number',
+          buildNumber
+        ],
+        rejected.deps
+      ),
+      /build-number/i
+    );
+    assert.equal(rejected.calls.length, 0);
+  }
   const c = context('ios');
   c.deps.loadAttestation = async () => undefined;
   c.deps.verifyScreenshotSource = async () => {
@@ -1346,5 +1370,66 @@ test('iOS cancel-review parses, restricts to iOS, skips build/screenshots/attest
   assert.equal(
     c.calls.some(call => call[0] === 'inspect'),
     false
+  );
+});
+
+test('iOS cancel-review dispatches default apple.cancelReview when operations are omitted', async () => {
+  const c = context('ios');
+  delete c.deps.operations;
+  c.deps.loadAttestation = async () => undefined;
+  const app = { id: config.apple.appId, type: 'apps', attributes: { name: 'Bread', bundleId: config.apple.bundleId } };
+  const version = {
+    id: 'version-1',
+    type: 'appStoreVersions',
+    attributes: { platform: 'IOS', versionString: '1.17.8', appVersionState: 'WAITING_FOR_REVIEW' }
+  };
+  const review = {
+    id: 'review-1',
+    type: 'reviewSubmissions',
+    attributes: { platform: 'IOS', state: 'WAITING_FOR_REVIEW' },
+    relationships: { app: { data: { type: 'apps', id: config.apple.appId } } }
+  };
+  c.deps.auth.createApiClient = () => ({
+    request: async (method, path) => {
+      c.calls.push(['request', method, path]);
+      const url = new URL(path, 'https://api.appstoreconnect.apple.com');
+      if (method === 'GET' && url.pathname === `/v1/apps/${config.apple.appId}`) return { data: app };
+      if (method === 'GET' && url.pathname === `/v1/apps/${config.apple.appId}/appStoreVersions`)
+        return { data: [version] };
+      if (method === 'GET' && url.pathname === '/v1/reviewSubmissions') return { data: [review] };
+      if (method === 'GET' && url.pathname === '/v1/reviewSubmissions/review-1/items') {
+        return {
+          data: [
+            {
+              id: 'item-1',
+              type: 'reviewSubmissionItems',
+              relationships: { appStoreVersion: { data: { type: 'appStoreVersions', id: 'version-1' } } }
+            }
+          ]
+        };
+      }
+      if (method === 'GET' && url.pathname === '/v1/appStoreVersions/version-1') return { data: version };
+      if (method === 'PATCH' && url.pathname === '/v1/reviewSubmissions/review-1')
+        return { data: { ...review, attributes: { ...review.attributes, state: 'CANCELING' } } };
+      throw new Error(`Unexpected request: ${method} ${path}`);
+    }
+  });
+  const result = await cli.run(
+    ['ios', 'cancel-review', '--version', '1.17.8', '--network', 'testnet', '--source-sha', sha, '--confirm', '1.17.8'],
+    c.deps
+  );
+  assert.deepEqual(result, {
+    platform: 'ios',
+    appId: config.apple.appId,
+    version: '1.17.8',
+    versionId: 'version-1',
+    reviewSubmissionId: 'review-1',
+    cancelRequested: true,
+    state: 'CANCELING',
+    published: false
+  });
+  assert.equal(
+    c.calls.some(call => call[0] === 'request' && call[1] === 'PATCH'),
+    true
   );
 });

@@ -164,6 +164,8 @@ function planFor(args, config) {
       options.releasePolicy = args.releasePolicy ?? 'after-approval';
       options.releaseNotes = releaseNotes ?? apple.DEFAULT_RELEASE_NOTES;
     }
+    if (action === 'cancel-review' && args.buildNumber !== undefined)
+      throw new Error('iOS cancel-review does not accept --build-number');
     if ((mutation && !['prepare', 'cancel-review', 'sync-screenshots'].includes(action)) || args.buildNumber !== undefined) {
       if (!/^\d+(?:\.\d+){0,2}$/.test(args.buildNumber ?? ''))
         throw new Error('An explicit Apple build number is required');
@@ -862,7 +864,7 @@ export async function run(argv, dependencies = {}) {
       plan.action === 'prepare'
         ? (modules.ios?.prepare ?? (await import('./apple-prepare.mjs')).prepare)
         : plan.action === 'cancel-review'
-          ? (modules.ios?.cancelReview ?? modules.ios?.['cancel-review'])
+          ? modules.ios?.cancelReview
           : modules[plan.platform]?.[plan.action];
     if (typeof handler !== 'function') throw new Error('The selected publishing operation is unavailable');
     const options = {

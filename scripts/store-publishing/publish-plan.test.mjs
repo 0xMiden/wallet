@@ -1077,6 +1077,8 @@ test('iOS cancel-review validates as iOS-only with no producer, state, build, ed
     { producerRunId: '42' },
     { stateRunId: '80' },
     { editId: 'edit-1' },
+    { buildNumber: '19' },
+    { buildNumber: 'bad' },
     { acknowledgement: 'create-new-play-edit' },
     { network: 'devnet' }
   ]) {

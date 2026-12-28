@@ -75,6 +75,8 @@ export function validatePublishRequest(input) {
   )
     throw new Error('Explicit evidence run IDs do not match the action');
   const buildNumber = input.buildNumber || undefined;
+  if (action === 'cancel-review' && buildNumber !== undefined)
+    throw new Error('iOS cancel-review does not accept a build number');
   if (buildNumber !== undefined && !/^[1-9][0-9]{0,2}$/.test(buildNumber))
     throw new Error('Mobile build number must be 1 through 999');
   if (
