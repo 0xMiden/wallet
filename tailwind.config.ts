@@ -325,6 +325,9 @@ export default {
         // state; theme-aware through the CSS vars.
         raised: 'var(--ds-shadow-raised)',
         'raised-pressed': 'var(--ds-shadow-raised-pressed)',
+        // A soft white button with rounded sides, for what floats over the page, and its pressed state.
+        soft: 'var(--ds-shadow-soft)',
+        'soft-pressed': 'var(--ds-shadow-soft-pressed)',
         // A chunky key that stands on a solid edge and sinks onto it when pressed.
         chunky: 'var(--ds-shadow-chunky)',
         'chunky-pressed': 'var(--ds-shadow-chunky-pressed)',

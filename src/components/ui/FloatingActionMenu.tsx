@@ -4,7 +4,7 @@ import * as Dialog from '@radix-ui/react-dialog';
 import { AnimatePresence, motion, useReducedMotion, type Transition } from 'framer-motion';
 
 import { Icon, IconName } from 'app/icons/v2';
-import { barGlassClassName } from 'components/ui/BottomNav';
+import { softFaceClassName } from 'components/ui/animate/raised-bubble';
 import { durations, easings, usePreset, useSprings, useTabBarMotion } from 'lib/animation';
 import { useOverlayScreenKey } from 'lib/e2e/useOverlayScreenKey';
 import { hapticLight } from 'lib/mobile/haptics';
@@ -85,14 +85,15 @@ export const glassScreenClassName = cn(
 
 const BUTTON_CLASS_NAME = [
   'flex shrink-0 items-center justify-center rounded-full text-accent-primary',
-  barGlassClassName,
+  softFaceClassName,
+  'shadow-soft active:shadow-soft-pressed',
   'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-primary focus-visible:ring-offset-2 focus-visible:ring-offset-page'
 ].join(' ');
 
 /**
- * The round button beside the bottom bar, in the bar's own glass. A tap turns the whole screen to glass and brings
- * its actions in from the right as big names, one line each: the icon in its colour, then the name. The menu is drawn in a portal over the bar, so it
- * draws the button again in the same place, turned into its close.
+ * The round button beside the bottom bar, in the soft finish of the bar's selected tab. A tap turns the whole screen to
+ * glass and brings its actions in from the right as big names, one line each: the icon in its colour, then the name. The
+ * menu is drawn in a portal over the bar, so it draws the button again in the same place, turned into its close.
  */
 export const FloatingActionMenu: FC<FloatingActionMenuProps> = ({
   actions,

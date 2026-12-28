@@ -23,16 +23,22 @@ describe('raised elevation tokens', () => {
     expect(boxShadow.raised).toBe('var(--ds-shadow-raised)');
     expect(boxShadow['raised-pressed']).toBe('var(--ds-shadow-raised-pressed)');
     expect(colors.raised).toBe('var(--ds-raised)');
+    expect(boxShadow.soft).toBe('var(--ds-shadow-soft)');
+    expect(boxShadow['soft-pressed']).toBe('var(--ds-shadow-soft-pressed)');
   });
 
-  it.each(['--ds-raised', '--ds-shadow-raised', '--ds-shadow-raised-pressed'])(
-    'defines %s for light and dark',
-    name => {
-      const values = declarations(name);
-      expect(values).toHaveLength(2);
-      expect(values[0]).not.toBe(values[1]);
-    }
-  );
+  it.each([
+    '--ds-raised',
+    '--ds-shadow-raised',
+    '--ds-shadow-raised-pressed',
+    '--ds-soft-face',
+    '--ds-shadow-soft',
+    '--ds-shadow-soft-pressed'
+  ])('defines %s for light and dark', name => {
+    const values = declarations(name);
+    expect(values).toHaveLength(2);
+    expect(values[0]).not.toBe(values[1]);
+  });
 
   it('raises a white bubble on light with a ring and a soft drop, and sinks it when pressed', () => {
     const [light] = declarations('--ds-shadow-raised');

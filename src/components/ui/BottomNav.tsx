@@ -2,7 +2,7 @@ import React, { FC, ReactNode, useCallback, useEffect, useLayoutEffect, useMemo,
 
 import { useReducedMotion } from 'framer-motion';
 
-import { raisedBubbleClassName } from 'components/ui/animate/raised-bubble';
+import { softBubbleClassName } from 'components/ui/animate/raised-bubble';
 import { UnreadDot } from 'components/ui/UnreadDot';
 import {
   cancelSpring,
@@ -55,7 +55,7 @@ export interface BottomNavProps {
 // The blur is written as plain values, not a Tailwind backdrop utility: Tailwind v4 composes those
 // from @property variables read with an empty fallback, which an Android WebView at Chrome 113
 // computes to none, and iOS before 18 reads only the -webkit- property.
-export const barGlassClassName = [
+const barGlassClassName = [
   'overflow-hidden border border-pure-white/30 bg-pure-white/2 dark:border-pure-white/10',
   '[backdrop-filter:blur(6px)] [-webkit-backdrop-filter:blur(6px)]',
   'shadow-[0_8px_32px_rgba(0,0,0,0.1),inset_0_1px_0_rgba(255,255,255,0.5),inset_0_-1px_0_rgba(255,255,255,0.1),inset_0_0_12px_2px_rgba(255,255,255,0.12)]',
@@ -236,7 +236,7 @@ export const BottomNav: FC<BottomNavProps> = ({
   });
   const bubble = useMemo(
     (): BubblePress => ({
-      // The pressed shadow: `raisedBubbleClassName`'s group-active needs the bubble inside the pressed tab.
+      // The pressed shadow: `softBubbleClassName`'s group-active needs the bubble inside the pressed tab.
       press: () => {
         slotPress.onPointerDown();
         bubbleRef.current?.setAttribute('data-pressed', '');
@@ -337,7 +337,7 @@ export const BottomNav: FC<BottomNavProps> = ({
           <span
             ref={bubbleRef}
             data-slot="motion-highlight"
-            className={cn('absolute inset-0', raisedBubbleClassName, 'data-[pressed]:shadow-raised-pressed')}
+            className={cn('absolute inset-0', softBubbleClassName, 'data-[pressed]:shadow-soft-pressed')}
           />
         </span>
         {items.map(item => (

@@ -8,6 +8,7 @@
 - [FEAT][mobile] Swipe any page down to close it: the page follows your finger as a card, with the page you return to already in place behind it.
 - [FIX][all] Show the empty state for an Activity filter or search with no results, instead of a spinner that never ends.
 - [CHANGE][all] Flatten the Deposit, Withdraw and Red Packets tiles on Home.
+- [CHANGE][all] Give the bottom navigation's selected tab and the plus button a soft, rounded finish.
 - [CHANGE][mobile] Show new Bread artwork on the load screen.
 
 ## 1.19.8 (TBD)

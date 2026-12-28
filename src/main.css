@@ -1049,6 +1049,15 @@ body[data-page-card][data-page-card-home]::before {
     --ds-lens-muted: #5a5652;
     --ds-shadow-raised: 0 0 0 1px rgba(63, 63, 63, 0.06), 0 1px 2px rgba(0, 0, 0, 0.06), 0 2px 8px rgba(0, 0, 0, 0.08);
     --ds-shadow-raised-pressed: 0 0 0 1px rgba(63, 63, 63, 0.06), 0 1px 1px rgba(0, 0, 0, 0.05);
+    /* A soft button (the bottom bar's selected tab and the plus, which float over the page): a white key with rounded
+     * sides. No outline: the rim greys as it curves away, most along the bottom, over a drop that falls down and a
+     * little to the right. Pressed, the drop goes and the light turns over. */
+    --ds-soft-face: radial-gradient(120% 95% at 50% 32%, rgba(63, 63, 63, 0) 62%, rgba(63, 63, 63, 0.045) 100%);
+    --ds-shadow-soft:
+      inset 0 0 5px rgba(63, 63, 63, 0.13), inset 0 -4px 7px -2px rgba(63, 63, 63, 0.15), 0 0 1px rgba(63, 63, 63, 0.16),
+      0 1px 2px rgba(63, 63, 63, 0.07), 2px 8px 12px rgba(63, 63, 63, 0.11);
+    --ds-shadow-soft-pressed:
+      inset 0 0 3px rgba(63, 63, 63, 0.18), inset 0 2px 5px rgba(63, 63, 63, 0.12), 0 1px 1px rgba(63, 63, 63, 0.08);
     /* A glossy key (Home's Deposit and Withdraw): a bright top lip, a grey ring for its outline and a
      * soft drop. Pressed, the drop tightens as the key shrinks a little. */
     --ds-shadow-chunky:
@@ -1253,6 +1262,12 @@ body[data-page-card][data-page-card-home]::before {
     --ds-shadow-raised:
       inset 0 1px 0 rgba(255, 255, 255, 0.1), 0 0 0 1px rgba(255, 255, 255, 0.06), 0 1px 2px rgba(0, 0, 0, 0.5);
     --ds-shadow-raised-pressed: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 0 0 1px rgba(255, 255, 255, 0.06);
+    /* Dark lights the soft button's top edge and shades its bottom one, over a black drop. */
+    --ds-soft-face: linear-gradient(180deg, rgba(255, 255, 255, 0.05), rgba(255, 255, 255, 0) 60%);
+    --ds-shadow-soft:
+      inset 0 1px 1px rgba(255, 255, 255, 0.12), inset 0 -4px 7px -2px rgba(0, 0, 0, 0.35),
+      0 0 0 1px rgba(255, 255, 255, 0.05), 2px 8px 12px rgba(0, 0, 0, 0.4);
+    --ds-shadow-soft-pressed: inset 0 2px 5px rgba(0, 0, 0, 0.4), 0 0 0 1px rgba(255, 255, 255, 0.05);
     /* Dark keeps the chunky key's shape: a faint ring and a near-black edge under it. */
     --ds-shadow-chunky: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 0 0 1.5px rgba(255, 255, 255, 0.1);
     --ds-shadow-chunky-pressed: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 0 0 1.5px rgba(255, 255, 255, 0.1);
