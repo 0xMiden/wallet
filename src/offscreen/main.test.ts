@@ -8152,7 +8152,6 @@ describe('offscreen/main — WASM lock recovery hook', () => {
         const opBWait = new Promise<void>(resolve => {
           releaseOpB = resolve;
         });
-        let secondSignErr: unknown;
         let execCalls = 0;
         G.__off.guardianExecuteRequest = jest.fn(async () => {
           execCalls += 1;
@@ -8176,8 +8175,7 @@ describe('offscreen/main — WASM lock recovery hook', () => {
             await liveSign(new Uint8Array([1]), new Uint8Array([2]));
           } catch {
             await opBWait;
-            // Re-invoke after op A's late reply settles: op B's ambient currentOpId must still be set.
-            secondSignErr = await liveSign(new Uint8Array([1]), new Uint8Array([2])).catch((err: unknown) => err);
+            // Throw immediately without re-signing so a clobbered lastSignFailure is never overwritten.
             throw new Error('sdk wrapped locked error');
           }
           throw new Error('expected sign rejection');
@@ -8207,7 +8205,6 @@ describe('offscreen/main — WASM lock recovery hook', () => {
         await flush();
         releaseOpB();
         const opBResult = await replyB;
-        expect(secondSignErr).toMatchObject({ message: expect.stringContaining('vault locked') });
         expect(opBResult).toMatchObject({
           ok: false,
           errorOffscreenGuardian: {
@@ -8221,6 +8218,76 @@ describe('offscreen/main — WASM lock recovery hook', () => {
         G.__off.guardianExecuteRequest = previousExecute;
         G.chrome.runtime.sendMessage = previousSendMessage;
       }
+    }
+
+    // Separately verify op A's finally does not clear a same-op_id successor's ambient currentOpId.
+    let resolveLateSign!: (resp: unknown) => void;
+    let signCalls = 0;
+    let secondSignErr: unknown;
+    const previousExecute = G.__off.guardianExecuteRequest;
+    const previousSendMessage = G.chrome.runtime.sendMessage;
+    try {
+      G.chrome.runtime.sendMessage = jest.fn(async (msg: { type?: string; sign_id?: string }) => {
+        if (msg?.type === OFFSCREEN_SIGN_REQUEST) {
+          signCalls += 1;
+          if (signCalls === 1) {
+            return new Promise(resolve => {
+              resolveLateSign = resolve;
+            });
+          }
+          return { ok: false, sign_id: msg.sign_id, error: 'vault locked', reason: 'locked' };
+        }
+        return msg?.type === OFFSCREEN_SUBMIT_GATE ? { ok: true } : undefined;
+      });
+      let releaseOpB!: () => void;
+      const opBWait = new Promise<void>(resolve => {
+        releaseOpB = resolve;
+      });
+      let execCalls = 0;
+      G.__off.guardianExecuteRequest = jest.fn(async () => {
+        execCalls += 1;
+        const signCb = G.__off.createOptions.at(-1).signCallback as (
+          pk: Uint8Array,
+          inp: Uint8Array
+        ) => Promise<Uint8Array>;
+        if (execCalls === 1) {
+          await signCb(new Uint8Array([1]), new Uint8Array([2])).catch(() => {});
+          return {
+            result: { serialize: () => new Uint8Array([1]) },
+            id: { toHex: () => 'h' },
+            prove: async () => ({ submit: async () => ({ apply: async () => {} }) })
+          };
+        }
+        await opBWait;
+        secondSignErr = await signCb(new Uint8Array([1]), new Uint8Array([2])).catch((err: unknown) => err);
+        throw new Error('sdk wrapped locked error');
+      });
+      const { __evictHolder } = jest.requireMock('lib/miden/sdk/miden-client') as { __evictHolder: () => void };
+      const req = callReq({
+        op_id: 'op-shared-id',
+        method: 'guardianPipeline',
+        argsB64: [encodeArg('acct-1'), encodeArg(new Uint8Array([1, 2, 3])), encodeArg(true), encodeArg(null)]
+      });
+      const replyA = new Promise<Record<string, unknown>>(resolve => {
+        listener(req, {}, resp => resolve(resp as Record<string, unknown>));
+      });
+      await flush();
+      __evictHolder();
+      firePoisoned();
+      await flush();
+      expect((await replyA).ok).toBe(false);
+      const replyB = new Promise<Record<string, unknown>>(resolve => {
+        listener(req, {}, resp => resolve(resp as Record<string, unknown>));
+      });
+      await flush();
+      resolveLateSign({ ok: false, reason: 'internal', error: 'late evicted fault', sign_id: 's1' });
+      await flush();
+      releaseOpB();
+      await replyB;
+      expect(secondSignErr).toMatchObject({ message: expect.stringContaining('vault locked') });
+    } finally {
+      G.__off.guardianExecuteRequest = previousExecute;
+      G.chrome.runtime.sendMessage = previousSendMessage;
     }
   });
 

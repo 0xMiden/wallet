@@ -2287,15 +2287,6 @@ async function handleCall(msg: OffscreenCallRequest, sendResponse: (r?: unknown)
       // Stash the ambient op_id for the duration of the WASM op so the reverse-IPC
       // sign stub (invoked mid-execute) can tag its request with this op (design
       // §2.4). Scoped tightly to the locked section: the mutex serializes ops, so
-      // exactly one op's id is live at a time — EXCEPT while a mutex-yielding dispatch
-      // (the commit-wait, follow-up #1) sleeps, which is why it re-asserts via the
-      // per-op closure below (follow-up #2). No `await` separates these two
-      // assignments, so the closure is always bound to the same op as `currentOpId`.
-      currentOpId = msg.op_id;
-      currentDispatchContext = null;
-      reassertCurrentOpId = () => {
-        currentOpId = msg.op_id;
-      };
       // Now that this op has WON the WASM mutex and is about to execute, tell the
       // SW to arm its write deadline at execution start. A recovery import also needs
       // the SW to confirm its storage context after the queue wait.
@@ -2352,6 +2343,7 @@ async function handleCall(msg: OffscreenCallRequest, sendResponse: (r?: unknown)
       };
       activeContext = context;
       currentDispatchContext = context;
+      currentOpId = msg.op_id;
       reassertCurrentOpId = () => {
         currentOpId = msg.op_id;
         currentDispatchContext = context;
@@ -2372,6 +2364,7 @@ async function handleCall(msg: OffscreenCallRequest, sendResponse: (r?: unknown)
         if (currentDispatchContext === context) {
           currentDispatchContext = null;
           currentOpId = null;
+          reassertCurrentOpId = () => {};
         }
         recordProveTiming(`call '${msg.method}' dispatch settled; releasing WASM mutex`);
       }
@@ -2417,13 +2410,8 @@ async function handleCall(msg: OffscreenCallRequest, sendResponse: (r?: unknown)
     // re-tags onto the successor's own error. Clear it while it is still
     // provably ours; a corpse sign then fails loudly on the no-ambient-id guard.
     if (activeContext) activeContext.lastSignFailure = undefined;
-    if (activeContext) {
-      if (currentDispatchContext === activeContext) {
-        currentDispatchContext = null;
-        currentOpId = null;
-        reassertCurrentOpId = () => {};
-      }
-    } else if (currentDispatchContext === null && currentOpId === msg?.op_id) {
+    if (activeContext && currentDispatchContext === activeContext) {
+      currentDispatchContext = null;
       currentOpId = null;
       reassertCurrentOpId = () => {};
     }
