@@ -62,6 +62,8 @@ export interface RelayFeeReserve {
   perRelay: Readonly<Record<RelayRoute, bigint | null>>;
   /** The Circle relay estimate before the wallet adds its reserve margin. */
   circleEstimate?: bigint;
+  /** The Agglayer relay estimate before the wallet adds its reserve margin. */
+  agglayerEstimate?: bigint;
 }
 
 const ZERO_PER_RELAY: RelayFeeReserve['perRelay'] = { agglayer: 0n, epoch: 0n, usdcx: 0n };

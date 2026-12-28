@@ -40,12 +40,13 @@ import { depositSheetOf } from './deposit-handover';
 import { arrivalKeyOf, mergeRouteOptions } from './deposit-routes';
 import {
   arrivalBurnStale,
-  circleRelayFeeEstimateOf,
-  circleRelayFeeLabelOf,
   lowerHexAddress,
   midenUsdcDecimalsOf,
   quoteFailedFor,
-  sendReady
+  relayFeeEstimateOf,
+  relayFeeLimitLabelOf,
+  sendReady,
+  shownRelayEstimateOf
 } from './deposit-screen-helpers';
 import type { ConfirmResult, DepositError, EvmBridgeDepositScreenProps } from './deposit-screen-types';
 import {
@@ -54,6 +55,7 @@ import {
   epochReceiveOf,
   type EpochSendQuote,
   type RelayAmountsInput,
+  relayReviewReceive,
   relayRouteRows,
   relayRouteView,
   unitsValue
@@ -323,15 +325,18 @@ export const AddressDepositScreen: React.FC<EvmBridgeDepositScreenProps> = props
   // What the user sends: the typed amount, once the route's numbers are known (Review waits until then).
   const relaySendUnits = relayView.sendUnits;
   const relaySent = unitsValue(relaySendUnits, sourceDecimals);
+  // What arrives at the full relay fee reserve. The pending deposit records this amount.
   const relayReceived = relayView.received;
   // Two rows: the fee of the route, and the relay fee (`deduct` gas mode only; undefined in `sponsor` mode).
   const relayBridgeFee = relayView.bridgeFee;
   const relayGasFee = relayView.relayFee;
-  const circleRelayFeeLabel = circleRelayFeeLabelOf(relayRoute, t('depositFlowRelayFeeLimit'));
-  const circleRelayFeeEstimate = circleRelayFeeEstimateOf(relayRoute, feeReserve.circleEstimate, feeTokenDecimals);
-  const relayFeeShare = relayView.feeShare;
+  const relayEstimate = shownRelayEstimateOf(relayRoute, feeReserve);
+  const relayFeeLabel = relayFeeLimitLabelOf(relayRoute, relayEstimate, t('depositFlowRelayFeeLimit'));
+  const relayFeeEstimate = relayFeeEstimateOf(relayEstimate, feeTokenDecimals);
+  // The amount step and the review show these values. The record and `canConfirm` do not use them.
+  const shownReceive = relayReviewReceive(relayRoute, relayAmountsInput, relayEstimate);
   const relayUsd = amountValueUsd(unitsValue(typedUnits, sourceDecimals), depositPrice.priceUsd);
-  const relayReceivedUsd = amountValueUsd(relayReceived, depositPrice.priceUsd);
+  const shownReceivedUsd = amountValueUsd(shownReceive.received, depositPrice.priceUsd);
   // The typed amount is in the source token, so it takes the source token's decimals on every route.
   const relayInputDecimals = sourceDecimals;
   const relaySourceToken = { symbol: tokenLabel, logoFaucetId: outputFaucetId };
@@ -1022,15 +1027,16 @@ export const AddressDepositScreen: React.FC<EvmBridgeDepositScreenProps> = props
             bridgeFee={relayBridgeFee}
             // `deduct` mode: the relayer takes its gas out of the deposit, and the gas row shows that relay fee.
             relayFee={relayGasFee}
-            relayFeeLabel={circleRelayFeeLabel}
-            relayFeeEstimate={circleRelayFeeEstimate}
+            relayFeeLabel={relayFeeLabel}
+            relayFeeEstimate={relayFeeEstimate}
             routeName={routeNameOf(relayRoute)}
             routeCount={sheetRouteOptions.length}
             onChangeRoute={() => setRouteSheetOpen(true)}
             // The mock-up states no arrival time for Circle and leaves the row out (`viewAmount`).
             arrivesIn={relayRoute === 'usdcx' ? undefined : arrivesInOf(relayRoute, sourceChainId)}
-            received={relayReceived}
-            receivedUsd={relayReceivedUsd}
+            received={shownReceive.received}
+            receivedUsd={shownReceivedUsd}
+            receivedMinimum={shownReceive.minimum}
             depositCapUsd={capVerdict.state === 'exceeded' ? capVerdict.capUsd : undefined}
             depositCapUnpriced={capVerdict.state === 'unpriced' ? capHoldError?.text : undefined}
             notice={
@@ -1048,19 +1054,20 @@ export const AddressDepositScreen: React.FC<EvmBridgeDepositScreenProps> = props
         return gateEpochWithdrawal(
           <DepositReviewView
             layout={layout}
-            received={relayReceived ?? ZERO_AMOUNT}
-            receivedUsd={relayReceivedUsd}
+            received={shownReceive.received ?? ZERO_AMOUNT}
+            receivedUsd={shownReceivedUsd}
+            receivedMinimum={shownReceive.minimum}
             receivedToken={relayReceivedToken}
             amount={relaySent ?? ZERO_AMOUNT}
             sourceToken={relaySourceToken}
             network={relayNetwork}
             bridgeFee={relayBridgeFee}
             relayFee={relayGasFee}
-            relayFeeLabel={circleRelayFeeLabel}
-            relayFeeEstimate={circleRelayFeeEstimate}
+            relayFeeLabel={relayFeeLabel}
+            relayFeeEstimate={relayFeeEstimate}
             routeName={routeNameOf(relayRoute)}
             arrivesIn={arrivesInOf(relayRoute, sourceChainId)}
-            feeShare={relayFeeShare}
+            feeShare={shownReceive.feeShare}
             onConfirm={handleRelaySlide}
             confirmDisabled={relaySendUnits === null || !canConfirmRoute}
             confirmResetKey={slideResetKey}

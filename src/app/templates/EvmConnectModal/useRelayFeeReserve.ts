@@ -396,13 +396,20 @@ export function useRelayFeeReserve(input: RelayFeeReserveInput): RelayFeeReserve
     return pendingRoutes.includes(route) ? { kind: 'pending' } : { kind: 'none' };
   };
   const circle = stateOf('usdcx');
+  const agglayer = stateOf('agglayer');
   const sponsorCheck = sponsorKey === null ? undefined : sponsorChecks[sponsorKey];
   const reserve =
     gasMode === 'deduct'
-      ? relayFeeReserveOf(limit, { agglayer: stateOf('agglayer'), epoch: stateOf('epoch'), usdcx: circle })
+      ? relayFeeReserveOf(limit, { agglayer, epoch: stateOf('epoch'), usdcx: circle })
       : relaySponsorReserveOf(sponsorCheck, active && sponsorKey !== null);
-  const next =
-    reserve.status === 'ready' && circle.kind === 'fee' ? { ...reserve, circleEstimate: circle.fee } : reserve;
+  const next: RelayFeeReserve =
+    reserve.status === 'ready'
+      ? {
+          ...reserve,
+          ...(circle.kind === 'fee' && { circleEstimate: circle.fee }),
+          ...(agglayer.kind === 'fee' && { agglayerEstimate: agglayer.fee })
+        }
+      : reserve;
   // The same values give the same object, so the callers' memos and callbacks do not change on each render.
   const last = useRef<RelayFeeReserve>(next);
   if (!sameReserve(last.current, next)) last.current = next;
@@ -415,6 +422,7 @@ function sameReserve(left: RelayFeeReserve, right: RelayFeeReserve): boolean {
     left.blocked === right.blocked &&
     left.checking === right.checking &&
     left.circleEstimate === right.circleEstimate &&
+    left.agglayerEstimate === right.agglayerEstimate &&
     ROUTES.every(route => left.perRelay[route] === right.perRelay[route])
   );
 }

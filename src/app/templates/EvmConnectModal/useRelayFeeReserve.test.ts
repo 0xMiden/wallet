@@ -330,6 +330,19 @@ describe('useRelayFeeReserve', () => {
     expect(result.current.perRelay.usdcx).toBe(50_000n);
   });
 
+  it('gives the Agglayer estimate beside its reserve, and none after a failed estimate', async () => {
+    mockEstimate.mockResolvedValueOnce({ fee: 30_000n });
+    const { result } = renderHook(() => useRelayFeeReserve(input({ estimateCalls: AGGLAYER_CALLS })));
+    await waitFor(() => expect(result.current.agglayerEstimate).toBe(30_000n));
+    expect(result.current.perRelay.agglayer).toBe(50_000n);
+    expect(result.current.circleEstimate).toBeUndefined();
+
+    mockEstimate.mockRejectedValueOnce(new RelayApiError('simulation_failed', 409, 'no'));
+    const failed = renderHook(() => useRelayFeeReserve(input({ estimateCalls: AGGLAYER_CALLS })));
+    await waitFor(() => expect(failed.result.current.perRelay.agglayer).toBe(50_000n));
+    expect(failed.result.current.agglayerEstimate).toBeUndefined();
+  });
+
   it('does not expose a Circle estimate when the reserve is unavailable or the estimate is not a fee', async () => {
     mockEstimate.mockRejectedValueOnce(new RelayRefusedError('fee-price-unavailable'));
     const { result } = renderHook(() => useRelayFeeReserve(input({ estimateCalls: { usdcx: [CALL] } })));

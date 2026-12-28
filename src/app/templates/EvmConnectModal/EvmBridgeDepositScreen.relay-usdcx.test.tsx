@@ -880,6 +880,85 @@ describe('EvmBridgeDepositScreen from a relay source: Circle executor route', ()
       expect(screen.getByTestId('deposit-review-relay-fee')).toHaveTextContent('depositFlowRelayFeeLimit');
     });
 
+    describe('with a Circle fee of 0.03 and a relay fee limit of 0.50', () => {
+      const LIMIT = 500_000n;
+      const toReview = async (amount: string) => {
+        await renderRelay();
+        await typeAmount(amount);
+        fireEvent.click(screen.getByTestId('deposit-amount-review'));
+        await settle();
+      };
+
+      beforeEach(() => {
+        mockFee = 30_000n;
+        mockReservePerRelay = LIMIT;
+        // Twice the estimate is above the limit, so the reserve is the limit.
+        mockCircleEstimate = 260_000n;
+      });
+
+      it('shows the same amounts on the amount step as on the review', async () => {
+        await renderRelay();
+        await typeAmount('2');
+
+        expect(screen.getByTestId('deposit-receipt-total-amount')).toHaveTextContent('≈ 1.71 USDCx');
+        expect(screen.getByTestId('deposit-receipt-total')).toHaveTextContent(
+          'depositFlowUsdEstimate {"value":"$1.71"}'
+        );
+        expect(screen.getByTestId('deposit-receipt-received-minimum')).toHaveTextContent('1.47 USDCx');
+      });
+
+      it('reviews the amount at the estimated relay fee and records the amount at the maximum', async () => {
+        await toReview('2');
+
+        expect(screen.getByTestId('deposit-review-received')).toHaveTextContent('≈ 1.71 USDCx');
+        expect(screen.getByTestId('deposit-review-hero')).toHaveTextContent('depositFlowUsdEstimate {"value":"$1.71"}');
+        const minimum = screen.getByTestId('deposit-review-received-minimum');
+        expect(minimum).toHaveTextContent('oneClickMinimumReceived');
+        expect(minimum).toHaveTextContent('1.47 USDCx');
+        expect(minimum).not.toHaveTextContent('≈');
+        // 0.29 of 2 is 14.5 %. As a float it is just below the half. At the maximum fee it is 26.5 %.
+        expect(screen.getByTestId('deposit-review-high-fee')).toHaveTextContent('{"percent":"14"}');
+        expect(screen.getByTestId('deposit-review-relay-fee-estimate')).toHaveTextContent('0.26 USDC');
+        expect(screen.getByTestId('deposit-review-relay-fee')).toHaveTextContent('0.5 USDC');
+
+        fireEvent.click(screen.getByTestId('deposit-review-confirm'));
+        await settle();
+        expect(mockPending).toEqual([
+          expect.objectContaining({
+            amountBaseUnits: '2000000',
+            feeReserveBaseUnits: LIMIT.toString(),
+            outputAmount: '1.47'
+          })
+        ]);
+      });
+
+      it('gives no high-fee warning when only the maximum relay fee is above the threshold', async () => {
+        // 0.29 of 10 is 2.9 %. At the maximum fee it is 5.3 %.
+        await toReview('10');
+
+        expect(screen.getByTestId('deposit-review-received')).toHaveTextContent('≈ 9.71 USDCx');
+        expect(screen.queryByTestId('deposit-review-high-fee')).not.toBeInTheDocument();
+      });
+
+      it('reviews one amount, at the maximum relay fee, with no estimate', async () => {
+        mockCircleEstimate = undefined;
+        await toReview('2');
+
+        expect(screen.getByTestId('deposit-review-received').textContent).toBe('1.47 USDCx');
+        expect(screen.queryByTestId('deposit-review-received-minimum')).not.toBeInTheDocument();
+        expect(screen.queryByTestId('deposit-review-relay-fee-estimate')).not.toBeInTheDocument();
+        expect(screen.getByTestId('deposit-review-high-fee')).toHaveTextContent('{"percent":"27"}');
+      });
+
+      it('reviews one amount in sponsor mode', async () => {
+        mockGasMode = 'sponsor';
+        await toReview('2');
+
+        expect(screen.getByTestId('deposit-review-received').textContent).toBe('1.97 USDCx');
+        expect(screen.queryByTestId('deposit-review-received-minimum')).not.toBeInTheDocument();
+      });
+    });
+
     it('burns the typed amount less the checked relay fee and the Circle fee', async () => {
       const relayFee = 30_000n;
       mockQuoteRelayFee.mockResolvedValue(checkedQuote(relayFee));

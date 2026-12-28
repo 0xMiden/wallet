@@ -4,6 +4,7 @@ import {
   amountValueUsd,
   epochReceiveOf,
   type RelayAmountsInput,
+  relayReviewReceive,
   relayRouteRows,
   relayRouteView,
   unitsValue
@@ -282,6 +283,57 @@ describe('relayRouteView: the relay fee reserve of deduct mode', () => {
     expect(rows.find(row => row.id === 'agglayer')).toMatchObject({
       received: { amount: ONE - RESERVE, decimals: 18 },
       fee: { kind: 'amount', value: { amount: RESERVE, decimals: 18 } }
+    });
+  });
+});
+
+describe('relayReviewReceive', () => {
+  /** 2 USDC on Circle's executor route: a bridge fee of 0.03 and a relay fee limit of 0.50. */
+  const circle = (overrides: Partial<RelayAmountsInput> = {}): RelayAmountsInput =>
+    input({
+      typedUnits: 2_000_000n,
+      typedText: '2',
+      sourceDecimals: 6,
+      circleExecutor: true,
+      circleFee: 30_000n,
+      relayReserve: { agglayer: 500_000n, epoch: 500_000n, usdcx: 500_000n },
+      ...overrides
+    });
+  const units = (amount: bigint) => ({ amount, decimals: 6 });
+
+  it('leads with the amount at the estimate and keeps the amount at a capped reserve as the minimum', () => {
+    // The estimate is 0.26. Twice the estimate is above the limit, so the reserve is the limit.
+    const receive = relayReviewReceive('usdcx', circle(), 260_000n);
+
+    expect(receive.received).toEqual(units(1_710_000n));
+    expect(receive.minimum).toEqual(units(1_470_000n));
+    expect(receive.feeShare).toBeCloseTo(0.145);
+  });
+
+  it('does the same on a 1:1 route', () => {
+    expect(relayReviewReceive('agglayer', circle(), 260_000n)).toMatchObject({
+      received: units(1_740_000n),
+      minimum: units(1_500_000n),
+      feeShare: 0.13
+    });
+  });
+
+  it.each<[string, RelayRoute, Partial<RelayAmountsInput>, bigint | undefined]>([
+    ['there is no estimate', 'usdcx', {}, undefined],
+    ['the estimate is the reserve', 'usdcx', {}, 500_000n],
+    ['the estimate is above the reserve', 'usdcx', {}, 600_000n],
+    ['the reserve is 0', 'usdcx', { relayReserve: { agglayer: 0n, epoch: 0n, usdcx: 0n } }, 260_000n],
+    ['the route is Epoch', 'epoch', { epochReceive: { units: 1_470_000n, decimals: 6 } }, 260_000n],
+    // The estimate would leave an amount, but the reserve does not: the deposit has no fit.
+    ['the reserve takes all of the amount', 'usdcx', { typedUnits: 400_000n }, 260_000n]
+  ])('gives the amount at the reserve and no minimum when %s', (_case, route, overrides, estimate) => {
+    const amounts = circle(overrides);
+    const view = relayRouteView(route, amounts);
+
+    expect(relayReviewReceive(route, amounts, estimate)).toEqual({
+      received: view.received,
+      minimum: undefined,
+      feeShare: view.feeShare
     });
   });
 });

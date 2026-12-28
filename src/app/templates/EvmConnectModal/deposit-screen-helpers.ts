@@ -17,6 +17,7 @@ import { type DepositToken, epochTokenKey, type OfferedErc20 } from './deposit-t
 import type { EpochSendQuote } from './relay-amounts';
 import { ARRIVAL_PRICING_MAX_AGE_MS } from './relay-arrival-fee';
 import type { RelayRoute } from './relay-deposit-record';
+import type { RelayFeeReserve } from './relay-fee-reserve';
 
 /** Native-ETH source token symbol/decimals (the non-USDC deposit option). */
 // Also the symbol the AggLayer bridge-in matcher requires on a native deposit's tracker.
@@ -121,20 +122,36 @@ export function currentUsdcxQuoteOf(
   return same ? quote : undefined;
 }
 
-/** The label of the relay fee row on the Circle route, where the row shows the limit of the fee. */
-export function circleRelayFeeLabelOf(route: RelayRoute, label: string): string | undefined {
-  return route === 'usdcx' ? label : undefined;
+/**
+ * The relay's estimate of its fee that the screen shows for the route, or undefined with none. The Epoch route shows
+ * none: its receive amount is a quote for the amount less the reserve, so an estimate has no receive amount of its own.
+ */
+export function shownRelayEstimateOf(
+  route: RelayRoute,
+  reserve: Pick<RelayFeeReserve, 'circleEstimate' | 'agglayerEstimate'>
+): bigint | undefined {
+  switch (route) {
+    case 'usdcx':
+      return reserve.circleEstimate;
+    case 'agglayer':
+      return reserve.agglayerEstimate;
+    case 'epoch':
+      return undefined;
+  }
 }
 
-/** The relay's estimate of its fee on the Circle route as a fee row, or undefined on another route or with none. */
-export function circleRelayFeeEstimateOf(
+/** The label of the relay fee row where the row shows the limit of the fee: on Circle, and beside an estimate. */
+export function relayFeeLimitLabelOf(
   route: RelayRoute,
   estimate: bigint | undefined,
-  decimals: number
-): DepositFee | undefined {
-  return route === 'usdcx' && estimate !== undefined
-    ? { kind: 'amount', value: { amount: estimate, decimals } }
-    : undefined;
+  label: string
+): string | undefined {
+  return route === 'usdcx' || estimate !== undefined ? label : undefined;
+}
+
+/** The relay's estimate of its fee as a fee row, or undefined with no estimate. */
+export function relayFeeEstimateOf(estimate: bigint | undefined, decimals: number): DepositFee | undefined {
+  return estimate === undefined ? undefined : { kind: 'amount', value: { amount: estimate, decimals } };
 }
 
 /** The routes whose estimate calls are not known yet: those given, and Circle's while its calls are pending. */
