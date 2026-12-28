@@ -1,4 +1,4 @@
-import { activeReviews, list, resource, stagedClient, stateOf } from './apple.mjs';
+import { activeReviews, appIdentity, list, resource, stagedClient, stateOf } from './apple.mjs';
 
 const completedStates = new Set([
   'READY_FOR_SALE',
@@ -40,9 +40,16 @@ function checkedVersion(value) {
   return value;
 }
 
-async function verifyVersionApp(client, versionId, options) {
-  const related = await client.request('GET', `/v1/appStoreVersions/${versionId}/app`);
-  const app = resource(related?.data, 'apps');
+function verifyIncludedApp(reply, options) {
+  const rel = reply?.data?.relationships?.app?.data;
+  if (rel?.type !== 'apps' || rel.id !== options.appId) {
+    throw new Error('Apple version has an unexpected app identity');
+  }
+  const includedApps = Array.isArray(reply?.included) ? reply.included.filter(item => item?.type === 'apps') : [];
+  if (includedApps.length !== 1) {
+    throw new Error('Apple version app identity is missing or ambiguous');
+  }
+  const app = resource(includedApps[0], 'apps');
   if (app.id !== options.appId || app.attributes?.bundleId !== options.bundleId) {
     throw new Error('Apple version has an unexpected app identity');
   }
@@ -60,14 +67,13 @@ export async function prepare(client, options) {
     },
     'apple-prepare-preflight'
   );
-  const appPath = `/v1/apps/${options.appId}`;
-  const { data } = await client.request('GET', appPath);
-  const app = resource(data, 'apps');
-  if (app.id !== options.appId || app.attributes?.bundleId !== options.bundleId) {
-    throw new Error('Apple app identity does not match the configured Bread app');
-  }
+  await appIdentity(client, options);
   const versions = (
-    await list(client, `${appPath}/appStoreVersions?filter%5Bplatform%5D=IOS&limit=200`, 'appStoreVersions')
+    await list(
+      client,
+      `/v1/apps/${options.appId}/appStoreVersions?filter%5Bplatform%5D=IOS&limit=200`,
+      'appStoreVersions'
+    )
   ).map(checkedVersion);
   const matching = versions.filter(value => value.attributes.versionString === options.version);
   if (matching.length > 1) throw new Error('Apple version selection is ambiguous');
@@ -97,7 +103,10 @@ export async function prepare(client, options) {
     if (reviews.length > 0) {
       throw new Error('An active Apple review submission must finish before renaming the draft');
     }
-    const currentReply = await client.request('GET', `/v1/appStoreVersions/${draft.id}?include=build`);
+    const currentReply = await client.request(
+      'GET',
+      `/v1/appStoreVersions/${draft.id}?include=app,build&fields%5Bapps%5D=name%2CbundleId`
+    );
     const current = checkedVersion(currentReply?.data);
     if (
       current.id !== draft.id ||
@@ -106,7 +115,7 @@ export async function prepare(client, options) {
     ) {
       throw new Error('Apple draft changed before renaming it in place');
     }
-    await verifyVersionApp(client, draft.id, options);
+    verifyIncludedApp(currentReply, options);
     if (
       !current.relationships?.build ||
       !Object.hasOwn(current.relationships.build, 'data') ||
@@ -167,7 +176,15 @@ export async function prepare(client, options) {
   ) {
     throw new Error('Apple created version does not match the requested automatic-release skeleton');
   }
-  await verifyVersionApp(client, created.id, options);
+  const related = await client.request(
+    'GET',
+    `/v1/appStoreVersions/${created.id}?include=app&fields%5Bapps%5D=name%2CbundleId`
+  );
+  const verified = checkedVersion(related?.data);
+  if (verified.id !== created.id) {
+    throw new Error('Apple created version identity changed');
+  }
+  verifyIncludedApp(related, options);
   return {
     platform: 'ios',
     appId: options.appId,
