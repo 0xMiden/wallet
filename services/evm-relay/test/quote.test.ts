@@ -256,8 +256,8 @@ describe('POST /v1/quote', () => {
       const harness = harnessFor();
       const funded = await bodyOf(await postQuote(harness, quoteBody()));
       if (typeof funded.gas !== 'string') throw new Error('The quote failed');
-      // The cost is the quote gas at 2.1 gwei (twice the base fee plus the priority fee); one wei less is not enough.
-      const cost = BigInt(funded.gas) * 2_100_000_000n;
+      // The cost is the quote gas at 4.1 gwei (`maxFeeOf` of the test state); one wei less is not enough.
+      const cost = BigInt(funded.gas) * 4_100_000_000n;
       const estimateRequest = { method: 'POST', body: JSON.stringify(quoteBody()), headers: CALLER };
 
       harness.reader.quote = quoteState({ relayerBalance: cost - 1n });
@@ -282,10 +282,10 @@ describe('POST /v1/quote', () => {
     try {
       const harness = harnessFor();
       const estimateRequest = { method: 'POST', body: JSON.stringify(quoteBody()), headers: CALLER };
-      // The lower bound of the gas of a batch is the signed calibration estimate, at 2.1 gwei (twice the base fee plus
-      // the priority fee). A relayer with one wei less cannot pay any batch, so a batch that reverts in the simulation
-      // (it runs as the relayer on the estimate route) says nothing about the calls.
-      const least = quoteState().calibration.signed * 2_100_000_000n;
+      // The lower bound of the gas of a batch is the signed calibration estimate, at 4.1 gwei (`maxFeeOf` of the test
+      // state). A relayer with one wei less cannot pay any batch, so a batch that reverts in the simulation (it runs as
+      // the relayer on the estimate route) says nothing about the calls.
+      const least = quoteState().calibration.signed * 4_100_000_000n;
 
       harness.reader.quote = quoteState({ batchEstimate: null, relayerBalance: least - 1n });
       await expectError(await postQuote(harness, quoteBody()), 503, 'relayer_unfunded');

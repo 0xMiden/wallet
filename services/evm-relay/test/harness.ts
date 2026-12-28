@@ -72,7 +72,7 @@ export function oneChainConfig(): string {
 
 /**
  * The account state that the fake reader returns, unless a test sets another. The relayer holds 1 native coin, and
- * the `maxFeePerGas` is 2.1 gwei, so the sponsor reserve is 0.0021 native coin.
+ * the `maxFeePerGas` is 4.1 gwei, so the sponsor reserve is 0.0041 native coin.
  */
 export function readState(overrides: Partial<AccountState> = {}): AccountState {
   return {
@@ -265,6 +265,7 @@ export class TestSenders {
       },
       receipts: async (_target, hashes) => hashes.map(hash => this.receipts.get(hash) ?? null),
       fees: async () => ({ baseFee: 1_000_000_000n, priorityFee: 100_000_000n }),
+      simulate: async () => 'succeeds',
       alarmAt: async () => this.alarms.get(chainId) ?? null,
       schedule: async atMs => {
         this.alarms.set(chainId, atMs);

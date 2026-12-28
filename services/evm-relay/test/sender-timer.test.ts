@@ -14,11 +14,20 @@ import {
   type BatchCall,
   type BatchEnvelope
 } from '../../../src/lib/evm-relay/batch';
-import type { BroadcastOutcome, FeeQuote, ReceiptStatus, RelayAuthorization } from '../src/chain';
+import {
+  maxFeeOf,
+  type BroadcastOutcome,
+  type FeeQuote,
+  type ReceiptStatus,
+  type RelayAuthorization
+} from '../src/chain';
+import type { RetryCall, RetrySimulation } from '../src/retry-simulation';
 import {
   CANCEL_AFTER_DEADLINE_MS,
   CANCEL_GAS,
+  ESCALATE_AFTER_MS,
   FINAL_ROW_TTL_MS,
+  MAX_PRIORITY_FEE_MULTIPLE,
   REPLACE_AFTER_MS,
   RelaySender,
   TICK_INTERVAL_MS,
@@ -45,6 +54,13 @@ function lower(address: string): Hex {
 
 const RELAYER_A = lower(KEY_A.address);
 const RELAYER_B = lower(KEY_B.address);
+
+/** A market far above the fees of `job()`: a late row needs new fees at once. */
+const SPIKE: FeeQuote = { baseFee: 3_000_000_000n, priorityFee: 500_000_000n };
+
+function larger(a: bigint, b: bigint): bigint {
+  return a > b ? a : b;
+}
 
 function job(overrides: Partial<SubmitJob> = {}): SubmitJob {
   return {
@@ -85,6 +101,9 @@ class World {
   sendError: Error | null = null;
   signError: Error | null = null;
   scheduleError: Error | null = null;
+  readonly simulated: { chainId: number; call: RetryCall }[] = [];
+  /** The answer of the fake chain to a simulation. It can also change the world, as time does on a real chain. */
+  simulate: (call: RetryCall) => RetrySimulation | Promise<RetrySimulation> = () => 'succeeds';
   /** The stored `raw_tx` of every row at the start of each broadcast. */
   readonly storedAtSend: unknown[][] = [];
   signDelayMs = 0;
@@ -124,6 +143,10 @@ class World {
         this.feeReads += 1;
         if (this.feeError !== null) throw this.feeError;
         return this.quote;
+      },
+      simulate: async (chainId, call) => {
+        this.simulated.push({ chainId, call });
+        return this.simulate(call);
       },
       alarmAt: async () => this.alarm,
       schedule: async atMs => {
@@ -255,28 +278,71 @@ describe('RelaySender tick', () => {
     expect(world.alarm).toBeNull();
   });
 
-  it('sends the same bytes again without a receipt, and changes neither the row nor the nonce', async () => {
+  it('sends the same bytes again before the row is late, with no fee read and no simulation', async () => {
     const world = new World();
+    world.quote = SPIKE;
     await world.submit();
     const before = world.rows();
-    world.now += 60_000;
+    world.now += REPLACE_AFTER_MS - 1;
     await world.fire();
     expect(world.sent).toEqual([before[0]?.raw_tx, before[0]?.raw_tx]);
     expect(world.rows()).toEqual(before);
     expect(world.meta('next_nonce')).toBe('6');
     expect(world.feeReads).toBe(0);
-    expect(world.alarm).toBe(START + 60_000 + T);
+    expect(world.simulated).toEqual([]);
+    expect(world.alarm).toBe(START + REPLACE_AFTER_MS - 1 + T);
+  });
+
+  it('sends the same bytes again while the fees of a late row are not below the market', async () => {
+    const world = new World();
+    await world.submit();
+    const before = world.rows();
+    // The fees of the row pay exactly the next base fee and the priority fee of the node.
+    world.quote = { baseFee: 2_000_000_000n, priorityFee: 100_000_000n };
+    for (let at = T; at < ESCALATE_AFTER_MS; at += T) {
+      world.now = START + at;
+      await world.fire();
+    }
+    expect(new Set(world.sent)).toEqual(new Set([world.sentAt(0)]));
+    expect(world.rows()).toEqual(before);
   });
 
   it.each([
-    ['the old fees plus 15 %', { baseFee: 1_000_000_000n, priorityFee: 100_000_000n }, 2_415_000_000n, 115_000_000n],
-    ['the node fees', { baseFee: 3_000_000_000n, priorityFee: 500_000_000n }, 6_500_000_000n, 500_000_000n]
-  ])('replaces the fee after the threshold with %s at the same nonce', async (_name, quote, maxFee, priority) => {
+    ['the base fee', { baseFee: 2_000_000_001n, priorityFee: 100_000_000n }],
+    ['the priority fee', { baseFee: 1_000_000_000n, priorityFee: 100_000_001n }]
+  ])('replaces the fee of a late row when %s goes above it', async (_name, quote) => {
+    const world = new World();
+    await world.submit();
+    world.quote = quote;
+    world.now = START + REPLACE_AFTER_MS;
+    await world.fire();
+    expect(world.rows()[0]?.attempts).toBe(2);
+  });
+
+  it('replaces the fee of a lone relay at the first tick, about 30 seconds after the submit', async () => {
+    const world = new World();
+    world.quote = SPIKE;
+    await world.submit();
+    if (world.alarm === null) throw new Error('No alarm');
+    // The runtime runs the alarm at its time, which is some milliseconds before the signature time plus one interval.
+    world.db.run('UPDATE inflight SET signed_at = signed_at + 40');
+    world.now = world.alarm;
+    await world.fire();
+    expect(world.now - START).toBe(30_000);
+    expect(world.rows()[0]?.attempts).toBe(2);
+  });
+
+  // Each case waits until its fees are due: at once below the market, else at the slow escalation.
+  it.each([
+    ['the old fees plus 15 %', { baseFee: 1_000_000_000n, priorityFee: 100_000_000n }, ESCALATE_AFTER_MS, 115_000_000n],
+    ['the node fees', SPIKE, REPLACE_AFTER_MS, 500_000_000n]
+  ])('replaces the fee after the threshold with %s at the same nonce', async (_name, quote, after, priority) => {
     const world = new World();
     world.quote = quote;
+    const maxFee = larger(maxFeeOf(quote), 2_415_000_000n);
     const authorization = await signedAuthorization(3);
     const old = await world.submit({ authorization });
-    world.now = START + REPLACE_AFTER_MS;
+    world.now = START + after;
     await world.fire();
 
     const raw = world.sentAt(1);
@@ -291,7 +357,6 @@ describe('RelaySender tick', () => {
       maxFeePerGas: maxFee,
       maxPriorityFeePerGas: priority
     });
-    expect(maxFee * 100n >= 2_100_000_000n * 115n && maxFee >= 2n * quote.baseFee + quote.priorityFee).toBe(true);
     expect(priority * 100n >= 100_000_000n * 115n && priority >= quote.priorityFee).toBe(true);
     expect(transaction.authorizationList).toEqual([{ ...authorization, v: BigInt(authorization.yParity) + 27n }]);
     await expect(transactionSigner(raw)).resolves.toBe(TEST_EXECUTOR);
@@ -304,7 +369,7 @@ describe('RelaySender tick', () => {
       max_fee: maxFee.toString(),
       max_priority_fee: priority.toString(),
       attempts: 2,
-      signed_at: START + REPLACE_AFTER_MS
+      signed_at: START + after
     });
     expect(world.meta('next_nonce')).toBe('6');
     expect(world.feeReads).toBe(1);
@@ -312,7 +377,7 @@ describe('RelaySender tick', () => {
       ['evm-relay: replaced the fee of nonce 5 on chain 8453, attempt 2.']
     ]);
 
-    // The threshold counts from the new signature: the next tick sends the new bytes again.
+    // The new fees are not below the market: the next tick sends the new bytes again.
     world.now += T;
     await world.fire();
     expect(world.sentAt(2)).toBe(raw);
@@ -335,6 +400,7 @@ describe('RelaySender tick', () => {
     };
     const data = encodeExecution(envelope, calls, `0x${'11'.repeat(65)}`);
     const world = new World();
+    world.quote = SPIKE;
     await world.submit({ data });
     world.now = START + REPLACE_AFTER_MS;
     await world.fire();
@@ -353,6 +419,7 @@ describe('RelaySender tick', () => {
 
   it('completes the row with the old hash when the old transaction is mined after a replacement', async () => {
     const world = new World();
+    world.quote = SPIKE;
     const old = await world.submit();
     world.now = START + REPLACE_AFTER_MS;
     await world.fire();
@@ -366,26 +433,31 @@ describe('RelaySender tick', () => {
 
   it('does not replace the fee after the deadline and sends the same bytes until 60 seconds after it', async () => {
     const world = new World();
+    world.quote = SPIKE;
     await world.submit({ deadline: START / 1000 + 120 });
     const raw = world.sentAt(0);
     world.now = START + 120_000;
     await world.fire();
-    // REPLACE_AFTER_MS after the signature is exactly CANCEL_AFTER_DEADLINE_MS after the deadline: not more.
+    // Exactly CANCEL_AFTER_DEADLINE_MS after the deadline: not more.
     world.now = START + 120_000 + CANCEL_AFTER_DEADLINE_MS;
-    expect(world.now).toBe(START + REPLACE_AFTER_MS);
     await world.fire();
     expect(world.sent).toEqual([raw, raw, raw]);
     expect(world.feeReads).toBe(0);
+    expect(world.simulated).toEqual([]);
     expect(world.rows()[0]).toMatchObject({ attempts: 1, cancel_hashes: '[]', state: 'pending' });
   });
 
   it('bumps a fee of 0 to 1, so a node takes the replacement', async () => {
     const world = new World();
-    world.quote = { baseFee: 0n, priorityFee: 0n };
+    world.quote = { baseFee: 1n, priorityFee: 0n };
     await world.submit({ maxFeePerGas: 0n, maxPriorityFeePerGas: 0n });
     world.now = START + REPLACE_AFTER_MS;
     await world.fire();
-    expect(parseTransaction(world.sentAt(1))).toMatchObject({ nonce: 5, maxFeePerGas: 1n, maxPriorityFeePerGas: 1n });
+    expect(parseTransaction(world.sentAt(1))).toMatchObject({
+      nonce: 5,
+      maxFeePerGas: larger(maxFeeOf(world.quote), 1n),
+      maxPriorityFeePerGas: 1n
+    });
   });
 
   it('does not replace the fee when the node says a mined transaction holds the nonce', async () => {
@@ -438,6 +510,7 @@ describe('RelaySender tick', () => {
 
   it('keeps the nonce rule when a tick and a submit overlap', async () => {
     const world = new World();
+    world.quote = SPIKE;
     world.signDelayMs = 20;
     await world.submit();
     world.now = START + REPLACE_AFTER_MS;
@@ -466,6 +539,268 @@ describe('RelaySender tick', () => {
       [idOf('01'), 5, 'reverted'],
       [idOf('02'), 6, 'pending']
     ]);
+  });
+});
+
+describe('RelaySender retry simulation', () => {
+  /** True for a transfer of the relayer to itself, which takes the nonce of a row in place of its batch. */
+  function isCancel(raw: Hex): boolean {
+    const { to, gas, data } = parseTransaction(raw);
+    return to === RELAYER_A && gas === CANCEL_GAS && data === undefined;
+  }
+
+  it.each([['with an authorization'], ['without an authorization']])(
+    'simulates the exact transaction of the row %s, before it signs',
+    async name => {
+      const world = new World();
+      world.quote = SPIKE;
+      const authorization = name === 'with an authorization' ? await signedAuthorization(0) : null;
+      await world.submit({ authorization });
+      world.simulate = () => {
+        expect(world.rows()[0]?.attempts).toBe(1);
+        return 'succeeds';
+      };
+      world.now = START + T;
+      await world.fire();
+      expect(world.simulated).toEqual([
+        {
+          chainId: 8453,
+          call: {
+            from: RELAYER_A,
+            to: ADDRESS_A,
+            data: '0xdeadbeef',
+            value: 0n,
+            gas: 240_000n,
+            authorizationList:
+              authorization === null ? null : [{ ...authorization, v: BigInt(authorization.yParity) + 27n }]
+          }
+        }
+      ]);
+      expect(world.rows()[0]?.attempts).toBe(2);
+    }
+  );
+
+  it('cancels a row whose batch reverts now, before its deadline, and ends it as expired', async () => {
+    const world = new World();
+    const old = await world.submit();
+    // Its fees are not below the market: the batch would still revert when it is mined.
+    world.simulate = () => 'reverts';
+    world.now = START + T;
+    await world.fire();
+    const cancel = world.sentAt(1);
+    expect(isCancel(cancel)).toBe(true);
+    expect(parseTransaction(cancel).nonce).toBe(5);
+    expect(world.rows()[0]).toMatchObject({
+      state: 'pending',
+      raw_tx: cancel,
+      sent_hashes: JSON.stringify([old, keccak256(cancel)]),
+      cancel_hashes: JSON.stringify([keccak256(cancel)])
+    });
+    expect(jest.mocked(console.warn).mock.calls).toEqual([
+      ['evm-relay: cancelled nonce 5 on chain 8453 because its batch reverts in simulation, attempt 1.']
+    ]);
+
+    // A cancelling row never goes back to the batch, also when the batch passes again.
+    world.simulate = () => 'succeeds';
+    world.quote = SPIKE;
+    world.now += T;
+    await world.fire();
+    expect(world.simulated).toHaveLength(1);
+    expect(isCancel(world.sentAt(2))).toBe(true);
+
+    world.status.set(keccak256(world.sentAt(2)), 'success');
+    world.now += T;
+    await world.fire();
+    expect(world.sender.get(idOf('01'))).toMatchObject({ state: 'expired', txHash: keccak256(world.sentAt(2)) });
+    expect(world.alarm).toBeNull();
+  });
+
+  it.each<[string, () => RetrySimulation]>([
+    ['gives no clear answer', () => 'unknown'],
+    [
+      'throws',
+      () => {
+        throw new Error('connect failed: https://rpc.example/secret-key');
+      }
+    ]
+  ])('signs nothing and sends the stored bytes again when the simulation %s', async (_name, simulate) => {
+    const world = new World();
+    world.quote = SPIKE;
+    await world.submit();
+    const before = world.rows();
+    world.simulate = simulate;
+    world.now = START + ESCALATE_AFTER_MS;
+    await world.fire();
+    expect(world.sent).toEqual([world.sentAt(0), world.sentAt(0)]);
+    expect(world.rows()).toEqual(before);
+    expect(console.error).not.toHaveBeenCalled();
+
+    world.simulate = () => 'succeeds';
+    world.now += T;
+    await world.fire();
+    expect(world.rows()[0]?.attempts).toBe(2);
+  });
+
+  it.each(RECEIPTS)(
+    'keeps the %s receipt of an original that was mined before the simulation',
+    async (status, state) => {
+      const world = new World();
+      const old = await world.submit();
+      // The receipt read of this tick is over. The batch nonce is now used, so the batch reverts, and the node refuses
+      // the cancel because the relayer nonce is used.
+      world.simulate = () => {
+        world.status.set(old, status);
+        world.sendOutcome = 'nonce_used';
+        return 'reverts';
+      };
+      world.now = START + T;
+      await world.fire();
+      expect(world.sender.get(idOf('01'))?.state).toBe('pending');
+      expect(world.rows()[0]?.nonce_used).toBe(1);
+
+      world.now += T;
+      await world.fire();
+      expect(world.sender.get(idOf('01'))).toEqual({ id: idOf('01'), state, txHash: old });
+    }
+  );
+
+  it('leaves a row alone that a receipt poll finished during the simulation', async () => {
+    const world = new World();
+    const old = await world.submit();
+    world.simulate = async (): Promise<RetrySimulation> => {
+      world.status.set(old, 'success');
+      await world.sender.refresh(idOf('01'));
+      return 'reverts';
+    };
+    world.now = START + T;
+    await world.fire();
+    expect(world.sent).toHaveLength(1);
+    expect(world.sender.get(idOf('01'))).toEqual({ id: idOf('01'), state: 'succeeded', txHash: old });
+    expect(world.alarm).toBeNull();
+  });
+
+  it('does not simulate when the node says a mined transaction holds the nonce', async () => {
+    const world = new World();
+    world.quote = SPIKE;
+    world.sendOutcome = 'nonce_used';
+    await world.submit();
+    world.now = START + T;
+    await world.fire();
+    expect(world.simulated).toEqual([]);
+    expect(world.rows()[0]?.attempts).toBe(1);
+  });
+
+  it('judges each pending row of the relayer alone, and keeps each nonce', async () => {
+    const world = new World();
+    world.quote = SPIKE;
+    await world.submit();
+    await world.submit({ id: idOf('02'), evmAddress: ADDRESS_B });
+    await world.submit({ id: idOf('03'), evmAddress: ADDRESS_C });
+    world.simulate = ({ to }) => {
+      switch (to) {
+        case ADDRESS_A:
+          return 'reverts';
+        case ADDRESS_B:
+          return 'succeeds';
+        default:
+          return 'unknown';
+      }
+    };
+    world.now = START + T;
+    await world.fire();
+    const [first, second, third] = world.sent.slice(3).map(raw => parseTransaction(raw));
+    expect(first).toMatchObject({ nonce: 5, to: RELAYER_A, gas: CANCEL_GAS });
+    expect(second).toMatchObject({ nonce: 6, to: ADDRESS_B, maxFeePerGas: maxFeeOf(SPIKE) });
+    expect(third).toMatchObject({ nonce: 7, to: ADDRESS_C, maxFeePerGas: 2_100_000_000n });
+    expect(world.meta('next_nonce')).toBe('8');
+  });
+
+  it('does not hold a submit while the simulation runs', async () => {
+    const world = new World();
+    await world.submit();
+    // Inside the exclusive section, this submit would never settle.
+    world.simulate = async (): Promise<RetrySimulation> => {
+      await world.submit({ id: idOf('02'), evmAddress: ADDRESS_B });
+      return 'reverts';
+    };
+    world.now = START + T;
+    await world.fire();
+    expect(world.rows().map(row => [row.id, row.nonce, row.attempts])).toEqual([
+      [idOf('01'), 5, 2],
+      [idOf('02'), 6, 1]
+    ]);
+  });
+
+  it('stops the escalation at the priority fee cap while the market is calm', async () => {
+    const world = new World();
+    await world.submit({ deadline: START / 1000 + 24 * 60 * 60 });
+    for (let at = T; at <= 3 * 60 * 60_000; at += T) {
+      world.now = START + at;
+      await world.fire();
+    }
+    const cap = MAX_PRIORITY_FEE_MULTIPLE * world.quote.priorityFee;
+    const priority = parseTransaction(world.sentAt(world.sent.length - 1)).maxPriorityFeePerGas ?? 0n;
+    expect(priority).toBeLessThanOrEqual(cap);
+    // The next bump would pass the cap.
+    expect(priority * 115n).toBeGreaterThan(cap * 100n);
+    // 1.15^9 = 3.5 and 1.15^10 = 4.05: the original and nine replacements in three hours.
+    expect(world.rows()[0]?.attempts).toBe(10);
+  });
+
+  // Ethereum, 2026-12-28: signed at 19:00:14 with a low fee. Gas went up, and the Circle fee quote inside the batch
+  // ended at 19:02:35. The replacement of 19:03:23 reverted and used 630,152 gas.
+  describe('a gas spike with a fee quote inside the batch', () => {
+    const LOW: FeeQuote = { baseFee: 150_000_000n, priorityFee: 65n };
+    const HIGH: FeeQuote = { baseFee: 1_400_000_000n, priorityFee: 50_000_000n };
+    const QUOTE_ENDS = START + 141_000;
+
+    async function spike(): Promise<World> {
+      const world = new World();
+      world.simulate = () => (world.now < QUOTE_ENDS ? 'succeeds' : 'reverts');
+      await world.submit({
+        chainId: 1,
+        gas: 760_000n,
+        maxFeePerGas: maxFeeOf(LOW),
+        maxPriorityFeePerGas: LOW.priorityFee,
+        deadline: START / 1000 + 30 * 60
+      });
+      world.quote = HIGH;
+      return world;
+    }
+
+    it('replaces the fee at the first tick, and the batch lands before the quote ends', async () => {
+      const world = await spike();
+      world.now = START + T;
+      await world.fire();
+      const replacement = world.sentAt(1);
+      expect(parseTransaction(replacement)).toMatchObject({ to: ADDRESS_A, nonce: 5, maxFeePerGas: maxFeeOf(HIGH) });
+      world.status.set(keccak256(replacement), 'success');
+      world.now += T;
+      expect(world.now).toBeLessThan(QUOTE_ENDS);
+      await world.fire();
+      expect(world.sender.get(idOf('01'))).toMatchObject({ state: 'succeeded', txHash: keccak256(replacement) });
+    });
+
+    it('cancels and does not sign the batch again when the first possible retry comes after the quote ends', async () => {
+      const world = await spike();
+      // The fee read fails until the quote has ended.
+      world.feeError = new Error('fees down');
+      for (let at = T; at < 180_000; at += T) {
+        world.now = START + at;
+        await world.fire();
+      }
+      world.feeError = null;
+      world.now = START + 180_000;
+      await world.fire();
+      const cancel = world.sentAt(world.sent.length - 1);
+      expect(isCancel(cancel)).toBe(true);
+      expect(world.sent.filter(raw => !isCancel(raw)).every(raw => raw === world.sentAt(0))).toBe(true);
+
+      world.status.set(keccak256(cancel), 'success');
+      world.now += T;
+      await world.fire();
+      expect(world.sender.get(idOf('01'))).toMatchObject({ state: 'expired', txHash: keccak256(cancel) });
+    });
   });
 });
 
@@ -506,8 +841,9 @@ describe('RelaySender cancel after the deadline', () => {
 
     const cancel = world.sentAt(1);
     const hash = keccak256(cancel);
-    // The node fees are below the old fees, so the cancel takes the old fees plus 15 %.
-    await expectCancel(cancel, 2_415_000_000n, 115_000_000n);
+    // The priority fee of the node is not above the old one, so the cancel takes the old one plus 15 %.
+    const maxFee = larger(maxFeeOf(world.quote), 2_415_000_000n);
+    await expectCancel(cancel, maxFee, 115_000_000n);
     expect(world.storedAtSend[1]).toEqual([cancel]);
     expect(world.rows()[0]).toMatchObject({
       state: 'pending',
@@ -516,7 +852,7 @@ describe('RelaySender cancel after the deadline', () => {
       sent_hashes: JSON.stringify([old, hash]),
       cancel_hashes: JSON.stringify([hash]),
       raw_tx: cancel,
-      max_fee: '2415000000',
+      max_fee: maxFee.toString(),
       max_priority_fee: '115000000',
       attempts: 2,
       signed_at: CANCEL_AT
@@ -532,12 +868,12 @@ describe('RelaySender cancel after the deadline', () => {
 
   it('takes the node fees for the cancel when they are higher', async () => {
     const world = new World();
-    world.quote = { baseFee: 3_000_000_000n, priorityFee: 500_000_000n };
+    world.quote = SPIKE;
     await expiring(world);
     world.now = CANCEL_AT;
     await world.fire();
-    await expectCancel(world.sentAt(1), 6_500_000_000n, 500_000_000n);
-    expect(world.rows()[0]).toMatchObject({ max_fee: '6500000000', max_priority_fee: '500000000' });
+    await expectCancel(world.sentAt(1), maxFeeOf(SPIKE), 500_000_000n);
+    expect(world.rows()[0]).toMatchObject({ max_fee: maxFeeOf(SPIKE).toString(), max_priority_fee: '500000000' });
   });
 
   it('keeps the stored cancel when its broadcast fails, and sends it again at the next tick', async () => {
@@ -554,27 +890,27 @@ describe('RelaySender cancel after the deadline', () => {
     await world.fire();
     expect(world.sentAt(2)).toBe(cancel);
     expect(world.rows()[0]).toMatchObject({ state: 'pending', raw_tx: cancel, attempts: 2 });
-    expect(world.feeReads).toBe(1);
     expect(console.error).not.toHaveBeenCalled();
   });
 
-  it('bumps the cancel fee after the replacement interval and never signs the batch again', async () => {
+  it('bumps the cancel fee after the escalation interval and never signs the batch again', async () => {
     const world = new World();
     const old = await expiring(world);
     world.now = CANCEL_AT;
     await world.fire();
     const first = world.sentAt(1);
+    const firstMaxFee = parseTransaction(first).maxFeePerGas ?? 0n;
 
-    // Before the interval, the same cancel bytes go out again.
-    world.now = CANCEL_AT + REPLACE_AFTER_MS - 1;
+    // Before the interval, with fees that are not below the market, the same cancel bytes go out again.
+    world.now = CANCEL_AT + ESCALATE_AFTER_MS - 1;
     await world.fire();
     expect(world.sentAt(2)).toBe(first);
-    expect(world.feeReads).toBe(1);
 
-    world.now = CANCEL_AT + REPLACE_AFTER_MS;
+    world.now = CANCEL_AT + ESCALATE_AFTER_MS;
     await world.fire();
+    expect(world.simulated).toEqual([]);
     const second = world.sentAt(3);
-    await expectCancel(second, 2_777_250_000n, 132_250_000n);
+    await expectCancel(second, (firstMaxFee * 115n + 99n) / 100n, 132_250_000n);
     expect(world.storedAtSend[3]).toEqual([second]);
     expect(world.rows()[0]).toMatchObject({
       tx_hash: keccak256(second),
@@ -589,6 +925,18 @@ describe('RelaySender cancel after the deadline', () => {
     for (const raw of world.sent.slice(1)) expect(parseTransaction(raw).to).toBe(RELAYER_A);
   });
 
+  it('bumps the cancel fee at the next tick when the market goes above it', async () => {
+    const world = new World();
+    await expiring(world);
+    world.now = CANCEL_AT;
+    await world.fire();
+    world.quote = { baseFee: 30_000_000_000n, priorityFee: 500_000_000n };
+    world.now += T;
+    await world.fire();
+    await expectCancel(world.sentAt(2), maxFeeOf(world.quote), 500_000_000n);
+    expect(world.rows()[0]?.attempts).toBe(3);
+  });
+
   it('sends the stored bytes again when the fee read fails, and cancels at a later tick', async () => {
     const world = new World();
     await expiring(world);
@@ -601,7 +949,7 @@ describe('RelaySender cancel after the deadline', () => {
     world.feeError = null;
     world.now += T;
     await world.fire();
-    await expectCancel(world.sentAt(2), 2_415_000_000n, 115_000_000n);
+    await expectCancel(world.sentAt(2), larger(maxFeeOf(world.quote), 2_415_000_000n), 115_000_000n);
   });
 
   it('keeps the old bytes when the cancel signature fails', async () => {
@@ -792,6 +1140,7 @@ describe('RelaySender relayer key change', () => {
 
   it('keeps old and new pending rows of one nonce, replaces only the new one and follows the old to its receipt', async () => {
     const world = new World();
+    world.quote = SPIKE;
     const old = await world.submit();
     world.key = KEY_B;
     await world.submit({ id: idOf('02'), evmAddress: ADDRESS_B, chainNonce: 5 });
@@ -806,6 +1155,8 @@ describe('RelaySender relayer key change', () => {
       [idOf('01'), 1],
       [idOf('02'), 2]
     ]);
+    // The Sender cannot sign for the old row, so it does not simulate it.
+    expect(world.simulated.map(({ call }) => [call.from, call.to])).toEqual([[RELAYER_B, ADDRESS_B]]);
     // The old row's bytes go out again unchanged.
     expect(world.sent).toContain(world.sentAt(0));
     expect(world.sent.filter(raw => raw === world.sentAt(0))).toHaveLength(2);

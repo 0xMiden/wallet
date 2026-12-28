@@ -2,6 +2,7 @@
 
 ## 1.19.9 (TBD)
 
+- [FIX][all] The EVM relay takes the Ethereum tip from recent blocks, leaves more room for a base fee rise, retries a deposit without a receipt after about 30 seconds, and simulates it first: a deposit that would revert is cancelled.
 - [FIX][extension] Attach closed-enum diagnostics (`offscreenGuardianSubstep`, `offscreenGuardianPass`, `offscreenGuardianErrorClass`, `offscreenGuardianSignReason`) on escaping offscreen `guardianPipeline` failures without sending raw error text, identifiers, hex, or amounts.
 
 - [FIX][android] Attach closed-enum diagnostics (`hotKeyWrapFormat`, `hotKeyOpStage`, `hotKeyHardwareClass`, `hotKeyKeystoreTransient`) on Android `HotKeyPlugin` `HARDWARE_UNAVAILABLE` rejections without sending raw error text, exception messages, aliases, keys, or identifiers.

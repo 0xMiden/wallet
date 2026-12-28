@@ -168,10 +168,11 @@ export interface SimulateCall {
   data: Hex;
 }
 
-/** The fees that the node suggests now. */
+/** The fees of a transaction that the relayer signs now. */
 export interface FeeQuote {
   /** The base fee of the next block. */
   baseFee: bigint;
+  /** The tip, by the rule of the chain (`priorityFeeRuleOf`). */
   priorityFee: bigint;
 }
 
@@ -181,9 +182,40 @@ export type ReceiptStatus = 'success' | 'reverted';
 /** `nonce_used`: the node refuses the bytes because a mined transaction already holds their nonce. */
 export type BroadcastOutcome = 'accepted' | 'nonce_used';
 
-/** The `maxFeePerGas` of a relay transaction: twice the base fee plus the priority fee. */
+/**
+ * The base fee multiple in `maxFeePerGas`. An Ethereum base fee rises at most 12.5 % per block, so it needs 12 full
+ * blocks (144 seconds) to pass 4 times its value: longer than a quote is valid. The chain charges only the real base
+ * fee, but the funds checks of the relayer use this maximum.
+ */
+export const MAX_FEE_BASE_MULTIPLE = 4n;
+
+/** The `maxFeePerGas` of a relay transaction. */
 export function maxFeeOf({ baseFee, priorityFee }: FeeQuote): bigint {
-  return 2n * baseFee + priorityFee;
+  return MAX_FEE_BASE_MULTIPLE * baseFee + priorityFee;
+}
+
+/** The limits of the priority fee on a chain, in wei. */
+export interface PriorityFeeRule {
+  floor: bigint;
+  /** Not null: the tip comes from the rewards of the last blocks, up to this cap. Null: the node suggests the tip. */
+  rewardCap: bigint | null;
+}
+
+const NO_FLOOR: PriorityFeeRule = { floor: 0n, rewardCap: null };
+
+/**
+ * The user pays the tip in the quoted fee, so each value is as small as the blocks of the chain accept (README, Gas
+ * price). Ethereum does not use the suggestion of the node: it was 65 wei while full blocks took 0.1 gwei and more.
+ * A chain that is not in the map has no floor: Arbitrum, Robinhood and Arc take transactions with no tip.
+ */
+const PRIORITY_FEE_RULES: ReadonlyMap<number, PriorityFeeRule> = new Map([
+  [1, { floor: 10_000_000n, rewardCap: 500_000_000n }],
+  [137, { floor: 25_000_000_000n, rewardCap: null }],
+  [8453, { floor: 1_000_000n, rewardCap: null }]
+]);
+
+export function priorityFeeRuleOf(chainId: number): PriorityFeeRule {
+  return PRIORITY_FEE_RULES.get(chainId) ?? NO_FLOOR;
 }
 
 /** The chain access of the routes. The tests give a fake. */
@@ -244,7 +276,8 @@ export type RpcOutcome = { result: unknown } | { error: { code: number; message:
 const IMPLEMENTATION_CACHE = new Map<string, CachedCode>();
 const DECIMALS_CACHE = new Map<string, number>();
 const defaultFetcher: Fetcher = (url, init) => fetch(url, init);
-const FEE_HISTORY: RpcCall = { method: 'eth_feeHistory', params: ['0x1', 'latest', []] };
+/** The base fees of the last 5 blocks and of the next one, and the 10th percentile tip of each of the 5 blocks. */
+const FEE_HISTORY: RpcCall = { method: 'eth_feeHistory', params: ['0x5', 'latest', [10]] };
 const PRIORITY_FEE: RpcCall = { method: 'eth_maxPriorityFeePerGas', params: [] };
 
 function unavailable(): RpcUnavailableError {
@@ -509,7 +542,7 @@ export function createRpcReader(env: Env, options: ReaderOptions = {}): ChainRea
         : {
             balance: decoded(() => hexToBigInt(hexOf(first[fundsAt]))),
             baseFee: nextBaseFee(first[fundsAt + 1]),
-            priorityFee: decoded(() => hexToBigInt(hexOf(first[fundsAt + 2])))
+            priorityFee: priorityFeeOf(chain.chainId, first[fundsAt + 1], first[fundsAt + 2])
           };
 
     // Batch 2: the sequence and the domain. Storage of an earlier delegation stays on the address, so an address
@@ -574,7 +607,7 @@ export function createRpcReader(env: Env, options: ReaderOptions = {}): ChainRea
       relayerNonce: decodeNonce(hexOf(outcomes[2])),
       relayerBalance: decoded(() => hexToBigInt(hexOf(outcomes[3]))),
       baseFee: nextBaseFee(outcomes[4]),
-      priorityFee: decoded(() => hexToBigInt(hexOf(outcomes[5]))),
+      priorityFee: priorityFeeOf(chain.chainId, outcomes[4], outcomes[5]),
       gasEstimate: gasEstimateOf(outcomes[6]),
       sequence: decodeSequence(hexOf(outcomes[7]))
     };
@@ -661,7 +694,7 @@ export function createRpcReader(env: Env, options: ReaderOptions = {}): ChainRea
     const state: QuoteState = {
       delegated: field(0, 'eth_getCode', outcome => isCaliburDelegation(hexOf(outcome), chain.calibur)),
       baseFee: field(1, 'eth_feeHistory', nextBaseFee),
-      priorityFee: field(2, 'eth_maxPriorityFeePerGas', outcome => decoded(() => hexToBigInt(hexOf(outcome)))),
+      priorityFee: field(2, 'eth_maxPriorityFeePerGas', outcome => priorityFeeOf(chain.chainId, outcomes[1], outcome)),
       batchEstimate: field(3, 'batch estimate', gasEstimateOf),
       calibration: {
         self: field(4, 'calibration self estimate', calibrationEstimateOf),
@@ -856,6 +889,30 @@ function nextBaseFee(outcome: RpcOutcome | undefined): bigint {
   return decoded(() => hexToBigInt(next));
 }
 
+/** The highest 10th percentile tip of the blocks in an `eth_feeHistory` answer. Null when the answer has no tips. */
+function recentTip(history: RpcOutcome | undefined): bigint | null {
+  if (history === undefined || !('result' in history) || !isRecord(history.result)) return null;
+  const { reward } = history.result;
+  if (!Array.isArray(reward)) return null;
+  const tips = reward.flatMap((block: unknown) => {
+    const tip: unknown = Array.isArray(block) ? block[0] : null;
+    return isHex(tip) ? [decoded(() => hexToBigInt(tip))] : [];
+  });
+  return tips.length === 0 ? null : tips.reduce((highest, tip) => (tip > highest ? tip : highest));
+}
+
+/**
+ * The priority fee of a transaction on the chain, by its PriorityFeeRule. Every fee read of the Worker uses this. When
+ * the history of a chain with a cap has no tips, the suggestion of the node takes their place.
+ */
+function priorityFeeOf(chainId: number, history: RpcOutcome | undefined, suggestion: RpcOutcome | undefined): bigint {
+  const { floor, rewardCap } = priorityFeeRuleOf(chainId);
+  const suggested = decoded(() => hexToBigInt(hexOf(suggestion)));
+  const tip = rewardCap === null ? suggested : (recentTip(history) ?? suggested);
+  const capped = rewardCap !== null && tip > rewardCap ? rewardCap : tip;
+  return capped > floor ? capped : floor;
+}
+
 /** True when a JSON-RPC error indicates `debug_traceCall` or `stateOverrides` is not supported by this node. */
 function isUnsupportedTraceError({ code, message }: { code: number; message: string }): boolean {
   if (code === -32601 || code === -32602) return true;
@@ -933,5 +990,5 @@ export async function readReceipts(
 /** The base fee of the next block and the priority fee, in one JSON-RPC batch. */
 export async function readFees(env: Env, chainId: number, fetcher: Fetcher = defaultFetcher): Promise<FeeQuote> {
   const [history, priority] = await senderBatch(env, chainId, [FEE_HISTORY, PRIORITY_FEE], fetcher);
-  return { baseFee: nextBaseFee(history), priorityFee: decoded(() => hexToBigInt(hexOf(priority))) };
+  return { baseFee: nextBaseFee(history), priorityFee: priorityFeeOf(chainId, history, priority) };
 }
