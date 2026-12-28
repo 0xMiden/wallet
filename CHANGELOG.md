@@ -11,6 +11,12 @@
 - [CHANGE][all] Give the bottom navigation's selected tab and the plus button a soft, rounded finish.
 - [CHANGE][mobile] Show new Bread artwork on the load screen.
 - [FEAT][mobile] Open the wallet in one motion: the load screen art settles over the passcode, and the filled dots join and open into the balance card.
+- [FEAT][mobile] Swipe down on the Deposit page to close it and return Home.
+- [FIX][all] Make screens match: one filter row on Markets, Alerts and Red Packets, plain Markets rows with full token names, dashed empty states, dark token headings, round network tags, grey weekdays in Activity, uncut letters in pills, and Deposit as the one name for bridging in.
+- [CHANGE][all] Write titles, rows and buttons in sentence case, show locked badges in a neutral tag, and ask for the passcode in the unlock sheet when exporting the wallet file.
+- [FEAT][all] Redesign the token page: the logo, name and price centred over a chart coloured by its direction, hold the chart to read a moment's price, what you hold in boxes under it, then recent activity in one card with each row's own date, with the token's details folded at the bottom and Send and Receive pinned.
+- [FIX][all] Round the dollar value of what you hold down everywhere, so Home, Markets, Send, Swap and the token page show the same figure and never more than you have.
+- [FEAT][all] Add motion to finished transactions, dismissed Home cards, loading buttons, the watchlist star and the price chart's time ranges.
 
 ## 1.19.8 (TBD)
 
@@ -30,12 +36,6 @@
 - [FEAT][all] Start the Send amount step on the network's own token (USDCX) when several can be sent, fill the token pill once one is picked, set its dollar line in bold with a zero value while empty, and set the recipient address at 21px.
 - [FEAT][all] Redesign the Send expiry sheet: a larger calendar above outlined quick choices that fill when picked and stay adjustable until Confirm, with Never among them.
 - [FEAT][mobile] Swipe down on the Send amount and review pages to close the send and return Home, and move the recipient field, pills and Recent list together when a recipient is picked.
-- [FEAT][mobile] Swipe down on the Deposit page to close it and return Home.
-- [FIX][all] Make screens match: one filter row on Markets, Alerts and Red Packets, plain Markets rows with full token names, dashed empty states, dark token headings, round network tags, grey weekdays in Activity, uncut letters in pills, and Deposit as the one name for bridging in.
-- [CHANGE][all] Write titles, rows and buttons in sentence case, show locked badges in a neutral tag, and ask for the passcode in the unlock sheet when exporting the wallet file.
-- [FEAT][all] Redesign the token page: the logo, name and price centred over a chart coloured by its direction, hold the chart to read a moment's price, what you hold in boxes under it, then recent activity in one card with each row's own date, with the token's details folded at the bottom and Send and Receive pinned.
-- [FIX][all] Round the dollar value of what you hold down everywhere, so Home, Markets, Send, Swap and the token page show the same figure and never more than you have.
-- [FEAT][all] Add motion to finished transactions, dismissed Home cards, loading buttons, the watchlist star and the price chart's time ranges.
 - [FEAT][all] Lead the Send Add Contact sheet with the contact's avatar and name, with the full address and a network pill below.
 - [FEAT][all] Remove the token/USD switch beside the Swap amounts; the token picker already names the token and the dollar value stays under the amount.
 - [FEAT][mobile] Add the 25/50/75/Max row to the Swap keyboard for the amount you pay, and keep the row off other fields' keyboards.
