@@ -1,6 +1,6 @@
 // POST /v1/quote: the fee that a `deduct` batch must pay, before the wallet signs it. The route simulates the calls
 // with a fee call at their end (quote-gas.ts) and prices the gas that they use (simulated-gas.ts) in the fee token
-// (pricing.ts), with no margin.
+// (pricing.ts), with the margin of fee.ts.
 // Sign the quote so the relay can honor the price when it receives the batch.
 // POST /v1/estimate: the same fee, for display only, when the funds are not at the deposit address yet. It simulates
 // the batch as the relayer and signs nothing.

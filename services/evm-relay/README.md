@@ -139,13 +139,14 @@ In `deduct` mode the Worker calculates the fee from the expected gas cost in the
 ```
 expected gas price = next-block base fee + priority fee
 expected cost      = charged gas × expected gas price
-quoted fee         = expected cost × price(native in USD) ÷ price(token in USD)
+quoted fee         = expected cost × price(native in USD) ÷ price(token in USD) × 110 %
 ```
 
-- The fee has no margin. The charged gas is the gas that the batch uses in a simulation (see Charged gas). It is not the quote gas, which comes from `eth_estimateGas`: that is the smallest gas limit at which the batch passes, and a batch with storage refunds or nested calls uses clearly less (a Circle burn on Arbitrum: 745,869 gas used for an estimate of 919,461). When the node gives no simulation, the charged gas is the quote gas.
-- Round the quote up to a whole fee token base unit. The minimum is 1 base unit. A native-coin fee uses the cost in wei.
+- The fee has a margin of 10 % (`FEE_MARGIN_PERCENT`) for a gas price rise between the quote and the relay. On Ethereum the base fee can rise by up to 12.5 % in each block: a deposit of 28 December 2026 paid a gas price 5.3 % above the one of its quote.
+- The charged gas is the gas that the batch uses in a simulation (see Charged gas). It is not the quote gas, which comes from `eth_estimateGas`: that is the smallest gas limit at which the batch passes, and a batch with storage refunds or nested calls uses clearly less (a Circle burn on Arbitrum: 745,869 gas used for an estimate of 919,461). When the node gives no simulation, the charged gas is the quote gas.
+- Round the quote up to a whole fee token base unit. The minimum is 1 base unit. A native-coin fee uses the cost in wei, with the same margin.
 - The Worker reads ERC-20 decimals from `decimals()` and keeps them in isolate memory. A token that fails to answer or reports more than 36 gives `503 service_unavailable`.
-- The Worker signs each quote for its chain, deposit address, Calibur batch nonce, fee token, recipient, amount, expected gas units and expiry. The quote is valid for 120 seconds. The relayer covers gas price increases after quoting.
+- The Worker signs each quote for its chain, deposit address, Calibur batch nonce, fee token, recipient, amount, expected gas units and expiry. The quote is valid for 120 seconds. The relayer covers a gas price increase after the quote that is above the margin.
 - On submission the Worker checks the signature and simulates the signed batch. The simulation can use up to `floor(quote gas × 115 / 95)` gas. The allowance covers differences between the two gas estimates.
 - For broadcast the Worker sets `maxFeePerGas` to 4 times the next-block base fee plus the priority fee (see Gas price). The gas limit is the signed batch estimate plus 20%.
 
@@ -234,7 +235,8 @@ quote gas = batch estimate
 | `HASH_GAS_PER_CALL` | 3 000 | The EIP-712 hash of each call in the signed path, which the empty calibration batch does not have |
 | `HASH_GAS_PER_BYTE` | 2 | The hash of the call data and one more copy of the batch into memory in the signed path |
 | `VARIABLE_CALLDATA_BYTES` | 105 | Calldata bytes that the quote does not know: the fee amount (32), the sequence (8), the signature (65) |
-| `QUOTE_GAS_ALLOWANCE_PERCENT` / `GAS_ESTIMATE_TOLERANCE_PERCENT` | 15 % / 5 % | The gas check of the relay route only: how far the signed estimate can be above the gas of the quote. The fee has no margin. |
+| `QUOTE_GAS_ALLOWANCE_PERCENT` / `GAS_ESTIMATE_TOLERANCE_PERCENT` | 15 % / 5 % | The gas check of the relay route only: how far the signed estimate can be above the gas of the quote. They do not change the fee. |
+| `FEE_MARGIN_PERCENT` | 10 % | The quoted fee is this percentage above the expected cost. |
 
 Why not one constant for the signed path: on Base Sepolia the signed path of an empty batch measures about 37 500 gas, on Ethereum Sepolia about 125 700 (its newer gas schedule prices the first write of the nonce slot higher), and with an authorization about 62 600 and 364 400. Why an empty calibration batch: a batch with much calldata pays the EIP-7623 floor price, and a calibration batch at the floor would measure the floor; the floor term of the formula covers a user batch at the floor. A calibration batch with as many empty calls as the user batch was tried: on Ethereum Sepolia its per-call cost was not the same in the two paths, and it measured less than the real difference, so the per-call part stays a constant.
 
