@@ -36,6 +36,11 @@ export interface DepositReviewViewProps {
   /** What arrives in the wallet, in `receivedToken` units. */
   received: DepositAmountValue;
   receivedUsd?: number;
+  /**
+   * The lowest amount that arrives, in `receivedToken` units. When it is set, `received` is an estimate: the headline
+   * reads "≈" and this amount has its own row.
+   */
+  receivedMinimum?: DepositAmountValue;
   receivedToken: DepositTokenDisplay;
   /** What the user sends, in `sourceToken` units. */
   amount: DepositAmountValue;
@@ -76,6 +81,7 @@ export const DepositReviewView: React.FC<DepositReviewViewProps> = ({
   layout = 'mobile',
   received,
   receivedUsd,
+  receivedMinimum,
   receivedToken,
   amount,
   sourceToken,
@@ -148,6 +154,7 @@ export const DepositReviewView: React.FC<DepositReviewViewProps> = ({
             value={received}
             symbol={receivedToken.symbol}
             rounding="down"
+            estimated={receivedMinimum !== undefined}
             className={s.HERO_A_AMOUNT}
             data-testid="deposit-review-received"
           />
@@ -163,6 +170,15 @@ export const DepositReviewView: React.FC<DepositReviewViewProps> = ({
           </DepositNotice>
         )}
         <DepositFactCard data-testid="deposit-review-facts">
+          {receivedMinimum !== undefined && (
+            <DepositFactRow
+              label={t('oneClickMinimumReceived')}
+              token={{ faucetId: receivedToken.logoFaucetId }}
+              data-testid="deposit-review-received-minimum"
+            >
+              <DepositAmount value={receivedMinimum} symbol={receivedToken.symbol} rounding="down" />
+            </DepositFactRow>
+          )}
           <DepositFactRow
             label={t('depositFlowYouSend')}
             token={{ faucetId: sourceToken.logoFaucetId }}
