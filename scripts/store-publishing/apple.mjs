@@ -164,21 +164,18 @@ export function stagedClient(client, stageFor) {
   };
 }
 
-function submitClient(client) {
-  return stagedClient(client, (method, path) => {
-    if (method === 'PATCH' && path.startsWith('/v1/appStoreVersionLocalizations/')) return 'apple-release-notes-update';
-    if (method === 'PATCH' && path.startsWith('/v1/appStoreVersions/')) return 'apple-build-link';
-    if (method === 'POST' && path === '/v1/reviewSubmissions') return 'apple-review-create';
-    if (method === 'POST' && path === '/v1/reviewSubmissionItems') return 'apple-review-item-create';
-    if (method === 'PATCH' && path.startsWith('/v1/reviewSubmissions/')) return 'apple-review-submit';
-    return 'apple-submit-preflight';
-  });
-}
-
-function cancelClient(client) {
-  return stagedClient(client, (method, path) =>
-    method === 'PATCH' && path.startsWith('/v1/reviewSubmissions/') ? 'apple-review-cancel' : 'apple-cancel-preflight'
-  );
+function boundedReadClient(client, { maxRequests, errorMessage }) {
+  const deadline = Date.now() + 30000;
+  let remainingRequests = maxRequests;
+  return {
+    async request(method, path) {
+      const timeoutMs = deadline - Date.now();
+      if (method !== 'GET' || remainingRequests-- <= 0 || timeoutMs <= 0) throw new Error(errorMessage);
+      const reply = await client.request('GET', path, { timeoutMs });
+      if (Date.now() >= deadline) throw new Error(errorMessage);
+      return reply;
+    }
+  };
 }
 
 function requireExactVersion(version, options) {
@@ -259,29 +256,18 @@ async function requireReviewItems(client, review, version, allowEmpty = false, s
 }
 
 async function reconcileSubmittedReview(client, options, version, build, review, releaseType) {
-  const deadline = Date.now() + 30000;
-  let remainingRequests = 10;
-  const readOnly = {
-    async request(method, path) {
-      const timeoutMs = deadline - Date.now();
-      if (method !== 'GET' || remainingRequests-- <= 0 || timeoutMs <= 0)
-        throw new Error('Apple submission verification budget exhausted');
-      return client.request('GET', path, { timeoutMs });
-    }
-  };
+  const readOnly = boundedReadClient(client, {
+    maxRequests: 10,
+    errorMessage: 'Apple submission verification budget exhausted'
+  });
   await appIdentity(readOnly, options);
   const received = resource(
     (await readOnly.request('GET', `/v1/reviewSubmissions/${review.id}?include=app`)).data,
     'reviewSubmissions'
   );
-  if (
-    received.id !== review.id ||
-    !RECEIVED_REVIEW_STATES.has(received.attributes?.state) ||
-    (received.attributes.platform !== null && received.attributes.platform !== 'IOS') ||
-    received.relationships?.app?.data?.type !== 'apps' ||
-    received.relationships.app.data.id !== options.appId
-  )
+  if (received.id !== review.id || !RECEIVED_REVIEW_STATES.has(received.attributes?.state))
     throw new Error('Apple has not confirmed receipt of the exact review submission');
+  requireReviewIdentity(received, options, 'review submission');
   await requireReviewItems(readOnly, received, version, false, true);
   const current = await currentVersion(readOnly, options, version);
   if (!RECEIVED_REVIEW_STATES.has(stateOf(current)))
@@ -289,7 +275,6 @@ async function reconcileSubmittedReview(client, options, version, build, review,
   requireLinkedBuild(current, build, releaseType);
   const currentBuild = await exactBuild(readOnly, options);
   if (currentBuild.id !== build.id) throw new Error('Apple submitted build identity changed');
-  if (Date.now() >= deadline) throw new Error('Apple submission verification budget exhausted');
   return { data: received };
 }
 
@@ -326,16 +311,11 @@ export async function activeReviews(client, options) {
 }
 
 async function reconcileCanceledReview(client, options, version, review) {
-  const deadline = Date.now() + 30000;
-  let remainingRequests = 6;
-  const readOnly = {
-    async request(method, path) {
-      const timeoutMs = deadline - Date.now();
-      if (method !== 'GET' || remainingRequests-- <= 0 || timeoutMs <= 0)
-        throw new Error('Apple cancellation verification budget exhausted');
-      return client.request('GET', path, { timeoutMs });
-    }
-  };
+  const readOnly = boundedReadClient(client, {
+    maxRequests: 6,
+    errorMessage: 'Apple cancellation verification budget exhausted'
+  });
+  await appIdentity(readOnly, options);
   const received = resource(
     (await readOnly.request('GET', `/v1/reviewSubmissions/${review.id}?include=app`)).data,
     'reviewSubmissions'
@@ -343,12 +323,13 @@ async function reconcileCanceledReview(client, options, version, review) {
   if (received.id !== review.id || !['CANCELING', 'COMPLETE'].includes(received.attributes?.state))
     throw new Error('Apple has not confirmed cancellation of the exact review submission');
   requireReviewIdentity(received, options, 'review submission');
-  if (received.attributes.state === 'COMPLETE') {
+  if (received.attributes.state === 'CANCELING') {
+    await requireReviewItems(readOnly, received, version, false, false);
+  } else {
     const current = await currentVersion(readOnly, options, version);
     if (stateOf(current) !== 'DEVELOPER_REJECTED')
       throw new Error('Apple has not moved the canceled app version back to DEVELOPER_REJECTED');
   }
-  if (Date.now() >= deadline) throw new Error('Apple cancellation verification budget exhausted');
   return { data: received };
 }
 
@@ -377,6 +358,7 @@ export async function status(client, options) {
   );
   const reviewSubmissions = [];
   for (const review of reviews) {
+    requireReviewApp(review, options, 'review submission');
     const state = review.attributes?.state ?? null;
     const entry = {
       id: review.id,
@@ -423,7 +405,9 @@ export async function status(client, options) {
 /** Cancel one active Apple review submission containing only the requested app version. */
 export async function cancelReview(client, options) {
   requireTarget(options, true, { requireBuildNumber: false });
-  client = cancelClient(client);
+  client = stagedClient(client, (method, path) =>
+    method === 'PATCH' && path.startsWith('/v1/reviewSubmissions/') ? 'apple-review-cancel' : 'apple-cancel-preflight'
+  );
   await appIdentity(client, options);
   const version = await exactVersion(client, options);
   const active = await activeReviews(client, options);
@@ -476,6 +460,13 @@ export async function cancelReview(client, options) {
   }
   const canceled = resource(response?.data, 'reviewSubmissions');
   if (canceled.id !== review.id) throw new Error('Apple canceled review submission identity changed');
+  if (!['CANCELING', 'COMPLETE'].includes(canceled.attributes?.state))
+    throw new Error('Apple has not confirmed cancellation of the exact review submission');
+  if (!cancelReconciled && canceled.attributes.state === 'COMPLETE') {
+    const currentAfterCancel = await currentVersion(client, options, version);
+    if (stateOf(currentAfterCancel) !== 'DEVELOPER_REJECTED')
+      throw new Error('Apple has not moved the canceled app version back to DEVELOPER_REJECTED');
+  }
   return {
     platform: 'ios',
     appId: options.appId,
@@ -484,7 +475,7 @@ export async function cancelReview(client, options) {
     reviewSubmissionId: review.id,
     cancelRequested: true,
     ...(cancelReconciled ? { cancelReconciled: true } : {}),
-    state: canceled.attributes?.state,
+    state: canceled.attributes.state,
     published: false
   };
 }
@@ -511,7 +502,14 @@ export async function upload(client, options) {
 export async function submit(client, options) {
   requireTarget(options, true);
   const notes = validateReleaseNotes(options.releaseNotes) ?? DEFAULT_RELEASE_NOTES;
-  client = submitClient(client);
+  client = stagedClient(client, (method, path) => {
+    if (method === 'PATCH' && path.startsWith('/v1/appStoreVersionLocalizations/')) return 'apple-release-notes-update';
+    if (method === 'PATCH' && path.startsWith('/v1/appStoreVersions/')) return 'apple-build-link';
+    if (method === 'POST' && path === '/v1/reviewSubmissions') return 'apple-review-create';
+    if (method === 'POST' && path === '/v1/reviewSubmissionItems') return 'apple-review-item-create';
+    if (method === 'PATCH' && path.startsWith('/v1/reviewSubmissions/')) return 'apple-review-submit';
+    return 'apple-submit-preflight';
+  });
   const policy = options.releasePolicy ?? 'after-approval';
   if (!['preserve-existing', 'manual', 'after-approval'].includes(policy))
     throw new Error('Invalid Apple release policy');

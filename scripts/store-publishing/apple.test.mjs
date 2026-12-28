@@ -902,6 +902,37 @@ test('status fails closed on unsafe reviewSubmissions pagination or malformed li
   await assert.rejects(status(malformed.client, options), /Malformed Apple reviewSubmissions list/);
 });
 
+test('status rejects wrong or missing review app relationships while keeping non-IOS platforms visible', async () => {
+  const macReview = {
+    ...matchingDraft(),
+    id: 'review-mac',
+    attributes: { platform: 'MAC_OS', state: 'COMPLETE', submittedDate: '2026-12-20T01:00:00Z' }
+  };
+  const visible = fixture({ reviews: [macReview] });
+  const result = await status(visible.client, options);
+  assert.equal(result.reviewSubmissions.length, 1);
+  assert.equal(result.reviewSubmissions[0].platform, 'MAC_OS');
+  assert.deepEqual(mutations(visible.calls), []);
+
+  for (const mutate of [
+    review => {
+      review.relationships.app.data.id = '999999';
+    },
+    review => {
+      delete review.relationships.app;
+    }
+  ]) {
+    const review = {
+      ...matchingDraft(),
+      attributes: { platform: 'IOS', state: 'COMPLETE', submittedDate: '2026-12-20T01:00:00Z' }
+    };
+    mutate(review);
+    const broken = fixture({ reviews: [review] });
+    await assert.rejects(status(broken.client, options), /app relationship/i);
+    assert.deepEqual(mutations(broken.calls), []);
+  }
+});
+
 test('cancelReview cancels one exact active review without requiring a buildNumber', async () => {
   for (const [reviewState, versionState] of [
     ['WAITING_FOR_REVIEW', 'WAITING_FOR_REVIEW'],
@@ -957,22 +988,60 @@ test('cancelReview refuses invalid targets, wrong counts, identities, items, and
   await assert.rejects(cancelReview(invalidBuild.client, { ...cancelOptions, buildNumber: 'bad' }), /buildNumber/i);
   assert.equal(invalidBuild.calls.length, 0);
 
-  for (const [name, setup] of [
-    ['zero active', f => (f.state.reviews = [])],
-    ['only complete', f => (f.review.attributes.state = 'COMPLETE')],
-    ['multiple active', f => f.state.reviews.push({ ...f.review, id: 'review-2' })],
-    ['wrong platform', f => (f.review.attributes.platform = 'MAC_OS')],
-    ['wrong app', f => (f.review.relationships.app.data.id = '999')],
-    ['wrong item version', f => (f.item.relationships.appStoreVersion.data.id = 'other-version')],
-    ['multiple items', f => f.state.items.push({ ...f.item, id: 'item-2' })],
-    ['ready review', f => (f.review.attributes.state = 'READY_FOR_REVIEW')],
-    ['completing review', f => (f.review.attributes.state = 'COMPLETING')],
-    ['non-cancelable version', f => (f.version.attributes.appStoreState = 'PREPARE_FOR_SUBMISSION')]
+  for (const [name, setup, pattern] of [
+    ['zero active', f => (f.state.reviews = []), /No active Apple review submission exists/],
+    ['only complete', f => (f.review.attributes.state = 'COMPLETE'), /No active Apple review submission exists/],
+    [
+      'multiple active',
+      f => f.state.reviews.push({ ...f.review, id: 'review-2' }),
+      /Multiple active Apple review submissions exist/
+    ],
+    [
+      'wrong platform',
+      f => (f.review.attributes.platform = 'MAC_OS'),
+      /Apple review submission has an unexpected platform/
+    ],
+    [
+      'wrong app',
+      f => (f.review.relationships.app.data.id = '999'),
+      /Apple review submission app relationship does not match the requested app/
+    ],
+    [
+      'wrong item version',
+      f => (f.item.relationships.appStoreVersion.data.id = 'other-version'),
+      /Apple review draft does not contain only the requested app version/
+    ],
+    [
+      'multiple items',
+      f => f.state.items.push({ ...f.item, id: 'item-2' }),
+      /Apple review draft does not contain only the requested app version/
+    ],
+    [
+      'ready review',
+      f => (f.review.attributes.state = 'READY_FOR_REVIEW'),
+      /Apple review submission is not in a cancelable state/
+    ],
+    [
+      'completing review',
+      f => (f.review.attributes.state = 'COMPLETING'),
+      /Apple review submission is not in a cancelable state/
+    ],
+    [
+      'non-cancelable version',
+      f => (f.version.attributes.appStoreState = 'PREPARE_FOR_SUBMISSION'),
+      /Apple app version is not in a cancelable state/
+    ]
   ]) {
     const f = cancelFixture();
     setup(f);
-    await assert.rejects(cancelReview(f.client, cancelOptions), () => true, name);
+    await assert.rejects(cancelReview(f.client, cancelOptions), pattern, name);
     assert.deepEqual(mutations(f.calls), [], name);
+    if (name === 'non-cancelable version') {
+      assert.equal(
+        f.calls.filter(call => call.method === 'GET' && call.path.startsWith('/v1/appStoreVersions/version-1')).length,
+        0
+      );
+    }
   }
 });
 
@@ -1041,12 +1110,48 @@ test('cancelReview reconciles transport and 5xx errors without replaying PATCH',
   }
 });
 
+test('cancelReview rejects invalid direct HTTP 200 PATCH replies and unconfirmed COMPLETE versions', async () => {
+  for (const [name, patchAttributes, versionStateAfter, pattern] of [
+    [
+      'waiting state',
+      { state: 'WAITING_FOR_REVIEW' },
+      'WAITING_FOR_REVIEW',
+      /has not confirmed cancellation/i
+    ],
+    ['missing state', {}, 'WAITING_FOR_REVIEW', /has not confirmed cancellation/i],
+    [
+      'complete without developer rejected',
+      { state: 'COMPLETE' },
+      'WAITING_FOR_REVIEW',
+      /DEVELOPER_REJECTED/
+    ]
+  ]) {
+    let patched = false;
+    const f = cancelFixture('WAITING_FOR_REVIEW', 'WAITING_FOR_REVIEW', {
+      respond(method, url) {
+        if (method === 'PATCH' && url.pathname === '/v1/reviewSubmissions/review-1') {
+          patched = true;
+          f.version.attributes.appStoreState = versionStateAfter;
+          return { data: { type: 'reviewSubmissions', id: 'review-1', attributes: patchAttributes } };
+        }
+        if (patched && method === 'GET' && url.pathname === '/v1/appStoreVersions/version-1')
+          return { data: f.version };
+      }
+    });
+    await assert.rejects(cancelReview(f.client, cancelOptions), pattern, name);
+    assert.equal(f.calls.filter(call => call.method === 'PATCH').length, 1, name);
+  }
+});
+
 test('cancelReview rethrows original error when reconciliation evidence is insufficient', async () => {
-  for (const [reconciledState, versionStateAfter, mutateReview] of [
+  for (const [reconciledState, versionStateAfter, mutateState] of [
     ['WAITING_FOR_REVIEW', 'WAITING_FOR_REVIEW', () => {}],
     ['COMPLETE', 'WAITING_FOR_REVIEW', () => {}],
-    ['CANCELING', 'WAITING_FOR_REVIEW', r => (r.relationships.app.data.id = '999')],
-    ['CANCELING', 'WAITING_FOR_REVIEW', r => (r.attributes.platform = 'MAC_OS')]
+    ['CANCELING', 'WAITING_FOR_REVIEW', f => (f.review.relationships.app.data.id = '999')],
+    ['CANCELING', 'WAITING_FOR_REVIEW', f => (f.review.attributes.platform = 'MAC_OS')],
+    ['CANCELING', 'WAITING_FOR_REVIEW', f => (f.app.attributes.bundleId = 'com.other.app')],
+    ['CANCELING', 'WAITING_FOR_REVIEW', f => (f.item.relationships.appStoreVersion.data.id = 'other-version')],
+    ['CANCELING', 'WAITING_FOR_REVIEW', f => f.state.items.push({ ...f.item, id: 'item-2' })]
   ]) {
     const error = Object.assign(new Error('lost response'), { status: 502 });
     let patched = false;
@@ -1056,7 +1161,7 @@ test('cancelReview rethrows original error when reconciliation evidence is insuf
           patched = true;
           f.review.attributes.state = reconciledState;
           f.version.attributes.appStoreState = versionStateAfter;
-          mutateReview(f.review);
+          mutateState(f);
           throw error;
         }
         if (patched && method === 'GET' && url.pathname === '/v1/reviewSubmissions/review-1')
@@ -1067,5 +1172,56 @@ test('cancelReview rethrows original error when reconciliation evidence is insuf
       cancelReview(f.client, cancelOptions),
       thrown => thrown === error && thrown.stage === 'apple-review-cancel'
     );
+    const patchIndex = f.calls.findIndex(call => call.method === 'PATCH');
+    const reads = f.calls.slice(patchIndex + 1);
+    assert.ok(reads.length >= 1);
+    assert.ok(reads.every(call => call.method === 'GET'));
   }
+});
+
+test('cancelReview reconciliation caps requests and shares one 30s deadline budget', async t => {
+  const capError = Object.assign(new Error('lost response'), { status: 503 });
+  let page = 0;
+  let patched = false;
+  const capped = cancelFixture('WAITING_FOR_REVIEW', 'WAITING_FOR_REVIEW', {
+    respond(method, url) {
+      if (method === 'PATCH' && url.pathname === '/v1/reviewSubmissions/review-1') {
+        patched = true;
+        capped.review.attributes.state = 'CANCELING';
+        throw capError;
+      }
+      if (patched && method === 'GET' && url.pathname === '/v1/reviewSubmissions/review-1')
+        return { data: capped.review };
+      if (patched && method === 'GET' && url.pathname === '/v1/reviewSubmissions/review-1/items') {
+        page += 1;
+        return { data: [], links: { next: `/v1/reviewSubmissions/review-1/items?page=${page}` } };
+      }
+    }
+  });
+  await assert.rejects(cancelReview(capped.client, cancelOptions), thrown => thrown === capError);
+  const capPatch = capped.calls.findIndex(call => call.method === 'PATCH');
+  const capReads = capped.calls.slice(capPatch + 1);
+  assert.ok(capReads.length >= 1 && capReads.length <= 6);
+  assert.ok(capReads.every(call => call.method === 'GET'));
+  assert.ok(page > 0);
+
+  let now = 1000;
+  t.mock.method(Date, 'now', () => now);
+  const budgetError = new Error('lost socket');
+  let budgetPatched = false;
+  const budgeted = cancelFixture('WAITING_FOR_REVIEW', 'WAITING_FOR_REVIEW', {
+    respond(method, url) {
+      if (method === 'PATCH' && url.pathname === '/v1/reviewSubmissions/review-1') {
+        budgetPatched = true;
+        budgeted.review.attributes.state = 'CANCELING';
+        throw budgetError;
+      }
+      if (budgetPatched && method === 'GET' && url.pathname === `/v1/apps/${options.appId}`) now += 30001;
+    }
+  });
+  await assert.rejects(cancelReview(budgeted.client, cancelOptions), thrown => thrown === budgetError);
+  const budgetPatch = budgeted.calls.findIndex(call => call.method === 'PATCH');
+  const budgetReads = budgeted.calls.slice(budgetPatch + 1);
+  assert.equal(budgetReads.length, 1);
+  assert.ok(budgetReads.every(call => call.timeoutMs > 0 && call.timeoutMs <= 30000));
 });
