@@ -293,7 +293,7 @@ export type CrashDiagnostics = Partial<
     guardianSigningKey?: GuardianSigningKey;
     hotKeyRotationPending?: HotKeyRotationPending;
   } & BridgeTimeoutDiagnostics &
-    BridgeRelayDiagnostics;
+  BridgeRelayDiagnostics;
 
 const nativeKeys: ReadonlyArray<keyof CrashDiagnostics> = [
   'reownNativeOrigin',
