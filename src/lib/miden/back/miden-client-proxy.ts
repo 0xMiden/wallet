@@ -147,10 +147,12 @@ import {
   b64ToBytes,
   bytesToB64,
   encodeArg,
+  isOffscreenReconstructedErrorName,
   isOperationAbortedError,
   isVaultShortfallOffscreenMethod,
   type GuardianPipelineArgs,
   type OffscreenDeadlineTimer,
+  type OffscreenReconstructedErrorName,
   type OffscreenTransportReason,
   type OffscreenCallRequest,
   type OffscreenCallResponse,
@@ -610,6 +612,27 @@ function takeInFlight(op_id: string): InFlightOp | undefined {
 
 /** Settle an op from a well-formed offscreen response (or `undefined` = doc
  * closed/reaped → treat as an abort, design §3.1). */
+const RECONSTRUCTED_OFFSCREEN_ERRORS: Record<
+  OffscreenReconstructedErrorName,
+  (resp: Extract<OffscreenCallResponse, { ok: false }>, op_id: string) => Error | undefined
+> = {
+  WasmClientPoisonedError: resp => {
+    const reason = isWasmClientPoisonReason(resp.errorReason) ? resp.errorReason : 'watchdog';
+    const error = new WasmClientPoisonedError(reason, new Error(resp.error));
+    markLockEvictedError(error);
+    return error;
+  },
+  StaleProofError: () => new StaleProofError(),
+  ProofFreshnessUnknownError: resp => new ProofFreshnessUnknownError(resp.error),
+  CalendarRecallReviewRequiredError: () => new CalendarRecallReviewRequiredError(),
+  GuardianHistoryFeeUnavailableError: () => new GuardianHistoryFeeUnavailableError(),
+  GuardianHistoryFeeLookupError: () => new GuardianHistoryFeeLookupError(),
+  GuardianHistoryDataError: resp => new GuardianHistoryDataError(resp.error),
+  RecoveryContextReplacedError: () => new RecoveryContextReplacedError(),
+  WalletStorageUnavailableError: (resp, op_id) =>
+    resp.op_id === op_id ? new WalletStorageUnavailableError() : undefined
+};
+
 function finishOp(op_id: string, resp: OffscreenCallResponse | undefined): void {
   const op = takeInFlight(op_id);
   if (!op) return;
@@ -700,50 +723,12 @@ function finishOp(op_id: string, resp: OffscreenCallResponse | undefined): void 
     // not off a code. Arriving as a bare `Error` it read as an ordinary failure,
     // which for a send lets Retry mint a second payment while the abandoned
     // offscreen op is still able to submit. Same argument as `finishOpError`'s.
-    if (resp.errorName === 'WasmClientPoisonedError') {
-      // `errorReason` names the mechanism that fired in the offscreen realm; an
-      // older/garbled payload without a recognizable one is still an eviction,
-      // so fall back to the mechanism that bounds every wedge rather than
-      // dropping the classification.
-      const reason = isWasmClientPoisonReason(resp.errorReason) ? resp.errorReason : 'watchdog';
-      const error = new WasmClientPoisonedError(reason, new Error(resp.error));
-      markLockEvictedError(error);
-      reject(error);
-      return;
-    }
-    // Rebuilt as its class too: the row's copy and the reported reason read the class, and it carries its before-submit
-    // tag itself.
-    if (resp.errorName === 'StaleProofError') {
-      reject(new StaleProofError());
-      return;
-    }
-    if (resp.errorName === 'ProofFreshnessUnknownError') {
-      reject(new ProofFreshnessUnknownError(resp.error));
-      return;
-    }
-    if (resp.errorName === 'CalendarRecallReviewRequiredError') {
-      reject(new CalendarRecallReviewRequiredError());
-      return;
-    }
-    if (resp.errorName === 'GuardianHistoryFeeUnavailableError') {
-      reject(new GuardianHistoryFeeUnavailableError());
-      return;
-    }
-    if (resp.errorName === 'GuardianHistoryFeeLookupError') {
-      reject(new GuardianHistoryFeeLookupError());
-      return;
-    }
-    if (resp.errorName === 'GuardianHistoryDataError') {
-      reject(new GuardianHistoryDataError(resp.error));
-      return;
-    }
-    if (resp.errorName === 'RecoveryContextReplacedError') {
-      reject(new RecoveryContextReplacedError());
-      return;
-    }
-    if (resp.errorName === 'WalletStorageUnavailableError' && resp.op_id === op_id) {
-      reject(new WalletStorageUnavailableError());
-      return;
+    if (isOffscreenReconstructedErrorName(resp.errorName)) {
+      const reconstructed = RECONSTRUCTED_OFFSCREEN_ERRORS[resp.errorName](resp, op_id);
+      if (reconstructed !== undefined) {
+        reject(reconstructed);
+        return;
+      }
     }
     const err = new Error(`Offscreen call '${op.method}' failed: ${resp.error}`);
     if (resp.errorCode !== undefined) (err as { errorCode?: string }).errorCode = resp.errorCode;

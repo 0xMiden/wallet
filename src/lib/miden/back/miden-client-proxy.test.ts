@@ -8222,6 +8222,21 @@ describe('MidenClientProxy - a deadline re-armed or blocked while its close wait
     fireReady();
     expect(snapshotOffscreenGuardian(await getterP)).toBeUndefined();
     expect(getterCalls).toBe(0);
+
+    const { CalendarRecallReviewRequiredError } = await import('lib/miden/helpers');
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string }) => ({
+      ok: false,
+      op_id: env.op_id,
+      error: 'recall review',
+      errorName: 'CalendarRecallReviewRequiredError',
+      errorOffscreenGuardian: validPayload
+    }));
+    const recallP = midenClientProxy.call('guardianPipeline', [], { deadlineMs: 1000 }).catch((e: unknown) => e);
+    await flush();
+    fireReady();
+    const recallErr = await recallP;
+    expect(recallErr).toBeInstanceOf(CalendarRecallReviewRequiredError);
+    expect(snapshotOffscreenGuardian(recallErr)).toBeUndefined();
   });
 
   it('routes storage-recovery note paging, public account import, and verified store restore over offscreen IPC', async () => {

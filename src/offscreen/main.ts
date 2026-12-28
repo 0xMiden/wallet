@@ -48,6 +48,7 @@ import {
   type ConnectivityCategory
 } from 'lib/miden/activity/connectivity-state';
 import {
+  isOffscreenReconstructedErrorName,
   isVaultShortfallOffscreenMethod,
   OFFSCREEN_CALL,
   OFFSCREEN_CANCEL,
@@ -441,18 +442,6 @@ ensureInit()
 // LOCALLY (below) before its first yield and re-asserts after each one.
 let currentOpId: string | null = null;
 let lastSignFailure: { op_id: string; reason: OffscreenGuardianSignFailureReason } | undefined;
-
-const OMIT_OFFSCREEN_GUARDIAN_NAMES: ReadonlySet<string> = new Set([
-  'WasmClientPoisonedError',
-  'StaleProofError',
-  'ProofFreshnessUnknownError',
-  'CalendarRecallReviewRequiredError',
-  'GuardianHistoryFeeUnavailableError',
-  'GuardianHistoryFeeLookupError',
-  'GuardianHistoryDataError',
-  'RecoveryContextReplacedError',
-  'WalletStorageUnavailableError'
-]);
 
 // Re-asserts `currentOpId` to the op that is currently executing. `handleCall` sets
 // this to a fresh closure BOUND to the op's id (alongside `currentOpId`), and a
@@ -2439,7 +2428,7 @@ async function handleCall(msg: OffscreenCallRequest, sendResponse: (r?: unknown)
           ? classifyKernelProgramDiagnostics(err)
           : undefined,
       errorOffscreenGuardian:
-        msg?.method === 'guardianPipeline' && (errorName === undefined || !OMIT_OFFSCREEN_GUARDIAN_NAMES.has(errorName))
+        msg?.method === 'guardianPipeline' && (errorName === undefined || !isOffscreenReconstructedErrorName(errorName))
           ? (snapshotOffscreenGuardian(err) ?? buildOffscreenGuardianDiagnostics(err, 'unobserved', 'unavailable'))
           : undefined,
       errorTransactionExecution: snapshotTransactionExecution(err),

@@ -18,7 +18,9 @@ import {
   bytesToB64,
   decodeArg,
   encodeArg,
+  isOffscreenReconstructedErrorName,
   isOperationAbortedError,
+  OFFSCREEN_RECONSTRUCTED_ERROR_NAMES,
   type OffscreenCallRequest
 } from './offscreen-codec';
 
@@ -147,5 +149,15 @@ describe('offscreen-codec — envelope + error', () => {
     expect(isOperationAbortedError(null)).toBe(false);
     expect(isOperationAbortedError('OperationAbortedError')).toBe(false);
     expect(isOperationAbortedError(undefined)).toBe(false);
+  });
+
+  it('isOffscreenReconstructedErrorName matches exactly the shared nine reconstructed error names', () => {
+    expect(OFFSCREEN_RECONSTRUCTED_ERROR_NAMES).toHaveLength(9);
+    for (const name of OFFSCREEN_RECONSTRUCTED_ERROR_NAMES) {
+      expect(isOffscreenReconstructedErrorName(name)).toBe(true);
+    }
+    for (const bad of ['Error', 'TypeError', '', null, undefined, 42, { name: 'StaleProofError' }]) {
+      expect(isOffscreenReconstructedErrorName(bad)).toBe(false);
+    }
   });
 });
