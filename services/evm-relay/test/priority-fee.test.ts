@@ -232,6 +232,41 @@ describe('the priority fee', () => {
     }
   );
 
+  it('does not retry readQuote without gas simulations when only Ethereum fallback eth_maxPriorityFeePerGas errors', async () => {
+    const harness = harnessOf();
+    const batches: unknown[][] = [];
+    const fetcher = nodeOf(
+      1,
+      {
+        baseFee: STRANDED.baseFee,
+        suggested: 0n,
+        suggestedOutcome: { error: { code: -32000, message: 'method unavailable' } },
+        reward: rewards(40_000_000n)
+      },
+      batches
+    );
+    const reader = readerOf(harness, fetcher);
+    const chain = chainOf(1);
+    const word: Hex = `0x${'01'.repeat(32)}`;
+    const authorization: RelayAuthorization = {
+      address: CALIBUR_ADDRESS,
+      chainId: 1,
+      nonce: 0,
+      r: word,
+      s: word,
+      yParity: 0
+    };
+    const quote = await reader.readQuote(chain, {
+      evmAddress: EVM,
+      relayer: TEST_EXECUTOR,
+      data: BRIDGE_CALL.data,
+      feeToken: NATIVE,
+      calibration: { address: TARGET, selfData: BRIDGE_CALL.data, signedData: BRIDGE_CALL.data, authorization }
+    });
+    expect(quote.priorityFee).toBe(40_000_000n);
+    expect(batches).toHaveLength(1);
+  });
+
   it.each([
     [1, ['0x5', 'latest', [10]]],
     [137, ['0x1', 'latest', []]],

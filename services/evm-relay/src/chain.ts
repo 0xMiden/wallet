@@ -655,6 +655,12 @@ export function createRpcReader(env: Env, options: ReaderOptions = {}): ChainRea
     console.warn(`evm-relay: no gas simulation on chain ${chainId} (${reason}): the fees use the gas estimate.`);
   }
 
+  /** Ignore errors on unused fallback `eth_maxPriorityFeePerGas` (index 2) when reward history already supplied tips. */
+  function hasQuoteNodeError(chainId: number, answers: RpcOutcome[]): boolean {
+    const hasHistoryTip = priorityFeeRuleOf(chainId).rewardCap !== null && recentTip(answers[1]) !== null;
+    return answers.some((outcome, index) => isNodeError(outcome) && !(hasHistoryTip && index === 2));
+  }
+
   /**
    * Send the reads of a quote with its gas simulations at the end of the same JSON-RPC batch. A node can refuse or
    * delay the whole batch because of the simulations, or answer each read with an error (a limit on the batch). The
@@ -670,7 +676,7 @@ export function createRpcReader(env: Env, options: ReaderOptions = {}): ChainRea
       const signal = AbortSignal.timeout(SIMULATION_TIMEOUT_MS);
       const outcomes = await sendBatch(fetcher, url, [...reads, ...simulations], signal);
       const answers = outcomes.slice(0, reads.length);
-      if (answers.some(isNodeError)) throw unavailable();
+      if (hasQuoteNodeError(chainId, answers)) throw unavailable();
       if (isSimulationUnsupported(outcomes[reads.length])) pauseSimulations(chainId, 'method not supported');
       return { reads: answers, simulations: outcomes.slice(reads.length) };
     } catch (error) {
@@ -678,7 +684,7 @@ export function createRpcReader(env: Env, options: ReaderOptions = {}): ChainRea
       const signal = AbortSignal.timeout(RPC_TIMEOUT_MS - SIMULATION_TIMEOUT_MS);
       const answers = await sendBatch(fetcher, url, reads, signal);
       // When the reads fail again, the simulations are not the cause.
-      if (!answers.some(isNodeError)) pauseSimulations(chainId, 'batch refused');
+      if (!hasQuoteNodeError(chainId, answers)) pauseSimulations(chainId, 'batch refused');
       return { reads: answers, simulations: [] };
     }
   }
