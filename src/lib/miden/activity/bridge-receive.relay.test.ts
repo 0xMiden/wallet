@@ -233,7 +233,20 @@ describe('an AggLayer row that holds a relay job', () => {
     expect(updatePhase).toHaveBeenCalledWith(
       'agglayer-relayed',
       'failed',
-      expect.objectContaining({ failure: { step: 'delivery_timed_out' } })
+      expect.objectContaining({
+        failure: {
+          step: 'delivery_timed_out',
+          timeout: {
+            bridgeTimeoutPhase: 'submitting',
+            bridgeTimeoutCutoffBasis: 'initiated_at',
+            bridgeTimeoutMintClaim: 'not_checked',
+            bridgeTimeoutSourceHash: 'absent',
+            bridgeTimeoutOwned: 'no'
+          }
+        }
+      }),
+      undefined,
+      { canUpdate: expect.any(Function) }
     );
   });
 

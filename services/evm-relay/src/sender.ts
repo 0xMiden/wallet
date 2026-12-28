@@ -1,7 +1,8 @@
 // The Sender: it chooses the relayer nonce, signs the relay transaction, stores it and only then broadcasts it. A
 // timer (the Durable Object alarm) then follows each stored transaction to its receipt: it sends the same bytes again,
-// replaces the fee of a slow transaction and cancels a transaction after its batch deadline. One Sender serves one
-// chain. The Durable Object in sender-object.ts wraps this class; the tests give its dependencies.
+// replaces the fee of a slow transaction, and cancels a transaction whose batch deadline passed or whose batch reverts
+// in simulation. One Sender serves one chain. The Durable Object in sender-object.ts wraps this class; the tests give
+// its dependencies.
 import {
   keccak256,
   parseTransaction,
@@ -12,12 +13,21 @@ import {
 import { maxFeeOf, type BroadcastOutcome, type FeeQuote, type ReceiptStatus, type RelayAuthorization } from './chain';
 import { notConfigured } from './errors';
 import type { Hex } from './parse';
+import type { RetryCall, RetrySimulation } from './retry-simulation';
 import type { Env } from './types';
 
 /** The time from one tick to the next while a relay is pending. */
 export const TICK_INTERVAL_MS = 30_000;
-/** A pending transaction gets a new fee when it has no receipt this long after its last signature. */
-export const REPLACE_AFTER_MS = 3 * 60_000;
+/**
+ * A row with no receipt this long after its last signature is late: each tick simulates its batch again, and gives it
+ * new fees when its fees are below the market. It is 5 seconds less than a tick. The alarm of a lone relay is armed just
+ * before its signature time is stored, so with the full interval, the first tick could come some milliseconds too early.
+ */
+export const REPLACE_AFTER_MS = TICK_INTERVAL_MS - 5_000;
+/** A late row whose fees are not below the market gets higher fees only this long after its last signature. */
+export const ESCALATE_AFTER_MS = 3 * 60_000;
+/** An escalation does not take the priority fee above this multiple of the priority fee that the node suggests now. */
+export const MAX_PRIORITY_FEE_MULTIPLE = 4n;
 /** A new fee is at least the old fee plus this percentage. Nodes refuse a replacement below about +10 %. */
 export const FEE_BUMP_PERCENT = 15n;
 /** A tick or a submit deletes a final row whose last change is older than this. */
@@ -51,6 +61,8 @@ export interface SenderDeps {
   receipts(chainId: number, hashes: readonly Hex[]): Promise<(ReceiptStatus | null)[]>;
   /** The fees that the node suggests now. */
   fees(chainId: number): Promise<FeeQuote>;
+  /** Simulate the transactions of late rows on the latest state of the chain, in call order. */
+  simulate(chainId: number, calls: readonly RetryCall[]): Promise<RetrySimulation[]>;
   /** The time of the armed alarm, or null when none is armed. */
   alarmAt(): Promise<number | null>;
   /** Arm the alarm at this time, in place of an armed one. */
@@ -62,8 +74,9 @@ export interface SenderDeps {
  * `succeeded`: the relay transaction was mined with status 1. This does not prove that Calibur ran the batch: when the
  * key of the address itself clears or replaces its EIP-7702 delegation after the route read the chain and before
  * inclusion, the type-2 call runs no Calibur code and, in deduct mode, no fee call. Only that key can do this.
- * `expired`: the batch was not executed and never will be. A cancel transaction took its relayer nonce after the
- * batch deadline, and `txHash` is that cancel transaction.
+ * `expired`: the batch was not executed and never will be. A cancel transaction took its relayer nonce, and `txHash` is
+ * that cancel transaction. The Sender cancels after the batch deadline, or before it after two consecutive reverting
+ * simulations of a late row.
  */
 export type RelayJobState = 'pending' | 'succeeded' | 'reverted' | 'expired';
 
@@ -125,6 +138,7 @@ const SCHEMA = [
     state TEXT NOT NULL CHECK (state IN ('pending', 'succeeded', 'reverted', 'expired')),
     attempts INTEGER NOT NULL,
     nonce_used INTEGER NOT NULL DEFAULT 0,
+    revert_seen INTEGER NOT NULL DEFAULT 0,
     created_at INTEGER NOT NULL,
     signed_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL,
@@ -153,6 +167,7 @@ interface PendingRow {
   deadline: number;
   attempts: number;
   nonceUsed: boolean;
+  revertSeen: boolean;
   signedAt: number;
   /** Every hash broadcast for the row, the current one last. */
   hashes: Hex[];
@@ -161,10 +176,11 @@ interface PendingRow {
 }
 
 /**
- * What a tick does with a pending row that has no receipt. `cancel`: sign a cancel transaction at the row's nonce.
- * `replace`: sign the user's batch again with higher fees. `resend`: send the stored bytes again.
+ * What is due for a pending row that has no receipt. `cancel`: a cancel transaction at the row's nonce. `bump_cancel`:
+ * the same cancel with higher fees, when it needs them. `retry`: a simulation of the user's batch, which then decides
+ * between higher fees, a cancel and the stored bytes. `resend`: send the stored bytes again.
  */
-type RowAction = 'cancel' | 'replace' | 'resend';
+type RowAction = 'cancel' | 'bump_cancel' | 'retry' | 'resend';
 
 /** The signed bytes that a tick sends after its exclusive section. */
 interface Outgoing {
@@ -230,6 +246,7 @@ function pendingRowOf(row: Record<string, unknown>): PendingRow {
     deadline: integerOf(row.deadline),
     attempts: integerOf(row.attempts),
     nonceUsed: integerOf(row.nonce_used) !== 0,
+    revertSeen: integerOf(row.revert_seen) !== 0,
     signedAt: integerOf(row.signed_at),
     hashes: hashesOf(row.sent_hashes),
     cancelHashes: hashesOf(row.cancel_hashes)
@@ -291,6 +308,19 @@ function replacementFees(row: PendingRow, quote: FeeQuote): Fees {
   };
 }
 
+/**
+ * True when a late row needs higher fees. Fees below the market (the next base fee plus the priority fee of the node)
+ * need them now. Other fees need them only ESCALATE_AFTER_MS after the last signature, and only while the bumped
+ * priority fee, which the relayer really pays, is at most MAX_PRIORITY_FEE_MULTIPLE times the one of the node. So
+ * repeated bumps do not grow without a limit while the market is calm.
+ */
+function needsHigherFees(row: PendingRow, quote: FeeQuote, now: number): boolean {
+  if (row.maxPriorityFee < quote.priorityFee || row.maxFee < quote.baseFee + quote.priorityFee) return true;
+  if (now - row.signedAt < ESCALATE_AFTER_MS) return false;
+  const capBase = quote.priorityFee > 0n ? quote.priorityFee : 1n;
+  return bumped(row.maxPriorityFee) <= MAX_PRIORITY_FEE_MULTIPLE * capBase;
+}
+
 /** The cancel transaction of a row: 0 from the relayer to itself, with no data, at the row's nonce. */
 function cancelTransactionOf(chainId: number, relayer: Hex, nonce: number, fees: Fees): RelayTransaction {
   return { type: 'eip1559', chainId, nonce, to: relayer, value: 0n, gas: CANCEL_GAS, ...fees };
@@ -345,6 +375,10 @@ export class RelaySender {
 
   constructor(private readonly deps: SenderDeps) {
     for (const statement of SCHEMA) deps.sql.run(statement);
+    const columns = deps.sql.run('PRAGMA table_info(inflight)');
+    if (!columns.some(column => column.name === 'revert_seen')) {
+      deps.sql.run('ALTER TABLE inflight ADD COLUMN revert_seen INTEGER NOT NULL DEFAULT 0');
+    }
   }
 
   /** The stored relay, or null. */
@@ -535,7 +569,8 @@ export class RelaySender {
   }
 
   /**
-   * Read the receipts of every pending row in one batch, and the fees when a replacement is due. Then store the
+   * Read the receipts of every pending row in one batch. When a retry or a cancel is due, read the fees and simulate
+   * the batches to retry, all before the exclusive section, so a slow RPC does not hold a submit. Then store the
    * results in the exclusive section and send the signed bytes of each row without a receipt, lowest nonce first.
    */
   private async follow(chainId: number): Promise<void> {
@@ -551,10 +586,41 @@ export class RelaySender {
       if (status !== null && status !== undefined) mined.set(hash, status);
     });
     const relayer = this.currentRelayer();
-    const due = rows.some(row => minedOf(row, mined) === null && this.actionOf(row, relayer) !== 'resend');
-    const quote = due ? await this.quote(chainId) : null;
-    const outgoing = await this.exclusive(() => this.apply(chainId, mined, quote, relayer));
+    const due = rows.filter(row => minedOf(row, mined) === null && this.actionOf(row, relayer) !== 'resend');
+    const quote = due.length > 0 ? await this.quote(chainId) : null;
+    const simulations =
+      quote === null ? new Map<Hex, RetrySimulation>() : await this.simulateRetries(chainId, due, relayer);
+    const outgoing = await this.exclusive(() => this.apply(chainId, mined, quote, simulations));
     for (const { id, raw } of outgoing) await this.send(chainId, id, raw);
+  }
+
+  /** The simulation of each row whose batch is due for a retry, by row id. The batch of an id never changes. */
+  private async simulateRetries(
+    chainId: number,
+    due: readonly PendingRow[],
+    relayer: Hex | null
+  ): Promise<ReadonlyMap<Hex, RetrySimulation>> {
+    const valid: { id: Hex; call: RetryCall }[] = [];
+    for (const row of due) {
+      if (this.actionOf(row, relayer) !== 'retry') continue;
+      try {
+        valid.push({ id: row.id, call: { from: row.relayer, ...callOf(row) } });
+      } catch {
+        // Unparseable stored bytes stay `unknown` without aborting the batch.
+      }
+    }
+    if (valid.length === 0) return new Map();
+    let verdicts: RetrySimulation[];
+    try {
+      verdicts = await this.deps.simulate(
+        chainId,
+        valid.map(({ call }) => call)
+      );
+    } catch {
+      return new Map();
+    }
+    if (verdicts.length !== valid.length) return new Map();
+    return new Map(valid.map(({ id }, index) => [id, verdicts[index] ?? 'unknown']));
   }
 
   /** The node's fees, or null when the read fails: the rows are then sent again with their old fees. */
@@ -574,9 +640,11 @@ export class RelaySender {
     chainId: number,
     mined: ReadonlyMap<Hex, ReceiptStatus>,
     quote: FeeQuote | null,
-    relayer: Hex | null
+    simulations: ReadonlyMap<Hex, RetrySimulation>
   ): Promise<Outgoing[]> {
     const outgoing: Outgoing[] = [];
+    // Re-read the relayer inside `exclusive` in case the key changed while awaiting fees or simulations.
+    const relayer = this.currentRelayer();
     // Read the rows again: a submit can have stored one since the receipt read. It has no receipt in `mined`.
     for (const row of this.pendingRows()) {
       const receipt = minedOf(row, mined);
@@ -586,44 +654,87 @@ export class RelaySender {
         this.finish(row.id, receipt.hash, state);
         continue;
       }
-      outgoing.push({ id: row.id, raw: await this.nextBytes(chainId, row, quote, relayer) });
+      const raw = await this.nextBytes(chainId, row, quote, simulations.get(row.id) ?? 'unknown', relayer);
+      outgoing.push({ id: row.id, raw });
     }
     return outgoing;
   }
 
   /** The bytes to send for a row without a receipt: a new signature when one is due and the fees are known. */
-  private async nextBytes(chainId: number, row: PendingRow, quote: FeeQuote | null, relayer: Hex | null): Promise<Hex> {
+  private async nextBytes(
+    chainId: number,
+    row: PendingRow,
+    quote: FeeQuote | null,
+    simulation: RetrySimulation,
+    relayer: Hex | null
+  ): Promise<Hex> {
     if (quote === null) return row.raw;
     switch (this.actionOf(row, relayer)) {
       case 'cancel':
         return this.cancel(chainId, row, quote);
-      case 'replace':
-        return this.replace(chainId, row, quote);
+      case 'bump_cancel':
+        return needsHigherFees(row, quote, this.deps.now()) ? this.cancel(chainId, row, quote) : row.raw;
+      case 'retry':
+        return this.retry(chainId, row, quote, simulation);
       case 'resend':
         return row.raw;
     }
   }
 
   /**
-   * What a tick does with a row that has no receipt. The Sender signs only for a row of the current relayer key, and
-   * never when a mined transaction holds the nonce. A row that is not cancelling gets a cancel when its batch deadline
-   * is more than CANCEL_AFTER_DEADLINE_MS in the past, and a fee replacement before its deadline when it has no
-   * receipt for REPLACE_AFTER_MS after its last signature. Between the two, `execute` would revert, so the row keeps
-   * its bytes. A cancelling row never signs the user's batch again: it gets a new cancel with higher fees after
-   * REPLACE_AFTER_MS.
+   * The bytes to send for a late row, by the simulation of its batch. A batch that reverts twice in a row is never
+   * signed again: a cancel takes its nonce, so the relayer pays 21000 gas and not the gas of a reverted batch. The
+   * first revert sets `revert_seen` and keeps the stored bytes without cancelling or replacing, so one lagging RPC
+   * replica cannot kill a valid deposit. The original can be mined before the cancel, or before the simulation, which
+   * then reverts because the batch nonce is used. The nonce then refuses the cancel, and a later tick reads the receipt
+   * of the original.
+   */
+  private async retry(chainId: number, row: PendingRow, quote: FeeQuote, simulation: RetrySimulation): Promise<Hex> {
+    switch (simulation) {
+      case 'succeeds':
+        if (row.revertSeen) this.setRevertSeen(row.id, false);
+        return needsHigherFees(row, quote, this.deps.now()) ? this.replace(chainId, row, quote) : row.raw;
+      case 'reverts':
+        if (!row.revertSeen) {
+          this.setRevertSeen(row.id, true);
+          return row.raw;
+        }
+        return this.cancel(chainId, row, quote);
+      case 'unknown':
+        if (row.revertSeen) this.setRevertSeen(row.id, false);
+        return row.raw;
+    }
+  }
+
+  /** Record whether the previous retry simulation reverted. */
+  private setRevertSeen(id: Hex, seen: boolean): void {
+    this.deps.sql.run(
+      "UPDATE inflight SET revert_seen = ?, updated_at = ? WHERE id = ? AND state = 'pending'",
+      seen ? 1 : 0,
+      this.deps.now(),
+      id
+    );
+  }
+
+  /**
+   * What is due for a row that has no receipt. The Sender signs only for a row of the current relayer key, and never
+   * when a mined transaction holds the nonce. A row that is not cancelling gets a cancel when its batch deadline is
+   * more than CANCEL_AFTER_DEADLINE_MS in the past, and a retry before its deadline when it is late: it has no receipt
+   * for REPLACE_AFTER_MS after its last signature. Between the two, `execute` would revert, so the row keeps its
+   * bytes. A cancelling row never signs the user's batch again: when it is late, its cancel can get higher fees.
    */
   private actionOf(row: PendingRow, relayer: Hex | null): RowAction {
     if (row.relayer !== relayer || row.nonceUsed) return 'resend';
     const now = this.deps.now();
-    const stale = now - row.signedAt >= REPLACE_AFTER_MS;
+    const late = now - row.signedAt >= REPLACE_AFTER_MS;
     const deadlineMs = row.deadline * 1000;
     switch (true) {
       case row.cancelHashes.length > 0:
-        return stale ? 'cancel' : 'resend';
+        return late ? 'bump_cancel' : 'resend';
       case now > deadlineMs + CANCEL_AFTER_DEADLINE_MS:
         return 'cancel';
-      case stale && now < deadlineMs:
-        return 'replace';
+      case late && now < deadlineMs:
+        return 'retry';
       default:
         return 'resend';
     }
@@ -658,7 +769,8 @@ export class RelaySender {
       const now = this.deps.now();
       this.deps.sql.run(
         `UPDATE inflight SET tx_hash = ?, sent_hashes = ?, cancel_hashes = ?, raw_tx = ?, max_fee = ?,
-          max_priority_fee = ?, attempts = ?, signed_at = ?, updated_at = ? WHERE id = ? AND state = 'pending'`,
+          max_priority_fee = ?, attempts = ?, revert_seen = 0, signed_at = ?, updated_at = ?
+          WHERE id = ? AND state = 'pending'`,
         txHash,
         JSON.stringify([...row.hashes, txHash]),
         JSON.stringify(cancels),
@@ -670,10 +782,10 @@ export class RelaySender {
         now,
         row.id
       );
-      // The nonce, the chain id and the number of cancel signatures only.
-      console.warn(
-        `evm-relay: cancelled nonce ${row.nonce} on chain ${chainId} after its deadline, attempt ${cancels.length}.`
-      );
+      // Before the deadline, only a simulation that reverts leads to a cancel.
+      const reason = now > row.deadline * 1000 ? 'after its deadline' : 'because its batch reverts in simulation';
+      // The nonce, the chain id, the reason and the number of cancel signatures only.
+      console.warn(`evm-relay: cancelled nonce ${row.nonce} on chain ${chainId} ${reason}, attempt ${cancels.length}.`);
       return raw;
     } catch {
       return row.raw;
@@ -694,7 +806,7 @@ export class RelaySender {
       const now = this.deps.now();
       this.deps.sql.run(
         `UPDATE inflight SET tx_hash = ?, sent_hashes = ?, raw_tx = ?, max_fee = ?, max_priority_fee = ?, attempts = ?,
-          signed_at = ?, updated_at = ? WHERE id = ? AND state = 'pending'`,
+          revert_seen = 0, signed_at = ?, updated_at = ? WHERE id = ? AND state = 'pending'`,
         txHash,
         JSON.stringify([...row.hashes, txHash]),
         raw,

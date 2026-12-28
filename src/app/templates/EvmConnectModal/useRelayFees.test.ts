@@ -42,6 +42,10 @@ jest.mock('lib/usdcx/executor', () => ({
   ...jest.requireActual('lib/usdcx/executor'),
   quoteExecutorBurn: (...args: unknown[]) => mockQuoteExecutorBurn(...args)
 }));
+jest.mock('lib/agglayer', () => ({
+  ...jest.requireActual('lib/agglayer'),
+  midenAddrToEvmAddr: () => '0x00000000000000000000000000000000000000a1'
+}));
 jest.mock('lib/usdcx/deposit-target', () => ({ usdcxRemoteRecipientFor: jest.fn(() => `0x${'ab'.repeat(32)}`) }));
 jest.mock('lib/epoch/bridge-in-lock-scan', () => ({
   readCompactLockConfig: jest.fn()
@@ -132,11 +136,13 @@ const t = ((key: string) => key) as unknown as TFunction;
 
 interface HookProps {
   route: BridgeRoute;
-  token: 'CIRCLE_USDC' | { kind: 'epoch'; key: 'USDC' };
+  token: 'CIRCLE_USDC' | 'ETH' | { kind: 'epoch'; key: 'USDC' };
   amount: string;
   relayStep: RelayStep;
   sourceChainId: number;
   executor: `0x${string}`;
+  usdcxSourceOverride?: UsdcxSourceChain;
+  agglayerRecoveryOverride?: AgglayerRecoveryConfig;
 }
 
 const propsOf = (overrides: Partial<HookProps> = {}): HookProps => ({
@@ -151,7 +157,16 @@ const propsOf = (overrides: Partial<HookProps> = {}): HookProps => ({
 
 const renderRelayFees = (initial: Partial<HookProps> = {}) =>
   renderHook(
-    ({ route, token, amount, relayStep, sourceChainId, executor }: HookProps) =>
+    ({
+      route,
+      token,
+      amount,
+      relayStep,
+      sourceChainId,
+      executor,
+      usdcxSourceOverride,
+      agglayerRecoveryOverride
+    }: HookProps) =>
       useRelayFees({
         t,
         relay: true,
@@ -168,13 +183,13 @@ const renderRelayFees = (initial: Partial<HookProps> = {}) =>
         slowAvailability: { state: 'available' },
         fastAvailability: { state: 'available' },
         circleOffered: true,
-        fastKey: token === 'CIRCLE_USDC' ? null : 'USDC',
+        fastKey: typeof token === 'object' ? 'USDC' : null,
         evmUsdc: { address: USDC, chainId: sourceChainId, symbol: 'USDC', decimals: 6 },
         usdcDecimals: 6,
         erc20: null,
-        usdcxSource: token === 'CIRCLE_USDC' ? usdcxSourceFor(sourceChainId) : undefined,
+        usdcxSource: token === 'CIRCLE_USDC' ? (usdcxSourceOverride ?? usdcxSourceFor(sourceChainId)) : undefined,
         allocatorUrl: 'https://allocator.test',
-        agglayerRecovery
+        agglayerRecovery: agglayerRecoveryOverride ?? agglayerRecovery
       }),
     { initialProps: propsOf(initial) }
   );
@@ -361,5 +376,55 @@ describe('useRelayFees Circle & Epoch reserve coordination', () => {
 
     expect(result.current.relayReserveUnavailable).toBe(false);
     expect(result.current.relayReserves.epoch).toBe(18_000n);
+  });
+
+  it('re-estimates Circle when route flips from xreserve to cctp-executor and Agglayer when contract changes', async () => {
+    const directSource: UsdcxSourceChain = {
+      route: 'xreserve',
+      chain: EVM_CHAIN,
+      usdc: USDC,
+      domain: 0,
+      midenDomain: 10007,
+      xReserve: '0x00000000000000000000000000000000000000d1',
+      attestationApi: 'https://attest.test'
+    };
+    mockEstimate
+      .mockResolvedValueOnce({ fee: 5_000n })
+      .mockResolvedValueOnce({ fee: 9_000n })
+      .mockResolvedValueOnce({ fee: 7_000n })
+      .mockResolvedValueOnce({ fee: 12_000n });
+
+    const { result, rerender } = renderRelayFees({ usdcxSourceOverride: directSource });
+    await flush();
+    await flush();
+    expect(mockEstimate).toHaveBeenCalledTimes(1);
+    expect(result.current.relayReserves.usdcx).toBe(10_000n);
+
+    rerender(propsOf({ usdcxSourceOverride: usdcxSourceFor(8453) }));
+    await flush();
+    await flush();
+    expect(mockEstimate).toHaveBeenCalledTimes(2);
+    expect(result.current.relayReserves.usdcx).toBe(18_000n);
+
+    rerender(propsOf({ route: 'agglayer', token: 'ETH' }));
+    await flush();
+    await flush();
+    expect(mockEstimate).toHaveBeenCalledTimes(3);
+    expect(result.current.relayReserves.agglayer).toBe(14_000n);
+
+    rerender(
+      propsOf({
+        route: 'agglayer',
+        token: 'ETH',
+        agglayerRecoveryOverride: {
+          ...agglayerRecovery,
+          contractAddress: '0x00000000000000000000000000000000000000b9'
+        }
+      })
+    );
+    await flush();
+    await flush();
+    expect(mockEstimate).toHaveBeenCalledTimes(4);
+    expect(result.current.relayReserves.agglayer).toBe(24_000n);
   });
 });

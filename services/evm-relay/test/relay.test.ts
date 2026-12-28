@@ -275,7 +275,7 @@ describe('POST /v1/relay', () => {
       to: EVM,
       data,
       gas: 240_000n,
-      maxFeePerGas: 2_100_000_000n,
+      maxFeePerGas: 4_100_000_000n,
       maxPriorityFeePerGas: 100_000_000n
     });
     expect(transaction.value ?? 0n).toBe(0n);
@@ -501,13 +501,13 @@ describe('POST /v1/relay', () => {
   it('answers 503 relayer_unfunded and logs one fixed line when the relayer cannot pay the gas', async () => {
     const log = jest.spyOn(console, 'error').mockImplementation(() => undefined);
     const harness = harnessFor();
-    // gas 240000 at 2.1 gwei is the cost; one wei less is not enough.
-    harness.reader.relay = relayState({ relayerBalance: 240_000n * 2_100_000_000n - 1n });
+    // gas 240000 at 4.1 gwei is the cost; one wei less is not enough.
+    harness.reader.relay = relayState({ relayerBalance: 240_000n * 4_100_000_000n - 1n });
     await expectError(await post(harness, (await signed()).body), 503, 'relayer_unfunded');
     expect(log.mock.calls).toEqual([['evm-relay: the relayer account cannot pay the gas on chain 8453.']]);
     expect(harness.senders.rows(8453)).toEqual([]);
 
-    harness.reader.relay = relayState({ relayerBalance: 240_000n * 2_100_000_000n });
+    harness.reader.relay = relayState({ relayerBalance: 240_000n * 4_100_000_000n });
     expect((await post(harness, (await signed()).body)).status).toBe(200);
   });
 
@@ -756,7 +756,7 @@ describe('POST /v1/relay fee rule in deduct mode', () => {
     harness.prices.prices.clear();
     expect((await post(harness, body)).status).toBe(200);
     expect(harness.prices.requests).toEqual([]);
-    expect(parseTransaction(broadcastRaw(harness)).maxFeePerGas).toBe(10_200_000_000n);
+    expect(parseTransaction(broadcastRaw(harness)).maxFeePerGas).toBe(20_200_000_000n);
   });
 
   it.each([

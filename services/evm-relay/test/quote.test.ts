@@ -37,6 +37,7 @@ import {
 import { ChainIntegrityError, RpcUnavailableError, type RelayAuthorization } from '../src/chain';
 import { QUOTE_VALID_SECONDS, exactFee, quotedFee } from '../src/fee';
 import { SELF_EXECUTE_ABI, encodeSelfExecution, quoteGasOf } from '../src/quote-gas';
+import { ORIGIN_MARGIN_GAS, SIGNED_GAS_PER_CALL } from '../src/simulated-gas';
 
 const NOW_MS = 1_800_000_000_000;
 const NOW_S = NOW_MS / 1000;
@@ -78,8 +79,17 @@ async function expectError(response: Response, status: number, error: string): P
   expect((await bodyOf(response)).error).toBe(error);
 }
 
-/** The gas and the fee that the quote route must answer for the calls and the fee token. */
-function expected(harness: Harness, calls: readonly BatchCall[], token: Hex, authorization: boolean) {
+/**
+ * The gas and the fee that the quote route must answer for the calls and the fee token. `charged` is the gas that the
+ * fee pays for, when it is not the gas of the quote.
+ */
+function expected(
+  harness: Harness,
+  calls: readonly BatchCall[],
+  token: Hex,
+  authorization: boolean,
+  charged: bigint | null = null
+) {
   const quoted = [...calls, buildFeeCall({ token, recipient: FEE_RECIPIENT, amount: 1n })];
   const data = encodeSelfExecution(quoted);
   const state = harness.reader.quote;
@@ -94,7 +104,7 @@ function expected(harness: Harness, calls: readonly BatchCall[], token: Hex, aut
   const ethPrice = harness.prices.prices.get('ETHUSDT') ?? price('1');
   const fee = quotedFee(
     exactFee({
-      gas,
+      gas: charged ?? gas,
       gasPrice: state.baseFee + state.priorityFee,
       nativePrice: ethPrice,
       tokenPrice: price('1'),
@@ -273,8 +283,8 @@ describe('POST /v1/quote', () => {
       const harness = harnessFor();
       const funded = await bodyOf(await postQuote(harness, quoteBody()));
       if (typeof funded.gas !== 'string') throw new Error('The quote failed');
-      // The cost is the quote gas at 2.1 gwei (twice the base fee plus the priority fee); one wei less is not enough.
-      const cost = BigInt(funded.gas) * 2_100_000_000n;
+      // The cost is the quote gas at 4.1 gwei (`maxFeeOf` of the test state); one wei less is not enough.
+      const cost = BigInt(funded.gas) * 4_100_000_000n;
       const estimateRequest = { method: 'POST', body: JSON.stringify(quoteBody()), headers: CALLER };
 
       harness.reader.quote = quoteState({ relayerBalance: cost - 1n });
@@ -299,10 +309,10 @@ describe('POST /v1/quote', () => {
     try {
       const harness = harnessFor();
       const estimateRequest = { method: 'POST', body: JSON.stringify(quoteBody()), headers: CALLER };
-      // The lower bound of the gas of a batch is the signed calibration estimate, at 2.1 gwei (twice the base fee plus
-      // the priority fee). A relayer with one wei less cannot pay any batch, so a batch that reverts in the simulation
-      // (it runs as the relayer on the estimate route) says nothing about the calls.
-      const least = quoteState().calibration.signed * 2_100_000_000n;
+      // The lower bound of the gas of a batch is the signed calibration estimate, at 4.1 gwei (`maxFeeOf` of the test
+      // state). A relayer with one wei less cannot pay any batch, so a batch that reverts in the simulation (it runs as
+      // the relayer on the estimate route) says nothing about the calls.
+      const least = quoteState().calibration.signed * 4_100_000_000n;
 
       harness.reader.quote = quoteState({ batchEstimate: null, relayerBalance: least - 1n });
       await expectError(await postQuote(harness, quoteBody()), 503, 'relayer_unfunded');
@@ -516,6 +526,41 @@ describe('POST /v1/estimate', () => {
   });
 });
 
+describe('the fee of the simulated gas', () => {
+  const SIMULATED = { batch: 115_000n, overhead: 37_000n, l1: 0n };
+  /** The simulated gas with the signed-path cost of the 3 calls (fee call included) and of the calldata. */
+  const chargedFor = (data: Hex) =>
+    152_000n + 3n * SIGNED_GAS_PER_CALL + BigInt((data.length - 2) / 2) / 2n + ORIGIN_MARGIN_GAS;
+
+  it.each(['/v1/quote', '/v1/estimate'])('%s prices the simulated gas and answers the estimated gas', async path => {
+    const harness = harnessFor();
+    harness.reader.quote = quoteState({ simulated: SIMULATED });
+    const response = await send(harness, path, { method: 'POST', body: JSON.stringify(quoteBody()), headers: CALLER });
+    const body = await bodyOf(response);
+    const plain = expected(harness, CALLS, USDC, false);
+    const charged = chargedFor(plain.data);
+    expect(body.gas).toBe(plain.gas.toString());
+    expect(body.fee).toBe(expected(harness, CALLS, USDC, false, charged).fee.toString());
+    expect(BigInt(String(body.fee))).toBeLessThan(plain.fee);
+  });
+
+  it('is at most the fee of the estimated gas', async () => {
+    const harness = harnessFor();
+    harness.reader.quote = quoteState({ simulated: { ...SIMULATED, batch: 900_000n } });
+    const body = await bodyOf(await postQuote(harness, quoteBody()));
+    expect(body.fee).toBe(expected(harness, CALLS, USDC, false).fee.toString());
+  });
+
+  it('pays for at least 70 % of the estimated gas', async () => {
+    const harness = harnessFor();
+    harness.reader.quote = quoteState({ simulated: { ...SIMULATED, batch: 21_000n } });
+    const body = await bodyOf(await postQuote(harness, quoteBody()));
+    const { gas } = expected(harness, CALLS, USDC, false);
+    const least = (gas * 70n + 99n) / 100n;
+    expect(body.fee).toBe(expected(harness, CALLS, USDC, false, least).fee.toString());
+  });
+});
+
 describe('a quote and the relay of the same batch', () => {
   async function authorizationOf(nonce: number): Promise<RelayAuthorization> {
     const signed = await USER.signAuthorization({ address: CALIBUR_ADDRESS, chainId: 8453, nonce });
@@ -557,9 +602,22 @@ describe('a quote and the relay of the same batch', () => {
     ethPrice: string;
     delegated: boolean;
     batchEstimate: bigint;
+    /** The gas that the batch uses in the simulation. Absent: the node gives no simulation. */
+    batchUsed?: bigint;
   }
 
   const scenarios: Scenario[] = [
+    {
+      name: 'USDC, charged for the simulated gas',
+      calls: CALLS,
+      token: USDC,
+      baseFee: 1_000_000_000n,
+      priorityFee: 100_000_000n,
+      ethPrice: '3000',
+      delegated: true,
+      batchEstimate: 900_000n,
+      batchUsed: 720_000n
+    },
     {
       name: 'USDC on a cheap chain',
       calls: CALLS,
@@ -613,6 +671,7 @@ describe('a quote and the relay of the same batch', () => {
       ...fees,
       delegated: scenario.delegated,
       batchEstimate: scenario.batchEstimate,
+      simulated: scenario.batchUsed === undefined ? null : { batch: scenario.batchUsed, overhead: 37_000n, l1: 0n },
       feeTokenDecimals: scenario.token === NATIVE ? 18 : 6
     });
     const request = quoteBody({ calls: wire(scenario.calls), feeToken: scenario.token });
