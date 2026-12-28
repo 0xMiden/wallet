@@ -11,13 +11,14 @@ import { __resetClaimChecksForTest, useClaimCheckInvalidNoteIds, useClaimNotes }
 const mockGetFailedTransactions = jest.fn();
 const mockGetUnconfirmedTransactions = jest.fn(async (..._args: unknown[]): Promise<unknown[]> => []);
 const mockGetInputNoteDetails = jest.fn();
+const mockVerifyStuckTransactionsFromNode = jest.fn(async (): Promise<number> => 0);
 const mockLockOptions: unknown[] = [];
 
 jest.mock('lib/miden/activity', () => ({
   getFailedTransactions: (...args: unknown[]) => mockGetFailedTransactions(...args),
   getUnconfirmedTransactions: (...args: unknown[]) => mockGetUnconfirmedTransactions(...args),
   isFailedClaim: jest.requireActual('lib/miden/transaction/verdict-rules').isFailedClaim,
-  verifyStuckTransactionsFromNode: jest.fn().mockResolvedValue(0)
+  verifyStuckTransactionsFromNode: () => mockVerifyStuckTransactionsFromNode()
 }));
 
 jest.mock('lib/miden/back/miden-client-proxy', () => ({
@@ -95,6 +96,10 @@ function deferred<T>() {
   });
   return { promise, resolve };
 }
+
+const realSetTimeout = setTimeout;
+// Node reports unhandled rejections and late microtask commits to Jest only after a macrotask.
+const flushUnhandled = () => new Promise<void>(resolve => realSetTimeout(resolve, 0));
 
 describe('useClaimNotes failed-note check (#456)', () => {
   beforeEach(() => {
@@ -432,7 +437,7 @@ describe('useClaimNotes publishes its invalid set per account', () => {
     mockGetInputNoteDetails.mockImplementation(allInvalid);
     const storeA = readStore('A');
     const storeB = readStore('B');
-    const { rerender } = renderHook(() => useClaimNotes());
+    const { result, rerender } = renderHook(() => useClaimNotes());
     await waitFor(() => expect(mockGetFailedTransactions).toHaveBeenCalledTimes(1));
 
     mockUseAccount.mockReturnValue({ publicKey: 'B' });
@@ -440,11 +445,19 @@ describe('useClaimNotes publishes its invalid set per account', () => {
     rerender();
     await waitFor(() => expect(mockGetFailedTransactions).toHaveBeenCalledTimes(2));
 
-    await act(async () => gateB.resolve([]));
+    await act(async () => {
+      gateB.resolve([]);
+      await flushUnhandled();
+    });
     await waitFor(() => expect([...storeB.current]).toEqual(['b']));
-    await act(async () => gateA.resolve([]));
+    expect([...result.current.invalidNoteIds]).toEqual(['b']);
+    await act(async () => {
+      gateA.resolve([]);
+      await flushUnhandled();
+    });
     await waitFor(() => expect([...storeA.current]).toEqual(['a']));
     expect([...storeB.current]).toEqual(['b']);
+    expect([...result.current.invalidNoteIds]).toEqual(['b']);
   });
 
   it('does not let an older run of one account overwrite the newer set', async () => {
@@ -454,18 +467,26 @@ describe('useClaimNotes publishes its invalid set per account', () => {
     // Whichever run reaches the note-state read first (the newer one) sees the note invalid.
     mockGetInputNoteDetails.mockResolvedValueOnce([{ noteId: 'a', state: 'Invalid' }]).mockResolvedValueOnce([]);
     const storeA = readStore('A');
-    renderHook(() => useClaimNotes());
+    const { result } = renderHook(() => useClaimNotes());
     await waitFor(() => expect(mockGetFailedTransactions).toHaveBeenCalledTimes(1));
     await act(async () => {
       window.dispatchEvent(new Event('focus'));
     });
     await waitFor(() => expect(mockGetFailedTransactions).toHaveBeenCalledTimes(2));
 
-    await act(async () => second.resolve([]));
+    await act(async () => {
+      second.resolve([]);
+      await flushUnhandled();
+    });
     await waitFor(() => expect([...storeA.current]).toEqual(['a']));
-    await act(async () => first.resolve([]));
+    expect([...result.current.invalidNoteIds]).toEqual(['a']);
+    await act(async () => {
+      first.resolve([]);
+      await flushUnhandled();
+    });
     await waitFor(() => expect(mockGetInputNoteDetails).toHaveBeenCalledTimes(2));
     expect([...storeA.current]).toEqual(['a']);
+    expect([...result.current.invalidNoteIds]).toEqual(['a']);
   });
 
   it("starts B's own run on a switch with identical claimable ids and no focus", async () => {
@@ -476,19 +497,27 @@ describe('useClaimNotes publishes its invalid set per account', () => {
     mockGetInputNoteDetails.mockResolvedValueOnce([{ noteId: 'a', state: 'Invalid' }]).mockResolvedValueOnce([]);
     const storeA = readStore('A');
     const storeB = readStore('B');
-    const { rerender } = renderHook(() => useClaimNotes());
+    const { result, rerender } = renderHook(() => useClaimNotes());
     await waitFor(() => expect(mockGetFailedTransactions).toHaveBeenCalledTimes(1));
 
     mockUseAccount.mockReturnValue({ publicKey: 'B' });
     rerender();
     await waitFor(() => expect(mockGetFailedTransactions).toHaveBeenCalledTimes(2));
 
-    await act(async () => gateB.resolve([]));
+    await act(async () => {
+      gateB.resolve([]);
+      await flushUnhandled();
+    });
     await waitFor(() => expect([...storeB.current]).toEqual(['a']));
-    await act(async () => gateA.resolve([]));
+    expect([...result.current.invalidNoteIds]).toEqual(['a']);
+    await act(async () => {
+      gateA.resolve([]);
+      await flushUnhandled();
+    });
     await waitFor(() => expect(mockGetInputNoteDetails).toHaveBeenCalledTimes(2));
     expect(storeA.current.size).toBe(0);
     expect([...storeB.current]).toEqual(['a']);
+    expect([...result.current.invalidNoteIds]).toEqual(['a']);
   });
 
   it('re-renders a reader mounted before the publish', async () => {
@@ -502,5 +531,552 @@ describe('useClaimNotes publishes its invalid set per account', () => {
 
     await act(async () => gate.resolve([]));
     await waitFor(() => expect(storeA.current.has('a')).toBe(true));
+  });
+
+  it('does not let a stale same-account run overwrite newer invalidNoteIds or retriableTxIds', async () => {
+    setNotes('a', 'b');
+    const first = deferred<unknown[]>();
+    const second = deferred<unknown[]>();
+    mockGetFailedTransactions.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+    mockGetInputNoteDetails
+      .mockResolvedValueOnce([{ noteId: 'b', state: 'Invalid' }])
+      .mockResolvedValueOnce([{ noteId: 'a', state: 'Invalid' }]);
+    const storeA = readStore('A');
+    const { result } = renderHook(() => useClaimNotes());
+    await waitFor(() => expect(mockGetFailedTransactions).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'));
+    });
+    await waitFor(() => expect(mockGetFailedTransactions).toHaveBeenCalledTimes(2));
+
+    await act(async () => {
+      second.resolve([{ ...failedConsume('a'), id: 'tx-new' }]);
+      await flushUnhandled();
+    });
+    expect(result.current.retriableTxIds.get('a')).toBe('tx-new');
+    expect([...result.current.invalidNoteIds]).toEqual(['b']);
+    expect([...storeA.current]).toEqual(['b']);
+
+    await act(async () => {
+      first.resolve([{ ...failedConsume('b'), id: 'tx-old' }]);
+      await flushUnhandled();
+    });
+    expect(result.current.retriableTxIds.get('a')).toBe('tx-new');
+    expect(result.current.retriableTxIds.has('b')).toBe(false);
+    expect([...result.current.invalidNoteIds]).toEqual(['b']);
+    expect([...storeA.current]).toEqual(['b']);
+  });
+
+  it('keeps prior state when a newer focus run rejects and an older in-flight run resolves later', async () => {
+    setNotes('a', 'b');
+    const seedError = new Error('focus failed');
+    mockGetFailedTransactions.mockResolvedValueOnce([{ ...failedConsume('a'), id: 'tx-seed' }]);
+    mockGetInputNoteDetails.mockResolvedValueOnce([{ noteId: 'b', state: 'Invalid' }]);
+    const storeA = readStore('A');
+    const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
+
+    try {
+      const { result } = renderHook(() => useClaimNotes());
+      await waitFor(() => expect(result.current.retriableTxIds.get('a')).toBe('tx-seed'));
+      expect([...result.current.invalidNoteIds]).toEqual(['b']);
+      expect([...storeA.current]).toEqual(['b']);
+
+      const older = deferred<unknown[]>();
+      mockGetFailedTransactions.mockReturnValueOnce(older.promise).mockRejectedValueOnce(seedError);
+      await act(async () => {
+        window.dispatchEvent(new Event('focus'));
+      });
+      await waitFor(() => expect(mockGetFailedTransactions).toHaveBeenCalledTimes(2));
+
+      await act(async () => {
+        window.dispatchEvent(new Event('focus'));
+        await flushUnhandled();
+      });
+      expect(warnSpy).toHaveBeenCalledWith('[useClaimNotes] Error checking failed notes:', seedError);
+
+      mockGetInputNoteDetails.mockResolvedValueOnce([{ noteId: 'a', state: 'Invalid' }]);
+      await act(async () => {
+        older.resolve([{ ...failedConsume('b'), id: 'tx-stale' }]);
+        await flushUnhandled();
+      });
+      expect(result.current.retriableTxIds.get('a')).toBe('tx-seed');
+      expect(result.current.retriableTxIds.has('b')).toBe(false);
+      expect([...result.current.invalidNoteIds]).toEqual(['b']);
+      expect([...storeA.current]).toEqual(['b']);
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
+
+  it('clears local state on account switch during render and on rejected new-account read, then preserves B state on later error', async () => {
+    setNotes('a');
+    const firstErr = new Error('B first read failed');
+    const laterErr = new Error('B later read failed');
+    const snapshots: Array<{ account: string; invalid: string[]; retriable: string[]; checking: string[] }> = [];
+    const storeA = readStore('A');
+    const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
+
+    try {
+      mockGetFailedTransactions.mockResolvedValueOnce([{ ...failedConsume('a'), id: 'tx-a' }]);
+      mockGetInputNoteDetails.mockResolvedValueOnce([{ noteId: 'a', state: 'Invalid' }]);
+      const { result, rerender } = renderHook(() => {
+        const state = useClaimNotes();
+        snapshots.push({
+          account: state.account.publicKey,
+          invalid: [...state.invalidNoteIds],
+          retriable: [...state.retriableTxIds.keys()],
+          checking: [...state.checkingNoteIds]
+        });
+        return state;
+      });
+      await waitFor(() => expect([...result.current.invalidNoteIds]).toEqual(['a']));
+      expect([...storeA.current]).toEqual(['a']);
+
+      mockGetFailedTransactions.mockRejectedValueOnce(firstErr);
+      mockUseAccount.mockReturnValue({ publicKey: 'B' });
+      rerender();
+      await act(async () => {
+        await flushUnhandled();
+      });
+
+      const firstBRender = snapshots.find(s => s.account === 'B');
+      expect(firstBRender).toEqual({ account: 'B', invalid: [], retriable: [], checking: [] });
+      expect(result.current.invalidNoteIds.size).toBe(0);
+      expect(result.current.retriableTxIds.size).toBe(0);
+      expect([...storeA.current]).toEqual(['a']);
+
+      mockGetFailedTransactions.mockResolvedValueOnce([{ ...failedConsume('a'), id: 'tx-b' }]);
+      mockGetInputNoteDetails.mockResolvedValueOnce([]);
+      await act(async () => {
+        window.dispatchEvent(new Event('focus'));
+        await flushUnhandled();
+      });
+      await waitFor(() => expect(result.current.retriableTxIds.get('a')).toBe('tx-b'));
+
+      mockGetFailedTransactions.mockRejectedValueOnce(laterErr);
+      await act(async () => {
+        window.dispatchEvent(new Event('focus'));
+        await flushUnhandled();
+      });
+      expect(warnSpy).toHaveBeenLastCalledWith('[useClaimNotes] Error checking failed notes:', laterErr);
+      expect(result.current.retriableTxIds.get('a')).toBe('tx-b');
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
+
+  it('clears checkingNoteIds immediately on account switch while A initial run is still pending', async () => {
+    const gateA = deferred<unknown[]>();
+    const gateB = deferred<unknown[]>();
+    mockGetFailedTransactions.mockReturnValueOnce(gateA.promise).mockReturnValueOnce(gateB.promise);
+    const { result, rerender } = renderHook(() => useClaimNotes());
+    await waitFor(() => expect(result.current.checkingNoteIds.has('a')).toBe(true));
+
+    mockUseAccount.mockReturnValue({ publicKey: 'B' });
+    rerender();
+    expect(result.current.checkingNoteIds.size).toBe(0);
+
+    await act(async () => {
+      gateB.resolve([]);
+      gateA.resolve([]);
+      await flushUnhandled();
+    });
+    expect(result.current.checkingNoteIds.size).toBe(0);
+  });
+
+  it('clears checkingNoteIds and sets immediately when notes become empty during initial run', async () => {
+    const gate = deferred<unknown[]>();
+    mockGetFailedTransactions.mockReturnValueOnce(gate.promise);
+    mockGetInputNoteDetails.mockImplementation(allInvalid);
+    const storeA = readStore('A');
+    const { result, rerender } = renderHook(() => useClaimNotes());
+    await waitFor(() => expect(result.current.checkingNoteIds.has('a')).toBe(true));
+
+    setNotes();
+    rerender();
+    expect(result.current.checkingNoteIds.size).toBe(0);
+    expect(result.current.invalidNoteIds.size).toBe(0);
+    expect(result.current.retriableTxIds.size).toBe(0);
+    expect(storeA.current.size).toBe(0);
+
+    await act(async () => {
+      gate.resolve([{ ...failedConsume('a'), id: 'tx-old' }]);
+      await flushUnhandled();
+    });
+    expect(result.current.checkingNoteIds.size).toBe(0);
+    expect(result.current.invalidNoteIds.size).toBe(0);
+    expect(result.current.retriableTxIds.size).toBe(0);
+    expect(storeA.current.size).toBe(0);
+  });
+
+  it('clears checkingNoteIds when a newer run finishes before a superseded initial run', async () => {
+    const initial = deferred<unknown[]>();
+    const newer = deferred<unknown[]>();
+    mockGetFailedTransactions.mockReturnValueOnce(initial.promise).mockReturnValueOnce(newer.promise);
+    mockGetInputNoteDetails.mockResolvedValueOnce([{ noteId: 'a', state: 'Invalid' }]).mockResolvedValueOnce([]);
+    const { result } = renderHook(() => useClaimNotes());
+    await waitFor(() => expect(result.current.checkingNoteIds.has('a')).toBe(true));
+
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'));
+    });
+    await waitFor(() => expect(mockGetFailedTransactions).toHaveBeenCalledTimes(2));
+
+    await act(async () => {
+      newer.resolve([]);
+      await flushUnhandled();
+    });
+    expect(result.current.checkingNoteIds.size).toBe(0);
+    expect([...result.current.invalidNoteIds]).toEqual(['a']);
+
+    await act(async () => {
+      initial.resolve([]);
+      await flushUnhandled();
+    });
+    expect(result.current.checkingNoteIds.size).toBe(0);
+    expect([...result.current.invalidNoteIds]).toEqual(['a']);
+  });
+
+  it('keeps checkingNoteIds until newer run settles when superseded initial run resolves or rejects first', async () => {
+    const initial = deferred<unknown[]>();
+    const newer = deferred<unknown[]>();
+    mockGetFailedTransactions.mockReturnValueOnce(initial.promise).mockReturnValueOnce(newer.promise);
+    mockGetInputNoteDetails.mockResolvedValueOnce([]).mockResolvedValueOnce([{ noteId: 'a', state: 'Invalid' }]);
+    const { result, unmount } = renderHook(() => useClaimNotes());
+    await waitFor(() => expect(result.current.checkingNoteIds.has('a')).toBe(true));
+
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'));
+    });
+    await waitFor(() => expect(mockGetFailedTransactions).toHaveBeenCalledTimes(2));
+
+    await act(async () => {
+      initial.resolve([]);
+      await flushUnhandled();
+    });
+    expect(result.current.checkingNoteIds.has('a')).toBe(true);
+
+    await act(async () => {
+      newer.resolve([]);
+      await flushUnhandled();
+    });
+    expect(result.current.checkingNoteIds.size).toBe(0);
+    expect([...result.current.invalidNoteIds]).toEqual(['a']);
+    unmount();
+
+    __resetClaimChecksForTest();
+    let rejectInitial!: (reason: unknown) => void;
+    const rejectingInitial = new Promise<unknown[]>((_resolve, reject) => {
+      rejectInitial = reject;
+    });
+    const newerAfterReject = deferred<unknown[]>();
+    const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      mockGetFailedTransactions.mockReturnValueOnce(rejectingInitial).mockReturnValueOnce(newerAfterReject.promise);
+      mockGetInputNoteDetails.mockResolvedValueOnce([{ noteId: 'a', state: 'Invalid' }]);
+      const second = renderHook(() => useClaimNotes());
+      await waitFor(() => expect(second.result.current.checkingNoteIds.has('a')).toBe(true));
+
+      await act(async () => {
+        window.dispatchEvent(new Event('focus'));
+      });
+      await waitFor(() => expect(mockGetFailedTransactions).toHaveBeenCalledTimes(4));
+
+      await act(async () => {
+        rejectInitial(new Error('initial failed'));
+        await flushUnhandled();
+      });
+      expect(second.result.current.checkingNoteIds.has('a')).toBe(true);
+
+      await act(async () => {
+        newerAfterReject.resolve([]);
+        await flushUnhandled();
+      });
+      expect(second.result.current.checkingNoteIds.size).toBe(0);
+      expect([...second.result.current.invalidNoteIds]).toEqual(['a']);
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
+
+  it('clears A committed and pending state across an A -> B (rejected) -> A (rejected) round trip', async () => {
+    setNotes('a', 'b');
+    const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    const storeA = readStore('A');
+    try {
+      mockGetFailedTransactions.mockResolvedValueOnce([{ ...failedConsume('a'), id: 'tx-a' }]);
+      mockGetInputNoteDetails.mockResolvedValueOnce([{ noteId: 'b', state: 'Invalid' }]);
+      const { result, rerender } = renderHook(() => useClaimNotes());
+      await waitFor(() => expect(result.current.retriableTxIds.get('a')).toBe('tx-a'));
+      expect([...result.current.invalidNoteIds]).toEqual(['b']);
+      expect([...storeA.current]).toEqual(['b']);
+
+      mockGetFailedTransactions.mockRejectedValueOnce(new Error('B read failed'));
+      mockUseAccount.mockReturnValue({ publicKey: 'B' });
+      rerender();
+      await act(async () => {
+        await flushUnhandled();
+      });
+
+      mockGetFailedTransactions.mockRejectedValueOnce(new Error('A read failed'));
+      mockUseAccount.mockReturnValue({ publicKey: 'A' });
+      rerender();
+      await act(async () => {
+        await flushUnhandled();
+      });
+
+      expect(result.current.retriableTxIds.size).toBe(0);
+      expect(result.current.invalidNoteIds.size).toBe(0);
+      expect(result.current.checkingNoteIds.size).toBe(0);
+      expect([...storeA.current]).toEqual(['b']);
+
+      __resetClaimChecksForTest();
+      let rejectA!: (reason: unknown) => void;
+      const pendingA = new Promise<unknown[]>((_resolve, reject) => {
+        rejectA = reject;
+      });
+      mockGetFailedTransactions.mockReturnValueOnce(pendingA);
+      const pendingHook = renderHook(() => useClaimNotes());
+      await waitFor(() => expect(pendingHook.result.current.checkingNoteIds.has('a')).toBe(true));
+
+      mockGetFailedTransactions.mockRejectedValueOnce(new Error('B pending switch failed'));
+      mockUseAccount.mockReturnValue({ publicKey: 'B' });
+      pendingHook.rerender();
+      await act(async () => {
+        await flushUnhandled();
+      });
+
+      mockGetFailedTransactions.mockRejectedValueOnce(new Error('A return failed'));
+      mockUseAccount.mockReturnValue({ publicKey: 'A' });
+      pendingHook.rerender();
+      await act(async () => {
+        rejectA(new Error('late A failed'));
+        await flushUnhandled();
+      });
+      expect(pendingHook.result.current.checkingNoteIds.size).toBe(0);
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
+
+  it('clears already-populated invalidNoteIds, retriableTxIds, and publishedInvalid when notes become empty', async () => {
+    setNotes('a', 'b');
+    mockGetFailedTransactions.mockResolvedValueOnce([{ ...failedConsume('a'), id: 'tx-a' }]);
+    mockGetInputNoteDetails.mockResolvedValueOnce([{ noteId: 'b', state: 'Invalid' }]);
+    const storeA = readStore('A');
+    const { result, rerender } = renderHook(() => useClaimNotes());
+    await waitFor(() => expect(result.current.retriableTxIds.get('a')).toBe('tx-a'));
+    expect([...result.current.invalidNoteIds]).toEqual(['b']);
+    expect([...storeA.current]).toEqual(['b']);
+
+    setNotes();
+    rerender();
+    expect(result.current.retriableTxIds.size).toBe(0);
+    expect(result.current.invalidNoteIds.size).toBe(0);
+    expect(result.current.checkingNoteIds.size).toBe(0);
+    expect(storeA.current.size).toBe(0);
+  });
+
+  it('keeps independent hook instances isolated while publishedInvalid tracks newest run across instances', async () => {
+    const gate1 = deferred<unknown[]>();
+    const gate2 = deferred<unknown[]>();
+    mockGetFailedTransactions.mockReturnValueOnce(gate1.promise).mockReturnValueOnce(gate2.promise);
+    mockGetInputNoteDetails.mockResolvedValueOnce([{ noteId: 'a', state: 'Invalid' }]).mockResolvedValueOnce([]);
+    const storeA = readStore('A');
+    const first = renderHook(() => useClaimNotes());
+    await waitFor(() => expect(mockGetFailedTransactions).toHaveBeenCalledTimes(1));
+    const second = renderHook(() => useClaimNotes());
+    await waitFor(() => expect(mockGetFailedTransactions).toHaveBeenCalledTimes(2));
+
+    await act(async () => {
+      gate1.resolve([{ ...failedConsume('a'), id: 'tx-1' }]);
+      await flushUnhandled();
+    });
+    expect([...first.result.current.invalidNoteIds]).toEqual(['a']);
+    expect(storeA.current.size).toBe(0);
+
+    await act(async () => {
+      gate2.resolve([]);
+      await flushUnhandled();
+    });
+    expect(storeA.current.size).toBe(0);
+    expect(second.result.current.invalidNoteIds.size).toBe(0);
+
+    const gate3 = deferred<unknown[]>();
+    const gate4 = deferred<unknown[]>();
+    mockGetFailedTransactions.mockReturnValueOnce(gate3.promise).mockReturnValueOnce(gate4.promise);
+    mockGetInputNoteDetails.mockResolvedValueOnce([{ noteId: 'a', state: 'Invalid' }]).mockResolvedValueOnce([]);
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'));
+    });
+    await waitFor(() => expect(mockGetFailedTransactions).toHaveBeenCalledTimes(4));
+    await act(async () => {
+      gate4.resolve([]);
+      await flushUnhandled();
+    });
+    expect([...storeA.current]).toEqual(['a']);
+    await act(async () => {
+      gate3.resolve([]);
+      await flushUnhandled();
+    });
+    expect([...storeA.current]).toEqual(['a']);
+  });
+});
+
+describe('useClaimNotes stuck-transaction poll error handling', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    jest.useFakeTimers();
+    mockGetFailedTransactions.mockResolvedValue([]);
+    mockGetUnconfirmedTransactions.mockResolvedValue([]);
+    mockGetInputNoteDetails.mockResolvedValue([]);
+    mockVerifyStuckTransactionsFromNode.mockReset();
+    mockVerifyStuckTransactionsFromNode.mockResolvedValue(0);
+    setNotes('a');
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  it('catches and warns on rejections on mount and 3s interval while subsequent ticks continue', async () => {
+    const dbClosed = () =>
+      Object.assign(new Error('AbortError The connection was closed.'), { name: 'DatabaseClosedError' });
+    const mountError = dbClosed();
+    const intervalError = dbClosed();
+    const mutate = jest.fn().mockResolvedValue([]);
+    mockUseClaimableNotes.mockReturnValue({ data: [note('a')], mutate });
+    mockVerifyStuckTransactionsFromNode
+      .mockRejectedValueOnce(mountError)
+      .mockRejectedValueOnce(intervalError)
+      .mockResolvedValueOnce(1);
+
+    // Node reports an unhandled rejection to Jest only after a macrotask, so flush via a real setTimeout.
+    const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
+
+    try {
+      const { unmount } = renderHook(() => useClaimNotes());
+      await act(async () => {
+        await flushUnhandled();
+      });
+
+      expect(mockVerifyStuckTransactionsFromNode).toHaveBeenCalledTimes(1);
+      expect(warnSpy).toHaveBeenCalledTimes(1);
+      expect(warnSpy).toHaveBeenLastCalledWith('[useClaimNotes] Error verifying stuck transactions:', mountError);
+
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(3000);
+        await flushUnhandled();
+      });
+
+      expect(mockVerifyStuckTransactionsFromNode).toHaveBeenCalledTimes(2);
+      expect(warnSpy).toHaveBeenCalledTimes(2);
+      expect(warnSpy).toHaveBeenLastCalledWith('[useClaimNotes] Error verifying stuck transactions:', intervalError);
+
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(3000);
+        await flushUnhandled();
+      });
+
+      expect(mockVerifyStuckTransactionsFromNode).toHaveBeenCalledTimes(3);
+      expect(mutate).toHaveBeenCalledTimes(1);
+
+      unmount();
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
+});
+
+describe('useClaimNotes failed-notes check IndexedDB error handling', () => {
+  const dbClosed = () =>
+    Object.assign(new Error('AbortError The connection was closed.'), { name: 'DatabaseClosedError' });
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    __resetClaimChecksForTest();
+    mockUseAccount.mockReturnValue({ publicKey: 'mtst1account' });
+    mockGetFailedTransactions.mockReset();
+    mockGetUnconfirmedTransactions.mockReset();
+    mockGetInputNoteDetails.mockReset();
+    mockVerifyStuckTransactionsFromNode.mockReset();
+    mockGetFailedTransactions.mockResolvedValue([]);
+    mockGetUnconfirmedTransactions.mockResolvedValue([]);
+    mockGetInputNoteDetails.mockResolvedValue([]);
+    mockVerifyStuckTransactionsFromNode.mockResolvedValue(0);
+    setNotes('a', 'b');
+  });
+
+  it('catches and warns on mount rejection in getFailedTransactions and clears checkingNoteIds', async () => {
+    const mountError = dbClosed();
+    let rejectMount!: (reason: unknown) => void;
+    const mountPromise = new Promise<unknown[]>((_resolve, reject) => {
+      rejectMount = reject;
+    });
+    mockGetFailedTransactions.mockReturnValueOnce(mountPromise);
+    const store = renderHook(() => useClaimCheckInvalidNoteIds('mtst1account')).result;
+    const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
+
+    try {
+      const { result } = renderHook(() => useClaimNotes());
+      await waitFor(() => expect(result.current.checkingNoteIds.has('a')).toBe(true));
+
+      await act(async () => {
+        rejectMount(mountError);
+        await flushUnhandled();
+      });
+
+      expect(warnSpy).toHaveBeenCalledTimes(1);
+      expect(warnSpy).toHaveBeenLastCalledWith('[useClaimNotes] Error checking failed notes:', mountError);
+      expect(result.current.checkingNoteIds.size).toBe(0);
+      expect(result.current.retriableTxIds.size).toBe(0);
+      expect(result.current.invalidNoteIds.size).toBe(0);
+      expect(store.current.size).toBe(0);
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
+
+  it('catches and warns on focus rejection in getUnconfirmedTransactions, preserves prior state, and updates on recovery', async () => {
+    const focusError = dbClosed();
+    mockGetFailedTransactions.mockResolvedValueOnce([{ ...failedConsume('a'), id: 'tx-a' }]);
+    mockGetInputNoteDetails.mockResolvedValueOnce([{ noteId: 'b', state: 'Invalid' }]);
+    const store = renderHook(() => useClaimCheckInvalidNoteIds('mtst1account')).result;
+    const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
+
+    try {
+      const { result } = renderHook(() => useClaimNotes());
+      await waitFor(() => expect(result.current.retriableTxIds.get('a')).toBe('tx-a'));
+      expect(result.current.invalidNoteIds.has('b')).toBe(true);
+      expect([...store.current]).toEqual(['b']);
+
+      mockGetFailedTransactions.mockResolvedValueOnce([]);
+      mockGetUnconfirmedTransactions.mockRejectedValueOnce(focusError);
+      await act(async () => {
+        window.dispatchEvent(new Event('focus'));
+        await flushUnhandled();
+      });
+
+      expect(warnSpy).toHaveBeenCalledTimes(1);
+      expect(warnSpy).toHaveBeenLastCalledWith('[useClaimNotes] Error checking failed notes:', focusError);
+      expect(result.current.retriableTxIds.get('a')).toBe('tx-a');
+      expect(result.current.invalidNoteIds.has('b')).toBe(true);
+      expect([...store.current]).toEqual(['b']);
+
+      mockGetFailedTransactions.mockResolvedValueOnce([{ ...failedConsume('b'), id: 'tx-b' }]);
+      mockGetUnconfirmedTransactions.mockResolvedValueOnce([]);
+      mockGetInputNoteDetails.mockResolvedValueOnce([{ noteId: 'a', state: 'Invalid' }]);
+      await act(async () => {
+        window.dispatchEvent(new Event('focus'));
+        await flushUnhandled();
+      });
+
+      await waitFor(() => expect(result.current.retriableTxIds.get('b')).toBe('tx-b'));
+      expect(result.current.retriableTxIds.has('a')).toBe(false);
+      expect([...result.current.invalidNoteIds]).toEqual(['a']);
+      expect([...store.current]).toEqual(['a']);
+    } finally {
+      warnSpy.mockRestore();
+    }
   });
 });

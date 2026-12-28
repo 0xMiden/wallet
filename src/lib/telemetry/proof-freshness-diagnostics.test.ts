@@ -2,9 +2,13 @@ import {
   annotateProofFreshnessUnknown,
   annotateStaleProof,
   PROOF_FRESHNESS_ATTEMPTS,
+  PROOF_FRESHNESS_ELAPSED_BUCKETS,
   PROOF_FRESHNESS_ERROR_CLASSES,
   PROOF_FRESHNESS_PHASES,
   PROOF_FRESHNESS_REASONS,
+  PROOF_FRESHNESS_REEXECUTIONS,
+  PROOF_FRESHNESS_TIMEOUT_PATHS,
+  PROOF_FRESHNESS_UNSETTLED_TIP_READS,
   snapshotProofFreshnessUnknown,
   snapshotStaleProof,
   STALE_PROOF_PACES,
@@ -29,6 +33,10 @@ describe('proof-freshness-diagnostics', () => {
       'wasm_trap',
       'other'
     ]);
+    expect(PROOF_FRESHNESS_TIMEOUT_PATHS).toEqual(['timer_fired', 'late_resolve']);
+    expect(PROOF_FRESHNESS_ELAPSED_BUCKETS).toEqual(['3_to_5s', '5_to_15s', 'over_15s']);
+    expect(PROOF_FRESHNESS_REEXECUTIONS).toEqual(['0', '1', '2']);
+    expect(PROOF_FRESHNESS_UNSETTLED_TIP_READS).toEqual(['0', '1', '2', '3']);
     expect(STALE_PROOF_REASONS).toEqual(['max_reexecutions', 'budget_exceeded', 'retract_failed']);
     expect(STALE_PROOF_PHASES).toEqual(['before_gate', 'after_gate']);
     expect(STALE_PROOF_REEXECUTIONS).toEqual(['0', '1', '2']);
@@ -40,6 +48,10 @@ describe('proof-freshness-diagnostics', () => {
       'proofFreshnessPhase',
       'proofFreshnessAttempts',
       'proofFreshnessErrorClass',
+      'proofFreshnessTimeoutPath',
+      'proofFreshnessElapsedBucket',
+      'proofFreshnessReexecution',
+      'proofFreshnessUnsettledTipReads',
       'staleProofReason',
       'staleProofPhase',
       'staleProofReexecutions',
@@ -48,6 +60,10 @@ describe('proof-freshness-diagnostics', () => {
       ...PROOF_FRESHNESS_PHASES,
       ...PROOF_FRESHNESS_ATTEMPTS,
       ...PROOF_FRESHNESS_ERROR_CLASSES,
+      ...PROOF_FRESHNESS_TIMEOUT_PATHS,
+      ...PROOF_FRESHNESS_ELAPSED_BUCKETS,
+      ...PROOF_FRESHNESS_REEXECUTIONS,
+      ...PROOF_FRESHNESS_UNSETTLED_TIP_READS,
       ...STALE_PROOF_REASONS,
       ...STALE_PROOF_PHASES,
       ...STALE_PROOF_REEXECUTIONS,
@@ -69,8 +85,57 @@ describe('proof-freshness-diagnostics', () => {
       proofFreshnessAttempts: '2',
       proofFreshnessErrorClass: 'unsettled_read_cap'
     };
+    const silentWithDetails = {
+      ...silent,
+      proofFreshnessTimeoutPath: 'timer_fired',
+      proofFreshnessElapsedBucket: '5_to_15s',
+      proofFreshnessReexecution: '1',
+      proofFreshnessUnsettledTipReads: '2'
+    };
+    const silentWithoutUnsettled = {
+      ...silent,
+      proofFreshnessTimeoutPath: 'late_resolve',
+      proofFreshnessElapsedBucket: '3_to_5s',
+      proofFreshnessReexecution: '0'
+    };
     expect(validateProofFreshnessUnknownDiagnostics(silent)).toEqual(silent);
+    expect(validateProofFreshnessUnknownDiagnostics(silentWithDetails)).toEqual(silentWithDetails);
+    expect(validateProofFreshnessUnknownDiagnostics(silentWithoutUnsettled)).toEqual(silentWithoutUnsettled);
     expect(validateProofFreshnessUnknownDiagnostics(rejected)).toEqual(rejected);
+
+    // Silent detail fields rejected on non-silent reasons, partial sets, invalid values, explicit undefined, or getters.
+    expect(
+      validateProofFreshnessUnknownDiagnostics({
+        ...rejected,
+        proofFreshnessTimeoutPath: 'timer_fired',
+        proofFreshnessElapsedBucket: '3_to_5s',
+        proofFreshnessReexecution: '0'
+      })
+    ).toBeUndefined();
+    expect(
+      validateProofFreshnessUnknownDiagnostics({ ...silent, proofFreshnessTimeoutPath: 'timer_fired' })
+    ).toBeUndefined();
+    expect(
+      validateProofFreshnessUnknownDiagnostics({ ...silent, proofFreshnessUnsettledTipReads: '0' })
+    ).toBeUndefined();
+    expect(
+      validateProofFreshnessUnknownDiagnostics({
+        ...silentWithoutUnsettled,
+        proofFreshnessUnsettledTipReads: undefined
+      })
+    ).toBeUndefined();
+    expect(
+      validateProofFreshnessUnknownDiagnostics({ ...silentWithDetails, proofFreshnessUnsettledTipReads: '4' })
+    ).toBeUndefined();
+    expect(
+      validateProofFreshnessUnknownDiagnostics({ ...silentWithDetails, proofFreshnessElapsedBucket: 'under_3s' })
+    ).toBeUndefined();
+    const withSilentGetter = { ...silentWithoutUnsettled };
+    Object.defineProperty(withSilentGetter, 'proofFreshnessTimeoutPath', {
+      enumerable: true,
+      get: () => 'timer_fired'
+    });
+    expect(validateProofFreshnessUnknownDiagnostics(withSilentGetter)).toBeUndefined();
 
     // Incoherent combinations rejected.
     expect(

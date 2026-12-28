@@ -24,11 +24,13 @@ import {
   type BridgeOrphanCheck,
   type BridgeSourceRoute
 } from './bridge-receive-failure';
+import { safeOwnDiagnosticData } from './closed-root-diagnostics';
 import {
   annotateGuardianProving,
   snapshotGuardianProving,
   type GuardianProvingDiagnostics
 } from './guardian-proving-diagnostics';
+import { snapshotHotKeyHardware, type HotKeyHardwareDiagnostics } from './hot-key-diagnostics';
 import { snapshotKernelProgram, type KernelProgramDiagnostics } from './kernel-program-diagnostics';
 import { snapshotOffscreenDeadlineForCrash, type OffscreenDeadlineDiagnostics } from './offscreen-deadline-diagnostics';
 import {
@@ -61,6 +63,7 @@ import {
   isWalletStorageFailurePhase,
   isWalletStorageFailureReason,
   isWalletStorageFailureSite,
+  isWalletStorageGenerationMismatchKind,
   isWalletStorageRecoveryCause,
   isWalletStorageRecoveryStage,
   type StorageOperation,
@@ -69,6 +72,7 @@ import {
   type WalletStorageFailurePhase,
   type WalletStorageFailureReason,
   type WalletStorageFailureSite,
+  type WalletStorageGenerationMismatchKind,
   type WalletStorageRecoveryCause,
   type WalletStorageRecoveryStage
 } from './storage-recovery-contract';
@@ -220,6 +224,7 @@ export const PAGE_VISIBILITY: readonly PageVisibility[] = ['visible', 'hidden', 
 export type CrashDiagnostics = Partial<
   ProposalCreateDiagnostics &
     GuardianProvingDiagnostics &
+    HotKeyHardwareDiagnostics &
     KernelProgramDiagnostics &
     OffscreenDeadlineDiagnostics &
     ProofFreshnessUnknownDiagnostics &
@@ -257,6 +262,7 @@ export type CrashDiagnostics = Partial<
     storageFailureKind?: WalletStorageFailureKind;
     storageFailurePhase?: WalletStorageFailurePhase;
     storageFailureSite?: WalletStorageFailureSite;
+    storageGenerationMismatchKind?: WalletStorageGenerationMismatchKind;
     storageRecoveryStage?: WalletStorageRecoveryStage;
     storageRecoveryHasJournal?: boolean;
     storageRecoveryCause?: WalletStorageRecoveryCause;
@@ -499,6 +505,21 @@ function annotateCrashAtBoundary(
       delete previous.proposalStep;
       delete previous.proposalGuard;
       delete previous.securityChange;
+    }
+    const effectiveFailureReason = safe.storageFailureReason ?? previous.storageFailureReason;
+    if (
+      effectiveFailureReason !== 'generation_mismatch' ||
+      safe.storageFailureReason !== undefined ||
+      safe.storageFailureSite !== undefined ||
+      Object.prototype.hasOwnProperty.call(diagnostics, 'storageGenerationMismatchKind')
+    ) {
+      delete previous.storageGenerationMismatchKind;
+    }
+    if (effectiveFailureReason === 'generation_mismatch') {
+      const suppliedMismatchKind = safeOwnDiagnosticData(diagnostics, 'storageGenerationMismatchKind');
+      if (isWalletStorageGenerationMismatchKind(suppliedMismatchKind)) {
+        safe.storageGenerationMismatchKind = suppliedMismatchKind;
+      }
     }
     if (
       isStorageOwner(suppliedOwner) &&
@@ -776,6 +797,9 @@ export function snapshotCrashDiagnostics(error: unknown): CrashDiagnostics {
     const stored = diagnosticsByError.get(link);
     const { storageOwner, storageOperation, ...other } = stored ?? {};
     clearNativeDiagnostics(other);
+    if ('storageFailureReason' in other || 'storageFailureSite' in other) {
+      delete snapshot.storageGenerationMismatchKind;
+    }
     Object.assign(snapshot, other);
     const native: CrashDiagnostics = stored === undefined ? {} : nativeDiagnostics(stored);
     if (native.reownNativeOrigin !== undefined) {
@@ -831,6 +855,10 @@ export function snapshotCrashDiagnostics(error: unknown): CrashDiagnostics {
     'proofFreshnessPhase',
     'proofFreshnessAttempts',
     'proofFreshnessErrorClass',
+    'proofFreshnessTimeoutPath',
+    'proofFreshnessElapsedBucket',
+    'proofFreshnessReexecution',
+    'proofFreshnessUnsettledTipReads',
     'staleProofReason',
     'staleProofPhase',
     'staleProofReexecutions',
@@ -841,8 +869,13 @@ export function snapshotCrashDiagnostics(error: unknown): CrashDiagnostics {
     'hasPendingSend',
     'consumeNoteCount',
     'guardianProvingSubstep',
+    'hotKeyWrapFormat',
+    'hotKeyOpStage',
+    'hotKeyHardwareClass',
+    'hotKeyKeystoreTransient',
     'kernelProgramSubcause',
     'kernelProgramEvent',
+    'kernelProgramUnknownReason',
     'offscreenDeadlineMethod',
     'offscreenDeadlineStage',
     'queueAdmissionObservation',
@@ -882,12 +915,14 @@ export function snapshotCrashDiagnostics(error: unknown): CrashDiagnostics {
   if (snapshot.completionStep === undefined) Object.assign(snapshot, snapshotVaultShortfall(error));
   Object.assign(snapshot, snapshotProofFreshnessUnknown(error), snapshotStaleProof(error));
   Object.assign(snapshot, snapshotGuardianProving(error));
+  Object.assign(snapshot, snapshotHotKeyHardware(error));
   Object.assign(snapshot, snapshotKernelProgram(error));
   Object.assign(snapshot, snapshotOffscreenDeadlineForCrash(error));
   Object.assign(snapshot, snapshotTerminalReport(error));
   Object.assign(snapshot, snapshotStateConflictReport(error));
   for (const key of UI_PRODUCER_KEYS) delete snapshot[key];
   Object.assign(snapshot, snapshotUiProducer(error, own?.userErrorId, own?.userErrorSurface));
+  if (snapshot.storageFailureReason !== 'generation_mismatch') delete snapshot.storageGenerationMismatchKind;
   const proofWaitAvailability = snapshotProofWaitAvailability(error);
   if (proofWaitAvailability !== undefined) snapshot.proofWaitAvailability = proofWaitAvailability;
   return snapshot;

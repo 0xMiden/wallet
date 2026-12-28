@@ -14,6 +14,7 @@ import {
   writeTokenMetadataOverride
 } from './overrides';
 import { hasKnownScale } from './scale';
+import { METADATA_QUEUE_JOB_TIMEOUT_MS } from './storage';
 import type { AssetMetadata } from './types';
 
 // The testnet document's swap registry (IETH priced at ETH), in place of the one the wallet used to compile in.
@@ -252,5 +253,49 @@ describe('persistence', () => {
   it('never writes into the cached chain metadata key', async () => {
     await writeTokenMetadataOverride('mtst1a', { name: 'A', symbol: 'AAA', decimals: 3 });
     expect(mockWrite.mock.calls.every(([key]) => key === TOKENS_METADATA_OVERRIDES_STORAGE_KEY)).toBe(true);
+  });
+
+  it('releases overridesWriteQueue after a lost get or set reply and skips stale write after a lost get reply', async () => {
+    jest.useFakeTimers({ doNotFake: ['queueMicrotask', 'nextTick'] });
+    mockRead.mockImplementation(async (key: string) => (mockItems.has(key) ? mockItems.get(key) : null));
+    mockWrite.mockImplementation(async (key: string, value: unknown) => {
+      mockItems.set(key, value);
+    });
+    try {
+      let releaseRead!: (value: unknown) => void;
+      mockRead.mockImplementationOnce(() => new Promise(resolve => (releaseRead = resolve)));
+      const stalledRead = writeTokenMetadataOverride('mtst1a', { name: 'Old', symbol: 'OLD' }).catch(
+        (err: unknown) => err
+      );
+      const nextAfterRead = writeTokenMetadataOverride('mtst1b', { name: 'New', symbol: 'NEW' });
+
+      await jest.advanceTimersByTimeAsync(METADATA_QUEUE_JOB_TIMEOUT_MS);
+      expect(await stalledRead).toMatchObject({ name: 'StorageTimeoutError' });
+      await nextAfterRead;
+      releaseRead({ mtst1a: { name: 'Stale', symbol: 'STL' } });
+      await jest.advanceTimersByTimeAsync(0);
+      expect(mockItems.get(TOKENS_METADATA_OVERRIDES_STORAGE_KEY)).toEqual({
+        mtst1b: { name: 'New', symbol: 'NEW' }
+      });
+
+      let releaseWrite!: () => void;
+      mockWrite.mockImplementationOnce(() => new Promise<void>(resolve => (releaseWrite = resolve)));
+      const stalledWrite = writeTokenMetadataOverride('mtst1c', { name: 'C', symbol: 'CCC' }).catch(
+        (err: unknown) => err
+      );
+      const nextAfterWrite = writeTokenMetadataOverride('mtst1d', { name: 'D', symbol: 'DDD' });
+
+      await jest.advanceTimersByTimeAsync(METADATA_QUEUE_JOB_TIMEOUT_MS);
+      expect(await stalledWrite).toMatchObject({ name: 'StorageTimeoutError' });
+      await nextAfterWrite;
+      releaseWrite();
+      await jest.advanceTimersByTimeAsync(0);
+      expect(mockItems.get(TOKENS_METADATA_OVERRIDES_STORAGE_KEY)).toEqual({
+        mtst1b: { name: 'New', symbol: 'NEW' },
+        mtst1d: { name: 'D', symbol: 'DDD' }
+      });
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });

@@ -103,6 +103,42 @@ object HotKeyLogic {
     ///   GENERIC          — everything else (no stable code attached)
     enum class RejectCode { BAD_CIPHERTEXT, UNWRAP_FAILED, KEY_INVALIDATED, HARDWARE_UNAVAILABLE, GENERIC }
 
+    enum class WrapFormat(val wire: String) {
+        AES_V2("aes_v2"),
+        LEGACY_RSA("legacy_rsa"),
+        UNKNOWN("unknown")
+    }
+
+    enum class OpStage(val wire: String) {
+        PARSE("parse"),
+        KEYSTORE_LOAD("keystore_load"),
+        GET_KEY("get_key"),
+        CIPHER_INIT("cipher_init"),
+        CIPHER_FINAL("cipher_final"),
+        OTHER("other")
+    }
+
+    enum class HardwareClass(val wire: String) {
+        STRONGBOX_UNAVAILABLE("strongbox_unavailable"),
+        KEYSTORE_EXCEPTION("keystore_exception"),
+        PROVIDER_EXCEPTION("provider_exception"),
+        NO_SUCH_ALGORITHM("no_such_algorithm"),
+        NO_SUCH_PROVIDER("no_such_provider"),
+        MESSAGE_MATCH("message_match")
+    }
+
+    enum class KeystoreTransient(val wire: String) {
+        TRUE("true"),
+        FALSE("false"),
+        UNAVAILABLE("unavailable")
+    }
+
+    fun wrapFormatOf(format: HotKeyBlobFormat?): WrapFormat = when {
+        format == null -> WrapFormat.UNKNOWN
+        format.legacy -> WrapFormat.LEGACY_RSA
+        else -> WrapFormat.AES_V2
+    }
+
     /// Select the wire format from the prefix only. This reads at most the
     /// first 10 characters and does not validate the rest.
     fun detectFormat(ct: String): HotKeyBlobFormat = when {
@@ -250,6 +286,56 @@ object HotKeyLogic {
         else -> RejectCode.GENERIC
     }
 
+    private fun causeChain(e: Throwable): Sequence<Throwable> = sequence {
+        val seen = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<Throwable, Boolean>())
+        var cause: Throwable? = e
+        while (cause != null && seen.add(cause)) {
+            yield(cause)
+            cause = cause.cause
+        }
+    }
+
+    /// Return the closed hardware-unavailable cause class for the first matching
+    /// link in the cause chain, or null when no link matches.
+    fun hardwareUnavailableClass(e: Throwable): HardwareClass? {
+        for (cause in causeChain(e)) {
+            if (cause is StrongBoxUnavailableException) return HardwareClass.STRONGBOX_UNAVAILABLE
+            if (cause is java.security.NoSuchAlgorithmException) return HardwareClass.NO_SUCH_ALGORITHM
+            if (cause is java.security.NoSuchProviderException) return HardwareClass.NO_SUCH_PROVIDER
+            val name = cause.javaClass.name
+            if (name.contains("StrongBox")) return HardwareClass.STRONGBOX_UNAVAILABLE
+            if (name.contains("KeyStoreException")) return HardwareClass.KEYSTORE_EXCEPTION
+            if (name.contains("ProviderException")) return HardwareClass.PROVIDER_EXCEPTION
+            val msg = cause.message ?: ""
+            if (msg.contains("INCOMPATIBLE_MGF_DIGEST") ||
+                msg.contains("Keymaster") ||
+                msg.contains("Keystore") ||
+                msg.contains("StrongBox")
+            ) {
+                return HardwareClass.MESSAGE_MATCH
+            }
+        }
+        return null
+    }
+
+    /// Report whether an android.security.KeyStoreException in the cause chain
+    /// is marked transient (API >= 33). The predicate is injected so this stays
+    /// plain-JUnit-testable without android.security.KeyStoreException runtime stubs.
+    fun keystoreTransient(
+        e: Throwable,
+        sdkInt: Int,
+        isTransientFailure: (Throwable) -> Boolean?
+    ): KeystoreTransient {
+        if (sdkInt < Build.VERSION_CODES.TIRAMISU) return KeystoreTransient.UNAVAILABLE
+        for (cause in causeChain(e)) {
+            val transient = isTransientFailure(cause)
+            if (transient != null) {
+                return if (transient) KeystoreTransient.TRUE else KeystoreTransient.FALSE
+            }
+        }
+        return KeystoreTransient.UNAVAILABLE
+    }
+
     /// Classify a caught exception as "secure hardware genuinely unusable"
     /// (Keystore/Keymaster/StrongBox failure) vs an ordinary error. Walks the
     /// cause chain because Keymaster errors surface wrapped — e.g. an
@@ -257,29 +343,5 @@ object HotKeyLogic {
     /// arrives as the cause of a ProviderException / crypto exception thrown from
     /// cipher.doFinal or key generation. Matches by class-name substring and
     /// message so we don't have to import every vendor-specific exception type.
-    fun isHardwareUnavailable(e: Throwable): Boolean {
-        var cause: Throwable? = e
-        while (cause != null) {
-            if (cause is StrongBoxUnavailableException) return true
-            val name = cause.javaClass.name
-            if (name.contains("KeyStoreException") ||
-                name.contains("ProviderException") ||
-                name.contains("StrongBox") ||
-                cause is java.security.NoSuchAlgorithmException ||
-                cause is java.security.NoSuchProviderException
-            ) {
-                return true
-            }
-            val msg = cause.message ?: ""
-            if (msg.contains("INCOMPATIBLE_MGF_DIGEST") ||
-                msg.contains("Keymaster") ||
-                msg.contains("Keystore") ||
-                msg.contains("StrongBox")
-            ) {
-                return true
-            }
-            cause = cause.cause
-        }
-        return false
-    }
+    fun isHardwareUnavailable(e: Throwable): Boolean = hardwareUnavailableClass(e) != null
 }

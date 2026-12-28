@@ -1562,6 +1562,25 @@ it('emits only closed proof_freshness_unknown and stale_proof diagnostics and re
     error: unknownError
   });
 
+  const silentError = new Error(`Could not establish proof freshness: ${rawTipSecret} from ${ADDRESS}`);
+  annotateProofFreshnessUnknown(silentError, {
+    proofFreshnessReason: 'timeout_silent',
+    proofFreshnessPhase: 'before_gate',
+    proofFreshnessAttempts: '1',
+    proofFreshnessErrorClass: 'none',
+    proofFreshnessTimeoutPath: 'timer_fired',
+    proofFreshnessElapsedBucket: '5_to_15s',
+    proofFreshnessReexecution: '1',
+    proofFreshnessUnsettledTipReads: '2'
+  });
+  reportTransactionFailure({
+    type: 'consume',
+    stage: 'sending',
+    entryPoint: 'auto_consume',
+    reason: 'proof_freshness_unknown',
+    error: silentError
+  });
+
   const staleError = new Error(`stale proof ${rawTipSecret} ${ADDRESS}`);
   annotateStaleProof(staleError, {
     staleProofReason: 'retract_failed',
@@ -1578,7 +1597,7 @@ it('emits only closed proof_freshness_unknown and stale_proof diagnostics and re
   });
 
   await flushMicrotasks();
-  expect(captured).toHaveLength(2);
+  expect(captured).toHaveLength(3);
 
   const unknownEvent: Record<string, unknown> = {
     exception: { values: [{ type: (captured[0] as Error).name, value: (captured[0] as Error).message }] },
@@ -1603,8 +1622,35 @@ it('emits only closed proof_freshness_unknown and stale_proof diagnostics and re
   expect(unknownWire).not.toContain(ADDRESS);
   expect(unknownWire).not.toContain('forged-');
 
-  const staleEvent: Record<string, unknown> = {
+  const silentEvent: Record<string, unknown> = {
     exception: { values: [{ type: (captured[1] as Error).name, value: (captured[1] as Error).message }] },
+    extra: {
+      walletDiagnostics: {
+        proofFreshnessTimeoutPath: `forged-${rawTipSecret}`,
+        raw: ADDRESS
+      }
+    }
+  };
+  scrubEvent(silentEvent, { originalException: captured[1] });
+  expect(silentEvent.extra).toEqual({
+    walletDiagnostics: expect.objectContaining({
+      proofFreshnessReason: 'timeout_silent',
+      proofFreshnessPhase: 'before_gate',
+      proofFreshnessAttempts: '1',
+      proofFreshnessErrorClass: 'none',
+      proofFreshnessTimeoutPath: 'timer_fired',
+      proofFreshnessElapsedBucket: '5_to_15s',
+      proofFreshnessReexecution: '1',
+      proofFreshnessUnsettledTipReads: '2'
+    })
+  });
+  const silentWire = JSON.stringify(silentEvent);
+  expect(silentWire).not.toContain(rawTipSecret);
+  expect(silentWire).not.toContain(ADDRESS);
+  expect(silentWire).not.toContain('forged-');
+
+  const staleEvent: Record<string, unknown> = {
+    exception: { values: [{ type: (captured[2] as Error).name, value: (captured[2] as Error).message }] },
     extra: {
       walletDiagnostics: {
         staleProofReason: `forged-${rawTipSecret}`,
@@ -1612,7 +1658,7 @@ it('emits only closed proof_freshness_unknown and stale_proof diagnostics and re
       }
     }
   };
-  scrubEvent(staleEvent, { originalException: captured[1] });
+  scrubEvent(staleEvent, { originalException: captured[2] });
   expect(staleEvent.extra).toEqual({
     walletDiagnostics: expect.objectContaining({
       staleProofReason: 'retract_failed',
@@ -1880,8 +1926,17 @@ it('emits only closed kernelProgramSubcause and kernelProgramEvent diagnostics a
     kernelProgramEvent: 'note_before_created'
   });
   reportTransactionFailure({ type: 'consume', stage: 'sending', error: annotated });
+  const annotatedUnknown = new Error(
+    'failed to execute transaction: failed to execute transaction kernel program: unknown'
+  );
+  annotateKernelProgram(annotatedUnknown, {
+    kernelProgramSubcause: 'unknown',
+    kernelProgramEvent: 'none',
+    kernelProgramUnknownReason: 'truncated_opaque_storage'
+  });
+  reportTransactionFailure({ type: 'consume', stage: 'sending', error: annotatedUnknown });
   await flushMicrotasks();
-  expect(captured).toHaveLength(2);
+  expect(captured).toHaveLength(3);
   const annotatedEvent: Record<string, unknown> = {
     exception: { values: [{ type: (captured[1] as Error).name, value: (captured[1] as Error).message }] },
     extra: { walletDiagnostics: {} }
@@ -1891,6 +1946,18 @@ it('emits only closed kernelProgramSubcause and kernelProgramEvent diagnostics a
     walletDiagnostics: expect.objectContaining({
       kernelProgramSubcause: 'event_note_storage',
       kernelProgramEvent: 'note_before_created'
+    })
+  });
+  const annotatedUnknownEvent: Record<string, unknown> = {
+    exception: { values: [{ type: (captured[2] as Error).name, value: (captured[2] as Error).message }] },
+    extra: { walletDiagnostics: {} }
+  };
+  scrubEvent(annotatedUnknownEvent, { originalException: captured[2] });
+  expect(annotatedUnknownEvent.extra).toEqual({
+    walletDiagnostics: expect.objectContaining({
+      kernelProgramSubcause: 'unknown',
+      kernelProgramEvent: 'none',
+      kernelProgramUnknownReason: 'truncated_opaque_storage'
     })
   });
 });

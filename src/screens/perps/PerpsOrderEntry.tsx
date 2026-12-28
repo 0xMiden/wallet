@@ -28,6 +28,7 @@ import { formatUsdDisplay } from 'lib/i18n/amount-display';
 import { useKeyboardOpen } from 'lib/mobile/keyboard-inset';
 import type { HyperliquidOrderGrouping, HyperliquidWireOrderType } from 'lib/perps/canonicalize';
 import { PERPS_MIN_ORDER_NOTIONAL_USD } from 'lib/perps/config';
+import { classifyHyperliquidError, PerpsError } from 'lib/perps/errors';
 import type { PlaceOrderLegInput } from 'lib/perps/exchange-client';
 import {
   classifyPositionHealth,
@@ -52,6 +53,12 @@ import { selectEffectiveFeeTierId, useRewardsStore } from 'lib/rewards/store';
 import { formatRewardsTierLabel } from 'lib/rewards/tiers';
 import { classifyError } from 'lib/telemetry';
 import { reportOperation } from 'lib/telemetry/report-operation';
+import {
+  toPerpsOrderErrorCode,
+  type PerpsOrderErrorCode,
+  type PerpsOrderSubmitOrigin,
+  type UiEvidenceInput
+} from 'lib/telemetry/ui-producer-diagnostics';
 import { cn } from 'lib/ui/util';
 import { goBack, useLocation } from 'lib/woozie';
 import { useOptionalCommandDrafts } from 'screens/command/command-drafts';
@@ -87,6 +94,19 @@ function parseQueryOrderInit(search: string): {
     return { side, orderType, price };
   } catch {
     return {};
+  }
+}
+
+function perpsOrderErrorCodeOf(error: unknown): PerpsOrderErrorCode {
+  try {
+    const classified = classifyHyperliquidError(error);
+    const code =
+      classified.code === 'UNKNOWN' && error instanceof PerpsError
+        ? classifyHyperliquidError(error.message).code
+        : classified.code;
+    return toPerpsOrderErrorCode(code);
+  } catch {
+    return 'unknown';
   }
 }
 
@@ -254,6 +274,7 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
   const [orderSubmitted, setOrderSubmitted] = useState(false);
   const [partialSubmitted, setPartialSubmitted] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const [submitErrorDiagnostics, setSubmitErrorDiagnostics] = useState<UiEvidenceInput | undefined>(undefined);
   const submittingRef = useRef(false);
   const mountedRef = useRef(true);
   const accountPublicKeyRef = useRef(accountPublicKey);
@@ -534,10 +555,12 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
 
     setSubmitting(true);
     setSubmitError(null);
+    setSubmitErrorDiagnostics(undefined);
     const startedAt = performance.now();
     const isBuy = side === 'long';
     const szDecimals = market.szDecimals;
     let placed = false;
+    let submitStep: PerpsOrderSubmitOrigin = 'ensure_agent_approved';
 
     try {
       await exchangeClient.ensureAgentApproved(accountPublicKey, activeBurner.index);
@@ -545,6 +568,7 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
       const matchesExistingLeverage =
         positionLeverage !== undefined && positionLeverage.type === marginMode && positionLeverage.value === leverage;
       if (!reduceOnly && !matchesExistingLeverage) {
+        submitStep = 'update_leverage';
         await exchangeClient.updateLeverage(
           accountPublicKey,
           activeBurner.index,
@@ -556,6 +580,7 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
         if (!isSubmissionCurrent()) return;
       }
 
+      submitStep = 'prepare_order';
       const quantizedSize = quantizePerpsSize(sizeStr, szDecimals);
       let primaryOrderType: HyperliquidWireOrderType;
       let primaryPrice: string;
@@ -626,6 +651,7 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
         !closeOnly &&
         consentedForBurner < ceilingBuilderFeeBps;
       if (needsBuilderApproval && perpsConfig?.builderAddress) {
+        submitStep = 'approve_builder_fee';
         await exchangeClient.approveBuilderFee(
           perpsConfig.isTestnet ? 'testnet' : 'mainnet',
           accountPublicKey,
@@ -637,6 +663,7 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
         if (!isSubmissionCurrent()) return;
         setBuilderFeeConsent(ceilingBuilderFeeBps, activeBurner.address);
       }
+      submitStep = 'place_order';
 
       const builder =
         feeSummary.builderEnabled &&
@@ -681,6 +708,11 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
         if (!isSubmissionCurrent()) return;
         setPartialSubmitted(true);
         setSubmitError(t('perpsOrderSubmitFailed'));
+        setSubmitErrorDiagnostics({
+          kind: 'perps_order_submit',
+          perpsOrderSubmitOrigin: 'partial_errors',
+          perpsOrderErrorCode: perpsOrderErrorCodeOf(res.partialErrors[0]?.error)
+        });
         await refreshSnapshot(activeBurner.index, signal);
         return;
       }
@@ -707,6 +739,11 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
       }
       if (isSubmissionCurrent()) {
         setSubmitError(t('perpsOrderSubmitFailed'));
+        setSubmitErrorDiagnostics({
+          kind: 'perps_order_submit',
+          perpsOrderSubmitOrigin: submitStep,
+          perpsOrderErrorCode: perpsOrderErrorCodeOf(error)
+        });
       }
     } finally {
       releaseLockRef.current(token);
@@ -789,7 +826,9 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
           </div>
         )}
 
-      <ErrorLine errorId="perpsOrderSubmitFailed">{submitError}</ErrorLine>
+      <ErrorLine errorId="perpsOrderSubmitFailed" errorDiagnostics={submitErrorDiagnostics}>
+        {submitError}
+      </ErrorLine>
 
       <PerpsOrderConfirmButton
         side={side}

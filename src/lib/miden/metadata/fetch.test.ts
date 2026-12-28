@@ -507,6 +507,25 @@ describe('metadata/fetch', () => {
       await expect(fetchTokenMetadata('bad-asset-id')).rejects.toThrow(NotFoundTokenMetadata);
       consoleErrorSpy.mockRestore();
     });
+
+    it('falls through to RPC when the cache read loses its native storage reply', async () => {
+      jest.useFakeTimers({ doNotFake: ['queueMicrotask', 'nextTick'] });
+      try {
+        const { METADATA_QUEUE_JOB_TIMEOUT_MS } = jest.requireActual<typeof import('./storage')>('./storage');
+        mockIsMidenAsset.mockReturnValue(false);
+        mockFetchFromStorage.mockImplementationOnce(() => new Promise(() => {}));
+        mockFromBech32.mockReturnValue({ accountId: () => parsedId('acc-id') });
+        mockGetAccountProof.mockResolvedValueOnce(metadataProof());
+
+        const pending = fetchTokenMetadata('lost-cache-read-id');
+        await jest.advanceTimersByTimeAsync(METADATA_QUEUE_JOB_TIMEOUT_MS);
+
+        await expect(pending).resolves.toMatchObject({ decimals: 8, symbol: 'TEST', name: 'TEST' });
+        expect(mockGetAccountProof).toHaveBeenCalledTimes(1);
+      } finally {
+        jest.useRealTimers();
+      }
+    });
   });
 
   describe('standard proof acceptance boundaries', () => {
