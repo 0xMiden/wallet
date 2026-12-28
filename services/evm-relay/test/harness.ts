@@ -113,6 +113,7 @@ export function quoteState(overrides: Partial<QuoteState> = {}): QuoteState {
     batchEstimate: 150_000n,
     sequence: 7n,
     calibration: { self: 25_000n, signed: 65_000n, signedWithAuthorization: 90_000n },
+    simulated: null,
     relayerBalance: 10n ** 18n,
     feeTokenDecimals: 6,
     ...overrides

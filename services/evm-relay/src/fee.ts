@@ -4,8 +4,8 @@
 //   cost = gas × expected gas price                            (wei)
 //   fee  = cost × price(native in USD) ÷ price(token in USD)    (token base units, rounded up)
 //
-// The gas is the gas of the quote (quote-gas.ts), which comes from the node's estimates. An estimate is the smallest
-// gas limit at which the batch passes, so it is never below the gas that the batch uses. The fee thus has no margin.
+// The gas is the gas that the batch uses in a simulation (simulated-gas.ts). When the node gives no simulation, it is
+// the gas of the quote (quote-gas.ts), which comes from the node's estimates and is higher. The fee has no margin.
 //
 // A price arrives as decimal text. The Worker reads it as an integer and a power of ten (`Decimal`), and keeps the fee
 // as one exact fraction until the last step, which rounds up. No step multiplies a token amount by a float.
