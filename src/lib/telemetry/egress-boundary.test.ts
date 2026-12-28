@@ -3640,6 +3640,62 @@ it('drops an unlisted USDCx source route before the Sentry envelope', async () =
   expect(leaksIn(wireText())).toEqual([]);
 });
 
+it('sends only closed delivery_timed_out diagnostics in walletDiagnostics without leaking row data', async () => {
+  consentOn();
+  const privateText = 'timeout row tx-9988 0x1234567890abcdef mtst1qprivate99 amount 42.5 https://iris.example.invalid';
+  const timeout = {
+    bridgeTimeoutPhase: 'delivering',
+    bridgeTimeoutCutoffBasis: 'initiated_at',
+    bridgeTimeoutMintClaim: 'not_checked',
+    bridgeTimeoutSourceHash: 'present',
+    bridgeTimeoutOwned: 'yes',
+    bridgeTimeoutCctpLeg: 'present',
+    bridgeTimeoutCctpForwarded: 'yes',
+    bridgeTimeoutCctpForwardState: 'complete',
+    bridgeTimeoutCctpProof: 'none',
+    bridgeTimeoutCctpExecuteHash: 'absent',
+    bridgeTimeoutCctpReopened: 'none'
+  } as const;
+  reportTransactionFailure({
+    type: 'bridged-receive',
+    point: 'bridge_receive_settlement',
+    bridgeReceive: {
+      route: 'usdcx',
+      step: 'delivery_timed_out',
+      sourceRoute: 'cctp_executor',
+      cause: privateText,
+      timeout: {
+        ...timeout,
+        extraLeak: privateText
+      } as never
+    },
+    error: privateText
+  });
+  await flushEgress();
+
+  const events = sentryEvents();
+  expect(events).toHaveLength(1);
+  const event = events[0];
+  if (event === undefined) throw new Error('Expected one Sentry event');
+  const walletDiagnostics = objectAt(objectAt(event, 'extra'), 'walletDiagnostics');
+  expect(walletDiagnostics).toMatchObject({ bridgeSourceRoute: 'cctp_executor', ...timeout });
+  expect(walletDiagnostics).not.toHaveProperty('extraLeak');
+  const tags = objectAt(event, 'tags');
+  expect(tags).not.toHaveProperty('bridgeTimeoutPhase');
+  expect(tags).not.toHaveProperty('bridgeTimeoutCctpForwardState');
+  for (const text of [
+    privateText,
+    'tx-9988',
+    '0x1234567890abcdef',
+    'mtst1qprivate99',
+    '42.5',
+    'iris.example.invalid'
+  ]) {
+    expect(wireText()).not.toContain(text);
+  }
+  expect(leaksIn(wireText())).toEqual([]);
+});
+
 it('sends only closed state-conflict, preflight-sync, and tx_guardian subtype diagnostics through the Sentry envelope', async () => {
   consentOn();
   const privateHex = '0x' + 'de'.repeat(32);

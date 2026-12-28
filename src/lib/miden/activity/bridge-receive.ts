@@ -31,7 +31,13 @@ import { initBridgeConfig } from 'lib/remote-config/runtime';
 import {
   readRecordedBridgeSourceRoute,
   type BridgeOrphanCheck,
-  type BridgeReceiveFailureStep
+  type BridgeReceiveFailureStep,
+  type BridgeTimeoutCctpForwardState,
+  type BridgeTimeoutCctpProof,
+  type BridgeTimeoutCctpReopened,
+  type BridgeTimeoutDiagnostics,
+  type BridgeTimeoutMintClaim,
+  type BridgeTimeoutPhase
 } from 'lib/telemetry/bridge-receive-failure';
 import {
   fetchXReserveAttestations,
@@ -43,6 +49,7 @@ import {
 import {
   fetchAttestedCctpMessage,
   cctpAllowsManualExecution,
+  isCctpForwardFailed,
   revertedExecuteLeg,
   stalledExecuteLeg,
   USDCX_EXECUTE_STALL_SEC
@@ -59,7 +66,7 @@ import {
   resolveBridgeInNoteId
 } from './bridge-in';
 import { getDepositMintClaim } from './bridge-in-claim';
-import { isAttestedReady, withinDeliveryWindow } from './bridge-receive-window';
+import { isAttestedReady, resolveCutoffStart, withinDeliveryWindow } from './bridge-receive-window';
 import { IBridgedReceiveExtraInputs, ITransaction, IUsdcxCctpLeg } from '../db/types';
 import { updateBridgedReceivePhase } from '../transaction/complete';
 
@@ -686,16 +693,76 @@ async function reconcileUsdcxExecutorRow(
   else await updateBridgedReceivePhase(row.id, 'delivering', execution);
 }
 
+function classifyTimeoutPhase(phase: unknown): BridgeTimeoutPhase {
+  return phase === 'submitting' || phase === 'delivering' || phase === 'ready' ? phase : 'other';
+}
+
+function classifyCctpForwardState(raw: unknown): BridgeTimeoutCctpForwardState {
+  if (raw === undefined) return 'absent';
+  if (typeof raw !== 'string') return 'other';
+  const trimmed = raw.trim();
+  if (!trimmed) return 'absent';
+  if (isCctpForwardFailed(trimmed)) return 'failed';
+  const upper = trimmed.toUpperCase();
+  if (upper === 'PENDING') return 'pending';
+  if (upper === 'COMPLETE') return 'complete';
+  return 'other';
+}
+
+function classifyCctpProof(leg: IUsdcxCctpLeg): BridgeTimeoutCctpProof {
+  const hasMessage = leg.message !== undefined;
+  const hasAttestation = leg.attestation !== undefined;
+  if (hasMessage && hasAttestation) return 'both';
+  if (hasMessage) return 'message_only';
+  if (hasAttestation) return 'attestation_only';
+  return 'none';
+}
+
+function classifyCctpReopened(leg: IUsdcxCctpLeg): BridgeTimeoutCctpReopened {
+  const hasReverted = leg.revertedExecuteTxHash !== undefined;
+  const hasStalled = leg.stalledExecuteTxHash !== undefined;
+  if (hasReverted && hasStalled) return 'both';
+  if (hasReverted) return 'reverted';
+  if (hasStalled) return 'stalled';
+  return 'none';
+}
+
+function buildDeliveryTimeoutDiagnostics(
+  row: ITransaction,
+  inputs: IBridgedReceiveExtraInputs,
+  mintClaim: BridgeTimeoutMintClaim
+): BridgeTimeoutDiagnostics {
+  const base: BridgeTimeoutDiagnostics = {
+    bridgeTimeoutPhase: classifyTimeoutPhase(inputs.phase),
+    bridgeTimeoutCutoffBasis: resolveCutoffStart(row, inputs).basis,
+    bridgeTimeoutMintClaim: mintClaim,
+    bridgeTimeoutSourceHash: inputs.evmTxHash ? 'present' : 'absent',
+    bridgeTimeoutOwned: hasBridgeOperation(row) ? 'yes' : 'no'
+  };
+  if (inputs.provider !== 'usdcx') return base;
+  const leg = inputs.cctp;
+  if (!leg) return { ...base, bridgeTimeoutCctpLeg: 'absent' };
+  return {
+    ...base,
+    bridgeTimeoutCctpLeg: 'present',
+    bridgeTimeoutCctpForwarded: leg.forwarded === true ? 'yes' : leg.forwarded === false ? 'no' : 'unrecorded',
+    bridgeTimeoutCctpForwardState: classifyCctpForwardState(leg.forwardState),
+    bridgeTimeoutCctpProof: classifyCctpProof(leg),
+    bridgeTimeoutCctpExecuteHash: leg.executeTxHash !== undefined ? 'present' : 'absent',
+    bridgeTimeoutCctpReopened: classifyCctpReopened(leg)
+  };
+}
+
 /**
  * Whether the minted note of an attested deposit is assigned to it (`getDepositMintClaim`). A read that fails gives
- * false, so the row times out as before: a timed-out attested deposit still takes its note.
+ * `read_failed`, so the row times out as before: a timed-out attested deposit still takes its note.
  */
-async function hasMintClaim(row: ITransaction): Promise<boolean> {
+async function readMintClaimStatus(row: ITransaction): Promise<'present' | 'none' | 'read_failed'> {
   try {
-    return (await getDepositMintClaim(row)) !== undefined;
+    return (await getDepositMintClaim(row)) !== undefined ? 'present' : 'none';
   } catch (error) {
     console.warn('[bridge-receive] could not read the claim of a deposit note', row.id, error);
-    return false;
+    return 'read_failed';
   }
 }
 
@@ -749,10 +816,18 @@ async function reconcileRow(
     // The note of an attested deposit is on Miden and remains assigned while its claim is live or failed, so the
     // delivery did not time out. Only a row that `takeUsdcxBridgeInInfo` pairs at any age stays open, so a later claim
     // always finds it.
-    if (isAttestedReady(inputs) && (await hasMintClaim(row))) return;
+    let mintClaim: BridgeTimeoutMintClaim = 'not_checked';
+    if (isAttestedReady(inputs)) {
+      const claimStatus = await readMintClaimStatus(row);
+      if (claimStatus === 'present') return;
+      mintClaim = claimStatus;
+    }
     await updateBridgedReceivePhase(row.id, 'failed', {
       error: BRIDGE_DELIVERY_TIMED_OUT,
-      failure: { step: 'delivery_timed_out' }
+      failure: {
+        step: 'delivery_timed_out',
+        timeout: buildDeliveryTimeoutDiagnostics(row, inputs, mintClaim)
+      }
     });
     return;
   }

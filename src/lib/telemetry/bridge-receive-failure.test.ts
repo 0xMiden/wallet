@@ -25,6 +25,7 @@ import {
   REOWN_REQUEST_AGES,
   REOWN_PUBLICATIONS,
   REOWN_BACKGROUND_ANSWERS,
+  sanitizeBridgeTimeoutDiagnostics,
   walletRaised
 } from './bridge-receive-failure';
 import { resolveTelemetryContext } from './context';
@@ -716,4 +717,55 @@ it('reports a native session precheck from the cause and leaves ids, hex and amo
     reownPublished: 'confirmed',
     reownBackgrounded: 'yes'
   });
+});
+
+it('reports closed delivery timeout diagnostics and drops sensitive or unlisted values', () => {
+  const timeout = {
+    bridgeTimeoutPhase: 'delivering',
+    bridgeTimeoutCutoffBasis: 'initiated_at',
+    bridgeTimeoutMintClaim: 'not_checked',
+    bridgeTimeoutSourceHash: 'present',
+    bridgeTimeoutOwned: 'yes',
+    bridgeTimeoutCctpLeg: 'present',
+    bridgeTimeoutCctpForwarded: 'yes',
+    bridgeTimeoutCctpForwardState: 'pending',
+    bridgeTimeoutCctpProof: 'none',
+    bridgeTimeoutCctpExecuteHash: 'absent',
+    bridgeTimeoutCctpReopened: 'none'
+  } as const;
+  const noisy = `Bridge delivery timed out for 0x${'a'.repeat(64)} mtst1qprivate000000000000 123.45 USDC`;
+  reportBridge(
+    {
+      route: 'usdcx',
+      step: 'delivery_timed_out',
+      sourceRoute: 'cctp_executor',
+      cause: new Error(noisy),
+      timeout
+    },
+    noisy
+  );
+  const report = jest.mocked(captureCrash).mock.calls.at(-1)?.[0];
+  if (!(report instanceof Error)) throw new Error('Missing report');
+  expect(snapshotCrashDiagnostics(report)).toEqual({
+    bridgeSourceRoute: 'cctp_executor',
+    ...timeout
+  });
+  const sent = JSON.stringify([report.message, snapshotCrashDiagnostics(report)]);
+  for (const fragment of ['0xaaaa', 'mtst1qprivate', '123.45', 'Bridge delivery timed out'])
+    expect(sent).not.toContain(fragment);
+
+  const getter = jest.fn(() => 'delivering');
+  const forged = Object.create({ bridgeTimeoutPhase: 'ready' });
+  Object.defineProperty(forged, 'bridgeTimeoutPhase', { get: getter, enumerable: true });
+  forged.bridgeTimeoutCutoffBasis = '1735411999';
+  forged.bridgeTimeoutCctpLeg = 'absent';
+  forged.bridgeTimeoutCctpForwardState = 'FAILED_0xdeadbeef';
+  forged.bridgeTimeoutCctpProof = 'both';
+  expect(sanitizeBridgeTimeoutDiagnostics(forged)).toEqual({ bridgeTimeoutCctpLeg: 'absent' });
+  expect(getter).not.toHaveBeenCalled();
+
+  reportBridge({ route: 'usdcx', step: 'wallet_deposit', sourceRoute: 'cctp_executor', timeout });
+  const nonTimeout = jest.mocked(captureCrash).mock.calls.at(-1)?.[0];
+  if (!(nonTimeout instanceof Error)) throw new Error('Missing report');
+  expect(snapshotCrashDiagnostics(nonTimeout)).toEqual({ bridgeSourceRoute: 'cctp_executor' });
 });

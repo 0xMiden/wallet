@@ -2,6 +2,8 @@
 
 ## 1.19.9 (TBD)
 
+- [FIX][all] Attach closed-enum diagnostics (`bridgeTimeoutPhase`, `bridgeTimeoutCutoffBasis`, `bridgeTimeoutMintClaim`, `bridgeTimeoutSourceHash`, `bridgeTimeoutOwned`, `bridgeTimeoutCctpLeg`, `bridgeTimeoutCctpForwarded`, `bridgeTimeoutCctpForwardState`, `bridgeTimeoutCctpProof`, `bridgeTimeoutCctpExecuteHash`, `bridgeTimeoutCctpReopened`) on `delivery_timed_out` inbound bridge reports without sending raw text, timestamps, hashes, messages, attestations, domains, fees, or identifiers.
+
 - [FIX][extension] Attach closed-enum diagnostics (`offscreenGuardianSubstep`, `offscreenGuardianPass`, `offscreenGuardianErrorClass`, `offscreenGuardianSignReason`) on escaping offscreen `guardianPipeline` failures without sending raw error text, identifiers, hex, or amounts.
 
 - [FIX][android] Attach closed-enum diagnostics (`hotKeyWrapFormat`, `hotKeyOpStage`, `hotKeyHardwareClass`, `hotKeyKeystoreTransient`) on Android `HotKeyPlugin` `HARDWARE_UNAVAILABLE` rejections without sending raw error text, exception messages, aliases, keys, or identifiers.

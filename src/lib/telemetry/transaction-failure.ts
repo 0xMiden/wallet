@@ -26,6 +26,7 @@ import {
   type BridgeReceiveFailure,
   bridgeReceiveIdentity,
   bridgeReceiveNativeFailure,
+  sanitizeBridgeTimeoutDiagnostics,
   REOWN_NATIVE_ORIGINS,
   REOWN_WALLET_RESPONSE_CODES,
   REOWN_REQUEST_AGES,
@@ -1458,10 +1459,13 @@ export function reportTransactionFailure(failure: TransactionFailure): void {
     // Each is checked against its closed list there; a value the wallet does not define is dropped.
     const bridgeSource = failure.bridgeReceive;
     if (bridgeSource !== undefined) {
+      const timeout =
+        bridgeSource.step === 'delivery_timed_out' ? sanitizeBridgeTimeoutDiagnostics(bridgeSource.timeout) : undefined;
       annotateCrash(report, {
         bridgeBalanceCheck: bridgeSource.balanceCheck,
         bridgeOrphanCheck: bridgeSource.orphanCheck,
-        bridgeSourceRoute: bridgeSource.sourceRoute
+        bridgeSourceRoute: bridgeSource.sourceRoute,
+        ...timeout
       });
     }
     const candidate =

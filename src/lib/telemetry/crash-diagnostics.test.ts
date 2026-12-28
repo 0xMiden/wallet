@@ -1458,3 +1458,23 @@ it('keeps offscreen guardian diagnostics root-only, clears on proposalStep, and 
   annotateCrash(forged, diag);
   expect(snapshotCrashDiagnostics(forged)).toEqual({});
 });
+
+it('keeps bridge delivery timeout diagnostics root-only', () => {
+  const diag = {
+    bridgeTimeoutPhase: 'delivering',
+    bridgeTimeoutCutoffBasis: 'initiated_at',
+    bridgeTimeoutMintClaim: 'not_checked',
+    bridgeTimeoutSourceHash: 'present',
+    bridgeTimeoutOwned: 'no',
+    bridgeTimeoutCctpLeg: 'present',
+    bridgeTimeoutCctpForwarded: 'yes',
+    bridgeTimeoutCctpForwardState: 'pending',
+    bridgeTimeoutCctpProof: 'none',
+    bridgeTimeoutCctpExecuteHash: 'absent',
+    bridgeTimeoutCctpReopened: 'none'
+  } as const;
+  const root = new Error('timeout');
+  annotateCrash(root, diag);
+  expect(snapshotCrashDiagnostics(root)).toEqual(diag);
+  expect(snapshotCrashDiagnostics(new Error('wrapper', { cause: root }))).toEqual({});
+});

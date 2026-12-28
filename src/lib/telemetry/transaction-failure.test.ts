@@ -3296,4 +3296,47 @@ describe('kernel-program subcause diagnostics', () => {
     const inlineReport = jest.mocked(captureCrash).mock.calls[0]?.[0] as Error;
     expect(snapshotCrashDiagnostics(inlineReport)).not.toHaveProperty('offscreenGuardianSubstep');
   });
+
+  it('forwards closed delivery timeout diagnostics only for delivery_timed_out', () => {
+    const timeout = {
+      bridgeTimeoutPhase: 'ready',
+      bridgeTimeoutCutoffBasis: 'ready_at',
+      bridgeTimeoutMintClaim: 'read_failed',
+      bridgeTimeoutSourceHash: 'present',
+      bridgeTimeoutOwned: 'yes',
+      bridgeTimeoutCctpLeg: 'absent'
+    } as const;
+    jest.mocked(captureCrash).mockClear();
+    reportTransactionFailure({
+      type: 'bridged-receive',
+      point: 'bridge_receive_settlement',
+      error: 'Bridge delivery timed out.',
+      bridgeReceive: {
+        route: 'usdcx',
+        step: 'delivery_timed_out',
+        sourceRoute: 'cctp_executor',
+        timeout
+      }
+    });
+    const timeoutReport = jest.mocked(captureCrash).mock.calls[0]?.[0] as Error;
+    expect(snapshotCrashDiagnostics(timeoutReport)).toEqual({
+      bridgeSourceRoute: 'cctp_executor',
+      ...timeout
+    });
+
+    jest.mocked(captureCrash).mockClear();
+    reportTransactionFailure({
+      type: 'bridged-receive',
+      point: 'bridge_receive_settlement',
+      error: 'Wallet deposit request failed',
+      bridgeReceive: {
+        route: 'usdcx',
+        step: 'wallet_deposit',
+        sourceRoute: 'cctp_executor',
+        timeout
+      }
+    });
+    const otherReport = jest.mocked(captureCrash).mock.calls[0]?.[0] as Error;
+    expect(snapshotCrashDiagnostics(otherReport)).toEqual({ bridgeSourceRoute: 'cctp_executor' });
+  });
 });

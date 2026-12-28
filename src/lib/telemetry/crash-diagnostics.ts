@@ -20,9 +20,12 @@ import {
   BRIDGE_BALANCE_CHECKS,
   BRIDGE_ORPHAN_CHECKS,
   BRIDGE_SOURCE_ROUTES,
+  BRIDGE_TIMEOUT_DIAGNOSTIC_KEYS,
+  sanitizeBridgeTimeoutDiagnostics,
   type BridgeBalanceCheck,
   type BridgeOrphanCheck,
-  type BridgeSourceRoute
+  type BridgeSourceRoute,
+  type BridgeTimeoutDiagnostics
 } from './bridge-receive-failure';
 import { safeOwnDiagnosticData } from './closed-root-diagnostics';
 import {
@@ -286,7 +289,7 @@ export type CrashDiagnostics = Partial<
     guardianSignerInSet?: GuardianSignerInSet;
     guardianSigningKey?: GuardianSigningKey;
     hotKeyRotationPending?: HotKeyRotationPending;
-  };
+  } & BridgeTimeoutDiagnostics;
 
 const nativeKeys: ReadonlyArray<keyof CrashDiagnostics> = [
   'reownNativeOrigin',
@@ -613,6 +616,11 @@ function annotateCrashAtBoundary(
     if (bridgeOrphanCheck !== undefined) safe.bridgeOrphanCheck = bridgeOrphanCheck;
     const bridgeSourceRoute = BRIDGE_SOURCE_ROUTES.find(value => value === suppliedSourceRoute);
     if (bridgeSourceRoute !== undefined) safe.bridgeSourceRoute = bridgeSourceRoute;
+    const bridgeTimeout = sanitizeBridgeTimeoutDiagnostics(diagnostics);
+    if (Object.keys(bridgeTimeout).length > 0) {
+      for (const key of BRIDGE_TIMEOUT_DIAGNOSTIC_KEYS) delete previous[key];
+      Object.assign(safe, bridgeTimeout);
+    }
     // The three describe one signing attempt, so a partial set is dropped rather than joined to another's.
     const guardianSignerInSet = GUARDIAN_SIGNER_IN_SET.find(value => value === suppliedSignerInSet);
     const guardianSigningKey = GUARDIAN_SIGNING_KEYS.find(value => value === suppliedSigningKey);
@@ -936,6 +944,8 @@ export function snapshotCrashDiagnostics(error: unknown): CrashDiagnostics {
   for (const key of UI_PRODUCER_KEYS) delete snapshot[key];
   Object.assign(snapshot, snapshotUiProducer(error, own?.userErrorId, own?.userErrorSurface));
   if (snapshot.storageFailureReason !== 'generation_mismatch') delete snapshot.storageGenerationMismatchKind;
+  for (const key of BRIDGE_TIMEOUT_DIAGNOSTIC_KEYS) delete snapshot[key];
+  if (own !== undefined) Object.assign(snapshot, sanitizeBridgeTimeoutDiagnostics(own));
   const proofWaitAvailability = snapshotProofWaitAvailability(error);
   if (proofWaitAvailability !== undefined) snapshot.proofWaitAvailability = proofWaitAvailability;
   return snapshot;

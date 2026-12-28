@@ -12,6 +12,7 @@ const updatePhase = jest.fn();
 const registerBridgeIn = jest.fn();
 const fetchDeposits = jest.fn();
 const resolveNoteId = jest.fn();
+const getMintClaim = jest.fn();
 const getIntentStatus = jest.fn();
 const fetchAttestations = jest.fn();
 const matchAttestation = jest.fn();
@@ -84,6 +85,9 @@ jest.mock('./bridge-in', () => ({
   registerPendingBridgeIn: (...args: unknown[]) => registerBridgeIn(...args),
   resolveBridgeInNoteId: (...args: unknown[]) => resolveNoteId(...args)
 }));
+jest.mock('./bridge-in-claim', () => ({
+  getDepositMintClaim: (...args: unknown[]) => getMintClaim(...args)
+}));
 
 beforeEach(() => {
   rows.splice(0);
@@ -96,6 +100,7 @@ beforeEach(() => {
   registerBridgeIn.mockResolvedValue(undefined);
   fetchDeposits.mockResolvedValue([]);
   resolveNoteId.mockResolvedValue(undefined);
+  getMintClaim.mockResolvedValue(undefined);
   getIntentStatus.mockResolvedValue([]);
 });
 
@@ -416,11 +421,29 @@ describe('reconcileBridgedReceives', () => {
 
     expect(updatePhase).toHaveBeenCalledWith('stale-agg', 'failed', {
       error: 'Bridge delivery timed out.',
-      failure: { step: 'delivery_timed_out' }
+      failure: {
+        step: 'delivery_timed_out',
+        timeout: {
+          bridgeTimeoutPhase: 'delivering',
+          bridgeTimeoutCutoffBasis: 'initiated_at',
+          bridgeTimeoutMintClaim: 'not_checked',
+          bridgeTimeoutSourceHash: 'present',
+          bridgeTimeoutOwned: 'no'
+        }
+      }
     });
     expect(updatePhase).toHaveBeenCalledWith('stale-epoch', 'failed', {
       error: 'Bridge delivery timed out.',
-      failure: { step: 'delivery_timed_out' }
+      failure: {
+        step: 'delivery_timed_out',
+        timeout: {
+          bridgeTimeoutPhase: 'delivering',
+          bridgeTimeoutCutoffBasis: 'initiated_at',
+          bridgeTimeoutMintClaim: 'not_checked',
+          bridgeTimeoutSourceHash: 'absent',
+          bridgeTimeoutOwned: 'no'
+        }
+      }
     });
     expect(registerBridgeIn).not.toHaveBeenCalled();
   });
@@ -510,7 +533,16 @@ describe('reconcileBridgedReceives', () => {
     expect(readOutcome).not.toHaveBeenCalled();
     expect(updatePhase).toHaveBeenCalledWith('agg-stale-submitting', 'failed', {
       error: 'Bridge delivery timed out.',
-      failure: { step: 'delivery_timed_out' }
+      failure: {
+        step: 'delivery_timed_out',
+        timeout: {
+          bridgeTimeoutPhase: 'submitting',
+          bridgeTimeoutCutoffBasis: 'initiated_at',
+          bridgeTimeoutMintClaim: 'not_checked',
+          bridgeTimeoutSourceHash: 'present',
+          bridgeTimeoutOwned: 'no'
+        }
+      }
     });
   });
 
@@ -1125,8 +1157,44 @@ describe('reconcileBridgedReceives with a USDCx row', () => {
 
     expect(updatePhase).toHaveBeenCalledWith('usdcx-stale-ready', 'failed', {
       error: 'Bridge delivery timed out.',
-      failure: { step: 'delivery_timed_out' }
+      failure: {
+        step: 'delivery_timed_out',
+        timeout: {
+          bridgeTimeoutPhase: 'ready',
+          bridgeTimeoutCutoffBasis: 'ready_at',
+          bridgeTimeoutMintClaim: 'none',
+          bridgeTimeoutSourceHash: 'present',
+          bridgeTimeoutOwned: 'no',
+          bridgeTimeoutCctpLeg: 'absent'
+        }
+      }
     });
+  });
+
+  it('times out a ready USDCx row with read_failed when reading its mint claim throws', async () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    getMintClaim.mockRejectedValueOnce(new Error('db read failed'));
+    rows.push(
+      usdcxRow({ phase: 'ready', readyAt: WEEK_AGO_SEC }, { id: 'usdcx-claim-read-failed', initiatedAt: WEEK_AGO_SEC })
+    );
+
+    await reconcileBridgedReceives();
+
+    expect(updatePhase).toHaveBeenCalledWith('usdcx-claim-read-failed', 'failed', {
+      error: 'Bridge delivery timed out.',
+      failure: {
+        step: 'delivery_timed_out',
+        timeout: {
+          bridgeTimeoutPhase: 'ready',
+          bridgeTimeoutCutoffBasis: 'ready_at',
+          bridgeTimeoutMintClaim: 'read_failed',
+          bridgeTimeoutSourceHash: 'present',
+          bridgeTimeoutOwned: 'no',
+          bridgeTimeoutCctpLeg: 'absent'
+        }
+      }
+    });
+    warn.mockRestore();
   });
 
   it('times out a ready USDCx row from before readyAt by its age', async () => {
@@ -1136,7 +1204,17 @@ describe('reconcileBridgedReceives with a USDCx row', () => {
 
     expect(updatePhase).toHaveBeenCalledWith('usdcx-legacy-ready', 'failed', {
       error: 'Bridge delivery timed out.',
-      failure: { step: 'delivery_timed_out' }
+      failure: {
+        step: 'delivery_timed_out',
+        timeout: {
+          bridgeTimeoutPhase: 'ready',
+          bridgeTimeoutCutoffBasis: 'initiated_at',
+          bridgeTimeoutMintClaim: 'not_checked',
+          bridgeTimeoutSourceHash: 'present',
+          bridgeTimeoutOwned: 'no',
+          bridgeTimeoutCctpLeg: 'absent'
+        }
+      }
     });
   });
 
@@ -1183,7 +1261,17 @@ describe('reconcileBridgedReceives with a USDCx row', () => {
 
     expect(updatePhase).toHaveBeenCalledWith('usdcx-old', 'failed', {
       error: 'Bridge delivery timed out.',
-      failure: { step: 'delivery_timed_out' }
+      failure: {
+        step: 'delivery_timed_out',
+        timeout: {
+          bridgeTimeoutPhase: 'delivering',
+          bridgeTimeoutCutoffBasis: 'initiated_at',
+          bridgeTimeoutMintClaim: 'not_checked',
+          bridgeTimeoutSourceHash: 'present',
+          bridgeTimeoutOwned: 'no',
+          bridgeTimeoutCctpLeg: 'absent'
+        }
+      }
     });
   });
 });
@@ -1410,7 +1498,99 @@ describe('reconcileBridgedReceives with a USDCx executor row', () => {
 
     expect(updatePhase).toHaveBeenCalledWith('usdcx-executor-row', 'failed', {
       error: 'Bridge delivery timed out.',
-      failure: { step: 'delivery_timed_out' }
+      failure: {
+        step: 'delivery_timed_out',
+        timeout: {
+          bridgeTimeoutPhase: 'delivering',
+          bridgeTimeoutCutoffBasis: 'initiated_at',
+          bridgeTimeoutMintClaim: 'not_checked',
+          bridgeTimeoutSourceHash: 'present',
+          bridgeTimeoutOwned: 'no',
+          bridgeTimeoutCctpLeg: 'present',
+          bridgeTimeoutCctpForwarded: 'unrecorded',
+          bridgeTimeoutCctpForwardState: 'absent',
+          bridgeTimeoutCctpProof: 'none',
+          bridgeTimeoutCctpExecuteHash: 'absent',
+          bridgeTimeoutCctpReopened: 'none'
+        }
+      }
+    });
+  });
+
+  it.each([
+    ['PENDING', 'pending'],
+    ['COMPLETE', 'complete'],
+    ['FAILED', 'failed'],
+    ['CUSTOM_STATE_0xdeadbeef', 'other'],
+    ['   ', 'absent']
+  ] as const)('classifies executor forwardState %s without forwarding raw text on timeout', async (raw, expected) => {
+    rows.push({
+      ...executorRow({
+        sourceDomain: 6,
+        forwarded: true,
+        forwardState: raw,
+        message: '0x1234',
+        stalledExecuteTxHash: EXECUTE_HASH
+      }),
+      initiatedAt: WEEK_AGO_SEC
+    });
+
+    await reconcileBridgedReceives();
+
+    expect(updatePhase).toHaveBeenCalledWith('usdcx-executor-row', 'failed', {
+      error: 'Bridge delivery timed out.',
+      failure: {
+        step: 'delivery_timed_out',
+        timeout: {
+          bridgeTimeoutPhase: 'delivering',
+          bridgeTimeoutCutoffBasis: 'initiated_at',
+          bridgeTimeoutMintClaim: 'not_checked',
+          bridgeTimeoutSourceHash: 'present',
+          bridgeTimeoutOwned: 'no',
+          bridgeTimeoutCctpLeg: 'present',
+          bridgeTimeoutCctpForwarded: 'yes',
+          bridgeTimeoutCctpForwardState: expected,
+          bridgeTimeoutCctpProof: 'message_only',
+          bridgeTimeoutCctpExecuteHash: 'absent',
+          bridgeTimeoutCctpReopened: 'stalled'
+        }
+      }
+    });
+  });
+
+  it('classifies attestation_only and both reopened flags on executor timeout', async () => {
+    rows.push({
+      ...executorRow({
+        sourceDomain: 6,
+        forwarded: false,
+        attestation: '0xabcd',
+        revertedExecuteTxHash: EXECUTE_HASH,
+        stalledExecuteTxHash: `0x${'8'.repeat(64)}`,
+        revertedAt: WEEK_AGO_SEC
+      }),
+      initiatedAt: WEEK_AGO_SEC
+    });
+
+    await reconcileBridgedReceives();
+
+    expect(updatePhase).toHaveBeenCalledWith('usdcx-executor-row', 'failed', {
+      error: 'Bridge delivery timed out.',
+      failure: {
+        step: 'delivery_timed_out',
+        timeout: {
+          bridgeTimeoutPhase: 'delivering',
+          bridgeTimeoutCutoffBasis: 'reverted_at',
+          bridgeTimeoutMintClaim: 'not_checked',
+          bridgeTimeoutSourceHash: 'present',
+          bridgeTimeoutOwned: 'no',
+          bridgeTimeoutCctpLeg: 'present',
+          bridgeTimeoutCctpForwarded: 'no',
+          bridgeTimeoutCctpForwardState: 'absent',
+          bridgeTimeoutCctpProof: 'attestation_only',
+          bridgeTimeoutCctpExecuteHash: 'absent',
+          bridgeTimeoutCctpReopened: 'both'
+        }
+      }
     });
   });
 
@@ -1434,7 +1614,22 @@ describe('reconcileBridgedReceives with a USDCx executor row', () => {
 
     expect(updatePhase).toHaveBeenCalledWith('usdcx-executor-row', 'failed', {
       error: 'Bridge delivery timed out.',
-      failure: { step: 'delivery_timed_out' }
+      failure: {
+        step: 'delivery_timed_out',
+        timeout: {
+          bridgeTimeoutPhase: 'delivering',
+          bridgeTimeoutCutoffBasis: 'execute_saved_at',
+          bridgeTimeoutMintClaim: 'not_checked',
+          bridgeTimeoutSourceHash: 'present',
+          bridgeTimeoutOwned: 'no',
+          bridgeTimeoutCctpLeg: 'present',
+          bridgeTimeoutCctpForwarded: 'unrecorded',
+          bridgeTimeoutCctpForwardState: 'absent',
+          bridgeTimeoutCctpProof: 'both',
+          bridgeTimeoutCctpExecuteHash: 'present',
+          bridgeTimeoutCctpReopened: 'none'
+        }
+      }
     });
   });
 
@@ -1492,7 +1687,22 @@ describe('reconcileBridgedReceives with a USDCx executor row', () => {
 
     expect(updatePhase).toHaveBeenCalledWith('usdcx-executor-row', 'failed', {
       error: 'Bridge delivery timed out.',
-      failure: { step: 'delivery_timed_out' }
+      failure: {
+        step: 'delivery_timed_out',
+        timeout: {
+          bridgeTimeoutPhase: 'delivering',
+          bridgeTimeoutCutoffBasis: 'reverted_at',
+          bridgeTimeoutMintClaim: 'not_checked',
+          bridgeTimeoutSourceHash: 'present',
+          bridgeTimeoutOwned: 'no',
+          bridgeTimeoutCctpLeg: 'present',
+          bridgeTimeoutCctpForwarded: 'no',
+          bridgeTimeoutCctpForwardState: 'absent',
+          bridgeTimeoutCctpProof: 'none',
+          bridgeTimeoutCctpExecuteHash: 'absent',
+          bridgeTimeoutCctpReopened: 'reverted'
+        }
+      }
     });
   });
 
