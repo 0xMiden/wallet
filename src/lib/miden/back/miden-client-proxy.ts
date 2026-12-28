@@ -101,7 +101,7 @@ import {
 } from 'lib/miden-chain/effective-endpoints';
 import { cacheScope, getNativeAssetIdSync, getVerificationBaseFeeSync } from 'lib/miden-chain/native-asset';
 import type { BalanceVaultSnapshotDto, SerializedInputNoteDetail } from 'lib/shared/types';
-import { ownDiagnosticData, safeOwnDiagnosticData } from 'lib/telemetry/closed-root-diagnostics';
+import { safeOwnDiagnosticData } from 'lib/telemetry/closed-root-diagnostics';
 import {
   annotateKernelProgram,
   isKernelProgramOffscreenMethod,
@@ -610,27 +610,51 @@ function takeInFlight(op_id: string): InFlightOp | undefined {
   return op;
 }
 
+interface ReconstructedErrorFields {
+  opId: unknown;
+  error: unknown;
+  errorReason: unknown;
+}
+
+function inspectOwnErrorName(resp: unknown): { value: unknown; ownValid: boolean } {
+  if (typeof resp !== 'object' || resp === null) return { value: undefined, ownValid: false };
+  try {
+    const descriptor = Object.getOwnPropertyDescriptor(resp, 'errorName');
+    if (descriptor === undefined) {
+      return { value: undefined, ownValid: !('errorName' in resp) };
+    }
+    if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+      return { value: undefined, ownValid: false };
+    }
+    return { value: descriptor.value, ownValid: true };
+  } catch {
+    return { value: undefined, ownValid: false };
+  }
+}
+
 /** Settle an op from a well-formed offscreen response (or `undefined` = doc
  * closed/reaped → treat as an abort, design §3.1). */
 const RECONSTRUCTED_OFFSCREEN_ERRORS: Record<
   OffscreenReconstructedErrorName,
-  (resp: Extract<OffscreenCallResponse, { ok: false }>, op_id: string) => Error | undefined
+  (fields: ReconstructedErrorFields, op_id: string) => Error | undefined
 > = {
-  WasmClientPoisonedError: resp => {
-    const reason = isWasmClientPoisonReason(resp.errorReason) ? resp.errorReason : 'watchdog';
-    const error = new WasmClientPoisonedError(reason, new Error(resp.error));
-    markLockEvictedError(error);
-    return error;
+  WasmClientPoisonedError: ({ error, errorReason }) => {
+    const reason = isWasmClientPoisonReason(errorReason) ? errorReason : 'watchdog';
+    const message = typeof error === 'string' ? error : String(error ?? '');
+    const reconstructed = new WasmClientPoisonedError(reason, new Error(message));
+    markLockEvictedError(reconstructed);
+    return reconstructed;
   },
   StaleProofError: () => new StaleProofError(),
-  ProofFreshnessUnknownError: resp => new ProofFreshnessUnknownError(resp.error),
+  ProofFreshnessUnknownError: ({ error }) =>
+    new ProofFreshnessUnknownError(typeof error === 'string' ? error : String(error ?? '')),
   CalendarRecallReviewRequiredError: () => new CalendarRecallReviewRequiredError(),
   GuardianHistoryFeeUnavailableError: () => new GuardianHistoryFeeUnavailableError(),
   GuardianHistoryFeeLookupError: () => new GuardianHistoryFeeLookupError(),
-  GuardianHistoryDataError: resp => new GuardianHistoryDataError(resp.error),
+  GuardianHistoryDataError: ({ error }) =>
+    new GuardianHistoryDataError(typeof error === 'string' ? error : String(error ?? '')),
   RecoveryContextReplacedError: () => new RecoveryContextReplacedError(),
-  WalletStorageUnavailableError: (resp, op_id) =>
-    resp.op_id === op_id ? new WalletStorageUnavailableError() : undefined
+  WalletStorageUnavailableError: ({ opId }, op_id) => (opId === op_id ? new WalletStorageUnavailableError() : undefined)
 };
 
 function finishOp(op_id: string, resp: OffscreenCallResponse | undefined): void {
@@ -642,10 +666,19 @@ function finishOp(op_id: string, resp: OffscreenCallResponse | undefined): void 
   }
   if (resp.ok) op.resolveResult(resp.resultB64);
   else {
+    const respOpId = safeOwnDiagnosticData(resp, 'op_id');
+    const respError = safeOwnDiagnosticData(resp, 'error');
+    const respErrorReason = safeOwnDiagnosticData(resp, 'errorReason');
+    const respErrorCode = safeOwnDiagnosticData(resp, 'errorCode');
+    const respErrorLanded = safeOwnDiagnosticData(resp, 'errorLanded');
+    const respErrorBeforeSubmit = safeOwnDiagnosticData(resp, 'errorBeforeSubmit');
+    const errorName = inspectOwnErrorName(resp);
     const reject = (error: Error) => {
       try {
-        if (resp.op_id === op_id) {
-          const execution = validateTransactionExecutionDiagnostics(resp.errorTransactionExecution);
+        if (respOpId === op_id) {
+          const execution = validateTransactionExecutionDiagnostics(
+            safeOwnDiagnosticData(resp, 'errorTransactionExecution')
+          );
           if (
             (op.method === 'newTransaction' && execution?.executionRoute === 'ordinary_new_transaction') ||
             (op.method === 'guardianPipeline' && execution?.executionRoute === 'guardian_signed_request')
@@ -683,14 +716,14 @@ function finishOp(op_id: string, resp: OffscreenCallResponse | undefined): void 
           }
           if (
             isKernelProgramOffscreenMethod(op.method) &&
-            (Object.prototype.hasOwnProperty.call(resp, 'errorName') || !('errorName' in resp)) &&
-            ownDiagnosticData(resp, 'errorName') === undefined &&
+            errorName.ownValid &&
+            errorName.value === undefined &&
             error.name === 'Error'
           ) {
             const kernelProgram = validateKernelProgramDiagnostics(safeOwnDiagnosticData(resp, 'errorKernelProgram'));
             if (kernelProgram) annotateKernelProgram(error, kernelProgram);
           }
-          if (op.method === 'guardianPipeline' && error.name === 'Error') {
+          if (op.method === 'guardianPipeline' && errorName.ownValid && error.name === 'Error') {
             const offscreenGuardian = validateOffscreenGuardianDiagnostics(
               safeOwnDiagnosticData(resp, 'errorOffscreenGuardian')
             );
@@ -723,18 +756,20 @@ function finishOp(op_id: string, resp: OffscreenCallResponse | undefined): void 
     // not off a code. Arriving as a bare `Error` it read as an ordinary failure,
     // which for a send lets Retry mint a second payment while the abandoned
     // offscreen op is still able to submit. Same argument as `finishOpError`'s.
-    const errorName = safeOwnDiagnosticData(resp, 'errorName');
-    if (isOffscreenReconstructedErrorName(errorName)) {
-      const reconstructed = RECONSTRUCTED_OFFSCREEN_ERRORS[errorName](resp, op_id);
+    if (isOffscreenReconstructedErrorName(errorName.value)) {
+      const reconstructed = RECONSTRUCTED_OFFSCREEN_ERRORS[errorName.value](
+        { opId: respOpId, error: respError, errorReason: respErrorReason },
+        op_id
+      );
       if (reconstructed !== undefined) {
         reject(reconstructed);
         return;
       }
     }
-    const err = new Error(`Offscreen call '${op.method}' failed: ${resp.error}`);
-    if (resp.errorCode !== undefined) (err as { errorCode?: string }).errorCode = resp.errorCode;
-    if (resp.errorLanded !== undefined) Object.assign(err, { landed: resp.errorLanded });
-    if (resp.errorBeforeSubmit === true) markErrorBeforeSubmit(err);
+    const err = new Error(`Offscreen call '${op.method}' failed: ${String(respError ?? '')}`);
+    if (typeof respErrorCode === 'string') (err as { errorCode?: string }).errorCode = respErrorCode;
+    if (respErrorLanded !== undefined) Object.assign(err, { landed: respErrorLanded });
+    if (respErrorBeforeSubmit === true) markErrorBeforeSubmit(err);
     reject(err);
   }
 }

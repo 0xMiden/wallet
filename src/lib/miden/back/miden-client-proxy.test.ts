@@ -8241,7 +8241,12 @@ describe('MidenClientProxy - a deadline re-armed or blocked while its close wait
     // A mutating or getter errorName must be ignored without throwing after takeInFlight.
     let errorNameGetterCalls = 0;
     fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string }) => {
-      const response = { ok: false, op_id: env.op_id, error: 'mutating errorName' };
+      const response = {
+        ok: false,
+        op_id: env.op_id,
+        error: 'mutating errorName',
+        errorOffscreenGuardian: validPayload
+      };
       Object.defineProperty(response, 'errorName', {
         enumerable: true,
         get: () => {
@@ -8264,8 +8269,146 @@ describe('MidenClientProxy - a deadline re-armed or blocked while its close wait
     fireReady();
     const errorNameGetterResult = await errorNameGetterP;
     expect(errorNameGetterResult).toBeInstanceOf(Error);
-    expect(errorNameGetterResult).toMatchObject({ message: expect.stringContaining('mutating errorName') });
+    expect(errorNameGetterResult).toMatchObject({
+      name: 'Error',
+      message: expect.stringContaining('mutating errorName')
+    });
+    expect(snapshotOffscreenGuardian(errorNameGetterResult)).toBeUndefined();
     expect(errorNameGetterCalls).toBe(0);
+
+    // Inherited errorName must also suppress errorOffscreenGuardian.
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string }) =>
+      Object.assign(Object.create({ errorName: 'StaleProofError' }), {
+        ok: false,
+        op_id: env.op_id,
+        error: 'inherited errorName',
+        errorOffscreenGuardian: validPayload
+      })
+    );
+    const inheritedNameP = midenClientProxy.call('guardianPipeline', [], { deadlineMs: 1000 }).catch((e: unknown) => e);
+    await flush();
+    fireReady();
+    const inheritedNameErr = await inheritedNameP;
+    expect(inheritedNameErr).toMatchObject({ name: 'Error' });
+    expect(snapshotOffscreenGuardian(inheritedNameErr)).toBeUndefined();
+
+    // A Proxy whose getOwnPropertyDescriptor throws for errorName must still settle cleanly.
+    const { snapshotKernelProgram } = await import('lib/telemetry/kernel-program-diagnostics');
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string }) => {
+      const target = {
+        ok: false,
+        op_id: env.op_id,
+        error: 'proxy throw errorName',
+        errorOffscreenGuardian: validPayload,
+        errorKernelProgram: { kernelProgramSubcause: 'divide_by_zero', kernelProgramEvent: 'signer_request' }
+      };
+      return new Proxy(target, {
+        getOwnPropertyDescriptor(obj, prop) {
+          if (prop === 'errorName') throw new Error('trap');
+          return Object.getOwnPropertyDescriptor(obj, prop);
+        }
+      });
+    });
+    let proxyTimer: ReturnType<typeof setTimeout> | undefined;
+    const proxyThrowP = Promise.race([
+      midenClientProxy.call('guardianPipeline', [], { deadlineMs: 1000 }).catch((e: unknown) => e),
+      new Promise(resolve => {
+        proxyTimer = setTimeout(() => resolve('HUNG'), 250);
+      })
+    ]).finally(() => {
+      if (proxyTimer !== undefined) clearTimeout(proxyTimer);
+    });
+    await flush();
+    fireReady();
+    const proxyThrowErr = await proxyThrowP;
+    expect(proxyThrowErr).toMatchObject({ name: 'Error', message: expect.stringContaining('proxy throw errorName') });
+    expect(snapshotOffscreenGuardian(proxyThrowErr)).toBeUndefined();
+    expect(snapshotKernelProgram(proxyThrowErr)).toBeUndefined();
+
+    // A Proxy mutating errorName descriptor between reads must only be inspected once for errorName.
+    let descriptorReads = 0;
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string }) => {
+      const target = {
+        ok: false,
+        op_id: env.op_id,
+        error: 'proxy mutate errorName',
+        errorKernelProgram: { kernelProgramSubcause: 'divide_by_zero', kernelProgramEvent: 'signer_request' }
+      };
+      return new Proxy(target, {
+        getOwnPropertyDescriptor(obj, prop) {
+          if (prop === 'errorName') {
+            descriptorReads += 1;
+            return descriptorReads === 1
+              ? { configurable: true, enumerable: true, writable: false, value: 'TypeError' }
+              : undefined;
+          }
+          return Object.getOwnPropertyDescriptor(obj, prop);
+        }
+      });
+    });
+    const proxyMutateP = midenClientProxy.call('guardianPipeline', [], { deadlineMs: 1000 }).catch((e: unknown) => e);
+    await flush();
+    fireReady();
+    const proxyMutateErr = await proxyMutateP;
+    expect(proxyMutateErr).toMatchObject({ name: 'Error' });
+    expect(descriptorReads).toBe(1);
+    expect(snapshotKernelProgram(proxyMutateErr)).toBeUndefined();
+
+    // Throwing getters on sibling resp fields must never hang finishOp or accept inherited values.
+    const { WasmClientPoisonedError } = await import('lib/miden/sdk/wasm-client-poison');
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string }) => {
+      const response = { ok: false, op_id: env.op_id, error: 'poison', errorName: 'WasmClientPoisonedError' };
+      Object.defineProperty(response, 'errorReason', {
+        enumerable: true,
+        get: () => {
+          throw new Error('errorReason getter');
+        }
+      });
+      return response;
+    });
+    let siblingTimer: ReturnType<typeof setTimeout> | undefined;
+    const poisonedGetterP = Promise.race([
+      midenClientProxy.call('guardianPipeline', [], { deadlineMs: 1000 }).catch((e: unknown) => e),
+      new Promise(resolve => {
+        siblingTimer = setTimeout(() => resolve('HUNG'), 250);
+      })
+    ]).finally(() => {
+      if (siblingTimer !== undefined) clearTimeout(siblingTimer);
+    });
+    await flush();
+    fireReady();
+    expect(await poisonedGetterP).toBeInstanceOf(WasmClientPoisonedError);
+
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string }) => {
+      const response = { ok: false, op_id: env.op_id };
+      for (const field of ['error', 'errorCode', 'errorLanded', 'errorBeforeSubmit', 'errorTransactionExecution']) {
+        Object.defineProperty(response, field, {
+          enumerable: true,
+          get: () => {
+            throw new Error(`${field} getter`);
+          }
+        });
+      }
+      Object.defineProperty(response, 'errorOffscreenGuardian', {
+        enumerable: true,
+        value: validPayload
+      });
+      return response;
+    });
+    let plainTimer: ReturnType<typeof setTimeout> | undefined;
+    const plainGetterP = Promise.race([
+      midenClientProxy.call('guardianPipeline', [], { deadlineMs: 1000 }).catch((e: unknown) => e),
+      new Promise(resolve => {
+        plainTimer = setTimeout(() => resolve('HUNG'), 250);
+      })
+    ]).finally(() => {
+      if (plainTimer !== undefined) clearTimeout(plainTimer);
+    });
+    await flush();
+    fireReady();
+    const plainGetterErr = await plainGetterP;
+    expect(plainGetterErr).toMatchObject({ name: 'Error' });
+    expect(snapshotOffscreenGuardian(plainGetterErr)).toEqual(validPayload);
   });
 
   it('routes storage-recovery note paging, public account import, and verified store restore over offscreen IPC', async () => {
