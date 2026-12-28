@@ -188,16 +188,14 @@ export function useRelayFees({
   }
   const relayExecutor = bridgeConfig.config?.relay?.executor?.toLowerCase() ?? '';
   const usdcxRouteScope =
-    usdcxSource === undefined
+    usdcxSource == null
       ? ''
       : usdcxSource.route === 'xreserve'
         ? `xreserve:${usdcxSource.xReserve.toLowerCase()}`
         : `cctp-executor:${usdcxSource.tokenMessengerWithFees.toLowerCase()}:${usdcxSource.target.domain}:${usdcxSource.target.xReserve.toLowerCase()}`;
   const usdcxExtraScope = `${relayExecutor}:${midenAccount.publicKey}:${usdcxRouteScope}`;
   const agglayerExtraScope =
-    agglayerRecovery === undefined
-      ? ''
-      : `${agglayerRecovery.contractAddress.toLowerCase()}:${agglayerRecovery.rollupId}`;
+    agglayerRecovery == null ? '' : `${agglayerRecovery.contractAddress.toLowerCase()}:${agglayerRecovery.rollupId}`;
   const usdcxScopeKey =
     relaySource?.address !== undefined && sourceTokenAddress !== undefined && relayExecutor !== ''
       ? `${estimateResetKey}:${relaySource.address.toLowerCase()}:${sourceChainId}:${sourceTokenAddress.toLowerCase()}:${feeTokenDecimals}:${usdcxExtraScope}`
