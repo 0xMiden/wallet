@@ -4,6 +4,7 @@ import type { Address, Hex } from 'viem';
 import type { AuthPurpose } from 'lib/auth/auth-purpose';
 import type { HyperliquidNetwork, HyperliquidWireSignature } from 'lib/miden/perps-key/hyperliquid-digest';
 import { getStorageProvider, type StorageProvider } from 'lib/platform/storage-adapter';
+import type { PlatformAuthCredential } from 'lib/platform-auth/types';
 
 import {
   buildApproveBuilderFeeAction,
@@ -141,7 +142,8 @@ export interface PerpsExchangeClient {
     destination: Address,
     amount: string,
     credential?: string,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    platformCredential?: PlatformAuthCredential
   ) => Promise<unknown>;
   spotSend: (
     network: HyperliquidNetwork,
@@ -152,7 +154,8 @@ export interface PerpsExchangeClient {
     token: string,
     amount: string,
     credential?: string,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    platformCredential?: PlatformAuthCredential
   ) => Promise<unknown>;
   approveBuilderFee: (
     network: HyperliquidNetwork,
@@ -336,11 +339,12 @@ export function buildPerpsExchangeClient(opts: {
     burnerIndex: number,
     burnerAddress: Address,
     draft: Parameters<PerpsSignerPort['perpsSignUserAction']>[2],
-    signOpts?: { credential?: string; authPurpose?: AuthPurpose },
+    signOpts?: { credential?: string; platformCredential?: PlatformAuthCredential; authPurpose?: AuthPurpose },
     outerSignal?: AbortSignal
   ): Promise<RawExchangeEnvelope> {
     throwIfExchangeAborted(outerSignal);
-    const timeoutMs = signOpts?.authPurpose && signOpts.credential === undefined ? 90_000 : 15_000;
+    const hasImmediateCred = signOpts?.credential !== undefined || signOpts?.platformCredential !== undefined;
+    const timeoutMs = signOpts?.authPurpose && !hasImmediateCred ? 90_000 : 15_000;
     let dispatched = false;
     try {
       return await withPerpsMutex(
@@ -563,7 +567,17 @@ export function buildPerpsExchangeClient(opts: {
       return runLockedUserAction(accountPublicKey, burnerIndex, burnerAddress, draft, undefined, signal);
     },
 
-    withdraw3(network, accountPublicKey, burnerIndex, burnerAddress, destination, amount, credential, signal) {
+    withdraw3(
+      network,
+      accountPublicKey,
+      burnerIndex,
+      burnerAddress,
+      destination,
+      amount,
+      credential,
+      signal,
+      platformCredential
+    ) {
       const draft = buildWithdraw3Action(network, destination, amount, getNow());
       return runLockedUserAction(
         accountPublicKey,
@@ -572,13 +586,25 @@ export function buildPerpsExchangeClient(opts: {
         draft,
         {
           credential,
+          ...(platformCredential !== undefined ? { platformCredential } : {}),
           authPurpose: 'perps-withdraw'
         },
         signal
       );
     },
 
-    spotSend(network, accountPublicKey, burnerIndex, burnerAddress, destination, token, amount, credential, signal) {
+    spotSend(
+      network,
+      accountPublicKey,
+      burnerIndex,
+      burnerAddress,
+      destination,
+      token,
+      amount,
+      credential,
+      signal,
+      platformCredential
+    ) {
       const draft = buildSpotSendAction(network, destination, token, amount, getNow());
       return runLockedUserAction(
         accountPublicKey,
@@ -587,6 +613,7 @@ export function buildPerpsExchangeClient(opts: {
         draft,
         {
           credential,
+          ...(platformCredential !== undefined ? { platformCredential } : {}),
           authPurpose: 'perps-spot-send'
         },
         signal

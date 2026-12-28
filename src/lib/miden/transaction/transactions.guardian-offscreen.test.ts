@@ -92,6 +92,8 @@ import { WasmClientPoisonedError } from '../sdk/wasm-client-poison';
 // `advice_map.write_into(target)`, so the extended advice map holding the hot/cold/
 // guardian co-signatures survives serialize; verified end-to-end at the WASM level in
 // the flag-flip guardian E2E, structurally here).
+jest.mock('../back/storage-recovery', () => ({ retainWalletTransfer: jest.fn(async () => {}) }));
+
 jest.mock('../sdk/test-guardian-authorization', () => ({
   authorizeTestGuardianRequest: jest.fn(async () => undefined),
   assertTestGuardianRequestAuthorization: jest.fn(async () => undefined)
@@ -289,7 +291,8 @@ jest.mock('./proposal-effect-guard', () => ({
 }));
 jest.mock('lib/telemetry/transaction-failure', () => ({
   reportTransactionFailure: jest.fn(),
-  captureSubmitContext: jest.fn(() => undefined)
+  captureSubmitContext: jest.fn(() => undefined),
+  submitRejectedNodeError: jest.requireActual('lib/telemetry/transaction-failure').submitRejectedNodeError
 }));
 
 const mockIsGuardianAccount = jest.fn();
@@ -736,7 +739,9 @@ describe('Guardian name registration routing', () => {
     await generateTransaction(row, signCallback, false, nameProvider);
 
     expect(mockRegisterNameGuard).toHaveBeenCalledWith(row);
-    expect(service.createRebasedCustomProposal).toHaveBeenCalledWith(initialBytes, 'register_name', undefined);
+    expect(service.createRebasedCustomProposal).toHaveBeenCalledWith(initialBytes, 'register_name', undefined, {
+      shortfallTarget: { faucetId: 'faucet', amount: 20_000_000n }
+    });
     expect(service.signAndCreateTransactionRequest).toHaveBeenCalledWith('prop', new Uint8Array(REBASED_BYTES));
     expect(mockCompleteRegisterName).toHaveBeenCalledTimes(1);
     return { row, inline, result };
@@ -2993,7 +2998,9 @@ describe('guardian leaf records the submit crossing', () => {
 
     await generateTransaction(buildTx('near-intents-send', row) as never, signCallback, false, provider as never);
 
-    expect(service.createSendProposal).toHaveBeenCalledWith('deposit-address', 'f', 1n, NoteType.Public);
+    expect(service.createSendProposal).toHaveBeenCalledWith('deposit-address', 'f', 1n, NoteType.Public, {
+      selfExecuted: true
+    });
     expect(service.createCustomProposal).not.toHaveBeenCalled();
     expect(mockComplete.bridged).toHaveBeenCalledTimes(1);
     expect(mockComplete.send).not.toHaveBeenCalled();
@@ -3145,7 +3152,8 @@ describe('guardian custom proposals preserve the prepared request through signin
       expect(service.createRebasedCustomProposal).toHaveBeenCalledWith(
         row.requestBytes,
         proposalType,
-        approvalExpirationDelta
+        approvalExpirationDelta,
+        { shortfallTarget: { faucetId: row.faucetId, amount: BigInt(row.amount as string) } }
       );
       expect(service.createCustomProposal).not.toHaveBeenCalled();
       expect(service.signAndCreateTransactionRequest).toHaveBeenCalledWith('prop', new Uint8Array(REBASED_BYTES));

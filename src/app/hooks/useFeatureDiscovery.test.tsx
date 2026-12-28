@@ -22,12 +22,12 @@ jest.mock('lib/telemetry/run', () => ({
   touchRun: () => 'run-discovery-test'
 }));
 
-function Probe({ unavailable }: { unavailable?: 'markets' | 'me' | readonly ('markets' | 'me')[] }) {
+function Probe({ unavailable }: { unavailable?: 'activity' | 'me' | readonly ('activity' | 'me')[] }) {
   const discovery = useFeatureDiscovery<HTMLDivElement>('bottom_nav', true, unavailable);
   return (
     <div ref={discovery.ref} data-testid="probe">
-      <button type="button" onClick={() => discovery.select('markets')}>
-        markets
+      <button type="button" onClick={() => discovery.select('activity')}>
+        activity
       </button>
       <button type="button" onClick={() => discovery.select('me')}>
         me
@@ -68,14 +68,14 @@ describe('useFeatureDiscovery', () => {
       };
     }) as unknown as typeof IntersectionObserver;
 
-    const { getByText, rerender } = render(<Probe unavailable={['markets', 'me']} />);
+    const { getByText, rerender } = render(<Probe unavailable={['activity', 'me']} />);
     expect(observeCount).toBe(1);
 
     // Passing a fresh array instance with identical values keeps the observer intact.
-    rerender(<Probe unavailable={['me', 'markets']} />);
+    rerender(<Probe unavailable={['me', 'activity']} />);
     expect(disconnect).not.toHaveBeenCalled();
 
-    fireEvent.click(getByText('markets'));
+    fireEvent.click(getByText('activity'));
     fireEvent.click(getByText('me'));
     fireEvent.click(getByText('explore'));
 
@@ -111,13 +111,13 @@ describe('useFeatureDiscovery', () => {
       return { observe: jest.fn(), disconnect: jest.fn() };
     }) as unknown as typeof IntersectionObserver;
 
-    const { getByText, rerender } = render(<Probe unavailable="markets" />);
-    fireEvent.click(getByText('markets'));
+    const { getByText, rerender } = render(<Probe unavailable="activity" />);
+    fireEvent.click(getByText('activity'));
     fireEvent.click(getByText('me'));
     expect(jest.mocked(request)).toHaveBeenCalledTimes(1);
 
     rerender(<Probe unavailable={undefined} />);
-    fireEvent.click(getByText('markets'));
+    fireEvent.click(getByText('activity'));
     expect(jest.mocked(request)).toHaveBeenCalledTimes(2);
   });
 });

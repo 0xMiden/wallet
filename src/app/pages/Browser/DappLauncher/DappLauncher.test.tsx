@@ -56,7 +56,10 @@ jest.mock('react-i18next', () => ({
 }));
 jest.mock('lib/mobile/haptics', () => ({ hapticLight: jest.fn(), hapticSelection: jest.fn() }));
 let mockSwapEnabled = true;
-jest.mock('lib/feature-flags', () => ({ isSwapEnabled: () => mockSwapEnabled }));
+jest.mock('lib/feature-flags', () => ({
+  ...jest.requireActual<typeof import('lib/feature-flags')>('lib/feature-flags'),
+  isSwapEnabled: () => mockSwapEnabled
+}));
 
 const mockNavigate = jest.fn();
 jest.mock('lib/woozie', () => ({
@@ -87,6 +90,13 @@ jest.mock('lib/explore-config/runtime', () => ({
 }));
 jest.mock('lib/miden/front', () => ({ useNetwork: () => ({ id: 'testnet' }) }));
 jest.mock('lib/miden-chain/effective-endpoints', () => ({ getEffectiveNetworkName: () => 'testnet' }));
+jest.mock('lib/remote-config/use-feature-availability', () => ({
+  ...jest.requireActual<typeof import('lib/remote-config/use-feature-availability')>(
+    'lib/remote-config/use-feature-availability'
+  ),
+  useBridgeConfigSnapshot: () => ({ status: 'ready', network: 'testnet', config: null }),
+  useBurnerShieldEnabled: () => false
+}));
 
 let mockBackHandler: (() => boolean | void) | null = null;
 jest.mock('lib/mobile/back-handler', () => ({

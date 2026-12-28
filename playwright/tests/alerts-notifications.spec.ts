@@ -208,7 +208,7 @@ test('actionable alerts full E2E: zero-egress default, chart target line, E2EE r
 
   // 2. Create Perps BTC price alert on mobile sidepanel & verify Recharts ReferenceLine on chart
   const sidepanel = await openExtensionPage(extensionContext, extensionId, '/', 'sidepanel');
-  const marketsTab = sidepanel.locator('[data-tabbar-footer="true"]').getByRole('button', { name: 'Markets' });
+  const marketsTab = sidepanel.getByTestId('topbar-markets-button');
   await marketsTab.click({ timeout: 20_000 });
   await expect(sidepanel.getByTestId('markets-lens-perps')).toBeVisible({ timeout: 20_000 });
   await sidepanel.goto(`chrome-extension://${extensionId}/sidepanel.html#/perps/market/BTC`, {

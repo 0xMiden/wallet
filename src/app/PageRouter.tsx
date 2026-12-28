@@ -22,7 +22,7 @@ import Welcome from 'app/pages/Welcome';
 import { MainnetCountdownBanner } from 'components/MainnetCountdownBanner';
 import { ARCADE_COINS_PATH } from 'lib/arcade';
 import { ONBOARDING_HANDOFF_ROUTES, OUTSIDE_WALLET_SHELL_ROUTES } from 'lib/extension/side-panel-handoff';
-import { isSwapEnabled } from 'lib/feature-flags';
+import { isRewardsUiEnabled, isSwapEnabled } from 'lib/feature-flags';
 import { backgroundLockPending } from 'lib/lock-up/background-lock';
 import type { MarketLensId } from 'lib/markets/types';
 import { useMarketsWatchlistStore } from 'lib/markets/watchlist-store';
@@ -33,7 +33,7 @@ import { getEffectiveNetworkName, getEffectiveRpcUrl } from 'lib/miden-chain/eff
 import { type PerpsAvailabilityState, usePerpsAvailability } from 'lib/perps/use-perps-availability';
 import { usePerpsExposureBootstrap } from 'lib/perps/use-perps-exposure-bootstrap';
 import { usePerpsTransferReconciler } from 'lib/perps/use-perps-transfer-reconciler';
-import { isExtension } from 'lib/platform';
+import { isExtension, isMobile } from 'lib/platform';
 import { type PredictionsAvailability, usePredictionsAvailability } from 'lib/predictions/use-predictions-availability';
 import { usePredictionsExposureBootstrap } from 'lib/predictions/use-predictions-exposure-bootstrap';
 import { usePredictionsTransferReconciler } from 'lib/predictions/use-predictions-transfer-reconciler';
@@ -286,9 +286,9 @@ const ROUTE_MAP = Woozie.Router.createMap<RouteContext>([
       ctx.command ? (
         <AllHistory programId={programId} />
       ) : (
-        <FullScreenPage entrance="slide">
+        <TabLayout>
           <AllHistory programId={programId} />
-        </FullScreenPage>
+        </TabLayout>
       )
     )
   ],
@@ -345,8 +345,22 @@ const ROUTE_MAP = Woozie.Router.createMap<RouteContext>([
       </FullScreenPage>
     ))
   ],
-  ['/rewards/:tab', onlyReady(({ tab }, ctx) => commandOrSlide(ctx, <Rewards tab={tab ?? undefined} />, 'rewards'))],
-  ['/rewards', onlyReady((_params, ctx) => commandOrSlide(ctx, <Rewards />, 'rewards'))],
+  [
+    '/rewards/:tab',
+    onlyReady(({ tab }, ctx) =>
+      isRewardsUiEnabled() ? (
+        commandOrSlide(ctx, <Rewards tab={tab ?? undefined} />, 'rewards')
+      ) : (
+        <Woozie.Redirect to={tab === 'badges' ? '/me/badges' : '/me'} />
+      )
+    )
+  ],
+  [
+    '/rewards',
+    onlyReady((_params, ctx) =>
+      isRewardsUiEnabled() ? commandOrSlide(ctx, <Rewards />, 'rewards') : <Woozie.Redirect to="/me" />
+    )
+  ],
   [
     '/me',
     onlyReady(() => (
@@ -485,7 +499,7 @@ const ROUTE_MAP = Woozie.Router.createMap<RouteContext>([
       ctx.command ? (
         <ReviewTransaction />
       ) : (
-        <FullScreenPage>
+        <FullScreenPage entrance="dissolve">
           <ReviewTransaction />
         </FullScreenPage>
       )
@@ -663,9 +677,9 @@ const ROUTE_MAP = Woozie.Router.createMap<RouteContext>([
       ctx.command ? (
         <MarketsRoot initialLens={MARKETS_DEFAULT_LENS['/markets/spot']} routePath="/markets/spot" />
       ) : (
-        <TabLayout>
+        <FullScreenPage entrance="slide">
           <MarketsRoot initialLens={MARKETS_DEFAULT_LENS['/markets/spot']} routePath="/markets/spot" />
-        </TabLayout>
+        </FullScreenPage>
       )
     )
   ],
@@ -677,9 +691,9 @@ const ROUTE_MAP = Woozie.Router.createMap<RouteContext>([
       return ctx.command ? (
         <MarketsRoot initialLens={MARKETS_DEFAULT_LENS['/markets/perps']} routePath="/markets/perps" />
       ) : (
-        <TabLayout>
+        <FullScreenPage entrance="slide">
           <MarketsRoot initialLens={MARKETS_DEFAULT_LENS['/markets/perps']} routePath="/markets/perps" />
-        </TabLayout>
+        </FullScreenPage>
       );
     })
   ],
@@ -691,9 +705,9 @@ const ROUTE_MAP = Woozie.Router.createMap<RouteContext>([
       return ctx.command ? (
         <MarketsRoot initialLens={MARKETS_DEFAULT_LENS['/markets/predictions']} routePath="/markets/predictions" />
       ) : (
-        <TabLayout>
+        <FullScreenPage entrance="slide">
           <MarketsRoot initialLens={MARKETS_DEFAULT_LENS['/markets/predictions']} routePath="/markets/predictions" />
-        </TabLayout>
+        </FullScreenPage>
       );
     })
   ],
@@ -704,9 +718,9 @@ const ROUTE_MAP = Woozie.Router.createMap<RouteContext>([
       ctx.command ? (
         <MarketsRoot routePath="/markets" />
       ) : (
-        <TabLayout>
+        <FullScreenPage entrance="slide">
           <MarketsRoot routePath="/markets" />
-        </TabLayout>
+        </FullScreenPage>
       )
     )
   ],
@@ -827,9 +841,9 @@ const ROUTE_MAP = Woozie.Router.createMap<RouteContext>([
       return ctx.command ? (
         <MarketsRoot initialLens={MARKETS_DEFAULT_LENS['/perps']} routePath="/perps" />
       ) : (
-        <TabLayout>
+        <FullScreenPage entrance="slide">
           <MarketsRoot initialLens={MARKETS_DEFAULT_LENS['/perps']} routePath="/perps" />
-        </TabLayout>
+        </FullScreenPage>
       );
     })
   ],
@@ -879,9 +893,9 @@ const ROUTE_MAP = Woozie.Router.createMap<RouteContext>([
       ctx.command ? (
         <MarketsRoot initialLens={MARKETS_DEFAULT_LENS['/predictions']} routePath="/predictions" />
       ) : (
-        <TabLayout>
+        <FullScreenPage entrance="slide">
           <MarketsRoot initialLens={MARKETS_DEFAULT_LENS['/predictions']} routePath="/predictions" />
-        </TabLayout>
+        </FullScreenPage>
       )
     )
   ],
@@ -1006,10 +1020,13 @@ const PageRouter: FC = () => {
   // Locking must remove all wallet pages without waiting for an animation, so
   // the layer stack is skipped until the wallet is ready, unlocked and hydrated.
   const tabPage = React.isValidElement(page) && page.type === TabLayout;
-  const slide =
-    React.isValidElement<FullScreenPageProps>(page) &&
-    page.type === FullScreenPage &&
-    (page.props.entrance ?? defaultPageEntrance()) === 'slide';
+  const entrance =
+    React.isValidElement<FullScreenPageProps>(page) && page.type === FullScreenPage
+      ? (page.props.entrance ?? defaultPageEntrance())
+      : undefined;
+  // A dissolving page is a stacked page on mobile; elsewhere it is a plain fade.
+  const dissolve = entrance === 'dissolve' && isMobile();
+  const slide = entrance === 'slide' || dissolve;
   const walletOpen = ctx.ready && !ctx.locked && ctx.hydrated;
   const routeLensOverride = useMarketsWatchlistStore(s => s.routeLensOverride);
   const perpsRuntimeActive =
@@ -1041,7 +1058,7 @@ const PageRouter: FC = () => {
         {page}
       </CommandShell>
     ) : (
-      <MobilePageLayers pageKey={tabPage ? 'tabs' : slidePageKey} slide={slide} location={location}>
+      <MobilePageLayers pageKey={tabPage ? 'tabs' : slidePageKey} slide={slide} dissolve={dissolve} location={location}>
         {page}
       </MobilePageLayers>
     );

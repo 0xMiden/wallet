@@ -25,7 +25,7 @@ on:
         description: Explicit store operation
         required: true
         type: choice
-        options: [status, prepare, begin-edit, upload, submit, release, sync-screenshots]
+        options: [status, prepare, cancel-review, begin-edit, upload, submit, release, sync-screenshots]
       network:
         description: Artifact network (Chrome supports testnet/devnet only)
         required: true

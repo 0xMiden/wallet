@@ -101,7 +101,7 @@ export const ReviewLayout: React.FC<ReviewLayoutProps> = ({
         </div>
 
         <div className="shrink-0 pt-6 flex flex-col gap-y-2">
-          {error && <p className="text-center text-sm text-red-500">{error}</p>}
+          {error && <p className="text-center text-sm text-negative-ink">{error}</p>}
           {beforeActions}
           {!command && <div className="tx-stage-cta">{primaryControl ?? primaryButton}</div>}
           {commandFooter}

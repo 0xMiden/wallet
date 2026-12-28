@@ -51,8 +51,8 @@ const GeneralSettings: FC = () => {
   }, []);
 
   const hideDustEnabled = useHideDustTokens();
-  const handleHideDustChange = useCallback((evt: React.ChangeEvent<HTMLInputElement>) => {
-    setHideDustTokensSetting(evt.target.checked);
+  const handleHideDustChange = useCallback((checked: boolean) => {
+    setHideDustTokensSetting(checked);
   }, []);
   const autoLockItems = useMemo<SegmentedControlItem<BackgroundLockDelay>[]>(
     () => BACKGROUND_LOCK_DELAYS.map(minutes => ({ id: minutes, label: t('autoLockMinutes', { minutes }) })),
@@ -60,35 +60,35 @@ const GeneralSettings: FC = () => {
   );
   const autoLockDelay = backgroundLockDelay.useValue();
 
-  const delegateEnabled = isDelegateProofEnabled();
+  // Held in state so the controlled switch re-renders on a tap: the read itself is a plain getter.
+  const [delegateEnabled, setDelegateEnabled] = useState(() => isDelegateProofEnabled());
   const delegateChangingRef = useRef(false);
-  const handleDelegateChange = useCallback((evt: React.ChangeEvent<HTMLInputElement>) => {
+  const handleDelegateChange = useCallback((checked: boolean) => {
     if (delegateChangingRef.current) return;
     delegateChangingRef.current = true;
-    setDelegateProofSetting(evt.target.checked);
+    setDelegateProofSetting(checked);
+    setDelegateEnabled(checked);
     delegateChangingRef.current = false;
   }, []);
 
-  const consumeEnabled = isAutoConsumeEnabled();
+  const [consumeEnabled, setConsumeEnabled] = useState(() => isAutoConsumeEnabled());
   const consumeChangingRef = useRef(false);
-  const handleAutoConsumeChange = useCallback((evt: React.ChangeEvent<HTMLInputElement>) => {
+  const handleAutoConsumeChange = useCallback((checked: boolean) => {
     if (consumeChangingRef.current) return;
     consumeChangingRef.current = true;
-    setAutoConsumeSetting(evt.target.checked);
+    setAutoConsumeSetting(checked);
+    setConsumeEnabled(checked);
     consumeChangingRef.current = false;
   }, []);
 
   const [hapticEnabled, setHapticEnabled] = useState(() => isHapticFeedbackEnabled());
-  const handleHapticChange = useCallback((evt: React.ChangeEvent<HTMLInputElement>) => {
-    const newEnabled = evt.target.checked;
+  const handleHapticChange = useCallback((newEnabled: boolean) => {
     setHapticFeedbackSetting(newEnabled);
     setHapticEnabled(newEnabled);
   }, []);
 
   const [telemetryEnabled, setTelemetryEnabled] = useState(() => isTelemetryEnabled());
-  const handleTelemetryChange = useCallback(async (evt: React.ChangeEvent<HTMLInputElement>) => {
-    const nextEnabled = evt.target.checked;
-
+  const handleTelemetryChange = useCallback(async (nextEnabled: boolean) => {
     // Stop usage sharing first. Both are needed and neither is sufficient: the queue
     // holds payloads already built, the mirror is what gates the next one.
     if (!nextEnabled) {

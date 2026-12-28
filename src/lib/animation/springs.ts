@@ -20,6 +20,8 @@
  *   overshoot (~7%), settled within ~340ms even across three tabs
  * - `tabIconPop`: the newly active tab icon rising to its pop scale, quickly
  *   and without overshoot, before `tabSwitch` brings it back to rest
+ * - `tuckRelease`: a page's parts dropping back to their resting places as the keyboard leaves, with one
+ *   small overshoot (~3%)
  * - `sheetOpen`: a vaul bottom sheet rising into place (`lib/animation/sheet.ts`), critically
  *   damped so it never passes its resting edge
  * - `morphExpand` / `morphCollapse` / `morphRelease`: the native dApp morph
@@ -65,6 +67,7 @@ export const springs = {
   tabSwitch,
   tabIconPop,
   sheetOpen,
+  tuckRelease: { type: 'spring', stiffness: 330, damping: 27, mass: 1 } as Transition,
   morphExpand,
   morphCollapse,
   morphRelease

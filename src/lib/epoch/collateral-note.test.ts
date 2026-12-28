@@ -348,4 +348,198 @@ describe('the rest of the allocator contract is unchanged', () => {
     const attachment = (Note.createP2IDENote as jest.Mock).mock.calls[0][6];
     expect(attachment.felts).toEqual(BigUint64Array.from([7n, 8n, 9n]));
   });
+
+  it('aborts before acquiring the WASM lock or creating the P2IDE note', async () => {
+    const { getCurrentMidenBlock } = jest.requireMock<{ getCurrentMidenBlock: jest.Mock }>('./chain');
+    getCurrentMidenBlock.mockClear();
+
+    const preAborted = new AbortController();
+    preAborted.abort();
+    await expect(
+      buildEpochCollateralRequestBytes({
+        senderAccountId: '0xsender',
+        allocatorId: '0xallocator',
+        faucetId: FAUCET_HEX,
+        amount: 500n,
+        recallBlocks: 2016,
+        bindingAttachmentFelts: [1n],
+        signal: preAborted.signal
+      })
+    ).rejects.toMatchObject({ name: 'AbortError' });
+    expect(getCurrentMidenBlock).not.toHaveBeenCalled();
+
+    let resolveBlock!: (block: number) => void;
+    getCurrentMidenBlock.mockImplementationOnce(() => new Promise(resolve => (resolveBlock = resolve)));
+
+    const controller = new AbortController();
+    const pending = buildEpochCollateralRequestBytes({
+      senderAccountId: '0xsender',
+      allocatorId: '0xallocator',
+      faucetId: FAUCET_HEX,
+      amount: 500n,
+      recallBlocks: 2016,
+      bindingAttachmentFelts: [1n],
+      signal: controller.signal
+    });
+    controller.abort();
+
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+    resolveBlock(1000);
+    expect(mockGetAccount).not.toHaveBeenCalled();
+    expect(Note.createP2IDENote).not.toHaveBeenCalled();
+
+    const lockController = new AbortController();
+    const midenClientMod = jest.requireMock<{
+      withWasmClientLock: (fn: (hold: object) => unknown) => Promise<unknown>;
+    }>('lib/miden/sdk/miden-client');
+    jest.spyOn(midenClientMod, 'withWasmClientLock').mockImplementationOnce(async fn => {
+      lockController.abort();
+      return fn({ mock: 'wasm-lock-hold' });
+    });
+    await expect(
+      buildEpochCollateralRequestBytes({
+        senderAccountId: '0xsender',
+        allocatorId: '0xallocator',
+        faucetId: FAUCET_HEX,
+        amount: 500n,
+        recallBlocks: 2016,
+        bindingAttachmentFelts: [1n],
+        signal: lockController.signal
+      })
+    ).rejects.toMatchObject({ name: 'AbortError' });
+    expect(mockGetAccount).not.toHaveBeenCalled();
+
+    const insideController = new AbortController();
+    mockGetAccount.mockImplementationOnce(async () => {
+      insideController.abort();
+      return accountHolding(vaultAsset(FAUCET_HEX, 500n, 'enabled'));
+    });
+    await expect(
+      buildEpochCollateralRequestBytes({
+        senderAccountId: '0xsender',
+        allocatorId: '0xallocator',
+        faucetId: FAUCET_HEX,
+        amount: 500n,
+        recallBlocks: 2016,
+        bindingAttachmentFelts: [1n],
+        signal: insideController.signal
+      })
+    ).rejects.toMatchObject({ name: 'AbortError' });
+    expect(Note.createP2IDENote).not.toHaveBeenCalled();
+
+    const builderController = new AbortController();
+    mockGetAccount.mockResolvedValueOnce(accountHolding(vaultAsset(FAUCET_HEX, 500n, 'enabled')));
+    mockFeeAwareTransactionRequestBuilder.mockImplementationOnce(async () => {
+      builderController.abort();
+      return feeAwareBuilder;
+    });
+    await expect(
+      buildEpochCollateralRequestBytes({
+        senderAccountId: '0xsender',
+        allocatorId: '0xallocator',
+        faucetId: FAUCET_HEX,
+        amount: 500n,
+        recallBlocks: 2016,
+        bindingAttachmentFelts: [1n],
+        signal: builderController.signal
+      })
+    ).rejects.toMatchObject({ name: 'AbortError' });
+    expect(feeAwareBuilder.withOwnOutputNotes).not.toHaveBeenCalled();
+
+    // Microtask abort after getCurrentMidenBlock resolves never enters withWasmClientLock.
+    const scheduleMicrotaskAbort = (c: AbortController) => {
+      void Promise.resolve().then(() => Promise.resolve().then(() => c.abort()));
+    };
+    const lockSpy = jest.spyOn(midenClientMod, 'withWasmClientLock');
+    lockSpy.mockClear();
+    const blockResolveAbort = new AbortController();
+    getCurrentMidenBlock.mockImplementationOnce(async () => {
+      scheduleMicrotaskAbort(blockResolveAbort);
+      return 1000;
+    });
+    await expect(build({ signal: blockResolveAbort.signal })).rejects.toMatchObject({ name: 'AbortError' });
+    expect(lockSpy).not.toHaveBeenCalled();
+    lockSpy.mockRestore();
+
+    // Microtask abort after getMidenClient resolves inside withWasmClientLock skips feeAwareTransactionRequestBuilder.
+    const clientAbort = new AbortController();
+    mockGetAccount.mockResolvedValueOnce(accountHolding(vaultAsset(FAUCET_HEX, 500n, 'enabled')));
+    const clientSpy = jest
+      .spyOn(midenClientMod as unknown as { getMidenClient: () => Promise<unknown> }, 'getMidenClient')
+      .mockImplementationOnce(async () => {
+        void Promise.resolve().then(() => clientAbort.abort());
+        return { client: { feeAwareTransactionRequestBuilder: mockFeeAwareTransactionRequestBuilder } };
+      });
+    mockFeeAwareTransactionRequestBuilder.mockClear();
+    await expect(build({ amount: 500n, signal: clientAbort.signal })).rejects.toMatchObject({ name: 'AbortError' });
+    expect(mockFeeAwareTransactionRequestBuilder).not.toHaveBeenCalled();
+    clientSpy.mockRestore();
+
+    // Generic non-abort rejections on getCurrentMidenBlock, getAccount, and feeAwareTransactionRequestBuilder surface AbortError when microtask-aborted.
+    const blockErrAbort = new AbortController();
+    getCurrentMidenBlock.mockImplementationOnce(async () => {
+      scheduleMicrotaskAbort(blockErrAbort);
+      throw new Error('block rpc down');
+    });
+    await expect(build({ signal: blockErrAbort.signal })).rejects.toMatchObject({ name: 'AbortError' });
+
+    const accountErrAbort = new AbortController();
+    mockGetAccount.mockImplementationOnce(async () => {
+      scheduleMicrotaskAbort(accountErrAbort);
+      throw new Error('account read failed');
+    });
+    await expect(build({ signal: accountErrAbort.signal })).rejects.toMatchObject({ name: 'AbortError' });
+
+    const builderErrAbort = new AbortController();
+    mockGetAccount.mockResolvedValueOnce(accountHolding(vaultAsset(FAUCET_HEX, 500n, 'enabled')));
+    mockFeeAwareTransactionRequestBuilder.mockImplementationOnce(async () => {
+      scheduleMicrotaskAbort(builderErrAbort);
+      throw new Error('builder failed');
+    });
+    await expect(build({ amount: 500n, signal: builderErrAbort.signal })).rejects.toMatchObject({ name: 'AbortError' });
+  });
+
+  it('keeps withWasmClientLock held until getMidenClient settles when signal aborts', async () => {
+    mockGetAccount.mockResolvedValueOnce(accountHolding(vaultAsset(FAUCET_HEX, 500n, 'enabled')));
+    mockFeeAwareTransactionRequestBuilder.mockClear();
+
+    const midenClientMod = jest.requireMock<{ getMidenClient: () => Promise<unknown> }>('lib/miden/sdk/miden-client');
+    let resolveClient!: (value: unknown) => void;
+    const clientSpy = jest.spyOn(midenClientMod, 'getMidenClient').mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          resolveClient = resolve;
+        })
+    );
+
+    const controller = new AbortController();
+    let settled = false;
+    let outcome: { status: 'fulfilled'; value: unknown } | { status: 'rejected'; reason: unknown } | undefined;
+    const pending = build({ amount: 500n, signal: controller.signal }).then(
+      value => {
+        settled = true;
+        outcome = { status: 'fulfilled', value };
+      },
+      reason => {
+        settled = true;
+        outcome = { status: 'rejected', reason };
+      }
+    );
+
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(resolveClient).toBeDefined();
+    expect(currentWasmHold).not.toBeNull();
+
+    controller.abort();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(settled).toBe(false);
+    expect(currentWasmHold).not.toBeNull();
+
+    resolveClient({ client: { feeAwareTransactionRequestBuilder: mockFeeAwareTransactionRequestBuilder } });
+    await pending;
+    expect(outcome).toMatchObject({ status: 'rejected', reason: { name: 'AbortError' } });
+    expect(currentWasmHold).toBeNull();
+    expect(mockFeeAwareTransactionRequestBuilder).not.toHaveBeenCalled();
+    clientSpy.mockRestore();
+  });
 });

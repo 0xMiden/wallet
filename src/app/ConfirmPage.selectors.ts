@@ -27,5 +27,9 @@ export enum ConfirmPageSelectors {
   RequestImportPrivateNote_RejectButton = 'ConfirmPage/RequestImportPrivateNote/RejectButton',
   RequestImportPrivateNote_AcceptButton = 'ConfirmPage/RequestImportPrivateNote/AcceptButton',
   RequestConsumableNotes_RejectButton = 'ConfirmPage/RequestConsumableNotes/RejectButton',
-  RequestConsumableNotes_AcceptButton = 'ConfirmPage/RequestConsumableNotes/AcceptButton'
+  RequestConsumableNotes_AcceptButton = 'ConfirmPage/RequestConsumableNotes/AcceptButton',
+  GuardianAuth_AcceptButton = 'ConfirmPage/GuardianAuth/AcceptButton',
+  GuardianAuth_RejectButton = 'ConfirmPage/GuardianAuth/RejectButton',
+  MultisigProposal_AcceptButton = 'ConfirmPage/MultisigProposal/AcceptButton',
+  MultisigProposal_RejectButton = 'ConfirmPage/MultisigProposal/RejectButton'
 }

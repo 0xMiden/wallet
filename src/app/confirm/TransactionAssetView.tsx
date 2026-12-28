@@ -92,7 +92,7 @@ const NftRow: React.FC<{ nft: NftAsset; sign: '-' | '+'; isVerified: boolean }> 
     ? sign === '-'
       ? 'text-black-500 font-semibold'
       : 'text-green-500 font-semibold'
-    : 'text-text-muted font-normal';
+    : 'text-muted font-normal';
   return (
     <div
       className="flex flex-col w-full my-2 text-sm"
@@ -108,9 +108,9 @@ const NftRow: React.FC<{ nft: NftAsset; sign: '-' | '+'; isVerified: boolean }> 
         <span className={classNames('font-heading text-lg', tone)} data-verified={isVerified ? 'true' : 'false'}>
           {`${t('nft')} ${nft.assetId}`}
         </span>
-        {!isVerified && <span className="text-text-muted text-xs ml-2">{t('unverified')}</span>}
+        {!isVerified && <span className="text-muted text-xs ml-2">{t('unverified')}</span>}
       </div>
-      <span className="text-text-muted text-xs ml-4">{`${t('nftFaucet')} ${truncateAddress(nft.faucetId)}`}</span>
+      <span className="text-muted text-xs ml-4">{`${t('nftFaucet')} ${truncateAddress(nft.faucetId)}`}</span>
     </div>
   );
 };
@@ -134,7 +134,7 @@ export const TransactionAssetView: React.FC<TransactionAssetViewProps> = ({ view
   return (
     <div className="flex flex-col items-center justify-center" data-testid="tx-asset-view" data-mode={mode}>
       {mode === 'declared' && (
-        <span className="text-text-muted text-xs mb-2 self-start">{t('declaredBySiteVerifying')}</span>
+        <span className="text-muted text-xs mb-2 self-start">{t('declaredBySiteVerifying')}</span>
       )}
 
       <Card padding="tile" className="mb-4 flex w-full flex-col">
@@ -146,7 +146,7 @@ export const TransactionAssetView: React.FC<TransactionAssetViewProps> = ({ view
           >
             <div className="flex flex-row text-md items-center gap-x-3">
               <Icon name={IconName.Globe} fill="currentColor" size="md" />
-              <span className="text-text-muted">{t('account')}</span>
+              <span className="text-muted">{t('account')}</span>
             </div>
             <div>{truncateAddress(view.account)}</div>
           </div>
@@ -154,14 +154,14 @@ export const TransactionAssetView: React.FC<TransactionAssetViewProps> = ({ view
 
         {hasAssets && (
           <div className="flex flex-col w-full pt-4">
-            <span className="text-text-muted">{t('assetChanges')}</span>
+            <span className="text-muted">{t('assetChanges')}</span>
             {outgoing.map(a => (
               <div key={`out-${a.faucetId}`} className="flex flex-row items-baseline w-full my-2 text-sm">
                 {/* eslint-disable i18next/no-literal-string -- Decorative outgoing-amount sign, aria-hidden. */}
                 <span
                   className={classNames(
                     'font-heading text-lg mr-1',
-                    isVerified ? 'text-black-500 font-semibold' : 'text-text-muted font-normal'
+                    isVerified ? 'text-black-500 font-semibold' : 'text-muted font-normal'
                   )}
                   aria-hidden="true"
                 >
@@ -171,11 +171,11 @@ export const TransactionAssetView: React.FC<TransactionAssetViewProps> = ({ view
                 <span
                   className={classNames(
                     'font-heading text-lg',
-                    isVerified ? 'text-black-500 font-semibold' : 'text-text-muted font-normal'
+                    isVerified ? 'text-black-500 font-semibold' : 'text-muted font-normal'
                   )}
                   data-verified={isVerified ? 'true' : 'false'}
                 >{`${quantityOf(a)} ${a.symbol ?? t('unknown')}`}</span>
-                {!isVerified && <span className="text-text-muted text-xs ml-2">{t('unverified')}</span>}
+                {!isVerified && <span className="text-muted text-xs ml-2">{t('unverified')}</span>}
               </div>
             ))}
             {incoming.map(a => (
@@ -184,7 +184,7 @@ export const TransactionAssetView: React.FC<TransactionAssetViewProps> = ({ view
                 <span
                   className={classNames(
                     'font-heading text-lg mr-1',
-                    isVerified ? 'text-green-500 font-semibold' : 'text-text-muted font-normal'
+                    isVerified ? 'text-green-500 font-semibold' : 'text-muted font-normal'
                   )}
                   aria-hidden="true"
                 >
@@ -194,11 +194,11 @@ export const TransactionAssetView: React.FC<TransactionAssetViewProps> = ({ view
                 <span
                   className={classNames(
                     'font-heading text-lg',
-                    isVerified ? 'text-green-500 font-semibold' : 'text-text-muted font-normal'
+                    isVerified ? 'text-green-500 font-semibold' : 'text-muted font-normal'
                   )}
                   data-verified={isVerified ? 'true' : 'false'}
                 >{`${quantityOf(a)} ${a.symbol ?? t('unknown')}`}</span>
-                {!isVerified && <span className="text-text-muted text-xs ml-2">{t('unverified')}</span>}
+                {!isVerified && <span className="text-muted text-xs ml-2">{t('unverified')}</span>}
               </div>
             ))}
             {view.outgoingNfts.map((a, i) => (
@@ -251,16 +251,16 @@ export const TransactionAssetView: React.FC<TransactionAssetViewProps> = ({ view
         {/* Notes the account already held are value it spends, counted in what leaves above. */}
         {isVerified && (view.heldNotesSpent ?? 0) > 0 && (
           <div className="flex flex-row w-full items-center justify-between pb-1">
-            <span className="text-text-muted">{t('includesUnclaimedNotes')}</span>
+            <span className="text-muted">{t('includesUnclaimedNotes')}</span>
             <span data-testid="tx-held-notes-spent">{view.heldNotesSpent}</span>
           </div>
         )}
         <div className="flex flex-row w-full items-center justify-between pb-1">
-          <span className="text-text-muted">{t('inputNotesConsumed')}</span>
+          <span className="text-muted">{t('inputNotesConsumed')}</span>
           <span>{view.inputNotesConsumed}</span>
         </div>
         <div className="flex flex-row w-full items-center justify-between pb-1">
-          <span className="text-text-muted">{t('outputNotesCreated')}</span>
+          <span className="text-muted">{t('outputNotesCreated')}</span>
           <span data-testid="tx-output-notes-created">{view.outputNotesCreated}</span>
         </div>
         {/*
@@ -271,7 +271,7 @@ export const TransactionAssetView: React.FC<TransactionAssetViewProps> = ({ view
         */}
         {view.fee && (
           <div className="flex flex-row w-full items-center justify-between pb-1">
-            <span className="text-text-muted">{t('networkFee')}</span>
+            <span className="text-muted">{t('networkFee')}</span>
             <span data-testid="tx-network-fee">
               {feeAsset ? `${quantityOf(feeAsset)} ${feeAsset.symbol ?? t('unknown')}` : t('loading')}
             </span>
@@ -279,7 +279,7 @@ export const TransactionAssetView: React.FC<TransactionAssetViewProps> = ({ view
         )}
         {mode === 'verified' && (
           <div className="flex flex-row w-full items-center justify-between">
-            <span className="text-text-muted">{t('storageChanged')}</span>
+            <span className="text-muted">{t('storageChanged')}</span>
             {view.storageChanged ? (
               <div className="flex flex-row items-center gap-x-2" data-testid="tx-storage-changed" data-changed="true">
                 <Icon name={IconName.WarningFill} fill="orange" size="md" />
@@ -308,7 +308,7 @@ export const TransactionAssetView: React.FC<TransactionAssetViewProps> = ({ view
           variant={ButtonVariant.Ghost}
           className={classNames(
             'w-full mt-2',
-            'rounded-4xl hover:rounded-4xl',
+            'rounded-full',
             'transition-all duration-200 ease-in-out',
             'hover:bg-fill-pressed',
             'focus:outline-none focus-visible:ring-2 focus-visible:ring-gray-300',

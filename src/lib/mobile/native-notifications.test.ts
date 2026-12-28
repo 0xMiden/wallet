@@ -110,6 +110,12 @@ jest.mock('@miden/dapp-browser', () => ({
   }
 }));
 
+let mockRewardsUiEnabled = false;
+jest.mock('lib/feature-flags', () => ({
+  ...jest.requireActual<typeof import('lib/feature-flags')>('lib/feature-flags'),
+  isRewardsUiEnabled: () => mockRewardsUiEnabled
+}));
+
 jest.mock('lib/mobile/haptics', () => ({
   hapticSuccess: jest.fn()
 }));
@@ -142,6 +148,7 @@ const mockIsAndroid = isAndroid as jest.MockedFunction<typeof isAndroid>;
 describe('native-notifications', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    mockRewardsUiEnabled = false;
     mockPreferences.clear();
     mockPushConsumePendingAction.mockReset().mockResolvedValue({ actions: [] });
     mockPushAlertsAvailable = false;
@@ -648,14 +655,27 @@ describe('native-notifications', () => {
           description: 'Privacy-preserving outcome settlement and order alerts'
         })
       );
-      expect(LocalNotifications.createChannel).toHaveBeenLastCalledWith(
+      expect(LocalNotifications.createChannel).not.toHaveBeenCalledWith(
         expect.objectContaining({
-          id: 'miden_rewards_alerts',
-          name: 'Seasonal Rewards',
-          description: 'Privacy-preserving seasonal tier, streak, and recap alerts',
-          visibility: 0
+          id: 'miden_rewards_alerts'
         })
       );
+
+      (LocalNotifications.createChannel as jest.Mock).mockClear();
+      mockRewardsUiEnabled = true;
+      try {
+        await initNativeNotifications();
+        expect(LocalNotifications.createChannel).toHaveBeenLastCalledWith(
+          expect.objectContaining({
+            id: 'miden_rewards_alerts',
+            name: 'Seasonal Rewards',
+            description: 'Privacy-preserving seasonal tier, streak, and recap alerts',
+            visibility: 0
+          })
+        );
+      } finally {
+        mockRewardsUiEnabled = false;
+      }
     });
 
     it('navigates immediately once readiness gate is marked ready and sanitizes unsafe routes', async () => {
@@ -676,9 +696,10 @@ describe('native-notifications', () => {
     });
 
     it.each([
-      ['/rewards/tiers', '/rewards/tiers'],
-      ['/rewards/../settings', '/rewards']
-    ])('routes a Rewards notification tap from %s to %s', async (route, expected) => {
+      ['/rewards/tiers', '/me'],
+      ['/rewards/../settings', '/me'],
+      ['/rewards/badges', '/me/badges']
+    ])('routes a Rewards notification tap from %s to %s when Rewards UI is disabled', async (route, expected) => {
       let tap: ((action: unknown) => Promise<void>) | undefined;
       jest.mocked(LocalNotifications.addListener).mockImplementationOnce(async (_event, callback) => {
         tap = callback as typeof tap;
@@ -695,8 +716,30 @@ describe('native-notifications', () => {
     it.each([
       ['/rewards/tiers', '/rewards/tiers'],
       ['/rewards/../settings', '/rewards']
+    ])('routes a Rewards notification tap from %s to %s', async (route, expected) => {
+      mockRewardsUiEnabled = true;
+      try {
+        let tap: ((action: unknown) => Promise<void>) | undefined;
+        jest.mocked(LocalNotifications.addListener).mockImplementationOnce(async (_event, callback) => {
+          tap = callback as typeof tap;
+          return { remove: async () => {} };
+        });
+        await setupNotificationTapListener();
+        markMobileNavigationReady();
+
+        await tap!({ notification: { extra: { type: 'rewards_alert', navigateTo: route } } });
+
+        expect(navigate).toHaveBeenCalledWith(expected);
+      } finally {
+        mockRewardsUiEnabled = false;
+      }
+    });
+
+    it.each([
+      ['/rewards/tiers', '/me'],
+      ['/rewards/badges', '/me/badges']
     ])(
-      'routes a buffered local Rewards notification from %s to %s after navigation is ready',
+      'routes a buffered local Rewards notification from %s to %s when Rewards UI is disabled',
       async (route, expected) => {
         mockPushAlertsAvailable = true;
         mockIsAndroid.mockReturnValue(false);
@@ -710,6 +753,32 @@ describe('native-notifications', () => {
         markMobileNavigationReady();
 
         expect(navigate).toHaveBeenCalledWith(expected);
+      }
+    );
+
+    it.each([
+      ['/rewards/tiers', '/rewards/tiers'],
+      ['/rewards/../settings', '/rewards']
+    ])(
+      'routes a buffered local Rewards notification from %s to %s after navigation is ready',
+      async (route, expected) => {
+        mockRewardsUiEnabled = true;
+        try {
+          mockPushAlertsAvailable = true;
+          mockIsAndroid.mockReturnValue(false);
+          jest.mocked(isIOS).mockReturnValue(true);
+          mockPushConsumePendingAction.mockResolvedValueOnce({
+            actions: [{ type: 'navigate', route, category: 'rewards_alert' }]
+          });
+
+          await initNativeNotifications();
+          expect(navigate).not.toHaveBeenCalled();
+          markMobileNavigationReady();
+
+          expect(navigate).toHaveBeenCalledWith(expected);
+        } finally {
+          mockRewardsUiEnabled = false;
+        }
       }
     );
 
@@ -1270,48 +1339,64 @@ describe('native-notifications', () => {
   });
 
   describe('showRewardsAlertNotification', () => {
+    it('returns false and does not schedule when Rewards UI is disabled', async () => {
+      mockIsMobile.mockReturnValue(true);
+      await expect(showRewardsAlertNotification(0, 'Title', 'Body', '/rewards')).resolves.toBe(false);
+      expect(LocalNotifications.schedule).not.toHaveBeenCalled();
+    });
+
     it.each([
       [-1, 4001],
       [1000, 5000]
     ])('bounds offset %i and falls back from an invalid rewards route', async (offset, id) => {
-      mockIsMobile.mockReturnValue(true);
-      (LocalNotifications.schedule as jest.Mock).mockResolvedValueOnce(undefined);
+      mockRewardsUiEnabled = true;
+      try {
+        mockIsMobile.mockReturnValue(true);
+        (LocalNotifications.schedule as jest.Mock).mockResolvedValueOnce(undefined);
 
-      await expect(showRewardsAlertNotification(offset, 'Title', 'Body', '/other')).resolves.toBe(true);
-      expect(LocalNotifications.schedule).toHaveBeenLastCalledWith({
-        notifications: [
-          expect.objectContaining({
-            id,
-            extra: { type: 'rewards_alert', navigateTo: '/rewards' }
-          })
-        ]
-      });
+        await expect(showRewardsAlertNotification(offset, 'Title', 'Body', '/other')).resolves.toBe(true);
+        expect(LocalNotifications.schedule).toHaveBeenLastCalledWith({
+          notifications: [
+            expect.objectContaining({
+              id,
+              extra: { type: 'rewards_alert', navigateTo: '/rewards' }
+            })
+          ]
+        });
+      } finally {
+        mockRewardsUiEnabled = false;
+      }
     });
 
     it('returns true when scheduling succeeds and false on rejection or non-mobile', async () => {
-      mockIsMobile.mockReturnValue(false);
-      await expect(showRewardsAlertNotification(0, 'Title', 'Body')).resolves.toBe(false);
-      expect(LocalNotifications.schedule).not.toHaveBeenCalled();
+      mockRewardsUiEnabled = true;
+      try {
+        mockIsMobile.mockReturnValue(false);
+        await expect(showRewardsAlertNotification(0, 'Title', 'Body')).resolves.toBe(false);
+        expect(LocalNotifications.schedule).not.toHaveBeenCalled();
 
-      mockIsMobile.mockReturnValue(true);
-      (LocalNotifications.schedule as jest.Mock).mockResolvedValueOnce(undefined);
-      await expect(showRewardsAlertNotification(4, 'Tier update', 'Progress moved', '/rewards/quests')).resolves.toBe(
-        true
-      );
-      expect(LocalNotifications.schedule).toHaveBeenLastCalledWith({
-        notifications: [
-          expect.objectContaining({
-            id: 4005,
-            channelId: 'miden_rewards_alerts',
-            extra: { type: 'rewards_alert', navigateTo: '/rewards/quests' }
-          })
-        ]
-      });
+        mockIsMobile.mockReturnValue(true);
+        (LocalNotifications.schedule as jest.Mock).mockResolvedValueOnce(undefined);
+        await expect(showRewardsAlertNotification(4, 'Tier update', 'Progress moved', '/rewards/quests')).resolves.toBe(
+          true
+        );
+        expect(LocalNotifications.schedule).toHaveBeenLastCalledWith({
+          notifications: [
+            expect.objectContaining({
+              id: 4005,
+              channelId: 'miden_rewards_alerts',
+              extra: { type: 'rewards_alert', navigateTo: '/rewards/quests' }
+            })
+          ]
+        });
 
-      const consoleSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
-      (LocalNotifications.schedule as jest.Mock).mockRejectedValueOnce(new Error('schedule rejected'));
-      await expect(showRewardsAlertNotification(5, 'Tier update', 'Progress moved', '/other')).resolves.toBe(false);
-      consoleSpy.mockRestore();
+        const consoleSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+        (LocalNotifications.schedule as jest.Mock).mockRejectedValueOnce(new Error('schedule rejected'));
+        await expect(showRewardsAlertNotification(5, 'Tier update', 'Progress moved', '/other')).resolves.toBe(false);
+        consoleSpy.mockRestore();
+      } finally {
+        mockRewardsUiEnabled = false;
+      }
     });
   });
 });

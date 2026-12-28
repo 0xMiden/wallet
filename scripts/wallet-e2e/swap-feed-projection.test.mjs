@@ -117,3 +117,46 @@ test('rejects invalid producer data and reports from another run, attempt or job
   attempt.error.explanation = 'private error text';
   assert.throws(() => projectReport(report, row, job));
 });
+
+test('projects swap-nightly forward and reverse operations and counts testedAt', () => {
+  const { report, row } = example();
+  const [template] = report.invocations;
+  const startedAt = '2026-12-25T05:42:00.000Z';
+  const forward = createOperation({ key: 'swap-forward', kind: 'swap', outcome: 'usable_receipt' });
+  forward.stages.push(createStage({ key: 'execution', status: 'in_progress', origin: 'wallet_ui' }));
+  const reverse = createOperation({ key: 'swap-reverse', kind: 'swap', outcome: 'full_swap_asserted' });
+  reverse.stages.push(createStage({ key: 'usable_receipt', status: 'passed', origin: 'wallet_assertion' }));
+  const inv = structuredClone(template);
+  const title = 'Guardian swaps USDCX to USDT and back through the wallet UI';
+  Object.assign(inv, {
+    id: 'swap-nightly',
+    mode: 'round_trip',
+    suite: 'solver',
+    spec: 'mainnet-nightly-swap.spec.ts',
+    status: 'passed',
+    playwrightOutcome: known('passed'),
+    startAt: known(startedAt),
+    endAt: known('2026-12-25T05:52:00.000Z')
+  });
+  inv.tests[0].id = producer.testId(inv.spec, title);
+  inv.tests[0].title = title;
+  inv.tests[0].status = 'passed';
+  inv.tests[0].outcome = 'expected';
+  Object.assign(inv.tests[0].attempts[0], { status: 'passed', error: null, operations: [forward, reverse] });
+  report.invocations = [inv];
+  report.coverage.swap = { selection: 'selected', status: 'passed', reason: null };
+  report.coverage.freshSwapsStarted = known(1);
+  const published = projectReport(report, row, job);
+  assert.deepEqual(summarizeSwap(published), {
+    selection: 'selected',
+    status: 'passed',
+    reason: null,
+    started: 1,
+    testedAt: startedAt,
+    recovery: false
+  });
+  assert.deepEqual(
+    published.invocations[0].tests[0].attempts[0].operations.map(op => op.key),
+    ['swap-forward', 'swap-reverse']
+  );
+});

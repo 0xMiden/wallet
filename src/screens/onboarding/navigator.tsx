@@ -140,6 +140,7 @@ const Header: React.FC<{
 }> = ({ onBack, currentStep, totalSteps }) => (
   <PageHeader
     className="relative px-4"
+    rule={false}
     onBack={onBack}
     backTestId="onboarding-back"
     actions={

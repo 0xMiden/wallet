@@ -115,8 +115,69 @@ jest.mock('app/pages/Browser/DappConfirmationModal', () => ({
     return null;
   }
 }));
-jest.mock('app/pages/Browser/DappPeekTray', () => ({ DappPeekTray: () => null }));
-jest.mock('app/pages/Browser/DappSwitcher', () => ({ DappSwitcher: () => null }));
+let mockBurnerShieldEnabled = false;
+const mockSetWebViewEventSender = jest.fn();
+const mockSetActiveMobileSession = jest.fn();
+const mockOnMobileSessionClosed = jest.fn();
+const mockShieldListBurners = jest.fn(async () => []);
+const mockShieldPendingConfirm: unknown = { current: null };
+let mockPeekTrayPublicOrigins: ReadonlySet<string> | undefined;
+let mockSwitcherPublicOrigins: ReadonlySet<string> | undefined;
+
+jest.mock('lib/remote-config/use-feature-availability', () => ({
+  useBurnerShieldEnabled: () => mockBurnerShieldEnabled
+}));
+jest.mock('lib/remote-config/values', () => ({
+  ...jest.requireActual<typeof import('lib/remote-config/values')>('lib/remote-config/values'),
+  isBurnerShieldEnabled: () => mockBurnerShieldEnabled
+}));
+jest.mock('lib/dapp-browser/injection-script', () => ({
+  SHIELD_INJECTION_SCRIPT: 'SHIELD_INJECTED;'
+}));
+jest.mock('lib/miden/back/shield-router', () => ({
+  shieldBackRouter: {
+    setWebViewEventSender: (...args: unknown[]) => mockSetWebViewEventSender(...args),
+    setActiveMobileSession: (...args: unknown[]) => mockSetActiveMobileSession(...args),
+    onMobileSessionClosed: (...args: unknown[]) => mockOnMobileSessionClosed(...args)
+  }
+}));
+const MOCK_SHIELD_BURNER = { address: '0x1111111111111111111111111111111111111111', epoch: 0 };
+const MOCK_CONNECTED_ORIGINS = ['https://shield.example'];
+const MOCK_SHIELD_ACTIONS = {
+  listBurners: () => mockShieldListBurners(),
+  refreshState: jest.fn()
+};
+jest.mock('lib/miden/front/use-shield', () => ({
+  useShieldTabState: () => ({
+    isReady: mockBurnerShieldEnabled,
+    accountPublicKey: mockBurnerShieldEnabled ? 'pk-1' : null,
+    state: {
+      tabId: null,
+      origin: mockBurnerShieldEnabled ? 'https://shield.example' : null,
+      zone: mockBurnerShieldEnabled ? 'public' : 'private',
+      chainId: 8453,
+      burner: mockBurnerShieldEnabled ? MOCK_SHIELD_BURNER : null,
+      pendingConfirm: (mockShieldPendingConfirm as { current: unknown }).current,
+      connectedOrigins: mockBurnerShieldEnabled ? MOCK_CONNECTED_ORIGINS : undefined
+    },
+    actions: MOCK_SHIELD_ACTIONS
+  })
+}));
+jest.mock('app/components/shield/ShieldConfirmSheet', () => ({
+  ShieldConfirmSheet: () => <div data-testid="shield-confirm-sheet" />
+}));
+jest.mock('app/pages/Browser/DappPeekTray', () => ({
+  DappPeekTray: (props: { publicOrigins?: ReadonlySet<string> }) => {
+    mockPeekTrayPublicOrigins = props.publicOrigins;
+    return null;
+  }
+}));
+jest.mock('app/pages/Browser/DappSwitcher', () => ({
+  DappSwitcher: (props: { publicOrigins?: ReadonlySet<string> }) => {
+    mockSwitcherPublicOrigins = props.publicOrigins;
+    return null;
+  }
+}));
 
 // ── wallet store — stubs setActiveDappSession + selectIsReady ──────
 const mockSetActiveDappSession = jest.fn();
@@ -2160,5 +2221,121 @@ describe('native permission-denied toast reporting', () => {
     });
     await emit('closeEvent', { id: 'absent' });
     expect(mockReportUserVisibleError).not.toHaveBeenCalled();
+  });
+});
+
+describe('DappBrowserProvider Burner Shield gating', () => {
+  type Listener = { callback: (payload: unknown) => unknown; remove: jest.Mock; active: boolean };
+  let listeners: Map<string, Listener[]>;
+
+  beforeEach(() => {
+    listeners = new Map();
+    mockAddListener.mockImplementation((event: string, callback: Listener['callback']) => {
+      const listener: Listener = {
+        callback,
+        active: true,
+        remove: jest.fn(() => {
+          listener.active = false;
+        })
+      };
+      listeners.set(event, [...(listeners.get(event) ?? []), listener]);
+      return Promise.resolve({ remove: listener.remove });
+    });
+    mockBurnerShieldEnabled = false;
+    mockSetWebViewEventSender.mockClear();
+    mockSetActiveMobileSession.mockClear();
+    mockOnMobileSessionClosed.mockClear();
+    mockExecuteScript.mockClear();
+    mockShieldListBurners.mockClear();
+    (mockShieldPendingConfirm as { current: unknown }).current = null;
+    mockPeekTrayPublicOrigins = undefined;
+    mockSwitcherPublicOrigins = undefined;
+  });
+
+  afterEach(() => {
+    mockAddListener.mockImplementation(() => Promise.resolve({ remove: jest.fn() }));
+    mockBurnerShieldEnabled = false;
+    (mockShieldPendingConfirm as { current: unknown }).current = null;
+  });
+
+  async function emit(event: string, payload: unknown) {
+    await act(async () => {
+      for (const listener of listeners.get(event) ?? []) {
+        if (listener.active) await listener.callback(payload);
+      }
+    });
+  }
+
+  it('injects only INJECTION_SCRIPT, omits publicOrigins, and skips shield-router when disabled', async () => {
+    const { result } = renderHook(() => useDappBrowser(), { wrapper });
+    await waitFor(() => expect(listeners.get('browserPageLoaded')).toHaveLength(1));
+
+    await act(async () => {
+      result.current.open({
+        id: 'shield-off-1',
+        url: 'https://dapp.example/',
+        origin: 'https://dapp.example',
+        title: 'Example',
+        favicon: null,
+        status: 'active',
+        openedAt: 0
+      });
+      result.current.setSlotRect({ x: 0, y: 0, width: 390, height: 700 });
+    });
+    await waitFor(() => expect(result.current.sessionStates[0]?.instance).toBeTruthy());
+
+    await act(async () => {
+      await emit('browserPageLoaded', { id: 'shield-off-1' });
+    });
+
+    const injected = mockExecuteScript.mock.calls.map(call => call[1]);
+    expect(injected).toContain('INJECTED;');
+    expect(injected).not.toContain('SHIELD_INJECTED;');
+    expect(mockPeekTrayPublicOrigins).toBeUndefined();
+    expect(mockSwitcherPublicOrigins).toBeUndefined();
+    expect(mockSetWebViewEventSender).not.toHaveBeenCalled();
+    expect(mockSetActiveMobileSession).not.toHaveBeenCalled();
+
+    await act(async () => {
+      await result.current.close('shield-off-1');
+    });
+    expect(mockOnMobileSessionClosed).not.toHaveBeenCalled();
+  });
+
+  it('injects SHIELD_INJECTION_SCRIPT after INJECTION_SCRIPT and wires shield-router when enabled', async () => {
+    mockBurnerShieldEnabled = true;
+    const { result } = renderHook(() => useDappBrowser(), { wrapper });
+    await waitFor(() => expect(listeners.get('browserPageLoaded')).toHaveLength(1));
+
+    await act(async () => {
+      result.current.open({
+        id: 'shield-on-1',
+        url: 'https://shield.example/',
+        origin: 'https://shield.example',
+        title: 'Shield',
+        favicon: null,
+        status: 'active',
+        openedAt: 0
+      });
+      result.current.setSlotRect({ x: 0, y: 0, width: 390, height: 700 });
+    });
+    await waitFor(() => expect(result.current.sessionStates[0]?.instance).toBeTruthy());
+
+    await act(async () => {
+      await emit('browserPageLoaded', { id: 'shield-on-1' });
+    });
+
+    const injected = mockExecuteScript.mock.calls.filter(call => call[0] === 'shield-on-1').map(call => call[1]);
+    expect(injected.indexOf('INJECTED;')).toBeGreaterThanOrEqual(0);
+    expect(injected.indexOf('SHIELD_INJECTED;')).toBeGreaterThan(injected.indexOf('INJECTED;'));
+    expect(mockPeekTrayPublicOrigins?.has('https://shield.example')).toBe(true);
+    expect(mockSwitcherPublicOrigins?.has('https://shield.example')).toBe(true);
+    await waitFor(() => expect(mockSetWebViewEventSender).toHaveBeenCalled());
+    await waitFor(() => expect(mockSetActiveMobileSession).toHaveBeenCalledWith('shield-on-1'));
+
+    await act(async () => {
+      await result.current.close('shield-on-1');
+    });
+    await waitFor(() => expect(mockOnMobileSessionClosed).toHaveBeenCalledWith('shield-on-1'));
   });
 });

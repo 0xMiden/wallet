@@ -2076,3 +2076,18 @@ describe('predictions config section', () => {
     ).toBe(false);
   });
 });
+
+describe('features.burnerShield', () => {
+  it('omits burnerShield when absent, preserves booleans, and rejects non-booleans', () => {
+    const omitted = parseBridgeConfig(doc({ features: { earn: true } }), 'testnet');
+    expect(omitted).not.toBeNull();
+    expect(omitted?.features.burnerShield).toBeUndefined();
+    expect(
+      parseBridgeConfig(doc({ features: { earn: true, burnerShield: false } }), 'testnet')?.features.burnerShield
+    ).toBe(false);
+    expect(
+      parseBridgeConfig(doc({ features: { earn: true, burnerShield: true } }), 'testnet')?.features.burnerShield
+    ).toBe(true);
+    expect(parseBridgeConfig(doc({ features: { earn: true, burnerShield: 'true' } }), 'testnet')).toBeNull();
+  });
+});

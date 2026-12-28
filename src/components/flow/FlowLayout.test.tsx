@@ -68,8 +68,8 @@ describe('FlowLayout', () => {
 
     const back = screen.getByTestId('flow-back');
     // The shared pushed-page back button: `back-glyph` painted by the `back` appearance.
-    expect(back).toHaveClass('bg-fill', 'rounded-full', 'text-back-glyph');
-    expect(back).not.toHaveClass('text-accent-send');
+    expect(back).toHaveClass('text-back-glyph');
+    expect(back).not.toHaveClass('bg-fill', 'text-accent-send');
     const glyph = back.querySelector('svg');
     expect(glyph).toHaveAttribute('data-name', 'arrow-left');
   });

@@ -337,6 +337,33 @@ describe('Actions Perps backend handlers', () => {
         authPurpose: undefined
       }
     );
+
+    const platformCredential = { credentialId: 'AQIDBA', prfSecret: 'B'.repeat(43) };
+    await Actions.perpsSignUserAction(
+      TEST_ACC_PUB,
+      0,
+      {
+        type: 'withdraw3',
+        destination: TEST_BURNER_ADDR,
+        amount: '5',
+        time: 4
+      },
+      { platformCredential, authPurpose: 'perps-withdraw' }
+    );
+    expect(mockVault.signPerpsUserAction).toHaveBeenLastCalledWith(
+      TEST_ACC_PUB,
+      0,
+      'mainnet',
+      { type: 'withdraw3', destination: TEST_BURNER_ADDR, amount: '5', time: 4 },
+      {
+        closeOnly: false,
+        allowedBuilder: TEST_BUILDER,
+        maxBuilderFeeBps: 5,
+        credential: undefined,
+        platformCredential,
+        authPurpose: 'perps-withdraw'
+      }
+    );
   });
 
   it('forces closeOnly=true fail-closed across L1, UserAction, EVM ops, and blocks perpsCreateBurner when restricted or platform/feature is off', async () => {

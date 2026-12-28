@@ -9,6 +9,11 @@ import { navigate } from 'lib/woozie';
 
 import { CommandPalette } from './CommandPalette';
 
+let mockRewardsUiEnabled = false;
+jest.mock('lib/feature-flags', () => ({
+  ...jest.requireActual<typeof import('lib/feature-flags')>('lib/feature-flags'),
+  isRewardsUiEnabled: () => mockRewardsUiEnabled
+}));
 jest.mock('react-i18next', () => ({ useTranslation: () => ({ t: (k: string) => k }) }));
 jest.mock('lib/mobile/haptics', () => ({ hapticSelection: jest.fn() }));
 jest.mock('lib/woozie', () => ({ navigate: jest.fn() }));
@@ -29,6 +34,7 @@ describe('CommandPalette', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    mockRewardsUiEnabled = false;
     jest.mocked(useBridgeConfigSnapshot).mockReturnValue(bridgeSnapshot);
     (useMarketsCatalog as jest.Mock).mockReturnValue({
       spotRows: [
@@ -118,6 +124,44 @@ describe('CommandPalette', () => {
     );
 
     expect(screen.queryByRole('option', { name: 'redPacketsTitle' })).not.toBeInTheDocument();
+  });
+
+  it('omits Rewards by default even when remote config rewards.enabled is true', () => {
+    jest.mocked(useBridgeConfigSnapshot).mockReturnValue({
+      ...bridgeSnapshot,
+      network: 'mainnet',
+      config: { features: { redPackets: false }, rewards: { enabled: true } } as never
+    });
+    render(
+      <Dialog.Root open>
+        <CommandPalette open onOpenChange={jest.fn()} container={document.body} />
+      </Dialog.Root>
+    );
+
+    expect(screen.queryByRole('option', { name: 'rewardsTitle' })).not.toBeInTheDocument();
+  });
+
+  it('shows Rewards and navigates to /rewards when Rewards UI is enabled', () => {
+    mockRewardsUiEnabled = true;
+    try {
+      jest.mocked(useBridgeConfigSnapshot).mockReturnValue({
+        ...bridgeSnapshot,
+        network: 'mainnet',
+        config: { features: { redPackets: false }, rewards: { enabled: true } } as never
+      });
+      const onOpenChange = jest.fn();
+      render(
+        <Dialog.Root open onOpenChange={onOpenChange}>
+          <CommandPalette open onOpenChange={onOpenChange} container={document.body} />
+        </Dialog.Root>
+      );
+
+      fireEvent.click(screen.getByRole('option', { name: 'rewardsTitle' }));
+      expect(onOpenChange).toHaveBeenCalledWith(false);
+      expect(navigate).toHaveBeenCalledWith('/rewards');
+    } finally {
+      mockRewardsUiEnabled = false;
+    }
   });
 
   it('mounts nothing when closed and surfaces market hits with price and delta when querying', () => {

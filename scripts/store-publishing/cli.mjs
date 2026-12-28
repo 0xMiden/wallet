@@ -59,10 +59,12 @@ export function parseArgs(argv) {
   const [platform, action, ...rest] = argv;
   if (
     !Object.hasOwn(origins, platform) ||
-    !['status', 'upload', 'submit', 'release', 'begin-edit', 'prepare', 'sync-screenshots'].includes(action)
+    !['status', 'upload', 'submit', 'release', 'begin-edit', 'prepare', 'cancel-review', 'sync-screenshots'].includes(
+      action
+    )
   ) {
     throw new Error(
-      'Usage: cli.mjs <chrome|ios|android> <status|upload|submit|release|begin-edit|prepare|sync-screenshots> [options]'
+      'Usage: cli.mjs <chrome|ios|android> <status|upload|submit|release|begin-edit|prepare|cancel-review|sync-screenshots> [options]'
     );
   }
   const result = { platform, action, config: join(homedir(), '.config/wallet-publishing/config.json') };
@@ -99,7 +101,10 @@ function planFor(args, config) {
     throw new Error('Release notes are only supported for iOS submit');
   if (args.preserveLegacyScreenshots && (args.version !== '1.17.7' || action === 'sync-screenshots'))
     throw new Error('Legacy screenshot preservation applies only to existing 1.17.7 publishing, never synchronization');
-  if ((action === 'begin-edit' && platform !== 'android') || (action === 'prepare' && platform !== 'ios')) {
+  if (
+    (action === 'begin-edit' && platform !== 'android') ||
+    (['prepare', 'cancel-review'].includes(action) && platform !== 'ios')
+  ) {
     throw new Error('The selected platform does not support that publishing action');
   }
   if (
@@ -159,7 +164,9 @@ function planFor(args, config) {
       options.releasePolicy = args.releasePolicy ?? 'after-approval';
       options.releaseNotes = releaseNotes ?? apple.DEFAULT_RELEASE_NOTES;
     }
-    if ((mutation && !['prepare', 'sync-screenshots'].includes(action)) || args.buildNumber !== undefined) {
+    if (action === 'cancel-review' && args.buildNumber !== undefined)
+      throw new Error('iOS cancel-review does not accept --build-number');
+    if ((mutation && !['prepare', 'cancel-review', 'sync-screenshots'].includes(action)) || args.buildNumber !== undefined) {
       if (!/^\d+(?:\.\d+){0,2}$/.test(args.buildNumber ?? ''))
         throw new Error('An explicit Apple build number is required');
       options.buildNumber = args.buildNumber;
@@ -695,16 +702,16 @@ function screenshotSummary(result, plan) {
 export async function run(argv, dependencies = {}) {
   const args = parseArgs(argv);
   if (args.help)
-    return 'Usage: cli.mjs <chrome|ios|android> <status|upload|submit|release|begin-edit|prepare|sync-screenshots> [options]\nMutations require --version X.Y.Z --network NAME --source-sha SHA --confirm X.Y.Z. Uploads require --artifact FILE --receipt FILE. Use --dry-run before authorization.';
+    return 'Usage: cli.mjs <chrome|ios|android> <status|upload|submit|release|begin-edit|prepare|cancel-review|sync-screenshots> [options]\nMutations require --version X.Y.Z --network NAME --source-sha SHA --confirm X.Y.Z. Uploads require --artifact FILE --receipt FILE. Use --dry-run before authorization.';
   const config = await (
     dependencies.readConfig ??
     (async path => document(await regularFile(path, { privateFile: true, limit: 1024 * 1024 })))
   )(expand(args.config));
   const plan = planFor(args, config);
   const artifact = plan.needsArtifact ? await verifyArtifact(plan, args, dependencies) : undefined;
-  const screenshots = await screenshotPlan(args, plan, dependencies);
+  const screenshots = plan.action === 'cancel-review' ? undefined : await screenshotPlan(args, plan, dependencies);
   const path =
-    plan.mutation && !['begin-edit', 'prepare', 'sync-screenshots'].includes(plan.action)
+    plan.mutation && !['begin-edit', 'prepare', 'cancel-review', 'sync-screenshots'].includes(plan.action)
       ? recordPath(plan)
       : undefined;
   let uploadSession;
@@ -856,7 +863,9 @@ export async function run(argv, dependencies = {}) {
     const handler =
       plan.action === 'prepare'
         ? (modules.ios?.prepare ?? (await import('./apple-prepare.mjs')).prepare)
-        : modules[plan.platform]?.[plan.action];
+        : plan.action === 'cancel-review'
+          ? modules.ios?.cancelReview
+          : modules[plan.platform]?.[plan.action];
     if (typeof handler !== 'function') throw new Error('The selected publishing operation is unavailable');
     const options = {
       ...plan.options,

@@ -3,7 +3,8 @@ import React, { FC, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { Address } from 'viem';
 
-import { Button, ErrorLine, SegmentedControl } from 'components/ui';
+import { AmountInput } from 'components/AmountInput';
+import { Button, Card, ErrorLine, SegmentedControl } from 'components/ui';
 import type { PerpsExchangeClient } from 'lib/perps/exchange-client';
 import type { AssetPosition, PerpsMarket } from 'lib/perps/types';
 import { Drawer, DrawerContent, DrawerHeader, DrawerTitle } from 'lib/ui/drawer';
@@ -89,18 +90,21 @@ export const AddRemoveMarginDrawer: FC<AddRemoveMarginDrawerProps> = ({
             aria-label={t('perpsMarginDrawerTitle', { coin: market.coin })}
           />
 
-          <label className="flex flex-col gap-1">
-            <span className="text-label text-muted">{t('perpsMarginAmountLabel')}</span>
-            <input
-              type="text"
-              inputMode="decimal"
+          <Card surface="fill" padding="tile" className="border border-hairline">
+            <AmountInput
               value={amountStr}
+              preservePrecision
+              decimalsLimit={6}
+              size="compact"
+              prefix="$"
+              accent="perps"
               placeholder={t('perpsPricePlaceholder')}
+              label={t('perpsMarginAmountLabel')}
+              aria-label={t('perpsMarginAmountLabel')}
               data-testid="perps-margin-amount-input"
-              onChange={e => setAmountStr(e.target.value)}
-              className="h-11 rounded-xl border border-hairline bg-fill px-3 text-value text-ink tabular-nums outline-none focus-visible:ring-2 focus-visible:ring-accent-perps"
+              onValueChange={value => setAmountStr(value ?? '')}
             />
-          </label>
+          </Card>
 
           <ErrorLine errorId="perpsPositionActionFailed">{errorMsg}</ErrorLine>
 

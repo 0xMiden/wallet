@@ -212,7 +212,9 @@ export const isCompletedTransaction = (message: string): boolean => {
  * chip and the receipt's hero pill; `undefined` renders Confirmed. Pending only
  * for an open Guardian-recovered order, and for auto-consumed orders that carry an explicit expiry (stamped since
  * settlement shipped) and have no settlement stamp yet — settled, legacy, and
- * manual-claim orders all fall through to Confirmed. A settledAt stamp wins over
+ * manual-claim orders all fall through to Confirmed. A manual-claim order still
+ * reads Returning funds once its expiry or Cancel is stamped, since the wallet
+ * returns its unfilled offer by itself (#2635). A settledAt stamp wins over
  * reclaimedAt (a batch containing payback notes delivered funds even if the
  * order later expired).
  *
@@ -229,7 +231,7 @@ export const swapSettlementOf = (tx: ITransaction): IHistoryEntry['swapSettlemen
   if (extra.settledAt != null) return undefined;
   if (extra.reclaimedAt != null) return 'reclaimed';
   if (tx.recovered === true) return undefined;
-  if (extra.expiryTriggeredAt != null && extra.autoConsume !== false && extra.orderId != null) return 'reclaiming';
+  if (extra.expiryTriggeredAt != null && extra.orderId != null) return 'reclaiming';
   if (extra.autoConsume !== false && extra.orderId != null && extra.expiresAt != null) return 'pending';
   return undefined;
 };
@@ -456,9 +458,11 @@ export const hasOwnBridgeBadge = (entry: IHistoryEntry): boolean =>
  * deposit stays Pending until its minted note is received. A faucet-confirmed burn must never be labeled as a
  * confirmed destination payout: it reads Confirmed once Circle confirms the withdrawal and Payout delayed after
  * 2 hours without confirmation. An Epoch deposit that is in The Compact without an allocation reads Deposit locked
- * until a retry or a withdrawal recovers it.
+ * until a retry or a withdrawal recovers it. A deposit whose note is on Miden and whose claim of it failed reads Not
+ * added to balance, also after the reconciler timed it out.
  */
 export function bridgeBadgeStatusOf(entry: IHistoryEntry, now = Date.now()): Status {
+  if (entry.txType === 'bridged-receive' && entry.depositClaimFailed !== undefined) return 'depositClaimFailed';
   if (
     entry.txType === 'bridged-receive' &&
     (entry.bridgeInProvider === 'agglayer' || entry.bridgeInProvider === 'usdcx') &&
@@ -738,9 +742,8 @@ export const TRANSACTION_COLORS = {
   // Mirrors --tx-faucet in main.css - keep both in sync; the test below is what enforces it.
   faucet: '#BA839F',
   // The slate every bridge row wears — and, since it moves no money on Miden, a
-  // Guardian op too. `TransactionIcon` paints the glyph with it and `HistoryView`
-  // hard-codes the same value as `bg-[#777487]`; keep the three in sync.
-  bridge: '#777487'
+  // Guardian op too: the `--tx-bridge` token, which `HistoryView` paints as `bg-tx-bridge`.
+  bridge: 'var(--tx-bridge)'
 } as const;
 
 /**

@@ -32,7 +32,8 @@ describe('Miden witness typestrings', () => {
       depositAmount: '1000000',
       evmRecipient,
       midenReclaimHeight: 1234,
-      market: TEST_EARN_MARKET
+      market: TEST_EARN_MARKET,
+      minTokenOut: '990000'
     });
 
     expect(task.extraDataTypestring.endsWith(MIDEN_TO_EVM_EXTRA_TYPESTRING)).toBe(true);

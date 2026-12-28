@@ -15,13 +15,15 @@ import React, { type FC, useState } from 'react';
 import { motion } from 'framer-motion';
 import { useTranslation } from 'react-i18next';
 
+import { SHIELD_ZONE_THEME } from 'app/components/shield/ShieldZoneStyles';
 import { useExploreMotion } from 'lib/animation';
 import { type ExploreItem } from 'lib/dapp-browser';
 import { EXPLORE_FILTERS, getExploreCategoryGroup } from 'lib/dapp-browser/explore-catalog';
 import { hapticLight } from 'lib/mobile/haptics';
+import { useBurnerShieldEnabled } from 'lib/remote-config/use-feature-availability';
 import { cn } from 'lib/ui/util';
 
-import { AppIcon, AppName, appTint } from './AppIcon';
+import { AppIcon, AppName, appTint, isRemoteIconUrl } from './AppIcon';
 
 export interface FeaturedCardProps {
   item: ExploreItem;
@@ -62,10 +64,13 @@ export function isLightColor(hex: string): boolean {
 export const FeaturedCard: FC<FeaturedCardProps> = ({ item, headline, onOpen, look = 'spotlight', className }) => {
   const { t } = useTranslation();
   const { press } = useExploreMotion();
-  const [markBroken, setMarkBroken] = useState(false);
+  const [brokenMark, setBrokenMark] = useState<string | null>(null);
+  const markBroken = Boolean(item.icon) && brokenMark === item.icon;
   const brand = item.brandColor ?? appTint(item.url);
   const group = getExploreCategoryGroup(item.category);
   const categoryKey = EXPLORE_FILTERS.find(filter => filter.id === group)?.labelKey;
+  const burnerShieldEnabled = useBurnerShieldEnabled();
+  const showPublicZoneBadge = burnerShieldEnabled && item.zone === 'public';
 
   if (look === 'store') {
     return (
@@ -76,31 +81,42 @@ export const FeaturedCard: FC<FeaturedCardProps> = ({ item, headline, onOpen, lo
           hapticLight();
           onOpen(item.url);
         }}
-        aria-label={item.name}
+        aria-label={showPublicZoneBadge ? `${item.name}, ${t('shieldExploreZonePublic')}` : item.name}
         data-testid="explore-featured-card"
         data-dapp-url={item.url}
         className={cn(
-          'flex w-full flex-col overflow-hidden rounded-[18px] bg-page text-left face-heading outline-none ring-1 ring-hairline ring-inset',
+          'flex w-full flex-col overflow-hidden rounded-2xl border border-hairline bg-page text-left face-heading outline-none',
           'focus-visible:ring-2 focus-visible:ring-accent-primary focus-visible:ring-offset-2 focus-visible:ring-offset-page',
           className
         )}
       >
-        <span
-          data-slot="featured-art"
-          aria-hidden="true"
-          className="relative block h-37.5 w-full shrink-0 overflow-hidden"
-          style={{ backgroundColor: brand }}
-        >
-          {item.icon && !markBroken && (
-            <img
-              src={item.icon}
-              alt=""
-              draggable={false}
-              onError={() => setMarkBroken(true)}
-              className="absolute -top-6.5 -right-5.5 size-42.5 -rotate-12 rounded-[28px] object-cover shadow-raised"
-            />
+        <span className="relative block h-37.5 w-full shrink-0 overflow-hidden">
+          <span
+            data-slot="featured-art"
+            aria-hidden="true"
+            className="absolute inset-0 block"
+            style={{ backgroundColor: brand }}
+          >
+            {item.icon && !markBroken && (
+              <img
+                src={item.icon}
+                alt=""
+                draggable={false}
+                crossOrigin={isRemoteIconUrl(item.icon) ? 'anonymous' : undefined}
+                referrerPolicy={isRemoteIconUrl(item.icon) ? 'no-referrer' : undefined}
+                onError={() => setBrokenMark(item.icon ?? null)}
+                className="absolute -top-6.5 -right-5.5 size-42.5 -rotate-12 rounded-[28px] object-cover shadow-raised"
+              />
+            )}
+          </span>
+          {showPublicZoneBadge ? (
+            <span className="absolute top-3 left-3 flex items-center gap-1.5">
+              {categoryKey && <CategoryPill>{t(categoryKey)}</CategoryPill>}
+              <span className={SHIELD_ZONE_THEME.public.overlayBadgeClass}>{t('shieldExploreZonePublic')}</span>
+            </span>
+          ) : (
+            categoryKey && <CategoryPill className="absolute top-3 left-3">{t(categoryKey)}</CategoryPill>
           )}
-          {categoryKey && <CategoryPill className="absolute top-3 left-3">{t(categoryKey)}</CategoryPill>}
         </span>
         <span className="flex flex-1 flex-col px-4 pt-3.5 pb-4.5">
           <span className="flex items-center gap-2">
@@ -126,7 +142,7 @@ export const FeaturedCard: FC<FeaturedCardProps> = ({ item, headline, onOpen, lo
         hapticLight();
         onOpen(item.url);
       }}
-      aria-label={item.name}
+      aria-label={showPublicZoneBadge ? `${item.name}, ${t('shieldExploreZonePublic')}` : item.name}
       data-testid="explore-featured-card"
       data-dapp-url={item.url}
       className={cn(
@@ -143,14 +159,23 @@ export const FeaturedCard: FC<FeaturedCardProps> = ({ item, headline, onOpen, lo
           alt=""
           aria-hidden="true"
           draggable={false}
-          onError={() => setMarkBroken(true)}
+          crossOrigin={isRemoteIconUrl(item.icon) ? 'anonymous' : undefined}
+          referrerPolicy={isRemoteIconUrl(item.icon) ? 'no-referrer' : undefined}
+          onError={() => setBrokenMark(item.icon ?? null)}
           className="absolute -right-10 bottom-10 h-56 w-56 -rotate-12 rounded-4xl object-cover shadow-raised"
         />
       )}
       {/* A scrim from the top of the art, so the headline reads over the logo on any brand color. */}
       <span aria-hidden="true" className="absolute inset-0 bg-linear-to-b from-pure-black/50 to-transparent to-55%" />
       <span className="relative px-4.5 pt-4.5">
-        {categoryKey && <CategoryPill>{t(categoryKey)}</CategoryPill>}
+        {showPublicZoneBadge ? (
+          <span className="flex items-center gap-1.5">
+            {categoryKey && <CategoryPill>{t(categoryKey)}</CategoryPill>}
+            <span className={SHIELD_ZONE_THEME.public.overlayBadgeClass}>{t('shieldExploreZonePublic')}</span>
+          </span>
+        ) : (
+          categoryKey && <CategoryPill>{t(categoryKey)}</CategoryPill>
+        )}
         <span className="mt-2.5 line-clamp-4 block max-w-65 text-hero-name font-extrabold text-balance">
           {headline ?? item.tagline}
         </span>

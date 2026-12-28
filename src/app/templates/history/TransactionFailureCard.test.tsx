@@ -1,6 +1,6 @@
 import React from 'react';
 
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 import { REMOTE_PROVER_FAILED_ERROR } from 'lib/miden/transaction/constants';
 
@@ -9,6 +9,15 @@ import { TransactionFailureCard } from './TransactionFailureCard';
 jest.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key })
 }));
+
+const mockClipboardWrite = jest.fn();
+jest.mock('@capacitor/clipboard', () => ({
+  Clipboard: { write: (...args: unknown[]) => mockClipboardWrite(...args) }
+}));
+
+beforeEach(() => {
+  mockClipboardWrite.mockReset().mockResolvedValue(undefined);
+});
 
 // Unmocked: renders through the real `DetailSection` → `DetailCard` (`divide-y`),
 // which is exactly what the structural assertions below depend on.
@@ -50,14 +59,14 @@ describe('TransactionFailureCard', () => {
     render(<TransactionFailureCard errorMessage="Transaction was cancelled by user" isCancelled />);
 
     expect(screen.getByText('cancelled')).toBeInTheDocument();
-    expect(screen.getByText('Transaction was cancelled by user')).toHaveClass('text-gray-500');
+    expect(screen.getByText('Transaction was cancelled by user')).toHaveClass('text-muted');
   });
 
   it('titles the card "error" and reads the message in negative ink otherwise', () => {
     render(<TransactionFailureCard errorMessage="Prover timed out" />);
 
     expect(screen.getByText('error')).toBeInTheDocument();
-    expect(screen.getByText('Prover timed out')).toHaveClass('text-status-negative');
+    expect(screen.getByText('Prover timed out')).toHaveClass('text-negative-ink');
   });
 
   it('titles the card "notConfirmed" with the hint as its body and the reason behind the disclosure', () => {
@@ -93,6 +102,23 @@ describe('TransactionFailureCard', () => {
       expect(screen.getByTestId('history-unconfirmed-hint')).toHaveTextContent(hintKey);
     }
   );
+
+  it('copies the report it is given, not the raw error', async () => {
+    const report = 'Miden Wallet error report\nWallet row: row-1';
+    render(<TransactionFailureCard errorMessage="Prover timed out" rawErrorMessage="Error: 503" report={report} />);
+
+    fireEvent.click(screen.getByTestId('error-details-copy'));
+
+    await waitFor(() => expect(mockClipboardWrite).toHaveBeenCalledWith({ string: report }));
+    expect(mockClipboardWrite).toHaveBeenCalledTimes(1);
+  });
+
+  it('offers the copy action for a report with no raw error, with no toggle', () => {
+    render(<TransactionFailureCard errorMessage="Prover timed out" report="Miden Wallet error report" />);
+
+    expect(screen.getByTestId('error-details-copy')).toBeInTheDocument();
+    expect(screen.queryByText('showFullError')).not.toBeInTheDocument();
+  });
 
   it('lets isUnconfirmed outrank isCancelled: a stamped user cancel is both', () => {
     render(<TransactionFailureCard errorMessage="Transaction was cancelled by user" isUnconfirmed isCancelled />);

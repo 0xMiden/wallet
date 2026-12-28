@@ -6,6 +6,7 @@ import { PageActiveContext } from 'app/layouts/page-active';
 import { FlowPresentationProvider } from 'components/flow/FlowPresentation';
 import { putToStorage } from 'lib/miden/front/storage';
 import { PERPS_PREFS_STORAGE_KEY } from 'lib/perps/config';
+import { PerpsError } from 'lib/perps/errors';
 import { usePerpsStore } from 'lib/perps/store';
 import type { PerpsMarket, PerpsOrderDraft } from 'lib/perps/types';
 import { isMobile } from 'lib/platform';
@@ -50,12 +51,22 @@ jest.mock('lib/telemetry/report-operation', () => ({
 jest.mock('lib/telemetry', () => ({
   classifyError: jest.fn(() => 'unknown')
 }));
+const mockReportUserVisibleError = jest.fn();
+jest.mock('lib/telemetry/user-visible-error', () => ({
+  ...jest.requireActual<typeof import('lib/telemetry/user-visible-error')>('lib/telemetry/user-visible-error'),
+  reportUserVisibleError: (...args: unknown[]) => mockReportUserVisibleError(...args)
+}));
 jest.mock('lib/platform', () => ({
   ...jest.requireActual<typeof import('lib/platform')>('lib/platform'),
   isMobile: jest.fn(() => false)
 }));
 
 let mockKeyboardOpen = false;
+let mockRewardsUiEnabled = false;
+jest.mock('lib/feature-flags', () => ({
+  ...jest.requireActual<typeof import('lib/feature-flags')>('lib/feature-flags'),
+  isRewardsUiEnabled: () => mockRewardsUiEnabled
+}));
 jest.mock('lib/mobile/keyboard-inset', () => ({
   useKeyboardOpen: () => mockKeyboardOpen
 }));
@@ -126,6 +137,7 @@ describe('PerpsOrderEntry', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    mockRewardsUiEnabled = false;
     jest.mocked(isMobile).mockReturnValue(false);
     mockKeyboardOpen = false;
     mockSearch = '';
@@ -438,6 +450,184 @@ describe('PerpsOrderEntry', () => {
     });
   });
 
+  it.each([
+    {
+      step: 'ensure_agent_approved',
+      setup: () => mockEnsureAgentApproved.mockRejectedValueOnce(new Error('agent_not_initialized 0xdeadbeef $42000')),
+      expectedCode: 'agent_unapproved',
+      needsBuilder: false,
+      reduceOnly: false
+    },
+    {
+      step: 'update_leverage',
+      setup: () =>
+        mockUpdateLeverage.mockRejectedValueOnce(new Error('429 rate limit mtst1aqsjql4cyylvpu2d2cwpxumpvvw5depe')),
+      expectedCode: 'rate_limited',
+      needsBuilder: false,
+      reduceOnly: false
+    },
+    {
+      step: 'approve_builder_fee',
+      setup: () =>
+        mockApproveBuilderFee.mockRejectedValueOnce(
+          new PerpsError('UNKNOWN', 'perpsErrorUnknown', 'User rejected signature 0xabcdef', false)
+        ),
+      expectedCode: 'user_rejected',
+      needsBuilder: true,
+      reduceOnly: false
+    },
+    {
+      step: 'place_order',
+      setup: () => mockPlaceOrder.mockRejectedValueOnce(new Error('Insufficient margin for order $12345.67')),
+      expectedCode: 'insufficient_margin',
+      needsBuilder: false,
+      reduceOnly: true
+    },
+    {
+      step: 'partial_errors',
+      setup: () =>
+        mockPlaceOrder.mockResolvedValueOnce({
+          ok: true,
+          reconciled: false,
+          statuses: [{ error: 'stale oracle price 0xdeadbeef' }],
+          partialErrors: [{ index: 0, error: 'stale oracle price 0xdeadbeef' }]
+        }),
+      expectedCode: 'stale_price',
+      needsBuilder: false,
+      reduceOnly: true
+    }
+  ] as const)(
+    'reports closed $step diagnostics and $expectedCode on perpsOrderSubmitFailed',
+    async ({ step, setup, expectedCode, needsBuilder, reduceOnly }) => {
+      mockReportUserVisibleError.mockClear();
+      const prevConfig = mockRuntime.perpsConfig;
+      jest.useFakeTimers();
+      try {
+        if (needsBuilder) {
+          (mockRuntime as { perpsConfig: typeof prevConfig & { builderAddress?: string } }).perpsConfig = {
+            ...prevConfig,
+            maxBuilderFeeBps: 5,
+            builderAddress: '0x3333333333333333333333333333333333333333'
+          };
+          usePerpsStore.setState({ builderFeeConsentedBps: 0, builderFeeConsentedByAddress: {} });
+        }
+        setup();
+        if (reduceOnly) {
+          usePerpsStore.setState({ proMode: true });
+        }
+        render(<PerpsOrderEntry coin="BTC" />);
+        fireEvent.change(screen.getByTestId('perps-size-input'), { target: { value: '0.002' } });
+        if (reduceOnly) {
+          fireEvent.click(screen.getByTestId('perps-reduce-only-toggle'));
+        }
+        await act(async () => {
+          fireEvent.click(screen.getByTestId('perps-order-swipe'), { detail: 0 });
+        });
+        await act(async () => {
+          jest.advanceTimersByTime(1000);
+        });
+        expect(screen.getByRole('alert')).toHaveTextContent('perpsOrderSubmitFailed');
+        expect(mockReportUserVisibleError).toHaveBeenCalledWith('perpsOrderSubmitFailed', 'inline', {
+          kind: 'perps_order_submit',
+          perpsOrderSubmitOrigin: step,
+          perpsOrderErrorCode: expectedCode
+        });
+      } finally {
+        mockRuntime.perpsConfig = prevConfig;
+        jest.useRealTimers();
+      }
+    }
+  );
+
+  it('falls back to unknown error code when a thrown error object throws on message access', async () => {
+    mockReportUserVisibleError.mockClear();
+    const hostileError = Object.create(null);
+    jest.useFakeTimers();
+    try {
+      mockPlaceOrder.mockRejectedValueOnce(hostileError);
+      render(<PerpsOrderEntry coin="BTC" />);
+      fireEvent.change(screen.getByTestId('perps-size-input'), { target: { value: '0.002' } });
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('perps-order-swipe'), { detail: 0 });
+      });
+      await act(async () => {
+        jest.advanceTimersByTime(1000);
+      });
+      expect(screen.getByRole('alert')).toHaveTextContent('perpsOrderSubmitFailed');
+      expect(mockReportUserVisibleError).toHaveBeenCalledWith('perpsOrderSubmitFailed', 'inline', {
+        kind: 'perps_order_submit',
+        perpsOrderSubmitOrigin: 'place_order',
+        perpsOrderErrorCode: 'unknown'
+      });
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('keeps unknown code for unclassifiable PerpsError UNKNOWN messages', async () => {
+    mockReportUserVisibleError.mockClear();
+    const prevConfig = mockRuntime.perpsConfig;
+    jest.useFakeTimers();
+    try {
+      (mockRuntime as { perpsConfig: typeof prevConfig & { builderAddress?: string } }).perpsConfig = {
+        ...prevConfig,
+        maxBuilderFeeBps: 5,
+        builderAddress: '0x3333333333333333333333333333333333333333'
+      };
+      usePerpsStore.setState({ builderFeeConsentedBps: 0, builderFeeConsentedByAddress: {} });
+      mockApproveBuilderFee.mockRejectedValueOnce(
+        new PerpsError('UNKNOWN', 'perpsErrorUnknown', 'unrecognized local failure', false)
+      );
+      render(<PerpsOrderEntry coin="BTC" />);
+      fireEvent.change(screen.getByTestId('perps-size-input'), { target: { value: '0.002' } });
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('perps-order-swipe'), { detail: 0 });
+      });
+      await act(async () => {
+        jest.advanceTimersByTime(1000);
+      });
+      expect(screen.getByRole('alert')).toHaveTextContent('perpsOrderSubmitFailed');
+      expect(mockReportUserVisibleError).toHaveBeenCalledWith('perpsOrderSubmitFailed', 'inline', {
+        kind: 'perps_order_submit',
+        perpsOrderSubmitOrigin: 'approve_builder_fee',
+        perpsOrderErrorCode: 'unknown'
+      });
+    } finally {
+      mockRuntime.perpsConfig = prevConfig;
+      jest.useRealTimers();
+    }
+  });
+
+  it('reports prepare_order when local quantization throws before placeOrder', async () => {
+    mockReportUserVisibleError.mockClear();
+    jest.useFakeTimers();
+    try {
+      usePerpsStore.setState({
+        proMode: true,
+        markets: [{ ...BTC_MARKET, markPx: '0' }],
+        mids: {}
+      });
+      render(<PerpsOrderEntry coin="BTC" />);
+      fireEvent.change(screen.getByTestId('perps-size-input'), { target: { value: '0.002' } });
+      fireEvent.click(screen.getByTestId('perps-reduce-only-toggle'));
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('perps-order-swipe'), { detail: 0 });
+      });
+      await act(async () => {
+        jest.advanceTimersByTime(1000);
+      });
+      expect(mockPlaceOrder).not.toHaveBeenCalled();
+      expect(screen.getByRole('alert')).toHaveTextContent('perpsOrderSubmitFailed');
+      expect(mockReportUserVisibleError).toHaveBeenCalledWith('perpsOrderSubmitFailed', 'inline', {
+        kind: 'perps_order_submit',
+        perpsOrderSubmitOrigin: 'prepare_order',
+        perpsOrderErrorCode: 'unknown'
+      });
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it('approves ceiling builder fee on first non-reduceOnly order, persists consent, and skips re-approval once consented', async () => {
     const builderAddress = '0x3333333333333333333333333333333333333333';
     const prevConfig = mockRuntime.perpsConfig;
@@ -496,7 +686,46 @@ describe('PerpsOrderEntry', () => {
     }
   });
 
+  it('hides perps-fee-tier-pill by default while still submitting discounted builder fee', async () => {
+    const builderAddress = '0x3333333333333333333333333333333333333333';
+    const prevConfig = mockRuntime.perpsConfig;
+    try {
+      (mockRuntime as { perpsConfig: typeof prevConfig & { builderAddress?: string } }).perpsConfig = {
+        ...prevConfig,
+        maxBuilderFeeBps: 5,
+        builderAddress
+      };
+      usePerpsStore.setState({
+        builderFeeConsentedBps: 5,
+        builderFeeConsentedByAddress: { '0x1111111111111111111111111111111111111111': 5 }
+      });
+      useRewardsStore.setState({
+        state: { feeTierId: 'gold', tierId: 'gold' } as any,
+        eligibility: { isMainnet: true } as any
+      });
+      mockPlaceOrder.mockClear();
+
+      const view = render(<PerpsOrderEntry coin="BTC" />);
+      expect(screen.queryByTestId('perps-fee-tier-pill')).not.toBeInTheDocument();
+
+      fireEvent.change(screen.getByTestId('perps-size-input'), { target: { value: '0.002' } });
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('perps-order-swipe'), { detail: 0 });
+      });
+      await waitFor(() => {
+        expect(mockPlaceOrder).toHaveBeenCalledWith(
+          expect.objectContaining({ builder: { address: builderAddress, feeBps: 2 } })
+        );
+      });
+      view.unmount();
+    } finally {
+      mockRuntime.perpsConfig = prevConfig;
+      useRewardsStore.getState().resetMemory();
+    }
+  });
+
   it('applies seasonal tier builder fee discount, omits pill at maxBuilderFeeBps=0, and omits builder on normalTpsl', async () => {
+    mockRewardsUiEnabled = true;
     const builderAddress = '0x3333333333333333333333333333333333333333';
     const prevConfig = mockRuntime.perpsConfig;
     try {
@@ -545,6 +774,7 @@ describe('PerpsOrderEntry', () => {
       });
       goldView.unmount();
     } finally {
+      mockRewardsUiEnabled = false;
       mockRuntime.perpsConfig = prevConfig;
       useRewardsStore.getState().resetMemory();
     }
@@ -602,16 +832,18 @@ describe('PerpsOrderEntry', () => {
 
     fireEvent.change(screen.getByTestId('perps-size-input'), { target: { value: '0.01' } });
     fireEvent.click(screen.getByText('perpsOrderTypeLimit'));
-    for (const invalidPrice of ['.', '95,000', 'Infinity']) {
+    for (const invalidPrice of ['.', 'Infinity', '0']) {
       fireEvent.change(screen.getByTestId('perps-limit-price-input'), { target: { value: invalidPrice } });
       expect(screen.getByTestId('perps-order-swipe')).toBeDisabled();
     }
+    expect(screen.getByTestId('perps-limit-price-input')).toHaveValue('0');
 
     fireEvent.click(screen.getByText('perpsOrderTypeStopMarket'));
-    for (const invalidPrice of ['.', '95,000', 'Infinity']) {
+    for (const invalidPrice of ['.', 'Infinity', '0']) {
       fireEvent.change(screen.getByTestId('perps-trigger-price-input'), { target: { value: invalidPrice } });
       expect(screen.getByTestId('perps-order-swipe')).toBeDisabled();
     }
+    expect(screen.getByTestId('perps-trigger-price-input')).toHaveValue('0');
 
     // Back to market order: reduceOnly with raw 0.005 rounds to '0' at szDecimals=2 -> disabled.
     fireEvent.click(screen.getByText('perpsOrderTypeMarket'));

@@ -131,7 +131,8 @@ const CHOICE_FOCUS: Record<FlowAccent, string> = {
   earn: 'focus-visible:ring-accent-earn',
   swap: 'focus-visible:ring-accent-swap',
   perps: 'focus-visible:ring-accent-perps',
-  predictions: 'focus-visible:ring-accent-predictions'
+  predictions: 'focus-visible:ring-accent-predictions',
+  packet: 'focus-visible:ring-accent-packet'
 };
 
 const CHOICE_AFTER_FOCUS: Record<FlowAccent, string> = {
@@ -141,7 +142,8 @@ const CHOICE_AFTER_FOCUS: Record<FlowAccent, string> = {
   earn: 'focus-visible:after:ring-accent-earn',
   swap: 'focus-visible:after:ring-accent-swap',
   perps: 'focus-visible:after:ring-accent-perps',
-  predictions: 'focus-visible:after:ring-accent-predictions'
+  predictions: 'focus-visible:after:ring-accent-predictions',
+  packet: 'focus-visible:after:ring-accent-packet'
 };
 
 /**

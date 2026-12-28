@@ -66,6 +66,7 @@ interface OneClickMidenDepositDetails extends OneClickTrackingInput {
   accountId: string;
   accountAddress: string;
   marketDeposit?: IMarketDepositExtraInputs;
+  shieldFunding?: true;
 }
 
 function oneClickOf(transaction: ITransaction): IOneClickTrackingData | undefined {
@@ -190,8 +191,15 @@ export async function initiateOneClickMidenDeposit(
     faucetId: input.faucetId,
     amount: BigInt(tracking.amount)
   };
-  if (input.marketDeposit !== undefined) {
-    return initiateNearIntentsSendTransaction(send, tracking, authorization, delegateTransaction, input.marketDeposit);
+  if (input.marketDeposit !== undefined || input.shieldFunding !== undefined) {
+    return initiateNearIntentsSendTransaction(
+      send,
+      tracking,
+      authorization,
+      delegateTransaction,
+      input.marketDeposit,
+      input.shieldFunding
+    );
   }
   return delegateTransaction !== undefined
     ? initiateNearIntentsSendTransaction(send, tracking, authorization, delegateTransaction)

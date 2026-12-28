@@ -4,11 +4,17 @@
 //   cost = gas × expected gas price                            (wei)
 //   fee  = cost × price(native in USD) ÷ price(token in USD)    (token base units, rounded up)
 //
+// The gas is the gas of the quote (quote-gas.ts), which comes from the node's estimates. An estimate is the smallest
+// gas limit at which the batch passes, so it is never below the gas that the batch uses. The fee thus has no margin.
+//
 // A price arrives as decimal text. The Worker reads it as an integer and a power of ten (`Decimal`), and keeps the fee
 // as one exact fraction until the last step, which rounds up. No step multiplies a token amount by a float.
 
-/** Add this percentage to the expected cost to allow for changes in gas price and gas use. */
-export const QUOTE_MARGIN_PERCENT = 15n;
+/**
+ * The gas check of the relay route lets the signed estimate be this percentage above the gas of the quote. The quote
+ * does not bind the calls, and the wallet relays a batch whose amounts are not the ones of the quote.
+ */
+export const QUOTE_GAS_ALLOWANCE_PERCENT = 15n;
 /** The tolerance for the difference between the quote estimate and the signed estimate. */
 const GAS_ESTIMATE_TOLERANCE_PERCENT = 5n;
 /** A quote is valid for this many seconds after the Worker makes it. */
@@ -69,15 +75,17 @@ export interface FeeInput {
   tokenDecimals: number;
   /** True when the fee token is the native coin: then the fee is the cost in wei. */
   native: boolean;
+  /** Optional OP-Stack / rollup L1 data fee in wei added on top of `gas * gasPrice`. */
+  l1FeeWei?: bigint;
 }
 
 /**
  * The exact fee, before rounding:
- *   gas × gasPrice × nativeUnits × 10^tokenScale × 10^tokenDecimals
+ *   (gas × gasPrice + l1FeeWei) × nativeUnits × 10^tokenScale × 10^tokenDecimals
  *   ÷ (10^18 × 10^nativeScale × tokenUnits)
  */
 export function exactFee(input: FeeInput): Fraction {
-  const cost = input.gas * input.gasPrice;
+  const cost = input.gas * input.gasPrice + (input.l1FeeWei ?? 0n);
   if (input.native) return { numerator: cost, denominator: 1n };
   const { nativePrice, tokenPrice } = input;
   return {
@@ -86,23 +94,16 @@ export function exactFee(input: FeeInput): Fraction {
   };
 }
 
-/** `⌈fraction × percent / 100⌉`. */
-function scaledUp({ numerator, denominator }: Fraction, percent: bigint): bigint {
-  const top = numerator * percent;
-  const bottom = denominator * 100n;
-  return (top + bottom - 1n) / bottom;
-}
-
 /**
- * The fee that the Worker quotes: the exact fee plus QUOTE_MARGIN_PERCENT, rounded up once, and at least 1 base unit,
- * because a fee call of 0 is not a fee call (`readFeeCall`).
+ * The fee that the Worker quotes: the exact fee, rounded up once, and at least 1 base unit, because a fee call of 0
+ * is not a fee call (`readFeeCall`). It adds no margin.
  */
-export function quotedFee(fee: Fraction): bigint {
-  const quoted = scaledUp(fee, 100n + QUOTE_MARGIN_PERCENT);
+export function quotedFee({ numerator, denominator }: Fraction): bigint {
+  const quoted = (numerator + denominator - 1n) / denominator;
   return quoted > 0n ? quoted : 1n;
 }
 
-/** The largest signed gas estimate the quote covers with the margin and estimate tolerance. */
+/** The largest signed gas estimate that the relay route takes for a quote: its gas, the allowance and the tolerance. */
 export function maxGasForQuote(gas: bigint): bigint {
-  return (gas * (100n + QUOTE_MARGIN_PERCENT)) / (100n - GAS_ESTIMATE_TOLERANCE_PERCENT);
+  return (gas * (100n + QUOTE_GAS_ALLOWANCE_PERCENT)) / (100n - GAS_ESTIMATE_TOLERANCE_PERCENT);
 }

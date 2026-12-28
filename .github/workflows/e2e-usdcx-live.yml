@@ -294,15 +294,10 @@ jobs:
         env:
           E2E_FIXTURE_PRELAUNCH_TESTNET: 'true'
 
-      - name: Build iOS app
-        # Self-heal the recurring GitHub macOS-runner SwiftPM cache corruption:
-        # on a failed build, wipe the SwiftPM cache + derived data and retry once.
-        run: |
-          yarn test:e2e:mobile:build || {
-            echo "::warning::iOS build failed; clearing SwiftPM cache (runner cache corruption) and retrying once"
-            rm -rf "$HOME/Library/Caches/org.swift.swiftpm" ios/App/build
-            yarn test:e2e:mobile:build
-          }
+      - name: Build or restore iOS app
+        uses: ./.github/actions/ios-e2e-app
+        with:
+          patched: ${{ steps.inject-web-sdk.outputs.patched == 'true' || steps.inject-guardian.outputs.patched == 'true' }}
 
       # Linked dependency heads are resolved per job, so those jobs build their own app.
       - name: Archive simulator app

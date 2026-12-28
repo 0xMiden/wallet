@@ -15,7 +15,10 @@ jest.mock('../sdk/helpers', () => ({
   sameWalletAccountId: (a: string, b: string) => a.split('_')[0] === b.split('_')[0]
 }));
 jest.mock('lib/telemetry/report-operation', () => ({ reportOperation: jest.fn() }));
-jest.mock('lib/telemetry/transaction-failure', () => ({ reportTransactionFailure: jest.fn() }));
+jest.mock('lib/telemetry/transaction-failure', () => ({
+  reportTransactionFailure: jest.fn(),
+  submitRejectedNodeError: jest.requireActual('lib/telemetry/transaction-failure').submitRejectedNodeError
+}));
 
 const NOW = Math.floor(Date.now() / 1000);
 const hex = (n: number) => `0x${n.toString(16).padStart(64, '0')}`;

@@ -17,6 +17,7 @@ import {
 } from 'lib/telemetry/proof-wait-availability-diagnostics';
 import { reportTransactionFailure, type TransactionFailure } from 'lib/telemetry/transaction-failure';
 
+import { settleLandedClaimPacketConsume } from './claim-packet-settlement';
 import { TRANSACTION_NEVER_COMMITTED_ERROR } from './constants';
 import {
   applyVerifiedLanding,
@@ -491,7 +492,10 @@ async function writeLanding(
   if (landed === undefined) return false;
   if (addedTarget !== undefined || addedExecuteNotes) countNoteDeliveryWrite();
   reportVerifiedLanding(landed);
-  if (landed.type === 'consume') await adoptLandedConsume(landed.id);
+  if (landed.type === 'consume') {
+    await adoptLandedConsume(landed.id);
+    await settleLandedClaimPacketConsume(landed.id);
+  }
   return true;
 }
 
@@ -568,6 +572,7 @@ async function writeNeverCommitted(rowId: string, judgement: RowJudgement, nowSe
       entryPoint: failed.consumeEntryPoint,
       lastDeferral: failed.lastDeferral,
       feeAdmission: failed.feeAdmission,
+      feeBalanceUnknownReason: failed.feeBalanceUnknownReason,
       reason: 'never_committed',
       neverCommittedRule: judgement.neverCommittedBy,
       alreadyReported,

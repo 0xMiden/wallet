@@ -293,7 +293,7 @@ async function exerciseMarkets({
   expect(await sidepanel.locator('[data-tabbar-footer="true"] nav button').count()).toBe(4);
   await assertNoHorizontalOverflow(sidepanel);
 
-  await sidepanel.locator('[data-tabbar-footer="true"]').getByRole('button', { name: 'Markets' }).click();
+  await sidepanel.getByTestId('topbar-markets-button').click();
   const mobileMarkets = await waitForMobileLayer(sidepanel, '/markets');
   await expect(mobileMarkets.getByTestId('markets-lens-rail')).toBeVisible({ timeout: 15_000 });
   await assertNoHorizontalOverflow(sidepanel);

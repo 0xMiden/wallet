@@ -174,9 +174,24 @@ it('drops a basket whose constituent has no price asset or no decimals', () => {
 });
 
 it('drops a basket that has no price asset itself', () => {
-  expect(
-    parseTokenList(list([basket(['mtst1bbb'], { symbol: 'bsk' }), coin('mtst1bbb', 'BBB')]), 'testnet')?.baskets.size
-  ).toBe(0);
+  const parsed = parseTokenList(list([basket(['mtst1bbb'], { symbol: 'bsk' }), coin('mtst1bbb', 'BBB')]), 'testnet');
+  expect(parsed?.baskets.size).toBe(0);
+  expect(parsed?.declaredBasketIds.has('mtst1bsk')).toBe(true);
+});
+
+it('records every non-nullish declared basket id even when dropped from usable baskets', () => {
+  const parsed = parseTokenList(
+    list([
+      basket(['mtst1zzz']),
+      token({ faucetId: 'mtst1bad', symbol: 'BAD', basket: 'malformed' }),
+      token({ faucetId: 'mtst1nul', symbol: 'NUL', basket: null }),
+      token({ faucetId: 'mtst1und', symbol: 'UND', basket: undefined }),
+      coin('mtst1bbb', 'BBB')
+    ]),
+    'testnet'
+  );
+  expect(parsed?.baskets.size).toBe(0);
+  expect(parsed?.declaredBasketIds).toEqual(new Set(['mtst1bsk', 'mtst1bad']));
 });
 
 it("keeps each token's symbol as the list writes it", () => {

@@ -11,6 +11,7 @@ import {
   getEffectiveNetworkName,
   hasCustomEndpointOverride
 } from 'lib/miden-chain/effective-endpoints';
+import { useBurnerShieldEnabled } from 'lib/remote-config/use-feature-availability';
 import { onStorageCleared } from 'lib/storage-cleared';
 
 import { backfillWalletBadges } from './backfill';
@@ -70,7 +71,11 @@ async function readIndexedRows(wanted: readonly BadgeId[]) {
 }
 
 export function useBadgeBackfill(networkId: string): void {
-  const { accounts } = useMidenContext();
+  const { accounts, refreshBackup } = useMidenContext();
+  const burnerShieldEnabled = useBurnerShieldEnabled();
+  useEffect(() => {
+    refreshBackup?.('badges-open')?.catch(error => console.warn('[badges] backup badge refresh failed', error));
+  }, [refreshBackup]);
   const accountKey = accounts
     .map(account => account.publicKey)
     .sort()
@@ -82,28 +87,37 @@ export function useBadgeBackfill(networkId: string): void {
       __resetBadgeBackfillScanForTests();
     });
     let signatureToCommit: string | undefined;
+    let settled = true;
     const isCurrent = () =>
       active && getEffectiveNetworkName() === 'mainnet' && !hasCustomEndpointOverride(getActiveOverride());
     void backfillWalletBadges({
       readAwards: async () => readEarnedBadges(await fetchFromStorage(BADGE_STORAGE_KEY)),
       readTransactions: async wanted => {
         const indexed = await readIndexedRows(wanted);
-        signatureToCommit = JSON.stringify({ accountKey, networkId, wanted, rows: indexed.signatureRows });
+        signatureToCommit = JSON.stringify({
+          accountKey,
+          networkId,
+          burnerShieldEnabled,
+          wanted,
+          rows: indexed.signatureRows
+        });
         if (signatureToCommit === completedScanSignature) return [];
         return indexed.materialize();
       },
       accounts: accountKey ? accountKey.split('\n') : [],
       isCurrent: () =>
         active && getEffectiveNetworkName() === 'mainnet' && !hasCustomEndpointOverride(getActiveOverride()),
-      mergeAwards: mergeBadgeAwards
+      mergeAwards: async (additions, current, witnesses) => {
+        settled = await mergeBadgeAwards(additions, current, witnesses);
+      }
     })
       .then(() => {
-        if (signatureToCommit !== undefined && isCurrent()) completedScanSignature = signatureToCommit;
+        if (settled && signatureToCommit !== undefined && isCurrent()) completedScanSignature = signatureToCommit;
       })
       .catch(error => console.warn('[badges] history backfill failed', error));
     return () => {
       active = false;
       stopReset();
     };
-  }, [accountKey, networkId]);
+  }, [accountKey, networkId, burnerShieldEnabled]);
 }

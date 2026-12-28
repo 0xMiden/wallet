@@ -521,6 +521,71 @@ describe('a request link', () => {
     expect(requestAnswer(signed!, session)).toEqual({ response: { type: 'LOGIN_SIGN_RESPONSE', signature: 'BAUG' } });
   });
 
+  it('forwards guardianAuth and multisigProposalApproval requests to the wallet', async () => {
+    const session = await connected();
+    const guardianReq = {
+      type: 'GUARDIAN_AUTH_REQUEST',
+      version: 1,
+      sourceAccountId: 'acc',
+      sourcePublicKey: 'pk',
+      operation: {
+        version: 1,
+        kind: 'lookup',
+        guardianEndpoint: 'https://guardian.testnet.miden.io',
+        signerCommitment: '0x01',
+        keyCommitment: '0x01',
+        timestampMs: 1_700_000_000_000
+      }
+    };
+    mockProcessDApp.mockResolvedValueOnce({
+      type: 'GUARDIAN_AUTH_RESPONSE',
+      signature: 'c2ln',
+      scheme: 'ecdsa',
+      publicKey: 'cGs=',
+      signedCommitment: 'Y29t'
+    });
+
+    const authAns = await answerRequestLink(sendRequest(session, guardianReq, NOW).link, { now: NOW });
+    expect(mockProcessDApp).toHaveBeenLastCalledWith(ORIGIN, guardianReq, undefined, NOW + REQUEST_MAX_AGE_MS);
+    expect(requestAnswer(authAns!, session)).toEqual({
+      response: {
+        type: 'GUARDIAN_AUTH_RESPONSE',
+        signature: 'c2ln',
+        scheme: 'ecdsa',
+        publicKey: 'cGs=',
+        signedCommitment: 'Y29t'
+      }
+    });
+
+    const multisigReq = {
+      type: 'MULTISIG_PROPOSAL_APPROVAL_REQUEST',
+      version: 1,
+      sourceAccountId: 'acc',
+      sourcePublicKey: 'pk',
+      txSummary: 'AQID',
+      commitment: '0x' + '22'.repeat(32),
+      multisigAccountId: 'mtst1ms',
+      signerCommitment: '0x' + '33'.repeat(32)
+    };
+    mockProcessDApp.mockResolvedValueOnce({
+      type: 'MULTISIG_PROPOSAL_APPROVAL_RESPONSE',
+      signature: 'c2ln',
+      scheme: 'falcon',
+      signedCommitment: 'Y29t'
+    });
+
+    const proposalAns = await answerRequestLink(sendRequest(session, multisigReq, NOW).link, { now: NOW });
+    expect(mockProcessDApp).toHaveBeenLastCalledWith(ORIGIN, multisigReq, undefined, NOW + REQUEST_MAX_AGE_MS);
+    expect(requestAnswer(proposalAns!, session)).toEqual({
+      response: {
+        type: 'MULTISIG_PROPOSAL_APPROVAL_RESPONSE',
+        signature: 'c2ln',
+        scheme: 'falcon',
+        signedCommitment: 'Y29t'
+      }
+    });
+  });
+
   it.each([
     'PERMISSION_REQUEST',
     'DISCONNECT_REQUEST',

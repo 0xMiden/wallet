@@ -7,6 +7,7 @@
  */
 
 import type { TransactionRequest } from '@miden-sdk/miden-sdk/lazy';
+import { GuardianHttpError } from '@openzeppelin/guardian-client';
 
 export const requestBoundBlockNum = jest.fn((request: TransactionRequest): number | undefined => {
   const authArg = request.authArg();
@@ -56,6 +57,11 @@ export class Multisig {
   createTransactionProposalRequest = jest.fn();
   signProposal = jest.fn();
   executeProposal = jest.fn();
+  requestGuardianExecution = jest.fn();
+  waitForGuardianExecution = jest.fn();
+  pendingExecutionTransactionId = jest.fn(async () => null);
+  discardFailedExecution = jest.fn(async () => false);
+  discardPendingExecution = jest.fn(async () => false);
   syncState = jest.fn();
   nonce = jest.fn(() => ({ asInt: () => 0n }));
 }
@@ -75,9 +81,74 @@ export class GuardianHttpClient {
   setSigner = jest.fn();
   getState = jest.fn();
   getPubkey = jest.fn();
+  getStatus = jest.fn();
 }
 
-export class GuardianHttpError extends Error {}
+export { GuardianHttpError };
+
+export class GuardianExecutionInDoubtError extends Error {
+  readonly proposalId: string;
+  readonly pendingTransactionId: string;
+  constructor(details: { proposalId: string; pendingTransactionId: string; cause: unknown }) {
+    super(
+      `GUARDIAN may be executing proposal ${details.proposalId}: the request failed, so transaction ` +
+        `${details.pendingTransactionId} stays pending`,
+      { cause: details.cause }
+    );
+    this.name = 'GuardianExecutionInDoubtError';
+    this.proposalId = details.proposalId;
+    this.pendingTransactionId = details.pendingTransactionId;
+  }
+}
+
+export class GuardianExecutionRefusedError extends Error {
+  readonly code: string;
+  readonly userMessage: string;
+  readonly retryable: boolean;
+  readonly retryAfterSecs: number | null;
+  readonly blockingProposalId: string | null;
+  constructor(details: {
+    code: string;
+    message: string;
+    retryable: boolean;
+    retryAfterSecs: number | null;
+    blockingProposalId: string | null;
+    cause?: unknown;
+  }) {
+    super(
+      `GUARDIAN refused execution (${details.code}): ${details.message}`,
+      details.cause !== undefined ? { cause: details.cause } : undefined
+    );
+    this.name = 'GuardianExecutionRefusedError';
+    this.code = details.code;
+    this.userMessage = details.message;
+    this.retryable = details.retryable;
+    this.retryAfterSecs = details.retryAfterSecs;
+    this.blockingProposalId = details.blockingProposalId;
+  }
+  static fromGuardian(error: unknown): unknown {
+    if (!(error instanceof GuardianHttpError) || error.rawCode === null) {
+      return error;
+    }
+    const blocking = error.meta?.blockingProposalId;
+    return new GuardianExecutionRefusedError({
+      code: error.rawCode,
+      message: error.userMessage ?? error.message,
+      retryable: error.isRetryable(),
+      retryAfterSecs: error.retryAfterSecs() ?? null,
+      blockingProposalId: typeof blocking === 'string' ? blocking : null,
+      cause: error
+    });
+  }
+}
+
+export const localExecutionReason = (proposal: { metadata?: { proposalType?: string } }): string | null =>
+  proposal?.metadata?.proposalType === 'switch_guardian' ? 'switch_guardian' : null;
+
+export const describeLocalExecutionReason = (reason: string): string =>
+  reason === 'switch_guardian'
+    ? 'switching Guardian verifies the new endpoint, registers the account there, and repoints this client'
+    : reason;
 
 export class FalconSigner {
   constructor(..._args: unknown[]) {}

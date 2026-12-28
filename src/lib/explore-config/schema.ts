@@ -4,6 +4,10 @@ import { isRecord } from 'lib/update/guards';
 export const EXPLORE_CATEGORIES = ['tools', 'defi', 'games', 'nft', 'learn'] as const;
 export type ExploreCategory = (typeof EXPLORE_CATEGORIES)[number];
 
+/** Security zone an Explore catalog item targets when opened. */
+export const EXPLORE_ZONES = ['private', 'public'] as const;
+export type ExploreItemZone = (typeof EXPLORE_ZONES)[number];
+
 /** The layouts a document section may name; a section of any other kind is left out. */
 export const EXPLORE_SECTION_KINDS = ['featured', 'list'] as const;
 export type ExploreCatalogSectionKind = (typeof EXPLORE_SECTION_KINDS)[number];
@@ -48,6 +52,8 @@ export interface ExploreCatalogItem {
   /** `#RRGGBB`. */
   brandColor?: string;
   isExchange: boolean;
+  /** Optional dual-zone marker (`private` for Miden native, `public` for EVM Burner Shield). */
+  zone?: ExploreItemZone;
 }
 
 export interface ExploreCatalogSection {
@@ -142,6 +148,10 @@ function optional<T>(value: unknown, check: (value: unknown) => T): T | undefine
 const iconPath = (value: unknown): string => (typeof value === 'string' && ICON.test(value) ? value : invalid());
 const brandColor = (value: unknown): string =>
   typeof value === 'string' && BRAND_COLOR.test(value) ? value : invalid();
+const itemZone = (value: unknown): ExploreItemZone => {
+  const found = EXPLORE_ZONES.find(z => z === value);
+  return found ?? invalid();
+};
 
 // Every known field is checked before an unknown category leaves the item out.
 function readItem(
@@ -155,6 +165,7 @@ function readItem(
   const url = itemUrl(value.url, options.allowLocalHttp);
   const icon = optional(value.icon, iconPath);
   const color = optional(value.brandColor, brandColor);
+  const zone = optional(value.zone, itemZone);
   const { category: named, isExchange } = value;
   if (typeof named !== 'string' || typeof isExchange !== 'boolean') return invalid();
   const category = EXPLORE_CATEGORIES.find(known => known === named);
@@ -168,6 +179,7 @@ function readItem(
       url,
       category,
       isExchange,
+      ...(zone === undefined ? {} : { zone }),
       ...(icon === undefined ? {} : { icon: options.bundledIcons[icon] ?? `${options.baseUrl}/${icon}` }),
       ...(color === undefined ? {} : { brandColor: color })
     }

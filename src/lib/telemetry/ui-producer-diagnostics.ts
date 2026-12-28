@@ -1,3 +1,4 @@
+import type { PerpsErrorCode } from 'lib/perps/errors';
 import { BURN_FEE_FAILURES, type BurnFeeFailure } from 'lib/usdcx/burn-fee-failure';
 
 import { classifyError } from './classify';
@@ -183,6 +184,51 @@ export const BACKUP_NETWORK_FAILURE_STAGES = ['declared_network', 'genesis_heade
 export type BackupNetworkFailureStage = (typeof BACKUP_NETWORK_FAILURE_STAGES)[number];
 export const BACKUP_EXPORT_FAILURE_STAGES = ['snapshot', 'file_preparation', 'browser_handoff'] as const;
 export type BackupExportFailureStage = (typeof BACKUP_EXPORT_FAILURE_STAGES)[number];
+export const PERPS_ORDER_SUBMIT_ORIGINS = [
+  'partial_errors',
+  'ensure_agent_approved',
+  'update_leverage',
+  'prepare_order',
+  'approve_builder_fee',
+  'place_order'
+] as const;
+export type PerpsOrderSubmitOrigin = (typeof PERPS_ORDER_SUBMIT_ORIGINS)[number];
+export const PERPS_ORDER_ERROR_CODES = [
+  'insufficient_margin',
+  'would_match',
+  'invalid_tick',
+  'min_notional',
+  'agent_unapproved',
+  'oracle_band',
+  'close_only',
+  'stale_price',
+  'nonce_rejected',
+  'rate_limited',
+  'network',
+  'user_rejected',
+  'unknown'
+] as const;
+export type PerpsOrderErrorCode = (typeof PERPS_ORDER_ERROR_CODES)[number];
+const PERPS_ERROR_CODE_MAP: Readonly<Record<PerpsErrorCode, PerpsOrderErrorCode>> = {
+  INSUFFICIENT_MARGIN: 'insufficient_margin',
+  WOULD_MATCH: 'would_match',
+  INVALID_TICK: 'invalid_tick',
+  MIN_NOTIONAL: 'min_notional',
+  AGENT_UNAPPROVED: 'agent_unapproved',
+  ORACLE_BAND: 'oracle_band',
+  CLOSE_ONLY: 'close_only',
+  STALE_PRICE: 'stale_price',
+  NONCE_REJECTED: 'nonce_rejected',
+  RATE_LIMITED: 'rate_limited',
+  NETWORK: 'network',
+  USER_REJECTED: 'user_rejected',
+  UNKNOWN: 'unknown'
+};
+export function toPerpsOrderErrorCode(code: unknown): PerpsOrderErrorCode {
+  return typeof code === 'string' && Object.prototype.hasOwnProperty.call(PERPS_ERROR_CODE_MAP, code)
+    ? PERPS_ERROR_CODE_MAP[code as PerpsErrorCode]
+    : 'unknown';
+}
 export type FeatureUnavailableFeature = (typeof FEATURE_UNAVAILABLE_FEATURES)[number];
 export type FeatureUnavailableReason = (typeof FEATURE_UNAVAILABLE_REASONS)[number];
 export type SubmissionFeedbackBranch = (typeof SUBMISSION_FEEDBACK_BRANCHES)[number];
@@ -242,7 +288,12 @@ export type UiEvidenceInput =
     }
   | { kind: 'note_claim'; noteClaimFailureOrigin: NoteClaimFailureOrigin; uiFailureKind: UiFailureKind }
   | { kind: 'backup_network_failure'; backupNetworkFailureStage: BackupNetworkFailureStage }
-  | { kind: 'backup_export_failure'; backupExportFailureStage: BackupExportFailureStage };
+  | { kind: 'backup_export_failure'; backupExportFailureStage: BackupExportFailureStage }
+  | {
+      kind: 'perps_order_submit';
+      perpsOrderSubmitOrigin: PerpsOrderSubmitOrigin;
+      perpsOrderErrorCode: PerpsOrderErrorCode;
+    };
 export type UiProducerDiagnostics = {
   confirmApprovalFailureOrigin?: ConfirmApprovalFailureOrigin;
   guardianOutageReason?: GuardianOutageReason;
@@ -271,6 +322,8 @@ export type UiProducerDiagnostics = {
   uiFailureKind?: UiFailureKind;
   backupNetworkFailureStage?: BackupNetworkFailureStage;
   backupExportFailureStage?: BackupExportFailureStage;
+  perpsOrderSubmitOrigin?: PerpsOrderSubmitOrigin;
+  perpsOrderErrorCode?: PerpsOrderErrorCode;
 };
 export const UI_PRODUCER_KEYS = [
   'confirmApprovalFailureOrigin',
@@ -299,7 +352,9 @@ export const UI_PRODUCER_KEYS = [
   'noteClaimFailureOrigin',
   'uiFailureKind',
   'backupNetworkFailureStage',
-  'backupExportFailureStage'
+  'backupExportFailureStage',
+  'perpsOrderSubmitOrigin',
+  'perpsOrderErrorCode'
 ] as const;
 const groups = {
   confirm_approval_failure: {
@@ -385,7 +440,7 @@ const groups = {
   },
   one_click_quote: {
     id: 'oneClickQuoteUnavailable',
-    surface: 'inline',
+    surface: ['inline', 'notice'],
     fields: { oneClickQuoteFailure: ONE_CLICK_QUOTE_FAILURES }
   },
   history_retry: {
@@ -430,6 +485,14 @@ const groups = {
     id: 'invalidAmount',
     surface: 'field',
     fields: { invalidAmountProducer: INVALID_AMOUNT_PRODUCERS }
+  },
+  perps_order_submit: {
+    id: 'perpsOrderSubmitFailed',
+    surface: 'inline',
+    fields: {
+      perpsOrderSubmitOrigin: PERPS_ORDER_SUBMIT_ORIGINS,
+      perpsOrderErrorCode: PERPS_ORDER_ERROR_CODES
+    }
   }
 } as const;
 export function validateUiEvidence(id: unknown, surface: unknown, value: unknown): UiEvidenceInput | undefined {
@@ -437,7 +500,9 @@ export function validateUiEvidence(id: unknown, surface: unknown, value: unknown
     const kind = ownDiagnosticData(value, 'kind');
     if (typeof kind !== 'string' || !Object.prototype.hasOwnProperty.call(groups, kind)) return undefined;
     const group = groups[kind as keyof typeof groups];
-    if (id !== group.id || surface !== group.surface) return undefined;
+    const surfaceAllowed =
+      typeof group.surface === 'string' ? surface === group.surface : group.surface.some(item => item === surface);
+    if (id !== group.id || !surfaceAllowed) return undefined;
     return closedDiagnosticPair<UiEvidenceInput>(value, { kind: [kind], ...group.fields });
   } catch {
     return undefined;

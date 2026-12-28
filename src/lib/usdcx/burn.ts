@@ -119,6 +119,7 @@ export async function initiateUsdcxBurn(args: {
   checks?: Pick<SubmissionChecks, 'readCurrent' | 'now'>;
   signal?: AbortSignal;
   marketDeposit?: IMarketDepositExtraInputs;
+  shieldFunding?: true;
 }): Promise<string> {
   const {
     senderPublicKey,
@@ -235,8 +236,8 @@ export async function initiateUsdcxBurn(args: {
     undefined,
     operation
   ] as const;
-  if (args.marketDeposit !== undefined) {
-    return initiateBridgedSendTransaction(...argsToInitiate, undefined, args.marketDeposit);
+  if (args.marketDeposit !== undefined || args.shieldFunding !== undefined) {
+    return initiateBridgedSendTransaction(...argsToInitiate, undefined, args.marketDeposit, args.shieldFunding);
   }
   return initiateBridgedSendTransaction(...argsToInitiate);
 }

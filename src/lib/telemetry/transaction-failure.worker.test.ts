@@ -289,26 +289,56 @@ it('serializes only independent closed deadline queue and reap evidence without 
     type: 'execute',
     stage: 'proving',
     reason: 'stuck_reaped',
-    reap: { age: 'past_limit', attempt: 'not_started_here', startRelation: 'before_realm_cutoff' },
+    reap: {
+      age: 'past_limit',
+      attempt: 'not_started_here',
+      startRelation: 'before_realm_cutoff',
+      trigger: 'alarm_heal',
+      ageBucket: '30m_to_1h',
+      furthestStage: 'executing',
+      guardianCandidate: 'same_attempt',
+      mayHaveSubmitted: 'no'
+    },
     error: new Error(privateValue)
   });
   await settle();
   expect(captured).toHaveLength(3);
-  const wire = captured.join('\n');
-  expect(wire).toContain('offscreenDeadlineMethod');
-  expect(wire).toContain('guardianPipeline');
-  expect(wire).toContain('submitting');
-  expect(wire).toContain('queueAdmissionObservation');
-  expect(wire).toContain('in_progress_gate');
-  expect(wire).toContain('queueSighting');
-  expect(wire).toContain('queue sighting selected');
-  expect(wire).toContain('preflightSync');
-  expect(wire).toContain('sync attempt entered');
-  expect(wire).toContain('queueHidden');
-  expect(wire).toContain('queue hidden under_half');
-  expect(wire).toContain('reapStartRelation');
-  expect(wire).toContain('before_realm_cutoff');
-  expect(wire).not.toContain(privateValue);
+  const parseEnvelope = (raw: string) =>
+    JSON.parse(raw.split('\n')[2]!) as {
+      extra?: { walletDiagnostics?: Record<string, unknown> };
+      exception?: { values?: Array<{ value?: string }> };
+    };
+  const deadlineEvent = parseEnvelope(captured[0]!);
+  expect(deadlineEvent.extra?.walletDiagnostics).toEqual(
+    expect.objectContaining({
+      offscreenDeadlineMethod: 'guardianPipeline',
+      offscreenDeadlineStage: 'submitting'
+    })
+  );
+  const queueEvent = parseEnvelope(captured[1]!);
+  expect(queueEvent.exception?.values?.[0]?.value).toContain('queue sighting selected');
+  expect(queueEvent.exception?.values?.[0]?.value).toContain('sync attempt entered');
+  expect(queueEvent.exception?.values?.[0]?.value).toContain('queue hidden under_half');
+  expect(queueEvent.extra?.walletDiagnostics).toEqual(
+    expect.objectContaining({
+      queueAdmissionObservation: 'in_progress_gate',
+      queueSighting: 'selected',
+      preflightSync: 'entered',
+      queueHidden: 'under_half'
+    })
+  );
+  const reapEvent = parseEnvelope(captured[2]!);
+  expect(reapEvent.extra?.walletDiagnostics).toEqual(
+    expect.objectContaining({
+      reapStartRelation: 'before_realm_cutoff',
+      reapTrigger: 'alarm_heal',
+      reapAgeBucket: '30m_to_1h',
+      reapFurthestStage: 'executing',
+      reapGuardianCandidate: 'same_attempt',
+      reapMayHaveSubmitted: 'no'
+    })
+  );
+  expect(captured.join('\n')).not.toContain(privateValue);
 });
 
 it('sends only closed values for a refused submit whose error carries ids, hex and amounts', async () => {

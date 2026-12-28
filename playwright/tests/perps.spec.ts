@@ -179,7 +179,7 @@ test('perps full lifecycle: eligibility, onboarding, burners, trading, PnL, with
   const sideNav = sidepanel.getByRole('navigation');
   await expect(sideNav).toBeVisible({ timeout: 20_000 });
   await expect(sideNav.getByRole('button', { name: 'Perps' })).toHaveCount(0);
-  await sideNav.getByRole('button', { name: 'Markets' }).click();
+  await sidepanel.getByTestId('topbar-markets-button').click();
   await expect(sidepanel.getByTestId('markets-spot-view')).toBeVisible({ timeout: 15_000 });
   await expect(sidepanel.getByTestId('markets-lens-perps')).toHaveCount(0);
 
@@ -490,7 +490,7 @@ test('perps deposit progress waits on /generating-transaction/:txId until Hyperl
     waitUntil: 'domcontentloaded'
   });
   await expect(page.getByText('50 USDCx')).toBeVisible({ timeout: 15_000 });
-  await expect(page.getByText('Bridging to Hyperliquid')).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByText('Bridging to Hyperliquid').first()).toBeVisible({ timeout: 15_000 });
   await expect(page.getByText('Crediting Hyperliquid balance').first()).toBeVisible({ timeout: 15_000 });
   await expect(page.getByTestId('market-deposit-success')).toHaveCount(0);
 

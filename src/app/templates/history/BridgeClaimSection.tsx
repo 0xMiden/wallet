@@ -423,9 +423,10 @@ export const BridgeClaimSection: FC<BridgeClaimSectionProps> = ({
         </DetailRow>
         {isUsdcx && entry.usdcxBurn && (
           <>
-            {(payoutFailed || isUsdcxPayoutConfirmed(entry.usdcxBurn)) && (
-              <DetailRow label={t('usdcxBurnTitle')}>{t('usdcxBurnConfirmed')}</DetailRow>
-            )}
+            {entry.usdcxBurn.phase === 'confirmed' &&
+              (nodeReturnStatus !== undefined || bridgeBadgeStatusOf(entry) !== 'burnConfirmed') && (
+                <DetailRow label={t('usdcxBurnTitle')}>{t('usdcxBurnConfirmed')}</DetailRow>
+              )}
             {payoutValue && (
               <DetailRow label={t('usdcxPayoutReceived')}>
                 <TokenValue faucetId={entry.faucetId}>
@@ -496,7 +497,7 @@ export const BridgeClaimSection: FC<BridgeClaimSectionProps> = ({
           !!exitTxHash && (
             <div className="mt-3 flex flex-col gap-2">
               {error && (
-                <p className="text-red-500 text-xs" role="alert">
+                <p className="text-negative-ink text-xs" role="alert">
                   {error}
                 </p>
               )}
@@ -505,7 +506,7 @@ export const BridgeClaimSection: FC<BridgeClaimSectionProps> = ({
                   {t('connectEvmWallet')}
                 </Button>
               ) : !connectedMatchesDestination ? (
-                <p className="text-xs text-ink/60">{t('connectDestinationWalletToClaim')}</p>
+                <p className="text-xs text-muted">{t('connectDestinationWalletToClaim')}</p>
               ) : (
                 <Button size="sm" onClick={handleClaim} disabled={!claimable || claimInFlight}>
                   {claimInFlight ? t('claiming') : !claimable ? t('claimPending') : t('claimAsset')}
@@ -525,7 +526,7 @@ export const BridgeClaimSection: FC<BridgeClaimSectionProps> = ({
       {showReclaimBlock && (
         <div className="mt-3 flex flex-col gap-2">
           {reclaimError && (
-            <p className="text-red-500 text-xs" role="alert">
+            <p className="text-negative-ink text-xs" role="alert">
               {reclaimError}
             </p>
           )}
@@ -544,7 +545,7 @@ export const BridgeClaimSection: FC<BridgeClaimSectionProps> = ({
             </>
           ) : (
             !nodeReturnStatus && (
-              <p className="text-xs text-ink/60">
+              <p className="text-xs text-muted">
                 {t('reclaimableAfterBlock')} {reclaimHeight}
               </p>
             )

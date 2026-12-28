@@ -197,6 +197,38 @@ describe('RelaySender history', () => {
     });
   });
 
+  it('records a receipt that a status poll reads once, with its cost and its charge', async () => {
+    const world = new World();
+    const hash = await world.submit({ charge: TOKEN_CHARGE });
+    world.status.set(hash, 'success');
+    world.costs.set(hash, { gasUsed: 100_000n, feeWei: 120_000_000_000_000n });
+    await expect(world.sender.refresh(idOf('01'))).resolves.toEqual({
+      id: idOf('01'),
+      state: 'succeeded',
+      txHash: hash
+    });
+    // The next tick and the next poll see a final row: they count nothing again.
+    await world.fire();
+    await world.sender.refresh(idOf('01'));
+
+    const page = world.page(10);
+    expect(page.pending).toEqual([]);
+    expect(page.rows).toHaveLength(1);
+    expect(page.rows[0]).toMatchObject({
+      state: 'succeeded',
+      txHash: hash,
+      gasUsed: '100000',
+      feeWei: '120000000000000',
+      charge: TOKEN_CHARGE
+    });
+    expect(world.sender.stats()).toMatchObject({
+      pending: 0,
+      relays: { succeeded: 1, reverted: 0, expired: 0 },
+      gasSpentWei: '120000000000000',
+      charges: { relays: 1, usedCostWei: '120000000000000' }
+    });
+  });
+
   it('shows a pending relay, then its final row with the cost, and keeps no signed bytes', async () => {
     const world = new World();
     const hash = await world.submit();

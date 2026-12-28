@@ -111,7 +111,7 @@ export const GuardianNeedsUrlBanner: FC<Props> = ({ className }) => {
   if (!isGuardianDrifted(account)) return null;
 
   return (
-    <div className={classNames('w-full bg-fill rounded-10 flex flex-col gap-3 px-4 py-3', className)}>
+    <div className={classNames('w-full bg-fill rounded-2xl flex flex-col gap-3 px-4 py-3', className)}>
       <div className="text-ink">
         <div className="text-base font-bold font-heading leading-tight">{t('guardianChangedTitle')}</div>
         <div className="text-xs font-normal mt-1">{t('guardianChangedBody')}</div>
@@ -136,7 +136,7 @@ export const GuardianNeedsUrlBanner: FC<Props> = ({ className }) => {
           without a live region a screen-reader user gets silence and a button
           that just re-enabled itself. Matches the rotate-review error block. */}
       {error && (
-        <p role="alert" className="text-red-500 text-xs wrap-break-word">
+        <p role="alert" className="text-negative-ink text-xs wrap-break-word">
           {error}
         </p>
       )}

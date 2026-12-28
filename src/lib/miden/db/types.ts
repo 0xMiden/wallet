@@ -20,6 +20,13 @@ import type {
 } from 'lib/one-click/types';
 import type { AgglayerRecoveryConfig } from 'lib/remote-config/schema';
 import type { GuardianSignatureSwitchTerms } from 'lib/shared/types';
+import type { PreflightSyncErrorClass } from 'lib/telemetry/state-conflict-diagnostics';
+import type {
+  BackpressureReason,
+  HeadOfLineStage,
+  HeadOfLineStatus,
+  HeadOfLineType
+} from 'lib/telemetry/terminal-report-diagnostics';
 import type {
   ClaimFeeAdmission,
   ConsumeDeferralCause,
@@ -27,6 +34,7 @@ import type {
   TransactionFailureDiagnostics
 } from 'lib/telemetry/transaction-failure';
 import type { UserErrorId } from 'lib/telemetry/user-visible-error-contract';
+import type { VaultBalanceUnavailableReason } from 'lib/telemetry/vault-shortfall-diagnostics';
 import type { UsdcxSourceChain } from 'lib/usdcx/constant';
 
 import type { GuardianHistoryRecovery } from '../guardian/history';
@@ -743,6 +751,8 @@ export interface IBridgedSendExtraInputs {
   outputSymbol?: string;
   /** epoch: receiving-chain (destination EVM) settlement tx hash, once the intent fills. */
   fillTxHash?: string;
+  /** Burner Shield: Miden-side funding provenance without storing visited dApp origins (#1416). */
+  shieldFunding?: true;
   /** epoch: chain id the fill tx landed on (drives the destination explorer link). */
   fillChainId?: number;
   /** epoch: settlement status derived from polling `getIntentStatus`. */
@@ -1138,16 +1148,49 @@ export interface IRequeueStreak {
   count: number;
 }
 
+const FAILED_ONE_CLICK_PHASES: ReadonlySet<string> = new Set(['refunded', 'failed', 'expired']);
+const FAILED_ONE_CLICK_PROVIDER_STATUSES: ReadonlySet<string> = new Set(['REFUNDED', 'FAILED']);
+
+/**
+ * True when a send row failed on chain or entered a terminal delivery or bridge failure state.
+ * Shared by Recents (to suppress sendCount and Last sent while keeping the attempt) and recipient evidence.
+ */
+export function isSendFailure(row: { type?: unknown; status?: unknown; extraInputs?: unknown }): boolean {
+  if (row.status === ITransactionStatus.Failed) return true;
+  if (row.type !== 'send' && row.type !== 'bridged-send') return false;
+  const extra =
+    row.extraInputs && typeof row.extraInputs === 'object' ? (row.extraInputs as Record<string, unknown>) : undefined;
+  const oneClick =
+    nearIntentsSendTrackingOf(row as Pick<ITransaction, 'type' | 'extraInputs'>) ??
+    (extra?.oneClick && typeof extra.oneClick === 'object'
+      ? (extra.oneClick as Partial<IOneClickTrackingData>)
+      : undefined);
+  if (oneClick) {
+    if (typeof oneClick.phase === 'string' && FAILED_ONE_CLICK_PHASES.has(oneClick.phase.toLowerCase())) {
+      return true;
+    }
+    const providerStatus = oneClick.providerStatus ?? oneClick.statusResponse?.status;
+    if (typeof providerStatus === 'string' && FAILED_ONE_CLICK_PROVIDER_STATUSES.has(providerStatus.toUpperCase())) {
+      return true;
+    }
+  }
+  if (row.type !== 'bridged-send' || !extra) return false;
+  if (extra.epochStatus === 'failed' || extra.claimStatus === 'failed') return true;
+  const usdcxBurn =
+    extra.usdcxBurn && typeof extra.usdcxBurn === 'object' ? (extra.usdcxBurn as Partial<IUsdcxBurn>) : undefined;
+  if (!usdcxBurn) return false;
+  return (
+    usdcxBurn.phase === 'discarded' || (usdcxBurn.phase === 'confirmed' && usdcxBurn.withdrawal?.status === 'failed')
+  );
+}
+
 export function canSupplyRecipientEvidence(row: {
   type?: unknown;
   status?: unknown;
   restoredFromBackup?: unknown;
+  extraInputs?: unknown;
 }): boolean {
-  return (
-    (row.type === 'send' || row.type === 'bridged-send') &&
-    row.status !== ITransactionStatus.Failed &&
-    !row.restoredFromBackup
-  );
+  return (row.type === 'send' || row.type === 'bridged-send') && !row.restoredFromBackup && !isSendFailure(row);
 }
 
 export interface ITransaction {
@@ -1203,6 +1246,20 @@ export interface ITransaction {
   /** Most recent automatic requeue cause. Survives pickups; explicit Retry clears it. Not indexed. */
   lastDeferral?: ConsumeDeferralCause;
   /**
+   * Closed subcause when `lastDeferral === 'guardian_backpressure'`. Bound to `deferralAt` / `deferralSeq`,
+   * which are not reported. Not indexed.
+   */
+  backpressureReason?: BackpressureReason;
+  /**
+   * Automatic requeue count for this queued incarnation, capped at `DEFERRAL_COUNT_MAX_STORED` and reported only as a
+   * bucket. Bound to `deferralAt` / `deferralSeq`, which are not reported. Not indexed.
+   */
+  deferralCount?: number;
+  /** `initiatedAt` the deferral diagnostics were recorded for. Not reported. */
+  deferralAt?: number;
+  /** `queuedSeq` the deferral diagnostics were recorded for, or null when the row had none. Not reported. */
+  deferralSeq?: number | null;
+  /**
    * Strongest way the processing loop has looked at this queued incarnation. Survives a restart.
    * Bound to `queueSightingAt` / `queueSightingSeq`, which are not reported. Not indexed.
    */
@@ -1212,16 +1269,27 @@ export interface ITransaction {
   /** `queuedSeq` the sighting was recorded for, or null when the row had none. Not reported. */
   queueSightingSeq?: number | null;
   /**
+   * Last head-of-line blocker observed when `queueSighting` was `not_reached` or `in_progress_gate`.
+   * Bound to `queueSightingAt` / `queueSightingSeq`, which are not reported. Not indexed.
+   */
+  headOfLineType?: HeadOfLineType;
+  headOfLineStatus?: HeadOfLineStatus;
+  headOfLineStage?: HeadOfLineStage;
+  /**
    * Latest pre-send sync step for this queued incarnation. Bound to `preflightSyncAt` / `preflightSyncSeq`,
    * which are not reported. Not indexed.
    */
   preflightSync?: 'entered' | 'returned' | 'threw';
+  /** Closed error class when `preflightSync === 'threw'`. Bound to `preflightSyncAt` / `preflightSyncSeq`. Not indexed. */
+  preflightSyncErrorClass?: PreflightSyncErrorClass;
   /** `initiatedAt` the sync step was recorded for. Not reported. */
   preflightSyncAt?: number;
   /** `queuedSeq` the sync step was recorded for, or null when the row had none. Not reported. */
   preflightSyncSeq?: number | null;
   /** Consume fee gate's last admission reason. Survives pickups; explicit Retry replaces it. Not indexed. */
   feeAdmission?: ClaimFeeAdmission;
+  /** Closed reason when `feeAdmission` was `balance_unknown`. Not indexed. */
+  feeBalanceUnknownReason?: VaultBalanceUnavailableReason;
   /**
    * Execute (dApp custom) only: per-faucet value LEAVING the account, taken from the approval-time
    * dry run that the confirmation sheet already renders.
@@ -1285,6 +1353,8 @@ export interface ITransaction {
   recoverySeedRequestedAt?: number;
   status: ITransactionStatus;
   initiatedAt: number;
+  /** Time this row was first queued, in seconds; retries preserve this while re-stamping `initiatedAt`. */
+  firstInitiatedAt?: number;
   /**
    * Monotonic enqueue sequence, in milliseconds, used ONLY to break `initiatedAt`
    * ties when the processing loop picks the next queued row.
@@ -1356,6 +1426,7 @@ export interface ITransaction {
    * `Failed`; this flag is what keeps them there.
    */
   restoredFromBackup?: boolean;
+  retainedRecoverySpend?: boolean;
   /** Bridge details from a peer for a claim this device already recorded. */
   backupBridgeReceipt?: { bridgeIn: IBridgeInInfo; displayMessage?: string };
   /**
@@ -1367,6 +1438,19 @@ export interface ITransaction {
    */
   finalAccountCommitment?: string;
   resultBytes?: Uint8Array;
+  /**
+   * Base64-encoded full `Note` bytes created by a Guardian-delegated execution, which has no local
+   * `resultBytes`. Read by `waitForTransactionCompletion` (`window.miden.waitForTransaction`); empty
+   * for delegated consumes that emit no user output notes. Reclaimed alongside `resultBytes`.
+   */
+  delegatedOutputNotes?: string[];
+  /**
+   * Serialized authenticated `NoteFile` bytes for a Guardian-delegated private send, whose output
+   * note is absent from the local client store. Used by the delivery sweep for retries and
+   * verification pushes and as a fallback for `ExportNoteRequest`. Never included in encrypted
+   * backup receipts; reclaimed once delivery is confirmed or retries/verifies end.
+   */
+  delegatedNoteFileBytes?: Uint8Array;
   /**
    * Whole seconds at which the reaper (`transaction/trim-result-bytes.ts`) released `resultBytes`. A Completed row
    * without `resultBytes` carries it only if the result was released; otherwise it never stored one.
@@ -1762,6 +1846,8 @@ export class ConsumeTransaction implements ITransaction {
   lastDeferral?: ConsumeDeferralCause;
   /** See `ITransaction.feeAdmission`. */
   feeAdmission?: ClaimFeeAdmission;
+  /** See `ITransaction.feeBalanceUnknownReason`. */
+  feeBalanceUnknownReason?: VaultBalanceUnavailableReason;
   /** See `ITransaction.dappOrigins`. */
   dappOrigins?: string[];
   initiatingDappOrigin?: string;
@@ -1934,10 +2020,68 @@ export interface ISwapExtraInputs {
   /**
    * The state of the order's post to the solver's Wallet Orders API. The queue does not set it. Absent: the wallet
    * did not post this order yet. The post tick writes `pending` when it first posts an open order that has
-   * `orderNoteBytes`. A row with no bytes (an older row, or an order restored from a backup) is never posted, and
+   * `orderNoteBytes`. A row with no bytes (an older row) and an order restored from a backup are never posted, and
    * the tick posts nothing while the document names no solver. This state does not change the transaction status.
    */
   solverPost?: ISwapSolverPost;
+  /**
+   * The state of the retry that verifies the order's stored payback or remainder notes (`swap/unverified-swap-notes.ts`).
+   * Absent: no stored note of the order waits for verification. The SDK rebuilds a private payback from the order note
+   * and the attachment on chain and can store it as Unverified, which settlement cannot claim. The retry imports such
+   * a note again with its inclusion proof. This state does not change the transaction status.
+   */
+  paybackVerification?: ISwapPaybackVerification;
+  /**
+   * The state of the search for the paybacks of a private order the SDK does not track: restored from the encrypted
+   * backup, or an order of this install whose local apply failed after its submit (`swap/recovered-private-paybacks.ts`).
+   * Absent: no search ran yet. The row keeps the order note bytes; the search rebuilds each payback from them and the
+   * attachment on chain, and imports it so it can be accepted.
+   */
+  recoveredPaybacks?: ISwapRecoveredPaybacks;
+}
+
+/** The last outcome of searching the paybacks of a private order the SDK does not track. */
+export type RecoveredPaybackOutcome = 'open' | 'no-paybacks' | 'partial' | 'failed';
+
+/** The search for the paybacks of a private order the SDK does not track (see `ISwapExtraInputs.recoveredPaybacks`). */
+export interface ISwapRecoveredPaybacks {
+  /** Base-unit fill amounts for imported paybacks, keyed by note id, so resumed scans know imported notes and total paid. */
+  importedAmounts: Record<string, string>;
+  /** Highest post-`spentAt` block fully scanned and fetched, or the block currently in progress with `scannedCursorNoteId`. */
+  scannedThroughBlock?: number;
+  /** Lexicographically last candidate note id fetched inside `scannedThroughBlock` when that block was cut mid-page. */
+  scannedCursorNoteId?: string;
+  /**
+   * True once a search saw the order note spent, so the order was filled at least once. It stays true. The receipt
+   * shows the search of an order of this install only then, so an unfilled expired order does not show a notice.
+   */
+  filled?: true;
+  /** Outcome of the most recent search when the order is not finished yet. */
+  lastOutcome?: RecoveredPaybackOutcome;
+  /** The searches since the first one or since the last manual retry. */
+  attempts: number;
+  /** The earliest time for the next search, in unix milliseconds. */
+  nextAttemptAtMs: number;
+  /** The time the paybacks reached the requested amount and the search stopped, in unix milliseconds. */
+  finishedAtMs?: number;
+  /** The time the automatic searches stopped without that, in unix milliseconds. A manual retry clears it. */
+  exhaustedAtMs?: number;
+  /** The message of the last search that failed. */
+  lastError?: string;
+}
+
+/** Per-note retry tracking inside `ISwapPaybackVerification`. */
+export interface ISwapPaybackNoteVerification {
+  attempts: number;
+  nextAttemptAtMs: number;
+  exhaustedAtMs?: number;
+  lastError?: string;
+}
+
+/** The retry of an order whose stored payback or remainder notes are not verified yet. */
+export interface ISwapPaybackVerification {
+  /** Per-note failure backoff and exhaustion state, so failing notes never starve newer fills. */
+  failedNotes: Record<string, ISwapPaybackNoteVerification>;
 }
 
 /** The answers of the solver's Wallet Orders API that the wallet keeps on the order (`swap/solver-orders.ts`). */
@@ -2012,8 +2156,8 @@ export class SwapTransaction implements ITransaction {
   extraInputs: ISwapExtraInputs;
   delegateTransaction?: boolean;
   /**
-   * The note type of the ORDER note. Absent means public (every order before private orders). The payback note is
-   * always public, because the solver delivers no payback note bodies.
+   * The note type of the ORDER note and of its payback notes. Absent means public (every order before private
+   * orders). Orders placed before private paybacks have a public payback for a private order.
    */
   noteType?: NoteType;
   /**
@@ -2710,6 +2854,49 @@ export interface IPredictionsTransfer {
   createdAt: number;
   updatedAt: number;
   restoredFromBackup?: boolean;
+}
+
+export type ShieldBurnerMode = 'sticky' | 'oneshot';
+
+export interface ShieldApprovalRecord {
+  chainId: number;
+  tokenAddress: `0x${string}`;
+  spender: `0x${string}`;
+  amount: string;
+  isUnlimited: boolean;
+  standard?: 'erc20' | 'permit2' | 'nft-all';
+  updatedAt: number;
+}
+
+export interface IShieldBurner {
+  origin: string;
+  accountPublicKey: string;
+  siteIndex: number;
+  epoch: number;
+  retry: number;
+  address: `0x${string}`;
+  mode: ShieldBurnerMode;
+  chainId: number;
+  dirtyApprovals: boolean;
+  activeApprovals: ShieldApprovalRecord[];
+  createdAt: number;
+  lastActiveAt: number;
+  retiredAt?: number;
+}
+
+export type ShieldRelayJobState = 'pending' | 'succeeded' | 'reverted' | 'expired';
+
+export interface IShieldRelayJob {
+  jobId: `0x${string}`;
+  chainId: number;
+  burnerAddress: `0x${string}`;
+  origin: string;
+  sentHashes: `0x${string}`[];
+  finalTxHash?: `0x${string}`;
+  batchId?: `0x${string}`;
+  deadline: number;
+  status: ShieldRelayJobState;
+  updatedAt: number;
 }
 
 export function formatTransactionStatus(status: ITransactionStatus): string {

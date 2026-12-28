@@ -328,26 +328,6 @@ describe('MarketsRoot', () => {
     expect(screen.queryByTestId('markets-search-overlay')).not.toBeInTheDocument();
   });
 
-  it.each(['perps', 'predictions'] as const)(
-    'resets an already active Pulse scroller when re-tapping Markets from /%s',
-    initialLens => {
-      const { container } = render(<MarketsRoot initialLens={initialLens} routePath={`/${initialLens}`} />);
-      expect(screen.getByTestId('markets-lens-rail')).toHaveAttribute('data-active-lens', initialLens);
-      fireEvent.click(screen.getByTestId('markets-lens-pulse'));
-      expect(screen.getByTestId('markets-lens-rail')).toHaveAttribute('data-active-lens', 'pulse');
-
-      const pulsePane = container.querySelector('[data-markets-pane="pulse"]') as HTMLElement;
-      Object.defineProperty(pulsePane, 'scrollHeight', { value: 1200, configurable: true });
-      Object.defineProperty(pulsePane, 'clientHeight', { value: 600, configurable: true });
-      pulsePane.scrollTop = 260;
-
-      act(() => window.dispatchEvent(new CustomEvent('markets-tab-reset')));
-
-      expect(screen.getByTestId('markets-lens-rail')).toHaveAttribute('data-active-lens', 'pulse');
-      expect(pulsePane.scrollTop).toBe(0);
-    }
-  );
-
   it('preserves active lens scrollTop across MarketsRoot search toggle without applying pre-layout hidden class', () => {
     mockCatalog.perpsAvailable = true;
     mockCatalog.predictionsAvailable = true;
@@ -504,11 +484,6 @@ describe('MarketsRoot', () => {
     expect(renderOverrides.length).toBeGreaterThanOrEqual(1);
     expect(renderOverrides[0]).toEqual({ pathname: '/markets', lens: 'perps' });
 
-    // Re-tapping active Markets tab resets lens & routeLensOverride synchronously back to pulse.
-    act(() => {
-      window.dispatchEvent(new CustomEvent('markets-tab-reset'));
-    });
-    expect(useMarketsWatchlistStore.getState().routeLensOverride).toEqual({ pathname: '/markets', lens: 'pulse' });
     view2.unmount();
 
     // Command presentation search via '/' + typing + 2-step Escape also pauses/restores routeLensOverride.

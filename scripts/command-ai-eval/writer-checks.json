@@ -2179,7 +2179,7 @@
         "facts": [
           "x.nf.cancel"
         ],
-        "text": "With \"Auto accept\" on, an open order may offer \"Cancel swap\"."
+        "text": "Before the waiting time ends, an open order may offer \"Cancel swap\"."
       }
     ],
     "q": "My swap didn't fill",

@@ -21,7 +21,7 @@ export const UsdValue: React.FC<UsdValueProps> = ({ amount, decimals, quote, cla
   useQuoteClock(quoteExpiryMs(quote));
   const value = usdEstimateText(amount, quote, decimals);
   return value ? (
-    <span className={className ?? 'text-caption text-muted'}>{t('approxFiatValue', { value })}</span>
+    <span className={className ?? 'text-caption-heading text-muted'}>{t('approxFiatValue', { value })}</span>
   ) : null;
 };
 

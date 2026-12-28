@@ -163,3 +163,17 @@ describe('funded Perps account safety', () => {
     ]);
   });
 });
+
+describe('published Markets feature kill-switches', () => {
+  it('skips Markets preview and round-trip specs cleanly when disabled while keeping Predictions recovery enabled', () => {
+    const preview = readFileSync(resolve(__dirname, '../tests/mainnet/mainnet-markets-preview.spec.ts'), 'utf8');
+    const perps = readFileSync(resolve(__dirname, '../tests/mainnet/mainnet-perps-loop.spec.ts'), 'utf8');
+
+    expect(preview).toContain('if (!perpsEnabled && !predictionsEnabled) {\n    test.skip(');
+    expect(perps).toContain('if (published.features.perps !== true) {\n    test.skip(');
+    expect(perps.indexOf('test.skip(')).toBeLessThan(perps.indexOf('try {'));
+    expect(source).toContain('if (!recoveryOnly && published.features.predictions !== true) {\n    test.skip(');
+    expect(source).toContain("process.env.MAINNET_PREDICTIONS_RECOVERY_ONLY === 'true'");
+    expect(source.indexOf('test.skip(')).toBeLessThan(source.indexOf('try {'));
+  });
+});

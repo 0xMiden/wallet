@@ -10,19 +10,22 @@
  * dynamic imports inlined. Invoke once per entry via CS_ENTRY:
  *   CS_ENTRY=contentScript vite build --config vite.contentScripts.config.ts
  *   CS_ENTRY=addToWindow  vite build --config vite.contentScripts.config.ts
+ *   CS_ENTRY=addShieldToWindow vite build --config vite.contentScripts.config.ts
  */
 import { resolve } from 'path';
-
-import { devEligibilityOpen } from './src/lib/remote-config/dev-eligibility-open';
 import { defineConfig, type Plugin } from 'vite';
 import { nodePolyfills } from 'vite-plugin-node-polyfills';
+
+import { devEligibilityOpen } from './src/lib/remote-config/dev-eligibility-open';
 
 const pkg = require('./package.json');
 const TARGET_BROWSER = process.env.TARGET_BROWSER ?? 'chrome';
 const ENTRY = process.env.CS_ENTRY;
 
-if (ENTRY !== 'contentScript' && ENTRY !== 'addToWindow') {
-  throw new Error(`CS_ENTRY must be 'contentScript' or 'addToWindow', got: ${ENTRY ?? '(unset)'}`);
+if (ENTRY !== 'contentScript' && ENTRY !== 'addToWindow' && ENTRY !== 'addShieldToWindow') {
+  throw new Error(
+    `CS_ENTRY must be 'contentScript', 'addToWindow', or 'addShieldToWindow', got: ${ENTRY ?? '(unset)'}`
+  );
 }
 
 // Content scripts run in extension pages only — never in mobile or desktop

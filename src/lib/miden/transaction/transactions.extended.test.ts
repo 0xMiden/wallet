@@ -211,6 +211,7 @@ jest.mock('../activity/helpers', () => ({
 }));
 
 jest.mock('lib/platform', () => ({
+  isDesktop: () => false,
   isMobile: () => false,
   isExtension: () => true
 }));
@@ -844,6 +845,7 @@ describe('completeConsumeTransaction', () => {
   function fakeNote(opts: { senderId: string; faucetId: string; amount: bigint; noteType?: number }) {
     return {
       note: () => ({
+        id: () => ({ toString: () => `note-${opts.faucetId}-${opts.amount}` }),
         metadata: () => ({
           sender: () => fakeAccountId(opts.senderId),
           noteType: () => opts.noteType ?? 0
@@ -918,6 +920,7 @@ describe('completeConsumeTransaction', () => {
   function fakeMultiAssetNote(opts: { assets: Array<[string, bigint]>; noteType?: string | number }) {
     return {
       note: () => ({
+        id: () => ({ toString: () => 'multi-asset-note' }),
         metadata: () => ({
           sender: () => 'sender-1',
           noteType: () => opts.noteType ?? 0
@@ -1051,6 +1054,7 @@ describe('completeConsumeTransaction', () => {
           notes: () => [
             {
               note: () => ({
+                id: () => ({ toString: () => 'registry-note' }),
                 metadata: () => ({ sender: () => 'registry', noteType: () => 0 }),
                 assets: () => ({ fungibleAssets: () => [], nonFungibleAssets: () => [{}] })
               })

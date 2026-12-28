@@ -1,4 +1,4 @@
-import { fetchFromStorage, putToStorage } from 'lib/miden/front/storage';
+import { fetchFromStorage, inStorageTurn, putToStorage } from 'lib/miden/front/storage';
 
 import type { TokenPrices } from './binance';
 import { fetchTokenPrices } from './feed';
@@ -14,7 +14,13 @@ import {
 
 jest.mock('lib/miden/swap/tokens', () => ({ getPriceSymbols: () => ['ARB'] }));
 jest.mock('./feed', () => ({ fetchTokenPrices: jest.fn() }));
-jest.mock('lib/miden/front/storage', () => ({ fetchFromStorage: jest.fn(), putToStorage: jest.fn() }));
+jest.mock('lib/miden/front/storage', () => ({
+  fetchFromStorage: jest.fn(),
+  putToStorage: jest.fn(),
+  inStorageTurn: jest.fn((_name: string, operation: () => Promise<unknown>) => operation())
+}));
+
+const mockedTurn = jest.mocked(inStorageTurn);
 
 const mockedFetch = jest.mocked(fetchTokenPrices);
 const mockedRead = jest.mocked(fetchFromStorage);
@@ -217,6 +223,29 @@ describe('getPriceMicro', () => {
 });
 
 describe('writeUsdPriceCache', () => {
+  it('ignores invalid and future timestamps from the foreground feed', async () => {
+    const quote = { price: 2, change24h: 0, percentageChange24h: 0 };
+    await writeUsdPriceCache(
+      {
+        ETH: { ...quote, kind: 'market', observedAt: 21_000 },
+        BTC: { ...quote, kind: 'market', observedAt: -1 },
+        USDC: { ...quote, kind: 'market', observedAt: Number.NaN }
+      },
+      20
+    );
+    expect(mockedWrite).toHaveBeenCalledWith('usd_price_cache', {});
+  });
+
+  it('keeps the original ticker time and never overwrites a newer price after waiting for history', async () => {
+    mockedRead.mockResolvedValue({ BTC: { priceMicro: '4000000', fetchedAt: 19 } });
+    const quote = { price: 2, change24h: 0, percentageChange24h: 0, observedAt: 15_900 };
+    await writeUsdPriceCache({ ETH: { ...quote, kind: 'market' }, BTC: { ...quote, kind: 'market' } }, 20);
+    expect(mockedWrite).toHaveBeenCalledWith('usd_price_cache', {
+      BTC: { priceMicro: '4000000', fetchedAt: 19 },
+      ETH: { priceMicro: '2000000', fetchedAt: 15 }
+    });
+  });
+
   it('merges into the stored cache rather than replacing it', async () => {
     mockedRead.mockResolvedValue({ BTC: { priceMicro: '1', fetchedAt: 10 } });
 
@@ -247,6 +276,145 @@ describe('writeUsdPriceCache', () => {
     await writeUsdPriceCache({ DOGE: { price: 1, change24h: 0, percentageChange24h: 0, kind: 'market' as const } }, 20);
 
     expect(mockedWrite).toHaveBeenCalledWith('usd_price_cache', {});
+  });
+
+  it('preserves a newer foreground write during a slow cold refresh while still resolving the caller', async () => {
+    jest.useFakeTimers().setSystemTime(1_000_000);
+    let stored: Record<string, unknown> = {};
+    mockedRead.mockImplementation(async () => ({ ...stored }));
+    mockedWrite.mockImplementation(async (_key, value) => {
+      stored = typeof value === 'object' && value !== null ? Object.fromEntries(Object.entries(value)) : {};
+    });
+    let resolveFetch!: (prices: TokenPrices) => void;
+    let markFetchStarted!: () => void;
+    const fetchStarted = new Promise<void>(resolve => {
+      markFetchStarted = resolve;
+    });
+    mockedFetch.mockImplementationOnce(() => {
+      markFetchStarted();
+      return new Promise<TokenPrices>(resolve => {
+        resolveFetch = resolve;
+      });
+    });
+
+    const pending = getPriceMicro('ETH', 1_000);
+    await fetchStarted;
+    jest.setSystemTime(1_005_000);
+    await writeUsdPriceCache({ ETH: { price: 2100, change24h: 0, percentageChange24h: 0, kind: 'market' } }, 1_005);
+    resolveFetch({ ETH: { price: 2000, change24h: 0, percentageChange24h: 0, kind: 'market', observedAt: 1_002_000 } });
+
+    await expect(pending).resolves.toBe(2_000_000_000n);
+    expect(stored.ETH).toEqual({ priceMicro: '2100000000', fetchedAt: 1_005 });
+
+    // A genuinely future-dated entry beyond writeNow is still replaced.
+    stored = { ETH: { priceMicro: '9999000000', fetchedAt: 9_999 } };
+    mockedFetch.mockResolvedValueOnce({
+      ETH: { price: 2200, change24h: 0, percentageChange24h: 0, kind: 'market', observedAt: 1_005_000 }
+    });
+    await expect(getPriceMicro('ETH', 1_005)).resolves.toBe(2_200_000_000n);
+    expect(stored.ETH).toEqual({ priceMicro: '2200000000', fetchedAt: 1_005 });
+  });
+
+  it('serializes updates through inStorageTurn for the cache key', async () => {
+    const actual = jest.requireActual<typeof import('lib/miden/front/storage')>('lib/miden/front/storage');
+    mockedTurn.mockImplementationOnce((name, op) => actual.inStorageTurn(name, op));
+    mockedTurn.mockImplementationOnce((name, op) => actual.inStorageTurn(name, op));
+    let stored: Record<string, unknown> = {};
+    let releaseFirstRead!: () => void;
+    let firstReadStarted = false;
+    mockedRead.mockImplementation(async () => {
+      if (!firstReadStarted) {
+        firstReadStarted = true;
+        await new Promise<void>(resolve => {
+          releaseFirstRead = resolve;
+        });
+      }
+      return { ...stored };
+    });
+    mockedWrite.mockImplementation(async (_key, value) => {
+      stored = typeof value === 'object' && value !== null ? Object.fromEntries(Object.entries(value)) : {};
+    });
+
+    const first = writeUsdPriceCache(
+      { ETH: { price: 2000, change24h: 0, percentageChange24h: 0, kind: 'market' } },
+      20
+    );
+    const second = writeUsdPriceCache(
+      { BTC: { price: 50000, change24h: 0, percentageChange24h: 0, kind: 'market' } },
+      21
+    );
+    await Promise.resolve();
+    releaseFirstRead();
+    await Promise.all([first, second]);
+
+    expect(mockedTurn).toHaveBeenCalledWith('usd_price_cache', expect.any(Function));
+    expect(stored).toEqual({
+      ETH: { priceMicro: '2000000000', fetchedAt: 20 },
+      BTC: { priceMicro: '50000000000', fetchedAt: 21 }
+    });
+  });
+
+  it('tracks sub-second boundary crossings inside inStorageTurn and keeps overrides separate for joiners', async () => {
+    jest.useFakeTimers().setSystemTime(1_000_900);
+    let stored: Record<string, unknown> = {};
+    mockedRead.mockImplementation(async () => ({ ...stored }));
+    mockedWrite.mockImplementation(async (_key, value) => {
+      stored = typeof value === 'object' && value !== null ? Object.fromEntries(Object.entries(value)) : {};
+    });
+    let resolveFetch!: (prices: TokenPrices) => void;
+    let markStarted!: () => void;
+    const started = new Promise<void>(resolve => {
+      markStarted = resolve;
+    });
+    mockedFetch.mockImplementationOnce(() => {
+      markStarted();
+      return new Promise<TokenPrices>(resolve => {
+        resolveFetch = resolve;
+      });
+    });
+
+    const firstCaller = getPriceMicro('ETH', 1_000);
+    await started;
+    const laterCaller = getPriceMicro('ETH', 1_005);
+    jest.setSystemTime(1_001_050);
+    await writeUsdPriceCache({ ETH: { price: 2100, change24h: 0, percentageChange24h: 0, kind: 'market' } }, 1_001);
+    jest.setSystemTime(1_001_200);
+    resolveFetch({ ETH: { price: 2000, change24h: 0, percentageChange24h: 0, kind: 'market', observedAt: 1_001_100 } });
+
+    await expect(firstCaller).resolves.toBe(2_000_000_000n);
+    await expect(laterCaller).resolves.toBe(2_100_000_000n);
+    expect(stored.ETH).toEqual({ priceMicro: '2100000000', fetchedAt: 1_001 });
+  });
+
+  it('returns clamped override prices from prefetchUsdPrices without losing newer stored entries', async () => {
+    jest.useFakeTimers().setSystemTime(1_000_900);
+    let stored: Record<string, unknown> = {};
+    mockedRead.mockImplementation(async () => ({ ...stored }));
+    mockedWrite.mockImplementation(async (_key, value) => {
+      stored = typeof value === 'object' && value !== null ? Object.fromEntries(Object.entries(value)) : {};
+    });
+    let resolveFetch!: (prices: TokenPrices) => void;
+    let markStarted!: () => void;
+    const started = new Promise<void>(resolve => {
+      markStarted = resolve;
+    });
+    mockedFetch.mockImplementationOnce(() => {
+      markStarted();
+      return new Promise<TokenPrices>(resolve => {
+        resolveFetch = resolve;
+      });
+    });
+
+    const pending = prefetchUsdPrices(['ETH'], 1_000);
+    await started;
+    jest.setSystemTime(1_001_050);
+    await writeUsdPriceCache({ ETH: { price: 2100, change24h: 0, percentageChange24h: 0, kind: 'market' } }, 1_001);
+    jest.setSystemTime(1_001_200);
+    resolveFetch({ ETH: { price: 2000, change24h: 0, percentageChange24h: 0, kind: 'market', observedAt: 1_001_100 } });
+
+    const prefetched = await pending;
+    expect(prefetched.get('ETH')).toBe(2_000_000_000n);
+    expect(stored.ETH).toEqual({ priceMicro: '2100000000', fetchedAt: 1_001 });
   });
 });
 

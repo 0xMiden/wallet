@@ -189,8 +189,16 @@ export const getSwapTokenByFaucetId = (faucetId?: string): SwapToken | undefined
 export const getSwapTokenBySymbol = (symbol: string): SwapToken | undefined =>
   getSwapTokens().find(token => token.symbol === symbol);
 
+export interface PricedAllowlistSnapshot {
+  tokenPriceAssets: ReadonlyMap<string, string> | null | undefined;
+  bridgeEntries: readonly PricedFaucet[];
+}
+
 /** The native fixed quote, verified list assets, then bridge entries. Faucet identity sets coverage. */
-function pricedFaucets(network: string = getEffectiveNetworkName()): { faucetId: string; priceSymbol: string }[] {
+function pricedFaucets(
+  network: string = getEffectiveNetworkName(),
+  allowlist?: PricedAllowlistSnapshot
+): { faucetId: string; priceSymbol: string }[] {
   const nativeId = getNativeAssetIdSync();
   const metadata = getNativeAssetMetadataSync();
   const syncedId = !metadata || metadata.symbol === 'USDCX' ? getSdkSyncedNativeAssetIdSync() : null;
@@ -198,13 +206,15 @@ function pricedFaucets(network: string = getEffectiveNetworkName()): { faucetId:
     nativeId && syncedId && normalizedFaucetId(nativeId) === normalizedFaucetId(syncedId)
       ? [{ faucetId: nativeId, priceSymbol: 'USDCX' }]
       : [];
+  const tokenAssets = allowlist ? allowlist.tokenPriceAssets : peekTokenPriceAssets(network);
+  const bridgeEntries = allowlist ? allowlist.bridgeEntries : bridgePriceAllowlist(network);
   return [
     ...fixedNative,
-    ...Array.from(peekTokenPriceAssets(network) ?? [], ([faucetId, priceSymbol]) => ({
+    ...Array.from(tokenAssets ?? [], ([faucetId, priceSymbol]) => ({
       faucetId,
       priceSymbol
     })),
-    ...bridgePriceAllowlist()
+    ...bridgeEntries
   ];
 }
 
@@ -212,9 +222,10 @@ function matchPriceSymbol(
   canonicalId: string,
   symbol: string,
   canonicalize: (faucetId: string) => string,
-  network?: string
+  network?: string,
+  allowlist?: PricedAllowlistSnapshot
 ): string | undefined {
-  const priced = pricedFaucets(network).find(entry => canonicalize(entry.faucetId) === canonicalId);
+  const priced = pricedFaucets(network, allowlist).find(entry => canonicalize(entry.faucetId) === canonicalId);
   if (priced) return priced.priceSymbol;
   return isE2eFixtureSymbol(symbol) ? symbol : undefined;
 }
@@ -237,8 +248,13 @@ export function priceSymbolFor(faucetId: string, symbol: string): string | undef
  * would miss and count a priced spend as nothing. `network` names the verified list to match, so a
  * valuation keeps the list of the network it started on.
  */
-export function strictPriceSymbolFor(faucetId: string, symbol: string, network?: string): string | undefined {
-  return matchPriceSymbol(canonicalFaucetId(faucetId), symbol, canonicalFaucetId, network);
+export function strictPriceSymbolFor(
+  faucetId: string,
+  symbol: string,
+  network?: string,
+  allowlist?: PricedAllowlistSnapshot
+): string | undefined {
+  return matchPriceSymbol(canonicalFaucetId(faucetId), symbol, canonicalFaucetId, network, allowlist);
 }
 
 /** The distinct assets for the current network. The first entry for each faucet wins. */

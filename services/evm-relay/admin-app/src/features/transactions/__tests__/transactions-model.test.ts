@@ -339,7 +339,8 @@ describe('the view of a row', () => {
     const pending = row({ state: 'pending', finishedAt: null, gasUsed: null, feeWei: null });
     const view = rowView(pending, chain, true, NOW);
     expect(view).toMatchObject({ pending: true, gasText: null, cost: null, at: pending.createdAt });
-    expect(view.timeTitle).toMatch(/^Sent [^,]+, [^,]+$/);
+    // The date text depends on the locale: en-US has a comma in the date itself.
+    expect(view.timeTitle).toMatch(/^Sent \S.*$/);
     expect(timeTitle(pending).includes('final')).toBe(false);
   });
 

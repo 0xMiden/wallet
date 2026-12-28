@@ -11,6 +11,8 @@
  *    type prefix (currently hardcoded as 0x01).
  */
 
+import { snapshotHotKeyHardware } from 'lib/telemetry/hot-key-diagnostics';
+
 import { isHotKeyFailure } from './failure';
 import * as secureHotKey from './index';
 import * as nativePlugin from './nativePlugin';
@@ -19,12 +21,14 @@ const mockGenerateHotKey = jest.fn();
 const mockSignWithHotKey = jest.fn();
 const mockDeleteHotKey = jest.fn();
 const mockRevealHotKey = jest.fn();
+const mockRewrapHotKey = jest.fn();
 jest.mock('./hotKeyPlugin', () => ({
   HotKey: {
     generateHotKey: (...a: unknown[]) => mockGenerateHotKey(...a),
     signWithHotKey: (...a: unknown[]) => mockSignWithHotKey(...a),
     deleteHotKey: (...a: unknown[]) => mockDeleteHotKey(...a),
-    revealHotKey: (...a: unknown[]) => mockRevealHotKey(...a)
+    revealHotKey: (...a: unknown[]) => mockRevealHotKey(...a),
+    rewrapHotKey: (...a: unknown[]) => mockRewrapHotKey(...a)
   }
 }));
 
@@ -41,8 +45,11 @@ jest.mock('lib/wallet-prompts', () => ({
   reportHotKeyHardwareFailure: (message: string) => mockReportHotKeyHardwareFailure(message)
 }));
 
+const mockCommitmentFree = jest.fn();
+const mockPublicKeyFree = jest.fn();
 const publicKeyDeserialize = jest.fn((bytes: Uint8Array) => ({
-  toCommitment: () => ({ toHex: () => `0xcommit:${Array.from(bytes).join(',')}` })
+  toCommitment: () => ({ toHex: () => `0xcommit:${Array.from(bytes).join(',')}`, free: mockCommitmentFree }),
+  free: mockPublicKeyFree
 }));
 jest.mock('@miden-sdk/miden-sdk/lazy', () => ({
   PublicKey: {
@@ -82,6 +89,48 @@ const sharedForwardingSpec = (label: 'iOS' | 'Android', setPlatform: () => void)
       expect(framed![0]).toBe(1); // type prefix
       expect(framed![1]).toBe(0x02); // first byte of compressed pubkey
       expect(out.commitmentHex).toMatch(/^0xcommit:1,2(,171){32}$/);
+      expect(mockPublicKeyFree).toHaveBeenCalledTimes(1);
+      expect(mockCommitmentFree).toHaveBeenCalledTimes(1);
+    });
+
+    it('wraps only WASM commitment derivation (never HotKey.generateHotKey or StrongBox reporting) in wrapWasm', async () => {
+      const order: string[] = [];
+      const wrapWasm = jest.fn(async <T>(op: () => Promise<T>) => {
+        order.push('wrapWasm:enter');
+        try {
+          return await op();
+        } finally {
+          order.push('wrapWasm:exit');
+        }
+      });
+      mockGenerateHotKey.mockImplementationOnce(async () => {
+        order.push('HotKey.generateHotKey');
+        return {
+          ciphertext: 'tag:payload',
+          publicKeyHex: '02' + 'ab'.repeat(32),
+          strongBoxError: 'degraded'
+        };
+      });
+      mockReportHotKeyHardwareFailure.mockImplementationOnce(async () => {
+        order.push('reportStrongBox');
+      });
+      publicKeyDeserialize.mockImplementationOnce((bytes: Uint8Array) => {
+        order.push('PublicKey.deserialize');
+        return {
+          toCommitment: () => ({ toHex: () => `0xcommit:${Array.from(bytes).length}`, free: mockCommitmentFree }),
+          free: mockPublicKeyFree
+        };
+      });
+
+      await Reflect.apply(nativePlugin.generateHotKey, undefined, ['ecdsa', wrapWasm]);
+      expect(wrapWasm).toHaveBeenCalledTimes(1);
+      expect(order).toEqual([
+        'HotKey.generateHotKey',
+        'reportStrongBox',
+        'wrapWasm:enter',
+        'PublicKey.deserialize',
+        'wrapWasm:exit'
+      ]);
     });
 
     it('frames a requested Falcon native key with the Falcon SDK tag', async () => {
@@ -111,6 +160,50 @@ const sharedForwardingSpec = (label: 'iOS' | 'Android', setPlatform: () => void)
         'Invalid raw Falcon hot key'
       );
       expect(mockGenerateHotKey).not.toHaveBeenCalled();
+    });
+
+    it('rewrapHotKey returns the new blob that native made for an older one', async () => {
+      mockRewrapHotKey.mockResolvedValue({ ciphertext: 'v2:tag:handle' });
+
+      await expect(secureHotKey.rewrapHotKey('tag:payload')).resolves.toBe('v2:tag:handle');
+      expect(mockRewrapHotKey).toHaveBeenCalledWith({ ciphertext: 'tag:payload' });
+    });
+
+    it('rewrapHotKey returns the same blob when native changed nothing', async () => {
+      mockRewrapHotKey.mockResolvedValue({ ciphertext: 'falcon:v2:tag:handle' });
+
+      await expect(secureHotKey.rewrapHotKey('falcon:v2:tag:handle')).resolves.toBe('falcon:v2:tag:handle');
+    });
+
+    it('rewrapHotKey refuses a blob that would sign through the JS fallback', async () => {
+      mockRewrapHotKey.mockResolvedValue({ ciphertext: 'deadbeef' });
+
+      await expect(secureHotKey.rewrapHotKey('tag:payload')).rejects.toThrow(
+        'Native plugin returned an invalid rewrapped hot key'
+      );
+    });
+
+    it.each([
+      ['an ECDSA blob that came back as Falcon', 'tag:payload', 'falcon:v2:tag:handle'],
+      ['a Falcon blob that came back as ECDSA', 'falcon:tag:payload', 'v2:tag:handle']
+    ])('rewrapHotKey refuses %s', async (_name, stored, returned) => {
+      mockRewrapHotKey.mockResolvedValue({ ciphertext: returned });
+
+      await expect(secureHotKey.rewrapHotKey(stored)).rejects.toThrow(
+        'Native plugin returned an invalid rewrapped hot key'
+      );
+    });
+
+    it('rewrapHotKey passes a native failure on and shows no prompt', async () => {
+      mockRewrapHotKey.mockRejectedValue(Object.assign(new Error('gone'), { code: 'KEY_NOT_FOUND' }));
+
+      await expect(secureHotKey.rewrapHotKey('tag:payload')).rejects.toThrow('gone');
+      expect(mockReportHotKeyHardwareFailure).not.toHaveBeenCalled();
+    });
+
+    it('rewrapHotKey leaves a JS-fallback blob alone and does not call native', async () => {
+      await expect(secureHotKey.rewrapHotKey('deadbeef')).resolves.toBe('deadbeef');
+      expect(mockRewrapHotKey).not.toHaveBeenCalled();
     });
 
     it('generateHotKey reports (without failing) when native carries a strongBoxError', async () => {
@@ -273,5 +366,69 @@ describe('secure-hot-key nativePlugin (failure marking, through the facade)', ()
 
     expect(rejection).toEqual(new Error('unexpected public key length 3 (expected 33)'));
     expect(isHotKeyFailure(rejection)).toBe(false);
+  });
+
+  it('attaches only allowlisted closed-enum diagnostics on HARDWARE_UNAVAILABLE rejections', async () => {
+    const rejection = Object.assign(new Error('Secure hardware unavailable: KeyStoreException'), {
+      code: 'HARDWARE_UNAVAILABLE',
+      data: {
+        hotKeyWrapFormat: 'aes_v2',
+        hotKeyOpStage: 'cipher_final',
+        hotKeyHardwareClass: 'keystore_exception',
+        hotKeyKeystoreTransient: 'false',
+        alias: 'com.miden.wallet.hot.aes.CANARY',
+        extra: 'raw vendor text'
+      }
+    });
+    mockSignWithHotKey.mockRejectedValueOnce(rejection);
+
+    await expect(nativePlugin.signHotDigest('v2:tag:payload', '0x00')).rejects.toBe(rejection);
+    expect(isHotKeyFailure(rejection)).toBe(true);
+    expect(snapshotHotKeyHardware(rejection)).toEqual({
+      hotKeyWrapFormat: 'aes_v2',
+      hotKeyOpStage: 'cipher_final',
+      hotKeyHardwareClass: 'keystore_exception',
+      hotKeyKeystoreTransient: 'false'
+    });
+  });
+
+  it('ignores diagnostic data on non-HARDWARE_UNAVAILABLE rejections or invalid payloads', async () => {
+    const nonHardware = Object.assign(new Error('cancelled'), {
+      code: 'USER_CANCELLED',
+      data: {
+        hotKeyWrapFormat: 'aes_v2',
+        hotKeyOpStage: 'cipher_final',
+        hotKeyHardwareClass: 'keystore_exception',
+        hotKeyKeystoreTransient: 'true'
+      }
+    });
+    mockSignWithHotKey.mockRejectedValueOnce(nonHardware);
+    await expect(nativePlugin.signHotDigest('v2:tag:payload', '0x00')).rejects.toBe(nonHardware);
+    expect(snapshotHotKeyHardware(nonHardware)).toBeUndefined();
+
+    const invalidData = Object.assign(new Error('hw'), {
+      code: 'HARDWARE_UNAVAILABLE',
+      data: {
+        hotKeyWrapFormat: 'raw-canary',
+        hotKeyOpStage: 'cipher_final',
+        hotKeyHardwareClass: 'keystore_exception',
+        hotKeyKeystoreTransient: 'true'
+      }
+    });
+    mockSignWithHotKey.mockRejectedValueOnce(invalidData);
+    await expect(nativePlugin.signHotDigest('v2:tag:payload', '0x00')).rejects.toBe(invalidData);
+    expect(snapshotHotKeyHardware(invalidData)).toBeUndefined();
+
+    const missingTransient = Object.assign(new Error('hw'), {
+      code: 'HARDWARE_UNAVAILABLE',
+      data: {
+        hotKeyWrapFormat: 'aes_v2',
+        hotKeyOpStage: 'cipher_final',
+        hotKeyHardwareClass: 'keystore_exception'
+      }
+    });
+    mockSignWithHotKey.mockRejectedValueOnce(missingTransient);
+    await expect(nativePlugin.signHotDigest('v2:tag:payload', '0x00')).rejects.toBe(missingTransient);
+    expect(snapshotHotKeyHardware(missingTransient)).toBeUndefined();
   });
 });

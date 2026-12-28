@@ -20,7 +20,13 @@
  * (which doesn't export any of the symbols this module needs).
  */
 
-import { encodeArg, OFFSCREEN_SIGN_REQUEST, OFFSCREEN_SUBMIT_GATE } from 'lib/miden/back/offscreen-codec';
+import {
+  encodeArg,
+  OFFSCREEN_OP_STARTED,
+  OFFSCREEN_RELOAD_ENDPOINTS,
+  OFFSCREEN_SIGN_REQUEST,
+  OFFSCREEN_SUBMIT_GATE
+} from 'lib/miden/back/offscreen-codec';
 import { GuardianHistoryDataError } from 'lib/miden/guardian/history-errors';
 
 type Listener = (msg: any, sender: any, sendResponse: (r?: any) => void) => boolean | undefined;
@@ -28,6 +34,11 @@ type Listener = (msg: any, sender: any, sendResponse: (r?: any) => void) => bool
 const G = globalThis as any;
 const originalE2eFlag = process.env.MIDEN_E2E_TEST;
 const mockRestoreFetchFaults = jest.fn<Promise<void>, []>();
+jest.mock('lib/miden/guardian/history-storage', () => {
+  const actual = jest.requireActual('lib/miden/guardian/history-storage');
+  return { ...actual, withWalletRecoveryLifetime: jest.fn(actual.withWalletRecoveryLifetime) };
+});
+
 jest.mock('./e2e-fetch-faults', () => ({ restoreOffscreenFetchFaults: () => mockRestoreFetchFaults() }), {
   virtual: true
 });
@@ -57,6 +68,8 @@ jest.mock('lib/settings/helpers', () => ({
 
 jest.mock('lib/miden-chain/native-asset', () => ({
   cacheScope: () => 'offscreen-rpc|devnet',
+  getNativeAssetIdSync: () => null,
+  getVerificationBaseFeeSync: () => null,
   captureNativeAssetSnapshot: (scope: string) => ({ scope, revision: 0 }),
   setNativeAssetPublisher: (publisher: (id: string, scope: string) => Promise<void>) => {
     G.__off.nativePublisher = publisher;
@@ -323,6 +336,8 @@ jest.mock('lib/miden/sdk/miden-client-interface', () => {
         return g.__off.getMidenClient(opts);
       }
     },
+    useSdkRecoveryStore: (...args: unknown[]) => g.__off.useSdkRecoveryStore(...args),
+    clearSdkRecoveryStorePin: (...args: unknown[]) => g.__off.clearSdkRecoveryStorePin?.(...args),
     remoteProver: (...a: any[]) => g.__off.remoteProver(...a),
     // Pass-through: the wrapper's own timeout behaviour is covered in
     // miden-client-interface.test.ts. What matters here is only that the pipeline
@@ -345,6 +360,12 @@ jest.mock('lib/miden/swap/balance', () => {
 // The dry run's request preparation, which reads the account through the client, answered per test.
 jest.mock('lib/miden/sdk/custom-request', () => ({
   prepareCustomRequestBytes: (...a: any[]) => (globalThis as any).__off.prepareCustomRequestBytes(...a)
+}));
+
+jest.mock('lib/miden/sdk/storage-recovery-ops', () => ({
+  readRecoveryNoteFilesPage: (...a: any[]) => (globalThis as any).__off.readRecoveryNoteFilesPage(...a),
+  restoreVerifiedRecoveryStoreInClient: (...a: any[]) =>
+    (globalThis as any).__off.restoreVerifiedRecoveryStoreInClient(...a)
 }));
 
 // #945: every local prove in this document goes to the prove worker client, which
@@ -420,6 +441,7 @@ function resetControl() {
     // OFFSCREEN_CALL dispatch: the offscreen-owned client's getAccount returns
     // an Account-like object exposing serialize() (the SDK's real serializer).
     clientGetAccount: jest.fn(async (_id: string) => ({ serialize: () => new Uint8Array([10, 20, 30]) })),
+    clientGetGuardianDriftCommitment: jest.fn<Promise<string | null>, unknown[]>(async () => null),
     clientGetBalanceVaultSnapshot: jest.fn(async () => null),
     // Slice-3 read methods on the offscreen-owned client.
     clientSyncState: jest.fn(async () => ({ __syncSummary: true })),
@@ -464,6 +486,9 @@ function resetControl() {
     ]),
     clientBuildPswapCancelRequest: jest.fn(
       async (_accountId: string, _noteId: string) => new Uint8Array([20, 14, 7, 6])
+    ),
+    clientBuildPswapConsumeRequest: jest.fn(
+      async (_accountId: string, _inputs: unknown) => new Uint8Array([21, 15, 8, 7])
     ),
     clientBuildClaimPacketConsumeRequest: jest.fn(
       async (_accountId: string, _slots: unknown, secretBytes?: Uint8Array) =>
@@ -534,7 +559,7 @@ function resetControl() {
       outputNotes: []
     })),
     clientImportRecoveryNoteBytes: jest.fn(async () => ({ imported: 1, failures: 0 })),
-    clientRecoverPublicNotesRange: jest.fn(async () => ({ imported: 2, failures: 0 })),
+    clientImportRecoveryNoteFiles: jest.fn(async () => ({ imported: 2, failures: 0 })),
     // Slice 7b: the private-note relay on the offscreen-owned client (void).
     clientSendPrivateNote: jest.fn(async (_note: unknown, _to: string) => {}),
     clientRelayPrivateNoteById: jest.fn(async (_noteId: string, _to: string) => {}),
@@ -637,8 +662,10 @@ function resetControl() {
         getDetailsCommitmentMatches: (...a: any[]) => (globalThis as any).__off.clientGetDetailsCommitmentMatches(...a),
         getTransactionCommitState: (...a: any[]) => (globalThis as any).__off.clientGetTransactionCommitState(...a),
         getConsumableNoteDtos: (...a: any[]) => (globalThis as any).__off.clientGetConsumableNoteDtos(...a),
+        getGuardianDriftCommitment: (...args: unknown[]) => G.__off.clientGetGuardianDriftCommitment(...args),
         getBalanceVaultSnapshot: (...args: unknown[]) => G.__off.clientGetBalanceVaultSnapshot(...args),
         buildPswapCancelRequest: (...a: any[]) => (globalThis as any).__off.clientBuildPswapCancelRequest(...a),
+        buildPswapConsumeRequest: (...a: any[]) => (globalThis as any).__off.clientBuildPswapConsumeRequest(...a),
         buildClaimPacketConsumeRequest: (...a: any[]) =>
           (globalThis as any).__off.clientBuildClaimPacketConsumeRequest(...a),
         buildClaimPacketCreateRequest: (...a: any[]) =>
@@ -655,7 +682,7 @@ function resetControl() {
         importGuardianHistoryP2ideNotes: G.__off.clientImportGuardianHistoryP2ideNotes,
         decodeGuardianHistory: (...a: any[]) => (globalThis as any).__off.clientDecodeGuardianHistory(...a),
         importRecoveryNoteBytes: (...a: any[]) => (globalThis as any).__off.clientImportRecoveryNoteBytes(...a),
-        recoverPublicNotesRange: (...a: any[]) => (globalThis as any).__off.clientRecoverPublicNotesRange(...a),
+        importRecoveryNoteFiles: (...a: any[]) => (globalThis as any).__off.clientImportRecoveryNoteFiles(...a),
         sendPrivateNote: (...a: any[]) => (globalThis as any).__off.clientSendPrivateNote(...a),
         relayPrivateNoteById: (...a: any[]) => (globalThis as any).__off.clientRelayPrivateNoteById(...a),
         isOutputNoteConsumed: (...a: any[]) => (globalThis as any).__off.clientIsOutputNoteConsumed(...a),
@@ -699,7 +726,9 @@ function installChromeMock() {
       getURL: (path: string) => `chrome-extension://${EXTENSION_ID}/${path}`,
       // The Guardian leaf submits only once the service worker opens its submit gate (#1644).
       sendMessage: jest.fn((m?: { type?: string }) =>
-        Promise.resolve(m?.type === OFFSCREEN_SUBMIT_GATE ? { ok: true } : undefined)
+        Promise.resolve(
+          m?.type === OFFSCREEN_SUBMIT_GATE || m?.type === OFFSCREEN_OP_STARTED ? { ok: true } : undefined
+        )
       ),
       onMessage: {
         addListener: jest.fn((l: Listener) => {
@@ -1339,6 +1368,13 @@ describe('offscreen/main — OFFSCREEN_CALL dispatch (issue #260)', () => {
       'in offscreen getConsumableNotes, after the reader build'
     ],
     [
+      'getGuardianDriftCommitment',
+      'clientGetGuardianDriftCommitment',
+      ['mtst1qqaccount'],
+      'after the account header read',
+      'in offscreen getGuardianDriftCommitment, after the account header read'
+    ],
+    [
       'getBalanceVaultSnapshot',
       'clientGetBalanceVaultSnapshot',
       ['mtst1qqaccount'],
@@ -1482,7 +1518,8 @@ describe('offscreen/main — OFFSCREEN_CALL dispatch (issue #260)', () => {
       'summary',
       'account',
       'note',
-      expect.anything()
+      expect.anything(),
+      'op-abc'
     );
     expect(sendResponse.mock.calls[0][0]).toMatchObject({ ok: true, resultB64: null });
   });
@@ -1670,14 +1707,21 @@ describe('offscreen/main — OFFSCREEN_CALL dispatch (issue #260)', () => {
     capturedListener!(callReq({ op_id: 'sync-op', method: 'syncState', argsB64: [] }), {}, jest.fn());
     await flush();
     capturedListener!(
+      callReq({ op_id: 'drift-op', method: 'getGuardianDriftCommitment', argsB64: [encodeArg('mtst1qqaccount')] }),
+      {},
+      jest.fn()
+    );
+    await flush();
+    capturedListener!(
       callReq({ op_id: 'export-op', method: 'exportNote', argsB64: [encodeArg('n'), encodeArg('Details')] }),
       {},
       jest.fn()
     );
     await flush();
 
-    const [syncOptions, exportOptions] = miden.lockOptionsSeen.slice(before);
+    const [syncOptions, driftOptions, exportOptions] = miden.lockOptionsSeen.slice(before);
     expect(syncOptions).toEqual({ watchdogMs: 120_000, label: 'offscreen-sync' });
+    expect(driftOptions).toEqual({ watchdogMs: 120_000, label: 'offscreen-guardian-drift-read' });
     // A write is legitimately long — it signs and proves, and carries its own
     // deadline — so it stays on the default ceiling.
     expect(exportOptions).toBeUndefined();
@@ -2631,6 +2675,26 @@ describe('offscreen/main — OFFSCREEN_CALL dispatch (issue #260)', () => {
     ]);
   });
 
+  it.each(['ab'.repeat(32), null])('encodes only the Guardian drift commitment: %p', async commitment => {
+    await loadModule();
+    G.__off.clientGetGuardianDriftCommitment.mockResolvedValueOnce(commitment);
+    const sendResponse = jest.fn();
+    expect(
+      capturedListener!(
+        callReq({ method: 'getGuardianDriftCommitment', argsB64: [encodeArg('mtst1qqaccount')] }),
+        {},
+        sendResponse
+      )
+    ).toBe(true);
+    await flush();
+
+    expect(G.__off.clientGetGuardianDriftCommitment).toHaveBeenCalledWith('mtst1qqaccount', expect.any(Function));
+    expect(G.__off.clientGetAccount).not.toHaveBeenCalled();
+    const response = sendResponse.mock.calls[0][0];
+    expect(response.ok).toBe(true);
+    expect(JSON.parse(Buffer.from(response.resultB64, 'base64').toString('utf8'))).toBe(commitment);
+  });
+
   it('encodes an absent balance vault snapshot as JSON null', async () => {
     await loadModule();
     const sendResponse = jest.fn();
@@ -2722,6 +2786,316 @@ describe('offscreen/main — OFFSCREEN_CALL dispatch (issue #260)', () => {
     expect(sendResponse.mock.calls[0][0].ok).toBe(true);
   });
 
+  it('forwards closed errorPurchaseBuildReason for buildPswapConsumeRequest failures only', async () => {
+    await loadModule();
+    const { annotatePurchaseBuild } = await import('lib/telemetry/purchase-build-diagnostics');
+    const failure = new Error('GameCoin sale note 0xdeadbeef is unavailable');
+    annotatePurchaseBuild(failure, { purchaseBuildReason: 'sale_note_absent' });
+    G.__off.clientBuildPswapConsumeRequest.mockRejectedValueOnce(failure);
+    const sendResponse = jest.fn();
+    capturedListener!(
+      callReq({
+        op_id: 'purchase-fail-op',
+        method: 'buildPswapConsumeRequest',
+        argsB64: [encodeArg('mtst1buyer'), encodeArg('0xdeadbeef'), encodeArg('1000'), encodeArg('mtst1seller')]
+      }),
+      {},
+      sendResponse
+    );
+    await flush();
+    expect(sendResponse.mock.calls[0]?.[0]).toMatchObject({
+      ok: false,
+      op_id: 'purchase-fail-op',
+      errorPurchaseBuildReason: 'sale_note_absent'
+    });
+
+    const otherFailure = new Error('cancel failed');
+    annotatePurchaseBuild(otherFailure, { purchaseBuildReason: 'sale_note_absent' });
+    G.__off.clientBuildPswapCancelRequest.mockRejectedValueOnce(otherFailure);
+    const cancelResponse = jest.fn();
+    capturedListener!(
+      callReq({
+        op_id: 'cancel-fail-op',
+        method: 'buildPswapCancelRequest',
+        argsB64: [encodeArg('mtst1buyer'), encodeArg('0xdeadbeef'), encodeArg(false)]
+      }),
+      {},
+      cancelResponse
+    );
+    await flush();
+    expect(cancelResponse).toHaveBeenCalledTimes(1);
+    expect(cancelResponse.mock.calls[0]?.[0]).toMatchObject({ ok: false, op_id: 'cancel-fail-op' });
+    expect(cancelResponse.mock.calls[0]?.[0]?.errorPurchaseBuildReason).toBeUndefined();
+  });
+
+  it('forwards closed errorVaultShortfall for vault-shortfall errors on all four allowed methods only', async () => {
+    await loadModule();
+    const { annotateVaultShortfall } = await import('lib/telemetry/vault-shortfall-diagnostics');
+    const shortfall = new Error('assertion failed with error code: 644413868907058392');
+    const expected = {
+      vaultShortfallKind: 'unavailable',
+      vaultBalanceState: 'account_missing',
+      hasPendingSend: 'unavailable',
+      consumeNoteCount: 'not_applicable'
+    } as const;
+    G.__off.clientSendTransaction.mockRejectedValueOnce(shortfall);
+    const sendResponse = jest.fn();
+    capturedListener!(
+      callReq({
+        op_id: 'vault-shortfall-send-op',
+        method: 'sendTransaction',
+        argsB64: [
+          encodeArg({
+            accountId: 'mtst1sender',
+            secondaryAccountId: 'mtst1recipient',
+            faucetId: 'mtst1faucet',
+            amount: '100',
+            noteType: 'private'
+          })
+        ]
+      }),
+      {},
+      sendResponse
+    );
+    await flush();
+    expect(sendResponse.mock.calls[0]?.[0]).toMatchObject({
+      ok: false,
+      op_id: 'vault-shortfall-send-op',
+      errorVaultShortfall: expected
+    });
+
+    G.__off.clientConsumeNoteId.mockRejectedValueOnce(
+      new Error('assertion failed with error code: 644413868907058392')
+    );
+    const consumeResponse = jest.fn();
+    capturedListener!(
+      callReq({
+        op_id: 'vault-shortfall-consume-op',
+        method: 'consumeNoteId',
+        argsB64: [encodeArg({ accountId: 'mtst1sender', noteId: '0xn1', noteIds: ['0xn1', '0xn2'] })]
+      }),
+      {},
+      consumeResponse
+    );
+    await flush();
+    expect(consumeResponse.mock.calls[0]?.[0]).toMatchObject({
+      ok: false,
+      op_id: 'vault-shortfall-consume-op',
+      errorVaultShortfall: { ...expected, consumeNoteCount: 'multiple' }
+    });
+
+    G.__off.clientSwapTransaction.mockRejectedValueOnce(
+      new Error('assertion failed with error code: 644413868907058392')
+    );
+    const swapResponse = jest.fn();
+    capturedListener!(
+      callReq({
+        op_id: 'vault-shortfall-swap-op',
+        method: 'swapTransaction',
+        argsB64: [
+          encodeArg({
+            accountId: 'mtst1sender',
+            faucetId: 'mtst1faucet',
+            amount: '100',
+            noteType: 'public',
+            extraInputs: {
+              requestedFaucetId: 'mtst1req',
+              requestedAmount: '50',
+              balanceScope: 'testnet|queued-endpoint'
+            },
+            swapFeeContext: {
+              scope: 'testnet|queued-endpoint',
+              nativeAssetId: 'mtst1qfee',
+              feeFaucetId: null,
+              baseFee: '7'
+            }
+          })
+        ]
+      }),
+      {},
+      swapResponse
+    );
+    await flush();
+    expect(swapResponse.mock.calls[0]?.[0]).toMatchObject({
+      ok: false,
+      op_id: 'vault-shortfall-swap-op',
+      errorVaultShortfall: expected
+    });
+
+    const gpShortfall = new Error('assertion failed with error code: 644413868907058392');
+    G.__off.deserializeTxRequest.mockImplementationOnce(() => {
+      throw gpShortfall;
+    });
+    const gpResponse = jest.fn();
+    capturedListener!(
+      callReq({
+        op_id: 'vault-shortfall-gp-op',
+        method: 'guardianPipeline',
+        argsB64: [encodeArg('mtst1sender'), encodeArg(new Uint8Array([1])), encodeArg(true), encodeArg(null)]
+      }),
+      {},
+      gpResponse
+    );
+    await flush();
+    expect(gpResponse.mock.calls[0]?.[0]).toMatchObject({
+      ok: false,
+      op_id: 'vault-shortfall-gp-op',
+      errorVaultShortfall: { ...expected, consumeNoteCount: 'unavailable' }
+    });
+
+    // Cold offscreen sync caches (returning null in this file's mock) fall back to the SW-supplied feeConfig on the envelope.
+    G.__off.clientNewTransaction.mockRejectedValueOnce(
+      new Error('assertion failed with error code: 644413868907058392')
+    );
+    const newTxResponse = jest.fn();
+    capturedListener!(
+      callReq({
+        op_id: 'vault-shortfall-newtx-op',
+        method: 'newTransaction',
+        feeConfig: {
+          scope: 'offscreen-rpc|devnet',
+          feeFaucetId: null,
+          nativeAssetId: 'mtst1qfee',
+          verificationBaseFee: 7
+        },
+        argsB64: [encodeArg('mtst1sender'), encodeArg(new Uint8Array([1])), encodeArg(false)]
+      }),
+      {},
+      newTxResponse
+    );
+    await flush();
+    expect(newTxResponse.mock.calls[0]?.[0]).toMatchObject({
+      ok: false,
+      op_id: 'vault-shortfall-newtx-op',
+      errorVaultShortfall: { ...expected, consumeNoteCount: 'unavailable' }
+    });
+
+    // Zero verificationBaseFee is valid on zero-fee chains (classifies sufficient_reserve instead of fee_config_unknown).
+    G.__off.clientAccountsGet.mockResolvedValueOnce({
+      vault: () => ({
+        fungibleAssets: () => [
+          { faucetId: () => ({ canonical: 'mtst1qfee' }), amount: () => 10n },
+          { faucetId: () => ({ canonical: 'mtst1faucet' }), amount: () => 50n }
+        ]
+      })
+    });
+    G.__off.clientSendTransaction.mockRejectedValueOnce(
+      new Error('assertion failed with error code: 644413868907058392')
+    );
+    const zeroFeeResponse = jest.fn();
+    capturedListener!(
+      callReq({
+        op_id: 'vault-shortfall-zero-fee-op',
+        method: 'sendTransaction',
+        feeConfig: {
+          scope: 'offscreen-rpc|devnet',
+          feeFaucetId: null,
+          nativeAssetId: 'mtst1qfee',
+          verificationBaseFee: 0
+        },
+        argsB64: [
+          encodeArg({
+            accountId: 'mtst1sender',
+            secondaryAccountId: 'mtst1recipient',
+            faucetId: 'mtst1faucet',
+            amount: '100',
+            noteType: 'private'
+          })
+        ]
+      }),
+      {},
+      zeroFeeResponse
+    );
+    await flush();
+    expect(zeroFeeResponse.mock.calls[0]?.[0]).toMatchObject({
+      ok: false,
+      op_id: 'vault-shortfall-zero-fee-op',
+      errorVaultShortfall: {
+        vaultShortfallKind: 'stale_or_unknown',
+        vaultBalanceState: 'sufficient_reserve',
+        hasPendingSend: 'unavailable',
+        consumeNoteCount: 'not_applicable'
+      }
+    });
+
+    // Mismatched feeConfig.scope is ignored instead of classifying with another endpoint's fee config.
+    G.__off.clientAccountsGet.mockResolvedValueOnce({
+      vault: () => ({
+        fungibleAssets: () => [{ faucetId: () => ({ canonical: 'mtst1qfee' }), amount: () => 10n }]
+      })
+    });
+    G.__off.clientNewTransaction.mockRejectedValueOnce(
+      new Error('assertion failed with error code: 644413868907058392')
+    );
+    const staleScopeResponse = jest.fn();
+    capturedListener!(
+      callReq({
+        op_id: 'vault-shortfall-stale-scope-op',
+        method: 'newTransaction',
+        feeConfig: {
+          scope: 'other-rpc|devnet',
+          feeFaucetId: null,
+          nativeAssetId: 'mtst1qfee',
+          verificationBaseFee: 7
+        },
+        argsB64: [encodeArg('mtst1sender'), encodeArg(new Uint8Array([1])), encodeArg(false)]
+      }),
+      {},
+      staleScopeResponse
+    );
+    await flush();
+    expect(staleScopeResponse.mock.calls[0]?.[0]).toMatchObject({
+      ok: false,
+      op_id: 'vault-shortfall-stale-scope-op',
+      errorVaultShortfall: {
+        vaultShortfallKind: 'stale_or_unknown',
+        vaultBalanceState: 'fee_config_unknown',
+        hasPendingSend: 'unavailable',
+        consumeNoteCount: 'unavailable'
+      }
+    });
+
+    const nonShortfall = new Error('unrelated send failure');
+    annotateVaultShortfall(nonShortfall, expected);
+    G.__off.clientSendTransaction.mockRejectedValueOnce(nonShortfall);
+    const nonShortfallResponse = jest.fn();
+    capturedListener!(
+      callReq({
+        op_id: 'non-shortfall-send-op',
+        method: 'sendTransaction',
+        argsB64: [
+          encodeArg({
+            accountId: 'mtst1sender',
+            secondaryAccountId: 'mtst1recipient',
+            faucetId: 'mtst1faucet',
+            amount: '100',
+            noteType: 'private'
+          })
+        ]
+      }),
+      {},
+      nonShortfallResponse
+    );
+    await flush();
+    expect(nonShortfallResponse.mock.calls[0]?.[0]?.errorVaultShortfall).toBeUndefined();
+
+    const unrelated = new Error('assertion failed with error code: 644413868907058392');
+    annotateVaultShortfall(unrelated, expected);
+    G.__off.clientBuildPswapCancelRequest.mockRejectedValueOnce(unrelated);
+    const unrelatedResponse = jest.fn();
+    capturedListener!(
+      callReq({
+        op_id: 'unrelated-shortfall-op',
+        method: 'buildPswapCancelRequest',
+        argsB64: [encodeArg('mtst1buyer'), encodeArg('0xdeadbeef'), encodeArg(false)]
+      }),
+      {},
+      unrelatedResponse
+    );
+    await flush();
+    expect(unrelatedResponse.mock.calls[0]?.[0]?.errorVaultShortfall).toBeUndefined();
+  });
+
   it('dispatches buildClaimPacketCreateRequest → encodes wire payload with requestBytesB64', async () => {
     await loadModule();
     const sendResponse = jest.fn();
@@ -2790,7 +3164,8 @@ describe('offscreen/main — OFFSCREEN_CALL dispatch (issue #260)', () => {
         'acc',
         [],
         expect.any(Uint8Array),
-        expect.any(Function)
+        expect.any(Function),
+        'op-abc'
       );
       expect(seenSecretRef).toEqual(new Uint8Array(32).fill(0));
       expect(sendResponse.mock.calls[0][0].ok).toBe(true);
@@ -3136,6 +3511,7 @@ describe('offscreen/main — OFFSCREEN_CALL dispatch (issue #260)', () => {
     expect(Array.from(G.__off.clientImportNoteBytes.mock.calls[0][0])).toEqual([0xab, 0xcd, 0xef]);
     expect(liveHold).toEqual(expect.anything());
     expect(G.__off.clientImportNoteBytes.mock.calls[0][1]).toBe(liveHold);
+    expect(G.__off.clientImportNoteBytes.mock.calls[0][2]).toEqual({ opId: 'op-abc' });
     const resp = sendResponse.mock.calls[0][0];
     expect(resp.ok).toBe(true);
     expect(Buffer.from(resp.resultB64, 'base64').toString('utf8')).toBe('0ximportedid');
@@ -3165,6 +3541,7 @@ describe('offscreen/main — OFFSCREEN_CALL dispatch (issue #260)', () => {
     ]);
     expect(liveHold).toEqual(expect.anything());
     expect(G.__off.clientImportRecoveryNoteBytes.mock.calls[0][1]).toBe(liveHold);
+    expect(G.__off.clientImportRecoveryNoteBytes.mock.calls[0][2]).toBe('op-abc');
     const response = sendResponse.mock.calls[0][0];
     expect(JSON.parse(Buffer.from(response.resultB64, 'base64').toString('utf8'))).toEqual({
       imported: 1,
@@ -3172,21 +3549,30 @@ describe('offscreen/main — OFFSCREEN_CALL dispatch (issue #260)', () => {
     });
   });
 
-  it('dispatches a public-backfill range with its bounds and note page', async () => {
+  it('dispatches the public-backfill note import under its hold and restores the note files', async () => {
     await loadModule();
+    let liveHold: unknown;
+    G.__off.clientImportRecoveryNoteFiles = jest.fn(async (_noteFiles: Uint8Array[], _hold: unknown) => {
+      liveHold = jest.requireMock('lib/miden/sdk/miden-client').getCurrentWasmLockHold();
+      return { imported: 2, failures: 0 };
+    });
     const sendResponse = jest.fn();
+    const encoded = [Buffer.from([4]).toString('base64'), Buffer.from([5, 6]).toString('base64')];
     const ret = capturedListener!(
-      callReq({
-        method: 'recoverPublicNotesRange',
-        argsB64: [encodeArg('mtst1guardian'), encodeArg(1000), encodeArg(200_999), encodeArg(200)]
-      }),
+      callReq({ method: 'importRecoveryNoteFiles', argsB64: [encodeArg(encoded)] }),
       {},
       sendResponse
     );
     expect(ret).toBe(true);
     await flush();
 
-    expect(G.__off.clientRecoverPublicNotesRange).toHaveBeenCalledWith('mtst1guardian', 1000, 200_999, 200);
+    expect(G.__off.clientImportRecoveryNoteFiles.mock.calls[0][0]).toEqual([
+      new Uint8Array([4]),
+      new Uint8Array([5, 6])
+    ]);
+    expect(liveHold).toEqual(expect.anything());
+    expect(G.__off.clientImportRecoveryNoteFiles.mock.calls[0][1]).toBe(liveHold);
+    expect(G.__off.clientImportRecoveryNoteFiles.mock.calls[0][2]).toBe('op-abc');
     const response = sendResponse.mock.calls[0][0];
     expect(JSON.parse(Buffer.from(response.resultB64, 'base64').toString('utf8'))).toEqual({
       imported: 2,
@@ -3194,22 +3580,14 @@ describe('offscreen/main — OFFSCREEN_CALL dispatch (issue #260)', () => {
     });
   });
 
-  // An older service worker paired with a newer offscreen bundle sends three
-  // args; that has to mean the first page, not `undefined` reaching the SDK.
-  it('defaults a missing note page to the first one', async () => {
+  // The reads run in the service worker now (#2266), so the offscreen document serves no such op.
+  it.each(['recoverPublicNotesRange', 'resolveRecoveryScanRange'])('serves no %s op', async method => {
     await loadModule();
     const sendResponse = jest.fn();
-    capturedListener!(
-      callReq({
-        method: 'recoverPublicNotesRange',
-        argsB64: [encodeArg('mtst1guardian'), encodeArg(1000), encodeArg(200_999)]
-      }),
-      {},
-      sendResponse
-    );
+    capturedListener!(callReq({ method, argsB64: [] }), {}, sendResponse);
     await flush();
 
-    expect(G.__off.clientRecoverPublicNotesRange).toHaveBeenCalledWith('mtst1guardian', 1000, 200_999, 0);
+    expect(sendResponse.mock.calls[0][0].ok).toBe(false);
   });
 
   it('dispatches the private-note transport drain with a null result', async () => {
@@ -3661,7 +4039,7 @@ describe('offscreen/main — OFFSCREEN_CALL dispatch (issue #260)', () => {
     const posted: any[] = [];
     G.chrome.runtime.sendMessage = jest.fn(async (m: any) => {
       posted.push(m);
-      return undefined;
+      return m?.type === OFFSCREEN_SUBMIT_GATE ? { ok: true } : undefined;
     });
     // The offscreen client drives its onStage hook exactly as the SDK's staged
     // execute → prove → submit pipeline does.
@@ -3682,14 +4060,17 @@ describe('offscreen/main — OFFSCREEN_CALL dispatch (issue #260)', () => {
       extraInputs: { recallBlocks: 100 }
     };
     capturedListener!(
-      callReq({ op_id: 'op-stage', method: 'sendTransaction', argsB64: [encodeArg(dto)] }),
+      callReq({ op_id: 'op-stage', method: 'sendTransaction', argsB64: [encodeArg(dto)], submitGated: true }),
       {},
       sendResponse
     );
     await flush();
 
     const stageEvents = posted.filter(m => m?.type === 'OFFSCREEN_STAGE_EVENT');
-    expect(stageEvents.map(m => m.stage)).toEqual(['executing', 'proving', 'submitting']);
+    expect(stageEvents.map(m => m.stage)).toEqual(['executing', 'proving']);
+    expect(posted).toContainEqual(
+      expect.objectContaining({ type: OFFSCREEN_SUBMIT_GATE, target: 'sw', op_id: 'op-stage' })
+    );
     // Every stamp is SW-targeted (the doc's own `target === 'offscreen'` listener
     // can never pick it up) and carries THIS op's ambient id.
     expect(stageEvents.every(m => m.target === 'sw' && m.op_id === 'op-stage')).toBe(true);
@@ -3698,8 +4079,6 @@ describe('offscreen/main — OFFSCREEN_CALL dispatch (issue #260)', () => {
     expect(Array.from(Buffer.from(sendResponse.mock.calls[0][0].resultB64, 'base64'))).toEqual([11, 22, 33]);
   });
 
-  // #1081: each write's 'submitting' stamp carries the evidence its leaf read, so the service worker can record what
-  // the attempt was.
   it.each<[string, string[]]>([
     ['consumeNoteId', [encodeArg({ accountId: 'mtst1qacc', noteId: '0xn1', noteIds: ['0xn1'] })]],
     [
@@ -3735,10 +4114,9 @@ describe('offscreen/main — OFFSCREEN_CALL dispatch (issue #260)', () => {
     ['newTransaction', [encodeArg('mtst1qacc'), encodeArg(new Uint8Array([1])), encodeArg(true)]]
   ])('%s posts its submitting stamp with the evidence the leaf read (#1081)', async (method, argsB64) => {
     await loadModule();
-    const posted: any[] = [];
-    G.chrome.runtime.sendMessage = jest.fn(async (m: any) => {
-      posted.push(m);
-      return undefined;
+    const posted: unknown[] = [];
+    G.chrome.runtime.sendMessage = jest.fn(async (message: unknown) => {
+      posted.push(message);
     });
     const leaf = jest.fn(async (...args: unknown[]) => {
       const onStage = args.find(arg => typeof arg === 'function');
@@ -3756,7 +4134,7 @@ describe('offscreen/main — OFFSCREEN_CALL dispatch (issue #260)', () => {
     capturedListener!(callReq({ op_id: 'op-evidence', method, argsB64 }), {}, sendResponse);
     await flush();
 
-    expect(sendResponse.mock.calls[0][0].ok).toBe(true);
+    expect(sendResponse.mock.calls[0][0]).toMatchObject({ ok: true });
     expect(posted).toContainEqual(
       expect.objectContaining({
         type: 'OFFSCREEN_STAGE_EVENT',
@@ -3765,6 +4143,55 @@ describe('offscreen/main — OFFSCREEN_CALL dispatch (issue #260)', () => {
         evidence: { refBlock: 9 }
       })
     );
+  });
+
+  it.each([false, true])('holds a gated send behind its journal gate when evicted is %s', async evicted => {
+    await loadModule();
+    const lock = await import('lib/miden/sdk/miden-client');
+    let reply!: (answer: { ok: true }) => void;
+    const parked = new Promise<{ ok: true }>(resolve => {
+      reply = resolve;
+    });
+    const gate = jest.fn(() => parked);
+    G.chrome.runtime.sendMessage = jest.fn(async (message: { type: string }) =>
+      message.type === OFFSCREEN_SUBMIT_GATE ? gate() : undefined
+    );
+    const submit = jest.fn();
+    G.__off.clientSendTransaction = jest.fn(async (_tx: unknown, onStage: (s: string) => Promise<void> | void) => {
+      await onStage('submitting');
+      submit();
+      return { serialize: () => Uint8Array.of(1) };
+    });
+    const sendResponse = jest.fn();
+    capturedListener!(
+      callReq({
+        submitGated: true,
+        method: 'sendTransaction',
+        argsB64: [
+          encodeArg({
+            accountId: 'a',
+            secondaryAccountId: 'b',
+            faucetId: 'f',
+            noteType: 'public',
+            amount: '1',
+            extraInputs: {}
+          })
+        ]
+      }),
+      {},
+      sendResponse
+    );
+    await flush();
+
+    expect(submit).not.toHaveBeenCalled();
+    expect(gate).toHaveBeenCalledTimes(1);
+    if (evicted) Reflect.get(lock, '__evictHolder')();
+    reply({ ok: true });
+    await waitForReply(sendResponse);
+    await flush();
+
+    expect(submit).toHaveBeenCalledTimes(evicted ? 0 : 1);
+    expect(sendResponse.mock.calls[0][0]).toMatchObject({ ok: !evicted });
   });
 
   // A single-key write whose service worker gates its submit asks that gate for its 'submitting' stamp and waits for the
@@ -3886,7 +4313,7 @@ describe('offscreen/main — OFFSCREEN_CALL dispatch (issue #260)', () => {
     // Model both failure modes on the SAME channel the OP_STARTED signal uses: a
     // rejected promise (no SW receiver) and a synchronous throw (torn-down port).
     let call = 0;
-    G.chrome.runtime.sendMessage = jest.fn((_m: any) => {
+    G.chrome.runtime.sendMessage = jest.fn(() => {
       call += 1;
       if (call % 2 === 0) throw new Error('port closed');
       return Promise.reject(new Error('no receiver'));
@@ -4582,6 +5009,53 @@ describe('offscreen/main — OFFSCREEN_CALL dispatch (issue #260)', () => {
     expect(G.__off.guardianSubmitted).toBe(false);
     expect(G.__off.guardianApplied).toBe(false);
     expect(sendResponse.mock.calls[0][0].ok).toBe(false);
+  });
+
+  it('guardianPipeline: stops before proving and submitting when ignoresInvalidInputNotes drops every input note', async () => {
+    await loadModule();
+    const freeNotes = jest.fn();
+    const freeExecuted = jest.fn();
+    G.__off.deserializeTxRequest.mockReturnValueOnce({
+      __trFromBytes: [9, 8, 7],
+      authArg: () => undefined,
+      ignoresInvalidInputNotes: () => true,
+      expectedOutputOwnNotes: () => []
+    });
+    const realExecute = G.__off.guardianExecuteRequest;
+    G.__off.guardianExecuteRequest = jest.fn(async (...args: unknown[]) => {
+      const executed = await realExecute(...args);
+      return {
+        ...executed,
+        result: {
+          ...executed.result,
+          executedTransaction: () => ({
+            inputNotes: () => ({ isEmpty: () => true, free: freeNotes }),
+            free: freeExecuted
+          })
+        }
+      };
+    });
+
+    const sendResponse = jest.fn();
+    capturedListener!(
+      callReq({
+        op_id: 'op-g-empty-ignored-notes',
+        method: 'guardianPipeline',
+        argsB64: [encodeArg('mtst1qguardian'), encodeArg(new Uint8Array([9, 8, 7])), encodeArg(false)]
+      }),
+      {},
+      sendResponse
+    );
+    await flush();
+
+    expect(mockProveTransport.prove).not.toHaveBeenCalled();
+    expect(G.__off.guardianSubmitProven).not.toHaveBeenCalled();
+    expect(G.__off.guardianSubmitted).not.toBe(true);
+    expect(G.__off.guardianApplied).not.toBe(true);
+    expect(freeNotes).toHaveBeenCalledTimes(1);
+    expect(freeExecuted).toHaveBeenCalledTimes(1);
+    expect(sendResponse.mock.calls[0][0]).toMatchObject({ ok: false, errorBeforeSubmit: true });
+    expect(sendResponse.mock.calls[0][0].error).toMatch(/No valid input notes remain to consume/);
   });
 
   it('guardianPipeline: stops before SUBMIT when the hold is evicted during the worker prove (#777, #945)', async () => {
@@ -5584,7 +6058,13 @@ describe('offscreen/main — OFFSCREEN_CALL dispatch (issue #260)', () => {
       expect(sendResponse.mock.calls[0][0]).toMatchObject({
         ok: false,
         errorName: 'StaleProofError',
-        errorBeforeSubmit: true
+        errorBeforeSubmit: true,
+        errorStaleProof: {
+          staleProofReason: 'max_reexecutions',
+          staleProofPhase: 'before_gate',
+          staleProofReexecutions: '2',
+          staleProofPace: 'under_16s'
+        }
       });
       expect(events).toEqual(['executing', 'execute', 'proving', 'execute', 'execute']);
       expect(G.__off.guardianSubmitProven).not.toHaveBeenCalled();
@@ -5633,13 +6113,60 @@ describe('offscreen/main — OFFSCREEN_CALL dispatch (issue #260)', () => {
       expect(sendResponse.mock.calls[0][0]).toMatchObject({
         ok: false,
         errorName: 'ProofFreshnessUnknownError',
-        errorBeforeSubmit: true
+        errorBeforeSubmit: true,
+        errorProofFreshnessUnknown: {
+          proofFreshnessReason: 'rejected',
+          proofFreshnessPhase: 'before_gate',
+          proofFreshnessAttempts: '2',
+          proofFreshnessErrorClass: 'other'
+        }
       });
       expect(sendResponse.mock.calls[0][0].error).toContain('node down');
       expect(sendResponse.mock.calls[0][0].error).not.toContain('3000 ms');
       expect(events).toEqual(['executing', 'execute', 'proving']);
       expect(G.__off.guardianSubmitProven).not.toHaveBeenCalled();
       expect(G.__off.guardianSubmitted).toBe(false);
+    });
+
+    it('stops before its gate with closed timeout_silent diagnostics when the tip hangs', async () => {
+      await arrange([1_000], 1_100);
+      jest.useFakeTimers();
+      try {
+        let tipStarted!: () => void;
+        const waitingForTip = new Promise<void>(resolve => {
+          tipStarted = resolve;
+        });
+        G.__off.readChainTip = jest.fn(() => {
+          tipStarted();
+          return new Promise<number>(() => {});
+        });
+        const sendResponse = jest.fn();
+        callGuardianPipeline(sendResponse);
+        await waitingForTip;
+        await jest.advanceTimersByTimeAsync(3_000);
+        for (let i = 0; i < 20 && sendResponse.mock.calls.length === 0; i++) {
+          // eslint-disable-next-line no-await-in-loop
+          await jest.advanceTimersByTimeAsync(0);
+        }
+
+        expect(sendResponse.mock.calls[0][0]).toMatchObject({
+          ok: false,
+          errorName: 'ProofFreshnessUnknownError',
+          errorBeforeSubmit: true,
+          errorProofFreshnessUnknown: {
+            proofFreshnessReason: 'timeout_silent',
+            proofFreshnessPhase: 'before_gate',
+            proofFreshnessAttempts: '1',
+            proofFreshnessErrorClass: 'none',
+            proofFreshnessTimeoutPath: 'timer_fired',
+            proofFreshnessElapsedBucket: '3_to_5s',
+            proofFreshnessReexecution: '0',
+            proofFreshnessUnsettledTipReads: '0'
+          }
+        });
+      } finally {
+        jest.useRealTimers();
+      }
     });
 
     it('reads no tip for a proof with no expiration', async () => {
@@ -5879,7 +6406,13 @@ describe('offscreen/main — OFFSCREEN_CALL dispatch (issue #260)', () => {
       expect(sendResponse.mock.calls[0][0]).toMatchObject({
         ok: false,
         errorName: 'StaleProofError',
-        errorBeforeSubmit: true
+        errorBeforeSubmit: true,
+        errorStaleProof: {
+          staleProofReason: 'retract_failed',
+          staleProofPhase: 'after_gate',
+          staleProofReexecutions: '0',
+          staleProofPace: 'under_16s'
+        }
       });
       expect(events).toEqual(['executing', 'execute', 'proving', 'gate', 'gate:retract-refused']);
       expect(G.__off.guardianExecuteRequest).toHaveBeenCalledTimes(1);
@@ -6713,12 +7246,13 @@ describe('offscreen/main — OFFSCREEN_CALL dispatch (issue #260)', () => {
     const miden: any = await import('lib/miden/sdk/miden-client');
     const posted: any[] = [];
     G.chrome.runtime.sendMessage = jest.fn(async (m: any) => {
-      if (m?.type === 'OFFSCREEN_STAGE_EVENT') posted.push(`${m.stage}|${m.op_id}`);
+      if (m?.type === 'OFFSCREEN_STAGE_EVENT') posted.push(`stage:${m.stage}|${m.op_id}`);
+      if (m?.type === 'OFFSCREEN_SUBMIT_GATE') posted.push(`gate:${m.op_id}`);
       return undefined;
     });
 
     // The first send parks mid-flight, holding its onStage hook.
-    let capturedOnStage: ((s: string) => void) | undefined;
+    let capturedOnStage: ((s: string) => Promise<void> | void) | undefined;
     let releaseFirst!: () => void;
     const firstParked = new Promise<void>(resolve => {
       releaseFirst = resolve;
@@ -6759,19 +7293,19 @@ describe('offscreen/main — OFFSCREEN_CALL dispatch (issue #260)', () => {
       callReq({
         op_id: 'op-successor',
         method: 'sendTransaction',
-        argsB64: [encodeArg({ accountId: 'a', amount: '1', extraInputs: {} })]
+        argsB64: [encodeArg({ accountId: 'a', amount: '1', extraInputs: {} })],
+        submitGated: true
       }),
       {},
       secondResponse
     );
     await flush();
 
-    capturedOnStage!('submitting');
+    // Un-gated op-displaced posts a fire-and-forget stage event under its own op_id (not the successor's).
+    await expect(Promise.resolve(capturedOnStage!('submitting'))).resolves.toBeUndefined();
     await flush();
 
-    // Its own row — which is genuinely may-have-submitted — and not the
-    // successor's, which has broadcast nothing.
-    expect(posted).toEqual(['submitting|op-displaced']);
+    expect(posted).toEqual(['stage:submitting|op-displaced']);
 
     releaseFirst();
     finishSuccessor({ serialize: () => new Uint8Array([2]) });
@@ -6819,10 +7353,15 @@ describe('offscreen/main - the network comes from the service worker (#1482)', (
     await flush();
     return reply.mock.calls[0]?.[0];
   };
-  const reload = async (endpoints?: unknown) => {
+  const reload = async (endpoints?: unknown, recoveryUsesCedarStore?: boolean) => {
     const ack = jest.fn();
     const ret = capturedListener!(
-      { target: 'offscreen', type: 'OFFSCREEN_RELOAD_ENDPOINTS', ...(endpoints ? { endpoints } : {}) },
+      {
+        target: 'offscreen',
+        type: 'OFFSCREEN_RELOAD_ENDPOINTS',
+        ...(endpoints ? { endpoints } : {}),
+        ...(recoveryUsesCedarStore === undefined ? {} : { recoveryUsesCedarStore })
+      },
       {},
       ack
     );
@@ -6838,6 +7377,18 @@ describe('offscreen/main - the network comes from the service worker (#1482)', (
     expect(G.__off.createEndpoints).toEqual([MAINNET_BUILD]);
     expect(realm().getEffectiveNetworkName()).toBe('mainnet');
     expect(G.__off.storageCalls).toBe(0);
+  });
+
+  it('adopts the verified recovery store before its next same-endpoint client build', async () => {
+    await loadModule();
+    G.__off.useSdkRecoveryStore = jest.fn();
+    expect((await call(mainnet())).ok).toBe(true);
+    expect(G.__off.createOptions).toHaveLength(1);
+
+    expect(await reload(mainnet(), false)).toEqual({ ok: true });
+    expect(G.__off.useSdkRecoveryStore).toHaveBeenCalledWith(MAINNET_BUILD.rpcUrl, false);
+    expect((await call(mainnet())).ok).toBe(true);
+    expect(G.__off.createOptions).toHaveLength(2);
   });
 
   it('refuses a call that carries no network state, and builds no client', async () => {
@@ -6956,6 +7507,350 @@ describe('offscreen/main - OFFSCREEN_RELOAD_ENDPOINTS (endpoint overrides)', () 
     ...extra
   });
   const reloadReq = { target: 'offscreen', type: 'OFFSCREEN_RELOAD_ENDPOINTS', endpoints: SW_ENDPOINTS };
+
+  it('refuses a queued recovery import across a same-endpoint reload', async () => {
+    await loadModule();
+    let finishRead!: (account: { serialize: () => Uint8Array }) => void;
+    G.__off.clientGetAccount.mockReturnValueOnce(
+      new Promise(resolve => {
+        finishRead = resolve;
+      })
+    );
+
+    const read = jest.fn();
+    capturedListener!(callReq({ op_id: 'op-read', method: 'getAccount', argsB64: [encodeArg('acc')] }), {}, read);
+    await flush();
+    expect(G.__off.clientGetAccount).toHaveBeenCalledWith('acc');
+
+    const imported = jest.fn();
+    capturedListener!(
+      callReq({
+        op_id: 'op-recovery',
+        method: 'importRecoveryNoteFiles',
+        argsB64: [encodeArg([Buffer.from([4]).toString('base64')])]
+      }),
+      {},
+      imported
+    );
+    await flush();
+
+    const ack = jest.fn();
+    capturedListener!(reloadReq, {}, ack);
+    await flush();
+    expect(ack).toHaveBeenCalledWith({ ok: true });
+
+    finishRead({ serialize: () => new Uint8Array([1]) });
+    await flush();
+
+    expect(read).toHaveBeenCalledWith(expect.objectContaining({ ok: true }));
+    expect(G.__off.clientImportRecoveryNoteFiles).not.toHaveBeenCalled();
+    expect(imported).toHaveBeenCalledWith(
+      expect.objectContaining({ ok: false, errorName: 'RecoveryContextReplacedError' })
+    );
+  });
+
+  it('refuses a queued recovery import across a different endpoint', async () => {
+    await loadModule();
+    const other = {
+      override: {
+        ...jest.requireActual('lib/miden-chain/effective-endpoints').buildDefaultOverrideFor('devnet'),
+        rpcUrl: 'https://other.example/rpc'
+      },
+      feeFaucetId: undefined
+    };
+    let finishRead!: (account: { serialize: () => Uint8Array }) => void;
+    G.__off.clientGetAccount.mockReturnValueOnce(
+      new Promise(resolve => {
+        finishRead = resolve;
+      })
+    );
+
+    const read = jest.fn();
+    capturedListener!(callReq({ op_id: 'op-read', method: 'getAccount', argsB64: [encodeArg('acc')] }), {}, read);
+    await flush();
+
+    const imported = jest.fn();
+    capturedListener!(
+      callReq({
+        op_id: 'op-recovery',
+        method: 'importRecoveryNoteFiles',
+        argsB64: [encodeArg([Buffer.from([4]).toString('base64')])]
+      }),
+      {},
+      imported
+    );
+    await flush();
+
+    const ack = jest.fn();
+    capturedListener!({ ...reloadReq, endpoints: other }, {}, ack);
+    await flush();
+    expect(ack).toHaveBeenCalledWith({ ok: true });
+
+    finishRead({ serialize: () => new Uint8Array([1]) });
+    await flush();
+
+    expect(G.__off.clientImportRecoveryNoteFiles).not.toHaveBeenCalled();
+    expect(imported).toHaveBeenCalledWith(
+      expect.objectContaining({ ok: false, errorName: 'RecoveryContextReplacedError' })
+    );
+  });
+
+  it.each(['same', 'different'] as const)(
+    'refuses a recovery import whose client build is crossed by a %s-endpoint reload',
+    async which => {
+      await loadModule();
+      const endpoints =
+        which === 'same'
+          ? SW_ENDPOINTS
+          : {
+              override: {
+                ...jest.requireActual('lib/miden-chain/effective-endpoints').buildDefaultOverrideFor('devnet'),
+                rpcUrl: 'https://other.example/rpc'
+              },
+              feeFaucetId: undefined
+            };
+      let finishCreate!: (client: { markPoisoned: () => void; importRecoveryNoteFiles: jest.Mock }) => void;
+      G.__off.getMidenClient.mockReturnValueOnce(
+        new Promise(resolve => {
+          finishCreate = resolve;
+        })
+      );
+
+      const imported = jest.fn();
+      capturedListener!(
+        callReq({
+          op_id: 'op-recovery',
+          method: 'importRecoveryNoteFiles',
+          argsB64: [encodeArg([Buffer.from([4]).toString('base64')])]
+        }),
+        {},
+        imported
+      );
+      await flush();
+      expect(G.__off.getMidenClient).toHaveBeenCalled();
+
+      const ack = jest.fn();
+      capturedListener!({ ...reloadReq, endpoints }, {}, ack);
+      await flush();
+      expect(ack).toHaveBeenCalledWith({ ok: true });
+
+      finishCreate({
+        markPoisoned: () => {},
+        importRecoveryNoteFiles: G.__off.clientImportRecoveryNoteFiles
+      });
+      await flush();
+
+      expect(G.__off.clientImportRecoveryNoteFiles).not.toHaveBeenCalled();
+      expect(imported).toHaveBeenCalledWith(
+        expect.objectContaining({ ok: false, errorName: 'RecoveryContextReplacedError' })
+      );
+    }
+  );
+
+  const askForRecoveryImport = () => {
+    const reply = jest.fn();
+    capturedListener!(
+      callReq({
+        op_id: 'op-recovery-start',
+        method: 'importRecoveryNoteFiles',
+        argsB64: [encodeArg([Buffer.from([4]).toString('base64')])]
+      }),
+      {},
+      reply
+    );
+    return reply;
+  };
+
+  const mockStartReply = (reply: () => Promise<unknown>) =>
+    G.chrome.runtime.sendMessage.mockImplementation((message?: { type?: string }) =>
+      message?.type === OFFSCREEN_OP_STARTED ? reply() : Promise.resolve(undefined)
+    );
+
+  it.each([
+    ['missing', () => Promise.resolve(undefined)],
+    ['denied', () => Promise.resolve({ ok: false })],
+    ['extra field', () => Promise.resolve({ ok: true, generation: 'gen-1' })],
+    ['wrong type', () => Promise.resolve({ ok: 'true' })],
+    ['null', () => Promise.resolve(null)],
+    ['rejected', () => Promise.reject(new Error('port closed'))]
+  ] as const)('skips recovery import on a %s start acknowledgement', async (_name, reply) => {
+    await loadModule();
+    mockStartReply(reply);
+    const imported = askForRecoveryImport();
+    await flush();
+
+    expect(G.__off.clientImportRecoveryNoteFiles).not.toHaveBeenCalled();
+    expect(imported).toHaveBeenCalledWith(
+      expect.objectContaining({ ok: false, errorName: 'RecoveryContextReplacedError' })
+    );
+  });
+
+  it('takes one shared storage turn for a successful mocked recovery import', async () => {
+    await loadModule();
+    const { withWalletRecoveryLifetime } = await import('lib/miden/guardian/history-storage');
+    mockStartReply(() => Promise.resolve({ ok: true }));
+    const imported = askForRecoveryImport();
+    await flush();
+
+    expect(imported).toHaveBeenCalledWith(expect.objectContaining({ ok: true }));
+    expect(withWalletRecoveryLifetime).toHaveBeenCalledTimes(1);
+    expect(withWalletRecoveryLifetime).toHaveBeenCalledWith(expect.any(Function), expect.any(Promise));
+  });
+
+  it('releases the recovery lifetime turn when a hanging recovery import hold is evicted', async () => {
+    await loadModule();
+    const { withWalletRecoveryLifetime } = await import('lib/miden/guardian/history-storage');
+    const miden: any = await import('lib/miden/sdk/miden-client');
+    mockStartReply(() => Promise.resolve({ ok: true }));
+    G.__off.clientImportRecoveryNoteFiles.mockImplementationOnce(() => new Promise(() => {}));
+
+    const imported = askForRecoveryImport();
+    await flush();
+    expect(G.__off.clientImportRecoveryNoteFiles).toHaveBeenCalledTimes(1);
+
+    miden.__evictHolder();
+    await flush();
+    expect(imported).toHaveBeenCalledWith(expect.objectContaining({ ok: false, errorName: 'WasmClientPoisonedError' }));
+
+    let nextTurnRan = false;
+    void withWalletRecoveryLifetime(async () => {
+      nextTurnRan = true;
+    });
+    await flush();
+    expect(nextTurnRan).toBe(true);
+  });
+
+  it('normalizes a synchronous recovery import start-signal throw', async () => {
+    await loadModule();
+    mockStartReply(() => {
+      throw new Error('port closed');
+    });
+    const imported = askForRecoveryImport();
+    await flush();
+
+    expect(G.__off.clientImportRecoveryNoteFiles).not.toHaveBeenCalled();
+    expect(imported).toHaveBeenCalledWith(
+      expect.objectContaining({ ok: false, errorName: 'RecoveryContextReplacedError' })
+    );
+  });
+
+  it.each(['reload', 'successor lock'] as const)(
+    'skips recovery import after a %s while the start acknowledgement is pending',
+    async interruption => {
+      await loadModule();
+      let acknowledge!: (reply: { ok: true }) => void;
+      mockStartReply(
+        () =>
+          new Promise(resolve => {
+            acknowledge = resolve;
+          })
+      );
+      const imported = askForRecoveryImport();
+      await flush();
+
+      expect(acknowledge).toBeDefined();
+      expect(G.__off.clientImportRecoveryNoteFiles).not.toHaveBeenCalled();
+      const miden = jest.requireMock('lib/miden/sdk/miden-client');
+      const currentHold = miden.getCurrentWasmLockHold;
+      const reply = jest.fn();
+      try {
+        if (interruption === 'reload') {
+          capturedListener!(reloadReq, {}, reply);
+          await flush();
+        } else {
+          miden.getCurrentWasmLockHold = () => ({ mock: 'successor' });
+        }
+        expect(reply.mock.calls).toEqual(interruption === 'reload' ? [[{ ok: true }]] : []);
+        acknowledge({ ok: true });
+        await flush();
+
+        expect(G.__off.clientImportRecoveryNoteFiles).not.toHaveBeenCalled();
+        expect(imported).toHaveBeenCalledWith(
+          expect.objectContaining({
+            ok: false,
+            errorName: interruption === 'reload' ? 'RecoveryContextReplacedError' : 'WasmClientPoisonedError'
+          })
+        );
+      } finally {
+        miden.getCurrentWasmLockHold = currentHold;
+      }
+    }
+  );
+
+  it('reports WasmClientPoisonedError when a successor lock takes over before start acknowledgement rejects', async () => {
+    await loadModule();
+    let rejectAck!: (error: Error) => void;
+    mockStartReply(
+      () =>
+        new Promise((_, reject) => {
+          rejectAck = reject;
+        })
+    );
+    const imported = askForRecoveryImport();
+    await flush();
+
+    expect(rejectAck).toBeDefined();
+    expect(G.__off.clientImportRecoveryNoteFiles).not.toHaveBeenCalled();
+    const miden = jest.requireMock('lib/miden/sdk/miden-client');
+    const currentHold = miden.getCurrentWasmLockHold;
+    try {
+      miden.getCurrentWasmLockHold = () => ({ mock: 'successor' });
+      rejectAck(new Error('port closed'));
+      await flush();
+
+      expect(G.__off.clientImportRecoveryNoteFiles).not.toHaveBeenCalled();
+      expect(imported).toHaveBeenCalledWith(
+        expect.objectContaining({ ok: false, errorName: 'WasmClientPoisonedError' })
+      );
+    } finally {
+      miden.getCurrentWasmLockHold = currentHold;
+    }
+  });
+
+  it('allows an ordinary read when its start-signal promise rejects', async () => {
+    await loadModule();
+    mockStartReply(() => Promise.reject(new Error('port closed')));
+    const reply = jest.fn();
+    capturedListener!(callReq({ method: 'getAccount', argsB64: [encodeArg('acc')] }), {}, reply);
+    await flush();
+
+    expect(reply).toHaveBeenCalledWith(expect.objectContaining({ ok: true }));
+  });
+
+  it('finishes an import already inside the client after a reload', async () => {
+    await loadModule();
+    let finishImport!: (result: { imported: number; failures: number }) => void;
+    G.__off.clientImportRecoveryNoteFiles.mockReturnValueOnce(
+      new Promise(resolve => {
+        finishImport = resolve;
+      })
+    );
+
+    const imported = jest.fn();
+    capturedListener!(
+      callReq({
+        op_id: 'op-recovery',
+        method: 'importRecoveryNoteFiles',
+        argsB64: [encodeArg([Buffer.from([4]).toString('base64')])]
+      }),
+      {},
+      imported
+    );
+    await flush();
+    expect(G.__off.clientImportRecoveryNoteFiles).toHaveBeenCalledTimes(1);
+    expect(imported).not.toHaveBeenCalled();
+
+    const ack = jest.fn();
+    capturedListener!(reloadReq, {}, ack);
+    await flush();
+    expect(ack).toHaveBeenCalledWith({ ok: true });
+    expect(imported).not.toHaveBeenCalled();
+
+    finishImport({ imported: 2, failures: 0 });
+    await flush();
+
+    expect(imported).toHaveBeenCalledWith(expect.objectContaining({ ok: true }));
+  });
 
   it('leaves an in-flight write untouched — it finishes on the client it already captured', async () => {
     await loadModule();
@@ -7226,6 +8121,174 @@ describe('offscreen/main — WASM lock recovery hook', () => {
     finishSuccessor({ serialize: () => new Uint8Array([5]) });
     await flush();
     expect(r2.mock.calls[0][0].ok).toBe(true);
+  });
+
+  it('does not let a late sign reply from an evicted op clobber a successor guardianPipeline signReason', async () => {
+    await loadModule();
+    const listener = capturedListener!;
+    for (const lateReply of [
+      { ok: false, reason: 'internal', error: 'late evicted fault' },
+      { ok: true, signatureB64: Buffer.from([9]).toString('base64') }
+    ]) {
+      let resolveLateSign!: (resp: unknown) => void;
+      let signCalls = 0;
+      const previousExecute = G.__off.guardianExecuteRequest;
+      const previousSendMessage = G.chrome.runtime.sendMessage;
+      try {
+        G.chrome.runtime.sendMessage = jest.fn(async (msg: { type?: string; sign_id?: string }) => {
+          if (msg?.type === OFFSCREEN_SIGN_REQUEST) {
+            signCalls += 1;
+            if (signCalls === 1) {
+              return new Promise(resolve => {
+                resolveLateSign = resolve;
+              });
+            }
+            return { ok: false, sign_id: msg.sign_id, error: 'vault locked', reason: 'locked' };
+          }
+          return msg?.type === OFFSCREEN_SUBMIT_GATE ? { ok: true } : undefined;
+        });
+
+        let releaseOpB!: () => void;
+        const opBWait = new Promise<void>(resolve => {
+          releaseOpB = resolve;
+        });
+        let execCalls = 0;
+        G.__off.guardianExecuteRequest = jest.fn(async () => {
+          execCalls += 1;
+          if (execCalls === 1) {
+            const signCb = G.__off.createOptions.at(-1).signCallback as (
+              pk: Uint8Array,
+              inp: Uint8Array
+            ) => Promise<Uint8Array>;
+            await signCb(new Uint8Array([1]), new Uint8Array([2])).catch(() => {});
+            return {
+              result: { serialize: () => new Uint8Array([1]) },
+              id: { toHex: () => 'h' },
+              prove: async () => ({ submit: async () => ({ apply: async () => {} }) })
+            };
+          }
+          const liveSign = G.__off.createOptions.at(-1).signCallback as (
+            pk: Uint8Array,
+            inp: Uint8Array
+          ) => Promise<Uint8Array>;
+          try {
+            await liveSign(new Uint8Array([1]), new Uint8Array([2]));
+          } catch {
+            await opBWait;
+            // Throw immediately without re-signing so a clobbered lastSignFailure is never overwritten.
+            throw new Error('sdk wrapped locked error');
+          }
+          throw new Error('expected sign rejection');
+        });
+
+        const { __evictHolder } = jest.requireMock('lib/miden/sdk/miden-client') as { __evictHolder: () => void };
+        const req = callReq({
+          op_id: 'op-shared-id',
+          method: 'guardianPipeline',
+          argsB64: [encodeArg('acct-1'), encodeArg(new Uint8Array([1, 2, 3])), encodeArg(true), encodeArg(null)]
+        });
+        const replyA = new Promise<Record<string, unknown>>(resolve => {
+          listener(req, {}, resp => resolve(resp as Record<string, unknown>));
+        });
+        await flush();
+        __evictHolder();
+        firePoisoned();
+        await flush();
+        const opAResult = await replyA;
+        expect(opAResult.ok).toBe(false);
+
+        const replyB = new Promise<Record<string, unknown>>(resolve => {
+          listener(req, {}, resp => resolve(resp as Record<string, unknown>));
+        });
+        await flush();
+        resolveLateSign({ ...lateReply, sign_id: 's1' });
+        await flush();
+        releaseOpB();
+        const opBResult = await replyB;
+        expect(opBResult).toMatchObject({
+          ok: false,
+          errorOffscreenGuardian: {
+            offscreenGuardianSubstep: 'execute_request',
+            offscreenGuardianPass: 'initial',
+            offscreenGuardianErrorClass: 'error',
+            offscreenGuardianSignReason: 'locked'
+          }
+        });
+      } finally {
+        G.__off.guardianExecuteRequest = previousExecute;
+        G.chrome.runtime.sendMessage = previousSendMessage;
+      }
+    }
+
+    // Separately verify op A's finally does not clear a same-op_id successor's ambient currentOpId.
+    let resolveLateSign!: (resp: unknown) => void;
+    let signCalls = 0;
+    let secondSignErr: unknown;
+    const previousExecute = G.__off.guardianExecuteRequest;
+    const previousSendMessage = G.chrome.runtime.sendMessage;
+    try {
+      G.chrome.runtime.sendMessage = jest.fn(async (msg: { type?: string; sign_id?: string }) => {
+        if (msg?.type === OFFSCREEN_SIGN_REQUEST) {
+          signCalls += 1;
+          if (signCalls === 1) {
+            return new Promise(resolve => {
+              resolveLateSign = resolve;
+            });
+          }
+          return { ok: false, sign_id: msg.sign_id, error: 'vault locked', reason: 'locked' };
+        }
+        return msg?.type === OFFSCREEN_SUBMIT_GATE ? { ok: true } : undefined;
+      });
+      let releaseOpB!: () => void;
+      const opBWait = new Promise<void>(resolve => {
+        releaseOpB = resolve;
+      });
+      let execCalls = 0;
+      G.__off.guardianExecuteRequest = jest.fn(async () => {
+        execCalls += 1;
+        const signCb = G.__off.createOptions.at(-1).signCallback as (
+          pk: Uint8Array,
+          inp: Uint8Array
+        ) => Promise<Uint8Array>;
+        if (execCalls === 1) {
+          await signCb(new Uint8Array([1]), new Uint8Array([2])).catch(() => {});
+          return {
+            result: { serialize: () => new Uint8Array([1]) },
+            id: { toHex: () => 'h' },
+            prove: async () => ({ submit: async () => ({ apply: async () => {} }) })
+          };
+        }
+        await opBWait;
+        secondSignErr = await signCb(new Uint8Array([1]), new Uint8Array([2])).catch((err: unknown) => err);
+        throw new Error('sdk wrapped locked error');
+      });
+      const { __evictHolder } = jest.requireMock('lib/miden/sdk/miden-client') as { __evictHolder: () => void };
+      const req = callReq({
+        op_id: 'op-shared-id',
+        method: 'guardianPipeline',
+        argsB64: [encodeArg('acct-1'), encodeArg(new Uint8Array([1, 2, 3])), encodeArg(true), encodeArg(null)]
+      });
+      const replyA = new Promise<Record<string, unknown>>(resolve => {
+        listener(req, {}, resp => resolve(resp as Record<string, unknown>));
+      });
+      await flush();
+      __evictHolder();
+      firePoisoned();
+      await flush();
+      expect((await replyA).ok).toBe(false);
+      const replyB = new Promise<Record<string, unknown>>(resolve => {
+        listener(req, {}, resp => resolve(resp as Record<string, unknown>));
+      });
+      await flush();
+      resolveLateSign({ ok: false, reason: 'internal', error: 'late evicted fault', sign_id: 's1' });
+      await flush();
+      releaseOpB();
+      await replyB;
+      expect(secondSignErr).toMatchObject({ message: expect.stringContaining('vault locked') });
+    } finally {
+      G.__off.guardianExecuteRequest = previousExecute;
+      G.chrome.runtime.sendMessage = previousSendMessage;
+    }
   });
 
   it('still answers the SW when the thrown value has a throwing `reason` accessor', async () => {
@@ -7916,4 +8979,851 @@ describe('actual execution producer through offscreen encoder, proxy, cancellati
       }
     }
   );
+
+  it('emits closed errorPreflightSyncErrorClass on syncState failures and omits it on other methods', async () => {
+    await loadModule();
+    const request = (method: string, argsB64: string[], op_id: string) => ({
+      target: 'offscreen',
+      type: 'OFFSCREEN_CALL',
+      op_id,
+      method,
+      argsB64,
+      deadline_ms: 1000,
+      endpoints: SW_ENDPOINTS
+    });
+    const previousSync = G.__off.clientSyncState;
+    const previousGetAccount = G.__off.clientGetAccount;
+    G.__off.clientSyncState = jest.fn(async () => {
+      throw new WebAssembly.RuntimeError('unreachable');
+    });
+    G.__off.clientGetAccount = jest.fn(async () => {
+      throw new WebAssembly.RuntimeError('unreachable');
+    });
+    try {
+      const dispatchAndAwait = (method: string, argsB64: string[], op_id: string) =>
+        new Promise<Record<string, unknown>>(resolve => {
+          capturedListener!(request(method, argsB64, op_id), {}, resp => resolve(resp as Record<string, unknown>));
+        });
+      const syncReply = await dispatchAndAwait('syncState', [], 'op-sync-trap');
+      expect(syncReply).toMatchObject({
+        ok: false,
+        errorName: 'RuntimeError',
+        errorPreflightSyncErrorClass: 'wasm_trap'
+      });
+
+      const readReply = await dispatchAndAwait('getAccount', [encodeArg('acct')], 'op-read-trap');
+      expect(readReply.errorPreflightSyncErrorClass).toBeUndefined();
+
+      const missingEndpointsSync = await new Promise<Record<string, unknown>>(resolve => {
+        capturedListener!(
+          {
+            target: 'offscreen',
+            type: 'OFFSCREEN_CALL',
+            op_id: 'op-sync-no-endpoints',
+            method: 'syncState',
+            argsB64: [],
+            deadline_ms: 1000
+          },
+          {},
+          resp => resolve(resp as Record<string, unknown>)
+        );
+      });
+      expect(missingEndpointsSync).toMatchObject({
+        ok: false,
+        errorBeforeSubmit: true,
+        errorPreflightSyncErrorClass: 'other'
+      });
+    } finally {
+      G.__off.clientSyncState = previousSync;
+      G.__off.clientGetAccount = previousGetAccount;
+    }
+  });
+
+  it('emits closed errorKernelProgram on write kernel failures and omits it on read, kill, or plain errors', async () => {
+    await loadModule();
+    const request = (method: string, argsB64: string[], op_id: string) => ({
+      target: 'offscreen',
+      type: 'OFFSCREEN_CALL',
+      op_id,
+      method,
+      argsB64,
+      deadline_ms: 1000,
+      endpoints: SW_ENDPOINTS
+    });
+    const kernelError = () =>
+      new Error(
+        "failed to execute transaction: failed to execute transaction kernel program:\n  x error during processing of event 'miden::protocol::auth::request' (ID: 12345)\n  `-> failed to construct transaction summary"
+      );
+    const previousConsume = G.__off.clientConsumeNoteId;
+    const previousGetAccount = G.__off.clientGetAccount;
+    const dispatchAndAwait = (method: string, argsB64: string[], op_id: string) =>
+      new Promise<Record<string, unknown>>(resolve => {
+        capturedListener!(request(method, argsB64, op_id), {}, resp => resolve(resp as Record<string, unknown>));
+      });
+    try {
+      G.__off.clientConsumeNoteId = jest.fn(async () => {
+        throw kernelError();
+      });
+      G.__off.clientGetAccount = jest.fn(async () => {
+        throw kernelError();
+      });
+      const writeReply = await dispatchAndAwait(
+        'consumeNoteId',
+        [encodeArg({ accountId: 'acc', noteId: 'n', noteIds: ['n'] })],
+        'op-consume-kernel'
+      );
+      expect(writeReply).toMatchObject({
+        ok: false,
+        errorKernelProgram: { kernelProgramSubcause: 'event_summary_build', kernelProgramEvent: 'signer_request' }
+      });
+
+      const readReply = await dispatchAndAwait('getAccount', [encodeArg('acc')], 'op-read-kernel');
+      expect(readReply.errorKernelProgram).toBeUndefined();
+
+      G.__off.clientConsumeNoteId = jest.fn(async () => {
+        throw new Error(
+          'failed to execute transaction: failed to execute transaction kernel program:\n  x RPC error: boom'
+        );
+      });
+      const unknownKernelReply = await dispatchAndAwait(
+        'consumeNoteId',
+        [encodeArg({ accountId: 'acc', noteId: 'n', noteIds: ['n'] })],
+        'op-consume-kernel-unknown'
+      );
+      expect(unknownKernelReply).toMatchObject({
+        ok: false,
+        errorKernelProgram: {
+          kernelProgramSubcause: 'unknown',
+          kernelProgramEvent: 'none',
+          kernelProgramUnknownReason: 'truncated_opaque_rpc'
+        }
+      });
+
+      G.__off.clientConsumeNoteId = jest.fn(async () => {
+        throw new Error('plain write error');
+      });
+      const plainReply = await dispatchAndAwait(
+        'consumeNoteId',
+        [encodeArg({ accountId: 'acc', noteId: 'n', noteIds: ['n'] })],
+        'op-consume-plain'
+      );
+      expect(plainReply.errorKernelProgram).toBeUndefined();
+
+      const { WasmClientPoisonedError } = await import('lib/miden/sdk/wasm-client-poison');
+      G.__off.clientConsumeNoteId = jest.fn(async () => {
+        throw new WasmClientPoisonedError('watchdog', kernelError());
+      });
+      const killReply = await dispatchAndAwait(
+        'consumeNoteId',
+        [encodeArg({ accountId: 'acc', noteId: 'n', noteIds: ['n'] })],
+        'op-consume-kill'
+      );
+      expect(killReply.errorKernelProgram).toBeUndefined();
+
+      G.__off.clientConsumeNoteId = jest.fn(async () => {
+        throw Object.assign(kernelError(), { name: 'CustomKernelError' });
+      });
+      const namedReply = await dispatchAndAwait(
+        'consumeNoteId',
+        [encodeArg({ accountId: 'acc', noteId: 'n', noteIds: ['n'] })],
+        'op-consume-named'
+      );
+      expect(namedReply.errorName).toBe('CustomKernelError');
+      expect(namedReply.errorKernelProgram).toBeUndefined();
+    } finally {
+      G.__off.clientConsumeNoteId = previousConsume;
+      G.__off.clientGetAccount = previousGetAccount;
+    }
+  });
+
+  it('emits closed errorOffscreenGuardian with substep, pass, error class, and sign reason on guardianPipeline failures', async () => {
+    await loadModule();
+    const request = (op_id: string, delegateTransaction = true) => ({
+      target: 'offscreen',
+      type: 'OFFSCREEN_CALL',
+      op_id,
+      method: 'guardianPipeline',
+      argsB64: [
+        encodeArg('acct-1'),
+        encodeArg(new Uint8Array([1, 2, 3])),
+        encodeArg(delegateTransaction),
+        encodeArg(null)
+      ],
+      deadline_ms: 1000,
+      endpoints: SW_ENDPOINTS
+    });
+    const dispatchAndAwait = (op_id: string, delegateTransaction = true) =>
+      new Promise<Record<string, unknown>>(resolve => {
+        capturedListener!(request(op_id, delegateTransaction), {}, resp => resolve(resp as Record<string, unknown>));
+      });
+    const previousExecute = G.__off.guardianExecuteRequest;
+    const previousSendMessage = G.chrome.runtime.sendMessage;
+    try {
+      G.__off.guardianExecuteRequest = jest.fn(async () => {
+        throw new TypeError('mtst1qsecret 0xdeadbeef 42000');
+      });
+      const typeReply = await dispatchAndAwait('op-guardian-type-error');
+      expect(typeReply).toMatchObject({
+        ok: false,
+        errorOffscreenGuardian: {
+          offscreenGuardianSubstep: 'execute_request',
+          offscreenGuardianPass: 'initial',
+          offscreenGuardianErrorClass: 'type_error',
+          offscreenGuardianSignReason: 'none'
+        }
+      });
+
+      G.__off.guardianExecuteRequest = jest.fn(async () => {
+        const signCb = G.__off.createOptions[0].signCallback as (
+          pk: Uint8Array,
+          inp: Uint8Array
+        ) => Promise<Uint8Array>;
+        try {
+          await signCb(new Uint8Array([1]), new Uint8Array([2]));
+        } catch {
+          throw new Error('sdk wrapped mtst1qsecret 0xabcdef 12345');
+        }
+        return {};
+      });
+      G.chrome.runtime.sendMessage = jest.fn(async (msg: { type?: string; sign_id?: string }) => {
+        if (msg?.type === OFFSCREEN_SIGN_REQUEST) {
+          return {
+            ok: false,
+            sign_id: msg.sign_id,
+            error: 'internal vault fault mtst1qsecret',
+            reason: 'internal'
+          };
+        }
+        return msg?.type === OFFSCREEN_SUBMIT_GATE ? { ok: true } : undefined;
+      });
+      const wrappedSignReply = await dispatchAndAwait('op-guardian-sign-wrap');
+      expect(wrappedSignReply).toMatchObject({
+        ok: false,
+        errorOffscreenGuardian: {
+          offscreenGuardianSubstep: 'execute_request',
+          offscreenGuardianPass: 'initial',
+          offscreenGuardianErrorClass: 'error',
+          offscreenGuardianSignReason: 'internal'
+        }
+      });
+
+      G.__off.guardianExecuteRequest = jest.fn(async () => {
+        const signCb = G.__off.createOptions[0].signCallback as (
+          pk: Uint8Array,
+          inp: Uint8Array
+        ) => Promise<Uint8Array>;
+        await signCb(new Uint8Array([1]), new Uint8Array([2]));
+        return {};
+      });
+      const directSignReply = await dispatchAndAwait('op-guardian-sign-direct');
+      expect(directSignReply).toMatchObject({
+        ok: false,
+        errorOffscreenGuardian: {
+          offscreenGuardianSubstep: 'execute_request',
+          offscreenGuardianPass: 'initial',
+          offscreenGuardianErrorClass: 'offscreen_sign_failed',
+          offscreenGuardianSignReason: 'internal'
+        }
+      });
+
+      G.__off.guardianExecuteRequest = jest.fn(async () => {
+        throw Object.assign(new Error('fee unknown mtst1qsecret'), { name: 'IgnoredInputNotesFeeUnknownError' });
+      });
+      const feeReply = await dispatchAndAwait('op-guardian-fee-unknown');
+      expect(feeReply).toMatchObject({
+        ok: false,
+        errorOffscreenGuardian: {
+          offscreenGuardianSubstep: 'execute_request',
+          offscreenGuardianPass: 'initial',
+          offscreenGuardianErrorClass: 'ignored_input_notes_fee_unknown',
+          offscreenGuardianSignReason: 'none'
+        }
+      });
+
+      G.__off.guardianExecuteRequest = jest.fn(async () => ({
+        result: { serialize: () => new Uint8Array([55, 66, 77]) },
+        id: { toHex: () => 'h' },
+        prove: async () => ({ submit: async () => ({ apply: async () => {} }) })
+      }));
+      G.chrome.runtime.sendMessage = jest.fn(async (msg: { type?: string }) => {
+        if (msg?.type === OFFSCREEN_SUBMIT_GATE) {
+          return { ok: false, error: 'gate denied mtst1qsecret 0xabcdef' };
+        }
+        return undefined;
+      });
+      const gateReply = await dispatchAndAwait('op-guardian-gate-refused');
+      expect(gateReply).toMatchObject({
+        ok: false,
+        errorOffscreenGuardian: {
+          offscreenGuardianSubstep: 'submit_gate',
+          offscreenGuardianPass: 'initial',
+          offscreenGuardianErrorClass: 'submit_gate_refused',
+          offscreenGuardianSignReason: 'none'
+        }
+      });
+      const serializedDiagnostics = JSON.stringify([
+        typeReply.errorOffscreenGuardian,
+        wrappedSignReply.errorOffscreenGuardian,
+        directSignReply.errorOffscreenGuardian,
+        feeReply.errorOffscreenGuardian,
+        gateReply.errorOffscreenGuardian
+      ]);
+      for (const secret of ['mtst1qsecret', '0xdeadbeef', '0xabcdef', '42000', '12345']) {
+        expect(serializedDiagnostics).not.toContain(secret);
+      }
+
+      const { WasmClientPoisonedError } = await import('lib/miden/sdk/wasm-client-poison');
+      G.__off.guardianExecuteRequest = jest.fn(async () => {
+        throw new WasmClientPoisonedError('watchdog', new Error('evicted'));
+      });
+      const poisonReply = await dispatchAndAwait('op-guardian-poison');
+      expect(poisonReply.errorOffscreenGuardian).toBeUndefined();
+
+      for (const [label, thrown, expectedClass] of [
+        ['string', 'mtst1qsecret 0xdeadbeef 42000', 'string'],
+        ['number', 42, 'non_error'],
+        ['undefined', undefined, 'unavailable'],
+        ['null', null, 'unavailable']
+      ] as const) {
+        G.__off.guardianExecuteRequest = jest.fn(async () => {
+          throw thrown;
+        });
+        const primitiveReply = await dispatchAndAwait(`op-guardian-primitive-${label}`);
+        expect(primitiveReply).toMatchObject({
+          ok: false,
+          errorBeforeSubmit: true,
+          errorOffscreenGuardian: {
+            offscreenGuardianSubstep: 'execute_request',
+            offscreenGuardianPass: 'initial',
+            offscreenGuardianErrorClass: expectedClass,
+            offscreenGuardianSignReason: 'none'
+          }
+        });
+        expect(JSON.stringify(primitiveReply.errorOffscreenGuardian)).not.toContain('mtst1qsecret');
+      }
+
+      G.__off.guardianExecuteRequest = jest.fn(async () => {
+        throw new Error('should not execute');
+      });
+      const prevGetClient = G.__off.getMidenClient;
+      G.__off.getMidenClient = jest.fn(async () => {
+        // eslint-disable-next-line no-throw-literal
+        throw 'mtst1qsecret-init';
+      });
+      // Reset cached client by simulating endpoint reload before stepBeforeSubmit runs.
+      await new Promise<void>(resolve => {
+        capturedListener!({ target: 'offscreen', type: OFFSCREEN_RELOAD_ENDPOINTS, endpoints: SW_ENDPOINTS }, {}, () =>
+          resolve()
+        );
+      });
+      const preDispatchReply = await dispatchAndAwait('op-guardian-pre-dispatch-string');
+      G.__off.getMidenClient = prevGetClient;
+      await new Promise<void>(resolve => {
+        capturedListener!({ target: 'offscreen', type: OFFSCREEN_RELOAD_ENDPOINTS, endpoints: SW_ENDPOINTS }, {}, () =>
+          resolve()
+        );
+      });
+      expect(preDispatchReply).toMatchObject({
+        ok: false,
+        errorBeforeSubmit: true,
+        errorOffscreenGuardian: {
+          offscreenGuardianSubstep: 'unobserved',
+          offscreenGuardianPass: 'unavailable',
+          offscreenGuardianErrorClass: 'string',
+          offscreenGuardianSignReason: 'none'
+        }
+      });
+
+      G.chrome.runtime.sendMessage = jest.fn(async (msg: { type?: string }) => {
+        if (msg?.type === OFFSCREEN_SIGN_REQUEST) {
+          throw new Error('port closed mtst1qsecret');
+        }
+        return undefined;
+      });
+      G.__off.guardianExecuteRequest = jest.fn(async () => {
+        const signCb = G.__off.createOptions.at(-1).signCallback as (
+          pk: Uint8Array,
+          inp: Uint8Array
+        ) => Promise<Uint8Array>;
+        try {
+          await signCb(new Uint8Array([1]), new Uint8Array([2]));
+        } catch {
+          throw new Error('sdk wrapped port closed');
+        }
+        return {};
+      });
+      const rejectedSignReply = await dispatchAndAwait('op-guardian-sign-rejected-ipc');
+      expect(rejectedSignReply).toMatchObject({
+        ok: false,
+        errorOffscreenGuardian: {
+          offscreenGuardianSubstep: 'execute_request',
+          offscreenGuardianPass: 'initial',
+          offscreenGuardianErrorClass: 'error',
+          offscreenGuardianSignReason: 'no_response'
+        }
+      });
+
+      const missingEndpointsReply = await new Promise<Record<string, unknown>>(resolve => {
+        const { endpoints: _none, ...bare } = request('op-guardian-no-endpoints');
+        capturedListener!(bare, {}, resp => resolve(resp as Record<string, unknown>));
+      });
+      expect(missingEndpointsReply).toMatchObject({
+        ok: false,
+        errorBeforeSubmit: true,
+        errorOffscreenGuardian: {
+          offscreenGuardianSubstep: 'unobserved',
+          offscreenGuardianPass: 'unavailable',
+          offscreenGuardianErrorClass: 'error',
+          offscreenGuardianSignReason: 'none'
+        }
+      });
+    } finally {
+      G.__off.guardianExecuteRequest = previousExecute;
+      G.chrome.runtime.sendMessage = previousSendMessage;
+    }
+  });
+
+  it('dispatches storage-recovery ops with exact decoded arguments, endpoint pinning, and cedar pin adoption', async () => {
+    const expectedRpcUrl = 'https://rpc.testnet.miden.io';
+    const page = { files: ['AQID'], consumed: [['0xnote', '0xnull']], nextCursor: '0xnext' };
+    G.__off.readRecoveryNoteFilesPage = jest.fn(async () => page);
+    G.__off.restoreVerifiedRecoveryStoreInClient = jest.fn(async () => ({ verifiedAccounts: 1, verifiedNotes: 2 }));
+    G.__off.useSdkRecoveryStore = jest.fn();
+    await loadModule();
+    const dispatchAndAwait = (method: string, argsB64: string[], op_id: string, extra: Record<string, unknown> = {}) =>
+      new Promise<Record<string, unknown>>(resolve => {
+        capturedListener!(
+          {
+            target: 'offscreen',
+            type: 'OFFSCREEN_CALL',
+            op_id,
+            method,
+            argsB64,
+            deadline_ms: 1000,
+            endpoints: SW_ENDPOINTS,
+            ...extra
+          },
+          {},
+          resp => resolve(resp as Record<string, unknown>)
+        );
+      });
+
+    const badListReply = await dispatchAndAwait(
+      'listRecoveryNoteFilesPage',
+      [encodeArg(null), encodeArg([123]), encodeArg([]), encodeArg([])],
+      'op-rec-bad-list'
+    );
+    expect(badListReply.ok).toBe(false);
+    expect(badListReply.error).toContain('malformed arguments');
+
+    const okListPageReply = await dispatchAndAwait(
+      'listRecoveryNoteFilesPage',
+      [encodeArg('0xcursor'), encodeArg(['0xret']), encodeArg(['0xqid']), encodeArg(['0xqcom'])],
+      'op-rec-ok-list',
+      { recoveryUsesCedarStore: true }
+    );
+    expect(okListPageReply.ok).toBe(true);
+    expect(G.__off.useSdkRecoveryStore).toHaveBeenCalledTimes(1);
+    expect(G.__off.useSdkRecoveryStore).toHaveBeenCalledWith(expectedRpcUrl, true);
+
+    const repeatListPageReply = await dispatchAndAwait(
+      'listRecoveryNoteFilesPage',
+      [encodeArg('0xcursor'), encodeArg(['0xret']), encodeArg(['0xqid']), encodeArg(['0xqcom'])],
+      'op-rec-repeat-list',
+      { recoveryUsesCedarStore: true }
+    );
+    expect(repeatListPageReply.ok).toBe(true);
+    expect(G.__off.useSdkRecoveryStore).toHaveBeenCalledTimes(1);
+
+    const sameReloadReply = await new Promise<Record<string, unknown>>(resolve => {
+      capturedListener!(
+        {
+          target: 'offscreen',
+          type: 'OFFSCREEN_RELOAD_ENDPOINTS',
+          endpoints: SW_ENDPOINTS,
+          recoveryUsesCedarStore: true
+        },
+        {},
+        resp => resolve(resp as Record<string, unknown>)
+      );
+    });
+    expect(sameReloadReply.ok).toBe(true);
+    expect(G.__off.useSdkRecoveryStore).toHaveBeenCalledTimes(1);
+
+    const changedListPageReply = await dispatchAndAwait(
+      'listRecoveryNoteFilesPage',
+      [encodeArg('0xcursor'), encodeArg(['0xret']), encodeArg(['0xqid']), encodeArg(['0xqcom'])],
+      'op-rec-changed-list',
+      { recoveryUsesCedarStore: false }
+    );
+    expect(changedListPageReply.ok).toBe(true);
+    expect(G.__off.useSdkRecoveryStore).toHaveBeenCalledTimes(2);
+    expect(G.__off.useSdkRecoveryStore).toHaveBeenLastCalledWith(expectedRpcUrl, false);
+    expect(G.__off.readRecoveryNoteFilesPage).toHaveBeenCalledWith(
+      expect.anything(),
+      {
+        after: '0xcursor',
+        retainedIdentities: ['0xret'],
+        quarantinedIds: ['0xqid'],
+        quarantinedCommitments: ['0xqcom']
+      },
+      expect.any(Function)
+    );
+    expect(JSON.parse(Buffer.from(String(okListPageReply.resultB64), 'base64').toString('utf8'))).toEqual(page);
+
+    const removedImportReply = await dispatchAndAwait(
+      'importPublicAccountBytes',
+      [encodeArg('mtst1public'), encodeArg(expectedRpcUrl)],
+      'op-rec-removed-import'
+    );
+    expect(removedImportReply).toMatchObject({
+      ok: false,
+      error: "Unknown offscreen method 'importPublicAccountBytes'"
+    });
+
+    const badRestoreReply = await dispatchAndAwait(
+      'restoreVerifiedRecoveryStore',
+      [encodeArg([123]), encodeArg([]), encodeArg(expectedRpcUrl)],
+      'op-rec-bad-restore'
+    );
+    expect(badRestoreReply.ok).toBe(false);
+    expect(badRestoreReply.error).toContain('malformed payload');
+
+    const mismatchRestoreReply = await dispatchAndAwait(
+      'restoreVerifiedRecoveryStore',
+      [encodeArg(['AQID']), encodeArg(['BAU=']), encodeArg('https://other-endpoint.invalid')],
+      'op-rec-mismatch-restore'
+    );
+    expect(mismatchRestoreReply).toMatchObject({ ok: false, errorName: 'WalletStorageUnavailableError' });
+    expect(G.__off.restoreVerifiedRecoveryStoreInClient).not.toHaveBeenCalled();
+
+    const okRestoreReply = await dispatchAndAwait(
+      'restoreVerifiedRecoveryStore',
+      [encodeArg(['AQID']), encodeArg(['BAU=', 'Bgc=']), encodeArg(expectedRpcUrl)],
+      'op-rec-ok-restore'
+    );
+    expect(okRestoreReply.ok).toBe(true);
+    expect(G.__off.restoreVerifiedRecoveryStoreInClient).toHaveBeenCalledWith(
+      expect.anything(),
+      { accountStatesB64: ['AQID'], noteFilesB64: ['BAU=', 'Bgc='] },
+      expect.any(Function)
+    );
+    expect(JSON.parse(Buffer.from(String(okRestoreReply.resultB64), 'base64').toString('utf8'))).toEqual({
+      verifiedAccounts: 1,
+      verifiedNotes: 2
+    });
+  });
+
+  it('ignores stale recoveryPinEpoch calls and clears the pin on unpinned reload', async () => {
+    const expectedRpcUrl = 'https://rpc.testnet.miden.io';
+    G.__off.readRecoveryNoteFilesPage = jest.fn(async () => ({ files: [], consumed: [], nextCursor: null }));
+    G.__off.useSdkRecoveryStore = jest.fn();
+    G.__off.clearSdkRecoveryStorePin = jest.fn();
+    await loadModule();
+    const dispatchAndAwait = (method: string, argsB64: string[], op_id: string, extra: Record<string, unknown> = {}) =>
+      new Promise<Record<string, unknown>>(resolve => {
+        capturedListener!(
+          {
+            target: 'offscreen',
+            type: 'OFFSCREEN_CALL',
+            op_id,
+            method,
+            argsB64,
+            deadline_ms: 1000,
+            endpoints: SW_ENDPOINTS,
+            ...extra
+          },
+          {},
+          resp => resolve(resp as Record<string, unknown>)
+        );
+      });
+    const sendReload = (extra: Record<string, unknown>) =>
+      new Promise<Record<string, unknown>>(resolve => {
+        capturedListener!(
+          {
+            target: 'offscreen',
+            type: 'OFFSCREEN_RELOAD_ENDPOINTS',
+            endpoints: SW_ENDPOINTS,
+            ...extra
+          },
+          {},
+          resp => resolve(resp as Record<string, unknown>)
+        );
+      });
+
+    await sendReload({ recoveryUsesCedarStore: true, recoveryPinEpoch: 2, recoveryPinSource: 'sw-a' });
+    expect(G.__off.useSdkRecoveryStore).toHaveBeenCalledTimes(1);
+    expect(G.__off.useSdkRecoveryStore).toHaveBeenLastCalledWith(expectedRpcUrl, true);
+
+    const staleCall = await dispatchAndAwait(
+      'listRecoveryNoteFilesPage',
+      [encodeArg(null), encodeArg([]), encodeArg([]), encodeArg([])],
+      'op-stale-epoch',
+      { recoveryUsesCedarStore: false, recoveryPinEpoch: 1, recoveryPinSource: 'sw-a' }
+    );
+    expect(staleCall.ok).toBe(true);
+    expect(G.__off.useSdkRecoveryStore).toHaveBeenCalledTimes(1);
+
+    const equalEpochSameSource = await dispatchAndAwait(
+      'listRecoveryNoteFilesPage',
+      [encodeArg(null), encodeArg([]), encodeArg([]), encodeArg([])],
+      'op-equal-epoch-same-source',
+      { recoveryUsesCedarStore: false, recoveryPinEpoch: 2, recoveryPinSource: 'sw-a' }
+    );
+    expect(equalEpochSameSource.ok).toBe(true);
+    expect(G.__off.useSdkRecoveryStore).toHaveBeenCalledTimes(1);
+    const clientBuildsBeforeRestart = G.__off.getMidenClient.mock.calls.length;
+
+    // After an MV3 SW restart, a new recoveryPinSource starts at epoch 1 and must still be adopted.
+    const restartedSwCall = await dispatchAndAwait(
+      'listRecoveryNoteFilesPage',
+      [encodeArg(null), encodeArg([]), encodeArg([]), encodeArg([])],
+      'op-new-source',
+      { recoveryUsesCedarStore: false, recoveryPinEpoch: 1, recoveryPinSource: 'sw-b' }
+    );
+    expect(restartedSwCall.ok).toBe(true);
+    expect(G.__off.useSdkRecoveryStore).toHaveBeenCalledTimes(2);
+    expect(G.__off.useSdkRecoveryStore).toHaveBeenLastCalledWith(expectedRpcUrl, false);
+    expect(G.__off.getMidenClient).toHaveBeenCalledTimes(clientBuildsBeforeRestart + 1);
+
+    // Also verify a new source matching the existing pin updates its source/epoch so later calls from sw-b are ordered.
+    await sendReload({ recoveryUsesCedarStore: false, recoveryPinEpoch: 1, recoveryPinSource: 'sw-c' });
+    expect(G.__off.useSdkRecoveryStore).toHaveBeenCalledTimes(2);
+    const staleInSwC = await dispatchAndAwait(
+      'listRecoveryNoteFilesPage',
+      [encodeArg(null), encodeArg([]), encodeArg([]), encodeArg([])],
+      'op-stale-sw-c',
+      { recoveryUsesCedarStore: true, recoveryPinEpoch: 1, recoveryPinSource: 'sw-c' }
+    );
+    expect(staleInSwC.ok).toBe(true);
+    expect(G.__off.useSdkRecoveryStore).toHaveBeenCalledTimes(2);
+
+    await sendReload({ recoveryUsesCedarStore: null, recoveryPinEpoch: 2, recoveryPinSource: 'sw-c' });
+    expect(G.__off.clearSdkRecoveryStorePin).toHaveBeenCalledTimes(1);
+
+    const staleAfterUnpin = await dispatchAndAwait(
+      'listRecoveryNoteFilesPage',
+      [encodeArg(null), encodeArg([]), encodeArg([]), encodeArg([])],
+      'op-stale-after-unpin',
+      { recoveryUsesCedarStore: true, recoveryPinEpoch: 1, recoveryPinSource: 'sw-c' }
+    );
+    expect(staleAfterUnpin.ok).toBe(true);
+    expect(G.__off.useSdkRecoveryStore).toHaveBeenCalledTimes(2);
+
+    const staleReloadReply = await sendReload({
+      recoveryUsesCedarStore: true,
+      recoveryPinEpoch: 1,
+      recoveryPinSource: 'sw-c'
+    });
+    expect(staleReloadReply).toMatchObject({ ok: false, error: 'stale recovery pin epoch' });
+    expect(G.__off.useSdkRecoveryStore).toHaveBeenCalledTimes(2);
+  });
+
+  it('retries getOrCreateClient without throwing WasmClientPoisonedError when pin changes mid-build', async () => {
+    G.__off.readRecoveryNoteFilesPage = jest.fn(async () => ({ files: [], consumed: [], nextCursor: null }));
+    G.__off.useSdkRecoveryStore = jest.fn();
+    G.__off.clearSdkRecoveryStorePin = jest.fn();
+    let releaseFirstBuild!: () => void;
+    let firstBuildStarted!: () => void;
+    const firstBuildReady = new Promise<void>(resolve => {
+      firstBuildStarted = resolve;
+    });
+    const fakeClient = { notes: { listPage: async () => [] } };
+    await loadModule();
+    let builds = 0;
+    G.__off.getMidenClient = jest.fn(async () => {
+      builds++;
+      if (builds === 1) {
+        firstBuildStarted();
+        await new Promise<void>(resolve => {
+          releaseFirstBuild = resolve;
+        });
+      }
+      return fakeClient;
+    });
+
+    const callPromise = new Promise<Record<string, unknown>>(resolve => {
+      capturedListener!(
+        {
+          target: 'offscreen',
+          type: 'OFFSCREEN_CALL',
+          op_id: 'op-pin-mid-build',
+          method: 'listRecoveryNoteFilesPage',
+          argsB64: [encodeArg(null), encodeArg([]), encodeArg([]), encodeArg([])],
+          deadline_ms: 1000,
+          endpoints: SW_ENDPOINTS
+        },
+        {},
+        resp => resolve(resp as Record<string, unknown>)
+      );
+    });
+    await firstBuildReady;
+
+    await new Promise<Record<string, unknown>>(resolve => {
+      capturedListener!(
+        {
+          target: 'offscreen',
+          type: 'OFFSCREEN_RELOAD_ENDPOINTS',
+          endpoints: SW_ENDPOINTS,
+          recoveryUsesCedarStore: null,
+          recoveryPinEpoch: 1,
+          recoveryPinSource: 'sw-mid'
+        },
+        {},
+        resp => resolve(resp as Record<string, unknown>)
+      );
+    });
+    releaseFirstBuild();
+
+    const reply = await callPromise;
+    expect(reply.ok).toBe(true);
+    expect(reply.errorName).toBeUndefined();
+    expect(builds).toBe(2);
+  });
+
+  it('skips cancelled queued calls on mutex acquisition and handles verifyUnverifiedSwapNotes payloads', async () => {
+    const verifyStep = { result: null, hasMore: false };
+    const verifyUnverifiedSwapNotes = jest.fn(async () => verifyStep);
+    await loadModule();
+    G.__off.getMidenClient = jest.fn(async () => ({ verifyUnverifiedSwapNotes }));
+
+    // Malformed payload is rejected.
+    const badReply = await new Promise<Record<string, unknown>>(resolve => {
+      capturedListener!(
+        {
+          target: 'offscreen',
+          type: 'OFFSCREEN_CALL',
+          op_id: 'op-verify-bad',
+          method: 'verifyUnverifiedSwapNotes',
+          argsB64: [encodeArg(['7']), encodeArg([]), encodeArg(null), encodeArg('not-an-array')],
+          deadline_ms: 1000,
+          endpoints: SW_ENDPOINTS
+        },
+        {},
+        resp => resolve(resp as Record<string, unknown>)
+      );
+    });
+    expect(badReply.ok).toBe(false);
+
+    // Valid payload passes priorityOrderIds and encodes { result, hasMore }.
+    const okReply = await new Promise<Record<string, unknown>>(resolve => {
+      capturedListener!(
+        {
+          target: 'offscreen',
+          type: 'OFFSCREEN_CALL',
+          op_id: 'op-verify-ok',
+          method: 'verifyUnverifiedSwapNotes',
+          argsB64: [encodeArg(['7', '9']), encodeArg(['0xs']), encodeArg({ '7': ['f1'] }), encodeArg(['9'])],
+          deadline_ms: 1000,
+          endpoints: SW_ENDPOINTS
+        },
+        {},
+        resp => resolve(resp as Record<string, unknown>)
+      );
+    });
+    expect(okReply.ok).toBe(true);
+    expect(verifyUnverifiedSwapNotes).toHaveBeenCalledWith(['7', '9'], expect.anything(), ['0xs'], { '7': ['f1'] }, [
+      '9'
+    ]);
+    expect(JSON.parse(Buffer.from(okReply.resultB64 as string, 'base64').toString('utf8'))).toEqual(verifyStep);
+
+    // OFFSCREEN_CANCEL prevents a queued call from dispatching when it later runs.
+    verifyUnverifiedSwapNotes.mockClear();
+    expect(
+      capturedListener!({ target: 'offscreen', type: 'OFFSCREEN_CANCEL', op_id: 'op-cancelled' }, {}, () => {})
+    ).toBe(false);
+    const cancelledReply = await new Promise<Record<string, unknown>>(resolve => {
+      capturedListener!(
+        {
+          target: 'offscreen',
+          type: 'OFFSCREEN_CALL',
+          op_id: 'op-cancelled',
+          method: 'verifyUnverifiedSwapNotes',
+          argsB64: [encodeArg(['7'])],
+          deadline_ms: 1000,
+          endpoints: SW_ENDPOINTS
+        },
+        {},
+        resp => resolve(resp as Record<string, unknown>)
+      );
+    });
+    expect(cancelledReply).toMatchObject({ ok: false, op_id: 'op-cancelled', errorName: 'OperationAbortedError' });
+    expect(verifyUnverifiedSwapNotes).not.toHaveBeenCalled();
+
+    // FIFO eviction caps cancelledOpIds at 256 so the oldest cancelled op is no longer blocked.
+    for (let i = 0; i < 256; i++) {
+      capturedListener!({ target: 'offscreen', type: 'OFFSCREEN_CANCEL', op_id: `op-fill-${i}` }, {}, () => {});
+    }
+    capturedListener!({ target: 'offscreen', type: 'OFFSCREEN_CANCEL', op_id: 'op-fill-256' }, {}, () => {});
+    const evictedReply = await new Promise<Record<string, unknown>>(resolve => {
+      capturedListener!(
+        {
+          target: 'offscreen',
+          type: 'OFFSCREEN_CALL',
+          op_id: 'op-fill-0',
+          method: 'verifyUnverifiedSwapNotes',
+          argsB64: [encodeArg(['7'])],
+          deadline_ms: 1000,
+          endpoints: SW_ENDPOINTS
+        },
+        {},
+        resp => resolve(resp as Record<string, unknown>)
+      );
+    });
+    expect(evictedReply.ok).toBe(true);
+    expect(verifyUnverifiedSwapNotes).toHaveBeenCalledTimes(1);
+
+    // OFFSCREEN_CANCEL arriving while getOrCreateClient() is pending prevents OFFSCREEN_OP_STARTED and dispatch().
+    verifyUnverifiedSwapNotes.mockClear();
+    const sentMessages: Array<Record<string, unknown>> = [];
+    const sendSpy = chrome.runtime.sendMessage as unknown as jest.Mock;
+    sendSpy.mockImplementation((msg: Record<string, unknown>) => {
+      sentMessages.push(msg);
+      return Promise.resolve(undefined);
+    });
+    let releaseInit!: () => void;
+    let initStarted!: () => void;
+    const initReady = new Promise<void>(resolve => {
+      initStarted = resolve;
+    });
+    G.__off.getMidenClient = jest.fn(async () => {
+      initStarted();
+      await new Promise<void>(resolve => {
+        releaseInit = resolve;
+      });
+      return { verifyUnverifiedSwapNotes };
+    });
+    capturedListener!(
+      { target: 'offscreen', type: 'OFFSCREEN_RELOAD_ENDPOINTS', endpoints: SW_ENDPOINTS },
+      {},
+      () => {}
+    );
+    const pendingReply = new Promise<Record<string, unknown>>(resolve => {
+      capturedListener!(
+        {
+          target: 'offscreen',
+          type: 'OFFSCREEN_CALL',
+          op_id: 'op-cancel-during-init',
+          method: 'verifyUnverifiedSwapNotes',
+          argsB64: [encodeArg(['7'])],
+          deadline_ms: 1000,
+          endpoints: SW_ENDPOINTS
+        },
+        {},
+        resp => resolve(resp as Record<string, unknown>)
+      );
+    });
+    await initReady;
+    capturedListener!({ target: 'offscreen', type: 'OFFSCREEN_CANCEL', op_id: 'op-cancel-during-init' }, {}, () => {});
+    releaseInit();
+    expect(await pendingReply).toMatchObject({
+      ok: false,
+      op_id: 'op-cancel-during-init',
+      errorName: 'OperationAbortedError'
+    });
+    expect(sentMessages.some(msg => msg.type === 'OFFSCREEN_OP_STARTED' && msg.op_id === 'op-cancel-during-init')).toBe(
+      false
+    );
+    expect(verifyUnverifiedSwapNotes).not.toHaveBeenCalled();
+  });
 });

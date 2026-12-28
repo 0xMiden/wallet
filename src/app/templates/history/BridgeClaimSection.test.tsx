@@ -639,6 +639,7 @@ describe('BridgeClaimSection', () => {
         const settled = Date.now() - 3 * 3_600_000;
         renderSection({ entry: burnRow({ confirmedAt: settled }, { bridgeSettledAt: settled }) });
         expect(screen.getByText('t:usdcxPayoutDelayed')).toBeInTheDocument();
+        expect(screen.getByText('t:usdcxBurnTitlet:usdcxBurnConfirmed')).toBeInTheDocument();
         expect(screen.getByText('t:usdcxPayoutVerificationDelayedNotice')).toBeInTheDocument();
         expect(screen.getByText('t:usdcxCircleWithdrawalNotice')).toBeInTheDocument();
       });

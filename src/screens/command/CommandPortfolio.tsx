@@ -417,7 +417,7 @@ export function CommandPortfolio({
                   <span
                     key={tick.top}
                     aria-hidden="true"
-                    className="pointer-events-none absolute right-1 -translate-y-1/2 rounded bg-page/75 px-1 text-[11px] text-muted dark:text-muted/75 [backdrop-filter:blur(4px)] [-webkit-backdrop-filter:blur(4px)] tabular-nums"
+                    className="pointer-events-none absolute right-1 -translate-y-1/2 rounded bg-page/75 px-1 text-[11px] text-muted [backdrop-filter:blur(4px)] [-webkit-backdrop-filter:blur(4px)] tabular-nums"
                     style={{ top: `${tick.top}%` }}
                   >
                     ${formatAmountDisplay(tick.value, displayOptions)}
@@ -452,7 +452,7 @@ export function CommandPortfolio({
               </div>
               <div
                 aria-hidden="true"
-                className="mx-2 mt-1 flex items-center justify-between text-[11px] text-muted dark:text-muted/75 tabular-nums"
+                className="mx-2 mt-1 flex items-center justify-between text-[11px] text-muted tabular-nums"
               >
                 <span>{formatAxisTime(rangeStart)}</span>
                 <span>{formatAxisTime(rangeStart + rangeMs / 2)}</span>

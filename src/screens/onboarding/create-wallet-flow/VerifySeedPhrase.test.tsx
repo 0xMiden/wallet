@@ -55,9 +55,9 @@ jest.mock('components/Button', () => ({
   )
 }));
 
-jest.mock('components/Toggle', () => ({
-  Toggle: ({ value, onChangeValue }: { value?: boolean; onChangeValue?: (v: boolean) => void }) => (
-    <button data-testid="toggle" data-value={String(value)} onClick={() => onChangeValue && onChangeValue(!value)}>
+jest.mock('components/ui/Toggle', () => ({
+  Toggle: ({ checked, onCheckedChange }: { checked: boolean; onCheckedChange: (v: boolean) => void }) => (
+    <button data-testid="toggle" data-value={String(checked)} onClick={() => onCheckedChange(!checked)}>
       toggle
     </button>
   )

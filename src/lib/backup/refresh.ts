@@ -41,6 +41,7 @@ import type { BackupRefreshOutcome, BackupRefreshReason } from 'lib/shared/types
 
 import { checkWalletApiEnabled, deleteProfile, getStorageIndex, retryAfterOf } from './api-client';
 import { syncAccounts } from './features/accounts';
+import { syncBadges } from './features/badges';
 import { syncContacts } from './features/contacts';
 import { flushHistory, peerHistoryChunkCount, readHistory, recordFinalAccountCommitments } from './features/history';
 import {
@@ -58,12 +59,78 @@ import { backupStorageEpoch, persistBackupState, removeBackupState } from './sta
 /** Why the history is read. */
 export type HistoryRefreshReason = Extract<BackupRefreshReason, 'activity-open' | 'guardian-adopt'>;
 
+/** Random upload jitter bounds for `badges-changed` to avoid tx timing correlation. */
+export const BADGE_SYNC_JITTER_MIN_MS = 15_000;
+export const BADGE_SYNC_JITTER_MAX_MS = 45_000;
+
+let badgeSyncTimer: { timer: ReturnType<typeof setTimeout>; generation: number; storageEpoch: number } | null = null;
+let badgeSyncGeneration = 0;
+
+export interface BadgeSyncToken {
+  generation: number;
+  storageEpoch: number;
+}
+
+export function captureBadgeSyncToken(): BadgeSyncToken {
+  return { generation: badgeSyncGeneration, storageEpoch: backupStorageEpoch() };
+}
+
+function isBadgeSyncTokenCurrent(token: BadgeSyncToken): boolean {
+  return token.generation === badgeSyncGeneration && token.storageEpoch === backupStorageEpoch();
+}
+
+function randomBadgeSyncDelayMs(): number {
+  const range = BADGE_SYNC_JITTER_MAX_MS - BADGE_SYNC_JITTER_MIN_MS + 1;
+  const buf = new Uint32Array(1);
+  crypto.getRandomValues(buf);
+  const fraction = buf[0]! / 0x1_0000_0000;
+  return BADGE_SYNC_JITTER_MIN_MS + Math.floor(fraction * range);
+}
+
+function cancelBadgeSyncTimer(): void {
+  if (badgeSyncTimer !== null) {
+    clearTimeout(badgeSyncTimer.timer);
+    badgeSyncTimer = null;
+  }
+}
+
+function dropBadgeSyncTimer(): void {
+  badgeSyncGeneration += 1;
+  cancelBadgeSyncTimer();
+}
+
+function scheduleBadgesSync(token?: BadgeSyncToken): BackupRefreshOutcome {
+  if (token !== undefined && !isBadgeSyncTokenCurrent(token)) return 'unchanged';
+  if (badgeSyncTimer !== null) {
+    if (isBadgeSyncTokenCurrent(badgeSyncTimer)) return 'unchanged';
+    cancelBadgeSyncTimer();
+  }
+  const generation = badgeSyncGeneration;
+  const storageEpoch = backupStorageEpoch();
+  const delay = randomBadgeSyncDelayMs();
+  const handle = {
+    generation,
+    storageEpoch,
+    timer: setTimeout(() => {
+      if (badgeSyncTimer === handle) badgeSyncTimer = null;
+      if (generation !== badgeSyncGeneration || storageEpoch !== backupStorageEpoch()) return;
+      void withSession('badges flush', session => syncBadges(session, true));
+    }, delay)
+  };
+  badgeSyncTimer = handle;
+  return 'unchanged';
+}
+
 /**
  * Run the refresh of one event. Never throws. A signal that a realm raised
  * before its bridge config hydrated arrives here, so this check waits for the
  * backend's hydration and does not trust the sender's early exit.
  */
-export async function runBackupRefresh(reason: BackupRefreshReason): Promise<BackupRefreshOutcome> {
+export async function runBackupRefresh(
+  reason: BackupRefreshReason,
+  badgeSyncToken?: BadgeSyncToken
+): Promise<BackupRefreshOutcome> {
+  const token = reason === 'badges-changed' ? (badgeSyncToken ?? captureBadgeSyncToken()) : undefined;
   if (!(await checkWalletApiEnabled())) return 'disabled';
   switch (reason) {
     case 'unlock':
@@ -79,6 +146,10 @@ export async function runBackupRefresh(reason: BackupRefreshReason): Promise<Bac
       return refreshHistory(reason);
     case 'transaction-completed':
       return flushHistoryNow();
+    case 'badges-open':
+      return refreshBadges();
+    case 'badges-changed':
+      return scheduleBadgesSync(token);
   }
 }
 
@@ -219,15 +290,20 @@ async function runBackupRetry(generation: number): Promise<void> {
  * changed is read. Then the local changes of every feature are uploaded.
  */
 async function refreshEveryFeature(session: BackupSession): Promise<boolean> {
+  cancelBadgeSyncTimer();
   const state = session.state;
   const index = await withSessionToken(session, token => getStorageIndex(token, state.profileEtag));
-  const changedFeature = (feature: 'accounts' | 'contacts' | 'history') =>
+  const changedFeature = (feature: 'accounts' | 'contacts' | 'history' | 'badges') =>
     index !== null && index.features[feature]?.etag !== state.features[feature].etag;
 
   let changed = false;
   changed = (await syncAccounts(session, changedFeature('accounts'))) || changed;
   changed = (await syncContacts(session, changedFeature('contacts'))) || changed;
   if (changedFeature('history')) changed = (await readHistory(session, true)) || changed;
+  // Older servers omit `features.badges` in GET /v1/storage; skip cleanly instead of failing unlock.
+  if (index === null || index.features.badges !== undefined) {
+    changed = (await syncBadges(session, changedFeature('badges'))) || changed;
+  }
   if (index !== null) {
     // The syncs awaited: a lock or a profile delete may have closed the session, and its state must stay removed.
     assertSessionLive(session);
@@ -237,6 +313,12 @@ async function refreshEveryFeature(session: BackupSession): Promise<boolean> {
   }
   await flushHistory(session);
   return changed;
+}
+
+/** My Badges opens: read and merge remote badge progress immediately, uploading any new local state. */
+export function refreshBadges(): Promise<BackupRefreshOutcome> {
+  cancelBadgeSyncTimer();
+  return withSession('badges refresh', session => syncBadges(session, true));
 }
 
 /** Unlock and foreground: {@link refreshEveryFeature}. */
@@ -355,6 +437,7 @@ export async function deleteBackupProfile(): Promise<BackupRefreshOutcome> {
     // A lock or a wipe during the delete: the local records are no longer this session's to clear.
     if (!isSessionLive(opened.session)) return 'locked';
     stopGuardianRereads();
+    dropBadgeSyncTimer();
     dropBackupRetry();
     clearBackupSession();
     // Queued before any await: a refresh can open the replacement session while this one yields, and its state
@@ -375,6 +458,7 @@ export async function deleteBackupProfile(): Promise<BackupRefreshOutcome> {
 /** Drop the session keys, stop the pending Guardian re-reads and drop the retry, on lock. */
 export function onBackupLock(): void {
   stopGuardianRereads();
+  dropBadgeSyncTimer();
   dropBackupRetry();
   clearBackupSession();
 }

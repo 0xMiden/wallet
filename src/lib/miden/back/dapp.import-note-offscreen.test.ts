@@ -329,6 +329,30 @@ describe('dApp import-private-note leaf → offscreen proxy (flag ON)', () => {
     expect(queueNoteImport).toHaveBeenCalledWith('aGVsbG8=');
   });
 
+  it('queues an approved dApp private note when recovery journaling fails', async () => {
+    const { queueNoteImport } = require('lib/miden/activity');
+    const { WalletStorageUnavailableError } = await import('../storage-health');
+    queueNoteImport.mockClear();
+    queueNoteImport.mockResolvedValue(undefined);
+    const error = new WalletStorageUnavailableError();
+    mockProxyImportNoteBytes.mockRejectedValueOnce(error);
+
+    await expect(
+      driveConfirmation(
+        () =>
+          dapp.requestImportPrivateNote('https://miden.xyz', {
+            type: MidenDAppMessageType.ImportPrivateNoteRequest,
+            sourcePublicKey: 'miden-account-1',
+            note: 'aGVsbG8='
+          } as never),
+        MidenMessageType.DAppImportPrivateNoteConfirmationRequest
+      )
+    ).rejects.toHaveProperty('message', error.message);
+
+    expect(queueNoteImport).toHaveBeenCalledTimes(1);
+    expect(queueNoteImport).toHaveBeenCalledWith('aGVsbG8=');
+  });
+
   it('an eviction between the import and its sync queues the note and never runs the dead sync (#788)', async () => {
     // The import itself lands, but while it was parked the watchdog handed the
     // mutex to a successor: ownership is gone by the time the callback resumes,

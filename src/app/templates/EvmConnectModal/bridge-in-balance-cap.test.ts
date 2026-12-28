@@ -22,7 +22,8 @@ jest.mock('lib/prices/binance', () => ({
 }));
 jest.mock('lib/prices/kraken', () => ({
   findKrakenUsdMarket: async () => null,
-  fetchKrakenPrices: async () => ({})
+  fetchKrakenPrices: async () => ({}),
+  krakenMarketCatalogVersion: () => 0
 }));
 
 describe('bridgeInBalanceCapVerdict', () => {

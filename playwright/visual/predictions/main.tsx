@@ -28,7 +28,6 @@ import {
   TabRootHeader
 } from '../../../src/components/ui';
 import { HeaderRule } from '../../../src/components/ui/HeaderRule';
-import { UnreadDot } from '../../../src/components/ui/UnreadDot';
 import { useTabBarMotion } from '../../../src/lib/animation';
 import type { AccountScope } from '../../../src/lib/miden-chain/account-scope';
 import { CommandDock } from '../../../src/screens/command/CommandDock';
@@ -93,18 +92,13 @@ function useNavItems(activeTab: string): BottomNavItem[] {
     {
       id: 'home',
       label: t('home'),
-      icon: <Icon name={IconName.Home} className="w-6 h-6" fill="currentColor" />,
-      unread: hasUnreadActivity && activeTab !== 'home' ? { label: t('activityUnread') } : undefined
+      icon: <Icon name={IconName.Home} className="w-6 h-6" fill="currentColor" />
     },
     {
-      id: 'perps',
-      label: t('perps'),
-      icon: <Icon name={IconName.Perps} className="w-6 h-6" />
-    },
-    {
-      id: 'predictions',
-      label: t('commandPredictions'),
-      icon: <Icon name={IconName.Predictions} className="w-6 h-6" />
+      id: 'activity',
+      label: t('activity'),
+      icon: <Icon name={IconName.Activity} className="w-6 h-6" />,
+      unread: hasUnreadActivity ? { label: t('activityUnread') } : undefined
     },
     {
       id: 'explore',
@@ -114,7 +108,7 @@ function useNavItems(activeTab: string): BottomNavItem[] {
     {
       id: 'me',
       label: t('profile'),
-      icon: <Icon name={IconName.User} className="w-6 h-6" fill="currentColor" />
+      icon: <Icon name={IconName.UserFill} className="w-6 h-6" fill="currentColor" />
     }
   ];
 }
@@ -140,7 +134,6 @@ function NavFloatingFooter({ activeId }: { activeId: string }) {
 function NavHomeHarness() {
   const { t } = useTranslation();
   const [activeAction, setActiveAction] = useState('overview');
-  const hasUnreadActivity = useHasUnreadActivity();
   const tabBarMotionTokens = useTabBarMotion();
   const mobileSurface = params.get('surface') !== 'extension';
   const actionItems = [
@@ -171,20 +164,13 @@ function NavHomeHarness() {
           />
           <motion.button
             type="button"
-            data-testid="topbar-activity-button"
-            aria-label={hasUnreadActivity ? `${t('activity')}, ${t('activityUnread')}` : t('activity')}
+            data-testid="topbar-markets-button"
+            aria-label={t('markets')}
             onClick={() => undefined}
             {...tabBarMotionTokens.press}
             className="relative flex size-11 shrink-0 items-center justify-center rounded-full bg-fill text-ink ring-1 ring-inset ring-ink/[0.06] transition-colors hover:bg-fill-pressed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-primary/30 dark:ring-pure-white/[0.08]"
           >
-            <Icon name={IconName.Activity} size="md" />
-            <UnreadDot
-              unread={hasUnreadActivity}
-              placement="badge"
-              label={t('activityUnread')}
-              data-testid="topbar-activity-unread"
-              className={`top-0.5 right-0.5 ${mobileSurface ? 'ring-action-bar' : 'ring-app-bg'}`}
-            />
+            <Icon name={IconName.Markets} size="md" />
           </motion.button>
         </div>
         <HeaderRule className="mx-4" />
@@ -225,7 +211,6 @@ function NavActivityHarness() {
     <div data-testid="activity-page" className="flex h-full min-h-0 flex-col bg-app-bg text-ink">
       <TabRootHeader
         title={t('activity')}
-        onBack={() => undefined}
         search={{ open: searchOpen, value: search, onChange: setSearch, placeholder: t('searchByNameOrSymbol') }}
         actions={
           <>
@@ -279,14 +264,15 @@ function NavActivityHarness() {
 }
 
 function NavPredictionsTabHarness() {
+  const { t } = useTranslation();
   return (
-    <div data-tab-layout="floating" className="relative flex h-full w-full flex-col overflow-hidden bg-app-bg text-ink">
+    <div data-page-layer="/markets" className="relative flex h-full w-full flex-col overflow-hidden bg-app-bg text-ink">
+      <TabRootHeader title={t('markets')} onBack={() => undefined} />
       <FlowPresentationProvider value="compact">
         <div className="flex min-h-0 flex-1 flex-col overflow-y-auto pt-3">
           <PredictionsRoot />
         </div>
       </FlowPresentationProvider>
-      <NavFloatingFooter activeId="predictions" />
     </div>
   );
 }

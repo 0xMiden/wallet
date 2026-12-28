@@ -1,3 +1,5 @@
+import { GuardianExecutionInDoubtError } from '@openzeppelin/miden-multisig-client';
+
 import * as Repo from 'lib/miden/repo';
 import { classifyError } from 'lib/telemetry/classify';
 import { captureDiagnosticLog } from 'lib/telemetry/crash';
@@ -283,5 +285,62 @@ describe('persisted offscreen deadline evidence (#2203)', () => {
       error: TRANSACTION_ENGINE_RECOVERED_ERROR,
       rawError: expectedRawError
     });
+  });
+
+  it('preserves cancelledInFlightAt on poisoned GuardianExecutionInDoubtError sends', async () => {
+    const poisonInDoubt = new GuardianExecutionInDoubtError({
+      proposalId: '0xpoison',
+      pendingTransactionId: '',
+      cause: new WasmClientPoisonedError('watchdog', 100)
+    });
+    const inFlight = generating({ stage: 'submitting', cancelledInFlightAt: undefined, mayHaveSubmitted: true });
+    await Repo.transactions.put(inFlight);
+    await cancelTransactionAfterPipelineStopped(inFlight, poisonInDoubt);
+    const rowAfterGenerating = await read();
+    expect(rowAfterGenerating?.status).toBe(ITransactionStatus.Unconfirmed);
+    expect(rowAfterGenerating?.cancelledInFlightAt).toEqual(expect.any(Number));
+
+    await Repo.transactions.clear();
+    const alreadyCancelled = generating({
+      status: ITransactionStatus.Failed,
+      stage: 'submitting',
+      cancelledInFlightAt: 1150,
+      mayHaveSubmitted: true
+    });
+    await Repo.transactions.put(alreadyCancelled);
+    await cancelTransactionAfterPipelineStopped(alreadyCancelled, poisonInDoubt);
+    expect((await read())?.cancelledInFlightAt).toBe(1150);
+
+    await Repo.transactions.clear();
+    const nonPoisonInDoubt = new GuardianExecutionInDoubtError({
+      proposalId: '0xtimeout',
+      pendingTransactionId: '0xtx1',
+      cause: new Error('timed out')
+    });
+    await Repo.transactions.put(alreadyCancelled);
+    await cancelTransactionAfterPipelineStopped(alreadyCancelled, nonPoisonInDoubt);
+    expect((await read())?.cancelledInFlightAt).toBeUndefined();
+
+    // Do not attach submitContext when existing evidence carries a different transactionId.
+    await Repo.transactions.clear();
+    const mismatched = generating({
+      submitEvidence: [
+        {
+          attemptId: 'a1',
+          capturedAt: 1000,
+          source: 'stage',
+          transactionId: `0x${'cd'.repeat(32)}`
+        }
+      ]
+    });
+    await Repo.transactions.put(mismatched);
+    const conflictingInDoubt = new GuardianExecutionInDoubtError({
+      proposalId: '0xconflict',
+      pendingTransactionId: `0x${'ef'.repeat(32)}`,
+      cause: new Error('timed out')
+    });
+    await markTransactionUnconfirmed(mismatched, conflictingInDoubt);
+    const afterMismatch = await read();
+    expect(afterMismatch?.submitEvidence?.[0]?.submitContext).toBeUndefined();
   });
 });

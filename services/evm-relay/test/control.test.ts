@@ -186,6 +186,11 @@ describe('a paused chain on the public routes', () => {
     ['POST /v1/quote', 'deduct', (harness, chainId) => post(harness, '/v1/quote', quoteBody({ chainId }))],
     ['POST /v1/estimate', 'deduct', (harness, chainId) => post(harness, '/v1/estimate', quoteBody({ chainId }))],
     [
+      'POST /v1/simulate',
+      'sponsor',
+      (harness, chainId) => post(harness, '/v1/simulate', { chainId, evmAddress: EVM, calls: wire(CALLS) })
+    ],
+    [
       'POST /v1/relay',
       'sponsor',
       async (harness, chainId) => post(harness, '/v1/relay', { ...(await relayBody()), chainId })
@@ -204,6 +209,7 @@ describe('a paused chain on the public routes', () => {
     // No chain read and nothing stored.
     expect(harness.reader.calls).toHaveLength(0);
     expect(harness.reader.quoteCalls).toHaveLength(0);
+    expect(harness.reader.simulateCalls).toHaveLength(0);
     expect(harness.reader.relayCalls).toHaveLength(0);
     expect(harness.senders.rows(8453)).toEqual([]);
   });

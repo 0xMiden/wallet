@@ -77,20 +77,21 @@ describe('the fee rule', () => {
     const fee = exactFee(example);
     // 5.25e12 wei at 3456.78 USD/ETH costs 0.018148095 USD.
     expect(fee.numerator * 1000n).toBe(fee.denominator * 18_148_095n);
-    expect(quotedFee(fee)).toBe(20_871n);
+    // The quote adds no margin: it only rounds up.
+    expect(quotedFee(fee)).toBe(18_149n);
   });
 
   it('gives the cost in wei for a fee in the native coin, and reads no price', () => {
     const fee = exactFee({ ...example, native: true, nativePrice: price('0.1'), tokenPrice: price('9') });
     expect(fee).toEqual({ numerator: 250_000n * 21_000_000n, denominator: 1n });
-    expect(quotedFee(fee)).toBe(6_037_500_000_000n);
+    expect(quotedFee(fee)).toBe(5_250_000_000_000n);
   });
 
   it('prices a token against the native coin', () => {
     // 5.25e12 wei at 2000 USD/ETH costs 0.0105 USD, or 10.5 base units at 100000 USD/BTC.
     const fee = exactFee({ ...example, nativePrice: price('2000'), tokenPrice: price('100000'), tokenDecimals: 8 });
     expect(fee.numerator * 10n).toBe(fee.denominator * 105n);
-    expect(quotedFee(fee)).toBe(13n);
+    expect(quotedFee(fee)).toBe(11n);
   });
 
   it('quotes at least 1 base unit, because a fee call of 0 is not a fee call', () => {

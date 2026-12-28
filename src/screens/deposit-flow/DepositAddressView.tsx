@@ -255,8 +255,11 @@ export const DepositAddressView: React.FC<DepositAddressViewProps> = ({
           </>
         )}
         {/* `.h8 .dcard` is not the popup's `.dcard.f`: its rows keep the 12px of `.dcard div` in the two layouts. */}
-        <DepositFactCard className={s.H8_DCARD} data-testid="deposit-address-facts">
-          <DepositFactRow label={t('depositFlowBridgeFee')}>
+        <DepositFactCard className={s.H8_DCARD} rule={!hidden} data-testid="deposit-address-facts">
+          <DepositFactRow
+            label={t('depositFlowBridgeFee')}
+            token={bridgeFee.kind === 'amount' ? { faucetId: sourceToken.logoFaucetId } : undefined}
+          >
             <DepositFeeValue fee={bridgeFee} symbol={sourceToken.symbol} />
           </DepositFactRow>
           <DepositFactRow label={t('route')}>{routeName}</DepositFactRow>

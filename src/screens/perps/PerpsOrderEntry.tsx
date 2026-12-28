@@ -7,6 +7,7 @@ import type { Address } from 'viem';
 import { useBackWithFallback } from 'app/hooks/useBackWithFallback';
 import { Icon, IconName } from 'app/icons/v2';
 import { usePageActive } from 'app/layouts/page-active';
+import { AmountInput } from 'components/AmountInput';
 import { useFlowPresentation } from 'components/flow/FlowPresentation';
 import {
   Button,
@@ -22,10 +23,12 @@ import {
   Toggle
 } from 'components/ui';
 import { SubPageLayout } from 'components/ui/SubPageLayout';
+import { isRewardsUiEnabled } from 'lib/feature-flags';
 import { formatUsdDisplay } from 'lib/i18n/amount-display';
 import { useKeyboardOpen } from 'lib/mobile/keyboard-inset';
 import type { HyperliquidOrderGrouping, HyperliquidWireOrderType } from 'lib/perps/canonicalize';
 import { PERPS_MIN_ORDER_NOTIONAL_USD } from 'lib/perps/config';
+import { classifyHyperliquidError, PerpsError } from 'lib/perps/errors';
 import type { PlaceOrderLegInput } from 'lib/perps/exchange-client';
 import {
   classifyPositionHealth,
@@ -50,6 +53,12 @@ import { selectEffectiveFeeTierId, useRewardsStore } from 'lib/rewards/store';
 import { formatRewardsTierLabel } from 'lib/rewards/tiers';
 import { classifyError } from 'lib/telemetry';
 import { reportOperation } from 'lib/telemetry/report-operation';
+import {
+  toPerpsOrderErrorCode,
+  type PerpsOrderErrorCode,
+  type PerpsOrderSubmitOrigin,
+  type UiEvidenceInput
+} from 'lib/telemetry/ui-producer-diagnostics';
 import { cn } from 'lib/ui/util';
 import { goBack, useLocation } from 'lib/woozie';
 import { useOptionalCommandDrafts } from 'screens/command/command-drafts';
@@ -85,6 +94,19 @@ function parseQueryOrderInit(search: string): {
     return { side, orderType, price };
   } catch {
     return {};
+  }
+}
+
+function perpsOrderErrorCodeOf(error: unknown): PerpsOrderErrorCode {
+  try {
+    const classified = classifyHyperliquidError(error);
+    const code =
+      classified.code === 'UNKNOWN' && error instanceof PerpsError
+        ? classifyHyperliquidError(error.message).code
+        : classified.code;
+    return toPerpsOrderErrorCode(code);
+  } catch {
+    return 'unknown';
   }
 }
 
@@ -252,6 +274,7 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
   const [orderSubmitted, setOrderSubmitted] = useState(false);
   const [partialSubmitted, setPartialSubmitted] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const [submitErrorDiagnostics, setSubmitErrorDiagnostics] = useState<UiEvidenceInput | undefined>(undefined);
   const submittingRef = useRef(false);
   const mountedRef = useRef(true);
   const accountPublicKeyRef = useRef(accountPublicKey);
@@ -532,10 +555,12 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
 
     setSubmitting(true);
     setSubmitError(null);
+    setSubmitErrorDiagnostics(undefined);
     const startedAt = performance.now();
     const isBuy = side === 'long';
     const szDecimals = market.szDecimals;
     let placed = false;
+    let submitStep: PerpsOrderSubmitOrigin = 'ensure_agent_approved';
 
     try {
       await exchangeClient.ensureAgentApproved(accountPublicKey, activeBurner.index);
@@ -543,6 +568,7 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
       const matchesExistingLeverage =
         positionLeverage !== undefined && positionLeverage.type === marginMode && positionLeverage.value === leverage;
       if (!reduceOnly && !matchesExistingLeverage) {
+        submitStep = 'update_leverage';
         await exchangeClient.updateLeverage(
           accountPublicKey,
           activeBurner.index,
@@ -554,6 +580,7 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
         if (!isSubmissionCurrent()) return;
       }
 
+      submitStep = 'prepare_order';
       const quantizedSize = quantizePerpsSize(sizeStr, szDecimals);
       let primaryOrderType: HyperliquidWireOrderType;
       let primaryPrice: string;
@@ -624,6 +651,7 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
         !closeOnly &&
         consentedForBurner < ceilingBuilderFeeBps;
       if (needsBuilderApproval && perpsConfig?.builderAddress) {
+        submitStep = 'approve_builder_fee';
         await exchangeClient.approveBuilderFee(
           perpsConfig.isTestnet ? 'testnet' : 'mainnet',
           accountPublicKey,
@@ -635,6 +663,7 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
         if (!isSubmissionCurrent()) return;
         setBuilderFeeConsent(ceilingBuilderFeeBps, activeBurner.address);
       }
+      submitStep = 'place_order';
 
       const builder =
         feeSummary.builderEnabled &&
@@ -679,6 +708,11 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
         if (!isSubmissionCurrent()) return;
         setPartialSubmitted(true);
         setSubmitError(t('perpsOrderSubmitFailed'));
+        setSubmitErrorDiagnostics({
+          kind: 'perps_order_submit',
+          perpsOrderSubmitOrigin: 'partial_errors',
+          perpsOrderErrorCode: perpsOrderErrorCodeOf(res.partialErrors[0]?.error)
+        });
         await refreshSnapshot(activeBurner.index, signal);
         return;
       }
@@ -705,6 +739,11 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
       }
       if (isSubmissionCurrent()) {
         setSubmitError(t('perpsOrderSubmitFailed'));
+        setSubmitErrorDiagnostics({
+          kind: 'perps_order_submit',
+          perpsOrderSubmitOrigin: submitStep,
+          perpsOrderErrorCode: perpsOrderErrorCodeOf(error)
+        });
       }
     } finally {
       releaseLockRef.current(token);
@@ -773,7 +812,8 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
         </div>
       )}
 
-      {feeSummary.maxTenths > 0 &&
+      {isRewardsUiEnabled() &&
+        feeSummary.maxTenths > 0 &&
         feeSummary.discountActive &&
         Boolean(perpsConfig?.builderAddress) &&
         !reduceOnly &&
@@ -786,7 +826,9 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
           </div>
         )}
 
-      <ErrorLine errorId="perpsOrderSubmitFailed">{submitError}</ErrorLine>
+      <ErrorLine errorId="perpsOrderSubmitFailed" errorDiagnostics={submitErrorDiagnostics}>
+        {submitError}
+      </ErrorLine>
 
       <PerpsOrderConfirmButton
         side={side}
@@ -897,52 +939,62 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
       </Card>
 
       {usesTriggerPrice && (
-        <label className="flex flex-col gap-1">
-          <span className="text-label text-muted">{t('perpsTriggerPriceLabel')}</span>
-          <input
-            type="text"
-            inputMode="decimal"
+        <Card surface="fill" padding="tile" className="border border-hairline">
+          <AmountInput
             value={triggerPriceStr}
+            preservePrecision
+            decimalsLimit={8}
+            size="compact"
+            prefix="$"
+            accent="perps"
             placeholder={t('perpsPricePlaceholder')}
+            label={t('perpsTriggerPriceLabel')}
+            aria-label={t('perpsTriggerPriceLabel')}
             data-testid="perps-trigger-price-input"
-            onChange={e => setTriggerPriceStr(e.target.value)}
-            className="h-11 rounded-xl border border-hairline bg-fill px-3 text-value text-ink tabular-nums outline-none focus-visible:ring-2 focus-visible:ring-accent-perps"
+            onValueChange={value => setTriggerPriceStr(value ?? '')}
           />
-        </label>
+        </Card>
       )}
 
       {usesLimitPrice && (
-        <label className="flex flex-col gap-1">
-          <span className="text-label text-muted">{t('perpsLimitPriceLabel')}</span>
-          <input
-            type="text"
-            inputMode="decimal"
+        <Card surface="fill" padding="tile" className="border border-hairline">
+          <AmountInput
             value={limitPriceStr}
+            preservePrecision
+            decimalsLimit={8}
+            size="compact"
+            prefix="$"
+            accent="perps"
             placeholder={t('perpsPricePlaceholder')}
+            label={t('perpsLimitPriceLabel')}
+            aria-label={t('perpsLimitPriceLabel')}
             data-testid="perps-limit-price-input"
-            onChange={e => setLimitPriceStr(e.target.value)}
-            className="h-11 rounded-xl border border-hairline bg-fill px-3 text-value text-ink tabular-nums outline-none focus-visible:ring-2 focus-visible:ring-accent-perps"
+            onValueChange={value => setLimitPriceStr(value ?? '')}
           />
-        </label>
+        </Card>
       )}
 
-      <div className="flex flex-col gap-2">
-        <div className="flex items-center justify-between text-caption text-muted">
-          <span>{t('perpsSizeLabel', { coin })}</span>
-          <span className="tabular-nums">
-            {t('perpsAvailableMargin', {
-              amount: formatUsdDisplay(availableMarginNum)
-            })}
-          </span>
-        </div>
-        <input
-          type="text"
-          inputMode="decimal"
+      <Card surface="fill" padding="tile" className="flex flex-col gap-3 border border-hairline">
+        <AmountInput
           value={sizeStr}
+          preservePrecision
+          decimalsLimit={Math.max(market?.szDecimals ?? 6, 8)}
+          accent="perps"
           placeholder={t('perpsSizePlaceholder')}
+          label={
+            <div className="flex items-center justify-between text-caption text-muted">
+              <span>{t('perpsSizeLabel', { coin })}</span>
+              <span className="tabular-nums">
+                {t('perpsAvailableMargin', {
+                  amount: formatUsdDisplay(availableMarginNum)
+                })}
+              </span>
+            </div>
+          }
+          aria-label={t('perpsSizeLabel', { coin })}
+          unitControl={<span className="text-caption font-semibold text-muted">{coin}</span>}
           data-testid="perps-size-input"
-          onChange={e => setSizeStr(e.target.value)}
-          className="h-11 rounded-xl border border-hairline bg-fill px-3 text-value text-ink tabular-nums outline-none focus-visible:ring-2 focus-visible:ring-accent-perps"
+          onValueChange={value => setSizeStr(value ?? '')}
         />
         <div className="grid grid-cols-4 gap-2">
           {PCT_PRESETS.map(fraction => (
@@ -950,13 +1002,13 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
               key={fraction}
               type="button"
               onClick={() => applyMarginFraction(fraction)}
-              className="rounded-lg border border-hairline bg-fill py-1.5 text-caption font-semibold text-ink hover:bg-fill-pressed"
+              className="rounded-lg border border-hairline bg-page py-1.5 text-caption font-semibold text-ink hover:bg-fill-pressed"
             >
               {formatPctBadge(fraction)}
             </button>
           ))}
         </div>
-      </div>
+      </Card>
 
       {proMode && usesLimitPrice && (
         <div className="flex flex-col gap-1">
@@ -987,30 +1039,38 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
       )}
 
       <div className="grid grid-cols-2 gap-2">
-        <label className="flex flex-col gap-1">
-          <span className="text-caption text-muted">{t('perpsTpLabel')}</span>
-          <input
-            type="text"
-            inputMode="decimal"
+        <Card surface="fill" padding="none" className="border border-hairline p-3">
+          <AmountInput
             value={tpStr}
+            preservePrecision
+            decimalsLimit={8}
+            size="compact"
+            prefix="$"
+            showDivider={false}
+            accent="perps"
             placeholder={t('perpsPricePlaceholder')}
+            label={t('perpsTpLabel')}
+            aria-label={t('perpsTpLabel')}
             data-testid="perps-tp-input"
-            onChange={e => setTpStr(e.target.value)}
-            className="h-10 rounded-xl border border-hairline bg-fill px-3 text-body-sm text-ink tabular-nums outline-none focus-visible:ring-2 focus-visible:ring-accent-perps"
+            onValueChange={value => setTpStr(value ?? '')}
           />
-        </label>
-        <label className="flex flex-col gap-1">
-          <span className="text-caption text-muted">{t('perpsSlLabel')}</span>
-          <input
-            type="text"
-            inputMode="decimal"
+        </Card>
+        <Card surface="fill" padding="none" className="border border-hairline p-3">
+          <AmountInput
             value={slStr}
+            preservePrecision
+            decimalsLimit={8}
+            size="compact"
+            prefix="$"
+            showDivider={false}
+            accent="perps"
             placeholder={t('perpsPricePlaceholder')}
+            label={t('perpsSlLabel')}
+            aria-label={t('perpsSlLabel')}
             data-testid="perps-sl-input"
-            onChange={e => setSlStr(e.target.value)}
-            className="h-10 rounded-xl border border-hairline bg-fill px-3 text-body-sm text-ink tabular-nums outline-none focus-visible:ring-2 focus-visible:ring-accent-perps"
+            onValueChange={value => setSlStr(value ?? '')}
           />
-        </label>
+        </Card>
       </div>
 
       {!hidePostSubmitValidation && !tpSlValidation.valid && (tpSlValidation.tpError || tpSlValidation.slError) && (

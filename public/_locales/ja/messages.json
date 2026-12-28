@@ -1274,6 +1274,26 @@
       }
     }
   },
+  "earnDepositYouReceive": {
+    "message": "受け取る",
+    "englishSource": "You receive"
+  },
+  "earnDepositRouteFee": {
+    "message": "ルート手数料",
+    "englishSource": "Route fee"
+  },
+  "earnDepositRouteFeeIncluded": {
+    "message": "受け取る金額に含まれるもの",
+    "englishSource": "Included in the amount you receive"
+  },
+  "earnDepositQuoteUnavailable": {
+    "message": "この金額については預入見積もりが利用できません。再度お試しいただくか、ページを更新してください。",
+    "englishSource": "A deposit quote is unavailable for this amount. Try again or refresh."
+  },
+  "earnDepositRefresh": {
+    "message": "見積額が変更されました。新しい金額を確認し、再度承認してください。",
+    "englishSource": "The quote changed. Review the new amount and confirm again."
+  },
   "earnEstimatedTime": {
     "message": "所要時間の目安",
     "englishSource": "Estimated time"
@@ -1503,6 +1523,10 @@
     "message": "近日公開予定",
     "englishSource": "Coming soon"
   },
+  "badgesStatSoon": {
+    "message": "近日",
+    "englishSource": "Soon"
+  },
   "badgesEarnedFraction": {
     "message": "$earned$/$total$",
     "englishSource": "$earned$/$total$",
@@ -1539,6 +1563,14 @@
         "content": "$1"
       }
     }
+  },
+  "newBadge": {
+    "message": "新しいバッジ",
+    "englishSource": "New badge"
+  },
+  "viewMyBadges": {
+    "message": "マイバッジを見る",
+    "englishSource": "View my badges"
   },
   "badgeLockedLabel": {
     "message": "$badge$、未獲得",
@@ -1808,6 +1840,48 @@
   "hideFullError": {
     "message": "エラー全文を非表示にする",
     "englishSource": "Hide full error"
+  },
+  "copyErrorDetails": {
+    "message": "エラーの詳細をコピー",
+    "englishSource": "Copy error details"
+  },
+  "copyErrorDetailsFailed": {
+    "message": "コピーできませんでした",
+    "englishSource": "Could not copy"
+  },
+  "claimFailedNextAttempt": {
+    "message": "ウォレットは $time$ 以降に再試行します。今すぐ再試行することもできます。",
+    "englishSource": "The wallet tries again after $time$. You can also retry now.",
+    "placeholders": {
+      "time": {
+        "content": "$1"
+      }
+    }
+  },
+  "claimFailedNextAttemptSoon": {
+    "message": "ウォレットはまもなく再試行します。今すぐ再試行することもできます。",
+    "englishSource": "The wallet will try again soon. You can also retry now."
+  },
+  "depositClaimFailedTitle": {
+    "message": "ブリッジ完了、まだ残高に反映されていません",
+    "englishSource": "Bridged, not in your balance yet"
+  },
+  "depositClaimFailedDescription": {
+    "message": "ブリッジが完了し、$symbol$ はMiden上にあります。ウォレットが残高に追加できませんでした。資金は安全です。",
+    "englishSource": "The bridge completed and your $symbol$ is on Miden. The wallet could not add it to your balance. Your funds are safe.",
+    "placeholders": {
+      "symbol": {
+        "content": "$1"
+      }
+    }
+  },
+  "depositClaimFailedStatus": {
+    "message": "残高に未追加",
+    "englishSource": "Not added to balance"
+  },
+  "depositClaimRetryFailed": {
+    "message": "再試行を開始できませんでした。もう一度お試しください。",
+    "englishSource": "Could not start the retry. Try again."
   },
   "noteDeliveryPendingTitle": {
     "message": "配信未確認",
@@ -2080,6 +2154,65 @@
     "message": "Guardianは、まだ前回の取引を処理中です。今回の取引は自動的に続行されます。",
     "englishSource": "Your Guardian is still finishing your previous transaction. This one continues automatically."
   },
+  "aheadClaimingNote": {
+    "message": "noteの$amount$を請求する",
+    "englishSource": "Claiming a note of $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "aheadClaimingNotes": {
+    "message": "$count$のnotesを請求：$amount$",
+    "englishSource": "Claiming $count$ notes: $amount$",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      },
+      "amount": {
+        "content": "$2"
+      }
+    }
+  },
+  "aheadSending": {
+    "message": "$amount$の送金",
+    "englishSource": "Sending $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "aheadSwapping": {
+    "message": "$amount$のスワップ",
+    "englishSource": "Swapping $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "aheadOther": {
+    "message": "別の取引の完了",
+    "englishSource": "Finishing another transaction"
+  },
+  "aheadClaimStep": {
+    "message": "クレームの受信待ち",
+    "englishSource": "Waiting for an incoming claim"
+  },
+  "aheadStep": {
+    "message": "別の取引を待機中",
+    "englishSource": "Waiting for another transaction"
+  },
+  "aheadClaimDescription": {
+    "message": "お使いのウォレットは、受信した請求の処理を完了しようとしています。このトランザクションは、その処理終了後に自動的に開始されます。",
+    "englishSource": "Your wallet is finishing an incoming claim. This transaction starts automatically after it."
+  },
+  "aheadDescription": {
+    "message": "お使いのウォレットは別の取引を完了しようとしています。この取引は、その直後に自動的に開始されます。",
+    "englishSource": "Your wallet is finishing another transaction. This one starts automatically after it."
+  },
   "transactionStepDurationSec": {
     "message": "$seconds$ 秒",
     "englishSource": "$seconds$ sec",
@@ -2216,6 +2349,36 @@
   "youReceived": {
     "message": "あなたは受け取りました",
     "englishSource": "You received"
+  },
+  "youSent": {
+    "message": "送信しました",
+    "englishSource": "You sent"
+  },
+  "youBridged": {
+    "message": "ブリッジしました",
+    "englishSource": "You bridged"
+  },
+  "bridgedToNetwork": {
+    "message": "$network$ へ",
+    "englishSource": "to $network$",
+    "placeholders": {
+      "network": {
+        "content": "$1"
+      }
+    }
+  },
+  "bridgeTrackedInActivity": {
+    "message": "資金は Miden を離れました。$network$ に到着するまでアクティビティで追跡されます。",
+    "englishSource": "Your funds have left Miden. Activity tracks them until they arrive on $network$.",
+    "placeholders": {
+      "network": {
+        "content": "$1"
+      }
+    }
+  },
+  "bridgeTrackedInActivityNoNetwork": {
+    "message": "資金は Miden を離れました。到着するまでアクティビティで追跡されます。",
+    "englishSource": "Your funds have left Miden. Activity tracks them until they arrive."
   },
   "privateKey": {
     "message": "秘密鍵",
@@ -2814,6 +2977,15 @@
     "message": "金額を入力",
     "englishSource": "Enter amount"
   },
+  "sendAmountAvailable": {
+    "message": "$amount$ 利用可能",
+    "englishSource": "$amount$ available",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
   "calculatingQuote": {
     "message": "計算中",
     "englishSource": "Calculating"
@@ -3078,8 +3250,8 @@
     "englishSource": "This pair can no longer be swapped. Go back and choose another token."
   },
   "swapBelowMinimum": {
-    "message": "スワップの対象として、少なくとも1ドル相当の資産を提供してください。",
-    "englishSource": "Offer at least $1 worth of assets to swap."
+    "message": "最低$1のスワップ",
+    "englishSource": "Swap at least $1"
   },
   "swapMinimumPriceUnavailable": {
     "message": "米ドル価格は現在利用できません。しばらくしてから再度お試しください。",
@@ -3172,6 +3344,19 @@
   "recent": {
     "message": "最新情報",
     "englishSource": "Recent"
+  },
+  "recentRecipientSendCountOne": {
+    "message": "過去の送金 1 回",
+    "englishSource": "1 previous send"
+  },
+  "recentRecipientSendCountPlural": {
+    "message": "過去の送金 $sends$ 回",
+    "englishSource": "$sends$ previous sends",
+    "placeholders": {
+      "sends": {
+        "content": "$1"
+      }
+    }
   },
   "contactWithTheSameAddressAlreadyExists": {
     "message": "同じ住所の連絡先はすでに存在します",
@@ -3450,8 +3635,8 @@
     "englishSource": "to"
   },
   "breadWalletDescription": {
-    "message": "「Bread Wallet」は、デジタルマネーをプライバシーを守りながら簡単かつ安全に管理できる方法です。",
-    "englishSource": "Bread Wallet is a simple and secure way to manage your digital money privately."
+    "message": "Miden の「Bread Wallet」は、デジタルマネーをプライバシーを守りながら簡単かつ安全に管理できる方法です。",
+    "englishSource": "Bread Wallet by Miden is a simple and secure way to manage your digital money privately."
   },
   "recoverYourAccount": {
     "message": "アカウントを復旧する",
@@ -5135,6 +5320,10 @@
     "message": "Network Fee",
     "englishSource": "Network Fee"
   },
+  "sendFee": {
+    "message": "手数料",
+    "englishSource": "Fee"
+  },
   "networkFeeMax": {
     "message": "最大ネットワーク手数料",
     "englishSource": "Max network fee"
@@ -5172,8 +5361,8 @@
     "englishSource": "The wallet could not read the network fee, so it did not sign this transaction. Nothing was sent. Try again in a moment."
   },
   "amountMustBeLessThanBalance": {
-    "message": "金額は残高より少なければなりません",
-    "englishSource": "Amount must be less than balance"
+    "message": "残高を超えています",
+    "englishSource": "More than your balance"
   },
   "autoConsumeSettings": {
     "message": "USDCX の送金を自動で受け取る",
@@ -5379,6 +5568,18 @@
   "swipeToSwap": {
     "message": "スワイプしてスワップ",
     "englishSource": "Swipe to swap"
+  },
+  "swipeToSend": {
+    "message": "スワイプして送信",
+    "englishSource": "Swipe to send"
+  },
+  "swipeToSendPublicly": {
+    "message": "スワイプして公開で送信",
+    "englishSource": "Swipe to send publicly"
+  },
+  "showFullAddress": {
+    "message": "アドレス全体を表示",
+    "englishSource": "Show full address"
   },
   "swapOrderCreatedHeadline": {
     "message": "スワップ注文を作成しました",
@@ -6146,12 +6347,12 @@
     "englishSource": "Tomorrow"
   },
   "inAWeek": {
-    "message": "1週間後",
-    "englishSource": "In a week"
+    "message": "7日後",
+    "englishSource": "In 7 days"
   },
   "in2Weeks": {
-    "message": "2週間後",
-    "englishSource": "In 2 weeks"
+    "message": "14日後",
+    "englishSource": "In 14 days"
   },
   "never": {
     "message": "決して",
@@ -6933,6 +7134,30 @@
   "swapRetryPayback": {
     "message": "支払いの再試行",
     "englishSource": "Retry payout"
+  },
+  "swapPaybackUnverifiedRetrying": {
+    "message": "この注文は約定しましたが、ウォレットはまだ支払いを受け取っていません。ネットワーク上で支払いを確認できません。ウォレットは自動的に再試行します。",
+    "englishSource": "This order is filled, but the wallet has not received the payout yet. It cannot verify the payout on the network. The wallet tries again automatically."
+  },
+  "swapPaybackUnverifiedStopped": {
+    "message": "この注文は約定しましたが、ウォレットは支払いを受け取ることができませんでした。ネットワーク上で支払いを確認できず、自動再試行が停止しました。再試行して、もう一度試してください。",
+    "englishSource": "This order is filled, but the wallet could not receive the payout. It could not verify the payout on the network, and the automatic retries stopped. Retry to try again."
+  },
+  "swapPaybackRestoreSearching": {
+    "message": "この非公開注文は、バックアップから復元されました。ウォレットはネットワーク上でその支払い記録を検索し、自動的に再試行します。見つかった支払いは、承認すべき送金として表示されます。",
+    "englishSource": "This private order was restored from your backup. The wallet looks for its payouts on the network and tries again automatically. A payout it finds shows as a transfer to accept."
+  },
+  "swapPaybackSearchSearching": {
+    "message": "この注文は約定しましたが、ウォレットはまだ支払いを受け取っていません。ウォレットはネットワークから支払いを受け取り、自動的に再試行します。",
+    "englishSource": "This order is filled, but the wallet has not received the payout yet. The wallet gets the payout from the network and tries again automatically."
+  },
+  "swapPaybackSearchStopped": {
+    "message": "この注文は約定しましたが、ウォレットがネットワークから支払いを受け取ることができず、自動再試行が停止しました。再試行して、もう一度試してください。",
+    "englishSource": "This order is filled, but the wallet could not get the payout from the network, and the automatic retries stopped. Retry to try again."
+  },
+  "swapPaybackRestoreStopped": {
+    "message": "この非公開注文は、バックアップから復元されました。ウォレットはネットワーク上でその支払いのすべてを検出できず、自動検索が停止しました。再度検索を試みてください。",
+    "englishSource": "This private order was restored from your backup. The wallet did not find all of its payouts on the network, and the automatic searches stopped. Retry to search again."
   },
   "swapReturnedAt": {
     "message": "返却済み · $time$",
@@ -9002,9 +9227,13 @@
     "message": "トークン、金額、受取人アドレスが Miden 上で公開されます。",
     "englishSource": "The token, amount, and recipient address will be visible on Miden."
   },
+  "privateTransferHelp": {
+    "message": "トークン、金額、受取人は非公開のままです。",
+    "englishSource": "Token, amount and recipient stay hidden."
+  },
   "publicTransferHelp": {
-    "message": "この転送のトークン、金額、受取人アドレスは Miden 上で誰でも閲覧できます。",
-    "englishSource": "Anyone can see this transfer's token, amount, and recipient address on Miden."
+    "message": "トークン、金額、受取人は誰でも閲覧できます。",
+    "englishSource": "Anyone can see the token, amount and recipient."
   },
   "senderAddressPublicNote": {
     "message": "送信者アドレスはどちらのモードでも公開されます。",
@@ -9037,6 +9266,14 @@
   "bridgeInTitle": {
     "message": "ブリッジイン",
     "englishSource": "Bridge in"
+  },
+  "bridgeInBannerTitle": {
+    "message": "暗号資産を Miden に持ち込む",
+    "englishSource": "Bring your crypto to Miden"
+  },
+  "bridgeInBannerBody": {
+    "message": "Ethereum、Bitcoin などから。",
+    "englishSource": "From Ethereum, Bitcoin and more."
   },
   "bridgeDepositTokensUnavailable": {
     "message": "ブリッジのトークンリストを読み込めなかったため、一部のトークンが表示されていない可能性があります。後ほど再度お試しください。",
@@ -10058,6 +10295,15 @@
   "nearIntentsNoLiquidity": {
     "message": "この金額には十分な流動性がありません。別の金額をお試しください。",
     "englishSource": "Not enough liquidity for this amount. Try a different amount."
+  },
+  "balanceAvailable": {
+    "message": "$amount$ 利用可能",
+    "englishSource": "$amount$ available",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
   },
   "availableAmount": {
     "message": "利用可能：$amount$ $symbol$",
@@ -13570,6 +13816,22 @@
     "message": "プライバシー保護された証拠金・注文約定の通知",
     "englishSource": "Privacy-preserving margin and order execution alerts"
   },
+  "perpsUrgentNotificationChannelName": {
+    "message": "緊急ポジションアラート",
+    "englishSource": "Urgent Position Alerts"
+  },
+  "perpsUrgentNotificationChannelDescription": {
+    "message": "緊急の証拠金状況および清算間近のアラート",
+    "englishSource": "Urgent margin health and liquidation proximity alerts"
+  },
+  "priceNotificationChannelName": {
+    "message": "価格アラート",
+    "englishSource": "Price Alerts"
+  },
+  "priceNotificationChannelDescription": {
+    "message": "トークン価格の閾値および変動アラート",
+    "englishSource": "Token price threshold and movement alerts"
+  },
   "perpsUnavailableNoEvmKey": {
     "message": "このアカウントには EVM キーがないため、Perps を利用できません。",
     "englishSource": "Perps are unavailable for this account because it has no EVM key."
@@ -15105,6 +15367,21 @@
       },
       "total": {
         "content": "$2"
+      }
+    }
+  },
+  "redPacketsProgressWithReclaimed": {
+    "message": "$claimed$の$total$が請求済み、$reclaimed$が回収済み",
+    "englishSource": "$claimed$ of $total$ claimed, $reclaimed$ reclaimed",
+    "placeholders": {
+      "claimed": {
+        "content": "$1"
+      },
+      "total": {
+        "content": "$2"
+      },
+      "reclaimed": {
+        "content": "$3"
       }
     }
   },
@@ -17706,5 +17983,762 @@
   "marketDepositEstimatedCreditLabel": {
     "message": "Hyperliquid反映額",
     "englishSource": "Credited to Hyperliquid"
+  },
+  "dappGuardianAuthRequest": {
+    "message": "このアプリは、Guardianのリクエストを認証するために、あなたのアカウントを要求しています",
+    "englishSource": "This app wants your account to authenticate a Guardian request"
+  },
+  "dappMultisigProposalApprovalRequest": {
+    "message": "このアプリは、あなたのアカウントにマルチシグ提案への共同署名を求めます",
+    "englishSource": "This app wants your account to cosign a multisig proposal"
+  },
+  "confirmGuardianAuth": {
+    "message": "Guardianリクエストの確認",
+    "englishSource": "Confirm Guardian request"
+  },
+  "confirmMultisigProposal": {
+    "message": "マルチシグ提案を承認する",
+    "englishSource": "Approve multisig proposal"
+  },
+  "guardianAuthSessionGrantTitle": {
+    "message": "Guardianセッションの委任",
+    "englishSource": "Delegate Guardian session"
+  },
+  "guardianAuthRevokeAllTitle": {
+    "message": "すべてのGuardianセッションを取り消す",
+    "englishSource": "Revoke all Guardian sessions"
+  },
+  "guardianAuthLookupTitle": {
+    "message": "Guardianアカウントを検索",
+    "englishSource": "Look up Guardian account"
+  },
+  "guardianAuthAccountRequestTitle": {
+    "message": "Guardianリクエストの承認",
+    "englishSource": "Authorize Guardian request"
+  },
+  "guardianAuthSessionGrantDescription": {
+    "message": "これにより、$guardian$上に一時的なセッションキーが生成され、有効期限が切れるまで、この署名者が共同署名しているすべてのアカウントに対して機能します。",
+    "englishSource": "This creates a temporary session key on $guardian$ that can act for every account cosigned by this signer until it expires.",
+    "placeholders": {
+      "guardian": {
+        "content": "$1"
+      }
+    }
+  },
+  "guardianAuthSessionGrantDescriptionNoEndpoint": {
+    "message": "これにより、有効期限が切れるまで、この署名者が共同署名しているすべてのアカウントに対して機能する一時的なセッションキーが生成されます。",
+    "englishSource": "This creates a temporary session key that can act for every account cosigned by this signer until it expires."
+  },
+  "guardianAuthRevokeAllDescription": {
+    "message": "これにより、$guardian$上の署名鍵に関連付けられているすべてのアクティブなGuardianセッションが解除されます。",
+    "englishSource": "This revokes every active Guardian session associated with your signing key on $guardian$.",
+    "placeholders": {
+      "guardian": {
+        "content": "$1"
+      }
+    }
+  },
+  "guardianAuthRevokeAllDescriptionNoEndpoint": {
+    "message": "これにより、署名キーに関連付けられているすべてのアクティブなGuardianセッションが解除されます。",
+    "englishSource": "This revokes every active Guardian session associated with your signing key."
+  },
+  "guardianAuthLookupDescription": {
+    "message": "これは、$guardian$ におけるあなたのキーコミットメントに対する検索クエリを認証するものです。",
+    "englishSource": "This authenticates a lookup query for your key commitment on $guardian$.",
+    "placeholders": {
+      "guardian": {
+        "content": "$1"
+      }
+    }
+  },
+  "guardianAuthLookupDescriptionNoEndpoint": {
+    "message": "これにより、キーコミットメントに関する検索クエリの認証が行われます。",
+    "englishSource": "This authenticates a lookup query for your key commitment."
+  },
+  "guardianAuthAccountRequestDescription": {
+    "message": "これは、$guardian$上のマルチシグアカウント$account$に対するリクエストを認証するものです。",
+    "englishSource": "This authenticates a request for multisig account $account$ on $guardian$.",
+    "placeholders": {
+      "account": {
+        "content": "$1"
+      },
+      "guardian": {
+        "content": "$2"
+      }
+    }
+  },
+  "guardianAuthAccountRequestDescriptionNoEndpoint": {
+    "message": "これは、マルチシグアカウント $account$ に対するリクエストを認証するものです。",
+    "englishSource": "This authenticates a request for multisig account $account$.",
+    "placeholders": {
+      "account": {
+        "content": "$1"
+      }
+    }
+  },
+  "signerCommitmentLabel": {
+    "message": "署名者の確約",
+    "englishSource": "Signer commitment"
+  },
+  "sessionKeyLabel": {
+    "message": "セッションキー",
+    "englishSource": "Session key"
+  },
+  "validFromLabel": {
+    "message": "有効期間：",
+    "englishSource": "Valid from"
+  },
+  "expiresLabel": {
+    "message": "有効期限",
+    "englishSource": "Expires"
+  },
+  "scopeLabel": {
+    "message": "適用範囲",
+    "englishSource": "Scope"
+  },
+  "guardianKeyLabel": {
+    "message": "Guardianキー",
+    "englishSource": "Guardian key"
+  },
+  "actionLabel": {
+    "message": "アクション",
+    "englishSource": "Action"
+  },
+  "targetAccountLabel": {
+    "message": "対象口座",
+    "englishSource": "Target account"
+  },
+  "timestampLabel": {
+    "message": "タイムスタンプ",
+    "englishSource": "Timestamp"
+  },
+  "payloadLabel": {
+    "message": "ペイロード",
+    "englishSource": "Payload"
+  },
+  "digestLabel": {
+    "message": "ダイジェスト",
+    "englishSource": "Digest"
+  },
+  "formatLabel": {
+    "message": "フォーマット",
+    "englishSource": "Format"
+  },
+  "guardianAuthLegacyFormat": {
+    "message": "アカウントのタイムスタンプ",
+    "englishSource": "Account timestamp"
+  },
+  "guardianAuthRevokeAllAction": {
+    "message": "すべてのセッションを取り消す",
+    "englishSource": "Revoke all sessions"
+  },
+  "guardianAuthLookupAction": {
+    "message": "口座検索",
+    "englishSource": "Account lookup"
+  },
+  "guardianAuthDefaultAction": {
+    "message": "アカウントリクエスト",
+    "englishSource": "Account request"
+  },
+  "multisigProposalTitle": {
+    "message": "マルチシグの共同署名に関する提案",
+    "englishSource": "Cosign multisig proposal"
+  },
+  "multisigProposalDescription": {
+    "message": "あなたは、マルチシグアカウント $account$ に対する取引提案に共同署名しています。",
+    "englishSource": "You are cosigning a transaction proposal for multisig account $account$.",
+    "placeholders": {
+      "account": {
+        "content": "$1"
+      }
+    }
+  },
+  "multisigAccountLabel": {
+    "message": "マルチシグ口座",
+    "englishSource": "Multisig account"
+  },
+  "proposalCommitmentLabel": {
+    "message": "提案へのコミットメント",
+    "englishSource": "Proposal commitment"
+  },
+  "peerSwapPaybackHoldNotice": {
+    "message": "$time$ 以降にこのプロフィールで受取可能",
+    "englishSource": "Claimable in this profile after $time$",
+    "placeholders": {
+      "time": {
+        "content": "$1"
+      }
+    }
+  },
+  "peerSwapPaybackHoldDescription": {
+    "message": "このスワップの払い出しは、注文を出したデバイスまたはプロフィールが先に受け取れるよう待機しています。",
+    "englishSource": "This swap payout is waiting so the device or profile that placed the order can claim it first."
+  },
+  "peerSwapPaybackHoldHint": {
+    "message": "このスワップの払い出しは、注文を出したデバイスまたはプロフィールが先に受け取れるよう待機しています。$time$ 以降にこのプロフィールで受取可能です。",
+    "englishSource": "This swap payout is waiting so the device or profile that placed the order can claim it first. Claimable in this profile after $time$.",
+    "placeholders": {
+      "time": {
+        "content": "$1"
+      }
+    }
+  },
+  "storageRecoveryTitle": {
+    "message": "ウォレットストレージを利用できません",
+    "englishSource": "Wallet storage unavailable"
+  },
+  "storageRecoveryDescription": {
+    "message": "Bread はこのデバイス上のウォレットデータを読み取れませんでした。復元が確認されるまで、残高とウォレット操作は一時停止されます。",
+    "englishSource": "Bread could not read your wallet data on this device. Balances and wallet actions are paused until recovery is verified."
+  },
+  "storageRecoveryRebuild": {
+    "message": "復旧データから再構築",
+    "englishSource": "Rebuild from recovery data"
+  },
+  "storageRecoveryWorking": {
+    "message": "保持されているウォレットデータを確認しています…",
+    "englishSource": "Checking retained wallet data…"
+  },
+  "storageRecoveryVerified": {
+    "message": "ウォレットストレージが復元されました",
+    "englishSource": "Wallet storage recovered"
+  },
+  "storageRecoveryFailed": {
+    "message": "ウォレットストレージを確認できませんでした。必要に応じて空き容量を確保してから再試行してください。ウォレット操作は一時停止されたままです。",
+    "englishSource": "Could not verify wallet storage. Free up disk space if needed, then try again. Wallet actions remain paused."
+  },
+  "storageRecoveryUnlockOptions": {
+    "message": "ロック解除オプションに戻る",
+    "englishSource": "Return to unlock options"
+  },
+  "storageRecoveryProgress": {
+    "message": "$expectedAccounts$ 件中 $verifiedAccounts$ 件のアカウントと $expectedNotes$ 件中 $verifiedNotes$ 件のノートを確認しました。",
+    "englishSource": "Verified $verifiedAccounts$ of $expectedAccounts$ accounts and $verifiedNotes$ of $expectedNotes$ notes.",
+    "placeholders": {
+      "verifiedaccounts": {
+        "content": "$1"
+      },
+      "expectedaccounts": {
+        "content": "$2"
+      },
+      "verifiednotes": {
+        "content": "$3"
+      },
+      "expectednotes": {
+        "content": "$4"
+      }
+    }
+  },
+  "burnerShieldSettings": {
+    "message": "Burner Shield 管理",
+    "englishSource": "Burner Shields"
+  },
+  "dismiss": {
+    "message": "閉じる",
+    "englishSource": "Dismiss"
+  },
+  "reject": {
+    "message": "拒否",
+    "englishSource": "Reject"
+  },
+  "shieldAllBurnersTitle": {
+    "message": "バーナー ID 一覧",
+    "englishSource": "Burner identities"
+  },
+  "shieldBurnAndRetire": {
+    "message": "回収して退役",
+    "englishSource": "Burn & Retire"
+  },
+  "shieldBurnSweepButton": {
+    "message": "全額回収",
+    "englishSource": "Burn & Sweep"
+  },
+  "shieldBurnSweepSubtitle": {
+    "message": "$site$ ($address$) の資産をプライベートな Miden へ回収します",
+    "englishSource": "Sweep $site$ ($address$) back to private Miden",
+    "placeholders": {
+      "site": {
+        "content": "$1"
+      },
+      "address": {
+        "content": "$2"
+      }
+    }
+  },
+  "shieldBurnSweepTitle": {
+    "message": "Miden へ回収・退役",
+    "englishSource": "Burn & Sweep to Miden"
+  },
+  "shieldBurnerActive": {
+    "message": "有効",
+    "englishSource": "Active"
+  },
+  "shieldBurnerAddressLabel": {
+    "message": "EVM アドレス",
+    "englishSource": "EVM Address"
+  },
+  "shieldBurnerEpochLabel": {
+    "message": "ID スロット",
+    "englishSource": "Identity slot"
+  },
+  "shieldBurnerRetired": {
+    "message": "退役済み",
+    "englishSource": "Retired"
+  },
+  "shieldChainSelectAria": {
+    "message": "EVM チェーンを選択",
+    "englishSource": "Select EVM chain"
+  },
+  "shieldClampAmountRequired": {
+    "message": "承認を確定させるには、正の正確な金額を入力してください。",
+    "englishSource": "Enter a positive exact amount to clamp approval."
+  },
+  "shieldClampDecimalsUnavailable": {
+    "message": "トークン桁数を取得できないため、この承認の上限変更は無効です。",
+    "englishSource": "Token decimals unavailable; clamp disabled for this approval."
+  },
+  "shieldClampInputPlaceholder": {
+    "message": "正確な上限",
+    "englishSource": "Exact limit"
+  },
+  "shieldClampToExact": {
+    "message": "正確な数量に制限",
+    "englishSource": "Clamp to exact"
+  },
+  "shieldClampedBadge": {
+    "message": "制限済み",
+    "englishSource": "Clamped"
+  },
+  "shieldConfirmExpired": {
+    "message": "この Burner Shield 確認は期限切れか、すでに処理済みです。",
+    "englishSource": "This Burner Shield confirmation expired or was already resolved."
+  },
+  "shieldConfirmKindMessage": {
+    "message": "メッセージ署名",
+    "englishSource": "Sign message"
+  },
+  "shieldConfirmKindTx": {
+    "message": "トランザクション",
+    "englishSource": "Transaction"
+  },
+  "shieldConfirmKindTypedData": {
+    "message": "型付きデータ署名",
+    "englishSource": "Sign typed data"
+  },
+  "shieldConnectAction": {
+    "message": "Burner Shield",
+    "englishSource": "Burner Shield"
+  },
+  "shieldConnectZeroFeeCta": {
+    "message": "$0 · Shield に接続",
+    "englishSource": "$0 · Connect Shield"
+  },
+  "shieldDirtyApprovalsDescription": {
+    "message": "このバーナーには過去のセッションによる $count$ 件の有効なトークン承認があります。新しいバーナーにローテーションするか、先に取り消してください。",
+    "englishSource": "This burner has $count$ active token approvals from past sessions. Rotate to a fresh burner or revoke existing approvals first.",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "shieldDirtyApprovalsTitle": {
+    "message": "有効な承認を検出しました",
+    "englishSource": "Active approvals detected"
+  },
+  "shieldDisconnectAction": {
+    "message": "Shield を終了",
+    "englishSource": "Exit Shield"
+  },
+  "shieldExploreZonePublic": {
+    "message": "公開 EVM",
+    "englishSource": "Public EVM"
+  },
+  "shieldFeeGuarantee": {
+    "message": "推定手数料 $fee$（上限 $cap$）",
+    "englishSource": "Est. fee $fee$ (max $cap$ cap)",
+    "placeholders": {
+      "fee": {
+        "content": "$1"
+      },
+      "cap": {
+        "content": "$2"
+      }
+    }
+  },
+  "shieldFeeZeroOnRevert": {
+    "message": "トランザクション失敗時の手数料はゼロ",
+    "englishSource": "Zero fee charged if transaction reverts"
+  },
+  "shieldFundAmountLabel": {
+    "message": "入金する金額",
+    "englishSource": "Amount to fund"
+  },
+  "shieldFundAmountPlaceholder": {
+    "message": "0.00",
+    "englishSource": "0.00"
+  },
+  "shieldFundAvailableUncapped": {
+    "message": "利用可能: $amount$ USDC",
+    "englishSource": "Available: $amount$ USDC",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "shieldFundButton": {
+    "message": "入金",
+    "englishSource": "Fund"
+  },
+  "shieldFundFailed": {
+    "message": "入金に失敗しました",
+    "englishSource": "Funding failed"
+  },
+  "shieldFundFeeUnavailable": {
+    "message": "ライブのネットワーク手数料の見積もりを読み込めませんでした。",
+    "englishSource": "Could not load live network fee estimate."
+  },
+  "shieldFundFirstButton": {
+    "message": "先に入金",
+    "englishSource": "Fund First"
+  },
+  "shieldFundGaslessNote": {
+    "message": "ガスレスリレー有効: ネイティブ ETH 不要でバーナーの USDC から EVM 手数料を支払います。",
+    "englishSource": "Gasless relay enabled: EVM transaction fees are paid from burner USDC without needing native ETH gas."
+  },
+  "shieldFundInsufficientBalance": {
+    "message": "この金額を送金するための利用可能な Miden 残高が不足しています。",
+    "englishSource": "Insufficient available Miden balance for this funding amount."
+  },
+  "shieldFundNoMidenUsdc": {
+    "message": "このアカウントで利用可能な Miden USDCx 残高が見つかりません。",
+    "englishSource": "No available Miden USDCx balance found for this account."
+  },
+  "shieldFundRouteUnavailable": {
+    "message": "この送信先チェーンで利用可能な入金ルートがありません。",
+    "englishSource": "No active funding route available for this destination chain."
+  },
+  "shieldFundSubmit": {
+    "message": "バーナーに入金",
+    "englishSource": "Fund Burner"
+  },
+  "shieldFundSubmitted": {
+    "message": "Miden Transit へ入金を送信しました",
+    "englishSource": "Funding submitted to Miden Transit"
+  },
+  "shieldFundSubmitting": {
+    "message": "ブリッジ中...",
+    "englishSource": "Bridging..."
+  },
+  "shieldFundSubtitle": {
+    "message": "プライベートな Miden の資金を $chain$ ($address$) へ送金",
+    "englishSource": "Send private Miden funds to $chain$ ($address$)",
+    "placeholders": {
+      "chain": {
+        "content": "$1"
+      },
+      "address": {
+        "content": "$2"
+      }
+    }
+  },
+  "shieldFundTitle": {
+    "message": "Burner Shield に入金",
+    "englishSource": "Fund Burner Shield"
+  },
+  "shieldIdleAlertText": {
+    "message": "$site$ に $amount$ USDC が 24 時間以上未使用のままです",
+    "englishSource": "$amount$ USDC idle on $site$ (24h+)",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      },
+      "site": {
+        "content": "$2"
+      }
+    }
+  },
+  "shieldInventoryChain": {
+    "message": "チェーン",
+    "englishSource": "Chain"
+  },
+  "shieldLimitedSimulationWarning": {
+    "message": "簡易シミュレーション: このコールの完全な状態差分は利用できません。",
+    "englishSource": "Limited simulation: full state diff unavailable for this call."
+  },
+  "shieldMessagePreviewLabel": {
+    "message": "署名するメッセージ",
+    "englishSource": "Message to sign"
+  },
+  "shieldModeGroupLabel": {
+    "message": "バーナー ID モード",
+    "englishSource": "Burner identity mode"
+  },
+  "shieldModeOneShot": {
+    "message": "ワンショット",
+    "englishSource": "One-Shot"
+  },
+  "shieldModeSticky": {
+    "message": "固定",
+    "englishSource": "Sticky"
+  },
+  "shieldNftAllApprovalDesc": {
+    "message": "$spender$ にコレクション $token$ の全 NFT を移動する権限を付与します。",
+    "englishSource": "Grants $spender$ permission to transfer all NFTs in collection $token$.",
+    "placeholders": {
+      "spender": {
+        "content": "$1"
+      },
+      "token": {
+        "content": "$2"
+      }
+    }
+  },
+  "shieldNftAllApprovalTitle": {
+    "message": "警告: コレクション全体の NFT 承認",
+    "englishSource": "Collection-wide NFT approval warning"
+  },
+  "shieldNoBurnersDescription": {
+    "message": "使い捨ての Burner Shield で各 EVM dApp とサイト単位で安全に分離接続できます。",
+    "englishSource": "Connect to any EVM dApp with a disposable Burner Shield to isolate activity per site."
+  },
+  "shieldNoBurnersTitle": {
+    "message": "Burner Shield はまだありません",
+    "englishSource": "No Burner Shields yet"
+  },
+  "shieldPermit2ApprovalDesc": {
+    "message": "Permit2 により $spender$ はオフチェーンの許可・署名を通じて $token$ を使用できるようになります。",
+    "englishSource": "Permit2 authorizes $spender$ to spend $token$ via off-chain allowance or signature.",
+    "placeholders": {
+      "spender": {
+        "content": "$1"
+      },
+      "token": {
+        "content": "$2"
+      }
+    }
+  },
+  "shieldPermit2ApprovalTitle": {
+    "message": "警告: Permit2 承認",
+    "englishSource": "Permit2 approval warning"
+  },
+  "shieldPrivateTabHint": {
+    "message": "シールド中 · $0 即時 EVM バーナー",
+    "englishSource": "Shielded · $0 instant EVM burner"
+  },
+  "shieldRecoveryBatchHint": {
+    "message": "$chain$ 上で $sites$ × $epochs$ スロットをスキャン",
+    "englishSource": "Scan $sites$ x $epochs$ slots on $chain$",
+    "placeholders": {
+      "sites": {
+        "content": "$1"
+      },
+      "epochs": {
+        "content": "$2"
+      },
+      "chain": {
+        "content": "$3"
+      }
+    }
+  },
+  "shieldRecoveryDescription": {
+    "message": "リカバリーフレーズから決定論的に導出されるサイト別 EVM バーナースロットをスキャンします。",
+    "englishSource": "Deterministically scan derived per-site EVM burner slots from your recovery phrase."
+  },
+  "shieldRecoveryScanButton": {
+    "message": "スキャン開始",
+    "englishSource": "Scan Recovery"
+  },
+  "shieldRecoveryScanFailed": {
+    "message": "導出スロットをスキャンできませんでした。RPC 接続を確認して再試行してください。",
+    "englishSource": "Could not scan derived slots. Check RPC connection and retry."
+  },
+  "shieldRecoveryScanMore": {
+    "message": "次の $count$ 件をスキャン",
+    "englishSource": "Scan Next $count$",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "shieldRecoveryScannedSummary": {
+    "message": "$scanned$ スロットをスキャンし、$found$ 件の残高あり/有効なスロットを検出",
+    "englishSource": "Scanned $scanned$ slots, found $found$ funded/active",
+    "placeholders": {
+      "scanned": {
+        "content": "$1"
+      },
+      "found": {
+        "content": "$2"
+      }
+    }
+  },
+  "shieldRecoveryScanning": {
+    "message": "スキャン中...",
+    "englishSource": "Scanning..."
+  },
+  "shieldRecoveryTitle": {
+    "message": "Burner Shield を復元",
+    "englishSource": "Recover Burner Shields"
+  },
+  "shieldRetiredButton": {
+    "message": "Burner Shield",
+    "englishSource": "Burner Shields"
+  },
+  "shieldRetryScan": {
+    "message": "再スキャン",
+    "englishSource": "Retry scan"
+  },
+  "shieldRevokeAndFund": {
+    "message": "取り消して入金",
+    "englishSource": "Revoke & Fund"
+  },
+  "shieldRotateButton": {
+    "message": "ローテーション",
+    "englishSource": "Rotate"
+  },
+  "shieldRotateToCleanBurner": {
+    "message": "クリーンなバーナーへ切替",
+    "englishSource": "Rotate to clean burner"
+  },
+  "shieldScanningInventory": {
+    "message": "バーナー残高をスキャン中...",
+    "englishSource": "Scanning burner balances..."
+  },
+  "shieldSidePanelBarAria": {
+    "message": "アクティブタブの Burner Shield コントロール",
+    "englishSource": "Burner Shield active tab control"
+  },
+  "shieldSimulationFailed": {
+    "message": "失敗の可能性あり",
+    "englishSource": "May revert"
+  },
+  "shieldSimulationNoBalanceChange": {
+    "message": "トークン残高の変更は検出されませんでした",
+    "englishSource": "No token balance changes detected"
+  },
+  "shieldSimulationSuccess": {
+    "message": "シミュレーション成功",
+    "englishSource": "Simulation OK"
+  },
+  "shieldSimulationTitle": {
+    "message": "トランザクションシミュレーション",
+    "englishSource": "Transaction simulation"
+  },
+  "shieldSimulationUnavailable": {
+    "message": "シミュレーショントレースを利用できません",
+    "englishSource": "Simulation trace unavailable"
+  },
+  "shieldSimulationUnavailableShort": {
+    "message": "利用不可",
+    "englishSource": "Unavailable"
+  },
+  "shieldSiteEpochLabel": {
+    "message": "サイト $site$ · エポック $epoch$",
+    "englishSource": "Site $site$ · Epoch $epoch$",
+    "placeholders": {
+      "site": {
+        "content": "$1"
+      },
+      "epoch": {
+        "content": "$2"
+      }
+    }
+  },
+  "shieldSweepAction": {
+    "message": "回収",
+    "englishSource": "Sweep"
+  },
+  "shieldSweepAndRotate": {
+    "message": "回収してローテーション",
+    "englishSource": "Sweep & Rotate"
+  },
+  "shieldSweepIlliquidBlocked": {
+    "message": "退役前に NFT / LP 資産を移動するか、アーカイブ確認を有効にしてください。",
+    "englishSource": "Transfer NFT/LP assets or confirm the archive override before retiring."
+  },
+  "shieldSweepIlliquidConfirmCheck": {
+    "message": "このバーナーを退役済みシールドに移動する（後から復元可能）",
+    "englishSource": "Move this burner to Retired Shields anyway (I can recover these later)"
+  },
+  "shieldSweepIlliquidDesc": {
+    "message": "USDC へ自動スワップできない $nfts$ 件の NFT と $lps$ 件の LP ポジションを検出しました。",
+    "englishSource": "Detected $nfts$ NFT(s) and $lps$ LP position(s) that cannot auto-swap to USDC.",
+    "placeholders": {
+      "nfts": {
+        "content": "$1"
+      },
+      "lps": {
+        "content": "$2"
+      }
+    }
+  },
+  "shieldSweepIlliquidTitle": {
+    "message": "NFT / LP セーフティゲート",
+    "englishSource": "NFT / LP safety gate"
+  },
+  "shieldSweepScanFailed": {
+    "message": "バーナー残高をスキャンできませんでした。接続を確認して再試行してください。",
+    "englishSource": "Could not scan burner balances. Check connection and retry."
+  },
+  "shieldSweepToMiden": {
+    "message": "Miden へ回収",
+    "englishSource": "Sweep to Miden"
+  },
+  "shieldSweepUnswappedDesc": {
+    "message": "未スワップの ERC-20 トークン残高が $tokens$ 件検出されました。手動で送金するか確認チェックを入れて USDC を回収してください。",
+    "englishSource": "Detected $tokens$ unswapped ERC-20 token balance(s). Transfer manually or confirm archive override to sweep USDC.",
+    "placeholders": {
+      "tokens": {
+        "content": "$1"
+      }
+    }
+  },
+  "shieldTypedDataPreviewLabel": {
+    "message": "型付きデータペイロード",
+    "englishSource": "Typed data payload"
+  },
+  "shieldUnlimitedApprovalDesc": {
+    "message": "トークン $token$ が $spender$ に無制限の使用権限を付与しています。正確な数量に制限してください。",
+    "englishSource": "Token $token$ grants unlimited spend to $spender$. Clamp to an exact amount.",
+    "placeholders": {
+      "token": {
+        "content": "$1"
+      },
+      "spender": {
+        "content": "$2"
+      }
+    }
+  },
+  "shieldUnlimitedApprovalTitle": {
+    "message": "警告: 無制限のトークン承認",
+    "englishSource": "Unlimited approval warning"
+  },
+  "shieldZonePrivateShort": {
+    "message": "プライベート",
+    "englishSource": "Private"
+  },
+  "shieldZonePublicLabel": {
+    "message": "公開バーナー",
+    "englishSource": "Public Burner"
+  },
+  "shieldZonePublicShort": {
+    "message": "公開",
+    "englishSource": "Public"
+  },
+  "shieldSweepNativeDesc": {
+    "message": "$symbol$の残高がゼロ以外であることが検出されました。スイープを行う前にスワップするか、アーカイブのオーバーライドを確認して残高を残してください。",
+    "englishSource": "Detected a non-zero $symbol$ balance. Swap it before sweeping or confirm the archive override to leave it behind.",
+    "placeholders": {
+      "symbol": {
+        "content": "$1"
+      }
+    }
+  },
+  "shieldSweepPendingSettlement": {
+    "message": "決済済みおよび決済待ちの注文を一括処理します。バーナーは決済が完了するまでアクティブな状態を維持します。",
+    "englishSource": "Sweep submitted and pending settlement. The burner will stay active until settlement completes."
   }
 }

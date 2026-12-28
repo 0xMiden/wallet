@@ -119,10 +119,10 @@ it('renders declared (unverified) amounts with muted styling, not the confident 
   expect(outgoingAmount).toHaveAttribute('data-verified', 'false');
   expect(incomingAmount).toHaveAttribute('data-verified', 'false');
   // Muted class present, confident verified classes absent.
-  expect(outgoingAmount.className).toContain('text-text-muted');
+  expect(outgoingAmount.className).toContain('text-muted');
   expect(outgoingAmount.className).not.toContain('text-black-500');
   expect(outgoingAmount.className).not.toContain('font-semibold');
-  expect(incomingAmount.className).toContain('text-text-muted');
+  expect(incomingAmount.className).toContain('text-muted');
   expect(incomingAmount.className).not.toContain('text-green-500');
   expect(incomingAmount.className).not.toContain('font-semibold');
 

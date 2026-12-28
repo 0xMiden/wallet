@@ -30,6 +30,7 @@ import {
   ITransactionStatus
 } from 'lib/miden/db/types';
 import { useAllBalances, useAllTokensBaseMetadata, useMidenContext } from 'lib/miden/front';
+import { usePeerSwapPaybackNowSec } from 'lib/miden/front/auto-managed-notes';
 import { useClaimableNotes } from 'lib/miden/front/claimable-notes';
 import { zustandProvider } from 'lib/miden/front/guardian-sync';
 import { useOnChainSignerCount } from 'lib/miden/front/useOnChainSignerCount';
@@ -188,6 +189,9 @@ const ensureRotationTx = async (
           r.processingStartedAt = undefined;
           r.attemptId = undefined;
           r.requeueStreak = undefined;
+          r.stage = undefined;
+          r.stageTimestamps = undefined;
+          delete r.failureDiagnostics;
         });
       });
     }
@@ -331,9 +335,11 @@ const HotKeyRotationOverlay: FC<OverlayProps> = ({ accountPublicKey, rotationReq
   const allTokensBaseMetadata = useAllTokensBaseMetadata();
   const { data: balances, isLoading: balancesLoading } = useAllBalances(accountPublicKey, allTokensBaseMetadata);
   const { data: claimableNotes, isFallback } = useClaimableNotes(accountPublicKey);
+  const peerHoldNowSec = usePeerSwapPaybackNowSec(claimableNotes);
   const selection = useMemo(
-    () => selectRotationFundingNotes({ data: claimableNotes, isFallback }, feeFaucetId, claimFloorBaseFee),
-    [claimableNotes, isFallback, feeFaucetId, claimFloorBaseFee]
+    () =>
+      selectRotationFundingNotes({ data: claimableNotes, isFallback }, feeFaucetId, claimFloorBaseFee, peerHoldNowSec),
+    [claimableNotes, isFallback, feeFaucetId, claimFloorBaseFee, peerHoldNowSec]
   );
   // While the rotation waits for funds, the pending-note scan is what finds transfers sent before the recovery.
   // The gate mounts only for the current account.

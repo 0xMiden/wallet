@@ -297,6 +297,8 @@ describe('confirmationPromptKey / confirmationPromptValues / isDetailsConfirmati
     ['connect', 'dappConnectionRequest'],
     ['sign', 'dappSignRequest'],
     ['loginSign', 'dappLoginSignRequest'],
+    ['guardianAuth', 'dappGuardianAuthRequest'],
+    ['multisigProposalApproval', 'dappMultisigProposalApprovalRequest'],
     ['importPrivateNote', 'dappImportNoteRequest'],
     ['privateData', 'dappPrivateDataRequest'],
     ['transaction', 'dappTransactionRequest'],
@@ -310,7 +312,15 @@ describe('confirmationPromptKey / confirmationPromptValues / isDetailsConfirmati
     const { isDetailsConfirmation } = await import('./confirmation-store');
     expect(isDetailsConfirmation('connect')).toBe(false);
     expect(isDetailsConfirmation('loginSign')).toBe(false);
-    for (const type of ['sign', 'transaction', 'consume', 'importPrivateNote', 'privateData'] as const) {
+    for (const type of [
+      'sign',
+      'guardianAuth',
+      'multisigProposalApproval',
+      'transaction',
+      'consume',
+      'importPrivateNote',
+      'privateData'
+    ] as const) {
       expect(isDetailsConfirmation(type)).toBe(true);
     }
   });

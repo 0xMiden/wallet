@@ -31,8 +31,9 @@ function fixture({
     <div data-page-layer="/me"><button data-testid="Settings/GeneralButton"></button></div>
     <div data-page-layer="/settings/general-settings">
       <div data-testid="general-settings">
-        <button data-testid="theme-light"></button><button data-testid="theme-dark"></button>
-        <button data-testid="theme-system"></button><button data-testid="page-back"></button>
+        <button data-testid="General Settings/ThemeSelector-toggle"></button>
+        <div data-testid="theme-options"></div>
+        <button data-testid="page-back"></button>
       </div>
     </div>
   `;
@@ -72,9 +73,18 @@ function fixture({
     const control = document.querySelector(selector)?.getAttribute('data-testid');
     if (!control) throw new Error(`Missing control ${selector}`);
     if (control === 'Settings/GeneralButton') activate('/settings/general-settings');
+    if (control === 'General Settings/ThemeSelector-toggle') {
+      const container = document.querySelector('[data-testid="theme-options"]');
+      if (container) {
+        container.innerHTML =
+          '<button data-testid="theme-light"></button><button data-testid="theme-dark"></button><button data-testid="theme-system"></button>';
+      }
+    }
     if (control.startsWith('theme-')) {
       if (control === 'theme-system' && failRestore) throw restore;
       theme = control.slice('theme-'.length);
+      const container = document.querySelector('[data-testid="theme-options"]');
+      if (container) container.innerHTML = '';
     }
     if (control === 'page-back') {
       if (theme === 'light' && failBack) throw primary;
@@ -111,8 +121,7 @@ function fixture({
             current: label === 'Explore',
             hittable: true,
             width: 48,
-            height: 48,
-            opacity: scrollTop > 0 ? '0' : '1'
+            height: 48
           }))
         } as T;
       }

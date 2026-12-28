@@ -79,12 +79,14 @@ describe('profile delete', () => {
     const session = await readyProfile(harness);
     await putEntry(harness, session, 'accounts', hashedKey(1));
     await putEntry(harness, session, 'history', hashedKey(2));
+    await putEntry(harness, session, 'badges', hashedKey(3));
     const response = await send(harness, '/v1/profile', { method: 'DELETE', token: session.token });
     expect(response.status).toBe(204);
     await expect(response.text()).resolves.toBe('');
     expect(harness.db.profile(session.profileId)).toBeUndefined();
     expect(harness.db.entriesOf(session.profileId, 'accounts')).toEqual([]);
     expect(harness.db.entriesOf(session.profileId, 'history')).toEqual([]);
+    expect(harness.db.entriesOf(session.profileId, 'badges')).toEqual([]);
   });
 
   it('refuses a second delete with the same token', async () => {

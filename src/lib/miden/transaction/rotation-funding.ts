@@ -1,6 +1,7 @@
 import { readTransactionIndexChunks, statusTypeIndexSpecs, typeIndexSpecs } from 'lib/miden/db/index-query';
 import { isWorthClaiming, noteUnknownClaimFloor, totalClaimableAmount } from 'lib/miden/fees/spendable';
 import * as Repo from 'lib/miden/repo';
+import { isHeldBackPeerSwapPayback } from 'lib/miden/swap/classification';
 
 import { isVaultShortfallRow } from './constants';
 import { isLiveTransaction, ITransaction, ITransactionStatus } from '../db/types';
@@ -86,7 +87,14 @@ export interface ClaimableNotesSnapshot<T> {
 
 type FundingNoteShape = Pick<
   ConsumableNote,
-  'faucetId' | 'amount' | 'swapOrder' | 'isBeingClaimed' | 'fromCache' | 'standardPayment'
+  | 'faucetId'
+  | 'amount'
+  | 'swapOrder'
+  | 'isBeingClaimed'
+  | 'fromCache'
+  | 'standardPayment'
+  | 'peerSwapPayback'
+  | 'receivedAt'
 >;
 
 export interface RotationFundingSelection<T> {
@@ -111,11 +119,17 @@ export interface RotationFundingSelection<T> {
 export function selectRotationFundingNotes<T extends FundingNoteShape>(
   list: ClaimableNotesSnapshot<T>,
   feeFaucetId: string | null,
-  baseFee: number | null
+  baseFee: number | null,
+  nowSeconds: number = Math.floor(Date.now() / 1000)
 ): RotationFundingSelection<T> {
   if (list.isFallback || !list.data || feeFaucetId === null) return { native: [], batch: [], tooSmall: false };
   const native = list.data.filter(
-    note => note.faucetId === feeFaucetId && !note.swapOrder && !note.fromCache && note.standardPayment === true
+    note =>
+      note.faucetId === feeFaucetId &&
+      !note.swapOrder &&
+      !note.fromCache &&
+      note.standardPayment === true &&
+      !isHeldBackPeerSwapPayback(note, nowSeconds)
   );
   const unclaimed = native.filter(note => !note.isBeingClaimed);
   // An unknown fee is waiting, not too small: the floor cannot judge the notes yet. The gate mounts for the

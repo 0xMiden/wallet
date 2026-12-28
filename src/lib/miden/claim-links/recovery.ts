@@ -1,16 +1,29 @@
-import { type IConsumeClaimPacketExtraInputs, type ITransaction, ITransactionStatus } from 'lib/miden/db/types';
+import { type ITransaction, ITransactionStatus } from 'lib/miden/db/types';
 import * as Repo from 'lib/miden/repo';
+import {
+  claimPacketSlotsOf,
+  listPendingRedPacketReclaimPackIds,
+  reclaimSettlementOf
+} from 'lib/miden/transaction/claim-packet-settlement';
+import { readsAsNotConfirmed } from 'lib/miden/transaction/submission-feedback';
+import { isFailedClaim } from 'lib/miden/transaction/verdict-rules';
 
 import type { ClaimHistorySpentLookup } from './transport';
-import type { ClaimPacketNetwork, IClaimPacketRecord, IClaimPacketSlotRecord } from './types';
+import {
+  type ClaimPacketNetwork,
+  type IClaimPacketRecord,
+  type IClaimPacketSlotRecord,
+  isReclaimablePacketSlot
+} from './types';
 
 const HISTORY_RPC_BATCH_SIZE = 32;
 
 function resolveRestoredSlotStatus(
   sendStatus: ITransactionStatus,
-  slotStatus?: IClaimPacketSlotRecord['status']
+  slotStatus?: IClaimPacketSlotRecord['status'],
+  sendUnconfirmed = false
 ): IClaimPacketSlotRecord['status'] {
-  if (sendStatus === ITransactionStatus.Failed) {
+  if (sendStatus === ITransactionStatus.Failed && !sendUnconfirmed) {
     return !slotStatus || slotStatus === 'pending' || slotStatus === 'unclaimed' ? 'expired' : slotStatus;
   }
   if (sendStatus === ITransactionStatus.Completed) {
@@ -73,7 +86,7 @@ export async function restoreClaimPacketsFromHistoryTransactions(): Promise<void
         tag: s.tag,
         amount: s.amount,
         ...(s.feeDustAmount ? { feeDustAmount: s.feeDustAmount } : {}),
-        status: resolveRestoredSlotStatus(tx.status, s.status)
+        status: resolveRestoredSlotStatus(tx.status, s.status, readsAsNotConfirmed(tx))
       }))
     };
 
@@ -95,16 +108,64 @@ export async function reconcileStoredClaimPackets(): Promise<IClaimPacketRecord[
   for (const packet of packets) {
     let nextSlots: IClaimPacketSlotRecord[] = packet.slots;
 
+    nextSlots = await Promise.all(
+      nextSlots.map(async slot => {
+        if (slot.status !== 'pending' || slot.txId === undefined) return slot;
+        const claimRow = await Repo.transactions.get(slot.txId);
+        if (!claimRow) return slot;
+        if (isFailedClaim(claimRow)) {
+          return packet.role === 'sent' ? { ...slot, status: 'unclaimed' as const, txId: undefined } : slot;
+        }
+        if (claimRow.status === ITransactionStatus.Completed && claimRow.type === 'consume') {
+          const executedIds = claimRow.inputNoteIds?.length
+            ? claimRow.inputNoteIds
+            : claimRow.noteIds?.length
+              ? claimRow.noteIds
+              : (claimPacketSlotsOf(claimRow)?.map(s => s.noteId) ?? []);
+          const touchedNoteIds = new Set(executedIds.map(id => id.toLowerCase()));
+          if (!touchedNoteIds.has(slot.noteId.toLowerCase())) {
+            return packet.role === 'sent' ? { ...slot, status: 'unclaimed' as const, txId: undefined } : slot;
+          }
+          const linkedSlots = claimPacketSlotsOf(claimRow);
+          const isReclaimRow =
+            reclaimSettlementOf(claimRow) !== undefined ||
+            Boolean(linkedSlots?.length && linkedSlots.every(s => s.isReclaim === true));
+          if (
+            !isReclaimRow &&
+            !claimRow.restoredFromBackup &&
+            !claimRow.restoredOutcomeUnconfirmed &&
+            linkedSlots?.length
+          ) {
+            return {
+              ...slot,
+              status: 'claimed' as const,
+              txId: claimRow.transactionId ?? claimRow.id,
+              claimedAt: claimRow.completedAt === undefined ? Date.now() : claimRow.completedAt * 1000
+            };
+          }
+        }
+        return slot;
+      })
+    );
+
     if (packet.role === 'sent' && packet.txId) {
-      const txRow = await Repo.transactions.where({ id: packet.txId }).first();
-      if (txRow?.status === ITransactionStatus.Completed && packet.slots.some(s => s.status === 'pending')) {
-        nextSlots = nextSlots.map(s => (s.status === 'pending' ? { ...s, status: 'unclaimed' } : s));
-      } else if (
-        txRow?.status === ITransactionStatus.Failed &&
-        packet.slots.some(s => s.status === 'pending' || s.status === 'unclaimed')
+      const txRow =
+        (await Repo.transactions.where({ id: packet.txId }).first()) ??
+        (await Repo.transactions.where({ transactionId: packet.txId }).first());
+      if (
+        txRow?.status === ITransactionStatus.Completed &&
+        nextSlots.some(s => s.status === 'pending' && s.txId === undefined)
       ) {
         nextSlots = nextSlots.map(s =>
-          s.status === 'pending' || s.status === 'unclaimed' ? { ...s, status: 'expired' } : s
+          s.status === 'pending' && s.txId === undefined ? { ...s, status: 'unclaimed' } : s
+        );
+      } else if (
+        txRow?.status === ITransactionStatus.Failed &&
+        !readsAsNotConfirmed(txRow) &&
+        nextSlots.some(s => (s.status === 'pending' && s.txId === undefined) || s.status === 'unclaimed')
+      ) {
+        nextSlots = nextSlots.map(s =>
+          (s.status === 'pending' && s.txId === undefined) || s.status === 'unclaimed' ? { ...s, status: 'expired' } : s
         );
       }
     }
@@ -115,21 +176,17 @@ export async function reconcileStoredClaimPackets(): Promise<IClaimPacketRecord[
       nextSlots.some(slot => slot.status !== 'reclaimed' && (slot.status !== 'claimed' || slot.txId === undefined))
     ) {
       reclaimTxs ??= await Repo.transactions
-        .where({ type: 'consume' })
-        .filter(
-          row =>
-            row.status === ITransactionStatus.Completed && row.extraInputs?.claimPacketReclaimSettlement !== undefined
-        )
+        .where('[status+type]')
+        .equals([ITransactionStatus.Completed, 'consume'])
+        .filter(row => reclaimSettlementOf(row) !== undefined)
         .toArray();
       for (const tx of reclaimTxs) {
-        const settlement: IConsumeClaimPacketExtraInputs['claimPacketReclaimSettlement'] =
-          tx.extraInputs?.claimPacketReclaimSettlement;
-        if (settlement?.packId !== packet.packId) continue;
+        const settlement = reclaimSettlementOf(tx);
+        if (!settlement || settlement.packId !== packet.packId) continue;
+        const recordedTxId = tx.transactionId ?? tx.id;
+        const claimedAt = tx.completedAt === undefined ? Date.now() : tx.completedAt * 1000;
         for (const noteId of settlement.noteIds) {
-          reclaims.set(noteId.toLowerCase(), {
-            txId: tx.transactionId ?? tx.id,
-            claimedAt: tx.completedAt === undefined ? Date.now() : tx.completedAt * 1000
-          });
+          reclaims.set(noteId.toLowerCase(), { txId: recordedTxId, claimedAt });
         }
       }
     }
@@ -151,40 +208,99 @@ export async function reconcileStoredClaimPackets(): Promise<IClaimPacketRecord[
 
 async function persistClaimPacketSlots(
   packet: IClaimPacketRecord,
-  nextSlots: readonly IClaimPacketSlotRecord[]
+  nextSlots: readonly IClaimPacketSlotRecord[],
+  options?: { blockObservedSpendIfActiveReclaim?: boolean }
 ): Promise<IClaimPacketRecord | undefined> {
   const originals = new Map(packet.slots.map(slot => [slot.noteId, slot]));
-  const changes = new Map(
-    nextSlots
-      .filter(
-        slot =>
-          originals.get(slot.noteId) !== slot ||
-          // A confirmed local reclaim still wins if an RPC observation wrote an unattributed claim during this read.
-          (slot.status === 'reclaimed' && slot.txId !== undefined && slot.claimedAt !== undefined)
-      )
-      .map(slot => [slot.noteId, slot])
+  const slotDiffs = nextSlots.filter(slot => originals.get(slot.noteId) !== slot);
+  const reclaimReasserts = nextSlots.filter(
+    slot =>
+      originals.get(slot.noteId) === slot &&
+      slot.status === 'reclaimed' &&
+      slot.txId !== undefined &&
+      slot.claimedAt !== undefined
   );
-  if (changes.size === 0) return Repo.claimPackets.get(packet.packId);
+  if (slotDiffs.length === 0) {
+    if (reclaimReasserts.length === 0) return Repo.claimPackets.get(packet.packId);
+    const current = await Repo.claimPackets.get(packet.packId);
+    const reassertIds = new Set(reclaimReasserts.map(slot => slot.noteId));
+    if (
+      !current?.slots.some(slot => reassertIds.has(slot.noteId) && slot.status === 'claimed' && slot.txId === undefined)
+    ) {
+      return current;
+    }
+  }
+  const changes = new Map([...slotDiffs, ...reclaimReasserts].map(slot => [slot.noteId, slot]));
+  const tables = options?.blockObservedSpendIfActiveReclaim
+    ? [Repo.claimPackets, Repo.transactions]
+    : [Repo.claimPackets];
 
-  return Repo.db.transaction('rw', Repo.claimPackets, async () => {
+  return Repo.db.transaction('rw', tables, async () => {
+    const activeReclaimPackIds = options?.blockObservedSpendIfActiveReclaim
+      ? await listPendingRedPacketReclaimPackIds()
+      : undefined;
+    const hasActiveReclaim = activeReclaimPackIds?.has(packet.packId) ?? false;
     const latest = await Repo.claimPackets.get(packet.packId);
     if (!latest || latest.role !== packet.role || latest.network !== packet.network) return latest;
+    let clearClaimedSlotIndex = false;
     const slots = latest.slots.map(slot => {
       const original = originals.get(slot.noteId);
       const change = changes.get(slot.noteId);
       if (!original || !change) return slot;
+      if (hasActiveReclaim && change.status === 'claimed' && change.txId === undefined) return slot;
       const agrees =
         slot.status === original.status && slot.txId === original.txId && slot.claimedAt === original.claimedAt;
       const confirmedReclaim = change.status === 'reclaimed' && slot.status === 'claimed' && slot.txId === undefined;
       if (!agrees && !confirmedReclaim) return slot;
       if (slot.status === change.status && slot.txId === change.txId && slot.claimedAt === change.claimedAt)
         return slot;
+      if (
+        latest.role === 'sent' &&
+        latest.claimedSlotIndex === slot.index &&
+        slot.status === 'pending' &&
+        slot.txId !== undefined &&
+        (change.status === 'unclaimed' || change.status === 'expired') &&
+        change.txId === undefined
+      ) {
+        clearClaimedSlotIndex = true;
+      }
       return { ...slot, status: change.status, claimedAt: change.claimedAt, txId: change.txId };
     });
-    if (slots.every((slot, index) => slot === latest.slots[index])) return latest;
-    const updated = { ...latest, slots, updatedAt: Date.now() };
+    if (!clearClaimedSlotIndex && slots.every((slot, index) => slot === latest.slots[index])) return latest;
+    const updated: IClaimPacketRecord = {
+      ...latest,
+      ...(clearClaimedSlotIndex ? { claimedSlotIndex: undefined } : {}),
+      slots,
+      updatedAt: Date.now()
+    };
     await Repo.claimPackets.put(updated);
     return updated;
+  });
+}
+
+export async function markClaimPacketSlotsObservedSpent(
+  packId: string,
+  spentNoteIds: readonly string[],
+  options?: { skipActiveReclaimCheck?: boolean }
+): Promise<void> {
+  if (spentNoteIds.length === 0) return;
+  const spentSet = new Set(spentNoteIds.map(noteId => noteId.toLowerCase()));
+  const now = Date.now();
+  const tables = options?.skipActiveReclaimCheck ? [Repo.claimPackets] : [Repo.claimPackets, Repo.transactions];
+  await Repo.db.transaction('rw', tables, async () => {
+    if (!options?.skipActiveReclaimCheck && (await listPendingRedPacketReclaimPackIds()).has(packId)) return;
+    const latest = await Repo.claimPackets.get(packId);
+    if (!latest || latest.role !== 'sent') return;
+    let changed = false;
+    const slots = latest.slots.map(slot => {
+      if (!spentSet.has(slot.noteId.toLowerCase()) || !isReclaimablePacketSlot(slot)) {
+        return slot;
+      }
+      changed = true;
+      return { ...slot, status: 'claimed' as const, claimedAt: now, txId: undefined };
+    });
+    if (!changed) return;
+    await Repo.claimPackets.put({ ...latest, slots, updatedAt: now });
   });
 }
 
@@ -200,13 +316,22 @@ export async function syncClaimPacketStatuses(options?: {
 
   const lookupSpentNullifiers = options?.lookupSpentNullifiers;
   const currentBlock = options?.currentBlockHeight ?? 0;
+  const activeReclaimPackIds = await listPendingRedPacketReclaimPackIds();
   const spentSlots = new Set<IClaimPacketSlotRecord>();
   if (lookupSpentNullifiers) {
     const activeSlots = packets
-      .filter(packet => packet.network === network)
+      .filter(
+        packet => packet.network === network && !(packet.role === 'sent' && activeReclaimPackIds.has(packet.packId))
+      )
       .flatMap(packet =>
         packet.slots
-          .filter(slot => slot.status === 'unclaimed' || slot.status === 'expired')
+          .filter(
+            slot =>
+              Boolean(slot.nullifier) &&
+              (packet.role === 'sent'
+                ? isReclaimablePacketSlot(slot)
+                : slot.status === 'unclaimed' || slot.status === 'expired')
+          )
           .map(slot => ({ slot, createdAtBlock: packet.createdAtBlock }))
       );
     for (let i = 0; i < activeSlots.length; i += HISTORY_RPC_BATCH_SIZE) {
@@ -232,12 +357,13 @@ export async function syncClaimPacketStatuses(options?: {
         ? await persistClaimPacketSlots(
             packet,
             packet.slots.map(slot => {
-              if (spentSlots.has(slot)) return { ...slot, status: 'claimed', claimedAt: Date.now() };
+              if (spentSlots.has(slot)) return { ...slot, status: 'claimed', claimedAt: Date.now(), txId: undefined };
               if (slot.status === 'unclaimed' && packet.reclaimHeight > 0 && currentBlock >= packet.reclaimHeight) {
                 return { ...slot, status: 'expired' };
               }
               return slot;
-            })
+            }),
+            { blockObservedSpendIfActiveReclaim: packet.role === 'sent' }
           )
         : packet;
     if (refreshed) updatedRecords.push(refreshed);

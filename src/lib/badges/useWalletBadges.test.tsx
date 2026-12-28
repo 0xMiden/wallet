@@ -11,6 +11,28 @@ const mockListeners = new Set<() => void>();
 const mockIsStored = jest.fn();
 const mockTurnKeys: string[] = [];
 let mockTurn = Promise.resolve();
+let mockBurnerShieldEnabled = true;
+const mockShieldListeners = new Set<() => void>();
+function setMockBurnerShieldEnabled(next: boolean) {
+  mockBurnerShieldEnabled = next;
+  mockShieldListeners.forEach(cb => cb());
+}
+jest.mock('lib/remote-config/values', () => ({
+  ...jest.requireActual<typeof import('lib/remote-config/values')>('lib/remote-config/values'),
+  isBurnerShieldEnabled: () => mockBurnerShieldEnabled
+}));
+jest.mock('lib/remote-config/use-feature-availability', () => ({
+  useBurnerShieldEnabled: () => {
+    const react = jest.requireActual('react');
+    return react.useSyncExternalStore(
+      (cb: () => void) => {
+        mockShieldListeners.add(cb);
+        return () => mockShieldListeners.delete(cb);
+      },
+      () => mockBurnerShieldEnabled
+    );
+  }
+}));
 jest.mock('lib/miden/back/safe-storage', () => ({
   isStored: (key: string) => mockIsStored(key)
 }));
@@ -53,6 +75,7 @@ beforeEach(() => {
   mockTurn = Promise.resolve();
   mockIsStored.mockReset();
   mockIsStored.mockResolvedValue(true);
+  mockBurnerShieldEnabled = true;
 });
 
 test('legacy progress stays read across remount; a new award stays unread until the collection opens', async () => {
@@ -97,7 +120,7 @@ test('awards arriving while the collection is open are acknowledged after render
 });
 
 test('coming-soon identifiers never notify', () => {
-  mockValues.set(BADGE_STORAGE_KEY, ['first-receive', 'recovery-checked', 'miniapp-explorer']);
+  mockValues.set(BADGE_STORAGE_KEY, ['first-receive', 'recovery-checked']);
   mockValues.set(BADGE_SEEN_STORAGE_KEY, []);
   render(<Indicator />);
   expect(screen.getByTestId('unread')).toHaveTextContent('false');
@@ -142,4 +165,17 @@ test('collection writes a queued acknowledgement when no reset intervenes', asyn
   });
   expect(mockValues.get(BADGE_SEEN_STORAGE_KEY)).toEqual(['first-send']);
   expect(mockTurnKeys).toContain(BADGE_STORAGE_KEY);
+});
+
+test('useHasUnreadBadges reacts when burnerShield flips on with an unread miniapp-explorer award', () => {
+  mockBurnerShieldEnabled = false;
+  mockValues.set(BADGE_STORAGE_KEY, ['miniapp-explorer']);
+  mockValues.set(BADGE_SEEN_STORAGE_KEY, []);
+  render(<Indicator />);
+  expect(screen.getByTestId('unread')).toHaveTextContent('false');
+
+  act(() => {
+    setMockBurnerShieldEnabled(true);
+  });
+  expect(screen.getByTestId('unread')).toHaveTextContent('true');
 });

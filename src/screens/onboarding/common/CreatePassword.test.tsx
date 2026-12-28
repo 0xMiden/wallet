@@ -248,6 +248,21 @@ describe('CreatePasswordScreen', () => {
     expect(screen.getAllByTestId('eye-icon')[0]).toHaveAttribute('data-name', 'eye');
   });
 
+  // Revealed, both fields are type="text", where a phone keyboard capitalizes the first letter,
+  // autocorrects and learns words unless told not to.
+  it('keeps keyboard capitalization, autocorrect and spellcheck off while a password is shown', () => {
+    const { passwordInput, verifyInput, passwordEyeBtn, verifyEyeBtn } = renderScreen();
+
+    fireEvent.click(passwordEyeBtn);
+    fireEvent.click(verifyEyeBtn);
+    for (const input of [passwordInput, verifyInput]) {
+      expect(input).toHaveAttribute('type', 'text');
+      expect(input).toHaveAttribute('autocapitalize', 'none');
+      expect(input).toHaveAttribute('autocorrect', 'off');
+      expect(input).toHaveAttribute('spellcheck', 'false');
+    }
+  });
+
   it('toggles the verify-password field visibility and swaps the eye icon both ways', () => {
     const { verifyInput, verifyEyeBtn } = renderScreen();
 

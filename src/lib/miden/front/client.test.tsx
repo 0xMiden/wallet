@@ -64,6 +64,16 @@ jest.mock('lib/intercom/client', () => ({
   createIntercomClient: () => new (jest.requireMock('lib/intercom') as any).IntercomClient()
 }));
 
+const mockUseStorageOverride: { active: boolean; value: unknown } = { active: false, value: null };
+jest.mock('./storage', () => {
+  const actual = jest.requireActual('./storage');
+  return {
+    ...actual,
+    useStorage: (...args: unknown[]) =>
+      mockUseStorageOverride.active ? [mockUseStorageOverride.value, async () => {}] : actual.useStorage(...args)
+  };
+});
+
 describe('useMidenContext actions', () => {
   let consoleErrorSpy: jest.SpyInstance;
 
@@ -384,4 +394,47 @@ it('exposes the encrypted backup refresh and profile delete through the React co
     });
     consoleError.mockRestore();
   }
+});
+
+describe('useMidenContext storage failure marker validation', () => {
+  it('treats empty-string and non-string markers as unavailable without leaking non-string failure ids', async () => {
+    const previousState = useWalletStore.getState();
+    let observed: { storageUnavailable?: boolean; storageFailure?: string } = {};
+    const Probe: React.FC = () => {
+      const ctx = useMidenContext();
+      observed = { storageUnavailable: ctx.storageUnavailable, storageFailure: ctx.storageFailure };
+      return null;
+    };
+    const renderWith = async (marker: unknown) => {
+      mockUseStorageOverride.active = true;
+      mockUseStorageOverride.value = marker;
+      useWalletStore.setState({ storageUnavailable: false, storageFailure: undefined });
+      const root = createRoot(document.createElement('div'));
+      await act(async () => {
+        root.render(
+          <MidenContextProvider>
+            <Probe />
+          </MidenContextProvider>
+        );
+      });
+      await act(async () => root.unmount());
+    };
+    try {
+      await renderWith('');
+      expect(observed).toEqual({ storageUnavailable: true, storageFailure: undefined });
+      await renderWith(42);
+      expect(observed).toEqual({ storageUnavailable: true, storageFailure: undefined });
+      await renderWith('real-id');
+      expect(observed).toEqual({ storageUnavailable: true, storageFailure: 'real-id' });
+      await renderWith(null);
+      expect(observed).toEqual({ storageUnavailable: false, storageFailure: undefined });
+    } finally {
+      mockUseStorageOverride.active = false;
+      mockUseStorageOverride.value = null;
+      useWalletStore.setState({
+        storageUnavailable: previousState.storageUnavailable,
+        storageFailure: previousState.storageFailure
+      });
+    }
+  });
 });

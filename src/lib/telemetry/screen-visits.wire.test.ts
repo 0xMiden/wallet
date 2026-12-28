@@ -146,15 +146,19 @@ describe('screen visit on the wire', () => {
     } as unknown as Parameters<typeof sendEvent>[0];
     await sendEvent(discovery, context);
     await sendEvent(
+      { ...discovery, feature: 'activity', entryPoint: 'bottom_nav' } as Parameters<typeof sendEvent>[0],
+      context
+    );
+    await sendEvent(
+      { ...discovery, feature: 'markets', entryPoint: 'home_actions' } as Parameters<typeof sendEvent>[0],
+      context
+    );
+    await sendEvent(
       { ...discovery, feature: 'markets', entryPoint: 'bottom_nav' } as Parameters<typeof sendEvent>[0],
       context
     );
     await sendEvent(
       { ...discovery, feature: 'activity', entryPoint: 'home_actions' } as Parameters<typeof sendEvent>[0],
-      context
-    );
-    await sendEvent(
-      { ...discovery, feature: 'activity', entryPoint: 'bottom_nav' } as Parameters<typeof sendEvent>[0],
       context
     );
     await sendEvent({ ...discovery, feature: 'me' } as Parameters<typeof sendEvent>[0], context);
@@ -183,7 +187,7 @@ describe('screen visit on the wire', () => {
         eventName: 'feature_discovery',
         props: {
           network: 'mainnet',
-          feature: 'markets',
+          feature: 'activity',
           entryPoint: 'bottom_nav',
           discoveryAction: 'exposed',
           surface: 'popup'
@@ -193,7 +197,7 @@ describe('screen visit on the wire', () => {
         eventName: 'feature_discovery',
         props: {
           network: 'mainnet',
-          feature: 'activity',
+          feature: 'markets',
           entryPoint: 'home_actions',
           discoveryAction: 'exposed',
           surface: 'popup'

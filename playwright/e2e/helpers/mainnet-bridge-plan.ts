@@ -190,3 +190,28 @@ export function usdcxLoopsOrFail(loops: readonly BridgeLoop[]): UsdcxLoop[] {
   }
   return usdcx;
 }
+
+/** Filters USDCx loops by a comma-separated chain list (e.g. `arbitrum`). Empty input keeps all loops. */
+export function selectUsdcxLoops(loops: readonly UsdcxLoop[], filter?: string): UsdcxLoop[] {
+  const raw = (filter ?? '').trim();
+  if (!raw) return [...loops];
+  const wanted = raw
+    .split(',')
+    .map(part => part.trim().toLowerCase())
+    .filter(Boolean);
+  if (wanted.length === 0) return [...loops];
+  const byName = new Map(loops.map(loop => [loop.name.toLowerCase(), loop]));
+  const selected: UsdcxLoop[] = [];
+  const unknown: string[] = [];
+  for (const name of new Set(wanted)) {
+    const match = byName.get(name);
+    if (match) selected.push(match);
+    else unknown.push(name);
+  }
+  if (unknown.length > 0) {
+    throw new Error(
+      `unknown or disabled USDCx chain(s) in E2E_MAINNET_USDCX_CHAINS: ${unknown.join(', ')} (available: ${loops.map(loop => loop.name).join(', ')})`
+    );
+  }
+  return selected;
+}

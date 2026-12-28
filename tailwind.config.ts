@@ -161,6 +161,9 @@ export default {
         'action-predictions': 'var(--action-predictions)',
         'action-predictions-tint': 'var(--action-predictions-tint)',
         'action-predictions-ink': 'var(--action-predictions-ink)',
+        'action-packet': 'var(--action-packet)',
+        'action-packet-tint': 'var(--action-packet-tint)',
+        'action-packet-ink': 'var(--action-packet-ink)',
         'accent-send': 'var(--accent-send)',
         'accent-send-tint': 'var(--accent-send-tint)',
         'accent-send-ink': 'var(--accent-send-ink)',
@@ -179,6 +182,9 @@ export default {
         'accent-predictions': 'var(--accent-predictions)',
         'accent-predictions-tint': 'var(--accent-predictions-tint)',
         'accent-predictions-ink': 'var(--accent-predictions-ink)',
+        'accent-packet': 'var(--accent-packet)',
+        'accent-packet-tint': 'var(--accent-packet-tint)',
+        'accent-packet-ink': 'var(--accent-packet-ink)',
         'accent-brand-on': 'var(--accent-brand-on)',
         'accent-send-on': 'var(--accent-send-on)',
         'accent-receive-on': 'var(--accent-receive-on)',
@@ -186,6 +192,9 @@ export default {
         'accent-swap-on': 'var(--accent-swap-on)',
         'accent-perps-on': 'var(--accent-perps-on)',
         'accent-predictions-on': 'var(--accent-predictions-on)',
+        'accent-packet-on': 'var(--accent-packet-on)',
+        'packet-paper-ink': 'var(--packet-paper-ink)',
+        'tx-packet': 'var(--tx-packet)',
         'predictions-yes-bg': 'var(--predictions-yes-bg)',
         'predictions-yes-on': 'var(--predictions-yes-on)',
         'predictions-no-bg': 'var(--predictions-no-bg)',
@@ -215,6 +224,7 @@ export default {
         'tx-predictions': 'var(--tx-predictions)',
         'tx-faucet': 'var(--tx-faucet)',
         'tx-other': 'var(--tx-other)',
+        'tx-bridge': 'var(--tx-bridge)',
         'rule-default': 'var(--rule-default)',
         'rule-strong': 'var(--rule-strong)',
         // Design system, direction B. See skills/miden-wallet-frontend/references/design-system.md.
@@ -285,13 +295,12 @@ export default {
       return baseColors;
     })(),
 
-    // Every family resolves to Inter, whose `@font-face` rules live in
-    // src/main.css. Nunito is reached through `--font-heading` there, not here.
     fontFamily: {
-      sans: ['Inter'],
-      serif: ['Inter'],
-      mono: ['Inter'],
-      inter: ['Inter']
+      // The whole app is set in Allo; Nunito covers the scripts Allo lacks, Inter last.
+      sans: ['Allo', 'Nunito', 'Inter'],
+      serif: ['Allo', 'Nunito', 'Inter'],
+      mono: ['Allo', 'Nunito', 'Inter'],
+      inter: ['Allo', 'Nunito', 'Inter']
     },
 
     extend: {
@@ -328,9 +337,8 @@ export default {
       },
       // Custom border radius
       borderRadius: {
+        // Only the tilted Explore art uses it; cards are 16px (`rounded-2xl`) and controls full pills.
         '4xl': '2rem',
-        5: '5px',
-        10: '10px',
         // Design system semantic radii (Foundations · Radius)
         'sm-token': 'var(--radius-sm)',
         'md-token': 'var(--radius-md-token)',

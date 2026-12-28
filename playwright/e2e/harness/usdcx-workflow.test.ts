@@ -220,7 +220,7 @@ describe('E2E USDCx workflow', () => {
   });
 
   it.each([
-    [ARC_JOB, `\${{ github.event_name == 'workflow_dispatch' && 240 || 210 }}`],
+    [ARC_JOB, `\${{ github.event_name == 'workflow_dispatch' && 255 || 210 }}`],
     [L2_JOB, `\${{ github.event_name == 'workflow_dispatch' && 355 || 325 }}`]
   ])('gives %s its own ceiling', (job, ceiling) => {
     expect(jobKey(job, 'timeout-minutes')).toBe(ceiling);

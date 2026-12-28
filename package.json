@@ -1,6 +1,6 @@
 {
   "name": "miden-wallet",
-  "version": "1.19.4",
+  "version": "1.19.8",
   "private": true,
   "engines": {
     "node": ">=22.0.0"
@@ -37,7 +37,7 @@
     "store:publish": "node scripts/store-publishing/release-plan.mjs",
     "build:bg": "vite build --config vite.background.config.ts",
     "build:ext": "vite build --config vite.extension.config.ts",
-    "build:cs": "cross-env CS_ENTRY=contentScript vite build --config vite.contentScripts.config.ts && cross-env CS_ENTRY=addToWindow vite build --config vite.contentScripts.config.ts",
+    "build:cs": "cross-env CS_ENTRY=contentScript vite build --config vite.contentScripts.config.ts && cross-env CS_ENTRY=addToWindow vite build --config vite.contentScripts.config.ts && cross-env CS_ENTRY=addShieldToWindow vite build --config vite.contentScripts.config.ts",
     "build:chrome": "rimraf dist/chrome_unpacked && cross-env TARGET_BROWSER=chrome yarn build:bg && cross-env TARGET_BROWSER=chrome yarn build:cs && cross-env TARGET_BROWSER=chrome MANIFEST_VERSION=3 yarn build:ext && node scripts/check-single-sdk-wasm.mjs dist/chrome_unpacked && TARGET_BROWSER=chrome yarn zip",
     "build:firefox": "cross-env TARGET_BROWSER=firefox yarn build:bg && cross-env TARGET_BROWSER=firefox yarn build:cs && cross-env TARGET_BROWSER=firefox MANIFEST_VERSION=2 yarn build:ext && TARGET_BROWSER=firefox yarn zip",
     "build:safari": "cross-env TARGET_BROWSER=safari yarn build:bg && cross-env TARGET_BROWSER=safari yarn build:cs && cross-env TARGET_BROWSER=safari MANIFEST_VERSION=2 yarn build:ext && TARGET_BROWSER=safari yarn zip",
@@ -67,7 +67,7 @@
     "test-debug": "node --inspect-brk node_modules/.bin/jest --runInBand",
     "test:coverage": "jest --coverage",
     "pretest:custom-request": "esbuild src/lib/miden/sdk/test-send-request.ts --bundle --platform=node --format=esm --alias:@miden-sdk/miden-sdk/lazy=@miden-sdk/miden-sdk --external:@miden-sdk/miden-sdk --outfile=node_modules/.cache/nightly-send-request.mjs",
-    "test:custom-request": "node --test --test-concurrency=2 test/guardian-custom-request.node.test.mjs test/dapp-custom-request.node.test.mjs test/custom-request-diagnostics.node.test.mjs scripts/dev/guardian/proposal-id-dry-run-lib.test.mjs test/guardian-account-recipe.node.test.mjs test/sign-bytes-domain.node.test.mjs test/canonical-request-bytes.node.test.mjs test/sdk018-auth.node.test.mjs test/fee-sponsorship.node.test.mjs test/miden-name-note-scripts.node.test.mjs test/claim-packet-note-scripts.node.test.mjs",
+    "test:custom-request": "node --test --test-concurrency=2 test/guardian-custom-request.node.test.mjs test/dapp-custom-request.node.test.mjs test/custom-request-diagnostics.node.test.mjs scripts/dev/guardian/proposal-id-dry-run-lib.test.mjs test/guardian-account-recipe.node.test.mjs test/guardian-auth-digest.node.test.mjs test/guardian-auth-digest.browser-wasm.node.test.mjs test/sign-bytes-domain.node.test.mjs test/canonical-request-bytes.node.test.mjs test/sdk018-auth.node.test.mjs test/fee-sponsorship.node.test.mjs test/miden-name-note-scripts.node.test.mjs test/claim-packet-note-scripts.node.test.mjs",
     "test:oneclick-service": "node --test services/one-click/worker.test.mjs",
     "test:smoke": "jest src/lib/miden/smoke.integration.test.ts",
     "test:store-listing": "jest scripts/store-listing --runInBand",
@@ -177,13 +177,13 @@
     "@dicebear/avatars": "4.2.5",
     "@dicebear/avatars-bottts-sprites": "4.2.5",
     "@dicebear/avatars-jdenticon-sprites": "4.2.5",
-    "@epoch-protocol/epoch-intents-sdk": "2.0.1",
+    "@epoch-protocol/epoch-intents-sdk": "2.3.0",
     "@floating-ui/react": "^0.27.16",
     "@hookform/resolvers": "^3.9.0",
     "@miden-sdk/bread-connect": "link:./packages/bread-connect",
-    "@miden-sdk/miden-sdk": "0.19.0",
-    "@miden-sdk/miden-wallet-adapter-base": "0.19.0",
-    "@miden-sdk/miden-wallet-adapter-miden": "0.19.0",
+    "@miden-sdk/miden-sdk": "0.19.2",
+    "@miden-sdk/miden-wallet-adapter-base": "0.19.2",
+    "@miden-sdk/miden-wallet-adapter-miden": "0.19.2",
     "@miden/dapp-browser": "link:./packages/dapp-browser",
     "@miden/hd-key": "link:./packages/hd-key",
     "@miden/native-prover": "link:./packages/native-prover",
@@ -192,8 +192,8 @@
     "@noble/ciphers": "^1.3.0",
     "@noble/curves": "^1.9.7",
     "@noble/hashes": "^1.4.0",
-    "@openzeppelin/guardian-client": "0.20.0",
-    "@openzeppelin/miden-multisig-client": "0.20.0",
+    "@openzeppelin/guardian-client": "0.22.0",
+    "@openzeppelin/miden-multisig-client": "0.22.0",
     "@peculiar/webcrypto": "1.1.6",
     "@radix-ui/react-dialog": "1.1.17",
     "@radix-ui/react-slider": "^1.6.3",
@@ -289,9 +289,9 @@
     "@cloudflare/workers-types": "5.20261019.1",
     "@fontsource-variable/geist": "^5.3.1",
     "@fontsource-variable/geist-mono": "^5.3.1",
-    "@miden-sdk/miden-wallet-adapter-react": "0.19.0",
-    "@miden-sdk/react": "0.19.0",
-    "@miden-sdk/vite-plugin": "0.19.0",
+    "@miden-sdk/miden-wallet-adapter-react": "0.19.2",
+    "@miden-sdk/react": "0.19.2",
+    "@miden-sdk/vite-plugin": "0.19.2",
     "@playwright/test": "^1.48.2",
     "@resvg/resvg-js": "^2.6.2",
     "@serh11p/jest-webextension-mock": "4.0.0",
@@ -399,7 +399,7 @@
     ]
   },
   "resolutions": {
-    "@miden-sdk/miden-sdk": "0.19.0",
+    "@miden-sdk/miden-sdk": "0.19.2",
     "strip-ansi": "6.0.1",
     "webpack": "^5",
     "**/@types/react": "18.2.76",
@@ -462,7 +462,7 @@
     "**/postcss-modules-scope/postcss-selector-parser": "7.1.7",
     "**/@metamask/utils/uuid": "11.1.1",
     "**/@storybook/addon-actions/uuid": "11.1.1",
-    "**/@miden-sdk/miden-sdk": "0.19.0"
+    "**/@miden-sdk/miden-sdk": "0.19.2"
   },
   "packageManager": "yarn@1.22.22+sha512.a6b2f7906b721bba3d67d4aff083df04dad64c399707841b7acf00f6b133b7ac24255f2652fa22ae3534329dc6180534e98d17432037ff6fd140556e2bb3137e"
 }

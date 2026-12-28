@@ -89,8 +89,8 @@ describe('E2E USDCx Bridge-IN (live) workflow', () => {
       }
     };
     expectInOrder(arc, [
-      '- name: Build iOS app',
-      'yarn test:e2e:mobile:build',
+      '- name: Build or restore iOS app',
+      'uses: ./.github/actions/ios-e2e-app',
       '- name: Archive simulator app',
       'run: bash scripts/ios-e2e-app-archive.sh pack',
       '- name: Upload simulator app',
@@ -98,6 +98,9 @@ describe('E2E USDCx Bridge-IN (live) workflow', () => {
       `path: \${{ runner.temp }}/ios-e2e-app.tar.gz`,
       '- name: Run USDCx bridge-IN E2E (mobile, live testnets)'
     ]);
+    const iosAppAction = readFileSync(resolve(__dirname, '../../../.github/actions/ios-e2e-app/action.yml'), 'utf8');
+    expect(iosAppAction).toContain('- name: Build iOS app');
+    expect(iosAppAction).toContain('yarn test:e2e:mobile:build');
     expectInOrder(executor, [
       '- name: Download simulator app',
       'uses: actions/download-artifact@',

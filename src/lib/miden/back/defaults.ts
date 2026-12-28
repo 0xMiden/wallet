@@ -11,7 +11,9 @@ export function getIntercom() {
   if (!_intercom) {
     // eslint-disable-next-line @typescript-eslint/no-var-requires
     const { IntercomServer } = require('lib/intercom/server');
-    _intercom = new IntercomServer({ contentScriptRequestTypes: new Set([MidenMessageType.PageRequest]) });
+    _intercom = new IntercomServer({
+      contentScriptRequestTypes: new Set([MidenMessageType.PageRequest, MidenMessageType.ShieldEnabledRequest])
+    });
   }
   return _intercom;
 }
@@ -26,6 +28,9 @@ export const intercom = {
   },
   onNotFound: (...args: Parameters<import('lib/intercom/server').IntercomServer['onNotFound']>) => {
     return getIntercom()!.onNotFound(...args);
+  },
+  onDisconnect: (...args: Parameters<import('lib/intercom/server').IntercomServer['onDisconnect']>) => {
+    return getIntercom()!.onDisconnect(...args);
   },
   broadcast: (...args: Parameters<import('lib/intercom/server').IntercomServer['broadcast']>) => {
     return getIntercom()!.broadcast(...args);

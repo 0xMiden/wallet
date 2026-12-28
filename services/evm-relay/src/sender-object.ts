@@ -68,6 +68,10 @@ export class RelaySenderObject extends DurableObject<Env> {
     return this.sender().get(id);
   }
 
+  refresh(id: Hex): Promise<RelayJob | null> {
+    return this.sender().refresh(id);
+  }
+
   /** The runtime does not keep the class of a thrown error across the RPC, so a paused chain is an answer here. */
   async submit(job: SubmitJob): Promise<SubmitReply> {
     try {

@@ -470,6 +470,7 @@ describe('blob caps and hashed keys', () => {
     expect(blobCapOf('history')).toBe(HISTORY_BLOB_CAP);
     expect(blobCapOf('accounts')).toBe(DEFAULT_BLOB_CAP);
     expect(blobCapOf('contacts')).toBe(DEFAULT_BLOB_CAP);
+    expect(blobCapOf('badges')).toBe(DEFAULT_BLOB_CAP);
   });
 
   it("hashes an entry key with the session's storage key", () => {

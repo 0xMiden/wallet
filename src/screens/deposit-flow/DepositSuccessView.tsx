@@ -81,11 +81,19 @@ export const DepositSuccessView: React.FC<DepositSuccessViewProps> = ({
           <DepositFactRow label={t('from')}>{networkName}</DepositFactRow>
           <DepositFactRow label={t('route')}>{routeName}</DepositFactRow>
           {difference !== undefined && (
-            <DepositFactRow label={t('depositFlowFundedMinusReceived')} data-testid="deposit-success-fee">
+            <DepositFactRow
+              label={t('depositFlowFundedMinusReceived')}
+              token={sent.logoFaucetId === undefined ? undefined : { faucetId: sent.logoFaucetId }}
+              data-testid="deposit-success-fee"
+            >
               <DepositAmount value={difference} symbol={sent.symbol} rounding="exact" />
             </DepositFactRow>
           )}
-          <DepositFactRow label={t('received')} data-testid="deposit-success-received">
+          <DepositFactRow
+            label={t('received')}
+            token={received.logoFaucetId === undefined ? undefined : { faucetId: received.logoFaucetId }}
+            data-testid="deposit-success-received"
+          >
             {received.value === undefined ? (
               received.symbol
             ) : (

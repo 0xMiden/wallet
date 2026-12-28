@@ -13,6 +13,8 @@ import {
   type BridgeConfigSnapshot,
   DEGRADED_POLL_MS,
   DEGRADED_VISIBLE_POLL_MS,
+  ensureBridgeConfig,
+  ensureBridgeConfigForNetwork,
   ensurePerpsBackendEligibility,
   ensurePredictionsBackendEligibility,
   followEffectiveNetwork,
@@ -64,6 +66,7 @@ const readEntry = (network: string): unknown => mockStorage.get(`bridge_config_v
 const mockReadStored = jest.fn(async (network: string): Promise<unknown> => readEntry(network));
 const mockFetch = jest.fn<Promise<StoredBridgeConfig>, [string]>();
 jest.mock('./source', () => ({
+  ...jest.requireActual('./source'),
   bridgeConfigCacheKey: (network: string) => `bridge_config_v1:${network}`,
   readStoredBridgeConfig: (network: string) => mockReadStored(network),
   fetchAndStoreBridgeConfig: (network: string) => mockFetch(network)
@@ -2498,5 +2501,221 @@ describe('ensurePerpsBackendEligibility & ensurePredictionsBackendEligibility', 
     lateGate.release();
     await olderCall;
     await expect(ensurePerpsBackendEligibility()).resolves.toMatchObject({ allowed: true });
+  });
+});
+
+describe('ensureBridgeConfigForNetwork', () => {
+  it('reads a specific network snapshot without switching when isReady holds', async () => {
+    seed(4, { network: 'mainnet' });
+    mockNetwork = 'testnet';
+
+    const snapshot = await ensureBridgeConfigForNetwork('mainnet', s => s.config !== null && s.derived !== null);
+    expect(snapshot).toMatchObject({
+      network: 'mainnet',
+      status: 'ready',
+      config: expect.objectContaining({ version: 4 }),
+      derived: expect.objectContaining({ version: 4 })
+    });
+    expect(getBridgeConfigSnapshot('mainnet')).toBe(snapshot);
+    expect(mockFetch).not.toHaveBeenCalled();
+  });
+
+  it('waits for refresh and derivation when isReady is false and avoids remote fetch on unconfigured localnet', async () => {
+    mockNetwork = 'localnet';
+    const localSnapshot = await ensureBridgeConfigForNetwork('localnet', s => s.config !== null);
+    expect(localSnapshot).toMatchObject({ network: 'localnet', status: 'ready', hydrated: true, config: null });
+    expect(mockFetch).not.toHaveBeenCalled();
+
+    mockNetwork = 'testnet';
+    seed(5, { network: 'testnet' });
+    const bad = derivedFor(config(5, 'testnet'), NOW);
+    bad.chains[11155111]!.agglayer.tokens = { state: 'error', message: 'down' };
+    mockStorage.set(DERIVED, bad);
+
+    const fetchGate = gate();
+    mockFetch.mockImplementationOnce(async network => {
+      await fetchGate.opened;
+      return storeEntry(network, 6);
+    });
+    const refreshed = ensureBridgeConfigForNetwork(
+      'testnet',
+      s => s.derived?.chains[11155111]?.agglayer.tokens.state === 'skipped'
+    );
+    await flush();
+    expect(mockFetch).toHaveBeenCalledWith('testnet');
+    fetchGate.release();
+    await expect(refreshed).resolves.toMatchObject({
+      network: 'testnet',
+      status: 'ready',
+      config: expect.objectContaining({ version: 6 })
+    });
+  });
+
+  it('backs off repeated failing on-demand refreshes including HTTP 200 with errored agglayer probes', async () => {
+    mockNetwork = 'testnet';
+    seed(5, { network: 'testnet' });
+    const bad = derivedFor(config(5, 'testnet'), NOW);
+    bad.chains[11155111]!.agglayer.tokens = { state: 'error', message: 'down' };
+    mockStorage.set(DERIVED, bad);
+    mockFetch.mockResolvedValue(storeEntry('testnet', 5));
+    mockDerive.mockResolvedValue(bad);
+    const isComplete = (s: BridgeConfigSnapshot) =>
+      s.derived?.chains[11155111]?.agglayer.tokens.state === 'ok' ||
+      s.derived?.chains[11155111]?.agglayer.tokens.state === 'absent';
+
+    await ensureBridgeConfigForNetwork('testnet', isComplete);
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+
+    await ensureBridgeConfigForNetwork('testnet', isComplete);
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+
+    jest.advanceTimersByTime(60_000);
+    await ensureBridgeConfigForNetwork('testnet', isComplete);
+    expect(mockFetch).toHaveBeenCalledTimes(2);
+  });
+
+  it('starts a non-blocking background refresh for a stale ready snapshot on the active network even when hidden', async () => {
+    const savedVisibility = Object.getOwnPropertyDescriptor(document, 'visibilityState');
+    Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
+    try {
+      mockNetwork = 'testnet';
+      seed(5, { network: 'testnet' });
+      const fetchGate = gate();
+      mockFetch.mockImplementationOnce(async network => {
+        await fetchGate.opened;
+        return storeEntry(network, 6);
+      });
+      jest.advanceTimersByTime(HEALTHY_POLL_MS + 1);
+
+      const snapshot = await ensureBridgeConfigForNetwork('testnet', s => s.config !== null);
+      expect(snapshot.config?.version).toBe(5);
+      await flush();
+      expect(mockFetch).toHaveBeenCalledTimes(1);
+      expect(mockFetch).toHaveBeenCalledWith('testnet');
+
+      fetchGate.release();
+      await flush();
+      expect(getBridgeConfigSnapshot('testnet').config?.version).toBe(6);
+    } finally {
+      if (savedVisibility) Object.defineProperty(document, 'visibilityState', savedVisibility);
+    }
+  });
+
+  it('does not start a refresh or scheduler when called for an inactive network', async () => {
+    mockNetwork = 'testnet';
+    seed(4, { network: 'mainnet' });
+    jest.advanceTimersByTime(HEALTHY_POLL_MS + 1);
+
+    const snapshot = await ensureBridgeConfigForNetwork('mainnet', s => s.config !== null);
+    await flush();
+    expect(snapshot.network).toBe('mainnet');
+    expect(mockFetch).not.toHaveBeenCalled();
+  });
+
+  it('settles unconfigured localnet to ready without fetching across init, ensure, and network switches', async () => {
+    mockNetwork = 'localnet';
+    await expect(initBridgeConfig()).resolves.toMatchObject({
+      network: 'localnet',
+      status: 'ready',
+      hydrated: true,
+      config: null
+    });
+    await expect(ensureBridgeConfig()).resolves.toMatchObject({
+      network: 'localnet',
+      status: 'ready',
+      hydrated: true,
+      config: null
+    });
+    expect(mockFetch).not.toHaveBeenCalled();
+    jest.advanceTimersByTime(HEALTHY_POLL_MS * 2);
+    await flush();
+    expect(mockFetch).not.toHaveBeenCalled();
+
+    // Switching from a scheduled network onto unconfigured localnet must not trigger a fetch either.
+    _resetBridgeConfigRuntimeForTest();
+    mockNetwork = 'testnet';
+    seed(4, { network: 'testnet' });
+    await initBridgeConfig();
+    mockFetch.mockClear();
+    mockNetwork = 'localnet';
+    followEffectiveNetwork();
+    await flush();
+    expect(getBridgeConfigSnapshot('localnet')).toMatchObject({
+      network: 'localnet',
+      status: 'ready',
+      hydrated: true,
+      config: null
+    });
+    jest.advanceTimersByTime(HEALTHY_POLL_MS * 2);
+    await flush();
+    expect(mockFetch).not.toHaveBeenCalled();
+  });
+
+  it('charges one backoff failure across concurrent waiters sharing a failing refresh', async () => {
+    mockNetwork = 'testnet';
+    seed(5, { network: 'testnet' });
+    const bad = derivedFor(config(5, 'testnet'), NOW);
+    bad.chains[11155111]!.agglayer.tokens = { state: 'error', message: 'down' };
+    mockStorage.set(DERIVED, bad);
+    const fetchGate = gate();
+    mockFetch.mockImplementationOnce(async network => {
+      await fetchGate.opened;
+      return storeEntry(network, 5);
+    });
+    mockDerive.mockResolvedValue(bad);
+    const isComplete = (s: BridgeConfigSnapshot) =>
+      s.derived?.chains[11155111]?.agglayer.tokens.state === 'ok' ||
+      s.derived?.chains[11155111]?.agglayer.tokens.state === 'absent';
+
+    const calls = Promise.all([
+      ensureBridgeConfigForNetwork('testnet', isComplete),
+      ensureBridgeConfigForNetwork('testnet', isComplete),
+      ensureBridgeConfigForNetwork('testnet', isComplete)
+    ]);
+    await flush();
+    fetchGate.release();
+    await calls;
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+
+    // 60s (1 failure) must be enough to retry, not 120s/240s.
+    mockFetch.mockResolvedValueOnce(storeEntry('testnet', 5));
+    jest.advanceTimersByTime(60_000);
+    await ensureBridgeConfigForNetwork('testnet', isComplete);
+    expect(mockFetch).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not record on-demand failure backoff for a refresh aborted by A -> B -> A switching', async () => {
+    const savedVisibility = Object.getOwnPropertyDescriptor(document, 'visibilityState');
+    Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
+    try {
+      mockNetwork = 'testnet';
+      seed(5, { network: 'testnet' });
+      const bad = derivedFor(config(5, 'testnet'), NOW);
+      bad.chains[11155111]!.agglayer.tokens = { state: 'error', message: 'down' };
+      mockStorage.set(DERIVED, bad);
+      const fetchGate = gate();
+      mockFetch.mockImplementationOnce(async network => {
+        await fetchGate.opened;
+        return storeEntry(network, 5);
+      });
+      mockDerive.mockResolvedValue(bad);
+      const isComplete = (s: BridgeConfigSnapshot) =>
+        s.derived?.chains[11155111]?.agglayer.tokens.state === 'ok' ||
+        s.derived?.chains[11155111]?.agglayer.tokens.state === 'absent';
+
+      const first = ensureBridgeConfigForNetwork('testnet', isComplete);
+      await flush();
+      mockNetwork = 'mainnet';
+      fetchGate.release();
+      await flush();
+      mockNetwork = 'testnet';
+      await first;
+
+      mockFetch.mockResolvedValueOnce(storeEntry('testnet', 5));
+      await ensureBridgeConfigForNetwork('testnet', isComplete);
+      expect(mockFetch).toHaveBeenCalledTimes(2);
+    } finally {
+      if (savedVisibility) Object.defineProperty(document, 'visibilityState', savedVisibility);
+    }
   });
 });

@@ -1,17 +1,20 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 
 import clsx from 'clsx';
 import { motion, useReducedMotion } from 'framer-motion';
 import { useTranslation } from 'react-i18next';
 
 import { HomeGroupPaneBody } from 'app/layouts/HomeGroupPane';
+import { usePageActive } from 'app/layouts/page-active';
 import { Button, ButtonVariant } from 'components/Button';
 import { useFlowPresentation } from 'components/flow/FlowPresentation';
+import { useKeyboardTuck } from 'components/flow/useKeyboardTuck';
 import { WaveDots } from 'components/ui';
 import { ErrorLine } from 'components/ui/ErrorLine';
 import { resolveTransition, tabBarMotion, useTabBarMotion } from 'lib/animation';
 import { amountExceedsTokenDecimals, typedAmountExceedsBalance } from 'lib/i18n/numbers';
 import { SwapToken, tokenQuote } from 'lib/miden/swap/tokens';
+import { useAmountKeyboardBar } from 'lib/mobile/amount-keyboard-bar';
 import { hapticLight } from 'lib/mobile/haptics';
 import { isMobile } from 'lib/platform';
 import { midenTokenLabel } from 'lib/remote-config/token-labels';
@@ -21,7 +24,9 @@ import { useUserVisibleError } from 'lib/telemetry/use-user-visible-error';
 import { UserErrorId } from 'lib/telemetry/user-visible-error-contract';
 
 import { swapPayEstimate } from './amount-display';
+import { swapAmountErrors } from './amount-errors';
 import { CommandSwap } from './CommandSwap';
+import { AmountShortcuts, keyboardShortcutItems } from '../send-flow/AmountShortcuts';
 import { SelectAmount } from '../send-flow/SelectAmount';
 import { UIToken } from '../send-flow/types';
 
@@ -99,9 +104,8 @@ const CompactSwapAmounts: React.FC<SwapAmountsProps> = ({
   statusErrorId,
   feeAssetMissing = false
 }) => {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const prices = useWalletStore(state => state.tokenPrices);
-  useUserVisibleError(statusMessage && statusIsError ? (statusErrorId ?? null) : null, 'inline');
   const bridgeConfig = useBridgeConfigSnapshot({ load: false });
   const reduceMotion = useReducedMotion();
   const motionTokens = useTabBarMotion();
@@ -125,15 +129,47 @@ const CompactSwapAmounts: React.FC<SwapAmountsProps> = ({
   const requestExceedsPrecision = amountExceedsTokenDecimals(requestAmount, requestToken.decimals);
   const offerAmountExceedsBalance =
     offerExceedsBalance ?? typedAmountExceedsBalance(offerAmount, offerBalance, offerToken.decimals);
-  // Missing the fee asset outranks an over-balance amount: no amount at all is
-  // sendable, so telling the user to lower it would send them in a loop.
-  const offerAmountError = feeAssetMissing
-    ? 'insufficientFeeAsset'
-    : offerExceedsPrecision
-      ? 'amountExceedsTokenDecimals'
-      : offerAmountExceedsBalance
-        ? 'amountMustBeLessThanBalance'
-        : undefined;
+  const errors = swapAmountErrors({
+    feeAssetMissing,
+    offerExceedsPrecision,
+    offerExceedsBalance: offerAmountExceedsBalance,
+    requestExceedsPrecision,
+    requestEdited,
+    statusMessage,
+    statusIsError,
+    statusErrorId
+  });
+  useUserVisibleError(errors.status && statusIsError ? (statusErrorId ?? null) : null, 'inline');
+
+  // On iPhone the percentages of the balance are the You Pay keyboard's own row, as on Send; on Android they
+  // sit under the button, on top of the keyboard.
+  const payRef = useRef<HTMLDivElement>(null);
+  // While either amount is typed, both sides close up to stay above the keyboard.
+  const sidesRef = useRef<HTMLDivElement>(null);
+  const tucked = useKeyboardTuck(sidesRef);
+  const pageActive = usePageActive();
+  const shortcutItems = pageActive
+    ? keyboardShortcutItems(
+        offerBalance,
+        offerToken.decimals,
+        true,
+        () => i18n.resolvedLanguage ?? i18n.language,
+        t('max')
+      )
+    : null;
+  const onKeyboard = useAmountKeyboardBar(
+    payRef,
+    shortcutItems?.map(item => ({
+      id: item.id,
+      label: item.label,
+      emphasis: item.id === 'max',
+      disabled: offerLoading || item.disabled
+    })) ?? null,
+    id => {
+      const item = shortcutItems?.find(candidate => candidate.id === id);
+      if (item && !item.disabled && !offerLoading) onOfferAmountChange(item.value);
+    }
+  );
 
   return (
     // The shared home-group pane body: the page margin, the offset to the first line ("You Pay",
@@ -141,60 +177,84 @@ const CompactSwapAmounts: React.FC<SwapAmountsProps> = ({
     // - the same frame Send's recipient step, Receive and Earn are drawn in.
     <HomeGroupPaneBody
       footer={
-        <Button
-          title={awaitingAmount ? t('enterAmount') : t('reviewSwap')}
-          // The dots below replace the label while the quote loads, so the button is named by its action.
-          aria-label={awaitingAmount ? t('enterAmount') : t('reviewSwap')}
-          variant={ButtonVariant.Primary}
-          // The whole flow is the swap colour, CTA included (design-system.md, "Action colours").
-          accent="swap"
-          onClick={onConfirm}
-          disabled={!canProceed}
-          data-testid="swap-review-submit"
-          className="w-full max-w-none"
-        >
-          {(quoteLoading ?? requestLoading) ? <WaveDots label={t('calculatingQuote')} /> : undefined}
-        </Button>
+        <div className="flex flex-col gap-3">
+          <Button
+            title={awaitingAmount ? t('enterAmount') : t('reviewSwap')}
+            // The dots below replace the label while the quote loads, so the button is named by its action.
+            aria-label={awaitingAmount ? t('enterAmount') : t('reviewSwap')}
+            variant={ButtonVariant.Primary}
+            // The whole flow is the swap colour, CTA included (design-system.md, "Action colours").
+            accent="swap"
+            onClick={onConfirm}
+            disabled={!canProceed}
+            data-testid="swap-review-submit"
+            className="w-full max-w-none"
+          >
+            {(quoteLoading ?? requestLoading) ? <WaveDots label={t('calculatingQuote')} /> : undefined}
+          </Button>
+          {isMobile() && !onKeyboard && (
+            <AmountShortcuts
+              balance={offerBalance}
+              decimals={offerToken.decimals}
+              scaleIsKnown
+              onAmountChange={onOfferAmountChange}
+              disabled={offerLoading}
+              keepWhenEmpty
+              compact
+              maxClassName="text-accent-tint-ink"
+              testIdPrefix="swap-amount"
+            />
+          )}
+        </div>
       }
     >
-      <div className="flex flex-col gap-5">
+      <div ref={sidesRef} className={clsx('flex flex-col', tucked ? '-mt-4.5 gap-2' : 'gap-7')}>
         <motion.div {...sideMotion(0, -24)} data-testid="swap-pay-side">
-          <SelectAmount
-            embedded
-            // The percent shortcuts stay on the extension and desktop. On mobile the row is dropped:
-            // the field is short of room there, above the keyboard.
-            showAmountShortcuts={!isMobile()}
-            // The USD value of the amount is the one fiat line on this field; the balance shows its
-            // token amount only.
-            showBalanceFiat={false}
-            prominentEstimate
-            // The amount field's own caption, as on Earn's "Deposit Amount", and no rule under a typed
-            // amount.
-            label={t('youPay')}
-            showAmountDivider={false}
-            accent="swap"
-            token={{
-              ...swapTokenToUIToken(offerToken, offerBalance),
-              fiatPrice: tokenQuote(prices, offerToken.faucetId, offerToken.symbol)?.price ?? 0
-            }}
-            tokenLabel={midenTokenLabel(bridgeConfig, offerToken.faucetId, offerToken.symbol)}
-            amount={offerAmount}
-            amountDisplayValue={
-              requestEdited && offerAmount
-                ? t('swapApproxAmount', { amount: swapPayEstimate(offerAmount) })
-                : offerAmount
-            }
-            isValidAmount={offerAmountValue > 0 && !offerExceedsPrecision && !offerAmountExceedsBalance}
-            error={offerAmountError}
-            errorId={feeAssetMissing ? null : offerAmountError}
-            // The fee shortfall keeps the amount red but says so under the token.
-            hideErrorText={feeAssetMissing}
-            loading={offerLoading}
-            amountDecimalsLimit={offerToken.decimals}
-            amountMaxLength={80}
-            onAmountChange={onOfferAmountChange}
-            onSelectToken={onSelectOfferToken}
-          />
+          <div ref={payRef}>
+            <SelectAmount
+              embedded
+              showUnitToggle={false}
+              amountPlaceholder="0"
+              // Under the field on the extension and desktop; on mobile they belong to the keyboard (above).
+              showAmountShortcuts={!isMobile()}
+              // The USD value of the amount is the one fiat line on this field; the balance shows its
+              // token amount only.
+              showBalanceFiat={false}
+              showBalanceSymbol={false}
+              prominentEstimate
+              // The amount field's own caption, as on Earn's "Deposit Amount", and no rule under a typed
+              // amount.
+              label={t('youPay')}
+              showAmountDivider={false}
+              accent="swap"
+              logoCarry="pay-logo"
+              token={{
+                ...swapTokenToUIToken(offerToken, offerBalance),
+                fiatPrice: tokenQuote(prices, offerToken.faucetId, offerToken.symbol)?.price ?? 0
+              }}
+              tokenLabel={midenTokenLabel(bridgeConfig, offerToken.faucetId, offerToken.symbol)}
+              amount={offerAmount}
+              amountDisplayValue={
+                requestEdited && offerAmount
+                  ? t('swapApproxAmount', { amount: swapPayEstimate(offerAmount) })
+                  : undefined
+              }
+              isValidAmount={offerAmountValue > 0 && !offerExceedsPrecision && !offerAmountExceedsBalance}
+              error={errors.pay}
+              errorId={feeAssetMissing ? null : errors.pay}
+              errorInPlace
+              groupLines
+              tucked={tucked}
+              hideUnavailableUsd
+              // The fee shortfall keeps the amount red but says so under the token.
+              hideErrorText={feeAssetMissing}
+              loading={offerLoading}
+              amountDecimalsLimit={offerToken.decimals}
+              amountMaxLength={80}
+              onAmountChange={onOfferAmountChange}
+              onSelectToken={onSelectOfferToken}
+            />
+          </div>
           {feeAssetMissing && (
             <ErrorLine errorId="insufficientFeeAssetShort" role="note" data-testid="swap-fee-notice" className="mt-3">
               {t('insufficientFeeAssetShort')}
@@ -202,7 +262,7 @@ const CompactSwapAmounts: React.FC<SwapAmountsProps> = ({
           )}
         </motion.div>
 
-        <div className="flex items-center gap-3">
+        <div data-tuck="line" className="flex items-center gap-3">
           <div className="h-0.75 flex-1 bg-[#ECEBE8]" />
           <motion.button
             type="button"
@@ -233,6 +293,8 @@ const CompactSwapAmounts: React.FC<SwapAmountsProps> = ({
         <motion.div {...sideMotion(1, 24)} data-testid="swap-receive-side">
           <SelectAmount
             embedded
+            showUnitToggle={false}
+            amountPlaceholder="0"
             // "You Receive" is the swap output — the user's balance of that token
             // isn't the spendable amount here, so no available-balance helper.
             showBalanceHelper={false}
@@ -240,6 +302,7 @@ const CompactSwapAmounts: React.FC<SwapAmountsProps> = ({
             label={t('youReceive')}
             showAmountDivider={false}
             accent="swap"
+            logoCarry="receive-logo"
             token={{
               ...swapTokenToUIToken(requestToken),
               fiatPrice: tokenQuote(prices, requestToken.faucetId, requestToken.symbol)?.price ?? 0
@@ -247,7 +310,11 @@ const CompactSwapAmounts: React.FC<SwapAmountsProps> = ({
             tokenLabel={midenTokenLabel(bridgeConfig, requestToken.faucetId, requestToken.symbol)}
             amount={requestAmount}
             isValidAmount={Number(requestAmount) > 0 && !requestExceedsPrecision}
-            error={requestExceedsPrecision ? 'amountExceedsTokenDecimals' : undefined}
+            error={errors.receive}
+            errorInPlace
+            groupLines
+            tucked={tucked}
+            hideUnavailableUsd
             loading={requestLoading}
             amountDecimalsLimit={requestToken.decimals}
             amountMaxLength={80}
@@ -256,18 +323,20 @@ const CompactSwapAmounts: React.FC<SwapAmountsProps> = ({
           />
         </motion.div>
 
-        {requestEdited && (
-          <span className="text-body-sm text-muted" data-testid="swap-receive-target-note">
+        {/* Flipping an empty form leaves the receive side in charge with nothing to explain yet. */}
+        {requestEdited && !awaitingAmount && (
+          <span data-tuck="line" className="text-body-sm text-muted" data-testid="swap-receive-target-note">
             {t('swapReceiveTargetNote')}
           </span>
         )}
 
-        {statusMessage && (
+        {errors.status && (
           <span
+            data-tuck="line"
             className={clsx('text-body-sm', statusIsError ? 'text-negative-tint-ink' : 'text-muted')}
             data-testid="swap-status-message"
           >
-            {statusMessage}
+            {errors.status}
           </span>
         )}
       </div>

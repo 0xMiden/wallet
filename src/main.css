@@ -308,7 +308,7 @@ button:disabled,
 
 @theme {
   --font-sans:
-    'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'Noto Sans',
+    'Allo', 'Nunito', 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'Noto Sans',
     sans-serif;
   --font-heading:
     'Allo', 'Nunito', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial,
@@ -316,15 +316,15 @@ button:disabled,
   --font-onboarding-heading:
     'Allo', 'Nunito', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial,
     sans-serif;
-  --font-inter: 'Inter', system-ui, sans-serif;
+  --font-inter: 'Allo', 'Nunito', 'Inter', system-ui, sans-serif;
   --default-font-family: var(--font-sans);
 }
 
 /**
  * Type scale. One utility per text role, each setting family, size, line-height and weight
  * together, so a role is one class and never a hand-assembled `font-heading text-[15px] font-bold`.
- * Colour stays separate (`text-ink`, `text-muted`, ...). Nunito (`--font-heading`) carries titles,
- * values and button labels; Inter (`--font-sans`) carries body copy, labels and captions. See
+ * Colour stays separate (`text-ink`, `text-muted`, ...). Allo (`--font-sans` / `--font-heading`)
+ * carries text throughout the app, with Nunito and Inter as fallbacks. See
  * skills/miden-wallet-frontend/references/design-system.md (Foundations, Type).
  *
  * Weight, line-height and tracking read Tailwind's own `--tw-*` variables first, the way its
@@ -341,6 +341,12 @@ button:disabled,
 @utility text-entry-unit {
   font-family: var(--font-heading);
   font-size: 22px;
+  line-height: var(--tw-leading, 28px);
+  font-weight: var(--tw-font-weight, 700);
+}
+@utility text-entry-address {
+  font-family: var(--font-heading);
+  font-size: 21px;
   line-height: var(--tw-leading, 28px);
   font-weight: var(--tw-font-weight, 700);
 }
@@ -411,6 +417,12 @@ button:disabled,
   line-height: var(--tw-leading, 1);
   font-weight: var(--tw-font-weight, 700);
 }
+@utility text-bubble {
+  font-family: var(--font-heading);
+  font-size: 12px;
+  line-height: var(--tw-leading, 16px);
+  font-weight: var(--tw-font-weight, 600);
+}
 @utility text-badge {
   font-family: var(--font-heading);
   font-size: 12px;
@@ -479,23 +491,12 @@ button:disabled,
   font-family: var(--font-heading);
 }
 
-/* Force Inter as the inherited default. Tailwind v4's preflight should set this
- * via --default-font-family, but the @config + JS-theme path doesn't reliably
- * populate it, so pin it explicitly here. */
+/* Pin the inherited default to --font-sans (Allo with fallbacks) so unlayered rules agree with
+ * the theme stack before utility classes apply. */
 html,
 body {
   background-color: var(--color-app-bg);
-  font-family:
-    'Inter',
-    system-ui,
-    -apple-system,
-    BlinkMacSystemFont,
-    'Segoe UI',
-    Roboto,
-    'Helvetica Neue',
-    Arial,
-    'Noto Sans',
-    sans-serif;
+  font-family: var(--font-sans);
 }
 
 #root {
@@ -703,6 +704,9 @@ body[data-hide-navbar] [data-tabbar-footer='true'] {
     opacity 250ms cubic-bezier(0.38, 0.7, 0.125, 1),
     visibility 0s linear 250ms;
 }
+body[data-hide-navbar] [data-tabbar-footer='true'] nav {
+  pointer-events: none;
+}
 
 /* Bottom-CTA footers that reserve the tab bar's room (--navbar-cushion, declared below)
  * tag themselves with data-navbar-cushion. While the navbar is hidden - notably when the
@@ -826,18 +830,21 @@ body[data-home-band]::before {
     --action-swap: var(--card-purple);
     --action-perps: #477c82;
     --action-predictions: #5b5bd6;
+    --action-packet: #b53528;
     --action-send-tint: #eceff2;
     --action-receive-tint: #eff1ee;
     --action-earn-tint: #efeef0;
     --action-swap-tint: #f0eef2;
     --action-perps-tint: #e9eff0;
     --action-predictions-tint: #ebebfa;
+    --action-packet-tint: #f6e7e5;
     --action-send-ink: #566f83;
     --action-receive-ink: #60715c;
     --action-earn-ink: #6d697b;
     --action-swap-ink: #746682;
     --action-perps-ink: #3a696e;
     --action-predictions-ink: #4747b8;
+    --action-packet-ink: #9c2b20;
     /* Each flow's accent is its tab's action colour. */
     --accent-send: var(--action-send);
     --accent-send-tint: var(--action-send-tint);
@@ -857,6 +864,9 @@ body[data-home-band]::before {
     --accent-predictions: var(--action-predictions);
     --accent-predictions-tint: var(--action-predictions-tint);
     --accent-predictions-ink: var(--action-predictions-ink);
+    --accent-packet: var(--action-packet);
+    --accent-packet-tint: var(--action-packet-tint);
+    --accent-packet-ink: var(--action-packet-ink);
     /* What a flow draws ON its fill (a glyph, the toggle thumb, the CTA label) needs 3:1 there. */
     --accent-brand-on: #ffffff;
     --accent-send-on: #ffffff;
@@ -865,6 +875,7 @@ body[data-home-band]::before {
     --accent-swap-on: #ffffff;
     --accent-perps-on: #ffffff;
     --accent-predictions-on: #ffffff;
+    --accent-packet-on: #ffffff;
     --predictions-yes-bg: #2f7236;
     --predictions-yes-on: #ffffff;
     --predictions-no-bg: #b83227;
@@ -902,10 +913,13 @@ body[data-home-band]::before {
     --tx-earn: var(--action-earn);
     --tx-perps: var(--action-perps);
     --tx-predictions: var(--action-predictions);
+    --tx-packet: var(--action-packet);
     --tx-faucet: #ba839f;
     /* A mark with no category of its own (the Activity groups' "Other"): the same neutral a
-     * cancelled row's mark already wears. */
+     * cancelled or expired row's mark wears too. */
     --tx-other: #737373;
+    /* The slate of every bridge row and Guardian op: moves no money on Miden. */
+    --tx-bridge: #777487;
     --rule-default: rgba(63, 63, 63, 0.08);
     --rule-strong: rgba(63, 63, 63, 0.16);
     --color-border-button: #cbcbcb;
@@ -975,6 +989,8 @@ body[data-home-band]::before {
     --qr-blue: #607c92;
     --qr-green: #778c72;
     --qr-purple: #847595;
+    --qr-packet: #b53528;
+    --packet-paper-ink: #8f2018;
 
     /* Design system, direction B (skills/miden-wallet-frontend/references/design-system.md).
      * Prefixed so a copied shadcn primitive can never redefine them. */
@@ -1111,6 +1127,8 @@ body[data-home-band]::before {
     --action-perps-tint: #282e2e;
     --action-predictions: #9ea2ff;
     --action-predictions-tint: #292935;
+    --action-packet: #f08a78;
+    --action-packet-tint: #332724;
     /* Dark mode's brand colours already read at 4.5:1 as text, all but the slate. */
     --action-send-ink: var(--action-send);
     --action-receive-ink: var(--action-receive);
@@ -1118,6 +1136,7 @@ body[data-home-band]::before {
     --action-swap-ink: var(--action-swap);
     --action-perps-ink: var(--action-perps);
     --action-predictions-ink: var(--action-predictions);
+    --action-packet-ink: var(--action-packet);
     /* Dark mode's send, receive and swap fills are pastels, where white falls under 3:1. */
     --accent-brand-on: #ffffff;
     --accent-send-on: #191919;
@@ -1126,6 +1145,8 @@ body[data-home-band]::before {
     --accent-swap-on: #191919;
     --accent-perps-on: #191919;
     --accent-predictions-on: #191919;
+    --accent-packet-on: #191919;
+    --tx-packet: #c94436;
     --predictions-yes-bg: #82c48c;
     --predictions-yes-on: #191919;
     --predictions-no-bg: #f27469;
@@ -1854,16 +1875,32 @@ body[data-home-band]::before {
   background: linear-gradient(to bottom, rgba(255, 255, 255, 0.08), transparent);
 }
 .lens-sheen-spot {
-  background: radial-gradient(85% 120% at 50% 0%, color-mix(in srgb, var(--accent-primary) 13%, transparent), transparent 72%);
+  background: radial-gradient(
+    85% 120% at 50% 0%,
+    color-mix(in srgb, var(--accent-primary) 13%, transparent),
+    transparent 72%
+  );
 }
 .dark .lens-sheen-spot {
-  background: radial-gradient(85% 120% at 50% 0%, color-mix(in srgb, var(--accent-primary) 20%, transparent), transparent 72%);
+  background: radial-gradient(
+    85% 120% at 50% 0%,
+    color-mix(in srgb, var(--accent-primary) 20%, transparent),
+    transparent 72%
+  );
 }
 .lens-sheen-perps {
-  background: radial-gradient(85% 120% at 50% 0%, color-mix(in srgb, var(--accent-perps) 13%, transparent), transparent 72%);
+  background: radial-gradient(
+    85% 120% at 50% 0%,
+    color-mix(in srgb, var(--accent-perps) 13%, transparent),
+    transparent 72%
+  );
 }
 .dark .lens-sheen-perps {
-  background: radial-gradient(85% 120% at 50% 0%, color-mix(in srgb, var(--accent-perps) 20%, transparent), transparent 72%);
+  background: radial-gradient(
+    85% 120% at 50% 0%,
+    color-mix(in srgb, var(--accent-perps) 20%, transparent),
+    transparent 72%
+  );
 }
 .lens-sheen-predictions {
   background: radial-gradient(

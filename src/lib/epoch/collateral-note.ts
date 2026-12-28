@@ -9,6 +9,7 @@ import {
 } from 'lib/miden/sdk/helpers';
 import { assertWasmHoldCurrent, getMidenClient, withWasmClientLock } from 'lib/miden/sdk/miden-client';
 import { soleOwnOutputNoteId } from 'lib/miden/sdk/own-output-request';
+import { awaitWithAbort, throwIfAborted } from 'lib/shared/abort';
 
 import { getCurrentMidenBlock } from './chain';
 
@@ -43,6 +44,8 @@ export interface EpochCollateralNoteArgs {
    * written VERBATIM: no reordering, truncation, hashing, or `number` round-trips.
    */
   bindingAttachmentFelts: bigint[];
+  /** Optional pre-build cancellation signal. */
+  signal?: AbortSignal;
 }
 
 export interface EpochCollateralRequest {
@@ -75,60 +78,73 @@ export interface EpochCollateralRequest {
  * both rows can bind signing to that one note.
  */
 export async function buildEpochCollateralRequestBytes(args: EpochCollateralNoteArgs): Promise<EpochCollateralRequest> {
-  // Fresh RPC head (not the local sync height) so a cold-started wallet can't
-  // understate the reclaim height. Also ensures the SDK WASM is initialized
-  // before the note classes below are constructed.
-  const currentBlock = await getCurrentMidenBlock();
-  const reclaimHeight = currentBlock + args.recallBlocks;
-  // A fresh salt per build. miden-client derives the native conversion info from the
-  // anchored block and commits `hash(CONVERSION_INFO || SALT)` itself, so nothing has
-  // to be read off the chain here. The salt is serialized with the request, and these
-  // bytes are persisted and reused, so a rebuild by a co-signer commits the same word.
-  const feeSalt = randomFeeSalt();
-  return withWasmClientLock(async hold => {
-    // The collateral asset is REMOVED from the sender's vault, so it has to carry
-    // the vault key of the slot it is actually held in - the callback flag is part
-    // of that key. Building it from faucet id + amount always yields the default
-    // Disabled flag, so a collateral faucet issuing callback-ENABLED assets
-    // addressed an empty slot and the kernel rejected the note ("failed to remove
-    // the fungible asset from the vault"), taking the whole bridge or deposit with
-    // it. Same resolution as every send path; see `resolveHeldFungibleAsset`.
-    //
-    // Read through the proxy, like the chain head above, so that under the
-    // offscreen client the vault key comes from the realm that will EXECUTE this
-    // request rather than from a second client that could disagree. The proxy read
-    // is unlocked by design and this scope already holds the client lock, which is
-    // what that contract requires.
-    const senderAccount = await midenClientProxy.getAccount(toAccountId(args.senderAccountId).toString());
-    // Before touching the returned account: an eviction during the read above
-    // hands the mutex to a successor without stopping this callback, and
-    // `resolveHeldFungibleAsset` reads `vault().fungibleAssets()` - a WASM call
-    // on an object borrowed from the client's RefCell, so continuing would be
-    // the double borrow, not a stale read. Everything in this hold is write
-    // PREP (the request is only built and serialized here, nothing is
-    // submitted), so aborting is always safe.
-    assertWasmHoldCurrent(hold, 'before the collateral vault read');
-    const asset = resolveHeldFungibleAsset(senderAccount ?? undefined, args.faucetId, args.amount);
-    const attachment = new NoteAttachment(BigUint64Array.from(args.bindingAttachmentFelts));
-    const note = Note.createP2IDENote(
-      toAccountId(args.senderAccountId),
-      toAccountId(args.allocatorId),
-      new NoteAssets([asset]),
-      reclaimHeight,
-      null,
-      NoteType.Public,
-      attachment
-    );
-    // Declared at BUILD time: the SDK exposes no setter on a finished `TransactionRequest`,
-    // only on the builder. See `feeAwareRequestBuilder` for why it starts there.
-    const builder = await feeAwareRequestBuilder(
-      (await getMidenClient()).client,
-      toAccountId(args.senderAccountId).toString(),
-      feeSalt
-    );
-    assertWasmHoldCurrent(hold, 'after the fee-aware collateral builder');
-    const request = builder.withOwnOutputNotes(new NoteArray([note])).build();
-    // Read from the request whose bytes are queued: a row's signing may create only this note.
-    return { requestBytes: request.serialize(), reclaimHeight, noteId: soleOwnOutputNoteId(request) };
-  });
+  const { signal } = args;
+  throwIfAborted(signal);
+  try {
+    // Fresh RPC head (not the local sync height) so a cold-started wallet can't
+    // understate the reclaim height. Also ensures the SDK WASM is initialized
+    // before the note classes below are constructed.
+    const currentBlock = await awaitWithAbort(getCurrentMidenBlock(), signal);
+    throwIfAborted(signal);
+    const reclaimHeight = currentBlock + args.recallBlocks;
+    // A fresh salt per build. miden-client derives the native conversion info from the
+    // anchored block and commits `hash(CONVERSION_INFO || SALT)` itself, so nothing has
+    // to be read off the chain here. The salt is serialized with the request, and these
+    // bytes are persisted and reused, so a rebuild by a co-signer commits the same word.
+    const feeSalt = randomFeeSalt();
+    return await withWasmClientLock(async hold => {
+      throwIfAborted(signal);
+      // The collateral asset is REMOVED from the sender's vault, so it has to carry
+      // the vault key of the slot it is actually held in - the callback flag is part
+      // of that key. Building it from faucet id + amount always yields the default
+      // Disabled flag, so a collateral faucet issuing callback-ENABLED assets
+      // addressed an empty slot and the kernel rejected the note ("failed to remove
+      // the fungible asset from the vault"), taking the whole bridge or deposit with
+      // it. Same resolution as every send path; see `resolveHeldFungibleAsset`.
+      //
+      // Read through the proxy, like the chain head above, so that under the
+      // offscreen client the vault key comes from the realm that will EXECUTE this
+      // request rather than from a second client that could disagree. The proxy read
+      // is unlocked by design and this scope already holds the client lock, which is
+      // what that contract requires.
+      const senderAccount = await midenClientProxy.getAccount(toAccountId(args.senderAccountId).toString());
+      throwIfAborted(signal);
+      // Before touching the returned account: an eviction during the read above
+      // hands the mutex to a successor without stopping this callback, and
+      // `resolveHeldFungibleAsset` reads `vault().fungibleAssets()` - a WASM call
+      // on an object borrowed from the client's RefCell, so continuing would be
+      // the double borrow, not a stale read. Everything in this hold is write
+      // PREP (the request is only built and serialized here, nothing is
+      // submitted), so aborting is always safe.
+      assertWasmHoldCurrent(hold, 'before the collateral vault read');
+      const asset = resolveHeldFungibleAsset(senderAccount ?? undefined, args.faucetId, args.amount);
+      const attachment = new NoteAttachment(BigUint64Array.from(args.bindingAttachmentFelts));
+      const note = Note.createP2IDENote(
+        toAccountId(args.senderAccountId),
+        toAccountId(args.allocatorId),
+        new NoteAssets([asset]),
+        reclaimHeight,
+        null,
+        NoteType.Public,
+        attachment
+      );
+      // Declared at BUILD time: the SDK exposes no setter on a finished `TransactionRequest`,
+      // only on the builder. See `feeAwareRequestBuilder` for why it starts there.
+      const midenClient = await getMidenClient();
+      throwIfAborted(signal);
+      const builder = await feeAwareRequestBuilder(
+        midenClient.client,
+        toAccountId(args.senderAccountId).toString(),
+        feeSalt
+      );
+      throwIfAborted(signal);
+      assertWasmHoldCurrent(hold, 'after the fee-aware collateral builder');
+      const request = builder.withOwnOutputNotes(new NoteArray([note])).build();
+      // Read from the request whose bytes are queued: a row's signing may create only this note.
+      return { requestBytes: request.serialize(), reclaimHeight, noteId: soleOwnOutputNoteId(request) };
+    });
+  } catch (err) {
+    throwIfAborted(signal);
+    throw err;
+  }
 }

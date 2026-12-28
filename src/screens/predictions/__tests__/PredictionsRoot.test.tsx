@@ -386,34 +386,6 @@ describe('PredictionsRoot', () => {
     expect(screen.getByTestId('predictions-portfolio-equity')).toHaveTextContent('$0.00');
   });
 
-  it('resets filters and sort and scrolls parent overflow container to top on markets-tab-reset across presentations', () => {
-    const scrollToSpy = jest.fn();
-    Object.defineProperty(HTMLElement.prototype, 'scrollTo', { configurable: true, value: scrollToSpy });
-    const { unmount } = render(
-      <div className="overflow-y-auto" data-testid="predictions-scroll-host">
-        <PredictionsRoot />
-      </div>
-    );
-
-    fireEvent.click(screen.getByTestId('predictions-cat-macro'));
-    fireEvent.click(screen.getByTestId('predictions-sort-toggle'));
-    expect(screen.queryByTestId('predictions-market-card-101')).not.toBeInTheDocument();
-
-    act(() => {
-      window.dispatchEvent(new CustomEvent('markets-tab-reset'));
-    });
-
-    expect(screen.getByTestId('predictions-market-card-101')).toBeInTheDocument();
-    expect(screen.getByTestId('predictions-sort-toggle')).toHaveTextContent('predictionsSortVolume');
-    expect(scrollToSpy).toHaveBeenCalledWith({ top: 0, behavior: 'smooth' });
-    unmount();
-
-    mockPresentation = 'command';
-    render(<PredictionsRoot />);
-    expect(screen.getByTestId('predictions-root')).toBeInTheDocument();
-    expect(screen.queryByTestId('predictions-search-input')).not.toBeInTheDocument();
-  });
-
   it('enforces Close-Only Safe Mode banner and hides Deposit while preserving Withdraw', () => {
     mockRuntime = { ...mockRuntime, closeOnly: true };
     render(<PredictionsRoot />);

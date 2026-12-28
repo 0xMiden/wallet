@@ -28,14 +28,15 @@ import {
 } from 'app/layouts/page-active';
 import { announceFooterMounted } from 'app/pages/Browser/peek-footer';
 import { BottomNav, BottomNavItem, SegmentedActionBar } from 'components/ui';
-import { UnreadDot } from 'components/ui/UnreadDot';
-import { usePreset, useTabBarMotion } from 'lib/animation';
+import { pagerMotion, playKeyframes, usePreset, useTabBarMotion } from 'lib/animation';
 import { useHasUnreadBadges } from 'lib/badges/useWalletBadges';
 import { isSwapEnabled } from 'lib/feature-flags';
 import { hapticSelection } from 'lib/mobile/haptics';
+import { boostRefreshRate } from 'lib/mobile/high-refresh-rate';
 import { isReturningFromWebview } from 'lib/mobile/webview-state';
 import { isDesktop, isIOS, isMobile } from 'lib/platform';
 import { PropsWithChildren } from 'lib/props-with-children';
+import { beginInteraction } from 'lib/ui/interaction-priority';
 import { HistoryAction, navigate, useLocation } from 'lib/woozie';
 
 /**
@@ -45,15 +46,15 @@ import { HistoryAction, navigate, useLocation } from 'lib/woozie';
  * The top action bar is mounted when the route is in the "home"
  * tab group (/, /send, /receive, /earn, /swap) so it stays visible across
  * Overview <-> Send <-> Receive <-> Earn <-> Swap transitions. Other tabs
- * (Perps, Predictions, Explore, Me) hide it, while Activity opens from the
- * topbar button as a pushed screen.
+ * (Activity, Explore, Me) hide it, while Markets (Spot, Perps, Predictions)
+ * opens from the topbar button as a pushed screen.
  *
  * Me is the personal tab destination. It embeds the settings groups, whose rows
  * keep the FullScreenPage drill-in used by every settings page (see PageRouter).
  */
 const TAB_ROUTES: Record<string, string> = {
   home: '/',
-  markets: '/markets',
+  activity: '/history',
   explore: '/browser',
   me: '/me'
 };
@@ -101,7 +102,7 @@ const TabPane: FC<TabPaneProps> = ({ id, active, children }) => {
 
 function activeTabFromPath(pathname: string): string {
   const segment = pathname.split('/')[1] ?? '';
-  if (segment === 'markets' || segment === 'perps' || segment === 'predictions') return 'markets';
+  if (segment === 'history') return 'activity';
   if (segment === 'browser') return 'explore';
   if (pathname === '/me') return 'me';
   return 'home';
@@ -248,8 +249,7 @@ const TabLayout: FC<PropsWithChildren> = ({ children }) => {
 
   const navBar = useRef<FloatingNavBarHandle>(null);
 
-  // The `fade` preset plays once, when the layout mounts. A tab change swaps
-  // panes with no animation, like a native tab bar.
+  // The `fade` preset plays once, when the layout mounts. A tab change moves only the pane it shows (below).
   const reduce = useReducedMotion();
   const fade = usePreset('fade');
   const tabBarMotionTokens = useTabBarMotion();
@@ -263,13 +263,7 @@ const TabLayout: FC<PropsWithChildren> = ({ children }) => {
     {
       id: 'home',
       label: t('home'),
-      icon: <Icon name={IconName.Home} className="w-6 h-6" fill="currentColor" />,
-      unread: hasUnreadActivity && activeTab !== 'home' ? { label: t('activityUnread') } : undefined
-    },
-    {
-      id: 'markets',
-      label: t('markets'),
-      icon: <Icon name={IconName.Markets} className="w-6 h-6" />
+      icon: <Icon name={IconName.Home} className="w-6 h-6" fill="currentColor" />
     },
     {
       id: 'explore',
@@ -277,9 +271,15 @@ const TabLayout: FC<PropsWithChildren> = ({ children }) => {
       icon: <Icon name={IconName.Explore} className="w-6 h-6" />
     },
     {
+      id: 'activity',
+      label: t('activity'),
+      icon: <Icon name={IconName.Activity} className="w-6 h-6" />,
+      unread: hasUnreadActivity ? { label: t('activityUnread') } : undefined
+    },
+    {
       id: 'me',
       label: t('profile'),
-      icon: <Icon name={IconName.User} className="w-6 h-6" fill="currentColor" />,
+      icon: <Icon name={IconName.UserFill} className="w-6 h-6" fill="currentColor" />,
       unread: hasUnreadBadges ? { label: t('activityUnread') } : undefined
     }
   ];
@@ -322,6 +322,134 @@ const TabLayout: FC<PropsWithChildren> = ({ children }) => {
   const activeAction = activeActionFromPath(pathname);
   const showActionBar = HOME_GROUP_ROUTES.has(pathname);
   const onScreen = usePageOnScreen();
+  // A tab change moves the old pane out and the new one in together, toward the side of the tab tapped. Under a slide
+  // page the change happens out of sight, and that page's own motion reveals it.
+  const contentRef = useRef<HTMLDivElement>(null);
+  const shownTabRef = useRef(activeTab);
+  const waitingRef = useRef<{ frame: number; leaving: HTMLElement; entering: HTMLElement } | null>(null);
+  const tabOrder = tabs.map(tab => tab.id);
+  const side = Math.sign(tabOrder.indexOf(activeTab) - tabOrder.indexOf(shownTabRef.current));
+  useLayoutEffect(() => {
+    const left = shownTabRef.current;
+    shownTabRef.current = activeTab;
+    if (left === activeTab) return;
+    const paneOf = (id: string) => contentRef.current?.querySelector<HTMLElement>(`:scope > [data-tab-pane="${id}"]`);
+    let leaving = paneOf(left);
+    const entering = paneOf(activeTab);
+    if (!leaving || !entering) return undefined;
+    const rest = { opacity: null, transform: null };
+    const place = () => {
+      playKeyframes(leaving!, null, 0, rest);
+      playKeyframes(entering, null, 0, rest);
+      leaving!.style.visibility = 'hidden';
+    };
+    // A tap before the last change started to move: that change's old page is still the one drawn.
+    const waiting = waitingRef.current;
+    waitingRef.current = null;
+    if (waiting) {
+      cancelAnimationFrame(waiting.frame);
+      if (waiting.leaving !== entering && waiting.leaving !== leaving) {
+        // Keep the originally visible pane as `leaving` so A -> B -> C does not flash blank while B is at opacity 0.
+        leaving.style.visibility = 'hidden';
+        playKeyframes(leaving, null, 0, rest);
+        leaving = waiting.leaving;
+      }
+    }
+    const still = reduce || !onScreen || isReturningFromWebview() || typeof entering.animate !== 'function';
+    if (still || waiting?.leaving === entering) {
+      place();
+      return undefined;
+    }
+    // Background work waits for the move, so it takes no frame from it.
+    const endHold = beginInteraction();
+    const holdTimer = setTimeout(endHold, pagerMotion.tabHoldMs);
+    boostRefreshRate(pagerMotion.tabHoldMs);
+
+    // A tap during a change starts each pane from where it is drawn.
+    const drawn = (pane: HTMLElement) => {
+      const { opacity, transform } = getComputedStyle(pane);
+      return { opacity: Number(opacity || 1), transform: transform || 'none' };
+    };
+    const easing = pagerMotion.tabEasing;
+    const enterFrom = drawn(entering);
+    if (enterFrom.opacity === 1) {
+      enterFrom.opacity = 0;
+      enterFrom.transform = `translateX(${side * pagerMotion.tabNudgePx}px)`;
+    }
+    const exitFrom = drawn(leaving);
+
+    // Drawing a page that was hidden can take several frames, which would use up the move before it is seen. So the
+    // new page is first drawn clear, over the old one as it stands, and both move from the frame after that.
+    const leavingPane = leaving;
+    leavingPane.style.visibility = 'visible';
+    playKeyframes(leavingPane, null, 0, exitFrom);
+    playKeyframes(entering, null, 0, enterFrom);
+    const move = () => {
+      waitingRef.current = null;
+      const away = `translateX(${-side * pagerMotion.tabNudgePx}px)`;
+      const exit = playKeyframes(
+        leavingPane,
+        [
+          { ...exitFrom, easing },
+          { opacity: 0, transform: away }
+        ],
+        pagerMotion.tabExitMs,
+        rest
+      );
+      const hide = () => {
+        // A change back to this pane cancels its exit, and the render has shown it again.
+        if (leavingPane.hasAttribute('inert')) leavingPane.style.visibility = 'hidden';
+      };
+      if (exit) {
+        exit.onfinish = hide;
+        exit.oncancel = hide;
+      } else hide();
+      const duration = pagerMotion.tabEnterHoldMs + pagerMotion.tabEnterMs;
+      playKeyframes(
+        entering,
+        [
+          enterFrom,
+          { ...enterFrom, offset: pagerMotion.tabEnterHoldMs / duration, easing },
+          { opacity: 1, transform: 'none' }
+        ],
+        duration,
+        rest
+      );
+    };
+    const next = { frame: 0, leaving: leavingPane, entering };
+    waitingRef.current = next;
+    next.frame = requestAnimationFrame(() => {
+      next.frame = requestAnimationFrame(move);
+    });
+    return () => {
+      clearTimeout(holdTimer);
+      endHold();
+    };
+  }, [activeTab, onScreen, reduce, side]);
+  useEffect(() => {
+    if (onScreen) return;
+    const waiting = waitingRef.current;
+    if (!waiting) return;
+    cancelAnimationFrame(waiting.frame);
+    waitingRef.current = null;
+    const rest = { opacity: null, transform: null };
+    playKeyframes(waiting.entering, null, 0, rest);
+    playKeyframes(waiting.leaving, null, 0, rest);
+    if (waiting.leaving.hasAttribute('inert')) waiting.leaving.style.visibility = 'hidden';
+  }, [onScreen]);
+  useEffect(
+    () => () => {
+      const waiting = waitingRef.current;
+      if (!waiting) return;
+      cancelAnimationFrame(waiting.frame);
+      waitingRef.current = null;
+      const rest = { opacity: null, transform: null };
+      playKeyframes(waiting.entering, null, 0, rest);
+      playKeyframes(waiting.leaving, null, 0, rest);
+      if (waiting.leaving.hasAttribute('inert')) waiting.leaving.style.visibility = 'hidden';
+    },
+    []
+  );
   const navDiscovery = useFeatureDiscovery<HTMLDivElement>('bottom_nav', onScreen);
   const actionDiscovery = useFeatureDiscovery<HTMLDivElement>(
     'home_actions',
@@ -353,14 +481,6 @@ const TabLayout: FC<PropsWithChildren> = ({ children }) => {
   // Home tap from /send, /receive, etc. returns to Overview; a tap on the
   // route we're already on stays a silent no-op.
   const handleTabChange = (id: string) => {
-    if (id === 'markets' && activeTab === 'markets') {
-      hapticSelection();
-      if (pathname !== '/markets') {
-        navigate('/markets', HistoryAction.Push, 'bottom_nav');
-      }
-      window.dispatchEvent(new CustomEvent('markets-tab-reset'));
-      return;
-    }
     const to = TAB_ROUTES[id];
     if (to && to !== pathname) {
       hapticSelection();
@@ -379,10 +499,10 @@ const TabLayout: FC<PropsWithChildren> = ({ children }) => {
     }
   };
 
-  const handleActivityOpen = () => {
+  const handleMarketsOpen = () => {
     hapticSelection();
-    actionDiscovery.select('activity');
-    navigate('/history', HistoryAction.Push, 'home_actions');
+    actionDiscovery.select('markets');
+    navigate('/markets', HistoryAction.Push, 'home_actions');
   };
 
   // Platform-specific sizing:
@@ -421,9 +541,9 @@ const TabLayout: FC<PropsWithChildren> = ({ children }) => {
           />
           <motion.button
             type="button"
-            data-testid="topbar-activity-button"
-            aria-label={hasUnreadActivity ? `${t('activity')}, ${t('activityUnread')}` : t('activity')}
-            onClick={handleActivityOpen}
+            data-testid="topbar-markets-button"
+            aria-label={t('markets')}
+            onClick={handleMarketsOpen}
             {...tabBarMotionTokens.press}
             className={classNames(
               'relative flex size-11 shrink-0 items-center justify-center rounded-full',
@@ -432,14 +552,7 @@ const TabLayout: FC<PropsWithChildren> = ({ children }) => {
               'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-primary/30'
             )}
           >
-            <Icon name={IconName.Activity} size="md" />
-            <UnreadDot
-              unread={hasUnreadActivity}
-              placement="badge"
-              label={t('activityUnread')}
-              data-testid="topbar-activity-unread"
-              className={classNames('top-0.5 right-0.5', isMobile() ? 'ring-action-bar' : 'ring-app-bg')}
-            />
+            <Icon name={IconName.Markets} size="md" />
           </motion.button>
         </div>
       </div>
@@ -473,8 +586,9 @@ const TabLayout: FC<PropsWithChildren> = ({ children }) => {
       onScrollCapture={isMobile() && onScreen ? event => navBar.current?.handleScroll(event) : undefined}
     >
       {/* Every visited tab keeps its pane mounted under the same key, so a tab
-          change is one visibility swap with no remount and no animation. */}
+          change is one visibility swap with no remount. */}
       <motion.div
+        ref={contentRef}
         className="flex-1 min-h-0 relative"
         initial={initial}
         animate={fade.animate}

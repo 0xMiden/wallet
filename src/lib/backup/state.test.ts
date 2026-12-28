@@ -70,6 +70,16 @@ describe('readBackupState', () => {
     expect(readBackupState(JSON.parse(JSON.stringify(state)))).toEqual(state);
   });
 
+  it('migrates pre-upgrade backup state missing the badges feature slot cleanly', () => {
+    const raw: Record<string, unknown> = JSON.parse(JSON.stringify(filledState()));
+    const features = raw.features as Record<string, unknown>;
+    delete features.badges;
+    const migrated = readBackupState(raw);
+    expect(migrated).not.toBeNull();
+    expect(migrated?.features.accounts).toEqual(filledState().features.accounts);
+    expect(migrated?.features.badges).toEqual({ etag: null, cursor: null, entries: {} });
+  });
+
   it.each<[string, (raw: Record<string, unknown>) => void]>([
     ['another version', raw => (raw.v = 2)],
     ['no public key', raw => delete raw.publicKey],

@@ -74,7 +74,7 @@ export const AmountProgress: FC<AmountProgressProps> = ({
           {label}
         </span>
         {percentage !== undefined && (
-          <span className="shrink-0 text-sm font-semibold text-text-secondary-token">{percentageText}</span>
+          <span className="shrink-0 text-sm font-semibold text-muted">{percentageText}</span>
         )}
       </div>
 

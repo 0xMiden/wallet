@@ -12,7 +12,7 @@ import {
 } from '@miden-sdk/miden-wallet-adapter-base';
 
 import { TransactionOutput } from 'lib/miden/db/types';
-import { GuardianInfo } from 'lib/shared/types';
+import { AuthScheme, GuardianInfo } from 'lib/shared/types';
 
 // The adapter-base 0.17.0 InputNoteDetails lacks standardPayment; drop this alias once the wallet moves to the adapter that adds it.
 export type DAppConsumableNote = InputNoteDetails & { standardPayment: boolean };
@@ -34,7 +34,9 @@ export type MidenDAppRequest =
   | MidenDAppWaitForTxRequest
   | MidenDAppGuardianInfoRequest
   | MidenDAppLoginKeyRequest
-  | MidenDAppLoginSignRequest;
+  | MidenDAppLoginSignRequest
+  | MidenDAppGuardianAuthRequest
+  | MidenDAppMultisigProposalApprovalRequest;
 
 export type MidenDAppResponse =
   | MidenDAppGetCurrentPermissionResponse
@@ -51,7 +53,9 @@ export type MidenDAppResponse =
   | MidenDAppWaitForTxResponse
   | MidenDAppGuardianInfoResponse
   | MidenDAppLoginKeyResponse
-  | MidenDAppLoginSignResponse;
+  | MidenDAppLoginSignResponse
+  | MidenDAppGuardianAuthResponse
+  | MidenDAppMultisigProposalApprovalResponse;
 
 export interface MidenDAppMessageBase {
   type: MidenDAppMessageType;
@@ -87,7 +91,11 @@ export enum MidenDAppMessageType {
   LoginKeyRequest = 'LOGIN_KEY_REQUEST',
   LoginKeyResponse = 'LOGIN_KEY_RESPONSE',
   LoginSignRequest = 'LOGIN_SIGN_REQUEST',
-  LoginSignResponse = 'LOGIN_SIGN_RESPONSE'
+  LoginSignResponse = 'LOGIN_SIGN_RESPONSE',
+  GuardianAuthRequest = 'GUARDIAN_AUTH_REQUEST',
+  GuardianAuthResponse = 'GUARDIAN_AUTH_RESPONSE',
+  MultisigProposalApprovalRequest = 'MULTISIG_PROPOSAL_APPROVAL_REQUEST',
+  MultisigProposalApprovalResponse = 'MULTISIG_PROPOSAL_APPROVAL_RESPONSE'
 }
 
 /**
@@ -213,6 +221,136 @@ export interface MidenDAppLoginSignResponse extends MidenDAppMessageBase {
   type: MidenDAppMessageType.LoginSignResponse;
   // Base64 of the 66-byte signature.
   signature: string;
+}
+
+export interface GuardianAuthSessionGrantFields {
+  signerCommitment: string;
+  sessionPublicKey: string;
+  /** Caller origin when supplied; validated against the browser-verified origin. */
+  origin?: string;
+  /** Unix epoch seconds matching Guardian's v1 session grant digest format. */
+  issuedAt: number;
+  /** Unix epoch seconds matching Guardian's v1 session grant digest format. */
+  expiresAt: number;
+  guardianCommitment: string;
+  network: string;
+}
+
+interface GuardianAuthOperationBase {
+  version?: 1;
+  guardianEndpoint?: string;
+  signerCommitment: string;
+  /** Optional 32-byte 0x-hex client-computed RPO256 digest checked against WASM recomputation. */
+  digest?: string;
+}
+
+export type GuardianAuthOperation = GuardianAuthOperationBase &
+  (
+    | {
+        kind: 'accountRequest';
+        accountId: string;
+        /** Unix epoch milliseconds matching Guardian's AuthDigest timestamp. */
+        timestamp: number;
+        /** Base64 of canonical request bytes; absent for a request without a body. */
+        requestPayload?: string;
+      }
+    | {
+        kind: 'lookup';
+        keyCommitment: string;
+        /** Unix epoch milliseconds. */
+        timestampMs: number;
+      }
+    | {
+        kind: 'sessionGrant';
+        grant: GuardianAuthSessionGrantFields;
+      }
+    | {
+        kind: 'sessionRevokeAll';
+        /** Unix epoch milliseconds. */
+        timestampMs: number;
+      }
+  );
+
+export type GuardianAuthOperationInput = GuardianAuthOperationBase &
+  (
+    | {
+        kind: 'accountRequest';
+        accountId: string;
+        /** Unix epoch milliseconds matching Guardian's AuthDigest timestamp. */
+        timestamp: number;
+        /** Canonical request bytes (Uint8Array or Base64 string); absent for a request without a body. */
+        requestPayload?: Uint8Array | string;
+      }
+    | {
+        kind: 'lookup';
+        keyCommitment: string;
+        /** Unix epoch milliseconds. */
+        timestampMs: number;
+      }
+    | {
+        kind: 'sessionGrant';
+        grant: GuardianAuthSessionGrantFields;
+      }
+    | {
+        kind: 'sessionRevokeAll';
+        /** Unix epoch milliseconds. */
+        timestampMs: number;
+      }
+  );
+
+export interface MultisigProposalApprovalRequestInput {
+  version?: 1;
+  /** Serialized Miden `TransactionSummary` (raw bytes or Base64 string). */
+  txSummary: Uint8Array | string;
+  /** Optional 32-byte 0x-hex commitment cross-checked against `TransactionSummary.toCommitment()`. */
+  commitment?: string;
+  multisigAccountId?: string;
+  guardianEndpoint?: string;
+  /** Optional 32-byte 0x-hex commitment cross-checked against the connected account key. */
+  signerCommitment?: string;
+}
+
+export interface MidenDAppGuardianAuthRequest extends MidenDAppMessageBase {
+  type: MidenDAppMessageType.GuardianAuthRequest;
+  version: 1;
+  sourceAccountId: string;
+  sourcePublicKey: string;
+  operation: GuardianAuthOperation;
+}
+
+export interface MidenDAppGuardianAuthResponse extends MidenDAppMessageBase {
+  type: MidenDAppMessageType.GuardianAuthResponse;
+  /** Base64 of the raw signature bytes (65-byte ECDSA r||s||v without scheme tag, or Falcon signature bytes). */
+  signature: string;
+  scheme: AuthScheme;
+  /** Base64 of the 33-byte compressed secp256k1 public key when `scheme === 'ecdsa'`. */
+  publicKey?: string;
+  /** Base64 of the 32-byte RPO256 digest word that was signed. */
+  signedCommitment: string;
+}
+
+export interface MidenDAppMultisigProposalApprovalRequest extends MidenDAppMessageBase {
+  type: MidenDAppMessageType.MultisigProposalApprovalRequest;
+  version: 1;
+  sourceAccountId: string;
+  sourcePublicKey: string;
+  /** Base64 of the serialized Miden `TransactionSummary`. */
+  txSummary: string;
+  commitment?: string;
+  multisigAccountId?: string;
+  guardianEndpoint?: string;
+  signerCommitment?: string;
+}
+
+export interface MidenDAppMultisigProposalApprovalResponse extends MidenDAppMessageBase {
+  type: MidenDAppMessageType.MultisigProposalApprovalResponse;
+  /** Base64 of the raw signature bytes (65-byte ECDSA r||s||v without scheme tag, or Falcon signature bytes). */
+  signature: string;
+  scheme: AuthScheme;
+  /** Base64 of the 33-byte compressed secp256k1 public key when `scheme === 'ecdsa'`. */
+  publicKey?: string;
+  /** Base64 of the 32-byte `TransactionSummary.toCommitment()` word that was signed. */
+  signedCommitment: string;
 }
 
 export interface MidenDAppAssetsRequest extends MidenDAppMessageBase {

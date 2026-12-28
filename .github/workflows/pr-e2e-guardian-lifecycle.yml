@@ -218,6 +218,21 @@ jobs:
             [[ "$GUARDIAN_B_IMAGE_TAG_INPUT" =~ $tag_re ]] || { echo "guardian_b_image_tag is not a vX.Y.Z[-rc.N] tag" >&2; exit 1; }
             export GUARDIAN_B_IMAGE_TAG="$GUARDIAN_B_IMAGE_TAG_INPUT"
           fi
+          is_exec_supported() {
+            local tag="${1#v}"
+            [ -z "$tag" ] && return 0
+            local major="${tag%%.*}"
+            local rest="${tag#*.}"
+            local minor="${rest%%.*}"
+            [ "$major" -gt 0 ] || { [ "$major" -eq 0 ] && [ "$minor" -ge 22 ]; }
+          }
+          expect_execution=true
+          is_exec_supported "$GUARDIAN_IMAGE_TAG_INPUT" || expect_execution=false
+          is_exec_supported "$GUARDIAN_B_IMAGE_TAG_INPUT" || expect_execution=false
+          echo "GUARDIAN_EXPECT_EXECUTION=$expect_execution" >> "$GITHUB_ENV"
+          if [ "$expect_execution" = "false" ]; then
+            export GUARDIAN_PROVING_ENABLED=false
+          fi
           docker compose --env-file versions.env -f docker-compose.local.yml --profile guardian --profile guardian-switch config --format json \
             | jq -r '.services | to_entries[] | select(.key == "guardian" or .key == "guardian-b") | "\(.key): \(.value.image)"'
           for attempt in 1 2 3; do
@@ -278,6 +293,20 @@ jobs:
             docker compose --env-file versions.env --profile guardian --profile guardian-switch -f docker-compose.local.yml logs --no-color | tail -150
             exit 1
           fi
+          for pair in "3000:A" "3001:B"; do
+            port="${pair%%:*}"
+            label="${pair##*:}"
+            status_json=$(curl -fsS -m 5 "http://127.0.0.1:${port}/status")
+            echo "guardian ${label}(${port}) /status: ${status_json}"
+            if [ "${GUARDIAN_EXPECT_EXECUTION:-true}" = "true" ]; then
+              enabled=$(printf '%s' "$status_json" | jq -r '.execution.enabled // false')
+              if [ "$enabled" != "true" ]; then
+                echo "::error::guardian ${label}(${port}) /status did not report execution.enabled=true"
+                docker compose --env-file versions.env --profile guardian --profile guardian-switch -f docker-compose.local.yml logs --no-color | tail -150
+                exit 1
+              fi
+            fi
+          done
       - name: Test the required-case report check
         run: node --test scripts/ci/require-playwright-case.test.mjs
       - name: Run guardian lifecycle specs
@@ -285,7 +314,28 @@ jobs:
         # by playwright.guardian.config.ts) is deliberate for this suite -- a
         # flake here is a bug to fix, not to paper over (design doc §11).
         # GUARDIAN_E2E_SUITE (job env) selects PR happy-path vs the full suite.
-        run: xvfb-run -a yarn playwright test --config playwright.guardian.config.ts
+        run: |
+          set -o pipefail
+          xvfb-run -a yarn playwright test --config playwright.guardian.config.ts 2>&1 | tee "${{ runner.temp }}/guardian-playwright.log"
+      - name: Report Guardian execution logs
+        if: always()
+        working-directory: playwright/e2e/local-stack
+        run: |
+          compose="docker compose --env-file versions.env --profile guardian --profile guardian-switch -f docker-compose.local.yml"
+          for pair in "guardian:A" "guardian-b:B"; do
+            svc="${pair%%:*}"
+            label="${pair##*:}"
+            logs="$($compose logs --no-color "$svc" || true)"
+            printf 'guardian %s (%s): submitted=%s canonicalized=%s failed=%s\n' \
+              "$label" "$svc" \
+              "$(printf '%s\n' "$logs" | grep -c 'Guardian execution submitted' || true)" \
+              "$(printf '%s\n' "$logs" | grep -c 'Canonicalizing delta' || true)" \
+              "$(printf '%s\n' "$logs" | grep -cE 'Guardian execution failed|execution_failed' || true)"
+          done
+          pw_log="${RUNNER_TEMP}/guardian-playwright.log"
+          if [ -f "$pw_log" ]; then
+            grep -E "Executed proposal .* via Guardian delegated proving|via wallet-side proving|in doubt|Failed to roll back" "$pw_log" | head -40 || true
+          fi
       - name: Require the Falcon key switch and recovery case
         run: >-
           node scripts/ci/require-playwright-case.mjs test-results/results.json
@@ -296,6 +346,12 @@ jobs:
           node scripts/ci/require-playwright-case.mjs test-results/results.json
           guardian-signature-scheme.spec.ts
           'returns both Wallet keys to ECDSA and spends after phrase recovery' ''
+      - name: Require the Guardian delegated proving case
+        if: env.GUARDIAN_EXPECT_EXECUTION == 'true'
+        run: >-
+          node scripts/ci/require-playwright-case.mjs test-results/results.json
+          guardian-delegated-proving.spec.ts
+          'proves consume, public P2ID send, private P2ID send, and recipient consume via Guardian v0.22.0' ''
       - name: Capture OS memory / OOM diagnostics on failure
         if: failure()
         # The guardian recovery specs kill the wallet page mid device-key-

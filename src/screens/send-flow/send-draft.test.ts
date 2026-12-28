@@ -1,4 +1,4 @@
-import { type SendDraft, setSendDraft, consumeSendDraft, clearSendDraft } from './send-draft';
+import { type SendDraft, setSendDraft, consumeSendDraft, clearSendDraft, hasSendDraft } from './send-draft';
 
 const makeDraft = (over: Partial<SendDraft> = {}): SendDraft => ({
   amount: '12.5',
@@ -20,6 +20,7 @@ describe('send-draft', () => {
     });
 
     it('clearSendDraft is a no-op when already empty', () => {
+      expect(hasSendDraft()).toBe(false);
       expect(() => clearSendDraft()).not.toThrow();
       expect(consumeSendDraft()).toBeNull();
     });
@@ -28,7 +29,9 @@ describe('send-draft', () => {
   describe('setSendDraft', () => {
     it('stores a draft for the next consume', () => {
       setSendDraft(makeDraft());
+      expect(hasSendDraft()).toBe(true);
       expect(consumeSendDraft()).toEqual(makeDraft());
+      expect(hasSendDraft()).toBe(false);
     });
 
     it('returns undefined (void)', () => {

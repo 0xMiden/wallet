@@ -8,7 +8,13 @@ import Dexie from 'dexie';
 
 import { reportGuardianNoteRecoveryProgress } from 'lib/guardian-note-recovery-progress';
 import { getGuardianEndpointsForNetwork } from 'lib/miden-chain/constants';
-import { getEffectiveNetworkName, provenBadgeNetwork } from 'lib/miden-chain/effective-endpoints';
+import {
+  getEffectiveNetworkName,
+  getEndpointState,
+  provenBadgeNetwork,
+  sameEndpointState,
+  type EndpointState
+} from 'lib/miden-chain/effective-endpoints';
 import { cacheScope } from 'lib/miden-chain/native-asset';
 import { initBridgeConfig } from 'lib/remote-config/runtime';
 import { sameGuardianEndpoint } from 'lib/settings/helpers';
@@ -29,7 +35,7 @@ import {
   reconcileRecoveredSwaps,
   sameNonemptyNotes
 } from '../guardian/history';
-import { GuardianHistoryFeeUnavailableError } from '../guardian/history-errors';
+import { GuardianHistoryFeeUnavailableError, isRecoveryContextReplacedError } from '../guardian/history-errors';
 import {
   readGuardianHistoryGeneration,
   readGuardianHistoryState,
@@ -39,8 +45,17 @@ import { db, transactions } from '../repo';
 import { canonicalWalletAccountId } from '../sdk/helpers';
 import { isPipelineKillLink } from '../sdk/sdk-error-code';
 import { isWasmClientPoisonedError } from '../sdk/wasm-client-poison';
+import { WalletStorageUnavailableError } from '../storage-health';
+import { currentGuardianWriteGeneration } from '../sync-backoff';
 
 class HistoryInterrupted extends Error {}
+class HistoryPrefetchCancelled extends Error {}
+
+export const HISTORY_DELTA_CONCURRENCY = 6;
+export const HISTORY_WRITE_BATCH_SIZE = 20;
+export const HISTORY_P2IDE_BATCH_SIZE = 50;
+const HISTORY_P2IDE_BATCH_BYTES = 8 * 1024 * 1024;
+const MAX_REPLAY_RETRIES = 1;
 
 const isOwnOperator = (ownOperators: string[], operator: string) =>
   ownOperators.some(own => sameGuardianEndpoint(own, operator));
@@ -198,15 +213,31 @@ const invalidDataHistorySources = new Set<string>();
 const abortedDecodeHistorySources = new Set<string>();
 const deferredFailureHistorySources = new Set<string>();
 let unsupportedHistorySession = 0;
+let lastHistoryEndpointEpoch = currentGuardianWriteGeneration();
+let lastHistoryEndpointState: EndpointState | undefined;
 // Read through a function so a closure made inside the pass's loops carries no reference to the variable itself.
 const currentHistorySession = () => unsupportedHistorySession;
 
 export function forgetUnsupportedHistorySources(): void {
+  lastHistoryEndpointEpoch = currentGuardianWriteGeneration();
+  lastHistoryEndpointState = getEndpointState();
   unsupportedHistorySession++;
   unsupportedHistorySources.clear();
   invalidDataHistorySources.clear();
   abortedDecodeHistorySources.clear();
   deferredFailureHistorySources.clear();
+}
+
+function syncHistoryEndpointEpoch(): void {
+  const currentEndpoints = getEndpointState();
+  if (
+    currentGuardianWriteGeneration() === lastHistoryEndpointEpoch &&
+    (lastHistoryEndpointState === undefined || sameEndpointState(currentEndpoints, lastHistoryEndpointState))
+  ) {
+    lastHistoryEndpointState = currentEndpoints;
+    return;
+  }
+  forgetUnsupportedHistorySources();
 }
 
 export interface GuardianHistoryRecoveryContext {
@@ -225,6 +256,12 @@ export interface GuardianHistoryRecoveryContext {
   shouldYieldCheap?: () => Promise<string | null>;
   /** The history generation the detached run read when it started; every write of this pass is bound to it. */
   generation: string;
+  /** Endpoint epoch captured when the detached run started; defaults to the current epoch. */
+  endpointEpoch?: number;
+  /** Endpoint state captured when the detached run started; defaults to the current state. */
+  endpointState?: EndpointState;
+  /** Endpoint scope bound to `history` progress checkpoints written by this pass. */
+  publicScope?: string;
 }
 
 export function classifyHistoryFailure(error: Error): GuardianHistoryFailure {
@@ -244,8 +281,16 @@ export function classifyHistoryFailure(error: Error): GuardianHistoryFailure {
   }
 }
 
+function isAuthenticationReplay(error: unknown): boolean {
+  return error instanceof GuardianHttpError && error.code === 'authentication_replay';
+}
+
 // Each attempt reads the session once, as it is issued, and hands it to the request and to its failure alike.
-async function historyRequest<T>(request: (session: number) => Promise<T>, check: () => Promise<void>): Promise<T> {
+async function historyRequest<T>(
+  request: (session: number) => Promise<T>,
+  check: () => Promise<void>,
+  onReplay?: () => void
+): Promise<T> {
   const attempt = async () => {
     const session = unsupportedHistorySession;
     try {
@@ -254,14 +299,32 @@ async function historyRequest<T>(request: (session: number) => Promise<T>, check
       throw new HistoryRequestFailed(session, error);
     }
   };
+  let transientRetried = false;
+  let replayRetries = 0;
   await check();
-  try {
-    return await attempt();
-  } catch (error) {
-    const cause = error instanceof HistoryRequestFailed ? error.cause : error;
-    if (cause instanceof GuardianHttpError && cause.status < 500 && cause.status !== 429) throw error;
-    await check();
-    return attempt();
+  for (;;) {
+    try {
+      return await attempt();
+    } catch (error) {
+      const cause = error instanceof HistoryRequestFailed ? error.cause : error;
+      if (isAuthenticationReplay(cause) && replayRetries < MAX_REPLAY_RETRIES) {
+        onReplay?.();
+        replayRetries++;
+        await new Promise(resolve => setTimeout(resolve, 100 + Math.floor(Math.random() * 150)));
+        await check();
+        continue;
+      }
+      if (transientRetried || (cause instanceof GuardianHttpError && cause.status < 500 && cause.status !== 429)) {
+        throw error;
+      }
+      transientRetried = true;
+      if (cause instanceof GuardianHttpError && cause.status === 429) {
+        onReplay?.();
+        const retryAfterMs = Math.min(5_000, Math.max(0, (cause.retryAfterSecs?.() ?? 0) * 1_000));
+        await new Promise(resolve => setTimeout(resolve, retryAfterMs || 100));
+      }
+      await check();
+    }
   }
 }
 
@@ -295,13 +358,26 @@ export async function hasFailedGuardianHistory(account: WalletAccount): Promise<
 }
 
 export async function recoverGuardianHistory(account: WalletAccount, context: GuardianHistoryRecoveryContext) {
-  if (await hasFailedGuardianHistory(account)) {
+  const startEndpointEpoch = context.endpointEpoch ?? currentGuardianWriteGeneration();
+  const startEndpoints = context.endpointState ?? getEndpointState();
+  const recoveryBound = { generation: context.generation, endpoints: startEndpoints };
+  syncHistoryEndpointEpoch();
+  const endpointChanged = () =>
+    currentGuardianWriteGeneration() !== startEndpointEpoch || !sameEndpointState(startEndpoints, getEndpointState());
+  if (endpointChanged()) {
+    return { deferred: true, sourceFailures: 0, restored: 0, deferredSources: 0 };
+  }
+  const hasFailed = await hasFailedGuardianHistory(account);
+  if (endpointChanged()) {
+    return { deferred: true, sourceFailures: 0, restored: 0, deferredSources: 0 };
+  }
+  if (hasFailed) {
     return { deferred: false, sourceFailures: 1, restored: 0, failed: true, deferredSources: 0 };
   }
   const network = getEffectiveNetworkName();
   const canonicalAccountId = canonicalWalletAccountId(account.publicKey);
   const initialState = await readGuardianHistoryState();
-  if (initialState.generation !== context.generation) {
+  if (initialState.generation !== context.generation || endpointChanged()) {
     return { deferred: true, sourceFailures: 0, restored: 0, deferredSources: 0 };
   }
   const local = await transactions.where('accountId').equals(account.publicKey).toArray();
@@ -319,23 +395,41 @@ export async function recoverGuardianHistory(account: WalletAccount, context: Gu
   // The network's operators are the config document's list, so the stored document is in memory before the read: a
   // pass that ran first would ask the bundled list, and an operator the document removed with it.
   await initBridgeConfig();
+  if (endpointChanged()) {
+    return { deferred: true, sourceFailures: 0, restored: 0, deferredSources: 0 };
+  }
   const operators = normalizeHistoryOperators([current, ...getGuardianEndpointsForNetwork(network), ...previous]);
   const ownOperators = normalizeHistoryOperators([current, ...previous]);
-  // Every write of this pass relies on this: reportHistory carries no guard of its own.
+  // `reportHistory` guards writes by reusing `interruptedBy` (with `checkYield` or a no-yield predicate).
   const interruptedBy = (yields: () => Promise<string | null>) => async () => {
     if (await yields()) return true;
-    if (network !== getEffectiveNetworkName()) return true;
-    return (await readGuardianHistoryGeneration()) !== context.generation;
+    if (network !== getEffectiveNetworkName() || endpointChanged()) return true;
+    if ((await readGuardianHistoryGeneration()) !== context.generation) return true;
+    return network !== getEffectiveNetworkName() || endpointChanged();
   };
   const interrupted = interruptedBy(context.shouldYield);
   // `shouldYield` reads every queued and generating transaction, a scan that grows with the restored history, so
   // the pass makes it once per entry (`check`) and gives every other check the wallet-lock part alone (`checkCheap`).
   const interruptedCheaply = interruptedBy(context.shouldYieldCheap ?? context.shouldYield);
+  const interruptedWithoutYield = interruptedBy(async () => null);
   const check = async () => {
     if (await interrupted()) throw new HistoryInterrupted();
   };
   const checkCheap = async () => {
     if (await interruptedCheaply()) throw new HistoryInterrupted();
+  };
+  const checkNoYield = async () => {
+    if (await interruptedWithoutYield()) throw new HistoryInterrupted();
+  };
+  const saveOrInterrupt = async (next: GuardianHistoryCheckpoint): Promise<void> => {
+    await checkCheap();
+    const saved = await saveGuardianHistoryCheckpoint(
+      context.generation,
+      next,
+      () => network === getEffectiveNetworkName() && !endpointChanged()
+    );
+    if (!saved) throw new HistoryInterrupted();
+    await checkCheap();
   };
   let sourceFailures = 0;
   let deferredSources = 0;
@@ -343,15 +437,19 @@ export async function recoverGuardianHistory(account: WalletAccount, context: Gu
   const terminal: GuardianHistoryCheckpoint[] = [];
   let restored = local.filter(row => row.recovered && row.recovery?.network === network).length;
   const commitments = new Map<string, string>();
-  const reportHistory = async (operator: string) => {
+  const reportHistory = async (operator: string, checkYield = true) => {
+    const stop = checkYield ? checkCheap : checkNoYield;
+    await stop();
     await reportGuardianNoteRecoveryProgress({
       accountId: account.publicKey,
       step: 'history',
       operator,
       restored,
       sourcesClean: true,
-      historyGeneration: context.generation
+      historyGeneration: context.generation,
+      publicScope: context.publicScope
     });
+    await stop();
   };
   // Ticks run one at a time on one chain, and the phase awaits it before returning, so no tick lands after the
   // terminal record. A progress write never fails the recovery it narrates, so a tick never rejects.
@@ -365,16 +463,18 @@ export async function recoverGuardianHistory(account: WalletAccount, context: Gu
       if (stopped || operator === undefined) return;
       await reportHistory(operator);
     } catch (error) {
+      if (error instanceof HistoryInterrupted) return;
       console.warn('[GuardianHistory] Could not refresh the live progress record:', error);
     }
   };
-  // Only a clean notes pass reaches this phase, so a retry may resume here.
-  if (operators[0] !== undefined) await reportHistory(operators[0]);
   const refresh = setInterval(() => {
     ticks = ticks.then(tick);
   }, GUARDIAN_HISTORY_PROGRESS_REFRESH_MS);
   try {
+    // Only a clean notes pass reaches this phase, so a retry may resume here.
+    if (operators[0] !== undefined) await reportHistory(operators[0], false);
     for (const operator of operators) {
+      if (endpointChanged()) throw new HistoryInterrupted();
       const id = historyCheckpointId(network, canonicalAccountId, operator);
       const stored = initialState.checkpoints[id];
       // Only a current-version checkpoint resumes, so every save carries the version the fee stop matches.
@@ -428,7 +528,9 @@ export async function recoverGuardianHistory(account: WalletAccount, context: Gu
         if (checkpoint.cursor && checkpoint.cursor.length > MAX_HISTORY_CURSOR_LENGTH)
           throw new GuardianHistoryDataError('Saved Guardian history cursor exceeds the length limit');
         await check();
+        dataSession = currentHistorySession();
         const { guardian, guardianAccountId } = await context.createClient(account, operator);
+        const deltaConcurrency = { value: HISTORY_DELTA_CONCURRENCY };
         while (!checkpoint.completed) {
           await reportHistory(operator);
           const pageCheckpoint = checkpoint;
@@ -457,7 +559,7 @@ export async function recoverGuardianHistory(account: WalletAccount, context: Gu
             const unsupportedPasses = (checkpoint.unsupportedPasses ?? 0) + 1;
             const exhausted = unsupportedPasses >= MAX_UNSUPPORTED_HISTORY_PASSES;
             checkpoint = { ...checkpoint, failure: 'unsupported', unsupportedPasses, completed: exhausted && !own };
-            if (!(await saveGuardianHistoryCheckpoint(context.generation, checkpoint))) throw new HistoryInterrupted();
+            await saveOrInterrupt(checkpoint);
             if (exhausted && own) {
               sourceFailures++;
               terminal.push(checkpoint);
@@ -498,6 +600,15 @@ export async function recoverGuardianHistory(account: WalletAccount, context: Gu
           const loaded: { rows?: ITransaction[] } = {};
           let added = 0;
           let commitmentsDecoded = false;
+          let pendingRecords: ITransaction[] = [];
+          let reconciled = false;
+          let needsReconcile = false;
+          const pageImportedP2ideIds = new Set<string>();
+          const pendingFullP2ideNotes = new Map<string, Uint8Array>();
+          const pendingPartialPublicNoteIds = new Set<string>();
+          const flushedFullP2ideNotes = new Map<string, Uint8Array>();
+          const flushedPartialPublicNoteIds = new Set<string>();
+          const flushedP2ideBytes = { value: 0 };
           // Decode local results outside the database transaction and between yield checks, only once the page has a
           // record to match: a page without any would be charged for an abort it has no use for.
           const decodeLocalCommitments = async () => {
@@ -518,155 +629,338 @@ export async function recoverGuardianHistory(account: WalletAccount, context: Gu
               }
             }
           };
-          // A record is saved as soon as it is decoded, ahead of its note imports, so recent history shows while the
-          // rest is still importing. The checkpoint still moves only after every note of the page is imported, and
-          // a replay of an interrupted page finds the saved rows by id and imports the notes again. Resolves true when it
-          // inserted a new row.
-          const saveRecord = async (record: ITransaction) => {
-            await decodeLocalCommitments();
-            loaded.rows ??= await transactions.where('accountId').equals(account.publicKey).toArray();
-            const rows = loaded.rows;
-            return db.transaction('rw', transactions, async () => {
+          // Flush the first record immediately so recent history shows while the rest imports, then batch subsequent
+          // records in bounded transactions. The checkpoint moves only after every note of the page is imported, so a
+          // replay of an interrupted page finds saved rows by id and imports the notes again.
+          const flushRecords = async (reconcile = false): Promise<number> => {
+            if (pendingRecords.length === 0 && !(reconcile && loaded.rows)) return 0;
+            const batch = pendingRecords;
+            pendingRecords = [];
+            if (batch.length > 0) {
+              await decodeLocalCommitments();
+              loaded.rows ??= await transactions.where('accountId').equals(account.publicKey).toArray();
+            }
+            const batchAdded = await db.transaction('rw', transactions, async () => {
               await Dexie.waitFor(checkCheap());
-              const finalCommitment = record.recovery?.finalCommitment;
-              const matches = (row: ITransaction) => {
-                if (row.recovery && row.recovery.network !== network) return false;
-                if (row.id === record.id) return true;
-                // A backup receipt has no result bytes; it carries the commitment its device read from them.
-                const localCommitment =
-                  row.recovery?.finalCommitment ?? row.finalAccountCommitment ?? commitments.get(row.id);
-                if (finalCommitment && localCommitment) return finalCommitment === localCommitment;
-                const inputMatches = sameNonemptyNotes(row.inputNoteIds, record.inputNoteIds);
-                const outputMatches = sameNonemptyNotes(row.outputNoteIds, record.outputNoteIds);
-                if (row.inputNoteIds?.length && record.inputNoteIds?.length && !inputMatches) return false;
-                if (row.outputNoteIds?.length && record.outputNoteIds?.length && !outputMatches) return false;
-                return (
-                  inputMatches ||
-                  outputMatches ||
-                  (row.type === 'consume' &&
-                    record.type === 'consume' &&
-                    sameNonemptyNotes(row.noteIds, record.noteIds))
-                );
-              };
-              // The snapshot only names the candidate: swap tracking and Cancel write these rows between entries, so
-              // every write below starts from the row as stored now, read inside this transaction.
-              const candidate = rows.find(matches);
-              const stored = await transactions.get(candidate?.id ?? record.id);
-              const match = stored && matches(stored) ? stored : undefined;
-              const slot = candidate ? rows.indexOf(candidate) : -1;
-              if (slot >= 0) {
-                if (match) rows[slot] = match;
-                else rows.splice(slot, 1);
-              } else if (match) {
-                rows.push(match);
-              }
-              if (match) {
-                if (match.recovered) {
-                  if (match.recovery) {
-                    const operators = normalizeHistoryOperators([...match.recovery.operators, operator]);
-                    const recovery = { ...match.recovery, operators };
-                    // A decoded record replaces a partial or older recovery, and a current one whose badge facts
-                    // differ, including the provenance stamp a backup cannot keep.
-                    if (
-                      record.recovery?.completeness === 'decoded' &&
-                      (match.recovery.completeness === 'partial' ||
-                        match.recovery.version < GUARDIAN_HISTORY_VERSION ||
-                        !sameRecoveredBadgeProjection(match, record))
-                    ) {
-                      const upgraded = {
-                        ...withStoredSettlementStamps(record, match),
-                        id: match.id,
-                        recovery: { ...record.recovery, operators }
-                      };
-                      await transactions.put(upgraded);
-                      Object.assign(match, upgraded);
-                    } else {
-                      await transactions.update(match.id, { recovery });
-                      match.recovery = recovery;
-                    }
-                  }
-                } else if (
-                  match.type === 'consume' &&
-                  record.type === 'consume' &&
-                  record.recovery?.completeness === 'decoded'
-                ) {
-                  // A local row keeps its own receipt fields and gains only the retained note links.
-                  const recovery = {
-                    ...record.recovery,
-                    operators: normalizeHistoryOperators([
-                      ...(match.recovery?.operators ?? []),
-                      ...record.recovery.operators
-                    ])
+              const rows = loaded.rows;
+              let inserted = 0;
+              if (rows) {
+                for (const record of batch) {
+                  const finalCommitment = record.recovery?.finalCommitment;
+                  const matches = (row: ITransaction) => {
+                    if (row.recovery && row.recovery.network !== network) return false;
+                    if (row.id === record.id) return true;
+                    // A backup receipt has no result bytes; it carries the commitment its device read from them.
+                    const localCommitment =
+                      row.recovery?.finalCommitment ?? row.finalAccountCommitment ?? commitments.get(row.id);
+                    if (finalCommitment && localCommitment) return finalCommitment === localCommitment;
+                    const inputMatches = sameNonemptyNotes(row.inputNoteIds, record.inputNoteIds);
+                    const outputMatches = sameNonemptyNotes(row.outputNoteIds, record.outputNoteIds);
+                    if (row.inputNoteIds?.length && record.inputNoteIds?.length && !inputMatches) return false;
+                    if (row.outputNoteIds?.length && record.outputNoteIds?.length && !outputMatches) return false;
+                    return (
+                      inputMatches ||
+                      outputMatches ||
+                      (row.type === 'consume' &&
+                        record.type === 'consume' &&
+                        sameNonemptyNotes(row.noteIds, record.noteIds))
+                    );
                   };
-                  match.recovery = recovery;
-                  await transactions.update(match.id, { recovery });
+                  // The snapshot only names the candidate: swap tracking and Cancel write these rows between batches,
+                  // so every write starts from the row as stored now, read inside this transaction.
+                  const candidate = rows.find(matches);
+                  const stored = await transactions.get(candidate?.id ?? record.id);
+                  const match = stored && matches(stored) ? stored : undefined;
+                  const slot = candidate ? rows.indexOf(candidate) : -1;
+                  if (slot >= 0) {
+                    if (match) rows[slot] = match;
+                    else rows.splice(slot, 1);
+                  } else if (match) {
+                    rows.push(match);
+                  }
+                  if (match) {
+                    if (match.recovered) {
+                      if (match.recovery) {
+                        const operators = normalizeHistoryOperators([...match.recovery.operators, operator]);
+                        const recovery = { ...match.recovery, operators };
+                        // A decoded record replaces a partial or older recovery, and a current one whose badge facts
+                        // differ, including the provenance stamp a backup cannot keep.
+                        if (
+                          record.recovery?.completeness === 'decoded' &&
+                          (match.recovery.completeness === 'partial' ||
+                            match.recovery.version < GUARDIAN_HISTORY_VERSION ||
+                            !sameRecoveredBadgeProjection(match, record))
+                        ) {
+                          const upgraded = {
+                            ...withStoredSettlementStamps(record, match),
+                            id: match.id,
+                            recovery: { ...record.recovery, operators }
+                          };
+                          await transactions.put(upgraded);
+                          Object.assign(match, upgraded);
+                        } else {
+                          await transactions.update(match.id, { recovery });
+                          match.recovery = recovery;
+                        }
+                      }
+                    } else if (
+                      match.type === 'consume' &&
+                      record.type === 'consume' &&
+                      record.recovery?.completeness === 'decoded'
+                    ) {
+                      // A local row keeps its own receipt fields and gains only the retained note links.
+                      const recovery = {
+                        ...record.recovery,
+                        operators: normalizeHistoryOperators([
+                          ...(match.recovery?.operators ?? []),
+                          ...record.recovery.operators
+                        ])
+                      };
+                      match.recovery = recovery;
+                      await transactions.update(match.id, { recovery });
+                    }
+                    continue;
+                  }
+                  await transactions.put(record);
+                  rows.push(record);
+                  inserted++;
                 }
-                return false;
               }
-              await transactions.put(record);
-              rows.push(record);
-              return true;
+              if (reconcile && loaded.rows) {
+                // Read inside the writing transaction, so a row another writer changed since the snapshot keeps it.
+                const settled = await transactions.where('accountId').equals(account.publicKey).toArray();
+                for (const row of reconcileRecoveredSwaps(settled)) await transactions.put(row);
+              }
+              return inserted;
             });
+            if (batch.length > 0) {
+              for (const [noteId, bytes] of pendingFullP2ideNotes.entries()) {
+                if (!flushedFullP2ideNotes.has(noteId)) {
+                  flushedFullP2ideNotes.set(noteId, bytes);
+                  flushedP2ideBytes.value += bytes.byteLength;
+                }
+                flushedPartialPublicNoteIds.delete(noteId);
+              }
+              for (const noteId of pendingPartialPublicNoteIds) {
+                if (!flushedFullP2ideNotes.has(noteId)) flushedPartialPublicNoteIds.add(noteId);
+              }
+              pendingFullP2ideNotes.clear();
+              pendingPartialPublicNoteIds.clear();
+            }
+            if (reconcile && loaded.rows) reconciled = true;
+            else if (batch.length > 0) needsReconcile = true;
+            return batchAdded;
           };
-          // The next entry's delta is requested while this one's notes import, and no entry further ahead.
+          const flushP2ideCandidates = async () => {
+            while (flushedFullP2ideNotes.size > 0 || flushedPartialPublicNoteIds.size > 0) {
+              const fullNotes: Array<{ id: string; bytes: Uint8Array }> = [];
+              const partialPublicNoteIds: string[] = [];
+              let batchBytes = 0;
+              for (const [id, bytes] of [...flushedFullP2ideNotes.entries()]) {
+                if (
+                  fullNotes.length >= HISTORY_P2IDE_BATCH_SIZE ||
+                  (fullNotes.length > 0 && batchBytes + bytes.byteLength > HISTORY_P2IDE_BATCH_BYTES)
+                ) {
+                  break;
+                }
+                fullNotes.push({ id, bytes });
+                batchBytes += bytes.byteLength;
+                flushedFullP2ideNotes.delete(id);
+                flushedP2ideBytes.value = Math.max(0, flushedP2ideBytes.value - bytes.byteLength);
+              }
+              const remaining = HISTORY_P2IDE_BATCH_SIZE - fullNotes.length;
+              if (remaining > 0) {
+                for (const noteId of [...flushedPartialPublicNoteIds]) {
+                  if (partialPublicNoteIds.length >= remaining) break;
+                  partialPublicNoteIds.push(noteId);
+                  flushedPartialPublicNoteIds.delete(noteId);
+                }
+              }
+              await checkCheap();
+              await midenClientProxy
+                .importGuardianHistoryP2ideNoteCandidates(
+                  { fullNotes, partialPublicNoteIds },
+                  account.publicKey,
+                  recoveryBound,
+                  checkCheap
+                )
+                .catch((error: unknown) => {
+                  if (isRecoveryContextReplacedError(error)) throw new HistoryInterrupted();
+                  throw error;
+                });
+              await checkCheap();
+              for (const note of fullNotes) pageImportedP2ideIds.add(note.id);
+              for (const noteId of partialPublicNoteIds) pageImportedP2ideIds.add(noteId);
+            }
+          };
+          // Keep up to deltaConcurrency delta requests in flight and buffered within this page while decoding
+          // newest-first. Any sibling rejection halts further prefetching and retries without masking the real failure
+          // or a wallet-lock interruption.
+          const prefetched = new Map<number, ReturnType<typeof requestDelta>>();
+          let nextPrefetch = 0;
+          const prefetchState: { stop: boolean; interrupted: boolean; errorSet: boolean; error?: unknown } = {
+            stop: false,
+            interrupted: false,
+            errorSet: false
+          };
+          const checkPrefetch = async () => {
+            await checkCheap();
+            if (prefetchState.stop) throw new HistoryPrefetchCancelled();
+          };
           const requestDelta = (entry: HistoryEntry) => {
             const request = historyRequest(
               session => guardian.getDelta(guardianAccountId, entry.nonce).then(delta => ({ delta, session })),
-              checkCheap
+              checkPrefetch,
+              () => {
+                deltaConcurrency.value = 1;
+              }
             );
             // An abandoned request must not surface as an unhandled rejection; the loop rethrows it when awaited.
-            request.catch(() => undefined);
+            request.catch(error => {
+              if (error instanceof HistoryInterrupted) {
+                prefetchState.interrupted = true;
+                prefetchState.stop = true;
+                return;
+              }
+              if (error instanceof HistoryPrefetchCancelled) {
+                prefetchState.stop = true;
+                return;
+              }
+              if (!prefetchState.stop && !prefetchState.errorSet) {
+                prefetchState.errorSet = true;
+                prefetchState.error = error;
+              }
+              prefetchState.stop = true;
+            });
             return request;
           };
-          let upcoming = page.entries[0] ? requestDelta(page.entries[0]) : undefined;
-          for (const [position, entry] of page.entries.entries()) {
-            await check();
-            const answer = await upcoming!;
-            const following = page.entries[position + 1];
-            upcoming = following ? requestDelta(following) : undefined;
-            dataSession = answer.session;
-            // The delta already parsed and mapped inside getDelta, so a summary missing from it is the operator's data.
-            const encoded = answer.delta.deltaPayload?.txSummary?.data;
-            if (typeof encoded !== 'string' || encoded.length === 0)
-              throw new GuardianHistoryDataError('Guardian history delta carries no summary');
-            await checkCheap();
-            const decodeSession = unsupportedHistorySession;
-            decodeScope = cacheScope();
-            const summary = await midenClientProxy.decodeGuardianHistory(encoded).catch(async (error: unknown) => {
-              if (!isPipelineKillLink(error)) throw error;
-              if (await interrupted()) throw error;
-              throw new HistoryDecodeAborted(decodeSession, error);
-            });
-            const record = recoveredHistoryRecord(
-              account.publicKey,
-              canonicalAccountId,
-              network,
-              operator,
-              entry,
-              answer.delta,
-              summary
-            );
-            record.recoveredBadgeNetwork = provenBadgeNetwork() ?? '';
-            // Counted as it is saved, so a page that stops after this row still reports it.
-            if (await saveRecord(record)) {
-              added++;
-              restored++;
+          const fillDeltaWindow = (currentPosition: number) => {
+            const limit = Math.min(page.entries.length, currentPosition + deltaConcurrency.value);
+            while (!prefetchState.stop && nextPrefetch < limit) {
+              const index = nextPrefetch++;
+              prefetched.set(index, requestDelta(page.entries[index]!));
             }
-            // Import one output per call so each operation releases the WASM lock.
-            for (const note of summary.outputNotes) {
+          };
+          try {
+            for (const [position, entry] of page.entries.entries()) {
+              await check();
+              fillDeltaWindow(position);
+              const pending = prefetched.get(position)!;
+              prefetched.delete(position);
+              const answer = await pending.catch(error => {
+                if (prefetchState.interrupted) throw new HistoryInterrupted();
+                if (error instanceof HistoryPrefetchCancelled) {
+                  throw prefetchState.errorSet ? prefetchState.error : new HistoryInterrupted();
+                }
+                throw error;
+              });
+              dataSession = answer.session;
+              // The delta already parsed and mapped inside getDelta, so a summary missing from it is the operator's data.
+              const encoded = answer.delta.deltaPayload?.txSummary?.data;
+              if (typeof encoded !== 'string' || encoded.length === 0)
+                throw new GuardianHistoryDataError('Guardian history delta carries no summary');
               await checkCheap();
-              await midenClientProxy.importGuardianHistoryP2ideNotes(encoded, account.publicKey, note.id);
-              await checkCheap();
+              const decodeSession = unsupportedHistorySession;
+              decodeScope = cacheScope();
+              const decoded = await midenClientProxy
+                .decodeGuardianHistoryWithP2ideCandidates(encoded, account.publicKey, recoveryBound)
+                .catch(async (error: unknown) => {
+                  if (isRecoveryContextReplacedError(error)) throw new HistoryInterrupted();
+                  if (!isPipelineKillLink(error)) throw error;
+                  if (await interrupted()) throw error;
+                  throw new HistoryDecodeAborted(decodeSession, error);
+                });
+              for (const candidate of decoded.p2ideCandidates.fullNotes) {
+                if (
+                  !pageImportedP2ideIds.has(candidate.id) &&
+                  !flushedFullP2ideNotes.has(candidate.id) &&
+                  !pendingFullP2ideNotes.has(candidate.id)
+                ) {
+                  pendingFullP2ideNotes.set(candidate.id, candidate.bytes);
+                }
+                pendingPartialPublicNoteIds.delete(candidate.id);
+              }
+              for (const noteId of decoded.p2ideCandidates.partialPublicNoteIds) {
+                if (
+                  !pageImportedP2ideIds.has(noteId) &&
+                  !flushedFullP2ideNotes.has(noteId) &&
+                  !pendingFullP2ideNotes.has(noteId)
+                ) {
+                  pendingPartialPublicNoteIds.add(noteId);
+                }
+              }
+              const record = recoveredHistoryRecord(
+                account.publicKey,
+                canonicalAccountId,
+                network,
+                operator,
+                entry,
+                answer.delta,
+                decoded.summary
+              );
+              record.recoveredBadgeNetwork = provenBadgeNetwork() ?? '';
+              pendingRecords.push(record);
+              if (position === 0) {
+                const inserted = await flushRecords(page.entries.length === 1);
+                added += inserted;
+                restored += inserted;
+              } else if (pendingRecords.length >= HISTORY_WRITE_BATCH_SIZE) {
+                const inserted = await flushRecords(false);
+                added += inserted;
+                restored += inserted;
+              }
+              if (
+                flushedFullP2ideNotes.size + flushedPartialPublicNoteIds.size >= HISTORY_P2IDE_BATCH_SIZE ||
+                flushedP2ideBytes.value >= HISTORY_P2IDE_BATCH_BYTES
+              ) {
+                await flushP2ideCandidates();
+              }
             }
+          } catch (pageError) {
+            const isCleanupFatal = (err: unknown) =>
+              err instanceof HistoryInterrupted ||
+              err instanceof HistoryDecodeAborted ||
+              err instanceof WebAssembly.RuntimeError ||
+              err instanceof WalletStorageUnavailableError ||
+              isPipelineKillLink(err) ||
+              isWasmClientPoisonedError(err) ||
+              isRecoveryContextReplacedError(err);
+            if (
+              prefetchState.interrupted &&
+              (pageError instanceof HistoryDecodeAborted || !isCleanupFatal(pageError))
+            ) {
+              throw new HistoryInterrupted();
+            }
+            if (!isCleanupFatal(pageError) && !prefetchState.interrupted && !(await interrupted())) {
+              // Discard unflushed tail rows and their P2IDE candidates so cleanup matches persisted rows only.
+              pendingRecords = [];
+              pendingFullP2ideNotes.clear();
+              pendingPartialPublicNoteIds.clear();
+              if (needsReconcile && !reconciled && loaded.rows) {
+                try {
+                  await flushRecords(true);
+                } catch (cleanupError) {
+                  if (isCleanupFatal(cleanupError)) throw cleanupError;
+                }
+              }
+              try {
+                await flushP2ideCandidates();
+              } catch (cleanupError) {
+                if (isCleanupFatal(cleanupError)) throw cleanupError;
+              }
+            }
+            throw pageError;
+          } finally {
+            prefetchState.stop = true;
+            prefetched.clear();
           }
           await checkCheap();
-          if (loaded.rows)
-            await db.transaction('rw', transactions, async () => {
-              await Dexie.waitFor(checkCheap());
-              // Read inside the writing transaction, so a row another writer changed since the snapshot keeps it.
-              const settled = await transactions.where('accountId').equals(account.publicKey).toArray();
-              for (const row of reconcileRecoveredSwaps(settled)) await transactions.put(row);
-            });
+          if (pendingRecords.length > 0 || (!reconciled && loaded.rows)) {
+            const inserted = await flushRecords(true);
+            added += inserted;
+            restored += inserted;
+          }
+          await flushP2ideCandidates();
           checkpoint = {
             ...checkpoint,
             cursor: page.nextCursor,
@@ -685,19 +979,18 @@ export async function recoverGuardianHistory(account: WalletAccount, context: Gu
             deferredFailurePasses: undefined,
             abortedDecodePasses: undefined
           };
-          if (!(await saveGuardianHistoryCheckpoint(context.generation, checkpoint))) throw new HistoryInterrupted();
+          await saveOrInterrupt(checkpoint);
         }
       } catch (thrown) {
         const error = thrown instanceof HistoryRequestFailed ? thrown.cause : thrown;
         if (error instanceof HistoryInterrupted || isPipelineKillLink(error)) throw error;
         if (error instanceof GuardianHistoryFeeUnavailableError) {
           if (await interrupted()) throw new HistoryInterrupted();
-          const stopped = await saveGuardianHistoryCheckpoint(context.generation, {
+          await saveOrInterrupt({
             ...checkpoint,
             failure: 'fee-metadata',
             feeScope: decodeScope ?? cacheScope()
           });
-          if (!stopped) throw new HistoryInterrupted();
           return { deferred: false, sourceFailures: sourceFailures + 1, restored, failed: true, deferredSources };
         }
         const failure = error instanceof Error ? classifyHistoryFailure(error) : 'invalid-data';
@@ -721,7 +1014,7 @@ export async function recoverGuardianHistory(account: WalletAccount, context: Gu
             (deferredFailurePasses ?? 0) >= MAX_UNSUPPORTED_HISTORY_PASSES ||
             (abortedDecodePasses ?? 0) >= MAX_ABORTED_DECODE_PASSES;
           const deferred = { ...checkpoint, failure, deferredFailurePasses, abortedDecodePasses, completed };
-          if (!(await saveGuardianHistoryCheckpoint(context.generation, deferred))) throw new HistoryInterrupted();
+          await saveOrInterrupt(deferred);
           if (!completed) {
             deferredSources++;
             if (session === unsupportedHistorySession) deferredFailureHistorySources.add(id);
@@ -729,12 +1022,12 @@ export async function recoverGuardianHistory(account: WalletAccount, context: Gu
           console.warn(`[GuardianHistory] Source deferred (${failure}): ${operator}`, error);
           continue;
         }
-        sourceFailures++;
         // Data that fails a check fails the same way on every retry, so it is terminal once it repeats up to the
         // cap. The count is spent at most once per session, so a deferral restart does not ask the source again.
         const invalidDataPasses = failure === 'invalid-data' ? (checkpoint.invalidDataPasses ?? 0) + 1 : undefined;
         const saved = { ...checkpoint, failure, invalidDataPasses: invalidDataPasses ?? checkpoint.invalidDataPasses };
-        if (!(await saveGuardianHistoryCheckpoint(context.generation, saved))) throw new HistoryInterrupted();
+        await saveOrInterrupt(saved);
+        sourceFailures++;
         if (failure === 'invalid-data' && dataSession === unsupportedHistorySession) invalidDataHistorySources.add(id);
         if (error instanceof HistoryDecodeAborted && error.session === unsupportedHistorySession)
           abortedDecodeHistorySources.add(id);
@@ -745,8 +1038,7 @@ export async function recoverGuardianHistory(account: WalletAccount, context: Gu
     }
     if (terminal.length > 0 && sourceFailures === terminal.length && deferredSources === 0) {
       for (const capped of terminal) {
-        if (!(await saveGuardianHistoryCheckpoint(context.generation, { ...capped, terminal: true })))
-          throw new HistoryInterrupted();
+        await saveOrInterrupt({ ...capped, terminal: true });
       }
       return { deferred: false, sourceFailures, restored, failed: true, deferredSources };
     }

@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next';
 
 import { Icon, IconName } from 'app/icons/v2';
 import { IconButton } from 'components/ui/IconButton';
+import { isRewardsUiEnabled } from 'lib/feature-flags';
 import { useMarketsCatalog, useEnsurePublicMarketQuotes } from 'lib/markets/hooks';
 import { resolvePerpsChange24hPct, selectUnifiedSearchResults } from 'lib/markets/selectors';
 import { deltaTextToneClass, formatCentsOrDash, formatPriceOrDash, formatSignedDeltaPct } from 'lib/markets/sparkline';
@@ -56,7 +57,7 @@ function CommandPaletteContent({
   const { t } = useTranslation();
   const { spotRows, perpsMarkets, predictionMarkets, perpsAvailable, predictionsAvailable } = useMarketsCatalog();
   const bridgeSnapshot = useBridgeConfigSnapshot({ load: false });
-  const rewardsEnabled = selectRewardsConfig(bridgeSnapshot)?.enabled !== false;
+  const rewardsEnabled = isRewardsUiEnabled() && selectRewardsConfig(bridgeSnapshot)?.enabled !== false;
   const redPacketsEnabled = selectRedPacketsEnabled(bridgeSnapshot);
   useEnsurePublicMarketQuotes({ needsPerps: open, needsPredictions: open });
   const [query, setQuery] = useState('');

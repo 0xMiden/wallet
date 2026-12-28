@@ -34,6 +34,7 @@ jest.mock('lib/platform', () => ({
 }));
 
 jest.mock('lib/miden/repo', () => ({
+  db: { transaction: async (_mode: string, _table: unknown, cb: () => unknown) => cb() },
   transactions: {
     add: jest.fn(async (row: StoredRow) => {
       mockTxStore.push({ ...row });

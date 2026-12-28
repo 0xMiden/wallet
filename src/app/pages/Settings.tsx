@@ -2,6 +2,7 @@ import React, { FC, useCallback, useSyncExternalStore, useEffect, useMemo, useSt
 
 import { useTranslation } from 'react-i18next';
 
+import { RetiredShieldsSection } from 'app/components/shield/RetiredShieldsSection';
 import { useBackWithFallback } from 'app/hooks/useBackWithFallback';
 import { usePlatformUnlock } from 'app/hooks/usePlatformUnlock';
 import { useTapUnlock } from 'app/hooks/useTapUnlock';
@@ -44,6 +45,7 @@ import { openExternalUrl } from 'lib/mobile/external-browser';
 import { useEdgeSwipePageBack, useEdgeSwipePauseHost } from 'lib/mobile/useEdgeSwipeBack';
 import { useHideDappBubblesWhileOpen } from 'lib/mobile/useHideDappBubblesWhileOpen';
 import { isExtension } from 'lib/platform';
+import { useBurnerShieldEnabled } from 'lib/remote-config/use-feature-availability';
 import { useWalletStore } from 'lib/store';
 import { HistoryAction, navigate } from 'lib/woozie';
 import { AlertsSettingsSubPage } from 'screens/alerts/AlertsSettingsTab';
@@ -120,6 +122,7 @@ type Tab = {
   requiresFileBackup?: boolean;
   requiresSeedPhrase?: boolean;
   requiresPlatformUnlock?: boolean;
+  requiresBurnerShield?: boolean;
   /**
    * This tab's panel renders its OWN notice when the seed phrase is not 'stored'
    * (an interrupted removal, or a finished one), so its route must keep resolving
@@ -424,6 +427,12 @@ const HIDDEN_TABS: Tab[] = [
     slug: 'dapps',
     titleI18nKey: 'authorizedDApps',
     Component: DAppSettings
+  },
+  {
+    slug: 'burner-shields',
+    titleI18nKey: 'burnerShieldSettings',
+    Component: RetiredShieldsSection,
+    requiresBurnerShield: true
   }
 ];
 
@@ -447,6 +456,7 @@ const Settings: FC<SettingsProps> = ({ tabSlug }) => {
   const walletNeedsFileBackup = useWalletStore(s => s.accounts.some(a => !isExcludedFromWalletFile(a)));
   const midenNameSupported = useSyncExternalStore(subscribeMidenNameScope, isMidenNameSupported);
   const midenNameOffer = useMidenNameClaimOffer();
+  const burnerShieldEnabled = useBurnerShieldEnabled();
 
   // Whether the account HAS this page at all. A non-Guardian account has no
   // Guardian page in any sense, so these gates block the route as well as the row.
@@ -458,9 +468,17 @@ const Settings: FC<SettingsProps> = ({ tabSlug }) => {
       if (tab.requiresActivatedHotKey && !hasActivatedHotKey) return false;
       if (tab.requiresMidenName && !midenNameSupported) return false;
       if (tab.requiresPlatformUnlock && !showPasskeySettings) return false;
+      if (tab.requiresBurnerShield && !burnerShieldEnabled) return false;
       return true;
     },
-    [isGuardianAccount, walletNeedsFileBackup, hasActivatedHotKey, showPasskeySettings, midenNameSupported]
+    [
+      isGuardianAccount,
+      walletNeedsFileBackup,
+      hasActivatedHotKey,
+      showPasskeySettings,
+      midenNameSupported,
+      burnerShieldEnabled
+    ]
   );
 
   // Whether the MENU offers it. The seed gate is only about the row: see allTabs.

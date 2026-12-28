@@ -144,7 +144,7 @@ describe('DetailCard', () => {
     }
 
     expect(screen.getByText('Amount')).toHaveClass('font-extrabold');
-    expect(screen.getByText('10 MIDEN')).toHaveClass('text-pure-black', 'dark:text-pure-white');
+    expect(screen.getByText('10 MIDEN')).toHaveClass('text-ink');
     const amountRow = screen.getByText('Amount').closest('div') as HTMLElement;
     expect(amountRow).toHaveClass('px-0', 'py-4');
 
@@ -328,6 +328,61 @@ describe('DetailRow', () => {
 });
 
 describe('DetailRow onClick', () => {
+  it('tints the label of a pressed row on the bare page, and greys the row only on a card', () => {
+    const rows = (
+      <>
+        <DetailRow label="Transfer type" onClick={jest.fn()} data-testid="row">
+          Private
+        </DetailRow>
+        <DetailDisclosure title="Advanced" open={false} onOpenChange={jest.fn()} data-testid="disc">
+          <DetailRow label="A">1</DetailRow>
+        </DetailDisclosure>
+      </>
+    );
+    const { rerender } = render(<DetailCard>{rows}</DetailCard>);
+    expect(screen.getByTestId('row')).not.toHaveClass('active:bg-fill-pressed');
+    expect(screen.getByTestId('disc-toggle')).not.toHaveClass('active:bg-fill-pressed');
+    expect(screen.getByTestId('row')).toHaveClass('active:[&_[data-slot=label]]:text-accent-primary');
+    expect(screen.getByTestId('disc-toggle')).toHaveClass('active:[&_[data-slot=label]]:text-accent-primary');
+
+    rerender(<DetailCard surface="fill">{rows}</DetailCard>);
+    expect(screen.getByTestId('row')).toHaveClass('active:bg-fill-pressed');
+    expect(screen.getByTestId('disc-toggle')).toHaveClass('active:bg-fill-pressed');
+    expect(screen.getByTestId('disc-toggle')).not.toHaveClass('active:[&_[data-slot=label]]:text-accent-primary');
+  });
+
+  it('opens from anywhere on the row while its (i) stays a separate button', () => {
+    const onClick = jest.fn();
+    const onInfo = jest.fn();
+    render(
+      <DetailRow
+        label="Expires"
+        info={
+          <button type="button" onClick={onInfo}>
+            About
+          </button>
+        }
+        onClick={onClick}
+        aria-haspopup="dialog"
+        data-testid="row"
+      >
+        In 7 days
+      </DetailRow>
+    );
+
+    const open = screen.getByRole('button', { name: 'Expires In 7 days' });
+    expect(open).toBe(screen.getByTestId('row-open'));
+    expect(open).toHaveAttribute('aria-haspopup', 'dialog');
+    const about = screen.getByRole('button', { name: 'About' });
+    expect(open).not.toContainElement(about);
+
+    fireEvent.click(about);
+    expect(onInfo).toHaveBeenCalledTimes(1);
+    expect(onClick).not.toHaveBeenCalled();
+    fireEvent.click(open);
+    expect(onClick).toHaveBeenCalledTimes(1);
+  });
+
   beforeEach(() => {
     jest.clearAllMocks();
   });

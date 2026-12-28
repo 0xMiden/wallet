@@ -36,6 +36,10 @@ export interface PasscodeScreenProps {
   announcement?: string;
   /** A text action centred under the keypad (unlock's "Forgot passcode?"). */
   action?: React.ReactNode;
+  /** `centre` (default): prompt and keypad sit as one group above centre. `top`: the title starts under the header, as an onboarding step's does. */
+  align?: 'centre' | 'top';
+  /** Replaces the title's type style, e.g. the onboarding step title. */
+  titleClassName?: string;
   'data-testid'?: string;
 }
 
@@ -63,6 +67,8 @@ export const PasscodeScreen: React.FC<PasscodeScreenProps> = ({
   biometricDisabled,
   announcement,
   action,
+  align = 'centre',
+  titleClassName = 'text-title-tab text-ink',
   'data-testid': dataTestId
 }) => {
   useUserVisibleError(isError ? errorId : null, 'passcode');
@@ -85,9 +91,15 @@ export const PasscodeScreen: React.FC<PasscodeScreenProps> = ({
       >
         {/* The leftover height splits 1:2 above the prompt and below the keypad, so prompt and keypad
           sit as one group above centre. */}
-        <div className="flex-[1] min-h-6" data-testid="passcode-top-space" />
+        {/* An onboarding step's title starts where every step's does, 16px under the header; the
+          unlock screen centres the prompt and keypad instead. */}
+        {align === 'top' ? (
+          <div className="h-4 shrink-0" data-testid="passcode-top-space" />
+        ) : (
+          <div className="flex-[1] min-h-6" data-testid="passcode-top-space" />
+        )}
         <div className="flex flex-col items-center w-full shrink-0" data-testid="passcode-header">
-          <h1 className="text-title-tab text-ink text-center">{title}</h1>
+          <h1 className={cn(titleClassName, 'text-center')}>{title}</h1>
           {/* The live region announces `announcement` when there is one and `message` otherwise. A
             caller whose message ticks (the lockout countdown) passes a static announcement, and the
             ticking text renders beside the region, hidden from assistive tech, so it is seen but

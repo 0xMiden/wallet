@@ -4,8 +4,11 @@ import { join } from 'node:path';
 import { annotateCrash, snapshotCrashDiagnostics } from './crash-diagnostics';
 import { SUBMIT_ENDPOINTS, SUBMIT_GRPC_STATUSES } from './transaction-failure';
 import {
+  PERPS_ORDER_ERROR_CODES,
+  PERPS_ORDER_SUBMIT_ORIGINS,
   annotateUiProducer,
   snapshotUiProducer,
+  toPerpsOrderErrorCode,
   validateUiEvidence,
   annotatePendingRetry,
   snapshotPendingRetry,
@@ -239,12 +242,83 @@ it('attaches only the closed Guardian outage reason to its inline banner', () =>
   }
 });
 
-it('accepts only closed 1Click dry quote failure categories on the inline warning', () => {
+it('accepts only closed 1Click dry quote failure categories on inline and notice warnings', () => {
   const evidence = { kind: 'one_click_quote', oneClickQuoteFailure: 'upstream' };
   expect(validateUiEvidence('oneClickQuoteUnavailable', 'inline', evidence)).toEqual(evidence);
+  expect(validateUiEvidence('oneClickQuoteUnavailable', 'notice', evidence)).toEqual(evidence);
   expect(validateUiEvidence('oneClickQuoteUnavailable', 'review', evidence)).toBeUndefined();
   expect(
     validateUiEvidence('oneClickQuoteUnavailable', 'inline', { ...evidence, oneClickQuoteFailure: 'private' })
   ).toBeUndefined();
+  expect(
+    validateUiEvidence('oneClickQuoteUnavailable', 'notice', { ...evidence, oneClickQuoteFailure: 'private' })
+  ).toBeUndefined();
   expect(validateUiEvidence('oneClickQuoteUnavailable', 'inline', { ...evidence, raw: 'private' })).toBeUndefined();
+  expect(validateUiEvidence('oneClickQuoteUnavailable', 'notice', { ...evidence, raw: 'private' })).toBeUndefined();
+});
+
+it('accepts only closed perps order submit origin and error code evidence on inline warnings', () => {
+  const id = 'perpsOrderSubmitFailed';
+  for (const origin of PERPS_ORDER_SUBMIT_ORIGINS) {
+    for (const code of PERPS_ORDER_ERROR_CODES) {
+      const value = { kind: 'perps_order_submit', perpsOrderSubmitOrigin: origin, perpsOrderErrorCode: code };
+      expect(validateUiEvidence(id, 'inline', value)).toEqual(value);
+    }
+  }
+  expect(toPerpsOrderErrorCode('INSUFFICIENT_MARGIN')).toBe('insufficient_margin');
+  expect(toPerpsOrderErrorCode('WOULD_MATCH')).toBe('would_match');
+  expect(toPerpsOrderErrorCode('INVALID_TICK')).toBe('invalid_tick');
+  expect(toPerpsOrderErrorCode('MIN_NOTIONAL')).toBe('min_notional');
+  expect(toPerpsOrderErrorCode('AGENT_UNAPPROVED')).toBe('agent_unapproved');
+  expect(toPerpsOrderErrorCode('ORACLE_BAND')).toBe('oracle_band');
+  expect(toPerpsOrderErrorCode('CLOSE_ONLY')).toBe('close_only');
+  expect(toPerpsOrderErrorCode('STALE_PRICE')).toBe('stale_price');
+  expect(toPerpsOrderErrorCode('NONCE_REJECTED')).toBe('nonce_rejected');
+  expect(toPerpsOrderErrorCode('RATE_LIMITED')).toBe('rate_limited');
+  expect(toPerpsOrderErrorCode('NETWORK')).toBe('network');
+  expect(toPerpsOrderErrorCode('USER_REJECTED')).toBe('user_rejected');
+  expect(toPerpsOrderErrorCode('UNKNOWN')).toBe('unknown');
+  expect(toPerpsOrderErrorCode('toString')).toBe('unknown');
+  expect(toPerpsOrderErrorCode('__proto__')).toBe('unknown');
+  expect(toPerpsOrderErrorCode('mtst1private 0xdeadbeef 42000')).toBe('unknown');
+
+  const valid = {
+    kind: 'perps_order_submit',
+    perpsOrderSubmitOrigin: 'place_order',
+    perpsOrderErrorCode: 'insufficient_margin'
+  } as const;
+  const canary = 'mtst1aqsjql4cyylvpu2d2cwpxumpvvw5depe 0xdeadbeef 42000';
+  const root = new Error(canary);
+  annotateCrash(root, { userErrorId: id, userErrorSurface: 'inline' });
+  annotateUiProducer(root, id, 'inline', valid);
+  expect(snapshotCrashDiagnostics(root)).toEqual({
+    userErrorId: id,
+    userErrorSurface: 'inline',
+    perpsOrderSubmitOrigin: 'place_order',
+    perpsOrderErrorCode: 'insufficient_margin'
+  });
+  expect(validateUiEvidence(id, 'notice', valid)).toBeUndefined();
+  expect(validateUiEvidence('invalidAmount', 'inline', valid)).toBeUndefined();
+
+  const getter = jest.fn(() => 'place_order');
+  for (const hostile of [
+    { ...valid, perpsOrderSubmitOrigin: canary },
+    { ...valid, perpsOrderErrorCode: 'INSUFFICIENT_MARGIN' },
+    { ...valid, amount: canary },
+    Object.create(valid),
+    Object.defineProperty(
+      { kind: valid.kind, perpsOrderErrorCode: valid.perpsOrderErrorCode },
+      'perpsOrderSubmitOrigin',
+      {
+        enumerable: true,
+        get: getter
+      }
+    )
+  ]) {
+    annotateUiProducer(root, id, 'inline', valid);
+    annotateUiProducer(root, id, 'inline', hostile);
+    expect(snapshotCrashDiagnostics(root)).toEqual({ userErrorId: id, userErrorSurface: 'inline' });
+  }
+  expect(getter).not.toHaveBeenCalled();
+  expect(JSON.stringify(snapshotCrashDiagnostics(root))).not.toContain(canary);
 });

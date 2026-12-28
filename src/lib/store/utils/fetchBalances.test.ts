@@ -17,6 +17,7 @@ import { __resetFaucetAssetsMetadataForTest, useWalletStore } from 'lib/store';
 
 import {
   __resetUnresolvedFaucetsForTest,
+  BALANCE_ROWS_TIMEOUT_MS,
   balanceReadStateForTest,
   fetchBalances,
   fetchingAddresses
@@ -94,6 +95,15 @@ jest.mock('lib/miden/sdk/miden-client', () => ({
   }
 }));
 
+const mockEnsureTokensMetadataSchema = jest.fn();
+jest.mock('lib/miden/metadata/storage', () => {
+  const actual = jest.requireActual('lib/miden/metadata/storage');
+  return {
+    ...actual,
+    ensureTokensMetadataSchema: (...args: unknown[]) => mockEnsureTokensMetadataSchema(...args)
+  };
+});
+
 jest.mock('lib/miden/assets', () => ({
   getFaucetIdSetting: jest.fn(() => 'miden-faucet-id')
 }));
@@ -102,13 +112,14 @@ jest.mock('lib/miden/sdk/helpers', () => ({
   getBech32AddressFromAccountId: jest.fn((id: string) => `bech32-${id}`)
 }));
 
-// Mock fetchTokenMetadata used by fetchBalances for inline metadata fetching
-const mockFetchTokenMetadata = jest.fn();
+// Mock fetchChainTokenMetadata used by fetchBalances for inline metadata fetching
+const mockFetchChainTokenMetadata = jest.fn();
 
 jest.mock('lib/miden/metadata', () => ({
   MIDEN_METADATA: { name: 'Miden', symbol: 'MIDEN', decimals: 8 },
   DEFAULT_TOKEN_METADATA: { name: 'Unknown', symbol: 'Unknown', decimals: 6 },
-  fetchTokenMetadata: (...args: unknown[]) => mockFetchTokenMetadata(...args)
+  fetchChainTokenMetadata: (...args: unknown[]) => mockFetchChainTokenMetadata(...args),
+  fetchTokenMetadata: (...args: unknown[]) => mockFetchChainTokenMetadata(...args)
 }));
 
 jest.mock('../../miden/front/assets', () => ({
@@ -141,8 +152,12 @@ describe('fetchBalances', () => {
   beforeEach(() => {
     mockGetAccount.mockReset();
     mockSyncState.mockReset();
-    mockFetchTokenMetadata.mockReset();
+    mockFetchChainTokenMetadata.mockReset();
     mockGetTokenMetadataOverrides.mockReset().mockResolvedValue({});
+    const actualStorage = jest.requireActual('lib/miden/metadata/storage');
+    mockEnsureTokensMetadataSchema
+      .mockReset()
+      .mockImplementation((...args: unknown[]) => actualStorage.ensureTokensMetadataSchema(...args));
     // Process-wide rate limit — without this a faucet that failed in one case
     // stays in backoff and silently skips the fetch in the next.
     __resetUnresolvedFaucetsForTest();
@@ -419,7 +434,7 @@ describe('fetchBalances', () => {
     const result = (await fetchBalances('my-address', { 'bech32-other-faucet': tokenMetadata }))!;
 
     // Should NOT call fetchTokenMetadata — metadata already cached in tokenMetadatas
-    expect(mockFetchTokenMetadata).not.toHaveBeenCalled();
+    expect(mockFetchChainTokenMetadata).not.toHaveBeenCalled();
     expect(result).toHaveLength(2);
     // Other token
     expect(result[0]!.tokenSlug).toBe('OTH');
@@ -440,7 +455,7 @@ describe('fetchBalances', () => {
           fungibleAssets: () => [{ faucetId: () => 'hung-faucet', amount: () => ({ toString: () => '1000000' }) }]
         })
       });
-      mockFetchTokenMetadata.mockReturnValueOnce(new Promise(() => {}));
+      mockFetchChainTokenMetadata.mockReturnValueOnce(new Promise(() => {}));
 
       const read = fetchBalances('my-address', {});
       await jest.advanceTimersByTimeAsync(15_001);
@@ -514,7 +529,7 @@ describe('fetchBalances', () => {
       mockGetTokenMetadataOverrides.mockResolvedValue({
         'bech32-custom-faucet': { name: 'Mine', symbol: 'MN', decimals: 2 }
       });
-      mockFetchTokenMetadata.mockResolvedValueOnce(customMetadata);
+      mockFetchChainTokenMetadata.mockResolvedValueOnce(customMetadata);
       mockGetAccount.mockResolvedValueOnce({
         nonce: accountNonce,
         vault: () => ({
@@ -529,14 +544,17 @@ describe('fetchBalances', () => {
         balance: 5,
         metadata: { name: 'Mine', symbol: 'MN', decimals: 8 }
       });
-      expect(setTokensBaseMetadata).toHaveBeenCalledWith({ 'bech32-custom-faucet': customMetadata });
+      expect(setTokensBaseMetadata).toHaveBeenCalledWith(
+        { 'bech32-custom-faucet': customMetadata },
+        expect.any(Function)
+      );
     });
 
     it('gives a quantity to a token whose faucet could not be read, once the user states its decimals', async () => {
       mockGetTokenMetadataOverrides.mockResolvedValue({
         'bech32-unknown-faucet': { name: 'Mine', symbol: 'MN', decimals: 3 }
       });
-      mockFetchTokenMetadata.mockRejectedValueOnce(new Error('Not found'));
+      mockFetchChainTokenMetadata.mockRejectedValueOnce(new Error('Not found'));
       mockGetAccount.mockResolvedValueOnce({
         nonce: accountNonce,
         vault: () => ({
@@ -554,13 +572,14 @@ describe('fetchBalances', () => {
 
     it('fetches the metadata of a faucet whose store entry only an override made, and persists its record', async () => {
       const { setTokensBaseMetadata } = jest.requireMock('../../miden/front/assets');
+      setTokensBaseMetadata.mockClear();
       const override = { name: 'Mine', symbol: 'MN', decimals: 3 };
       __resetFaucetAssetsMetadataForTest();
       useWalletStore.setState({ assetsMetadata: {}, tokenMetadataOverrides: {}, balances: {}, tokenPrices: {} });
       // The provider's hydration of a stored override for a faucet with no record: the placeholder with the override on top.
       useWalletStore.getState().hydrateTokenMetadataOverrides({ 'bech32-fresh-faucet': override });
       mockGetTokenMetadataOverrides.mockResolvedValue({ 'bech32-fresh-faucet': override });
-      mockFetchTokenMetadata.mockResolvedValueOnce(customMetadata);
+      mockFetchChainTokenMetadata.mockResolvedValueOnce(customMetadata);
       mockGetAccount.mockResolvedValueOnce({
         nonce: accountNonce,
         vault: () => ({
@@ -568,10 +587,23 @@ describe('fetchBalances', () => {
         })
       });
 
-      await useWalletStore.getState().fetchBalances('my-address', useWalletStore.getState().assetsMetadata);
+      try {
+        await useWalletStore.getState().fetchBalances('my-address', useWalletStore.getState().assetsMetadata);
 
-      expect(mockFetchTokenMetadata).toHaveBeenCalledWith('bech32-fresh-faucet');
-      expect(setTokensBaseMetadata).toHaveBeenCalledWith({ 'bech32-fresh-faucet': customMetadata });
+        expect(mockFetchChainTokenMetadata).toHaveBeenCalledWith('bech32-fresh-faucet', expect.any(Function));
+        expect(setTokensBaseMetadata).toHaveBeenCalledWith(
+          { 'bech32-fresh-faucet': customMetadata },
+          expect.any(Function)
+        );
+        const forwardedGuard = mockFetchChainTokenMetadata.mock.calls[0][1] as () => boolean;
+        const persistGuard = setTokensBaseMetadata.mock.calls[0][1] as () => boolean;
+        expect(forwardedGuard()).toBe(false);
+        expect(persistGuard()).toBe(true);
+        useWalletStore.setState({ storageUnavailable: true });
+        expect(persistGuard()).toBe(false);
+      } finally {
+        useWalletStore.setState({ storageUnavailable: undefined });
+      }
       const state = useWalletStore.getState();
       expect(state.assetsMetadata['bech32-fresh-faucet']).toStrictEqual({ name: 'Mine', symbol: 'MN', decimals: 8 });
       expect(state.balances['my-address']!.find(row => row.tokenId === 'bech32-fresh-faucet')).toMatchObject({
@@ -648,7 +680,7 @@ describe('fetchBalances', () => {
     });
 
     // fetchTokenMetadata will throw for unknown token — falls back to DEFAULT_TOKEN_METADATA
-    mockFetchTokenMetadata.mockRejectedValueOnce(new Error('Not found'));
+    mockFetchChainTokenMetadata.mockRejectedValueOnce(new Error('Not found'));
 
     const result = (await fetchBalances('my-address', {}))!;
 
@@ -677,7 +709,7 @@ describe('fetchBalances', () => {
     });
 
     // Mock fetchTokenMetadata to return metadata for the new faucet
-    mockFetchTokenMetadata.mockResolvedValueOnce({
+    mockFetchChainTokenMetadata.mockResolvedValueOnce({
       decimals: 6,
       symbol: 'NEW',
       name: 'NEW'
@@ -686,7 +718,7 @@ describe('fetchBalances', () => {
     await fetchBalances('my-address', {}, { setAssetsMetadata: mockSetAssetsMetadata });
 
     // Should call fetchTokenMetadata with the bech32 asset id
-    expect(mockFetchTokenMetadata).toHaveBeenCalledWith('bech32-new-faucet');
+    expect(mockFetchChainTokenMetadata).toHaveBeenCalledWith('bech32-new-faucet', expect.any(Function));
     // Should call setAssetsMetadata with fetched metadata
     expect(mockSetAssetsMetadata).toHaveBeenCalledWith({
       'bech32-new-faucet': expect.objectContaining({
@@ -715,7 +747,7 @@ describe('fetchBalances', () => {
     });
 
     // Mock fetchTokenMetadata to return metadata (simulates RPC fetch)
-    mockFetchTokenMetadata.mockResolvedValueOnce({
+    mockFetchChainTokenMetadata.mockResolvedValueOnce({
       decimals: 8,
       symbol: 'FETCHED',
       name: 'FETCHED'
@@ -724,7 +756,7 @@ describe('fetchBalances', () => {
     await fetchBalances('my-address', {}, { setAssetsMetadata: mockSetAssetsMetadata });
 
     // Should delegate metadata fetching to fetchTokenMetadata
-    expect(mockFetchTokenMetadata).toHaveBeenCalledWith('bech32-new-faucet');
+    expect(mockFetchChainTokenMetadata).toHaveBeenCalledWith('bech32-new-faucet', expect.any(Function));
     // Should call setAssetsMetadata with fetched metadata
     expect(mockSetAssetsMetadata).toHaveBeenCalledWith({
       'bech32-new-faucet': expect.objectContaining({
@@ -751,7 +783,7 @@ describe('fetchBalances', () => {
     });
 
     // fetchTokenMetadata throws — should not break balance loading
-    mockFetchTokenMetadata.mockRejectedValueOnce(new Error('RPC error'));
+    mockFetchChainTokenMetadata.mockRejectedValueOnce(new Error('RPC error'));
 
     const result = (await fetchBalances('my-address', {}, { setAssetsMetadata: mockSetAssetsMetadata }))!;
 
@@ -773,7 +805,7 @@ describe('fetchBalances', () => {
         fungibleAssets: () => [{ faucetId: () => 'bad-faucet', amount: () => BigInt(1000) }]
       })
     });
-    mockFetchTokenMetadata.mockRejectedValueOnce(new Error('RPC error'));
+    mockFetchChainTokenMetadata.mockRejectedValueOnce(new Error('RPC error'));
     const mockSetAssetsMetadata = jest.fn();
     const { setTokensBaseMetadata } = jest.requireMock('../../miden/front/assets');
 
@@ -810,7 +842,7 @@ describe('fetchBalances', () => {
     await fetchBalances('my-address', {});
 
     // Should NOT call fetchTokenMetadata for the MIDEN token
-    expect(mockFetchTokenMetadata).not.toHaveBeenCalled();
+    expect(mockFetchChainTokenMetadata).not.toHaveBeenCalled();
 
     // Reset mock to default behavior
     getBech32AddressFromAccountId.mockImplementation((id: string) => `bech32-${id}`);
@@ -874,7 +906,7 @@ describe('fetchBalances', () => {
     it('shows the placeholder for an unresolved faucet whose override was cleared while the read was held', async () => {
       const UNRESOLVED = 'bech32-unresolved-faucet';
       // A failed lookup puts the faucet in backoff, so the held read does not fetch it again.
-      mockFetchTokenMetadata.mockRejectedValueOnce(new Error('Not found'));
+      mockFetchChainTokenMetadata.mockRejectedValueOnce(new Error('Not found'));
       mockGetAccount.mockResolvedValueOnce(vaultOf(['unresolved-faucet', '2000000']));
       await fetchBalances('priming-address', {});
       useWalletStore
@@ -897,7 +929,7 @@ describe('fetchBalances', () => {
       const landed = useWalletStore.getState().balances['my-address']!.find(row => row.tokenId === UNRESOLVED)!;
       expect(landed.tokenSlug).toBe('Unknown');
       expect(landed.balance).toBe(2);
-      expect(mockFetchTokenMetadata).toHaveBeenCalledTimes(1);
+      expect(mockFetchChainTokenMetadata).toHaveBeenCalledTimes(1);
     });
 
     it('builds the display row of a legacy faucet setting from its record, not the entry its override made', async () => {
@@ -935,15 +967,15 @@ describe('fetchBalances', () => {
     it('is not retried on the very next refresh', async () => {
       const { getBech32AddressFromAccountId } = jest.requireMock('lib/miden/sdk/helpers');
       getBech32AddressFromAccountId.mockReturnValue('bech32-bad-faucet');
-      mockFetchTokenMetadata.mockRejectedValue(new Error('RPC error'));
+      mockFetchChainTokenMetadata.mockRejectedValue(new Error('RPC error'));
 
       accountWithBadFaucet();
       await fetchBalances('my-address', {}, {});
-      expect(mockFetchTokenMetadata).toHaveBeenCalledTimes(1);
+      expect(mockFetchChainTokenMetadata).toHaveBeenCalledTimes(1);
 
       accountWithBadFaucet();
       await fetchBalances('my-address', {}, {});
-      expect(mockFetchTokenMetadata).toHaveBeenCalledTimes(1);
+      expect(mockFetchChainTokenMetadata).toHaveBeenCalledTimes(1);
     });
 
     // The placeholder is returned, not thrown, when the faucet was reached but
@@ -954,7 +986,7 @@ describe('fetchBalances', () => {
       getBech32AddressFromAccountId.mockReturnValue('bech32-bad-faucet');
       const { setTokensBaseMetadata } = jest.requireMock('../../miden/front/assets');
       const placeholder = { symbol: 'Unknown', name: 'Unknown', decimals: 6, scaleIsUnknown: true };
-      mockFetchTokenMetadata.mockResolvedValue(placeholder);
+      mockFetchChainTokenMetadata.mockResolvedValue(placeholder);
 
       accountWithBadFaucet();
       const result = (await fetchBalances('my-address', {}, {}))!;
@@ -970,7 +1002,7 @@ describe('fetchBalances', () => {
     it('still lists the token while its lookup is in backoff', async () => {
       const { getBech32AddressFromAccountId } = jest.requireMock('lib/miden/sdk/helpers');
       getBech32AddressFromAccountId.mockReturnValue('bech32-bad-faucet');
-      mockFetchTokenMetadata.mockRejectedValue(new Error('RPC error'));
+      mockFetchChainTokenMetadata.mockRejectedValue(new Error('RPC error'));
 
       accountWithBadFaucet();
       await fetchBalances('my-address', {}, {});
@@ -995,7 +1027,7 @@ describe('actual native balance with a separate legacy display selection', () =>
       .getBech32AddressFromAccountId.mockReset()
       .mockImplementation((id: string) => `bech32-${id}`);
     mockGetAccount.mockReset();
-    mockFetchTokenMetadata.mockReset();
+    mockFetchChainTokenMetadata.mockReset();
     mockNativeAssetId = actual;
     mockNativeMetadata = { symbol: 'USDCX', decimals: 6 };
     jest.requireMock('lib/miden/assets').getFaucetIdSetting.mockReturnValue(legacy);
@@ -1048,7 +1080,7 @@ describe('actual native balance with a separate legacy display selection', () =>
       })
     });
     const legacyMetadata = { symbol: 'USDCX', name: 'Legacy', decimals: 2 };
-    mockFetchTokenMetadata.mockResolvedValue(legacyMetadata);
+    mockFetchChainTokenMetadata.mockResolvedValue(legacyMetadata);
     const setAssetsMetadata = jest.fn();
     const balances = (await fetchBalances(
       'native-legacy-cache-miss',
@@ -1057,7 +1089,7 @@ describe('actual native balance with a separate legacy display selection', () =>
       },
       { tokenPrices: {}, setAssetsMetadata }
     ))!;
-    expect(mockFetchTokenMetadata.mock.calls).toEqual([[legacy]]);
+    expect(mockFetchChainTokenMetadata.mock.calls).toEqual([[legacy, expect.any(Function)]]);
     expect(setAssetsMetadata).toHaveBeenCalledWith({ [legacy]: legacyMetadata });
     expect(balances.find(row => row.tokenId === legacy)).toMatchObject({
       balance: 1.25,
@@ -1089,6 +1121,229 @@ describe('actual native balance with a separate legacy display selection', () =>
     expect(native.balance).toBe(1);
     expect(native.metadata.decimals).toBe(8);
     expect(native.fiatPrice).toBe(1);
+  });
+
+  it('aborts without acquiring the lock or running metadata writes when isCurrent turns false', async () => {
+    const { setTokensBaseMetadata } = jest.requireMock('../../miden/front/assets');
+    const setAssetsMetadata = jest.fn();
+    const onSnapshot = jest.fn();
+    // 1. Already false before acquiring the lock.
+    mockEnsureTokensMetadataSchema.mockClear();
+    setTokensBaseMetadata.mockClear();
+    mockTryWithWasmClientLock.mockClear();
+    await expect(fetchBalances('aborted-before-lock', {}, { isCurrent: () => false })).resolves.toBeNull();
+    expect(mockTryWithWasmClientLock).not.toHaveBeenCalled();
+    expect(mockEnsureTokensMetadataSchema).not.toHaveBeenCalled();
+
+    // 2. Turns false while reading the account under the lock.
+    let current = true;
+    mockGetAccount.mockImplementationOnce(async () => {
+      current = false;
+      return {
+        nonce: accountNonce,
+        vault: () => ({ fungibleAssets: () => [] })
+      };
+    });
+    await expect(
+      fetchBalances('aborted-after-account', {}, { isCurrent: () => current, onSnapshot, setAssetsMetadata })
+    ).resolves.toBeNull();
+    expect(onSnapshot).not.toHaveBeenCalled();
+    expect(mockEnsureTokensMetadataSchema).not.toHaveBeenCalled();
+    expect(setTokensBaseMetadata).not.toHaveBeenCalled();
+    expect(setAssetsMetadata).not.toHaveBeenCalled();
+
+    // 3. Turns false during token metadata RPC fetch before persisting metadata.
+    current = true;
+    const isCurrentRpc = jest.fn(() => current);
+    mockGetAccount.mockResolvedValueOnce({
+      nonce: accountNonce,
+      vault: () => ({
+        fungibleAssets: () => [{ faucetId: () => 'abort-faucet', amount: () => ({ toString: () => '100' }) }]
+      })
+    });
+    mockFetchChainTokenMetadata.mockImplementationOnce(async (_assetId, shouldPersist) => {
+      expect(shouldPersist?.()).toBe(false);
+      current = false;
+      return { name: 'Abort Token', symbol: 'ABT', decimals: 6 };
+    });
+    await expect(
+      fetchBalances('aborted-during-rpc', {}, { isCurrent: isCurrentRpc, setAssetsMetadata })
+    ).resolves.toBeNull();
+    // The read wraps the caller's guard with its own time limit, so the guards it passes on follow the caller's.
+    expect(mockFetchChainTokenMetadata).toHaveBeenCalledWith('bech32-abort-faucet', expect.any(Function));
+    const schemaGuard = mockEnsureTokensMetadataSchema.mock.calls.at(-1)?.[2];
+    expect(schemaGuard?.()).toBe(false);
+    current = true;
+    expect(schemaGuard?.()).toBe(true);
+    current = false;
+    expect(setTokensBaseMetadata).not.toHaveBeenCalled();
+    expect(setAssetsMetadata).not.toHaveBeenCalled();
+
+    // 4. Turns false during batched metadata persistence (stops before setAssetsMetadata).
+    current = true;
+    const isCurrentPersist = () => current;
+    mockGetAccount.mockResolvedValueOnce({
+      nonce: accountNonce,
+      vault: () => ({
+        fungibleAssets: () => [
+          { faucetId: () => 'faucet-1', amount: () => ({ toString: () => '100' }) },
+          { faucetId: () => 'faucet-2', amount: () => ({ toString: () => '100' }) }
+        ]
+      })
+    });
+    mockFetchChainTokenMetadata
+      .mockResolvedValueOnce({ name: 'One', symbol: 'ONE', decimals: 6 })
+      .mockResolvedValueOnce({ name: 'Two', symbol: 'TWO', decimals: 6 });
+    setTokensBaseMetadata.mockImplementationOnce(async () => {
+      current = false;
+    });
+    await expect(
+      fetchBalances('aborted-during-persist', {}, { isCurrent: isCurrentPersist, setAssetsMetadata })
+    ).resolves.toBeNull();
+    expect(setTokensBaseMetadata).toHaveBeenCalledTimes(1);
+    expect(setTokensBaseMetadata).toHaveBeenCalledWith(
+      {
+        'bech32-faucet-1': { name: 'One', symbol: 'ONE', decimals: 6 },
+        'bech32-faucet-2': { name: 'Two', symbol: 'TWO', decimals: 6 }
+      },
+      expect.any(Function)
+    );
+    const persistGuard = setTokensBaseMetadata.mock.calls.at(-1)?.[1] as () => boolean;
+    expect(persistGuard()).toBe(false);
+    current = true;
+    expect(persistGuard()).toBe(true);
+    current = false;
+    expect(setAssetsMetadata).not.toHaveBeenCalled();
+
+    // 5. Intermediate checks abort before subsequent storage reads or callbacks.
+    const { getStorageProvider } = jest.requireActual('lib/platform/storage-adapter');
+    const storageGetSpy = jest.spyOn(getStorageProvider(), 'get');
+    const { getFaucetIdSetting } = jest.requireMock('lib/miden/assets');
+    const onDisplayFaucetId = jest.fn();
+
+    try {
+      current = true;
+      storageGetSpy.mockClear();
+      mockGetAccount.mockResolvedValueOnce({ nonce: accountNonce, vault: () => ({ fungibleAssets: () => [] }) });
+      mockEnsureTokensMetadataSchema.mockImplementationOnce(async () => {
+        current = false;
+      });
+      await expect(fetchBalances('aborted-after-schema', {}, { isCurrent: () => current })).resolves.toBeNull();
+      expect(storageGetSpy).not.toHaveBeenCalled();
+
+      current = true;
+      mockGetTokenMetadataOverrides.mockClear();
+      mockEnsureTokensMetadataSchema.mockResolvedValueOnce(undefined);
+      mockGetAccount.mockResolvedValueOnce({ nonce: accountNonce, vault: () => ({ fungibleAssets: () => [] }) });
+      storageGetSpy.mockImplementationOnce(async () => {
+        current = false;
+        return {};
+      });
+      await expect(fetchBalances('aborted-after-cache', {}, { isCurrent: () => current })).resolves.toBeNull();
+      expect(mockGetTokenMetadataOverrides).not.toHaveBeenCalled();
+    } finally {
+      storageGetSpy.mockRestore();
+    }
+
+    current = true;
+    getFaucetIdSetting.mockClear();
+    mockGetAccount.mockResolvedValueOnce({ nonce: accountNonce, vault: () => ({ fungibleAssets: () => [] }) });
+    mockGetTokenMetadataOverrides.mockImplementationOnce(async () => {
+      current = false;
+      return {};
+    });
+    await expect(fetchBalances('aborted-after-overrides', {}, { isCurrent: () => current })).resolves.toBeNull();
+    expect(getFaucetIdSetting).not.toHaveBeenCalled();
+
+    current = true;
+    mockGetAccount.mockResolvedValueOnce({ nonce: accountNonce, vault: () => ({ fungibleAssets: () => [] }) });
+    getFaucetIdSetting.mockImplementationOnce(async () => {
+      current = false;
+      return 'miden-faucet-id';
+    });
+    await expect(
+      fetchBalances('aborted-after-faucet', {}, { isCurrent: () => current, onDisplayFaucetId })
+    ).resolves.toBeNull();
+    expect(onDisplayFaucetId).not.toHaveBeenCalled();
+
+    current = true;
+    mockFetchChainTokenMetadata.mockClear();
+    mockGetAccount.mockResolvedValueOnce({
+      nonce: accountNonce,
+      vault: () => ({
+        fungibleAssets: () => [{ faucetId: () => 'skip-map-faucet', amount: () => ({ toString: () => '100' }) }]
+      })
+    });
+    await expect(
+      fetchBalances(
+        'aborted-before-map-rpc',
+        {},
+        {
+          isCurrent: () => current,
+          onDisplayFaucetId: () => {
+            current = false;
+          }
+        }
+      )
+    ).resolves.toBeNull();
+    expect(mockFetchChainTokenMetadata).not.toHaveBeenCalled();
+  });
+
+  it('skips getAccount, fuse updates, and unresolved backoff when isCurrent turns false while queued or in flight', async () => {
+    // 1. Wait-for-lock caller aborts before getAccount runs.
+    let current = true;
+    mockGetAccount.mockClear();
+    const lockMod = jest.requireMock('lib/miden/sdk/miden-client');
+    const origWithLock = lockMod.withWasmClientLock;
+    lockMod.withWasmClientLock = async (op: (hold: object) => Promise<unknown>) => {
+      current = false;
+      const hold = {};
+      currentHold = hold;
+      try {
+        return await op(hold);
+      } finally {
+        if (currentHold === hold) currentHold = null;
+      }
+    };
+    try {
+      await expect(
+        fetchBalances('aborted-while-waiting-lock', {}, { waitForLock: true, isCurrent: () => current })
+      ).resolves.toBeNull();
+      expect(mockGetAccount).not.toHaveBeenCalled();
+    } finally {
+      lockMod.withWasmClientLock = origWithLock;
+    }
+
+    // 2. Stale read finishing while balances fuse is lit does not clear the fuse.
+    __resetSyncFuseStateForTests();
+    current = true;
+    mockGetAccount.mockImplementationOnce(async () => {
+      for (let i = 0; i < MAX_CONSECUTIVE_WATCHDOG_EVICTIONS; i++) noteSyncWatchdogEviction('balances');
+      current = false;
+      return { nonce: accountNonce, vault: () => ({ fungibleAssets: () => [] }) };
+    });
+    await expect(fetchBalances('aborted-with-fuse-lit', {}, { isCurrent: () => current })).resolves.toBeNull();
+    expect(isSyncFused('balances')).toBe(true);
+    __resetSyncFuseStateForTests();
+
+    // 3. Failed metadata lookup after isCurrent flips false does not poison unresolvedFaucets backoff.
+    current = true;
+    mockFetchChainTokenMetadata.mockReset();
+    mockGetAccount.mockResolvedValue({
+      nonce: accountNonce,
+      vault: () => ({
+        fungibleAssets: () => [{ faucetId: () => 'backoff-faucet', amount: () => ({ toString: () => '100' }) }]
+      })
+    });
+    mockFetchChainTokenMetadata.mockImplementationOnce(async () => {
+      current = false;
+      throw new Error('rpc failed after obsolete');
+    });
+    await expect(fetchBalances('obsolete-meta-fail', {}, { isCurrent: () => current })).resolves.toBeNull();
+    mockFetchChainTokenMetadata.mockResolvedValueOnce({ name: 'Recovered', symbol: 'RCV', decimals: 6 });
+    const recovered = await fetchBalances('recovered-meta', {}, { isCurrent: () => true });
+    expect(recovered).not.toBeNull();
+    expect(mockFetchChainTokenMetadata).toHaveBeenCalledTimes(2);
   });
 });
 
@@ -1140,6 +1395,72 @@ describe('the read-only E2E balance read state', () => {
       expect(syncFuseUntilMs('balances')).toBe(until);
       expect(currentHold).toEqual(expected.lock);
       expect(mockGetAccount).toHaveBeenCalledTimes(calls);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+});
+
+describe('balance refresh metadata batching and deadline budget (#2518)', () => {
+  beforeEach(() => {
+    mockFetchChainTokenMetadata.mockReset();
+    mockEnsureTokensMetadataSchema.mockReset().mockResolvedValue(undefined);
+    mockGetTokenMetadataOverrides.mockReset().mockResolvedValue({});
+    jest
+      .requireMock('lib/miden/sdk/helpers')
+      .getBech32AddressFromAccountId.mockImplementation((id: string) => `bech32-${id}`);
+  });
+
+  it('sets BALANCE_ROWS_TIMEOUT_MS strictly above the 85s sum of sequential inner deadlines', () => {
+    expect(BALANCE_ROWS_TIMEOUT_MS).toBeGreaterThan(85_000);
+  });
+
+  it('calls fetchChainTokenMetadata with () => false and persists multiple new tokens in one batch', async () => {
+    const { setTokensBaseMetadata } = jest.requireMock('../../miden/front/assets');
+    setTokensBaseMetadata.mockReset().mockResolvedValue(undefined);
+    mockGetAccount.mockResolvedValueOnce({
+      nonce: accountNonce,
+      vault: () => ({
+        fungibleAssets: () => [
+          { faucetId: () => 'new-a', amount: () => ({ toString: () => '1000000' }) },
+          { faucetId: () => 'new-b', amount: () => ({ toString: () => '2000000' }) }
+        ]
+      })
+    });
+    mockFetchChainTokenMetadata
+      .mockResolvedValueOnce({ name: 'Alpha', symbol: 'ALP', decimals: 6 })
+      .mockResolvedValueOnce({ name: 'Beta', symbol: 'BET', decimals: 6 });
+
+    const rows = await fetchBalances('batch-acct', {});
+    expect(rows?.map(r => r.tokenSlug)).toEqual(expect.arrayContaining(['ALP', 'BET', 'MIDEN']));
+    expect(mockFetchChainTokenMetadata).toHaveBeenCalledWith('bech32-new-a', expect.any(Function));
+    expect(mockFetchChainTokenMetadata.mock.calls[0][1]()).toBe(false);
+    expect(mockFetchChainTokenMetadata.mock.calls[1][1]()).toBe(false);
+    expect(setTokensBaseMetadata).toHaveBeenCalledTimes(1);
+    expect(setTokensBaseMetadata).toHaveBeenCalledWith(
+      {
+        'bech32-new-a': { name: 'Alpha', symbol: 'ALP', decimals: 6 },
+        'bech32-new-b': { name: 'Beta', symbol: 'BET', decimals: 6 }
+      },
+      expect.any(Function)
+    );
+  });
+
+  it('warns and still returns landed balances when setTokensBaseMetadata rejects', async () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const { setTokensBaseMetadata } = jest.requireMock('../../miden/front/assets');
+    setTokensBaseMetadata.mockReset().mockRejectedValueOnce(new Error('Storage timeout'));
+    mockGetAccount.mockResolvedValueOnce({
+      nonce: accountNonce,
+      vault: () => ({
+        fungibleAssets: () => [{ faucetId: () => 'new-c', amount: () => ({ toString: () => '3000000' }) }]
+      })
+    });
+    mockFetchChainTokenMetadata.mockResolvedValueOnce({ name: 'Gamma', symbol: 'GAM', decimals: 6 });
+    try {
+      const rows = await fetchBalances('warn-acct', {});
+      expect(rows?.find(r => r.tokenId === 'bech32-new-c')?.balance).toBe(3);
+      expect(warn).toHaveBeenCalledWith('Failed to persist token metadata', expect.any(Error));
     } finally {
       warn.mockRestore();
     }

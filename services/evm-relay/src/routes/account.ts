@@ -6,9 +6,12 @@ import { liveChain, servedChain } from '../control';
 import { ApiError, invalidRequest, notConfigured } from '../errors';
 import { configInEffect } from '../gas-mode';
 import { json } from '../http';
+import { optionalNonceKey } from '../parse';
 import { limitReadAddress } from '../rate-limit';
 import { relayerAddress } from '../secrets';
 import type { AccountResponse, RequestContext } from '../types';
+import { parsed } from './relay';
+import { RELAY_NONCE_KEY } from '../../../../src/lib/evm-relay/batch';
 
 const CHAIN_ID = /^[1-9][0-9]{0,15}$/;
 const ADDRESS = /^0x[0-9a-fA-F]{40}$/;
@@ -92,10 +95,13 @@ async function readState(
   chain: ChainConfig,
   address: Hex,
   tokens: readonly Hex[],
-  relayer: Hex | undefined
+  relayer: Hex | undefined,
+  nonceKey: bigint | undefined
 ): Promise<AccountState> {
   try {
-    return await context.reader.readAccount(chain, address, tokens, relayer);
+    return nonceKey === undefined
+      ? await context.reader.readAccount(chain, address, tokens, relayer)
+      : await context.reader.readAccount(chain, address, tokens, relayer, nonceKey);
   } catch (error) {
     if (error instanceof RpcUnavailableError) {
       throw new ApiError(502, 'rpc_unavailable', 'The chain RPC does not answer.');
@@ -129,11 +135,20 @@ export async function account(context: RequestContext): Promise<Response> {
   if (executor === null) throw notConfigured();
   const address = addressOf(searchParams.get('address'), executor);
   const tokens = tokensOf(searchParams.getAll('tokens'));
+  const rawNonceKey = searchParams.get('nonceKey');
+  const nonceKey = parsed(() => optionalNonceKey(rawNonceKey === null ? undefined : rawNonceKey, 'nonceKey'));
   await limitReadAddress(context, address);
   // In sponsor mode the relayer pays the gas, so no token fee applies whatever the config holds. No estimate and no
   // quote exist there, so this read also says if the relayer can pay.
   const sponsored = config.gasMode === 'sponsor';
-  const state = await readState(context, chain, address, tokens, sponsored ? executor : undefined);
+  const state = await readState(
+    context,
+    chain,
+    address,
+    tokens,
+    sponsored ? executor : undefined,
+    nonceKey !== RELAY_NONCE_KEY ? nonceKey : undefined
+  );
   const body: AccountResponse = {
     chainId: chain.chainId,
     address,

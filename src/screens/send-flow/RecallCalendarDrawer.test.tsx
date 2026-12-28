@@ -187,7 +187,6 @@ describe('RecallCalendarDrawer', () => {
     expect(screen.getByTestId('drawer-title')).toHaveTextContent('expirationDate');
     // Header label + time row.
     expect(screen.getByText('time')).toBeInTheDocument();
-    expect(screen.getByTestId('icon')).toHaveTextContent('Calendar');
     // Calendar wiring: `disabled.before` is a Date, month defaults to the 1st.
     expect(screen.getByTestId('calendar-disabled-before')).toHaveTextContent('date');
     expect(screen.getByTestId('calendar-month').textContent).toBe(firstOfThisMonth().toISOString());
@@ -213,14 +212,41 @@ describe('RecallCalendarDrawer', () => {
     });
   });
 
-  it('puts the time on a fill list group and the presets on pills, not outlined boxes', async () => {
+  it('puts the calendar above the quick choices, with Never as one of them', async () => {
     await renderDrawer();
 
-    const group = screen.getByTestId('recall-time-input').closest('[class*="bg-fill"]');
-    expect(group).not.toBeNull();
     const preset = screen.getByRole('button', { name: '30mins' });
-    expect(preset.className).toContain('rounded-full');
-    expect(preset.className).toContain('bg-fill');
+    expect(
+      screen.getByTestId('calendar').compareDocumentPosition(preset) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
+    expect(preset.parentElement).toContainElement(screen.getByRole('button', { name: 'never' }));
+  });
+
+  it.each([
+    [1, 'tomorrow'],
+    [7, 'inAWeek'],
+    [14, 'in2Weeks']
+  ])('shows an expiry %s days away as the "%s" choice', async (days, label) => {
+    const recallDate = new Date();
+    recallDate.setDate(recallDate.getDate() + days);
+    await renderDrawer(makeProps({ recallDate }));
+
+    expect(screen.getAllByRole('button', { pressed: true })).toEqual([screen.getByRole('button', { name: label })]);
+  });
+
+  it('shows Never as chosen without an expiry, and a tapped short choice once it is applied', async () => {
+    const { rerender } = await renderDrawer();
+    expect(screen.getAllByRole('button', { pressed: true })).toEqual([screen.getByRole('button', { name: 'never' })]);
+
+    fireEvent.click(screen.getByRole('button', { name: '30mins' }));
+    rerender(<RecallCalendarDrawer {...makeProps({ recallDate: new Date(Date.now() + 30 * 60_000) })} />);
+    expect(screen.getAllByRole('button', { pressed: true })).toEqual([screen.getByRole('button', { name: '30mins' })]);
+
+    const weekLater = new Date();
+    weekLater.setDate(weekLater.getDate() + 7);
+    rerender(<RecallCalendarDrawer {...makeProps({ open: false, recallDate: weekLater })} />);
+    rerender(<RecallCalendarDrawer {...makeProps({ open: true, recallDate: weekLater })} />);
+    expect(screen.getAllByRole('button', { pressed: true })).toEqual([screen.getByRole('button', { name: 'inAWeek' })]);
   });
 
   it('reflects a passed recallTime and forwards edits to onRecallTimeChange', async () => {
@@ -303,9 +329,13 @@ describe('RecallCalendarDrawer', () => {
     expect(screen.getByTestId('calendar-month').textContent).toBe(new Date('2031-01-01T00:00:00').toISOString());
   });
 
-  it('hides the confirm button when no recallDate is set', async () => {
-    await renderDrawer(makeProps({ recallDate: undefined }));
-    expect(screen.queryByRole('button', { name: 'confirm' })).not.toBeInTheDocument();
+  it('closes on Confirm without an expiry, and holds the time still', async () => {
+    const props = makeProps();
+    await renderDrawer(props);
+    expect(screen.getByTestId('recall-time-input')).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'confirm' }));
+    expect(props.onOpenChange).toHaveBeenCalledWith(false);
+    expect(props.onRecallBlocksChange).not.toHaveBeenCalled();
   });
 
   it('gives Confirm the send flow colour', async () => {
@@ -394,14 +424,14 @@ describe('RecallCalendarDrawer', () => {
     }
   });
 
-  it('the "Never" option clears the reclaim height (→ P2ID) and closes the drawer', async () => {
+  it('the "Never" option clears the reclaim height (→ P2ID) and waits for Confirm', async () => {
     const props = makeProps({ recallDate: new Date('2035-06-15T00:00:00') });
     await renderDrawer(props);
 
     fireEvent.click(screen.getByRole('button', { name: 'never' }));
 
     expect(props.onRecallNever).toHaveBeenCalledTimes(1);
-    expect(props.onOpenChange).toHaveBeenCalledWith(false);
+    expect(props.onOpenChange).not.toHaveBeenCalled();
   });
 
   it('confirm handles a time with no minutes segment (minutes ?? 0 fallback)', async () => {
@@ -425,7 +455,7 @@ describe('RecallCalendarDrawer', () => {
   });
 
   it.each([['30mins'], ['1hour'], ['5hours'], ['tomorrow'], ['inAWeek'], ['in2Weeks']])(
-    'preset "%s" applies a computed date/time and closes the drawer',
+    'preset "%s" selects a computed date/time and leaves the drawer open to adjust',
     async label => {
       const props = makeProps();
       render(<RecallCalendarDrawer {...props} />);
@@ -439,7 +469,7 @@ describe('RecallCalendarDrawer', () => {
       const [timeArg] = (props.onRecallTimeChange as jest.Mock).mock.calls[0];
       expect(timeArg).toMatch(/^\d{2}:\d{2}$/);
       expect(props.onRecallBlocksChange).toHaveBeenCalledTimes(1);
-      expect(props.onOpenChange).toHaveBeenCalledWith(false);
+      expect(props.onOpenChange).not.toHaveBeenCalled();
     }
   );
 

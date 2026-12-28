@@ -104,10 +104,12 @@ jest.mock('utils/miden', () => ({
   detectAddressChain: (a: string) => (a.startsWith('0x') ? 'ethereum' : 'miden')
 }));
 
-const PAUL = { name: 'Paul G', address: '0xpaul', network: 'sepolia', addedAt: Date.UTC(2026, 8, 18) };
+// Local-time midnights: the page formats `addedAt` in the runner's timezone, so a UTC midnight
+// reads as the day before anywhere west of UTC.
+const PAUL = { name: 'Paul G', address: '0xpaul', network: 'sepolia', addedAt: new Date(2026, 8, 18).getTime() };
 const ALICE = { name: 'Alice', address: 'mtst1alice' };
 // A `0x` contact saved before the network field existed, so it carries no `network`.
-const NINA = { name: 'Nina', address: '0xnina', addedAt: Date.UTC(2026, 8, 19) };
+const NINA = { name: 'Nina', address: '0xnina', addedAt: new Date(2026, 8, 19).getTime() };
 
 beforeEach(() => {
   jest.clearAllMocks();
@@ -440,13 +442,13 @@ it('deletes only after confirming, then goes back', async () => {
   expect(backMock).toHaveBeenCalledTimes(1);
 });
 
-it('redirects to the address book for an unknown address or one of my accounts', () => {
+it('redirects to the address book for an unknown address or one of my accounts', async () => {
   const { unmount } = render(<ContactDetailPage address="0xnobody" />);
-  expect(screen.getByTestId('redirect')).toHaveTextContent('/settings/address-book');
+  expect(await screen.findByTestId('redirect')).toHaveTextContent('/settings/address-book');
   unmount();
 
   render(<ContactDetailPage address="mtst1mine" />);
-  expect(screen.getByTestId('redirect')).toBeInTheDocument();
+  expect(await screen.findByTestId('redirect')).toBeInTheDocument();
 });
 
 it('keeps the failed rename on screen when the row leaves the store mid-write', async () => {
@@ -729,4 +731,78 @@ it('guards same-tick save, double-tap, back, and post-confirm delete with synchr
     fireEvent.click(screen.getByTestId('contact-save'));
   });
   expect(updateContactMock).toHaveBeenCalledTimes(1);
+});
+
+it('matches non-wallet contacts canonically while keeping empty-key exact fallback and own-account exclusion', async () => {
+  contactsMock.mockReturnValue([
+    PAUL,
+    ALICE,
+    NINA,
+    { name: 'TagOnly', address: '_tag1' },
+    { name: 'Main', address: 'mtst1mine', accountInWallet: true }
+  ]);
+
+  const { rerender } = render(<ContactDetailPage address="MTST1ALICE_qr7qqq9wr6w" />);
+  expect(screen.getByRole('heading')).toHaveTextContent('Alice');
+  expect(screen.getByTestId('contact-address')).toHaveTextContent('mtst1alice');
+
+  rerender(<ContactDetailPage address="0xPAUL" />);
+  expect(screen.getByRole('heading')).toHaveTextContent('Paul G');
+  expect(screen.getByTestId('contact-address')).toHaveTextContent('0xpaul');
+
+  rerender(<ContactDetailPage address=" _tag1 " />);
+  expect(screen.getByRole('heading')).toHaveTextContent('TagOnly');
+
+  rerender(<ContactDetailPage address="MTST1MINE_qr7qqq9wr6w" />);
+  expect(await screen.findByTestId('redirect')).toHaveTextContent('/settings/address-book');
+
+  rerender(<ContactDetailPage address="   " />);
+  expect(screen.getByTestId('redirect')).toHaveTextContent('/settings/address-book');
+});
+
+it('defers non-empty not-found redirect until SDK WASM is ready so canonical Miden hex aliases resolve', async () => {
+  const sdk = require('@miden-sdk/miden-sdk/lazy');
+  const { _resetCanonicalWalletAccountIdsForTest } = require('lib/miden/sdk/helpers');
+  const b32 = 'mtst1apfjwvs5f8mey5f6a6s5llnhp533fe5p';
+  const hex = '0x000000000000000000000000000001';
+  let ready = false;
+  let resolveReady!: () => void;
+  const readyPromise = new Promise<void>(r => {
+    resolveReady = r;
+  });
+  const bech32Spy = jest.spyOn(sdk.Address, 'fromBech32').mockImplementation(((a: string) => {
+    if (!ready) throw new Error('WASM not ready');
+    if (a === b32) return { accountId: () => ({ toString: () => hex }) };
+    throw new Error(`unexpected bech32: ${a}`);
+  }) as never);
+  const readySpy = jest.spyOn(sdk.MidenClient, 'ready').mockImplementation(() => readyPromise);
+  try {
+    _resetCanonicalWalletAccountIdsForTest();
+    contactsMock.mockReturnValue([{ name: 'Alice HexAlias', address: `${b32}_qr7` }]);
+
+    const { rerender } = render(<ContactDetailPage address="   " />);
+    expect(screen.getByTestId('redirect')).toHaveTextContent('/settings/address-book');
+
+    rerender(<ContactDetailPage address="mtst1unknown" />);
+    expect(screen.queryByTestId('redirect')).toBeNull();
+
+    rerender(<ContactDetailPage address={hex} />);
+    expect(screen.queryByTestId('redirect')).toBeNull();
+    expect(screen.queryByRole('heading')).toBeNull();
+
+    await act(async () => {
+      ready = true;
+      resolveReady();
+      await readyPromise;
+    });
+    expect(screen.getByRole('heading')).toHaveTextContent('Alice HexAlias');
+    expect(screen.queryByTestId('redirect')).toBeNull();
+
+    rerender(<ContactDetailPage address="mtst1unknown" />);
+    expect(screen.getByTestId('redirect')).toHaveTextContent('/settings/address-book');
+  } finally {
+    bech32Spy.mockRestore();
+    readySpy.mockRestore();
+    _resetCanonicalWalletAccountIdsForTest();
+  }
 });

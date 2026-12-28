@@ -395,7 +395,7 @@ describe('fetchRelayQuote', () => {
     ['an address that is not valid', { evmAddress: '0x12' }],
     ['a fee token that is not valid', { feeToken: '0x12' }],
     ['no call', { calls: [] }],
-    ['8 calls', { calls: Array.from({ length: MAX_RELAY_QUOTE_CALLS + 1 }, () => QUOTE_CALL) }],
+    ['16 calls', { calls: Array.from({ length: MAX_RELAY_QUOTE_CALLS + 1 }, () => QUOTE_CALL) }],
     ['the zero target', { calls: [{ to: NATIVE, value: 0n, data: '0x' }] }],
     ['the relay address as the target', { calls: [{ to: RELAY_ADDRESS, value: 0n, data: '0x' }] }],
     ['a target that is not an address', { calls: [{ to: '0x12', value: 0n, data: '0x' }] }],
@@ -487,7 +487,7 @@ describe('fetchRelayEstimate', () => {
     ['an address that is not valid', { evmAddress: '0x12' }],
     ['a fee token that is not valid', { feeToken: '0x12' }],
     ['no call', { calls: [] }],
-    ['8 calls', { calls: Array.from({ length: MAX_RELAY_QUOTE_CALLS + 1 }, () => ESTIMATE_CALL) }],
+    ['16 calls', { calls: Array.from({ length: MAX_RELAY_QUOTE_CALLS + 1 }, () => ESTIMATE_CALL) }],
     ['the relay address as the target', { calls: [{ to: RELAY_ADDRESS, value: 0n, data: '0x' }] }],
     ['calldata of half a byte', { calls: [{ to: TARGET, value: 0n, data: '0x123' }] }]
   ])('refuses %s before any request', async (_name, change) => {
@@ -533,6 +533,7 @@ describe('fetchRelayJob', () => {
     expect(job.state).toBe('succeeded');
     expect(call(0).url).toBe(`${BASE}/v1/relay/${JOB_ID}`);
     expect(call(0).init.method).toBe('GET');
+    expect(call(0).init.signal.aborted).toBe(true);
   });
 
   it('names the chain when the caller gives it', async () => {
@@ -567,6 +568,7 @@ describe('fetchRelayJob', () => {
     const error = await failure(fetchRelayJob({ id: JOB_ID }, { fetch: fetchReturning(stubResponse(404, body)) }));
     expect(error).toBeInstanceOf(RelayApiError);
     expect(error).toMatchObject({ code: 'not_found', status: 404 });
+    expect(call(0).init.signal.aborted).toBe(true);
   });
 });
 
@@ -712,18 +714,80 @@ describe('transport', () => {
   it('refuses a body that is not JSON', async () => {
     const error = await failure(fetchRelayJob({ id: JOB_ID }, { fetch: fetchReturning(stubResponse(200, '<html>')) }));
     expect(error).toMatchObject({ name: 'RelayUnavailableError', reason: 'bad_response' });
+    expect(call(0).init.signal.aborted).toBe(true);
   });
 
   it('refuses a body above the cap by its declared length', async () => {
     const response = stubResponse(200, jobBody(), { 'Content-Length': String(MAX_RELAY_RESPONSE_BYTES + 1) });
     const error = await failure(fetchRelayJob({ id: JOB_ID }, { fetch: fetchReturning(response) }));
     expect(error).toMatchObject({ name: 'RelayUnavailableError', reason: 'bad_response' });
+    expect(call(0).init.signal.aborted).toBe(true);
   });
 
   it('refuses a body above the cap as it reads it', async () => {
     const response = stubResponse(200, { ...jobBody(), pad: 'x'.repeat(MAX_RELAY_RESPONSE_BYTES) });
     const error = await failure(fetchRelayJob({ id: JOB_ID }, { fetch: fetchReturning(response) }));
     expect(error).toMatchObject({ name: 'RelayUnavailableError', reason: 'bad_response' });
+    expect(call(0).init.signal.aborted).toBe(true);
+  });
+
+  it('aborts the request when a streamed response body exceeds the cap', async () => {
+    const fetchFn: RelayFetch = async (url, init) => {
+      calls.push({ url, init });
+      return {
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+        body: {
+          getReader: () => ({
+            read: async () => ({ done: false, value: new Uint8Array(MAX_RELAY_RESPONSE_BYTES + 1) })
+          })
+        },
+        json: async () => jobBody()
+      };
+    };
+    const error = await failure(fetchRelayJob({ id: JOB_ID }, { fetch: fetchFn }));
+    expect(error).toMatchObject({ name: 'RelayUnavailableError', reason: 'bad_response' });
+    expect(call(0).init.signal.aborted).toBe(true);
+  });
+
+  it('aborts the request when reading a response body fails', async () => {
+    const fetchFn: RelayFetch = async (url, init) => {
+      calls.push({ url, init });
+      return {
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+        body: {
+          getReader: () => ({
+            read: async () => {
+              throw new TypeError('stream broken');
+            }
+          })
+        },
+        json: async () => jobBody()
+      };
+    };
+    const error = await failure(fetchRelayJob({ id: JOB_ID }, { fetch: fetchFn }));
+    expect(error).toMatchObject({ name: 'RelayUnavailableError', reason: 'network' });
+    expect(call(0).init.signal.aborted).toBe(true);
+  });
+
+  it('aborts the request when a json-only response fails to decode', async () => {
+    const fetchFn: RelayFetch = async (url, init) => {
+      calls.push({ url, init });
+      return {
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+        json: async () => {
+          throw new SyntaxError('bad json');
+        }
+      };
+    };
+    const error = await failure(fetchRelayJob({ id: JOB_ID }, { fetch: fetchFn }));
+    expect(error).toMatchObject({ name: 'RelayUnavailableError', reason: 'bad_response' });
+    expect(call(0).init.signal.aborted).toBe(true);
   });
 
   it('honors caller AbortSignal before and during relay requests', async () => {

@@ -1,13 +1,27 @@
-import { Account, MidenClient, NoteArray, NoteType, TransactionRequest } from '@miden-sdk/miden-sdk/lazy';
+import {
+  Account,
+  Endpoint,
+  InputNote,
+  MidenClient,
+  Note,
+  NoteArray,
+  NoteFile,
+  NoteType,
+  RpcClient,
+  TransactionRequest,
+  TransactionSummary
+} from '@miden-sdk/miden-sdk/lazy';
 import type { AbandonStatus } from '@openzeppelin/guardian-client';
 import {
   AccountInspector,
+  GuardianExecutionInDoubtError,
   Multisig,
   MultisigClient,
   GuardianHttpClient,
   buildUpdateSignersTransactionRequest,
   executeForSummaryAtTip,
   summaryBoundBlockNum,
+  type ProposalExecutionMode,
   type ProposalMetadata,
   type TransactionProposal,
   type Proposal,
@@ -15,8 +29,12 @@ import {
 } from '@openzeppelin/miden-multisig-client';
 
 import { signalGuardianStateAdopted } from 'lib/backup/adopt-signal';
+import { splitExecutedOutputNotes } from 'lib/miden/activity/fee-notes';
 import type { IConsumeClaimPacketLink } from 'lib/miden/claim-links/types';
+import type { SubmitEvidenceFields } from 'lib/miden/db/types';
 import { getEffectiveDefaultGuardianEndpoint, getEffectiveRpcUrl } from 'lib/miden-chain/effective-endpoints';
+import { cacheScope, isVerificationBaseFeeKnownAbsent, refreshVerificationBaseFee } from 'lib/miden-chain/native-asset';
+import { RpcTimeoutError, withRpcTimeout } from 'lib/miden-chain/rpc-timeout';
 import { sameCommitment } from 'lib/secure-hot-key/commitment';
 import { sameGuardianEndpoint } from 'lib/settings/helpers';
 import { b64ToU8, u8ToB64 } from 'lib/shared/helpers';
@@ -29,7 +47,13 @@ import {
   type ProposalStep,
   type SecurityChangeAction
 } from 'lib/telemetry/crash-diagnostics';
-import { observeProposalCreateRejection } from 'lib/telemetry/proposal-create-diagnostics';
+import {
+  observeProposalCreateRejection,
+  proposalCreateApiOfType,
+  type ProposalCreateApi
+} from 'lib/telemetry/proposal-create-diagnostics';
+import type { AccountCommitmentRelation } from 'lib/telemetry/state-conflict-diagnostics';
+import { isVaultShortfallErrorValue, type VaultShortfallNoteCount } from 'lib/telemetry/vault-shortfall-diagnostics';
 
 import {
   assertGuardianKeyCommitment,
@@ -50,8 +74,31 @@ import {
   OUTGOING_GUARDIAN_DEADLINE_MS,
   withTimeout
 } from './discover';
+import {
+  attachGuardianSubmitEvidence,
+  cacheGuardianExecutionDisabled,
+  extractBlockingProposalId,
+  extractSummaryOutputInfo,
+  extractSummarySubmitEvidence,
+  fetchGuardianExecutionEnabled,
+  getDefaultGuardianExecutionWaitMs,
+  GuardianExecutionFailedError,
+  inspectNoteFileBytes,
+  isConclusiveGuardianExecutionRefusal,
+  isGuardianExecutionBusyInDoubt,
+  isGuardianExecutionInDoubt,
+  isGuardianExecutionNotEnabled,
+  isGuardianExecutionNotFound,
+  retireTrapForCurrentContext,
+  shouldRequestGuardianExecution,
+  withNoOpFailedExecutionRollback,
+  withYieldedGuardianExecutionHttp,
+  type GuardianExecutionResult,
+  type GuardianExecutionWaitOptions
+} from './execution';
 import { abandonCandidateByNonce, guardianPredatesProposalAbandon, legacyAbandonStatus } from './legacy-abandon';
 import { registerGuardianOrigin, withGuardianProbe } from './native-http';
+import { type RebasedShortfallTarget } from './rebased-proposal';
 import {
   GUARDIAN_RETRY_MAX_ATTEMPTS,
   guardianRegisterBackoffMs,
@@ -62,7 +109,8 @@ import {
 } from './serialize';
 import { inspectSignaturePolicy, isQualifiedFalconGuardian } from './signature-switch';
 import { WalletSigner, type SignWordFunction } from './signer';
-import { requireRequestBoundBlockNum } from './tip-execution';
+import { readGuardianSyncAccount } from './sync-account-read';
+import { assertIgnoredInputNotesConsumed, requireRequestBoundBlockNum } from './tip-execution';
 import { midenClientProxy } from '../back/miden-client-proxy';
 import { requestOrderOf, type RequestOrder } from '../sdk/apply-after-submit';
 import { accountRefToSdk, feeAwareRequestBuilder, randomFeeSalt } from '../sdk/helpers';
@@ -80,13 +128,16 @@ import type { PswapCancelRequestOptions, PswapConsumeRequestInputs } from '../sd
 import {
   errorMessageParts,
   isGuardianCanonicalizationError,
+  isKilledPipeline,
   isPipelineKillLink,
   isWasmTrap,
   readWasmHandle,
+  rethrowTrapOrKill,
   someInCauseChain
 } from '../sdk/sdk-error-code';
 import { syncAndRecordFeeFaucet } from '../sdk/sync-and-record-fee-faucet';
-import { WASM_LOCK_SYNC_WATCHDOG_MS, isWasmClientPoisonedError } from '../sdk/wasm-client-poison';
+import { observeVaultShortfallInHold } from '../sdk/vault-shortfall-observer';
+import { WASM_LOCK_SYNC_WATCHDOG_MS, isWasmClientPoisonedError, wasmClientGeneration } from '../sdk/wasm-client-poison';
 import { monotonicNowMs } from '../sync-backoff';
 import { syncUnderBoundedLock } from '../sync-lock';
 
@@ -94,14 +145,197 @@ export { isGuardianAuthRejection } from './auth-facts';
 
 /**
  * The commitment of the multisig's copy of the account, or null when it cannot
- * be read. A trap is not a failed read: it goes to the lock, which retires the client.
+ * be read. A trap or pipeline kill is not a failed read: it escapes to the lock.
  */
 function localAccountCommitment(multisig: Multisig): string | null {
   try {
-    return multisig.account.to_commitment().toHex();
+    return readWasmHandle(multisig.account.to_commitment(), word => word.toHex());
   } catch (error) {
-    if (error instanceof WebAssembly.RuntimeError) throw error;
+    rethrowTrapOrKill(error);
     return null;
+  }
+}
+
+const STATE_CONFLICT_DIAGNOSTIC_TIMEOUT_MS = 5_000;
+const HEX_WORD_INPUT = /^(?:0x|0X)?[0-9a-fA-F]{1,64}$/;
+const ZERO_COMMITMENT_WORD = `0x${'0'.repeat(64)}`;
+
+interface LocalAccountSnapshot {
+  localCommitment: string;
+  localNonce?: bigint;
+  rpcUrl?: string;
+}
+
+type AdoptNodeHookName = 'getOnChainCommitment' | 'syncChain';
+interface SavedAdoptNodeHook {
+  hadOwn: boolean;
+  descriptor?: PropertyDescriptor;
+  original: (...args: unknown[]) => unknown;
+}
+interface ActiveAdoptSync {
+  phase: ProposalSyncPhase;
+  hold: object;
+  saved: Partial<Record<AdoptNodeHookName, SavedAdoptNodeHook>>;
+}
+const activeAdoptSyncs = new WeakMap<object, ActiveAdoptSync>();
+
+export interface AccountCommitmentSnapshot {
+  localCommitment?: string;
+  localNonce?: bigint;
+  guardianCommitment?: string;
+  guardianNonce?: bigint;
+  chainCommitment?: string;
+}
+
+const parseCommitmentWord = (value: unknown): string | undefined => {
+  if (typeof value !== 'string' || !HEX_WORD_INPUT.test(value)) return undefined;
+  return normalizeProposalHexWord(value);
+};
+
+const parseNonceBigInt = (value: unknown): bigint | undefined => {
+  if (typeof value === 'bigint') return value >= 0n ? value : undefined;
+  if (typeof value === 'number') return Number.isInteger(value) && value >= 0 ? BigInt(value) : undefined;
+  if (typeof value === 'string' && /^\d+$/.test(value)) return BigInt(value);
+  return undefined;
+};
+
+/** Compare the pre-submit local commitment against Guardian and chain commitments read on state_conflict rejection. */
+export function classifyAccountCommitmentRelation(snapshot: AccountCommitmentSnapshot): AccountCommitmentRelation {
+  const local = parseCommitmentWord(snapshot.localCommitment);
+  const guardian = parseCommitmentWord(snapshot.guardianCommitment);
+  const chain = parseCommitmentWord(snapshot.chainCommitment);
+  if (!local || !guardian || !chain || chain === ZERO_COMMITMENT_WORD) return 'unavailable';
+  const localMatchesChain = local === chain;
+  const guardianMatchesChain = guardian === chain;
+  if (localMatchesChain && guardianMatchesChain) return 'matched_before_submit';
+  if (!localMatchesChain && guardianMatchesChain) {
+    // Non-atomic reads can catch a lagged chain/Guardian pair behind a newer local nonce; never report local behind.
+    if (
+      snapshot.localNonce !== undefined &&
+      snapshot.guardianNonce !== undefined &&
+      snapshot.localNonce > snapshot.guardianNonce
+    ) {
+      return 'unavailable';
+    }
+    return 'local_behind_chain';
+  }
+  if (localMatchesChain && !guardianMatchesChain) {
+    if (snapshot.localNonce !== undefined && snapshot.guardianNonce !== undefined) {
+      if (snapshot.localNonce > snapshot.guardianNonce) return 'local_ahead_of_guardian';
+      // Concurrent chain and Guardian reads are non-atomic; avoid labeling a newer Guardian head as behind chain.
+      if (snapshot.guardianNonce > snapshot.localNonce) return 'unavailable';
+    }
+    return 'guardian_behind_chain';
+  }
+  return 'both_behind_chain';
+}
+
+function readLocalAccountSnapshot(account: Account | undefined): LocalAccountSnapshot | undefined {
+  if (!account || typeof account.to_commitment !== 'function') return undefined;
+  try {
+    const localCommitment = parseCommitmentWord(readWasmHandle(account.to_commitment(), word => word.toHex()));
+    if (!localCommitment) return undefined;
+    const localNonce =
+      typeof account.nonce === 'function'
+        ? parseNonceBigInt(readWasmHandle(account.nonce(), nonce => nonce.asInt()))
+        : undefined;
+    const rpcUrl = getEffectiveRpcUrl();
+    return {
+      localCommitment,
+      ...(localNonce !== undefined ? { localNonce } : {}),
+      ...(rpcUrl ? { rpcUrl } : {})
+    };
+  } catch (error) {
+    rethrowTrapOrKill(error);
+    return undefined;
+  }
+}
+
+const freeHandleSafely = (handle: { free?: () => void } | undefined, skip: boolean): void => {
+  if (skip || !handle || typeof handle.free !== 'function') return;
+  try {
+    handle.free();
+  } catch {
+    // Diagnostic cleanup must never throw.
+  }
+};
+
+async function readAccountDetailsCommitment(accountId: string, expectedRpcUrl?: string): Promise<string | undefined> {
+  let rpc: RpcClient | undefined;
+  let accountIdHandle: ReturnType<typeof accountRefToSdk> | undefined;
+  let request: ReturnType<RpcClient['getAccountDetails']> | undefined;
+  let requestSettled = false;
+  let fetched: Awaited<ReturnType<RpcClient['getAccountDetails']>> | undefined;
+  let commitmentHandle: { toHex: () => string; free?: () => void } | undefined;
+  let wasmTrapped = false;
+  try {
+    const rpcUrl = getEffectiveRpcUrl();
+    if (!rpcUrl || (expectedRpcUrl !== undefined && rpcUrl !== expectedRpcUrl)) return undefined;
+    rpc = new RpcClient(new Endpoint(rpcUrl));
+    fetched = await withRpcTimeout(
+      () => {
+        try {
+          // RpcClient.getAccountDetails borrows AccountId without destroying it (miden-sdk Cargo-CVOmAst7.js:23981-23985).
+          accountIdHandle = accountRefToSdk(accountId);
+          request = rpc!.getAccountDetails(accountIdHandle);
+        } catch (error) {
+          if (isWasmTrap(error)) wasmTrapped = true;
+          throw error;
+        }
+        return request;
+      },
+      'state conflict account commitment',
+      { timeoutMs: STATE_CONFLICT_DIAGNOSTIC_TIMEOUT_MS, retries: 0 }
+    );
+    requestSettled = true;
+    if (getEffectiveRpcUrl() !== rpcUrl) return undefined;
+    if (!fetched || typeof fetched.commitment !== 'function') return undefined;
+    commitmentHandle = fetched.commitment();
+    return parseCommitmentWord(commitmentHandle.toHex());
+  } catch (error) {
+    if (isWasmTrap(error)) wasmTrapped = true;
+    return undefined;
+  } finally {
+    freeHandleSafely(accountIdHandle, wasmTrapped);
+    if (request && !requestSettled) {
+      freeHandleSafely(commitmentHandle, wasmTrapped);
+      freeHandleSafely(fetched, wasmTrapped);
+      void request.then(
+        lateResult => {
+          if (wasmTrapped) return;
+          if (lateResult !== fetched) freeHandleSafely(lateResult, false);
+          freeHandleSafely(rpc, false);
+        },
+        lateError => {
+          if (wasmTrapped || isWasmTrap(lateError)) return;
+          freeHandleSafely(rpc, false);
+        }
+      );
+    } else {
+      freeHandleSafely(commitmentHandle, wasmTrapped);
+      freeHandleSafely(fetched, wasmTrapped);
+      freeHandleSafely(rpc, wasmTrapped);
+    }
+  }
+}
+
+async function readGuardianCanonicalHead(
+  guardian: GuardianHttpClient | undefined,
+  accountId: string
+): Promise<{ commitment: string; nonce?: bigint } | undefined> {
+  if (!guardian || typeof guardian.getCanonicalNonce !== 'function') return undefined;
+  try {
+    const head = await withTimeout(
+      guardian.getCanonicalNonce(accountId),
+      STATE_CONFLICT_DIAGNOSTIC_TIMEOUT_MS,
+      'reading guardian canonical nonce'
+    );
+    const commitment = parseCommitmentWord(head?.commitment);
+    if (!commitment) return undefined;
+    const nonce = parseNonceBigInt(head?.nonce);
+    return { commitment, ...(nonce !== undefined ? { nonce } : {}) };
+  } catch {
+    return undefined;
   }
 }
 
@@ -354,6 +588,8 @@ const isGuardianAuthenticationFailed = (err: unknown): boolean =>
   typeof err === 'object' && err !== null && 'code' in err && err.code === 'authentication_failed';
 
 const delay = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+const EXPORT_P2ID_ATTEMPT_TIMEOUT_MS = 5_000;
+const EXPORT_P2ID_TOTAL_BUDGET_MS = 12_000;
 
 /**
  * MultisigService wraps the MultisigClient and Multisig classes from
@@ -364,6 +600,7 @@ export class MultisigService {
   multisig: Multisig;
   client: MultisigClient;
   guardianEndpoint: string;
+  executionMode: ProposalExecutionMode;
   syncRetryCount: number = 0;
   // Dedupe overlapping `sync()` calls. The guardian sync fires every ~3s without
   // awaiting prior ticks, and the cached service instance is shared, so two ticks
@@ -371,6 +608,10 @@ export class MultisigService {
   private syncInFlight: Promise<void> | null = null;
   private syncPostSubmit = false;
   private switchProposalId?: string;
+  private executionRequestChain: Promise<void> = Promise.resolve();
+  private executionModeVersion = 0;
+  private readonly boundClientGeneration: number;
+  private readonly guardianExecutableProposalIds = new Set<string>();
   /**
    * The Guardian client this account registers on: the one `load` signed, until `finalizeGuardianSwitch` moves it to
    * the new operator. `client.guardianClient` stays on the old one.
@@ -378,17 +619,31 @@ export class MultisigService {
   private registrationGuardian: GuardianHttpClient;
   /** The signer facts a Guardian authentication refusal is reported with, read when the service was built. */
   authFacts?: GuardianAuthFacts;
+  /** Pre-submit local commitment and nonce used only to compute closed-enum state_conflict diagnostics. */
+  private preSubmitAccountSnapshot?: LocalAccountSnapshot;
 
   constructor(
     multisig: Multisig,
     client: MultisigClient,
     guardianEndpoint: string,
-    private readonly requestSigner?: WalletSigner
+    private readonly requestSigner?: WalletSigner,
+    executionMode: ProposalExecutionMode = 'self_executed',
+    boundClientGeneration: number = wasmClientGeneration()
   ) {
     this.multisig = multisig;
     this.client = client;
     this.guardianEndpoint = guardianEndpoint;
     this.registrationGuardian = client.guardianClient;
+    this.executionMode = executionMode;
+    this.boundClientGeneration = boundClientGeneration;
+  }
+
+  private assertClientGeneration(context: string): void {
+    if (this.boundClientGeneration !== wasmClientGeneration()) {
+      const staleError = new Error(`WASM client generation changed ${context}`);
+      staleError.name = 'GuardianClientStaleError';
+      throw staleError;
+    }
   }
 
   /** {@link withProposalStep}, also naming this service's signer facts on a Guardian authentication refusal. */
@@ -433,6 +688,12 @@ export class MultisigService {
     let failedLoad: { error: unknown; phase: ProposalServiceLoadPhase } | undefined;
     try {
       const signer = new WalletSigner(publicKey, signerCommitment, signWordFn);
+      registerGuardianOrigin(guardianEndpoint);
+      const executionEnabled = await fetchGuardianExecutionEnabled(
+        new GuardianHttpClient(guardianEndpoint),
+        guardianEndpoint
+      );
+      const executionMode: ProposalExecutionMode = executionEnabled ? 'guardian_executable' : 'self_executed';
 
       // `load` drives the shared WASM web-client, so it must be serialized with
       // every other client operation via the global mutex - and the client is
@@ -463,34 +724,52 @@ export class MultisigService {
         // a WASM call on that borrowed client - is the double borrow the lock exists to
         // prevent. Strictly pre-write, so failing here costs a retry and nothing else.
         assertWasmHoldCurrent(hold, 'after the guardian service client build');
+        const boundClientGeneration = wasmClientGeneration();
         registerGuardianOrigin(guardianEndpoint);
         const multisigClient = new MultisigClient(webClient, {
           guardianEndpoint,
-          midenRpcEndpoint: getEffectiveRpcUrl()
+          midenRpcEndpoint: getEffectiveRpcUrl(),
+          executionMode
         });
         const loading = multisigClient.load(account.id().toString(), signer);
+        let loaded: Multisig;
         try {
-          return { multisig: await loading, client: multisigClient };
+          loaded = await loading;
         } catch (error) {
           failedLoad = { error, phase: 'sdk_load' };
           throw error;
         }
+        const preSubmitAccountSnapshot =
+          getCurrentWasmLockHold() === hold ? readLocalAccountSnapshot(loaded?.account) : undefined;
+        return { multisig: loaded, client: multisigClient, boundClientGeneration, preSubmitAccountSnapshot };
       };
-      const { multisig, client } = await withWasmClientLock(async hold => {
-        const heldFrom = monotonicNowMs();
-        try {
-          return await loadUnderHold(hold);
-        } finally {
+      const { multisig, client, boundClientGeneration, preSubmitAccountSnapshot } = await withWasmClientLock(
+        async hold => {
+          const heldFrom = monotonicNowMs();
           try {
-            onHeld?.(monotonicNowMs() - heldFrom);
-          } catch (error) {
-            failedLoad = undefined;
-            throw error;
+            return await loadUnderHold(hold);
+          } finally {
+            try {
+              onHeld?.(monotonicNowMs() - heldFrom);
+            } catch (error) {
+              failedLoad = undefined;
+              throw error;
+            }
           }
-        }
-      }, lockOptions);
+        },
+        lockOptions
+      );
 
-      return new MultisigService(multisig, client, guardianEndpoint, signer);
+      const service = new MultisigService(
+        multisig,
+        client,
+        guardianEndpoint,
+        signer,
+        executionMode,
+        boundClientGeneration
+      );
+      service.preSubmitAccountSnapshot = preSubmitAccountSnapshot;
+      return service;
     } catch (error) {
       try {
         if (failedLoad !== undefined && Object.is(failedLoad.error, error))
@@ -651,22 +930,78 @@ export class MultisigService {
    * recallable-send path already accepts both - a hex id that the recallable
    * path sends fine would throw here.
    */
+  private async recordProposalVaultShortfall(
+    error: unknown,
+    hold: WasmLockHold,
+    client: MidenClient,
+    api: ProposalCreateApi,
+    options?: {
+      outgoing?: RebasedShortfallTarget;
+      consumeNoteCount?: VaultShortfallNoteCount;
+    }
+  ): Promise<void> {
+    if (!isVaultShortfallErrorValue(error)) return;
+    observeProposalCreateRejection(error, api);
+    await observeVaultShortfallInHold({
+      error,
+      hold,
+      readAccount: () => client.accounts.get(this.accountId),
+      outgoing: options?.outgoing,
+      consumeNoteCount: options?.consumeNoteCount
+    });
+  }
+
+  private async refreshExecutionMode(): Promise<void> {
+    const activeGuardian =
+      (this.multisig as unknown as { guardian?: GuardianHttpClient }).guardian ?? this.client?.guardianClient;
+    if (!activeGuardian || typeof activeGuardian.getStatus !== 'function') return;
+    const expectedEndpoint = this.guardianEndpoint;
+    const expectedModeVersion = this.executionModeVersion;
+    const enabled = await fetchGuardianExecutionEnabled(activeGuardian, expectedEndpoint);
+    if (this.guardianEndpoint !== expectedEndpoint || this.executionModeVersion !== expectedModeVersion) return;
+    const nextMode: ProposalExecutionMode = enabled ? 'guardian_executable' : 'self_executed';
+    if (nextMode !== this.executionMode) {
+      this.executionMode = nextMode;
+      (this.multisig as unknown as { executionMode?: ProposalExecutionMode }).executionMode = nextMode;
+    }
+  }
+
   async createSendProposal(
     recipientId: string,
     faucetId: string,
     amount: bigint,
-    noteType: NoteType
+    noteType: NoteType,
+    options?: { selfExecuted?: boolean }
   ): Promise<Proposal> {
-    return this.withChainSyncedHold('send proposal', () =>
-      this.proposalStep('proposal_create', () =>
-        this.multisig.createP2idProposal(
-          accountRefToSdk(recipientId).toString(),
-          accountRefToSdk(faucetId).toString(),
-          amount,
-          { noteType }
-        )
-      )
-    );
+    await this.refreshExecutionMode();
+    return this.withChainSyncedHold('send proposal', async (hold, client) => {
+      try {
+        const useSelfExecuted = options?.selfExecuted === true;
+        const modeAtCreate: ProposalExecutionMode = useSelfExecuted ? 'self_executed' : this.executionMode;
+        const create = () =>
+          this.multisig.createP2idProposal(
+            accountRefToSdk(recipientId).toString(),
+            accountRefToSdk(faucetId).toString(),
+            amount,
+            {
+              noteType
+            }
+          );
+        const proposal = await this.proposalStep('proposal_create', () =>
+          this.withProposalExecutionMode(modeAtCreate, create)
+        );
+        if (modeAtCreate === 'guardian_executable' && this.executionMode === 'guardian_executable') {
+          this.guardianExecutableProposalIds.add(normalizeProposalHexWord(proposal.id));
+        }
+        return proposal;
+      } catch (error) {
+        await this.recordProposalVaultShortfall(error, hold, client, 'send_p2id', {
+          outgoing: { faucetId, amount },
+          consumeNoteCount: 'not_applicable'
+        });
+        throw error;
+      }
+    });
   }
 
   /**
@@ -677,18 +1012,37 @@ export class MultisigService {
    * stops this claim with `ClaimStartedElsewhereError` before the hold and before any proposal work
    * (`claimStartedElsewhere`). No answer from the Guardian lets the claim go ahead.
    */
-  async createConsumeNotesProposal(noteIds: string[], gate?: { stopIfStartedElsewhere: boolean }): Promise<Proposal> {
+  async createConsumeNotesProposal(
+    noteIds: string[],
+    gate?: { stopIfStartedElsewhere: boolean },
+    options?: { selfExecuted?: boolean }
+  ): Promise<Proposal> {
     if (gate?.stopIfStartedElsewhere === true && (await this.claimStartedElsewhere(noteIds))) {
       throw new ClaimStartedElsewhereError(noteIds);
     }
-    return this.withChainSyncedHold('consume proposal', () =>
-      this.proposalStep(
-        'proposal_create',
-        () => this.multisig.createConsumeNotesProposal(noteIds),
-        undefined,
-        observeProposalCreateRejection
-      )
-    );
+    await this.refreshExecutionMode();
+    return this.withChainSyncedHold('consume proposal', async (hold, client) => {
+      try {
+        const useSelfExecuted = options?.selfExecuted === true;
+        const modeAtCreate: ProposalExecutionMode = useSelfExecuted ? 'self_executed' : this.executionMode;
+        const create = () => this.multisig.createConsumeNotesProposal(noteIds);
+        const proposal = await this.proposalStep(
+          'proposal_create',
+          () => this.withProposalExecutionMode(modeAtCreate, create),
+          undefined,
+          observeProposalCreateRejection
+        );
+        if (modeAtCreate === 'guardian_executable' && this.executionMode === 'guardian_executable') {
+          this.guardianExecutableProposalIds.add(normalizeProposalHexWord(proposal.id));
+        }
+        return proposal;
+      } catch (error) {
+        await this.recordProposalVaultShortfall(error, hold, client, 'consume_notes', {
+          consumeNoteCount: noteIds.length === 1 ? 'one' : noteIds.length > 1 ? 'multiple' : 'unavailable'
+        });
+        throw error;
+      }
+    });
   }
 
   /** Current on-chain threshold for `procedure`, or undefined if none is set. */
@@ -741,9 +1095,15 @@ export class MultisigService {
    * validates as lowercase snake_case (`[a-z0-9_]`) and rejects if it collides
    * with a built-in type - so the default must be snake_case, not `'custom transaction'`.
    */
+  private async refreshSummaryFeeScope(): Promise<string | undefined> {
+    const chainFee = await refreshVerificationBaseFee();
+    return chainFee === null && !isVerificationBaseFeeKnownAbsent() ? undefined : cacheScope();
+  }
+
   async createCustomProposal(requestBytes: Uint8Array, proposalType: string = 'custom_transaction'): Promise<Proposal> {
+    const summaryFeeScope = await this.refreshSummaryFeeScope();
     return await this.withChainSyncedHold('custom proposal', (hold, client) =>
-      this.proposeCheckedCustomRequest(hold, client, requestBytes, proposalType, 'custom proposal')
+      this.proposeCheckedCustomRequest(hold, client, requestBytes, proposalType, 'custom proposal', summaryFeeScope)
     );
   }
 
@@ -772,46 +1132,57 @@ export class MultisigService {
    * the metadata, and a throw from that verification does not return `proposal.nonce`. A post-push failure abandons
    * the nonce this call prepared. An id mismatch is abandoned once, inside `requireProposalIdIsCommitment`.
    */
-  private proposeCheckedCustomRequest(
+  private async proposeCheckedCustomRequest(
     hold: WasmLockHold,
     client: MidenClient,
     requestBytes: Uint8Array,
     proposalType: string,
-    label: string
+    label: string,
+    summaryFeeScope?: string,
+    shortfallTarget?: RebasedShortfallTarget
   ): Promise<Proposal> {
-    return this.proposalStep('proposal_create', async () => {
-      const rawProposalType = proposalType.trim().toLowerCase();
-      if (rawProposalType.length === 0) {
-        throw new Error('proposalType must not be empty');
-      }
-      if (!/^[a-z0-9_]+$/.test(rawProposalType)) {
-        throw new Error(
-          `proposalType '${rawProposalType}' must be lowercase snake_case ([a-z0-9_]): ` +
-            'no spaces, hyphens, or other characters'
+    try {
+      return await this.proposalStep('proposal_create', async () => {
+        const rawProposalType = proposalType.trim().toLowerCase();
+        if (rawProposalType.length === 0) {
+          throw new Error('proposalType must not be empty');
+        }
+        if (!/^[a-z0-9_]+$/.test(rawProposalType)) {
+          throw new Error(
+            `proposalType '${rawProposalType}' must be lowercase snake_case ([a-z0-9_]): ` +
+              'no spaces, hyphens, or other characters'
+          );
+        }
+        if (BUILTIN_PROPOSAL_TYPES.has(rawProposalType)) {
+          throw new Error(`'${rawProposalType}' is a built-in proposal type; use the typed proposal API instead`);
+        }
+
+        const { commitmentHex, summaryBase64, boundBlockNum } = await this.summaryCommitmentOf(
+          hold,
+          client,
+          requestBytes,
+          label,
+          summaryFeeScope
         );
-      }
-      if (BUILTIN_PROPOSAL_TYPES.has(rawProposalType)) {
-        throw new Error(`'${rawProposalType}' is a built-in proposal type; use the typed proposal API instead`);
-      }
+        const nonce = await this.nextProposalNonce(hold, client, label);
+        assertWasmHoldCurrent(hold, `${label}: before creating the proposal`);
+        const metadata: ProposalMetadata = {
+          boundBlockNum,
+          proposalType: 'custom',
+          description: '',
+          rawProposalType,
+          requiredSignatures: this.multisig.getEffectiveThreshold('custom')
+        };
 
-      const { commitmentHex, summaryBase64, boundBlockNum } = await this.summaryCommitmentOf(
-        hold,
-        client,
-        requestBytes,
-        label
-      );
-      const nonce = await this.nextProposalNonce(hold, client, label);
-      assertWasmHoldCurrent(hold, `${label}: before creating the proposal`);
-      const metadata: ProposalMetadata = {
-        boundBlockNum,
-        proposalType: 'custom',
-        description: '',
-        rawProposalType,
-        requiredSignatures: this.multisig.getEffectiveThreshold('custom')
-      };
-
-      return this.createCheckedProposal(hold, nonce, summaryBase64, metadata, commitmentHex);
-    });
+        return this.createCheckedProposal(hold, nonce, summaryBase64, metadata, commitmentHex);
+      });
+    } catch (error) {
+      await this.recordProposalVaultShortfall(error, hold, client, proposalCreateApiOfType(proposalType), {
+        outgoing: shortfallTarget,
+        consumeNoteCount: 'not_applicable'
+      });
+      throw error;
+    }
   }
 
   /**
@@ -819,6 +1190,33 @@ export class MultisigService {
    * before any signature. A post-push failure abandons `nonce` under `commitmentHex`, the id the proposal should have:
    * the throw returns none. An id mismatch is abandoned once, inside `requireProposalIdIsCommitment`.
    */
+  /**
+   * Temporarily set `this.multisig.executionMode` inside the caller's WASM lock
+   * hold without loading a second `MultisigClient`, and avoid clobbering mode
+   * changes (such as `finalizeGuardianSwitch`) or evicted holds in `finally`.
+   */
+  private async withProposalExecutionMode<T>(mode: ProposalExecutionMode, operation: () => Promise<T>): Promise<T> {
+    const target = this.multisig as unknown as { executionMode?: ProposalExecutionMode };
+    const previous = target.executionMode;
+    if (previous === mode) {
+      return operation();
+    }
+    const hold = getCurrentWasmLockHold();
+    const expectedServiceMode = this.executionMode;
+    target.executionMode = mode;
+    try {
+      return await operation();
+    } finally {
+      if (
+        target.executionMode === mode &&
+        this.executionMode === expectedServiceMode &&
+        (hold === null || getCurrentWasmLockHold() === hold)
+      ) {
+        target.executionMode = previous;
+      }
+    }
+  }
+
   private async createCheckedProposal(
     hold: WasmLockHold,
     nonce: number,
@@ -827,7 +1225,9 @@ export class MultisigService {
     commitmentHex: string
   ): Promise<Proposal> {
     try {
-      const proposal = await this.multisig.createProposal(nonce, summaryBase64, metadata);
+      const proposal = await this.withProposalExecutionMode('self_executed', () =>
+        this.multisig.createProposal(nonce, summaryBase64, metadata)
+      );
       await this.requireProposalIdIsCommitment(proposal, commitmentHex, hold);
       return proposal;
     } catch (error) {
@@ -885,7 +1285,8 @@ export class MultisigService {
     hold: WasmLockHold,
     client: MidenClient,
     requestBytes: Uint8Array,
-    label: string
+    label: string,
+    summaryFeeScope?: string
   ): Promise<{ commitmentHex: string; summaryBase64: string; boundBlockNum: number }> {
     const request = TransactionRequest.deserialize(requestBytes);
     let summary: Awaited<ReturnType<typeof executeForSummaryAtTip>> | undefined;
@@ -893,6 +1294,7 @@ export class MultisigService {
     try {
       summary = await executeForSummaryAtTip(client, this.accountId, request);
       assertWasmHoldCurrent(hold, `${label}: after the summary execution`);
+      assertIgnoredInputNotesConsumed(request, () => summary!, { ownsExecuted: false, summaryFeeScope });
       const commitmentHex = readWasmHandle(summary.toCommitment(), commitment =>
         normalizeProposalHexWord(commitment.toHex())
       );
@@ -939,7 +1341,7 @@ export class MultisigService {
     proposalType: string,
     approvalExpirationDelta?: number,
     /** A swap whose order note is private: its order is read off the private PSWAP note too. */
-    { privateOrder = false }: { privateOrder?: boolean } = {}
+    { privateOrder = false, shortfallTarget }: { privateOrder?: boolean; shortfallTarget?: RebasedShortfallTarget } = {}
   ): Promise<{ proposal: Proposal; requestBytes: Uint8Array; order?: RequestOrder }> {
     return await this.withChainSyncedHold('rebased custom proposal', async (hold, client) => {
       const { notes, builder } = await this.proposalStep('rebase_build', async () => ({
@@ -966,7 +1368,9 @@ export class MultisigService {
         client,
         rebased,
         proposalType,
-        'rebased custom proposal'
+        'rebased custom proposal',
+        undefined,
+        shortfallTarget
       );
       return { proposal, requestBytes: rebased, ...(order === undefined ? {} : { order }) };
     });
@@ -1020,7 +1424,8 @@ export class MultisigService {
    */
   async createPswapConsumeProposal(
     inputs: PswapConsumeRequestInputs,
-    persistRequest: (requestBytes: Uint8Array) => Promise<void>
+    persistRequest: (requestBytes: Uint8Array) => Promise<void>,
+    shortfallTarget?: RebasedShortfallTarget
   ): Promise<Proposal> {
     return await this.withChainSyncedHold('PSWAP consume proposal', async (hold, client) => {
       const requestBytes = await this.proposalStep('purchase_build', () =>
@@ -1036,7 +1441,9 @@ export class MultisigService {
         client,
         requestBytes,
         'custom_transaction',
-        'PSWAP consume proposal'
+        'PSWAP consume proposal',
+        undefined,
+        shortfallTarget
       );
     });
   }
@@ -1052,6 +1459,7 @@ export class MultisigService {
   ): Promise<Proposal> {
     const isReclaim = slots.every(slot => slot.isReclaim === true);
     const label = isReclaim ? 'Red Packet reclaim proposal' : 'Red Packet consume proposal';
+    const summaryFeeScope = isReclaim ? await this.refreshSummaryFeeScope() : undefined;
     return await this.withChainSyncedHold(label, async (hold, client) => {
       const requestBytes = await this.proposalStep(isReclaim ? 'reclaim_build' : 'custom_request_build', () =>
         midenClientProxy.buildClaimPacketConsumeRequest(this.accountId, slots, secretWordBytes32, step =>
@@ -1060,7 +1468,7 @@ export class MultisigService {
       );
       assertWasmHoldCurrent(hold, `${label}: after the claim packet request build`);
       onBuiltInMemory?.(requestBytes);
-      return this.proposeCheckedCustomRequest(hold, client, requestBytes, 'custom_transaction', label);
+      return this.proposeCheckedCustomRequest(hold, client, requestBytes, 'custom_transaction', label, summaryFeeScope);
     });
   }
 
@@ -1294,11 +1702,694 @@ export class MultisigService {
     }
   }
 
+  /**
+   * Whether `proposal` was built with a Guardian-executable request and Guardian
+   * allows server-side execution for it (respecting `localExecutionReason`).
+   */
+  canExecuteViaGuardian(proposal: Pick<Proposal, 'id' | 'metadata' | 'txSummary'>): boolean {
+    if (!this.guardianExecutableProposalIds.has(normalizeProposalHexWord(proposal.id))) {
+      return false;
+    }
+    return shouldRequestGuardianExecution(this.executionMode, proposal);
+  }
+
+  async pendingExecutionTransactionId(proposalId: string): Promise<string | null> {
+    return withWasmClientLock(
+      () => {
+        this.assertClientGeneration(`before reading pending execution tx id for ${proposalId}`);
+        return this.multisig.pendingExecutionTransactionId(proposalId);
+      },
+      {
+        label: 'guardian-execution-pending-tx'
+      }
+    );
+  }
+
+  async discardFailedExecution(execution: GuardianExecutionResult['execution']): Promise<boolean> {
+    return withWasmClientLock(
+      async () => {
+        if (this.boundClientGeneration !== wasmClientGeneration()) return false;
+        return this.multisig.discardFailedExecution(execution);
+      },
+      {
+        label: 'guardian-execution-rollback'
+      }
+    );
+  }
+
+  async discardPendingExecution(proposalId: string): Promise<boolean> {
+    return withWasmClientLock(
+      async () => {
+        if (this.boundClientGeneration !== wasmClientGeneration()) return false;
+        return this.multisig.discardPendingExecution(proposalId);
+      },
+      {
+        label: 'guardian-execution-discard'
+      }
+    );
+  }
+
+  /**
+   * Execute a Guardian-executable proposal through Guardian delegated proving:
+   * 1. Sign under a short WASM lock hold so metadata is verified and threshold is met.
+   * 2. Call `requestGuardianExecution`, yielding the WASM lock during Guardian HTTP calls.
+   * 3. Poll `waitForGuardianExecution` completely outside `withWasmClientLock`.
+   * 4. Handle `failed` attempts and `GuardianExecutionInDoubtError` cleanly.
+   * 5. On `committed`, call `midenClient.syncChain()` BEFORE `multisig.syncState()`.
+   */
+  async executeViaGuardian(
+    proposal: Proposal,
+    options: {
+      waitOptions?: GuardianExecutionWaitOptions;
+      lockOptions?: Parameters<typeof withWasmClientLock>[1];
+      onRequestingExecution?: () => Promise<void> | void;
+      onBeforeExecute?: (evidence: SubmitEvidenceFields | undefined) => Promise<void>;
+      onExecuteNotSubmitted?: () => Promise<void>;
+    } = {}
+  ): Promise<GuardianExecutionResult> {
+    const proposalId = proposal.id;
+
+    await withProposalStep('sign_lock', () =>
+      withWasmClientLock(async hold => {
+        this.assertClientGeneration(`before signing proposal ${proposalId}`);
+        await this.proposalStep('proposal_sign', () => this.multisig.signProposal(proposalId));
+        assertWasmHoldCurrent(hold, 'guardian execution: after proposal signing');
+      }, options.lockOptions)
+    );
+
+    await options.onRequestingExecution?.();
+
+    let cachedSummaryEvidence: ReturnType<typeof extractSummarySubmitEvidence> | undefined;
+    let initialCommitment: string | undefined;
+    let initialNonce: string | undefined;
+    let finalCommitment: string | undefined;
+    let crossingRecorded = false;
+    let crossingRetracted = false;
+    let preExecuteFailed = false;
+    const retractCrossingOnce = async () => {
+      if (!crossingRecorded || crossingRetracted || !options.onExecuteNotSubmitted) return;
+      crossingRetracted = true;
+      await options.onExecuteNotSubmitted().catch(retractError => {
+        console.warn(`[Guardian] Failed to retract submit crossing for ${proposalId}`, retractError);
+      });
+    };
+    const buildSubmitEvidence = (txId: string | null | undefined) => {
+      if (cachedSummaryEvidence === undefined) {
+        try {
+          cachedSummaryEvidence = extractSummarySubmitEvidence(proposal.txSummary, proposal.metadata?.boundBlockNum);
+        } catch (evidenceError) {
+          retireTrapForCurrentContext(evidenceError);
+          console.warn(
+            `[Guardian] Failed to extract summary submit evidence for proposal ${proposalId}`,
+            evidenceError
+          );
+          cachedSummaryEvidence = {};
+        }
+      }
+      const evidence = {
+        ...cachedSummaryEvidence,
+        ...(txId ? { transactionId: txId.toLowerCase() } : {}),
+        ...(initialCommitment ? { initialCommitment } : {}),
+        ...(txId && finalCommitment ? { finalCommitment } : {}),
+        ...(initialNonce !== undefined ? { initialNonce } : {})
+      };
+      return Object.keys(evidence).length > 0 ? evidence : undefined;
+    };
+
+    let pendingTransactionId: string | null = null;
+    let requestedAttempt: number | undefined;
+    let inDoubtError: unknown;
+    let executionRequested = false;
+    let requestAborted = false;
+    const readAccountSnapshot = () => {
+      let commitmentWord: { toHex?: () => string; free?: () => void } | undefined;
+      let nonceFelt: { asInt?: () => bigint; free?: () => void } | undefined;
+      let skipFree = false;
+      try {
+        const account = (
+          this.multisig as unknown as {
+            account?: {
+              to_commitment?: () => { toHex?: () => string; free?: () => void };
+              nonce?: () => { asInt?: () => bigint; free?: () => void };
+            };
+          }
+        ).account;
+        commitmentWord = account?.to_commitment?.();
+        nonceFelt = account?.nonce?.();
+        const commitment = commitmentWord?.toHex?.().toLowerCase();
+        const nonce = nonceFelt?.asInt?.();
+        return { commitment, nonce };
+      } catch (error) {
+        skipFree = isWasmTrap(error);
+        retireTrapForCurrentContext(error);
+        rethrowTrapOrKill(error);
+        return { commitment: undefined, nonce: undefined };
+      } finally {
+        if (!skipFree) {
+          nonceFelt?.free?.();
+          commitmentWord?.free?.();
+        }
+      }
+    };
+    const lockOptions: WasmClientLockOptions = {
+      ...options.lockOptions,
+      label: options.lockOptions?.label ?? 'guardian-delegated-execution'
+    };
+    const runRequest = async () => {
+      const activeGuardian =
+        (this.multisig as unknown as { guardian?: GuardianHttpClient }).guardian ?? this.client.guardianClient;
+      await withWasmClientLock(async hold => {
+        this.assertClientGeneration(`before requesting Guardian execution for ${proposalId}`);
+        const before = readAccountSnapshot();
+        if (before.nonce !== undefined && before.nonce < BigInt(proposal.nonce)) {
+          if (before.commitment) initialCommitment = before.commitment;
+          initialNonce = before.nonce.toString();
+        }
+        const captureAfterSnapshot = async () => {
+          const after = readAccountSnapshot();
+          if (after.commitment && after.nonce === BigInt(proposal.nonce)) {
+            finalCommitment = after.commitment;
+          }
+          if (
+            getCurrentWasmLockHold() === hold &&
+            this.boundClientGeneration === wasmClientGeneration() &&
+            typeof this.multisig.pendingExecutionTransactionId === 'function'
+          ) {
+            pendingTransactionId = await this.multisig.pendingExecutionTransactionId(proposalId).catch(error => {
+              rethrowTrapOrKill(error);
+              return null;
+            });
+          }
+        };
+        const requested = await withYieldedGuardianExecutionHttp(
+          activeGuardian,
+          hold,
+          () => this.multisig.requestGuardianExecution(proposalId),
+          {
+            assertGeneration: () => this.assertClientGeneration(`during Guardian execution request for ${proposalId}`),
+            onAbort: () => {
+              requestAborted = true;
+            },
+            onPrepareExecute: captureAfterSnapshot,
+            ...(options.onBeforeExecute
+              ? {
+                  onBeforeExecute: async () => {
+                    try {
+                      await options.onBeforeExecute!(buildSubmitEvidence(pendingTransactionId));
+                      crossingRecorded = true;
+                    } catch (beforeError) {
+                      preExecuteFailed = true;
+                      throw beforeError;
+                    }
+                  }
+                }
+              : {}),
+            onExecuteStart: () => {
+              executionRequested = true;
+            }
+          }
+        );
+        if (typeof requested?.attempt === 'number') {
+          requestedAttempt = requested.attempt;
+        }
+        if (!pendingTransactionId && getCurrentWasmLockHold() === hold) {
+          this.assertClientGeneration(`before reading pending execution tx id for ${proposalId}`);
+          pendingTransactionId = await this.multisig.pendingExecutionTransactionId(proposalId).catch(error => {
+            rethrowTrapOrKill(error);
+            return null;
+          });
+        }
+      }, lockOptions);
+    };
+    const priorRequest = this.executionRequestChain;
+    let releaseRequest!: () => void;
+    this.executionRequestChain = new Promise<void>(resolve => {
+      releaseRequest = resolve;
+    });
+    await priorRequest;
+    try {
+      this.assertClientGeneration(`before requesting Guardian execution for ${proposalId}`);
+      await runRequest();
+    } catch (error) {
+      if (isGuardianExecutionNotEnabled(error)) {
+        let discarded = !isGuardianExecutionInDoubt(error);
+        if (isGuardianExecutionInDoubt(error) && this.boundClientGeneration === wasmClientGeneration()) {
+          discarded = await this.discardPendingExecution(proposalId).catch(discardError => {
+            retireTrapForCurrentContext(discardError);
+            console.warn(
+              `[Guardian] Failed to discard pending execution after proving_unavailable for ${proposalId}`,
+              discardError
+            );
+            return false;
+          });
+        }
+        this.executionModeVersion += 1;
+        this.executionMode = 'self_executed';
+        (this.multisig as unknown as { executionMode?: ProposalExecutionMode }).executionMode = 'self_executed';
+        cacheGuardianExecutionDisabled(this.guardianEndpoint);
+        if (isGuardianExecutionInDoubt(error)) {
+          if (discarded) {
+            await retractCrossingOnce();
+            throw error.cause;
+          }
+          attachGuardianSubmitEvidence(error, buildSubmitEvidence(error.pendingTransactionId));
+        } else {
+          await retractCrossingOnce();
+        }
+        throw error;
+      }
+      if (!executionRequested && preExecuteFailed) {
+        const cause = isGuardianExecutionInDoubt(error) ? error.cause : error;
+        await retractCrossingOnce();
+        if (!isWasmTrap(cause) && !isKilledPipeline(cause) && this.boundClientGeneration === wasmClientGeneration()) {
+          await this.discardPendingExecution(proposalId).catch(discardError => {
+            retireTrapForCurrentContext(discardError);
+            console.warn(
+              `[Guardian] Failed to discard pending execution after pre-execute failure for ${proposalId}`,
+              discardError
+            );
+            return false;
+          });
+        }
+        throw cause;
+      }
+      if (isGuardianExecutionInDoubt(error)) {
+        pendingTransactionId = error.pendingTransactionId || pendingTransactionId;
+        inDoubtError = error;
+        attachGuardianSubmitEvidence(inDoubtError, buildSubmitEvidence(pendingTransactionId));
+      } else if (executionRequested && !isConclusiveGuardianExecutionRefusal(error)) {
+        inDoubtError = new GuardianExecutionInDoubtError({
+          proposalId,
+          pendingTransactionId: pendingTransactionId ?? '',
+          cause: error
+        });
+        attachGuardianSubmitEvidence(inDoubtError, buildSubmitEvidence(pendingTransactionId));
+      } else {
+        await retractCrossingOnce();
+        if (
+          !executionRequested &&
+          (requestAborted || preExecuteFailed) &&
+          !isWasmTrap(error) &&
+          !isKilledPipeline(error) &&
+          this.boundClientGeneration === wasmClientGeneration()
+        ) {
+          await this.discardPendingExecution(proposalId).catch(discardError => {
+            retireTrapForCurrentContext(discardError);
+            console.warn(
+              `[Guardian] Failed to discard pending execution after pre-request abort for ${proposalId}`,
+              discardError
+            );
+            return false;
+          });
+        }
+        throw error;
+      }
+      if (requestAborted || isKilledPipeline(error)) {
+        // After a hold eviction, withYieldedGuardianExecutionHttp leaves a never-settling
+        // promise in multisig.executionRequests and this.multisig is bound to the evicted
+        // client, so never poll, roll back, or sync on it.
+        throw inDoubtError;
+      }
+      console.warn(
+        `[Guardian] Execution request for ${proposalId} is in doubt (pendingTxId=${pendingTransactionId}); polling status`,
+        error
+      );
+    } finally {
+      releaseRequest();
+    }
+
+    let execution: GuardianExecutionResult['execution'];
+    const waitOptions: GuardianExecutionWaitOptions = {
+      ...options.waitOptions,
+      deadlineMs: options.waitOptions?.deadlineMs ?? getDefaultGuardianExecutionWaitMs()
+    };
+    try {
+      execution = await withNoOpFailedExecutionRollback(this.multisig, () =>
+        this.multisig.waitForGuardianExecution(proposalId, waitOptions)
+      );
+    } catch (waitError) {
+      if (inDoubtError !== undefined) {
+        const busyCause = isGuardianExecutionInDoubt(inDoubtError) ? inDoubtError.cause : undefined;
+        const blockingProposalId = extractBlockingProposalId(busyCause);
+        const sameBlockingProposal =
+          blockingProposalId !== undefined &&
+          normalizeProposalHexWord(blockingProposalId) === normalizeProposalHexWord(proposalId);
+        if (
+          proposal.metadata.proposalType === 'consume_notes' &&
+          isGuardianExecutionBusyInDoubt(inDoubtError) &&
+          isGuardianExecutionNotFound(waitError) &&
+          !sameBlockingProposal &&
+          this.boundClientGeneration === wasmClientGeneration()
+        ) {
+          const discarded = await this.discardPendingExecution(proposalId).catch(discardError => {
+            retireTrapForCurrentContext(discardError);
+            console.warn(`[Guardian] Failed to discard busy pending execution for ${proposalId}`, discardError);
+            return false;
+          });
+          if (discarded && isGuardianExecutionInDoubt(inDoubtError)) {
+            await retractCrossingOnce();
+            throw inDoubtError.cause;
+          }
+        }
+        attachGuardianSubmitEvidence(inDoubtError, buildSubmitEvidence(pendingTransactionId));
+        throw inDoubtError;
+      }
+      if (executionRequested) {
+        if (isGuardianExecutionInDoubt(waitError)) {
+          attachGuardianSubmitEvidence(waitError, buildSubmitEvidence(waitError.pendingTransactionId));
+          throw waitError;
+        }
+        const wrapped = new GuardianExecutionInDoubtError({
+          proposalId,
+          pendingTransactionId: pendingTransactionId ?? '',
+          cause: waitError
+        });
+        attachGuardianSubmitEvidence(wrapped, buildSubmitEvidence(pendingTransactionId));
+        throw wrapped;
+      }
+      throw waitError;
+    }
+
+    if (execution.state === 'failed') {
+      let rolledBack = false;
+      if (this.boundClientGeneration === wasmClientGeneration()) {
+        let stillPending: string | null | undefined;
+        try {
+          stillPending = await this.pendingExecutionTransactionId(proposalId);
+        } catch (readError) {
+          retireTrapForCurrentContext(readError);
+          console.warn(`[Guardian] Failed to read pending execution transaction id for ${proposalId}`, readError);
+          stillPending = undefined;
+        }
+        if (stillPending === null) {
+          rolledBack =
+            inDoubtError === undefined &&
+            execution.attempt != null &&
+            (requestedAttempt === undefined || execution.attempt >= requestedAttempt);
+        } else {
+          if (stillPending !== undefined) {
+            pendingTransactionId = stillPending;
+          }
+          rolledBack = await this.discardFailedExecution(execution).catch(discardError => {
+            retireTrapForCurrentContext(discardError);
+            console.warn(`[Guardian] Failed to roll back failed execution for ${proposalId}`, discardError);
+            return false;
+          });
+        }
+      }
+      const failed = new GuardianExecutionFailedError({
+        proposalId,
+        execution,
+        pendingTransactionId,
+        rolledBack
+      });
+      if (rolledBack) {
+        await retractCrossingOnce();
+      } else {
+        attachGuardianSubmitEvidence(failed, buildSubmitEvidence(pendingTransactionId));
+      }
+      throw failed;
+    }
+
+    const executionCommitted = execution.state === 'committed';
+    // Per Guardian v0.22.0 SDK upgrade notes: syncChain() must run BEFORE
+    // multisig.syncState() so the locally recorded pending transaction commits.
+    try {
+      await withWasmClientLock(async hold => {
+        const { client } = await getMidenClient();
+        assertWasmHoldCurrent(hold, 'guardian execution: before post-commit chain sync');
+        await syncAndRecordFeeFaucet(
+          client,
+          () => client.syncChain(),
+          () => assertWasmHoldCurrent(hold, 'guardian execution: post-commit chain sync')
+        );
+        assertWasmHoldCurrent(hold, 'guardian execution: before post-commit guardian sync');
+        if (this.boundClientGeneration === wasmClientGeneration()) {
+          await this.multisig.syncState();
+        }
+      }, lockOptions);
+    } catch (syncError) {
+      if (!executionCommitted) {
+        throw syncError;
+      }
+      console.warn(
+        `[Guardian] Post-commit sync failed for proposal ${proposalId}; returning committed result for next sync lap`,
+        syncError
+      );
+    }
+
+    this.guardianExecutableProposalIds.delete(normalizeProposalHexWord(proposalId));
+    await refreshVerificationBaseFee().catch(() => null);
+    let summaryInfo: ReturnType<typeof extractSummaryOutputInfo> = { outputNoteIds: [] };
+    try {
+      summaryInfo = extractSummaryOutputInfo(proposal.txSummary);
+    } catch (summaryError) {
+      if (!executionCommitted) throw summaryError;
+      console.warn(
+        `[Guardian] Failed to inspect committed proposal summary for ${proposalId}; returning committed result`,
+        summaryError
+      );
+    }
+    const { outputNoteIds, feeAmount, feeFaucetId } = summaryInfo;
+    console.log(
+      `[Guardian] Executed proposal ${proposalId} via Guardian delegated proving (attempt=${execution.attempt ?? 'unknown'}, state=${execution.state})`
+    );
+    return {
+      execution,
+      pendingTransactionId,
+      outputNoteIds,
+      ...(feeAmount !== undefined && feeFaucetId !== undefined ? { feeAmount, feeFaucetId } : {})
+    };
+  }
+
+  /**
+   * Export a P2ID proposal's output note as serialized `NoteFile` bytes.
+   * Retries briefly when RPC note indexing lags just behind Guardian reporting
+   * `committed`, so callers receive an authenticated `NoteFile` carrying an
+   * inclusion proof whenever available.
+   */
+  async exportP2idNoteToBytes(proposal: Proposal, options?: { maxAttempts?: number }): Promise<Uint8Array> {
+    const retryDelaysMs = [500, 1000, 1500, 2000, 3000];
+    const maxAttempts = Math.max(
+      1,
+      Math.min(retryDelaysMs.length + 1, options?.maxAttempts ?? retryDelaysMs.length + 1)
+    );
+    const deadlineMs = Date.now() + EXPORT_P2ID_TOTAL_BUDGET_MS;
+    const hasLocalRebuild =
+      typeof (this.multisig as unknown as { rebuildP2idNote?: unknown }).rebuildP2idNote === 'function' &&
+      Boolean(proposal.txSummary);
+    if (hasLocalRebuild) {
+      const fallback = this.exportP2idNoteFallback(proposal);
+      if (fallback) {
+        let note: Note | undefined;
+        let noteIdHandle: ReturnType<Note['id']> | undefined;
+        let rpc: RpcClient | undefined;
+        let skipFree = false;
+        let pendingLookups = 0;
+        let closing = false;
+        let rpcFreed = false;
+        const releaseRpcIfIdle = () => {
+          if (rpcFreed || skipFree || !closing || pendingLookups > 0 || !rpc) return;
+          rpcFreed = true;
+          try {
+            rpc.free?.();
+          } catch (freeError) {
+            console.warn('[Guardian] Could not free export RPC client', freeError);
+          }
+        };
+        const trackRpcLookup = (rawLookup: Promise<unknown>) => {
+          pendingLookups += 1;
+          void rawLookup.then(
+            () => {
+              pendingLookups -= 1;
+              releaseRpcIfIdle();
+            },
+            lookupError => {
+              pendingLookups -= 1;
+              if (isWasmTrap(lookupError) || isKilledPipeline(lookupError)) {
+                skipFree = true;
+                return;
+              }
+              releaseRpcIfIdle();
+            }
+          );
+        };
+        try {
+          note = Note.deserialize(b64ToU8(fallback.noteB64));
+          noteIdHandle = note.id();
+          const expectedId = noteIdHandle.toString();
+          noteIdHandle.free?.();
+          noteIdHandle = undefined;
+          rpc = new RpcClient(new Endpoint(getEffectiveRpcUrl()));
+          let lastError: unknown;
+          let hasError = false;
+          for (let attempt = 0; attempt < maxAttempts; attempt++) {
+            const remainingMs = deadlineMs - Date.now();
+            if (attempt > 0 && remainingMs <= 0) break;
+            const timeoutMs = Math.max(1, Math.min(EXPORT_P2ID_ATTEMPT_TIMEOUT_MS, remainingMs));
+            let inclusionProof: ReturnType<NoteFile['inclusionProof']>;
+            let inputNote: InputNote | undefined;
+            let noteFile: NoteFile | undefined;
+            let attemptSkipFree = false;
+            try {
+              // getNotesById moves each NoteId into Rust, so allocate a fresh handle per attempt.
+              const attemptNoteId = note.id();
+              const rawLookup = rpc.getNotesById([attemptNoteId]);
+              trackRpcLookup(rawLookup);
+              const fetched = await withRpcTimeout(() => rawLookup, 'exportDelegatedP2idNote', {
+                timeoutMs,
+                retries: 0
+              });
+              const entry = fetched.find(item => String(item.noteId) === expectedId);
+              inclusionProof = entry?.inclusionProof;
+              if (inclusionProof) {
+                inputNote = InputNote.authenticated(note, inclusionProof);
+                noteFile = NoteFile.fromInputNote(inputNote);
+                return noteFile.serialize();
+              }
+            } catch (error) {
+              if (isWasmTrap(error) || isKilledPipeline(error)) {
+                attemptSkipFree = true;
+                skipFree = true;
+                retireTrapForCurrentContext(error);
+                throw error;
+              }
+              lastError = error;
+              hasError = true;
+              if (error instanceof RpcTimeoutError) {
+                break;
+              }
+            } finally {
+              if (!attemptSkipFree) {
+                noteFile?.free?.();
+                inputNote?.free?.();
+                inclusionProof?.free?.();
+              }
+            }
+            if (attempt < maxAttempts - 1) {
+              const waitMs = Math.min(retryDelaysMs[attempt]!, Math.max(0, deadlineMs - Date.now()));
+              if (waitMs <= 0) break;
+              await delay(waitMs);
+            }
+          }
+          if (hasError) throw lastError;
+          return new Uint8Array();
+        } finally {
+          closing = true;
+          releaseRpcIfIdle();
+          if (!skipFree) {
+            noteIdHandle?.free?.();
+            note?.free?.();
+          }
+        }
+      }
+    }
+    let lastBytes: Uint8Array | undefined;
+    let lastError: unknown;
+    let hasError = false;
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+      const remainingMs = deadlineMs - Date.now();
+      if (attempt > 0 && remainingMs <= 0) break;
+      const timeoutMs = Math.max(1, Math.min(EXPORT_P2ID_ATTEMPT_TIMEOUT_MS, remainingMs));
+      let bytes: Uint8Array | undefined;
+      try {
+        bytes = await withRpcTimeout(() => this.multisig.exportP2idNoteToBytes(proposal), 'exportDelegatedP2idNote', {
+          timeoutMs,
+          retries: 0
+        });
+      } catch (error) {
+        if (isWasmTrap(error) || isKilledPipeline(error)) {
+          retireTrapForCurrentContext(error);
+          throw error;
+        }
+        lastError = error;
+        hasError = true;
+        if (error instanceof RpcTimeoutError) {
+          break;
+        }
+      }
+      if (bytes !== undefined) {
+        lastBytes = bytes;
+        if (inspectNoteFileBytes(bytes).authenticated) {
+          return bytes;
+        }
+      }
+      if (attempt < maxAttempts - 1) {
+        const waitMs = Math.min(retryDelaysMs[attempt]!, Math.max(0, deadlineMs - Date.now()));
+        if (waitMs <= 0) break;
+        await delay(waitMs);
+      }
+    }
+    if (lastBytes !== undefined) return lastBytes;
+    if (hasError) throw lastError;
+    return new Uint8Array();
+  }
+
+  exportP2idNoteFallback(proposal: Proposal): { noteId: string; noteB64: string } | undefined {
+    const rebuild = (
+      this.multisig as unknown as {
+        rebuildP2idNote?: (
+          p: Proposal,
+          caller: string
+        ) => { id: () => { toString: () => string }; serialize: () => Uint8Array; free?: () => void };
+      }
+    ).rebuildP2idNote;
+    if (typeof rebuild !== 'function' || !proposal.txSummary) return undefined;
+    let summary: TransactionSummary | undefined;
+    let summaryCommitmentWord: { toHex: () => string; free?: () => void } | undefined;
+    let note:
+      | { id: () => { toString: () => string; free?: () => void }; serialize: () => Uint8Array; free?: () => void }
+      | undefined;
+    let noteIdHandle: { toString: () => string; free?: () => void } | undefined;
+    let skipFree = false;
+    try {
+      summary = TransactionSummary.deserialize(b64ToU8(proposal.txSummary));
+      summaryCommitmentWord = summary.toCommitment();
+      const summaryCommitment = normalizeProposalHexWord(summaryCommitmentWord.toHex());
+      if (summaryCommitment !== normalizeProposalHexWord(proposal.id)) {
+        return undefined;
+      }
+      note = rebuild.call(this.multisig, proposal, 'exportP2idNoteFallbackB64');
+      noteIdHandle = note.id();
+      const noteId = noteIdHandle.toString();
+      const { userNotes } = splitExecutedOutputNotes(summary, 'recorded');
+      const matched = userNotes.some(outputNote => {
+        const outputNoteId = outputNote.id() as { toString: () => string; free?: () => void };
+        try {
+          return outputNoteId.toString() === noteId;
+        } finally {
+          outputNoteId.free?.();
+        }
+      });
+      if (!matched) {
+        return undefined;
+      }
+      return { noteId, noteB64: u8ToB64(note.serialize()) };
+    } catch (error) {
+      skipFree = isWasmTrap(error);
+      retireTrapForCurrentContext(error);
+      rethrowTrapOrKill(error);
+      return undefined;
+    } finally {
+      if (!skipFree) {
+        noteIdHandle?.free?.();
+        note?.free?.();
+        summaryCommitmentWord?.free?.();
+        summary?.free?.();
+      }
+    }
+  }
+
+  exportP2idNoteFallbackB64(proposal: Proposal): string | undefined {
+    return this.exportP2idNoteFallback(proposal)?.noteB64;
+  }
+
   async signAndCreateTransactionRequest(
     id: string,
     requestBytes?: Uint8Array,
     lockOptions?: Parameters<typeof withWasmClientLock>[1]
   ): Promise<TransactionRequest> {
+    this.preSubmitAccountSnapshot = undefined;
     return withProposalStep('sign_lock', () =>
       withWasmClientLock(async hold => {
         const proposal = await this.proposalStep('proposal_sign', () => this.multisig.signProposal(id));
@@ -1311,6 +2402,7 @@ export class MultisigService {
             this.multisig.prepareCustomExecution(id, requestBytes)
           );
           assertWasmHoldCurrent(hold, 'guardian request: after custom advice preparation');
+          this.preSubmitAccountSnapshot = readLocalAccountSnapshot(this.multisig.account);
           return withProposalStep('custom_request_build', async () => {
             const request = TransactionRequest.deserialize(requestBytes);
             return request.extendAdviceMap(advice);
@@ -1320,6 +2412,7 @@ export class MultisigService {
           this.multisig.createTransactionProposalRequest(id)
         );
         assertWasmHoldCurrent(hold, 'guardian request: after proposal request preparation');
+        this.preSubmitAccountSnapshot = readLocalAccountSnapshot(this.multisig.account);
         if (proposal.metadata.proposalType === 'switch_guardian') this.switchProposalId = id;
         return request;
       }, lockOptions)
@@ -1338,18 +2431,78 @@ export class MultisigService {
    * AHEAD, so this cannot pull a good local account backwards. `onHeld` receives
    * how long the hold lasted, from acquisition, even when the read throws.
    */
-  async adoptGuardianStateOnce(onHeld?: (ms: number) => void): Promise<void> {
+  async adoptGuardianStateOnce(
+    onHeld?: (ms: number) => void,
+    phase?: ProposalSyncPhase,
+    abandonLabel = 'guardian-adopt'
+  ): Promise<void> {
     const adopted = await withWasmClientLock(
       async hold => {
+        if (phase?.abandoned) {
+          throw new Error(`${abandonLabel}: abandoned by its caller before guardian adopt`);
+        }
         const heldFrom = monotonicNowMs();
+        const target = this.multisig as unknown as Record<string, unknown>;
+        let activeEntry: ActiveAdoptSync | undefined;
+        if (phase) {
+          const existing = activeAdoptSyncs.get(target);
+          if (existing && existing.phase !== phase) {
+            existing.phase.syncing = false;
+          }
+          const saved = existing?.saved ?? {};
+          activeEntry = { phase, hold, saved };
+          activeAdoptSyncs.set(target, activeEntry);
+          const installNodeHook = (methodName: AdoptNodeHookName) => {
+            if (methodName in saved) return;
+            const original = target[methodName];
+            if (typeof original !== 'function') return;
+            const hadOwn = Object.prototype.hasOwnProperty.call(target, methodName);
+            const descriptor = hadOwn ? Object.getOwnPropertyDescriptor(target, methodName) : undefined;
+            saved[methodName] = { hadOwn, descriptor, original: original as (...callArgs: unknown[]) => unknown };
+            target[methodName] = async (...args: unknown[]) => {
+              const activeAtCall = activeAdoptSyncs.get(target);
+              if (!activeAtCall || getCurrentWasmLockHold() !== activeAtCall.hold) {
+                return await (original as (...callArgs: unknown[]) => unknown).apply(target, args);
+              }
+              const wasSyncing = activeAtCall.phase.syncing;
+              activeAtCall.phase.syncing = true;
+              try {
+                return await (original as (...callArgs: unknown[]) => unknown).apply(target, args);
+              } catch (error) {
+                if (isWasmTrap(error) || isPipelineKillLink(error)) throw error;
+                const failed = new ProposalChainSyncError(error);
+                annotateCrash(failed, { proposalStep: 'chain_sync' });
+                throw failed;
+              } finally {
+                if (activeAdoptSyncs.get(target) === activeAtCall) {
+                  activeAtCall.phase.syncing = wasSyncing;
+                }
+              }
+            };
+          };
+          installNodeHook('getOnChainCommitment');
+          installNodeHook('syncChain');
+        }
         try {
           // As in runSync: a Guardian-sourced sync that changed the local copy is an adoption.
           const before = localAccountCommitment(this.multisig);
           const result: SyncStateResult | undefined = await this.multisig.syncState();
-          if (result?.source !== 'guardian' || getCurrentWasmLockHold() !== hold) return false;
+          if (phase?.abandoned || result?.source !== 'guardian' || getCurrentWasmLockHold() !== hold) return false;
           const after = localAccountCommitment(this.multisig);
           return after !== null && after !== before;
         } finally {
+          if (activeEntry && activeAdoptSyncs.get(target) === activeEntry) {
+            activeAdoptSyncs.delete(target);
+            for (const methodName of Object.keys(activeEntry.saved) as AdoptNodeHookName[]) {
+              const hook = activeEntry.saved[methodName];
+              if (!hook) continue;
+              if (hook.hadOwn && hook.descriptor) {
+                Object.defineProperty(target, methodName, hook.descriptor);
+              } else {
+                delete target[methodName];
+              }
+            }
+          }
           onHeld?.(monotonicNowMs() - heldFrom);
         }
       },
@@ -1357,10 +2510,13 @@ export class MultisigService {
     );
     // Outside the hold, as runSync does: another device made a transaction, so the backup reads the
     // history. Without it the next runSync sees no change and the read waits for another trigger.
-    if (adopted) signalGuardianStateAdopted();
+    if (adopted && !phase?.abandoned) signalGuardianStateAdopted();
   }
 
-  sync({ postSubmit = false }: { postSubmit?: boolean } = {}): Promise<void> {
+  sync({
+    reuseLocalAccount = false,
+    postSubmit = false
+  }: { reuseLocalAccount?: boolean; postSubmit?: boolean } = {}): Promise<void> {
     this.syncPostSubmit ||= postSubmit;
     // Coalesce overlapping ticks onto a single in-flight run so the retry
     // counter and `syncState` aren't driven concurrently. Not `async`: return
@@ -1368,14 +2524,14 @@ export class MultisigService {
     if (this.syncInFlight) {
       return this.syncInFlight;
     }
-    this.syncInFlight = this.runSync().finally(() => {
+    this.syncInFlight = this.runSync(reuseLocalAccount).finally(() => {
       this.syncInFlight = null;
       this.syncPostSubmit = false;
     });
     return this.syncInFlight;
   }
 
-  private async runSync(): Promise<void> {
+  private async runSync(reuseLocalAccount: boolean): Promise<void> {
     // Iterative retry (not recursion): the WASM mutex is non-reentrant, so a
     // recursive `await this.sync()` while holding it would deadlock. We lock
     // around each `syncState` attempt and release during the back-off wait so
@@ -1398,7 +2554,19 @@ export class MultisigService {
             // The SDK does not say whether it overwrote the local account, so compare the
             // commitment of the local copy before and after the sync (architecture doc 10).
             const before = localAccountCommitment(this.multisig);
-            const result: SyncStateResult | undefined = await this.multisig.syncState();
+            const multisig = this.multisig;
+            const result: SyncStateResult | undefined = reuseLocalAccount
+              ? await multisig.syncState((client, cachedAccount, accountId, readFullAccount) =>
+                  readGuardianSyncAccount(
+                    client.accounts,
+                    cachedAccount,
+                    accountId,
+                    () => multisig.account,
+                    readFullAccount,
+                    step => assertWasmHoldCurrent(hold, 'guardian periodic sync', step)
+                  )
+                )
+              : await multisig.syncState();
             // Only a Guardian-sourced result can overwrite local. The sync parked: an evicted
             // hold reads nothing more, since its caller already saw the eviction.
             if (result?.source !== 'guardian' || getCurrentWasmLockHold() !== hold) return false;
@@ -1514,6 +2682,34 @@ export class MultisigService {
   }
 
   /**
+   * Compare the captured pre-submit local commitment against the Guardian canonical head and a single
+   * bounded `getAccountDetails` RPC read on `state_conflict`. Always resolves to a closed enum value.
+   */
+  async observeAccountCommitmentRelation(): Promise<AccountCommitmentRelation> {
+    const local = this.preSubmitAccountSnapshot;
+    if (!local?.localCommitment) return 'unavailable';
+    if (this.boundClientGeneration !== wasmClientGeneration()) return 'unavailable';
+    const activeRpcUrl = getEffectiveRpcUrl();
+    if (!activeRpcUrl || (local.rpcUrl !== undefined && local.rpcUrl !== activeRpcUrl)) return 'unavailable';
+    try {
+      const guardian = this.registrationGuardian ?? this.client?.guardianClient;
+      const [chainCommitment, head] = await Promise.all([
+        readAccountDetailsCommitment(this.accountId, local.rpcUrl),
+        readGuardianCanonicalHead(guardian, this.accountId)
+      ]);
+      return classifyAccountCommitmentRelation({
+        localCommitment: local.localCommitment,
+        localNonce: local.localNonce,
+        guardianCommitment: head?.commitment,
+        guardianNonce: head?.nonce,
+        chainCommitment
+      });
+    } catch {
+      return 'unavailable';
+    }
+  }
+
+  /**
    * Build a switch-guardian proposal pointing at `newGuardianEndpoint`.
    * Caller is responsible for signing/submitting the proposal AND for
    * calling `finalizeGuardianSwitch` + persisting the endpoint only
@@ -1549,6 +2745,9 @@ export class MultisigService {
         }
         return ack;
       });
+      // Sync chain and adopt newer Guardian state after the new Guardian key check so new-Guardian errors
+      // are never masked and outgoing Guardian sync failures still trigger the direct switch cleanly.
+      await this.syncBeforeRotationBuild('switch-guardian-sync', syncPhase, 'switch-guardian proposal');
       // `createSwitchGuardianProposal` already creates and returns the proposal;
       // calling `createProposal` again would duplicate it (nonce collision).
       // The export is read on this same hold, before the callback returns: the SDK cache that
@@ -1936,16 +3135,51 @@ export class MultisigService {
    * not failures, and must not escape: letting one out would fail a rotation that can
    * still build on local state.
    */
-  private async syncBeforeRotationBuild(): Promise<void> {
-    await syncUnderBoundedLock('replace-hot-key-sync');
-    await this.adoptGuardianStateOnce().catch((error: unknown) => {
+  private async syncBeforeRotationBuild(
+    label = 'replace-hot-key-sync',
+    phase?: ProposalSyncPhase,
+    abandonLabel = label
+  ): Promise<void> {
+    if (phase?.abandoned) {
+      throw new Error(`${abandonLabel}: abandoned by its caller before chain sync`);
+    }
+    if (phase) {
+      await withWasmClientLock(
+        async () => {
+          if (phase.abandoned) {
+            throw new Error(`${abandonLabel}: abandoned by its caller while waiting for chain sync`);
+          }
+          phase.syncing = true;
+          try {
+            await midenClientProxy.syncState();
+          } catch (error) {
+            if (isWasmTrap(error) || isPipelineKillLink(error)) throw error;
+            const failed = new ProposalChainSyncError(error);
+            annotateCrash(failed, { proposalStep: 'chain_sync' });
+            throw failed;
+          } finally {
+            phase.syncing = false;
+          }
+        },
+        { watchdogMs: WASM_LOCK_SYNC_WATCHDOG_MS, label }
+      );
+    } else {
+      await syncUnderBoundedLock(label);
+    }
+    if (phase?.abandoned) {
+      throw new Error(`${abandonLabel}: abandoned by its caller during chain sync`);
+    }
+    await this.adoptGuardianStateOnce(undefined, phase, abandonLabel).catch((error: unknown) => {
       if (!isGuardianCanonicalizationError(error)) throw error;
       console.warn(
-        '[Guardian] replace-hot-key: guardian state refused (same nonce, other commitment; or not on chain); ' +
+        `[Guardian] ${label}: guardian state refused (same nonce, other commitment; or not on chain); ` +
           'building on local state',
         error
       );
     });
+    if (phase?.abandoned) {
+      throw new Error(`${abandonLabel}: abandoned by its caller during guardian adopt`);
+    }
   }
 
   /**
@@ -2024,6 +3258,13 @@ export class MultisigService {
       this.registrationGuardian = nextGuardian;
       this.multisig.guardianPublicKey = commitment;
       this.guardianEndpoint = newGuardianEndpoint;
+      this.guardianExecutableProposalIds.clear();
+      const executionEnabled = await fetchGuardianExecutionEnabled(nextGuardian, newGuardianEndpoint, {
+        skipCache: true
+      });
+      this.executionModeVersion += 1;
+      this.executionMode = executionEnabled ? 'guardian_executable' : 'self_executed';
+      (this.multisig as { executionMode?: ProposalExecutionMode }).executionMode = this.executionMode;
       await this.registerOnGuardianWithRetry(this.registrationGuardian, registration);
     } catch (error) {
       console.error('Error finalizing guardian switch:', error);

@@ -1,5 +1,8 @@
 import { MidenClient } from '@miden-sdk/miden-sdk/lazy';
 
+import { RpcTimeoutError } from 'lib/miden-chain/rpc-timeout';
+import { snapshotPurchaseBuild } from 'lib/telemetry/purchase-build-diagnostics';
+
 import { buildGcSaleRequest } from './gc-sale-request';
 import { GC_SALE_SCRIPT_ROOT } from './pswap-order-note';
 
@@ -16,6 +19,7 @@ const mockRead = jest.fn(async (_noteId: string, _root: string) => ({
   inclusionProof: mockProof,
   fields: { creator: 'seller', storage: [0n, 0n, 100_000n, 0n] }
 }));
+const mockReadUnsettled = jest.fn((_error: unknown) => false);
 const mockAuthenticated = jest.fn((_note: typeof mockNote, _proof: typeof mockProof) => ({ authenticated: true }));
 
 jest.mock('@miden-sdk/miden-sdk/lazy', () => ({
@@ -34,11 +38,13 @@ jest.mock('./helpers', () => ({
 }));
 jest.mock('./pswap-order-note', () => ({
   GC_SALE_SCRIPT_ROOT: 'sale-root',
+  isPswapReadUnsettledError: (error: unknown) => mockReadUnsettled(error),
   readPublicPswapNote: (noteId: string, root: string) => mockRead(noteId, root)
 }));
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockReadUnsettled.mockReturnValue(false);
   mockExplicitInput.mockReturnValue(mockBuilder);
   mockRead.mockResolvedValue({
     kind: 'open',
@@ -110,6 +116,85 @@ it('stops before building when the WASM hold is lost during the fee read', async
     .mockImplementationOnce(() => {
       throw new Error('hold expired');
     });
-  await expect(buildGcSaleRequest(client, 'buyer', purchase, assertLive)).rejects.toThrow('hold expired');
+  const error = await buildGcSaleRequest(client, 'buyer', purchase, assertLive).catch(err => err);
+  expect(error).toBeInstanceOf(Error);
+  expect((error as Error).message).toBe('hold expired');
+  expect(snapshotPurchaseBuild(error)).toEqual({ purchaseBuildReason: 'hold_evicted_fee_builder' });
   expect(mockExplicitInput).not.toHaveBeenCalled();
+});
+
+it('annotates every purchase-build failure branch with its closed reason', async () => {
+  const client = await MidenClient.create();
+  const captureReason = async (fn: () => Promise<Uint8Array>) => snapshotPurchaseBuild(await fn().catch(err => err));
+
+  expect(await captureReason(() => buildGcSaleRequest(client, 'seller_suffix', purchase, jest.fn()))).toEqual({
+    purchaseBuildReason: 'own_sale'
+  });
+
+  mockRead.mockRejectedValueOnce(new RpcTimeoutError('public PSWAP note', 5_000));
+  expect(await captureReason(() => buildGcSaleRequest(client, 'buyer', purchase, jest.fn()))).toEqual({
+    purchaseBuildReason: 'note_read_timeout'
+  });
+
+  const busy = new Error('public PSWAP note: the previous node read has not settled');
+  mockReadUnsettled.mockReturnValueOnce(true);
+  mockRead.mockRejectedValueOnce(busy);
+  expect(await captureReason(() => buildGcSaleRequest(client, 'buyer', purchase, jest.fn()))).toEqual({
+    purchaseBuildReason: 'note_read_busy'
+  });
+
+  mockRead.mockRejectedValueOnce(new Error('node read failed for 0xdeadbeef'));
+  expect(await captureReason(() => buildGcSaleRequest(client, 'buyer', purchase, jest.fn()))).toEqual({
+    purchaseBuildReason: 'note_read_failed'
+  });
+
+  expect(
+    await captureReason(() =>
+      buildGcSaleRequest(client, 'buyer', purchase, () => {
+        throw new Error('hold lost after note read');
+      })
+    )
+  ).toEqual({ purchaseBuildReason: 'hold_evicted_note_read' });
+
+  mockRead.mockResolvedValueOnce({
+    kind: 'spent',
+    note: mockNote,
+    inclusionProof: mockProof,
+    fields: { creator: 'seller', storage: [] }
+  });
+  expect(await captureReason(() => buildGcSaleRequest(client, 'buyer', purchase, jest.fn()))).toEqual({
+    purchaseBuildReason: 'sale_note_spent'
+  });
+
+  mockRead.mockResolvedValueOnce({
+    kind: 'absent',
+    note: mockNote,
+    inclusionProof: mockProof,
+    fields: { creator: 'seller', storage: [] }
+  });
+  expect(await captureReason(() => buildGcSaleRequest(client, 'buyer', purchase, jest.fn()))).toEqual({
+    purchaseBuildReason: 'sale_note_absent'
+  });
+
+  expect(
+    await captureReason(() =>
+      buildGcSaleRequest(client, 'buyer', { ...purchase, creatorAccountId: 'other' }, jest.fn())
+    )
+  ).toEqual({ purchaseBuildReason: 'seller_mismatch' });
+
+  expect(
+    await captureReason(() => buildGcSaleRequest(client, 'buyer', { ...purchase, fillAmount: 0n }, jest.fn()))
+  ).toEqual({ purchaseBuildReason: 'payment_refused' });
+
+  mockFeeBuilder.mockRejectedValueOnce(new Error('fee read failed'));
+  expect(await captureReason(() => buildGcSaleRequest(client, 'buyer', purchase, jest.fn()))).toEqual({
+    purchaseBuildReason: 'fee_builder_failed'
+  });
+
+  mockExplicitInput.mockImplementationOnce(() => {
+    throw new Error('request build failed');
+  });
+  expect(await captureReason(() => buildGcSaleRequest(client, 'buyer', purchase, jest.fn()))).toEqual({
+    purchaseBuildReason: 'request_build_failed'
+  });
 });

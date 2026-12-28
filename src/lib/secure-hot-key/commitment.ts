@@ -12,6 +12,7 @@
  */
 import { Buffer } from 'buffer';
 
+import { readWasmHandle } from 'lib/miden/sdk/wasm-handle';
 import { b64ToU8 } from 'lib/shared/helpers';
 import type { AuthScheme } from 'lib/shared/types';
 
@@ -27,7 +28,9 @@ export async function commitmentFromPublicKeyHex(publicKeyHex: string, scheme?: 
   const framed = new Uint8Array(raw.length + 1);
   framed[0] = falcon ? 2 : 1;
   framed.set(raw, 1);
-  return PublicKey.deserialize(framed).toCommitment().toHex();
+  return readWasmHandle(PublicKey.deserialize(framed), key =>
+    readWasmHandle(key.toCommitment(), commitment => commitment.toHex())
+  );
 }
 
 /** Commitments come back both 0x-prefixed and bare, and case varies by source. */

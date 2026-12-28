@@ -620,38 +620,38 @@ describe('written answers', () => {
   const hung: Step = async () => ({ ok: true, status: 200, json: () => new Promise(() => {}) }) as Response;
 
   it('gives up on a writer whose body never arrives', async () => {
-    const result = await run([router('guardian_what'), hung], { now: clock(0, 7000) });
+    const result = await run([router('guardian_what'), hung], { now: clock(0, 0, 7000) });
     expectCard(result, 'guardian_what', 'writer_technical', 2);
   });
 
   it('gives up on a checker whose body never arrives', async () => {
-    const result = await run([router('guardian_what'), says(draft), hung], { now: clock(0, 0, 8000) });
+    const result = await run([router('guardian_what'), says(draft), hung], { now: clock(0, 0, 0, 8000) });
     expectCard(result, 'guardian_what', 'checker_technical', 3);
   });
 
   it('aborts the call it gives up on', async () => {
-    const result = await run([router('guardian_what'), hung], { now: clock(0, 7000) });
+    const result = await run([router('guardian_what'), hung], { now: clock(0, 0, 7000) });
     expect(result.calls).toBe(2);
     expect((result.fetchMock.mock.calls[1]![1] as RequestInit).signal?.aborted).toBe(true);
   });
 
   it('skips the writer with under 2 seconds left', async () => {
-    const result = await run([router('guardian_what')], { now: clock(0, 7001) });
+    const result = await run([router('guardian_what')], { now: clock(0, 0, 7001) });
     expectCard(result, 'guardian_what', 'writer_technical', 1);
   });
 
   it('skips the checker with under 1 second left', async () => {
-    const result = await run([router('guardian_what'), says(draft)], { now: clock(0, 0, 8001) });
+    const result = await run([router('guardian_what'), says(draft)], { now: clock(0, 0, 0, 8001) });
     expectCard(result, 'guardian_what', 'checker_technical', 2);
   });
 
   it.each<[number[], number[]]>([
     [
-      [0, 0, 0],
+      [0, 0, 0, 0],
       [15000, 8000, 4000, 3000]
     ],
     [
-      [0, 6500, 7500],
+      [0, 0, 6500, 7500],
       [15000, 8000, 1500, 1500]
     ]
   ])('times the calls from the start of the request at %j', async (times, expected) => {
@@ -1101,10 +1101,10 @@ describe('card selector', () => {
   });
 
   it.each([
-    ['the selector says it is an action', 'can you help with Nonce has already been used', 2],
-    ['the selector says it is an action without a question word', 'Nonce has already been used', 2],
-    ['the message is a typed reply', 'public', 1]
-  ])('still says it has no command when %s', async (_, redactedText, calls) => {
+    ['the selector says it is an action', 'can you help with Nonce has already been used', 2, 'action'],
+    ['the selector says it is an action without a question word', 'Nonce has already been used', 2, 'action'],
+    ['the message is a typed reply', 'public', 1, undefined]
+  ])('still says it has no command when %s', async (_, redactedText, calls, expectedSelector) => {
     const refusal = () => new Response(JSON.stringify({ error: { code: 'json_validate_failed' } }), { status: 400 });
     const fetchMock = jest
       .fn<typeof fetch>()
@@ -1114,7 +1114,15 @@ describe('card selector', () => {
     const service = createService({ fetchImpl: fetchMock, onTrace: trace => traces.push(trace) });
     const { body: reply } = await compile(service, { redactedText, helpContext: null });
     expect(reply).toEqual({ output: { op: 'unsupported', reason: '', suggested_route: null } });
-    expect(traces).toEqual([{ path: 'refused', picked: [], unknownIds: [], served: null }]);
+    expect(traces).toEqual([
+      {
+        path: 'refused',
+        picked: [],
+        unknownIds: [],
+        served: null,
+        ...(expectedSelector ? { selector: expectedSelector } : {})
+      }
+    ]);
     expect(fetchMock).toHaveBeenCalledTimes(calls);
   });
 
@@ -1238,7 +1246,9 @@ describe('card selector', () => {
     ['my portfolio chart is stuck', true],
     ['portfolio performance shows an error', true],
     ['my holdings disappeared since march', true],
-    ['my balance is wrong this week', true]
+    ['my balance is wrong this week', true],
+    ['wrong one', false],
+    ['actually, wrong one', false]
   ])('sends a performance question to the selector only for a problem report: %j', (text, expected) => {
     expect(needsSelection('query_performance', text)).toBe(expected);
     expect(isLedgerProblem('query_performance', text)).toBe(expected);
@@ -1256,6 +1266,8 @@ describe('card selector', () => {
     );
     expect(needsSelection('query_ledger', 'can bread show my balance')).toBe(false);
     expect(needsSelection('query_ledger', 'does bread show my transactions from last week')).toBe(false);
+    expect(needsSelection('query_performance', 'can bread export a report of my portfolio performance?')).toBe(true);
+    expect(needsSelection('query_ledger', 'my balance, is earn safe?')).toBe(true);
   });
 
   it('sends non-English zero-balance reports misrouted as query_ledger to the selector', () => {
@@ -1293,21 +1305,81 @@ describe('card selector', () => {
   });
 
   it.each([
-    ['if someone gets my phrase can they transfer my funds without my approval?', 'phrase_exposed'],
-    ['can the guardian move my money without asking me?', 'guardian_funds']
-  ])('does not let actsAloneCards hijack %j away from %s', async (question, expectedId) => {
-    const run = setupPair(
-      { result: { op: 'help', cards: [expectedId] } },
-      { kind: 'card', cards: [expectedId] },
-      { answers: true, quote: validQuote(expectedId) }
-    );
-    const { body: replyOut } = await compile(run.service, {
+    ['if someone gets my phrase can they transfer my funds without my approval?', 'phrase_exposed', 'patch_slots'],
+    ['if someone gets my phrase can they transfer my funds without my approval?', 'phrase_exposed', 'unsupported'],
+    [
+      'if someone gets my phrase can they transfer my funds without my approval?',
+      'phrase_exposed',
+      'json_validate_failed'
+    ],
+    ['can the guardian move my money without asking me?', 'guardian_funds', 'patch_slots'],
+    ['can the guardian move my money without asking me?', 'guardian_funds', 'unsupported'],
+    ['can the guardian move my money without asking me?', 'guardian_funds', 'json_validate_failed']
+  ])('does not let actsAloneCards hijack %j away from %s (%s)', async (question, expectedId, routerMode) => {
+    const first =
+      routerMode === 'json_validate_failed'
+        ? new Response(JSON.stringify({ error: { code: 'json_validate_failed' } }), { status: 400 })
+        : routerMode === 'unsupported'
+          ? Response.json({
+              choices: [
+                {
+                  message: {
+                    content: JSON.stringify({ result: { op: 'unsupported', reason: '', suggested_route: null } })
+                  }
+                }
+              ]
+            })
+          : Response.json({
+              choices: [
+                {
+                  message: {
+                    content: JSON.stringify({
+                      result: {
+                        op: 'patch_slots',
+                        patch: {
+                          action: null,
+                          amount: null,
+                          asset: null,
+                          to_asset: null,
+                          from_chain: null,
+                          to_chain: null,
+                          recipient_ref: null,
+                          provider: null,
+                          note_type: 'public',
+                          earn_op: null
+                        }
+                      }
+                    })
+                  }
+                }
+              ]
+            });
+    const fetchMock = jest
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(first)
+      .mockResolvedValueOnce(selectorReply({ kind: 'card', cards: [expectedId] }))
+      .mockResolvedValueOnce(
+        Response.json({
+          choices: [
+            {
+              finish_reason: 'stop',
+              message: { content: JSON.stringify({ answers: true, quote: validQuote(expectedId) }) }
+            }
+          ]
+        })
+      );
+    const traces: HelpTrace[] = [];
+    const service = createService({ fetchImpl: fetchMock, onTrace: trace => traces.push(trace) });
+    const { body: replyOut } = await compile(service, {
       redactedText: question,
-      helpContext: null
+      helpContext: null,
+      ...(routerMode === 'patch_slots'
+        ? { snapshot: { missingSlot: 'noteType', draft: { action: 'send', noteType: null } } }
+        : {})
     });
     expect(replyOut).toEqual({ output: explainReply(card(expectedId)) });
-    expect(run.traces[0]).toMatchObject({ path: 'card', served: expectedId, checked: 'answers' });
-    expect(run.fetchMock).toHaveBeenCalledTimes(3);
+    expect(traces[0]).toMatchObject({ path: 'card', served: expectedId, checked: 'answers' });
+    expect(fetchMock).toHaveBeenCalledTimes(3);
   });
 
   it('keeps the selector prompt within the prompt budget', () => {

@@ -3,6 +3,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import useMidenFaucetId from 'app/hooks/useMidenFaucetId';
+import { HomeGroupPaneBody } from 'app/layouts/HomeGroupPane';
 import { PageHeader } from 'components/PageHeader';
 import { subscribeToLiveQuery } from 'lib/dexie-live-query';
 import { convertUnits } from 'lib/epoch/send-amount-search';
@@ -12,14 +13,20 @@ import { hasKnownScale } from 'lib/miden/metadata/scale';
 import * as Repo from 'lib/miden/repo';
 import { useWalletStore } from 'lib/store';
 import { isUserErrorId, type UserErrorId } from 'lib/telemetry/user-visible-error-contract';
+import { cn } from 'lib/ui/util';
 import {
+  DepositBadge,
   type DepositBadgeSide,
   DepositProcessingView,
   type DepositProcessingStep
 } from 'screens/deposit-flow/DepositProcessingView';
 import { DepositSuccessView } from 'screens/deposit-flow/DepositSuccessView';
+import * as s from 'screens/deposit-flow/styles';
 import type { DepositAmountValue } from 'screens/deposit-flow/types';
 import { useTransactionRow } from 'screens/generating-transaction/useTransactionRow';
+
+import { DepositClaimFailure } from './DepositClaimFailure';
+import { useDepositClaimFailure } from './useDepositClaimFailure';
 
 /** What the screen shows of a tracked deposit row. */
 export type RelayDepositProgressState =
@@ -138,7 +145,8 @@ export function canRelayAgain(
 
 /**
  * Processing and success of a relay deposit, driven by its tracked row: the processing steps while it bridges, the
- * failure with the row's message when it fails, and the success screen when the funds are in the wallet.
+ * failure with the row's message when it fails, and the success screen when the funds are in the wallet. When the
+ * deposit's note is on Miden and its claim failed, it shows `DepositClaimFailure` in place of the steps.
  */
 export const RelayDepositProgress: React.FC<RelayDepositProgressProps> = ({
   txId,
@@ -167,9 +175,31 @@ export const RelayDepositProgress: React.FC<RelayDepositProgressProps> = ({
     }
   }, [settled, txId, onSettled]);
 
-  const progress = relayDepositProgressOf(inputs?.phase);
+  // The note of the deposit is on Miden and its claim failed. A row the reconciler timed out after attestation can
+  // hold such a claim too, so it waits on the claim read as an attested deposit and never shows as failed first.
+  const claimFailure = useDepositClaimFailure(matchingRow);
+  const progress: RelayDepositProgressState =
+    inputs?.phase === 'failed' && claimFailure === undefined
+      ? { kind: 'processing', step: 2 }
+      : relayDepositProgressOf(inputs?.phase);
   const trackedReceived =
     inputs?.outputAmount === undefined ? received : { ...received, value: { amount: inputs.outputAmount } };
+
+  if (matchingRow && claimFailure) {
+    return (
+      <>
+        <div className="shrink-0 px-4">
+          <PageHeader title={t('transactionProcessingHeader')} onClose={onDone} />
+        </div>
+        <HomeGroupPaneBody top="header">
+          <div className={cn(s.BASE, s.STATUS_STACK, s.TOP_AFTER_HEADER.processing)} data-testid="relay-deposit-claim">
+            <DepositBadge sent={sent} received={trackedReceived} />
+            <DepositClaimFailure deposit={matchingRow} failure={claimFailure} symbol={received.symbol} />
+          </div>
+        </HomeGroupPaneBody>
+      </>
+    );
+  }
 
   switch (progress.kind) {
     case 'success': {

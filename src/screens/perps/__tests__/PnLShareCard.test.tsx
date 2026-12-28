@@ -2,12 +2,12 @@ import React from 'react';
 
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 
+import { isMobile } from 'lib/platform';
+
 import { PnLShareCard } from '../PnLShareCard';
 
-let mockMobile = false;
 const mockWriteFile = jest.fn();
 const mockShare = jest.fn();
-const mockIsMobile = jest.fn(() => mockMobile);
 
 jest.mock('@capacitor/filesystem', () => ({
   Filesystem: { writeFile: (...args: unknown[]) => mockWriteFile(...args) },
@@ -22,7 +22,7 @@ jest.mock('lib/platform', () => {
   const actual = jest.requireActual('lib/platform');
   return {
     ...actual,
-    isMobile: () => mockIsMobile()
+    isMobile: jest.fn(() => false)
   };
 });
 
@@ -43,10 +43,9 @@ describe('PnLShareCard', () => {
   const usedStrokeStyles: string[] = [];
 
   beforeEach(() => {
-    mockMobile = false;
+    jest.mocked(isMobile).mockReset().mockReturnValue(false);
     mockWriteFile.mockReset().mockResolvedValue({ uri: 'file:///cache/btc-perps-pnl.png' });
     mockShare.mockReset().mockResolvedValue({});
-    mockIsMobile.mockClear();
     filledTexts.length = 0;
     gradientStops.length = 0;
     usedFillStyles.length = 0;
@@ -123,7 +122,7 @@ describe('PnLShareCard', () => {
   });
 
   it('uses Capacitor Filesystem and Share on mobile download/copy fallback, preserves desktop download, and resolves CSS tokens', async () => {
-    mockMobile = true;
+    jest.mocked(isMobile).mockReturnValue(true);
     document.documentElement.style.setProperty('--perps-share-bg-start', '#123456');
     document.documentElement.style.setProperty('--perps-share-bg-end', '#234567');
     document.documentElement.style.setProperty('--perps-share-border', '#345678');
@@ -203,7 +202,7 @@ describe('PnLShareCard', () => {
     }
 
     // Desktop retains <a download> click without Capacitor Filesystem/Share.
-    mockMobile = false;
+    jest.mocked(isMobile).mockReturnValue(false);
     fireEvent.click(screen.getByTestId('perps-pnl-download'));
     await waitFor(() => {
       expect(anchorClickSpy).toHaveBeenCalledTimes(1);

@@ -24,18 +24,63 @@ import {
   type BridgeOrphanCheck,
   type BridgeSourceRoute
 } from './bridge-receive-failure';
+import { safeOwnDiagnosticData } from './closed-root-diagnostics';
 import {
   annotateGuardianProving,
   snapshotGuardianProving,
   type GuardianProvingDiagnostics
 } from './guardian-proving-diagnostics';
+import { snapshotHotKeyHardware, type HotKeyHardwareDiagnostics } from './hot-key-diagnostics';
+import { snapshotKernelProgram, type KernelProgramDiagnostics } from './kernel-program-diagnostics';
 import { snapshotOffscreenDeadlineForCrash, type OffscreenDeadlineDiagnostics } from './offscreen-deadline-diagnostics';
+import {
+  annotateOffscreenGuardian,
+  snapshotOffscreenGuardian,
+  type OffscreenGuardianDiagnostics
+} from './offscreen-guardian-diagnostics';
+import {
+  snapshotProofFreshnessUnknown,
+  snapshotStaleProof,
+  type ProofFreshnessUnknownDiagnostics,
+  type StaleProofDiagnostics
+} from './proof-freshness-diagnostics';
 import { snapshotProofWaitAvailability, type ProofWaitAvailability } from './proof-wait-availability-diagnostics';
 import {
   clearProposalCreateDiagnostics,
   snapshotProposalCreateDiagnostics,
   type ProposalCreateDiagnostics
 } from './proposal-create-diagnostics';
+import {
+  annotatePurchaseBuild,
+  snapshotPurchaseBuild,
+  type PurchaseBuildDiagnostics
+} from './purchase-build-diagnostics';
+import {
+  snapshotStateConflictReport,
+  TX_GUARDIAN_ACTIONS,
+  type StateConflictReportDiagnostics
+} from './state-conflict-diagnostics';
+import {
+  isCompatibleStoragePair,
+  isStorageOperation,
+  isStorageOwner,
+  isWalletStorageFailureKind,
+  isWalletStorageFailurePhase,
+  isWalletStorageFailureReason,
+  isWalletStorageFailureSite,
+  isWalletStorageGenerationMismatchKind,
+  isWalletStorageRecoveryCause,
+  isWalletStorageRecoveryStage,
+  type StorageOperation,
+  type StorageOwner,
+  type WalletStorageFailureKind,
+  type WalletStorageFailurePhase,
+  type WalletStorageFailureReason,
+  type WalletStorageFailureSite,
+  type WalletStorageGenerationMismatchKind,
+  type WalletStorageRecoveryCause,
+  type WalletStorageRecoveryStage
+} from './storage-recovery-contract';
 import { snapshotTerminalReport, type TerminalReportDiagnostics } from './terminal-report-diagnostics';
 import {
   annotateTransactionExecution,
@@ -55,7 +100,21 @@ import {
   type UserErrorId,
   type UserErrorSurface
 } from './user-visible-error-contract';
-import { EXTENSION_VIEW_COUNTS, SHARED_MEMORY_PROBES, type WasmStartupEvidence } from './wasm-startup';
+import { snapshotVaultShortfall, type VaultShortfallDiagnostics } from './vault-shortfall-diagnostics';
+import {
+  EXTENSION_VIEW_COUNTS,
+  EXTENSION_VIEW_NAMES,
+  OFFSCREEN_VIEW_STATES,
+  SHARED_MEMORY_PROBES,
+  type WasmStartupEvidence
+} from './wasm-startup';
+
+export {
+  STORAGE_OPERATIONS,
+  STORAGE_OWNERS,
+  type StorageOperation,
+  type StorageOwner
+} from './storage-recovery-contract';
 
 /** The background's state for a dApp approval no handler answered; its Not Found code is `confirmation_<state>`. */
 export const CONFIRMATION_HANDLER_STATES = [
@@ -140,12 +199,7 @@ export type ProposalGuard = (typeof PROPOSAL_GUARDS)[number];
  * The account's own security changes. These are the names in `STRUCTURAL_GUARDIAN_TYPES` and nothing else: a
  * proposal failure for one of them otherwise looks the same as the other two.
  */
-export const SECURITY_CHANGE_ACTIONS = [
-  'switch-guardian',
-  'replace-hot-key',
-  'switch-signature-scheme',
-  'update-procedure-threshold'
-] as const;
+export const SECURITY_CHANGE_ACTIONS = TX_GUARDIAN_ACTIONS;
 export type SecurityChangeAction = (typeof SECURITY_CHANGE_ACTIONS)[number];
 
 /** The step a submitted transaction's completion was in when it failed, from reading its result to recording it. */
@@ -168,35 +222,22 @@ export type GuardianSigningKey = (typeof GUARDIAN_SIGNING_KEYS)[number];
 export const HOT_KEY_ROTATION_PENDING = ['yes', 'no'] as const;
 export type HotKeyRotationPending = (typeof HOT_KEY_ROTATION_PENDING)[number];
 
-export type StorageOwner = 'wallet_transactions' | 'wallet_limits' | 'wallet_database';
-export type StorageOperation =
-  | 'get'
-  | 'query'
-  | 'count'
-  | 'cursor_open'
-  | 'cursor_iteration'
-  | 'mutate'
-  | 'transaction'
-  | 'open';
 export type PageVisibility = 'visible' | 'hidden' | 'unknown';
 
-export const STORAGE_OWNERS: readonly StorageOwner[] = ['wallet_transactions', 'wallet_limits', 'wallet_database'];
-export const STORAGE_OPERATIONS: readonly StorageOperation[] = [
-  'get',
-  'query',
-  'count',
-  'cursor_open',
-  'cursor_iteration',
-  'mutate',
-  'transaction',
-  'open'
-];
 export const PAGE_VISIBILITY: readonly PageVisibility[] = ['visible', 'hidden', 'unknown'];
 
 export type CrashDiagnostics = Partial<
   ProposalCreateDiagnostics &
     GuardianProvingDiagnostics &
+    OffscreenGuardianDiagnostics &
+    HotKeyHardwareDiagnostics &
+    KernelProgramDiagnostics &
     OffscreenDeadlineDiagnostics &
+    ProofFreshnessUnknownDiagnostics &
+    StaleProofDiagnostics &
+    PurchaseBuildDiagnostics &
+    VaultShortfallDiagnostics &
+    StateConflictReportDiagnostics &
     TerminalReportDiagnostics & { proofWaitAvailability: ProofWaitAvailability }
 > &
   Partial<TransactionExecutionDiagnostics> &
@@ -223,6 +264,14 @@ export type CrashDiagnostics = Partial<
     reownBackgrounded?: ReownBackgroundAnswer;
     storageOwner?: StorageOwner;
     storageOperation?: StorageOperation;
+    storageFailureReason?: WalletStorageFailureReason;
+    storageFailureKind?: WalletStorageFailureKind;
+    storageFailurePhase?: WalletStorageFailurePhase;
+    storageFailureSite?: WalletStorageFailureSite;
+    storageGenerationMismatchKind?: WalletStorageGenerationMismatchKind;
+    storageRecoveryStage?: WalletStorageRecoveryStage;
+    storageRecoveryHasJournal?: boolean;
+    storageRecoveryCause?: WalletStorageRecoveryCause;
     userErrorId?: UserErrorId;
     userErrorSurface?: UserErrorSurface;
     proposalStep?: ProposalStep;
@@ -355,13 +404,24 @@ function annotateCrashAtBoundary(
       workerMode,
       clientRole: suppliedClientRole,
       sharedMemoryProbe: suppliedProbe,
+      nonSharedMemoryProbe: suppliedNonSharedProbe,
+      sharedSmallMemoryProbe: suppliedSmallSharedProbe,
       extensionViews: suppliedViews,
+      currentExtensionView: suppliedCurrentView,
+      offscreenViewOpen: suppliedOffscreenOpen,
       confirmationHandler: suppliedCode,
       pageNavigation: suppliedNavigation,
       consumeVerdict: suppliedConsumeVerdict,
       portReconnected,
       storageOwner: suppliedOwner,
       storageOperation: suppliedStorageOperation,
+      storageFailureReason: suppliedStorageFailureReason,
+      storageFailureKind: suppliedStorageFailureKind,
+      storageFailurePhase: suppliedStorageFailurePhase,
+      storageFailureSite: suppliedStorageFailureSite,
+      storageRecoveryStage: suppliedStorageRecoveryStage,
+      storageRecoveryHasJournal: suppliedStorageRecoveryHasJournal,
+      storageRecoveryCause: suppliedStorageRecoveryCause,
       userErrorId,
       userErrorSurface: suppliedSurface,
       proposalStep: suppliedStep,
@@ -378,8 +438,10 @@ function annotateCrashAtBoundary(
       hotKeyRotationPending: suppliedRotationPending,
       startupEligibilityRequestFailure: suppliedRequestFailure
     } = diagnostics;
-    if (!preserveInner && (suppliedStep !== undefined || suppliedCompletionStep !== undefined))
+    if (!preserveInner && (suppliedStep !== undefined || suppliedCompletionStep !== undefined)) {
       annotateGuardianProving(error, undefined);
+      annotateOffscreenGuardian(error, undefined);
+    }
     if (
       !preserveInner &&
       (refreshProposal ||
@@ -404,8 +466,16 @@ function annotateCrashAtBoundary(
       safe.clientRole = suppliedClientRole;
     const sharedMemoryProbe = SHARED_MEMORY_PROBES.find(value => value === suppliedProbe);
     if (sharedMemoryProbe !== undefined) safe.sharedMemoryProbe = sharedMemoryProbe;
+    const nonSharedMemoryProbe = SHARED_MEMORY_PROBES.find(value => value === suppliedNonSharedProbe);
+    if (nonSharedMemoryProbe !== undefined) safe.nonSharedMemoryProbe = nonSharedMemoryProbe;
+    const sharedSmallMemoryProbe = SHARED_MEMORY_PROBES.find(value => value === suppliedSmallSharedProbe);
+    if (sharedSmallMemoryProbe !== undefined) safe.sharedSmallMemoryProbe = sharedSmallMemoryProbe;
     const extensionViews = EXTENSION_VIEW_COUNTS.find(value => value === suppliedViews);
     if (extensionViews !== undefined) safe.extensionViews = extensionViews;
+    const currentExtensionView = EXTENSION_VIEW_NAMES.find(value => value === suppliedCurrentView);
+    if (currentExtensionView !== undefined) safe.currentExtensionView = currentExtensionView;
+    const offscreenViewOpen = OFFSCREEN_VIEW_STATES.find(value => value === suppliedOffscreenOpen);
+    if (offscreenViewOpen !== undefined) safe.offscreenViewOpen = offscreenViewOpen;
     Object.assign(safe, readConfirmationCode(suppliedCode));
     const pageNavigation = PAGE_NAVIGATIONS.find(value => value === suppliedNavigation);
     if (pageNavigation !== undefined) safe.pageNavigation = pageNavigation;
@@ -414,27 +484,61 @@ function annotateCrashAtBoundary(
     if (typeof portReconnected === 'boolean') safe.portReconnected = portReconnected;
     if (userErrorId !== undefined || suppliedSurface !== undefined)
       annotateUiProducer(error, undefined, undefined, undefined);
+    if (isWalletStorageFailureReason(suppliedStorageFailureReason)) {
+      safe.storageFailureReason = suppliedStorageFailureReason;
+    }
+    if (isWalletStorageFailureKind(suppliedStorageFailureKind)) {
+      safe.storageFailureKind = suppliedStorageFailureKind;
+    }
+    if (isWalletStorageFailurePhase(suppliedStorageFailurePhase)) {
+      safe.storageFailurePhase = suppliedStorageFailurePhase;
+    }
+    if (isWalletStorageFailureSite(suppliedStorageFailureSite)) {
+      safe.storageFailureSite = suppliedStorageFailureSite;
+    }
+    if (isWalletStorageRecoveryStage(suppliedStorageRecoveryStage)) {
+      safe.storageRecoveryStage = suppliedStorageRecoveryStage;
+    }
+    if (typeof suppliedStorageRecoveryHasJournal === 'boolean') {
+      safe.storageRecoveryHasJournal = suppliedStorageRecoveryHasJournal;
+    }
+    if (isWalletStorageRecoveryCause(suppliedStorageRecoveryCause)) {
+      safe.storageRecoveryCause = suppliedStorageRecoveryCause;
+    }
     if (isUserErrorId(userErrorId)) safe.userErrorId = userErrorId;
     const userErrorSurface = USER_ERROR_SURFACES.find(surface => surface === suppliedSurface);
     if (userErrorSurface !== undefined) safe.userErrorSurface = userErrorSurface;
-    const storageOwner = STORAGE_OWNERS.find(value => value === suppliedOwner);
-    const storageOperation = STORAGE_OPERATIONS.find(value => value === suppliedStorageOperation);
     const previous = { ...diagnosticsByError.get(error) };
     if (refreshProposal) {
       delete previous.proposalStep;
       delete previous.proposalGuard;
       delete previous.securityChange;
     }
+    const effectiveFailureReason = safe.storageFailureReason ?? previous.storageFailureReason;
     if (
-      storageOwner !== undefined &&
-      storageOperation !== undefined &&
-      (storageOwner !== 'wallet_database' || storageOperation === 'transaction' || storageOperation === 'open')
+      effectiveFailureReason !== 'generation_mismatch' ||
+      safe.storageFailureReason !== undefined ||
+      safe.storageFailureSite !== undefined ||
+      Object.prototype.hasOwnProperty.call(diagnostics, 'storageGenerationMismatchKind')
+    ) {
+      delete previous.storageGenerationMismatchKind;
+    }
+    if (effectiveFailureReason === 'generation_mismatch') {
+      const suppliedMismatchKind = safeOwnDiagnosticData(diagnostics, 'storageGenerationMismatchKind');
+      if (isWalletStorageGenerationMismatchKind(suppliedMismatchKind)) {
+        safe.storageGenerationMismatchKind = suppliedMismatchKind;
+      }
+    }
+    if (
+      isStorageOwner(suppliedOwner) &&
+      isStorageOperation(suppliedStorageOperation) &&
+      isCompatibleStoragePair(suppliedOwner, suppliedStorageOperation)
     ) {
       // Do not join a new operation to a stale owner.
       delete previous.storageOwner;
       delete previous.storageOperation;
-      safe.storageOwner = storageOwner;
-      safe.storageOperation = storageOperation;
+      safe.storageOwner = suppliedOwner;
+      safe.storageOperation = suppliedStorageOperation;
     }
     const startupKeys = [
       'startupEligibilityStage',
@@ -495,6 +599,14 @@ function annotateCrashAtBoundary(
       const completionGuard = COMPLETION_GUARDS.find(guard => guard === suppliedCompletionGuard);
       if (completionGuard !== undefined) safe.completionGuard = completionGuard;
     }
+    const effectiveProposalStep = safe.proposalStep ?? previous.proposalStep;
+    const effectiveCompletionStep = safe.completionStep ?? previous.completionStep;
+    if (
+      !preserveInner &&
+      ((effectiveProposalStep !== undefined && effectiveProposalStep !== 'purchase_build') ||
+        effectiveCompletionStep !== undefined)
+    )
+      annotatePurchaseBuild(error, undefined);
     const bridgeBalanceCheck = BRIDGE_BALANCE_CHECKS.find(value => value === suppliedBalanceCheck);
     if (bridgeBalanceCheck !== undefined) safe.bridgeBalanceCheck = bridgeBalanceCheck;
     const bridgeOrphanCheck = BRIDGE_ORPHAN_CHECKS.find(value => value === suppliedOrphanCheck);
@@ -562,7 +674,12 @@ async function annotatingRejection<T>(
         preserveInner = previousInvocation !== undefined && previousInvocation > invocation;
         if (!preserveInner) {
           proposalInvocationByError.set(error, invocation);
-          refreshProposal = onReject !== undefined || snapshotProposalCreateDiagnostics(error) !== undefined;
+          refreshProposal =
+            onReject !== undefined ||
+            snapshotProposalCreateDiagnostics(error) !== undefined ||
+            (previousInvocation !== undefined &&
+              previousInvocation < invocation &&
+              snapshotPurchaseBuild(error) !== undefined);
         }
       }
     } catch {}
@@ -688,6 +805,9 @@ export function snapshotCrashDiagnostics(error: unknown): CrashDiagnostics {
     const stored = diagnosticsByError.get(link);
     const { storageOwner, storageOperation, ...other } = stored ?? {};
     clearNativeDiagnostics(other);
+    if ('storageFailureReason' in other || 'storageFailureSite' in other) {
+      delete snapshot.storageGenerationMismatchKind;
+    }
     Object.assign(snapshot, other);
     const native: CrashDiagnostics = stored === undefined ? {} : nativeDiagnostics(stored);
     if (native.reownNativeOrigin !== undefined) {
@@ -738,14 +858,60 @@ export function snapshotCrashDiagnostics(error: unknown): CrashDiagnostics {
     'proofWaitAvailability',
     'proposalCreateApi',
     'proposalCreateFamily',
+    'proposalCreateNoteVerifyReason',
+    'proofFreshnessReason',
+    'proofFreshnessPhase',
+    'proofFreshnessAttempts',
+    'proofFreshnessErrorClass',
+    'proofFreshnessTimeoutPath',
+    'proofFreshnessElapsedBucket',
+    'proofFreshnessReexecution',
+    'proofFreshnessUnsettledTipReads',
+    'staleProofReason',
+    'staleProofPhase',
+    'staleProofReexecutions',
+    'staleProofPace',
+    'purchaseBuildReason',
+    'vaultShortfallKind',
+    'vaultBalanceState',
+    'hasPendingSend',
+    'consumeNoteCount',
     'guardianProvingSubstep',
+    'offscreenGuardianSubstep',
+    'offscreenGuardianPass',
+    'offscreenGuardianErrorClass',
+    'offscreenGuardianSignReason',
+    'hotKeyWrapFormat',
+    'hotKeyOpStage',
+    'hotKeyHardwareClass',
+    'hotKeyKeystoreTransient',
+    'kernelProgramSubcause',
+    'kernelProgramEvent',
+    'kernelProgramUnknownReason',
     'offscreenDeadlineMethod',
     'offscreenDeadlineStage',
     'queueAdmissionObservation',
     'queueSighting',
     'preflightSync',
+    'preflightSyncErrorClass',
+    'backpressureReason',
+    'deferralCount',
+    'headOfLineType',
+    'headOfLineStatus',
+    'headOfLineStage',
+    'headOfLineAgeBucket',
+    'queueLoopIdleReason',
+    'stateConflictKind',
+    'concurrentActiveTx',
+    'recentStateConflict',
+    'accountCommitmentRelation',
     'queueHidden',
     'reapStartRelation',
+    'reapTrigger',
+    'reapAgeBucket',
+    'reapFurthestStage',
+    'reapGuardianCandidate',
+    'reapMayHaveSubmitted',
     'submitApproachHidden',
     'proofWindow',
     'submitHidden',
@@ -753,11 +919,23 @@ export function snapshotCrashDiagnostics(error: unknown): CrashDiagnostics {
   ] as const)
     delete snapshot[key];
   if (snapshot.proposalStep === 'proposal_create') Object.assign(snapshot, snapshotProposalCreateDiagnostics(error));
+  if (
+    snapshot.completionStep === undefined &&
+    (snapshot.proposalStep === undefined || snapshot.proposalStep === 'purchase_build')
+  )
+    Object.assign(snapshot, snapshotPurchaseBuild(error));
+  if (snapshot.completionStep === undefined) Object.assign(snapshot, snapshotVaultShortfall(error));
+  Object.assign(snapshot, snapshotProofFreshnessUnknown(error), snapshotStaleProof(error));
   Object.assign(snapshot, snapshotGuardianProving(error));
+  Object.assign(snapshot, snapshotOffscreenGuardian(error));
+  Object.assign(snapshot, snapshotHotKeyHardware(error));
+  Object.assign(snapshot, snapshotKernelProgram(error));
   Object.assign(snapshot, snapshotOffscreenDeadlineForCrash(error));
   Object.assign(snapshot, snapshotTerminalReport(error));
+  Object.assign(snapshot, snapshotStateConflictReport(error));
   for (const key of UI_PRODUCER_KEYS) delete snapshot[key];
   Object.assign(snapshot, snapshotUiProducer(error, own?.userErrorId, own?.userErrorSurface));
+  if (snapshot.storageFailureReason !== 'generation_mismatch') delete snapshot.storageGenerationMismatchKind;
   const proofWaitAvailability = snapshotProofWaitAvailability(error);
   if (proofWaitAvailability !== undefined) snapshot.proofWaitAvailability = proofWaitAvailability;
   return snapshot;

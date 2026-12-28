@@ -751,7 +751,7 @@ describe('EvmBridgeDepositScreen from a relay source: Circle executor route', ()
     expect(screen.getByTestId('deposit-receipt-total-amount')).toHaveTextContent('1.48 USDCx');
     fireEvent.click(screen.getByTestId('deposit-amount-review'));
     await settle();
-    expect(screen.getByTestId('deposit-review-send')).toHaveTextContent('"amount":"1.5 USDC"');
+    expect(screen.getByTestId('deposit-review-send')).toHaveTextContent('1.5 USDC');
     fireEvent.click(screen.getByTestId('deposit-review-confirm'));
     await settle();
     expect(mockPending[0]).toEqual(

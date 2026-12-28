@@ -215,7 +215,8 @@ const mockIsMobile = jest.fn(() => false);
 const mockIsExtension = jest.fn(() => false);
 jest.mock('lib/platform', () => ({
   isMobile: () => mockIsMobile(),
-  isExtension: () => mockIsExtension()
+  isExtension: () => mockIsExtension(),
+  hasExtensionRuntime: () => mockIsExtension()
 }));
 
 let mockUsdcxDepositAvailable = false;

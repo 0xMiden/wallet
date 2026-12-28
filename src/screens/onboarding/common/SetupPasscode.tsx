@@ -4,6 +4,8 @@ import { useTranslation } from 'react-i18next';
 
 import { PasscodeScreen } from 'components/PasscodeScreen';
 
+import { ONBOARDING_TITLE_CLASS } from './OnboardingStepLayout';
+
 const PASSCODE_LENGTH = 6;
 
 export type SetupPasscodePhase = 'enter' | 'confirm';
@@ -80,6 +82,8 @@ export const SetupPasscodeScreen: React.FC<SetupPasscodeScreenProps> = ({ onSubm
   return (
     <PasscodeScreen
       data-testid="onboarding-setup-passcode"
+      align="top"
+      titleClassName={ONBOARDING_TITLE_CLASS}
       title={phase === 'enter' ? t('setUpYourPasscode') : t('confirmYourPasscode')}
       message={
         mismatch ? t('passcodesDoNotMatch') : phase === 'enter' ? t('createA6DigitCode') : t('reEnterTheSame6Digits')

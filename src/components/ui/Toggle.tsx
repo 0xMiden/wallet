@@ -3,7 +3,7 @@ import React, { FC } from 'react';
 import * as SwitchPrimitive from '@radix-ui/react-switch';
 
 import { ACCENT_CLASSES, FlowAccent } from 'components/flow/accent';
-import { hapticSelection } from 'lib/mobile/haptics';
+import { hapticMedium } from 'lib/mobile/haptics';
 import { cn } from 'lib/ui/util';
 
 export interface ToggleProps {
@@ -19,7 +19,7 @@ export interface ToggleProps {
 }
 
 /**
- * Accessible Radix Switch toggle following flow accent tokens and selection haptics.
+ * Accessible Radix Switch toggle following flow accent tokens and medium haptics.
  */
 export const Toggle: FC<ToggleProps> = ({
   checked,
@@ -44,7 +44,7 @@ export const Toggle: FC<ToggleProps> = ({
       data-testid={dataTestId}
       onCheckedChange={next => {
         if (disabled) return;
-        void hapticSelection();
+        void hapticMedium();
         onCheckedChange(next);
       }}
       className={cn(

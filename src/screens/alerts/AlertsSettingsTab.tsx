@@ -474,7 +474,7 @@ export const AlertsSettingsTab: FC = () => {
                         quietHours: { startMin: timeInputToMinutes(e.target.value, preferences.quietHours.startMin) }
                       })
                     }
-                    className="rounded-xl border border-hairline bg-page px-2.5 py-2 text-body text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-primary/40"
+                    className="rounded-full border border-hairline bg-page px-3 py-2 text-body text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-primary/40"
                     data-testid="alerts-quiet-start-input"
                   />
                 </label>
@@ -488,7 +488,7 @@ export const AlertsSettingsTab: FC = () => {
                         quietHours: { endMin: timeInputToMinutes(e.target.value, preferences.quietHours.endMin) }
                       })
                     }
-                    className="rounded-xl border border-hairline bg-page px-2.5 py-2 text-body text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-primary/40"
+                    className="rounded-full border border-hairline bg-page px-3 py-2 text-body text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-primary/40"
                     data-testid="alerts-quiet-end-input"
                   />
                 </label>

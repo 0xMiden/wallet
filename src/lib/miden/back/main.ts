@@ -23,13 +23,17 @@ import {
 import * as Actions from 'lib/miden/back/actions';
 import { APPROVAL_CONFIRMATION_TYPES } from 'lib/miden/back/approval-confirmation';
 import { intercom, PublicError } from 'lib/miden/back/defaults';
+import { releaseGuardianRecoveriesOnEndpointChange } from 'lib/miden/back/guardian-recovery';
 import {
+  acknowledgeRecoveryImportStart,
+  getOpRecoveryVault,
   handleOffscreenSignRequest,
   handleOffscreenStageEvent,
   handleOffscreenSubmitGate,
   markOpStarted,
   midenClientProxy,
-  reloadOffscreenEndpointOverrides
+  reloadOffscreenEndpointOverrides,
+  setRecoveryVaultReader
 } from 'lib/miden/back/miden-client-proxy';
 import {
   OFFSCREEN_CONNECTIVITY_EVENT,
@@ -46,16 +50,32 @@ import {
   type OffscreenSignRequest,
   type OffscreenTelemetryEvent
 } from 'lib/miden/back/offscreen-codec';
+import { handleShieldWalletRequest, isShieldPagePayload, shieldBackRouter } from 'lib/miden/back/shield-router';
 import { store, toFront } from 'lib/miden/back/store';
 import { doSync, resetSyncBackoffForEndpointChange } from 'lib/miden/back/sync-manager';
 import { startTransactionProcessing, swSignCallback } from 'lib/miden/back/transaction-processor';
 import { clearSyncFuseForEndpointChange } from 'lib/miden/front/sync-fuse';
-import { pipelineKillIn } from 'lib/miden/sdk/sdk-error-code';
+import { clearGuardianExecutionCache } from 'lib/miden/guardian/execution';
+import * as Repo from 'lib/miden/repo';
+import { normalizedCommitment } from 'lib/miden/sdk/note-details-commitment';
+import { pipelineKillIn, rethrowTrapOrKill, someInCauseChain } from 'lib/miden/sdk/sdk-error-code';
+import {
+  OFFSCREEN_RETAIN_RECOVERY_NOTES,
+  OFFSCREEN_STORAGE_FAILURE,
+  parseSdkStorageFailureDetails
+} from 'lib/miden/sdk/storage-recovery-bridge';
 import { parseSubmitEvidence } from 'lib/miden/sdk/submit-evidence';
 import { handleTestAuthorizationStorage } from 'lib/miden/sdk/test-authorization-storage';
 import { WasmClientPoisonedError } from 'lib/miden/sdk/wasm-client-poison';
-import { beginStartupProbe } from 'lib/miden/storage-health';
-import { retireGuardianWritesForEndpointChange } from 'lib/miden/sync-backoff';
+import {
+  assertWalletStorageAvailable,
+  beginStartupProbe,
+  getWalletStorageFailure,
+  markWalletStorageUnavailable,
+  onWalletStorageChanged,
+  WalletStorageUnavailableError
+} from 'lib/miden/storage-health';
+import { retrySwapPaybackVerification } from 'lib/miden/swap/payback-claim';
 import {
   getEffectiveNetworkName,
   loadEndpointOverrides,
@@ -68,9 +88,10 @@ import {
   recordSyncedFeeFaucetId
 } from 'lib/miden-chain/native-asset';
 import { isExtension } from 'lib/platform';
-import { parsePlatformUnlockCommand } from 'lib/platform-auth/protocol';
-import { PLATFORM_RESET_STORAGE_KEY } from 'lib/platform-auth/types';
+import { parsePlatformAuthCredential, parsePlatformUnlockCommand } from 'lib/platform-auth/protocol';
+import { PLATFORM_RESET_STORAGE_KEY, type PlatformAuthCredential } from 'lib/platform-auth/types';
 import { getBridgeConfigSnapshot, initBridgeConfig, subscribeBridgeConfig } from 'lib/remote-config/runtime';
+import { isBurnerShieldEnabled } from 'lib/remote-config/values';
 import {
   ReportTelemetryEventRequest,
   type SyncData,
@@ -90,7 +111,7 @@ import {
   resetMidenClient,
   withWasmClientLock
 } from '../sdk/miden-client';
-import { countNoteDeliveryWrite } from '../transaction/helper';
+import { countNoteDeliveryWrite, relayNoteIdsOf } from '../transaction/helper';
 import { MidenMessageType } from '../types';
 
 // frontStore is initialized lazily inside start() because with Vite's TLA stripping,
@@ -103,6 +124,9 @@ let startupHydrated = false;
 let sidebarHomeInvalidation: ((revokePublishers?: boolean) => void) | undefined;
 let sidebarReadCacheClear: (() => void) | undefined;
 let locksPending = 0;
+const wiredSidePanelDisconnectPorts = new WeakSet<Runtime.Port>();
+let shieldConfigUnsubscribe: (() => void) | null = null;
+let lastShieldEnabled = false;
 
 function parseStoredVaultProof(value: unknown): ReturnType<typeof sidebarVaultProof> {
   if (!value || typeof value !== 'object') return null;
@@ -399,9 +423,14 @@ export async function start() {
   });
   void startupHydration.catch(() => undefined);
   // Registered first so no message is missed; it dispatches only once startupHydration settles.
+  shieldBackRouter.setBroadcast(state => {
+    if (!isBurnerShieldEnabled()) return;
+    intercom.broadcast({ type: WalletMessageType.ShieldTabStateUpdated, state });
+  });
   intercom.onRequest(dispatchWhenHydrated);
   intercom.onNotFound(confirmationRequestNotFound);
   registerOffscreenSignHandler();
+  onWalletStorageChanged(() => intercom.broadcast({ type: WalletMessageType.StateUpdated }));
   try {
     await ensurePlatformUnlockStartup();
   } catch (error) {
@@ -444,7 +473,29 @@ export async function start() {
   // for both through dispatchWhenHydrated; both read storage only and never wait for the network.
   try {
     await loadEndpointOverrides();
-    await initBridgeConfig();
+    const bridgeSnap = await initBridgeConfig();
+    lastShieldEnabled = isBurnerShieldEnabled();
+    if (bridgeSnap?.status === 'ready' && !lastShieldEnabled) {
+      const browser = (await import('webextension-polyfill')).default;
+      const sess = (
+        browser as unknown as { storage?: { session?: { get?(k: string): Promise<Record<string, unknown>> } } }
+      )?.storage?.session;
+      if (sess && typeof sess.get === 'function') {
+        const stored = await sess.get('shield_connected_origins_v1').catch(() => undefined);
+        const list = stored?.shield_connected_origins_v1;
+        if (Array.isArray(list) && list.length > 0) {
+          shieldBackRouter.resetSession({ clearPersistedSession: true });
+        }
+      }
+    }
+    shieldConfigUnsubscribe?.();
+    shieldConfigUnsubscribe = subscribeBridgeConfig(() => {
+      const nextEnabled = isBurnerShieldEnabled();
+      if (lastShieldEnabled && !nextEnabled) {
+        shieldBackRouter.resetSession({ clearPersistedSession: true });
+      }
+      lastShieldEnabled = nextEnabled;
+    });
   } finally {
     hydrated();
   }
@@ -482,11 +533,30 @@ export async function start() {
   sidebarHomeInvalidation = undefined;
   sidebarReadCacheClear = undefined;
   if (typeof chrome !== 'undefined' && typeof chrome.runtime?.onConnect?.addListener === 'function') {
+    let storageUnavailableForSidebar = false;
+    let notifyInvalidate: (revokePublishers?: boolean) => void = () => undefined;
+    const syncSidebarStorageHealth = () => {
+      void getWalletStorageFailure()
+        .then(failure => {
+          const unavailable = Boolean(failure);
+          if (unavailable === storageUnavailableForSidebar) return;
+          storageUnavailableForSidebar = unavailable;
+          if (unavailable) notifyInvalidate(true);
+        })
+        .catch(() => {
+          if (storageUnavailableForSidebar) return;
+          storageUnavailableForSidebar = true;
+          notifyInvalidate(true);
+        });
+    };
+    syncSidebarStorageHealth();
+    onWalletStorageChanged(syncSidebarStorageHealth);
     const getSidebarScope = () => {
       const state = store.getState();
       const config = getBridgeConfigSnapshot();
       if (
         locksPending ||
+        storageUnavailableForSidebar ||
         state.status !== WalletStatus.Ready ||
         !state.vault ||
         !state.currentAccount ||
@@ -505,7 +575,6 @@ export async function start() {
       };
     };
 
-    let notifyInvalidate: (revokePublishers?: boolean) => void = () => undefined;
     const sidebarStorage = createSidebarCanReadStorage(
       () => {
         const accountId = store.getState().currentAccount?.publicKey;
@@ -684,6 +753,8 @@ function appendOffscreenProveMarker(ts: number, line: string): void {
     .catch(() => {});
 }
 
+setRecoveryVaultReader(() => store.getState().vault);
+
 function registerOffscreenSignHandler(): void {
   if (offscreenSignHandlerRegistered) return;
   if (typeof chrome === 'undefined' || !chrome.runtime?.onMessage?.addListener) return;
@@ -709,6 +780,9 @@ function registerOffscreenSignHandler(): void {
           line?: string;
           id?: unknown;
           scope?: unknown;
+          notes?: unknown;
+          kind?: unknown;
+          phase?: unknown;
         }
       | undefined;
     if (m?.target !== SW_TARGET) return false;
@@ -727,6 +801,40 @@ function registerOffscreenSignHandler(): void {
     // whose default is to allow is one that stops working the moment something
     // upstream changes shape.
     if (!isOffscreenDocumentSender(sender, chrome.runtime.id, chrome.runtime.getURL(OFFSCREEN_URL))) return false;
+    if (m.type === OFFSCREEN_STORAGE_FAILURE) {
+      void markWalletStorageUnavailable('sdk_indexeddb_failure', undefined, {
+        site: 'sdk_on_failure',
+        ...parseSdkStorageFailureDetails(m)
+      }).then(
+        () => sendResponse(true),
+        () => sendResponse(false)
+      );
+      return true;
+    }
+    if (m.type === OFFSCREEN_RETAIN_RECOVERY_NOTES) {
+      const { notes, scope, op_id } = m;
+      if (
+        typeof op_id !== 'string' ||
+        typeof scope !== 'string' ||
+        !Array.isArray(notes) ||
+        notes.length > 32 ||
+        notes.some(note => typeof note !== 'string' || note.length > 1024 * 1024)
+      )
+        return false;
+      const expectedVault = getOpRecoveryVault(op_id);
+      if (!expectedVault) {
+        sendResponse(false);
+        return true;
+      }
+      void startupHydration
+        .then(() => import('./storage-recovery'))
+        .then(({ retainWalletNotes }) => retainWalletNotes(notes, scope, expectedVault))
+        .then(
+          () => sendResponse(true),
+          () => sendResponse(false)
+        );
+      return true;
+    }
     if (m.type === OFFSCREEN_TEST_AUTHORIZATION_STORAGE) {
       if (process.env.MIDEN_E2E_TEST !== 'true' || sender.url !== chrome.runtime.getURL(OFFSCREEN_URL)) return false;
       void handleTestAuthorizationStorage(msg).then(sendResponse, () => sendResponse({ ok: false }));
@@ -752,18 +860,31 @@ function registerOffscreenSignHandler(): void {
     }
     // Execution-start signal (issue #260 flip-prep #3): the op named by `op_id`
     // has won the offscreen WASM mutex and is about to execute — arm its write
-    // deadline now. Fire-and-forget: no async response, so don't hold the port.
+    // deadline now. Only a context-bound recovery import waits for a reply.
     if (m.type === OFFSCREEN_OP_STARTED) {
-      if (typeof m.op_id === 'string') {
-        const opId = m.op_id;
-        afterInitialStartup(() => markOpStarted(opId));
-      }
-      return false;
+      if (typeof m.op_id !== 'string') return false;
+      const opId = m.op_id;
+      afterInitialStartup(() => markOpStarted(opId));
+      const acknowledgement = acknowledgeRecoveryImportStart(opId);
+      if (!acknowledgement) return false;
+      void acknowledgement.then(
+        reply => {
+          const ok =
+            typeof reply === 'object' &&
+            reply !== null &&
+            Reflect.ownKeys(reply).length === 1 &&
+            Reflect.ownKeys(reply)[0] === 'ok' &&
+            reply.ok === true;
+          sendResponse({ ok });
+        },
+        () => sendResponse({ ok: false })
+      );
+      return true;
     }
     // Per-step stage stamp (PR #524): the offscreen write named by `op_id` entered
     // `stage`. Forward it to that op's registered callback, which stamps the
     // transaction row so the generating-transaction screen can show a duration per
-    // step. Fire-and-forget like the start signal — no response, so don't hold the
+    // step. Fire-and-forget, so don't hold the
     // port; the handler itself swallows an unknown op and a throwing callback.
     // `isTransactionStage` is a VALUE check, not just a type check — see its doc.
     if (m.type === OFFSCREEN_STAGE_EVENT) {
@@ -833,6 +954,7 @@ function registerOffscreenSignHandler(): void {
       }
       const evidence = parseSubmitEvidence(m.evidence);
       startupHydration
+        .then(assertWalletStorageAvailable)
         .then(() =>
           handleOffscreenSubmitGate({
             target: SW_TARGET,
@@ -901,13 +1023,26 @@ async function dispatchWhenHydrated(req: WalletRequest, port: Runtime.Port): Pro
   return processRequest(req, port);
 }
 
+async function resolveAuthorizedPlatformCredential(raw: unknown): Promise<PlatformAuthCredential | undefined> {
+  if (raw === undefined) return undefined;
+  const parsed = parsePlatformAuthCredential(raw);
+  if (parsed === null) throw new Error('Invalid platform credential');
+  const available = await getPlatformUnlockAvailability();
+  if (!available) throw new Error('Platform authentication unavailable');
+  return parsed;
+}
+
 async function processRequest(req: WalletRequest, _port: Runtime.Port): Promise<WalletResponse | void> {
   if (
     req?.type === WalletMessageType.NewWalletRequest ||
     req?.type === WalletMessageType.NewWalletFromHotKeyRequest ||
     req?.type === WalletMessageType.ImportFromClientRequest ||
     req?.type === WalletMessageType.PlatformUnlockRequest ||
-    req?.type === WalletMessageType.PlatformResetRequest
+    req?.type === WalletMessageType.RebuildWalletStorageRequest ||
+    req?.type === WalletMessageType.PlatformResetRequest ||
+    ((req?.type === WalletMessageType.PerpsSignUserActionRequest ||
+      req?.type === WalletMessageType.PredictionsSignUserActionRequest) &&
+      req.platformCredential !== undefined)
   ) {
     if (!isExtension()) throw new Error('Extension page required');
     const browser = (await import('webextension-polyfill')).default;
@@ -915,7 +1050,25 @@ async function processRequest(req: WalletRequest, _port: Runtime.Port): Promise<
       throw new Error('Untrusted extension page');
     }
   }
+  const shieldRes = await handleShieldWalletRequest(req, {
+    port: _port,
+    onSidePanelOpen: () => {
+      if (_port && typeof intercom.onDisconnect === 'function' && !wiredSidePanelDisconnectPorts.has(_port)) {
+        wiredSidePanelDisconnectPorts.add(_port);
+        intercom.onDisconnect(_port, () => {
+          shieldBackRouter.setSidePanelOpen(false, _port);
+        });
+      }
+    }
+  });
+  if (shieldRes) return shieldRes;
   switch (req?.type) {
+    case WalletMessageType.RebuildWalletStorageRequest: {
+      const { rebuildWalletStorage } = await import('./storage-recovery');
+      const result = await rebuildWalletStorage();
+      void doSync(true).catch(error => console.warn('[SyncManager] Post-recovery sync failed:', error));
+      return { type: WalletMessageType.RebuildWalletStorageResponse, result };
+    }
     case WalletMessageType.PlatformResetRequest: {
       const { performAuthorizedExtensionReset } = await import('lib/miden/platform-reset');
       let resetStarted = false;
@@ -1005,12 +1158,12 @@ async function processRequest(req: WalletRequest, _port: Runtime.Port): Promise<
       await initBridgeConfig();
       resetSyncBackoffForEndpointChange();
       clearSyncFuseForEndpointChange();
-      //   - retireGuardianWritesForEndpointChange() retires guardian writes DECIDED against the
-      //     old node but not yet committed. The frontend retires its own loop, but the discard
-      //     rollback runs in THIS realm, takes no token, and spends a chain read and two operator
-      //     probes before it rebinds the account, so the loop's check lands after the write. An
-      //     endpoint save never moves `guardianEpoch` either, so the epoch CAS cannot see it.
-      retireGuardianWritesForEndpointChange();
+      clearGuardianExecutionCache();
+      //   - releaseGuardianRecoveriesOnEndpointChange() advances the shared endpoint-change
+      //     generation (retiring both guardian writes decided against the old node and in-flight
+      //     note/history recoveries) and immediately drops prior failed/evicted reservations and
+      //     history source exclusions.
+      releaseGuardianRecoveriesOnEndpointChange();
       await resetMidenClient();
       primeNativeAssetId();
       await reloadOffscreenEndpointOverrides();
@@ -1051,7 +1204,11 @@ async function processRequest(req: WalletRequest, _port: Runtime.Port): Promise<
         // and dropped the bytes from the one mechanism built to preserve them, which
         // for a private note can be the only copy of the funds it carries. Matches
         // the queue's own classifier (`notes.ts`, `transient`).
-        if (isLikelyNetworkError(e) || pipelineKillIn(e) !== undefined) {
+        if (
+          isLikelyNetworkError(e) ||
+          pipelineKillIn(e) !== undefined ||
+          someInCauseChain(e, link => link instanceof WalletStorageUnavailableError)
+        ) {
           // Logged rather than swallowed: the throw below reports the IMPORT
           // failure, which says nothing about whether the background retry was
           // actually armed. Losing both silently is what made this look like a
@@ -1067,12 +1224,36 @@ async function processRequest(req: WalletRequest, _port: Runtime.Port): Promise<
       const { requeued } = await Actions.retryDeadletteredNotes();
       return { type: WalletMessageType.RetryDeadletteredNotesResponse, requeued };
     }
+    case WalletMessageType.RetrySwapPaybackVerificationRequest: {
+      const applied = await retrySwapPaybackVerification(req.transactionId);
+      if (applied) {
+        doSync(true).catch(err => console.warn('[SyncManager] Error:', err));
+      }
+      return { type: WalletMessageType.RetrySwapPaybackVerificationResponse, applied };
+    }
     case WalletMessageType.ExportNoteRequest: {
-      const exportedBytes = await withWasmClientLock(async hold =>
-        midenClientProxy.exportNote(req.noteId, NoteExportType.DETAILS, () =>
-          assertWasmHoldCurrent(hold, 'inside the note export, before serializing the export')
-        )
-      );
+      let exportedBytes: Uint8Array;
+      try {
+        exportedBytes = await withWasmClientLock(async hold =>
+          midenClientProxy.exportNote(req.noteId, NoteExportType.DETAILS, () =>
+            assertWasmHoldCurrent(hold, 'inside the note export, before serializing the export')
+          )
+        );
+      } catch (exportError) {
+        rethrowTrapOrKill(exportError);
+        const targetNoteId = normalizedCommitment(req.noteId);
+        const fallbackRow = await Repo.transactions
+          .where('noteDelivery')
+          .anyOf(['pending', 'relayed', 'undelivered'])
+          .filter(tx => {
+            if (!(tx.delegatedNoteFileBytes instanceof Uint8Array)) return false;
+            const owed = relayNoteIdsOf(tx);
+            return owed.length === 1 && normalizedCommitment(owed[0]!) === targetNoteId;
+          })
+          .first();
+        if (!fallbackRow?.delegatedNoteFileBytes) throw exportError;
+        exportedBytes = fallbackRow.delegatedNoteFileBytes;
+      }
       const exportedB64 = Buffer.from(exportedBytes).toString('base64');
       return { type: WalletMessageType.ExportNoteResponse, noteBytes: exportedB64 };
     }
@@ -1344,14 +1525,17 @@ async function processRequest(req: WalletRequest, _port: Runtime.Port): Promise<
           expiresAfter: req.expiresAfter
         })
       };
-    case WalletMessageType.PerpsSignUserActionRequest:
+    case WalletMessageType.PerpsSignUserActionRequest: {
+      const platformCredential = await resolveAuthorizedPlatformCredential(req.platformCredential);
       return {
         type: WalletMessageType.PerpsSignUserActionResponse,
         result: await Actions.perpsSignUserAction(req.accountPublicKey, req.burnerIndex, req.action, {
           credential: req.credential,
+          ...(platformCredential !== undefined ? { platformCredential } : {}),
           authPurpose: req.authPurpose
         })
       };
+    }
     case WalletMessageType.PerpsSignBurnerEvmOpRequest:
       return {
         type: WalletMessageType.PerpsSignBurnerEvmOpResponse,
@@ -1402,17 +1586,25 @@ async function processRequest(req: WalletRequest, _port: Runtime.Port): Promise<
           expiresAfter: req.expiresAfter
         })
       };
-    case WalletMessageType.PredictionsSignUserActionRequest:
+    case WalletMessageType.PredictionsSignUserActionRequest: {
+      const platformCredential = await resolveAuthorizedPlatformCredential(req.platformCredential);
       return {
         type: WalletMessageType.PredictionsSignUserActionResponse,
         result: await Actions.predictionsSignUserAction(req.accountPublicKey, req.burnerIndex, req.action, {
-          credential: req.credential
+          credential: req.credential,
+          ...(platformCredential !== undefined ? { platformCredential } : {})
         })
       };
+    }
     case WalletMessageType.PredictionsSignBurnerEvmOpRequest:
       return {
         type: WalletMessageType.PredictionsSignBurnerEvmOpResponse,
         result: await Actions.predictionsSignBurnerEvmOp(req.accountPublicKey, req.burnerIndex, req.request)
+      };
+    case MidenMessageType.ShieldEnabledRequest:
+      return {
+        type: MidenMessageType.ShieldEnabledResponse,
+        enabled: isBurnerShieldEnabled()
       };
     case WalletMessageType.PersistNewHotKeyRequest:
       await Actions.persistNewHotKey(req.newHotPubKey, req.newHotCiphertext);
@@ -1466,7 +1658,10 @@ async function processRequest(req: WalletRequest, _port: Runtime.Port): Promise<
     case WalletMessageType.BackupRefreshRequest:
       return {
         type: WalletMessageType.BackupRefreshResponse,
-        outcome: await Actions.refreshBackup(req.reason)
+        outcome:
+          req.badgeWitnesses !== undefined
+            ? await Actions.refreshBackup(req.reason, req.badgeWitnesses)
+            : await Actions.refreshBackup(req.reason)
       };
     case WalletMessageType.BackupDeleteProfileRequest:
       return {
@@ -1564,6 +1759,57 @@ async function processRequest(req: WalletRequest, _port: Runtime.Port): Promise<
         sessions
       };
     case MidenMessageType.PageRequest:
+      if (isShieldPagePayload(req.payload)) {
+        if (!isBurnerShieldEnabled()) {
+          return {
+            type: MidenMessageType.PageResponse,
+            payload: { error: { code: 4100, message: 'Burner Shield is disabled' } }
+          };
+        }
+        const dAppEnabledForShield = await Actions.isDAppEnabled();
+        if (!dAppEnabledForShield) {
+          return {
+            type: MidenMessageType.PageResponse,
+            payload: { error: { code: 4100, message: 'dApp connections are disabled in settings' } }
+          };
+        }
+        const senderUrl = _port?.sender?.url ?? (_port?.sender as { origin?: string } | undefined)?.origin;
+        if (!senderUrl) {
+          return {
+            type: MidenMessageType.PageResponse,
+            payload: { error: { code: 4100, message: 'Missing sender origin' } }
+          };
+        }
+        let senderOrigin: string;
+        try {
+          const parsedSenderOrigin = new URL(senderUrl).origin.toLowerCase();
+          if (req.origin && new URL(req.origin).origin.toLowerCase() !== parsedSenderOrigin) {
+            return {
+              type: MidenMessageType.PageResponse,
+              payload: { error: { code: 4100, message: 'Sender origin mismatch' } }
+            };
+          }
+          senderOrigin = parsedSenderOrigin;
+        } catch {
+          return {
+            type: MidenMessageType.PageResponse,
+            payload: { error: { code: 4100, message: 'Invalid sender origin' } }
+          };
+        }
+        try {
+          const resPayload = await shieldBackRouter.handlePageRequest(senderOrigin, req.payload, _port);
+          return {
+            type: MidenMessageType.PageResponse,
+            payload: resPayload ?? null
+          };
+        } catch (err) {
+          const message = err instanceof Error ? err.message : 'Burner Shield request failed';
+          return {
+            type: MidenMessageType.PageResponse,
+            payload: { error: { code: 4900, message } }
+          };
+        }
+      }
       const dAppEnabled = await Actions.isDAppEnabled();
       if (dAppEnabled) {
         if (req.payload === 'PING') {

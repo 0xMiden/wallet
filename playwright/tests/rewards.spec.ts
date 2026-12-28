@@ -164,7 +164,8 @@ async function openFullpage(
   const ready = page
     .getByTestId('command-portfolio-surface')
     .or(page.getByTestId('command-workbench'))
-    .or(page.getByTestId('rewards-page'))
+    .or(page.getByTestId('my-badges-preview'))
+    .or(page.getByTestId('my-badges-page'))
     .or(page.getByRole('navigation'))
     .or(unlock);
   await ready.first().waitFor({ timeout: 30_000 });
@@ -186,7 +187,11 @@ async function openPopup(extensionContext: BrowserContext, extensionId: string, 
   });
   const normalizedRoute = route.startsWith('/') ? route : `/${route}`;
   await page.goto(`chrome-extension://${extensionId}/popup.html#${normalizedRoute}`, { waitUntil: 'domcontentloaded' });
-  const ready = page.getByTestId('rewards-page').or(page.getByRole('navigation')).or(page.locator('#unlock-password'));
+  const ready = page
+    .getByTestId('my-badges-preview')
+    .or(page.getByTestId('my-badges-page'))
+    .or(page.getByRole('navigation'))
+    .or(page.locator('#unlock-password'));
   await ready.first().waitFor({ timeout: 30_000 });
   return page;
 }
@@ -198,7 +203,11 @@ async function openSidepanel(extensionContext: BrowserContext, extensionId: stri
   await page.goto(`chrome-extension://${extensionId}/sidepanel.html#${normalizedRoute}`, {
     waitUntil: 'domcontentloaded'
   });
-  const ready = page.getByTestId('rewards-page').or(page.getByRole('navigation')).or(page.locator('#unlock-password'));
+  const ready = page
+    .getByTestId('my-badges-preview')
+    .or(page.getByTestId('my-badges-page'))
+    .or(page.getByRole('navigation'))
+    .or(page.locator('#unlock-password'));
   await ready.first().waitFor({ timeout: 30_000 });
   return page;
 }
@@ -372,17 +381,6 @@ async function swipeOrderConfirm(page: Page): Promise<void> {
   await submit.click();
 }
 
-async function verifyAllTabsResponsive(scope: Page, surfacePrefix: string): Promise<void> {
-  await expect(scope.getByTestId('rewards-page')).toBeVisible({ timeout: 15_000 });
-  for (const tab of ['overview', 'quests', 'tiers', 'badges'] as const) {
-    await scope.getByTestId(`rewards-tab-${tab}`).click();
-    await expect(scope.getByTestId(`rewards-tab-${tab}`)).toHaveAttribute('aria-checked', 'true');
-    await assertNoHorizontalOverflow(scope);
-  }
-  await scope.getByTestId('rewards-tab-overview').click();
-  expect(surfacePrefix.length).toBeGreaterThanOrEqual(1);
-}
-
 test.beforeAll(async () => {
   fakeHl = await startFakeHyperliquidServer('mainnet');
 });
@@ -391,7 +389,7 @@ test.afterAll(async () => {
   if (fakeHl) await fakeHl.stop();
 });
 
-test('seasonal rewards lifecycle across Desktop, Popup, Mobile, 0-bps silence, 5-bps fee tier, a legacy preference, and reset purge', async ({
+test('keeps Seasonal Rewards visually hidden while preserving Badges, background tracking, discounted fee math, and reset purge', async ({
   extensionContext,
   extensionId
 }) => {
@@ -400,14 +398,16 @@ test('seasonal rewards lifecycle across Desktop, Popup, Mobile, 0-bps silence, 5
   await installMainnetRoutes(extensionContext, fakeHl);
   await importWallet(extensionContext, extensionId);
 
-  // 1. Non-mainnet (default testnet) gating check
+  // 1. /rewards and /rewards/:tab redirect cleanly (keeping Badges at /me/badges)
   const testnetPage = await openFullpage(extensionContext, extensionId, '/rewards');
-  await expect(testnetPage.getByTestId('rewards-page')).toBeVisible({ timeout: 20_000 });
-  await expect(testnetPage.getByTestId('rewards-mainnet-notice')).toBeVisible({ timeout: 15_000 });
-  await expect(testnetPage.getByTestId('rewards-fees-saved-card')).toHaveCount(0);
-  await expect(testnetPage.getByTestId('perps-fee-tier-pill')).toHaveCount(0);
+  await expect(testnetPage.getByTestId('my-badges-preview')).toBeVisible({ timeout: 20_000 });
+  await expect(testnetPage.getByTestId('rewards-page')).toHaveCount(0);
+  await expect(testnetPage.getByTestId('me-rewards-preview')).toHaveCount(0);
 
-  // 2. Switch to Mainnet with maxBuilderFeeBps = 0 (default fee-free config) and seed verified multi-week activity
+  await openFullpage(extensionContext, extensionId, '/rewards/badges', { width: 1280, height: 800 }, testnetPage);
+  await expect(testnetPage.getByTestId('my-badges-page')).toBeVisible({ timeout: 20_000 });
+
+  // 2. Switch to Mainnet with maxBuilderFeeBps = 0 and seed verified multi-week activity
   mainnetState.maxBuilderFeeBps = 0;
   mainnetState.version += 1;
   await switchToMainnet(testnetPage);
@@ -420,149 +420,51 @@ test('seasonal rewards lifecycle across Desktop, Popup, Mobile, 0-bps silence, 5
   await expect(page.getByTestId('command-portfolio-surface')).toBeVisible({ timeout: 25_000 });
   await expect(page.getByRole('banner')).not.toContainText('Testnet');
 
-  // Wait for CommandHeader rewards pill (displays tier label only, ZERO numeric points in header)
-  const headerPill = page.getByTestId('command-rewards-pill');
-  await expect(headerPill).toBeVisible({ timeout: 25_000 });
-  await expect(headerPill).not.toContainText(/\d{2,}/);
-
-  // Verify /me preview
-  await openFullpage(extensionContext, extensionId, '/me', { width: 1280, height: 800 }, page);
-  await expect(page.getByTestId('me-rewards-preview')).toBeVisible({ timeout: 20_000 });
-
-  // Return to Desktop Command Home, open CommandPalette, verify Rewards item, then open Rewards via header pill inside CommandShell
-  await openFullpage(extensionContext, extensionId, '/', { width: 1280, height: 800 }, page);
-  await expect(headerPill).toBeVisible({ timeout: 20_000 });
-  await page.getByRole('button', { name: 'Search wallet actions' }).click();
-  const paletteRewards = page.locator('#command-palette-rewards');
-  await expect(paletteRewards).toBeVisible({ timeout: 10_000 });
-  await page.keyboard.press('Escape');
-
-  await headerPill.click();
-  await expect(page.getByTestId('rewards-page')).toBeVisible({ timeout: 15_000 });
-  await expect(page.getByTestId('command-workbench')).toBeVisible();
-  await expect(page.getByTestId('rewards-mainnet-notice')).toHaveCount(0);
-
-  // Verify Overview metrics (points >= 1500, 3-week streak, active shield)
-  const pointsLocator = page.getByTestId('rewards-total-points');
-  await expect(pointsLocator).toBeVisible({ timeout: 15_000 });
-  const initialPoints = Number((await pointsLocator.innerText()).replace(/[^0-9]/g, ''));
-  expect(initialPoints).toBeGreaterThanOrEqual(1500);
-  await expect(page.getByTestId('rewards-streak-stat')).toContainText('3');
-  await expect(page.getByTestId('rewards-shields-stat')).toContainText(/[12]/);
-
-  // Strict maxBuilderFeeBps === 0 silence on Rewards Overview, Tiers, and Rules Drawer
-  await expect(page.getByTestId('rewards-fees-saved-card')).toHaveCount(0);
-  await page.getByTestId('rewards-tab-tiers').click();
-  const tiersTab = page.getByTestId('rewards-tiers-tab');
-  await expect(tiersTab).toBeVisible();
-  await expect(tiersTab).not.toContainText(/%\s*off|bps|fee discount/i);
-  await page.getByTestId('rewards-rules-trigger').click();
-  const rulesDrawer = page.getByTestId('rewards-rules-drawer');
-  await expect(rulesDrawer).toBeVisible({ timeout: 10_000 });
-  await expect(page.getByTestId('rewards-rules-fee-section')).toHaveCount(0);
-
-  // Notifications toggle persists across close/reopen and reload
-  const notifToggle = page.getByTestId('rewards-notifications-toggle');
-  const beforeChecked = (await notifToggle.getAttribute('aria-checked')) === 'true';
-  await notifToggle.click();
-  const expectedChecked = beforeChecked ? 'false' : 'true';
-  await expect(notifToggle).toHaveAttribute('aria-checked', expectedChecked);
+  // Background engine still persists Rewards points cleanly while UI triggers stay hidden
   await expect
     .poll(
       () =>
         page.evaluate(async () => {
-          const res = await chrome.storage.local.get('rewards_prefs:v1');
-          return (res['rewards_prefs:v1'] as { notificationsEnabled?: boolean } | undefined)?.notificationsEnabled;
+          const res = await chrome.storage.local.get('rewards_state:v1:mainnet');
+          return (res['rewards_state:v1:mainnet'] as { totalPoints?: number } | undefined)?.totalPoints ?? 0;
         }),
-      { timeout: 10_000 }
+      { timeout: 25_000 }
     )
-    .toBe(expectedChecked === 'true');
-  await page.keyboard.press('Escape');
-  await page.reload({ waitUntil: 'domcontentloaded' });
-  await expect(page.getByTestId('rewards-rules-trigger')).toBeVisible({ timeout: 20_000 });
-  await page.getByTestId('rewards-rules-trigger').click();
-  await expect(page.getByTestId('rewards-notifications-toggle')).toHaveAttribute('aria-checked', expectedChecked);
-  await page.keyboard.press('Escape');
+    .toBeGreaterThanOrEqual(1500);
+  await expect(page.getByTestId('command-rewards-pill')).toHaveCount(0);
 
-  // Claim a completed quest & verify celebration portal, floating +pts, live feedback & persistence across reload
-  await page.emulateMedia({ reducedMotion: 'no-preference' });
-  await page.getByTestId('rewards-tab-quests').click();
-  const claimButtons = page.locator('[data-testid^="rewards-claim-quest-"]');
-  const firstClaimBtn = claimButtons.first();
-  await expect(firstClaimBtn).toBeVisible({ timeout: 15_000 });
-  const claimTestId = (await firstClaimBtn.getAttribute('data-testid'))!;
-  const claimedQuestId = claimTestId.replace('rewards-claim-quest-', '');
-  await firstClaimBtn.click();
-  await expect(page.getByTestId('rewards-celebration-portal')).toBeVisible({ timeout: 5_000 });
-  await expect(page.getByTestId(`rewards-float-pts-${claimedQuestId}`)).toBeVisible({ timeout: 5_000 });
-  await expect(page.getByTestId('rewards-claim-feedback')).toBeVisible({ timeout: 10_000 });
-  await expect(page.getByTestId(`rewards-quest-claimed-${claimedQuestId}`)).toBeVisible({ timeout: 10_000 });
-  await assertNoHorizontalOverflow(page);
-
-  await page.reload({ waitUntil: 'domcontentloaded' });
-  await expect(page.getByTestId(`rewards-quest-claimed-${claimedQuestId}`)).toBeVisible({ timeout: 20_000 });
-  await page.getByTestId('rewards-tab-overview').click();
-  await expect(page.getByTestId('rewards-total-points')).toBeVisible({ timeout: 20_000 });
-  const pointsAfterClaim = Number((await page.getByTestId('rewards-total-points').innerText()).replace(/[^0-9]/g, ''));
-  expect(pointsAfterClaim).toBeGreaterThanOrEqual(initialPoints + 50);
-
-  // Open PointsReceiptDrawer
-  const firstReceiptRow = page.locator('[data-testid^="rewards-receipt-row-"]').first();
-  await expect(firstReceiptRow).toBeVisible({ timeout: 10_000 });
-  await firstReceiptRow.click();
-  await expect(page.getByTestId('rewards-receipt-drawer')).toBeVisible({ timeout: 10_000 });
-  await expect(page.getByTestId('rewards-receipt-credited')).toBeVisible();
+  // CommandPalette excludes Rewards while Keeping Navigation intact
+  await page.getByRole('button', { name: 'Search wallet actions' }).click();
+  await expect(page.locator('#command-palette-rewards')).toHaveCount(0);
   await page.keyboard.press('Escape');
 
-  // Open SeasonShareDrawer -> non-empty offline Canvas, copy button & PNG download export work cleanly
-  await page.getByTestId('rewards-share-trigger').click();
-  await expect(page.getByTestId('rewards-share-drawer')).toBeVisible({ timeout: 10_000 });
-  const shareCanvas = page.getByTestId('rewards-share-canvas');
-  await expect(shareCanvas).toBeVisible();
-  await expect
-    .poll(
-      () =>
-        shareCanvas.evaluate((node: HTMLCanvasElement) => {
-          const ctx = node.getContext('2d');
-          if (!ctx || node.width === 0 || node.height === 0) return 0;
-          const data = ctx.getImageData(0, 0, Math.min(node.width, 200), Math.min(node.height, 200)).data;
-          let painted = 0;
-          for (let i = 3; i < data.length; i += 4) {
-            if (data[i]! > 0) painted += 1;
-          }
-          return painted;
-        }),
-      { timeout: 10_000 }
-    )
-    .toBeGreaterThanOrEqual(100);
-  await expect(page.getByTestId('rewards-share-copy-btn')).toBeEnabled();
-  const [download] = await Promise.all([
-    page.waitForEvent('download'),
-    page.getByTestId('rewards-share-download-btn').click()
-  ]);
-  expect(download.suggestedFilename()).toMatch(/\.png$/i);
-  await expect(page.getByTestId('rewards-share-status')).toBeVisible({ timeout: 10_000 });
-  await page.keyboard.press('Escape');
+  // /me keeps My badges and omits Seasonal Rewards; /rewards/* redirects
+  await openFullpage(extensionContext, extensionId, '/rewards/quests', { width: 1280, height: 800 }, page);
+  await expect(page.getByTestId('my-badges-preview')).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByTestId('me-rewards-preview')).toHaveCount(0);
+  await expect(page.getByTestId('rewards-page')).toHaveCount(0);
 
-  // Verify Extension Popup (360x600) & Mobile Sidepanel (390x844) Home Strip + /rewards tabs + live burst no-overflow + /me/badges invariance
+  await page.getByTestId('my-badges-preview').click();
+  await expect(page.getByTestId('my-badges-page')).toBeVisible({ timeout: 20_000 });
+
+  // Extension Popup (360x600) & Mobile Sidepanel (390x844) hide Home Strip and keep /me & /me/badges clean
   const popup = await openPopup(extensionContext, extensionId, '/');
-  await popup.emulateMedia({ reducedMotion: 'no-preference' });
-  await expect(popup.getByTestId('rewards-home-strip')).toBeVisible({ timeout: 20_000 });
-  await popup.getByTestId('rewards-home-strip').click();
-  await verifyAllTabsResponsive(popup, 'popup');
-  const popupClaimBtn = popup.locator('[data-testid^="rewards-claim-quest-"]').first();
-  await expect(popupClaimBtn).toBeVisible({ timeout: 10_000 });
-  await popupClaimBtn.click();
-  await expect(popup.getByTestId('rewards-celebration-portal')).toBeVisible({ timeout: 5_000 });
+  await expect(popup.getByTestId('home-move-actions')).toBeVisible({ timeout: 20_000 });
+  await expect(popup.getByTestId('rewards-home-strip')).toHaveCount(0);
+  await assertNoHorizontalOverflow(popup);
+  await popup.goto(`chrome-extension://${extensionId}/popup.html#/me`, { waitUntil: 'domcontentloaded' });
+  await expect(popup.getByTestId('my-badges-preview')).toBeVisible({ timeout: 20_000 });
+  await expect(popup.getByTestId('me-rewards-preview')).toHaveCount(0);
   await assertNoHorizontalOverflow(popup);
   await popup.close();
 
   const mobile = await openSidepanel(extensionContext, extensionId, '/');
-  await expect(mobile.getByTestId('rewards-home-strip')).toBeVisible({ timeout: 20_000 });
-  await mobile.getByTestId('rewards-home-strip').click();
-  await verifyAllTabsResponsive(mobile, 'mobile');
+  await expect(mobile.getByTestId('home-move-actions')).toBeVisible({ timeout: 20_000 });
+  await expect(mobile.getByTestId('rewards-home-strip')).toHaveCount(0);
+  await assertNoHorizontalOverflow(mobile);
   await mobile.goto(`chrome-extension://${extensionId}/sidepanel.html#/me/badges`, { waitUntil: 'domcontentloaded' });
   await expect(mobile.getByTestId('my-badges-page')).toBeVisible({ timeout: 15_000 });
+  await assertNoHorizontalOverflow(mobile);
   await mobile.close();
 
   // Capture /exchange payloads during BOTH 0 bps (silent) and 5 bps (discounted) Perps orders
@@ -586,6 +488,7 @@ test('seasonal rewards lifecycle across Desktop, Popup, Mobile, 0-bps silence, 5
 
   // Onboard Perps under maxBuilderFeeBps = 0, verify zero fee pill + omitted builder fields on wire
   await openFullpage(extensionContext, extensionId, '/markets/perps', { width: 1280, height: 800 }, page);
+  await page.reload({ waitUntil: 'domcontentloaded' });
   await page.getByTestId('perps-enable-trigger').click();
   const perpsOnboarding = page.getByTestId('perps-onboarding-drawer');
   await expect(perpsOnboarding).toBeVisible({ timeout: 20_000 });
@@ -617,27 +520,20 @@ test('seasonal rewards lifecycle across Desktop, Popup, Mobile, 0-bps silence, 5
   expect(capturedExchange.some(r => r.type === 'approveBuilderFee')).toBe(false);
   expect(capturedExchange.some(r => r.type === 'order' && r.builder !== undefined)).toBe(false);
 
-  // 3. Switch remote config to maxBuilderFeeBps = 5 and verify Rewards Tiers/Rules + discounted Perps order + reduceOnly omission
+  // 3. Switch remote config to maxBuilderFeeBps = 5 and verify fee-tier pill stays hidden while discounted Perps order & reduceOnly omission stay intact
   capturedExchange.length = 0;
   mainnetState.maxBuilderFeeBps = 5;
   mainnetState.version += 1;
   await forgetFixtureConfig(page, 'mainnet');
 
-  await openFullpage(extensionContext, extensionId, '/rewards/tiers', { width: 1280, height: 800 }, page);
-  await page.reload({ waitUntil: 'domcontentloaded' });
-  await expect(page.getByTestId('rewards-tiers-tab')).toContainText(/%\s*off|bps/i, { timeout: 20_000 });
-  await page.getByTestId('rewards-rules-trigger').click();
-  await expect(page.getByTestId('rewards-rules-fee-section')).toBeVisible({ timeout: 10_000 });
-  await page.keyboard.press('Escape');
-
   await openFullpage(extensionContext, extensionId, '/markets/perps', { width: 1280, height: 800 }, page);
+  await page.reload({ waitUntil: 'domcontentloaded' });
   await page.getByTestId('perps-market-row-BTC').click();
   await expect(page.getByTestId('perps-market')).toBeVisible({ timeout: 15_000 });
   await page.getByTestId('perps-open-long-cta').click();
   await expect(page.getByTestId('perps-trade')).toBeVisible({ timeout: 15_000 });
   const feePill = page.getByTestId('perps-fee-tier-pill');
-  await expect(feePill).toBeVisible({ timeout: 20_000 });
-  await expect(feePill).toContainText(/-\d+%/);
+  await expect(feePill).toHaveCount(0);
   await page.getByTestId('perps-size-input').fill('0.005');
   await swipeOrderConfirm(page);
   await expect(page.getByTestId('perps-market')).toBeVisible({ timeout: 15_000 });
@@ -652,12 +548,12 @@ test('seasonal rewards lifecycle across Desktop, Popup, Mobile, 0-bps silence, 5
   expect(openOrderReq?.builder?.f).toBeGreaterThanOrEqual(1);
   expect(openOrderReq?.builder?.f).toBeLessThan(50);
 
-  // Toggle pro mode on market page so reduceOnly toggle renders, then verify pill hides & reduceOnly omits action.builder
+  // Toggle pro mode on market page so reduceOnly toggle renders, then verify pill stays hidden & reduceOnly omits action.builder
   capturedExchange.length = 0;
   await page.getByTestId('perps-market-pro-toggle').click();
   await page.getByTestId('perps-open-long-cta').click();
   await expect(page.getByTestId('perps-trade')).toBeVisible({ timeout: 15_000 });
-  await expect(feePill).toBeVisible({ timeout: 15_000 });
+  await expect(feePill).toHaveCount(0);
   await page.getByTestId('perps-trade').getByRole('radio', { name: /short/i }).click();
   await page.getByTestId('perps-reduce-only-toggle').click();
   await expect(feePill).toHaveCount(0);

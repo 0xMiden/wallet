@@ -55,9 +55,8 @@ describe('DepositReviewView', () => {
     expect(screen.getByTestId('deposit-review-hero')).toHaveTextContent('depositFlowYouReceive');
     expect(screen.getByTestId('deposit-review-received')).toHaveTextContent('70.04 USDCx');
     expect(screen.getByTestId('deposit-review-hero')).toHaveTextContent('depositFlowUsdEstimate {"value":"$70.04"}');
-    expect(screen.getByTestId('deposit-review-send')).toHaveTextContent(
-      'depositFlowYouSendFrom {"amount":"70.25 USDC","network":"Ethereum"}'
-    );
+    expect(screen.getByTestId('deposit-review-send')).toHaveTextContent('70.25 USDC');
+    expect(screen.getByTestId('deposit-review-from')).toHaveTextContent('Ethereum');
   });
 
   it('lists the fee, the gas, the route and the time', () => {
@@ -116,6 +115,15 @@ describe('DepositReviewView', () => {
     render(<DepositReviewView {...props({ receivedUsd: undefined })} />);
     expect(screen.getByTestId('deposit-review-hero')).not.toHaveTextContent('depositFlowUsdEstimate');
   });
+
+  it.each<DepositFee>([{ kind: 'none' }, { kind: 'rate', text: '0.3%' }])(
+    'keeps the logo on You send and hides it on Bridge fee when bridgeFee is $kind',
+    bridgeFee => {
+      render(<DepositReviewView {...props({ bridgeFee })} />);
+      expect(screen.getByTestId('deposit-review-send').querySelector('[data-testid^="logo-"]')).not.toBeNull();
+      expect(screen.getByTestId('deposit-review-fee').querySelector('[data-testid^="logo-"]')).toBeNull();
+    }
+  );
 
   it('warns only when the fee is more than 5% of the deposit', () => {
     const { rerender } = render(<DepositReviewView {...props({ feeShare: 0.05 })} />);

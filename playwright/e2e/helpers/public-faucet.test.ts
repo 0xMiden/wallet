@@ -4,7 +4,13 @@
 import { createHash, randomBytes } from 'crypto';
 
 import { isInfrastructureFailure } from './dapp-cells';
-import { mintFromPublicFaucet, PublicFaucetError, publicFaucetAccountId, solvePow } from './public-faucet';
+import {
+  mintFromPublicFaucet,
+  optionalPublicFaucetGrant,
+  PublicFaucetError,
+  publicFaucetAccountId,
+  solvePow
+} from './public-faucet';
 
 const NOTE_ID = '0x' + '01'.repeat(32);
 
@@ -208,6 +214,102 @@ describe('mintFromPublicFaucet', () => {
 
     expect(urls.filter(url => url.includes('/pow?'))).toHaveLength(2);
     expect(urls[3]).toContain('challenge=bb');
+  });
+
+  it('retries an expired challenge 400 from a fresh challenge and succeeds', async () => {
+    const urls = serve([
+      reply(200, { challenge: 'aa', target: EASY_TARGET }),
+      reply(400, 'challenge timestamp expired'),
+      reply(200, { challenge: 'bb', target: EASY_TARGET }),
+      reply(200, { tx_id: '0xtx', note_id: NOTE_ID })
+    ]);
+
+    await expect(mintFromPublicFaucet(BASE, ACCOUNT, 1n, 0)).resolves.toEqual({ noteId: NOTE_ID });
+
+    expect(urls.filter(url => url.includes('/pow?'))).toHaveLength(2);
+    expect(urls[3]).toContain('challenge=bb');
+  });
+
+  it('gives up after three expired challenge 400 attempts as PublicFaucetError', async () => {
+    const urls = serve([
+      reply(200, { challenge: 'aa', target: EASY_TARGET }),
+      reply(400, 'challenge timestamp expired'),
+      reply(200, { challenge: 'bb', target: EASY_TARGET }),
+      reply(400, 'challenge timestamp expired'),
+      reply(200, { challenge: 'cc', target: EASY_TARGET }),
+      reply(400, 'challenge timestamp expired')
+    ]);
+
+    const error = await mintFromPublicFaucet(BASE, ACCOUNT, 1n, 0).catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(PublicFaucetError);
+    expect(error).toMatchObject({
+      message: 'Public faucet mint failed (400): challenge timestamp expired'
+    });
+    expect(isInfrastructureFailure(error)).toBe(true);
+    expect(urls).toHaveLength(6);
+  });
+
+  it('fails fast on attempt 1 for a non-cap, non-expired-challenge 400 from mint', async () => {
+    const urls = serve([reply(200, { challenge: 'aa', target: EASY_TARGET }), reply(400, 'Invalid nonce')]);
+
+    await expect(mintFromPublicFaucet(BASE, ACCOUNT, 1n, 0)).rejects.toThrow(
+      'Public faucet mint failed (400): Invalid nonce'
+    );
+    expect(urls).toHaveLength(2);
+  });
+
+  it('uses a 25s default PoW solve deadline below the faucet 30s challenge TTL', async () => {
+    const nowSpy = jest.spyOn(Date, 'now');
+    nowSpy.mockReturnValueOnce(0).mockReturnValueOnce(24_999).mockReturnValueOnce(25_000).mockReturnValue(30_001);
+    try {
+      await expect(solvePow(randomBytes(32).toString('hex'), 0n)).rejects.toThrow(
+        'Public faucet PoW unsolved within 25000ms (target=0)'
+      );
+      expect(nowSpy).toHaveBeenCalledTimes(3);
+    } finally {
+      nowSpy.mockRestore();
+    }
+  });
+
+  it('reports expired challenge 400 as unavailable in optionalPublicFaucetGrant without retrying', async () => {
+    const urls = serve([
+      reply(200, { challenge: 'aa', target: EASY_TARGET }),
+      reply(400, 'challenge timestamp expired')
+    ]);
+
+    await expect(optionalPublicFaucetGrant(BASE, ACCOUNT, 1n, new AbortController().signal)).resolves.toEqual({
+      kind: 'unavailable',
+      reason: 'Public faucet mint failed (400): challenge timestamp expired'
+    });
+    expect(urls).toHaveLength(2);
+  });
+
+  it('fails fast on attempt 1 when /pow returns expired challenge 400', async () => {
+    const urls = serve([reply(400, 'challenge timestamp expired')]);
+
+    await expect(mintFromPublicFaucet(BASE, ACCOUNT, 1n, 0)).rejects.toThrow(
+      'Public faucet PoW request failed (400): challenge timestamp expired'
+    );
+    expect(urls).toHaveLength(1);
+  });
+
+  it('rejects optionalPublicFaucetGrant when /pow returns expired challenge 400', async () => {
+    const urls = serve([reply(400, 'challenge timestamp expired')]);
+
+    await expect(optionalPublicFaucetGrant(BASE, ACCOUNT, 1n, new AbortController().signal)).rejects.toThrow(
+      'Public faucet PoW request failed (400): challenge timestamp expired'
+    );
+    expect(urls).toHaveLength(1);
+  });
+
+  it('fails fast on attempt 1 when /get_metadata returns expired challenge 400', async () => {
+    const urls = serve([reply(400, 'challenge timestamp expired')]);
+
+    await expect(mintFromPublicFaucet(BASE, ACCOUNT, undefined, 0)).rejects.toThrow(
+      'Public faucet metadata request failed (400): challenge timestamp expired'
+    );
+    expect(urls).toHaveLength(1);
   });
 
   it('fails at once on a 4xx', async () => {

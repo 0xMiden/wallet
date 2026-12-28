@@ -78,7 +78,9 @@ describe('defaults', () => {
       const { getIntercom: freshGetIntercom } = await import('./defaults');
       freshGetIntercom();
 
-      expect(MockServer).toHaveBeenCalledWith({ contentScriptRequestTypes: new Set(['MIDEN_PAGE_REQUEST']) });
+      expect(MockServer).toHaveBeenCalledWith({
+        contentScriptRequestTypes: new Set(['MIDEN_PAGE_REQUEST', 'MIDEN_SHIELD_ENABLED_REQUEST'])
+      });
     });
 
     it('onRequest delegates to getIntercom', () => {

@@ -30,6 +30,7 @@ import {
 import { prepareMorph } from 'lib/dapp-browser/morph-boost';
 import { getSnapshot } from 'lib/dapp-browser/snapshot-store';
 import { hapticLight, hapticMedium } from 'lib/mobile/haptics';
+import { useBurnerShieldEnabled } from 'lib/remote-config/use-feature-availability';
 
 /** Decorative close glyph (aria-hidden). U+00D7 multiplication sign — a
  * universally available glyph, not translatable text. See the render-site
@@ -39,11 +40,14 @@ const CLOSE_GLYPH = '×';
 interface DappSwitcherProps {
   open: boolean;
   onClose: () => void;
+  /** Optional set of origins currently in Public EVM Burner Zone. */
+  publicOrigins?: ReadonlySet<string>;
 }
 
-export const DappSwitcher: FC<DappSwitcherProps> = ({ open, onClose }) => {
+export const DappSwitcher: FC<DappSwitcherProps> = ({ open, onClose, publicOrigins }) => {
   const { sessionStates, restore, close } = useDappBrowser();
   const { t } = useTranslation();
+  const burnerShieldEnabled = useBurnerShieldEnabled();
 
   // Close when there are no sessions left.
   useEffect(() => {
@@ -142,7 +146,13 @@ export const DappSwitcher: FC<DappSwitcherProps> = ({ open, onClose }) => {
           >
             <div className="grid grid-cols-2 gap-3">
               {sessionStates.map(state => (
-                <SwitcherCard key={state.session.id} state={state} onTap={handleCardTap} onClose={handleCardClose} />
+                <SwitcherCard
+                  key={state.session.id}
+                  state={state}
+                  isPublicZone={burnerShieldEnabled && Boolean(publicOrigins?.has(state.session.origin))}
+                  onTap={handleCardTap}
+                  onClose={handleCardClose}
+                />
               ))}
             </div>
           </div>
@@ -154,12 +164,14 @@ export const DappSwitcher: FC<DappSwitcherProps> = ({ open, onClose }) => {
 
 interface SwitcherCardProps {
   state: DappSessionState;
+  isPublicZone?: boolean;
   onTap: (session: DappSession) => void;
   onClose: (e: React.MouseEvent, session: DappSession) => void;
 }
 
-const SwitcherCard: FC<SwitcherCardProps> = ({ state, onTap, onClose }) => {
+const SwitcherCard: FC<SwitcherCardProps> = ({ state, isPublicZone = false, onTap, onClose }) => {
   const { t } = useTranslation();
+  const burnerShieldEnabled = useBurnerShieldEnabled();
   // PR-7: reduce-motion-aware springs. The card enter animation is
   // coupled to the switcher's AnimatePresence so the whole surface
   // snaps instantly when reduce motion is on.
@@ -242,6 +254,14 @@ const SwitcherCard: FC<SwitcherCardProps> = ({ state, onTap, onClose }) => {
         <div className="min-w-0 flex-1 pr-2">
           <div className="truncate text-sm font-semibold text-pure-white">{displayName}</div>
           {displayName !== hostname && <div className="truncate text-xs text-pure-white/80">{hostname}</div>}
+          {burnerShieldEnabled && isPublicZone && (
+            <span
+              data-testid="dapp-switcher-public-badge"
+              className="mt-1 inline-flex items-center rounded-full bg-[#4F46E5]/90 px-2 py-0.5 text-[10px] font-semibold text-pure-white"
+            >
+              {t('shieldExploreZonePublic')}
+            </span>
+          )}
         </div>
         <button
           type="button"

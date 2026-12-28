@@ -9,19 +9,6 @@ import { InfoHint, InfoHintTrigger } from './InfoHint';
 
 jest.mock('lib/mobile/haptics', () => ({ hapticLight: jest.fn() }));
 
-// The real floating-ui, with `arrow` observed: the arrow's corner clearance is its `padding`.
-const mockArrow = jest.fn();
-jest.mock('@floating-ui/react', () => {
-  const actual = jest.requireActual('@floating-ui/react');
-  return {
-    ...actual,
-    arrow: (options: Parameters<typeof actual.arrow>[0]) => {
-      mockArrow(options);
-      return actual.arrow(options);
-    }
-  };
-});
-
 jest.mock('app/icons/v2', () => ({
   IconName: { Information: 'information' },
   Icon: ({ name }: { name: string }) => <svg data-testid="icon" data-name={name} />
@@ -148,13 +135,23 @@ describe('InfoHint', () => {
     expect(transition).toEqual(reducedMotionTransition);
   });
 
-  it("keeps the arrow off the bubble's rounded corners", () => {
-    render(<InfoHint label="About the rate">A sentence.</InfoHint>);
-    fireEvent.click(screen.getByRole('button', { name: 'About the rate' }));
+  it('wears the same bubble as a popover panel: 12px semibold, with the soft pointer cleared from corners', () => {
+    const { BubblePointer, bubblePointer } = require('./BubblePointer') as typeof import('./BubblePointer');
+    const pointerRef = React.createRef<SVGSVGElement>();
+    const middleware = bubblePointer(pointerRef);
+    expect(middleware.name).toBe('arrow');
+    expect((middleware.options as unknown[])[0]).toEqual({ element: pointerRef, padding: 16 });
 
-    // 16px: the bubble's rounded-2xl radius.
-    expect(mockArrow).toHaveBeenCalledWith(expect.objectContaining({ padding: 16 }));
-    expect(mockArrow.mock.calls.at(-1)![0].element).not.toBeUndefined();
+    const { container } = render(<BubblePointer placement="top" data={{ arrow: { x: 24, centerOffset: 0 } }} />);
+    const flipped = container.querySelector('[data-slot=pointer]');
+    expect(flipped).toHaveClass('top-full', 'rotate-180');
+    expect(flipped).toHaveStyle({ left: '24px' });
+
+    renderHint();
+    fireEvent.click(trigger());
+    const panel = screen.getByRole('tooltip').firstElementChild;
+    expect(panel).toHaveClass('rounded-2xl', 'border-hairline', 'bg-page', 'p-3', 'text-bubble');
+    expect(panel?.querySelector('[data-slot=pointer]')).toHaveClass('bottom-full');
   });
 
   it('stops click propagation into enclosing clickable parents', () => {

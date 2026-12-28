@@ -1,0 +1,358 @@
+diff --git a/node_modules/@epoch-protocol/epoch-intents-sdk/dist/constants.js b/node_modules/@epoch-protocol/epoch-intents-sdk/dist/constants.js
+index 6199ce1..6b7ee41 100644
+--- a/node_modules/@epoch-protocol/epoch-intents-sdk/dist/constants.js
++++ b/node_modules/@epoch-protocol/epoch-intents-sdk/dist/constants.js
+@@ -32,8 +32,8 @@ export const EPOCH_SOLVER_ADDRESSES = {
+     external: "0xb1AfC1092c40d32f72AD065c93f6d27843458b95",
+     protocolInteraction: "0xf1afC1092c40d32F72Ad065C93f6D27843458B95",
+ };
+-export { COMPACT_ABI } from "./abis/compact";
+-export { ERC20_ABI } from "./abis/erc20";
++export { COMPACT_ABI } from "./abis/compact.js";
++export { ERC20_ABI } from "./abis/erc20.js";
+ export const MIDEN_VIRTUAL_CHAIN_ID = 999999999;
+ /** Output-address sentinel: an EVM→Miden intent has no EVM output token. */
+ export const EVM_ZERO_ADDRESS = "0x0000000000000000000000000000000000000000";
+diff --git a/node_modules/@epoch-protocol/epoch-intents-sdk/dist/gasless/relay-transport.js b/node_modules/@epoch-protocol/epoch-intents-sdk/dist/gasless/relay-transport.js
+index 4cdba49..f8549a8 100644
+--- a/node_modules/@epoch-protocol/epoch-intents-sdk/dist/gasless/relay-transport.js
++++ b/node_modules/@epoch-protocol/epoch-intents-sdk/dist/gasless/relay-transport.js
+@@ -1,10 +1,135 @@
+ import { apiFetch } from "../http";
+ import { APIError } from "../types";
+-export async function fetchRelayResult(config, path, relay, init) {
+-    const response = await apiFetch(config, `${path}?async=true`, init);
+-    if (response.status !== 202)
+-        return response;
+-    const { intentNonce } = (await response.json());
++const RELAY_INITIAL_TIMEOUT_MS = 90_000;
++const RELAY_STATUS_TIMEOUT_MS = 15_000;
++const RELAY_POLL_INTERVAL_MS = 2_000;
++const RELAY_POLL_TIMEOUT_MS = 120_000;
++const MAX_CONSECUTIVE_TRANSIENT_FAILURES = 5;
++function abortReasonOf(signal) {
++    return signal?.reason !== undefined ? signal.reason : new Error("Relay request aborted");
++}
++function createLinkedTimeout(timeoutMs, callerSignal) {
++    const controller = new AbortController();
++    let timedOut = false;
++    const onCallerAbort = () => controller.abort(abortReasonOf(callerSignal));
++    if (callerSignal) {
++        if (callerSignal.aborted) {
++            onCallerAbort();
++        }
++        else {
++            callerSignal.addEventListener("abort", onCallerAbort, { once: true });
++        }
++    }
++    const timer = setTimeout(() => {
++        timedOut = true;
++        controller.abort(new APIError(`Timed out after ${timeoutMs} ms`, 504));
++    }, timeoutMs);
++    return {
++        signal: controller.signal,
++        didTimeout: () => timedOut,
++        cleanup: () => {
++            clearTimeout(timer);
++            if (callerSignal) {
++                callerSignal.removeEventListener("abort", onCallerAbort);
++            }
++        },
++    };
++}
++function raceWithSignal(promise, signal) {
++    if (!signal) {
++        return promise;
++    }
++    if (signal.aborted) {
++        promise.catch(() => { });
++        return Promise.reject(abortReasonOf(signal));
++    }
++    return new Promise((resolve, reject) => {
++        let done = false;
++        const onAbort = () => {
++            if (done) {
++                return;
++            }
++            done = true;
++            reject(abortReasonOf(signal));
++        };
++        signal.addEventListener("abort", onAbort, { once: true });
++        promise.then((value) => {
++            if (done) {
++                return;
++            }
++            done = true;
++            signal.removeEventListener("abort", onAbort);
++            resolve(value);
++        }, (err) => {
++            if (done) {
++                return;
++            }
++            done = true;
++            signal.removeEventListener("abort", onAbort);
++            reject(err);
++        });
++    });
++}
++function sleepWithAbort(ms, callerSignal) {
++    if (callerSignal?.aborted) {
++        return Promise.reject(abortReasonOf(callerSignal));
++    }
++    if (ms <= 0) {
++        return Promise.resolve();
++    }
++    return new Promise((resolve, reject) => {
++        let timer = null;
++        const onAbort = () => {
++            if (timer !== null) {
++                clearTimeout(timer);
++                timer = null;
++            }
++            reject(abortReasonOf(callerSignal));
++        };
++        if (callerSignal) {
++            callerSignal.addEventListener("abort", onAbort, { once: true });
++        }
++        timer = setTimeout(() => {
++            timer = null;
++            if (callerSignal) {
++                callerSignal.removeEventListener("abort", onAbort);
++            }
++            resolve();
++        }, ms);
++    });
++}
++export async function fetchRelayResult(config, path, relay, init = {}) {
++    const callerSignal = init?.signal;
++    if (callerSignal?.aborted) {
++        throw abortReasonOf(callerSignal);
++    }
++    const initial = createLinkedTimeout(RELAY_INITIAL_TIMEOUT_MS, callerSignal);
++    let body;
++    try {
++        const response = await raceWithSignal(apiFetch(config, `${path}?async=true`, { ...init, signal: initial.signal }), initial.signal);
++        if (response.status !== 202) {
++            return response;
++        }
++        body = await raceWithSignal(response.json(), initial.signal).catch((err) => {
++            if (callerSignal?.aborted || initial.didTimeout()) {
++                throw err;
++            }
++            return null;
++        });
++    }
++    catch (err) {
++        if (callerSignal?.aborted) {
++            throw abortReasonOf(callerSignal);
++        }
++        if (initial.didTimeout()) {
++            throw new APIError(`Timed out waiting for relay response from ${path}`, 504);
++        }
++        throw err;
++    }
++    finally {
++        initial.cleanup();
++    }
++    const intentNonce = body?.intentNonce;
+     if (intentNonce !== relay.idempotencyKey) {
+         throw new APIError("Relay returned an unexpected intent nonce", 502);
+     }
+@@ -13,18 +138,62 @@ export async function fetchRelayResult(config, path, relay, init) {
+         chainId: String(relay.chainId),
+     });
+     const statusPath = `/relay-status/${encodeURIComponent(intentNonce)}?${query}`;
++    const deadline = Date.now() + RELAY_POLL_TIMEOUT_MS;
++    let consecutiveTransientFailures = 0;
+     for (;;) {
+-        await new Promise((resolve) => setTimeout(resolve, 2_000));
+-        const status = await apiFetch(config, statusPath).catch(() => undefined);
+-        if (!status || status.status === 202)
++        if (callerSignal?.aborted) {
++            throw abortReasonOf(callerSignal);
++        }
++        const remainingBeforeSleep = deadline - Date.now();
++        if (remainingBeforeSleep <= 0) {
++            throw new APIError(`Timed out waiting for relay job result (${path})`, 504);
++        }
++        await sleepWithAbort(Math.min(RELAY_POLL_INTERVAL_MS, remainingBeforeSleep), callerSignal);
++        const remainingForPoll = deadline - Date.now();
++        if (remainingForPoll <= 0) {
++            throw new APIError(`Timed out waiting for relay job result (${path})`, 504);
++        }
++        const pollTimeoutMs = Math.min(RELAY_STATUS_TIMEOUT_MS, remainingForPoll);
++        const poll = createLinkedTimeout(pollTimeoutMs, callerSignal);
++        let status;
++        let failure = null;
++        try {
++            status = await raceWithSignal(apiFetch(config, statusPath, { signal: poll.signal }), poll.signal);
++            if (status.status >= 500) {
++                failure = await raceWithSignal(status.clone().json(), poll.signal).catch((err) => {
++                    if (callerSignal?.aborted || poll.didTimeout()) {
++                        throw err;
++                    }
++                    return null;
++                });
++            }
++        }
++        catch (err) {
++            if (callerSignal?.aborted) {
++                throw abortReasonOf(callerSignal);
++            }
++            consecutiveTransientFailures += 1;
++            if (consecutiveTransientFailures >= MAX_CONSECUTIVE_TRANSIENT_FAILURES) {
++                throw new APIError(`Timed out waiting for relay job result after ${consecutiveTransientFailures} transient failures (${path})`, 504);
++            }
+             continue;
++        }
++        finally {
++            poll.cleanup();
++        }
++        if (status.status === 202) {
++            consecutiveTransientFailures = 0;
++            continue;
++        }
+         if (status.status >= 500) {
+-            const failure = (await status
+-                .clone()
+-                .json()
+-                .catch(() => null));
+-            if (failure?.status !== "failed")
+-                continue;
++            if (failure?.status === "failed") {
++                return status;
++            }
++            consecutiveTransientFailures += 1;
++            if (consecutiveTransientFailures >= MAX_CONSECUTIVE_TRANSIENT_FAILURES) {
++                return status;
++            }
++            continue;
+         }
+         return status;
+     }
+diff --git a/node_modules/@epoch-protocol/epoch-intents-sdk/dist/helpers/withdraw.js b/node_modules/@epoch-protocol/epoch-intents-sdk/dist/helpers/withdraw.js
+index a2d0d60..4dccc7a 100644
+--- a/node_modules/@epoch-protocol/epoch-intents-sdk/dist/helpers/withdraw.js
++++ b/node_modules/@epoch-protocol/epoch-intents-sdk/dist/helpers/withdraw.js
+@@ -68,6 +68,7 @@ export async function runWithdrawAction(rt, params) {
+         });
+     }
+     return rt.solveMultipleIntents(legs, {
++        onBeforeExecute: params.onBeforeExecute,
+         gasless: params.gasless,
+         forceAtomic: params.forceAtomic,
+         onExecutionStatus: params.onExecutionStatus,
+diff --git a/node_modules/@epoch-protocol/epoch-intents-sdk/dist/sdk/epoch-intent-sdk.d.ts b/node_modules/@epoch-protocol/epoch-intents-sdk/dist/sdk/epoch-intent-sdk.d.ts
+index a2ba139..f57a693 100644
+--- a/node_modules/@epoch-protocol/epoch-intents-sdk/dist/sdk/epoch-intent-sdk.d.ts
++++ b/node_modules/@epoch-protocol/epoch-intents-sdk/dist/sdk/epoch-intent-sdk.d.ts
+@@ -49,7 +49,7 @@ export declare class EpochIntentSDK {
+         isNative?: boolean;
+         routingAndLiquidityOptions?: RoutingAndLiquidityOptions;
+     }): Promise<IntentQuoteResult>;
+-    getIntentStatus(userAddress: string, nonce: string): Promise<IntentTransactionStatus[]>;
++    getIntentStatus(userAddress: string, nonce: string, signal?: AbortSignal): Promise<IntentTransactionStatus[]>;
+     getWalletGaslessStatus(chainId: number): Promise<WalletGaslessStatus>;
+     setupGaslessWallet(params: {
+         chainId: number;
+diff --git a/node_modules/@epoch-protocol/epoch-intents-sdk/dist/sdk/epoch-intent-sdk.js b/node_modules/@epoch-protocol/epoch-intents-sdk/dist/sdk/epoch-intent-sdk.js
+index f243575..a72dcb9 100644
+--- a/node_modules/@epoch-protocol/epoch-intents-sdk/dist/sdk/epoch-intent-sdk.js
++++ b/node_modules/@epoch-protocol/epoch-intents-sdk/dist/sdk/epoch-intent-sdk.js
+@@ -96,9 +96,9 @@ export class EpochIntentSDK {
+     async getIntentQuote(params) {
+         return fetchIntentQuote(this.config, params);
+     }
+-    async getIntentStatus(userAddress, nonce) {
++    async getIntentStatus(userAddress, nonce, signal) {
+         try {
+-            return await getIntentStatusService(this.config, userAddress, nonce);
++            return await getIntentStatusService(this.config, userAddress, nonce, signal);
+         }
+         catch (error) {
+             if (error instanceof APIError) {
+diff --git a/node_modules/@epoch-protocol/epoch-intents-sdk/dist/sdk/multi-intent.js b/node_modules/@epoch-protocol/epoch-intents-sdk/dist/sdk/multi-intent.js
+index bb63276..c1ea9c2 100644
+--- a/node_modules/@epoch-protocol/epoch-intents-sdk/dist/sdk/multi-intent.js
++++ b/node_modules/@epoch-protocol/epoch-intents-sdk/dist/sdk/multi-intent.js
+@@ -197,6 +197,15 @@ export async function solveMultipleIntents(config, intents, deps, opts) {
+         throw new CompactSDKError("Wallet account address is not set");
+     }
+     const { calls, allocationRequests } = await buildMultiIntentBatch(config, intents);
++    if (opts?.onBeforeExecute) {
++        const allocations = Object.freeze(allocationRequests.map((request) => Object.freeze({
++            sponsor: request.compact.sponsor,
++            nonce: request.compact.nonce,
++            expires: request.compact.expires,
++            requestJson: JSON.stringify(request),
++        })));
++        await opts.onBeforeExecute(Object.freeze({ chainId, allocations }));
++    }
+     const useGasless = opts?.gasless ?? shouldUseGaslessRelay(config.walletClient);
+     const transactionHash = useGasless
+         ? await executeGaslessBatch(config, calls, account, chainId, opts)
+diff --git a/node_modules/@epoch-protocol/epoch-intents-sdk/dist/services/intent-status.d.ts b/node_modules/@epoch-protocol/epoch-intents-sdk/dist/services/intent-status.d.ts
+index 8685729..a703aff 100644
+--- a/node_modules/@epoch-protocol/epoch-intents-sdk/dist/services/intent-status.d.ts
++++ b/node_modules/@epoch-protocol/epoch-intents-sdk/dist/services/intent-status.d.ts
+@@ -2,5 +2,5 @@ import { EpochIntentSDKConfig, IntentTransactionStatus } from "../types";
+ /**
+  * Get intent transaction status
+  */
+-export declare const getIntentStatus: (config: EpochIntentSDKConfig, userAddress: string, nonce: string) => Promise<IntentTransactionStatus[]>;
++export declare const getIntentStatus: (config: EpochIntentSDKConfig, userAddress: string, nonce: string, signal?: AbortSignal) => Promise<IntentTransactionStatus[]>;
+ /** Allocator-side Miden collateral config, fetched from `GET /miden-recipient`. */
+diff --git a/node_modules/@epoch-protocol/epoch-intents-sdk/dist/services/intent-status.js b/node_modules/@epoch-protocol/epoch-intents-sdk/dist/services/intent-status.js
+index c0401df..a340500 100644
+--- a/node_modules/@epoch-protocol/epoch-intents-sdk/dist/services/intent-status.js
++++ b/node_modules/@epoch-protocol/epoch-intents-sdk/dist/services/intent-status.js
+@@ -3,13 +3,14 @@ import { APIError, } from "../types";
+ /**
+  * Get intent transaction status
+  */
+-export const getIntentStatus = async (config, userAddress, nonce) => {
++export const getIntentStatus = async (config, userAddress, nonce, signal) => {
+     try {
+         const response = await apiFetch(config, `/intentStatus/${userAddress}/${nonce.toString()}`, {
+             method: "GET",
+             headers: {
+                 "Content-Type": "application/json",
+             },
++            signal,
+         });
+         if (!response.ok) {
+             const errorData = (await response
+diff --git a/node_modules/@epoch-protocol/epoch-intents-sdk/dist/types.d.ts b/node_modules/@epoch-protocol/epoch-intents-sdk/dist/types.d.ts
+index a197124..553cdda 100644
+--- a/node_modules/@epoch-protocol/epoch-intents-sdk/dist/types.d.ts
++++ b/node_modules/@epoch-protocol/epoch-intents-sdk/dist/types.d.ts
+@@ -352,7 +352,20 @@ export interface MultiIntentBatch {
+     calls: BatchCall[];
+     allocationRequests: CompactRequest[];
+ }
++export interface PreparedAllocation {
++    readonly sponsor: string;
++    readonly nonce: string;
++    readonly expires: string;
++    readonly requestJson: string;
++}
++export interface PreparedExecution {
++    readonly chainId: number;
++    readonly allocations: readonly PreparedAllocation[];
++}
++export type BeforeExecute = (prepared: PreparedExecution) => Promise<void>;
+ export interface SolveMultipleIntentsOptions {
++    /** Called with immutable allocation descriptors after preparation and before execution. */
++    onBeforeExecute?: BeforeExecute;
+     /** Force gasless relay. Default: shouldUseGaslessRelay(walletClient) (local signer). */
+     gasless?: boolean;
+     /** User-paid atomic-batch override; default derives from resolveWalletBatchStrategy. */
+@@ -427,6 +440,8 @@ export interface WithdrawActionParams {
+ }
+ /** Execution options — shared by every {@link ActionType}. */
+ export interface ExecuteActionOptions {
++    /** Called with immutable allocation descriptors after preparation and before execution. */
++    onBeforeExecute?: BeforeExecute;
+     /**
+      * Relayer pays the gas. Requires a LOCAL signer that is already 7702-delegated
+      * (see `setupSmartAccount`); injected wallets must use `false`.

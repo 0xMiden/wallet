@@ -6,9 +6,11 @@
  * gives the product rules these helpers read:
  *
  * - Swap paybacks: only the device that placed the order claims its paybacks
- *   unattended. The other device flags the payback `peerSwapPayback`, keeps it out
- *   of the claim list for `PEER_SWAP_PAYBACK_HOLD_SECONDS` after its block, and does
- *   not record it in the seen-note record of the service worker while it is held.
+ *   unattended. The other device flags the payback `peerSwapPayback`, keeps it listed
+ *   in Pending Activity with Accept and Decline disabled and a wait countdown for
+ *   `PEER_SWAP_PAYBACK_HOLD_SECONDS` after its block, excludes it from Home, unread
+ *   indicators, and rotation funding, and does not record it in the seen-note record
+ *   of the service worker while it is held.
  * - Swap receipt on the other devices: that device has no lineage for the order, so
  *   its receipt takes the fill only from the claim rows that the backup restored
  *   (`swapPaybackAmounts`).
@@ -166,7 +168,7 @@ export interface PaybackSample {
   note: SyncNoteView | undefined;
   /** The Pending list was on screen and rendered, so `listed` is a real read. */
   listLive: boolean;
-  /** The Pending list shows a card for the payback. */
+  /** The Pending list offers an enabled Accept action for the payback. */
   listed: boolean;
   /** The seen-note record holds the payback. */
   seen: boolean;
@@ -183,8 +185,8 @@ export interface PaybackVerdict {
 
 /**
  * Judge one sample against the multi-device rules. A payback must carry the peer
- * flag and a receive time; inside the hold it must not be listed or recorded as
- * seen; and this device must never make a claim row for it.
+ * flag and a receive time; inside the hold it must not be offered to accept or
+ * recorded as seen; and this device must never make a claim row for it.
  */
 export function judgePaybackSample(sample: PaybackSample): PaybackVerdict {
   const violations: string[] = [];
@@ -557,6 +559,8 @@ export async function placeSwapOrder(
   await footer.getByTestId('swap-review-submit').click();
   const headline = `Swap ${options.payAmount} ${pair.offer.symbol} for about ${options.receiveAmount} ${pair.request.symbol}`;
   const publicHeadline = workbench.getByText(headline, { exact: true });
+  // The order settings are folded under Advanced options.
+  await workbench.getByTestId('swap-advanced-options-toggle').click();
   const orderType = workbench.getByTestId('swap-order-type-row');
   await expect(orderType.or(publicHeadline).first()).toBeVisible();
   if (await orderType.isVisible()) {
@@ -777,8 +781,8 @@ export interface PeerPaybackWatchReport {
  * The Pending list is on screen and has finished its fetch, so a missing card is a real read. The header renders
  * before the list's data arrives, so a loading list is no sample.
  */
-export function pendingListRendered(view: { url: string; viewButtons: number; loadingBars: number }): boolean {
-  return view.url.includes('filter=pending') && view.viewButtons > 0 && view.loadingBars === 0;
+export function pendingListRendered(view: { url: string; headerControls: number; loadingBars: number }): boolean {
+  return view.url.includes('filter=pending') && view.headerControls > 0 && view.loadingBars === 0;
 }
 
 /**
@@ -848,7 +852,7 @@ export class PeerPaybackWatch {
     const activity = page.getByTestId('activity-page');
     const listLive = pendingListRendered({
       url: page.url(),
-      viewButtons: await activity.getByTestId('activity-view-button').count(),
+      headerControls: await activity.locator('[role="radiogroup"]').count(),
       loadingBars: await activity.locator(PENDING_LOADING_BAR).count()
     });
     const nowSeconds = Math.floor(Date.now() / 1000);
@@ -858,7 +862,22 @@ export class PeerPaybackWatch {
       if (!this.observed.has(note.id)) this.observed.set(note.id, note);
       const listed =
         listLive &&
-        (await activity.locator(`[data-testid="pending-activity-row"][data-entry-key="${note.id}"]`).count()) > 0;
+        (await page.evaluate((id: string) => {
+          const activity = document.querySelector('[data-testid="activity-page"]');
+          if (!activity) return false;
+          const rows = activity.querySelectorAll('[data-testid="pending-activity-row"][data-entry-key]');
+          let article: Element | null = null;
+          for (const row of rows) {
+            if (row.getAttribute('data-entry-key') === id) {
+              article = row.closest('article');
+              break;
+            }
+          }
+          const button = article?.querySelector('[data-testid="pending-activity-accept"]');
+          return (
+            button instanceof HTMLButtonElement && !button.disabled && button.getAttribute('aria-disabled') !== 'true'
+          );
+        }, note.id));
       if (listed && this.firstListedAt[note.id] === undefined) this.firstListedAt[note.id] = nowSeconds;
       const verdict = judgePaybackSample({
         note,

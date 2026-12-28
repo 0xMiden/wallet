@@ -169,7 +169,7 @@ describe('routing', () => {
     expect(response.status).toBe(404);
     await expect(bodyOf(response)).resolves.toEqual({
       error: 'unknown_feature',
-      message: 'The feature must be one of: accounts, contacts, history.'
+      message: 'The feature must be one of: accounts, contacts, history, badges.'
     });
   });
 

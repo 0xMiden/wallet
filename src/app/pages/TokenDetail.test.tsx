@@ -135,6 +135,7 @@ jest.mock('lib/platform', () => ({
   // For any module this page loads that branches on the platform. Without it,
   // a call to `isExtension` / `isDesktop` in such a module throws.
   isExtension: () => false,
+  hasExtensionRuntime: () => false,
   isDesktop: () => false
 }));
 
@@ -630,6 +631,17 @@ describe('TokenDetail', () => {
       expect(screen.getByTestId('token-detail-pending-claim')).toHaveTextContent('tokenDetailToClaim_2.00');
       expect(screen.getByTestId('token-detail-pending-claiming')).toHaveTextContent('tokenDetailClaiming_0.25');
       expect(within(screen.getByTestId('token-detail-hero')).getByText('12.50')).toBeInTheDocument();
+    });
+
+    it('excludes held peer swap paybacks from the to-claim summary line', () => {
+      const heldPeer = {
+        ...pendingItem('peer-held', TOKEN_ID, 'pending', '1000000'),
+        peerPaybackHoldUntil: Math.floor(Date.now() / 1000) + 300
+      };
+      mockActivityItems = [heldPeer, pendingItem('normal', TOKEN_ID, 'pending', '500000')];
+      renderPage();
+
+      expect(screen.getByTestId('token-detail-pending-claim')).toHaveTextContent('tokenDetailToClaim_0.50');
     });
 
     it('draws no pending line when no authoritative claim exists', () => {

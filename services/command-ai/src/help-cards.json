@@ -1818,7 +1818,7 @@
       ]
     },
     "x.nf.needs": {
-      "text": "The automatic return needs \"Auto accept\" on for that swap, Bread running and unlocked, USDCx for the fee, and any Guardian's approval.",
+      "text": "The automatic return needs Bread running and unlocked, USDCx for the fee, and any Guardian's approval.",
       "src": [
         "wallet@6d0acae70:src/lib/miden/swap/classification.ts",
         "wallet@6d0acae70:src/lib/miden/swap/cancel-order.ts",
@@ -1833,7 +1833,7 @@
       "src": ["wallet@6d0acae70:src/screens/swap-flow/expiry.ts", "wallet@6d0acae70:src/lib/miden/swap/cancel-order.ts"]
     },
     "x.nf.cancel": {
-      "text": "With \"Auto accept\" on, an open order may offer \"Cancel swap\".",
+      "text": "Before the waiting time ends, an open order may offer \"Cancel swap\".",
       "src": [
         "wallet@6d0acae70:public/_locales/en/en.json",
         "wallet@6d0acae70:src/lib/miden/swap/cancel-order.ts",
@@ -1842,7 +1842,7 @@
       ]
     },
     "x.nf.payout": {
-      "text": "If you see \"Payout stuck\", read the reason, then you can use \"Retry payout\".",
+      "text": "With \"Auto accept\" on, \"Payout stuck\" shows the reason and offers \"Retry payout\".",
       "src": [
         "wallet@6d0acae70:public/_locales/en/en.json",
         "wallet@6d0acae70:src/app/templates/history/SwapDetail.tsx",
@@ -1917,7 +1917,7 @@
         "wallet@6d0acae70:src/app/templates/history/swapReceipt.ts",
         "owner:wallet#2359"
       ],
-      "text": "With it off, Bread will not take it back for you; for help, use support.miden.xyz."
+      "text": "With \"Auto accept\" off, the unfilled part still comes back, and you accept the filled part yourself."
     },
     "m.network": {
       "text": "Miden is a network for digital money and assets, and Bread is a wallet app for it.",
@@ -3390,7 +3390,7 @@
       "limit": ["x.nf.needs", "x.nf.race"],
       "required": ["x.nf.first", "x.nf.needs", "x.nf.race"],
       "forbid": [],
-      "answer": "Check Activity; do not place the swap again while unsure, or you could trade twice. When your waiting time ends, Bread tries to take back the unfilled part, and the filled part stays traded. With \"Auto accept\" on, an open order may offer \"Cancel swap\". With it off, Bread will not take it back for you; for help, use support.miden.xyz. If you see \"Payout stuck\", read the reason, then you can use \"Retry payout\". The automatic return needs \"Auto accept\" on for that swap, Bread running and unlocked, USDCx for the fee, and any Guardian's approval. Until the money is back, the order can still fill."
+      "answer": "Check Activity; do not place the swap again while unsure, or you could trade twice. When your waiting time ends, Bread tries to take back the unfilled part, and the filled part stays traded. Before the waiting time ends, an open order may offer \"Cancel swap\". With \"Auto accept\" off, the unfilled part still comes back, and you accept the filled part yourself. With \"Auto accept\" on, \"Payout stuck\" shows the reason and offers \"Retry payout\". The automatic return needs Bread running and unlocked, USDCx for the fee, and any Guardian's approval. Until the money is back, the order can still fill."
     },
     {
       "id": "earn_what",

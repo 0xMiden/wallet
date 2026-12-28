@@ -15,9 +15,12 @@ import {
 } from 'lib/miden/activity';
 import { ITransaction } from 'lib/miden/db/types';
 import { cancelSwapOrder } from 'lib/miden/swap/cancel-order';
-import { getPaybackClaimState } from 'lib/miden/swap/payback-claim';
+import { getPaybackClaimState, retrySwapPaybackVerification } from 'lib/miden/swap/payback-claim';
 import { ClaimFeeRefusedError } from 'lib/miden/transaction/claim-fee';
 import { retryRefusalText } from 'lib/miden/transaction/retry-refusal';
+import { isExtension } from 'lib/platform';
+import { WalletMessageType } from 'lib/shared/types';
+import { getIntercom } from 'lib/store';
 import { snapshotPendingRetry, type UiEvidenceInput } from 'lib/telemetry/ui-producer-diagnostics';
 import type { UserErrorId } from 'lib/telemetry/user-visible-error';
 import { useConfirm } from 'lib/ui/dialog';
@@ -69,6 +72,12 @@ export interface TransactionActions {
   paybackRetryErrorId: UserErrorId | null;
   paybackRetryErrorDiagnostics: Extract<UiEvidenceInput, { kind: 'history_payback_retry' }> | undefined;
   onRetryPayback: () => void;
+
+  /** Start the verification of a filled swap's payout notes again after its automatic retry stopped. */
+  isRetryingPaybackVerification: boolean;
+  paybackVerificationRetryError: string | null;
+  paybackVerificationRetryErrorId: UserErrorId | null;
+  onRetryPaybackVerification: () => void;
 }
 
 export const useTransactionActions = (
@@ -99,6 +108,12 @@ export const useTransactionActions = (
     id: UserErrorId;
     transactionId: string;
     diagnostics?: Extract<UiEvidenceInput, { kind: 'history_payback_retry' }>;
+  } | null>(null);
+  const [isRetryingPaybackVerification, setIsRetryingPaybackVerification] = useState(false);
+  const [paybackVerificationRetryError, setPaybackVerificationRetryError] = useState<string | null>(null);
+  const [paybackVerificationRetryErrorId, setPaybackVerificationRetryErrorId] = useState<{
+    id: UserErrorId;
+    transactionId: string;
   } | null>(null);
 
   const handleCancel = useCallback(async () => {
@@ -169,6 +184,14 @@ export const useTransactionActions = (
     setAcknowledgement(null);
   }, [guardianHoldUntil]);
 
+  // Clear a stale payout verification retry alert once the order is no longer exhausted.
+  const paybackVerificationExhausted = entry?.paybackVerification?.exhausted === true;
+  useEffect(() => {
+    if (paybackVerificationExhausted) return;
+    setPaybackVerificationRetryError(null);
+    setPaybackVerificationRetryErrorId(null);
+  }, [paybackVerificationExhausted]);
+
   const failedPaybackClaimId = entry?.paybackClaimStuck?.failedClaimId;
   const handleRetryPayback = useCallback(async () => {
     if (!failedPaybackClaimId) return;
@@ -213,6 +236,34 @@ export const useTransactionActions = (
       setIsRetryingPayback(false);
     }
   }, [failedPaybackClaimId, t, transaction, transactionId]);
+
+  // The row's live subscription clears the notice once the next pass verifies the notes; on extension the SW realm
+  // owns both the probe fuse and the background sync loop, so route the retry through intercom.
+  const handleRetryPaybackVerification = useCallback(async () => {
+    setIsRetryingPaybackVerification(true);
+    setPaybackVerificationRetryError(null);
+    setPaybackVerificationRetryErrorId(null);
+    try {
+      const applied = isExtension()
+        ? (
+            await getIntercom().request({
+              type: WalletMessageType.RetrySwapPaybackVerificationRequest,
+              transactionId
+            })
+          ).applied
+        : await retrySwapPaybackVerification(transactionId);
+      if (!applied) {
+        setPaybackVerificationRetryError(t('smthWentWrong'));
+        setPaybackVerificationRetryErrorId({ id: 'smthWentWrong', transactionId });
+      }
+    } catch (error) {
+      console.error('[HistoryDetails] Failed to retry the payout verification:', error);
+      setPaybackVerificationRetryError(t('smthWentWrong'));
+      setPaybackVerificationRetryErrorId({ id: 'smthWentWrong', transactionId });
+    } finally {
+      setIsRetryingPaybackVerification(false);
+    }
+  }, [t, transactionId]);
 
   /**
    * Cancelling a live order gives up a place in the order book that cannot be
@@ -298,6 +349,14 @@ export const useTransactionActions = (
     paybackRetryErrorId: paybackRetryErrorId?.transactionId === transactionId ? paybackRetryErrorId.id : null,
     paybackRetryErrorDiagnostics:
       paybackRetryErrorId?.transactionId === transactionId ? paybackRetryErrorId.diagnostics : undefined,
-    onRetryPayback: () => void handleRetryPayback()
+    onRetryPayback: () => void handleRetryPayback(),
+    isRetryingPaybackVerification,
+    paybackVerificationRetryError:
+      paybackVerificationRetryErrorId?.transactionId === transactionId ? paybackVerificationRetryError : null,
+    paybackVerificationRetryErrorId:
+      paybackVerificationRetryErrorId?.transactionId === transactionId ? paybackVerificationRetryErrorId.id : null,
+    onRetryPaybackVerification: () => {
+      void handleRetryPaybackVerification();
+    }
   };
 };

@@ -201,16 +201,28 @@ export function buildUsdcxCctpArbitrumAdapter(deps: UsdcxCctpArbitrumAdapterDeps
           try {
             throwIfAborted(signal);
             withdrawStarted = true;
-            await deps.exchangeClient.withdraw3(
-              network,
-              input.accountPublicKey,
-              input.burnerIndex,
-              input.burnerAddress,
-              input.burnerAddress,
-              formatPerpsDecimal(gross),
-              input.credential,
-              signal
-            );
+            await (input.platformCredential !== undefined
+              ? deps.exchangeClient.withdraw3(
+                  network,
+                  input.accountPublicKey,
+                  input.burnerIndex,
+                  input.burnerAddress,
+                  input.burnerAddress,
+                  formatPerpsDecimal(gross),
+                  input.credential,
+                  signal,
+                  input.platformCredential
+                )
+              : deps.exchangeClient.withdraw3(
+                  network,
+                  input.accountPublicKey,
+                  input.burnerIndex,
+                  input.burnerAddress,
+                  input.burnerAddress,
+                  formatPerpsDecimal(gross),
+                  input.credential,
+                  signal
+                ));
           } catch (err) {
             if (!withdrawStarted || !isAmbiguousHyperliquidError(err)) {
               await markPerpsTransferFailedBestEffort(transferStore, transferId, err, getNow());
@@ -231,7 +243,7 @@ export function buildUsdcxCctpArbitrumAdapter(deps: UsdcxCctpArbitrumAdapterDeps
             }
           };
         },
-        input.credential === undefined ? 90_000 : 15_000
+        input.credential === undefined && input.platformCredential === undefined ? 90_000 : 15_000
       );
     }
   });

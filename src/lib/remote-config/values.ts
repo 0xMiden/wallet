@@ -614,3 +614,13 @@ export function selectAgglayerRecoveryConfig(
 export function selectRedPacketsEnabled(s: BridgeConfigSnapshot): boolean {
   return s.config?.features.redPackets !== false;
 }
+
+/** Fail-closed Browser Burner Shield enable switch; only true when config is ready and explicitly enables it. */
+export function selectBurnerShieldEnabled(s: BridgeConfigSnapshot): boolean {
+  return s.status === 'ready' && s.config?.features.burnerShield === true;
+}
+
+/** Synchronous fail-closed check for Browser Burner Shield; never throws while loading. */
+export function isBurnerShieldEnabled(): boolean {
+  return selectBurnerShieldEnabled(getBridgeConfigSnapshot());
+}

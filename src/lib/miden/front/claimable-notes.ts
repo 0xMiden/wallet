@@ -7,11 +7,13 @@ import { getNoteHoldingTransactions } from 'lib/miden/activity';
 import { getNativeDisplayMetadataSync } from 'lib/miden/metadata/native';
 import { applyOverrideFor, getTokenMetadataOverrides, type TokenMetadataOverrides } from 'lib/miden/metadata/overrides';
 import {
+  METADATA_QUEUE_JOB_TIMEOUT_MS,
   TOKENS_BASE_METADATA_STORAGE_KEY,
   TOKENS_METADATA_SCHEMA_STORAGE_KEY,
   TOKENS_METADATA_SCHEMA_VERSION
 } from 'lib/miden/metadata/storage';
 import { getQuarantinedNoteIds } from 'lib/miden/note-quarantine';
+import { withStorageDeadline } from 'lib/miden/storage-deadline';
 import type { AccountScope } from 'lib/miden-chain/account-scope';
 import { getBlockTimestamps } from 'lib/miden-chain/block-timestamps';
 import { getEffectiveNetworkName, getEffectiveRpcUrl } from 'lib/miden-chain/effective-endpoints';
@@ -34,13 +36,7 @@ import { isSyncFused, noteProbeFailure, noteSyncSuccess } from './sync-fuse';
 import type { ConsumableNoteDto } from '../sdk/consumable-notes';
 import { assertWasmHoldCurrent, runWhenClientIdle, withWasmClientLock } from '../sdk/miden-client';
 import { WASM_LOCK_SYNC_WATCHDOG_MS } from '../sdk/wasm-client-poison';
-import {
-  classifySwapOrderNotes,
-  isHeldBackPeerSwapPayback,
-  isPeerSwapPayback,
-  localSwapOrders,
-  swapOrderIdsOf
-} from '../swap/classification';
+import { classifySwapOrderNotes, isPeerSwapPayback, localSwapOrders, swapOrderIdsOf } from '../swap/classification';
 import { ConsumableNote, NoteTypeEnum, SwapOrderNoteMetadata } from '../types';
 import { useTokensMetadata } from './assets';
 import { isTestSyncPaused } from './test-sync-pause';
@@ -197,13 +193,17 @@ function resolveStoredV2Entry(
   return entry ? applyOwnOverrideFor(faucetId, entry, snapshot?.overrides) : undefined;
 }
 
-async function readStoredV2Metadata(): Promise<{ ok: true; metadata: Map<string, AssetMetadata> } | { ok: false }> {
+async function readStoredV2Metadata(
+  isLive: () => boolean
+): Promise<{ ok: true; metadata: Map<string, AssetMetadata> } | { ok: false }> {
   try {
     const version = await fetchFromStorage<unknown>(TOKENS_METADATA_SCHEMA_STORAGE_KEY);
+    if (!isLive()) return { ok: false };
     if (typeof version !== 'number' || !Number.isFinite(version) || version < TOKENS_METADATA_SCHEMA_VERSION) {
       return { ok: true, metadata: new Map() };
     }
     const raw = await fetchFromStorage<unknown>(TOKENS_BASE_METADATA_STORAGE_KEY);
+    if (!isLive()) return { ok: false };
     if (!isRecord(raw)) return { ok: true, metadata: new Map() };
     const metadataByFaucetId = new Map<string, AssetMetadata>();
     for (const [faucetId, value] of Object.entries(raw)) {
@@ -217,14 +217,15 @@ async function readStoredV2Metadata(): Promise<{ ok: true; metadata: Map<string,
   }
 }
 
-async function readStoredV2Snapshot(): Promise<StoredV2ReadResult> {
-  const baseResult = await readStoredV2Metadata();
-  if (!baseResult.ok) return { ok: false };
+async function readStoredV2Snapshot(isLive: () => boolean): Promise<StoredV2ReadResult> {
+  const baseResult = await readStoredV2Metadata(isLive);
+  if (!baseResult.ok || !isLive()) return { ok: false };
   if (baseResult.metadata.size === 0) {
     return { ok: true, metadata: baseResult.metadata, overrides: {} };
   }
   try {
     const overrides = await getTokenMetadataOverrides();
+    if (!isLive()) return { ok: false };
     return { ok: true, metadata: baseResult.metadata, overrides };
   } catch {
     return { ok: false };
@@ -316,15 +317,10 @@ function attachMetadataToNotes(
  * `coverageShort` is listed for a manual claim, and settlement may still claim it on its own read of notes and lineages.
  */
 const isListedClaimableNote = (note: {
-  swapOrder?: { autoConsume?: boolean; coverageShort?: true };
-  peerSwapPayback?: boolean;
-  receivedAt?: number;
-}): boolean => {
-  // A payback of a swap that another device of the account placed: that device claims it, so this one holds it back
-  // for a time and does not ask the user to accept it (multi-device).
-  if (isHeldBackPeerSwapPayback(note)) return false;
-  return !note.swapOrder || note.swapOrder.autoConsume === false || note.swapOrder.coverageShort === true;
-};
+  swapOrder?: { role?: 'tip' | 'payback'; autoConsume?: boolean; coverageShort?: true };
+}): boolean =>
+  !note.swapOrder ||
+  (note.swapOrder.role !== 'tip' && (note.swapOrder.autoConsume === false || note.swapOrder.coverageShort === true));
 
 // -------------------- Side-effect helpers --------------------
 
@@ -579,10 +575,9 @@ async function readCachedClaimableNotes(cacheKey: string): Promise<ClaimableNote
     // The same bound the writer applies, so a stored list can never publish more than the cache keeps.
     // The same ownership filter as the extension's stored list, so the first view lists no foreign order.
     const notes = markFromCache(
-      sortClaimableNotes(stored.filter(isCachedClaimableNote).filter(isOwnClaimableNote)).slice(
-        0,
-        MAX_CACHED_CLAIMABLE_NOTES
-      )
+      sortClaimableNotes(
+        stored.filter(isCachedClaimableNote).filter(isOwnClaimableNote).filter(isListedClaimableNote)
+      ).slice(0, MAX_CACHED_CLAIMABLE_NOTES)
     );
     claimableNotesMemCache.set(cacheKey, notes);
     return notes;
@@ -858,9 +853,15 @@ function ensureStoredV2HydrationForKey(
   if (storedV2HydrationPromise) return;
 
   const generation = storedV2HydrationGeneration;
-  storedV2HydrationPromise = readStoredV2Snapshot().then(
-    result => {
-      if (generation !== storedV2HydrationGeneration) return;
+  let pending!: Promise<void>;
+  pending = withStorageDeadline(
+    isLive => readStoredV2Snapshot(isLive),
+    'stored-v2-metadata-hydrate',
+    METADATA_QUEUE_JOB_TIMEOUT_MS
+  )
+    .catch((): StoredV2ReadResult => ({ ok: false }))
+    .then(result => {
+      if (generation !== storedV2HydrationGeneration || storedV2HydrationPromise !== pending) return;
       storedV2HydrationPromise = null;
       const waiters = Array.from(pendingStoredV2Waiters.entries());
       pendingStoredV2Waiters.clear();
@@ -907,13 +908,8 @@ function ensureStoredV2HydrationForKey(
           }
         }
       }
-    },
-    () => {
-      if (generation !== storedV2HydrationGeneration) return;
-      storedV2HydrationPromise = null;
-      pendingStoredV2Waiters.clear();
-    }
-  );
+    });
+  storedV2HydrationPromise = pending;
 }
 
 function disposeCoordinator(cacheKey: string, entry: CacheKeyRefreshCoordinator): void {

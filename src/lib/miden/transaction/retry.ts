@@ -715,7 +715,12 @@ const writeRequeue = async (txId: string, plan: RequeuePlan, feeContext?: ClaimF
         dbTx.cancelledInFlightAt = undefined;
       }
       dbTx.status = ITransactionStatus.Queued;
-      if (decision !== undefined) dbTx.feeAdmission = decision.admission;
+      if (decision !== undefined) {
+        dbTx.feeAdmission = decision.admission;
+        dbTx.feeBalanceUnknownReason =
+          decision.admission === 'balance_unknown' ? (feeContext?.balanceUnknownReason ?? 'unavailable') : undefined;
+      }
+      dbTx.firstInitiatedAt ??= dbTx.initiatedAt;
       dbTx.initiatedAt = Math.floor(Date.now() / 1000);
       // Re-stamped with the timestamp, not left at the original. `initiatedAt` is
       // whole SECONDS, so the processing loop breaks ties on `queuedSeq` - and a
@@ -742,14 +747,24 @@ const writeRequeue = async (txId: string, plan: RequeuePlan, feeContext?: ClaimF
       // unauthorized failure, so a row that had exhausted its budget would behave
       // worse under Retry than an identical send the user initiated from scratch.
       dbTx.unauthorizedRetryUntil = undefined;
+      // And a fresh Guardian-history check window for a multi-device claim retry.
+      dbTx.claimedElsewhereCheckUntil = undefined;
       // And a fresh guardian backoff: the retry's first requeue waits its arm's base cooldown, not one the failed
       // attempts had doubled (#1223).
       dbTx.requeueStreak = undefined;
       dbTx.lastDeferral = undefined;
+      dbTx.backpressureReason = undefined;
+      dbTx.deferralCount = undefined;
+      dbTx.deferralAt = undefined;
+      dbTx.deferralSeq = undefined;
       dbTx.queueSighting = undefined;
       dbTx.queueSightingAt = undefined;
       dbTx.queueSightingSeq = undefined;
+      dbTx.headOfLineType = undefined;
+      dbTx.headOfLineStatus = undefined;
+      dbTx.headOfLineStage = undefined;
       dbTx.preflightSync = undefined;
+      dbTx.preflightSyncErrorClass = undefined;
       dbTx.preflightSyncAt = undefined;
       dbTx.preflightSyncSeq = undefined;
       // And the Guardian-busy mark, so the retried row does not open on a wait it is not in (#312).

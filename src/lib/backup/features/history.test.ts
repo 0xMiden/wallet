@@ -469,6 +469,40 @@ describe('history projection', () => {
     });
   });
 
+  it('carries the note of a private swap order, and restores it as bytes', () => {
+    const orderNoteBytes = new Uint8Array([1, 2, 3, 250]);
+    const swap = row('s', {
+      type: 'swap',
+      noteType: NoteTypeEnum.Private,
+      extraInputs: { requestedFaucetId: 'f2', requestedAmount: 9n, orderNoteBytes }
+    });
+    const projected = projectTransaction(swap);
+    expect(projected.x?.ob).toBe('AQID+g==');
+    const parsed = parseHistoryRow(JSON.parse(JSON.stringify(projected)));
+    if (parsed === null) throw new Error('The projected row does not parse');
+    const restored = restoreTransaction(parsed);
+    expect(restored.extraInputs).toMatchObject({ orderNoteBytes });
+  });
+
+  it('does not carry the note of a public swap order', () => {
+    const swap = row('s', {
+      type: 'swap',
+      noteType: NoteTypeEnum.Public,
+      extraInputs: { requestedFaucetId: 'f2', requestedAmount: 9n, orderNoteBytes: new Uint8Array([1, 2, 3]) }
+    });
+    expect(projectTransaction(swap).x?.ob).toBeUndefined();
+  });
+
+  it.each([
+    ['not base64', '%%%'],
+    ['empty', ''],
+    ['longer than the solver takes', 'A'.repeat(8192)]
+  ])('restores no order note from an ob that is %s', (_label, ob) => {
+    const projected = projectTransaction(row('s', { type: 'swap', noteType: NoteTypeEnum.Private }));
+    const restored = restoreTransaction({ ...projected, x: { ...projected.x, ob } });
+    expect(restored.extraInputs).not.toHaveProperty('orderNoteBytes', expect.anything());
+  });
+
   it.each([
     ['a Queued row', { s: ITransactionStatus.Queued }],
     ['a generating row', { s: ITransactionStatus.GeneratingTransaction }],
@@ -507,6 +541,40 @@ describe('applyHistoryRows', () => {
     await applyHistoryRows([projectTransaction(row('a'))]);
     await expect(applyHistoryRows([projectTransaction(row('a', { displayMessage: 'Claimed' }))])).resolves.toBe(1);
     expect((await Repo.transactions.get('a'))?.displayMessage).toBe('Claimed');
+  });
+
+  it('preserves device-local recoveredPaybacks when replacing a restored swap row', async () => {
+    const orderNoteBytes = new Uint8Array([1, 2, 3]);
+    const swap = row('s', {
+      type: 'swap',
+      noteType: NoteTypeEnum.Private,
+      extraInputs: { requestedFaucetId: 'f2', requestedAmount: 9n, orderNoteBytes }
+    });
+    await applyHistoryRows([projectTransaction(swap)]);
+    const recoveredPaybacks = {
+      importedAmounts: { '0x1': '9' },
+      attempts: 1,
+      nextAttemptAtMs: 1_000,
+      finishedAtMs: 1_000
+    };
+    await Repo.transactions.update('s', {
+      extraInputs: { requestedFaucetId: 'f2', requestedAmount: 9n, orderNoteBytes, recoveredPaybacks }
+    });
+    await applyHistoryRows([projectTransaction({ ...swap, displayMessage: 'Updated' })]);
+    const updated = await Repo.transactions.get('s');
+    expect(updated?.displayMessage).toBe('Updated');
+    expect(updated?.type).toBe('swap');
+    expect(updated?.extraInputs).toMatchObject({ recoveredPaybacks });
+
+    const withoutBytes = {
+      ...swap,
+      displayMessage: 'No bytes',
+      extraInputs: { requestedFaucetId: 'f2', requestedAmount: 9n }
+    };
+    await applyHistoryRows([projectTransaction(withoutBytes)]);
+    const stripped = await Repo.transactions.get('s');
+    expect(stripped?.displayMessage).toBe('No bytes');
+    expect(stripped?.extraInputs?.recoveredPaybacks).toBeUndefined();
   });
 
   it.each([false, true])('restores a bridge and its claim in either order (reversed: %s)', async reversed => {

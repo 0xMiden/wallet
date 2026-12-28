@@ -3,6 +3,7 @@ import React, { FC, Suspense } from 'react';
 import { usePageActive } from 'app/layouts/page-active';
 import { type PendingRelayDeposit, usePendingRelayDeposits } from 'lib/evm-relay/pending-deposit';
 import { useDepositArrival } from 'lib/evm-relay/use-deposit-arrival';
+import { hasSidebarCachedHome, isBridgeConfigReady } from 'lib/extension/sidebar-home-strips';
 import { useBridgeConfigSnapshot } from 'lib/remote-config/use-feature-availability';
 import { navigate } from 'lib/woozie';
 import { nearIntentsChainName, nearIntentsSentValue } from 'screens/near-intents-flow/deposit-display';
@@ -11,7 +12,7 @@ import { depositDeadlineMs } from 'screens/near-intents-flow/deposit-status';
 import {
   type NearDepositRecord,
   nearDepositHomeStateOf,
-  useNearDeposits,
+  useNearDepositsWithStatus,
   useNowAtDeadlines
 } from './near-pending-deposits';
 import {
@@ -36,7 +37,7 @@ export interface PendingDepositHomeRowProps {
  */
 export const PendingDepositHomeRow: FC<PendingDepositHomeRowProps> = props => (
   // The relay list read suspends once. The fallback is empty, so Home does not move while it loads.
-  <Suspense fallback={null}>
+  <Suspense fallback={hasSidebarCachedHome() ? <span hidden data-sidebar-home-card-pending="pending-deposit" /> : null}>
     <NewestPendingDeposit {...props} />
   </Suspense>
 );
@@ -50,8 +51,10 @@ const NewestPendingDeposit: FC<PendingDepositHomeRowProps> = ({ accountPublicKey
   const deposits = usePendingRelayDeposits(accountPublicKey);
   const snapshot = useBridgeConfigSnapshot({ load: false });
   // The NEAR rows are read only while Home is the page on screen.
-  const nearDeposits = useNearDeposits(accountPublicKey, usePageActive());
+  const { deposits: nearDeposits, loaded: nearLoaded } = useNearDepositsWithStatus(accountPublicKey, usePageActive());
   const now = useNowAtDeadlines(nearDeposits.map(record => depositDeadlineMs(record.tracking)));
+  const configReady = isBridgeConfigReady(snapshot);
+  const sidebarPending = hasSidebarCachedHome() && (!nearLoaded || !configReady);
 
   const candidates: WaitingDeposit[] = [];
   // The relay list is newest first.
@@ -65,14 +68,22 @@ const NewestPendingDeposit: FC<PendingDepositHomeRowProps> = ({ accountPublicKey
     break;
   }
   const newest = candidates.sort((left, right) => right.startedAt - left.startedAt)[0];
-  if (newest === undefined) return null;
-  switch (newest.kind) {
-    case 'relay':
-      // Keyed by the deposit, so a new deposit does not show the arrival state of the one before it.
-      return <PendingDepositRowContainer key={newest.deposit.id} deposit={newest.deposit} className={className} />;
-    case 'near':
-      return <NearDepositRow record={newest.record} received={newest.received} className={className} />;
+  if (newest === undefined) {
+    return sidebarPending ? <span hidden data-sidebar-home-card-pending="pending-deposit" /> : null;
   }
+  const row =
+    newest.kind === 'relay' ? (
+      // Keyed by the deposit, so a new deposit does not show the arrival state of the one before it.
+      <PendingDepositRowContainer key={newest.deposit.id} deposit={newest.deposit} className={className} />
+    ) : (
+      <NearDepositRow record={newest.record} received={newest.received} className={className} />
+    );
+  return (
+    <>
+      {sidebarPending && <span hidden data-sidebar-home-card-pending="pending-deposit" />}
+      {row}
+    </>
+  );
 };
 
 type PendingDepositRowPresentation = Pick<PendingDepositHomeRowProps, 'className'>;

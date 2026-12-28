@@ -257,6 +257,7 @@ const uiCases = [
   ['unknownTokenScale', 'inline', { kind: 'token_scale', tokenScaleProducer: 'select_amount' }],
   ['usdcxBurnFeeUnavailable', 'field', { kind: 'burn_fee', burnFeeFailure: 'dry_run_failed' }],
   ['oneClickQuoteUnavailable', 'inline', { kind: 'one_click_quote', oneClickQuoteFailure: 'upstream' }],
+  ['oneClickQuoteUnavailable', 'notice', { kind: 'one_click_quote', oneClickQuoteFailure: 'upstream' }],
   [
     'mainnetAccessCheckFailed',
     'inline',

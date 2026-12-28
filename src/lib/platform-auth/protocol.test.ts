@@ -1,5 +1,5 @@
-import { parsePlatformUnlockCommand } from './protocol';
-import type { PlatformUnlockCommand } from './types';
+import { parsePlatformAuthCredential, parsePlatformUnlockCommand } from './protocol';
+import type { PlatformAuthCredential, PlatformUnlockCommand } from './types';
 
 const token = 'A'.repeat(43);
 const secret = 'E'.repeat(42) + 'A';
@@ -36,4 +36,12 @@ it.each([
 });
 it('does not forward unknown secret-bearing fields', () => {
   expect(parsePlatformUnlockCommand({ action: 'state', password: 'private' })).toEqual({ action: 'state' });
+});
+
+it('validates platform auth credentials strictly', () => {
+  const valid: PlatformAuthCredential = { credentialId: credential.credentialId, prfSecret: secret };
+  expect(parsePlatformAuthCredential({ ...valid, extra: 'ignored' })).toEqual(valid);
+  expect(parsePlatformAuthCredential(null)).toBeNull();
+  expect(parsePlatformAuthCredential({ credentialId: 'AB', prfSecret: secret })).toBeNull();
+  expect(parsePlatformAuthCredential({ credentialId: credential.credentialId, prfSecret: 'short' })).toBeNull();
 });

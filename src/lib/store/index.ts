@@ -313,6 +313,8 @@ function retireStatedDecimals(faucetIds: string[]): void {
   }
 }
 
+let storageHealthEpoch = 0;
+
 export const useWalletStore = create<WalletStore>()(
   subscribeWithSelector((set, get) => ({
     // Initial wallet state
@@ -381,6 +383,8 @@ export const useWalletStore = create<WalletStore>()(
         settings: state.settings,
         ownMnemonic: state.ownMnemonic,
         seedPhraseStatus: state.seedPhraseStatus,
+        storageUnavailable: state.storageUnavailable,
+        storageFailure: state.storageFailure,
         isInitialized: true,
         lastSyncedAt: Date.now()
       });
@@ -399,7 +403,7 @@ export const useWalletStore = create<WalletStore>()(
       // than skipping, and called here it holds the lock before the first sync tick can, so an
       // import's balance lands in one local read instead of after the sync (#1123).
       // On extension, skip — balances arrive via SyncCompleted broadcast from service worker
-      if (justBecameReady && state.currentAccount && !isExtension()) {
+      if (justBecameReady && state.currentAccount && !state.storageUnavailable && !isExtension()) {
         const address = state.currentAccount.publicKey;
         get()
           .fetchBalances(address, get().assetsMetadata)
@@ -628,10 +632,11 @@ export const useWalletStore = create<WalletStore>()(
     updateSettings: async newSettings => {
       const { settings } = get();
       const prevSettings = settings;
+      const optimisticSettings = settings ? { ...settings, ...newSettings } : (newSettings as any);
 
       // Optimistic update
       set({
-        settings: settings ? { ...settings, ...newSettings } : (newSettings as any)
+        settings: optimisticSettings
       });
 
       try {
@@ -641,8 +646,29 @@ export const useWalletStore = create<WalletStore>()(
         });
         assertResponse(res.type === WalletMessageType.UpdateSettingsResponse);
       } catch (error) {
-        // Rollback on error
-        set({ settings: prevSettings });
+        // Roll back only keys still holding this call's optimistic value so concurrent updates survive.
+        set(state => {
+          const currentSettings = state.settings;
+          if (!prevSettings) {
+            return currentSettings === optimisticSettings ? { settings: prevSettings } : state;
+          }
+          if (!currentSettings) {
+            return state;
+          }
+          const rolledBack: Record<string, unknown> = { ...currentSettings };
+          for (const key of Object.keys(newSettings)) {
+            if (
+              (currentSettings as Record<string, unknown>)[key] === (optimisticSettings as Record<string, unknown>)[key]
+            ) {
+              if (key in prevSettings) {
+                rolledBack[key] = (prevSettings as Record<string, unknown>)[key];
+              } else {
+                delete rolledBack[key];
+              }
+            }
+          }
+          return { settings: rolledBack as any };
+        });
         throw error;
       }
     },
@@ -828,6 +854,7 @@ export const useWalletStore = create<WalletStore>()(
         burnerIndex,
         action,
         credential: opts?.credential,
+        platformCredential: opts?.platformCredential,
         authPurpose: opts?.authPurpose
       });
       assertResponse(res.type === WalletMessageType.PerpsSignUserActionResponse);
@@ -936,7 +963,8 @@ export const useWalletStore = create<WalletStore>()(
         accountPublicKey,
         burnerIndex,
         action,
-        credential: opts?.credential
+        credential: opts?.credential,
+        platformCredential: opts?.platformCredential
       });
       assertResponse(res.type === WalletMessageType.PredictionsSignUserActionResponse);
       return res.result;
@@ -951,6 +979,218 @@ export const useWalletStore = create<WalletStore>()(
       });
       assertResponse(res.type === WalletMessageType.PredictionsSignBurnerEvmOpResponse);
       return res.result;
+    },
+
+    shieldGetOrCreateBurner: async (accountPublicKey, origin, chainId, mode) => {
+      const res = await request({
+        type: WalletMessageType.ShieldGetOrCreateBurnerRequest,
+        accountPublicKey,
+        origin,
+        chainId,
+        mode
+      });
+      assertResponse(res.type === WalletMessageType.ShieldGetOrCreateBurnerResponse);
+      return res.burner;
+    },
+
+    shieldRotateBurner: async (accountPublicKey, origin, chainId) => {
+      const res = await request({
+        type: WalletMessageType.ShieldRotateBurnerRequest,
+        accountPublicKey,
+        origin,
+        chainId
+      });
+      assertResponse(res.type === WalletMessageType.ShieldRotateBurnerResponse);
+      return res.burner;
+    },
+
+    shieldRetireBurner: async (accountPublicKey, origin) => {
+      const res = await request({
+        type: WalletMessageType.ShieldRetireBurnerRequest,
+        accountPublicKey,
+        origin
+      });
+      assertResponse(res.type === WalletMessageType.ShieldRetireBurnerResponse);
+      return res.burner;
+    },
+
+    shieldListBurners: async (accountPublicKey, includeRetired) => {
+      const res = await request({
+        type: WalletMessageType.ShieldListBurnersRequest,
+        accountPublicKey,
+        includeRetired
+      });
+      assertResponse(res.type === WalletMessageType.ShieldListBurnersResponse);
+      return res.burners;
+    },
+
+    shieldUpdateBurner: async (accountPublicKey, origin, patch) => {
+      const res = await request({
+        type: WalletMessageType.ShieldUpdateBurnerRequest,
+        accountPublicKey,
+        origin,
+        patch
+      });
+      assertResponse(res.type === WalletMessageType.ShieldUpdateBurnerResponse);
+      return res.burner;
+    },
+
+    shieldPreviewAddresses: async (accountPublicKey, startSiteIndex, siteCount, epochsPerSite, startEpoch) => {
+      const res = await request({
+        type: WalletMessageType.ShieldDerivePreviewRequest,
+        accountPublicKey,
+        startSiteIndex,
+        siteCount,
+        epochsPerSite,
+        ...(startEpoch !== undefined ? { startEpoch } : {})
+      });
+      assertResponse(res.type === WalletMessageType.ShieldDerivePreviewResponse);
+      return res.addresses;
+    },
+
+    shieldSignEvmOp: async (accountPublicKey, origin, chainId, evmRequest) => {
+      const res = await request({
+        type: WalletMessageType.ShieldSignEvmOpRequest,
+        accountPublicKey,
+        origin,
+        chainId,
+        request: evmRequest
+      });
+      assertResponse(res.type === WalletMessageType.ShieldSignEvmOpResponse);
+      return res.result;
+    },
+
+    shieldSignPersonalMessage: async (accountPublicKey, origin, message) => {
+      const res = await request({
+        type: WalletMessageType.ShieldSignPersonalMessageRequest,
+        accountPublicKey,
+        origin,
+        message
+      });
+      assertResponse(res.type === WalletMessageType.ShieldSignPersonalMessageResponse);
+      return res.result;
+    },
+
+    shieldSignTypedData: async (accountPublicKey, origin, chainId, typedData) => {
+      const res = await request({
+        type: WalletMessageType.ShieldSignTypedDataRequest,
+        accountPublicKey,
+        origin,
+        chainId,
+        typedData
+      });
+      assertResponse(res.type === WalletMessageType.ShieldSignTypedDataResponse);
+      return res.result;
+    },
+
+    shieldGetTransitRingStatus: async accountPublicKey => {
+      const res = await request({
+        type: WalletMessageType.ShieldGetTransitRingStatusRequest,
+        accountPublicKey
+      });
+      assertResponse(res.type === WalletMessageType.ShieldGetTransitRingStatusResponse);
+      return res.status;
+    },
+
+    shieldEnsureTransitRing: async accountPublicKey => {
+      const res = await request({
+        type: WalletMessageType.ShieldEnsureTransitRingRequest,
+        accountPublicKey
+      });
+      assertResponse(res.type === WalletMessageType.ShieldEnsureTransitRingResponse);
+      return res.status;
+    },
+
+    shieldGetActiveTabState: async () => {
+      const res = await request({
+        type: WalletMessageType.ShieldGetActiveTabStateRequest
+      });
+      assertResponse(res.type === WalletMessageType.ShieldGetActiveTabStateResponse);
+      return res.state;
+    },
+
+    shieldSetSidePanelOpen: async open => {
+      const res = await request({
+        type: WalletMessageType.ShieldSetSidePanelOpenRequest,
+        open
+      });
+      assertResponse(res.type === WalletMessageType.ShieldSetSidePanelOpenResponse);
+    },
+
+    shieldResolveConfirm: async (confirmId, approved, clampedCalls) => {
+      const res = await request({
+        type: WalletMessageType.ShieldResolveConfirmRequest,
+        confirmId,
+        approved,
+        clampedCalls
+      });
+      assertResponse(res.type === WalletMessageType.ShieldResolveConfirmResponse);
+      return res.resolved;
+    },
+
+    shieldGetPendingConfirm: async confirmId => {
+      const res = await request({
+        type: WalletMessageType.ShieldGetPendingConfirmRequest,
+        confirmId
+      });
+      assertResponse(res.type === WalletMessageType.ShieldGetPendingConfirmResponse);
+      return res.confirm;
+    },
+
+    shieldConnectTab: async (accountPublicKey, origin, chainId, mode) => {
+      const res = await request({
+        type: WalletMessageType.ShieldConnectTabRequest,
+        accountPublicKey,
+        origin,
+        chainId,
+        mode
+      });
+      assertResponse(res.type === WalletMessageType.ShieldConnectTabResponse);
+      return res.state;
+    },
+
+    shieldDisconnectTab: async origin => {
+      const res = await request({
+        type: WalletMessageType.ShieldDisconnectTabRequest,
+        origin
+      });
+      assertResponse(res.type === WalletMessageType.ShieldDisconnectTabResponse);
+      return res.state;
+    },
+
+    shieldSwitchChain: async (accountPublicKey, origin, chainId) => {
+      const res = await request({
+        type: WalletMessageType.ShieldSwitchChainRequest,
+        accountPublicKey,
+        origin,
+        chainId
+      });
+      assertResponse(res.type === WalletMessageType.ShieldSwitchChainResponse);
+      return res.state;
+    },
+
+    shieldSetMode: async (accountPublicKey, origin, mode) => {
+      const res = await request({
+        type: WalletMessageType.ShieldSetModeRequest,
+        accountPublicKey,
+        origin,
+        mode
+      });
+      assertResponse(res.type === WalletMessageType.ShieldSetModeResponse);
+      return res.state;
+    },
+
+    shieldSubmitInternalBatch: async (accountPublicKey, origin, chainId, calls, target) => {
+      const res = await request({
+        type: WalletMessageType.ShieldSubmitInternalBatchRequest,
+        accountPublicKey,
+        origin,
+        chainId,
+        calls,
+        ...(target ? { target } : {})
+      });
+      assertResponse(res.type === WalletMessageType.ShieldSubmitInternalBatchResponse);
+      return { jobId: res.jobId, txHash: res.txHash };
     },
 
     persistNewHotKey: async (newHotPubKey, newHotCiphertext) => {
@@ -1240,8 +1480,11 @@ export const useWalletStore = create<WalletStore>()(
       // The one implementation of a balance read: the Ready-time read and the useAllBalances poll
       // both come through here. The in-flight guard, not `balancesLoading`: Home shows its skeleton
       // while loading, so a refresh that set it would swap the figures on screen for it (#1123).
+      if (get().storageUnavailable) return;
       if (fetchingAddresses.has(accountAddress)) return;
       fetchingAddresses.add(accountAddress);
+      const startStorageEpoch = storageHealthEpoch;
+      const isStorageEpochCurrent = () => !get().storageUnavailable && storageHealthEpoch === startStorageEpoch;
 
       try {
         // Before the first await, so a caller that already found this address in flight still sees it.
@@ -1282,18 +1525,46 @@ export const useWalletStore = create<WalletStore>()(
             snapshot = value;
           },
           tokenPrices: get().tokenPrices,
-          waitForLock: get().balances[accountAddress] === undefined
+          waitForLock: get().balances[accountAddress] === undefined,
+          isCurrent: isStorageEpochCurrent
         });
         // `null` = a refresh found the lock busy or the balance probe is fused; keep any
         // prior balances. Only a landed read ends loading.
         if (balances === null) {
-          recordUnlandedRead(isSyncFused('balances'));
+          if (isStorageEpochCurrent()) recordUnlandedRead(isSyncFused('balances'));
           return;
         }
         // A Developer Settings save repointed this realm while the read was out: these are the old
         // node's balances. The metadata it wrote stays, each faucet's own record on any network.
-        if (effectiveNetwork() !== network) {
-          recordUnlandedRead(false);
+        if (effectiveNetwork() !== network || snapshot?.network === 'changed') {
+          if (isStorageEpochCurrent()) recordUnlandedRead(false);
+          return;
+        }
+        if (!isStorageEpochCurrent()) {
+          return;
+        }
+        if (snapshot && snapshot.accountNonce === undefined) {
+          if (get().status === WalletStatus.Ready) {
+            const [{ markWalletStorageUnavailableIfUnset }, { sameWalletAccountId }] = await Promise.all([
+              import('lib/miden/storage-health'),
+              import('lib/miden/sdk/helpers')
+            ]);
+            const isEligibleMissingNonce = () =>
+              isStorageEpochCurrent() &&
+              effectiveNetwork() === network &&
+              get().status === WalletStatus.Ready &&
+              get().accounts.some(account => sameWalletAccountId(account.publicKey, accountAddress));
+            if (isEligibleMissingNonce()) {
+              const outcome = await markWalletStorageUnavailableIfUnset(
+                'balance_snapshot_missing_nonce',
+                isEligibleMissingNonce
+              );
+              if (outcome === 'unreadable' && isStorageEpochCurrent()) {
+                set({ storageUnavailable: true });
+              }
+            }
+          }
+          if (isStorageEpochCurrent()) recordUnlandedRead(false);
           return;
         }
         set(state => ({
@@ -1301,6 +1572,7 @@ export const useWalletStore = create<WalletStore>()(
           balanceReadFailed: { ...state.balanceReadFailed, [accountAddress]: false }
         }));
       } catch (error) {
+        if (!isStorageEpochCurrent()) return;
         if (get().balances[accountAddress] === undefined) {
           set(state => ({
             balanceReadFailed: { ...state.balanceReadFailed, [accountAddress]: true }
@@ -1527,6 +1799,17 @@ export const useWalletStore = create<WalletStore>()(
       set({ extensionClaimableNotes: notes });
     }
   }))
+);
+
+// Invalidate in-flight balance reads permanently once storage turns unavailable or changes failure id.
+useWalletStore.subscribe(
+  state => [Boolean(state.storageUnavailable), state.storageFailure] as const,
+  ([unavailable, failure], [prevUnavailable, prevFailure]) => {
+    if ((unavailable && !prevUnavailable) || failure !== prevFailure) {
+      storageHealthEpoch += 1;
+    }
+  },
+  { equalityFn: (a, b) => a[0] === b[0] && a[1] === b[1] }
 );
 
 // The switch changes what the price helpers return for the same tokenPrices, so a memo or selector

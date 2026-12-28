@@ -41,6 +41,7 @@ import { MORPH_TIMING, springs } from 'lib/animation';
 import { type DappSession, getDappDisplayName, getFallbackColor, getFallbackLetter } from 'lib/dapp-browser';
 import { prepareMorph } from 'lib/dapp-browser/morph-boost';
 import { hapticLight, hapticMedium } from 'lib/mobile/haptics';
+import { useBurnerShieldEnabled } from 'lib/remote-config/use-feature-availability';
 
 export const CARD_WIDTH = 104;
 export const CARD_HEIGHT = 132;
@@ -88,6 +89,8 @@ interface DappPeekCardProps {
    * and can't reliably hit their own drag handler.
    */
   onNavigate?: (direction: 'left' | 'right') => void;
+  /** Shows a Public Burner Zone badge on parked cards running on an EVM burner. */
+  isPublicZone?: boolean;
 }
 
 export const DappPeekCard: FC<DappPeekCardProps> = ({
@@ -101,9 +104,11 @@ export const DappPeekCard: FC<DappPeekCardProps> = ({
   onCommitRestore,
   onClose,
   onShowAll,
-  onNavigate
+  onNavigate,
+  isPublicZone = false
 }) => {
   const { t } = useTranslation();
+  const burnerShieldEnabled = useBurnerShieldEnabled();
   const reduceMotion = useReducedMotion() === true;
   const [faviconBroken, setFaviconBroken] = useState(false);
   // `exitMode` drives which exit animation AnimatePresence plays when
@@ -415,6 +420,18 @@ export const DappPeekCard: FC<DappPeekCardProps> = ({
         >
           <Icon name={IconName.Close} size="xs" className="text-pure-white" fill="currentColor" />
         </button>
+      )}
+
+      {/* Public Zone badge: top-left when not covered by "+N" overflow pill. */}
+      {burnerShieldEnabled && isFront && isPublicZone && overflowCount === 0 && (
+        <span
+          data-testid="dapp-peek-public-badge"
+          data-peek-chrome=""
+          style={chromeStyle}
+          className="pointer-events-none absolute left-1.5 top-1.5 inline-flex items-center rounded-full bg-[#4F46E5]/90 px-2 py-0.5 text-[10px] font-semibold text-pure-white shadow-xs"
+        >
+          {t('shieldExploreZonePublic')}
+        </span>
       )}
 
       {/* Overflow "+N" — front card only, top-left. Tapping opens the

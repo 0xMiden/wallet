@@ -31,8 +31,13 @@ jest.unmock('lib/i18n/numbers');
 jest.unmock('app/hooks/useNativeFeeFaucetId');
 jest.unmock('app/hooks/useVerificationBaseFee');
 
-jest.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
-jest.mock('lib/platform', () => ({ isExtension: () => false, isMobile: () => false }));
+jest.mock('react-i18next', () => ({
+  useTranslation: () => ({
+    t: (key: string, params?: Record<string, string>) =>
+      key === 'sendAmountAvailable' ? `available ${params?.amount}` : key
+  })
+}));
+jest.mock('lib/platform', () => ({ isExtension: () => false, isMobile: () => false, isIOS: () => false }));
 jest.mock('lib/mobile/haptics', () => ({ hapticLight: jest.fn() }));
 jest.mock('lib/mobile/useHideNavbarWhileOpen', () => ({ useHideNavbarWhileOpen: jest.fn() }));
 jest.mock('lib/mobile/useMobileBackHandler', () => ({ useMobileBackHandler: jest.fn() }));
@@ -41,7 +46,10 @@ jest.mock('lib/qr', () => ({ isScanAvailable: () => false }));
 jest.mock('lib/woozie', () => ({ useLocation: () => ({ pathname: '/send' }), navigate: jest.fn() }));
 jest.mock('lib/miden/assets', () => ({ getFaucetIdSetting: () => Promise.resolve('legacy-display-override') }));
 jest.mock('lib/miden/front/use-filtered-contacts.hook', () => ({ useFilteredContacts: () => ({ contacts: [] }) }));
-jest.mock('lib/miden/sdk/helpers', () => ({ sameWalletAccountId: (a: string, b: string) => a === b }));
+jest.mock('lib/miden/sdk/helpers', () => ({
+  ...jest.requireActual('lib/miden/sdk/helpers'),
+  sameWalletAccountId: (a: string, b: string) => a === b
+}));
 jest.mock('utils/miden', () => ({
   isValidMidenAddress: () => true,
   isValidRecipientAddress: () => true,

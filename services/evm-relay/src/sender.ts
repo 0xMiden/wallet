@@ -152,7 +152,7 @@ export interface RelayCharge {
   quotedGas: string;
   /** The gas units that the relay route estimated for the batch before the submit. */
   estimatedGas: string;
-  /** The expected cost at the submit, in wei: `estimatedGas × (base fee + priority fee)`. */
+  /** The expected cost at the submit, in wei: `estimatedGas × (base fee + priority fee)`, plus the OP Stack L1 fee. */
   estimatedCostWei: string;
 }
 
@@ -310,6 +310,7 @@ export class ChainPausedError extends Error {
 /** The relay access of a route. One client per chain. */
 export interface SenderClient {
   get(id: Hex): Promise<RelayJob | null>;
+  refresh?(id: Hex): Promise<RelayJob | null>;
   /** Throws ChainPausedError for a new relay (a job with no `note`) while the chain is paused. */
   submit(job: SubmitJob): Promise<SubmitOutcome>;
   /** One page of the transaction history of the chain, for the dashboard. */
@@ -842,9 +843,37 @@ interface Stored {
   raw: Hex | null;
 }
 
+/**
+ * Insert `key -> value` into a Map capped at `max` entries, moving updated keys to the tail,
+ * pruning expired entries first, and evicting the oldest entry if the map is still full.
+ */
+export function setBounded<K, V>(
+  map: Map<K, V>,
+  key: K,
+  value: V,
+  max: number,
+  isExpired: (value: V) => boolean
+): void {
+  map.delete(key);
+  if (map.size >= max) {
+    for (const [k, v] of map) {
+      if (isExpired(v)) map.delete(k);
+    }
+  }
+  while (map.size >= max) {
+    const oldest = map.keys().next();
+    if (oldest.done) break;
+    map.delete(oldest.value);
+  }
+  map.set(key, value);
+}
+
 export class RelaySender {
   /** The tail of the exclusive queue. Each task runs after the one before it settles. */
   private queue: Promise<unknown> = Promise.resolve();
+  static readonly REFRESH_THROTTLE_MS = 1_500;
+  private static readonly REFRESH_MAP_MAX = 256;
+  private readonly lastRefreshAt = new Map<string, number>();
 
   constructor(private readonly deps: SenderDeps) {
     for (const statement of SCHEMA) deps.sql.run(statement);
@@ -969,6 +998,49 @@ export class RelaySender {
       const before = this.control();
       write();
       return { before, after: this.control() };
+    });
+  }
+
+  /**
+   * Poll receipts on-demand for a single pending relay, throttled per job. A receipt finishes the row as a tick does,
+   * with its history row and its cost. Never re-broadcasts and never resets the 30s alarm.
+   */
+  async refresh(id: Hex): Promise<RelayJob | null> {
+    const stored = this.get(id);
+    if (stored === null) return null;
+    const row = this.pendingRow(id);
+    if (row === null) {
+      this.lastRefreshAt.delete(id);
+      return stored;
+    }
+    const chainId = this.boundChain();
+    if (chainId === null) return stored;
+
+    const now = this.deps.now();
+    const last = this.lastRefreshAt.get(id);
+    if (last !== undefined && now - last < RelaySender.REFRESH_THROTTLE_MS) return stored;
+    setBounded(
+      this.lastRefreshAt,
+      id,
+      now,
+      RelaySender.REFRESH_MAP_MAX,
+      ts => now - ts >= RelaySender.REFRESH_THROTTLE_MS
+    );
+
+    let mined: Map<Hex, MinedReceipt>;
+    try {
+      mined = await this.minedReceipts(chainId, row.hashes);
+    } catch {
+      return stored;
+    }
+    if (mined.size === 0) return stored;
+
+    return this.exclusive(async () => {
+      // Read the row again: a tick can have finished it since the receipt read.
+      const current = this.pendingRow(id);
+      if (current !== null) this.settle(current, mined);
+      this.lastRefreshAt.delete(id);
+      return this.get(id);
     });
   }
 
@@ -1122,7 +1194,19 @@ export class RelaySender {
     this.cleanup();
     const rows = this.pendingRows();
     if (rows.length === 0) return;
-    const hashes = rows.flatMap(row => row.hashes);
+    const mined = await this.minedReceipts(
+      chainId,
+      rows.flatMap(row => row.hashes)
+    );
+    const relayer = this.currentRelayer();
+    const due = rows.some(row => minedOf(row, mined) === null && this.actionOf(row, relayer) !== 'resend');
+    const quote = due ? await this.quote(chainId) : null;
+    const outgoing = await this.exclusive(() => this.apply(chainId, mined, quote, relayer));
+    for (const { id, raw } of outgoing) await this.send(chainId, id, raw);
+  }
+
+  /** The receipts of the mined hashes, from one batch. A hash with no receipt has no entry. */
+  private async minedReceipts(chainId: number, hashes: readonly Hex[]): Promise<Map<Hex, MinedReceipt>> {
     const receipts = await this.deps.receipts(chainId, hashes);
     if (receipts.length !== hashes.length) throw new Error('The receipt read has the wrong length.');
     const mined = new Map<Hex, MinedReceipt>();
@@ -1130,11 +1214,7 @@ export class RelaySender {
       const receipt = receipts[index];
       if (receipt !== null && receipt !== undefined) mined.set(hash, receipt);
     });
-    const relayer = this.currentRelayer();
-    const due = rows.some(row => minedOf(row, mined) === null && this.actionOf(row, relayer) !== 'resend');
-    const quote = due ? await this.quote(chainId) : null;
-    const outgoing = await this.exclusive(() => this.apply(chainId, mined, quote, relayer));
-    for (const { id, raw } of outgoing) await this.send(chainId, id, raw);
+    return mined;
   }
 
   /** The node's fees, or null when the read fails: the rows are then sent again with their old fees. */
@@ -1159,16 +1239,20 @@ export class RelaySender {
     const outgoing: Outgoing[] = [];
     // Read the rows again: a submit can have stored one since the receipt read. It has no receipt in `mined`.
     for (const row of this.pendingRows()) {
-      const found = minedOf(row, mined);
-      if (found !== null) {
-        // A mined cancel took the nonce: the batch was not executed. Its status does not matter.
-        const state = row.cancelHashes.includes(found.hash) ? 'expired' : finalStateOf(found.receipt.status);
-        this.finish(row, found.hash, found.receipt, state);
-        continue;
-      }
+      if (this.settle(row, mined)) continue;
       outgoing.push({ id: row.id, raw: await this.nextBytes(chainId, row, quote, relayer) });
     }
     return outgoing;
+  }
+
+  /** Finish the row when one of its hashes has a receipt. Return false when none has. Runs inside `exclusive`. */
+  private settle(row: PendingRow, mined: ReadonlyMap<Hex, MinedReceipt>): boolean {
+    const found = minedOf(row, mined);
+    if (found === null) return false;
+    // A mined cancel took the nonce: the batch was not executed. Its status does not matter.
+    const state = row.cancelHashes.includes(found.hash) ? 'expired' : finalStateOf(found.receipt.status);
+    this.finish(row, found.hash, found.receipt, state);
+    return true;
   }
 
   /** The bytes to send for a row without a receipt: a new signature when one is due and the fees are known. */
@@ -1380,6 +1464,11 @@ export class RelaySender {
     }
   }
 
+  /** The pending row of the id, or null when it is final or unknown. */
+  private pendingRow(id: Hex): PendingRow | null {
+    return this.pendingRows().find(row => row.id === id) ?? null;
+  }
+
   /** Every pending row, lowest nonce first, with the detail of its note (null for a relay). */
   private pendingRows(): PendingRow[] {
     return this.deps.sql
@@ -1524,6 +1613,7 @@ export function durableSenders(env: Env): SenderDirectory {
     const stub = namespace.get(namespace.idFromName(String(chainId)));
     return {
       get: id => stub.get(id),
+      refresh: id => stub.refresh(id),
       submit: async job => {
         const reply = await stub.submit(job);
         if (reply.status === 'paused') throw new ChainPausedError();

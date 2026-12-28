@@ -1,16 +1,13 @@
-import { hkdf } from '@noble/hashes/hkdf';
-import { sha256 } from '@noble/hashes/sha2';
-import { bytesToHex, hexToBytes, utf8ToBytes } from '@noble/hashes/utils';
+import { utf8ToBytes } from '@noble/hashes/utils';
 import type { Address, Hex } from 'viem';
-import { privateKeyToAccount } from 'viem/accounts';
+
+import { deriveHkdfSecp256k1Key } from 'lib/miden/hkdf-secp256k1';
 
 // Frozen once shipped: changing salt or info shifts every derived Perps trading address on wallet recovery.
 export const PERPS_BURNER_HKDF_SALT = 'Bread perps burner v1';
 export const PERPS_BURNER_GAP_LIMIT = 5;
 export const MAX_PERPS_BURNER_INDEX = 999;
 
-const ROOT_KEY_HEX = /^0x[0-9a-fA-F]{64}$/;
-const SECP256K1_ORDER = 0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141n;
 const MAX_PERPS_RETRY_ATTEMPTS = 255;
 
 export interface DerivedHyperCoreBurnerKey {
@@ -45,12 +42,6 @@ const PERPS_BURNER_DERIVE_SPEC: HyperCoreBurnerDeriveSpec = {
   maxRetryAttempts: MAX_PERPS_RETRY_ATTEMPTS
 };
 
-function isValidSecp256k1Scalar(bytes: Uint8Array): boolean {
-  if (bytes.length !== 32) return false;
-  const k = BigInt(`0x${bytesToHex(bytes)}`);
-  return k > 0n && k < SECP256K1_ORDER;
-}
-
 /**
  * Derives a deterministic secp256k1 HyperCore burner key for `index` from a 32-byte `rootEvmPrivateKey`
  * via RFC 5869 HKDF-SHA256 using `spec`, zeroing decoded root and candidate key material in `finally`.
@@ -65,30 +56,17 @@ export function deriveHyperCoreBurnerKey(
   if (!Number.isSafeInteger(index) || index < 0 || index > spec.maxIndex) {
     throw new RangeError(`${spec.domainLabel} burner index out of bounds: ${String(index)}`);
   }
-  if (!ROOT_KEY_HEX.test(rootEvmPrivateKey)) {
-    throw new Error(`Invalid ${spec.domainLabel} root EVM private key`);
-  }
 
-  const rootBytes = hexToBytes(rootEvmPrivateKey.slice(2));
-  const expandFn = expandOverride ?? ((info: Uint8Array) => hkdf(sha256, rootBytes, spec.saltBytes, info, 32));
-
-  try {
-    for (let retry = 0; retry <= spec.maxRetryAttempts; retry += 1) {
-      const label = retry === 0 ? `burner:${index}` : `burner:${index}:retry:${retry}`;
-      const okm = expandFn(utf8ToBytes(label));
-      try {
-        if (!isValidSecp256k1Scalar(okm)) continue;
-        const privateKey: Hex = `0x${bytesToHex(okm)}`;
-        const account = privateKeyToAccount(privateKey);
-        return { index, privateKey, address: account.address };
-      } finally {
-        okm.fill(0);
-      }
-    }
-    throw new Error(`Unable to derive a valid secp256k1 ${spec.domainLabel} burner key`);
-  } finally {
-    rootBytes.fill(0);
-  }
+  const { privateKey, address } = deriveHkdfSecp256k1Key({
+    rootEvmPrivateKey,
+    saltBytes: spec.saltBytes,
+    formatInfo: retry => (retry === 0 ? `burner:${index}` : `burner:${index}:retry:${retry}`),
+    maxRetryAttempts: spec.maxRetryAttempts,
+    invalidRootMessage: `Invalid ${spec.domainLabel} root EVM private key`,
+    retryExhaustedMessage: `Unable to derive a valid secp256k1 ${spec.domainLabel} burner key`,
+    expandOverride
+  });
+  return { index, privateKey, address };
 }
 
 /**

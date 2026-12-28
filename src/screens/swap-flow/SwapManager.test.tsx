@@ -242,6 +242,7 @@ jest.mock('./ReviewSwap', () => ({
         <span data-testid="rs-slippage">{String(props.slippageBps)}</span>
         <span data-testid="rs-request-edited">{String(props.requestEdited)}</span>
         <button data-testid="rs-back" onClick={props.onGoBack} />
+        <button data-testid="rs-close" onClick={props.onClose} />
         <button data-testid="rs-set-slippage" onClick={() => props.onSlippageBpsChange(50)} />
         <input
           data-testid="rs-expiry"
@@ -1477,6 +1478,16 @@ describe('SwapFlow / SwapManager', () => {
       expect(screen.getByTestId('sa-request-amount')).toHaveTextContent('9');
       // Receive is now the fixed side; the matched quote supplies pay.
       expect(screen.getByTestId('sa-can-proceed')).toHaveTextContent('true');
+    });
+
+    it('goes home on closing the review and leaves the form empty for the next visit', () => {
+      renderFlow();
+      setOffer('10');
+      fireEvent.click(screen.getByTestId('rs-close'));
+
+      expect(mockNavigate).toHaveBeenCalledWith('/');
+      expect(mockNav.goBack).toHaveBeenCalledTimes(1);
+      expect(screen.getByTestId('rs-offer-amount')).toBeEmptyDOMElement();
     });
 
     it('disables the CTA when the pay amount exceeds the balance', () => {

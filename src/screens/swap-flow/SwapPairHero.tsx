@@ -188,6 +188,12 @@ export function useSwapSides(transaction: ITransaction | undefined) {
     offeredText,
     offeredReturnText,
     requestedFaucetId,
-    requestedText
+    requestedText,
+    // The requested total alone and its symbol, for the receipt's fill bar ("0 of 0.04 ETH filled").
+    requestedTotalText:
+      requestedAmount !== undefined && requested.decimals !== undefined
+        ? formatAmountDisplay(requestedAmount, { decimals: requested.decimals, rounding: 'down' })
+        : undefined,
+    requestedLabel
   };
 }

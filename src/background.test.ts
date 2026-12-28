@@ -78,6 +78,12 @@ jest.mock('lib/update/chrome', () => ({
   registerChromeUpdateListener: (...args: unknown[]) => mockRegisterChromeUpdateListener(...args)
 }));
 
+let mockRewardsUiEnabled = false;
+jest.mock('lib/feature-flags', () => ({
+  ...jest.requireActual<typeof import('lib/feature-flags')>('lib/feature-flags'),
+  isRewardsUiEnabled: () => mockRewardsUiEnabled
+}));
+
 // ── Listener-capturing `webextension-polyfill` stub ─────────────────────────
 
 interface CapturedEvent {
@@ -146,8 +152,9 @@ const ORIGINAL_CHROME = (globalThis as any).chrome;
  * globals, (re)require `background.ts` so its top-level code runs afresh, and
  * return the shared polyfill stub instance the module wired its listeners onto.
  */
-const loadBackground = (opts: { target?: string; chrome?: any } = {}): Polyfill => {
+const loadBackground = (opts: { target?: string; chrome?: any; rewardsUiEnabled?: boolean } = {}): Polyfill => {
   jest.resetModules();
+  mockRewardsUiEnabled = opts.rewardsUiEnabled ?? false;
 
   mockStart.mockClear();
   mockDoSync.mockClear();
@@ -423,8 +430,19 @@ describe('background.ts — core service-worker listeners', () => {
     });
   });
 
-  it('opens Rewards when a seasonal notification is clicked', () => {
+  it('routes seasonal notifications to /me while Rewards UI is disabled', () => {
     const wep = loadBackground({ target: 'firefox' });
+    const notificationId = 'rewards-tier-up-4001';
+
+    fire(wep.notifications.onClicked, notificationId);
+
+    expect(wep.notifications.clear).toHaveBeenCalledWith(notificationId);
+    expect(wep.runtime.getURL).toHaveBeenCalledWith('fullpage.html#/me');
+    expect(wep.tabs.create).toHaveBeenCalledWith({ url: 'chrome-extension://test-id/fullpage.html#/me' });
+  });
+
+  it('opens Rewards when a seasonal notification is clicked while Rewards UI is enabled', () => {
+    const wep = loadBackground({ target: 'firefox', rewardsUiEnabled: true });
     const notificationId = 'rewards-tier-up-4001';
 
     fire(wep.notifications.onClicked, notificationId);

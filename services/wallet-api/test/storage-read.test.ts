@@ -359,15 +359,19 @@ describe('storage summary read', () => {
     await putEntry(harness, session, 'accounts', hashedKey(2));
     await putEntry(harness, session, 'accounts', hashedKey(2));
     await putEntry(harness, session, 'history', hashedKey(1));
+    await putEntry(harness, session, 'badges', hashedKey(3));
     const response = await send(harness, '/v1/storage', { token: session.token });
     expect(response.status).toBe(200);
-    const profile = await sha256HexOf(`${SALT_HEX}\naccounts:${hashedKey(2)}:2\nhistory:${hashedKey(1)}:1`);
+    const profile = await sha256HexOf(
+      `${SALT_HEX}\naccounts:${hashedKey(2)}:2\nbadges:${hashedKey(3)}:1\nhistory:${hashedKey(1)}:1`
+    );
     await expect(bodyOf(response)).resolves.toEqual({
       etag: profile,
       features: {
         accounts: { etag: await expectedFeatureEtag(SALT_HEX, [{ key: hashedKey(2), revision: 2 }]) },
         contacts: { etag: await sha256HexOf(`${SALT_HEX}\n`) },
-        history: { etag: await expectedFeatureEtag(SALT_HEX, [{ key: hashedKey(1), revision: 1 }]) }
+        history: { etag: await expectedFeatureEtag(SALT_HEX, [{ key: hashedKey(1), revision: 1 }]) },
+        badges: { etag: await expectedFeatureEtag(SALT_HEX, [{ key: hashedKey(3), revision: 1 }]) }
       }
     });
     expect(response.headers.get('ETag')).toBe(`"${profile}"`);

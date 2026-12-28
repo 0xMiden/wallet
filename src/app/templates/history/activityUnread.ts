@@ -32,7 +32,9 @@ export function isActivityGroupUnread(state: ActivityReadState, group: ActivityG
   return (
     group.entries.some(entry => isHistoryEntryUnread(state, entry)) ||
     group.claims.some(
-      ({ note }) => !isActivityRead(state, pendingNoteUnreadKey(note.id), note.receivedAt ?? Number.NaN)
+      ({ note, peerPaybackHoldUntil }) =>
+        peerPaybackHoldUntil === undefined &&
+        !isActivityRead(state, pendingNoteUnreadKey(note.id), note.receivedAt ?? Number.NaN)
     )
   );
 }

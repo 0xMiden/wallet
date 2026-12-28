@@ -30,3 +30,13 @@ export function isPredictionsEnabled(): boolean {
   const { config } = getBridgeConfigSnapshot();
   return Boolean(config?.features.predictions && config?.predictions);
 }
+
+/**
+ * Seasonal Rewards visual surfaces and user-facing notifications.
+ *
+ * Temporarily disabled visually across Bread while keeping Badges and
+ * background tracking/storage intact.
+ */
+export function isRewardsUiEnabled(): boolean {
+  return false;
+}

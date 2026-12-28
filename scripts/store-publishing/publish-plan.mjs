@@ -36,7 +36,9 @@ export function validatePublishRequest(input) {
     throw new Error('An exact source SHA is required');
   if (
     !['chrome', 'ios', 'android'].includes(platform) ||
-    !['status', 'prepare', 'begin-edit', 'upload', 'submit', 'release', 'sync-screenshots'].includes(action)
+    !['status', 'prepare', 'cancel-review', 'begin-edit', 'upload', 'submit', 'release', 'sync-screenshots'].includes(
+      action
+    )
   )
     throw new Error('Unsupported platform or action');
   if (
@@ -45,7 +47,10 @@ export function validatePublishRequest(input) {
     (platform === 'chrome' && network === 'mainnet')
   )
     throw new Error('Unsupported store network');
-  if ((action === 'prepare' && platform !== 'ios') || (action === 'begin-edit' && platform !== 'android'))
+  if (
+    (['prepare', 'cancel-review'].includes(action) && platform !== 'ios') ||
+    (action === 'begin-edit' && platform !== 'android')
+  )
     throw new Error('Action does not match platform');
   const inspectEdit = platform === 'android' && action === 'status' && Boolean(input.editId);
   const needsProducer = ['upload', 'submit', 'release'].includes(action) || inspectEdit;
@@ -70,11 +75,13 @@ export function validatePublishRequest(input) {
   )
     throw new Error('Explicit evidence run IDs do not match the action');
   const buildNumber = input.buildNumber || undefined;
+  if (action === 'cancel-review' && buildNumber !== undefined)
+    throw new Error('iOS cancel-review does not accept a build number');
   if (buildNumber !== undefined && !/^[1-9][0-9]{0,2}$/.test(buildNumber))
     throw new Error('Mobile build number must be 1 through 999');
   if (
     platform !== 'chrome' &&
-    (!['status', 'prepare', 'sync-screenshots'].includes(action) || inspectEdit) &&
+    (!['status', 'prepare', 'cancel-review', 'sync-screenshots'].includes(action) || inspectEdit) &&
     !buildNumber
   )
     throw new Error('An explicit mobile build number is required');
@@ -480,8 +487,19 @@ function safeResult(result) {
     'publication',
     'releaseRequested',
     'submissionRequested',
+    'submissionReconciled',
+    'cancelRequested',
+    'cancelReconciled',
+    'reused',
+    'renamed',
+    'metadataPreserved',
+    'metadataRequiresVerification',
     'releaseRequestId',
     'reviewSubmissionId',
+    'submittedDate',
+    'appStoreVersionId',
+    'versionId',
+    'previousVersion',
     'fullRolloutVerified',
     'includesPendingConsoleChanges',
     'id',
@@ -514,6 +532,8 @@ function safeResult(result) {
     'app',
     'versions',
     'builds',
+    'reviewSubmissions',
+    'items',
     'publishedItemRevisionStatus',
     'submittedItemRevisionStatus',
     'distributionChannels',
@@ -663,8 +683,11 @@ export async function main(command, env = process.env, dependencies = {}) {
       plan.sourceSha
     ];
     if (plan.action !== 'status') {
-      args.push('--confirm', plan.version, '--screenshots-root', resolve(env.SOURCE_DIR));
-      if (plan.version === '1.17.7' && plan.action !== 'sync-screenshots') args.push('--preserve-legacy-screenshots');
+      args.push('--confirm', plan.version);
+      if (plan.action !== 'cancel-review') {
+        args.push('--screenshots-root', resolve(env.SOURCE_DIR));
+        if (plan.version === '1.17.7' && plan.action !== 'sync-screenshots') args.push('--preserve-legacy-screenshots');
+      }
     }
     if (
       plan.platform === 'ios' &&
