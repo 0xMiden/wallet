@@ -23,6 +23,7 @@
 import {
   encodeArg,
   OFFSCREEN_OP_STARTED,
+  OFFSCREEN_RELOAD_ENDPOINTS,
   OFFSCREEN_SIGN_REQUEST,
   OFFSCREEN_SUBMIT_GATE
 } from 'lib/miden/back/offscreen-codec';
@@ -8122,6 +8123,103 @@ describe('offscreen/main — WASM lock recovery hook', () => {
     expect(r2.mock.calls[0][0].ok).toBe(true);
   });
 
+  it('does not let a late sign reply from an evicted op clobber a successor guardianPipeline signReason', async () => {
+    await loadModule();
+    const listener = capturedListener!;
+    for (const lateReply of [
+      { ok: false, reason: 'internal', error: 'late evicted fault' },
+      { ok: true, signatureB64: Buffer.from([9]).toString('base64') }
+    ]) {
+      let resolveLateSign!: (resp: unknown) => void;
+      let signCalls = 0;
+      const previousExecute = G.__off.guardianExecuteRequest;
+      const previousSendMessage = G.chrome.runtime.sendMessage;
+      try {
+        G.chrome.runtime.sendMessage = jest.fn(async (msg: { type?: string; sign_id?: string }) => {
+          if (msg?.type === OFFSCREEN_SIGN_REQUEST) {
+            signCalls += 1;
+            if (signCalls === 1) {
+              return new Promise(resolve => {
+                resolveLateSign = resolve;
+              });
+            }
+            return { ok: false, sign_id: msg.sign_id, error: 'vault locked', reason: 'locked' };
+          }
+          return msg?.type === OFFSCREEN_SUBMIT_GATE ? { ok: true } : undefined;
+        });
+
+        let releaseOpB!: () => void;
+        const opBWait = new Promise<void>(resolve => {
+          releaseOpB = resolve;
+        });
+        let execCalls = 0;
+        G.__off.guardianExecuteRequest = jest.fn(async () => {
+          execCalls += 1;
+          if (execCalls === 1) {
+            const signCb = G.__off.createOptions.at(-1).signCallback as (
+              pk: Uint8Array,
+              inp: Uint8Array
+            ) => Promise<Uint8Array>;
+            await signCb(new Uint8Array([1]), new Uint8Array([2])).catch(() => {});
+            return {
+              result: { serialize: () => new Uint8Array([1]) },
+              id: { toHex: () => 'h' },
+              prove: async () => ({ submit: async () => ({ apply: async () => {} }) })
+            };
+          }
+          const liveSign = G.__off.createOptions.at(-1).signCallback as (
+            pk: Uint8Array,
+            inp: Uint8Array
+          ) => Promise<Uint8Array>;
+          try {
+            await liveSign(new Uint8Array([1]), new Uint8Array([2]));
+          } catch {
+            await opBWait;
+            throw new Error('sdk wrapped locked error');
+          }
+          throw new Error('expected sign rejection');
+        });
+
+        const { __evictHolder } = jest.requireMock('lib/miden/sdk/miden-client') as { __evictHolder: () => void };
+        const req = callReq({
+          op_id: 'op-shared-id',
+          method: 'guardianPipeline',
+          argsB64: [encodeArg('acct-1'), encodeArg(new Uint8Array([1, 2, 3])), encodeArg(true), encodeArg(null)]
+        });
+        const replyA = new Promise<Record<string, unknown>>(resolve => {
+          listener(req, {}, resp => resolve(resp as Record<string, unknown>));
+        });
+        await flush();
+        __evictHolder();
+        firePoisoned();
+        await flush();
+        const opAResult = await replyA;
+        expect(opAResult.ok).toBe(false);
+
+        const replyB = new Promise<Record<string, unknown>>(resolve => {
+          listener(req, {}, resp => resolve(resp as Record<string, unknown>));
+        });
+        await flush();
+        resolveLateSign({ ...lateReply, sign_id: 's1' });
+        await flush();
+        releaseOpB();
+        const opBResult = await replyB;
+        expect(opBResult).toMatchObject({
+          ok: false,
+          errorOffscreenGuardian: {
+            offscreenGuardianSubstep: 'execute_request',
+            offscreenGuardianPass: 'initial',
+            offscreenGuardianErrorClass: 'error',
+            offscreenGuardianSignReason: 'locked'
+          }
+        });
+      } finally {
+        G.__off.guardianExecuteRequest = previousExecute;
+        G.chrome.runtime.sendMessage = previousSendMessage;
+      }
+    }
+  });
+
   it('still answers the SW when the thrown value has a throwing `reason` accessor', async () => {
     // The failure reply is built from a value of unknown provenance. Reading
     // `.reason` (or `.name`) unguarded lets a foreign accessor throw out of the
@@ -9109,6 +9207,61 @@ describe('actual execution producer through offscreen encoder, proxy, cancellati
       });
       const poisonReply = await dispatchAndAwait('op-guardian-poison');
       expect(poisonReply.errorOffscreenGuardian).toBeUndefined();
+
+      for (const [label, thrown, expectedClass] of [
+        ['string', 'mtst1qsecret 0xdeadbeef 42000', 'string'],
+        ['number', 42, 'non_error'],
+        ['undefined', undefined, 'unavailable'],
+        ['null', null, 'unavailable']
+      ] as const) {
+        G.__off.guardianExecuteRequest = jest.fn(async () => {
+          throw thrown;
+        });
+        const primitiveReply = await dispatchAndAwait(`op-guardian-primitive-${label}`);
+        expect(primitiveReply).toMatchObject({
+          ok: false,
+          errorBeforeSubmit: true,
+          errorOffscreenGuardian: {
+            offscreenGuardianSubstep: 'execute_request',
+            offscreenGuardianPass: 'initial',
+            offscreenGuardianErrorClass: expectedClass,
+            offscreenGuardianSignReason: 'none'
+          }
+        });
+        expect(JSON.stringify(primitiveReply.errorOffscreenGuardian)).not.toContain('mtst1qsecret');
+      }
+
+      G.__off.guardianExecuteRequest = jest.fn(async () => {
+        throw new Error('should not execute');
+      });
+      const prevGetClient = G.__off.getMidenClient;
+      G.__off.getMidenClient = jest.fn(async () => {
+        // eslint-disable-next-line no-throw-literal
+        throw 'mtst1qsecret-init';
+      });
+      // Reset cached client by simulating endpoint reload before stepBeforeSubmit runs.
+      await new Promise<void>(resolve => {
+        capturedListener!({ target: 'offscreen', type: OFFSCREEN_RELOAD_ENDPOINTS, endpoints: SW_ENDPOINTS }, {}, () =>
+          resolve()
+        );
+      });
+      const preDispatchReply = await dispatchAndAwait('op-guardian-pre-dispatch-string');
+      G.__off.getMidenClient = prevGetClient;
+      await new Promise<void>(resolve => {
+        capturedListener!({ target: 'offscreen', type: OFFSCREEN_RELOAD_ENDPOINTS, endpoints: SW_ENDPOINTS }, {}, () =>
+          resolve()
+        );
+      });
+      expect(preDispatchReply).toMatchObject({
+        ok: false,
+        errorBeforeSubmit: true,
+        errorOffscreenGuardian: {
+          offscreenGuardianSubstep: 'unobserved',
+          offscreenGuardianPass: 'unavailable',
+          offscreenGuardianErrorClass: 'string',
+          offscreenGuardianSignReason: 'none'
+        }
+      });
     } finally {
       G.__off.guardianExecuteRequest = previousExecute;
       G.chrome.runtime.sendMessage = previousSendMessage;

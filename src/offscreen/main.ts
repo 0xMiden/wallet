@@ -441,7 +441,7 @@ ensureInit()
 // in-doc prove-yield): each dispatch that yields captures `reassertCurrentOpId`
 // LOCALLY (below) before its first yield and re-asserts after each one.
 let currentOpId: string | null = null;
-let lastSignFailure: { op_id: string; reason: OffscreenGuardianSignFailureReason } | undefined;
+let currentDispatchContext: DispatchContext | null = null;
 
 // Re-asserts `currentOpId` to the op that is currently executing. `handleCall` sets
 // this to a fresh closure BOUND to the op's id (alongside `currentOpId`), and a
@@ -493,10 +493,14 @@ const makeOffscreenSignViaSW =
       // letting this failure land in the successor's `locked` slot.
       throw new Error('offscreen sign: this client was poisoned by WASM lock recovery');
     }
-    return offscreenSignViaSW(publicKey, signingInputs);
+    return offscreenSignViaSW(publicKey, signingInputs, liveness);
   };
 
-async function offscreenSignViaSW(publicKey: Uint8Array, signingInputs: Uint8Array): Promise<Uint8Array> {
+async function offscreenSignViaSW(
+  publicKey: Uint8Array,
+  signingInputs: Uint8Array,
+  liveness: SignLiveness
+): Promise<Uint8Array> {
   const op_id = currentOpId;
   if (!op_id) {
     // A sign fired outside an OFFSCREEN_CALL — should be impossible (signing only
@@ -505,6 +509,7 @@ async function offscreenSignViaSW(publicKey: Uint8Array, signingInputs: Uint8Arr
     markOffscreenSignFailure(err, 'no_ambient_op');
     throw err;
   }
+  const signContext = currentDispatchContext?.op_id === op_id ? currentDispatchContext : null;
   const sign_id = newSignId();
   // A sign that never answers stalls the execute step with the WASM mutex held, and
   // is invisible from the SW side because the op's deadline is PAUSED for the whole
@@ -519,6 +524,12 @@ async function offscreenSignViaSW(publicKey: Uint8Array, signingInputs: Uint8Arr
     signingInputsB64: bytesToB64(signingInputs)
   })) as OffscreenSignResponse | undefined;
   recordProveTiming(`sign answered op=${op_id} sign=${sign_id} ok=${resp?.ok === true}`);
+  const canUpdateSignContext =
+    signContext !== null &&
+    !liveness.poisoned &&
+    !signContext.settled &&
+    !signContext.gateClosed &&
+    currentDispatchContext === signContext;
   if (!resp || !resp.ok) {
     // Throw so the SDK's WebKeyStore captures it (offscreen `lastAuthError`) and
     // the execute fails; the SW-side handler already recorded the classified
@@ -526,12 +537,12 @@ async function offscreenSignViaSW(publicKey: Uint8Array, signingInputs: Uint8Arr
     const reason: OffscreenGuardianSignFailureReason = !resp
       ? 'no_response'
       : toOffscreenSignFailureReason(resp.reason);
-    lastSignFailure = { op_id, reason };
+    if (canUpdateSignContext) signContext.lastSignFailure = reason;
     const err = new Error(`offscreen sign failed: ${resp && !resp.ok ? resp.error : 'no response from SW'}`);
     markOffscreenSignFailure(err, reason);
     throw err;
   }
-  if (lastSignFailure?.op_id === op_id) lastSignFailure = undefined;
+  if (canUpdateSignContext) signContext.lastSignFailure = undefined;
   return b64ToBytes(resp.signatureB64);
 }
 
@@ -723,6 +734,8 @@ type DispatchContext = {
   retractPreSubmitGate?: () => Promise<void>;
   /** Shared raw `retractSubmitGate` promise so `handleCall` eviction cleanup awaits an in-flight retract without duplicating IPC. */
   activeRetract?: Promise<void>;
+  /** Last reverse-IPC sign rejection reason captured during this dispatch's active `executeRequest`. */
+  lastSignFailure?: OffscreenGuardianSignFailureReason;
 };
 
 /** One execute and prove of a guardian leaf, ready for its submit. */
@@ -739,7 +752,12 @@ const wrappedPreSubmitPrimitives = new WeakMap<object, unknown>();
 
 function tagBeforeSubmit(error: unknown): unknown {
   const tagged = markErrorBeforeSubmit(error);
-  if ((typeof error !== 'object' || error === null) && tagged !== error && typeof tagged === 'object' && tagged !== null) {
+  if (
+    (typeof error !== 'object' || error === null) &&
+    tagged !== error &&
+    typeof tagged === 'object' &&
+    tagged !== null
+  ) {
     wrappedPreSubmitPrimitives.set(tagged, error);
   }
   return tagged;
@@ -1519,17 +1537,16 @@ const DISPATCH: Record<string, DispatchFn> = {
           execution = runSync('request_observation', pass, () =>
             observeTransactionExecutionRequest(tr, 'guardian_signed_request')
           );
-          if (context.op_id && lastSignFailure?.op_id === context.op_id) lastSignFailure = undefined;
+          context.lastSignFailure = undefined;
           let executedTx;
           try {
             executedTx = await client.client.transactions.executeRequest(accountId, tr);
           } catch (error) {
-            const signReason =
-              context.op_id && lastSignFailure?.op_id === context.op_id ? lastSignFailure.reason : undefined;
+            const signReason = context.lastSignFailure;
             escaped = { error, substep: 'execute_request', pass, ...(signReason ? { signReason } : {}) };
             throw error;
           } finally {
-            if (context.op_id && lastSignFailure?.op_id === context.op_id) lastSignFailure = undefined;
+            context.lastSignFailure = undefined;
           }
           recordProveTiming('guardianPipeline executeRequest returned; proving');
           // `executeRequest` is a network round trip on the NORMAL ceiling (the pause
@@ -2258,6 +2275,7 @@ async function handleCall(msg: OffscreenCallRequest, sendResponse: (r?: unknown)
       // per-op closure below (follow-up #2). No `await` separates these two
       // assignments, so the closure is always bound to the same op as `currentOpId`.
       currentOpId = msg.op_id;
+      currentDispatchContext = null;
       reassertCurrentOpId = () => {
         currentOpId = msg.op_id;
       };
@@ -2316,6 +2334,11 @@ async function handleCall(msg: OffscreenCallRequest, sendResponse: (r?: unknown)
         settled: false
       };
       activeContext = context;
+      currentDispatchContext = context;
+      reassertCurrentOpId = () => {
+        currentOpId = msg.op_id;
+        currentDispatchContext = context;
+      };
       try {
         const dispatchArgs = executionFeeContext ? [...args, executionFeeContext] : args;
         return await dispatch(context, client, ...dispatchArgs);
@@ -2324,11 +2347,13 @@ async function handleCall(msg: OffscreenCallRequest, sendResponse: (r?: unknown)
         // after this point, its stamps are about a step the SW has already been
         // told the outcome of (see `postStageEvent`).
         context.settled = true;
+        context.lastSignFailure = undefined;
         // Only if it is still OURS. An evicted dispatch keeps running and can
         // settle long after a successor installed its own id; clearing blindly
         // would leave the healthy successor with no ambient id, so its
         // mid-execute sign would fail on the no-ambient-id guard (issue #775).
         if (currentOpId === msg.op_id) currentOpId = null;
+        if (currentDispatchContext === context) currentDispatchContext = null;
         recordProveTiming(`call '${msg.method}' dispatch settled; releasing WASM mutex`);
       }
     };
@@ -2372,6 +2397,8 @@ async function handleCall(msg: OffscreenCallRequest, sendResponse: (r?: unknown)
     // failure write a `locked` reason into the successor's slot, which the SW
     // re-tags onto the successor's own error. Clear it while it is still
     // provably ours; a corpse sign then fails loudly on the no-ambient-id guard.
+    if (activeContext) activeContext.lastSignFailure = undefined;
+    if (currentDispatchContext === activeContext) currentDispatchContext = null;
     if (currentOpId === msg?.op_id) {
       currentOpId = null;
       reassertCurrentOpId = () => {};
