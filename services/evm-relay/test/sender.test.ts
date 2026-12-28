@@ -61,7 +61,7 @@ function quietDeps(db: MemoryDatabase): SenderDeps {
     broadcast: async () => 'accepted',
     receipts: async (_chainId, hashes) => hashes.map(() => null),
     fees: async () => ({ baseFee: 1n, priorityFee: 1n }),
-    simulate: async () => 'succeeds',
+    simulate: async (_chainId, calls) => calls.map(() => 'succeeds'),
     alarmAt: async () => null,
     schedule: async () => undefined,
     now: () => NOW

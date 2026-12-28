@@ -379,7 +379,7 @@ The alarm runs one tick. A tick does this:
 
 1. Delete the final rows whose `updated_at` is more than 24 hours ago. A pending row stays whatever its age.
 2. Read every pending row, lowest nonce first, and read the receipt of every hash in `sent_hashes` of every row with `eth_getTransactionReceipt`, in one JSON-RPC batch.
-3. When a retry or a cancel is due for a row without a receipt (below), read the fees once: `eth_feeHistory` and `eth_maxPriorityFeePerGas` in one batch. A failed fee read only stops the replacements and the cancels of this tick. At the same time, simulate the batch of each row that is due for a retry, with one request per row. These reads run before the exclusive section, so a slow RPC does not hold a submit.
+3. When a retry or a cancel is due for a row without a receipt (below), read the fees once: `eth_feeHistory` and `eth_maxPriorityFeePerGas` in one batch. A failed fee read stops the replacements, simulations and cancels of this tick. When the fees are known, simulate the batch of each row that is due for a retry in sequential JSON-RPC batches of at most 10 calls. These reads run before the exclusive section, so a slow RPC does not hold a submit.
 4. In the exclusive section, read the pending rows again (a submit can have stored one since step 2) and, for each row:
    - A receipt for a hash in `cancel_hashes`: state `expired`, whatever the status of the receipt. A receipt for another hash (a signature of the user's batch) with status 1: state `succeeded` (the receipt status is the only input; it does not prove that Calibur ran the batch). Status 0: state `reverted`. `tx_hash` becomes the mined hash; `raw_tx` becomes null; `updated_at` is now. One `UPDATE` statement.
    - No receipt and a cancel is due: sign a cancel transaction at the same nonce with new fees, and store the new hash, bytes and fees, the hash in `sent_hashes` and in `cancel_hashes`, `attempts + 1` and `signed_at` in one `UPDATE` statement. Write one log line. A failed signature keeps the old bytes.
@@ -390,7 +390,7 @@ The alarm runs one tick. A tick does this:
 
 A tick never changes `next_nonce`. A failure of the receipt read changes no row: the tick writes `evm-relay: a Sender tick failed on chain <chainId>.` and still arms the next alarm.
 
-One tick makes one HTTP request for the receipts, one more for the fees when a retry or a cancel is due, one `eth_estimateGas` request per row that is due for a retry, and one `eth_sendRawTransaction` request per pending row without a receipt.
+One tick makes one HTTP request for the receipts, one more for the fees when a retry or a cancel is due, one `eth_estimateGas` batch request per 10 rows due for a retry (only when the fee read succeeded), and one `eth_sendRawTransaction` request per pending row without a receipt.
 
 **Fee bump.** A fee replacement and a cancel use the same fees. The new `maxPriorityFeePerGas` is the larger of the priority fee now (see Gas price) and the old value plus 15 % (rounded up). The new `maxFeePerGas` is the larger of `maxFeeOf` in `src/chain.ts` (the rule of the relay route) and the old value plus 15 %. "The old value" is the value of the last signature of the row. Each bumped value is also at least the old value plus 1, so a fee of 0 goes up too. Nodes take a transaction at a used nonce only when both fees are higher than the old fees by at least about 10 to 12.5 %, and 15 % rounded up meets that.
 

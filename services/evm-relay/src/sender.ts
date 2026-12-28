@@ -61,8 +61,8 @@ export interface SenderDeps {
   receipts(chainId: number, hashes: readonly Hex[]): Promise<(ReceiptStatus | null)[]>;
   /** The fees that the node suggests now. */
   fees(chainId: number): Promise<FeeQuote>;
-  /** Simulate the transaction of a late row on the latest state of the chain. */
-  simulate(chainId: number, call: RetryCall): Promise<RetrySimulation>;
+  /** Simulate the transactions of late rows on the latest state of the chain, in call order. */
+  simulate(chainId: number, calls: readonly RetryCall[]): Promise<RetrySimulation[]>;
   /** The time of the armed alarm, or null when none is armed. */
   alarmAt(): Promise<number | null>;
   /** Arm the alarm at this time, in place of an armed one. */
@@ -579,10 +579,8 @@ export class RelaySender {
     });
     const relayer = this.currentRelayer();
     const due = rows.filter(row => minedOf(row, mined) === null && this.actionOf(row, relayer) !== 'resend');
-    const [quote, simulations] = await Promise.all([
-      due.length > 0 ? this.quote(chainId) : null,
-      this.simulateRetries(chainId, due, relayer)
-    ]);
+    const quote = due.length > 0 ? await this.quote(chainId) : null;
+    const simulations = quote === null ? new Map<Hex, RetrySimulation>() : await this.simulateRetries(chainId, due, relayer);
     const outgoing = await this.exclusive(() => this.apply(chainId, mined, quote, simulations, relayer));
     for (const { id, raw } of outgoing) await this.send(chainId, id, raw);
   }
@@ -593,21 +591,27 @@ export class RelaySender {
     due: readonly PendingRow[],
     relayer: Hex | null
   ): Promise<ReadonlyMap<Hex, RetrySimulation>> {
-    const retries = due.filter(row => this.actionOf(row, relayer) === 'retry');
-    return new Map(
-      await Promise.all(
-        retries.map(async (row): Promise<[Hex, RetrySimulation]> => [row.id, await this.simulate(chainId, row)])
-      )
-    );
-  }
-
-  /** The simulation of the row's transaction. Bytes that do not decode and a failed read are `unknown`. */
-  private async simulate(chainId: number, row: PendingRow): Promise<RetrySimulation> {
-    try {
-      return await this.deps.simulate(chainId, { from: row.relayer, ...callOf(row) });
-    } catch {
-      return 'unknown';
+    const valid: { id: Hex; call: RetryCall }[] = [];
+    for (const row of due) {
+      if (this.actionOf(row, relayer) !== 'retry') continue;
+      try {
+        valid.push({ id: row.id, call: { from: row.relayer, ...callOf(row) } });
+      } catch {
+        // Unparseable stored bytes stay `unknown` without aborting the batch.
+      }
     }
+    if (valid.length === 0) return new Map();
+    let verdicts: RetrySimulation[];
+    try {
+      verdicts = await this.deps.simulate(
+        chainId,
+        valid.map(({ call }) => call)
+      );
+    } catch {
+      return new Map();
+    }
+    if (verdicts.length !== valid.length) return new Map();
+    return new Map(valid.map(({ id }, index) => [id, verdicts[index] ?? 'unknown']));
   }
 
   /** The node's fees, or null when the read fails: the rows are then sent again with their old fees. */

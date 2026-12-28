@@ -102,6 +102,9 @@ class World {
   signError: Error | null = null;
   scheduleError: Error | null = null;
   readonly simulated: { chainId: number; call: RetryCall }[] = [];
+  readonly simulateBatches: { chainId: number; calls: RetryCall[] }[] = [];
+  /** Optional override for the batched simulate call itself (for throw / length-mismatch tests). */
+  simulateBatchOverride: ((chainId: number, calls: readonly RetryCall[]) => Promise<RetrySimulation[]>) | null = null;
   /** The answer of the fake chain to a simulation. It can also change the world, as time does on a real chain. */
   simulate: (call: RetryCall) => RetrySimulation | Promise<RetrySimulation> = () => 'succeeds';
   /** The stored `raw_tx` of every row at the start of each broadcast. */
@@ -144,9 +147,15 @@ class World {
         if (this.feeError !== null) throw this.feeError;
         return this.quote;
       },
-      simulate: async (chainId, call) => {
-        this.simulated.push({ chainId, call });
-        return this.simulate(call);
+      simulate: async (chainId, calls) => {
+        this.simulateBatches.push({ chainId, calls: [...calls] });
+        if (this.simulateBatchOverride !== null) return this.simulateBatchOverride(chainId, calls);
+        const results: RetrySimulation[] = [];
+        for (const call of calls) {
+          this.simulated.push({ chainId, call });
+          results.push(await this.simulate(call));
+        }
+        return results;
       },
       alarmAt: async () => this.alarm,
       schedule: async atMs => {
@@ -728,6 +737,41 @@ describe('RelaySender retry simulation', () => {
       [idOf('01'), 5, 2],
       [idOf('02'), 6, 1]
     ]);
+  });
+
+  it('skips simulations when the fee read fails', async () => {
+    const world = new World();
+    await world.submit();
+    world.feeError = new Error('fees down');
+    world.now = START + T;
+    await world.fire();
+    expect(world.simulateBatches).toEqual([]);
+    expect(world.sent).toEqual([world.sentAt(0), world.sentAt(0)]);
+  });
+
+  it('batches all due retry rows into one simulate call and isolates decode errors', async () => {
+    const world = new World();
+    world.quote = SPIKE;
+    await world.submit();
+    await world.submit({ id: idOf('02'), evmAddress: ADDRESS_B });
+    await world.submit({ id: idOf('03'), evmAddress: ADDRESS_C });
+    world.db.run('UPDATE inflight SET raw_tx = ? WHERE id = ?', '0xdead', idOf('02'));
+    world.now = START + T;
+    await world.fire();
+    expect(world.simulateBatches).toHaveLength(1);
+    expect(world.simulateBatches[0]?.calls.map(call => call.to)).toEqual([ADDRESS_A, ADDRESS_C]);
+    expect(world.rows().map(row => row.attempts)).toEqual([2, 1, 2]);
+  });
+
+  it('falls back to unknown when simulate returns a mismatched length', async () => {
+    const world = new World();
+    world.quote = SPIKE;
+    await world.submit();
+    await world.submit({ id: idOf('02'), evmAddress: ADDRESS_B });
+    world.simulateBatchOverride = async () => ['reverts'];
+    world.now = START + T;
+    await world.fire();
+    expect(world.rows().map(row => row.attempts)).toEqual([1, 1]);
   });
 
   it('stops the escalation at the priority fee cap while the market is calm', async () => {
