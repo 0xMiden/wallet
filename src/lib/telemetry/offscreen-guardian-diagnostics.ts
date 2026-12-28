@@ -91,7 +91,7 @@ export function markOffscreenSignFailure(error: unknown, reason: OffscreenGuardi
   signFailureReasons.set(error, toOffscreenSignFailureReason(reason));
 }
 
-export function readOffscreenSignReason(error: unknown): OffscreenGuardianSignReason {
+function readOffscreenSignReason(error: unknown): OffscreenGuardianSignReason {
   if (typeof error !== 'object' || error === null) return 'none';
   return signFailureReasons.get(error) ?? 'none';
 }

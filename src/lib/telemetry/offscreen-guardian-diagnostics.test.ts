@@ -8,7 +8,6 @@ import {
   classifyOffscreenGuardianErrorClass,
   markOffscreenSignFailure,
   markSubmitGateRefusal,
-  readOffscreenSignReason,
   snapshotOffscreenGuardian,
   toOffscreenSignFailureReason,
   validateOffscreenGuardianDiagnostics
@@ -143,11 +142,15 @@ describe('offscreen guardian diagnostics', () => {
     expect(classifyOffscreenGuardianErrorClass(null)).toBe('unavailable');
 
     const signErr = new Error(poisonedText);
-    expect(readOffscreenSignReason(signErr)).toBe('none');
+    expect(buildOffscreenGuardianDiagnostics(new Error(poisonedText), 'execute_request', 'initial')).toEqual({
+      offscreenGuardianSubstep: 'execute_request',
+      offscreenGuardianPass: 'initial',
+      offscreenGuardianErrorClass: 'error',
+      offscreenGuardianSignReason: 'none'
+    });
     markOffscreenSignFailure(signErr, toOffscreenSignFailureReason('unknown_reason'));
-    expect(readOffscreenSignReason(signErr)).toBe('other');
     expect(classifyOffscreenGuardianErrorClass(signErr)).toBe('offscreen_sign_failed');
-    expect(buildOffscreenGuardianDiagnostics(signErr, 'execute_request', 'initial')).toEqual({
+    expect(buildOffscreenGuardianDiagnostics(signErr, 'execute_request', 'initial', 'rejected')).toEqual({
       offscreenGuardianSubstep: 'execute_request',
       offscreenGuardianPass: 'initial',
       offscreenGuardianErrorClass: 'offscreen_sign_failed',

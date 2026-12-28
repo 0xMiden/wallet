@@ -160,7 +160,6 @@ import {
   buildOffscreenGuardianDiagnostics,
   markOffscreenSignFailure,
   markSubmitGateRefusal,
-  readOffscreenSignReason,
   snapshotOffscreenGuardian,
   toOffscreenSignFailureReason,
   type OffscreenGuardianPass,
@@ -1519,13 +1518,8 @@ const DISPATCH: Record<string, DispatchFn> = {
           try {
             executedTx = await client.client.transactions.executeRequest(accountId, tr);
           } catch (error) {
-            const directSignReason = readOffscreenSignReason(error);
             const signReason =
-              directSignReason !== 'none'
-                ? directSignReason
-                : context.op_id && lastSignFailure?.op_id === context.op_id
-                  ? lastSignFailure.reason
-                  : undefined;
+              context.op_id && lastSignFailure?.op_id === context.op_id ? lastSignFailure.reason : undefined;
             escaped = { error, substep: 'execute_request', pass, ...(signReason ? { signReason } : {}) };
             throw error;
           } finally {
@@ -2446,8 +2440,7 @@ async function handleCall(msg: OffscreenCallRequest, sendResponse: (r?: unknown)
           : undefined,
       errorOffscreenGuardian:
         msg?.method === 'guardianPipeline' && (errorName === undefined || !OMIT_OFFSCREEN_GUARDIAN_NAMES.has(errorName))
-          ? (snapshotOffscreenGuardian(err) ??
-            buildOffscreenGuardianDiagnostics(err, 'unobserved', 'unavailable', readOffscreenSignReason(err)))
+          ? (snapshotOffscreenGuardian(err) ?? buildOffscreenGuardianDiagnostics(err, 'unobserved', 'unavailable'))
           : undefined,
       errorTransactionExecution: snapshotTransactionExecution(err),
       // The error CLASS, for the classifications that key off it rather than off
