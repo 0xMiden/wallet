@@ -1829,8 +1829,13 @@ export const updateBridgedReceivePhase = async (
     const sourceRoute =
       source?.sourceRoute ??
       (inputs?.provider === 'usdcx' ? readRecordedBridgeSourceRoute(inputs.usdcxSource?.route) : undefined);
-    const sourceNetwork =
-      source?.sourceNetwork ?? bridgeSourceNetworkOf(inputs?.usdcxSource?.chain?.id ?? inputs?.sourceChainId);
+    const storedChainId =
+      inputs?.provider === 'usdcx'
+        ? inputs.usdcxSource?.chain?.id
+        : inputs?.provider === 'agglayer'
+          ? inputs.agglayerRoute?.chainId
+          : undefined;
+    const sourceNetwork = source?.sourceNetwork ?? bridgeSourceNetworkOf(storedChainId ?? inputs?.sourceChainId);
     reportTransactionFailure({
       point: 'bridge_receive_settlement',
       type: failed.type,

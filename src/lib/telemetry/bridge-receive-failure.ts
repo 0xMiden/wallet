@@ -1,3 +1,4 @@
+import { evmChainSlug } from 'lib/remote-config/chains';
 import { readReownNativeFailure, type ReownNativeFailure } from 'lib/walletconnect/native-request-failure';
 
 import { rootDiagnosticStore, safeOwnDiagnosticData } from './closed-root-diagnostics';
@@ -207,8 +208,11 @@ export type BridgeReceiveFailureOrigin = (typeof BRIDGE_RECEIVE_FAILURE_ORIGINS)
 /** Configured EVM source network mapped from chain id; never a raw arbitrary number. */
 export const BRIDGE_SOURCE_NETWORKS = [
   'ethereum',
+  'optimism',
   'base',
   'arbitrum',
+  'polygon',
+  'robinhood',
   'arc',
   'sepolia',
   'base_sepolia',
@@ -219,22 +223,11 @@ export const BRIDGE_SOURCE_NETWORKS = [
 ] as const;
 export type BridgeSourceNetwork = (typeof BRIDGE_SOURCE_NETWORKS)[number];
 
-const BRIDGE_SOURCE_NETWORK_BY_CHAIN_ID = new Map<number, BridgeSourceNetwork>([
-  [1, 'ethereum'],
-  [8453, 'base'],
-  [42161, 'arbitrum'],
-  [5042, 'arc'],
-  [11155111, 'sepolia'],
-  [84532, 'base_sepolia'],
-  [421614, 'arbitrum_sepolia'],
-  [5042002, 'arc_testnet']
-]);
-
 /** Maps a stored chain id to its closed source network label; never forwards arbitrary numbers. */
 export function bridgeSourceNetworkOf(chainId: unknown): BridgeSourceNetwork {
   if (chainId === undefined || chainId === null) return 'unrecorded';
   if (typeof chainId !== 'number' || !Number.isInteger(chainId)) return 'other';
-  return BRIDGE_SOURCE_NETWORK_BY_CHAIN_ID.get(chainId) ?? 'other';
+  return pickClosed(evmChainSlug(chainId)?.replace(/-/g, '_'), BRIDGE_SOURCE_NETWORKS) ?? 'other';
 }
 
 /** Closed error class behind `evm error reverted` on relayed inbound bridge failures. */

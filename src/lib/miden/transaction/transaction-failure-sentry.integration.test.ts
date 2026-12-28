@@ -601,16 +601,34 @@ describe('committed terminal transaction failure reports', () => {
   });
 
   it.each([
-    ['maps usdcxSource.chain.id to base', { sourceChainId: 1, usdcxSource: { chain: { id: 8453 } } }, 'base'],
-    ['falls back to sourceChainId for ethereum', { sourceChainId: 1 }, 'ethereum'],
-    ['maps unknown chain ids to other', { sourceChainId: 999999 }, 'other'],
-    ['maps missing chain ids to unrecorded', {}, 'unrecorded']
-  ] as const)('%s on terminal bridge failure reports', async (_name, extra, expectedNetwork) => {
+    ['maps usdcxSource.chain.id to base', 'usdcx', { sourceChainId: 1, usdcxSource: { chain: { id: 8453 } } }, 'base'],
+    ['falls back to sourceChainId for ethereum', 'usdcx', { sourceChainId: 1 }, 'ethereum'],
+    [
+      'maps agglayerRoute.chainId to optimism when sourceChainId is absent',
+      'agglayer',
+      { agglayerRoute: { chainId: 10 } },
+      'optimism'
+    ],
+    [
+      'prefers agglayerRoute.chainId over sourceChainId on agglayer rows',
+      'agglayer',
+      { sourceChainId: 1, agglayerRoute: { chainId: 137 } },
+      'polygon'
+    ],
+    [
+      'ignores stray usdcxSource.chain.id on non-usdcx rows',
+      'epoch',
+      { sourceChainId: 1, usdcxSource: { chain: { id: 8453 } } },
+      'ethereum'
+    ],
+    ['maps unknown chain ids to other', 'usdcx', { sourceChainId: 999999 }, 'other'],
+    ['maps missing chain ids to unrecorded', 'usdcx', {}, 'unrecorded']
+  ] as const)('%s on terminal bridge failure reports', async (_name, provider, extra, expectedNetwork) => {
     await Repo.transactions.put({
       ...row({
         type: 'bridged-receive',
         status: ITransactionStatus.Completed,
-        extraInputs: { phase: 'submitting', provider: 'usdcx', ...extra }
+        extraInputs: { phase: 'submitting', provider, ...extra }
       })
     });
 

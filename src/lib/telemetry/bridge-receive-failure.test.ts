@@ -808,8 +808,11 @@ it('reports closed delivery timeout diagnostics and drops sensitive or unlisted 
 
 it('classifies bridge source networks, relay revert classes, and failure origins without leaking data', () => {
   expect(bridgeSourceNetworkOf(1)).toBe('ethereum');
+  expect(bridgeSourceNetworkOf(10)).toBe('optimism');
   expect(bridgeSourceNetworkOf(8453)).toBe('base');
   expect(bridgeSourceNetworkOf(42161)).toBe('arbitrum');
+  expect(bridgeSourceNetworkOf(137)).toBe('polygon');
+  expect(bridgeSourceNetworkOf(4663)).toBe('robinhood');
   expect(bridgeSourceNetworkOf(5042)).toBe('arc');
   expect(bridgeSourceNetworkOf(11155111)).toBe('sepolia');
   expect(bridgeSourceNetworkOf(84532)).toBe('base_sepolia');
