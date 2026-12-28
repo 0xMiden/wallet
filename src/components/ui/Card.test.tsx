@@ -279,4 +279,26 @@ describe('Card surfaces', () => {
       'disabled:active:bg-page'
     );
   });
+
+  it('stands a ledge button on its edge and moves it down when pressed, but never while disabled', () => {
+    render(
+      <CardButton surface="ledge" onClick={() => undefined}>
+        deposit
+      </CardButton>
+    );
+
+    const button = screen.getByRole('button');
+    expect(button).toHaveClass(
+      'bg-page',
+      'border-ledge-edge',
+      'shadow-ledge',
+      'active:translate-y-0.5',
+      'active:shadow-ledge-pressed',
+      'disabled:active:translate-y-0',
+      'disabled:active:shadow-ledge',
+      'transition-[translate,box-shadow]',
+      'disabled:hover:bg-page'
+    );
+    expect(button).not.toHaveClass('bg-fill', 'active:bg-fill-pressed', 'transition-colors');
+  });
 });

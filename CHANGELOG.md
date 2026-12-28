@@ -7,7 +7,7 @@
 - [FEAT][all] Smooth out Activity: rows fade as a filter changes, an empty filter or search says what it looked for, the search button opens into the field (on Explore and Markets too), and on mobile a transaction opens out of its row and closes with a swipe down.
 - [FEAT][mobile] Swipe any page down to close it: the page follows your finger as a card, with the page you return to already in place behind it.
 - [FIX][all] Show the empty state for an Activity filter or search with no results, instead of a spinner that never ends.
-- [CHANGE][all] Flatten the Deposit, Withdraw and Red Packets tiles on Home.
+- [CHANGE][all] Stand Deposit and Withdraw on Home, Share and Deposit on Receive, and the balance card on a thin solid edge, and flatten the Red Packets tile.
 - [CHANGE][all] Give the bottom navigation's selected tab and the plus button a soft, rounded finish.
 - [CHANGE][mobile] Show new Bread artwork on the load screen.
 

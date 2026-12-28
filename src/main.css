@@ -970,7 +970,10 @@ body[data-page-card][data-page-card-home]::before {
       rgba(255, 255, 255, 0) 45%,
       rgba(0, 0, 0, 0.18) 100%
     );
-    --ds-shadow-balance: inset 0 1px 0 rgba(255, 255, 255, 0.2), 0 12px 26px rgba(63, 63, 63, 0.2);
+    --ds-shadow-balance: 0 12px 26px rgba(63, 63, 63, 0.2);
+    /* The balance card's outline and the ledge it stands on, the Unlock button's shape. Black over the card, so both
+     * are a darker shade of whichever colour is picked. */
+    --ds-shadow-balance-ledge: inset 0 -3.5px 0 rgba(0, 0, 0, 0.28), inset 0 0 0 1.5px rgba(0, 0, 0, 0.12);
     /* The balance card's etched finish: hairline diagonals 3px apart, faded out from the upper right,
      * and one soft band of light across them, like an etched metal card. Same on both themes. */
     --surface-balance-etch: repeating-linear-gradient(
@@ -1058,7 +1061,12 @@ body[data-page-card][data-page-card-home]::before {
       0 1px 2px rgba(63, 63, 63, 0.07), 2px 8px 12px rgba(63, 63, 63, 0.11);
     --ds-shadow-soft-pressed:
       inset 0 0 3px rgba(63, 63, 63, 0.18), inset 0 2px 5px rgba(63, 63, 63, 0.12), 0 1px 1px rgba(63, 63, 63, 0.08);
-    /* A glossy key (Home's Deposit and Withdraw): a bright top lip, a grey ring for its outline and a
+    /* A white key on a ledge (Home's Deposit and Withdraw, Receive's actions): the Unlock button's shape in greys, an outline, the 2px
+     * ledge it stands on and a drop. Pressed, it moves down onto the ledge. */
+    --ds-ledge-edge: #e2e2e2;
+    --ds-shadow-ledge: 0 2px 0 #cbcbcb, 0 8px 14px rgba(63, 63, 63, 0.13);
+    --ds-shadow-ledge-pressed: 0 0 0 #cbcbcb, 0 3px 6px rgba(63, 63, 63, 0.1);
+    /* A glossy key (the Arcade): a bright top lip, a grey ring for its outline and a
      * soft drop. Pressed, the drop tightens as the key shrinks a little. */
     --ds-shadow-chunky:
       inset 0 1.5px 0 #ffffff, inset 0 -2px 4px rgba(63, 63, 63, 0.04), 0 0 0 1.5px #dcd7d0,
@@ -1235,7 +1243,9 @@ body[data-page-card][data-page-card-home]::before {
       rgba(0, 0, 0, 0.18) 100%
     );
     /* No drop on the dark page: only the top highlight carries the light. */
-    --ds-shadow-balance: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+    --ds-shadow-balance: 0 8px 14px rgba(0, 0, 0, 0.35);
+    /* Lit instead of shaded, like the ledge under Deposit and Withdraw. */
+    --ds-shadow-balance-ledge: inset 0 -3.5px 0 rgba(255, 255, 255, 0.16), inset 0 0 0 1.5px rgba(255, 255, 255, 0.1);
     --surface-balance-positive: #4ade80;
     --surface-balance-handle: #b2b2b2;
 
@@ -1268,6 +1278,10 @@ body[data-page-card][data-page-card-home]::before {
       inset 0 1px 1px rgba(255, 255, 255, 0.12), inset 0 -4px 7px -2px rgba(0, 0, 0, 0.35),
       0 0 0 1px rgba(255, 255, 255, 0.05), 2px 8px 12px rgba(0, 0, 0, 0.4);
     --ds-shadow-soft-pressed: inset 0 2px 5px rgba(0, 0, 0, 0.4), 0 0 0 1px rgba(255, 255, 255, 0.05);
+    /* A darker ledge would vanish into the dark page, so here it is the lightest part of the key. */
+    --ds-ledge-edge: #3b3835;
+    --ds-shadow-ledge: 0 2px 0 #4a4642, 0 8px 14px rgba(0, 0, 0, 0.4);
+    --ds-shadow-ledge-pressed: 0 0 0 #4a4642, 0 3px 6px rgba(0, 0, 0, 0.3);
     /* Dark keeps the chunky key's shape: a faint ring and a near-black edge under it. */
     --ds-shadow-chunky: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 0 0 1.5px rgba(255, 255, 255, 0.1);
     --ds-shadow-chunky-pressed: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 0 0 1.5px rgba(255, 255, 255, 0.1);

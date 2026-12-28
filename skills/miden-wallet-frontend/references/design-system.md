@@ -64,8 +64,12 @@ edge on the page.
 | Surface | Shape | Where | Replaces |
 | --- | --- | --- | --- |
 | `plain` | No surface. Rows sit on the page's own 16px margin, hairlines run the full width, each group introduced by a `SectionHeader size="lg"` with the group's glyph. | A page whose body IS the list: Settings root and every settings sub-page (General, Language, Networks, Keys, Advanced, Developer, Authorized DApps), the Address Book, Explore's app lists. | full-page lists drawn as one `fill` or `outline` card |
-| `fill` (default) | 16px radius on `fill`, hairlines inset past the leading visual. | A group embedded in a page or a sheet that has to read as one block: the Receive actions, detail and review cards, a sheet's choices, the add-contact sheet, a small group beside other content. | ad-hoc `rounded-2xl bg-fill` stacks |
+| `fill` (default) | 16px radius on `fill`, hairlines inset past the leading visual. | A group embedded in a page or a sheet that has to read as one block: detail and review cards, a sheet's choices, the add-contact sheet, a small group beside other content. | ad-hoc `rounded-2xl bg-fill` stacks |
 | `outline` | 16px radius, `bg-page` with a `hairline` border. | A card that has to separate itself where it sits: Activity's rows, pending transfers, Earn's cards, the home prompt card. | the same cards drawn as lone `fill` blocks on `page` |
+
+A fourth, `ledge`, is for buttons only: 16px radius on `page`, a 1.5px `ledge-edge` outline and a 2px ledge it moves
+down onto when pressed. It marks the few tiles that start a move of money: Home's Deposit and Withdraw, and Receive's
+actions. It is not a way to separate a card, so lists and Home's other tiles stay `outline`.
 
 A `plain` group has no surface to anchor it, so its `SectionHeader` is load-bearing: the label is
 what says where the group starts. The one exception is a page whose whole body is a single list
@@ -284,9 +288,12 @@ segmented control's thumb and a raised bubble.
 | `shadow-raised-pressed` | ring + 0 1 1 / 5% | ring + a dimmer top edge | The same bubble while pressed (with the press scale): it sinks. |
 | `shadow-soft` over `--ds-soft-face` | `raised` with rounded sides and no outline: the rim greys as it curves away, over a 2 8 12 / 11% drop | lit top edge, shaded bottom one, a black drop | Only what floats over the page: the bottom nav's highlight (`softBubbleClassName`) and the plus button beside it (`softFaceClassName`). |
 | `shadow-soft-pressed` | the light turned over, no drop | the same | The same two while pressed. |
+| `shadow-ledge` + `ledge-edge` | a solid 2px `#cbcbcb` ledge under a `#e2e2e2` outline, 0 8 14 / 13% drop | the same shape in greys lighter than the page; the face stays `page`, as in light | `CardButton surface="ledge"`. |
+| `shadow-ledge-pressed` | no ledge, 0 3 6 / 10% drop | the same | The same button pressed, 2px lower. |
+| `shadow-balance-ledge` | an inset 3.5px ledge and a 1.5px outline, black over the card's colour | the same in white | The balance card, drawn last so the footer does not cover it. |
 
-Raised is only for interactive toggles and bubbles, and soft only for the bottom bar's two. Cards, tiles, list groups and
-detail cards stay flat.
+Raised is only for interactive toggles and bubbles, and soft only for the bottom bar's two. The ledge is only for the
+buttons named under Surfaces and the balance card. Other cards, tiles, list groups and detail cards stay flat.
 
 ### Charts
 

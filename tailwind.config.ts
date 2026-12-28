@@ -240,6 +240,8 @@ export default {
         // The figures' boxes on a token's page, quieter than `fill`.
         metric: 'var(--ds-metric)',
         hairline: 'var(--ds-hairline)',
+        // The outline of a key that stands on a ledge.
+        'ledge-edge': 'var(--ds-ledge-edge)',
         raised: 'var(--ds-raised)',
         well: 'var(--ds-well)',
         'lens-raised': 'var(--ds-lens-raised)',
@@ -328,13 +330,17 @@ export default {
         // A soft white button with rounded sides, for what floats over the page, and its pressed state.
         soft: 'var(--ds-shadow-soft)',
         'soft-pressed': 'var(--ds-shadow-soft-pressed)',
+        // A white key on a 2px ledge, and the same key pressed down onto it.
+        ledge: 'var(--ds-shadow-ledge)',
+        'ledge-pressed': 'var(--ds-shadow-ledge-pressed)',
         // A chunky key that stands on a solid edge and sinks onto it when pressed.
         chunky: 'var(--ds-shadow-chunky)',
         'chunky-pressed': 'var(--ds-shadow-chunky-pressed)',
         'chunky-accent': 'var(--ds-shadow-chunky-accent)',
         'chunky-accent-pressed': 'var(--ds-shadow-chunky-accent-pressed)',
-        // The balance card: lit from the top edge and lifted off the page.
+        // The balance card: lifted off the page, and the outline and ledge drawn over its colour.
         balance: 'var(--ds-shadow-balance)',
+        'balance-ledge': 'var(--ds-shadow-balance-ledge)',
         well: 'var(--ds-shadow-well)',
         lens: 'var(--ds-shadow-lens)',
         'lens-pressed': 'var(--ds-shadow-lens-pressed)',

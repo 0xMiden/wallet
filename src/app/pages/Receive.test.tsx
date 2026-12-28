@@ -599,11 +599,11 @@ describe('Receive - Address', () => {
     }
   });
 
-  it('renders Share and Cross-chain as two chunky tiles side by side, with one haptic per tap', async () => {
+  it('renders Share and Cross-chain as two tiles on a ledge side by side, with one haptic per tap', async () => {
     const container = await renderReceive();
 
     const actions = container.querySelector('[data-testid="receive-actions"]')!;
-    // Two equal choices in a row, each its own chunky tile, with room under them for the edge.
+    // Two equal choices in a row, each its own tile, with room under them for the ledge.
     expect(actions).toHaveClass('flex', 'gap-3', 'pb-1.5');
     const share = actions.querySelector('[data-testid="receive-share"]')!;
     const crossChain = actions.querySelector('[data-testid="receive-cross-chain"]')!;
@@ -615,7 +615,8 @@ describe('Receive - Address', () => {
         'flex-col',
         'items-center',
         'text-center',
-        'shadow-chunky',
+        'shadow-ledge',
+        'border-ledge-edge',
         'focus-visible:ring-2',
         'disabled:hover:bg-page'
       );

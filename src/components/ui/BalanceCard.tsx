@@ -350,6 +350,8 @@ export const BalanceCard: FC<BalanceCardProps> = ({
           />
         </span>
       </div>
+      {/* Over the footer, which would cover an inset shadow of the card itself. */}
+      <div aria-hidden="true" className={classNames(LAYER, 'rounded-[inherit] shadow-balance-ledge')} />
     </motion.div>
   );
 };

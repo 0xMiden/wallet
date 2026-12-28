@@ -65,7 +65,7 @@ export const RedPacketsHomeStrip: FC<RedPacketsHomeStripProps> = ({ reveal }) =>
         padding="row"
         data-testid="red-packets-home-strip"
         onClick={() => navigate('/red-packets')}
-        className="flex w-full items-center justify-between gap-3"
+        className="relative flex w-full items-center justify-between gap-3"
       >
         <div className="flex min-w-0 items-center gap-3">
           <IconCircle size="lg" className="bg-accent-packet text-accent-packet-on">
