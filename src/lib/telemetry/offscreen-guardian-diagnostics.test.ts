@@ -6,7 +6,6 @@ import {
   annotateOffscreenGuardian,
   buildOffscreenGuardianDiagnostics,
   classifyOffscreenGuardianErrorClass,
-  isSubmitGateRefusal,
   markOffscreenSignFailure,
   markSubmitGateRefusal,
   readOffscreenSignReason,
@@ -170,9 +169,8 @@ describe('offscreen guardian diagnostics', () => {
     });
 
     const gateErr = new Error(poisonedText);
-    expect(isSubmitGateRefusal(gateErr)).toBe(false);
+    expect(classifyOffscreenGuardianErrorClass(gateErr)).toBe('error');
     markSubmitGateRefusal(gateErr);
-    expect(isSubmitGateRefusal(gateErr)).toBe(true);
     expect(classifyOffscreenGuardianErrorClass(gateErr)).toBe('submit_gate_refused');
   });
 });

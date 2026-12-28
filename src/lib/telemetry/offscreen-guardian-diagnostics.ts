@@ -101,11 +101,6 @@ export function markSubmitGateRefusal(error: unknown): void {
   submitGateRefusals.add(error);
 }
 
-export function isSubmitGateRefusal(error: unknown): boolean {
-  if (typeof error !== 'object' || error === null) return false;
-  return submitGateRefusals.has(error);
-}
-
 export function classifyOffscreenGuardianErrorClass(error: unknown): OffscreenGuardianErrorClass {
   if (error === null || error === undefined) return 'unavailable';
   if (typeof error === 'string') return 'string';
