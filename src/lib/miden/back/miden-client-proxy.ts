@@ -723,8 +723,9 @@ function finishOp(op_id: string, resp: OffscreenCallResponse | undefined): void 
     // not off a code. Arriving as a bare `Error` it read as an ordinary failure,
     // which for a send lets Retry mint a second payment while the abandoned
     // offscreen op is still able to submit. Same argument as `finishOpError`'s.
-    if (isOffscreenReconstructedErrorName(resp.errorName)) {
-      const reconstructed = RECONSTRUCTED_OFFSCREEN_ERRORS[resp.errorName](resp, op_id);
+    const errorName = safeOwnDiagnosticData(resp, 'errorName');
+    if (isOffscreenReconstructedErrorName(errorName)) {
+      const reconstructed = RECONSTRUCTED_OFFSCREEN_ERRORS[errorName](resp, op_id);
       if (reconstructed !== undefined) {
         reject(reconstructed);
         return;

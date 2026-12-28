@@ -8237,6 +8237,35 @@ describe('MidenClientProxy - a deadline re-armed or blocked while its close wait
     const recallErr = await recallP;
     expect(recallErr).toBeInstanceOf(CalendarRecallReviewRequiredError);
     expect(snapshotOffscreenGuardian(recallErr)).toBeUndefined();
+
+    // A mutating or getter errorName must be ignored without throwing after takeInFlight.
+    let errorNameGetterCalls = 0;
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string }) => {
+      const response = { ok: false, op_id: env.op_id, error: 'mutating errorName' };
+      Object.defineProperty(response, 'errorName', {
+        enumerable: true,
+        get: () => {
+          errorNameGetterCalls += 1;
+          return errorNameGetterCalls === 1 ? 'StaleProofError' : 'other';
+        }
+      });
+      return response;
+    });
+    let hangTimer: ReturnType<typeof setTimeout> | undefined;
+    const errorNameGetterP = Promise.race([
+      midenClientProxy.call('guardianPipeline', [], { deadlineMs: 1000 }).catch((e: unknown) => e),
+      new Promise(resolve => {
+        hangTimer = setTimeout(() => resolve('HUNG'), 250);
+      })
+    ]).finally(() => {
+      if (hangTimer !== undefined) clearTimeout(hangTimer);
+    });
+    await flush();
+    fireReady();
+    const errorNameGetterResult = await errorNameGetterP;
+    expect(errorNameGetterResult).toBeInstanceOf(Error);
+    expect(errorNameGetterResult).toMatchObject({ message: expect.stringContaining('mutating errorName') });
+    expect(errorNameGetterCalls).toBe(0);
   });
 
   it('routes storage-recovery note paging, public account import, and verified store restore over offscreen IPC', async () => {
