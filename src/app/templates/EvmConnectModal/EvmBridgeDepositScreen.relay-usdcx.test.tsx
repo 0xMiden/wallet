@@ -950,6 +950,27 @@ describe('EvmBridgeDepositScreen from a relay source: Circle executor route', ()
         expect(screen.getByTestId('deposit-review-high-fee')).toHaveTextContent('{"percent":"27"}');
       });
 
+      it.each<[string, bigint]>([
+        ['equals the limit', LIMIT],
+        ['exceeds the limit', 600_000n]
+      ])('hides the estimate row and keeps the reserve amount when the estimate %s', async (_case, estimate) => {
+        mockCircleEstimate = estimate;
+        await renderRelay();
+        await typeAmount('2');
+
+        expect(screen.queryByTestId('deposit-receipt-relay-fee-estimate')).not.toBeInTheDocument();
+        expect(screen.getByTestId('deposit-receipt-total-amount')).toHaveTextContent('1.47 USDCx');
+        expect(screen.getByTestId('deposit-receipt-total-amount')).not.toHaveTextContent('≈');
+        expect(screen.queryByTestId('deposit-receipt-received-minimum')).not.toBeInTheDocument();
+
+        fireEvent.click(screen.getByTestId('deposit-amount-review'));
+        await settle();
+
+        expect(screen.queryByTestId('deposit-review-relay-fee-estimate')).not.toBeInTheDocument();
+        expect(screen.getByTestId('deposit-review-received').textContent).toBe('1.47 USDCx');
+        expect(screen.queryByTestId('deposit-review-received-minimum')).not.toBeInTheDocument();
+      });
+
       it('reviews one amount in sponsor mode', async () => {
         mockGasMode = 'sponsor';
         await toReview('2');

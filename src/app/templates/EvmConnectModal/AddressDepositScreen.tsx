@@ -330,7 +330,7 @@ export const AddressDepositScreen: React.FC<EvmBridgeDepositScreenProps> = props
   // Two rows: the fee of the route, and the relay fee (`deduct` gas mode only; undefined in `sponsor` mode).
   const relayBridgeFee = relayView.bridgeFee;
   const relayGasFee = relayView.relayFee;
-  const relayEstimate = shownRelayEstimateOf(relayRoute, feeReserve);
+  const relayEstimate = shownRelayEstimateOf(relayRoute, feeReserve, relayReserves[relayRoute]);
   const relayFeeLabel = relayFeeLimitLabelOf(relayRoute, relayEstimate, t('depositFlowRelayFeeLimit'));
   const relayFeeEstimate = relayFeeEstimateOf(relayEstimate, feeTokenDecimals);
   // The amount step and the review show these values. The record and `canConfirm` do not use them.

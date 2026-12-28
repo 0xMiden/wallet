@@ -1728,6 +1728,27 @@ describe('EvmBridgeDepositScreen from a relay source: deduct gas mode', () => {
       expect(mockPending[0]).toEqual(expect.objectContaining({ feeReserveBaseUnits: '4000000000000000' }));
     });
 
+    it.each<[string, bigint]>([
+      ['equals the limit', 10_000_000_000_000_000n],
+      ['exceeds the limit', 15_000_000_000_000_000n]
+    ])('hides the Agglayer estimate row and minimum when the estimate %s', async (_case, estimate) => {
+      mockEstimateRelayFee.mockResolvedValue({ fee: estimate });
+      await renderRelay();
+      await typeAmount('1.5');
+      await waitFor(() => expect(screen.getByTestId('deposit-receipt-relay-fee')).toHaveTextContent('0.01 ETH'));
+      expect(screen.queryByTestId('deposit-receipt-relay-fee-estimate')).not.toBeInTheDocument();
+      expect(screen.getByTestId('deposit-receipt-total-amount')).not.toHaveTextContent('≈');
+      expect(screen.queryByTestId('deposit-receipt-received-minimum')).not.toBeInTheDocument();
+
+      fireEvent.click(screen.getByTestId('deposit-amount-review'));
+      await settle();
+
+      expect(screen.queryByTestId('deposit-review-relay-fee-estimate')).not.toBeInTheDocument();
+      expect(screen.getByTestId('deposit-review-relay-fee')).not.toHaveTextContent('depositFlowRelayFeeLimit');
+      expect(screen.getByTestId('deposit-review-received')).not.toHaveTextContent('≈');
+      expect(screen.queryByTestId('deposit-review-received-minimum')).not.toBeInTheDocument();
+    });
+
     it('shows the Epoch fee from one estimate of the approval and the Compact deposit, which go as one relay', async () => {
       // 0.0001 USDC for the batch of the two calls: 0.0002 with the margin, for the one relay of the route.
       mockEstimateRelayFee.mockResolvedValue({ fee: 10n ** 14n });

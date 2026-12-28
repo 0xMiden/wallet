@@ -123,21 +123,28 @@ export function currentUsdcxQuoteOf(
 }
 
 /**
- * The relay's estimate of its fee that the screen shows for the route, or undefined with none. The Epoch route shows
- * none: its receive amount is a quote for the amount less the reserve, so an estimate has no receive amount of its own.
+ * The relay's estimate of its fee that the screen shows for the route, or undefined when there is none or it is not
+ * strictly below the route reserve (matching `relayReviewReceive`). The Epoch route shows none: its receive amount is a
+ * quote for the amount less the reserve, so an estimate has no receive amount of its own.
  */
 export function shownRelayEstimateOf(
   route: RelayRoute,
-  reserve: Pick<RelayFeeReserve, 'circleEstimate' | 'agglayerEstimate'>
+  reserve: Pick<RelayFeeReserve, 'circleEstimate' | 'agglayerEstimate'>,
+  routeReserve: bigint | null
 ): bigint | undefined {
+  if (routeReserve === null) return undefined;
+  let estimate: bigint | undefined;
   switch (route) {
     case 'usdcx':
-      return reserve.circleEstimate;
+      estimate = reserve.circleEstimate;
+      break;
     case 'agglayer':
-      return reserve.agglayerEstimate;
+      estimate = reserve.agglayerEstimate;
+      break;
     case 'epoch':
       return undefined;
   }
+  return estimate !== undefined && estimate < routeReserve ? estimate : undefined;
 }
 
 /** The label of the relay fee row where the row shows the limit of the fee: on Circle, and beside an estimate. */
