@@ -616,12 +616,12 @@ interface ReconstructedErrorFields {
   errorReason: unknown;
 }
 
-function inspectOwnErrorName(resp: unknown): { value: unknown; ownValid: boolean } {
+function inspectOwnData(resp: unknown, key: string): { value: unknown; ownValid: boolean } {
   if (typeof resp !== 'object' || resp === null) return { value: undefined, ownValid: false };
   try {
-    const descriptor = Object.getOwnPropertyDescriptor(resp, 'errorName');
+    const descriptor = Object.getOwnPropertyDescriptor(resp, key);
     if (descriptor === undefined) {
-      return { value: undefined, ownValid: !('errorName' in resp) };
+      return { value: undefined, ownValid: !(key in resp) };
     }
     if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
       return { value: undefined, ownValid: false };
@@ -629,6 +629,15 @@ function inspectOwnErrorName(resp: unknown): { value: unknown; ownValid: boolean
     return { value: descriptor.value, ownValid: true };
   } catch {
     return { value: undefined, ownValid: false };
+  }
+}
+
+function safeErrorText(value: unknown): string {
+  if (typeof value === 'string') return value;
+  try {
+    return String(value ?? '');
+  } catch {
+    return 'unreadable error';
   }
 }
 
@@ -640,19 +649,16 @@ const RECONSTRUCTED_OFFSCREEN_ERRORS: Record<
 > = {
   WasmClientPoisonedError: ({ error, errorReason }) => {
     const reason = isWasmClientPoisonReason(errorReason) ? errorReason : 'watchdog';
-    const message = typeof error === 'string' ? error : String(error ?? '');
-    const reconstructed = new WasmClientPoisonedError(reason, new Error(message));
+    const reconstructed = new WasmClientPoisonedError(reason, new Error(safeErrorText(error)));
     markLockEvictedError(reconstructed);
     return reconstructed;
   },
   StaleProofError: () => new StaleProofError(),
-  ProofFreshnessUnknownError: ({ error }) =>
-    new ProofFreshnessUnknownError(typeof error === 'string' ? error : String(error ?? '')),
+  ProofFreshnessUnknownError: ({ error }) => new ProofFreshnessUnknownError(safeErrorText(error)),
   CalendarRecallReviewRequiredError: () => new CalendarRecallReviewRequiredError(),
   GuardianHistoryFeeUnavailableError: () => new GuardianHistoryFeeUnavailableError(),
   GuardianHistoryFeeLookupError: () => new GuardianHistoryFeeLookupError(),
-  GuardianHistoryDataError: ({ error }) =>
-    new GuardianHistoryDataError(typeof error === 'string' ? error : String(error ?? '')),
+  GuardianHistoryDataError: ({ error }) => new GuardianHistoryDataError(safeErrorText(error)),
   RecoveryContextReplacedError: () => new RecoveryContextReplacedError(),
   WalletStorageUnavailableError: ({ opId }, op_id) => (opId === op_id ? new WalletStorageUnavailableError() : undefined)
 };
@@ -664,15 +670,35 @@ function finishOp(op_id: string, resp: OffscreenCallResponse | undefined): void 
     op.reject(new OperationAbortedError(op_id, 'doc-closed', { started: op.started }));
     return;
   }
-  if (resp.ok) op.resolveResult(resp.resultB64);
-  else {
+  try {
+    if (typeof resp !== 'object' || resp === null) {
+      op.reject(new Error(`Offscreen call '${op.method}' failed: unreadable response`));
+      return;
+    }
+    const okField = inspectOwnData(resp, 'ok');
+    if (okField.ownValid && okField.value === true) {
+      const resultField = inspectOwnData(resp, 'resultB64');
+      if (
+        resultField.ownValid &&
+        (resultField.value === null || resultField.value === undefined || typeof resultField.value === 'string')
+      ) {
+        op.resolveResult(resultField.value ?? null);
+        return;
+      }
+      op.reject(new Error(`Offscreen call '${op.method}' failed: unreadable response`));
+      return;
+    }
+    if (!okField.ownValid || okField.value !== false) {
+      op.reject(new Error(`Offscreen call '${op.method}' failed: unreadable response`));
+      return;
+    }
     const respOpId = safeOwnDiagnosticData(resp, 'op_id');
     const respError = safeOwnDiagnosticData(resp, 'error');
     const respErrorReason = safeOwnDiagnosticData(resp, 'errorReason');
     const respErrorCode = safeOwnDiagnosticData(resp, 'errorCode');
     const respErrorLanded = safeOwnDiagnosticData(resp, 'errorLanded');
     const respErrorBeforeSubmit = safeOwnDiagnosticData(resp, 'errorBeforeSubmit');
-    const errorName = inspectOwnErrorName(resp);
+    const errorName = inspectOwnData(resp, 'errorName');
     const reject = (error: Error) => {
       try {
         if (respOpId === op_id) {
@@ -766,11 +792,13 @@ function finishOp(op_id: string, resp: OffscreenCallResponse | undefined): void 
         return;
       }
     }
-    const err = new Error(`Offscreen call '${op.method}' failed: ${String(respError ?? '')}`);
+    const err = new Error(`Offscreen call '${op.method}' failed: ${safeErrorText(respError)}`);
     if (typeof respErrorCode === 'string') (err as { errorCode?: string }).errorCode = respErrorCode;
     if (respErrorLanded !== undefined) Object.assign(err, { landed: respErrorLanded });
     if (respErrorBeforeSubmit === true) markErrorBeforeSubmit(err);
     reject(err);
+  } catch {
+    op.reject(new Error(`Offscreen call '${op.method}' failed: unreadable response`));
   }
 }
 

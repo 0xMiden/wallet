@@ -8409,6 +8409,86 @@ describe('MidenClientProxy - a deadline re-armed or blocked while its close wait
     const plainGetterErr = await plainGetterP;
     expect(plainGetterErr).toMatchObject({ name: 'Error' });
     expect(snapshotOffscreenGuardian(plainGetterErr)).toEqual(validPayload);
+
+    // Null response, throwing/inherited ok/resultB64, and non-stringifiable error values must reject cleanly.
+    const { isCriticalOpInFlight } = await import('./offscreen-prover');
+    type RaceResult =
+      | { status: 'resolved'; value: string | null }
+      | { status: 'rejected'; error: unknown }
+      | { status: 'hung' };
+    const raceCall = async (buildResponse: (op_id: string) => unknown): Promise<RaceResult> => {
+      fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string }) => buildResponse(env.op_id));
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const promise = Promise.race<RaceResult>([
+        midenClientProxy.call('guardianPipeline', [], { deadlineMs: 1000 }).then<RaceResult, RaceResult>(
+          value => ({ status: 'resolved', value }),
+          error => ({ status: 'rejected', error })
+        ),
+        new Promise<RaceResult>(resolve => {
+          timer = setTimeout(() => resolve({ status: 'hung' }), 250);
+        })
+      ]).finally(() => {
+        if (timer !== undefined) clearTimeout(timer);
+      });
+      await flush();
+      fireReady();
+      return promise;
+    };
+
+    const nullRes = await raceCall(() => null);
+    expect(nullRes.status).toBe('rejected');
+
+    const inheritedOkRes = await raceCall(() => Object.create({ ok: true, resultB64: 'AQID' }));
+    expect(inheritedOkRes.status).toBe('rejected');
+
+    const throwingOkRes = await raceCall(() => {
+      const response = {};
+      Object.defineProperty(response, 'ok', {
+        enumerable: true,
+        get: () => {
+          throw new Error('ok getter');
+        }
+      });
+      return response;
+    });
+    expect(throwingOkRes.status).toBe('rejected');
+
+    const throwingResultRes = await raceCall(() => {
+      const response = { ok: true };
+      Object.defineProperty(response, 'resultB64', {
+        enumerable: true,
+        get: () => {
+          throw new Error('resultB64 getter');
+        }
+      });
+      return response;
+    });
+    expect(throwingResultRes.status).toBe('rejected');
+
+    const symbolErrorRes = await raceCall(op_id => ({ ok: false, op_id, error: Symbol('secret') }));
+    expect(symbolErrorRes.status).toBe('rejected');
+
+    const nullProtoErrorRes = await raceCall(op_id => ({ ok: false, op_id, error: Object.create(null) }));
+    expect(nullProtoErrorRes.status).toBe('rejected');
+
+    const throwingToStringRes = await raceCall(op_id => ({
+      ok: false,
+      op_id,
+      errorName: 'WasmClientPoisonedError',
+      error: {
+        toString() {
+          throw new Error('bad toString');
+        }
+      }
+    }));
+    expect(throwingToStringRes).toMatchObject({
+      status: 'rejected',
+      error: expect.objectContaining({ reason: 'watchdog' })
+    });
+    expect(throwingToStringRes.status === 'rejected' ? throwingToStringRes.error : undefined).toBeInstanceOf(
+      WasmClientPoisonedError
+    );
+    expect(isCriticalOpInFlight()).toBe(false);
   });
 
   it('routes storage-recovery note paging, public account import, and verified store restore over offscreen IPC', async () => {
