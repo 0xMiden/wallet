@@ -1527,4 +1527,15 @@ describe('readFees', () => {
   it('fails when the chain has no RPC URL', async () => {
     await expect(readFees({}, 8453, new FakeNode().fetcher)).rejects.toBeInstanceOf(RpcUnavailableError);
   });
+
+  it.each([429, 503])('cancels response.body on HTTP %i before throwing RpcUnavailableError', async status => {
+    const cancel = jest.fn(async () => undefined);
+    const fetcher: Fetcher = async () => {
+      const response = new Response('rate limited', { status });
+      Object.defineProperty(response, 'body', { value: { cancel } });
+      return response;
+    };
+    await expect(readFees(ENV, 8453, fetcher)).rejects.toBeInstanceOf(RpcUnavailableError);
+    expect(cancel).toHaveBeenCalledTimes(1);
+  });
 });

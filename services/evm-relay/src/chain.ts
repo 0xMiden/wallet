@@ -286,7 +286,7 @@ export type RpcOutcome = { result: unknown } | { error: { code: number; message:
 const IMPLEMENTATION_CACHE = new Map<string, CachedCode>();
 const DECIMALS_CACHE = new Map<string, number>();
 const SIMULATION_PAUSES = new Map<number, number>();
-const defaultFetcher: Fetcher = (url, init) => fetch(url, init);
+export const defaultFetcher: Fetcher = (url, init) => fetch(url, init);
 /** The base fees of the next block, plus the 10th percentile tip of the last 5 blocks on chains with a reward cap. */
 function feeHistoryCall(chainId: number): RpcCall {
   return priorityFeeRuleOf(chainId).rewardCap !== null
@@ -316,7 +316,10 @@ async function sendBatch(fetcher: Fetcher, url: string, calls: RpcCall[], signal
       body: JSON.stringify(calls.map((call, id) => ({ jsonrpc: '2.0', id, ...call }))),
       signal
     });
-    if (!response.ok) throw new RpcUnavailableError(`RPC HTTP ${response.status}`);
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => undefined);
+      throw new RpcUnavailableError(`RPC HTTP ${response.status}`);
+    }
     payload = await response.json();
   } catch (error) {
     if (error instanceof RpcUnavailableError) throw error;
@@ -909,22 +912,39 @@ function calibrationEstimateOf(outcome: RpcOutcome | undefined): bigint {
   return estimate;
 }
 
+/** Format an EIP-7702 authorization for JSON-RPC `authorizationList` with signature values as hex quantities. */
+export function authorizationRpcOf({
+  address,
+  chainId,
+  nonce,
+  r,
+  s,
+  yParity
+}: {
+  address: Hex;
+  chainId: number;
+  nonce: number;
+  r: Hex;
+  s: Hex;
+  yParity?: number;
+}): Record<string, Hex> {
+  if (yParity === undefined) throw new Error('The authorization has no yParity.');
+  // The RPC reads the signature values as quantities. Remove leading zeros.
+  return {
+    address,
+    chainId: numberToHex(chainId),
+    nonce: numberToHex(nonce),
+    r: numberToHex(hexToBigInt(r)),
+    s: numberToHex(hexToBigInt(s)),
+    yParity: numberToHex(yParity)
+  };
+}
+
 /** The `eth_estimateGas` transaction of a relay call. */
 function estimateOf({ evmAddress, relayer, data, authorization }: RelayCall): Record<string, unknown> {
   const transaction: Record<string, unknown> = { from: relayer, to: evmAddress, data, value: '0x0' };
   if (authorization !== null) {
-    const { address, chainId, nonce, r, s, yParity } = authorization;
-    // The RPC reads the signature values as quantities. Remove leading zeros.
-    transaction.authorizationList = [
-      {
-        address,
-        chainId: numberToHex(chainId),
-        nonce: numberToHex(nonce),
-        r: numberToHex(hexToBigInt(r)),
-        s: numberToHex(hexToBigInt(s)),
-        yParity: numberToHex(yParity)
-      }
-    ];
+    transaction.authorizationList = [authorizationRpcOf(authorization)];
   }
   return transaction;
 }
@@ -980,13 +1000,13 @@ function isNodeError(outcome: RpcOutcome): boolean {
 }
 
 /** The gas estimate, or null when the call reverts. Any other error is an RPC failure. */
-function gasEstimateOf(outcome: RpcOutcome | undefined): bigint | null {
+export function gasEstimateOf(outcome: RpcOutcome | undefined): bigint | null {
   if (outcome !== undefined && 'error' in outcome && isRevert(outcome.error)) return null;
   return decoded(() => hexToBigInt(hexOf(outcome)));
 }
 
 /** Send the calls of the Sender as one JSON-RPC batch to the chain's RPC URL. */
-function senderBatch(env: Env, chainId: number, calls: RpcCall[], fetcher: Fetcher): Promise<RpcOutcome[]> {
+export function senderBatch(env: Env, chainId: number, calls: RpcCall[], fetcher: Fetcher): Promise<RpcOutcome[]> {
   const url = rpcUrlOf(env, chainId);
   if (url === null) throw unavailable();
   return sendBatch(fetcher, url, calls, AbortSignal.timeout(RPC_TIMEOUT_MS));

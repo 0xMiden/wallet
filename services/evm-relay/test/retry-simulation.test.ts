@@ -15,7 +15,6 @@ const CALL: RetryCall = {
   from: TEST_EXECUTOR,
   to: ADDRESS,
   data: '0xdeadbeef',
-  value: 0n,
   gas: 240_000n,
   authorizationList: null
 };
@@ -91,6 +90,8 @@ describe('simulateRetry', () => {
     ['an unknown method', errorBody(-32601, 'the method does not exist')],
     ['an error with no code', [{ jsonrpc: '2.0', id: 0, error: { message: 'execution reverted' } }]],
     ['a result that is not hex', [{ jsonrpc: '2.0', id: 0, result: null }]],
+    ['an empty hex result', [{ jsonrpc: '2.0', id: 0, result: '0x' }]],
+    ['a mismatched batch id', [{ jsonrpc: '2.0', id: 1, result: '0x30d40' }]],
     ['an empty batch', []],
     ['one error for the batch', { jsonrpc: '2.0', id: null, error: { code: 3, message: 'execution reverted' } }]
   ])('answers unknown for %s', async (_name, body) => {
@@ -109,5 +110,16 @@ describe('simulateRetry', () => {
     expect(unused.requests).toEqual([]);
     expect(warn).not.toHaveBeenCalled();
     expect(error).not.toHaveBeenCalled();
+  });
+
+  it.each([429, 503])('cancels response.body on HTTP %i and answers unknown', async status => {
+    const cancel = jest.fn(async () => undefined);
+    const fetcher: Fetcher = async () => {
+      const response = new Response(JSON.stringify(errorBody(3, 'execution reverted')), { status });
+      Object.defineProperty(response, 'body', { value: { cancel } });
+      return response;
+    };
+    await expect(simulateRetry(ENV, 1, CALL, fetcher)).resolves.toBe('unknown');
+    expect(cancel).toHaveBeenCalledTimes(1);
   });
 });

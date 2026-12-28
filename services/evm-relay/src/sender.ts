@@ -604,7 +604,7 @@ export class RelaySender {
   /** The simulation of the row's transaction. Bytes that do not decode and a failed read are `unknown`. */
   private async simulate(chainId: number, row: PendingRow): Promise<RetrySimulation> {
     try {
-      return await this.deps.simulate(chainId, { from: row.relayer, value: 0n, ...callOf(row) });
+      return await this.deps.simulate(chainId, { from: row.relayer, ...callOf(row) });
     } catch {
       return 'unknown';
     }
