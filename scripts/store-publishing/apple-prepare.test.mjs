@@ -343,7 +343,8 @@ test('reads version state from appVersionState first and falls back to appStoreS
   const versionOnly = {
     type: 'appStoreVersions',
     id: 'version-1-17-6',
-    attributes: { versionString: '1.17.6', platform: 'IOS', appVersionState: 'DEVELOPER_REJECTED', releaseType: 'AFTER_APPROVAL' }
+    attributes: { versionString: '1.17.6', platform: 'IOS', appVersionState: 'DEVELOPER_REJECTED', releaseType: 'AFTER_APPROVAL' },
+    relationships: { build: { data: null } }
   };
   const renameClient = renameTransport({ versions: [versionOnly] });
   const renamed = await prepare(renameClient, options);
@@ -359,7 +360,8 @@ test('reads version state from appVersionState first and falls back to appStoreS
       appVersionState: 'DEVELOPER_REJECTED',
       appStoreState: 'READY_FOR_SALE',
       releaseType: 'AFTER_APPROVAL'
-    }
+    },
+    relationships: { build: { data: null } }
   };
   const precedenceClient = renameTransport({ versions: [precedenceDraft] });
   const precedenceRenamed = await prepare(precedenceClient, options);
@@ -405,19 +407,19 @@ test('refuses to rename when draft drifts on re-read, PATCH response is invalid,
   assert.equal(wrongCurrentVersion.calls.filter(c => c.method !== 'GET').length, 0);
 
   const badPatch = renameTransport({
-    versions: [version('1.17.6', 'DEVELOPER_REJECTED')],
+    versions: [{ ...version('1.17.6', 'DEVELOPER_REJECTED'), relationships: { build: { data: null } } }],
     updated: { ...version('1.17.6', 'READY_FOR_REVIEW'), attributes: { ...version('1.17.7', 'READY_FOR_REVIEW').attributes } }
   });
   await assert.rejects(prepare(badPatch, options), /renamed version/);
 
   const wrongUpdatedId = renameTransport({
-    versions: [version('1.17.6', 'DEVELOPER_REJECTED')],
+    versions: [{ ...version('1.17.6', 'DEVELOPER_REJECTED'), relationships: { build: { data: null } } }],
     updated: { ...version('1.17.7', 'DEVELOPER_REJECTED'), id: 'version-other' }
   });
   await assert.rejects(prepare(wrongUpdatedId, options), /renamed version/);
 
   const wrongUpdatedRelease = renameTransport({
-    versions: [version('1.17.6', 'DEVELOPER_REJECTED')],
+    versions: [{ ...version('1.17.6', 'DEVELOPER_REJECTED'), relationships: { build: { data: null } } }],
     updated: {
       ...version('1.17.6', 'DEVELOPER_REJECTED'),
       attributes: { ...version('1.17.7', 'DEVELOPER_REJECTED').attributes, releaseType: 'MANUAL' }
@@ -430,4 +432,64 @@ test('refuses to rename when draft drifts on re-read, PATCH response is invalid,
     relatedApp: { ...app, id: '999999' }
   });
   await assert.rejects(prepare(wrongApp, options), /app identity/);
+  assert.equal(wrongApp.calls.filter(c => c.method !== 'GET').length, 0);
+});
+
+test('refuses to rename when build relationship or its data property is missing', async () => {
+  for (const current of [
+    version('1.17.6', 'DEVELOPER_REJECTED'),
+    { ...version('1.17.6', 'DEVELOPER_REJECTED'), relationships: {} },
+    { ...version('1.17.6', 'DEVELOPER_REJECTED'), relationships: { build: {} } },
+    { ...version('1.17.6', 'DEVELOPER_REJECTED'), relationships: { build: { data: undefined } } }
+  ]) {
+    const client = renameTransport({
+      versions: [version('1.17.6', 'DEVELOPER_REJECTED')],
+      current
+    });
+    await assert.rejects(prepare(client, options), /build relationship/);
+    assert.equal(client.calls.filter(c => c.method !== 'GET').length, 0);
+  }
+});
+
+test('tags Apple prepare failures with closed operation stages', async () => {
+  const preflight = renameTransport({
+    versions: [version('1.17.6', 'DEVELOPER_REJECTED')],
+    onRequest(method, path) {
+      if (method === 'GET' && path.startsWith('/v1/reviewSubmissions?'))
+        throw Object.assign(new Error('preflight boom'), { status: 403 });
+    }
+  });
+  await assert.rejects(prepare(preflight, options), error => error.stage === 'apple-prepare-preflight');
+
+  const detach = renameTransport({
+    versions: [
+      {
+        ...version('1.17.6', 'DEVELOPER_REJECTED'),
+        relationships: { build: { data: { type: 'builds', id: 'build-1' } } }
+      }
+    ],
+    onRequest(method, path) {
+      if (method === 'PATCH' && path.endsWith('/relationships/build'))
+        throw Object.assign(new Error('detach boom'), { status: 409 });
+    }
+  });
+  await assert.rejects(prepare(detach, options), error => error.stage === 'apple-build-detach');
+
+  const rename = renameTransport({
+    versions: [{ ...version('1.17.6', 'DEVELOPER_REJECTED'), relationships: { build: { data: null } } }],
+    onRequest(method, path) {
+      if (method === 'PATCH' && path === '/v1/appStoreVersions/version-1-17-6')
+        throw Object.assign(new Error('rename boom'), { status: 409 });
+    }
+  });
+  await assert.rejects(prepare(rename, options), error => error.stage === 'apple-version-rename');
+
+  const create = transport([version('1.17.6', 'READY_FOR_SALE')]);
+  const request = create.request.bind(create);
+  create.request = async (method, path, data) => {
+    if (method === 'POST' && path === '/v1/appStoreVersions')
+      throw Object.assign(new Error('create boom'), { status: 409 });
+    return request(method, path, data);
+  };
+  await assert.rejects(prepare(create, options), error => error.stage === 'apple-version-create');
 });

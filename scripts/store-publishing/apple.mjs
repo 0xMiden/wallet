@@ -150,16 +150,10 @@ async function releaseNotesTarget(client, version, notes) {
   return english[0];
 }
 
-function submitClient(client) {
+export function stagedClient(client, stageFor) {
   return {
     async request(method, path, init) {
-      let stage = 'apple-submit-preflight';
-      if (method === 'PATCH' && path.startsWith('/v1/appStoreVersionLocalizations/'))
-        stage = 'apple-release-notes-update';
-      else if (method === 'PATCH' && path.startsWith('/v1/appStoreVersions/')) stage = 'apple-build-link';
-      else if (method === 'POST' && path === '/v1/reviewSubmissions') stage = 'apple-review-create';
-      else if (method === 'POST' && path === '/v1/reviewSubmissionItems') stage = 'apple-review-item-create';
-      else if (method === 'PATCH' && path.startsWith('/v1/reviewSubmissions/')) stage = 'apple-review-submit';
+      const stage = stageFor(method, path);
       try {
         return await client.request(method, path, init);
       } catch (error) {
@@ -170,21 +164,21 @@ function submitClient(client) {
   };
 }
 
+function submitClient(client) {
+  return stagedClient(client, (method, path) => {
+    if (method === 'PATCH' && path.startsWith('/v1/appStoreVersionLocalizations/')) return 'apple-release-notes-update';
+    if (method === 'PATCH' && path.startsWith('/v1/appStoreVersions/')) return 'apple-build-link';
+    if (method === 'POST' && path === '/v1/reviewSubmissions') return 'apple-review-create';
+    if (method === 'POST' && path === '/v1/reviewSubmissionItems') return 'apple-review-item-create';
+    if (method === 'PATCH' && path.startsWith('/v1/reviewSubmissions/')) return 'apple-review-submit';
+    return 'apple-submit-preflight';
+  });
+}
+
 function cancelClient(client) {
-  return {
-    async request(method, path, init) {
-      const stage =
-        method === 'PATCH' && path.startsWith('/v1/reviewSubmissions/')
-          ? 'apple-review-cancel'
-          : 'apple-cancel-preflight';
-      try {
-        return await client.request(method, path, init);
-      } catch (error) {
-        if (error && typeof error === 'object') error.stage = stage;
-        throw error;
-      }
-    }
-  };
+  return stagedClient(client, (method, path) =>
+    method === 'PATCH' && path.startsWith('/v1/reviewSubmissions/') ? 'apple-review-cancel' : 'apple-cancel-preflight'
+  );
 }
 
 function requireExactVersion(version, options) {

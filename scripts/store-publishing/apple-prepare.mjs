@@ -1,4 +1,4 @@
-import { activeReviews, list, resource, stateOf } from './apple.mjs';
+import { activeReviews, list, resource, stagedClient, stateOf } from './apple.mjs';
 
 const completedStates = new Set([
   'READY_FOR_SALE',
@@ -50,6 +50,12 @@ async function verifyVersionApp(client, versionId, options) {
 
 export async function prepare(client, options) {
   checkedOptions(options);
+  client = stagedClient(client, (method, path) => {
+    if (method === 'PATCH' && path.endsWith('/relationships/build')) return 'apple-build-detach';
+    if (method === 'PATCH' && path.startsWith('/v1/appStoreVersions/')) return 'apple-version-rename';
+    if (method === 'POST' && path === '/v1/appStoreVersions') return 'apple-version-create';
+    return 'apple-prepare-preflight';
+  });
   const appPath = `/v1/apps/${options.appId}`;
   const { data } = await client.request('GET', appPath);
   const app = resource(data, 'apps');
@@ -96,7 +102,15 @@ export async function prepare(client, options) {
     ) {
       throw new Error('Apple draft changed before renaming it in place');
     }
-    if (current.relationships?.build?.data != null) {
+    await verifyVersionApp(client, draft.id, options);
+    if (
+      !current.relationships?.build ||
+      !Object.hasOwn(current.relationships.build, 'data') ||
+      current.relationships.build.data === undefined
+    ) {
+      throw new Error('Apple draft build relationship is incomplete before renaming it in place');
+    }
+    if (current.relationships.build.data !== null) {
       await client.request('PATCH', `/v1/appStoreVersions/${draft.id}/relationships/build`, {
         body: { data: null }
       });
@@ -119,7 +133,6 @@ export async function prepare(client, options) {
     ) {
       throw new Error('Apple renamed version does not match the requested automatic-release draft');
     }
-    await verifyVersionApp(client, updated.id, options);
     return {
       platform: 'ios',
       appId: options.appId,

@@ -478,3 +478,14 @@ test('safeStoreFailure allows Apple cancel preflight and cancel stages', () => {
     assert.deepEqual(safeStoreFailure({ stage, status: 409 }), { stage, httpStatus: 409 });
   }
 });
+
+test('safeStoreFailure allows Apple prepare stages', () => {
+  for (const stage of [
+    'apple-prepare-preflight',
+    'apple-build-detach',
+    'apple-version-rename',
+    'apple-version-create'
+  ]) {
+    assert.deepEqual(safeStoreFailure({ stage, status: 409 }), { stage, httpStatus: 409 });
+  }
+});

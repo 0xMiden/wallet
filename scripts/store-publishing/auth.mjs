@@ -59,6 +59,10 @@ const appleCodes = new Set([
   'RATE_LIMIT_EXCEEDED'
 ]);
 const failureStages = new Set([
+  'apple-prepare-preflight',
+  'apple-build-detach',
+  'apple-version-rename',
+  'apple-version-create',
   'apple-submit-preflight',
   'apple-cancel-preflight',
   'apple-release-notes-update',
