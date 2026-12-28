@@ -68,6 +68,8 @@ interface NodeFees {
   baseFee: bigint;
   /** The answer of `eth_maxPriorityFeePerGas`. */
   suggested: bigint;
+  /** Optional raw JSON-RPC outcome for `eth_maxPriorityFeePerGas` (for error / malformed fallback tests). */
+  suggestedOutcome?: { result: unknown } | { error: { code: number; message: string } };
   /** The `reward` of `eth_feeHistory`. Absent: the node sends none. */
   reward?: unknown;
 }
@@ -110,13 +112,17 @@ function resultOf(chainId: number, fees: NodeFees, method: unknown, first: unkno
   }
 }
 
-function nodeOf(chainId: number, fees: NodeFees): Fetcher {
+function nodeOf(chainId: number, fees: NodeFees, recorded?: unknown[][]): Fetcher {
   return async (_url, init) => {
     const calls: unknown = typeof init.body === 'string' ? JSON.parse(init.body) : null;
     if (!Array.isArray(calls)) throw new Error('The request is not a batch');
+    recorded?.push(calls);
     return Response.json(
       calls.map((call: unknown, id) => {
         if (!isRecord(call) || !Array.isArray(call.params)) throw new Error('Bad call');
+        if (call.method === 'eth_maxPriorityFeePerGas' && fees.suggestedOutcome !== undefined) {
+          return { jsonrpc: '2.0', id, ...fees.suggestedOutcome };
+        }
         return { jsonrpc: '2.0', id, result: resultOf(chainId, fees, call.method, call.params[0]) };
       })
     );
@@ -206,11 +212,36 @@ describe('the priority fee', () => {
     ['no reward', undefined],
     ['a null reward', null],
     ['an empty reward', []],
+    ['an empty hex reward', [['0x']]],
     ['rewards that are not hex', [[], ['x'], 5]]
   ])('uses the suggestion of an Ethereum node that sends %s, inside the limits', async (_name, reward) => {
     await expect(priorityFeeOn(1, { suggested: 30_000_000n, reward })).resolves.toBe(30_000_000n);
     await expect(priorityFeeOn(1, { suggested: 65n, reward })).resolves.toBe(ETHEREUM_FLOOR);
     await expect(priorityFeeOn(1, { suggested: 2_000_000_000n, reward })).resolves.toBe(ETHEREUM_CAP);
+  });
+
+  it.each([
+    ['an RPC error', { error: { code: -32000, message: 'method unavailable' } }],
+    ['a non-hex result', { result: null }]
+  ])(
+    'uses Ethereum history tips across all four fee reads when eth_maxPriorityFeePerGas returns %s',
+    async (_name, suggestedOutcome) => {
+      await expect(
+        priorityFeeOn(1, { suggested: 0n, suggestedOutcome, reward: rewards(40_000_000n) })
+      ).resolves.toBe(40_000_000n);
+    }
+  );
+
+  it.each([
+    [1, ['0x5', 'latest', [10]]],
+    [137, ['0x1', 'latest', []]],
+    [8453, ['0x1', 'latest', []]],
+    [42161, ['0x1', 'latest', []]]
+  ])('requests eth_feeHistory params for chain %i matching its rewardCap rule', async (chainId, expectedParams) => {
+    const harness = harnessOf();
+    const batches: unknown[][] = [];
+    await readFees(harness.env, chainId, nodeOf(chainId, { baseFee: 1n, suggested: 1n }, batches));
+    expect(batches[0]?.[0]).toEqual({ jsonrpc: '2.0', id: 0, method: 'eth_feeHistory', params: expectedParams });
   });
 
   it('is in the quoted fee and in the relay transaction when an Ethereum node suggests 65 wei', async () => {

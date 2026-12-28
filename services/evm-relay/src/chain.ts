@@ -287,8 +287,12 @@ const IMPLEMENTATION_CACHE = new Map<string, CachedCode>();
 const DECIMALS_CACHE = new Map<string, number>();
 const SIMULATION_PAUSES = new Map<number, number>();
 const defaultFetcher: Fetcher = (url, init) => fetch(url, init);
-/** The base fees of the last 5 blocks and of the next one, and the 10th percentile tip of each of the 5 blocks. */
-const FEE_HISTORY: RpcCall = { method: 'eth_feeHistory', params: ['0x5', 'latest', [10]] };
+/** The base fees of the next block, plus the 10th percentile tip of the last 5 blocks on chains with a reward cap. */
+function feeHistoryCall(chainId: number): RpcCall {
+  return priorityFeeRuleOf(chainId).rewardCap !== null
+    ? { method: 'eth_feeHistory', params: ['0x5', 'latest', [10]] }
+    : { method: 'eth_feeHistory', params: ['0x1', 'latest', []] };
+}
 const PRIORITY_FEE: RpcCall = { method: 'eth_maxPriorityFeePerGas', params: [] };
 
 function unavailable(): RpcUnavailableError {
@@ -528,7 +532,7 @@ export function createRpcReader(env: Env, options: ReaderOptions = {}): ChainRea
     const fundsCalls: RpcCall[] =
       relayer === undefined
         ? []
-        : [{ method: 'eth_getBalance', params: [relayer, 'latest'] }, FEE_HISTORY, PRIORITY_FEE];
+        : [{ method: 'eth_getBalance', params: [relayer, 'latest'] }, feeHistoryCall(chain.chainId), PRIORITY_FEE];
     const first = await sendBatch(
       fetcher,
       url,
@@ -605,7 +609,7 @@ export function createRpcReader(env: Env, options: ReaderOptions = {}): ChainRea
         { method: 'eth_getTransactionCount', params: [evmAddress, 'pending'] },
         { method: 'eth_getTransactionCount', params: [relayer, 'pending'] },
         { method: 'eth_getBalance', params: [relayer, 'latest'] },
-        FEE_HISTORY,
+        feeHistoryCall(chain.chainId),
         PRIORITY_FEE,
         { method: 'eth_estimateGas', params: [estimateOf(call)] },
         getSeqCall(evmAddress, delegation, call.nonceKey),
@@ -710,7 +714,7 @@ export function createRpcReader(env: Env, options: ReaderOptions = {}): ChainRea
       url,
       [
         getCode(evmAddress),
-        FEE_HISTORY,
+        feeHistoryCall(chain.chainId),
         PRIORITY_FEE,
         selfEstimate(batchAccount, call.data, delegationCode, feeBalance),
         selfEstimate(calibration.address, calibration.selfData, delegationCode),
@@ -942,7 +946,7 @@ function recentTip(history: RpcOutcome | undefined): bigint | null {
   if (!Array.isArray(reward)) return null;
   const tips = reward.flatMap((block: unknown) => {
     const tip: unknown = Array.isArray(block) ? block[0] : null;
-    return isHex(tip) ? [decoded(() => hexToBigInt(tip))] : [];
+    return isHex(tip) && tip.length > 2 ? [decoded(() => hexToBigInt(tip))] : [];
   });
   return tips.length === 0 ? null : tips.reduce((highest, tip) => (tip > highest ? tip : highest));
 }
@@ -953,8 +957,8 @@ function recentTip(history: RpcOutcome | undefined): bigint | null {
  */
 function priorityFeeOf(chainId: number, history: RpcOutcome | undefined, suggestion: RpcOutcome | undefined): bigint {
   const { floor, rewardCap } = priorityFeeRuleOf(chainId);
-  const suggested = decoded(() => hexToBigInt(hexOf(suggestion)));
-  const tip = rewardCap === null ? suggested : (recentTip(history) ?? suggested);
+  const fromHistory = rewardCap === null ? null : recentTip(history);
+  const tip = fromHistory ?? decoded(() => hexToBigInt(hexOf(suggestion)));
   const capped = rewardCap !== null && tip > rewardCap ? rewardCap : tip;
   return capped > floor ? capped : floor;
 }
@@ -1040,6 +1044,6 @@ export async function readReceipts(
 
 /** The base fee of the next block and the priority fee, in one JSON-RPC batch. */
 export async function readFees(env: Env, chainId: number, fetcher: Fetcher = defaultFetcher): Promise<FeeQuote> {
-  const [history, priority] = await senderBatch(env, chainId, [FEE_HISTORY, PRIORITY_FEE], fetcher);
+  const [history, priority] = await senderBatch(env, chainId, [feeHistoryCall(chainId), PRIORITY_FEE], fetcher);
   return { baseFee: nextBaseFee(history), priorityFee: priorityFeeOf(chainId, history, priority) };
 }
