@@ -214,7 +214,8 @@ const NO_FLOOR: PriorityFeeRule = { floor: 0n, rewardCap: null };
 /**
  * The user pays the tip in the quoted fee, so each value is as small as the blocks of the chain accept (README, Gas
  * price). Ethereum does not use the suggestion of the node: it was 65 wei while full blocks took 0.1 gwei and more.
- * A chain that is not in the map has no floor: Arbitrum, Robinhood and Arc take transactions with no tip.
+ * Unmapped chains, including Arbitrum, Robinhood, Arc, Optimism (10) and testnets (84532, 11155111), default to
+ * `NO_FLOOR`.
  */
 const PRIORITY_FEE_RULES: ReadonlyMap<number, PriorityFeeRule> = new Map([
   [1, { floor: 10_000_000n, rewardCap: 500_000_000n }],

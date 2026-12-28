@@ -399,7 +399,7 @@ A late transaction gets higher fees only when it needs them:
 - Its `maxPriorityFeePerGas` is below the priority fee of the node, or its `maxFeePerGas` is below the next base fee plus that priority fee: it needs them now.
 - Else, 3 minutes after its last signature (`ESCALATE_AFTER_MS`), and only while the bumped priority fee is at most 4 times the priority fee of the node (`MAX_PRIORITY_FEE_MULTIPLE`). Without this limit, a long deadline or a cancel that is not mined would let the 15 % bumps grow with no end.
 
-The relayer pays the base fee of the block and at most the priority fee, never the full `maxFeePerGas`. The fees follow the market with no absolute ceiling: while gas is very high, a replacement pays the high price.
+The relayer pays the base fee of the block and at most the priority fee, never the full `maxFeePerGas`. The base fee follows the market with no absolute ceiling; on Ethereum, `readFees` still caps the reference priority fee at 0.5 gwei (`PRIORITY_FEE_RULES`), so sustained higher tip spikes escalate every 3 minutes up to at most 2.0 gwei.
 
 **Retry.** A row is late when it has no receipt 25 seconds after its last signature (`REPLACE_AFTER_MS`, one tick less 5 seconds). So the first tick after the submit already handles a lone relay, about 30 seconds after its signature; a relay that joins an armed alarm waits at most about 55 seconds. A retry is due for a late row when the row is not cancelling, its batch deadline has not passed, `nonce_used` is 0, and the row was signed by the current relayer key.
 

@@ -317,7 +317,8 @@ function replacementFees(row: PendingRow, quote: FeeQuote): Fees {
 function needsHigherFees(row: PendingRow, quote: FeeQuote, now: number): boolean {
   if (row.maxPriorityFee < quote.priorityFee || row.maxFee < quote.baseFee + quote.priorityFee) return true;
   if (now - row.signedAt < ESCALATE_AFTER_MS) return false;
-  return bumped(row.maxPriorityFee) <= MAX_PRIORITY_FEE_MULTIPLE * quote.priorityFee;
+  const capBase = quote.priorityFee > 0n ? quote.priorityFee : 1n;
+  return bumped(row.maxPriorityFee) <= MAX_PRIORITY_FEE_MULTIPLE * capBase;
 }
 
 /** The cancel transaction of a row: 0 from the relayer to itself, with no data, at the row's nonce. */

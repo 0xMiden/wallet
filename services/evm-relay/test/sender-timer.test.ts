@@ -895,6 +895,44 @@ describe('RelaySender retry simulation', () => {
     expect(world.sent).toEqual([world.sentAt(0), world.sentAt(0)]);
   });
 
+  it('escalates a zero-tip row up to MAX_PRIORITY_FEE_MULTIPLE wei when quote priorityFee is 0n', async () => {
+    const world = new World();
+    world.quote = { baseFee: 1_000n, priorityFee: 0n };
+    await world.submit({
+      maxFeePerGas: maxFeeOf(world.quote),
+      maxPriorityFeePerGas: 0n,
+      deadline: START / 1000 + 24 * 60 * 60
+    });
+    for (let step = 1; step <= 6; step += 1) {
+      world.now = START + step * ESCALATE_AFTER_MS;
+      await world.fire();
+    }
+    const tips = world.rows()[0];
+    expect(tips?.max_priority_fee).toBe(MAX_PRIORITY_FEE_MULTIPLE.toString());
+    expect(tips?.attempts).toBe(5);
+  });
+
+  it('escalates a zero-tip cancel up to MAX_PRIORITY_FEE_MULTIPLE wei when quote priorityFee is 0n', async () => {
+    const world = new World();
+    world.quote = { baseFee: 1_000n, priorityFee: 0n };
+    const deadline = START / 1000 + 60;
+    await world.submit({
+      maxFeePerGas: maxFeeOf(world.quote),
+      maxPriorityFeePerGas: 0n,
+      deadline
+    });
+    const cancelAt = deadline * 1000 + CANCEL_AFTER_DEADLINE_MS + 1;
+    world.now = cancelAt;
+    await world.fire();
+    expect(world.rows()[0]?.max_priority_fee).toBe('1');
+    for (let step = 1; step <= 5; step += 1) {
+      world.now = cancelAt + step * ESCALATE_AFTER_MS;
+      await world.fire();
+    }
+    expect(world.rows()[0]?.max_priority_fee).toBe(MAX_PRIORITY_FEE_MULTIPLE.toString());
+    expect(world.rows()[0]?.attempts).toBe(5);
+  });
+
   // Ethereum, 2026-12-28: signed at 19:00:14 with a low fee. Gas went up, and the Circle fee quote inside the batch
   // ended at 19:02:35. The replacement of 19:03:23 reverted and used 630,152 gas.
   describe('a gas spike with a fee quote inside the batch', () => {
