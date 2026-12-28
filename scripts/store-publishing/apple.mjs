@@ -88,7 +88,7 @@ export async function list(client, path, type) {
   return records;
 }
 
-async function appIdentity(client, options) {
+export async function appIdentity(client, options) {
   const { data } = await client.request('GET', `/v1/apps/${options.appId}?fields%5Bapps%5D=name%2CbundleId`);
   const app = resource(data, 'apps');
   if (app.id !== options.appId || app.attributes?.bundleId !== options.bundleId) {

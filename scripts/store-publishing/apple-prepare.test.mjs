@@ -19,16 +19,25 @@ const review = (id, state, overrides = {}) => ({
 });
 const activeReviewStates = 'READY_FOR_REVIEW,WAITING_FOR_REVIEW,IN_REVIEW,UNRESOLVED_ISSUES,CANCELING,COMPLETING';
 const origin = 'https://api.appstoreconnect.apple.com';
-function transport(versions, created = version(options.version)) {
+const appIdentityPath = `/v1/apps/${options.appId}?fields%5Bapps%5D=name%2CbundleId`;
+const appLink = { data: { type: 'apps', id: options.appId } };
+const withAppLink = item => ({
+  ...item,
+  relationships: { app: appLink, ...item.relationships }
+});
+const versionAppSubresource = /\/appStoreVersions\/[^/]+\/app(?:[/?#]|$)/;
+const hasNoVersionAppSubresource = calls => !calls.some(c => versionAppSubresource.test(c.path));
+function transport(versions, created = version(options.version), createdReply) {
   const calls = [];
   return {
     calls,
     async request(method, path, data) {
       calls.push({ method, path, data });
-      if (path === `/v1/apps/${options.appId}`) return { data: app };
+      if (path === appIdentityPath) return { data: app };
       if (method === 'GET' && path.startsWith(`/v1/apps/${options.appId}/appStoreVersions?`)) return { data: versions };
       if (method === 'POST' && path === '/v1/appStoreVersions') return { data: created };
-      if (path === `/v1/appStoreVersions/${created.id}/app`) return { data: app };
+      if (method === 'GET' && path === `/v1/appStoreVersions/${created.id}?include=app&fields%5Bapps%5D=name%2CbundleId`)
+        return createdReply ?? { data: withAppLink(created), included: [app] };
       throw new Error('Unexpected request');
     }
   };
@@ -48,6 +57,16 @@ test('creates a missing skeleton with automatic release after approval and no in
   const result = await prepare(client, options);
   assert.equal(result.reused, false);
   assert.equal(result.published, false);
+  assert.equal(hasNoVersionAppSubresource(client.calls), true);
+  assert.equal(client.calls[0].path, appIdentityPath);
+  const rereadUrl = new URL(
+    client.calls.find(c => c.method === 'GET' && c.path.startsWith('/v1/appStoreVersions/version-1-17-7?')).path,
+    origin
+  );
+  assert.deepEqual(Object.fromEntries(rereadUrl.searchParams), {
+    include: 'app',
+    'fields[apps]': 'name,bundleId'
+  });
   assert.deepEqual(client.calls.find(c => c.method === 'POST').data.body, {
     data: {
       type: 'appStoreVersions',
@@ -123,6 +142,7 @@ function renameTransport({
   versions,
   reviews = [],
   current = versions[0],
+  currentReply,
   updated,
   relatedApp = app,
   onRequest
@@ -137,10 +157,14 @@ function renameTransport({
         if (override !== undefined) return override;
       }
       const url = new URL(path, 'https://api.appstoreconnect.apple.com');
-      if (method === 'GET' && url.pathname === `/v1/apps/${options.appId}`) return { data: app };
+      if (method === 'GET' && path === appIdentityPath) return { data: app };
       if (method === 'GET' && url.pathname === `/v1/apps/${options.appId}/appStoreVersions`) return { data: versions };
       if (method === 'GET' && url.pathname === '/v1/reviewSubmissions') return { data: reviews };
-      if (method === 'GET' && url.pathname === `/v1/appStoreVersions/${versions[0]?.id}`) return { data: current };
+      if (method === 'GET' && url.pathname === `/v1/appStoreVersions/${versions[0]?.id}`) {
+        const linked = current.relationships?.build?.data;
+        const included = linked ? [relatedApp, { type: 'builds', id: linked.id }] : [relatedApp];
+        return currentReply ?? { data: withAppLink(current), included };
+      }
       if (method === 'PATCH' && url.pathname === `/v1/appStoreVersions/${versions[0]?.id}/relationships/build`)
         return undefined;
       if (method === 'PATCH' && url.pathname === `/v1/appStoreVersions/${versions[0]?.id}`)
@@ -150,8 +174,6 @@ function renameTransport({
             attributes: { ...current.attributes, ...data.body.data.attributes }
           }
         };
-      if (method === 'GET' && url.pathname === `/v1/appStoreVersions/${versions[0]?.id}/app`)
-        return { data: relatedApp };
       throw new Error(`Unexpected request: ${method} ${path}`);
     }
   };
@@ -193,7 +215,11 @@ test('renames a single strictly older DEVELOPER_REJECTED draft in place and deta
     client.calls.find(c => c.method === 'GET' && c.path.startsWith('/v1/appStoreVersions/version-1-17-6?')).path,
     origin
   );
-  assert.deepEqual(Object.fromEntries(rereadUrl.searchParams), { include: 'build' });
+  assert.deepEqual(Object.fromEntries(rereadUrl.searchParams), {
+    include: 'app,build',
+    'fields[apps]': 'name,bundleId'
+  });
+  assert.equal(hasNoVersionAppSubresource(client.calls), true);
   assert.deepEqual(
     client.calls.filter(c => c.method !== 'GET').map(c => [c.method, c.path, c.data?.body]),
     [
@@ -322,7 +348,15 @@ test('refuses duplicate paginated IDs, malformed IDs, wrong /app type, and misma
     versions: [version('1.17.6', 'DEVELOPER_REJECTED')],
     relatedApp: { ...app, type: 'users' }
   });
-  await assert.rejects(prepare(wrongAppType, options), /Malformed Apple/);
+  await assert.rejects(prepare(wrongAppType, options), /app identity/);
+  assert.equal(wrongAppType.calls.filter(c => c.method !== 'GET').length, 0);
+
+  const malformedIncludedApp = renameTransport({
+    versions: [version('1.17.6', 'DEVELOPER_REJECTED')],
+    relatedApp: { ...app, id: '../other' }
+  });
+  await assert.rejects(prepare(malformedIncludedApp, options), /Malformed Apple/);
+  assert.equal(malformedIncludedApp.calls.filter(c => c.method !== 'GET').length, 0);
 
   const wrongCompleteApp = renameTransport({
     versions: [version('1.17.6', 'DEVELOPER_REJECTED')],
@@ -496,9 +530,92 @@ test('tags Apple prepare failures with closed operation stages', async () => {
   const postCreateVerify = transport([version('1.17.6', 'READY_FOR_SALE')]);
   const verifyRequest = postCreateVerify.request.bind(postCreateVerify);
   postCreateVerify.request = async (method, path, data) => {
-    if (method === 'GET' && path === '/v1/appStoreVersions/version-1-17-7/app')
+    if (method === 'GET' && path === '/v1/appStoreVersions/version-1-17-7?include=app&fields%5Bapps%5D=name%2CbundleId')
       throw Object.assign(new Error('verify app boom'), { status: 503 });
     return verifyRequest(method, path, data);
   };
-  await assert.rejects(prepare(postCreateVerify, options), error => error.stage === 'apple-version-create');
+  await assert.rejects(
+    prepare(postCreateVerify, options),
+    error => error.stage === 'apple-version-create' && error.status === 503 && error.message === 'verify app boom'
+  );
+});
+
+test('refuses rename and create when included app identity or relationship is invalid', async () => {
+  const draft = {
+    ...version('1.17.6', 'DEVELOPER_REJECTED'),
+    relationships: { build: { data: null } }
+  };
+  const validDraft = withAppLink(draft);
+  const badReplies = [
+    { data: draft, included: [app] },
+    { data: { ...draft, relationships: { ...draft.relationships, app: { data: null } } }, included: [app] },
+    {
+      data: { ...draft, relationships: { ...draft.relationships, app: { data: { type: 'users', id: options.appId } } } },
+      included: [app]
+    },
+    {
+      data: { ...draft, relationships: { ...draft.relationships, app: { data: { type: 'apps', id: '999999' } } } },
+      included: [app]
+    },
+    { data: validDraft },
+    { data: validDraft, included: 'invalid' },
+    { data: validDraft, included: [] },
+    { data: validDraft, included: [app, { ...app, id: '999999' }] },
+    { data: validDraft, included: [{ ...app, attributes: { bundleId: 'another.app' } }] }
+  ];
+  for (const currentReply of badReplies) {
+    const client = renameTransport({ versions: [draft], currentReply });
+    await assert.rejects(prepare(client, options), /app identity/);
+    assert.equal(hasNoVersionAppSubresource(client.calls), true);
+    assert.equal(client.calls.filter(c => c.method !== 'GET').length, 0);
+  }
+
+  const created = version(options.version);
+  for (const drifted of [
+    { ...created, id: 'version-other' },
+    { ...created, attributes: { ...created.attributes, versionString: '1.17.8' } },
+    { ...created, attributes: { ...created.attributes, releaseType: 'MANUAL' } },
+    { ...created, attributes: { ...created.attributes, appStoreState: 'WAITING_FOR_REVIEW' } }
+  ]) {
+    const driftedCreated = transport([version('1.17.6', 'READY_FOR_SALE')], created, {
+      data: withAppLink(drifted),
+      included: [app]
+    });
+    await assert.rejects(prepare(driftedCreated, options), /identity/);
+    assert.equal(driftedCreated.calls.filter(c => c.method === 'POST').length, 1);
+    assert.equal(hasNoVersionAppSubresource(driftedCreated.calls), true);
+  }
+
+  for (const createdReply of [
+    { data: created, included: [app] },
+    { data: withAppLink(created), included: [] },
+    { data: withAppLink(created), included: [app, { ...app, id: '999999' }] },
+    { data: withAppLink(created), included: [{ ...app, attributes: { bundleId: 'another.app' } }] }
+  ]) {
+    const client = transport([version('1.17.6', 'READY_FOR_SALE')], created, createdReply);
+    await assert.rejects(prepare(client, options), /app identity/);
+    assert.equal(client.calls.filter(c => c.method === 'POST').length, 1);
+    assert.equal(hasNoVersionAppSubresource(client.calls), true);
+  }
+
+  const linkedDraft = {
+    ...version('1.17.6', 'DEVELOPER_REJECTED'),
+    relationships: { build: { data: { type: 'builds', id: 'build-1' } } }
+  };
+  const buildFirstHappy = renameTransport({
+    versions: [linkedDraft],
+    currentReply: { data: withAppLink(linkedDraft), included: [{ type: 'builds', id: 'build-1' }, app] }
+  });
+  assert.equal((await prepare(buildFirstHappy, options)).renamed, true);
+  assert.equal(buildFirstHappy.calls.filter(c => c.method === 'PATCH').length, 2);
+
+  const buildFirstMismatch = renameTransport({
+    versions: [linkedDraft],
+    currentReply: {
+      data: withAppLink(linkedDraft),
+      included: [{ type: 'builds', id: 'build-1' }, { ...app, attributes: { bundleId: 'another.app' } }]
+    }
+  });
+  await assert.rejects(prepare(buildFirstMismatch, options), /app identity/);
+  assert.equal(buildFirstMismatch.calls.filter(c => c.method !== 'GET').length, 0);
 });
