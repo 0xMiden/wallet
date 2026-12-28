@@ -1449,6 +1449,11 @@ it('keeps offscreen guardian diagnostics root-only, clears on proposalStep, and 
   annotateCrash(proposed, { proposalStep: 'proposal_create' });
   expect(snapshotCrashDiagnostics(proposed)).not.toHaveProperty('offscreenGuardianSubstep');
 
+  const completed = new Error('completion failed');
+  annotateOffscreenGuardian(completed, diag);
+  annotateCrash(completed, { completionStep: 'result_read' });
+  expect(snapshotCrashDiagnostics(completed)).not.toHaveProperty('offscreenGuardianSubstep');
+
   const forged = new Error('forged');
   annotateCrash(forged, diag);
   expect(snapshotCrashDiagnostics(forged)).toEqual({});
