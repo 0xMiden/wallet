@@ -26,6 +26,7 @@ import { broadcastTransaction, readFees, readMinedReceipts } from './chain';
 import type { GasMode } from './config';
 import { durableSettings, SettingsStore, type RpcWrite, type RpcWriteResult, type SettingsRecord } from './gas-mode';
 import type { Hex } from './parse';
+import { simulateRetry } from './retry-simulation';
 import { SenderEndpoints } from './rpc-settings';
 import { relayerAddress, relayerKey } from './secrets';
 import {
@@ -200,6 +201,7 @@ export class RelaySenderObject extends DurableObject<Env> {
       broadcast: async (chainId, raw) => broadcastTransaction(await endpoints.env(), chainId, raw),
       receipts: async (chainId, hashes) => readMinedReceipts(await endpoints.env(), chainId, hashes),
       fees: async chainId => readFees(await endpoints.env(), chainId),
+      simulate: async (chainId, call) => simulateRetry(await endpoints.env(), chainId, call),
       alarmAt: () => storage.getAlarm(),
       schedule: atMs => storage.setAlarm(atMs),
       now: () => Date.now()

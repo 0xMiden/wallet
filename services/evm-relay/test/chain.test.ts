@@ -30,7 +30,6 @@ import {
   RpcUnavailableError,
   broadcastTransaction,
   createRpcReader,
-  maxFeeOf,
   readFees,
   readReceipts,
   type CachedCode,
@@ -513,7 +512,7 @@ describe('readRelay', () => {
       { method: 'eth_getTransactionCount', params: [ADDRESS, 'pending'] },
       { method: 'eth_getTransactionCount', params: [RELAYER, 'pending'] },
       { method: 'eth_getBalance', params: [RELAYER, 'latest'] },
-      { method: 'eth_feeHistory', params: ['0x1', 'latest', []] },
+      { method: 'eth_feeHistory', params: ['0x5', 'latest', [10]] },
       { method: 'eth_maxPriorityFeePerGas', params: [] },
       { method: 'eth_estimateGas', params: [{ from: RELAYER, to: ADDRESS, data: '0xabcd', value: '0x0' }] },
       getSeq,
@@ -710,7 +709,7 @@ describe('createRpcReader quote read', () => {
     });
     expect(node.batches[0]).toEqual([
       { method: 'eth_getCode', params: [ADDRESS, 'latest'] },
-      { method: 'eth_feeHistory', params: ['0x1', 'latest', []] },
+      { method: 'eth_feeHistory', params: ['0x5', 'latest', [10]] },
       { method: 'eth_maxPriorityFeePerGas', params: [] },
       {
         method: 'eth_estimateGas',
@@ -1356,11 +1355,10 @@ describe('readFees', () => {
     });
     expect(node.batches).toEqual([
       [
-        { method: 'eth_feeHistory', params: ['0x1', 'latest', []] },
+        { method: 'eth_feeHistory', params: ['0x5', 'latest', [10]] },
         { method: 'eth_maxPriorityFeePerGas', params: [] }
       ]
     ]);
-    expect(maxFeeOf({ baseFee: 2n, priorityFee: 1n })).toBe(5n);
   });
 
   it('fails when the chain has no RPC URL', async () => {

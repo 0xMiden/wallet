@@ -92,8 +92,8 @@ describe('GET /v1/account', () => {
   });
 
   describe('the sponsor reserve', () => {
-    // 1,000,000 gas at a maxFeePerGas of 2 x 1 gwei + 0.1 gwei.
-    const RESERVE = SPONSOR_RESERVE_GAS * 2_100_000_000n;
+    // 1,000,000 gas at a maxFeePerGas of 4 x 1 gwei + 0.1 gwei.
+    const RESERVE = SPONSOR_RESERVE_GAS * 4_100_000_000n;
     const fundsOf = (balance: bigint) => ({ balance, baseFee: 1_000_000_000n, priorityFee: 100_000_000n });
 
     it('answers relayerFunded true for a relayer balance that is exactly the reserve, with no log line', async () => {

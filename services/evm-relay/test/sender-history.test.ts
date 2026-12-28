@@ -9,9 +9,11 @@ import { TEST_EXECUTOR, TEST_RPC_URL, fakeReceipt, type FakeCost } from './harne
 import { memoryDatabase, type MemoryDatabase } from './sqlite';
 import { RpcUnavailableError, readMinedReceipts, type Fetcher, type ReceiptStatus } from '../src/chain';
 import { isRecord } from '../src/http';
+import type { RetryCall, RetrySimulation } from '../src/retry-simulation';
 import {
   CANCEL_AFTER_DEADLINE_MS,
   CANCEL_GAS,
+  ESCALATE_AFTER_MS,
   FINAL_ROW_TTL_MS,
   HISTORY_MAX_ROWS,
   HISTORY_PAGE_MAX,
@@ -93,6 +95,9 @@ class World {
   now = START;
   alarm: number | null = null;
   readonly sent: Hex[] = [];
+  /** The answer to each simulation of a late row, and the calls that were simulated. */
+  simulation: RetrySimulation = 'succeeds';
+  readonly simulated: RetryCall[] = [];
   readonly status = new Map<Hex, ReceiptStatus>();
   readonly costs = new Map<Hex, FakeCost>();
   readonly sender: RelaySender;
@@ -109,6 +114,10 @@ class World {
       receipts: async (_chainId, hashes) =>
         hashes.map(hash => fakeReceipt(this.status.get(hash), this.costs.get(hash))),
       fees: async () => ({ baseFee: 1_000_000_000n, priorityFee: 100_000_000n }),
+      simulate: async (_chainId, call) => {
+        this.simulated.push(call);
+        return this.simulation;
+      },
       alarmAt: async () => this.alarm,
       schedule: async atMs => {
         this.alarm = atMs;
@@ -412,7 +421,7 @@ describe('RelaySender operator jobs', () => {
     expect(parseTransaction(world.sentAt(0))).toMatchObject({ to: TOKEN, data: APPROVE_DATA, nonce: 5 });
 
     // A fee replacement signs the same call to the token at the same nonce.
-    world.now = START + REPLACE_AFTER_MS;
+    world.now = START + ESCALATE_AFTER_MS;
     await world.fire();
     const replacement = parseTransaction(world.sentAt(1));
     expect(replacement).toMatchObject({ type: 'eip1559', to: TOKEN, data: APPROVE_DATA, nonce: 5, gas: 240_000n });
@@ -882,14 +891,31 @@ describe('RelaySender gas bridge', () => {
   it('keeps the value in a fee replacement', async () => {
     const world = new World();
     await world.submit(bridgeJob());
-    world.now = START + REPLACE_AFTER_MS;
+    world.now = START + ESCALATE_AFTER_MS;
     await world.fire();
+    expect(world.simulated).toEqual([expect.objectContaining({ from: TEST_EXECUTOR, value: VALUE })]);
     const replaced = parseTransaction(world.sentAt(1));
     expect(world.sentAt(1)).not.toBe(world.sentAt(0));
     expect(replaced.value).toBe(VALUE);
     expect(replaced.nonce).toBe(5);
-    expect(replaced.maxFeePerGas).toBe(2_415_000_000n);
+    expect(replaced.maxFeePerGas).toBe(4_100_000_000n);
     expect(world.page(10).pending.map(row => row.attempts)).toEqual([2]);
+  });
+
+  it('cancels a late bridge that reverts in simulation, and the cancel carries no value', async () => {
+    const world = new World();
+    await world.submit(bridgeJob());
+    world.simulation = 'reverts';
+    world.now = START + REPLACE_AFTER_MS;
+    await world.fire();
+    const cancel = world.sentAt(1);
+    expect(parseTransaction(cancel)).toMatchObject({ to: TEST_EXECUTOR, nonce: 5, gas: CANCEL_GAS });
+    expect(parseTransaction(cancel).value ?? 0n).toBe(0n);
+
+    world.status.set(keccak256(cancel), 'success');
+    world.now += T;
+    await world.fire();
+    expect(world.page(10).rows).toEqual([expect.objectContaining({ kind: 'bridge', state: 'expired' })]);
   });
 
   it('refuses a value on a relay and on a rebalance, before it signs or stores anything', async () => {

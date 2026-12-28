@@ -4,7 +4,15 @@
 // `gasStatusOf` gives the relays left of a chain from the funds and the stats of its Sender.
 import { decodeFunctionResult, encodeFunctionData, erc20Abi, hexToBigInt, isHex } from 'viem';
 
-import { RpcUnavailableError, type FeeQuote, type RpcCall, type RpcOutcome } from '../chain';
+import {
+  FEE_HISTORY,
+  PRIORITY_FEE,
+  priorityFeeOf,
+  RpcUnavailableError,
+  type FeeQuote,
+  type RpcCall,
+  type RpcOutcome
+} from '../chain';
 import type { ChainConfig, Hex, PriceSymbol } from '../config';
 import { MAX_TOKEN_DECIMALS } from '../fee';
 import { isRecord } from '../http';
@@ -22,8 +30,6 @@ import {
 const MAX_SYMBOL_LENGTH = 32;
 /** A symbol of printable characters only: no control character and no format character (bidi, zero width). */
 const SYMBOL_TEXT = /^[^\p{Cc}\p{Cf}]+$/u;
-const FEE_HISTORY: RpcCall = { method: 'eth_feeHistory', params: ['0x1', 'latest', []] };
-const PRIORITY_FEE: RpcCall = { method: 'eth_maxPriorityFeePerGas', params: [] };
 
 /** What the overview knows of a token without a read. */
 export interface TokenFacts {
@@ -139,9 +145,9 @@ function nextBaseFee(outcome: RpcOutcome | undefined): bigint {
 }
 
 /** The fees, or null when the node did not give them. The overview then has no cost estimate, but the chain stays. */
-function feesOf(history: RpcOutcome | undefined, priority: RpcOutcome | undefined): FeeQuote | null {
+function feesOf(chainId: number, history: RpcOutcome | undefined, priority: RpcOutcome | undefined): FeeQuote | null {
   try {
-    return { baseFee: nextBaseFee(history), priorityFee: quantityOf(priority) };
+    return { baseFee: nextBaseFee(history), priorityFee: priorityFeeOf(chainId, history, priority) };
   } catch (error) {
     if (error instanceof RpcUnavailableError) return null;
     throw error;
@@ -238,7 +244,7 @@ export async function readChainFunds(
 
   const outcomes = await rpc(chain.chainId, calls);
   const nativeBalance = quantityOf(outcomes[0]);
-  const fees = feesOf(outcomes[1], outcomes[2]);
+  const fees = feesOf(chain.chainId, outcomes[1], outcomes[2]);
   const tokens: TokenFunds[] = [];
   for (const slot of slots) {
     const funds = tokenFundsOf(slot, outcomes, cache);

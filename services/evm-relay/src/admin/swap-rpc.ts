@@ -2,13 +2,10 @@
 // an RPC failure, and an RPC failure is `502 rpc_unavailable`. The error never holds the node's message or the URL.
 import { hexToBigInt, isHex } from 'viem';
 
-import type { RpcCall, RpcOutcome } from '../chain';
+import { priorityFeeOf, type RpcCall, type RpcOutcome } from '../chain';
 import { ApiError } from '../errors';
 import { isRecord } from '../http';
 import type { Hex } from '../parse';
-
-export const FEE_HISTORY: RpcCall = { method: 'eth_feeHistory', params: ['0x1', 'latest', []] };
-export const PRIORITY_FEE: RpcCall = { method: 'eth_maxPriorityFeePerGas', params: [] };
 
 export function rpcUnavailable(): ApiError {
   return new ApiError(502, 'rpc_unavailable', 'The chain RPC does not answer.');
@@ -69,6 +66,15 @@ export function nextBaseFee(outcome: RpcOutcome | undefined): bigint {
   const next: unknown = fees[fees.length - 1];
   if (!isHex(next)) throw rpcUnavailable();
   return hexToBigInt(next);
+}
+
+/** The tip of a transaction on the chain, by the rule of src/chain.ts. */
+export function priorityFee(
+  chainId: number,
+  history: RpcOutcome | undefined,
+  suggestion: RpcOutcome | undefined
+): bigint {
+  return decoded(() => priorityFeeOf(chainId, history, suggestion));
 }
 
 /** Run a decode of a result. A result that does not decode is an RPC failure. */

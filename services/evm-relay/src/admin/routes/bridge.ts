@@ -18,7 +18,7 @@
 import { encodeAbiParameters, keccak256, numberToHex, parseAbiParameters } from 'viem';
 
 import { tokenAmountText } from '../../audit';
-import { maxFeeOf, RpcUnavailableError, type RpcCall, type RpcOutcome } from '../../chain';
+import { FEE_HISTORY, maxFeeOf, PRIORITY_FEE, RpcUnavailableError, type RpcCall, type RpcOutcome } from '../../chain';
 import { USD_SYMBOL, type ChainConfig, type PriceSymbol } from '../../config';
 import { ApiError, invalidRequest, unsupportedChain } from '../../errors';
 import type { Decimal } from '../../fee';
@@ -44,7 +44,7 @@ import {
 } from '../contract';
 import { nearNative, nearQuote, nearStatus, NearError, type NearNative, type NearQuote } from '../near';
 import { deviationBps, passesPriceCheck } from '../swap-price';
-import { FEE_HISTORY, PRIORITY_FEE, gasEstimate, nextBaseFee, quantity, rpcUnavailable } from '../swap-rpc';
+import { gasEstimate, nextBaseFee, priorityFee, quantity, rpcUnavailable } from '../swap-rpc';
 import { appendAudit } from './audit';
 
 /** The gas limit of the transfer is the estimate plus this percentage, as on the relay route. */
@@ -216,7 +216,7 @@ function sourceStateOf(outcomes: readonly RpcOutcome[]): SourceState {
     relayerNonce: Number(nonce),
     relayerBalance: quantity(outcomes[1]),
     baseFee: nextBaseFee(outcomes[2]),
-    priorityFee: quantity(outcomes[3])
+    priorityFee: priorityFee(BRIDGE_SOURCE_CHAIN_ID, outcomes[2], outcomes[3])
   };
 }
 

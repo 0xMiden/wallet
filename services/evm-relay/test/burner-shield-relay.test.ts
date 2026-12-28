@@ -332,6 +332,7 @@ describe('Burner Shield relay extensions', () => {
         return hashes.map(() => fakeReceipt(status ?? undefined));
       },
       fees: async () => ({ baseFee: 1n, priorityFee: 1n }),
+      simulate: async () => 'succeeds',
       alarmAt: async () => NOW_MS + 30_000,
       schedule: async () => {
         scheduledCalls += 1;
@@ -594,6 +595,7 @@ describe('Burner Shield relay extensions', () => {
         return hashes.map(() => null);
       },
       fees: async () => ({ baseFee: 1n, priorityFee: 1n }),
+      simulate: async () => 'succeeds',
       alarmAt: async () => NOW_MS + 30_000,
       schedule: async () => {},
       now: () => clock

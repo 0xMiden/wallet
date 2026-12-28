@@ -21,7 +21,7 @@ import {
 } from 'viem';
 
 import { symbolText, tokenAmountText } from '../../audit';
-import { RpcUnavailableError, maxFeeOf, type RpcCall, type RpcOutcome } from '../../chain';
+import { FEE_HISTORY, maxFeeOf, PRIORITY_FEE, RpcUnavailableError, type RpcCall, type RpcOutcome } from '../../chain';
 import { USD_SYMBOL, type ChainConfig, type PriceSymbol } from '../../config';
 import { ApiError, invalidRequest } from '../../errors';
 import { MAX_TOKEN_DECIMALS, NATIVE_DECIMALS, type Decimal } from '../../fee';
@@ -46,14 +46,13 @@ import {
 import { deviationBps, passesPriceCheck, priceFloor, quotedMinAmountOut, referenceOut } from '../swap-price';
 import { appendAudit } from './audit';
 import {
-  FEE_HISTORY,
-  PRIORITY_FEE,
   callResult,
   decoded,
   estimateCall,
   ethCall,
   gasEstimate,
   nextBaseFee,
+  priorityFee,
   quantity,
   rpcUnavailable
 } from '../swap-rpc';
@@ -280,7 +279,7 @@ async function readRebalance(
     relayerNonce: Number(nonce),
     relayerBalance: quantity(outcomes[5]),
     baseFee: nextBaseFee(outcomes[6]),
-    priorityFee: quantity(outcomes[7]),
+    priorityFee: priorityFee(chain.chainId, outcomes[6], outcomes[7]),
     quotes: FEE_TIERS.map((_fee, index) => quoteOf(outcomes[8 + index]))
   };
   return { state, price };

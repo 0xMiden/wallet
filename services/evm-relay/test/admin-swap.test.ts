@@ -339,7 +339,7 @@ describe('POST /admin/api/swap', () => {
     expect(tx.value ?? 0n).toBe(0n);
     expect(tx.nonce).toBe(7);
     expect(tx.gas).toBe(180_000n);
-    expect(tx.maxFeePerGas).toBe(2_100_000_000n);
+    expect(tx.maxFeePerGas).toBe(4_100_000_000n);
     expect(tx.maxPriorityFeePerGas).toBe(100_000_000n);
 
     const multicall = decodeFunctionData({ abi: ROUTER_ABI, data: tx.data });
@@ -494,7 +494,7 @@ describe('POST /admin/api/swap', () => {
 
   it('answers relayer_unfunded when the relayer cannot pay the gas', async () => {
     const made = swapFixture();
-    made.state.nativeBalance = 180_000n * 2_100_000_000n - 1n;
+    made.state.nativeBalance = 180_000n * 4_100_000_000n - 1n;
     await expect(swap(made.context)).rejects.toMatchObject({ status: 503, code: 'relayer_unfunded' });
   });
 

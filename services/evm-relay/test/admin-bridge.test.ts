@@ -351,7 +351,7 @@ describe('POST /admin/api/bridge/quote', () => {
 
   it('refuses an amount that the relayer cannot send with the gas of the transfer', async () => {
     const made = quoteFixture();
-    made.state.balance = AMOUNT_IN + 21_000n * 2_100_000_000n - 1n;
+    made.state.balance = AMOUNT_IN + 21_000n * 4_100_000_000n - 1n;
     await expect(bridgeQuote(made.context)).rejects.toMatchObject({ status: 409, code: 'insufficient_balance' });
     expect(made.near.requests).toHaveLength(0);
   });
@@ -510,7 +510,7 @@ describe('POST /admin/api/bridge', () => {
     expect(tx.data ?? '0x').toBe('0x');
     expect(tx.nonce).toBe(7);
     expect(tx.gas).toBe(25_200n);
-    expect(tx.maxFeePerGas).toBe(2_100_000_000n);
+    expect(tx.maxFeePerGas).toBe(4_100_000_000n);
     expect(tx.maxPriorityFeePerGas).toBe(100_000_000n);
     expect(tx.authorizationList).toBeUndefined();
     expect(row?.evm_address).toBe(DEPOSIT);
@@ -650,7 +650,7 @@ describe('POST /admin/api/bridge', () => {
 
   it('checks the balance again with the estimate of the transfer', async () => {
     const made = bridgeFixture();
-    made.state.balance = AMOUNT_IN + 21_000n * 2_100_000_000n;
+    made.state.balance = AMOUNT_IN + 21_000n * 4_100_000_000n;
     made.state.estimate = 100_000n;
     await expect(bridge(made.context)).rejects.toMatchObject({ status: 409, code: 'insufficient_balance' });
     expect(made.near.requests).toHaveLength(1);
