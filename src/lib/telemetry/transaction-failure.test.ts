@@ -19,6 +19,7 @@ import {
   REOWN_BACKGROUND_ANSWERS
 } from 'lib/walletconnect/native-request-failure';
 
+import { annotateBridgeTimeout } from './bridge-receive-failure';
 import { resolveTelemetryContext } from './context';
 import { captureCrash } from './crash';
 import { annotateCrash, snapshotCrashDiagnostics } from './crash-diagnostics';
@@ -3296,8 +3297,10 @@ describe('kernel-program subcause diagnostics', () => {
     const inlineReport = jest.mocked(captureCrash).mock.calls[0]?.[0] as Error;
     expect(snapshotCrashDiagnostics(inlineReport)).not.toHaveProperty('offscreenGuardianSubstep');
   });
+});
 
-  it('forwards closed delivery timeout diagnostics only for delivery_timed_out', () => {
+describe('delivery timeout diagnostics', () => {
+  it('forwards closed delivery timeout diagnostics only for delivery_timed_out and ignores upstream error annotations', () => {
     const timeout = {
       bridgeTimeoutPhase: 'ready',
       bridgeTimeoutCutoffBasis: 'ready_at',
@@ -3325,10 +3328,12 @@ describe('kernel-program subcause diagnostics', () => {
     });
 
     jest.mocked(captureCrash).mockClear();
+    const upstreamError = new Error('Wallet deposit request failed');
+    annotateBridgeTimeout(upstreamError, timeout);
     reportTransactionFailure({
       type: 'bridged-receive',
       point: 'bridge_receive_settlement',
-      error: 'Wallet deposit request failed',
+      error: upstreamError,
       bridgeReceive: {
         route: 'usdcx',
         step: 'wallet_deposit',
