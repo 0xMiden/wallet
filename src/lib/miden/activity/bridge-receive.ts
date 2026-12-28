@@ -136,7 +136,7 @@ function relayFailure(messageKey: string, cause: Error): RelayJobFailure {
   return {
     error: getMessage(messageKey),
     errorId: 'raw_bridge_deposit_failed',
-    failure: { step: 'wallet_deposit', cause, requestClient: 'relay' }
+    failure: { step: 'wallet_deposit', cause, requestClient: 'relay', origin: 'reconciler' }
   };
 }
 

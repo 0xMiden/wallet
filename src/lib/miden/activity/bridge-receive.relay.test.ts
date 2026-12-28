@@ -167,7 +167,7 @@ describe('an AggLayer row that holds a relay job', () => {
       {
         error: `text:${key}`,
         errorId: 'raw_bridge_deposit_failed',
-        failure: { step: 'wallet_deposit', cause, requestClient: 'relay' }
+        failure: { step: 'wallet_deposit', cause, requestClient: 'relay', origin: 'reconciler' }
       },
       undefined,
       expect.objectContaining({ canUpdate: expect.any(Function) })
@@ -464,7 +464,7 @@ describe('a Circle (USDCx) row that holds a relay job', () => {
       expect.objectContaining({
         error: `text:${key}`,
         errorId: 'raw_bridge_deposit_failed',
-        failure: expect.objectContaining({ step: 'wallet_deposit', requestClient: 'relay' })
+        failure: expect.objectContaining({ step: 'wallet_deposit', requestClient: 'relay', origin: 'reconciler' })
       }),
       undefined,
       expect.objectContaining({ canUpdate: expect.any(Function) })

@@ -200,6 +200,91 @@ const bridgeTimeoutStore = rootDiagnosticStore(validateBridgeTimeoutDiagnostics)
 export const annotateBridgeTimeout = bridgeTimeoutStore.annotate;
 export const snapshotBridgeTimeout = bridgeTimeoutStore.snapshot;
 
+/** Which code path reported a failed inbound bridge deposit write. */
+export const BRIDGE_RECEIVE_FAILURE_ORIGINS = ['deposit_screen', 'reconciler'] as const;
+export type BridgeReceiveFailureOrigin = (typeof BRIDGE_RECEIVE_FAILURE_ORIGINS)[number];
+
+/** Configured EVM source network mapped from chain id; never a raw arbitrary number. */
+export const BRIDGE_SOURCE_NETWORKS = [
+  'ethereum',
+  'base',
+  'arbitrum',
+  'arc',
+  'sepolia',
+  'base_sepolia',
+  'arbitrum_sepolia',
+  'arc_testnet',
+  'other',
+  'unrecorded'
+] as const;
+export type BridgeSourceNetwork = (typeof BRIDGE_SOURCE_NETWORKS)[number];
+
+const BRIDGE_SOURCE_NETWORK_BY_CHAIN_ID = new Map<number, BridgeSourceNetwork>([
+  [1, 'ethereum'],
+  [8453, 'base'],
+  [42161, 'arbitrum'],
+  [5042, 'arc'],
+  [11155111, 'sepolia'],
+  [84532, 'base_sepolia'],
+  [421614, 'arbitrum_sepolia'],
+  [5042002, 'arc_testnet']
+]);
+
+/** Maps a stored chain id to its closed source network label; never forwards arbitrary numbers. */
+export function bridgeSourceNetworkOf(chainId: unknown): BridgeSourceNetwork {
+  if (chainId === undefined || chainId === null) return 'unrecorded';
+  if (typeof chainId !== 'number' || !Number.isInteger(chainId)) return 'other';
+  return BRIDGE_SOURCE_NETWORK_BY_CHAIN_ID.get(chainId) ?? 'other';
+}
+
+/** Closed error class behind `evm error reverted` on relayed inbound bridge failures. */
+export const BRIDGE_RELAY_ERRORS = [
+  'relay_reverted',
+  'relay_provider_reverted',
+  'evm_tx_reverted',
+  'viem_reverted',
+  'other'
+] as const;
+export type BridgeRelayError = (typeof BRIDGE_RELAY_ERRORS)[number];
+
+/** Closed relay/source diagnostics attached in `walletDiagnostics` without changing Sentry grouping. */
+export type BridgeRelayDiagnostics = {
+  bridgeRelayError?: BridgeRelayError;
+  bridgeReceiveFailureOrigin?: BridgeReceiveFailureOrigin;
+  bridgeSourceNetwork?: BridgeSourceNetwork;
+};
+
+export const BRIDGE_RELAY_DIAGNOSTIC_KEYS = [
+  'bridgeRelayError',
+  'bridgeReceiveFailureOrigin',
+  'bridgeSourceNetwork'
+] as const;
+
+/** Filters an arbitrary relay diagnostic object down to own data properties in the closed sets. */
+export function sanitizeBridgeRelayDiagnostics(source: unknown): BridgeRelayDiagnostics {
+  if (typeof source !== 'object' || source === null || Array.isArray(source)) return {};
+  const result: BridgeRelayDiagnostics = {};
+  const relayError = pickClosed(safeOwnDiagnosticData(source, 'bridgeRelayError'), BRIDGE_RELAY_ERRORS);
+  if (relayError !== undefined) result.bridgeRelayError = relayError;
+  const origin = pickClosed(
+    safeOwnDiagnosticData(source, 'bridgeReceiveFailureOrigin'),
+    BRIDGE_RECEIVE_FAILURE_ORIGINS
+  );
+  if (origin !== undefined) result.bridgeReceiveFailureOrigin = origin;
+  const sourceNetwork = pickClosed(safeOwnDiagnosticData(source, 'bridgeSourceNetwork'), BRIDGE_SOURCE_NETWORKS);
+  if (sourceNetwork !== undefined) result.bridgeSourceNetwork = sourceNetwork;
+  return result;
+}
+
+function validateBridgeRelayDiagnostics(source: unknown): BridgeRelayDiagnostics | undefined {
+  const safe = sanitizeBridgeRelayDiagnostics(source);
+  return Object.keys(safe).length > 0 ? safe : undefined;
+}
+
+const bridgeRelayStore = rootDiagnosticStore(validateBridgeRelayDiagnostics);
+export const annotateBridgeRelayDiagnostics = bridgeRelayStore.annotate;
+export const snapshotBridgeRelayDiagnostics = bridgeRelayStore.snapshot;
+
 /** What failed an inbound bridge's row, as its writer knows it. Only the row's crash report reads it; it is never stored. */
 export interface BridgeReceiveFailureSource {
   step: BridgeReceiveFailureStep;
@@ -208,6 +293,8 @@ export interface BridgeReceiveFailureSource {
   balanceCheck?: BridgeBalanceCheck;
   orphanCheck?: BridgeOrphanCheck;
   sourceRoute?: BridgeSourceRoute;
+  sourceNetwork?: BridgeSourceNetwork;
+  origin?: BridgeReceiveFailureOrigin;
   requestClient?: BridgeReceiveRequestClient;
   timeout?: BridgeTimeoutDiagnostics;
 }
@@ -268,6 +355,7 @@ const MAX_LINKS = 8;
 const TEXT_LIMIT = 16_384;
 
 const REVERTED_ERRORS = new Set<unknown>([
+  'RelayRevertedError',
   'ExecutionRevertedError',
   'ContractFunctionRevertedError',
   'EvmTransactionRevertedError'
@@ -379,6 +467,31 @@ function linksOf(error: unknown): Link[] {
 function httpStatus(link: Link): string {
   const status = typeof link.status === 'number' ? link.status : Number(/^Status: (\d{1,3})$/m.exec(link.text)?.[1]);
   return Number.isInteger(status) && status >= 100 && status <= 599 ? String(status) : 'other';
+}
+
+function isRevertedLink(link: Link): boolean {
+  return (
+    REVERTED_ERRORS.has(link.name) ||
+    /\breverted\b/i.test(link.text) ||
+    (link.name === 'RelayProviderRpcError' && link.code === 3)
+  );
+}
+
+/** Classifies the error class behind a reverted inbound bridge failure without forwarding error text. */
+export function classifyBridgeRelayError(error: unknown): BridgeRelayError | undefined {
+  const revertedLinks = linksOf(error).filter(isRevertedLink);
+  if (revertedLinks.length === 0) return undefined;
+  if (revertedLinks.some(link => link.name === 'RelayRevertedError')) return 'relay_reverted';
+  if (revertedLinks.some(link => link.name === 'RelayProviderRpcError')) return 'relay_provider_reverted';
+  if (revertedLinks.some(link => link.name === 'EvmTransactionRevertedError')) return 'evm_tx_reverted';
+  if (
+    revertedLinks.some(
+      link => link.name === 'ExecutionRevertedError' || link.name === 'ContractFunctionRevertedError'
+    )
+  ) {
+    return 'viem_reverted';
+  }
+  return 'other';
 }
 
 /** The library error a failure names, matched against fixed wording and error classes; its text is never returned. */

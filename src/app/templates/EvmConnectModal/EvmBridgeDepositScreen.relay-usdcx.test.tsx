@@ -716,7 +716,11 @@ describe('EvmBridgeDepositScreen from a relay source: Circle xReserve', () => {
       expect.objectContaining({
         error: 'depositFlowRelayReverted',
         errorId: 'raw_bridge_deposit_failed',
-        failure: expect.objectContaining({ step: 'wallet_deposit', requestClient: 'relay' })
+        failure: expect.objectContaining({
+          step: 'wallet_deposit',
+          requestClient: 'relay',
+          origin: 'deposit_screen'
+        })
       })
     );
   });

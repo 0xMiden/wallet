@@ -241,6 +241,27 @@ export type GuardianOutageReason = (typeof GUARDIAN_OUTAGE_REASONS)[number];
 const ONE_CLICK_QUOTE_FAILURES = ['no_liquidity', 'invalid_recipient', 'http_refused', 'upstream', 'other'] as const;
 export type OneClickQuoteFailure = (typeof ONE_CLICK_QUOTE_FAILURES)[number];
 
+export const BRIDGE_DEPOSIT_NOTICE_STEPS = ['amount', 'address'] as const;
+export type BridgeDepositNoticeStep = (typeof BRIDGE_DEPOSIT_NOTICE_STEPS)[number];
+export const BRIDGE_DEPOSIT_NOTICE_ROUTES = ['agglayer', 'epoch', 'usdcx'] as const;
+export type BridgeDepositNoticeRoute = (typeof BRIDGE_DEPOSIT_NOTICE_ROUTES)[number];
+export const BRIDGE_DEPOSIT_NOTICE_REASONS = [
+  'amount_below_fee',
+  'relayer_unfunded',
+  'config_mismatch',
+  'reserve_unavailable',
+  'epoch_quote_failed',
+  'chain_not_served',
+  'arrival_funds_short',
+  'arrival_pricing_failed',
+  'terms_missing_reserve',
+  'terms_epoch_changed',
+  'terms_circle_changed',
+  'epoch_requote_unavailable',
+  'epoch_requote_failed'
+] as const;
+export type BridgeDepositNoticeReason = (typeof BRIDGE_DEPOSIT_NOTICE_REASONS)[number];
+
 export type UiEvidenceInput =
   | { kind: 'guardian_outage'; guardianOutageReason: GuardianOutageReason }
   | { kind: 'earn_deposit_submit'; earnDepositSubmitOrigin: EarnDepositSubmitOrigin }
@@ -293,6 +314,12 @@ export type UiEvidenceInput =
       kind: 'perps_order_submit';
       perpsOrderSubmitOrigin: PerpsOrderSubmitOrigin;
       perpsOrderErrorCode: PerpsOrderErrorCode;
+    }
+  | {
+      kind: 'bridge_deposit_notice';
+      bridgeDepositNoticeStep: BridgeDepositNoticeStep;
+      bridgeDepositNoticeRoute: BridgeDepositNoticeRoute;
+      bridgeDepositNoticeReason: BridgeDepositNoticeReason;
     };
 export type UiProducerDiagnostics = {
   confirmApprovalFailureOrigin?: ConfirmApprovalFailureOrigin;
@@ -324,6 +351,9 @@ export type UiProducerDiagnostics = {
   backupExportFailureStage?: BackupExportFailureStage;
   perpsOrderSubmitOrigin?: PerpsOrderSubmitOrigin;
   perpsOrderErrorCode?: PerpsOrderErrorCode;
+  bridgeDepositNoticeStep?: BridgeDepositNoticeStep;
+  bridgeDepositNoticeRoute?: BridgeDepositNoticeRoute;
+  bridgeDepositNoticeReason?: BridgeDepositNoticeReason;
 };
 export const UI_PRODUCER_KEYS = [
   'confirmApprovalFailureOrigin',
@@ -354,7 +384,10 @@ export const UI_PRODUCER_KEYS = [
   'backupNetworkFailureStage',
   'backupExportFailureStage',
   'perpsOrderSubmitOrigin',
-  'perpsOrderErrorCode'
+  'perpsOrderErrorCode',
+  'bridgeDepositNoticeStep',
+  'bridgeDepositNoticeRoute',
+  'bridgeDepositNoticeReason'
 ] as const;
 const groups = {
   confirm_approval_failure: {
@@ -492,6 +525,15 @@ const groups = {
     fields: {
       perpsOrderSubmitOrigin: PERPS_ORDER_SUBMIT_ORIGINS,
       perpsOrderErrorCode: PERPS_ORDER_ERROR_CODES
+    }
+  },
+  bridge_deposit_notice: {
+    id: 'raw_bridge_deposit_failed',
+    surface: 'notice',
+    fields: {
+      bridgeDepositNoticeStep: BRIDGE_DEPOSIT_NOTICE_STEPS,
+      bridgeDepositNoticeRoute: BRIDGE_DEPOSIT_NOTICE_ROUTES,
+      bridgeDepositNoticeReason: BRIDGE_DEPOSIT_NOTICE_REASONS
     }
   }
 } as const;

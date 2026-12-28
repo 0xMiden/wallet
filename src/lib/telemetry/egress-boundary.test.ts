@@ -31,7 +31,7 @@ import {
   transitionSendStep
 } from 'screens/send-flow/send-telemetry';
 
-import { BRIDGE_TIMEOUT_DIAGNOSTIC_KEYS } from './bridge-receive-failure';
+import { BRIDGE_RELAY_DIAGNOSTIC_KEYS, BRIDGE_TIMEOUT_DIAGNOSTIC_KEYS } from './bridge-receive-failure';
 import { resolveTelemetryContext } from './context';
 import { captureCrash, initCrashReporting, stopCrashReporting } from './crash';
 import { getCrashBuildIdentity } from './crash-build';
@@ -4311,5 +4311,110 @@ it('sends only closed offscreen guardian diagnostics through the Sentry envelope
   expect(wireText()).not.toContain(rawAccount);
   expect(wireText()).not.toContain(rawHex);
   expect(wireText()).not.toContain(rawAmount);
+  expect(leaksIn(wireText())).toEqual([]);
+});
+
+it('sends only closed bridge relay diagnostics in walletDiagnostics without leaking revert data', async () => {
+  consentOn();
+  const { RelayRevertedError } = await import('lib/evm-relay/errors');
+  const jobId = `0x${'ab'.repeat(32)}` as const;
+  const txHash = `0x${'cd'.repeat(32)}` as const;
+  const cause = new RelayRevertedError(jobId, txHash);
+  reportTransactionFailure({
+    type: 'bridged-receive',
+    point: 'bridge_receive_settlement',
+    bridgeReceive: {
+      route: 'usdcx',
+      step: 'wallet_deposit',
+      requestClient: 'relay',
+      sourceRoute: 'cctp_executor',
+      sourceNetwork: 'base',
+      origin: 'reconciler',
+      cause
+    },
+    error: `Relay deposit reverted for 0x9a2f6A2C2b5E7D2bC1a0F4b47cCF4d5F1A0dE9b3 amount 1234.5678 job ${jobId} tx ${txHash}`
+  });
+  await flushEgress();
+
+  const events = sentryEvents();
+  expect(events).toHaveLength(1);
+  const event = events[0];
+  if (event === undefined) throw new Error('Expected one Sentry event');
+  const walletDiagnostics = objectAt(objectAt(event, 'extra'), 'walletDiagnostics');
+  expect(walletDiagnostics).toMatchObject({
+    bridgeSourceRoute: 'cctp_executor',
+    bridgeRelayError: 'relay_reverted',
+    bridgeReceiveFailureOrigin: 'reconciler',
+    bridgeSourceNetwork: 'base'
+  });
+  const tags = objectAt(event, 'tags');
+  for (const key of BRIDGE_RELAY_DIAGNOSTIC_KEYS) {
+    expect(tags).not.toHaveProperty(key);
+    expect(tags).not.toHaveProperty(key.replace(/[A-Z]/g, match => `_${match.toLowerCase()}`));
+  }
+  const exception = objectAt(event, 'exception');
+  if (!Array.isArray(exception.values)) throw new Error('Expected exception values');
+  const value = stringAt(exception.values[0] as Record<string, unknown>, 'value');
+  expect(value).toContain('via usdcx; failed at wallet_deposit; wallet request client relay; evm error reverted.');
+  for (const fragment of [jobId, txHash, '0x9a2f', '1234.5678', 'Relay deposit reverted']) {
+    expect(wireText()).not.toContain(fragment);
+  }
+  expect(leaksIn(wireText())).toEqual([]);
+});
+
+it('sends only closed bridge_deposit_notice diagnostics in walletDiagnostics without leaking details', async () => {
+  consentOn();
+  _resetUserVisibleErrorLimitsForTest();
+  reportUserVisibleError('raw_bridge_deposit_failed', 'notice', {
+    kind: 'bridge_deposit_notice',
+    bridgeDepositNoticeStep: 'amount',
+    bridgeDepositNoticeRoute: 'epoch',
+    bridgeDepositNoticeReason: 'epoch_quote_failed',
+    extraLeak: '0x9a2f6A2C2b5E7D2bC1a0F4b47cCF4d5F1A0dE9b3 420.50 mtst1qprivate'
+  } as never);
+  await flushEgress();
+
+  const events = sentryEvents();
+  expect(events).toHaveLength(1);
+  const event = events[0];
+  if (event === undefined) throw new Error('Expected one Sentry event');
+  const walletDiagnostics = objectAt(objectAt(event, 'extra'), 'walletDiagnostics');
+  expect(walletDiagnostics).toEqual(
+    expect.objectContaining({
+      userErrorId: 'raw_bridge_deposit_failed',
+      userErrorSurface: 'notice'
+    })
+  );
+  // Extra property causes strict validation to drop the entire evidence payload.
+  expect(walletDiagnostics).not.toHaveProperty('bridgeDepositNoticeReason');
+  expect(wireText()).not.toContain('0x9a2f');
+  expect(wireText()).not.toContain('420.50');
+  expect(wireText()).not.toContain('mtst1qprivate');
+
+  captured.length = 0;
+  _resetUserVisibleErrorLimitsForTest();
+  reportUserVisibleError('raw_bridge_deposit_failed', 'notice', {
+    kind: 'bridge_deposit_notice',
+    bridgeDepositNoticeStep: 'amount',
+    bridgeDepositNoticeRoute: 'epoch',
+    bridgeDepositNoticeReason: 'epoch_quote_failed'
+  });
+  await flushEgress();
+
+  const validEvent = sentryEvents()[0];
+  if (validEvent === undefined) throw new Error('Expected valid Sentry event');
+  const validDiagnostics = objectAt(objectAt(validEvent, 'extra'), 'walletDiagnostics');
+  expect(validDiagnostics).toMatchObject({
+    userErrorId: 'raw_bridge_deposit_failed',
+    userErrorSurface: 'notice',
+    bridgeDepositNoticeStep: 'amount',
+    bridgeDepositNoticeRoute: 'epoch',
+    bridgeDepositNoticeReason: 'epoch_quote_failed'
+  });
+  const validTags = objectAt(validEvent, 'tags');
+  for (const key of ['bridgeDepositNoticeStep', 'bridgeDepositNoticeRoute', 'bridgeDepositNoticeReason']) {
+    expect(validTags).not.toHaveProperty(key);
+    expect(validTags).not.toHaveProperty(key.replace(/[A-Z]/g, match => `_${match.toLowerCase()}`));
+  }
   expect(leaksIn(wireText())).toEqual([]);
 });

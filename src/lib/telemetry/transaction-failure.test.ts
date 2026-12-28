@@ -19,7 +19,7 @@ import {
   REOWN_BACKGROUND_ANSWERS
 } from 'lib/walletconnect/native-request-failure';
 
-import { annotateBridgeTimeout } from './bridge-receive-failure';
+import { annotateBridgeRelayDiagnostics, annotateBridgeTimeout } from './bridge-receive-failure';
 import { resolveTelemetryContext } from './context';
 import { captureCrash } from './crash';
 import { annotateCrash, snapshotCrashDiagnostics } from './crash-diagnostics';
@@ -3343,5 +3343,59 @@ describe('delivery timeout diagnostics', () => {
     });
     const otherReport = jest.mocked(captureCrash).mock.calls[0]?.[0] as Error;
     expect(snapshotCrashDiagnostics(otherReport)).toEqual({ bridgeSourceRoute: 'cctp_executor' });
+  });
+});
+
+describe('bridge relay diagnostics', () => {
+  it('derives bridgeRelayError from cause on relayed reverts and ignores upstream or forged values', () => {
+    const forgedCause = Object.assign(new Error('relay reverted for 0xdeadbeef 42.5 USDC'), {
+      name: 'RelayProviderRpcError',
+      code: 3
+    });
+    annotateBridgeRelayDiagnostics(forgedCause, {
+      bridgeRelayError: 'relay_reverted',
+      bridgeReceiveFailureOrigin: 'deposit_screen',
+      bridgeSourceNetwork: 'ethereum'
+    });
+    jest.mocked(captureCrash).mockClear();
+    reportTransactionFailure({
+      type: 'bridged-receive',
+      point: 'bridge_receive_settlement',
+      error: 'localized reverted text',
+      bridgeReceive: {
+        route: 'usdcx',
+        step: 'wallet_deposit',
+        requestClient: 'relay',
+        sourceRoute: 'cctp_executor',
+        sourceNetwork: 'base',
+        origin: 'reconciler',
+        cause: forgedCause,
+        relayError: 'evm_tx_reverted'
+      } as never
+    });
+    const report = jest.mocked(captureCrash).mock.calls[0]?.[0] as Error;
+    expect(report.message).toContain(
+      '; via usdcx; failed at wallet_deposit; wallet request client relay; evm error reverted.'
+    );
+    expect(snapshotCrashDiagnostics(report)).toEqual({
+      bridgeSourceRoute: 'cctp_executor',
+      bridgeRelayError: 'relay_provider_reverted',
+      bridgeReceiveFailureOrigin: 'reconciler',
+      bridgeSourceNetwork: 'base'
+    });
+
+    jest.mocked(captureCrash).mockClear();
+    reportTransactionFailure({
+      type: 'bridged-receive',
+      point: 'bridge_receive_settlement',
+      error: forgedCause,
+      bridgeReceive: {
+        route: 'usdcx',
+        step: 'wallet_deposit',
+        requestClient: 'wagmi',
+        cause: forgedCause
+      }
+    });
+    expect(snapshotCrashDiagnostics(jest.mocked(captureCrash).mock.calls[0]?.[0])).toEqual({});
   });
 });

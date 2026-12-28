@@ -23,10 +23,14 @@ import { isHotKeyFailure } from 'lib/secure-hot-key/failure';
 import { isReownIOSFailure } from 'lib/walletconnect/native-request-failure';
 
 import {
+  annotateBridgeRelayDiagnostics,
   annotateBridgeTimeout,
   type BridgeReceiveFailure,
+  type BridgeRelayDiagnostics,
   bridgeReceiveIdentity,
+  bridgeReceiveLibraryError,
   bridgeReceiveNativeFailure,
+  classifyBridgeRelayError,
   REOWN_NATIVE_ORIGINS,
   REOWN_WALLET_RESPONSE_CODES,
   REOWN_REQUEST_AGES,
@@ -1467,6 +1471,16 @@ export function reportTransactionFailure(failure: TransactionFailure): void {
       if (bridgeSource.step === 'delivery_timed_out') {
         annotateBridgeTimeout(report, bridgeSource.timeout);
       }
+      const bridgeRelayError =
+        bridgeSource.requestClient === 'relay' && bridgeReceiveLibraryError(bridgeSource.cause) === 'reverted'
+          ? classifyBridgeRelayError(bridgeSource.cause)
+          : undefined;
+      const bridgeRelay: BridgeRelayDiagnostics = {
+        ...(bridgeRelayError === undefined ? {} : { bridgeRelayError }),
+        ...(bridgeSource.origin === undefined ? {} : { bridgeReceiveFailureOrigin: bridgeSource.origin }),
+        ...(bridgeSource.sourceNetwork === undefined ? {} : { bridgeSourceNetwork: bridgeSource.sourceNetwork })
+      };
+      if (Object.keys(bridgeRelay).length > 0) annotateBridgeRelayDiagnostics(report, bridgeRelay);
     }
     const candidate =
       type === 'bridged-receive' && (platform === 'android' || platform === 'ios')

@@ -179,6 +179,48 @@ describe('DepositAddressView on mobile', () => {
         jest.advanceTimersByTime(1000);
       });
       expect(reportUserVisibleError).toHaveBeenLastCalledWith('raw_bridge_deposit_submit_failed', 'notice');
+
+      const diagnostics = {
+        kind: 'bridge_deposit_notice',
+        bridgeDepositNoticeStep: 'address',
+        bridgeDepositNoticeRoute: 'usdcx',
+        bridgeDepositNoticeReason: 'chain_not_served'
+      } as const;
+      rerender(
+        <DepositAddressView
+          {...props({
+            status: {
+              kind: 'failed',
+              title: 'Unavailable',
+              reason: 'Chain not served',
+              errorId: 'raw_bridge_deposit_failed',
+              errorDiagnostics: diagnostics
+            }
+          })}
+        />
+      );
+      act(() => {
+        jest.advanceTimersByTime(1000);
+      });
+      expect(reportUserVisibleError).toHaveBeenLastCalledWith('raw_bridge_deposit_failed', 'notice', diagnostics);
+
+      rerender(
+        <DepositAddressView
+          {...props({
+            status: {
+              kind: 'failed',
+              title: 'Expired',
+              reason: 'Expired',
+              errorId: null,
+              errorDiagnostics: diagnostics
+            }
+          })}
+        />
+      );
+      act(() => {
+        jest.advanceTimersByTime(1000);
+      });
+      expect(reportUserVisibleError).toHaveBeenLastCalledWith('raw_bridge_deposit_failed', 'notice', diagnostics);
     } finally {
       jest.useRealTimers();
     }

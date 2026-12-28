@@ -19,11 +19,14 @@ import {
 import {
   BRIDGE_BALANCE_CHECKS,
   BRIDGE_ORPHAN_CHECKS,
+  BRIDGE_RELAY_DIAGNOSTIC_KEYS,
   BRIDGE_SOURCE_ROUTES,
   BRIDGE_TIMEOUT_DIAGNOSTIC_KEYS,
+  snapshotBridgeRelayDiagnostics,
   snapshotBridgeTimeout,
   type BridgeBalanceCheck,
   type BridgeOrphanCheck,
+  type BridgeRelayDiagnostics,
   type BridgeSourceRoute,
   type BridgeTimeoutDiagnostics
 } from './bridge-receive-failure';
@@ -289,7 +292,8 @@ export type CrashDiagnostics = Partial<
     guardianSignerInSet?: GuardianSignerInSet;
     guardianSigningKey?: GuardianSigningKey;
     hotKeyRotationPending?: HotKeyRotationPending;
-  } & BridgeTimeoutDiagnostics;
+  } & BridgeTimeoutDiagnostics &
+    BridgeRelayDiagnostics;
 
 const nativeKeys: ReadonlyArray<keyof CrashDiagnostics> = [
   'reownNativeOrigin',
@@ -941,6 +945,8 @@ export function snapshotCrashDiagnostics(error: unknown): CrashDiagnostics {
   if (snapshot.storageFailureReason !== 'generation_mismatch') delete snapshot.storageGenerationMismatchKind;
   for (const key of BRIDGE_TIMEOUT_DIAGNOSTIC_KEYS) delete snapshot[key];
   Object.assign(snapshot, snapshotBridgeTimeout(error));
+  for (const key of BRIDGE_RELAY_DIAGNOSTIC_KEYS) delete snapshot[key];
+  Object.assign(snapshot, snapshotBridgeRelayDiagnostics(error));
   const proofWaitAvailability = snapshotProofWaitAvailability(error);
   if (proofWaitAvailability !== undefined) snapshot.proofWaitAvailability = proofWaitAvailability;
   return snapshot;
