@@ -172,7 +172,7 @@ it('fails the tracking row at the solve, with what failed it, when the Epoch SDK
 
   expect(mockUpdatePhase).toHaveBeenCalledWith('row-1', 'failed', {
     error: refusal,
-    failure: { step: 'epoch_solve', cause: refusal, requestClient: 'native_reown' }
+    failure: { step: 'epoch_solve', cause: refusal, requestClient: 'native_reown', origin: 'deposit_screen' }
   });
 
   mockUpdatePhase.mockClear();
@@ -183,7 +183,7 @@ it('fails the tracking row at the solve, with what failed it, when the Epoch SDK
 
   expect(mockUpdatePhase).toHaveBeenCalledWith('row-1', 'failed', {
     error: refusal,
-    failure: { step: 'epoch_solve', cause: refusal, requestClient: 'wagmi' }
+    failure: { step: 'epoch_solve', cause: refusal, requestClient: 'wagmi', origin: 'deposit_screen' }
   });
   expect(mockSwitchWebWalletChain).not.toHaveBeenCalled();
 });
@@ -273,7 +273,7 @@ it('keeps a deposit that a refused allocation left in The Compact on the row, fo
       intentData: { tokenIn: '0x0000000000000000000000000000000000000002' },
       lockedAt: 5000
     },
-    failure: { step: 'epoch_solve', cause: refusal, requestClient: 'native_reown' }
+    failure: { step: 'epoch_solve', cause: refusal, requestClient: 'native_reown', origin: 'deposit_screen' }
   });
 });
 
@@ -286,7 +286,7 @@ it('fails the tracking row at the execute, with what failed it, when the deposit
 
   expect(mockUpdatePhase).toHaveBeenCalledWith('row-1', 'failed', {
     error: 'Wallet did not switch',
-    failure: { step: 'epoch_execute', cause }
+    failure: { step: 'epoch_execute', cause, origin: 'deposit_screen' }
   });
 });
 
@@ -420,7 +420,7 @@ describe('a relay source', () => {
 
     expect(mockUpdatePhase).toHaveBeenCalledWith('row-1', 'failed', {
       error: 'refused',
-      failure: { step: 'epoch_solve', cause: 'refused' }
+      failure: { step: 'epoch_solve', cause: 'refused', origin: 'deposit_screen' }
     });
   });
 
@@ -609,7 +609,7 @@ describe('a relay source', () => {
 
       expect(mockUpdatePhase).toHaveBeenLastCalledWith('row-1', 'failed', {
         error: 'wrapped',
-        failure: { step: 'epoch_execute', cause: expect.any(Error) }
+        failure: { step: 'epoch_execute', cause: expect.any(Error), origin: 'deposit_screen' }
       });
     });
 
