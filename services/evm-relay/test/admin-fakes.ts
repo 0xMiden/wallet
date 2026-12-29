@@ -1,8 +1,11 @@
 // Shared helpers of the dashboard route tests: a fake JSON-RPC batch and the context of a route. A route test calls
 // its handler with this context, so it needs no session. The gate has its own tests.
+import { numberToHex } from 'viem';
+
 import { GOOGLE_VARS, googleAuth } from './admin-auth-fakes';
 import { FakePrices, TEST_EXECUTOR, TEST_RELAYER_KEY, TEST_RPC_URL, TestSenders, relayConfigOf } from './harness';
 import type { AdminContext } from '../src/admin/contract';
+import type { NearFetch } from '../src/admin/near';
 import type { RpcCall, RpcOutcome } from '../src/chain';
 import { parseConfig } from '../src/config';
 import { ControlCache } from '../src/control';
@@ -25,6 +28,8 @@ export class FakeRpc {
   readonly calls: { chainId: number; call: RpcCall }[] = [];
   /** The number of batches, one per `batch` call. */
   batches = 0;
+  /** Thrown by every batch when it is not null, for example an RpcUnavailableError. */
+  error: Error | null = null;
   private readonly responders: RpcResponder[] = [];
 
   /** Add a responder. Responders that a test adds first win. */
@@ -33,8 +38,14 @@ export class FakeRpc {
     return this;
   }
 
+  /** Answer every call of the method with the result. */
+  onMethod(method: string, result: unknown): this {
+    return this.on((_chainId, call) => (call.method === method ? { result } : undefined));
+  }
+
   readonly batch = async (chainId: number, calls: RpcCall[]): Promise<RpcOutcome[]> => {
     this.batches += 1;
+    if (this.error !== null) throw this.error;
     return calls.map(call => {
       this.calls.push({ chainId, call });
       for (const responder of this.responders) {
@@ -44,6 +55,39 @@ export class FakeRpc {
       throw new Error(`The fake RPC has no answer for ${call.method} on chain ${chainId}.`);
     });
   };
+}
+
+/** The relayer account and the fees of a chain, as the fake RPC shows them. A test changes a field. */
+export interface RelayerState {
+  nonce: number;
+  /** The native balance, in wei. */
+  balance: bigint;
+  baseFee: bigint;
+  priorityFee: bigint;
+  /** The gas estimate of every transaction, or null for a revert. */
+  estimate: bigint | null;
+}
+
+/** Answer the reads of the relayer account, the fees and the gas estimate from `state`, on every chain. */
+export function answerRelayer(rpc: FakeRpc, state: RelayerState): void {
+  rpc.on((_chainId, call) => {
+    switch (call.method) {
+      case 'eth_getTransactionCount':
+        return { result: numberToHex(state.nonce) };
+      case 'eth_getBalance':
+        return { result: numberToHex(state.balance) };
+      case 'eth_feeHistory':
+        return { result: { baseFeePerGas: ['0x1', numberToHex(state.baseFee)] } };
+      case 'eth_maxPriorityFeePerGas':
+        return { result: numberToHex(state.priorityFee) };
+      case 'eth_estimateGas':
+        return state.estimate === null
+          ? { error: { code: 3, message: 'execution reverted' } }
+          : { result: numberToHex(state.estimate) };
+      default:
+        return undefined;
+    }
+  });
 }
 
 export interface AdminFixture {
@@ -57,7 +101,7 @@ export interface AdminFixture {
   controls: ControlCache;
 }
 
-interface AdminFixtureOptions {
+export interface AdminFixtureOptions {
   /** The served chains. The default is Base (8453) only. */
   chains?: readonly number[];
   gasMode?: 'sponsor' | 'deduct';
@@ -68,6 +112,8 @@ interface AdminFixtureOptions {
   path?: string;
   /** The JSON body of a POST request. */
   body?: unknown;
+  /** The fetch of the NEAR Intents 1Click requests of the gas bridge. The default fails the call. */
+  nearFetch?: NearFetch;
   /** The Senders and the settings instance, so that two requests share one store. The default is a new one. */
   senders?: TestSenders;
 }
@@ -117,6 +163,11 @@ export function adminFixture(options: AdminFixtureOptions = {}): AdminFixture {
     settings: senders.settings,
     deployEnv: env,
     google: googleAuth(),
+    nearFetch:
+      options.nearFetch ??
+      (async () => {
+        throw new Error('The fixture has no NEAR Intents endpoint.');
+      }),
     now: () => ADMIN_NOW
   };
   return { context, env, rpc, senders, prices, controls };

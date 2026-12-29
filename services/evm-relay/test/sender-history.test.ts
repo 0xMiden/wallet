@@ -2,20 +2,25 @@
  * @jest-environment node
  */
 import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
-import { keccak256, type Hex } from 'viem';
+import { keccak256, parseTransaction, type Hex } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
 
 import { TEST_EXECUTOR, TEST_RPC_URL, fakeReceipt, type FakeCost } from './harness';
 import { memoryDatabase, type MemoryDatabase } from './sqlite';
 import { readMinedReceipts, type Fetcher, type ReceiptStatus } from '../src/chain';
 import { isRecord } from '../src/http';
+import type { RetryCall, RetrySimulation } from '../src/retry-simulation';
 import {
   CANCEL_AFTER_DEADLINE_MS,
+  CANCEL_GAS,
+  ESCALATE_AFTER_MS,
   FINAL_ROW_TTL_MS,
   HISTORY_MAX_ROWS,
+  REPLACE_AFTER_MS,
   RelaySender,
   TICK_INTERVAL_MS,
   type HistoryPage,
+  type JobNote,
   type RelayCharge,
   type SubmitJob
 } from '../src/sender';
@@ -74,6 +79,9 @@ class World {
   now = START;
   alarm: number | null = null;
   readonly sent: Hex[] = [];
+  /** The answer to each simulation of a late row, and the calls that were simulated. */
+  simulation: RetrySimulation = 'succeeds';
+  readonly simulated: RetryCall[] = [];
   readonly status = new Map<Hex, ReceiptStatus>();
   readonly costs = new Map<Hex, FakeCost>();
   readonly sender: RelaySender;
@@ -90,7 +98,10 @@ class World {
       receipts: async (_chainId, hashes) =>
         hashes.map(hash => fakeReceipt(this.status.get(hash), this.costs.get(hash))),
       fees: async () => ({ baseFee: 1_000_000_000n, priorityFee: 100_000_000n }),
-      simulate: async (_chainId, calls) => calls.map(() => 'succeeds'),
+      simulate: async (_chainId, calls) => {
+        this.simulated.push(...calls);
+        return calls.map(() => this.simulation);
+      },
       alarmAt: async () => this.alarm,
       schedule: async atMs => {
         this.alarm = atMs;
@@ -230,6 +241,7 @@ describe('RelaySender history and counts of the relays', () => {
       attempts: 1,
       createdAt: START,
       operator: null,
+      detail: null,
       charge: null
     };
     expect(world.page()).toEqual({
@@ -410,25 +422,6 @@ describe('RelaySender on a store of an earlier deploy', () => {
     });
   });
 
-  it('counts a finished swap of a deployed store and leaves it out of the history', async () => {
-    const world = new World();
-    await world.relay(1, 'success');
-    insertHistory(world.db, [{ kind: 'swap' }]);
-    const detail = JSON.stringify({ token: TOKEN, amountIn: '5000000', minAmountOut: '1' });
-    world.db.run("UPDATE history SET operator = 'operator@miden.team', detail = ? WHERE kind = 'swap'", detail);
-    world.db.run("INSERT INTO outcome_counts (kind, state, count) VALUES ('swap', 'succeeded', 1)");
-    await world.relay(2, 'success');
-
-    // The swap is between the two relays, so a page of one relay goes past it.
-    const first = world.page(1);
-    expect(first.rows.map(row => row.id)).toEqual([idOf('02')]);
-    expect(world.page(1, first.nextBefore)).toMatchObject({ rows: [{ id: idOf('01') }], nextBefore: null });
-    expect(world.sender.stats()).toMatchObject({
-      relays: { succeeded: 2, reverted: 0, expired: 0 },
-      rebalances: { succeeded: 1, reverted: 0, expired: 0 }
-    });
-  });
-
   /** The schema of the first deploy: only `meta` and `inflight`. */
   const FIRST_SCHEMA = [
     'CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)',
@@ -550,5 +543,178 @@ describe('readMinedReceipts', () => {
     ['an L1 fee that does not decode', { gasUsed: '0x5208', effectiveGasPrice: '0x1', l1Fee: 'lots' }, 21_000n]
   ])('reads a receipt with %s as mined without a cost', async (_name, fields, gasUsed) => {
     await expect(read({ status: '0x1', ...fields })).resolves.toEqual([{ status: 'success', gasUsed, feeWei: null }]);
+  });
+});
+
+describe('RelaySender operator jobs: the rebalance and the gas bridge', () => {
+  const OPERATOR = 'operator@miden.team';
+  const ROUTER: Hex = `0x${'7b'.repeat(20)}`;
+  const APPROVE_DATA: Hex = `0x095ea7b3${'00'.repeat(12)}${'7b'.repeat(20)}${'00'.repeat(31)}64`;
+  const APPROVE_NOTE: JobNote = {
+    kind: 'approve',
+    operator: OPERATOR,
+    detail: { token: TOKEN, amountIn: '5000000', minAmountOut: null }
+  };
+  const SWAP_NOTE: JobNote = {
+    kind: 'swap',
+    operator: OPERATOR,
+    detail: { token: TOKEN, amountIn: '5000000', minAmountOut: '1500000000000000' }
+  };
+  const DEPOSIT: Hex = `0x${'d0'.repeat(20)}`;
+  const VALUE = 50_000_000_000_000_000n;
+  const BRIDGE_NOTE: JobNote = {
+    kind: 'bridge',
+    operator: OPERATOR,
+    detail: { toChainId: 137, amountIn: VALUE.toString(), minAmountOut: '1000000000000000000', depositAddress: DEPOSIT }
+  };
+  const BRIDGE_JOB: Partial<SubmitJob> = {
+    id: idOf('b1'),
+    evmAddress: DEPOSIT,
+    data: '0x',
+    gas: 25_200n,
+    value: VALUE,
+    note: BRIDGE_NOTE
+  };
+
+  it('replaces the fee, then cancels an approve at its nonce, and keeps its note in the history', async () => {
+    const world = new World();
+    await world.submit({ id: idOf('a1'), evmAddress: TOKEN, data: APPROVE_DATA, note: APPROVE_NOTE });
+    expect(world.page().pending).toEqual([expect.objectContaining({ ...APPROVE_NOTE, evmAddress: TOKEN })]);
+    expect(parseTransaction(world.sentAt(0))).toMatchObject({ to: TOKEN, data: APPROVE_DATA, nonce: 5 });
+
+    // A fee replacement signs the same call to the token at the same nonce.
+    await world.fire(ESCALATE_AFTER_MS);
+    const replacement = parseTransaction(world.sentAt(1));
+    expect(replacement).toMatchObject({ type: 'eip1559', to: TOKEN, data: APPROVE_DATA, nonce: 5, gas: 240_000n });
+    expect(replacement.value ?? 0n).toBe(0n);
+    expect(replacement.maxFeePerGas).toBeGreaterThan(2_100_000_000n);
+
+    world.db.run('UPDATE inflight SET deadline = ?', DEADLINE);
+    world.now = DEADLINE * 1000 + CANCEL_AFTER_DEADLINE_MS + 1;
+    await world.fire();
+    const cancel = world.sentAt(2);
+    expect(parseTransaction(cancel)).toMatchObject({ to: TEST_EXECUTOR, nonce: 5, gas: CANCEL_GAS });
+
+    world.mine(keccak256(cancel), 'success', { gasUsed: 21_000n, feeWei: 50_000_000_000_000n });
+    await world.fire(TICK_INTERVAL_MS);
+    expect(world.page()).toMatchObject({
+      pending: [],
+      rows: [
+        {
+          ...APPROVE_NOTE,
+          id: idOf('a1'),
+          state: 'expired',
+          evmAddress: TOKEN,
+          txHash: keccak256(cancel),
+          attempts: 3,
+          feeWei: '50000000000000',
+          charge: null
+        }
+      ]
+    });
+    expect(world.db.run('SELECT * FROM job_notes')).toEqual([]);
+    expect(world.sender.stats()).toMatchObject({
+      relays: { succeeded: 0, reverted: 0, expired: 0 },
+      rebalances: { succeeded: 0, reverted: 0, expired: 1 },
+      relaysLast24h: 0,
+      gasSpentWei: '50000000000000'
+    });
+  });
+
+  it('allows one pending job per contract and shares the nonce counter with the relays', async () => {
+    const world = new World();
+    await world.submit();
+    const swap = await world.submit({ id: idOf('a1'), evmAddress: ROUTER, note: SWAP_NOTE });
+    await expect(world.sender.submit(job({ id: idOf('a2'), evmAddress: ROUTER, note: SWAP_NOTE }))).resolves.toEqual({
+      status: 'busy',
+      id: idOf('a1')
+    });
+    // Both rows have the same creation time: the higher nonce is the newer one.
+    expect(world.page().pending.map(row => [row.kind, row.nonce])).toEqual([
+      ['swap', 6],
+      ['relay', 5]
+    ]);
+
+    world.mine(swap, 'success');
+    await world.fire();
+    expect(world.page().rows).toEqual([
+      expect.objectContaining({ ...SWAP_NOTE, state: 'succeeded', evmAddress: ROUTER })
+    ]);
+    expect(world.sender.stats()).toMatchObject({
+      pending: 1,
+      relays: { succeeded: 0, reverted: 0, expired: 0 },
+      rebalances: { succeeded: 1, reverted: 0, expired: 0 }
+    });
+  });
+
+  it('signs the value of a bridge and reads the row back as `bridge` from pending and from history', async () => {
+    const world = new World();
+    const hash = await world.submit(BRIDGE_JOB);
+    const signed = parseTransaction(world.sentAt(0));
+    expect(signed.value).toBe(VALUE);
+    expect(signed.to?.toLowerCase()).toBe(DEPOSIT);
+    expect(signed.data ?? '0x').toBe('0x');
+    expect(world.page().pending).toEqual([expect.objectContaining({ ...BRIDGE_NOTE, evmAddress: DEPOSIT })]);
+    // The storage keeps a bridge as `swap`: the deployed tables accept no other kind.
+    expect(world.db.run('SELECT kind FROM job_notes')).toEqual([{ kind: 'swap' }]);
+
+    world.mine(hash, 'success');
+    await world.fire();
+    expect(world.page().rows).toEqual([expect.objectContaining({ ...BRIDGE_NOTE, state: 'succeeded' })]);
+    expect(world.db.run('SELECT kind FROM history')).toEqual([{ kind: 'swap' }]);
+    expect(world.sender.stats()).toMatchObject({
+      relays: { succeeded: 0, reverted: 0, expired: 0 },
+      rebalances: { succeeded: 1, reverted: 0, expired: 0 }
+    });
+  });
+
+  it('keeps the value in a fee replacement', async () => {
+    const world = new World();
+    await world.submit(BRIDGE_JOB);
+    await world.fire(ESCALATE_AFTER_MS);
+    expect(world.simulated).toEqual([expect.objectContaining({ from: TEST_EXECUTOR, value: VALUE })]);
+    expect(parseTransaction(world.sentAt(1))).toMatchObject({ value: VALUE, nonce: 5, maxFeePerGas: 4_100_000_000n });
+    expect(world.page().pending.map(row => row.attempts)).toEqual([2]);
+  });
+
+  it('cancels a late bridge that reverts in two simulations, and the cancel carries no value', async () => {
+    const world = new World();
+    await world.submit(BRIDGE_JOB);
+    world.simulation = 'reverts';
+    await world.fire(REPLACE_AFTER_MS);
+    // The first revert sends the same bytes again.
+    expect(world.sentAt(1)).toBe(world.sentAt(0));
+    await world.fire(TICK_INTERVAL_MS);
+    const cancel = world.sentAt(2);
+    expect(parseTransaction(cancel)).toMatchObject({ to: TEST_EXECUTOR, nonce: 5, gas: CANCEL_GAS });
+    expect(parseTransaction(cancel).value ?? 0n).toBe(0n);
+
+    world.mine(keccak256(cancel), 'success');
+    await world.fire(TICK_INTERVAL_MS);
+    expect(world.page().rows).toEqual([expect.objectContaining({ kind: 'bridge', state: 'expired' })]);
+  });
+
+  it('refuses a value on a relay and on a rebalance, before it signs or stores anything', async () => {
+    const world = new World();
+    const refusal = 'Only a gas bridge job can carry value.';
+    await expect(world.sender.submit(job({ value: 1n }))).rejects.toThrow(refusal);
+    await expect(world.sender.submit(job({ evmAddress: ROUTER, note: SWAP_NOTE, value: 1n }))).rejects.toThrow(refusal);
+    await expect(world.sender.submit(job({ value: -1n }))).rejects.toBeInstanceOf(RangeError);
+    expect(world.sent).toEqual([]);
+    expect(world.db.run('SELECT id FROM inflight')).toEqual([]);
+    // A value of 0 is a relay as before.
+    await expect(world.submit({ value: 0n })).resolves.toMatch(/^0x/);
+  });
+
+  it('does not sign a row again whose bytes carry a value when its note is not a bridge', async () => {
+    const world = new World();
+    await world.submit(BRIDGE_JOB);
+    world.db.run('UPDATE job_notes SET detail = ?', JSON.stringify(SWAP_NOTE.detail));
+    // At this age, a row that decodes gets a new signature with higher fees.
+    await world.fire(ESCALATE_AFTER_MS);
+    // The decode refuses the bytes, so the tick simulates nothing and sends the stored bytes again.
+    expect(world.simulated).toEqual([]);
+    expect(world.sentAt(1)).toBe(world.sentAt(0));
+    expect(world.page().pending.map(row => row.attempts)).toEqual([1]);
   });
 });

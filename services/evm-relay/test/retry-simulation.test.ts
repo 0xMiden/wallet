@@ -15,6 +15,7 @@ const CALL: RetryCall = {
   from: TEST_EXECUTOR,
   to: ADDRESS,
   data: '0xdeadbeef',
+  value: 0n,
   gas: 240_000n,
   authorizationList: null
 };
@@ -37,6 +38,14 @@ afterEach(() => {
 });
 
 describe('simulateRetry', () => {
+  it('simulates a gas bridge with the value that it sends', async () => {
+    const node = nodeOf([{ jsonrpc: '2.0', id: 0, result: '0x5208' }]);
+    await simulateRetry(ENV, 1, { ...CALL, data: '0x', value: 1_000_000_000_000_000n }, node.fetcher);
+    expect(node.requests[0]?.body).toMatchObject([
+      { params: [{ ...SENT_CALL, data: '0x', value: '0x38d7ea4c68000' }, 'latest'] }
+    ]);
+  });
+
   it('estimates the call on the latest state with its own gas limit and no fee fields', async () => {
     const node = nodeOf([{ jsonrpc: '2.0', id: 0, result: '0x30d40' }]);
     await expect(simulateRetry(ENV, 1, CALL, node.fetcher)).resolves.toBe('succeeds');

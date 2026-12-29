@@ -85,7 +85,7 @@ export interface SettingsClient {
   setGasMode(mode: GasMode | null, operator: string, deploy: GasMode): Promise<SettingsRecord>;
   /** Set or remove the endpoint of a chain, with its change log entry in the same transaction. */
   setRpc(write: RpcWrite): Promise<RpcWriteResult>;
-  /** Append an entry of a change that another instance holds (a chain control). */
+  /** Append an entry of a change that another instance holds (a chain control, a rebalance). */
   appendAudit(entry: AuditInput): Promise<void>;
   /** One page of the change log, newest first. */
   auditPage(query: AuditQuery): Promise<AuditRecordPage>;

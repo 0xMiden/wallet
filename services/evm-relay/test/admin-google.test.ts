@@ -322,12 +322,12 @@ describe('the session check of the gate', () => {
       expect(response.headers.get('Cache-Control')).toBe('private, no-store');
       expectDashboardHeaders(response);
     }
-    for (const path of ['/admin/', '/admin/api/rpc']) {
+    for (const path of ['/admin/', '/admin/api/swap']) {
       expect((await send(value, path, pageWrite(value))).status).toBe(401);
     }
     expect(value.assets.requests).toHaveLength(0);
     expect(value.handlers.overview).not.toHaveBeenCalled();
-    expect(value.handlers.setRpc).not.toHaveBeenCalled();
+    expect(value.handlers.swap).not.toHaveBeenCalled();
   });
 
   it('answers 401 for a session cookie that is not valid', async () => {

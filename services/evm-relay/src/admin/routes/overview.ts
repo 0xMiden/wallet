@@ -15,10 +15,12 @@ import { chainIdentity, nativeSymbol } from '../chain-info';
 import {
   CRITICAL_RELAYS_LEFT,
   LOW_RELAYS_LEFT,
+  MAX_BRIDGE_USD,
   MAX_PRICE_DEVIATION_BPS,
   MIN_SWAP_USD_L1,
   SWAP_QUOTE_SECONDS,
   SWAP_SLIPPAGE_BPS,
+  minSwapUsd,
   type AdminContext,
   type AdminHandler,
   type ChainControlView,
@@ -27,9 +29,12 @@ import {
   type ChainOverviewUnavailable,
   type OverviewResponse,
   type RpcView,
+  type SwapAvailability,
   type TokenBalance
 } from '../contract';
+import { nearNative } from '../near';
 import { gasStatusOf, readChainFunds, type ChainFunds, type TokenFactsCache } from '../overview-read';
+import { hasUniswap } from '../uniswap';
 import { controlView } from './control';
 import { gasModeView } from './gas-mode';
 
@@ -66,10 +71,35 @@ function priceUsdOf(chain: ChainConfig, prices: PriceTexts): string | null {
   }
 }
 
-function tokensOf(funds: ChainFunds): TokenBalance[] {
+/**
+ * True when the native coin of the chain can take part in a gas bridge, from the config only: near.ts pins its 1Click
+ * asset, and the Worker has a price symbol of it that is not USD. The page tells the source (BRIDGE_SOURCE_CHAIN_ID)
+ * from a destination.
+ */
+function gasBridgeOf(chain: ChainConfig): boolean {
+  return nearNative(chain.chainId) !== null && chain.nativePrice !== null && chain.nativePrice !== USD_SYMBOL;
+}
+
+/** Why the chain has no rebalance, from the config only. */
+function swapOf(chain: ChainConfig): SwapAvailability {
+  switch (true) {
+    case chain.nativePrice === USD_SYMBOL:
+      return { available: false, reason: 'native_is_stable' };
+    case !hasUniswap(chain.chainId):
+      return { available: false, reason: 'no_uniswap' };
+    case ![...chain.feeTokens.values()].includes(USD_SYMBOL):
+      return { available: false, reason: 'no_stable_token' };
+    default:
+      return { available: true };
+  }
+}
+
+function tokensOf(funds: ChainFunds, swap: SwapAvailability, minimumUsd: bigint): TokenBalance[] {
   return funds.tokens.map(({ token, priceSymbol, symbol, decimals, balance }) => {
+    // A stable token counts as 1 USD, so the minimum in USD is also the minimum in whole tokens.
     const stable = priceSymbol === USD_SYMBOL;
-    return { token, symbol, decimals, balance: balance.toString(), stable };
+    const swappable = stable && swap.available && balance >= minimumUsd * 10n ** BigInt(decimals);
+    return { token, symbol, decimals, balance: balance.toString(), stable, swappable };
   });
 }
 
@@ -88,7 +118,7 @@ async function controlOf(context: AdminContext, chain: ChainConfig): Promise<Cha
   }
 }
 
-/** The funds and the counts of a chain: every field of an `ok` chain but its control. */
+/** The funds, the counts and the rebalance of a chain: every field of an `ok` chain but its control. */
 async function chainDetailsOf(
   context: AdminContext,
   chain: ChainConfig,
@@ -97,6 +127,8 @@ async function chainDetailsOf(
 ): Promise<Omit<ChainOverviewOk, 'control' | 'rpc'>> {
   const statsOf = async (): Promise<SenderStats> => context.senders(chain.chainId).stats();
   const [funds, stats] = await Promise.all([readChainFunds(context.rpc, chain, context.relayer, cache), statsOf()]);
+  const swap = swapOf(chain);
+  const minimumUsd = minSwapUsd(chain.chainId);
   return {
     ...chainIdentity(chain.chainId),
     status: 'ok',
@@ -106,10 +138,12 @@ async function chainDetailsOf(
       balance: funds.nativeBalance.toString(),
       priceUsd: priceUsdOf(chain, await prices)
     },
-    tokens: tokensOf(funds),
+    tokens: tokensOf(funds, swap, minimumUsd),
     gas: gasStatusOf(stats, funds),
     stats,
-    swap: { available: false, reason: 'no_uniswap' }
+    swap,
+    minSwapUsd: Number(minimumUsd),
+    gasBridge: gasBridgeOf(chain)
   };
 }
 
@@ -177,6 +211,7 @@ export function createOverview(cache: TokenFactsCache): AdminHandler {
       generatedAt: context.now(),
       limits: {
         minSwapUsd: Number(MIN_SWAP_USD_L1),
+        maxBridgeUsd: Number(MAX_BRIDGE_USD),
         slippageBps: Number(SWAP_SLIPPAGE_BPS),
         maxPriceDeviationBps: Number(MAX_PRICE_DEVIATION_BPS),
         lowRelaysLeft: LOW_RELAYS_LEFT,

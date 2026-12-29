@@ -62,6 +62,8 @@ The service contains the config parse, the router, CORS, the error bodies, the r
 | `src/admin/routes/transactions.ts` | One page of the history of a chain |
 | `src/admin/routes/control.ts` | The pause switch and the target list of a chain |
 | `src/control.ts` | The controls of a chain for the public routes: the cache per isolate, and the chain config with the controls in effect |
+| `src/admin/uniswap.ts`, `src/admin/swap-price.ts`, `src/admin/swap-rpc.ts`, `src/admin/routes/swap.ts` | The rebalance: the pinned Uniswap contracts, the calldata, the price check and the three swap routes |
+| `src/admin/near.ts`, `src/admin/routes/bridge.ts` | The gas bridge: the NEAR Intents 1Click client, the pinned assets and the three bridge routes |
 | `admin-dist/` | The build of the dashboard page, from the private dashboard repo (see Deploy the dashboard). Git keeps only `admin-dist/.gitkeep` |
 
 The source is TypeScript. Wrangler bundles it directly, with no build step. Request bodies and variables enter as `unknown`, and runtime checks narrow them to the typed shapes. The code uses no `any` and no type assertion.
@@ -451,9 +453,10 @@ Its storage has two tables, created in the constructor:
 The dashboard added these tables, also created in the constructor:
 
 - `history`: one row for each transaction that became final: `seq` (primary key, counts up, the cursor of a page), `id`, `kind` (`relay`, `approve` or `swap`), `state`, `evm_address`, `tx_hash`, `nonce`, `attempts`, `created_at`, `finished_at`, `gas_used` and `fee_wei` (decimal text, from the receipt; `fee_wei` is `gasUsed × effectiveGasPrice` plus the `l1Fee` of an L2 receipt; null when the receipt did not give them), `operator` and `detail` (only for an operator transaction). It holds no signed bytes. The cleanup keeps the newest 2000 rows (`HISTORY_MAX_ROWS`).
+- `job_notes`: `id`, `kind`, `operator` (the email of the operator) and `detail` (JSON: the token, the amount in and the minimum out of a rebalance; the destination chain, the amount in, the minimum out and the deposit address of a gas bridge) of a pending operator transaction. The row moves into `history` when the transaction becomes final.
 - `outcome_counts`: the count of final transactions per `kind` and `state`, for the whole life of the object. The cleanup never changes it. `meta.gas_spent_wei` is the sum of the known `fee_wei`, also for the whole life.
 
-**The kinds `approve` and `swap`.** The Sender writes only the kind `relay`, with no `operator` and no `detail`. The two other kinds and the two columns are for the operator transactions of the dashboard: deployed objects already hold such rows, and SQLite cannot change the check of a table that exists. `history()` gives the relays only, and `stats().rebalances` gives the stored counts of the two other kinds.
+**A gas bridge is stored as `swap`.** A check of the deployed `history`, `job_notes` and `outcome_counts` tables accepts only the kinds `relay`, `approve` and `swap`, and a table that exists cannot change. Thus the Sender stores a gas bridge transfer (see Gas bridge) with the kind `swap` and its detail. When it reads a row, a detail with `toChainId` makes the kind `bridge` (`rowKindAndDetailOf` in `src/sender.ts`), so `history()` gives a bridge as `bridge`, pending and final. A bridge detail on a row of another kind is a corrupt row. `outcome_counts` counts a bridge under `swap`, so `stats().rebalances` includes the bridges.
 - `pending_charges` and `history_charges`: the charge of a relay in `deduct` mode: `token` (the fee token; the zero address is the native coin), `amount` (the fee that the batch pays, in base units of the token), `quoted_gas` (the gas that the signed fee quote priced), `estimated_gas` (the route's gas estimate before the 20 % margin) and `estimated_cost_wei` (`estimated_gas × (base fee + priority fee)` at the fees that the route read). All values are decimal text. `pending_charges` holds the charge of a pending row, keyed by its `id`. When the row becomes final, the charge moves to `history_charges`, keyed by the `seq` of its history row.
 - `charge_taken`: the sum of the fees of the succeeded charged relays per fee token, decimal text.
 
@@ -465,11 +468,11 @@ The run-time controls of the chain (see Chain controls) are `meta` keys, so they
 
 1. Delete the final rows whose `updated_at` is more than 24 hours ago (the cleanup).
 2. A row with the `id` exists: return it.
-3. The chain is paused: refuse the job with `ChainPausedError`. The route answers `400 unsupported_chain`. Nothing is signed or stored, and no nonce is taken. A relay that step 2 found is answered also on a paused chain.
+3. The chain is paused and the job is a relay (it has no `note`): refuse it with `ChainPausedError`. The route answers `400 unsupported_chain`. Nothing is signed or stored, and no nonce is taken. An operator transaction (`approve`, `swap`, a gas bridge) is not refused, so a rebalance and a gas bridge still run. A relay that step 2 found is answered also on a paused chain.
 4. A `pending` row of the address exists: the route answers `409 busy` with that row's `id`.
 5. Read the address of the current relayer key. When it is not `meta.relayer`, delete `next_nonce` and store the new address (see the key change below).
 6. `nonce = max(the relayer's pending nonce that the route read, next_nonce)`.
-7. Sign with `RELAYER_PRIVATE_KEY`: type 4 (EIP-7702) when the job has an authorization, else type 2. The transaction hash is the keccak256 of the signed bytes.
+7. Sign with `RELAYER_PRIVATE_KEY`: type 4 (EIP-7702) when the job has an authorization, else type 2. The transaction hash is the keccak256 of the signed bytes. Only a gas bridge job (note kind `bridge`) can have a `value` of more than 0; the Sender refuses a value on each other job before step 1, and a fee replacement keeps the value. Stored bytes with a value on a row that is not a bridge are corrupt, and the Sender does not sign them again.
 8. When no alarm is armed after now, arm the alarm 30 seconds ahead. A failure to arm rejects the submit before anything is stored.
 9. In one storage transaction, insert the row with the signed bytes and set `next_nonce = nonce + 1`.
 10. Only then broadcast with `eth_sendRawTransaction`. "already known" counts as success. A failed broadcast does not fail the request and does not delete the row; the timer sends the same bytes again.
@@ -533,7 +536,9 @@ A row of an old relayer key (after a key change) gets no cancel, because the Sen
 
 **History and counts.** When a row becomes final, one storage transaction updates the row, inserts its `history` row with the gas and the cost of the receipt, adds 1 to its `outcome_counts` entry and adds the cost to `meta.gas_spent_wei`. `history(query)` returns the pending rows and one page of final rows, newest first, at most 100 (`HISTORY_PAGE_MAX`); `before` is the `seq` cursor of the page before. `stats()` returns the counts, the gas spent, the relays of the last 24 hours and the mean cost of the last 20 relays (`RECENT_RELAYS_WINDOW`). The last two come from `history`, so they see at most 2000 rows.
 
-**Charges.** In `deduct` mode the relay route gives the Sender the charge of each new relay with the job, and the Sender stores it in the transaction that stores the row. A `sponsor` relay has no charge. The history shows the charge on a pending row and on a final row. When a charged row becomes final, the same transaction adds 1 to `meta.charged_relays`, its estimated cost to `meta.charged_estimated_wei`, its known receipt cost to `meta.charged_used_wei` (a cancel's cost included), and, only when the state is `succeeded`, its fee to `charge_taken`. A reverted or expired batch did not run its fee call, so it pays no fee. `stats().charges` returns these totals. The prune deletes the charge of a deleted history row and never lowers the totals. All sums are decimal text, because they can exceed 64 bits.
+**Charges.** In `deduct` mode the relay route gives the Sender the charge of each new relay with the job, and the Sender stores it in the transaction that stores the row. A `sponsor` relay and an operator transaction have no charge. The history shows the charge on a pending row and on a final row. When a charged row becomes final, the same transaction adds 1 to `meta.charged_relays`, its estimated cost to `meta.charged_estimated_wei`, its known receipt cost to `meta.charged_used_wei` (a cancel's cost included), and, only when the state is `succeeded`, its fee to `charge_taken`. A reverted or expired batch did not run its fee call, so it pays no fee. `stats().charges` returns these totals. The prune deletes the charge of a deleted history row and never lowers the totals. All sums are decimal text, because they can exceed 64 bits.
+
+**Operator transactions.** A rebalance of the dashboard sends its transactions through the same `submit`, so the Sender stays the only owner of the relayer nonce. Such a job has a `note` (`approve` or `swap`, the operator's email and the amounts), no authorization and no user signature: its `evm_address` is the contract that the relayer calls (the token for an approval, the Uniswap router for a swap). The one-pending-row-per-address index thus allows one pending approval per token and one pending swap per chain. The timer treats the row like a relay: fee replacement, deadline and cancel.
 
 **Key change.** `next_nonce` counts the nonces of one relayer account. When `RELAYER_PRIVATE_KEY` changes, the next submit sees another address than `meta.relayer`, deletes `next_nonce` and stores the new address, so its nonce is the pending count of the new account that the route read. Each row stores the address that signed it, and the pending nonce index is per relayer, so a pending row of the old key and a row of the new key can have the same nonce. The timer follows a pending row of an old key to its receipt and sends its bytes again, but never replaces its fee and never cancels it: the Sender has no old key to sign with.
 
@@ -562,7 +567,7 @@ The tests of the Sender run its SQL on `node:sqlite`, which Node 22.13 and later
 
 Local state goes to `.wrangler/`, and local secrets go to `.dev.vars`. Git ignores both. Requests without an `Origin` header, such as `curl`, pass the CORS gate.
 
-With a loopback `http:` `ADMIN_ORIGIN`, the dashboard also runs on `wrangler dev`, with the real Google sign-in: add `<ADMIN_ORIGIN>/admin/auth/callback` to the redirect URIs of the OAuth client. A local dashboard uses the key and the RPC URLs of `.dev.vars`.
+With a loopback `http:` `ADMIN_ORIGIN`, the dashboard also runs on `wrangler dev`, with the real Google sign-in: add `<ADMIN_ORIGIN>/admin/auth/callback` to the redirect URIs of the OAuth client. A local dashboard uses the key and the RPC URLs of `.dev.vars`, so a rebalance there sends real transactions on those chains.
 
 ## API contract
 
@@ -760,6 +765,12 @@ Each route here needs a session. Sign-in above gives the sign-in page and the `/
 | `/admin/` and `/admin/<file>` | GET | The page and its files |
 | `/admin/api/overview` | GET | The balances, the gas status and the counts of each served chain |
 | `/admin/api/transactions` | GET | One page of the history of a chain (`chainId`, `limit` 1 to 100, default 25, and `before`, the cursor) |
+| `/admin/api/swap/quote` | POST | A quote of a rebalance |
+| `/admin/api/swap` | POST | The next transaction of a rebalance |
+| `/admin/api/swap/status` | GET | The state of a rebalance transaction |
+| `/admin/api/bridge/quote` | POST | A quote of a gas bridge (`{ fromChainId, toChainId, amountIn }`) |
+| `/admin/api/bridge` | POST | Send a gas bridge (`{ fromChainId, toChainId, amountIn, minAmountOut }`) |
+| `/admin/api/bridge/status` | GET | The NEAR Intents state of a gas bridge (`depositAddress`) |
 | `/admin/api/chains/pause` | POST | Pause or resume a chain (`{ chainId, paused }`) |
 | `/admin/api/chains/targets` | POST | Set the target list of a chain, or remove it (`{ chainId, targets }`) |
 | `/admin/api/gas-mode` | POST | Set the gas mode of the Worker, or remove the dashboard value (`{ mode }`: `sponsor`, `deduct` or `null`) |
@@ -782,7 +793,7 @@ In `deduct` mode the overview and the transaction list also show, for each relay
 
 An operator can change two controls of each served chain at run time. The Sender of the chain stores them, so they survive a deploy and a restart.
 
-**Pause.** While a chain is paused, `GET /v1/chains` does not list it, and `GET /v1/account`, `POST /v1/quote`, `POST /v1/estimate` and `POST /v1/relay` answer `400 unsupported_chain` with the same body as for a chain that the Worker does not serve, also for a relay that the Sender holds (read it with `GET /v1/relay/{id}`). The Sender also refuses a new relay itself. A pending relay still finishes: the timer does not change. `GET /v1/relay/{id}` still answers and reads no control, and every `/admin` route still works for the chain.
+**Pause.** While a chain is paused, `GET /v1/chains` does not list it, and `GET /v1/account`, `POST /v1/quote`, `POST /v1/estimate` and `POST /v1/relay` answer `400 unsupported_chain` with the same body as for a chain that the Worker does not serve, also for a relay that the Sender holds (read it with `GET /v1/relay/{id}`). The Sender also refuses a new relay itself. A pending relay still finishes: the timer does not change. `GET /v1/relay/{id}` still answers and reads no control, and every `/admin` route still works for the chain, the rebalance included.
 
 **Targets.** An operator can set a list of 1 to 32 (`MAX_TARGETS`) distinct addresses, none of them the zero address, each with a label of 1 to 40 (`MAX_TARGET_LABEL`) printable characters or null. The list is the target rule of the chain in the relay, quote and estimate routes (`target_not_allowed`) and the `allowedTargets` of `GET /v1/account`. Its effect depends on the deploy config of the chain:
 
@@ -866,11 +877,80 @@ The `settings` instance keeps a change log of the dashboard (`src/audit.ts`). Ea
 | `targets_set`, `targets_reset` | The count, for example `3 of 5 contracts` | One line for each contract that the change removes or adds, with its label, for example `Removed 0x1234…abcd (Bridge)` |
 | `gas_mode_set`, `gas_mode_reset` | The mode in effect; the deploy value is `sponsor (deploy config)` or `deduct (deploy config)` | None |
 | `rpc_set`, `rpc_removed` | The host of the endpoint in effect, or `not served` | None |
-| `rebalance_started`, `gas_bridge_started`, `alert_sender_connected`, `alert_sender_disconnected` | The stored text | No route writes these entries. A deployed change log can hold them, and the route shows them |
+| `rebalance_started` | `after` only, for example `412.18 USDC to ETH` | The minimum output |
+| `gas_bridge_started` | `after` only, for example `0.02 ETH on Ethereum to POL on Polygon` | The minimum output and the deposit address |
 
-**When an entry is written.** A gas mode change and an endpoint change write their entry in the same transaction as the change: the two succeed or fail together, and these routes always answer `logged: true`. A pause and a target list are in the Sender of a chain, which is another instance, so the route writes the entry after the change succeeded. When the entry cannot be written, the change stays, the route answers `200` with `logged: false`, and the Worker writes one fixed log line with no value.
+**When an entry is written.** A gas mode change and an endpoint change write their entry in the same transaction as the change: the two succeed or fail together, and these routes always answer `logged: true`. A pause, a target list and a rebalance are in the Sender of a chain, which is another instance, so the route writes the entry after the change succeeded. A rebalance writes one entry, when the Sender accepts its `swap` transaction; a `reset` or an `approve` writes none, and the same request sent again writes none. A gas bridge writes one entry, when the Sender accepts its transfer. When the entry cannot be written, the change stays, the route answers `200` with `logged: false`, and the Worker writes one fixed log line with no value.
 
 `GET /admin/api/audit` takes `limit` (1 to 100, default 25) and `cursor` (the `nextCursor` of the page before; its form is not part of the contract). It answers `{ entries, nextCursor }`, newest first, and `nextCursor` is `null` on the last page. Each entry has `chainName`, the name of a known chain, else `null`. A bad `limit` or `cursor`, a repeated key or another key is `400 invalid_request`. A storage failure answers `503 service_unavailable`. The route is behind the session, as every dashboard route.
+
+### Rebalance
+
+The relay fees arrive in stable tokens and the gas leaves in the native coin. A rebalance sells a stable fee token of the relayer for the native coin of the same chain through Uniswap v3. These rules hold in the Worker, not in the page:
+
+- One direction only: a stable fee token of the chain (price symbol `usd`) to the native coin. There is no sale of the native coin.
+- The native coin always goes to the relayer. No request field names a recipient, a router, a pool or calldata: the Worker builds every call from the pinned deployment table of `src/admin/uniswap.ts` (`SwapRouter02`, `QuoterV2` and the wrapped native coin of each chain).
+- The amount is at least 5 USD on Ethereum and Sepolia and 2 USD on every other chain (`minSwapUsd`) and at most the relayer's balance of the token.
+- The quote must be within 3 % (`MAX_PRICE_DEVIATION_BPS`) of the Worker's own price of the native coin. With no price, the Worker does not swap. This check also limits the loss from a pool that someone moved.
+- `minAmountOut` is the quote less 0.5 % (`SWAP_SLIPPAGE_BPS`), and never under the price floor. The swap reverts under it.
+- An approval is for the exact amount, never unlimited. A token with a non-zero allowance that is too low first gets an approval of 0 (the `reset` step), which USDT needs.
+- Every transaction goes through the Sender of the chain, with a deadline of 10 minutes (`REBALANCE_DEADLINE_SECONDS`), and the Sender records the operator's email with it.
+
+`POST /admin/api/swap/quote` reads `QuoterV2.quoteExactInputSingle` for the fee tiers 100, 500, 3000 and 10000 and takes the best one. `POST /admin/api/swap` sends one transaction for each call: `reset`, `approve` or `swap`, whichever the chain state needs next. The page calls it again after each transaction is mined. The swap is `multicall(deadline, [exactInputSingle(recipient = the router), unwrapWETH9(minAmountOut, relayer)])`. The Worker simulates each transaction before it sends it. The id of a transaction is the keccak256 of the chain id, the target, the calldata and the relayer's pending nonce, so the same request sent again returns the same transaction.
+
+The dashboard errors: `swap_unavailable` 400 (the chain has no pinned Uniswap deployment, the native coin of the chain is a stable token, or the token is not a stable fee token), `amount_too_low` 400, `insufficient_balance` 409, `no_route` 409 (no pool), `price_check_failed` 409, `quote_changed` 409 (the pool now pays less than `minAmountOut`), `simulation_failed` 409, `busy` 409 (a transaction of this rebalance is pending) and `relayer_unfunded` 503.
+
+A chain with no deployment in the table (Arc today) shows its balances and has no rebalance.
+
+### Gas bridge
+
+The relayer pays gas on each served chain in the native coin of that chain. A gas bridge moves the relayer's ETH on Ethereum to the relayer's native coin on another served chain through NEAR Intents 1Click (`https://1click.chaindefuser.com`, `src/admin/near.ts`). The Worker asks 1Click for a quote whose recipient and refund address are the relayer. 1Click gives a deposit address on Ethereum. The relayer sends a plain ETH transfer to that address through the Sender of Ethereum. 1Click then delivers the destination coin to the relayer. This is the one dashboard action that sends funds to an address that the Worker does not control.
+
+**Ethereum is the only source.** To use the gas bridge, the operator must:
+
+1. Add Ethereum (chain id 1) as a served chain: the secret `RPC_URL_1`, or an endpoint in RPC endpoints.
+2. Fund the relayer with ETH on Ethereum.
+3. Optional: pause Ethereum (see Chain controls), so it relays nothing. A paused chain still runs operator jobs, so the gas bridge still works.
+
+When the Worker does not serve Ethereum, both POST routes answer `400 unsupported_chain`.
+
+These rules hold in the Worker, not in the page:
+
+- The source is always ETH on Ethereum (`BRIDGE_SOURCE_CHAIN_ID`). A `fromChainId` that is not 1 is `400 unsupported_chain`.
+- The destination is another served chain whose native coin `src/admin/near.ts` pins, with a native price symbol that is not `usd`. Else `400 bridge_unavailable`, or `400 unsupported_chain` for a chain that the Worker does not serve.
+- No request field names an address, an asset or calldata. The relayer is always the recipient and the refund address.
+- One bridge moves at most 100 USD (`MAX_BRIDGE_USD`) at the Worker's price of ETH, and at most the relayer's balance less the gas of the transfer.
+- The lowest output of the quote (`minAmountOut`) must be within 3 % (`MAX_PRICE_DEVIATION_BPS`) of the output at the Worker's own prices of the two coins. With no price, the Worker does not bridge.
+- The quote asks for a slippage of 1 % (`BRIDGE_SLIPPAGE_BPS`) and a deadline of 30 minutes (`BRIDGE_DEADLINE_SECONDS`).
+- The deposit quote must echo the request: the two assets, the amount, the relayer as recipient and refund address, `EXACT_INPUT`, and the types `ORIGIN_CHAIN`, `ORIGIN_CHAIN` and `DESTINATION_CHAIN`. Its deposit address must be an EVM address that is not zero and not the relayer. It must have no deposit memo, and its funding deadline must be at least 15 minutes after now. Else `502 quote_invalid`, and nothing is sent.
+- The transfer goes through the Sender of Ethereum with a deadline of 10 minutes. The Sender cancels it after that, before the funding deadline of the quote.
+
+The pinned assets:
+
+| Chain | Chain id | 1Click asset | Coin |
+| --- | --- | --- | --- |
+| Ethereum | 1 | `nep141:eth.omft.near` | ETH |
+| Optimism | 10 | `nep245:v2_1.omni.hot.tg:10_11111111111111111111` | ETH |
+| Polygon | 137 | `nep141:pol.omdep.near` | POL |
+| Robinhood | 4663 | `nep141:hood.omft.near` | ETH |
+| Base | 8453 | `nep141:base.omft.near` | ETH |
+| Arbitrum One | 42161 | `nep141:arb.omft.near` | ETH |
+
+Arc has no entry: its native coin is USDC. `GET /admin/api/overview` gives `gasBridge: true` for each served chain with a pinned asset and a native price symbol that is not `usd` (Ethereum as the source, the other chains as destinations), and `limits.maxBridgeUsd`.
+
+`POST /admin/api/bridge/quote` takes `{ fromChainId, toChainId, amountIn }` (wei) and asks 1Click for a dry quote, which gives no deposit address. It answers the amounts, the reference output at the Worker's prices, the deviation of `amountOut` from the reference in basis points, the time estimate of 1Click, the gas of the transfer (`null` when the estimate fails) and `validUntil` (30 seconds).
+
+`POST /admin/api/bridge` takes `{ fromChainId, toChainId, amountIn, minAmountOut }`. It reads the relayer nonce, the balance and the fees in one batch, and makes the job id: the keccak256 of the tag `evm-relay gas bridge`, the two chain ids, the amount and the relayer's pending nonce. When the Sender knows the id, or holds a pending bridge of the same amount to the same chain, the route answers `409 bridge_in_progress` with its `id` before it asks 1Click for a deposit address. Then it asks for a real quote, checks it, estimates the transfer to the deposit address (plus 20 %), checks the balance again and submits the transfer. It answers `{ fromChainId, toChainId, depositAddress, minAmountOut, job, logged }` and writes the `gas_bridge_started` entry.
+
+`GET /admin/api/bridge/status?depositAddress=0x…` reads the 1Click status of the deposit address and answers `{ depositAddress, state, amountOut, destinationTxHash }`. `state` is `waiting` (`PENDING_DEPOSIT`), `processing` (`KNOWN_DEPOSIT_TX`, `PROCESSING`, `INCOMPLETE_DEPOSIT`), `delivered` (`SUCCESS`), `refunded` (`REFUNDED`), `failed` (`FAILED`) or `unknown` (another status, a failed read, or an answer for another address). A failed read is `200` with `unknown`, so the page reads again later.
+
+**1Click requests.** Each request has a limit of 10 seconds, does not follow a redirect (a `3xx` is a failure) and reads at most 64 KiB of the answer. No answer, log line or error message holds a text, a URL or an address from 1Click: a log line gives only a fixed code.
+
+**Storage.** The Sender stores a bridge transfer as kind `swap` (see Sender), so `outcome_counts` and `stats().rebalances` count it with the rebalances. `history()` gives it as kind `bridge`.
+
+**Known limits.** The Worker does not check the signature of a 1Click quote. When the first transfer is mined, the same click again is a new bridge with a new deposit address. A transfer that the Sender cancels after its deadline sends nothing, and the deposit address of its quote expires.
+
+The dashboard errors: `unsupported_chain` 400, `bridge_unavailable` 400, `amount_too_high` 400, `amount_too_low` 400 (1Click refuses an amount this low), `insufficient_balance` 409, `no_liquidity` 409, `no_route` 409 (1Click does not quote the pair now), `price_check_failed` 409, `quote_changed` 409 (the deposit quote is under `minAmountOut` by more than 0.5 %, `BRIDGE_QUOTE_DRIFT_BPS`: the price of two different coins moves between the two quotes), `bridge_in_progress` 409, `simulation_failed` 409, `busy` 409, `quote_invalid` 502, `near_unavailable` 502, `rpc_unavailable` 502 and `price_unavailable` 503.
 
 ## Deployment
 

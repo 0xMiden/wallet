@@ -6,7 +6,7 @@ import { encodeFunctionResult, erc20Abi, numberToHex } from 'viem';
 
 import { adminFixture, ADMIN_NOW, OPERATOR_EMAIL, type AdminFixture, type FakeRpc } from './admin-fakes';
 import { bodyOf, chainEntry, relayConfigOf, TARGET, TEST_EXECUTOR, USDC } from './harness';
-import type { AdminContext } from '../src/admin/contract';
+import { minSwapUsd, type AdminContext } from '../src/admin/contract';
 import { createOverview } from '../src/admin/routes/overview';
 import { targetsOf } from '../src/call-rules';
 import type { RpcOutcome } from '../src/chain';
@@ -14,6 +14,7 @@ import { DEFAULT_CALL_RULES, DEFAULT_FEE_TOKENS, type Hex } from '../src/config'
 import { isRecord } from '../src/http';
 import type { SenderClient, SenderStats } from '../src/sender';
 
+const ETHEREUM_USDC: Hex = '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48';
 const BASE_USDC: Hex = '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913';
 const ARBITRUM_USDC: Hex = '0xaf88d065e77c8cc2239327c5edb3a432268e5831';
 const ARC_USDC: Hex = '0x3600000000000000000000000000000000000000';
@@ -204,8 +205,7 @@ describe('GET /admin/api/overview: the funds and the counts', () => {
           ],
           // 0.05 ETH at 0.001 ETH a relay.
           gas: { level: 'low', relaysLeft: 50, costPerRelayWei: '1000000000000000', costSource: 'history' },
-          stats: { pending: 0, relays: { succeeded: 0, reverted: 0, expired: 0 }, gasSpentWei: '0' },
-          swap: { available: false, reason: 'no_uniswap' }
+          stats: { pending: 0, relays: { succeeded: 0, reverted: 0, expired: 0 }, gasSpentWei: '0' }
         },
         {
           chainId: 42161,
@@ -418,5 +418,41 @@ describe('GET /admin/api/overview: the controls and the settings', () => {
       rpc: DEPLOY_RPC
     });
     expect(chainOf(body, 42161).status).toBe('ok');
+  });
+});
+
+describe('GET /admin/api/overview: the rebalance and the gas bridge', () => {
+  it('has a minimum of 5 USD on Ethereum and Sepolia and 2 USD on every other chain', () => {
+    expect([1, 11155111, 137, 4663, 8453, 42161].map(minSwapUsd)).toEqual([5n, 5n, 2n, 2n, 2n, 2n]);
+  });
+
+  it('can sell a stable token of at least the minimum of the chain, in whole tokens, on a chain with Uniswap', async () => {
+    const { context, rpc } = setup([1, 8453, 5042]);
+    answerEthereum(rpc);
+    const tokens = { [BASE_USDC]: usdc(2_000_000n), [USDC]: usdc(1_999_999n) };
+    answerChain(rpc, 8453, { native: ETHER, baseFee: GWEI, tokens });
+    answerChain(rpc, 5042, { native: 0n, baseFee: null, tokens: { [ARC_USDC]: usdc(9_000_000n) } });
+
+    const body = await overviewBody(context);
+
+    expect(body.limits).toMatchObject({ minSwapUsd: 5, maxBridgeUsd: 100 });
+    expect(chainOf(body, 8453)).toMatchObject({
+      swap: { available: true },
+      minSwapUsd: 2,
+      gasBridge: true,
+      tokens: [
+        { token: BASE_USDC, swappable: true },
+        { token: USDC, swappable: false }
+      ]
+    });
+    const ethereum = chainOf(body, 1);
+    expect(ethereum).toMatchObject({ swap: { available: true }, minSwapUsd: 5, gasBridge: true });
+    expect(ethereum.tokens).toContainEqual(expect.objectContaining({ token: ETHEREUM_USDC, swappable: false }));
+    // The native coin of Arc is USDC, and NEAR Intents does not list it.
+    expect(chainOf(body, 5042)).toMatchObject({
+      swap: { available: false, reason: 'native_is_stable' },
+      gasBridge: false,
+      tokens: [{ token: ARC_USDC, swappable: false }]
+    });
   });
 });

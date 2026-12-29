@@ -2,7 +2,7 @@
 // keeps the log (src/audit.ts). The route reads it only.
 //
 // `appendAudit` is the writer of the routes whose change is in another Durable Object instance than the log (a chain
-// control): it appends the entry after the change succeeded. When the append fails, the change stays
+// control, a rebalance): it appends the entry after the change succeeded. When the append fails, the change stays
 // applied, the route still answers `200` with `logged: false`, and the Worker writes one fixed log line with no value.
 import type { AuditInput, AuditQuery, AuditRecordPage } from '../../audit';
 import { ApiError, invalidRequest } from '../../errors';
