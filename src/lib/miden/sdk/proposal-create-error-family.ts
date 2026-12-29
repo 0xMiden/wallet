@@ -1,7 +1,7 @@
 import { ownDiagnosticData } from 'lib/telemetry/closed-root-diagnostics';
 import { isVaultShortfallMessage } from 'lib/telemetry/vault-shortfall-diagnostics';
 
-import { isRequestNoteConsumedMessage } from './sdk-error-code';
+import { isIndefiniteSubmitOutcomeMessage, isRequestNoteConsumedMessage } from './sdk-error-code';
 import { WasmClientPoisonedError } from './wasm-client-poison';
 
 const MAX_OWN_CAUSE_DEPTH = 5;
@@ -77,8 +77,14 @@ function readConsumeNoteVerifyReason(error: unknown): ProposalCreateNoteVerifyRe
 const isObjectLike = (value: unknown): value is object =>
   (typeof value === 'object' && value !== null) || typeof value === 'function';
 
-function readOwnData(value: unknown, key: PropertyKey): { ok: true; exists: boolean; value: unknown } | { ok: false } {
-  if (!isObjectLike(value)) return { ok: true, exists: false, value: undefined };
+function readOwnData(
+  value: unknown,
+  key: PropertyKey,
+  allowFunction = false
+): { ok: true; exists: boolean; value: unknown } | { ok: false } {
+  if (allowFunction ? !isObjectLike(value) : typeof value !== 'object' || value === null) {
+    return { ok: true, exists: false, value: undefined };
+  }
   try {
     const desc = Object.getOwnPropertyDescriptor(value, key);
     if (desc === undefined) return { ok: true, exists: false, value: undefined };
@@ -106,7 +112,7 @@ function inspectLinkPrototypes(
       seen.add(proto);
       if (proto === WasmClientPoisonedError.prototype) poison = 'poison';
       if (poison !== 'poison' && !sawShadowName) {
-        const nameDesc = readOwnData(proto, 'name');
+        const nameDesc = readOwnData(proto, 'name', true);
         if (!nameDesc.ok) return 'unreadable';
         if (nameDesc.exists) {
           if (nameDesc.value === 'WasmClientPoisonedError') poison = 'poison';
@@ -138,18 +144,21 @@ function isRequestNoteConsumedOwnChain(
   requirePoison = false
 ): boolean {
   const seen = new Set<unknown>();
+  if (requirePoison && isIndefiniteSubmitOutcomeMessage(rootMessage)) return false;
   let matched = isRequestNoteConsumedMessage(rootMessage);
   let seenPoison = false;
   let current: unknown = error;
   for (let depth = 0; depth < MAX_POISON_SCAN_DEPTH; depth++) {
     if (typeof current === 'string') {
+      if (depth > 0 && requirePoison && isIndefiniteSubmitOutcomeMessage(current)) return false;
       if (depth > 0 && depth <= MAX_OWN_CAUSE_DEPTH) {
         if (hasHigherPrecedenceClassification(undefined, undefined, current)) return false;
         if (isRequestNoteConsumedMessage(current)) matched = true;
       }
       return matched && (!requirePoison || seenPoison);
     }
-    if (!isObjectLike(current)) return matched && (!requirePoison || seenPoison);
+    if (typeof current === 'function') return false;
+    if (typeof current !== 'object' || current === null) return matched && (!requirePoison || seenPoison);
     if (seen.has(current)) return matched && (!requirePoison || seenPoison);
     seen.add(current);
     let linkHasOwnName = rootHasOwnName;
@@ -171,14 +180,29 @@ function isRequestNoteConsumedOwnChain(
       const messageRead = readOwnData(current, 'message');
       if (!codeRead.ok || !messageRead.ok) return false;
       if (messageRead.value !== undefined && typeof messageRead.value !== 'string') return false;
+      if (
+        requirePoison &&
+        typeof messageRead.value === 'string' &&
+        isIndefiniteSubmitOutcomeMessage(messageRead.value)
+      ) {
+        return false;
+      }
       if (hasHigherPrecedenceClassification(linkName, codeRead.value, messageRead.value)) return false;
       if (typeof messageRead.value === 'string' && isRequestNoteConsumedMessage(messageRead.value)) {
         matched = true;
       }
+    } else if (depth > MAX_OWN_CAUSE_DEPTH && requirePoison) {
+      const messageRead = readOwnData(current, 'message');
+      if (!messageRead.ok) return false;
+      if (typeof messageRead.value === 'string' && isIndefiniteSubmitOutcomeMessage(messageRead.value)) {
+        return false;
+      }
     }
     current = causeRead.value;
   }
-  if (isObjectLike(current) && !seen.has(current)) return false;
+  if ((typeof current === 'object' && current !== null && !seen.has(current)) || typeof current === 'function') {
+    return false;
+  }
   if (typeof current === 'string') return false;
   return matched && (!requirePoison || seenPoison);
 }
@@ -186,7 +210,7 @@ function isRequestNoteConsumedOwnChain(
 /** True when an own-data, getter-free, bounded error chain contains both a poison link and consumed-note text. */
 export function hasOwnPoisonedRequestNoteConsumedText(error: unknown): boolean {
   try {
-    if (!isObjectLike(error)) return false;
+    if (typeof error !== 'object' || error === null) return false;
     const nameRead = readOwnData(error, 'name');
     if (!nameRead.ok) return false;
     const codeRead = readOwnData(error, 'code');
@@ -195,6 +219,7 @@ export function hasOwnPoisonedRequestNoteConsumedText(error: unknown): boolean {
     if (!messageRead.ok) return false;
     if (messageRead.value !== undefined && typeof messageRead.value !== 'string') return false;
     const rootMessage = typeof messageRead.value === 'string' ? messageRead.value : '';
+    if (isIndefiniteSubmitOutcomeMessage(rootMessage)) return false;
     if (hasHigherPrecedenceClassification(nameRead.value, codeRead.value, rootMessage)) return false;
     return isRequestNoteConsumedOwnChain(error, nameRead.exists, nameRead.value, rootMessage, true);
   } catch {
@@ -214,20 +239,16 @@ export function classifyProposalCreateRejection(error: unknown): ProposalCreateF
     if (family) return family;
     const messageRead = readOwnData(error, 'message');
     if (!messageRead.ok) return 'unreadable';
-    if (typeof messageRead.value === 'string') {
-      const matched = prefixes.find(([prefix]) => (messageRead.value as string).startsWith(prefix))?.[1];
+    const message = messageRead.value;
+    if (typeof message === 'string') {
+      const matched = prefixes.find(([prefix]) => message.startsWith(prefix))?.[1];
       if (matched) return matched;
-      if (isVaultShortfallMessage(messageRead.value)) return 'vault_shortfall';
-    } else if (messageRead.value !== undefined) {
+      if (isVaultShortfallMessage(message)) return 'vault_shortfall';
+    } else if (message !== undefined) {
       return 'unmatched';
     }
     if (
-      isRequestNoteConsumedOwnChain(
-        error,
-        nameRead.exists,
-        nameRead.value,
-        typeof messageRead.value === 'string' ? messageRead.value : ''
-      )
+      isRequestNoteConsumedOwnChain(error, nameRead.exists, nameRead.value, typeof message === 'string' ? message : '')
     ) {
       return 'request_note_consumed';
     }

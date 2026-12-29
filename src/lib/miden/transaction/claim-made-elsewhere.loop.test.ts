@@ -708,6 +708,33 @@ describe('request_note_consumed during proposal creation', () => {
     await run(swapClaim({ id: 'in-doubt-no-poison-exit' }));
     expect(snapshotClaimElsewhereDiagnostics(inDoubtExecErr)).toBeUndefined();
 
+    // Poisoned chain with indefinite-submit text at depth 6 emits no poisoned_pipeline exit.
+    let depth6Indef: Error = new Error('submission came back without a definite outcome');
+    for (let i = 0; i < 4; i++) depth6Indef = new Error('outer', { cause: depth6Indef });
+    const poisonedIndefErr = new WasmClientPoisonedError(
+      'watchdog',
+      Object.assign(requestNoteConsumed(), { cause: depth6Indef })
+    );
+    mockCreateConsumeNotesProposal.mockRejectedValueOnce(poisonedIndefErr);
+    await run(swapClaim({ id: 'poisoned-indef-depth6' }));
+    expect(snapshotClaimElsewhereDiagnostics(poisonedIndefErr)).toBeUndefined();
+
+    // Tagged callable rejections never enter recovery or annotate ineligible_row.
+    mockGetInputNoteDetails.mockClear();
+    mockNotesClaimedByAccount.mockClear();
+    const fnAuth = Object.defineProperties(() => {}, {
+      name: { value: 'ConsumeNoteNotAuthenticatedError' },
+      code: { value: 'consume_notes_note_not_authenticated' }
+    });
+    mockCreateConsumeNotesProposal.mockRejectedValueOnce(fnAuth);
+    await run(swapClaim({ id: 'callable-eligible-ignored' }));
+    expect(mockGetInputNoteDetails).not.toHaveBeenCalled();
+    expect(mockNotesClaimedByAccount).not.toHaveBeenCalled();
+    expect(snapshotClaimElsewhereDiagnostics(fnAuth)).toBeUndefined();
+    mockCreateConsumeNotesProposal.mockRejectedValueOnce(fnAuth);
+    await run(claim({ id: 'callable-ineligible-ignored', consumeEntryPoint: 'dapp' }));
+    expect(snapshotClaimElsewhereDiagnostics(fnAuth)).toBeUndefined();
+
     const wrappedProtoNameGetter = jest.fn(() => 'OtherError');
     const poisonedWithUnreadableProto = new WasmClientPoisonedError(
       'watchdog',

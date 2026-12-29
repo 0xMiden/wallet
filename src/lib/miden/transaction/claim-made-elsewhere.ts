@@ -127,14 +127,15 @@ export function classifyClaimElsewhereNoteState(
   if (!Array.isArray(details)) return 'unavailable';
   if (details.length === 0) return 'missing';
   let bucket: ClaimElsewhereNoteState | undefined;
+  let mixed = false;
   for (const note of details) {
     const next = noteStateBucketOf(safeOwnDiagnosticData(note, 'state'));
     if (next === 'unavailable') return 'unavailable';
     if (bucket === undefined) bucket = next;
-    else if (bucket !== next) return 'mixed';
+    else if (bucket !== next) mixed = true;
   }
   if (bucket === undefined) return 'unavailable';
-  if (expectedCount !== undefined && details.length < expectedCount) return 'mixed';
+  if (mixed || (expectedCount !== undefined && details.length < expectedCount)) return 'mixed';
   return bucket;
 }
 

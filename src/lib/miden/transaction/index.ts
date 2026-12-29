@@ -2920,7 +2920,6 @@ const generateTransactionWithProvider = async (
             transaction.type === 'consume' &&
             isClaimRowEligibleForElsewhere(currentRow, transaction.attemptId) &&
             !(
-              isIndefiniteSubmitOutcomeError(error) ||
               isGuardianExecutionInDoubt(error) ||
               (error instanceof GuardianExecutionFailedError && !error.rolledBack)
             ) &&

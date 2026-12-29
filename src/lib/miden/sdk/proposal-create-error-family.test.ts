@@ -404,6 +404,30 @@ describe('message-less root errors and hasOwnPoisonedRequestNoteConsumedText', (
     const subProto = Object.assign(Object.create(WasmClientPoisonedError.prototype), { name: 'Error' });
     const subPoison = Object.assign(Object.create(subProto), { name: 'CustomError', message: noteConsumedText });
     expect([classify(subPoison), check(subPoison)]).toEqual(['unmatched', true]);
+    const fnAuth = Object.defineProperties(() => {}, {
+      name: { value: 'ConsumeNoteNotAuthenticatedError' },
+      code: { value: 'consume_notes_note_not_authenticated' }
+    });
+    const fnMsg = Object.defineProperty(() => {}, 'message', { value: noteConsumedText });
+    const fnCausePoison = Object.defineProperty(() => {}, 'name', { value: 'WasmClientPoisonedError' });
+    const depth6Indef = wrapDepth(new Error('submission came back without a definite outcome'), 5);
+    expect([classify(fnAuth), check(fnAuth), classify(fnMsg), check(fnMsg)]).toEqual([
+      'unmatched',
+      false,
+      'unmatched',
+      false
+    ]);
+    expect([classify(new Error(noteConsumedText, { cause: fnCausePoison })), check(poisoned(fnCausePoison))]).toEqual([
+      'unmatched',
+      false
+    ]);
+    expect(
+      classify(
+        Object.assign(new Error(noteConsumedText), { cause: wrapDepth(new Error('mid', { cause: fnAuth }), 62) })
+      )
+    ).toBe('unmatched');
+    expect(check(poisoned(new Error(noteConsumedText, { cause: depth6Indef })))).toBe(false);
+    expect(check(poisoned(new Error(noteConsumedText, { cause: 'came back without a definite outcome' })))).toBe(false);
   });
 });
 

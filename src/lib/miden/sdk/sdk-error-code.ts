@@ -367,12 +367,17 @@ export function isIndefiniteSubmitOutcomeError(err: unknown): boolean {
   return carriesIndefiniteSubmitOutcome(err);
 }
 
+/** True when a single error message part carries the SDK's indefinite submit outcome text. */
+export function isIndefiniteSubmitOutcomeMessage(part: string): boolean {
+  return INDEFINITE_OUTCOME.test(part);
+}
+
 /**
  * The indefinite outcome's text in any message part of `err`, kill or not: the submit call was reached even where a
  * kill in the chain keeps {@link isIndefiniteSubmitOutcomeError} from naming the outcome.
  */
 export function carriesIndefiniteSubmitOutcome(err: unknown): boolean {
-  return errorMessageParts(err).some(part => INDEFINITE_OUTCOME.test(part));
+  return errorMessageParts(err).some(isIndefiniteSubmitOutcomeMessage);
 }
 
 /**

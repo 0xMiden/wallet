@@ -227,6 +227,21 @@ describe('notesConsumedOutsideClient', () => {
     expect(classifyClaimElsewhereNoteState([], 2)).toBe('missing');
     expect(classifyClaimElsewhereNoteState([{ state: 999 }], 2)).toBe('unavailable');
     expect(classifyClaimElsewhereNoteState([{ state: InputNoteState.ConsumedExternal }], 2)).toBe('unavailable');
+    expect(
+      classifyClaimElsewhereNoteState([
+        { state: InputNoteState.Committed },
+        { state: InputNoteState.Invalid },
+        { state: 999 }
+      ])
+    ).toBe('unavailable');
+    expect(
+      classifyClaimElsewhereNoteState([
+        { state: InputNoteState.Committed },
+        { state: InputNoteState.Invalid },
+        Object.defineProperty({}, 'state', { get: getter })
+      ])
+    ).toBe('unavailable');
+    expect(getter).not.toHaveBeenCalled();
   });
 
   it('merges missing notes when getInputNoteDetails returns a partial subset of distinct ids', async () => {
