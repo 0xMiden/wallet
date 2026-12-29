@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next';
 
 import { DetailDisclosure, DetailRow } from 'components/ui/DetailCard';
 import type { Status } from 'components/ui/StatusBadge';
+import type { IBridgeProvider } from 'lib/miden/db/types';
 
 import { BridgeTokenLogo } from './BridgeHero';
 import { DepositCaption, type DepositHero } from './DepositHero';
@@ -20,12 +21,26 @@ export interface DepositSide {
 
 const sideText = ({ amount, symbol }: DepositSide): string => (amount ? `${amount} ${symbol}` : symbol);
 
-interface CircleDepositHeroInput {
+/** The route a deposit from a connected wallet took, as its Route row names it. */
+export const walletDepositRoute = (t: TFunction, provider: IBridgeProvider | undefined): string => {
+  switch (provider) {
+    case 'usdcx':
+      return `${t('usdcxRouteName')} · ${t('bridgeRouteViaCircle')}`;
+    case 'epoch':
+      return `${t('fast')} · ${t('bridgeRouteViaEpoch')}`;
+    default:
+      return `${t('slow')} · ${t('bridgeRouteViaAgglayer')}`;
+  }
+};
+
+interface WalletDepositHeroInput {
   /** The status of its badge (`bridgeBadgeStatusOf`). */
   status: Status;
+  /** What it brought is in the wallet. */
+  arrived: boolean;
   faucetId: string | undefined;
-  /** What was typed and sent, unrounded, with the source token's symbol and its display label. */
-  sent: { amount: string | undefined; symbol: string; label: string };
+  /** What was sent, unrounded, with the source token's symbol. */
+  sent: DepositSide;
   /** What arrives on Miden, once the wallet knows it. */
   received?: DepositSide;
   /** The chain the money came from, when the row names one. */
@@ -33,41 +48,51 @@ interface CircleDepositHeroInput {
 }
 
 /**
- * The hero of a USDCx deposit through Circle, on its success page and its Activity page: the USDCx that arrives. Circle
- * mints what was sent, so the line under it names what was sent only when a fee made the two differ. It says "You
- * deposited" only once it is in the wallet, and one that brought nothing shows what it was for.
+ * The hero of a deposit from a connected wallet, on its success page and its Activity page: what arrives on Miden. The
+ * line under it names what was sent when a fee made the two differ. It says "You deposited" only once it is in the
+ * wallet, and one that brought nothing shows what it was for.
  */
-export const circleDepositHero = (
+export const walletDepositHero = (
   t: TFunction,
-  { status, faucetId, sent, received, network }: CircleDepositHeroInput
+  { status, arrived, faucetId, sent, received, network }: WalletDepositHeroInput
 ): DepositHero => {
   // On its way, or on Miden with its claim still to run. Any other state has nothing on Miden to show.
-  const arrives = status === 'completed' || status === 'pending' || status === 'depositClaimFailed';
+  const arrives = arrived || status === 'pending' || status === 'confirmed' || status === 'depositClaimFailed';
   const format = (kind: 'typed' | 'receives' | 'pays') => formatMoneyAmount(sent.amount, kind, sent.symbol);
-  const shown = arrives && received ? received : { amount: format('typed'), symbol: sent.label };
+  const typed: DepositSide = { amount: format('typed'), symbol: sent.symbol };
+  const arriving = arrives ? received : undefined;
   // A credited amount is rounded down, so the sent one is compared in both of its forms.
-  const sameAmount = shown.amount === format('typed') || shown.amount === format('receives');
+  const tookFee =
+    arriving !== undefined &&
+    sent.amount !== undefined &&
+    arriving.amount !== typed.amount &&
+    arriving.amount !== format('receives');
+  // A quote has every digit its token has. It is rounded as the credited amount will be, so it does not change then.
+  const shown = tookFee
+    ? { ...arriving, amount: formatMoneyAmount(arriving.amount, 'receives', arriving.symbol) }
+    : (arriving ?? typed);
 
   return {
     visual: <BridgeTokenLogo faucetId={faucetId} mark={status === 'failed' ? 'failed' : 'receive'} />,
-    eyebrow: t(status === 'completed' ? 'youDeposited' : 'nearIntentsDepositTitle'),
+    eyebrow: t(arrived ? 'youDeposited' : 'nearIntentsDepositTitle'),
     amount: sideText(shown),
     caption: network && (
       <DepositCaption
         network={network}
-        sent={sameAmount ? undefined : sideText({ amount: format('pays'), symbol: sent.label })}
+        sent={tookFee ? sideText({ amount: format('pays'), symbol: sent.symbol }) : undefined}
       />
     )
   };
 };
 
-interface CircleDepositDetailsProps {
+interface WalletDepositDetailsProps {
   status: ReactNode;
   timestamp: number | undefined;
   network?: string;
   /** The account that paid on the source chain. */
   from?: string;
   fromHref?: string;
+  provider: IBridgeProvider | undefined;
   /** The transaction on the source chain, once it is sent. */
   txHash?: string;
   txHref?: string;
@@ -75,13 +100,14 @@ interface CircleDepositDetailsProps {
   more?: ReactNode;
 }
 
-/** The rows of a USDCx deposit through Circle, in the same order on its success page and its Activity page. */
-export const CircleDepositDetails: FC<CircleDepositDetailsProps> = ({
+/** The rows of a deposit from a connected wallet, in the same order on its success page and its Activity page. */
+export const WalletDepositDetails: FC<WalletDepositDetailsProps> = ({
   status,
   timestamp,
   network,
   from,
   fromHref,
+  provider,
   txHash,
   txHref,
   more
@@ -99,7 +125,7 @@ export const CircleDepositDetails: FC<CircleDepositDetailsProps> = ({
           <HashValue hash={from} href={fromHref} />
         </DetailRow>
       )}
-      <DetailRow label={t('route')}>{`${t('usdcxRouteName')} · ${t('bridgeRouteViaCircle')}`}</DetailRow>
+      <DetailRow label={t('route')}>{walletDepositRoute(t, provider)}</DetailRow>
       {txHash && (
         <DetailRow label={t('txIdLabel')}>
           <HashValue hash={txHash} href={txHref} />

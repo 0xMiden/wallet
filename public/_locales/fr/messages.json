@@ -7568,10 +7568,6 @@
       }
     }
   },
-  "bridgeDepositSubmitted": {
-    "message": "Pont lancé !",
-    "englishSource": "Bridge initiated!"
-  },
   "bridgeDepositDeliveryDescription": {
     "message": "La transaction source est confirmée. Vos fonds apparaîtront sur Miden une fois la livraison via le pont terminée.",
     "englishSource": "The source transaction is confirmed. Your funds will appear on Miden when bridge delivery completes."

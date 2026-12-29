@@ -1599,6 +1599,22 @@ describe('bridgeInRowDisplay', () => {
     });
   });
 
+  // IETH has no precision of its own, so by its own symbol 0.0254321 would read 0.02, as if a fee was taken.
+  it.each(['bridged-receive', 'consume'] as const)(
+    'credits a Slow ETH deposit at the precision of ETH (%s)',
+    txType => {
+      const entry = bridgeEntry({
+        txType,
+        bridgeInPhase: 'received',
+        token: 'IETH',
+        amount: '0.0254321',
+        bridgeInProvider: 'agglayer',
+        bridgeInSourceSymbol: 'ETH'
+      });
+      expect(bridgeInRowDisplay(UNLOADED, entry).outAmount).toBe('0.025432');
+    }
+  );
+
   // Rows written before the fix carry the allocator's token `name` as a symbol,
   // which for Sepolia USDC is the contract address.
   it('ignores a stored symbol that is an EVM contract address', () => {

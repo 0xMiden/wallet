@@ -7563,10 +7563,6 @@
       }
     }
   },
-  "bridgeDepositSubmitted": {
-    "message": "브릿지 시작되었습니다!",
-    "englishSource": "Bridge initiated!"
-  },
   "bridgeDepositDeliveryDescription": {
     "message": "원본 거래가 확인되었습니다. 브리지 전송이 완료되면 Miden에 자금이 표시될 것입니다.",
     "englishSource": "The source transaction is confirmed. Your funds will appear on Miden when bridge delivery completes."

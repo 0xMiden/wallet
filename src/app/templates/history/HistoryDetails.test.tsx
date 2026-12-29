@@ -477,6 +477,12 @@ jest.mock('./TransactionIcon', () => ({
 const mockBridgeClaimSection = jest.fn((props: { entry: IHistoryEntry; restoredFromBackup: boolean }) => {
   void props;
 });
+jest.mock('../EvmConnectModal/EpochLockedDepositAction', () => ({
+  EpochLockedDepositAction: ({ state, amountLabel }: { state: string; amountLabel: string }) => (
+    <div data-testid="locked-deposit-action">{`${state} ${amountLabel}`}</div>
+  )
+}));
+
 jest.mock('./BridgeClaimSection', () => ({
   BridgeClaimSection: (props: { entry: IHistoryEntry; restoredFromBackup: boolean }) => {
     mockBridgeClaimSection(props);
@@ -5322,6 +5328,8 @@ describe('HistoryDetails', () => {
       extraInputs: bridgedReceiveInputs
     };
 
+    const hero = () => screen.getByTestId('deposit-hero');
+
     it.each([false, true])(
       'shows a pre-source stop on the original Command receipt only while no approval fact exists (late approval=%s)',
       async lateApproval => {
@@ -5551,8 +5559,8 @@ describe('HistoryDetails', () => {
     // The arrow svg ships with fill="none" (see TokenDetail.test.tsx's identical assertion),
     // so it draws only with a fill of its own; unset, the gap between the two amounts is blank.
     it('draws the bridge hero arrow in the muted ink instead of an invisible or pure-black gap', async () => {
-      setMockRow(bridgedReceiveTx);
-      await renderAndLoad({ transactionId: 'bridge-in' });
+      setMockRow(bridgedSendTx);
+      await renderAndLoad({ transactionId: 'bridge-out' });
 
       const arrow = document.querySelector('svg[name="arrow-right"]');
       expect(arrow).toHaveAttribute('fill', 'currentColor');
@@ -5561,14 +5569,31 @@ describe('HistoryDetails', () => {
       expect(arrow).toHaveClass('text-muted');
     });
 
-    it('names both sides of an Epoch bridge-in hero by the testnet label', async () => {
+    it('names what a Fast deposit brings by the testnet label, and its exact source amount in the folded rows', async () => {
       mockBridgeSnapshot = TEST_BRIDGE_CONFIG_SNAPSHOT;
       setMockRow({ ...bridgedReceiveTx, faucetId: MIDEN_USDC_FAUCET });
       await renderAndLoad({ transactionId: 'bridge-in' });
 
-      const names = screen.getAllByText('Test Epoch USDC').filter(el => el.classList.contains('text-muted'));
-      expect(names).toHaveLength(2);
-      expect(names[0]?.parentElement).toBe(names[1]?.parentElement);
+      expect(hero()).toHaveTextContent('nearIntentsDepositTitle9.98 Test Epoch USDC');
+      expect(screen.getByText('depositYouSentFrom_10 USDC_Sepolia')).toBeInTheDocument();
+      expect(rowByLabel('oneClickDepositAmount')).toHaveTextContent('10 Test Epoch USDC');
+    });
+
+    it('lists a Fast deposit like its success page, with one status and the technical rows folded', async () => {
+      setMockRow({ ...bridgedReceiveTx, extraInputs: { ...bridgedReceiveInputs, phase: 'received' } });
+      await renderAndLoad({ transactionId: 'bridge-in' });
+
+      expect(hero()).toHaveTextContent('youDeposited');
+      expect(screen.getAllByTestId('history-status-pill')).toHaveLength(1);
+      expect(rowByLabel('status')).toHaveTextContent('confirmed');
+      expect(rowByLabel('oneClickOriginNetwork')).toHaveTextContent('Sepolia');
+      const fold = screen.getByTestId('detail-disclosure');
+      expect(fold).toHaveAttribute('data-open', 'false');
+      for (const label of ['oneClickDepositAmount', 'faucetId', 'noteId'])
+        expect(fold.contains(rowByLabel(label) ?? null)).toBe(true);
+      for (const label of ['from', 'route', 'txIdLabel']) expect(fold.contains(rowByLabel(label) ?? null)).toBe(false);
+      expect(sectionByTitle('bridgeDetails')).toBeUndefined();
+      expect(screen.queryByTestId('usdcx-deposit-steps')).not.toBeInTheDocument();
     });
 
     it('renders an in-flight inbound bridge with EVM source, route and pending note', async () => {
@@ -5581,7 +5606,7 @@ describe('HistoryDetails', () => {
       expect(rowByLabel('to')).toBeUndefined();
 
       // Inbound bridge details card: Fast route, EVM tx hash, note still pending.
-      expect(screen.getByText('fastRouteLabel')).toBeInTheDocument();
+      expect(rowByLabel('route')?.textContent).toBe('fast · bridgeRouteViaEpoch');
       expect(screen.getByText('0xevmhash')).toBeInTheDocument();
       expect(rowByLabel('noteId')?.textContent).toContain('pending');
       // Outbound-only claim section stays hidden.
@@ -5600,7 +5625,7 @@ describe('HistoryDetails', () => {
       });
       await renderAndLoad({ transactionId: 'bridge-in' });
 
-      expect(screen.getByText('slowRouteLabel')).toBeInTheDocument();
+      expect(rowByLabel('route')?.textContent).toBe('slow · bridgeRouteViaAgglayer');
       expect(screen.getByText('0xminednote')).toBeInTheDocument();
       expect(screen.getByText('confirmed')).toBeInTheDocument();
     });
@@ -5619,7 +5644,8 @@ describe('HistoryDetails', () => {
       });
       await renderAndLoad({ transactionId: 'bridge-in' });
 
-      expect(screen.getAllByText('0.015')).toHaveLength(2);
+      expect(hero()).toHaveTextContent('0.015 ETH');
+      expect(screen.queryByText(/^depositYouSentFrom/)).not.toBeInTheDocument();
     });
 
     // The deposit is what the wallet signed for, so the hero never shows less than left the account.
@@ -5633,9 +5659,8 @@ describe('HistoryDetails', () => {
       });
       await renderAndLoad({ transactionId: 'bridge-in' });
 
-      expect(screen.getByText('151.51')).toBeInTheDocument();
-      expect(screen.queryByText('151.5012')).not.toBeInTheDocument();
-      expect(screen.queryByText('151.5')).not.toBeInTheDocument();
+      expect(screen.getByText('depositYouSentFrom_151.51 USDC_Sepolia')).toBeInTheDocument();
+      expect(rowByLabel('oneClickDepositAmount')).toHaveTextContent('151.5012 USDC');
     });
 
     it('shows a Slow-route bridge-in source amount as typed, without its trailing zero', async () => {
@@ -5651,24 +5676,15 @@ describe('HistoryDetails', () => {
       });
       await renderAndLoad({ transactionId: 'bridge-in' });
 
-      expect(screen.getByText('1.2345678')).toBeInTheDocument();
-      expect(screen.queryByText('1.23456780')).not.toBeInTheDocument();
+      expect(rowByLabel('oneClickDepositAmount')?.textContent).toBe('1.2345678 ETH');
     });
 
-    // The out side is formatted by `bridgeInRowDisplay`, which the list row reads too; a
-    // second pass here would round the typed amount the list shows exactly.
-    it('shows an in-flight "you receive" amount exactly as the list row does', async () => {
-      setMockRow({
-        ...bridgedReceiveTx,
-        extraInputs: {
-          ...bridgedReceiveInputs,
-          outputAmount: '10.6555'
-        }
-      });
+    // The quote is rounded as the credited amount will be, so the headline does not change on arrival.
+    it('rounds an in-flight "you receive" amount down', async () => {
+      setMockRow({ ...bridgedReceiveTx, extraInputs: { ...bridgedReceiveInputs, outputAmount: '9.6555' } });
       await renderAndLoad({ transactionId: 'bridge-in' });
 
-      expect(screen.getByText('10.6555')).toBeInTheDocument();
-      expect(screen.queryByText('10.65')).not.toBeInTheDocument();
+      expect(hero()).toHaveTextContent('9.65 USDC');
     });
 
     it("shows a received bridge-in's credited amount rounded down, once", async () => {
@@ -5685,9 +5701,7 @@ describe('HistoryDetails', () => {
       });
       await renderAndLoad({ transactionId: 'bridge-in' });
 
-      expect(screen.getByText('150.12')).toBeInTheDocument();
-      expect(screen.queryByText('150.126456')).not.toBeInTheDocument();
-      expect(screen.queryByText('150.2')).not.toBeInTheDocument();
+      expect(hero().textContent).toMatch(/^youDeposited150\.12 /);
     });
 
     // The fiat line prices the out amount the hero shows. In flight the row's own amount is the
@@ -5705,7 +5719,7 @@ describe('HistoryDetails', () => {
       });
       await renderAndLoad({ transactionId: 'bridge-in' });
 
-      expect(screen.getByText('1.505')).toBeInTheDocument();
+      expect(hero()).toHaveTextContent('1.5 USDC');
       expect(screen.getByText('historyDetailsFiatApprox_$1.51')).toBeInTheDocument();
       expect(screen.queryByText('historyDetailsFiatApprox_$10.00')).not.toBeInTheDocument();
     });
@@ -5727,7 +5741,7 @@ describe('HistoryDetails', () => {
       });
       await renderAndLoad({ transactionId: 'bridge-in' });
 
-      expect(screen.getByText('150.12')).toBeInTheDocument();
+      expect(hero()).toHaveTextContent('150.12 USDC');
       expect(screen.getByText('historyDetailsFiatApprox_$150.12')).toBeInTheDocument();
       expect(screen.queryByText('historyDetailsFiatApprox_$150.13')).not.toBeInTheDocument();
     });
@@ -5747,11 +5761,11 @@ describe('HistoryDetails', () => {
       });
       await renderAndLoad({ transactionId: 'bridge-in' });
 
-      const hero = screen.getByText('10.66').parentElement;
-      expect(hero?.textContent).toBe('10.66USDC-USDC');
+      expect(hero().textContent).toBe('youDepositedUSDC');
+      expect(screen.getByText('depositYouSentFrom_10.66 USDC_Sepolia')).toBeInTheDocument();
     });
 
-    it("reads an Earn withdrawal's delivery as received, and a Fast deposit's as paid", async () => {
+    it("keeps an Earn withdrawal's delivery off the deposit pages, and names no chain a claimed deposit did not record", async () => {
       const consume = (bridgeIn: Record<string, unknown>) => ({
         ...baseSendTx,
         id: 'bridge-consume',
@@ -5766,11 +5780,14 @@ describe('HistoryDetails', () => {
       setMockRow(consume({ earnWithdrawTxId: 'withdrawal-1' }));
       const withdrawal = await renderAndLoad({ transactionId: 'bridge-consume' });
       expect(screen.getByText('10.65')).toBeInTheDocument();
+      expect(screen.queryByTestId('deposit-hero')).not.toBeInTheDocument();
       withdrawal.unmount();
 
       setMockRow(consume({}));
       await renderAndLoad({ transactionId: 'bridge-consume' });
-      expect(screen.getByText('10.66')).toBeInTheDocument();
+      expect(hero()).toHaveTextContent('youDeposited');
+      expect(rowByLabel('oneClickDepositAmount')).toHaveTextContent('10.6555 USDC');
+      expect(rowByLabel('oneClickOriginNetwork')).toBeUndefined();
     });
 
     // The app-root watcher writes `ready` on Circle's attestation; the page reads the row and polls nothing.
@@ -5963,6 +5980,32 @@ describe('HistoryDetails', () => {
       expect(screen.queryByTestId('bridge-claim-section')).not.toBeInTheDocument();
     });
 
+    it('keeps the retry and withdrawal of a locked Fast deposit, headed by what was sent', async () => {
+      setMockRow({
+        ...bridgedReceiveTx,
+        extraInputs: {
+          ...bridgedReceiveInputs,
+          phase: 'failed',
+          epochLockedDeposit: {
+            sponsorAddress: '0x1111111111111111111111111111111111111111',
+            chainId: 1,
+            lockId: '1',
+            tokenAddress: '0x2222222222222222222222222222222222222222',
+            isNative: false,
+            amount: '1000000',
+            taskTypeString: 'bridge',
+            intentData: {},
+            lockedAt: 1
+          }
+        }
+      });
+      await renderAndLoad({ transactionId: 'bridge-in' });
+
+      expect(screen.getByTestId('locked-deposit-action')).toHaveTextContent('locked 10 USDC');
+      expect(hero()).toHaveTextContent('nearIntentsDepositTitle10 USDC');
+      expect(screen.getByTestId('history-status-pill')).toHaveTextContent('epochDepositLocked');
+    });
+
     it('shows the source address and transaction unlinked when the source chain has no explorer', async () => {
       setMockRow({
         ...bridgedReceiveTx,
@@ -5971,8 +6014,9 @@ describe('HistoryDetails', () => {
       await renderAndLoad({ transactionId: 'bridge-in' });
 
       expect(rowByLabel('from')?.textContent).toBe('0xffffffffffffffffffffffffffffffffffffffff');
-      expect(rowByLabel('from')?.querySelector('a')).not.toHaveAttribute('href');
-      expect(screen.getByText('0xevmhash').closest('a')).not.toHaveAttribute('href');
+      expect(rowByLabel('from')?.querySelector('a')).toBeNull();
+      expect(rowByLabel('txIdLabel')?.textContent).toBe('0xevmhash');
+      expect(rowByLabel('txIdLabel')?.querySelector('a')).toBeNull();
     });
 
     it.each([{ noteId: 'legacy-note' }, { noteIds: ['legacy-note'] }])(
@@ -5987,7 +6031,7 @@ describe('HistoryDetails', () => {
         });
         await renderAndLoad();
 
-        expect(rowByLabel('route')?.textContent).toBe('slowRouteLabel');
+        expect(rowByLabel('route')?.textContent).toBe('slow · bridgeRouteViaAgglayer');
         expect(rowByLabel('noteId')?.textContent).toBe('legacy-note');
       }
     );

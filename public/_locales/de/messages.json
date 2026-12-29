@@ -7572,10 +7572,6 @@
       }
     }
   },
-  "bridgeDepositSubmitted": {
-    "message": "Brücke initiiert!",
-    "englishSource": "Bridge initiated!"
-  },
   "bridgeDepositDeliveryDescription": {
     "message": "Die Quelltransaktion wurde bestätigt. Ihr Guthaben wird auf Miden angezeigt, sobald die Überweisung über die Bridge abgeschlossen ist.",
     "englishSource": "The source transaction is confirmed. Your funds will appear on Miden when bridge delivery completes."

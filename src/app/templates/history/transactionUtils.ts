@@ -274,11 +274,16 @@ export function formatMoneyAmount(value: string | undefined, kind: MoneyKind, sy
 /**
  * A received amount as the wallet credited it: the row's own base-unit `amount` scaled by the
  * delivered faucet, then rounded down at that asset's precision. Withheld when there is no amount or
- * the faucet's scale is a guess, since scaling by a guess misreports what arrived.
+ * the faucet's scale is a guess, since scaling by a guess misreports what arrived. `symbol` is the asset whose
+ * precision it takes, when that is not the delivered token's own symbol.
  */
-export const creditedAmount = (amount: bigint | undefined, metadata: AssetMetadata | undefined): string | undefined =>
+export const creditedAmount = (
+  amount: bigint | undefined,
+  metadata: AssetMetadata | undefined,
+  symbol = metadata?.symbol
+): string | undefined =>
   amount !== undefined && hasKnownScale(metadata)
-    ? formatMoneyAmount(formatAmount(amount, metadata?.decimals), 'receives', metadata?.symbol)
+    ? formatMoneyAmount(formatAmount(amount, metadata?.decimals), 'receives', symbol)
     : undefined;
 
 /**
@@ -646,9 +651,12 @@ export const bridgeInRowDisplay = (
   // the stored "you receive" amount is what was typed, on either route; a row without one shows its
   // own amount, which is the typed amount on Slow and the quote's tokenOut on any other route.
   const fallbackKind = entry.bridgeInProvider === 'agglayer' ? 'typed' : 'receives';
+  // Slow brings the asset itself under another name (ETH as IETH), so it keeps the precision of what was sent.
+  const creditSymbol =
+    (entry.bridgeInProvider === 'agglayer' ? symbolOrUndefined(entry.bridgeInSourceSymbol) : undefined) ?? outSymbol;
   const rowAmount =
     entry.bridgeInPhase === 'received' || entry.txType === 'consume'
-      ? formatMoneyAmount(entry.amount, 'receives', outSymbol)
+      ? formatMoneyAmount(entry.amount, 'receives', creditSymbol)
       : (formatMoneyAmount(entry.bridgeInOutputAmount, 'typed') ??
         formatMoneyAmount(entry.amount, fallbackKind, outSymbol));
   // An expired NEAR Intents deposit got no funds, so it shows no amount.

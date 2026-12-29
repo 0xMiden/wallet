@@ -7563,10 +7563,6 @@
       }
     }
   },
-  "bridgeDepositSubmitted": {
-    "message": "Bridge initiated!",
-    "englishSource": "Bridge initiated!"
-  },
   "bridgeDepositDeliveryDescription": {
     "message": "The source transaction is confirmed. Your funds will appear on Miden when bridge delivery completes.",
     "englishSource": "The source transaction is confirmed. Your funds will appear on Miden when bridge delivery completes."

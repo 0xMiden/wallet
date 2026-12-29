@@ -7569,10 +7569,6 @@
       }
     }
   },
-  "bridgeDepositSubmitted": {
-    "message": "Мост запущен!",
-    "englishSource": "Bridge initiated!"
-  },
   "bridgeDepositDeliveryDescription": {
     "message": "Исходная транзакция подтверждена. Ваши средства появятся в Miden после завершения доставки через мост.",
     "englishSource": "The source transaction is confirmed. Your funds will appear on Miden when bridge delivery completes."

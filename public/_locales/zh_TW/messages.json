@@ -7563,10 +7563,6 @@
       }
     }
   },
-  "bridgeDepositSubmitted": {
-    "message": "橋接已啟動！",
-    "englishSource": "Bridge initiated!"
-  },
   "bridgeDepositDeliveryDescription": {
     "message": "原始交易已確認。當跨鏈轉帳完成後，您的資金將會顯示在 Miden 上。",
     "englishSource": "The source transaction is confirmed. Your funds will appear on Miden when bridge delivery completes."

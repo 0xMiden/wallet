@@ -7565,10 +7565,6 @@
       }
     }
   },
-  "bridgeDepositSubmitted": {
-    "message": "Міст ініційовано!",
-    "englishSource": "Bridge initiated!"
-  },
   "bridgeDepositDeliveryDescription": {
     "message": "Транзакція-джерело підтверджена. Ваші кошти з’являться на Miden після завершення передачі через міст.",
     "englishSource": "The source transaction is confirmed. Your funds will appear on Miden when bridge delivery completes."

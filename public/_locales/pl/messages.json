@@ -7566,10 +7566,6 @@
       }
     }
   },
-  "bridgeDepositSubmitted": {
-    "message": "Most uruchomiony!",
-    "englishSource": "Bridge initiated!"
-  },
   "bridgeDepositDeliveryDescription": {
     "message": "Transakcja źródłowa została potwierdzona. Twoje środki pojawią się w Miden po zakończeniu transferu mostkowego.",
     "englishSource": "The source transaction is confirmed. Your funds will appear on Miden when bridge delivery completes."

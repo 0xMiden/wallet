@@ -7564,10 +7564,6 @@
       }
     }
   },
-  "bridgeDepositSubmitted": {
-    "message": "Köprü başlatıldı!",
-    "englishSource": "Bridge initiated!"
-  },
   "bridgeDepositDeliveryDescription": {
     "message": "Kaynak işlem onaylandı. Köprü aktarımı tamamlandığında paranız Miden'de görünecektir.",
     "englishSource": "The source transaction is confirmed. Your funds will appear on Miden when bridge delivery completes."

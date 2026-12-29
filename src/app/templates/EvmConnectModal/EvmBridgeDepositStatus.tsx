@@ -5,21 +5,20 @@ import { useTranslation } from 'react-i18next';
 import useMidenFaucetId from 'app/hooks/useMidenFaucetId';
 import { ReactComponent as InfoIcon } from 'app/icons/information.svg';
 import { IconName } from 'app/icons/v2';
-import { CircleDepositDetails, circleDepositHero, type DepositSide } from 'app/templates/history/CircleDepositDetails';
 import { creditedAmount, formatMoneyAmount, TRANSACTION_COLORS } from 'app/templates/history/transactionUtils';
+import { type DepositSide, WalletDepositDetails, walletDepositHero } from 'app/templates/history/WalletDepositDetails';
 import { Button, ButtonVariant } from 'components/Button';
 import { FlowLayout } from 'components/flow/FlowLayout';
 import { EmptyState } from 'components/ui/EmptyState';
 import { Hero } from 'components/ui/Hero';
 import { PairAmounts } from 'components/ui/PairAmounts';
 import { Spinner } from 'components/ui/Spinner';
-import { StatusBadge } from 'components/ui/StatusBadge';
+import { type Status, StatusBadge } from 'components/ui/StatusBadge';
 import { epochLockedDepositState } from 'lib/epoch/bridge-in-lock';
 import { IBridgedReceiveExtraInputs, ITransaction } from 'lib/miden/db/types';
 import { resolveDisplayMetadata } from 'lib/miden/metadata/resolve';
 import { hasKnownScale } from 'lib/miden/metadata/scale';
 import { AssetMetadata } from 'lib/miden/metadata/types';
-import { openExternalUrl } from 'lib/mobile/external-browser';
 import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
 import { bridgeInSourceLabel, midenTokenLabel } from 'lib/remote-config/token-labels';
 import { useBridgeConfigSnapshot } from 'lib/remote-config/use-feature-availability';
@@ -30,7 +29,7 @@ import { isUsdcxExecutorSource } from 'lib/usdcx/constant';
 import { DEFAULT_CHAIN_ID, evmExplorerUrl, getChain } from 'lib/walletconnect/config';
 import { navigate } from 'lib/woozie';
 import { TransactionHeroIcon } from 'screens/generating-transaction/components';
-import { ReceiptRows, TransactionSuccessLayout } from 'screens/generating-transaction/success/TransactionSuccessLayout';
+import { TransactionSuccessLayout } from 'screens/generating-transaction/success/TransactionSuccessLayout';
 import { TransactionSummaryBadge } from 'screens/generating-transaction/TransactionSummaryBadge';
 import { useTransactionRow } from 'screens/generating-transaction/useTransactionRow';
 
@@ -88,7 +87,12 @@ const outputSide = (
   if (inputs.phase === 'received') {
     const metadata = resolveDisplayMetadata(row.faucetId, assetsMetadata, nativeFaucetId);
     return {
-      amount: creditedAmount(row.amount, metadata),
+      amount: creditedAmount(
+        row.amount,
+        metadata,
+        // Slow brings the asset itself under another name (ETH as IETH), so it keeps the precision of what was sent.
+        inputs.provider === 'agglayer' ? inputs.sourceSymbol : undefined
+      ),
       symbol: mintedSymbol(bridgeConfig, row, inputs, assetsMetadata, nativeFaucetId)
     };
   }
@@ -99,29 +103,30 @@ const outputSide = (
   };
 };
 
-/** The badge's output side. A deposit with no recorded amount names the network it goes to. */
-const outputLabel = (side: DepositSide | undefined): string =>
-  side === undefined ? 'Miden' : [side.amount, side.symbol].filter(Boolean).join(' ');
+type SubmittedPhase = IBridgedReceiveExtraInputs['phase'];
 
-/** The status word of a submitted Fast or Slow deposit. */
-const submittedStatusKey = (phase: IBridgedReceiveExtraInputs['phase']): string =>
-  phase === 'received' ? 'received' : phase === 'ready' ? 'confirmed' : 'delivering';
+interface SubmittedState {
+  status: Extract<Status, 'completed' | 'confirmed' | 'pending' | 'depositClaimFailed'>;
+  noteKey?: string;
+}
 
 /**
  * The status and the note of a submitted USDCx deposit, in the words of its Activity page. It stays Pending until the
  * minted note is received. One whose claim failed has no note: `DepositClaimFailure` explains it. An executor-route
  * deposit in flight has none either: `UsdcxExecuteAction` explains it step by step.
  */
-const circleStateOf = (
-  phase: IBridgedReceiveExtraInputs['phase'],
-  claimFailed: boolean,
-  executor: boolean
-): { status: 'completed' | 'pending' | 'depositClaimFailed'; noteKey?: string } => {
+const circleStateOf = (phase: SubmittedPhase, claimFailed: boolean, executor: boolean): SubmittedState => {
   if (claimFailed) return { status: 'depositClaimFailed' };
   if (phase === 'received') return { status: 'completed', noteKey: 'usdcxReceived' };
   if (phase === 'ready') return { status: 'pending', noteKey: 'usdcxAttested' };
   return { status: 'pending', noteKey: executor ? undefined : 'usdcxAwaitingAttestation' };
 };
+
+/** The same for a Fast or Slow deposit: its note says the funds are still to come, so it goes once they are here. */
+const bridgeStateOf = (phase: SubmittedPhase): SubmittedState => ({
+  status: phase === 'received' || phase === 'ready' ? 'confirmed' : 'pending',
+  noteKey: phase === 'received' ? undefined : 'bridgeDepositDeliveryDescription'
+});
 
 /** Bridge-specific post-review progress/failure/success screen. */
 export const EvmBridgeDepositStatus: React.FC<EvmBridgeDepositStatusProps> = ({
@@ -201,122 +206,92 @@ export const EvmBridgeDepositStatus: React.FC<EvmBridgeDepositStatusProps> = ({
 
   if (submitted) {
     const sourceTxUrl = inputs.evmTxHash ? evmExplorerUrl(sourceChain, 'tx', inputs.evmTxHash) : undefined;
-    const viewExplorer =
-      sourceTxUrl && sourceChain ? () => openExternalUrl({ url: sourceTxUrl, title: sourceChain.name }) : undefined;
     const received = outputSide(bridgeConfig, row, inputs, assetsMetadata, nativeFaucetId);
 
-    if (inputs.provider === 'usdcx') {
-      const executor =
-        inputs.cctp !== undefined ||
+    const circle = inputs.provider === 'usdcx';
+    const executor =
+      circle &&
+      (inputs.cctp !== undefined ||
         inputs.usdcxSource?.route === 'cctp-executor' ||
-        isUsdcxExecutorSource(inputs.sourceChainId);
-      const { status, noteKey } = circleStateOf(inputs.phase, claimFailed, executor);
-      const hero = circleDepositHero(t, {
-        status,
-        faucetId: row.faucetId,
-        sent: { amount: inputs.sourceAmount, symbol: inputs.sourceSymbol, label: sourceSymbol },
-        received,
-        network: sourceChain?.name
-      });
-      return (
-        <TransactionSuccessLayout
-          accent="receive"
-          headerTitle={t('success')}
-          title={hero.eyebrow}
-          summary={{ ...hero, amount: <PairAmounts from={hero.amount} /> }}
-          primaryAction={{ label: t('done'), onClick: onDone }}
-          // The row's own page: Activity follows the deposit while Circle attests and mints it.
-          secondaryAction={{
-            label: t('viewInActivities'),
-            onClick: () => navigate(`/history-details/${row.id}`),
-            variant: ButtonVariant.Secondary
-          }}
-          onClose={onDone}
-        >
-          <div className="w-full" data-testid="deposit-success-facts">
-            <CircleDepositDetails
-              status={<StatusBadge status={status} size="md" live />}
-              timestamp={row.completedAt ?? row.initiatedAt}
-              network={sourceChain?.name}
-              from={inputs.sourceAddress}
-              fromHref={evmExplorerUrl(sourceChain, 'address', inputs.sourceAddress)}
-              txHash={inputs.evmTxHash}
-              txHref={sourceTxUrl}
-            />
-          </div>
-          {noteKey && (
-            <p
-              className="mt-2 flex w-full items-start gap-1.5 text-left text-caption text-muted"
-              data-testid="deposit-success-note"
-            >
-              <InfoIcon className="mt-0.5 h-4 w-4 shrink-0 fill-current" aria-hidden="true" />
-              <span>{t(noteKey)}</span>
-            </p>
-          )}
-          {/* What the deposit needs from the user stands over its steps. */}
-          {claimFailed && (
-            <DepositClaimFailure
-              deposit={row}
-              failure={claimFailure}
-              symbol={mintedSymbol(bridgeConfig, row, inputs, assetsMetadata, nativeFaucetId)}
-              className="mt-4"
-            />
-          )}
-          {executor && (
-            <UsdcxExecuteAction
-              txId={row.id}
-              sourceChainId={inputs.sourceChainId}
-              sourceConfig={inputs.usdcxSource}
-              phase={inputs.phase}
-              cctp={inputs.cctp}
-              className="mt-4"
-            />
-          )}
-          <div className="my-5 h-1 w-full shrink-0 rounded-full bg-fill" />
-          <UsdcxDepositSteps
-            sourceChainId={inputs.sourceChainId}
-            sourceConfig={inputs.usdcxSource}
-            phase={inputs.phase}
-            cctp={inputs.cctp}
-            claimFailed={claimFailed}
-          />
-        </TransactionSuccessLayout>
-      );
-    }
-
+        isUsdcxExecutorSource(inputs.sourceChainId));
+    const { status, noteKey } = circle
+      ? circleStateOf(inputs.phase, claimFailed, executor)
+      : bridgeStateOf(inputs.phase);
+    const hero = walletDepositHero(t, {
+      status,
+      arrived: inputs.phase === 'received',
+      faucetId: row.faucetId,
+      sent: { amount: inputs.sourceAmount, symbol: inputs.sourceSymbol },
+      received,
+      network: sourceChain?.name
+    });
     return (
       <TransactionSuccessLayout
         accent="receive"
         headerTitle={t('success')}
-        title={t('bridgeDepositSubmitted')}
-        footerDescription={t('bridgeDepositDeliveryDescription')}
+        title={hero.eyebrow}
+        summary={{ ...hero, amount: <PairAmounts from={hero.amount} /> }}
         primaryAction={{ label: t('done'), onClick: onDone }}
-        secondaryAction={
-          viewExplorer
-            ? { label: t('viewOnBlockExplorer'), onClick: viewExplorer, variant: ButtonVariant.Secondary }
-            : undefined
-        }
+        // The row's own page: Activity follows the deposit while it is on its way.
+        secondaryAction={{
+          label: t('viewInActivities'),
+          onClick: () => navigate(`/history-details/${row.id}`),
+          variant: ButtonVariant.Secondary
+        }}
         onClose={onDone}
       >
-        {/* A bridge-in row wears the bridge slate in Activity and on its detail page, so its
-            arrow does too — the badge's default is the Send blue, which is another flow's colour
-            on a screen about money arriving. */}
-        <TransactionSummaryBadge
-          lhs={sourceLabel}
-          rhs={outputLabel(received)}
-          fillForArrow={TRANSACTION_COLORS.bridge}
-          className="mt-4"
-        />
-        <ReceiptRows
-          className="mt-4"
-          rows={[
-            {
-              label: t('route'),
-              value: `${t(inputs.provider === 'epoch' ? 'fast' : 'slow')} · ${sourceChain?.name ?? ''} → Miden`
-            },
-            { label: t('status'), value: t(submittedStatusKey(inputs.phase)) }
-          ]}
-        />
+        <div className="w-full" data-testid="deposit-success-facts">
+          <WalletDepositDetails
+            status={<StatusBadge status={status} size="md" live />}
+            timestamp={row.completedAt ?? row.initiatedAt}
+            network={sourceChain?.name}
+            from={inputs.sourceAddress}
+            fromHref={evmExplorerUrl(sourceChain, 'address', inputs.sourceAddress)}
+            provider={inputs.provider}
+            txHash={inputs.evmTxHash}
+            txHref={sourceTxUrl}
+          />
+        </div>
+        {noteKey && (
+          <p
+            className="mt-2 flex w-full items-start gap-1.5 text-left text-caption text-muted"
+            data-testid="deposit-success-note"
+          >
+            <InfoIcon className="mt-0.5 h-4 w-4 shrink-0 fill-current" aria-hidden="true" />
+            <span>{t(noteKey)}</span>
+          </p>
+        )}
+        {/* What the deposit needs from the user stands over its steps. */}
+        {claimFailed && (
+          <DepositClaimFailure
+            deposit={row}
+            failure={claimFailure}
+            symbol={mintedSymbol(bridgeConfig, row, inputs, assetsMetadata, nativeFaucetId)}
+            className="mt-4"
+          />
+        )}
+        {executor && (
+          <UsdcxExecuteAction
+            txId={row.id}
+            sourceChainId={inputs.sourceChainId}
+            sourceConfig={inputs.usdcxSource}
+            phase={inputs.phase}
+            cctp={inputs.cctp}
+            className="mt-4"
+          />
+        )}
+        {circle && (
+          <>
+            <div className="my-5 h-1 w-full shrink-0 rounded-full bg-fill" />
+            <UsdcxDepositSteps
+              sourceChainId={inputs.sourceChainId}
+              sourceConfig={inputs.usdcxSource}
+              phase={inputs.phase}
+              cctp={inputs.cctp}
+              claimFailed={claimFailed}
+            />
+          </>
+        )}
       </TransactionSuccessLayout>
     );
   }

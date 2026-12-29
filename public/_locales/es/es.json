@@ -1648,7 +1648,6 @@
   "bridgeDepositBalanceReadFailed": "No se ha podido comprobar el saldo de $token$ en $network$. No se ha enviado nada.",
   "bridgeDepositBalanceCapExceeded": "Esta cuenta puede contener como máximo $cap$ USD. Contiene $held$ USD y este depósito añade $deposit$ USD. Introduce una cantidad menor.",
   "bridgeDepositBalanceCapUnpriced": "Esta cuenta puede contener como máximo $cap$ USD, y $token$ no tiene precio en este momento, por lo que no se puede comprobar el depósito con respecto a él. Inténtalo de nuevo más tarde.",
-  "bridgeDepositSubmitted": "¡Transferencia iniciada!",
   "bridgeDepositDeliveryDescription": "La transacción de origen está confirmada. Tus fondos aparecerán en Miden cuando se complete la transferencia a través del puente.",
   "viewOnEtherscan": "Ver en Etherscan",
   "delivering": "En tránsito",

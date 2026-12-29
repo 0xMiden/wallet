@@ -100,7 +100,6 @@ import { useDepositClaimFailure } from '../EvmConnectModal/useDepositClaimFailur
 import HashChip from '../HashChip';
 import { AmountProgress } from './AmountProgress';
 import { BridgeTokenLogo } from './BridgeHero';
-import { CircleDepositDetails, circleDepositHero } from './CircleDepositDetails';
 import { DetailSection } from './DetailSection';
 import { earnDepositEyebrowKey, EarnDetails, earnWithdrawEyebrowKey, earnWithdrawRoute } from './EarnDetails';
 import { guardianHistoryIcon, guardianRecoveredActionKey } from './guardianHistoryLabels';
@@ -139,6 +138,7 @@ import { useNearIntentsExpiryRender } from './useNearIntentsExpiryRender';
 import { usePaybackClaimState } from './usePaybackClaimState';
 import { useSwapSettlementNotes } from './useSwapSettlementNotes';
 import { useTransactionActions } from './useTransactionActions';
+import { WalletDepositDetails, walletDepositHero } from './WalletDepositDetails';
 import { DepositClaimFailure } from '../EvmConnectModal/DepositClaimFailure';
 import { EpochLockedDepositAction } from '../EvmConnectModal/EpochLockedDepositAction';
 
@@ -383,12 +383,11 @@ const BridgeHeroAmounts: FC<{ entry: IHistoryEntry; now: number }> = ({ entry, n
   const { inSymbol, inLabel, outLabel, outAmount } = bridgeIn
     ? bridgeInRowDisplay(bridgeConfig, entry, now)
     : bridgeRowDisplay(bridgeConfig, entry);
-  // A bridge-in's source side is what an Earn withdrawal redeemed (rounded down), what a Fast
-  // deposit cost (rounded up) or what was typed on the Slow route. A bridge-out's is the typed
-  // Miden-side amount, already exact. The row helpers above format the out side, as the list row
+  // A bridge-in here is what an Earn withdrawal brought back (`walletDepositHero` has the deposits), so its source
+  // side is what was redeemed, rounded down. A bridge-out's is the typed Miden-side amount, already exact. The row helpers above format the out side, as the list row
   // shows it, so it is not formatted again, and a missing one is never filled from the in side.
   // `break-all` + `min-w-0` keep an unexpectedly long value from widening the page (#752).
-  const inKind = entry.bridgeInFromEarnWithdraw ? 'receives' : entry.bridgeInProvider === 'epoch' ? 'pays' : 'typed';
+  const inKind = entry.bridgeInFromEarnWithdraw ? 'receives' : 'typed';
   const inAmount = (bridgeIn ? formatMoneyAmount(entry.bridgeInSourceAmount, inKind, inSymbol) : entry.amount) ?? '-';
   const displayedOutAmount = outAmount ?? '-';
   return (
@@ -1122,29 +1121,27 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
     sectionPolicy?.oneClick && entry?.oneClickTracking?.direction === 'evm-to-miden'
       ? entry.oneClickTracking
       : undefined;
-  // So does a USDCx deposit through Circle.
-  const circleDeposit = sectionPolicy?.inboundBridge && entry?.bridgeInProvider === 'usdcx' ? entry : undefined;
-  const circleChain = getChain(circleDeposit?.bridgeInSourceChainId ?? DEFAULT_CHAIN_ID);
+  // So does a deposit from a connected wallet. What an Earn withdrawal brought back over the bridge is not one.
+  const walletDeposit = entry && sectionPolicy?.inboundBridge && !entry.bridgeInFromEarnWithdraw ? entry : undefined;
+  const walletDepositChain = getChain(walletDeposit?.bridgeInSourceChainId ?? DEFAULT_CHAIN_ID);
   // A claim that recorded no chain names none, rather than the default one.
-  const circleNetwork =
-    circleDeposit?.txType === 'bridged-receive' || circleDeposit?.bridgeInSourceChainId !== undefined
-      ? circleChain?.name
+  const walletDepositNetwork =
+    walletDeposit?.txType === 'bridged-receive' || walletDeposit?.bridgeInSourceChainId !== undefined
+      ? walletDepositChain?.name
       : undefined;
-  const circleAmounts = circleDeposit && bridgeInRowDisplay(bridgeConfig, circleDeposit, now);
+  const walletDepositLock = walletDeposit && lockedDepositStateOf(walletDeposit);
+  const walletDepositAmounts = walletDeposit && bridgeInRowDisplay(bridgeConfig, walletDeposit, now);
   const depositHero = nearIntentsDeposit
     ? nearIntentsDepositHero(t, nearIntentsDeposit, oneClickShownExpired)
-    : circleDeposit &&
-      circleAmounts &&
-      circleDepositHero(t, {
-        status: circleDeposit.isUnconfirmed ? 'unconfirmed' : bridgeBadgeStatusOf(circleDeposit, now),
-        faucetId: circleDeposit.faucetId,
-        sent: {
-          amount: circleDeposit.bridgeInSourceAmount,
-          symbol: circleAmounts.inSymbol,
-          label: circleAmounts.inLabel
-        },
-        received: { amount: circleAmounts.outAmount, symbol: circleAmounts.outLabel },
-        network: circleNetwork
+    : walletDeposit &&
+      walletDepositAmounts &&
+      walletDepositHero(t, {
+        status: walletDeposit.isUnconfirmed ? 'unconfirmed' : bridgeBadgeStatusOf(walletDeposit, now),
+        arrived: walletDeposit.txType === 'consume' || walletDeposit.bridgeInPhase === 'received',
+        faucetId: walletDeposit.faucetId,
+        sent: { amount: walletDeposit.bridgeInSourceAmount, symbol: walletDepositAmounts.inSymbol },
+        received: { amount: walletDepositAmounts.outAmount, symbol: walletDepositAmounts.outLabel },
+        network: walletDepositNetwork
       });
   // Once it left Miden, and unless it came back, its hero is its success receipt's: "You bridged" and both sides.
   // A queued, running, failed, refunded, expired or unconfirmed one keeps its state's icon and status pill.
@@ -1603,21 +1600,24 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
                       }
                     />
                   </div>
-                ) : circleDeposit ? (
+                ) : walletDeposit ? (
                   <div className="mb-4">
-                    <CircleDepositDetails
+                    <WalletDepositDetails
                       status={statusPill}
                       timestamp={entry.timestamp}
-                      network={circleNetwork}
+                      network={walletDepositNetwork}
                       from={entry.bridgeInSourceAddress}
                       fromHref={
                         entry.bridgeInSourceAddress
-                          ? evmExplorerUrl(circleChain, 'address', entry.bridgeInSourceAddress)
+                          ? evmExplorerUrl(walletDepositChain, 'address', entry.bridgeInSourceAddress)
                           : undefined
                       }
+                      provider={entry.bridgeInProvider}
                       txHash={entry.bridgeInEvmTxHash}
                       txHref={
-                        entry.bridgeInEvmTxHash ? evmExplorerUrl(circleChain, 'tx', entry.bridgeInEvmTxHash) : undefined
+                        entry.bridgeInEvmTxHash
+                          ? evmExplorerUrl(walletDepositChain, 'tx', entry.bridgeInEvmTxHash)
+                          : undefined
                       }
                       more={
                         <>
@@ -1625,10 +1625,10 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
                             <DetailRow label={t('tokenDetailValue')}>{approximateUsdAmount}</DetailRow>
                           )}
                           {/* In full here: the hero rounds it. */}
-                          {circleAmounts && entry.bridgeInSourceAmount && (
+                          {walletDepositAmounts && entry.bridgeInSourceAmount && (
                             <DetailRow label={t('oneClickDepositAmount')}>
                               <TokenValue faucetId={entry.faucetId}>
-                                {`${formatMoneyAmount(entry.bridgeInSourceAmount, 'typed', circleAmounts.inSymbol)} ${circleAmounts.inLabel}`}
+                                {`${formatMoneyAmount(entry.bridgeInSourceAmount, 'typed', walletDepositAmounts.inSymbol)} ${walletDepositAmounts.inLabel}`}
                               </TokenValue>
                             </DetailRow>
                           )}
@@ -2076,7 +2076,7 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
             )}
 
             {/* What a USDCx deposit needs from the user, then the steps between Pending and Completed, read off the row. */}
-            {circleDeposit && (
+            {walletDeposit?.bridgeInProvider === 'usdcx' && (
               <div className="mb-4">
                 {entry.depositClaimFailed && row && (
                   <DepositClaimFailure
@@ -2119,9 +2119,22 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
               </div>
             )}
 
-            {/* Inbound bridge details of a Fast or Slow deposit. A NEAR Intents or USDCx row has its own rows above; this
-              section would name the Agglayer route. */}
-            {sectionPolicy?.inboundBridge && !circleDeposit && (
+            {/* A Fast deposit that is still in The Compact: retry it or take it back. */}
+            {walletDeposit?.txId && walletDeposit.bridgeInLockedDeposit && walletDepositLock !== undefined && (
+              <EpochLockedDepositAction
+                txId={walletDeposit.txId}
+                lock={walletDeposit.bridgeInLockedDeposit}
+                state={walletDepositLock}
+                readOnly={walletDeposit.restoredFromBackup}
+                amountLabel={[walletDeposit.bridgeInSourceAmount, walletDeposit.bridgeInSourceSymbol]
+                  .filter(Boolean)
+                  .join(' ')}
+                className="mb-4"
+              />
+            )}
+
+            {/* The bridge an Earn withdrawal came back over. A deposit has its own rows above. */}
+            {sectionPolicy?.inboundBridge && !walletDeposit && (
               <div className="mb-4">
                 <SectionDivider color={sectionDividerColor} />
                 <div>
@@ -2157,26 +2170,12 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
                       )}
                     </DetailRow>
                   </DetailSection>
-                  {(() => {
-                    const lockedState = lockedDepositStateOf(entry);
-                    if (!entry.txId || !entry.bridgeInLockedDeposit || lockedState === undefined) return null;
-                    return (
-                      <EpochLockedDepositAction
-                        txId={entry.txId}
-                        lock={entry.bridgeInLockedDeposit}
-                        state={lockedState}
-                        readOnly={entry.restoredFromBackup}
-                        amountLabel={[entry.bridgeInSourceAmount, entry.bridgeInSourceSymbol].filter(Boolean).join(' ')}
-                        className="mt-4"
-                      />
-                    );
-                  })()}
                 </div>
               </div>
             )}
 
             {/* Notes */}
-            {hasNoteData && !nearIntentsSend && !nearIntentsDeposit && !circleDeposit && !isEarnRow && (
+            {hasNoteData && !nearIntentsSend && !nearIntentsDeposit && !walletDeposit && !isEarnRow && (
               <div className="mb-4">
                 <SectionDivider color={sectionDividerColor} />
                 <div>
