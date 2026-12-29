@@ -47,7 +47,7 @@
   // Secrets. Set them with `wrangler secret put`. Do not put them in vars.
   // RELAYER_PRIVATE_KEY: the key of the relayer account that executes the batches and pays the gas.
   // RPC_URL_<chainId>: the JSON-RPC URL of a chain, for example RPC_URL_8453. The Worker serves each chain that has
-  // this secret, and no other chain.
+  // this secret, and each chain that has an RPC endpoint from the dashboard.
   // GOOGLE_CLIENT_SECRET and ADMIN_SESSION_SECRET (64 hex characters): the secrets of the dashboard sign-in.
   "ratelimits": [
     // Limits GET /v1/chains, GET /v1/account, POST /v1/quote, POST /v1/estimate and GET /v1/relay/{id} per caller IP,

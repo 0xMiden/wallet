@@ -8,10 +8,13 @@
 // answers only on ADMIN_ORIGIN. The sign-in page, its two files and the auth routes are public.
 import { ChainIntegrityError, RpcUnavailableError, senderBatch } from '../chain';
 import { ConfigError, parseAdminAuth, routeConfig, type AdminGoogleAuth } from '../config';
+import type { ControlCache } from '../control';
 import { ApiError, invalidRequest, notConfigured, notFound } from '../errors';
+import type { SettingsClient } from '../gas-mode';
 import { errorResponse, withHeaders } from '../http';
 import { ParseError } from '../parse';
 import { PriceUnavailableError, type PriceSource } from '../prices';
+import { envInEffect } from '../rpc-settings';
 import { relayerAddress } from '../secrets';
 import type { SenderDirectory } from '../sender';
 import type { Env } from '../types';
@@ -34,7 +37,11 @@ import {
   type TokenFetcher
 } from './google';
 import { sharedSigningKeys, type SigningKeys } from './jwt';
+import { audit } from './routes/audit';
+import { pauseChain, setTargets } from './routes/control';
+import { setGasMode } from './routes/gas-mode';
 import { overview } from './routes/overview';
+import { setRpc } from './routes/rpc';
 import { transactions } from './routes/transactions';
 import { readSession } from './session';
 
@@ -42,11 +49,21 @@ import { readSession } from './session';
 export interface AdminHandlers {
   overview: AdminHandler;
   transactions: AdminHandler;
+  pauseChain: AdminHandler;
+  setTargets: AdminHandler;
+  setGasMode: AdminHandler;
+  setRpc: AdminHandler;
+  audit: AdminHandler;
 }
 
 const ROUTE_HANDLERS: AdminHandlers = {
   overview,
-  transactions
+  transactions,
+  pauseChain,
+  setTargets,
+  setGasMode,
+  setRpc,
+  audit
 };
 
 /** The dependencies of the gate. Each one has a live default, so the tests need no network. */
@@ -122,7 +139,12 @@ function requireMethod(request: Request, allow: Method): void {
 /** The API routes: the path, its method and its handler. Any other `/admin/api` path is `404 not_found`. */
 export const API_ROUTES: ReadonlyMap<string, { method: Method; handler: keyof AdminHandlers }> = new Map([
   ['/admin/api/overview', { method: 'GET', handler: 'overview' }],
-  ['/admin/api/transactions', { method: 'GET', handler: 'transactions' }]
+  ['/admin/api/transactions', { method: 'GET', handler: 'transactions' }],
+  ['/admin/api/chains/pause', { method: 'POST', handler: 'pauseChain' }],
+  ['/admin/api/chains/targets', { method: 'POST', handler: 'setTargets' }],
+  ['/admin/api/gas-mode', { method: 'POST', handler: 'setGasMode' }],
+  ['/admin/api/rpc', { method: 'POST', handler: 'setRpc' }],
+  ['/admin/api/audit', { method: 'GET', handler: 'audit' }]
 ]);
 
 function apiRoute(pathname: string, handlers: AdminHandlers): AdminRoute {
@@ -162,7 +184,7 @@ function mediaType(request: Request): string {
 
 /**
  * A request that is not GET must come from the page itself: an `Origin` equal to the origin of the request URL, and a
- * JSON body. A form of another site cannot send either, so another site cannot sign an operator out.
+ * JSON body. A form of another site cannot send either, so a logged-in operator cannot be made to change a control.
  */
 function checkWrite(request: Request, url: URL): void {
   if (request.method === 'GET') return;
@@ -187,6 +209,10 @@ async function page(request: Request, env: Env): Promise<Response> {
 export interface AdminServices {
   senders: SenderDirectory;
   prices: PriceSource;
+  /** The cache of the public routes: the controls of each chain and the gas mode. */
+  controls: ControlCache;
+  /** The store of the global settings: the gas mode that an operator set. */
+  settings: SettingsClient;
 }
 
 /** The facts of a request that passed the sign-in check. */
@@ -201,15 +227,22 @@ interface SignedIn {
   now: () => number;
 }
 
-/** Build the context of a route and run the route. */
+/**
+ * Run a route in the env in effect: the deploy env with the RPC endpoints of the dashboard on top. The read of the
+ * settings ignores the age of the cached value, so the operator works on the stored endpoints. When it fails, the last
+ * value of the isolate applies; with none, `503 service_unavailable`.
+ */
 async function api(signedIn: SignedIn, handler: AdminHandler): Promise<Response> {
-  const { env, url, operator, google, services, deps, now } = signedIn;
-  const { senders, prices } = services;
+  const { request, env: deployEnv, url, operator, google, services, deps, now } = signedIn;
+  const { senders, prices, controls, settings } = services;
+  const record = await controls.freshSettings(settings);
+  const env = envInEffect(deployEnv, record.rpc);
   const config = routeConfig(env);
   const relayer = relayerAddress(env);
   if (relayer === null) throw notConfigured();
   const rpc: RpcBatch = deps.rpc ?? ((chainId, calls) => senderBatch(env, chainId, calls));
   const context: AdminContext = {
+    request,
     env,
     url,
     operator,
@@ -218,6 +251,9 @@ async function api(signedIn: SignedIn, handler: AdminHandler): Promise<Response>
     senders,
     prices,
     rpc,
+    controls,
+    settings,
+    deployEnv,
     google,
     now
   };
@@ -310,7 +346,10 @@ function errorOf(error: unknown): Response {
   }
 }
 
-/** Answer a dashboard request. Every answer gets DASHBOARD_HEADERS and no CORS header. */
+/**
+ * Answer a dashboard request. Every answer gets DASHBOARD_HEADERS and no CORS header. `services.controls` is the
+ * control cache of the public routes, so a control write or a gas mode write shows on them at once in this isolate.
+ */
 export async function handleAdmin(
   request: Request,
   env: Env,

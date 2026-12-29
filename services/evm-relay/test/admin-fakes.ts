@@ -5,9 +5,11 @@ import { FakePrices, TEST_EXECUTOR, TEST_RELAYER_KEY, TEST_RPC_URL, TestSenders,
 import type { AdminContext } from '../src/admin/contract';
 import type { RpcCall, RpcOutcome } from '../src/chain';
 import { parseConfig } from '../src/config';
+import { ControlCache } from '../src/control';
+import { ApiError } from '../src/errors';
 import type { Env } from '../src/types';
 
-const ADMIN_URL = 'https://relay-admin.test';
+export const ADMIN_URL = 'https://relay-admin.test';
 export const OPERATOR_EMAIL = 'operator@miden.team';
 /** The clock of the fake context, in milliseconds. It is the clock of the test Senders. */
 export const ADMIN_NOW = 1_700_000_000_000;
@@ -46,19 +48,28 @@ export class FakeRpc {
 
 export interface AdminFixture {
   context: AdminContext;
+  env: Env;
   rpc: FakeRpc;
-  /** The Senders of the context. */
+  /** The Senders of the context. `senders.settings` is the settings of the context. */
   senders: TestSenders;
   prices: FakePrices;
+  /** The control cache of the context: the chain controls and the gas mode. Its clock is ADMIN_NOW. */
+  controls: ControlCache;
 }
 
 interface AdminFixtureOptions {
   /** The served chains. The default is Base (8453) only. */
   chains?: readonly number[];
+  gasMode?: 'sponsor' | 'deduct';
   /** RELAY_CONFIG. The default has the test Calibur pin, no fee recipient and no chain entry. */
   relayConfig?: string;
+  method?: string;
   /** The path and query of the request, for example `/admin/api/overview`. */
   path?: string;
+  /** The JSON body of a POST request. */
+  body?: unknown;
+  /** The Senders and the settings instance, so that two requests share one store. The default is a new one. */
+  senders?: TestSenders;
 }
 
 /** The env of a deployment with the dashboard on. The fee recipient is the relayer, as in production. */
@@ -66,7 +77,7 @@ function adminEnv(options: AdminFixtureOptions): Env {
   const env: Env = {
     ALLOWED_ORIGINS: '[]',
     DEPLOYMENT_REVISION: 'test-revision',
-    GAS_MODE: 'deduct',
+    GAS_MODE: options.gasMode ?? 'deduct',
     RELAY_CONFIG: options.relayConfig ?? relayConfigOf({}, { feeRecipient: undefined }),
     RELAYER_PRIVATE_KEY: TEST_RELAYER_KEY,
     ...GOOGLE_VARS
@@ -75,23 +86,49 @@ function adminEnv(options: AdminFixtureOptions): Env {
   return env;
 }
 
+function adminRequest({ method = 'GET', path = '/admin/api/overview', body }: AdminFixtureOptions): Request {
+  if (body === undefined) return new Request(`${ADMIN_URL}${path}`, { method });
+  return new Request(`${ADMIN_URL}${path}`, {
+    method,
+    headers: { 'Content-Type': 'application/json', Origin: ADMIN_URL },
+    body: JSON.stringify(body)
+  });
+}
+
 /** The context of one dashboard request, with real Senders over node:sqlite, fake prices and a fake RPC. */
 export function adminFixture(options: AdminFixtureOptions = {}): AdminFixture {
   const env = adminEnv(options);
   const rpc = new FakeRpc();
-  const senders = new TestSenders();
+  const senders = options.senders ?? new TestSenders();
   const prices = new FakePrices();
+  const request = adminRequest(options);
+  const controls = new ControlCache(() => ADMIN_NOW);
   const context: AdminContext = {
+    request,
     env,
-    url: new URL(`${ADMIN_URL}${options.path ?? '/admin/api/overview'}`),
+    url: new URL(request.url),
     operator: { email: OPERATOR_EMAIL },
     config: parseConfig(env),
     relayer: TEST_EXECUTOR,
     senders: senders.directory,
     prices,
     rpc: rpc.batch,
+    controls,
+    settings: senders.settings,
+    deployEnv: env,
     google: googleAuth(),
     now: () => ADMIN_NOW
   };
-  return { context, rpc, senders, prices };
+  return { context, env, rpc, senders, prices, controls };
+}
+
+/** The ApiError of a handler call that must refuse, for example `await refusal(setGasMode(fixture.context))`. */
+export async function refusal(answer: Promise<Response>): Promise<ApiError> {
+  try {
+    await answer;
+  } catch (error) {
+    if (error instanceof ApiError) return error;
+    throw error;
+  }
+  throw new Error('The handler did not refuse the request.');
 }

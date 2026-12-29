@@ -26,16 +26,26 @@ import {
   type RelayCall,
   type RelayState
 } from '../chain';
-import { routeConfig, type ChainConfig, type GasMode } from '../config';
-import { ApiError, invalidRequest, notConfigured } from '../errors';
+import type { ChainConfig, GasMode } from '../config';
+import { liveChain, servedChain } from '../control';
+import { ApiError, invalidRequest, notConfigured, unsupportedChain } from '../errors';
 import { maxGasForQuote } from '../fee';
 import { verifyFeeQuote } from '../fee-quote-proof';
+import { configInEffect } from '../gas-mode';
 import { json, readJson } from '../http';
 import { ParseError, address, amount, fail, hexBytes, hexData, safeInteger, shape, type Hex } from '../parse';
 import { isFeeToken } from '../pricing';
 import { limitRelayAddress } from '../rate-limit';
 import { relayerAddress } from '../secrets';
-import { setBounded, type RelayCharge, type RelayJob } from '../sender';
+import {
+  ChainPausedError,
+  setBounded,
+  type RelayCharge,
+  type RelayJob,
+  type SenderClient,
+  type SubmitJob,
+  type SubmitOutcome
+} from '../sender';
 import type { RequestContext } from '../types';
 
 /** A deadline must be more than 60 seconds after now, so the batch can still land. */
@@ -396,6 +406,19 @@ function chargeOf(
   };
 }
 
+/**
+ * Hand the job to the Sender. The Sender refuses a new relay on a paused chain itself, because the control of this
+ * isolate can be up to CONTROL_CACHE_MS old: the route then answers as for a chain that is not served.
+ */
+async function submitRelay(sender: SenderClient, job: SubmitJob): Promise<SubmitOutcome> {
+  try {
+    return await sender.submit(job);
+  } catch (error) {
+    if (error instanceof ChainPausedError) throw unsupportedChain();
+    throw error;
+  }
+}
+
 /** The body of both relay routes. */
 export function answer(job: RelayJob): Response {
   return json({ id: job.id, state: job.state, txHash: job.txHash });
@@ -404,12 +427,14 @@ export function answer(job: RelayJob): Response {
 export async function relay(context: RequestContext): Promise<Response> {
   const body = await readJson(context.request);
   const request = parsed(() => parseRequest(body));
-  const config = routeConfig(context.env);
+  // The gas mode in effect, read once: the fee rule and the fee recipient follow it. A batch signed for the other mode
+  // is refused by the fee rule (`feeCheckedCalls`, `checkQuote`), so the wallet reads the account and quotes again.
+  const config = await configInEffect(context);
   const relayer = relayerAddress(context.env);
   if (relayer === null) throw notConfigured();
 
-  const chain = config.chains.get(request.chainId);
-  if (chain === undefined) throw new ApiError(400, 'unsupported_chain', 'The chain is not supported.');
+  // A paused chain answers as a chain that is not served. An operator's target list applies to `checkAllowedCalls`.
+  const chain = await liveChain(context, servedChain(config, request.chainId));
   checkEnvelope(request, relayer);
   const { checked, fee } = feeCheckedCalls(config.gasMode, chain, request.calls);
   checkAllowedCalls(chain, checked);
@@ -468,7 +493,7 @@ export async function relay(context: RequestContext): Promise<Response> {
   }
 
   const charge = chargeOf(fee, request.quote, state, state.gasEstimate);
-  const outcome = await sender.submit({
+  const outcome = await submitRelay(sender, {
     id,
     chainId: chain.chainId,
     evmAddress,

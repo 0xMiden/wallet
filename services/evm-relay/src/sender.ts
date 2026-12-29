@@ -10,6 +10,7 @@ import {
   type TransactionSerializableEIP7702
 } from 'viem';
 
+import type { ControlChange, TargetEntry } from './admin/contract';
 import {
   maxFeeOf,
   type BroadcastOutcome,
@@ -19,6 +20,7 @@ import {
   type RelayAuthorization
 } from './chain';
 import { notConfigured } from './errors';
+import { isRecord } from './http';
 import type { Hex } from './parse';
 import type { RetryCall, RetrySimulation } from './retry-simulation';
 import type { Env } from './types';
@@ -127,7 +129,7 @@ export interface ChargeTotals {
 /** One transaction of the history list: a final one, or a pending one (`finishedAt` is then null). */
 export interface HistoryRow {
   id: Hex;
-  /** A signed batch of a relay address: the only kind of transaction that the Sender sends now. */
+  /** The history gives relays only. The dashboard page reads this field. */
   kind: 'relay';
   state: RelayJobState;
   /** The `to` of the transaction: the relay address. */
@@ -145,7 +147,7 @@ export interface HistoryRow {
   gasUsed: string | null;
   /** The cost of the mined transaction to the relayer, in wei, a decimal string. Null as for `gasUsed`. */
   feeWei: string | null;
-  /** Always null: no operator starts a transaction yet. The dashboard page demands the field. */
+  /** Null: no operator starts a relay. The dashboard page reads this field. */
   operator: null;
   /** The fee terms of a relay in `deduct` mode. Null for any other row. */
   charge: RelayCharge | null;
@@ -167,7 +169,7 @@ export interface HistoryQuery {
   before: number | null;
 }
 
-/** The count of final transactions since the Sender started to count. A prune does not lower it. */
+/** The count of final transactions of one kind since the Sender started to count. A prune does not lower it. */
 export interface OutcomeCounts {
   succeeded: number;
   reverted: number;
@@ -178,7 +180,10 @@ export interface OutcomeCounts {
 export interface SenderStats {
   pending: number;
   relays: OutcomeCounts;
-  /** Always zero: the Worker has no rebalance yet. The dashboard page demands the field. */
+  /**
+   * The `approve` and `swap` transactions together. This Sender makes none, but a deployed store can hold their counts
+   * (see SCHEMA), and the dashboard page reads this field.
+   */
   rebalances: OutcomeCounts;
   /** The relays that became final in the last 24 hours. */
   relaysLast24h: number;
@@ -218,15 +223,61 @@ export interface SubmitJob {
 /** `busy`: another relay of the address is pending; `id` is that relay. */
 export type SubmitOutcome = { status: 'job'; job: RelayJob } | { status: 'busy'; id: Hex };
 
+/**
+ * The answer of `submit` across the Durable Object boundary. The runtime does not keep the class of an error that an
+ * RPC method throws, so the object (sender-object.ts) answers `paused` in place of ChainPausedError, and
+ * `durableSenders` throws ChainPausedError again.
+ */
+export type SubmitReply = SubmitOutcome | { status: 'paused' };
+
+/**
+ * The run-time controls of the chain, as the Sender stores them. An operator sets them from the dashboard
+ * (src/admin/routes/control.ts). `ChainControlView` of src/admin/contract.ts adds the deploy values for the page.
+ */
+export interface ChainControl {
+  /** True: the public routes do not serve the chain, and the Sender refuses a new relay. */
+  paused: boolean;
+  /** Null when no operator changed the switch. */
+  pausedChange: ControlChange | null;
+  /** The list of the operator, in its order. Null: the operator set no list, so RELAY_CONFIG applies. */
+  targets: TargetEntry[] | null;
+  /** Null when no operator changed the list. */
+  targetsChange: ControlChange | null;
+}
+
+/** A new relay on a paused chain. The Sender refuses it before it takes a nonce, and the route answers 400. */
+export class ChainPausedError extends Error {
+  constructor() {
+    super('The chain is paused.');
+    this.name = 'ChainPausedError';
+  }
+}
+
 /** The relay access of a route. One client per chain. */
 export interface SenderClient {
   get(id: Hex): Promise<RelayJob | null>;
   refresh?(id: Hex): Promise<RelayJob | null>;
+  /** Throws ChainPausedError for a new relay while the chain is paused. */
   submit(job: SubmitJob): Promise<SubmitOutcome>;
   /** One page of the transaction history of the chain, for the dashboard. */
   history(query: HistoryQuery): Promise<HistoryPage>;
   /** The counts and the costs of the chain's Sender, for the dashboard. */
   stats(): Promise<SenderStats>;
+  /** The run-time controls of the chain. */
+  control(): Promise<ChainControl>;
+  /** Pause or resume the chain. Record the operator and the time. Return the controls before and after the change. */
+  setPaused(paused: boolean, operator: string): Promise<ControlWrite>;
+  /**
+   * Set the target list of the chain, or remove it with null. Record the operator and the time. Return the controls
+   * before and after the change. The caller checks the list (src/admin/routes/control.ts).
+   */
+  setTargets(targets: TargetEntry[] | null, operator: string): Promise<ControlWrite>;
+}
+
+/** The controls just before a control write and just after it, from the same storage transaction. */
+export interface ControlWrite {
+  before: ChainControl;
+  after: ChainControl;
 }
 
 export type SenderDirectory = (chainId: number) => SenderClient;
@@ -265,9 +316,9 @@ const SCHEMA = [
   // `history`: one row for each transaction that became final, for the dashboard. It has no signed bytes. `seq` is the
   // page cursor, because several rows can become final in one millisecond. AUTOINCREMENT never gives a `seq` again,
   // and the cleanup deletes only the oldest rows, so the `seq` values have no gaps. `id` is not unique: the cleanup of
-  // `inflight` can let the same id come again after 24 hours. Every row that the Sender adds now is a `relay`. The kinds
-  // `approve` and `swap` and the columns `operator` and `detail` are for the transactions that an operator will start
-  // from the dashboard. They are here from the start, because SQLite cannot change a CHECK of a table that exists.
+  // `inflight` can let the same id come again after 24 hours. This Sender writes only the kind `relay`, with no
+  // `operator` and no `detail`. The other kinds and the two columns are for the operator transactions of the dashboard:
+  // deployed stores already hold such rows, and SQLite cannot change a CHECK of a table that exists.
   `CREATE TABLE IF NOT EXISTS history (
     seq INTEGER PRIMARY KEY AUTOINCREMENT,
     id TEXT NOT NULL,
@@ -286,8 +337,7 @@ const SCHEMA = [
   )`,
   'CREATE INDEX IF NOT EXISTS history_kind_finished ON history (kind, finished_at)',
   'CREATE INDEX IF NOT EXISTS history_kind_state ON history (kind, state, seq)',
-  // `outcome_counts`: the lifetime count of final transactions per kind and state. The cleanup never changes it. Its
-  // CHECK has the kinds of `history`, for the same reason.
+  // `outcome_counts`: the lifetime count of final transactions per kind and state. The cleanup never changes it.
   `CREATE TABLE IF NOT EXISTS outcome_counts (
     kind TEXT NOT NULL CHECK (kind IN ('relay', 'approve', 'swap')),
     state TEXT NOT NULL CHECK (state IN ('succeeded', 'reverted', 'expired')),
@@ -317,7 +367,16 @@ const SCHEMA = [
   // `charge_taken`: the lifetime sum of the fees of the succeeded charged relays per fee token, decimal text. The other
   // totals of ChargeTotals are `meta` keys. The prune never changes them.
   'CREATE TABLE IF NOT EXISTS charge_taken (token TEXT PRIMARY KEY, amount TEXT NOT NULL)'
+  // The run-time controls (ChainControl) are `meta` keys, so they need no new table: `paused` (`1` or `0`; absent is
+  // `0`), `targets` (the JSON of the operator's TargetEntry list; absent is no list), and `paused_change` and
+  // `targets_change` (the JSON of a ControlChange; absent is no change).
 ];
+
+/** The `meta` keys of the run-time controls. */
+const PAUSED_KEY = 'paused';
+const PAUSED_CHANGE_KEY = 'paused_change';
+const TARGETS_KEY = 'targets';
+const TARGETS_CHANGE_KEY = 'targets_change';
 
 /** The columns of a charge, as `historyRowOf` reads them. */
 const CHARGE_COLUMNS = `c.token AS charge_token, c.amount AS charge_amount, c.quoted_gas AS charge_quoted_gas,
@@ -425,6 +484,11 @@ function decimalOf(value: unknown): string {
   return amountOf(value).toString();
 }
 
+function textOf(value: unknown): string {
+  if (typeof value !== 'string') throw corrupt();
+  return value;
+}
+
 /** Null for a stored null, else the value that `read` gives. */
 function nullableOf<T>(value: unknown, read: (value: unknown) => T): T | null {
   return value === null ? null : read(value);
@@ -434,6 +498,44 @@ function hashesOf(value: unknown): Hex[] {
   const parsed: unknown = typeof value === 'string' ? JSON.parse(value) : null;
   if (!Array.isArray(parsed)) throw corrupt();
   return parsed.map(hexOf);
+}
+
+/** A stored `paused` value. No value is `false`. */
+function pausedOf(value: string | null): boolean {
+  switch (value) {
+    case null:
+    case '0':
+      return false;
+    case '1':
+      return true;
+    default:
+      throw corrupt();
+  }
+}
+
+function changeOf(value: unknown): ControlChange {
+  const parsed: unknown = typeof value === 'string' ? JSON.parse(value) : null;
+  if (!isRecord(parsed)) throw corrupt();
+  return { operator: textOf(parsed.operator), at: integerOf(parsed.at) };
+}
+
+function targetsOf(value: unknown): TargetEntry[] {
+  const parsed: unknown = typeof value === 'string' ? JSON.parse(value) : null;
+  if (!Array.isArray(parsed)) throw corrupt();
+  return parsed.map((entry: unknown) => {
+    if (!isRecord(entry)) throw corrupt();
+    return { address: hexOf(entry.address), label: nullableOf(entry.label, textOf) };
+  });
+}
+
+/** The stored text of a change. Only the known fields go in. */
+function changeText(operator: string, at: number): string {
+  return JSON.stringify({ operator, at } satisfies ControlChange);
+}
+
+/** The stored text of a target list. Only the known fields go in. */
+function targetsText(targets: readonly TargetEntry[]): string {
+  return JSON.stringify(targets.map(({ address, label }) => ({ address, label })));
 }
 
 /** The charge of a history read (CHARGE_COLUMNS), or null when the row has none. */
@@ -637,8 +739,8 @@ export class RelaySender {
 
   /**
    * One page of the history, newest first. The first page (`before` null) also has every pending row. The read asks
-   * for one row more than the page, so it knows whether an older row exists. It takes the `relay` rows only: a store
-   * that a later version of the Worker used can hold rows of the other kinds, which this version cannot show.
+   * for one row more than the page, so it knows whether an older row exists. It takes the relays only: a deployed store
+   * can hold the operator transactions of the dashboard too (see SCHEMA).
    */
   history(query: HistoryQuery): HistoryPage {
     if (query.before !== null && !Number.isSafeInteger(query.before))
@@ -666,8 +768,9 @@ export class RelaySender {
   stats(): SenderStats {
     const relays = zeroCounts();
     const rebalances = zeroCounts();
-    for (const row of this.deps.sql.run("SELECT state, count FROM outcome_counts WHERE kind = 'relay'")) {
-      relays[finalOf(row.state)] += integerOf(row.count);
+    for (const row of this.deps.sql.run('SELECT kind, state, count FROM outcome_counts')) {
+      const counts = row.kind === 'relay' ? relays : rebalances;
+      counts[finalOf(row.state)] += integerOf(row.count);
     }
     const [pending] = this.deps.sql.run("SELECT COUNT(*) AS count FROM inflight WHERE state = 'pending'");
     const [lastDay] = this.deps.sql.run(
@@ -690,6 +793,54 @@ export class RelaySender {
           .map(row => ({ token: hexOf(row.token), amount: decimalOf(row.amount) }))
       }
     };
+  }
+
+  /** The run-time controls of the chain. A Sender that no operator changed has the defaults: not paused, no list. */
+  control(): ChainControl {
+    return {
+      paused: pausedOf(this.meta(PAUSED_KEY)),
+      pausedChange: nullableOf(this.meta(PAUSED_CHANGE_KEY), changeOf),
+      targets: nullableOf(this.meta(TARGETS_KEY), targetsOf),
+      targetsChange: nullableOf(this.meta(TARGETS_CHANGE_KEY), changeOf)
+    };
+  }
+
+  /**
+   * Pause or resume the chain, and record the operator and the time. The same value again is a change too. The write
+   * runs in the exclusive section, so it waits for a submit that is in the section: when it returns, no relay that
+   * started before it can still store a row on a paused chain. The controls before the change are for the change log.
+   */
+  pausedWrite(paused: boolean, operator: string): Promise<ControlWrite> {
+    return this.exclusive(() =>
+      Promise.resolve(
+        this.writeControl(() => {
+          this.setMeta(PAUSED_KEY, paused ? '1' : '0');
+          this.setMeta(PAUSED_CHANGE_KEY, changeText(operator, this.deps.now()));
+        })
+      )
+    );
+  }
+
+  /** Set the operator's target list, or remove it with null, and record the operator and the time. */
+  targetsWrite(targets: readonly TargetEntry[] | null, operator: string): Promise<ControlWrite> {
+    return this.exclusive(() =>
+      Promise.resolve(
+        this.writeControl(() => {
+          if (targets === null) this.deps.sql.run('DELETE FROM meta WHERE key = ?', TARGETS_KEY);
+          else this.setMeta(TARGETS_KEY, targetsText(targets));
+          this.setMeta(TARGETS_CHANGE_KEY, changeText(operator, this.deps.now()));
+        })
+      )
+    );
+  }
+
+  /** Run the writes of a control in one storage transaction, and return the controls before and after them. */
+  private writeControl(write: () => void): ControlWrite {
+    return this.deps.sql.transaction(() => {
+      const before = this.control();
+      write();
+      return { before, after: this.control() };
+    });
   }
 
   /**
@@ -785,6 +936,8 @@ export class RelaySender {
     this.cleanup();
     const known = this.get(job.id);
     if (known !== null) return { outcome: { status: 'job', job: known }, raw: null };
+    // A paused chain takes no new relay.
+    if (pausedOf(this.meta(PAUSED_KEY))) throw new ChainPausedError();
     const [open] = this.deps.sql.run(
       "SELECT id FROM inflight WHERE evm_address = ? AND state = 'pending'",
       job.evmAddress
@@ -1048,12 +1201,15 @@ export class RelaySender {
 
   /**
    * Record the receipt and the final state. Drop the signed bytes, which hold the user's signature. In the same
-   * transaction, add the history row and count the outcome and its cost. The caller read the row as pending in the same
-   * exclusive section: a row becomes final once, so it is counted once.
+   * transaction, add the history row, and count the outcome and its cost: a row becomes final once, so it is counted
+   * once.
    */
   private finish(row: PendingRow, hash: Hex, receipt: MinedReceipt, state: FinalState): void {
     const now = this.deps.now();
     this.deps.sql.transaction(() => {
+      const [current] = this.deps.sql.run("SELECT id FROM inflight WHERE id = ? AND state = 'pending'", row.id);
+      if (current === undefined) return;
+      const kind = 'relay';
       this.deps.sql.run(
         `UPDATE inflight SET state = ?, tx_hash = ?, raw_tx = NULL, updated_at = ?
           WHERE id = ? AND state = 'pending'`,
@@ -1064,8 +1220,9 @@ export class RelaySender {
       );
       this.deps.sql.run(
         `INSERT INTO history (id, kind, state, evm_address, tx_hash, nonce, attempts, created_at, finished_at,
-          gas_used, fee_wei) VALUES (?, 'relay', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          gas_used, fee_wei) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         row.id,
+        kind,
         state,
         row.evmAddress,
         hash,
@@ -1077,8 +1234,9 @@ export class RelaySender {
         receipt.feeWei?.toString() ?? null
       );
       this.deps.sql.run(
-        `INSERT INTO outcome_counts (kind, state, count) VALUES ('relay', ?, 1)
+        `INSERT INTO outcome_counts (kind, state, count) VALUES (?, ?, 1)
           ON CONFLICT (kind, state) DO UPDATE SET count = count + 1`,
+        kind,
         state
       );
       if (receipt.feeWei !== null) this.addMeta('gas_spent_wei', receipt.feeWei);
@@ -1350,9 +1508,16 @@ export function durableSenders(env: Env): SenderDirectory {
     return {
       get: id => stub.get(id),
       refresh: id => stub.refresh(id),
-      submit: job => stub.submit(job),
+      submit: async job => {
+        const reply = await stub.submit(job);
+        if (reply.status === 'paused') throw new ChainPausedError();
+        return reply;
+      },
       history: query => stub.history(query),
-      stats: () => stub.stats()
+      stats: () => stub.stats(),
+      control: () => stub.control(),
+      setPaused: (paused, operator) => stub.pausedWrite(paused, operator),
+      setTargets: (targets, operator) => stub.targetsWrite(targets, operator)
     };
   };
 }

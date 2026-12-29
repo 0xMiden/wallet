@@ -60,6 +60,8 @@ The service contains the config parse, the router, CORS, the error bodies, the r
 | `src/admin/chain-info.ts` | The name, the native symbol and the explorer of each chain |
 | `src/admin/overview-read.ts`, `src/admin/routes/overview.ts` | The balances, the gas status and the counts of each served chain |
 | `src/admin/routes/transactions.ts` | One page of the history of a chain |
+| `src/admin/routes/control.ts` | The pause switch and the target list of a chain |
+| `src/control.ts` | The controls of a chain for the public routes: the cache per isolate, and the chain config with the controls in effect |
 | `admin-dist/` | The build of the dashboard page, from the private dashboard repo (see Deploy the dashboard). Git keeps only `admin-dist/.gitkeep` |
 
 The source is TypeScript. Wrangler bundles it directly, with no build step. Request bodies and variables enter as `unknown`, and runtime checks narrow them to the typed shapes. The code uses no `any` and no type assertion.
@@ -70,13 +72,13 @@ The source is TypeScript. Wrangler bundles it directly, with no build step. Requ
 | --- | --- | --- |
 | `ALLOWED_ORIGINS` | Worker variable | JSON array of exact allowed origins, no wildcard. `[]` refuses every request that sends an `Origin` header |
 | `DEPLOYMENT_REVISION` | Worker variable | The source commit that `/healthz` reports |
-| `GAS_MODE` | Worker variable | `sponsor`: the relayer pays the gas. `deduct`: each batch pays its simulated gas cost, priced in a fee token, to `feeRecipient` |
+| `GAS_MODE` | Worker variable | The deploy gas mode. `sponsor`: the relayer pays the gas. `deduct`: each batch pays its simulated gas cost, priced in a fee token, to `feeRecipient`. An operator can set the other mode from the dashboard, and that value stays across deploys until an operator removes it (see Gas mode under Operator dashboard) |
 | `RELAY_CONFIG` | Worker variable | JSON of the Calibur pin, the fee recipient and the values that are different on each chain, below |
 | `READ_RATE_LIMIT` | Rate limit binding | About 60 requests per caller IP per 60 seconds, on the key `read:<CF-Connecting-IP>`. Counts `GET /v1/chains`, `GET /v1/account`, `POST /v1/quote`, `POST /v1/estimate` and `GET /v1/relay/{id}`. `GET /v1/account`, `POST /v1/quote` and `POST /v1/estimate` also count on the key `read-address:<address>`, so all callers of one address share one budget |
 | `RELAY_RATE_LIMIT` | Rate limit binding | About 10 requests per caller IP per 60 seconds, on the key `relay:<CF-Connecting-IP>`. Counts `POST /v1/relay`. A relay that passes the signature checks also counts on the key `relay-address:<evmAddress>` |
-| `RELAY_SENDER` | Durable Object binding | The class `RelaySenderObject`, with SQLite storage (migration `v1`, `new_sqlite_classes`). One object per chain, named by the decimal chain id |
+| `RELAY_SENDER` | Durable Object binding | The class `RelaySenderObject`, with SQLite storage (migration `v1`, `new_sqlite_classes`). One object per chain, named by the decimal chain id, and one more object, named `settings`, that keeps the gas mode and the RPC endpoints that operators set, and the change log of the dashboard (see Gas mode, RPC endpoints and Change log under Operator dashboard) |
 | `RELAYER_PRIVATE_KEY` | Worker secret | The key of the relayer account, 64 hex characters with or without `0x`. The relayer executes the batches and pays the gas. The Worker derives the `executor` address from it, and the Sender signs the relay transactions with it. The Worker never logs it |
-| `RPC_URL_<chainId>` | Worker secret | The HTTP(S) JSON-RPC URL of a chain, for example `RPC_URL_8453`. The Worker serves each chain that has this secret, and no other chain. It is a paid URL: the Worker sends it only its own reads and signed relay transactions, and never forwards a caller's RPC request |
+| `RPC_URL_<chainId>` | Worker secret | The HTTP(S) JSON-RPC URL of a chain, for example `RPC_URL_8453`. The Worker serves each chain that has this secret, and each chain that has an RPC endpoint from the dashboard (see RPC endpoints under Operator dashboard). A dashboard endpoint of a chain takes the place of its secret. It is a paid URL: the Worker sends it only its own reads and signed relay transactions, and never forwards a caller's RPC request |
 | `ASSETS` | Static assets binding | The files of the dashboard page, from `admin-dist/`. The Worker runs before every file (`run_worker_first`) |
 | `ADMIN_EMAIL_DOMAIN` | Worker variable, optional | The Google Workspace domain of the operators, for example `miden.team`, lower case and without `@`. This name and the next four are all set or all empty (see Sign-in under Operator dashboard) |
 | `GOOGLE_CLIENT_ID` | Worker variable, optional | The OAuth client id of the dashboard sign-in, `<id>.apps.googleusercontent.com` |
@@ -418,7 +420,7 @@ A quote costs 4 `eth_estimateGas` and at most 2 `eth_simulateV1` in its batch. E
 2. The chain (`unsupported_chain`).
 3. The envelope: `evmAddress` is not the relayer (`invalid_request`) and `isRelayNonce(batchNonce)` is true, so the top 192 bits are `RELAY_NONCE_KEY` (`invalid_request`).
 4. The form of the fee call. `sponsor` mode has none. In `deduct` mode the batch needs a call before the fee call (`invalid_request`), and the last call must be a fee call that `readFeeCall` reads, to the chain's `feeRecipient` (`fee_too_low`, with no `required`), in a fee token of the chain: the native coin or a token of `feeTokens` (`fee_token_not_accepted`). A fee call is an ERC-20 `transfer(recipient, amount)` with no value, or a native transfer of `amount` with no data.
-5. The target rule and the call rule: when the chain has `allowedTargets`, every call must go to an address in the list, and when it has `allowedCalls`, every call must match one of its rules (`target_not_allowed` for the two; see Call rules). In `deduct` mode the fee call that step 4 checked is not in these rules.
+5. The target rule and the call rule: when the chain has `allowedTargets`, every call must go to an address in the list, and when it has `allowedCalls`, every call must match one of its rules (`target_not_allowed` for the two; see Call rules). An operator's list, when one is set, is a target rule too (see Chain controls). In `deduct` mode the fee call that step 4 checked is not in these rules.
 6. The Worker builds the batch from the calls exactly as the request sends them, in the same order. It recovers the batch signer and compares it with `evmAddress` (`bad_signature`). The `id` is the EIP-712 digest of the batch.
 7. An authorization must name the pinned Calibur and the chain, have an `s` of at most secp256k1n/2, and recover to `evmAddress` (`bad_signature`).
 8. The address is charged on `relay-address:<evmAddress>`.
@@ -448,10 +450,14 @@ Its storage has two tables, created in the constructor:
 
 The dashboard added these tables, also created in the constructor:
 
-- `history`: one row for each transaction that became final: `seq` (primary key, counts up, the cursor of a page), `id`, `kind` (always `relay` now; the check of the column also accepts `approve` and `swap`, because a table that exists cannot change its check), `state`, `evm_address`, `tx_hash`, `nonce`, `attempts`, `created_at`, `finished_at`, `gas_used` and `fee_wei` (decimal text, from the receipt; `fee_wei` is `gasUsed × effectiveGasPrice` plus the `l1Fee` of an L2 receipt; null when the receipt did not give them), `operator` and `detail` (null for a relay). It holds no signed bytes. The cleanup keeps the newest 2000 rows (`HISTORY_MAX_ROWS`).
+- `history`: one row for each transaction that became final: `seq` (primary key, counts up, the cursor of a page), `id`, `kind` (`relay`, `approve` or `swap`), `state`, `evm_address`, `tx_hash`, `nonce`, `attempts`, `created_at`, `finished_at`, `gas_used` and `fee_wei` (decimal text, from the receipt; `fee_wei` is `gasUsed × effectiveGasPrice` plus the `l1Fee` of an L2 receipt; null when the receipt did not give them), `operator` and `detail` (only for an operator transaction). It holds no signed bytes. The cleanup keeps the newest 2000 rows (`HISTORY_MAX_ROWS`).
 - `outcome_counts`: the count of final transactions per `kind` and `state`, for the whole life of the object. The cleanup never changes it. `meta.gas_spent_wei` is the sum of the known `fee_wei`, also for the whole life.
+
+**The kinds `approve` and `swap`.** The Sender writes only the kind `relay`, with no `operator` and no `detail`. The two other kinds and the two columns are for the operator transactions of the dashboard: deployed objects already hold such rows, and SQLite cannot change the check of a table that exists. `history()` gives the relays only, and `stats().rebalances` gives the stored counts of the two other kinds.
 - `pending_charges` and `history_charges`: the charge of a relay in `deduct` mode: `token` (the fee token; the zero address is the native coin), `amount` (the fee that the batch pays, in base units of the token), `quoted_gas` (the gas that the signed fee quote priced), `estimated_gas` (the route's gas estimate before the 20 % margin) and `estimated_cost_wei` (`estimated_gas × (base fee + priority fee)` at the fees that the route read). All values are decimal text. `pending_charges` holds the charge of a pending row, keyed by its `id`. When the row becomes final, the charge moves to `history_charges`, keyed by the `seq` of its history row.
 - `charge_taken`: the sum of the fees of the succeeded charged relays per fee token, decimal text.
+
+The run-time controls of the chain (see Chain controls) are `meta` keys, so they need no table: `paused` (`1` or `0`; absent is `0`), `targets` (the JSON of the operator's list of `{ address, label }`; absent is no list), and `paused_change` and `targets_change` (the JSON of `{ operator, at }`: the operator email and the time in milliseconds; absent is no change). A Sender of an earlier deploy has none of these keys and reads as not paused, with no list.
 
 `CREATE TABLE IF NOT EXISTS` builds each table in a new object and adds a new table to an object that exists. It does not change a table that exists, so the constructor adds `revert_seen` with `ALTER TABLE` if an existing `inflight` table lacks it. The other new values have tables of their own.
 
@@ -459,16 +465,19 @@ The dashboard added these tables, also created in the constructor:
 
 1. Delete the final rows whose `updated_at` is more than 24 hours ago (the cleanup).
 2. A row with the `id` exists: return it.
-3. A `pending` row of the address exists: the route answers `409 busy` with that row's `id`.
-4. Read the address of the current relayer key. When it is not `meta.relayer`, delete `next_nonce` and store the new address (see the key change below).
-5. `nonce = max(the relayer's pending nonce that the route read, next_nonce)`.
-6. Sign with `RELAYER_PRIVATE_KEY`: type 4 (EIP-7702) when the job has an authorization, else type 2. The transaction hash is the keccak256 of the signed bytes.
-7. When no alarm is armed after now, arm the alarm 30 seconds ahead. A failure to arm rejects the submit before anything is stored.
-8. In one storage transaction, insert the row with the signed bytes and set `next_nonce = nonce + 1`.
-9. Only then broadcast with `eth_sendRawTransaction`. "already known" counts as success. A failed broadcast does not fail the request and does not delete the row; the timer sends the same bytes again.
-10. Return `{ id, state: "pending", txHash }`.
+3. The chain is paused: refuse the job with `ChainPausedError`. The route answers `400 unsupported_chain`. Nothing is signed or stored, and no nonce is taken. A relay that step 2 found is answered also on a paused chain.
+4. A `pending` row of the address exists: the route answers `409 busy` with that row's `id`.
+5. Read the address of the current relayer key. When it is not `meta.relayer`, delete `next_nonce` and store the new address (see the key change below).
+6. `nonce = max(the relayer's pending nonce that the route read, next_nonce)`.
+7. Sign with `RELAYER_PRIVATE_KEY`: type 4 (EIP-7702) when the job has an authorization, else type 2. The transaction hash is the keccak256 of the signed bytes.
+8. When no alarm is armed after now, arm the alarm 30 seconds ahead. A failure to arm rejects the submit before anything is stored.
+9. In one storage transaction, insert the row with the signed bytes and set `next_nonce = nonce + 1`.
+10. Only then broadcast with `eth_sendRawTransaction`. "already known" counts as success. A failed broadcast does not fail the request and does not delete the row; the timer sends the same bytes again.
+11. Return `{ id, state: "pending", txHash }`.
 
-Steps 1 to 8 run in an exclusive section: a promise queue in the object lets one task at a time run them, and the next one starts only after the row of the one before is committed (or its signature failed). So two submits never get the same nonce, even when the signer yields to the event loop. The section has only one `await` besides the alarm calls, the signature, which does no I/O; storage calls are synchronous. A nonce is written only in the transaction that stores its signed bytes, so no nonce is reserved without a stored transaction. The unique index on the pending nonce is a second guard. The broadcast runs after the section, so a slow RPC does not hold other submits. The Durable Object output gate also holds the outgoing broadcast until the storage write is durable.
+`control()` returns `{ paused, pausedChange, targets, targetsChange }`. `setPaused(paused, operator)` and `setTargets(targets | null, operator)` write in one storage transaction, record the operator and the time, and return the controls after the change. They run in the exclusive section, so a pause waits for a submit that is in the section: when the pause returns, no relay that started before it can still store a row. The Durable Object does not keep the class of an error across its RPC, so `RelaySenderObject.submit` answers `{ status: "paused" }` and `durableSenders` throws `ChainPausedError` again.
+
+Steps 1 to 9 run in an exclusive section: a promise queue in the object lets one task at a time run them, and the next one starts only after the row of the one before is committed (or its signature failed). So two submits never get the same nonce, even when the signer yields to the event loop. The section has only one `await` besides the alarm calls, the signature, which does no I/O; storage calls are synchronous. A nonce is written only in the transaction that stores its signed bytes, so no nonce is reserved without a stored transaction. The unique index on the pending nonce is a second guard. The broadcast runs after the section, so a slow RPC does not hold other submits. The Durable Object output gate also holds the outgoing broadcast until the storage write is durable.
 
 `get(id)` returns `{ id, state, txHash }` or null.
 
@@ -553,7 +562,7 @@ The tests of the Sender run its SQL on `node:sqlite`, which Node 22.13 and later
 
 Local state goes to `.wrangler/`, and local secrets go to `.dev.vars`. Git ignores both. Requests without an `Origin` header, such as `curl`, pass the CORS gate.
 
-With a loopback `http:` `ADMIN_ORIGIN`, the dashboard also runs on `wrangler dev`, with the real Google sign-in: add `<ADMIN_ORIGIN>/admin/auth/callback` to the redirect URIs of the OAuth client.
+With a loopback `http:` `ADMIN_ORIGIN`, the dashboard also runs on `wrangler dev`, with the real Google sign-in: add `<ADMIN_ORIGIN>/admin/auth/callback` to the redirect URIs of the OAuth client. A local dashboard uses the key and the RPC URLs of `.dev.vars`.
 
 ## API contract
 
@@ -569,10 +578,10 @@ All amounts are decimal strings in token base units. Addresses and hashes are lo
       chains: [ <chain id as a JSON number>, … ] }
 ```
 
-- `chains` lists the served chain ids in ascending order: each chain with an `RPC_URL_<chainId>` secret, from the same parse that the other routes use. `/v1/account` and `/v1/relay` accept exactly these chains and answer `unsupported_chain` for every other chain, also for a chain that has a `chains` entry in `RELAY_CONFIG` and no RPC URL. With no `RPC_URL_` secret, `chains` is `[]`.
+- `chains` lists the served chain ids in ascending order: each chain with an `RPC_URL_<chainId>` secret, from the same parse that the other routes use. A chain that an operator paused (see Chain controls) is not listed. `/v1/account` and `/v1/relay` accept exactly these chains, unless an operator paused one after the read, and answer `unsupported_chain` for every other chain, also for a chain that has a `chains` entry in `RELAY_CONFIG` and no RPC URL. With no `RPC_URL_` secret, `chains` is `[]`.
 - The body has only these three fields: no RPC URL, no fee, no fee recipient, no target list and no other config value.
-- The route makes no RPC call and reads no Sender. The caller IP is charged on `read:<CF-Connecting-IP>`.
-- The 200 response has `Cache-Control: private, max-age=60`. The served chains change only on a deploy.
+- The route makes no RPC call. It reads the control of each served chain from its Sender (kept 10 seconds per isolate) and leaves out a paused chain. A control that cannot be read, with no known value, gives `503 service_unavailable`. The caller IP is charged on `read:<CF-Connecting-IP>`.
+- The 200 response has `Cache-Control: private, max-age=10`. An operator can pause a chain at any time.
 - Errors: `403 origin_not_allowed` for an origin outside `ALLOWED_ORIGINS`, `429 rate_limited`, `405 method_not_allowed` for a method other than `GET` (`Allow: GET`), and `503 service_unavailable` when a variable does not parse, the read rate limit binding is missing, or `RELAYER_PRIVATE_KEY` is missing or not a valid key (the same answer as `/v1/account`).
 
 `GET /v1/account?chainId=<int>&address=<0x40hex>[&tokens=<comma list of 1 to 16 addresses; zero address = native coin>]` returns everything the wallet needs to sign:
@@ -594,7 +603,7 @@ All amounts are decimal strings in token base units. Addresses and hashes are lo
 
 - The wallet signs with `batchNonce = batchNonceOf(sequence)`.
 - `feeTokens` lists the tokens that the chain takes a fee in, in `deduct` mode: the zero address (the native coin) first, then the `feeTokens` of the config in config order. The fee itself comes from `POST /v1/quote`. In `sponsor` mode `feeTokens` is `[]` and `feeRecipient` is `null`, whatever the config holds.
-- `allowedTargets` is the chain's list, else the distinct targets of its call rules (its `allowedCalls`, else its default rules) in rule order. It is empty for a chain with no rules, which relays no call. `null` is kept in the shape for older Workers, which relayed any call on a chain without a list. The wallet can check its calls against it before it signs. The answer does not have the call rules: `POST /v1/relay` and `POST /v1/quote` apply them.
+- `allowedTargets` is the operator's list when one is set (see Chain controls), else the chain's list, else the distinct targets of its call rules (its `allowedCalls`, else its default rules) in rule order. It is empty for a chain with no rules, which relays no call. `null` is kept in the shape for older Workers, which relayed any call on a chain without a list. The wallet can check its calls against it before it signs. The answer does not have the call rules: `POST /v1/relay` and `POST /v1/quote` apply them.
 - `balances` has one entry for each token of the `tokens` query, in query order, and is `[]` without `tokens`. The tokens need not be fee tokens.
 - `relayerFunded` is `false` in `sponsor` mode when the relayer balance is below the sponsor reserve: 1,000,000 gas (`SPONSOR_RESERVE_GAS`, the gas of about four deposit batches) at the relay's `maxFeePerGas` (4 times the base fee plus the priority fee). The wallet then starts no new deposit, so the user sends no funds to a deposit address that the relay cannot serve. The answer stays `200` with every other field, because a deposit whose funds are at the address can still try `POST /v1/relay`, which keeps its own exact check. In `deduct` mode the field is `null`: there `POST /v1/estimate` and `POST /v1/quote` answer `relayer_unfunded`.
 - Errors: `invalid_request` for a bad `chainId` or `address`, for the relayer's own address, and for a bad `tokens` value: an empty value, a value that is not an address, a token that occurs two times (in any case), more than 16 tokens, or a second `tokens` parameter. `unsupported_chain` for a chain that the Worker does not serve (it has no `RPC_URL_<chainId>`).
@@ -673,8 +682,8 @@ An error body contains `error`, `message` and optional fields `retryAfter` and `
 | Code | Status | Meaning |
 | --- | --- | --- |
 | `invalid_request` | 400 | The request is malformed |
-| `unsupported_chain` | 400 | The Worker does not serve the chain: it has no `RPC_URL_<chainId>` |
-| `target_not_allowed` | 400 | A call goes to an address that is not in the chain's `allowedTargets`, or matches no rule of its `allowedCalls` |
+| `unsupported_chain` | 400 | The Worker does not serve the chain: it has no `RPC_URL_<chainId>`, or an operator paused it |
+| `target_not_allowed` | 400 | A call goes to an address that is not in the chain's `allowedTargets` or in the operator's list, or matches no rule of its `allowedCalls` |
 | `fee_too_low` | 400 | The last call of a deduct batch must pay the configured fee recipient |
 | `invalid_fee_quote` | 400 | The quote is missing, expired, does not match the fee terms, or covers less gas than the signed estimate |
 | `fee_token_not_accepted` | 400 | In `deduct` mode, the fee token is not the native coin and not in the chain's `feeTokens` |
@@ -751,6 +760,11 @@ Each route here needs a session. Sign-in above gives the sign-in page and the `/
 | `/admin/` and `/admin/<file>` | GET | The page and its files |
 | `/admin/api/overview` | GET | The balances, the gas status and the counts of each served chain |
 | `/admin/api/transactions` | GET | One page of the history of a chain (`chainId`, `limit` 1 to 100, default 25, and `before`, the cursor) |
+| `/admin/api/chains/pause` | POST | Pause or resume a chain (`{ chainId, paused }`) |
+| `/admin/api/chains/targets` | POST | Set the target list of a chain, or remove it (`{ chainId, targets }`) |
+| `/admin/api/gas-mode` | POST | Set the gas mode of the Worker, or remove the dashboard value (`{ mode }`: `sponsor`, `deduct` or `null`) |
+| `/admin/api/rpc` | POST | Set the RPC endpoint of a chain, or remove the dashboard endpoint (`{ chainId, url }`, `url` `null` to remove) |
+| `/admin/api/audit` | GET | One page of the change log, newest first (`limit` 1 to 100, default 25, and `cursor`, the `nextCursor` of the page before) |
 
 A wrong method answers `405 method_not_allowed` with an `Allow` header. An unknown `/admin/api/` path answers `404 not_found`. `src/admin/contract.ts` gives the body of each route.
 
@@ -763,6 +777,100 @@ Each dashboard response has `X-Content-Type-Options: nosniff`, `Referrer-Policy:
 `GET /admin/api/overview` reads each served chain in one JSON-RPC batch: the native balance, the balance of each fee token, and the fees. A chain whose read or whose Sender fails is reported as `unavailable`; the other chains still answer. The gas status of a chain is the number of relays that the native balance can pay (`relaysLeft`): the balance divided by the cost of one relay. That cost is the mean cost of the last 20 relays, else an estimate of 250 000 gas (`FALLBACK_RELAY_GAS`) at the current fee. Under 100 relays (`LOW_RELAYS_LEFT`) the level is `low`, and under 25 (`CRITICAL_RELAYS_LEFT`) it is `critical`.
 
 In `deduct` mode the overview and the transaction list also show, for each relay and as a total for each chain, three values: the estimated gas cost, the fee that the batch paid (taken), and the gas cost of the mined transaction (used). The page shows their difference in USD at the current price of the native coin, which is not the price at the time of each relay.
+
+### Chain controls
+
+An operator can change two controls of each served chain at run time. The Sender of the chain stores them, so they survive a deploy and a restart.
+
+**Pause.** While a chain is paused, `GET /v1/chains` does not list it, and `GET /v1/account`, `POST /v1/quote`, `POST /v1/estimate` and `POST /v1/relay` answer `400 unsupported_chain` with the same body as for a chain that the Worker does not serve, also for a relay that the Sender holds (read it with `GET /v1/relay/{id}`). The Sender also refuses a new relay itself. A pending relay still finishes: the timer does not change. `GET /v1/relay/{id}` still answers and reads no control, and every `/admin` route still works for the chain.
+
+**Targets.** An operator can set a list of 1 to 32 (`MAX_TARGETS`) distinct addresses, none of them the zero address, each with a label of 1 to 40 (`MAX_TARGET_LABEL`) printable characters or null. The list is the target rule of the chain in the relay, quote and estimate routes (`target_not_allowed`) and the `allowedTargets` of `GET /v1/account`. Its effect depends on the deploy config of the chain:
+
+- **A chain with call rules** (its `allowedCalls`, else the default rules; see Call rules). The rules stay: a call must match a rule and go to an address of the list. The list can thus only narrow the rules, which is how an operator turns a bridge off and on for one chain. The route refuses an address that no rule of the chain names (`400 invalid_request`). When a deploy changes the rules later, an address of a stored list that no rule names any more is left out, and a list with no address left relays no call.
+- **A chain with `allowedTargets`.** The list takes the place of `allowedTargets`. It can name an address that `RELAY_CONFIG` does not.
+
+In `deduct` mode the checked fee call is still outside the rule. `targets: null` removes the list, so the deploy config applies again. A list cannot be empty: pause the chain to stop every call. The Sender does not check targets, only the routes do. The `control` of the overview gives `rules` (the chain has call rules) and `deploy` (the `allowedTargets` of the chain, else the distinct targets of its rules; empty for a chain with no rule, which relays no call).
+
+`POST /admin/api/chains/pause` takes `{ chainId, paused }` and `POST /admin/api/chains/targets` takes `{ chainId, targets }`. The parse is strict: an unknown field is refused, a label is trimmed and refused (not cut) when it is empty, too long or holds a control or format character, and a repeated address in any case is refused (`400 invalid_request`). `chainId` must be served by the deploy config; a paused chain is valid. Both routes answer `{ chainId, control }` with the controls after the change, and the Sender records the operator email and the time. The same value again is a change too. `GET /admin/api/overview` gives the `control` of each chain, read from its Sender; an `unavailable` chain has its control when the Sender answered it, else `null`.
+
+**Cache.** Each isolate keeps the control of a chain for 10 seconds (`CONTROL_CACHE_MS`). A write updates the cache of the isolate that ran it, so the change applies there at once. Other isolates apply it at most 10 seconds later; for a pause, the Sender refuses a new relay in that time in any case, and a new target list can be up to 10 seconds late. When a control read fails, the isolate uses its last value, also an expired one. With no value, the public route answers `503 service_unavailable`: the Worker never uses `RELAY_CONFIG` in place of a control that it could not read. A cold cache makes one Durable Object read for each request until one answers.
+
+### Gas mode
+
+An operator can change the gas mode of the Worker at run time. One value applies to every chain. The gas mode in effect is the dashboard value when one is set, else `GAS_MODE`. The dashboard value lasts across deploys and restarts until an operator removes it: a deploy that changes `GAS_MODE` does not change the mode in effect while a dashboard value is set. To remove the dashboard value, select "Reset to deploy config" on the gas mode card of the Configuration tab.
+
+**Before you select `deduct`.** These facts apply to the operator:
+
+- The page lets you select `deduct` only when the deploy config passes the `deduct` rules for every served chain (see `deduct` needs more config, below).
+- The wallet pays the fee to `relay.feeRecipient` of the wallet-config document, else to `relay.executor`. The Worker accepts a fee only to its own fee recipient (`RELAY_CONFIG.feeRecipient`, else the relayer address). Set `deduct` only when the address in the wallet-config document is the fee recipient of the Worker. The Worker cannot check this.
+- A batch that a wallet quoted in the old mode is refused at relay time, and nothing is sent (see A change between a quote and a relay, below). The wallet must read the account and quote again.
+
+**Storage.** One more instance of the Sender Durable Object class, named `settings`, keeps the value (`src/gas-mode.ts`). A Sender of a chain is named by its decimal chain id, so this name is never a chain. The instance keeps only the global settings in a table of its own and never takes a relay. It needs no new binding, no new class and no migration.
+
+**The public routes.** `GET /v1/chains` (`mode`), `GET /v1/account` (`mode`, `feeRecipient`, `feeTokens`, `relayerFunded`), `POST /v1/quote` and `POST /v1/estimate` (`fee_not_needed` in `sponsor` mode, the fee recipient in `deduct` mode) and `POST /v1/relay` (the fee rule) all use the mode in effect. Each request reads it one time, at its start (`configInEffect`), and uses that one value to its end. In the mode in effect the Worker parses `RELAY_CONFIG` with the rules of that mode, so in `deduct` mode a config without `feeRecipient` pays the fee to the relayer, as with `GAS_MODE=deduct`. `GET /v1/relay/{id}` and `/healthz` do not depend on the mode and do not read it.
+
+**Cache.** The setting has the cache and the failure rules of a chain control (see Chain controls): 10 seconds in each isolate, a write updates the cache of its isolate at once, a failed read uses the last value of the isolate, and with no value each public route answers `503 service_unavailable`. The Worker never uses `GAS_MODE` in place of a setting that it could not read, because the mode decides who pays the gas.
+
+**`deduct` needs more config.** `deduct` mode needs a fee recipient (`feeRecipient`, else a valid relayer key) and a native price on each served chain (see Served chains). The route accepts `deduct` only when `RELAY_CONFIG` passes the `deduct` rules of the config parser on every served chain; else it answers `400 invalid_request`, and the message names each missing setting with its chain id, never a value. `sponsor` is always accepted. If a later deploy removes a value that a stored `deduct` value needs, each public route answers `503 service_unavailable` (log line: `the deploy config cannot serve the gas mode that the dashboard set`) until an operator sets `sponsor`, removes the value, or a deploy adds the missing value. The Worker never relays in a mode that its config cannot serve.
+
+**A change between a quote and a relay.** Each route keeps its own rules in the mode in effect at the time of the request; no grace period applies. A batch that the wallet signed with no fee in `sponsor` mode and sends after a change to `deduct` is refused by the fee rule (`fee_too_low`, or `invalid_request` for a batch of one call). A batch with a fee call and a quote from `deduct` mode, sent after a change to `sponsor`, is refused as in `sponsor` mode: `target_not_allowed` when the fee recipient is not an allowed target of the chain, else `fee_not_needed`. Nothing is stored and nothing is broadcast. The wallet must read the account and quote again. A relay that the Sender already holds finishes in any mode, and `GET /v1/relay/{id}` follows it. A second `POST /v1/relay` of that batch after the change gets the rules of the new mode before the stored relay, as after a change of a target list.
+
+`POST /admin/api/gas-mode` takes `{ mode }`, with `mode` `sponsor`, `deduct` or `null` (`null` removes the dashboard value, so `GAS_MODE` applies again). The parse is strict: an unknown field or another value is refused (`400 invalid_request`). The write check and the session rules of every dashboard write apply. The route records the operator email and the time; the same value again is a change too, and a reset is a change. It answers `{ gasMode }`, and a storage failure answers `503 service_unavailable`. `GET /admin/api/overview` gives `mode` (the mode in effect) and `gasMode`: `effective`, `deploy` (`GAS_MODE`), `source` (`deploy` or `dashboard`), `change` (the last change from the dashboard, `{ by, at }`, a reset included, else `null`), `deductAvailable` and `deductProblem` (the sentence of the refusal above, else `null`). The overview reads the setting from the `settings` instance, not from the cache; when the read fails and the isolate has no value, the overview answers `503 service_unavailable`.
+
+### RPC endpoints
+
+An operator can change the JSON-RPC endpoint of a chain at run time. The operator can:
+
+- Set another endpoint for a served chain. It takes the place of the secret `RPC_URL_<chainId>`.
+- Add an endpoint for a chain with no secret. The Worker then serves that chain.
+- Remove a dashboard endpoint. A chain with a secret uses its secret again. A chain with no secret is no longer served.
+
+**The URL is write-only.** An endpoint URL usually holds an API key. No answer, log line, error message or change log entry holds a URL, a path or a query. The page and the change log get only the host name.
+
+**Storage and cache.** The `settings` instance keeps the endpoints with the gas mode (`src/gas-mode.ts`), and one Durable Object call reads both. The endpoints have the cache and the failure rules of the gas mode: 10 seconds in each isolate, a write updates the cache of its isolate at once, a failed read uses the last value of the isolate, and with no value each public route answers `503 service_unavailable`. The Worker never uses the deploy endpoints in place of settings that it could not read.
+
+**The env in effect.** At the start of each request the Worker makes the env in effect: the deploy env with the `RPC_URL_<chainId>` value of each dashboard endpoint on top (`envInEffect`, `src/rpc-settings.ts`). Every reader of an RPC URL or of the served chains then reads this env: all public routes but `/healthz` (`GET /v1/chains`, `GET /v1/account`, `POST /v1/quote`, `POST /v1/estimate`, `POST /v1/relay` and `GET /v1/relay/{id}`), `configInEffect`, the `deduct` check of the gas mode, and every dashboard route. The Sender of a chain makes the same env for its broadcasts, its receipt reads, its fee reads and its alarm tick (`SenderEndpoints`), from its own read of the settings, which it keeps for 10 seconds. When that read fails, the last value applies; with no value the tick fails, and the alarm runs it again later. The Sender never uses a secret in place of a dashboard endpoint.
+
+**`/healthz` reads the deploy env only.** It makes no Durable Object call, so it does not show a chain that only the dashboard serves, and a dashboard endpoint does not change its answer.
+
+**The rules of a new endpoint.** In this order, each refusal changes nothing:
+
+- `chainId` must be an integer of at least 1, and `url` must be `null` or a string.
+- The URL must be an `https:` URL of at most 2048 characters, with no user name, no password and no fragment. Its host must be a DNS name with a dot: not an IP address (v4 or v6), not `localhost`, and not a name that ends in `.local`, `.internal` or `.localhost`. Else `400 invalid_request`, and the message names the rule, never the value.
+- The dashboard can set at most 32 endpoints. A new one past that limit is `400 invalid_request`.
+- For a chain that the Worker does not serve yet, the config parser of the Worker must accept the chain in the gas mode in effect. For example, `deduct` mode needs a native price of the chain. Else `400 invalid_request` with the message of the parser.
+- The Worker sends `eth_chainId` to the endpoint, with a limit of 5 seconds, and does not follow a redirect. No answer, an HTTP error, a redirect, a bad answer or a timeout is `502 rpc_unavailable` ("The endpoint did not answer."). An answer for another chain is `400 invalid_request` ("The endpoint answers for chain <n>, not <chainId>.").
+
+**Removal.** `url: null` removes the dashboard endpoint. The removal of an endpoint that the dashboard did not set is `400 invalid_request`. The Worker refuses the removal on a chain with no secret while its Sender holds a pending relay: `409 busy` ("The chain has pending relays."). A relay that a public route takes between that check and the write can still be pending after the removal; its Sender then fails its tick until an operator sets the endpoint again.
+
+`POST /admin/api/rpc` takes `{ chainId, url }`. The write check and the session rules of every dashboard write apply. It answers `{ chainId, rpc, logged: true }`, where `rpc` is the endpoint in effect after the change, or `null` when the chain is no longer served. A storage failure answers `503 service_unavailable`. `GET /admin/api/overview` gives `rpc` for each chain, `ok` and `unavailable`: `host`, `source` (`deploy` or `dashboard`), `hasDeploy` (the chain has a secret) and `change` (the last change from the dashboard, `{ by, at }`, a removal included, else `null`).
+
+**The effect on the wallet.** A chain that the dashboard adds shows in `GET /v1/chains` at most 10 seconds later. The wallet uses it only when its wallet-config document lists the chain.
+
+**What a dashboard endpoint can do.** The Worker trusts the answers of a dashboard endpoint as much as the answers of a secret: the balances, the code of the Calibur pin, the fees, the gas estimates, the simulation results and the receipts all come from it. A hostile endpoint can:
+
+- Make the Worker quote too high or too low a fee. In `deduct` mode the wallet signs the fee, and it refuses a fee above `relay.maxFee` of its wallet-config document.
+- Give a high base fee or priority fee. The Sender then signs relay transactions with these fees, and the relayer pays them on chain. The Worker has no upper limit on these fees, so the relayer balance on that chain is the limit of the loss.
+- Make a batch pass the simulation and then revert on chain, with a high gas estimate: the relayer pays that gas. The gas limit of a relay comes from the estimate of the endpoint, so again the relayer balance on that chain is the limit of the loss.
+- Keep a relay pending, or report a wrong receipt, so that the history and the charges show a wrong state.
+
+It cannot sign: the relayer key stays in the Worker. It cannot change the calls of a batch: the Worker builds each relay transaction from the batch that the wallet signed, and checks the call rules and the targets of the chain without the endpoint. It cannot move the funds of a relay address. Only an operator with a dashboard session can set an endpoint, and the change log records who did it.
+
+### Change log
+
+The `settings` instance keeps a change log of the dashboard (`src/audit.ts`). Each entry has an id, the time, the operator email of the session (never a value from the request body), the chain id or `null`, the action, a value before and after (at most 120 characters each, or `null`) and up to 40 short detail lines. The log keeps the newest 1000 entries: the write of an entry removes the older ones in the same transaction. No entry holds a secret, a URL, a token, a cookie or a request body.
+
+| Action | Before and after | Details |
+| --- | --- | --- |
+| `chain_paused`, `chain_resumed` | `running` or `paused` | None |
+| `targets_set`, `targets_reset` | The count, for example `3 of 5 contracts` | One line for each contract that the change removes or adds, with its label, for example `Removed 0x1234…abcd (Bridge)` |
+| `gas_mode_set`, `gas_mode_reset` | The mode in effect; the deploy value is `sponsor (deploy config)` or `deduct (deploy config)` | None |
+| `rpc_set`, `rpc_removed` | The host of the endpoint in effect, or `not served` | None |
+| `rebalance_started`, `gas_bridge_started`, `alert_sender_connected`, `alert_sender_disconnected` | The stored text | No route writes these entries. A deployed change log can hold them, and the route shows them |
+
+**When an entry is written.** A gas mode change and an endpoint change write their entry in the same transaction as the change: the two succeed or fail together, and these routes always answer `logged: true`. A pause and a target list are in the Sender of a chain, which is another instance, so the route writes the entry after the change succeeded. When the entry cannot be written, the change stays, the route answers `200` with `logged: false`, and the Worker writes one fixed log line with no value.
+
+`GET /admin/api/audit` takes `limit` (1 to 100, default 25) and `cursor` (the `nextCursor` of the page before; its form is not part of the contract). It answers `{ entries, nextCursor }`, newest first, and `nextCursor` is `null` on the last page. Each entry has `chainName`, the name of a known chain, else `null`. A bad `limit` or `cursor`, a repeated key or another key is `400 invalid_request`. A storage failure answers `503 service_unavailable`. The route is behind the session, as every dashboard route.
 
 ## Deployment
 
@@ -879,7 +987,7 @@ For each deploy:
 
 ### Change the gas mode or the config
 
-`GAS_MODE`, `ALLOWED_ORIGINS` and `RELAY_CONFIG` are variables of the deploy. Change `EVM_RELAY_GAS_MODE`, `EVM_RELAY_ALLOWED_ORIGINS` or `EVM_RELAY_CONFIG` (and `EVM_RELAY_RPC_URLS` for a new chain), then run the workflow again. A change in the dashboard does not last: each deploy sets the variables again. `deduct` mode needs a `nativePrice` only for a chain of `EVM_RELAY_RPC_URLS` that is not in `DEFAULT_NATIVE_PRICES`, and the fee goes to the relayer when the config has no `feeRecipient`. The release check refuses a config without a necessary value. Update the wallet-config `relay` section when it names a value that changed: the wallet pins the fee recipient (`relay.feeRecipient`, else `relay.executor`) and a USD limit of the fee of one batch (`relay.maxFee.l1` for Ethereum and Sepolia, `relay.maxFee.l2` for every other chain; 0.50 USD and 0.05 USD by default). The wallet values the quoted fee with its own price of the fee token, and it refuses a quote above the limit.
+`GAS_MODE`, `ALLOWED_ORIGINS` and `RELAY_CONFIG` are variables of the deploy. Change `EVM_RELAY_GAS_MODE`, `EVM_RELAY_ALLOWED_ORIGINS` or `EVM_RELAY_CONFIG` (and `EVM_RELAY_RPC_URLS` for a new chain), then run the workflow again. Each deploy sets the variables again. A gas mode that an operator set in the dashboard stays in effect across deploys: a deploy that changes `GAS_MODE` has no effect until an operator selects "Reset to deploy config" in the Configuration tab (see Gas mode under Operator dashboard). `deduct` mode needs a `nativePrice` only for a chain of `EVM_RELAY_RPC_URLS` that is not in `DEFAULT_NATIVE_PRICES`, and the fee goes to the relayer when the config has no `feeRecipient`. The release check refuses a config without a necessary value. Update the wallet-config `relay` section when it names a value that changed: the wallet pins the fee recipient (`relay.feeRecipient`, else `relay.executor`) and a USD limit of the fee of one batch (`relay.maxFee.l1` for Ethereum and Sepolia, `relay.maxFee.l2` for every other chain; 0.50 USD and 0.05 USD by default). The wallet values the quoted fee with its own price of the fee token, and it refuses a quote above the limit.
 
 To move a config from the old fixed fee table: remove `fees` from each chain entry, add `nativePrice` only for a chain that the default table does not have (the Binance symbol of the native coin against USDT, or `usd`), and put each ERC-20 of the old `fees` in `feeTokens` with its symbol (`usd` for USDC). The native coin needs no entry: it is always a fee token.
 

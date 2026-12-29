@@ -1,6 +1,8 @@
 // Types of the bindings, the request context and the wire shapes. The config types are in config.ts.
 import type { ChainReader } from './chain';
 import type { GasMode, Hex } from './config';
+import type { ControlCache } from './control';
+import type { SettingsClient } from './gas-mode';
 import type { PriceSource } from './prices';
 import type { SenderDirectory } from './sender';
 import type { RelaySenderObject } from './sender-object';
@@ -43,7 +45,10 @@ export interface Env {
   READ_RATE_LIMIT?: RateLimit;
   /** Per caller IP and per address, on POST /v1/relay. */
   RELAY_RATE_LIMIT?: RateLimit;
-  /** The Sender Durable Objects, one per chain. */
+  /**
+   * The Sender Durable Objects, one per chain, named by the decimal chain id, and one more named `settings` that keeps
+   * the global settings (gas-mode.ts).
+   */
   RELAY_SENDER?: DurableObjectNamespace<RelaySenderObject>;
   ALLOWED_ORIGINS?: string;
   DEPLOYMENT_REVISION?: string;
@@ -77,11 +82,19 @@ export interface Env {
 
 export interface RequestContext {
   request: Request;
+  /**
+   * The env in effect: the deploy env with the RPC endpoints of the dashboard on top (rpc-settings.ts). /healthz gets
+   * the deploy env.
+   */
   env: Env;
   url: URL;
   reader: ChainReader;
   senders: SenderDirectory;
   prices: PriceSource;
+  /** The run-time controls of the chains and the gas mode setting, cached in the isolate (control.ts). */
+  controls: ControlCache;
+  /** The store of the global settings: the gas mode and the RPC endpoints that operators set (gas-mode.ts). */
+  settings: SettingsClient;
 }
 
 export type Handler = (context: RequestContext) => Response | Promise<Response>;
@@ -108,6 +121,7 @@ export interface AccountBalance {
 
 /** The body of `GET /v1/chains`. It has no RPC URL and no config value. */
 export interface ChainsResponse {
+  /** The gas mode in effect: the dashboard value when one is set, else GAS_MODE. */
   mode: GasMode;
   /** The relayer address, the same value as the `executor` of `GET /v1/account`. */
   executor: Hex;
@@ -119,6 +133,7 @@ export interface ChainsResponse {
 export interface AccountResponse {
   chainId: number;
   address: Hex;
+  /** The gas mode in effect, as in `GET /v1/chains`. */
   mode: GasMode;
   executor: Hex;
   feeRecipient: Hex | null;

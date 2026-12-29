@@ -417,7 +417,14 @@ export function parseRelayConfig(
 
 /** Parse every variable of the Worker. Throw ConfigError on the first bad value. */
 export function parseConfig(env: Env): RelayConfig {
-  const gasMode = parseGasMode(env.GAS_MODE);
+  return parseConfigFor(env, parseGasMode(env.GAS_MODE));
+}
+
+/**
+ * Parse every variable of the Worker but GAS_MODE, with the rules of `gasMode`. The gas mode that an operator sets
+ * from the dashboard (gas-mode.ts) uses it, so the rules of a mode are in `parseRelayConfig` only.
+ */
+export function parseConfigFor(env: Env, gasMode: GasMode): RelayConfig {
   const allowedOrigins = parseOrigins(env.ALLOWED_ORIGINS);
   const relayer = relayerAddress(env);
   return { gasMode, allowedOrigins, ...parseRelayConfig(env.RELAY_CONFIG, gasMode, servedChainIds(env), relayer) };
@@ -567,7 +574,10 @@ export function parseAdminAuth(env: Env): AdminGoogleAuth | null {
   };
 }
 
-/** The config of a route. A variable that does not parse gives `503 service_unavailable`. */
+/**
+ * The config of a route, in the gas mode of GAS_MODE. A variable that does not parse gives
+ * `503 service_unavailable`. A public route that depends on the gas mode uses `configInEffect` (gas-mode.ts).
+ */
 export function routeConfig(env: Env): RelayConfig {
   try {
     return parseConfig(env);
