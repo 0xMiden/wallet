@@ -98,6 +98,55 @@ it('classifies request_note_consumed only after typed errors, prefixes, and vaul
   expect(getter).not.toHaveBeenCalled();
   const protoCause = Object.setPrototypeOf(new Error('outer'), { cause: new Error(noteConsumedText) });
   expect(classifyProposalCreateRejection(protoCause)).toBe('unmatched');
+  // Deep poison vetoes request_note_consumed; truncated chains fail closed; cycles remain classifiable.
+  const wrapDepth = (leaf: Error, levels: number) => {
+    let node = leaf;
+    for (let i = 0; i < levels; i++) node = new Error('outer', { cause: node });
+    return node;
+  };
+  expect(
+    classifyProposalCreateRejection(
+      Object.assign(new Error(noteConsumedText), { cause: wrapDepth(new WasmClientPoisonedError('watchdog'), 5) })
+    )
+  ).toBe('unmatched');
+  expect(
+    classifyProposalCreateRejection(
+      Object.assign(new Error(noteConsumedText), { cause: wrapDepth(new WasmClientPoisonedError('watchdog'), 62) })
+    )
+  ).toBe('unmatched');
+  expect(
+    classifyProposalCreateRejection(
+      Object.assign(new Error(noteConsumedText), { cause: wrapDepth(new Error('end'), 63) })
+    )
+  ).toBe('unmatched');
+  expect(classifyProposalCreateRejection(wrapDepth(new Error(noteConsumedText), 6))).toBe('unmatched');
+  const cycleA = new Error(noteConsumedText);
+  const cycleB = new Error('mid', { cause: cycleA });
+  Object.defineProperty(cycleA, 'cause', { value: cycleB, configurable: true });
+  expect(classifyProposalCreateRejection(cycleA)).toBe('request_note_consumed');
+  // Higher-precedence wrapped links do not fall through to request_note_consumed.
+  expect(
+    classifyProposalCreateRejection(
+      new Error('outer', {
+        cause: Object.assign(new Error(noteConsumedText), {
+          name: 'ConsumeNoteNotAuthenticatedError',
+          code: 'consume_notes_note_not_authenticated'
+        })
+      })
+    )
+  ).toBe('unmatched');
+  expect(
+    classifyProposalCreateRejection(
+      new Error('outer', { cause: new Error('failed to get input note: ' + noteConsumedText) })
+    )
+  ).toBe('unmatched');
+  expect(
+    classifyProposalCreateRejection(
+      new Error('outer', {
+        cause: new Error('assertion failed with error code: 644413868907058392 ' + noteConsumedText)
+      })
+    )
+  ).toBe('unmatched');
 });
 
 it('never invokes accessors or coercion and contains reflective failures', () => {
