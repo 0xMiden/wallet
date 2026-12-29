@@ -39,6 +39,7 @@ export type ErrorCode =
   | 'insufficient_balance'
   | 'price_check_failed'
   | 'quote_changed'
+  | 'email_failed'
   // The codes of the gas bridge (src/admin/routes/bridge.ts).
   | 'bridge_unavailable'
   | 'amount_too_high'

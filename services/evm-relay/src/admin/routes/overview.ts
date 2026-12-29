@@ -4,6 +4,8 @@
 // fails the other chains. The settings (the gas mode and the RPC endpoints) are read first; when they cannot be read
 // and the isolate holds no value, the overview answers `503 service_unavailable`, because it never shows the deploy
 // values in place of settings that it could not read. Each chain has the host of its endpoint in effect, never a URL.
+// The `alerts` field is the low-gas alerts of the operator (routes/alerts.ts), read in parallel with the chains; the
+// field is absent when the alert storage does not answer.
 import { RpcUnavailableError } from '../../chain';
 import { routeConfig, USD_SYMBOL, type ChainConfig, type PriceSymbol } from '../../config';
 import { formatDecimal, NATIVE_DECIMALS, type Decimal } from '../../fee';
@@ -35,6 +37,7 @@ import {
 import { nearNative } from '../near';
 import { gasStatusOf, readChainFunds, type ChainFunds, type TokenFactsCache } from '../overview-read';
 import { hasUniswap } from '../uniswap';
+import { alertsViewOf } from './alerts';
 import { controlView } from './control';
 import { gasModeView } from './gas-mode';
 
@@ -195,6 +198,7 @@ export function createOverview(cache: TokenFactsCache): AdminHandler {
     const context: AdminContext = { ...request, env, config: routeConfig(env) };
     const gasMode = gasModeView(context.config.gasMode, record.gasMode, deductProblemOf(env));
     const prices = nativePrices(context);
+    const alerts = alertsViewOf(context);
     const read = await Promise.all(
       [...context.config.chains.values()]
         .sort((a, b) => a.chainId - b.chainId)
@@ -220,6 +224,8 @@ export function createOverview(cache: TokenFactsCache): AdminHandler {
       },
       chains
     };
+    const alertsView = await alerts;
+    if (alertsView !== null) body.alerts = alertsView;
     return json(body);
   };
 }

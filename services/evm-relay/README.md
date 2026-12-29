@@ -78,14 +78,14 @@ The source is TypeScript. Wrangler bundles it directly, with no build step. Requ
 | `RELAY_CONFIG` | Worker variable | JSON of the Calibur pin, the fee recipient and the values that are different on each chain, below |
 | `READ_RATE_LIMIT` | Rate limit binding | About 60 requests per caller IP per 60 seconds, on the key `read:<CF-Connecting-IP>`. Counts `GET /v1/chains`, `GET /v1/account`, `POST /v1/quote`, `POST /v1/estimate` and `GET /v1/relay/{id}`. `GET /v1/account`, `POST /v1/quote` and `POST /v1/estimate` also count on the key `read-address:<address>`, so all callers of one address share one budget |
 | `RELAY_RATE_LIMIT` | Rate limit binding | About 10 requests per caller IP per 60 seconds, on the key `relay:<CF-Connecting-IP>`. Counts `POST /v1/relay`. A relay that passes the signature checks also counts on the key `relay-address:<evmAddress>` |
-| `RELAY_SENDER` | Durable Object binding | The class `RelaySenderObject`, with SQLite storage (migration `v1`, `new_sqlite_classes`). One object per chain, named by the decimal chain id, and one more object, named `settings`, that keeps the gas mode and the RPC endpoints that operators set, and the change log of the dashboard (see Gas mode, RPC endpoints and Change log under Operator dashboard) |
+| `RELAY_SENDER` | Durable Object binding | The class `RelaySenderObject`, with SQLite storage (migration `v1`, `new_sqlite_classes`). One object per chain, named by the decimal chain id, and one more object, named `settings`, that keeps the gas mode and the RPC endpoints that operators set, the change log of the dashboard, and the low-gas alert settings (see Gas mode, RPC endpoints, Change log and Low-gas email alerts under Operator dashboard) |
 | `RELAYER_PRIVATE_KEY` | Worker secret | The key of the relayer account, 64 hex characters with or without `0x`. The relayer executes the batches and pays the gas. The Worker derives the `executor` address from it, and the Sender signs the relay transactions with it. The Worker never logs it |
 | `RPC_URL_<chainId>` | Worker secret | The HTTP(S) JSON-RPC URL of a chain, for example `RPC_URL_8453`. The Worker serves each chain that has this secret, and each chain that has an RPC endpoint from the dashboard (see RPC endpoints under Operator dashboard). A dashboard endpoint of a chain takes the place of its secret. It is a paid URL: the Worker sends it only its own reads and signed relay transactions, and never forwards a caller's RPC request |
 | `ASSETS` | Static assets binding | The files of the dashboard page, from `admin-dist/`. The Worker runs before every file (`run_worker_first`) |
 | `ADMIN_EMAIL_DOMAIN` | Worker variable, optional | The Google Workspace domain of the operators, for example `miden.team`, lower case and without `@`. This name and the next four are all set or all empty (see Sign-in under Operator dashboard) |
 | `GOOGLE_CLIENT_ID` | Worker variable, optional | The OAuth client id of the dashboard sign-in, `<id>.apps.googleusercontent.com` |
 | `ADMIN_ORIGIN` | Worker variable, optional | The one origin of the dashboard: `https://<host>`, no path. For local development, a loopback `http:` origin |
-| `GOOGLE_CLIENT_SECRET` | Worker secret, optional | The OAuth client secret of the dashboard sign-in, printable ASCII with no space, at most 256 characters. The Worker never logs it |
+| `GOOGLE_CLIENT_SECRET` | Worker secret, optional | The OAuth client secret of the dashboard sign-in, printable ASCII with no space, at most 256 characters. It is also the key that seals the refresh token of the alert sender: after a new value, the stored sender does not open and reads as no sender, so an operator must connect it again (see Low-gas email alerts). The Worker never logs it |
 | `ADMIN_SESSION_SECRET` | Worker secret, optional | 64 hex characters (32 random bytes, for example `openssl rand -hex 32`), the HMAC key of the dashboard cookies. A new value ends every session. The Worker never logs it |
 
 The committed `wrangler.jsonc` holds placeholders: `ALLOWED_ORIGINS` is `[]`, `DEPLOYMENT_REVISION` is `unknown`, `GAS_MODE` is `sponsor` and `RELAY_CONFIG` has the Calibur pin (the Uniswap Calibur address and the hash of its runtime code) and the call rules of each chain of the wallet-config documents (see The committed call rules). That contract has the same address and the same code on each chain that was checked (Ethereum, Base, Arbitrum One, Polygon and Sepolia), so with an `RPC_URL_<chainId>` in `.dev.vars` a local Worker serves that chain with no other config. A local Worker thus relays only a bridge-in to Miden on these chains. The rate limits use the namespace ids 189405 and 189406; 189401 to 189404 belong to the other Workers of the account.
@@ -763,7 +763,8 @@ Each route here needs a session. Sign-in above gives the sign-in page and the `/
 | --- | --- | --- |
 | `/admin` | GET | Redirects to `/admin/` |
 | `/admin/` and `/admin/<file>` | GET | The page and its files |
-| `/admin/api/overview` | GET | The balances, the gas status and the counts of each served chain |
+| `/admin/auth/sender/login` | GET | Starts the connection of the alert sender and redirects to Google (see Low-gas email alerts) |
+| `/admin/api/overview` | GET | The balances, the gas status and the counts of each served chain, and the `alerts` view of the signed-in operator |
 | `/admin/api/transactions` | GET | One page of the history of a chain (`chainId`, `limit` 1 to 100, default 25, and `before`, the cursor) |
 | `/admin/api/swap/quote` | POST | A quote of a rebalance |
 | `/admin/api/swap` | POST | The next transaction of a rebalance |
@@ -776,6 +777,9 @@ Each route here needs a session. Sign-in above gives the sign-in page and the `/
 | `/admin/api/gas-mode` | POST | Set the gas mode of the Worker, or remove the dashboard value (`{ mode }`: `sponsor`, `deduct` or `null`) |
 | `/admin/api/rpc` | POST | Set the RPC endpoint of a chain, or remove the dashboard endpoint (`{ chainId, url }`, `url` `null` to remove) |
 | `/admin/api/audit` | GET | One page of the change log, newest first (`limit` 1 to 100, default 25, and `cursor`, the `nextCursor` of the page before) |
+| `/admin/api/alerts` | POST | Turn the low-gas alerts of the signed-in operator on or off (`{ enabled }`) |
+| `/admin/api/alerts/sender` | POST | Disconnect the alert sender (`{ connected: false }`) |
+| `/admin/api/alerts/test` | POST | Send one test email to the signed-in operator (`{}`) |
 
 A wrong method answers `405 method_not_allowed` with an `Allow` header. An unknown `/admin/api/` path answers `404 not_found`. `src/admin/contract.ts` gives the body of each route.
 
@@ -879,10 +883,45 @@ The `settings` instance keeps a change log of the dashboard (`src/audit.ts`). Ea
 | `rpc_set`, `rpc_removed` | The host of the endpoint in effect, or `not served` | None |
 | `rebalance_started` | `after` only, for example `412.18 USDC to ETH` | The minimum output |
 | `gas_bridge_started` | `after` only, for example `0.02 ETH on Ethereum to POL on Polygon` | The minimum output and the deposit address |
+| `alert_sender_connected`, `alert_sender_disconnected` (no chain) | The email of the sender of the low-gas alerts, or `null` | `Google refused the permission.` when the Worker removed the sender itself (the operator is then `relay`) |
 
 **When an entry is written.** A gas mode change and an endpoint change write their entry in the same transaction as the change: the two succeed or fail together, and these routes always answer `logged: true`. A pause, a target list and a rebalance are in the Sender of a chain, which is another instance, so the route writes the entry after the change succeeded. A rebalance writes one entry, when the Sender accepts its `swap` transaction; a `reset` or an `approve` writes none, and the same request sent again writes none. A gas bridge writes one entry, when the Sender accepts its transfer. When the entry cannot be written, the change stays, the route answers `200` with `logged: false`, and the Worker writes one fixed log line with no value.
 
 `GET /admin/api/audit` takes `limit` (1 to 100, default 25) and `cursor` (the `nextCursor` of the page before; its form is not part of the contract). It answers `{ entries, nextCursor }`, newest first, and `nextCursor` is `null` on the last page. Each entry has `chainName`, the name of a known chain, else `null`. A bad `limit` or `cursor`, a repeated key or another key is `400 invalid_request`. A storage failure answers `503 service_unavailable`. The route is behind the session, as every dashboard route.
+
+### Low-gas email alerts
+
+Each 5 minutes (the cron trigger `*/5 * * * *` of `wrangler.jsonc`), the Worker reads the gas of each served chain that is not paused. A chain is low when its relays left (the `relaysLeft` of the overview, with the same computation) are 10 (`ALERT_THRESHOLD_RELAYS`) or fewer. The Worker then sends one email for all low chains to the operators who get alerts. While a chain stays low, a reminder goes out each 24 hours. A chain is no longer low when its relays left are more than 20. A chain with an empty balance and no known relay cost counts as 0 relays left. A chain that cannot be read in 15 seconds changes nothing. The email gives, for each chain, its name, the relays left, the gas balance and the state, and then the relayer address and the dashboard URL. The emails go through the Gmail API as one Google account of an operator, the sender.
+
+**Connect the sender.** An operator with a session selects "Connect" in the alert settings of the page, which opens `GET /admin/auth/sender/login`. The Worker redirects to Google with the same OAuth client and the same redirect URI as the sign-in, and asks for the scopes `openid`, `email` and `https://www.googleapis.com/auth/gmail.send` (send only: the Worker cannot read the mailbox), with `access_type=offline`, `prompt=consent`, `include_granted_scopes=false`, `login_hint=<email of the session>` and `hd=<ADMIN_EMAIL_DOMAIN>`. The flow has its own `state`, `nonce` and PKCE verifier in its own signed cookie (`__Host-relay_sender`, 10 minutes, another HMAC label than the sign-in cookie), so a sign-in state never completes a sender connection, and the reverse. The callback checks the session, each check of the ID token, that the Google account is the account of the session, that Google gave a refresh token, and that Google granted the Gmail scope. It does not change the session cookie. It then redirects to `/admin/?sender=<code>#configuration`:
+
+| Code | Cause |
+| --- | --- |
+| `connected` | The Worker stored the sender |
+| `denied` | Google returned `access_denied`, did not grant the Gmail scope, or gave no refresh token |
+| `mismatch` | The Google account is not the account of the session (another email, another domain, or an email that is not verified) |
+| `failed` | Each other failure: another Google error, no session or the session of another operator, a failed code exchange or ID token, a storage failure, or another operator connected a sender |
+
+One sender at a time. An operator can connect again to replace their own sender. When another operator is the sender, the login redirects with `failed` and starts no flow: disconnect the sender first. In the Google Cloud console, enable the Gmail API in the project of the OAuth client, and add the scope `https://www.googleapis.com/auth/gmail.send` to the consent screen. The redirect URI does not change.
+
+**The refresh token.** The Worker seals the refresh token with AES-256-GCM, with a key from HKDF of `GOOGLE_CLIENT_SECRET` (`src/alerts/seal.ts`), and stores only the sealed text. No answer, log line, error message or change log entry holds the refresh token, an access token or the client secret. A new `GOOGLE_CLIENT_SECRET` makes the stored token unreadable: the sender then reads as not connected, and an operator must connect it again. An operator with a session can connect, disconnect and send a test email. An operator cannot read the token, change the recipients of another operator, or send an email with another text.
+
+**Recipients.** The Worker records an operator at each Google sign-in, and again at most once a day when the operator opens the dashboard. Alerts are on by default. An operator gets alerts when their alerts are on, they signed in or opened the dashboard in the last 90 days, and their email is a simple address of `ADMIN_EMAIL_DOMAIN`. One email goes to at most 50 operators (`MAX_RECIPIENTS`), the most recently seen first. A row that nobody saw in 180 days is removed.
+
+**Failures.** When the email is not sent, the next run tries again. When Google refuses the permission (the refresh gives `invalid_grant`, or Gmail answers `401` or `403` for the permission), the Worker removes the sender and writes a change log entry by `relay`. Two runs at the same time send one email: a run takes a lease of 4 minutes in the `settings` instance before it sends.
+
+**Change log.** The connection or the removal of the sender and its entry are one transaction (see Change log). A change of the alerts of one operator is not in the change log.
+
+**Routes.**
+
+- `GET /admin/api/overview` gives `alerts`: `available` (a sender is connected), `enabled` (the choice of the signed-in operator), `thresholdRelays` (10), `email` (the signed-in operator), `sender` (`{ email, at }` or `null`) and `senderSupported` (always true). When the alert storage does not answer, the overview leaves out `alerts` and keeps the other fields.
+- `POST /admin/api/alerts` takes `{ enabled }` (true or false) and answers `200 { alerts }`. It changes the row of the signed-in operator only.
+- `POST /admin/api/alerts/sender` takes `{ connected: false }` and answers `200 { alerts }`. Any operator can disconnect the sender. The Worker removes the sender, its token and the alert state, then asks Google one time to revoke the token (`POST https://oauth2.googleapis.com/revoke`, 5 seconds). A failed revocation does not fail the route. Another body is `400 invalid_request`. With no sender: `400 invalid_request` ("No sender is connected.").
+- `POST /admin/api/alerts/test` takes `{}` and answers `200 { sent: true }`. It sends one test email from the sender to the signed-in operator only. At most 5 tests for each operator in one hour: then `429 rate_limited` with `Retry-After`. With no sender: `400 invalid_request`. When the email is not sent: `502 email_failed` with "Google refused the sender's permission. Connect the account again." (the Worker also removes the sender), "Google limits the sender now. Try again later." or "The email was not sent.".
+
+The write check and the session rules of every dashboard write apply to the three `POST` routes. A storage failure answers `503 service_unavailable`.
+
+**Google endpoints.** The Worker sends the refresh token only to `https://oauth2.googleapis.com/token` and `https://oauth2.googleapis.com/revoke`, and the access token only to `https://gmail.googleapis.com`, with no redirect. These addresses are constants in `src/alerts/gmail.ts`: no variable can send a token to another host.
 
 ### Rebalance
 
@@ -1063,7 +1102,7 @@ For each deploy:
 
 3. Run the probe by hand with the dashboard settings (see Deploy probe). Then open `https://<dashboard host>/admin/` and sign in.
 
-**A run of the deploy workflow turns the dashboard off.** It replaces the variables and uploads no page, but `--secrets-file` does not delete a secret. The two dashboard secrets then stay as a partial set: each `/admin` path answers `503 service_unavailable` and the probe of the workflow fails. The public API works as before. Thus, to turn the dashboard off, first delete the two secrets (`npx wrangler@4.151.3 secret delete GOOGLE_CLIENT_SECRET` and `npx wrangler@4.151.3 secret delete ADMIN_SESSION_SECRET`), then run the workflow.
+**A run of the deploy workflow turns the dashboard off.** It replaces the variables and uploads no page, but `--secrets-file` does not delete a secret. The two dashboard secrets then stay as a partial set: each `/admin` path answers `503 service_unavailable` and the probe of the workflow fails. The public API works as before. Thus, to turn the dashboard off, first delete the two secrets (`npx wrangler@4.151.3 secret delete GOOGLE_CLIENT_SECRET` and `npx wrangler@4.151.3 secret delete ADMIN_SESSION_SECRET`), then run the workflow. The deleted client secret also makes the stored alert sender unreadable until the same value is set again.
 
 ### Change the gas mode or the config
 

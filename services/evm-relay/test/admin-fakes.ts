@@ -6,8 +6,9 @@ import { GOOGLE_VARS, googleAuth } from './admin-auth-fakes';
 import { FakePrices, TEST_EXECUTOR, TEST_RELAYER_KEY, TEST_RPC_URL, TestSenders, relayConfigOf } from './harness';
 import type { AdminContext } from '../src/admin/contract';
 import type { NearFetch } from '../src/admin/near';
+import type { GmailFetch } from '../src/alerts/gmail';
 import type { RpcCall, RpcOutcome } from '../src/chain';
-import { parseConfig } from '../src/config';
+import { parseConfig, type AdminGoogleAuth } from '../src/config';
 import { ControlCache } from '../src/control';
 import { ApiError } from '../src/errors';
 import type { Env } from '../src/types';
@@ -112,10 +113,16 @@ export interface AdminFixtureOptions {
   path?: string;
   /** The JSON body of a POST request. */
   body?: unknown;
+  /** The sign-in settings. The default is `googleAuth()`, the settings of the env. */
+  google?: AdminGoogleAuth;
+  /** The fetch of the Google endpoints of the alerts. The default fails the call. */
+  googleFetch?: GmailFetch;
   /** The fetch of the NEAR Intents 1Click requests of the gas bridge. The default fails the call. */
   nearFetch?: NearFetch;
   /** The Senders and the settings instance, so that two requests share one store. The default is a new one. */
   senders?: TestSenders;
+  /** The signed-in operator. The default is OPERATOR_EMAIL. */
+  operator?: string;
 }
 
 /** The env of a deployment with the dashboard on. The fee recipient is the relayer, as in production. */
@@ -153,7 +160,7 @@ export function adminFixture(options: AdminFixtureOptions = {}): AdminFixture {
     request,
     env,
     url: new URL(request.url),
-    operator: { email: OPERATOR_EMAIL },
+    operator: { email: options.operator ?? OPERATOR_EMAIL },
     config: parseConfig(env),
     relayer: TEST_EXECUTOR,
     senders: senders.directory,
@@ -162,7 +169,13 @@ export function adminFixture(options: AdminFixtureOptions = {}): AdminFixture {
     controls,
     settings: senders.settings,
     deployEnv: env,
-    google: googleAuth(),
+    alerts: senders.alerts,
+    google: options.google ?? googleAuth(),
+    googleFetch:
+      options.googleFetch ??
+      (async () => {
+        throw new Error('The fixture has no Google endpoint.');
+      }),
     nearFetch:
       options.nearFetch ??
       (async () => {

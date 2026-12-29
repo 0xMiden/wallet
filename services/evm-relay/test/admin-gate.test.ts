@@ -124,7 +124,10 @@ describe('dashboard API router', () => {
     ['POST', '/admin/api/chains/targets', 'setTargets'],
     ['POST', '/admin/api/gas-mode', 'setGasMode'],
     ['POST', '/admin/api/rpc', 'setRpc'],
-    ['GET', '/admin/api/audit', 'audit']
+    ['GET', '/admin/api/audit', 'audit'],
+    ['POST', '/admin/api/alerts', 'setAlerts'],
+    ['POST', '/admin/api/alerts/sender', 'setAlertsSender'],
+    ['POST', '/admin/api/alerts/test', 'testAlert']
   ])('routes %s %s to %s with the context of the request', async (method, path, name) => {
     const on = googleFixture();
     const cookie = await sessionPair();
@@ -147,6 +150,7 @@ describe('dashboard API router', () => {
     expect(context.prices).toBe(on.harness.prices);
     expect(context.controls).toBe(on.harness.controls);
     expect(context.settings).toBe(on.harness.senders.settings);
+    expect(context.alerts).toBe(on.harness.senders.alerts);
     expect(context.deployEnv).toBe(on.harness.env);
     // The other method does not reach the handler.
     const wrong = await send(on, target, method === 'GET' ? pageWrite(on, cookie) : { cookie });

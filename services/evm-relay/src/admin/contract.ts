@@ -1,6 +1,8 @@
 // The contract of the operator dashboard (`/admin`): the limits, the request context of its routes and the wire shapes
 // of its API. The page (in the private dashboard repo) reads these shapes. Every amount on the wire is a decimal string
 // in base units.
+import type { GmailFetch } from '../alerts/gmail';
+import type { AlertStoreClient } from '../alerts/store';
 import type { RpcCall, RpcOutcome } from '../chain';
 import type { AdminGoogleAuth, GasMode, Hex, RelayConfig } from '../config';
 import type { ControlCache } from '../control';
@@ -95,8 +97,12 @@ export interface AdminContext {
    * values of the dashboard on top (src/rpc-settings.ts).
    */
   deployEnv: Env;
-  /** The sign-in settings. */
+  /** The store of the low-gas alerts (src/alerts/store.ts), in the settings instance. */
+  alerts: AlertStoreClient;
+  /** The sign-in settings. The alerts use the client id and the client secret. */
   google: AdminGoogleAuth;
+  /** The fetch of the Google endpoints of the alerts (token refresh, Gmail send, revocation). */
+  googleFetch: GmailFetch;
   /** The fetch of the NEAR Intents 1Click requests of the gas bridge (near.ts). */
   nearFetch: NearFetch;
   /** Milliseconds. */
@@ -267,7 +273,69 @@ export interface OverviewResponse {
   };
   /** Every served chain, in chain id order. */
   chains: ChainOverview[];
+  /**
+   * The low-gas email alerts of the signed-in operator. Absent only when the alert storage did not answer: the rest of
+   * the overview stays useful, and the page shows no alert controls.
+   */
+  alerts?: AlertsView;
 }
+
+// ---------------------------------------------------------------------------------------------------------------
+// The low-gas email alerts: the `alerts` field of the overview, and
+// POST /admin/api/alerts          { enabled }
+// POST /admin/api/alerts/sender   { connected: false }
+// POST /admin/api/alerts/test     {}
+// GET  /admin/auth/sender/login   (a top-level navigation: the only way to connect a sender)
+// ---------------------------------------------------------------------------------------------------------------
+
+/** The most test emails of one operator in ALERT_TEST_WINDOW_MS. */
+export const ALERT_TEST_LIMIT = 5;
+/** The window of ALERT_TEST_LIMIT, in milliseconds: one hour. */
+export const ALERT_TEST_WINDOW_MS = 60 * 60 * 1000;
+
+/** The Google account that sends the alerts, and when an operator connected it (milliseconds). */
+export interface AlertsSender {
+  email: string;
+  at: number;
+}
+
+/** The low-gas email alerts of the signed-in operator. */
+export interface AlertsView {
+  /** True exactly when a sender is connected (`sender` is not null): the Worker can send alerts. */
+  available: boolean;
+  /** The choice of the signed-in operator. True for an operator who never changed it. */
+  enabled: boolean;
+  /** A chain is low at this many relays left or fewer (ALERT_THRESHOLD_RELAYS). */
+  thresholdRelays: number;
+  /** The email of the signed-in operator: the address that gets the alerts. */
+  email: string;
+  sender: AlertsSender | null;
+  /** Always true: an operator can connect a sender. The page reads it. */
+  senderSupported: true;
+}
+
+/** Turn the alerts of the signed-in operator on or off. It changes no other operator. */
+export interface AlertsRequest {
+  enabled: boolean;
+}
+
+/** The answer of POST /admin/api/alerts and POST /admin/api/alerts/sender. */
+export interface AlertsResponse {
+  alerts: AlertsView;
+}
+
+/** The answer of POST /admin/api/alerts/test. */
+export interface AlertsTestResponse {
+  sent: true;
+}
+
+/**
+ * The code in `/admin/?sender=<code>#configuration` after a sender connection. `connected`: the sender is stored.
+ * `denied`: Google gave no permission to send email (the operator cancelled, did not grant the Gmail scope, or Google
+ * gave no refresh token). `mismatch`: the Google account is not the account of the session. `failed`: each other
+ * failure, also when another operator is the sender.
+ */
+export type SenderReturnCode = 'connected' | 'denied' | 'mismatch' | 'failed';
 
 // ---------------------------------------------------------------------------------------------------------------
 // POST /admin/api/chains/pause     { chainId, paused }
@@ -429,7 +497,6 @@ export type AuditAction =
   | 'rpc_removed'
   | 'rebalance_started'
   | 'gas_bridge_started'
-  // No route writes these two. The live change log already holds them, so the read must accept them (audit.ts).
   | 'alert_sender_connected'
   | 'alert_sender_disconnected';
 

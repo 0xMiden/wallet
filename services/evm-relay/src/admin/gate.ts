@@ -5,7 +5,9 @@
 // leaves without this gate, on any hostname.
 //
 // The Worker signs the operator in with Google (google.ts) and keeps a signed session cookie (session.ts). The dashboard
-// answers only on ADMIN_ORIGIN. The sign-in page, its two files and the auth routes are public.
+// answers only on ADMIN_ORIGIN. The sign-in page, its two files and the auth routes are public, but for
+// GET /admin/auth/sender/login (the connection of the alert sender, sender-flow.ts), which needs a session.
+import type { AlertStoreClient } from '../alerts/store';
 import { ChainIntegrityError, RpcUnavailableError, senderBatch } from '../chain';
 import { ConfigError, parseAdminAuth, routeConfig, type AdminGoogleAuth } from '../config';
 import type { ControlCache } from '../control';
@@ -30,14 +32,15 @@ import {
   LOGOUT_PATH,
   PUBLIC_FILES,
   redirect,
+  SENDER_LOGIN_PATH,
   signinRedirect,
   TOKEN_TIMEOUT_MS,
-  type GoogleDeps,
   type RandomSource,
   type TokenFetcher
 } from './google';
 import { sharedSigningKeys, type SigningKeys } from './jwt';
 import { defaultNearFetch, type NearFetch } from './near';
+import { setAlerts, setAlertsSender, testAlert } from './routes/alerts';
 import { audit } from './routes/audit';
 import { bridge, bridgeQuote, bridgeStatus } from './routes/bridge';
 import { pauseChain, setTargets } from './routes/control';
@@ -46,6 +49,7 @@ import { overview } from './routes/overview';
 import { setRpc } from './routes/rpc';
 import { swap, swapQuote, swapStatus } from './routes/swap';
 import { transactions } from './routes/transactions';
+import { senderCallback, senderFlowOf, senderLogin, type SenderFlowDeps } from './sender-flow';
 import { readSession } from './session';
 
 /** The handler of each API route. */
@@ -63,6 +67,9 @@ export interface AdminHandlers {
   setGasMode: AdminHandler;
   setRpc: AdminHandler;
   audit: AdminHandler;
+  setAlerts: AdminHandler;
+  setAlertsSender: AdminHandler;
+  testAlert: AdminHandler;
 }
 
 const ROUTE_HANDLERS: AdminHandlers = {
@@ -78,7 +85,10 @@ const ROUTE_HANDLERS: AdminHandlers = {
   setTargets,
   setGasMode,
   setRpc,
-  audit
+  audit,
+  setAlerts,
+  setAlertsSender,
+  testAlert
 };
 
 /** The dependencies of the gate. Each one has a live default, so the tests need no network. */
@@ -91,7 +101,10 @@ export interface AdminDeps {
   rpc?: RpcBatch;
   /** The clock of the token check, of the cookies and of the routes, in milliseconds. */
   now?: () => number;
-  /** The fetch of the Google token endpoint. The default is the global fetch. */
+  /**
+   * The fetch of the Google token endpoint, and of the Google endpoints of the alerts (token refresh, Gmail send,
+   * revocation). The default is the global fetch.
+   */
   tokenFetch?: TokenFetcher;
   /** The random source of state, nonce and the PKCE verifier. The default is `crypto.getRandomValues`. */
   random?: RandomSource;
@@ -167,7 +180,10 @@ export const API_ROUTES: ReadonlyMap<string, { method: Method; handler: keyof Ad
   ['/admin/api/chains/targets', { method: 'POST', handler: 'setTargets' }],
   ['/admin/api/gas-mode', { method: 'POST', handler: 'setGasMode' }],
   ['/admin/api/rpc', { method: 'POST', handler: 'setRpc' }],
-  ['/admin/api/audit', { method: 'GET', handler: 'audit' }]
+  ['/admin/api/audit', { method: 'GET', handler: 'audit' }],
+  ['/admin/api/alerts', { method: 'POST', handler: 'setAlerts' }],
+  ['/admin/api/alerts/sender', { method: 'POST', handler: 'setAlertsSender' }],
+  ['/admin/api/alerts/test', { method: 'POST', handler: 'testAlert' }]
 ]);
 
 function apiRoute(pathname: string, handlers: AdminHandlers): AdminRoute {
@@ -236,6 +252,8 @@ export interface AdminServices {
   controls: ControlCache;
   /** The store of the global settings: the gas mode that an operator set. */
   settings: SettingsClient;
+  /** The storage of the low-gas alerts, in the settings instance. */
+  alerts: AlertStoreClient;
 }
 
 /** The facts of a request that passed the sign-in check. */
@@ -257,7 +275,7 @@ interface SignedIn {
  */
 async function api(signedIn: SignedIn, handler: AdminHandler): Promise<Response> {
   const { request, env: deployEnv, url, operator, google, services, deps, now } = signedIn;
-  const { senders, prices, controls, settings } = services;
+  const { senders, prices, controls, settings, alerts } = services;
   const record = await controls.freshSettings(settings);
   const env = envInEffect(deployEnv, record.rpc);
   const config = routeConfig(env);
@@ -277,7 +295,9 @@ async function api(signedIn: SignedIn, handler: AdminHandler): Promise<Response>
     controls,
     settings,
     deployEnv,
+    alerts,
     google,
+    googleFetch: deps.tokenFetch ?? defaultTokenFetcher,
     nearFetch: deps.nearFetch ?? defaultNearFetch,
     now
   };
@@ -309,12 +329,14 @@ async function gate(request: Request, env: Env, services: AdminServices, deps: A
   const now = deps.now ?? (() => Date.now());
   // One origin only: the cookies and the redirect URI belong to it. The workers.dev URL of the wallet gets 404.
   if (url.origin !== auth.origin) throw notFound();
-  const google: GoogleDeps = {
+  const google: SenderFlowDeps = {
     keys: deps.keys ?? sharedSigningKeys,
     fetcher: deps.tokenFetch ?? defaultTokenFetcher,
     random: deps.random ?? defaultRandom,
     now,
-    tokenTimeoutMs: deps.tokenTimeoutMs ?? TOKEN_TIMEOUT_MS
+    tokenTimeoutMs: deps.tokenTimeoutMs ?? TOKEN_TIMEOUT_MS,
+    recordOperator: email => services.alerts.recordOperator(email),
+    alerts: services.alerts
   };
   const { pathname } = url;
   if (PUBLIC_FILES.has(pathname)) {
@@ -327,10 +349,13 @@ async function gate(request: Request, env: Env, services: AdminServices, deps: A
       checkWrite(request, url);
       requireMethod(request, 'GET');
       return login(auth, google);
-    case CALLBACK_PATH:
+    case CALLBACK_PATH: {
       checkWrite(request, url);
       requireMethod(request, 'GET');
-      return callback(request, url, auth, google);
+      // A sender connection only when the sender cookie holds the state of the query; else the sign-in.
+      const flow = await senderFlowOf(request, url, auth, now());
+      return flow === null ? callback(request, url, auth, google) : senderCallback(request, url, auth, flow, google);
+    }
     case LOGOUT_PATH:
       checkWrite(request, url);
       requireMethod(request, 'POST');
@@ -342,6 +367,11 @@ async function gate(request: Request, env: Env, services: AdminServices, deps: A
     const isPageRoot = pathname === '/admin' || pathname === '/admin/';
     if (isPageRoot && request.method === 'GET') return signinRedirect();
     throw new ApiError(401, 'unauthorized', 'A valid session is required.');
+  }
+  if (pathname === SENDER_LOGIN_PATH) {
+    checkWrite(request, url);
+    requireMethod(request, 'GET');
+    return senderLogin(auth, operator, google);
   }
   return routed({ request, env, url, operator, google: auth, services, deps, now });
 }

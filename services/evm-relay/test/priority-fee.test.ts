@@ -291,7 +291,8 @@ describe('the priority fee', () => {
         harness.prices,
         {},
         harness.controls,
-        harness.senders.settings
+        harness.senders.settings,
+        harness.senders.alerts
       );
     const wire = (calls: BatchCall[]) => calls.map(({ to, value, data }) => ({ to, value: value.toString(), data }));
 
