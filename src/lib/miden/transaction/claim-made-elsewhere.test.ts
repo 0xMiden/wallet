@@ -5,6 +5,7 @@ import { CONSUME_ENTRY_POINTS, type ConsumeEntryPoint } from 'lib/telemetry/tran
 
 import {
   claimNoteIdsOf,
+  classifyClaimElsewhereNoteState,
   isClaimRowEligibleForElsewhere,
   isRemovableClaim,
   notesConsumedOutsideClient,
@@ -172,8 +173,54 @@ describe('notesConsumedOutsideClient', () => {
   });
 
   it('takes no hold for a row that names no note', async () => {
-    await expect(notesConsumedOutsideClient([])).resolves.toEqual([]);
+    const onNoteState = jest.fn();
+    await expect(notesConsumedOutsideClient([], onNoteState)).resolves.toEqual([]);
     expect(mockLockOptions).not.toHaveBeenCalled();
+    expect(onNoteState).not.toHaveBeenCalled();
+  });
+
+  it('reports closed note state from the already-fetched details array when no note is ConsumedExternal', async () => {
+    const onNoteState = jest.fn();
+    mockGetInputNoteDetails.mockResolvedValue([{ noteId: 'local', state: InputNoteState.ConsumedAuthenticatedLocal }]);
+    await expect(notesConsumedOutsideClient(['local'], onNoteState)).resolves.toEqual([]);
+    expect(mockGetInputNoteDetails).toHaveBeenCalledTimes(1);
+    expect(onNoteState).toHaveBeenCalledWith('consumed_local');
+  });
+
+  it('buckets every InputNoteState value, missing arrays, mixed sets, and unreadable entries safely', () => {
+    expect(classifyClaimElsewhereNoteState(undefined)).toBe('unavailable');
+    expect(classifyClaimElsewhereNoteState([])).toBe('missing');
+    expect(classifyClaimElsewhereNoteState([{ state: InputNoteState.ConsumedAuthenticatedLocal }])).toBe(
+      'consumed_local'
+    );
+    expect(
+      classifyClaimElsewhereNoteState([
+        { state: InputNoteState.ConsumedAuthenticatedLocal },
+        { state: InputNoteState.ConsumedUnauthenticatedLocal }
+      ])
+    ).toBe('consumed_local');
+    expect(
+      classifyClaimElsewhereNoteState([
+        { state: InputNoteState.ProcessingAuthenticated },
+        { state: InputNoteState.ProcessingUnauthenticated }
+      ])
+    ).toBe('processing');
+    expect(classifyClaimElsewhereNoteState([{ state: InputNoteState.Committed }])).toBe('committed');
+    expect(
+      classifyClaimElsewhereNoteState([{ state: InputNoteState.Expected }, { state: InputNoteState.Unverified }])
+    ).toBe('expected_or_unverified');
+    expect(classifyClaimElsewhereNoteState([{ state: InputNoteState.Invalid }])).toBe('invalid');
+    expect(
+      classifyClaimElsewhereNoteState([
+        { state: InputNoteState.Committed },
+        { state: InputNoteState.ConsumedAuthenticatedLocal }
+      ])
+    ).toBe('mixed');
+    expect(classifyClaimElsewhereNoteState([{ state: InputNoteState.ConsumedExternal }])).toBe('unavailable');
+    expect(classifyClaimElsewhereNoteState([{ state: 999 }])).toBe('unavailable');
+    const getter = jest.fn(() => InputNoteState.Committed);
+    expect(classifyClaimElsewhereNoteState([Object.defineProperty({}, 'state', { get: getter })])).toBe('unavailable');
+    expect(getter).not.toHaveBeenCalled();
   });
 });
 

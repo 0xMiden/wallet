@@ -5,6 +5,8 @@ import { InputNoteState } from '@miden-sdk/miden-sdk/lazy';
 
 import { ClaimStartedElsewhereError } from 'lib/miden/guardian/claims-elsewhere';
 import * as Repo from 'lib/miden/repo';
+import { WasmClientPoisonedError } from 'lib/miden/sdk/wasm-client-poison';
+import { snapshotClaimElsewhereDiagnostics } from 'lib/telemetry/claim-elsewhere-diagnostics';
 
 import { CLAIMED_ELSEWHERE_CHECK_SEC } from './claim-made-elsewhere';
 import { generateTransaction } from './index';
@@ -521,5 +523,89 @@ describe('request_note_consumed during proposal creation', () => {
     expect(row?.status).toBe(ITransactionStatus.Failed);
     expect(row?.lastDeferral).toBeUndefined();
     expect(row?.claimedElsewhereCheckUntil).toBe(expiredDeadline);
+    expect(snapshotClaimElsewhereDiagnostics(serverError)).toEqual({ claimElsewhereExit: 'deadline_exhausted' });
+  });
+
+  it('records closed claimElsewhereExit and claimElsewhereNoteState for every false return without altering control flow', async () => {
+    const ineligibleErr = requestNoteConsumed();
+    mockCreateConsumeNotesProposal.mockRejectedValueOnce(ineligibleErr);
+    await run(
+      claim({
+        id: 'ineligible-reclaim',
+        consumeEntryPoint: 'swap_settlement',
+        extraInputs: { swapOrderTxId: 'swap-1', swapSettleKind: 'reclaim' }
+      })
+    );
+    expect(snapshotClaimElsewhereDiagnostics(ineligibleErr)).toEqual({ claimElsewhereExit: 'ineligible_row' });
+
+    const poisonedErr = new WasmClientPoisonedError('watchdog', { cause: requestNoteConsumed() });
+    mockCreateConsumeNotesProposal.mockRejectedValueOnce(poisonedErr);
+    await run(swapClaim({ id: 'poisoned-eligible' }));
+    // abandonedWrite (isKilledPipeline) skips settleClaimMadeElsewhere before line 2903.
+    expect(snapshotClaimElsewhereDiagnostics(poisonedErr)).toBeUndefined();
+    expect(mockNotesClaimedByAccount).not.toHaveBeenCalled();
+
+    const poisonedIneligibleErr = new WasmClientPoisonedError('watchdog', { cause: requestNoteConsumed() });
+    mockCreateConsumeNotesProposal.mockRejectedValueOnce(poisonedIneligibleErr);
+    await run(claim({ id: 'poisoned-ineligible', consumeEntryPoint: 'dapp' }));
+    expect(snapshotClaimElsewhereDiagnostics(poisonedIneligibleErr)).toBeUndefined();
+
+    const noIdsErr = requestNoteConsumed();
+    mockCreateConsumeNotesProposal.mockRejectedValueOnce(noIdsErr);
+    await run(swapClaim({ id: 'no-note-ids', noteId: undefined, noteIds: [] }));
+    expect(snapshotClaimElsewhereDiagnostics(noIdsErr)).toEqual({ claimElsewhereExit: 'no_note_ids' });
+
+    const missingErr = requestNoteConsumed();
+    mockCreateConsumeNotesProposal.mockRejectedValueOnce(missingErr);
+    mockGetInputNoteDetails.mockResolvedValueOnce([]);
+    await run(swapClaim({ id: 'missing-details' }));
+    expect(snapshotClaimElsewhereDiagnostics(missingErr)).toEqual({
+      claimElsewhereExit: 'not_consumed_external',
+      claimElsewhereNoteState: 'missing'
+    });
+
+    const localErr = requestNoteConsumed();
+    mockCreateConsumeNotesProposal.mockRejectedValueOnce(localErr);
+    mockGetInputNoteDetails.mockResolvedValueOnce([
+      { noteId: '0xNOTE', state: InputNoteState.ConsumedAuthenticatedLocal }
+    ]);
+    await run(swapClaim({ id: 'local-consumed' }));
+    expect(snapshotClaimElsewhereDiagnostics(localErr)).toEqual({
+      claimElsewhereExit: 'not_consumed_external',
+      claimElsewhereNoteState: 'consumed_local'
+    });
+
+    const readErr = requestNoteConsumed();
+    mockCreateConsumeNotesProposal.mockRejectedValueOnce(readErr);
+    mockGetInputNoteDetails.mockRejectedValueOnce(new Error('lock timeout'));
+    await run(swapClaim({ id: 'read-error' }));
+    expect(snapshotClaimElsewhereDiagnostics(readErr)).toEqual({ claimElsewhereExit: 'read_error' });
+
+    const removeRaceErr = requestNoteConsumed();
+    mockCreateConsumeNotesProposal.mockRejectedValueOnce(removeRaceErr);
+    mockNotesClaimedByAccount.mockImplementationOnce(async () => {
+      await Repo.transactions.where({ id: 'remove-race' }).modify(t => {
+        t.mayHaveSubmitted = true;
+      });
+      return new Set(['note']);
+    });
+    await run(swapClaim({ id: 'remove-race' }));
+    expect(snapshotClaimElsewhereDiagnostics(removeRaceErr)).toEqual({ claimElsewhereExit: 'remove_lost_race' });
+
+    const requeueRaceErr = requestNoteConsumed();
+    mockCreateConsumeNotesProposal.mockRejectedValueOnce(requeueRaceErr);
+    mockNotesClaimedByAccount.mockImplementationOnce(async () => {
+      await Repo.transactions.where({ id: 'requeue-race' }).modify(t => {
+        t.mayHaveSubmitted = true;
+      });
+      return new Set(['other']);
+    });
+    await run(swapClaim({ id: 'requeue-race' }));
+    expect(snapshotClaimElsewhereDiagnostics(requeueRaceErr)).toEqual({ claimElsewhereExit: 'requeue_lost_race' });
+
+    const otherErr = new Error('failed to build transaction request: boom');
+    mockCreateConsumeNotesProposal.mockRejectedValueOnce(otherErr);
+    await run(swapClaim({ id: 'unrelated-err' }));
+    expect(snapshotClaimElsewhereDiagnostics(otherErr)).toBeUndefined();
   });
 });

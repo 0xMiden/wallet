@@ -1,8 +1,10 @@
 import {
   classifyProposalCreateFailure,
   classifyProposalCreateRejection,
+  PROPOSAL_CREATE_FAMILIES,
   PROPOSAL_CREATE_NOTE_VERIFY_REASONS
 } from './proposal-create-error-family';
+import { WasmClientPoisonedError } from './wasm-client-poison';
 
 const pairs = [
   ['LegacyConsumeNotesNoteMissingError', 'consume_notes_legacy_note_missing', 'consume_note_missing'],
@@ -49,6 +51,53 @@ it('classifies vault shortfall codes and wording while keeping prefix precedence
   expect(classifyProposalCreateRejection(new Error('failed to get account: 644413868907058392'))).toBe(
     'sdk_account_read'
   );
+});
+
+it('classifies request_note_consumed only after typed errors, prefixes, and vault shortfall, excluding poisoned chains and opaque tails', () => {
+  expect(PROPOSAL_CREATE_FAMILIES).toContain('request_note_consumed');
+  const noteConsumedText =
+    'failed to execute transaction: invalid transaction request: note with details commitment 0xdeadbeef has already been consumed';
+  expect(classifyProposalCreateRejection(new Error(noteConsumedText))).toBe('request_note_consumed');
+  expect(classifyProposalCreateRejection(new Error('proposal failed', { cause: new Error(noteConsumedText) }))).toBe(
+    'request_note_consumed'
+  );
+  // Precedence checks: typed error, prefix, and vault shortfall win over request_note_consumed.
+  expect(
+    classifyProposalCreateRejection(
+      Object.assign(new Error(noteConsumedText), {
+        name: 'ConsumeNoteNotAuthenticatedError',
+        code: 'consume_notes_note_not_authenticated'
+      })
+    )
+  ).toBe('consume_note_authentication');
+  expect(classifyProposalCreateRejection(new Error('failed to get input note: ' + noteConsumedText))).toBe(
+    'sdk_input_note_read'
+  );
+  expect(
+    classifyProposalCreateRejection(
+      new Error('assertion failed with error code: 644413868907058392 ' + noteConsumedText)
+    )
+  ).toBe('vault_shortfall');
+  // Opaque boundary and poisoned pipeline exclude request_note_consumed.
+  expect(classifyProposalCreateRejection(new Error('RPC error: ' + noteConsumedText))).toBe('unmatched');
+  expect(classifyProposalCreateRejection(new Error('data store error: ' + noteConsumedText))).toBe('unmatched');
+  expect(classifyProposalCreateRejection(new Error('storage error: ' + noteConsumedText))).toBe('unmatched');
+  expect(
+    classifyProposalCreateRejection(new WasmClientPoisonedError('watchdog', { cause: new Error(noteConsumedText) }))
+  ).toBe('unmatched');
+  expect(
+    classifyProposalCreateRejection(new Error(noteConsumedText, { cause: new WasmClientPoisonedError('watchdog') }))
+  ).toBe('unmatched');
+  expect(classifyProposalCreateFailure(new Error(noteConsumedText))).toEqual({ family: 'request_note_consumed' });
+  // Non-own prototype cause and throwing cause accessor do not invoke getters.
+  const getter = jest.fn(() => {
+    throw new Error('private');
+  });
+  const withGetterCause = Object.defineProperty(new Error('outer'), 'cause', { get: getter });
+  expect(classifyProposalCreateRejection(withGetterCause)).toBe('unmatched');
+  expect(getter).not.toHaveBeenCalled();
+  const protoCause = Object.setPrototypeOf(new Error('outer'), { cause: new Error(noteConsumedText) });
+  expect(classifyProposalCreateRejection(protoCause)).toBe('unmatched');
 });
 
 it('never invokes accessors or coercion and contains reflective failures', () => {

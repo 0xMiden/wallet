@@ -10,6 +10,8 @@ import { InputNoteState } from '@miden-sdk/miden-sdk/lazy';
 
 import * as Repo from 'lib/miden/repo';
 import { WASM_LOCK_SYNC_WATCHDOG_MS } from 'lib/miden/sdk/wasm-client-poison';
+import type { ClaimElsewhereNoteState } from 'lib/telemetry/claim-elsewhere-diagnostics';
+import { safeOwnDiagnosticData } from 'lib/telemetry/closed-root-diagnostics';
 import type { ConsumeEntryPoint } from 'lib/telemetry/transaction-failure';
 
 import { isUnresolvedEntry } from './verdict-rules';
@@ -96,12 +98,40 @@ export function claimNoteIdsOf(row: Pick<ITransaction, 'noteId' | 'noteIds'>): s
   return row.noteId ? [row.noteId] : [];
 }
 
+const NOTE_STATE_BUCKETS = new Map<unknown, ClaimElsewhereNoteState>([
+  [InputNoteState.Expected, 'expected_or_unverified'],
+  [InputNoteState.Unverified, 'expected_or_unverified'],
+  [InputNoteState.Committed, 'committed'],
+  [InputNoteState.Invalid, 'invalid'],
+  [InputNoteState.ProcessingAuthenticated, 'processing'],
+  [InputNoteState.ProcessingUnauthenticated, 'processing'],
+  [InputNoteState.ConsumedAuthenticatedLocal, 'consumed_local'],
+  [InputNoteState.ConsumedUnauthenticatedLocal, 'consumed_local']
+]);
+
+/** Bucket already-fetched input note details into a closed diagnostic state without extra reads. */
+export function classifyClaimElsewhereNoteState(details: ReadonlyArray<unknown> | undefined): ClaimElsewhereNoteState {
+  if (!Array.isArray(details)) return 'unavailable';
+  if (details.length === 0) return 'missing';
+  let bucket: ClaimElsewhereNoteState | undefined;
+  for (const note of details) {
+    const next = NOTE_STATE_BUCKETS.get(safeOwnDiagnosticData(note, 'state'));
+    if (next === undefined) return 'unavailable';
+    if (bucket === undefined) bucket = next;
+    else if (bucket !== next) return 'mixed';
+  }
+  return bucket ?? 'unavailable';
+}
+
 /**
  * The notes of `noteIds` that the local store records as consumed by a transaction this client did not make. That
  * state does not say who consumed the note: another device of the account, or the sender that took the note back.
  * The hold is bounded at the sync ceiling and labelled, like every read of this kind.
  */
-export async function notesConsumedOutsideClient(noteIds: readonly string[]): Promise<string[]> {
+export async function notesConsumedOutsideClient(
+  noteIds: readonly string[],
+  onNoteState?: (state: ClaimElsewhereNoteState) => void
+): Promise<string[]> {
   if (noteIds.length === 0) return [];
   const details = await withWasmClientLock(
     async hold =>
@@ -110,7 +140,13 @@ export async function notesConsumedOutsideClient(noteIds: readonly string[]): Pr
       ),
     { label: 'claim-made-elsewhere-notes', watchdogMs: WASM_LOCK_SYNC_WATCHDOG_MS }
   );
-  return details.filter(note => note.state === InputNoteState.ConsumedExternal).map(note => note.noteId);
+  const consumed = details.filter(note => note.state === InputNoteState.ConsumedExternal).map(note => note.noteId);
+  if (consumed.length === 0 && onNoteState !== undefined) {
+    try {
+      onNoteState(classifyClaimElsewhereNoteState(details));
+    } catch {}
+  }
+  return consumed;
 }
 
 /** True when `row` is still a live removable claim under a defined matching `attemptId` with no unresolved submit evidence. */

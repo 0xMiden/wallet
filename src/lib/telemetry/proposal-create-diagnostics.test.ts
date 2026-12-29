@@ -108,6 +108,7 @@ it.each([
   'sdk_protocol_config_read',
   'sdk_request_build',
   'vault_shortfall',
+  'request_note_consumed',
   'unmatched',
   'unreadable'
 ])('accepts the closed wire category %s', family => {
@@ -259,6 +260,14 @@ it('accepts all closed proposalCreateApi values and maps custom proposal types s
   expect(snapshotProposalCreateDiagnostics(shortfall)).toEqual({
     proposalCreateApi: 'send_p2id',
     proposalCreateFamily: 'vault_shortfall'
+  });
+  const consumed = new Error(
+    'failed to execute transaction: invalid transaction request: note with details commitment 0xabcd has already been consumed'
+  );
+  observeProposalCreateRejection(consumed);
+  expect(snapshotProposalCreateDiagnostics(consumed)).toEqual({
+    proposalCreateApi: 'consume_notes',
+    proposalCreateFamily: 'request_note_consumed'
   });
 });
 

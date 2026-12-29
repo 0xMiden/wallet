@@ -117,6 +117,10 @@ import { isExtension, isMobile } from 'lib/platform';
 import { generateHotKey, type GeneratedHotKey } from 'lib/secure-hot-key';
 import { commitmentFromPublicKeyHex, sameCommitment } from 'lib/secure-hot-key/commitment';
 import { sameGuardianEndpoint } from 'lib/settings/helpers';
+import {
+  annotateClaimElsewhereDiagnostics,
+  type ClaimElsewhereNoteState
+} from 'lib/telemetry/claim-elsewhere-diagnostics';
 import { classifyError } from 'lib/telemetry/classify';
 import {
   annotateCrash,
@@ -383,6 +387,7 @@ import {
   isKilledPipeline,
   isLockEvictedError,
   isPoisonedPipeline,
+  hasRequestNoteConsumedText,
   isRequestNoteConsumedError,
   isRunningPipelineKill,
   isStaleInitialCommitmentError,
@@ -5120,18 +5125,40 @@ const settleClaimMadeElsewhere = async (
   signCallback: (publicKey: string, signingInputs: string) => Promise<Uint8Array>,
   guardianProvider: GuardianAccountProvider
 ): Promise<boolean> => {
-  if (!isClaimRowEligibleForElsewhere(currentRow, transaction.attemptId)) return false;
+  if (!isClaimRowEligibleForElsewhere(currentRow, transaction.attemptId)) {
+    try {
+      if (
+        transaction.type === 'consume' &&
+        !(error instanceof ClaimStartedElsewhereError) &&
+        (classifyProposalCreateRejection(error) === 'consume_note_authentication' || isRequestNoteConsumedError(error))
+      ) {
+        annotateClaimElsewhereDiagnostics(error, { claimElsewhereExit: 'ineligible_row' });
+      }
+    } catch {}
+    return false;
+  }
   if (error instanceof ClaimStartedElsewhereError) {
     const removed = await removeClaimMadeElsewhere(transaction.id, transaction.attemptId);
     if (removed) console.warn(`[Guardian] removed claim ${transaction.id}: another device started it`);
     return removed;
   }
   if (classifyProposalCreateRejection(error) !== 'consume_note_authentication' && !isRequestNoteConsumedError(error)) {
+    try {
+      if (transaction.type === 'consume' && isPoisonedPipeline(error) && hasRequestNoteConsumedText(error)) {
+        annotateClaimElsewhereDiagnostics(error, { claimElsewhereExit: 'poisoned_pipeline' });
+      }
+    } catch {}
     return false;
   }
   let evidence: 'none' | 'claimed' | 'not-named-yet' = 'none';
+  let noteState: ClaimElsewhereNoteState = 'unavailable';
+  let hasNoteIds = false;
   try {
-    const consumed = await notesConsumedOutsideClient(claimNoteIdsOf(currentRow));
+    const noteIds = claimNoteIdsOf(currentRow);
+    hasNoteIds = noteIds.length > 0;
+    const consumed = await notesConsumedOutsideClient(noteIds, observed => {
+      noteState = observed;
+    });
     if (consumed.length > 0) {
       const service = await getOrCreateMultisigService(transaction.accountId, guardianProvider);
       const claimed = await service.notesClaimedByAccount();
@@ -5141,24 +5168,39 @@ const settleClaimMadeElsewhere = async (
   } catch (readError) {
     // The lock retired a trap in the note read before it came here. Nothing below calls the client again.
     console.warn(`[Guardian] could not check whether another device made claim ${transaction.id}`, readError);
+    annotateClaimElsewhereDiagnostics(error, { claimElsewhereExit: 'read_error' });
     return false;
   }
   switch (evidence) {
     case 'none':
+      annotateClaimElsewhereDiagnostics(
+        error,
+        hasNoteIds
+          ? { claimElsewhereExit: 'not_consumed_external', claimElsewhereNoteState: noteState }
+          : { claimElsewhereExit: 'no_note_ids' }
+      );
       return false;
     case 'claimed': {
       const removed = await removeClaimMadeElsewhere(transaction.id, transaction.attemptId);
       if (removed) console.warn(`[Guardian] removed claim ${transaction.id}: another device claimed its notes`);
+      else annotateClaimElsewhereDiagnostics(error, { claimElsewhereExit: 'remove_lost_race' });
       return removed;
     }
     case 'not-named-yet': {
+      let requeueExit: 'requeue_lost_race' | 'deadline_exhausted' | 'unavailable' = 'unavailable';
       const requeued = await Repo.db.transaction('rw', Repo.transactions, async () => {
         const latest = await Repo.transactions.get(transaction.id);
-        if (!isClaimRowEligibleForElsewhere(latest, transaction.attemptId)) return undefined;
+        if (!isClaimRowEligibleForElsewhere(latest, transaction.attemptId)) {
+          requeueExit = 'requeue_lost_race';
+          return undefined;
+        }
         const nowSec = Math.floor(Date.now() / 1000);
         const deadline = latest.claimedElsewhereCheckUntil ?? nowSec + CLAIMED_ELSEWHERE_CHECK_SEC;
         // Room for the next attempt to run before the deadline, as the unauthorized arm requires.
-        if (nowSec + PENDING_CONFLICT_REQUEUE_COOLDOWN_SEC >= deadline) return undefined;
+        if (nowSec + PENDING_CONFLICT_REQUEUE_COOLDOWN_SEC >= deadline) {
+          requeueExit = 'deadline_exhausted';
+          return undefined;
+        }
         console.warn(
           `[Guardian] the notes of claim ${transaction.id} are consumed and the Guardian's history does not name ` +
             `them yet - asking again in ${PENDING_CONFLICT_REQUEUE_COOLDOWN_SEC}s`
@@ -5173,7 +5215,10 @@ const settleClaimMadeElsewhere = async (
           'claim_history_pending'
         );
       });
-      if (requeued === undefined) return false;
+      if (requeued === undefined) {
+        annotateClaimElsewhereDiagnostics(error, { claimElsewhereExit: requeueExit });
+        return false;
+      }
       scheduleRequeueWake(
         transaction.id,
         requeueWakeDelayMs(requeued, Date.now() + MAX_REQUEUE_WAKE_LIFETIME_MS),

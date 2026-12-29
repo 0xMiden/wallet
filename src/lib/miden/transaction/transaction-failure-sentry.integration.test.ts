@@ -2213,3 +2213,43 @@ it('skips persistQueueSightings Dexie transactions for Queued rows with non-fini
     clock.mockRestore();
   }
 });
+
+it.each<[string, ITransaction['extraInputs'], string]>([
+  ['settle', { swapOrderTxId: 'swap-1', swapSettleKind: 'settle' }, 'settle'],
+  ['reclaim', { swapOrderTxId: 'swap-1', swapSettleKind: 'reclaim' }, 'reclaim'],
+  ['absent extraInputs', undefined, 'none'],
+  ['absent swapSettleKind', { swapOrderTxId: 'swap-1' }, 'none'],
+  ['unrecognized swapSettleKind', { swapSettleKind: 'other' as 'settle' }, 'unavailable']
+])(
+  'reports closed swapSettleKind (%s) on committed swap_settlement consume failures',
+  async (_label, extraInputs, expected) => {
+    const report = reportTransactionFailure as jest.Mock;
+    report.mockClear();
+    const tx = row({
+      id: `swap-settle-${expected}-${Math.random()}`,
+      type: 'consume',
+      status: ITransactionStatus.GeneratingTransaction,
+      consumeEntryPoint: 'swap_settlement',
+      extraInputs
+    });
+    await Repo.transactions.put(tx);
+    await cancelTransaction(tx, new Error('boom'));
+    expect(report).toHaveBeenCalledWith(expect.objectContaining({ swapSettleKind: expected }));
+  }
+);
+
+it('omits swapSettleKind for non-swap_settlement consume failures', async () => {
+  const report = reportTransactionFailure as jest.Mock;
+  report.mockClear();
+  const tx = row({
+    id: 'auto-consume-no-settle-kind',
+    type: 'consume',
+    status: ITransactionStatus.GeneratingTransaction,
+    consumeEntryPoint: 'auto_consume',
+    extraInputs: { swapSettleKind: 'reclaim' }
+  });
+  await Repo.transactions.put(tx);
+  await cancelTransaction(tx, new Error('boom'));
+  expect(report).toHaveBeenCalledTimes(1);
+  expect(report.mock.calls[0][0]).not.toHaveProperty('swapSettleKind');
+});

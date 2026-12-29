@@ -1,5 +1,10 @@
-import { ownDiagnosticData } from 'lib/telemetry/closed-root-diagnostics';
+import { ownDiagnosticData, safeOwnDiagnosticData } from 'lib/telemetry/closed-root-diagnostics';
 import { isVaultShortfallMessage } from 'lib/telemetry/vault-shortfall-diagnostics';
+
+import { isRequestNoteConsumedMessage } from './sdk-error-code';
+import { WasmClientPoisonedError } from './wasm-client-poison';
+
+const MAX_OWN_CAUSE_DEPTH = 5;
 
 export const PROPOSAL_CREATE_FAMILIES = [
   'consume_note_missing',
@@ -14,6 +19,7 @@ export const PROPOSAL_CREATE_FAMILIES = [
   'sdk_protocol_config_read',
   'sdk_request_build',
   'vault_shortfall',
+  'request_note_consumed',
   'unmatched',
   'unreadable'
 ] as const;
@@ -66,6 +72,37 @@ function readConsumeNoteVerifyReason(error: unknown): ProposalCreateNoteVerifyRe
     return 'unreadable';
   }
 }
+function isOwnPoisonLink(link: object, linkName: unknown): boolean {
+  if (linkName === 'WasmClientPoisonedError') return true;
+  try {
+    return link instanceof WasmClientPoisonedError;
+  } catch {
+    return false;
+  }
+}
+
+function isRequestNoteConsumedOwnChain(error: unknown, rootName: unknown, rootMessage: string): boolean {
+  const seen = new Set<unknown>();
+  let matched = isRequestNoteConsumedMessage(rootMessage);
+  let current: unknown = error;
+  for (let depth = 0; depth <= MAX_OWN_CAUSE_DEPTH && typeof current === 'object' && current !== null; depth++) {
+    if (seen.has(current)) break;
+    seen.add(current);
+    const linkName = depth === 0 ? rootName : safeOwnDiagnosticData(current, 'name');
+    if (isOwnPoisonLink(current, linkName)) return false;
+    if (depth > 0) {
+      const linkMessage = safeOwnDiagnosticData(current, 'message');
+      if (typeof linkMessage === 'string' && isRequestNoteConsumedMessage(linkMessage)) matched = true;
+    }
+    try {
+      current = ownDiagnosticData(current, 'cause');
+    } catch {
+      break;
+    }
+  }
+  return matched;
+}
+
 export function classifyProposalCreateRejection(error: unknown): ProposalCreateFamily {
   try {
     const name = ownDiagnosticData(error, 'name');
@@ -76,7 +113,9 @@ export function classifyProposalCreateRejection(error: unknown): ProposalCreateF
     if (typeof message !== 'string') return 'unmatched';
     const matched = prefixes.find(([prefix]) => message.startsWith(prefix))?.[1];
     if (matched) return matched;
-    return isVaultShortfallMessage(message) ? 'vault_shortfall' : 'unmatched';
+    if (isVaultShortfallMessage(message)) return 'vault_shortfall';
+    if (isRequestNoteConsumedOwnChain(error, name, message)) return 'request_note_consumed';
+    return 'unmatched';
   } catch {
     return 'unreadable';
   }
