@@ -6,12 +6,12 @@ import useMidenFaucetId from 'app/hooks/useMidenFaucetId';
 import { FlowSpinner } from 'components/flow/FlowSpinner';
 import { TokenLogo } from 'components/TokenLogo';
 import { durations, easings, springs, useMotion } from 'lib/animation';
-import { formatAmountDisplay } from 'lib/i18n/amount-display';
 import { ITransaction } from 'lib/miden/db/types';
 import { midenTokenLabel } from 'lib/remote-config/token-labels';
 import { useBridgeConfigSnapshot } from 'lib/remote-config/use-feature-availability';
 import { useWalletStore } from 'lib/store';
 
+import { swapReceiptAmount } from './amount-display';
 import { resolveSwapAsset } from '../generating-transaction/TransactionSummaryBadge';
 
 /*
@@ -168,16 +168,16 @@ export function useSwapSides(transaction: ITransaction | undefined) {
   // Payments round up and receipts down (CLAUDE.md, "Amount displays").
   const offeredText =
     offeredAmount !== undefined && offered.decimals !== undefined
-      ? `${formatAmountDisplay(offeredAmount, { decimals: offered.decimals, rounding: 'up' })} ${offeredLabel}`
+      ? `${swapReceiptAmount(offeredAmount, offered.decimals, 'up')} ${offeredLabel}`
       : undefined;
   // The same amount as funds that may come back, so it rounds down.
   const offeredReturnText =
     offeredAmount !== undefined && offered.decimals !== undefined
-      ? `${formatAmountDisplay(offeredAmount, { decimals: offered.decimals, rounding: 'down' })} ${offeredLabel}`
+      ? `${swapReceiptAmount(offeredAmount, offered.decimals, 'down')} ${offeredLabel}`
       : undefined;
   const requestedText =
     requestedAmount !== undefined && requested.decimals !== undefined
-      ? `${formatAmountDisplay(requestedAmount, { decimals: requested.decimals, rounding: 'down' })} ${requestedLabel}`
+      ? `${swapReceiptAmount(requestedAmount, requested.decimals, 'down')} ${requestedLabel}`
       : undefined;
   return {
     nativeFaucetId,
@@ -192,7 +192,7 @@ export function useSwapSides(transaction: ITransaction | undefined) {
     // The requested total alone and its symbol, for the receipt's fill bar ("0 of 0.04 ETH filled").
     requestedTotalText:
       requestedAmount !== undefined && requested.decimals !== undefined
-        ? formatAmountDisplay(requestedAmount, { decimals: requested.decimals, rounding: 'down' })
+        ? swapReceiptAmount(requestedAmount, requested.decimals, 'down')
         : undefined,
     requestedLabel
   };

@@ -72,11 +72,17 @@ jest.mock('../HashChip', () => ({
 }));
 
 jest.mock('components/ui/DetailCard', () => ({
-  DetailRow: ({ label, children }: { label: string; children: React.ReactNode }) => (
+  DetailRow: ({ label, sub, children }: { label: string; sub?: React.ReactNode; children: React.ReactNode }) => (
     <div data-testid="detail-row" data-label={label}>
       {children}
+      {sub}
     </div>
-  )
+  ),
+  DetailDisclosure: ({ children }: { children: React.ReactNode }) => <div data-testid="more-details">{children}</div>
+}));
+
+jest.mock('screens/swap-flow/SwapPairHero', () => ({
+  SwapPairHero: ({ badge }: { badge: string }) => <div data-testid="swap-pair" data-badge={badge} />
 }));
 
 jest.mock('./DetailSection', () => ({
@@ -84,23 +90,12 @@ jest.mock('./DetailSection', () => ({
 }));
 
 jest.mock('./TransactionStatus', () => ({
+  ...jest.requireActual('./TransactionStatus'),
   ExternalLinkValue: ({ displayValue, href }: { displayValue: React.ReactNode; href: string }) => (
     <a data-testid="external-link" href={href}>
       {displayValue}
     </a>
-  ),
-  StatusPill: ({ swapSettlement, paybackClaimStuck }: { swapSettlement?: string; paybackClaimStuck?: boolean }) => (
-    <div
-      data-testid="status-pill"
-      data-swap-settlement={String(swapSettlement)}
-      data-payback-stuck={String(Boolean(paybackClaimStuck))}
-    />
   )
-}));
-
-jest.mock('./TransactionIcon', () => ({
-  __esModule: true,
-  default: () => <div data-testid="tx-icon" />
 }));
 
 jest.mock('./TransactionFailureCard', () => ({
@@ -248,35 +243,24 @@ describe('SwapDetail faucet ids', () => {
 
 describe('SwapDetail token info', () => {
   it.each([
-    ['requested', { requestedFaucetId: TEST_TOKEN_IETH.faucetId, requestedSymbol: 'Test iETH' }],
-    ['offered', { entry: { ...entry, faucetId: TEST_TOKEN_IETH.faucetId, token: 'Test iETH' } }]
-  ])('puts one (i) in the hero beside testnet iETH as the %s token (#477)', (_side, over) => {
+    [
+      'requested',
+      'swapReceivingEstimate',
+      { requestedFaucetId: TEST_TOKEN_IETH.faucetId, requestedSymbol: 'Test iETH' }
+    ],
+    ['offered', 'swapPaying', { entry: { ...entry, faucetId: TEST_TOKEN_IETH.faucetId, token: 'Test iETH' } }]
+  ])('puts one (i) beside testnet iETH in the row of the %s token (#477)', (_side, label, over) => {
     renderDetail(over);
 
-    const buttons = within(screen.getByTestId('swap-order-hero')).getAllByTestId('swap-token-info-button');
-    expect(buttons).toHaveLength(1);
-    expect(buttons[0]).toHaveAttribute('aria-label', 'tokenInfoLabel_Test iETH');
+    const button = screen.getByTestId('swap-token-info-button');
+    expect(button).toHaveAttribute('aria-label', 'tokenInfoLabel_Test iETH');
+    expect(rowByLabel(label)).toContainElement(button);
   });
 
   it('puts no (i) on a swap without iETH', () => {
     renderDetail();
 
     expect(screen.queryByTestId('swap-token-info-button')).not.toBeInTheDocument();
-  });
-
-  it.each([
-    ['requested', { requestedFaucetId: TEST_TOKEN_IETH.faucetId, requestedSymbol: 'Test iETH' }, '0.00001Test iETH'],
-    ['offered', { entry: { ...entry, faucetId: TEST_TOKEN_IETH.faucetId, token: 'Test iETH' } }, '500Test iETH']
-  ])("keeps the %s side's amount, name and (i) in one unit the hero wraps between (#477)", (_side, over, unitText) => {
-    renderDetail(over);
-
-    const hero = screen.getByTestId('swap-order-hero');
-    expect(hero).toHaveClass('flex-wrap');
-    // Two units, one per side: a hero too wide for one line breaks between the sides.
-    expect(hero.children).toHaveLength(2);
-    const unit = within(hero).getByTestId('swap-token-info-button').parentElement;
-    expect(unit?.parentElement).toBe(hero);
-    expect(unit?.textContent).toBe(unitText);
   });
 });
 
@@ -325,6 +309,69 @@ describe('SwapDetail amounts', () => {
     expect(screen.queryByText(/^swapProgressPercent/)).not.toBeInTheDocument();
     expect(screen.getByRole('progressbar')).not.toHaveAttribute('aria-valuenow');
     expect(screen.queryByTestId('swap-amount-progress-fill')).not.toBeInTheDocument();
+  });
+});
+
+describe('SwapDetail wording', () => {
+  const labels = () =>
+    screen
+      .getAllByTestId('detail-row')
+      .map(row => row.getAttribute('data-label'))
+      .filter(label => /^(swapPa|swapRec|swapOff|swapReq|received)/.test(label ?? ''));
+  const badge = () => screen.getByTestId('swap-pair').getAttribute('data-badge');
+
+  it('says swapped, paid and received once the order filled and its payout is here', () => {
+    renderDetail({ orderState: 'filled', requestedAmount: 1000n, filledAmount: 995n, slippageBps: 100 });
+
+    expect(screen.getByText('youSwapped')).toBeInTheDocument();
+    expect(labels()).toEqual(['swapPaid', 'received']);
+    // What arrived, not what the order asked for.
+    expect(rowByLabel('received')).toHaveTextContent('0.0000099 ETH');
+    expect(screen.getByTestId('swap-order-hero').textContent).toBe('500 MID0.0000099 ETH');
+    expect(screen.queryByText('swapEstimatedUntilFilled')).not.toBeInTheDocument();
+    expect(badge()).toBe('success');
+  });
+
+  it('calls both amounts an estimate while the order can still fill', () => {
+    renderDetail({ orderState: 'active', filledAmount: 400n });
+
+    expect(screen.getByText('swapOrder')).toBeInTheDocument();
+    expect(screen.getByText('swapEstimatedUntilFilled')).toBeInTheDocument();
+    expect(labels()).toEqual(['swapPaying', 'swapReceivingEstimate']);
+    expect(badge()).toBe('pending');
+  });
+
+  it.each([
+    ['returned in full', { orderState: 'reclaimed', filledAmount: 0n }, ['swapOffered', 'swapRequested']],
+    ['returned after a partial fill', { orderState: 'reclaimed', filledAmount: 400n }, ['swapOffered', 'received']],
+    ['being returned', { entry: { ...entry, swapSettlement: 'reclaiming' } }, ['swapOffered', 'swapRequested']],
+    ['with no known state', { orderState: null, filledAmount: undefined }, ['swapOffered', 'swapRequested']],
+    ['that failed', { entry: { ...entry, status: 3 }, orderState: null }, ['swapOffered', 'swapRequested']],
+    [
+      'filled but not accepted yet',
+      { orderState: 'filled', onOpenPendingNotes: jest.fn() },
+      ['swapOffered', 'swapRequested']
+    ]
+  ])('never says paid for an order %s', (_label, over, expected) => {
+    renderDetail(over as Partial<React.ComponentProps<typeof SwapDetail>>);
+
+    expect(labels()).toEqual(expected);
+    expect(screen.queryByText('youSwapped')).not.toBeInTheDocument();
+    expect(badge()).not.toBe('success');
+  });
+
+  it("shows a failed swap's own status over its order's", () => {
+    renderDetail({ entry: { ...entry, status: 3 }, orderState: null });
+
+    expect(screen.getByTestId('swap-order-status')).toHaveTextContent('failed');
+    expect(badge()).toBe('failed');
+  });
+
+  it('folds the account and the faucet ids under More details', () => {
+    renderDetail();
+
+    const folded = within(screen.getByTestId('more-details')).getAllByTestId('detail-row');
+    expect(folded.map(row => row.getAttribute('data-label'))).toEqual(['from', 'faucetIdOffered', 'faucetIdRequested']);
   });
 });
 
@@ -630,7 +677,6 @@ describe('SwapDetail cancelling a live order', () => {
 
     expect(screen.getByTestId('swap-cancel-order-pending')).toHaveTextContent('swapCancelOrderPending');
     expect(screen.queryByTestId('swap-cancel-order-button')).not.toBeInTheDocument();
-    expect(screen.getByTestId('status-pill')).toHaveAttribute('data-swap-settlement', 'reclaiming');
     expect(screen.getByTestId('swap-order-status')).toHaveTextContent('swapReclaiming');
     expect(screen.queryByText('swapMatchingDex')).not.toBeInTheDocument();
     expect(screen.queryByText('swapOpenFill')).not.toBeInTheDocument();
@@ -641,7 +687,6 @@ describe('SwapDetail cancelling a live order', () => {
     // The list reads the same stamp, so the receipt never says Returning funds while the list says Pending.
     renderDetail({ entry: { ...entry, swapSettlement: 'pending' }, filledAmount: 0n });
 
-    expect(screen.getByTestId('status-pill')).toHaveAttribute('data-swap-settlement', 'pending');
     expect(screen.getByTestId('swap-order-status')).toHaveTextContent('orderStatusActive');
     expect(screen.getByText('swapMatchingDex')).toBeInTheDocument();
     expect(screen.getByText('swapActivityTitle')).toBeInTheDocument();
@@ -888,7 +933,8 @@ describe('SwapDetail stuck payout claim (#1644)', () => {
 
     expect(screen.getByTestId('swap-payback-stuck')).toHaveTextContent('swapPaybackStuckNetwork');
     expect(screen.getByTestId('swap-retry-payback-button')).toHaveTextContent('swapRetryPayback');
-    expect(screen.getByTestId('status-pill')).toHaveAttribute('data-payback-stuck', 'true');
+    expect(screen.getByTestId('swap-order-status')).toHaveTextContent('swapPaybackStuck');
+    expect(rowByLabel('received')).toBeUndefined();
   });
 
   it.each(['fee', 'guardian', 'other'])('names the %s reason', reason => {
@@ -1056,18 +1102,15 @@ describe('SwapDetail order type and solver post', () => {
     renderDetail();
     expect(rowByLabel('swapOrderType')).toBeUndefined();
     expect(rowByLabel('swapSolverStatus')).toBeUndefined();
-    expect(screen.queryByTestId('swap-order-private-tag')).not.toBeInTheDocument();
   });
 
-  it('marks a private order in the hero and in its Order type row', () => {
+  it('marks a private order in its Order type row', () => {
     renderDetail({ orderType: 'private' });
-    expect(screen.getByTestId('swap-order-private-tag')).toHaveTextContent('private');
     expect(rowByLabel('swapOrderType')).toHaveTextContent('private');
   });
 
-  it('names a public order in its row, with no hero tag', () => {
+  it('names a public order in its row', () => {
     renderDetail({ orderType: 'public' });
-    expect(screen.queryByTestId('swap-order-private-tag')).not.toBeInTheDocument();
     expect(rowByLabel('swapOrderType')).toHaveTextContent('public');
   });
 

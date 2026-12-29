@@ -4,14 +4,13 @@ import { useTranslation } from 'react-i18next';
 
 import useMidenFaucetId from 'app/hooks/useMidenFaucetId';
 import { ReactComponent as InfoIcon } from 'app/icons/information.svg';
-import { ReactComponent as SendIcon } from 'app/icons/v2/send-new.svg';
 import HashChip from 'app/templates/HashChip';
+import { BridgeTokenLogo } from 'app/templates/history/BridgeHero';
 import { DetailSection } from 'app/templates/history/DetailSection';
 import { ExternalLinkValue } from 'app/templates/history/TransactionStatus';
-import { formatDate, TRANSACTION_COLORS } from 'app/templates/history/transactionUtils';
+import { formatDate } from 'app/templates/history/transactionUtils';
 import { ButtonVariant } from 'components/Button';
 import { accentForTransactionType } from 'components/flow/accent';
-import { TokenLogo } from 'components/TokenLogo';
 import { DetailRow } from 'components/ui/DetailCard';
 import { Status, StatusBadge } from 'components/ui/StatusBadge';
 import { IBridgedSendExtraInputs } from 'lib/miden/db/types';
@@ -89,16 +88,6 @@ export const BridgeSuccess: FC<BridgeSuccessProps> = ({
     transaction?.restoredFromBackup === true
   );
 
-  // A bridged send is drawn in the bridge slate everywhere it is listed, so its mark is too.
-  const bridgeMark = (
-    <span
-      className="grid size-full place-items-center rounded-full"
-      style={{ backgroundColor: TRANSACTION_COLORS.bridge }}
-    >
-      <SendIcon className="size-3 [&_path]:fill-pure-white" />
-    </span>
-  );
-
   return (
     <TransactionSuccessLayout
       headerTitle=""
@@ -107,7 +96,7 @@ export const BridgeSuccess: FC<BridgeSuccessProps> = ({
       summary={
         amountText
           ? {
-              visual: <TokenLogo faucetId={transaction?.faucetId} size="2xl" className="size-18!" badge={bridgeMark} />,
+              visual: <BridgeTokenLogo faucetId={transaction?.faucetId} />,
               eyebrow: t('youBridged'),
               amount: amountText,
               caption: networkName ? (

@@ -10,6 +10,7 @@ import { FlowLayout } from 'components/flow/FlowLayout';
 import { useFlowPresentation } from 'components/flow/FlowPresentation';
 import { DetailCard, DetailRow } from 'components/ui/DetailCard';
 import { Hero } from 'components/ui/Hero';
+import { RECEIPT_EYEBROW_CLASS, RECEIPT_HEADLINE_CLASS } from 'components/ui/receipt-hero';
 import { TokenAmount } from 'components/ui/TokenAmount';
 import { ITransaction } from 'lib/miden/db/types';
 import { resolveDisplayMetadata } from 'lib/miden/metadata/resolve';
@@ -226,10 +227,6 @@ export interface SuccessSummary {
   caption?: ReactNode;
 }
 
-// The Activity detail's receive hero type scale (HistoryDetails), so a receipt and its Activity page match.
-const SUMMARY_EYEBROW_CLASS = 'mt-2 text-center font-heading text-[20px] font-extrabold leading-tight text-muted';
-const SUMMARY_HEADLINE_CLASS = 'max-w-full truncate text-center text-hero-value leading-tight text-ink';
-
 export interface TransactionSuccessLayoutProps {
   /** Optional `data-testid` on the outer layout container. */
   testId?: string;
@@ -331,9 +328,9 @@ export const TransactionSuccessLayout: FC<TransactionSuccessLayoutProps> = ({
           {summary ? (
             <div className="flex w-full flex-col items-center" data-testid="success-summary">
               {summary.visual}
-              <h2 ref={titleRef} tabIndex={-1} className="flex max-w-full flex-col items-center outline-none">
-                <span className={SUMMARY_EYEBROW_CLASS}>{summary.eyebrow}</span>
-                <span className={SUMMARY_HEADLINE_CLASS}>{summary.amount}</span>
+              <h2 ref={titleRef} tabIndex={-1} className="flex w-full flex-col items-center outline-none">
+                <span className={RECEIPT_EYEBROW_CLASS}>{summary.eyebrow}</span>
+                <span className={RECEIPT_HEADLINE_CLASS}>{summary.amount}</span>
               </h2>
               {summary.caption && <div className="-mt-0.5">{summary.caption}</div>}
               <div className="mt-5 h-1 w-full shrink-0 rounded-full bg-fill" />

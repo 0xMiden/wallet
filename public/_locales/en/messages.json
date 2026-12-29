@@ -283,15 +283,6 @@
     "message": "Generating deposit address",
     "englishSource": "Generating deposit address"
   },
-  "nearIntentsSendSentDescription": {
-    "message": "The funds are sent to NEAR Intents. The delivery to $network$ continues. Follow its status in Activity.",
-    "englishSource": "The funds are sent to NEAR Intents. The delivery to $network$ continues. Follow its status in Activity.",
-    "placeholders": {
-      "network": {
-        "content": "$1"
-      }
-    }
-  },
   "nearIntentsSendDeliveredDescription": {
     "message": "NEAR Intents delivered the payment on $network$.",
     "englishSource": "NEAR Intents delivered the payment on $network$.",
@@ -300,10 +291,6 @@
         "content": "$1"
       }
     }
-  },
-  "nearIntentsSendExpectedAmount": {
-    "message": "Recipient gets (estimate)",
-    "englishSource": "Recipient gets (estimate)"
   },
   "nearIntentsSendDeliveryStatus": {
     "message": "Delivery status",
@@ -2330,6 +2317,27 @@
   "youBridged": {
     "message": "You bridged",
     "englishSource": "You bridged"
+  },
+  "youreEarningOn": {
+    "message": "You're earning on",
+    "englishSource": "You're earning on"
+  },
+  "youDeposited": {
+    "message": "You deposited",
+    "englishSource": "You deposited"
+  },
+  "earnInMarket": {
+    "message": "in $market$",
+    "englishSource": "in $market$",
+    "placeholders": {
+      "market": {
+        "content": "$1"
+      }
+    }
+  },
+  "earnDepositTransaction": {
+    "message": "Deposit transaction",
+    "englishSource": "Deposit transaction"
   },
   "bridgedToNetwork": {
     "message": "to $network$",
@@ -5591,14 +5599,29 @@
     "message": "Swap order created",
     "englishSource": "Swap order created"
   },
-  "swapForAbout": {
-    "message": "for about $amount$",
-    "englishSource": "for about $amount$",
-    "placeholders": {
-      "amount": {
-        "content": "$1"
-      }
-    }
+  "youSwapped": {
+    "message": "You swapped",
+    "englishSource": "You swapped"
+  },
+  "swapOrder": {
+    "message": "Swap order",
+    "englishSource": "Swap order"
+  },
+  "swapPaid": {
+    "message": "Paid",
+    "englishSource": "Paid"
+  },
+  "swapOffered": {
+    "message": "Offered",
+    "englishSource": "Offered"
+  },
+  "swapRequested": {
+    "message": "Requested",
+    "englishSource": "Requested"
+  },
+  "swapEstimatedUntilFilled": {
+    "message": "Estimated until it fills",
+    "englishSource": "Estimated until it fills"
   },
   "swapStatusFilling": {
     "message": "Filling",
@@ -5615,10 +5638,6 @@
   "swapFillsInAbout": {
     "message": "It usually fills in about 30 seconds.",
     "englishSource": "It usually fills in about 30 seconds."
-  },
-  "youreEarning": {
-    "message": "You're earning!",
-    "englishSource": "You're earning!"
   },
   "viewInActivities": {
     "message": "View in Activities",
@@ -7894,10 +7913,6 @@
     "message": "Position owner",
     "englishSource": "Position owner"
   },
-  "earnDepositDetailsTitle": {
-    "message": "Deposit details",
-    "englishSource": "Deposit details"
-  },
   "earnWithdrawDetailsTitle": {
     "message": "Withdrawal details",
     "englishSource": "Withdrawal details"
@@ -9188,6 +9203,10 @@
   "bridgeDepositAwaitingNextConfirmationDescription": {
     "message": "The first confirmation is done. Your wallet will ask you to confirm again - keep this screen open.",
     "englishSource": "The first confirmation is done. Your wallet will ask you to confirm again - keep this screen open."
+  },
+  "moreDetails": {
+    "message": "More details",
+    "englishSource": "More details"
   },
   "advancedOptions": {
     "message": "Advanced options",

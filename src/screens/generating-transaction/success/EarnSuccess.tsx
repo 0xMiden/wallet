@@ -3,35 +3,35 @@ import React, { FC, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import useMidenFaucetId from 'app/hooks/useMidenFaucetId';
+import HashChip from 'app/templates/HashChip';
+import { EarnDepositDetails, earnDepositEyebrowKey, EarnTokenLogo } from 'app/templates/history/EarnDepositDetails';
+import { ExternalLinkValue } from 'app/templates/history/TransactionStatus';
 import { ButtonVariant } from 'components/Button';
 import { accentForTransactionType } from 'components/flow/accent';
+import { TokenValue } from 'components/TokenValue';
+import { StatusBadge } from 'components/ui/StatusBadge';
 import { TokenAmount } from 'components/ui/TokenAmount';
 import { hasKnownScale } from 'lib/miden/metadata/scale';
+import { getExplorerTxUrl } from 'lib/miden-chain/constants';
 import { useBridgeConfigSnapshot } from 'lib/remote-config/use-feature-availability';
 import { useWalletStore } from 'lib/store';
 import { navigate } from 'lib/woozie';
 
-import { earnMarketLabel, EarnDepositArrowGlyph, useEarnCollateralFallback } from '../TransactionSummaryBadge';
-import { buildReceiptRows } from './receipt';
-import {
-  ReceiptRows,
-  SuccessSummaryPill,
-  TransactionSuccessLayout,
-  TransactionSuccessProps,
-  useReceiptFeeText
-} from './TransactionSuccessLayout';
+import { earnMarketLabel, useEarnCollateralFallback } from '../TransactionSummaryBadge';
+import { TransactionSuccessLayout, TransactionSuccessProps, useReceiptFeeText } from './TransactionSuccessLayout';
+
+/** What the row says of the lending leg; one with no report yet is still pending. */
+const earnDepositStatusOf = (value: unknown): 'pending' | 'confirmed' | 'failed' =>
+  value === 'confirmed' || value === 'failed' ? value : 'pending';
 
 /**
- * "You're Earning!" receipt for a completed `earn-deposit` — routed from the
- * `TransactionSuccess` dispatcher on the tx type. Everything shown comes off
- * the tracking row (`IEarnDepositExtraInputs`): the summary pill is
- * "{amount} {symbol} ↑ {market}" (the market name derived from `marketUid`,
- * same as the in-progress badge), and the rows are Market / Total Deposited /
- * Transaction ID. No APY / earnings projections — the row doesn't carry them.
+ * Receipt of a completed `earn-deposit`, routed from the `TransactionSuccess` dispatcher on the tx type, in the layout
+ * of its Activity page: the token with the Earn leaf, the amount, the market, then the same rows. Everything comes off
+ * the tracking row (`IEarnDepositExtraInputs`). The Miden transaction completes before the market takes the deposit,
+ * so the status and the line over the amount follow that leg. No APY or earnings projections: the row has none.
  *
- * "View Details" goes to the positions list (`/earn/positions`) — the freshly
- * opened position's id isn't known until the positions service indexes it, so
- * there is no per-position route to target from here.
+ * "View Details" goes to the positions list (`/earn/positions`): the freshly opened position's id isn't known until
+ * the positions service indexes it, so there is no per-position route to target from here.
  */
 export const EarnSuccess: FC<TransactionSuccessProps> = ({ transaction, txHash, onDoneClick, onViewExplorer }) => {
   const { t } = useTranslation();
@@ -50,7 +50,7 @@ export const EarnSuccess: FC<TransactionSuccessProps> = ({ transaction, txHash, 
   const amountText = useMemo(
     () =>
       transaction?.amount !== undefined && scale ? (
-        <TokenAmount amount={transaction.amount} decimals={scale.decimals} symbol={scale.symbol} rounding="up" />
+        <TokenAmount amount={transaction.amount} decimals={scale.decimals} symbol={scale.symbol} formatting="exact" />
       ) : undefined,
     [transaction?.amount, scale]
   );
@@ -65,27 +65,28 @@ export const EarnSuccess: FC<TransactionSuccessProps> = ({ transaction, txHash, 
   const feeText = useReceiptFeeText(transaction);
   const nativeFaucetId = useMidenFaucetId();
 
-  const rows = useMemo(() => {
-    const receiptRows = buildReceiptRows(t, {
-      amountText,
-      amountLabel: t('earnTotalDeposited', { defaultValue: 'Total Deposited' }),
-      feeText,
-      txHash,
-      onViewExplorer,
-      amountFaucetId: transaction?.faucetId,
-      feeFaucetId: transaction?.feeFaucetId ?? nativeFaucetId ?? undefined
-    });
-    if (market) {
-      receiptRows.unshift({ label: t('earnMarketLabel', { defaultValue: 'Market' }), value: market });
-    }
-    return receiptRows;
-  }, [amountText, feeText, market, nativeFaucetId, onViewExplorer, t, transaction, txHash]);
+  const epochStatus = earnDepositStatusOf(transaction?.extraInputs?.epochStatus);
+  const failed = epochStatus === 'failed';
+  const eyebrow = t(earnDepositEyebrowKey(transaction?.status, epochStatus));
 
   return (
     <TransactionSuccessLayout
-      headerTitle=""
+      // The Miden transaction completed, but a deposit the market refused is no success.
+      headerTitle={failed ? t('transaction') : ''}
       accent={accentForTransactionType(transaction?.type)}
-      title={t('youreEarning', { defaultValue: "You're Earning!" })}
+      title={eyebrow}
+      summary={
+        amountText
+          ? {
+              visual: <EarnTokenLogo faucetId={transaction?.faucetId} failed={failed} />,
+              eyebrow,
+              amount: amountText,
+              caption: market && (
+                <p className="max-w-full truncate text-body-sm font-bold text-muted">{t('earnInMarket', { market })}</p>
+              )
+            }
+          : undefined
+      }
       primaryAction={{ label: t('done'), onClick: onDoneClick, variant: ButtonVariant.Primary }}
       secondaryAction={{
         label: t('viewDetails', { defaultValue: 'View Details' }),
@@ -94,8 +95,29 @@ export const EarnSuccess: FC<TransactionSuccessProps> = ({ transaction, txHash, 
       }}
       onClose={onDoneClick}
     >
-      <SuccessSummaryPill lhs={amountText} rhs={market} separator={<EarnDepositArrowGlyph />} />
-      <ReceiptRows rows={rows} className="mt-6" />
+      <div className="w-full">
+        <EarnDepositDetails
+          status={transaction && <StatusBadge size="md" live status={epochStatus} />}
+          timestamp={transaction?.completedAt ?? transaction?.initiatedAt}
+          market={market}
+          marketUid={typeof marketUid === 'string' ? marketUid : undefined}
+          fee={
+            feeText && (
+              <TokenValue faucetId={transaction?.feeFaucetId ?? nativeFaucetId ?? undefined}>{feeText}</TokenValue>
+            )
+          }
+          transactionId={
+            txHash && (
+              <ExternalLinkValue
+                displayValue={<HashChip hash={txHash} trimHash className="ml-2" />}
+                href={onViewExplorer ? undefined : getExplorerTxUrl(txHash)}
+                onClick={onViewExplorer}
+                ariaLabel={t('viewOnMidenscan')}
+              />
+            )
+          }
+        />
+      </div>
     </TransactionSuccessLayout>
   );
 };

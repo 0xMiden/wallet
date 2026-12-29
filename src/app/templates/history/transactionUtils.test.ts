@@ -1198,6 +1198,15 @@ describe('bridgeStatusOf', () => {
     ).toBe(expected);
   });
 
+  it('reads a near-intents send as in progress once its Miden side completed', () => {
+    const entry = bridgeEntry({
+      bridgeProvider: 'near-intents',
+      oneClickTracking: paymentTracking({ direction: 'miden-to-evm', phase: 'processing' })
+    });
+    expect(bridgeBadgeStatusOf({ ...entry, status: ITransactionStatus.Completed })).toBe('inProgress');
+    expect(bridgeBadgeStatusOf({ ...entry, status: ITransactionStatus.GeneratingTransaction })).toBe('pending');
+  });
+
   it('defaults a near-intents outbound row without tracking to pending and keeps own badge', () => {
     const entry = bridgeEntry({ bridgeProvider: 'near-intents' });
     expect(bridgeStatusOf(entry)).toBe('pending');

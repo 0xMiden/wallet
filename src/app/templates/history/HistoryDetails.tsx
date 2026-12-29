@@ -23,13 +23,15 @@ import { swapOrderTypeOf } from 'components/SwapOrderTypeTag';
 import { TokenLogo } from 'components/TokenLogo';
 import { TokenValue } from 'components/TokenValue';
 import { DetailRow } from 'components/ui/DetailCard';
+import { PairAmounts } from 'components/ui/PairAmounts';
+import { RECEIPT_CAPTION_CLASS, RECEIPT_EYEBROW_CLASS, RECEIPT_HEADLINE_CLASS } from 'components/ui/receipt-hero';
 import { SectionHeader } from 'components/ui/SectionHeader';
 import { Spinner } from 'components/ui/Spinner';
 import { StatusBadge } from 'components/ui/StatusBadge';
 import { isAgglayerExitUnfindable } from 'lib/agglayer/status';
 import { earnRowChain } from 'lib/epoch/market-uid';
 import { isDisplayable } from 'lib/i18n/adaptive-precision';
-import { type AmountFormatting, formatAmountDisplay, formatUsdDisplay } from 'lib/i18n/amount-display';
+import { formatAmountDisplay, formatUsdDisplay } from 'lib/i18n/amount-display';
 import { isUserCancelledTransaction, notConfirmedHintKey } from 'lib/miden/activity';
 import { feeTextFromTransaction } from 'lib/miden/activity/fee';
 import {
@@ -42,7 +44,6 @@ import {
   ITransaction,
   ITransactionStatus,
   ISwitchGuardianExtraInputs,
-  IOneClickPhase,
   IOneClickTrackingData
 } from 'lib/miden/db/types';
 import { useAllAccounts, useAccount } from 'lib/miden/front';
@@ -83,6 +84,7 @@ import { isUsdcxExecutorSource } from 'lib/usdcx/constant';
 import { useUsdcxDestinationTransaction } from 'lib/usdcx/use-destination-transaction';
 import { DEFAULT_CHAIN_ID, evmExplorerUrl, getChain } from 'lib/walletconnect/config';
 import { Link, navigate } from 'lib/woozie';
+import { nearIntentsDeliveryOutcome, nearIntentsOutputText } from 'screens/generating-transaction/helper';
 import {
   consumeAssetBreakdown,
   earnMarketLabel,
@@ -93,17 +95,25 @@ import { useTransactionRow } from 'screens/generating-transaction/useTransaction
 import { formatNearIntentsAmount } from 'screens/send-flow/near-intents-format';
 
 import AddressChip from '../AddressChip';
-import { DepositClaimFailure } from '../EvmConnectModal/DepositClaimFailure';
-import { EpochLockedDepositAction } from '../EvmConnectModal/EpochLockedDepositAction';
+import { BridgeClaimSection } from './BridgeClaimSection';
 import { UsdcxDepositSteps } from '../EvmConnectModal/UsdcxDepositSteps';
 import { UsdcxExecuteAction } from '../EvmConnectModal/UsdcxExecuteAction';
 import { useDepositClaimFailure } from '../EvmConnectModal/useDepositClaimFailure';
 import HashChip from '../HashChip';
 import { AmountProgress } from './AmountProgress';
-import { BridgeClaimSection } from './BridgeClaimSection';
+import { BridgeTokenLogo } from './BridgeHero';
 import { DetailSection } from './DetailSection';
+import { EarnDepositDetails, earnDepositEyebrowKey } from './EarnDepositDetails';
 import { guardianHistoryIcon, guardianRecoveredActionKey } from './guardianHistoryLabels';
 import { HistoryEntryType, IHistoryEntry, midenNameActivityOf, midenNameLabelOf } from './IHistoryEntry';
+import { NearIntentsSendDetails } from './NearIntentsSendDetails';
+import {
+  formatOneClickBaseUnit,
+  oneClickDestinationTxHref,
+  oneClickNetworkLabel,
+  oneClickOriginTxHref,
+  oneClickProviderStatus
+} from './one-click-details';
 import { useReceiptArrival } from './receipt-flight';
 import { SwapDetail } from './SwapDetail';
 import { deriveSwapReceipt } from './swapReceipt';
@@ -135,61 +145,10 @@ import { useNearIntentsExpiryRender } from './useNearIntentsExpiryRender';
 import { usePaybackClaimState } from './usePaybackClaimState';
 import { useSwapSettlementNotes } from './useSwapSettlementNotes';
 import { useTransactionActions } from './useTransactionActions';
+import { DepositClaimFailure } from '../EvmConnectModal/DepositClaimFailure';
+import { EpochLockedDepositAction } from '../EvmConnectModal/EpochLockedDepositAction';
 
 const NO_HISTORY_ENTRIES: readonly IHistoryEntry[] = [];
-
-const ONE_CLICK_NETWORK_LABELS: Record<string, string> = {
-  miden: 'oneClickNetworkMiden',
-  eth: 'oneClickNetworkEthereum',
-  base: 'oneClickNetworkBase',
-  arb: 'oneClickNetworkArbitrum',
-  op: 'oneClickNetworkOptimism',
-  arc: 'oneClickNetworkArc'
-};
-
-/** The name of a 1Click chain: the translated name of a known chain, else the name the row's config gives it. */
-const oneClickNetworkLabel = (t: TFunction, blockchain: string, tracking?: IOneClickTrackingData): string => {
-  const key = ONE_CLICK_NETWORK_LABELS[blockchain];
-  if (key) return t(key);
-  return tracking?.config.chains?.find(chain => chain.id === blockchain)?.name ?? blockchain;
-};
-
-/** An explorer link that 1Click gives for a transaction. Only an https link is used; any other value gives none. */
-const oneClickExplorerHref = (url: string): string | undefined => (/^https:\/\/[^\s]+$/.test(url) ? url : undefined);
-
-const ETHEREUM_CHAIN_ID = 1;
-
-/**
- * The explorer link of a transaction on the origin chain of a 1Click row: the link 1Click gives, else the
- * Ethereum explorer for an Ethereum origin. Another origin chain has no explorer in the wallet, so it has no link.
- */
-const oneClickOriginTxHref = (blockchain: string | undefined, hash: string, url: string): string | undefined =>
-  oneClickExplorerHref(url) ??
-  (blockchain === 'eth' ? evmExplorerUrl(getChain(ETHEREUM_CHAIN_ID), 'tx', hash) : undefined);
-
-/** The explorer link of a transaction on the destination chain: the link 1Click gives, else the Miden explorer. */
-const oneClickDestinationTxHref = (blockchain: string | undefined, hash: string, url: string): string | undefined =>
-  oneClickExplorerHref(url) ?? (blockchain === 'miden' ? getExplorerTxUrl(hash) : undefined);
-function oneClickProviderStatus(t: TFunction, status: IOneClickTrackingData['providerStatus']): string {
-  switch (status) {
-    case 'KNOWN_DEPOSIT_TX':
-      return t('oneClickStatusKnownDepositTx');
-    case 'PENDING_DEPOSIT':
-      return t('oneClickStatusPendingDeposit');
-    case 'INCOMPLETE_DEPOSIT':
-      return t('oneClickStatusIncompleteDeposit');
-    case 'PROCESSING':
-      return t('oneClickStatusProcessing');
-    case 'SUCCESS':
-      return t('oneClickStatusSuccess');
-    case 'REFUNDED':
-      return t('oneClickStatusRefunded');
-    case 'FAILED':
-      return t('oneClickStatusFailed');
-    default:
-      return t('pending');
-  }
-}
 
 /**
  * Return true when an inbound 1Click row can still get a deposit or still waits for one.
@@ -232,42 +191,6 @@ function oneClickEntryAmount(tracking: IOneClickTrackingData): { amount: string;
     default:
       return undefined;
   }
-}
-
-/** The live status line of a NEAR Intents send, by its 1Click phase. */
-function nearIntentsSendStatus(t: TFunction, phase: IOneClickPhase): string {
-  switch (phase) {
-    case 'depositing':
-      return t('nearIntentsSendStatusSending');
-    case 'known-deposit-tx':
-      return t('oneClickStatusKnownDepositTx');
-    case 'pending-deposit':
-      return t('oneClickStatusPendingDeposit');
-    case 'incomplete-deposit':
-      return t('oneClickStatusIncompleteDeposit');
-    case 'processing':
-      return t('oneClickStatusProcessing');
-    case 'arriving':
-    case 'delivered':
-      return t('nearIntentsSendStatusDelivered');
-    case 'refunded':
-      return t('oneClickStatusRefunded');
-    case 'failed':
-      return t('oneClickStatusFailed');
-    case 'expired':
-      return t('nearIntentsSendStatusExpired');
-  }
-}
-
-/** `formatting` is `exact` for an amount that the user must read in full, such as the amounts of a part deposit. */
-function formatOneClickBaseUnit(
-  value: string | undefined,
-  decimals: number,
-  formatting: AmountFormatting = 'adaptive'
-): string | undefined {
-  if (!value || !/^[0-9]{1,78}$/.test(value) || !Number.isInteger(decimals) || decimals < 0 || decimals > 38)
-    return undefined;
-  return formatAmountDisplay(BigInt(value), { decimals, rounding: 'down', formatting });
 }
 
 /**
@@ -638,11 +561,6 @@ function useHistorySwapOrderTracking(
 
   return { trackingEntry, orderKey, tracksOrder, recoveredOrderOpen, settlementNotes };
 }
-
-// The receive and Guardian-switch heroes share one type scale: a grey line, a headline, a caption.
-const HERO_EYEBROW_CLASS = 'mt-2 text-center font-heading text-[20px] font-extrabold leading-tight text-muted';
-const HERO_HEADLINE_CLASS = 'max-w-full truncate text-center text-hero-value leading-tight text-ink';
-const HERO_CAPTION_CLASS = '-mt-0.5 text-body-sm font-bold text-muted';
 
 export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
   const { t } = useTranslation();
@@ -1185,7 +1103,36 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
     !entry.isCancelled &&
     historyAmount !== undefined &&
     entry.token !== undefined;
-  const tokenHero = receiveHero || sendHero;
+  // An Earn deposit keeps one hero in every state: the line over the amount and the mark on the token say which.
+  const earnMarketUid = typeof earnDeposit?.marketUid === 'string' ? earnDeposit.marketUid : '';
+  const earnMarket = earnMarketUid ? (earnMarketLabel(bridgeConfig, earnMarketUid) ?? earnMarketUid) : undefined;
+  const earnHero = isEarnDeposit && historyAmount !== undefined && entry?.token !== undefined;
+  const tokenHero = receiveHero || sendHero || earnHero;
+  // A send through NEAR Intents has its own rows (`NearIntentsSendDetails`), whatever its state.
+  const nearIntentsSend =
+    sectionPolicy?.oneClick && entry?.oneClickTracking?.direction === 'miden-to-evm'
+      ? entry.oneClickTracking
+      : undefined;
+  const nearIntentsPair =
+    nearIntentsSend !== undefined && isBridgeOut && historyAmount !== undefined && entry?.token !== undefined
+      ? {
+          sent: `${historyAmount} ${midenTokenLabel(bridgeConfig, entry.faucetId, entry.token)}`,
+          received: nearIntentsOutputText(nearIntentsSend),
+          network: oneClickNetworkLabel(t, nearIntentsSend.destinationAsset.blockchain, nearIntentsSend)
+        }
+      : undefined;
+  // Once it left Miden, and unless it came back, its hero is its success receipt's: "You bridged" and both sides.
+  // A queued, running, failed, refunded, expired or unconfirmed one keeps its state's icon and status pill.
+  const bridgedHero =
+    nearIntentsSend !== undefined &&
+    entry?.status === ITransactionStatus.Completed &&
+    !entry.isUnconfirmed &&
+    !entry.isCancelled &&
+    nearIntentsDeliveryOutcome(nearIntentsSend.phase) !== 'failed'
+      ? nearIntentsPair
+      : undefined;
+  // These heroes leave the status to the first row under them.
+  const statusInRows = tokenHero || isGuardianSwitch || bridgedHero !== undefined;
   // The estimate prices a bridge-in's out side, the row's exact stored amount where SwapDetail or a claim's badge
   // shows it (both round it for display), and historyAmount otherwise. An expired NEAR Intents deposit has no out
   // side, so it gets no estimate.
@@ -1251,6 +1198,25 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
     )
   ) : null;
 
+  const noteRows = (
+    <>
+      {noteTypeLabel && (
+        <DetailRow label={t('noteTypeLabel')} data-testid="history-note-type">
+          {noteTypeLabel}
+        </DetailRow>
+      )}
+
+      {/* Claims list the input notes they consumed; every other type counts its outputs. */}
+      {consumedNoteIds.length > 0 ? (
+        <DetailRow label={t('consumed')}>
+          <NoteIdList noteIds={consumedNoteIds} testId="history-consumed-notes" />
+        </DetailRow>
+      ) : (
+        <DetailRow label={t('created')}>{createdCount}</DetailRow>
+      )}
+    </>
+  );
+
   return (
     <PageLayout embedded={command} hideToolbar>
       {!command && <PageHeader className="px-4" title={t('transaction')} onBack={() => handleBack()} />}
@@ -1307,6 +1273,7 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
             settledTransactions={settledTransactions}
             reclaimedTransactions={reclaimedTransactions}
             approximateUsdAmount={approximateUsdAmount}
+            feeFaucetId={transaction?.feeFaucetId}
             fromAccount={<AccountDisplay address={entry.address} account={account} allAccounts={allAccounts} />}
             showActions={!isPending && !canRetry}
             onOpenPendingNotes={
@@ -1336,7 +1303,7 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
             <div
               className={cn(
                 'flex flex-col items-center justify-center pb-5',
-                tokenHero || isGuardianSwitch ? 'pt-2' : 'pt-6'
+                statusInRows && !earnHero && !bridgedHero ? 'pt-2' : 'pt-6'
               )}
             >
               {isGuardianSwitch ? (
@@ -1360,18 +1327,38 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
                     className="flex max-w-full flex-col items-center"
                     data-testid="guardian-switch-hero"
                   >
-                    <span className={HERO_EYEBROW_CLASS}>{guardianSwitchEyebrow}</span>
-                    <span className={HERO_HEADLINE_CLASS}>
+                    <span className={RECEIPT_EYEBROW_CLASS}>{guardianSwitchEyebrow}</span>
+                    <span className={RECEIPT_HEADLINE_CLASS}>
                       {guardianEndpointDisplayName(entry.newGuardianEndpoint, t('unknown'))}
                     </span>
                   </h2>
                   {entry.previousGuardianEndpoint && (
-                    <p data-carry-late="" className={HERO_CAPTION_CLASS} data-testid="guardian-switch-from">
+                    <p data-carry-late="" className={RECEIPT_CAPTION_CLASS} data-testid="guardian-switch-from">
                       {t('guardianSwitchFrom', {
                         from: guardianEndpointDisplayName(entry.previousGuardianEndpoint, t('unknown'))
                       })}
                     </p>
                   )}
+                </>
+              ) : bridgedHero ? (
+                <>
+                  <span className="flex" data-carry-grow="">
+                    <BridgeTokenLogo faucetId={entry.faucetId} />
+                  </span>
+                  {/* One heading for both lines, so it reads "You bridged 10 USDCX". */}
+                  <h2 className="flex w-full flex-col items-center" data-testid="bridged-hero">
+                    <span data-carry-late="" className={RECEIPT_EYEBROW_CLASS}>
+                      {t('youBridged')}
+                    </span>
+                    <span className={RECEIPT_HEADLINE_CLASS}>
+                      <PairAmounts from={bridgedHero.sent} to={bridgedHero.received} carryValue={transactionId} />
+                    </span>
+                  </h2>
+                  <p data-carry-late="" className={cn(RECEIPT_CAPTION_CLASS, 'text-center')}>
+                    {[t('bridgedToNetwork', { network: bridgedHero.network }), approximateUsdAmount]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </p>
                 </>
               ) : rotationGuardianEndpoint ? (
                 <GuardianChangeSummary kind="single" endpoint={rotationGuardianEndpoint} />
@@ -1396,16 +1383,23 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
                           }
                         />
                       </span>
-                      <p data-carry-late="" className={HERO_EYEBROW_CLASS}>
-                        {t(sendHero ? 'youSent' : 'youReceived')}
+                      <p data-carry-late="" className={RECEIPT_EYEBROW_CLASS}>
+                        {t(
+                          earnHero
+                            ? earnDepositEyebrowKey(entry.status, earnDeposit?.epochStatus)
+                            : sendHero
+                              ? 'youSent'
+                              : 'youReceived'
+                        )}
                       </p>
                       <p
-                        className={HERO_HEADLINE_CLASS}
+                        className={RECEIPT_HEADLINE_CLASS}
                         data-carry="transaction-amount"
                         data-carry-value={transactionId}
                       >
-                        {(sendHero ? historySummaryBadgeContent?.lhs : transactionSummaryBadgeContent?.lhs) ??
-                          `${historyAmount} ${entry.token}`}
+                        {(sendHero || earnHero
+                          ? historySummaryBadgeContent?.lhs
+                          : transactionSummaryBadgeContent?.lhs) ?? `${historyAmount} ${entry.token}`}
                       </p>
                     </>
                   ) : (
@@ -1413,7 +1407,11 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
                       <TransactionIcon entry={entry} size="lg" />
                     </span>
                   )}
-                  {tokenHero ? null : isBridge ? (
+                  {tokenHero ? null : nearIntentsPair ? (
+                    <p className={cn(RECEIPT_HEADLINE_CLASS, 'mt-2')}>
+                      <PairAmounts from={nearIntentsPair.sent} to={nearIntentsPair.received} />
+                    </p>
+                  ) : isBridge ? (
                     <BridgeHeroAmounts entry={entry} now={now} />
                   ) : historySummaryBadgeContent ? (
                     <TransactionSummaryBadge {...historySummaryBadgeContent} className="mt-2" />
@@ -1427,22 +1425,25 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
                       )}
                     </div>
                   )}
-                  {approximateUsdAmount && (
+                  {(approximateUsdAmount || (earnHero && earnMarket)) && (
                     // Under the summary badge it sits the same 8px from the badge as the status pill sits from it.
                     <p
                       data-carry-late=""
                       className={cn(
                         // Under the receive amount it reads as that amount's own caption, tucked up to it.
-                        tokenHero ? HERO_CAPTION_CLASS : 'text-sm font-medium text-muted',
-                        !tokenHero && historySummaryBadgeContent && !isBridge && 'mt-2'
+                        tokenHero ? RECEIPT_CAPTION_CLASS : 'text-sm font-medium text-muted',
+                        !tokenHero && historySummaryBadgeContent && !isBridge && 'mt-2',
+                        earnHero && 'max-w-full truncate text-center'
                       )}
                     >
-                      {approximateUsdAmount}
+                      {earnHero && earnMarket
+                        ? [t('earnInMarket', { market: earnMarket }), approximateUsdAmount].filter(Boolean).join(' · ')
+                        : approximateUsdAmount}
                     </p>
                   )}
                 </>
               )}
-              {!tokenHero && !isGuardianSwitch && <div className="mt-2">{statusPill}</div>}
+              {!statusInRows && <div className="mt-2">{statusPill}</div>}
             </div>
 
             {/* The deposited part of an incomplete NEAR Intents deposit, the bar of the swap receipt. The hero's own
@@ -1467,110 +1468,202 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
               {/* A Guardian switch's change card already closes the hero, so it takes no colored rule. */}
               <SectionDivider color={sectionDividerColor} />
               <div>
-                <DetailSection title={t(guardianOp ? 'details' : 'transferDetails')}>
-                  {(tokenHero || isGuardianSwitch) && <DetailRow label={t('status')}>{statusPill}</DetailRow>}
-                  <DetailRow label={t('date')}>{formatDate(entry.timestamp)}</DetailRow>
-
-                  {/* A NEAR Intents row stores the refund address in this field, not the sender: the wallet does
-                    not know which address paid the deposit. Its section below shows it as the refund address. */}
-                  {sectionPolicy?.inboundBridge && entry.bridgeInSourceAddress && (
-                    <DetailRow label={t('from')}>
+                {nearIntentsSend ? (
+                  <NearIntentsSendDetails
+                    entry={entry}
+                    tracking={nearIntentsSend}
+                    status={statusInRows ? statusPill : undefined}
+                    feeFaucetId={transaction?.feeFaucetId ?? configuredNativeFaucet ?? undefined}
+                    from={
+                      fromAddress && (
+                        <ExternalLinkValue
+                          displayValue={
+                            <AccountDisplay address={fromAddress} account={account} allAccounts={allAccounts} />
+                          }
+                          href={getExplorerAccountUrl(fromAddress)}
+                        />
+                      )
+                    }
+                  >
+                    {hasNoteData && noteRows}
+                  </NearIntentsSendDetails>
+                ) : isEarnDeposit && earnDeposit ? (
+                  <EarnDepositDetails
+                    status={statusInRows ? statusPill : undefined}
+                    timestamp={entry.timestamp}
+                    market={earnMarket}
+                    marketUid={earnMarketUid}
+                    fee={
+                      entry.fee && (
+                        <TokenValue faucetId={transaction?.feeFaucetId ?? configuredNativeFaucet ?? undefined}>
+                          {entry.fee}
+                        </TokenValue>
+                      )
+                    }
+                    transactionId={
+                      entry.externalTxId && (
+                        <ExternalLinkValue
+                          displayValue={<HashChip hash={entry.externalTxId} trimHash className="ml-2" />}
+                          href={getExplorerTxUrl(entry.externalTxId)}
+                        />
+                      )
+                    }
+                  >
+                    {fromAddress && (
+                      <DetailRow label={t('from')}>
+                        <ExternalLinkValue
+                          displayValue={
+                            <AccountDisplay address={fromAddress} account={account} allAccounts={allAccounts} />
+                          }
+                          href={getExplorerAccountUrl(fromAddress)}
+                        />
+                      </DetailRow>
+                    )}
+                    {toAddress && (
+                      <DetailRow label={t('to')} data-testid="history-detail-to">
+                        <ToDetailValue
+                          isExternalDestination={false}
+                          address={toAddress}
+                          account={account}
+                          allAccounts={allAccounts}
+                        />
+                      </DetailRow>
+                    )}
+                    {entry.faucetId && (
+                      <DetailRow label={t('faucetId')} data-testid="history-detail-faucet-id">
+                        <ExternalLinkValue
+                          displayValue={<HashChip hash={entry.faucetId} trimHash className="ml-2" />}
+                          href={getExplorerAccountUrl(entry.faucetId)}
+                        />
+                      </DetailRow>
+                    )}
+                    <DetailRow label={t('positionOwnerLabel')}>
                       <ExternalLinkValue
-                        displayValue={<HashChip hash={entry.bridgeInSourceAddress} trimHash className="ml-2" />}
-                        href={evmExplorerUrl(
-                          getChain(entry.bridgeInSourceChainId ?? DEFAULT_CHAIN_ID),
-                          'address',
-                          entry.bridgeInSourceAddress
-                        )}
+                        displayValue={<HashChip hash={earnDeposit.evmRecipient} trimHash className="ml-2" />}
+                        href={evmExplorerUrl(earnDepositChain, 'address', earnDeposit.evmRecipient)}
                       />
                     </DetailRow>
-                  )}
+                    {earnDeposit.intentNonce && (
+                      <DetailRow label={t('depositIntentLabel')}>
+                        <HashChip hash={earnDeposit.intentNonce} trimHash className="ml-2" />
+                      </DetailRow>
+                    )}
+                    {earnDeposit.evmTxHash && (
+                      <DetailRow label={t('earnDepositTransaction')}>
+                        <ExternalLinkValue
+                          displayValue={<HashChip hash={earnDeposit.evmTxHash} trimHash className="ml-2" />}
+                          href={evmExplorerUrl(earnDepositChain, 'tx', earnDeposit.evmTxHash)}
+                        />
+                      </DetailRow>
+                    )}
+                    {hasNoteData && noteRows}
+                  </EarnDepositDetails>
+                ) : (
+                  <DetailSection title={t(guardianOp ? 'details' : 'transferDetails')}>
+                    {statusInRows && <DetailRow label={t('status')}>{statusPill}</DetailRow>}
+                    <DetailRow label={t('date')}>{formatDate(entry.timestamp)}</DetailRow>
 
-                  {entry.fee && (
-                    <DetailRow label={t('networkFee')}>
-                      <TokenValue faucetId={transaction?.feeFaucetId ?? configuredNativeFaucet ?? undefined}>
-                        {entry.fee}
-                      </TokenValue>
-                    </DetailRow>
-                  )}
+                    {/* A NEAR Intents row stores the refund address in this field, not the sender: the wallet does
+                      not know which address paid the deposit. Its section below shows it as the refund address. */}
+                    {sectionPolicy?.inboundBridge && entry.bridgeInSourceAddress && (
+                      <DetailRow label={t('from')}>
+                        <ExternalLinkValue
+                          displayValue={<HashChip hash={entry.bridgeInSourceAddress} trimHash className="ml-2" />}
+                          href={evmExplorerUrl(
+                            getChain(entry.bridgeInSourceChainId ?? DEFAULT_CHAIN_ID),
+                            'address',
+                            entry.bridgeInSourceAddress
+                          )}
+                        />
+                      </DetailRow>
+                    )}
 
-                  {entry.externalTxId && (
-                    <DetailRow label={t('txIdLabel')} data-testid="history-detail-tx-id">
-                      <ExternalLinkValue
-                        displayValue={<HashChip hash={entry.externalTxId} trimHash className="ml-2" />}
-                        href={getExplorerTxUrl(entry.externalTxId)}
-                      />
-                    </DetailRow>
-                  )}
+                    {entry.fee && (
+                      <DetailRow label={t('networkFee')}>
+                        <TokenValue faucetId={transaction?.feeFaucetId ?? configuredNativeFaucet ?? undefined}>
+                          {entry.fee}
+                        </TokenValue>
+                      </DetailRow>
+                    )}
 
-                  {guardianOp && !entry.externalTxId && entry.txId && (
-                    <DetailRow label={t('txIdLabel')}>
-                      <HashChip hash={entry.txId} trimHash className="ml-2" />
-                    </DetailRow>
-                  )}
+                    {entry.externalTxId && (
+                      <DetailRow label={t('txIdLabel')} data-testid="history-detail-tx-id">
+                        <ExternalLinkValue
+                          displayValue={<HashChip hash={entry.externalTxId} trimHash className="ml-2" />}
+                          href={getExplorerTxUrl(entry.externalTxId)}
+                        />
+                      </DetailRow>
+                    )}
 
-                  {/* A rotation's whole subject: the guardian above is unchanged, the key is what moved. */}
-                  {entry.revokedSignerCommitment && (
-                    <DetailRow label={t('deviceSignerCommitment')}>
-                      <HashChip hash={entry.revokedSignerCommitment} trimHash className="ml-2" />
-                    </DetailRow>
-                  )}
-                  {isHotKeyRotation && entry.newHotPublicKey && (
-                    <DetailRow label={t('newDeviceKey')} data-testid="history-detail-new-device-key">
-                      <HashChip hash={entry.newHotPublicKey} trimHash className="ml-2" />
-                    </DetailRow>
-                  )}
+                    {guardianOp && !entry.externalTxId && entry.txId && (
+                      <DetailRow label={t('txIdLabel')}>
+                        <HashChip hash={entry.txId} trimHash className="ml-2" />
+                      </DetailRow>
+                    )}
 
-                  {fromAddress && (
-                    <DetailRow label={t('from')}>
-                      <ExternalLinkValue
-                        displayValue={
-                          <AccountDisplay address={fromAddress} account={account} allAccounts={allAccounts} />
-                        }
-                        href={getExplorerAccountUrl(fromAddress)}
-                      />
-                    </DetailRow>
-                  )}
+                    {/* A rotation's whole subject: the guardian above is unchanged, the key is what moved. */}
+                    {entry.revokedSignerCommitment && (
+                      <DetailRow label={t('deviceSignerCommitment')}>
+                        <HashChip hash={entry.revokedSignerCommitment} trimHash className="ml-2" />
+                      </DetailRow>
+                    )}
+                    {isHotKeyRotation && entry.newHotPublicKey && (
+                      <DetailRow label={t('newDeviceKey')} data-testid="history-detail-new-device-key">
+                        <HashChip hash={entry.newHotPublicKey} trimHash className="ml-2" />
+                      </DetailRow>
+                    )}
 
-                  {toAddress && (
-                    <DetailRow label={t('to')} data-testid="history-detail-to">
-                      <ToDetailValue
-                        isExternalDestination={
-                          entry?.bridgeProvider === 'near-intents' ||
-                          entry?.oneClickTracking?.direction === 'miden-to-evm'
-                        }
-                        address={toAddress}
-                        account={account}
-                        allAccounts={allAccounts}
-                      />
-                    </DetailRow>
-                  )}
+                    {fromAddress && (
+                      <DetailRow label={t('from')}>
+                        <ExternalLinkValue
+                          displayValue={
+                            <AccountDisplay address={fromAddress} account={account} allAccounts={allAccounts} />
+                          }
+                          href={getExplorerAccountUrl(fromAddress)}
+                        />
+                      </DetailRow>
+                    )}
 
-                  {/*
-                  The faucet that minted the asset this row moved - the token's
-                  on-chain identity, which the FAQ documents and nothing in the app
-                  showed. A faucet IS an account, so it gets the same treatment as
-                  From/To: a trimmed, copyable chip over the account explorer.
+                    {toAddress && (
+                      <DetailRow label={t('to')} data-testid="history-detail-to">
+                        <ToDetailValue
+                          isExternalDestination={
+                            entry?.bridgeProvider === 'near-intents' ||
+                            entry?.oneClickTracking?.direction === 'miden-to-evm'
+                          }
+                          address={toAddress}
+                          account={account}
+                          allAccounts={allAccounts}
+                        />
+                      </DetailRow>
+                    )}
 
-                  Rows with no asset (a guardian switch, a key rotation, a dApp
-                  `execute`) carry no `faucetId` and render no row rather than an
-                  empty one. Swaps never reach here: they take the `SwapDetail`
-                  branch, which labels both of their faucets.
+                    {/*
+                    The faucet that minted the asset this row moved - the token's
+                    on-chain identity, which the FAQ documents and nothing in the app
+                    showed. A faucet IS an account, so it gets the same treatment as
+                    From/To: a trimmed, copyable chip over the account explorer.
 
-                  `tx.faucetId` is only the FIRST faucet of the row, so a claim
-                  spanning several hands off to the per-asset card below rather
-                  than naming one of them here as though it were the whole
-                  transaction.
-                */}
-                  {!spansMultipleAssets && entry.faucetId && (
-                    <DetailRow label={t('faucetId')} data-testid="history-detail-faucet-id">
-                      <ExternalLinkValue
-                        displayValue={<HashChip hash={entry.faucetId} trimHash className="ml-2" />}
-                        href={getExplorerAccountUrl(entry.faucetId)}
-                      />
-                    </DetailRow>
-                  )}
-                </DetailSection>
+                    Rows with no asset (a guardian switch, a key rotation, a dApp
+                    `execute`) carry no `faucetId` and render no row rather than an
+                    empty one. Swaps never reach here: they take the `SwapDetail`
+                    branch, which labels both of their faucets.
+
+                    `tx.faucetId` is only the FIRST faucet of the row, so a claim
+                    spanning several hands off to the per-asset card below rather
+                    than naming one of them here as though it were the whole
+                    transaction.
+                  */}
+                    {!spansMultipleAssets && entry.faucetId && (
+                      <DetailRow label={t('faucetId')} data-testid="history-detail-faucet-id">
+                        <ExternalLinkValue
+                          displayValue={<HashChip hash={entry.faucetId} trimHash className="ml-2" />}
+                          href={getExplorerAccountUrl(entry.faucetId)}
+                        />
+                      </DetailRow>
+                    )}
+                  </DetailSection>
+                )}
               </div>
             </div>
 
@@ -1648,43 +1741,6 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
                     {earnWithdraw.phase === 'failed' && earnWithdraw.error && (
                       <DetailRow label={t('error')}>
                         <span className="text-negative-ink wrap-break-word select-text">{earnWithdraw.error}</span>
-                      </DetailRow>
-                    )}
-                  </DetailSection>
-                </div>
-              </div>
-            )}
-
-            {/* Smart Deposit details (market, position owner, intent, EVM tx on the market's chain) */}
-            {isEarnDeposit && earnDeposit && (
-              <div>
-                <SectionDivider color={sectionDividerColor} />
-                <div>
-                  <DetailSection title={t('earnDepositDetailsTitle')}>
-                    {typeof earnDeposit.marketUid === 'string' && earnDeposit.marketUid !== '' && (
-                      <DetailRow label={t('earnMarketLabel')}>
-                        <span className="min-w-0 select-text truncate" title={earnDeposit.marketUid}>
-                          {earnMarketLabel(bridgeConfig, earnDeposit.marketUid) ?? earnDeposit.marketUid}
-                        </span>
-                      </DetailRow>
-                    )}
-                    <DetailRow label={t('positionOwnerLabel')}>
-                      <ExternalLinkValue
-                        displayValue={<HashChip hash={earnDeposit.evmRecipient} trimHash className="ml-2" />}
-                        href={evmExplorerUrl(earnDepositChain, 'address', earnDeposit.evmRecipient)}
-                      />
-                    </DetailRow>
-                    {earnDeposit.intentNonce && (
-                      <DetailRow label={t('depositIntentLabel')}>
-                        <HashChip hash={earnDeposit.intentNonce} trimHash className="ml-2" />
-                      </DetailRow>
-                    )}
-                    {earnDeposit.evmTxHash && (
-                      <DetailRow label={t('txIdLabel')}>
-                        <ExternalLinkValue
-                          displayValue={<HashChip hash={earnDeposit.evmTxHash} trimHash className="ml-2" />}
-                          href={evmExplorerUrl(earnDepositChain, 'tx', earnDeposit.evmTxHash)}
-                        />
                       </DetailRow>
                     )}
                   </DetailSection>
@@ -1853,7 +1909,7 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
               )}
 
             {/* NEAR Intents (1Click) details and open-deposit action */}
-            {sectionPolicy?.oneClick && entry.oneClickTracking && (
+            {sectionPolicy?.oneClick && entry.oneClickTracking && !nearIntentsSend && (
               <div className="mb-4" data-testid="one-click-history-details">
                 <SectionDivider color={sectionDividerColor} />
                 <div>
@@ -1864,21 +1920,6 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
                         ? t('statusExpired')
                         : oneClickProviderStatus(t, entry.oneClickTracking.providerStatus)}
                     </DetailRow>
-                    {/* A NEAR Intents send: what 1Click reports now, kept current by the app-root watcher. */}
-                    {entry.oneClickTracking.direction === 'miden-to-evm' && (
-                      <>
-                        <DetailRow label={t('nearIntentsSendDeliveryStatus')}>
-                          <span data-testid="near-intents-send-status">
-                            {nearIntentsSendStatus(t, entry.oneClickTracking.phase)}
-                          </span>
-                        </DetailRow>
-                        <DetailRow label={t('to')}>
-                          <span className="select-text break-all" data-testid="near-intents-send-recipient">
-                            {entry.oneClickTracking.request.recipient}
-                          </span>
-                        </DetailRow>
-                      </>
-                    )}
                     {entry.oneClickTracking.direction === 'evm-to-miden' &&
                       (entry.oneClickTracking.phase === 'arriving' || entry.oneClickTracking.phase === 'delivered') && (
                         <DetailRow label={t('oneClickDeliveryStatus')}>
@@ -2143,26 +2184,11 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
             )}
 
             {/* Notes */}
-            {hasNoteData && (
+            {hasNoteData && !nearIntentsSend && !isEarnDeposit && (
               <div className="mb-4">
                 <SectionDivider color={sectionDividerColor} />
                 <div>
-                  <DetailSection title={t('notesSection')}>
-                    {noteTypeLabel && (
-                      <DetailRow label={t('noteTypeLabel')} data-testid="history-note-type">
-                        {noteTypeLabel}
-                      </DetailRow>
-                    )}
-
-                    {/* Claims list the input notes they consumed; every other type counts its outputs. */}
-                    {consumedNoteIds.length > 0 ? (
-                      <DetailRow label={t('consumed')}>
-                        <NoteIdList noteIds={consumedNoteIds} testId="history-consumed-notes" />
-                      </DetailRow>
-                    ) : (
-                      <DetailRow label={t('created')}>{createdCount}</DetailRow>
-                    )}
-                  </DetailSection>
+                  <DetailSection title={t('notesSection')}>{noteRows}</DetailSection>
                 </div>
               </div>
             )}

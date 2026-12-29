@@ -734,29 +734,30 @@ describe('TransactionSuccess', () => {
       );
 
     it.each(['bridged-send', 'send'])(
-      'says the funds are sent and Activity follows the delivery, with the estimate and minimum, for a %s row',
+      'says the funds are sent and Activity follows the delivery, with both sides and the minimum, for a %s row',
       async shape => {
         const { container, root } = await renderInto(
           <TransactionSuccess transaction={rowOf(shape, oneClick('processing'))} onDoneClick={() => {}} />
         );
 
-        expect(container.textContent).toContain('Payment Sent!');
-        expect(container.textContent).toContain('nearIntentsSendSentDescription');
+        expect(container.textContent).toContain('youBridged');
+        expect(container.textContent).toContain('bridgeTrackedInActivity');
         // The sent side comes from the row quote: the wallet has no metadata for the faucet here.
         expect(container.textContent).toContain('0.000962 ETH');
         expect(container.textContent).not.toContain('Unknown');
         expect(container.textContent).toContain('SoLaNaRecipient');
         expect(container.textContent).not.toContain('mm1depositaddress');
         expect(container.textContent).toContain('Solana');
-        expect(container.textContent).toContain('nearIntentsSendExpectedAmount');
-        expect(container.textContent).toContain('≈ 19.65 USDC');
+        expect(container.textContent).toContain('19.65 USDC');
+        expect(container.textContent).toContain('inProgress');
+        // ETH left and USDC arrives: the sent token's logo never stands for the other coin.
+        expect(container.querySelectorAll('[data-testid="receipt-token-logo"]')).toHaveLength(1);
         expect(container.textContent).toContain('oneClickMinimumReceived');
         expect(container.textContent).toContain('19.4 USDC');
         expect(container.textContent).not.toContain('nearIntentsYouReceived');
         expect(container.textContent).not.toContain('nearIntentsDestinationTransaction');
         expect(container.textContent).not.toContain('Fast');
-        expect(ctaTitles(container)).toEqual(['viewInActivities', 'done']);
-        expect(container.querySelector('rect')?.style.fill).toBe('var(--tx-bridge)');
+        expect(ctaTitles(container)).toEqual(['done', 'viewInActivities']);
         act(() => root.unmount());
       }
     );
@@ -778,7 +779,8 @@ describe('TransactionSuccess', () => {
       expect(container.textContent).toContain('nearIntentsSendDeliveredDescription');
       expect(container.textContent).toContain('nearIntentsYouReceived');
       expect(container.textContent).toContain('19.7 USDC');
-      expect(container.textContent).not.toContain('nearIntentsSendExpectedAmount');
+      expect(container.textContent).toContain('confirmed');
+      expect(container.textContent).not.toContain('oneClickMinimumReceived');
       const link = container.querySelector('button[aria-label="nearIntentsViewOnExplorer"]');
       expect(link).not.toBeNull();
       act(() => {
@@ -802,7 +804,22 @@ describe('TransactionSuccess', () => {
 
       expect(container.textContent).toContain(title);
       expect(container.textContent).toContain(text);
-      expect(container.textContent).not.toContain('Payment Sent!');
+      expect(container.textContent).not.toContain('youBridged');
+      expect(container.textContent).not.toContain('oneClickMinimumReceived');
+      expect(container.textContent).toContain(phase === 'expired' ? 'statusExpired' : 'failed');
+      act(() => root.unmount());
+    });
+
+    it('draws the USDCX logo beside the USDC that arrives', async () => {
+      const tracking = oneClick('processing', {
+        faucetId: '0xusdcx',
+        originAsset: { assetId: 'miden-usdcx', blockchain: 'miden', symbol: 'USDCX', decimals: 6 }
+      });
+      const { container, root } = await renderInto(
+        <TransactionSuccess transaction={rowOf('bridged-send', tracking)} onDoneClick={() => {}} />
+      );
+
+      expect(container.querySelector('[data-faucet-id="0xusdcx"]')).not.toBeNull();
       act(() => root.unmount());
     });
   });

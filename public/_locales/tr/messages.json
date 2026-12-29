@@ -283,15 +283,6 @@
     "message": "Para yatırma adresi oluşturma",
     "englishSource": "Generating deposit address"
   },
-  "nearIntentsSendSentDescription": {
-    "message": "Fonlar NEAR Intents'e gönderilir. $network$'ye teslimat devam eder. Durumunu Activity'den takip edin.",
-    "englishSource": "The funds are sent to NEAR Intents. The delivery to $network$ continues. Follow its status in Activity.",
-    "placeholders": {
-      "network": {
-        "content": "$1"
-      }
-    }
-  },
   "nearIntentsSendDeliveredDescription": {
     "message": "NEAR Intents, ödemeyi $network$ üzerinden gerçekleştirdi.",
     "englishSource": "NEAR Intents delivered the payment on $network$.",
@@ -300,10 +291,6 @@
         "content": "$1"
       }
     }
-  },
-  "nearIntentsSendExpectedAmount": {
-    "message": "Alıcı (tahmini) alır",
-    "englishSource": "Recipient gets (estimate)"
   },
   "nearIntentsSendDeliveryStatus": {
     "message": "Teslimat durumu",
@@ -2330,6 +2317,27 @@
   "youBridged": {
     "message": "Köprüyle aktardınız",
     "englishSource": "You bridged"
+  },
+  "youreEarningOn": {
+    "message": "Kazanç sağlayan tutar",
+    "englishSource": "You're earning on"
+  },
+  "youDeposited": {
+    "message": "Yatırdınız",
+    "englishSource": "You deposited"
+  },
+  "earnInMarket": {
+    "message": "$market$ içinde",
+    "englishSource": "in $market$",
+    "placeholders": {
+      "market": {
+        "content": "$1"
+      }
+    }
+  },
+  "earnDepositTransaction": {
+    "message": "Yatırma işlemi",
+    "englishSource": "Deposit transaction"
   },
   "bridgedToNetwork": {
     "message": "$network$ ağına",
@@ -5591,14 +5599,29 @@
     "message": "Takas emri oluşturuldu",
     "englishSource": "Swap order created"
   },
-  "swapForAbout": {
-    "message": "yaklaşık $amount$ karşılığında",
-    "englishSource": "for about $amount$",
-    "placeholders": {
-      "amount": {
-        "content": "$1"
-      }
-    }
+  "youSwapped": {
+    "message": "Takas ettiniz",
+    "englishSource": "You swapped"
+  },
+  "swapOrder": {
+    "message": "Takas emri",
+    "englishSource": "Swap order"
+  },
+  "swapPaid": {
+    "message": "Ödendi",
+    "englishSource": "Paid"
+  },
+  "swapOffered": {
+    "message": "Teklif edilen",
+    "englishSource": "Offered"
+  },
+  "swapRequested": {
+    "message": "İstenen",
+    "englishSource": "Requested"
+  },
+  "swapEstimatedUntilFilled": {
+    "message": "Gerçekleşene kadar tahminidir",
+    "englishSource": "Estimated until it fills"
   },
   "swapStatusFilling": {
     "message": "Gerçekleşiyor",
@@ -5615,10 +5638,6 @@
   "swapFillsInAbout": {
     "message": "Genellikle yaklaşık 30 saniyede gerçekleşir.",
     "englishSource": "It usually fills in about 30 seconds."
-  },
-  "youreEarning": {
-    "message": "Para kazanıyorsunuz!",
-    "englishSource": "You're earning!"
   },
   "viewInActivities": {
     "message": "Etkinlikler'de görüntüle",
@@ -7895,10 +7914,6 @@
     "message": "Pozisyon sahibi",
     "englishSource": "Position owner"
   },
-  "earnDepositDetailsTitle": {
-    "message": "Para yatırma bilgileri",
-    "englishSource": "Deposit details"
-  },
   "earnWithdrawDetailsTitle": {
     "message": "Para çekme ayrıntıları",
     "englishSource": "Withdrawal details"
@@ -9189,6 +9204,10 @@
   "bridgeDepositAwaitingNextConfirmationDescription": {
     "message": "İlk onay tamamlandı. Cüzdanınız sizden tekrar onay vermenizi isteyecektir – bu ekranı açık tutun.",
     "englishSource": "The first confirmation is done. Your wallet will ask you to confirm again - keep this screen open."
+  },
+  "moreDetails": {
+    "message": "Daha fazla ayrıntı",
+    "englishSource": "More details"
   },
   "advancedOptions": {
     "message": "Gelişmiş seçenekler",

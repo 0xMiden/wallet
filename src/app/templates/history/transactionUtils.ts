@@ -490,6 +490,11 @@ export function bridgeBadgeStatusOf(entry: IHistoryEntry, now = Date.now()): Sta
     const received = entry.txType === 'consume' || entry.bridgeInPhase === 'received';
     return received ? 'completed' : bridgeStatusOf(entry, now);
   }
+  // A NEAR Intents send whose Miden side completed is on its way, as its success receipt says.
+  if (entry.bridgeProvider === 'near-intents' && entry.txType === 'bridged-send') {
+    const status = bridgeStatusOf(entry, now);
+    return status === 'pending' && entry.status === ITransactionStatus.Completed ? 'inProgress' : status;
+  }
   if (entry.bridgeProvider !== 'usdcx' || entry.txType !== 'bridged-send') return bridgeStatusOf(entry, now);
   switch (entry.usdcxBurn?.phase) {
     case 'confirmed':

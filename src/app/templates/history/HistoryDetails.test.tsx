@@ -358,8 +358,15 @@ jest.mock('../HashChip', () => ({
 }));
 
 jest.mock('components/ui/DetailCard', () => ({
-  DetailRow: ({ label, children }: { label: string; children: React.ReactNode }) => (
+  DetailRow: ({ label, sub, children }: { label: string; sub?: React.ReactNode; children: React.ReactNode }) => (
     <div data-testid="detail-row" data-label={label}>
+      {children}
+      {sub && <span>{sub}</span>}
+    </div>
+  ),
+  // Always shows its rows, so a test reads which of them are folded by where they sit.
+  DetailDisclosure: ({ title, open, children }: { title: string; open: boolean; children: React.ReactNode }) => (
+    <div data-testid="detail-disclosure" data-title={title} data-open={open}>
       {children}
     </div>
   )
@@ -374,6 +381,7 @@ jest.mock('./DetailSection', () => ({
 }));
 
 jest.mock('./TransactionStatus', () => ({
+  ...jest.requireActual('./TransactionStatus'),
   ExternalLinkValue: ({ displayValue, href }: { displayValue: React.ReactNode; href: string }) => (
     <a data-testid="external-link" href={href}>
       {displayValue}
@@ -1505,6 +1513,49 @@ describe('HistoryDetails', () => {
     );
   });
 
+  const detailRow = (label: string): HTMLElement | null =>
+    screen.getAllByTestId('detail-row').find(row => row.getAttribute('data-label') === label) ?? null;
+
+  it('opens a NEAR Intents send as its receipt: both sides, the main rows, and the rest folded', async () => {
+    setOneClickHistoryRow('miden', 'eth', 'miden-to-evm', 'processing', undefined, true);
+    await renderAndLoad({ transactionId: 'one-click-history' });
+
+    const hero = screen.getByTestId('bridged-hero');
+    expect(hero).toHaveTextContent('youBridged');
+    expect(hero).toHaveTextContent('USDC');
+    const fold = screen.getByTestId('detail-disclosure');
+    expect(fold).toHaveAttribute('data-title', 'moreDetails');
+    expect(fold).toHaveAttribute('data-open', 'false');
+    // The status is the first row, once, and not also a pill in the hero.
+    expect(screen.getAllByTestId('history-status-pill')).toHaveLength(1);
+    expect(screen.getAllByTestId('detail-row')[0]).toHaveAttribute('data-label', 'status');
+    for (const label of ['date', 'oneClickDestinationNetwork', 'to', 'oneClickMinimumReceived']) {
+      expect(detailRow(label)).not.toBeNull();
+      expect(fold).not.toContainElement(detailRow(label));
+    }
+    for (const label of [
+      'route',
+      'from',
+      'oneClickProviderStatus',
+      'nearIntentsSendDeliveryStatus',
+      'oneClickAmount'
+    ]) {
+      expect(fold).toContainElement(detailRow(label));
+    }
+  });
+
+  it.each<IOneClickPhase>(['refunded', 'failed', 'expired'])(
+    'never says a %s NEAR Intents send was bridged, and promises no minimum',
+    async phase => {
+      setOneClickHistoryRow('miden', 'eth', 'miden-to-evm', phase, undefined, true);
+      await renderAndLoad({ transactionId: 'one-click-history' });
+
+      expect(screen.queryByTestId('bridged-hero')).not.toBeInTheDocument();
+      expect(screen.getAllByTestId('history-status-pill')).toHaveLength(1);
+      expect(screen.getByTestId('detail-disclosure')).toContainElement(detailRow('oneClickMinimumReceived'));
+    }
+  );
+
   it('keeps the translated label of a known chain before the name in the stored config', async () => {
     setOneClickHistoryRow('miden', 'eth', 'miden-to-evm', 'processing', [
       { id: 'eth', name: 'Ethereum Mainnet', addressKind: 'evm', tokens: [] }
@@ -1607,7 +1658,7 @@ describe('HistoryDetails', () => {
     expect(mockBridgeClaimSection).not.toHaveBeenCalled();
     expect(screen.getByTestId('one-click-history-details')).toBeInTheDocument();
     expect(screen.queryByTestId('history-near-intents-deposit-button')).not.toBeInTheDocument();
-    expect(screen.getByTestId('history-status-pill')).toHaveTextContent('pending');
+    expect(screen.getByTestId('history-status-pill')).toHaveTextContent('inProgress');
     const toRow = rowByLabel('to');
     expect(toRow).toBeDefined();
     expect(toRow).toHaveTextContent('So1ana');
@@ -2131,7 +2182,7 @@ describe('HistoryDetails', () => {
         'requested-faucet': resolved
       });
 
-      expect(screen.getByTestId('swap-order-hero').textContent).toBe('0.5OFFER1RES');
+      expect(screen.getByTestId('swap-order-hero').textContent).toBe('0.5 OFFER1 RES');
       expect(screen.getByTestId('swap-order-amount-filled').textContent).toBe('swapAmountProgress_0.6_1_ RES');
       expect(screen.getByTestId('swap-settled-notes')).toHaveTextContent('swapReceivedAmount_0.6_ RES');
       expect(mockGetTokenMetadata).toHaveBeenCalledTimes(1);
@@ -2173,7 +2224,7 @@ describe('HistoryDetails', () => {
       });
       await renderAndLoad();
 
-      expect(screen.getByTestId('swap-order-hero').textContent).toBe('0.5REG-OFFER1.25REG-WANT');
+      expect(screen.getByTestId('swap-order-hero').textContent).toBe('0.5 REG-OFFER1.25 REG-WANT');
       expect(mockGetTokenMetadata).not.toHaveBeenCalled();
     });
 
@@ -2190,7 +2241,7 @@ describe('HistoryDetails', () => {
       });
       await renderAndLoad();
 
-      expect(screen.getByTestId('swap-order-hero').textContent).toBe('0.5MIDEN1Test iETH');
+      expect(screen.getByTestId('swap-order-hero').textContent).toBe('0.5 MIDEN1 Test iETH');
     });
 
     it('does not reread known in-memory metadata on a later transaction emission', async () => {
@@ -3549,7 +3600,7 @@ describe('HistoryDetails', () => {
       });
       await renderAndLoad();
 
-      expect(within(screen.getByTestId('swap-order-hero')).getByText('1234.57')).toBeInTheDocument();
+      expect(within(screen.getByTestId('swap-order-hero')).getByText(/^1234\.5679 /)).toBeInTheDocument();
       expect(screen.getByText('historyDetailsFiatApprox_$2,469.14')).toBeInTheDocument();
     });
 
@@ -3578,7 +3629,6 @@ describe('HistoryDetails', () => {
 
       await renderAndLoad();
 
-      expect(screen.getByTestId('status-pill')).toHaveAttribute('data-swap-settlement', 'pending');
       expect(screen.getByTestId('swap-order-status').textContent).toBe('orderStatusActive');
     });
 
@@ -4504,7 +4554,7 @@ describe('HistoryDetails', () => {
       );
       // Read as an ordered pair: each side keeps its own scale AND its own
       // symbol, so neither can be reading the other's metadata.
-      expect(screen.getByTestId('swap-order-hero').textContent).toBe('0.0005IETH0.00001ETH');
+      expect(screen.getByTestId('swap-order-hero').textContent).toBe('0.0005 IETH0.00001 ETH');
     });
 
     it('surfaces the failure reason and the raw error for a failed swap', async () => {
@@ -4534,7 +4584,7 @@ describe('HistoryDetails', () => {
       fireEvent.click(screen.getByText('showFullError'));
       expect(screen.getByText('Error: note script failed at cycle 4211')).toBeInTheDocument();
       // No order to track and no notes to scan for.
-      expect(screen.getByTestId('swap-order-status').textContent).toBe('trackingUnavailable');
+      expect(screen.getByTestId('swap-order-status').textContent).toBe('failed');
       // A retry offers the whole swap again, so the receipt must not also be
       // offering its own in-card route out at the same time: the two action
       // groups are rendered by sibling, independently-gated conditionals.
@@ -6440,7 +6490,6 @@ describe('HistoryDetails earn-deposit', () => {
 
   it('renders the deposit detail card with the intent nonce and Sepolia settlement tx', async () => {
     setMockRow(
-      // No Miden tx id, so `txIdLabel` unambiguously belongs to the Sepolia row.
       earnDepositTx(
         { intentNonce: 'DEP-1', evmTxHash: '0xbeef', epochStatus: 'confirmed' },
         { transactionId: undefined }
@@ -6454,7 +6503,7 @@ describe('HistoryDetails earn-deposit', () => {
       'https://sepolia.etherscan.io/address/0x2222222222222222222222222222222222222222'
     );
     expect(rowByLabel('depositIntentLabel')?.textContent).toContain('DEP-1');
-    expect(rowByLabel('txIdLabel')?.querySelector('a')).toHaveAttribute(
+    expect(rowByLabel('earnDepositTransaction')?.querySelector('a')).toHaveAttribute(
       'href',
       'https://sepolia.etherscan.io/tx/0xbeef'
     );
@@ -6500,7 +6549,7 @@ describe('HistoryDetails earn-deposit', () => {
     setMockRow(earnDepositTx({}, { extraInputs }));
     await renderAndLoad();
 
-    expect(screen.getByText('1000')).toBeInTheDocument();
+    expect(screen.getByText(/^1000 \S+$/)).toBeInTheDocument();
     expect(rowByLabel('positionOwnerLabel')).toBeDefined();
     expect(rowByLabel('earnMarketLabel')).toBeUndefined();
   });
@@ -6509,7 +6558,7 @@ describe('HistoryDetails earn-deposit', () => {
     setMockRow(earnDepositTx({ marketUid: '' }));
     await renderAndLoad();
 
-    expect(screen.getByText('1000')).toBeInTheDocument();
+    expect(screen.getByText(/^1000 \S+$/)).toBeInTheDocument();
     expect(rowByLabel('earnMarketLabel')).toBeUndefined();
   });
 
@@ -6537,7 +6586,7 @@ describe('HistoryDetails earn-deposit', () => {
       'href',
       `${explorer}/address/0x9d981c9e8fa515d7fde5a58b9bf4e8c6cacacb16`
     );
-    expect(rowByLabel('txIdLabel')?.querySelector('a')).toHaveAttribute(
+    expect(rowByLabel('earnDepositTransaction')?.querySelector('a')).toHaveAttribute(
       'href',
       `${explorer}/tx/0xe54c3744e9b319b21c9f3db739a29d07a547a76388a0f4fc23ff15dedb8b8428`
     );
@@ -6564,7 +6613,7 @@ describe('HistoryDetails earn-deposit', () => {
       'href',
       'https://sepolia.etherscan.io/address/0x2222222222222222222222222222222222222222'
     );
-    expect(rowByLabel('txIdLabel')?.querySelector('a')).toHaveAttribute(
+    expect(rowByLabel('earnDepositTransaction')?.querySelector('a')).toHaveAttribute(
       'href',
       'https://sepolia.etherscan.io/tx/0xbeef'
     );
@@ -6581,8 +6630,8 @@ describe('HistoryDetails earn-deposit', () => {
 
     expect(rowByLabel('positionOwnerLabel')?.textContent).toContain('0x2222222222222222222222222222222222222222');
     expect(rowByLabel('positionOwnerLabel')?.querySelector('a')).not.toHaveAttribute('href');
-    expect(rowByLabel('txIdLabel')?.textContent).toContain('0xbeef');
-    expect(rowByLabel('txIdLabel')?.querySelector('a')).not.toHaveAttribute('href');
+    expect(rowByLabel('earnDepositTransaction')?.textContent).toContain('0xbeef');
+    expect(rowByLabel('earnDepositTransaction')?.querySelector('a')).not.toHaveAttribute('href');
   });
 
   // The Review shows the amount exactly as typed; the page's 3-decimal pass would cut 10.6555 to 10.655.
@@ -6593,7 +6642,7 @@ describe('HistoryDetails earn-deposit', () => {
       mockGetTokenMetadata.mockResolvedValue({ symbol: 'USDC', decimals: 6 });
     });
 
-    it('reads as typed on the summary badge', async () => {
+    it('reads as typed in the hero', async () => {
       setMockRow(earnDepositTx({}, { amount: 10_655_500n }));
       await renderAndLoad();
 
@@ -6601,13 +6650,12 @@ describe('HistoryDetails earn-deposit', () => {
       expect(screen.queryByText('10.655 USDC')).toBeNull();
     });
 
-    it('reads as typed in the hero when the market has no name for the badge', async () => {
-      // No protocol segment leaves the badge without a right side, so the hero prints the amount.
+    it('reads as typed when the market has no name', async () => {
       setMockRow(earnDepositTx({ marketUid: ':11155111:0xabc' }, { amount: 10_655_500n }));
       await renderAndLoad();
 
-      expect(screen.getByText('10.6555')).toBeInTheDocument();
-      expect(screen.queryByText('10.655')).toBeNull();
+      expect(screen.getByText('10.6555 USDC')).toBeInTheDocument();
+      expect(screen.queryByText('10.655 USDC')).toBeNull();
     });
   });
 
@@ -6616,15 +6664,7 @@ describe('HistoryDetails earn-deposit', () => {
     await renderAndLoad();
 
     expect(rowByLabel('depositIntentLabel')).toBeUndefined();
-    expect(rowByLabel('txIdLabel')).toBeUndefined();
-    // Position owner is then the card's last (and only) row — the card relies on
-    // `divide-y` for its hairlines, so being last in render order is what keeps
-    // it undivided from below, with no `isLast` flag to assert on directly.
-    const earnDepositCard = Array.from(document.querySelectorAll('[data-testid="detail-section"]')).find(
-      el => el.getAttribute('data-title') === 'earnDepositDetailsTitle'
-    )!;
-    const rows = Array.from(earnDepositCard.querySelectorAll('[data-testid="detail-row"]'));
-    expect(rows[rows.length - 1]).toHaveAttribute('data-label', 'positionOwnerLabel');
+    expect(rowByLabel('earnDepositTransaction')).toBeUndefined();
   });
 
   // The generic StatusPill would read "Completed" the moment the Miden note
@@ -6640,6 +6680,50 @@ describe('HistoryDetails earn-deposit', () => {
 
     expect(screen.queryByTestId('status-pill')).toBeNull();
     expect(document.body.textContent).toContain(label);
+  });
+
+  // The Miden transaction completes before the market takes the deposit: only a confirmed leg earns.
+  it.each([
+    ['youreEarningOn', { epochStatus: 'confirmed' }, STATUS_COMPLETED],
+    ['youDeposited', { epochStatus: 'pending' }, STATUS_COMPLETED],
+    ['youDeposited', {}, STATUS_COMPLETED],
+    ['guardianHistoryEarnDeposit', { epochStatus: 'failed' }, STATUS_COMPLETED],
+    ['guardianHistoryEarnDeposit', {}, 1],
+    ['guardianHistoryEarnDeposit', {}, 3]
+  ])('says %s over the amount for %j at status %s', async (eyebrow, extraInputs, status) => {
+    setMockRow(earnDepositTx(extraInputs, { status }));
+    await renderAndLoad();
+
+    expect(screen.getByText(eyebrow)).toBeInTheDocument();
+    expect(screen.getByText(/^1000 \S+$/)).toBeInTheDocument();
+    expect(screen.getByText(/^earnInMarket/)).toBeInTheDocument();
+  });
+
+  it('leads with the receipt rows and folds the technical ones and the notes', async () => {
+    setMockRow(
+      earnDepositTx(
+        { intentNonce: 'DEP-1', evmTxHash: '0xbeef', epochStatus: 'confirmed' },
+        { outputNoteIds: ['note-1'] }
+      )
+    );
+    await renderAndLoad();
+
+    const fold = screen.getByTestId('detail-disclosure');
+    const labels = (rows: Element[]) => rows.map(row => row.getAttribute('data-label'));
+    const rows = Array.from(document.querySelectorAll('[data-testid="detail-row"]'));
+    const shown = labels(rows.filter(row => !fold.contains(row)));
+    expect(shown.slice(0, 3)).toEqual(['status', 'date', 'earnMarketLabel']);
+    expect(shown).toContain('txIdLabel');
+    expect(labels(rows.filter(row => fold.contains(row)))).toEqual([
+      'from',
+      'to',
+      'faucetId',
+      'positionOwnerLabel',
+      'depositIntentLabel',
+      'earnDepositTransaction',
+      'created'
+    ]);
+    expect(rowByLabel('status')?.querySelector('[data-testid="history-status-pill"]')).toHaveTextContent('confirmed');
   });
 
   it('draws the lending leg as the live md StatusBadge in the detail header', async () => {
@@ -6875,7 +6959,6 @@ describe('HistoryDetails swap order actions', () => {
   it('reads a lapsed order the settlement tick has not stamped as pending, with no button and no reclaim notice', async () => {
     await openOrder({ expiresAt: Math.floor(Date.now() / 1000) - 5 });
 
-    expect(screen.getByTestId('status-pill')).toHaveAttribute('data-swap-settlement', 'pending');
     expect(screen.getByTestId('swap-order-status')).toHaveTextContent('orderStatusActive');
     expect(screen.getByText('swapMatchingDex')).toBeInTheDocument();
     expect(screen.queryByTestId('swap-cancel-order-pending')).not.toBeInTheDocument();
@@ -6886,7 +6969,6 @@ describe('HistoryDetails swap order actions', () => {
     const nowSeconds = Math.floor(Date.now() / 1000);
     await openOrder({ expiresAt: nowSeconds - 5, expiryTriggeredAt: nowSeconds - 2 });
 
-    expect(screen.getByTestId('status-pill')).toHaveAttribute('data-swap-settlement', 'reclaiming');
     expect(screen.getByTestId('swap-order-status')).toHaveTextContent('swapReclaiming');
     expect(screen.queryByText('swapMatchingDex')).not.toBeInTheDocument();
     expect(screen.getByTestId('swap-cancel-order-pending')).toBeInTheDocument();
@@ -6902,7 +6984,6 @@ describe('HistoryDetails swap order actions', () => {
     });
     await renderAndLoad();
 
-    expect(screen.getByTestId('status-pill')).toHaveAttribute('data-swap-settlement', 'reclaiming');
     expect(screen.queryByTestId('swap-cancel-order-button')).not.toBeInTheDocument();
   });
 
@@ -7020,7 +7101,6 @@ describe('HistoryDetails Guardian-recovered swap order', () => {
     setMockRow(recoveredOrderTx());
     await renderAndLoad();
 
-    expect(screen.getByTestId('status-pill')).toHaveAttribute('data-swap-settlement', 'pending');
     expect(screen.getByTestId('swap-order-status')).toHaveTextContent('orderStatusActive');
     expect(screen.getByTestId('swap-order-amount-filled')).toHaveTextContent('swapAmountProgress_0_0.00001_ ETH');
     expect(screen.getByTestId('swap-cancel-order-button')).toBeInTheDocument();
@@ -7033,7 +7113,6 @@ describe('HistoryDetails Guardian-recovered swap order', () => {
     setMockRow(recoveredOrderTx({ recoveredTip: { noteId: 'remainder-1', depth: 1, remainingOffered: 28n } }));
     await renderAndLoad();
 
-    expect(screen.getByTestId('status-pill')).toHaveAttribute('data-swap-settlement', 'pending');
     expect(screen.getByTestId('swap-order-status')).toHaveTextContent('orderStatusPartiallyFilled');
     expect(screen.getByTestId('swap-order-amount-filled')).toHaveTextContent(
       'swapAmountProgress_0.000006_0.00001_ ETH'
@@ -7067,7 +7146,6 @@ describe('HistoryDetails Guardian-recovered swap order', () => {
     setMockRow(recoveredOrderTx({ expiresAt: nowSeconds - 2, expiryTriggeredAt: nowSeconds - 2 }));
     await renderAndLoad();
 
-    expect(screen.getByTestId('status-pill')).toHaveAttribute('data-swap-settlement', 'reclaiming');
     expect(screen.getByTestId('swap-cancel-order-pending')).toBeInTheDocument();
     expect(screen.queryByTestId('swap-cancel-order-button')).not.toBeInTheDocument();
   });
@@ -7076,7 +7154,6 @@ describe('HistoryDetails Guardian-recovered swap order', () => {
     setMockRow(recoveredOrderTx({ orderNoteSpentAt: 1_700_000_100 }));
     await renderAndLoad();
 
-    expect(screen.getByTestId('status-pill')).toHaveAttribute('data-swap-settlement', 'undefined');
     expect(screen.getByTestId('swap-order-status')).toHaveTextContent('trackingUnavailable');
     expect(screen.queryByTestId('swap-cancel-order-button')).not.toBeInTheDocument();
   });
@@ -7087,7 +7164,6 @@ describe('HistoryDetails Guardian-recovered swap order', () => {
     setMockRow(recoveredOrderTx({ orderNoteSpentAt: 1_700_000_100, lineageClosedAt: 1_700_000_100 }));
     await renderAndLoad();
 
-    expect(screen.getByTestId('status-pill')).toHaveAttribute('data-swap-settlement', 'undefined');
     expect(screen.getByTestId('swap-order-status')).toHaveTextContent('trackingUnavailable');
     expect(screen.queryByTestId('swap-cancel-order-button')).not.toBeInTheDocument();
   });
@@ -7096,7 +7172,6 @@ describe('HistoryDetails Guardian-recovered swap order', () => {
     setMockRow(recoveredOrderTx({ settledAt: 1_700_000_100, lineageClosedAt: 1_700_000_100 }));
     await renderAndLoad();
 
-    expect(screen.getByTestId('status-pill')).toHaveAttribute('data-swap-settlement', 'undefined');
     expect(screen.getByTestId('swap-order-status')).toHaveTextContent('trackingUnavailable');
     expect(screen.queryByTestId('swap-cancel-order-button')).not.toBeInTheDocument();
   });
@@ -7109,7 +7184,6 @@ describe('HistoryDetails Guardian-recovered swap order', () => {
     setMockRow(recoveredOrderTx(stamp));
     await renderAndLoad();
 
-    expect(screen.getByTestId('status-pill')).toHaveAttribute('data-swap-settlement', 'pending');
     expect(screen.getByTestId('swap-order-status')).toHaveTextContent('loading');
     expect(screen.queryByTestId('swap-cancel-order-button')).not.toBeInTheDocument();
   });
@@ -7137,7 +7211,6 @@ describe('HistoryDetails Guardian-recovered swap order', () => {
     });
     await renderAndLoad();
 
-    expect(screen.getByTestId('status-pill')).toHaveAttribute('data-swap-settlement', 'pending');
     expect(screen.getByTestId('swap-order-status')).toHaveTextContent('orderStatusPartiallyFilled');
     expect(screen.getByTestId('swap-order-amount-filled')).toHaveTextContent(
       'swapAmountProgress_0.000006_0.00001_ ETH'

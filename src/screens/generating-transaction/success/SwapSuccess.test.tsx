@@ -85,8 +85,8 @@ describe('SwapSuccess', () => {
     const transaction = { ...swapTx(TEST_TOKEN_IMIDEN.faucetId), amount: 123456789n };
     render(<SwapSuccess transaction={transaction} onDoneClick={jest.fn()} />);
 
-    expect(screen.getByText('swapPaying').parentElement).toHaveTextContent('1.24 IMIDEN');
-    expect(screen.getByText(/swapOrderReservedNote:1\.23 IMIDEN/)).toBeInTheDocument();
+    expect(screen.getByText('swapPaying').parentElement).toHaveTextContent('1.2346 IMIDEN');
+    expect(screen.getByText(/swapOrderReservedNote:1\.2345 IMIDEN/)).toBeInTheDocument();
   });
 
   it('reads as an order still filling: the headline, an open-order status pill and an estimated receipt', () => {
@@ -113,7 +113,7 @@ describe('SwapSuccess', () => {
     expect(screen.getByTestId('swap-success-order-type')).toHaveTextContent('public');
   });
 
-  it('renders plain truncated txHash without a button when onViewExplorer is undefined', () => {
+  it('renders the txHash without an explorer button when onViewExplorer is undefined', () => {
     render(
       <SwapSuccess
         transaction={swapTx(TEST_TOKEN_IMIDEN.faucetId)}
@@ -122,7 +122,7 @@ describe('SwapSuccess', () => {
       />
     );
 
-    expect(screen.getByTestId('swap-success-transaction-id')).toHaveTextContent('0x1234…cdef');
+    expect(screen.getByTestId('swap-success-transaction-id')).toHaveTextContent('0x1234567890abcdef');
     expect(screen.queryByRole('button', { name: 'viewOnMidenscan' })).toBeNull();
   });
 

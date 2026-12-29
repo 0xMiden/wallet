@@ -325,6 +325,20 @@ export const nearIntentsMinimumText = (tracking: IOneClickTrackingData): string 
 export const nearIntentsOutputText = (tracking: IOneClickTrackingData): string | undefined =>
   nearIntentsDeliveredText(tracking) ?? nearIntentsQuotedText(tracking);
 
+/**
+ * The Miden faucet whose logo stands for what a NEAR Intents send delivers, when that is the same coin as the one it
+ * took (USDCX to USDC): logos are keyed by faucet, and a token on another chain has none. Undefined for another coin,
+ * so it is never drawn with the wrong logo. The names come from the 1Click catalog, not from a faucet.
+ */
+export const nearIntentsOutputLogoFaucetId = (tracking: IOneClickTrackingData): string | undefined => {
+  const { originAsset, destinationAsset, faucetId } = tracking;
+  const sameCoin =
+    originAsset.symbol === destinationAsset.symbol ||
+    (originAsset.symbol.toUpperCase() === 'USDCX' && destinationAsset.symbol.toUpperCase() === 'USDC') ||
+    (originAsset.coingeckoId !== undefined && originAsset.coingeckoId === destinationAsset.coingeckoId);
+  return sameCoin ? faucetId : undefined;
+};
+
 /** The name of the destination chain of a NEAR Intents send, from the config stored on the row. */
 export const nearIntentsDestinationName = (tracking: IOneClickTrackingData): string => {
   const blockchain = tracking.destinationAsset.blockchain;

@@ -283,15 +283,6 @@
     "message": "生成存款地址",
     "englishSource": "Generating deposit address"
   },
-  "nearIntentsSendSentDescription": {
-    "message": "资金已发送至 NEAR Intents。向 $network$ 的转账仍在进行中。请在“活动”中查看其状态。",
-    "englishSource": "The funds are sent to NEAR Intents. The delivery to $network$ continues. Follow its status in Activity.",
-    "placeholders": {
-      "network": {
-        "content": "$1"
-      }
-    }
-  },
   "nearIntentsSendDeliveredDescription": {
     "message": "NEAR Intents 通过 $network$ 完成了支付。",
     "englishSource": "NEAR Intents delivered the payment on $network$.",
@@ -300,10 +291,6 @@
         "content": "$1"
       }
     }
-  },
-  "nearIntentsSendExpectedAmount": {
-    "message": "收款人将获得（预估）",
-    "englishSource": "Recipient gets (estimate)"
   },
   "nearIntentsSendDeliveryStatus": {
     "message": "交割状态",
@@ -2330,6 +2317,27 @@
   "youBridged": {
     "message": "您已跨链",
     "englishSource": "You bridged"
+  },
+  "youreEarningOn": {
+    "message": "正在赚取收益",
+    "englishSource": "You're earning on"
+  },
+  "youDeposited": {
+    "message": "您已存入",
+    "englishSource": "You deposited"
+  },
+  "earnInMarket": {
+    "message": "在 $market$",
+    "englishSource": "in $market$",
+    "placeholders": {
+      "market": {
+        "content": "$1"
+      }
+    }
+  },
+  "earnDepositTransaction": {
+    "message": "存入交易",
+    "englishSource": "Deposit transaction"
   },
   "bridgedToNetwork": {
     "message": "至 $network$",
@@ -5591,14 +5599,29 @@
     "message": "兑换订单已创建",
     "englishSource": "Swap order created"
   },
-  "swapForAbout": {
-    "message": "约 $amount$",
-    "englishSource": "for about $amount$",
-    "placeholders": {
-      "amount": {
-        "content": "$1"
-      }
-    }
+  "youSwapped": {
+    "message": "您已兑换",
+    "englishSource": "You swapped"
+  },
+  "swapOrder": {
+    "message": "兑换订单",
+    "englishSource": "Swap order"
+  },
+  "swapPaid": {
+    "message": "已支付",
+    "englishSource": "Paid"
+  },
+  "swapOffered": {
+    "message": "提供",
+    "englishSource": "Offered"
+  },
+  "swapRequested": {
+    "message": "请求",
+    "englishSource": "Requested"
+  },
+  "swapEstimatedUntilFilled": {
+    "message": "成交前为预估金额",
+    "englishSource": "Estimated until it fills"
   },
   "swapStatusFilling": {
     "message": "成交中",
@@ -5615,10 +5638,6 @@
   "swapFillsInAbout": {
     "message": "通常约 30 秒内成交。",
     "englishSource": "It usually fills in about 30 seconds."
-  },
-  "youreEarning": {
-    "message": "您正在赚取收益！",
-    "englishSource": "You're earning!"
   },
   "viewInActivities": {
     "message": "在“活动”中查看",
@@ -7894,10 +7913,6 @@
     "message": "持仓人",
     "englishSource": "Position owner"
   },
-  "earnDepositDetailsTitle": {
-    "message": "存款详情",
-    "englishSource": "Deposit details"
-  },
   "earnWithdrawDetailsTitle": {
     "message": "提现详情",
     "englishSource": "Withdrawal details"
@@ -9188,6 +9203,10 @@
   "bridgeDepositAwaitingNextConfirmationDescription": {
     "message": "首次确认已完成。您的钱包会要求您再次确认——请保持此屏幕打开。",
     "englishSource": "The first confirmation is done. Your wallet will ask you to confirm again - keep this screen open."
+  },
+  "moreDetails": {
+    "message": "更多详情",
+    "englishSource": "More details"
   },
   "advancedOptions": {
     "message": "高级选项",

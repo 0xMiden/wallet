@@ -283,15 +283,6 @@
     "message": "Генерация адреса для пополнения счета",
     "englishSource": "Generating deposit address"
   },
-  "nearIntentsSendSentDescription": {
-    "message": "Средства отправляются в NEAR Intents. Доставка в $network$ продолжается. Отслеживайте её статус в разделе «Активность».",
-    "englishSource": "The funds are sent to NEAR Intents. The delivery to $network$ continues. Follow its status in Activity.",
-    "placeholders": {
-      "network": {
-        "content": "$1"
-      }
-    }
-  },
   "nearIntentsSendDeliveredDescription": {
     "message": "NEAR Intents осуществил платеж в сети $network$.",
     "englishSource": "NEAR Intents delivered the payment on $network$.",
@@ -300,10 +291,6 @@
         "content": "$1"
       }
     }
-  },
-  "nearIntentsSendExpectedAmount": {
-    "message": "Получатель получает (оценка)",
-    "englishSource": "Recipient gets (estimate)"
   },
   "nearIntentsSendDeliveryStatus": {
     "message": "Статус доставки",
@@ -2332,6 +2319,27 @@
   "youBridged": {
     "message": "Вы перевели через мост",
     "englishSource": "You bridged"
+  },
+  "youreEarningOn": {
+    "message": "Вы зарабатываете на",
+    "englishSource": "You're earning on"
+  },
+  "youDeposited": {
+    "message": "Вы внесли",
+    "englishSource": "You deposited"
+  },
+  "earnInMarket": {
+    "message": "в $market$",
+    "englishSource": "in $market$",
+    "placeholders": {
+      "market": {
+        "content": "$1"
+      }
+    }
+  },
+  "earnDepositTransaction": {
+    "message": "Транзакция депозита",
+    "englishSource": "Deposit transaction"
   },
   "bridgedToNetwork": {
     "message": "в $network$",
@@ -5593,14 +5601,29 @@
     "message": "Ордер на обмен создан",
     "englishSource": "Swap order created"
   },
-  "swapForAbout": {
-    "message": "примерно за $amount$",
-    "englishSource": "for about $amount$",
-    "placeholders": {
-      "amount": {
-        "content": "$1"
-      }
-    }
+  "youSwapped": {
+    "message": "Вы обменяли",
+    "englishSource": "You swapped"
+  },
+  "swapOrder": {
+    "message": "Ордер на обмен",
+    "englishSource": "Swap order"
+  },
+  "swapPaid": {
+    "message": "Оплачено",
+    "englishSource": "Paid"
+  },
+  "swapOffered": {
+    "message": "Предложено",
+    "englishSource": "Offered"
+  },
+  "swapRequested": {
+    "message": "Запрошено",
+    "englishSource": "Requested"
+  },
+  "swapEstimatedUntilFilled": {
+    "message": "Оценка до исполнения ордера",
+    "englishSource": "Estimated until it fills"
   },
   "swapStatusFilling": {
     "message": "Исполняется",
@@ -5617,10 +5640,6 @@
   "swapFillsInAbout": {
     "message": "Обычно исполняется примерно за 30 секунд.",
     "englishSource": "It usually fills in about 30 seconds."
-  },
-  "youreEarning": {
-    "message": "Вы зарабатываете!",
-    "englishSource": "You're earning!"
   },
   "viewInActivities": {
     "message": "Просмотр в разделе «Деятельность»",
@@ -7900,10 +7919,6 @@
     "message": "Владелец позиции",
     "englishSource": "Position owner"
   },
-  "earnDepositDetailsTitle": {
-    "message": "Реквизиты счета",
-    "englishSource": "Deposit details"
-  },
   "earnWithdrawDetailsTitle": {
     "message": "Детали вывода средств",
     "englishSource": "Withdrawal details"
@@ -9194,6 +9209,10 @@
   "bridgeDepositAwaitingNextConfirmationDescription": {
     "message": "Первое подтверждение выполнено. Ваш кошелек попросит вас подтвердить ещё раз — оставьте этот экран открытым.",
     "englishSource": "The first confirmation is done. Your wallet will ask you to confirm again - keep this screen open."
+  },
+  "moreDetails": {
+    "message": "Подробнее",
+    "englishSource": "More details"
   },
   "advancedOptions": {
     "message": "Дополнительные параметры",
