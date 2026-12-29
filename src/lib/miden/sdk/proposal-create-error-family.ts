@@ -74,12 +74,12 @@ function readConsumeNoteVerifyReason(error: unknown): ProposalCreateNoteVerifyRe
     return 'unreadable';
   }
 }
-function isOwnPoisonLink(link: object, linkName: unknown): boolean {
+function isOwnPoisonLink(link: object, linkName: unknown, failClosedValue: boolean): boolean {
   if (linkName === 'WasmClientPoisonedError') return true;
   try {
     if (link instanceof WasmClientPoisonedError) return true;
   } catch {
-    return true;
+    return failClosedValue;
   }
   if (linkName !== undefined) return false;
   try {
@@ -90,9 +90,9 @@ function isOwnPoisonLink(link: object, linkName: unknown): boolean {
       if (typeof protoName === 'string') return false;
       proto = Object.getPrototypeOf(proto);
     }
-    return typeof proto === 'object' && proto !== null;
+    return typeof proto === 'object' && proto !== null ? failClosedValue : false;
   } catch {
-    return true;
+    return failClosedValue;
   }
 }
 
@@ -103,9 +103,15 @@ function hasHigherPrecedenceClassification(linkName: unknown, linkCode: unknown,
   return isVaultShortfallMessage(linkMessage);
 }
 
-function isRequestNoteConsumedOwnChain(error: unknown, rootName: unknown, rootMessage: string): boolean {
+function isRequestNoteConsumedOwnChain(
+  error: unknown,
+  rootName: unknown,
+  rootMessage: string,
+  requirePoison = false
+): boolean {
   const seen = new Set<unknown>();
   let matched = isRequestNoteConsumedMessage(rootMessage);
+  let seenPoison = false;
   let current: unknown = error;
   for (let depth = 0; depth < MAX_POISON_SCAN_DEPTH; depth++) {
     if (typeof current === 'string') {
@@ -113,10 +119,10 @@ function isRequestNoteConsumedOwnChain(error: unknown, rootName: unknown, rootMe
         if (hasHigherPrecedenceClassification(undefined, undefined, current)) return false;
         if (isRequestNoteConsumedMessage(current)) matched = true;
       }
-      return matched;
+      return matched && (!requirePoison || seenPoison);
     }
-    if (typeof current !== 'object' || current === null) return matched;
-    if (seen.has(current)) return matched;
+    if (typeof current !== 'object' || current === null) return matched && (!requirePoison || seenPoison);
+    if (seen.has(current)) return matched && (!requirePoison || seenPoison);
     seen.add(current);
     let linkName: unknown;
     try {
@@ -124,7 +130,9 @@ function isRequestNoteConsumedOwnChain(error: unknown, rootName: unknown, rootMe
     } catch {
       return false;
     }
-    if (isOwnPoisonLink(current, linkName)) return false;
+    const linkPoison = isOwnPoisonLink(current, linkName, !requirePoison);
+    if (!requirePoison && linkPoison) return false;
+    if (requirePoison && linkPoison) seenPoison = true;
     if (depth > 0 && depth <= MAX_OWN_CAUSE_DEPTH) {
       let linkCode: unknown;
       let linkMessage: unknown;
@@ -134,6 +142,7 @@ function isRequestNoteConsumedOwnChain(error: unknown, rootName: unknown, rootMe
       } catch {
         return false;
       }
+      if (linkMessage !== undefined && typeof linkMessage !== 'string') return false;
       if (hasHigherPrecedenceClassification(linkName, linkCode, linkMessage)) return false;
       if (typeof linkMessage === 'string' && isRequestNoteConsumedMessage(linkMessage)) {
         matched = true;
@@ -147,7 +156,23 @@ function isRequestNoteConsumedOwnChain(error: unknown, rootName: unknown, rootMe
   }
   if (typeof current === 'object' && current !== null && !seen.has(current)) return false;
   if (typeof current === 'string') return false;
-  return matched;
+  return matched && (!requirePoison || seenPoison);
+}
+
+/** True when an own-data, getter-free, bounded error chain contains both a poison link and consumed-note text. */
+export function hasOwnPoisonedRequestNoteConsumedText(error: unknown): boolean {
+  try {
+    if (typeof error !== 'object' || error === null) return false;
+    const name = ownDiagnosticData(error, 'name');
+    const code = ownDiagnosticData(error, 'code');
+    const message = ownDiagnosticData(error, 'message');
+    if (message !== undefined && typeof message !== 'string') return false;
+    const rootMessage = typeof message === 'string' ? message : '';
+    if (hasHigherPrecedenceClassification(name, code, rootMessage)) return false;
+    return isRequestNoteConsumedOwnChain(error, name, rootMessage, true);
+  } catch {
+    return false;
+  }
 }
 
 export function classifyProposalCreateRejection(error: unknown): ProposalCreateFamily {
@@ -157,11 +182,16 @@ export function classifyProposalCreateRejection(error: unknown): ProposalCreateF
     const family = typed.find(([expectedName, expectedCode]) => name === expectedName && code === expectedCode)?.[2];
     if (family) return family;
     const message = ownDiagnosticData(error, 'message');
-    if (typeof message !== 'string') return 'unmatched';
-    const matched = prefixes.find(([prefix]) => message.startsWith(prefix))?.[1];
-    if (matched) return matched;
-    if (isVaultShortfallMessage(message)) return 'vault_shortfall';
-    if (isRequestNoteConsumedOwnChain(error, name, message)) return 'request_note_consumed';
+    if (typeof message === 'string') {
+      const matched = prefixes.find(([prefix]) => message.startsWith(prefix))?.[1];
+      if (matched) return matched;
+      if (isVaultShortfallMessage(message)) return 'vault_shortfall';
+    } else if (message !== undefined) {
+      return 'unmatched';
+    }
+    if (isRequestNoteConsumedOwnChain(error, name, typeof message === 'string' ? message : '')) {
+      return 'request_note_consumed';
+    }
     return 'unmatched';
   } catch {
     return 'unreadable';

@@ -97,7 +97,10 @@ import { assertIgnoredInputNotesConsumed, prepareGuardianTipExecution } from 'li
 import { assertMidenNameRegistrationLive } from 'lib/miden/name/guard';
 import * as Repo from 'lib/miden/repo';
 import { prepareCustomRequestBytes } from 'lib/miden/sdk/custom-request';
-import { classifyProposalCreateRejection } from 'lib/miden/sdk/proposal-create-error-family';
+import {
+  classifyProposalCreateRejection,
+  hasOwnPoisonedRequestNoteConsumedText
+} from 'lib/miden/sdk/proposal-create-error-family';
 import { observeVaultShortfallInHold } from 'lib/miden/sdk/vault-shortfall-observer';
 import { assertSwapAccountBalance, assertSwapVaultBalance, readSwapFeeContext } from 'lib/miden/swap/balance';
 import { monotonicNowMs } from 'lib/miden/sync-backoff';
@@ -387,7 +390,6 @@ import {
   isKilledPipeline,
   isLockEvictedError,
   isPoisonedPipeline,
-  hasRequestNoteConsumedText,
   isRequestNoteConsumedError,
   isRunningPipelineKill,
   isStaleInitialCommitmentError,
@@ -2917,8 +2919,7 @@ const generateTransactionWithProvider = async (
           if (
             transaction.type === 'consume' &&
             isClaimRowEligibleForElsewhere(currentRow, transaction.attemptId) &&
-            isPoisonedPipeline(error) &&
-            hasRequestNoteConsumedText(error)
+            hasOwnPoisonedRequestNoteConsumedText(error)
           ) {
             annotateClaimElsewhereDiagnostics(error, { claimElsewhereExit: 'poisoned_pipeline' });
           }

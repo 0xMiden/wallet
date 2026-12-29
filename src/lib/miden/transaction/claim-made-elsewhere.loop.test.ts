@@ -10,8 +10,16 @@ import { snapshotClaimElsewhereDiagnostics } from 'lib/telemetry/claim-elsewhere
 
 import { CLAIMED_ELSEWHERE_CHECK_SEC } from './claim-made-elsewhere';
 import { generateTransaction } from './index';
+import { OperationAbortedError } from '../back/offscreen-codec';
 import { ITransaction, ITransactionStatus } from '../db/types';
 
+const mockHasOwnPoisoned = jest.fn((error: unknown) =>
+  jest.requireActual('lib/miden/sdk/proposal-create-error-family').hasOwnPoisonedRequestNoteConsumedText(error)
+);
+jest.mock('lib/miden/sdk/proposal-create-error-family', () => ({
+  ...jest.requireActual('lib/miden/sdk/proposal-create-error-family'),
+  hasOwnPoisonedRequestNoteConsumedText: (error: unknown) => mockHasOwnPoisoned(error)
+}));
 const mockGetInputNoteDetails = jest.fn();
 jest.mock('../back/miden-client-proxy', () => ({
   dispatchGuardianPipeline: jest.fn(),
@@ -554,6 +562,77 @@ describe('request_note_consumed during proposal creation', () => {
     mockCreateConsumeNotesProposal.mockRejectedValueOnce(poisonedErr);
     await run(claim({ id: 'poisoned-reused-ineligible', consumeEntryPoint: 'dapp' }));
     expect(snapshotClaimElsewhereDiagnostics(poisonedErr)).toBeUndefined();
+
+    // Accessor-backed or inherited message/cause/name fields never run getters inside the skip-gate scan
+    // and never emit poisoned_pipeline.
+    const realHasOwnPoisoned = jest.requireActual(
+      'lib/miden/sdk/proposal-create-error-family'
+    ).hasOwnPoisonedRequestNoteConsumedText;
+    const assertNoNewCalls = (fn: jest.Mock, target: unknown, expected = false): (() => void) => {
+      mockHasOwnPoisoned.mockClear();
+      mockHasOwnPoisoned.mockImplementationOnce(err => {
+        const before = fn.mock.calls.length;
+        const result = realHasOwnPoisoned(err);
+        expect(fn).toHaveBeenCalledTimes(before);
+        expect(result).toBe(expected);
+        return result;
+      });
+      return () => {
+        expect(mockHasOwnPoisoned).toHaveBeenCalledWith(target);
+      };
+    };
+
+    const msgGetter = jest.fn(
+      () =>
+        'failed to execute transaction: invalid transaction request: note with details commitment 0xdeadbeef has already been consumed'
+    );
+    const accessorPoisonErr = new WasmClientPoisonedError(
+      'watchdog',
+      Object.defineProperty(new Error('trap'), 'message', { get: msgGetter })
+    );
+    const verifyMsgGetter = assertNoNewCalls(msgGetter, accessorPoisonErr);
+    mockCreateConsumeNotesProposal.mockRejectedValueOnce(accessorPoisonErr);
+    await run(swapClaim({ id: 'poisoned-accessor-msg' }));
+    expect(snapshotClaimElsewhereDiagnostics(accessorPoisonErr)).toBeUndefined();
+    verifyMsgGetter();
+
+    const inheritedMsgPoisonErr = new WasmClientPoisonedError(
+      'watchdog',
+      Object.create({
+        message:
+          'failed to execute transaction: invalid transaction request: note with details commitment 0xdeadbeef has already been consumed'
+      })
+    );
+    mockCreateConsumeNotesProposal.mockRejectedValueOnce(inheritedMsgPoisonErr);
+    await run(swapClaim({ id: 'poisoned-inherited-msg' }));
+    expect(snapshotClaimElsewhereDiagnostics(inheritedMsgPoisonErr)).toBeUndefined();
+
+    const causeGetter = jest.fn(() => new WasmClientPoisonedError('watchdog'));
+    const abortedWithAccessorCause = Object.defineProperty(new OperationAbortedError('op-1', 'cancelled'), 'cause', {
+      get: causeGetter
+    });
+    const verifyCauseGetter = assertNoNewCalls(causeGetter, abortedWithAccessorCause);
+    mockCreateConsumeNotesProposal.mockRejectedValueOnce(abortedWithAccessorCause);
+    await run(swapClaim({ id: 'aborted-accessor-cause' }));
+    expect(snapshotClaimElsewhereDiagnostics(abortedWithAccessorCause)).toBeUndefined();
+    verifyCauseGetter();
+
+    const nameGetter = jest.fn(() => 'WasmClientPoisonedError');
+    const abortedWithNameGetterCause = Object.assign(new OperationAbortedError('op-2', 'cancelled'), {
+      cause: Object.defineProperty(new Error('trap'), 'name', { get: nameGetter })
+    });
+    const verifyNameGetter = assertNoNewCalls(nameGetter, abortedWithNameGetterCause);
+    mockCreateConsumeNotesProposal.mockRejectedValueOnce(abortedWithNameGetterCause);
+    await run(swapClaim({ id: 'aborted-name-getter-cause' }));
+    expect(snapshotClaimElsewhereDiagnostics(abortedWithNameGetterCause)).toBeUndefined();
+    verifyNameGetter();
+
+    const inheritedPoisonErr = Object.setPrototypeOf(requestNoteConsumed(), {
+      cause: new WasmClientPoisonedError('watchdog')
+    });
+    mockCreateConsumeNotesProposal.mockRejectedValueOnce(inheritedPoisonErr);
+    await run(swapClaim({ id: 'inherited-poison-cause' }));
+    expect(snapshotClaimElsewhereDiagnostics(inheritedPoisonErr)).toBeUndefined();
 
     const noIdsErr = requestNoteConsumed();
     mockCreateConsumeNotesProposal.mockRejectedValueOnce(noIdsErr);
