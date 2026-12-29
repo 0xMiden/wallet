@@ -1,4 +1,4 @@
-import { ownDiagnosticData, safeOwnDiagnosticData } from 'lib/telemetry/closed-root-diagnostics';
+import { ownDiagnosticData } from 'lib/telemetry/closed-root-diagnostics';
 import { isVaultShortfallMessage } from 'lib/telemetry/vault-shortfall-diagnostics';
 
 import { isRequestNoteConsumedMessage } from './sdk-error-code';
@@ -6,6 +6,7 @@ import { WasmClientPoisonedError } from './wasm-client-poison';
 
 const MAX_OWN_CAUSE_DEPTH = 5;
 const MAX_POISON_SCAN_DEPTH = 64;
+const MAX_PROTO_DEPTH = 16;
 
 export const PROPOSAL_CREATE_FAMILIES = [
   'consume_note_missing',
@@ -76,14 +77,28 @@ function readConsumeNoteVerifyReason(error: unknown): ProposalCreateNoteVerifyRe
 function isOwnPoisonLink(link: object, linkName: unknown): boolean {
   if (linkName === 'WasmClientPoisonedError') return true;
   try {
-    return link instanceof WasmClientPoisonedError;
+    if (link instanceof WasmClientPoisonedError) return true;
   } catch {
-    return false;
+    return true;
+  }
+  if (linkName !== undefined) return false;
+  try {
+    let proto: unknown = Object.getPrototypeOf(link);
+    for (let hop = 0; hop < MAX_PROTO_DEPTH && typeof proto === 'object' && proto !== null; hop++) {
+      const protoName = ownDiagnosticData(proto, 'name');
+      if (protoName === 'WasmClientPoisonedError') return true;
+      if (typeof protoName === 'string') return false;
+      proto = Object.getPrototypeOf(proto);
+    }
+    return typeof proto === 'object' && proto !== null;
+  } catch {
+    return true;
   }
 }
 
-function hasHigherPrecedenceClassification(linkName: unknown, linkCode: unknown, linkMessage: string): boolean {
+function hasHigherPrecedenceClassification(linkName: unknown, linkCode: unknown, linkMessage: unknown): boolean {
   if (typed.some(([expectedName, expectedCode]) => linkName === expectedName && linkCode === expectedCode)) return true;
+  if (typeof linkMessage !== 'string') return false;
   if (prefixes.some(([prefix]) => linkMessage.startsWith(prefix))) return true;
   return isVaultShortfallMessage(linkMessage);
 }
@@ -92,29 +107,46 @@ function isRequestNoteConsumedOwnChain(error: unknown, rootName: unknown, rootMe
   const seen = new Set<unknown>();
   let matched = isRequestNoteConsumedMessage(rootMessage);
   let current: unknown = error;
-  for (let depth = 0; depth < MAX_POISON_SCAN_DEPTH && typeof current === 'object' && current !== null; depth++) {
+  for (let depth = 0; depth < MAX_POISON_SCAN_DEPTH; depth++) {
+    if (typeof current === 'string') {
+      if (depth > 0 && depth <= MAX_OWN_CAUSE_DEPTH) {
+        if (hasHigherPrecedenceClassification(undefined, undefined, current)) return false;
+        if (isRequestNoteConsumedMessage(current)) matched = true;
+      }
+      return matched;
+    }
+    if (typeof current !== 'object' || current === null) return matched;
     if (seen.has(current)) return matched;
     seen.add(current);
-    const linkName = depth === 0 ? rootName : safeOwnDiagnosticData(current, 'name');
+    let linkName: unknown;
+    try {
+      linkName = depth === 0 ? rootName : ownDiagnosticData(current, 'name');
+    } catch {
+      return false;
+    }
     if (isOwnPoisonLink(current, linkName)) return false;
     if (depth > 0 && depth <= MAX_OWN_CAUSE_DEPTH) {
-      const linkCode = safeOwnDiagnosticData(current, 'code');
-      const linkMessage = safeOwnDiagnosticData(current, 'message');
-      if (
-        typeof linkMessage === 'string' &&
-        !hasHigherPrecedenceClassification(linkName, linkCode, linkMessage) &&
-        isRequestNoteConsumedMessage(linkMessage)
-      ) {
+      let linkCode: unknown;
+      let linkMessage: unknown;
+      try {
+        linkCode = ownDiagnosticData(current, 'code');
+        linkMessage = ownDiagnosticData(current, 'message');
+      } catch {
+        return false;
+      }
+      if (hasHigherPrecedenceClassification(linkName, linkCode, linkMessage)) return false;
+      if (typeof linkMessage === 'string' && isRequestNoteConsumedMessage(linkMessage)) {
         matched = true;
       }
     }
     try {
       current = ownDiagnosticData(current, 'cause');
     } catch {
-      return matched;
+      return false;
     }
   }
   if (typeof current === 'object' && current !== null && !seen.has(current)) return false;
+  if (typeof current === 'string') return false;
   return matched;
 }
 

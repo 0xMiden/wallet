@@ -147,6 +147,83 @@ it('classifies request_note_consumed only after typed errors, prefixes, and vaul
       })
     )
   ).toBe('unmatched');
+  // Inherited poison name tags, deep prototypes, accessors on causes, string causes, and nested higher-precedence causes.
+  expect(
+    classifyProposalCreateRejection(
+      new Error(noteConsumedText, { cause: Object.create({ name: 'WasmClientPoisonedError' }) })
+    )
+  ).toBe('unmatched');
+  let deepProto: object = { name: 'WasmClientPoisonedError' };
+  for (let i = 0; i < 17; i++) deepProto = Object.create(deepProto);
+  expect(classifyProposalCreateRejection(new Error(noteConsumedText, { cause: deepProto }))).toBe('unmatched');
+  const blockedCauseGetter = jest.fn(() => new WasmClientPoisonedError('watchdog'));
+  expect(
+    classifyProposalCreateRejection(
+      Object.defineProperty(new Error(noteConsumedText), 'cause', { get: blockedCauseGetter })
+    )
+  ).toBe('unmatched');
+  const throwingCauseGetter = jest.fn(() => {
+    throw new Error('trap');
+  });
+  expect(
+    classifyProposalCreateRejection(
+      Object.defineProperty(new Error(noteConsumedText), 'cause', { get: throwingCauseGetter })
+    )
+  ).toBe('unmatched');
+  const nameGetter = jest.fn(() => 'WasmClientPoisonedError');
+  expect(
+    classifyProposalCreateRejection(
+      new Error(noteConsumedText, { cause: Object.defineProperty(new Error('trap'), 'name', { get: nameGetter }) })
+    )
+  ).toBe('unmatched');
+  const codeGetter = jest.fn(() => 'consume_notes_note_not_authenticated');
+  expect(
+    classifyProposalCreateRejection(
+      new Error(noteConsumedText, { cause: Object.defineProperty(new Error('trap'), 'code', { get: codeGetter }) })
+    )
+  ).toBe('unmatched');
+  const msgGetter = jest.fn(() => 'trap');
+  expect(
+    classifyProposalCreateRejection(
+      new Error(noteConsumedText, { cause: Object.defineProperty({}, 'message', { get: msgGetter }) })
+    )
+  ).toBe('unmatched');
+  expect(blockedCauseGetter).not.toHaveBeenCalled();
+  expect(throwingCauseGetter).not.toHaveBeenCalled();
+  expect(nameGetter).not.toHaveBeenCalled();
+  expect(codeGetter).not.toHaveBeenCalled();
+  expect(msgGetter).not.toHaveBeenCalled();
+  expect(classifyProposalCreateRejection(new Error('outer', { cause: noteConsumedText }))).toBe(
+    'request_note_consumed'
+  );
+  expect(
+    classifyProposalCreateRejection(wrapDepth(Object.assign(new Error('outer'), { cause: noteConsumedText }), 6))
+  ).toBe('unmatched');
+  expect(
+    classifyProposalCreateRejection(new Error('outer', { cause: 'failed to get input note: ' + noteConsumedText }))
+  ).toBe('unmatched');
+  expect(
+    classifyProposalCreateRejection(
+      new Error('outer', { cause: 'assertion failed with error code: 644413868907058392 ' + noteConsumedText })
+    )
+  ).toBe('unmatched');
+  expect(
+    classifyProposalCreateRejection(
+      new Error('outer', {
+        cause: Object.assign(
+          { name: 'ConsumeNoteNotAuthenticatedError', code: 'consume_notes_note_not_authenticated' },
+          { cause: new Error(noteConsumedText) }
+        )
+      })
+    )
+  ).toBe('unmatched');
+  expect(
+    classifyProposalCreateRejection(
+      new Error('outer', {
+        cause: new Error('failed to get input note: wrapper', { cause: new Error(noteConsumedText) })
+      })
+    )
+  ).toBe('unmatched');
 });
 
 it('never invokes accessors or coercion and contains reflective failures', () => {
