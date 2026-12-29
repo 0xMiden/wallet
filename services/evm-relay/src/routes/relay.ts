@@ -35,7 +35,7 @@ import { ParseError, address, amount, fail, hexBytes, hexData, safeInteger, shap
 import { isFeeToken } from '../pricing';
 import { limitRelayAddress } from '../rate-limit';
 import { relayerAddress } from '../secrets';
-import { setBounded, type RelayJob } from '../sender';
+import { setBounded, type RelayCharge, type RelayJob } from '../sender';
 import type { RequestContext } from '../types';
 
 /** A deadline must be more than 60 seconds after now, so the batch can still land. */
@@ -375,6 +375,27 @@ function checkSequence(state: RelayState, batchNonce: bigint): void {
   }
 }
 
+/**
+ * The charge of a `deduct` batch for the dashboard: the checked fee, the gas of the signed quote, and the route's own
+ * estimate (before the 20 % margin) at the fees that the route read, plus the L1 data fee of an OP Stack chain, which
+ * the cost of the mined transaction includes too. Null in `sponsor` mode, which has no fee.
+ */
+function chargeOf(
+  fee: RelayFee | null,
+  quote: RelayRequest['quote'],
+  state: RelayState,
+  gasEstimate: bigint
+): RelayCharge | null {
+  if (fee === null || quote === null) return null;
+  return {
+    token: fee.token,
+    amount: fee.amount.toString(),
+    quotedGas: quote.gas.toString(),
+    estimatedGas: gasEstimate.toString(),
+    estimatedCostWei: (gasEstimate * (state.baseFee + state.priorityFee) + (state.l1Fee ?? 0n)).toString()
+  };
+}
+
 /** The body of both relay routes. */
 export function answer(job: RelayJob): Response {
   return json({ id: job.id, state: job.state, txHash: job.txHash });
@@ -446,6 +467,7 @@ export async function relay(context: RequestContext): Promise<Response> {
     throw new ApiError(503, 'relayer_unfunded', 'The relayer cannot pay the gas now. Try again later.');
   }
 
+  const charge = chargeOf(fee, request.quote, state, state.gasEstimate);
   const outcome = await sender.submit({
     id,
     chainId: chain.chainId,
@@ -456,7 +478,8 @@ export async function relay(context: RequestContext): Promise<Response> {
     maxPriorityFeePerGas: state.priorityFee,
     authorization,
     deadline: request.deadline,
-    chainNonce: state.relayerNonce
+    chainNonce: state.relayerNonce,
+    ...(charge === null ? {} : { charge })
   });
   switch (outcome.status) {
     case 'job':

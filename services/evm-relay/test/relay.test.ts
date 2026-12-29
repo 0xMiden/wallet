@@ -337,15 +337,27 @@ describe('POST /v1/relay', () => {
   });
 
   it.each([
-    ['an ERC-20 fee', DEDUCT_CALLS],
-    ['a native fee', [BRIDGE_CALL, DEDUCT_NATIVE_FEE]]
-  ])('relays a deduct batch with %s as the last call', async (_name, calls) => {
+    ['an ERC-20 fee', DEDUCT_CALLS, USDC.toLowerCase(), '506000'],
+    ['a native fee', [BRIDGE_CALL, DEDUCT_NATIVE_FEE], NATIVE, '253000000000000']
+  ])('relays a deduct batch with %s as the last call', async (_name, calls, token, amount) => {
     const harness = harnessFor('deduct');
     const batch = await signed({ calls });
     const response = await post(harness, await quotedBody(harness, batch));
     expect(response.status).toBe(200);
     expect((await bodyOf(response)).id).toBe(batch.id);
     expect(parseTransaction(broadcastRaw(harness)).data).toBe(batch.data);
+    // The Sender keeps the fee terms and the raw estimate (200000 gas at 1 gwei base fee plus 0.1 gwei priority fee).
+    const page = await harness.senders.directory(8453).history({ limit: 1, before: null });
+    expect(page.pending.map(row => row.charge)).toEqual([
+      { token, amount, quotedGas: '200000', estimatedGas: '200000', estimatedCostWei: '220000000000000' }
+    ]);
+  });
+
+  it('hands no charge to the Sender in sponsor mode', async () => {
+    const harness = harnessFor();
+    expect((await post(harness, (await signed()).body)).status).toBe(200);
+    const page = await harness.senders.directory(8453).history({ limit: 1, before: null });
+    expect(page.pending.map(row => row.charge)).toEqual([null]);
   });
 
   it('sends a type 4 transaction with the authorization when the address does not delegate', async () => {

@@ -32,7 +32,7 @@ import {
   broadcastTransaction,
   createRpcReader,
   readFees,
-  readReceipts,
+  readMinedReceipts,
   type CachedCode,
   type Fetcher,
   type RelayCall
@@ -1468,7 +1468,7 @@ describe('broadcastTransaction', () => {
   });
 });
 
-describe('readReceipts', () => {
+describe('readMinedReceipts', () => {
   const MINED: Hex = `0x${'01'.repeat(32)}`;
   const REVERTED: Hex = `0x${'02'.repeat(32)}`;
   const WAITING: Hex = `0x${'03'.repeat(32)}`;
@@ -1477,11 +1477,8 @@ describe('readReceipts', () => {
     const node = new FakeNode();
     node.receipts.set(MINED, { transactionHash: MINED, status: '0x1' });
     node.receipts.set(REVERTED, { transactionHash: REVERTED, status: '0x0' });
-    await expect(readReceipts(ENV, 8453, [MINED, WAITING, REVERTED], node.fetcher)).resolves.toEqual([
-      'success',
-      null,
-      'reverted'
-    ]);
+    const receipts = await readMinedReceipts(ENV, 8453, [MINED, WAITING, REVERTED], node.fetcher);
+    expect(receipts.map(receipt => receipt?.status ?? null)).toEqual(['success', null, 'reverted']);
     expect(node.batches).toEqual([
       [MINED, WAITING, REVERTED].map(hash => ({ method: 'eth_getTransactionReceipt', params: [hash] }))
     ]);
@@ -1489,7 +1486,7 @@ describe('readReceipts', () => {
 
   it('sends nothing for no hash', async () => {
     const node = new FakeNode();
-    await expect(readReceipts(ENV, 8453, [], node.fetcher)).resolves.toEqual([]);
+    await expect(readMinedReceipts(ENV, 8453, [], node.fetcher)).resolves.toEqual([]);
     expect(node.batches).toEqual([]);
   });
 
@@ -1499,13 +1496,13 @@ describe('readReceipts', () => {
   ])('reads %s as an RPC failure', async (_name, receipt) => {
     const node = new FakeNode();
     node.receipts.set(MINED, receipt);
-    await expect(readReceipts(ENV, 8453, [MINED], node.fetcher)).rejects.toBeInstanceOf(RpcUnavailableError);
+    await expect(readMinedReceipts(ENV, 8453, [MINED], node.fetcher)).rejects.toBeInstanceOf(RpcUnavailableError);
   });
 
   it.each(FAILURES)('maps an RPC failure (%s) to RpcUnavailableError', async failWith => {
     const node = new FakeNode();
     node.failWith = failWith;
-    await expect(readReceipts(ENV, 8453, [MINED], node.fetcher)).rejects.toBeInstanceOf(RpcUnavailableError);
+    await expect(readMinedReceipts(ENV, 8453, [MINED], node.fetcher)).rejects.toBeInstanceOf(RpcUnavailableError);
   });
 });
 

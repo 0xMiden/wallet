@@ -423,6 +423,150 @@ export function parseConfig(env: Env): RelayConfig {
   return { gasMode, allowedOrigins, ...parseRelayConfig(env.RELAY_CONFIG, gasMode, servedChainIds(env), relayer) };
 }
 
+/** The OpenID Connect endpoints of Google, for the dashboard sign-in. */
+export const GOOGLE_OIDC: {
+  /** The authorization endpoint: the browser goes there to sign in. */
+  authorize: string;
+  /** The token endpoint: the Worker sends the code there. */
+  token: string;
+  /** The signing keys (a JWKS) of the ID token. */
+  certs: string;
+  /** The values of `iss` that an ID token can have. */
+  issuers: readonly string[];
+} = {
+  authorize: 'https://accounts.google.com/o/oauth2/v2/auth',
+  token: 'https://oauth2.googleapis.com/token',
+  certs: 'https://www.googleapis.com/oauth2/v3/certs',
+  issuers: ['https://accounts.google.com', 'accounts.google.com']
+};
+
+/** The path of the redirect URI under ADMIN_ORIGIN. */
+export const GOOGLE_CALLBACK_PATH = '/admin/auth/callback';
+
+/**
+ * The sign-in settings of the operator dashboard (`/admin`): the operators sign in with a Google account of one Google
+ * Workspace domain. The Worker does the OAuth 2.0 authorization code flow (with PKCE, `state` and `nonce`), then sets
+ * its own signed session cookie (src/admin/session.ts).
+ */
+export interface AdminGoogleAuth {
+  /** The value of `auth.provider` in the overview answer, which the page reads. */
+  provider: 'google';
+  /** GOOGLE_CLIENT_ID: `<id>.apps.googleusercontent.com`. */
+  clientId: string;
+  /** GOOGLE_CLIENT_SECRET. A secret: never log it. */
+  clientSecret: string;
+  /** The 32 bytes of ADMIN_SESSION_SECRET: the HMAC key of the cookies. A secret: never log it. */
+  sessionSecret: Uint8Array;
+  /** ADMIN_EMAIL_DOMAIN: the Workspace domain, lower case, without `@`. */
+  emailDomain: string;
+  /** ADMIN_ORIGIN: the one origin of the dashboard. An `/admin` request on another origin answers `404`. */
+  origin: string;
+  /** `<origin>/admin/auth/callback`. The Worker never builds it from the request. */
+  redirectUri: string;
+  /**
+   * True when `origin` is a loopback `http:` origin (local development). Then the cookies have no `__Host-` prefix and
+   * no `Secure` attribute, so a browser on `http://127.0.0.1` keeps them.
+   */
+  loopback: boolean;
+}
+
+/** `<id>.apps.googleusercontent.com`, the form of a Google OAuth client id. */
+const GOOGLE_CLIENT_ID = /^[a-z0-9][a-z0-9-]{0,127}\.apps\.googleusercontent\.com$/;
+/** Printable ASCII with no space, as a Google client secret (`GOCSPX-...`). */
+const CLIENT_SECRET = /^[\x21-\x7e]{1,256}$/;
+/** 32 bytes of hex. */
+const SESSION_SECRET = /^[0-9a-fA-F]{64}$/;
+/** The hosts of a loopback ADMIN_ORIGIN. */
+const LOOPBACK_HOSTS: ReadonlySet<string> = new Set(['127.0.0.1', 'localhost']);
+/** A lower-case DNS name with at least two labels, for example `miden.team`. */
+const EMAIL_DOMAIN = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$/;
+
+/**
+ * The kind of an ADMIN_ORIGIN, or null when it is not valid. The value must be an exact origin (no path, no trailing
+ * slash, no credentials, lower case). `https`: a deployed origin. `local`: `http://127.0.0.1:<port>` or
+ * `http://localhost:<port>`, for local development only.
+ */
+function adminOriginKind(value: string): 'https' | 'local' | null {
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return null;
+  }
+  if (url.origin !== value) return null;
+  switch (url.protocol) {
+    case 'https:':
+      return 'https';
+    case 'http:':
+      return url.port !== '' && LOOPBACK_HOSTS.has(url.hostname) ? 'local' : null;
+    default:
+      return null;
+  }
+}
+
+function hexToBytes(hex: string): Uint8Array {
+  const bytes = new Uint8Array(hex.length / 2);
+  for (let index = 0; index < bytes.length; index += 1) {
+    bytes[index] = parseInt(hex.slice(index * 2, index * 2 + 2), 16);
+  }
+  return bytes;
+}
+
+/** True for a variable that holds a value. An empty string counts as not set. */
+function isSet(value: string | undefined): value is string {
+  return value !== undefined && value !== '';
+}
+
+/**
+ * The sign-in settings of the dashboard. Null when none of the five variables is set: the dashboard is off. Throws
+ * ConfigError when only some of them are set, or when a value is not valid. The message names the variable, never a
+ * value.
+ */
+export function parseAdminAuth(env: Env): AdminGoogleAuth | null {
+  const {
+    GOOGLE_CLIENT_ID: clientId,
+    GOOGLE_CLIENT_SECRET: clientSecret,
+    ADMIN_SESSION_SECRET: sessionSecret,
+    ADMIN_ORIGIN: origin,
+    ADMIN_EMAIL_DOMAIN: emailDomain
+  } = env;
+  if (![clientId, clientSecret, sessionSecret, origin, emailDomain].some(isSet)) return null;
+  if (!isSet(clientId) || !isSet(clientSecret) || !isSet(sessionSecret) || !isSet(origin) || !isSet(emailDomain)) {
+    throw new ConfigError(
+      'GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, ADMIN_SESSION_SECRET, ADMIN_ORIGIN and ADMIN_EMAIL_DOMAIN must be all ' +
+        'set or all empty.'
+    );
+  }
+  if (!GOOGLE_CLIENT_ID.test(clientId)) {
+    throw new ConfigError('GOOGLE_CLIENT_ID must be <id>.apps.googleusercontent.com.');
+  }
+  if (!CLIENT_SECRET.test(clientSecret)) {
+    throw new ConfigError('GOOGLE_CLIENT_SECRET must be printable ASCII with no space, at most 256 characters.');
+  }
+  if (!SESSION_SECRET.test(sessionSecret)) {
+    throw new ConfigError('ADMIN_SESSION_SECRET must be 64 hex characters (32 random bytes).');
+  }
+  if (!EMAIL_DOMAIN.test(emailDomain)) {
+    throw new ConfigError('ADMIN_EMAIL_DOMAIN must be a lower-case domain such as miden.team, without @.');
+  }
+  const originKind = adminOriginKind(origin);
+  if (originKind === null) {
+    throw new ConfigError(
+      'ADMIN_ORIGIN must be https://<host> with no path, or http://127.0.0.1:<port> for local development.'
+    );
+  }
+  return {
+    provider: 'google',
+    clientId,
+    clientSecret,
+    sessionSecret: hexToBytes(sessionSecret),
+    emailDomain,
+    origin,
+    redirectUri: `${origin}${GOOGLE_CALLBACK_PATH}`,
+    loopback: originKind === 'local'
+  };
+}
+
 /** The config of a route. A variable that does not parse gives `503 service_unavailable`. */
 export function routeConfig(env: Env): RelayConfig {
   try {

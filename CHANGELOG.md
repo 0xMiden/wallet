@@ -2,6 +2,7 @@
 
 ## 1.19.9 (TBD)
 
+- [FEATURE][all] Add a read-only operator dashboard API to the deposit relay service (`services/evm-relay`, under `/admin`, off by default), with Google sign-in for one Google Workspace domain: the relayer's balances on each chain with a low-gas warning, and the relay counts, transactions and gas costs of each chain (the newest 2000 relays). The service also takes the relayer key with or without `0x`.
 - [FEAT][all] The deposit relay service relays only the bridge-in calls to Miden: call rules (the targets, the function selector and fixed bytes of the calldata) for each chain of the testnet and mainnet wallet-config documents are in the Worker source, the optional `allowedCalls` of `RELAY_CONFIG` replaces them, and a served chain without rules relays no call.
 - [FIX][all] Attach closed-enum diagnostics (`bridgeRelayError`, `bridgeReceiveFailureOrigin`, `bridgeSourceNetwork`) on inbound bridge failure settlement reports and (`bridgeDepositNoticeStep`, `bridgeDepositNoticeRoute`, `bridgeDepositNoticeReason`) on pre-submit `raw_bridge_deposit_failed` deposit notices without sending raw text, addresses, hashes, amounts, arbitrary chain IDs, quotes, or identifiers.
 - [FIX][all] The EVM relay fee is now 10 % above the expected gas cost, to cover a small gas price rise between the quote and the relay.

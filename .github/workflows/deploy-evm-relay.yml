@@ -16,6 +16,10 @@ name: Deploy EVM relay
 # table (DEFAULT_NATIVE_PRICES in src/config.ts) does not have, and has no old
 # `fees` table.
 # The Durable Object migration is in wrangler.jsonc, and the deploy applies it.
+# The operator dashboard (/admin) is off in this deploy: its page is not in this
+# repository, so the release copy has no static assets, and the probe expects
+# 404 on /admin. A deploy with the dashboard is by hand (README of the service,
+# "Deploy the dashboard").
 
 on:
   workflow_dispatch:

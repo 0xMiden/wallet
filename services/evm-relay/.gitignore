@@ -1,3 +1,7 @@
 .wrangler/
 .dev.vars
+.dev.vars.*
 node_modules/
+# The build of the dashboard page, from the private dashboard repo. The folder stays, because wrangler.jsonc names it.
+admin-dist/*
+!admin-dist/.gitkeep

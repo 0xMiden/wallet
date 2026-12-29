@@ -1,9 +1,15 @@
 // Post-deploy probe of the evm-relay Worker. The deploy workflow runs it after `wrangler deploy`. It checks that the
 // deployed revision answers `/healthz`, that a configured wallet origin passes the CORS preflight, that an unknown
 // origin is refused, that `GET /v1/account` with no query answers `400 invalid_request`, and that `POST /v1/quote`
-// with the body `{}` answers `400 fee_not_needed` (sponsor mode) or `400 invalid_request` (deduct mode). The last two
-// requests prove that the router and the config are live, and they read no chain and ask no price source. The probe
-// sends no relay and writes no data.
+// with the body `{}` answers `400 fee_not_needed` (sponsor mode) or `400 invalid_request` (deduct mode). These two
+// requests prove that the router and the config are live, and they read no chain and ask no price source. Last, it
+// reads the dashboard paths with no cookie:
+// - off, the release of the workflow: `404 not_found`.
+// - on, after a deploy by hand, with EVM_RELAY_ADMIN_HOSTNAME and EVM_RELAY_GOOGLE_CLIENT_ID set: on the dashboard
+//   origin, `/admin/` redirects to `/admin/signin`, the API answers `401 unauthorized`, the sign-in page is HTML with a
+//   CSP, and `/admin/auth/login` redirects to Google with the client id and the redirect URI and sets the sign-in
+//   cookie. At a custom domain, the workers.dev URL answers `404`.
+// The probe sends no relay and writes no data. It never prints a Location header or a cookie.
 import { appendFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -16,6 +22,22 @@ const WALLET_METHODS = ['GET', 'POST'];
 const WALLET_HEADERS = ['content-type'];
 /** The answers of `POST /v1/quote` with the body `{}`: sponsor mode, then deduct mode. */
 const QUOTE_PROBE_ERRORS = ['fee_not_needed', 'invalid_request'];
+/** The dashboard paths that the probe reads with no session: an API route, and the page (a static file). */
+const DASHBOARD_PROBE_PATHS = ['/admin/api/overview', '/admin/'];
+/** The answer of a dashboard path with no session: off, the dashboard does not exist; on, the gate refuses. */
+const DASHBOARD_OFF = { status: 404, error: 'not_found' };
+const DASHBOARD_ON = { status: 401, error: 'unauthorized' };
+/**
+ * The dashboard modes: `off`; `custom-domain`, the dashboard has its own hostname; `wallet-url`, the dashboard is on
+ * the host of EVM_RELAY_URL.
+ */
+const DASHBOARD_MODES = ['off', 'custom-domain', 'wallet-url'];
+/** The authorization endpoint of Google: the Location of `/admin/auth/login`. */
+const GOOGLE_AUTHORIZE = { host: 'accounts.google.com', path: '/o/oauth2/v2/auth' };
+/** The sign-in paths (src/admin/google.ts). */
+const SIGNIN_PATH = '/admin/signin';
+const LOGIN_PATH = '/admin/auth/login';
+const GOOGLE_CALLBACK_PATH = '/admin/auth/callback';
 
 /** True when the comma-separated list holds every name as a whole token; header names ignore case. */
 const allowsEvery = (list, names, ignoreCase) => {
@@ -77,21 +99,71 @@ async function readBody(response) {
   }
 }
 
-export async function checkDeployment({ endpoint, origins, revision, fetchImpl = fetch, healthAttempts = 1 }) {
+/**
+ * The dashboard mode from EVM_RELAY_ADMIN_HOSTNAME: none is `off`, and a hostname equal to the host of the endpoint is
+ * the `wallet-url` mode.
+ */
+export function dashboardMode({ hostname, endpoint }) {
+  if (!hostname) return 'off';
+  return hostname === new URL(validateEndpoint(endpoint)).hostname ? 'wallet-url' : 'custom-domain';
+}
+
+/**
+ * The origin of the dashboard (the ADMIN_ORIGIN of the Worker): the origin of EVM_RELAY_URL in the `wallet-url` mode,
+ * else `https://<EVM_RELAY_ADMIN_HOSTNAME>`.
+ */
+function dashboardOriginOf(admin, base, hostname) {
+  if (admin === 'wallet-url') return new URL(base).origin;
+  let url;
+  try {
+    url = new URL(`https://${hostname}`);
+  } catch {
+    url = null;
+  }
+  if (typeof hostname !== 'string' || url === null || url.hostname !== hostname) {
+    throw new Error('EVM_RELAY_ADMIN_HOSTNAME must be a bare lower-case hostname');
+  }
+  return url.origin;
+}
+
+/** True when the dashboard answer is the expected JSON error, with no CORS header and no-store. */
+const isDashboardError = (response, body, expected) =>
+  response.status === expected.status &&
+  record(body) &&
+  body.error === expected.error &&
+  response.headers.get('Access-Control-Allow-Origin') === null &&
+  noStore(response);
+
+export async function checkDeployment({
+  endpoint,
+  origins,
+  revision,
+  admin = 'off',
+  adminHostname = null,
+  googleClientId = null,
+  fetchImpl = fetch,
+  healthAttempts = 1
+}) {
   const base = validateEndpoint(endpoint);
   const allowed = validateOrigins(origins);
   if (!Number.isInteger(healthAttempts) || healthAttempts < 1 || healthAttempts > 10) {
     throw new Error('Invalid health retry limit');
   }
+  if (!DASHBOARD_MODES.includes(admin)) throw new Error('Invalid dashboard mode');
+  if (admin !== 'off' && (typeof googleClientId !== 'string' || !googleClientId)) {
+    throw new Error('Set EVM_RELAY_GOOGLE_CLIENT_ID for the probe of the Google sign-in');
+  }
+  const dashboardOrigin = admin === 'off' ? null : dashboardOriginOf(admin, base, adminHostname);
 
-  const request = (path, init) =>
-    fetchImpl(`${base}${path}`, {
+  const requestAt = (url, init) =>
+    fetchImpl(url, {
       cache: 'no-store',
       redirect: 'error',
       credentials: 'omit',
       signal: AbortSignal.timeout(20_000),
       ...init
     });
+  const request = (path, init) => requestAt(`${base}${path}`, init);
 
   for (let attempt = 1; ; attempt += 1) {
     try {
@@ -173,7 +245,106 @@ export async function checkDeployment({ endpoint, origins, revision, fetchImpl =
     throw new Error('Deployed service does not route a quote with its config');
   }
 
+  // The operator dashboard, with no session. Off, the Worker answers 404 as for an unknown route: this proves too that
+  // the Worker runs before any static file.
+  if (admin !== 'off') {
+    const customDomain = admin === 'custom-domain';
+    await probeGoogleDashboard({ requestAt, base, dashboardOrigin, googleClientId, customDomain });
+    return { endpoint: base };
+  }
+  for (const path of DASHBOARD_PROBE_PATHS) {
+    const response = await request(path, { method: 'GET' });
+    if (!isDashboardError(response, await readBody(response), DASHBOARD_OFF)) {
+      throw new Error(`Deployed service does not answer 404 not_found on ${path} while the dashboard is off`);
+    }
+  }
   return { endpoint: base };
+}
+
+/** True when the media type of the Content-Type header is `text/html`. */
+const isHtml = response =>
+  (response.headers.get('Content-Type') ?? '').split(';')[0].trim().toLowerCase() === 'text/html';
+
+/**
+ * The fault of the answer of `/admin/auth/login`, or null when it is the redirect to Google: `302`, a `Location` at the
+ * authorization endpoint of Google with the client id, the redirect URI, `response_type=code` and PKCE S256, and a
+ * `Set-Cookie` header (the sign-in cookie). The text names a setting, never the Location or the cookie.
+ */
+function googleLoginFault(response, clientId, redirectUri) {
+  if (response.status !== 302) return 'it does not answer 302';
+  let location;
+  try {
+    location = new URL(response.headers.get('Location') ?? '');
+  } catch {
+    return 'its Location is not an absolute URL';
+  }
+  const params = location.searchParams;
+  switch (true) {
+    case location.protocol !== 'https:':
+    case location.host !== GOOGLE_AUTHORIZE.host:
+    case location.pathname !== GOOGLE_AUTHORIZE.path:
+    case location.username !== '' || location.password !== '':
+      return `it does not redirect to https://${GOOGLE_AUTHORIZE.host}${GOOGLE_AUTHORIZE.path}`;
+    case params.get('client_id') !== clientId:
+      return 'its client_id is not EVM_RELAY_GOOGLE_CLIENT_ID';
+    case params.get('redirect_uri') !== redirectUri:
+      return `its redirect_uri is not ${GOOGLE_CALLBACK_PATH} on the dashboard origin`;
+    case params.get('response_type') !== 'code':
+    case params.get('code_challenge_method') !== 'S256':
+    case !params.get('code_challenge'):
+      return 'it does not ask for an authorization code with PKCE (S256)';
+    case response.headers.get('Set-Cookie') === null:
+      return 'it sets no sign-in cookie';
+    default:
+      return null;
+  }
+}
+
+/**
+ * The dashboard while it is on, with no cookie and no redirect followed. On the dashboard origin: `/admin/` redirects
+ * to `/admin/signin`, the API answers `401 unauthorized`, the sign-in page is HTML with a CSP, and `/admin/auth/login`
+ * redirects to Google. In the `custom-domain` mode, the workers.dev URL (EVM_RELAY_URL) answers `404 not_found` on the
+ * dashboard paths: the Worker serves the dashboard only on its ADMIN_ORIGIN.
+ */
+async function probeGoogleDashboard({ requestAt, base, dashboardOrigin, googleClientId, customDomain }) {
+  const read = url => requestAt(url, { method: 'GET', redirect: 'manual' });
+
+  const root = await read(`${dashboardOrigin}/admin/`);
+  await root.body?.cancel();
+  if (root.status !== 302 || root.headers.get('Location') !== SIGNIN_PATH) {
+    throw new Error(`Deployed service does not redirect /admin/ to ${SIGNIN_PATH} with no session`);
+  }
+
+  const overview = await read(`${dashboardOrigin}/admin/api/overview`);
+  if (!isDashboardError(overview, await readBody(overview), DASHBOARD_ON)) {
+    throw new Error('Deployed service does not answer 401 unauthorized on /admin/api/overview with no session');
+  }
+
+  const signin = await read(`${dashboardOrigin}${SIGNIN_PATH}`);
+  await signin.body?.cancel();
+  if (signin.status !== 200 || !isHtml(signin) || signin.headers.get('Content-Security-Policy') === null) {
+    throw new Error(
+      `Deployed service does not serve the sign-in page ${SIGNIN_PATH} as HTML with a Content-Security-Policy`
+    );
+  }
+
+  const login = await read(`${dashboardOrigin}${LOGIN_PATH}`);
+  await login.body?.cancel();
+  const fault = googleLoginFault(login, googleClientId, `${dashboardOrigin}${GOOGLE_CALLBACK_PATH}`);
+  if (fault !== null) {
+    throw new Error(`Deployed service does not start the Google sign-in on ${LOGIN_PATH}: ${fault}`);
+  }
+
+  if (!customDomain) return;
+  for (const path of DASHBOARD_PROBE_PATHS) {
+    const response = await read(`${base}${path}`);
+    if (!isDashboardError(response, await readBody(response), DASHBOARD_OFF)) {
+      throw new Error(
+        `Deployed service does not answer 404 not_found on ${path} of EVM_RELAY_URL: with a custom domain, the ` +
+          'dashboard must answer only on EVM_RELAY_ADMIN_HOSTNAME'
+      );
+    }
+  }
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])) {
@@ -182,6 +353,9 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1
       endpoint: process.env.EVM_RELAY_URL,
       origins: JSON.parse(process.env.EVM_RELAY_ALLOWED_ORIGINS ?? '[]'),
       revision: process.env.EVM_RELAY_REVISION,
+      admin: dashboardMode({ hostname: process.env.EVM_RELAY_ADMIN_HOSTNAME, endpoint: process.env.EVM_RELAY_URL }),
+      adminHostname: process.env.EVM_RELAY_ADMIN_HOSTNAME,
+      googleClientId: process.env.EVM_RELAY_GOOGLE_CLIENT_ID,
       healthAttempts: 5
     });
     if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `endpoint=${result.endpoint}\n`);

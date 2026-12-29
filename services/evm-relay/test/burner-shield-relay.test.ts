@@ -26,6 +26,7 @@ import {
   bodyOf,
   chainEntry,
   createHarness,
+  fakeReceipt,
   quoteState,
   relayConfigOf,
   relayState,
@@ -224,6 +225,14 @@ describe('Burner Shield relay extensions', () => {
     expect(relayRes.status).toBe(200);
     expect(harness.reader.relayCalls[0]?.call.nonceKey).toBe(STANDARD_NONCE_KEY);
     expect(encodeExecution).toBeDefined();
+
+    // The estimate of the dashboard has the L1 data fee, as the cost of a mined OP Stack transaction has.
+    const { gasEstimate, baseFee, priorityFee } = harness.reader.relay;
+    if (gasEstimate === null) throw new Error('The relay state has no gas estimate');
+    const page = await harness.senders.directory(8453).history({ limit: 1, before: null });
+    expect(page.pending[0]?.charge?.estimatedCostWei).toBe(
+      (gasEstimate * (baseFee + priorityFee) + 50_000_000_000_000n).toString()
+    );
   });
 
   it('rejects OP-Stack relay when live l1Fee exceeds quoted tolerance', async () => {
@@ -320,7 +329,7 @@ describe('Burner Shield relay extensions', () => {
       },
       receipts: async (_chainId, hashes) => {
         receiptBatchCount += 1;
-        return hashes.map(() => status);
+        return hashes.map(() => fakeReceipt(status ?? undefined));
       },
       fees: async () => ({ baseFee: 1n, priorityFee: 1n }),
       simulate: async (_chainId, calls) => calls.map(() => 'succeeds'),
