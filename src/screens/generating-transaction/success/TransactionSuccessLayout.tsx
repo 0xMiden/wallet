@@ -322,7 +322,7 @@ export const TransactionSuccessLayout: FC<TransactionSuccessLayoutProps> = ({
           </div>
         }
       >
-        <section className="tx-stage-rise flex w-full flex-col items-center pt-6">
+        <section className="tx-stage-rise flex w-full flex-col items-center pt-2">
           {/* The moment's heading and the focus target on the view change, so the outcome is
               announced. `tabIndex={-1}` makes it focusable without joining the tab order. */}
           {summary ? (

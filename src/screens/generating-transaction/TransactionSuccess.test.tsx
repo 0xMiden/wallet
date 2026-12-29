@@ -578,7 +578,7 @@ describe('TransactionSuccess', () => {
     }
   });
 
-  it('routes SendSuccess and BridgeSuccess tx links through onViewExplorer, omits /account/bridge, and keeps consume noteIds', async () => {
+  it('routes SendSuccess and BridgeSuccess tx links through onViewExplorer, omits /account/bridge, and leaves consume noteIds to Activity', async () => {
     mockState.assetsMetadata = { 'faucet-1': { symbol: 'TST', decimals: 6 } };
     const onViewExplorer = jest.fn();
     const consumeTx = baseTransaction({
@@ -600,7 +600,7 @@ describe('TransactionSuccess', () => {
     try {
       expect(container.textContent).toContain('youReceived');
       expect(container.querySelector('a[href*="/account/bridge"]')).toBeNull();
-      expect(container.textContent).toContain('Transfer IDs');
+      expect(container.textContent).not.toContain('Transfer IDs');
       const btn = container.querySelector('button[aria-label="viewOnMidenscan"]') as HTMLButtonElement;
       expect(btn).not.toBeNull();
       btn.click();

@@ -41,7 +41,7 @@ export const SwapHero: FC<SwapHeroProps> = ({
   textClassName,
   'data-testid': testId
 }) => (
-  <section className="flex w-full flex-col items-center pt-6 text-center">
+  <section className="flex w-full flex-col items-center pt-2 text-center">
     {/* In a 72px band, the height of the send and receive receipts' single token, so the pair sits on the same line
         and the heading below starts where theirs does. */}
     <div className="flex h-18 items-center" data-carry-grow={carryValue && ''}>

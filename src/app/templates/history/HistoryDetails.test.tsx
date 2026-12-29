@@ -3340,6 +3340,18 @@ describe('HistoryDetails', () => {
       expect(screen.getByText('youReceived')).toBeInTheDocument();
     });
 
+    it('lists the same rows as its success page, with the technical ones under More details', async () => {
+      setMockRow(receiveTx({ status: 2, noteId: 'note-1', noteIds: ['note-1'], noteType: 'public' }));
+      await renderAndLoad();
+
+      const labelsIn = (root: ParentNode) =>
+        Array.from(root.querySelectorAll('[data-testid="detail-row"]')).map(row => row.getAttribute('data-label'));
+      const fold = screen.getByTestId('detail-disclosure');
+      expect(fold).toHaveAttribute('data-title', 'moreDetails');
+      expect(labelsIn(fold)).toEqual(['faucetId', 'noteTypeLabel', 'notesConsumed']);
+      expect(labelsIn(document).slice(0, 3)).toEqual(['status', 'date', 'from']);
+    });
+
     it.each([
       ['queued', 0],
       ['generating', 1],
@@ -3388,7 +3400,7 @@ describe('HistoryDetails', () => {
       await renderAndLoad();
 
       expect(rowByLabel('created')).toBeUndefined();
-      const consumed = rowByLabel('consumed')!;
+      const consumed = rowByLabel('notesConsumed')!;
       expect(consumed.querySelector('[data-testid="history-consumed-notes"]')).not.toBeNull();
       expect(Array.from(consumed.querySelectorAll('[data-testid="hash-chip"]')).map(chip => chip.textContent)).toEqual([
         'note-1',
@@ -3410,6 +3422,7 @@ describe('HistoryDetails', () => {
       await renderAndLoad();
 
       expect(rowByLabel('consumed')).toBeUndefined();
+      expect(rowByLabel('notesConsumed')).toBeUndefined();
       // And it must not degrade into "Created: 0" either - the note type alone
       // does not open the card.
       expect(rowByLabel('created')).toBeUndefined();
@@ -3421,7 +3434,7 @@ describe('HistoryDetails', () => {
       await renderAndLoad();
 
       expect(
-        Array.from(rowByLabel('consumed')!.querySelectorAll('[data-testid="hash-chip"]')).map(c => c.textContent)
+        Array.from(rowByLabel('notesConsumed')!.querySelectorAll('[data-testid="hash-chip"]')).map(c => c.textContent)
       ).toEqual(['note-1']);
     });
 
@@ -3429,7 +3442,7 @@ describe('HistoryDetails', () => {
       setMockRow(consumeTx({ noteType: 'P2ID' }));
       await renderAndLoad();
       expect(rowByLabel('noteTypeLabel')).toBeUndefined();
-      expect(rowByLabel('consumed')).toBeDefined();
+      expect(rowByLabel('notesConsumed')).toBeDefined();
     });
 
     // A "Claim All" is bounded only by how many notes the user had waiting, so

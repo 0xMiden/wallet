@@ -121,6 +121,7 @@ import { NearIntentsDepositDetails, nearIntentsDepositHero } from './NearIntents
 import { NearIntentsSendDetails, nearIntentsSendHero } from './NearIntentsSendDetails';
 import { formatOneClickBaseUnit, oneClickNetworkLabel } from './one-click-details';
 import { useReceiptArrival } from './receipt-flight';
+import { ReceiveDetails } from './ReceiveDetails';
 import { SwapDetail } from './SwapDetail';
 import { deriveSwapReceipt } from './swapReceipt';
 import { swapSolverRefusalReturnsFunds } from './swapSolverPost';
@@ -1314,7 +1315,7 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
 
       {/* Claims list the input notes they consumed; every other type counts its outputs. */}
       {consumedNoteIds.length > 0 ? (
-        <DetailRow label={t('consumed')}>
+        <DetailRow label={t(receiveHero ? 'notesConsumed' : 'consumed')}>
           <NoteIdList noteIds={consumedNoteIds} testId="history-consumed-notes" />
         </DetailRow>
       ) : (
@@ -1441,12 +1442,7 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
         ) : (
           <div className={cn('flex-1 flex min-w-0 flex-col', !command && 'overflow-y-auto overflow-x-hidden')}>
             {/* Top Section - bridges and Guardian switches use purpose-built transition heroes. */}
-            <div
-              className={cn(
-                'flex flex-col items-center justify-center pb-5',
-                statusInRows && !earnHero && !bridgedHero && !bridgeHero ? 'pt-2' : 'pt-6'
-              )}
-            >
+            <div className="flex flex-col items-center justify-center pt-2 pb-5">
               {isGuardianSwitch ? (
                 <>
                   {/* Laid out like a receive: the Guardian avatar with a switch badge, the outcome in grey,
@@ -1887,6 +1883,40 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
                     </DetailRow>
                     {hasNoteData && noteRows}
                   </EarnDetails>
+                ) : receiveHero ? (
+                  <ReceiveDetails
+                    status={statusPill}
+                    timestamp={entry.timestamp}
+                    from={
+                      fromAddress && (
+                        <ExternalLinkValue
+                          displayValue={
+                            <AccountDisplay address={fromAddress} account={account} allAccounts={allAccounts} />
+                          }
+                          href={getExplorerAccountUrl(fromAddress)}
+                        />
+                      )
+                    }
+                    fee={entry.fee}
+                    feeFaucetId={transaction?.feeFaucetId ?? configuredNativeFaucet ?? undefined}
+                    transactionId={
+                      entry.externalTxId && (
+                        <HashValue hash={entry.externalTxId} href={getExplorerTxUrl(entry.externalTxId)} />
+                      )
+                    }
+                    more={
+                      (entry.faucetId || hasNoteData) && (
+                        <>
+                          {entry.faucetId && (
+                            <DetailRow label={t('faucetId')} data-testid="history-detail-faucet-id">
+                              <HashValue hash={entry.faucetId} href={getExplorerAccountUrl(entry.faucetId)} />
+                            </DetailRow>
+                          )}
+                          {hasNoteData && noteRows}
+                        </>
+                      )
+                    }
+                  />
                 ) : (
                   <DetailSection title={t(guardianOp ? 'details' : 'transferDetails')}>
                     {statusInRows && <DetailRow label={t('status')}>{statusPill}</DetailRow>}
@@ -2318,14 +2348,20 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
             )}
 
             {/* Notes */}
-            {hasNoteData && !bridgeOut && !nearIntentsSend && !nearIntentsDeposit && !walletDeposit && !isEarnRow && (
-              <div className="mb-4">
-                <SectionDivider color={sectionDividerColor} />
-                <div>
-                  <DetailSection title={t('notesSection')}>{noteRows}</DetailSection>
+            {hasNoteData &&
+              !bridgeOut &&
+              !nearIntentsSend &&
+              !nearIntentsDeposit &&
+              !walletDeposit &&
+              !isEarnRow &&
+              !receiveHero && (
+                <div className="mb-4">
+                  <SectionDivider color={sectionDividerColor} />
+                  <div>
+                    <DetailSection title={t('notesSection')}>{noteRows}</DetailSection>
+                  </div>
                 </div>
-              </div>
-            )}
+              )}
           </div>
         )}
 
