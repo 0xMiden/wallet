@@ -82,7 +82,11 @@ import { isUsdcxExecutorSource } from 'lib/usdcx/constant';
 import { useUsdcxDestinationTransaction } from 'lib/usdcx/use-destination-transaction';
 import { DEFAULT_CHAIN_ID, evmExplorerUrl, getChain } from 'lib/walletconnect/config';
 import { Link, navigate } from 'lib/woozie';
-import { nearIntentsDeliveryOutcome, nearIntentsOutputText } from 'screens/generating-transaction/helper';
+import {
+  marketDepositOf,
+  nearIntentsDeliveryOutcome,
+  nearIntentsOutputText
+} from 'screens/generating-transaction/helper';
 import {
   consumeAssetBreakdown,
   earnMarketLabel,
@@ -100,12 +104,21 @@ import { useDepositClaimFailure } from '../EvmConnectModal/useDepositClaimFailur
 import HashChip from '../HashChip';
 import { AmountProgress } from './AmountProgress';
 import { BridgeTokenLogo } from './BridgeHero';
+import {
+  BridgeOutDetails,
+  bridgeOutChain,
+  bridgeOutHero,
+  bridgeOutReceived,
+  bridgeRoute,
+  CLAIM_STATUS_LABEL
+} from './BridgeOutDetails';
 import { DetailSection } from './DetailSection';
 import { earnDepositEyebrowKey, EarnDetails, earnWithdrawEyebrowKey, earnWithdrawRoute } from './EarnDetails';
 import { guardianHistoryIcon, guardianRecoveredActionKey } from './guardianHistoryLabels';
+import { HashValue } from './HashValue';
 import { HistoryEntryType, IHistoryEntry, midenNameActivityOf, midenNameLabelOf } from './IHistoryEntry';
 import { NearIntentsDepositDetails, nearIntentsDepositHero } from './NearIntentsDepositDetails';
-import { HashValue, NearIntentsSendDetails } from './NearIntentsSendDetails';
+import { NearIntentsSendDetails, nearIntentsSendHero } from './NearIntentsSendDetails';
 import { formatOneClickBaseUnit, oneClickNetworkLabel } from './one-click-details';
 import { useReceiptArrival } from './receipt-flight';
 import { SwapDetail } from './SwapDetail';
@@ -118,6 +131,7 @@ import {
   bridgeInRowDisplay,
   bridgeRowDisplay,
   bridgeBadgeStatusOf,
+  bridgeOutBadgeStatusOf,
   earnWithdrawAmountFields,
   earnWithdrawShowsSource,
   formatDate,
@@ -133,6 +147,7 @@ import {
   nearIntentsDepositProgressOf,
   swapSettlementOf
 } from './transactionUtils';
+import { UsdcxBurnErrorRow, UsdcxBurnRows } from './UsdcxBurnRows';
 import { useEpochReturnState } from './useEpochReturnState';
 import { useNearIntentsExpiryRender } from './useNearIntentsExpiryRender';
 import { usePaybackClaimState } from './usePaybackClaimState';
@@ -811,6 +826,7 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
           bridgeAgglayerRoute: bridge?.agglayerRoute,
           bridgeEpochAllocatorUrl: bridge?.epochAllocatorUrl,
           bridgeClaimStatus: bridge?.claimStatus,
+          bridgeClaimTxHash: bridge?.claimTxHash,
           bridgeOutputAmount: bridge?.outputAmount,
           bridgeOutputSymbol: bridge?.outputSymbol,
           bridgeIntentNonce: bridge?.intentNonce,
@@ -1108,8 +1124,14 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
     sectionPolicy?.oneClick && entry?.oneClickTracking?.direction === 'miden-to-evm'
       ? entry.oneClickTracking
       : undefined;
+  // A Perps or Predictions deposit rides a bridge out too, and keeps both sides in its hero.
+  const isMarketDeposit = marketDepositOf(transaction) !== undefined;
   const nearIntentsPair =
-    nearIntentsSend !== undefined && isBridgeOut && historyAmount !== undefined && entry?.token !== undefined
+    isMarketDeposit &&
+    nearIntentsSend !== undefined &&
+    isBridgeOut &&
+    historyAmount !== undefined &&
+    entry?.token !== undefined
       ? {
           sent: `${historyAmount} ${midenTokenLabel(bridgeConfig, entry.faucetId, entry.token)}`,
           received: nearIntentsOutputText(nearIntentsSend),
@@ -1143,8 +1165,7 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
         received: { amount: walletDepositAmounts.outAmount, symbol: walletDepositAmounts.outLabel },
         network: walletDepositNetwork
       });
-  // Once it left Miden, and unless it came back, its hero is its success receipt's: "You bridged" and both sides.
-  // A queued, running, failed, refunded, expired or unconfirmed one keeps its state's icon and status pill.
+  // Once it left Miden, and unless it came back, that hero says "You bridged". Any other state keeps its icon and pill.
   const bridgedHero =
     nearIntentsSend !== undefined &&
     entry?.status === ITransactionStatus.Completed &&
@@ -1153,8 +1174,34 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
     nearIntentsDeliveryOutcome(nearIntentsSend.phase) !== 'failed'
       ? nearIntentsPair
       : undefined;
+  // Any other bridge out has the hero and the rows of its success page.
+  const bridgeOut = entry && sectionPolicy?.bridgeClaim && !isMarketDeposit ? entry : undefined;
+  const bridgeOutNetwork = bridgeOut && bridgeOutChain(bridgeOut);
+  const bridgeOutStatus = bridgeOut
+    ? (epochReturn.status ?? (bridgeOut.isUnconfirmed ? 'unconfirmed' : bridgeOutBadgeStatusOf(bridgeOut, now)))
+    : nearIntentsSend && !isMarketDeposit && entry
+      ? entry.isUnconfirmed
+        ? 'unconfirmed'
+        : // A row an older build stored as a plain send names no provider.
+          bridgeOutBadgeStatusOf({ ...entry, bridgeProvider: 'near-intents' }, now)
+      : undefined;
+  const sentLabel = entry ? midenTokenLabel(bridgeConfig, entry.faucetId, entry.token ?? '—') : undefined;
+  const outHero =
+    bridgeOutStatus === undefined || sentLabel === undefined
+      ? undefined
+      : nearIntentsSend
+        ? nearIntentsSendHero(t, nearIntentsSend, bridgeOutStatus)
+        : bridgeOut &&
+          bridgeOutHero(t, {
+            status: bridgeOutStatus,
+            faucetId: bridgeOut.faucetId,
+            sent: { amount: bridgeOut.amount?.toString(), symbol: sentLabel },
+            received: bridgeOutReceived(bridgeOut, bridgeOut.token ?? sentLabel),
+            network: bridgeOutNetwork?.name
+          });
+  const bridgeHero = depositHero || outHero || undefined;
   // These heroes leave the status to the first row under them.
-  const statusInRows = tokenHero || isGuardianSwitch || bridgedHero !== undefined || depositHero !== undefined;
+  const statusInRows = tokenHero || isGuardianSwitch || bridgedHero !== undefined || bridgeHero !== undefined;
   // The estimate prices a bridge-in's out side, the row's exact stored amount where SwapDetail or a claim's badge
   // shows it (both round it for display), and historyAmount otherwise. An expired NEAR Intents deposit has no out
   // side, so it gets no estimate.
@@ -1183,7 +1230,9 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
     entry?.status === ITransactionStatus.Queued || entry?.status === ITransactionStatus.GeneratingTransaction;
 
   const statusPill = entry ? (
-    isBridge ? (
+    bridgeOutStatus ? (
+      <StatusBadge size="md" live status={bridgeOutStatus} data-testid="history-status-pill" />
+    ) : isBridge ? (
       // Not-confirmed wins over the route's own lifecycle (#1250 F-024): the row's
       // outcome is unknown, not the confirmed failure `bridgeStatusOf` would report.
       // A USDCx deposit and a USDCx burn read their own phases (`bridgeBadgeStatusOf`).
@@ -1219,6 +1268,41 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
       />
     )
   ) : null;
+
+  const fromAccount = fromAddress && (
+    <ExternalLinkValue
+      displayValue={<AccountDisplay address={fromAddress} account={account} allAccounts={allAccounts} />}
+      href={getExplorerAccountUrl(fromAddress)}
+    />
+  );
+  const midenTransaction = entry?.externalTxId
+    ? { hash: entry.externalTxId, href: getExplorerTxUrl(entry.externalTxId) }
+    : undefined;
+  // The transaction that paid out on the other chain: the solver's, the claim's or Circle's, once one is known.
+  const payoutHash =
+    bridgeOut?.bridgeProvider === 'usdcx'
+      ? bridgeOutStatus !== 'payoutFailed'
+        ? (bridgeOut.usdcxBurn?.payout?.transactionHash ?? usdcxDestinationTxHash)
+        : undefined
+      : (bridgeOut?.bridgeFillTxHash ?? bridgeOut?.bridgeClaimTxHash);
+  const payoutChain = bridgeOut?.bridgeFillChainId ? getChain(bridgeOut.bridgeFillChainId) : bridgeOutNetwork;
+  const bridgeOutTransactions = payoutHash
+    ? [{ hash: payoutHash, href: evmExplorerUrl(payoutChain, 'tx', payoutHash) }]
+    : undefined;
+  // Under the status, what one step of the route says that the status does not.
+  const bridgeOutStep = bridgeOut && (
+    <>
+      {bridgeOut.bridgeProvider === 'agglayer' &&
+        bridgeOut.bridgeClaimStatus &&
+        (bridgeOutStatus === 'inProgress' || bridgeOut.bridgeClaimStatus === 'failed') && (
+          <DetailRow label={t('claimStatus')}>{t(CLAIM_STATUS_LABEL[bridgeOut.bridgeClaimStatus])}</DetailRow>
+        )}
+      {bridgeOut.usdcxBurn?.phase === 'confirmed' && bridgeOutStatus !== 'burnConfirmed' && (
+        <DetailRow label={t('usdcxBurnTitle')}>{t('usdcxBurnConfirmed')}</DetailRow>
+      )}
+      {bridgeOut.usdcxBurn && <UsdcxBurnErrorRow burn={bridgeOut.usdcxBurn} />}
+    </>
+  );
 
   const noteRows = (
     <>
@@ -1360,7 +1444,7 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
             <div
               className={cn(
                 'flex flex-col items-center justify-center pb-5',
-                statusInRows && !earnHero && !bridgedHero && !depositHero ? 'pt-2' : 'pt-6'
+                statusInRows && !earnHero && !bridgedHero && !bridgeHero ? 'pt-2' : 'pt-6'
               )}
             >
               {isGuardianSwitch ? (
@@ -1417,21 +1501,24 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
                       .join(' · ')}
                   </p>
                 </>
-              ) : depositHero ? (
+              ) : bridgeHero ? (
                 <>
                   <span className="flex" data-carry-grow="">
-                    {depositHero.visual}
+                    {bridgeHero.visual}
                   </span>
-                  <h2 className="flex w-full flex-col items-center" data-testid="deposit-hero">
+                  <h2
+                    className="flex w-full flex-col items-center"
+                    data-testid={outHero ? 'bridged-hero' : 'deposit-hero'}
+                  >
                     <span data-carry-late="" className={RECEIPT_EYEBROW_CLASS}>
-                      {depositHero.eyebrow}
+                      {bridgeHero.eyebrow}
                     </span>
                     <span className={RECEIPT_HEADLINE_CLASS}>
-                      <PairAmounts from={depositHero.amount} carryValue={transactionId} />
+                      <PairAmounts from={bridgeHero.amount} carryValue={transactionId} />
                     </span>
                   </h2>
                   <div data-carry-late="" className="-mt-0.5 text-center">
-                    {depositHero.caption}
+                    {bridgeHero.caption}
                   </div>
                 </>
               ) : rotationGuardianEndpoint ? (
@@ -1549,25 +1636,78 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
               {/* A Guardian switch's change card already closes the hero, so it takes no colored rule. */}
               <SectionDivider color={sectionDividerColor} />
               <div>
-                {nearIntentsSend ? (
-                  <NearIntentsSendDetails
-                    entry={entry}
-                    tracking={nearIntentsSend}
-                    status={statusInRows ? statusPill : undefined}
-                    feeFaucetId={transaction?.feeFaucetId ?? configuredNativeFaucet ?? undefined}
-                    from={
-                      fromAddress && (
-                        <ExternalLinkValue
-                          displayValue={
-                            <AccountDisplay address={fromAddress} account={account} allAccounts={allAccounts} />
-                          }
-                          href={getExplorerAccountUrl(fromAddress)}
-                        />
-                      )
-                    }
-                  >
-                    {hasNoteData && noteRows}
-                  </NearIntentsSendDetails>
+                {bridgeOut ? (
+                  <div className="mb-4">
+                    <BridgeOutDetails
+                      status={statusPill}
+                      timestamp={entry.timestamp}
+                      network={
+                        bridgeOutNetwork
+                          ? undefined
+                          : (bridgeOut.bridgeDestinationNetwork ?? DEFAULT_CHAIN_ID).toString()
+                      }
+                      to={bridgeOut.bridgeDestinationAddress}
+                      toHref={
+                        bridgeOut.bridgeDestinationAddress
+                          ? evmExplorerUrl(bridgeOutNetwork, 'address', bridgeOut.bridgeDestinationAddress)
+                          : undefined
+                      }
+                      route={bridgeRoute(t, bridgeOut.bridgeProvider)}
+                      fee={entry.fee}
+                      feeFaucetId={transaction?.feeFaucetId ?? configuredNativeFaucet ?? undefined}
+                      transaction={midenTransaction}
+                      destinationTransactions={bridgeOutTransactions}
+                      step={bridgeOutStep}
+                      more={
+                        <>
+                          {approximateUsdAmount && (
+                            <DetailRow label={t('tokenDetailValue')}>{approximateUsdAmount}</DetailRow>
+                          )}
+                          {/* In full here: the hero rounds it. */}
+                          {bridgeOut.amount !== undefined && (
+                            <DetailRow label={t('amountSent')} token={{ faucetId: bridgeOut.faucetId }}>
+                              {`${formatMoneyAmount(bridgeOut.amount.toString(), 'typed')} ${sentLabel}`}
+                            </DetailRow>
+                          )}
+                          {fromAccount && <DetailRow label={t('from')}>{fromAccount}</DetailRow>}
+                          {bridgeOut.faucetId && (
+                            <DetailRow label={t('faucetId')} data-testid="history-detail-faucet-id">
+                              <HashValue hash={bridgeOut.faucetId} href={getExplorerAccountUrl(bridgeOut.faucetId)} />
+                            </DetailRow>
+                          )}
+                          {bridgeOut.usdcxBurn && (
+                            <UsdcxBurnRows
+                              burn={bridgeOut.usdcxBurn}
+                              faucetId={bridgeOut.faucetId}
+                              sentAmount={transaction?.amount}
+                            />
+                          )}
+                          {hasNoteData && noteRows}
+                        </>
+                      }
+                    />
+                  </div>
+                ) : nearIntentsSend ? (
+                  <div className="mb-4" data-testid="one-click-history-details">
+                    <NearIntentsSendDetails
+                      tracking={nearIntentsSend}
+                      status={statusInRows ? statusPill : undefined}
+                      timestamp={entry.timestamp}
+                      fee={entry.fee}
+                      feeFaucetId={transaction?.feeFaucetId ?? configuredNativeFaucet ?? undefined}
+                      transaction={midenTransaction}
+                      pairHero={isMarketDeposit}
+                      activity={{
+                        faucetId: entry.faucetId,
+                        from: fromAccount,
+                        value: approximateUsdAmount,
+                        notes: hasNoteData && noteRows
+                      }}
+                    />
+                    {!isMarketDeposit && nearIntentsSend.phase === 'refunded' && (
+                      <p className="mt-3 text-caption text-muted">{t('nearIntentsSendRefundedDescription')}</p>
+                    )}
+                  </div>
                 ) : nearIntentsDeposit ? (
                   <div className="mb-4" data-testid="one-click-history-details">
                     <NearIntentsDepositDetails
@@ -2062,11 +2202,14 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
 
             {sectionPolicy?.bridgeClaim && (
               <>
-                <div>
-                  <SectionDivider color={sectionDividerColor} />
-                </div>
+                {!bridgeOut && (
+                  <div>
+                    <SectionDivider color={sectionDividerColor} />
+                  </div>
+                )}
                 <BridgeClaimSection
                   entry={entry}
+                  actionsOnly={bridgeOut !== undefined}
                   restoredFromBackup={transaction?.restoredFromBackup === true}
                   destinationTxHash={entry.usdcxBurn?.payout?.transactionHash ?? usdcxDestinationTxHash}
                   sentAmount={transaction?.amount}
@@ -2175,7 +2318,7 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
             )}
 
             {/* Notes */}
-            {hasNoteData && !nearIntentsSend && !nearIntentsDeposit && !walletDeposit && !isEarnRow && (
+            {hasNoteData && !bridgeOut && !nearIntentsSend && !nearIntentsDeposit && !walletDeposit && !isEarnRow && (
               <div className="mb-4">
                 <SectionDivider color={sectionDividerColor} />
                 <div>

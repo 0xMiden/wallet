@@ -22,6 +22,7 @@ import { formatAmount } from 'lib/shared/format';
 import { HistoryEntryType, IHistoryEntry } from './IHistoryEntry';
 import {
   bridgeBadgeStatusOf,
+  bridgeOutBadgeStatusOf,
   bridgeInRowDisplay,
   bridgeRowDisplay,
   bridgeStatusOf,
@@ -712,6 +713,36 @@ describe('creditedAmount', () => {
     expect(creditedAmount(100n, undefined)).toBeUndefined();
     expect(creditedAmount(undefined, { symbol: 'USDC', name: 'USDC', decimals: 6 })).toBeUndefined();
     expect(mockFormatAmount).not.toHaveBeenCalled();
+  });
+});
+
+describe('bridgeOutBadgeStatusOf', () => {
+  const completed = { status: ITransactionStatus.Completed };
+
+  it('is in progress from the completed Miden side until the other chain has the money', () => {
+    expect(bridgeOutBadgeStatusOf({ ...completed, bridgeProvider: 'epoch' })).toBe('inProgress');
+    expect(bridgeOutBadgeStatusOf({ ...completed, bridgeProvider: 'epoch', bridgeEpochStatus: 'confirmed' })).toBe(
+      'confirmed'
+    );
+    expect(bridgeOutBadgeStatusOf({ ...completed, bridgeProvider: 'agglayer', bridgeClaimStatus: 'ready' })).toBe(
+      'inProgress'
+    );
+    expect(bridgeOutBadgeStatusOf({ ...completed, bridgeProvider: 'agglayer', bridgeClaimStatus: 'claimed' })).toBe(
+      'confirmed'
+    );
+  });
+
+  it('stays pending while the Miden side runs, and failed when that side failed', () => {
+    expect(bridgeOutBadgeStatusOf({ status: ITransactionStatus.GeneratingTransaction, bridgeProvider: 'epoch' })).toBe(
+      'pending'
+    );
+    expect(
+      bridgeOutBadgeStatusOf({
+        status: ITransactionStatus.Failed,
+        bridgeProvider: 'epoch',
+        bridgeEpochStatus: 'confirmed'
+      })
+    ).toBe('failed');
   });
 });
 

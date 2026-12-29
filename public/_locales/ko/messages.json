@@ -283,15 +283,6 @@
     "message": "입금 주소 생성",
     "englishSource": "Generating deposit address"
   },
-  "nearIntentsSendDeliveredDescription": {
-    "message": "NEAR Intents가 $network$를 통해 결제를 처리했습니다.",
-    "englishSource": "NEAR Intents delivered the payment on $network$.",
-    "placeholders": {
-      "network": {
-        "content": "$1"
-      }
-    }
-  },
   "nearIntentsSendDeliveryStatus": {
     "message": "인도 상태",
     "englishSource": "Delivery status"
@@ -335,15 +326,6 @@
   "nearIntentsYouReceived": {
     "message": "수신자가 받았습니다",
     "englishSource": "Recipient got"
-  },
-  "nearIntentsViewOnExplorer": {
-    "message": "$network$ 탐색기에서 보기",
-    "englishSource": "View on the $network$ explorer",
-    "placeholders": {
-      "network": {
-        "content": "$1"
-      }
-    }
   },
   "bridgeRouteUnavailableBody": {
     "message": "이 이체에는 이 경로를 사용할 수 없습니다. 사용 가능한 다른 경로를 통해 계속 진행할 수 있습니다. 이 화면에서는 아직 거래가 제출되지 않았습니다.",
@@ -2337,6 +2319,26 @@
         "content": "$2"
       }
     }
+  },
+  "bridging": {
+    "message": "브리지 중",
+    "englishSource": "Bridging"
+  },
+  "bridgeYouSentTo": {
+    "message": "$network$로 <b>$amount$</b>을(를) 보냈습니다",
+    "englishSource": "You sent <b>$amount$</b> to $network$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      },
+      "network": {
+        "content": "$2"
+      }
+    }
+  },
+  "amountSent": {
+    "message": "보낸 금액",
+    "englishSource": "Amount sent"
   },
   "depositSendFrom": {
     "message": "$network$에서 <b>$amount$</b>을(를) 보내세요",
@@ -5587,18 +5589,6 @@
   "bridgeRouteViaCircle": {
     "message": "Circle를 통해",
     "englishSource": "Via Circle"
-  },
-  "bridgeRouteViaOneClick": {
-    "message": "1Click을 통해",
-    "englishSource": "Via 1Click"
-  },
-  "bridgeSpeedFast": {
-    "message": "빠름",
-    "englishSource": "Fast"
-  },
-  "bridgeSpeedSlow": {
-    "message": "느림",
-    "englishSource": "Slow"
   },
   "swapOrderCreated": {
     "message": "스왑 주문이 생성되었습니다!",

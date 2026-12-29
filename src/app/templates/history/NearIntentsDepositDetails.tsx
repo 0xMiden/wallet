@@ -14,7 +14,7 @@ import { nearIntentsReceivedValue, nearIntentsSentValue } from 'screens/near-int
 import { BridgeTokenLogo } from './BridgeHero';
 import { DepositCaption, type DepositHero } from './DepositHero';
 import { DetailSection } from './DetailSection';
-import { HashValue } from './NearIntentsSendDetails';
+import { HashValue } from './HashValue';
 import {
   formatOneClickBaseUnit,
   oneClickDestinationTxHref,

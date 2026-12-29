@@ -383,7 +383,7 @@ export const nearIntentsDepositProgressOf = (
   return progress === undefined ? undefined : { deposited, total, progress };
 };
 
-const outboundNearIntentsStatusOf = (entry: IHistoryEntry): BridgeStatus => {
+const outboundNearIntentsStatusOf = (entry: Pick<IHistoryEntry, 'oneClickTracking'>): BridgeStatus => {
   switch (entry.oneClickTracking?.phase) {
     case 'delivered':
       return 'confirmed';
@@ -405,6 +405,35 @@ export const isUnconfirmedEpochReceive = (inputs: IBridgedReceiveExtraInputs | u
   !inputs.intentNonce &&
   !inputs.epochLockedDeposit;
 
+/** What the state of a bridge out of Miden is read from, on its Activity row and on its success page. */
+export type BridgeOutState = Pick<
+  IHistoryEntry,
+  | 'status'
+  | 'bridgeProvider'
+  | 'bridgeClaimStatus'
+  | 'bridgeEpochStatus'
+  | 'oneClickTracking'
+  | 'usdcxBurn'
+  | 'bridgeSettledAt'
+  | 'restoredFromBackup'
+>;
+
+const outboundBridgeStatusOf = (row: BridgeOutState): BridgeStatus => {
+  if (row.status === ITransactionStatus.Failed) return 'failed';
+  switch (row.bridgeProvider) {
+    case 'usdcx':
+      if (isUsdcxPayoutConfirmed(row.usdcxBurn)) return 'confirmed';
+      return row.usdcxBurn?.phase === 'discarded' ? 'failed' : 'pending';
+    case 'agglayer':
+      if (row.bridgeClaimStatus === 'claimed') return 'confirmed';
+      return row.bridgeClaimStatus === 'failed' ? 'failed' : 'pending';
+    case 'near-intents':
+      return outboundNearIntentsStatusOf(row);
+    default:
+      return row.bridgeEpochStatus ?? 'pending';
+  }
+};
+
 /**
  * Normalize a `bridged-send` row to a single Pending/Confirmed/Failed status
  * across both routes: Agglayer derives it from the L1 claim lifecycle, Epoch from
@@ -425,18 +454,7 @@ export const bridgeStatusOf = (entry: IHistoryEntry, now = Date.now()): BridgeSt
     return 'pending';
   }
   if (entry.txType === 'consume' && entry.bridgeInProvider) return 'confirmed';
-  if (entry.bridgeProvider === 'usdcx') {
-    if (isUsdcxPayoutConfirmed(entry.usdcxBurn)) return 'confirmed';
-    if (entry.usdcxBurn?.phase === 'discarded') return 'failed';
-    return 'pending';
-  }
-  if (entry.bridgeProvider === 'agglayer') {
-    if (entry.bridgeClaimStatus === 'claimed') return 'confirmed';
-    if (entry.bridgeClaimStatus === 'failed') return 'failed';
-    return 'pending';
-  }
-  if (entry.bridgeProvider === 'near-intents') return outboundNearIntentsStatusOf(entry);
-  return entry.bridgeEpochStatus ?? 'pending';
+  return outboundBridgeStatusOf(entry);
 };
 
 /** A USDCx row in either direction: a deposit through xReserve, or a burn. Its badge is `bridgeBadgeStatusOf`. */
@@ -452,10 +470,36 @@ export const lockedDepositStateOf = (
 /** A bridge row whose badge is `bridgeBadgeStatusOf` and not the plain Pending/Confirmed/Failed status. */
 export const hasOwnBridgeBadge = (entry: IHistoryEntry): boolean =>
   isUsdcxBridgeEntry(entry) ||
-  entry.bridgeProvider === 'near-intents' ||
+  entry.txType === 'bridged-send' ||
   entry.bridgeInProvider === 'near-intents' ||
   entry.bridgeInStoppedBeforeSource === true ||
   lockedDepositStateOf(entry) !== undefined;
+
+/**
+ * The badge of a bridge out of Miden, on its Activity row, its Activity page and its success page. Once its Miden side
+ * completed it is on its way until the other chain has the money. A USDCx burn reads its own phases.
+ */
+export function bridgeOutBadgeStatusOf(row: BridgeOutState, now = Date.now()): Status {
+  if (row.status === ITransactionStatus.Failed) return 'failed';
+  if (row.bridgeProvider !== 'usdcx') {
+    const status = outboundBridgeStatusOf(row);
+    return status === 'pending' && row.status === ITransactionStatus.Completed ? 'inProgress' : status;
+  }
+  switch (row.usdcxBurn?.phase) {
+    case 'confirmed':
+      if (isUsdcxPayoutFailed(row.usdcxBurn)) return 'payoutFailed';
+      if (isUsdcxPayoutConfirmed(row.usdcxBurn)) return 'confirmed';
+      return isUsdcxPayoutDelayed(row.usdcxBurn, row.bridgeSettledAt, now, row.restoredFromBackup === true)
+        ? 'payoutDelayed'
+        : 'burnConfirmed';
+    case 'discarded':
+      return 'burnDiscarded';
+    case 'consuming':
+      return 'burnConsuming';
+    default:
+      return 'burnPending';
+  }
+}
 
 /**
  * The badge of a bridge row. A NEAR Intents deposit whose address still waits for the deposit reads Waiting for
@@ -495,26 +539,7 @@ export function bridgeBadgeStatusOf(entry: IHistoryEntry, now = Date.now()): Sta
     const received = entry.txType === 'consume' || entry.bridgeInPhase === 'received';
     return received ? 'completed' : bridgeStatusOf(entry, now);
   }
-  // A NEAR Intents send whose Miden side completed is on its way, as its success receipt says.
-  if (entry.bridgeProvider === 'near-intents' && entry.txType === 'bridged-send') {
-    const status = bridgeStatusOf(entry, now);
-    return status === 'pending' && entry.status === ITransactionStatus.Completed ? 'inProgress' : status;
-  }
-  if (entry.bridgeProvider !== 'usdcx' || entry.txType !== 'bridged-send') return bridgeStatusOf(entry, now);
-  switch (entry.usdcxBurn?.phase) {
-    case 'confirmed':
-      if (isUsdcxPayoutFailed(entry.usdcxBurn)) return 'payoutFailed';
-      if (isUsdcxPayoutConfirmed(entry.usdcxBurn)) return 'confirmed';
-      return isUsdcxPayoutDelayed(entry.usdcxBurn, entry.bridgeSettledAt, now, entry.restoredFromBackup === true)
-        ? 'payoutDelayed'
-        : 'burnConfirmed';
-    case 'discarded':
-      return 'burnDiscarded';
-    case 'consuming':
-      return 'burnConsuming';
-    default:
-      return 'burnPending';
-  }
+  return entry.txType === 'bridged-send' ? bridgeOutBadgeStatusOf(entry, now) : bridgeStatusOf(entry, now);
 }
 
 export interface BridgeRowDisplay {

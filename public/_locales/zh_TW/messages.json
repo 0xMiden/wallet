@@ -283,15 +283,6 @@
     "message": "生成存款地址",
     "englishSource": "Generating deposit address"
   },
-  "nearIntentsSendDeliveredDescription": {
-    "message": "NEAR Intents 已透過 $network$ 完成付款。",
-    "englishSource": "NEAR Intents delivered the payment on $network$.",
-    "placeholders": {
-      "network": {
-        "content": "$1"
-      }
-    }
-  },
   "nearIntentsSendDeliveryStatus": {
     "message": "交割狀態",
     "englishSource": "Delivery status"
@@ -335,15 +326,6 @@
   "nearIntentsYouReceived": {
     "message": "收件者收到",
     "englishSource": "Recipient got"
-  },
-  "nearIntentsViewOnExplorer": {
-    "message": "在 $network$ 區塊鏈瀏覽器上查看",
-    "englishSource": "View on the $network$ explorer",
-    "placeholders": {
-      "network": {
-        "content": "$1"
-      }
-    }
   },
   "bridgeRouteUnavailableBody": {
     "message": "此轉帳無法使用此路徑。您可以選擇其他可用的路徑繼續操作。此畫面尚未提交任何交易。",
@@ -2337,6 +2319,26 @@
         "content": "$2"
       }
     }
+  },
+  "bridging": {
+    "message": "正在橋接",
+    "englishSource": "Bridging"
+  },
+  "bridgeYouSentTo": {
+    "message": "您已向 $network$ 傳送 <b>$amount$</b>",
+    "englishSource": "You sent <b>$amount$</b> to $network$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      },
+      "network": {
+        "content": "$2"
+      }
+    }
+  },
+  "amountSent": {
+    "message": "傳送金額",
+    "englishSource": "Amount sent"
   },
   "depositSendFrom": {
     "message": "請從 $network$ 傳送 <b>$amount$</b>",
@@ -5587,18 +5589,6 @@
   "bridgeRouteViaCircle": {
     "message": "經由 Circle",
     "englishSource": "Via Circle"
-  },
-  "bridgeRouteViaOneClick": {
-    "message": "透過 1Click",
-    "englishSource": "Via 1Click"
-  },
-  "bridgeSpeedFast": {
-    "message": "快速",
-    "englishSource": "Fast"
-  },
-  "bridgeSpeedSlow": {
-    "message": "緩慢",
-    "englishSource": "Slow"
   },
   "swapOrderCreated": {
     "message": "掉期訂單已建立！",

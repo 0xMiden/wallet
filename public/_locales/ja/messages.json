@@ -283,15 +283,6 @@
     "message": "入金アドレスの生成",
     "englishSource": "Generating deposit address"
   },
-  "nearIntentsSendDeliveredDescription": {
-    "message": "NEAR Intentsは$network$上で支払いを完了しました。",
-    "englishSource": "NEAR Intents delivered the payment on $network$.",
-    "placeholders": {
-      "network": {
-        "content": "$1"
-      }
-    }
-  },
   "nearIntentsSendDeliveryStatus": {
     "message": "受渡状況",
     "englishSource": "Delivery status"
@@ -335,15 +326,6 @@
   "nearIntentsYouReceived": {
     "message": "受取人は受け取りました",
     "englishSource": "Recipient got"
-  },
-  "nearIntentsViewOnExplorer": {
-    "message": "$network$エクスプローラーで表示",
-    "englishSource": "View on the $network$ explorer",
-    "placeholders": {
-      "network": {
-        "content": "$1"
-      }
-    }
   },
   "bridgeRouteUnavailableBody": {
     "message": "この送金には、この経路は利用できません。利用可能な別の経路で続行してください。この画面からは取引が送信されていません。",
@@ -2337,6 +2319,26 @@
         "content": "$2"
       }
     }
+  },
+  "bridging": {
+    "message": "ブリッジ中",
+    "englishSource": "Bridging"
+  },
+  "bridgeYouSentTo": {
+    "message": "$network$ へ <b>$amount$</b> を送信しました",
+    "englishSource": "You sent <b>$amount$</b> to $network$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      },
+      "network": {
+        "content": "$2"
+      }
+    }
+  },
+  "amountSent": {
+    "message": "送信額",
+    "englishSource": "Amount sent"
   },
   "depositSendFrom": {
     "message": "$network$ から <b>$amount$</b> を送信してください",
@@ -5587,18 +5589,6 @@
   "bridgeRouteViaCircle": {
     "message": "Circle経由",
     "englishSource": "Via Circle"
-  },
-  "bridgeRouteViaOneClick": {
-    "message": "1Click経由",
-    "englishSource": "Via 1Click"
-  },
-  "bridgeSpeedFast": {
-    "message": "速い",
-    "englishSource": "Fast"
-  },
-  "bridgeSpeedSlow": {
-    "message": "遅い",
-    "englishSource": "Slow"
   },
   "swapOrderCreated": {
     "message": "スワップ注文が作成されました！",

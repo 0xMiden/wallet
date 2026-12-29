@@ -283,15 +283,6 @@
     "message": "Generating deposit address",
     "englishSource": "Generating deposit address"
   },
-  "nearIntentsSendDeliveredDescription": {
-    "message": "NEAR Intents delivered the payment on $network$.",
-    "englishSource": "NEAR Intents delivered the payment on $network$.",
-    "placeholders": {
-      "network": {
-        "content": "$1"
-      }
-    }
-  },
   "nearIntentsSendDeliveryStatus": {
     "message": "Delivery status",
     "englishSource": "Delivery status"
@@ -335,15 +326,6 @@
   "nearIntentsYouReceived": {
     "message": "Recipient got",
     "englishSource": "Recipient got"
-  },
-  "nearIntentsViewOnExplorer": {
-    "message": "View on the $network$ explorer",
-    "englishSource": "View on the $network$ explorer",
-    "placeholders": {
-      "network": {
-        "content": "$1"
-      }
-    }
   },
   "bridgeRouteUnavailableBody": {
     "message": "This route is unavailable for this transfer. You can continue with another available route. No transaction has been submitted from this screen.",
@@ -2337,6 +2319,26 @@
         "content": "$2"
       }
     }
+  },
+  "bridging": {
+    "message": "Bridging",
+    "englishSource": "Bridging"
+  },
+  "bridgeYouSentTo": {
+    "message": "You sent <b>$amount$</b> to $network$",
+    "englishSource": "You sent <b>$amount$</b> to $network$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      },
+      "network": {
+        "content": "$2"
+      }
+    }
+  },
+  "amountSent": {
+    "message": "Amount sent",
+    "englishSource": "Amount sent"
   },
   "depositSendFrom": {
     "message": "Send <b>$amount$</b> from $network$",
@@ -5587,18 +5589,6 @@
   "bridgeRouteViaCircle": {
     "message": "Via Circle",
     "englishSource": "Via Circle"
-  },
-  "bridgeRouteViaOneClick": {
-    "message": "Via 1Click",
-    "englishSource": "Via 1Click"
-  },
-  "bridgeSpeedFast": {
-    "message": "Fast",
-    "englishSource": "Fast"
-  },
-  "bridgeSpeedSlow": {
-    "message": "Slow",
-    "englishSource": "Slow"
   },
   "swapOrderCreated": {
     "message": "Swap order created!",

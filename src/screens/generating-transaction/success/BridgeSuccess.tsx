@@ -3,25 +3,30 @@ import React, { FC } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import useMidenFaucetId from 'app/hooks/useMidenFaucetId';
-import { ReactComponent as InfoIcon } from 'app/icons/information.svg';
-import HashChip from 'app/templates/HashChip';
-import { BridgeTokenLogo } from 'app/templates/history/BridgeHero';
-import { DetailSection } from 'app/templates/history/DetailSection';
-import { ExternalLinkValue } from 'app/templates/history/TransactionStatus';
-import { formatDate } from 'app/templates/history/transactionUtils';
+import {
+  BridgeOutDetails,
+  bridgeOutChain,
+  bridgeOutHero,
+  bridgeOutReceived,
+  bridgeOutStage,
+  bridgeRoute
+} from 'app/templates/history/BridgeOutDetails';
+import { bridgeOutBadgeStatusOf } from 'app/templates/history/transactionUtils';
 import { ButtonVariant } from 'components/Button';
 import { accentForTransactionType } from 'components/flow/accent';
 import { DetailRow } from 'components/ui/DetailCard';
-import { Status, StatusBadge } from 'components/ui/StatusBadge';
-import { IBridgedSendExtraInputs } from 'lib/miden/db/types';
+import { PairAmounts } from 'components/ui/PairAmounts';
+import { StatusBadge } from 'components/ui/StatusBadge';
+import { IBridgedSendExtraInputs, ITransactionStatus } from 'lib/miden/db/types';
+import { hasKnownScale } from 'lib/miden/metadata/scale';
 import { getExplorerTxUrl } from 'lib/miden-chain/constants';
-import { openExternalUrl } from 'lib/mobile/external-browser';
-import { isUsdcxPayoutConfirmed, isUsdcxPayoutDelayed, isUsdcxPayoutFailed } from 'lib/usdcx/destination-status';
-import { DEFAULT_CHAIN_ID, evmExplorerUrl, getChain } from 'lib/walletconnect/config';
+import { midenTokenLabel } from 'lib/remote-config/token-labels';
+import { useBridgeConfigSnapshot } from 'lib/remote-config/use-feature-availability';
+import { formatAmount } from 'lib/shared/format';
+import { evmExplorerUrl } from 'lib/walletconnect/config';
 import { navigate } from 'lib/woozie';
-import { truncateAddress } from 'utils/string';
 
-import { bridgeRouteValue, bridgeSpeedLabel } from './receipt';
+import { ReceiptNote } from './ReceiptNote';
 import { TransactionSuccessLayout, TransactionSuccessProps, useReceiptAmount } from './TransactionSuccessLayout';
 
 export interface BridgeSuccessProps extends TransactionSuccessProps {
@@ -29,33 +34,10 @@ export interface BridgeSuccessProps extends TransactionSuccessProps {
   bridgedInputs: IBridgedSendExtraInputs;
 }
 
-/** A USDCx burn's state as the Activity page's badge reads it; any other bridge is still on its way. */
-const bridgeStatusOf = (
-  bridgedInputs: IBridgedSendExtraInputs,
-  settledAtMs: number | undefined,
-  restoredFromBackup: boolean
-): Status => {
-  if (bridgedInputs.provider !== 'usdcx') return 'inProgress';
-  switch (bridgedInputs.usdcxBurn?.phase) {
-    case 'confirmed':
-      if (isUsdcxPayoutFailed(bridgedInputs.usdcxBurn)) return 'payoutFailed';
-      if (isUsdcxPayoutConfirmed(bridgedInputs.usdcxBurn)) return 'confirmed';
-      return isUsdcxPayoutDelayed(bridgedInputs.usdcxBurn, settledAtMs, Date.now(), restoredFromBackup)
-        ? 'payoutDelayed'
-        : 'burnConfirmed';
-    case 'discarded':
-      return 'burnDiscarded';
-    case 'consuming':
-      return 'burnConsuming';
-    default:
-      return 'burnPending';
-  }
-};
-
 /**
- * Success receipt for a send routed out of Miden through a bridge, in the Activity layout the send,
- * receive and swap receipts share: the token with the bridge's slate mark, "You bridged", the amount,
- * the destination network under it, then the bridge's rows side by side.
+ * Success receipt for a send routed out of Miden through a bridge, in the hero and rows of its Activity page: the
+ * amount that arrives, what was sent for it, then the bridge's rows. It opens when the Miden side completes, so it
+ * says "Bridging" and where to follow it until the other chain has the money.
  */
 export const BridgeSuccess: FC<BridgeSuccessProps> = ({
   transaction,
@@ -65,118 +47,98 @@ export const BridgeSuccess: FC<BridgeSuccessProps> = ({
   bridgedInputs
 }) => {
   const { t } = useTranslation();
-  const { amountText, feeText } = useReceiptAmount(transaction);
+  const { tokenMetadata, tokenSymbol, feeText } = useReceiptAmount(transaction);
+  const bridgeConfig = useBridgeConfigSnapshot({ load: false });
   const nativeFaucetId = useMidenFaucetId();
   const isUsdcx = bridgedInputs.provider === 'usdcx';
-  const payoutFailed = isUsdcxPayoutFailed(bridgedInputs.usdcxBurn);
-  const destinationAddress = bridgedInputs.destinationAddress ?? transaction?.secondaryAccountId;
-  // The same chain the Activity page names: Agglayer stores its bridge's network id, so its route's chain id wins.
-  const destinationChain = getChain(
-    bridgedInputs.agglayerRoute?.chainId ?? bridgedInputs.destinationNetwork ?? DEFAULT_CHAIN_ID
-  );
-  const networkName = bridgedInputs.destinationChain?.name ?? destinationChain?.name;
-  const destinationExplorerUrl = destinationAddress
-    ? evmExplorerUrl(destinationChain, 'address', destinationAddress)
-    : undefined;
-  const route = isUsdcx
-    ? t('usdcxRouteLabel')
-    : `${bridgeSpeedLabel(t, bridgedInputs.provider)} · ${bridgeRouteValue(t, bridgedInputs.provider)}`;
   const timestamp = transaction?.completedAt ?? transaction?.initiatedAt;
-  const bridgeStatus = bridgeStatusOf(
-    bridgedInputs,
-    timestamp !== undefined ? timestamp * 1000 : undefined,
-    transaction?.restoredFromBackup === true
-  );
+  const row = {
+    status: ITransactionStatus.Completed,
+    bridgeProvider: bridgedInputs.provider,
+    bridgeClaimStatus: bridgedInputs.claimStatus,
+    bridgeEpochStatus: bridgedInputs.epochStatus,
+    bridgeAgglayerRoute: bridgedInputs.agglayerRoute,
+    bridgeDestinationNetwork: bridgedInputs.destinationNetwork,
+    bridgeOutputAmount: bridgedInputs.outputAmount,
+    bridgeOutputSymbol: bridgedInputs.outputSymbol,
+    bridgeSettledAt: timestamp !== undefined ? timestamp * 1000 : undefined,
+    oneClickTracking: bridgedInputs.oneClick,
+    usdcxBurn: bridgedInputs.usdcxBurn,
+    restoredFromBackup: transaction?.restoredFromBackup
+  };
+  const status = bridgeOutBadgeStatusOf(row);
+  const stage = bridgeOutStage(status);
+  const chain = bridgeOutChain(row);
+  const networkName = bridgedInputs.destinationChain?.name ?? chain?.name;
+  const destinationAddress = bridgedInputs.destinationAddress ?? transaction?.secondaryAccountId;
+  const hero = bridgeOutHero(t, {
+    status,
+    faucetId: transaction?.faucetId,
+    sent: {
+      amount:
+        transaction?.amount !== undefined && hasKnownScale(tokenMetadata)
+          ? formatAmount(transaction.amount, tokenMetadata.decimals)
+          : undefined,
+      symbol: midenTokenLabel(bridgeConfig, transaction?.faucetId, tokenSymbol)
+    },
+    received: bridgeOutReceived(row, tokenSymbol),
+    network: networkName
+  });
 
   return (
     <TransactionSuccessLayout
       headerTitle=""
       accent={accentForTransactionType(transaction?.type)}
-      title={t('youBridged')}
-      summary={
-        amountText
-          ? {
-              visual: <BridgeTokenLogo faucetId={transaction?.faucetId} />,
-              eyebrow: t('youBridged'),
-              amount: amountText,
-              caption: networkName ? (
-                <p className="text-sm font-medium text-muted">{t('bridgedToNetwork', { network: networkName })}</p>
-              ) : undefined
-            }
-          : undefined
-      }
+      title={hero.eyebrow}
+      summary={{ ...hero, amount: <PairAmounts from={hero.amount} /> }}
+      footerDescription={status === 'payoutDelayed' ? t('usdcxPayoutVerificationDelayedNotice') : undefined}
       primaryAction={{ label: t('done'), onClick: onDoneClick, variant: ButtonVariant.Primary }}
+      // The row's own page: Activity follows the bridge while it is on its way.
       secondaryAction={{
         label: t('viewInActivities'),
-        onClick: () => navigate('/history'),
+        onClick: () => navigate(transaction ? `/history-details/${transaction.id}` : '/history'),
         variant: ButtonVariant.Secondary
       }}
       onClose={onDoneClick}
     >
       <div className="w-full">
-        <DetailSection title={t('transferDetails')}>
-          <DetailRow label={t('status')}>
-            <StatusBadge status={bridgeStatus} size="md" live />
-          </DetailRow>
-          {isUsdcx && bridgedInputs.usdcxBurn?.phase === 'confirmed' && bridgeStatus !== 'burnConfirmed' && (
-            <DetailRow label={t('usdcxBurnTitle')}>{t('usdcxBurnConfirmed')}</DetailRow>
-          )}
-          {timestamp !== undefined && <DetailRow label={t('date')}>{formatDate(timestamp)}</DetailRow>}
-          {networkName && <DetailRow label={t('destinationNetwork')}>{networkName}</DetailRow>}
-          {destinationAddress && (
-            <DetailRow label={t('to')}>
-              <ExternalLinkValue
-                displayValue={<span className="font-extrabold">{truncateAddress(destinationAddress, false)}</span>}
-                href={undefined}
-                onClick={
-                  destinationExplorerUrl
-                    ? () =>
-                        openExternalUrl({
-                          url: destinationExplorerUrl,
-                          title: networkName ?? t('viewOnBlockExplorer')
-                        })
-                    : undefined
+        <BridgeOutDetails
+          status={<StatusBadge status={status} size="md" live />}
+          step={
+            isUsdcx &&
+            status !== 'burnConfirmed' &&
+            bridgedInputs.usdcxBurn?.phase === 'confirmed' && (
+              <DetailRow label={t('usdcxBurnTitle')}>{t('usdcxBurnConfirmed')}</DetailRow>
+            )
+          }
+          timestamp={timestamp}
+          network={
+            networkName || bridgedInputs.provider === 'near-intents'
+              ? undefined
+              : bridgedInputs.destinationNetwork?.toString()
+          }
+          to={destinationAddress}
+          toHref={destinationAddress ? evmExplorerUrl(chain, 'address', destinationAddress) : undefined}
+          route={bridgeRoute(t, bridgedInputs.provider)}
+          fee={feeText}
+          feeFaucetId={transaction?.feeFaucetId ?? nativeFaucetId ?? undefined}
+          transaction={
+            txHash
+              ? {
+                  hash: txHash,
+                  href: getExplorerTxUrl(txHash),
+                  onOpen: onViewExplorer,
+                  label: t('viewOnMidenscan')
                 }
-                ariaLabel={t('viewOnBlockExplorer')}
-              />
-            </DetailRow>
-          )}
-          <DetailRow label={t('route')}>{route}</DetailRow>
-          {feeText && (
-            <DetailRow
-              label={t('networkFee')}
-              token={{ faucetId: transaction?.feeFaucetId ?? nativeFaucetId ?? undefined }}
-            >
-              {feeText}
-            </DetailRow>
-          )}
-          {txHash && (
-            <DetailRow label={t('txIdLabel')}>
-              <ExternalLinkValue
-                displayValue={<HashChip hash={txHash} trimHash className="ml-2" />}
-                href={onViewExplorer ? undefined : getExplorerTxUrl(txHash)}
-                onClick={onViewExplorer}
-                ariaLabel={t('viewOnMidenscan')}
-              />
-            </DetailRow>
-          )}
-        </DetailSection>
-        {/* The same note line as the swap receipt's. */}
-        <p className="mt-2 flex w-full items-start gap-1.5 pb-4 text-left text-caption text-muted">
-          <InfoIcon className="mt-0.5 h-4 w-4 shrink-0 fill-current" aria-hidden="true" />
-          <span>
-            {isUsdcx
-              ? t(payoutFailed ? 'usdcxPayoutFailed' : 'usdcxCircleWithdrawalNotice')
-              : networkName
-                ? t('bridgeTrackedInActivity', { network: networkName })
-                : t('bridgeTrackedInActivityNoNetwork')}
-          </span>
-        </p>
-        {isUsdcx && bridgeStatus === 'payoutDelayed' && (
-          <p className="flex w-full items-start gap-1.5 pb-4 text-left text-caption text-muted">
-            <InfoIcon className="mt-0.5 h-4 w-4 shrink-0 fill-current" aria-hidden="true" />
-            <span>{t('usdcxPayoutVerificationDelayedNotice')}</span>
-          </p>
+              : undefined
+          }
+        />
+        {stage === 'moving' && status !== 'payoutDelayed' && (
+          <ReceiptNote>
+            {networkName
+              ? t('bridgeTrackedInActivity', { network: networkName })
+              : t('bridgeTrackedInActivityNoNetwork')}
+          </ReceiptNote>
         )}
       </div>
     </TransactionSuccessLayout>

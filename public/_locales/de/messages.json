@@ -283,15 +283,6 @@
     "message": "Einzahlungsadresse generieren",
     "englishSource": "Generating deposit address"
   },
-  "nearIntentsSendDeliveredDescription": {
-    "message": "NEAR Intents hat die Zahlung über $network$ abgewickelt.",
-    "englishSource": "NEAR Intents delivered the payment on $network$.",
-    "placeholders": {
-      "network": {
-        "content": "$1"
-      }
-    }
-  },
   "nearIntentsSendDeliveryStatus": {
     "message": "Lieferstatus",
     "englishSource": "Delivery status"
@@ -335,15 +326,6 @@
   "nearIntentsYouReceived": {
     "message": "Empfänger erhielt",
     "englishSource": "Recipient got"
-  },
-  "nearIntentsViewOnExplorer": {
-    "message": "Im $network$-Explorer anzeigen",
-    "englishSource": "View on the $network$ explorer",
-    "placeholders": {
-      "network": {
-        "content": "$1"
-      }
-    }
   },
   "bridgeRouteUnavailableBody": {
     "message": "Dieser Weg ist für diese Überweisung nicht verfügbar. Sie können mit einem anderen verfügbaren Weg fortfahren. Von diesem Bildschirm aus wurde keine Transaktion übermittelt.",
@@ -2338,6 +2320,26 @@
         "content": "$2"
       }
     }
+  },
+  "bridging": {
+    "message": "Wird gebridged",
+    "englishSource": "Bridging"
+  },
+  "bridgeYouSentTo": {
+    "message": "Du hast <b>$amount$</b> zu $network$ gesendet",
+    "englishSource": "You sent <b>$amount$</b> to $network$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      },
+      "network": {
+        "content": "$2"
+      }
+    }
+  },
+  "amountSent": {
+    "message": "Gesendeter Betrag",
+    "englishSource": "Amount sent"
   },
   "depositSendFrom": {
     "message": "Sende <b>$amount$</b> von $network$",
@@ -5588,18 +5590,6 @@
   "bridgeRouteViaCircle": {
     "message": "Über Circle",
     "englishSource": "Via Circle"
-  },
-  "bridgeRouteViaOneClick": {
-    "message": "Über 1Click",
-    "englishSource": "Via 1Click"
-  },
-  "bridgeSpeedFast": {
-    "message": "Schnell",
-    "englishSource": "Fast"
-  },
-  "bridgeSpeedSlow": {
-    "message": "Langsam",
-    "englishSource": "Slow"
   },
   "swapOrderCreated": {
     "message": "Swap-Auftrag erstellt!",

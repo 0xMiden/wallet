@@ -283,15 +283,6 @@
     "message": "Para yatırma adresi oluşturma",
     "englishSource": "Generating deposit address"
   },
-  "nearIntentsSendDeliveredDescription": {
-    "message": "NEAR Intents, ödemeyi $network$ üzerinden gerçekleştirdi.",
-    "englishSource": "NEAR Intents delivered the payment on $network$.",
-    "placeholders": {
-      "network": {
-        "content": "$1"
-      }
-    }
-  },
   "nearIntentsSendDeliveryStatus": {
     "message": "Teslimat durumu",
     "englishSource": "Delivery status"
@@ -335,15 +326,6 @@
   "nearIntentsYouReceived": {
     "message": "Alıcı aldı",
     "englishSource": "Recipient got"
-  },
-  "nearIntentsViewOnExplorer": {
-    "message": "$network$ gezgininde görüntüle",
-    "englishSource": "View on the $network$ explorer",
-    "placeholders": {
-      "network": {
-        "content": "$1"
-      }
-    }
   },
   "bridgeRouteUnavailableBody": {
     "message": "Bu transfer için bu rota kullanılamıyor. Kullanılabilir başka bir rotayla devam edebilirsiniz. Bu ekrandan herhangi bir işlem gönderilmedi.",
@@ -2337,6 +2319,26 @@
         "content": "$2"
       }
     }
+  },
+  "bridging": {
+    "message": "Köprüleniyor",
+    "englishSource": "Bridging"
+  },
+  "bridgeYouSentTo": {
+    "message": "$network$ ağına <b>$amount$</b> gönderdiniz",
+    "englishSource": "You sent <b>$amount$</b> to $network$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      },
+      "network": {
+        "content": "$2"
+      }
+    }
+  },
+  "amountSent": {
+    "message": "Gönderilen tutar",
+    "englishSource": "Amount sent"
   },
   "depositSendFrom": {
     "message": "$network$ ağından <b>$amount$</b> gönderin",
@@ -5587,18 +5589,6 @@
   "bridgeRouteViaCircle": {
     "message": "Circle aracılığıyla",
     "englishSource": "Via Circle"
-  },
-  "bridgeRouteViaOneClick": {
-    "message": "1Click aracılığıyla",
-    "englishSource": "Via 1Click"
-  },
-  "bridgeSpeedFast": {
-    "message": "Hızlı",
-    "englishSource": "Fast"
-  },
-  "bridgeSpeedSlow": {
-    "message": "Yavaş",
-    "englishSource": "Slow"
   },
   "swapOrderCreated": {
     "message": "Takas Emri Oluşturuldu!",

@@ -1504,10 +1504,7 @@ describe('HistoryDetails', () => {
     async (id, name, kind) => {
       setOneClickHistoryRow('miden', id, 'miden-to-evm', 'processing', [{ id, name, addressKind: kind, tokens: [] }]);
       await renderAndLoad({ transactionId: 'one-click-history' });
-      const details = screen.getAllByTestId('detail-row');
-      expect(details.find(row => row.getAttribute('data-label') === 'oneClickDestinationNetwork')).toHaveTextContent(
-        name
-      );
+      expect(screen.getByText(new RegExp(`^bridgeYouSentTo_.*_${name}$`))).toBeInTheDocument();
     }
   );
 
@@ -1547,13 +1544,10 @@ describe('HistoryDetails', () => {
         await renderAndLoad({ transactionId: 'one-click-history' });
 
         expect(screen.getByTestId('one-click-history-details')).toBeInTheDocument();
-        expect(screen.getByTestId('near-intents-send-recipient')).toHaveTextContent(
-          '0x0000000000000000000000000000000000000001'
-        );
-        const details = screen.getAllByTestId('detail-row');
-        expect(details.find(row => row.getAttribute('data-label') === 'oneClickDestinationNetwork')).toHaveTextContent(
-          'Solana'
-        );
+        expect(
+          screen.getAllByTestId('detail-row').find(row => row.getAttribute('data-label') === 'to')
+        ).toHaveTextContent('0x0000000000000000000000000000000000000001');
+        expect(screen.getByText(/^bridgeYouSentTo_.*_Solana$/)).toBeInTheDocument();
         expect(screen.queryByTestId('bridge-claim-section')).not.toBeInTheDocument();
         // The sent amount comes from the row's own quote and Miden asset, not the faucet metadata.
         expect(document.body.textContent).toContain('MID');
@@ -1564,30 +1558,26 @@ describe('HistoryDetails', () => {
   const detailRow = (label: string): HTMLElement | null =>
     screen.getAllByTestId('detail-row').find(row => row.getAttribute('data-label') === label) ?? null;
 
-  it('opens a NEAR Intents send as its receipt: both sides, the main rows, and the rest folded', async () => {
+  it('opens a NEAR Intents send as its receipt: what arrives, the main rows, and the rest folded', async () => {
     setOneClickHistoryRow('miden', 'eth', 'miden-to-evm', 'processing', undefined, true);
     await renderAndLoad({ transactionId: 'one-click-history' });
 
     const hero = screen.getByTestId('bridged-hero');
-    expect(hero).toHaveTextContent('youBridged');
-    expect(hero).toHaveTextContent('USDC');
+    // On its way: it says "You bridged" only once it arrived.
+    expect(hero).toHaveTextContent(/^bridging245 USDC$/);
     const fold = screen.getByTestId('detail-disclosure');
     expect(fold).toHaveAttribute('data-title', 'moreDetails');
     expect(fold).toHaveAttribute('data-open', 'false');
     // The status is the first row, once, and not also a pill in the hero.
     expect(screen.getAllByTestId('history-status-pill')).toHaveLength(1);
     expect(screen.getAllByTestId('detail-row')[0]).toHaveAttribute('data-label', 'status');
-    for (const label of ['date', 'oneClickDestinationNetwork', 'to', 'oneClickMinimumReceived']) {
+    // The line under the amount names the network, so no row does.
+    expect(detailRow('destinationNetwork')).toBeNull();
+    for (const label of ['date', 'to', 'oneClickMinimumReceived']) {
       expect(detailRow(label)).not.toBeNull();
       expect(fold).not.toContainElement(detailRow(label));
     }
-    for (const label of [
-      'route',
-      'from',
-      'oneClickProviderStatus',
-      'nearIntentsSendDeliveryStatus',
-      'oneClickAmount'
-    ]) {
+    for (const label of ['route', 'from', 'oneClickProviderStatus', 'nearIntentsSendDeliveryStatus', 'amountSent']) {
       expect(fold).toContainElement(detailRow(label));
     }
   });
@@ -1598,7 +1588,11 @@ describe('HistoryDetails', () => {
       setOneClickHistoryRow('miden', 'eth', 'miden-to-evm', phase, undefined, true);
       await renderAndLoad({ transactionId: 'one-click-history' });
 
-      expect(screen.queryByTestId('bridged-hero')).not.toBeInTheDocument();
+      const hero = screen.getByTestId('bridged-hero');
+      expect(hero).not.toHaveTextContent('youBridged');
+      // What was sent, not what would have arrived.
+      expect(hero).toHaveTextContent('MID');
+      expect(hero).not.toHaveTextContent('USDC');
       expect(screen.getAllByTestId('history-status-pill')).toHaveLength(1);
       expect(screen.getByTestId('detail-disclosure')).toContainElement(detailRow('oneClickMinimumReceived'));
     }
@@ -1609,10 +1603,7 @@ describe('HistoryDetails', () => {
       { id: 'eth', name: 'Ethereum Mainnet', addressKind: 'evm', tokens: [] }
     ]);
     await renderAndLoad({ transactionId: 'one-click-history' });
-    const details = screen.getAllByTestId('detail-row');
-    expect(details.find(row => row.getAttribute('data-label') === 'oneClickDestinationNetwork')).toHaveTextContent(
-      /^Ethereum$/
-    );
+    expect(screen.getByText(/^bridgeYouSentTo_.*_Ethereum$/)).toBeInTheDocument();
   });
 
   it('keeps an unknown route network visible as its raw ID', async () => {
@@ -5470,11 +5461,15 @@ describe('HistoryDetails', () => {
 
       expect(screen.getByTestId('bridge-claim-section')).toBeInTheDocument();
       expect(screen.getByText('confirmed')).toBeInTheDocument();
-      // The bridged "to" is the EVM destination - no Miden to-row.
-      expect(rowByLabel('to')).toBeUndefined();
+      // The section keeps its notices and its actions; the page has the rows, one "to" among them: the EVM one.
+      expect(mockBridgeClaimSection).toHaveBeenLastCalledWith(expect.objectContaining({ actionsOnly: true }));
+      expect(screen.getAllByTestId('detail-row').filter(row => row.getAttribute('data-label') === 'to')).toHaveLength(
+        1
+      );
+      expect(rowByLabel('to')).toHaveTextContent('0xdest');
     });
 
-    it('shows 1.2 NEAR on both sides of an Agglayer withdrawal', async () => {
+    it('shows 1.2 NEAR for an Agglayer withdrawal, which takes no fee', async () => {
       const { formatBigInt } = jest.requireActual<typeof import('lib/i18n/numbers')>('lib/i18n/numbers');
       jest.mocked(formatAmount).mockImplementation((amount, decimals) => formatBigInt(amount, decimals));
       mockGetTokenMetadata.mockResolvedValue({ symbol: 'NEAR', decimals: 6 });
@@ -5490,10 +5485,7 @@ describe('HistoryDetails', () => {
       });
       await renderAndLoad({ transactionId: 'bridge-out' });
 
-      const symbols = screen.getAllByText('NEAR').filter(el => el.classList.contains('text-muted'));
-      expect(symbols).toHaveLength(2);
-      expect(symbols[0]?.parentElement).toBe(symbols[1]?.parentElement);
-      expect(symbols[0]?.parentElement).toHaveTextContent('1.2NEAR1.2NEAR');
+      expect(screen.getByTestId('bridged-hero')).toHaveTextContent(/^bridging1\.2 NEAR$/);
     });
 
     it('shows a Slow-route bridge-out amount as entered, not cut to two decimals', async () => {
@@ -5513,7 +5505,7 @@ describe('HistoryDetails', () => {
       });
       await renderAndLoad({ transactionId: 'bridge-out' });
 
-      expect(screen.getAllByText('0.015')).toHaveLength(2);
+      expect(screen.getByTestId('bridged-hero')).toHaveTextContent(/^bridging0\.015 /);
     });
 
     // A user-cancelled bridge-out falls out of the bridge hero, so the plain hero shows its typed Miden-side amount.
@@ -5550,16 +5542,97 @@ describe('HistoryDetails', () => {
       });
       await renderAndLoad({ transactionId: 'bridge-out' });
 
-      expect(screen.getByText('151.5')).toBeInTheDocument();
-      expect(screen.queryByText('151.505000000000000001')).not.toBeInTheDocument();
-      expect(screen.queryByText('151.51')).not.toBeInTheDocument();
-      expect(screen.queryByText('151.50')).not.toBeInTheDocument();
+      expect(screen.getByTestId('bridged-hero')).toHaveTextContent(/^youBridged151\.5 USDC$/);
+    });
+
+    const marketDepositTx: Tx = {
+      ...bridgedSendTx,
+      extraInputs: {
+        ...(bridgedSendTx.extraInputs as Record<string, unknown>),
+        marketDeposit: {
+          venue: 'predictions',
+          transferId: 'transfer',
+          burnerIndex: 0,
+          burnerAddress: '0x1111111111111111111111111111111111111111',
+          rail: 'usdcx-cctp',
+          amountUsd: '9'
+        }
+      }
+    };
+
+    it('keeps both sides and the whole bridge section on a market deposit', async () => {
+      setMockRow(marketDepositTx);
+      await renderAndLoad({ transactionId: 'bridge-out' });
+
+      expect(screen.queryByTestId('bridged-hero')).not.toBeInTheDocument();
+      expect(mockBridgeClaimSection).toHaveBeenLastCalledWith(expect.objectContaining({ actionsOnly: false }));
+    });
+
+    it('leads a bridge out with what arrives, what was sent under it, and folds the technical rows', async () => {
+      setMockRow({
+        ...bridgedSendTx,
+        extraInputs: {
+          ...(bridgedSendTx.extraInputs as Record<string, unknown>),
+          fillTxHash: '0xfill',
+          fillChainId: 8453
+        }
+      });
+      await renderAndLoad({ transactionId: 'bridge-out' });
+
+      expect(screen.getByTestId('bridged-hero')).toHaveTextContent(/^youBridged8\.99 USDC$/);
+      expect(screen.getByText(/^bridgeYouSentTo_.*_Base$/)).toBeInTheDocument();
+      expect(rowByLabel('status')).toHaveTextContent('confirmed');
+      expect(rowByLabel('destinationNetwork')).toBeUndefined();
+      expect(rowByLabel('route')).toHaveTextContent('fast · bridgeRouteViaEpoch');
+      expect(rowByLabel('nearIntentsDestinationTransaction')).toHaveTextContent('0xfill');
+      const fold = screen.getByTestId('detail-disclosure');
+      for (const label of ['amountSent', 'from', 'faucetId']) {
+        expect(fold.contains(rowByLabel(label) ?? null)).toBe(true);
+      }
+      expect(fold.contains(rowByLabel('route') ?? null)).toBe(false);
+    });
+
+    it('says Bridging, In progress, for one the other chain has not paid yet', async () => {
+      setMockRow({
+        ...bridgedSendTx,
+        extraInputs: { ...(bridgedSendTx.extraInputs as Record<string, unknown>), epochStatus: 'pending' }
+      });
+      await renderAndLoad({ transactionId: 'bridge-out' });
+
+      expect(screen.getByTestId('bridged-hero')).toHaveTextContent(/^bridging8\.99 USDC$/);
+      expect(screen.getByTestId('history-status-pill')).toHaveTextContent('inProgress');
+    });
+
+    it('shows the claim of a Slow bridge while it waits, and its transaction once claimed', async () => {
+      const slow = { provider: 'agglayer', destinationAddress: '0xdest', destinationNetwork: 0 };
+      setMockRow({ ...bridgedSendTx, extraInputs: { ...slow, claimStatus: 'ready' } });
+      const view = await renderAndLoad({ transactionId: 'bridge-out' });
+      expect(rowByLabel('claimStatus')).toHaveTextContent('claimable');
+      expect(rowByLabel('nearIntentsDestinationTransaction')).toBeUndefined();
+      view.unmount();
+
+      setMockRow({ ...bridgedSendTx, extraInputs: { ...slow, claimStatus: 'claimed', claimTxHash: '0xclaim' } });
+      await renderAndLoad({ transactionId: 'bridge-out' });
+      expect(rowByLabel('claimStatus')).toBeUndefined();
+      expect(rowByLabel('nearIntentsDestinationTransaction')).toHaveTextContent('0xclaim');
+    });
+
+    it('says what was sent, and no arrival, for a Fast bridge that failed', async () => {
+      setMockRow({
+        ...bridgedSendTx,
+        extraInputs: { ...(bridgedSendTx.extraInputs as Record<string, unknown>), epochStatus: 'failed' }
+      });
+      await renderAndLoad({ transactionId: 'bridge-out' });
+
+      expect(screen.getByTestId('bridged-hero')).toHaveTextContent(/^commandBridge/);
+      expect(screen.getByTestId('bridged-hero')).not.toHaveTextContent('8.99');
+      expect(screen.queryByText(/^bridgeYouSentTo_/)).not.toBeInTheDocument();
     });
 
     // The arrow svg ships with fill="none" (see TokenDetail.test.tsx's identical assertion),
     // so it draws only with a fill of its own; unset, the gap between the two amounts is blank.
     it('draws the bridge hero arrow in the muted ink instead of an invisible or pure-black gap', async () => {
-      setMockRow(bridgedSendTx);
+      setMockRow(marketDepositTx);
       await renderAndLoad({ transactionId: 'bridge-out' });
 
       const arrow = document.querySelector('svg[name="arrow-right"]');

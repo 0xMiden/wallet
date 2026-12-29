@@ -8,30 +8,11 @@ import type { Status } from 'components/ui/StatusBadge';
 import type { IBridgeProvider } from 'lib/miden/db/types';
 
 import { BridgeTokenLogo } from './BridgeHero';
-import { DepositCaption, type DepositHero } from './DepositHero';
+import { bridgeRoute } from './BridgeOutDetails';
+import { crossingAmounts, DepositCaption, type DepositHero, type DepositSide } from './DepositHero';
 import { DetailSection } from './DetailSection';
-import { HashValue } from './NearIntentsSendDetails';
-import { formatDate, formatMoneyAmount } from './transactionUtils';
-
-/** One side of a deposit, formatted. A token of no known scale is named without its amount. */
-export interface DepositSide {
-  amount?: string;
-  symbol: string;
-}
-
-const sideText = ({ amount, symbol }: DepositSide): string => (amount ? `${amount} ${symbol}` : symbol);
-
-/** The route a deposit from a connected wallet took, as its Route row names it. */
-export const walletDepositRoute = (t: TFunction, provider: IBridgeProvider | undefined): string => {
-  switch (provider) {
-    case 'usdcx':
-      return `${t('usdcxRouteName')} · ${t('bridgeRouteViaCircle')}`;
-    case 'epoch':
-      return `${t('fast')} · ${t('bridgeRouteViaEpoch')}`;
-    default:
-      return `${t('slow')} · ${t('bridgeRouteViaAgglayer')}`;
-  }
-};
+import { HashValue } from './HashValue';
+import { formatDate } from './transactionUtils';
 
 interface WalletDepositHeroInput {
   /** The status of its badge (`bridgeBadgeStatusOf`). */
@@ -58,30 +39,13 @@ export const walletDepositHero = (
 ): DepositHero => {
   // On its way, or on Miden with its claim still to run. Any other state has nothing on Miden to show.
   const arrives = arrived || status === 'pending' || status === 'confirmed' || status === 'depositClaimFailed';
-  const format = (kind: 'typed' | 'receives' | 'pays') => formatMoneyAmount(sent.amount, kind, sent.symbol);
-  const typed: DepositSide = { amount: format('typed'), symbol: sent.symbol };
-  const arriving = arrives ? received : undefined;
-  // A credited amount is rounded down, so the sent one is compared in both of its forms.
-  const tookFee =
-    arriving !== undefined &&
-    sent.amount !== undefined &&
-    arriving.amount !== typed.amount &&
-    arriving.amount !== format('receives');
-  // A quote has every digit its token has. It is rounded as the credited amount will be, so it does not change then.
-  const shown = tookFee
-    ? { ...arriving, amount: formatMoneyAmount(arriving.amount, 'receives', arriving.symbol) }
-    : (arriving ?? typed);
+  const amounts = crossingAmounts(sent, arrives ? received : undefined);
 
   return {
     visual: <BridgeTokenLogo faucetId={faucetId} mark={status === 'failed' ? 'failed' : 'receive'} />,
     eyebrow: t(arrived ? 'youDeposited' : 'nearIntentsDepositTitle'),
-    amount: sideText(shown),
-    caption: network && (
-      <DepositCaption
-        network={network}
-        sent={tookFee ? sideText({ amount: format('pays'), symbol: sent.symbol }) : undefined}
-      />
-    )
+    amount: amounts.shown,
+    caption: network && <DepositCaption network={network} sent={amounts.sent} />
   };
 };
 
@@ -125,7 +89,7 @@ export const WalletDepositDetails: FC<WalletDepositDetailsProps> = ({
           <HashValue hash={from} href={fromHref} />
         </DetailRow>
       )}
-      <DetailRow label={t('route')}>{walletDepositRoute(t, provider)}</DetailRow>
+      <DetailRow label={t('route')}>{bridgeRoute(t, provider)}</DetailRow>
       {txHash && (
         <DetailRow label={t('txIdLabel')}>
           <HashValue hash={txHash} href={txHref} />
