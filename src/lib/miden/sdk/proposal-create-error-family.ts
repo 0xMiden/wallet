@@ -74,23 +74,50 @@ function readConsumeNoteVerifyReason(error: unknown): ProposalCreateNoteVerifyRe
     return 'unreadable';
   }
 }
-function isOwnPoisonLink(link: object, linkName: unknown): 'poison' | 'clean' | 'unreadable' {
-  if (linkName === 'WasmClientPoisonedError') return 'poison';
+const isObjectLike = (value: unknown): value is object =>
+  (typeof value === 'object' && value !== null) || typeof value === 'function';
+
+function readOwnData(value: unknown, key: PropertyKey): { ok: true; exists: boolean; value: unknown } | { ok: false } {
+  if (!isObjectLike(value)) return { ok: true, exists: false, value: undefined };
   try {
-    if (link instanceof WasmClientPoisonedError) return 'poison';
+    const desc = Object.getOwnPropertyDescriptor(value, key);
+    if (desc === undefined) return { ok: true, exists: false, value: undefined };
+    if ('get' in desc || 'set' in desc) return { ok: false };
+    return { ok: true, exists: true, value: desc.value };
   } catch {
-    return 'unreadable';
+    return { ok: false };
   }
-  if (linkName !== undefined) return 'clean';
+}
+
+function inspectLinkPrototypes(
+  link: object,
+  hasOwnName: boolean,
+  linkName: unknown,
+  checkCause: boolean
+): 'poison' | 'clean' | 'unreadable' {
+  let poison: 'poison' | 'clean' = linkName === 'WasmClientPoisonedError' ? 'poison' : 'clean';
+  if (poison === 'poison' && !checkCause) return 'poison';
+  let sawShadowName = hasOwnName;
   try {
+    const seen = new Set<object>([link]);
     let proto: unknown = Object.getPrototypeOf(link);
-    for (let hop = 0; hop < MAX_PROTO_DEPTH && typeof proto === 'object' && proto !== null; hop++) {
-      const protoName = ownDiagnosticData(proto, 'name');
-      if (protoName === 'WasmClientPoisonedError') return 'poison';
-      if (typeof protoName === 'string') return 'clean';
+    for (let hop = 0; hop < MAX_PROTO_DEPTH && isObjectLike(proto); hop++) {
+      if (seen.has(proto)) return 'unreadable';
+      seen.add(proto);
+      if (proto === WasmClientPoisonedError.prototype) poison = 'poison';
+      if (poison !== 'poison' && !sawShadowName) {
+        const nameDesc = readOwnData(proto, 'name');
+        if (!nameDesc.ok) return 'unreadable';
+        if (nameDesc.exists) {
+          if (nameDesc.value === 'WasmClientPoisonedError') poison = 'poison';
+          else sawShadowName = true;
+        }
+      }
+      if (checkCause && Object.getOwnPropertyDescriptor(proto, 'cause') !== undefined) return 'unreadable';
+      if (hop + 1 === MAX_PROTO_DEPTH) return 'unreadable';
       proto = Object.getPrototypeOf(proto);
     }
-    return typeof proto === 'object' && proto !== null ? 'unreadable' : 'clean';
+    return isObjectLike(proto) ? 'unreadable' : poison;
   } catch {
     return 'unreadable';
   }
@@ -103,22 +130,9 @@ function hasHigherPrecedenceClassification(linkName: unknown, linkCode: unknown,
   return isVaultShortfallMessage(linkMessage);
 }
 
-function hasPrototypeCause(link: object): boolean {
-  try {
-    if (Object.getOwnPropertyDescriptor(link, 'cause') !== undefined) return false;
-    let proto: unknown = Object.getPrototypeOf(link);
-    for (let hop = 0; hop < MAX_PROTO_DEPTH && typeof proto === 'object' && proto !== null; hop++) {
-      if (Object.getOwnPropertyDescriptor(proto, 'cause') !== undefined) return true;
-      proto = Object.getPrototypeOf(proto);
-    }
-    return typeof proto === 'object' && proto !== null;
-  } catch {
-    return true;
-  }
-}
-
 function isRequestNoteConsumedOwnChain(
   error: unknown,
+  rootHasOwnName: boolean,
   rootName: unknown,
   rootMessage: string,
   requirePoison = false
@@ -135,42 +149,36 @@ function isRequestNoteConsumedOwnChain(
       }
       return matched && (!requirePoison || seenPoison);
     }
-    if (typeof current !== 'object' || current === null) return matched && (!requirePoison || seenPoison);
+    if (!isObjectLike(current)) return matched && (!requirePoison || seenPoison);
     if (seen.has(current)) return matched && (!requirePoison || seenPoison);
     seen.add(current);
-    let linkName: unknown;
-    try {
-      linkName = depth === 0 ? rootName : ownDiagnosticData(current, 'name');
-    } catch {
-      return false;
+    let linkHasOwnName = rootHasOwnName;
+    let linkName = rootName;
+    if (depth > 0) {
+      const nameRead = readOwnData(current, 'name');
+      if (!nameRead.ok) return false;
+      linkHasOwnName = nameRead.exists;
+      linkName = nameRead.value;
     }
-    const linkPoison = isOwnPoisonLink(current, linkName);
+    const causeRead = readOwnData(current, 'cause');
+    if (!causeRead.ok) return false;
+    const linkPoison = inspectLinkPrototypes(current, linkHasOwnName, linkName, !causeRead.exists);
     if (linkPoison === 'unreadable') return false;
     if (!requirePoison && linkPoison === 'poison') return false;
     if (requirePoison && linkPoison === 'poison') seenPoison = true;
     if (depth > 0 && depth <= MAX_OWN_CAUSE_DEPTH) {
-      let linkCode: unknown;
-      let linkMessage: unknown;
-      try {
-        linkCode = ownDiagnosticData(current, 'code');
-        linkMessage = ownDiagnosticData(current, 'message');
-      } catch {
-        return false;
-      }
-      if (linkMessage !== undefined && typeof linkMessage !== 'string') return false;
-      if (hasHigherPrecedenceClassification(linkName, linkCode, linkMessage)) return false;
-      if (typeof linkMessage === 'string' && isRequestNoteConsumedMessage(linkMessage)) {
+      const codeRead = readOwnData(current, 'code');
+      const messageRead = readOwnData(current, 'message');
+      if (!codeRead.ok || !messageRead.ok) return false;
+      if (messageRead.value !== undefined && typeof messageRead.value !== 'string') return false;
+      if (hasHigherPrecedenceClassification(linkName, codeRead.value, messageRead.value)) return false;
+      if (typeof messageRead.value === 'string' && isRequestNoteConsumedMessage(messageRead.value)) {
         matched = true;
       }
     }
-    if (hasPrototypeCause(current)) return false;
-    try {
-      current = ownDiagnosticData(current, 'cause');
-    } catch {
-      return false;
-    }
+    current = causeRead.value;
   }
-  if (typeof current === 'object' && current !== null && !seen.has(current)) return false;
+  if (isObjectLike(current) && !seen.has(current)) return false;
   if (typeof current === 'string') return false;
   return matched && (!requirePoison || seenPoison);
 }
@@ -178,14 +186,17 @@ function isRequestNoteConsumedOwnChain(
 /** True when an own-data, getter-free, bounded error chain contains both a poison link and consumed-note text. */
 export function hasOwnPoisonedRequestNoteConsumedText(error: unknown): boolean {
   try {
-    if (typeof error !== 'object' || error === null) return false;
-    const name = ownDiagnosticData(error, 'name');
-    const code = ownDiagnosticData(error, 'code');
-    const message = ownDiagnosticData(error, 'message');
-    if (message !== undefined && typeof message !== 'string') return false;
-    const rootMessage = typeof message === 'string' ? message : '';
-    if (hasHigherPrecedenceClassification(name, code, rootMessage)) return false;
-    return isRequestNoteConsumedOwnChain(error, name, rootMessage, true);
+    if (!isObjectLike(error)) return false;
+    const nameRead = readOwnData(error, 'name');
+    if (!nameRead.ok) return false;
+    const codeRead = readOwnData(error, 'code');
+    if (!codeRead.ok) return false;
+    const messageRead = readOwnData(error, 'message');
+    if (!messageRead.ok) return false;
+    if (messageRead.value !== undefined && typeof messageRead.value !== 'string') return false;
+    const rootMessage = typeof messageRead.value === 'string' ? messageRead.value : '';
+    if (hasHigherPrecedenceClassification(nameRead.value, codeRead.value, rootMessage)) return false;
+    return isRequestNoteConsumedOwnChain(error, nameRead.exists, nameRead.value, rootMessage, true);
   } catch {
     return false;
   }
@@ -193,19 +204,31 @@ export function hasOwnPoisonedRequestNoteConsumedText(error: unknown): boolean {
 
 export function classifyProposalCreateRejection(error: unknown): ProposalCreateFamily {
   try {
-    const name = ownDiagnosticData(error, 'name');
-    const code = ownDiagnosticData(error, 'code');
-    const family = typed.find(([expectedName, expectedCode]) => name === expectedName && code === expectedCode)?.[2];
+    const nameRead = readOwnData(error, 'name');
+    if (!nameRead.ok) return 'unreadable';
+    const codeRead = readOwnData(error, 'code');
+    if (!codeRead.ok) return 'unreadable';
+    const family = typed.find(
+      ([expectedName, expectedCode]) => nameRead.value === expectedName && codeRead.value === expectedCode
+    )?.[2];
     if (family) return family;
-    const message = ownDiagnosticData(error, 'message');
-    if (typeof message === 'string') {
-      const matched = prefixes.find(([prefix]) => message.startsWith(prefix))?.[1];
+    const messageRead = readOwnData(error, 'message');
+    if (!messageRead.ok) return 'unreadable';
+    if (typeof messageRead.value === 'string') {
+      const matched = prefixes.find(([prefix]) => (messageRead.value as string).startsWith(prefix))?.[1];
       if (matched) return matched;
-      if (isVaultShortfallMessage(message)) return 'vault_shortfall';
-    } else if (message !== undefined) {
+      if (isVaultShortfallMessage(messageRead.value)) return 'vault_shortfall';
+    } else if (messageRead.value !== undefined) {
       return 'unmatched';
     }
-    if (isRequestNoteConsumedOwnChain(error, name, typeof message === 'string' ? message : '')) {
+    if (
+      isRequestNoteConsumedOwnChain(
+        error,
+        nameRead.exists,
+        nameRead.value,
+        typeof messageRead.value === 'string' ? messageRead.value : ''
+      )
+    ) {
       return 'request_note_consumed';
     }
     return 'unmatched';

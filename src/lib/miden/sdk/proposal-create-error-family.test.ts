@@ -358,6 +358,92 @@ describe('message-less root errors and hasOwnPoisonedRequestNoteConsumedText', (
       expect(check(poisoned(bad))).toBe(false);
     }
     expect(wrappedProtoNameGetter).not.toHaveBeenCalled();
+    // Bounded prototype cycles, 16-read cap, function prototypes, shadowing, and subclass identity.
+    const cyclic = (ownName?: string, omitCause = false) => {
+      let reads = 0;
+      const base: Record<string, unknown> = { message: noteConsumedText, ...(omitCause ? {} : { cause: undefined }) };
+      if (ownName !== undefined) base.name = ownName;
+      const p: object = new Proxy(base, {
+        getPrototypeOf: () => {
+          reads += 1;
+          return p;
+        }
+      });
+      return { p, reads: () => reads };
+    };
+    const c1 = cyclic();
+    expect(classifyProposalCreateRejection(c1.p)).toBe('unmatched');
+    expect(c1.reads()).toBe(1);
+    const c2 = cyclic('WasmClientPoisonedError', true);
+    expect(check(c2.p)).toBe(false);
+    expect(c2.reads()).toBe(1);
+    const makeCountingChain = (ownName?: string, omitCause = false) => {
+      let reads = 0;
+      const next = (idx: number): object =>
+        new Proxy(
+          idx === 0
+            ? {
+                message: noteConsumedText,
+                ...(ownName ? { name: ownName } : {}),
+                ...(omitCause ? {} : { cause: undefined })
+              }
+            : {},
+          {
+            getPrototypeOf: () => {
+              if (++reads > 16) throw new Error('exceeded 16 prototype reads');
+              return idx < 17 ? next(idx + 1) : null;
+            }
+          }
+        );
+      return { root: next(0), reads: () => reads };
+    };
+    const chain1 = makeCountingChain();
+    expect(classifyProposalCreateRejection(chain1.root)).toBe('unmatched');
+    expect(chain1.reads()).toBe(16);
+    const chain2 = makeCountingChain('WasmClientPoisonedError', true);
+    expect(check(chain2.root)).toBe(false);
+    expect(chain2.reads()).toBe(16);
+    const twoCycleA: Record<string, unknown> = { message: noteConsumedText, cause: undefined };
+    const twoCycleB: Record<string, unknown> = {};
+    let twoReads = 0;
+    const pA: object = new Proxy(twoCycleA, {
+      getPrototypeOf: () => {
+        twoReads += 1;
+        return pB;
+      }
+    });
+    const pB: object = new Proxy(twoCycleB, {
+      getPrototypeOf: () => {
+        twoReads += 1;
+        return pA;
+      }
+    });
+    expect(classifyProposalCreateRejection(pA)).toBe('unmatched');
+    expect(twoReads).toBe(2);
+    const fnProtoPoison = Object.setPrototypeOf(() => {}, WasmClientPoisonedError.prototype);
+    const fnProtoCause = Object.assign(() => {}, { cause: poisoned() });
+    const fnProtoName = Object.defineProperty(() => {}, 'name', { value: 'WasmClientPoisonedError' });
+    expect(classifyProposalCreateRejection(Object.setPrototypeOf(new Error(noteConsumedText), fnProtoPoison))).toBe(
+      'unmatched'
+    );
+    expect(classifyProposalCreateRejection(Object.setPrototypeOf(new Error(noteConsumedText), fnProtoCause))).toBe(
+      'unmatched'
+    );
+    expect(
+      classifyProposalCreateRejection(Object.assign(Object.create(fnProtoName), { message: noteConsumedText }))
+    ).toBe('unmatched');
+    const shadowedOwnUndef = Object.defineProperty(Object.create({ name: 'WasmClientPoisonedError' }), 'name', {
+      value: undefined
+    });
+    const shadowedMidProto = Object.create(
+      Object.defineProperty(Object.create({ name: 'WasmClientPoisonedError' }), 'name', { value: 42 })
+    );
+    expect(check(Object.assign(shadowedOwnUndef, { message: noteConsumedText }))).toBe(false);
+    expect(check(Object.assign(shadowedMidProto, { message: noteConsumedText }))).toBe(false);
+    const subProto = Object.assign(Object.create(WasmClientPoisonedError.prototype), { name: 'Error' });
+    const subPoison = Object.assign(Object.create(subProto), { name: 'CustomError', message: noteConsumedText });
+    expect(classifyProposalCreateRejection(subPoison)).toBe('unmatched');
+    expect(check(subPoison)).toBe(true);
   });
 });
 
