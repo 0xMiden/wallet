@@ -221,6 +221,24 @@ describe('notesConsumedOutsideClient', () => {
     const getter = jest.fn(() => InputNoteState.Committed);
     expect(classifyClaimElsewhereNoteState([Object.defineProperty({}, 'state', { get: getter })])).toBe('unavailable');
     expect(getter).not.toHaveBeenCalled();
+    expect(classifyClaimElsewhereNoteState([{ state: undefined }])).toBe('unavailable');
+    expect(classifyClaimElsewhereNoteState([{ state: InputNoteState.Committed }], 2)).toBe('mixed');
+    expect(classifyClaimElsewhereNoteState([{ state: InputNoteState.Committed }], 1)).toBe('committed');
+    expect(classifyClaimElsewhereNoteState([], 2)).toBe('missing');
+    expect(classifyClaimElsewhereNoteState([{ state: 999 }], 2)).toBe('unavailable');
+    expect(classifyClaimElsewhereNoteState([{ state: InputNoteState.ConsumedExternal }], 2)).toBe('unavailable');
+  });
+
+  it('merges missing notes when getInputNoteDetails returns a partial subset of distinct ids', async () => {
+    const onNoteState = jest.fn();
+    mockGetInputNoteDetails.mockResolvedValue([{ noteId: 'open', state: InputNoteState.Committed }]);
+    await expect(notesConsumedOutsideClient(['missing', 'open'], onNoteState)).resolves.toEqual([]);
+    expect(onNoteState).toHaveBeenCalledWith('mixed');
+
+    onNoteState.mockClear();
+    mockGetInputNoteDetails.mockResolvedValue([{ noteId: 'open', state: InputNoteState.Committed }]);
+    await expect(notesConsumedOutsideClient(['open', 'open'], onNoteState)).resolves.toEqual([]);
+    expect(onNoteState).toHaveBeenCalledWith('committed');
   });
 });
 

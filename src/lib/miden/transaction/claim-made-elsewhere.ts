@@ -98,29 +98,44 @@ export function claimNoteIdsOf(row: Pick<ITransaction, 'noteId' | 'noteIds'>): s
   return row.noteId ? [row.noteId] : [];
 }
 
-const NOTE_STATE_BUCKETS = new Map<unknown, ClaimElsewhereNoteState>([
-  [InputNoteState.Expected, 'expected_or_unverified'],
-  [InputNoteState.Unverified, 'expected_or_unverified'],
-  [InputNoteState.Committed, 'committed'],
-  [InputNoteState.Invalid, 'invalid'],
-  [InputNoteState.ProcessingAuthenticated, 'processing'],
-  [InputNoteState.ProcessingUnauthenticated, 'processing'],
-  [InputNoteState.ConsumedAuthenticatedLocal, 'consumed_local'],
-  [InputNoteState.ConsumedUnauthenticatedLocal, 'consumed_local']
-]);
+function noteStateBucketOf(state: unknown): ClaimElsewhereNoteState {
+  if (state === undefined) return 'unavailable';
+  switch (state) {
+    case InputNoteState.Expected:
+    case InputNoteState.Unverified:
+      return 'expected_or_unverified';
+    case InputNoteState.Committed:
+      return 'committed';
+    case InputNoteState.Invalid:
+      return 'invalid';
+    case InputNoteState.ProcessingAuthenticated:
+    case InputNoteState.ProcessingUnauthenticated:
+      return 'processing';
+    case InputNoteState.ConsumedAuthenticatedLocal:
+    case InputNoteState.ConsumedUnauthenticatedLocal:
+      return 'consumed_local';
+    default:
+      return 'unavailable';
+  }
+}
 
 /** Bucket already-fetched input note details into a closed diagnostic state without extra reads. */
-export function classifyClaimElsewhereNoteState(details: ReadonlyArray<unknown> | undefined): ClaimElsewhereNoteState {
+export function classifyClaimElsewhereNoteState(
+  details: ReadonlyArray<unknown> | undefined,
+  expectedCount?: number
+): ClaimElsewhereNoteState {
   if (!Array.isArray(details)) return 'unavailable';
   if (details.length === 0) return 'missing';
   let bucket: ClaimElsewhereNoteState | undefined;
   for (const note of details) {
-    const next = NOTE_STATE_BUCKETS.get(safeOwnDiagnosticData(note, 'state'));
-    if (next === undefined) return 'unavailable';
+    const next = noteStateBucketOf(safeOwnDiagnosticData(note, 'state'));
+    if (next === 'unavailable') return 'unavailable';
     if (bucket === undefined) bucket = next;
     else if (bucket !== next) return 'mixed';
   }
-  return bucket ?? 'unavailable';
+  if (bucket === undefined) return 'unavailable';
+  if (expectedCount !== undefined && details.length < expectedCount) return 'mixed';
+  return bucket;
 }
 
 /**
@@ -143,7 +158,7 @@ export async function notesConsumedOutsideClient(
   const consumed = details.filter(note => note.state === InputNoteState.ConsumedExternal).map(note => note.noteId);
   if (consumed.length === 0 && onNoteState !== undefined) {
     try {
-      onNoteState(classifyClaimElsewhereNoteState(details));
+      onNoteState(classifyClaimElsewhereNoteState(details, new Set(noteIds).size));
     } catch {}
   }
   return consumed;
