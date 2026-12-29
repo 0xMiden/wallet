@@ -156,6 +156,9 @@ function copyOfPicture(el: HTMLElement): HTMLElement {
     picture.removeAttribute('data-carry');
     // Placed by the copy: the overlap it has in its own row would shift it.
     picture.style.margin = '0';
+    // At the size it has on the page: one sized by its parent would take its image file's own size here.
+    picture.style.width = `${el.offsetWidth}px`;
+    picture.style.height = `${el.offsetHeight}px`;
   }
   // Drawn in the frame it is added, or the logo blinks as it takes off.
   copy.querySelectorAll('img').forEach(image => (image.decoding = 'sync'));

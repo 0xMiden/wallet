@@ -2296,6 +2296,50 @@
     "message": "送信しました",
     "englishSource": "You sent"
   },
+  "youReplacedYour": {
+    "message": "交換しました",
+    "englishSource": "You replaced your"
+  },
+  "youAddedA": {
+    "message": "追加しました",
+    "englishSource": "You added a"
+  },
+  "youRemovedA": {
+    "message": "削除しました",
+    "englishSource": "You removed a"
+  },
+  "youUpdatedYour": {
+    "message": "更新しました",
+    "englishSource": "You updated your"
+  },
+  "youApprovedAn": {
+    "message": "承認しました",
+    "englishSource": "You approved an"
+  },
+  "deviceKey": {
+    "message": "デバイスキー",
+    "englishSource": "Device key"
+  },
+  "securitySettings": {
+    "message": "セキュリティ設定",
+    "englishSource": "Security settings"
+  },
+  "appTransaction": {
+    "message": "アプリの取引",
+    "englishSource": "App transaction"
+  },
+  "sendInProgress": {
+    "message": "送信中",
+    "englishSource": "Sending"
+  },
+  "sendFailed": {
+    "message": "送信に失敗しました",
+    "englishSource": "Send failed"
+  },
+  "yourFundsHaveNotMoved": {
+    "message": "資金は移動していません",
+    "englishSource": "Your funds have not moved"
+  },
   "youBridged": {
     "message": "ブリッジしました",
     "englishSource": "You bridged"

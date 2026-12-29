@@ -2644,14 +2644,11 @@ describe('HistoryDetails', () => {
       });
       await renderAndLoad();
 
-      const summary = screen.getByTestId('guardian-change-summary');
-      expect(summary).toHaveAttribute('data-kind', 'single');
-      // No provider changed, so one tile, one name and no arrow.
-      expect(screen.getAllByTestId('guardian-logo-tile')).toHaveLength(1);
-      expect(within(summary).getByText('LambdaClass')).toBeInTheDocument();
-      expect(within(summary).queryByText('OpenZeppelin')).toBeNull();
-      expect(within(summary).getByText('guardianBadge')).toBeInTheDocument();
-      expect(screen.queryByTestId('guardian-change-arrow')).toBeNull();
+      expect(screen.getByTestId('action-hero')).toHaveTextContent('youReplacedYourdeviceKey');
+      // No provider changed, so the Guardian is one row and not the headline.
+      expect(rowByLabel('guardianBadge')?.textContent).toContain('LambdaClass');
+      expect(screen.queryByText('OpenZeppelin')).toBeNull();
+      expect(rowByLabel('status')?.querySelector('[data-testid="status-pill"]')).toHaveAttribute('data-status', '2');
 
       expect(screen.getByTestId('detail-section')).toHaveAttribute('data-title', 'details');
       expect(rowByLabel('newDeviceKey')?.textContent).toContain('0xnewhotkey');
@@ -2678,6 +2675,45 @@ describe('HistoryDetails', () => {
       expect(rowByLabel('to')).toBeUndefined();
     });
 
+    it.each([
+      [
+        'an added key',
+        { type: 'replace-hot-key', extraInputs: { newHotPublicKey: '0xk', mode: 'add' } },
+        'youAddedAdeviceKey'
+      ],
+      [
+        'a removed key',
+        { type: 'replace-hot-key', extraInputs: { revokedSignerCommitment: '0xr' } },
+        'youRemovedAdeviceKey'
+      ],
+      [
+        'new security settings',
+        { type: 'update-procedure-threshold', extraInputs: {} },
+        'youUpdatedYoursecuritySettings'
+      ],
+      ['an app transaction', { type: 'execute', extraInputs: undefined }, 'youApprovedAnappTransaction'],
+      [
+        'a failed key change',
+        { type: 'replace-hot-key', status: 3, displayIcon: 'FAILED', extraInputs: { newHotPublicKey: '0xk' } },
+        'transactionFaileddeviceKey'
+      ],
+      ['a running app transaction', { type: 'execute', status: 1, extraInputs: undefined }, 'inProgressappTransaction']
+    ])('titles %s by what happened', async (_name, row, title) => {
+      setMockRow({
+        ...baseSendTx,
+        displayIcon: 'DEFAULT',
+        amount: undefined,
+        faucetId: undefined,
+        outputNoteIds: undefined,
+        ...row
+      });
+      await renderAndLoad();
+
+      expect(screen.getByTestId('action-hero')).toHaveTextContent(title);
+      expect(screen.getAllByTestId('status-pill')).toHaveLength(1);
+      expect(rowByLabel('status')?.querySelector('[data-testid="status-pill"]')).not.toBeNull();
+    });
+
     it('names no guardian for a rotation recorded without one, rather than guessing the current one', async () => {
       mockAccount = { publicKey: 'acct-A', name: 'Mine', guardianEndpoint: OZ };
       setMockRow({
@@ -2692,10 +2728,26 @@ describe('HistoryDetails', () => {
       });
       await renderAndLoad();
 
-      expect(screen.queryByTestId('guardian-change-summary')).toBeNull();
+      expect(rowByLabel('guardianBadge')).toBeUndefined();
       expect(screen.queryByText('OpenZeppelin')).toBeNull();
       expect(rowByLabel('newDeviceKey')?.textContent).toContain('0xnewhotkey');
     });
+  });
+
+  it.each([
+    ['running', { status: 1, transactionId: undefined, outputNoteIds: undefined }, 'sendInProgress', '1'],
+    ['failed', { status: 3, displayIcon: 'FAILED', transactionId: undefined, error: 'Refused' }, 'sendFailed', '3']
+  ])('leads a %s send with the token and its amount, and folds the accounts', async (name, row, eyebrow, status) => {
+    setMockRow({ ...baseSendTx, ...row });
+    await renderAndLoad();
+
+    expect(screen.getByText(eyebrow)).toBeInTheDocument();
+    expect(screen.queryByText('youSent')).toBeNull();
+    expect(rowByLabel('status')?.querySelector('[data-testid="status-pill"]')).toHaveAttribute('data-status', status);
+    expect(rowByLabel('to')).toBeDefined();
+    expect(screen.getByTestId('detail-disclosure')).toHaveAttribute('data-open', 'false');
+    // Only a failure the wallet is sure of says the money stayed.
+    expect(screen.queryByText('yourFundsHaveNotMoved') !== null).toBe(name === 'failed');
   });
 
   describe('loading & error states', () => {

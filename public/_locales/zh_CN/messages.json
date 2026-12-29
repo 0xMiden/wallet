@@ -2296,6 +2296,50 @@
     "message": "您已发送",
     "englishSource": "You sent"
   },
+  "youReplacedYour": {
+    "message": "您已更换",
+    "englishSource": "You replaced your"
+  },
+  "youAddedA": {
+    "message": "您已添加",
+    "englishSource": "You added a"
+  },
+  "youRemovedA": {
+    "message": "您已移除",
+    "englishSource": "You removed a"
+  },
+  "youUpdatedYour": {
+    "message": "您已更新",
+    "englishSource": "You updated your"
+  },
+  "youApprovedAn": {
+    "message": "您已批准",
+    "englishSource": "You approved an"
+  },
+  "deviceKey": {
+    "message": "设备密钥",
+    "englishSource": "Device key"
+  },
+  "securitySettings": {
+    "message": "安全设置",
+    "englishSource": "Security settings"
+  },
+  "appTransaction": {
+    "message": "应用交易",
+    "englishSource": "App transaction"
+  },
+  "sendInProgress": {
+    "message": "正在发送",
+    "englishSource": "Sending"
+  },
+  "sendFailed": {
+    "message": "发送失败",
+    "englishSource": "Send failed"
+  },
+  "yourFundsHaveNotMoved": {
+    "message": "您的资金未移动",
+    "englishSource": "Your funds have not moved"
+  },
   "youBridged": {
     "message": "您已跨链",
     "englishSource": "You bridged"

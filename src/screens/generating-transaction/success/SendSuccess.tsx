@@ -8,7 +8,7 @@ import { ReactComponent as SendIcon } from 'app/icons/v2/send-new.svg';
 import AddressChip from 'app/templates/AddressChip';
 import HashChip from 'app/templates/HashChip';
 import { DetailSection } from 'app/templates/history/DetailSection';
-import { ReceiveDetails } from 'app/templates/history/ReceiveDetails';
+import { TransactionRows } from 'app/templates/history/TransactionRows';
 import { ExternalLinkValue, StatusPill } from 'app/templates/history/TransactionStatus';
 import { claimAccentColor, formatDate, TRANSACTION_COLORS } from 'app/templates/history/transactionUtils';
 import { ButtonVariant } from 'components/Button';
@@ -155,7 +155,7 @@ export const SendSuccess: FC<TransactionSuccessProps> = ({ transaction, txHash, 
       >
         <div className="w-full">
           {isConsume ? (
-            <ReceiveDetails
+            <TransactionRows
               status={<StatusPill status={transaction?.status} />}
               timestamp={timestamp}
               from={

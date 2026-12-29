@@ -9,13 +9,11 @@ import { guardianEndpointDisplayName } from 'app/hooks/useCurrentGuardianEndpoin
 import { useGuardianHoldUntil } from 'app/hooks/useGuardianHoldUntil';
 import useMidenFaucetId from 'app/hooks/useMidenFaucetId';
 import { useNetworkFeeEstimate } from 'app/hooks/useNetworkFeeEstimate';
-import guardianSwitchAvatarUrl from 'app/icons/guardian-switch-avatar.svg?url';
 import { Icon, IconName } from 'app/icons/v2';
 import PageLayout from 'app/layouts/PageLayout';
 import { ACTIVITY_PENDING_PATH } from 'app/pages/activity-paths';
 import { Button, ButtonVariant } from 'components/Button';
 import { useFlowPresentation } from 'components/flow/FlowPresentation';
-import { GuardianChangeSummary } from 'components/GuardianChangeSummary';
 import { GuardianHoldNotice } from 'components/GuardianHoldNotice';
 import { PageHeader } from 'components/PageHeader';
 import { swapOrderTypeOf } from 'components/SwapOrderTypeTag';
@@ -115,18 +113,19 @@ import {
 import { DetailSection } from './DetailSection';
 import { earnDepositEyebrowKey, EarnDetails, earnWithdrawEyebrowKey, earnWithdrawRoute } from './EarnDetails';
 import { guardianHistoryIcon, guardianRecoveredActionKey } from './guardianHistoryLabels';
+import { GuardianSwitchMark } from './GuardianSwitchMark';
 import { HashValue } from './HashValue';
 import { HistoryEntryType, IHistoryEntry, midenNameActivityOf, midenNameLabelOf } from './IHistoryEntry';
 import { NearIntentsDepositDetails, nearIntentsDepositHero } from './NearIntentsDepositDetails';
 import { NearIntentsSendDetails, nearIntentsSendHero } from './NearIntentsSendDetails';
 import { formatOneClickBaseUnit, oneClickNetworkLabel } from './one-click-details';
 import { useReceiptArrival } from './receipt-flight';
-import { ReceiveDetails } from './ReceiveDetails';
 import { SwapDetail } from './SwapDetail';
 import { deriveSwapReceipt } from './swapReceipt';
 import { swapSolverRefusalReturnsFunds } from './swapSolverPost';
 import { TransactionFailureCard } from './TransactionFailureCard';
 import TransactionIcon, { isGuardianOp } from './TransactionIcon';
+import { TransactionRows } from './TransactionRows';
 import { ExternalLinkValue, StatusPill } from './TransactionStatus';
 import {
   bridgeInRowDisplay,
@@ -1102,18 +1101,71 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
     !entry.isCancelled &&
     historyAmount !== undefined &&
     entry.token !== undefined;
-  // A plain completed send takes the same token hero as a receive, as its success receipt does: "You sent".
+  // A plain send takes the same token hero as a receive, as its success receipt does. The line over the amount and
+  // the mark on the token say how it ended.
   // Legacy NEAR Intents sends store txType === 'send' with oneClickTracking and keep the cross-chain badge.
   const sendHero =
     entry !== null &&
     entry.txType === 'send' &&
     !isBridge &&
     !sectionPolicy?.oneClick &&
-    entry.status === ITransactionStatus.Completed &&
-    !entry.isUnconfirmed &&
-    !entry.isCancelled &&
     historyAmount !== undefined &&
     entry.token !== undefined;
+  // Unknown and cancelled come first, as on the status pill: neither is a success or a failure.
+  const outcome =
+    entry === null
+      ? undefined
+      : entry.isUnconfirmed
+        ? 'unconfirmed'
+        : entry.isCancelled
+          ? 'cancelled'
+          : entry.status === ITransactionStatus.Completed
+            ? 'completed'
+            : entry.status === ITransactionStatus.Failed
+              ? 'failed'
+              : 'pending';
+  const sendEyebrow =
+    outcome === 'completed'
+      ? t('youSent')
+      : outcome === 'pending'
+        ? t('sendInProgress')
+        : outcome === 'failed'
+          ? t('sendFailed')
+          : outcome === 'cancelled'
+            ? t('cancelled')
+            : t('notConfirmed');
+  // A completed send keeps every row in sight; any other folds what does not help while it waits or after it failed.
+  const openSend = sendHero && outcome !== 'completed';
+  // Failed is only ever a send the wallet knows did not land: any doubt reads Not confirmed (`readsAsNotConfirmed`).
+  const fundsStayed = sendHero && outcome === 'failed';
+  // These move no token of their own, so the headline names what changed.
+  const actionHeadline =
+    entry === null
+      ? undefined
+      : entry.txType === 'replace-hot-key'
+        ? t('deviceKey')
+        : entry.txType === 'update-procedure-threshold'
+          ? t('securitySettings')
+          : entry.txType === 'execute'
+            ? // Recovery files any transaction it cannot name as this type, so it may not be an app's.
+              t(entry.guardianRecovered ? 'guardianHistoryExecuted' : 'appTransaction')
+            : undefined;
+  const actionEyebrow =
+    entry === null || actionHeadline === undefined
+      ? undefined
+      : outcome === 'pending'
+        ? t('inProgress')
+        : outcome === 'failed'
+          ? t('transactionFailed')
+          : outcome === 'cancelled'
+            ? t('cancelled')
+            : outcome === 'unconfirmed'
+              ? t('notConfirmed')
+              : entry.txType === 'replace-hot-key'
+                ? t(entry.revokedSignerCommitment ? 'youRemovedA' : entry.hotKeyAdded ? 'youAddedA' : 'youReplacedYour')
+                : entry.txType === 'update-procedure-threshold'
+                  ? t('youUpdatedYour')
+                  : t(entry.guardianRecovered ? 'transaction' : 'youApprovedAn');
   // An Earn deposit or withdrawal keeps one hero in every state: the line over the amount and the mark on the token say which.
   const earnMarketUid = earnMarketUidOf(earnDeposit?.marketUid ?? earnWithdraw?.marketUid);
   const earnMarket = earnMarketUid ? (earnMarketLabel(bridgeConfig, earnMarketUid) ?? earnMarketUid) : undefined;
@@ -1202,7 +1254,12 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
           });
   const bridgeHero = depositHero || outHero || undefined;
   // These heroes leave the status to the first row under them.
-  const statusInRows = tokenHero || isGuardianSwitch || bridgedHero !== undefined || bridgeHero !== undefined;
+  const statusInRows =
+    tokenHero ||
+    isGuardianSwitch ||
+    actionHeadline !== undefined ||
+    bridgedHero !== undefined ||
+    bridgeHero !== undefined;
   // The estimate prices a bridge-in's out side, the row's exact stored amount where SwapDetail or a claim's badge
   // shows it (both round it for display), and historyAmount otherwise. An expired NEAR Intents deposit has no out
   // side, so it gets no estimate.
@@ -1447,17 +1504,7 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
                 <>
                   {/* Laid out like a receive: the Guardian avatar with a switch badge, the outcome in grey,
                     the new operator as the headline and the old one under it. Its status is the first row. */}
-                  <span className="relative size-18 shrink-0">
-                    <span className="flex" data-carry="transaction-icon" data-carry-value={transactionId}>
-                      <img src={guardianSwitchAvatarUrl} alt="" className="size-18 rounded-full" />
-                    </span>
-                    <span
-                      data-carry-late=""
-                      className="absolute -right-1 -bottom-1 grid size-7 place-items-center rounded-full border-2 border-page bg-accent-primary text-pure-white"
-                    >
-                      <Icon name={IconName.SwitchArrows} size="xs" fill="currentColor" aria-hidden="true" />
-                    </span>
-                  </span>
+                  <GuardianSwitchMark carryValue={transactionId} />
                   {/* One heading for both lines, so it reads "Guardian switched to LambdaClass". */}
                   <h2
                     data-carry-late=""
@@ -1517,8 +1564,22 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
                     {bridgeHero.caption}
                   </div>
                 </>
-              ) : rotationGuardianEndpoint ? (
-                <GuardianChangeSummary kind="single" endpoint={rotationGuardianEndpoint} />
+              ) : actionHeadline ? (
+                <>
+                  <span className="flex" data-carry="transaction-icon" data-carry-value={transactionId}>
+                    <TransactionIcon entry={entry} size="lg" />
+                  </span>
+                  {/* One heading for both lines, so it reads "You replaced your Device key". */}
+                  <h2 data-carry-late="" className="flex max-w-full flex-col items-center" data-testid="action-hero">
+                    <span className={RECEIPT_EYEBROW_CLASS}>{actionEyebrow}</span>
+                    <span className={RECEIPT_HEADLINE_CLASS}>{actionHeadline}</span>
+                  </h2>
+                  {historyAmount !== undefined && entry.token && (
+                    <p data-carry-late="" className={RECEIPT_CAPTION_CLASS}>
+                      {[`${historyAmount} ${entry.token}`, approximateUsdAmount].filter(Boolean).join(' · ')}
+                    </p>
+                  )}
+                </>
               ) : (
                 <>
                   {tokenHero ? (
@@ -1541,15 +1602,15 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
                         />
                       </span>
                       <p data-carry-late="" className={RECEIPT_EYEBROW_CLASS}>
-                        {t(
-                          earnWithdraw && earnHero
-                            ? earnWithdrawEyebrowKey(earnWithdraw.phase, entry.isUnconfirmed)
-                            : earnHero
-                              ? earnDepositEyebrowKey(entry.status, earnDeposit?.epochStatus)
-                              : sendHero
-                                ? 'youSent'
-                                : 'youReceived'
-                        )}
+                        {sendHero
+                          ? sendEyebrow
+                          : t(
+                              earnWithdraw && earnHero
+                                ? earnWithdrawEyebrowKey(earnWithdraw.phase, entry.isUnconfirmed)
+                                : earnHero
+                                  ? earnDepositEyebrowKey(entry.status, earnDeposit?.epochStatus)
+                                  : 'youReceived'
+                            )}
                       </p>
                       <p
                         className={RECEIPT_HEADLINE_CLASS}
@@ -1584,7 +1645,7 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
                       )}
                     </div>
                   )}
-                  {(approximateUsdAmount || (earnHero && earnMarket)) && (
+                  {(approximateUsdAmount || (earnHero && earnMarket) || fundsStayed) && (
                     // Under the summary badge it sits the same 8px from the badge as the status pill sits from it.
                     <p
                       data-carry-late=""
@@ -1595,14 +1656,16 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
                         earnHero && 'max-w-full truncate text-center'
                       )}
                     >
-                      {earnHero && earnMarket
-                        ? [
-                            t(isEarnWithdraw ? 'earnFromMarket' : 'earnInMarket', { market: earnMarket }),
-                            approximateUsdAmount
-                          ]
-                            .filter(Boolean)
-                            .join(' · ')
-                        : approximateUsdAmount}
+                      {fundsStayed
+                        ? t('yourFundsHaveNotMoved')
+                        : earnHero && earnMarket
+                          ? [
+                              t(isEarnWithdraw ? 'earnFromMarket' : 'earnInMarket', { market: earnMarket }),
+                              approximateUsdAmount
+                            ]
+                              .filter(Boolean)
+                              .join(' · ')
+                          : approximateUsdAmount}
                     </p>
                   )}
                 </>
@@ -1884,7 +1947,7 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
                     {hasNoteData && noteRows}
                   </EarnDetails>
                 ) : receiveHero ? (
-                  <ReceiveDetails
+                  <TransactionRows
                     status={statusPill}
                     timestamp={entry.timestamp}
                     from={
@@ -1917,6 +1980,68 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
                       )
                     }
                   />
+                ) : openSend || actionHeadline ? (
+                  <TransactionRows
+                    title={guardianOp ? t('details') : undefined}
+                    status={statusPill}
+                    timestamp={entry.timestamp}
+                    from={!openSend && fromAccount}
+                    to={
+                      toAddress && (
+                        <ToDetailValue
+                          isExternalDestination={
+                            entry.bridgeProvider === 'near-intents' ||
+                            entry.oneClickTracking?.direction === 'miden-to-evm'
+                          }
+                          address={toAddress}
+                          account={account}
+                          allAccounts={allAccounts}
+                        />
+                      )
+                    }
+                    fee={entry.fee}
+                    feeFaucetId={transaction?.feeFaucetId ?? configuredNativeFaucet ?? undefined}
+                    transactionId={
+                      entry.externalTxId ? (
+                        <HashValue hash={entry.externalTxId} href={getExplorerTxUrl(entry.externalTxId)} />
+                      ) : (
+                        guardianOp && entry.txId && <HashValue hash={entry.txId} />
+                      )
+                    }
+                    more={
+                      (openSend || entry.faucetId || hasNoteData) && (
+                        <>
+                          {openSend && approximateUsdAmount && (
+                            <DetailRow label={t('tokenDetailValue')}>{approximateUsdAmount}</DetailRow>
+                          )}
+                          {openSend && fromAccount && <DetailRow label={t('from')}>{fromAccount}</DetailRow>}
+                          {!spansMultipleAssets && entry.faucetId && (
+                            <DetailRow label={t('faucetId')} data-testid="history-detail-faucet-id">
+                              <HashValue hash={entry.faucetId} href={getExplorerAccountUrl(entry.faucetId)} />
+                            </DetailRow>
+                          )}
+                          {hasNoteData && noteRows}
+                        </>
+                      )
+                    }
+                  >
+                    {rotationGuardianEndpoint && (
+                      <DetailRow label={t('guardianBadge')} data-testid="history-detail-guardian">
+                        {guardianEndpointDisplayName(rotationGuardianEndpoint, t('unknown'))}
+                      </DetailRow>
+                    )}
+                    {/* A rotation's whole subject: the Guardian is unchanged, the key is what moved. */}
+                    {entry.revokedSignerCommitment && (
+                      <DetailRow label={t('deviceSignerCommitment')}>
+                        <HashValue hash={entry.revokedSignerCommitment} />
+                      </DetailRow>
+                    )}
+                    {isHotKeyRotation && entry.newHotPublicKey && (
+                      <DetailRow label={t('newDeviceKey')} data-testid="history-detail-new-device-key">
+                        <HashValue hash={entry.newHotPublicKey} />
+                      </DetailRow>
+                    )}
+                  </TransactionRows>
                 ) : (
                   <DetailSection title={t(guardianOp ? 'details' : 'transferDetails')}>
                     {statusInRows && <DetailRow label={t('status')}>{statusPill}</DetailRow>}
@@ -1957,18 +2082,6 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
                     {guardianOp && !entry.externalTxId && entry.txId && (
                       <DetailRow label={t('txIdLabel')}>
                         <HashChip hash={entry.txId} trimHash className="ml-2" />
-                      </DetailRow>
-                    )}
-
-                    {/* A rotation's whole subject: the guardian above is unchanged, the key is what moved. */}
-                    {entry.revokedSignerCommitment && (
-                      <DetailRow label={t('deviceSignerCommitment')}>
-                        <HashChip hash={entry.revokedSignerCommitment} trimHash className="ml-2" />
-                      </DetailRow>
-                    )}
-                    {isHotKeyRotation && entry.newHotPublicKey && (
-                      <DetailRow label={t('newDeviceKey')} data-testid="history-detail-new-device-key">
-                        <HashChip hash={entry.newHotPublicKey} trimHash className="ml-2" />
                       </DetailRow>
                     )}
 
@@ -2354,7 +2467,9 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
               !nearIntentsDeposit &&
               !walletDeposit &&
               !isEarnRow &&
-              !receiveHero && (
+              !receiveHero &&
+              !openSend &&
+              !actionHeadline && (
                 <div className="mb-4">
                   <SectionDivider color={sectionDividerColor} />
                   <div>

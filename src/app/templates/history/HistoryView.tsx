@@ -7,7 +7,7 @@ import { useTranslation } from 'react-i18next';
 import InfiniteScroll from 'react-infinite-scroller';
 
 import { guardianEndpointDisplayName } from 'app/hooks/useCurrentGuardianEndpoint';
-import guardianSwitchAvatarUrl from 'app/icons/guardian-switch-avatar.svg?url';
+import guardianSwitchAvatarUrl from 'app/icons/guardian-switch-avatar.webp';
 import { ReactComponent as PendingIcon } from 'app/icons/rotate.svg';
 import { Icon, IconName } from 'app/icons/v2';
 import { ReactComponent as FailedCrossIcon } from 'app/icons/v2/failed-cross.svg';
@@ -250,7 +250,7 @@ function buildRowProps(
   } else if (entry.txType === 'switch-guardian') {
     // A full avatar (ring, cream disc and the Guardian robot), drawn as an image so the row's
     // 16px glyph sizing does not shrink it.
-    iconNode = <img src={guardianSwitchAvatarUrl} alt="" className="h-10 w-10 rounded-full" />;
+    iconNode = <img src={guardianSwitchAvatarUrl} alt="" className="h-10 w-10 rounded-full border border-hairline" />;
     iconBg = 'bg-page';
   } else if (isGuardianOp(entry.txType)) {
     iconNode = <Icon name={IconName.Key} size="sm" fill="currentColor" className="text-pure-white" />;

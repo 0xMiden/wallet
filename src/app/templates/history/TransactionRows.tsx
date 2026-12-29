@@ -7,12 +7,17 @@ import { DetailDisclosure, DetailRow } from 'components/ui/DetailCard';
 import { DetailSection } from './DetailSection';
 import { formatDate } from './transactionUtils';
 
-interface ReceiveDetailsProps {
+interface TransactionRowsProps {
+  /** What the section is called to a screen reader. */
+  title?: string;
   status: ReactNode;
-  /** When it was received. */
   timestamp: number | undefined;
   /** Who sent it. */
   from?: ReactNode;
+  /** Who it went to. */
+  to?: ReactNode;
+  /** The rows only this type has, above the fee. */
+  children?: ReactNode;
   fee?: ReactNode;
   feeFaucetId: string | undefined;
   /** The transaction, with its explorer link. */
@@ -21,11 +26,14 @@ interface ReceiveDetailsProps {
   more?: ReactNode;
 }
 
-/** The rows of a received transfer, in the same order on its success page and its Activity page. */
-export const ReceiveDetails: FC<ReceiveDetailsProps> = ({
+/** The rows of a transaction, in the same order on its success page and its Activity page. */
+export const TransactionRows: FC<TransactionRowsProps> = ({
+  title,
   status,
   timestamp,
   from,
+  to,
+  children,
   fee,
   feeFaucetId,
   transactionId,
@@ -35,10 +43,16 @@ export const ReceiveDetails: FC<ReceiveDetailsProps> = ({
   const [open, setOpen] = useState(false);
 
   return (
-    <DetailSection title={t('transferDetails')}>
+    <DetailSection title={title ?? t('transferDetails')}>
       <DetailRow label={t('status')}>{status}</DetailRow>
       {timestamp !== undefined && <DetailRow label={t('date')}>{formatDate(timestamp)}</DetailRow>}
       {from && <DetailRow label={t('from')}>{from}</DetailRow>}
+      {to && (
+        <DetailRow label={t('to')} data-testid="history-detail-to">
+          {to}
+        </DetailRow>
+      )}
+      {children}
       {fee && (
         <DetailRow label={t('networkFee')} token={{ faucetId: feeFaucetId }}>
           {fee}

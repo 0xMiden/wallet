@@ -81,6 +81,20 @@ describe('carry', () => {
     expect(to.querySelector<HTMLElement>('[data-carry]')?.style.opacity).toBe('');
   });
 
+  it('keeps the size a picture has on the page, not the size of its image file', () => {
+    const icon = () =>
+      screenWith('<span class="size-full" data-carry="transaction-icon"><img src="/guardian.webp" alt=""></span>');
+    const to = icon();
+    const end = to.querySelector<HTMLElement>('[data-carry]');
+    if (!end) throw new Error('no picture');
+    Object.defineProperty(end, 'offsetWidth', { value: 72 });
+    Object.defineProperty(end, 'offsetHeight', { value: 72 });
+
+    flyCarried(snapshotCarried(icon()), to);
+
+    expect(layer()?.querySelector<HTMLElement>('.size-full')).toHaveStyle({ width: '72px', height: '72px' });
+  });
+
   it('flies a drawn icon only between two that name the same value', () => {
     const icon = (value: string) =>
       screenWith(`<div data-carry="transaction-icon" data-carry-value="${value}"><svg></svg></div>`);

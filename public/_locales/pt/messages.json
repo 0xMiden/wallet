@@ -2296,6 +2296,50 @@
     "message": "Você enviou",
     "englishSource": "You sent"
   },
+  "youReplacedYour": {
+    "message": "Você substituiu",
+    "englishSource": "You replaced your"
+  },
+  "youAddedA": {
+    "message": "Você adicionou",
+    "englishSource": "You added a"
+  },
+  "youRemovedA": {
+    "message": "Você removeu",
+    "englishSource": "You removed a"
+  },
+  "youUpdatedYour": {
+    "message": "Você atualizou",
+    "englishSource": "You updated your"
+  },
+  "youApprovedAn": {
+    "message": "Você aprovou",
+    "englishSource": "You approved an"
+  },
+  "deviceKey": {
+    "message": "Chave do dispositivo",
+    "englishSource": "Device key"
+  },
+  "securitySettings": {
+    "message": "Configurações de segurança",
+    "englishSource": "Security settings"
+  },
+  "appTransaction": {
+    "message": "Transação de app",
+    "englishSource": "App transaction"
+  },
+  "sendInProgress": {
+    "message": "Enviando",
+    "englishSource": "Sending"
+  },
+  "sendFailed": {
+    "message": "Falha no envio",
+    "englishSource": "Send failed"
+  },
+  "yourFundsHaveNotMoved": {
+    "message": "Seus fundos não foram movidos",
+    "englishSource": "Your funds have not moved"
+  },
   "youBridged": {
     "message": "Você fez ponte",
     "englishSource": "You bridged"

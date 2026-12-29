@@ -2296,6 +2296,50 @@
     "message": "보냈습니다",
     "englishSource": "You sent"
   },
+  "youReplacedYour": {
+    "message": "교체했습니다",
+    "englishSource": "You replaced your"
+  },
+  "youAddedA": {
+    "message": "추가했습니다",
+    "englishSource": "You added a"
+  },
+  "youRemovedA": {
+    "message": "제거했습니다",
+    "englishSource": "You removed a"
+  },
+  "youUpdatedYour": {
+    "message": "업데이트했습니다",
+    "englishSource": "You updated your"
+  },
+  "youApprovedAn": {
+    "message": "승인했습니다",
+    "englishSource": "You approved an"
+  },
+  "deviceKey": {
+    "message": "기기 키",
+    "englishSource": "Device key"
+  },
+  "securitySettings": {
+    "message": "보안 설정",
+    "englishSource": "Security settings"
+  },
+  "appTransaction": {
+    "message": "앱 거래",
+    "englishSource": "App transaction"
+  },
+  "sendInProgress": {
+    "message": "보내는 중",
+    "englishSource": "Sending"
+  },
+  "sendFailed": {
+    "message": "보내기 실패",
+    "englishSource": "Send failed"
+  },
+  "yourFundsHaveNotMoved": {
+    "message": "자금은 이동하지 않았습니다",
+    "englishSource": "Your funds have not moved"
+  },
   "youBridged": {
     "message": "브리지했습니다",
     "englishSource": "You bridged"

@@ -2296,6 +2296,50 @@
     "message": "Ви надіслали",
     "englishSource": "You sent"
   },
+  "youReplacedYour": {
+    "message": "Ви замінили",
+    "englishSource": "You replaced your"
+  },
+  "youAddedA": {
+    "message": "Ви додали",
+    "englishSource": "You added a"
+  },
+  "youRemovedA": {
+    "message": "Ви видалили",
+    "englishSource": "You removed a"
+  },
+  "youUpdatedYour": {
+    "message": "Ви оновили",
+    "englishSource": "You updated your"
+  },
+  "youApprovedAn": {
+    "message": "Ви схвалили",
+    "englishSource": "You approved an"
+  },
+  "deviceKey": {
+    "message": "Ключ пристрою",
+    "englishSource": "Device key"
+  },
+  "securitySettings": {
+    "message": "Налаштування безпеки",
+    "englishSource": "Security settings"
+  },
+  "appTransaction": {
+    "message": "Транзакція застосунку",
+    "englishSource": "App transaction"
+  },
+  "sendInProgress": {
+    "message": "Надсилання",
+    "englishSource": "Sending"
+  },
+  "sendFailed": {
+    "message": "Не вдалося надіслати",
+    "englishSource": "Send failed"
+  },
+  "yourFundsHaveNotMoved": {
+    "message": "Ваші кошти не переміщено",
+    "englishSource": "Your funds have not moved"
+  },
   "youBridged": {
     "message": "Ви перевели через міст",
     "englishSource": "You bridged"

@@ -2296,6 +2296,50 @@
     "message": "Gönderdiniz",
     "englishSource": "You sent"
   },
+  "youReplacedYour": {
+    "message": "Değiştirdiniz",
+    "englishSource": "You replaced your"
+  },
+  "youAddedA": {
+    "message": "Eklediniz",
+    "englishSource": "You added a"
+  },
+  "youRemovedA": {
+    "message": "Kaldırdınız",
+    "englishSource": "You removed a"
+  },
+  "youUpdatedYour": {
+    "message": "Güncellediniz",
+    "englishSource": "You updated your"
+  },
+  "youApprovedAn": {
+    "message": "Onayladınız",
+    "englishSource": "You approved an"
+  },
+  "deviceKey": {
+    "message": "Cihaz anahtarı",
+    "englishSource": "Device key"
+  },
+  "securitySettings": {
+    "message": "Güvenlik ayarları",
+    "englishSource": "Security settings"
+  },
+  "appTransaction": {
+    "message": "Uygulama işlemi",
+    "englishSource": "App transaction"
+  },
+  "sendInProgress": {
+    "message": "Gönderiliyor",
+    "englishSource": "Sending"
+  },
+  "sendFailed": {
+    "message": "Gönderilemedi",
+    "englishSource": "Send failed"
+  },
+  "yourFundsHaveNotMoved": {
+    "message": "Paranız hareket etmedi",
+    "englishSource": "Your funds have not moved"
+  },
   "youBridged": {
     "message": "Köprüyle aktardınız",
     "englishSource": "You bridged"

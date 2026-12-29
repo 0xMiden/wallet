@@ -2298,6 +2298,50 @@
     "message": "Вы отправили",
     "englishSource": "You sent"
   },
+  "youReplacedYour": {
+    "message": "Вы заменили",
+    "englishSource": "You replaced your"
+  },
+  "youAddedA": {
+    "message": "Вы добавили",
+    "englishSource": "You added a"
+  },
+  "youRemovedA": {
+    "message": "Вы удалили",
+    "englishSource": "You removed a"
+  },
+  "youUpdatedYour": {
+    "message": "Вы обновили",
+    "englishSource": "You updated your"
+  },
+  "youApprovedAn": {
+    "message": "Вы одобрили",
+    "englishSource": "You approved an"
+  },
+  "deviceKey": {
+    "message": "Ключ устройства",
+    "englishSource": "Device key"
+  },
+  "securitySettings": {
+    "message": "Настройки безопасности",
+    "englishSource": "Security settings"
+  },
+  "appTransaction": {
+    "message": "Транзакция приложения",
+    "englishSource": "App transaction"
+  },
+  "sendInProgress": {
+    "message": "Отправка",
+    "englishSource": "Sending"
+  },
+  "sendFailed": {
+    "message": "Не удалось отправить",
+    "englishSource": "Send failed"
+  },
+  "yourFundsHaveNotMoved": {
+    "message": "Ваши средства не перемещены",
+    "englishSource": "Your funds have not moved"
+  },
   "youBridged": {
     "message": "Вы перевели через мост",
     "englishSource": "You bridged"
