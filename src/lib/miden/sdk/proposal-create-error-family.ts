@@ -74,25 +74,25 @@ function readConsumeNoteVerifyReason(error: unknown): ProposalCreateNoteVerifyRe
     return 'unreadable';
   }
 }
-function isOwnPoisonLink(link: object, linkName: unknown, failClosedValue: boolean): boolean {
-  if (linkName === 'WasmClientPoisonedError') return true;
+function isOwnPoisonLink(link: object, linkName: unknown): 'poison' | 'clean' | 'unreadable' {
+  if (linkName === 'WasmClientPoisonedError') return 'poison';
   try {
-    if (link instanceof WasmClientPoisonedError) return true;
+    if (link instanceof WasmClientPoisonedError) return 'poison';
   } catch {
-    return failClosedValue;
+    return 'unreadable';
   }
-  if (linkName !== undefined) return false;
+  if (linkName !== undefined) return 'clean';
   try {
     let proto: unknown = Object.getPrototypeOf(link);
     for (let hop = 0; hop < MAX_PROTO_DEPTH && typeof proto === 'object' && proto !== null; hop++) {
       const protoName = ownDiagnosticData(proto, 'name');
-      if (protoName === 'WasmClientPoisonedError') return true;
-      if (typeof protoName === 'string') return false;
+      if (protoName === 'WasmClientPoisonedError') return 'poison';
+      if (typeof protoName === 'string') return 'clean';
       proto = Object.getPrototypeOf(proto);
     }
-    return typeof proto === 'object' && proto !== null ? failClosedValue : false;
+    return typeof proto === 'object' && proto !== null ? 'unreadable' : 'clean';
   } catch {
-    return failClosedValue;
+    return 'unreadable';
   }
 }
 
@@ -144,9 +144,10 @@ function isRequestNoteConsumedOwnChain(
     } catch {
       return false;
     }
-    const linkPoison = isOwnPoisonLink(current, linkName, !requirePoison);
-    if (!requirePoison && linkPoison) return false;
-    if (requirePoison && linkPoison) seenPoison = true;
+    const linkPoison = isOwnPoisonLink(current, linkName);
+    if (linkPoison === 'unreadable') return false;
+    if (!requirePoison && linkPoison === 'poison') return false;
+    if (requirePoison && linkPoison === 'poison') seenPoison = true;
     if (depth > 0 && depth <= MAX_OWN_CAUSE_DEPTH) {
       let linkCode: unknown;
       let linkMessage: unknown;

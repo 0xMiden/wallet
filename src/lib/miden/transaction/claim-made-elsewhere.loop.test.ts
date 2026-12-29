@@ -2,6 +2,7 @@
 // queue while the Guardian's history does not name its note yet. Real store and real loop arms; the client and the
 // Guardian service are stood in for.
 import { InputNoteState } from '@miden-sdk/miden-sdk/lazy';
+import { GuardianExecutionInDoubtError } from '@openzeppelin/miden-multisig-client';
 
 import { ClaimStartedElsewhereError } from 'lib/miden/guardian/claims-elsewhere';
 import { GuardianExecutionFailedError } from 'lib/miden/guardian/execution';
@@ -697,6 +698,36 @@ describe('request_note_consumed during proposal creation', () => {
     mockCreateConsumeNotesProposal.mockRejectedValueOnce(unconfirmedExecErr);
     await run(swapClaim({ id: 'unconfirmed-exec-no-poison-exit' }));
     expect(snapshotClaimElsewhereDiagnostics(unconfirmedExecErr)).toBeUndefined();
+
+    const inDoubtExecErr = new GuardianExecutionInDoubtError({
+      proposalId: '0x01',
+      pendingTransactionId: '0x02',
+      cause: new WasmClientPoisonedError('watchdog', requestNoteConsumed())
+    });
+    mockCreateConsumeNotesProposal.mockRejectedValueOnce(inDoubtExecErr);
+    await run(swapClaim({ id: 'in-doubt-no-poison-exit' }));
+    expect(snapshotClaimElsewhereDiagnostics(inDoubtExecErr)).toBeUndefined();
+
+    const wrappedProtoNameGetter = jest.fn(() => 'OtherError');
+    const poisonedWithUnreadableProto = new WasmClientPoisonedError(
+      'watchdog',
+      Object.assign(Object.create(Object.defineProperty({}, 'name', { get: wrappedProtoNameGetter })), {
+        message:
+          'failed to execute transaction: invalid transaction request: note with details commitment 0xdeadbeef has already been consumed',
+        cause: undefined
+      })
+    );
+    const verifyUnreadableProto = assertNoNewCalls(
+      mockHasOwnPoisoned,
+      realHasOwnPoisoned,
+      wrappedProtoNameGetter,
+      poisonedWithUnreadableProto,
+      false
+    );
+    mockCreateConsumeNotesProposal.mockRejectedValueOnce(poisonedWithUnreadableProto);
+    await run(swapClaim({ id: 'unreadable-proto-no-poison-exit' }));
+    expect(snapshotClaimElsewhereDiagnostics(poisonedWithUnreadableProto)).toBeUndefined();
+    verifyUnreadableProto();
 
     // Ineligible rows classify via own-data classifyProposalCreateRejection only (no getter calls, no precedence bypass).
     const ineligibleGetter = jest.fn(

@@ -340,6 +340,24 @@ describe('message-less root errors and hasOwnPoisonedRequestNoteConsumedText', (
     let deepProto: object = { name: 'WasmClientPoisonedError' };
     for (let i = 0; i < 17; i++) deepProto = Object.create(deepProto);
     expect(check(Object.assign(Object.create(deepProto), { message: noteConsumedText }))).toBe(false);
+    const wrappedProtoNameGetter = jest.fn(() => 'OtherError');
+    const wrappedDeep = Object.assign(Object.create(deepProto), { message: noteConsumedText, cause: undefined });
+    const wrappedNameGetter = Object.assign(
+      Object.create(Object.defineProperty({}, 'name', { get: wrappedProtoNameGetter })),
+      { message: noteConsumedText, cause: undefined }
+    );
+    const wrappedProtoThrow = new Proxy(
+      { message: noteConsumedText, cause: undefined },
+      {
+        getPrototypeOf() {
+          throw new Error('proto trap');
+        }
+      }
+    );
+    for (const bad of [wrappedDeep, wrappedNameGetter, wrappedProtoThrow]) {
+      expect(check(poisoned(bad))).toBe(false);
+    }
+    expect(wrappedProtoNameGetter).not.toHaveBeenCalled();
   });
 });
 
