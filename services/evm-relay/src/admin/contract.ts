@@ -6,17 +6,25 @@ import type { AdminGoogleAuth, GasMode, Hex, RelayConfig } from '../config';
 import type { ControlCache } from '../control';
 import type { SettingsClient } from '../gas-mode';
 import type { PriceSource } from '../prices';
-import type { HistoryPage, SenderDirectory, SenderStats } from '../sender';
+import type { HistoryPage, RelayJob, SenderDirectory, SenderStats } from '../sender';
 import type { Env } from '../types';
+import type { NearFetch } from './near';
 
 // ---------------------------------------------------------------------------------------------------------------
 // Limits. The Worker applies them; the page only shows them.
 // ---------------------------------------------------------------------------------------------------------------
 
-// The four limits of a rebalance. No chain has a rebalance (`swap` of the overview), so no route applies them. The page
-// refuses an overview without them.
+/** The L1 chains: Ethereum and Sepolia. A swap costs more gas there, so its minimum is higher. */
+const L1_CHAIN_IDS: ReadonlySet<number> = new Set([1, 11155111]);
 /** A rebalance on an L1 chain sells at least this much of a stable token, in whole USD (a stable token is 1 USD). */
 export const MIN_SWAP_USD_L1 = 5n;
+/** The same minimum on every other chain. */
+export const MIN_SWAP_USD_L2 = 2n;
+
+/** The least that a rebalance on this chain sells, in whole USD. */
+export function minSwapUsd(chainId: number): bigint {
+  return L1_CHAIN_IDS.has(chainId) ? MIN_SWAP_USD_L1 : MIN_SWAP_USD_L2;
+}
 /** The lowest accepted output of a swap is the quoted output less this, in basis points. */
 export const SWAP_SLIPPAGE_BPS = 50n;
 /**
@@ -24,8 +32,24 @@ export const SWAP_SLIPPAGE_BPS = 50n;
  * than this, in basis points. The lowest accepted output of a swap request has the same floor.
  */
 export const MAX_PRICE_DEVIATION_BPS = 300n;
+/** The deadline of a swap transaction and of an approve transaction: this many seconds after the submit. */
+export const REBALANCE_DEADLINE_SECONDS = 600;
 /** The page shows a quote for this many seconds before it reads a new one. */
 export const SWAP_QUOTE_SECONDS = 30;
+/** A gas bridge moves at most this much of the native coin of the source chain, in whole USD at the Worker's price. */
+export const MAX_BRIDGE_USD = 100n;
+/** The slippage tolerance that a gas bridge gives to NEAR Intents, in basis points. */
+export const BRIDGE_SLIPPAGE_BPS = 100;
+/**
+ * The deposit quote of a gas bridge can give this much less than the `minAmountOut` that the operator saw, in basis
+ * points. The price of a pair of two different coins moves between the two quotes (10 basis points in 20 seconds was
+ * measured for ETH to POL). The price check against the Worker's own prices still applies to the deposit quote.
+ */
+export const BRIDGE_QUOTE_DRIFT_BPS = 50n;
+/** The funding deadline that a gas bridge asks NEAR Intents for: this many seconds after the quote. */
+export const BRIDGE_DEADLINE_SECONDS = 1800;
+/** The one source chain of a gas bridge: the relayer sends ETH on Ethereum and disperses gas to the other chains. */
+export const BRIDGE_SOURCE_CHAIN_ID = 1;
 /** The gas balance of a chain is `low` under this many relays left, and `critical` under CRITICAL_RELAYS_LEFT. */
 export const LOW_RELAYS_LEFT = 100;
 export const CRITICAL_RELAYS_LEFT = 25;
@@ -73,6 +97,8 @@ export interface AdminContext {
   deployEnv: Env;
   /** The sign-in settings. */
   google: AdminGoogleAuth;
+  /** The fetch of the NEAR Intents 1Click requests of the gas bridge (near.ts). */
+  nearFetch: NearFetch;
   /** Milliseconds. */
   now(): number;
 }
@@ -100,8 +126,13 @@ export interface TokenBalance {
   symbol: string;
   decimals: number;
   balance: string;
-  /** True for a USD stablecoin (price symbol `usd`). */
+  /** True for a USD stablecoin (price symbol `usd`): a token that a rebalance can sell. */
   stable: boolean;
+  /**
+   * True when a rebalance of this token can start now: it is stable, the chain has a rebalance (`swap.available`) and
+   * the balance is at least the minimum of the chain (`minSwapUsd`).
+   */
+  swappable: boolean;
 }
 
 export interface GasStatus {
@@ -113,6 +144,11 @@ export interface GasStatus {
   /** `history`: the mean cost of the latest succeeded relays. `estimate`: FALLBACK_RELAY_GAS at the current fee. */
   costSource: 'history' | 'estimate' | null;
 }
+
+/** Why a chain has no rebalance. */
+export type SwapUnavailableReason = 'native_is_stable' | 'no_uniswap' | 'no_stable_token';
+
+export type SwapAvailability = { available: true } | { available: false; reason: SwapUnavailableReason };
 
 interface ChainIdentity {
   chainId: number;
@@ -149,7 +185,7 @@ export interface TargetEntry {
  * The run-time controls of one chain. The Sender of the chain stores them, so they survive a deploy.
  *
  * `paused`: the public routes answer `unsupported_chain` for the chain and `GET /v1/chains` does not list it. A
- * pending relay still finishes, `GET /v1/relay/{id}` still answers, and the dashboard still works.
+ * pending relay still finishes, `GET /v1/relay/{id}` still answers, and the dashboard and the rebalance still work.
  *
  * `targets`: the target list of the operator for the chain. Its effect depends on the deploy config of the chain:
  * - The chain has call rules (`rules` is true: its `allowedCalls`, else the default rules). A call must match a rule
@@ -187,8 +223,14 @@ export interface ChainOverviewOk extends ChainIdentity {
   tokens: TokenBalance[];
   gas: GasStatus;
   stats: SenderStats;
-  /** No chain has a rebalance. The page refuses an overview chain without this field. */
-  swap: { available: false; reason: 'no_uniswap' };
+  swap: SwapAvailability;
+  /** The least that a rebalance on this chain sells, in whole USD. It replaces `limits.minSwapUsd` for the chain. */
+  minSwapUsd: number;
+  /**
+   * True when the native coin of the chain can be the source or the destination of a gas bridge: NEAR Intents lists
+   * it (src/admin/near.ts) and the Worker has a price symbol of it.
+   */
+  gasBridge: boolean;
   control: ChainControlView;
 }
 
@@ -215,6 +257,8 @@ export interface OverviewResponse {
   generatedAt: number;
   limits: {
     minSwapUsd: number;
+    /** MAX_BRIDGE_USD: the most that one gas bridge moves, in whole USD. */
+    maxBridgeUsd: number;
     slippageBps: number;
     maxPriceDeviationBps: number;
     lowRelaysLeft: number;
@@ -383,7 +427,6 @@ export type AuditAction =
   | 'gas_mode_reset'
   | 'rpc_set'
   | 'rpc_removed'
-  // No route writes the next two actions. A deployed log can hold them, and the read refuses an unknown action.
   | 'rebalance_started'
   | 'gas_bridge_started'
   // No route writes these two. The live change log already holds them, so the read must accept them (audit.ts).
@@ -423,4 +466,138 @@ export interface AuditResponse {
 
 export interface TransactionsResponse extends HistoryPage {
   chainId: number;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// POST /admin/api/swap/quote   { chainId, token, amountIn }   `token` is the stable token to sell.
+// ---------------------------------------------------------------------------------------------------------------
+
+/** `reset`: approve 0 first, for a token that refuses a change of a non-zero allowance. */
+export type RebalanceStep = 'reset' | 'approve' | 'swap';
+
+export interface SwapQuoteResponse {
+  chainId: number;
+  token: Hex;
+  tokenSymbol: string;
+  tokenDecimals: number;
+  nativeSymbol: string;
+  amountIn: string;
+  /** The quoted output, in wei of the native coin. */
+  amountOut: string;
+  /**
+   * `amountOut` less SWAP_SLIPPAGE_BPS, but never under the price floor (`referenceOut` less
+   * MAX_PRICE_DEVIATION_BPS), so the swap route accepts every `minAmountOut` that a quote gives. The swap request
+   * sends it back, and the swap reverts under it.
+   */
+  minAmountOut: string;
+  /** The fee tier of the pool, in hundredths of a basis point (500 is 0.05 %). */
+  poolFee: number;
+  /** The output that the Worker's own prices give for `amountIn`, in wei. */
+  referenceOut: string;
+  /** `amountOut` against `referenceOut`, in basis points. Negative: the pool pays less than the reference. */
+  deviationBps: number;
+  /** The gas of the swap transaction and its cost at the current fee, in wei. Null when no estimate is possible yet. */
+  gas: { units: string; feeWei: string } | null;
+  /** The transactions that the rebalance still needs, in order. The last one is always `swap`. */
+  steps: RebalanceStep[];
+  /** Unix seconds. The page reads a new quote after it. */
+  validUntil: number;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// POST /admin/api/swap   { chainId, token, amountIn, minAmountOut }
+//
+// Run the next transaction of a rebalance. The page sends the same request again after each transaction is mined, until
+// the answer has the step `swap`. `minAmountOut` is the one of the quote that the operator saw. The output always goes
+// to the relayer: the request names no recipient.
+// ---------------------------------------------------------------------------------------------------------------
+
+export interface SwapResponse {
+  chainId: number;
+  step: RebalanceStep;
+  job: RelayJob;
+  /**
+   * False only when the route had to write the `rebalance_started` entry of the change log (the Sender accepted the
+   * `swap` transaction of the rebalance) and could not. The transaction is then still sent. Else true.
+   */
+  logged: boolean;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// GET /admin/api/swap/status?chainId=<id>&id=<job id>
+// ---------------------------------------------------------------------------------------------------------------
+
+export interface SwapStatusResponse {
+  chainId: number;
+  job: RelayJob;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// The gas bridge. An operator moves the native coin of the relayer from one served chain to the native coin of the
+// relayer on another served chain through NEAR Intents (1Click), so the relayer can pay gas there. The relayer is
+// always the recipient and the refund address: no request names an address.
+// ---------------------------------------------------------------------------------------------------------------
+
+// POST /admin/api/bridge/quote   { fromChainId, toChainId, amountIn }
+//
+// `fromChainId` is the chain that pays, `toChainId` is another chain, and `amountIn` is in wei of the native coin of
+// `fromChainId`.
+
+export interface BridgeQuoteResponse {
+  fromChainId: number;
+  toChainId: number;
+  fromSymbol: string;
+  toSymbol: string;
+  amountIn: string;
+  /** The quoted output, in wei of the native coin of `toChainId`. */
+  amountOut: string;
+  /** The lowest output that NEAR Intents delivers for this quote, in wei. The bridge request sends it back. */
+  minAmountOut: string;
+  /** The output that the Worker's own prices give for `amountIn`, in wei of the native coin of `toChainId`. */
+  referenceOut: string;
+  /** `amountOut` against `referenceOut`, in basis points. Negative: the bridge pays less than the reference. */
+  deviationBps: number;
+  /** The time that NEAR Intents expects for the delivery, in seconds. */
+  timeEstimateSeconds: number;
+  /** The gas of the transfer on `fromChainId` and its cost at the current fee, in wei. Null with no estimate. */
+  gas: { units: string; feeWei: string } | null;
+  /** Unix seconds. The page reads a new quote after it. */
+  validUntil: number;
+}
+
+// POST /admin/api/bridge   { fromChainId, toChainId, amountIn, minAmountOut }
+//
+// `minAmountOut` is the one of the quote that the operator saw. The Worker refuses a deposit quote that is under it by
+// more than BRIDGE_QUOTE_DRIFT_BPS.
+
+export interface BridgeResponse {
+  fromChainId: number;
+  toChainId: number;
+  /** The address on `fromChainId` that NEAR Intents gave for this bridge. The relayer's transfer goes there. */
+  depositAddress: Hex;
+  /** The lowest output of the deposit quote, in wei of the native coin of `toChainId`. */
+  minAmountOut: string;
+  /** The transfer of the relayer on `fromChainId`. `GET /admin/api/swap/status` reads its state. */
+  job: RelayJob;
+  /** False only when the route could not write the `gas_bridge_started` entry of the change log. Else true. */
+  logged: boolean;
+}
+
+// GET /admin/api/bridge/status?depositAddress=<address>
+
+/**
+ * The state of a bridge at NEAR Intents. `waiting`: no deposit seen yet. `processing`: the deposit is seen and the
+ * delivery runs. `delivered`: the relayer has the native coin on the destination chain. `refunded`: the deposit went
+ * back to the relayer on the source chain. `failed`: NEAR Intents reports a failure. `unknown`: no answer that the
+ * Worker can read.
+ */
+export type BridgeState = 'waiting' | 'processing' | 'delivered' | 'refunded' | 'failed' | 'unknown';
+
+export interface BridgeStatusResponse {
+  depositAddress: Hex;
+  state: BridgeState;
+  /** The delivered amount, in wei of the native coin of the destination chain. Null until NEAR Intents reports it. */
+  amountOut: string | null;
+  /** The hash of the delivery on the destination chain. Null until NEAR Intents reports one. */
+  destinationTxHash: Hex | null;
 }

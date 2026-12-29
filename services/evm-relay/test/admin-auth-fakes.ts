@@ -118,6 +118,12 @@ export const adminHandlers = () =>
   ({
     overview: routeHandler('overview'),
     transactions: routeHandler('transactions'),
+    swapQuote: routeHandler('swapQuote'),
+    swap: routeHandler('swap'),
+    swapStatus: routeHandler('swapStatus'),
+    bridgeQuote: routeHandler('bridgeQuote'),
+    bridge: routeHandler('bridge'),
+    bridgeStatus: routeHandler('bridgeStatus'),
     pauseChain: routeHandler('pauseChain'),
     setTargets: routeHandler('setTargets'),
     setGasMode: routeHandler('setGasMode'),

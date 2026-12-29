@@ -14,6 +14,8 @@ export interface RetryCall {
   from: Hex;
   to: Hex;
   data: Hex;
+  /** In wei. Only a gas bridge has a value: without it, its simulation can revert and the Sender would cancel it. */
+  value: bigint;
   /** The gas limit of the signed transaction. A call that needs more gas counts as a revert. */
   gas: bigint;
   /** Not null for a type 4 transaction. */
@@ -30,8 +32,14 @@ export const SIMULATE_BATCH_SIZE = 10;
  * The `eth_estimateGas` transaction. It has no fee fields: with them, a node also checks the balance of the relayer,
  * and a low balance would look like a revert of the batch.
  */
-function transactionOf({ from, to, data, gas, authorizationList }: RetryCall): Record<string, unknown> {
-  const transaction: Record<string, unknown> = { from, to, data, value: '0x0', gas: numberToHex(gas) };
+function transactionOf({ from, to, data, value, gas, authorizationList }: RetryCall): Record<string, unknown> {
+  const transaction: Record<string, unknown> = {
+    from,
+    to,
+    data,
+    value: numberToHex(value),
+    gas: numberToHex(gas)
+  };
   if (authorizationList === null) return transaction;
   return { ...transaction, authorizationList: authorizationList.map(authorizationRpcOf) };
 }

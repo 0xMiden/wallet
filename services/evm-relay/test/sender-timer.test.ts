@@ -582,6 +582,7 @@ describe('RelaySender retry simulation', () => {
             from: RELAYER_A,
             to: ADDRESS_A,
             data: '0xdeadbeef',
+            value: 0n,
             gas: 240_000n,
             authorizationList:
               authorization === null ? null : [{ ...authorization, v: BigInt(authorization.yParity) + 27n }]

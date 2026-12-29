@@ -98,7 +98,7 @@ describe('dashboard gate', () => {
     const cookie = await sessionPair();
     // Every POST route of the route table, so a new route is in this check at once.
     const paths = [...API_ROUTES].filter(([, route]) => route.method === 'POST').map(([path]) => path);
-    expect(paths).toEqual(expect.arrayContaining(['/admin/api/chains/pause', '/admin/api/rpc']));
+    expect(paths).toEqual(expect.arrayContaining(['/admin/api/swap', '/admin/api/bridge', '/admin/api/rpc']));
     for (const path of [LOGOUT_PATH, ...paths]) {
       const response = await send(on, path, { method: 'POST', headers, body: '{}', cookie });
       expect([path, response.status]).toEqual([path, 403]);
@@ -114,6 +114,12 @@ describe('dashboard API router', () => {
   it.each<[string, string, keyof AdminHandlers]>([
     ['GET', '/admin/api/overview', 'overview'],
     ['GET', '/admin/api/transactions', 'transactions'],
+    ['POST', '/admin/api/swap/quote', 'swapQuote'],
+    ['POST', '/admin/api/swap', 'swap'],
+    ['GET', '/admin/api/swap/status', 'swapStatus'],
+    ['POST', '/admin/api/bridge/quote', 'bridgeQuote'],
+    ['POST', '/admin/api/bridge', 'bridge'],
+    ['GET', '/admin/api/bridge/status', 'bridgeStatus'],
     ['POST', '/admin/api/chains/pause', 'pauseChain'],
     ['POST', '/admin/api/chains/targets', 'setTargets'],
     ['POST', '/admin/api/gas-mode', 'setGasMode'],

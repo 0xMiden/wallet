@@ -96,6 +96,14 @@ describe('submit on a paused chain', () => {
     expect(nonce()).toEqual(before);
   });
 
+  it('still runs an operator job, so a rebalance is not blocked', async () => {
+    const { sender, rows } = setup();
+    await sender.pausedWrite(true, OPERATOR);
+    const detail = { token: TARGET, amountIn: '5000000', minAmountOut: null };
+    await sender.submit({ ...JOB, note: { kind: 'approve', operator: OPERATOR, detail } });
+    expect(rows()).toHaveLength(1);
+  });
+
   it('still returns a stored relay when the same relay comes again', async () => {
     const { sender } = setup();
     const stored = await sender.submit(JOB);

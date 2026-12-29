@@ -37,11 +37,14 @@ import {
   type TokenFetcher
 } from './google';
 import { sharedSigningKeys, type SigningKeys } from './jwt';
+import { defaultNearFetch, type NearFetch } from './near';
 import { audit } from './routes/audit';
+import { bridge, bridgeQuote, bridgeStatus } from './routes/bridge';
 import { pauseChain, setTargets } from './routes/control';
 import { setGasMode } from './routes/gas-mode';
 import { overview } from './routes/overview';
 import { setRpc } from './routes/rpc';
+import { swap, swapQuote, swapStatus } from './routes/swap';
 import { transactions } from './routes/transactions';
 import { readSession } from './session';
 
@@ -49,6 +52,12 @@ import { readSession } from './session';
 export interface AdminHandlers {
   overview: AdminHandler;
   transactions: AdminHandler;
+  swapQuote: AdminHandler;
+  swap: AdminHandler;
+  swapStatus: AdminHandler;
+  bridgeQuote: AdminHandler;
+  bridge: AdminHandler;
+  bridgeStatus: AdminHandler;
   pauseChain: AdminHandler;
   setTargets: AdminHandler;
   setGasMode: AdminHandler;
@@ -59,6 +68,12 @@ export interface AdminHandlers {
 const ROUTE_HANDLERS: AdminHandlers = {
   overview,
   transactions,
+  swapQuote,
+  swap,
+  swapStatus,
+  bridgeQuote,
+  bridge,
+  bridgeStatus,
   pauseChain,
   setTargets,
   setGasMode,
@@ -82,6 +97,8 @@ export interface AdminDeps {
   random?: RandomSource;
   /** The time budget of the code exchange, in milliseconds. The default is TOKEN_TIMEOUT_MS. */
   tokenTimeoutMs?: number;
+  /** The fetch of the NEAR Intents 1Click requests of the gas bridge. The default is the global fetch. */
+  nearFetch?: NearFetch;
 }
 
 /** The headers of every dashboard response. */
@@ -140,6 +157,12 @@ function requireMethod(request: Request, allow: Method): void {
 export const API_ROUTES: ReadonlyMap<string, { method: Method; handler: keyof AdminHandlers }> = new Map([
   ['/admin/api/overview', { method: 'GET', handler: 'overview' }],
   ['/admin/api/transactions', { method: 'GET', handler: 'transactions' }],
+  ['/admin/api/swap/quote', { method: 'POST', handler: 'swapQuote' }],
+  ['/admin/api/swap', { method: 'POST', handler: 'swap' }],
+  ['/admin/api/swap/status', { method: 'GET', handler: 'swapStatus' }],
+  ['/admin/api/bridge/quote', { method: 'POST', handler: 'bridgeQuote' }],
+  ['/admin/api/bridge', { method: 'POST', handler: 'bridge' }],
+  ['/admin/api/bridge/status', { method: 'GET', handler: 'bridgeStatus' }],
   ['/admin/api/chains/pause', { method: 'POST', handler: 'pauseChain' }],
   ['/admin/api/chains/targets', { method: 'POST', handler: 'setTargets' }],
   ['/admin/api/gas-mode', { method: 'POST', handler: 'setGasMode' }],
@@ -184,7 +207,7 @@ function mediaType(request: Request): string {
 
 /**
  * A request that is not GET must come from the page itself: an `Origin` equal to the origin of the request URL, and a
- * JSON body. A form of another site cannot send either, so a logged-in operator cannot be made to change a control.
+ * JSON body. A form of another site cannot send either, so a logged-in operator cannot be made to start a swap.
  */
 function checkWrite(request: Request, url: URL): void {
   if (request.method === 'GET') return;
@@ -255,6 +278,7 @@ async function api(signedIn: SignedIn, handler: AdminHandler): Promise<Response>
     settings,
     deployEnv,
     google,
+    nearFetch: deps.nearFetch ?? defaultNearFetch,
     now
   };
   return withHeaders(await handler(context), { 'Cache-Control': API_CACHE });

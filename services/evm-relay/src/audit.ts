@@ -3,7 +3,7 @@
 // table, and keeps only the newest AUDIT_MAX_ENTRIES entries.
 //
 // An entry never holds a secret, a URL, a token, a cookie or a request body. The writers give short texts only: a host
-// name (never a URL), a gas mode, a count, an address with its label. The functions here
+// name (never a URL), a gas mode, a count, an address with its label, an amount with its symbols. The functions here
 // also cut each text to AUDIT_VALUE_MAX characters and remove control characters, so a stored entry stays short.
 import { shortAddress } from './admin/chain-info';
 import {
@@ -191,4 +191,18 @@ export function targetsChangeLines(before: readonly TargetEntry[], after: readon
     ...before.filter(entry => !has(after, entry)).map(entry => targetLine('Removed', entry)),
     ...after.filter(entry => !has(before, entry)).map(entry => targetLine('Added', entry))
   ];
+}
+
+/** The amount in whole tokens with no trailing zero, for example `412.18`. */
+export function tokenAmountText(amount: bigint, decimals: number): string {
+  if (decimals === 0) return amount.toString();
+  const digits = amount.toString().padStart(decimals + 1, '0');
+  const fraction = digits.slice(-decimals).replace(/0+$/, '');
+  const whole = digits.slice(0, -decimals);
+  return fraction === '' ? whole : `${whole}.${fraction}`;
+}
+
+/** A token symbol of the chain for a log text: printable ASCII only, at most 16 characters, else `TOKEN`. */
+export function symbolText(symbol: string): string {
+  return /^[\x21-\x7e]{1,16}$/.test(symbol) ? symbol : 'TOKEN';
 }

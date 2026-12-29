@@ -9,7 +9,7 @@ import { memoryDatabase } from './sqlite';
 import { AUDIT_MAX_ENTRIES } from '../src/admin/contract';
 import { audit } from '../src/admin/routes/audit';
 import { pauseChain, setTargets } from '../src/admin/routes/control';
-import { clipText, type AuditInput } from '../src/audit';
+import { clipText, symbolText, tokenAmountText, type AuditInput } from '../src/audit';
 import type { Hex } from '../src/config';
 import { SettingsStore } from '../src/gas-mode';
 
@@ -66,14 +66,6 @@ describe('the change log storage', () => {
     expect(ids()).toEqual([{ count: AUDIT_MAX_ENTRIES, oldest: 5, newest: AUDIT_MAX_ENTRIES + 4 }]);
   });
 
-  it('gives the rebalance and gas bridge entries that a deployed log can hold', () => {
-    const settings = new SettingsStore(memoryDatabase(), () => ADMIN_NOW);
-    settings.appendAudit({ ...ENTRY, action: 'rebalance_started', before: null });
-    settings.appendAudit({ ...ENTRY, action: 'gas_bridge_started', before: null });
-    const { entries } = settings.auditPage({ limit: 10, before: null });
-    expect(entries.map(entry => entry.action)).toEqual(['gas_bridge_started', 'rebalance_started']);
-  });
-
   it('changes no gas mode and no endpoint when the entry cannot be written', () => {
     const database = memoryDatabase();
     const settings = new SettingsStore(database, () => ADMIN_NOW);
@@ -98,6 +90,16 @@ describe('the texts of the entries', () => {
   it('cuts a value to 120 characters and puts a space in place of an unprintable character', () => {
     expect(clipText('b'.repeat(200))).toBe(`${'b'.repeat(119)}…`);
     expect(clipText('one\ntwo\u202ethree\u0000')).toBe('one two three');
+  });
+
+  it('writes an amount in whole tokens and a symbol in printable ASCII', () => {
+    expect(tokenAmountText(412_180_000n, 6)).toBe('412.18');
+    expect(tokenAmountText(5_000_000n, 6)).toBe('5');
+    expect(tokenAmountText(1n, 6)).toBe('0.000001');
+    expect(tokenAmountText(42n, 0)).toBe('42');
+    // The third symbol has a Cyrillic letter that looks like an S.
+    const symbols = ['USDC', 'U S', 'U\u0405DC', 'x'.repeat(17)];
+    expect(symbols.map(symbolText)).toEqual(['USDC', 'TOKEN', 'TOKEN', 'TOKEN']);
   });
 });
 
