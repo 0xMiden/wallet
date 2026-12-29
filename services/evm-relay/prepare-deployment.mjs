@@ -5,6 +5,9 @@
 //
 // The Worker's own config parse (src/config.ts) and key check (src/secrets.ts) run on the values too: esbuild bundles
 // them in memory and the script imports the bundle. So the deploy refuses a config that the live Worker would refuse.
+//
+// The release has no operator dashboard (`/admin`): it has no dashboard variable and no static assets. The page is not
+// in this repository, so a release with the dashboard is a deploy by hand (README, "Deploy the dashboard").
 import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -12,7 +15,8 @@ import { fileURLToPath } from 'node:url';
 import { validateEndpoint, validateOrigins } from './check-deployment.mjs';
 
 const SERVICE = dirname(fileURLToPath(import.meta.url));
-const PRIVATE_KEY = /^0x[0-9a-fA-F]{64}$/;
+/** The relayer key, with or without `0x`: src/secrets.ts takes both forms. */
+const PRIVATE_KEY = /^(?:0x)?[0-9a-fA-F]{64}$/;
 const REVISION = /^[0-9a-f]{40}$/;
 const CHAIN_ID = /^[1-9][0-9]{0,15}$/;
 /** The most bytes of one Worker variable that Cloudflare takes (5 KB). */
@@ -119,7 +123,7 @@ export function rpcSecrets(rpcUrls) {
 
 /**
  * Check every release value. `worker` is the result of loadWorkerChecks. Returns the Worker variables, the Worker
- * secrets and the relayer address (public).
+ * secrets, the relayer address (public) and the served chains.
  */
 export function validateRelease(env, worker) {
   for (const key of REQUIRED_SETTINGS) {
@@ -127,7 +131,7 @@ export function validateRelease(env, worker) {
   }
   const gasMode = checkGasMode(env.EVM_RELAY_GAS_MODE);
   if (!PRIVATE_KEY.test(env.EVM_RELAY_RELAYER_PRIVATE_KEY)) {
-    throw new Error('EVM_RELAY_RELAYER_PRIVATE_KEY must be 0x and 64 hex characters');
+    throw new Error('EVM_RELAY_RELAYER_PRIVATE_KEY must be 64 hex characters, with or without 0x');
   }
   try {
     validateOrigins(parseVariable(env.EVM_RELAY_ALLOWED_ORIGINS, 'EVM_RELAY_ALLOWED_ORIGINS'));
@@ -196,7 +200,27 @@ export function readWranglerConfig(path) {
   return JSON.parse(readFileSync(path, 'utf8').replace(/^\s*\/\/.*$/gm, ''));
 }
 
-/** The release copy of the committed config: the same bindings, an absolute `main` and the release variables. */
+/**
+ * Check the static assets of the dashboard page in the committed config, which a deploy by hand uses. The binding must
+ * be ASSETS, and the Worker must run first for every request: else the platform serves a file of the page that matches
+ * a path before the sign-in check of the Worker.
+ */
+function checkAssets({ assets }) {
+  if (
+    !record(assets) ||
+    assets.binding !== 'ASSETS' ||
+    assets.run_worker_first !== true ||
+    typeof assets.directory !== 'string' ||
+    !assets.directory
+  ) {
+    throw new Error('wrangler.jsonc must bind the ASSETS directory with run_worker_first: true');
+  }
+}
+
+/**
+ * The release copy of the committed config: the same bindings, an absolute `main` and the release variables. The
+ * dashboard is off in the release, so the copy has no assets and the deploy uploads no file of the page.
+ */
 export function renderRelease(config, vars, service = SERVICE) {
   const readLimit = config.ratelimits?.find(binding => binding.name === 'READ_RATE_LIMIT');
   const relayLimit = config.ratelimits?.find(binding => binding.name === 'RELAY_RATE_LIMIT');
@@ -217,8 +241,14 @@ export function renderRelease(config, vars, service = SERVICE) {
   if (!sender || !migrated) {
     throw new Error('wrangler.jsonc must bind RELAY_SENDER to RelaySenderObject and migrate it as a SQLite class');
   }
+  checkAssets(config);
+  if (config.route !== undefined || config.routes !== undefined) {
+    throw new Error('wrangler.jsonc must have no route: the wallet calls the workers.dev URL');
+  }
   // The rendered copy lives outside the service folder, so the entry path is absolute.
-  return { ...config, main: resolve(service, config.main), vars: { ...vars } };
+  const release = { ...config, main: resolve(service, config.main), vars: { ...vars } };
+  delete release.assets;
+  return release;
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])) {
@@ -233,6 +263,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1
     if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `executor=${release.executor}\n`);
     console.log(`Release values pass for chains ${release.chainIds.join(', ')}`);
     console.log(`Relayer address (executor): ${release.executor}`);
+    console.log('Operator dashboard: off');
   } catch (error) {
     console.error(error instanceof Error ? error.message : 'The release check failed');
     process.exitCode = 1;

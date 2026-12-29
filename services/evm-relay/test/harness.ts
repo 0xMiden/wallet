@@ -6,6 +6,7 @@ import { memoryDatabase, type MemoryDatabase } from './sqlite';
 import type {
   AccountState,
   ChainReader,
+  MinedReceipt,
   QuoteCall,
   QuoteState,
   ReceiptStatus,
@@ -234,12 +235,26 @@ export interface Broadcast {
   storedRows: number;
 }
 
+/** The cost of a mined transaction on a fake chain. */
+export interface FakeCost {
+  gasUsed: bigint;
+  feeWei: bigint;
+}
+
+/** The receipt of a fake chain: null without a status, and null cost fields without a cost. */
+export function fakeReceipt(status: ReceiptStatus | undefined, cost?: FakeCost): MinedReceipt | null {
+  if (status === undefined) return null;
+  return { status, gasUsed: cost?.gasUsed ?? null, feeWei: cost?.feeWei ?? null };
+}
+
 /** Real Senders over node:sqlite: one per chain, with the test relayer key, a recording broadcast and a fake chain. */
 export class TestSenders {
   readonly broadcasts: Broadcast[] = [];
   broadcastError: Error | null = null;
   /** The receipt status of each mined hash, on every chain. */
   readonly receipts = new Map<Hex, ReceiptStatus>();
+  /** The cost of a mined hash. A mined hash without one has a receipt without cost fields. */
+  readonly costs = new Map<Hex, FakeCost>();
   /** The armed alarm of each chain's Sender. */
   readonly alarms = new Map<number, number>();
   readonly databases = new Map<number, MemoryDatabase>();
@@ -251,7 +266,9 @@ export class TestSenders {
     return {
       get: async id => sender.get(id),
       refresh: id => sender.refresh(id),
-      submit: job => sender.submit(job)
+      submit: job => sender.submit(job),
+      history: async query => sender.history(query),
+      stats: async () => sender.stats()
     };
   };
 
@@ -272,7 +289,8 @@ export class TestSenders {
         if (this.broadcastError !== null) throw this.broadcastError;
         return 'accepted';
       },
-      receipts: async (_target, hashes) => hashes.map(hash => this.receipts.get(hash) ?? null),
+      receipts: async (_target, hashes) =>
+        hashes.map(hash => fakeReceipt(this.receipts.get(hash), this.costs.get(hash))),
       fees: async () => ({ baseFee: 1_000_000_000n, priorityFee: 100_000_000n }),
       simulate: async (_target, calls) => calls.map(() => 'succeeds'),
       alarmAt: async () => this.alarms.get(chainId) ?? null,

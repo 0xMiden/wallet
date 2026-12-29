@@ -27,7 +27,10 @@ export type ErrorCode =
   | 'method_not_allowed'
   | 'payload_too_large'
   | 'service_unavailable'
-  | 'internal_error';
+  | 'internal_error'
+  // The codes of the operator dashboard routes (`/admin`, src/admin/contract.ts).
+  | 'unauthorized'
+  | 'forbidden';
 
 /**
  * The Worker bindings. Wrangler can deploy a Worker without a binding or a variable,
@@ -46,8 +49,30 @@ export interface Env {
   DEPLOYMENT_REVISION?: string;
   GAS_MODE?: string;
   RELAY_CONFIG?: string;
-  /** Secret: the key of the relayer account, `0x` and 64 hex characters. */
+  /** Secret: the key of the relayer account, 64 hex characters with or without `0x`. Read it with `relayerKey`. */
   RELAYER_PRIVATE_KEY?: string;
+  /**
+   * The operator dashboard (`/admin`). It is on only when this variable and the next four are all set (`parseAdminAuth`
+   * in config.ts). With none of them, every `/admin` path answers `404 not_found`.
+   * The OAuth client id of the Google sign-in, `<id>.apps.googleusercontent.com`.
+   */
+  GOOGLE_CLIENT_ID?: string;
+  /** Secret: the OAuth client secret. */
+  GOOGLE_CLIENT_SECRET?: string;
+  /** Secret: 64 hex characters (32 random bytes), the HMAC key of the dashboard cookies. */
+  ADMIN_SESSION_SECRET?: string;
+  /**
+   * The one origin of the dashboard, `https://<host>` with no path. The redirect URI is
+   * `<ADMIN_ORIGIN>/admin/auth/callback`.
+   */
+  ADMIN_ORIGIN?: string;
+  /**
+   * The Google Workspace domain (`hd`) and the email domain of the operators, for example `miden.team`. The Worker
+   * refuses an account of another domain.
+   */
+  ADMIN_EMAIL_DOMAIN?: string;
+  /** The static files of the dashboard page (`admin-dist/`). The Worker serves them only after the sign-in check. */
+  ASSETS?: Fetcher;
 }
 
 export interface RequestContext {

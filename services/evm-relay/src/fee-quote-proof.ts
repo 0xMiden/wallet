@@ -3,7 +3,7 @@ import { privateKeyToAccount } from 'viem/accounts';
 
 import { notConfigured } from './errors';
 import type { Hex } from './parse';
-import { relayerAddress } from './secrets';
+import { relayerAddress, relayerKey } from './secrets';
 import type { Env } from './types';
 
 /** A fee quote for one account and one Calibur batch nonce. */
@@ -40,9 +40,9 @@ function quoteMessage(terms: FeeQuoteTerms): string {
 
 /** Sign the terms so any Worker instance can check them until the quote expires. */
 export async function signFeeQuote(env: Env, terms: FeeQuoteTerms): Promise<Hex> {
-  const key = env.RELAYER_PRIVATE_KEY;
-  if (key === undefined || relayerAddress(env) === null) throw notConfigured();
-  return privateKeyToAccount(`0x${key.slice(2)}`).signMessage({ message: quoteMessage(terms) });
+  const key = relayerKey(env);
+  if (key === null || relayerAddress(env) === null) throw notConfigured();
+  return privateKeyToAccount(key).signMessage({ message: quoteMessage(terms) });
 }
 
 export async function verifyFeeQuote(relayer: Hex, terms: FeeQuoteTerms, signature: Hex): Promise<boolean> {

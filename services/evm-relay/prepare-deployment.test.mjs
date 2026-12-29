@@ -88,10 +88,17 @@ test('refuses a gas mode other than sponsor or deduct', () => {
   refuses({ EVM_RELAY_GAS_MODE: 'Sponsor' }, /EVM_RELAY_GAS_MODE/);
 });
 
-test('refuses a relayer key that is not 0x and 64 hex characters, and names no value', () => {
-  refuses({ EVM_RELAY_RELAYER_PRIVATE_KEY: KEY.slice(2) }, /EVM_RELAY_RELAYER_PRIVATE_KEY must be 0x and 64 hex/);
-  refuses({ EVM_RELAY_RELAYER_PRIVATE_KEY: `${KEY}00` }, /EVM_RELAY_RELAYER_PRIVATE_KEY must be 0x and 64 hex/);
-  refuses({ EVM_RELAY_RELAYER_PRIVATE_KEY: `0x${'zz'.repeat(32)}` }, /EVM_RELAY_RELAYER_PRIVATE_KEY/);
+test('takes a relayer key with or without 0x, refuses each other form, and names no value', () => {
+  const bare = KEY.slice(2);
+  const release = validateRelease(env({ EVM_RELAY_RELAYER_PRIVATE_KEY: bare }), worker);
+  assert.equal(release.executor, KEY_ADDRESS);
+  assert.equal(release.secrets.RELAYER_PRIVATE_KEY, bare);
+  for (const bad of [bare.slice(1), `${KEY}00`, `0x${KEY}`, `0x${'zz'.repeat(32)}`]) {
+    refuses(
+      { EVM_RELAY_RELAYER_PRIVATE_KEY: bad },
+      /^EVM_RELAY_RELAYER_PRIVATE_KEY must be 64 hex characters, with or without 0x$/
+    );
+  }
 });
 
 test('refuses a relayer key that is not a valid secp256k1 scalar', () => {
@@ -343,6 +350,44 @@ test('refuses a config whose rate limits, Sender binding or migration are missin
   ]) {
     assert.throws(() => renderRelease(config, vars), /RELAY_SENDER/);
   }
+});
+
+test('renders a release with the dashboard off: no assets, no route and no dashboard variable', () => {
+  const committed = readWranglerConfig(join(SERVICE, 'wrangler.jsonc'));
+  const rendered = renderRelease(committed, validateRelease(env(), worker).vars);
+  assert.ok(!('assets' in rendered));
+  assert.equal(rendered.routes, undefined);
+  assert.equal(rendered.workers_dev, true);
+  assert.deepEqual(Object.keys(rendered.vars).sort(), [
+    'ALLOWED_ORIGINS',
+    'DEPLOYMENT_REVISION',
+    'GAS_MODE',
+    'RELAY_CONFIG'
+  ]);
+  // The committed object keeps its assets for a deploy by hand, and Git keeps the folder but not the build.
+  assert.equal(committed.assets.directory, './admin-dist');
+  const ignore = readFileSync(join(SERVICE, '.gitignore'), 'utf8').split('\n');
+  assert.ok(ignore.includes('admin-dist/*'));
+  assert.ok(ignore.includes('!admin-dist/.gitkeep'));
+});
+
+test('refuses a config whose assets can be served around the Worker, or that already has a route', () => {
+  const committed = readWranglerConfig(join(SERVICE, 'wrangler.jsonc'));
+  for (const assets of [
+    undefined,
+    { ...committed.assets, run_worker_first: false },
+    { ...committed.assets, run_worker_first: ['/admin/api/*'] },
+    { directory: committed.assets.directory, binding: 'ASSETS' },
+    { ...committed.assets, binding: 'FILES' },
+    { ...committed.assets, directory: '' }
+  ]) {
+    assert.throws(() => renderRelease({ ...committed, assets }, {}), /run_worker_first: true/);
+  }
+  assert.throws(
+    () => renderRelease({ ...committed, routes: [{ pattern: 'x.example', custom_domain: true }] }, {}),
+    /must have no route/
+  );
+  assert.throws(() => renderRelease({ ...committed, route: 'x.example/*' }, {}), /must have no route/);
 });
 
 test('the pull-request workflow runs for every directory outside the service that the Worker compiles', () => {
