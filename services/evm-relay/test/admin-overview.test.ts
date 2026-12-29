@@ -8,8 +8,9 @@ import { adminFixture, ADMIN_NOW, OPERATOR_EMAIL, type AdminFixture, type FakeRp
 import { bodyOf, chainEntry, relayConfigOf, TARGET, TEST_EXECUTOR, USDC } from './harness';
 import type { AdminContext } from '../src/admin/contract';
 import { createOverview } from '../src/admin/routes/overview';
+import { targetsOf } from '../src/call-rules';
 import type { RpcOutcome } from '../src/chain';
-import { DEFAULT_FEE_TOKENS, type Hex } from '../src/config';
+import { DEFAULT_CALL_RULES, DEFAULT_FEE_TOKENS, type Hex } from '../src/config';
 import { isRecord } from '../src/http';
 import type { SenderClient, SenderStats } from '../src/sender';
 
@@ -203,7 +204,8 @@ describe('GET /admin/api/overview: the funds and the counts', () => {
           ],
           // 0.05 ETH at 0.001 ETH a relay.
           gas: { level: 'low', relaysLeft: 50, costPerRelayWei: '1000000000000000', costSource: 'history' },
-          stats: { pending: 0, relays: { succeeded: 0, reverted: 0, expired: 0 }, gasSpentWei: '0' }
+          stats: { pending: 0, relays: { succeeded: 0, reverted: 0, expired: 0 }, gasSpentWei: '0' },
+          swap: { available: false, reason: 'no_uniswap' }
         },
         {
           chainId: 42161,
@@ -283,7 +285,6 @@ describe('GET /admin/api/overview: the funds and the counts', () => {
       expect(chain).not.toHaveProperty('native');
       expect(chain).not.toHaveProperty('tokens');
     }
-    expect(JSON.stringify(body)).not.toContain('secret-key');
     // The log has the chain id and a fixed text only.
     expect(jest.mocked(console.warn).mock.calls.flat().sort()).toEqual([
       'The overview could not read chain 42161: The chain RPC does not answer.',
@@ -330,19 +331,92 @@ describe('GET /admin/api/overview: the funds and the counts', () => {
   });
 });
 
-describe('GET /admin/api/overview: the rebalance', () => {
-  it('has the fields that the page demands, and no chain has a rebalance', async () => {
+describe('GET /admin/api/overview: the controls and the settings', () => {
+  /** The endpoint view of a chain with only its secret: the host of TEST_RPC_URL, never its path. */
+  const DEPLOY_RPC = { host: 'rpc.example', source: 'deploy', hasDeploy: true, change: null };
+  const LISTED: Hex = `0x${'4b'.repeat(20)}`;
+
+  const down = async () => {
+    throw new Error('The Sender does not answer.');
+  };
+
+  it('gives the gas mode and the endpoint host of each chain, and never an RPC URL', async () => {
     const { context, rpc } = setup();
     answerAll(rpc);
 
+    const body = await overviewBody(withSender(context, 5042, { stats: down }));
+
+    expect(body).toMatchObject({
+      gasMode: {
+        effective: 'deduct',
+        deploy: 'deduct',
+        source: 'deploy',
+        change: null,
+        deductAvailable: true,
+        deductProblem: null
+      }
+    });
+    expect(chainOf(body, 8453)).toMatchObject({ status: 'ok', rpc: DEPLOY_RPC });
+    // The Sender of Arc answered the control, so the operator can still pause the chain.
+    expect(chainOf(body, 5042)).toMatchObject({
+      status: 'unavailable',
+      control: { paused: false },
+      rpc: DEPLOY_RPC
+    });
+    expect(JSON.stringify(body)).not.toContain('secret-key');
+  });
+
+  it('gives the deploy list as entries without a label, and the operator list in its place when one is set', async () => {
+    const config = relayConfigOf(
+      {
+        '8453': chainEntry({ allowedTargets: [TARGET] }),
+        '42161': { nativePrice: 'ETHUSDT', allowedTargets: [TARGET] }
+      },
+      { feeRecipient: undefined }
+    );
+    const { context, rpc, controls, senders } = setup(CHAINS, config);
+    answerAll(rpc);
+    await senders.directory(42161).setPaused(true, OPERATOR_EMAIL);
+    await senders.directory(42161).setTargets([{ address: LISTED, label: 'Bridge' }], OPERATOR_EMAIL);
+    const change = { operator: OPERATOR_EMAIL, at: ADMIN_NOW };
+
     const body = await overviewBody(context);
 
-    for (const chainId of CHAINS) {
-      expect(chainOf(body, chainId)).toMatchObject({
-        status: 'ok',
-        swap: { available: false, reason: 'no_uniswap' },
-        stats: { rebalances: { succeeded: 0, reverted: 0, expired: 0 } }
-      });
-    }
+    const deploy = [TARGET];
+    expect(chainOf(body, 8453).control).toEqual({
+      paused: false,
+      pausedChange: null,
+      targets: { source: 'deploy', rules: false, list: [{ address: TARGET, label: null }], deploy, change: null }
+    });
+    expect(chainOf(body, 42161).control).toEqual({
+      paused: true,
+      pausedChange: change,
+      targets: { source: 'dashboard', rules: false, list: [{ address: LISTED, label: 'Bridge' }], deploy, change }
+    });
+    // A chain with no entry: the targets of its default call rules.
+    const ruled = targetsOf(DEFAULT_CALL_RULES.get(5042) ?? []);
+    expect(ruled.length).toBeGreaterThan(0);
+    expect(chainOf(body, 5042).control).toMatchObject({ targets: { source: 'deploy', rules: true, deploy: ruled } });
+    // The read updates the cache of the isolate, so the public routes need no read now.
+    senders.controlError = new Error('No read expected.');
+    await expect(controls.read(senders.directory, 42161)).resolves.toMatchObject({ paused: true });
+  });
+
+  it('shows a chain as unavailable with no control when the Sender does not answer the control', async () => {
+    const { context, rpc } = setup();
+    answerAll(rpc);
+
+    const body = await overviewBody(withSender(context, 8453, { control: down }));
+
+    expect(chainOf(body, 8453)).toEqual({
+      chainId: 8453,
+      name: 'Base',
+      explorerTxUrl: 'https://basescan.org/tx/',
+      explorerAddressUrl: 'https://basescan.org/address/',
+      status: 'unavailable',
+      control: null,
+      rpc: DEPLOY_RPC
+    });
+    expect(chainOf(body, 42161).status).toBe('ok');
   });
 });

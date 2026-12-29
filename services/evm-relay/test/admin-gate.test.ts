@@ -98,6 +98,7 @@ describe('dashboard gate', () => {
     const cookie = await sessionPair();
     // Every POST route of the route table, so a new route is in this check at once.
     const paths = [...API_ROUTES].filter(([, route]) => route.method === 'POST').map(([path]) => path);
+    expect(paths).toEqual(expect.arrayContaining(['/admin/api/chains/pause', '/admin/api/rpc']));
     for (const path of [LOGOUT_PATH, ...paths]) {
       const response = await send(on, path, { method: 'POST', headers, body: '{}', cookie });
       expect([path, response.status]).toEqual([path, 403]);
@@ -112,7 +113,12 @@ describe('dashboard gate', () => {
 describe('dashboard API router', () => {
   it.each<[string, string, keyof AdminHandlers]>([
     ['GET', '/admin/api/overview', 'overview'],
-    ['GET', '/admin/api/transactions', 'transactions']
+    ['GET', '/admin/api/transactions', 'transactions'],
+    ['POST', '/admin/api/chains/pause', 'pauseChain'],
+    ['POST', '/admin/api/chains/targets', 'setTargets'],
+    ['POST', '/admin/api/gas-mode', 'setGasMode'],
+    ['POST', '/admin/api/rpc', 'setRpc'],
+    ['GET', '/admin/api/audit', 'audit']
   ])('routes %s %s to %s with the context of the request', async (method, path, name) => {
     const on = googleFixture();
     const cookie = await sessionPair();
@@ -129,14 +135,46 @@ describe('dashboard API router', () => {
     expect([...context.config.chains.keys()]).toEqual([8453]);
     expect(context.google).toEqual(googleAuth());
     expect(context.now()).toBe(NOW_MS);
-    // The services of the public routes.
+    // The services of the public routes, so a write shows on them at once and uses the same store.
     expect(context.rpc).toBe(on.rpc);
     expect(context.senders).toBe(on.harness.senders.directory);
     expect(context.prices).toBe(on.harness.prices);
+    expect(context.controls).toBe(on.harness.controls);
+    expect(context.settings).toBe(on.harness.senders.settings);
+    expect(context.deployEnv).toBe(on.harness.env);
     // The other method does not reach the handler.
     const wrong = await send(on, target, method === 'GET' ? pageWrite(on, cookie) : { cookie });
     expect([wrong.status, wrong.headers.get('Allow')]).toEqual([405, method]);
     expect(handlerCalls(on)).toBe(1);
+  });
+
+  it('gives each route the env in effect: the RPC endpoints of the dashboard on top of the deploy env', async () => {
+    const on = googleFixture();
+    const dashboardUrl = 'https://dash.example/dash-secret-key';
+    const write = { url: dashboardUrl, operator: 'earlier@miden.team', deployHost: null };
+    on.harness.senders.settingsStore.setRpc({ chainId: 10, ...write });
+    on.harness.senders.settingsStore.setRpc({ chainId: 8453, ...write });
+    const response = await send(on, '/admin/api/overview', { cookie: await sessionPair() });
+    expect(response.status).toBe(200);
+    const context = contextOf(on.handlers.overview);
+    expect([...context.config.chains.keys()]).toEqual([10, 8453]);
+    expect(Reflect.get(context.env, 'RPC_URL_10')).toBe(dashboardUrl);
+    expect(Reflect.get(context.env, 'RPC_URL_8453')).toBe(dashboardUrl);
+    // The deploy env stays as it is, so the routes can tell a dashboard endpoint from a secret.
+    expect(Reflect.get(context.deployEnv, 'RPC_URL_10')).toBeUndefined();
+    expect(Reflect.get(context.deployEnv, 'RPC_URL_8453')).toBe('https://rpc.example/secret-key');
+    // The gate reads the settings and not the cache.
+    expect(on.harness.senders.settingsReads).toBe(1);
+  });
+
+  it('answers 503 with no handler call when the settings cannot be read and the isolate has no value', async () => {
+    jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    const on = googleFixture();
+    on.harness.senders.settingsError = new Error('The Durable Object does not answer.');
+    const response = await send(on, '/admin/api/overview', { cookie: await sessionPair() });
+    expect(response.status).toBe(503);
+    await expect(bodyOf(response)).resolves.toMatchObject({ error: 'service_unavailable' });
+    expect(handlerCalls(on)).toBe(0);
   });
 
   it.each([

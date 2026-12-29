@@ -515,7 +515,10 @@ describe('Burner Shield relay extensions', () => {
         harness.env,
         rpcReader,
         harness.senders.directory,
-        harness.prices
+        harness.prices,
+        {},
+        harness.controls,
+        harness.senders.settings
       );
       expect(quoteRes.status).toBe(200);
       const quoteJson = await bodyOf(quoteRes);
@@ -548,7 +551,10 @@ describe('Burner Shield relay extensions', () => {
         harness.env,
         rpcReader,
         harness.senders.directory,
-        harness.prices
+        harness.prices,
+        {},
+        harness.controls,
+        harness.senders.settings
       );
     };
 

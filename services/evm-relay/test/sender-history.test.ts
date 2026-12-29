@@ -410,6 +410,25 @@ describe('RelaySender on a store of an earlier deploy', () => {
     });
   });
 
+  it('counts a finished swap of a deployed store and leaves it out of the history', async () => {
+    const world = new World();
+    await world.relay(1, 'success');
+    insertHistory(world.db, [{ kind: 'swap' }]);
+    const detail = JSON.stringify({ token: TOKEN, amountIn: '5000000', minAmountOut: '1' });
+    world.db.run("UPDATE history SET operator = 'operator@miden.team', detail = ? WHERE kind = 'swap'", detail);
+    world.db.run("INSERT INTO outcome_counts (kind, state, count) VALUES ('swap', 'succeeded', 1)");
+    await world.relay(2, 'success');
+
+    // The swap is between the two relays, so a page of one relay goes past it.
+    const first = world.page(1);
+    expect(first.rows.map(row => row.id)).toEqual([idOf('02')]);
+    expect(world.page(1, first.nextBefore)).toMatchObject({ rows: [{ id: idOf('01') }], nextBefore: null });
+    expect(world.sender.stats()).toMatchObject({
+      relays: { succeeded: 2, reverted: 0, expired: 0 },
+      rebalances: { succeeded: 1, reverted: 0, expired: 0 }
+    });
+  });
+
   /** The schema of the first deploy: only `meta` and `inflight`. */
   const FIRST_SCHEMA = [
     'CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)',
@@ -531,29 +550,5 @@ describe('readMinedReceipts', () => {
     ['an L1 fee that does not decode', { gasUsed: '0x5208', effectiveGasPrice: '0x1', l1Fee: 'lots' }, 21_000n]
   ])('reads a receipt with %s as mined without a cost', async (_name, fields, gasUsed) => {
     await expect(read({ status: '0x1', ...fields })).resolves.toEqual([{ status: 'success', gasUsed, feeWei: null }]);
-  });
-});
-
-describe('RelaySender on a store with operator rows of a later version', () => {
-  it('shows and counts only the relays, and its pages have no gap', async () => {
-    const world = new World();
-    await world.relay(1, 'success', 7n);
-    insertHistory(world.db, [{ kind: 'approve' }, { kind: 'swap' }, { kind: 'swap' }]);
-    world.db.run("INSERT INTO outcome_counts (kind, state, count) VALUES ('approve', 'succeeded', 1)");
-    world.db.run("INSERT INTO outcome_counts (kind, state, count) VALUES ('swap', 'succeeded', 2)");
-    await world.relay(2, 'reverted', 3n);
-
-    const first = world.page(1);
-    const second = world.page(1, first.nextBefore);
-    expect([first, second].map(page => page.rows.map(row => [row.id, row.kind, row.operator]))).toEqual([
-      [[idOf('02'), 'relay', null]],
-      [[idOf('01'), 'relay', null]]
-    ]);
-    expect(second.nextBefore).toBeNull();
-    expect(world.sender.stats()).toMatchObject({
-      relays: { succeeded: 1, reverted: 1, expired: 0 },
-      rebalances: { succeeded: 0, reverted: 0, expired: 0 },
-      relaysLast24h: 2
-    });
   });
 });

@@ -3,6 +3,8 @@
 // in base units.
 import type { RpcCall, RpcOutcome } from '../chain';
 import type { AdminGoogleAuth, GasMode, Hex, RelayConfig } from '../config';
+import type { ControlCache } from '../control';
+import type { SettingsClient } from '../gas-mode';
 import type { PriceSource } from '../prices';
 import type { HistoryPage, SenderDirectory, SenderStats } from '../sender';
 import type { Env } from '../types';
@@ -11,8 +13,8 @@ import type { Env } from '../types';
 // Limits. The Worker applies them; the page only shows them.
 // ---------------------------------------------------------------------------------------------------------------
 
-// The four limits of a rebalance (the sale of a stable token for the native coin). The Worker has no rebalance yet, so
-// no route applies them, but the page refuses an overview that does not have them.
+// The four limits of a rebalance. No chain has a rebalance (`swap` of the overview), so no route applies them. The page
+// refuses an overview without them.
 /** A rebalance on an L1 chain sells at least this much of a stable token, in whole USD (a stable token is 1 USD). */
 export const MIN_SWAP_USD_L1 = 5n;
 /** The lowest accepted output of a swap is the quoted output less this, in basis points. */
@@ -44,6 +46,7 @@ export type RpcBatch = (chainId: number, calls: RpcCall[]) => Promise<RpcOutcome
 
 /** The context of a dashboard route. The gate (gate.ts) builds it after the session check. */
 export interface AdminContext {
+  request: Request;
   env: Env;
   url: URL;
   operator: Operator;
@@ -53,7 +56,22 @@ export interface AdminContext {
   senders: SenderDirectory;
   prices: PriceSource;
   rpc: RpcBatch;
-  /** The sign-in settings. The overview names the provider. */
+  /**
+   * The control cache of the isolate, which the public routes read: the controls of each chain and the gas mode. A
+   * control write and a gas mode write update it.
+   */
+  controls: ControlCache;
+  /**
+   * The store of the global settings (src/gas-mode.ts): the gas mode and the RPC endpoints that an operator set, and
+   * the change log.
+   */
+  settings: SettingsClient;
+  /**
+   * The env of the deploy, with no dashboard endpoint. `env` is the env in effect: this env with the `RPC_URL_<id>`
+   * values of the dashboard on top (src/rpc-settings.ts).
+   */
+  deployEnv: Env;
+  /** The sign-in settings. */
   google: AdminGoogleAuth;
   /** Milliseconds. */
   now(): number;
@@ -82,7 +100,7 @@ export interface TokenBalance {
   symbol: string;
   decimals: number;
   balance: string;
-  /** True for a USD stablecoin (price symbol `usd`): the page counts one token as 1 USD. */
+  /** True for a USD stablecoin (price symbol `usd`). */
   stable: boolean;
 }
 
@@ -96,15 +114,6 @@ export interface GasStatus {
   costSource: 'history' | 'estimate' | null;
 }
 
-/**
- * Whether the chain has a rebalance. No chain has one yet, and the page demands the field: with `no_uniswap` it shows
- * the chain without the rebalance.
- */
-export interface SwapAvailability {
-  available: false;
-  reason: 'no_uniswap';
-}
-
 interface ChainIdentity {
   chainId: number;
   name: string;
@@ -112,6 +121,63 @@ interface ChainIdentity {
   explorerTxUrl: string | null;
   /** The URL of an address on the chain's explorer, without the address. Null as for `explorerTxUrl`. */
   explorerAddressUrl: string | null;
+  /** The JSON-RPC endpoint in effect of the chain. Only its host: never a URL, a path or a query. */
+  rpc: RpcView;
+}
+
+/** The most targets that the dashboard can set for one chain. */
+export const MAX_TARGETS = 32;
+/** The most characters of the label of a target. */
+export const MAX_TARGET_LABEL = 40;
+/** How long an isolate keeps the control of a chain before it reads the Sender again, in milliseconds. */
+export const CONTROL_CACHE_MS = 10_000;
+
+/** Who changed a control last, and when (milliseconds). */
+export interface ControlChange {
+  operator: string;
+  at: number;
+}
+
+/** One address that a call of a batch can go to, with the name that the operator gave it. */
+export interface TargetEntry {
+  address: Hex;
+  /** 1 to MAX_TARGET_LABEL printable characters, for the page only. Null when the operator gave none. */
+  label: string | null;
+}
+
+/**
+ * The run-time controls of one chain. The Sender of the chain stores them, so they survive a deploy.
+ *
+ * `paused`: the public routes answer `unsupported_chain` for the chain and `GET /v1/chains` does not list it. A
+ * pending relay still finishes, `GET /v1/relay/{id}` still answers, and the dashboard still works.
+ *
+ * `targets`: the target list of the operator for the chain. Its effect depends on the deploy config of the chain:
+ * - The chain has call rules (`rules` is true: its `allowedCalls`, else the default rules). A call must match a rule
+ *   and go to an address of the list. The list can only narrow the rules: each address must be a target of a rule.
+ * - The chain has `allowedTargets` (`rules` is false). The list takes the place of `allowedTargets`.
+ */
+export interface ChainControlView {
+  paused: boolean;
+  /** Null when no operator changed the switch. */
+  pausedChange: ControlChange | null;
+  targets: {
+    /** `deploy`: the deploy config applies. `dashboard`: the list that an operator set applies. */
+    source: 'deploy' | 'dashboard';
+    /** True when the chain has call rules. Then the list can hold only addresses of `deploy`. */
+    rules: boolean;
+    /**
+     * The list in effect: the operator's list, else `deploy` with no labels. Empty only when `deploy` is empty: the
+     * chain has no rule and relays no call.
+     */
+    list: TargetEntry[];
+    /**
+     * The targets of the deploy config, which a reset returns to: the `allowedTargets` of the chain, else the distinct
+     * targets of its call rules in rule order.
+     */
+    deploy: Hex[];
+    /** Null when no operator changed the list. */
+    change: ControlChange | null;
+  };
 }
 
 /** A chain whose reads answered. */
@@ -121,12 +187,16 @@ export interface ChainOverviewOk extends ChainIdentity {
   tokens: TokenBalance[];
   gas: GasStatus;
   stats: SenderStats;
-  swap: SwapAvailability;
+  /** No chain has a rebalance. The page refuses an overview chain without this field. */
+  swap: { available: false; reason: 'no_uniswap' };
+  control: ChainControlView;
 }
 
 /** A chain whose RPC or Sender did not answer. The page shows "could not check", never zero. */
 export interface ChainOverviewUnavailable extends ChainIdentity {
   status: 'unavailable';
+  /** Null when the Sender did not answer. Else the operator can still pause or resume the chain. */
+  control: ChainControlView | null;
 }
 
 export type ChainOverview = ChainOverviewOk | ChainOverviewUnavailable;
@@ -135,8 +205,10 @@ export interface OverviewResponse {
   operator: string;
   /** The sign-in provider. The page reads it to show "Sign out", which calls `POST /admin/auth/logout`. */
   auth: { provider: 'google' };
-  /** GAS_MODE. */
+  /** The gas mode in effect: the same value as `gasMode.effective`. */
   mode: GasMode;
+  /** The gas mode in effect, its source, and whether an operator can set `deduct`. */
+  gasMode: GasModeView;
   relayer: Hex;
   revision: string;
   /** Milliseconds. */
@@ -151,6 +223,198 @@ export interface OverviewResponse {
   };
   /** Every served chain, in chain id order. */
   chains: ChainOverview[];
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// POST /admin/api/chains/pause     { chainId, paused }
+// POST /admin/api/chains/targets   { chainId, targets }
+// ---------------------------------------------------------------------------------------------------------------
+
+export interface PauseRequest {
+  chainId: number;
+  paused: boolean;
+}
+
+/**
+ * Set the targets of a chain. `targets: null` removes the operator's list, so the deploy config applies again. A list
+ * has 1 to MAX_TARGETS distinct addresses, none of them the zero address. On a chain with call rules, each address
+ * must be a target of a rule (`400 invalid_request` else).
+ */
+export interface TargetsRequest {
+  chainId: number;
+  targets: TargetEntry[] | null;
+}
+
+/** The answer of both routes: the controls of the chain after the change. */
+export interface ChainControlResponse {
+  chainId: number;
+  control: ChainControlView;
+  /**
+   * True when the change log has the entry of this change. False: the change is applied, but the entry could not be
+   * written (the change log is in another Durable Object instance than the control).
+   */
+  logged: boolean;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// POST /admin/api/gas-mode   { mode }
+// ---------------------------------------------------------------------------------------------------------------
+
+/** Who changed the gas mode last from the dashboard, and when (milliseconds). */
+export interface GasModeChange {
+  /** The email of the operator. */
+  by: string;
+  at: number;
+}
+
+/**
+ * The gas mode of the Worker. One value applies to every chain. The deploy value is GAS_MODE; an operator can set a
+ * value from the dashboard in its place, which lasts across deploys until an operator removes it.
+ */
+export interface GasModeView {
+  /** The gas mode in effect: the dashboard value when one is set, else `deploy`. */
+  effective: GasMode;
+  /** GAS_MODE of the deploy. */
+  deploy: GasMode;
+  /** `dashboard`: an operator set the value in effect. `deploy`: GAS_MODE applies. */
+  source: 'deploy' | 'dashboard';
+  /** The last change from the dashboard, a reset included. Null when no operator changed the gas mode. */
+  change: GasModeChange | null;
+  /** True when the deploy config has every value that `deduct` mode needs on every served chain. */
+  deductAvailable: boolean;
+  /**
+   * Null when `deductAvailable` is true. Else a sentence that names the settings and the chain ids that `deduct` mode
+   * needs, never a value. When the dashboard value is `deduct` and this is not null, the public routes answer
+   * `503 service_unavailable` until an operator sets `sponsor` or a deploy adds the values.
+   */
+  deductProblem: string | null;
+}
+
+/**
+ * Set the gas mode. `mode: null` removes the dashboard value, so GAS_MODE applies again. `deduct` is refused with
+ * `400 invalid_request` while `deductAvailable` is false; the message is `deductProblem`.
+ */
+export interface GasModeRequest {
+  mode: GasMode | null;
+}
+
+/** The answer of the route: the gas mode after the change. */
+export interface GasModeResponse {
+  gasMode: GasModeView;
+  /** Always true: the change and its change log entry are written in one storage transaction. */
+  logged: true;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// POST /admin/api/rpc   { chainId, url }
+// ---------------------------------------------------------------------------------------------------------------
+
+/** The most JSON-RPC endpoints that the dashboard can set, for all chains together. */
+export const MAX_DASHBOARD_RPC = 32;
+/** The most characters of an endpoint URL. */
+export const MAX_RPC_URL_LENGTH = 2048;
+/** The time budget of the `eth_chainId` check of a new endpoint, in milliseconds. */
+export const RPC_CHECK_TIMEOUT_MS = 5_000;
+
+/** Who changed the endpoint of a chain last from the dashboard, and when (milliseconds). */
+export interface RpcChange {
+  /** The email of the operator. */
+  by: string;
+  at: number;
+}
+
+/**
+ * The JSON-RPC endpoint in effect of a chain. The deploy value is the secret `RPC_URL_<chainId>`; an operator can set
+ * an endpoint from the dashboard in its place, or for a chain with no secret. The URL is never sent: it usually holds
+ * an API key. The page gets the host only.
+ */
+export interface RpcView {
+  /** The host name of the endpoint in effect. */
+  host: string;
+  /** `dashboard`: an operator set the endpoint in effect. `deploy`: the secret applies. */
+  source: 'deploy' | 'dashboard';
+  /** True when the secret `RPC_URL_<chainId>` exists. A removal of the dashboard endpoint then goes back to it. */
+  hasDeploy: boolean;
+  /** The last dashboard change of the endpoint of this chain, a removal included. Null when no operator changed it. */
+  change: RpcChange | null;
+}
+
+/**
+ * Set the endpoint of a chain, or remove it with `url: null`. A new URL must be `https:`, at most MAX_RPC_URL_LENGTH
+ * characters, with no user name, no password and no fragment, and a DNS host name (no IP address, no local name). The
+ * Worker then sends `eth_chainId` to it, which must answer `chainId` in RPC_CHECK_TIMEOUT_MS. A chain with no secret
+ * becomes a served chain; the config parser must accept it in the gas mode in effect. A removal on a chain with no
+ * secret stops the service of the chain, and is refused with `409 busy` while its Sender holds a pending relay.
+ */
+export interface RpcRequest {
+  chainId: number;
+  url: string | null;
+}
+
+export interface RpcResponse {
+  chainId: number;
+  /** The endpoint after the change. Null when the chain is no longer served. */
+  rpc: RpcView | null;
+  /** Always true: the change and its change log entry are written in one storage transaction. */
+  logged: true;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// GET /admin/api/audit?limit=<1..100>&cursor=<opaque>
+// ---------------------------------------------------------------------------------------------------------------
+
+/** The most entries that the change log keeps. A new entry removes the oldest entry past this count. */
+export const AUDIT_MAX_ENTRIES = 1000;
+/** The largest page of the change log, and the page size when the query has no `limit`. */
+export const AUDIT_PAGE_MAX = 100;
+export const AUDIT_PAGE_DEFAULT = 25;
+/** The most characters of `before` and `after`, and of each line of `details`. */
+export const AUDIT_VALUE_MAX = 120;
+/** The most lines of `details`. */
+export const AUDIT_DETAILS_MAX = 40;
+
+/** An operator action that changes how the relay works. */
+export type AuditAction =
+  | 'chain_paused'
+  | 'chain_resumed'
+  | 'targets_set'
+  | 'targets_reset'
+  | 'gas_mode_set'
+  | 'gas_mode_reset'
+  | 'rpc_set'
+  | 'rpc_removed'
+  // No route writes the next two actions. A deployed log can hold them, and the read refuses an unknown action.
+  | 'rebalance_started'
+  | 'gas_bridge_started'
+  // No route writes these two. The live change log already holds them, so the read must accept them (audit.ts).
+  | 'alert_sender_connected'
+  | 'alert_sender_disconnected';
+
+/** One entry of the change log. It never holds a secret, a URL, a token, a cookie or a request body. */
+export interface AuditEntry {
+  id: string;
+  /** Milliseconds. */
+  at: number;
+  /**
+   * The verified email of the operator's session. `relay` when the Worker made the change itself (it removed the alert
+   * sender after Google refused the permission).
+   */
+  by: string;
+  /** Null for an action on every chain (the gas mode, the alert sender). */
+  chainId: number | null;
+  /** The name of a known chain. Null for an unknown chain, or with no chain. */
+  chainName: string | null;
+  action: AuditAction;
+  before: string | null;
+  after: string | null;
+  details: string[];
+}
+
+export interface AuditResponse {
+  /** Newest first. */
+  entries: AuditEntry[];
+  /** The `cursor` of the next (older) page. Null on the last page. */
+  nextCursor: string | null;
 }
 
 // ---------------------------------------------------------------------------------------------------------------

@@ -49,7 +49,8 @@ describe('GET /v1/chains', () => {
     const harness = createHarness({ relayConfig: CONFIG, chains: [8453, 1, 10] });
     const response = await chainsOf(harness);
     expect(response.status).toBe(200);
-    expect(response.headers.get('Cache-Control')).toBe('private, max-age=60');
+    // An operator can pause a chain at any time, so the browser keeps the list only as long as an isolate does.
+    expect(response.headers.get('Cache-Control')).toBe('private, max-age=10');
     await expect(bodyOf(response)).resolves.toEqual({
       mode: 'sponsor',
       executor: TEST_EXECUTOR,

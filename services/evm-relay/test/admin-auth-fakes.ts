@@ -117,7 +117,12 @@ const routeHandler = (name: string) =>
 export const adminHandlers = () =>
   ({
     overview: routeHandler('overview'),
-    transactions: routeHandler('transactions')
+    transactions: routeHandler('transactions'),
+    pauseChain: routeHandler('pauseChain'),
+    setTargets: routeHandler('setTargets'),
+    setGasMode: routeHandler('setGasMode'),
+    setRpc: routeHandler('setRpc'),
+    audit: routeHandler('audit')
   }) satisfies AdminHandlers;
 
 export interface GoogleFixture {
@@ -183,7 +188,9 @@ export function send(value: GoogleFixture, path: string, options: SendOptions = 
     harness.reader,
     harness.senders.directory,
     harness.prices,
-    deps
+    deps,
+    harness.controls,
+    harness.senders.settings
   );
 }
 

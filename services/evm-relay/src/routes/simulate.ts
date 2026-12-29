@@ -1,8 +1,9 @@
 // POST /v1/simulate: simulate a Calibur batch via `debug_traceCall` (falling back to `eth_call` + `eth_estimateGas`)
 // to show asset & approval diffs before signing. Never logs the request body or RPC URL.
 import { ChainIntegrityError, RpcUnavailableError } from '../chain';
-import { routeConfig } from '../config';
+import { liveChain, servedChain } from '../control';
 import { ApiError, invalidRequest, notConfigured } from '../errors';
+import { configInEffect } from '../gas-mode';
 import { json, readJson } from '../http';
 import { address, safeInteger, shape } from '../parse';
 import { encodeSelfExecution } from '../quote-gas';
@@ -14,7 +15,7 @@ import { checkAllowedCalls, parseCalls, parsed } from './relay';
 const CACHE_CONTROL = 'private, no-store';
 
 export async function simulate(context: RequestContext): Promise<Response> {
-  const config = routeConfig(context.env);
+  const config = await configInEffect(context);
   const relayer = relayerAddress(context.env);
   if (relayer === null) throw notConfigured();
   const body = await readJson(context.request);
@@ -26,8 +27,8 @@ export async function simulate(context: RequestContext): Promise<Response> {
       calls: parseCalls(fields.calls)
     };
   });
-  const chain = config.chains.get(request.chainId);
-  if (chain === undefined) throw new ApiError(400, 'unsupported_chain', 'The chain is not supported.');
+  // A paused chain answers as a chain that is not served, and an operator's target list applies, as in a relay.
+  const chain = await liveChain(context, servedChain(config, request.chainId));
   if (request.evmAddress === relayer) throw invalidRequest('evmAddress must not be the relayer.');
   checkAllowedCalls(chain, request.calls);
   await limitReadAddress(context, request.evmAddress);

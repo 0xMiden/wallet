@@ -6,8 +6,9 @@
 //   SIGNIN_SECONDS, from `/admin/auth/login` to `/admin/auth/callback`.
 //
 // A cookie value is `<base64url(JSON payload)>.<base64url(HMAC)>`. The HMAC input starts with a purpose label, so a
-// cookie of one purpose is never a valid cookie of another purpose. A cookie that fails any check is the same as no
-// cookie. A stateless session cannot be revoked by itself: a new ADMIN_SESSION_SECRET ends every session.
+// cookie of one purpose is never a valid cookie of another purpose: a sign-in cookie is never a session
+// cookie, and the reverse. A cookie that fails any check is the same as no cookie. A stateless session cannot be
+// revoked by itself: a new ADMIN_SESSION_SECRET ends every session.
 import type { AdminGoogleAuth } from '../config';
 import { isRecord } from '../http';
 import { shape } from '../parse';
