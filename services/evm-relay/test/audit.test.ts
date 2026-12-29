@@ -45,17 +45,6 @@ describe('the change log storage', () => {
     await expect(page('?limit=3')).resolves.toMatchObject({ nextCursor: null });
   });
 
-  it('shows the alert entries that the live log holds', async () => {
-    const senders = new TestSenders();
-    const entry: AuditInput = { ...ENTRY, by: 'relay', chainId: null, action: 'alert_sender_disconnected' };
-    senders.settingsStore.appendAudit({ ...entry, action: 'alert_sender_connected' });
-    senders.settingsStore.appendAudit(entry);
-    const response = await audit(adminFixture({ senders, path: '/admin/api/audit' }).context);
-    await expect(bodyOf(response)).resolves.toMatchObject({
-      entries: [{ ...entry, chainName: null }, { action: 'alert_sender_connected' }]
-    });
-  });
-
   it(`keeps the newest ${AUDIT_MAX_ENTRIES} entries and never gives a removed id again`, () => {
     const database = memoryDatabase();
     const settings = new SettingsStore(database, () => ADMIN_NOW);

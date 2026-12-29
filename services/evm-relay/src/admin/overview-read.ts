@@ -160,7 +160,10 @@ function balanceLevelOf(funds: ChainFunds): FundsLevel {
   return funds.nativeBalance === 0n ? 'critical' : 'ok';
 }
 
-/** The gas status of a chain: how many relays the native balance can still pay, and its level. */
+/**
+ * The gas status of a chain: how many relays the native balance can still pay, and its level. The overview of the
+ * dashboard and the low-gas alerts (src/alerts/run.ts) both use this one computation.
+ */
 export function gasStatusOf(stats: SenderStats, funds: ChainFunds): GasStatus {
   const cost = relayCostOf(stats, funds);
   if (cost === null) return { level: balanceLevelOf(funds), relaysLeft: null, costPerRelayWei: null, costSource: null };

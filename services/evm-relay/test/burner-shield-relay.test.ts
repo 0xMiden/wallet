@@ -518,7 +518,8 @@ describe('Burner Shield relay extensions', () => {
         harness.prices,
         {},
         harness.controls,
-        harness.senders.settings
+        harness.senders.settings,
+        harness.senders.alerts
       );
       expect(quoteRes.status).toBe(200);
       const quoteJson = await bodyOf(quoteRes);
@@ -554,7 +555,8 @@ describe('Burner Shield relay extensions', () => {
         harness.prices,
         {},
         harness.controls,
-        harness.senders.settings
+        harness.senders.settings,
+        harness.senders.alerts
       );
     };
 

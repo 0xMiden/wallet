@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals
 import { encodeFunctionResult, erc20Abi, numberToHex } from 'viem';
 
 import { adminFixture, ADMIN_NOW, OPERATOR_EMAIL, type AdminFixture, type FakeRpc } from './admin-fakes';
-import { bodyOf, chainEntry, relayConfigOf, TARGET, TEST_EXECUTOR, USDC } from './harness';
+import { bodyOf, chainEntry, relayConfigOf, TARGET, TEST_EXECUTOR, TestSenders, USDC } from './harness';
 import { minSwapUsd, type AdminContext } from '../src/admin/contract';
 import { createOverview } from '../src/admin/routes/overview';
 import { targetsOf } from '../src/call-rules';
@@ -331,7 +331,7 @@ describe('GET /admin/api/overview: the funds and the counts', () => {
   });
 });
 
-describe('GET /admin/api/overview: the controls and the settings', () => {
+describe('GET /admin/api/overview: the controls, the settings and the alerts', () => {
   /** The endpoint view of a chain with only its secret: the host of TEST_RPC_URL, never its path. */
   const DEPLOY_RPC = { host: 'rpc.example', source: 'deploy', hasDeploy: true, change: null };
   const LISTED: Hex = `0x${'4b'.repeat(20)}`;
@@ -340,7 +340,7 @@ describe('GET /admin/api/overview: the controls and the settings', () => {
     throw new Error('The Sender does not answer.');
   };
 
-  it('gives the gas mode and the endpoint host of each chain, and never an RPC URL', async () => {
+  it('gives the gas mode, the alerts and the endpoint host of each chain, and never an RPC URL', async () => {
     const { context, rpc } = setup();
     answerAll(rpc);
 
@@ -354,7 +354,8 @@ describe('GET /admin/api/overview: the controls and the settings', () => {
         change: null,
         deductAvailable: true,
         deductProblem: null
-      }
+      },
+      alerts: { enabled: true, thresholdRelays: 10, email: OPERATOR_EMAIL, sender: null }
     });
     expect(chainOf(body, 8453)).toMatchObject({ status: 'ok', rpc: DEPLOY_RPC });
     // The Sender of Arc answered the control, so the operator can still pause the chain.
@@ -418,6 +419,18 @@ describe('GET /admin/api/overview: the controls and the settings', () => {
       rpc: DEPLOY_RPC
     });
     expect(chainOf(body, 42161).status).toBe('ok');
+  });
+
+  it('leaves out the alerts view, and keeps the rest, when the alert storage does not answer', async () => {
+    const { context, rpc } = setup();
+    answerAll(rpc);
+    const failing = new TestSenders();
+    failing.alertsError = new Error('The settings instance does not answer.');
+
+    const body = await overviewBody({ ...context, alerts: failing.alerts });
+
+    expect(body).not.toHaveProperty('alerts');
+    expect(chainOf(body, 8453).status).toBe('ok');
   });
 });
 

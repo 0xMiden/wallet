@@ -1,6 +1,6 @@
 // The Durable Object of the Sender: one instance per chain, with SQLite storage. It only connects RelaySender to the
 // storage, the alarm, the relayer key and the chain RPC. One more instance, named `settings` (SETTINGS_OBJECT_NAME of
-// gas-mode.ts), keeps the global settings in SettingsStore,
+// gas-mode.ts), keeps the global settings in SettingsStore and the alert storage in AlertStore (src/alerts/store.ts),
 // and never takes a relay. Each instance builds only the part that it uses, so the settings instance has no Sender table
 // and a chain instance has no settings table. Only test/sender-object.test.ts loads this file, with a fake of
 // `cloudflare:workers`, because that module exists only in the Workers runtime.
@@ -9,6 +9,18 @@ import { DurableObject } from 'cloudflare:workers';
 import { privateKeyToAccount, type PrivateKeyAccount } from 'viem/accounts';
 
 import { CONTROL_CACHE_MS, type TargetEntry } from './admin/contract';
+import {
+  AlertStore,
+  type AlertClaim,
+  type AlertClaimRequest,
+  type AlertRunRead,
+  type AlertsRecord,
+  type AlertTestStart,
+  type SenderRemoval,
+  type SenderRemovalResult,
+  type SenderWrite,
+  type SenderWriteResult
+} from './alerts/store';
 import type { AuditInput, AuditQuery, AuditRecordPage } from './audit';
 import { broadcastTransaction, readFees, readMinedReceipts } from './chain';
 import type { GasMode } from './config';
@@ -39,6 +51,8 @@ export class RelaySenderObject extends DurableObject<Env> {
   private senderInstance: RelaySender | null = null;
   /** Built at the first settings call: only the settings instance gets one. */
   private settingsInstance: SettingsStore | null = null;
+  /** Built at the first alert call: only the settings instance gets one. */
+  private alertsInstance: AlertStore | null = null;
   /** The signer of the last key read. A new key value builds a new signer. */
   private signer: { key: Hex; account: PrivateKeyAccount } | null = null;
 
@@ -116,6 +130,48 @@ export class RelaySenderObject extends DurableObject<Env> {
     return this.settings().auditPage(query);
   }
 
+  // The alert storage (src/alerts/store.ts). Only the settings instance is called with these methods (`durableAlerts`).
+
+  alertsRead(email: string, touch: boolean): AlertsRecord {
+    return this.alerts().read(email, touch);
+  }
+
+  alertsRecordOperator(email: string): void {
+    this.alerts().recordOperator(email);
+  }
+
+  alertsSetEnabled(email: string, enabled: boolean): AlertsRecord {
+    return this.alerts().setEnabled(email, enabled);
+  }
+
+  alertsConnectSender(write: SenderWrite): SenderWriteResult {
+    return this.alerts().connectSender(write);
+  }
+
+  alertsDisconnectSender(removal: SenderRemoval): SenderRemovalResult {
+    return this.alerts().disconnectSender(removal);
+  }
+
+  alertsTestStart(email: string): AlertTestStart {
+    return this.alerts().testStart(email);
+  }
+
+  alertsRunRead(): AlertRunRead {
+    return this.alerts().runRead();
+  }
+
+  alertsRunClaim(request: AlertClaimRequest): AlertClaim | null {
+    return this.alerts().runClaim(request);
+  }
+
+  alertsRunFinish(lease: string, state: string): boolean {
+    return this.alerts().runFinish(lease, state);
+  }
+
+  alertsRunStore(expected: string, next: string): boolean {
+    return this.alerts().runStore(expected, next);
+  }
+
   /** The timer: one tick per alarm. The tick arms the next alarm while a relay is pending. */
   alarm(): Promise<void> {
     return this.sender().tick();
@@ -156,6 +212,11 @@ export class RelaySenderObject extends DurableObject<Env> {
   private settings(): SettingsStore {
     if (this.settingsInstance === null) this.settingsInstance = new SettingsStore(this.sql, () => Date.now());
     return this.settingsInstance;
+  }
+
+  private alerts(): AlertStore {
+    if (this.alertsInstance === null) this.alertsInstance = new AlertStore(this.sql, () => Date.now());
+    return this.alertsInstance;
   }
 
   private sign(transaction: RelayTransaction): Promise<Hex> {

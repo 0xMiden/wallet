@@ -2,6 +2,7 @@
 
 ## 1.19.9 (TBD)
 
+- [FEATURE][all] The deposit relay service can email its operators when a chain has gas for 10 relays or fewer, through the Google account of one operator who connects it on the dashboard. The alerts are on by default, and each operator can turn them off.
 - [FEATURE][all] The operator dashboard of the deposit relay service can fill the gas of the relayer: a rebalance sells a stable token for the native coin through Uniswap v3, never under 5 USD on Ethereum or 2 USD on another chain, and a gas bridge sends the relayer's ETH on Ethereum through NEAR Intents to the gas token of another chain, at most 100 USD each time. Both show a quote, check the price and always pay to the relayer.
 - [FEATURE][all] The operator dashboard of the deposit relay service can pause a chain (the wallet then gets `unsupported_chain` for it), choose which contracts of a chain's call rules a batch can call, change the gas mode (`sponsor` or `deduct`) at run time, and set the RPC endpoint of a chain or add a chain. A change log shows which operator changed what.
 - [FEATURE][all] Add a read-only operator dashboard API to the deposit relay service (`services/evm-relay`, under `/admin`, off by default), with Google sign-in for one Google Workspace domain: the relayer's balances on each chain with a low-gas warning, and the relay counts, transactions and gas costs of each chain (the newest 2000 relays). The service also takes the relayer key with or without `0x`.

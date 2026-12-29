@@ -17,13 +17,16 @@ import {
 } from './admin-auth-fakes';
 import {
   COOKIE_VERSION,
+  SENDER_COOKIE,
   SESSION_COOKIE,
   SESSION_SECONDS,
   SIGNIN_COOKIE,
   SIGNIN_SECONDS,
   operatorEmail,
+  readSenderFlow,
   readSession,
   readSignin,
+  senderCookie,
   sessionCookie,
   signinCookie
 } from '../src/admin/session';
@@ -98,16 +101,22 @@ describe('the session cookie', () => {
   it('refuses a cookie of one purpose in the place of another', async () => {
     const session = valueOf(await sessionPair());
     const signin = valueOf(cookiePair(await signinCookie(AUTH, SIGNIN, NOW_MS)));
+    const sender = valueOf(cookiePair(await senderCookie(AUTH, { ...SIGNIN, email: OPERATOR }, NOW_MS)));
     // Each value is valid under its own name.
     const readSigninOf = (value: string) => readSignin(requestWith(`${SIGNIN_COOKIE}=${value}`), AUTH, NOW_MS);
+    const readSenderOf = (value: string) => readSenderFlow(requestWith(`${SENDER_COOKIE}=${value}`), AUTH, NOW_MS);
     await expect(readSigninOf(signin)).resolves.toEqual(SIGNIN);
-    await expect(read(`${SESSION_COOKIE}=${signin}`)).resolves.toBeNull();
-    await expect(readSigninOf(session)).resolves.toBeNull();
+    await expect(readSenderOf(sender)).resolves.toEqual({ ...SIGNIN, email: OPERATOR });
+    for (const value of [signin, sender]) await expect(read(`${SESSION_COOKIE}=${value}`)).resolves.toBeNull();
+    for (const value of [session, sender]) await expect(readSigninOf(value)).resolves.toBeNull();
+    for (const value of [session, signin]) await expect(readSenderOf(value)).resolves.toBeNull();
     // The label alone refuses it: a payload with the right fields for the reader, signed for another purpose.
     const signinPayload = { v: COOKIE_VERSION, ...SIGNIN, iat: NOW, exp: NOW + SIGNIN_SECONDS };
     const readers = {
       'evm-relay-admin-session': async (label: string) => read(await forge(sessionPayload(), label)),
-      'evm-relay-admin-signin': async (label: string) => readSigninOf(valueOf(await forge(signinPayload, label)))
+      'evm-relay-admin-signin': async (label: string) => readSigninOf(valueOf(await forge(signinPayload, label))),
+      'evm-relay-admin-sender': async (label: string) =>
+        readSenderOf(valueOf(await forge({ ...signinPayload, email: OPERATOR }, label)))
     };
     for (const [own, readForged] of Object.entries(readers)) {
       for (const label of Object.keys(readers)) {

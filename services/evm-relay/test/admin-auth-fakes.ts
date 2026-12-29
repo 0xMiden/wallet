@@ -128,7 +128,10 @@ export const adminHandlers = () =>
     setTargets: routeHandler('setTargets'),
     setGasMode: routeHandler('setGasMode'),
     setRpc: routeHandler('setRpc'),
-    audit: routeHandler('audit')
+    audit: routeHandler('audit'),
+    setAlerts: routeHandler('setAlerts'),
+    setAlertsSender: routeHandler('setAlertsSender'),
+    testAlert: routeHandler('testAlert')
   }) satisfies AdminHandlers;
 
 export interface GoogleFixture {
@@ -196,7 +199,8 @@ export function send(value: GoogleFixture, path: string, options: SendOptions = 
     harness.prices,
     deps,
     harness.controls,
-    harness.senders.settings
+    harness.senders.settings,
+    harness.senders.alerts
   );
 }
 

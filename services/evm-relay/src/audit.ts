@@ -19,7 +19,7 @@ import type { SqlDatabase, SqlValue } from './sender';
 
 /** A new entry, as a route gives it. The store adds the id and the time. */
 export interface AuditInput {
-  /** The verified email of the operator's session. */
+  /** The verified email of the operator's session, or `relay` for a change that the Worker made itself. */
   by: string;
   chainId: number | null;
   action: AuditAction;
