@@ -1359,7 +1359,7 @@ export function reportTransactionFailure(failure: TransactionFailure): void {
       annotateProofWaitAvailability(report, snapshotProofWaitAvailability(failure));
     if (inherited.proposalStep === 'proposal_create') transferProposalCreateDiagnostics(failure.error, report);
     if (type === 'consume') {
-      if (safeOwnDiagnosticData(failure, 'entryPoint') === 'swap_settlement') {
+      if (outcome === 'failed' && safeOwnDiagnosticData(failure, 'entryPoint') === 'swap_settlement') {
         const swapSettleKind = validateSwapSettleKind(safeOwnDiagnosticData(failure, 'swapSettleKind'));
         if (swapSettleKind !== undefined) annotateSwapSettleKind(report, swapSettleKind);
       }

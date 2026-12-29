@@ -4515,12 +4515,28 @@ it('sends only closed swapSettleKind and claimElsewhere diagnostics with zero PI
     swapSettleKind: 'reclaim',
     error: err
   });
+  reportTransactionFailure({
+    type: 'consume',
+    stage: 'confirming',
+    entryPoint: 'swap_settlement',
+    swapSettleKind: 'reclaim',
+    outcome: 'unconfirmed',
+    error: err
+  });
+  reportTransactionFailure({
+    type: 'consume',
+    stage: 'confirming',
+    entryPoint: 'swap_settlement',
+    swapSettleKind: 'settle',
+    outcome: 'landed',
+    error: err
+  });
   await flushEgress();
 
   const events = sentryEvents();
-  expect(events).toHaveLength(3);
-  const [first, second, third] = events;
-  if (!first || !second || !third) throw new Error('Expected three Sentry events');
+  expect(events).toHaveLength(5);
+  const [first, second, third, fourth, fifth] = events;
+  if (!first || !second || !third || !fourth || !fifth) throw new Error('Expected five Sentry events');
   expect(objectAt(objectAt(first, 'extra'), 'walletDiagnostics')).toEqual(
     expect.objectContaining({
       swapSettleKind: 'settle',
@@ -4536,6 +4552,8 @@ it('sends only closed swapSettleKind and claimElsewhere diagnostics with zero PI
   expect(thirdDiag).not.toHaveProperty('swapSettleKind');
   expect(thirdDiag).not.toHaveProperty('claimElsewhereExit');
   expect(thirdDiag).not.toHaveProperty('claimElsewhereNoteState');
+  expect(objectAt(objectAt(fourth, 'extra'), 'walletDiagnostics')).not.toHaveProperty('swapSettleKind');
+  expect(objectAt(objectAt(fifth, 'extra'), 'walletDiagnostics')).not.toHaveProperty('swapSettleKind');
   expect(wireText()).not.toContain(noteId);
   expect(wireText()).not.toContain(orderId);
   expect(leaksIn(wireText())).toEqual([]);

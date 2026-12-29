@@ -997,4 +997,39 @@ describe('the account that created an execute`s attempt note (#2147)', () => {
     expect(await read()).toMatchObject({ status: ITransactionStatus.Completed, transactionId: hex(2) });
     expect(noteInclusions.mock.calls).toStrictEqual([[[NOTE], RPC_READ_TIMEOUT_MS]]);
   });
+
+  it('forwards swapSettleKind on never_committed swap_settlement consume failures and omits it for auto_consume', async () => {
+    const report = jest.requireMock('lib/telemetry/transaction-failure').reportTransactionFailure as jest.Mock;
+    report.mockClear();
+    await Repo.transactions.put(
+      unconfirmed({
+        id: 'swap-settle-verdict',
+        type: 'consume',
+        consumeEntryPoint: 'swap_settlement',
+        extraInputs: { swapOrderTxId: 'swap-1', swapSettleKind: 'reclaim' }
+      })
+    );
+    await judgeAndWrite('swap-settle-verdict', context(node({ blockNum: 750, commitment: INITIAL })));
+    expect(report).toHaveBeenCalledWith(
+      expect.objectContaining({
+        point: 'node_verdict',
+        reason: 'never_committed',
+        entryPoint: 'swap_settlement',
+        swapSettleKind: 'reclaim'
+      })
+    );
+
+    report.mockClear();
+    await Repo.transactions.put(
+      unconfirmed({
+        id: 'auto-consume-verdict',
+        type: 'consume',
+        consumeEntryPoint: 'auto_consume',
+        extraInputs: { swapSettleKind: 'reclaim' }
+      })
+    );
+    await judgeAndWrite('auto-consume-verdict', context(node({ blockNum: 750, commitment: INITIAL })));
+    expect(report).toHaveBeenCalledTimes(1);
+    expect(report.mock.calls[0][0]).not.toHaveProperty('swapSettleKind');
+  });
 });
