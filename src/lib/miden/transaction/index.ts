@@ -2770,6 +2770,7 @@ const generateTransactionWithProvider = async (
   try {
     await syncUnderBoundedLock();
   } catch (error) {
+    annotateClaimElsewhereDiagnostics(error, undefined);
     await rememberPreflightSync(transaction, 'threw', classifyPreflightSyncError(error)).catch(() => undefined);
     throw error;
   }
@@ -2902,6 +2903,7 @@ const generateTransactionWithProvider = async (
         attemptMayHaveCrossed(currentRow, transaction.attemptId);
       // Both proposal stages are pre-submit; the 429 and unreachable arms below gate on this (see the 429 arm).
       const failedAtProposal = currentRow?.stage === 'creating-proposal' || currentRow?.stage === 'signing-proposal';
+      annotateClaimElsewhereDiagnostics(error, undefined);
       // Another device of the account has this claim (multi-device): the row is removed with no failure, or waits for
       // the Guardian's history to name its notes. Before the arms below, each of which would requeue or fail the row.
       if (!abandonedWrite && failedAtProposal) {
@@ -3524,6 +3526,7 @@ const generateTransactionWithProvider = async (
       }
     });
   } catch (error) {
+    annotateClaimElsewhereDiagnostics(error, undefined);
     if (!isInsideSubmitLeaf(error) && isConfirmedKill(error)) {
       markKilledBeforeSubmit(error);
     }

@@ -550,6 +550,11 @@ describe('request_note_consumed during proposal creation', () => {
     await run(claim({ id: 'poisoned-ineligible', consumeEntryPoint: 'dapp' }));
     expect(snapshotClaimElsewhereDiagnostics(poisonedIneligibleErr)).toBeUndefined();
 
+    // Reusing the exact same poisoned Error clears stale diagnostics before eligibility/stage checks.
+    mockCreateConsumeNotesProposal.mockRejectedValueOnce(poisonedErr);
+    await run(claim({ id: 'poisoned-reused-ineligible', consumeEntryPoint: 'dapp' }));
+    expect(snapshotClaimElsewhereDiagnostics(poisonedErr)).toBeUndefined();
+
     const noIdsErr = requestNoteConsumed();
     mockCreateConsumeNotesProposal.mockRejectedValueOnce(noIdsErr);
     await run(swapClaim({ id: 'no-note-ids', noteId: undefined, noteIds: [] }));
