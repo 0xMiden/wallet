@@ -3,6 +3,8 @@
 ## 1.19.9 (TBD)
 
 - [FEAT][all] The deposit relay service relays only the bridge-in calls to Miden: call rules (the targets, the function selector and fixed bytes of the calldata) for each chain of the testnet and mainnet wallet-config documents are in the Worker source, the optional `allowedCalls` of `RELAY_CONFIG` replaces them, and a served chain without rules relays no call.
+- [FIX][all] Attach closed-enum diagnostics (`bridgeRelayError`, `bridgeReceiveFailureOrigin`, `bridgeSourceNetwork`) on inbound bridge failure settlement reports and (`bridgeDepositNoticeStep`, `bridgeDepositNoticeRoute`, `bridgeDepositNoticeReason`) on pre-submit `raw_bridge_deposit_failed` deposit notices without sending raw text, addresses, hashes, amounts, arbitrary chain IDs, quotes, or identifiers.
+- [FIX][all] The EVM relay fee is now 10 % above the expected gas cost, to cover a small gas price rise between the quote and the relay.
 - [FIX][all] In a deposit to a deposit address, "You receive" on the amount and review steps and the high-fee warning now use the estimated relay fee on the Circle and Agglayer routes, and a "Minimum received" row shows the amount at the maximum relay fee. The Agglayer route now also shows the "Estimated relay fee" and "Maximum relay fee" rows.
 - [FIX][all] Attach closed-enum diagnostics (`bridgeTimeoutPhase`, `bridgeTimeoutCutoffBasis`, `bridgeTimeoutMintClaim`, `bridgeTimeoutSourceHash`, `bridgeTimeoutOwned`, `bridgeTimeoutCctpLeg`, `bridgeTimeoutCctpForwarded`, `bridgeTimeoutCctpForwardState`, `bridgeTimeoutCctpProof`, `bridgeTimeoutCctpExecuteHash`, `bridgeTimeoutCctpReopened`) on `delivery_timed_out` inbound bridge reports without sending raw text, timestamps, hashes, messages, attestations, domains, fees, or identifiers.
 

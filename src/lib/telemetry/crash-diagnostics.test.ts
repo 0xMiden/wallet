@@ -4,7 +4,7 @@ import { STRUCTURAL_GUARDIAN_TYPES } from 'lib/miden/db/types';
 import { MidenMessageType } from 'lib/miden/types';
 import { WalletMessageType } from 'lib/shared/types';
 
-import { annotateBridgeTimeout } from './bridge-receive-failure';
+import { annotateBridgeRelayDiagnostics, annotateBridgeTimeout } from './bridge-receive-failure';
 import {
   COMPLETION_GUARDS,
   COMPLETION_STEPS,
@@ -1488,6 +1488,29 @@ it('keeps bridge delivery timeout diagnostics root-only, clears invalid updates,
 
   annotateBridgeTimeout(root, diag);
   annotateBridgeTimeout(root, undefined);
+  expect(snapshotCrashDiagnostics(root)).toEqual({});
+
+  const forged = new Error('forged');
+  annotateCrash(forged, diag);
+  expect(snapshotCrashDiagnostics(forged)).toEqual({});
+});
+
+it('keeps bridge relay diagnostics root-only, clears invalid updates, and ignores forged annotateCrash fields', () => {
+  const diag = {
+    bridgeRelayError: 'relay_reverted',
+    bridgeReceiveFailureOrigin: 'reconciler',
+    bridgeSourceNetwork: 'base'
+  } as const;
+  const root = new Error('relay reverted');
+  annotateBridgeRelayDiagnostics(root, diag);
+  expect(snapshotCrashDiagnostics(root)).toEqual(diag);
+  expect(snapshotCrashDiagnostics(new Error('wrapper', { cause: root }))).toEqual({});
+
+  annotateBridgeRelayDiagnostics(root, { bridgeRelayError: 'invalid' });
+  expect(snapshotCrashDiagnostics(root)).toEqual({});
+
+  annotateBridgeRelayDiagnostics(root, diag);
+  annotateBridgeRelayDiagnostics(root, undefined);
   expect(snapshotCrashDiagnostics(root)).toEqual({});
 
   const forged = new Error('forged');

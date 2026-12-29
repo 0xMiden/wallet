@@ -16,7 +16,10 @@ import {
 } from 'lib/walletconnect/native-request-failure';
 
 import {
+  BRIDGE_RECEIVE_FAILURE_ORIGINS,
   BRIDGE_RECEIVE_REQUEST_CLIENTS,
+  BRIDGE_RELAY_ERRORS,
+  BRIDGE_SOURCE_NETWORKS,
   BRIDGE_TIMEOUT_CCTP_FORWARDED,
   BRIDGE_TIMEOUT_CCTP_FORWARD_STATES,
   BRIDGE_TIMEOUT_CCTP_PROOFS,
@@ -156,7 +159,10 @@ import {
   BACKUP_NETWORK_FAILURE_STAGES,
   GUARDIAN_OUTAGE_REASONS,
   PERPS_ORDER_ERROR_CODES,
-  PERPS_ORDER_SUBMIT_ORIGINS
+  PERPS_ORDER_SUBMIT_ORIGINS,
+  BRIDGE_DEPOSIT_NOTICE_STEPS,
+  BRIDGE_DEPOSIT_NOTICE_ROUTES,
+  BRIDGE_DEPOSIT_NOTICE_REASONS
 } from './ui-producer-diagnostics';
 import { USER_ERROR_IDS, USER_ERROR_SURFACES } from './user-visible-error';
 import {
@@ -275,7 +281,10 @@ const FIELDS: ReadonlyArray<readonly [string, readonly string[]]> = [
   ['the timeout CCTP forward state', BRIDGE_TIMEOUT_CCTP_FORWARD_STATES],
   ['the timeout CCTP proof presence', BRIDGE_TIMEOUT_CCTP_PROOFS],
   ['the timeout CCTP execute hash', BRIDGE_TIMEOUT_PRESENCE],
-  ['the timeout CCTP reopen history', BRIDGE_TIMEOUT_CCTP_REOPENED]
+  ['the timeout CCTP reopen history', BRIDGE_TIMEOUT_CCTP_REOPENED],
+  ['the relay revert error class', BRIDGE_RELAY_ERRORS],
+  ['the inbound bridge failure origin', BRIDGE_RECEIVE_FAILURE_ORIGINS],
+  ['the inbound bridge source network', BRIDGE_SOURCE_NETWORKS]
 ];
 
 it.each(FIELDS)('the privacy policy lists exactly the values a crash report can carry after "%s"', (phrase, values) => {
@@ -355,7 +364,10 @@ it.each([
   ['backupNetworkFailureStage', BACKUP_NETWORK_FAILURE_STAGES],
   ['guardianOutageReason', GUARDIAN_OUTAGE_REASONS],
   ['perpsOrderSubmitOrigin', PERPS_ORDER_SUBMIT_ORIGINS],
-  ['perpsOrderErrorCode', PERPS_ORDER_ERROR_CODES]
+  ['perpsOrderErrorCode', PERPS_ORDER_ERROR_CODES],
+  ['bridgeDepositNoticeStep', BRIDGE_DEPOSIT_NOTICE_STEPS],
+  ['bridgeDepositNoticeRoute', BRIDGE_DEPOSIT_NOTICE_ROUTES],
+  ['bridgeDepositNoticeReason', BRIDGE_DEPOSIT_NOTICE_REASONS]
 ] as const)('documents the exact closed UI producer values for %s', (field, values) => {
   expect(new Set(listedAfter(crashReportPolicy(), field))).toEqual(new Set(values));
 });
@@ -436,6 +448,12 @@ it('sends the closed submit report under names and values the default scrub leav
     'storageRecoveryCause',
     'perpsOrderSubmitOrigin',
     'perpsOrderErrorCode',
+    'bridgeRelayError',
+    'bridgeReceiveFailureOrigin',
+    'bridgeSourceNetwork',
+    'bridgeDepositNoticeStep',
+    'bridgeDepositNoticeRoute',
+    'bridgeDepositNoticeReason',
     ...QUEUE_HIDDEN_BUCKETS,
     ...PROOF_WINDOW_BUCKETS,
     ...SUBMIT_HIDDEN_ANSWERS,
@@ -471,7 +489,13 @@ it('sends the closed submit report under names and values the default scrub leav
     ...WALLET_STORAGE_RECOVERY_STAGES,
     ...WALLET_STORAGE_RECOVERY_CAUSES,
     ...PERPS_ORDER_SUBMIT_ORIGINS,
-    ...PERPS_ORDER_ERROR_CODES
+    ...PERPS_ORDER_ERROR_CODES,
+    ...BRIDGE_RELAY_ERRORS,
+    ...BRIDGE_RECEIVE_FAILURE_ORIGINS,
+    ...BRIDGE_SOURCE_NETWORKS,
+    ...BRIDGE_DEPOSIT_NOTICE_STEPS,
+    ...BRIDGE_DEPOSIT_NOTICE_ROUTES,
+    ...BRIDGE_DEPOSIT_NOTICE_REASONS
   ];
   expect(sent.filter(text => sensitive.test(text))).toEqual([]);
 });

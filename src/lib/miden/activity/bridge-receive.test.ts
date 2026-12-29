@@ -330,7 +330,7 @@ describe('reconcileBridgedReceives', () => {
       'failed',
       expect.objectContaining({
         error: expect.stringContaining('interrupted'),
-        failure: { step: 'submission_interrupted', orphanCheck: 'realm_idle' }
+        failure: { step: 'submission_interrupted', orphanCheck: 'realm_idle', origin: 'reconciler' }
       })
     );
   });
@@ -371,7 +371,7 @@ describe('reconcileBridgedReceives', () => {
 
     expect(updatePhase).toHaveBeenCalledWith('usdcx-interrupted', 'failed', {
       error: 'Bridge submission was interrupted before a transaction hash was recorded.',
-      failure: { step: 'submission_interrupted', orphanCheck: 'realm_idle', sourceRoute }
+      failure: { step: 'submission_interrupted', orphanCheck: 'realm_idle', sourceRoute, origin: 'reconciler' }
     });
     expect(fetchAttestations).not.toHaveBeenCalled();
     expect(fetchAttestedMessage).not.toHaveBeenCalled();
@@ -426,6 +426,7 @@ describe('reconcileBridgedReceives', () => {
         error: 'Bridge delivery timed out.',
         failure: {
           step: 'delivery_timed_out',
+          origin: 'reconciler',
           timeout: {
             bridgeTimeoutPhase: 'delivering',
             bridgeTimeoutCutoffBasis: 'initiated_at',
@@ -445,6 +446,7 @@ describe('reconcileBridgedReceives', () => {
         error: 'Bridge delivery timed out.',
         failure: {
           step: 'delivery_timed_out',
+          origin: 'reconciler',
           timeout: {
             bridgeTimeoutPhase: 'delivering',
             bridgeTimeoutCutoffBasis: 'initiated_at',
@@ -477,7 +479,7 @@ describe('reconcileBridgedReceives', () => {
 
     expect(updatePhase).toHaveBeenCalledWith('agg-reverted', 'failed', {
       error: new EvmTransactionRevertedError(chainName).message,
-      failure: { step: 'reconciler_receipt', cause: expect.any(EvmTransactionRevertedError) }
+      failure: { step: 'reconciler_receipt', cause: expect.any(EvmTransactionRevertedError), origin: 'reconciler' }
     });
     expect(fetchDeposits).not.toHaveBeenCalled();
   });
@@ -550,6 +552,7 @@ describe('reconcileBridgedReceives', () => {
         error: 'Bridge delivery timed out.',
         failure: {
           step: 'delivery_timed_out',
+          origin: 'reconciler',
           timeout: {
             bridgeTimeoutPhase: 'submitting',
             bridgeTimeoutCutoffBasis: 'initiated_at',
@@ -594,7 +597,7 @@ describe('reconcileBridgedReceives', () => {
       'failed',
       expect.objectContaining({
         error: expect.stringContaining('intent'),
-        failure: { step: 'submission_interrupted', orphanCheck: 'realm_idle' }
+        failure: { step: 'submission_interrupted', orphanCheck: 'realm_idle', origin: 'reconciler' }
       })
     );
     expect(registerBridgeIn).not.toHaveBeenCalled();
@@ -622,7 +625,7 @@ describe('reconcileBridgedReceives', () => {
     expect(resolveNoteId).toHaveBeenCalledWith('0x1111111111111111111111111111111111111111', 'nonce-2', '0xnote-1');
     expect(updatePhase).toHaveBeenCalledWith('epoch-failed-leg', 'failed', {
       error: 'The Epoch bridge intent failed.',
-      failure: { step: 'epoch_intent_failed' }
+      failure: { step: 'epoch_intent_failed', origin: 'reconciler' }
     });
   });
 
@@ -896,7 +899,7 @@ describe('deposit submissions', () => {
         'failed',
         expect.objectContaining({
           error: expect.stringContaining('interrupted'),
-          failure: { step: 'submission_interrupted', orphanCheck: 'origin_lock' }
+          failure: { step: 'submission_interrupted', orphanCheck: 'origin_lock', origin: 'reconciler' }
         })
       );
     }
@@ -1106,7 +1109,10 @@ describe('reconcileBridgedReceives with a USDCx row', () => {
     await reconcileBridgedReceives();
 
     expect(updatePhase).toHaveBeenCalledTimes(1);
-    expect(updatePhase).toHaveBeenCalledWith('usdcx-row', 'failed', { error, failure: { step } });
+    expect(updatePhase).toHaveBeenCalledWith('usdcx-row', 'failed', {
+      error,
+      failure: { step, origin: 'reconciler' }
+    });
   });
 
   it('writes nothing for an attestation it cannot read, and warns once', async () => {
@@ -1180,6 +1186,7 @@ describe('reconcileBridgedReceives with a USDCx row', () => {
         error: 'Bridge delivery timed out.',
         failure: {
           step: 'delivery_timed_out',
+          origin: 'reconciler',
           timeout: {
             bridgeTimeoutPhase: 'ready',
             bridgeTimeoutCutoffBasis: 'ready_at',
@@ -1211,6 +1218,7 @@ describe('reconcileBridgedReceives with a USDCx row', () => {
         error: 'Bridge delivery timed out.',
         failure: {
           step: 'delivery_timed_out',
+          origin: 'reconciler',
           timeout: {
             bridgeTimeoutPhase: 'ready',
             bridgeTimeoutCutoffBasis: 'ready_at',
@@ -1239,6 +1247,7 @@ describe('reconcileBridgedReceives with a USDCx row', () => {
         error: 'Bridge delivery timed out.',
         failure: {
           step: 'delivery_timed_out',
+          origin: 'reconciler',
           timeout: {
             bridgeTimeoutPhase: 'ready',
             bridgeTimeoutCutoffBasis: 'initiated_at',
@@ -1302,6 +1311,7 @@ describe('reconcileBridgedReceives with a USDCx row', () => {
         error: 'Bridge delivery timed out.',
         failure: {
           step: 'delivery_timed_out',
+          origin: 'reconciler',
           timeout: {
             bridgeTimeoutPhase: 'delivering',
             bridgeTimeoutCutoffBasis: 'initiated_at',
@@ -1545,6 +1555,7 @@ describe('reconcileBridgedReceives with a USDCx executor row', () => {
         error: 'Bridge delivery timed out.',
         failure: {
           step: 'delivery_timed_out',
+          origin: 'reconciler',
           timeout: {
             bridgeTimeoutPhase: 'delivering',
             bridgeTimeoutCutoffBasis: 'initiated_at',
@@ -1592,6 +1603,7 @@ describe('reconcileBridgedReceives with a USDCx executor row', () => {
       error: 'Bridge delivery timed out.',
       failure: {
         step: 'delivery_timed_out',
+        origin: 'reconciler',
         timeout: {
           bridgeTimeoutPhase: 'other',
           bridgeTimeoutCutoffBasis: 'initiated_at',
@@ -1683,6 +1695,7 @@ describe('reconcileBridgedReceives with a USDCx executor row', () => {
         error: 'Bridge delivery timed out.',
         failure: {
           step: 'delivery_timed_out',
+          origin: 'reconciler',
           timeout: {
             bridgeTimeoutPhase: 'delivering',
             bridgeTimeoutCutoffBasis: 'initiated_at',
@@ -1725,6 +1738,7 @@ describe('reconcileBridgedReceives with a USDCx executor row', () => {
         error: 'Bridge delivery timed out.',
         failure: {
           step: 'delivery_timed_out',
+          origin: 'reconciler',
           timeout: {
             bridgeTimeoutPhase: 'delivering',
             bridgeTimeoutCutoffBasis: 'reverted_at',
@@ -1770,6 +1784,7 @@ describe('reconcileBridgedReceives with a USDCx executor row', () => {
         error: 'Bridge delivery timed out.',
         failure: {
           step: 'delivery_timed_out',
+          origin: 'reconciler',
           timeout: {
             bridgeTimeoutPhase: 'delivering',
             bridgeTimeoutCutoffBasis: 'execute_saved_at',
@@ -1849,6 +1864,7 @@ describe('reconcileBridgedReceives with a USDCx executor row', () => {
         error: 'Bridge delivery timed out.',
         failure: {
           step: 'delivery_timed_out',
+          origin: 'reconciler',
           timeout: {
             bridgeTimeoutPhase: 'delivering',
             bridgeTimeoutCutoffBasis: 'reverted_at',

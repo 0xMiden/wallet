@@ -531,7 +531,9 @@ describe('committed terminal transaction failure reports', () => {
       delegateTransaction: true,
       diagnostics: undefined,
       error: 'relay timeout',
-      ...(type === 'bridged-receive' ? { bridgeReceive: { route: undefined, step: undefined, cause: undefined } } : {})
+      ...(type === 'bridged-receive'
+        ? { bridgeReceive: { route: undefined, step: undefined, cause: undefined, sourceNetwork: 'unrecorded' } }
+        : {})
     });
   });
 
@@ -560,7 +562,7 @@ describe('committed terminal transaction failure reports', () => {
       expect.objectContaining({
         point: 'bridge_receive_settlement',
         error: 'User rejected the request.',
-        bridgeReceive: { route: 'epoch', step: 'epoch_execute', cause }
+        bridgeReceive: { route: 'epoch', step: 'epoch_execute', cause, sourceNetwork: 'unrecorded' }
       })
     );
   });
@@ -591,8 +593,56 @@ describe('committed terminal transaction failure reports', () => {
           step: 'submission_interrupted',
           balanceCheck: 'read_failed',
           orphanCheck: 'origin_lock',
-          sourceRoute: 'cctp_executor'
+          sourceRoute: 'cctp_executor',
+          sourceNetwork: 'unrecorded'
         }
+      })
+    );
+  });
+
+  it.each([
+    ['maps usdcxSource.chain.id to base', 'usdcx', { sourceChainId: 1, usdcxSource: { chain: { id: 8453 } } }, 'base'],
+    ['falls back to sourceChainId for ethereum', 'usdcx', { sourceChainId: 1 }, 'ethereum'],
+    [
+      'maps agglayerRoute.chainId to optimism when sourceChainId is absent',
+      'agglayer',
+      { agglayerRoute: { chainId: 10 } },
+      'optimism'
+    ],
+    [
+      'prefers agglayerRoute.chainId over sourceChainId on agglayer rows',
+      'agglayer',
+      { sourceChainId: 1, agglayerRoute: { chainId: 137 } },
+      'polygon'
+    ],
+    [
+      'ignores stray usdcxSource.chain.id on non-usdcx rows',
+      'epoch',
+      { sourceChainId: 1, usdcxSource: { chain: { id: 8453 } } },
+      'ethereum'
+    ],
+    ['maps unknown chain ids to other', 'usdcx', { sourceChainId: 999999 }, 'other'],
+    ['maps missing chain ids to unrecorded', 'usdcx', {}, 'unrecorded']
+  ] as const)('%s on terminal bridge failure reports', async (_name, provider, extra, expectedNetwork) => {
+    await Repo.transactions.put({
+      ...row({
+        type: 'bridged-receive',
+        status: ITransactionStatus.Completed,
+        extraInputs: { phase: 'submitting', provider, ...extra }
+      })
+    });
+
+    await updateBridgedReceivePhase('tx', 'failed', {
+      error: 'Wallet deposit request failed',
+      failure: { step: 'wallet_deposit', requestClient: 'relay', origin: 'deposit_screen' }
+    });
+
+    expect(report).toHaveBeenCalledWith(
+      expect.objectContaining({
+        bridgeReceive: expect.objectContaining({
+          sourceNetwork: expectedNetwork,
+          origin: 'deposit_screen'
+        })
       })
     );
   });
@@ -641,7 +691,8 @@ describe('committed terminal transaction failure reports', () => {
           step: 'wallet_deposit',
           requestClient: 'wagmi',
           cause,
-          ...(expected === undefined ? {} : { sourceRoute: expected })
+          ...(expected === undefined ? {} : { sourceRoute: expected }),
+          sourceNetwork: 'unrecorded'
         }
       });
     }

@@ -1,15 +1,20 @@
 // The fee rule of `deduct` mode, in integers only. The fee of a batch is its gas cost in the native coin, priced in the
 // fee token:
 //
-//   cost = gas × expected gas price                            (wei)
-//   fee  = cost × price(native in USD) ÷ price(token in USD)    (token base units, rounded up)
+//   cost = gas × expected gas price                                       (wei)
+//   fee  = cost × price(native in USD) ÷ price(token in USD) × 110 %       (token base units, rounded up)
 //
 // The gas is the gas that the batch uses in a simulation (simulated-gas.ts). When the node gives no simulation, it is
-// the gas of the quote (quote-gas.ts), which comes from the node's estimates and is higher. The fee has no margin.
+// the gas of the quote (quote-gas.ts), which comes from the node's estimates and is higher.
 //
 // A price arrives as decimal text. The Worker reads it as an integer and a power of ten (`Decimal`), and keeps the fee
 // as one exact fraction until the last step, which rounds up. No step multiplies a token amount by a float.
 
+/**
+ * The quoted fee is this percentage above the expected cost. The base fee can rise by up to 12.5 % in each block between
+ * the quote and the relay, and the relayer pays that rise.
+ */
+export const FEE_MARGIN_PERCENT = 10n;
 /**
  * The gas check of the relay route lets the signed estimate be this percentage above the gas of the quote. The quote
  * does not bind the calls, and the wallet relays a batch whose amounts are not the ones of the quote.
@@ -95,11 +100,13 @@ export function exactFee(input: FeeInput): Fraction {
 }
 
 /**
- * The fee that the Worker quotes: the exact fee, rounded up once, and at least 1 base unit, because a fee call of 0
- * is not a fee call (`readFeeCall`). It adds no margin.
+ * The fee that the Worker quotes: the exact fee and the margin, rounded up once, and at least 1 base unit, because a
+ * fee call of 0 is not a fee call (`readFeeCall`).
  */
 export function quotedFee({ numerator, denominator }: Fraction): bigint {
-  const quoted = (numerator + denominator - 1n) / denominator;
+  const cost = numerator * (100n + FEE_MARGIN_PERCENT);
+  const divisor = denominator * 100n;
+  const quoted = (cost + divisor - 1n) / divisor;
   return quoted > 0n ? quoted : 1n;
 }
 
