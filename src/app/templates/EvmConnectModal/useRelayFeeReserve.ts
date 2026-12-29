@@ -6,7 +6,7 @@ import type { BatchCall } from 'lib/evm-relay/batch';
 import { fetchRelayAccount } from 'lib/evm-relay/client';
 import { RelayApiError, RelayMismatchError, RelayRefusedError } from 'lib/evm-relay/errors';
 import { relayFeeTokenPriceMicroUsd } from 'lib/evm-relay/fee-price';
-import { assertRelayAccountMatches, relayMaxFeeUnits } from 'lib/evm-relay/guards';
+import { assertRelayAccountMatches, type RelayFeeTokenValue, relayMaxFeeUnits } from 'lib/evm-relay/guards';
 import { lowerAddress } from 'lib/evm-relay/parse';
 import { estimateRelayFee, type RelayFeeAsset } from 'lib/evm-relay/quote';
 import type { RelayGasMode } from 'lib/evm-relay/types';
@@ -62,7 +62,9 @@ export async function readRelayFeeLimit(
  * The answer of one estimate: the fee, a failure (the route keeps the fee limit), no price of the token, or a cause
  * that blocks the deposit.
  */
-export type RelayEstimateResult = Extract<RelayEstimateState, { kind: 'fee' | 'failed' | 'no-price' | 'blocked' }>;
+export type RelayEstimateResult =
+  | { kind: 'fee'; fee: bigint; tokenValue?: RelayFeeTokenValue }
+  | Extract<RelayEstimateState, { kind: 'failed' | 'no-price' | 'blocked' }>;
 
 /**
  * Why a failed estimate blocks the deposit, or undefined for a failure that does not. The submit would fail for the
@@ -88,7 +90,11 @@ export async function readRelayFeeEstimate(
 ): Promise<RelayEstimateResult> {
   try {
     const checked = await estimate(source, chainId, calls, feeToken);
-    return { kind: 'fee', fee: checked.fee };
+    return {
+      kind: 'fee',
+      fee: checked.fee,
+      ...(checked.tokenValue === undefined ? {} : { tokenValue: checked.tokenValue })
+    };
   } catch (err) {
     if (err instanceof RelayRefusedError && err.reason === 'fee-price-unavailable') return { kind: 'no-price' };
     const cause = relayBlockCauseOfError(err);
@@ -211,6 +217,17 @@ export function useRelayFeeReserve(input: RelayFeeReserveInput): RelayFeeReserve
   const address = gasMode === 'deduct' ? lowerAddress(input.token) : null;
   const source = lowerAddress(input.source);
   const limitKey = address === null ? null : `${chainId}:${address}:${decimals}`;
+  const limitKeyRef = useRef(limitKey);
+  const limitGenRef = useRef(0);
+  const limitReqSeqRef = useRef(0);
+  const lastLimitSeqRef = useRef(0);
+  const readyLimitGenRef = useRef(-1);
+  if (limitKeyRef.current !== limitKey) {
+    limitKeyRef.current = limitKey;
+    limitGenRef.current += 1;
+    lastLimitSeqRef.current = 0;
+    readyLimitGenRef.current = -1;
+  }
   const [read, setRead] = useState<{ key: string; limit: RelayFeeLimit } | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [estimates, setEstimates] = useState<Readonly<Record<string, RelayEstimateResult>>>({});
@@ -238,13 +255,24 @@ export function useRelayFeeReserve(input: RelayFeeReserveInput): RelayFeeReserve
 
   useEffect(() => {
     if (limitKey === null || address === null) return undefined;
+    const gen = limitGenRef.current;
+    const seq = ++limitReqSeqRef.current;
     let cancelled = false;
     let retry: ReturnType<typeof setTimeout> | undefined;
     readRelayFeeLimit(chainId, address, decimals).then(limit => {
-      if (cancelled) return;
-      setRead({ key: limitKey, limit });
-      if (limit.status === 'unavailable') {
-        retry = setTimeout(() => setAttempt(count => count + 1), RELAY_FEE_RESERVE_RETRY_MS);
+      if (cancelled || gen !== limitGenRef.current) return;
+      if (seq >= lastLimitSeqRef.current && !(limit.status !== 'ready' && readyLimitGenRef.current === gen)) {
+        if (limit.status === 'ready') {
+          lastLimitSeqRef.current = seq;
+          readyLimitGenRef.current = gen;
+        }
+        setRead({ key: limitKey, limit });
+      }
+      if (limit.status === 'unavailable' && readyLimitGenRef.current !== gen) {
+        retry = setTimeout(() => {
+          if (readyLimitGenRef.current === gen) return;
+          setAttempt(count => count + 1);
+        }, RELAY_FEE_RESERVE_RETRY_MS);
       }
     });
     return () => {
@@ -296,10 +324,13 @@ export function useRelayFeeReserve(input: RelayFeeReserveInput): RelayFeeReserve
       return undefined;
     }
     const feeToken: RelayFeeAsset = { address, decimals };
+    const estimateLimitKey = limitKey;
+    const estimateGen = limitGenRef.current;
     for (const { route, routeKey, calls, callsSig } of wantedRef.current) {
       if (inFlightRef.current.has(routeKey)) continue;
       const settled = settledRef.current.get(routeKey);
       if (settled !== undefined && (settled.kind !== 'failed' || settled.callsSig === callsSig)) continue;
+      const estimateSeq = ++limitReqSeqRef.current;
       inFlightRef.current.add(routeKey);
       readRelayFeeEstimate(source, chainId, calls, feeToken).then(result => {
         inFlightRef.current.delete(routeKey);
@@ -312,6 +343,21 @@ export function useRelayFeeReserve(input: RelayFeeReserveInput): RelayFeeReserve
           }
         };
         if (result.kind === 'fee') {
+          if (
+            result.tokenValue !== undefined &&
+            result.tokenValue.priceMicroUsd > 0n &&
+            estimateLimitKey !== null &&
+            estimateGen === limitGenRef.current &&
+            estimateSeq >= lastLimitSeqRef.current
+          ) {
+            const chain = getRelayChain(chainId);
+            const nextUnits = chain === null ? 0n : relayMaxFeeUnits(chain, result.tokenValue);
+            if (nextUnits > 0n) {
+              lastLimitSeqRef.current = estimateSeq;
+              readyLimitGenRef.current = estimateGen;
+              setRead({ key: estimateLimitKey, limit: { status: 'ready', unitsPerRelay: nextUnits } });
+            }
+          }
           setEstimates(current => ({ ...current, [routeKey]: result }));
           clearRetryTimer();
           settledRef.current.set(routeKey, { kind: result.kind, callsSig });
@@ -353,7 +399,7 @@ export function useRelayFeeReserve(input: RelayFeeReserveInput): RelayFeeReserve
     return () => {
       cancelRetryTimers(canRetryRef.current);
     };
-  }, [active, address, amountTyped, chainId, decimals, estimateTick, source, wantedCallsKey]);
+  }, [active, address, amountTyped, chainId, decimals, estimateTick, limitKey, source, wantedCallsKey]);
 
   const sponsorKey = gasMode === 'sponsor' && source !== null ? `${chainId}:${source}` : null;
   useEffect(() => {
@@ -396,13 +442,20 @@ export function useRelayFeeReserve(input: RelayFeeReserveInput): RelayFeeReserve
     return pendingRoutes.includes(route) ? { kind: 'pending' } : { kind: 'none' };
   };
   const circle = stateOf('usdcx');
+  const agglayer = stateOf('agglayer');
   const sponsorCheck = sponsorKey === null ? undefined : sponsorChecks[sponsorKey];
   const reserve =
     gasMode === 'deduct'
-      ? relayFeeReserveOf(limit, { agglayer: stateOf('agglayer'), epoch: stateOf('epoch'), usdcx: circle })
+      ? relayFeeReserveOf(limit, { agglayer, epoch: stateOf('epoch'), usdcx: circle })
       : relaySponsorReserveOf(sponsorCheck, active && sponsorKey !== null);
-  const next =
-    reserve.status === 'ready' && circle.kind === 'fee' ? { ...reserve, circleEstimate: circle.fee } : reserve;
+  const next: RelayFeeReserve =
+    reserve.status === 'ready'
+      ? {
+          ...reserve,
+          ...(circle.kind === 'fee' && { circleEstimate: circle.fee }),
+          ...(agglayer.kind === 'fee' && { agglayerEstimate: agglayer.fee })
+        }
+      : reserve;
   // The same values give the same object, so the callers' memos and callbacks do not change on each render.
   const last = useRef<RelayFeeReserve>(next);
   if (!sameReserve(last.current, next)) last.current = next;
@@ -415,6 +468,7 @@ function sameReserve(left: RelayFeeReserve, right: RelayFeeReserve): boolean {
     left.blocked === right.blocked &&
     left.checking === right.checking &&
     left.circleEstimate === right.circleEstimate &&
+    left.agglayerEstimate === right.agglayerEstimate &&
     ROUTES.every(route => left.perRelay[route] === right.perRelay[route])
   );
 }

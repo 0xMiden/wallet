@@ -1,4 +1,7 @@
+import { evmChainSlug } from 'lib/remote-config/chains';
 import { readReownNativeFailure, type ReownNativeFailure } from 'lib/walletconnect/native-request-failure';
+
+import { rootDiagnosticStore, safeOwnDiagnosticData } from './closed-root-diagnostics';
 
 export {
   REOWN_NATIVE_ORIGINS,
@@ -68,6 +71,213 @@ export function readRecordedBridgeSourceRoute(route: unknown): BridgeSourceRoute
 export const BRIDGE_RECEIVE_REQUEST_CLIENTS = ['native_reown', 'wagmi', 'relay'] as const;
 export type BridgeReceiveRequestClient = (typeof BRIDGE_RECEIVE_REQUEST_CLIENTS)[number];
 
+/** The wallet's closed phase when an inbound bridge row reaches `delivery_timed_out`. */
+export const BRIDGE_TIMEOUT_PHASES = ['submitting', 'delivering', 'ready', 'other'] as const;
+export type BridgeTimeoutPhase = (typeof BRIDGE_TIMEOUT_PHASES)[number];
+
+/** Which timestamp field drove the delivery-window cutoff check. */
+export const BRIDGE_TIMEOUT_CUTOFF_BASES = [
+  'ready_at',
+  'reallocated_at',
+  'execute_saved_at',
+  'reverted_at',
+  'initiated_at'
+] as const;
+export type BridgeTimeoutCutoffBasis = (typeof BRIDGE_TIMEOUT_CUTOFF_BASES)[number];
+
+/** Result of the attested-ready mint-claim check immediately before timing out a row. */
+export const BRIDGE_TIMEOUT_MINT_CLAIMS = ['not_checked', 'none', 'read_failed'] as const;
+export type BridgeTimeoutMintClaim = (typeof BRIDGE_TIMEOUT_MINT_CLAIMS)[number];
+
+/** Closed presence indicator for optional bridge-row fields at timeout. */
+export const BRIDGE_TIMEOUT_PRESENCE = ['present', 'absent'] as const;
+export type BridgeTimeoutPresence = (typeof BRIDGE_TIMEOUT_PRESENCE)[number];
+
+/** Closed yes/no indicator for bridge-row ownership at timeout. */
+export const BRIDGE_TIMEOUT_YES_NO = ['yes', 'no'] as const;
+export type BridgeTimeoutYesNo = (typeof BRIDGE_TIMEOUT_YES_NO)[number];
+
+/** Whether a CCTP leg recorded that the burn paid Circle's forward fee. */
+export const BRIDGE_TIMEOUT_CCTP_FORWARDED = ['yes', 'no', 'unrecorded'] as const;
+export type BridgeTimeoutCctpForwarded = (typeof BRIDGE_TIMEOUT_CCTP_FORWARDED)[number];
+
+/** Closed classification of Iris's last recorded `forwardState` on a CCTP leg. */
+export const BRIDGE_TIMEOUT_CCTP_FORWARD_STATES = ['absent', 'pending', 'complete', 'failed', 'other'] as const;
+export type BridgeTimeoutCctpForwardState = (typeof BRIDGE_TIMEOUT_CCTP_FORWARD_STATES)[number];
+
+/** Closed presence summary of CCTP `message` and `attestation` fields at timeout. */
+export const BRIDGE_TIMEOUT_CCTP_PROOFS = ['none', 'message_only', 'attestation_only', 'both'] as const;
+export type BridgeTimeoutCctpProof = (typeof BRIDGE_TIMEOUT_CCTP_PROOFS)[number];
+
+/** Closed summary of prior reverted or stalled Arc execute hashes recorded on a CCTP leg. */
+export const BRIDGE_TIMEOUT_CCTP_REOPENED = ['none', 'reverted', 'stalled', 'both'] as const;
+export type BridgeTimeoutCctpReopened = (typeof BRIDGE_TIMEOUT_CCTP_REOPENED)[number];
+
+/** Closed diagnostics attached to `delivery_timed_out` reports in `walletDiagnostics`. */
+export type BridgeTimeoutDiagnostics = {
+  bridgeTimeoutPhase?: BridgeTimeoutPhase;
+  bridgeTimeoutCutoffBasis?: BridgeTimeoutCutoffBasis;
+  bridgeTimeoutMintClaim?: BridgeTimeoutMintClaim;
+  bridgeTimeoutSourceHash?: BridgeTimeoutPresence;
+  bridgeTimeoutOwned?: BridgeTimeoutYesNo;
+  bridgeTimeoutCctpLeg?: BridgeTimeoutPresence;
+  bridgeTimeoutCctpForwarded?: BridgeTimeoutCctpForwarded;
+  bridgeTimeoutCctpForwardState?: BridgeTimeoutCctpForwardState;
+  bridgeTimeoutCctpProof?: BridgeTimeoutCctpProof;
+  bridgeTimeoutCctpExecuteHash?: BridgeTimeoutPresence;
+  bridgeTimeoutCctpReopened?: BridgeTimeoutCctpReopened;
+};
+
+export const BRIDGE_TIMEOUT_DIAGNOSTIC_KEYS = [
+  'bridgeTimeoutPhase',
+  'bridgeTimeoutCutoffBasis',
+  'bridgeTimeoutMintClaim',
+  'bridgeTimeoutSourceHash',
+  'bridgeTimeoutOwned',
+  'bridgeTimeoutCctpLeg',
+  'bridgeTimeoutCctpForwarded',
+  'bridgeTimeoutCctpForwardState',
+  'bridgeTimeoutCctpProof',
+  'bridgeTimeoutCctpExecuteHash',
+  'bridgeTimeoutCctpReopened'
+] as const;
+
+function pickClosed<const T extends readonly string[]>(value: unknown, allowed: T): T[number] | undefined {
+  return allowed.find(entry => entry === value);
+}
+
+/** Filters an arbitrary timeout diagnostic object down to own data properties in the closed sets. */
+export function sanitizeBridgeTimeoutDiagnostics(source: unknown): BridgeTimeoutDiagnostics {
+  if (typeof source !== 'object' || source === null || Array.isArray(source)) return {};
+  const result: BridgeTimeoutDiagnostics = {};
+  const phase = pickClosed(safeOwnDiagnosticData(source, 'bridgeTimeoutPhase'), BRIDGE_TIMEOUT_PHASES);
+  if (phase !== undefined) result.bridgeTimeoutPhase = phase;
+  const cutoffBasis = pickClosed(
+    safeOwnDiagnosticData(source, 'bridgeTimeoutCutoffBasis'),
+    BRIDGE_TIMEOUT_CUTOFF_BASES
+  );
+  if (cutoffBasis !== undefined) result.bridgeTimeoutCutoffBasis = cutoffBasis;
+  const mintClaim = pickClosed(safeOwnDiagnosticData(source, 'bridgeTimeoutMintClaim'), BRIDGE_TIMEOUT_MINT_CLAIMS);
+  if (mintClaim !== undefined) result.bridgeTimeoutMintClaim = mintClaim;
+  const sourceHash = pickClosed(safeOwnDiagnosticData(source, 'bridgeTimeoutSourceHash'), BRIDGE_TIMEOUT_PRESENCE);
+  if (sourceHash !== undefined) result.bridgeTimeoutSourceHash = sourceHash;
+  const owned = pickClosed(safeOwnDiagnosticData(source, 'bridgeTimeoutOwned'), BRIDGE_TIMEOUT_YES_NO);
+  if (owned !== undefined) result.bridgeTimeoutOwned = owned;
+  const cctpLeg = pickClosed(safeOwnDiagnosticData(source, 'bridgeTimeoutCctpLeg'), BRIDGE_TIMEOUT_PRESENCE);
+  if (cctpLeg !== undefined) result.bridgeTimeoutCctpLeg = cctpLeg;
+  if (cctpLeg === 'present') {
+    const forwarded = pickClosed(
+      safeOwnDiagnosticData(source, 'bridgeTimeoutCctpForwarded'),
+      BRIDGE_TIMEOUT_CCTP_FORWARDED
+    );
+    if (forwarded !== undefined) result.bridgeTimeoutCctpForwarded = forwarded;
+    const forwardState = pickClosed(
+      safeOwnDiagnosticData(source, 'bridgeTimeoutCctpForwardState'),
+      BRIDGE_TIMEOUT_CCTP_FORWARD_STATES
+    );
+    if (forwardState !== undefined) result.bridgeTimeoutCctpForwardState = forwardState;
+    const proof = pickClosed(safeOwnDiagnosticData(source, 'bridgeTimeoutCctpProof'), BRIDGE_TIMEOUT_CCTP_PROOFS);
+    if (proof !== undefined) result.bridgeTimeoutCctpProof = proof;
+    const executeHash = pickClosed(
+      safeOwnDiagnosticData(source, 'bridgeTimeoutCctpExecuteHash'),
+      BRIDGE_TIMEOUT_PRESENCE
+    );
+    if (executeHash !== undefined) result.bridgeTimeoutCctpExecuteHash = executeHash;
+    const reopened = pickClosed(
+      safeOwnDiagnosticData(source, 'bridgeTimeoutCctpReopened'),
+      BRIDGE_TIMEOUT_CCTP_REOPENED
+    );
+    if (reopened !== undefined) result.bridgeTimeoutCctpReopened = reopened;
+  }
+  return result;
+}
+
+function validateBridgeTimeoutDiagnostics(source: unknown): BridgeTimeoutDiagnostics | undefined {
+  const safe = sanitizeBridgeTimeoutDiagnostics(source);
+  return Object.keys(safe).length > 0 ? safe : undefined;
+}
+
+const bridgeTimeoutStore = rootDiagnosticStore(validateBridgeTimeoutDiagnostics);
+export const annotateBridgeTimeout = bridgeTimeoutStore.annotate;
+export const snapshotBridgeTimeout = bridgeTimeoutStore.snapshot;
+
+/** Which code path reported a failed inbound bridge deposit write. */
+export const BRIDGE_RECEIVE_FAILURE_ORIGINS = ['deposit_screen', 'reconciler'] as const;
+export type BridgeReceiveFailureOrigin = (typeof BRIDGE_RECEIVE_FAILURE_ORIGINS)[number];
+
+/** Configured EVM source network mapped from chain id; never a raw arbitrary number. */
+export const BRIDGE_SOURCE_NETWORKS = [
+  'ethereum',
+  'optimism',
+  'base',
+  'arbitrum',
+  'polygon',
+  'robinhood',
+  'arc',
+  'sepolia',
+  'base_sepolia',
+  'arbitrum_sepolia',
+  'arc_testnet',
+  'other',
+  'unrecorded'
+] as const;
+export type BridgeSourceNetwork = (typeof BRIDGE_SOURCE_NETWORKS)[number];
+
+/** Maps a stored chain id to its closed source network label; never forwards arbitrary numbers. */
+export function bridgeSourceNetworkOf(chainId: unknown): BridgeSourceNetwork {
+  if (chainId === undefined || chainId === null) return 'unrecorded';
+  if (typeof chainId !== 'number' || !Number.isInteger(chainId)) return 'other';
+  return pickClosed(evmChainSlug(chainId)?.replace(/-/g, '_'), BRIDGE_SOURCE_NETWORKS) ?? 'other';
+}
+
+/** Closed error class behind `evm error reverted` on relayed inbound bridge failures. */
+export const BRIDGE_RELAY_ERRORS = [
+  'relay_reverted',
+  'relay_provider_reverted',
+  'evm_tx_reverted',
+  'viem_reverted',
+  'other'
+] as const;
+export type BridgeRelayError = (typeof BRIDGE_RELAY_ERRORS)[number];
+
+/** Closed relay/source diagnostics attached in `walletDiagnostics` without changing Sentry grouping. */
+export type BridgeRelayDiagnostics = {
+  bridgeRelayError?: BridgeRelayError;
+  bridgeReceiveFailureOrigin?: BridgeReceiveFailureOrigin;
+  bridgeSourceNetwork?: BridgeSourceNetwork;
+};
+
+export const BRIDGE_RELAY_DIAGNOSTIC_KEYS = [
+  'bridgeRelayError',
+  'bridgeReceiveFailureOrigin',
+  'bridgeSourceNetwork'
+] as const;
+
+/** Filters an arbitrary relay diagnostic object down to own data properties in the closed sets. */
+export function sanitizeBridgeRelayDiagnostics(source: unknown): BridgeRelayDiagnostics {
+  if (typeof source !== 'object' || source === null || Array.isArray(source)) return {};
+  const result: BridgeRelayDiagnostics = {};
+  const relayError = pickClosed(safeOwnDiagnosticData(source, 'bridgeRelayError'), BRIDGE_RELAY_ERRORS);
+  if (relayError !== undefined) result.bridgeRelayError = relayError;
+  const origin = pickClosed(
+    safeOwnDiagnosticData(source, 'bridgeReceiveFailureOrigin'),
+    BRIDGE_RECEIVE_FAILURE_ORIGINS
+  );
+  if (origin !== undefined) result.bridgeReceiveFailureOrigin = origin;
+  const sourceNetwork = pickClosed(safeOwnDiagnosticData(source, 'bridgeSourceNetwork'), BRIDGE_SOURCE_NETWORKS);
+  if (sourceNetwork !== undefined) result.bridgeSourceNetwork = sourceNetwork;
+  return result;
+}
+
+function validateBridgeRelayDiagnostics(source: unknown): BridgeRelayDiagnostics | undefined {
+  const safe = sanitizeBridgeRelayDiagnostics(source);
+  return Object.keys(safe).length > 0 ? safe : undefined;
+}
+
+const bridgeRelayStore = rootDiagnosticStore(validateBridgeRelayDiagnostics);
+export const annotateBridgeRelayDiagnostics = bridgeRelayStore.annotate;
+export const snapshotBridgeRelayDiagnostics = bridgeRelayStore.snapshot;
+
 /** What failed an inbound bridge's row, as its writer knows it. Only the row's crash report reads it; it is never stored. */
 export interface BridgeReceiveFailureSource {
   step: BridgeReceiveFailureStep;
@@ -76,7 +286,10 @@ export interface BridgeReceiveFailureSource {
   balanceCheck?: BridgeBalanceCheck;
   orphanCheck?: BridgeOrphanCheck;
   sourceRoute?: BridgeSourceRoute;
+  sourceNetwork?: BridgeSourceNetwork;
+  origin?: BridgeReceiveFailureOrigin;
   requestClient?: BridgeReceiveRequestClient;
+  timeout?: BridgeTimeoutDiagnostics;
 }
 
 /** What a failed inbound bridge's crash report adds: the row's route and what its writer said failed it. */
@@ -135,6 +348,7 @@ const MAX_LINKS = 8;
 const TEXT_LIMIT = 16_384;
 
 const REVERTED_ERRORS = new Set<unknown>([
+  'RelayRevertedError',
   'ExecutionRevertedError',
   'ContractFunctionRevertedError',
   'EvmTransactionRevertedError'
@@ -174,6 +388,14 @@ const INSUFFICIENT_FUNDS =
 const TIMED_OUT =
   /The request took too long to respond\.|Timed out while waiting for transaction with hash|^RPC "[^"\n]{0,200}" timed out after \d{1,9}ms|Transaction simulation failed after \d{1,9}ms/m;
 
+function isRevertedLink(link: Link): boolean {
+  return (
+    REVERTED_ERRORS.has(link.name) ||
+    /\breverted\b/i.test(link.text) ||
+    (link.name === 'RelayProviderRpcError' && link.code === 3)
+  );
+}
+
 // viem 2.55.4's classes and wording, the native Reown plugins' rejections, the wallet's RPC timeout and the Epoch SDK's
 // simulation timeout. A user rejection comes first: viem wraps one that carries no code, as the native plugins send it,
 // in an unknown RPC error.
@@ -187,7 +409,7 @@ const LIBRARY_ERROR_RULES: ReadonlyArray<readonly [LibraryError, (link: Link) =>
   ['no_session', link => link.text.includes('No WalletConnect session is connected')],
   ['request_expired', link => /\bRequest expired\b/.test(link.text)],
   ['insufficient_funds', link => link.name === 'InsufficientFundsError' || INSUFFICIENT_FUNDS.test(link.text)],
-  ['reverted', link => REVERTED_ERRORS.has(link.name) || /\breverted\b/i.test(link.text)],
+  ['reverted', isRevertedLink],
   ['receipt_timeout', link => link.name === 'WaitForTransactionReceiptTimeoutError'],
   ['timeout', link => TIMEOUT_ERRORS.has(link.name) || TIMED_OUT.test(link.text)],
   ...PROVIDER_ERROR_RULES.map(
@@ -221,26 +443,35 @@ function readLink(source: object): Link {
 
 // The cause chain, objects included: an EIP-1193 rejection's code sits on the provider's plain error object. A link the
 // wallet raised is no answer, so only what it wraps is read.
-function linksOf(error: unknown): Link[] {
+function inspectCause(error: unknown): { chain: Link[]; precheck: NativeSessionPrecheck | undefined } {
   const chain: Link[] = [];
+  let precheck: NativeSessionPrecheck | undefined;
+  let readLinks = true;
   const seen = new Set<unknown>();
   let current = error;
   while (seen.size < MAX_LINKS && !seen.has(current)) {
     seen.add(current);
     if (typeof current === 'string') {
-      if (current !== '') chain.push({ text: current.slice(0, TEXT_LIMIT) });
+      if (readLinks && current !== '') chain.push({ text: current.slice(0, TEXT_LIMIT) });
       break;
     }
-    if (typeof current !== 'object' || current === null) break;
+    if (current === null || (typeof current !== 'object' && typeof current !== 'function')) break;
+    // A thrown function can carry a WeakMap precheck mark, while link extraction stops at non-objects.
+    if (typeof current === 'function') readLinks = false;
+    if (precheck === undefined) precheck = SESSION_PRECHECKS.get(current);
     try {
-      if (Reflect.get(current, WALLET_RAISED) !== true) chain.push(readLink(current));
+      if (readLinks && Reflect.get(current, WALLET_RAISED) !== true) chain.push(readLink(current));
       current = Reflect.get(current, 'cause');
     } catch {
       // A throwing accessor ends the chain, not the report.
       break;
     }
   }
-  return chain;
+  return { chain, precheck };
+}
+
+function linksOf(error: unknown): Link[] {
+  return inspectCause(error).chain;
 }
 
 function httpStatus(link: Link): string {
@@ -248,15 +479,39 @@ function httpStatus(link: Link): string {
   return Number.isInteger(status) && status >= 100 && status <= 599 ? String(status) : 'other';
 }
 
-/** The library error a failure names, matched against fixed wording and error classes; its text is never returned. */
-export function bridgeReceiveLibraryError(error: unknown): string {
-  const chain = linksOf(error);
+function relayErrorFromLinks(chain: readonly Link[]): BridgeRelayError | undefined {
+  const revertedLinks = chain.filter(isRevertedLink);
+  if (revertedLinks.length === 0) return undefined;
+  if (revertedLinks.some(link => link.name === 'RelayRevertedError')) return 'relay_reverted';
+  if (revertedLinks.some(link => link.name === 'RelayProviderRpcError' && link.code === 3)) {
+    return 'relay_provider_reverted';
+  }
+  if (revertedLinks.some(link => link.name === 'EvmTransactionRevertedError')) return 'evm_tx_reverted';
+  if (
+    revertedLinks.some(link => link.name === 'ExecutionRevertedError' || link.name === 'ContractFunctionRevertedError')
+  ) {
+    return 'viem_reverted';
+  }
+  return 'other';
+}
+
+function libraryErrorFromLinks(chain: readonly Link[]): string {
   if (chain.length === 0) return 'none';
   for (const [identity, matches] of LIBRARY_ERROR_RULES) {
     const link = chain.find(matches);
     if (link !== undefined) return identity === 'http_' ? `http_${httpStatus(link)}` : identity;
   }
   return 'other';
+}
+
+/** Classifies the error class behind a reverted inbound bridge failure without forwarding error text. */
+export function classifyBridgeRelayError(error: unknown): BridgeRelayError | undefined {
+  return relayErrorFromLinks(linksOf(error));
+}
+
+/** The library error a failure names, matched against fixed wording and error classes; its text is never returned. */
+export function bridgeReceiveLibraryError(error: unknown): string {
+  return libraryErrorFromLinks(linksOf(error));
 }
 
 /** The nearest boundary-marked native snapshot, independently of wallet-authored display text. */
@@ -362,16 +617,16 @@ export function readNativeSessionPrecheck(cause: unknown): NativeSessionPrecheck
   return undefined;
 }
 
-const listed = (value: unknown, allowed: readonly string[]): string =>
-  allowed.find(entry => entry === value) ?? 'other';
+const listed = (value: unknown, allowed: readonly string[]): string => pickClosed(value, allowed) ?? 'other';
 
-/** `via <route>; failed at <step>; evm error <error>`, each from its closed list; the error from the cause alone. */
-export function bridgeReceiveIdentity(failure: BridgeReceiveFailure): string {
+function formatBridgeReceiveIdentity(
+  failure: BridgeReceiveFailure,
+  error: string,
+  precheck: NativeSessionPrecheck | undefined
+): string {
   const route = listed(failure.route, BRIDGE_RECEIVE_ROUTES);
   const step = listed(failure.step, BRIDGE_RECEIVE_STEPS);
   // Never the row's stored text: for a failure the wallet raised, that is the App's own words, not an answer.
-  const error = bridgeReceiveLibraryError(failure.cause);
-  const precheck = readNativeSessionPrecheck(failure.cause);
   const requestClient =
     failure.requestClient === undefined ||
     (step !== 'wallet_approve' && step !== 'wallet_deposit' && step !== 'epoch_solve')
@@ -387,4 +642,24 @@ export function bridgeReceiveIdentity(failure: BridgeReceiveFailure): string {
           NATIVE_SESSION_PRECHECK_RECOVERIES
         )};`;
   return `via ${route}; failed at ${step};${attempt}${requestClient} evm error ${error}`;
+}
+
+/** Walks `failure.cause` once to produce both the identity sentence and any closed relay revert error class. */
+export function describeBridgeReceiveFailure(failure: BridgeReceiveFailure): {
+  identity: string;
+  relayError?: BridgeRelayError;
+} {
+  const { chain, precheck } = inspectCause(failure.cause);
+  const libraryError = libraryErrorFromLinks(chain);
+  return {
+    identity: formatBridgeReceiveIdentity(failure, libraryError, precheck),
+    relayError:
+      failure.requestClient === 'relay' && libraryError === 'reverted' ? relayErrorFromLinks(chain) : undefined
+  };
+}
+
+/** `via <route>; failed at <step>; evm error <error>`, each from its closed list; the error from the cause alone. */
+export function bridgeReceiveIdentity(failure: BridgeReceiveFailure): string {
+  const { chain, precheck } = inspectCause(failure.cause);
+  return formatBridgeReceiveIdentity(failure, libraryErrorFromLinks(chain), precheck);
 }

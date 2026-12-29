@@ -323,6 +323,7 @@ describe('Burner Shield relay extensions', () => {
         return hashes.map(() => status);
       },
       fees: async () => ({ baseFee: 1n, priorityFee: 1n }),
+      simulate: async (_chainId, calls) => calls.map(() => 'succeeds'),
       alarmAt: async () => NOW_MS + 30_000,
       schedule: async () => {
         scheduledCalls += 1;
@@ -423,6 +424,8 @@ describe('Burner Shield relay extensions', () => {
               return { jsonrpc: '2.0', id, result: '0x5f5e100' };
             case 'eth_estimateGas':
               return { jsonrpc: '2.0', id, result: '0x30d40' };
+            case 'eth_simulateV1':
+              return { jsonrpc: '2.0', id, result: [] };
             case 'eth_call': {
               if (!isRecord(first) || typeof first.data !== 'string') throw new Error('Bad eth_call');
               if (first.to === OP_STACK_GAS_PRICE_ORACLE) {
@@ -577,6 +580,7 @@ describe('Burner Shield relay extensions', () => {
         return hashes.map(() => null);
       },
       fees: async () => ({ baseFee: 1n, priorityFee: 1n }),
+      simulate: async (_chainId, calls) => calls.map(() => 'succeeds'),
       alarmAt: async () => NOW_MS + 30_000,
       schedule: async () => {},
       now: () => clock

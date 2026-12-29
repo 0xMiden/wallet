@@ -187,10 +187,18 @@ export function useRelayFees({
     });
   }
   const relayExecutor = bridgeConfig.config?.relay?.executor?.toLowerCase() ?? '';
-  const usdcxExtraScope = `${relayExecutor}:${midenAccount.publicKey}`;
+  const usdcxRouteScope =
+    usdcxSource == null
+      ? ''
+      : usdcxSource.route === 'xreserve'
+        ? `xreserve:${usdcxSource.xReserve.toLowerCase()}`
+        : `cctp-executor:${usdcxSource.tokenMessengerWithFees.toLowerCase()}:${usdcxSource.target.domain}:${usdcxSource.target.xReserve.toLowerCase()}`;
+  const usdcxExtraScope = `${relayExecutor}:${midenAccount.publicKey}:${usdcxRouteScope}`;
+  const agglayerExtraScope =
+    agglayerRecovery == null ? '' : `${agglayerRecovery.contractAddress.toLowerCase()}:${agglayerRecovery.rollupId}`;
   const usdcxScopeKey =
     relaySource?.address !== undefined && sourceTokenAddress !== undefined && relayExecutor !== ''
-      ? `${estimateResetKey}:${relaySource.address.toLowerCase()}:${sourceChainId}:${sourceTokenAddress.toLowerCase()}:${feeTokenDecimals}:${relayExecutor}:${midenAccount.publicKey}`
+      ? `${estimateResetKey}:${relaySource.address.toLowerCase()}:${sourceChainId}:${sourceTokenAddress.toLowerCase()}:${feeTokenDecimals}:${usdcxExtraScope}`
       : null;
   const usdcxScopeKeyRef = useRef(usdcxScopeKey);
   usdcxScopeKeyRef.current = usdcxScopeKey;
@@ -265,7 +273,10 @@ export function useRelayFees({
     if (activeScope === null) return;
     setCircleRetryByScope(current => ({ ...current, [activeScope]: (current[activeScope] ?? 0) + 1 }));
   }, []);
-  const routeScopes = useMemo(() => ({ usdcx: usdcxExtraScope }), [usdcxExtraScope]);
+  const routeScopes = useMemo(
+    () => ({ usdcx: usdcxExtraScope, agglayer: agglayerExtraScope }),
+    [agglayerExtraScope, usdcxExtraScope]
+  );
   const feeReserve = useRelayFeeReserve({
     gasMode,
     chainId: sourceChainId,

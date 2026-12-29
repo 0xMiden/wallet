@@ -34,9 +34,11 @@ The service contains the config parse, the router, CORS, the error bodies, the r
 | `src/prices.ts` | The USD prices: Binance, then Kraken, kept in isolate memory and in the Workers Cache API |
 | `src/pricing.ts` | The fee step of the quote and relay routes: the prices of the chain's native coin and the fee token, then the fee rule |
 | `src/quote-gas.ts` | The gas of a quote: the self-call batch, the calibration batch and the named overhead constants |
+| `src/simulated-gas.ts` | The gas that the fee pays for: the `eth_simulateV1` calls of a quote, their decoding and the charge rule |
 | `src/balance-override.ts` | The simulated fee token balance of an estimate: the balance slot candidates, the probe and its cache |
 | `src/sender.ts` | `RelaySender`: the nonce, the signature, the stored row, the broadcast and the timer. Also the route's Sender client |
 | `src/sender-object.ts` | `RelaySenderObject`: the Durable Object that wraps `RelaySender` and runs its alarm |
+| `src/retry-simulation.ts` | The simulation of a late relay before the Sender signs it again |
 | `src/routes/health.ts` | `/healthz` |
 | `src/routes/chains.ts` | `GET /v1/chains` |
 | `src/routes/account.ts` | `GET /v1/account` |
@@ -117,7 +119,7 @@ In `sponsor` mode a chain without `allowedTargets` (also a served chain without 
 
 `/healthz` answers `200 {"ok":true,"revision":"<DEPLOYMENT_REVISION>"}` when the variables parse, both rate limit bindings and the `RELAY_SENDER` binding are present, `RELAYER_PRIVATE_KEY` is a valid key and the `RPC_URL_<chainId>` of each served chain is an HTTP(S) URL. Else it answers `503` with `ok: false`. It never puts a variable or a secret in its body.
 
-The Worker writes logs, with invocation logs off. `GET /v1/account` writes one line when the chain does not hold the pinned Calibur code or the signing domain is not the expected one; the line has no request data. `POST /v1/quote` and `POST /v1/estimate` write one fixed line when a fee token does not answer `decimals()` (or answers more than 36), when the calibration batch fails in simulation (`evm-relay: The quote calibration batch fails in simulation.`), and when the chain RPC fails (`evm-relay: <quote|estimate> RPC failed on chain <chainId>: <sanitized message>`). `POST /v1/estimate` writes `evm-relay: the fee token balance probe failed for <token> on chain <chainId> (<batch error|undecided result>).` when the balance slot probe fails, and `evm-relay: no balance slot of the fee token <token> on chain <chainId>; estimates use the real balance.` one time for each token and isolate when no candidate matches. The price source writes `evm-relay: the price source <binance|kraken> failed.`, `evm-relay: the price source <source> does not know the symbol <symbol>.` (a config error: fix the symbol), `evm-relay: the price source <source> gave a price that is not valid for <symbol>.` and `evm-relay: no price for <symbols>.`; these lines name a source and symbols only, never a URL or the error text of a source. `POST /v1/relay` writes `evm-relay: the relayer account cannot pay the gas on chain <chainId>.` when it answers `relayer_unfunded`. In `sponsor` mode `GET /v1/account` writes `evm-relay: the relayer balance is below the sponsor reserve on chain <chainId>.` when it answers `relayerFunded: false`, at most one time in 5 minutes for each chain and isolate, because the wallet polls the route. The Sender timer writes `evm-relay: replaced the fee of nonce <nonce> on chain <chainId>, attempt <n>.` for each fee replacement, `evm-relay: cancelled nonce <nonce> on chain <chainId> after its deadline, attempt <n>.` for each cancel transaction, and `evm-relay: a Sender tick failed on chain <chainId>.` when a tick fails. The Worker never logs a request body, a signature, an authorization, signed transaction bytes or an RPC URL.
+The Worker writes logs, with invocation logs off. `GET /v1/account` writes one line when the chain does not hold the pinned Calibur code or the signing domain is not the expected one; the line has no request data. `POST /v1/quote` and `POST /v1/estimate` write one fixed line when a fee token does not answer `decimals()` (or answers more than 36), when the calibration batch fails in simulation (`evm-relay: The quote calibration batch fails in simulation.`), and when the chain RPC fails (`evm-relay: <quote|estimate> RPC failed on chain <chainId>: <sanitized message>`). They write `evm-relay: no gas simulation on chain <chainId> (<method not supported|batch refused>): the fees use the gas estimate.` at most one time in 5 minutes for each chain and isolate (see Charged gas). `POST /v1/estimate` writes `evm-relay: the fee token balance probe failed for <token> on chain <chainId> (<batch error|undecided result>).` when the balance slot probe fails, and `evm-relay: no balance slot of the fee token <token> on chain <chainId>; estimates use the real balance.` one time for each token and isolate when no candidate matches. The price source writes `evm-relay: the price source <binance|kraken> failed.`, `evm-relay: the price source <source> does not know the symbol <symbol>.` (a config error: fix the symbol), `evm-relay: the price source <source> gave a price that is not valid for <symbol>.` and `evm-relay: no price for <symbols>.`; these lines name a source and symbols only, never a URL or the error text of a source. `POST /v1/relay` writes `evm-relay: the relayer account cannot pay the gas on chain <chainId>.` when it answers `relayer_unfunded`. In `sponsor` mode `GET /v1/account` writes `evm-relay: the relayer balance is below the sponsor reserve on chain <chainId>.` when it answers `relayerFunded: false`, at most one time in 5 minutes for each chain and isolate, because the wallet polls the route. The Sender timer writes `evm-relay: replaced the fee of nonce <nonce> on chain <chainId>, attempt <n>.` for each fee replacement, `evm-relay: cancelled nonce <nonce> on chain <chainId> after its deadline, attempt <n>.` or `evm-relay: cancelled nonce <nonce> on chain <chainId> because its batch reverts in simulation, attempt <n>.` for each cancel transaction, and `evm-relay: a Sender tick failed on chain <chainId>.` when a tick fails. The Worker never logs a request body, a signature, an authorization, signed transaction bytes or an RPC URL.
 
 ## Account read
 
@@ -136,18 +138,36 @@ In `deduct` mode the Worker calculates the fee from the expected gas cost in the
 
 ```
 expected gas price = next-block base fee + priority fee
-expected cost      = estimated gas × expected gas price
-quoted fee         = expected cost × price(native in USD) ÷ price(token in USD)
+expected cost      = charged gas × expected gas price
+quoted fee         = expected cost × price(native in USD) ÷ price(token in USD) × 110 %
 ```
 
-- The fee has no margin. The estimated gas is the smallest gas limit at which the batch passes, so it is never below the gas that the batch uses. A batch with storage refunds or nested calls uses clearly less (a Circle burn on Arbitrum: 745,869 gas used for an estimate of 919,461).
-- Round the quote up to a whole fee token base unit. The minimum is 1 base unit. A native-coin fee uses the cost in wei.
+- The fee has a margin of 10 % (`FEE_MARGIN_PERCENT`) for a gas price rise between the quote and the relay. On Ethereum the base fee can rise by up to 12.5 % in each block: a deposit of 28 December 2026 paid a gas price 5.3 % above the one of its quote.
+- The charged gas is the gas that the batch uses in a simulation (see Charged gas). It is not the quote gas, which comes from `eth_estimateGas`: that is the smallest gas limit at which the batch passes, and a batch with storage refunds or nested calls uses clearly less (a Circle burn on Arbitrum: 745,869 gas used for an estimate of 919,461). When the node gives no simulation, the charged gas is the quote gas.
+- Round the quote up to a whole fee token base unit. The minimum is 1 base unit. A native-coin fee uses the cost in wei, with the same margin.
 - The Worker reads ERC-20 decimals from `decimals()` and keeps them in isolate memory. A token that fails to answer or reports more than 36 gives `503 service_unavailable`.
-- The Worker signs each quote for its chain, deposit address, Calibur batch nonce, fee token, recipient, amount, expected gas units and expiry. The quote is valid for 120 seconds. The relayer covers gas price increases after quoting.
+- The Worker signs each quote for its chain, deposit address, Calibur batch nonce, fee token, recipient, amount, expected gas units and expiry. The quote is valid for 120 seconds. The relayer covers a gas price increase after the quote that is above the margin.
 - On submission the Worker checks the signature and simulates the signed batch. The simulation can use up to `floor(quote gas × 115 / 95)` gas. The allowance covers differences between the two gas estimates.
-- For broadcast the Worker sets `maxFeePerGas` to twice the next-block base fee plus the priority fee. The gas limit is the signed batch estimate plus 20%.
+- For broadcast the Worker sets `maxFeePerGas` to 4 times the next-block base fee plus the priority fee (see Gas price). The gas limit is the signed batch estimate plus 20%.
 
-For 250,000 gas at an expected price of 0.021 gwei, the expected cost is 0.00000525 ETH. At 3,456.78 USD per ETH and 1 USD per USDC, the quote is 0.018149 USDC after rounding up.
+For 250,000 gas at an expected price of 0.021 gwei, the expected cost is 0.00000525 ETH. At 3,456.78 USD per ETH and 1 USD per USDC, the cost is 0.018148095 USD, and the quote is 0.019963 USDC after adding the 10 % margin and rounding up.
+
+### Gas price
+
+`priorityFeeOf` and `maxFeeOf` in `src/chain.ts` give the two fees to every route and to the Sender.
+
+**Priority fee.** The chain always charges it and the user pays it in the quoted fee, so it is as small as the blocks accept (`PRIORITY_FEE_RULES`):
+
+| Chain | Priority fee | Floor | Cap |
+| --- | --- | --- | --- |
+| Ethereum | The highest 10th percentile tip of the last 5 blocks (`eth_feeHistory`) | 0.01 gwei | 0.5 gwei |
+| Polygon | The suggestion of the node (`eth_maxPriorityFeePerGas`) | 25 gwei, the lowest tip in its blocks | None |
+| Base | The suggestion of the node | 0.001 gwei | None |
+| Arbitrum, Robinhood, Arc and other chains | The suggestion of the node | None: blocks take transactions with no tip | None |
+
+On 28 December 2026 an Ethereum node suggested 65 wei. The next blocks were full and most of them took only tips of 0.1 gwei and more, so a relay was not mined before its bridge quote ended. In calm blocks the 10th percentile is almost 0, and the floor applies. After a full block it is the tip that the block accepted. When an Ethereum node sends no tips in its history, the Worker uses the suggestion of the node, inside the same limits.
+
+**Maximum fee.** `maxFeePerGas` is 4 times the base fee of the next block (`MAX_FEE_BASE_MULTIPLE`) plus the priority fee. An Ethereum base fee rises at most 12.5 % per block, so it stays below this maximum for 12 blocks (144 seconds), longer than a quote is valid. The chain charges only the real base fee and the priority fee. When the base fee rises after the quote, the relayer pays the difference, up to this maximum. The funds checks also use this maximum: a relay of 1,150,000 gas at a base fee of 1 gwei needs a relayer balance of about 0.005 ETH.
 
 The quote signature binds the chain, the address, the batch nonce, the fee token, the recipient, the fee amount, the gas and `validUntil` (`src/fee-quote-proof.ts`). It does not bind the calls. Thus a wallet can ask for the quote with a provisional amount, and then relay a batch whose bridge amount is the amount at the address less the quoted fee. The deposit flow of the wallet does this, so that nothing stays at the deposit address. The relay limits the cost of other calls with its gas check: an estimate above `floor(quote gas × (100 + QUOTE_GAS_ALLOWANCE_PERCENT) / (100 − GAS_ESTIMATE_TOLERANCE_PERCENT))` gives `invalid_fee_quote` (`maxGasForQuote` in `src/fee.ts`; the values are 15 and 5, thus `quote gas × 115 / 95`). A change that binds the calls into the quote breaks this wallet flow, and `test/quote-calls.test.ts` then fails.
 
@@ -170,8 +190,9 @@ A price is accepted only as plain decimal text above 0 (at most 30 integer digit
 2. The estimate of the batch as the address itself (below).
 3. Three estimates of the calibration batch (below).
 4. The next Calibur relay sequence, the native balance of the relayer, and `decimals()` for an ERC-20 fee token whose decimals are absent from the cache.
+5. The gas simulations of the fee, at the end of the batch (see Charged gas). A problem with them never fails the quote.
 
-A relayer balance below the signed calibration estimate × `maxFeePerGas` (twice the base fee plus the priority fee, as in the relay) gives `503 relayer_unfunded` and the log line of the relay route when the batch estimate reverts; this estimate is a lower bound for any batch, so the failed simulation cannot obscure an unfunded relayer. If the relayer can pay that lower bound, a revert gives `409 simulation_failed`. When the batch estimate succeeds, the exact `quote gas × maxFeePerGas` check gives `503 relayer_unfunded` as before, before any price read. The wallet then knows that the relay cannot run before the user sends funds to the deposit address. The relay route keeps its own check with the gas limit of the relay itself. Any RPC error, also a node that refuses a state override in `eth_estimateGas`, gives `502 rpc_unavailable`. A revert of the calibration batch gives `503 service_unavailable` and a log line. Then the route prices the quote gas (Fee rule, Prices) and answers. The Worker signs the quote. The wallet includes the signature when it submits the batch.
+A relayer balance below the signed calibration estimate × `maxFeePerGas` (4 times the base fee plus the priority fee, as in the relay) gives `503 relayer_unfunded` and the log line of the relay route when the batch estimate reverts; this estimate is a lower bound for any batch, so the failed simulation cannot obscure an unfunded relayer. If the relayer can pay that lower bound, a revert gives `409 simulation_failed`. When the batch estimate succeeds, the exact `quote gas × maxFeePerGas` check gives `503 relayer_unfunded` as before, before any price read. The wallet then knows that the relay cannot run before the user sends funds to the deposit address. The relay route keeps its own check with the gas limit of the relay itself. Any RPC error, also a node that refuses a state override in `eth_estimateGas`, gives `502 rpc_unavailable`. A revert of the calibration batch gives `503 service_unavailable` and a log line. Then the route prices the charged gas (Charged gas, Fee rule, Prices) and answers. The `gas` of the answer and of the signature is the quote gas, not the charged gas: the relay route checks its own estimate against it. The Worker signs the quote. The wallet includes the signature when it submits the batch.
 
 ### Estimate
 
@@ -214,7 +235,8 @@ quote gas = batch estimate
 | `HASH_GAS_PER_CALL` | 3 000 | The EIP-712 hash of each call in the signed path, which the empty calibration batch does not have |
 | `HASH_GAS_PER_BYTE` | 2 | The hash of the call data and one more copy of the batch into memory in the signed path |
 | `VARIABLE_CALLDATA_BYTES` | 105 | Calldata bytes that the quote does not know: the fee amount (32), the sequence (8), the signature (65) |
-| `QUOTE_GAS_ALLOWANCE_PERCENT` / `GAS_ESTIMATE_TOLERANCE_PERCENT` | 15 % / 5 % | The gas check of the relay route only: how far the signed estimate can be above the gas of the quote. The fee has no margin. |
+| `QUOTE_GAS_ALLOWANCE_PERCENT` / `GAS_ESTIMATE_TOLERANCE_PERCENT` | 15 % / 5 % | The gas check of the relay route only: how far the signed estimate can be above the gas of the quote. They do not change the fee. |
+| `FEE_MARGIN_PERCENT` | 10 % | The quoted fee is this percentage above the expected cost. |
 
 Why not one constant for the signed path: on Base Sepolia the signed path of an empty batch measures about 37 500 gas, on Ethereum Sepolia about 125 700 (its newer gas schedule prices the first write of the nonce slot higher), and with an authorization about 62 600 and 364 400. Why an empty calibration batch: a batch with much calldata pays the EIP-7623 floor price, and a calibration batch at the floor would measure the floor; the floor term of the formula covers a user batch at the floor. A calibration batch with as many empty calls as the user batch was tried: on Ethereum Sepolia its per-call cost was not the same in the two paths, and it measured less than the real difference, so the per-call part stays a constant.
 
@@ -233,19 +255,63 @@ Evidence (27 November 2026, public RPCs, a new throwaway account with a WETH `de
 
 The tests in `quote.test.ts` submit the quoted fee after a gas price increase. The Worker accepts the signed batch up to the quoted gas allowance and rejects a batch that exceeds it.
 
+### Charged gas
+
+The quote gas is a limit, so it is higher than the gas that a relay uses. The fee pays for the simulated gas (`src/simulated-gas.ts`). `POST /v1/quote` and `POST /v1/estimate` use the same rule.
+
+```
+simulated gas = batch as the address itself
+              + signed calibration batch - calibration batch as itself
+              - LATER_NONCE_WRITE_SAVING                   (when the sequence of the address is above 0)
+              + authorization                              (when the relay carries one)
+              + L1 data part                               (Arbitrum One and Robinhood only)
+              + SIGNED_GAS_PER_CALL × calls + bytes of the self-call calldata ÷ BYTES_PER_SIGNED_GAS
+              + ORIGIN_MARGIN_GAS
+charged gas   = simulated gas, at most the quote gas and at least MIN_CHARGED_PERCENT of it
+```
+
+- **One `eth_simulateV1`** runs the batch and the calibration batch as itself and signed. A second one runs the signed calibration batch with its authorization. The chain's own gas schedule thus prices the signature check, the nonce write and the authorization.
+- **The L1 data part.** On Arbitrum One and Robinhood (`ARBITRUM_CHAIN_IDS`) a receipt includes gas for the L1 data, and `eth_simulateV1` does not. `gasEstimateL1Component` of the NodeInterface (`0x…00C8`) gives it, for the signed calldata and 104 more bytes when the relay can carry an authorization. The OP-Stack L1 fee is a separate read, as before.
+
+| Constant | Value | Source |
+| --- | --- | --- |
+| `SIGNED_GAS_PER_CALL` | 1 650 | The EIP-712 hash of a call. Measured: 1 597 to 1 626 (1 to 8 calls) |
+| `BYTES_PER_SIGNED_GAS` | 2 | The hash and one more copy of the data. Measured: 0.40 to 0.44 gas per byte (1 to 8 KB) |
+| `AUTHORIZATION_GAS` | 25 000 | Used only when the simulation with the authorization fails. Measured: exactly 25 000 for an empty account |
+| `LATER_NONCE_WRITE_SAVING` | 17 000 | The calibration writes the nonce slot for the first time. Measured saving of a later write: 17 064 to 17 088, on Polygon 17 940 |
+| `ORIGIN_MARGIN_GAS` | 8 000 | In the self-call the address is `tx.origin`, in a relay the relayer is. Circle's contract does more checks then: 7 119 gas on a real Ethereum deposit. The margin is for every batch, so a small batch pays some percent too much |
+| `MIN_CHARGED_PERCENT` | 70 | The quote does not bind the calls. A call can need a high gas limit and use almost no gas, so without this limit a caller could pay for little gas and then relay other calls that use all the quoted gas. Measured Circle deposits use 78 % or more |
+
+**When there is no simulation**, the charged gas is the quote gas, as before. This is the case when the node does not know `eth_simulateV1` (Arc), when a simulation fails, reverts or does not decode, and when the L1 read fails. A node can also refuse the whole JSON-RPC batch because of the simulations, or answer too late. The batch with the simulations thus has 3 seconds (`SIMULATION_TIMEOUT_MS`); then the reads go one more time without them, with the other 5 of the 8 seconds. After an unknown method or a refused batch, the isolate sends no simulation to that chain for 5 minutes (`SIMULATION_PAUSE_MS`), so the next quotes do not wait.
+
+Evidence (29 December 2026, public RPCs). "Real gas" is the simulation of the signed `execute` with a real signature, plus the L1 part of the NodeInterface on Arbitrum:
+
+| Batch | Quote gas | Charged gas | Real gas | Charged / real |
+| --- | --- | --- | --- | --- |
+| Circle deposit on Ethereum, address that delegates | 660 163 | 523 859 | 517 314 | 1.013 |
+| Circle deposit on Ethereum, new address with an authorization | 677 637 | 548 859 | 542 326 | 1.012 |
+| Circle deposit on Arbitrum, address that delegates | 671 216 | 540 196 | 536 602 | 1.007 |
+| Circle deposit on Arbitrum, new address with an authorization | 696 315 | 565 209 | 561 615 | 1.006 |
+| Approve, transfer and fee on Base, new address | 210 076 | 204 278 | 195 516 | 1.045 |
+| Approve, transfer and fee on Polygon, new address | 237 075 | 231 170 | 222 408 | 1.039 |
+
+A mined Circle deposit on Ethereum used 780,416 gas; the rule gives 781,886 with its real fee and 786,662 with a fee of 1 base unit, as in a quote (a test has these numbers). The rule on 25 mined Calibur batches of other relayers on Ethereum gave 1.019 to 1.067 of the real gas for batches above 280,000 gas, and 1.069 to 1.16 for small ones, before the limit at the quote gas. It was never below the real gas.
+
 ### Request budget
 
 | Request | RPC HTTP requests | Price HTTP requests |
 | --- | --- | --- |
-| `POST /v1/quote` | 1 (one JSON-RPC batch of 9 or 10 calls) | 0 when the prices are young or not needed, 1 (Binance), 2 when Binance fails (Kraken) |
+| `POST /v1/quote` | 1 (one JSON-RPC batch of 10 to 14 calls); 2 when the node refuses the batch with the gas simulations, at most one time in 5 minutes for each chain and isolate | 0 when the prices are young or not needed, 1 (Binance), 2 when Binance fails (Kraken) |
 | `POST /v1/estimate` | 1 (the same batch as a quote); 2 for an ERC-20 fee token that the isolate has not probed (the balance slot probe of 17 calls first) | The same as a quote |
 | `POST /v1/relay` | 2 (the read batch and the broadcast) | 0 |
 
-A quote costs 4 `eth_estimateGas` in its batch. Each isolate signs one calibration batch per chain (two secp256k1 signatures) and keeps it.
+A quote costs 4 `eth_estimateGas` and at most 2 `eth_simulateV1` in its batch. Each isolate signs one calibration batch per chain (two secp256k1 signatures) and keeps it.
 
 ### Known limits of the fee
 
 - The signed fee is fixed. The relayer keeps any surplus and pays any shortfall after the transaction is mined.
+- The fee pays for the gas of the simulated calls, and the relay takes other calls up to the gas allowance (`quote gas × 115 / 95`). A caller who relays other calls on purpose can thus use at most about 1.73 times the gas that the fee paid for (1.21 / 0.70), or 2.08 times when the calls use the whole gas limit (the estimate plus 20 %). `allowedTargets` limits the calls; on a chain without it, the rate limits are the only bound.
+- The simulated authorization is of an empty account. An address that exists already (it has native coin or a nonce) gets a refund of 12,500 gas, which the fee does not subtract.
 - The quote gas is an estimate: the quote-gas formula and the live measurements above bound the relay estimate, but a batch whose gas depends on the fee amount (a token with a fee on transfer, a rebasing token as the fee token) or on the state at the time of the relay can need more. The relay route always decides from its own estimate of the signed batch.
 - The quote needs a chain RPC that takes a state override in `eth_estimateGas` (Geth, Reth, Nethermind and Erigon do). A provider that refuses it gives `502 rpc_unavailable` on every quote; relays still work. Test a new RPC URL with one quote before it serves users.
 - An estimate runs the batch as the relayer, not as the deposit address, so the storage that the calls touch is the relayer's. When the fee recipient is the relayer, the simulated fee call is a transfer to itself, which costs less than the real one. A call to `evmAddress` itself runs differently too (the wallet never sends one). The simulated fee token balance is not zero after the batch, so a transfer of the whole balance does not get the refund of a cleared slot that the real batch can get. The estimate can thus be a little different from the quote of the same calls; it is for display, and the signed fee always comes from a quote.
@@ -269,12 +335,12 @@ A quote costs 4 `eth_estimateGas` in its batch. Each isolate signs one calibrati
 9. When the Sender already holds a relay with this `id`, the route answers it and reads nothing from the chain.
 10. When the relay is new, its deadline must be more than 60 seconds and at most 24 hours and 5 minutes after now (`stale_request`). The window judges a new relay only: a relay that step 9 found is answered whatever its deadline.
 11. For a new relay in `deduct` mode, check the quote signature, the fee terms and the expiry. A failure returns `invalid_fee_quote`.
-12. One JSON-RPC batch reads the code and the pending nonce of the address, the pending nonce and the balance of the relayer, `eth_feeHistory` (the base fee of the next block), `eth_maxPriorityFeePerGas`, `eth_estimateGas` from the relayer to the address with the `execute` calldata, and `getSeq(RELAY_NONCE_KEY)` on the address. The estimate includes the authorization list when the request has an authorization: a plain `eth_call` on an address that does not delegate executes nothing and succeeds, so it checks nothing. The `getSeq` call sends a state override that puts the EIP-7702 delegation to the pinned Calibur (`0xef0100` and the Calibur address) on the address, because the storage of an earlier delegation stays. For an address that delegates to the pinned Calibur, the override is its own code and changes nothing. The account read puts the verified Calibur code itself on the address; the relay read cannot, because that code is in the memory of some isolates only, and a second request to read it would cost one more HTTP request.
+12. One JSON-RPC batch reads the code and the pending nonce of the address, the pending nonce and the balance of the relayer, `eth_feeHistory` (the base fee of the next block, plus the tips of the last 5 blocks on Ethereum), `eth_maxPriorityFeePerGas`, `eth_estimateGas` from the relayer to the address with the `execute` calldata, and `getSeq(RELAY_NONCE_KEY)` on the address. The estimate includes the authorization list when the request has an authorization: a plain `eth_call` on an address that does not delegate executes nothing and succeeds, so it checks nothing. The `getSeq` call sends a state override that puts the EIP-7702 delegation to the pinned Calibur (`0xef0100` and the Calibur address) on the address, because the storage of an earlier delegation stays. For an address that delegates to the pinned Calibur, the override is its own code and changes nothing. The account read puts the verified Calibur code itself on the address; the relay read cannot, because that code is in the memory of some isolates only, and a second request to read it would cost one more HTTP request.
 13. An address that does not delegate to the pinned Calibur needs an authorization whose nonce is its pending nonce (`stale_request`). An address that delegates gets no authorization list; the route ignores a supplied one.
 14. The low 64 bits of `batchNonce` must be the sequence that `getSeq` read (`stale_request`). A lower sequence was used by an earlier batch, and a higher one is not reached yet. This check comes before the estimate is judged, because the simulation of such a batch reverts: a stale batch never gives `simulation_failed`.
 15. A revert of the estimate gives `409 simulation_failed`. An RPC failure of any call of the batch, `getSeq` included, gives `502 rpc_unavailable`.
 16. In `deduct` mode, return `400 invalid_fee_quote` if the estimate exceeds the quote gas allowance.
-17. The gas limit is the estimate plus 20 %. `maxPriorityFeePerGas` is the node's value and `maxFeePerGas` is twice the base fee plus that value. A relayer balance below `gasLimit × maxFeePerGas` gives `503 relayer_unfunded` and one log line.
+17. The gas limit is the estimate plus 20 %. `maxPriorityFeePerGas` and `maxFeePerGas` follow the Gas price section. A relayer balance below `gasLimit × maxFeePerGas` gives `503 relayer_unfunded` and one log line.
 18. The route hands the job to the Sender of the chain and answers its result.
 
 One new relay thus makes two HTTP requests to the RPC: the read batch and the broadcast. A repeated request makes none.
@@ -288,9 +354,9 @@ The Sender is the Durable Object `RelaySenderObject` (binding `RELAY_SENDER`, SQ
 Its storage has two tables, created in the constructor:
 
 - `meta(key TEXT PRIMARY KEY, value TEXT NOT NULL)`: `next_nonce` (the nonce after the last stored transaction), `chain_id` (the Sender refuses a job of another chain) and `relayer` (the address of the key that `next_nonce` counts for).
-- `inflight`: `id` (primary key, the batch digest), `evm_address`, `relayer` (the address of the key that signed the row), `tx_hash` (the current hash; the mined hash once final), `sent_hashes` (JSON array of every hash broadcast for the row, the current one last), `cancel_hashes` (JSON array of the hashes in `sent_hashes` that are cancel transactions; a row with one is "cancelling"), `raw_tx` (the signed transaction, which carries `to`, `data`, `gas`, the chain id, the nonce and the authorization list; `data` is the `execute` calldata, which holds every call of the batch in the signed order; null once the row is final, because it holds the user's signature), `nonce`, `max_fee`, `max_priority_fee` (decimal text, the fees of the last signature), `deadline` (unix seconds), `state` (`pending`, `succeeded`, `reverted` or `expired`), `attempts` (signatures of the row, cancels included), `nonce_used` (1 when a node said that a mined transaction holds the nonce), `created_at`, `signed_at` (the last signature), `updated_at` (milliseconds). A check refuses a `pending` row without `raw_tx`. Two partial unique indexes allow one `pending` row per `evm_address` and one `pending` row per `(relayer, nonce)`.
+- `inflight`: `id` (primary key, the batch digest), `evm_address`, `relayer` (the address of the key that signed the row), `tx_hash` (the current hash; the mined hash once final), `sent_hashes` (JSON array of every hash broadcast for the row, the current one last), `cancel_hashes` (JSON array of the hashes in `sent_hashes` that are cancel transactions; a row with one is "cancelling"), `raw_tx` (the signed transaction, which carries `to`, `data`, `gas`, the chain id, the nonce and the authorization list; `data` is the `execute` calldata, which holds every call of the batch in the signed order; null once the row is final, because it holds the user's signature), `nonce`, `max_fee`, `max_priority_fee` (decimal text, the fees of the last signature), `deadline` (unix seconds), `state` (`pending`, `succeeded`, `reverted` or `expired`), `attempts` (signatures of the row, cancels included), `nonce_used` (1 when a node said that a mined transaction holds the nonce), `revert_seen` (1 when the previous retry simulation reverted; reset on `succeeds`, `unknown`, replacement or cancel), `created_at`, `signed_at` (the last signature), `updated_at` (milliseconds). A check refuses a `pending` row without `raw_tx`. Two partial unique indexes allow one `pending` row per `evm_address` and one `pending` row per `(relayer, nonce)`.
 
-No Sender is deployed yet, so the schema has no migration: `CREATE TABLE IF NOT EXISTS` builds it in a new object.
+`CREATE TABLE IF NOT EXISTS` builds both tables in a new object, and the constructor adds `revert_seen` with `ALTER TABLE` if an existing `inflight` table lacks it.
 
 `submit(job)` does this:
 
@@ -315,7 +381,7 @@ The alarm runs one tick. A tick does this:
 
 1. Delete the final rows whose `updated_at` is more than 24 hours ago. A pending row stays whatever its age.
 2. Read every pending row, lowest nonce first, and read the receipt of every hash in `sent_hashes` of every row with `eth_getTransactionReceipt`, in one JSON-RPC batch.
-3. When a fee replacement or a cancel is due for a row without a receipt (below), read the fees once: `eth_feeHistory` and `eth_maxPriorityFeePerGas` in one batch. A failed fee read only stops the replacements and the cancels of this tick.
+3. When a retry or a cancel is due for a row without a receipt (below), read the fees once: `eth_feeHistory` and `eth_maxPriorityFeePerGas` in one batch. A failed fee read stops the replacements, simulations and cancels of this tick. When the fees are known, simulate the batch of each row that is due for a retry in sequential JSON-RPC batches of at most 10 calls. These reads run before the exclusive section, so a slow RPC does not hold a submit.
 4. In the exclusive section, read the pending rows again (a submit can have stored one since step 2) and, for each row:
    - A receipt for a hash in `cancel_hashes`: state `expired`, whatever the status of the receipt. A receipt for another hash (a signature of the user's batch) with status 1: state `succeeded` (the receipt status is the only input; it does not prove that Calibur ran the batch). Status 0: state `reverted`. `tx_hash` becomes the mined hash; `raw_tx` becomes null; `updated_at` is now. One `UPDATE` statement.
    - No receipt and a cancel is due: sign a cancel transaction at the same nonce with new fees, and store the new hash, bytes and fees, the hash in `sent_hashes` and in `cancel_hashes`, `attempts + 1` and `signed_at` in one `UPDATE` statement. Write one log line. A failed signature keeps the old bytes.
@@ -326,15 +392,32 @@ The alarm runs one tick. A tick does this:
 
 A tick never changes `next_nonce`. A failure of the receipt read changes no row: the tick writes `evm-relay: a Sender tick failed on chain <chainId>.` and still arms the next alarm.
 
-One tick makes one HTTP request for the receipts, one more for the fees when a replacement or a cancel is due, and one `eth_sendRawTransaction` request per pending row without a receipt.
+One tick makes one HTTP request for the receipts, one more for the fees when a retry or a cancel is due, one `eth_estimateGas` batch request per 10 rows due for a retry (only when the fee read succeeded), and one `eth_sendRawTransaction` request per pending row without a receipt.
 
-**Fee bump.** A fee replacement and a cancel use the same fees. The new `maxPriorityFeePerGas` is the larger of the node's `eth_maxPriorityFeePerGas` and the old value plus 15 % (rounded up). The new `maxFeePerGas` is the larger of `2 × base fee + priority fee` (the rule of the relay route) and the old value plus 15 %. "The old value" is the value of the last signature of the row. Each bumped value is also at least the old value plus 1, so a fee of 0 goes up too. Nodes take a transaction at a used nonce only when both fees are higher than the old fees by at least about 10 to 12.5 %, and 15 % rounded up meets that. There is no fee ceiling and no budget.
+**Fee bump.** A fee replacement and a cancel use the same fees. The new `maxPriorityFeePerGas` is the larger of the priority fee now (see Gas price) and the old value plus 15 % (rounded up). The new `maxFeePerGas` is the larger of `maxFeeOf` in `src/chain.ts` (the rule of the relay route) and the old value plus 15 %. "The old value" is the value of the last signature of the row. Each bumped value is also at least the old value plus 1, so a fee of 0 goes up too. Nodes take a transaction at a used nonce only when both fees are higher than the old fees by at least about 10 to 12.5 %, and 15 % rounded up meets that.
 
-**Fee replacement.** A replacement is due when the row is not cancelling, has no receipt 3 minutes after its last signature (`REPLACE_AFTER_MS`), its batch deadline has not passed, `nonce_used` is 0, and the row was signed by the current relayer key. The signed fields (`to`, `data`, `gas`, the authorization list and the nonce) stay the same; the Sender reads them from `raw_tx`. After a replacement, either transaction can be mined, so the tick reads the receipt of every hash in `sent_hashes`.
+A late transaction gets higher fees only when it needs them:
 
-**Deadline and cancel.** After the batch deadline, `execute` reverts, so the Sender does not replace the fee. For the first 60 seconds after the deadline (`CANCEL_AFTER_DEADLINE_MS`), it sends the same bytes again: the batch can still be mined, and then it reverts. When the deadline is more than 60 seconds in the past, the row has no receipt, `nonce_used` is 0 and the row was signed by the current relayer key, the tick signs a cancel transaction: from the relayer to the relayer, value 0, no data, gas limit 21000 (`CANCEL_GAS`), type 2, at the nonce of the row, with the bumped fees. The cancel needs no waiting time after the last signature. Like a fee replacement, its bytes, fees and hash are stored in one statement before the broadcast.
+- Its `maxPriorityFeePerGas` is below the priority fee of the node, or its `maxFeePerGas` is below the next base fee plus that priority fee: it needs them now.
+- Else, 3 minutes after its last signature (`ESCALATE_AFTER_MS`), and only while the bumped priority fee is at most 4 times the priority fee of the node (`MAX_PRIORITY_FEE_MULTIPLE`). Without this limit, a long deadline or a cancel that is not mined would let the 15 % bumps grow with no end.
 
-From then on the row is cancelling. Each tick sends the stored cancel bytes again. When a cancelling row has no receipt 3 minutes after its last signature, the tick signs a new cancel at the same nonce with bumped fees. A cancelling row never signs the user's batch again. The receipt read still covers every hash in `sent_hashes`: a receipt for a hash of the user's batch ends the row as `succeeded` or `reverted`, as before; a receipt for a cancel hash ends it as `expired`, and `txHash` is that cancel hash. The public state of a cancelling row stays `pending` until a receipt comes; its `txHash` is the last signed hash, the cancel.
+The relayer pays the base fee of the block and at most the priority fee, never the full `maxFeePerGas`. The base fee follows the market with no absolute ceiling; on Ethereum, `readFees` still caps the reference priority fee at 0.5 gwei (`PRIORITY_FEE_RULES`), so sustained higher tip spikes escalate every 3 minutes up to at most 2.0 gwei.
+
+**Retry.** A row is late when it has no receipt 25 seconds after its last signature (`REPLACE_AFTER_MS`, one tick less 5 seconds). So the first tick after the submit already handles a lone relay, about 30 seconds after its signature; a relay that joins an armed alarm waits at most about 55 seconds. A retry is due for a late row when the row is not cancelling, its batch deadline has not passed, `nonce_used` is 0, and the row was signed by the current relayer key.
+
+A retry first simulates the transaction (`src/retry-simulation.ts`): `eth_estimateGas` on the latest state, with the caller, the calldata, the gas limit and the EIP-7702 authorization of the signed transaction. A batch can pass at the submit and revert later, for example when a bridge fee quote inside it ends.
+
+- The simulation passes: replace the fee when the row needs higher fees (above), else send the stored bytes again.
+- The simulation reverts: do not sign the batch again. On the first revert, set `revert_seen = 1` and send the stored bytes again. On the second consecutive revert, sign a cancel transaction (below), so the row ends as `expired` and costs 21000 gas, not the gas of a reverted batch. A `succeeds` or `unknown` simulation clears `revert_seen`.
+- The RPC gives no answer, or an answer that is not a clear execution revert: sign nothing and send the stored bytes again.
+
+When the original was mined just before the simulation, the simulation reverts because the batch nonce is used. The cancel is then harmless: its relayer nonce is used too, the node refuses it, and a later tick reads the receipt of the original.
+
+**Fee replacement.** The signed fields (`to`, `data`, `gas`, the authorization list and the nonce) stay the same; the Sender reads them from `raw_tx`. After a replacement, either transaction can be mined, so the tick reads the receipt of every hash in `sent_hashes`.
+
+**Deadline and cancel.** After the batch deadline, `execute` reverts, so the Sender does not replace the fee. For the first 60 seconds after the deadline (`CANCEL_AFTER_DEADLINE_MS`), it sends the same bytes again: the batch can still be mined, and then it reverts. When the deadline is more than 60 seconds in the past, the row has no receipt, `nonce_used` is 0 and the row was signed by the current relayer key, the tick signs a cancel transaction: from the relayer to the relayer, value 0, no data, gas limit 21000 (`CANCEL_GAS`), type 2, at the nonce of the row, with the bumped fees. The cancel needs no waiting time after the last signature. Like a fee replacement, its bytes, fees and hash are stored in one statement before the broadcast. The same cancel comes before the deadline when the simulation of a retry reverts (above).
+
+From then on the row is cancelling. Each tick sends the stored cancel bytes again. When a cancelling row is late and needs higher fees (see the fee bump), the tick signs a new cancel at the same nonce with bumped fees. A cancelling row never signs the user's batch again. The receipt read still covers every hash in `sent_hashes`: a receipt for a hash of the user's batch ends the row as `succeeded` or `reverted`, as before; a receipt for a cancel hash ends it as `expired`, and `txHash` is that cancel hash. The public state of a cancelling row stays `pending` until a receipt comes; its `txHash` is the last signed hash, the cancel.
 
 The cancel takes the nonce that the row holds, so it does not change `next_nonce` and reserves no new nonce. When the cancel is mined, the chain's pending count of the relayer passes that nonce, and the next submit takes `max(the pending count, next_nonce)` as before. An `expired` row is final: the address is free for a new relay at once, and the cleanup deletes the row 24 hours after it became final.
 
@@ -348,6 +431,7 @@ A row of an old relayer key (after a key change) gets no cancel, because the Sen
 
 - A nonce that another transaction of the relayer account took (the key used outside this service) never gets a receipt for the row: the row stays pending and its address stays busy.
 - A pending row of an old relayer key gets no fee replacement and no cancel, since the Sender cannot sign for it. When its `maxFeePerGas` is below the base fee, it stays pending until the base fee falls below it, and its address stays busy for that time. New relays use the nonces of the new account, so they do not wait for it.
+- A simulation judges the latest block. A batch whose inner quote ends in the next blocks can pass the simulation and still revert when it is mined.
 - The Sender records a receipt at once and keeps no signed bytes after that. A reorganisation that drops the mined transaction leaves the row final.
 - `succeeded` names the receipt, not the batch: the relay transaction was mined with status 1. When the key of the address itself clears or replaces its EIP-7702 delegation after the route read the chain and before inclusion, the type-2 call is a plain call that runs no Calibur code and, in `deduct` mode, no fee call, and the relay still ends `succeeded`. Only that key can do this, the wallet never does, and the relayer's cost is bounded by the gas limit as for any batch. A full proof (the Calibur logs or a sequence check per receipt) is a new mechanism and is not part of this service.
 - All receipt reads of one tick go in one JSON-RPC batch. A provider with a small batch limit can refuse a tick with many pending rows and many replacements.
@@ -409,7 +493,7 @@ All amounts are decimal strings in token base units. Addresses and hashes are lo
 - `feeTokens` lists the tokens that the chain takes a fee in, in `deduct` mode: the zero address (the native coin) first, then the `feeTokens` of the config in config order. The fee itself comes from `POST /v1/quote`. In `sponsor` mode `feeTokens` is `[]` and `feeRecipient` is `null`, whatever the config holds.
 - `allowedTargets` is the chain's list, or `null` when a call can go to any address. The wallet can check its calls against it before it signs.
 - `balances` has one entry for each token of the `tokens` query, in query order, and is `[]` without `tokens`. The tokens need not be fee tokens.
-- `relayerFunded` is `false` in `sponsor` mode when the relayer balance is below the sponsor reserve: 1,000,000 gas (`SPONSOR_RESERVE_GAS`, the gas of about four deposit batches) at the relay's `maxFeePerGas` (twice the base fee plus the priority fee). The wallet then starts no new deposit, so the user sends no funds to a deposit address that the relay cannot serve. The answer stays `200` with every other field, because a deposit whose funds are at the address can still try `POST /v1/relay`, which keeps its own exact check. In `deduct` mode the field is `null`: there `POST /v1/estimate` and `POST /v1/quote` answer `relayer_unfunded`.
+- `relayerFunded` is `false` in `sponsor` mode when the relayer balance is below the sponsor reserve: 1,000,000 gas (`SPONSOR_RESERVE_GAS`, the gas of about four deposit batches) at the relay's `maxFeePerGas` (4 times the base fee plus the priority fee). The wallet then starts no new deposit, so the user sends no funds to a deposit address that the relay cannot serve. The answer stays `200` with every other field, because a deposit whose funds are at the address can still try `POST /v1/relay`, which keeps its own exact check. In `deduct` mode the field is `null`: there `POST /v1/estimate` and `POST /v1/quote` answer `relayer_unfunded`.
 - Errors: `invalid_request` for a bad `chainId` or `address`, for the relayer's own address, and for a bad `tokens` value: an empty value, a value that is not an address, a token that occurs two times (in any case), more than 16 tokens, or a second `tokens` parameter. `unsupported_chain` for a chain that the Worker does not serve (it has no `RPC_URL_<chainId>`).
 
 `POST /v1/quote` (`deduct` mode) gives the fee of a batch before the wallet signs it:
@@ -462,7 +546,7 @@ All amounts are decimal strings in token base units. Addresses and hashes are lo
 → 200 { id, state: "pending" | "succeeded" | "reverted" | "expired", txHash }
 ```
 
-- `state`: `pending` until a transaction of the relay is mined. `succeeded`: the relay transaction was mined with status 1; this does not prove that Calibur ran the batch (see the known limits). `reverted`: the batch transaction was mined and reverted. `expired`: the batch was not executed and never will be; the Sender cancelled it after its deadline, and `txHash` is the cancel transaction. `succeeded`, `reverted` and `expired` are final.
+- `state`: `pending` until a transaction of the relay is mined. `succeeded`: the relay transaction was mined with status 1; this does not prove that Calibur ran the batch (see the known limits). `reverted`: the batch transaction was mined and reverted. `expired`: the batch was not executed and never will be; the Sender cancelled it after its deadline, or before it because the batch of a late relay reverts in simulation, and `txHash` is the cancel transaction. `succeeded`, `reverted` and `expired` are final.
 - `calls` has 1 to 8 calls. `to` is not the zero address. `value` is below 2^256. Addresses and data can be in any case.
 - `id` is the EIP-712 digest of the batch, lower case. `txHash` is always present.
 - The server builds the batch from `calls` exactly as the request sends them, in the same order, and never adds, removes or changes a call. The request authenticates itself through the signature; there is no login.
@@ -584,7 +668,7 @@ To move a config from the old fixed fee table: remove `fees` from each chain ent
 
 ### Rotate the relayer key
 
-Each Sender stores the address of the relayer key with `next_nonce`. When a submit finds another address, the Sender drops `next_nonce`, so the next nonce is the pending count of the new account on the chain. Each row records the relayer that signed it. The timer follows a pending row of the old key to its receipt and sends its stored bytes again, but it cannot replace its fee or cancel it after its deadline, because it cannot sign for the old key. Thus:
+Each Sender stores the address of the relayer key with `next_nonce`. When a submit finds another address, the Sender drops `next_nonce`, so the next nonce is the pending count of the new account on the chain. Each row records the relayer that signed it. The timer follows a pending row of the old key to its receipt and sends its stored bytes again, but it cannot replace its fee or cancel it (after its deadline or after reverting simulations), because it cannot sign for the old key. Thus:
 
 1. Wait until no relay is `pending`, so no row of the old key waits for a fee replacement or a cancel.
 2. Set `EVM_RELAY_RELAYER_PRIVATE_KEY` to the new key, fund the new address, update the executor in the wallet-config `relay` section, and run the workflow.

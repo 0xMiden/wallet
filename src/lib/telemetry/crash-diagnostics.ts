@@ -19,10 +19,16 @@ import {
 import {
   BRIDGE_BALANCE_CHECKS,
   BRIDGE_ORPHAN_CHECKS,
+  BRIDGE_RELAY_DIAGNOSTIC_KEYS,
   BRIDGE_SOURCE_ROUTES,
+  BRIDGE_TIMEOUT_DIAGNOSTIC_KEYS,
+  snapshotBridgeRelayDiagnostics,
+  snapshotBridgeTimeout,
   type BridgeBalanceCheck,
   type BridgeOrphanCheck,
-  type BridgeSourceRoute
+  type BridgeRelayDiagnostics,
+  type BridgeSourceRoute,
+  type BridgeTimeoutDiagnostics
 } from './bridge-receive-failure';
 import { safeOwnDiagnosticData } from './closed-root-diagnostics';
 import {
@@ -33,6 +39,11 @@ import {
 import { snapshotHotKeyHardware, type HotKeyHardwareDiagnostics } from './hot-key-diagnostics';
 import { snapshotKernelProgram, type KernelProgramDiagnostics } from './kernel-program-diagnostics';
 import { snapshotOffscreenDeadlineForCrash, type OffscreenDeadlineDiagnostics } from './offscreen-deadline-diagnostics';
+import {
+  annotateOffscreenGuardian,
+  snapshotOffscreenGuardian,
+  type OffscreenGuardianDiagnostics
+} from './offscreen-guardian-diagnostics';
 import {
   snapshotProofFreshnessUnknown,
   snapshotStaleProof,
@@ -224,6 +235,7 @@ export const PAGE_VISIBILITY: readonly PageVisibility[] = ['visible', 'hidden', 
 export type CrashDiagnostics = Partial<
   ProposalCreateDiagnostics &
     GuardianProvingDiagnostics &
+    OffscreenGuardianDiagnostics &
     HotKeyHardwareDiagnostics &
     KernelProgramDiagnostics &
     OffscreenDeadlineDiagnostics &
@@ -280,7 +292,8 @@ export type CrashDiagnostics = Partial<
     guardianSignerInSet?: GuardianSignerInSet;
     guardianSigningKey?: GuardianSigningKey;
     hotKeyRotationPending?: HotKeyRotationPending;
-  };
+  } & BridgeTimeoutDiagnostics &
+  BridgeRelayDiagnostics;
 
 const nativeKeys: ReadonlyArray<keyof CrashDiagnostics> = [
   'reownNativeOrigin',
@@ -432,8 +445,10 @@ function annotateCrashAtBoundary(
       hotKeyRotationPending: suppliedRotationPending,
       startupEligibilityRequestFailure: suppliedRequestFailure
     } = diagnostics;
-    if (!preserveInner && (suppliedStep !== undefined || suppliedCompletionStep !== undefined))
+    if (!preserveInner && (suppliedStep !== undefined || suppliedCompletionStep !== undefined)) {
       annotateGuardianProving(error, undefined);
+      annotateOffscreenGuardian(error, undefined);
+    }
     if (
       !preserveInner &&
       (refreshProposal ||
@@ -869,6 +884,10 @@ export function snapshotCrashDiagnostics(error: unknown): CrashDiagnostics {
     'hasPendingSend',
     'consumeNoteCount',
     'guardianProvingSubstep',
+    'offscreenGuardianSubstep',
+    'offscreenGuardianPass',
+    'offscreenGuardianErrorClass',
+    'offscreenGuardianSignReason',
     'hotKeyWrapFormat',
     'hotKeyOpStage',
     'hotKeyHardwareClass',
@@ -915,6 +934,7 @@ export function snapshotCrashDiagnostics(error: unknown): CrashDiagnostics {
   if (snapshot.completionStep === undefined) Object.assign(snapshot, snapshotVaultShortfall(error));
   Object.assign(snapshot, snapshotProofFreshnessUnknown(error), snapshotStaleProof(error));
   Object.assign(snapshot, snapshotGuardianProving(error));
+  Object.assign(snapshot, snapshotOffscreenGuardian(error));
   Object.assign(snapshot, snapshotHotKeyHardware(error));
   Object.assign(snapshot, snapshotKernelProgram(error));
   Object.assign(snapshot, snapshotOffscreenDeadlineForCrash(error));
@@ -923,6 +943,10 @@ export function snapshotCrashDiagnostics(error: unknown): CrashDiagnostics {
   for (const key of UI_PRODUCER_KEYS) delete snapshot[key];
   Object.assign(snapshot, snapshotUiProducer(error, own?.userErrorId, own?.userErrorSurface));
   if (snapshot.storageFailureReason !== 'generation_mismatch') delete snapshot.storageGenerationMismatchKind;
+  for (const key of BRIDGE_TIMEOUT_DIAGNOSTIC_KEYS) delete snapshot[key];
+  Object.assign(snapshot, snapshotBridgeTimeout(error));
+  for (const key of BRIDGE_RELAY_DIAGNOSTIC_KEYS) delete snapshot[key];
+  Object.assign(snapshot, snapshotBridgeRelayDiagnostics(error));
   const proofWaitAvailability = snapshotProofWaitAvailability(error);
   if (proofWaitAvailability !== undefined) snapshot.proofWaitAvailability = proofWaitAvailability;
   return snapshot;

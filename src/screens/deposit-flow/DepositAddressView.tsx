@@ -9,6 +9,7 @@ import { TokenLogo } from 'components/TokenLogo';
 import { AnimatedCopyIcon } from 'components/ui/AnimatedCopyIcon';
 import { CopyLabel } from 'components/ui/CopyLabel';
 import { hapticLight } from 'lib/mobile/haptics';
+import type { UiEvidenceInput } from 'lib/telemetry/ui-producer-diagnostics';
 import { useUserVisibleError } from 'lib/telemetry/use-user-visible-error';
 import type { UserErrorId } from 'lib/telemetry/user-visible-error-contract';
 import { useClipboardCopy } from 'lib/ui/useClipboardCopy';
@@ -55,7 +56,14 @@ const MEMO_VALUE =
 export type DepositAddressStatus =
   | { kind: 'waiting' }
   | { kind: 'partial'; received?: DepositAmountValue }
-  | { kind: 'failed'; title?: string; reason?: string; errorId?: UserErrorId | null; hideAddress?: boolean }
+  | {
+      kind: 'failed';
+      title?: string;
+      reason?: string;
+      errorId?: UserErrorId | null;
+      errorDiagnostics?: UiEvidenceInput;
+      hideAddress?: boolean;
+    }
   | { kind: 'starting' };
 
 export interface DepositAddressViewProps {
@@ -356,7 +364,9 @@ const StatusNotice: React.FC<{
 }> = ({ status, amount, sourceToken, onDepositReceived, className }) => {
   const { t } = useTranslation();
   const errorId = status.kind === 'failed' ? status.errorId : null;
-  useUserVisibleError(errorId === undefined ? 'raw_bridge_deposit_failed' : errorId, 'notice');
+  const resolvedErrorId = errorId === undefined ? 'raw_bridge_deposit_failed' : errorId;
+  const errorDiagnostics = status.kind === 'failed' && resolvedErrorId !== null ? status.errorDiagnostics : undefined;
+  useUserVisibleError(resolvedErrorId, 'notice', undefined, errorDiagnostics);
   switch (status.kind) {
     case 'failed':
       return (

@@ -595,6 +595,7 @@ export const useEpochStore = create<EpochStore>((set, get) => ({
             ...(epochLockedDeposit ? { epochLockedDeposit, epochAllocatorUrl: allocatorUrl } : {}),
             failure: {
               step: 'epoch_solve',
+              origin: 'deposit_screen',
               // A relay source has no external wallet request client.
               ...(connection.isRelay ? {} : { requestClient: connection.isNative ? 'native_reown' : 'wagmi' }),
               cause: diagnosticCause
@@ -658,7 +659,7 @@ export const useEpochStore = create<EpochStore>((set, get) => ({
         }
         await updateBridgedReceivePhase(bridgeReceiveTxId, 'failed', {
           error: message,
-          failure: { step: 'epoch_execute', cause: err }
+          failure: { step: 'epoch_execute', origin: 'deposit_screen', cause: err }
         }).catch(() => undefined);
       }
     } finally {
