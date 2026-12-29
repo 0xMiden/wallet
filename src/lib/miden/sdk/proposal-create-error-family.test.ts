@@ -278,8 +278,19 @@ describe('message-less root errors and hasOwnPoisonedRequestNoteConsumedText', (
     expect(check(poisoned(noteConsumedText))).toBe(true);
     expect(check(new Error(noteConsumedText))).toBe(false);
 
+    const protoCauseGetter = jest.fn(() => new Error('trap'));
     for (const err of [
       Object.setPrototypeOf(new Error(noteConsumedText), { cause: poisoned() }),
+      Object.setPrototypeOf(new Error(noteConsumedText), { cause: new Error('failed to get input note: x') }),
+      Object.setPrototypeOf(new Error(noteConsumedText), Object.defineProperty({}, 'cause', { get: protoCauseGetter }))
+    ]) {
+      expect(classifyProposalCreateRejection(err)).toBe('unmatched');
+    }
+    expect(protoCauseGetter).not.toHaveBeenCalled();
+
+    for (const err of [
+      Object.setPrototypeOf(new Error(noteConsumedText), { cause: poisoned() }),
+      poisoned(Object.setPrototypeOf(new Error(noteConsumedText), { cause: new Error('failed to get input note: x') })),
       poisoned(Object.create({ message: noteConsumedText })),
       poisoned(Object.setPrototypeOf({}, { cause: new Error(noteConsumedText) })),
       ...['name', 'code', 'message', 'cause'].map(k => wrapProp(poisoned(), k)),

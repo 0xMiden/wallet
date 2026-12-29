@@ -4531,12 +4531,36 @@ it('sends only closed swapSettleKind and claimElsewhere diagnostics with zero PI
     outcome: 'landed',
     error: err
   });
+  reportTransactionFailure({
+    type: 'consume',
+    stage: 'creating-proposal',
+    entryPoint: 'swap_settlement',
+    point: 'node_verdict',
+    reason: 'never_committed',
+    error: err
+  });
+  reportTransactionFailure({
+    type: 'consume',
+    stage: 'creating-proposal',
+    entryPoint: 'swap_settlement',
+    reason: 'stuck_reaped',
+    error: err
+  });
+  reportTransactionFailure({
+    type: 'consume',
+    stage: 'confirming',
+    entryPoint: 'swap_settlement',
+    outcome: 'failed',
+    error: err
+  });
   await flushEgress();
 
   const events = sentryEvents();
-  expect(events).toHaveLength(5);
-  const [first, second, third, fourth, fifth] = events;
-  if (!first || !second || !third || !fourth || !fifth) throw new Error('Expected five Sentry events');
+  expect(events).toHaveLength(8);
+  const [first, second, third, fourth, fifth, sixth, seventh, eighth] = events;
+  if (!first || !second || !third || !fourth || !fifth || !sixth || !seventh || !eighth) {
+    throw new Error('Expected eight Sentry events');
+  }
   expect(objectAt(objectAt(first, 'extra'), 'walletDiagnostics')).toEqual(
     expect.objectContaining({
       swapSettleKind: 'settle',
@@ -4552,6 +4576,11 @@ it('sends only closed swapSettleKind and claimElsewhere diagnostics with zero PI
   expect(thirdDiag).not.toHaveProperty('swapSettleKind');
   expect(thirdDiag).not.toHaveProperty('claimElsewhereExit');
   expect(thirdDiag).not.toHaveProperty('claimElsewhereNoteState');
+  for (const event of [fourth, fifth, sixth, seventh, eighth]) {
+    const diag = objectAt(objectAt(event, 'extra'), 'walletDiagnostics');
+    expect(diag).not.toHaveProperty('claimElsewhereExit');
+    expect(diag).not.toHaveProperty('claimElsewhereNoteState');
+  }
   expect(objectAt(objectAt(fourth, 'extra'), 'walletDiagnostics')).not.toHaveProperty('swapSettleKind');
   expect(objectAt(objectAt(fifth, 'extra'), 'walletDiagnostics')).not.toHaveProperty('swapSettleKind');
   expect(wireText()).not.toContain(noteId);

@@ -103,6 +103,20 @@ function hasHigherPrecedenceClassification(linkName: unknown, linkCode: unknown,
   return isVaultShortfallMessage(linkMessage);
 }
 
+function hasPrototypeCause(link: object): boolean {
+  try {
+    if (Object.getOwnPropertyDescriptor(link, 'cause') !== undefined) return false;
+    let proto: unknown = Object.getPrototypeOf(link);
+    for (let hop = 0; hop < MAX_PROTO_DEPTH && typeof proto === 'object' && proto !== null; hop++) {
+      if (Object.getOwnPropertyDescriptor(proto, 'cause') !== undefined) return true;
+      proto = Object.getPrototypeOf(proto);
+    }
+    return typeof proto === 'object' && proto !== null;
+  } catch {
+    return true;
+  }
+}
+
 function isRequestNoteConsumedOwnChain(
   error: unknown,
   rootName: unknown,
@@ -148,6 +162,7 @@ function isRequestNoteConsumedOwnChain(
         matched = true;
       }
     }
+    if (hasPrototypeCause(current)) return false;
     try {
       current = ownDiagnosticData(current, 'cause');
     } catch {

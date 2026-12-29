@@ -2808,6 +2808,7 @@ const generateTransactionWithProvider = async (
         generateGuardianTransactionOnFreshState(transaction, signCallback, guardianProvider)
       );
     } catch (error) {
+      annotateClaimElsewhereDiagnostics(error, undefined);
       // A throw after the leaf resolved is a landed row (PR #2183). It is settled before the locked arm and every kill
       // and requeue arm below, each of which would requeue or fail a write the node already holds, and never reaches
       // them.
@@ -2905,7 +2906,6 @@ const generateTransactionWithProvider = async (
         attemptMayHaveCrossed(currentRow, transaction.attemptId);
       // Both proposal stages are pre-submit; the 429 and unreachable arms below gate on this (see the 429 arm).
       const failedAtProposal = currentRow?.stage === 'creating-proposal' || currentRow?.stage === 'signing-proposal';
-      annotateClaimElsewhereDiagnostics(error, undefined);
       // Another device of the account has this claim (multi-device): the row is removed with no failure, or waits for
       // the Guardian's history to name its notes. Before the arms below, each of which would requeue or fail the row.
       if (!abandonedWrite && failedAtProposal) {
@@ -2919,6 +2919,11 @@ const generateTransactionWithProvider = async (
           if (
             transaction.type === 'consume' &&
             isClaimRowEligibleForElsewhere(currentRow, transaction.attemptId) &&
+            !(
+              isIndefiniteSubmitOutcomeError(error) ||
+              isGuardianExecutionInDoubt(error) ||
+              (error instanceof GuardianExecutionFailedError && !error.rolledBack)
+            ) &&
             hasOwnPoisonedRequestNoteConsumedText(error)
           ) {
             annotateClaimElsewhereDiagnostics(error, { claimElsewhereExit: 'poisoned_pipeline' });
@@ -5142,12 +5147,11 @@ const settleClaimMadeElsewhere = async (
 ): Promise<boolean> => {
   if (!isClaimRowEligibleForElsewhere(currentRow, transaction.attemptId)) {
     try {
-      if (
-        transaction.type === 'consume' &&
-        !(error instanceof ClaimStartedElsewhereError) &&
-        (classifyProposalCreateRejection(error) === 'consume_note_authentication' || isRequestNoteConsumedError(error))
-      ) {
-        annotateClaimElsewhereDiagnostics(error, { claimElsewhereExit: 'ineligible_row' });
+      if (transaction.type === 'consume' && !(error instanceof ClaimStartedElsewhereError)) {
+        const family = classifyProposalCreateRejection(error);
+        if (family === 'consume_note_authentication' || family === 'request_note_consumed') {
+          annotateClaimElsewhereDiagnostics(error, { claimElsewhereExit: 'ineligible_row' });
+        }
       }
     } catch {}
     return false;
