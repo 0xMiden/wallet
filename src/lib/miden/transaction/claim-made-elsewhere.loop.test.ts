@@ -538,14 +538,14 @@ describe('request_note_consumed during proposal creation', () => {
     );
     expect(snapshotClaimElsewhereDiagnostics(ineligibleErr)).toEqual({ claimElsewhereExit: 'ineligible_row' });
 
-    const poisonedErr = new WasmClientPoisonedError('watchdog', { cause: requestNoteConsumed() });
+    const poisonedErr = new WasmClientPoisonedError('watchdog', requestNoteConsumed());
     mockCreateConsumeNotesProposal.mockRejectedValueOnce(poisonedErr);
     await run(swapClaim({ id: 'poisoned-eligible' }));
-    // abandonedWrite (isKilledPipeline) skips settleClaimMadeElsewhere before line 2903.
-    expect(snapshotClaimElsewhereDiagnostics(poisonedErr)).toBeUndefined();
+    // abandonedWrite (isKilledPipeline) skips settleClaimMadeElsewhere and records poisoned_pipeline at the skip gate.
+    expect(snapshotClaimElsewhereDiagnostics(poisonedErr)).toEqual({ claimElsewhereExit: 'poisoned_pipeline' });
     expect(mockNotesClaimedByAccount).not.toHaveBeenCalled();
 
-    const poisonedIneligibleErr = new WasmClientPoisonedError('watchdog', { cause: requestNoteConsumed() });
+    const poisonedIneligibleErr = new WasmClientPoisonedError('watchdog', requestNoteConsumed());
     mockCreateConsumeNotesProposal.mockRejectedValueOnce(poisonedIneligibleErr);
     await run(claim({ id: 'poisoned-ineligible', consumeEntryPoint: 'dapp' }));
     expect(snapshotClaimElsewhereDiagnostics(poisonedIneligibleErr)).toBeUndefined();

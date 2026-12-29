@@ -2910,6 +2910,17 @@ const generateTransactionWithProvider = async (
         }
         const refreshedRow = await Repo.transactions.where({ id: transaction.id }).first();
         abandonedWrite = attemptMayHaveCrossed(refreshedRow, transaction.attemptId);
+      } else if (failedAtProposal) {
+        try {
+          if (
+            transaction.type === 'consume' &&
+            isClaimRowEligibleForElsewhere(currentRow, transaction.attemptId) &&
+            isPoisonedPipeline(error) &&
+            hasRequestNoteConsumedText(error)
+          ) {
+            annotateClaimElsewhereDiagnostics(error, { claimElsewhereExit: 'poisoned_pipeline' });
+          }
+        } catch {}
       }
       if (!abandonedWrite && REQUEUEABLE_ON_PENDING_CONFLICT.has(transaction.type) && isGuardianBackpressure(error)) {
         const requeueStreak = nextRequeueStreak(currentRow, 'guardian-pending-conflict');
@@ -5143,11 +5154,6 @@ const settleClaimMadeElsewhere = async (
     return removed;
   }
   if (classifyProposalCreateRejection(error) !== 'consume_note_authentication' && !isRequestNoteConsumedError(error)) {
-    try {
-      if (transaction.type === 'consume' && isPoisonedPipeline(error) && hasRequestNoteConsumedText(error)) {
-        annotateClaimElsewhereDiagnostics(error, { claimElsewhereExit: 'poisoned_pipeline' });
-      }
-    } catch {}
     return false;
   }
   let evidence: 'none' | 'claimed' | 'not-named-yet' = 'none';
