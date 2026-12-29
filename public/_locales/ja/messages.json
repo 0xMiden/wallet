@@ -5584,6 +5584,10 @@
     "message": "Agglayer経由",
     "englishSource": "Via Agglayer"
   },
+  "bridgeRouteViaCircle": {
+    "message": "Circle経由",
+    "englishSource": "Via Circle"
+  },
   "bridgeRouteViaOneClick": {
     "message": "1Click経由",
     "englishSource": "Via 1Click"

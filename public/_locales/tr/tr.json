@@ -1219,6 +1219,7 @@
   "returnToLockedFunds": "Kilitli fonlara geri dön",
   "bridgeRouteViaEpoch": "Epoch aracılığıyla",
   "bridgeRouteViaAgglayer": "Agglayer aracılığıyla",
+  "bridgeRouteViaCircle": "Circle aracılığıyla",
   "bridgeRouteViaOneClick": "1Click aracılığıyla",
   "bridgeSpeedFast": "Hızlı",
   "bridgeSpeedSlow": "Yavaş",

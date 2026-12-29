@@ -1219,6 +1219,7 @@
   "returnToLockedFunds": "Return to locked funds",
   "bridgeRouteViaEpoch": "Via Epoch",
   "bridgeRouteViaAgglayer": "Via Agglayer",
+  "bridgeRouteViaCircle": "Via Circle",
   "bridgeRouteViaOneClick": "Via 1Click",
   "bridgeSpeedFast": "Fast",
   "bridgeSpeedSlow": "Slow",

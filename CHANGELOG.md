@@ -22,6 +22,7 @@
 - [CHANGE][all] Show a swap the same way on its success and Activity pages: the two tokens over both amounts on one line, then the fill, one status and the same rows, with the technical ones folded under More details.
 - [CHANGE][all] Show an Earn deposit and withdrawal the same way on their success and Activity pages: the token over the amount and its market, saying "You're earning on" only once the market confirms a deposit and "You withdrew" only once the money arrives, then the same rows, with the technical ones folded under More details.
 - [CHANGE][all] Show a deposit to an address the same way on its success and Activity pages: the token over the amount that arrived, with what you sent and from where under it, and the technical rows folded under More details.
+- [CHANGE][all] Show a Circle USDCx deposit from a connected wallet the same way on its success and Activity pages: the token over the amount, one list of rows with the technical ones folded, and the progress steps below them.
 
 ## 1.19.8 (TBD)
 

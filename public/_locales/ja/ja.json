@@ -1219,6 +1219,7 @@
   "returnToLockedFunds": "ロックされた資金に戻る",
   "bridgeRouteViaEpoch": "Via Epochより",
   "bridgeRouteViaAgglayer": "Agglayer経由",
+  "bridgeRouteViaCircle": "Circle経由",
   "bridgeRouteViaOneClick": "1Click経由",
   "bridgeSpeedFast": "速い",
   "bridgeSpeedSlow": "遅い",

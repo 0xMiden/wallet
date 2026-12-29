@@ -1217,6 +1217,7 @@
   "returnToLockedFunds": "Вернуться к заблокированным средствам",
   "bridgeRouteViaEpoch": "Через Epoch",
   "bridgeRouteViaAgglayer": "Через Agglayer",
+  "bridgeRouteViaCircle": "Через Circle",
   "bridgeRouteViaOneClick": "Через 1Click",
   "bridgeSpeedFast": "Быстро",
   "bridgeSpeedSlow": "Медленно",

@@ -5585,6 +5585,10 @@
     "message": "Za pośrednictwem Agglayer",
     "englishSource": "Via Agglayer"
   },
+  "bridgeRouteViaCircle": {
+    "message": "Za pośrednictwem Circle",
+    "englishSource": "Via Circle"
+  },
   "bridgeRouteViaOneClick": {
     "message": "Za pośrednictwem 1Click",
     "englishSource": "Via 1Click"

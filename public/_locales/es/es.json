@@ -1219,6 +1219,7 @@
   "returnToLockedFunds": "Volver a los fondos bloqueados",
   "bridgeRouteViaEpoch": "A través de Epoch",
   "bridgeRouteViaAgglayer": "A través de Agglayer",
+  "bridgeRouteViaCircle": "A través de Circle",
   "bridgeRouteViaOneClick": "A través de 1Click",
   "bridgeSpeedFast": "Rápida",
   "bridgeSpeedSlow": "Lenta",

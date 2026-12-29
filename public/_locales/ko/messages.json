@@ -5584,6 +5584,10 @@
     "message": "Agglayer를 통해",
     "englishSource": "Via Agglayer"
   },
+  "bridgeRouteViaCircle": {
+    "message": "Circle를 통해",
+    "englishSource": "Via Circle"
+  },
   "bridgeRouteViaOneClick": {
     "message": "1Click을 통해",
     "englishSource": "Via 1Click"

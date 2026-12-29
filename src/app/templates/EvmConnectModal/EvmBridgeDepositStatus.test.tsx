@@ -57,7 +57,10 @@ jest.mock('react-i18next', () => ({
       if (key === 'bridgeWalletReplyUnconfirmed') return 'Check your wallet activity to see what happened.';
       return mockTranslatedFallback && key === 'transactionErrorDescription' ? 'Visible generic bridge failure' : key;
     }
-  })
+  }),
+  Trans: ({ i18nKey, values }: { i18nKey: string; values: Record<string, string> }) => (
+    <>{`${i18nKey}: ${Object.values(values).join(' | ')}`}</>
+  )
 }));
 
 jest.mock('screens/generating-transaction/useTransactionRow', () => ({
@@ -69,6 +72,16 @@ jest.mock('components/ui/Spinner', () => ({
 }));
 
 jest.mock('lib/mobile/external-browser', () => ({ openExternalUrl: jest.fn() }));
+
+const mockNavigate = jest.fn();
+jest.mock('lib/woozie', () => ({
+  ...jest.requireActual('lib/woozie'),
+  navigate: (path: string) => mockNavigate(path)
+}));
+
+jest.mock('components/TokenLogo', () => ({
+  TokenLogo: ({ faucetId }: { faucetId: string | undefined }) => <span data-testid={`logo-${faucetId}`} />
+}));
 
 // The registry's chains, plus one the wallet knows no explorer for.
 jest.mock('lib/walletconnect/config', () => {
@@ -169,19 +182,28 @@ jest.mock('screens/generating-transaction/TransactionSummaryBadge', () => ({
 jest.mock('screens/generating-transaction/success/TransactionSuccessLayout', () => ({
   TransactionSuccessLayout: ({
     title,
+    summary,
     footerDescription,
     secondaryAction,
     primaryAction,
     children
   }: {
     title: string;
+    summary?: { visual: React.ReactNode; eyebrow: string; amount: React.ReactNode; caption?: React.ReactNode };
     footerDescription?: string;
     secondaryAction?: { label: string; onClick: () => void };
     primaryAction?: { label: string; onClick: () => void };
     children?: React.ReactNode;
   }) => (
     <div data-testid="success-layout">
-      {title}
+      {summary ? (
+        <div data-testid="success-summary">
+          {summary.visual}
+          {summary.eyebrow} {summary.amount} {summary.caption}
+        </div>
+      ) : (
+        title
+      )}
       <p data-testid="success-footer">{footerDescription}</p>
       {primaryAction && <button onClick={primaryAction.onClick}>{primaryAction.label}</button>}
       {secondaryAction && <button onClick={secondaryAction.onClick}>{secondaryAction.label}</button>}
@@ -251,19 +273,19 @@ describe('EvmBridgeDepositStatus', () => {
       render(<EvmBridgeDepositStatus txId="bridge-1" onDone={onDone} />);
 
       expect(screen.getByText('pending')).toBeInTheDocument();
-      expect(screen.getByTestId('success-footer')).toHaveTextContent('usdcxAttested');
+      expect(screen.getByTestId('deposit-success-note')).toHaveTextContent('usdcxAttested');
       expect(screen.queryByTestId('deposit-claim-failure')).not.toBeInTheDocument();
       expect(screen.getByTestId('usdcx-deposit-steps')).toHaveAttribute('data-claim-failed', 'false');
     });
 
-    it('names the failed claim in place of Pending and drops the "minted shortly" footer', () => {
+    it('names the failed claim in place of Pending and drops the "minted shortly" note', () => {
       mockClaimFailure = CLAIM_FAILURE;
       mockRowState = { row: usdcxRow({ phase: 'ready' }), loaded: true };
       render(<EvmBridgeDepositStatus txId="bridge-1" onDone={onDone} />);
 
       expect(screen.getByText('depositClaimFailedStatus')).toBeInTheDocument();
       expect(screen.queryByText('pending')).not.toBeInTheDocument();
-      expect(screen.getByTestId('success-footer')).toBeEmptyDOMElement();
+      expect(screen.queryByTestId('deposit-success-note')).not.toBeInTheDocument();
       expect(screen.getByTestId('deposit-claim-failure')).toHaveAttribute('data-claim-id', 'claim-1');
       expect(screen.getByTestId('deposit-claim-failure')).toHaveTextContent('USDC');
       expect(screen.getByTestId('usdcx-deposit-steps')).toHaveAttribute('data-claim-failed', 'true');
@@ -489,6 +511,31 @@ describe('EvmBridgeDepositStatus', () => {
     expect(screen.getByTestId('success-footer')).toHaveTextContent('bridgeDepositDeliveryDescription');
   });
 
+  it('opens the source transaction of a Fast deposit in the explorer of its chain', () => {
+    mockRowState = {
+      row: makeRow(makeInputs({ phase: 'delivering', sourceChainId: 5042002, evmTxHash: '0xabc' })),
+      loaded: true
+    };
+    render(<EvmBridgeDepositStatus txId="bridge-1" onDone={onDone} />);
+
+    expect(screen.getByTestId('receipt-rows')).toHaveTextContent('fast · Arc Testnet → Miden');
+    fireEvent.click(screen.getByText('viewOnBlockExplorer'));
+    expect(openExternalUrl).toHaveBeenCalledWith({
+      url: 'https://explorer.testnet.arc.io/tx/0xabc',
+      title: 'Arc Testnet'
+    });
+  });
+
+  it('offers no explorer for a Fast deposit from a chain the wallet knows no explorer for', () => {
+    mockRowState = {
+      row: makeRow(makeInputs({ phase: 'delivering', sourceChainId: NO_EXPLORER_CHAIN.id, evmTxHash: '0xabc' })),
+      loaded: true
+    };
+    render(<EvmBridgeDepositStatus txId="bridge-1" onDone={onDone} />);
+
+    expect(screen.queryByText('viewOnBlockExplorer')).not.toBeInTheDocument();
+  });
+
   describe('USDCx (Circle xReserve) route', () => {
     const DEPOSIT_HASH = `0x${'c'.repeat(64)}`;
     const usdcxInputs = (overrides: Partial<IBridgedReceiveExtraInputs> = {}) =>
@@ -501,30 +548,74 @@ describe('EvmBridgeDepositStatus', () => {
         ...overrides
       });
 
-    it('labels the route USDCx', () => {
+    const facts = () => screen.getByTestId('deposit-success-facts');
+
+    it('leads with the USDCx that arrives, then one list of facts, and no pair of amounts', () => {
       mockRowState = { row: makeRow(usdcxInputs()), loaded: true };
       render(<EvmBridgeDepositStatus txId="bridge-1" onDone={onDone} />);
 
-      expect(screen.getByTestId('receipt-rows')).toHaveTextContent('usdcxRouteName · Sepolia → Miden');
+      const summary = screen.getByTestId('success-summary');
+      expect(summary).toHaveTextContent('nearIntentsDepositTitle 12.5 USDCx crossChainFromNetwork');
+      expect(summary).toContainElement(screen.getByTestId('logo-miden-usdc'));
+      expect(facts()).toHaveTextContent('oneClickOriginNetworkSepolia');
+      expect(facts()).toHaveTextContent('usdcxRouteName · bridgeRouteViaCircle');
+      expect(screen.queryByTestId('summary-badge')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('receipt-rows')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('history-more-details')).not.toBeInTheDocument();
+    });
+
+    it('names what was sent when a fee made it more than what arrived', () => {
+      mockRowState = {
+        row: makeRow(usdcxInputs({ phase: 'received', sourceAmount: '1284.547219', outputAmount: '1284.417219' }), {
+          amount: 1_284_417_219n
+        }),
+        loaded: true
+      };
+      render(<EvmBridgeDepositStatus txId="bridge-1" onDone={onDone} />);
+
+      const summary = screen.getByTestId('success-summary');
+      expect(summary).toHaveTextContent('youDeposited 1284.41 USDC');
+      expect(summary).toHaveTextContent('depositYouSentFrom: 1284.55 USDC | Sepolia');
+    });
+
+    // Credited amounts round down, so 1284.537219 reads 1284.53: the same money, not a fee.
+    it('names no second amount when all of a long amount arrived', () => {
+      mockRowState = {
+        row: makeRow(usdcxInputs({ phase: 'received', sourceAmount: '1284.537219', outputAmount: '1284.537219' }), {
+          amount: 1_284_537_219n
+        }),
+        loaded: true
+      };
+      render(<EvmBridgeDepositStatus txId="bridge-1" onDone={onDone} />);
+
+      const summary = screen.getByTestId('success-summary');
+      expect(summary).toHaveTextContent('youDeposited 1284.53 USDC crossChainFromNetwork');
+      expect(summary).not.toHaveTextContent('depositYouSentFrom');
+    });
+
+    it("opens the deposit's own Activity page", () => {
+      mockRowState = { row: makeRow(usdcxInputs()), loaded: true };
+      render(<EvmBridgeDepositStatus txId="bridge-1" onDone={onDone} />);
+
+      fireEvent.click(screen.getByText('viewInActivities'));
+      expect(mockNavigate).toHaveBeenCalledWith('/history-details/bridge-1');
+      expect(onDone).not.toHaveBeenCalled();
     });
 
     it('uses the recorded Arc source chain for the route and explorer', () => {
       mockRowState = { row: makeRow(usdcxInputs({ sourceChainId: 5042002 })), loaded: true };
       render(<EvmBridgeDepositStatus txId="bridge-1" onDone={onDone} />);
-      expect(screen.getByTestId('receipt-rows')).toHaveTextContent('usdcxRouteName · Arc Testnet → Miden');
-      fireEvent.click(screen.getByText('viewOnBlockExplorer'));
-      expect(openExternalUrl).toHaveBeenCalledWith({
-        url: `https://explorer.testnet.arc.io/tx/${DEPOSIT_HASH}`,
-        title: 'Arc Testnet'
-      });
+      expect(facts()).toHaveTextContent('oneClickOriginNetworkArc Testnet');
+      expect(facts().querySelector(`a[href="https://explorer.testnet.arc.io/tx/${DEPOSIT_HASH}"]`)).not.toBeNull();
     });
 
     it('offers no explorer for a source chain the wallet knows no explorer for', () => {
       mockRowState = { row: makeRow(usdcxInputs({ sourceChainId: NO_EXPLORER_CHAIN.id })), loaded: true };
       render(<EvmBridgeDepositStatus txId="bridge-1" onDone={onDone} />);
 
-      expect(screen.getByTestId('receipt-rows')).toHaveTextContent('usdcxRouteName · No Explorer → Miden');
-      expect(screen.queryByText('viewOnBlockExplorer')).not.toBeInTheDocument();
+      expect(facts()).toHaveTextContent('oneClickOriginNetworkNo Explorer');
+      expect(facts()).toHaveTextContent('txIdLabel');
+      expect(facts().querySelector('a')).toBeNull();
     });
 
     // The app-root watcher writes the phase; the screen reads the row and polls nothing.
@@ -532,12 +623,12 @@ describe('EvmBridgeDepositStatus', () => {
       mockRowState = { row: makeRow(usdcxInputs()), loaded: true };
       render(<EvmBridgeDepositStatus txId="bridge-1" onDone={onDone} />);
 
-      expect(screen.getByTestId('receipt-rows')).toHaveTextContent('delivering');
-      expect(screen.getByTestId('success-footer')).toHaveTextContent('usdcxAwaitingAttestation');
+      expect(facts()).toHaveTextContent('statuspending');
+      expect(screen.getByTestId('deposit-success-note')).toHaveTextContent('usdcxAwaitingAttestation');
     });
 
     // An executor-route row (Base Sepolia) hands its in-flight copy to the Arc-leg component, which
-    // explains each step and offers the execute; the layout's own footer stands down.
+    // explains each step and offers the execute; the page's own note stands down.
     it('shows the Arc leg for an executor-route row while it is delivering', () => {
       mockRowState = {
         row: makeRow(
@@ -547,8 +638,8 @@ describe('EvmBridgeDepositStatus', () => {
       };
       render(<EvmBridgeDepositStatus txId="bridge-1" onDone={onDone} />);
 
-      expect(screen.getByTestId('receipt-rows')).toHaveTextContent('usdcxRouteName · Base Sepolia → Miden');
-      expect(screen.getByTestId('success-footer')).toHaveTextContent('');
+      expect(facts()).toHaveTextContent('oneClickOriginNetworkBase Sepolia');
+      expect(screen.queryByTestId('deposit-success-note')).not.toBeInTheDocument();
       const action = screen.getByTestId('usdcx-execute-action');
       expect(action).toHaveAttribute('data-source-chain', '84532');
       expect(action).toHaveTextContent('delivering:leg');
@@ -558,23 +649,23 @@ describe('EvmBridgeDepositStatus', () => {
       mockRowState = { row: makeRow(usdcxInputs({ sourceChainId: 5042002 })), loaded: true };
       render(<EvmBridgeDepositStatus txId="bridge-1" onDone={onDone} />);
 
-      expect(screen.getByTestId('success-footer')).toHaveTextContent('usdcxAwaitingAttestation');
+      expect(screen.getByTestId('deposit-success-note')).toHaveTextContent('usdcxAwaitingAttestation');
     });
 
     it('reads Pending after attestation while the minted note awaits claim', () => {
       mockRowState = { row: makeRow(usdcxInputs({ phase: 'ready' })), loaded: true };
       render(<EvmBridgeDepositStatus txId="bridge-1" onDone={onDone} />);
 
-      expect(screen.getByTestId('success-footer')).toHaveTextContent('usdcxAttested');
-      expect(screen.getByTestId('receipt-rows')).toHaveTextContent('pending');
+      expect(screen.getByTestId('deposit-success-note')).toHaveTextContent('usdcxAttested');
+      expect(facts()).toHaveTextContent('statuspending');
     });
 
     it('reads Completed once the minted note is received', () => {
       mockRowState = { row: makeRow(usdcxInputs({ phase: 'received' })), loaded: true };
       render(<EvmBridgeDepositStatus txId="bridge-1" onDone={onDone} />);
 
-      expect(screen.getByTestId('receipt-rows')).toHaveTextContent('completed');
-      expect(screen.getByTestId('success-footer')).toHaveTextContent('usdcxReceived');
+      expect(facts()).toHaveTextContent('statuscompleted');
+      expect(screen.getByTestId('deposit-success-note')).toHaveTextContent('usdcxReceived');
     });
   });
 

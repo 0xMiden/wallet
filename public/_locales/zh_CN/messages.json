@@ -5584,6 +5584,10 @@
     "message": "来源：Agglayer",
     "englishSource": "Via Agglayer"
   },
+  "bridgeRouteViaCircle": {
+    "message": "来源：Circle",
+    "englishSource": "Via Circle"
+  },
   "bridgeRouteViaOneClick": {
     "message": "通过 1Click",
     "englishSource": "Via 1Click"

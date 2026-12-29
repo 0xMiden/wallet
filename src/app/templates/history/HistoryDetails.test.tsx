@@ -5859,6 +5859,66 @@ describe('HistoryDetails', () => {
       expect(screen.getByTestId('history-status-pill')).toHaveTextContent('completed');
     });
 
+    it('leads a Circle deposit with what arrived, folds the technical rows and lists its steps last', async () => {
+      const { formatBigInt } = jest.requireActual<typeof import('lib/i18n/numbers')>('lib/i18n/numbers');
+      jest.mocked(formatAmount).mockImplementation((amount, decimals) => formatBigInt(amount, decimals));
+      setMockRow({
+        ...bridgedReceiveTx,
+        amount: 1_284_407_219n,
+        extraInputs: {
+          provider: 'usdcx',
+          sourceChainId: 84532,
+          sourceAddress: '0xpayer',
+          sourceAmount: '1284.537219',
+          sourceSymbol: 'USDC',
+          outputAmount: '1284.407219',
+          phase: 'received',
+          midenNoteId: '0xnote',
+          evmTxHash: `0x${'c'.repeat(64)}`
+        }
+      });
+      await renderAndLoad({ transactionId: 'bridge-in' });
+
+      expect(screen.getByTestId('deposit-hero')).toHaveTextContent(/^youDeposited1284\.4 /);
+      expect(screen.getByText('depositYouSentFrom_1284.54 USDC_Base Sepolia')).toBeInTheDocument();
+      expect(screen.getAllByTestId('history-status-pill')).toHaveLength(1);
+      expect(rowByLabel('status')).toHaveTextContent('completed');
+      expect(rowByLabel('oneClickOriginNetwork')).toHaveTextContent('Base Sepolia');
+      expect(rowByLabel('route')).toHaveTextContent('usdcxRouteName · bridgeRouteViaCircle');
+
+      const fold = screen.getByTestId('detail-disclosure');
+      expect(fold).toHaveAttribute('data-open', 'false');
+      expect(rowByLabel('oneClickDepositAmount')).toHaveTextContent('1284.537219 USDC');
+      for (const label of ['oneClickDepositAmount', 'faucetId', 'noteId'])
+        expect(fold.contains(rowByLabel(label) ?? null)).toBe(true);
+      for (const label of ['from', 'txIdLabel']) expect(fold.contains(rowByLabel(label) ?? null)).toBe(false);
+      const steps = screen.getByTestId('usdcx-deposit-steps');
+      expect(fold.compareDocumentPosition(steps) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    });
+
+    it('shows a failed Circle deposit as what was sent, never as deposited', async () => {
+      setMockRow({
+        ...bridgedReceiveTx,
+        status: STATUS_FAILED,
+        error: 'The deposit reverted.',
+        extraInputs: {
+          provider: 'usdcx',
+          sourceChainId: 84532,
+          sourceAmount: '10',
+          sourceSymbol: 'USDC',
+          outputAmount: '9.87',
+          phase: 'failed',
+          error: 'The deposit reverted.'
+        }
+      });
+      await renderAndLoad({ transactionId: 'bridge-in' });
+
+      expect(screen.getByTestId('deposit-hero')).toHaveTextContent('nearIntentsDepositTitle10 USDC');
+      expect(screen.queryByText('youDeposited')).not.toBeInTheDocument();
+      expect(screen.getByTestId('history-status-pill')).toHaveTextContent('failed');
+      expect(screen.getByText('The deposit reverted.')).toBeInTheDocument();
+    });
+
     it('opens an old withdrawal-attempt consume as an independent bridge receipt', async () => {
       setMockRow({
         ...baseSendTx,

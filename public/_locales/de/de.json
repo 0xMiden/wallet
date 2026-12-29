@@ -1218,6 +1218,7 @@
   "returnToLockedFunds": "Zurück zu gesperrten Guthaben",
   "bridgeRouteViaEpoch": "Über Epoch",
   "bridgeRouteViaAgglayer": "Über Agglayer",
+  "bridgeRouteViaCircle": "Über Circle",
   "bridgeRouteViaOneClick": "Über 1Click",
   "bridgeSpeedFast": "Schnell",
   "bridgeSpeedSlow": "Langsam",

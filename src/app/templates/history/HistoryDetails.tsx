@@ -24,7 +24,6 @@ import { TokenValue } from 'components/TokenValue';
 import { DetailRow } from 'components/ui/DetailCard';
 import { PairAmounts } from 'components/ui/PairAmounts';
 import { RECEIPT_CAPTION_CLASS, RECEIPT_EYEBROW_CLASS, RECEIPT_HEADLINE_CLASS } from 'components/ui/receipt-hero';
-import { SectionHeader } from 'components/ui/SectionHeader';
 import { Spinner } from 'components/ui/Spinner';
 import { StatusBadge } from 'components/ui/StatusBadge';
 import { isAgglayerExitUnfindable } from 'lib/agglayer/status';
@@ -101,12 +100,13 @@ import { useDepositClaimFailure } from '../EvmConnectModal/useDepositClaimFailur
 import HashChip from '../HashChip';
 import { AmountProgress } from './AmountProgress';
 import { BridgeTokenLogo } from './BridgeHero';
+import { CircleDepositDetails, circleDepositHero } from './CircleDepositDetails';
 import { DetailSection } from './DetailSection';
 import { earnDepositEyebrowKey, EarnDetails, earnWithdrawEyebrowKey, earnWithdrawRoute } from './EarnDetails';
 import { guardianHistoryIcon, guardianRecoveredActionKey } from './guardianHistoryLabels';
 import { HistoryEntryType, IHistoryEntry, midenNameActivityOf, midenNameLabelOf } from './IHistoryEntry';
 import { NearIntentsDepositDetails, nearIntentsDepositHero } from './NearIntentsDepositDetails';
-import { NearIntentsSendDetails } from './NearIntentsSendDetails';
+import { HashValue, NearIntentsSendDetails } from './NearIntentsSendDetails';
 import { formatOneClickBaseUnit, oneClickNetworkLabel } from './one-click-details';
 import { useReceiptArrival } from './receipt-flight';
 import { SwapDetail } from './SwapDetail';
@@ -1122,7 +1122,30 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
     sectionPolicy?.oneClick && entry?.oneClickTracking?.direction === 'evm-to-miden'
       ? entry.oneClickTracking
       : undefined;
-  const depositHero = nearIntentsDeposit && nearIntentsDepositHero(t, nearIntentsDeposit, oneClickShownExpired);
+  // So does a USDCx deposit through Circle.
+  const circleDeposit = sectionPolicy?.inboundBridge && entry?.bridgeInProvider === 'usdcx' ? entry : undefined;
+  const circleChain = getChain(circleDeposit?.bridgeInSourceChainId ?? DEFAULT_CHAIN_ID);
+  // A claim that recorded no chain names none, rather than the default one.
+  const circleNetwork =
+    circleDeposit?.txType === 'bridged-receive' || circleDeposit?.bridgeInSourceChainId !== undefined
+      ? circleChain?.name
+      : undefined;
+  const circleAmounts = circleDeposit && bridgeInRowDisplay(bridgeConfig, circleDeposit, now);
+  const depositHero = nearIntentsDeposit
+    ? nearIntentsDepositHero(t, nearIntentsDeposit, oneClickShownExpired)
+    : circleDeposit &&
+      circleAmounts &&
+      circleDepositHero(t, {
+        status: circleDeposit.isUnconfirmed ? 'unconfirmed' : bridgeBadgeStatusOf(circleDeposit, now),
+        faucetId: circleDeposit.faucetId,
+        sent: {
+          amount: circleDeposit.bridgeInSourceAmount,
+          symbol: circleAmounts.inSymbol,
+          label: circleAmounts.inLabel
+        },
+        received: { amount: circleAmounts.outAmount, symbol: circleAmounts.outLabel },
+        network: circleNetwork
+      });
   // Once it left Miden, and unless it came back, its hero is its success receipt's: "You bridged" and both sides.
   // A queued, running, failed, refunded, expired or unconfirmed one keeps its state's icon and status pill.
   const bridgedHero =
@@ -1580,6 +1603,63 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
                       }
                     />
                   </div>
+                ) : circleDeposit ? (
+                  <div className="mb-4">
+                    <CircleDepositDetails
+                      status={statusPill}
+                      timestamp={entry.timestamp}
+                      network={circleNetwork}
+                      from={entry.bridgeInSourceAddress}
+                      fromHref={
+                        entry.bridgeInSourceAddress
+                          ? evmExplorerUrl(circleChain, 'address', entry.bridgeInSourceAddress)
+                          : undefined
+                      }
+                      txHash={entry.bridgeInEvmTxHash}
+                      txHref={
+                        entry.bridgeInEvmTxHash ? evmExplorerUrl(circleChain, 'tx', entry.bridgeInEvmTxHash) : undefined
+                      }
+                      more={
+                        <>
+                          {approximateUsdAmount && (
+                            <DetailRow label={t('tokenDetailValue')}>{approximateUsdAmount}</DetailRow>
+                          )}
+                          {/* In full here: the hero rounds it. */}
+                          {circleAmounts && entry.bridgeInSourceAmount && (
+                            <DetailRow label={t('oneClickDepositAmount')}>
+                              <TokenValue faucetId={entry.faucetId}>
+                                {`${formatMoneyAmount(entry.bridgeInSourceAmount, 'typed', circleAmounts.inSymbol)} ${circleAmounts.inLabel}`}
+                              </TokenValue>
+                            </DetailRow>
+                          )}
+                          {entry.fee && (
+                            <DetailRow label={t('networkFee')}>
+                              <TokenValue faucetId={transaction?.feeFaucetId ?? configuredNativeFaucet ?? undefined}>
+                                {entry.fee}
+                              </TokenValue>
+                            </DetailRow>
+                          )}
+                          {entry.externalTxId && (
+                            <DetailRow
+                              label={t('nearIntentsDestinationTransaction')}
+                              data-testid="history-detail-tx-id"
+                            >
+                              <HashValue hash={entry.externalTxId} href={getExplorerTxUrl(entry.externalTxId)} />
+                            </DetailRow>
+                          )}
+                          {entry.faucetId && (
+                            <DetailRow label={t('faucetId')} data-testid="history-detail-faucet-id">
+                              <HashValue hash={entry.faucetId} href={getExplorerAccountUrl(entry.faucetId)} />
+                            </DetailRow>
+                          )}
+                          <DetailRow label={t('noteId')}>
+                            {entry.bridgeInMidenNoteId ? <HashValue hash={entry.bridgeInMidenNoteId} /> : t('pending')}
+                          </DetailRow>
+                          {hasNoteData && noteRows}
+                        </>
+                      }
+                    />
+                  </div>
                 ) : isEarnDeposit && earnDeposit ? (
                   <EarnDetails
                     status={statusInRows ? statusPill : undefined}
@@ -1995,32 +2075,55 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
               </>
             )}
 
-            {/* Inbound bridge details. A NEAR Intents row has its own section above; this one would name the
-              Agglayer route and a note id that the row never has. */}
-            {sectionPolicy?.inboundBridge && (
+            {/* What a USDCx deposit needs from the user, then the steps between Pending and Completed, read off the row. */}
+            {circleDeposit && (
               <div className="mb-4">
-                <SectionDivider color={sectionDividerColor} />
-                {/* The steps between Pending and Confirmed of a USDCx deposit, read off the row. */}
-                {entry.bridgeInProvider === 'usdcx' && entry.bridgeInPhase && (
-                  <div className="mt-5">
-                    <SectionHeader size="md">{t('usdcxProgress')}</SectionHeader>
+                {entry.depositClaimFailed && row && (
+                  <DepositClaimFailure
+                    deposit={row}
+                    failure={entry.depositClaimFailed}
+                    symbol={bridgeInRowDisplay(bridgeConfig, entry, now).outLabel}
+                    className="mb-5"
+                  />
+                )}
+                {/* An executor-route deposit can wait for the user to execute it on Arc; the row is the only place
+                  that offers it once the deposit screen is gone. */}
+                {entry.txId &&
+                  (entry.bridgeInCctp !== undefined ||
+                    entry.bridgeInSourceConfig?.route === 'cctp-executor' ||
+                    isUsdcxExecutorSource(entry.bridgeInSourceChainId)) &&
+                  entry.bridgeInPhase &&
+                  !entry.restoredFromBackup && (
+                    <UsdcxExecuteAction
+                      txId={entry.txId}
+                      sourceChainId={entry.bridgeInSourceChainId}
+                      sourceConfig={entry.bridgeInSourceConfig}
+                      phase={entry.bridgeInPhase}
+                      cctp={entry.bridgeInCctp}
+                      className="mb-5"
+                    />
+                  )}
+                {entry.bridgeInPhase && (
+                  <>
+                    <SectionDivider color={sectionDividerColor} />
                     <UsdcxDepositSteps
                       sourceChainId={entry.bridgeInSourceChainId}
                       sourceConfig={entry.bridgeInSourceConfig}
                       phase={entry.bridgeInPhase}
                       cctp={entry.bridgeInCctp}
                       claimFailed={entry.depositClaimFailed !== undefined}
+                      className="mt-5"
                     />
-                  </div>
+                  </>
                 )}
-                {entry.depositClaimFailed && row && (
-                  <DepositClaimFailure
-                    deposit={row}
-                    failure={entry.depositClaimFailed}
-                    symbol={bridgeInRowDisplay(bridgeConfig, entry, now).outLabel}
-                    className="mt-5"
-                  />
-                )}
+              </div>
+            )}
+
+            {/* Inbound bridge details of a Fast or Slow deposit. A NEAR Intents or USDCx row has its own rows above; this
+              section would name the Agglayer route. */}
+            {sectionPolicy?.inboundBridge && !circleDeposit && (
+              <div className="mb-4">
+                <SectionDivider color={sectionDividerColor} />
                 <div>
                   <DetailSection title={t('bridgeDetails')}>
                     <DetailRow label={t('route')}>
@@ -2028,8 +2131,6 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
                         switch (entry.bridgeInProvider) {
                           case 'epoch':
                             return t('fastRouteLabel');
-                          case 'usdcx':
-                            return t('usdcxRouteLabel');
                           case 'agglayer':
                           default:
                             return t('slowRouteLabel');
@@ -2056,25 +2157,6 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
                       )}
                     </DetailRow>
                   </DetailSection>
-                  {/* An executor-route USDCx deposit waits for the user to execute it on Arc; the row is the
-                    only place that offers it once the deposit screen is gone. */}
-                  {entry.txId &&
-                    entry.bridgeInProvider === 'usdcx' &&
-                    (entry.bridgeInCctp !== undefined ||
-                      entry.bridgeInSourceConfig?.route === 'cctp-executor' ||
-                      isUsdcxExecutorSource(entry.bridgeInSourceChainId)) &&
-                    entry.bridgeInPhase &&
-                    !entry.restoredFromBackup && (
-                      <UsdcxExecuteAction
-                        txId={entry.txId}
-                        sourceChainId={entry.bridgeInSourceChainId}
-                        sourceConfig={entry.bridgeInSourceConfig}
-                        phase={entry.bridgeInPhase}
-                        cctp={entry.bridgeInCctp}
-                        className="mt-4"
-                      />
-                    )}
-
                   {(() => {
                     const lockedState = lockedDepositStateOf(entry);
                     if (!entry.txId || !entry.bridgeInLockedDeposit || lockedState === undefined) return null;
@@ -2094,7 +2176,7 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
             )}
 
             {/* Notes */}
-            {hasNoteData && !nearIntentsSend && !nearIntentsDeposit && !isEarnRow && (
+            {hasNoteData && !nearIntentsSend && !nearIntentsDeposit && !circleDeposit && !isEarnRow && (
               <div className="mb-4">
                 <SectionDivider color={sectionDividerColor} />
                 <div>

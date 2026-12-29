@@ -1219,6 +1219,7 @@
   "returnToLockedFunds": "返回锁定资金页面",
   "bridgeRouteViaEpoch": "来源：Epoch",
   "bridgeRouteViaAgglayer": "来源：Agglayer",
+  "bridgeRouteViaCircle": "来源：Circle",
   "bridgeRouteViaOneClick": "通过 1Click",
   "bridgeSpeedFast": "快",
   "bridgeSpeedSlow": "慢",

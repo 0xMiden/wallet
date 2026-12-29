@@ -1,7 +1,7 @@
 import React, { FC, ReactNode, useState } from 'react';
 
 import { TFunction } from 'i18next';
-import { Trans, useTranslation } from 'react-i18next';
+import { useTranslation } from 'react-i18next';
 
 import { TokenValue } from 'components/TokenValue';
 import { DetailDisclosure, DetailRow } from 'components/ui/DetailCard';
@@ -12,6 +12,7 @@ import { depositAmountText } from 'screens/deposit-flow/parts';
 import { nearIntentsReceivedValue, nearIntentsSentValue } from 'screens/near-intents-flow/deposit-display';
 
 import { BridgeTokenLogo } from './BridgeHero';
+import { DepositCaption, type DepositHero } from './DepositHero';
 import { DetailSection } from './DetailSection';
 import { HashValue } from './NearIntentsSendDetails';
 import {
@@ -44,23 +45,12 @@ const depositStage = (tracking: IOneClickTrackingData, expired: boolean): Deposi
   }
 };
 
-export interface NearIntentsDepositHero {
-  visual: ReactNode;
-  eyebrow: string;
-  amount: string;
-  caption: ReactNode;
-}
-
 /**
  * The hero of a deposit through NEAR Intents, on its success page and its Activity page: the token and amount that
  * arrive in the wallet, with what was sent for them under it. It says "You deposited" only once they arrived. One that
  * brought nothing shows what it was for.
  */
-export const nearIntentsDepositHero = (
-  t: TFunction,
-  tracking: IOneClickTrackingData,
-  expired = false
-): NearIntentsDepositHero => {
+export const nearIntentsDepositHero = (t: TFunction, tracking: IOneClickTrackingData, expired = false): DepositHero => {
   const { originAsset, destinationAsset, phase, faucetId } = tracking;
   const stage = depositStage(tracking, expired);
   const network = oneClickNetworkLabel(t, originAsset.blockchain, tracking);
@@ -78,17 +68,7 @@ export const nearIntentsDepositHero = (
     eyebrow: t(stage === 'arrived' ? 'youDeposited' : 'nearIntentsDepositTitle'),
     amount: stage === 'ended' ? sent : received,
     caption: (
-      <span className="block text-body font-semibold text-muted">
-        {stage === 'ended' ? (
-          t('crossChainFromNetwork', { network })
-        ) : (
-          <Trans
-            i18nKey={stage === 'waiting' ? 'depositSendFrom' : 'depositYouSentFrom'}
-            values={{ amount: sent, network }}
-            components={{ b: <b className="font-extrabold text-ink" /> }}
-          />
-        )}
-      </span>
+      <DepositCaption network={network} sent={stage === 'ended' ? undefined : sent} waiting={stage === 'waiting'} />
     )
   };
 };
