@@ -242,6 +242,8 @@ it('never invokes accessors or coercion and contains reflective failures', () =>
 describe('message-less root errors and hasOwnPoisonedRequestNoteConsumedText', () => {
   const noteConsumedText =
     'failed to execute transaction: invalid transaction request: note with details commitment 0xdeadbeef has already been consumed';
+  const poisoned = (cause?: unknown) => new WasmClientPoisonedError('watchdog', cause);
+  const check = hasOwnPoisonedRequestNoteConsumedText;
   const wrapDepth = (leaf: Error, levels: number) => {
     let node = leaf;
     for (let i = 0; i < levels; i++) node = new Error('outer', { cause: node });
@@ -249,210 +251,84 @@ describe('message-less root errors and hasOwnPoisonedRequestNoteConsumedText', (
   };
 
   it('classifies a message-less Error wrapping consumed-note text while rejecting non-string message objects', () => {
-    expect(classifyProposalCreateRejection(new Error(undefined, { cause: new Error(noteConsumedText) }))).toBe(
-      'request_note_consumed'
-    );
     const read = jest.fn(() => {
       throw new Error('private');
     });
-    expect(classifyProposalCreateRejection({ message: { toString: read }, cause: new Error(noteConsumedText) })).toBe(
-      'unmatched'
+    expect(classifyProposalCreateRejection(new Error(undefined, { cause: new Error(noteConsumedText) }))).toBe(
+      'request_note_consumed'
     );
-    expect(
-      classifyProposalCreateRejection(
-        new Error(undefined, { cause: { message: { toString: read }, cause: new Error(noteConsumedText) } })
-      )
-    ).toBe('unmatched');
-    expect(classifyProposalCreateRejection(new Error(undefined, { cause: { message: { toString: read } } }))).toBe(
-      'unmatched'
-    );
+    for (const err of [
+      { message: { toString: read }, cause: new Error(noteConsumedText) },
+      new Error(undefined, { cause: { message: { toString: read }, cause: new Error(noteConsumedText) } }),
+      new Error(undefined, { cause: { message: { toString: read } } })
+    ]) {
+      expect(classifyProposalCreateRejection(err)).toBe('unmatched');
+    }
     expect(read).not.toHaveBeenCalled();
   });
 
   it('matches poisoned own-data consumed-note chains and fails closed on non-own, accessor, precedence, opaque, and bound violations', () => {
-    expect(
-      hasOwnPoisonedRequestNoteConsumedText(new WasmClientPoisonedError('watchdog', new Error(noteConsumedText)))
-    ).toBe(true);
-    expect(hasOwnPoisonedRequestNoteConsumedText(new Error(noteConsumedText))).toBe(false);
-    expect(
-      hasOwnPoisonedRequestNoteConsumedText(
-        new WasmClientPoisonedError('watchdog', new Error(undefined, { cause: new Error(noteConsumedText) }))
-      )
-    ).toBe(true);
-    expect(hasOwnPoisonedRequestNoteConsumedText(new WasmClientPoisonedError('watchdog', noteConsumedText))).toBe(true);
-    expect(
-      hasOwnPoisonedRequestNoteConsumedText(
-        Object.setPrototypeOf(new Error(noteConsumedText), { cause: new WasmClientPoisonedError('watchdog') })
-      )
-    ).toBe(false);
-    expect(
-      hasOwnPoisonedRequestNoteConsumedText(
-        new WasmClientPoisonedError('watchdog', Object.create({ message: noteConsumedText }))
-      )
-    ).toBe(false);
-    expect(
-      hasOwnPoisonedRequestNoteConsumedText(
-        new WasmClientPoisonedError('watchdog', Object.setPrototypeOf({}, { cause: new Error(noteConsumedText) }))
-      )
-    ).toBe(false);
-
     const getter = jest.fn(() => noteConsumedText);
-    expect(
-      hasOwnPoisonedRequestNoteConsumedText(
-        Object.defineProperty(new WasmClientPoisonedError('watchdog'), 'name', { get: getter })
-      )
-    ).toBe(false);
-    expect(
-      hasOwnPoisonedRequestNoteConsumedText(
-        Object.defineProperty(new WasmClientPoisonedError('watchdog'), 'code', { get: getter })
-      )
-    ).toBe(false);
-    expect(
-      hasOwnPoisonedRequestNoteConsumedText(
-        Object.defineProperty(new WasmClientPoisonedError('watchdog'), 'message', { get: getter })
-      )
-    ).toBe(false);
-    expect(
-      hasOwnPoisonedRequestNoteConsumedText(
-        Object.defineProperty(new WasmClientPoisonedError('watchdog'), 'cause', { get: getter })
-      )
-    ).toBe(false);
-    expect(
-      hasOwnPoisonedRequestNoteConsumedText(
-        new WasmClientPoisonedError('watchdog', Object.defineProperty(new Error('trap'), 'message', { get: getter }))
-      )
-    ).toBe(false);
-    expect(
-      hasOwnPoisonedRequestNoteConsumedText(
-        new WasmClientPoisonedError(
-          'watchdog',
-          Object.defineProperty(new Error(noteConsumedText), 'name', { get: getter })
-        )
-      )
-    ).toBe(false);
-    expect(
-      hasOwnPoisonedRequestNoteConsumedText(
-        new WasmClientPoisonedError(
-          'watchdog',
-          Object.defineProperty(new Error(noteConsumedText), 'code', { get: getter })
-        )
-      )
-    ).toBe(false);
-    expect(
-      hasOwnPoisonedRequestNoteConsumedText(
-        new WasmClientPoisonedError('watchdog', Object.defineProperty(new Error('mid'), 'cause', { get: getter }))
-      )
-    ).toBe(false);
-    expect(getter).not.toHaveBeenCalled();
-
     const coerce = jest.fn(() => noteConsumedText);
-    expect(
-      hasOwnPoisonedRequestNoteConsumedText({
-        name: 'WasmClientPoisonedError',
-        message: { toString: coerce },
-        cause: new Error(noteConsumedText)
-      })
-    ).toBe(false);
-    expect(
-      hasOwnPoisonedRequestNoteConsumedText(
-        new WasmClientPoisonedError('watchdog', { message: { toString: coerce }, cause: new Error(noteConsumedText) })
-      )
-    ).toBe(false);
+    const authTag = { name: 'ConsumeNoteNotAuthenticatedError', code: 'consume_notes_note_not_authenticated' };
+    const wrapProp = (base: object, key: string) => Object.defineProperty(base, key, { get: getter });
+
+    expect(check(poisoned(new Error(noteConsumedText)))).toBe(true);
+    expect(check(poisoned(new Error(undefined, { cause: new Error(noteConsumedText) })))).toBe(true);
+    expect(check(poisoned(noteConsumedText))).toBe(true);
+    expect(check(new Error(noteConsumedText))).toBe(false);
+
+    for (const err of [
+      Object.setPrototypeOf(new Error(noteConsumedText), { cause: poisoned() }),
+      poisoned(Object.create({ message: noteConsumedText })),
+      poisoned(Object.setPrototypeOf({}, { cause: new Error(noteConsumedText) })),
+      ...['name', 'code', 'message', 'cause'].map(k => wrapProp(poisoned(), k)),
+      poisoned(wrapProp(new Error('trap'), 'message')),
+      poisoned(wrapProp(new Error(noteConsumedText), 'name')),
+      poisoned(wrapProp(new Error(noteConsumedText), 'code')),
+      poisoned(wrapProp(new Error('mid'), 'cause')),
+      { name: 'WasmClientPoisonedError', message: { toString: coerce }, cause: new Error(noteConsumedText) },
+      poisoned({ message: { toString: coerce }, cause: new Error(noteConsumedText) }),
+      { ...authTag, message: noteConsumedText, cause: poisoned() },
+      Object.assign(poisoned(new Error(noteConsumedText)), {
+        message: 'failed to get input note: ' + noteConsumedText
+      }),
+      Object.assign(poisoned(new Error(noteConsumedText)), {
+        message: 'assertion failed with error code: 644413868907058392 ' + noteConsumedText
+      }),
+      poisoned(Object.assign(new Error(noteConsumedText), authTag)),
+      poisoned(new Error('failed to get input note: ' + noteConsumedText)),
+      poisoned(new Error('assertion failed with error code: 644413868907058392 ' + noteConsumedText)),
+      ...['RPC error: ', 'data store error: ', 'storage error: '].flatMap(p => [
+        Object.assign(poisoned(), { message: p + noteConsumedText }),
+        poisoned(new Error(p + noteConsumedText))
+      ]),
+      poisoned(wrapDepth(new Error(noteConsumedText), 5)),
+      Object.assign(poisoned(wrapDepth(new Error('end'), 63)), { message: noteConsumedText })
+    ]) {
+      expect(check(err)).toBe(false);
+    }
+    expect(getter).not.toHaveBeenCalled();
     expect(coerce).not.toHaveBeenCalled();
 
-    // Higher-precedence vetoes at root and wrapped cause links.
-    expect(
-      hasOwnPoisonedRequestNoteConsumedText({
-        name: 'ConsumeNoteNotAuthenticatedError',
-        code: 'consume_notes_note_not_authenticated',
-        message: noteConsumedText,
-        cause: new WasmClientPoisonedError('watchdog')
-      })
-    ).toBe(false);
-    expect(
-      hasOwnPoisonedRequestNoteConsumedText(
-        Object.assign(new WasmClientPoisonedError('watchdog', new Error(noteConsumedText)), {
-          message: 'failed to get input note: ' + noteConsumedText
-        })
-      )
-    ).toBe(false);
-    expect(
-      hasOwnPoisonedRequestNoteConsumedText(
-        Object.assign(new WasmClientPoisonedError('watchdog', new Error(noteConsumedText)), {
-          message: 'assertion failed with error code: 644413868907058392 ' + noteConsumedText
-        })
-      )
-    ).toBe(false);
-    expect(
-      hasOwnPoisonedRequestNoteConsumedText(
-        new WasmClientPoisonedError(
-          'watchdog',
-          Object.assign(new Error(noteConsumedText), {
-            name: 'ConsumeNoteNotAuthenticatedError',
-            code: 'consume_notes_note_not_authenticated'
-          })
-        )
-      )
-    ).toBe(false);
-    expect(
-      hasOwnPoisonedRequestNoteConsumedText(
-        new WasmClientPoisonedError('watchdog', new Error('failed to get input note: ' + noteConsumedText))
-      )
-    ).toBe(false);
-    expect(
-      hasOwnPoisonedRequestNoteConsumedText(
-        new WasmClientPoisonedError(
-          'watchdog',
-          new Error('assertion failed with error code: 644413868907058392 ' + noteConsumedText)
-        )
-      )
-    ).toBe(false);
-
-    // Opaque boundaries on root and cause.
-    for (const prefix of ['RPC error: ', 'data store error: ', 'storage error: ']) {
-      expect(
-        hasOwnPoisonedRequestNoteConsumedText(
-          Object.assign(new WasmClientPoisonedError('watchdog'), { message: prefix + noteConsumedText })
-        )
-      ).toBe(false);
-      expect(
-        hasOwnPoisonedRequestNoteConsumedText(
-          new WasmClientPoisonedError('watchdog', new Error(prefix + noteConsumedText))
-        )
-      ).toBe(false);
-    }
-
-    // Depth, truncation, cycle, and throwing Proxy handling.
-    expect(
-      hasOwnPoisonedRequestNoteConsumedText(
-        new WasmClientPoisonedError('watchdog', wrapDepth(new Error(noteConsumedText), 5))
-      )
-    ).toBe(false);
-    expect(
-      hasOwnPoisonedRequestNoteConsumedText(
-        Object.assign(new WasmClientPoisonedError('watchdog', wrapDepth(new Error('end'), 63)), {
-          message: noteConsumedText
-        })
-      )
-    ).toBe(false);
-    const poisonedCycleA = new WasmClientPoisonedError('watchdog');
+    const poisonedCycleA = poisoned();
     const poisonedCycleB = new Error(noteConsumedText, { cause: poisonedCycleA });
     Object.defineProperty(poisonedCycleA, 'cause', { value: poisonedCycleB, configurable: true });
-    expect(hasOwnPoisonedRequestNoteConsumedText(poisonedCycleA)).toBe(true);
+    expect(check(poisonedCycleA)).toBe(true);
     const cleanCycleA = new Error(noteConsumedText);
-    const cleanCycleB = new Error('mid', { cause: cleanCycleA });
-    Object.defineProperty(cleanCycleA, 'cause', { value: cleanCycleB, configurable: true });
-    expect(hasOwnPoisonedRequestNoteConsumedText(cleanCycleA)).toBe(false);
+    Object.defineProperty(cleanCycleA, 'cause', {
+      value: new Error('mid', { cause: cleanCycleA }),
+      configurable: true
+    });
+    expect(check(cleanCycleA)).toBe(false);
     const proxyTrap = jest.fn(() => {
       throw new Error('trap');
     });
-    expect(hasOwnPoisonedRequestNoteConsumedText(new Proxy({}, { getOwnPropertyDescriptor: proxyTrap }))).toBe(false);
+    expect(check(new Proxy({}, { getOwnPropertyDescriptor: proxyTrap }))).toBe(false);
     expect(proxyTrap).toHaveBeenCalled();
     let deepProto: object = { name: 'WasmClientPoisonedError' };
     for (let i = 0; i < 17; i++) deepProto = Object.create(deepProto);
-    expect(
-      hasOwnPoisonedRequestNoteConsumedText(Object.assign(Object.create(deepProto), { message: noteConsumedText }))
-    ).toBe(false);
+    expect(check(Object.assign(Object.create(deepProto), { message: noteConsumedText }))).toBe(false);
   });
 });
 
