@@ -4,6 +4,9 @@ import { join } from 'node:path';
 import { annotateCrash, snapshotCrashDiagnostics } from './crash-diagnostics';
 import { SUBMIT_ENDPOINTS, SUBMIT_GRPC_STATUSES } from './transaction-failure';
 import {
+  BRIDGE_DEPOSIT_NOTICE_REASONS,
+  BRIDGE_DEPOSIT_NOTICE_ROUTES,
+  BRIDGE_DEPOSIT_NOTICE_STEPS,
   PERPS_ORDER_ERROR_CODES,
   PERPS_ORDER_SUBMIT_ORIGINS,
   annotateUiProducer,
@@ -321,4 +324,69 @@ it('accepts only closed perps order submit origin and error code evidence on inl
   }
   expect(getter).not.toHaveBeenCalled();
   expect(JSON.stringify(snapshotCrashDiagnostics(root))).not.toContain(canary);
+});
+
+it('accepts only closed bridge deposit notice diagnostics on raw_bridge_deposit_failed/notice', () => {
+  const id = 'raw_bridge_deposit_failed';
+  for (const step of BRIDGE_DEPOSIT_NOTICE_STEPS) {
+    for (const route of BRIDGE_DEPOSIT_NOTICE_ROUTES) {
+      for (const reason of BRIDGE_DEPOSIT_NOTICE_REASONS) {
+        const value = {
+          kind: 'bridge_deposit_notice',
+          bridgeDepositNoticeStep: step,
+          bridgeDepositNoticeRoute: route,
+          bridgeDepositNoticeReason: reason
+        };
+        expect(validateUiEvidence(id, 'notice', value)).toEqual(value);
+      }
+    }
+  }
+
+  const valid = {
+    kind: 'bridge_deposit_notice',
+    bridgeDepositNoticeStep: 'address',
+    bridgeDepositNoticeRoute: 'usdcx',
+    bridgeDepositNoticeReason: 'terms_circle_changed'
+  } as const;
+  const canary = '0x9a2f6A2C2b5E7D2bC1a0F4b47cCF4d5F1A0dE9b3 mtst1qprivate 123.456 tx-42';
+  const root = new Error(canary);
+  annotateCrash(root, { userErrorId: id, userErrorSurface: 'notice' });
+  annotateUiProducer(root, id, 'notice', valid);
+  expect(snapshotCrashDiagnostics(root)).toEqual({
+    userErrorId: id,
+    userErrorSurface: 'notice',
+    bridgeDepositNoticeStep: 'address',
+    bridgeDepositNoticeRoute: 'usdcx',
+    bridgeDepositNoticeReason: 'terms_circle_changed'
+  });
+  expect(validateUiEvidence(id, 'status_screen', valid)).toBeUndefined();
+  expect(validateUiEvidence('raw_bridge_deposit_submit_failed', 'notice', valid)).toBeUndefined();
+  expect(validateUiEvidence('usdcxForwardQuoteUnavailable', 'notice', valid)).toBeUndefined();
+
+  const getter = jest.fn(() => 'address');
+  for (const hostile of [
+    { ...valid, bridgeDepositNoticeStep: canary },
+    { ...valid, bridgeDepositNoticeRoute: 'solana' },
+    { ...valid, bridgeDepositNoticeReason: canary },
+    { ...valid, amount: '123.456' },
+    Object.create(valid),
+    Object.defineProperty(
+      {
+        kind: valid.kind,
+        bridgeDepositNoticeRoute: valid.bridgeDepositNoticeRoute,
+        bridgeDepositNoticeReason: valid.bridgeDepositNoticeReason
+      },
+      'bridgeDepositNoticeStep',
+      { enumerable: true, get: getter }
+    )
+  ]) {
+    annotateUiProducer(root, id, 'notice', valid);
+    annotateUiProducer(root, id, 'notice', hostile);
+    expect(snapshotCrashDiagnostics(root)).toEqual({ userErrorId: id, userErrorSurface: 'notice' });
+  }
+  expect(getter).not.toHaveBeenCalled();
+  expect(JSON.stringify(snapshotCrashDiagnostics(root))).not.toContain('0x9a2f');
+  expect(JSON.stringify(snapshotCrashDiagnostics(root))).not.toContain('mtst1qprivate');
+  expect(JSON.stringify(snapshotCrashDiagnostics(root))).not.toContain('123.456');
+  expect(JSON.stringify(snapshotCrashDiagnostics(root))).not.toContain('tx-42');
 });

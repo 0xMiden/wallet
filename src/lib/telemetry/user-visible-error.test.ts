@@ -287,6 +287,16 @@ const uiCases = [
     'encryptedWalletFileWrongNetwork',
     'field',
     { kind: 'backup_network_failure', backupNetworkFailureStage: 'genesis_header' }
+  ],
+  [
+    'raw_bridge_deposit_failed',
+    'notice',
+    {
+      kind: 'bridge_deposit_notice',
+      bridgeDepositNoticeStep: 'address',
+      bridgeDepositNoticeRoute: 'usdcx',
+      bridgeDepositNoticeReason: 'terms_circle_changed'
+    }
   ]
 ] as const;
 it.each(uiCases)('carries exact UI producer evidence for %s through the reporting root', (id, surface, evidence) => {

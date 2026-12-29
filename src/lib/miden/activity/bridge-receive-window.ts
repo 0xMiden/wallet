@@ -1,4 +1,5 @@
 import { getBridgeConfigSnapshot } from 'lib/remote-config/runtime';
+import type { BridgeTimeoutCutoffBasis } from 'lib/telemetry/bridge-receive-failure';
 import { isUsdcxExecutorSource } from 'lib/usdcx/constant';
 
 import { IBridgedReceiveExtraInputs, ITransaction } from '../db/types';
@@ -22,19 +23,37 @@ function holdsExecutableMessage(inputs: IBridgedReceiveExtraInputs): boolean {
   );
 }
 
+export interface CutoffStartInfo {
+  startSec: number;
+  basis: BridgeTimeoutCutoffBasis;
+}
+
 /**
- * When a row's week starts: a ready row's at its attestation, a saved Arc execute's when it was saved and a reverted
- * one's when the revert reopened the leg, so a deposit attested, executed or reverted late in its first week gets a
- * week of its own.
+ * When a row's week starts and which timestamp field drove it: a ready row's at its attestation, a retried locked Epoch
+ * deposit's at its retry, a saved Arc execute's when it was saved and a reverted one's when the revert reopened the leg,
+ * so a deposit attested, executed or reverted late in its first week gets a week of its own.
  */
-function cutoffStart(row: Pick<ITransaction, 'initiatedAt'>, inputs: IBridgedReceiveExtraInputs): number {
-  if (inputs.phase === 'ready') return inputs.readyAt ?? row.initiatedAt;
+export function resolveCutoffStart(
+  row: Pick<ITransaction, 'initiatedAt'>,
+  inputs: IBridgedReceiveExtraInputs
+): CutoffStartInfo {
+  if (inputs.phase === 'ready') {
+    return inputs.readyAt !== undefined
+      ? { startSec: inputs.readyAt, basis: 'ready_at' }
+      : { startSec: row.initiatedAt, basis: 'initiated_at' };
+  }
   // A locked Epoch deposit that a retry registered again gets a week from the retry.
   const reallocatedAt = inputs.epochLockedDeposit?.reallocatedAt;
-  if (reallocatedAt !== undefined) return reallocatedAt;
+  if (reallocatedAt !== undefined) return { startSec: reallocatedAt, basis: 'reallocated_at' };
   const leg = inputs.cctp;
-  if (leg?.executeTxHash !== undefined) return leg.executeSavedAt ?? row.initiatedAt;
-  return leg?.revertedAt ?? row.initiatedAt;
+  if (leg?.executeTxHash !== undefined) {
+    return leg.executeSavedAt !== undefined
+      ? { startSec: leg.executeSavedAt, basis: 'execute_saved_at' }
+      : { startSec: row.initiatedAt, basis: 'initiated_at' };
+  }
+  return leg?.revertedAt !== undefined
+    ? { startSec: leg.revertedAt, basis: 'reverted_at' }
+    : { startSec: row.initiatedAt, basis: 'initiated_at' };
 }
 
 /**
@@ -56,5 +75,5 @@ export function withinDeliveryWindow(
   inputs: IBridgedReceiveExtraInputs,
   cutoffSec: number
 ): boolean {
-  return cutoffStart(row, inputs) >= cutoffSec || holdsExecutableMessage(inputs);
+  return resolveCutoffStart(row, inputs).startSec >= cutoffSec || holdsExecutableMessage(inputs);
 }

@@ -31,7 +31,13 @@ import { initBridgeConfig } from 'lib/remote-config/runtime';
 import {
   readRecordedBridgeSourceRoute,
   type BridgeOrphanCheck,
-  type BridgeReceiveFailureStep
+  type BridgeReceiveFailureStep,
+  type BridgeTimeoutCctpForwardState,
+  type BridgeTimeoutCctpProof,
+  type BridgeTimeoutCctpReopened,
+  type BridgeTimeoutDiagnostics,
+  type BridgeTimeoutMintClaim,
+  type BridgeTimeoutPhase
 } from 'lib/telemetry/bridge-receive-failure';
 import {
   fetchXReserveAttestations,
@@ -43,6 +49,7 @@ import {
 import {
   fetchAttestedCctpMessage,
   cctpAllowsManualExecution,
+  isCctpForwardFailed,
   revertedExecuteLeg,
   stalledExecuteLeg,
   USDCX_EXECUTE_STALL_SEC
@@ -59,7 +66,7 @@ import {
   resolveBridgeInNoteId
 } from './bridge-in';
 import { getDepositMintClaim } from './bridge-in-claim';
-import { isAttestedReady, withinDeliveryWindow } from './bridge-receive-window';
+import { isAttestedReady, resolveCutoffStart, withinDeliveryWindow } from './bridge-receive-window';
 import { IBridgedReceiveExtraInputs, ITransaction, IUsdcxCctpLeg } from '../db/types';
 import { updateBridgedReceivePhase } from '../transaction/complete';
 
@@ -129,7 +136,7 @@ function relayFailure(messageKey: string, cause: Error): RelayJobFailure {
   return {
     error: getMessage(messageKey),
     errorId: 'raw_bridge_deposit_failed',
-    failure: { step: 'wallet_deposit', cause, requestClient: 'relay' }
+    failure: { step: 'wallet_deposit', cause, requestClient: 'relay', origin: 'reconciler' }
   };
 }
 
@@ -211,7 +218,10 @@ async function reconcileEpochRelayJob(
     await updateBridgedReceivePhase(
       row.id,
       'failed',
-      { error: EPOCH_INTERRUPTED_BEFORE_INTENT, failure: { step: 'submission_interrupted', orphanCheck } },
+      {
+        error: EPOCH_INTERRUPTED_BEFORE_INTENT,
+        failure: { step: 'submission_interrupted', orphanCheck, origin: 'reconciler' }
+      },
       undefined,
       { canUpdate }
     );
@@ -257,7 +267,7 @@ async function reconcileAgglayerRow(
     }
     await updateBridgedReceivePhase(row.id, 'failed', {
       error: INTERRUPTED_BEFORE_HASH,
-      failure: { step: 'submission_interrupted', orphanCheck }
+      failure: { step: 'submission_interrupted', orphanCheck, origin: 'reconciler' }
     });
     return;
   }
@@ -283,7 +293,7 @@ async function reconcileAgglayerRow(
       const revert = new EvmTransactionRevertedError(chain.name);
       await updateBridgedReceivePhase(row.id, 'failed', {
         error: revert.message,
-        failure: { step: 'reconciler_receipt', cause: revert }
+        failure: { step: 'reconciler_receipt', cause: revert, origin: 'reconciler' }
       });
       return;
     }
@@ -328,7 +338,7 @@ async function reconcileEpochRow(
     }
     await updateBridgedReceivePhase(row.id, 'failed', {
       error: EPOCH_INTERRUPTED_BEFORE_INTENT,
-      failure: { step: 'submission_interrupted', orphanCheck }
+      failure: { step: 'submission_interrupted', orphanCheck, origin: 'reconciler' }
     });
     return;
   }
@@ -353,7 +363,7 @@ async function reconcileEpochRow(
     if (midenLeg && midenLeg.status.toLowerCase() === 'failed') {
       await updateBridgedReceivePhase(row.id, 'failed', {
         error: 'The Epoch bridge intent failed.',
-        failure: { step: 'epoch_intent_failed' }
+        failure: { step: 'epoch_intent_failed', origin: 'reconciler' }
       });
     }
   } catch (error) {
@@ -452,7 +462,8 @@ async function reconcileUsdcxRow(
       failure: {
         step: 'submission_interrupted',
         orphanCheck,
-        sourceRoute: readRecordedBridgeSourceRoute(inputs.usdcxSource?.route) ?? 'unrecorded'
+        sourceRoute: readRecordedBridgeSourceRoute(inputs.usdcxSource?.route) ?? 'unrecorded',
+        origin: 'reconciler'
       }
     });
     return;
@@ -474,7 +485,7 @@ async function reconcileUsdcxRow(
       case 'mismatch':
         await updateBridgedReceivePhase(row.id, 'failed', {
           error: USDCX_MISMATCH_ERRORS[verdict.field],
-          failure: { step: USDCX_MISMATCH_STEPS[verdict.field] }
+          failure: { step: USDCX_MISMATCH_STEPS[verdict.field], origin: 'reconciler' }
         });
         return;
       case 'unreadable':
@@ -686,16 +697,104 @@ async function reconcileUsdcxExecutorRow(
   else await updateBridgedReceivePhase(row.id, 'delivering', execution);
 }
 
+function classifyTimeoutPhase(phase: unknown): BridgeTimeoutPhase {
+  return phase === 'submitting' || phase === 'delivering' || phase === 'ready' ? phase : 'other';
+}
+
+function classifyCctpForwardState(raw: unknown): BridgeTimeoutCctpForwardState {
+  if (raw === undefined) return 'absent';
+  if (typeof raw !== 'string') return 'other';
+  const trimmed = raw.trim();
+  if (!trimmed) return 'absent';
+  if (isCctpForwardFailed(trimmed)) return 'failed';
+  const upper = trimmed.toUpperCase();
+  if (upper === 'PENDING') return 'pending';
+  if (upper === 'COMPLETE') return 'complete';
+  return 'other';
+}
+
+function classifyCctpProof(leg: IUsdcxCctpLeg): BridgeTimeoutCctpProof {
+  const hasMessage = leg.message !== undefined;
+  const hasAttestation = leg.attestation !== undefined;
+  if (hasMessage && hasAttestation) return 'both';
+  if (hasMessage) return 'message_only';
+  if (hasAttestation) return 'attestation_only';
+  return 'none';
+}
+
+function classifyCctpReopened(leg: IUsdcxCctpLeg): BridgeTimeoutCctpReopened {
+  const hasReverted = leg.revertedExecuteTxHash !== undefined;
+  const hasStalled = leg.stalledExecuteTxHash !== undefined;
+  if (hasReverted && hasStalled) return 'both';
+  if (hasReverted) return 'reverted';
+  if (hasStalled) return 'stalled';
+  return 'none';
+}
+
+function buildDeliveryTimeoutDiagnostics(
+  row: ITransaction,
+  inputs: IBridgedReceiveExtraInputs,
+  mintClaim: BridgeTimeoutMintClaim
+): BridgeTimeoutDiagnostics {
+  const base: BridgeTimeoutDiagnostics = {
+    bridgeTimeoutPhase: classifyTimeoutPhase(inputs.phase),
+    bridgeTimeoutCutoffBasis: resolveCutoffStart(row, inputs).basis,
+    bridgeTimeoutMintClaim: mintClaim,
+    bridgeTimeoutSourceHash: inputs.evmTxHash ? 'present' : 'absent',
+    bridgeTimeoutOwned: hasBridgeOperation(row) ? 'yes' : 'no'
+  };
+  if (inputs.provider !== 'usdcx') return base;
+  const leg = inputs.cctp;
+  if (!leg) return { ...base, bridgeTimeoutCctpLeg: 'absent' };
+  return {
+    ...base,
+    bridgeTimeoutCctpLeg: 'present',
+    bridgeTimeoutCctpForwarded: leg.forwarded === true ? 'yes' : leg.forwarded === false ? 'no' : 'unrecorded',
+    bridgeTimeoutCctpForwardState: classifyCctpForwardState(leg.forwardState),
+    bridgeTimeoutCctpProof: classifyCctpProof(leg),
+    bridgeTimeoutCctpExecuteHash: leg.executeTxHash !== undefined ? 'present' : 'absent',
+    bridgeTimeoutCctpReopened: classifyCctpReopened(leg)
+  };
+}
+
+function sameTimeoutDiagnostics(left: BridgeTimeoutDiagnostics, right: BridgeTimeoutDiagnostics): boolean {
+  const leftKeys = Object.keys(left) as (keyof BridgeTimeoutDiagnostics)[];
+  const rightKeys = Object.keys(right) as (keyof BridgeTimeoutDiagnostics)[];
+  return leftKeys.length === rightKeys.length && leftKeys.every(key => left[key] === right[key]);
+}
+
+function canCommitDeliveryTimeout(
+  snapshot: IBridgedReceiveExtraInputs,
+  expectedTimeout: BridgeTimeoutDiagnostics,
+  mintClaim: BridgeTimeoutMintClaim,
+  cutoffSec: number
+): (current: ITransaction) => boolean {
+  return current => {
+    const latest: IBridgedReceiveExtraInputs | undefined = current.extraInputs;
+    if (latest === undefined || latest.provider !== snapshot.provider || latest.readyAt !== snapshot.readyAt) {
+      return false;
+    }
+    if (
+      readRecordedBridgeSourceRoute(latest.usdcxSource?.route) !==
+      readRecordedBridgeSourceRoute(snapshot.usdcxSource?.route)
+    ) {
+      return false;
+    }
+    if (withinDeliveryWindow(current, latest, cutoffSec)) return false;
+    return sameTimeoutDiagnostics(buildDeliveryTimeoutDiagnostics(current, latest, mintClaim), expectedTimeout);
+  };
+}
+
 /**
  * Whether the minted note of an attested deposit is assigned to it (`getDepositMintClaim`). A read that fails gives
- * false, so the row times out as before: a timed-out attested deposit still takes its note.
+ * `read_failed`, so the row times out as before: a timed-out attested deposit still takes its note.
  */
-async function hasMintClaim(row: ITransaction): Promise<boolean> {
+async function readMintClaimStatus(row: ITransaction): Promise<'present' | 'none' | 'read_failed'> {
   try {
-    return (await getDepositMintClaim(row)) !== undefined;
+    return (await getDepositMintClaim(row)) !== undefined ? 'present' : 'none';
   } catch (error) {
     console.warn('[bridge-receive] could not read the claim of a deposit note', row.id, error);
-    return false;
+    return 'read_failed';
   }
 }
 
@@ -749,11 +848,27 @@ async function reconcileRow(
     // The note of an attested deposit is on Miden and remains assigned while its claim is live or failed, so the
     // delivery did not time out. Only a row that `takeUsdcxBridgeInInfo` pairs at any age stays open, so a later claim
     // always finds it.
-    if (isAttestedReady(inputs) && (await hasMintClaim(row))) return;
-    await updateBridgedReceivePhase(row.id, 'failed', {
-      error: BRIDGE_DELIVERY_TIMED_OUT,
-      failure: { step: 'delivery_timed_out' }
-    });
+    let mintClaim: BridgeTimeoutMintClaim = 'not_checked';
+    if (isAttestedReady(inputs)) {
+      const claimStatus = await readMintClaimStatus(row);
+      if (claimStatus === 'present') return;
+      mintClaim = claimStatus;
+    }
+    const timeout = buildDeliveryTimeoutDiagnostics(row, inputs, mintClaim);
+    await updateBridgedReceivePhase(
+      row.id,
+      'failed',
+      {
+        error: BRIDGE_DELIVERY_TIMED_OUT,
+        failure: {
+          step: 'delivery_timed_out',
+          origin: 'reconciler',
+          timeout
+        }
+      },
+      undefined,
+      { canUpdate: canCommitDeliveryTimeout(inputs, timeout, mintClaim, cutoffSec) }
+    );
     return;
   }
   // Circle already attested a ready row; only its mint's consume moves it on.

@@ -15,6 +15,7 @@
 // into either bundle and the zero-runtime-dependency rule still holds.
 
 import type { KernelProgramDiagnostics } from 'lib/telemetry/kernel-program-diagnostics';
+import type { OffscreenGuardianDiagnostics } from 'lib/telemetry/offscreen-guardian-diagnostics';
 import type {
   ProofFreshnessUnknownDiagnostics,
   StaleProofDiagnostics
@@ -254,8 +255,29 @@ export type OffscreenCallResponse =
       errorVaultShortfall?: VaultShortfallDiagnostics;
       errorPreflightSyncErrorClass?: PreflightSyncIpcErrorClass;
       errorKernelProgram?: KernelProgramDiagnostics;
+      errorOffscreenGuardian?: OffscreenGuardianDiagnostics;
       errorTransactionExecution?: TransactionExecutionDiagnostics;
     };
+
+export const OFFSCREEN_RECONSTRUCTED_ERROR_NAMES = [
+  'WasmClientPoisonedError',
+  'StaleProofError',
+  'ProofFreshnessUnknownError',
+  'CalendarRecallReviewRequiredError',
+  'GuardianHistoryFeeUnavailableError',
+  'GuardianHistoryFeeLookupError',
+  'GuardianHistoryDataError',
+  'RecoveryContextReplacedError',
+  'WalletStorageUnavailableError'
+] as const;
+
+export type OffscreenReconstructedErrorName = (typeof OFFSCREEN_RECONSTRUCTED_ERROR_NAMES)[number];
+
+const OFFSCREEN_RECONSTRUCTED_ERROR_NAME_SET: ReadonlySet<string> = new Set(OFFSCREEN_RECONSTRUCTED_ERROR_NAMES);
+
+export function isOffscreenReconstructedErrorName(name: unknown): name is OffscreenReconstructedErrorName {
+  return typeof name === 'string' && OFFSCREEN_RECONSTRUCTED_ERROR_NAME_SET.has(name);
+}
 
 export const VAULT_SHORTFALL_OFFSCREEN_METHODS = [
   'consumeNoteId',

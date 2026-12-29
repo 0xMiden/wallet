@@ -157,7 +157,7 @@ export async function recoverOwnedCctpSourceProof(row: ITransaction, source: Usd
     await updateBridgedReceivePhase(
       row.id,
       'failed',
-      { error: cause.message, failure: { step: 'reconciler_receipt', cause } },
+      { error: cause.message, failure: { step: 'reconciler_receipt', cause, origin: 'reconciler' } },
       undefined,
       { canUpdate: current => cctpSourceStillCurrent(row, current) }
     );

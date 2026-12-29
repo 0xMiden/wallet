@@ -589,7 +589,8 @@ const failedAt = (
     step,
     cause: expect.any(Error),
     ...(BALANCE_CHECK_OF[errorId] === undefined ? {} : { balanceCheck: BALANCE_CHECK_OF[errorId] }),
-    ...(requestClient === undefined ? {} : { requestClient })
+    ...(requestClient === undefined ? {} : { requestClient }),
+    origin: 'deposit_screen'
   }
 });
 /** The library error the crash report names for the cause the last failure write handed it. */
@@ -996,7 +997,11 @@ describe('EvmBridgeDepositScreen USDCx route', () => {
         ? {
             error: error.message,
             errorId: 'raw_bridge_deposit_failed',
-            failure: { step: broadcast ? 'deposit_receipt' : 'precheck_route', cause: error }
+            failure: {
+              step: broadcast ? 'deposit_receipt' : 'precheck_route',
+              cause: error,
+              origin: 'deposit_screen'
+            }
           }
         : { evmTxHash: `0x${'2'.repeat(64)}` }
     );
@@ -2424,7 +2429,8 @@ describe('EvmBridgeDepositScreen USDCx route', () => {
         failure: {
           step: stage === 'prompt' ? 'wallet_approve' : 'approve_receipt',
           cause: error,
-          ...(stage === 'prompt' ? { requestClient: native ? 'native_reown' : 'wagmi' } : {})
+          ...(stage === 'prompt' ? { requestClient: native ? 'native_reown' : 'wagmi' } : {}),
+          origin: 'deposit_screen'
         }
       });
       const lastCall = jest.mocked(updateBridgedReceivePhase).mock.calls.at(-1);
@@ -2442,7 +2448,7 @@ describe('EvmBridgeDepositScreen USDCx route', () => {
       expect(updateBridgedReceivePhase).toHaveBeenCalledWith('bridge-tx', 'failed', {
         error: 'The connected EVM wallet provider is unavailable.',
         errorId: 'raw_bridge_deposit_failed',
-        failure: { step: 'provider_unavailable' }
+        failure: { step: 'provider_unavailable', origin: 'deposit_screen' }
       })
     );
     expect(runUsdcxDeposit).not.toHaveBeenCalled();

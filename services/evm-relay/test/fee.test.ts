@@ -77,21 +77,30 @@ describe('the fee rule', () => {
     const fee = exactFee(example);
     // 5.25e12 wei at 3456.78 USD/ETH costs 0.018148095 USD.
     expect(fee.numerator * 1000n).toBe(fee.denominator * 18_148_095n);
-    // The quote adds no margin: it only rounds up.
-    expect(quotedFee(fee)).toBe(18_149n);
+    // The quote adds 10 %, then rounds up: 19962.9045 base units.
+    expect(quotedFee(fee)).toBe(19_963n);
   });
 
   it('gives the cost in wei for a fee in the native coin, and reads no price', () => {
     const fee = exactFee({ ...example, native: true, nativePrice: price('0.1'), tokenPrice: price('9') });
     expect(fee).toEqual({ numerator: 250_000n * 21_000_000n, denominator: 1n });
-    expect(quotedFee(fee)).toBe(5_250_000_000_000n);
+    expect(quotedFee(fee)).toBe(5_775_000_000_000n);
   });
 
   it('prices a token against the native coin', () => {
     // 5.25e12 wei at 2000 USD/ETH costs 0.0105 USD, or 10.5 base units at 100000 USD/BTC.
     const fee = exactFee({ ...example, nativePrice: price('2000'), tokenPrice: price('100000'), tokenDecimals: 8 });
     expect(fee.numerator * 10n).toBe(fee.denominator * 105n);
-    expect(quotedFee(fee)).toBe(11n);
+    // 11.55 base units with the margin. One rounding gives 12; a rounding before the margin would give 13.
+    expect(quotedFee(fee)).toBe(12n);
+  });
+
+  it('covers the gas price rise of the relay 0x19007964…, which had no margin', () => {
+    // The quote: 753000 gas at 0.2481 gwei. The receipt: 746240 gas at 0.261318885 gwei. The price of ETH is the same.
+    const quoted = exactFee({ ...example, gas: 753_000n, gasPrice: 248_100_000n });
+    const paid = exactFee({ ...example, gas: 746_240n, gasPrice: 261_318_885n });
+    expect(quoted.numerator * paid.denominator).toBeLessThan(paid.numerator * quoted.denominator);
+    expect(quotedFee(quoted) * paid.denominator).toBeGreaterThan(paid.numerator);
   });
 
   it('quotes at least 1 base unit, because a fee call of 0 is not a fee call', () => {

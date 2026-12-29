@@ -28,7 +28,11 @@ import {
 } from 'lib/miden/guardian/post-switch-state';
 import { rotationVerdict } from 'lib/miden/guardian/rotation-verdict';
 import * as Repo from 'lib/miden/repo';
-import { readRecordedBridgeSourceRoute, type BridgeReceiveFailureSource } from 'lib/telemetry/bridge-receive-failure';
+import {
+  bridgeSourceNetworkOf,
+  readRecordedBridgeSourceRoute,
+  type BridgeReceiveFailureSource
+} from 'lib/telemetry/bridge-receive-failure';
 import { classifyError } from 'lib/telemetry/classify';
 import { withCompletionStep } from 'lib/telemetry/crash-diagnostics';
 import { reportOperation } from 'lib/telemetry/report-operation';
@@ -1825,6 +1829,13 @@ export const updateBridgedReceivePhase = async (
     const sourceRoute =
       source?.sourceRoute ??
       (inputs?.provider === 'usdcx' ? readRecordedBridgeSourceRoute(inputs.usdcxSource?.route) : undefined);
+    const storedChainId =
+      inputs?.provider === 'usdcx'
+        ? inputs.usdcxSource?.chain?.id
+        : inputs?.provider === 'agglayer'
+          ? inputs.agglayerRoute?.chainId
+          : undefined;
+    const sourceNetwork = source?.sourceNetwork ?? bridgeSourceNetworkOf(storedChainId ?? inputs?.sourceChainId);
     reportTransactionFailure({
       point: 'bridge_receive_settlement',
       type: failed.type,
@@ -1833,7 +1844,12 @@ export const updateBridgedReceivePhase = async (
       diagnostics: failed.failureDiagnostics,
       lastDeferral: failed.lastDeferral,
       error: extra?.error ?? failed.rawError ?? failed.error,
-      bridgeReceive: { ...source, route: inputs?.provider, ...(sourceRoute === undefined ? {} : { sourceRoute }) }
+      bridgeReceive: {
+        ...source,
+        route: inputs?.provider,
+        ...(sourceRoute === undefined ? {} : { sourceRoute }),
+        sourceNetwork
+      }
     });
   }
 

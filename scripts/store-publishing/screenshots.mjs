@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { basename } from 'node:path';
+import { stateOf } from './apple.mjs';
 import { validateScreenshotJournal } from './screenshot-journal.mjs';
 
 class ScreenshotError extends Error {}
@@ -302,7 +303,7 @@ export async function inventoryScreenshots(client, options) {
       });
     }
   }
-  return { ...selected, versionId: version.id, state: version.attributes?.appStoreState, sets, localizations };
+  return { ...selected, versionId: version.id, state: stateOf(version), sets, localizations };
 }
 
 function sameImage(actual, desired) {

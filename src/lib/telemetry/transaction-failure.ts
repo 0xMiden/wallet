@@ -23,9 +23,12 @@ import { isHotKeyFailure } from 'lib/secure-hot-key/failure';
 import { isReownIOSFailure } from 'lib/walletconnect/native-request-failure';
 
 import {
+  annotateBridgeRelayDiagnostics,
+  annotateBridgeTimeout,
   type BridgeReceiveFailure,
-  bridgeReceiveIdentity,
+  type BridgeRelayDiagnostics,
   bridgeReceiveNativeFailure,
+  describeBridgeReceiveFailure,
   REOWN_NATIVE_ORIGINS,
   REOWN_WALLET_RESPONSE_CODES,
   REOWN_REQUEST_AGES,
@@ -41,6 +44,7 @@ import { annotateGuardianProving, snapshotGuardianProving } from './guardian-pro
 import { annotateHotKeyHardware, snapshotHotKeyHardware, type HotKeyHardwareDiagnostics } from './hot-key-diagnostics';
 import { annotateKernelProgram, snapshotKernelProgram } from './kernel-program-diagnostics';
 import { transferOffscreenDeadline } from './offscreen-deadline-diagnostics';
+import { annotateOffscreenGuardian, snapshotOffscreenGuardian } from './offscreen-guardian-diagnostics';
 import {
   annotateProofFreshnessUnknown,
   annotateStaleProof,
@@ -1235,7 +1239,9 @@ export function reportTransactionFailure(failure: TransactionFailure): void {
         : 'unknown';
     const proving: (typeof PROVING_PREFERENCES)[number] =
       failure.delegateTransaction === true ? 'delegated' : failure.delegateTransaction === false ? 'local' : 'unknown';
-    const bridge = failure.bridgeReceive === undefined ? '' : `; ${bridgeReceiveIdentity(failure.bridgeReceive)}`;
+    const bridgeDetails =
+      failure.bridgeReceive === undefined ? undefined : describeBridgeReceiveFailure(failure.bridgeReceive);
+    const bridge = bridgeDetails === undefined ? '' : `; ${bridgeDetails.identity}`;
     const claim =
       type === 'consume'
         ? [
@@ -1364,6 +1370,7 @@ export function reportTransactionFailure(failure: TransactionFailure): void {
       annotateProofFreshnessUnknown(report, snapshotProofFreshnessUnknown(failure.error));
     if (reason === 'stale_proof') annotateStaleProof(report, snapshotStaleProof(failure.error));
     annotateGuardianProving(report, snapshotGuardianProving(failure.error));
+    if (realm === 'offscreen') annotateOffscreenGuardian(report, snapshotOffscreenGuardian(failure.error));
     if (hotKeyHardware !== undefined) annotateHotKeyHardware(report, hotKeyHardware);
     if (reason === undefined && identity === `${coined('transaction_execution_failed')}; cause kernel_program`) {
       const kernelProgram = snapshotKernelProgram(failure.error) ?? classifyKernelProgramDiagnostics(failure.error);
@@ -1461,6 +1468,16 @@ export function reportTransactionFailure(failure: TransactionFailure): void {
         bridgeOrphanCheck: bridgeSource.orphanCheck,
         bridgeSourceRoute: bridgeSource.sourceRoute
       });
+      if (bridgeSource.step === 'delivery_timed_out') {
+        annotateBridgeTimeout(report, bridgeSource.timeout);
+      }
+      const bridgeRelayError = bridgeDetails?.relayError;
+      const bridgeRelay: BridgeRelayDiagnostics = {
+        ...(bridgeRelayError === undefined ? {} : { bridgeRelayError }),
+        ...(bridgeSource.origin === undefined ? {} : { bridgeReceiveFailureOrigin: bridgeSource.origin }),
+        ...(bridgeSource.sourceNetwork === undefined ? {} : { bridgeSourceNetwork: bridgeSource.sourceNetwork })
+      };
+      annotateBridgeRelayDiagnostics(report, bridgeRelay);
     }
     const candidate =
       type === 'bridged-receive' && (platform === 'android' || platform === 'ios')

@@ -130,7 +130,7 @@ gh workflow run publish-stores.yml --repo 0xMiden/wallet --ref main \
 
 For `submit` or `release`, also supply `-f state_run_id="$PREVIOUS_PUBLISH_RUN_ID"` from the matching publishing run. A failed run requires a validated pending journal for the selected recovery route. Failed iOS prepare/sync/submit runs can supply exact screenshot recovery state; that journal never substitutes for submit or release upload proof. Failed Chrome recovery still requires the exact-producer upload journal. Keep the same producer, version, network and source. The workflow validates and restores only the matching `WalletStoreState-<platform>-<version>-<network>-<runId>-<runAttempt>` artifact.
 
-Android upload also requires restored state from its `begin-edit` run and an explicit `edit_id`. Android submit requires that same edit ID and `acknowledgement=submit-pending-play-changes`; `begin-edit` requires `acknowledgement=create-new-play-edit`. Other actions use `acknowledgement=none`. Status, iOS prepare and Android begin-edit do not require a producer run. Native mutations except iOS prepare and screenshot synchronization require `build_number`, the same raw suffix from 1 through 999 supplied to the producer. The planner derives Android's version code and checks it against the receipt.
+Android upload also requires restored state from its `begin-edit` run and an explicit `edit_id`. Android submit requires that same edit ID and `acknowledgement=submit-pending-play-changes`; `begin-edit` requires `acknowledgement=create-new-play-edit`. Other actions use `acknowledgement=none`. Status, iOS prepare, iOS cancel-review and Android begin-edit do not require a producer run. iOS `cancel-review` is iOS-only, uses `acknowledgement=none`, and rejects `producer_run_id`, `state_run_id`, `edit_id` and `build_number`. Native mutations except iOS prepare, iOS cancel-review and screenshot synchronization require `build_number`, the same raw suffix from 1 through 999 supplied to the producer. The planner derives Android's version code and checks it against the receipt.
 
 Watch the new publishing run immediately and inspect its result before dispatching the next action. Preserve the resulting state artifact for that next action.
 
@@ -183,6 +183,8 @@ Submission requests review with automatic publication after approval and verifie
 ```sh
 node scripts/store-publishing/cli.mjs ios prepare \
   --version "$VERSION" --source-sha "$SOURCE_SHA" --network "$NETWORK" --confirm "$VERSION"
+node scripts/store-publishing/cli.mjs ios cancel-review \
+  --version "$VERSION" --source-sha "$SOURCE_SHA" --network "$NETWORK" --confirm "$VERSION"
 node scripts/store-publishing/cli.mjs ios upload \
   --version "$VERSION" --source-sha "$SOURCE_SHA" --network "$NETWORK" \
   --build-number "$BUILD_NUMBER" --artifact "$IPA" --receipt "$RECEIPT" --confirm "$VERSION"
@@ -195,7 +197,9 @@ node scripts/store-publishing/cli.mjs ios release \
   --build-number "$BUILD_NUMBER" --confirm "$VERSION"
 ```
 
-`prepare` reuses an existing matching version without editing its release metadata, then applies canonical screenshots for future versions. In particular, reuse the existing `1.17.7` draft and its screenshots untouched. For a future missing version, it creates an automatic-after-approval draft only if no other unreleased version conflicts. Complete and verify required screenshots, privacy, export compliance and review information before submission. Submission fills a missing What's New field with `Various Fixes & Improvements` or the explicit optional notes, preserving existing nonempty text.
+`prepare` reuses an existing matching version without editing its release metadata, then applies canonical screenshots for future versions. In particular, reuse the existing `1.17.7` draft and its screenshots untouched. If no matching version exists and exactly one strictly older `DEVELOPER_REJECTED` draft exists with no active `reviewSubmissions`, `prepare` detaches any linked build and renames that draft in place to the requested automatic-after-approval version after verifying its app identity. For a future missing version with no unreleased draft, it creates an automatic-after-approval draft. Complete and verify required screenshots, privacy, export compliance and review information before submission. Submission fills a missing What's New field with `Various Fixes & Improvements` or the explicit optional notes, preserving existing nonempty text.
+
+`cancel-review` cancels one active Apple `reviewSubmission` (`WAITING_FOR_REVIEW`, `IN_REVIEW` or `UNRESOLVED_ISSUES`) containing only the requested iOS version while the version is in `WAITING_FOR_REVIEW`, `IN_REVIEW`, `REJECTED` or `METADATA_REJECTED`. It skips screenshots and upload attestations and rejects `--build-number` because it does not bind cancellation to a build. If the submission is already `CANCELING`, it returns idempotently without sending another PATCH. On a transport or 5xx error after PATCH, it runs bounded read-only reconciliation without replaying the PATCH and confirms `CANCELING`, or `COMPLETE` paired with `DEVELOPER_REJECTED` on the version.
 
 Wait for the exact uploaded build to finish processing. Submit selects only that version and build and defaults to `--release-policy after-approval`. The existing `1.17.7` draft uses `AFTER_APPROVAL`, and future standard drafts use the same policy. Accepted review submission completes the standard command; Apple publishes after approval without a later release command. Public distribution is claimed only after a read-only store status confirms it.
 
