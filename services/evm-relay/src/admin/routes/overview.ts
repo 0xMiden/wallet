@@ -19,9 +19,10 @@ import {
   LOW_RELAYS_LEFT,
   MAX_BRIDGE_USD,
   MAX_PRICE_DEVIATION_BPS,
-  MIN_SWAP_USD,
+  MIN_SWAP_USD_L1,
   SWAP_QUOTE_SECONDS,
   SWAP_SLIPPAGE_BPS,
+  minSwapUsd,
   type AdminContext,
   type AdminHandler,
   type ChainControlView,
@@ -96,11 +97,11 @@ function swapOf(chain: ChainConfig): SwapAvailability {
   }
 }
 
-function tokensOf(funds: ChainFunds, swap: SwapAvailability): TokenBalance[] {
+function tokensOf(funds: ChainFunds, swap: SwapAvailability, minimumUsd: bigint): TokenBalance[] {
   return funds.tokens.map(({ token, priceSymbol, symbol, decimals, balance }) => {
-    // A stable token counts as 1 USD, so MIN_SWAP_USD whole tokens are worth MIN_SWAP_USD.
+    // A stable token counts as 1 USD, so the minimum in USD is also the minimum in whole tokens.
     const stable = priceSymbol === USD_SYMBOL;
-    const swappable = stable && swap.available && balance >= MIN_SWAP_USD * 10n ** BigInt(decimals);
+    const swappable = stable && swap.available && balance >= minimumUsd * 10n ** BigInt(decimals);
     return { token, symbol, decimals, balance: balance.toString(), stable, swappable };
   });
 }
@@ -130,6 +131,7 @@ async function chainDetailsOf(
   const statsOf = async (): Promise<SenderStats> => context.senders(chain.chainId).stats();
   const [funds, stats] = await Promise.all([readChainFunds(context.rpc, chain, context.relayer, cache), statsOf()]);
   const swap = swapOf(chain);
+  const minimumUsd = minSwapUsd(chain.chainId);
   return {
     ...chainIdentity(chain.chainId),
     status: 'ok',
@@ -139,10 +141,11 @@ async function chainDetailsOf(
       balance: funds.nativeBalance.toString(),
       priceUsd: priceUsdOf(chain, await prices)
     },
-    tokens: tokensOf(funds, swap),
+    tokens: tokensOf(funds, swap, minimumUsd),
     gas: gasStatusOf(stats, funds),
     stats,
     swap,
+    minSwapUsd: Number(minimumUsd),
     gasBridge: gasBridgeOf(chain)
   };
 }
@@ -211,7 +214,7 @@ export function createOverview(cache: TokenFactsCache): AdminHandler {
       revision: context.env.DEPLOYMENT_REVISION ?? 'unknown',
       generatedAt: context.now(),
       limits: {
-        minSwapUsd: Number(MIN_SWAP_USD),
+        minSwapUsd: Number(MIN_SWAP_USD_L1),
         maxBridgeUsd: Number(MAX_BRIDGE_USD),
         slippageBps: Number(SWAP_SLIPPAGE_BPS),
         maxPriceDeviationBps: Number(MAX_PRICE_DEVIATION_BPS),

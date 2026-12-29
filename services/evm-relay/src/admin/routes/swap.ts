@@ -6,7 +6,7 @@
 // - One direction only: a stable fee token of the chain (price symbol `usd`) to the native coin.
 // - The native coin always goes to the relayer. No request field names a recipient, a router, a pool or calldata: the
 //   Worker builds every call from the pinned deployment of src/admin/uniswap.ts.
-// - The amount is at least MIN_SWAP_USD and at most the relayer's balance of the token.
+// - The amount is at least the minimum of the chain (`minSwapUsd`) and at most the relayer's balance of the token.
 // - The output must be within MAX_PRICE_DEVIATION_BPS of the Worker's own price of the native coin. With no price, the
 //   Worker does not swap.
 // - Every transaction goes through the Sender of the chain, which owns the relayer nonce.
@@ -40,9 +40,9 @@ import { parsed } from '../../routes/relay';
 import type { JobNote, RelayJob } from '../../sender';
 import { nativeSymbol } from '../chain-info';
 import {
-  MIN_SWAP_USD,
   REBALANCE_DEADLINE_SECONDS,
   SWAP_QUOTE_SECONDS,
+  minSwapUsd,
   type AdminContext,
   type AdminHandler,
   type RebalanceStep,
@@ -309,8 +309,9 @@ function bestRoute(quotes: readonly (bigint | null)[]): Route | null {
  */
 async function checkedQuote(context: AdminContext, target: RebalanceTarget, amountIn: bigint): Promise<CheckedQuote> {
   const { state, price } = await readRebalance(context, target, amountIn);
-  if (amountIn < MIN_SWAP_USD * 10n ** BigInt(state.decimals)) {
-    throw new ApiError(400, 'amount_too_low', `A rebalance sells at least ${MIN_SWAP_USD} USD of the token.`);
+  const minimumUsd = minSwapUsd(target.chain.chainId);
+  if (amountIn < minimumUsd * 10n ** BigInt(state.decimals)) {
+    throw new ApiError(400, 'amount_too_low', `A rebalance here sells at least ${minimumUsd} USD of the token.`);
   }
   if (amountIn > state.balance) {
     throw new ApiError(409, 'insufficient_balance', 'The relayer holds less of the token than this amount.');

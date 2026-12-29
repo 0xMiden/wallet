@@ -6,7 +6,13 @@ import { encodeFunctionResult, erc20Abi } from 'viem';
 
 import { adminFixture, ADMIN_NOW, OPERATOR_EMAIL, type FakeRpc } from './admin-fakes';
 import { chainEntry, relayConfigOf, TARGET, TEST_EXECUTOR, TestSenders, USDC } from './harness';
-import type { AdminContext, AdminHandler, ChainControlView, RpcView } from '../src/admin/contract';
+import {
+  minSwapUsd,
+  type AdminContext,
+  type AdminHandler,
+  type ChainControlView,
+  type RpcView
+} from '../src/admin/contract';
 import { overview, createOverview } from '../src/admin/routes/overview';
 import { targetsOf } from '../src/call-rules';
 import type { RpcOutcome } from '../src/chain';
@@ -309,6 +315,7 @@ describe('GET /admin/api/overview', () => {
           gas: { level: 'critical', relaysLeft: null, costPerRelayWei: null, costSource: null },
           stats: stats(),
           swap: { available: false, reason: 'native_is_stable' },
+          minSwapUsd: 2,
           // NEAR Intents does not list Arc, and its native coin is USDC.
           gasBridge: false,
           control: defaultView(5042),
@@ -329,6 +336,7 @@ describe('GET /admin/api/overview', () => {
           gas: { level: 'low', relaysLeft: 50, costPerRelayWei: '1000000000000000', costSource: 'history' },
           stats: stats({ recentRelayCostWei: '1000000000000000' }),
           swap: { available: false, reason: 'no_uniswap' },
+          minSwapUsd: 2,
           gasBridge: true,
           control: defaultView(8453),
           rpc: DEPLOY_RPC
@@ -347,6 +355,7 @@ describe('GET /admin/api/overview', () => {
           gas: { level: 'ok', relaysLeft: 3636, costPerRelayWei: '275000000000000', costSource: 'estimate' },
           stats: stats(),
           swap: { available: false, reason: 'no_uniswap' },
+          minSwapUsd: 2,
           gasBridge: true,
           control: defaultView(42161),
           rpc: DEPLOY_RPC
@@ -547,20 +556,24 @@ describe('the gas level', () => {
 });
 
 describe('the rebalance', () => {
-  it('can sell a stable token of at least 5 whole tokens on a chain with Uniswap', async () => {
+  it('has a minimum of 5 USD on Ethereum and Sepolia and 2 USD on every other chain', () => {
+    expect([1, 11155111, 137, 4663, 8453, 42161].map(minSwapUsd)).toEqual([5n, 5n, 2n, 2n, 2n, 2n]);
+  });
+
+  it('can sell a stable token of at least 2 whole tokens on an L2 chain with Uniswap', async () => {
     const { context, rpc } = setup(new Map(), CONFIG, [8453]);
     answerChain(rpc, 8453, {
       native: ETHER,
       fees: { baseFee: GWEI, priorityFee: 0n },
-      tokens: { [BASE_USDC]: usdc(5_000_000n), [USDC]: usdc(4_999_999n) }
+      tokens: { [BASE_USDC]: usdc(2_000_000n), [USDC]: usdc(1_999_999n) }
     });
 
     const chain = chainOf(await overviewBody(context, await overviewWithUniswap([8453])), 8453);
 
     expect(chain.swap).toEqual({ available: true });
     expect(chain.tokens).toEqual([
-      { token: BASE_USDC, symbol: 'USDC', decimals: 6, balance: '5000000', stable: true, swappable: true },
-      { token: USDC, symbol: 'USDC', decimals: 6, balance: '4999999', stable: true, swappable: false }
+      { token: BASE_USDC, symbol: 'USDC', decimals: 6, balance: '2000000', stable: true, swappable: true },
+      { token: USDC, symbol: 'USDC', decimals: 6, balance: '1999999', stable: true, swappable: false }
     ]);
   });
 

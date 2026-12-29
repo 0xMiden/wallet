@@ -1049,7 +1049,7 @@ The relay fees arrive in stable tokens and the gas leaves in the native coin. A 
 
 - One direction only: a stable fee token of the chain (price symbol `usd`) to the native coin. There is no sale of the native coin.
 - The native coin always goes to the relayer. No request field names a recipient, a router, a pool or calldata: the Worker builds every call from the pinned deployment table of `src/admin/uniswap.ts` (`SwapRouter02`, `QuoterV2` and the wrapped native coin of each chain).
-- The amount is at least 5 USD (`MIN_SWAP_USD`) and at most the relayer's balance of the token.
+- The amount is at least 5 USD on Ethereum and Sepolia and 2 USD on every other chain (`minSwapUsd`) and at most the relayer's balance of the token.
 - The quote must be within 3 % (`MAX_PRICE_DEVIATION_BPS`) of the Worker's own price of the native coin. With no price, the Worker does not swap. This check also limits the loss from a pool that someone moved.
 - `minAmountOut` is the quote less 0.5 % (`SWAP_SLIPPAGE_BPS`), and never under the price floor. The swap reverts under it.
 - An approval is for the exact amount, never unlimited. A token with a non-zero allowance that is too low first gets an approval of 0 (the `reset` step), which USDT needs.

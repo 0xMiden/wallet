@@ -15,8 +15,17 @@ import type { NearFetch } from './near';
 // Limits. The Worker applies them; the page only shows them.
 // ---------------------------------------------------------------------------------------------------------------
 
-/** A rebalance sells at least this much of a stable token, in whole USD. A stable token counts as 1 USD. */
-export const MIN_SWAP_USD = 5n;
+/** The L1 chains: Ethereum and Sepolia. A swap costs more gas there, so its minimum is higher. */
+const L1_CHAIN_IDS: ReadonlySet<number> = new Set([1, 11155111]);
+/** A rebalance on an L1 chain sells at least this much of a stable token, in whole USD (a stable token is 1 USD). */
+export const MIN_SWAP_USD_L1 = 5n;
+/** The same minimum on every other chain. */
+export const MIN_SWAP_USD_L2 = 2n;
+
+/** The least that a rebalance on this chain sells, in whole USD. */
+export function minSwapUsd(chainId: number): bigint {
+  return L1_CHAIN_IDS.has(chainId) ? MIN_SWAP_USD_L1 : MIN_SWAP_USD_L2;
+}
 /** The lowest accepted output of a swap is the quoted output less this, in basis points. */
 export const SWAP_SLIPPAGE_BPS = 50n;
 /**
@@ -143,7 +152,7 @@ export interface TokenBalance {
   stable: boolean;
   /**
    * True when a rebalance of this token can start now: it is stable, the chain has a rebalance (`swap.available`) and
-   * the balance is at least MIN_SWAP_USD.
+   * the balance is at least the minimum of the chain (`minSwapUsd`).
    */
   swappable: boolean;
 }
@@ -237,6 +246,8 @@ export interface ChainOverviewOk extends ChainIdentity {
   gas: GasStatus;
   stats: SenderStats;
   swap: SwapAvailability;
+  /** The least that a rebalance on this chain sells, in whole USD. It replaces `limits.minSwapUsd` for the chain. */
+  minSwapUsd: number;
   /**
    * True when the native coin of the chain can be the source or the destination of a gas bridge: NEAR Intents lists
    * it (src/admin/near.ts) and the Worker has a price symbol of it.

@@ -271,7 +271,7 @@ describe('POST /admin/api/swap/quote', () => {
   });
 
   it('refuses less than the minimum amount and more than the balance', async () => {
-    const low = quoteFixture({ chainId: 8453, token: USDC, amountIn: '4999999' });
+    const low = quoteFixture({ chainId: 8453, token: USDC, amountIn: '1999999' });
     await expect(swapQuote(low.context)).rejects.toMatchObject({ status: 400, code: 'amount_too_low' });
     const high = quoteFixture();
     high.state.balance = AMOUNT_IN - 1n;
@@ -279,10 +279,10 @@ describe('POST /admin/api/swap/quote', () => {
   });
 
   it('accepts exactly the minimum amount', async () => {
-    const made = quoteFixture({ chainId: 8453, token: USDC, amountIn: '5000000' });
-    made.state.quotes = new Map([[500, 2_500_000_000_000_000n]]);
+    const made = quoteFixture({ chainId: 8453, token: USDC, amountIn: '2000000' });
+    made.state.quotes = new Map([[500, 1_000_000_000_000_000n]]);
     const body = await bodyOf(await swapQuote(made.context));
-    expect(body.referenceOut).toBe('2500000000000000');
+    expect(body.referenceOut).toBe('1000000000000000');
   });
 
   it('refuses a token that is not a stable fee token', async () => {
