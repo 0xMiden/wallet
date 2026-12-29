@@ -2326,6 +2326,30 @@
     "message": "您已存入",
     "englishSource": "You deposited"
   },
+  "depositYouSentFrom": {
+    "message": "您已從 $network$ 傳送 <b>$amount$</b>",
+    "englishSource": "You sent <b>$amount$</b> from $network$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      },
+      "network": {
+        "content": "$2"
+      }
+    }
+  },
+  "depositSendFrom": {
+    "message": "請從 $network$ 傳送 <b>$amount$</b>",
+    "englishSource": "Send <b>$amount$</b> from $network$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      },
+      "network": {
+        "content": "$2"
+      }
+    }
+  },
   "earnInMarket": {
     "message": "在 $market$",
     "englishSource": "in $market$",
@@ -9814,10 +9838,6 @@
     "message": "提領手續費",
     "englishSource": "Withdrawal fee"
   },
-  "oneClickDepositInstructions": {
-    "message": "存款指示",
-    "englishSource": "Deposit instructions"
-  },
   "oneClickManualDepositNotice": {
     "message": "請透過所選網路發送下方所示的確切金額。只有當轉帳到達存入地址後，兌換才會開始。",
     "englishSource": "Send the exact amount below from the selected network. The swap starts only after the transfer reaches the deposit address."
@@ -9921,10 +9941,6 @@
   "oneClickDeliveryStatus": {
     "message": "錢包交付",
     "englishSource": "Wallet delivery"
-  },
-  "oneClickStatusDelivered": {
-    "message": "已存入錢包",
-    "englishSource": "Received in wallet"
   },
   "oneClickDeliveryArriving": {
     "message": "抵達 Miden 錢包",

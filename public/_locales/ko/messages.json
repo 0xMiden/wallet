@@ -2326,6 +2326,30 @@
     "message": "입금했습니다",
     "englishSource": "You deposited"
   },
+  "depositYouSentFrom": {
+    "message": "$network$에서 <b>$amount$</b>을(를) 보냈습니다",
+    "englishSource": "You sent <b>$amount$</b> from $network$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      },
+      "network": {
+        "content": "$2"
+      }
+    }
+  },
+  "depositSendFrom": {
+    "message": "$network$에서 <b>$amount$</b>을(를) 보내세요",
+    "englishSource": "Send <b>$amount$</b> from $network$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      },
+      "network": {
+        "content": "$2"
+      }
+    }
+  },
   "earnInMarket": {
     "message": "$market$에서",
     "englishSource": "in $market$",
@@ -9814,10 +9838,6 @@
     "message": "출금 수수료",
     "englishSource": "Withdrawal fee"
   },
-  "oneClickDepositInstructions": {
-    "message": "입금 지침",
-    "englishSource": "Deposit instructions"
-  },
   "oneClickManualDepositNotice": {
     "message": "선택한 네트워크를 통해 아래의 정확한 금액을 송금하십시오. 스왑은 송금된 금액이 입금 주소에 도달한 후에만 시작됩니다.",
     "englishSource": "Send the exact amount below from the selected network. The swap starts only after the transfer reaches the deposit address."
@@ -9921,10 +9941,6 @@
   "oneClickDeliveryStatus": {
     "message": "지갑 전달",
     "englishSource": "Wallet delivery"
-  },
-  "oneClickStatusDelivered": {
-    "message": "지갑에 수령됨",
-    "englishSource": "Received in wallet"
   },
   "oneClickDeliveryArriving": {
     "message": "Miden 지갑에 도착",

@@ -25,6 +25,7 @@ export type { ListRowProps } from './ListRow';
 
 export { Notice } from './Notice';
 export type { NoticeProps, NoticeTone } from './Notice';
+export { PairAmounts } from './PairAmounts';
 
 export { SectionHeader } from './SectionHeader';
 export type { SectionHeaderProps } from './SectionHeader';

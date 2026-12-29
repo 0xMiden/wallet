@@ -2326,6 +2326,30 @@
     "message": "Has depositado",
     "englishSource": "You deposited"
   },
+  "depositYouSentFrom": {
+    "message": "Has enviado <b>$amount$</b> desde $network$",
+    "englishSource": "You sent <b>$amount$</b> from $network$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      },
+      "network": {
+        "content": "$2"
+      }
+    }
+  },
+  "depositSendFrom": {
+    "message": "Envía <b>$amount$</b> desde $network$",
+    "englishSource": "Send <b>$amount$</b> from $network$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      },
+      "network": {
+        "content": "$2"
+      }
+    }
+  },
   "earnInMarket": {
     "message": "en $market$",
     "englishSource": "in $market$",
@@ -9820,10 +9844,6 @@
     "message": "Comisión por retirada",
     "englishSource": "Withdrawal fee"
   },
-  "oneClickDepositInstructions": {
-    "message": "Instrucciones de depósito",
-    "englishSource": "Deposit instructions"
-  },
   "oneClickManualDepositNotice": {
     "message": "Envía la cantidad exacta que se indica a continuación desde la red seleccionada. El intercambio solo comienza una vez que la transferencia llega a la dirección de depósito.",
     "englishSource": "Send the exact amount below from the selected network. The swap starts only after the transfer reaches the deposit address."
@@ -9927,10 +9947,6 @@
   "oneClickDeliveryStatus": {
     "message": "Entrega de la cartera",
     "englishSource": "Wallet delivery"
-  },
-  "oneClickStatusDelivered": {
-    "message": "Recibido en el monedero",
-    "englishSource": "Received in wallet"
   },
   "oneClickDeliveryArriving": {
     "message": "Llegada a la cartera Miden",

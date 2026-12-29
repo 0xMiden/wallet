@@ -3,9 +3,14 @@ import React, { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { useBackWithFallback } from 'app/hooks/useBackWithFallback';
+import { NearIntentsDepositDetails, nearIntentsDepositHero } from 'app/templates/history/NearIntentsDepositDetails';
+import { ButtonVariant } from 'components/Button';
 import { PageHeader } from 'components/PageHeader';
+import { PairAmounts } from 'components/ui/PairAmounts';
 import { Spinner } from 'components/ui/Spinner';
+import { StatusBadge } from 'components/ui/StatusBadge';
 import type { IOneClickTrackingData } from 'lib/miden/db/types';
+import { hapticLight } from 'lib/mobile/haptics';
 import { openWalletPayment } from 'lib/mobile/wallet-payments';
 import { nearIntentsDepositHasKnownPayment } from 'lib/one-click/expiry';
 import { depositPaymentLinks, type WalletPaymentLink } from 'lib/one-click/payment-links';
@@ -18,11 +23,11 @@ import {
   DepositProcessingView
 } from 'screens/deposit-flow/DepositProcessingView';
 import { DepositQrSheet } from 'screens/deposit-flow/DepositQrSheet';
-import { DepositSuccessView } from 'screens/deposit-flow/DepositSuccessView';
 import { useDeadlinePassed } from 'screens/deposit-flow/expiry-countdown';
 import { OPEN_WALLET_ACTION_ENABLED, OpenWalletSheet } from 'screens/deposit-flow/OpenWalletSheet';
 import { DEPOSIT_SCREEN_PATH } from 'screens/deposit-flow/pending-deposit-route';
 import type { DepositFee, DepositLayout } from 'screens/deposit-flow/types';
+import { TransactionSuccessLayout } from 'screens/generating-transaction/success/TransactionSuccessLayout';
 import { useTransactionRow } from 'screens/generating-transaction/useTransactionRow';
 import { truncateAddress } from 'utils/string';
 
@@ -77,19 +82,24 @@ export const NearIntentsDepositPage: React.FC<NearIntentsDepositPageProps> = ({ 
       </div>
     );
   }
-  if (!tracking) return <Redirect to={FALLBACK_PATH} />;
+  if (!row || !tracking) return <Redirect to={FALLBACK_PATH} />;
   return (
     <NearIntentsDepositScreenView
       tracking={tracking}
+      timestamp={row.completedAt ?? row.initiatedAt}
       screen={nearIntentsDepositScreenOf(hasKnownPayment ? 'known-deposit-tx' : tracking.phase, deadlinePassed)}
     />
   );
 };
 
-const NearIntentsDepositScreenView: React.FC<{ tracking: IOneClickTrackingData; screen: NearIntentsDepositScreen }> = ({
-  tracking,
-  screen
-}) => {
+interface NearIntentsDepositScreenViewProps {
+  tracking: IOneClickTrackingData;
+  /** When it settled, else when it was made: the date its Activity page shows. */
+  timestamp: number;
+  screen: NearIntentsDepositScreen;
+}
+
+const NearIntentsDepositScreenView: React.FC<NearIntentsDepositScreenViewProps> = ({ tracking, timestamp, screen }) => {
   const { t } = useTranslation();
   const back = useBackWithFallback(FALLBACK_PATH);
   const installed = useInstalledPaymentWallets();
@@ -142,19 +152,44 @@ const NearIntentsDepositScreenView: React.FC<{ tracking: IOneClickTrackingData; 
   const frame = { phase: tracking.phase, address: depositAddress };
 
   switch (screen.kind) {
-    case 'success':
+    case 'success': {
+      const { amount, ...hero } = nearIntentsDepositHero(t, tracking);
+      const done = () => {
+        hapticLight();
+        goHome();
+      };
       return (
         <PageFrame {...frame}>
-          <DepositSuccessView
-            sent={sent}
-            received={received}
-            networkName={chainName}
-            routeName={routeName}
-            onDone={goHome}
-            onDepositAgain={() => navigate(DEPOSIT_SCREEN_PATH)}
-          />
+          <TransactionSuccessLayout
+            testId="deposit-success"
+            headerTitle={t('success')}
+            title={hero.eyebrow}
+            accent="send"
+            summary={{ ...hero, amount: <PairAmounts from={amount} /> }}
+            primaryAction={{ label: t('done'), onClick: done, testId: 'deposit-success-done' }}
+            secondaryAction={{
+              label: t('depositFlowDepositAgain'),
+              onClick: () => {
+                hapticLight();
+                navigate(DEPOSIT_SCREEN_PATH);
+              },
+              variant: ButtonVariant.Secondary,
+              testId: 'deposit-success-again'
+            }}
+            onClose={done}
+          >
+            <div className="w-full" data-testid="deposit-success-facts">
+              {/* The word of its Activity row. */}
+              <NearIntentsDepositDetails
+                tracking={tracking}
+                status={<StatusBadge status="confirmed" size="md" live />}
+                timestamp={timestamp}
+              />
+            </div>
+          </TransactionSuccessLayout>
         </PageFrame>
       );
+    }
     case 'processing':
     case 'failed':
       return (

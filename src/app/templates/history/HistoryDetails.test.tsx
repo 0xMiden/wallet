@@ -151,7 +151,8 @@ const mockT = (key: string, opts?: Record<string, string | number | boolean | un
 };
 
 jest.mock('react-i18next', () => ({
-  useTranslation: () => ({ t: mockT })
+  useTranslation: () => ({ t: mockT }),
+  Trans: ({ i18nKey, values }: { i18nKey: string; values?: Record<string, string> }) => <>{mockT(i18nKey, values)}</>
 }));
 
 jest.mock('lib/miden/activity', () => ({
@@ -1209,7 +1210,7 @@ describe('HistoryDetails', () => {
 
     expect(screen.getByTestId('one-click-history-details')).toBeInTheDocument();
     expect(sectionByTitle('bridgeDetails')).toBeUndefined();
-    expect(rowByLabel('route')).toBeUndefined();
+    expect(rowByLabel('route')).toHaveTextContent('bridgeRouteNearIntents');
     expect(rowByLabel('noteId')).toBeUndefined();
     expect(rowByLabel('from')).toBeUndefined();
     const linkHosts = screen
@@ -1322,12 +1323,17 @@ describe('HistoryDetails', () => {
 
       expect(screen.getByTestId('history-status-pill')).toHaveTextContent('oneClickStatusPendingDeposit');
       expect(rowByLabel('oneClickProviderStatus')).toHaveTextContent('oneClickStatusPendingDeposit');
-      expect(rowByLabel('oneClickAmount')).toHaveTextContent('250 MUSDC');
+      expect(rowByLabel('oneClickOutputAmount')).toHaveTextContent('250 MUSDC');
       expect(rowByLabel('oneClickMinimumOutput')).toHaveTextContent('240 MUSDC');
       expect(rowByLabel('oneClickDepositAddress')).toHaveTextContent('deposit');
       expect(rowByLabel('oneClickDepositMemo')).toHaveTextContent('memo-1');
       expect(screen.getByTestId('history-near-intents-deposit-button')).toBeInTheDocument();
-      expect(screen.getByText('245')).toBeInTheDocument();
+      expect(screen.getByTestId('deposit-hero')).toHaveTextContent('nearIntentsDepositTitle245 MUSDC');
+      expect(screen.getByText('depositSendFrom_1 USDC_Ethereum')).toBeInTheDocument();
+      // The address is what the user came for, so it is not folded away.
+      expect(screen.getByTestId('detail-disclosure').contains(rowByLabel('oneClickDepositAddress') ?? null)).toBe(
+        false
+      );
       expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
     });
 
@@ -1341,8 +1347,9 @@ describe('HistoryDetails', () => {
       expect(rowByLabel('oneClickDepositAddress')).toBeUndefined();
       expect(rowByLabel('oneClickDepositMemo')).toBeUndefined();
       expect(screen.queryByTestId('history-near-intents-deposit-button')).not.toBeInTheDocument();
-      expect(screen.queryByText('245')).not.toBeInTheDocument();
-      expect(['oneClickAmount', 'oneClickMinimumOutput'].filter(label => rowByLabel(label))).toEqual([]);
+      expect(screen.queryByText(/245/)).not.toBeInTheDocument();
+      expect(screen.getByTestId('deposit-hero')).toHaveTextContent('nearIntentsDepositTitle1 USDC');
+      expect(['oneClickOutputAmount', 'oneClickMinimumOutput'].filter(label => rowByLabel(label))).toEqual([]);
       expect(screen.queryByText(/historyDetailsFiatApprox/)).not.toBeInTheDocument();
       expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
     });
@@ -1383,8 +1390,8 @@ describe('HistoryDetails', () => {
         expect(rowByLabel('oneClickDepositMemo')).toBeUndefined();
         expect(rowByLabel('oneClickProviderStatus')).toHaveTextContent('oneClickStatusPendingDeposit');
         expect(screen.getByTestId('history-near-intents-deposit-button')).toBeInTheDocument();
-        expect(screen.getByText('245')).toBeInTheDocument();
-        expect(rowByLabel('oneClickAmount')).toHaveTextContent('250 MUSDC');
+        expect(screen.getByTestId('deposit-hero')).toHaveTextContent('245 MUSDC');
+        expect(screen.getByText('depositYouSentFrom_1 USDC_Ethereum')).toBeInTheDocument();
         expect(rowByLabel('oneClickMinimumOutput')).toHaveTextContent('240 MUSDC');
         expect(rowByLabel('oneClickOutputAmount')).toHaveTextContent('250 MUSDC');
         expect(rowByLabel('oneClickDepositAmount')).toHaveTextContent('1 USDC');
@@ -1405,10 +1412,11 @@ describe('HistoryDetails', () => {
         'oneClickDepositProgress_0.4_1_USDC'
       );
       expect(screen.getByTestId('near-intents-deposit-progress-fill')).toHaveClass('bg-tx-bridge');
-      // The bar sits after the hero's status pill and before the first detail section.
+      // The bar sits after the hero and before the first detail section, whose first row is the status.
+      const hero = screen.getByTestId('deposit-hero');
       const pill = screen.getByTestId('history-status-pill');
       const firstSection = sectionByTitle('transferDetails');
-      expect(pill.compareDocumentPosition(bar) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(hero.compareDocumentPosition(bar) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
       expect(firstSection).toBeDefined();
       expect(bar.compareDocumentPosition(firstSection ?? bar) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
       // An incomplete deposit still waits for the rest: Waiting for deposit, with its address and Deposit amount.
@@ -1417,6 +1425,40 @@ describe('HistoryDetails', () => {
       expect(rowByLabel('oneClickDepositAddress')).toHaveTextContent('deposit');
       expect(rowByLabel('oneClickDepositMemo')).toHaveTextContent('memo-1');
       expect(screen.getByTestId('history-near-intents-deposit-button')).toBeInTheDocument();
+    });
+
+    it('leads with what arrived, with the sent amount rounded under it and in full in the folded part', async () => {
+      setOneClickHistoryRow('eth', 'miden', 'evm-to-miden', 'delivered', undefined, false, {
+        extraInputs: { phase: 'received' },
+        oneClick: {
+          amount: '1278904411',
+          quote: {
+            quote: { amountIn: '1284537219', amountOut: '1278900000', minAmountOut: '1272100000' }
+          },
+          statusResponse: {
+            swapDetails: {
+              amountOut: '1278904411',
+              depositedAmount: '1284537219',
+              originChainTxHashes: [{ hash: '0xorigin', explorerUrl: '' }],
+              destinationChainTxHashes: [{ hash: '0xdestination', explorerUrl: '' }]
+            }
+          }
+        }
+      });
+      await renderAndLoad({ transactionId: 'one-click-history' });
+
+      expect(screen.getByTestId('deposit-hero')).toHaveTextContent('youDeposited1278.9 MUSDC');
+      expect(screen.getByText('depositYouSentFrom_1284.54 USDC_Ethereum')).toBeInTheDocument();
+      expect(screen.getAllByTestId('history-status-pill')).toHaveLength(1);
+      expect(rowByLabel('status')).toHaveTextContent('confirmed');
+      // The headline says it, in the user's word: no row says it was received.
+      expect(rowByLabel('received')).toBeUndefined();
+      const fold = screen.getByTestId('detail-disclosure');
+      expect(fold).toHaveAttribute('data-open', 'false');
+      expect(fold.contains(rowByLabel('oneClickOriginTransaction') ?? null)).toBe(false);
+      expect(fold.contains(rowByLabel('nearIntentsDestinationTransaction') ?? null)).toBe(true);
+      expect(fold.contains(rowByLabel('oneClickDepositAmount') ?? null)).toBe(true);
+      expect(rowByLabel('oneClickDepositAmount')).toHaveTextContent('1284.537219 USDC');
     });
 
     it('shows no bar for a delivered deposit', async () => {

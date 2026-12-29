@@ -2328,6 +2328,30 @@
     "message": "Вы внесли",
     "englishSource": "You deposited"
   },
+  "depositYouSentFrom": {
+    "message": "Вы отправили <b>$amount$</b> из сети $network$",
+    "englishSource": "You sent <b>$amount$</b> from $network$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      },
+      "network": {
+        "content": "$2"
+      }
+    }
+  },
+  "depositSendFrom": {
+    "message": "Отправьте <b>$amount$</b> из сети $network$",
+    "englishSource": "Send <b>$amount$</b> from $network$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      },
+      "network": {
+        "content": "$2"
+      }
+    }
+  },
   "earnInMarket": {
     "message": "в $market$",
     "englishSource": "in $market$",
@@ -9820,10 +9844,6 @@
     "message": "Комиссия за снятие средств",
     "englishSource": "Withdrawal fee"
   },
-  "oneClickDepositInstructions": {
-    "message": "Инструкции по депозиту",
-    "englishSource": "Deposit instructions"
-  },
   "oneClickManualDepositNotice": {
     "message": "Отправьте точно указанную ниже сумму через выбранную сеть. Обмен начнется только после того, как перевод поступит на адрес пополнения.",
     "englishSource": "Send the exact amount below from the selected network. The swap starts only after the transfer reaches the deposit address."
@@ -9927,10 +9947,6 @@
   "oneClickDeliveryStatus": {
     "message": "Доставка кошелька",
     "englishSource": "Wallet delivery"
-  },
-  "oneClickStatusDelivered": {
-    "message": "Получено в кошельке",
-    "englishSource": "Received in wallet"
   },
   "oneClickDeliveryArriving": {
     "message": "Поступление в кошелек Miden",

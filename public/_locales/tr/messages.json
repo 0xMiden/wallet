@@ -2326,6 +2326,30 @@
     "message": "Yatırdınız",
     "englishSource": "You deposited"
   },
+  "depositYouSentFrom": {
+    "message": "$network$ ağından <b>$amount$</b> gönderdiniz",
+    "englishSource": "You sent <b>$amount$</b> from $network$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      },
+      "network": {
+        "content": "$2"
+      }
+    }
+  },
+  "depositSendFrom": {
+    "message": "$network$ ağından <b>$amount$</b> gönderin",
+    "englishSource": "Send <b>$amount$</b> from $network$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      },
+      "network": {
+        "content": "$2"
+      }
+    }
+  },
   "earnInMarket": {
     "message": "$market$ içinde",
     "englishSource": "in $market$",
@@ -9815,10 +9839,6 @@
     "message": "Para çekme ücreti",
     "englishSource": "Withdrawal fee"
   },
-  "oneClickDepositInstructions": {
-    "message": "Para yatırma talimatları",
-    "englishSource": "Deposit instructions"
-  },
   "oneClickManualDepositNotice": {
     "message": "Seçilen ağ üzerinden aşağıda belirtilen tam tutarı gönderin. Takas işlemi, transferin para yatırma adresine ulaşmasından sonra başlar.",
     "englishSource": "Send the exact amount below from the selected network. The swap starts only after the transfer reaches the deposit address."
@@ -9922,10 +9942,6 @@
   "oneClickDeliveryStatus": {
     "message": "Cüzdan teslimi",
     "englishSource": "Wallet delivery"
-  },
-  "oneClickStatusDelivered": {
-    "message": "Cüzdana alındı",
-    "englishSource": "Received in wallet"
   },
   "oneClickDeliveryArriving": {
     "message": "Miden cüzdanına varış",

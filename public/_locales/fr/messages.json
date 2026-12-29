@@ -2327,6 +2327,30 @@
     "message": "Vous avez déposé",
     "englishSource": "You deposited"
   },
+  "depositYouSentFrom": {
+    "message": "Vous avez envoyé <b>$amount$</b> depuis $network$",
+    "englishSource": "You sent <b>$amount$</b> from $network$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      },
+      "network": {
+        "content": "$2"
+      }
+    }
+  },
+  "depositSendFrom": {
+    "message": "Envoyez <b>$amount$</b> depuis $network$",
+    "englishSource": "Send <b>$amount$</b> from $network$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      },
+      "network": {
+        "content": "$2"
+      }
+    }
+  },
   "earnInMarket": {
     "message": "sur $market$",
     "englishSource": "in $market$",
@@ -9819,10 +9843,6 @@
     "message": "Frais de retrait",
     "englishSource": "Withdrawal fee"
   },
-  "oneClickDepositInstructions": {
-    "message": "Instructions de dépôt",
-    "englishSource": "Deposit instructions"
-  },
   "oneClickManualDepositNotice": {
     "message": "Envoyez le montant exact indiqué ci-dessous depuis le réseau sélectionné. L'échange ne commence qu'une fois que le transfert a atteint l'adresse de dépôt.",
     "englishSource": "Send the exact amount below from the selected network. The swap starts only after the transfer reaches the deposit address."
@@ -9926,10 +9946,6 @@
   "oneClickDeliveryStatus": {
     "message": "Livraison du portefeuille",
     "englishSource": "Wallet delivery"
-  },
-  "oneClickStatusDelivered": {
-    "message": "Reçu dans le portefeuille",
-    "englishSource": "Received in wallet"
   },
   "oneClickDeliveryArriving": {
     "message": "Arrivée dans le portefeuille Miden",

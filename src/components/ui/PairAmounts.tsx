@@ -8,7 +8,10 @@ const MIN_SCALE = 0.6;
 interface PairAmountsProps {
   from: string;
   to?: string;
-  /** Marks what arrives, the amount the Activity row shows, so it travels into the page (`components/flow/carry`). */
+  /**
+   * Marks what arrives, or the one amount there is: the amount the Activity row shows, so it travels into the page
+   * (`components/flow/carry`).
+   */
   carryValue?: string;
 }
 
@@ -53,7 +56,12 @@ export const PairAmounts: FC<PairAmountsProps> = ({ from, to, carryValue }) => {
     <span className="block w-full px-5">
       <span ref={boxRef} className="flex w-full justify-center">
         <span ref={lineRef} className="flex shrink-0 items-center justify-center gap-x-2 whitespace-nowrap">
-          <span>{from}</span>
+          <span
+            data-carry={to === undefined ? carryValue && 'transaction-amount' : undefined}
+            data-carry-value={to === undefined ? carryValue : undefined}
+          >
+            {from}
+          </span>
           {to !== undefined && (
             <span className="flex items-center gap-2">
               <Icon

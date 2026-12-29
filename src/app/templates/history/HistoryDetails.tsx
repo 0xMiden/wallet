@@ -1,7 +1,6 @@
 import React, { FC, useCallback, useEffect, useMemo, useRef, useState, memo } from 'react';
 
 import BigNumber from 'bignumber.js';
-import classNames from 'clsx';
 import { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 
@@ -65,7 +64,7 @@ import { getNativeAssetIdSync } from 'lib/miden-chain/native-asset';
 import { hapticLight } from 'lib/mobile/haptics';
 import { useEdgeSwipePageBack } from 'lib/mobile/useEdgeSwipeBack';
 import { useSwipeDownToClose } from 'lib/mobile/useSwipeDownToClose';
-import { isNearIntentsDepositShownExpired, nearIntentsDepositHasKnownPayment } from 'lib/one-click/expiry';
+import { isNearIntentsDepositShownExpired } from 'lib/one-click/expiry';
 import type { TokenPrices } from 'lib/prices';
 import { quoteExpiryMs, usdQuoteStatus } from 'lib/prices/amount';
 import { useQuoteClock } from 'lib/prices/use-quote-clock';
@@ -106,14 +105,9 @@ import { DetailSection } from './DetailSection';
 import { earnDepositEyebrowKey, EarnDetails, earnWithdrawEyebrowKey, earnWithdrawRoute } from './EarnDetails';
 import { guardianHistoryIcon, guardianRecoveredActionKey } from './guardianHistoryLabels';
 import { HistoryEntryType, IHistoryEntry, midenNameActivityOf, midenNameLabelOf } from './IHistoryEntry';
+import { NearIntentsDepositDetails, nearIntentsDepositHero } from './NearIntentsDepositDetails';
 import { NearIntentsSendDetails } from './NearIntentsSendDetails';
-import {
-  formatOneClickBaseUnit,
-  oneClickDestinationTxHref,
-  oneClickNetworkLabel,
-  oneClickOriginTxHref,
-  oneClickProviderStatus
-} from './one-click-details';
+import { formatOneClickBaseUnit, oneClickNetworkLabel } from './one-click-details';
 import { useReceiptArrival } from './receipt-flight';
 import { SwapDetail } from './SwapDetail';
 import { deriveSwapReceipt } from './swapReceipt';
@@ -961,8 +955,6 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
   const now = Date.now();
   const oneClickShownExpired =
     entry?.oneClickTracking !== undefined && isNearIntentsDepositShownExpired(entry.oneClickTracking, now);
-  const oneClickKnownPayment =
-    entry?.oneClickTracking !== undefined && nearIntentsDepositHasKnownPayment(entry.oneClickTracking);
   const oneClickDepositProgress =
     entry?.txType === 'bridged-receive' && entry.oneClickTracking !== undefined
       ? nearIntentsDepositProgressOf(entry.oneClickTracking, now)
@@ -1125,6 +1117,12 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
           network: oneClickNetworkLabel(t, nearIntentsSend.destinationAsset.blockchain, nearIntentsSend)
         }
       : undefined;
+  // A deposit through NEAR Intents has its own hero and rows too, the ones of its success page.
+  const nearIntentsDeposit =
+    sectionPolicy?.oneClick && entry?.oneClickTracking?.direction === 'evm-to-miden'
+      ? entry.oneClickTracking
+      : undefined;
+  const depositHero = nearIntentsDeposit && nearIntentsDepositHero(t, nearIntentsDeposit, oneClickShownExpired);
   // Once it left Miden, and unless it came back, its hero is its success receipt's: "You bridged" and both sides.
   // A queued, running, failed, refunded, expired or unconfirmed one keeps its state's icon and status pill.
   const bridgedHero =
@@ -1136,7 +1134,7 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
       ? nearIntentsPair
       : undefined;
   // These heroes leave the status to the first row under them.
-  const statusInRows = tokenHero || isGuardianSwitch || bridgedHero !== undefined;
+  const statusInRows = tokenHero || isGuardianSwitch || bridgedHero !== undefined || depositHero !== undefined;
   // The estimate prices a bridge-in's out side, the row's exact stored amount where SwapDetail or a claim's badge
   // shows it (both round it for display), and historyAmount otherwise. An expired NEAR Intents deposit has no out
   // side, so it gets no estimate.
@@ -1342,7 +1340,7 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
             <div
               className={cn(
                 'flex flex-col items-center justify-center pb-5',
-                statusInRows && !earnHero && !bridgedHero ? 'pt-2' : 'pt-6'
+                statusInRows && !earnHero && !bridgedHero && !depositHero ? 'pt-2' : 'pt-6'
               )}
             >
               {isGuardianSwitch ? (
@@ -1398,6 +1396,23 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
                       .filter(Boolean)
                       .join(' · ')}
                   </p>
+                </>
+              ) : depositHero ? (
+                <>
+                  <span className="flex" data-carry-grow="">
+                    {depositHero.visual}
+                  </span>
+                  <h2 className="flex w-full flex-col items-center" data-testid="deposit-hero">
+                    <span data-carry-late="" className={RECEIPT_EYEBROW_CLASS}>
+                      {depositHero.eyebrow}
+                    </span>
+                    <span className={RECEIPT_HEADLINE_CLASS}>
+                      <PairAmounts from={depositHero.amount} carryValue={transactionId} />
+                    </span>
+                  </h2>
+                  <div data-carry-late="" className="-mt-0.5 text-center">
+                    {depositHero.caption}
+                  </div>
                 </>
               ) : rotationGuardianEndpoint ? (
                 <GuardianChangeSummary kind="single" endpoint={rotationGuardianEndpoint} />
@@ -1533,6 +1548,38 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
                   >
                     {hasNoteData && noteRows}
                   </NearIntentsSendDetails>
+                ) : nearIntentsDeposit ? (
+                  <div className="mb-4" data-testid="one-click-history-details">
+                    <NearIntentsDepositDetails
+                      tracking={nearIntentsDeposit}
+                      status={statusPill}
+                      timestamp={entry.timestamp}
+                      expired={oneClickShownExpired}
+                      more={
+                        <>
+                          {approximateUsdAmount && (
+                            <DetailRow label={t('tokenDetailValue')}>{approximateUsdAmount}</DetailRow>
+                          )}
+                          {entry.fee && (
+                            <DetailRow label={t('networkFee')}>
+                              <TokenValue faucetId={transaction?.feeFaucetId ?? configuredNativeFaucet ?? undefined}>
+                                {entry.fee}
+                              </TokenValue>
+                            </DetailRow>
+                          )}
+                          {entry.externalTxId && (
+                            <DetailRow label={t('txIdLabel')} data-testid="history-detail-tx-id">
+                              <ExternalLinkValue
+                                displayValue={<HashChip hash={entry.externalTxId} trimHash className="ml-2" />}
+                                href={getExplorerTxUrl(entry.externalTxId)}
+                              />
+                            </DetailRow>
+                          )}
+                          {hasNoteData && noteRows}
+                        </>
+                      }
+                    />
+                  </div>
                 ) : isEarnDeposit && earnDeposit ? (
                   <EarnDetails
                     status={statusInRows ? statusPill : undefined}
@@ -1919,167 +1966,19 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
                 </div>
               )}
 
-            {/* NEAR Intents (1Click) details and open-deposit action */}
-            {sectionPolicy?.oneClick && entry.oneClickTracking && !nearIntentsSend && (
-              <div className="mb-4" data-testid="one-click-history-details">
-                <SectionDivider color={sectionDividerColor} />
-                <div>
-                  <DetailSection title={t('oneClickDepositInstructions')}>
-                    {/* An expired deposit no longer waits: 1Click refunds a late deposit. */}
-                    <DetailRow label={t('oneClickProviderStatus')}>
-                      {oneClickShownExpired
-                        ? t('statusExpired')
-                        : oneClickProviderStatus(t, entry.oneClickTracking.providerStatus)}
-                    </DetailRow>
-                    {entry.oneClickTracking.direction === 'evm-to-miden' &&
-                      (entry.oneClickTracking.phase === 'arriving' || entry.oneClickTracking.phase === 'delivered') && (
-                        <DetailRow label={t('oneClickDeliveryStatus')}>
-                          {entry.oneClickTracking.phase === 'delivered'
-                            ? t('oneClickStatusDelivered')
-                            : t('oneClickDeliveryArriving')}
-                        </DetailRow>
-                      )}
-                    <DetailRow label={t('oneClickNetwork')}>{entry.oneClickTracking.network}</DetailRow>
-                    <DetailRow label={t('oneClickOriginNetwork')}>
-                      {oneClickNetworkLabel(t, entry.oneClickTracking.originAsset.blockchain, entry.oneClickTracking)}
-                    </DetailRow>
-                    <DetailRow label={t('oneClickDestinationNetwork')}>
-                      {oneClickNetworkLabel(
-                        t,
-                        entry.oneClickTracking.destinationAsset.blockchain,
-                        entry.oneClickTracking
-                      )}
-                    </DetailRow>
-                    {!oneClickShownExpired && (
-                      <>
-                        <DetailRow label={t('oneClickAmount')}>
-                          {entry.oneClickTracking.direction === 'evm-to-miden'
-                            ? formatOneClickBaseUnit(
-                                entry.oneClickTracking.statusResponse?.swapDetails.amountOut ??
-                                  entry.oneClickTracking.quote.quote.amountOut,
-                                entry.oneClickTracking.destinationAsset.decimals
-                              )
-                            : formatOneClickBaseUnit(
-                                entry.oneClickTracking.quote.quote.amountIn,
-                                entry.oneClickTracking.originAsset.decimals
-                              )}{' '}
-                          {entry.oneClickTracking.direction === 'evm-to-miden'
-                            ? entry.oneClickTracking.destinationAsset.symbol
-                            : entry.oneClickTracking.originAsset.symbol}
-                        </DetailRow>
-                        <DetailRow label={t('oneClickMinimumOutput')}>
-                          {formatOneClickBaseUnit(
-                            entry.oneClickTracking.quote.quote.minAmountOut,
-                            entry.oneClickTracking.destinationAsset.decimals
-                          )}{' '}
-                          {entry.oneClickTracking.destinationAsset.symbol}
-                        </DetailRow>
-                      </>
-                    )}
-                    {/* Payment instructions could prompt a duplicate or late deposit. */}
-                    {!oneClickShownExpired && !oneClickKnownPayment && (
-                      <DetailRow label={t('oneClickDepositAddress')}>
-                        <span className="select-text break-all">{entry.oneClickTracking.depositAddress}</span>
-                      </DetailRow>
-                    )}
-                    {!oneClickShownExpired && !oneClickKnownPayment && entry.oneClickTracking.depositMemo && (
-                      <DetailRow label={t('oneClickDepositMemo')}>
-                        <span className="select-text break-all">{entry.oneClickTracking.depositMemo}</span>
-                      </DetailRow>
-                    )}
-                    {entry.oneClickTracking.statusResponse?.swapDetails.depositedAmount && (
-                      <DetailRow label={t('oneClickDepositAmount')}>
-                        {formatOneClickBaseUnit(
-                          entry.oneClickTracking.statusResponse.swapDetails.depositedAmount,
-                          entry.oneClickTracking.originAsset.decimals
-                        )}{' '}
-                        {entry.oneClickTracking.originAsset.symbol}
-                      </DetailRow>
-                    )}
-                    {entry.oneClickTracking.statusResponse?.swapDetails.amountOut && (
-                      <DetailRow label={t('oneClickOutputAmount')}>
-                        {formatOneClickBaseUnit(
-                          entry.oneClickTracking.statusResponse.swapDetails.amountOut,
-                          entry.oneClickTracking.destinationAsset.decimals
-                        )}{' '}
-                        {entry.oneClickTracking.destinationAsset.symbol}
-                      </DetailRow>
-                    )}
-                    {entry.oneClickTracking.statusResponse?.swapDetails.refundedAmount && (
-                      <DetailRow label={t('oneClickRefundAmount')}>
-                        {formatOneClickBaseUnit(
-                          entry.oneClickTracking.statusResponse.swapDetails.refundedAmount,
-                          entry.oneClickTracking.originAsset.decimals
-                        )}{' '}
-                        {entry.oneClickTracking.originAsset.symbol}
-                      </DetailRow>
-                    )}
-                    {(entry.oneClickTracking.error ||
-                      entry.oneClickTracking.statusResponse?.swapDetails.refundReason) && (
-                      <DetailRow label={t('oneClickFailureReason')}>
-                        {/* An expired deposit got no funds, so nothing failed: muted, not the red of a failure. */}
-                        <span
-                          className={classNames(
-                            'wrap-break-word select-text',
-                            entry.oneClickTracking.phase === 'expired' ? 'text-muted' : 'text-negative-ink'
-                          )}
-                        >
-                          {entry.oneClickTracking.error ??
-                            entry.oneClickTracking.statusResponse?.swapDetails.refundReason}
-                        </span>
-                      </DetailRow>
-                    )}
-                    {entry.oneClickTracking.direction === 'evm-to-miden' && (
-                      <DetailRow label={t('nearIntentsRefundTo')}>
-                        <HashChip hash={entry.oneClickTracking.request.refundTo} trimHash className="ml-2" />
-                      </DetailRow>
-                    )}
-                    {/* The two sides of the transfer, as 1Click reports them: the deposit on the origin chain
-                      and the delivery on the destination chain. */}
-                    {(entry.oneClickTracking.statusResponse?.swapDetails.originChainTxHashes ?? []).map(origin => (
-                      <DetailRow key={`origin-${origin.hash}`} label={t('oneClickOriginTransaction')}>
-                        <ExternalLinkValue
-                          displayValue={<HashChip hash={origin.hash} trimHash className="ml-2" />}
-                          href={oneClickOriginTxHref(
-                            entry.oneClickTracking?.originAsset.blockchain,
-                            origin.hash,
-                            origin.explorerUrl
-                          )}
-                        />
-                      </DetailRow>
-                    ))}
-                    {(entry.oneClickTracking.statusResponse?.swapDetails.destinationChainTxHashes ?? []).map(
-                      destination => (
-                        <DetailRow
-                          key={`destination-${destination.hash}`}
-                          label={t('nearIntentsDestinationTransaction')}
-                        >
-                          <ExternalLinkValue
-                            displayValue={<HashChip hash={destination.hash} trimHash className="ml-2" />}
-                            href={oneClickDestinationTxHref(
-                              entry.oneClickTracking?.destinationAsset.blockchain,
-                              destination.hash,
-                              destination.explorerUrl
-                            )}
-                          />
-                        </DetailRow>
-                      )
-                    )}
-                  </DetailSection>
-                  {transaction &&
-                    !transaction.restoredFromBackup &&
-                    isOpenNearIntentsDeposit(entry.oneClickTracking, now) && (
-                      <Button
-                        data-testid="history-near-intents-deposit-button"
-                        variant={ButtonVariant.Secondary}
-                        title={t('nearIntentsOpenDeposit')}
-                        onClick={() => navigate(`/receive/near-intents/${encodeURIComponent(transaction.id)}`)}
-                        className="mt-5 w-full max-w-none"
-                      />
-                    )}
-                </div>
-              </div>
-            )}
+            {/* Reopens the deposit page of an address that still takes money. */}
+            {nearIntentsDeposit &&
+              transaction &&
+              !transaction.restoredFromBackup &&
+              isOpenNearIntentsDeposit(nearIntentsDeposit, now) && (
+                <Button
+                  data-testid="history-near-intents-deposit-button"
+                  variant={ButtonVariant.Secondary}
+                  title={t('nearIntentsOpenDeposit')}
+                  onClick={() => navigate(`/receive/near-intents/${encodeURIComponent(transaction.id)}`)}
+                  className="mb-4 w-full max-w-none"
+                />
+              )}
 
             {sectionPolicy?.bridgeClaim && (
               <>
@@ -2195,7 +2094,7 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
             )}
 
             {/* Notes */}
-            {hasNoteData && !nearIntentsSend && !isEarnRow && (
+            {hasNoteData && !nearIntentsSend && !nearIntentsDeposit && !isEarnRow && (
               <div className="mb-4">
                 <SectionDivider color={sectionDividerColor} />
                 <div>

@@ -2326,6 +2326,30 @@
     "message": "Ви внесли",
     "englishSource": "You deposited"
   },
+  "depositYouSentFrom": {
+    "message": "Ви надіслали <b>$amount$</b> з мережі $network$",
+    "englishSource": "You sent <b>$amount$</b> from $network$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      },
+      "network": {
+        "content": "$2"
+      }
+    }
+  },
+  "depositSendFrom": {
+    "message": "Надішліть <b>$amount$</b> з мережі $network$",
+    "englishSource": "Send <b>$amount$</b> from $network$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      },
+      "network": {
+        "content": "$2"
+      }
+    }
+  },
   "earnInMarket": {
     "message": "у $market$",
     "englishSource": "in $market$",
@@ -9816,10 +9840,6 @@
     "message": "Комісія за зняття коштів",
     "englishSource": "Withdrawal fee"
   },
-  "oneClickDepositInstructions": {
-    "message": "Інструкції щодо депозиту",
-    "englishSource": "Deposit instructions"
-  },
   "oneClickManualDepositNotice": {
     "message": "Надішліть точну суму, вказану нижче, через обрану мережу. Обмін розпочнеться лише після того, як переказ надійде на адресу депозиту.",
     "englishSource": "Send the exact amount below from the selected network. The swap starts only after the transfer reaches the deposit address."
@@ -9923,10 +9943,6 @@
   "oneClickDeliveryStatus": {
     "message": "Доставка гаманця",
     "englishSource": "Wallet delivery"
-  },
-  "oneClickStatusDelivered": {
-    "message": "Отримано в гаманці",
-    "englishSource": "Received in wallet"
   },
   "oneClickDeliveryArriving": {
     "message": "Надходження в гаманець Miden",

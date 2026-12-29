@@ -49,6 +49,7 @@ import { MarketsLensRail } from './MarketsLensRail';
 import { MetricCard } from './MetricCard';
 import { Notice } from './Notice';
 import { OrderBook } from './OrderBook';
+import { PairAmounts } from './PairAmounts';
 import { Pill } from './Pill';
 import { Popover } from './Popover';
 import { PositionHealthBar } from './PositionHealthBar';
@@ -148,6 +149,7 @@ describe('components/ui barrel', () => {
     ListGroup,
     ListRow,
     Notice,
+    PairAmounts,
     SectionHeader,
     FactRow,
     FloatingActionMenu,

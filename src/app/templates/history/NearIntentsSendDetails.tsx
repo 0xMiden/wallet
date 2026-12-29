@@ -31,7 +31,7 @@ import { ExternalLinkValue } from './TransactionStatus';
 import { formatDate } from './transactionUtils';
 
 /** A trimmed, copyable hash with its explorer link, or the hash alone when no explorer is known for it. */
-const HashValue: FC<{ hash: string; href?: string }> = ({ hash, href }) =>
+export const HashValue: FC<{ hash: string; href?: string }> = ({ hash, href }) =>
   href ? (
     <ExternalLinkValue displayValue={<HashChip hash={hash} trimHash className="ml-2" />} href={href} />
   ) : (
