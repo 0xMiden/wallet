@@ -5,7 +5,9 @@ import { useTranslation } from 'react-i18next';
 import { Icon, IconName } from 'app/icons/v2';
 import { TokenLogo } from 'components/TokenLogo';
 import { DetailDisclosure, DetailRow } from 'components/ui/DetailCard';
-import { IEarnDepositExtraInputs, ITransactionStatus } from 'lib/miden/db/types';
+import { marketUidChainId } from 'lib/epoch/market-uid';
+import { IEarnDepositExtraInputs, IEarnWithdrawPhase, ITransactionStatus } from 'lib/miden/db/types';
+import { networkName } from 'screens/earn-flow/earn-mapping';
 
 import { DetailSection } from './DetailSection';
 import { formatDate } from './transactionUtils';
@@ -22,7 +24,22 @@ export const earnDepositEyebrowKey = (
   return epochStatus === 'confirmed' ? 'youreEarningOn' : 'youDeposited';
 };
 
-/** The deposited token with the Earn leaf on it, or a cross once the deposit failed. */
+/**
+ * The same line for a withdrawal, on its status page and its Activity page. The market redeems it before the money
+ * reaches Miden, so it reads as withdrawn only once received; a failed or unconfirmed one says neither.
+ */
+export const earnWithdrawEyebrowKey = (phase: IEarnWithdrawPhase, unconfirmed = false): string => {
+  if (unconfirmed || phase === 'failed') return 'earnWithdrawalLabel';
+  return phase === 'received' ? 'youWithdrew' : 'earnWithdrawing';
+};
+
+/** The route of a withdrawal, from the network of its market. A market id with no chain gives none. */
+export const earnWithdrawRoute = (marketUid: unknown): string | undefined => {
+  const chainId = typeof marketUid === 'string' ? marketUidChainId(marketUid) : undefined;
+  return chainId === undefined ? undefined : `${networkName(String(chainId))} → Miden`;
+};
+
+/** The token an Earn row moved with the Earn leaf on it, or a cross once it failed. */
 export const EarnTokenLogo: FC<{ faucetId: string | undefined; failed?: boolean }> = ({ faucetId, failed }) => (
   <TokenLogo
     faucetId={faucetId}
@@ -43,29 +60,38 @@ export const EarnTokenLogo: FC<{ faucetId: string | undefined; failed?: boolean 
   />
 );
 
-interface EarnDepositDetailsProps {
+interface EarnDetailsProps {
   /** The status as the first row, when the hero over the rows does not show it. */
   status?: ReactNode;
-  /** When the deposit was made. */
+  /** Why it failed, right under the status. */
+  error?: string;
+  /** When it was made. */
   timestamp: number | undefined;
   /** The market as its Activity row names it. */
   market?: string;
   /** The market's full id, for a name that clips. */
   marketUid?: string;
+  /** What left the market, when the hero shows what arrived. */
+  withdrawn?: ReactNode;
+  /** The networks a withdrawal crosses. */
+  route?: string;
   /** The network fee, with its token's logo. */
   fee?: ReactNode;
-  /** The Miden transaction, with its explorer link. */
+  /** The transaction, with its explorer link. */
   transactionId?: ReactNode;
   /** The rows folded under More details; the success receipt has none. */
   children?: ReactNode;
 }
 
-/** The rows of an Earn deposit, the same ones in the same order on its success receipt and its Activity page. */
-export const EarnDepositDetails: FC<EarnDepositDetailsProps> = ({
+/** The rows of an Earn deposit or withdrawal, in the same order on its success page and its Activity page. */
+export const EarnDetails: FC<EarnDetailsProps> = ({
   status,
+  error,
   timestamp,
   market,
   marketUid,
+  withdrawn,
+  route,
   fee,
   transactionId,
   children
@@ -76,6 +102,11 @@ export const EarnDepositDetails: FC<EarnDepositDetailsProps> = ({
   return (
     <DetailSection title={t('transferDetails')}>
       {status && <DetailRow label={t('status')}>{status}</DetailRow>}
+      {error && (
+        <DetailRow label={t('error')}>
+          <span className="text-negative-ink wrap-break-word select-text">{error}</span>
+        </DetailRow>
+      )}
       {timestamp !== undefined && <DetailRow label={t('date')}>{formatDate(timestamp)}</DetailRow>}
       {market && (
         <DetailRow label={t('earnMarketLabel')}>
@@ -84,6 +115,8 @@ export const EarnDepositDetails: FC<EarnDepositDetailsProps> = ({
           </span>
         </DetailRow>
       )}
+      {withdrawn && <DetailRow label={t('earnWithdrawn')}>{withdrawn}</DetailRow>}
+      {route && <DetailRow label={t('route')}>{route}</DetailRow>}
       {fee && <DetailRow label={t('networkFee')}>{fee}</DetailRow>}
       {transactionId && (
         <DetailRow label={t('txIdLabel')} data-testid="history-detail-tx-id">

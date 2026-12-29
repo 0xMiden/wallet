@@ -2335,6 +2335,27 @@
       }
     }
   },
+  "youWithdrew": {
+    "message": "Ви вивели",
+    "englishSource": "You withdrew"
+  },
+  "earnWithdrawing": {
+    "message": "Виконується виведення",
+    "englishSource": "Withdrawing"
+  },
+  "earnFromMarket": {
+    "message": "з $market$",
+    "englishSource": "from $market$",
+    "placeholders": {
+      "market": {
+        "content": "$1"
+      }
+    }
+  },
+  "earnWithdrawn": {
+    "message": "Виведено",
+    "englishSource": "Withdrawn"
+  },
   "earnDepositTransaction": {
     "message": "Транзакція депозиту",
     "englishSource": "Deposit transaction"
@@ -7915,10 +7936,6 @@
     "message": "Власник позиції",
     "englishSource": "Position owner"
   },
-  "earnWithdrawDetailsTitle": {
-    "message": "Деталі виведення коштів",
-    "englishSource": "Withdrawal details"
-  },
   "depositIntentLabel": {
     "message": "Намір внести депозит",
     "englishSource": "Deposit intent"
@@ -7946,10 +7963,6 @@
   "earnWithdrawStatusDelivering": {
     "message": "Доставка",
     "englishSource": "Delivering"
-  },
-  "withdrawalStarted": {
-    "message": "Виведення коштів розпочато!",
-    "englishSource": "Withdrawal started!"
   },
   "withdrawalStartedDescription": {
     "message": "Ваші кошти переносяться назад до Miden. Відстежуйте переказ у розділі «Активність».",

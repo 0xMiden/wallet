@@ -6113,8 +6113,10 @@ describe('HistoryDetails earn-withdraw', () => {
     setMockRow(earnWithdrawTx({ phase: 'received', outputSymbol: 'MDN' }, { amount: 999n }));
     await renderAndLoad();
 
-    // The source figure is no longer what the hero claims.
-    expect(document.body.textContent).not.toContain('10.5');
+    // The source figure is no longer what the hero claims: it is the side that left the market.
+    expect(screen.getByText('999 MID')).toBeInTheDocument();
+    expect(screen.queryByText('youWithdrew')).toBeInTheDocument();
+    expect(rowByLabel('earnWithdrawn')?.textContent).toBe('10.5 USDC');
   });
 
   // The stored output symbol is the bridged note's source token, so it names no credit whose faucet never resolved.
@@ -6124,7 +6126,9 @@ describe('HistoryDetails earn-withdraw', () => {
     await renderAndLoad();
 
     expect(rowByLabel('earnMarketLabel')?.textContent).toBe('Dummy Lending');
-    expect(document.body.textContent).not.toContain('USDC');
+    // Only the side that left the market is known, and it says so.
+    expect(rowByLabel('earnWithdrawn')?.textContent).toBe('10.5 USDC');
+    expect(document.body.textContent?.replace('10.5 USDC', '')).not.toContain('USDC');
   });
 
   // The amount is already formatted by `earnWithdrawAmountFields`; the hero's 3-decimal pass would
@@ -6133,8 +6137,8 @@ describe('HistoryDetails earn-withdraw', () => {
     setMockRow(earnWithdrawTx({ phase: 'delivering', sourceAmount: '0.001239' }));
     await renderAndLoad();
 
-    expect(screen.getByText('0.0012')).toBeInTheDocument();
-    expect(screen.queryByText('0.001')).not.toBeInTheDocument();
+    expect(screen.getByText('0.0012 USDC')).toBeInTheDocument();
+    expect(screen.queryByText('0.001 USDC')).not.toBeInTheDocument();
   });
 
   // Until the credit lands the hero prints the redeemed USDC, not the native asset the row's faucet names, so that USDC
@@ -6143,8 +6147,8 @@ describe('HistoryDetails earn-withdraw', () => {
     setMockRow(nativeWithdrawTx({ phase, sourceAmount: '10.50' }));
     await renderAndLoad();
 
-    expect(screen.getByText('10.5')).toBeInTheDocument();
-    expect(screen.getByText('historyDetailsFiatApprox_$21.00')).toBeInTheDocument();
+    expect(screen.getByText('10.5 USDC')).toBeInTheDocument();
+    expect(screen.getByText(/ · historyDetailsFiatApprox_\$21\.00$/)).toBeInTheDocument();
   });
 
   // No quote means no estimate, not the USDC at $1 a unit. And the helper passes an amount outside the display window
@@ -6154,7 +6158,7 @@ describe('HistoryDetails earn-withdraw', () => {
     setMockRow(nativeWithdrawTx({ phase: 'delivering', sourceAmount: '10.50' }));
     const { rerender } = await renderAndLoad();
 
-    expect(screen.getByText('10.5')).toBeInTheDocument();
+    expect(screen.getByText('10.5 USDC')).toBeInTheDocument();
     expect(screen.queryByText(/historyDetailsFiatApprox/)).not.toBeInTheDocument();
 
     act(() => mockWalletStore.setState({ tokenPrices: { USDC: { price: 2, kind: 'fixed' } } }));
@@ -6162,7 +6166,7 @@ describe('HistoryDetails earn-withdraw', () => {
     rerender(<HistoryDetails transactionId="tx-1" />);
     await flush();
 
-    expect(screen.getByText('9e9999999')).toBeInTheDocument();
+    expect(screen.getByText('9e9999999 USDC')).toBeInTheDocument();
     expect(screen.queryByText(/historyDetailsFiatApprox/)).not.toBeInTheDocument();
   });
 
@@ -6224,7 +6228,7 @@ describe('HistoryDetails earn-withdraw', () => {
     setMockRow(nativeWithdrawTx({ phase: 'delivering', sourceAmount: '10.50' }));
     await renderAndLoad();
 
-    expect(screen.getByText('10.5')).toBeInTheDocument();
+    expect(screen.getByText('10.5 USDC')).toBeInTheDocument();
     expect(screen.queryByText(/historyDetailsFiatApprox/)).not.toBeInTheDocument();
   });
 
@@ -6235,8 +6239,7 @@ describe('HistoryDetails earn-withdraw', () => {
     setMockRow(nativeWithdrawTx({ phase: 'received' }, { amount: 999n }));
     await renderAndLoad();
 
-    expect(screen.getByText('999')).toBeInTheDocument();
-    expect(screen.getByText('USDC')).toBeInTheDocument();
+    expect(screen.getByText('999 USDC')).toBeInTheDocument();
     expect(screen.queryByText(/historyDetailsFiatApprox/)).not.toBeInTheDocument();
   });
 
@@ -6244,8 +6247,8 @@ describe('HistoryDetails earn-withdraw', () => {
     setMockRow(nativeWithdrawTx({ phase: 'received', sourceAmount: '10.50' }, { amount: undefined }));
     await renderAndLoad();
 
-    expect(screen.getByText('10.5')).toBeInTheDocument();
-    expect(screen.getByText('historyDetailsFiatApprox_$21.00')).toBeInTheDocument();
+    expect(screen.getByText('10.5 USDC')).toBeInTheDocument();
+    expect(screen.getByText(/ · historyDetailsFiatApprox_\$21\.00$/)).toBeInTheDocument();
   });
 
   // Without extra inputs the hero prints the row's own native amount, so no Earn side is priced as USDC.
@@ -6266,7 +6269,7 @@ describe('HistoryDetails earn-withdraw', () => {
     setMockRow(earnWithdrawTx({}, { extraInputs }));
     await renderAndLoad();
 
-    expect(screen.getByText('10.5')).toBeInTheDocument();
+    expect(screen.getByText('10.5 USDC')).toBeInTheDocument();
     expect(rowByLabel('positionOwnerLabel')).toBeDefined();
     expect(rowByLabel('earnMarketLabel')).toBeUndefined();
   });
@@ -6275,7 +6278,7 @@ describe('HistoryDetails earn-withdraw', () => {
     setMockRow(earnWithdrawTx({ marketUid: '' }));
     await renderAndLoad();
 
-    expect(screen.getByText('10.5')).toBeInTheDocument();
+    expect(screen.getByText('10.5 USDC')).toBeInTheDocument();
     expect(rowByLabel('earnMarketLabel')).toBeUndefined();
   });
 
@@ -6392,7 +6395,6 @@ describe('HistoryDetails earn-withdraw', () => {
           evmTxHash: '0xfeed',
           midenNoteId: 'note-delivered'
         },
-        // No Miden tx id, so `txIdLabel` unambiguously belongs to the Sepolia row.
         { transactionId: undefined }
       )
     );
@@ -6441,6 +6443,50 @@ describe('HistoryDetails earn-withdraw', () => {
     expect(rowByLabel('positionOwnerLabel')?.querySelector('a')).not.toHaveAttribute('href');
     expect(rowByLabel('txIdLabel')?.textContent).toContain('0xfeed');
     expect(rowByLabel('txIdLabel')?.querySelector('a')).not.toHaveAttribute('href');
+  });
+
+  // The market redeems before the money reaches Miden: only a received one reads as withdrawn.
+  it.each([
+    ['earnWithdrawing', 'redeeming'],
+    ['earnWithdrawing', 'delivering'],
+    ['youWithdrew', 'received'],
+    ['earnWithdrawalLabel', 'failed']
+  ])('says %s over the amount of a %s withdrawal', async (eyebrow, phase) => {
+    setMockRow(earnWithdrawTx({ phase }, { amount: 999n }));
+    await renderAndLoad();
+
+    expect(screen.getByText(eyebrow)).toBeInTheDocument();
+    expect(screen.getByText(/^earnFromMarket/)).toBeInTheDocument();
+    expect(rowByLabel('status')?.querySelector('[data-testid="history-status-pill"]')).toBeInTheDocument();
+    // In flight the hero already shows the side that left the market.
+    expect(rowByLabel('earnWithdrawn') !== undefined).toBe(phase === 'received');
+  });
+
+  it('leads with the status page rows, keeps a failure in view and folds the technical ones', async () => {
+    setMockRow(
+      earnWithdrawTx(
+        { phase: 'failed', error: 'boom', withdrawIntentNonce: 'NONCE-1', evmTxHash: '0xfeed' },
+        { transactionId: undefined, fee: undefined }
+      )
+    );
+    await renderAndLoad();
+
+    const fold = screen.getByTestId('detail-disclosure');
+    const rows = Array.from(document.querySelectorAll('[data-testid="detail-row"]'));
+    const labels = (items: Element[]) => items.map(row => row.getAttribute('data-label'));
+    expect(labels(rows.filter(row => !fold.contains(row)))).toEqual([
+      'status',
+      'error',
+      'date',
+      'earnMarketLabel',
+      'route',
+      'txIdLabel'
+    ]);
+    expect(rowByLabel('error')?.textContent).toBe('boom');
+    expect(rowByLabel('route')?.textContent).toBe('Sepolia → Miden');
+    expect(labels(rows.filter(row => fold.contains(row)))).toEqual(
+      expect.arrayContaining(['faucetId', 'positionOwnerLabel', 'redeemIntentLabel', 'note'])
+    );
   });
 
   it('falls back to the raw market uid when it has no protocol segment', async () => {

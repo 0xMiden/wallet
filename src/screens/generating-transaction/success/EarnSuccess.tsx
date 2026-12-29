@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 
 import useMidenFaucetId from 'app/hooks/useMidenFaucetId';
 import HashChip from 'app/templates/HashChip';
-import { EarnDepositDetails, earnDepositEyebrowKey, EarnTokenLogo } from 'app/templates/history/EarnDepositDetails';
+import { EarnDetails, earnDepositEyebrowKey, EarnTokenLogo } from 'app/templates/history/EarnDetails';
 import { ExternalLinkValue } from 'app/templates/history/TransactionStatus';
 import { ButtonVariant } from 'components/Button';
 import { accentForTransactionType } from 'components/flow/accent';
@@ -96,7 +96,7 @@ export const EarnSuccess: FC<TransactionSuccessProps> = ({ transaction, txHash, 
       onClose={onDoneClick}
     >
       <div className="w-full">
-        <EarnDepositDetails
+        <EarnDetails
           status={transaction && <StatusBadge size="md" live status={epochStatus} />}
           timestamp={transaction?.completedAt ?? transaction?.initiatedAt}
           market={market}

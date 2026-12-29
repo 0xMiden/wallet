@@ -2335,6 +2335,27 @@
       }
     }
   },
+  "youWithdrew": {
+    "message": "您已提现",
+    "englishSource": "You withdrew"
+  },
+  "earnWithdrawing": {
+    "message": "正在提现",
+    "englishSource": "Withdrawing"
+  },
+  "earnFromMarket": {
+    "message": "来自 $market$",
+    "englishSource": "from $market$",
+    "placeholders": {
+      "market": {
+        "content": "$1"
+      }
+    }
+  },
+  "earnWithdrawn": {
+    "message": "提现金额",
+    "englishSource": "Withdrawn"
+  },
   "earnDepositTransaction": {
     "message": "存入交易",
     "englishSource": "Deposit transaction"
@@ -7913,10 +7934,6 @@
     "message": "持仓人",
     "englishSource": "Position owner"
   },
-  "earnWithdrawDetailsTitle": {
-    "message": "提现详情",
-    "englishSource": "Withdrawal details"
-  },
   "depositIntentLabel": {
     "message": "存款意向",
     "englishSource": "Deposit intent"
@@ -7944,10 +7961,6 @@
   "earnWithdrawStatusDelivering": {
     "message": "交付",
     "englishSource": "Delivering"
-  },
-  "withdrawalStarted": {
-    "message": "提现已启动！",
-    "englishSource": "Withdrawal started!"
   },
   "withdrawalStartedDescription": {
     "message": "您的资金正在通过桥接转回 Miden。请在“活动”中跟踪转账进度。",

@@ -2336,6 +2336,27 @@
       }
     }
   },
+  "youWithdrew": {
+    "message": "Wypłacono",
+    "englishSource": "You withdrew"
+  },
+  "earnWithdrawing": {
+    "message": "Trwa wypłata",
+    "englishSource": "Withdrawing"
+  },
+  "earnFromMarket": {
+    "message": "z $market$",
+    "englishSource": "from $market$",
+    "placeholders": {
+      "market": {
+        "content": "$1"
+      }
+    }
+  },
+  "earnWithdrawn": {
+    "message": "Wypłacona kwota",
+    "englishSource": "Withdrawn"
+  },
   "earnDepositTransaction": {
     "message": "Transakcja wpłaty",
     "englishSource": "Deposit transaction"
@@ -7916,10 +7937,6 @@
     "message": "Właściciel pozycji",
     "englishSource": "Position owner"
   },
-  "earnWithdrawDetailsTitle": {
-    "message": "Szczegóły dotyczące wypłat",
-    "englishSource": "Withdrawal details"
-  },
   "depositIntentLabel": {
     "message": "Zgłoszenie zamiaru wpłaty",
     "englishSource": "Deposit intent"
@@ -7947,10 +7964,6 @@
   "earnWithdrawStatusDelivering": {
     "message": "Dostawa",
     "englishSource": "Delivering"
-  },
-  "withdrawalStarted": {
-    "message": "Rozpoczęto wypłatę!",
-    "englishSource": "Withdrawal started!"
   },
   "withdrawalStartedDescription": {
     "message": "Twoje środki są obecnie przenoszone z powrotem do Miden. Śledź proces w sekcji „Aktywność”.",

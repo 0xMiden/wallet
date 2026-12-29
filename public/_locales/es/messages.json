@@ -2335,6 +2335,27 @@
       }
     }
   },
+  "youWithdrew": {
+    "message": "Has retirado",
+    "englishSource": "You withdrew"
+  },
+  "earnWithdrawing": {
+    "message": "Retirando",
+    "englishSource": "Withdrawing"
+  },
+  "earnFromMarket": {
+    "message": "de $market$",
+    "englishSource": "from $market$",
+    "placeholders": {
+      "market": {
+        "content": "$1"
+      }
+    }
+  },
+  "earnWithdrawn": {
+    "message": "Retirado",
+    "englishSource": "Withdrawn"
+  },
   "earnDepositTransaction": {
     "message": "Transacción del depósito",
     "englishSource": "Deposit transaction"
@@ -7919,10 +7940,6 @@
     "message": "Titular de la posición",
     "englishSource": "Position owner"
   },
-  "earnWithdrawDetailsTitle": {
-    "message": "Detalles de la retirada",
-    "englishSource": "Withdrawal details"
-  },
   "depositIntentLabel": {
     "message": "Solicitud de depósito",
     "englishSource": "Deposit intent"
@@ -7950,10 +7967,6 @@
   "earnWithdrawStatusDelivering": {
     "message": "En tránsito",
     "englishSource": "Delivering"
-  },
-  "withdrawalStarted": {
-    "message": "¡Retirada iniciada!",
-    "englishSource": "Withdrawal started!"
   },
   "withdrawalStartedDescription": {
     "message": "Tus fondos están de camino a Miden. Sigue el proceso en Actividad.",

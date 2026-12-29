@@ -2335,6 +2335,27 @@
       }
     }
   },
+  "youWithdrew": {
+    "message": "인출했습니다",
+    "englishSource": "You withdrew"
+  },
+  "earnWithdrawing": {
+    "message": "인출 중",
+    "englishSource": "Withdrawing"
+  },
+  "earnFromMarket": {
+    "message": "$market$에서",
+    "englishSource": "from $market$",
+    "placeholders": {
+      "market": {
+        "content": "$1"
+      }
+    }
+  },
+  "earnWithdrawn": {
+    "message": "인출 금액",
+    "englishSource": "Withdrawn"
+  },
   "earnDepositTransaction": {
     "message": "입금 거래",
     "englishSource": "Deposit transaction"
@@ -7913,10 +7934,6 @@
     "message": "포지션 소유자",
     "englishSource": "Position owner"
   },
-  "earnWithdrawDetailsTitle": {
-    "message": "인출 세부 정보",
-    "englishSource": "Withdrawal details"
-  },
   "depositIntentLabel": {
     "message": "예치 의향",
     "englishSource": "Deposit intent"
@@ -7944,10 +7961,6 @@
   "earnWithdrawStatusDelivering": {
     "message": "배송",
     "englishSource": "Delivering"
-  },
-  "withdrawalStarted": {
-    "message": "인출이 시작되었습니다!",
-    "englishSource": "Withdrawal started!"
   },
   "withdrawalStartedDescription": {
     "message": "귀하의 자금이 Miden으로 다시 브리징되고 있습니다. ‘Activity’에서 이체 진행 상황을 확인하세요.",

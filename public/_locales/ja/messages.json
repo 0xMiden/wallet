@@ -2335,6 +2335,27 @@
       }
     }
   },
+  "youWithdrew": {
+    "message": "出金しました",
+    "englishSource": "You withdrew"
+  },
+  "earnWithdrawing": {
+    "message": "出金中",
+    "englishSource": "Withdrawing"
+  },
+  "earnFromMarket": {
+    "message": "$market$ から",
+    "englishSource": "from $market$",
+    "placeholders": {
+      "market": {
+        "content": "$1"
+      }
+    }
+  },
+  "earnWithdrawn": {
+    "message": "出金額",
+    "englishSource": "Withdrawn"
+  },
   "earnDepositTransaction": {
     "message": "入金トランザクション",
     "englishSource": "Deposit transaction"
@@ -7913,10 +7934,6 @@
     "message": "ポジション所有者",
     "englishSource": "Position owner"
   },
-  "earnWithdrawDetailsTitle": {
-    "message": "出金の詳細",
-    "englishSource": "Withdrawal details"
-  },
   "depositIntentLabel": {
     "message": "預入の意思",
     "englishSource": "Deposit intent"
@@ -7944,10 +7961,6 @@
   "earnWithdrawStatusDelivering": {
     "message": "配送",
     "englishSource": "Delivering"
-  },
-  "withdrawalStarted": {
-    "message": "出金が開始されました！",
-    "englishSource": "Withdrawal started!"
   },
   "withdrawalStartedDescription": {
     "message": "お客様の資金はMidenへブリッジ中（送金中）です。「アクティビティ」で送金状況を追跡してください。",

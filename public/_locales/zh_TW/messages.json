@@ -2335,6 +2335,27 @@
       }
     }
   },
+  "youWithdrew": {
+    "message": "您已提領",
+    "englishSource": "You withdrew"
+  },
+  "earnWithdrawing": {
+    "message": "正在提領",
+    "englishSource": "Withdrawing"
+  },
+  "earnFromMarket": {
+    "message": "來自 $market$",
+    "englishSource": "from $market$",
+    "placeholders": {
+      "market": {
+        "content": "$1"
+      }
+    }
+  },
+  "earnWithdrawn": {
+    "message": "提領金額",
+    "englishSource": "Withdrawn"
+  },
   "earnDepositTransaction": {
     "message": "存入交易",
     "englishSource": "Deposit transaction"
@@ -7913,10 +7934,6 @@
     "message": "持倉持有者",
     "englishSource": "Position owner"
   },
-  "earnWithdrawDetailsTitle": {
-    "message": "提領詳情",
-    "englishSource": "Withdrawal details"
-  },
   "depositIntentLabel": {
     "message": "存款意向",
     "englishSource": "Deposit intent"
@@ -7944,10 +7961,6 @@
   "earnWithdrawStatusDelivering": {
     "message": "交付",
     "englishSource": "Delivering"
-  },
-  "withdrawalStarted": {
-    "message": "提領已啟動！",
-    "englishSource": "Withdrawal started!"
   },
   "withdrawalStartedDescription": {
     "message": "您的資金正透過橋接轉回 Miden。請於「活動」頁面追蹤資金傳輸狀況。",

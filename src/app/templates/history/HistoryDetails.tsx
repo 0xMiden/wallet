@@ -103,7 +103,7 @@ import HashChip from '../HashChip';
 import { AmountProgress } from './AmountProgress';
 import { BridgeTokenLogo } from './BridgeHero';
 import { DetailSection } from './DetailSection';
-import { EarnDepositDetails, earnDepositEyebrowKey } from './EarnDepositDetails';
+import { earnDepositEyebrowKey, EarnDetails, earnWithdrawEyebrowKey, earnWithdrawRoute } from './EarnDetails';
 import { guardianHistoryIcon, guardianRecoveredActionKey } from './guardianHistoryLabels';
 import { HistoryEntryType, IHistoryEntry, midenNameActivityOf, midenNameLabelOf } from './IHistoryEntry';
 import { NearIntentsSendDetails } from './NearIntentsSendDetails';
@@ -561,6 +561,9 @@ function useHistorySwapOrderTracking(
 
   return { trackingEntry, orderKey, tracksOrder, recoveredOrderOpen, settlementNotes };
 }
+
+/** The market id of an Earn row; a restored row can lack it. */
+const earnMarketUidOf = (value: unknown): string => (typeof value === 'string' ? value : '');
 
 export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
   const { t } = useTranslation();
@@ -1103,10 +1106,11 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
     !entry.isCancelled &&
     historyAmount !== undefined &&
     entry.token !== undefined;
-  // An Earn deposit keeps one hero in every state: the line over the amount and the mark on the token say which.
-  const earnMarketUid = typeof earnDeposit?.marketUid === 'string' ? earnDeposit.marketUid : '';
+  // An Earn deposit or withdrawal keeps one hero in every state: the line over the amount and the mark on the token say which.
+  const earnMarketUid = earnMarketUidOf(earnDeposit?.marketUid ?? earnWithdraw?.marketUid);
   const earnMarket = earnMarketUid ? (earnMarketLabel(bridgeConfig, earnMarketUid) ?? earnMarketUid) : undefined;
-  const earnHero = isEarnDeposit && historyAmount !== undefined && entry?.token !== undefined;
+  const isEarnRow = isEarnDeposit || isEarnWithdraw;
+  const earnHero = isEarnRow && historyAmount !== undefined && entry?.token !== undefined;
   const tokenHero = receiveHero || sendHero || earnHero;
   // A send through NEAR Intents has its own rows (`NearIntentsSendDetails`), whatever its state.
   const nearIntentsSend =
@@ -1213,6 +1217,41 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
         </DetailRow>
       ) : (
         <DetailRow label={t('created')}>{createdCount}</DetailRow>
+      )}
+    </>
+  );
+
+  const earnFee = entry?.fee && (
+    <TokenValue faucetId={transaction?.feeFaucetId ?? configuredNativeFaucet ?? undefined}>{entry.fee}</TokenValue>
+  );
+  // The accounts and the token behind an Earn row, first in its folded part.
+  const earnAccountRows = isEarnRow && (
+    <>
+      {fromAddress && (
+        <DetailRow label={t('from')}>
+          <ExternalLinkValue
+            displayValue={<AccountDisplay address={fromAddress} account={account} allAccounts={allAccounts} />}
+            href={getExplorerAccountUrl(fromAddress)}
+          />
+        </DetailRow>
+      )}
+      {toAddress && (
+        <DetailRow label={t('to')} data-testid="history-detail-to">
+          <ToDetailValue
+            isExternalDestination={false}
+            address={toAddress}
+            account={account}
+            allAccounts={allAccounts}
+          />
+        </DetailRow>
+      )}
+      {entry.faucetId && (
+        <DetailRow label={t('faucetId')} data-testid="history-detail-faucet-id">
+          <ExternalLinkValue
+            displayValue={<HashChip hash={entry.faucetId} trimHash className="ml-2" />}
+            href={getExplorerAccountUrl(entry.faucetId)}
+          />
+        </DetailRow>
       )}
     </>
   );
@@ -1385,11 +1424,13 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
                       </span>
                       <p data-carry-late="" className={RECEIPT_EYEBROW_CLASS}>
                         {t(
-                          earnHero
-                            ? earnDepositEyebrowKey(entry.status, earnDeposit?.epochStatus)
-                            : sendHero
-                              ? 'youSent'
-                              : 'youReceived'
+                          earnWithdraw && earnHero
+                            ? earnWithdrawEyebrowKey(earnWithdraw.phase, entry.isUnconfirmed)
+                            : earnHero
+                              ? earnDepositEyebrowKey(entry.status, earnDeposit?.epochStatus)
+                              : sendHero
+                                ? 'youSent'
+                                : 'youReceived'
                         )}
                       </p>
                       <p
@@ -1437,7 +1478,12 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
                       )}
                     >
                       {earnHero && earnMarket
-                        ? [t('earnInMarket', { market: earnMarket }), approximateUsdAmount].filter(Boolean).join(' · ')
+                        ? [
+                            t(isEarnWithdraw ? 'earnFromMarket' : 'earnInMarket', { market: earnMarket }),
+                            approximateUsdAmount
+                          ]
+                            .filter(Boolean)
+                            .join(' · ')
                         : approximateUsdAmount}
                     </p>
                   )}
@@ -1488,18 +1534,12 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
                     {hasNoteData && noteRows}
                   </NearIntentsSendDetails>
                 ) : isEarnDeposit && earnDeposit ? (
-                  <EarnDepositDetails
+                  <EarnDetails
                     status={statusInRows ? statusPill : undefined}
                     timestamp={entry.timestamp}
                     market={earnMarket}
                     marketUid={earnMarketUid}
-                    fee={
-                      entry.fee && (
-                        <TokenValue faucetId={transaction?.feeFaucetId ?? configuredNativeFaucet ?? undefined}>
-                          {entry.fee}
-                        </TokenValue>
-                      )
-                    }
+                    fee={earnFee}
                     transactionId={
                       entry.externalTxId && (
                         <ExternalLinkValue
@@ -1509,34 +1549,7 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
                       )
                     }
                   >
-                    {fromAddress && (
-                      <DetailRow label={t('from')}>
-                        <ExternalLinkValue
-                          displayValue={
-                            <AccountDisplay address={fromAddress} account={account} allAccounts={allAccounts} />
-                          }
-                          href={getExplorerAccountUrl(fromAddress)}
-                        />
-                      </DetailRow>
-                    )}
-                    {toAddress && (
-                      <DetailRow label={t('to')} data-testid="history-detail-to">
-                        <ToDetailValue
-                          isExternalDestination={false}
-                          address={toAddress}
-                          account={account}
-                          allAccounts={allAccounts}
-                        />
-                      </DetailRow>
-                    )}
-                    {entry.faucetId && (
-                      <DetailRow label={t('faucetId')} data-testid="history-detail-faucet-id">
-                        <ExternalLinkValue
-                          displayValue={<HashChip hash={entry.faucetId} trimHash className="ml-2" />}
-                          href={getExplorerAccountUrl(entry.faucetId)}
-                        />
-                      </DetailRow>
-                    )}
+                    {earnAccountRows}
                     <DetailRow label={t('positionOwnerLabel')}>
                       <ExternalLinkValue
                         displayValue={<HashChip hash={earnDeposit.evmRecipient} trimHash className="ml-2" />}
@@ -1557,7 +1570,56 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
                       </DetailRow>
                     )}
                     {hasNoteData && noteRows}
-                  </EarnDepositDetails>
+                  </EarnDetails>
+                ) : isEarnWithdraw && earnWithdraw ? (
+                  <EarnDetails
+                    status={statusInRows ? statusPill : undefined}
+                    error={earnWithdraw.phase === 'failed' ? earnWithdraw.error : undefined}
+                    timestamp={entry.timestamp}
+                    market={earnMarket}
+                    marketUid={earnMarketUid}
+                    withdrawn={
+                      // Until the credit lands the hero already shows this side.
+                      !earnWithdrawShowsSource(earnWithdraw, transaction?.amount) && (
+                        <TokenValue faucetId={entry.faucetId}>
+                          {`${formatMoneyAmount(earnWithdraw.sourceAmount, 'receives', earnWithdraw.sourceSymbol)} ${earnWithdraw.sourceSymbol}`}
+                        </TokenValue>
+                      )
+                    }
+                    route={earnWithdrawRoute(earnWithdraw.marketUid)}
+                    fee={earnFee}
+                    transactionId={
+                      earnWithdraw.evmTxHash ? (
+                        <ExternalLinkValue
+                          displayValue={<HashChip hash={earnWithdraw.evmTxHash} trimHash className="ml-2" />}
+                          href={evmExplorerUrl(earnWithdrawChain, 'tx', earnWithdraw.evmTxHash)}
+                        />
+                      ) : undefined
+                    }
+                  >
+                    {earnAccountRows}
+                    <DetailRow label={t('positionOwnerLabel')}>
+                      <ExternalLinkValue
+                        displayValue={<HashChip hash={earnWithdraw.evmOwner} trimHash className="ml-2" />}
+                        href={evmExplorerUrl(earnWithdrawChain, 'address', earnWithdraw.evmOwner)}
+                      />
+                    </DetailRow>
+                    {earnWithdraw.withdrawIntentNonce && (
+                      <DetailRow label={t('redeemIntentLabel')}>
+                        <HashChip hash={earnWithdraw.withdrawIntentNonce} trimHash className="ml-2" />
+                      </DetailRow>
+                    )}
+                    <DetailRow label={t('note')}>
+                      <span className="select-text">
+                        {earnWithdraw.midenNoteId ? (
+                          <HashChip hash={earnWithdraw.midenNoteId} trimHash className="ml-2" />
+                        ) : (
+                          t('pending')
+                        )}
+                      </span>
+                    </DetailRow>
+                    {hasNoteData && noteRows}
+                  </EarnDetails>
                 ) : (
                   <DetailSection title={t(guardianOp ? 'details' : 'transferDetails')}>
                     {statusInRows && <DetailRow label={t('status')}>{statusPill}</DetailRow>}
@@ -1692,57 +1754,6 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
                         />
                       </DetailRow>
                     ))}
-                  </DetailSection>
-                </div>
-              </div>
-            )}
-
-            {/* Smart Withdraw details (market, position owner, intent, note) */}
-            {isEarnWithdraw && earnWithdraw && (
-              <div>
-                <SectionDivider color={sectionDividerColor} />
-                <div>
-                  <DetailSection title={t('earnWithdrawDetailsTitle')}>
-                    {typeof earnWithdraw.marketUid === 'string' && earnWithdraw.marketUid !== '' && (
-                      <DetailRow label={t('earnMarketLabel')}>
-                        <span className="min-w-0 select-text truncate" title={earnWithdraw.marketUid}>
-                          {earnMarketLabel(bridgeConfig, earnWithdraw.marketUid) ?? earnWithdraw.marketUid}
-                        </span>
-                      </DetailRow>
-                    )}
-                    <DetailRow label={t('positionOwnerLabel')}>
-                      <ExternalLinkValue
-                        displayValue={<HashChip hash={earnWithdraw.evmOwner} trimHash className="ml-2" />}
-                        href={evmExplorerUrl(earnWithdrawChain, 'address', earnWithdraw.evmOwner)}
-                      />
-                    </DetailRow>
-                    {earnWithdraw.withdrawIntentNonce && (
-                      <DetailRow label={t('redeemIntentLabel')}>
-                        <HashChip hash={earnWithdraw.withdrawIntentNonce} trimHash className="ml-2" />
-                      </DetailRow>
-                    )}
-                    {earnWithdraw.evmTxHash && (
-                      <DetailRow label={t('txIdLabel')}>
-                        <ExternalLinkValue
-                          displayValue={<HashChip hash={earnWithdraw.evmTxHash} trimHash className="ml-2" />}
-                          href={evmExplorerUrl(earnWithdrawChain, 'tx', earnWithdraw.evmTxHash)}
-                        />
-                      </DetailRow>
-                    )}
-                    <DetailRow label={t('note')}>
-                      <span className="select-text">
-                        {earnWithdraw.midenNoteId ? (
-                          <HashChip hash={earnWithdraw.midenNoteId} trimHash className="ml-2" />
-                        ) : (
-                          t('pending')
-                        )}
-                      </span>
-                    </DetailRow>
-                    {earnWithdraw.phase === 'failed' && earnWithdraw.error && (
-                      <DetailRow label={t('error')}>
-                        <span className="text-negative-ink wrap-break-word select-text">{earnWithdraw.error}</span>
-                      </DetailRow>
-                    )}
                   </DetailSection>
                 </div>
               </div>
@@ -2184,7 +2195,7 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
             )}
 
             {/* Notes */}
-            {hasNoteData && !nearIntentsSend && !isEarnDeposit && (
+            {hasNoteData && !nearIntentsSend && !isEarnRow && (
               <div className="mb-4">
                 <SectionDivider color={sectionDividerColor} />
                 <div>

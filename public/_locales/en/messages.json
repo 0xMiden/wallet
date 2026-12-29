@@ -2335,6 +2335,27 @@
       }
     }
   },
+  "youWithdrew": {
+    "message": "You withdrew",
+    "englishSource": "You withdrew"
+  },
+  "earnWithdrawing": {
+    "message": "Withdrawing",
+    "englishSource": "Withdrawing"
+  },
+  "earnFromMarket": {
+    "message": "from $market$",
+    "englishSource": "from $market$",
+    "placeholders": {
+      "market": {
+        "content": "$1"
+      }
+    }
+  },
+  "earnWithdrawn": {
+    "message": "Withdrawn",
+    "englishSource": "Withdrawn"
+  },
   "earnDepositTransaction": {
     "message": "Deposit transaction",
     "englishSource": "Deposit transaction"
@@ -7913,10 +7934,6 @@
     "message": "Position owner",
     "englishSource": "Position owner"
   },
-  "earnWithdrawDetailsTitle": {
-    "message": "Withdrawal details",
-    "englishSource": "Withdrawal details"
-  },
   "depositIntentLabel": {
     "message": "Deposit intent",
     "englishSource": "Deposit intent"
@@ -7944,10 +7961,6 @@
   "earnWithdrawStatusDelivering": {
     "message": "Delivering",
     "englishSource": "Delivering"
-  },
-  "withdrawalStarted": {
-    "message": "Withdrawal started!",
-    "englishSource": "Withdrawal started!"
   },
   "withdrawalStartedDescription": {
     "message": "Your funds are being bridged back to Miden. Track delivery in Activity.",

@@ -2336,6 +2336,27 @@
       }
     }
   },
+  "youWithdrew": {
+    "message": "Du hast ausgezahlt",
+    "englishSource": "You withdrew"
+  },
+  "earnWithdrawing": {
+    "message": "Wird ausgezahlt",
+    "englishSource": "Withdrawing"
+  },
+  "earnFromMarket": {
+    "message": "aus $market$",
+    "englishSource": "from $market$",
+    "placeholders": {
+      "market": {
+        "content": "$1"
+      }
+    }
+  },
+  "earnWithdrawn": {
+    "message": "Ausgezahlt",
+    "englishSource": "Withdrawn"
+  },
   "earnDepositTransaction": {
     "message": "Einzahlungstransaktion",
     "englishSource": "Deposit transaction"
@@ -7922,10 +7943,6 @@
     "message": "Inhaber der Position",
     "englishSource": "Position owner"
   },
-  "earnWithdrawDetailsTitle": {
-    "message": "Details zur Auszahlung",
-    "englishSource": "Withdrawal details"
-  },
   "depositIntentLabel": {
     "message": "Absichtserklärung zur Einzahlung",
     "englishSource": "Deposit intent"
@@ -7953,10 +7970,6 @@
   "earnWithdrawStatusDelivering": {
     "message": "Lieferung",
     "englishSource": "Delivering"
-  },
-  "withdrawalStarted": {
-    "message": "Auszahlung gestartet!",
-    "englishSource": "Withdrawal started!"
   },
   "withdrawalStartedDescription": {
     "message": "Ihr Guthaben wird gerade zurück zu Miden über eine Bridge transferiert. Verfolgen Sie die Überweisung unter „Aktivität“.",

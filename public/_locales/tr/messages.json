@@ -2335,6 +2335,27 @@
       }
     }
   },
+  "youWithdrew": {
+    "message": "Çektiniz",
+    "englishSource": "You withdrew"
+  },
+  "earnWithdrawing": {
+    "message": "Çekiliyor",
+    "englishSource": "Withdrawing"
+  },
+  "earnFromMarket": {
+    "message": "$market$ üzerinden",
+    "englishSource": "from $market$",
+    "placeholders": {
+      "market": {
+        "content": "$1"
+      }
+    }
+  },
+  "earnWithdrawn": {
+    "message": "Çekilen",
+    "englishSource": "Withdrawn"
+  },
   "earnDepositTransaction": {
     "message": "Yatırma işlemi",
     "englishSource": "Deposit transaction"
@@ -7914,10 +7935,6 @@
     "message": "Pozisyon sahibi",
     "englishSource": "Position owner"
   },
-  "earnWithdrawDetailsTitle": {
-    "message": "Para çekme ayrıntıları",
-    "englishSource": "Withdrawal details"
-  },
   "depositIntentLabel": {
     "message": "Mevduat taahhüdü",
     "englishSource": "Deposit intent"
@@ -7945,10 +7962,6 @@
   "earnWithdrawStatusDelivering": {
     "message": "Teslimat",
     "englishSource": "Delivering"
-  },
-  "withdrawalStarted": {
-    "message": "Para Çekme İşlemi Başladı!",
-    "englishSource": "Withdrawal started!"
   },
   "withdrawalStartedDescription": {
     "message": "Fonlarınız Miden’e geri aktarılmaktadır. Aktarımı \"Etkinlik\" bölümünden takip edebilirsiniz.",

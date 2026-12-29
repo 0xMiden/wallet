@@ -2337,6 +2337,27 @@
       }
     }
   },
+  "youWithdrew": {
+    "message": "Вы вывели",
+    "englishSource": "You withdrew"
+  },
+  "earnWithdrawing": {
+    "message": "Выполняется вывод",
+    "englishSource": "Withdrawing"
+  },
+  "earnFromMarket": {
+    "message": "из $market$",
+    "englishSource": "from $market$",
+    "placeholders": {
+      "market": {
+        "content": "$1"
+      }
+    }
+  },
+  "earnWithdrawn": {
+    "message": "Выведено",
+    "englishSource": "Withdrawn"
+  },
   "earnDepositTransaction": {
     "message": "Транзакция депозита",
     "englishSource": "Deposit transaction"
@@ -7919,10 +7940,6 @@
     "message": "Владелец позиции",
     "englishSource": "Position owner"
   },
-  "earnWithdrawDetailsTitle": {
-    "message": "Детали вывода средств",
-    "englishSource": "Withdrawal details"
-  },
   "depositIntentLabel": {
     "message": "Намерение о внесении депозита",
     "englishSource": "Deposit intent"
@@ -7950,10 +7967,6 @@
   "earnWithdrawStatusDelivering": {
     "message": "Доставка",
     "englishSource": "Delivering"
-  },
-  "withdrawalStarted": {
-    "message": "Вывод средств начат!",
-    "englishSource": "Withdrawal started!"
   },
   "withdrawalStartedDescription": {
     "message": "Ваши средства переносятся обратно в Miden. Отслеживайте процесс перевода в разделе «Активность».",
