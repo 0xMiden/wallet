@@ -5,6 +5,7 @@ import { AnimatePresence, motion, useReducedMotion, type Transition } from 'fram
 
 import { Icon, IconName } from 'app/icons/v2';
 import { softFaceClassName } from 'components/ui/animate/raised-bubble';
+import { BreadMark, BreadRing } from 'components/ui/BreadMark';
 import { durations, easings, usePreset, useSprings, useTabBarMotion } from 'lib/animation';
 import { useOverlayScreenKey } from 'lib/e2e/useOverlayScreenKey';
 import { hapticLight } from 'lib/mobile/haptics';
@@ -227,7 +228,7 @@ export const FloatingActionMenu: FC<FloatingActionMenuProps> = ({
           className
         )}
       >
-        <Icon name={IconName.PlusBold} size="lg" />
+        <BreadMark className="size-full" />
       </button>
       <AnimatePresence onExitComplete={() => setDrawnByMenu(false)}>
         {open && (
@@ -317,11 +318,22 @@ export const FloatingActionMenu: FC<FloatingActionMenuProps> = ({
                     className={cn(BUTTON_CLASS_NAME, 'pointer-events-auto absolute')}
                     style={{ right: anchor.right, bottom: anchor.bottom, width: anchor.size, height: anchor.size }}
                   >
+                    <BreadRing />
+                    {/* The logo gives way to the close, and comes back as the menu leaves. */}
+                    <motion.span
+                      className="absolute inset-0"
+                      initial={{ opacity: 1, scale: 1 }}
+                      animate={{ opacity: 0, scale: reduceMotion ? 1 : 0.8 }}
+                      exit={{ opacity: 1, scale: 1 }}
+                      transition={fade.transition}
+                    >
+                      <BreadMark ring={false} className="size-full" />
+                    </motion.span>
                     <motion.span
                       className="flex"
-                      initial={{ rotate: 0 }}
-                      animate={{ rotate: 45 }}
-                      exit={{ rotate: 0, transition: fade.transition }}
+                      initial={{ opacity: 0, rotate: reduceMotion ? 45 : 0 }}
+                      animate={{ opacity: 1, rotate: 45 }}
+                      exit={{ opacity: 0, rotate: reduceMotion ? 45 : 0, transition: fade.transition }}
                       transition={motionSprings.snappy}
                     >
                       <Icon name={IconName.PlusBold} size="lg" />

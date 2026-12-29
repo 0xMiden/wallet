@@ -1,11 +1,11 @@
-import React, { FC, useCallback, useId, useMemo, useRef, useState } from 'react';
+import React, { FC, useCallback, useMemo, useRef, useState } from 'react';
 
 import * as Dialog from '@radix-ui/react-dialog';
 import { AnimatePresence, motion } from 'framer-motion';
 import { useTranslation } from 'react-i18next';
 
-import { ReactComponent as BreadLogo } from 'app/icons/brand/new-bread.svg';
 import { Icon, IconName } from 'app/icons/v2';
+import { BreadMark } from 'components/ui/BreadMark';
 import { CardStage, carrySource, GrowingCard, type CarrySource } from 'components/ui/GrowingCard';
 import { IconButton } from 'components/ui/IconButton';
 import { ListGroup } from 'components/ui/ListGroup';
@@ -54,24 +54,6 @@ const COMPACT_ERRORS: Record<string, string> = {
   commandAiUnconfigured: 'helperUnavailable',
   commandAiServiceUnavailable: 'helperUnavailable',
   commandAiInvalidModelOutput: 'helperUnclear'
-};
-
-/** The Bread logo in a thin ring that runs through the app's own action colours. */
-const HelperMark: FC = () => {
-  const gradientId = useId();
-  return (
-    <span aria-hidden="true" className="relative grid size-10 shrink-0 place-items-center">
-      <svg viewBox="0 0 40 40" fill="none" className="absolute inset-0 size-full">
-        <linearGradient id={gradientId} x1="20" y1="0" x2="20" y2="40" gradientUnits="userSpaceOnUse">
-          <stop offset="0.05" stopColor="var(--card-green)" />
-          <stop offset="0.5" stopColor="var(--card-blue)" />
-          <stop offset="0.95" stopColor="var(--card-orange)" />
-        </linearGradient>
-        <circle cx="20" cy="20" r="19" stroke={`url(#${gradientId})`} strokeWidth="2" />
-      </svg>
-      <BreadLogo className="size-5.5" />
-    </span>
-  );
 };
 
 /** A request can be longer than the row's one line. */
@@ -363,7 +345,7 @@ const HelperCard: FC<{
     <GrowingCard
       data-testid="financial-helper"
       button={button}
-      buttonIcon={<Icon name={IconName.PlusBold} size="lg" />}
+      buttonIcon={<BreadMark style={{ width: button.offsetWidth, height: button.offsetWidth }} />}
       glyph={<Icon name={IconName.Mic} size="md" />}
       leaveTo={leaveTo}
       onClose={onClose}
@@ -372,7 +354,7 @@ const HelperCard: FC<{
       carryFrom={carryFrom}
       header={
         <div className="flex items-center gap-2.5">
-          <HelperMark />
+          <BreadMark className="size-10" />
           <Dialog.Title className="min-w-0 flex-1 truncate text-row-title text-ink">{t('helperName')}</Dialog.Title>
           <IconButton
             appearance="circle"
@@ -483,7 +465,7 @@ const HelperCard: FC<{
 export interface FinancialHelperProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  /** The plus button, which the card grows out of. */
+  /** The Bread button, which the card grows out of. */
   button: HTMLElement;
   /** True while the card stands in for that button. */
   onShown: (shown: boolean) => void;

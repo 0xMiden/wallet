@@ -180,12 +180,12 @@ const GrowingSurface: FC<GrowingCardProps> = ({
       const y = lerp(buttonTop + size / 2, toY, grow);
       const scale = lerp(held, 1, clamp01(grow));
       mark.style.transform = `translate(${x}px, ${y}px) translate(-50%, -50%) scale(${scale})`;
-      const [plus, after] = mark.children;
+      const [resting, after] = mark.children;
       const turned = clamp01((grow - 0.1) / 0.35);
       const arrived = clamp01((grow - 0.45) / 0.35);
-      if (plus instanceof HTMLElement) {
-        plus.style.opacity = String(1 - turned);
-        plus.style.transform = `rotate(${turned * 90}deg)`;
+      if (resting instanceof HTMLElement) {
+        resting.style.opacity = String(1 - turned);
+        resting.style.transform = `scale(${lerp(1, 0.8, turned)})`;
       }
       if (after instanceof HTMLElement) {
         after.style.opacity = String(field ? arrived : 0);

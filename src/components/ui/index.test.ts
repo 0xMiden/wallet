@@ -19,6 +19,7 @@ import { AssetListItem, AssetListItemSkeleton } from './AssetListItem';
 import { Avatar } from './Avatar';
 import { BalanceCard } from './BalanceCard';
 import { BottomNav } from './BottomNav';
+import { BreadMark, BreadRing } from './BreadMark';
 import { BubblePointer } from './BubblePointer';
 import { Button, ButtonVariant } from './Button';
 import { CandlestickChart } from './CandlestickChart';
@@ -124,6 +125,8 @@ describe('components/ui barrel', () => {
     MarketsLensRail,
     SelectionCheck,
     BottomNav,
+    BreadMark,
+    BreadRing,
     BubblePointer,
     HeaderRule,
     TabHeader,

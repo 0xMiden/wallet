@@ -94,6 +94,9 @@ export type { MarketsLensRailProps, MarketLensOption, MarketLensId } from './Mar
 export { BubblePointer } from './BubblePointer';
 export type { BubblePointerProps } from './BubblePointer';
 
+export { BreadMark, BreadRing } from './BreadMark';
+export type { BreadMarkProps } from './BreadMark';
+
 export { BottomNav } from './BottomNav';
 export type { BottomNavProps, BottomNavItem } from './BottomNav';
 export { CardStage, carrySource, GrowingCard } from './GrowingCard';

@@ -2,13 +2,13 @@
 
 ## 1.19.9 (TBD)
 
-- [FEAT][all] Add a plus button beside the bottom navigation: a hold turns the screen to glass with Send, Receive, Swap, Deposit and Withdraw as large names, and the one picked flies into its tab.
-- [FEAT][all] Tap the plus button to open Bread helps, a card that grows out of the button and takes a request by message, or by voice on iPhone: it answers questions about your activity and opens Send, Swap or Earn already filled in.
+- [FEAT][all] Add a round Bread button, its logo in a thin coloured ring, beside the bottom navigation: a hold turns the screen to glass with Send, Receive, Swap, Deposit and Withdraw as large names, and the one picked flies into its tab.
+- [FEAT][all] Tap the Bread button to open Bread helps, a card that grows out of the button and takes a request by message, or by voice on iPhone: it answers questions about your activity and opens Send, Swap or Earn already filled in.
 - [FEAT][all] Smooth out Activity: rows fade as a filter changes, an empty filter or search says what it looked for, the search button opens into the field (on Explore and Markets too), and on mobile a transaction opens out of its row and closes with a swipe down.
 - [FEAT][mobile] Swipe any page down to close it: the page follows your finger as a card, with the page you return to already in place behind it.
 - [FIX][all] Show the empty state for an Activity filter or search with no results, instead of a spinner that never ends.
 - [CHANGE][all] Stand Deposit and Withdraw on Home, Share and Deposit on Receive, and the balance card on a thin solid edge, and flatten the Red Packets tile.
-- [CHANGE][all] Give the bottom navigation's selected tab and the plus button a soft, rounded finish.
+- [CHANGE][all] Give the bottom navigation's selected tab and the Bread button a soft, rounded finish.
 - [CHANGE][mobile] Show new Bread artwork on the load screen.
 - [FEAT][mobile] Open the wallet in one motion: the load screen art settles over the passcode, and the filled dots join and open into the balance card.
 - [FEAT][mobile] Swipe down on the Deposit page to close it and return Home.

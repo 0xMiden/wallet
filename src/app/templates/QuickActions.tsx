@@ -23,7 +23,7 @@ const homeTab = (id: string) => () => {
 };
 
 /**
- * The bottom bar's plus button, on every tab: Send, Receive, Swap, Deposit and Withdraw. Swap and Deposit follow
+ * The bottom bar's Bread button, on every tab: Send, Receive, Swap, Deposit and Withdraw. Swap and Deposit follow
  * the rules they have on Home: Swap is feature-gated, Deposit is hidden where the network has no bridge-in route
  * and greyed while that route is unavailable. The icons take Home's action colours.
  * On builds that have the helper's service a tap opens the helper, and a hold opens these.
