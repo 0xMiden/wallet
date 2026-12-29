@@ -1144,11 +1144,13 @@ describe('the background service worker never imports the telemetry barrel', () 
     // `bridge-receive-failure.ts` uses only worker-safe helpers (`lib/walletconnect/native-request-failure`
     // and `./closed-root-diagnostics`): the transaction-failure reporter reads it to name a failed inbound bridge's
     // route, step, error and delivery-timeout diagnostics.
+    // `claim-elsewhere-diagnostics.ts` uses only `./closed-root-diagnostics` for closed claim-elsewhere enums.
     // `crash-diagnostics.ts` uses the worker-safe user-visible error allowlists to validate diagnostics.
     // `diagnostic-log.ts` records the swap steps the pipeline runs here, and its contract imports nothing.
     expect([...backgroundGraph().modules].filter(module => module.startsWith('src/lib/telemetry/')).sort()).toEqual([
       'src/lib/telemetry/aptabase.ts',
       'src/lib/telemetry/bridge-receive-failure.ts',
+      'src/lib/telemetry/claim-elsewhere-diagnostics.ts',
       'src/lib/telemetry/classify.ts',
       'src/lib/telemetry/closed-root-diagnostics.ts',
       'src/lib/telemetry/context.ts',
