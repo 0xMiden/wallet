@@ -1185,6 +1185,7 @@ it('restores only root producer evidence after SDK and native-style enrichment b
         offscreenGuardianPass: ADDRESS,
         offscreenGuardianErrorClass: ADDRESS,
         offscreenGuardianSignReason: ADDRESS,
+        offscreenGuardianSubmitGateReason: ADDRESS,
         offscreenDeadlineMethod: ADDRESS,
         reapStartRelation: ADDRESS,
         reapTrigger: ADDRESS,
@@ -1206,6 +1207,7 @@ it('restores only root producer evidence after SDK and native-style enrichment b
   expect(firstWire).not.toContain('offscreenGuardianPass');
   expect(firstWire).not.toContain('offscreenGuardianErrorClass');
   expect(firstWire).not.toContain('offscreenGuardianSignReason');
+  expect(firstWire).not.toContain('offscreenGuardianSubmitGateReason');
   expect(firstWire).not.toContain('offscreenDeadlineMethod');
   expect(firstWire).not.toContain('reapStartRelation');
   expect(firstWire).not.toContain('reapTrigger');
@@ -1240,6 +1242,7 @@ it('restores only root producer evidence after SDK and native-style enrichment b
   expect(wire).not.toContain('offscreenGuardianPass');
   expect(wire).not.toContain('offscreenGuardianErrorClass');
   expect(wire).not.toContain('offscreenGuardianSignReason');
+  expect(wire).not.toContain('offscreenGuardianSubmitGateReason');
   expect(wire).not.toContain('offscreenDeadlineMethod');
   expect(wire).not.toContain('reapStartRelation');
   expect(wire).not.toContain('reapTrigger');

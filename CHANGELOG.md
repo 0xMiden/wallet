@@ -3,6 +3,7 @@
 ## 1.19.10 (TBD)
 
 - [FIX][all] The EVM relay now pays the network fee to recover a deposit-address deposit that Epoch did not bridge: "Retry bridge", "Withdraw deposit" and "Disable withdrawal" no longer fail because the deposit address has no token for a relay fee. The failed deposit page opens the recovery, and each relay failure has its own message.
+- [FIX][extension] Attach a closed-enum `offscreenGuardianSubmitGateReason` diagnostic on offscreen `guardianPipeline` `submit_gate_refused` failures without changing submit-gate behavior, error messages, or sending raw error text or identifiers.
 
 ## 1.19.9 (2026-12-30)
 

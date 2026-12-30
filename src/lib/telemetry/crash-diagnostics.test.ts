@@ -1438,7 +1438,8 @@ it('keeps offscreen guardian diagnostics root-only, clears on proposalStep, and 
     offscreenGuardianSubstep: 'execute_request',
     offscreenGuardianPass: 'initial',
     offscreenGuardianErrorClass: 'offscreen_sign_failed',
-    offscreenGuardianSignReason: 'internal'
+    offscreenGuardianSignReason: 'internal',
+    offscreenGuardianSubmitGateReason: 'none'
   } as const;
   const root = new Error('offscreen failed');
   annotateOffscreenGuardian(root, diag);
