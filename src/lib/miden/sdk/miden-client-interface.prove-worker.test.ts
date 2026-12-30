@@ -1766,6 +1766,19 @@ describe('local-prove window markers without a transport', () => {
     );
     expect(trail.filter(line => line.includes('local-prove-window'))).toEqual([]);
   });
+
+  it.each([
+    ['usdcxBelowMinimumBurn', () => new Error('usdcxBelowMinimumBurn')],
+    ['locked vault', () => Object.assign(new Error('Wallet is locked'), { reason: 'locked' })]
+  ])('skips local fallback for pre-submit %s veto before submitting stage', async (_label, makeErr) => {
+    const harness = buildHarness();
+    const { proveWithFallback } = await load(harness, false);
+    const fn = jest.fn(async () => {
+      throw makeErr();
+    });
+    await expect(proveWithFallback(fn, true, { disposed: false })).rejects.toThrow();
+    expect(fn).toHaveBeenCalledTimes(1);
+  });
 });
 
 // Vault arithmetic has its own SDK-read regressions; these fixtures isolate staged proof routing.

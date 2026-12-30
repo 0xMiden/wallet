@@ -3582,8 +3582,20 @@ const SEPOLIA_REVIEW_VETO_MESSAGES = [
   'Bridge native fee requires a new review',
   'Bridge review terms changed',
   'Bridge quote requires a new review',
-  'usdcxPayoutQuoteUnavailable'
+  'usdcxPayoutQuoteUnavailable',
+  'usdcxUnsupportedFaucet',
+  'usdcxInvalidDestination',
+  'usdcxInvalidAmount',
+  'usdcxBelowMinimumBurn'
 ] as const;
+
+function isPreSubmitLockedVeto(err: unknown): boolean {
+  if (isWasmClientPoisonedError(err)) return false;
+  if (err && typeof err === 'object' && Reflect.get(err, 'reason') === 'locked') return true;
+  return errorMessageParts(err).some(part =>
+    /wallet is locked|vault is (?:null|locked|unavailable)|not initialized/i.test(part)
+  );
+}
 
 function isSepoliaReviewVetoError(err: unknown): boolean {
   return errorMessageParts(err).some(part => SEPOLIA_REVIEW_VETO_MESSAGES.some(message => part.includes(message)));
@@ -3682,7 +3694,11 @@ export async function proveWithFallback<T>(
     clearConnectivityIssue('prover');
     return result;
   } catch (err) {
-    if (!submitReached && (reviewingSubmit?.() || isSepoliaReviewVetoError(err))) throw markErrorBeforeSubmit(err);
+    if (
+      !submitReached &&
+      (reviewingSubmit?.() || isSepoliaReviewVetoError(err) || (!attempt.evicted() && isPreSubmitLockedVeto(err)))
+    )
+      throw markErrorBeforeSubmit(err);
     if (isOneClickDeadlineError(err)) throw markErrorBeforeSubmit(err);
     // A private order that can never be posted is refused on every build, so it takes no local fallback.
     if (err instanceof UnpostablePrivateOrderError) throw markErrorBeforeSubmit(err);
