@@ -1208,7 +1208,8 @@ describe('Command Bridge native Circle withdrawals to Sepolia', () => {
     await act(async () => result.current.selectRoute(circleRoute('sepolia').id));
     await act(async () => finish());
     expect(result.current.canReview).toBe(false);
-    expect(result.current.quote?.validity.kind).not.toBe('time');
+    expect(result.current.quote).toBeNull();
+    expect(result.current.quoteFailure?.translationKey).toBe('usdcxPayoutQuoteUnavailable');
   });
 
   it('discards the prior quote and approval after unlocking the same ready account again', async () => {
