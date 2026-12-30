@@ -71,7 +71,7 @@ describe('PullToRefresh', () => {
 
     expect(onRefresh).toHaveBeenCalledTimes(1);
     expect(pageAt()).toBe('translateY(58px)');
-    expect(scroller.querySelector('svg')).toHaveClass('animate-spin');
+    expect(scroller.querySelector('svg')).toHaveClass('motion-safe:animate-spin');
     expect(screen.getByText('Loading')).toBeInTheDocument();
 
     // A second pull while it runs does nothing.
@@ -85,7 +85,7 @@ describe('PullToRefresh', () => {
 
     await act(async () => finish());
     expect(pageAt()).toBe('translateY(0px)');
-    expect(scroller.querySelector('svg')).not.toHaveClass('animate-spin');
+    expect(scroller.querySelector('svg')).not.toHaveClass('motion-safe:animate-spin');
     expect(spokes()).toEqual(DARK);
     expect(screen.queryByText('Loading')).toBeNull();
   });
@@ -206,7 +206,7 @@ describe('PullToRefresh', () => {
     expect(onRefresh).toHaveBeenCalledTimes(1);
     await act(async () => jest.advanceTimersByTime(800));
     expect(pageAt()).toBe('translateY(0px)');
-    expect(scroller.querySelector('svg')).not.toHaveClass('animate-spin');
+    expect(scroller.querySelector('svg')).not.toHaveClass('motion-safe:animate-spin');
 
     fireEvent.touchStart(scroller, at(0));
     fireEvent.touchMove(scroller, at(220));

@@ -239,6 +239,7 @@ export const TokenDetailPrice: FC<TokenDetailPriceProps> = ({
   const chartConfig = { price: { color: CHART_COLOR[fixed ? 'up' : (rangeMove?.direction ?? 'flat')] } };
 
   const readAt = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (!readable) return;
     const box = event.currentTarget.getBoundingClientRect();
     if (box.width <= 0) return;
     const fraction = Math.min(1, Math.max(0, (event.clientX - box.left) / box.width));
@@ -246,6 +247,7 @@ export const TokenDetailPrice: FC<TokenDetailPriceProps> = ({
   };
   const stopReading = () => setReadIndex(null);
   const readWithKeys = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (!readable) return;
     const targets: Record<string, number> = {
       ArrowLeft: pointIndex - 1,
       ArrowRight: pointIndex + 1,
@@ -309,7 +311,7 @@ export const TokenDetailPrice: FC<TokenDetailPriceProps> = ({
         ) : (
           <div
             role="slider"
-            tabIndex={0}
+            tabIndex={readable ? 0 : -1}
             aria-label={t('tokenDetailPriceChart')}
             aria-valuemin={0}
             aria-valuemax={lastIndex}

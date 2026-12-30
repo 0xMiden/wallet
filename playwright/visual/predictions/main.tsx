@@ -220,21 +220,12 @@ function NavActivityHarness() {
           placeholder: t('searchByNameOrSymbol')
         }}
         actions={
-          <>
-            <TabHeaderAction
-              label={t('activitySearch')}
-              icon={IconName.Search}
-              active={searchOpen}
-              onClick={() => setSearchOpen(o => !o)}
-              data-testid="activity-search-toggle"
-            />
-            <TabHeaderAction
-              label={t('activityViewOptions')}
-              icon={IconName.List}
-              onClick={() => undefined}
-              data-testid="activity-view-button"
-            />
-          </>
+          <TabHeaderAction
+            label={t('activityViewOptions')}
+            icon={IconName.List}
+            onClick={() => undefined}
+            data-testid="activity-view-button"
+          />
         }
         filter={{
           items: [

@@ -257,7 +257,7 @@ export const ActivityRow: FC<ActivityRowProps> = ({
         )}
         {(status || timestamp) && (
           <span
-            className={classNames('flex items-end justify-end gap-1', inList ? 'flex-wrap items-center' : 'flex-col')}
+            className={classNames('flex justify-end gap-1', inList ? 'flex-wrap items-center' : 'flex-col items-end')}
           >
             {status && <StatusBadge status={status} data-testid={testId && `${testId}-status`} />}
             {timestamp && (

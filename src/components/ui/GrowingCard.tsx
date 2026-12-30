@@ -347,7 +347,9 @@ const GrowingSurface: FC<GrowingCardProps> = ({
             measureButton(true);
             anims.push(animate(values.grow, 1, { ...springs.morphExpand, velocity: OPENING_SPEED }));
           }
-          anims.push(animate(values.glass, 1, reduceMotion ? fade.transition : { duration: durations.normal, ease: 'easeOut' }));
+          anims.push(
+            animate(values.glass, 1, reduceMotion ? fade.transition : { duration: durations.normal, ease: 'easeOut' })
+          );
         });
       });
     } else if (reduceMotion) {
@@ -394,7 +396,9 @@ const GrowingSurface: FC<GrowingCardProps> = ({
       anims.push(animate(values.glass, 0, { ...fade.transition, delay: durations.exit }));
       anims.push(animate(values.drag, 0, { ...springs.morphCollapse, velocity: thrown.current }));
       anims.push(animate(values.lift, 0, springs.morphCollapse));
-      anims.push(animate(values.grow, 0, { ...springs.morphCollapse, restDelta: 0.002, restSpeed: 0.05, onComplete: done }));
+      anims.push(
+        animate(values.grow, 0, { ...springs.morphCollapse, restDelta: 0.002, restSpeed: 0.05, onComplete: done })
+      );
     }
     return () => {
       live = false;
@@ -441,6 +445,7 @@ const GrowingSurface: FC<GrowingCardProps> = ({
     const held = finger.current;
     if (!held || held.id !== event.pointerId) return;
     finger.current = null;
+    if (event.type === 'pointercancel') dragged.current = false;
     if (!held.dragging) return;
     scrollRef.current?.removeAttribute('data-dragging');
     const trail = held.trail.filter(([at]) => event.timeStamp - at < VELOCITY_WINDOW_MS);

@@ -160,8 +160,8 @@ export const PromptCarousel: FC<PromptCarouselProps> = ({ children, className })
 
   const firstStayingKey = stayingKeys[0] ?? null;
   const nextKey = slideKeys[activeIndex] ?? null;
-  const leaveRef = useRef({ firstStayingKey, nextKey, paging });
-  leaveRef.current = { firstStayingKey, nextKey, paging };
+  const leaveRef = useRef({ firstStayingKey, nextKey, paging, stayingCount: stayingKeys.length });
+  leaveRef.current = { firstStayingKey, nextKey, paging, stayingCount: stayingKeys.length };
 
   useLayoutEffect(() => {
     if (!leaving) return;
@@ -186,7 +186,7 @@ export const PromptCarousel: FC<PromptCarouselProps> = ({ children, className })
     }
     const closing = window.setTimeout(() => {
       const current = leaveRef.current;
-      if (current.nextKey === leaving.key && root) {
+      if (current.stayingCount === 0 && current.nextKey === leaving.key && root) {
         const gap = root.parentElement ? parseFloat(getComputedStyle(root.parentElement).rowGap) || 0 : 0;
         closeRoom(root, 'marginBottom', gap, 0);
       } else if (!current.paging && dots) {

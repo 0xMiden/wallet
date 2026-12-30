@@ -143,6 +143,10 @@ export const PullToRefresh: FC<PullToRefreshProps> = ({
     } catch {
       // Callers own error reporting; always unlock the pull gesture and reset the spinner.
     } finally {
+      if (minSpinTimerRef.current !== undefined) {
+        clearTimeout(minSpinTimerRef.current);
+        minSpinTimerRef.current = undefined;
+      }
       busyRef.current = false;
       if (mountedRef.current) {
         scaleSpinner(1, 0);
@@ -288,7 +292,7 @@ export const PullToRefresh: FC<PullToRefreshProps> = ({
                 width={SPINNER_PX}
                 height={SPINNER_PX}
                 aria-hidden="true"
-                className={cn('block', spinning && 'animate-spin [animation-timing-function:steps(8)]')}
+                className={cn('block', spinning && 'motion-safe:animate-spin [animation-timing-function:steps(8)]')}
               >
                 <g ref={spokesRef} fill="currentColor">
                   {SPOKES.map(i => (
