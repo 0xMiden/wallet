@@ -7,6 +7,7 @@ import { deriveBridgeRoutes } from 'lib/bridge/catalog';
 import { assertReviewedBridge } from 'lib/bridge/core/review';
 import type { BridgeOperationInput } from 'lib/bridge/operation';
 import { quoteBridgeTransfer } from 'lib/bridge/wallet-transport';
+import { readBalanceSnapshot } from 'lib/miden/balance-snapshot';
 import type { IUsdcxNetworkFeeBudget } from 'lib/miden/db/types';
 import { sameWalletAccountId } from 'lib/miden/sdk/helpers';
 import { getEffectiveNetworkName, getEffectiveRpcUrl } from 'lib/miden-chain/effective-endpoints';
@@ -46,8 +47,18 @@ export function useSepoliaBurnReview({
   const rpcUrl = getEffectiveRpcUrl();
   const snapshot = getBridgeConfigSnapshot();
   const [revision, retry] = useState(0);
+  const balanceRows = useWalletStore(state => (enabled ? state.balances[midenAccount] : undefined));
   const funding = enabled && budget && units ? sepoliaFundingStatus(midenAccount, units, budget) : undefined;
   const funded = funding === 'funded';
+  const snapshotCapturedAt =
+    enabled && budget && units && (funding === 'funded' || funding === 'insufficient') && balanceRows
+      ? readBalanceSnapshot(balanceRows, {
+          accountId: midenAccount,
+          network: getEffectiveNetworkName(),
+          rpcUrl
+        })?.capturedAt
+      : undefined;
+  const snapshotExpiresAt = snapshotCapturedAt !== undefined ? snapshotCapturedAt + 60_000 : undefined;
   const budgetFaucetId = budget?.faucetId;
   const budgetMaxAmount = budget?.maxAmount;
   const budgetScope = budget?.scope;
@@ -131,7 +142,11 @@ export function useSepoliaBurnReview({
   const result = answer?.terms === terms ? answer : undefined;
   const validity = result?.operation?.review.quote?.validity;
   const deadline = validity?.kind === 'time' ? validity.expiresAt : undefined;
-  useQuoteClock(deadline);
+  const clockDeadline =
+    deadline !== undefined && snapshotExpiresAt !== undefined
+      ? Math.min(deadline, snapshotExpiresAt)
+      : (deadline ?? snapshotExpiresAt);
+  useQuoteClock(clockDeadline);
   const operation = deadline !== undefined && deadline > Date.now() ? result?.operation : undefined;
   const current = useRef<BridgeOperationInput>();
   useLayoutEffect(() => {

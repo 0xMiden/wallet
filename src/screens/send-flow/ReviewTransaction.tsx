@@ -1584,7 +1584,6 @@ export const ReviewTransaction: React.FC = () => {
     if (
       submittingRef.current ||
       sepoliaBlocked ||
-      (sepoliaBurn && !sepolia.isCurrent()) ||
       currentRowAdmission() ||
       getCompactAdmission() ||
       compactHandoffHeld() ||
@@ -1594,6 +1593,11 @@ export const ReviewTransaction: React.FC = () => {
       recallInvalid ||
       (command && sendAdmission?.status === 'pending')
     ) {
+      recordSendActionWithoutProgress();
+      return;
+    }
+    if (sepoliaBurn && !sepolia.isCurrent()) {
+      sepolia.invalidate();
       recordSendActionWithoutProgress();
       return;
     }
@@ -1617,6 +1621,8 @@ export const ReviewTransaction: React.FC = () => {
       const assessment = await assessSpendingLimit(publicKey, spends);
       if (!isCurrentSubmission(attemptId)) return;
       if (sepoliaBurn && !sepolia.isCurrent()) {
+        sepolia.invalidate();
+        recordSendActionWithoutProgress();
         setIsSubmitting(false);
         return;
       }

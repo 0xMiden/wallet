@@ -2153,6 +2153,34 @@ describe('USDCx burn review', () => {
       expect(screen.getByTestId('send-review-submit')).toBeEnabled();
     });
 
+    it('invalidates immediately when the balance snapshot expires before the quote deadline', async () => {
+      jest.useFakeTimers();
+      try {
+        // Offset capturedAt by 10s so expiry (t0 + 50s) does not align with the 15s poll interval.
+        balance('3000298', Date.now() - 10_000);
+        quote.mockImplementation(async request => ({
+          ...priced(request),
+          validity: { kind: 'time', expiresAt: Date.now() + 120_000 }
+        }));
+        render(<ReviewTransaction />);
+        await flush();
+        expect(screen.getByTestId('send-review-submit')).toBeEnabled();
+        expect(screen.getByTestId('usdcx-payout-net')).toHaveTextContent('0.500001 USDC');
+
+        act(() => jest.advanceTimersByTime(49_999));
+        expect(screen.getByTestId('send-review-submit')).toBeEnabled();
+        expect(screen.getByTestId('usdcx-payout-net')).toHaveTextContent('0.500001 USDC');
+
+        act(() => jest.advanceTimersByTime(1));
+        expect(screen.getByTestId('send-review-submit')).toBeDisabled();
+        expect(screen.queryByTestId('usdcx-payout-net')).not.toBeInTheDocument();
+        expect(screen.getByTestId('review-balance-retry')).toBeEnabled();
+        expect(screen.getByRole('alert')).toHaveTextContent('tokenDetailBalanceUnavailable');
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
     it('removes expired terms even when the proof of balance is newer', async () => {
       jest.useFakeTimers();
       try {
@@ -2282,6 +2310,31 @@ describe('USDCx burn review', () => {
       fireEvent.click(submit);
       await flush();
       expect(initiateUsdcxBurn).not.toHaveBeenCalled();
+      expect(screen.getByTestId('send-review-submit')).toBeDisabled();
+      expect(screen.getByTestId('review-error')).toHaveTextContent('amountMustBeLessThanBalance');
+    });
+
+    it('invalidates and surfaces retry when the quote expires before the initial submit click', async () => {
+      jest.useFakeTimers();
+      try {
+        balance('3000298');
+        render(<ReviewTransaction />);
+        await flush();
+        const submit = screen.getByTestId('send-review-submit');
+        expect(submit).toBeEnabled();
+        jest.setSystemTime(Date.now() + 60_000);
+        balance('3000298');
+        fireEvent.click(submit);
+        await flush();
+        expect(mockWalletStoreState.assessSpendingLimit).not.toHaveBeenCalled();
+        expect(initiateUsdcxBurn).not.toHaveBeenCalled();
+        expect(screen.getByTestId('send-review-submit')).toBeDisabled();
+        expect(screen.queryByTestId('usdcx-payout-net')).not.toBeInTheDocument();
+        expect(screen.getByTestId('review-error')).toHaveTextContent('usdcxPayoutQuoteUnavailable');
+        expect(screen.getByTestId('review-quote-retry')).toBeEnabled();
+      } finally {
+        jest.useRealTimers();
+      }
     });
 
     it.each([
@@ -2366,7 +2419,33 @@ describe('USDCx burn review', () => {
       expect(screen.getByTestId('send-review-submit')).toBeEnabled();
     });
 
-    it.each(['fee', 'expiry'])('vetoes a change in %s during spending admission', async change => {
+    it('vetoes expiry during spending admission and surfaces quote retry', async () => {
+      jest.useFakeTimers();
+      try {
+        balance('3000298');
+        const pending = deferred<undefined>();
+        mockWalletStoreState.assessSpendingLimit.mockReturnValueOnce(pending.promise);
+        render(<ReviewTransaction />);
+        await flush();
+        const submit = screen.getByTestId('send-review-submit');
+        expect(submit).toBeEnabled();
+        fireEvent.click(submit);
+        expect(mockWalletStoreState.assessSpendingLimit).toHaveBeenCalledTimes(1);
+        jest.setSystemTime(Date.now() + 60_000);
+        balance('3000298');
+        await act(async () => pending.resolve(undefined));
+        expect(confirmMock).not.toHaveBeenCalled();
+        expect(initiateUsdcxBurn).not.toHaveBeenCalled();
+        expect(screen.getByTestId('send-review-submit')).toBeDisabled();
+        expect(screen.queryByTestId('usdcx-payout-net')).not.toBeInTheDocument();
+        expect(screen.getByTestId('review-error')).toHaveTextContent('usdcxPayoutQuoteUnavailable');
+        expect(screen.getByTestId('review-quote-retry')).toBeEnabled();
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it('vetoes a fee change during spending admission without submitting the stale quote', async () => {
       jest.useFakeTimers();
       try {
         balance('3000298');
@@ -2378,13 +2457,8 @@ describe('USDCx burn review', () => {
         expect(submit).toBeEnabled();
         fireEvent.click(submit);
         expect(mockWalletStoreState.assessSpendingLimit).toHaveBeenCalledTimes(1);
-        if (change === 'expiry') {
-          jest.setSystemTime(Date.now() + 60_000);
-          balance('3000298');
-        } else {
-          mockBurnFeeReserve = { ...REVIEWED_BURN_FEE, reserve: 297n };
-          view.rerender(<ReviewTransaction />);
-        }
+        mockBurnFeeReserve = { ...REVIEWED_BURN_FEE, reserve: 297n };
+        view.rerender(<ReviewTransaction />);
         await act(async () => pending.resolve(undefined));
         expect(confirmMock).not.toHaveBeenCalled();
         expect(initiateUsdcxBurn).not.toHaveBeenCalled();
