@@ -3305,14 +3305,28 @@ const generateTransactionWithProvider = async (
       // 'landed-external' (not provably mine) / 'invalid' / 'not-landed' /
       // 'unknown' fall through to the funds-safe cancelTransaction below. CONSUME
       // only - send/swap/execute have no post-kill node identity (deferred #3b).
+      let cancelError: unknown = error;
       if (!isInsideSubmitLeaf(error) && isConfirmedKill(error)) {
         markKilledBeforeSubmit(error);
+      } else if (
+        isSepoliaBurn(transaction) &&
+        !isInsideSubmitLeaf(error) &&
+        !isKilledPipeline(error) &&
+        !isApplyAfterSubmitError(error) &&
+        !isIndefiniteSubmitOutcomeError(error) &&
+        !isGuardianExecutionInDoubt(error) &&
+        !(error instanceof GuardianExecutionFailedError)
+      ) {
+        const currentRow = await Repo.transactions.where({ id: transaction.id }).first();
+        if (!attemptMayHaveCrossed(currentRow, transaction.attemptId)) {
+          cancelError = markErrorBeforeSubmit(error);
+        }
       }
       if (await tryCompleteKilledConsume(transaction, error)) {
         await recordPositionEvents(transaction.id, { anchor: false });
         return;
       }
-      await cancelGeneratedTransaction(transaction, error, transaction.attemptId, guardianProvider);
+      await cancelGeneratedTransaction(transaction, cancelError, transaction.attemptId, guardianProvider);
     }
     return;
   }
