@@ -48,3 +48,27 @@ it('ignores a stale read after disabling and re-enabling', async () => {
   await act(async () => landPrevious(9_000_000n));
   expect(result.current).toBe(8_000_000n);
 });
+
+it('passes an AbortSignal and aborts it when disabled or unmounted', () => {
+  jest.mocked(readUsdcxMinimumBurn).mockImplementation(
+    ({ signal } = {}) =>
+      new Promise((_resolve, reject) => {
+        signal?.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
+      })
+  );
+  const { rerender, unmount } = renderHook(({ enabled }) => useBurnMinimum(enabled), {
+    initialProps: { enabled: true }
+  });
+  const firstSignal = jest.mocked(readUsdcxMinimumBurn).mock.calls[0]?.[0]?.signal;
+  expect(firstSignal).toBeDefined();
+  expect(firstSignal?.aborted).toBe(false);
+  rerender({ enabled: false });
+  expect(firstSignal?.aborted).toBe(true);
+
+  rerender({ enabled: true });
+  const secondSignal = jest.mocked(readUsdcxMinimumBurn).mock.calls[1]?.[0]?.signal;
+  expect(secondSignal).toBeDefined();
+  expect(secondSignal?.aborted).toBe(false);
+  unmount();
+  expect(secondSignal?.aborted).toBe(true);
+});

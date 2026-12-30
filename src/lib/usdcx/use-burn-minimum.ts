@@ -12,11 +12,18 @@ export function useBurnMinimum(enabled: boolean): bigint {
   useEffect(() => {
     if (!enabled) return;
     let disposed = false;
-    readUsdcxMinimumBurn().then(value => {
-      if (!disposed) setMinimum(value);
-    });
+    const controller = new AbortController();
+    readUsdcxMinimumBurn({ signal: controller.signal }).then(
+      value => {
+        if (!disposed) setMinimum(value);
+      },
+      () => {
+        // Cleanup aborts the signal; ignore only once aborted or disposed.
+      }
+    );
     return () => {
       disposed = true;
+      controller.abort();
     };
   }, [enabled]);
   return minimum;
