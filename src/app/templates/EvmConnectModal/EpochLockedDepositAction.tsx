@@ -17,6 +17,7 @@ import {
 } from 'lib/epoch/bridge-in-lock';
 import {
   finishLockedDepositWithdrawal,
+  isRelaySponsor,
   retryLockedDeposit,
   sponsorWalletRefusal,
   startLockedDepositWithdrawal
@@ -52,7 +53,9 @@ type RecoveryAction = 'retry' | 'withdraw';
 /**
  * The recovery of an Epoch deposit that is in The Compact without an allocation (#2120), on its Activity row. The
  * sponsor's connected EVM wallet can register the deposit again (Retry bridge) or withdraw it back to itself. A
- * withdrawal is due only after the lock's reset period, so the row shows a countdown that survives a restart.
+ * withdrawal is due only after the lock's reset period, so the row shows a countdown that survives a restart. When the
+ * sponsor is a deposit address of this wallet, the relay sends each transaction and pays its network fee, and the
+ * texts name no wallet.
  */
 export const EpochLockedDepositAction: React.FC<EpochLockedDepositActionProps> = ({
   txId,
@@ -76,6 +79,7 @@ export const EpochLockedDepositAction: React.FC<EpochLockedDepositActionProps> =
   const counting = state === 'locked' && withdrawableAt !== undefined && withdrawableAt > nowSec();
   const now = useNowSec(counting);
   const secondsLeft = withdrawableAt === undefined ? undefined : secondsUntilWithdrawable(withdrawableAt, now);
+  const relaySponsor = isRelaySponsor(lock.sponsorAddress);
   // A sponsor that is the relay address of an account of this wallet needs no connected wallet.
   const isSponsor = sponsorWalletRefusal(connected ? address : undefined, lock.sponsorAddress) === undefined;
 
@@ -111,7 +115,7 @@ export const EpochLockedDepositAction: React.FC<EpochLockedDepositActionProps> =
   if (state === 'withdrawn') {
     return (
       <p className={clsx('text-center text-sm text-muted', className)} data-testid="epoch-deposit-withdrawn">
-        {t('epochDepositWithdrawnBody', { address: sponsor })}
+        {t(relaySponsor ? 'epochDepositRelayWithdrawnBody' : 'epochDepositWithdrawnBody', { address: sponsor })}
       </p>
     );
   }
@@ -131,7 +135,9 @@ export const EpochLockedDepositAction: React.FC<EpochLockedDepositActionProps> =
         icon={<Icon name={IconName.WarningFill} size="xs" fill="currentColor" />}
         title={t('epochDepositLockedTitle')}
       >
-        {t('epochDepositLockedBody', { amount: amountLabel, network, address: sponsor })}
+        {relaySponsor
+          ? t('epochDepositRelayLockedBody', { amount: amountLabel, network })
+          : t('epochDepositLockedBody', { amount: amountLabel, network, address: sponsor })}
       </Notice>
       {withdrawStatus && (
         <p className="text-center text-sm text-muted" role="status" data-testid="epoch-deposit-withdraw-status">
@@ -159,6 +165,11 @@ export const EpochLockedDepositAction: React.FC<EpochLockedDepositActionProps> =
                 data-testid="epoch-deposit-withdraw"
                 className="w-full max-w-none"
               />
+              {relaySponsor && (
+                <p className="text-center text-sm text-muted" role="status" data-testid="epoch-deposit-relay-note">
+                  {t(busy === undefined ? 'epochDepositRelayPaysFee' : 'epochDepositRelaySending')}
+                </p>
+              )}
             </>
           ) : (
             <>

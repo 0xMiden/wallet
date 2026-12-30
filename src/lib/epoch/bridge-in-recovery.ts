@@ -11,7 +11,20 @@ import { resolveCompactAddress } from '@epoch-protocol/epoch-intents-sdk/dist/se
 import { type Address, type Hex, isAddress, isHex } from 'viem';
 
 import { bridgeOperationOf, hasBridgeOperation } from 'lib/bridge/operation';
-import type { RelaySendFee } from 'lib/evm-relay/provider';
+import {
+  RelayApiError,
+  type RelayErrorCode,
+  RelayExpiredError,
+  RelayMismatchError,
+  RelayNotSubmittedError,
+  type RelayRefusalReason,
+  RelayRefusedError,
+  RelayRevertedError,
+  RelayStillPendingError,
+  RelayUnavailableError,
+  RelayUnknownOutcomeError
+} from 'lib/evm-relay/errors';
+import type { RelaySendHooks } from 'lib/evm-relay/provider';
 import { findRelaySource } from 'lib/evm-relay/source';
 import { registerPendingBridgeIn } from 'lib/miden/activity/bridge-in';
 import type { IBridgedReceiveExtraInputs, IEpochLockedDeposit, ITransaction } from 'lib/miden/db/types';
@@ -48,13 +61,23 @@ export type LockedDepositErrorReason =
   | 'withdrawalNotDue'
   | 'depositMissing'
   | 'balanceUnreadable'
-  | 'lockMismatch';
+  | 'lockMismatch'
+  /** The relay does not pay for this recovery: an older service, or a lock that it does not accept. */
+  | 'relayNotSponsored'
+  /** The relay took its limit of free recoveries for now, or the address asked too often. */
+  | 'relayLimited'
+  /** The relay does not answer, cannot pay the gas now, or its answer cannot be trusted. Nothing was sent. */
+  | 'relayUnavailable'
+  /** The relay has the transaction, or can have it, and its end is not known yet. It can still land. */
+  | 'relayPending'
+  /** The relay transaction reverted, expired or fails in simulation. The deposit is still in the lock. */
+  | 'relayFailed';
 
 export class LockedDepositError extends Error {
   readonly reason: LockedDepositErrorReason;
 
-  constructor(reason: LockedDepositErrorReason, message: string) {
-    super(message);
+  constructor(reason: LockedDepositErrorReason, message: string, options?: ErrorOptions) {
+    super(message, options);
     this.name = 'LockedDepositError';
     this.reason = reason;
   }
@@ -85,6 +108,11 @@ async function readLockedDeposit(txId: string): Promise<LockedDepositRow> {
   return { inputs, lock, sponsor: lock.sponsorAddress };
 }
 
+/** True when `sponsor` is the relay address of an account of this wallet: the relay sends, and pays, its recovery. */
+export function isRelaySponsor(sponsor: string): boolean {
+  return findRelaySource(sponsor) !== null;
+}
+
 /**
  * Why the connected EVM wallet cannot sign for `sponsor`, or undefined when it is the sponsor. A sponsor that is the
  * relay address of an account of this wallet needs no connected wallet: the relay sends for it.
@@ -93,7 +121,7 @@ export function sponsorWalletRefusal(
   connectedAddress: string | undefined,
   sponsor: string
 ): Extract<LockedDepositErrorReason, 'walletDisconnected' | 'wrongAccount'> | undefined {
-  if (findRelaySource(sponsor) !== null) return undefined;
+  if (isRelaySponsor(sponsor)) return undefined;
   if (!connectedAddress) return 'walletDisconnected';
   if (connectedAddress.toLowerCase() !== sponsor.toLowerCase()) return 'wrongAccount';
   return undefined;
@@ -112,21 +140,138 @@ function assertSponsorWallet(connectedAddress: string | undefined, sponsor: stri
   }
 }
 
+type RelayFailureReason = Extract<
+  LockedDepositErrorReason,
+  'relayNotSponsored' | 'relayLimited' | 'relayUnavailable' | 'relayPending' | 'relayFailed'
+>;
+
+function relayRefusalFailure(reason: RelayRefusalReason): RelayFailureReason {
+  switch (reason) {
+    case 'recovery-not-sponsored':
+    case 'target-not-allowed':
+      return 'relayNotSponsored';
+    default:
+      return 'relayUnavailable';
+  }
+}
+
+function relayApiFailure(code: RelayErrorCode): RelayFailureReason {
+  switch (code) {
+    case 'recovery_not_sponsored':
+    case 'fee_too_low':
+    case 'target_not_allowed':
+    case 'unsupported_chain':
+    case 'invalid_request':
+      return 'relayNotSponsored';
+    case 'rate_limited':
+      return 'relayLimited';
+    case 'busy':
+      return 'relayPending';
+    case 'simulation_failed':
+    case 'stale_request':
+      return 'relayFailed';
+    default:
+      return 'relayUnavailable';
+  }
+}
+
+/** The recovery reason of a relay error, or undefined for an error that is not from the relay (a locked vault). */
+function relayFailureReason(error: unknown): RelayFailureReason | undefined {
+  switch (true) {
+    case error instanceof RelayRefusedError:
+      return relayRefusalFailure(error.reason);
+    case error instanceof RelayApiError:
+      return relayApiFailure(error.code);
+    case error instanceof RelayStillPendingError:
+    case error instanceof RelayUnknownOutcomeError:
+      return 'relayPending';
+    case error instanceof RelayRevertedError:
+    case error instanceof RelayExpiredError:
+    case error instanceof RelayNotSubmittedError:
+      return 'relayFailed';
+    case error instanceof RelayUnavailableError:
+    case error instanceof RelayMismatchError:
+      return 'relayUnavailable';
+    default:
+      return undefined;
+  }
+}
+
+function relayFailureText(reason: RelayFailureReason): string {
+  switch (reason) {
+    case 'relayNotSponsored':
+      return 'The relay does not pay for this recovery.';
+    case 'relayLimited':
+      return 'The relay reached its limit of free recoveries. Try again later.';
+    case 'relayUnavailable':
+      return 'The relay is not available now. Try again later.';
+    case 'relayPending':
+      return 'A relay transaction of this address is not final yet.';
+    case 'relayFailed':
+      return 'The relay transaction did not succeed. The deposit is still in the lock.';
+  }
+}
+
+/**
+ * The sends of ONE recovery action. The Epoch SDK gives a send error back as a new error with the text alone, so the
+ * typed relay error is caught at the relay provider (`onSendError`) and `run` puts it back.
+ */
+interface RecoverySends {
+  /** For the `onSendError` hook of the relay provider. An external wallet has none, so it never reports here. */
+  onSendError: (error: unknown) => void;
+  /**
+   * Runs one step that sends one transaction. A relay failure of this step throws a `LockedDepositError` with the
+   * relay error as its cause. Every other error goes to the caller as it is. A relay error of an earlier step never
+   * counts: each step starts with none, and the steps of an action run one after the other.
+   */
+  run<T>(step: () => Promise<T>): Promise<T>;
+}
+
+function recoverySends(): RecoverySends {
+  let sendError: unknown;
+  return {
+    onSendError: error => {
+      sendError = error;
+    },
+    async run(step) {
+      sendError = undefined;
+      try {
+        return await step();
+      } catch (error) {
+        const relayError = sendError ?? error;
+        const reason = relayFailureReason(relayError);
+        if (reason === undefined) throw error;
+        throw new LockedDepositError(reason, relayFailureText(reason), { cause: relayError });
+      }
+    }
+  };
+}
+
+/** The relay hooks of a recovery send: the claim that names the lock, so the relay pays, and the error report. */
+function recoveryHooks(lock: Pick<CompactLockRef, 'lockId'>, sends: RecoverySends): RelaySendHooks {
+  return { recovery: { lockId: BigInt(lock.lockId) }, onSendError: sends.onSendError };
+}
+
 /**
  * The SDK on the connected EVM wallet. Refuse when no wallet is connected or when it is not the sponsor: only the
  * sponsor can register or withdraw the deposit. Move a web wallet to the deposit chain first. The wallet can change
  * its account while it switches chain, so check the sponsor again after the switch, and bind the SDK to the sponsor.
  *
  * A sponsor that is the relay address of an account of this wallet needs no external wallet and no chain switch: the
- * SDK sends through the relay provider on the deposit chain.
+ * SDK sends through the relay provider on the deposit chain, each send with the recovery claim of the lock. That SDK is
+ * built for this call and is not cached, so a claim never goes with a send of another lock. When the relay does not
+ * serve the deposit chain now, refuse as `relayUnavailable`: no external wallet can sign for a relay address.
  */
-export async function connectSponsorSdk(
-  lock: Pick<CompactLockRef, 'sponsorAddress' | 'chainId'>,
+async function connectSponsorSdk(
+  lock: CompactLockRef,
   allocatorUrl: string,
-  relayFeeFor?: RelaySendFee
+  sends: RecoverySends
 ): Promise<EpochIntentSDK> {
   const sponsor = sponsorOf(lock);
   let connection = await getEvmSourceConnection(sponsor, lock.chainId);
+  if (!connection.isRelay && isRelaySponsor(sponsor)) {
+    throw new LockedDepositError('relayUnavailable', relayFailureText('relayUnavailable'));
+  }
   assertSponsorWallet(connection.address, sponsor);
   if (!connection.isRelay && !connection.isNative && connection.chainId !== lock.chainId) {
     await switchWebWalletChain(lock.chainId);
@@ -140,9 +285,12 @@ export async function connectSponsorSdk(
     chainId: lock.chainId,
     allocatorUrl,
     account: sponsor,
-    ...(connection.isRelay && relayFeeFor !== undefined ? { relayHooks: { feeFor: relayFeeFor } } : {})
+    ...(connection.isRelay ? { relayHooks: recoveryHooks(lock, sends) } : {})
   });
   if (sdk) return sdk;
+  if (connection.isRelay) {
+    throw new LockedDepositError('relayUnavailable', relayFailureText('relayUnavailable'));
+  }
   // The SDK getter found no wallet, or another account, at the moment it built the SDK.
   const { address } = await getEvmConnection();
   if (address) throw new LockedDepositError('wrongAccount', 'The connected EVM wallet did not make this deposit.');
@@ -351,12 +499,13 @@ function sponsorOf(ref: Pick<CompactLockRef, 'sponsorAddress'>): Address {
 async function enableForcedWithdrawal(
   sdk: EpochIntentSDK,
   sponsor: Address,
-  ref: CompactLockRef
+  ref: CompactLockRef,
+  sends: RecoverySends
 ): Promise<number | undefined> {
   let status = await sdk.getForcedWithdrawalStatus(sponsor, ref.lockId);
   if (status.status === 'Disabled') {
     await assertLegacyLockAvailable(ref);
-    await sdk.initateDepositWithdrawal(ref.lockId);
+    await sends.run(() => sdk.initateDepositWithdrawal(ref.lockId));
     status = await sdk.getForcedWithdrawalStatus(sponsor, ref.lockId);
   }
   const withdrawableAt = withdrawableAtOf(status);
@@ -372,7 +521,8 @@ async function withdrawWholeLock(
   sdk: EpochIntentSDK,
   sponsor: Address,
   ref: CompactLockRef,
-  tokenAddress: string
+  tokenAddress: string,
+  sends: RecoverySends
 ): Promise<string> {
   const status = await sdk.getForcedWithdrawalStatus(sponsor, ref.lockId);
   switch (status.status) {
@@ -389,7 +539,7 @@ async function withdrawWholeLock(
   }
   const amount = await readCheckedLockBalance(sdk, sponsor, ref, tokenAddress, 1n);
   await assertLegacyLockAvailable(ref);
-  const result = await sdk.withdrawToken(ref.lockId, sponsor, amount.toString());
+  const result = await sends.run(() => sdk.withdrawToken(ref.lockId, sponsor, amount.toString()));
   await patchLockedDepositsOnLock(ref, () => ({
     withdrawTxHash: result.transactionHash,
     withdrawnAmount: amount.toString(),
@@ -403,25 +553,21 @@ async function withdrawWholeLock(
  * Start the forced withdrawal of a lock from the sponsor's wallet (the Settings recovery page). Return when it is due,
  * in unix seconds, or undefined when the chain does not report it yet.
  */
-export async function startLockWithdrawal(
-  ref: CompactLockRef,
-  { relayFeeFor }: { relayFeeFor?: RelaySendFee } = {}
-): Promise<number | undefined> {
+export async function startLockWithdrawal(ref: CompactLockRef): Promise<number | undefined> {
   await assertLegacyLockAvailable(ref);
   const sponsor = sponsorOf(ref);
-  const sdk = await connectSponsorSdk(ref, getEpochAllocatorUrl(), relayFeeFor);
-  return enableForcedWithdrawal(sdk, sponsor, ref);
+  const sends = recoverySends();
+  const sdk = await connectSponsorSdk(ref, getEpochAllocatorUrl(), sends);
+  return enableForcedWithdrawal(sdk, sponsor, ref, sends);
 }
 
 /** Withdraw the whole balance of a lock to the sponsor once due (the Settings recovery page). Return the hash. */
-export async function finishLockWithdrawal(
-  ref: CompactLockRef,
-  { relayFeeFor }: { relayFeeFor?: RelaySendFee } = {}
-): Promise<string> {
+export async function finishLockWithdrawal(ref: CompactLockRef): Promise<string> {
   await assertLegacyLockAvailable(ref);
   const sponsor = sponsorOf(ref);
-  const sdk = await connectSponsorSdk(ref, getEpochAllocatorUrl(), relayFeeFor);
-  return withdrawWholeLock(sdk, sponsor, ref, compactLockToken(ref.lockId));
+  const sends = recoverySends();
+  const sdk = await connectSponsorSdk(ref, getEpochAllocatorUrl(), sends);
+  return withdrawWholeLock(sdk, sponsor, ref, compactLockToken(ref.lockId), sends);
 }
 
 /**
@@ -429,11 +575,16 @@ export async function finishLockWithdrawal(
  * only when a withdrawal is on: The Compact refuses a disable of a lock that has none. A failed status read throws
  * before any write.
  */
-async function disableForcedWithdrawalIfOn(sdk: EpochIntentSDK, sponsor: Address, ref: CompactLockRef): Promise<void> {
+async function disableForcedWithdrawalIfOn(
+  sdk: EpochIntentSDK,
+  sponsor: Address,
+  ref: CompactLockRef,
+  sends: RecoverySends
+): Promise<void> {
   const status = await sdk.getForcedWithdrawalStatus(sponsor, ref.lockId);
   if (status.status !== 'Disabled') {
     await assertLegacyLockAvailable(ref);
-    await sdk.disableForcedWithdrawal(ref.lockId);
+    await sends.run(() => sdk.disableForcedWithdrawal(ref.lockId));
   }
   await recordWithdrawalStopped(ref);
 }
@@ -442,14 +593,12 @@ async function disableForcedWithdrawalIfOn(sdk: EpochIntentSDK, sponsor: Address
  * Stop the forced withdrawal of a lock from the sponsor's wallet. While a forced withdrawal is on, the allocator
  * refuses new Fast bridge-ins of the lock's token from that address.
  */
-export async function cancelLockWithdrawal(
-  ref: CompactLockRef,
-  { relayFeeFor }: { relayFeeFor?: RelaySendFee } = {}
-): Promise<void> {
+export async function cancelLockWithdrawal(ref: CompactLockRef): Promise<void> {
   await assertLegacyLockAvailable(ref);
   const sponsor = sponsorOf(ref);
-  const sdk = await connectSponsorSdk(ref, getEpochAllocatorUrl(), relayFeeFor);
-  await disableForcedWithdrawalIfOn(sdk, sponsor, ref);
+  const sends = recoverySends();
+  const sdk = await connectSponsorSdk(ref, getEpochAllocatorUrl(), sends);
+  await disableForcedWithdrawalIfOn(sdk, sponsor, ref, sends);
 }
 
 /**
@@ -496,14 +645,12 @@ export async function markEpochLockedDepositReallocated(
  * lets the sponsor withdraw only after the lock's reset period. Return that time in unix seconds, or undefined when
  * the chain does not report it yet.
  */
-export async function startLockedDepositWithdrawal(
-  txId: string,
-  { relayFeeFor }: { relayFeeFor?: RelaySendFee } = {}
-): Promise<number | undefined> {
+export async function startLockedDepositWithdrawal(txId: string): Promise<number | undefined> {
   const { inputs, lock, sponsor } = await readLockedDeposit(txId);
   await assertLegacyLockAvailable(lock);
-  const sdk = await connectSponsorSdk(lock, inputs.epochAllocatorUrl ?? getEpochAllocatorUrl(), relayFeeFor);
-  return enableForcedWithdrawal(sdk, sponsor, lock);
+  const sends = recoverySends();
+  const sdk = await connectSponsorSdk(lock, inputs.epochAllocatorUrl ?? getEpochAllocatorUrl(), sends);
+  return enableForcedWithdrawal(sdk, sponsor, lock, sends);
 }
 
 /**
@@ -511,14 +658,12 @@ export async function startLockedDepositWithdrawal(
  * a forced withdrawal applies to the lock, and the lock can also hold other deposits of the sponsor in this token.
  * Record the amount sent on the row. Return the withdrawal transaction hash.
  */
-export async function finishLockedDepositWithdrawal(
-  txId: string,
-  { relayFeeFor }: { relayFeeFor?: RelaySendFee } = {}
-): Promise<string> {
+export async function finishLockedDepositWithdrawal(txId: string): Promise<string> {
   const { inputs, lock, sponsor } = await readLockedDeposit(txId);
   await assertLegacyLockAvailable(lock);
-  const sdk = await connectSponsorSdk(lock, inputs.epochAllocatorUrl ?? getEpochAllocatorUrl(), relayFeeFor);
-  return withdrawWholeLock(sdk, sponsor, lock, lock.tokenAddress);
+  const sends = recoverySends();
+  const sdk = await connectSponsorSdk(lock, inputs.epochAllocatorUrl ?? getEpochAllocatorUrl(), sends);
+  return withdrawWholeLock(sdk, sponsor, lock, lock.tokenAddress, sends);
 }
 
 interface RegisteredCompact {
@@ -546,18 +691,21 @@ export function readCompactData(value: unknown): RegisteredCompact | undefined {
 /**
  * Build a compact over the locked amount with a fresh nonce from the allocator, and register its claim hash on The
  * Compact from the sponsor's wallet. The allocator accepts an allocation only for a claim that is registered on chain,
- * and the deposit registered only the claim of the refused nonce. No tokens move.
+ * and the deposit registered only the claim of the refused nonce. No tokens move. A relay sponsor sends it with the
+ * recovery claim of the lock.
  */
 async function registerCompactAgain(
   lock: IEpochLockedDeposit,
   sponsor: Address,
   allocatorUrl: string,
-  relayFeeFor?: RelaySendFee
+  sends: RecoverySends
 ): Promise<CompactRequest> {
-  const walletClient = await buildEpochWalletClient(sponsor, {
-    chainOverride: lock.chainId,
-    ...(relayFeeFor !== undefined ? { relayHooks: { feeFor: relayFeeFor } } : {})
-  });
+  const walletClient = await sends.run(() =>
+    buildEpochWalletClient(sponsor, {
+      chainOverride: lock.chainId,
+      ...(isRelaySponsor(sponsor) ? { relayHooks: recoveryHooks(lock, sends) } : {})
+    })
+  );
   const config: EpochIntentSDKConfig = { apiBaseUrl: allocatorUrl, walletClient };
   const compact = readCompactData(
     await getCompactData(config, {
@@ -573,14 +721,16 @@ async function registerCompactAgain(
   const chain = walletClient.chain ?? epochChain(lock.chainId);
   const compactAddress = await resolveCompactAddress(config, lock.chainId);
   await assertLegacyLockAvailable(lock);
-  const hash = await walletClient.writeContract({
-    address: compactAddress,
-    abi: COMPACT_ABI,
-    functionName: 'register',
-    args: [compact.claimHash, compact.typehash],
-    account: sponsor,
-    chain
-  });
+  const hash = await sends.run(() =>
+    walletClient.writeContract({
+      address: compactAddress,
+      abi: COMPACT_ABI,
+      functionName: 'register',
+      args: [compact.claimHash, compact.typehash],
+      account: sponsor,
+      chain
+    })
+  );
   await waitForEvmReceipt(hash, chain);
   return buildCreateAllocationRequest(config, compact.compactData, compact.witnessTypeString, lock.amount);
 }
@@ -618,18 +768,16 @@ export async function submitWhenRegistered(
  * without a second deposit. Stop a forced withdrawal in progress first: the allocator refuses a lock while one is on.
  * Return the new intent nonce.
  */
-export async function retryLockedDeposit(
-  txId: string,
-  { relayFeeFor }: { relayFeeFor?: RelaySendFee } = {}
-): Promise<string> {
+export async function retryLockedDeposit(txId: string): Promise<string> {
   const { inputs, lock, sponsor } = await readLockedDeposit(txId);
   await assertLegacyLockAvailable(lock);
   const allocatorUrl = inputs.epochAllocatorUrl ?? getEpochAllocatorUrl();
-  const sdk = await connectSponsorSdk(lock, allocatorUrl, relayFeeFor);
+  const sends = recoverySends();
+  const sdk = await connectSponsorSdk(lock, allocatorUrl, sends);
   // Read and check the balance first: a refusal here must leave a forced withdrawal that is on as it is.
   await readCheckedLockBalance(sdk, sponsor, lock, lock.tokenAddress, BigInt(lock.amount));
-  await disableForcedWithdrawalIfOn(sdk, sponsor, lock);
-  const request = await registerCompactAgain(lock, sponsor, allocatorUrl, relayFeeFor);
+  await disableForcedWithdrawalIfOn(sdk, sponsor, lock, sends);
+  const request = await registerCompactAgain(lock, sponsor, allocatorUrl, sends);
   const nonce = await submitWhenRegistered(sdk, request, { beforeSubmit: () => assertLegacyLockAvailable(lock) });
   await markEpochLockedDepositReallocated(txId, nonce, allocatorUrl);
   await registerPendingBridgeIn(sponsor, nonce, {

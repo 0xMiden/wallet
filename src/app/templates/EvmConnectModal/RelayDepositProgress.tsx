@@ -4,8 +4,10 @@ import { useTranslation } from 'react-i18next';
 
 import useMidenFaucetId from 'app/hooks/useMidenFaucetId';
 import { HomeGroupPaneBody } from 'app/layouts/HomeGroupPane';
+import { recoverFundsLockPath } from 'app/pages/recover-funds-paths';
 import { PageHeader } from 'components/PageHeader';
 import { subscribeToLiveQuery } from 'lib/dexie-live-query';
+import { epochLockedDepositState } from 'lib/epoch/bridge-in-lock';
 import { convertUnits } from 'lib/epoch/send-amount-search';
 import type { IBridgedReceiveExtraInputs, IBridgedReceivePhase } from 'lib/miden/db/types';
 import { resolveDisplayMetadata } from 'lib/miden/metadata/resolve';
@@ -14,9 +16,11 @@ import * as Repo from 'lib/miden/repo';
 import { useWalletStore } from 'lib/store';
 import { isUserErrorId, type UserErrorId } from 'lib/telemetry/user-visible-error-contract';
 import { cn } from 'lib/ui/util';
+import { navigate } from 'lib/woozie';
 import {
   DepositBadge,
   type DepositBadgeSide,
+  type DepositFailureAction,
   DepositProcessingView,
   type DepositProcessingStep
 } from 'screens/deposit-flow/DepositProcessingView';
@@ -26,6 +30,7 @@ import type { DepositAmountValue } from 'screens/deposit-flow/types';
 import { useTransactionRow } from 'screens/generating-transaction/useTransactionRow';
 
 import { DepositClaimFailure } from './DepositClaimFailure';
+import { shortenAddress } from './shared';
 import { useDepositClaimFailure } from './useDepositClaimFailure';
 
 /** What the screen shows of a tracked deposit row. */
@@ -146,7 +151,8 @@ export function canRelayAgain(
 /**
  * Processing and success of a relay deposit, driven by its tracked row: the processing steps while it bridges, the
  * failure with the row's message when it fails, and the success screen when the funds are in the wallet. When the
- * deposit's note is on Miden and its claim failed, it shows `DepositClaimFailure` in place of the steps.
+ * deposit's note is on Miden and its claim failed, it shows `DepositClaimFailure` in place of the steps. A failed
+ * deposit that is in a lock of The Compact says so in place of the row's message and opens the recovery of its lock.
  */
 export const RelayDepositProgress: React.FC<RelayDepositProgressProps> = ({
   txId,
@@ -184,6 +190,28 @@ export const RelayDepositProgress: React.FC<RelayDepositProgressProps> = ({
       : relayDepositProgressOf(inputs?.phase);
   const trackedReceived =
     inputs?.outputAmount === undefined ? received : { ...received, value: { amount: inputs.outputAmount } };
+
+  const failed = ((): { message: string; action?: DepositFailureAction } => {
+    const lock = inputs?.epochLockedDeposit;
+    const rowFailure = { message: inputs?.error || t('transactionErrorDescription') };
+    if (lock === undefined) return rowFailure;
+    switch (epochLockedDepositState(lock, inputs?.phase, matchingRow?.restoredFromBackup === true)) {
+      case 'locked':
+        // The lock page has Retry bridge and Withdraw deposit.
+        return {
+          message: t('depositFlowRelayLocked', { network: networkName }),
+          action: { label: t('depositFlowRecoverDeposit'), onSelect: () => navigate(recoverFundsLockPath(lock)) }
+        };
+      case 'withdrawn':
+        // This page stays mounted below the lock page, so the user can come back to it after a withdrawal.
+        return {
+          message: t('epochDepositRelayWithdrawnBody', { address: shortenAddress(lock.sponsorAddress) }),
+          action: { label: t('depositFlowDepositAgain'), onSelect: onDepositAgain }
+        };
+      case undefined:
+        return rowFailure;
+    }
+  })();
 
   if (matchingRow && claimFailure) {
     return (
@@ -234,11 +262,9 @@ export const RelayDepositProgress: React.FC<RelayDepositProgressProps> = ({
               received={trackedReceived}
               activeStep={1}
               slow={slow}
-              failure={{
-                message: inputs?.error || t('transactionErrorDescription'),
-                errorId: failureIdOf(inputs)
-              }}
+              failure={{ message: failed.message, errorId: failureIdOf(inputs) }}
               onRelayAgain={canRelayAgain(inputs) ? onRelayAgain : undefined}
+              failureAction={failed.action}
             />
           ) : (
             <DepositProcessingView sent={sent} received={trackedReceived} activeStep={progress.step} slow={slow} />

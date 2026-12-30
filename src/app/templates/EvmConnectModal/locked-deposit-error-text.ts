@@ -13,6 +13,19 @@ export interface LockedDepositErrorDisplay {
   id: UserErrorId;
 }
 
+/** What the sentence of a failed recovery needs from its screen. */
+export interface LockedDepositErrorContext {
+  /** The name of the chain of the lock. */
+  network: string;
+  /** The sponsor of the lock, shortened. */
+  address: string;
+  /**
+   * The failed action turns the forced withdrawal off. That action also runs on an empty lock, so its sentence must
+   * not say that the funds are locked.
+   */
+  disabling?: boolean;
+}
+
 /**
  * The sentence and the report id for a failed recovery of a locked Epoch deposit. A known wallet signing failure keeps
  * its own id. Every other failure is a failed bridge deposit recovery.
@@ -20,22 +33,22 @@ export interface LockedDepositErrorDisplay {
 export function lockedDepositErrorDisplay(
   cause: unknown,
   t: TFunction,
-  names: { network: string; address: string }
+  context: LockedDepositErrorContext
 ): LockedDepositErrorDisplay {
   return {
-    text: lockedDepositErrorText(cause, t, names),
+    text: lockedDepositErrorText(cause, t, context),
     id: nativeSigningErrorId(cause) ?? 'raw_bridge_deposit_failed'
   };
 }
 
 /**
  * The sentence for a failed recovery of a locked Epoch deposit. A refusal has its own sentence, any other failure shows
- * its message. `network` names the chain of the lock and `address` its sponsor, shortened.
+ * its message.
  */
 export function lockedDepositErrorText(
   cause: unknown,
   t: TFunction,
-  { network, address }: { network: string; address: string }
+  { network, address, disabling = false }: LockedDepositErrorContext
 ): string {
   if (!(cause instanceof LockedDepositError)) return nativeSigningErrorMessage(cause, t);
   switch (cause.reason) {
@@ -55,6 +68,16 @@ export function lockedDepositErrorText(
       return t('recoverFundsCouldNotCheckShort');
     case 'lockMismatch':
       return t('epochDepositErrorLockMismatch');
+    case 'relayPending':
+      return t('epochDepositErrorRelayPending');
+    case 'relayNotSponsored':
+      return t(disabling ? 'epochDepositErrorRelayDisable' : 'epochDepositErrorRelayNotSponsored');
+    case 'relayLimited':
+      return t(disabling ? 'epochDepositErrorRelayDisable' : 'epochDepositErrorRelayLimited');
+    case 'relayUnavailable':
+      return t(disabling ? 'epochDepositErrorRelayDisable' : 'epochDepositErrorRelayUnavailable');
+    case 'relayFailed':
+      return t(disabling ? 'epochDepositErrorRelayDisable' : 'epochDepositErrorRelayFailed');
     case 'notRecoverable':
     default:
       return t('epochDepositErrorNotRecoverable');

@@ -113,6 +113,12 @@ describe('buildRelayProvider', () => {
     expect(mockCreateProvider).toHaveBeenCalledWith(expect.objectContaining({ feeFor, fee: undefined }));
   });
 
+  it('passes the recovery claim and onSendError to the provider', () => {
+    const hooks = { recovery: { lockId: 42n }, onSendError: jest.fn() };
+    buildRelayProvider(SOURCE, sepolia.id, hooks);
+    expect(mockCreateProvider).toHaveBeenCalledWith(expect.objectContaining(hooks));
+  });
+
   it('signs through the store action of the source account', async () => {
     mockSignRelay.mockResolvedValue({ op: 'batch' });
     buildRelayProvider(SOURCE, sepolia.id);

@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.19.10 (TBD)
+
+- [FIX][all] The EVM relay now pays the network fee to recover a deposit-address deposit that Epoch did not bridge: "Retry bridge", "Withdraw deposit" and "Disable withdrawal" no longer fail because the deposit address has no token for a relay fee. The failed deposit page opens the recovery, and each relay failure has its own message.
+
 ## 1.19.9 (2026-12-30)
 
 - [FIX][mobile] Release finished and cancelled Web Animations `KeyframeEffect` objects in `compositor.ts` so repeated tab switches no longer leak `WebKit malloc` memory on iOS and trigger WKWebView termination and re-unlock.

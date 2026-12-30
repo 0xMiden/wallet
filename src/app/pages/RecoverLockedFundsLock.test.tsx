@@ -78,6 +78,11 @@ const mockRetry = jest.fn();
 const mockDepositsOnLock = jest.fn();
 // The relay address of an account of this wallet, which signs with no connected wallet: none unless a case sets one.
 let mockRelaySponsor: string | undefined;
+// Whether the Deposit page can bridge what is at the deposit address (`useRelayRedeposit` has its own tests).
+let mockCanDepositAgain = false;
+jest.mock('app/templates/EvmConnectModal/useRelayRedeposit', () => ({
+  useRelayRedeposit: () => mockCanDepositAgain
+}));
 jest.mock('lib/epoch/bridge-in-recovery', () => {
   class LockedDepositError extends Error {
     constructor(
@@ -89,6 +94,7 @@ jest.mock('lib/epoch/bridge-in-recovery', () => {
   }
   return {
     LockedDepositError,
+    isRelaySponsor: (sponsor: string) => mockRelaySponsor?.toLowerCase() === sponsor.toLowerCase(),
     sponsorWalletRefusal: (connected: string | undefined, sponsor: string) => {
       if (mockRelaySponsor?.toLowerCase() === sponsor.toLowerCase()) return undefined;
       if (!connected) return 'walletDisconnected';
@@ -129,6 +135,7 @@ beforeEach(() => {
   mockCancel.mockResolvedValue(undefined);
   mockRetry.mockResolvedValue('77');
   mockRelaySponsor = undefined;
+  mockCanDepositAgain = false;
 });
 afterEach(() => jest.restoreAllMocks());
 
@@ -148,6 +155,103 @@ describe('RecoverLockedFundsLock', () => {
 
     expect(mockStart).toHaveBeenCalledWith(REF);
     expect(mockOpenPicker).not.toHaveBeenCalled();
+  });
+
+  describe('with a relay sponsor', () => {
+    beforeEach(() => {
+      mockRelaySponsor = SPONSOR;
+      mockConnection.address = undefined;
+      mockConnection.connected = false;
+    });
+
+    const withdrawDue = async () => {
+      mockReadState.mockResolvedValue({ balance: 1n, withdrawal: { status: 'Enabled', withdrawableAt: 900 } });
+      await renderLock();
+      await act(async () => fireEvent.click(screen.getByTestId('recover-funds-lock-withdraw')));
+      expect(screen.getByTestId('recover-funds-withdrawal-success')).toBeInTheDocument();
+    };
+
+    it('names the deposit address and the fee, and says that the relay sends a running action', async () => {
+      let finish: (withdrawableAt: number) => void = () => {};
+      mockStart.mockReturnValue(
+        new Promise(resolve => {
+          finish = resolve;
+        })
+      );
+      await renderLock();
+
+      expect(screen.getByText('recoverFundsRelayAddress')).toBeInTheDocument();
+      expect(screen.queryByText('recoverFundsWallet')).not.toBeInTheDocument();
+      expect(screen.getByTestId('recover-funds-lock-notice')).toHaveTextContent(
+        'recoverFundsRelayWithdrawBlocksBridge:{"token":"USDC"}'
+      );
+      const note = screen.getByTestId('recover-funds-lock-relay-note');
+      expect(note).toHaveTextContent('epochDepositRelayPaysFee');
+
+      fireEvent.click(screen.getByTestId('recover-funds-lock-withdraw'));
+      expect(note).toHaveTextContent('epochDepositRelaySending');
+
+      await act(async () => finish(4900));
+      expect(note).toHaveTextContent('epochDepositRelayPaysFee');
+    });
+
+    it('shows no fee line on an empty lock with nothing to do', async () => {
+      mockReadState.mockResolvedValue({ balance: 0n, withdrawal: { status: 'Disabled' } });
+      await renderLock();
+
+      expect(screen.queryByTestId('recover-funds-lock-relay-note')).not.toBeInTheDocument();
+    });
+
+    it('opens a new deposit after the withdrawal, in the place of Home', async () => {
+      mockCanDepositAgain = true;
+      await withdrawDue();
+
+      expect(screen.getByTestId('recover-funds-withdrawal-success-state')).toHaveTextContent(
+        'recoverFundsRelayWithdrawnDepositAgain:{"network":"Sepolia"}'
+      );
+      expect(screen.queryByTestId('recover-funds-return-home')).not.toBeInTheDocument();
+      expect(screen.getByTestId('recover-funds-return-to-list')).toBeInTheDocument();
+      fireEvent.click(screen.getByTestId('recover-funds-new-deposit'));
+      expect(mockNavigate).toHaveBeenCalledWith('/bridge/deposit', HistoryAction.Replace);
+    });
+
+    it('promises no new deposit when the Deposit page cannot use the address', async () => {
+      await withdrawDue();
+
+      expect(screen.getByTestId('recover-funds-withdrawal-success-state')).toHaveTextContent(
+        'recoverFundsRelayWithdrawn:{"address":"0x0000…00AA"}'
+      );
+      expect(screen.queryByTestId('recover-funds-new-deposit')).not.toBeInTheDocument();
+      expect(screen.getByTestId('recover-funds-return-home')).toBeInTheDocument();
+    });
+
+    it('says that the funds are locked for a failed withdrawal, and not for a failed Disable', async () => {
+      const { LockedDepositError } = jest.requireMock('lib/epoch/bridge-in-recovery');
+      jest.spyOn(console, 'error').mockImplementation(() => undefined);
+      mockReadState.mockResolvedValue({ balance: 1n, withdrawal: { status: 'Enabled', withdrawableAt: 900 } });
+      mockFinish.mockRejectedValue(new LockedDepositError('relayLimited', 'limit'));
+      mockCancel.mockRejectedValue(new LockedDepositError('relayLimited', 'limit'));
+      await renderLock();
+
+      await act(async () => fireEvent.click(screen.getByTestId('recover-funds-lock-withdraw')));
+      expect(screen.getByTestId('recover-funds-lock-error')).toHaveTextContent('epochDepositErrorRelayLimited');
+      await act(async () => fireEvent.click(screen.getByTestId('recover-funds-lock-cancel')));
+      expect(screen.getByTestId('recover-funds-lock-error')).toHaveTextContent('epochDepositErrorRelayDisable');
+    });
+  });
+
+  it('shows no relay text to an external wallet, before and after its withdrawal', async () => {
+    mockReadState.mockResolvedValue({ balance: 1n, withdrawal: { status: 'Enabled', withdrawableAt: 900 } });
+    await renderLock();
+    expect(screen.getByText('recoverFundsWallet')).toBeInTheDocument();
+    expect(screen.queryByText(/Relay/)).not.toBeInTheDocument();
+
+    await act(async () => fireEvent.click(screen.getByTestId('recover-funds-lock-withdraw')));
+    expect(screen.getByTestId('recover-funds-withdrawal-success-state')).toHaveTextContent(
+      /^bridgeWithdrawalSuccessful$/
+    );
+    expect(screen.queryByText(/Relay/)).not.toBeInTheDocument();
+    expect(screen.queryByTestId('recover-funds-new-deposit')).not.toBeInTheDocument();
   });
 
   it('shows the lock and starts the forced withdrawal for the sponsor', async () => {

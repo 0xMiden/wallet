@@ -28,6 +28,7 @@ import type { ChainConfig, Hex } from './config';
 import { notConfigured } from './errors';
 import { MAX_TOKEN_DECIMALS, NATIVE_DECIMALS } from './fee';
 import { isRecord } from './http';
+import { THE_COMPACT, recoveryEvidenceData, recoveryShown, type RecoveryCheck } from './recovery';
 import { rpcUrlOf } from './secrets';
 import { parseTraceSimulation, type SimulationResult } from './simulate-trace';
 import { isSimulationUnsupported, simulatedGasOf, simulationCalls, type SimulatedGas } from './simulated-gas';
@@ -95,6 +96,8 @@ export interface RelayCall {
   authorization: RelayAuthorization | null;
   /** Calibur nonce key used by the batch (defaults to `RELAY_NONCE_KEY`). */
   nonceKey?: bigint;
+  /** A recovery batch with no fee: the same JSON-RPC batch also reads the lock (recovery.ts). */
+  recovery?: RecoveryCheck;
 }
 
 /** The chain state that the relay route needs, read in one JSON-RPC batch. */
@@ -115,6 +118,8 @@ export interface RelayState {
   sequence: bigint;
   /** OP-Stack L1 data fee in wei on OP-Stack rollups. */
   l1Fee?: bigint;
+  /** True when the chain shows the lock of `RelayCall.recovery`. Absent when the call has no `recovery`. */
+  recoveryShown?: boolean;
 }
 
 /**
@@ -458,6 +463,16 @@ function decodeDecimals(outcome: RpcOutcome | undefined): number {
   return decimals;
 }
 
+/**
+ * True when The Compact shows the lock of the recovery. An empty result or a revert is an answer of the chain: The
+ * Compact is not there, or it has no such lock. Any other RPC error is unavailable.
+ */
+function decodeRecovery(check: RecoveryCheck, outcome: RpcOutcome | undefined): boolean {
+  if (outcome !== undefined && 'error' in outcome && isRevert(outcome.error)) return false;
+  const result = hexOf(outcome);
+  return decoded(() => recoveryShown(check, result));
+}
+
 function decodeNonce(result: Hex): number {
   const nonce = decoded(() => hexToBigInt(result));
   if (nonce > BigInt(Number.MAX_SAFE_INTEGER)) throw unavailable();
@@ -590,7 +605,7 @@ export function createRpcReader(env: Env, options: ReaderOptions = {}): ChainRea
   async function readRelay(chain: ChainConfig, call: RelayCall): Promise<RelayState> {
     const url = rpcUrlOf(env, chain.chainId);
     if (url === null) throw notConfigured();
-    const { evmAddress, relayer } = call;
+    const { evmAddress, relayer, recovery } = call;
     // One batch. The estimate includes the authorization when the request has one: a plain call on an address that
     // does not delegate executes nothing and succeeds, so only a simulation with the authorization checks the batch.
     // `getSeq` sends a state override that puts the EIP-7702 delegation to the pinned Calibur on the address. The
@@ -617,7 +632,8 @@ export function createRpcReader(env: Env, options: ReaderOptions = {}): ChainRea
         PRIORITY_FEE,
         { method: 'eth_estimateGas', params: [estimateOf(call)] },
         getSeqCall(evmAddress, delegation, call.nonceKey),
-        ...(l1FeeCall === null ? [] : [l1FeeCall])
+        ...(l1FeeCall === null ? [] : [l1FeeCall]),
+        ...(recovery === undefined ? [] : [ethCall(THE_COMPACT, recoveryEvidenceData(recovery, evmAddress), null)])
       ],
       AbortSignal.timeout(RPC_TIMEOUT_MS)
     );
@@ -633,6 +649,10 @@ export function createRpcReader(env: Env, options: ReaderOptions = {}): ChainRea
     };
     if (l1FeeCall !== null) {
       state.l1Fee = decodeL1Fee(hexOf(outcomes[8]));
+    }
+    if (recovery !== undefined) {
+      // The lock read is the last call of the batch, after the L1 fee read of an OP-Stack chain.
+      state.recoveryShown = decodeRecovery(recovery, outcomes[l1FeeCall === null ? 8 : 9]);
     }
     return state;
   }
