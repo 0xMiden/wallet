@@ -168,7 +168,7 @@ export const PromptCarousel: FC<PromptCarouselProps> = ({ children, className })
     const root = rootRef.current;
     const dots = dotsRef.current;
     const slide = slideEls.current.get(leaving.key) ?? null;
-    const { nextKey: next, paging: stillPaging } = leaveRef.current;
+    const { nextKey: next } = leaveRef.current;
     const last = next === leaving.key;
     if (slide) {
       playKeyframes(
@@ -185,10 +185,11 @@ export const PromptCarousel: FC<PromptCarouselProps> = ({ children, className })
       slideEls.current.get(next)?.querySelector<HTMLElement>('button')?.focus({ preventScroll: true });
     }
     const closing = window.setTimeout(() => {
-      if (last && root) {
+      const current = leaveRef.current;
+      if (current.nextKey === leaving.key && root) {
         const gap = root.parentElement ? parseFloat(getComputedStyle(root.parentElement).rowGap) || 0 : 0;
         closeRoom(root, 'marginBottom', gap, 0);
-      } else if (!stillPaging && dots) {
+      } else if (!current.paging && dots) {
         closeRoom(dots, 'marginTop', DOTS_GAP_PX, DOTS_GAP_PX);
       }
     }, CLOSE_AFTER_MS);
@@ -260,12 +261,19 @@ export const PromptCarousel: FC<PromptCarouselProps> = ({ children, className })
     suppressClickRef.current = true;
   };
 
+  const navigableIndices = slideKeys
+    .map((key, index) => (key === leaving?.key ? -1 : index))
+    .filter(index => index >= 0);
   const handleDragEnd = (_e: unknown, info: PanInfo) => {
     if (width) {
       const projected = info.offset.x + info.velocity.x * (VELOCITY_PROJECTION_MS / 1000);
+      const currentPos = navigableIndices.indexOf(activeIndex);
       let nextIdx = activeIndex;
-      if (projected < -width * COMMIT_THRESHOLD && activeIndex < slides.length - 1) nextIdx = activeIndex + 1;
-      else if (projected > width * COMMIT_THRESHOLD && activeIndex > 0) nextIdx = activeIndex - 1;
+      if (projected < -width * COMMIT_THRESHOLD && currentPos >= 0 && currentPos < navigableIndices.length - 1) {
+        nextIdx = navigableIndices[currentPos + 1] ?? activeIndex;
+      } else if (projected > width * COMMIT_THRESHOLD && currentPos > 0) {
+        nextIdx = navigableIndices[currentPos - 1] ?? activeIndex;
+      }
       if (nextIdx !== activeIndex) {
         hapticSelection();
         selectSlide(nextIdx);
@@ -296,7 +304,8 @@ export const PromptCarousel: FC<PromptCarouselProps> = ({ children, className })
 
   if (slides.length === 0) return null;
 
-  const dragMaxLeft = width ? -(slides.length - 1) * step : 0;
+  const maxNavigableIndex = navigableIndices[navigableIndices.length - 1] ?? 0;
+  const dragMaxLeft = width ? -maxNavigableIndex * step : 0;
 
   return (
     <div
