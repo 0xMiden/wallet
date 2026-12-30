@@ -18,8 +18,10 @@ const SpeechInput = registerPlugin<SpeechInputPlugin>('SpeechInput');
 
 export type SpeechInputError = 'denied' | 'failed';
 
-function isDenied(error: unknown): boolean {
-  return typeof error === 'object' && error !== null && 'code' in error && error.code === 'DENIED';
+function errorCodeOf(error: unknown): string | undefined {
+  return typeof error === 'object' && error !== null && 'code' in error && typeof error.code === 'string'
+    ? error.code
+    : undefined;
 }
 
 /**
@@ -33,9 +35,17 @@ export function useSpeechInput(active: boolean, onEnd: (text: string) => void) {
   const [error, setError] = useState<SpeechInputError | null>(null);
   const onEndRef = useRef(onEnd);
   onEndRef.current = onEnd;
+  const activeRef = useRef(false);
+  const startingRef = useRef(false);
+  const listeningRef = useRef(false);
+  const attemptRef = useRef(0);
 
   useEffect(() => {
-    if (!active || !isIOS()) return undefined;
+    if (!active || !isIOS()) {
+      activeRef.current = false;
+      return undefined;
+    }
+    activeRef.current = true;
     let current = true;
     const handles: PluginListenerHandle[] = [];
     const keep = (handle: PluginListenerHandle) => {
@@ -48,12 +58,18 @@ export function useSpeechInput(active: boolean, onEnd: (text: string) => void) {
     }).then(keep, drop);
     SpeechInput.addListener('end', ({ text }) => {
       if (!current) return;
+      listeningRef.current = false;
+      startingRef.current = false;
       setListening(false);
       setTranscript('');
       onEndRef.current(text);
     }).then(keep, drop);
     return () => {
       current = false;
+      activeRef.current = false;
+      startingRef.current = false;
+      listeningRef.current = false;
+      attemptRef.current += 1;
       handles.forEach(handle => void handle.remove());
       setListening(false);
       setTranscript('');
@@ -63,20 +79,33 @@ export function useSpeechInput(active: boolean, onEnd: (text: string) => void) {
   }, [active]);
 
   const start = useCallback(async () => {
+    if (!activeRef.current || startingRef.current || listeningRef.current) return;
+    startingRef.current = true;
+    const attempt = ++attemptRef.current;
     setError(null);
     setTranscript('');
     try {
       // Resolves once the microphone is on, so nothing says it listens while iOS still asks for permission.
       await SpeechInput.start({ language: getCurrentLocale() });
+      if (!activeRef.current || attemptRef.current !== attempt) return;
+      listeningRef.current = true;
       setListening(true);
     } catch (cause) {
+      if (!activeRef.current || attemptRef.current !== attempt) return;
+      listeningRef.current = false;
       setListening(false);
-      setError(isDenied(cause) ? 'denied' : 'failed');
+      const code = errorCodeOf(cause);
+      if (code !== 'CANCELLED') setError(code === 'DENIED' ? 'denied' : 'failed');
+    } finally {
+      if (attemptRef.current === attempt) startingRef.current = false;
     }
   }, []);
 
   const stop = useCallback(() => {
-    SpeechInput.stop().catch(() => setListening(false));
+    SpeechInput.stop().catch(() => {
+      listeningRef.current = false;
+      setListening(false);
+    });
   }, []);
 
   return { supported: isIOS(), listening, transcript, error, start, stop, clearError: () => setError(null) };
