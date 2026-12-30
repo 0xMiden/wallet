@@ -120,6 +120,7 @@ export function useCommandAiWalletData(
           id: mapped.id,
           name: mapped.name ?? mapped.protocol,
           symbol: mapped.asset,
+          network: mapped.network,
           withdrawable: mapped.withdrawable,
           decimals: mapped.decimals
         }));

@@ -1,4 +1,4 @@
-import React, { FC, useCallback, useMemo, useRef, useState } from 'react';
+import React, { FC, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import * as Dialog from '@radix-ui/react-dialog';
 import { AnimatePresence, motion } from 'framer-motion';
@@ -153,13 +153,34 @@ const HelperCard: FC<{
     else setHeardNothing(true);
   });
 
+  const openingStepRef = useRef(false);
+  const mountedRef = useRef(true);
+  const scopeAccountRef = useRef(scope.accountId);
+  scopeAccountRef.current = scope.accountId;
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   const openStep = async (index: number) => {
     const step = plan?.steps[index];
-    if (!plan || !step) return;
-    const positions = step.action === 'earn' && step.earnOp === 'withdraw' ? await ai.loadEarnPositions() : [];
-    const opened = [...plan.opened, index];
-    setPlan(plan.steps.every((_, at) => opened.includes(at)) ? null : { ...plan, opened });
-    ai.applyResolution(resolveDraftToAction(step, plan.map, ai.getWalletContext(positions)), plan.redactedKinds);
+    if (!plan || !step || openingStepRef.current) return;
+    openingStepRef.current = true;
+    const activePlan = plan;
+    const accountAtStart = scope.accountId;
+    try {
+      const positions = step.action === 'earn' && step.earnOp === 'withdraw' ? await ai.loadEarnPositions() : [];
+      if (!mountedRef.current || scopeAccountRef.current !== accountAtStart) return;
+      const resolution = resolveDraftToAction(step, activePlan.map, ai.getWalletContext(positions));
+      ai.applyResolution(resolution, activePlan.redactedKinds);
+      if (resolution.kind === 'handoff') {
+        const opened = [...activePlan.opened, index];
+        setPlan(activePlan.steps.every((_, at) => opened.includes(at)) ? null : { ...activePlan, opened });
+      }
+    } finally {
+      openingStepRef.current = false;
+    }
   };
 
   const { state, errorState, busy } = ai;
@@ -240,28 +261,38 @@ const HelperCard: FC<{
     body = (
       <>
         {state.slot === 'recipient' && <p className="-mt-2 text-body-lg text-muted">{t('helperRecipientHint')}</p>}
-        <HelperRows>
-          {chips.map(chip =>
-            chip.route ? (
-              <CommandAiChip
-                key={chip.id}
-                chip={chip}
-                labelClassName="font-bold text-ink"
-                onClick={() => ai.handleChipClick(chip)}
-                className="flex min-h-14 items-center border-t border-hairline py-3 first:border-t-0"
-              />
-            ) : (
-              <ListRow
-                chevron
-                key={chip.id}
-                data-testid={`helper-chip-${chip.id}`}
-                title={chip.label}
-                subtitle={chip.subtitle}
-                onClick={() => ai.handleChipClick(chip)}
-              />
-            )
-          )}
-        </HelperRows>
+        {chips.length === 0 ? (
+          <HelperRows>
+            <ListRow
+              chevron
+              title={t('commandAiOpenNativeForm')}
+              onClick={() => onOpenPage(() => navigate(COMMAND_DESTINATIONS.send))}
+            />
+          </HelperRows>
+        ) : (
+          <HelperRows>
+            {chips.map(chip =>
+              chip.route ? (
+                <CommandAiChip
+                  key={chip.id}
+                  chip={chip}
+                  labelClassName="font-bold text-ink"
+                  onClick={() => ai.handleChipClick(chip)}
+                  className="flex min-h-14 items-center border-t border-hairline py-3 first:border-t-0"
+                />
+              ) : (
+                <ListRow
+                  chevron
+                  key={chip.id}
+                  data-testid={`helper-chip-${chip.id}`}
+                  title={chip.label}
+                  subtitle={chip.subtitle}
+                  onClick={() => ai.handleChipClick(chip)}
+                />
+              )
+            )}
+          </HelperRows>
+        )}
       </>
     );
   } else if (state.kind === 'query_result') {

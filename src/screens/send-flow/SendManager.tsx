@@ -86,7 +86,8 @@ import {
   hasSendDraft,
   readCompactSendAdmission,
   sameSendDraft,
-  setSendDraft
+  setSendDraft,
+  subscribeCompactSendHandoff
 } from './send-draft';
 import { sendNetworkKind } from './send-network-kind';
 import {
@@ -1998,6 +1999,13 @@ const SendFlowHost: React.FC<{ isLoading: boolean }> = props => {
     if (hasSendDraft()) clearSendDraft();
     setVisit(current => current + 1);
   }, [commandDrafts, onSendPath]);
+
+  useEffect(() => {
+    if (commandDrafts) return;
+    return subscribeCompactSendHandoff(() => {
+      if (wasOnSendPathRef.current && hasSendDraft()) setVisit(current => current + 1);
+    });
+  }, [commandDrafts]);
 
   return <NavigatorWrapper key={visit} {...props} />;
 };

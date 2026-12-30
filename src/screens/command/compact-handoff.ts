@@ -2,7 +2,7 @@ import type { CommandPrefillHandoff, OrchestratorWalletContext } from 'lib/comma
 import { normalizeMidenIdToHex } from 'lib/epoch/bridge';
 import { navigate } from 'lib/woozie';
 import { getBridgeNetwork } from 'screens/send-flow/bridge-networks';
-import { setSendDraft } from 'screens/send-flow/send-draft';
+import { notifyCompactSendHandoff, setSendDraft } from 'screens/send-flow/send-draft';
 
 /**
  * Opens a finished request on the phone's own screens, filled in. Command keeps its drafts in a context the phone does
@@ -12,7 +12,10 @@ import { setSendDraft } from 'screens/send-flow/send-draft';
 export function openCompactHandoff(handoff: CommandPrefillHandoff, wallet: OrchestratorWalletContext): void {
   if (handoff.action === 'send') {
     const { amount, recipientAddress, tokenId, bridgeNetwork, bridgeRoute } = handoff.draft;
-    if (!handoff.jumpToConfirm) setSendDraft({ amount, recipientAddress, tokenId, bridgeNetwork, bridgeRoute });
+    if (!handoff.jumpToConfirm) {
+      setSendDraft({ amount, recipientAddress, tokenId, bridgeNetwork, bridgeRoute });
+      notifyCompactSendHandoff();
+    }
     navigate(handoff.path);
     return;
   }
@@ -37,7 +40,15 @@ export function openCompactHandoff(handoff: CommandPrefillHandoff, wallet: Orche
       return;
     }
     const network = getBridgeNetwork(route.destinationNetwork.replace(/-mainnet$/, ''))?.id;
-    setSendDraft({ amount: handoff.draft.amount, recipientAddress, tokenId, bridgeNetwork: network });
+    setSendDraft({
+      amount: handoff.draft.amount,
+      recipientAddress,
+      tokenId,
+      bridgeNetwork: network,
+      bridgeRoute:
+        handoff.draft.route === 'agglayer' || handoff.draft.route === 'epoch' ? handoff.draft.route : undefined
+    });
+    notifyCompactSendHandoff();
     navigate('/send');
     return;
   }

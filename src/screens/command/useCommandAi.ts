@@ -189,23 +189,30 @@ export function useCommandAi({ scope, assets, tokenPrices, openHandoff, planCtx 
   const handleChipClick = useCallback(
     (chip: ClarificationChip) => {
       if (state.kind !== 'clarifying' || pendingKinds !== null) return;
-      const nextResolution = applyChipSelection(
-        {
-          kind: 'clarifying',
-          slot: state.slot,
-          questionKey: state.questionKey,
-          questionParams: state.questionParams,
-          chips: state.chips,
-          draft: state.draft,
-          map: state.map,
-          allowedOptionIds: state.allowedOptionIds
-        },
-        chip,
-        getWalletContext()
-      );
-      applyResolution(nextResolution, state.redactedKinds);
+      const run = (positions: EarnSubjectSummary[] = []) => {
+        const nextResolution = applyChipSelection(
+          {
+            kind: 'clarifying',
+            slot: state.slot,
+            questionKey: state.questionKey,
+            questionParams: state.questionParams,
+            chips: state.chips,
+            draft: state.draft,
+            map: state.map,
+            allowedOptionIds: state.allowedOptionIds
+          },
+          chip,
+          getWalletContext(positions)
+        );
+        applyResolution(nextResolution, state.redactedKinds);
+      };
+      if (state.draft.action === 'earn' && state.draft.earnOp === 'withdraw') {
+        void loadEarnPositions().then(run);
+        return;
+      }
+      run();
     },
-    [state, pendingKinds, getWalletContext, applyResolution]
+    [state, pendingKinds, getWalletContext, loadEarnPositions, applyResolution]
   );
 
   const submitPrompt = useCallback(
