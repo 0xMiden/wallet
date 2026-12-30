@@ -74,6 +74,7 @@ export const proposeRebased = async (
   const binding = expectedOperation?.sepoliaBurn;
   const expectedOperationId = expectedOperation?.operationId;
   const expectedRevision = expectedOperation?.revision;
+  const expectedNoteId = binding?.noteId;
   const expectedRequestHash = binding?.requestHash;
   const expectedUnlockId = binding?.unlockId;
   const expectedExpiresAt = binding?.expiresAt;
@@ -82,7 +83,7 @@ export const proposeRebased = async (
   const options = {
     ...(recordsOrder && isPrivateSwapOrder(transaction) ? { privateOrder: true } : {}),
     ...(shortfallTarget ? { shortfallTarget } : {}),
-    ...(binding ? { reviewedBurnNote: binding.noteId } : {})
+    ...(binding ? { reviewedBurnNote: expectedNoteId } : {})
   };
   // The rebuild keeps the same order note, so a private order is read off it as it was at the build.
   const rebased =
@@ -101,7 +102,7 @@ export const proposeRebased = async (
           !operation?.sepoliaBurn ||
           operation.operationId !== expectedOperationId ||
           operation.revision !== expectedRevision ||
-          operation.sepoliaBurn.noteId !== binding.noteId ||
+          operation.sepoliaBurn.noteId !== expectedNoteId ||
           operation.sepoliaBurn.unlockId !== expectedUnlockId ||
           operation.sepoliaBurn.expiresAt !== expectedExpiresAt ||
           operation.sepoliaBurn.requestHash !== expectedRequestHash ||

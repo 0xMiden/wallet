@@ -158,9 +158,30 @@ describe('proposeRebased Sepolia burn binding persistence', () => {
     expect(replacedErr).toEqual(new Error('Bridge operation identity changed'));
     expect(snapshotCrashDiagnostics(replacedErr)).toMatchObject({ proposalStep: 'rebased_request_persist' });
     expect(stored.requestBytes).toBe(replacedBytes);
-    expect(stored.requestBytes).toBe(replacedBytes);
     expect(stored.extraInputs?.bridgeOperation?.sepoliaBurn?.requestHash).toBe(replacedHash);
     expect(tx.requestBytes).toBe(initialBytes);
     expect(tx.extraInputs?.bridgeOperation?.sepoliaBurn?.requestHash).toBe(initialHash);
+  });
+
+  it('rejects when binding.noteId is mutated in memory during createRebasedCustomProposal', async () => {
+    const tx = makeTx();
+    const stored = makeTx();
+    const service = {
+      createRebasedCustomProposal: jest.fn(async () => {
+        tx.extraInputs!.bridgeOperation!.sepoliaBurn!.noteId = 'note-mutated';
+        stored.extraInputs!.bridgeOperation!.sepoliaBurn!.noteId = 'note-mutated';
+        return { proposal: { id: 'prop-1', nonce: 1 }, requestBytes: rebasedBytes };
+      })
+    } as unknown as MultisigService;
+    jest.mocked(Repo.transactions.where).mockReturnValue({
+      modify: jest.fn(async (fn: (row: ITransaction) => void) => {
+        fn(stored);
+        return 1;
+      })
+    } as never);
+    await expect(proposeRebased(service, tx, initialBytes, 'custom')).rejects.toThrow(
+      'Bridge operation identity changed'
+    );
+    expect(tx.requestBytes).toBe(initialBytes);
   });
 });
