@@ -210,8 +210,13 @@ it('forwards AbortSignal to readUsdcxMinimumBurn and aborts the in-flight Circle
   const reason = new Error('user changed amount');
   let capturedSignal: AbortSignal | undefined;
   let rejectFetch!: (err: unknown) => void;
+  let markFetchStarted!: () => void;
+  const fetchStarted = new Promise<void>(resolve => {
+    markFetchStarted = resolve;
+  });
   fetchMock.mockImplementationOnce((_url: string, init: RequestInit) => {
     capturedSignal = init.signal ?? undefined;
+    markFetchStarted();
     return new Promise((_resolve, reject) => {
       rejectFetch = reject;
       capturedSignal?.addEventListener('abort', () => rejectFetch(capturedSignal?.reason), { once: true });
@@ -219,11 +224,7 @@ it('forwards AbortSignal to readUsdcxMinimumBurn and aborts the in-flight Circle
   });
 
   const pending = quoteXReserve(sendRequest(), controller.signal);
-  await Promise.resolve();
-  await Promise.resolve();
-  await Promise.resolve();
-  await Promise.resolve();
-  await Promise.resolve();
+  await fetchStarted;
 
   expect(readUsdcxMinimumBurn).toHaveBeenCalledWith({ requireProof: false, signal: controller.signal });
   expect(fetchMock).toHaveBeenCalledTimes(1);
@@ -240,19 +241,19 @@ it('surfaces signal.reason when Circle POST resolves after abort', async () => {
   const controller = new AbortController();
   const reason = new Error('late abort');
   let resolveFetch!: (value: unknown) => void;
-  fetchMock.mockImplementationOnce(
-    () =>
-      new Promise(resolve => {
-        resolveFetch = resolve;
-      })
-  );
+  let markFetchStarted!: () => void;
+  const fetchStarted = new Promise<void>(resolve => {
+    markFetchStarted = resolve;
+  });
+  fetchMock.mockImplementationOnce(() => {
+    markFetchStarted();
+    return new Promise(resolve => {
+      resolveFetch = resolve;
+    });
+  });
 
   const pending = quoteXReserve(sendRequest(), controller.signal);
-  await Promise.resolve();
-  await Promise.resolve();
-  await Promise.resolve();
-  await Promise.resolve();
-  await Promise.resolve();
+  await fetchStarted;
 
   expect(fetchMock).toHaveBeenCalledTimes(1);
   controller.abort(reason);
