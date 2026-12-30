@@ -13,6 +13,9 @@ interface Played {
   keyframes: Keyframe[];
   options: KeyframeAnimationOptions;
   cancel: jest.Mock;
+  effect: unknown;
+  dispatch: (type: 'finish' | 'cancel') => void;
+  listeners: Map<string, Set<() => void>>;
 }
 
 const played: Played[] = [];
@@ -40,8 +43,43 @@ beforeEach(() => {
   Object.defineProperty(Element.prototype, 'animate', {
     configurable: true,
     value: function (this: Element, keyframes: Keyframe[], options: KeyframeAnimationOptions) {
-      const animation = { cancel: jest.fn(), finished: Promise.resolve() };
-      played.push({ element: this, keyframes, options, cancel: animation.cancel });
+      const listeners = new Map<string, Set<() => void>>();
+      const dispatch = (type: 'finish' | 'cancel') => {
+        for (const cb of [...(listeners.get(type) ?? [])]) cb();
+      };
+      const record: Played = {
+        element: this,
+        keyframes,
+        options,
+        cancel: jest.fn(() => {
+          dispatch('cancel');
+        }),
+        effect: { keyframes },
+        dispatch,
+        listeners
+      };
+      const animation = {
+        cancel: record.cancel,
+        finished: Promise.resolve(),
+        get effect() {
+          return record.effect;
+        },
+        set effect(next: unknown) {
+          record.effect = next;
+        },
+        addEventListener(type: string, cb: () => void) {
+          let set = listeners.get(type);
+          if (!set) {
+            set = new Set();
+            listeners.set(type, set);
+          }
+          set.add(cb);
+        },
+        removeEventListener(type: string, cb: () => void) {
+          listeners.get(type)?.delete(cb);
+        }
+      };
+      played.push(record);
       return animation;
     }
   });
@@ -173,6 +211,30 @@ describe('playSpring', () => {
     cancelSpring(el);
 
     expect(played[0]!.cancel).toHaveBeenCalledTimes(1);
+    expect(played[0]!.effect).toBeNull();
+  });
+
+  it('releases the keyframe effect when an animation finishes and removes both listeners', () => {
+    const el = document.createElement('div');
+    playSpring(el, springs.tabSwitch, 80, 0, translateX, 'px');
+
+    expect(played[0]!.effect).not.toBeNull();
+    played[0]!.dispatch('finish');
+
+    expect(played[0]!.effect).toBeNull();
+    expect(played[0]!.listeners.get('finish')?.size ?? 0).toBe(0);
+    expect(played[0]!.listeners.get('cancel')?.size ?? 0).toBe(0);
+  });
+
+  it('releases the keyframe effect when a caller cancels the returned animation directly', () => {
+    const el = document.createElement('div');
+    const animation = playSpring(el, springs.tabSwitch, 80, 0, translateX, 'px');
+
+    animation?.cancel();
+
+    expect(played[0]!.effect).toBeNull();
+    expect(played[0]!.listeners.get('finish')?.size ?? 0).toBe(0);
+    expect(played[0]!.listeners.get('cancel')?.size ?? 0).toBe(0);
   });
 });
 
