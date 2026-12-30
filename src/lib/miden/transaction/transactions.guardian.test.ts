@@ -11720,7 +11720,7 @@ describe('generateTransaction - Guardian routing', () => {
       });
       try {
         await generateTransaction(
-          structuredClone(stored(txId)),
+          structuredClone(stored(txId)) as never,
           jest.fn(async () => new Uint8Array([2])),
           false,
           makeGuardianProvider(true)

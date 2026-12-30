@@ -289,7 +289,7 @@ describe('Vault instance signWord', () => {
       ],
       (vault as any).vaultKey
     );
-    const check = jest.fn(() => {
+    const check = jest.fn<void, []>(() => {
       throw new Error('Circle withdrawal requires a new review');
     });
     for (const key of ['legacy', 'falcon']) {
