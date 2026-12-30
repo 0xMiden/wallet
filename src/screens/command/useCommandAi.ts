@@ -110,8 +110,21 @@ export function useCommandAi({ scope, assets, tokenPrices, openHandoff, planCtx 
   const errorState = requestError ?? (state.kind === 'error' ? state : null);
   const [turns, setTurns] = useState<CommandAiTurn[]>([]);
   const activeAbortRef = useRef<AbortController | null>(null);
+  const chipRequestRef = useRef(0);
+  const mountedRef = useRef(true);
+  const scopeKeyRef = useRef(`${scope.accountId}|${scope.network}|${scope.rpcUrl}`);
+  scopeKeyRef.current = `${scope.accountId}|${scope.network}|${scope.rpcUrl}`;
+  const stateRef = useRef(state);
+  stateRef.current = state;
   // A request that outlives the view must not apply its result or navigate.
-  useEffect(() => () => activeAbortRef.current?.abort(), []);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      chipRequestRef.current += 1;
+      activeAbortRef.current?.abort();
+    };
+  }, []);
 
   const applyResolution = useCallback(
     (resolution: OrchestratorResolution, redactedKinds: RedactedKind[], earnPositions: EarnSubjectSummary[] = []) => {
@@ -180,6 +193,7 @@ export function useCommandAi({ scope, assets, tokenPrices, openHandoff, planCtx 
   );
 
   const dismiss = useCallback(() => {
+    chipRequestRef.current += 1;
     activeAbortRef.current?.abort();
     activeAbortRef.current = null;
     setPendingKinds(null);
@@ -207,7 +221,20 @@ export function useCommandAi({ scope, assets, tokenPrices, openHandoff, planCtx 
         applyResolution(nextResolution, state.redactedKinds);
       };
       if (state.draft.action === 'earn' && state.draft.earnOp === 'withdraw') {
-        void loadEarnPositions().then(run);
+        const reqId = ++chipRequestRef.current;
+        const startScope = scopeKeyRef.current;
+        const startState = state;
+        void loadEarnPositions().then(positions => {
+          if (
+            !mountedRef.current ||
+            chipRequestRef.current !== reqId ||
+            scopeKeyRef.current !== startScope ||
+            stateRef.current !== startState
+          ) {
+            return;
+          }
+          run(positions);
+        });
         return;
       }
       run();

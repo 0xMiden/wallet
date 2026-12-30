@@ -87,7 +87,9 @@ const HelperRows: FC<{ children: React.ReactNode }> = ({ children }) => (
 );
 
 const HelperCard: FC<{
+  open: boolean;
   scope: AccountScope;
+  scopeKey: string;
   plan: HelperPlan | null;
   setPlan: (plan: HelperPlan | null) => void;
   onClose: () => void;
@@ -96,7 +98,7 @@ const HelperCard: FC<{
   leaveTo: React.RefObject<'button' | 'page'>;
   button: HTMLElement;
   onShown: (shown: boolean) => void;
-}> = ({ scope, plan, setPlan, onClose, onOpenPage, leaveTo, button, onShown }) => {
+}> = ({ open, scope, scopeKey, plan, setPlan, onClose, onOpenPage, leaveTo, button, onShown }) => {
   const { t } = useTranslation();
   const portfolio = useCommandPortfolio(scope);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -148,15 +150,18 @@ const HelperCard: FC<{
     inputRef.current?.blur();
     void ai.submitPrompt(text);
   };
-  const speech = useSpeechInput(true, text => {
+  const speech = useSpeechInput(open, text => {
+    if (!open) return;
     if (text.trim()) ask(text);
     else setHeardNothing(true);
   });
 
   const openingStepRef = useRef(false);
   const mountedRef = useRef(true);
-  const scopeAccountRef = useRef(scope.accountId);
-  scopeAccountRef.current = scope.accountId;
+  const scopeKeyRef = useRef(scopeKey);
+  scopeKeyRef.current = scopeKey;
+  const planRef = useRef(plan);
+  planRef.current = plan;
   useEffect(() => {
     mountedRef.current = true;
     return () => {
@@ -168,11 +173,15 @@ const HelperCard: FC<{
     if (!plan || !step || openingStepRef.current) return;
     openingStepRef.current = true;
     const activePlan = plan;
-    const accountAtStart = scope.accountId;
+    const scopeKeyAtStart = scopeKey;
     try {
       const positions = step.action === 'earn' && step.earnOp === 'withdraw' ? await ai.loadEarnPositions() : [];
-      if (!mountedRef.current || scopeAccountRef.current !== accountAtStart) return;
+      if (!mountedRef.current || scopeKeyRef.current !== scopeKeyAtStart || planRef.current !== activePlan) return;
       const resolution = resolveDraftToAction(step, activePlan.map, ai.getWalletContext(positions));
+      if (resolution.kind === 'handoff' && resolution.handoff.action === 'swap' && !isSwapEnabled()) {
+        setSwapBlocked(true);
+        return;
+      }
       ai.applyResolution(resolution, activePlan.redactedKinds);
       if (resolution.kind === 'handoff') {
         const opened = [...activePlan.opened, index];
@@ -516,12 +525,13 @@ const FinancialHelper: FC<FinancialHelperProps> = ({ open, onOpenChange, button,
   const network = getEffectiveNetworkName();
   const rpcUrl = getEffectiveRpcUrl();
   const scope = useMemo(() => ({ accountId: publicKey, network, rpcUrl }), [publicKey, network, rpcUrl]);
-  const [held, setHeld] = useState<{ accountId: string; plan: HelperPlan | null }>({
-    accountId: publicKey,
+  const scopeKey = useMemo(() => JSON.stringify([publicKey, network, rpcUrl]), [publicKey, network, rpcUrl]);
+  const [held, setHeld] = useState<{ scopeKey: string; plan: HelperPlan | null }>({
+    scopeKey,
     plan: null
   });
-  const plan = held.accountId === publicKey ? held.plan : null;
-  const setPlan = useCallback((next: HelperPlan | null) => setHeld({ accountId: publicKey, plan: next }), [publicKey]);
+  const plan = held.scopeKey === scopeKey ? held.plan : null;
+  const setPlan = useCallback((next: HelperPlan | null) => setHeld({ scopeKey, plan: next }), [scopeKey]);
   const leaveTo = useRef<'button' | 'page'>('button');
   const close = useCallback(() => {
     leaveTo.current = 'button';
@@ -545,7 +555,9 @@ const FinancialHelper: FC<FinancialHelperProps> = ({ open, onOpenChange, button,
         {open && (
           <HelperCard
             key="helper"
+            open={open}
             scope={scope}
+            scopeKey={scopeKey}
             plan={plan}
             setPlan={setPlan}
             onClose={close}

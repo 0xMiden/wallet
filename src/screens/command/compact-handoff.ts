@@ -45,8 +45,7 @@ export function openCompactHandoff(handoff: CommandPrefillHandoff, wallet: Orche
       recipientAddress,
       tokenId,
       bridgeNetwork: network,
-      bridgeRoute:
-        handoff.draft.route === 'agglayer' || handoff.draft.route === 'epoch' ? handoff.draft.route : undefined
+      bridgeRoute: route.provider === 'agglayer' || route.provider === 'epoch' ? route.provider : undefined
     });
     notifyCompactSendHandoff();
     navigate('/send');
