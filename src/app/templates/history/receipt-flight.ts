@@ -3,7 +3,7 @@ import { type RefObject, useCallback, useLayoutEffect } from 'react';
 import { useReducedMotion } from 'framer-motion';
 
 import { type CarrySnapshot, flyCarried, snapshotCarried } from 'components/flow/carry';
-import { durations } from 'lib/animation';
+import { durations, releaseEffectWhenDone } from 'lib/animation';
 import { isMobile } from 'lib/platform';
 
 /**
@@ -49,11 +49,12 @@ export function useReceiptArrival(page: RefObject<HTMLElement>, txId: string, re
       flyCarried(receipt.values, root);
       // The lines either side of the amount come in once it has landed between them, not under it on its way.
       for (const line of root.querySelectorAll<HTMLElement>('[data-carry-late]')) {
-        line.animate?.([{ opacity: 0 }, { opacity: 1 }], {
+        const animation = line.animate?.([{ opacity: 0 }, { opacity: 1 }], {
           duration: durations.fast * 1000,
           delay: durations.normal * 1000,
           fill: 'backwards'
         });
+        if (animation) releaseEffectWhenDone(animation);
       }
     }
     return () => {

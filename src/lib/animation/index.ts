@@ -50,6 +50,8 @@ export {
   isPrimaryPress,
   playKeyframes,
   playSpring,
+  releaseEffect,
+  releaseEffectWhenDone,
   scaleKeyframe,
   springKeyframes,
   useCompositorPress,

@@ -2,7 +2,15 @@ import { flushSync } from 'react-dom';
 
 import { setHomeBeneath } from 'app/layouts/home-beneath';
 import { handOffSwipeBack } from 'app/layouts/swipe-back-handoff';
-import { pageCardDim, pageCardRadiusPx, pageCardShadow, springKeyframeStops, springs } from 'lib/animation';
+import {
+  pageCardDim,
+  pageCardRadiusPx,
+  pageCardShadow,
+  releaseEffect,
+  releaseEffectWhenDone,
+  springKeyframeStops,
+  springs
+} from 'lib/animation';
 
 import { coveredLayerOf } from './page-gesture';
 
@@ -116,7 +124,10 @@ function makeCard({ card, dim, home, restore, left, beforeClose, afterClose }: C
   const stop = () => {
     const running = animations;
     animations = [];
-    running.forEach(animation => animation.cancel());
+    running.forEach(animation => {
+      animation.cancel();
+      releaseEffect(animation);
+    });
   };
   const settle: LiftedPage['settle'] = (to, velocity, done) => {
     const from = at;
@@ -142,14 +153,18 @@ function makeCard({ card, dim, home, restore, left, beforeClose, afterClose }: C
     }));
     const { duration } = spring;
     const running = [
-      card.animate(
-        stops.map(({ offset, y }) => ({ offset, transform: `translateY(${y}px)` })),
-        { duration }
+      releaseEffectWhenDone(
+        card.animate(
+          stops.map(({ offset, y }) => ({ offset, transform: `translateY(${y}px)` })),
+          { duration }
+        )
       ),
       ...shades.map(({ el, opacityAt }) =>
-        el.animate(
-          stops.map(({ offset, y }) => ({ offset, opacity: opacityAt(y) })),
-          { duration }
+        releaseEffectWhenDone(
+          el.animate(
+            stops.map(({ offset, y }) => ({ offset, opacity: opacityAt(y) })),
+            { duration }
+          )
         )
       )
     ];
@@ -157,13 +172,15 @@ function makeCard({ card, dim, home, restore, left, beforeClose, afterClose }: C
     // compositor.
     if (to === 'rest') {
       running.push(
-        card.animate(
-          stops.map(({ offset, y }) => ({
-            offset,
-            borderTopLeftRadius: `${Math.min(pageCardRadiusPx, y)}px`,
-            borderTopRightRadius: `${Math.min(pageCardRadiusPx, y)}px`
-          })),
-          { duration }
+        releaseEffectWhenDone(
+          card.animate(
+            stops.map(({ offset, y }) => ({
+              offset,
+              borderTopLeftRadius: `${Math.min(pageCardRadiusPx, y)}px`,
+              borderTopRightRadius: `${Math.min(pageCardRadiusPx, y)}px`
+            })),
+            { duration }
+          )
         )
       );
     }

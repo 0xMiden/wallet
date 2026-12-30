@@ -1,4 +1,4 @@
-import { durations, easings, springKeyframes, springs } from 'lib/animation';
+import { durations, easings, releaseEffect, releaseEffectWhenDone, springKeyframes, springs } from 'lib/animation';
 
 /**
  * Carries a flow's values from one screen to the next: the recipient moves up into the amount step's
@@ -203,7 +203,7 @@ export function flyCarried(from: CarrySnapshot, to: HTMLElement, ghost?: HTMLEle
   const hidden: HTMLElement[] = [];
   const animations: Animation[] = [];
   const play = (el: Element, keyframes: Keyframe[], options: KeyframeAnimationOptions) => {
-    animations.push(el.animate(keyframes, { fill: 'both', ...options }));
+    animations.push(releaseEffectWhenDone(el.animate(keyframes, { fill: 'both', ...options })));
   };
 
   if (ghost) {
@@ -308,7 +308,10 @@ export function flyCarried(from: CarrySnapshot, to: HTMLElement, ghost?: HTMLEle
     landed = true;
     if (landCurrent === land) landCurrent = undefined;
     for (const el of hidden) el.style.opacity = '';
-    for (const animation of animations) animation.cancel();
+    for (const animation of animations) {
+      animation.cancel();
+      releaseEffect(animation);
+    }
     layer.remove();
   };
   landCurrent = land;

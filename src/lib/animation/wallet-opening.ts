@@ -12,7 +12,7 @@
  */
 import type { Transition } from 'framer-motion';
 
-import { currentScale, springKeyframes } from './compositor';
+import { currentScale, releaseEffect, releaseEffectWhenDone, springKeyframes } from './compositor';
 import { durations } from './durations';
 import { easings } from './easings';
 import { playHomeReveal } from './home-reveal';
@@ -32,6 +32,10 @@ const softOut = `cubic-bezier(${easings.easeOutCubic.join(', ')})`;
 
 const mix = (from: number, to: number, progress: number) => from + (to - from) * progress;
 
+function trackAnimation(animation: Animation): Animation {
+  return releaseEffectWhenDone(animation);
+}
+
 /** `frame` along a spring from 0 to 1, solved to half a pixel over `distance`. */
 function play(el: HTMLElement, spring: Transition, distance: number, frame: (progress: number) => Keyframe): Animation {
   const sampled = springKeyframes(
@@ -41,11 +45,13 @@ function play(el: HTMLElement, spring: Transition, distance: number, frame: (pro
     value => frame(value / Math.max(distance, 1)),
     'px'
   );
-  return el.animate(sampled?.keyframes ?? [frame(1)], {
-    duration: sampled?.duration ?? 0,
-    easing: 'linear',
-    fill: 'both'
-  });
+  return trackAnimation(
+    el.animate(sampled?.keyframes ?? [frame(1)], {
+      duration: sampled?.duration ?? 0,
+      easing: 'linear',
+      fill: 'both'
+    })
+  );
 }
 
 const all = (scope: ParentNode, selector: string) => Array.from(scope.querySelectorAll<HTMLElement>(selector));
@@ -79,10 +85,12 @@ export function playPasscodeEntrance(passcode: HTMLElement, cover: HTMLElement, 
     transform: 'none',
     transformOrigin: '0 0'
   });
-  cover.animate([{ backgroundColor: getComputedStyle(cover).backgroundColor }, { backgroundColor: 'transparent' }], {
-    duration: durations.fast * 1000,
-    fill: 'forwards'
-  });
+  trackAnimation(
+    cover.animate([{ backgroundColor: getComputedStyle(cover).backgroundColor }, { backgroundColor: 'transparent' }], {
+      duration: durations.fast * 1000,
+      fill: 'forwards'
+    })
+  );
   const travel = play(art, springs.loadArt, from.width, progress => ({
     transform: `translate(${(to.left - from.left) * progress}px, ${(to.top - from.top) * progress}px) scale(${mix(1, to.width / from.width, progress)})`
   }));
@@ -92,12 +100,14 @@ export function playPasscodeEntrance(passcode: HTMLElement, cover: HTMLElement, 
   };
 
   const rise = (el: HTMLElement, delay: number) =>
-    el.animate(
-      [
-        { opacity: 0, transform: `translateY(${ENTRANCE.rise}px)` },
-        { opacity: 1, transform: 'translateY(0)' }
-      ],
-      { duration: durations.slow * 1000, delay, easing: softOut, fill: 'backwards' }
+    trackAnimation(
+      el.animate(
+        [
+          { opacity: 0, transform: `translateY(${ENTRANCE.rise}px)` },
+          { opacity: 1, transform: 'translateY(0)' }
+        ],
+        { duration: durations.slow * 1000, delay, easing: softOut, fill: 'backwards' }
+      )
     );
   all(passcode, '[data-passcode-text], [data-passcode-dots]').forEach((el, index) =>
     rise(el, ENTRANCE.textDelayMs + index * ENTRANCE.rowMs)
@@ -121,9 +131,11 @@ export function joinDots(passcode: HTMLElement): (() => void) | null {
     });
   });
   const joining = dots.map((dot, index) => play(dot, springs.morphExpand, middle, frames[index] ?? (() => ({}))));
-  const breath = row.animate(
-    [{ transform: 'scale(1)' }, { transform: `scale(${JOIN.breath})` }, { transform: 'scale(1)' }],
-    { duration: JOIN.breathMs, delay: durations.slow * 1000, iterations: Infinity, easing: 'ease-in-out' }
+  const breath = trackAnimation(
+    row.animate(
+      [{ transform: 'scale(1)' }, { transform: `scale(${JOIN.breath})` }, { transform: 'scale(1)' }],
+      { duration: JOIN.breathMs, delay: durations.slow * 1000, iterations: Infinity, easing: 'ease-in-out' }
+    )
   );
   return () => {
     breath.cancel();
@@ -270,25 +282,32 @@ export function startWalletOpening(passcode: HTMLElement): WalletOpening | null 
 
   const sendKeysAway = () => {
     all(copy, '[data-passcode-text]').forEach(el =>
-      el.animate([{ opacity: 1 }, { opacity: 0 }], { duration: durations.fast * 1000, easing: softOut, fill: 'both' })
+      trackAnimation(
+        el.animate([{ opacity: 1 }, { opacity: 0 }], { duration: durations.fast * 1000, easing: softOut, fill: 'both' })
+      )
     );
     all(copy, '[data-passcode-key]').forEach(el =>
-      el.animate(
-        [
-          { opacity: getComputedStyle(el).opacity, transform: 'translateY(0) scale(1)' },
-          { opacity: 0, transform: 'translateY(10px) scale(0.92)' }
-        ],
-        { duration: durations.fast * 1000, easing: softOut, fill: 'both' }
+      trackAnimation(
+        el.animate(
+          [
+            { opacity: getComputedStyle(el).opacity, transform: 'translateY(0) scale(1)' },
+            { opacity: 0, transform: 'translateY(10px) scale(0.92)' }
+          ],
+          { duration: durations.fast * 1000, easing: softOut, fill: 'both' }
+        )
       )
     );
   };
 
   const leave = () => {
-    stage.animate([{ opacity: 1 }, { opacity: 0 }], {
-      duration: durations.fast * 1000,
-      easing: 'ease-out',
-      fill: 'forwards'
-    }).onfinish = () => stage.remove();
+    const exit = trackAnimation(
+      stage.animate([{ opacity: 1 }, { opacity: 0 }], {
+        duration: durations.fast * 1000,
+        easing: 'ease-out',
+        fill: 'forwards'
+      })
+    );
+    exit.onfinish = () => stage.remove();
   };
 
   const openInto = (pieces: readonly HTMLElement[]) => {
@@ -344,12 +363,14 @@ export function startWalletOpening(passcode: HTMLElement): WalletOpening | null 
     };
     const running: Animation[] = [];
     const fade = (el: HTMLElement, duration: number, delay: number, on = false) => {
-      const animation = el.animate([{ opacity: on ? 0 : 1 }, { opacity: on ? 1 : 0 }], {
-        duration,
-        delay,
-        easing: 'ease-out',
-        fill: on ? 'backwards' : 'both'
-      });
+      const animation = trackAnimation(
+        el.animate([{ opacity: on ? 0 : 1 }, { opacity: on ? 1 : 0 }], {
+          duration,
+          delay,
+          easing: 'ease-out',
+          fill: on ? 'backwards' : 'both'
+        })
+      );
       running.push(animation);
       return animation;
     };
@@ -381,17 +402,19 @@ export function startWalletOpening(passcode: HTMLElement): WalletOpening | null 
       const el = document.querySelector<HTMLElement>(selector);
       if (!el) return;
       running.push(
-        el.animate(
-          [
-            { opacity: 0, transform: `translateY(${offset})` },
-            { opacity: 1, transform: 'translateY(0)' }
-          ],
-          {
-            duration: durations.slow * 1000,
-            delay: OPEN.chromeDelayMs,
-            easing: softOut,
-            fill: 'backwards'
-          }
+        trackAnimation(
+          el.animate(
+            [
+              { opacity: 0, transform: `translateY(${offset})` },
+              { opacity: 1, transform: 'translateY(0)' }
+            ],
+            {
+              duration: durations.slow * 1000,
+              delay: OPEN.chromeDelayMs,
+              easing: softOut,
+              fill: 'backwards'
+            }
+          )
         )
       );
     };
@@ -399,7 +422,10 @@ export function startWalletOpening(passcode: HTMLElement): WalletOpening | null 
     chrome('[data-tabbar-footer]', '60px');
 
     return () => {
-      running.forEach(animation => animation.cancel());
+      running.forEach(animation => {
+        animation.cancel();
+        releaseEffect(animation);
+      });
       cancelRest();
     };
   };

@@ -5,7 +5,7 @@
  * empty page. Anything that only says "loading" carries `data-app-loading`; the first commit without one takes the
  * load screen down. The passcode screen claims it first, and its art moves to its place there.
  */
-import { playPasscodeEntrance } from 'lib/animation';
+import { playPasscodeEntrance, releaseEffectWhenDone } from 'lib/animation';
 import { durations } from 'lib/animation/durations';
 
 export const LOAD_SCREEN_ART = '/misc/brand/load-screen.webp';
@@ -36,11 +36,13 @@ async function fadeAway(screen: HTMLElement): Promise<void> {
     screen.remove();
     return;
   }
-  const fade = screen.animate([{ opacity: 1 }, { opacity: 0 }], {
-    duration: durations.fast * 1000,
-    easing: 'ease-out',
-    fill: 'forwards'
-  });
+  const fade = releaseEffectWhenDone(
+    screen.animate([{ opacity: 1 }, { opacity: 0 }], {
+      duration: durations.fast * 1000,
+      easing: 'ease-out',
+      fill: 'forwards'
+    })
+  );
   fade.onfinish = () => screen.remove();
 }
 
