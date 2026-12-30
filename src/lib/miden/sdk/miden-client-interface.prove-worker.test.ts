@@ -151,7 +151,11 @@ function sdkLazyMock(harness: Harness, newRemoteProver: jest.Mock = jest.fn(() =
 
 function installMocks(
   harness: Harness,
-  { proverUrl, newRemoteProver }: { proverUrl?: string; newRemoteProver?: jest.Mock } = {}
+  {
+    proverUrl,
+    newRemoteProver,
+    markConnectivityIssue = jest.fn()
+  }: { proverUrl?: string; newRemoteProver?: jest.Mock; markConnectivityIssue?: jest.Mock } = {}
 ) {
   jest.doMock('@miden-sdk/miden-sdk/lazy', () => sdkLazyMock(harness, newRemoteProver));
   jest.doMock('lib/miden-chain/effective-endpoints', () => ({
@@ -173,13 +177,13 @@ function installMocks(
     }))
   }));
   jest.doMock('lib/miden/activity/connectivity-state', () => ({
-    markConnectivityIssue: jest.fn(),
+    markConnectivityIssue,
     clearConnectivityIssue: jest.fn()
   }));
 }
 
-async function load(harness: Harness, withTransport = true) {
-  installMocks(harness);
+async function load(harness: Harness, withTransport = true, markConnectivityIssue: jest.Mock = jest.fn()) {
+  installMocks(harness, { markConnectivityIssue });
   const { MidenClientInterface, proveWithFallback } = await import('./miden-client-interface');
   const { installLocalProveTransport } = await import('./local-prove-transport');
   const { withWasmClientLock } = await import('./miden-client');
@@ -1894,13 +1898,7 @@ describe('local-prove window markers without a transport', () => {
 
   it.each([
     ['ProposalFeeUnknownError', () => new Error('The chain fee is not known yet, so this transaction was not signed.')],
-    [
-      'ProposalEffectRefusedError',
-      () =>
-        new Error('Refused to sign this bridged-send transaction: unexpected output', {
-          cause: new Error('network error')
-        })
-    ]
+    ['ProposalEffectRefusedError', () => new Error('Refused to sign this bridged-send transaction: network error')]
   ])('skips local fallback and prover outage telemetry for sign-time %s', async (_label, makeErr) => {
     const reportProveMock = jest.fn();
     const markConnectivityMock = jest.fn();
@@ -1908,23 +1906,24 @@ describe('local-prove window markers without a transport', () => {
       ...jest.requireActual<typeof import('lib/telemetry/report-operation')>('lib/telemetry/report-operation'),
       reportProve: reportProveMock
     }));
-    jest.doMock('../activity/connectivity-state', () => ({
-      ...jest.requireActual<typeof import('../activity/connectivity-state')>('../activity/connectivity-state'),
-      markConnectivityIssue: markConnectivityMock
-    }));
-    const harness = buildHarness();
-    const { proveWithFallback } = await load(harness, false);
-    const { hasErrorBeforeSubmit } = jest.requireActual<typeof import('./sdk-error-code')>('./sdk-error-code');
-    const err = makeErr();
-    const fn = jest.fn(async () => {
-      throw err;
-    });
-    const caught = await proveWithFallback(fn, true, { disposed: false }).catch((e: unknown) => e);
-    expect(caught).toBe(err);
-    expect(hasErrorBeforeSubmit(caught)).toBe(true);
-    expect(fn).toHaveBeenCalledTimes(1);
-    expect(reportProveMock).not.toHaveBeenCalledWith(expect.objectContaining({ step: 'prove_fallback' }));
-    expect(markConnectivityMock).not.toHaveBeenCalledWith('prover');
+    try {
+      const harness = buildHarness();
+      const { proveWithFallback } = await load(harness, false, markConnectivityMock);
+      const { hasErrorBeforeSubmit } = jest.requireActual<typeof import('./sdk-error-code')>('./sdk-error-code');
+      const err = makeErr();
+      const fn = jest.fn(async () => {
+        throw err;
+      });
+      const caught = await proveWithFallback(fn, true, { disposed: false }).catch((e: unknown) => e);
+      expect(caught).toBe(err);
+      expect(hasErrorBeforeSubmit(caught)).toBe(true);
+      expect(fn).toHaveBeenCalledTimes(1);
+      expect(reportProveMock).not.toHaveBeenCalledWith(expect.objectContaining({ step: 'prove_fallback' }));
+      expect(markConnectivityMock).not.toHaveBeenCalledWith('prover');
+    } finally {
+      jest.dontMock('lib/telemetry/report-operation');
+      jest.dontMock('lib/miden/activity/connectivity-state');
+    }
   });
 });
 
