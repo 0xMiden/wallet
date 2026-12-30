@@ -3077,5 +3077,21 @@ describe('GeneratingTransaction & GeneratingTransactionPage market deposit flows
     expect(neverCommitted.container.textContent).toContain('Start a new withdrawal');
     expect(neverCommitted.container.querySelector('[data-testid="withdrawal-recovery-unavailable"]')).toBeNull();
     act(() => neverCommitted.root.unmount());
+
+    mockRowState = {
+      row: makeTx({
+        ...sepoliaBase,
+        preSubmitStop: true,
+        error: 'GUARDIAN HTTP error 503: Service Unavailable',
+        submitEvidence: [{ ...checkableEntry, preSubmitEnd: true }]
+      }),
+      loaded: true
+    };
+    const stoppedGuardian503 = await renderPage();
+    expect(stoppedGuardian503.container.textContent).not.toContain('submissionUnanswered');
+    expect(
+      stoppedGuardian503.container.querySelector('[data-testid="withdrawal-recovery-unavailable"]')?.textContent
+    ).toBe('withdrawalRecoveryUnavailable');
+    act(() => stoppedGuardian503.root.unmount());
   });
 });

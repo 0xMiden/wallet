@@ -6302,6 +6302,28 @@ describe('HistoryDetails earn-withdraw', () => {
     expect(screen.queryByTestId('withdrawal-recovery-unavailable')).toBeNull();
   });
 
+  it('keeps pre-submit-stopped Sepolia burns with Guardian 503 in failed state with withdrawalRecoveryUnavailable', async () => {
+    setMockRow({
+      id: 'tx-1',
+      type: 'bridged-send',
+      accountId: 'acct-A',
+      status: ITransactionStatus.Failed,
+      stage: 'creating-proposal',
+      initiatedAt: 100,
+      processingStartedAt: 110,
+      preSubmitStop: true,
+      error: 'GUARDIAN HTTP error 503: Service Unavailable',
+      submitEvidence: [{ attemptId: 'a1', capturedAt: 110, source: 'stage', preSubmitEnd: true }],
+      displayIcon: 'SEND',
+      extraInputs: { provider: 'usdcx', destinationNetwork: 11155111 }
+    } as never);
+    mockIsRequeueableTransaction.mockReturnValue(true);
+    await renderAndLoad();
+
+    expect(screen.queryByText('submissionUnanswered')).toBeNull();
+    expect(screen.getByTestId('withdrawal-recovery-unavailable')).toHaveTextContent('withdrawalRecoveryUnavailable');
+  });
+
   it('updates the action from source Retry to saved delivery Retry and then removes it while progressing', async () => {
     mockMaxNetworkFee = '0.3 MIDEN';
     setMockRow(earnWithdrawTx({ phase: 'failed' }));
