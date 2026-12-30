@@ -35,6 +35,13 @@ import {
   REOWN_PUBLICATIONS,
   REOWN_BACKGROUND_ANSWERS
 } from './bridge-receive-failure';
+import {
+  annotateClaimElsewhereDiagnostics,
+  annotateSwapSettleKind,
+  snapshotClaimElsewhereDiagnostics,
+  validateSwapSettleKind,
+  type SwapSettleKind
+} from './claim-elsewhere-diagnostics';
 import { classifyError } from './classify';
 import { safeOwnDiagnosticData } from './closed-root-diagnostics';
 import { resolveTelemetryContext } from './context';
@@ -449,6 +456,7 @@ export interface TransactionFailure {
   delegateTransaction?: boolean;
   outcome?: (typeof FAILURE_OUTCOMES)[number];
   entryPoint?: ConsumeEntryPoint;
+  swapSettleKind?: SwapSettleKind;
   lastDeferral?: ConsumeDeferralCause;
   feeAdmission?: ClaimFeeAdmission;
   feeBalanceUnknownReason?: VaultBalanceUnavailableReason;
@@ -1350,6 +1358,20 @@ export function reportTransactionFailure(failure: TransactionFailure): void {
     if (point === 'node_verdict' && reason === 'never_committed' && reportedNeverCommittedRule === 'expired')
       annotateProofWaitAvailability(report, snapshotProofWaitAvailability(failure));
     if (inherited.proposalStep === 'proposal_create') transferProposalCreateDiagnostics(failure.error, report);
+    if (type === 'consume' && outcome === 'failed') {
+      if (safeOwnDiagnosticData(failure, 'entryPoint') === 'swap_settlement') {
+        const swapSettleKind = validateSwapSettleKind(safeOwnDiagnosticData(failure, 'swapSettleKind'));
+        if (swapSettleKind !== undefined) annotateSwapSettleKind(report, swapSettleKind);
+      }
+      if (
+        point === 'pipeline' &&
+        reason === undefined &&
+        (signingStep === 'creating_proposal' || signingStep === 'signing_proposal')
+      ) {
+        const claimElsewhere = snapshotClaimElsewhereDiagnostics(failure.error);
+        if (claimElsewhere !== undefined) annotateClaimElsewhereDiagnostics(report, claimElsewhere);
+      }
+    }
     if (isVaultShortfallErrorValue(failure.error)) {
       annotateVaultShortfall(
         report,

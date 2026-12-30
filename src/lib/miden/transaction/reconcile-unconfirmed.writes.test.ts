@@ -997,4 +997,64 @@ describe('the account that created an execute`s attempt note (#2147)', () => {
     expect(await read()).toMatchObject({ status: ITransactionStatus.Completed, transactionId: hex(2) });
     expect(noteInclusions.mock.calls).toStrictEqual([[[NOTE], RPC_READ_TIMEOUT_MS]]);
   });
+
+  it.each<[string, ITransaction['extraInputs'], string]>([
+    ['settle', { swapOrderTxId: 'swap-1', swapSettleKind: 'settle' }, 'settle'],
+    ['reclaim', { swapOrderTxId: 'swap-1', swapSettleKind: 'reclaim' }, 'reclaim'],
+    ['absent extraInputs', undefined, 'none'],
+    ['absent swapSettleKind', { swapOrderTxId: 'swap-1' }, 'none'],
+    ['unrecognized swapSettleKind', { swapSettleKind: 'other' as 'settle' }, 'unavailable']
+  ])(
+    'forwards swapSettleKind (%s) on never_committed swap_settlement consume failures',
+    async (_label, extraInputs, expected) => {
+      const report = jest.requireMock('lib/telemetry/transaction-failure').reportTransactionFailure as jest.Mock;
+      report.mockClear();
+      const id = `swap-settle-verdict-${expected}-${Math.random()}`;
+      await Repo.transactions.put(
+        unconfirmed({
+          id,
+          type: 'consume',
+          consumeEntryPoint: 'swap_settlement',
+          extraInputs
+        })
+      );
+      await judgeAndWrite(id, context(node({ blockNum: 750, commitment: INITIAL })));
+      expect(report).toHaveBeenCalledWith(
+        expect.objectContaining({
+          point: 'node_verdict',
+          reason: 'never_committed',
+          entryPoint: 'swap_settlement',
+          swapSettleKind: expected
+        })
+      );
+    }
+  );
+
+  it('omits swapSettleKind on never_committed auto_consume and non-consume failures', async () => {
+    const report = jest.requireMock('lib/telemetry/transaction-failure').reportTransactionFailure as jest.Mock;
+    for (const [id, overrides] of [
+      [
+        'auto-consume-verdict',
+        {
+          type: 'consume' as const,
+          consumeEntryPoint: 'auto_consume' as const,
+          extraInputs: { swapSettleKind: 'reclaim' as const }
+        }
+      ],
+      [
+        'send-swap-entry-verdict',
+        {
+          type: 'send' as const,
+          consumeEntryPoint: 'swap_settlement' as const,
+          extraInputs: { swapSettleKind: 'reclaim' as const }
+        }
+      ]
+    ] as const) {
+      report.mockClear();
+      await Repo.transactions.put(unconfirmed({ id, ...overrides }));
+      await judgeAndWrite(id, context(node({ blockNum: 750, commitment: INITIAL })));
+      expect(report).toHaveBeenCalledTimes(1);
+      expect(report.mock.calls[0][0]).not.toHaveProperty('swapSettleKind');
+    }
+  });
 });

@@ -2,14 +2,33 @@
 // queue while the Guardian's history does not name its note yet. Real store and real loop arms; the client and the
 // Guardian service are stood in for.
 import { InputNoteState } from '@miden-sdk/miden-sdk/lazy';
+import { GuardianExecutionInDoubtError } from '@openzeppelin/miden-multisig-client';
 
 import { ClaimStartedElsewhereError } from 'lib/miden/guardian/claims-elsewhere';
+import { GuardianExecutionFailedError } from 'lib/miden/guardian/execution';
 import * as Repo from 'lib/miden/repo';
+import { WasmClientPoisonedError } from 'lib/miden/sdk/wasm-client-poison';
+import {
+  annotateClaimElsewhereDiagnostics,
+  snapshotClaimElsewhereDiagnostics
+} from 'lib/telemetry/claim-elsewhere-diagnostics';
 
 import { CLAIMED_ELSEWHERE_CHECK_SEC } from './claim-made-elsewhere';
 import { generateTransaction } from './index';
+import { OperationAbortedError } from '../back/offscreen-codec';
 import { ITransaction, ITransactionStatus } from '../db/types';
 
+const mockHasOwnPoisoned = jest.fn((error: unknown) =>
+  jest.requireActual('lib/miden/sdk/proposal-create-error-family').hasOwnPoisonedRequestNoteConsumedText(error)
+);
+const mockClassifyProposalCreate = jest.fn((error: unknown) =>
+  jest.requireActual('lib/miden/sdk/proposal-create-error-family').classifyProposalCreateRejection(error)
+);
+jest.mock('lib/miden/sdk/proposal-create-error-family', () => ({
+  ...jest.requireActual('lib/miden/sdk/proposal-create-error-family'),
+  hasOwnPoisonedRequestNoteConsumedText: (error: unknown) => mockHasOwnPoisoned(error),
+  classifyProposalCreateRejection: (error: unknown) => mockClassifyProposalCreate(error)
+}));
 const mockGetInputNoteDetails = jest.fn();
 jest.mock('../back/miden-client-proxy', () => ({
   dispatchGuardianPipeline: jest.fn(),
@@ -521,5 +540,329 @@ describe('request_note_consumed during proposal creation', () => {
     expect(row?.status).toBe(ITransactionStatus.Failed);
     expect(row?.lastDeferral).toBeUndefined();
     expect(row?.claimedElsewhereCheckUntil).toBe(expiredDeadline);
+    expect(snapshotClaimElsewhereDiagnostics(serverError)).toEqual({ claimElsewhereExit: 'deadline_exhausted' });
+  });
+
+  it('records closed claimElsewhereExit and claimElsewhereNoteState for every false return without altering control flow', async () => {
+    const ineligibleErr = requestNoteConsumed();
+    mockCreateConsumeNotesProposal.mockRejectedValueOnce(ineligibleErr);
+    await run(
+      claim({
+        id: 'ineligible-reclaim',
+        consumeEntryPoint: 'swap_settlement',
+        extraInputs: { swapOrderTxId: 'swap-1', swapSettleKind: 'reclaim' }
+      })
+    );
+    expect(snapshotClaimElsewhereDiagnostics(ineligibleErr)).toEqual({ claimElsewhereExit: 'ineligible_row' });
+
+    const poisonedErr = new WasmClientPoisonedError('watchdog', requestNoteConsumed());
+    mockCreateConsumeNotesProposal.mockRejectedValueOnce(poisonedErr);
+    await run(swapClaim({ id: 'poisoned-eligible' }));
+    // abandonedWrite (isKilledPipeline) skips settleClaimMadeElsewhere and records poisoned_pipeline at the skip gate.
+    expect(snapshotClaimElsewhereDiagnostics(poisonedErr)).toEqual({ claimElsewhereExit: 'poisoned_pipeline' });
+    expect(mockNotesClaimedByAccount).not.toHaveBeenCalled();
+
+    const poisonedIneligibleErr = new WasmClientPoisonedError('watchdog', requestNoteConsumed());
+    mockCreateConsumeNotesProposal.mockRejectedValueOnce(poisonedIneligibleErr);
+    await run(claim({ id: 'poisoned-ineligible', consumeEntryPoint: 'dapp' }));
+    expect(snapshotClaimElsewhereDiagnostics(poisonedIneligibleErr)).toBeUndefined();
+
+    // Reusing the exact same poisoned Error clears stale diagnostics before eligibility/stage checks.
+    mockCreateConsumeNotesProposal.mockRejectedValueOnce(poisonedErr);
+    await run(claim({ id: 'poisoned-reused-ineligible', consumeEntryPoint: 'dapp' }));
+    expect(snapshotClaimElsewhereDiagnostics(poisonedErr)).toBeUndefined();
+
+    // Accessor-backed or inherited message/cause/name fields never run getters inside the skip-gate scan
+    // and never emit poisoned_pipeline. Record observations inside the mock so production catch {} cannot
+    // swallow assertion failures.
+    const realHasOwnPoisoned = jest.requireActual(
+      'lib/miden/sdk/proposal-create-error-family'
+    ).hasOwnPoisonedRequestNoteConsumedText;
+    const realClassify = jest.requireActual(
+      'lib/miden/sdk/proposal-create-error-family'
+    ).classifyProposalCreateRejection;
+    const assertNoNewCalls = <T>(
+      mockFn: jest.Mock,
+      realFn: (error: unknown) => T,
+      getterFn: jest.Mock,
+      target: unknown,
+      expected: T
+    ): (() => void) => {
+      mockFn.mockClear();
+      let captured: { before: number; after: number; result: T | undefined; threw: boolean } | undefined;
+      mockFn.mockImplementationOnce(err => {
+        const before = getterFn.mock.calls.length;
+        try {
+          const result = realFn(err);
+          captured = { before, after: getterFn.mock.calls.length, result, threw: false };
+          return result;
+        } catch {
+          captured = { before, after: getterFn.mock.calls.length, result: undefined, threw: true };
+          return expected;
+        }
+      });
+      return () => {
+        expect(mockFn).toHaveBeenCalledWith(target);
+        expect(captured?.threw).toBe(false);
+        expect(captured?.after).toBe(captured?.before);
+        expect(captured?.result).toBe(expected);
+      };
+    };
+
+    const msgGetter = jest.fn(
+      () =>
+        'failed to execute transaction: invalid transaction request: note with details commitment 0xdeadbeef has already been consumed'
+    );
+    const accessorPoisonErr = new WasmClientPoisonedError(
+      'watchdog',
+      Object.defineProperty(new Error('trap'), 'message', { get: msgGetter })
+    );
+    const verifyMsgGetter = assertNoNewCalls(
+      mockHasOwnPoisoned,
+      realHasOwnPoisoned,
+      msgGetter,
+      accessorPoisonErr,
+      false
+    );
+    mockCreateConsumeNotesProposal.mockRejectedValueOnce(accessorPoisonErr);
+    await run(swapClaim({ id: 'poisoned-accessor-msg' }));
+    expect(snapshotClaimElsewhereDiagnostics(accessorPoisonErr)).toBeUndefined();
+    verifyMsgGetter();
+
+    const inheritedMsgPoisonErr = new WasmClientPoisonedError(
+      'watchdog',
+      Object.create({
+        message:
+          'failed to execute transaction: invalid transaction request: note with details commitment 0xdeadbeef has already been consumed'
+      })
+    );
+    mockCreateConsumeNotesProposal.mockRejectedValueOnce(inheritedMsgPoisonErr);
+    await run(swapClaim({ id: 'poisoned-inherited-msg' }));
+    expect(snapshotClaimElsewhereDiagnostics(inheritedMsgPoisonErr)).toBeUndefined();
+
+    const causeGetter = jest.fn(() => new WasmClientPoisonedError('watchdog'));
+    const abortedWithAccessorCause = Object.defineProperty(new OperationAbortedError('op-1', 'cancelled'), 'cause', {
+      get: causeGetter
+    });
+    const verifyCauseGetter = assertNoNewCalls(
+      mockHasOwnPoisoned,
+      realHasOwnPoisoned,
+      causeGetter,
+      abortedWithAccessorCause,
+      false
+    );
+    mockCreateConsumeNotesProposal.mockRejectedValueOnce(abortedWithAccessorCause);
+    await run(swapClaim({ id: 'aborted-accessor-cause' }));
+    expect(snapshotClaimElsewhereDiagnostics(abortedWithAccessorCause)).toBeUndefined();
+    verifyCauseGetter();
+
+    const nameGetter = jest.fn(() => 'WasmClientPoisonedError');
+    const abortedWithNameGetterCause = Object.assign(new OperationAbortedError('op-2', 'cancelled'), {
+      cause: Object.defineProperty(new Error('trap'), 'name', { get: nameGetter })
+    });
+    const verifyNameGetter = assertNoNewCalls(
+      mockHasOwnPoisoned,
+      realHasOwnPoisoned,
+      nameGetter,
+      abortedWithNameGetterCause,
+      false
+    );
+    mockCreateConsumeNotesProposal.mockRejectedValueOnce(abortedWithNameGetterCause);
+    await run(swapClaim({ id: 'aborted-name-getter-cause' }));
+    expect(snapshotClaimElsewhereDiagnostics(abortedWithNameGetterCause)).toBeUndefined();
+    verifyNameGetter();
+
+    const inheritedPoisonErr = Object.setPrototypeOf(requestNoteConsumed(), {
+      cause: new WasmClientPoisonedError('watchdog')
+    });
+    mockCreateConsumeNotesProposal.mockRejectedValueOnce(inheritedPoisonErr);
+    await run(swapClaim({ id: 'inherited-poison-cause' }));
+    expect(snapshotClaimElsewhereDiagnostics(inheritedPoisonErr)).toBeUndefined();
+
+    // Early Guardian catch exits clear stale diagnostics, and unconfirmed-routed errors skip poisoned_pipeline.
+    const lockedErr = Object.assign(new Error('Wallet locked'), { reason: 'locked' });
+    annotateClaimElsewhereDiagnostics(lockedErr, { claimElsewhereExit: 'ineligible_row' });
+    mockCreateConsumeNotesProposal.mockRejectedValueOnce(lockedErr);
+    await expect(run(swapClaim({ id: 'locked-clears-stale' }))).rejects.toBe(lockedErr);
+    expect(snapshotClaimElsewhereDiagnostics(lockedErr)).toBeUndefined();
+
+    const unconfirmedExecErr = Object.assign(
+      new GuardianExecutionFailedError({
+        proposalId: '0x01',
+        execution: { status: 'failed' } as never,
+        pendingTransactionId: null,
+        rolledBack: false
+      }),
+      { cause: new WasmClientPoisonedError('watchdog', requestNoteConsumed()) }
+    );
+    mockCreateConsumeNotesProposal.mockRejectedValueOnce(unconfirmedExecErr);
+    await run(swapClaim({ id: 'unconfirmed-exec-no-poison-exit' }));
+    expect(snapshotClaimElsewhereDiagnostics(unconfirmedExecErr)).toBeUndefined();
+
+    const inDoubtExecErr = new GuardianExecutionInDoubtError({
+      proposalId: '0x01',
+      pendingTransactionId: '0x02',
+      cause: new WasmClientPoisonedError('watchdog', requestNoteConsumed())
+    });
+    mockCreateConsumeNotesProposal.mockRejectedValueOnce(inDoubtExecErr);
+    await run(swapClaim({ id: 'in-doubt-no-poison-exit' }));
+    expect(snapshotClaimElsewhereDiagnostics(inDoubtExecErr)).toBeUndefined();
+
+    // Poisoned chain with indefinite-submit text at depth 6 emits no poisoned_pipeline exit.
+    let depth6Indef: Error = new Error('submission came back without a definite outcome');
+    for (let i = 0; i < 4; i++) depth6Indef = new Error('outer', { cause: depth6Indef });
+    const poisonedIndefErr = new WasmClientPoisonedError(
+      'watchdog',
+      Object.assign(requestNoteConsumed(), { cause: depth6Indef })
+    );
+    mockCreateConsumeNotesProposal.mockRejectedValueOnce(poisonedIndefErr);
+    await run(swapClaim({ id: 'poisoned-indef-depth6' }));
+    expect(snapshotClaimElsewhereDiagnostics(poisonedIndefErr)).toBeUndefined();
+
+    // Tagged callable rejections never enter recovery or annotate ineligible_row.
+    mockGetInputNoteDetails.mockClear();
+    mockNotesClaimedByAccount.mockClear();
+    const fnAuth = Object.defineProperties(() => {}, {
+      name: { value: 'ConsumeNoteNotAuthenticatedError' },
+      code: { value: 'consume_notes_note_not_authenticated' }
+    });
+    mockCreateConsumeNotesProposal.mockRejectedValueOnce(fnAuth);
+    await run(swapClaim({ id: 'callable-eligible-ignored' }));
+    expect(mockGetInputNoteDetails).not.toHaveBeenCalled();
+    expect(mockNotesClaimedByAccount).not.toHaveBeenCalled();
+    expect(snapshotClaimElsewhereDiagnostics(fnAuth)).toBeUndefined();
+    mockCreateConsumeNotesProposal.mockRejectedValueOnce(fnAuth);
+    await run(claim({ id: 'callable-ineligible-ignored', consumeEntryPoint: 'dapp' }));
+    expect(snapshotClaimElsewhereDiagnostics(fnAuth)).toBeUndefined();
+
+    const wrappedProtoNameGetter = jest.fn(() => 'OtherError');
+    const poisonedWithUnreadableProto = new WasmClientPoisonedError(
+      'watchdog',
+      Object.assign(Object.create(Object.defineProperty({}, 'name', { get: wrappedProtoNameGetter })), {
+        message:
+          'failed to execute transaction: invalid transaction request: note with details commitment 0xdeadbeef has already been consumed',
+        cause: undefined
+      })
+    );
+    const verifyUnreadableProto = assertNoNewCalls(
+      mockHasOwnPoisoned,
+      realHasOwnPoisoned,
+      wrappedProtoNameGetter,
+      poisonedWithUnreadableProto,
+      false
+    );
+    mockCreateConsumeNotesProposal.mockRejectedValueOnce(poisonedWithUnreadableProto);
+    await run(swapClaim({ id: 'unreadable-proto-no-poison-exit' }));
+    expect(snapshotClaimElsewhereDiagnostics(poisonedWithUnreadableProto)).toBeUndefined();
+    verifyUnreadableProto();
+
+    // Ineligible rows classify via own-data classifyProposalCreateRejection only (no getter calls, no precedence bypass).
+    const ineligibleGetter = jest.fn(
+      () =>
+        'failed to execute transaction: invalid transaction request: note with details commitment 0xdeadbeef has already been consumed'
+    );
+    const ineligibleAccessorErr = Object.defineProperty(new Error('trap'), 'message', { get: ineligibleGetter });
+    const verifyIneligibleGetter = assertNoNewCalls(
+      mockClassifyProposalCreate,
+      realClassify,
+      ineligibleGetter,
+      ineligibleAccessorErr,
+      'unreadable'
+    );
+    mockCreateConsumeNotesProposal.mockRejectedValueOnce(ineligibleAccessorErr);
+    await run(claim({ id: 'ineligible-accessor-msg', consumeEntryPoint: 'dapp' }));
+    expect(snapshotClaimElsewhereDiagnostics(ineligibleAccessorErr)).toBeUndefined();
+    verifyIneligibleGetter();
+
+    for (const [id, err] of [
+      [
+        'ineligible-inherited-msg',
+        Object.create({
+          message:
+            'failed to execute transaction: invalid transaction request: note with details commitment 0xdeadbeef has already been consumed'
+        })
+      ],
+      ['ineligible-inherited-cause', Object.setPrototypeOf(new Error('outer'), { cause: requestNoteConsumed() })],
+      [
+        'ineligible-prefix-precedence',
+        new Error(
+          'failed to get input note: failed to execute transaction: invalid transaction request: note with details commitment 0xdeadbeef has already been consumed'
+        )
+      ],
+      [
+        'ineligible-vault-shortfall-precedence',
+        new Error(
+          'assertion failed with error code: 644413868907058392 failed to execute transaction: invalid transaction request: note with details commitment 0xdeadbeef has already been consumed'
+        )
+      ]
+    ] as const) {
+      mockCreateConsumeNotesProposal.mockRejectedValueOnce(err);
+      await run(
+        claim({
+          id,
+          consumeEntryPoint: 'swap_settlement',
+          extraInputs: { swapOrderTxId: 'swap-1', swapSettleKind: 'reclaim' }
+        })
+      );
+      expect(snapshotClaimElsewhereDiagnostics(err)).toBeUndefined();
+    }
+
+    const noIdsErr = requestNoteConsumed();
+    mockCreateConsumeNotesProposal.mockRejectedValueOnce(noIdsErr);
+    await run(swapClaim({ id: 'no-note-ids', noteId: undefined, noteIds: [] }));
+    expect(snapshotClaimElsewhereDiagnostics(noIdsErr)).toEqual({ claimElsewhereExit: 'no_note_ids' });
+
+    const missingErr = requestNoteConsumed();
+    mockCreateConsumeNotesProposal.mockRejectedValueOnce(missingErr);
+    mockGetInputNoteDetails.mockResolvedValueOnce([]);
+    await run(swapClaim({ id: 'missing-details' }));
+    expect(snapshotClaimElsewhereDiagnostics(missingErr)).toEqual({
+      claimElsewhereExit: 'not_consumed_external',
+      claimElsewhereNoteState: 'missing'
+    });
+
+    const localErr = requestNoteConsumed();
+    mockCreateConsumeNotesProposal.mockRejectedValueOnce(localErr);
+    mockGetInputNoteDetails.mockResolvedValueOnce([
+      { noteId: '0xNOTE', state: InputNoteState.ConsumedAuthenticatedLocal }
+    ]);
+    await run(swapClaim({ id: 'local-consumed' }));
+    expect(snapshotClaimElsewhereDiagnostics(localErr)).toEqual({
+      claimElsewhereExit: 'not_consumed_external',
+      claimElsewhereNoteState: 'consumed_local'
+    });
+
+    const readErr = requestNoteConsumed();
+    mockCreateConsumeNotesProposal.mockRejectedValueOnce(readErr);
+    mockGetInputNoteDetails.mockRejectedValueOnce(new Error('lock timeout'));
+    await run(swapClaim({ id: 'read-error' }));
+    expect(snapshotClaimElsewhereDiagnostics(readErr)).toEqual({ claimElsewhereExit: 'read_error' });
+
+    const removeRaceErr = requestNoteConsumed();
+    mockCreateConsumeNotesProposal.mockRejectedValueOnce(removeRaceErr);
+    mockNotesClaimedByAccount.mockImplementationOnce(async () => {
+      await Repo.transactions.where({ id: 'remove-race' }).modify(t => {
+        t.mayHaveSubmitted = true;
+      });
+      return new Set(['note']);
+    });
+    await run(swapClaim({ id: 'remove-race' }));
+    expect(snapshotClaimElsewhereDiagnostics(removeRaceErr)).toEqual({ claimElsewhereExit: 'remove_lost_race' });
+
+    const requeueRaceErr = requestNoteConsumed();
+    mockCreateConsumeNotesProposal.mockRejectedValueOnce(requeueRaceErr);
+    mockNotesClaimedByAccount.mockImplementationOnce(async () => {
+      await Repo.transactions.where({ id: 'requeue-race' }).modify(t => {
+        t.mayHaveSubmitted = true;
+      });
+      return new Set(['other']);
+    });
+    await run(swapClaim({ id: 'requeue-race' }));
+    expect(snapshotClaimElsewhereDiagnostics(requeueRaceErr)).toEqual({ claimElsewhereExit: 'requeue_lost_race' });
+
+    const otherErr = new Error('failed to build transaction request: boom');
+    mockCreateConsumeNotesProposal.mockRejectedValueOnce(otherErr);
+    await run(swapClaim({ id: 'unrelated-err' }));
+    expect(snapshotClaimElsewhereDiagnostics(otherErr)).toBeUndefined();
   });
 });

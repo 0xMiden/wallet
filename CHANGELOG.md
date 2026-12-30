@@ -2,6 +2,8 @@
 
 ## 1.19.9 (TBD)
 
+- [FIX][all] Attach closed-enum `swapSettleKind` diagnostics on committed `swap_settlement` consume failures, `claimElsewhereExit` and `claimElsewhereNoteState` diagnostics when `settleClaimMadeElsewhere` returns `false`, and classify `request_note_consumed` under `proposalCreateFamily` without changing recovery behavior or sending note identifiers, order identifiers, or raw error text.
+
 - [FIX][all] Attach closed-enum diagnostics (`bridgeRelayError`, `bridgeReceiveFailureOrigin`, `bridgeSourceNetwork`) on inbound bridge failure settlement reports and (`bridgeDepositNoticeStep`, `bridgeDepositNoticeRoute`, `bridgeDepositNoticeReason`) on pre-submit `raw_bridge_deposit_failed` deposit notices without sending raw text, addresses, hashes, amounts, arbitrary chain IDs, quotes, or identifiers.
 - [FIX][all] The EVM relay fee is now 10 % above the expected gas cost, to cover a small gas price rise between the quote and the relay.
 - [FIX][all] In a deposit to a deposit address, "You receive" on the amount and review steps and the high-fee warning now use the estimated relay fee on the Circle and Agglayer routes, and a "Minimum received" row shows the amount at the maximum relay fee. The Agglayer route now also shows the "Estimated relay fee" and "Maximum relay fee" rows.

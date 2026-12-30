@@ -7,6 +7,7 @@ import { createIntercomClient, type IIntercomClient } from 'lib/intercom/client'
 import * as Repo from 'lib/miden/repo';
 import { b64ToU8, u8ToB64 } from 'lib/shared/helpers';
 import { WalletMessageType } from 'lib/shared/types';
+import { classifySwapSettleKind } from 'lib/telemetry/claim-elsewhere-diagnostics';
 import { classifyError } from 'lib/telemetry/classify';
 import { logOperationEnd } from 'lib/telemetry/diagnostic-log';
 import { reportOperation } from 'lib/telemetry/report-operation';
@@ -288,6 +289,9 @@ export const updateTransactionStatus = async <K extends keyof ITransaction>(
       delegateTransaction: failed.delegateTransaction,
       diagnostics: failed.failureDiagnostics,
       entryPoint: failed.consumeEntryPoint,
+      ...(failed.type === 'consume' && failed.consumeEntryPoint === 'swap_settlement'
+        ? { swapSettleKind: classifySwapSettleKind(failed) }
+        : {}),
       lastDeferral: failed.lastDeferral,
       feeAdmission: failed.feeAdmission,
       feeBalanceUnknownReason: failed.feeBalanceUnknownReason,
