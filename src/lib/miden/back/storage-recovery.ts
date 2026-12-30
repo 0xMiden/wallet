@@ -5,6 +5,7 @@ import { getEffectiveRpcUrl } from 'lib/miden-chain/effective-endpoints';
 import { commitmentFromPublicKeyHex, sameCommitment } from 'lib/secure-hot-key/commitment';
 import { b64ToU8, u8ToB64 } from 'lib/shared/helpers';
 import type { WalletAccount, WalletStorageRecoveryResult } from 'lib/shared/types';
+import { safeOwnDiagnosticData } from 'lib/telemetry/closed-root-diagnostics';
 import { markSubmitGateRecordFailure } from 'lib/telemetry/offscreen-guardian-diagnostics';
 import {
   reportWalletStorageRecoveryFailed,
@@ -180,9 +181,10 @@ export async function retainWalletTransfer(id: string): Promise<void> {
       entered = true;
       const rpc = getEffectiveRpcUrl();
       const assertCurrent = () => {
-        if (store.getState().vault !== vault || getEffectiveRpcUrl() !== rpc) {
+        const currentVault = store.getState().vault;
+        if (currentVault !== vault || getEffectiveRpcUrl() !== rpc) {
           const err = new WalletStorageUnavailableError();
-          markSubmitGateRecordFailure(err, 'storage_unavailable');
+          markSubmitGateRecordFailure(err, currentVault === null ? 'wallet_locked' : 'storage_unavailable');
           throw err;
         }
       };
@@ -202,7 +204,9 @@ export async function retainWalletTransfer(id: string): Promise<void> {
       }
     });
   } catch (err) {
-    if (!entered) markSubmitGateRecordFailure(err, 'wallet_locked');
+    if (!entered && safeOwnDiagnosticData(err, 'reason') === 'locked') {
+      markSubmitGateRecordFailure(err, 'wallet_locked');
+    }
     throw err;
   }
 }

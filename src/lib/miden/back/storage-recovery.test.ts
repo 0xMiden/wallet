@@ -2698,6 +2698,30 @@ describe('retainWalletTransfer submit-gate failure tags', () => {
     } finally {
       mockWithUnlockedError = undefined;
     }
+
+    const notInitedErr = new Error('Not initialized');
+    mockWithUnlockedError = notInitedErr;
+    try {
+      await expect(retainWalletTransfer('tx-not-inited')).rejects.toBe(notInitedErr);
+      expect(readSubmitGateRecordFailureReason(notInitedErr)).toBe('record_failed');
+    } finally {
+      mockWithUnlockedError = undefined;
+    }
+  });
+
+  it('tags mid-retain wallet lock as wallet_locked and replaced vault as storage_unavailable', async () => {
+    const origVault = mockSession.vault;
+    mockJournal.retain.mockImplementationOnce(async (_update: unknown, assertCurrent: () => void) => {
+      (mockSession as { vault: typeof origVault | null }).vault = null;
+      assertCurrent();
+    });
+    try {
+      const lockedMidRetainErr = await retainWalletTransfer('tx-mid-lock').catch((e: unknown) => e);
+      expect(lockedMidRetainErr).toBeInstanceOf(storageHealth.WalletStorageUnavailableError);
+      expect(readSubmitGateRecordFailureReason(lockedMidRetainErr)).toBe('wallet_locked');
+    } finally {
+      mockSession.vault = origVault;
+    }
   });
 
   it('tags missing or unmarked rows as retain_row_unmarked', async () => {
