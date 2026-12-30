@@ -32,12 +32,19 @@ jest.mock('@miden-sdk/miden-sdk/lazy', () => {
 });
 
 // Convert the native Buffer to jsdom's Uint8Array before hashing or cloning it.
+const originalSerialize = TransactionRequest.prototype.serialize;
+let serializeSpy: jest.SpyInstance<Uint8Array, []> | undefined;
 beforeEach(() => {
-  const serialize = TransactionRequest.prototype.serialize;
-  jest.spyOn(TransactionRequest.prototype, 'serialize').mockImplementation(function (this: TransactionRequest) {
+  serializeSpy = jest.spyOn(TransactionRequest.prototype, 'serialize').mockImplementation(function (
+    this: TransactionRequest
+  ) {
     mockOwnNotes(this.expectedOutputOwnNotes()[0]!.id().toString());
-    return new Uint8Array(serialize.call(this));
+    return new Uint8Array(originalSerialize.call(this));
   });
+});
+afterEach(() => {
+  serializeSpy?.mockRestore();
+  serializeSpy = undefined;
 });
 
 jest.mock('lib/miden/sdk/helpers', () => ({
