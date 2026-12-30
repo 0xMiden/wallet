@@ -4646,6 +4646,37 @@ describe('offscreen/main — OFFSCREEN_CALL dispatch (issue #260)', () => {
     }
   });
 
+  it.each(['enter', 'recheck'] as const)(
+    'forwards errorBeforeSubmit from submit-gate refusals on newTransaction (%s)',
+    async action => {
+      await loadModule();
+      G.__off.clientNewTransaction.mockImplementation(
+        async (
+          _acct: string,
+          _bytes: Uint8Array,
+          _delegate: boolean,
+          onStage: (stage: string) => Promise<void>,
+          beforeSubmit: (() => void) & { recheck?: () => Promise<void> }
+        ) => {
+          await onStage('submitting');
+          await beforeSubmit.recheck?.();
+          beforeSubmit();
+          return { serialize: () => new Uint8Array([88, 99]) };
+        }
+      );
+      G.chrome.runtime.sendMessage = jest.fn(async (m: { type?: string; action?: string }) => {
+        if (m.type !== OFFSCREEN_SUBMIT_GATE) return undefined;
+        const currentAction = m.action ?? 'enter';
+        return currentAction === action ? { ok: false, error: 'veto', errorBeforeSubmit: true } : { ok: true };
+      });
+      const argsB64 = ['acct', new Uint8Array([1]), false, true, Date.now() + 1000].map(encodeArg);
+      const reply = await new Promise<unknown>(resolve =>
+        capturedListener!(callReq({ method: 'newTransaction', argsB64 }), {}, resolve)
+      );
+      expect(reply).toMatchObject({ ok: false, errorBeforeSubmit: true });
+    }
+  );
+
   it('owned newTransaction waits for the authoritative gate before its one source submission', async () => {
     await loadModule();
     let open: (answer: unknown) => void = () => undefined;
