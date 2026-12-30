@@ -51,9 +51,7 @@ beforeEach(() => {
         element: this,
         keyframes,
         options,
-        cancel: jest.fn(() => {
-          dispatch('cancel');
-        }),
+        cancel: jest.fn(),
         effect: { keyframes },
         dispatch,
         listeners
@@ -224,6 +222,9 @@ describe('playSpring', () => {
     expect(played[0]!.effect).toBeNull();
     expect(played[0]!.listeners.get('finish')?.size ?? 0).toBe(0);
     expect(played[0]!.listeners.get('cancel')?.size ?? 0).toBe(0);
+
+    cancelSpring(el);
+    expect(played[0]!.cancel).not.toHaveBeenCalled();
   });
 
   it('releases the keyframe effect when a caller cancels the returned animation directly', () => {
@@ -231,10 +232,80 @@ describe('playSpring', () => {
     const animation = playSpring(el, springs.tabSwitch, 80, 0, translateX, 'px');
 
     animation?.cancel();
+    played[0]!.dispatch('cancel');
 
     expect(played[0]!.effect).toBeNull();
     expect(played[0]!.listeners.get('finish')?.size ?? 0).toBe(0);
     expect(played[0]!.listeners.get('cancel')?.size ?? 0).toBe(0);
+
+    cancelSpring(el);
+    expect(played[0]!.cancel).toHaveBeenCalledTimes(1);
+  });
+
+  it('releases the keyframe effect in cancelSpring when the animation lacks EventTarget methods', () => {
+    const cancel = jest.fn();
+    const record: { effect: unknown } = { effect: { keyframes: [] } };
+    Object.defineProperty(Element.prototype, 'animate', {
+      configurable: true,
+      value: () => ({
+        cancel,
+        finished: Promise.resolve(),
+        get effect() {
+          return record.effect;
+        },
+        set effect(next: unknown) {
+          record.effect = next;
+        }
+      })
+    });
+    const el = document.createElement('div');
+    playSpring(el, springs.tabSwitch, 80, 0, translateX, 'px');
+
+    cancelSpring(el);
+
+    expect(cancel).toHaveBeenCalledTimes(1);
+    expect(record.effect).toBeNull();
+  });
+
+  it('skips listener registration when removeEventListener is absent', () => {
+    const cancel = jest.fn();
+    const addEventListener = jest.fn();
+    const record: { effect: unknown } = { effect: { keyframes: [] } };
+    Object.defineProperty(Element.prototype, 'animate', {
+      configurable: true,
+      value: () => ({
+        cancel,
+        finished: Promise.resolve(),
+        addEventListener,
+        get effect() {
+          return record.effect;
+        },
+        set effect(next: unknown) {
+          record.effect = next;
+        }
+      })
+    });
+    const el = document.createElement('div');
+    playSpring(el, springs.tabSwitch, 80, 0, translateX, 'px');
+
+    expect(addEventListener).not.toHaveBeenCalled();
+
+    cancelSpring(el);
+
+    expect(cancel).toHaveBeenCalledTimes(1);
+    expect(record.effect).toBeNull();
+  });
+
+  it('keeps the replacement animation tracked when a superseded animation cancels later', () => {
+    const el = document.createElement('div');
+    const anim1 = playSpring(el, springs.tabSwitch, 80, 0, translateX, 'px');
+    anim1?.cancel();
+
+    playSpring(el, springs.tabSwitch, 40, 0, translateX, 'px');
+    played[0]!.dispatch('cancel');
+
+    cancelSpring(el);
+    expect(played[1]!.cancel).toHaveBeenCalledTimes(1);
   });
 });
 
