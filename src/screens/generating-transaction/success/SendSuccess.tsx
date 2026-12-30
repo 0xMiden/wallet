@@ -65,7 +65,7 @@ export const SendSuccess: FC<TransactionSuccessProps> = ({ transaction, txHash, 
             destinationAddress,
             destinationLabel: isConsume ? t('from') : undefined,
             amountText,
-            amountLabel: isConsume ? t('totalConsumed', { defaultValue: 'Total Accepted' }) : undefined,
+            amountLabel: isConsume ? t('totalConsumed', { defaultValue: 'Total accepted' }) : undefined,
             noteIds,
             feeText,
             txHash,
@@ -216,8 +216,8 @@ export const SendSuccess: FC<TransactionSuccessProps> = ({ transaction, txHash, 
   // "Payment Sent!" reads wrong for claim/guardian ops that fall through here.
   const title =
     transaction?.type === 'send'
-      ? t('paymentSent', { defaultValue: 'Payment Sent!' })
-      : t('transactionComplete', { defaultValue: 'Transaction Complete!' });
+      ? t('paymentSent', { defaultValue: 'Payment sent!' })
+      : t('transactionComplete', { defaultValue: 'Transaction complete!' });
 
   return (
     <TransactionSuccessLayout

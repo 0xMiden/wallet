@@ -79,7 +79,7 @@ export const buildReceiptRows = (
 
   if (amountText) {
     rows.push({
-      label: amountLabel ?? t('totalPaid', { defaultValue: 'Total Paid' }),
+      label: amountLabel ?? t('totalPaid', { defaultValue: 'Total paid' }),
       value: amountText,
       token: amountFaucetId !== undefined ? { faucetId: amountFaucetId } : undefined
     });

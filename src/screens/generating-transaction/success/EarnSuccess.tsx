@@ -89,7 +89,7 @@ export const EarnSuccess: FC<TransactionSuccessProps> = ({ transaction, txHash, 
       }
       primaryAction={{ label: t('done'), onClick: onDoneClick, variant: ButtonVariant.Primary }}
       secondaryAction={{
-        label: t('viewDetails', { defaultValue: 'View Details' }),
+        label: t('viewDetails', { defaultValue: 'View details' }),
         onClick: () => navigate('/earn/positions'),
         variant: ButtonVariant.Secondary
       }}
