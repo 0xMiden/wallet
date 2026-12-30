@@ -1414,7 +1414,12 @@ describe('Command Bridge native Circle withdrawals to Sepolia', () => {
       expect(result.current.review).toBeDefined();
 
       await act(async () => {
-        jest.advanceTimersByTime(60_000);
+        jest.advanceTimersByTime(59_000);
+      });
+      expect(result.current.funding).toBe('funded');
+      expect(result.current.review).toBeDefined();
+      await act(async () => {
+        jest.advanceTimersByTime(1_000);
       });
       expect(result.current.funding).toBe('unknown');
       expect(result.current.review).toBeUndefined();
@@ -1444,5 +1449,16 @@ describe('Command Bridge native Circle withdrawals to Sepolia', () => {
     expect(result.current.review).toBeUndefined();
     expect(result.current.error).toBe(true);
     expect(quoteBridgeTransfer).toHaveBeenCalledTimes(2);
+  });
+
+  it('preserves error across render-phase invalidation when submit detects a changed unlockId', async () => {
+    const { result } = await enter();
+    act(() => result.current.reviewTransfer());
+    expect(result.current.review).toBeDefined();
+    mockState.unlockId = 'session-two';
+    await act(async () => result.current.submit());
+    expect(result.current.review).toBeUndefined();
+    expect(result.current.error).toBe(true);
+    expect(submitReviewedBridge).not.toHaveBeenCalled();
   });
 });

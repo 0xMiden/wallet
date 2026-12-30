@@ -498,6 +498,7 @@ export function useCommandBridge() {
       try {
         assertReviewedBridge(captured, getContext(), Date.now());
       } catch {
+        staleReviewError.current = true;
         refreshQuote();
         setError(true);
         return;
@@ -537,8 +538,10 @@ export function useCommandBridge() {
         if (admittedRowId.current) {
           generation.current++;
           consent.current = undefined;
-        } else if (sepolia) refreshQuote();
-        else invalidate();
+        } else if (sepolia) {
+          staleReviewError.current = true;
+          refreshQuote();
+        } else invalidate();
         setError(true);
       }
     } finally {
