@@ -1463,4 +1463,18 @@ describe('Command Bridge native Circle withdrawals to Sepolia', () => {
     expect(result.current.error).toBe(true);
     expect(submitReviewedBridge).not.toHaveBeenCalled();
   });
+
+  it('clears staleReviewError on scope change so bridgeReviewChanged does not flash on the new account', async () => {
+    const { result, rerender } = await enter();
+    act(() => result.current.reviewTransfer());
+    expect(result.current.review).toBeDefined();
+    mockState.currentAccount.publicKey = 'mtst1otheraccount';
+    await act(async () => {
+      await result.current.submit();
+      rerender();
+    });
+    expect(result.current.review).toBeUndefined();
+    expect(result.current.error).toBe(false);
+    expect(submitReviewedBridge).not.toHaveBeenCalled();
+  });
 });

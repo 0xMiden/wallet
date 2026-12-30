@@ -95,6 +95,7 @@ export function useCommandBridge() {
   const [error, setError] = useState(false);
   const [revision, setRevision] = useState(0);
   const pending = useRef(false);
+  const staleReviewError = useRef(false);
   // Admission vetoes new UI intent without revoking the original drive's live consent.
   const admittedRowId = useRef<string>();
   const invalidate = useCallback(() => {
@@ -109,6 +110,7 @@ export function useCommandBridge() {
     scopeLifetime.current++;
     normalizedDraft.current = undefined;
     admittedRowId.current = undefined;
+    staleReviewError.current = false;
     selected.current = { direction: 'in', route: '', amount: '', externalAccountId: '' };
     setSelection(selected.current);
     invalidate();
@@ -335,7 +337,6 @@ export function useCommandBridge() {
       ? Math.min(quoteDeadline, balanceExpiresAt)
       : (quoteDeadline ?? balanceExpiresAt);
   useQuoteClock(clockDeadline);
-  const staleReviewError = useRef(false);
   useEffect(() => {
     if (!staleReviewError.current) return;
     staleReviewError.current = false;
