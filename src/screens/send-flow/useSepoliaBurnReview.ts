@@ -129,7 +129,11 @@ export function useSepoliaBurnReview({
         if (controller.signal.aborted) return;
         if (
           error instanceof UsdcxBurnError &&
-          (error.translationKey === 'usdcxBelowMinimumBurn' || error.translationKey === 'usdcxBurnMinimumUnavailable')
+          (error.translationKey === 'usdcxBelowMinimumBurn' ||
+            error.translationKey === 'usdcxBurnMinimumUnavailable' ||
+            error.translationKey === 'usdcxInvalidAmount' ||
+            error.translationKey === 'usdcxInvalidDestination' ||
+            error.translationKey === 'usdcxUnsupportedFaucet')
         ) {
           setAnswer({ terms, refusal: { key: error.translationKey, values: error.values } });
         } else {

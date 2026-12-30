@@ -1491,6 +1491,10 @@ describe('Command Bridge native Circle withdrawals to Sepolia', () => {
 
   it('maps non-refusal UsdcxBurnError quote failures to usdcxPayoutQuoteUnavailable on Sepolia', async () => {
     const { UsdcxBurnError } = jest.requireActual<typeof import('lib/usdcx/withdrawal')>('lib/usdcx/withdrawal');
+    const { isUserErrorId } = jest.requireActual<typeof import('lib/telemetry/user-visible-error-contract')>(
+      'lib/telemetry/user-visible-error-contract'
+    );
+    expect(isUserErrorId('usdcxInvalidDestination')).toBe(true);
     jest.mocked(quoteBridgeTransfer).mockRejectedValueOnce(new UsdcxBurnError('bridgeReviewChanged'));
     const { result } = await enter();
     expect(result.current.quoteFailure?.translationKey).toBe('usdcxPayoutQuoteUnavailable');
