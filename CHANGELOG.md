@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.19.9 (TBD)
+## 1.19.9 (2026-12-30)
 
 - [FIX][mobile] Release finished and cancelled Web Animations `KeyframeEffect` objects in `compositor.ts` so repeated tab switches no longer leak `WebKit malloc` memory on iOS and trigger WKWebView termination and re-unlock.
 - [FIX][all] Attach closed-enum `swapSettleKind` diagnostics on committed `swap_settlement` consume failures, `claimElsewhereExit` and `claimElsewhereNoteState` diagnostics when `settleClaimMadeElsewhere` returns `false`, and classify `request_note_consumed` under `proposalCreateFamily` without changing recovery behavior or sending note identifiers, order identifiers, or raw error text.
