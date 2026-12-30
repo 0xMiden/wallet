@@ -1,3 +1,5 @@
+import { causeChain } from 'lib/miden/sdk/sdk-error-code';
+
 import { closedDiagnosticPair, rootDiagnosticStore } from './closed-root-diagnostics';
 
 export const OFFSCREEN_GUARDIAN_SUBSTEPS = [
@@ -142,18 +144,12 @@ export function readOffscreenSubmitGateReason(error: unknown): OffscreenGuardian
 }
 
 function findSubmitGateRecordFailureReason(error: unknown): OffscreenGuardianSubmitGateFailureReason | undefined {
-  const seen = new Set<object>();
-  let current: unknown = error;
-  for (let depth = 0; depth < MAX_SUBMIT_GATE_CAUSE_DEPTH && typeof current === 'object' && current !== null; depth++) {
-    if (seen.has(current)) return undefined;
-    seen.add(current);
+  let depth = 0;
+  for (const current of causeChain(error)) {
+    if (depth++ >= MAX_SUBMIT_GATE_CAUSE_DEPTH) return undefined;
+    if (typeof current !== 'object' || current === null) return undefined;
     const tagged = submitGateRecordFailureReasons.get(current);
     if (tagged !== undefined) return tagged;
-    try {
-      current = Reflect.get(current, 'cause');
-    } catch {
-      return undefined;
-    }
   }
   return undefined;
 }
