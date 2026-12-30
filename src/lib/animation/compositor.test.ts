@@ -307,6 +307,56 @@ describe('playSpring', () => {
     cancelSpring(el);
     expect(played[1]!.cancel).toHaveBeenCalledTimes(1);
   });
+
+  it('ignores TypeError when animation.effect is read-only during cancel and finish', () => {
+    const created: Array<{
+      cancel: jest.Mock;
+      dispatch: (type: 'finish' | 'cancel') => void;
+      listeners: Map<string, Set<() => void>>;
+    }> = [];
+    Object.defineProperty(Element.prototype, 'animate', {
+      configurable: true,
+      value: () => {
+        const listeners = new Map<string, Set<() => void>>();
+        const dispatch = (type: 'finish' | 'cancel') => {
+          for (const cb of [...(listeners.get(type) ?? [])]) cb();
+        };
+        const cancel = jest.fn();
+        created.push({ cancel, dispatch, listeners });
+        return {
+          cancel,
+          finished: Promise.resolve(),
+          get effect() {
+            return { keyframes: [] };
+          },
+          addEventListener(type: string, cb: () => void) {
+            let set = listeners.get(type);
+            if (!set) {
+              set = new Set();
+              listeners.set(type, set);
+            }
+            set.add(cb);
+          },
+          removeEventListener(type: string, cb: () => void) {
+            listeners.get(type)?.delete(cb);
+          }
+        };
+      }
+    });
+
+    const el = document.createElement('div');
+    playSpring(el, springs.tabSwitch, 80, 0, translateX, 'px');
+    expect(() => cancelSpring(el)).not.toThrow();
+    expect(created[0]!.cancel).toHaveBeenCalledTimes(1);
+
+    playSpring(el, springs.tabSwitch, 40, 0, translateX, 'px');
+    expect(() => created[1]!.dispatch('finish')).not.toThrow();
+    expect(created[1]!.listeners.get('finish')?.size ?? 0).toBe(0);
+    expect(created[1]!.listeners.get('cancel')?.size ?? 0).toBe(0);
+
+    cancelSpring(el);
+    expect(created[1]!.cancel).not.toHaveBeenCalled();
+  });
 });
 
 describe('currentScale', () => {
