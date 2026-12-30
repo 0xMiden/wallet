@@ -117,7 +117,9 @@ export const proposeRebased = async (
         t.requestBytes = rebased.requestBytes;
         if (recordsOrder) t.extraInputs = withRequestOrder(t.extraInputs, rebased.order);
       });
-      if (binding && updated !== 1) throw new Error('Bridge operation identity changed');
+      if (updated !== 1) {
+        throw new Error(binding ? 'Bridge operation identity changed' : 'Transaction row missing for rebased proposal');
+      }
     });
   } catch (error) {
     await onPersistFailed?.(rebased.proposal);

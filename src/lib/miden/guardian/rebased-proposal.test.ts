@@ -224,4 +224,24 @@ describe('proposeRebased Sepolia burn binding persistence', () => {
     expect(onPersistFailed).toHaveBeenCalledTimes(1);
     expect(onPersistFailed).toHaveBeenLastCalledWith({ id: 'prop-1', nonce: 1 });
   });
+
+  it('rejects and invokes onPersistFailed when a non-Sepolia row returns 0 updated rows', async () => {
+    const onPersistFailed = jest.fn(async () => undefined);
+    const tx = {
+      id: 'plain-tx',
+      type: 'send',
+      faucetId: 'mtst1miden',
+      amount: 1_000_000n,
+      requestBytes: initialBytes
+    } as unknown as ITransaction;
+    jest.mocked(Repo.transactions.where).mockReturnValue({
+      modify: jest.fn(async () => 0)
+    } as never);
+    await expect(proposeRebased(makeService(), tx, initialBytes, 'custom', undefined, onPersistFailed)).rejects.toThrow(
+      'Transaction row missing for rebased proposal'
+    );
+    expect(onPersistFailed).toHaveBeenCalledTimes(1);
+    expect(onPersistFailed).toHaveBeenLastCalledWith({ id: 'prop-1', nonce: 1 });
+    expect(tx.requestBytes).toBe(initialBytes);
+  });
 });

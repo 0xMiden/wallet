@@ -448,6 +448,7 @@ const installWasmLockAbortRace = () => {
     }
   };
 };
+let activeHoldSigner: ((key: string, inputs: string) => unknown) | undefined;
 const mockWithWasmLockWatchdogPaused = jest.fn(async (fn: () => Promise<unknown>) => fn());
 const mockGetMidenClient = jest.fn();
 const mockRetireWasmClientForUnheldTrap = jest.fn();
@@ -455,6 +456,14 @@ const mockRetireWasmClientForCaughtTrap = jest.fn();
 const mockCreateWasmWebClient = jest.fn();
 // The guardian PSWAP build takes the realm's reader client; mocking the accessor keeps
 // its module-scoped reader out of these tests (the real module is kept for the rest).
+const mockMarkErrorBeforeSubmit = jest.fn((error: unknown) => {
+  const actual = jest.requireActual<typeof import('../sdk/sdk-error-code')>('../sdk/sdk-error-code');
+  return actual.markErrorBeforeSubmit(error);
+});
+jest.mock('../sdk/sdk-error-code', () => ({
+  ...jest.requireActual<typeof import('../sdk/sdk-error-code')>('../sdk/sdk-error-code'),
+  markErrorBeforeSubmit: (...args: unknown[]) => mockMarkErrorBeforeSubmit(args[0])
+}));
 const mockGetRealmReaderClient = jest.fn();
 jest.mock('../sdk/miden-client-interface', () => ({
   ...jest.requireActual('../sdk/miden-client-interface'),
@@ -474,7 +483,19 @@ jest.mock('../sdk/miden-client', () => {
       mockWithWasmClientLock(...(a as Parameters<typeof mockWithWasmClientLock>)),
     withWasmLockWatchdogPaused: (...a: unknown[]) => mockWithWasmLockWatchdogPaused(...(a as [() => Promise<unknown>])),
     getMidenClient: (...a: unknown[]) => mockGetMidenClient(...a),
-    withHoldSigner: (_hold: unknown, _signer: unknown, run: () => Promise<unknown>) => run(),
+    withHoldSigner: async (
+      _hold: unknown,
+      signer: (key: string, inputs: string) => unknown,
+      run: () => Promise<unknown>
+    ) => {
+      const previous = activeHoldSigner;
+      activeHoldSigner = signer;
+      try {
+        return await run();
+      } finally {
+        activeHoldSigner = previous;
+      }
+    },
     retireWasmClientForUnheldTrap: (...a: unknown[]) => mockRetireWasmClientForUnheldTrap(...a),
     retireWasmClientForCaughtTrap: (...a: unknown[]) => mockRetireWasmClientForCaughtTrap(...a),
     getCurrentWasmLockHold: () => currentHold,
@@ -1013,7 +1034,7 @@ describe('owned native bridge scope on the existing Guardian pipeline', () => {
     });
     repo.transactions.where.mockImplementation((query: { id: string }) => {
       const handle = realWhere(query) as {
-        modify: (fn: (row: Record<string, unknown>) => unknown) => Promise<void>;
+        modify: (fn: (row: Record<string, unknown>) => unknown) => Promise<number>;
       };
       return {
         ...handle,
@@ -1027,12 +1048,13 @@ describe('owned native bridge scope on the existing Guardian pipeline', () => {
           ) {
             order.push('retire');
           }
-          await handle.modify(fn);
+          const updated = await handle.modify(fn);
           const current = txStore.find(row => row.id === query.id);
           if (!switchedOnSubmitting && current?.stage === 'submitting') {
             switchedOnSubmitting = true;
             jest.mocked(getEffectiveRpcUrl).mockReturnValue('different-rpc');
           }
+          return updated;
         }
       };
     });
@@ -5241,10 +5263,11 @@ describe('generateTransaction - Guardian routing', () => {
       repo.transactions.where.mockImplementation((query: { id: string }) => ({
         ...realWhere(query),
         modify: async (fn: (row: Record<string, unknown>) => void) => {
-          await realWhere(query).modify(fn);
-          if (query.id !== txId) return;
+          const updated = await realWhere(query).modify(fn);
+          if (query.id !== txId) return updated;
           const row = txStore.find(stored => stored.id === txId);
           writes.push({ requestBytes: row?.requestBytes, requestOrder: storedRequestOrder(row) });
+          return updated;
         }
       }));
       return { writes, restore: () => repo.transactions.where.mockImplementation(realWhere) };
@@ -11814,11 +11837,13 @@ describe('generateTransaction - Guardian routing', () => {
 
       const runCase = async (txId: string, mode: 'after-client' | 'during-execute-sign') => {
         let clientReads = 0;
+        let assertCurrentCalls = 0;
         let throwFromSigner = false;
         sepoliaApproval.assertQueuedSepoliaCurrent.mockImplementation(() => undefined);
         sepoliaApproval.sepoliaApproval.mockImplementation(() => ({
           expiresAt: Date.now() + 60_000,
           assertCurrent: () => {
+            assertCurrentCalls += 1;
             if (mode === 'after-client' && clientReads >= 2) {
               throw new Error('Circle withdrawal requires a new review');
             }
@@ -11870,10 +11895,14 @@ describe('generateTransaction - Guardian routing', () => {
           sync: jest.fn(async () => undefined)
         };
         const client = makeClientApi(makeResult());
+        let signerInvoked = false;
         if (mode === 'during-execute-sign') {
           client.transactions.executeRequest.mockImplementationOnce(async () => {
             throwFromSigner = true;
-            throw new Error('Circle withdrawal requires a new review');
+            if (!activeHoldSigner) throw new Error('expected activeHoldSigner');
+            signerInvoked = true;
+            await activeHoldSigner('pk', 'inputs');
+            throw new Error('executeRequest should have been vetoed by guardedSigner');
           });
         }
         mockGetOrCreateMultisigService.mockResolvedValue(service);
@@ -11901,6 +11930,8 @@ describe('generateTransaction - Guardian routing', () => {
         const row = stored(txId) as unknown as ITransaction & { preSubmitStop?: true };
         expect(client.transactions.executeRequest).toHaveBeenCalledTimes(mode === 'after-client' ? 0 : 1);
         expect(clientReads).toBeGreaterThanOrEqual(mode === 'after-client' ? 2 : 1);
+        expect(signerInvoked).toBe(mode === 'during-execute-sign');
+        expect(assertCurrentCalls).toBeGreaterThanOrEqual(mode === 'after-client' ? 1 : 2);
         expect(client.transactions.submitProven).not.toHaveBeenCalled();
         expect(row.status).toBe(ITransactionStatus.Failed);
         expect(row.preSubmitStop).toBe(true);
@@ -12192,6 +12223,8 @@ describe('generateTransaction - Guardian routing', () => {
         syncState: jest.fn(async () => ({})),
         client: makeClientApi(makeResult())
       });
+      const sdkErrorCode = require('../sdk/sdk-error-code') as typeof import('../sdk/sdk-error-code');
+      mockMarkErrorBeforeSubmit.mockClear();
       try {
         await generateTransactionsLoop(
           jest.fn(async () => new Uint8Array([2])),
@@ -12205,6 +12238,12 @@ describe('generateTransaction - Guardian routing', () => {
         bridgeOperation.assertSepoliaBurnCurrent.mockImplementation(actualAssertSepoliaCurrent);
       }
       const row = stored(txId) as unknown as ITransaction & { preSubmitStop?: true };
+      expect(mockMarkErrorBeforeSubmit).toHaveBeenCalledTimes(2);
+      expect(mockMarkErrorBeforeSubmit.mock.calls[0]?.[0]).toBe('primitive-veto');
+      const taggedBeforeOuter = mockMarkErrorBeforeSubmit.mock.calls[1]?.[0];
+      expect(taggedBeforeOuter).toBeInstanceOf(Error);
+      expect(sdkErrorCode.hasErrorBeforeSubmit(taggedBeforeOuter)).toBe(true);
+      expect((taggedBeforeOuter as Error).message).toContain('primitive-veto');
       expect(row.status).toBe(ITransactionStatus.Failed);
       expect(row.preSubmitStop).toBe(true);
     });
@@ -20793,9 +20832,10 @@ describe('generateTransaction - Guardian routing', () => {
           ...real,
           modify: async (fn: (row: Row) => unknown) => {
             const before = txStore.find(r => r.id === query.id)?.stage;
-            await real.modify(fn);
+            const updated = await real.modify(fn);
             const after = txStore.find(r => r.id === query.id)?.stage;
             if (query.id === txId && after !== before) log.push(`stage:${String(after)}`);
+            return updated;
           }
         };
       });
