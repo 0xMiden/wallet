@@ -131,6 +131,7 @@ import {
   isApplyAfterSubmitError,
   isKilledPipeline,
   isPipelineKillLink,
+  isPoisonedPipeline,
   isSubmitCrossingUnrecorded,
   isWasmTrap,
   markErrorBeforeSubmit,
@@ -3590,20 +3591,15 @@ const SEPOLIA_REVIEW_VETO_MESSAGES = [
   'usdcxBelowMinimumBurn'
 ] as const;
 
-function hasPoisonedCause(err: unknown): boolean {
-  const seen = new Set<unknown>();
-  let current: unknown = err;
-  while (current && typeof current === 'object' && !seen.has(current)) {
-    seen.add(current);
-    if (isWasmClientPoisonedError(current)) return true;
-    current = current instanceof Error ? current.cause : Reflect.get(current, 'cause');
-  }
-  return false;
-}
-
 function isPreSubmitLockedVeto(err: unknown): boolean {
-  if (hasPoisonedCause(err)) return false;
-  if (err && typeof err === 'object' && Reflect.get(err, 'reason') === 'locked') return true;
+  if (isPoisonedPipeline(err) || isKilledPipeline(err)) return false;
+  if (err && typeof err === 'object') {
+    try {
+      if (Reflect.get(err, 'reason') === 'locked') return true;
+    } catch {
+      return false;
+    }
+  }
   return errorMessageParts(err).some(part =>
     /wallet is locked|vault is (?:null|locked|unavailable)|wallet is not initialized|sign callback failed \(locked\):|^not initialized$/i.test(
       part.trim()

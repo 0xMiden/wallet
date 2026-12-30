@@ -1798,6 +1798,40 @@ describe('local-prove window markers without a transport', () => {
     await expect(proveWithFallback(fn, true, { disposed: false })).resolves.toBe('ok');
     expect(fn).toHaveBeenCalledTimes(2);
   });
+
+  it('handles throwing cause and reason accessors inside proveWithFallback without leaking accessor errors', async () => {
+    const harness = buildHarness();
+    const { proveWithFallback } = await load(harness, false);
+    const hostile = { message: 'wallet is locked' };
+    Object.defineProperty(hostile, 'cause', {
+      get() {
+        throw new Error('hostile cause getter');
+      }
+    });
+    Object.defineProperty(hostile, 'reason', {
+      get() {
+        throw new Error('hostile reason getter');
+      }
+    });
+    const fn = jest.fn().mockRejectedValueOnce(hostile).mockResolvedValueOnce('ok');
+    await expect(proveWithFallback(fn, true, { disposed: false })).resolves.toBe('ok');
+    expect(fn).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not treat a killed pipeline cause with locked text as a pre-submit locked veto', async () => {
+    const harness = buildHarness();
+    const { proveWithFallback } = await load(harness, false);
+    const { hasErrorBeforeSubmit } = jest.requireActual<typeof import('./sdk-error-code')>('./sdk-error-code');
+    const { OperationAbortedError } =
+      jest.requireActual<typeof import('../back/offscreen-codec')>('../back/offscreen-codec');
+    const wrapped = new Error('Wallet is locked', { cause: new OperationAbortedError('op-1', 'deadline') });
+    const fn = jest.fn(async () => {
+      throw wrapped;
+    });
+    const caught = await proveWithFallback(fn, true, { disposed: false }).catch((err: unknown) => err);
+    expect(caught).toBe(wrapped);
+    expect(hasErrorBeforeSubmit(caught)).toBe(false);
+  });
 });
 
 // Vault arithmetic has its own SDK-read regressions; these fixtures isolate staged proof routing.
