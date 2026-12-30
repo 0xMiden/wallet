@@ -563,13 +563,20 @@ describe('waitForReviewSubmitEnabled', () => {
 });
 
 describe('reviewPayoutProblem', () => {
-  const mockPage = (rows: Record<string, { count: number; text?: string | null; throwText?: boolean }>) => {
+  const mockPage = (
+    rows: Record<string, { count: number; hidden?: boolean; text?: string | null; throwText?: boolean }>
+  ) => {
     const timeouts: Array<number | undefined> = [];
     const page = {
       getByTestId: (testId: string) => ({
         locator: () => ({
-          filter: () => ({
-            count: async () => rows[testId]?.count ?? 0,
+          filter: (opts?: { visible?: boolean }) => ({
+            count: async () => {
+              const row = rows[testId];
+              if (!row) return 0;
+              if (opts?.visible && row.hidden) return 0;
+              return row.count;
+            },
             first: () => ({
               textContent: async (opts?: { timeout?: number }) => {
                 timeouts.push(opts?.timeout);
@@ -587,7 +594,7 @@ describe('reviewPayoutProblem', () => {
   it('reports missing net row without blocking when hidden, then returns ok once visible with short timeout', async () => {
     const first = mockPage({
       'usdcx-payout-fee': { count: 1, text: '1.234567 USDC' },
-      'usdcx-payout-net': { count: 0 }
+      'usdcx-payout-net': { count: 1, hidden: true, text: '3.765433 USDC' }
     });
     await expect(reviewPayoutProblem(first.page, true, '5', 'ignored')).resolves.toBe(
       'fee="1.234567 USDC", net=missing'
