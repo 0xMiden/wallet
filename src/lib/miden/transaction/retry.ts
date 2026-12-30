@@ -1,4 +1,4 @@
-import { bridgeOperationOf, isSepoliaBurn } from 'lib/bridge/operation';
+import { isSepoliaBurn } from 'lib/bridge/operation';
 import { earnWithdrawalRetryKind } from 'lib/epoch/earn-withdraw-policy';
 import { getMessage } from 'lib/i18n/core';
 import { claimFeeDecisions } from 'lib/miden/fees/spendable';
@@ -17,8 +17,6 @@ import {
 } from './claim-fee';
 import {
   PRE_SUBMIT_STAGES,
-  PROOF_FRESHNESS_UNKNOWN_ERROR,
-  STALE_PROOF_ERROR,
   TRANSACTION_BEING_CHECKED_RETRY_ERROR,
   TRANSACTION_LANDING_PENDING_RETRY_ERROR,
   TRANSACTION_REPLAY_CHECK_FAILED_ERROR,
@@ -51,6 +49,7 @@ import {
   recordLandedDeliveryTarget
 } from './reconcile-unconfirmed';
 import { GuardianHoldRetryError } from './retry-refusal';
+import { endedUnsent, hasPendingBridgeSubmit } from './uncertain-burn';
 import { awaitingVerdict, evidenceKey, isUnresolvedEntry, keptCandidateHoldUntil, nowSeconds } from './verdict-rules';
 import {
   IBridgeProvider,
@@ -68,6 +67,8 @@ import {
 import { submittedSwapOrder } from '../sdk/apply-after-submit';
 import { normalizeHex } from '../sdk/submit-evidence';
 import { isPrivateSwapOrder } from '../swap/order-note-type';
+
+export { hasPendingBridgeSubmit };
 
 /**
  * Types whose failed row can simply be re-queued through the FIFO loop.
@@ -400,33 +401,6 @@ const executeMayHaveSubmitted = (tx: ITransaction): boolean =>
   (tx.submitEvidence ?? []).some(isUnresolvedEntry) ||
   (tx.attemptId === undefined &&
     (tx.mayHaveSubmitted === true || pipelineMayStillBeRunning(tx.cancelledInFlightAt) || isSubmitOutcomeUnknown(tx)));
-
-/**
- * Only a leaf that stopped before its submit writes this copy, and the copy tells the user to try again, so unless an
- * earlier attempt's entry is still in doubt the row has nothing left for an acknowledgement to rule out (#2060).
- */
-const endedUnsent = (tx: ITransaction): boolean =>
-  (tx.error === STALE_PROOF_ERROR || tx.error === PROOF_FRESHNESS_UNKNOWN_ERROR || tx.preSubmitKill === true) &&
-  !(tx.submitEvidence ?? []).some(isUnresolvedEntry);
-
-// Before reviewed burns, acknowledging a negative lookup could clear both crossing flags and leave no
-// attempt evidence. The saved request still pins a note that can land after that lookup.
-const legacySepoliaRetry = (row: ITransaction): boolean =>
-  row.firstInitiatedAt !== undefined &&
-  !!row.requestBytes?.length &&
-  row.attemptId === undefined &&
-  !row.submitEvidence?.length &&
-  !endedUnsent(row) &&
-  isSepoliaBurn(row) &&
-  !bridgeOperationOf(row)?.sepoliaBurn;
-
-/** A previous source can still land. A recorded pre-submit stop or a node verdict takes precedence. */
-export const hasPendingBridgeSubmit = (row: ITransaction): boolean =>
-  row.neverCommittedAt === undefined &&
-  (row.submitEvidence?.some(isUnresolvedEntry) === true ||
-    (row.mayHaveSubmitted === true && !row.submitEvidence?.length) ||
-    (row.transactionId !== undefined && isSepoliaBurn(row)) ||
-    legacySepoliaRetry(row));
 
 // An acknowledgement cannot make an uncertain burn safe. Keep the row where the reconciler can see it.
 function refuseUncertainSepoliaRetry(row: ITransaction): void {

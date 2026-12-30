@@ -6,7 +6,7 @@ import { PROOF_FRESHNESS_UNKNOWN_ERROR, STALE_PROOF_ERROR } from './constants';
 import { isUnresolvedEntry } from './verdict-rules';
 import { ITransaction, ITransactionStatus } from '../db/types';
 
-const endedUnsent = (tx: ITransaction): boolean =>
+export const endedUnsent = (tx: ITransaction): boolean =>
   (tx.error === STALE_PROOF_ERROR || tx.error === PROOF_FRESHNESS_UNKNOWN_ERROR || tx.preSubmitKill === true) &&
   !(tx.submitEvidence ?? []).some(isUnresolvedEntry);
 
