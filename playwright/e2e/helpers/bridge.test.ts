@@ -618,4 +618,20 @@ describe('reviewPayoutProblem', () => {
     const { page } = mockPage({ 'usdcx-payout-fee': { count: 1, text: '  Varies   with fees  ' } });
     await expect(reviewPayoutProblem(page, false, '5', 'Varies with fees')).resolves.toBe('ok');
   });
+
+  it('rejects duplicate visible payout rows instead of reading the first one', async () => {
+    const duplicateFee = mockPage({
+      'usdcx-payout-fee': { count: 2, text: '1.234567 USDC' },
+      'usdcx-payout-net': { count: 1, text: '3.765433 USDC' }
+    });
+    await expect(reviewPayoutProblem(duplicateFee.page, true, '5', 'ignored')).resolves.toBe('fee=multiple');
+
+    const duplicateNet = mockPage({
+      'usdcx-payout-fee': { count: 1, text: '1.234567 USDC' },
+      'usdcx-payout-net': { count: 2, text: '3.765433 USDC' }
+    });
+    await expect(reviewPayoutProblem(duplicateNet.page, true, '5', 'ignored')).resolves.toBe(
+      'fee="1.234567 USDC", net=multiple'
+    );
+  });
 });

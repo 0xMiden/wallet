@@ -923,23 +923,30 @@ export async function reviewPayoutProblem(
   amount: string,
   expectedFee: string
 ): Promise<string> {
-  const readVisibleText = async (testId: string): Promise<string | undefined> => {
+  const readVisibleText = async (
+    testId: string
+  ): Promise<{ kind: 'missing' } | { kind: 'multiple' } | { kind: 'ok'; text: string }> => {
     const row = payoutRowValue(page, testId).filter({ visible: true });
-    if ((await row.count()) === 0) return undefined;
+    const count = await row.count();
+    if (count === 0) return { kind: 'missing' };
+    if (count > 1) return { kind: 'multiple' };
     try {
-      return (await row.first().textContent({ timeout: 250 })) ?? undefined;
+      const text = await row.first().textContent({ timeout: 250 });
+      return text === null ? { kind: 'missing' } : { kind: 'ok', text };
     } catch {
-      return undefined;
+      return { kind: 'missing' };
     }
   };
   const fee = await readVisibleText('usdcx-payout-fee');
-  if (fee === undefined) return 'fee=missing';
+  if (fee.kind !== 'ok') return `fee=${fee.kind}`;
   if (!isSepolia) {
-    return fee.replace(/\s+/g, ' ').trim() === expectedFee ? 'ok' : `fee=${JSON.stringify(fee)}`;
+    return fee.text.replace(/\s+/g, ' ').trim() === expectedFee ? 'ok' : `fee=${JSON.stringify(fee.text)}`;
   }
   const net = await readVisibleText('usdcx-payout-net');
-  if (net === undefined) return `fee=${JSON.stringify(fee)}, net=missing`;
-  return matchesSepoliaReviewPayout(amount, fee, net) ? 'ok' : `fee=${JSON.stringify(fee)}, net=${JSON.stringify(net)}`;
+  if (net.kind !== 'ok') return `fee=${JSON.stringify(fee.text)}, net=${net.kind}`;
+  return matchesSepoliaReviewPayout(amount, fee.text, net.text)
+    ? 'ok'
+    : `fee=${JSON.stringify(fee.text)}, net=${JSON.stringify(net.text)}`;
 }
 
 /**
