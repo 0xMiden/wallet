@@ -306,11 +306,16 @@ export function useCommandBridge() {
       })
       .catch(reason => {
         if (!active()) return;
-        if (sepolia)
-          setQuoteFailure(
-            reason instanceof UsdcxBurnError ? reason : new UsdcxBurnError('usdcxPayoutQuoteUnavailable')
-          );
-        else setError(true);
+        if (sepolia) {
+          const allowed =
+            reason instanceof UsdcxBurnError &&
+            (reason.translationKey === 'usdcxBelowMinimumBurn' ||
+              reason.translationKey === 'usdcxBurnMinimumUnavailable' ||
+              reason.translationKey === 'usdcxInvalidAmount' ||
+              reason.translationKey === 'usdcxInvalidDestination' ||
+              reason.translationKey === 'usdcxUnsupportedFaucet');
+          setQuoteFailure(allowed ? reason : new UsdcxBurnError('usdcxPayoutQuoteUnavailable'));
+        } else setError(true);
       })
       .finally(() => {
         if (active()) setIsQuoting(false);

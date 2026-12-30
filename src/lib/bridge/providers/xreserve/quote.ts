@@ -89,7 +89,10 @@ export async function quoteXReserve(request: QuoteRequest, signal: AbortSignal):
     return result;
   } catch (error) {
     if (signal.aborted && error === signal.reason) throw error;
-    if (isSepoliaRoute(request.route) && error instanceof UsdcxBurnError) throw error;
+    if (isSepoliaRoute(request.route)) {
+      if (error instanceof UsdcxBurnError) throw error;
+      throw new UsdcxBurnError('usdcxPayoutQuoteUnavailable');
+    }
     throw new UsdcxBurnError('bridgeReviewChanged');
   }
 }

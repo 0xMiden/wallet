@@ -259,3 +259,9 @@ it('surfaces signal.reason when Circle POST resolves after abort', async () => {
   resolveFetch({ ok: true, status: 200, json: async () => ({}) });
   await expect(pending).rejects.toBe(reason);
 });
+
+it('maps Circle quote outages to usdcxPayoutQuoteUnavailable on Sepolia routes', async () => {
+  fetchMock.mockResolvedValueOnce({ ok: false, status: 500, json: async () => ({}) });
+  const err = await quoteXReserve(sendRequest(), new AbortController().signal).catch((e: unknown) => e);
+  expect(err).toMatchObject({ translationKey: 'usdcxPayoutQuoteUnavailable' });
+});
