@@ -468,13 +468,49 @@ describe('initiateUsdcxBurn', () => {
     // Reject attempt 1 so the entry hits terminal rejection, wait for attempt 1's rejection handler to fire,
     // and call readUsdcxMinimumBurn before any post-rejection active.promise.finally microtask could run.
     rejectAttempt1(new Error('attempt 1 failed'));
-    // 3 microtasks unwinds mockGetAccountProof -> raceTimeout -> async withRpcTimeout -> runAttempt's reject handler.
-    await Promise.resolve();
-    await Promise.resolve();
-    await Promise.resolve();
+    // 4 microtasks unwinds mockGetAccountProof -> free wrapper -> raceTimeout -> async withRpcTimeout -> runAttempt's reject handler.
+    for (let i = 0; i < 4; i++) await Promise.resolve();
     const second = readUsdcxMinimumBurn({ requireProof: true });
     expect(await first).toMatchObject({ message: 'usdcxBurnMinimumUnavailable' });
     await expect(second).resolves.toBe(7_000_000n);
     expect(mockGetAccountProof).toHaveBeenCalledTimes(3);
+  });
+
+  it('frees the AccountProof on success, slot-read throw, and late settlement after timeout', async () => {
+    const okFree = jest.fn();
+    mockGetAccountProof.mockResolvedValueOnce({ ...proof(3_000_000n), free: okFree });
+    await expect(readUsdcxMinimumBurn({ requireProof: true })).resolves.toBe(3_000_000n);
+    expect(okFree).toHaveBeenCalledTimes(1);
+
+    const throwFree = jest.fn();
+    mockGetAccountProof.mockResolvedValueOnce({
+      getStorageSlotValue: () => {
+        throw new Error('slot error');
+      },
+      free: throwFree
+    });
+    await expect(readUsdcxMinimumBurn({ requireProof: true })).rejects.toThrow('usdcxBurnMinimumUnavailable');
+    expect(throwFree).toHaveBeenCalledTimes(1);
+
+    jest.useFakeTimers();
+    try {
+      let resolveLate!: (value: unknown) => void;
+      const lateFree = jest.fn();
+      mockGetAccountProof.mockImplementationOnce(
+        () =>
+          new Promise(resolve => {
+            resolveLate = resolve;
+          })
+      );
+      mockGetAccountProof.mockRejectedValueOnce(new Error('retry failed'));
+      const outcome = readUsdcxMinimumBurn();
+      await jest.advanceTimersByTimeAsync(15_000);
+      await expect(outcome).resolves.toBe(1_000_000n);
+      resolveLate({ ...proof(9_000_000n), free: lateFree });
+      await Promise.resolve();
+      expect(lateFree).toHaveBeenCalledTimes(1);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });

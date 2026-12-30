@@ -89,20 +89,41 @@ function readOnChainMinimumBurn(faucetId: string, signal?: AbortSignal): Promise
     };
     active.promise = new Promise<bigint | undefined>((resolve, reject) => {
       const runAttempt = (attempt: number) => {
+        let settled = false;
+        let resolvedProof: { free?: () => void } | undefined;
         withRpcTimeout(
-          () => readWithOwnRpcClient(rpc => rpc.getAccountProof(accountRefToSdk(faucetId)), rpcUrl),
+          () =>
+            readWithOwnRpcClient(rpc => rpc.getAccountProof(accountRefToSdk(faucetId)), rpcUrl).then(proof => {
+              if (settled) {
+                try {
+                  (proof as { free?: () => void } | undefined)?.free?.();
+                } catch {}
+              } else {
+                resolvedProof = proof as { free?: () => void } | undefined;
+              }
+              return proof;
+            }),
           'usdcx minimum burn',
           { retries: 0 }
         ).then(
           proof => {
+            settled = true;
             deleteActive();
             try {
               resolve(proof.getStorageSlotValue(USDCX_MIN_BURN_SLOT)?.toFelts()[0]?.asInt());
             } catch (err) {
               reject(err);
+            } finally {
+              try {
+                (proof as { free?: () => void } | undefined)?.free?.();
+              } catch {}
             }
           },
           err => {
+            settled = true;
+            try {
+              resolvedProof?.free?.();
+            } catch {}
             if (attempt === 0 && active.waiters > 0) {
               runAttempt(1);
               return;
