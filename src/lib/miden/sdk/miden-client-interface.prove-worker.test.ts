@@ -1813,9 +1813,12 @@ describe('local-prove window markers without a transport', () => {
         throw new Error('hostile reason getter');
       }
     });
-    const fn = jest.fn().mockRejectedValueOnce(hostile).mockResolvedValueOnce('ok');
-    await expect(proveWithFallback(fn, true, { disposed: false })).resolves.toBe('ok');
-    expect(fn).toHaveBeenCalledTimes(2);
+    const fn = jest.fn(async () => {
+      throw hostile;
+    });
+    const caught = await proveWithFallback(fn, true, { disposed: false }).catch((err: unknown) => err);
+    expect(caught).toBe(hostile);
+    expect(fn).toHaveBeenCalledTimes(1);
   });
 
   it.each([
@@ -1840,6 +1843,30 @@ describe('local-prove window markers without a transport', () => {
     expect(caught).toBe(wrapped);
     expect(hasErrorBeforeSubmit(caught)).toBe(false);
     expect(fn).toHaveBeenCalledTimes(1);
+  });
+
+  it('preserves the original killed error on local-only or post-submit evicted failures', async () => {
+    const harness = buildHarness();
+    const { proveWithFallback } = await load(harness, false);
+    const { OperationAbortedError } =
+      jest.requireActual<typeof import('../back/offscreen-codec')>('../back/offscreen-codec');
+    const { ApplyAfterSubmitError } = jest.requireActual<typeof import('./sdk-error-code')>('./sdk-error-code');
+    const terminated = new Error('Client terminated');
+    const localFn = jest.fn(async () => {
+      throw terminated;
+    });
+    const localCaught = await proveWithFallback(localFn, false, { disposed: true }).catch((err: unknown) => err);
+    expect(localCaught).toBe(terminated);
+    expect(localFn).toHaveBeenCalledTimes(1);
+
+    const applyErr = new ApplyAfterSubmitError(new OperationAbortedError('op-1', 'deadline'), {});
+    const postSubmitFn = jest.fn(async (_prover, attempt) => {
+      attempt.markSubmitting();
+      throw applyErr;
+    });
+    const postCaught = await proveWithFallback(postSubmitFn, true, { disposed: true }).catch((err: unknown) => err);
+    expect(postCaught).toBe(applyErr);
+    expect(postSubmitFn).toHaveBeenCalledTimes(1);
   });
 });
 

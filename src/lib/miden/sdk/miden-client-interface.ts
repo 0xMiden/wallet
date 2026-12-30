@@ -3597,7 +3597,7 @@ function isPreSubmitLockedVeto(err: unknown): boolean {
     try {
       if (Reflect.get(err, 'reason') === 'locked') return true;
     } catch {
-      return false;
+      /* Ignore throwing getter and fall through to errorMessageParts. */
     }
   }
   return errorMessageParts(err).some(part =>
@@ -3725,14 +3725,6 @@ export async function proveWithFallback<T>(
     // `isApplyAfterSubmitError` classification still sees it.
     // A trap is not a delegated-prover failure: re-running would deserialize the request again on the trapped
     // client, so it takes the non-retryable tail to its lock.
-    // A killed pipeline (eviction, offscreen deadline abort, or terminated client) must never re-run locally.
-    if (isKilledPipeline(err)) {
-      if (attempt.evicted()) {
-        reportProve({ startedAt, step: 'prove_delegate', error: err });
-        throw evictedPoisonError('operation abandoned before the local fallback');
-      }
-      throw err;
-    }
     if (
       shouldDelegate &&
       !submitReached &&
@@ -3744,6 +3736,11 @@ export async function proveWithFallback<T>(
       if (attempt.evicted()) {
         reportProve({ startedAt, step: 'prove_delegate', error: err });
         throw evictedPoisonError('operation abandoned before the local fallback');
+      }
+      // A killed pipeline (offscreen deadline abort or terminated client) must never re-run locally.
+      if (isKilledPipeline(err)) {
+        reportProve({ startedAt, step: 'prove_delegate', error: err });
+        throw err;
       }
       const remoteDurationMs = performance.now() - startedAt;
       // The remote prover path failed. Whether or not we can fall back
