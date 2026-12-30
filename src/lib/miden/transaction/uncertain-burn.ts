@@ -5,6 +5,7 @@ import { bridgeOperationOf, isSepoliaBurn } from 'lib/bridge/operation';
 import {
   isOutcomeUnconfirmed,
   isSubmitOutcomeUnknown,
+  isUserCancelledTransaction,
   PROOF_FRESHNESS_UNKNOWN_ERROR,
   SEPOLIA_NEVER_COMMITTED_ERROR,
   STALE_PROOF_ERROR,
@@ -55,6 +56,8 @@ export const needsWithdrawalRecoveryNotice = (tx: ITransaction | undefined): boo
   tx.status === ITransactionStatus.Failed &&
   tx.neverCommittedAt === undefined &&
   !tx.restoredFromBackup &&
+  !isUserCancelledTransaction(tx.error) &&
+  !isUserCancelledTransaction(tx.rawError) &&
   isDefinitivelyUnretryableSepoliaBurn(tx);
 
 /** Avoid contradictory "safe to retry" copy on stored Sepolia burns already proven never-committed. */

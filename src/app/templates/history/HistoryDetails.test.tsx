@@ -6324,6 +6324,25 @@ describe('HistoryDetails earn-withdraw', () => {
     expect(screen.getByTestId('withdrawal-recovery-unavailable')).toHaveTextContent('withdrawalRecoveryUnavailable');
   });
 
+  it('hides Retry and withdrawalRecoveryUnavailable for a user-cancelled Sepolia burn', async () => {
+    setMockRow({
+      id: 'tx-1',
+      type: 'bridged-send',
+      accountId: 'acct-A',
+      status: ITransactionStatus.Failed,
+      stage: 'queued',
+      initiatedAt: 100,
+      error: USER_CANCELLED_TRANSACTION_REASON,
+      displayIcon: 'SEND',
+      extraInputs: { provider: 'usdcx', destinationNetwork: 11155111 }
+    } as never);
+    mockIsRequeueableTransaction.mockReturnValue(true);
+    await renderAndLoad();
+
+    expect(screen.queryByText('retry')).toBeNull();
+    expect(screen.queryByTestId('withdrawal-recovery-unavailable')).toBeNull();
+  });
+
   it('updates the action from source Retry to saved delivery Retry and then removes it while progressing', async () => {
     mockMaxNetworkFee = '0.3 MIDEN';
     setMockRow(earnWithdrawTx({ phase: 'failed' }));

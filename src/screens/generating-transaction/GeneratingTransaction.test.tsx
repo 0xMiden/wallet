@@ -9,7 +9,8 @@ import {
   REMOTE_PROVER_FAILED_ERROR,
   TRANSACTION_INTERRUPTED_ON_STARTUP,
   TRANSACTION_NEVER_COMMITTED_ERROR,
-  TRANSACTION_STUCK_ERROR
+  TRANSACTION_STUCK_ERROR,
+  USER_CANCELLED_TRANSACTION_REASON
 } from 'lib/miden/transaction/constants';
 import { GuardianHoldRetryError } from 'lib/miden/transaction/retry-refusal';
 import { GUARDIAN_PENDING_HOLD_SEC } from 'lib/miden/transaction/verdict-rules';
@@ -3093,5 +3094,22 @@ describe('GeneratingTransaction & GeneratingTransactionPage market deposit flows
       stoppedGuardian503.container.querySelector('[data-testid="withdrawal-recovery-unavailable"]')?.textContent
     ).toBe('withdrawalRecoveryUnavailable');
     act(() => stoppedGuardian503.root.unmount());
+
+    isRequeueableTransactionMock.mockReturnValue(false);
+    mockRowState = {
+      row: makeTx({
+        ...sepoliaBase,
+        stage: 'queued',
+        processingStartedAt: undefined,
+        error: USER_CANCELLED_TRANSACTION_REASON
+      }),
+      loaded: true
+    };
+    const cancelled = await renderPage();
+    expect(
+      Array.from(cancelled.container.querySelectorAll('button')).find(button => button.textContent?.includes('retry'))
+    ).toBeUndefined();
+    expect(cancelled.container.querySelector('[data-testid="withdrawal-recovery-unavailable"]')).toBeNull();
+    act(() => cancelled.root.unmount());
   });
 });
