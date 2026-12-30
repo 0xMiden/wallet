@@ -202,6 +202,11 @@ describe('SendRoute', () => {
     expect(props.onConfirm).toHaveBeenCalledTimes(1);
   });
 
+  it('explains the minimum before confirming the selected Circle route', () => {
+    renderRoute({ route: 'usdcx', usdcxAvailable: true, minimumShortfall: { amount: '3' } });
+    expect(screen.getByRole('alert')).toHaveTextContent('usdcxBelowMinimumBurn');
+  });
+
   it('blocks Confirm on the USDCx route for a token that cannot use it', () => {
     renderRoute({ route: 'usdcx', usdcxAvailable: false });
 

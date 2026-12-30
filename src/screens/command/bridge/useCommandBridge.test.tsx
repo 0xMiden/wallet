@@ -449,6 +449,30 @@ it('opens the wallet recovery list from Bridge entry without starting a recovery
   }
 });
 
+it('blocks a Sepolia Circle withdrawal before quoting below 3 USDCx and accepts exactly 3', async () => {
+  render(<CommandBridge />, { wrapper });
+  fireEvent.click(screen.getByRole('radio', { name: 'commandBridgeOut' }));
+  const route = deriveBridgeRoutes(mockSnapshot).find(
+    item => item.provider === 'xreserve' && item.mode === 'send' && item.destination.network === 'sepolia'
+  );
+  if (!route) throw new Error('Missing Circle withdrawal to Sepolia');
+  selectCommandBridgeRoute(route);
+  fireEvent.change(screen.getByRole('textbox', { name: 'commandBridgeExternalAccount' }), {
+    target: { value: accounts.evmAddress }
+  });
+  const amount = screen.getByRole('textbox', { name: 'amount' });
+  fireEvent.change(amount, { target: { value: '2.999999' } });
+  expect(quoteBridgeTransfer).not.toHaveBeenCalled();
+  expect(screen.getByText('usdcxBelowMinimumBurn')).toBeVisible();
+  expect(screen.getByRole('button', { name: 'reviewDetails' })).toBeDisabled();
+
+  fireEvent.change(amount, { target: { value: '3.000000' } });
+  await waitFor(() => expect(screen.getByRole('button', { name: 'reviewDetails' })).toBeEnabled());
+  expect(screen.queryByText('usdcxBelowMinimumBurn')).toBeNull();
+  expect(quoteBridgeTransfer).toHaveBeenCalledTimes(1);
+  expect(jest.mocked(quoteBridgeTransfer).mock.calls[0]?.[0].amount).toBe('3.000000');
+});
+
 it('shows the exact reviewed native maximum in the actual Command Bridge workbench disclosure', async () => {
   render(
     <CommandDraftProvider scope={scope}>

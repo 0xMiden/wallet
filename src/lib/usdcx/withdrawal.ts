@@ -1,6 +1,8 @@
 import { formatUnits, hexToBytes, isAddress, padHex } from 'viem';
+import { sepolia } from 'viem/chains';
 
 import { sameWalletAccountId } from 'lib/miden/sdk/helpers';
+import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
 import { getNativeAssetIdSync } from 'lib/miden-chain/native-asset';
 import { featureAvailability } from 'lib/remote-config/availability';
 import { getBridgeConfigSnapshot } from 'lib/remote-config/runtime';
@@ -78,9 +80,22 @@ export function isUsdcxDestinationChain(destinationChainId: number): boolean {
   );
 }
 
-/** The mandatory floor or greater `minimum` a burn falls below, formatted for `usdcxBelowMinimumBurn`. */
-export function usdcxMinimumBurnShortfall(amount: bigint, minimum = USDCX_MIN_BURN): { amount: string } | undefined {
-  const requiredMinimum = minimum > USDCX_MIN_BURN ? minimum : USDCX_MIN_BURN;
+export function isSepoliaWithdrawal(destinationChainId?: number): boolean {
+  return destinationChainId === sepolia.id && getEffectiveNetworkName() === 'testnet';
+}
+
+export function usdcxBurnMinimum(minimum: bigint, destinationChainId?: number): bigint {
+  const floor = isSepoliaWithdrawal(destinationChainId) ? 3_000_000n : USDCX_MIN_BURN;
+  return minimum > floor ? minimum : floor;
+}
+
+/** The effective minimum a burn falls below, formatted for `usdcxBelowMinimumBurn`. */
+export function usdcxMinimumBurnShortfall(
+  amount: bigint,
+  minimum = USDCX_MIN_BURN,
+  destinationChainId?: number
+): { amount: string } | undefined {
+  const requiredMinimum = usdcxBurnMinimum(minimum, destinationChainId);
   if (amount >= requiredMinimum) return undefined;
   return { amount: formatUnits(requiredMinimum, USDCX_DECIMALS) };
 }
@@ -96,7 +111,7 @@ export function usdcxBurnAmountIssue(
     }
   | undefined {
   if (amount === undefined || amount <= 0n) return { key: 'usdcxInvalidAmount' };
-  const shortfall = usdcxMinimumBurnShortfall(amount, minimum);
+  const shortfall = usdcxMinimumBurnShortfall(amount, minimum, destinationChainId);
   if (shortfall) return { key: 'usdcxBelowMinimumBurn', values: shortfall };
   if (destinationChainId === undefined) return;
   const fee = usdcxPayoutFeeShortfall(destinationChainId, amount);

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import { useAppKitNetwork, useDisconnect } from '@reown/appkit/react';
-import { isAddress } from 'viem';
+import { isAddress, parseUnits } from 'viem';
 
 import { useBackWithFallback } from 'app/hooks/useBackWithFallback';
 import useNativeFeeFaucetId from 'app/hooks/useNativeFeeFaucetId';
@@ -27,6 +27,7 @@ import { WalletStatus } from 'lib/shared/types';
 import { useWalletStore } from 'lib/store';
 import { isCurrentUsdcxFeeBudget } from 'lib/usdcx/sponsorship';
 import { useBurnFeeReserve } from 'lib/usdcx/use-burn-fee-reserve';
+import { isSepoliaWithdrawal, usdcxMinimumBurnShortfall } from 'lib/usdcx/withdrawal';
 import { ensureNativeSessionChain } from 'lib/walletconnect/native';
 import { useEvmWalletConnection } from 'lib/walletconnect/useEvmWalletConnection';
 
@@ -242,6 +243,20 @@ export function useCommandBridge() {
   const cap = context
     ? walletBridgeBalanceCap(context.route, context.amount, context.accounts.midenAccount)
     : { status: 'unavailable' };
+  let minimumShortfall: ReturnType<typeof usdcxMinimumBurnShortfall>;
+  let readyToQuote = false;
+  if (context?.amount && sourceReady && !blocked) {
+    try {
+      validateTransferAmount(context.route, context.amount);
+      if (feeChain && isSepoliaWithdrawal(feeChain.chainId)) {
+        const amount = parseUnits(context.amount.trim(), context.route.source.decimals);
+        minimumShortfall = usdcxMinimumBurnShortfall(amount, undefined, feeChain.chainId);
+      }
+      readyToQuote = !minimumShortfall;
+    } catch {
+      /* Incomplete or over-precision input cannot be quoted. */
+    }
+  }
   const quoteKey = configKey([material, selection.amount, revision]);
   useEffect(() => {
     const abort = new AbortController();
@@ -249,12 +264,7 @@ export function useCommandBridge() {
     const captured = current.current;
     setQuote(null);
     setIsQuoting(false);
-    if (!captured || !sourceReady || !isAddress(captured.accounts.evmAddress) || blocked) return;
-    try {
-      validateTransferAmount(captured.route, captured.amount);
-    } catch {
-      return;
-    }
+    if (!captured || !readyToQuote || !isAddress(captured.accounts.evmAddress)) return;
     setIsQuoting(true);
     void quoteBridgeTransfer({ route: captured.route, amount: captured.amount, ...captured.accounts }, abort.signal)
       .then(
@@ -269,7 +279,7 @@ export function useCommandBridge() {
         if (!abort.signal.aborted && alive.current && original === generation.current) setIsQuoting(false);
       });
     return () => abort.abort();
-  }, [quoteKey, sourceReady, blocked]);
+  }, [quoteKey, readyToQuote]);
   const quoteDeadline =
     quote?.validity.kind === 'time'
       ? quote.validity.expiresAt
@@ -278,7 +288,7 @@ export function useCommandBridge() {
         : undefined;
   useQuoteClock(quoteDeadline);
   let canReview = false;
-  if (context && sourceReady && !blocked && !isSubmitting && !operationId && cap.status === 'allowed') {
+  if (context && readyToQuote && !isSubmitting && !operationId && cap.status === 'allowed') {
     try {
       assertReviewedBridge({ ...context, quote: quote ?? undefined }, context, Date.now());
       canReview = true;
@@ -448,6 +458,7 @@ export function useCommandBridge() {
     connected: wallet.connected,
     environment: getEffectiveNetworkName(),
     burnFee,
+    minimumShortfall,
     networkFeeBudget,
     setAmount: (amount: string) => change({ amount }),
     setExternalAccountId: (externalAccountId: string) => change({ externalAccountId }),
