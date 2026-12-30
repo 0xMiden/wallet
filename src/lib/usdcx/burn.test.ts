@@ -30,6 +30,7 @@ jest.mock('@miden-sdk/miden-sdk/lazy', () => {
     build: () => ({ serialize: () => new Uint8Array([1]), expectedOutputOwnNotes: () => mockOwnNotes() })
   };
   return {
+    Endpoint: jest.fn((url: string) => ({ endpoint: url })),
     NoteScript: { burn: () => ({ root: () => 'burn-root' }) },
     RpcClient: jest.fn(() => ({ getAccountProof: mockGetAccountProof, free: mockFree })),
     FeltArray: jest.fn(),
@@ -400,5 +401,44 @@ describe('initiateUsdcxBurn', () => {
     } finally {
       mockRpcUrl = 'https://rpc.example';
     }
+  });
+
+  it('keeps retrying against the captured RPC URL even if the effective URL switches mid-read', async () => {
+    const { Endpoint } = jest.requireMock<{ Endpoint: jest.Mock }>('@miden-sdk/miden-sdk/lazy');
+    Endpoint.mockClear();
+    try {
+      mockRpcUrl = 'https://rpc-a.example';
+      mockGetAccountProof
+        .mockImplementationOnce(async () => {
+          mockRpcUrl = 'https://rpc-b.example';
+          throw new Error('transient failure');
+        })
+        .mockResolvedValueOnce(proof(5_000_000n));
+      await expect(readUsdcxMinimumBurn({ requireProof: true })).resolves.toBe(5_000_000n);
+      expect(Endpoint.mock.calls).toEqual([['https://rpc-a.example'], ['https://rpc-a.example']]);
+    } finally {
+      mockRpcUrl = 'https://rpc.example';
+    }
+  });
+
+  it('coalesces a new waiter onto the unsettled RpcClient read after the prior waiter aborts', async () => {
+    let resolveProof!: (value: ReturnType<typeof proof>) => void;
+    mockGetAccountProof.mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          resolveProof = resolve;
+        })
+    );
+    const controller = new AbortController();
+    const reason = new Error('first caller left');
+    const first = readUsdcxMinimumBurn({ requireProof: true, signal: controller.signal });
+    await Promise.resolve();
+    controller.abort(reason);
+    await expect(first).rejects.toBe(reason);
+    const second = readUsdcxMinimumBurn({ requireProof: true });
+    resolveProof(proof(6_000_000n));
+    await expect(second).resolves.toBe(6_000_000n);
+    expect(RpcClient).toHaveBeenCalledTimes(1);
+    expect(mockGetAccountProof).toHaveBeenCalledTimes(1);
   });
 });

@@ -72,32 +72,42 @@ import {
 const ARBITRUM_CIRCLE_DOMAIN = 3;
 const BASE_CIRCLE_DOMAIN = 6;
 
-const pendingMinimumReads = new Map<
-  string,
-  { promise: Promise<bigint | undefined>; controller: AbortController; waiters: number }
->();
+const pendingMinimumReads = new Map<string, { promise: Promise<bigint | undefined>; waiters: number }>();
 
 function readOnChainMinimumBurn(faucetId: string, signal?: AbortSignal): Promise<bigint | undefined> {
-  const key = `${getEffectiveRpcUrl()}:${faucetId}`;
+  if (signal?.aborted) return Promise.reject(signal.reason);
+  const rpcUrl = getEffectiveRpcUrl();
+  const key = `${rpcUrl}:${faucetId}`;
   let entry = pendingMinimumReads.get(key);
   if (!entry) {
-    const controller = new AbortController();
-    const promise = withRpcTimeout(
-      () => readWithOwnRpcClient(rpc => rpc.getAccountProof(accountRefToSdk(faucetId))),
-      'usdcx minimum burn',
-      { signal: controller.signal }
-    ).then(proof => proof.getStorageSlotValue(USDCX_MIN_BURN_SLOT)?.toFelts()[0]?.asInt());
-    entry = { promise, controller, waiters: 0 };
-    pendingMinimumReads.set(key, entry);
-    const active = entry;
-    promise.then(
-      () => {
-        if (pendingMinimumReads.get(key) === active) pendingMinimumReads.delete(key);
-      },
-      () => {
-        if (pendingMinimumReads.get(key) === active) pendingMinimumReads.delete(key);
+    const active: { promise: Promise<bigint | undefined>; waiters: number } = {
+      promise: Promise.resolve(undefined),
+      waiters: 0
+    };
+    active.promise = (async () => {
+      let lastErr: unknown;
+      for (let attempt = 0; attempt <= 1; attempt++) {
+        if (attempt > 0 && active.waiters === 0) break;
+        try {
+          const proof = await withRpcTimeout(
+            () => readWithOwnRpcClient(rpc => rpc.getAccountProof(accountRefToSdk(faucetId)), rpcUrl),
+            'usdcx minimum burn',
+            { retries: 0 }
+          );
+          return proof.getStorageSlotValue(USDCX_MIN_BURN_SLOT)?.toFelts()[0]?.asInt();
+        } catch (err) {
+          lastErr = err;
+        }
       }
-    );
+      throw lastErr;
+    })();
+    void active.promise.catch(() => {});
+    entry = active;
+    pendingMinimumReads.set(key, entry);
+    const cleanupEntry = () => {
+      if (pendingMinimumReads.get(key) === active) pendingMinimumReads.delete(key);
+    };
+    active.promise.then(cleanupEntry, cleanupEntry);
   }
   const active = entry;
   active.waiters += 1;
@@ -110,14 +120,7 @@ function readOnChainMinimumBurn(faucetId: string, signal?: AbortSignal): Promise
       active.waiters -= 1;
       cb();
     };
-    const onAbort = () =>
-      finish(() => {
-        if (active.waiters === 0) {
-          if (pendingMinimumReads.get(key) === active) pendingMinimumReads.delete(key);
-          active.controller.abort(signal?.reason);
-        }
-        reject(signal?.reason);
-      });
+    const onAbort = () => finish(() => reject(signal?.reason));
     signal?.addEventListener('abort', onAbort, { once: true });
     if (signal?.aborted) {
       onAbort();
