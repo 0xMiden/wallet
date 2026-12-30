@@ -2587,9 +2587,9 @@ function ownedBridgeStageStamp(
   stamp?: ReturnType<typeof stageStampFor>
 ): ReturnType<typeof stageStampFor> {
   return async (stage, detail) => {
-    await stamp?.(stage, detail);
     // Replayed offscreen stages are observations; only the awaited native stamp/submit gate may permit a write.
     if (stage === 'submitting' && detail?.reliable !== false) await assertOwnedNativeBridgeSource(transaction);
+    await stamp?.(stage, detail);
   };
 }
 
@@ -4299,6 +4299,9 @@ const runGatedWriteLeaf = async <T>({
     } catch (error) {
       submitGate.settle();
       await submitGate.drain();
+      if (submitGate.opened() && hasErrorBeforeSubmit(error)) {
+        await submitGate.gate.failClosed?.();
+      }
       if (!deferPreSubmitKillMark && offscreen && !submitGate.opened() && isKilledPipeline(error)) {
         markKilledBeforeSubmit(error);
       }

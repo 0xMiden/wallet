@@ -333,7 +333,7 @@ describe('owned native bridge scope on the existing single-key pipeline', () => 
     expect(signCallback).not.toHaveBeenCalled();
   });
 
-  it('the single-key post-proof gate stamps its original crossing before refusing a changed RPC', async () => {
+  it('the single-key post-proof gate refuses a changed RPC before stamping its crossing', async () => {
     const tx = ownedNativeBridgeRow();
     txStore.push({ ...tx });
     const proved = jest.fn();
@@ -355,7 +355,9 @@ describe('owned native bridge scope on the existing single-key pipeline', () => 
     await generateTransaction(tx, signCallback, false, ownedProvider).catch(() => undefined);
     expect(proved).toHaveBeenCalledTimes(1);
     expect(sourceSubmit).not.toHaveBeenCalled();
-    expect(txStore[0]?.mayHaveSubmitted).toBe(true);
+    expect(txStore[0]?.mayHaveSubmitted).toBeUndefined();
+    expect(txStore[0]?.submitEvidence).toBeUndefined();
+    expect(txStore[0]?.stage).not.toBe('submitting');
   });
 
   it.each([null, {}, { version: 2, owner: 'wallet' }])(
@@ -513,7 +515,9 @@ describe('reviewed compact Epoch source on the existing single-key pipeline', ()
     await generateTransaction(tx, signCallback, false, compactProvider).catch(() => undefined);
     expect(mockProxyNewTransaction).toHaveBeenCalledTimes(1);
     expect(sourceSubmit).not.toHaveBeenCalled();
-    expect(txStore[0]?.mayHaveSubmitted).toBe(true);
+    expect(txStore[0]?.mayHaveSubmitted).toBeUndefined();
+    expect(txStore[0]?.submitEvidence).toBeUndefined();
+    expect(txStore[0]?.stage).not.toBe('submitting');
   });
 
   it('inline reviewed native bridge preserves mayHaveSubmitted and omits errorBeforeSubmit on post-submit failure (#2325)', async () => {
@@ -1598,5 +1602,134 @@ describe('single-key Sepolia signing and the post-proof submit gate', () => {
     expect(signCallback).toHaveBeenCalledTimes(1);
     expect(mockSubmit).not.toHaveBeenCalled();
     expect(txStore).toHaveLength(1);
+  });
+
+  it('ownedBridgeStageStamp vetoes an expired Sepolia burn without writing a submitting stamp', async () => {
+    prove.mockImplementationOnce(expire);
+    const caught = await runBurn().catch((error: unknown) => error);
+    expect(caught).toBeInstanceOf(Error);
+    expect((caught as Error).message).toBe(reviewRequired);
+    expect(acquireClient).not.toHaveBeenCalled();
+    expect(mockSubmit).not.toHaveBeenCalled();
+    expect(txStore[0]?.mayHaveSubmitted).toBeUndefined();
+    expect(txStore[0]?.submitEvidence).toBeUndefined();
+    expect(txStore[0]?.stage).not.toBe('submitting');
+  });
+
+  it.each(['inline', 'offscreen'] as const)(
+    'retires the opened crossing when a post-open %s veto is tagged errorBeforeSubmit',
+    async realm => {
+      process.env.MIDEN_USE_OFFSCREEN_CLIENT = realm === 'offscreen' ? 'true' : 'false';
+      const { hasErrorBeforeSubmit, markErrorBeforeSubmit } = jest.requireActual('../sdk/sdk-error-code');
+      const row = reviewedBurn();
+      txStore.push(structuredClone({ ...row }));
+      mockProxyNewTransaction.mockImplementationOnce(async (...args) => {
+        const [, , , sign, , gate, approval] = args as Parameters<
+          typeof import('../back/miden-client-proxy').midenClientProxy.newTransaction
+        >;
+        if (!gate?.recheck || !approval) throw new Error('Missing withdrawal guard');
+        await sign('0a', 'aa');
+        expect(await gate()).toBe(true);
+        unlock();
+        try {
+          if (realm === 'offscreen') {
+            await gate.recheck();
+          } else {
+            approval.assertCurrent();
+          }
+        } catch (error) {
+          throw markErrorBeforeSubmit(error);
+        }
+        mockSubmit();
+        return makeResult();
+      });
+
+      const caught = await generateTransaction(row, signCallback, false, owner).catch((error: unknown) => error);
+      expect(caught).toBeInstanceOf(Error);
+      expect((caught as Error).message).toBe(reviewRequired);
+      expect(hasErrorBeforeSubmit(caught)).toBe(true);
+      expect(mockSubmit).not.toHaveBeenCalled();
+      expect(txStore[0]?.mayHaveSubmitted).toBeUndefined();
+      expect(txStore[0]?.submitEvidence).toEqual([
+        expect.objectContaining({ source: 'stage', raisedFlag: true, preSubmitEnd: true })
+      ]);
+    }
+  );
+
+  it('keeps mayHaveSubmitted and unresolved submitEvidence protected when post-open veto retirement DB write fails', async () => {
+    process.env.MIDEN_USE_OFFSCREEN_CLIENT = 'true';
+    const { hasErrorBeforeSubmit, markErrorBeforeSubmit } = jest.requireActual('../sdk/sdk-error-code');
+    const repo = jest.requireMock('lib/miden/repo') as { transactions: { where: jest.Mock } };
+    const realWhereImpl = repo.transactions.where.getMockImplementation()!;
+    let gateOpened = false;
+    let retireAttempted = false;
+    repo.transactions.where.mockImplementation((query: { id: string }) => {
+      const inner = realWhereImpl(query) as {
+        modify: (fn: (tx: Record<string, unknown>) => unknown) => Promise<unknown>;
+        first: () => Promise<unknown>;
+      };
+      return {
+        ...inner,
+        modify: async (fn: (tx: Record<string, unknown>) => unknown) => {
+          const current = (await inner.first()) as Record<string, unknown> | undefined;
+          const probe: Record<string, unknown> = current
+            ? {
+                ...current,
+                submitEvidence: Array.isArray(current.submitEvidence)
+                  ? current.submitEvidence.map(entry => ({ ...(entry as Record<string, unknown>) }))
+                  : undefined
+              }
+            : {};
+          fn(probe);
+          if (
+            gateOpened &&
+            (probe.submitEvidence as Array<{ preSubmitEnd?: boolean }> | undefined)?.some(e => e.preSubmitEnd === true)
+          ) {
+            retireAttempted = true;
+            throw new Error('QuotaExceededError during Sepolia veto retirement');
+          }
+          return inner.modify(fn);
+        }
+      };
+    });
+
+    const row = reviewedBurn();
+    txStore.push(structuredClone({ ...row }));
+    let capturedGate: ((() => Promise<boolean>) & { recheck?: () => Promise<boolean> }) | undefined;
+    mockProxyNewTransaction.mockImplementationOnce(async (...args) => {
+      const [, , , sign, , gate] = args as Parameters<
+        typeof import('../back/miden-client-proxy').midenClientProxy.newTransaction
+      >;
+      if (!gate?.recheck) throw new Error('Missing withdrawal guard');
+      capturedGate = gate;
+      await sign('0a', 'aa');
+      expect(await gate()).toBe(true);
+      gateOpened = true;
+      unlock();
+      try {
+        await gate.recheck();
+      } catch (error) {
+        throw markErrorBeforeSubmit(error);
+      }
+      mockSubmit();
+      return makeResult();
+    });
+
+    try {
+      const caught = await generateTransaction(row, signCallback, false, owner).catch((error: unknown) => error);
+      expect(caught).toBeInstanceOf(Error);
+      expect((caught as Error).message).toBe(reviewRequired);
+      expect(hasErrorBeforeSubmit(caught)).toBe(true);
+      expect(retireAttempted).toBe(true);
+      expect(await capturedGate?.()).toBe(false);
+      expect(mockSubmit).not.toHaveBeenCalled();
+      expect(txStore[0]?.mayHaveSubmitted).toBe(true);
+      expect(txStore[0]?.submitEvidence).toEqual([expect.objectContaining({ source: 'stage', raisedFlag: true })]);
+      expect(
+        (txStore[0]?.submitEvidence as Array<{ preSubmitEnd?: boolean }> | undefined)?.[0]?.preSubmitEnd
+      ).toBeUndefined();
+    } finally {
+      repo.transactions.where.mockImplementation(realWhereImpl);
+    }
   });
 });
