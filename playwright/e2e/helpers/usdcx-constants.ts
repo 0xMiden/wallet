@@ -26,6 +26,8 @@ export { CLAIM_COST_FEE_MULTIPLE, FEE_RESERVE_MULTIPLE, isWorthClaiming } from '
 
 /** The live test burns 5 USDCx to cover the payout fee on every destination. */
 export const BURN_UNITS = 5_000_000n;
+/** Testnet Sepolia requires at least 3 USDCx gross. */
+export const SEPOLIA_MIN_BURN_UNITS = 3_000_000n;
 /**
  * The deposit back: 0.001 USDC. The wallet claims a mint unattended only above base fee x 30 (210 at testnet's 7), and
  * a Guardian claim costs 133, so this is about 5x the one and 7.5x the other.
@@ -177,6 +179,12 @@ export function payoutChainFor(
     throw new Error(`chain ${chainId} is not a Send destination`);
   }
   const burnUnits = reads.burnUnits ?? BURN_UNITS;
+  if (chainId === 11155111 && burnUnits < SEPOLIA_MIN_BURN_UNITS) {
+    throw new Error(
+      `a ${formatUnits(burnUnits, USDCX_DECIMALS)} USDCx burn to ${evm.name} is below the ` +
+        `${formatUnits(SEPOLIA_MIN_BURN_UNITS, USDCX_DECIMALS)} USDCx minimum, so the Send flow refuses it`
+    );
+  }
   if (minimumUsdcxPayout(chainId, burnUnits) <= 0n) {
     throw new Error(
       `a ${formatUnits(burnUnits, USDCX_DECIMALS)} USDCx burn to ${evm.name} does not exceed its ` +

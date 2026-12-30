@@ -19,6 +19,7 @@ import {
   ETHEREUM_SEPOLIA_PAYOUT,
   minimumUsdcxPayout,
   redactProjectId,
+  SEPOLIA_MIN_BURN_UNITS,
   USDCX_DECIMALS,
   USDCX_DESTINATIONS,
   type PayoutChain
@@ -848,7 +849,14 @@ export function usdcxPayoutRowsText(chainId: number, amount: string): UsdcxPayou
   const destination = USDCX_DESTINATIONS.get(chainId);
   if (destination === undefined) throw new Error(`usdcxPayoutRowsText: chain ${chainId} is not a USDCx destination`);
   const allowance = formatUnits(destination.payoutFeeAllowance, USDCX_DECIMALS);
-  if (minimumUsdcxPayout(chainId, parseUnits(amount, USDCX_DECIMALS)) <= 0n) {
+  const amountUnits = parseUnits(amount, USDCX_DECIMALS);
+  if (chainId === ETHEREUM_SEPOLIA_PAYOUT.chainId && amountUnits < SEPOLIA_MIN_BURN_UNITS) {
+    throw new Error(
+      `${amount} USDCx is below the ${formatUnits(SEPOLIA_MIN_BURN_UNITS, USDCX_DECIMALS)} USDCx minimum on ` +
+        `${destination.chain.name}, so the wallet refuses the burn`
+    );
+  }
+  if (minimumUsdcxPayout(chainId, amountUnits) <= 0n) {
     throw new Error(
       `${amount} USDCx does not exceed the ${allowance} USDC payout fee allowance on ${destination.chain.name}, ` +
         'so the wallet refuses the burn'

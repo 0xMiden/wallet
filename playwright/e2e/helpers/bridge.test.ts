@@ -375,9 +375,10 @@ describe('usdcxPayoutRowsText', () => {
       '0.1 USDCx does not exceed the 0.1 USDC payout fee allowance on Arc Testnet'
     );
     expect(usdcxPayoutRowsText(ARC_CHAIN_ID, '0.100001')).toEqual(VARIES);
-    expect(() => usdcxPayoutRowsText(ETHEREUM_SEPOLIA_PAYOUT.chainId, '1')).toThrow(
-      '1 USDCx does not exceed the 1.5 USDC payout fee allowance on Sepolia'
+    expect(() => usdcxPayoutRowsText(ETHEREUM_SEPOLIA_PAYOUT.chainId, '2.999999')).toThrow(
+      '2.999999 USDCx is below the 3 USDCx minimum on Sepolia'
     );
+    expect(usdcxPayoutRowsText(ETHEREUM_SEPOLIA_PAYOUT.chainId, '3')).toEqual(VARIES);
   });
 });
 
