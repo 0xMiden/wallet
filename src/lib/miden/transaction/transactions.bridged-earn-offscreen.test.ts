@@ -338,13 +338,19 @@ describe('owned native bridge scope on the existing single-key pipeline', () => 
     txStore.push({ ...tx });
     const proved = jest.fn();
     const sourceSubmit = jest.fn();
+    let gateErr: unknown;
     mockProxyNewTransaction.mockImplementation(async (...args: unknown[]) => {
       proved();
       jest.mocked(getEffectiveRpcUrl).mockReturnValue('changed-after-single-key-prove');
       const gate = args[5];
       if (typeof gate === 'function') {
-        const allowed: unknown = await Reflect.apply(gate, undefined, []);
-        if (allowed !== true) throw new Error('Native source gate refused');
+        try {
+          const allowed: unknown = await Reflect.apply(gate, undefined, []);
+          if (allowed !== true) throw new Error('Native source gate refused');
+        } catch (err) {
+          gateErr = err;
+          throw err;
+        }
       } else {
         const stamp = args[4];
         if (typeof stamp === 'function') await Reflect.apply(stamp, undefined, ['submitting']);
@@ -353,6 +359,9 @@ describe('owned native bridge scope on the existing single-key pipeline', () => 
       return makeResult();
     });
     await generateTransaction(tx, signCallback, false, ownedProvider).catch(() => undefined);
+    const { hasErrorBeforeSubmit } =
+      jest.requireActual<typeof import('lib/miden/sdk/sdk-error-code')>('lib/miden/sdk/sdk-error-code');
+    expect(hasErrorBeforeSubmit(gateErr)).toBe(true);
     expect(proved).toHaveBeenCalledTimes(1);
     expect(sourceSubmit).not.toHaveBeenCalled();
     expect(txStore[0]?.mayHaveSubmitted).toBeUndefined();

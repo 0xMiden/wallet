@@ -66,7 +66,7 @@ import {
   readRecoverablePublicNotes,
   resolveRecoveryScanRange
 } from 'lib/miden/sdk/recovery-public-notes';
-import { markErrorBeforeSubmit, markLockEvictedError } from 'lib/miden/sdk/sdk-error-code';
+import { hasErrorBeforeSubmit, markErrorBeforeSubmit, markLockEvictedError } from 'lib/miden/sdk/sdk-error-code';
 import {
   fetchPublicAccountStateB64,
   readRecoveryNoteFilesPage,
@@ -1306,7 +1306,11 @@ export async function handleOffscreenSubmitGate(msg: OffscreenSubmitGateRequest)
     try {
       if (!(await run())) return { ok: false, error: `op ${op_id} has already settled` };
     } catch (err) {
-      return { ok: false, error: `op ${op_id} could not ${verb} its submit: ${String(err)}` };
+      return {
+        ok: false,
+        error: `op ${op_id} could not ${verb} its submit: ${String(err)}`,
+        ...(hasErrorBeforeSubmit(err) ? { errorBeforeSubmit: true } : {})
+      };
     }
     if (inFlight.has(op_id)) return { ok: true };
     if (verb === 'record') await gate.failClosed?.();

@@ -5241,6 +5241,32 @@ describe('MidenClientProxy — slice-5b newTransaction (execute) flag routing', 
     expect(submitGate).toHaveBeenCalledTimes(1);
   });
 
+  it('forwards errorBeforeSubmit when the submit gate throws a pre-submit veto', async () => {
+    const { midenClientProxy, handleOffscreenSubmitGate } = await loadProxy(true);
+    const { markErrorBeforeSubmit } =
+      jest.requireActual<typeof import('lib/miden/sdk/sdk-error-code')>('lib/miden/sdk/sdk-error-code');
+    let answer: unknown;
+    fakeChrome.runtime.sendMessage.mockImplementation(async (env: { op_id: string }) => {
+      answer = await handleOffscreenSubmitGate({ target: 'sw', type: 'OFFSCREEN_SUBMIT_GATE', op_id: env.op_id });
+      return { ok: true, op_id: env.op_id, resultB64: Buffer.from([1]).toString('base64'), durationMs: 1 };
+    });
+    const submitGate = jest.fn(async () => {
+      throw markErrorBeforeSubmit(new Error('Epoch reviewed output changed'));
+    });
+    const pending = midenClientProxy.newTransaction(
+      'acct',
+      reqBytes,
+      false,
+      async () => new Uint8Array(),
+      undefined,
+      submitGate
+    );
+    await flush();
+    fireReady();
+    await pending;
+    expect(answer).toMatchObject({ ok: false, errorBeforeSubmit: true });
+  });
+
   it('the inline newTransaction waits for the same gate and refuses a non-granted source', async () => {
     const { midenClientProxy } = await loadProxy(false);
     const gate = jest.fn(async () => false);

@@ -2599,7 +2599,13 @@ function ownedBridgeStageStamp(
   return async (stage, detail) => {
     const checkSource = stage === 'submitting' && detail?.reliable !== false;
     // Replayed offscreen stages are observations; only the awaited native stamp/submit gate may permit a write.
-    if (checkSource) await assertOwnedNativeBridgeSource(transaction);
+    if (checkSource) {
+      try {
+        await assertOwnedNativeBridgeSource(transaction);
+      } catch (error) {
+        throw markErrorBeforeSubmit(error);
+      }
+    }
     await stamp?.(stage, detail);
     // Sepolia rechecks after opening via submitGate.recheck() (offscreen / single-key inline) or
     // recheckBeforeSubmit inside runPipelineInner (Guardian inline); non-Sepolia reviewed bridges recheck here

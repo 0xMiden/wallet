@@ -595,6 +595,7 @@ async function sendSubmitGate(request: OffscreenSubmitGateRequest, refusalLabel:
   if (resp?.ok !== true) {
     const err = new Error(`${refusalLabel}: ${resp && !resp.ok ? resp.error : 'no response from SW'}`);
     markSubmitGateRefusal(err);
+    if (resp && !resp.ok && resp.errorBeforeSubmit) markErrorBeforeSubmit(err);
     throw err;
   }
 }

@@ -358,7 +358,7 @@ export interface OffscreenSubmitGateRequest {
 }
 
 /** SW → offscreen submit gate answer: submit only on `ok: true`. */
-export type OffscreenSubmitGateResponse = { ok: true } | { ok: false; error: string };
+export type OffscreenSubmitGateResponse = { ok: true } | { ok: false; error: string; errorBeforeSubmit?: boolean };
 
 /**
  * offscreen → SW execution-start signal (issue #260 flip-prep #3). Posted from
