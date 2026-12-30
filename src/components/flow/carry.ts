@@ -27,6 +27,9 @@ interface CarriedValue {
   /** Optional canonical numeric value so grouped ("1,250") and ungrouped ("1250") amounts match. */
   value?: string;
   picture: boolean;
+  /** A picture's snapshot dimensions so disconnected sources never collapse to 0x0. */
+  width?: number;
+  height?: number;
   tail: string;
   /** The text's left edge, centre and middle, in viewport px. */
   left: number;
@@ -86,6 +89,8 @@ function read(el: HTMLElement): CarriedValue | null {
       text: image instanceof HTMLImageElement ? image.src : '',
       value: el.dataset.carryValue,
       picture: true,
+      width: el.offsetWidth || box.width,
+      height: el.offsetHeight || box.height,
       tail: '',
       fontSize: box.width,
       left: box.left,
@@ -147,18 +152,18 @@ function splitNumber(copy: HTMLElement): HTMLElement {
   return el;
 }
 
-function copyOfPicture(el: HTMLElement): HTMLElement {
+function copyOfPicture(drawn: CarriedValue): HTMLElement {
   const copy = document.createElement('span');
   copy.style.cssText = 'position:absolute;left:0;top:0;display:flex;will-change:transform';
-  const picture = el.cloneNode(true);
+  const picture = drawn.el.cloneNode(true);
   copy.append(picture);
   if (picture instanceof HTMLElement) {
     picture.removeAttribute('data-carry');
     // Placed by the copy: the overlap it has in its own row would shift it.
     picture.style.margin = '0';
-    // At the size it has on the page: one sized by its parent would take its image file's own size here.
-    picture.style.width = `${el.offsetWidth}px`;
-    picture.style.height = `${el.offsetHeight}px`;
+    // At the size it had at snapshot time: disconnected sources report 0x0 and parents' sizes leak file dimensions.
+    picture.style.width = `${drawn.width ?? drawn.el.offsetWidth}px`;
+    picture.style.height = `${drawn.height ?? drawn.el.offsetHeight}px`;
   }
   // Drawn in the frame it is added, or the logo blinks as it takes off.
   copy.querySelectorAll('img').forEach(image => (image.decoding = 'sync'));
@@ -223,7 +228,7 @@ export function flyCarried(from: CarrySnapshot, to: HTMLElement, ghost?: HTMLEle
     // Drawn at the larger of its two sizes and only ever scaled down, so it stays sharp.
     const size = Math.max(start.fontSize, end.fontSize);
     const copy = drawn.picture
-      ? copyOfPicture(start.fontSize > end.fontSize ? start.el : end.el)
+      ? copyOfPicture(start.fontSize > end.fontSize ? start : end)
       : copyOfText(drawn, drawn.text, size);
     const tinted = !drawn.picture && (start.tint || end.tint) ? splitNumber(copy) : null;
     layer.append(copy);

@@ -202,6 +202,54 @@ describe('carry', () => {
     expect(to.querySelector('span')?.style.opacity).toBe('');
   });
 
+  it('detaches KeyframeEffect when carried animations finish or cancel', async () => {
+    const effects: Array<{ effect: unknown }> = [];
+    Object.defineProperty(HTMLElement.prototype, 'animate', {
+      configurable: true,
+      value: () => {
+        const anim = {
+          effect: { kind: 'keyframe' },
+          finished: new Promise<void>(resolve => finish.push(resolve)),
+          cancel: jest.fn()
+        };
+        effects.push(anim);
+        return anim;
+      }
+    });
+    const from = screenWith('<span data-carry="amount">0.5</span>');
+    const to = screenWith('<span data-carry="amount">0.5</span>');
+
+    flyCarried(snapshotCarried(from), to);
+    finish.forEach(done => done());
+    await new Promise(resolve => setTimeout(resolve));
+
+    expect(effects.length).toBeGreaterThan(0);
+    expect(effects.every(a => a.effect === null)).toBe(true);
+  });
+
+  it('uses snapshot dimensions when the source picture disconnects before flyCarried', () => {
+    const from = screenWith('<span class="size-full" data-carry="transaction-icon"><img src="/guardian.webp" alt=""></span>');
+    const start = from.querySelector<HTMLElement>('[data-carry]');
+    if (!start) throw new Error('no picture');
+    Object.defineProperty(start, 'offsetWidth', { configurable: true, value: 64 });
+    Object.defineProperty(start, 'offsetHeight', { configurable: true, value: 48 });
+    const snapshot = snapshotCarried(from);
+    // Simulate disconnect/shrink on the source element after snapshot.
+    from.remove();
+    Object.defineProperty(start, 'offsetWidth', { configurable: true, value: 0 });
+    Object.defineProperty(start, 'offsetHeight', { configurable: true, value: 0 });
+
+    const to = screenWith('<span class="size-full" data-carry="transaction-icon"><img src="/guardian.webp" alt=""></span>');
+    const end = to.querySelector<HTMLElement>('[data-carry]');
+    if (!end) throw new Error('no end');
+    jest.spyOn(end, 'getBoundingClientRect').mockReturnValue(box(16, 30, 24, 24));
+    jest.spyOn(start, 'getBoundingClientRect').mockReturnValue(box(16, 30, 64, 48));
+
+    flyCarried(snapshot, to);
+
+    expect(layer()?.querySelector<HTMLElement>('.size-full')).toHaveStyle({ width: '64px', height: '48px' });
+  });
+
   it('pictures a leaving screen inertly, without the value and button that carry on', () => {
     const from = screenWith(
       '<span data-testid="value" data-carry="amount">0.5</span><span data-carry="fiat">$1</span><p>note</p><div data-flow-footer><button>Go</button></div>'
