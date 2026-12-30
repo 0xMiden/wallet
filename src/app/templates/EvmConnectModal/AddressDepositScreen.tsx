@@ -366,8 +366,13 @@ export const AddressDepositScreen: React.FC<EvmBridgeDepositScreenProps> = props
     allocatorUrl,
     epochToken: fastToken ?? sharedFastToken
   });
+  const [relayRoutePicked, setRelayRoutePicked] = useState(initialForm?.route !== undefined);
+  useEffect(() => {
+    if (relayRoutePicked) setRelayRoutePicked(false);
+  }, [relayRoutePicked]);
   const previewAmounts: RelayAmountsInput = {
     ...relayAmountsInput,
+    circleFee: relayRoute === 'usdcx' ? usdcxQuotedFeeUnits : undefined,
     epochReceive: previews.epochReceive,
     epochQuoteFailed: previews.epochFailed,
     epochQuoteRefused: previews.epochRefused,
@@ -406,7 +411,12 @@ export const AddressDepositScreen: React.FC<EvmBridgeDepositScreenProps> = props
     shownReceive.received ??
     (relayView.waiting
       ? (pickedView.received ??
-        (initialForm?.route === relayRoute && initialForm.amount === amount ? initialForm.received : undefined))
+        (initialForm?.chainId === sourceChainId &&
+        initialForm.token === token &&
+        initialForm.route === relayRoute &&
+        initialForm.amount === amount
+          ? initialForm.received
+          : undefined))
       : undefined);
   const relayUsd = amountValueUsd(unitsValue(typedUnits, sourceDecimals), depositPrice.priceUsd);
   const shownReceivedUsd = amountValueUsd(shownReceive.received, depositPrice.priceUsd);
@@ -1146,7 +1156,7 @@ export const AddressDepositScreen: React.FC<EvmBridgeDepositScreenProps> = props
             relayFeeEstimate={amountRelayFeeEstimate}
             routeName={routeNameOf(relayRoute)}
             routes={routeOptions}
-            routePicked={initialForm?.route !== undefined}
+            routePicked={relayRoutePicked}
             onSelectRoute={id => {
               const picked = availableRelayRoutes.find(candidate => candidate === id);
               if (picked !== undefined) handleRouteChange(picked);

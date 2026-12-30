@@ -107,6 +107,19 @@ export function useRelayRoutePreviews({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [agglayer, circle.calls, gasMode, lock.config, midenAccountId, othersKey, tokenAddress, usdcxSource]
   );
+  const routeScopes = useMemo(() => {
+    const relayExecutor = executor?.toLowerCase() ?? '';
+    const usdcxRouteScope =
+      usdcxSource == null
+        ? ''
+        : usdcxSource.route === 'xreserve'
+          ? `xreserve:${usdcxSource.xReserve.toLowerCase()}`
+          : `cctp-executor:${usdcxSource.tokenMessengerWithFees.toLowerCase()}:${usdcxSource.target.domain}:${usdcxSource.target.xReserve.toLowerCase()}`;
+    return {
+      usdcx: `${relayExecutor}:${midenAccountId}:${usdcxRouteScope}`,
+      agglayer: agglayer == null ? '' : `${agglayer.contractAddress.toLowerCase()}:${agglayer.rollupId}`
+    };
+  }, [agglayer, executor, midenAccountId, usdcxSource]);
   const reserve = useRelayFeeReserve({
     gasMode,
     chainId,
@@ -116,6 +129,7 @@ export function useRelayRoutePreviews({
     // `sponsor` mode has no fee to estimate, and the screen already checks its relayer.
     active: estimating,
     amountTyped,
+    routeScopes,
     estimateCalls,
     pendingRoutes: pendingEstimateRoutesOf(circle.pending, lock.pendingRoutes).filter(route => others.includes(route))
   });
@@ -129,7 +143,15 @@ export function useRelayRoutePreviews({
   const source = relaySource?.address;
   const key =
     enabled && source !== undefined && epochToken !== undefined && routes.includes('epoch') && (sendUnits ?? 0n) > 0n
-      ? [allocatorUrl, source, epochToken.chainId, epochToken.address, epochToken.midenFaucetId, sendUnits].join(':')
+      ? [
+          allocatorUrl,
+          source,
+          midenAccountId,
+          epochToken.chainId,
+          epochToken.address,
+          epochToken.midenFaucetId,
+          sendUnits
+        ].join(':')
       : null;
   const [answer, setAnswer] = useState<EpochAnswer | null>(null);
   const askedKey = useRef<string | null>(null);
