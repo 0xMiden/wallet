@@ -26,7 +26,8 @@ interface OpenedReceipt {
 let opened: OpenedReceipt | null = null;
 
 /** Whether the detail page of `txId` was opened from its row, so it fades in around the flight. */
-export const receiptOpenedFromRow = (txId: string): boolean => opened?.txId === txId;
+export const receiptOpenedFromRow = (txId: string): boolean =>
+  opened !== null && opened.txId === txId && performance.now() - opened.at < ARRIVAL_TTL_MS;
 
 /** The list's side: returns what a row calls as it opens its transaction. */
 export function useReceiptRows(): (txId: string, row: HTMLElement) => void {
@@ -41,6 +42,12 @@ export function useReceiptRows(): (txId: string, row: HTMLElement) => void {
 
 /** The detail page's side: once its hero is drawn (`ready`), the row's values fly into it. */
 export function useReceiptArrival(page: RefObject<HTMLElement>, txId: string, ready: boolean): void {
+  useLayoutEffect(
+    () => () => {
+      if (opened?.txId === txId) opened = null;
+    },
+    [txId]
+  );
   useLayoutEffect(() => {
     const root = page.current;
     if (!ready || !root || opened?.txId !== txId) return undefined;
