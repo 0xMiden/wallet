@@ -15,6 +15,7 @@ import { submitReviewedBridge, walletBridgeBalanceCap } from 'lib/bridge/wallet-
 import { quoteBridgeTransfer } from 'lib/bridge/wallet-transport';
 import { buildEpochWalletClient, getEvmConnection, switchWebWalletChain } from 'lib/epoch/client';
 import { EpochReviewChangedError } from 'lib/epoch/review-error';
+import { readBalanceSnapshot } from 'lib/miden/balance-snapshot';
 import { useAllBalances, useAllTokensBaseMetadata, useMidenContext } from 'lib/miden/front';
 import { zustandProvider } from 'lib/miden/front/guardian-sync';
 import { resolveDisplayMetadata } from 'lib/miden/metadata/resolve';
@@ -49,7 +50,7 @@ export function useCommandBridge() {
   const snapshot = useBridgeConfigSnapshot();
   const nativeFaucetId = useNativeFeeFaucetId();
   const metadata = useAllTokensBaseMetadata();
-  useAllBalances(account?.publicKey ?? '', metadata);
+  const { mutate: retryBalanceRead, balanceReadInFlight } = useAllBalances(account?.publicKey ?? '', metadata);
   // Subscribe through the existing balance/price owners; submission rereads these same authoritative snapshots.
   useWalletStore(state => state.balances);
   useWalletStore(state => state.balancesLoading);
@@ -319,13 +320,33 @@ export function useCommandBridge() {
       : quote?.kind === 'cctp' && quote.authorization.expiresAt !== undefined
         ? quote.authorization.expiresAt * 1000
         : undefined;
-  useQuoteClock(quoteDeadline);
-  const refreshQuote = () => {
+  const balanceRows = sepolia && account ? useWalletStore.getState().balances[account.publicKey] : undefined;
+  const balanceCapturedAt =
+    sepolia && account && (funding === 'funded' || funding === 'insufficient') && balanceRows
+      ? readBalanceSnapshot(balanceRows, {
+          accountId: account.publicKey,
+          network: getEffectiveNetworkName(),
+          rpcUrl: getEffectiveRpcUrl()
+        })?.capturedAt
+      : undefined;
+  const balanceExpiresAt = balanceCapturedAt !== undefined ? balanceCapturedAt + 60_000 : undefined;
+  const clockDeadline =
+    quoteDeadline !== undefined && balanceExpiresAt !== undefined
+      ? Math.min(quoteDeadline, balanceExpiresAt)
+      : (quoteDeadline ?? balanceExpiresAt);
+  useQuoteClock(clockDeadline);
+  const staleReviewError = useRef(false);
+  useEffect(() => {
+    if (!staleReviewError.current) return;
+    staleReviewError.current = false;
+    setError(true);
+  }, [revision]);
+  const refreshQuote = useCallback(() => {
     autoReviewPending.current = false;
     invalidate();
     setQuote(null);
     setRevision(value => value + 1);
-  };
+  }, [invalidate]);
   const expired = sepolia && quoteDeadline !== undefined && quoteDeadline <= Date.now();
   useEffect(() => {
     if (!expired || operationId || pending.current) return;
@@ -356,15 +377,19 @@ export function useCommandBridge() {
   }
   const reviewTransfer = useCallback(() => {
     if (!canReview || !current.current || pending.current || admittedRowId.current) return;
+    if (sepolia && generation.current !== generationAtRender) return;
     if (
       sepolia &&
-      (generation.current !== generationAtRender ||
-        useWalletStore.getState().unlockId !== unlockId ||
+      (useWalletStore.getState().unlockId !== unlockId ||
         gross === undefined ||
         !current.current.networkFeeBudget ||
         !hasSepoliaFunds(current.current.accounts.midenAccount, gross, current.current.networkFeeBudget))
-    )
+    ) {
+      staleReviewError.current = true;
+      refreshQuote();
+      setError(true);
       return;
+    }
     const captured: ReviewedTransfer = structuredClone({ ...current.current, quote: quote ?? undefined });
     try {
       assertReviewedBridge(captured, current.current, Date.now());
@@ -375,7 +400,7 @@ export function useCommandBridge() {
     consent.current = captured;
     if (sepolia) setError(false);
     setReview(captured);
-  }, [canReview, quote, sepolia, generationAtRender, gross, unlockId]);
+  }, [canReview, quote, sepolia, generationAtRender, gross, unlockId, refreshQuote]);
 
   useEffect(() => {
     if (!autoReviewPending.current || !canReview || review || operationId || isSubmitting) return;
@@ -545,6 +570,8 @@ export function useCommandBridge() {
     quoteFailure,
     retryQuote,
     funding,
+    balanceReadInFlight,
+    retryBalanceRead,
     setAmount: (amount: string) => change({ amount }),
     setExternalAccountId: (externalAccountId: string) => change({ externalAccountId }),
     setDirection: (direction: 'in' | 'out') => change({ direction, route: '', amount: '' }),

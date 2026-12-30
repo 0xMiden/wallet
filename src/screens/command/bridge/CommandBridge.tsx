@@ -417,7 +417,31 @@ export function CommandBridge(): React.ReactElement {
           <>
             {bridge.review && <Notice>{t('usdcxCircleWithdrawalNotice')}</Notice>}
             <ErrorLine errorId={amountIssue?.key}>{amountIssue && t(amountIssue.key, amountIssue.values)}</ErrorLine>
-            <ErrorLine errorId={fundingError}>{fundingError && t(fundingError)}</ErrorLine>
+            {bridge.funding === 'unknown' ? (
+              <Notice
+                tone="negative"
+                errorId="tokenDetailBalanceUnavailable"
+                role="alert"
+                trailing={
+                  <Button
+                    type="button"
+                    size="sm"
+                    title={t('retry')}
+                    variant={ButtonVariant.Secondary}
+                    onClick={() => {
+                      hapticLight();
+                      void bridge.retryBalanceRead();
+                    }}
+                    disabled={bridge.balanceReadInFlight}
+                    data-testid="command-bridge-balance-retry"
+                  />
+                }
+              >
+                {t('tokenDetailBalanceUnavailable')}
+              </Notice>
+            ) : (
+              <ErrorLine errorId={fundingError}>{fundingError && t(fundingError)}</ErrorLine>
+            )}
             <ErrorLine
               errorId={quoteFailure && isUserErrorId(quoteFailure.translationKey) ? quoteFailure.translationKey : null}
             >

@@ -101,9 +101,11 @@ jest.mock('@reown/appkit/react', () => ({
 const mockBackFallback = jest.fn();
 jest.mock('app/hooks/useBackWithFallback', () => ({ useBackWithFallback: () => mockBackFallback }));
 jest.mock('app/hooks/useNativeFeeFaucetId', () => ({ __esModule: true, default: () => null }));
+const mockRetryBalanceRead = jest.fn(() => Promise.resolve());
+let mockBalanceReadInFlight = false;
 jest.mock('lib/miden/front', () => ({
   useMidenContext: () => ({ locked: mockLocked, signTransaction: jest.fn() }),
-  useAllBalances: () => ({}),
+  useAllBalances: () => ({ mutate: mockRetryBalanceRead, balanceReadInFlight: mockBalanceReadInFlight }),
   useAllTokensBaseMetadata: () => ({})
 }));
 jest.mock('lib/miden/front/guardian-sync', () => ({ zustandProvider: {} }));
@@ -203,6 +205,7 @@ beforeEach(() => {
   mockNativeCorroborated = true;
   mockNativeScaleKnown = true;
   mockNativeFaucetId = native.faucetId;
+  mockBalanceReadInFlight = false;
   jest.mocked(quoteBridgeTransfer).mockImplementation(async request => quote(request));
 });
 afterEach(() => {
@@ -1353,5 +1356,93 @@ describe('Command Bridge native Circle withdrawals to Sepolia', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('usdcxBelowMinimumBurn');
     expect(screen.getByRole('button', { name: 'reviewDetails' })).toBeDisabled();
     expect(quoteBridgeTransfer).not.toHaveBeenCalled();
+  });
+
+  it('exposes retryBalanceRead and disables the in-screen retry button while balanceReadInFlight is true', async () => {
+    delete mockBalances[accounts.midenAccount];
+    const { result, rerender } = await enter();
+    expect(result.current.funding).toBe('unknown');
+    expect(result.current.balanceReadInFlight).toBe(false);
+    await act(async () => result.current.retryBalanceRead());
+    expect(mockRetryBalanceRead).toHaveBeenCalledTimes(1);
+
+    mockBalanceReadInFlight = true;
+    rerender();
+    expect(result.current.balanceReadInFlight).toBe(true);
+    cleanup();
+
+    mockBalanceReadInFlight = false;
+    const view = () => (
+      <LocationProvider>
+        <CommandDraftProvider scope={scope}>
+          <CommandWorkbench route={{ kind: 'flow', action: 'bridge' }} container={null}>
+            <CommandBridge />
+          </CommandWorkbench>
+        </CommandDraftProvider>
+      </LocationProvider>
+    );
+    const rendered = render(view());
+    fireEvent.click(screen.getByRole('radio', { name: 'commandBridgeOut' }));
+    selectCommandBridgeRoute(circleRoute('sepolia'));
+    fireEvent.change(screen.getByRole('textbox', { name: 'commandBridgeExternalAccount' }), {
+      target: { value: accounts.evmAddress }
+    });
+    fireEvent.change(screen.getByRole('textbox', { name: 'amount' }), { target: { value: '6' } });
+    expect(screen.getByRole('alert')).toHaveTextContent('tokenDetailBalanceUnavailable');
+    const retry = screen.getByTestId('command-bridge-balance-retry');
+    expect(retry).toBeEnabled();
+    fireEvent.click(retry);
+    expect(mockRetryBalanceRead).toHaveBeenCalledTimes(2);
+
+    mockBalanceReadInFlight = true;
+    rendered.rerender(view());
+    expect(screen.getByTestId('command-bridge-balance-retry')).toBeDisabled();
+  });
+
+  it('wakes useQuoteClock when the 60s balance snapshot expires before the quote deadline', async () => {
+    jest.useFakeTimers({ now });
+    jest.spyOn(Date, 'now').mockRestore();
+    try {
+      jest.mocked(quoteBridgeTransfer).mockImplementation(async request => ({
+        ...payout(request),
+        validity: { kind: 'time', expiresAt: now + 120_000 }
+      }));
+      const { result } = await enter();
+      expect(result.current.funding).toBe('funded');
+      expect(result.current.canReview).toBe(true);
+      act(() => result.current.reviewTransfer());
+      expect(result.current.review).toBeDefined();
+
+      await act(async () => {
+        jest.advanceTimersByTime(60_000);
+      });
+      expect(result.current.funding).toBe('unknown');
+      expect(result.current.review).toBeUndefined();
+      expect(result.current.quote).toBeNull();
+      expect(result.current.canReview).toBe(false);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('invalidates and surfaces an error instead of returning silently when reviewTransfer sees stale balance', async () => {
+    const { result } = await enter();
+    expect(result.current.canReview).toBe(true);
+    balance('3000000');
+    await act(async () => result.current.reviewTransfer());
+    expect(result.current.review).toBeUndefined();
+    expect(result.current.error).toBe(true);
+    expect(result.current.funding).toBe('insufficient');
+    expect(result.current.quote).toBeNull();
+  });
+
+  it('invalidates and surfaces an error instead of returning silently when reviewTransfer sees stale unlock', async () => {
+    const { result } = await enter();
+    expect(result.current.canReview).toBe(true);
+    mockState.unlockId = 'session-two';
+    await act(async () => result.current.reviewTransfer());
+    expect(result.current.review).toBeUndefined();
+    expect(result.current.error).toBe(true);
+    expect(quoteBridgeTransfer).toHaveBeenCalledTimes(2);
   });
 });
