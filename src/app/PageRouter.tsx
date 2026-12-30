@@ -1,4 +1,4 @@
-import React, { FC, useEffect, useLayoutEffect, useMemo, useSyncExternalStore } from 'react';
+import React, { FC, useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from 'react';
 
 import RootSuspenseFallback from 'app/a11y/RootSuspenseFallback';
 import { OpenInFullPage, useAppEnv } from 'app/env';
@@ -133,6 +133,16 @@ function decodeParam(value: string | null | undefined): string | undefined {
     return undefined;
   }
 }
+
+const ReceiptDetailsPage: React.FC<{ transactionId: string }> = ({ transactionId }) => {
+  // Latch on mount so TTL expiry after 600ms never flips dissolve -> slide mid-visit.
+  const [entrance] = useState<'dissolve' | 'slide'>(() => (receiptOpenedFromRow(transactionId) ? 'dissolve' : 'slide'));
+  return (
+    <FullScreenPage entrance={entrance}>
+      <HistoryDetails key={transactionId} transactionId={transactionId} />
+    </FullScreenPage>
+  );
+};
 
 function decodeNonNegativeInt(value: string | null | undefined): number | undefined {
   const decoded = decodeParam(value);
@@ -453,13 +463,7 @@ const ROUTE_MAP = Woozie.Router.createMap<RouteContext>([
       ctx.command ? (
         <HistoryDetails key={transactionId} transactionId={transactionId!} />
       ) : (
-        <FullScreenPage
-          key={`history-details-${transactionId}`}
-          // Opened from its Activity row, the page fades in around the row's icon and amount on their way up.
-          entrance={receiptOpenedFromRow(transactionId!) ? 'dissolve' : 'slide'}
-        >
-          <HistoryDetails key={transactionId} transactionId={transactionId!} />
-        </FullScreenPage>
+        <ReceiptDetailsPage key={`history-details-${transactionId}`} transactionId={transactionId!} />
       )
     )
   ],
