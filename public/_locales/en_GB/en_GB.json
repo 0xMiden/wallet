@@ -2371,7 +2371,7 @@
   "recoverFundsRelayAddress": "Your deposit address",
   "recoverFundsRelayWithdrawBlocksBridge": "Forced withdrawal blocks new Fast bridge-ins of $token$ from your deposit address. After you recover your funds, disable withdrawal to bridge again.",
   "recoverFundsRelayWithdrawn": "The tokens are back at your deposit address $address$.",
-  "recoverFundsRelayWithdrawnDepositAgain": "The tokens are back at your deposit address. To bridge them, start a new deposit of the same token on $network$, for the amount you withdrew or less. You do not need to send them again.",
+  "recoverFundsRelayWithdrawnDepositAgain": "The tokens are back at your deposit address on $network$. To bridge them, start a new deposit of the same token there. Enter the amount you withdrew or less. You do not need to send the tokens again.",
   "recoverFundsRelayNewDeposit": "Start a new deposit",
   "bridgeWithdrawalTitle": "Check Fast bridge access",
   "bridgeWithdrawalChecking": "Checking the withdrawal status for this token and wallet.",

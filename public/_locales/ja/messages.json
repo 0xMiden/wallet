@@ -11013,8 +11013,8 @@
     }
   },
   "recoverFundsRelayWithdrawnDepositAgain": {
-    "message": "トークンはお客様の預入アドレスに戻っています。これらを移行するには、$network$上で、引き出した金額以下を上限として、同じトークンの新規預入を開始してください。再度送信する必要はありません。",
-    "englishSource": "The tokens are back at your deposit address. To bridge them, start a new deposit of the same token on $network$, for the amount you withdrew or less. You do not need to send them again.",
+    "message": "トークンは$network$上のあなたの預入アドレスに戻っています。それらをブリッジするには、そこで同じトークンの新規預入を開始してください。引き出した金額以下を入力してください。トークンを再度送信する必要はありません。",
+    "englishSource": "The tokens are back at your deposit address on $network$. To bridge them, start a new deposit of the same token there. Enter the amount you withdrew or less. You do not need to send the tokens again.",
     "placeholders": {
       "network": {
         "content": "$1"

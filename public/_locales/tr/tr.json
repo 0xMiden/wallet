@@ -2369,7 +2369,7 @@
   "recoverFundsRelayAddress": "Para yatırma adresiniz",
   "recoverFundsRelayWithdrawBlocksBridge": "Zorunlu para çekme işlemi, para yatırma adresinizden $token$'ın yeni Fast köprülemelerini engeller. Paranızı geri aldıktan sonra, tekrar köprüleme yapabilmek için para çekme işlemini devre dışı bırakın.",
   "recoverFundsRelayWithdrawn": "Token'lar, $address$ adresindeki mevduat adresinize geri gönderilmiştir.",
-  "recoverFundsRelayWithdrawnDepositAgain": "Token'lar tekrar para yatırma adresinize geri döndü. Bunları aktarmak için, $network$ üzerinde, çektiğiniz tutar kadar veya daha az bir miktarda aynı token'dan yeni bir para yatırma işlemi başlatın. Bunları tekrar göndermenize gerek yoktur.",
+  "recoverFundsRelayWithdrawnDepositAgain": "Token'lar $network$ üzerindeki para yatırma adresinize geri döndü. Bunları aktarmak için, orada aynı token ile yeni bir para yatırma işlemi başlatın. Çektiğiniz tutarı veya daha azını girin. Token'ları tekrar göndermenize gerek yoktur.",
   "recoverFundsRelayNewDeposit": "Yeni bir para yatırma işlemi başlatın",
   "bridgeWithdrawalTitle": "Hızlı köprü erişimini kontrol edin",
   "bridgeWithdrawalChecking": "Bu token ve cüzdanın para çekme durumunu kontrol etmek.",

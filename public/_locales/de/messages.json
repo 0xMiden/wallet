@@ -11023,8 +11023,8 @@
     }
   },
   "recoverFundsRelayWithdrawnDepositAgain": {
-    "message": "Die Token befinden sich wieder auf Ihrer Einzahlungsadresse. Um sie zu überbrücken, starten Sie eine neue Einzahlung desselben Tokens auf $network$ in Höhe des Betrags, den Sie abgehoben haben, oder weniger. Sie müssen sie nicht erneut senden.",
-    "englishSource": "The tokens are back at your deposit address. To bridge them, start a new deposit of the same token on $network$, for the amount you withdrew or less. You do not need to send them again.",
+    "message": "Die Token befinden sich wieder auf Ihrer Einzahlungsadresse bei $network$. Um sie zu überführen, starten Sie dort eine neue Einzahlung desselben Tokens. Geben Sie den Betrag ein, den Sie abgehoben haben, oder einen geringeren Betrag. Sie müssen die Token nicht erneut senden.",
+    "englishSource": "The tokens are back at your deposit address on $network$. To bridge them, start a new deposit of the same token there. Enter the amount you withdrew or less. You do not need to send the tokens again.",
     "placeholders": {
       "network": {
         "content": "$1"

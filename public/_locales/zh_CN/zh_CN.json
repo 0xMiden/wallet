@@ -2371,7 +2371,7 @@
   "recoverFundsRelayAddress": "您的充值地址",
   "recoverFundsRelayWithdrawBlocksBridge": "强制提现将阻止从您的存款地址进行新的$token$快速桥接。在您取回资金后，请禁用提现功能以重新开启桥接。",
   "recoverFundsRelayWithdrawn": "代币已返还至您的充值地址 $address$。",
-  "recoverFundsRelayWithdrawnDepositAgain": "代币已返还至您的充值地址。若要进行跨链转移，请在$network$上发起同一代币的新充值，金额应等于或低于您此前提取的金额。您无需再次发送这些代币。",
+  "recoverFundsRelayWithdrawnDepositAgain": "代币已返回您在$network$上的充值地址。要将它们转回，请在该平台发起同一代币的新充值操作。输入您提取的金额或更少的金额。您无需再次发送这些代币。",
   "recoverFundsRelayNewDeposit": "开始新的存款",
   "bridgeWithdrawalTitle": "查看 Fast Bridge 访问权限",
   "bridgeWithdrawalChecking": "正在查询该代币和钱包的提现状态。",

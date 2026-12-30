@@ -11012,6 +11012,15 @@
       }
     }
   },
+  "recoverFundsRelayWithdrawnDepositAgain": {
+    "message": "代幣已返還至您在 $network$ 上的存款地址。若要進行跨鏈轉移，請在該處針對同一種代幣啟動新的存款操作。輸入您提領的金額或更低的數額。您無需再次發送這些代幣。",
+    "englishSource": "The tokens are back at your deposit address on $network$. To bridge them, start a new deposit of the same token there. Enter the amount you withdrew or less. You do not need to send the tokens again.",
+    "placeholders": {
+      "network": {
+        "content": "$1"
+      }
+    }
+  },
   "recoverFundsRelayNewDeposit": {
     "message": "開始新的存款",
     "englishSource": "Start a new deposit"

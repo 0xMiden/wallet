@@ -2361,7 +2361,7 @@
   "recoverFundsRelayAddress": "Ihre Einzahlungsadresse",
   "recoverFundsRelayWithdrawBlocksBridge": "Eine erzwungene Auszahlung blockiert neue „Fast Bridge-Ins“ von $token$ von Ihrer Einzahlungsadresse. Nachdem Sie Ihre Gelder wiedererlangt haben, deaktivieren Sie die Auszahlung, um erneut eine Überweisung vornehmen zu können.",
   "recoverFundsRelayWithdrawn": "Die Token befinden sich wieder auf Ihrer Einzahlungsadresse $address$.",
-  "recoverFundsRelayWithdrawnDepositAgain": "Die Token befinden sich wieder auf Ihrer Einzahlungsadresse. Um sie zu überbrücken, starten Sie eine neue Einzahlung desselben Tokens auf $network$ in Höhe des Betrags, den Sie abgehoben haben, oder weniger. Sie müssen sie nicht erneut senden.",
+  "recoverFundsRelayWithdrawnDepositAgain": "Die Token befinden sich wieder auf Ihrer Einzahlungsadresse bei $network$. Um sie zu überführen, starten Sie dort eine neue Einzahlung desselben Tokens. Geben Sie den Betrag ein, den Sie abgehoben haben, oder einen geringeren Betrag. Sie müssen die Token nicht erneut senden.",
   "recoverFundsRelayNewDeposit": "Eine neue Einzahlung starten",
   "bridgeWithdrawalTitle": "Schnellen Zugang zur Fast Bridge prüfen",
   "bridgeWithdrawalChecking": "Überprüfung des Auszahlungsstatus für diesen Token und diese Wallet.",

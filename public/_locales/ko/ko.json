@@ -2371,7 +2371,7 @@
   "recoverFundsRelayAddress": "입금 주소",
   "recoverFundsRelayWithdrawBlocksBridge": "강제 인출은 귀하의 예치 주소에서 $token$의 새로운 Fast 브리지 인을 차단합니다. 자금을 회수한 후에는 다시 브리지를 이용하려면 인출 기능을 비활성화하십시오.",
   "recoverFundsRelayWithdrawn": "토큰이 귀하의 예치 주소 $address$로 돌아왔습니다.",
-  "recoverFundsRelayWithdrawnDepositAgain": "토큰은 귀하의 입금 주소로 돌아왔습니다. 토큰을 이전하려면, $network$에서 인출한 금액 이하로 동일한 토큰에 대한 새로운 입금을 시작하십시오. 토큰을 다시 보낼 필요는 없습니다.",
+  "recoverFundsRelayWithdrawnDepositAgain": "토큰은 $network$의 귀하의 입금 주소로 돌아왔습니다. 토큰을 이체하려면, 해당 주소에서 동일한 토큰에 대한 새로운 입금을 시작하십시오. 인출한 금액 이하를 입력하십시오. 토큰을 다시 보낼 필요는 없습니다.",
   "recoverFundsRelayNewDeposit": "새로운 입금 시작",
   "bridgeWithdrawalTitle": "Fast Bridge 접속 확인",
   "bridgeWithdrawalChecking": "이 토큰과 지갑의 인출 상태를 확인 중입니다.",

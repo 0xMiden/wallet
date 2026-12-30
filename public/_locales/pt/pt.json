@@ -2362,7 +2362,7 @@
   "recoverFundsRelayAddress": "Seu endereço de depósito",
   "recoverFundsRelayWithdrawBlocksBridge": "A retirada forçada bloqueia novas transferências rápidas (Fast bridge-ins) de $token$ a partir do seu endereço de depósito. Depois de recuperar seus fundos, desative a retirada para realizar novas transferências.",
   "recoverFundsRelayWithdrawn": "Os tokens estão de volta no seu endereço de depósito $address$.",
-  "recoverFundsRelayWithdrawnDepositAgain": "Os tokens estão de volta ao seu endereço de depósito. Para transferi-los, inicie um novo depósito do mesmo token na $network$, no valor que você retirou ou menos. Você não precisa enviá-los novamente.",
+  "recoverFundsRelayWithdrawnDepositAgain": "Os tokens estão de volta ao seu endereço de depósito na $network$. Para transferi-los, inicie um novo depósito do mesmo token nesse endereço. Insira o valor que você retirou ou um valor menor. Você não precisa enviar os tokens novamente.",
   "recoverFundsRelayNewDeposit": "Iniciar um novo depósito",
   "bridgeWithdrawalTitle": "Verifique o acesso rápido à ponte",
   "bridgeWithdrawalChecking": "Verificando o status de retirada deste token e desta carteira.",

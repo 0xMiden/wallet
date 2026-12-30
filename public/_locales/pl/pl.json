@@ -2366,7 +2366,7 @@
   "recoverFundsRelayAddress": "Twój adres do wpłat",
   "recoverFundsRelayWithdrawBlocksBridge": "Wymuszona wypłata blokuje nowe szybkie transfery $token$ z adresu depozytowego. Po odzyskaniu środków należy wyłączyć wypłatę, aby ponownie umożliwić transfer.",
   "recoverFundsRelayWithdrawn": "Tokeny powróciły na Twój adres depozytowy $address$.",
-  "recoverFundsRelayWithdrawnDepositAgain": "Tokeny powróciły na Twój adres depozytowy. Aby je przenieść, zainicjuj nową wpłatę tego samego tokenu w sieci $network$ na kwotę równą wycofanej lub mniejszą. Nie musisz wysyłać ich ponownie.",
+  "recoverFundsRelayWithdrawnDepositAgain": "Tokeny powróciły na Twój adres depozytowy w sieci $network$. Aby je przenieść, zainicjuj tam nową wpłatę tego samego tokenu. Wprowadź kwotę równą wycofanej kwocie lub mniejszą. Nie musisz ponownie wysyłać tokenów.",
   "recoverFundsRelayNewDeposit": "Rozpocznij nową wpłatę",
   "bridgeWithdrawalTitle": "Sprawdź szybki dostęp do mostu",
   "bridgeWithdrawalChecking": "Sprawdzanie statusu wypłaty dla tego tokenu i portfela.",

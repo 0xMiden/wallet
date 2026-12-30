@@ -11021,8 +11021,8 @@
     }
   },
   "recoverFundsRelayWithdrawnDepositAgain": {
-    "message": "Los tokens han vuelto a tu dirección de depósito. Para transferirlos, inicia un nuevo depósito del mismo token en $network$, por el importe que retiraste o menos. No es necesario que los envíes de nuevo.",
-    "englishSource": "The tokens are back at your deposit address. To bridge them, start a new deposit of the same token on $network$, for the amount you withdrew or less. You do not need to send them again.",
+    "message": "Los tokens han vuelto a tu dirección de depósito en $network$. Para transferirlos, inicia allí un nuevo depósito del mismo token. Introduce la cantidad que retiraste o una cantidad inferior. No es necesario que envíes los tokens de nuevo.",
+    "englishSource": "The tokens are back at your deposit address on $network$. To bridge them, start a new deposit of the same token there. Enter the amount you withdrew or less. You do not need to send the tokens again.",
     "placeholders": {
       "network": {
         "content": "$1"

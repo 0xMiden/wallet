@@ -11015,8 +11015,8 @@
     }
   },
   "recoverFundsRelayWithdrawnDepositAgain": {
-    "message": "Token'lar tekrar para yatırma adresinize geri döndü. Bunları aktarmak için, $network$ üzerinde, çektiğiniz tutar kadar veya daha az bir miktarda aynı token'dan yeni bir para yatırma işlemi başlatın. Bunları tekrar göndermenize gerek yoktur.",
-    "englishSource": "The tokens are back at your deposit address. To bridge them, start a new deposit of the same token on $network$, for the amount you withdrew or less. You do not need to send them again.",
+    "message": "Token'lar $network$ üzerindeki para yatırma adresinize geri döndü. Bunları aktarmak için, orada aynı token ile yeni bir para yatırma işlemi başlatın. Çektiğiniz tutarı veya daha azını girin. Token'ları tekrar göndermenize gerek yoktur.",
+    "englishSource": "The tokens are back at your deposit address on $network$. To bridge them, start a new deposit of the same token there. Enter the amount you withdrew or less. You do not need to send the tokens again.",
     "placeholders": {
       "network": {
         "content": "$1"

@@ -2371,7 +2371,7 @@
   "recoverFundsRelayAddress": "お客様の預入アドレス",
   "recoverFundsRelayWithdrawBlocksBridge": "強制引き出しを行うと、預入アドレスからの$token$の新たなFastブリッジインがブロックされます。資金を回収した後は、再度ブリッジを行うために引き出し機能を無効にしてください。",
   "recoverFundsRelayWithdrawn": "トークンは、お客様の預入アドレス $address$ に戻りました。",
-  "recoverFundsRelayWithdrawnDepositAgain": "トークンはお客様の預入アドレスに戻っています。これらを移行するには、$network$上で、引き出した金額以下を上限として、同じトークンの新規預入を開始してください。再度送信する必要はありません。",
+  "recoverFundsRelayWithdrawnDepositAgain": "トークンは$network$上のあなたの預入アドレスに戻っています。それらをブリッジするには、そこで同じトークンの新規預入を開始してください。引き出した金額以下を入力してください。トークンを再度送信する必要はありません。",
   "recoverFundsRelayNewDeposit": "新しい預入を開始する",
   "bridgeWithdrawalTitle": "Fast Bridgeへのアクセスを確認",
   "bridgeWithdrawalChecking": "このトークンおよびウォレットの出金状況を確認しています。",

@@ -11019,8 +11019,8 @@
     }
   },
   "recoverFundsRelayWithdrawnDepositAgain": {
-    "message": "Les jetons sont de retour à votre adresse de dépôt. Pour les transférer, effectuez un nouveau dépôt du même jeton sur $network$, pour un montant égal ou inférieur à celui que vous avez retiré. Vous n’avez pas besoin de les envoyer à nouveau.",
-    "englishSource": "The tokens are back at your deposit address. To bridge them, start a new deposit of the same token on $network$, for the amount you withdrew or less. You do not need to send them again.",
+    "message": "Les jetons se trouvent à nouveau sur votre adresse de dépôt sur $network$. Pour les transférer, lancez un nouveau dépôt du même jeton sur cette plateforme. Saisissez le montant que vous avez retiré ou un montant inférieur. Vous n’avez pas besoin de renvoyer les jetons.",
+    "englishSource": "The tokens are back at your deposit address on $network$. To bridge them, start a new deposit of the same token there. Enter the amount you withdrew or less. You do not need to send the tokens again.",
     "placeholders": {
       "network": {
         "content": "$1"

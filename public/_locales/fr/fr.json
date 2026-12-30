@@ -2365,7 +2365,7 @@
   "recoverFundsRelayAddress": "Votre adresse de dépôt",
   "recoverFundsRelayWithdrawBlocksBridge": "Un retrait forcé bloque les nouveaux transferts Fast vers $token$ depuis votre adresse de dépôt. Une fois vos fonds récupérés, désactivez le retrait pour pouvoir effectuer à nouveau des transferts.",
   "recoverFundsRelayWithdrawn": "Les tokens sont de retour à votre adresse de dépôt $address$.",
-  "recoverFundsRelayWithdrawnDepositAgain": "Les jetons sont de retour à votre adresse de dépôt. Pour les transférer, effectuez un nouveau dépôt du même jeton sur $network$, pour un montant égal ou inférieur à celui que vous avez retiré. Vous n’avez pas besoin de les envoyer à nouveau.",
+  "recoverFundsRelayWithdrawnDepositAgain": "Les jetons se trouvent à nouveau sur votre adresse de dépôt sur $network$. Pour les transférer, lancez un nouveau dépôt du même jeton sur cette plateforme. Saisissez le montant que vous avez retiré ou un montant inférieur. Vous n’avez pas besoin de renvoyer les jetons.",
   "recoverFundsRelayNewDeposit": "Lancer un nouveau dépôt",
   "bridgeWithdrawalTitle": "Vérifier l’accès rapide au pont",
   "bridgeWithdrawalChecking": "Vérification du statut de retrait pour ce jeton et ce portefeuille.",
