@@ -512,14 +512,22 @@ describe('no App Tracking Transparency, and no advertising identifier', () => {
     expect(violations).toEqual([]);
   });
 
-  it('asks for no permission prompt on iOS beyond Face ID and the camera', () => {
+  // The microphone and speech recognition are the Bread helper's voice input, asked for when the user taps its mic.
+  const allowedPrompts = [
+    'NSFaceIDUsageDescription',
+    'NSCameraUsageDescription',
+    'NSMicrophoneUsageDescription',
+    'NSSpeechRecognitionUsageDescription'
+  ];
+
+  it('asks for no permission prompt on iOS beyond Face ID, the camera and voice input', () => {
     // Structural rather than textual: this sees a tracking key added under a
     // spelling the token list above has never heard of.
     const declared = captured(fileText(IOS_PLIST), PLIST_KEY).filter(key => key.endsWith('UsageDescription'));
     expect(declared.length).toBeGreaterThan(0);
     expect(
       declared
-        .filter(key => key !== 'NSFaceIDUsageDescription' && key !== 'NSCameraUsageDescription')
+        .filter(key => !allowedPrompts.includes(key))
         .map(
           key =>
             `${IOS_PLIST} declares ${key}. Every NS*UsageDescription is a permission prompt shown to the user; adding one is a privacy decision, and NSUserTrackingUsageDescription in particular is the ATT prompt the wallet promises never to show.`
