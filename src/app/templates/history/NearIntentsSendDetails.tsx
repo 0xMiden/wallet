@@ -179,14 +179,14 @@ export const NearIntentsSendDetails: FC<NearIntentsSendDetailsProps> = ({
               {oneClickNetworkLabel(t, originAsset.blockchain, tracking)}
             </DetailRow>
             <DetailRow label={t('oneClickNetwork')}>{tracking.network}</DetailRow>
-            {pairHero && originRow(t('oneClickAmount'), quote.quote.amountIn)}
+            {pairHero && originRow(t('oneClickAmount'), quote.quote.amountIn, 'exact')}
             {!pairHero && failed && quotedText && (
               <DetailRow label={t('oneClickOutputAmount')} token={outputToken}>
                 {quotedText}
               </DetailRow>
             )}
             {(deliveredText || failed) && minimumRow}
-            {originRow(t('oneClickDepositAmount'), swap?.depositedAmount)}
+            {originRow(t('oneClickDepositAmount'), swap?.depositedAmount, 'exact')}
             {!failed && refundRow}
             {showsDepositAddress && tracking.depositAddress && (
               <DetailRow label={t('oneClickDepositAddress')}>

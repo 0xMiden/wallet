@@ -31,7 +31,7 @@ const SLATE_ICON_BG = TRANSACTION_COLORS.bridge;
 export const isGuardianOp = (txType: IHistoryEntry['txType']): boolean => STRUCTURAL_GUARDIAN_TYPES.includes(txType);
 
 /** A transaction a connected app asked for. Its persisted icon is DEFAULT too, though nothing says money arrived. */
-const isAppTransaction = (entry: IHistoryEntry): boolean =>
+export const isAppTransaction = (entry: IHistoryEntry): boolean =>
   entry.txType === 'execute' && (entry.transactionIcon ?? 'DEFAULT') === 'DEFAULT';
 
 /**

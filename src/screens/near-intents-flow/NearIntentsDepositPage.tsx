@@ -10,7 +10,6 @@ import { PairAmounts } from 'components/ui/PairAmounts';
 import { Spinner } from 'components/ui/Spinner';
 import { StatusBadge } from 'components/ui/StatusBadge';
 import type { IOneClickTrackingData } from 'lib/miden/db/types';
-import { hapticLight } from 'lib/mobile/haptics';
 import { openWalletPayment } from 'lib/mobile/wallet-payments';
 import { nearIntentsDepositHasKnownPayment } from 'lib/one-click/expiry';
 import { depositPaymentLinks, type WalletPaymentLink } from 'lib/one-click/payment-links';
@@ -155,7 +154,6 @@ const NearIntentsDepositScreenView: React.FC<NearIntentsDepositScreenViewProps> 
     case 'success': {
       const { amount, ...hero } = nearIntentsDepositHero(t, tracking);
       const done = () => {
-        hapticLight();
         goHome();
       };
       return (
@@ -170,7 +168,6 @@ const NearIntentsDepositScreenView: React.FC<NearIntentsDepositScreenViewProps> 
             secondaryAction={{
               label: t('depositFlowDepositAgain'),
               onClick: () => {
-                hapticLight();
                 navigate(DEPOSIT_SCREEN_PATH);
               },
               variant: ButtonVariant.Secondary,

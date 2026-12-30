@@ -36,7 +36,7 @@ import HistoryItem from './HistoryItem';
 import { HistoryEntryType, IHistoryEntry, midenNameRowTitle } from './IHistoryEntry';
 import type { PendingActivityItem } from './PendingActivityCard';
 import { useReceiptRows } from './receipt-flight';
-import { isGuardianOp } from './TransactionIcon';
+import { isAppTransaction, isGuardianOp } from './TransactionIcon';
 import {
   bridgeInRowDisplay,
   bridgeRowDisplay,
@@ -288,6 +288,9 @@ function buildRowProps(
     );
     iconBg = earnFailed ? 'bg-status-negative' : 'bg-tx-earn';
     amountDirection = 'negative';
+  } else if (isAppTransaction(entry)) {
+    iconNode = <Icon name={IconName.Apps} size="sm" fill="currentColor" className="text-pure-white" />;
+    iconBg = 'bg-tx-bridge';
   } else {
     iconNode = <Icon name={IconName.More} size="sm" fill="currentColor" className="text-ink" />;
   }
@@ -580,9 +583,14 @@ const ListItem = React.forwardRef<HTMLDivElement, ListItemProps>(function ListIt
         delay: afterExit ? durations.fast : durations.exit,
         ease: easings.easeOutCubic
       };
+  const setItemRef = (node: HTMLDivElement | null) => {
+    node?.toggleAttribute('inert', !present);
+    if (typeof ref === 'function') ref(node);
+    else if (ref) ref.current = node;
+  };
   return (
     <motion.div
-      ref={ref}
+      ref={setItemRef}
       layout={move ? 'position' : undefined}
       variants={listItemVariants}
       initial={instant ? false : 'hidden'}
