@@ -48,12 +48,13 @@ export async function quoteXReserve(request: QuoteRequest, signal: AbortSignal):
       const chainId = route.recovery.config.supportedEvmChains[route.destination.network]!.chainId;
       validateUsdcxWithdrawal(route.source.faucetId, chainId, gross);
       const { readUsdcxMinimumBurn } = await import('lib/usdcx/burn');
-      const minimum = await readUsdcxMinimumBurn({ requireProof: gross < USDCX_BURN_CHECK_THRESHOLD });
+      signal.throwIfAborted();
+      const minimum = await readUsdcxMinimumBurn({ requireProof: gross < USDCX_BURN_CHECK_THRESHOLD, signal });
       assertCurrent();
       validateUsdcxWithdrawal(route.source.faucetId, chainId, gross, minimum);
     }
     let result: QuoteResult;
-    if (route.mode === 'send') result = await quoteXReserveWithdrawal(request);
+    if (route.mode === 'send') result = await quoteXReserveWithdrawal(request, signal);
     else {
       const chain = route.recovery.config.supportedEvmChains[route.source.network];
       if (!chain) throw new Error('Circle source unavailable');

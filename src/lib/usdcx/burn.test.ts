@@ -1,4 +1,4 @@
-import { Note } from '@miden-sdk/miden-sdk/lazy';
+import { Note, RpcClient } from '@miden-sdk/miden-sdk/lazy';
 
 import { initiateBridgedSendTransaction } from 'lib/miden/transaction/initiate';
 import { getNativeAssetId } from 'lib/miden-chain/native-asset';
@@ -117,6 +117,49 @@ describe('readUsdcxMinimumBurn', () => {
     } finally {
       jest.useRealTimers();
     }
+  });
+
+  it('rejects with signal.reason before allocating an RpcClient when already aborted', async () => {
+    const controller = new AbortController();
+    const reason = new Error('pre-aborted');
+    controller.abort(reason);
+    await expect(readUsdcxMinimumBurn({ signal: controller.signal })).rejects.toBe(reason);
+    expect(RpcClient).not.toHaveBeenCalled();
+    expect(mockGetAccountProof).not.toHaveBeenCalled();
+    expect(console.warn).not.toHaveBeenCalled();
+  });
+
+  it('skips withRpcTimeout retries and propagates signal.reason when aborted on failure', async () => {
+    const controller = new AbortController();
+    const reason = new Error('abort after first failure');
+    mockGetAccountProof.mockImplementationOnce(async () => {
+      controller.abort(reason);
+      throw new Error('node down');
+    });
+    await expect(readUsdcxMinimumBurn({ signal: controller.signal })).rejects.toBe(reason);
+    expect(RpcClient).toHaveBeenCalledTimes(1);
+    expect(mockGetAccountProof).toHaveBeenCalledTimes(1);
+    expect(console.warn).not.toHaveBeenCalled();
+  });
+
+  it('aborts a pending read immediately without retrying or allocating a second RpcClient', async () => {
+    const controller = new AbortController();
+    const reason = new Error('abort in flight');
+    let rejectProof!: (err: unknown) => void;
+    mockGetAccountProof.mockImplementationOnce(
+      () =>
+        new Promise((_resolve, reject) => {
+          rejectProof = reject;
+        })
+    );
+    const pending = readUsdcxMinimumBurn({ signal: controller.signal });
+    await Promise.resolve();
+    controller.abort(reason);
+    await expect(pending).rejects.toBe(reason);
+    rejectProof(new Error('late failure'));
+    expect(RpcClient).toHaveBeenCalledTimes(1);
+    expect(mockGetAccountProof).toHaveBeenCalledTimes(1);
+    expect(console.warn).not.toHaveBeenCalled();
   });
 });
 

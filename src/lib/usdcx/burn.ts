@@ -74,17 +74,27 @@ const BASE_CIRCLE_DOMAIN = 6;
 /**
  * Read the faucet minimum from its account proof. Review can display the wallet minimum during a failed read.
  */
-export async function readUsdcxMinimumBurn({ requireProof = false }: { requireProof?: boolean } = {}): Promise<bigint> {
+export async function readUsdcxMinimumBurn({
+  requireProof = false,
+  signal
+}: { requireProof?: boolean; signal?: AbortSignal } = {}): Promise<bigint> {
+  signal?.throwIfAborted();
   let onChain: bigint | undefined;
   try {
     const proof = await withRpcTimeout(
-      () => readWithOwnRpcClient(rpc => rpc.getAccountProof(accountRefToSdk(requireUsdcxFaucetId()))),
-      'usdcx minimum burn'
+      () => {
+        signal?.throwIfAborted();
+        return readWithOwnRpcClient(rpc => rpc.getAccountProof(accountRefToSdk(requireUsdcxFaucetId())));
+      },
+      'usdcx minimum burn',
+      { signal }
     );
     onChain = proof.getStorageSlotValue(USDCX_MIN_BURN_SLOT)?.toFelts()[0]?.asInt();
-  } catch {
+  } catch (error) {
+    if (signal?.aborted) throw signal.reason;
     console.warn('USDCx minimum burn read failed');
   }
+  signal?.throwIfAborted();
   if (requireProof && onChain === undefined) throw new UsdcxBurnError('usdcxBurnMinimumUnavailable');
   return onChain !== undefined && onChain > USDCX_MIN_BURN ? onChain : USDCX_MIN_BURN;
 }
@@ -237,14 +247,14 @@ export async function initiateUsdcxBurn(args: {
   const { domain } = destination;
   if (sepolia) validateUsdcxWithdrawal(faucetId, destinationChainId, amount);
   const smallBurn = amount < USDCX_BURN_CHECK_THRESHOLD;
-  const minimum = await awaitWithAbort(readUsdcxMinimumBurn({ requireProof: smallBurn }), signal);
+  const minimum = await awaitWithAbort(readUsdcxMinimumBurn({ requireProof: smallBurn, signal }), signal);
   validateUsdcxWithdrawal(faucetId, destinationChainId, amount, minimum);
   await assertCurrent();
   let expiresAt: number | undefined;
   if (operation) {
     const { review } = operation;
     const fresh = await awaitWithAbort(
-      quoteXReserveWithdrawal({ route: review.route, amount: review.amount, ...review.accounts }),
+      quoteXReserveWithdrawal({ route: review.route, amount: review.amount, ...review.accounts }, signal),
       signal
     );
     if (sepolia) {

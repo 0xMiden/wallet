@@ -16,7 +16,7 @@ import {
 import { field, unsignedDecimal } from './cctp-schema';
 import { postCircleJson } from './circle-http';
 
-export async function quoteXReserveWithdrawal(request: QuoteRequest): Promise<QuoteResult> {
+export async function quoteXReserveWithdrawal(request: QuoteRequest, signal?: AbortSignal): Promise<QuoteResult> {
   const { route, amount, midenAccount, evmAddress } = request;
   validateTransferAmount(route, amount);
   const chain = route.recovery.config.supportedEvmChains[route.destination.network];
@@ -39,7 +39,8 @@ export async function quoteXReserveWithdrawal(request: QuoteRequest): Promise<Qu
     faucetId: route.source.faucetId,
     midenAccount,
     evmAddress,
-    destination
+    destination,
+    signal
   });
 }
 
@@ -49,14 +50,17 @@ export async function readXReserveWithdrawalQuote({
   faucetId,
   midenAccount,
   evmAddress,
-  destination
+  destination,
+  signal
 }: {
   amount: bigint;
   faucetId: string;
   midenAccount: string;
   evmAddress: string;
   destination: UsdcxDestination;
+  signal?: AbortSignal;
 }): Promise<QuoteResult> {
+  signal?.throwIfAborted();
   const sources = [...usdcxSourceChains().values()].filter(source => source.route === 'xreserve');
   const arc = sources.length === 1 ? sources[0] : undefined;
   if (!arc || arc.route !== 'xreserve' || !isAddress(evmAddress))
@@ -64,20 +68,25 @@ export async function readXReserveWithdrawalQuote({
   const recipient = padHex(evmAddress, { size: 32 }).toLowerCase();
   const token = padHex(destination.usdc, { size: 32 }).toLowerCase();
   const depositor = usdcxRemoteRecipientFor(midenAccount).toLowerCase();
-  const body = await postCircleJson(`${arc.attestationApi}/v1/prepare-withdrawal`, {
-    batches: [
-      {
-        token: 'USDC',
-        remoteDomain: arc.midenDomain,
-        remoteDepositor: depositor,
-        finalDestinationDomain: destination.domain,
-        finalDestinationRecipient: recipient,
-        valueIncludingFees: formatUnits(amount, 6),
-        useCircleForwarding: true,
-        forwardingOptions: { maxFee: '0.300000', usesFastFinality: true }
-      }
-    ]
-  });
+  const body = await postCircleJson(
+    `${arc.attestationApi}/v1/prepare-withdrawal`,
+    {
+      batches: [
+        {
+          token: 'USDC',
+          remoteDomain: arc.midenDomain,
+          remoteDepositor: depositor,
+          finalDestinationDomain: destination.domain,
+          finalDestinationRecipient: recipient,
+          valueIncludingFees: formatUnits(amount, 6),
+          useCircleForwarding: true,
+          forwardingOptions: { maxFee: '0.300000', usesFastFinality: true }
+        }
+      ]
+    },
+    undefined,
+    signal
+  );
   const batches = field(body, 'batches');
   const intents = Array.isArray(batches) && batches.length === 1 ? field(batches[0], 'burnIntents') : undefined;
   const intent = Array.isArray(intents) && intents.length === 1 ? intents[0] : undefined;
