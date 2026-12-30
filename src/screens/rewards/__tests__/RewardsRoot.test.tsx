@@ -390,26 +390,10 @@ function seedStore(
   });
 }
 
+let dateNowSpy: jest.SpyInstance<number, []> | undefined;
+
 beforeEach(() => {
-  jest.useFakeTimers({
-    doNotFake: [
-      'hrtime',
-      'nextTick',
-      'performance',
-      'queueMicrotask',
-      'requestAnimationFrame',
-      'cancelAnimationFrame',
-      'requestIdleCallback',
-      'cancelIdleCallback',
-      'setImmediate',
-      'clearImmediate',
-      'setInterval',
-      'clearInterval',
-      'setTimeout',
-      'clearTimeout'
-    ],
-    now: SEASON_1_FIXTURE_NOW_MS
-  });
+  dateNowSpy = jest.spyOn(Date, 'now').mockReturnValue(SEASON_1_FIXTURE_NOW_MS);
   mockNetworkId = 'mainnet';
   mockCommandMode = false;
   mockMobilePlatform = false;
@@ -428,7 +412,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  jest.useRealTimers();
+  dateNowSpy?.mockRestore();
+  dateNowSpy = undefined;
 });
 
 describe('RewardsRoot & satellite components', () => {
