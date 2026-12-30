@@ -2833,6 +2833,19 @@ export const midenClientProxy = {
         }
       : onStage;
     if (!USE_OFFSCREEN_CLIENT || !isOffscreenAvailable()) {
+      const recheck = submitGate?.recheck;
+      const beforeSubmit = recheck
+        ? Object.assign(
+            () => {
+              sepolia?.assertCurrent();
+            },
+            {
+              recheck: async () => {
+                if (!(await recheck())) throw markErrorBeforeSubmit(new Error('Submit review was refused'));
+              }
+            }
+          )
+        : sepolia?.assertCurrent;
       return withWasmClientLock(async hold =>
         withHoldSigner(hold, signCallback, async () => {
           const client = await getMidenClient();
@@ -2842,7 +2855,7 @@ export const midenClientProxy = {
               requestBytes,
               delegateTransaction,
               guardedStage,
-              ...(sepolia ? [sepolia.assertCurrent] : [])
+              ...(beforeSubmit ? [beforeSubmit] : [])
             );
           } catch (error) {
             await observeVaultShortfallInHold({

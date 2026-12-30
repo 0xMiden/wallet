@@ -5261,6 +5261,56 @@ describe('MidenClientProxy — slice-5b newTransaction (execute) flag routing', 
     expect(gate).toHaveBeenCalledWith({ refBlock: 4 });
   });
 
+  it('the inline newTransaction preserves submitGate.recheck on beforeSubmit and tags refusals before submit', async () => {
+    const { midenClientProxy } = await loadProxy(false);
+    const { hasErrorBeforeSubmit } = await import('lib/miden/sdk/sdk-error-code');
+    const recheck = jest.fn(async () => true).mockResolvedValueOnce(false);
+    const gate = Object.assign(
+      jest.fn(async () => true),
+      { recheck }
+    );
+    const assertCurrent = jest.fn();
+    G.__px.inlineNewTransaction.mockImplementation(
+      async (
+        _account: string,
+        _bytes: Uint8Array,
+        _delegated: boolean,
+        onStage?: (stage: 'submitting', detail: { evidence: { refBlock: number } }) => void | Promise<void>,
+        beforeSubmit?: (() => void) & { recheck?: () => Promise<void> }
+      ) => {
+        await onStage?.('submitting', { evidence: { refBlock: 4 } });
+        expect(typeof beforeSubmit?.recheck).toBe('function');
+        await beforeSubmit?.recheck?.();
+        beforeSubmit?.();
+        return { __inlineNewResult: true };
+      }
+    );
+
+    const refused = await midenClientProxy
+      .newTransaction('acct', reqBytes, false, async () => new Uint8Array(), undefined, gate, {
+        expiresAt: Date.now() + 60_000,
+        assertCurrent
+      })
+      .catch(error => error);
+    expect(refused).toBeInstanceOf(Error);
+    expect(hasErrorBeforeSubmit(refused)).toBe(true);
+    expect(recheck).toHaveBeenCalledTimes(1);
+    expect(assertCurrent).not.toHaveBeenCalled();
+
+    const allowed = await midenClientProxy.newTransaction(
+      'acct',
+      reqBytes,
+      false,
+      async () => new Uint8Array(),
+      undefined,
+      gate,
+      { expiresAt: Date.now() + 60_000, assertCurrent }
+    );
+    expect(allowed).toEqual({ __inlineNewResult: true });
+    expect(recheck).toHaveBeenCalledTimes(2);
+    expect(assertCurrent).toHaveBeenCalledTimes(1);
+  });
+
   it('flag OFF → newTransaction runs inline under withWasmClientLock, signed by the per-write signer for its hold', async () => {
     const { midenClientProxy } = await loadProxy(false);
     const signCallback = jest.fn(async () => new Uint8Array([1]));
