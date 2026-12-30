@@ -2211,6 +2211,26 @@ describe('transactions utilities', () => {
       expect(dbRow.status).toBe(ITransactionStatus.Queued);
       expect(dbRow.error).toBeUndefined();
     });
+
+    it('excludes restored queuedUncertainBurn rows from onQueuedSnapshot', async () => {
+      const nowSec = Math.floor(Date.now() / 1000);
+      const uncertainBurn = {
+        id: 'uncertain-burn-snap',
+        type: 'bridged-send',
+        status: ITransactionStatus.Queued,
+        initiatedAt: nowSec - MAX_QUEUED_AGE - 10,
+        mayHaveSubmitted: true,
+        extraInputs: { provider: 'usdcx', destinationNetwork: 11155111 }
+      };
+      mockTransactionsFilter.mockReturnValueOnce({
+        toArray: jest.fn().mockResolvedValueOnce([uncertainBurn])
+      });
+      const onQueuedSnapshot = jest.fn();
+      const onUncertainBurn = jest.fn(async () => undefined);
+      await cancelStaleQueuedTransactions(onQueuedSnapshot, undefined, onUncertainBurn);
+      expect(onUncertainBurn).toHaveBeenCalledWith(uncertainBurn);
+      expect(onQueuedSnapshot).toHaveBeenCalledWith([]);
+    });
   });
 
   describe('cancelTransaction error serialization', () => {

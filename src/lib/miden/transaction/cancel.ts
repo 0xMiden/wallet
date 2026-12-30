@@ -1285,9 +1285,13 @@ export const cancelStaleQueuedTransactions = async (
     statusIndexSpecs([ITransactionStatus.Queued]),
     () => true
   );
+  const restored = new Set<ITransaction>();
   if (onUncertainBurn) {
     for (const tx of queued) {
-      if (queuedUncertainBurn(tx)) await onUncertainBurn(tx);
+      if (queuedUncertainBurn(tx)) {
+        await onUncertainBurn(tx);
+        restored.add(tx);
+      }
     }
   }
   const nowMs = Date.now();
@@ -1330,7 +1334,7 @@ export const cancelStaleQueuedTransactions = async (
   );
   try {
     const expired = new Set(stale);
-    onQueuedSnapshot?.(queued.filter(tx => !expired.has(tx)));
+    onQueuedSnapshot?.(queued.filter(tx => !expired.has(tx) && !restored.has(tx)));
   } catch {}
 };
 
