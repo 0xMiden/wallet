@@ -833,17 +833,18 @@ export const verifiedLandingRowFields = (
 });
 
 /**
- * Reconcile a Failed row that the node says actually LANDED.
+ * Reconcile a Failed or Unconfirmed row that the node says actually LANDED.
  *
  * Separate from {@link updateTransactionStatus} because that function's terminal
- * guard makes this impossible through it: `requeueFailedTransaction` only ever
- * runs on a Failed row, so its "provably on chain - complete it instead of
+ * guard makes this impossible through it: `requeueFailedTransaction` runs on a
+ * Failed or Unconfirmed row, so its "provably on chain - complete it instead of
  * resubmitting" branch threw `Transaction already in a finalized state` every
  * single time, and the UI surfaced that string as the retry error. The row then
- * stayed Failed for a send that had succeeded, with no way to reconcile it.
+ * stayed Failed or Unconfirmed for a send that had succeeded, with no way to
+ * reconcile it.
  *
  * The guard itself is right and stays: it stops a LATE error downgrading a
- * finalized row. Promoting Failed → Completed on node evidence is the opposite
+ * finalized row. Promoting Failed or Unconfirmed → Completed on node evidence is the opposite
  * operation - deliberate, evidence-backed, and the only thing standing between
  * an ambiguous post-submit abort and a second payment - so it gets its own
  * narrow door rather than a hole in that one. Refuses to touch an

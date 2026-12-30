@@ -19,34 +19,18 @@ export class RpcTimeoutError extends Error {
   }
 }
 
-function raceTimeout<T>(promise: Promise<T>, ms: number, label: string, signal?: AbortSignal): Promise<T> {
+function raceTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
   return new Promise<T>((resolve, reject) => {
-    if (signal?.aborted) {
-      void promise.catch(() => {});
-      reject(signal.reason);
-      return;
-    }
-    const onAbort = () => {
-      clearTimeout(timer);
-      void promise.catch(() => {});
-      reject(signal?.reason);
-    };
-    const cleanup = () => {
-      clearTimeout(timer);
-      signal?.removeEventListener('abort', onAbort);
-    };
     const timer = setTimeout(() => {
-      signal?.removeEventListener('abort', onAbort);
       reject(new RpcTimeoutError(label, ms));
     }, ms);
-    signal?.addEventListener('abort', onAbort, { once: true });
     promise.then(
       value => {
-        cleanup();
+        clearTimeout(timer);
         resolve(value);
       },
       err => {
-        cleanup();
+        clearTimeout(timer);
         reject(err);
       }
     );
@@ -61,19 +45,13 @@ function raceTimeout<T>(promise: Promise<T>, ms: number, label: string, signal?:
 export async function withRpcTimeout<T>(
   fn: () => Promise<T>,
   label: string,
-  {
-    timeoutMs = DEFAULT_RPC_TIMEOUT_MS,
-    retries = 1,
-    signal
-  }: { timeoutMs?: number; retries?: number; signal?: AbortSignal } = {}
+  { timeoutMs = DEFAULT_RPC_TIMEOUT_MS, retries = 1 }: { timeoutMs?: number; retries?: number } = {}
 ): Promise<T> {
   let lastErr: unknown;
   for (let attempt = 0; attempt <= retries; attempt++) {
-    signal?.throwIfAborted();
     try {
-      return await raceTimeout(fn(), timeoutMs, label, signal);
+      return await raceTimeout(fn(), timeoutMs, label);
     } catch (err) {
-      if (signal?.aborted) throw signal.reason;
       lastErr = err;
     }
   }

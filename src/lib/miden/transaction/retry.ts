@@ -512,8 +512,8 @@ const planRequeue = async (
         tx.type === 'swap' && swapOpensOrderFromRead(tx)
           ? await orderFromSavedRequest(decodedBytes, { includePrivate: isPrivateSwapOrder(tx) })
           : undefined;
-      // Not `updateTransactionStatus`: its terminal guard rejects the Failed row
-      // this function is defined over, so this branch used to throw rather than
+      // Not `updateTransactionStatus`: its terminal guard rejects the Failed or Unconfirmed
+      // row this function reconciles, so this branch used to throw rather than
       // complete and the guard's only success path never once worked.
       await completeVerifiedLandedTransaction(tx.id, fresh => {
         if (isSepoliaBurn(tx) && fresh.neverCommittedAt !== undefined)

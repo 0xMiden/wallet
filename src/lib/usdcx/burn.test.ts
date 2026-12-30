@@ -135,7 +135,7 @@ describe('readUsdcxMinimumBurn', () => {
     expect(console.warn).not.toHaveBeenCalled();
   });
 
-  it('skips withRpcTimeout retries and propagates signal.reason when aborted on failure', async () => {
+  it('skips retry and propagates signal.reason when aborted on failure', async () => {
     const controller = new AbortController();
     const reason = new Error('abort after first failure');
     mockGetAccountProof.mockImplementationOnce(async () => {

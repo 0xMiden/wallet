@@ -1895,6 +1895,81 @@ describe('generateTransactionsLoop error paths', () => {
     }
   });
 
+  it('re-checks queuedUncertainBurn inside the atomic modify guard at the stranded-row wake ceiling', async () => {
+    const gm = require('lib/miden/front/guardian-manager');
+    const repo = require('lib/miden/repo');
+    const origNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+    const realWhere = repo.transactions.where.getMockImplementation();
+    _g.__txBrTest.isExtension = false;
+    jest.useFakeTimers();
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const nowSec = Math.floor(Date.now() / 1000);
+      const longAgo = nowSec - 3600;
+      const evidence = [{ attemptId: 'att-race', capturedAt: longAgo, source: 'send', transactionId: '0xtx-race' }];
+      gm.isGuardianAccount.mockImplementationOnce(async () => true);
+      gm.getOrCreateMultisigService.mockImplementationOnce(async () => {
+        throw new TypeError('Failed to fetch');
+      });
+
+      txStore.push({
+        id: 'tx-uncertain-burn-race',
+        type: 'send',
+        status: ITransactionStatus.Queued,
+        initiatedAt: nowSec,
+        completedAt: 444444,
+        accountId: 'guardian-acc'
+      });
+
+      const outcome = await safeGenerateTransactionsLoop(dummySign, true, stubGuardianProvider);
+      expect(outcome).toBe('requeued');
+      const row = txStore.find(t => t.id === 'tx-uncertain-burn-race')!;
+      Object.defineProperty(globalThis, 'navigator', {
+        configurable: true,
+        value: {
+          ...globalThis.navigator,
+          locks: {
+            request: jest.fn(async (_name: string, _opts: unknown, cb: (lock: unknown) => unknown) => cb(null))
+          }
+        }
+      });
+      row.initiatedAt = longAgo;
+      let raced = false;
+      repo.transactions.where.mockImplementation((query: { id?: string }) => {
+        const handle = realWhere(query);
+        return {
+          ...handle,
+          first: async () => {
+            const seen = await handle.first();
+            if (!raced && query.id === 'tx-uncertain-burn-race') {
+              raced = true;
+              row.type = 'bridged-send';
+              row.extraInputs = { provider: 'usdcx', destinationNetwork: 11155111 };
+              row.submitEvidence = evidence;
+              return { ...seen, type: 'send', submitEvidence: undefined };
+            }
+            return seen;
+          }
+        };
+      });
+
+      await jest.advanceTimersByTimeAsync(32 * 60 * 1000);
+
+      expect(raced).toBe(true);
+      expect(row.status).toBe(ITransactionStatus.Unconfirmed);
+      expect(row.error).toBeUndefined();
+      expect(row.submitEvidence).toEqual(evidence);
+      expect(row.completedAt).toBe(444444);
+    } finally {
+      if (realWhere) repo.transactions.where.mockImplementation(realWhere);
+      if (origNavigator) Object.defineProperty(globalThis, 'navigator', origNavigator);
+      warn.mockRestore();
+      jest.clearAllTimers();
+      jest.useRealTimers();
+      _g.__txBrTest.isExtension = true;
+    }
+  });
+
   it('cancels the tx when generateTransaction throws a generic error', async () => {
     const sdk = require('../sdk/miden-client');
     const origLock = sdk.withWasmClientLock;
