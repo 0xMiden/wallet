@@ -441,4 +441,30 @@ describe('initiateUsdcxBurn', () => {
     expect(RpcClient).toHaveBeenCalledTimes(1);
     expect(mockGetAccountProof).toHaveBeenCalledTimes(1);
   });
+
+  it('starts a fresh read instead of reusing a rejected entry in the settlement microtask window', async () => {
+    let rejectFirst!: (err: unknown) => void;
+    mockGetAccountProof
+      .mockImplementationOnce(
+        () =>
+          new Promise((_resolve, reject) => {
+            rejectFirst = reject;
+          })
+      )
+      .mockResolvedValueOnce(proof(7_000_000n));
+    const controller = new AbortController();
+    const first = readUsdcxMinimumBurn({ requireProof: true, signal: controller.signal });
+    await Promise.resolve();
+    controller.abort(new Error('first caller aborted'));
+    await expect(first).rejects.toThrow('first caller aborted');
+    let second!: Promise<bigint>;
+    // Schedule waiter B right after rejectFirst so it runs before any promise.then cleanup microtask.
+    queueMicrotask(() => {
+      second = readUsdcxMinimumBurn({ requireProof: true });
+    });
+    rejectFirst(new Error('attempt 0 failed'));
+    await Promise.resolve();
+    await expect(second).resolves.toBe(7_000_000n);
+    expect(mockGetAccountProof).toHaveBeenCalledTimes(2);
+  });
 });

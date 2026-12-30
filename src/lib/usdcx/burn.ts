@@ -85,29 +85,29 @@ function readOnChainMinimumBurn(faucetId: string, signal?: AbortSignal): Promise
       waiters: 0
     };
     active.promise = (async () => {
-      let lastErr: unknown;
-      for (let attempt = 0; attempt <= 1; attempt++) {
-        if (attempt > 0 && active.waiters === 0) break;
-        try {
-          const proof = await withRpcTimeout(
-            () => readWithOwnRpcClient(rpc => rpc.getAccountProof(accountRefToSdk(faucetId)), rpcUrl),
-            'usdcx minimum burn',
-            { retries: 0 }
-          );
-          return proof.getStorageSlotValue(USDCX_MIN_BURN_SLOT)?.toFelts()[0]?.asInt();
-        } catch (err) {
-          lastErr = err;
+      try {
+        let lastErr: unknown;
+        for (let attempt = 0; attempt <= 1; attempt++) {
+          if (attempt > 0 && active.waiters === 0) break;
+          try {
+            const proof = await withRpcTimeout(
+              () => readWithOwnRpcClient(rpc => rpc.getAccountProof(accountRefToSdk(faucetId)), rpcUrl),
+              'usdcx minimum burn',
+              { retries: 0 }
+            );
+            return proof.getStorageSlotValue(USDCX_MIN_BURN_SLOT)?.toFelts()[0]?.asInt();
+          } catch (err) {
+            lastErr = err;
+          }
         }
+        throw lastErr;
+      } finally {
+        if (pendingMinimumReads.get(key) === active) pendingMinimumReads.delete(key);
       }
-      throw lastErr;
     })();
     void active.promise.catch(() => {});
     entry = active;
     pendingMinimumReads.set(key, entry);
-    const cleanupEntry = () => {
-      if (pendingMinimumReads.get(key) === active) pendingMinimumReads.delete(key);
-    };
-    active.promise.then(cleanupEntry, cleanupEntry);
   }
   const active = entry;
   active.waiters += 1;
