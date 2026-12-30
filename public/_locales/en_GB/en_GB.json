@@ -1565,7 +1565,7 @@
   "tokenDetailPnlTitle": "Profit and loss",
   "tokenDetailPnlCost": "Value at arrival",
   "tokenDetailPnlAverageCost": "Average value at arrival",
-  "tokenDetailPnlPercent": "$percent$",
+  "tokenDetailPnlPercent": "$percent$%",
   "tokenDetailPnlSince": "Since $date$. Uses the USD value when tokens arrived, based on payments recorded on this device.",
   "tokenDetailPnlUnknown": "Not known",
   "tokenDetailPnlIncompleteBody": "This balance may differ from this device's recorded activity, or a USD price at arrival may be missing.",

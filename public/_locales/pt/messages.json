@@ -7116,7 +7116,7 @@
     "englishSource": "Average value at arrival"
   },
   "tokenDetailPnlPercent": {
-    "message": "$percent$",
+    "message": "$percent$%",
     "englishSource": "$percent$%",
     "placeholders": {
       "percent": {
@@ -12778,7 +12778,7 @@
     "englishSource": "Agglayer"
   },
   "depositFlowRouteEpoch": {
-    "message": "Época",
+    "message": "Epoch",
     "englishSource": "Epoch"
   },
   "depositFlowRouteCircle": {

@@ -7109,7 +7109,7 @@
     "englishSource": "Average value at arrival"
   },
   "tokenDetailPnlPercent": {
-    "message": "$percent$",
+    "message": "$percent$%",
     "englishSource": "$percent$%",
     "placeholders": {
       "percent": {

@@ -1565,7 +1565,7 @@
   "tokenDetailPnlTitle": "損益",
   "tokenDetailPnlCost": "到帳價值",
   "tokenDetailPnlAverageCost": "到貨時的平均價值",
-  "tokenDetailPnlPercent": "$percent$",
+  "tokenDetailPnlPercent": "$percent$%",
   "tokenDetailPnlSince": "自 $date$ 起。根據本裝置記錄的付款資料，採用代幣到帳時的美元價值。",
   "tokenDetailPnlUnknown": "未知",
   "tokenDetailPnlIncompleteBody": "此餘額可能與本裝置記錄的活動有所不同，或可能缺少到帳時的美元價格。",
