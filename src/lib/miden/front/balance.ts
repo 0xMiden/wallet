@@ -5,7 +5,9 @@ import {
   isConnectivitySnapshot,
   type ConnectivityStateSnapshot
 } from 'lib/miden/activity/connectivity-state';
+import { readBalanceSnapshot } from 'lib/miden/balance-snapshot';
 import { getNativeDisplayMetadataSync } from 'lib/miden/metadata/native';
+import { getEffectiveNetworkName, getEffectiveRpcUrl } from 'lib/miden-chain/effective-endpoints';
 import { getNativeAssetIdSync } from 'lib/miden-chain/native-asset';
 import { isExtension } from 'lib/platform';
 import type { TokenPrices } from 'lib/prices';
@@ -99,6 +101,7 @@ export function useAllBalances(address: string, tokenMetadatas: Record<string, A
     timer?: ReturnType<typeof setTimeout>;
     priorRows?: TokenBalanceData[];
     priorFetchedAt?: number;
+    priorCapturedAt?: number;
   } | null>(null);
   const retryGeneration = useRef(0);
 
@@ -185,10 +188,24 @@ export function useAllBalances(address: string, tokenMetadatas: Record<string, A
     if (!hasLandedBalances) return;
     const retry = extensionRetry.current;
     if (retry?.address === address) {
+      const currentRows = balancesMap[address];
+      const currentCapturedAt =
+        currentRows !== undefined
+          ? readBalanceSnapshot(currentRows, {
+              accountId: address,
+              network: getEffectiveNetworkName(),
+              rpcUrl: getEffectiveRpcUrl()
+            })?.capturedAt
+          : undefined;
+      const sameStaleSnapshot =
+        retry.priorCapturedAt !== undefined &&
+        currentCapturedAt !== undefined &&
+        currentCapturedAt <= retry.priorCapturedAt;
       if (
-        retry.priorRows !== undefined &&
-        balancesMap[address] === retry.priorRows &&
-        balancesLastFetched <= (retry.priorFetchedAt ?? 0)
+        sameStaleSnapshot ||
+        (retry.priorRows !== undefined &&
+          currentRows === retry.priorRows &&
+          balancesLastFetched <= (retry.priorFetchedAt ?? 0))
       ) {
         return;
       }
@@ -287,7 +304,15 @@ export function useAllBalances(address: string, tokenMetadatas: Record<string, A
       const generation = ++retryGeneration.current;
       const priorRows = useWalletStore.getState().balances[address];
       const priorFetchedAt = useWalletStore.getState().balancesLastFetched[address] ?? 0;
-      extensionRetry.current = { address, generation, priorRows, priorFetchedAt };
+      const priorCapturedAt =
+        priorRows !== undefined
+          ? readBalanceSnapshot(priorRows, {
+              accountId: address,
+              network: getEffectiveNetworkName(),
+              rpcUrl: getEffectiveRpcUrl()
+            })?.capturedAt
+          : undefined;
+      extensionRetry.current = { address, generation, priorRows, priorFetchedAt, priorCapturedAt };
       updateReadStatus(address, { readFailed, balanceReadInFlight: true, extensionRetryActive: true });
 
       let request: Promise<unknown>;
@@ -302,10 +327,22 @@ export function useAllBalances(address: string, tokenMetadatas: Record<string, A
         .then(() => {
           if (!mounted.current || extensionRetry.current?.generation !== generation) return;
           const currentState = useWalletStore.getState();
+          const currentRows = currentState.balances[address];
+          const currentCapturedAt =
+            currentRows !== undefined
+              ? readBalanceSnapshot(currentRows, {
+                  accountId: address,
+                  network: getEffectiveNetworkName(),
+                  rpcUrl: getEffectiveRpcUrl()
+                })?.capturedAt
+              : undefined;
+          const sameStaleSnapshot =
+            priorCapturedAt !== undefined && currentCapturedAt !== undefined && currentCapturedAt <= priorCapturedAt;
           const freshLanded =
-            currentState.balances[address] !== undefined &&
+            currentRows !== undefined &&
+            !sameStaleSnapshot &&
             (priorRows === undefined ||
-              currentState.balances[address] !== priorRows ||
+              currentRows !== priorRows ||
               (currentState.balancesLastFetched[address] ?? 0) > priorFetchedAt);
           if (freshLanded) {
             extensionRetry.current = null;
@@ -344,7 +381,7 @@ export function useAllBalances(address: string, tokenMetadatas: Record<string, A
               extensionRetryActive: false
             });
           }, EXTENSION_BALANCE_POLL_INTERVAL);
-          extensionRetry.current = { address, generation, timer, priorRows, priorFetchedAt };
+          extensionRetry.current = { address, generation, timer, priorRows, priorFetchedAt, priorCapturedAt };
         });
     }
 

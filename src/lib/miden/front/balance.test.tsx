@@ -1720,17 +1720,37 @@ describe('extension balance read failures and retries', () => {
   });
 
   it('keeps balanceReadInFlight true on extension mutate when only stale landed rows exist until fresh data lands', async () => {
-    const staleRows = [
-      {
-        tokenId: 'token',
-        tokenSlug: 'TOK',
-        metadata: { name: 'Token', symbol: 'TOK', decimals: 8 },
-        balance: 3,
-        fiatPrice: 1,
-        change24h: 0
-      }
-    ];
+    const { tagBalanceSnapshot } =
+      jest.requireActual<typeof import('lib/miden/balance-snapshot')>('lib/miden/balance-snapshot');
+    const { getEffectiveNetworkName, getEffectiveRpcUrl } = jest.requireActual<
+      typeof import('lib/miden-chain/effective-endpoints')
+    >('lib/miden-chain/effective-endpoints');
+    const makeRows = (capturedAt: number) => {
+      const rows = [
+        {
+          tokenId: 'token',
+          tokenSlug: 'TOK',
+          metadata: { name: 'Token', symbol: 'TOK', decimals: 8 },
+          balance: 3,
+          fiatPrice: 1,
+          change24h: 0
+        }
+      ];
+      tagBalanceSnapshot(
+        rows,
+        {
+          network: getEffectiveNetworkName(),
+          effectiveNetwork: getEffectiveNetworkName(),
+          rpcUrl: getEffectiveRpcUrl(),
+          accountNonce: '1',
+          capturedAt
+        },
+        address
+      );
+      return rows;
+    };
     const priorFetchedAt = Date.now();
+    const staleRows = makeRows(priorFetchedAt);
     useWalletStore.setState({
       hasCompletedInitialSync: true,
       isSyncing: false,
@@ -1753,10 +1773,19 @@ describe('extension balance read failures and retries', () => {
     });
     expect(currentView?.balanceReadInFlight).toBe(true);
 
+    // Re-landing a new array with a bumped balancesLastFetched but the same capturedAt must stay in flight.
+    await act(async () => {
+      useWalletStore.setState({
+        balancesLastFetched: { [address]: priorFetchedAt + 500 },
+        balances: { [address]: makeRows(priorFetchedAt) }
+      });
+    });
+    expect(currentView?.balanceReadInFlight).toBe(true);
+
     await act(async () => {
       useWalletStore.setState({
         balancesLastFetched: { [address]: priorFetchedAt + 1_000 },
-        balances: { [address]: [...staleRows] }
+        balances: { [address]: makeRows(priorFetchedAt + 1_000) }
       });
     });
     expect(currentView?.balanceReadInFlight).toBe(false);
