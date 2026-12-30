@@ -16,26 +16,61 @@ const RELEASE_CLICK_MS = 350;
 export function useLongPress(onHold: (() => void) | undefined, onTap: () => void) {
   const [holding, setHolding] = useState(false);
   const timer = useRef<number | undefined>(undefined);
+  const releaseTimer = useRef<number | undefined>(undefined);
+  const clearPointerListeners = useRef<(() => void) | undefined>(undefined);
+  const pointerDown = useRef(false);
   const origin = useRef({ x: 0, y: 0 });
   const fired = useRef(false);
 
+  const clearReleaseGuards = useCallback(() => {
+    window.clearTimeout(releaseTimer.current);
+    releaseTimer.current = undefined;
+    clearPointerListeners.current?.();
+    clearPointerListeners.current = undefined;
+  }, []);
+
   const release = useCallback(() => {
+    pointerDown.current = false;
     window.clearTimeout(timer.current);
     setHolding(false);
   }, []);
-  useEffect(() => () => window.clearTimeout(timer.current), []);
+
+  useEffect(
+    () => () => {
+      window.clearTimeout(timer.current);
+      clearReleaseGuards();
+    },
+    [clearReleaseGuards]
+  );
+
+  const scheduleReset = () => {
+    window.clearTimeout(releaseTimer.current);
+    releaseTimer.current = window.setTimeout(() => {
+      releaseTimer.current = undefined;
+      fired.current = false;
+    }, RELEASE_CLICK_MS);
+  };
 
   // What the hold opens can cover the control, and then its release makes no click here. Without this the next press
   // that has no pointer of its own (a key, a screen reader) would be swallowed in its place.
   const forgetAfterRelease = () => {
+    clearReleaseGuards();
+    if (!pointerDown.current) {
+      scheduleReset();
+      return;
+    }
     const lifted = () => {
+      pointerDown.current = false;
       setHolding(false);
+      clearPointerListeners.current?.();
+      clearPointerListeners.current = undefined;
+      scheduleReset();
+    };
+    const cleanup = () => {
       window.removeEventListener('pointerup', lifted, true);
       window.removeEventListener('pointercancel', lifted, true);
-      window.setTimeout(() => {
-        fired.current = false;
-      }, RELEASE_CLICK_MS);
     };
+    clearPointerListeners.current = cleanup;
     window.addEventListener('pointerup', lifted, true);
     window.addEventListener('pointercancel', lifted, true);
   };
@@ -54,8 +89,10 @@ export function useLongPress(onHold: (() => void) | undefined, onTap: () => void
     holding,
     handlers: {
       onPointerDown: (event: React.PointerEvent) => {
+        clearReleaseGuards();
         fired.current = false;
         if (!onHold || event.button !== 0) return;
+        pointerDown.current = true;
         origin.current = { x: event.clientX, y: event.clientY };
         setHolding(true);
         window.clearTimeout(timer.current);
@@ -75,6 +112,7 @@ export function useLongPress(onHold: (() => void) | undefined, onTap: () => void
       },
       onClick: () => {
         if (fired.current) {
+          clearReleaseGuards();
           fired.current = false;
           return;
         }

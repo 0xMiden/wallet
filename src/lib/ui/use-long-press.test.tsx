@@ -64,4 +64,31 @@ describe('useLongPress', () => {
     fireEvent.click(screen.getByRole('button'));
     expect(onTap).toHaveBeenCalledTimes(1);
   });
+
+  it('resets fired and avoids window pointer listeners when triggered by keyboard contextmenu', () => {
+    const addSpy = jest.spyOn(window, 'addEventListener');
+    const button = screen.getByRole('button');
+    fireEvent.contextMenu(button);
+    expect(onHold).toHaveBeenCalledTimes(1);
+    expect(addSpy).not.toHaveBeenCalledWith('pointerup', expect.any(Function), true);
+    act(() => {
+      jest.advanceTimersByTime(400);
+    });
+    fireEvent.click(button);
+    expect(onTap).toHaveBeenCalledTimes(1);
+  });
+
+  it('cleans up window pointer listeners and release timer on unmount', () => {
+    const removeSpy = jest.spyOn(window, 'removeEventListener');
+    const { unmount } = render(<Control />);
+    const buttons = screen.getAllByRole('button');
+    const target = buttons[1]!;
+    fireEvent(target, new MouseEvent('pointerdown', { bubbles: true, button: 0 }));
+    act(() => {
+      jest.advanceTimersByTime(400);
+    });
+    unmount();
+    expect(removeSpy).toHaveBeenCalledWith('pointerup', expect.any(Function), true);
+    expect(removeSpy).toHaveBeenCalledWith('pointercancel', expect.any(Function), true);
+  });
 });
