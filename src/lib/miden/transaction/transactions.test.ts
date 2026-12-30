@@ -2165,6 +2165,52 @@ describe('transactions utilities', () => {
 
       expect(mockTransactionsWhere).not.toHaveBeenCalled();
     });
+
+    it('skips stale queuedUncertainBurn rows in both the filter and atomic modify guard', async () => {
+      const nowSec = Math.floor(Date.now() / 1000);
+      const staleUncertainBurn = {
+        id: 'sepolia-burn-stale',
+        type: 'bridged-send',
+        status: ITransactionStatus.Queued,
+        initiatedAt: nowSec - MAX_QUEUED_AGE - 10,
+        extraInputs: { provider: 'usdcx', destinationNetwork: 11155111 },
+        submitEvidence: [{ attemptId: 'a1', capturedAt: nowSec - MAX_QUEUED_AGE - 10, source: 'send' }]
+      };
+
+      mockTransactionsFilter.mockReturnValueOnce({
+        toArray: jest.fn().mockResolvedValueOnce([staleUncertainBurn])
+      });
+
+      await cancelStaleQueuedTransactions();
+      expect(mockTransactionsWhere).not.toHaveBeenCalled();
+
+      // Race: row looks like a plain stale queued tx on scan, then becomes queuedUncertainBurn before modify runs.
+      const racedTx = {
+        id: 'sepolia-burn-raced',
+        type: 'bridged-send',
+        status: ITransactionStatus.Queued,
+        initiatedAt: nowSec - MAX_QUEUED_AGE - 10,
+        extraInputs: { provider: 'usdcx', destinationNetwork: 11155111 }
+      };
+      const dbRow: any = {
+        ...racedTx,
+        submitEvidence: [{ attemptId: 'a2', capturedAt: nowSec - MAX_QUEUED_AGE - 10, source: 'send' }]
+      };
+      mockTransactionsFilter.mockReturnValueOnce({
+        toArray: jest.fn().mockResolvedValueOnce([racedTx])
+      });
+      const mockModify = jest.fn((fn: (row: any) => boolean | undefined) => fn(dbRow));
+      mockTransactionsWhere.mockReturnValue({
+        first: jest.fn().mockResolvedValue(racedTx),
+        modify: mockModify
+      });
+
+      await cancelStaleQueuedTransactions();
+      expect(mockModify).toHaveBeenCalledTimes(1);
+      expect(mockModify.mock.results[0]!.value).toBe(false);
+      expect(dbRow.status).toBe(ITransactionStatus.Queued);
+      expect(dbRow.error).toBeUndefined();
+    });
   });
 
   describe('cancelTransaction error serialization', () => {

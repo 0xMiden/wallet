@@ -295,6 +295,7 @@ import {
 import { bridgeProviderOf, hasPendingBridgeSubmit } from './retry';
 import { completeSignatureSwitch, parkSignatureSwitch } from './signature-switch';
 import { readRowWithinTerminalBudget, writeCommittedCompleted } from './terminal-write';
+import { queuedUncertainBurn } from './uncertain-burn';
 import { attemptMayHaveCrossed, canAwaitVerdict, isFailedSignatureSwitchBeforeSubmit } from './verdict-rules';
 import { adoptBridgeDeliveries, adoptLandedConsume } from '../activity/bridge-in';
 import { isLikelyNetworkError, isPermanentHttpRejection } from '../activity/connectivity-classify';
@@ -1347,6 +1348,10 @@ function scheduleRequeueWake(
             Number.isFinite(stranded?.initiatedAt) &&
             strandedAgeSec <= MAX_QUEUED_AGE &&
             strandedAgeSec >= -MAX_QUEUED_AGE;
+          if (stranded && queuedUncertainBurn(stranded)) {
+            await restoreUnconfirmedBurn(stranded.id);
+            return;
+          }
           if (stranded?.status === ITransactionStatus.Queued && !adoptable) {
             // Guarded on Queued at WRITE time, not just here. Unlike
             // `cancelStaleQueuedTransactions` - which does the same thing from
@@ -1373,6 +1378,7 @@ function scheduleRequeueWake(
               undefined,
               dbTx => {
                 if (
+                  queuedUncertainBurn(dbTx) ||
                   !Object.is(dbTx.initiatedAt, capturedInitiatedAt) ||
                   !Object.is(dbTx.queuedSeq ?? null, capturedQueuedSeq)
                 ) {
@@ -2550,9 +2556,6 @@ async function assertOwnedNativeBridgeSource(transaction: ITransaction, stored?:
   assertBridgeOperationCurrent(row, expected);
   assertBridgeOperationCurrent(row, operation);
 }
-
-const queuedUncertainBurn = (row: ITransaction): boolean =>
-  row.status === ITransactionStatus.Queued && isSepoliaBurn(row) && hasPendingBridgeSubmit(row);
 
 // Earlier Retry writes could put an unresolved withdrawal back in Queued. Preserve all original evidence and
 // hand it back to the reconciler without letting a stale queue snapshot overwrite a landing or a node verdict.
@@ -7389,6 +7392,14 @@ export const generateTransactionsLoop = async (
 ): Promise<boolean | 'requeued' | void> => {
   const canFinalizeSignatureSwitch = guardianProvider.finalizeSignatureSwitch !== undefined;
   await cancelStuckTransactions('tx_loop');
+  const preQueued = await readTransactionIndexChunks(
+    Repo.transactions,
+    statusIndexSpecs([ITransactionStatus.Queued]),
+    () => true
+  );
+  for (const row of preQueued) {
+    if (queuedUncertainBurn(row)) await restoreUnconfirmedBurn(row.id);
+  }
   let admissionMembers: readonly QueueAdmissionMember[] = [];
   await cancelStaleQueuedTransactions(rows => {
     admissionMembers = rows;

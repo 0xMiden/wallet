@@ -109,6 +109,7 @@ import {
   type QueueAdmissionMember
 } from './queue-admission-diagnostics';
 import { attemptSubmitCrossing, hiddenShareBucket, submitApproach } from './submit-approach-diagnostics';
+import { queuedUncertainBurn } from './uncertain-burn';
 import { canAwaitVerdict, crossedCandidateNonce, isNoteHoldingRow, upsertEvidenceEntry } from './verdict-rules';
 import { adoptLandedConsume } from '../activity/bridge-in';
 import {
@@ -1285,7 +1286,9 @@ export const cancelStaleQueuedTransactions = async (
   );
   const nowMs = Date.now();
   const nowSec = Math.floor(nowMs / 1000);
-  const stale = queued.filter(tx => !tx.awaitingRecoverySeed && nowSec - tx.initiatedAt > MAX_QUEUED_AGE);
+  const stale = queued.filter(
+    tx => !tx.awaitingRecoverySeed && !queuedUncertainBurn(tx) && nowSec - tx.initiatedAt > MAX_QUEUED_AGE
+  );
   let inProgressResult: Pick<ExpiredQueueContext, 'liveHeadOfLine' | 'inProgressLookup'> = {};
   const staleWithSighting = stale.map(tx => ({ tx, sighting: queueSightingFor(tx) }));
   const staleNeedsHeadOfLine = staleWithSighting.some(
@@ -1308,6 +1311,7 @@ export const cancelStaleQueuedTransactions = async (
         undefined,
         dbTx =>
           !dbTx.awaitingRecoverySeed &&
+          !queuedUncertainBurn(dbTx) &&
           Object.is(dbTx.initiatedAt, capturedInitiatedAt) &&
           Object.is(dbTx.queuedSeq ?? null, capturedQueuedSeq) &&
           Math.floor(Date.now() / 1000) - dbTx.initiatedAt > MAX_QUEUED_AGE,

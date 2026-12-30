@@ -20,6 +20,7 @@ import { cancelTransactionById } from './cancel';
 import {
   TRANSACTION_ENGINE_RECOVERED_ERROR,
   TRANSACTION_ENGINE_RECOVERED_PRE_WRITE_ERROR,
+  TRANSACTION_EXPIRED_ERROR,
   USER_CANCELLED_TRANSACTION_REASON
 } from './constants';
 import { isLockedError } from './helper';
@@ -54,7 +55,8 @@ const APPLY_AFTER_SUBMIT_ERROR_MESSAGE =
 const _g = globalThis as any;
 _g.__txBrTest = {
   rows: [] as any[],
-  liveQueryCallbacks: [] as Array<(rows: any) => void>
+  liveQueryCallbacks: [] as Array<(rows: any) => void>,
+  isExtension: true
 };
 
 const txStore: any[] = _g.__txBrTest.rows;
@@ -280,7 +282,7 @@ jest.mock('../activity/helpers', () => ({
 jest.mock('lib/platform', () => ({
   isDesktop: () => false,
   isMobile: () => false,
-  isExtension: () => true
+  isExtension: () => (globalThis as any).__txBrTest?.isExtension ?? true
 }));
 
 jest.mock('shared/logger', () => ({
@@ -1618,6 +1620,28 @@ describe('cancelStaleQueuedTransactions', () => {
     await cancelStaleQueuedTransactions();
     expect(txStore[0]!.status).toBe(ITransactionStatus.Queued);
   });
+
+  it('leaves stale queuedUncertainBurn rows untouched when called directly', async () => {
+    const longAgo = Math.floor(Date.now() / 1000) - 3600;
+    const evidence = [{ attemptId: 'att-1', capturedAt: longAgo, source: 'send', transactionId: '0xtx' }];
+    txStore.push({
+      id: 'tx-uncertain-burn',
+      type: 'bridged-send',
+      status: ITransactionStatus.Queued,
+      initiatedAt: longAgo,
+      completedAt: 123456,
+      accountId: 'acc-1',
+      extraInputs: { provider: 'usdcx', destinationNetwork: 11155111 },
+      submitEvidence: evidence
+    });
+
+    await cancelStaleQueuedTransactions();
+
+    expect(txStore[0]!.status).toBe(ITransactionStatus.Queued);
+    expect(txStore[0]!.error).toBeUndefined();
+    expect(txStore[0]!.submitEvidence).toEqual(evidence);
+    expect(txStore[0]!.completedAt).toBe(123456);
+  });
 });
 
 describe('waitForTransactionCompletion — error subscription', () => {
@@ -1758,6 +1782,101 @@ describe('generateTransactionsLoop error paths', () => {
   it('returns void when there are no queued transactions', async () => {
     const result = await generateTransactionsLoop(dummySign, true, stubGuardianProvider);
     expect(result).toBeUndefined();
+  });
+
+  it('restores stale queuedUncertainBurn rows to Unconfirmed before expiry in generateTransactionsLoop even while another tx is in progress', async () => {
+    const nowSec = Math.floor(Date.now() / 1000);
+    const longAgo = nowSec - 3600;
+    const evidence = [{ attemptId: 'att-loop', capturedAt: longAgo, source: 'send', transactionId: '0xtx-loop' }];
+    txStore.push(
+      {
+        id: 'tx-in-progress',
+        type: 'send',
+        status: ITransactionStatus.GeneratingTransaction,
+        initiatedAt: nowSec,
+        processingStartedAt: nowSec,
+        accountId: 'acc-2'
+      },
+      {
+        id: 'tx-uncertain-burn-loop',
+        type: 'bridged-send',
+        status: ITransactionStatus.Queued,
+        initiatedAt: longAgo,
+        completedAt: 222222,
+        accountId: 'acc-1',
+        extraInputs: { provider: 'usdcx', destinationNetwork: 11155111 },
+        submitEvidence: evidence
+      }
+    );
+
+    await generateTransactionsLoop(dummySign, true, stubGuardianProvider);
+
+    const burn = txStore.find(t => t.id === 'tx-uncertain-burn-loop')!;
+    expect(burn.status).toBe(ITransactionStatus.Unconfirmed);
+    expect(burn.error).toBeUndefined();
+    expect(burn.submitEvidence).toEqual(evidence);
+    expect(burn.completedAt).toBe(222222);
+  });
+
+  it('skips queuedUncertainBurn rows at the stranded-row requeue wake ceiling', async () => {
+    const gm = require('lib/miden/front/guardian-manager');
+    const origNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+    _g.__txBrTest.isExtension = false;
+    jest.useFakeTimers();
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const nowSec = Math.floor(Date.now() / 1000);
+      const longAgo = nowSec - 3600;
+      const evidence = [{ attemptId: 'att-wake', capturedAt: longAgo, source: 'send', transactionId: '0xtx-wake' }];
+      gm.isGuardianAccount.mockImplementationOnce(async () => true);
+      gm.getOrCreateMultisigService.mockImplementationOnce(async () => {
+        throw new TypeError('Failed to fetch');
+      });
+
+      txStore.push({
+        id: 'tx-uncertain-burn-wake',
+        type: 'send',
+        status: ITransactionStatus.Queued,
+        initiatedAt: nowSec,
+        completedAt: 333333,
+        accountId: 'guardian-acc'
+      });
+
+      const outcome = await safeGenerateTransactionsLoop(dummySign, true, stubGuardianProvider);
+      expect(outcome).toBe('requeued');
+      const row = txStore.find(t => t.id === 'tx-uncertain-burn-wake')!;
+      // Simulate the loop lock staying held all the way to the absolute ceiling (the real reason
+      // the stranded-row expiry path exists) while the row is a stale queuedUncertainBurn.
+      Object.defineProperty(globalThis, 'navigator', {
+        configurable: true,
+        value: {
+          ...globalThis.navigator,
+          locks: {
+            request: jest.fn(async (_name: string, _opts: unknown, cb: (lock: unknown) => unknown) => cb(null))
+          }
+        }
+      });
+      row.type = 'bridged-send';
+      row.extraInputs = { provider: 'usdcx', destinationNetwork: 11155111 };
+      row.initiatedAt = longAgo;
+      row.submitEvidence = evidence;
+
+      await jest.advanceTimersByTimeAsync(32 * 60 * 1000);
+
+      expect(row.status).toBe(ITransactionStatus.Unconfirmed);
+      expect(row.error).not.toBe(TRANSACTION_EXPIRED_ERROR);
+      expect(row.error).toBeUndefined();
+      expect(row.submitEvidence).toEqual(evidence);
+      expect(row.completedAt).toBe(333333);
+      expect(jest.getTimerCount()).toBe(0);
+      expect(warn.mock.calls.some(call => String(call[0]).includes('expired the row'))).toBe(false);
+    } finally {
+      if (origNavigator) Object.defineProperty(globalThis, 'navigator', origNavigator);
+      warn.mockRestore();
+      jest.clearAllTimers();
+      jest.useRealTimers();
+      _g.__txBrTest.isExtension = true;
+    }
   });
 
   it('cancels the tx when generateTransaction throws a generic error', async () => {
