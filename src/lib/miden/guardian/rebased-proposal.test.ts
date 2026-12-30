@@ -130,4 +130,35 @@ describe('proposeRebased Sepolia burn binding persistence', () => {
     expect(tx.requestBytes).toBe(initialBytes);
     expect(tx.extraInputs?.bridgeOperation?.sepoliaBurn?.requestHash).toBe(initialHash);
   });
+
+  it('rejects when modify updates 0 rows or stored bytes and hash changed together under the same revision', async () => {
+    const tx = makeTx();
+    jest.mocked(Repo.transactions.where).mockReturnValue({
+      modify: jest.fn(async () => 0)
+    } as never);
+    await expect(proposeRebased(makeService(), tx, initialBytes, 'custom')).rejects.toThrow(
+      'Bridge operation identity changed'
+    );
+    expect(tx.requestBytes).toBe(initialBytes);
+    expect(tx.extraInputs?.bridgeOperation?.sepoliaBurn?.requestHash).toBe(initialHash);
+
+    const replacedBytes = new Uint8Array([9, 9, 9]);
+    const replacedHash = bridgeRequestHash(replacedBytes);
+    const stored = makeTx();
+    stored.requestBytes = replacedBytes;
+    stored.extraInputs!.bridgeOperation!.sepoliaBurn!.requestHash = replacedHash;
+    jest.mocked(Repo.transactions.where).mockReturnValue({
+      modify: jest.fn(async (fn: (row: ITransaction) => void) => {
+        fn(stored);
+        return 1;
+      })
+    } as never);
+    await expect(proposeRebased(makeService(), tx, initialBytes, 'custom')).rejects.toThrow(
+      'Bridge operation identity changed'
+    );
+    expect(stored.requestBytes).toBe(replacedBytes);
+    expect(stored.extraInputs?.bridgeOperation?.sepoliaBurn?.requestHash).toBe(replacedHash);
+    expect(tx.requestBytes).toBe(initialBytes);
+    expect(tx.extraInputs?.bridgeOperation?.sepoliaBurn?.requestHash).toBe(initialHash);
+  });
 });

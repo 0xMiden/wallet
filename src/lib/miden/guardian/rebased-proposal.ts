@@ -70,7 +70,13 @@ export const proposeRebased = async (
   approvalExpirationDelta?: number
 ): Promise<Proposal> => {
   const recordsOrder = transaction.type === 'swap';
-  const binding = isSepoliaBurn(transaction) ? bridgeOperationOf(transaction)?.sepoliaBurn : undefined;
+  const expectedOperation = isSepoliaBurn(transaction) ? bridgeOperationOf(transaction) : undefined;
+  const binding = expectedOperation?.sepoliaBurn;
+  const expectedOperationId = expectedOperation?.operationId;
+  const expectedRevision = expectedOperation?.revision;
+  const expectedRequestHash = binding?.requestHash;
+  const expectedUnlockId = binding?.unlockId;
+  const expectedExpiresAt = binding?.expiresAt;
   if (binding) assertSepoliaBurnCurrent(transaction);
   const shortfallTarget = shortfallTargetOf(transaction);
   const options = {
@@ -86,18 +92,21 @@ export const proposeRebased = async (
   // Only the SDK rebase can change request bytes. It checked the sole output note in its hold.
   // Persist the new hash beside those exact bytes before mutating the caller's in-memory copies.
   const nextRequestHash = binding ? bridgeRequestHash(rebased.requestBytes) : undefined;
-  const expectedRevision = binding ? bridgeOperationOf(transaction)?.revision : undefined;
   // The proposal exists by now: a failure here never means none was made.
-  await withProposalStep('rebased_request_persist', () =>
+  const updated = await withProposalStep('rebased_request_persist', () =>
     Repo.transactions.where({ id: transaction.id }).modify(t => {
       if (binding) {
         const operation = bridgeOperationOf(t);
         if (
           !operation?.sepoliaBurn ||
+          operation.operationId !== expectedOperationId ||
           operation.revision !== expectedRevision ||
           operation.sepoliaBurn.noteId !== binding.noteId ||
+          operation.sepoliaBurn.unlockId !== expectedUnlockId ||
+          operation.sepoliaBurn.expiresAt !== expectedExpiresAt ||
+          operation.sepoliaBurn.requestHash !== expectedRequestHash ||
           !t.requestBytes ||
-          bridgeRequestHash(t.requestBytes) !== operation.sepoliaBurn.requestHash
+          bridgeRequestHash(t.requestBytes) !== expectedRequestHash
         )
           throw new Error('Bridge operation identity changed');
         operation.sepoliaBurn.requestHash = nextRequestHash!;
@@ -106,6 +115,7 @@ export const proposeRebased = async (
       if (recordsOrder) t.extraInputs = withRequestOrder(t.extraInputs, rebased.order);
     })
   );
+  if (binding && updated !== 1) throw new Error('Bridge operation identity changed');
   if (binding) binding.requestHash = nextRequestHash!;
   transaction.requestBytes = rebased.requestBytes;
   if (recordsOrder) transaction.extraInputs = withRequestOrder(transaction.extraInputs, rebased.order);
