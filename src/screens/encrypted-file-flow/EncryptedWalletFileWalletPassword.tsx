@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
 
 import { useForm } from 'react-hook-form';
 import { useTranslation } from 'react-i18next';
@@ -75,6 +75,7 @@ const EncryptedWalletFileWalletPassword: React.FC<EncryptedWalletFileWalletPassw
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [confirmed, setConfirmed] = useState(false);
   const [passcodeOpen, setPasscodeOpen] = useState(false);
+  const unlockAttemptRef = useRef(0);
   const { hasHardwareProtector, probeFailed, retrying, retry } = useHardwareProtector();
   const [attempt, setAttempt] = useLocalStorage<number>('TridentSharedStorageKey.PasswordAttempts', 1);
   const [timelock, setTimeLock] = useLocalStorage<number>('TridentSharedStorageKey.TimeLock', 0);
@@ -90,6 +91,7 @@ const EncryptedWalletFileWalletPassword: React.FC<EncryptedWalletFileWalletPassw
   const onSubmit = useCallback(
     async (passcode?: string) => {
       if (isSubmitting) return;
+      const currentAttempt = ++unlockAttemptRef.current;
       setIsSubmitting(true);
 
       clearErrors('password');
@@ -98,11 +100,13 @@ const EncryptedWalletFileWalletPassword: React.FC<EncryptedWalletFileWalletPassw
           await new Promise(res => setTimeout(res, Math.random() * 2000 + 1000));
         // A hardware wallet is asked once, when the export reads the vault key.
         if (!hasHardwareProtector) await unlock((passcode ?? walletPassword)!);
+        if (unlockAttemptRef.current !== currentAttempt) return;
 
         setAttempt(1);
         setPasscodeOpen(false);
         onGoNext();
       } catch (err: any) {
+        if (unlockAttemptRef.current !== currentAttempt) return;
         if (!hasHardwareProtector) {
           if (attempt >= LAST_ATTEMPT) {
             setTimeLock(Date.now());
@@ -273,7 +277,13 @@ const EncryptedWalletFileWalletPassword: React.FC<EncryptedWalletFileWalletPassw
       {usePasscodeEntry && (
         <WalletUnlockAuthSheet
           open={passcodeOpen}
-          onOpenChange={setPasscodeOpen}
+          onOpenChange={nextOpen => {
+            if (!nextOpen && passcodeOpen) {
+              unlockAttemptRef.current += 1;
+              setIsSubmitting(false);
+            }
+            setPasscodeOpen(nextOpen);
+          }}
           title={t('enterYourPasscode')}
           submitting={isSubmitting}
           error={errors.password?.message ?? null}
