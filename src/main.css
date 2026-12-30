@@ -1047,6 +1047,8 @@ body[data-page-card][data-page-card-home]::before {
     /* A raised, clicky bubble (tab bars' active pill): white, a hairline ring so it holds on white,
      * and a soft drop. Pressed sinks it: a tighter, lighter shadow. */
     --ds-raised: #ffffff;
+    /* The Bread button's face: the app icon's background. Dark keeps the raised face. */
+    --ds-bread-face: #fefbf6;
     --ds-well: #ebe6e0;
     --ds-lens-raised: #ffffff;
     --ds-lens-muted: #5a5652;
@@ -1266,6 +1268,7 @@ body[data-page-card][data-page-card-home]::before {
     /* A drop shadow barely reads on #191919, so dark raises the bubble with the lighter fill, a
      * lit top edge and a faint ring. */
     --ds-raised: #262422;
+    --ds-bread-face: #262422;
     --ds-well: #11100f;
     --ds-lens-raised: #2c2926;
     --ds-lens-muted: #a8a29c;

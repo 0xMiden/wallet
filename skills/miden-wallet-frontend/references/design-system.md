@@ -286,7 +286,7 @@ segmented control's thumb and a raised bubble.
 | --- | --- | --- | --- |
 | `raised` (surface) + `shadow-raised` | white, 1px ring at 6%, 0 1 2 / 6% + 0 2 8 / 8% drop | `fill`, lit 1px top edge, 1px ring at 6%, a tight dark drop | The active bubble of an interactive toggle: the top action bar's pill and a segmented control's selection. One class string, `raisedBubbleClassName` (`components/ui/animate/raised-bubble`), draws both. |
 | `shadow-raised-pressed` | ring + 0 1 1 / 5% | ring + a dimmer top edge | The same bubble while pressed (with the press scale): it sinks. |
-| `shadow-soft` over `--ds-soft-face` | `raised` with rounded sides and no outline: the rim greys as it curves away, over a 2 8 12 / 11% drop | lit top edge, shaded bottom one, a black drop | Only what floats over the page: the bottom nav's highlight (`softBubbleClassName`) and the Bread button beside it (`softFaceClassName`). |
+| `shadow-soft` over `--ds-soft-face` | `raised` with rounded sides and no outline: the rim greys as it curves away, over a 2 8 12 / 11% drop | lit top edge, shaded bottom one, a black drop | Only what floats over the page: the bottom nav's highlight (`softBubbleClassName`) and the Bread button beside it (`breadFaceClassName`: the same finish over `bread-face`, the app icon's `#fefbf6`; dark keeps `raised`'s colour). |
 | `shadow-soft-pressed` | the light turned over, no drop | the same | The same two while pressed. |
 | `shadow-ledge` + `ledge-edge` | a solid 2px `#cbcbcb` ledge under a `#e2e2e2` outline, 0 8 14 / 13% drop | the same shape in greys lighter than the page; the face stays `page`, as in light | `CardButton surface="ledge"`. |
 | `shadow-ledge-pressed` | no ledge, 0 3 6 / 10% drop | the same | The same button pressed, 2px lower. |

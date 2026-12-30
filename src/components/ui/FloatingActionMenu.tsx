@@ -4,7 +4,7 @@ import * as Dialog from '@radix-ui/react-dialog';
 import { AnimatePresence, motion, useReducedMotion, type Transition } from 'framer-motion';
 
 import { Icon, IconName } from 'app/icons/v2';
-import { softFaceClassName } from 'components/ui/animate/raised-bubble';
+import { breadFaceClassName } from 'components/ui/animate/raised-bubble';
 import { BreadMark, BreadRing } from 'components/ui/BreadMark';
 import { durations, easings, usePreset, useSprings, useTabBarMotion } from 'lib/animation';
 import { useOverlayScreenKey } from 'lib/e2e/useOverlayScreenKey';
@@ -88,13 +88,13 @@ export const glassScreenClassName = cn(
 
 const BUTTON_CLASS_NAME = [
   'flex shrink-0 items-center justify-center rounded-full text-accent-primary',
-  softFaceClassName,
+  breadFaceClassName,
   'shadow-soft active:shadow-soft-pressed',
   'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-primary focus-visible:ring-offset-2 focus-visible:ring-offset-page'
 ].join(' ');
 
 /**
- * The round button beside the bottom bar, in the soft finish of the bar's selected tab. Its menu turns the whole screen to
+ * The round button beside the bottom bar, in the soft finish of the bar's selected tab, on the app icon's off-white. Its menu turns the whole screen to
  * glass and brings its actions in from the right as big names, one line each: the icon in its colour, then the name. The
  * menu is drawn in a portal over the bar, so it draws the button again in the same place, turned into its close.
  */

@@ -243,6 +243,8 @@ export default {
         // The outline of a key that stands on a ledge.
         'ledge-edge': 'var(--ds-ledge-edge)',
         raised: 'var(--ds-raised)',
+        // The Bread button's face, the app icon's background.
+        'bread-face': 'var(--ds-bread-face)',
         well: 'var(--ds-well)',
         'lens-raised': 'var(--ds-lens-raised)',
         'lens-muted': 'var(--ds-lens-muted)',

@@ -14,5 +14,8 @@ export const raisedBubbleClassName =
  */
 export const softFaceClassName = 'bg-raised bg-[image:var(--ds-soft-face)]';
 
+/** The same finish on the app icon's warm off-white, for the Bread button. */
+export const breadFaceClassName = 'bg-bread-face bg-[image:var(--ds-soft-face)]';
+
 /** The same bubble in the soft finish, for the bottom nav. */
 export const softBubbleClassName = `rounded-full ${softFaceClassName} shadow-soft transition-shadow group-active:shadow-soft-pressed`;

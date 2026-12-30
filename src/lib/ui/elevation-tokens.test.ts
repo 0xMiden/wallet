@@ -29,6 +29,7 @@ describe('raised elevation tokens', () => {
 
   it.each([
     '--ds-raised',
+    '--ds-bread-face',
     '--ds-shadow-raised',
     '--ds-shadow-raised-pressed',
     '--ds-soft-face',

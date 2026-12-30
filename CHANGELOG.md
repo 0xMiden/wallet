@@ -11,6 +11,7 @@
 - [CHANGE][all] Give the bottom navigation's selected tab and the Bread button a soft, rounded finish.
 - [CHANGE][mobile] Show new Bread artwork on the load screen.
 - [CHANGE][mobile,desktop] Put the Bread app icon on a warm off-white background.
+- [CHANGE][all] Give the Bread button and the Bread helps logo the app icon's warm off-white background.
 - [FEAT][mobile] Open the wallet in one motion: the load screen art settles over the passcode, and the filled dots join and open into the balance card.
 - [FEAT][mobile] Swipe down on the Deposit page to close it and return Home.
 - [CHANGE][all] Center the Deposit amount with Send's rolling digits, and choose the route in place: every route shows what arrives and how long it takes, one that cannot take the amount is greyed out, and the refund address is open text that shows the whole address.

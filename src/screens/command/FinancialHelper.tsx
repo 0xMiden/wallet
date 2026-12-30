@@ -345,7 +345,12 @@ const HelperCard: FC<{
     <GrowingCard
       data-testid="financial-helper"
       button={button}
-      buttonIcon={<BreadMark style={{ width: button.offsetWidth, height: button.offsetWidth }} />}
+      buttonIcon={
+        <BreadMark
+          className="rounded-full bg-bread-face"
+          style={{ width: button.offsetWidth, height: button.offsetWidth }}
+        />
+      }
       glyph={<Icon name={IconName.Mic} size="md" />}
       leaveTo={leaveTo}
       onClose={onClose}
@@ -354,7 +359,7 @@ const HelperCard: FC<{
       carryFrom={carryFrom}
       header={
         <div className="flex items-center gap-2.5">
-          <BreadMark className="size-10" />
+          <BreadMark className="size-10 rounded-full bg-bread-face" />
           <Dialog.Title className="min-w-0 flex-1 truncate text-row-title text-ink">{t('helperName')}</Dialog.Title>
           <IconButton
             appearance="circle"
