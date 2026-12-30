@@ -106,6 +106,15 @@
         align-items: center;
         justify-content: center;
         background-color: #fbfbfb;
+        /* Over the app until lib/mobile/load-screen.ts hands over to its first screen. */
+        z-index: 10001;
+      }
+
+      /* Dark-mode splash: match --color-app-bg dark value in src/main.css. */
+      html.dark,
+      html.dark body,
+      html.dark #miden-splash {
+        background-color: #191919;
       }
 
       /* The picture of the iOS launch screen (Splash.imageset), at the size and place that screen draws it:
@@ -118,6 +127,22 @@
         transform: translateY(-4.61vmax);
       }
     </style>
+    <script>
+      // Pre-paint theme resolution so the splash doesn't flash light in dark mode.
+      (function () {
+        document.documentElement.toggleAttribute('data-ios-wallet-canvas', window.Capacitor?.getPlatform?.() === 'ios');
+        var setting = null;
+        try {
+          setting = localStorage.getItem('theme_setting');
+        } catch (e) {}
+        var dark =
+          setting === 'dark' ||
+          (setting !== 'light' &&
+            typeof window.matchMedia === 'function' &&
+            window.matchMedia('(prefers-color-scheme: dark)').matches);
+        if (dark) document.documentElement.classList.add('dark');
+      })();
+    </script>
   </head>
   <body style="background-color: #ffffff;">
     <!--

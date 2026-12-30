@@ -14,6 +14,7 @@ export const LOAD_SCREEN_ART = '/misc/brand/load-screen.webp';
 const LIMIT_MS = 4000;
 
 let claimed = false;
+let dismissing = false;
 
 const element = () => document.getElementById('miden-splash');
 
@@ -29,9 +30,12 @@ async function uncover(): Promise<void> {
   await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
 }
 
-async function fadeAway(screen: HTMLElement): Promise<void> {
+async function fadeAway(screen: HTMLElement, ownedByClaim = false): Promise<void> {
+  if (dismissing) return;
+  dismissing = true;
   screen.style.pointerEvents = 'none';
   await uncover();
+  if (claimed && !ownedByClaim) return;
   if (typeof screen.animate !== 'function') {
     screen.remove();
     return;
@@ -74,15 +78,15 @@ export function watchLoadScreen(root: HTMLElement): void {
 /** Hands the load screen, if it is still up, to the passcode screen. */
 export function claimLoadScreen(passcode: HTMLElement): void {
   const screen = element();
-  if (!screen || claimed) return;
+  if (!screen || claimed || dismissing) return;
   claimed = true;
   const art = screen.querySelector('img');
   if (!art || reducesMotion() || typeof screen.animate !== 'function') {
-    void fadeAway(screen);
+    void fadeAway(screen, true);
     return;
   }
   screen.style.pointerEvents = 'none';
   void uncover().then(() => {
-    if (!playPasscodeEntrance(passcode, screen, art)) void fadeAway(screen);
+    if (!playPasscodeEntrance(passcode, screen, art)) void fadeAway(screen, true);
   });
 }

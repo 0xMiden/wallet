@@ -94,3 +94,13 @@ it('does nothing where the page has no load screen', async () => {
   await settle();
   expect(mockHide).not.toHaveBeenCalled();
 });
+
+it('ignores claimLoadScreen after fadeAway has already started', async () => {
+  loadScreen.watchLoadScreen(root);
+  show('<main>Home</main>');
+  loadScreen.claimLoadScreen(document.createElement('div'));
+  await settle();
+  expect(mockHide).toHaveBeenCalledTimes(1);
+  expect(mockEntrance).not.toHaveBeenCalled();
+  expect(splash()).toBeNull();
+});

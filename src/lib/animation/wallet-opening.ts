@@ -32,7 +32,17 @@ const softOut = `cubic-bezier(${easings.easeOutCubic.join(', ')})`;
 
 const mix = (from: number, to: number, progress: number) => from + (to - from) * progress;
 
-function trackAnimation(animation: Animation): Animation {
+const activeAnimations = new WeakMap<Element, Animation>();
+
+function trackAnimation(animation: Animation, el?: Element): Animation {
+  if (el) {
+    const previous = activeAnimations.get(el);
+    if (previous) {
+      previous.cancel();
+      releaseEffect(previous);
+    }
+    activeAnimations.set(el, animation);
+  }
   return releaseEffectWhenDone(animation);
 }
 
@@ -50,7 +60,8 @@ function play(el: HTMLElement, spring: Transition, distance: number, frame: (pro
       duration: sampled?.duration ?? 0,
       easing: 'linear',
       fill: 'both'
-    })
+    }),
+    el
   );
 }
 
@@ -79,6 +90,7 @@ export function playPasscodeEntrance(passcode: HTMLElement, cover: HTMLElement, 
   place.style.visibility = 'hidden';
   Object.assign(art.style, {
     position: 'fixed',
+    zIndex: '10002',
     left: `${from.left}px`,
     top: `${from.top}px`,
     width: `${from.width}px`,
@@ -138,8 +150,13 @@ export function joinDots(passcode: HTMLElement): (() => void) | null {
     )
   );
   return () => {
+    activeAnimations.delete(row);
     breath.cancel();
-    joining.forEach(animation => animation.cancel());
+    joining.forEach((animation, index) => {
+      const dot = dots[index];
+      if (dot) activeAnimations.delete(dot);
+      animation.cancel();
+    });
     dots.forEach((dot, index) =>
       play(dot, springs.morphCollapse, middle, progress => frames[index]?.(1 - progress) ?? {})
     );
@@ -233,6 +250,14 @@ export function startWalletOpening(passcode: HTMLElement): WalletOpening | null 
   const copyNode = passcode.cloneNode(true);
   if (!(copyNode instanceof HTMLElement)) return null;
   const copy = copyNode;
+  const liveParts = all(passcode, '[data-passcode-text], [data-passcode-key]');
+  all(copy, '[data-passcode-text], [data-passcode-key]').forEach((el, index) => {
+    const source = liveParts[index];
+    if (!source) return;
+    const style = getComputedStyle(source);
+    if (style.opacity) el.style.opacity = style.opacity;
+    if (style.transform && style.transform !== 'none') el.style.transform = style.transform;
+  });
   [copy, ...all(copy, '[id], [data-testid]')].forEach(el => {
     el.removeAttribute('id');
     el.removeAttribute('data-testid');
@@ -283,20 +308,27 @@ export function startWalletOpening(passcode: HTMLElement): WalletOpening | null 
   const sendKeysAway = () => {
     all(copy, '[data-passcode-text]').forEach(el =>
       trackAnimation(
-        el.animate([{ opacity: 1 }, { opacity: 0 }], { duration: durations.fast * 1000, easing: softOut, fill: 'both' })
+        el.animate([{ opacity: el.style.opacity || '1' }, { opacity: 0 }], {
+          duration: durations.fast * 1000,
+          easing: softOut,
+          fill: 'both'
+        }),
+        el
       )
     );
-    all(copy, '[data-passcode-key]').forEach(el =>
+    all(copy, '[data-passcode-key]').forEach(el => {
+      const fromTransform = el.style.transform || 'translateY(0) scale(1)';
       trackAnimation(
         el.animate(
           [
-            { opacity: getComputedStyle(el).opacity, transform: 'translateY(0) scale(1)' },
+            { opacity: el.style.opacity || getComputedStyle(el).opacity || '1', transform: fromTransform },
             { opacity: 0, transform: 'translateY(10px) scale(0.92)' }
           ],
           { duration: durations.fast * 1000, easing: softOut, fill: 'both' }
-        )
-      )
-    );
+        ),
+        el
+      );
+    });
   };
 
   const leave = () => {

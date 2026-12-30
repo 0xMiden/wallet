@@ -146,4 +146,14 @@ describe('startWalletOpening', () => {
     played.at(-1)?.animation.onfinish?.();
     expect(stage()).toBeNull();
   });
+
+  it('layers traveling art above the load screen and cancels prior dot animations', () => {
+    expect(playPasscodeEntrance(get('#passcode'), get('#cover'), get('#art'))).toBe(true);
+    expect(get('#art').style.zIndex).toBe('10002');
+
+    joinDots(get('#passcode'));
+    const firstBatch = played.filter(p => p.el.parentElement?.matches('[data-passcode-dots]'));
+    joinDots(get('#passcode'));
+    firstBatch.forEach(p => expect(p.animation.cancel).toHaveBeenCalled());
+  });
 });
