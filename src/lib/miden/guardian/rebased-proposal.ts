@@ -84,10 +84,9 @@ export const proposeRebased = async (
       ? await service.createRebasedCustomProposal(requestBytes, proposalType, approvalExpirationDelta, options)
       : await service.createRebasedCustomProposal(requestBytes, proposalType, approvalExpirationDelta);
   // Only the SDK rebase can change request bytes. It checked the sole output note in its hold.
-  // Keep the new hash beside those exact bytes on both copies of the admitted operation.
-  if (binding) binding.requestHash = bridgeRequestHash(rebased.requestBytes);
-  transaction.requestBytes = rebased.requestBytes;
-  if (recordsOrder) transaction.extraInputs = withRequestOrder(transaction.extraInputs, rebased.order);
+  // Persist the new hash beside those exact bytes before mutating the caller's in-memory copies.
+  const nextRequestHash = binding ? bridgeRequestHash(rebased.requestBytes) : undefined;
+  const expectedRevision = binding ? bridgeOperationOf(transaction)?.revision : undefined;
   // The proposal exists by now: a failure here never means none was made.
   await withProposalStep('rebased_request_persist', () =>
     Repo.transactions.where({ id: transaction.id }).modify(t => {
@@ -95,18 +94,21 @@ export const proposeRebased = async (
         const operation = bridgeOperationOf(t);
         if (
           !operation?.sepoliaBurn ||
-          operation.revision !== bridgeOperationOf(transaction)?.revision ||
+          operation.revision !== expectedRevision ||
           operation.sepoliaBurn.noteId !== binding.noteId ||
           !t.requestBytes ||
           bridgeRequestHash(t.requestBytes) !== operation.sepoliaBurn.requestHash
         )
           throw new Error('Bridge operation identity changed');
-        operation.sepoliaBurn.requestHash = binding.requestHash;
+        operation.sepoliaBurn.requestHash = nextRequestHash!;
       }
       t.requestBytes = rebased.requestBytes;
       if (recordsOrder) t.extraInputs = withRequestOrder(t.extraInputs, rebased.order);
     })
   );
+  if (binding) binding.requestHash = nextRequestHash!;
+  transaction.requestBytes = rebased.requestBytes;
+  if (recordsOrder) transaction.extraInputs = withRequestOrder(transaction.extraInputs, rebased.order);
   return rebased.proposal;
 };
 

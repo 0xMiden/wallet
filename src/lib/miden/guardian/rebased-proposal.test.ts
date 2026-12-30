@@ -1,6 +1,17 @@
+import { bridgeRequestHash } from 'lib/bridge/operation';
 import type { ITransaction } from 'lib/miden/db/types';
+import * as Repo from 'lib/miden/repo';
 
-import { OUTGOING_SPEND_TYPES, shortfallTargetOf } from './rebased-proposal';
+import type { MultisigService } from './index';
+import { OUTGOING_SPEND_TYPES, proposeRebased, shortfallTargetOf } from './rebased-proposal';
+
+jest.mock('lib/miden/repo', () => ({
+  transactions: { where: jest.fn() }
+}));
+jest.mock('lib/bridge/operation', () => ({
+  ...jest.requireActual<typeof import('lib/bridge/operation')>('lib/bridge/operation'),
+  assertSepoliaBurnCurrent: jest.fn()
+}));
 
 it('includes register-name in OUTGOING_SPEND_TYPES and builds its shortfall target', () => {
   expect(OUTGOING_SPEND_TYPES.has('register-name')).toBe(true);
@@ -35,4 +46,88 @@ it('accounts for same-faucet claimPacket fee dust and refuses cross-faucet under
       }
     } as ITransaction)
   ).toBeUndefined();
+});
+
+describe('proposeRebased Sepolia burn binding persistence', () => {
+  const initialBytes = new Uint8Array([1, 2, 3]);
+  const rebasedBytes = new Uint8Array([4, 5, 6]);
+  const initialHash = bridgeRequestHash(initialBytes);
+  const rebasedHash = bridgeRequestHash(rebasedBytes);
+  const makeTx = () =>
+    ({
+      id: 'sep-tx',
+      type: 'bridged-send',
+      faucetId: 'mtst1usdcx',
+      amount: 3_000_000n,
+      requestBytes: initialBytes,
+      extraInputs: {
+        provider: 'usdcx',
+        destinationNetwork: 11155111,
+        bridgeOperation: {
+          version: 1,
+          owner: 'wallet',
+          operationId: 'op-1',
+          revision: 'rev-1',
+          review: {},
+          sepoliaBurn: { unlockId: 'u-1', noteId: 'note-1', requestHash: initialHash, expiresAt: 9999999999 }
+        }
+      }
+    }) as unknown as ITransaction;
+  const makeService = () =>
+    ({
+      createRebasedCustomProposal: jest.fn(async () => ({
+        proposal: { id: 'prop-1', nonce: 1 },
+        requestBytes: rebasedBytes
+      }))
+    }) as unknown as MultisigService;
+
+  beforeEach(() => {
+    jest.mocked(Repo.transactions.where).mockReset();
+  });
+
+  it('persists rebased requestBytes and requestHash before updating the in-memory row', async () => {
+    const tx = makeTx();
+    const stored = makeTx();
+    jest.mocked(Repo.transactions.where).mockReturnValue({
+      modify: jest.fn(async (fn: (row: ITransaction) => void) => {
+        expect(tx.requestBytes).toBe(initialBytes);
+        expect(tx.extraInputs?.bridgeOperation?.sepoliaBurn?.requestHash).toBe(initialHash);
+        fn(stored);
+        return 1;
+      })
+    } as never);
+    await proposeRebased(makeService(), tx, initialBytes, 'custom');
+    expect(stored.requestBytes).toBe(rebasedBytes);
+    expect(stored.extraInputs?.bridgeOperation?.sepoliaBurn?.requestHash).toBe(rebasedHash);
+    expect(tx.requestBytes).toBe(rebasedBytes);
+    expect(tx.extraInputs?.bridgeOperation?.sepoliaBurn?.requestHash).toBe(rebasedHash);
+  });
+
+  it('leaves both stored and in-memory rows unchanged on identity mismatch or modify failure', async () => {
+    const tx = makeTx();
+    const stored = makeTx();
+    stored.extraInputs!.bridgeOperation!.revision = 'rev-2';
+    jest.mocked(Repo.transactions.where).mockReturnValue({
+      modify: jest.fn(async (fn: (row: ITransaction) => void) => {
+        fn(stored);
+        return 1;
+      })
+    } as never);
+    await expect(proposeRebased(makeService(), tx, initialBytes, 'custom')).rejects.toThrow(
+      'Bridge operation identity changed'
+    );
+    expect(stored.requestBytes).toBe(initialBytes);
+    expect(stored.extraInputs?.bridgeOperation?.sepoliaBurn?.requestHash).toBe(initialHash);
+    expect(tx.requestBytes).toBe(initialBytes);
+    expect(tx.extraInputs?.bridgeOperation?.sepoliaBurn?.requestHash).toBe(initialHash);
+
+    jest.mocked(Repo.transactions.where).mockReturnValue({
+      modify: jest.fn(async () => {
+        throw new Error('storage failed');
+      })
+    } as never);
+    await expect(proposeRebased(makeService(), tx, initialBytes, 'custom')).rejects.toThrow('storage failed');
+    expect(tx.requestBytes).toBe(initialBytes);
+    expect(tx.extraInputs?.bridgeOperation?.sepoliaBurn?.requestHash).toBe(initialHash);
+  });
 });
