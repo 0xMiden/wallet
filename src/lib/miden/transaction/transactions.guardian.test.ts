@@ -11928,9 +11928,11 @@ describe('generateTransaction - Guardian routing', () => {
       const cases: Array<[string, Error]> = [
         ['sepolia-preleaf-burn-expired', new Error('Circle withdrawal requires a new review')],
         ['sepolia-preleaf-note-changed', new Error('Bridge burn note changed')],
-        ['sepolia-preleaf-op-changed', new Error('Bridge operation identity changed')]
+        ['sepolia-preleaf-op-changed', new Error('Bridge operation identity changed')],
+        ['sepolia-preleaf-locked', Object.assign(new Error('Wallet is locked'), { reason: 'locked' })]
       ];
       for (const [txId, proposalError] of cases) {
+        txStore.length = 0;
         sepoliaApproval.assertQueuedSepoliaCurrent.mockImplementation(() => undefined);
         sepoliaApproval.sepoliaApproval.mockImplementation(() => ({
           expiresAt: Date.now() + 60_000,
@@ -11980,12 +11982,11 @@ describe('generateTransaction - Guardian routing', () => {
           client: makeClientApi(makeResult())
         });
         try {
-          await generateTransaction(
-            structuredClone(stored(txId)) as never,
+          await generateTransactionsLoop(
             jest.fn(async () => new Uint8Array([2])),
             false,
             makeGuardianProvider(true)
-          ).catch(() => undefined);
+          );
         } finally {
           sepoliaApproval.assertQueuedSepoliaCurrent.mockImplementation(actualAssertQueued);
           sepoliaApproval.sepoliaApproval.mockImplementation(actualSepoliaApproval);
@@ -11995,6 +11996,7 @@ describe('generateTransaction - Guardian routing', () => {
         const row = stored(txId) as unknown as ITransaction & { preSubmitStop?: true };
         expect(row.status).toBe(ITransactionStatus.Failed);
         expect(row.preSubmitStop).toBe(true);
+        expect(row.lastDeferral).not.toBe('wallet_locked');
         expect(isDefinitivelyUnretryableSepoliaBurn(row)).toBe(true);
       }
     });

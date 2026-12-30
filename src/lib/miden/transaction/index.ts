@@ -2740,6 +2740,22 @@ export async function enrichVaultShortfallBeforeCancel(transaction: Transaction,
   }
 }
 
+async function tagPreSubmitSepoliaError(transaction: ITransaction, error: unknown): Promise<unknown> {
+  if (
+    !isSepoliaBurn(transaction) ||
+    isInsideSubmitLeaf(error) ||
+    isKilledPipeline(error) ||
+    isApplyAfterSubmitError(error) ||
+    isIndefiniteSubmitOutcomeError(error) ||
+    isGuardianExecutionInDoubt(error) ||
+    error instanceof GuardianExecutionFailedError
+  ) {
+    return error;
+  }
+  const currentRow = await Repo.transactions.where({ id: transaction.id }).first();
+  return attemptMayHaveCrossed(currentRow, transaction.attemptId) ? error : markErrorBeforeSubmit(error);
+}
+
 async function cancelGeneratedTransaction(
   transaction: Transaction,
   error: unknown,
@@ -2906,7 +2922,8 @@ const generateTransactionWithProvider = async (
       // leaves the tx Queued for retry after unlock instead of marking it Failed
       // and losing the note-claim (issue #313).
       if (isLockedError(error)) {
-        throw error;
+        const cancelError = await tagPreSubmitSepoliaError(transaction, error);
+        throw cancelError;
       }
       // The leaf's landed shape (#1233): every leaf wraps a failure after its submit resolved in the apply-after-submit
       // error, so a canonicalization refusal here was raised before submit and must take the non-landed arms below.
@@ -3305,22 +3322,9 @@ const generateTransactionWithProvider = async (
       // 'landed-external' (not provably mine) / 'invalid' / 'not-landed' /
       // 'unknown' fall through to the funds-safe cancelTransaction below. CONSUME
       // only - send/swap/execute have no post-kill node identity (deferred #3b).
-      let cancelError: unknown = error;
+      const cancelError = await tagPreSubmitSepoliaError(transaction, error);
       if (!isInsideSubmitLeaf(error) && isConfirmedKill(error)) {
         markKilledBeforeSubmit(error);
-      } else if (
-        isSepoliaBurn(transaction) &&
-        !isInsideSubmitLeaf(error) &&
-        !isKilledPipeline(error) &&
-        !isApplyAfterSubmitError(error) &&
-        !isIndefiniteSubmitOutcomeError(error) &&
-        !isGuardianExecutionInDoubt(error) &&
-        !(error instanceof GuardianExecutionFailedError)
-      ) {
-        const currentRow = await Repo.transactions.where({ id: transaction.id }).first();
-        if (!attemptMayHaveCrossed(currentRow, transaction.attemptId)) {
-          cancelError = markErrorBeforeSubmit(error);
-        }
       }
       if (await tryCompleteKilledConsume(transaction, error)) {
         await recordPositionEvents(transaction.id, { anchor: false });
