@@ -443,28 +443,38 @@ describe('initiateUsdcxBurn', () => {
   });
 
   it('starts a fresh read instead of reusing a rejected entry in the settlement microtask window', async () => {
-    let rejectFirst!: (err: unknown) => void;
+    let rejectAttempt0!: (err: unknown) => void;
+    let rejectAttempt1!: (err: unknown) => void;
     mockGetAccountProof
       .mockImplementationOnce(
         () =>
           new Promise((_resolve, reject) => {
-            rejectFirst = reject;
+            rejectAttempt0 = reject;
+          })
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise((_resolve, reject) => {
+            rejectAttempt1 = reject;
           })
       )
       .mockResolvedValueOnce(proof(7_000_000n));
-    const controller = new AbortController();
-    const first = readUsdcxMinimumBurn({ requireProof: true, signal: controller.signal });
+    const first = readUsdcxMinimumBurn({ requireProof: true }).catch((err: unknown) => err);
     await Promise.resolve();
-    controller.abort(new Error('first caller aborted'));
-    await expect(first).rejects.toThrow('first caller aborted');
-    let second!: Promise<bigint>;
-    // Schedule waiter B right after rejectFirst so it runs before any promise.then cleanup microtask.
-    queueMicrotask(() => {
-      second = readUsdcxMinimumBurn({ requireProof: true });
-    });
-    rejectFirst(new Error('attempt 0 failed'));
-    await Promise.resolve();
-    await expect(second).resolves.toBe(7_000_000n);
+    rejectAttempt0(new Error('attempt 0 failed'));
+    // Let attempt 0 unwind into attempt 1 while first is still awaiting.
+    for (let i = 0; i < 4; i++) await Promise.resolve();
     expect(mockGetAccountProof).toHaveBeenCalledTimes(2);
+    // Reject attempt 1 so the entry hits terminal rejection, wait for attempt 1's rejection handler to fire,
+    // and call readUsdcxMinimumBurn before any post-rejection active.promise.finally microtask could run.
+    rejectAttempt1(new Error('attempt 1 failed'));
+    // 3 microtasks unwinds mockGetAccountProof -> raceTimeout -> async withRpcTimeout -> runAttempt's reject handler.
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    const second = readUsdcxMinimumBurn({ requireProof: true });
+    expect(await first).toMatchObject({ message: 'usdcxBurnMinimumUnavailable' });
+    await expect(second).resolves.toBe(7_000_000n);
+    expect(mockGetAccountProof).toHaveBeenCalledTimes(3);
   });
 });

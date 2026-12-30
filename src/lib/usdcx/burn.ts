@@ -84,27 +84,37 @@ function readOnChainMinimumBurn(faucetId: string, signal?: AbortSignal): Promise
       promise: Promise.resolve(undefined),
       waiters: 0
     };
-    active.promise = (async () => {
-      try {
-        let lastErr: unknown;
-        for (let attempt = 0; attempt <= 1; attempt++) {
-          if (attempt > 0 && active.waiters === 0) break;
-          try {
-            const proof = await withRpcTimeout(
-              () => readWithOwnRpcClient(rpc => rpc.getAccountProof(accountRefToSdk(faucetId)), rpcUrl),
-              'usdcx minimum burn',
-              { retries: 0 }
-            );
-            return proof.getStorageSlotValue(USDCX_MIN_BURN_SLOT)?.toFelts()[0]?.asInt();
-          } catch (err) {
-            lastErr = err;
+    const deleteActive = () => {
+      if (pendingMinimumReads.get(key) === active) pendingMinimumReads.delete(key);
+    };
+    active.promise = new Promise<bigint | undefined>((resolve, reject) => {
+      const runAttempt = (attempt: number) => {
+        withRpcTimeout(
+          () => readWithOwnRpcClient(rpc => rpc.getAccountProof(accountRefToSdk(faucetId)), rpcUrl),
+          'usdcx minimum burn',
+          { retries: 0 }
+        ).then(
+          proof => {
+            deleteActive();
+            try {
+              resolve(proof.getStorageSlotValue(USDCX_MIN_BURN_SLOT)?.toFelts()[0]?.asInt());
+            } catch (err) {
+              reject(err);
+            }
+          },
+          err => {
+            if (attempt === 0 && active.waiters > 0) {
+              runAttempt(1);
+              return;
+            }
+            // Clear synchronously before rejecting so callers in the same microtask turn start a fresh read.
+            deleteActive();
+            reject(err);
           }
-        }
-        throw lastErr;
-      } finally {
-        if (pendingMinimumReads.get(key) === active) pendingMinimumReads.delete(key);
-      }
-    })();
+        );
+      };
+      runAttempt(0);
+    });
     void active.promise.catch(() => {});
     entry = active;
     pendingMinimumReads.set(key, entry);
