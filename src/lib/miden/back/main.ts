@@ -48,6 +48,7 @@ import {
   OFFSCREEN_URL,
   SW_TARGET,
   type OffscreenSignRequest,
+  type OffscreenSubmitGateResponse,
   type OffscreenTelemetryEvent
 } from 'lib/miden/back/offscreen-codec';
 import { handleShieldWalletRequest, isShieldPagePayload, shieldBackRouter } from 'lib/miden/back/shield-router';
@@ -964,9 +965,16 @@ function registerOffscreenSignHandler(): void {
             evidence
           })
         )
-        .then(sendResponse, (err: unknown) =>
-          sendResponse({ ok: false, error: err instanceof Error ? err.message : String(err) })
-        );
+        .then(sendResponse, (err: unknown) => {
+          const response: OffscreenSubmitGateResponse = {
+            ok: false,
+            error: err instanceof Error ? err.message : String(err),
+            ...(someInCauseChain(err, link => link instanceof WalletStorageUnavailableError)
+              ? { reason: 'storage_unavailable' }
+              : {})
+          };
+          sendResponse(response);
+        });
       return true;
     }
     if (m.type !== OFFSCREEN_SIGN_REQUEST) return false;

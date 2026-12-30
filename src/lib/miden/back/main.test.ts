@@ -39,6 +39,7 @@ jest.mock('lib/miden/storage-health', () => {
   const actual = jest.requireActual('lib/miden/storage-health');
   return {
     ...actual,
+    assertWalletStorageAvailable: jest.fn(actual.assertWalletStorageAvailable),
     markWalletStorageUnavailable: jest.fn(actual.markWalletStorageUnavailable)
   };
 });
@@ -3178,6 +3179,40 @@ describe('registerOffscreenSignHandler (reverse-IPC sign channel, issue #260 sli
     await flushStorage();
     expect(sendResponse).toHaveBeenCalledWith({ ok: false, error: 'IndexedDB closed' });
     expect(signListener()({ target: 'sw', type: 'OFFSCREEN_SUBMIT_GATE' }, ownSender, jest.fn())).toBe(false);
+  });
+
+  it('answers an OFFSCREEN_SUBMIT_GATE with reason storage_unavailable when assertWalletStorageAvailable rejects', async () => {
+    const storageHealth = await import('lib/miden/storage-health');
+    const storageSpy = jest.mocked(storageHealth.assertWalletStorageAvailable);
+    proxyMock.handleOffscreenSubmitGate.mockClear();
+
+    storageSpy.mockRejectedValueOnce(new storageHealth.WalletStorageUnavailableError());
+    const directReply = jest.fn();
+    signListener()({ target: 'sw', type: 'OFFSCREEN_SUBMIT_GATE', op_id: 'op-gate-storage' }, ownSender, directReply);
+    await flushStorage();
+    expect(proxyMock.handleOffscreenSubmitGate).not.toHaveBeenCalled();
+    expect(directReply).toHaveBeenCalledWith({
+      ok: false,
+      error: 'Wallet storage unavailable',
+      reason: 'storage_unavailable'
+    });
+
+    storageSpy.mockRejectedValueOnce(
+      new Error('wrapped storage fault', { cause: new storageHealth.WalletStorageUnavailableError() })
+    );
+    const wrappedReply = jest.fn();
+    signListener()(
+      { target: 'sw', type: 'OFFSCREEN_SUBMIT_GATE', op_id: 'op-gate-storage-wrapped' },
+      ownSender,
+      wrappedReply
+    );
+    await flushStorage();
+    expect(proxyMock.handleOffscreenSubmitGate).not.toHaveBeenCalled();
+    expect(wrappedReply).toHaveBeenCalledWith({
+      ok: false,
+      error: 'wrapped storage fault',
+      reason: 'storage_unavailable'
+    });
   });
 
   it('routes OFFSCREEN_SUBMIT_GATE retract actions and rejects invalid gate actions (#2325)', async () => {
