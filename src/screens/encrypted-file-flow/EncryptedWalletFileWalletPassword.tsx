@@ -106,12 +106,12 @@ const EncryptedWalletFileWalletPassword: React.FC<EncryptedWalletFileWalletPassw
         setPasscodeOpen(false);
         onGoNext();
       } catch (err: any) {
-        if (unlockAttemptRef.current !== currentAttempt) return;
+        // Always record failed attempts and lockout even if the sheet closed mid-unlock.
         if (!hasHardwareProtector) {
           if (attempt >= LAST_ATTEMPT) {
             setTimeLock(Date.now());
             // The page says how long the wait is.
-            setPasscodeOpen(false);
+            if (unlockAttemptRef.current === currentAttempt) setPasscodeOpen(false);
           }
           setAttempt(attempt + 1);
           setTimeleft(getTimeLeft(Date.now(), LOCK_TIME * Math.floor((attempt + 1) / 3)));
@@ -121,6 +121,7 @@ const EncryptedWalletFileWalletPassword: React.FC<EncryptedWalletFileWalletPassw
 
         // Human delay.
         await new Promise(res => setTimeout(res, 300));
+        if (unlockAttemptRef.current !== currentAttempt) return;
         setError('password', { type: SUBMIT_ERROR_TYPE, message: err.message });
         setIsSubmitting(false);
       }
