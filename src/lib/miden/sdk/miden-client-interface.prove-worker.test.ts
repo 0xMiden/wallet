@@ -1818,19 +1818,28 @@ describe('local-prove window markers without a transport', () => {
     expect(fn).toHaveBeenCalledTimes(2);
   });
 
-  it('does not treat a killed pipeline cause with locked text as a pre-submit locked veto', async () => {
+  it.each([
+    [
+      'OperationAbortedError',
+      () => {
+        const { OperationAbortedError } =
+          jest.requireActual<typeof import('../back/offscreen-codec')>('../back/offscreen-codec');
+        return new Error('Wallet is locked', { cause: new OperationAbortedError('op-1', 'deadline') });
+      }
+    ],
+    ['Client terminated', () => new Error('Wallet is locked', { cause: new Error('Client terminated') })]
+  ])('does not treat or retry a killed pipeline cause (%s) with locked text', async (_label, makeErr) => {
     const harness = buildHarness();
     const { proveWithFallback } = await load(harness, false);
     const { hasErrorBeforeSubmit } = jest.requireActual<typeof import('./sdk-error-code')>('./sdk-error-code');
-    const { OperationAbortedError } =
-      jest.requireActual<typeof import('../back/offscreen-codec')>('../back/offscreen-codec');
-    const wrapped = new Error('Wallet is locked', { cause: new OperationAbortedError('op-1', 'deadline') });
+    const wrapped = makeErr();
     const fn = jest.fn(async () => {
       throw wrapped;
     });
     const caught = await proveWithFallback(fn, true, { disposed: false }).catch((err: unknown) => err);
     expect(caught).toBe(wrapped);
     expect(hasErrorBeforeSubmit(caught)).toBe(false);
+    expect(fn).toHaveBeenCalledTimes(1);
   });
 });
 

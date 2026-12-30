@@ -3725,6 +3725,14 @@ export async function proveWithFallback<T>(
     // `isApplyAfterSubmitError` classification still sees it.
     // A trap is not a delegated-prover failure: re-running would deserialize the request again on the trapped
     // client, so it takes the non-retryable tail to its lock.
+    // A killed pipeline (eviction, offscreen deadline abort, or terminated client) must never re-run locally.
+    if (isKilledPipeline(err)) {
+      if (attempt.evicted()) {
+        reportProve({ startedAt, step: 'prove_delegate', error: err });
+        throw evictedPoisonError('operation abandoned before the local fallback');
+      }
+      throw err;
+    }
     if (
       shouldDelegate &&
       !submitReached &&
