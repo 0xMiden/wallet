@@ -344,7 +344,7 @@ export function useAllBalances(address: string, tokenMetadatas: Record<string, A
               extensionRetryActive: false
             });
           }, EXTENSION_BALANCE_POLL_INTERVAL);
-          extensionRetry.current = { address, generation, timer };
+          extensionRetry.current = { address, generation, timer, priorRows, priorFetchedAt };
         });
     }
 

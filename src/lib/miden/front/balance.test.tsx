@@ -1745,6 +1745,14 @@ describe('extension balance read failures and retries', () => {
     });
     expect(currentView?.balanceReadInFlight).toBe(true);
 
+    // An unrelated account update replaces the balances map while this address still holds staleRows.
+    await act(async () => {
+      useWalletStore.setState({
+        balances: { [address]: staleRows, 'other-account': staleRows }
+      });
+    });
+    expect(currentView?.balanceReadInFlight).toBe(true);
+
     await act(async () => {
       useWalletStore.setState({
         balancesLastFetched: { [address]: priorFetchedAt + 1_000 },
