@@ -367,12 +367,17 @@ export function isIndefiniteSubmitOutcomeError(err: unknown): boolean {
   return carriesIndefiniteSubmitOutcome(err);
 }
 
+/** True when a single error message part carries the SDK's indefinite submit outcome text. */
+export function isIndefiniteSubmitOutcomeMessage(part: string): boolean {
+  return INDEFINITE_OUTCOME.test(part);
+}
+
 /**
  * The indefinite outcome's text in any message part of `err`, kill or not: the submit call was reached even where a
  * kill in the chain keeps {@link isIndefiniteSubmitOutcomeError} from naming the outcome.
  */
 export function carriesIndefiniteSubmitOutcome(err: unknown): boolean {
-  return errorMessageParts(err).some(part => INDEFINITE_OUTCOME.test(part));
+  return errorMessageParts(err).some(isIndefiniteSubmitOutcomeMessage);
 }
 
 /**
@@ -649,6 +654,17 @@ export function opaqueErrorBoundary(part: string): number {
   return Math.min(part.length, ...OPAQUE_ERROR_PATTERNS.map(pattern => part.search(pattern)).filter(at => at !== -1));
 }
 
+/** True when a single error message part reports a consumed input note before any opaque boundary. */
+export function isRequestNoteConsumedMessage(part: string): boolean {
+  const match = REQUEST_NOTE_CONSUMED_TEXT.exec(part);
+  return match !== null && match.index <= opaqueErrorBoundary(part);
+}
+
+/** True when any link in `err`'s message chain reports a consumed input note before an opaque boundary. */
+export function hasRequestNoteConsumedText(err: unknown): boolean {
+  return errorMessageParts(err).some(isRequestNoteConsumedMessage);
+}
+
 /**
  * True when the SDK reports an input note's details commitment was already consumed on chain.
  * Shared with telemetry's `request_note_consumed` cause (including its opaque-variant boundary)
@@ -657,8 +673,5 @@ export function opaqueErrorBoundary(part: string): number {
  */
 export function isRequestNoteConsumedError(err: unknown): boolean {
   if (isPoisonedPipeline(err)) return false;
-  return errorMessageParts(err).some(part => {
-    const match = REQUEST_NOTE_CONSUMED_TEXT.exec(part);
-    return match !== null && match.index <= opaqueErrorBoundary(part);
-  });
+  return hasRequestNoteConsumedText(err);
 }

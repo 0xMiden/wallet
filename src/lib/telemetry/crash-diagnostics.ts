@@ -30,6 +30,13 @@ import {
   type BridgeSourceRoute,
   type BridgeTimeoutDiagnostics
 } from './bridge-receive-failure';
+import {
+  CLAIM_ELSEWHERE_DIAGNOSTIC_KEYS,
+  snapshotClaimElsewhereDiagnostics,
+  snapshotSwapSettleKind,
+  type ClaimElsewhereDiagnostics,
+  type SwapSettleKind
+} from './claim-elsewhere-diagnostics';
 import { safeOwnDiagnosticData } from './closed-root-diagnostics';
 import {
   annotateGuardianProving,
@@ -234,7 +241,7 @@ export const PAGE_VISIBILITY: readonly PageVisibility[] = ['visible', 'hidden', 
 
 export type CrashDiagnostics = Partial<
   ProposalCreateDiagnostics &
-    GuardianProvingDiagnostics &
+    ClaimElsewhereDiagnostics & { swapSettleKind: SwapSettleKind } & GuardianProvingDiagnostics &
     OffscreenGuardianDiagnostics &
     HotKeyHardwareDiagnostics &
     KernelProgramDiagnostics &
@@ -947,6 +954,10 @@ export function snapshotCrashDiagnostics(error: unknown): CrashDiagnostics {
   Object.assign(snapshot, snapshotBridgeTimeout(error));
   for (const key of BRIDGE_RELAY_DIAGNOSTIC_KEYS) delete snapshot[key];
   Object.assign(snapshot, snapshotBridgeRelayDiagnostics(error));
+  for (const key of CLAIM_ELSEWHERE_DIAGNOSTIC_KEYS) delete snapshot[key];
+  const swapSettleKind = snapshotSwapSettleKind(error);
+  if (swapSettleKind !== undefined) snapshot.swapSettleKind = swapSettleKind;
+  Object.assign(snapshot, snapshotClaimElsewhereDiagnostics(error));
   const proofWaitAvailability = snapshotProofWaitAvailability(error);
   if (proofWaitAvailability !== undefined) snapshot.proofWaitAvailability = proofWaitAvailability;
   return snapshot;

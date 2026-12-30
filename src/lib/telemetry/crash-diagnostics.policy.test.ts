@@ -30,6 +30,7 @@ import {
   BRIDGE_TIMEOUT_PRESENCE,
   BRIDGE_TIMEOUT_YES_NO
 } from './bridge-receive-failure';
+import { CLAIM_ELSEWHERE_EXITS, CLAIM_ELSEWHERE_NOTE_STATES, SWAP_SETTLE_KINDS } from './claim-elsewhere-diagnostics';
 import {
   BACKGROUND_AGES,
   COMPLETION_GUARDS,
@@ -573,6 +574,9 @@ const closedTerminalPolicy = (): string => {
 
 it.each<[string, readonly string[]]>([
   ['proposalCreateNoteVerifyReason', PROPOSAL_CREATE_NOTE_VERIFY_REASONS],
+  ['swapSettleKind', SWAP_SETTLE_KINDS],
+  ['claimElsewhereExit', CLAIM_ELSEWHERE_EXITS],
+  ['claimElsewhereNoteState', CLAIM_ELSEWHERE_NOTE_STATES],
   ['reapStartRelation', REAP_START_RELATIONS],
   ['reapTrigger', REAP_TRIGGERS],
   ['reapAgeBucket', REAP_AGE_BUCKETS],
@@ -591,6 +595,9 @@ it('keeps closed stuck-reap names and values clear of Sentry default scrub patte
   const sensitive = /auth|token|secret|password|passwd|pwd|credential|api_?key|private_?key|bearer|session/i;
   const sent = [
     'proposalCreateNoteVerifyReason',
+    'swapSettleKind',
+    'claimElsewhereExit',
+    'claimElsewhereNoteState',
     'reapStartRelation',
     'reapTrigger',
     'reapAgeBucket',
@@ -601,7 +608,11 @@ it('keeps closed stuck-reap names and values clear of Sentry default scrub patte
     'offscreenGuardianPass',
     'offscreenGuardianErrorClass',
     'offscreenGuardianSignReason',
+    ...PROPOSAL_CREATE_WIRE_FAMILIES,
     ...PROPOSAL_CREATE_NOTE_VERIFY_REASONS,
+    ...SWAP_SETTLE_KINDS,
+    ...CLAIM_ELSEWHERE_EXITS,
+    ...CLAIM_ELSEWHERE_NOTE_STATES,
     ...REAP_START_RELATIONS,
     ...REAP_TRIGGERS,
     ...REAP_AGE_BUCKETS,

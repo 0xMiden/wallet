@@ -23,6 +23,7 @@ import {
   wasRecordingHiddenTimeAt
 } from 'lib/mobile/background-time';
 import { isMobile } from 'lib/platform';
+import { classifySwapSettleKind } from 'lib/telemetry/claim-elsewhere-diagnostics';
 import { classifyError } from 'lib/telemetry/classify';
 import { ownDiagnosticData, safeOwnDiagnosticData } from 'lib/telemetry/closed-root-diagnostics';
 import { logOperationEnd, type DiagnosticEndOutcome } from 'lib/telemetry/diagnostic-log';
@@ -483,6 +484,10 @@ export const cancelTransaction = async (
       submitNodeError === 'state_conflict'
         ? (snapshotStateConflictReport(error)?.accountCommitmentRelation ?? 'unavailable')
         : undefined;
+    const swapSettleKind =
+      committed.type === 'consume' && committed.consumeEntryPoint === 'swap_settlement'
+        ? classifySwapSettleKind(committed)
+        : undefined;
     if (submitNodeError === 'state_conflict') recordRecentStateConflict(committed, conflictNowMono);
     reportTransactionFailure({
       point: 'pipeline',
@@ -491,6 +496,7 @@ export const cancelTransaction = async (
       delegateTransaction: committed.delegateTransaction,
       diagnostics: committed.failureDiagnostics,
       entryPoint: committed.consumeEntryPoint,
+      ...(swapSettleKind !== undefined ? { swapSettleKind } : {}),
       lastDeferral: committed.lastDeferral,
       feeAdmission: committed.feeAdmission,
       feeBalanceUnknownReason: committed.feeBalanceUnknownReason,

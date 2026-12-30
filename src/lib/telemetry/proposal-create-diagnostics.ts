@@ -30,6 +30,7 @@ const wireFamilies = {
   sdk_protocol_config_read: 'sdk_protocol_config_read',
   sdk_request_build: 'sdk_request_build',
   vault_shortfall: 'vault_shortfall',
+  request_note_consumed: 'request_note_consumed',
   unmatched: 'unmatched',
   unreadable: 'unreadable'
 } as const satisfies Record<ProposalCreateFamily, string>;

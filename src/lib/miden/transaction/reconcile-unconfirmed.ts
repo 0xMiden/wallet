@@ -11,6 +11,7 @@ import { ESTIMATED_MS_PER_BLOCK } from 'lib/miden/helpers';
 import * as Repo from 'lib/miden/repo';
 import { monotonicNowMs } from 'lib/miden/sync-backoff';
 import { getStorageProvider, type StorageProvider } from 'lib/platform/storage-adapter';
+import { classifySwapSettleKind } from 'lib/telemetry/claim-elsewhere-diagnostics';
 import {
   annotateProofWaitAvailability,
   type ProofWaitAvailability
@@ -570,6 +571,9 @@ async function writeNeverCommitted(rowId: string, judgement: RowJudgement, nowSe
       delegateTransaction: failed.delegateTransaction,
       diagnostics: failed.failureDiagnostics,
       entryPoint: failed.consumeEntryPoint,
+      ...(failed.type === 'consume' && failed.consumeEntryPoint === 'swap_settlement'
+        ? { swapSettleKind: classifySwapSettleKind(failed) }
+        : {}),
       lastDeferral: failed.lastDeferral,
       feeAdmission: failed.feeAdmission,
       feeBalanceUnknownReason: failed.feeBalanceUnknownReason,

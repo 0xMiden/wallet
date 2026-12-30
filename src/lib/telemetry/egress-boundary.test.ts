@@ -32,6 +32,11 @@ import {
 } from 'screens/send-flow/send-telemetry';
 
 import { BRIDGE_RELAY_DIAGNOSTIC_KEYS, BRIDGE_TIMEOUT_DIAGNOSTIC_KEYS } from './bridge-receive-failure';
+import {
+  annotateClaimElsewhereDiagnostics,
+  classifySwapSettleKind,
+  validateClaimElsewhereDiagnostics
+} from './claim-elsewhere-diagnostics';
 import { resolveTelemetryContext } from './context';
 import { captureCrash, initCrashReporting, stopCrashReporting } from './crash';
 import { getCrashBuildIdentity } from './crash-build';
@@ -4416,5 +4421,169 @@ it('sends only closed bridge_deposit_notice diagnostics in walletDiagnostics wit
     expect(validTags).not.toHaveProperty(key);
     expect(validTags).not.toHaveProperty(key.replace(/[A-Z]/g, match => `_${match.toLowerCase()}`));
   }
+  expect(leaksIn(wireText())).toEqual([]);
+});
+
+it('sends only closed swapSettleKind and claimElsewhere diagnostics with zero PII or accessor leaks', async () => {
+  consentOn();
+  const noteId = '0x' + 'ab'.repeat(32);
+  const orderId = 'swap-order-secret-999';
+  const getter = jest.fn(() => {
+    throw new Error('poison getter');
+  });
+  expect(classifySwapSettleKind({ extraInputs: { swapSettleKind: 'settle', swapOrderTxId: orderId } })).toBe('settle');
+  expect(classifySwapSettleKind({ extraInputs: { swapSettleKind: 'reclaim' } })).toBe('reclaim');
+  expect(classifySwapSettleKind({})).toBe('none');
+  expect(classifySwapSettleKind({ extraInputs: {} })).toBe('none');
+  expect(classifySwapSettleKind({ extraInputs: { swapSettleKind: 'other' } })).toBe('unavailable');
+  expect(classifySwapSettleKind({ extraInputs: null })).toBe('unavailable');
+  expect(classifySwapSettleKind(Object.defineProperty({}, 'extraInputs', { get: getter }))).toBe('unavailable');
+  expect(classifySwapSettleKind({ extraInputs: Object.defineProperty({}, 'swapSettleKind', { get: getter }) })).toBe(
+    'unavailable'
+  );
+  expect(classifySwapSettleKind({ extraInputs: Object.create({ swapSettleKind: 'reclaim' }) })).toBe('none');
+  expect(getter).not.toHaveBeenCalled();
+
+  expect(validateClaimElsewhereDiagnostics({ claimElsewhereExit: 'not_consumed_external' })).toBeUndefined();
+  expect(validateClaimElsewhereDiagnostics({ claimElsewhereExit: 'poisoned_pipeline' })).toEqual({
+    claimElsewhereExit: 'poisoned_pipeline'
+  });
+  expect(
+    validateClaimElsewhereDiagnostics({
+      claimElsewhereExit: 'read_error',
+      claimElsewhereNoteState: 'committed'
+    })
+  ).toBeUndefined();
+  expect(
+    validateClaimElsewhereDiagnostics({
+      claimElsewhereExit: 'not_consumed_external',
+      claimElsewhereNoteState: 'committed',
+      noteId
+    })
+  ).toBeUndefined();
+  expect(
+    validateClaimElsewhereDiagnostics(Object.defineProperty({}, 'claimElsewhereExit', { get: getter }))
+  ).toBeUndefined();
+  let exitReads = 0;
+  const flippingProxy = new Proxy(
+    { claimElsewhereExit: 'not_consumed_external', claimElsewhereNoteState: 'committed' },
+    {
+      getOwnPropertyDescriptor(target, prop) {
+        if (prop === 'claimElsewhereExit') {
+          exitReads += 1;
+          return {
+            configurable: true,
+            enumerable: true,
+            writable: false,
+            value: exitReads === 1 ? 'not_consumed_external' : 'read_error'
+          };
+        }
+        return Object.getOwnPropertyDescriptor(target, prop);
+      }
+    }
+  );
+  expect(validateClaimElsewhereDiagnostics(flippingProxy)).toBeUndefined();
+  expect(exitReads).toBe(2);
+  expect(getter).not.toHaveBeenCalled();
+
+  const err = new Error(
+    `failed to execute transaction: invalid transaction request: note with details commitment ${noteId} has already been consumed`
+  );
+  annotateClaimElsewhereDiagnostics(err, {
+    claimElsewhereExit: 'not_consumed_external',
+    claimElsewhereNoteState: 'consumed_local'
+  });
+  reportTransactionFailure({
+    type: 'consume',
+    stage: 'creating-proposal',
+    entryPoint: 'swap_settlement',
+    swapSettleKind: 'settle',
+    error: err
+  });
+  // Non-swap_settlement and non-consume rows drop swapSettleKind / claimElsewhere*.
+  const wrapped = new Error('outer', { cause: err });
+  reportTransactionFailure({
+    type: 'consume',
+    stage: 'creating-proposal',
+    entryPoint: 'auto_consume',
+    swapSettleKind: 'reclaim',
+    error: wrapped
+  });
+  reportTransactionFailure({
+    type: 'send',
+    stage: 'creating-proposal',
+    swapSettleKind: 'reclaim',
+    error: err
+  });
+  reportTransactionFailure({
+    type: 'consume',
+    stage: 'confirming',
+    entryPoint: 'swap_settlement',
+    swapSettleKind: 'reclaim',
+    outcome: 'unconfirmed',
+    error: err
+  });
+  reportTransactionFailure({
+    type: 'consume',
+    stage: 'confirming',
+    entryPoint: 'swap_settlement',
+    swapSettleKind: 'settle',
+    outcome: 'landed',
+    error: err
+  });
+  reportTransactionFailure({
+    type: 'consume',
+    stage: 'creating-proposal',
+    entryPoint: 'swap_settlement',
+    point: 'node_verdict',
+    reason: 'never_committed',
+    error: err
+  });
+  reportTransactionFailure({
+    type: 'consume',
+    stage: 'creating-proposal',
+    entryPoint: 'swap_settlement',
+    reason: 'stuck_reaped',
+    error: err
+  });
+  reportTransactionFailure({
+    type: 'consume',
+    stage: 'confirming',
+    entryPoint: 'swap_settlement',
+    outcome: 'failed',
+    error: err
+  });
+  await flushEgress();
+
+  const events = sentryEvents();
+  expect(events).toHaveLength(8);
+  const [first, second, third, fourth, fifth, sixth, seventh, eighth] = events;
+  if (!first || !second || !third || !fourth || !fifth || !sixth || !seventh || !eighth) {
+    throw new Error('Expected eight Sentry events');
+  }
+  expect(objectAt(objectAt(first, 'extra'), 'walletDiagnostics')).toEqual(
+    expect.objectContaining({
+      swapSettleKind: 'settle',
+      claimElsewhereExit: 'not_consumed_external',
+      claimElsewhereNoteState: 'consumed_local'
+    })
+  );
+  const secondDiag = objectAt(objectAt(second, 'extra'), 'walletDiagnostics');
+  expect(secondDiag).not.toHaveProperty('swapSettleKind');
+  expect(secondDiag).not.toHaveProperty('claimElsewhereExit');
+  expect(secondDiag).not.toHaveProperty('claimElsewhereNoteState');
+  const thirdDiag = objectAt(objectAt(third, 'extra'), 'walletDiagnostics');
+  expect(thirdDiag).not.toHaveProperty('swapSettleKind');
+  expect(thirdDiag).not.toHaveProperty('claimElsewhereExit');
+  expect(thirdDiag).not.toHaveProperty('claimElsewhereNoteState');
+  for (const event of [fourth, fifth, sixth, seventh, eighth]) {
+    const diag = objectAt(objectAt(event, 'extra'), 'walletDiagnostics');
+    expect(diag).not.toHaveProperty('claimElsewhereExit');
+    expect(diag).not.toHaveProperty('claimElsewhereNoteState');
+  }
+  expect(objectAt(objectAt(fourth, 'extra'), 'walletDiagnostics')).not.toHaveProperty('swapSettleKind');
+  expect(objectAt(objectAt(fifth, 'extra'), 'walletDiagnostics')).not.toHaveProperty('swapSettleKind');
+  expect(wireText()).not.toContain(noteId);
+  expect(wireText()).not.toContain(orderId);
   expect(leaksIn(wireText())).toEqual([]);
 });
