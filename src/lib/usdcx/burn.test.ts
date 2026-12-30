@@ -143,6 +143,8 @@ describe('readUsdcxMinimumBurn', () => {
       throw new Error('node down');
     });
     await expect(readUsdcxMinimumBurn({ signal: controller.signal })).rejects.toBe(reason);
+    // Flush the 4-microtask rejection unwind so a broken waiters guard would have triggered retry.
+    for (let i = 0; i < 6; i++) await Promise.resolve();
     expect(RpcClient).toHaveBeenCalledTimes(1);
     expect(mockGetAccountProof).toHaveBeenCalledTimes(1);
     expect(console.warn).not.toHaveBeenCalled();
@@ -163,6 +165,8 @@ describe('readUsdcxMinimumBurn', () => {
     controller.abort(reason);
     await expect(pending).rejects.toBe(reason);
     rejectProof(new Error('late failure'));
+    // Flush the 4-microtask rejection unwind so a broken waiters guard would have triggered retry.
+    for (let i = 0; i < 6; i++) await Promise.resolve();
     expect(RpcClient).toHaveBeenCalledTimes(1);
     expect(mockGetAccountProof).toHaveBeenCalledTimes(1);
     expect(console.warn).not.toHaveBeenCalled();
