@@ -456,7 +456,7 @@ describe('Sepolia admission with a live spending limit', () => {
 
   it.each(['price', 'insert'])('vetoes a session change during %s without booking a spend', async phase => {
     const controller = new AbortController();
-    const invalidate = jest.fn(() => controller.abort());
+    const invalidate = jest.fn(() => controller.abort(new Error('session changed')));
     if (phase === 'price') {
       jest.mocked(valuation.resolveSpendsUsd).mockImplementationOnce(async () => {
         invalidate();
@@ -466,11 +466,10 @@ describe('Sepolia admission with a live spending limit', () => {
       Repo.transactions.hook('creating', invalidate);
     }
     try {
-      const result = await initiateUsdcxBurn({ ...input(), signal: controller.signal }).catch(() => undefined);
+      await expect(initiateUsdcxBurn({ ...input(), signal: controller.signal })).rejects.toThrow('session changed');
       expect(invalidate).toHaveBeenCalledTimes(1);
       expect(mockOwnNotes).toHaveBeenCalledTimes(1);
       expect(await Repo.transactions.count()).toBe(0);
-      expect(result).toBeUndefined();
     } finally {
       Repo.transactions.hook('creating').unsubscribe(invalidate);
     }
@@ -496,11 +495,10 @@ describe('Sepolia admission with a live spending limit', () => {
     });
     Repo.transactions.hook('creating', expire);
     try {
-      const result = await initiateUsdcxBurn(input()).catch(() => undefined);
+      await expect(initiateUsdcxBurn(input())).rejects.toThrow('usdcxPayoutQuoteUnavailable');
       expect(expire).toHaveBeenCalledTimes(1);
       expect(valuation.resolveSpendsUsd).toHaveBeenCalledTimes(1);
       expect(await Repo.transactions.count()).toBe(0);
-      expect(result).toBeUndefined();
     } finally {
       Repo.transactions.hook('creating').unsubscribe(expire);
     }

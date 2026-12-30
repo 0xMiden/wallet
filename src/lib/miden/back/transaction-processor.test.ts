@@ -506,8 +506,9 @@ describe('vaultGuardianProvider — locked-vault guard (#313)', () => {
         kind === 'Guardian'
           ? vaultGuardianProvider.signWord('pk', '0xabc', undefined, undefined, current)
           : swSignCallback('pk', 'aa', current);
-      await signing.catch(() => undefined);
+      await expect(signing).rejects.toThrow('Review requires the original wallet session');
       expect(keyRead).toHaveBeenCalledTimes(1);
+      expect(current).not.toHaveBeenCalled();
       expect(sign).not.toHaveBeenCalled();
     }
   );

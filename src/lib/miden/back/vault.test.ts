@@ -266,6 +266,7 @@ jest.mock('lib/secure-hot-key', () => ({
   revealHotKey: (...a: unknown[]) => mockRevealHotKey(...(a as [string])),
   deleteHotKey: (...a: unknown[]) => mockDeleteHotKey(...(a as [string])),
   rewrapHotKey: (ciphertext: string) => mockRewrapHotKey(ciphertext),
+  canSignHotDigestInline: (ciphertext: string) => !ciphertext.includes(':'),
   generateHotKey: jest.fn(async (_scheme?: string, wrapWasm?: <T>(op: () => Promise<T>) => Promise<T>) =>
     wrapWasm
       ? wrapWasm(async () => ({ ciphertext: '', publicKeyHex: '', commitmentHex: '' }))
@@ -1034,28 +1035,87 @@ describe('Vault (instance)', () => {
     it('vetoes a Sepolia hot-key signature after asynchronous key retrieval', async () => {
       const vault = await seedVault('pw');
       await seedSecret(vault, 'hot-pk', 'hot-ciphertext');
-      const signHotDigest = jest.requireMock<typeof import('lib/secure-hot-key')>('lib/secure-hot-key').signHotDigest;
-      const check = jest.fn(() => {
-        throw new Error('Review expired');
+      const { signHotDigest } = jest.requireMock<typeof import('lib/secure-hot-key')>('lib/secure-hot-key');
+      const realDecrypt = crypto.subtle.decrypt.bind(crypto.subtle);
+      const events: string[] = [];
+      let markKeyReadStarted!: () => void;
+      const keyReadStarted = new Promise<void>(resolve => {
+        markKeyReadStarted = resolve;
       });
-      const signing = vault.signWord('hot-pk', '0xabc', undefined, undefined, check);
-      await signing.catch(() => undefined);
-      expect(signHotDigest).not.toHaveBeenCalled();
-      expect(check).toHaveBeenCalledTimes(1);
+      let releaseKeyRead!: () => void;
+      const keyReadGate = new Promise<void>(resolve => {
+        releaseKeyRead = resolve;
+      });
+      const decryptSpy = jest.spyOn(crypto.subtle, 'decrypt').mockImplementation(async (algorithm, cryptoKey, data) => {
+        const plain = await realDecrypt(algorithm, cryptoKey, data);
+        if (new TextDecoder().decode(plain) === '"hot-ciphertext"') {
+          events.push('key-read-start');
+          markKeyReadStarted();
+          await keyReadGate;
+          events.push('key-read-done');
+        }
+        return plain;
+      });
+      try {
+        const check = jest.fn(() => {
+          events.push('check');
+          throw new Error('Review expired');
+        });
+        const signing = vault.signWord('hot-pk', '0xabc', undefined, undefined, check);
+        await keyReadStarted;
+        expect(check).not.toHaveBeenCalled();
+        releaseKeyRead();
+        await expect(signing).rejects.toThrow('Review expired');
+        expect(events).toEqual(['key-read-start', 'key-read-done', 'check']);
+        expect(signHotDigest).not.toHaveBeenCalled();
+        expect(check).toHaveBeenCalledTimes(1);
+      } finally {
+        decryptSpy.mockRestore();
+      }
     });
 
     it('checks a pending Sepolia review again after key retrieval before signing', async () => {
       const vault = await seedVault('pw');
-      await seedSecret(vault, 'acc-pub-key-1', '00'.repeat(32));
+      const secretHex = '00'.repeat(32);
+      await seedSecret(vault, 'acc-pub-key-1', secretHex);
       const key = defaultDeserializedSecret();
       mockAuthSecretKeyDeserialize.mockReturnValueOnce(key);
-      const check = jest.fn(() => {
-        throw new Error('Review expired');
+      const realDecrypt = crypto.subtle.decrypt.bind(crypto.subtle);
+      const events: string[] = [];
+      let markKeyReadStarted!: () => void;
+      const keyReadStarted = new Promise<void>(resolve => {
+        markKeyReadStarted = resolve;
       });
-      const signing = vault.signTransaction('acc-pub-key-1', '00'.repeat(8), check);
-      await signing.catch(() => undefined);
-      expect(key.signData).not.toHaveBeenCalled();
-      expect(check).toHaveBeenCalledTimes(1);
+      let releaseKeyRead!: () => void;
+      const keyReadGate = new Promise<void>(resolve => {
+        releaseKeyRead = resolve;
+      });
+      const decryptSpy = jest.spyOn(crypto.subtle, 'decrypt').mockImplementation(async (algorithm, cryptoKey, data) => {
+        const plain = await realDecrypt(algorithm, cryptoKey, data);
+        if (new TextDecoder().decode(plain) === JSON.stringify(secretHex)) {
+          events.push('key-read-start');
+          markKeyReadStarted();
+          await keyReadGate;
+          events.push('key-read-done');
+        }
+        return plain;
+      });
+      try {
+        const check = jest.fn(() => {
+          events.push('check');
+          throw new Error('Review expired');
+        });
+        const signing = vault.signTransaction('acc-pub-key-1', '00'.repeat(8), check);
+        await keyReadStarted;
+        expect(check).not.toHaveBeenCalled();
+        releaseKeyRead();
+        await expect(signing).rejects.toThrow('Review expired');
+        expect(events).toEqual(['key-read-start', 'key-read-done', 'check']);
+        expect(key.signData).not.toHaveBeenCalled();
+        expect(check).toHaveBeenCalledTimes(1);
+      } finally {
+        decryptSpy.mockRestore();
+      }
     });
 
     it('signTransaction returns a hex signature', async () => {
