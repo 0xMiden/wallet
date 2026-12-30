@@ -3608,6 +3608,7 @@ function isPreSubmitLockedVeto(err: unknown): boolean {
 }
 
 function isSepoliaReviewVetoError(err: unknown): boolean {
+  if (isPoisonedPipeline(err) || isKilledPipeline(err)) return false;
   return errorMessageParts(err).some(part => SEPOLIA_REVIEW_VETO_MESSAGES.some(message => part.includes(message)));
 }
 
@@ -3708,8 +3709,7 @@ export async function proveWithFallback<T>(
       !submitReached &&
       (reviewingSubmit?.() ||
         hasErrorBeforeSubmit(err) ||
-        isSepoliaReviewVetoError(err) ||
-        (!attempt.evicted() && isPreSubmitLockedVeto(err)))
+        (!attempt.evicted() && (isSepoliaReviewVetoError(err) || isPreSubmitLockedVeto(err))))
     )
       throw markErrorBeforeSubmit(err);
     if (isOneClickDeadlineError(err)) throw markErrorBeforeSubmit(err);

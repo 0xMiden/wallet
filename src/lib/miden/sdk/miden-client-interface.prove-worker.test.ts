@@ -1868,6 +1868,29 @@ describe('local-prove window markers without a transport', () => {
     expect(postCaught).toBe(applyErr);
     expect(postSubmitFn).toHaveBeenCalledTimes(1);
   });
+
+  it('routes evicted or killed veto messages through the eviction/kill path instead of errorBeforeSubmit', async () => {
+    const harness = buildHarness();
+    const { proveWithFallback, WasmClientPoisonedError } = await load(harness, false);
+    const { hasErrorBeforeSubmit } = jest.requireActual<typeof import('./sdk-error-code')>('./sdk-error-code');
+    const plainVeto = new Error('usdcxBelowMinimumBurn');
+    const evictedFn = jest.fn(async () => {
+      throw plainVeto;
+    });
+    await expect(proveWithFallback(evictedFn, true, { disposed: true })).rejects.toBeInstanceOf(
+      WasmClientPoisonedError
+    );
+    expect(evictedFn).toHaveBeenCalledTimes(1);
+
+    const killedVeto = new Error('usdcxBelowMinimumBurn', { cause: new Error('Client terminated') });
+    const killedFn = jest.fn(async () => {
+      throw killedVeto;
+    });
+    const caught = await proveWithFallback(killedFn, true, { disposed: false }).catch((err: unknown) => err);
+    expect(caught).toBe(killedVeto);
+    expect(hasErrorBeforeSubmit(caught)).toBe(false);
+    expect(killedFn).toHaveBeenCalledTimes(1);
+  });
 });
 
 // Vault arithmetic has its own SDK-read regressions; these fixtures isolate staged proof routing.
