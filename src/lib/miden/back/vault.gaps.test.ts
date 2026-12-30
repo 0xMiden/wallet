@@ -289,13 +289,18 @@ describe('Vault instance signWord', () => {
       ],
       (vault as any).vaultKey
     );
-    const check = jest.fn();
+    const check = jest.fn(() => {
+      throw new Error('Circle withdrawal requires a new review');
+    });
     for (const key of ['legacy', 'falcon']) {
-      await expect(vault.signWord(key, '0xabc', undefined, undefined, check)).rejects.toThrow(/review/i);
+      await expect(vault.signWord(key, '0xabc', undefined, undefined, check)).rejects.toThrow(
+        'This device key cannot enforce the Circle withdrawal review deadline'
+      );
     }
+    expect(check).not.toHaveBeenCalled();
     expect(mockSignWithHotKey).not.toHaveBeenCalled();
     expect(mockSign).not.toHaveBeenCalled();
-    check.mockClear();
+    check.mockImplementation(() => undefined);
     await expect(vault.signWord('software', '0xabc', undefined, undefined, check)).resolves.toBe('0xaabbcc');
     expect(check).toHaveBeenCalledTimes(1);
     expect(mockSign).toHaveBeenCalledTimes(1);

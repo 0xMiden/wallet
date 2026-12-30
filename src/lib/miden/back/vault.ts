@@ -3569,11 +3569,11 @@ export class Vault {
 
     if (rotationProposal === true) throw new PublicError(getMessage('recoveryActionUnavailable'));
     const hotCiphertext = await fetchAndDecryptOne<string>(accAuthSecretKeyStrgKey(publicKey), this.vaultKey);
-    beforeSign?.();
     // Native signing can wait for biometrics and cannot run the review check after that wait.
     if (beforeSign && !secureHotKey.canSignHotDigestInline(hotCiphertext)) {
       throw new Error('This device key cannot enforce the Circle withdrawal review deadline');
     }
+    beforeSign?.();
     return secureHotKey.signHotDigest(hotCiphertext, wordHex);
   }
 
