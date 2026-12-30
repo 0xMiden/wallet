@@ -2709,7 +2709,12 @@ export const midenClientProxy = {
     if (!USE_OFFSCREEN_CLIENT || !isOffscreenAvailable()) {
       return withWasmClientLock(async hold =>
         withHoldSigner(hold, signCallback, async () => {
-          const client = await getMidenClient();
+          let client: Awaited<ReturnType<typeof getMidenClient>>;
+          try {
+            client = await getMidenClient();
+          } catch (error) {
+            throw submitGate ? markErrorBeforeSubmit(error) : error;
+          }
           try {
             return await client.sendTransaction(transaction, onStage);
           } catch (error) {
@@ -2772,7 +2777,12 @@ export const midenClientProxy = {
     if (!USE_OFFSCREEN_CLIENT || !isOffscreenAvailable()) {
       return withWasmClientLock(async hold =>
         withHoldSigner(hold, signCallback, async () => {
-          const client = await getMidenClient();
+          let client: Awaited<ReturnType<typeof getMidenClient>>;
+          try {
+            client = await getMidenClient();
+          } catch (error) {
+            throw submitGate ? markErrorBeforeSubmit(error) : error;
+          }
           try {
             return await client.swapTransaction(transaction, onStage, feeContext);
           } catch (error) {
@@ -2852,7 +2862,12 @@ export const midenClientProxy = {
         : sepolia?.assertCurrent;
       return withWasmClientLock(async hold =>
         withHoldSigner(hold, signCallback, async () => {
-          const client = await getMidenClient();
+          let client: Awaited<ReturnType<typeof getMidenClient>>;
+          try {
+            client = await getMidenClient();
+          } catch (error) {
+            throw submitGate ? markErrorBeforeSubmit(error) : error;
+          }
           try {
             return await client.newTransaction(
               accountId,

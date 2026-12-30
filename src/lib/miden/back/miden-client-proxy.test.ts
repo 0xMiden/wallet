@@ -8942,4 +8942,16 @@ describe('MidenClientProxy - a deadline re-armed or blocked while its close wait
     await expect(racingReload).rejects.toThrow('Wallet storage unavailable');
     expect(fakeChrome.runtime.sendMessage).toHaveBeenCalledTimes(sendsBeforeRace);
   });
+
+  it('tags non-kill inline getMidenClient failures as errorBeforeSubmit when submitGate is supplied', async () => {
+    const { midenClientProxy } = await loadProxy(false);
+    const { hasErrorBeforeSubmit } = await import('lib/miden/sdk/sdk-error-code');
+    G.__px.getMidenClient.mockRejectedValueOnce(new Error('client init failed'));
+    const submitGate = jest.fn(async () => true);
+    const err = await midenClientProxy
+      .newTransaction('acct-1', new Uint8Array([1]), false, jest.fn(), undefined, submitGate)
+      .catch((caught: unknown) => caught);
+    expect(err).toEqual(new Error('client init failed'));
+    expect(hasErrorBeforeSubmit(err)).toBe(true);
+  });
 });
