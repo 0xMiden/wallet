@@ -54,6 +54,7 @@ function job(overrides: Partial<SubmitJob> = {}): SubmitJob {
     authorization: null,
     deadline: 1_900_000_000,
     chainNonce: 5,
+    sponsoredRecovery: false,
     ...overrides
   };
 }
@@ -748,10 +749,12 @@ describe('RelaySender on a store of the first deploy', () => {
     const columns = db.run('PRAGMA table_info(inflight)');
 
     const world = new World(db);
-    // The old columns stay as they are. The Sender adds only `revert_seen`, and a stored row has 0 in it.
+    // The old columns stay as they are. The Sender adds only `revert_seen` and `sponsored_recovery`, and
+    // a stored row has 0 in them.
     expect(db.run('PRAGMA table_info(inflight)')).toEqual([
       ...columns,
-      expect.objectContaining({ name: 'revert_seen', type: 'INTEGER', notnull: 1, dflt_value: '0' })
+      expect.objectContaining({ name: 'revert_seen', type: 'INTEGER', notnull: 1, dflt_value: '0' }),
+      expect.objectContaining({ name: 'sponsored_recovery', type: 'INTEGER', notnull: 1, dflt_value: '0' })
     ]);
     expect(db.run('SELECT id, revert_seen FROM inflight ORDER BY id')).toEqual([
       { id: idOf('01'), revert_seen: 0 },

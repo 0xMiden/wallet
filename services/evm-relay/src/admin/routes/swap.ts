@@ -569,6 +569,7 @@ export const swap: AdminHandler = async context => {
     authorization: null,
     deadline,
     chainNonce: state.relayerNonce,
+    sponsoredRecovery: false,
     note
   });
   switch (outcomeOfSubmit.status) {
@@ -585,6 +586,9 @@ export const swap: AdminHandler = async context => {
         'Another transaction of the relayer on this contract is pending. Wait until it is mined.',
         { id: outcomeOfSubmit.id }
       );
+    case 'recovery_limited':
+      // The Sender counts recoveries only, and an operator transaction is never one.
+      throw new Error('The Sender refused an operator transaction with a recovery limit.');
   }
 };
 

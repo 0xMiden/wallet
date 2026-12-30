@@ -351,7 +351,8 @@ describe('Burner Shield relay extensions', () => {
       maxPriorityFeePerGas: 100_000_000n,
       authorization: null,
       deadline: NOW_S + 600,
-      chainNonce: 5
+      chainNonce: 5,
+      sponsoredRecovery: false
     });
     if (submitOutcome.status !== 'job') throw new Error('Expected submitted relay job');
     expect(broadcasts).toBe(1);
@@ -618,7 +619,8 @@ describe('Burner Shield relay extensions', () => {
         maxPriorityFeePerGas: 100_000_000n,
         authorization: null,
         deadline: NOW_S + 600,
-        chainNonce: i
+        chainNonce: i,
+        sponsoredRecovery: false
       });
       expect(outcome.status).toBe('job');
     }

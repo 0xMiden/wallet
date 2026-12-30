@@ -29,6 +29,7 @@ function job(overrides: Partial<SubmitJob> = {}): SubmitJob {
     authorization: null,
     deadline: 1_900_000_000,
     chainNonce: 5,
+    sponsoredRecovery: false,
     ...overrides
   };
 }

@@ -1,6 +1,6 @@
 # EVM relay
 
-This Worker relays signed EVM batches for the relay addresses of the wallet. A relay address is an EOA that the wallet derives and that delegates to Uniswap Calibur through EIP-7702. The wallet puts the calls that it must send in a Calibur "signed batched call" and signs the batch with the key of the relay address. The Worker checks the batch, simulates it, and submits it from its relayer account, which pays the gas. In `deduct` mode, the last call of the batch pays a fee to a fee recipient: the simulated gas cost of the batch, priced in a fee token (see Fee rule). The wallet asks `POST /v1/quote` for that fee before it signs. Before the funds are at the deposit address, it asks `POST /v1/estimate` for the same fee, for display only.
+This Worker relays signed EVM batches for the relay addresses of the wallet. A relay address is an EOA that the wallet derives and that delegates to Uniswap Calibur through EIP-7702. The wallet puts the calls that it must send in a Calibur "signed batched call" and signs the batch with the key of the relay address. The Worker checks the batch, simulates it, and submits it from its relayer account, which pays the gas. In `deduct` mode, the last call of the batch pays a fee to a fee recipient: the simulated gas cost of the batch, priced in a fee token (see Fee rule). One kind of batch pays no fee: a call that recovers a locked Epoch deposit (see Recovery with no fee). The wallet asks `POST /v1/quote` for that fee before it signs. Before the funds are at the deposit address, it asks `POST /v1/estimate` for the same fee, for display only.
 
 This Worker is separate from `services/wallet-api`. The wallet-api Worker stores encrypted backups, and it must not share a deploy with a funded key.
 
@@ -39,6 +39,7 @@ The service contains the config parse, the router, CORS, the error bodies, the r
 | `src/quote-gas.ts` | The gas of a quote: the self-call batch, the calibration batch and the named overhead constants |
 | `src/simulated-gas.ts` | The gas that the fee pays for: the `eth_simulateV1` calls of a quote, their decoding and the charge rule |
 | `src/balance-override.ts` | The simulated fee token balance of an estimate: the balance slot candidates, the probe and its cache |
+| `src/recovery.ts` | The recovery calls of The Compact that the relayer pays for in `deduct` mode: the check of the call and the read that shows the lock |
 | `src/sender.ts` | `RelaySender`: the nonce, the signature, the stored row, the broadcast and the timer. Also the route's Sender client |
 | `src/sender-object.ts` | `RelaySenderObject`: the Durable Object that wraps `RelaySender` and runs its alarm |
 | `src/retry-simulation.ts` | The simulation of a late relay before the Sender signs it again |
@@ -146,7 +147,9 @@ The parse is strict. It refuses an unknown field and a missing field, and it low
 
 ### No bridge code
 
-The Worker does not know a bridge. A bridge flow in the wallet gives the transactions that it must send (`to`, `value`, `data`). The wallet puts them in a batch as calls, signs the batch and sends the calls in the relay request. The Worker relays the calls as the request sends them, in the same order, and never builds a call of a relay. (The quote adds a fee call of 1 base unit to the calls for its simulation only.) It checks only rules that do not depend on a bridge: the signature, the nonce key, the deadline, the fee call in `deduct` mode, and `allowedTargets` or `allowedCalls` when the chain has one. A new bridge thus needs no change to the Worker; if the chain has `allowedTargets` or `allowedCalls`, add the contracts or the calls of the bridge to the config.
+The Worker does not know a bridge, with one exception: `src/recovery.ts` knows the address and four functions of The Compact, the contract that holds the deposits of Epoch (see Recovery with no fee). The exception is there because a recovery cannot pay a fee, and only the call and the lock on the chain show that a batch is a recovery. No other source file has a rule for a contract other than Calibur and the fee tokens; the call rules are config (see Call rules).
+
+A bridge flow in the wallet gives the transactions that it must send (`to`, `value`, `data`). The wallet puts them in a batch as calls, signs the batch and sends the calls in the relay request. The Worker relays the calls as the request sends them, in the same order, and never builds a call of a relay. (The quote adds a fee call of 1 base unit to the calls for its simulation only.) For all other batches it checks only rules that do not depend on a bridge: the signature, the nonce key, the deadline, the fee call in `deduct` mode, and `allowedTargets` or `allowedCalls` when the chain has one. A new bridge thus needs no change to the Worker; if the chain has `allowedTargets` or `allowedCalls`, add the contracts or the calls of the bridge to the config.
 
 No served chain relays any call: a chain without `allowedTargets` and without `allowedCalls` (also a served chain without a `chains` entry) takes its default call rules, and a chain that has none relays no call (`target_not_allowed`, and `GET /v1/account` answers an empty `allowedTargets`). `allowedTargets` limits the gas to the calls of known contracts, but it does not read the calldata: a deposit batch approves its token, so the token is a target, and a batch can then also send `transfer` on that token to any address. `allowedCalls` closes this.
 
@@ -212,7 +215,7 @@ The release check (`prepare-deployment.mjs`) refuses a variable of more than 5 K
 Known limits:
 
 - **Epoch.** The destination of an Epoch deposit is in the intent, which is not on the chain: `register` has only its hash. The rules can prove that a deposit goes into the lock of the Epoch allocator, and cannot prove that the intent is for Miden. The lock tag also holds the reset period and the scope that the allocator reports, so a change of these needs a new value in `oneOf`.
-- **Recovery of a locked Epoch deposit.** `enableForcedWithdrawal(uint256)` (`0xeb35a6d2`), `disableForcedWithdrawal(uint256)` (`0x70030190`) and `forcedWithdrawal(uint256 id, address recipient, uint256 amount)` (`0x2e3ff2f7`) on The Compact are not a bridge-in. The wallet sends them through the relay, because a relay address usually holds no native coin for gas. Without rules for them, the relay thus refuses the recovery of a locked deposit of a relay address. With them, a batch can withdraw a lock to any recipient after the reset period.
+- **Recovery of a locked Epoch deposit.** `enableForcedWithdrawal(uint256)` (`0xeb35a6d2`), `disableForcedWithdrawal(uint256)` (`0x70030190`) and `forcedWithdrawal(uint256 id, address recipient, uint256 amount)` (`0x2e3ff2f7`) on The Compact are not a bridge-in. The wallet sends them through the relay, because a relay address usually holds no native coin for gas. Without rules for them, the relay thus refuses the recovery of a locked deposit of a relay address. With them, a batch that pays its fee can withdraw a lock to any recipient after the reset period. A recovery with no fee can withdraw only to `evmAddress` (see Recovery with no fee).
 - **Circle through CCTP** (`depositForBurnWithHookAndFees`). Miden is inside the hook data, behind two dynamic arguments and a nested call. The committed rule pins it by byte offset in the layout of the wallet's encoders, so a change of that layout, of the executor or of its handler needs a new rule. The rule does not pin the amount, the Miden recipient, the recovery address or the claim after the hook data.
 - The rules do not read the `value` of a call, and they do not read what a call does inside the target contract.
 
@@ -250,6 +253,34 @@ quoted fee         = expected cost × price(native in USD) ÷ price(token in USD
 - For broadcast the Worker sets `maxFeePerGas` to 4 times the next-block base fee plus the priority fee (see Gas price). The gas limit is the signed batch estimate plus 20%.
 
 For 250,000 gas at an expected price of 0.021 gwei, the expected cost is 0.00000525 ETH. At 3,456.78 USD per ETH and 1 USD per USDC, the quote is 0.018149 USDC after rounding up.
+
+### Recovery with no fee
+
+When Epoch refuses a deposit after the relay sent it, the tokens are in a lock of The Compact, and the sponsor of the lock is the relay address. The address then usually holds no token, so it cannot pay a fee. In `deduct` mode the relayer thus pays for the calls that release the lock. The wallet sends `recovery: { lockId }` with the batch, and the batch has no fee call and no quote. The field alone proves nothing. All these rules must pass (`src/recovery.ts`):
+
+1. The request has no `quote`, and the nonce key is `RELAY_NONCE_KEY` (`invalid_request`).
+2. The batch has exactly one call, with `value` 0, to The Compact (`0x00000000000000171ede64904551eedf3c6c9788`, the same address on every chain).
+3. The calldata is exactly one of these calls, with no extra byte. The `id` is `lockId`. The recipient is `evmAddress`, and the amount is above 0.
+4. The token of the lock (the low 160 bits of `lockId`; 0 is the native coin) is a fee token of the chain. A lock of a worthless token gets no free gas.
+5. The target rule and the call rule apply: a chain with `allowedTargets` must have The Compact in the list, and a chain with `allowedCalls` must have a rule for the call (`target_not_allowed`).
+6. The chain shows the lock, in the same JSON-RPC batch as the other reads of the relay.
+
+| Call | Selector | What the chain must show |
+| --- | --- | --- |
+| `register(bytes32 claimHash, bytes32 typehash)` | `0x2f926732` | `balanceOf(evmAddress, lockId)` is above 0 |
+| `enableForcedWithdrawal(uint256 id)` | `0xeb35a6d2` | `balanceOf(evmAddress, lockId)` is above 0 |
+| `forcedWithdrawal(uint256 id, address recipient, uint256 amount)` | `0x2e3ff2f7` | `balanceOf(evmAddress, lockId)` is above 0 |
+| `disableForcedWithdrawal(uint256 id)` | `0x70030190` | The status of `getForcedWithdrawalStatus(evmAddress, lockId)` is not 0 |
+
+The balance can be 0 for `disableForcedWithdrawal`: after a finished withdrawal the status stays on and stops new deposits, so the user must be able to turn it off.
+
+A failure of rules 2, 3, 4 or 6 gives `400 recovery_not_sponsored`. An empty answer (a chain without The Compact) or a revert of the lock read is a failure of rule 6. Any other RPC error is `502 rpc_unavailable`.
+
+The Sender takes at most 10 recoveries of one address (`MAX_RECOVERIES_PER_ADDRESS`) and 50 of one chain (`MAX_RECOVERIES_PER_CHAIN`) in 24 hours. Each stored recovery counts from its `created_at`, whatever its state is. Above a limit the route answers `429 rate_limited`. `retryAfter` is the time until the oldest counted recovery is 24 hours old, at least 1 second and at most 3600 seconds.
+
+In `sponsor` mode the route checks only the shape of `recovery` and then ignores it, because the relayer pays for every batch there.
+
+**Known limits.** The lock can have a very small balance: rule 6 has no minimum amount. A caller with a small lock on five addresses can thus use the 50 recoveries of the chain, and then other users wait up to 24 hours for a recovery with no fee. The limits bound the cost of the relayer, not this delay. The API also takes the same calls with a normal fee call, but the wallet has no such path. There is no cost limit for each recovery, so a recovery on Ethereum costs the relayer more when the gas price is high.
 
 ### Gas price
 
@@ -426,17 +457,17 @@ A quote costs 4 `eth_estimateGas` and at most 2 `eth_simulateV1` in its batch. E
 1. The caller IP is charged on `relay:<CF-Connecting-IP>`. The body is read with the 64 KiB cap, and every field is parsed strictly. An unknown field is refused. `calls` has 1 to 8 calls; a call has a `to` that is not the zero address, a decimal `value` below 2^256 and `data` of whole bytes of hex (`0x` is valid).
 2. The chain (`unsupported_chain`).
 3. The envelope: `evmAddress` is not the relayer (`invalid_request`) and `isRelayNonce(batchNonce)` is true, so the top 192 bits are `RELAY_NONCE_KEY` (`invalid_request`).
-4. The form of the fee call. `sponsor` mode has none. In `deduct` mode the batch needs a call before the fee call (`invalid_request`), and the last call must be a fee call that `readFeeCall` reads, to the chain's `feeRecipient` (`fee_too_low`, with no `required`), in a fee token of the chain: the native coin or a token of `feeTokens` (`fee_token_not_accepted`). A fee call is an ERC-20 `transfer(recipient, amount)` with no value, or a native transfer of `amount` with no data.
+4. The form of the fee call. `sponsor` mode has none. In `deduct` mode the batch needs a call before the fee call (`invalid_request`), and the last call must be a fee call that `readFeeCall` reads, to the chain's `feeRecipient` (`fee_too_low`, with no `required`), in a fee token of the chain: the native coin or a token of `feeTokens` (`fee_token_not_accepted`). A fee call is an ERC-20 `transfer(recipient, amount)` with no value, or a native transfer of `amount` with no data. A `deduct` request with `recovery` gets the checks of the recovery call in place of this step (`invalid_request` or `recovery_not_sponsored`; see Recovery with no fee).
 5. The target rule and the call rule: when the chain has `allowedTargets`, every call must go to an address in the list, and when it has `allowedCalls`, every call must match one of its rules (`target_not_allowed` for the two; see Call rules). An operator's list, when one is set, is a target rule too (see Chain controls). In `deduct` mode the fee call that step 4 checked is not in these rules.
 6. The Worker builds the batch from the calls exactly as the request sends them, in the same order. It recovers the batch signer and compares it with `evmAddress` (`bad_signature`). The `id` is the EIP-712 digest of the batch.
 7. An authorization must name the pinned Calibur and the chain, have an `s` of at most secp256k1n/2, and recover to `evmAddress` (`bad_signature`).
 8. The address is charged on `relay-address:<evmAddress>`.
 9. When the Sender already holds a relay with this `id`, the route answers it and reads nothing from the chain.
 10. When the relay is new, its deadline must be more than 60 seconds and at most 24 hours and 5 minutes after now (`stale_request`). The window judges a new relay only: a relay that step 9 found is answered whatever its deadline.
-11. For a new relay in `deduct` mode, check the quote signature, the fee terms and the expiry. A failure returns `invalid_fee_quote`.
-12. One JSON-RPC batch reads the code and the pending nonce of the address, the pending nonce and the balance of the relayer, `eth_feeHistory` (the base fee of the next block, plus the tips of the last 5 blocks on Ethereum), `eth_maxPriorityFeePerGas`, `eth_estimateGas` from the relayer to the address with the `execute` calldata, and `getSeq(RELAY_NONCE_KEY)` on the address. The estimate includes the authorization list when the request has an authorization: a plain `eth_call` on an address that does not delegate executes nothing and succeeds, so it checks nothing. The `getSeq` call sends a state override that puts the EIP-7702 delegation to the pinned Calibur (`0xef0100` and the Calibur address) on the address, because the storage of an earlier delegation stays. For an address that delegates to the pinned Calibur, the override is its own code and changes nothing. The account read puts the verified Calibur code itself on the address; the relay read cannot, because that code is in the memory of some isolates only, and a second request to read it would cost one more HTTP request.
+11. For a new relay in `deduct` mode, check the quote signature, the fee terms and the expiry. A failure returns `invalid_fee_quote`. A recovery has no quote.
+12. One JSON-RPC batch reads the code and the pending nonce of the address, the pending nonce and the balance of the relayer, `eth_feeHistory` (the base fee of the next block, plus the tips of the last 5 blocks on Ethereum), `eth_maxPriorityFeePerGas`, `eth_estimateGas` from the relayer to the address with the `execute` calldata, and `getSeq(RELAY_NONCE_KEY)` on the address. The estimate includes the authorization list when the request has an authorization: a plain `eth_call` on an address that does not delegate executes nothing and succeeds, so it checks nothing. The `getSeq` call sends a state override that puts the EIP-7702 delegation to the pinned Calibur (`0xef0100` and the Calibur address) on the address, because the storage of an earlier delegation stays. For an address that delegates to the pinned Calibur, the override is its own code and changes nothing. The account read puts the verified Calibur code itself on the address; the relay read cannot, because that code is in the memory of some isolates only, and a second request to read it would cost one more HTTP request. For a recovery, the last call of the batch reads the lock on The Compact.
 13. An address that does not delegate to the pinned Calibur needs an authorization whose nonce is its pending nonce (`stale_request`). An address that delegates gets no authorization list; the route ignores a supplied one.
-14. The low 64 bits of `batchNonce` must be the sequence that `getSeq` read (`stale_request`). A lower sequence was used by an earlier batch, and a higher one is not reached yet. This check comes before the estimate is judged, because the simulation of such a batch reverts: a stale batch never gives `simulation_failed`.
+14. The low 64 bits of `batchNonce` must be the sequence that `getSeq` read (`stale_request`). A lower sequence was used by an earlier batch, and a higher one is not reached yet. This check comes before the estimate is judged, because the simulation of such a batch reverts: a stale batch never gives `simulation_failed`. After it, a recovery whose lock the chain does not show gives `400 recovery_not_sponsored`, also when the estimate reverts.
 15. A revert of the estimate gives `409 simulation_failed`. An RPC failure of any call of the batch, `getSeq` included, gives `502 rpc_unavailable`.
 16. In `deduct` mode, return `400 invalid_fee_quote` if the estimate exceeds the quote gas allowance.
 17. The gas limit is the estimate plus 20 %. `maxPriorityFeePerGas` and `maxFeePerGas` follow the Gas price section. A relayer balance below `gasLimit × maxFeePerGas` gives `503 relayer_unfunded` and one log line.
@@ -453,7 +484,7 @@ The Sender is the Durable Object `RelaySenderObject` (binding `RELAY_SENDER`, SQ
 Its storage has two tables, created in the constructor:
 
 - `meta(key TEXT PRIMARY KEY, value TEXT NOT NULL)`: `next_nonce` (the nonce after the last stored transaction), `chain_id` (the Sender refuses a job of another chain) and `relayer` (the address of the key that `next_nonce` counts for).
-- `inflight`: `id` (primary key, the batch digest), `evm_address`, `relayer` (the address of the key that signed the row), `tx_hash` (the current hash; the mined hash once final), `sent_hashes` (JSON array of every hash broadcast for the row, the current one last), `cancel_hashes` (JSON array of the hashes in `sent_hashes` that are cancel transactions; a row with one is "cancelling"), `raw_tx` (the signed transaction, which carries `to`, `data`, `gas`, the chain id, the nonce and the authorization list; `data` is the `execute` calldata, which holds every call of the batch in the signed order; null once the row is final, because it holds the user's signature), `nonce`, `max_fee`, `max_priority_fee` (decimal text, the fees of the last signature), `deadline` (unix seconds), `state` (`pending`, `succeeded`, `reverted` or `expired`), `attempts` (signatures of the row, cancels included), `nonce_used` (1 when a node said that a mined transaction holds the nonce), `revert_seen` (1 when the previous retry simulation reverted; reset on `succeeds`, `unknown`, replacement or cancel), `created_at`, `signed_at` (the last signature), `updated_at` (milliseconds). A check refuses a `pending` row without `raw_tx`. Two partial unique indexes allow one `pending` row per `evm_address` and one `pending` row per `(relayer, nonce)`.
+- `inflight`: `id` (primary key, the batch digest), `evm_address`, `relayer` (the address of the key that signed the row), `tx_hash` (the current hash; the mined hash once final), `sent_hashes` (JSON array of every hash broadcast for the row, the current one last), `cancel_hashes` (JSON array of the hashes in `sent_hashes` that are cancel transactions; a row with one is "cancelling"), `raw_tx` (the signed transaction, which carries `to`, `data`, `gas`, the chain id, the nonce and the authorization list; `data` is the `execute` calldata, which holds every call of the batch in the signed order; null once the row is final, because it holds the user's signature), `nonce`, `max_fee`, `max_priority_fee` (decimal text, the fees of the last signature), `deadline` (unix seconds), `state` (`pending`, `succeeded`, `reverted` or `expired`), `attempts` (signatures of the row, cancels included), `nonce_used` (1 when a node said that a mined transaction holds the nonce), `revert_seen` (1 when the previous retry simulation reverted; reset on `succeeds`, `unknown`, replacement or cancel), `sponsored_recovery` (1 for a recovery with no fee in `deduct` mode, which the recovery limits count), `created_at`, `signed_at` (the last signature), `updated_at` (milliseconds). A check refuses a `pending` row without `raw_tx`. Two partial unique indexes allow one `pending` row per `evm_address` and one `pending` row per `(relayer, nonce)`.
 
 The dashboard added these tables, also created in the constructor:
 
@@ -467,14 +498,14 @@ The dashboard added these tables, also created in the constructor:
 
 The run-time controls of the chain (see Chain controls) are `meta` keys, so they need no table: `paused` (`1` or `0`; absent is `0`), `targets` (the JSON of the operator's list of `{ address, label }`; absent is no list), and `paused_change` and `targets_change` (the JSON of `{ operator, at }`: the operator email and the time in milliseconds; absent is no change). A Sender of an earlier deploy has none of these keys and reads as not paused, with no list.
 
-`CREATE TABLE IF NOT EXISTS` builds each table in a new object and adds a new table to an object that exists. It does not change a table that exists, so the constructor adds `revert_seen` with `ALTER TABLE` if an existing `inflight` table lacks it. The other new values have tables of their own.
+`CREATE TABLE IF NOT EXISTS` builds each table in a new object and adds a new table to an object that exists. It does not change a table that exists, so the constructor adds `revert_seen` and `sponsored_recovery` with `ALTER TABLE` if an existing `inflight` table lacks them. The other new values have tables of their own.
 
 `submit(job)` does this:
 
 1. Delete the final rows whose `updated_at` is more than 24 hours ago (the cleanup).
 2. A row with the `id` exists: return it.
 3. The chain is paused and the job is a relay (it has no `note`): refuse it with `ChainPausedError`. The route answers `400 unsupported_chain`. Nothing is signed or stored, and no nonce is taken. An operator transaction (`approve`, `swap`, a gas bridge) is not refused, so a rebalance and a gas bridge still run. A relay that step 2 found is answered also on a paused chain.
-4. A `pending` row of the address exists: the route answers `409 busy` with that row's `id`.
+4. A `pending` row of the address exists: the route answers `409 busy` with that row's `id`. Then, for a recovery with no fee, count the stored recoveries of the last 24 hours: at the limit of the address or of the chain, the route answers `429 rate_limited`. Nothing is signed. The cleanup of step 1 never deletes a row that this count needs, because `updated_at` is never before `created_at` and both times are 24 hours.
 5. Read the address of the current relayer key. When it is not `meta.relayer`, delete `next_nonce` and store the new address (see the key change below).
 6. `nonce = max(the relayer's pending nonce that the route read, next_nonce)`.
 7. Sign with `RELAYER_PRIVATE_KEY`: type 4 (EIP-7702) when the job has an authorization, else type 2. The transaction hash is the keccak256 of the signed bytes. Only a gas bridge job (note kind `bridge`) can have a `value` of more than 0; the Sender refuses a value on each other job before step 1, and a fee replacement keeps the value. Stored bytes with a value on a row that is not a bridge are corrupt, and the Sender does not sign them again.
@@ -682,7 +713,8 @@ All amounts are decimal strings in token base units. Addresses and hashes are lo
       feeTokens: [ <address; the zero address first> ],
       allowedTargets: [ <address> ] | null,
       balances: [ { token, balance } ],
-      relayerFunded: <boolean> | null }
+      relayerFunded: <boolean> | null,
+      sponsorsRecovery: <boolean> }
 ```
 
 - The wallet signs with `batchNonce = batchNonceOf(sequence)`.
@@ -690,6 +722,7 @@ All amounts are decimal strings in token base units. Addresses and hashes are lo
 - `allowedTargets` is the operator's list when one is set (see Chain controls), else the chain's list, else the distinct targets of its call rules (its `allowedCalls`, else its default rules) in rule order. It is empty for a chain with no rules, which relays no call. `null` is kept in the shape for older Workers, which relayed any call on a chain without a list. The wallet can check its calls against it before it signs. The answer does not have the call rules: `POST /v1/relay` and `POST /v1/quote` apply them.
 - `balances` has one entry for each token of the `tokens` query, in query order, and is `[]` without `tokens`. The tokens need not be fee tokens.
 - `relayerFunded` is `false` in `sponsor` mode when the relayer balance is below the sponsor reserve: 1,000,000 gas (`SPONSOR_RESERVE_GAS`, the gas of about four deposit batches) at the relay's `maxFeePerGas` (4 times the base fee plus the priority fee). The wallet then starts no new deposit, so the user sends no funds to a deposit address that the relay cannot serve. The answer stays `200` with every other field, because a deposit whose funds are at the address can still try `POST /v1/relay`, which keeps its own exact check. In `deduct` mode the field is `null`: there `POST /v1/estimate` and `POST /v1/quote` answer `relayer_unfunded`.
+- `sponsorsRecovery` is `true` when the chain can relay the recovery calls of The Compact: its target list, when it has one, has The Compact, and its call rules, when it has them, name all four calls. The default rules of Arc (5042) do not name them, so Arc answers `false`. It has the same value in both gas modes. It says nothing about the locks of the address or about the recovery limits. A Worker without this field does not know `recovery` and refuses it as an unknown field.
 - Errors: `invalid_request` for a bad `chainId` or `address`, for the relayer's own address, and for a bad `tokens` value: an empty value, a value that is not an address, a token that occurs two times (in any case), more than 16 tokens, or a second `tokens` parameter. `unsupported_chain` for a chain that the Worker does not serve (it has no `RPC_URL_<chainId>`).
 
 `POST /v1/quote` (`deduct` mode) gives the fee of a batch before the wallet signs it:
@@ -738,7 +771,8 @@ All amounts are decimal strings in token base units. Addresses and hashes are lo
   salt: <0x64hex>, deadline: <JSON number; unix seconds>,
   signature: <0x130hex>,
   authorization?: { address, chainId: <number>, nonce: <number>, r: <0x64hex>, s: <0x64hex>, yParity: 0 | 1 },
-  quote?: { gas: "<positive uint64 decimal string>", validUntil: <JSON number; unix seconds>, signature: <0x130hex> } }
+  quote?: { gas: "<positive uint64 decimal string>", validUntil: <JSON number; unix seconds>, signature: <0x130hex> },
+  recovery?: { lockId: "<decimal uint256; the ERC-6909 id of the lock in The Compact>" } }
 → 200 { id, state: "pending" | "succeeded" | "reverted" | "expired", txHash }
 ```
 
@@ -746,7 +780,8 @@ All amounts are decimal strings in token base units. Addresses and hashes are lo
 - `calls` has 1 to 8 calls. `to` is not the zero address. `value` is below 2^256. Addresses and data can be in any case.
 - `id` is the EIP-712 digest of the batch, lower case. `txHash` is always present.
 - The server builds the batch from `calls` exactly as the request sends them, in the same order, and never adds, removes or changes a call. The request authenticates itself through the signature; there is no login.
-- In `deduct` mode the batch must include `quote` and end with a transfer of the quoted fee to the configured recipient. It must include at least one other call.
+- In `deduct` mode the batch must include `quote` and end with a transfer of the quoted fee to the configured recipient. It must include at least one other call. The one exception is a request with `recovery`.
+- With `recovery` in `deduct` mode, the batch is exactly one recovery call of The Compact, with no fee call and no `quote` (see Recovery with no fee). A batch that is not a permitted recovery call, or a lock that the chain does not show, gives `400 recovery_not_sponsored`. In `sponsor` mode the field has no effect.
 - A malformed fee call or an incorrect recipient gives `400 fee_too_low`. A missing, expired or mismatched quote, or a signed batch that exceeds the quote's gas allowance, gives `400 invalid_fee_quote`.
 - When `allowedTargets` is not null, every call goes to an address in it, except the fee call in `deduct` mode. A chain with call rules also refuses a call to one of these addresses that matches no rule, with the same `target_not_allowed`.
 - The same request sent again returns the stored relay in its current state (any of the four), not a new transaction, whatever its deadline now is. The id is the digest, so a request with another signature encoding of the same batch also returns it.
@@ -772,6 +807,7 @@ An error body contains `error`, `message` and optional fields `retryAfter` and `
 | `invalid_fee_quote` | 400 | The quote is missing, expired, does not match the fee terms, or covers less gas than the signed estimate |
 | `fee_token_not_accepted` | 400 | In `deduct` mode, the fee token is not the native coin and not in the chain's `feeTokens` |
 | `fee_not_needed` | 400 | `POST /v1/quote` or `POST /v1/estimate` in `sponsor` mode: the relayer pays the gas |
+| `recovery_not_sponsored` | 400 | In `deduct` mode, a request with `recovery` whose batch is not a permitted recovery call, or whose lock the chain does not show |
 | `bad_signature` | 400 | The signature or the authorization does not verify |
 | `stale_request` | 409 | The deadline of a relay that the Sender does not hold is too near or too far, the authorization is missing or has an old nonce, or the sequence in `batchNonce` is not the current `getSeq(RELAY_NONCE_KEY)` of the address (an earlier batch used it, or the chain has not reached it): read `/v1/account` and sign again |
 | `simulation_failed` | 409 | The batch fails in simulation |
@@ -779,7 +815,7 @@ An error body contains `error`, `message` and optional fields `retryAfter` and `
 | `relayer_unfunded` | 503 | The relayer account cannot pay the gas |
 | `price_unavailable` | 503 | In `deduct` mode, no price source gives a price of the native coin or the fee token, and no kept price is 300 seconds old or younger. Try again later |
 | `rpc_unavailable` | 502 | The chain RPC does not answer |
-| `rate_limited` | 429 | Too many requests. The response has `Retry-After: 60` and `retryAfter: 60` |
+| `rate_limited` | 429 | Too many requests. The response has `Retry-After: 60` and `retryAfter: 60`. For a recovery limit, both values are 1 to 3600 seconds |
 | `origin_not_allowed` | 403 | The `Origin` is not in `ALLOWED_ORIGINS`, or a preflight asks for a method or header the API does not allow |
 | `not_found` | 404 | The route or the relay does not exist |
 | `method_not_allowed` | 405 | The route does not allow the method. The `Allow` header names the method |
@@ -1305,6 +1341,10 @@ A batch that a wallet signed for the old executor is refused after the change, b
 ### Hyperliquid funding is not relayed
 
 The relay is for a bridge-in to Miden only. The default call rules of Arbitrum (`42161` and `421614`) allow the Circle CCTP burn to Miden through the executor, and do not allow the Hyperliquid funding of the Perps and Predictions burner addresses: `depositForBurnWithHookAndFees` to Hyperliquid's Arbitrum CCTP forwarder with the `hypercore-deposit` hook, and the `USDC2` token of Hyperliquid Testnet on `421614`. The relay refuses these calls with `target_not_allowed`. Do not add rules for them to `src/default-call-rules.json`. To relay them on a deployment that needs them, give that chain an `allowedTargets` entry in `EVM_RELAY_CONFIG`, which replaces its call rules with a target list and so removes the calldata checks of that chain.
+
+### Recovery target (The Compact)
+
+On a chain that has `allowedTargets` (or an operator's target list) and Epoch deposits, include The Compact (`0x00000000000000171ede64904551eedf3c6c9788`). On a chain with its own `allowedCalls`, include a rule for each of the four recovery calls. Without it, `GET /v1/account` answers `sponsorsRecovery: false`, and a user cannot release a locked deposit through the relay.
 
 ### Read the `relayer_unfunded` log
 

@@ -530,6 +530,7 @@ export const bridge: AdminHandler = async context => {
     authorization: null,
     deadline: unixSeconds(context) + TRANSFER_DEADLINE_SECONDS,
     chainNonce: state.relayerNonce,
+    sponsoredRecovery: false,
     note
   });
   switch (outcome.status) {
@@ -551,6 +552,9 @@ export const bridge: AdminHandler = async context => {
       throw new ApiError(409, 'busy', 'A transfer of the relayer to this deposit address is pending.', {
         id: outcome.id
       });
+    case 'recovery_limited':
+      // The Sender counts recoveries only, and an operator transaction is never one.
+      throw new Error('The Sender refused an operator transaction with a recovery limit.');
   }
 };
 

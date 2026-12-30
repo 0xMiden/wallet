@@ -21,6 +21,7 @@ import {
 import { targetsOf } from '../src/call-rules';
 import { ChainIntegrityError, RpcUnavailableError } from '../src/chain';
 import { DEFAULT_CALL_RULES } from '../src/config';
+import { THE_COMPACT } from '../src/recovery';
 import { SPONSOR_RESERVE_GAS } from '../src/routes/account';
 
 const ADDRESS = `0x${'12'.repeat(20)}`;
@@ -73,7 +74,8 @@ describe('GET /v1/account', () => {
         { token: USDC, balance: '2500000' },
         { token: NATIVE, balance: '100' }
       ],
-      relayerFunded: true
+      relayerFunded: true,
+      sponsorsRecovery: false
     });
     expect(harness.reader.calls).toEqual([{ chainId: 8453, address, tokens: [USDC, NATIVE] }]);
     expect(harness.reader.relayers).toEqual([TEST_EXECUTOR]);
@@ -89,6 +91,46 @@ describe('GET /v1/account', () => {
     // The estimate and the quote check the relayer in deduct mode, so this read asks for no relayer funds.
     expect(body.relayerFunded).toBeNull();
     expect(harness.reader.relayers).toEqual([undefined]);
+  });
+
+  const recoveryRule = (selector: string) => ({ targets: [THE_COMPACT], selector });
+  const RECOVERY_RULES = ['0x2f926732', '0xeb35a6d2', '0x70030190', '0x2e3ff2f7'].map(recoveryRule);
+
+  it.each<[string, Record<string, unknown>, boolean]>([
+    ['allowedTargets with The Compact', { allowedTargets: [TARGET, THE_COMPACT] }, true],
+    ['allowedTargets without The Compact', { allowedTargets: [TARGET] }, false],
+    ['a call rule for each recovery call', { allowedCalls: RECOVERY_RULES }, true],
+    ['no call rule for one recovery call', { allowedCalls: RECOVERY_RULES.slice(1) }, false],
+    [
+      'the recovery rules on another target',
+      { allowedCalls: RECOVERY_RULES.map(rule => ({ ...rule, targets: [TARGET] })) },
+      false
+    ]
+  ])('answers sponsorsRecovery in both gas modes for a chain with %s', async (_name, extra, expected) => {
+    for (const gasMode of ['deduct', 'sponsor']) {
+      const relayConfig = relayConfigOf({ '8453': chainEntry(extra) });
+      const harness = createHarness({ gasMode, relayConfig, chains: [8453] });
+      const body = await bodyOf(await send(harness, accountPath('8453', ADDRESS)));
+      expect(body.sponsorsRecovery).toBe(expected);
+    }
+  });
+
+  it('answers sponsorsRecovery from the default call rules: each mainnet chain but Arc', async () => {
+    const chains = [1, 137, 4663, 5042, 8453, 42161];
+    const harness = createHarness({ gasMode: 'deduct', relayConfig: relayConfigOf(), chains });
+    const answers: [number, unknown][] = [];
+    for (const chainId of chains) {
+      const body = await bodyOf(await send(harness, accountPath(String(chainId), ADDRESS)));
+      answers.push([chainId, body.sponsorsRecovery]);
+    }
+    expect(answers).toEqual([
+      [1, true],
+      [137, true],
+      [4663, true],
+      [5042, false],
+      [8453, true],
+      [42161, true]
+    ]);
   });
 
   describe('the sponsor reserve', () => {

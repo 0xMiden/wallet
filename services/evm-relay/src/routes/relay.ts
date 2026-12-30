@@ -1,8 +1,9 @@
 // POST /v1/relay: check a signed relay batch, simulate it and hand it to the Sender of its chain. The checks run from
 // the cheapest to the most expensive: the body, the chain, the envelope, the call rules, the signatures, the address
 // rate limit, the stored relay, the deadline of a new relay, the signed fee quote in deduct mode and then the chain
-// read, whose gas estimate must stay within the quote's gas allowance. The route takes the calls as the wallet sends
-// them and never builds a call. It never logs the body, a signature or an RPC URL.
+// read, whose gas estimate must stay within the quote's gas allowance. A recovery batch in deduct mode has no quote and
+// no fee: the chain read must show its lock (recovery.ts). The route takes the calls as the wallet sends them and never
+// builds a call. It never logs the body, a signature or an RPC URL.
 import { recoverAuthorizationAddress } from 'viem/utils';
 
 import {
@@ -36,6 +37,7 @@ import { json, readJson } from '../http';
 import { ParseError, address, amount, fail, hexBytes, hexData, safeInteger, shape, type Hex } from '../parse';
 import { isFeeToken } from '../pricing';
 import { limitRelayAddress } from '../rate-limit';
+import { checkRecoveryCall, recoveryNotSponsored, type RecoveryCheck } from '../recovery';
 import { relayerAddress } from '../secrets';
 import {
   ChainPausedError,
@@ -140,6 +142,8 @@ interface RelayRequest {
   signature: Hex;
   authorization: RelayAuthorization | null;
   quote: { gas: bigint; validUntil: number; signature: Hex; l1Fee?: bigint } | null;
+  /** The id of the lock that the batch recovers (recovery.ts), or null when the request has no `recovery`. */
+  recoveryLockId: bigint | null;
 }
 
 const badSignature = (message: string): ApiError => new ApiError(400, 'bad_signature', message);
@@ -192,7 +196,11 @@ export function parseCalls(value: unknown): BatchCall[] {
 
 function parseRequest(body: Record<string, unknown>): RelayRequest {
   const required = ['chainId', 'evmAddress', 'calls', 'batchNonce', 'salt', 'deadline', 'signature'];
-  const fields = shape(body, 'body', required, ['authorization', 'quote']);
+  const fields = shape(body, 'body', required, ['authorization', 'quote', 'recovery']);
+  let recoveryLockId: bigint | null = null;
+  if (fields.recovery !== undefined) {
+    recoveryLockId = amount(shape(fields.recovery, 'recovery', ['lockId']).lockId, 'recovery.lockId');
+  }
   let quote: RelayRequest['quote'] = null;
   if (fields.quote !== undefined) {
     const proof = shape(fields.quote, 'quote', ['gas', 'validUntil', 'signature'], ['l1Fee']);
@@ -215,7 +223,8 @@ function parseRequest(body: Record<string, unknown>): RelayRequest {
     deadline: safeInteger(fields.deadline, 'deadline', 1),
     signature: hexBytes(fields.signature, 'signature', 65),
     authorization: parseAuthorization(fields.authorization),
-    quote
+    quote,
+    recoveryLockId
   };
 }
 
@@ -248,24 +257,35 @@ function checkFeeCall(chain: ChainConfig, call: BatchCall): RelayFee {
   return { ...fee, token };
 }
 
+interface FeeChecked {
+  /** The calls that the target rule and the call rule check. */
+  checked: BatchCall[];
+  /** The fee of a `deduct` batch, or null when the relayer pays. */
+  fee: RelayFee | null;
+  /** The recovery that the chain must show, for a `deduct` batch with no fee. */
+  recovery: RecoveryCheck | null;
+}
+
 /**
- * Apply the fee rule of the gas mode. Return the calls that the target rule and the call rule check, and the fee of a
- * `deduct` batch. In `deduct` mode the last call is the fee call: after its check, those two rules do not apply to it.
+ * Apply the fee rule of the gas mode. In `deduct` mode the last call is the fee call: after its check, the target rule
+ * and the call rule do not apply to it. A recovery batch (recovery.ts) has no fee call, and the two rules apply to its
+ * one call. In `sponsor` mode the relayer pays for each batch, so `recovery` in the request has no effect.
  */
-function feeCheckedCalls(
-  gasMode: GasMode,
-  chain: ChainConfig,
-  calls: BatchCall[]
-): { checked: BatchCall[]; fee: RelayFee | null } {
+function feeCheckedCalls(gasMode: GasMode, chain: ChainConfig, request: RelayRequest): FeeChecked {
+  const { calls, evmAddress, batchNonce, quote, recoveryLockId } = request;
   switch (gasMode) {
     case 'sponsor':
-      return { checked: calls, fee: null };
+      return { checked: calls, fee: null, recovery: null };
     case 'deduct': {
+      if (recoveryLockId !== null) {
+        const batch = { evmAddress, batchNonce, calls, hasQuote: quote !== null };
+        return { checked: calls, fee: null, recovery: checkRecoveryCall(chain, batch, recoveryLockId) };
+      }
       const feeCall = calls[calls.length - 1];
       if (calls.length < 2 || feeCall === undefined) {
         throw invalidRequest('A deduct batch needs a call before the fee call.');
       }
-      return { checked: calls.slice(0, -1), fee: checkFeeCall(chain, feeCall) };
+      return { checked: calls.slice(0, -1), fee: checkFeeCall(chain, feeCall), recovery: null };
     }
   }
 }
@@ -436,7 +456,7 @@ export async function relay(context: RequestContext): Promise<Response> {
   // A paused chain answers as a chain that is not served. An operator's target list applies to `checkAllowedCalls`.
   const chain = await liveChain(context, servedChain(config, request.chainId));
   checkEnvelope(request, relayer);
-  const { checked, fee } = feeCheckedCalls(config.gasMode, chain, request.calls);
+  const { checked, fee, recovery } = feeCheckedCalls(config.gasMode, chain, request);
   checkAllowedCalls(chain, checked);
 
   // The batch has the calls exactly as the request sends them, in the same order.
@@ -470,11 +490,15 @@ export async function relay(context: RequestContext): Promise<Response> {
     relayer,
     data,
     authorization: request.authorization,
-    ...(nonceKey !== RELAY_NONCE_KEY ? { nonceKey } : {})
+    ...(nonceKey !== RELAY_NONCE_KEY ? { nonceKey } : {}),
+    ...(recovery !== null ? { recovery } : {})
   };
   const state = await readChain(context, chain, relayCall);
   const authorization = authorizationToSend(state, request.authorization);
   checkSequence(state, request.batchNonce);
+  if (recovery !== null && state.recoveryShown !== true) {
+    throw recoveryNotSponsored('The chain does not show the lock of the address.');
+  }
   if (state.gasEstimate === null) recordSimFailure(failureKey, Date.now());
   simFailures.delete(failureKey);
   if (quoted !== null && state.gasEstimate > quoted.maxGas) {
@@ -504,6 +528,7 @@ export async function relay(context: RequestContext): Promise<Response> {
     authorization,
     deadline: request.deadline,
     chainNonce: state.relayerNonce,
+    sponsoredRecovery: recovery !== null,
     ...(charge === null ? {} : { charge })
   });
   switch (outcome.status) {
@@ -511,5 +536,15 @@ export async function relay(context: RequestContext): Promise<Response> {
       return answer(outcome.job);
     case 'busy':
       throw new ApiError(409, 'busy', 'Another relay of the address is open.', { id: outcome.id });
+    case 'recovery_limited': {
+      const { retryAfter } = outcome;
+      throw new ApiError(
+        429,
+        'rate_limited',
+        'Too many recovery relays in 24 hours. Try again later.',
+        { retryAfter },
+        { 'Retry-After': String(retryAfter) }
+      );
+    }
   }
 }

@@ -41,6 +41,18 @@ export const MAX_PRIORITY_FEE_MULTIPLE = 4n;
 export const FEE_BUMP_PERCENT = 15n;
 /** A tick or a submit deletes a final row whose last change is older than this. */
 export const FINAL_ROW_TTL_MS = 24 * 60 * 60_000;
+/**
+ * The time in which the Sender counts the recovery relays that the relayer pays for (recovery.ts), from `created_at`.
+ * It must not be longer than FINAL_ROW_TTL_MS: the cleanup reads `updated_at`, which is never before `created_at`, so
+ * a row in the window is always still in the table.
+ */
+export const RECOVERY_WINDOW_MS = FINAL_ROW_TTL_MS;
+/** The most recovery relays of one address in RECOVERY_WINDOW_MS. */
+export const MAX_RECOVERIES_PER_ADDRESS = 10;
+/** The most recovery relays of the chain in RECOVERY_WINDOW_MS. */
+export const MAX_RECOVERIES_PER_CHAIN = 50;
+/** The largest `retryAfter` of a reached recovery limit, in seconds. */
+export const MAX_RECOVERY_RETRY_AFTER_S = 3_600;
 /** A pending row gets a cancel transaction when its batch deadline is more than this far in the past. */
 export const CANCEL_AFTER_DEADLINE_MS = 60_000;
 /** The gas limit of a cancel transaction: a plain transfer with no data. */
@@ -281,14 +293,22 @@ export interface SubmitJob {
   deadline: number;
   /** The pending transaction count of the relayer, as the route read it. */
   chainNonce: number;
+  /** True for a recovery batch that pays no fee in `deduct` mode. The recovery limits count it. */
+  sponsoredRecovery: boolean;
   /** Set for an operator job only. The history keeps it. */
   note?: JobNote;
   /** Set for a relay in `deduct` mode only. The history keeps it. */
   charge?: RelayCharge;
 }
 
-/** `busy`: another relay of the address is pending; `id` is that relay. */
-export type SubmitOutcome = { status: 'job'; job: RelayJob } | { status: 'busy'; id: Hex };
+/**
+ * `busy`: another relay of the address is pending; `id` is that relay. `recovery_limited`: the address or the chain
+ * reached its recovery limit; `retryAfter` is in seconds.
+ */
+export type SubmitOutcome =
+  | { status: 'job'; job: RelayJob }
+  | { status: 'busy'; id: Hex }
+  | { status: 'recovery_limited'; retryAfter: number };
 
 /**
  * The answer of `submit` across the Durable Object boundary. The runtime does not keep the class of an error that an
@@ -370,6 +390,7 @@ const SCHEMA = [
     attempts INTEGER NOT NULL,
     nonce_used INTEGER NOT NULL DEFAULT 0,
     revert_seen INTEGER NOT NULL DEFAULT 0,
+    sponsored_recovery INTEGER NOT NULL DEFAULT 0,
     created_at INTEGER NOT NULL,
     signed_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL,
@@ -911,6 +932,9 @@ export class RelaySender {
     if (!columns.some(column => column.name === 'revert_seen')) {
       deps.sql.run('ALTER TABLE inflight ADD COLUMN revert_seen INTEGER NOT NULL DEFAULT 0');
     }
+    if (!columns.some(column => column.name === 'sponsored_recovery')) {
+      deps.sql.run('ALTER TABLE inflight ADD COLUMN sponsored_recovery INTEGER NOT NULL DEFAULT 0');
+    }
   }
 
   /** The stored relay, or null. */
@@ -1138,6 +1162,8 @@ export class RelaySender {
       job.evmAddress
     );
     if (open !== undefined) return { outcome: { status: 'busy', id: hexOf(open.id) }, raw: null };
+    const retryAfter = job.sponsoredRecovery ? this.recoveryRetryAfter(job.evmAddress) : null;
+    if (retryAfter !== null) return { outcome: { status: 'recovery_limited', retryAfter }, raw: null };
     this.bindChain(job.chainId);
     const relayer = this.bindRelayer();
 
@@ -1159,8 +1185,8 @@ export class RelaySender {
     this.deps.sql.transaction(() => {
       this.deps.sql.run(
         `INSERT INTO inflight (id, evm_address, relayer, tx_hash, sent_hashes, raw_tx, nonce, max_fee,
-          max_priority_fee, deadline, state, attempts, created_at, signed_at, updated_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 1, ?, ?, ?)`,
+          max_priority_fee, deadline, state, attempts, sponsored_recovery, created_at, signed_at, updated_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 1, ?, ?, ?, ?)`,
         job.id,
         job.evmAddress,
         relayer,
@@ -1171,6 +1197,7 @@ export class RelaySender {
         job.maxFeePerGas.toString(),
         job.maxPriorityFeePerGas.toString(),
         job.deadline,
+        job.sponsoredRecovery ? 1 : 0,
         now,
         now,
         now
@@ -1198,6 +1225,34 @@ export class RelaySender {
       this.setMeta('next_nonce', String(nonce + 1));
     });
     return { outcome: { status: 'job', job: { id: job.id, state: 'pending', txHash } }, raw };
+  }
+
+  /**
+   * The seconds until a new recovery relay of the address can be under both limits, or null when it is under them now.
+   * Each stored relay counts, whatever its state is, because the relayer paid for it. Runs inside `exclusive`.
+   */
+  private recoveryRetryAfter(address: Hex): number | null {
+    const now = this.deps.now();
+    // One Sender serves one chain, so each row of the table is a relay of the chain.
+    const counted = this.deps.sql
+      .run(
+        `SELECT evm_address, created_at FROM inflight WHERE sponsored_recovery = 1 AND created_at > ?
+          ORDER BY created_at`,
+        now - RECOVERY_WINDOW_MS
+      )
+      .map(row => ({ address: hexOf(row.evm_address), createdAt: integerOf(row.created_at) }));
+    const ofAddress = counted.filter(row => row.address === address);
+    const waits: number[] = [];
+    for (const { rows, limit } of [
+      { rows: ofAddress, limit: MAX_RECOVERIES_PER_ADDRESS },
+      { rows: counted, limit: MAX_RECOVERIES_PER_CHAIN }
+    ]) {
+      const [oldest] = rows;
+      if (oldest !== undefined && rows.length >= limit) waits.push(oldest.createdAt + RECOVERY_WINDOW_MS - now);
+    }
+    if (waits.length === 0) return null;
+    const seconds = Math.ceil(Math.max(...waits) / 1000);
+    return Math.min(MAX_RECOVERY_RETRY_AFTER_S, Math.max(1, seconds));
   }
 
   /**
