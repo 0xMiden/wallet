@@ -7228,7 +7228,7 @@ const generateGuardianTransaction = async (
           error: abandonError
         });
         if (
-          hasErrorBeforeSubmit(error) ||
+          (hasErrorBeforeSubmit(error) && (offscreenDispatched || !isPostStampBridgeVeto(error))) ||
           gateShut ||
           inlineSubmitNotReached ||
           isKilledBeforeSubmit(error) ||
