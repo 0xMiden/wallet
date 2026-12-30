@@ -125,6 +125,7 @@ import { beginProveAttempt } from './prove-telemetry';
 import { readPswapOrderNote } from './pswap-order-note';
 import {
   errorMessageParts,
+  hasErrorBeforeSubmit,
   isAccountNotFoundOnChainError,
   isAlreadyConsumedError,
   isApplyAfterSubmitError,
@@ -3589,11 +3590,24 @@ const SEPOLIA_REVIEW_VETO_MESSAGES = [
   'usdcxBelowMinimumBurn'
 ] as const;
 
+function hasPoisonedCause(err: unknown): boolean {
+  const seen = new Set<unknown>();
+  let current: unknown = err;
+  while (current && typeof current === 'object' && !seen.has(current)) {
+    seen.add(current);
+    if (isWasmClientPoisonedError(current)) return true;
+    current = current instanceof Error ? current.cause : Reflect.get(current, 'cause');
+  }
+  return false;
+}
+
 function isPreSubmitLockedVeto(err: unknown): boolean {
-  if (isWasmClientPoisonedError(err)) return false;
+  if (hasPoisonedCause(err)) return false;
   if (err && typeof err === 'object' && Reflect.get(err, 'reason') === 'locked') return true;
   return errorMessageParts(err).some(part =>
-    /wallet is locked|vault is (?:null|locked|unavailable)|not initialized/i.test(part)
+    /wallet is locked|vault is (?:null|locked|unavailable)|wallet is not initialized|sign callback failed \(locked\):|^not initialized$/i.test(
+      part.trim()
+    )
   );
 }
 
@@ -3696,7 +3710,10 @@ export async function proveWithFallback<T>(
   } catch (err) {
     if (
       !submitReached &&
-      (reviewingSubmit?.() || isSepoliaReviewVetoError(err) || (!attempt.evicted() && isPreSubmitLockedVeto(err)))
+      (reviewingSubmit?.() ||
+        hasErrorBeforeSubmit(err) ||
+        isSepoliaReviewVetoError(err) ||
+        (!attempt.evicted() && isPreSubmitLockedVeto(err)))
     )
       throw markErrorBeforeSubmit(err);
     if (isOneClickDeadlineError(err)) throw markErrorBeforeSubmit(err);

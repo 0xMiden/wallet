@@ -1779,6 +1779,25 @@ describe('local-prove window markers without a transport', () => {
     await expect(proveWithFallback(fn, true, { disposed: false })).rejects.toThrow();
     expect(fn).toHaveBeenCalledTimes(1);
   });
+
+  it('skips local fallback for any error already tagged errorBeforeSubmit', async () => {
+    const harness = buildHarness();
+    const { proveWithFallback } = await load(harness, false);
+    const { markErrorBeforeSubmit } = jest.requireActual<typeof import('./sdk-error-code')>('./sdk-error-code');
+    const fn = jest.fn(async () => {
+      throw markErrorBeforeSubmit(new Error('Epoch reviewed output changed'));
+    });
+    await expect(proveWithFallback(fn, true, { disposed: false })).rejects.toThrow('Epoch reviewed output changed');
+    expect(fn).toHaveBeenCalledTimes(1);
+  });
+
+  it('still falls back locally for non-lock errors mentioning not initialized', async () => {
+    const harness = buildHarness();
+    const { proveWithFallback } = await load(harness, false);
+    const fn = jest.fn().mockRejectedValueOnce(new Error('prover client not initialized')).mockResolvedValueOnce('ok');
+    await expect(proveWithFallback(fn, true, { disposed: false })).resolves.toBe('ok');
+    expect(fn).toHaveBeenCalledTimes(2);
+  });
 });
 
 // Vault arithmetic has its own SDK-read regressions; these fixtures isolate staged proof routing.
