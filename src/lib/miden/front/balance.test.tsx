@@ -1718,4 +1718,39 @@ describe('extension balance read failures and retries', () => {
       useWalletStore.setState({ storageUnavailable: undefined });
     }
   });
+
+  it('keeps balanceReadInFlight true on extension mutate when only stale landed rows exist until fresh data lands', async () => {
+    const staleRows = [
+      {
+        tokenId: 'token',
+        tokenSlug: 'TOK',
+        metadata: { name: 'Token', symbol: 'TOK', decimals: 8 },
+        balance: 3,
+        fiatPrice: 1,
+        change24h: 0
+      }
+    ];
+    const priorFetchedAt = Date.now();
+    useWalletStore.setState({
+      hasCompletedInitialSync: true,
+      isSyncing: false,
+      balancesLoading: { [address]: false },
+      balancesLastFetched: { [address]: priorFetchedAt },
+      balances: { [address]: staleRows }
+    });
+    requestSpy.mockResolvedValueOnce({ type: WalletMessageType.SyncResponse } as any);
+    await mount();
+    await act(async () => {
+      await currentView!.mutate();
+    });
+    expect(currentView?.balanceReadInFlight).toBe(true);
+
+    await act(async () => {
+      useWalletStore.setState({
+        balancesLastFetched: { [address]: priorFetchedAt + 1_000 },
+        balances: { [address]: [...staleRows] }
+      });
+    });
+    expect(currentView?.balanceReadInFlight).toBe(false);
+  });
 });

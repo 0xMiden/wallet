@@ -93,9 +93,13 @@ export function useAllBalances(address: string, tokenMetadatas: Record<string, A
   const readStatus = readStatusByAddress[address] ?? EMPTY_BALANCE_READ_STATUS;
   const [connectivitySnapshot, setConnectivitySnapshot] = useState<ConnectivityStateSnapshot | null>(null);
   const mounted = useRef(false);
-  const extensionRetry = useRef<{ address: string; generation: number; timer?: ReturnType<typeof setTimeout> } | null>(
-    null
-  );
+  const extensionRetry = useRef<{
+    address: string;
+    generation: number;
+    timer?: ReturnType<typeof setTimeout>;
+    priorRows?: TokenBalanceData[];
+    priorFetchedAt?: number;
+  } | null>(null);
   const retryGeneration = useRef(0);
 
   const updateReadStatus = useCallback((targetAddress: string, patch: Partial<BalanceReadStatus>) => {
@@ -181,11 +185,18 @@ export function useAllBalances(address: string, tokenMetadatas: Record<string, A
     if (!hasLandedBalances) return;
     const retry = extensionRetry.current;
     if (retry?.address === address) {
+      if (
+        retry.priorRows !== undefined &&
+        balancesMap[address] === retry.priorRows &&
+        balancesLastFetched <= (retry.priorFetchedAt ?? 0)
+      ) {
+        return;
+      }
       clearTimeout(retry.timer);
       extensionRetry.current = null;
     }
     updateReadStatus(address, { readFailed: false, balanceReadInFlight: false, extensionRetryActive: false });
-  }, [address, hasLandedBalances, updateReadStatus]);
+  }, [address, balancesLastFetched, balancesMap, hasLandedBalances, updateReadStatus]);
 
   useEffect(() => {
     if (!extension || !storageUnavailable) return;
@@ -274,7 +285,9 @@ export function useAllBalances(address: string, tokenMetadatas: Record<string, A
     if (extension) {
       if (extensionRetry.current?.address === address) return Promise.resolve();
       const generation = ++retryGeneration.current;
-      extensionRetry.current = { address, generation };
+      const priorRows = useWalletStore.getState().balances[address];
+      const priorFetchedAt = useWalletStore.getState().balancesLastFetched[address] ?? 0;
+      extensionRetry.current = { address, generation, priorRows, priorFetchedAt };
       updateReadStatus(address, { readFailed, balanceReadInFlight: true, extensionRetryActive: true });
 
       let request: Promise<unknown>;
@@ -288,7 +301,13 @@ export function useAllBalances(address: string, tokenMetadatas: Record<string, A
         .catch(() => undefined)
         .then(() => {
           if (!mounted.current || extensionRetry.current?.generation !== generation) return;
-          if (useWalletStore.getState().balances[address] !== undefined) {
+          const currentState = useWalletStore.getState();
+          const freshLanded =
+            currentState.balances[address] !== undefined &&
+            (priorRows === undefined ||
+              currentState.balances[address] !== priorRows ||
+              (currentState.balancesLastFetched[address] ?? 0) > priorFetchedAt);
+          if (freshLanded) {
             extensionRetry.current = null;
             updateReadStatus(address, {
               readFailed: false,
