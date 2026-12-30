@@ -216,7 +216,7 @@ const FloatingNavBar = forwardRef<FloatingNavBarHandle, FloatingNavBarProps>(
         data-navbar-presentation={mobile ? presentation : undefined}
         className={classNames(
           'pointer-events-none flex-1 min-w-0 flex justify-center gap-2',
-          'px-4',
+          'px-4 max-[359px]:gap-1.5 max-[359px]:px-2',
           !isIOS() && 'pb-2',
           mobile ? 'items-end' : 'items-center'
         )}
@@ -243,6 +243,11 @@ const TabLayout: FC<PropsWithChildren> = ({ children }) => {
   const { fullPage, sidePanel } = useAppEnv();
   const location = useLocation();
   const homeBeneath = useHomeBeneath();
+  const wasHomeBeneathRef = useRef(homeBeneath);
+  const actionBarInstant = homeBeneath || wasHomeBeneathRef.current;
+  useEffect(() => {
+    wasHomeBeneathRef.current = homeBeneath;
+  }, [homeBeneath]);
   const layerActive = usePageActive();
   // A page over this layer is being swiped down to Home, so Home is what it uncovers.
   const pathname = homeBeneath && !layerActive ? '/' : location.pathname;
@@ -545,7 +550,7 @@ const TabLayout: FC<PropsWithChildren> = ({ children }) => {
             items={actionItems}
             activeId={activeAction}
             onChange={handleActionChange}
-            instant={homeBeneath}
+            instant={actionBarInstant}
             className="min-w-0 flex-1 px-0"
           />
           <motion.button

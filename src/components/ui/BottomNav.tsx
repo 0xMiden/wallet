@@ -161,7 +161,7 @@ const BottomNavTab: FC<BottomNavTabProps> = ({ item, active, compact, shared, on
       className={cn(
         'relative flex h-12 items-center justify-center rounded-full p-1 transition-colors',
         compact ? 'w-15 max-[359px]:w-14' : 'w-16',
-        shared && 'max-[379px]:w-15 max-[359px]:w-14',
+        shared && 'max-[379px]:w-15 max-[359px]:w-14 max-[343px]:w-[50px]',
         'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent-primary/30',
         active ? 'text-accent-primary' : 'text-muted'
       )}

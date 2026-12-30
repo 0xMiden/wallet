@@ -3,6 +3,7 @@ import React, { FC, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { IconName } from 'app/icons/v2';
+import { useFlowPresentation } from 'components/flow/FlowPresentation';
 import { AlertSheet, Button, ButtonVariant, EmptyState, Notice, SegmentedControl, TextAction } from 'components/ui';
 import {
   AlertsApiError,
@@ -39,6 +40,7 @@ function isRetryableRelayFailure(error: unknown): boolean {
 
 export const AlertsInboxTab: FC<AlertsInboxTabProps> = ({ initialFilter = 'all', onOpenRules }) => {
   const { t } = useTranslation();
+  const command = useFlowPresentation() === 'command';
   const network = getEffectiveNetworkName();
   const accountPublicKey = useWalletStore(s => s.currentAccount?.publicKey ?? null);
   const scope = buildAlertScopeKey(accountPublicKey, network);
@@ -168,7 +170,7 @@ export const AlertsInboxTab: FC<AlertsInboxTabProps> = ({ initialFilter = 'all',
         items={filterChips.map(chip => ({ ...chip, 'data-testid': `alerts-filter-${chip.id}` }))}
         value={filter}
         onChange={setFilter}
-        className="-mx-4 px-4"
+        className={command ? 'px-0' : '-mx-4 px-4'}
         data-testid="alerts-inbox-filters"
       />
 
