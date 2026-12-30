@@ -41,7 +41,7 @@ import { assertWasmHoldCurrent, withWasmClientLock } from 'lib/miden/sdk/miden-c
 import { soleOwnOutputNoteId } from 'lib/miden/sdk/own-output-request';
 import type { SpendingLimitAuthorization } from 'lib/miden/spending-limits/types';
 import { initiateBridgedSendTransaction } from 'lib/miden/transaction/initiate';
-import { getRpcEndpoint } from 'lib/miden-chain/constants';
+import { getEffectiveRpcUrl } from 'lib/miden-chain/effective-endpoints';
 import { getNativeAssetId, getVerificationBaseFeeSync } from 'lib/miden-chain/native-asset';
 import { withRpcTimeout } from 'lib/miden-chain/rpc-timeout';
 import { getBridgeConfigSnapshot } from 'lib/remote-config/runtime';
@@ -78,7 +78,7 @@ const pendingMinimumReads = new Map<
 >();
 
 function readOnChainMinimumBurn(faucetId: string, signal?: AbortSignal): Promise<bigint | undefined> {
-  const key = `${getRpcEndpoint()}:${faucetId}`;
+  const key = `${getEffectiveRpcUrl()}:${faucetId}`;
   let entry = pendingMinimumReads.get(key);
   if (!entry) {
     const controller = new AbortController();

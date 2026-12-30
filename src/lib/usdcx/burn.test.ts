@@ -56,7 +56,12 @@ jest.mock('lib/miden/sdk/helpers', () => ({
   randomFeeSalt: () => ({})
 }));
 jest.mock('lib/miden/transaction/initiate', () => ({ initiateBridgedSendTransaction: jest.fn() }));
-jest.mock('lib/miden-chain/constants', () => ({ getRpcEndpoint: () => 'https://rpc.example' }));
+let mockRpcUrl = 'https://rpc.example';
+jest.mock('lib/miden-chain/constants', () => ({ getRpcEndpoint: () => ({ endpoint: mockRpcUrl }) }));
+jest.mock('lib/miden-chain/effective-endpoints', () => ({
+  ...jest.requireActual<typeof import('lib/miden-chain/effective-endpoints')>('lib/miden-chain/effective-endpoints'),
+  getEffectiveRpcUrl: () => mockRpcUrl
+}));
 jest.mock('lib/miden-chain/native-asset', () => ({
   getNativeAssetId: jest.fn(),
   getNativeAssetIdSync: () => 'mtst1usdcxfaucet',
@@ -372,5 +377,28 @@ describe('initiateUsdcxBurn', () => {
     resolveProof(proof(3_000_000n));
     await expect(Promise.all([first, second])).resolves.toEqual([3_000_000n, 3_000_000n]);
     expect(mockGetAccountProof).toHaveBeenCalledTimes(1);
+  });
+
+  it('keys concurrent readUsdcxMinimumBurn deduplication by effective RPC URL', async () => {
+    const resolvers: Array<(value: ReturnType<typeof proof>) => void> = [];
+    mockGetAccountProof.mockImplementation(
+      () =>
+        new Promise(resolve => {
+          resolvers.push(resolve);
+        })
+    );
+    try {
+      mockRpcUrl = 'https://rpc-a.example';
+      const first = readUsdcxMinimumBurn({ requireProof: true });
+      mockRpcUrl = 'https://rpc-b.example';
+      const second = readUsdcxMinimumBurn({ requireProof: true });
+      await Promise.resolve();
+      expect(mockGetAccountProof).toHaveBeenCalledTimes(2);
+      resolvers[0]!(proof(3_000_000n));
+      resolvers[1]!(proof(4_000_000n));
+      await expect(Promise.all([first, second])).resolves.toEqual([3_000_000n, 4_000_000n]);
+    } finally {
+      mockRpcUrl = 'https://rpc.example';
+    }
   });
 });
