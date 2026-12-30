@@ -861,7 +861,7 @@ export const completeVerifiedLandedTransaction = async (
     // `false`, not a bare return - dexie re-puts the deep clone for any other value. The row
     // declined here is an already-Completed one, i.e. exactly the row still carrying the ~237 KB
     // `resultBytes`, and `useTransactionRow` observes this table.
-    if (tx.status !== ITransactionStatus.Failed) return false;
+    if (tx.status !== ITransactionStatus.Failed && tx.status !== ITransactionStatus.Unconfirmed) return false;
     applyVerifiedLanding(tx, typeof otherValues === 'function' ? otherValues(tx) : otherValues);
     reconciled = tx;
     return undefined;
@@ -873,7 +873,7 @@ export const completeVerifiedLandedTransaction = async (
 };
 
 /**
- * The write `completeVerifiedLandedTransaction` applies to a Failed row inside
+ * The write `completeVerifiedLandedTransaction` applies to a Failed or Unconfirmed row inside
  * its `.modify`, pulled out so a caller that must promote a row INSIDE an
  * existing `.modify` of its own can do so without a second write after it -
  * `updateBridgeClaimStatus` (#1250), whose bridge evidence and the status it
