@@ -10835,6 +10835,59 @@
     "message": "Epoch, bu para yatırma işlemi için farklı bir kilit döndürdü. Bunun yerine para yatırma işlemini geri çekin.",
     "englishSource": "Epoch returned a different lock for this deposit. Withdraw the deposit instead."
   },
+  "epochDepositErrorRelayNotSponsored": {
+    "message": "Relay şu anda bu geri alma işlemi için ödeme yapmamaktadır. Paranız hâlâ kilitli ve güvendedir. Daha sonra tekrar deneyin.",
+    "englishSource": "The relay does not pay for this recovery now. Your funds are still locked and safe. Try again later."
+  },
+  "epochDepositErrorRelayLimited": {
+    "message": "Şu anda çok fazla kurtarma talebi var. Paranız hâlâ kilitli ve güvende. Daha sonra tekrar deneyin.",
+    "englishSource": "There were too many recovery requests for now. Your funds are still locked and safe. Try again later."
+  },
+  "epochDepositErrorRelayUnavailable": {
+    "message": "Şu anda aktarım hizmeti kullanılamıyor. Paranız hâlâ kilitli ve güvende. Birkaç dakika sonra tekrar deneyin.",
+    "englishSource": "The relay is not available now. Your funds are still locked and safe. Try again in some minutes."
+  },
+  "epochDepositErrorRelayPending": {
+    "message": "İşlem henüz onaylanmamıştır ve hâlâ gerçekleşebilir. Birkaç dakika bekleyin, ardından tekrar denemeden önce buraya tekrar bakın.",
+    "englishSource": "The transaction is not confirmed yet, and it can still go through. Wait some minutes, then look here again before you try again."
+  },
+  "epochDepositErrorRelayFailed": {
+    "message": "İşlem gerçekleştirilemedi. Paranız hâlâ kilitli ve güvende. Lütfen tekrar deneyin.",
+    "englishSource": "The transaction did not go through. Your funds are still locked and safe. Try again."
+  },
+  "epochDepositErrorRelayDisable": {
+    "message": "Aktarım sistemi şu anda para çekme işlemini durduramadı. Paranız güvende. Daha sonra tekrar deneyin.",
+    "englishSource": "The relay could not turn off the withdrawal now. Your funds are safe. Try again later."
+  },
+  "epochDepositRelayPaysFee": {
+    "message": "Relay, ağ ücretini sizin adınıza öder.",
+    "englishSource": "The relay pays the network fee for you."
+  },
+  "epochDepositRelaySending": {
+    "message": "Aktarım, işlemi gönderir. Bu işlem birkaç dakika sürebilir. Bread uygulamasını açık tutun.",
+    "englishSource": "The relay sends the transaction. This can take some minutes. Keep Bread open."
+  },
+  "epochDepositRelayLockedBody": {
+    "message": "$amount$ tutarındaki depozitonuz $network$ üzerindeki The Compact'ta bulunmaktadır, ancak Epoch köprüyü başlatmamıştır. Köprüyü tekrar deneyin veya depozitonuzu depozito adresinize geri çekin.",
+    "englishSource": "Your $amount$ deposit is in The Compact on $network$, but Epoch did not start the bridge. Retry the bridge, or withdraw the deposit back to your deposit address.",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      },
+      "network": {
+        "content": "$2"
+      }
+    }
+  },
+  "epochDepositRelayWithdrawnBody": {
+    "message": "Para yatırma işlemi, $address$ adresinize geri gönderildi. Bu adrese yapılacak yeni bir para yatırma işleminde, hâlâ orada bulunan token'lar kullanılabilir.",
+    "englishSource": "The deposit went back to your deposit address $address$. A new deposit to that address can use the tokens that are still there.",
+    "placeholders": {
+      "address": {
+        "content": "$1"
+      }
+    }
+  },
   "recoverLockedFunds": {
     "message": "Kilitli köprü fonlarını geri alma",
     "englishSource": "Recover locked bridge funds"
@@ -10939,6 +10992,41 @@
       }
     }
   },
+  "recoverFundsRelayAddress": {
+    "message": "Para yatırma adresiniz",
+    "englishSource": "Your deposit address"
+  },
+  "recoverFundsRelayWithdrawBlocksBridge": {
+    "message": "Zorunlu para çekme işlemi, para yatırma adresinizden $token$'ın yeni Fast köprülemelerini engeller. Paranızı geri aldıktan sonra, tekrar köprüleme yapabilmek için para çekme işlemini devre dışı bırakın.",
+    "englishSource": "Forced withdrawal blocks new Fast bridge-ins of $token$ from your deposit address. After you recover your funds, disable withdrawal to bridge again.",
+    "placeholders": {
+      "token": {
+        "content": "$1"
+      }
+    }
+  },
+  "recoverFundsRelayWithdrawn": {
+    "message": "Token'lar, $address$ adresindeki mevduat adresinize geri gönderilmiştir.",
+    "englishSource": "The tokens are back at your deposit address $address$.",
+    "placeholders": {
+      "address": {
+        "content": "$1"
+      }
+    }
+  },
+  "recoverFundsRelayWithdrawnDepositAgain": {
+    "message": "Token'lar tekrar para yatırma adresinize geri döndü. Bunları aktarmak için, $network$ üzerinde, çektiğiniz tutar kadar veya daha az bir miktarda aynı token'dan yeni bir para yatırma işlemi başlatın. Bunları tekrar göndermenize gerek yoktur.",
+    "englishSource": "The tokens are back at your deposit address. To bridge them, start a new deposit of the same token on $network$, for the amount you withdrew or less. You do not need to send them again.",
+    "placeholders": {
+      "network": {
+        "content": "$1"
+      }
+    }
+  },
+  "recoverFundsRelayNewDeposit": {
+    "message": "Yeni bir para yatırma işlemi başlatın",
+    "englishSource": "Start a new deposit"
+  },
   "bridgeWithdrawalTitle": {
     "message": "Hızlı köprü erişimini kontrol edin",
     "englishSource": "Check Fast bridge access"
@@ -10946,6 +11034,10 @@
   "bridgeWithdrawalChecking": {
     "message": "Bu token ve cüzdanın para çekme durumunu kontrol etmek.",
     "englishSource": "Checking the withdrawal status for this token and wallet."
+  },
+  "bridgeWithdrawalRelayChecking": {
+    "message": "Bu tokenin para çekme durumunu ve para yatırma adresinizi kontrol etmek.",
+    "englishSource": "Checking the withdrawal status for this token and your deposit address."
   },
   "bridgeWithdrawalCheckFailed": {
     "message": "Para çekme durumunu kontrol edilemedi. Fast Bridge'i kullanmadan önce lütfen tekrar deneyin.",
@@ -10974,6 +11066,10 @@
   "bridgeWithdrawalEffect": {
     "message": "Bu işlem, bu kilit için zorunlu para çekme özelliğini devre dışı bırakır. Halihazırda kurtarılmış olan fonlar cüzdanınızda kalır. Yeni bir kurtarma talebi, yeni bir bekleme süresini başlatır. Bu işlem için ağ ücreti ödenmesi gerekir.",
     "englishSource": "This turns off forced withdrawal for this lock. Funds already recovered stay in your wallet. A new recovery request starts a new waiting period. This transaction requires a network fee."
+  },
+  "bridgeWithdrawalRelayEffect": {
+    "message": "Bu, bu kilit için zorunlu çekilme özelliğini devre dışı bırakır. Zaten geri kazanılmış fonlar, para yatırma adresinizde kalır. Yeni bir geri kazanım talebi, yeni bir bekleme süresini başlatır. Aktarıcı, ağ ücretini sizin adınıza öder.",
+    "englishSource": "This turns off forced withdrawal for this lock. Funds already recovered stay at your deposit address. A new recovery request starts a new waiting period. The relay pays the network fee for you."
   },
   "bridgeWithdrawalWalletPrompt": {
     "message": "Bağlı EVM cüzdanınızı açın ve $network$ üzerindeki işlemi onaylayın. Onay gelene kadar burada bekleyin.",
@@ -12482,6 +12578,19 @@
   "depositFlowRelayAgain": {
     "message": "Tekrar deneyin",
     "englishSource": "Try again"
+  },
+  "depositFlowRecoverDeposit": {
+    "message": "Para yatırma işlemini geri alma",
+    "englishSource": "Recover deposit"
+  },
+  "depositFlowRelayLocked": {
+    "message": "Epoch, köprüyü başlatmadı. Para yatırma tutarınız, $network$ üzerindeki The Compact'ta kilitli ve güvende. Köprüyü yeniden denemek veya parayı çekmek için tutarınızı geri alın.",
+    "englishSource": "Epoch did not start the bridge. Your deposit is locked in The Compact on $network$ and is safe. Recover it to retry the bridge or to withdraw it.",
+    "placeholders": {
+      "network": {
+        "content": "$1"
+      }
+    }
   },
   "depositFlowRelayFeeUnavailable": {
     "message": "Bu token için şu anda aktarım ücreti mevcut değildir. Daha sonra tekrar deneyin.",

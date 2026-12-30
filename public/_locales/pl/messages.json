@@ -10838,6 +10838,59 @@
     "message": "Epoch przyznał inną blokadę dla tej wpłaty. Zamiast tego należy wypłacić tę wpłatę.",
     "englishSource": "Epoch returned a different lock for this deposit. Withdraw the deposit instead."
   },
+  "epochDepositErrorRelayNotSponsored": {
+    "message": "Relay nie pokrywa obecnie kosztów tego odzyskania. Twoje środki są nadal zablokowane i bezpieczne. Spróbuj ponownie później.",
+    "englishSource": "The relay does not pay for this recovery now. Your funds are still locked and safe. Try again later."
+  },
+  "epochDepositErrorRelayLimited": {
+    "message": "Na razie wpłynęło zbyt wiele wniosków o odzyskanie środków. Twoje środki są nadal zablokowane i bezpieczne. Spróbuj ponownie później.",
+    "englishSource": "There were too many recovery requests for now. Your funds are still locked and safe. Try again later."
+  },
+  "epochDepositErrorRelayUnavailable": {
+    "message": "Przekaz nie jest obecnie dostępny. Twoje środki są nadal zablokowane i bezpieczne. Spróbuj ponownie za kilka minut.",
+    "englishSource": "The relay is not available now. Your funds are still locked and safe. Try again in some minutes."
+  },
+  "epochDepositErrorRelayPending": {
+    "message": "Transakcja nie została jeszcze potwierdzona i nadal może zostać zrealizowana. Odczekaj kilka minut, a następnie sprawdź tę stronę ponownie, zanim spróbujesz jeszcze raz.",
+    "englishSource": "The transaction is not confirmed yet, and it can still go through. Wait some minutes, then look here again before you try again."
+  },
+  "epochDepositErrorRelayFailed": {
+    "message": "Transakcja nie doszła do skutku. Twoje środki są nadal zablokowane i bezpieczne. Spróbuj ponownie.",
+    "englishSource": "The transaction did not go through. Your funds are still locked and safe. Try again."
+  },
+  "epochDepositErrorRelayDisable": {
+    "message": "Przekaźnik nie mógł w tej chwili wyłączyć wypłaty. Państwa środki są bezpieczne. Proszę spróbować ponownie później.",
+    "englishSource": "The relay could not turn off the withdrawal now. Your funds are safe. Try again later."
+  },
+  "epochDepositRelayPaysFee": {
+    "message": "Relay pokrywa opłatę sieciową w Twoim imieniu.",
+    "englishSource": "The relay pays the network fee for you."
+  },
+  "epochDepositRelaySending": {
+    "message": "Przekaźnik wysyła transakcję. Może to potrwać kilka minut. Pozostaw aplikację Bread otwartą.",
+    "englishSource": "The relay sends the transaction. This can take some minutes. Keep Bread open."
+  },
+  "epochDepositRelayLockedBody": {
+    "message": "Twój depozyt w wysokości $amount$ znajduje się w The Compact w sieci $network$, ale Epoch nie uruchomił mostu. Spróbuj ponownie uruchomić most lub wypłać depozyt z powrotem na swój adres depozytowy.",
+    "englishSource": "Your $amount$ deposit is in The Compact on $network$, but Epoch did not start the bridge. Retry the bridge, or withdraw the deposit back to your deposit address.",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      },
+      "network": {
+        "content": "$2"
+      }
+    }
+  },
+  "epochDepositRelayWithdrawnBody": {
+    "message": "Wpłata została zwrócona na Twój adres wpłat $address$. Nowa wpłata na ten adres może wykorzystać tokeny, które nadal tam się znajdują.",
+    "englishSource": "The deposit went back to your deposit address $address$. A new deposit to that address can use the tokens that are still there.",
+    "placeholders": {
+      "address": {
+        "content": "$1"
+      }
+    }
+  },
   "recoverLockedFunds": {
     "message": "Odzyskanie zablokowanych środków na moście",
     "englishSource": "Recover locked bridge funds"
@@ -10942,6 +10995,41 @@
       }
     }
   },
+  "recoverFundsRelayAddress": {
+    "message": "Twój adres do wpłat",
+    "englishSource": "Your deposit address"
+  },
+  "recoverFundsRelayWithdrawBlocksBridge": {
+    "message": "Wymuszona wypłata blokuje nowe szybkie transfery $token$ z adresu depozytowego. Po odzyskaniu środków należy wyłączyć wypłatę, aby ponownie umożliwić transfer.",
+    "englishSource": "Forced withdrawal blocks new Fast bridge-ins of $token$ from your deposit address. After you recover your funds, disable withdrawal to bridge again.",
+    "placeholders": {
+      "token": {
+        "content": "$1"
+      }
+    }
+  },
+  "recoverFundsRelayWithdrawn": {
+    "message": "Tokeny powróciły na Twój adres depozytowy $address$.",
+    "englishSource": "The tokens are back at your deposit address $address$.",
+    "placeholders": {
+      "address": {
+        "content": "$1"
+      }
+    }
+  },
+  "recoverFundsRelayWithdrawnDepositAgain": {
+    "message": "Tokeny powróciły na Twój adres depozytowy. Aby je przenieść, zainicjuj nową wpłatę tego samego tokenu w sieci $network$ na kwotę równą wycofanej lub mniejszą. Nie musisz wysyłać ich ponownie.",
+    "englishSource": "The tokens are back at your deposit address. To bridge them, start a new deposit of the same token on $network$, for the amount you withdrew or less. You do not need to send them again.",
+    "placeholders": {
+      "network": {
+        "content": "$1"
+      }
+    }
+  },
+  "recoverFundsRelayNewDeposit": {
+    "message": "Rozpocznij nową wpłatę",
+    "englishSource": "Start a new deposit"
+  },
   "bridgeWithdrawalTitle": {
     "message": "Sprawdź szybki dostęp do mostu",
     "englishSource": "Check Fast bridge access"
@@ -10949,6 +11037,10 @@
   "bridgeWithdrawalChecking": {
     "message": "Sprawdzanie statusu wypłaty dla tego tokenu i portfela.",
     "englishSource": "Checking the withdrawal status for this token and wallet."
+  },
+  "bridgeWithdrawalRelayChecking": {
+    "message": "Sprawdź status wypłaty tego tokenu oraz swój adres depozytowy.",
+    "englishSource": "Checking the withdrawal status for this token and your deposit address."
   },
   "bridgeWithdrawalCheckFailed": {
     "message": "Nie udało się sprawdzić statusu wypłaty. Spróbuj ponownie przed skorzystaniem z mostka Fast.",
@@ -10977,6 +11069,10 @@
   "bridgeWithdrawalEffect": {
     "message": "Spowoduje to wyłączenie wymuszonej wypłaty dla tej blokady. Środki już odzyskane pozostają w Twoim portfelu. Nowe żądanie odzyskania środków rozpoczyna nowy okres oczekiwania. Ta transakcja wymaga uiszczenia opłaty sieciowej.",
     "englishSource": "This turns off forced withdrawal for this lock. Funds already recovered stay in your wallet. A new recovery request starts a new waiting period. This transaction requires a network fee."
+  },
+  "bridgeWithdrawalRelayEffect": {
+    "message": "Spowoduje to wyłączenie wymuszonej wypłaty dla tej blokady. Środki już odzyskane pozostają na Twoim adresie depozytowym. Nowe zgłoszenie odzyskania środków rozpoczyna nowy okres oczekiwania. Przekaźnik pokrywa opłatę sieciową w Twoim imieniu.",
+    "englishSource": "This turns off forced withdrawal for this lock. Funds already recovered stay at your deposit address. A new recovery request starts a new waiting period. The relay pays the network fee for you."
   },
   "bridgeWithdrawalWalletPrompt": {
     "message": "Otwórz połączony portfel EVM i zatwierdź transakcję w sieci $network$. Poczekaj tutaj na potwierdzenie.",
@@ -12485,6 +12581,19 @@
   "depositFlowRelayAgain": {
     "message": "Spróbuj ponownie",
     "englishSource": "Try again"
+  },
+  "depositFlowRecoverDeposit": {
+    "message": "Odzyskaj depozyt",
+    "englishSource": "Recover deposit"
+  },
+  "depositFlowRelayLocked": {
+    "message": "Epoch nie uruchomił mostu. Twój depozyt jest zablokowany w The Compact na $network$ i jest bezpieczny. Odzyskaj go, aby ponownie spróbować skorzystać z mostu lub go wypłacić.",
+    "englishSource": "Epoch did not start the bridge. Your deposit is locked in The Compact on $network$ and is safe. Recover it to retry the bridge or to withdraw it.",
+    "placeholders": {
+      "network": {
+        "content": "$1"
+      }
+    }
   },
   "depositFlowRelayFeeUnavailable": {
     "message": "Opłata za przekazanie nie jest obecnie dostępna dla tego tokenu. Spróbuj ponownie później.",

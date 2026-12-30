@@ -10840,6 +10840,59 @@
     "message": "Epoch выдал другой код доступа для этого депозита. Вместо этого снимите депозит.",
     "englishSource": "Epoch returned a different lock for this deposit. Withdraw the deposit instead."
   },
+  "epochDepositErrorRelayNotSponsored": {
+    "message": "В настоящее время ретранслятор не оплачивает это восстановление. Ваши средства по-прежнему заблокированы и находятся в безопасности. Попробуйте позже.",
+    "englishSource": "The relay does not pay for this recovery now. Your funds are still locked and safe. Try again later."
+  },
+  "epochDepositErrorRelayLimited": {
+    "message": "На данный момент поступило слишком много запросов на восстановление. Ваши средства по-прежнему заблокированы и находятся в безопасности. Попытайтесь позже.",
+    "englishSource": "There were too many recovery requests for now. Your funds are still locked and safe. Try again later."
+  },
+  "epochDepositErrorRelayUnavailable": {
+    "message": "Релейный сервер в данный момент недоступен. Ваши средства по-прежнему заблокированы и находятся в безопасности. Повторите попытку через несколько минут.",
+    "englishSource": "The relay is not available now. Your funds are still locked and safe. Try again in some minutes."
+  },
+  "epochDepositErrorRelayPending": {
+    "message": "Транзакция ещё не подтверждена и может ещё пройти. Подождите несколько минут, а затем загляните сюда снова, прежде чем повторить попытку.",
+    "englishSource": "The transaction is not confirmed yet, and it can still go through. Wait some minutes, then look here again before you try again."
+  },
+  "epochDepositErrorRelayFailed": {
+    "message": "Транзакция не прошла. Ваши средства по-прежнему заблокированы и находятся в безопасности. Попытайтесь ещё раз.",
+    "englishSource": "The transaction did not go through. Your funds are still locked and safe. Try again."
+  },
+  "epochDepositErrorRelayDisable": {
+    "message": "Релей не смог отключить вывод средств в данный момент. Ваши средства в безопасности. Попытайтесь позже.",
+    "englishSource": "The relay could not turn off the withdrawal now. Your funds are safe. Try again later."
+  },
+  "epochDepositRelayPaysFee": {
+    "message": "Релей оплачивает сетевую комиссию за вас.",
+    "englishSource": "The relay pays the network fee for you."
+  },
+  "epochDepositRelaySending": {
+    "message": "Релей отправляет транзакцию. Это может занять несколько минут. Оставьте приложение Bread открытым.",
+    "englishSource": "The relay sends the transaction. This can take some minutes. Keep Bread open."
+  },
+  "epochDepositRelayLockedBody": {
+    "message": "Ваш депозит в размере $amount$ находится в The Compact на $network$, но Epoch не запустил мост. Повторите попытку подключения к мосту или выведите депозит обратно на ваш адрес депозита.",
+    "englishSource": "Your $amount$ deposit is in The Compact on $network$, but Epoch did not start the bridge. Retry the bridge, or withdraw the deposit back to your deposit address.",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      },
+      "network": {
+        "content": "$2"
+      }
+    }
+  },
+  "epochDepositRelayWithdrawnBody": {
+    "message": "Депозит был возвращён на ваш адрес депозита $address$. При новом депозите на этот адрес можно использовать токены, которые там ещё остались.",
+    "englishSource": "The deposit went back to your deposit address $address$. A new deposit to that address can use the tokens that are still there.",
+    "placeholders": {
+      "address": {
+        "content": "$1"
+      }
+    }
+  },
   "recoverLockedFunds": {
     "message": "Восстановление заблокированных средств на мосте",
     "englishSource": "Recover locked bridge funds"
@@ -10944,6 +10997,41 @@
       }
     }
   },
+  "recoverFundsRelayAddress": {
+    "message": "Ваш адрес для пополнения счета",
+    "englishSource": "Your deposit address"
+  },
+  "recoverFundsRelayWithdrawBlocksBridge": {
+    "message": "Принудительный вывод блокирует новые быстрые переводы $token$ с вашего адреса депозита. После восстановления средств отключите вывод, чтобы возобновить перевод.",
+    "englishSource": "Forced withdrawal blocks new Fast bridge-ins of $token$ from your deposit address. After you recover your funds, disable withdrawal to bridge again.",
+    "placeholders": {
+      "token": {
+        "content": "$1"
+      }
+    }
+  },
+  "recoverFundsRelayWithdrawn": {
+    "message": "Токены вернулись на ваш депозитный адрес $address$.",
+    "englishSource": "The tokens are back at your deposit address $address$.",
+    "placeholders": {
+      "address": {
+        "content": "$1"
+      }
+    }
+  },
+  "recoverFundsRelayWithdrawnDepositAgain": {
+    "message": "Токены вернулись на ваш адрес депозита. Чтобы перенести их, инициируйте новый депозит того же токена в сети $network$ на сумму, равную выведенной или меньшую. Вам не нужно отправлять их заново.",
+    "englishSource": "The tokens are back at your deposit address. To bridge them, start a new deposit of the same token on $network$, for the amount you withdrew or less. You do not need to send them again.",
+    "placeholders": {
+      "network": {
+        "content": "$1"
+      }
+    }
+  },
+  "recoverFundsRelayNewDeposit": {
+    "message": "Открыть новый депозит",
+    "englishSource": "Start a new deposit"
+  },
   "bridgeWithdrawalTitle": {
     "message": "Проверить быстрый доступ к мосту",
     "englishSource": "Check Fast bridge access"
@@ -10951,6 +11039,10 @@
   "bridgeWithdrawalChecking": {
     "message": "Проверка статуса вывода данного токена и кошелька.",
     "englishSource": "Checking the withdrawal status for this token and wallet."
+  },
+  "bridgeWithdrawalRelayChecking": {
+    "message": "Проверка статуса вывода данного токена и вашего адреса для пополнения.",
+    "englishSource": "Checking the withdrawal status for this token and your deposit address."
   },
   "bridgeWithdrawalCheckFailed": {
     "message": "Не удалось проверить статус вывода средств. Попытайтесь ещё раз, прежде чем использовать Fast Bridge.",
@@ -10979,6 +11071,10 @@
   "bridgeWithdrawalEffect": {
     "message": "Это отключает принудительный вывод средств для данного блокировки. Уже восстановленные средства остаются в вашем кошельке. Новый запрос на восстановление запускает новый период ожидания. Для этой транзакции требуется сетевая комиссия.",
     "englishSource": "This turns off forced withdrawal for this lock. Funds already recovered stay in your wallet. A new recovery request starts a new waiting period. This transaction requires a network fee."
+  },
+  "bridgeWithdrawalRelayEffect": {
+    "message": "Это отключает принудительный вывод средств для данного блокировки. Уже восстановленные средства остаются на вашем адресе хранения. Новый запрос на восстановление запускает новый период ожидания. Релей оплачивает сетевую комиссию за вас.",
+    "englishSource": "This turns off forced withdrawal for this lock. Funds already recovered stay at your deposit address. A new recovery request starts a new waiting period. The relay pays the network fee for you."
   },
   "bridgeWithdrawalWalletPrompt": {
     "message": "Откройте свой подключённый кошелек EVM и утвердите транзакцию в сети $network$. Дождитесь подтверждения здесь.",
@@ -12487,6 +12583,19 @@
   "depositFlowRelayAgain": {
     "message": "Попробуйте ещё раз",
     "englishSource": "Try again"
+  },
+  "depositFlowRecoverDeposit": {
+    "message": "Восстановление депозита",
+    "englishSource": "Recover deposit"
+  },
+  "depositFlowRelayLocked": {
+    "message": "Epoch не запускала мост. Ваш депозит заблокирован в The Compact на $network$ и находится в безопасности. Восстановите его, чтобы повторить попытку использования моста или вывести средства.",
+    "englishSource": "Epoch did not start the bridge. Your deposit is locked in The Compact on $network$ and is safe. Recover it to retry the bridge or to withdraw it.",
+    "placeholders": {
+      "network": {
+        "content": "$1"
+      }
+    }
   },
   "depositFlowRelayFeeUnavailable": {
     "message": "Комиссия за ретрансляцию для этого токена в настоящее время недоступна. Попробуйте позже.",
