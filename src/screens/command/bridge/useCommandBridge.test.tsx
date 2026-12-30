@@ -103,9 +103,16 @@ jest.mock('app/hooks/useBackWithFallback', () => ({ useBackWithFallback: () => m
 jest.mock('app/hooks/useNativeFeeFaucetId', () => ({ __esModule: true, default: () => null }));
 const mockRetryBalanceRead = jest.fn(() => Promise.resolve());
 let mockBalanceReadInFlight = false;
+let mockBalanceReadFailed = false;
+let mockBalanceRefreshFailed = false;
 jest.mock('lib/miden/front', () => ({
   useMidenContext: () => ({ locked: mockLocked, signTransaction: jest.fn() }),
-  useAllBalances: () => ({ mutate: mockRetryBalanceRead, balanceReadInFlight: mockBalanceReadInFlight }),
+  useAllBalances: () => ({
+    mutate: mockRetryBalanceRead,
+    balanceReadInFlight: mockBalanceReadInFlight,
+    readFailed: mockBalanceReadFailed,
+    balanceRefreshFailed: mockBalanceRefreshFailed
+  }),
   useAllTokensBaseMetadata: () => ({})
 }));
 jest.mock('lib/miden/front/guardian-sync', () => ({ zustandProvider: {} }));
@@ -206,6 +213,8 @@ beforeEach(() => {
   mockNativeScaleKnown = true;
   mockNativeFaucetId = native.faucetId;
   mockBalanceReadInFlight = false;
+  mockBalanceReadFailed = false;
+  mockBalanceRefreshFailed = false;
   jest.mocked(quoteBridgeTransfer).mockImplementation(async request => quote(request));
 });
 afterEach(() => {
@@ -1372,6 +1381,8 @@ describe('Command Bridge native Circle withdrawals to Sepolia', () => {
     cleanup();
 
     mockBalanceReadInFlight = false;
+    mockBalanceReadFailed = false;
+    mockBalanceRefreshFailed = false;
     const view = () => (
       <LocationProvider>
         <CommandDraftProvider scope={scope}>
@@ -1498,5 +1509,27 @@ describe('Command Bridge native Circle withdrawals to Sepolia', () => {
     jest.mocked(quoteBridgeTransfer).mockRejectedValueOnce(new UsdcxBurnError('bridgeReviewChanged'));
     const { result } = await enter();
     expect(result.current.quoteFailure?.translationKey).toBe('usdcxPayoutQuoteUnavailable');
+  });
+
+  it('treats a fresh snapshot as unknown funding when useAllBalances reports balanceRefreshFailed or readFailed', async () => {
+    const { result, rerender } = await enter();
+    expect(result.current.funding).toBe('funded');
+    jest.mocked(quoteBridgeTransfer).mockClear();
+
+    mockBalanceRefreshFailed = true;
+    await act(async () => {
+      rerender();
+    });
+    expect(result.current.funding).toBe('unknown');
+    expect(result.current.canReview).toBe(false);
+    expect(quoteBridgeTransfer).not.toHaveBeenCalled();
+
+    mockBalanceRefreshFailed = false;
+    mockBalanceReadFailed = true;
+    await act(async () => {
+      rerender();
+    });
+    expect(result.current.funding).toBe('unknown');
+    expect(result.current.canReview).toBe(false);
   });
 });

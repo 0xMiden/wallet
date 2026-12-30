@@ -50,7 +50,15 @@ export function useCommandBridge() {
   const snapshot = useBridgeConfigSnapshot();
   const nativeFaucetId = useNativeFeeFaucetId();
   const metadata = useAllTokensBaseMetadata();
-  const { mutate: retryBalanceRead, balanceReadInFlight } = useAllBalances(account?.publicKey ?? '', metadata);
+  const {
+    mutate: retryBalanceRead,
+    balanceReadInFlight,
+    readFailed: balanceReadFailed,
+    balanceRefreshFailed
+  } = useAllBalances(account?.publicKey ?? '', metadata);
+  const balanceUnavailable = balanceReadFailed || balanceRefreshFailed;
+  const balanceUnavailableRef = useRef(balanceUnavailable);
+  balanceUnavailableRef.current = balanceUnavailable;
   // Subscribe through the existing balance/price owners; submission rereads these same authoritative snapshots.
   useWalletStore(state => state.balances);
   useWalletStore(state => state.balancesLoading);
@@ -188,7 +196,9 @@ export function useCommandBridge() {
     sepolia && selection.amount ? usdcxBurnAmountIssue(gross, faucetMinimum, feeChain?.chainId) : undefined;
   const funding =
     sepolia && !amountIssue && gross && account && networkFeeBudget
-      ? sepoliaFundingStatus(account.publicKey, gross, networkFeeBudget)
+      ? balanceUnavailable
+        ? 'unknown'
+        : sepoliaFundingStatus(account.publicKey, gross, networkFeeBudget)
       : undefined;
   const externalAccountId = selection.direction === 'in' ? (wallet.address ?? '') : selection.externalAccountId;
   const context: BridgeReviewContext | undefined =
@@ -391,7 +401,8 @@ export function useCommandBridge() {
     if (sepolia && generation.current !== generationAtRender) return;
     if (
       sepolia &&
-      (useWalletStore.getState().unlockId !== unlockId ||
+      (balanceUnavailableRef.current ||
+        useWalletStore.getState().unlockId !== unlockId ||
         gross === undefined ||
         !current.current.networkFeeBudget ||
         !hasSepoliaFunds(current.current.accounts.midenAccount, gross, current.current.networkFeeBudget))
@@ -492,7 +503,9 @@ export function useCommandBridge() {
           latestRoute.mode === 'send' &&
           (!isCurrentUsdcxFeeBudget(live.networkFeeBudget) ||
             (sepolia &&
-              (gross === undefined || !hasSepoliaFunds(live.accounts.midenAccount, gross, live.networkFeeBudget))) ||
+              (balanceUnavailableRef.current ||
+                gross === undefined ||
+                !hasSepoliaFunds(live.accounts.midenAccount, gross, live.networkFeeBudget))) ||
             !hasKnownScale(
               resolveDisplayMetadata(
                 live.networkFeeBudget.faucetId,
