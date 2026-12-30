@@ -1,4 +1,4 @@
-import React, { FC, ReactNode, TouchEvent, useEffect, useRef, useState } from 'react';
+import React, { FC, ReactNode, useEffect, useRef, useState } from 'react';
 
 import { useReducedMotion } from 'framer-motion';
 
@@ -33,6 +33,7 @@ const spinnerFrame = (y: number): Keyframe => ({
 });
 
 interface Pull {
+  id: number;
   startX: number;
   startY: number;
   /** Set once the finger clearly means down. */
@@ -74,11 +75,21 @@ export const PullToRefresh: FC<PullToRefreshProps> = ({
   const pullRef = useRef<Pull | null>(null);
   const offsetRef = useRef(0);
   const busyRef = useRef(false);
+  const minSpinTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const mountedRef = useRef(true);
   const [spinning, setSpinning] = useState(false);
 
   useEffect(() => {
+    mountedRef.current = true;
     const animated = [contentRef.current, spinnerRef.current, popRef.current];
-    return () => animated.forEach(el => el && cancelSpring(el));
+    return () => {
+      mountedRef.current = false;
+      if (minSpinTimerRef.current !== undefined) {
+        clearTimeout(minSpinTimerRef.current);
+        minSpinTimerRef.current = undefined;
+      }
+      animated.forEach(el => el && cancelSpring(el));
+    };
   }, []);
 
   const light = (opacityOf: (spoke: number) => number) =>
@@ -119,33 +130,87 @@ export const PullToRefresh: FC<PullToRefreshProps> = ({
     // The brightest spoke leads and the ones behind it fade; the turn is the svg's own.
     light(i => 1 - (0.8 * ((SPOKES.length - i) % SPOKES.length)) / (SPOKES.length - 1));
     move(REST_PX, true);
-    await Promise.all([onRefresh(), new Promise(resolve => setTimeout(resolve, MIN_SPIN_MS))]);
-    busyRef.current = false;
-    scaleSpinner(1, 0);
-    move(0, true, clearSpinner);
+    try {
+      await Promise.all([
+        onRefresh(),
+        new Promise<void>(resolve => {
+          minSpinTimerRef.current = setTimeout(() => {
+            minSpinTimerRef.current = undefined;
+            resolve();
+          }, MIN_SPIN_MS);
+        })
+      ]);
+    } catch {
+      // Callers own error reporting; always unlock the pull gesture and reset the spinner.
+    } finally {
+      busyRef.current = false;
+      if (mountedRef.current) {
+        scaleSpinner(1, 0);
+        move(0, true, clearSpinner);
+      }
+    }
   };
 
-  const onTouchStart = (event: TouchEvent<HTMLDivElement>) => {
-    const touch = event.touches[0];
-    if (!touch || event.touches.length !== 1 || busyRef.current) return;
-    // React also sends up the touches of a sheet opened from the page, which is drawn outside it.
-    if (!(event.target instanceof Node) || !event.currentTarget.contains(event.target)) return;
-    if (event.currentTarget.scrollTop > 0) return;
-    pullRef.current = { startX: touch.clientX, startY: touch.clientY, pulling: false, ready: false };
-  };
+  const handlersRef = useRef<{
+    onTouchStart: (event: TouchEvent) => void;
+    onTouchMove: (event: TouchEvent) => void;
+    onTouchEnd: (event: TouchEvent) => void;
+  }>({
+    onTouchStart: () => {},
+    onTouchMove: () => {},
+    onTouchEnd: () => {}
+  });
 
-  const endPull = () => {
+  const cancelPull = () => {
     const pull = pullRef.current;
     pullRef.current = null;
-    if (!pull?.pulling) return;
-    if (pull.ready) void refresh();
+    if (pull?.pulling) move(0, true, clearSpinner);
+  };
+
+  const onTouchStart = (event: TouchEvent) => {
+    const scroller = scrollerRef.current;
+    const touch = event.touches[0];
+    if (!scroller || !touch || event.touches.length !== 1 || busyRef.current) return;
+    // Also skip touches from a sheet rendered outside the scroller.
+    if (!(event.target instanceof Node) || !scroller.contains(event.target)) return;
+    if (scroller.scrollTop > 0) return;
+    pullRef.current = {
+      id: touch.identifier ?? 0,
+      startX: touch.clientX,
+      startY: touch.clientY,
+      pulling: false,
+      ready: false
+    };
+  };
+
+  const endPull = (event: TouchEvent) => {
+    const pull = pullRef.current;
+    if (!pull) return;
+    const scroller = scrollerRef.current;
+    if (event.type === 'touchcancel') {
+      cancelPull();
+      return;
+    }
+    const matchesTouch =
+      event.changedTouches.length === 0
+        ? event.touches.length === 0
+        : Array.from(event.changedTouches).some(touch => (touch.identifier ?? 0) === pull.id);
+    if (!matchesTouch) return;
+    pullRef.current = null;
+    if (!pull.pulling) return;
+    if (pull.ready && (scroller?.scrollTop ?? 0) === 0 && event.touches.length === 0) void refresh();
     else move(0, true, clearSpinner);
   };
 
-  const onTouchMove = (event: TouchEvent<HTMLDivElement>) => {
+  const onTouchMove = (event: TouchEvent) => {
+    const scroller = scrollerRef.current;
     const pull = pullRef.current;
-    const touch = event.touches[0];
-    if (!pull || !touch || event.touches.length !== 1 || event.currentTarget.scrollTop > 0) return;
+    if (!scroller || !pull) return;
+    const touch = Array.from(event.touches).find(item => (item.identifier ?? 0) === pull.id);
+    if (!touch || event.touches.length !== 1 || scroller.scrollTop > 0) {
+      cancelPull();
+      return;
+    }
 
     if (!pull.pulling) {
       const down = touch.clientY - pull.startY;
@@ -158,7 +223,7 @@ export const PullToRefresh: FC<PullToRefreshProps> = ({
         return;
       }
       pull.pulling = true;
-      const top = scrollerRef.current?.getBoundingClientRect().top ?? 0;
+      const top = scroller.getBoundingClientRect().top;
       const drawn = Math.max(0, (contentRef.current?.getBoundingClientRect().top ?? 0) - top);
       pull.startY -= fingerOffset(drawn);
       clearSpinner();
@@ -168,7 +233,7 @@ export const PullToRefresh: FC<PullToRefreshProps> = ({
     if (finger <= 0) {
       pull.ready = false;
       move(0, false);
-      endPull();
+      cancelPull();
       return;
     }
     if (event.cancelable) event.preventDefault();
@@ -184,15 +249,31 @@ export const PullToRefresh: FC<PullToRefreshProps> = ({
     pull.ready = ready;
   };
 
+  handlersRef.current = { onTouchStart, onTouchMove, onTouchEnd: endPull };
+
+  useEffect(() => {
+    const scroller = scrollerRef.current;
+    if (!enabled || !scroller) return undefined;
+    const handleStart = (event: TouchEvent) => handlersRef.current.onTouchStart(event);
+    const handleMove = (event: TouchEvent) => handlersRef.current.onTouchMove(event);
+    const handleEnd = (event: TouchEvent) => handlersRef.current.onTouchEnd(event);
+    scroller.addEventListener('touchstart', handleStart, { passive: true });
+    scroller.addEventListener('touchmove', handleMove, { passive: false });
+    scroller.addEventListener('touchend', handleEnd, { passive: true });
+    scroller.addEventListener('touchcancel', handleEnd, { passive: true });
+    return () => {
+      scroller.removeEventListener('touchstart', handleStart);
+      scroller.removeEventListener('touchmove', handleMove);
+      scroller.removeEventListener('touchend', handleEnd);
+      scroller.removeEventListener('touchcancel', handleEnd);
+    };
+  }, [enabled]);
+
   return (
     <div
       ref={scrollerRef}
       className="relative flex-1 min-h-0 overflow-y-auto overscroll-y-contain"
       data-testid={dataTestId}
-      onTouchStart={enabled ? onTouchStart : undefined}
-      onTouchMove={enabled ? onTouchMove : undefined}
-      onTouchEnd={enabled ? endPull : undefined}
-      onTouchCancel={enabled ? endPull : undefined}
     >
       {enabled && (
         <div

@@ -163,4 +163,54 @@ describe('PullToRefresh', () => {
     );
     expect(screen.getByTestId('off').querySelector('svg')).toBeNull();
   });
+
+  it('prevents default on native cancelable touchmove during a pull', () => {
+    const { scroller } = setup();
+    fireEvent.touchStart(scroller, at(0));
+    const move = new Event('touchmove', { bubbles: true, cancelable: true });
+    Object.defineProperty(move, 'touches', { value: [{ identifier: 0, clientX: 100, clientY: 160 }] });
+    scroller.dispatchEvent(move);
+    expect(move.defaultPrevented).toBe(true);
+  });
+
+  it('does not refresh on touchcancel, multi-touch lift, or after scrollTop becomes positive', () => {
+    const { scroller, onRefresh, pageAt } = setup();
+    fireEvent.touchStart(scroller, at(0));
+    fireEvent.touchMove(scroller, at(220));
+    fireEvent.touchCancel(scroller);
+    expect(onRefresh).not.toHaveBeenCalled();
+    expect(pageAt()).toBe('translateY(0px)');
+
+    fireEvent.touchStart(scroller, at(0));
+    fireEvent.touchMove(scroller, at(220));
+    scroller.scrollTop = 24;
+    fireEvent.touchEnd(scroller);
+    expect(onRefresh).not.toHaveBeenCalled();
+    scroller.scrollTop = 0;
+
+    fireEvent.touchStart(scroller, { touches: [{ identifier: 1, clientX: 100, clientY: 0 }] });
+    fireEvent.touchMove(scroller, { touches: [{ identifier: 1, clientX: 100, clientY: 220 }] });
+    fireEvent.touchEnd(scroller, {
+      touches: [{ identifier: 2, clientX: 120, clientY: 220 }],
+      changedTouches: [{ identifier: 2, clientX: 120, clientY: 220 }]
+    });
+    expect(onRefresh).not.toHaveBeenCalled();
+  });
+
+  it('unlocks and clears the spinner even when onRefresh rejects', async () => {
+    const onRefresh = jest.fn(() => Promise.reject(new Error('network down')));
+    const { scroller, pageAt } = setup({ onRefresh });
+    fireEvent.touchStart(scroller, at(0));
+    fireEvent.touchMove(scroller, at(220));
+    fireEvent.touchEnd(scroller);
+    expect(onRefresh).toHaveBeenCalledTimes(1);
+    await act(async () => jest.advanceTimersByTime(800));
+    expect(pageAt()).toBe('translateY(0px)');
+    expect(scroller.querySelector('svg')).not.toHaveClass('animate-spin');
+
+    fireEvent.touchStart(scroller, at(0));
+    fireEvent.touchMove(scroller, at(220));
+    fireEvent.touchEnd(scroller);
+    expect(onRefresh).toHaveBeenCalledTimes(2);
+  });
 });
