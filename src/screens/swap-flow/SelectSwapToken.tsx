@@ -109,7 +109,7 @@ export const SelectSwapTokenDrawer: React.FC<SelectSwapTokenDrawerProps> = ({
     <div className={anchorRef ? 'flex min-h-0 flex-col gap-2 p-3' : 'flex h-120 min-h-0 flex-col px-4 pb-4'}>
       {anchorRef && <SearchInput value={query} onChange={setQuery} placeholder={t('searchForTokens')} />}
       {/* The rows' press highlight reaches 8px past them; without room for it the list slides sideways. */}
-      <div className={anchorRef ? 'min-w-0' : 'no-scrollbar -mx-2 min-h-0 overflow-x-hidden overflow-y-auto px-2'}>
+      <div className={anchorRef ? 'min-w-0' : 'no-scrollbar -mx-4 min-h-0 overflow-x-hidden overflow-y-auto px-4'}>
         <div className="flex flex-col divide-y divide-rule-default">
           {visibleRows.map(({ token, label, balance, scaleIsKnown, fiatValue }) => {
             const priceStatus = balancesLoading
