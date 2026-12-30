@@ -228,8 +228,10 @@ jest.mock('lib/ui/drawer', () => ({
   DrawerFooter: ({ children }: React.PropsWithChildren) => <footer>{children}</footer>
 }));
 
+const SEASON_1_FIXTURE_NOW_MS = Date.UTC(2026, 9, 15, 12, 0, 0);
+
 function makeState(overrides: Partial<RewardsPersistedState> = {}): RewardsPersistedState {
-  const now = Date.UTC(2026, 9, 15, 12, 0, 0);
+  const now = SEASON_1_FIXTURE_NOW_MS;
   return {
     version: 1,
     seasonId: 'season-1',
@@ -388,7 +390,10 @@ function seedStore(
   });
 }
 
+let dateNowSpy: jest.SpyInstance<number, []> | undefined;
+
 beforeEach(() => {
+  dateNowSpy = jest.spyOn(Date, 'now').mockReturnValue(SEASON_1_FIXTURE_NOW_MS);
   mockNetworkId = 'mainnet';
   mockCommandMode = false;
   mockMobilePlatform = false;
@@ -404,6 +409,11 @@ beforeEach(() => {
   Element.prototype.scrollIntoView = jest.fn();
   jest.clearAllMocks();
   mockClaimQuest.mockImplementation(async () => true);
+});
+
+afterEach(() => {
+  dateNowSpy?.mockRestore();
+  dateNowSpy = undefined;
 });
 
 describe('RewardsRoot & satellite components', () => {
@@ -1315,7 +1325,7 @@ describe('RewardsRoot & satellite components', () => {
   });
 
   it('celebrates quest claim with hold-in-place, portal burst, tier-up banner (0 bps silent), and clean unmount timers', async () => {
-    jest.useFakeTimers();
+    jest.useFakeTimers({ now: SEASON_1_FIXTURE_NOW_MS });
     const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
     const setTimeoutSpy = jest.spyOn(globalThis, 'setTimeout');
     const clearTimeoutSpy = jest.spyOn(globalThis, 'clearTimeout');
@@ -1488,7 +1498,7 @@ describe('RewardsRoot & satellite components', () => {
   });
 
   it('exercises claim failure, non-tier-up claim, receipt expand, pending list, empty quests, recap dismiss, and home/arcade strips', async () => {
-    jest.useFakeTimers();
+    jest.useFakeTimers({ now: SEASON_1_FIXTURE_NOW_MS });
     const origGetContext = HTMLCanvasElement.prototype.getContext;
     HTMLCanvasElement.prototype.getContext = jest.fn(
       () => null
@@ -1631,7 +1641,7 @@ describe('RewardsRoot & satellite components', () => {
 
   it('closes all remaining handlers, drawers, overview states, obsidian cap, reduced motion, and strips', async () => {
     const realSetTimeout = globalThis.setTimeout;
-    jest.useFakeTimers();
+    jest.useFakeTimers({ now: SEASON_1_FIXTURE_NOW_MS });
     mockPerpsMaxBps = 5;
     mockPredictionsMaxBps = 5;
     mockDesktopPlatform = true;
@@ -2120,7 +2130,7 @@ describe('RewardsRoot & satellite components', () => {
     'clears rewards drawers, timers, and the queued claim when eligibility is lost via %s',
     async scenario => {
       const realSetTimeout = globalThis.setTimeout;
-      jest.useFakeTimers();
+      jest.useFakeTimers({ now: SEASON_1_FIXTURE_NOW_MS });
       const setTimeoutSpy = jest.spyOn(globalThis, 'setTimeout');
       const clearTimeoutSpy = jest.spyOn(globalThis, 'clearTimeout');
       seedStore({
