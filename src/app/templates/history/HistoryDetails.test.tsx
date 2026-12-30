@@ -2221,7 +2221,7 @@ describe('HistoryDetails', () => {
         'requested-faucet': resolved
       });
 
-      expect(screen.getByTestId('swap-order-hero').textContent).toBe('0.5 OFFER1 RES');
+      expect(screen.getByTestId('swap-order-hero').textContent).toBe('0.5 OFFER0.6 RES');
       expect(screen.getByTestId('swap-order-amount-filled').textContent).toBe('swapAmountProgress_0.6_1_ RES');
       expect(screen.getByTestId('swap-settled-notes')).toHaveTextContent('swapReceivedAmount_0.6_ RES');
       expect(mockGetTokenMetadata).toHaveBeenCalledTimes(1);

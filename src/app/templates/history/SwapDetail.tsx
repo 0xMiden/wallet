@@ -312,11 +312,11 @@ const OUTRANKS_ORDER: ReadonlySet<Status> = new Set<Status>([
   'inProgress'
 ]);
 
-const pairBadgeOf = (status: Status, live: boolean): SwapPairBadge => {
+const pairBadgeOf = (status: Status, live: boolean, arrived: boolean): SwapPairBadge => {
   if (live) return 'pending';
   switch (status) {
     case 'filled':
-      return 'success';
+      return arrived ? 'success' : 'pending';
     case 'failed':
     case 'cancelled':
       return 'failed';
@@ -350,7 +350,7 @@ const swapWordingOf = (status: Status, live: boolean, arrived: boolean): SwapWor
   const filled = status === 'filled';
   return {
     eyebrow: filled && arrived ? 'youSwapped' : 'swapOrder',
-    paid: filled ? 'swapPaid' : 'swapOffered',
+    paid: filled && arrived ? 'swapPaid' : 'swapOffered',
     received: arrived ? 'received' : 'swapRequested',
     arrived,
     estimated: false
@@ -464,7 +464,7 @@ export const SwapDetail: FC<SwapDetailProps> = ({
     !reclaiming &&
     (orderState === 'filled' || orderState === 'reclaimed') &&
     filledAmount !== 0n &&
-    (filledAmount !== undefined || status === 'filled') &&
+    filledAmount !== undefined &&
     paybackVerification === undefined &&
     onOpenPendingNotes === undefined;
   const wording = swapWordingOf(status, live, arrived);
@@ -486,10 +486,10 @@ export const SwapDetail: FC<SwapDetailProps> = ({
         <SwapHero
           offerFaucetId={entry.faucetId}
           requestFaucetId={requestedFaucetId}
-          badge={pairBadgeOf(status, live)}
+          badge={pairBadgeOf(status, live, arrived)}
           eyebrow={t(wording.eyebrow)}
           paid={offeredText}
-          received={status === 'filled' ? receivedText : requestedText}
+          received={wording.arrived ? receivedText : requestedText}
           caption={wording.estimated ? t('swapEstimatedUntilFilled') : undefined}
           carryValue={rowId}
           data-testid="swap-order-hero"

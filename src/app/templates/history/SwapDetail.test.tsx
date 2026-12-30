@@ -351,6 +351,11 @@ describe('SwapDetail wording', () => {
       'filled but not accepted yet',
       { orderState: 'filled', onOpenPendingNotes: jest.fn() },
       ['swapOffered', 'swapRequested']
+    ],
+    [
+      'fully filled but not accepted yet',
+      { orderState: 'filled', filledAmount: 1000n, onOpenPendingNotes: jest.fn() },
+      ['swapOffered', 'swapRequested']
     ]
   ])('never says paid for an order %s', (_label, over, expected) => {
     renderDetail(over as Partial<React.ComponentProps<typeof SwapDetail>>);
