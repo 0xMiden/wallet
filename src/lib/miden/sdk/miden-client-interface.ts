@@ -3566,6 +3566,29 @@ export function remoteProver(): TransactionProver | undefined {
   }
 }
 
+// Sign-time Sepolia review/session vetoes can reject inside executeRequest before onStage('submitting').
+const SEPOLIA_REVIEW_VETO_MESSAGES = [
+  'Circle withdrawal requires a new review',
+  'Circle withdrawal route changed',
+  'Circle live review unavailable',
+  'Review requires the original wallet session',
+  'This device key cannot enforce the Circle withdrawal review deadline',
+  'Bridge operation identity changed',
+  'Bridge operation terms changed',
+  'Bridge wallet scope changed',
+  'Bridge native fee binding changed',
+  'Bridge operation route changed',
+  'Bridge minimum is not representable',
+  'Bridge native fee requires a new review',
+  'Bridge review terms changed',
+  'Bridge quote requires a new review',
+  'usdcxPayoutQuoteUnavailable'
+] as const;
+
+function isSepoliaReviewVetoError(err: unknown): boolean {
+  return errorMessageParts(err).some(part => SEPOLIA_REVIEW_VETO_MESSAGES.some(message => part.includes(message)));
+}
+
 export async function proveWithFallback<T>(
   fn: (prover: TransactionProver | undefined, attempt: ProveAttempt) => Promise<T>,
   delegateTransaction: boolean | undefined,
@@ -3659,7 +3682,7 @@ export async function proveWithFallback<T>(
     clearConnectivityIssue('prover');
     return result;
   } catch (err) {
-    if (!submitReached && reviewingSubmit?.()) throw markErrorBeforeSubmit(err);
+    if (!submitReached && (reviewingSubmit?.() || isSepoliaReviewVetoError(err))) throw markErrorBeforeSubmit(err);
     if (isOneClickDeadlineError(err)) throw markErrorBeforeSubmit(err);
     // A private order that can never be posted is refused on every build, so it takes no local fallback.
     if (err instanceof UnpostablePrivateOrderError) throw markErrorBeforeSubmit(err);
@@ -3746,7 +3769,7 @@ export async function proveWithFallback<T>(
         // mis-classify the row: `isApplyAfterSubmitError` walks the cause chain,
         // and an apply-after-submit original never reaches this retry (it is
         // excluded by the gate above).
-        if (fallbackErr instanceof Error && fallbackErr.cause === undefined) {
+        if (fallbackErr instanceof Error && fallbackErr !== err && fallbackErr.cause === undefined) {
           fallbackErr.cause = err;
         }
         // Every attempt marks its submit, so an error from one that never did is before its submit (#1081).

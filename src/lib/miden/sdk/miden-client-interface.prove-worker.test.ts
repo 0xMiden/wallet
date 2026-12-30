@@ -631,6 +631,52 @@ describe('newTransaction (site 6)', () => {
     }
   );
 
+  it('skips local fallback and prove_fallback telemetry for a Sepolia review veto during executeRequest', async () => {
+    const reportProve = jest.fn();
+    jest.doMock('lib/telemetry/report-operation', () => ({
+      ...jest.requireActual<typeof import('lib/telemetry/report-operation')>('lib/telemetry/report-operation'),
+      reportProve
+    }));
+    try {
+      const harness = buildHarness();
+      const veto = new Error('Circle withdrawal requires a new review');
+      harness.executeRequest.mockRejectedValueOnce(veto);
+      const { client, withWasmClientLock } = await load(harness);
+      const stages: string[] = [];
+      const guard = jest.fn();
+      const attempt = withWasmClientLock(async () =>
+        client.newTransaction(
+          'acct',
+          new Uint8Array([4]),
+          true,
+          stage => {
+            stages.push(stage);
+          },
+          guard
+        )
+      );
+      await expect(attempt).rejects.toBe(veto);
+      expect(veto).toMatchObject({ errorBeforeSubmit: true });
+      expect(stages).not.toContain('submitting');
+      expect(harness.executeRequest).toHaveBeenCalledTimes(1);
+      expect(harness.transport.prove).not.toHaveBeenCalled();
+      expect(harness.submitProven).not.toHaveBeenCalled();
+      expect(reportProve.mock.calls.some(([arg]) => arg?.step === 'prove_fallback')).toBe(false);
+    } finally {
+      jest.dontMock('lib/telemetry/report-operation');
+    }
+  });
+
+  it('does not create a self-referential cause cycle when fallback rethrows the same error instance', async () => {
+    const { proveWithFallback, withWasmClientLock } = await load(buildHarness());
+    const shared = new Error('cached signer refusal');
+    const fn = jest.fn().mockRejectedValue(shared);
+    await expect(withWasmClientLock(async () => proveWithFallback(fn, true, { disposed: false }))).rejects.toBe(shared);
+    expect(fn).toHaveBeenCalledTimes(2);
+    expect(shared).toMatchObject({ errorBeforeSubmit: true });
+    expect(shared.cause).toBeUndefined();
+  });
+
   it('an awaited successful submit gate retains exactly one source submission', async () => {
     const harness = buildHarness();
     const { client, withWasmClientLock } = await load(harness);
