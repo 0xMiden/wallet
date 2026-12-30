@@ -7192,12 +7192,13 @@ const generateGuardianTransaction = async (
       }
     }
     const gateShut = rawGateShut && preDispatchPinRetired;
+    let rethrownError: unknown = error;
     if (!preDispatchPinRetired) {
       markInsideSubmitLeaf(error);
     } else if (isKilledPipeline(error) && (gateShut || (!submitLeafEntered && isConfirmedKill(error)))) {
       markKilledBeforeSubmit(error);
     } else if (isSepoliaBurn(transaction) && !isKilledPipeline(error) && (preSubmitConfirmed || !submitLeafEntered)) {
-      markErrorBeforeSubmit(error);
+      rethrownError = markErrorBeforeSubmit(error);
     }
     // Kept for the node's verdict on a row that can await one (#1081): after a kill, whose pipeline may still submit,
     // or once this attempt may have crossed its submit, abandoning would retract a co-signature the chain may be about
@@ -7370,7 +7371,7 @@ const generateGuardianTransaction = async (
       );
       return;
     }
-    throw error;
+    throw rethrownError;
   } finally {
     clearClaimPacketRequestBytesIfNeeded(transaction);
   }
