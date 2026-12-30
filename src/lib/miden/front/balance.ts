@@ -153,9 +153,10 @@ export function useAllBalances(address: string, tokenMetadatas: Record<string, A
       if (retry?.address === mountedAddress) {
         clearTimeout(retry.timer);
         extensionRetry.current = null;
+        updateReadStatus(mountedAddress, { balanceReadInFlight: false, extensionRetryActive: false });
       }
     };
-  }, [address]);
+  }, [address, updateReadStatus]);
 
   useEffect(() => {
     if (!extension) return;

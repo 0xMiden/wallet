@@ -1790,4 +1790,49 @@ describe('extension balance read failures and retries', () => {
     });
     expect(currentView?.balanceReadInFlight).toBe(false);
   });
+
+  it('clears balanceReadInFlight and extensionRetryActive when switching accounts during a pending extension retry', async () => {
+    const addrA = 'extension-retry-account-a';
+    const addrB = 'extension-retry-account-b';
+    let resolveSync!: (value: { type: WalletMessageType }) => void;
+    requestSpy.mockImplementationOnce(() => new Promise(resolve => (resolveSync = resolve)));
+    useWalletStore.setState({ hasCompletedInitialSync: true, isSyncing: false });
+    jest.mocked(fetchFromStorage).mockResolvedValue(connectivitySnapshot({ node: true }));
+
+    testContainer = document.createElement('div');
+    testRoot = createRoot(testContainer);
+    const Consumer = ({ target }: { target: string }) => {
+      currentView = useAllBalances(target, {});
+      return <div />;
+    };
+    await act(async () => {
+      testRoot!.render(<Consumer target={addrA} />);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(currentView?.readFailed).toBe(true);
+
+    let retryPromise!: Promise<unknown>;
+    await act(async () => {
+      retryPromise = currentView!.mutate();
+      await Promise.resolve();
+    });
+    expect(currentView?.balanceReadInFlight).toBe(true);
+
+    await act(async () => {
+      testRoot!.render(<Consumer target={addrB} />);
+      await Promise.resolve();
+    });
+    await act(async () => {
+      resolveSync({ type: WalletMessageType.SyncResponse });
+      await retryPromise;
+    });
+    await act(async () => {
+      testRoot!.render(<Consumer target={addrA} />);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(currentView?.balanceReadInFlight).toBe(false);
+    expect(currentView?.readFailed).toBe(true);
+  });
 });
