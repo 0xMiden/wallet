@@ -75,6 +75,7 @@ export const EarnSuccess: FC<TransactionSuccessProps> = ({ transaction, txHash, 
       headerTitle={failed ? t('transaction') : ''}
       accent={accentForTransactionType(transaction?.type)}
       title={eyebrow}
+      hero={failed ? <EarnTokenLogo faucetId={transaction?.faucetId} failed /> : undefined}
       summary={
         amountText
           ? {
@@ -102,6 +103,7 @@ export const EarnSuccess: FC<TransactionSuccessProps> = ({ transaction, txHash, 
           market={market}
           marketUid={typeof marketUid === 'string' ? marketUid : undefined}
           fee={
+            transaction &&
             feeText && (
               <TokenValue faucetId={transaction?.feeFaucetId ?? nativeFaucetId ?? undefined}>{feeText}</TokenValue>
             )

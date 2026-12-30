@@ -170,8 +170,8 @@ describe('TransactionSuccess', () => {
   it('renders the bare success screen with no receipt rows when no transaction data', async () => {
     const { container, root } = await renderInto(<TransactionSuccess onDoneClick={() => {}} />);
 
-    // No transaction → generic title (send-typed transactions get "Payment Sent!").
-    expect(container.textContent).toContain('Transaction Complete!');
+    // No transaction -> generic title (send-typed transactions get "Payment sent!").
+    expect(container.textContent).toContain('Transaction complete!');
     // No amount, no destination, no txHash → no receipt rows, no amount block.
     expect(container.textContent).not.toContain('Total Paid');
     expect(container.textContent).not.toContain('Transaction ID');
@@ -499,7 +499,7 @@ describe('TransactionSuccess', () => {
       expect(container.textContent).toContain('usdcxBurnPending');
       // The review explains the public burn; the receipt says who follows it, in view above its buttons.
       expect(container.textContent).toContain('bridgeTrackedInActivity');
-      expect(container.textContent).not.toContain('Payment Sent!');
+      expect(container.textContent).not.toContain('Payment sent!');
       transaction.extraInputs.usdcxBurn.phase = 'confirmed';
       await act(async () => {
         root.render(<TransactionSuccess transaction={transaction} onDoneClick={() => {}} />);
@@ -703,7 +703,7 @@ describe('TransactionSuccess', () => {
     );
     try {
       expect(container.textContent).toContain('5 AAA, 3 BBB');
-      expect(container.textContent).toContain('Total Accepted');
+      expect(container.textContent).toContain('Total accepted');
       expect(container.textContent).not.toContain('youReceived');
       expect(container.textContent).not.toContain('$10');
       expect(container.querySelector('[data-testid="token-usd-value"]')).toBeNull();
@@ -791,7 +791,7 @@ describe('TransactionSuccess', () => {
         expect(container.textContent).toContain('19.4 USDC');
         expect(container.textContent).not.toContain('nearIntentsYouReceived');
         expect(container.textContent).not.toContain('nearIntentsDestinationTransaction');
-        expect(container.textContent).not.toContain('Fast');
+        expect(container.textContent).not.toContain('fast');
         expect(ctaTitles(container)).toEqual(['done', 'viewInActivities']);
         act(() => root.unmount());
       }
@@ -916,7 +916,7 @@ describe('TransactionSuccess', () => {
     expect(container.textContent).toContain('guardian(https://guardian-testnet.openzeppelin.com)');
     expect(container.textContent).toContain('guardian(https://guardian-testnet.kodax.com)');
     // NOT the generic SendSuccess fallback.
-    expect(container.textContent).not.toContain('Transaction Complete!');
+    expect(container.textContent).not.toContain('Transaction complete!');
 
     act(() => root.unmount());
   });
@@ -1001,7 +1001,7 @@ describe('TransactionSuccess', () => {
     const { container, root } = await renderInto(
       <TransactionSuccess transaction={baseTransaction({ amount: 3n })} onDoneClick={() => {}} />
     );
-    expect(container.textContent).toContain('Payment Sent!');
+    expect(container.textContent).toContain('Payment sent!');
     expect(container.textContent).not.toContain('3');
     expect(container.textContent).not.toContain('Total Paid');
     act(() => root.unmount());
@@ -1017,7 +1017,7 @@ describe('TransactionSuccess', () => {
     // The quantity is withheld entirely — not relabelled. Asserting the absence
     // of "9 MIDEN" alone would still pass if the receipt printed "9 Unknown",
     // which is the same invented number under a different name.
-    expect(container.textContent).toContain('Payment Sent!');
+    expect(container.textContent).toContain('Payment sent!');
     expect(container.textContent).not.toContain('9');
     act(() => root.unmount());
   });
@@ -1056,7 +1056,7 @@ describe('TransactionSuccess', () => {
     expect(container.textContent).toContain('alice.miden');
     expect(container.textContent).toContain('20 USDCX');
     expect(container.textContent).toContain('Transaction ID');
-    expect(container.textContent).not.toContain('Payment Sent!');
+    expect(container.textContent).not.toContain('Payment sent!');
 
     const viewStatus = Array.from(container.querySelectorAll('[data-testid="done-button"]')).find(
       button => button.getAttribute('data-title') === 'midenNameViewStatus'
@@ -1174,7 +1174,7 @@ describe('TransactionSuccess', () => {
         />
       );
 
-      expect(container.textContent).toContain('Deposit Complete!');
+      expect(container.textContent).toContain('Deposit complete!');
       expect(container.textContent).toContain('Your funds are now available on Hyperliquid.');
       expect(container.textContent).toContain('50 USDCx');
       expect(container.textContent).toContain(venue === 'perps' ? 'Perps' : 'Predictions');

@@ -304,7 +304,7 @@ describe('EarnSuccess', () => {
     render(<EarnSuccess onDoneClick={() => {}} />);
 
     expect(screen.queryByTestId('hero')).toBeNull();
-    expect(screen.queryByTestId('row')?.getAttribute('data-label') ?? 'networkFee').toBe('networkFee');
+    expect(screen.queryAllByTestId('row')).toHaveLength(0);
   });
 
   it('withholds the amount of a deposit whose faucet the config does not name', () => {
