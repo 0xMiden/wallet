@@ -19,6 +19,7 @@ import {
   matchesSepoliaReviewPayout,
   parseBridgeReceiveState,
   readNativeDisplaySymbol,
+  reviewPayoutProblem,
   reviewQueryParam,
   usdcxChipsProblem,
   usdcxPayoutRowsText,
@@ -558,5 +559,56 @@ describe('waitForReviewSubmitEnabled', () => {
     await expect(waitForReviewSubmitEnabled(page, 60_000)).rejects.toThrow(
       `the review refused the burn before submit: review-error "${refusal}"`
     );
+  });
+});
+
+describe('reviewPayoutProblem', () => {
+  const mockPage = (rows: Record<string, { count: number; text?: string | null; throwText?: boolean }>) => {
+    const timeouts: Array<number | undefined> = [];
+    const page = {
+      getByTestId: (testId: string) => ({
+        locator: () => ({
+          filter: () => ({
+            count: async () => rows[testId]?.count ?? 0,
+            first: () => ({
+              textContent: async (opts?: { timeout?: number }) => {
+                timeouts.push(opts?.timeout);
+                if (rows[testId]?.throwText) throw new Error('detached');
+                return rows[testId]?.text ?? null;
+              }
+            })
+          })
+        })
+      })
+    } as unknown as Page;
+    return { page, timeouts };
+  };
+
+  it('reports missing net row without blocking when hidden, then returns ok once visible with short timeout', async () => {
+    const first = mockPage({
+      'usdcx-payout-fee': { count: 1, text: '1.234567 USDC' },
+      'usdcx-payout-net': { count: 0 }
+    });
+    await expect(reviewPayoutProblem(first.page, true, '5', 'ignored')).resolves.toBe(
+      'fee="1.234567 USDC", net=missing'
+    );
+    expect(first.timeouts).toEqual([250]);
+
+    const second = mockPage({
+      'usdcx-payout-fee': { count: 1, text: '1.234567 USDC' },
+      'usdcx-payout-net': { count: 1, text: '3.765433 USDC' }
+    });
+    await expect(reviewPayoutProblem(second.page, true, '5', 'ignored')).resolves.toBe('ok');
+    expect(second.timeouts).toEqual([250, 250]);
+  });
+
+  it('returns missing when textContent throws on transient detach', async () => {
+    const { page } = mockPage({ 'usdcx-payout-fee': { count: 1, throwText: true } });
+    await expect(reviewPayoutProblem(page, false, '5', 'Varies')).resolves.toBe('fee=missing');
+  });
+
+  it('checks normalized fee copy for non-Sepolia destinations', async () => {
+    const { page } = mockPage({ 'usdcx-payout-fee': { count: 1, text: '  Varies   with fees  ' } });
+    await expect(reviewPayoutProblem(page, false, '5', 'Varies with fees')).resolves.toBe('ok');
   });
 });

@@ -916,6 +916,34 @@ export interface BridgeOutUsdcxResult {
   generatingUrl: string;
 }
 
+/** Reads the visible review payout row state without blocking the outer poll loop. */
+export async function reviewPayoutProblem(
+  page: Page,
+  isSepolia: boolean,
+  amount: string,
+  expectedFee: string
+): Promise<string> {
+  const readVisibleText = async (testId: string): Promise<string | undefined> => {
+    const row = payoutRowValue(page, testId).filter({ visible: true });
+    if ((await row.count()) === 0) return undefined;
+    try {
+      return (await row.first().textContent({ timeout: 250 })) ?? undefined;
+    } catch {
+      return undefined;
+    }
+  };
+  const fee = await readVisibleText('usdcx-payout-fee');
+  if (fee === undefined) return 'fee=missing';
+  if (!isSepolia) {
+    return fee.replace(/\s+/g, ' ').trim() === expectedFee ? 'ok' : `fee=${JSON.stringify(fee)}`;
+  }
+  const net = await readVisibleText('usdcx-payout-net');
+  if (net === undefined) return `fee=${JSON.stringify(fee)}, net=missing`;
+  return matchesSepoliaReviewPayout(amount, fee, net)
+    ? 'ok'
+    : `fee=${JSON.stringify(fee)}, net=${JSON.stringify(net)}`;
+}
+
 /**
  * Burn the native USDCx to an address on `opts.payoutChain` (default Arc Testnet) through the real Send UI (spec
  * section 5 step 6), ending on the generating-transaction screen. Checks on the way: the required USDCx
@@ -973,28 +1001,12 @@ export async function bridgeOutUsdcx(wallet: Wallet, opts: BridgeOutUsdcxOptions
   await waitForReviewSubmitEnabled(page, REVIEW_READY_TIMEOUT_MS);
   const isSepolia = payoutChain.chainId === ETHEREUM_SEPOLIA_PAYOUT.chainId;
   await expect
-    .poll(
-      async () => {
-        const fee = await payoutRowValue(page, 'usdcx-payout-fee')
-          .filter({ visible: true })
-          .textContent({ timeout: step });
-        if (!isSepolia) {
-          return fee?.replace(/\s+/g, ' ').trim() === payout.fee ? 'ok' : `fee=${JSON.stringify(fee)}`;
-        }
-        const net = await payoutRowValue(page, 'usdcx-payout-net')
-          .filter({ visible: true })
-          .textContent({ timeout: step });
-        return matchesSepoliaReviewPayout(opts.amount, fee ?? null, net ?? null)
-          ? 'ok'
-          : `fee=${JSON.stringify(fee)}, net=${JSON.stringify(net)}`;
-      },
-      {
-        timeout: step,
-        message: isSepolia
-          ? 'the ready Sepolia fee and net sum to the gross withdrawal'
-          : "the review says Circle's fee varies"
-      }
-    )
+    .poll(() => reviewPayoutProblem(page, isSepolia, opts.amount, payout.fee), {
+      timeout: step,
+      message: isSepolia
+        ? 'the ready Sepolia fee and net sum to the gross withdrawal'
+        : "the review says Circle's fee varies"
+    })
     .toBe('ok');
   await page.screenshot({ path: path.join(opts.screenshotDir, 'usdcx-review-light.png') });
   await page.evaluate(() => document.documentElement.classList.add('dark'));
