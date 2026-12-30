@@ -96,6 +96,7 @@ function handlersForTier(options: BackHandlerOptions): BackHandler[] {
  * each tier. Returns whether one took it. The native listener calls this, as does a page swiped down.
  */
 export function runMobileBack(source?: 'edge_swipe'): boolean {
+  if (!isAndroid() && backgroundLockPending.get()) return false;
   for (const tier of [overlayHandlers, handlers, pageFallbackHandlers, rootHandlers]) {
     for (let i = tier.length - 1; i >= 0; i--) {
       const handler = tier[i];

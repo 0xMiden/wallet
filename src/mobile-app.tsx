@@ -37,6 +37,7 @@ function showError(id: UserErrorId, message: string, error?: unknown) {
     reportUserVisibleError(id, 'startup');
   }
   console.error('Mobile app error:', message, error);
+  document.getElementById('miden-splash')?.remove();
   const container = document.getElementById('root');
   if (container) {
     container.innerHTML = `

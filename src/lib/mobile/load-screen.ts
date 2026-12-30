@@ -33,9 +33,9 @@ async function uncover(): Promise<void> {
 async function fadeAway(screen: HTMLElement, ownedByClaim = false): Promise<void> {
   if (dismissing) return;
   dismissing = true;
-  screen.style.pointerEvents = 'none';
   await uncover();
   if (claimed && !ownedByClaim) return;
+  screen.style.pointerEvents = 'none';
   if (typeof screen.animate !== 'function') {
     screen.remove();
     return;
