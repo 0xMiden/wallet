@@ -5517,6 +5517,27 @@ const assertProposalEffectBeforeSigning = async (
   }
 };
 
+const runProposeRebased = (
+  service: MultisigService,
+  transaction: ITransaction,
+  requestBytes: Uint8Array,
+  proposalType: string,
+  approvalExpirationDelta?: number
+): Promise<Proposal> => {
+  const proposalStamps: ProposalStamps = { proposedAt: Date.now(), proposedAtMono: monotonicNowMs() };
+  return proposeRebased(service, transaction, requestBytes, proposalType, approvalExpirationDelta, async proposal => {
+    try {
+      await withOutgoingGuardianDeadline(
+        () => service.abandonCandidate(proposal.nonce, proposal.id),
+        'abandoning a rebased guardian candidate whose request could not be persisted'
+      );
+    } catch (abandonError) {
+      console.error('Failed to abandon a rebased Guardian candidate', { nonce: proposal.nonce, error: abandonError });
+      recordUnabandonedCandidate(transaction.accountId, service, proposal, proposalStamps);
+    }
+  });
+};
+
 /**
  * Flag the record of a candidate whose abandon failed or could not even be attempted, so the account's next
  * proposal retries it (#1317). Only the record of that nonce: a later write's record is kept. The record keeps
@@ -5680,7 +5701,7 @@ const generateGuardianTransaction = async (
       const { recallBlocks, calendarRecallTarget, claimPacket } = sendTx.extraInputs ?? {};
       if (claimPacket) {
         const claimPacketBytes = requireClaimPacketRecordedRequest(transaction);
-        proposalResult = await proposeRebased(
+        proposalResult = await runProposeRebased(
           service,
           transaction,
           claimPacketBytes,
@@ -5719,7 +5740,7 @@ const generateGuardianTransaction = async (
           GUARDIAN_EXPIRATION_DELTA_BLOCKS,
           calendarRecallTarget
         );
-        proposalResult = await proposeRebased(
+        proposalResult = await runProposeRebased(
           service,
           transaction,
           requestBytes,
@@ -6117,11 +6138,17 @@ const generateGuardianTransaction = async (
         );
       } else if (bridgeProvider === 'epoch') {
         proposalResult = await withGuardianConflictRetry(() =>
-          proposeRebased(service, transaction, requestBytes!, 'bridged_send', GUARDIAN_EXPIRATION_DELTA_BLOCKS)
+          runProposeRebased(service, transaction, requestBytes!, 'bridged_send', GUARDIAN_EXPIRATION_DELTA_BLOCKS)
         );
       } else {
         proposalResult = await withGuardianConflictRetry(() =>
-          proposeRebased(service, transaction, requestBytes!, 'agglayer_bridged_send', GUARDIAN_EXPIRATION_DELTA_BLOCKS)
+          runProposeRebased(
+            service,
+            transaction,
+            requestBytes!,
+            'agglayer_bridged_send',
+            GUARDIAN_EXPIRATION_DELTA_BLOCKS
+          )
         );
       }
       break;
@@ -6152,7 +6179,7 @@ const generateGuardianTransaction = async (
       service = await getOrCreateMultisigService(transaction.accountId, guardianProvider);
       await releaseUnabandonedCandidate(transaction, service);
       await assertPriorCandidateSettled(transaction, service);
-      proposalResult = await proposeRebased(service, transaction, requestBytes, 'earn_deposit');
+      proposalResult = await runProposeRebased(service, transaction, requestBytes, 'earn_deposit');
       break;
     }
     case 'register-name': {
@@ -6164,7 +6191,7 @@ const generateGuardianTransaction = async (
       service = await getOrCreateMultisigService(transaction.accountId, guardianProvider);
       await releaseUnabandonedCandidate(transaction, service);
       await assertPriorCandidateSettled(transaction, service);
-      proposalResult = await proposeRebased(service, transaction, registerBytes, 'register_name');
+      proposalResult = await runProposeRebased(service, transaction, registerBytes, 'register_name');
       break;
     }
     case 'swap': {
@@ -6316,7 +6343,7 @@ const generateGuardianTransaction = async (
         });
       }
       proposalResult = await swapStep('proposal_create', () =>
-        proposeRebased(swapService, transaction, swapBytes, 'swap', GUARDIAN_EXPIRATION_DELTA_BLOCKS)
+        runProposeRebased(swapService, transaction, swapBytes, 'swap', GUARDIAN_EXPIRATION_DELTA_BLOCKS)
       );
       swapProposalCreatedAt.set(transaction, performance.now());
       break;

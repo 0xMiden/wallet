@@ -67,7 +67,8 @@ export const proposeRebased = async (
   transaction: ITransaction,
   requestBytes: Uint8Array,
   proposalType: string,
-  approvalExpirationDelta?: number
+  approvalExpirationDelta?: number,
+  onPersistFailed?: (proposal: Proposal) => Promise<void>
 ): Promise<Proposal> => {
   const recordsOrder = transaction.type === 'swap';
   const expectedOperation = isSepoliaBurn(transaction) ? bridgeOperationOf(transaction) : undefined;
@@ -94,29 +95,34 @@ export const proposeRebased = async (
   // Persist the new hash beside those exact bytes before mutating the caller's in-memory copies.
   const nextRequestHash = binding ? bridgeRequestHash(rebased.requestBytes) : undefined;
   // The proposal exists by now: a failure here never means none was made.
-  await withProposalStep('rebased_request_persist', async () => {
-    const updated = await Repo.transactions.where({ id: transaction.id }).modify(t => {
-      if (binding) {
-        const operation = bridgeOperationOf(t);
-        if (
-          !operation?.sepoliaBurn ||
-          operation.operationId !== expectedOperationId ||
-          operation.revision !== expectedRevision ||
-          operation.sepoliaBurn.noteId !== expectedNoteId ||
-          operation.sepoliaBurn.unlockId !== expectedUnlockId ||
-          operation.sepoliaBurn.expiresAt !== expectedExpiresAt ||
-          operation.sepoliaBurn.requestHash !== expectedRequestHash ||
-          !t.requestBytes ||
-          bridgeRequestHash(t.requestBytes) !== expectedRequestHash
-        )
-          throw new Error('Bridge operation identity changed');
-        operation.sepoliaBurn.requestHash = nextRequestHash!;
-      }
-      t.requestBytes = rebased.requestBytes;
-      if (recordsOrder) t.extraInputs = withRequestOrder(t.extraInputs, rebased.order);
+  try {
+    await withProposalStep('rebased_request_persist', async () => {
+      const updated = await Repo.transactions.where({ id: transaction.id }).modify(t => {
+        if (binding) {
+          const operation = bridgeOperationOf(t);
+          if (
+            !operation?.sepoliaBurn ||
+            operation.operationId !== expectedOperationId ||
+            operation.revision !== expectedRevision ||
+            operation.sepoliaBurn.noteId !== expectedNoteId ||
+            operation.sepoliaBurn.unlockId !== expectedUnlockId ||
+            operation.sepoliaBurn.expiresAt !== expectedExpiresAt ||
+            operation.sepoliaBurn.requestHash !== expectedRequestHash ||
+            !t.requestBytes ||
+            bridgeRequestHash(t.requestBytes) !== expectedRequestHash
+          )
+            throw new Error('Bridge operation identity changed');
+          operation.sepoliaBurn.requestHash = nextRequestHash!;
+        }
+        t.requestBytes = rebased.requestBytes;
+        if (recordsOrder) t.extraInputs = withRequestOrder(t.extraInputs, rebased.order);
+      });
+      if (binding && updated !== 1) throw new Error('Bridge operation identity changed');
     });
-    if (binding && updated !== 1) throw new Error('Bridge operation identity changed');
-  });
+  } catch (error) {
+    await onPersistFailed?.(rebased.proposal);
+    throw error;
+  }
   if (binding) binding.requestHash = nextRequestHash!;
   transaction.requestBytes = rebased.requestBytes;
   if (recordsOrder) transaction.extraInputs = withRequestOrder(transaction.extraInputs, rebased.order);

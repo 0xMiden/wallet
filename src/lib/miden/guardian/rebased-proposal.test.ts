@@ -184,4 +184,44 @@ describe('proposeRebased Sepolia burn binding persistence', () => {
     );
     expect(tx.requestBytes).toBe(initialBytes);
   });
+
+  it('invokes onPersistFailed with the pushed proposal on identity mismatch, 0 updated rows, or storage failure', async () => {
+    const onPersistFailed = jest.fn(async () => undefined);
+    const tx = makeTx();
+    const stored = makeTx();
+    stored.extraInputs!.bridgeOperation!.revision = 'rev-2';
+    jest.mocked(Repo.transactions.where).mockReturnValue({
+      modify: jest.fn(async (fn: (row: ITransaction) => void) => {
+        fn(stored);
+        return 1;
+      })
+    } as never);
+    await expect(proposeRebased(makeService(), tx, initialBytes, 'custom', undefined, onPersistFailed)).rejects.toThrow(
+      'Bridge operation identity changed'
+    );
+    expect(onPersistFailed).toHaveBeenCalledTimes(1);
+    expect(onPersistFailed).toHaveBeenLastCalledWith({ id: 'prop-1', nonce: 1 });
+
+    onPersistFailed.mockClear();
+    jest.mocked(Repo.transactions.where).mockReturnValue({
+      modify: jest.fn(async () => 0)
+    } as never);
+    await expect(proposeRebased(makeService(), tx, initialBytes, 'custom', undefined, onPersistFailed)).rejects.toThrow(
+      'Bridge operation identity changed'
+    );
+    expect(onPersistFailed).toHaveBeenCalledTimes(1);
+    expect(onPersistFailed).toHaveBeenLastCalledWith({ id: 'prop-1', nonce: 1 });
+
+    onPersistFailed.mockClear();
+    jest.mocked(Repo.transactions.where).mockReturnValue({
+      modify: jest.fn(async () => {
+        throw new Error('storage failed');
+      })
+    } as never);
+    await expect(proposeRebased(makeService(), tx, initialBytes, 'custom', undefined, onPersistFailed)).rejects.toThrow(
+      'storage failed'
+    );
+    expect(onPersistFailed).toHaveBeenCalledTimes(1);
+    expect(onPersistFailed).toHaveBeenLastCalledWith({ id: 'prop-1', nonce: 1 });
+  });
 });

@@ -12001,6 +12001,132 @@ describe('generateTransaction - Guardian routing', () => {
       }
     });
 
+    it('abandons a pushed rebased Sepolia candidate (or records it when abandon fails) if persist rejects', async () => {
+      const sepoliaApproval = require('./sepolia-approval');
+      const bridgeOperation = require('lib/bridge/operation');
+      const repo = jest.requireMock('lib/miden/repo') as { transactions: { where: jest.Mock } };
+      const realWhere = repo.transactions.where.getMockImplementation()!;
+      const actualAssertQueued =
+        jest.requireActual<typeof import('./sepolia-approval')>('./sepolia-approval').assertQueuedSepoliaCurrent;
+      const actualSepoliaApproval =
+        jest.requireActual<typeof import('./sepolia-approval')>('./sepolia-approval').sepoliaApproval;
+      const actualAssertCurrent =
+        jest.requireActual<typeof import('lib/bridge/operation')>('lib/bridge/operation').assertBridgeOperationCurrent;
+      const actualAssertSepoliaCurrent =
+        jest.requireActual<typeof import('lib/bridge/operation')>('lib/bridge/operation').assertSepoliaBurnCurrent;
+
+      const runPersistFail = async (txId: string, failAbandon: boolean) => {
+        txStore.length = 0;
+        sepoliaApproval.assertQueuedSepoliaCurrent.mockImplementation(() => undefined);
+        sepoliaApproval.sepoliaApproval.mockImplementation(() => ({
+          expiresAt: Date.now() + 60_000,
+          assertCurrent: () => undefined
+        }));
+        bridgeOperation.assertBridgeOperationCurrent.mockImplementation(() => undefined);
+        bridgeOperation.assertSepoliaBurnCurrent.mockImplementation(() => undefined);
+        const requestBytes = new Uint8Array([1, 2, 3]);
+        const requestHash = bridgeOperation.bridgeRequestHash(requestBytes);
+        queueRow(txId, {
+          type: 'bridged-send' as const,
+          faucetId: 'faucet-usdcx',
+          amount: '3000000',
+          requestBytes,
+          approvedOutputNoteIds: ['0xnote-1'],
+          extraInputs: {
+            provider: 'usdcx',
+            destinationNetwork: 11155111,
+            usdcxBurn: { sourceNetwork: 'testnet', destinationDomain: 0, noteId: '0xnote-1' },
+            bridgeOperation: {
+              owner: 'wallet',
+              version: 1,
+              operationId: `op-${txId}`,
+              revision: 'rev-1',
+              walletScope: { network: 'testnet', rpcUrl: 'https://rpc.testnet.example' },
+              review: { quote: { validity: { kind: 'time', expiresAt: Date.now() + 60_000 } } },
+              sepoliaBurn: {
+                unlockId: 'unlock-1',
+                noteId: '0xnote-1',
+                requestHash,
+                expiresAt: Date.now() + 60_000
+              }
+            }
+          }
+        } as never);
+        const abandonCandidate = failAbandon
+          ? jest.fn(async () => {
+              throw new Error('guardian offline');
+            })
+          : jest.fn(async () => undefined);
+        const service = {
+          guardianEndpoint: GUARDIAN,
+          createRebasedCustomProposal: jest.fn(async () => ({
+            proposal: { id: `prop-${txId}`, nonce: 42 },
+            requestBytes: new Uint8Array([4, 5, 6])
+          })),
+          abandonCandidate,
+          sync: jest.fn(async () => undefined)
+        };
+        mockGetOrCreateMultisigService.mockResolvedValue(service);
+        mockGetMidenClient.mockResolvedValue({
+          getAccount: jest.fn(async () => undefined),
+          syncState: jest.fn(async () => ({})),
+          client: makeClientApi(makeResult())
+        });
+        let failNextPersist = true;
+        repo.transactions.where.mockImplementation((query: { id: string }) => {
+          const handle = realWhere(query) as {
+            modify: (fn: (row: Record<string, unknown>) => unknown) => Promise<number>;
+          };
+          return {
+            ...handle,
+            modify: async (fn: (row: Record<string, unknown>) => unknown) => {
+              const idx = txStore.findIndex(row => row.id === query.id);
+              const current = txStore[idx];
+              if (
+                failNextPersist &&
+                current?.status === ITransactionStatus.GeneratingTransaction &&
+                current.stage === 'creating-proposal'
+              ) {
+                failNextPersist = false;
+                return 0;
+              }
+              return handle.modify(fn);
+            }
+          };
+        });
+        try {
+          await generateTransactionsLoop(
+            jest.fn(async () => new Uint8Array([2])),
+            false,
+            makeGuardianProvider(true)
+          );
+        } finally {
+          repo.transactions.where.mockImplementation(realWhere);
+          sepoliaApproval.assertQueuedSepoliaCurrent.mockImplementation(actualAssertQueued);
+          sepoliaApproval.sepoliaApproval.mockImplementation(actualSepoliaApproval);
+          bridgeOperation.assertBridgeOperationCurrent.mockImplementation(actualAssertCurrent);
+          bridgeOperation.assertSepoliaBurnCurrent.mockImplementation(actualAssertSepoliaCurrent);
+        }
+        return { abandonCandidate, row: stored(txId) as unknown as ITransaction & { preSubmitStop?: true } };
+      };
+
+      const clean = await runPersistFail('sepolia-persist-abandon-ok', false);
+      expect(clean.abandonCandidate).toHaveBeenCalledWith(42, 'prop-sepolia-persist-abandon-ok');
+      expect(clean.row.status).toBe(ITransactionStatus.Failed);
+      expect(clean.row.preSubmitStop).toBe(true);
+
+      const failedAbandon = await runPersistFail('sepolia-persist-abandon-fail', true);
+      expect(failedAbandon.abandonCandidate).toHaveBeenCalledWith(42, 'prop-sepolia-persist-abandon-fail');
+      expect(failedAbandon.row.status).toBe(ITransactionStatus.Failed);
+      expect(failedAbandon.row.preSubmitStop).toBe(true);
+      expect(getGuardianCandidate('guardian-acc')).toMatchObject({
+        endpoint: GUARDIAN,
+        nonce: 42,
+        proposalId: 'prop-sepolia-persist-abandon-fail',
+        abandon: true
+      });
+    });
+
     it('a rotation waits out its 409 in process, is never gated, and leaves its candidate for the next proposal', async () => {
       jest.useFakeTimers();
       try {
