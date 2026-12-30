@@ -85,10 +85,11 @@ export function CommandBridge(): React.ReactElement {
   const networkFeeBudget = bridge.review?.networkFeeBudget ?? bridge.networkFeeBudget;
   const sepolia = bridge.minimum !== undefined;
   const { amountIssue, quoteFailure } = bridge;
+  const showBalanceUnavailable = bridge.funding === 'unknown' && !bridge.balanceLoading;
   const fundingError =
     bridge.funding === 'insufficient'
       ? 'amountMustBeLessThanBalance'
-      : bridge.funding === 'unknown'
+      : showBalanceUnavailable
         ? 'tokenDetailBalanceUnavailable'
         : undefined;
   const inlineFees = sepolia && Boolean(bridge.review);
@@ -417,7 +418,7 @@ export function CommandBridge(): React.ReactElement {
           <>
             {bridge.review && <Notice>{t('usdcxCircleWithdrawalNotice')}</Notice>}
             <ErrorLine errorId={amountIssue?.key}>{amountIssue && t(amountIssue.key, amountIssue.values)}</ErrorLine>
-            {bridge.funding === 'unknown' ? (
+            {showBalanceUnavailable ? (
               <Notice
                 tone="negative"
                 errorId="tokenDetailBalanceUnavailable"

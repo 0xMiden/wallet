@@ -53,6 +53,7 @@ export function useCommandBridge() {
   const {
     mutate: retryBalanceRead,
     balanceReadInFlight,
+    isLoading: balanceReadLoading,
     readFailed: balanceReadFailed,
     balanceRefreshFailed
   } = useAllBalances(account?.publicKey ?? '', metadata);
@@ -64,7 +65,8 @@ export function useCommandBridge() {
   useWalletStore(state => state.balancesLoading);
   useWalletStore(state => state.balanceReadFailed);
   useWalletStore(state => state.balanceRefreshFailed);
-  useWalletStore(state => state.storageUnavailable);
+  const storageUnavailable = useWalletStore(state => Boolean(state.storageUnavailable));
+  const balanceLoading = balanceReadLoading && !balanceUnavailable && !storageUnavailable;
   useWalletStore(state => state.tokenPrices);
   useWalletStore(state => state.tokenPricesStatus);
   const wallet = useEvmWalletConnection();
@@ -594,6 +596,7 @@ export function useCommandBridge() {
     quoteFailure,
     retryQuote,
     funding,
+    balanceLoading,
     balanceReadInFlight,
     retryBalanceRead,
     setAmount: (amount: string) => change({ amount }),

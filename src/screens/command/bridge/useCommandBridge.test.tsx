@@ -103,6 +103,7 @@ jest.mock('app/hooks/useBackWithFallback', () => ({ useBackWithFallback: () => m
 jest.mock('app/hooks/useNativeFeeFaucetId', () => ({ __esModule: true, default: () => null }));
 const mockRetryBalanceRead = jest.fn(() => Promise.resolve());
 let mockBalanceReadInFlight = false;
+let mockBalanceReadLoading = false;
 let mockBalanceReadFailed = false;
 let mockBalanceRefreshFailed = false;
 jest.mock('lib/miden/front', () => ({
@@ -110,6 +111,7 @@ jest.mock('lib/miden/front', () => ({
   useAllBalances: () => ({
     mutate: mockRetryBalanceRead,
     balanceReadInFlight: mockBalanceReadInFlight,
+    isLoading: mockBalanceReadLoading,
     readFailed: mockBalanceReadFailed,
     balanceRefreshFailed: mockBalanceRefreshFailed
   }),
@@ -213,6 +215,7 @@ beforeEach(() => {
   mockNativeScaleKnown = true;
   mockNativeFaucetId = native.faucetId;
   mockBalanceReadInFlight = false;
+  mockBalanceReadLoading = false;
   mockBalanceReadFailed = false;
   mockBalanceRefreshFailed = false;
   jest.mocked(quoteBridgeTransfer).mockImplementation(async request => quote(request));
@@ -1532,5 +1535,30 @@ describe('Command Bridge native Circle withdrawals to Sepolia', () => {
     });
     expect(result.current.funding).toBe('unknown');
     expect(result.current.canReview).toBe(false);
+  });
+
+  it('keeps funding unknown without showing tokenDetailBalanceUnavailable while initial balances load', async () => {
+    delete mockBalances[accounts.midenAccount];
+    mockBalanceReadLoading = true;
+    mockBalanceReadFailed = false;
+    mockBalanceRefreshFailed = false;
+    jest.mocked(quoteBridgeTransfer).mockClear();
+    const { result } = await enter();
+    expect(result.current.funding).toBe('unknown');
+    expect(result.current.balanceLoading).toBe(true);
+    expect(result.current.canReview).toBe(false);
+    expect(quoteBridgeTransfer).not.toHaveBeenCalled();
+
+    const view = render(
+      <LocationProvider>
+        <CommandDraftProvider scope={scope}>
+          <CommandWorkbench route={{ kind: 'flow', action: 'bridge' }} container={null}>
+            <CommandBridge />
+          </CommandWorkbench>
+        </CommandDraftProvider>
+      </LocationProvider>
+    );
+    expect(view.queryByText('tokenDetailBalanceUnavailable')).toBeNull();
+    view.unmount();
   });
 });
