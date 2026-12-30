@@ -35,6 +35,7 @@ import { isPrivateSwapOrder } from 'lib/miden/swap/order-note-type';
 import { ClaimFeeRefusedError } from 'lib/miden/transaction/claim-fee';
 import { retryRefusalText } from 'lib/miden/transaction/retry-refusal';
 import { readsAsNotConfirmed, shownSubmissionFeedback } from 'lib/miden/transaction/submission-feedback';
+import { isDefinitivelyUnretryableSepoliaBurn } from 'lib/miden/transaction/uncertain-burn';
 import { awaitingVerdict } from 'lib/miden/transaction/verdict-rules';
 import { getExplorerTxUrl } from 'lib/miden-chain/constants';
 import { openExternalUrl } from 'lib/mobile/external-browser';
@@ -269,7 +270,10 @@ export const GeneratingTransactionPage: FC<GeneratingTransactionPageProps> = ({ 
   // added on top is `bridgeProvider`: a bare row does not carry it (it lives on the
   // UI history entry), so without it the Epoch (Fast) guard never fires.
   const canRetry =
-    !!active && !readFailed && isRequeueableTransaction({ ...active, bridgeProvider: bridgeProviderOf(active) });
+    !!active &&
+    !readFailed &&
+    !isDefinitivelyUnretryableSepoliaBurn(active) &&
+    isRequeueableTransaction({ ...active, bridgeProvider: bridgeProviderOf(active) });
 
   const handleRetry = useCallback(
     async (acknowledged?: { attemptId: string | null }) => {

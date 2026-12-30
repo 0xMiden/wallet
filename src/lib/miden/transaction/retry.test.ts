@@ -560,6 +560,19 @@ describe('requeueFailedTransaction - ambiguous post-submit failures are not repl
     ).toBe(false);
   });
 
+  it('hides UI Retry on Sepolia burns only once nothing remains to reconcile', () => {
+    const { isDefinitivelyUnretryableSepoliaBurn } =
+      jest.requireActual<typeof import('./uncertain-burn')>('./uncertain-burn');
+    const sepolia = {
+      status: ITransactionStatus.Failed,
+      type: 'bridged-send' as const,
+      extraInputs: { provider: 'usdcx' as const, destinationNetwork: 11155111 }
+    };
+    expect(isDefinitivelyUnretryableSepoliaBurn({ ...sepolia, neverCommittedAt: 1 } as never)).toBe(true);
+    expect(isDefinitivelyUnretryableSepoliaBurn({ ...sepolia, preSubmitKill: true } as never)).toBe(true);
+    expect(isDefinitivelyUnretryableSepoliaBurn({ ...sepolia, mayHaveSubmitted: true } as never)).toBe(false);
+  });
+
   // A retry would execute the same request and be refused again (#2147).
   it('withholds Retry from a claim or custom transaction whose proposal signing refused, and refuses its requeue', async () => {
     for (const type of ['consume', 'execute'] as const) {

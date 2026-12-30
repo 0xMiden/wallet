@@ -37,6 +37,10 @@ jest.mock('lib/miden/activity', () => ({
   USER_CANCELLED_TRANSACTION_REASON: 'cancelled'
 }));
 
+jest.mock('lib/miden/transaction/uncertain-burn', () => ({
+  isDefinitivelyUnretryableSepoliaBurn: () => false
+}));
+
 jest.mock('lib/miden/swap/cancel-order', () => ({
   cancelSwapOrder: jest.fn()
 }));

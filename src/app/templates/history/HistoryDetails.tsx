@@ -59,6 +59,7 @@ import { isOpenRecoveredOrder, isRecoveredSwapOrder } from 'lib/miden/swap/recov
 import { getSwapTokenByFaucetId, tokenQuote } from 'lib/miden/swap/tokens';
 import { RETRY_WINDOW_SECONDS } from 'lib/miden/transaction/note-delivery-window';
 import { readsAsNotConfirmed, shownSubmissionFeedback } from 'lib/miden/transaction/submission-feedback';
+import { isDefinitivelyUnretryableSepoliaBurn } from 'lib/miden/transaction/uncertain-burn';
 import { getExplorerAccountUrl, getExplorerTxUrl } from 'lib/miden-chain/constants';
 import { getNativeAssetIdSync } from 'lib/miden-chain/native-asset';
 import { hapticLight } from 'lib/mobile/haptics';
@@ -2165,11 +2166,19 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
           </div>
         )}
 
-        {isEarnWithdraw && earnWithdraw?.phase === 'failed' && !canRetry && !transaction?.restoredFromBackup && (
-          <p data-testid="withdrawal-recovery-unavailable" className="shrink-0 pt-3 pb-4 text-center text-sm text-ink">
-            {t('withdrawalRecoveryUnavailable')}
-          </p>
-        )}
+        {((isEarnWithdraw && earnWithdraw?.phase === 'failed') ||
+          (transaction !== undefined &&
+            transaction.status === ITransactionStatus.Failed &&
+            isDefinitivelyUnretryableSepoliaBurn(transaction))) &&
+          !canRetry &&
+          !transaction?.restoredFromBackup && (
+            <p
+              data-testid="withdrawal-recovery-unavailable"
+              className="shrink-0 pt-3 pb-4 text-center text-sm text-ink"
+            >
+              {t('withdrawalRecoveryUnavailable')}
+            </p>
+          )}
 
         {canRetry && (
           <div className="shrink-0 pt-3 pb-4">
