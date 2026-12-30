@@ -2752,7 +2752,12 @@ async function tagPreSubmitSepoliaError(transaction: ITransaction, error: unknow
   ) {
     return error;
   }
-  const currentRow = await Repo.transactions.where({ id: transaction.id }).first();
+  let currentRow: ITransaction | undefined;
+  try {
+    currentRow = await Repo.transactions.where({ id: transaction.id }).first();
+  } catch {
+    return error;
+  }
   return attemptMayHaveCrossed(currentRow, transaction.attemptId) ? error : markErrorBeforeSubmit(error);
 }
 
