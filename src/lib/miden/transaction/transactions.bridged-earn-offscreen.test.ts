@@ -49,6 +49,7 @@ import {
   cancelTransactionAfterPipelineStopped,
   EPOCH_BRIDGE_ABANDONED_ERROR,
   generateTransaction,
+  generateTransactionsLoop,
   isUnconfirmedFailure
 } from './index';
 import { bridgeProviderOf, isRequeueableTransaction } from './retry';
@@ -1785,5 +1786,35 @@ describe('single-key Sepolia signing and the post-proof submit gate', () => {
     } finally {
       repo.transactions.where.mockImplementation(realWhereImpl);
     }
+  });
+
+  it('records preSubmitStop on an inline single-key Sepolia burn that fails before submitting stage', async () => {
+    process.env.MIDEN_USE_OFFSCREEN_CLIENT = 'false';
+    const { isDefinitivelyUnretryableSepoliaBurn, needsWithdrawalRecoveryNotice } =
+      jest.requireActual<typeof import('./uncertain-burn')>('./uncertain-burn');
+    const repo = jest.requireMock('lib/miden/repo') as { transactions: { filter: jest.Mock } };
+    const realFilterImpl = repo.transactions.filter.getMockImplementation();
+    repo.transactions.filter.mockImplementation((predicate: (tx: Record<string, unknown>) => boolean) => ({
+      toArray: jest.fn(async () => txStore.filter(predicate)),
+      first: jest.fn(async () => txStore.find(predicate))
+    }));
+    const row = reviewedBurn();
+    txStore.push(structuredClone({ ...row, status: ITransactionStatus.Queued }));
+    mockProxyNewTransaction.mockRejectedValueOnce(new Error('local prove failed'));
+
+    try {
+      await generateTransactionsLoop(signCallback, false, owner);
+    } finally {
+      if (realFilterImpl) repo.transactions.filter.mockImplementation(realFilterImpl);
+      else repo.transactions.filter.mockImplementation(() => ({ toArray: jest.fn(async () => []) }));
+    }
+
+    const saved = txStore[0] as unknown as ITransaction & { preSubmitStop?: true };
+    expect(mockProxyNewTransaction).toHaveBeenCalledTimes(1);
+    expect(mockSubmit).not.toHaveBeenCalled();
+    expect(saved.status).toBe(ITransactionStatus.Failed);
+    expect(saved.preSubmitStop).toBe(true);
+    expect(isDefinitivelyUnretryableSepoliaBurn(saved)).toBe(true);
+    expect(needsWithdrawalRecoveryNotice(saved)).toBe(true);
   });
 });

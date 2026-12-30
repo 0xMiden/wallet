@@ -3543,7 +3543,12 @@ const generateTransactionWithProvider = async (
                 throw markErrorBeforeSubmit(error);
               }
             }
-            const stamp = ownedBridgeStageStamp(transaction, stageStampFor(transaction.id, attempt));
+            let submittingStampEntered = false;
+            const innerStamp = ownedBridgeStageStamp(transaction, stageStampFor(transaction.id, attempt));
+            const stamp = (stage: ITransactionStage, detail?: StageDetail) => {
+              if (stage === 'submitting') submittingStampEntered = true;
+              return innerStamp(stage, detail);
+            };
             const submitGate = offscreenSubmitGate(stamp, {
               reviewedBurn: approval ? transaction : undefined,
               retireCrossing:
@@ -3558,6 +3563,7 @@ const generateTransactionWithProvider = async (
               offscreen: writeLeafRunsOffscreen(),
               submitGate,
               tagUnopenedBeforeSubmit: true,
+              wasSubmittingStampEntered: () => submittingStampEntered,
               leaf: () =>
                 midenClientProxy.newTransaction(
                   transaction.accountId,
@@ -4373,6 +4379,7 @@ const runGatedWriteLeaf = async <T>({
   offscreen,
   submitGate,
   tagUnopenedBeforeSubmit = false,
+  wasSubmittingStampEntered,
   deferPreSubmitKillMark = false,
   leaf
 }: {
@@ -4381,6 +4388,7 @@ const runGatedWriteLeaf = async <T>({
   offscreen: boolean;
   submitGate: ReturnType<typeof offscreenSubmitGate>;
   tagUnopenedBeforeSubmit?: boolean;
+  wasSubmittingStampEntered?: () => boolean;
   deferPreSubmitKillMark?: boolean;
   leaf: () => Promise<T>;
 }): Promise<T> =>
@@ -4396,7 +4404,7 @@ const runGatedWriteLeaf = async <T>({
       if (!deferPreSubmitKillMark && offscreen && !submitGate.opened() && isKilledPipeline(error)) {
         markKilledBeforeSubmit(error);
       }
-      if (tagUnopenedBeforeSubmit && offscreen && !submitGate.opened()) {
+      if (tagUnopenedBeforeSubmit && !submitGate.opened() && (offscreen || !wasSubmittingStampEntered?.())) {
         throw markErrorBeforeSubmit(error);
       }
       throw error;
