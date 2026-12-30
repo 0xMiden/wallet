@@ -954,8 +954,16 @@ function registerOffscreenSignHandler(): void {
         return true;
       }
       const evidence = parseSubmitEvidence(m.evidence);
+      let storageCheckFailed = false;
       startupHydration
-        .then(assertWalletStorageAvailable)
+        .then(async () => {
+          try {
+            await assertWalletStorageAvailable();
+          } catch (err) {
+            storageCheckFailed = true;
+            throw err;
+          }
+        })
         .then(() =>
           handleOffscreenSubmitGate({
             target: SW_TARGET,
@@ -969,7 +977,7 @@ function registerOffscreenSignHandler(): void {
           const response: OffscreenSubmitGateResponse = {
             ok: false,
             error: err instanceof Error ? err.message : String(err),
-            ...(someInCauseChain(err, link => link instanceof WalletStorageUnavailableError)
+            ...(storageCheckFailed || someInCauseChain(err, link => link instanceof WalletStorageUnavailableError)
               ? { reason: 'storage_unavailable' }
               : {})
           };

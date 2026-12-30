@@ -3213,6 +3213,42 @@ describe('registerOffscreenSignHandler (reverse-IPC sign channel, issue #260 sli
       error: 'wrapped storage fault',
       reason: 'storage_unavailable'
     });
+
+    storageSpy.mockRejectedValueOnce(new Error('storage read failed'));
+    const rawReply = jest.fn();
+    signListener()({ target: 'sw', type: 'OFFSCREEN_SUBMIT_GATE', op_id: 'op-gate-storage-raw' }, ownSender, rawReply);
+    await flushStorage();
+    expect(proxyMock.handleOffscreenSubmitGate).not.toHaveBeenCalled();
+    expect(rawReply).toHaveBeenCalledWith({
+      ok: false,
+      error: 'storage read failed',
+      reason: 'storage_unavailable'
+    });
+
+    proxyMock.handleOffscreenSubmitGate.mockRejectedValueOnce(
+      new Error('wrapped gate fault', { cause: new storageHealth.WalletStorageUnavailableError() })
+    );
+    const wrappedGateReply = jest.fn();
+    signListener()(
+      { target: 'sw', type: 'OFFSCREEN_SUBMIT_GATE', op_id: 'op-gate-wrapped-fault' },
+      ownSender,
+      wrappedGateReply
+    );
+    await flushStorage();
+    expect(wrappedGateReply).toHaveBeenCalledWith({
+      ok: false,
+      error: 'wrapped gate fault',
+      reason: 'storage_unavailable'
+    });
+
+    proxyMock.handleOffscreenSubmitGate.mockClear();
+    mockPlatformStartup.mockRejectedValueOnce(new Error('startup failed'));
+    await start().catch(() => undefined);
+    const startupReply = jest.fn();
+    signListener()({ target: 'sw', type: 'OFFSCREEN_SUBMIT_GATE', op_id: 'op-gate-startup' }, ownSender, startupReply);
+    await flushStorage();
+    expect(proxyMock.handleOffscreenSubmitGate).not.toHaveBeenCalled();
+    expect(startupReply).toHaveBeenCalledWith({ ok: false, error: 'startup failed' });
   });
 
   it('routes OFFSCREEN_SUBMIT_GATE retract actions and rejects invalid gate actions (#2325)', async () => {
