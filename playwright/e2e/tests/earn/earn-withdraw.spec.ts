@@ -537,7 +537,9 @@ function defineEarnWithdrawSuite(axis: AccountAxis): void {
         expect(nonceRequests()).toHaveLength(6);
         expect(positions.requests.some(request => request.path === '/positions')).toBe(true);
         await survivor.navigateTo(`/history-details/${txId}`);
-        await expect(survivorPage.getByTestId('history-status-pill').getByText('Received', { exact: true })).toBeVisible({
+        await expect(
+          survivorPage.getByTestId('history-status-pill').getByText('Received', { exact: true })
+        ).toBeVisible({
           timeout: 30_000
         });
         await expect(survivorPage.getByRole('button', { name: 'Retry delivery', exact: true })).toHaveCount(0);

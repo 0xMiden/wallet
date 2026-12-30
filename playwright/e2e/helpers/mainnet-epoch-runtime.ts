@@ -197,8 +197,7 @@ export async function verifyReclaimedEpochCollateral(
     state.paidEvmFees !== '0'
   )
     throw new Error('Reclaimed Epoch collateral checkpoint does not match pinned run 49884307688');
-  if ((await wallet.getAccountAddress()) !== state.account)
-    throw new Error('Epoch recovery Guardian account changed');
+  if ((await wallet.getAccountAddress()) !== state.account) throw new Error('Epoch recovery Guardian account changed');
   const provider = epochReadOnlyProvider(state.allocatorUrl, state.virtualChainId, state.evm.account);
   const status = await provider.sdk.getIntentStatus(provider.config, state.evm.account, state.forwardNonce);
   if (!Array.isArray(status) || status.length !== 0)
