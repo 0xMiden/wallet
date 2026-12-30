@@ -1103,8 +1103,9 @@ describe('owned native bridge scope on the existing Guardian pipeline', () => {
     expect(client.transactions.submitProven).not.toHaveBeenCalled();
     expect(service.abandonCandidate).not.toHaveBeenCalled();
     const stored = txStore.find(row => row.id === transaction.id)!;
-    expect(stored.submitEvidence).toEqual(
-      expect.arrayContaining([expect.not.objectContaining({ preSubmitEnd: true })])
+    expect((stored.submitEvidence as unknown[] | undefined)?.length).toBeGreaterThan(0);
+    expect(stored.submitEvidence).not.toEqual(
+      expect.arrayContaining([expect.objectContaining({ preSubmitEnd: true })])
     );
   });
 
