@@ -114,6 +114,14 @@ describe('DepositRoutePicker', () => {
     expect(ids()).toEqual(opened);
   });
 
+  it('sorts a newly arriving route to the end while the list is open', () => {
+    const { rerender } = render(<DepositRoutePicker {...props()} />);
+    fireEvent.click(toggle());
+    const opened = ids();
+    rerender(<DepositRoutePicker {...props({ routes: [row('late', { received: { amount: '19.9' } }), ...ROUTES] })} />);
+    expect(ids()).toEqual([...opened, 'deposit-route-late']);
+  });
+
   it('closes on back, and leaves back alone while closed', () => {
     render(<DepositRoutePicker {...props()} />);
     expect(mockBack?.()).toBe(false);

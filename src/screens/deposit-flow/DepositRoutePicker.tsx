@@ -135,7 +135,12 @@ export const DepositRoutePicker: React.FC<DepositRoutePickerProps> = ({
   if (!open) openOrder.current = null;
   else if (openOrder.current === null) openOrder.current = routes.map(route => route.id);
   const order = openOrder.current;
-  const rows = order === null ? routes : [...routes].sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
+  const rank = (id: string) => {
+    if (order === null) return 0;
+    const index = order.indexOf(id);
+    return index === -1 ? order.length : index;
+  };
+  const rows = order === null ? routes : [...routes].sort((a, b) => rank(a.id) - rank(b.id));
 
   const feesRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);

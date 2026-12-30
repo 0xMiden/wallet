@@ -155,6 +155,7 @@ export const NearDepositFlow: React.FC<NearDepositFlowProps> = ({
   const [amount, setAmount] = useState(initialAmount);
   const [refundInput, setRefundInput] = useState('');
   const [step, setStep] = useState<'amount' | 'review'>('amount');
+  const [routePickedConsumed, setRoutePickedConsumed] = useState(false);
   const [tokenSheetOpen, setTokenSheetOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [submitFailed, setSubmitFailed] = useState(false);
@@ -355,6 +356,7 @@ export const NearDepositFlow: React.FC<NearDepositFlowProps> = ({
   const handleReview = useCallback(() => {
     if (!canReview) return;
     hapticMedium();
+    setRoutePickedConsumed(true);
     setSubmitFailed(false);
     setSlideResetKey(count => count + 1);
     setStep('review');
@@ -375,6 +377,7 @@ export const NearDepositFlow: React.FC<NearDepositFlowProps> = ({
       const nextKind = resolveSelection(catalog, next.near)?.chain.addressKind;
       // A refund address of one address kind is never valid on a chain of another kind.
       if (nextKind !== addressKind) setRefundInput('');
+      setRoutePickedConsumed(true);
       setPairId(nearPairId(next.near));
       setSubmitFailed(false);
     },
@@ -385,10 +388,13 @@ export const NearDepositFlow: React.FC<NearDepositFlowProps> = ({
     (id: string) => {
       const relayRoute = relayRouteOfId(id);
       if (relayRoute === undefined || pair === undefined) return;
-      const received = amount === initialAmount ? picked?.relayRoutes.find(row => row.id === id)?.received : undefined;
+      const received =
+        amount === initialAmount && pair.option.id === nearPairOf(pairs, initialPairId)?.option.id
+          ? picked?.relayRoutes.find(row => row.id === id)?.received
+          : undefined;
       onRelay({ pairId: pair.option.id, amount, route: relayRoute, received });
     },
-    [amount, initialAmount, onRelay, pair, picked]
+    [amount, initialAmount, initialPairId, onRelay, pair, pairs, picked]
   );
 
   // Paste reads the native clipboard on mobile only, as the Receive form did: in a WebView the web clipboard read shows
@@ -517,7 +523,7 @@ export const NearDepositFlow: React.FC<NearDepositFlowProps> = ({
         bridgeFee={bridgeFee}
         routeName={routeName}
         routes={routes}
-        routePicked={picked !== undefined}
+        routePicked={picked !== undefined && !routePickedConsumed}
         onSelectRoute={handleRoutePick}
         arrivesIn={arrivesIn}
         networkGas={networkGas}
