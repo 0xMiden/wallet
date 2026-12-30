@@ -1,8 +1,11 @@
 # Changelog
 
-## 1.19.9 (TBD)
+## 1.19.10 (TBD)
 
 - [FIX][all] Circle withdrawals from Miden Testnet to Ethereum Sepolia require at least 3 USDCx. Review shows the estimated Circle fee and recipient amount and requires fresh approval if the terms change or expire. On iOS and Android, the wallet warns before confirmation that native plugin-backed Guardian keys cannot sign these withdrawals at any amount. Software keys remain supported.
+
+## 1.19.9 (TBD)
+
 - [FIX][all] Attach closed-enum `swapSettleKind` diagnostics on committed `swap_settlement` consume failures, `claimElsewhereExit` and `claimElsewhereNoteState` diagnostics when `settleClaimMadeElsewhere` returns `false`, and classify `request_note_consumed` under `proposalCreateFamily` without changing recovery behavior or sending note identifiers, order identifiers, or raw error text.
 
 - [FIX][all] Attach closed-enum diagnostics (`bridgeRelayError`, `bridgeReceiveFailureOrigin`, `bridgeSourceNetwork`) on inbound bridge failure settlement reports and (`bridgeDepositNoticeStep`, `bridgeDepositNoticeRoute`, `bridgeDepositNoticeReason`) on pre-submit `raw_bridge_deposit_failed` deposit notices without sending raw text, addresses, hashes, amounts, arbitrary chain IDs, quotes, or identifiers.
