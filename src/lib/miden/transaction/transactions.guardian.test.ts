@@ -11798,6 +11798,119 @@ describe('generateTransaction - Guardian routing', () => {
       expect(stored(txId).rawError).toContain('Bridge operation identity changed');
     });
 
+    it('tags inline Guardian Sepolia burn pre-submitting vetoes as preSubmitStop so UI hides dead Retry', async () => {
+      const sepoliaApproval = require('./sepolia-approval');
+      const bridgeOperation = require('lib/bridge/operation');
+      const { isDefinitivelyUnretryableSepoliaBurn } =
+        jest.requireActual<typeof import('./uncertain-burn')>('./uncertain-burn');
+      const actualAssertQueued =
+        jest.requireActual<typeof import('./sepolia-approval')>('./sepolia-approval').assertQueuedSepoliaCurrent;
+      const actualSepoliaApproval =
+        jest.requireActual<typeof import('./sepolia-approval')>('./sepolia-approval').sepoliaApproval;
+      const actualAssertCurrent =
+        jest.requireActual<typeof import('lib/bridge/operation')>('lib/bridge/operation').assertBridgeOperationCurrent;
+      const actualAssertSepoliaCurrent =
+        jest.requireActual<typeof import('lib/bridge/operation')>('lib/bridge/operation').assertSepoliaBurnCurrent;
+
+      const runCase = async (txId: string, mode: 'after-client' | 'during-execute-sign') => {
+        let clientReads = 0;
+        let throwFromSigner = false;
+        sepoliaApproval.assertQueuedSepoliaCurrent.mockImplementation(() => undefined);
+        sepoliaApproval.sepoliaApproval.mockImplementation(() => ({
+          expiresAt: Date.now() + 60_000,
+          assertCurrent: () => {
+            if (mode === 'after-client' && clientReads >= 2) {
+              throw new Error('Circle withdrawal requires a new review');
+            }
+            if (mode === 'during-execute-sign' && throwFromSigner) {
+              throw new Error('Circle withdrawal requires a new review');
+            }
+          }
+        }));
+        bridgeOperation.assertBridgeOperationCurrent.mockImplementation(() => undefined);
+        bridgeOperation.assertSepoliaBurnCurrent.mockImplementation(() => undefined);
+        const requestBytes = new Uint8Array([1, 2, 3]);
+        const requestHash = bridgeOperation.bridgeRequestHash(requestBytes);
+        queueRow(txId, {
+          type: 'bridged-send' as const,
+          faucetId: 'faucet-usdcx',
+          amount: '3000000',
+          requestBytes,
+          approvedOutputNoteIds: ['0xnote-1'],
+          extraInputs: {
+            provider: 'usdcx',
+            destinationNetwork: 11155111,
+            usdcxBurn: { sourceNetwork: 'testnet', destinationDomain: 0, noteId: '0xnote-1' },
+            bridgeOperation: {
+              owner: 'wallet',
+              version: 1,
+              operationId: `op-${txId}`,
+              revision: 'rev-1',
+              walletScope: { network: 'testnet', rpcUrl: 'https://rpc.testnet.example' },
+              review: { quote: { validity: { kind: 'time', expiresAt: Date.now() + 60_000 } } },
+              sepoliaBurn: {
+                unlockId: 'unlock-1',
+                noteId: '0xnote-1',
+                requestHash,
+                expiresAt: Date.now() + 60_000
+              }
+            }
+          }
+        } as never);
+        const service = {
+          createRebasedCustomProposal: jest.fn(async (bytes: Uint8Array) => ({
+            proposal: { id: `prop-${txId}`, nonce: 12 },
+            requestBytes: bytes
+          })),
+          signAndCreateTransactionRequest: jest.fn(async () => ({
+            serialize: () => new Uint8Array([1]),
+            authArg: () => undefined
+          })),
+          abandonCandidate: jest.fn(async () => undefined),
+          sync: jest.fn(async () => undefined)
+        };
+        const client = makeClientApi(makeResult());
+        if (mode === 'during-execute-sign') {
+          client.transactions.executeRequest.mockImplementationOnce(async () => {
+            throwFromSigner = true;
+            throw new Error('Circle withdrawal requires a new review');
+          });
+        }
+        mockGetOrCreateMultisigService.mockResolvedValue(service);
+        mockGetMidenClient.mockImplementation(async () => {
+          clientReads += 1;
+          return {
+            getAccount: jest.fn(async () => undefined),
+            syncState: jest.fn(async () => ({})),
+            client
+          };
+        });
+        try {
+          await generateTransaction(
+            structuredClone(stored(txId)) as never,
+            jest.fn(async () => new Uint8Array([2])),
+            false,
+            makeGuardianProvider(true)
+          ).catch(() => undefined);
+        } finally {
+          sepoliaApproval.assertQueuedSepoliaCurrent.mockImplementation(actualAssertQueued);
+          sepoliaApproval.sepoliaApproval.mockImplementation(actualSepoliaApproval);
+          bridgeOperation.assertBridgeOperationCurrent.mockImplementation(actualAssertCurrent);
+          bridgeOperation.assertSepoliaBurnCurrent.mockImplementation(actualAssertSepoliaCurrent);
+        }
+        const row = stored(txId) as unknown as ITransaction & { preSubmitStop?: true };
+        expect(client.transactions.executeRequest).toHaveBeenCalledTimes(mode === 'after-client' ? 0 : 1);
+        expect(clientReads).toBeGreaterThanOrEqual(mode === 'after-client' ? 2 : 1);
+        expect(client.transactions.submitProven).not.toHaveBeenCalled();
+        expect(row.status).toBe(ITransactionStatus.Failed);
+        expect(row.preSubmitStop).toBe(true);
+        expect(isDefinitivelyUnretryableSepoliaBurn(row)).toBe(true);
+      };
+
+      await runCase('sepolia-inline-veto-after-client', 'after-client');
+      await runCase('sepolia-inline-veto-during-execute', 'during-execute-sign');
+    });
+
     it('a rotation waits out its 409 in process, is never gated, and leaves its candidate for the next proposal', async () => {
       jest.useFakeTimers();
       try {

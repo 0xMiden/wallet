@@ -11,7 +11,7 @@ import { ProposalFeeUnknownError } from './constants';
 import { assertCachedViewEffectApproved, effectRefusal, isEffectChecked } from './proposal-effect-guard';
 import type { ITransaction } from '../db/types';
 import { canonicalWalletAccountId, getBech32AddressFromAccountId } from '../sdk/helpers';
-import { isIndefiniteSubmitOutcomeError, isKilledPipeline } from '../sdk/sdk-error-code';
+import { isIndefiniteSubmitOutcomeError, isKilledPipeline, markErrorBeforeSubmit } from '../sdk/sdk-error-code';
 
 /** A keystore signer as the wallet's signing paths take it: hex public key and hex `SigningInputs` in, signature out. */
 export type RawSigner = (publicKey: string, signingInputs: string, beforeSign?: () => void) => Promise<Uint8Array>;
@@ -94,15 +94,22 @@ export async function withEffectCheckedSigner<T>(
   // has emptied or the endpoint has moved since this read.
   const chainFee = await refreshVerificationBaseFee();
   const feeScope = cacheScope();
-  if (chainFee === null && !isVerificationBaseFeeKnownAbsent())
-    throw new ProposalFeeUnknownError(getMessage('chainFeeUnknown'));
+  if (chainFee === null && !isVerificationBaseFeeKnownAbsent()) {
+    const error = new ProposalFeeUnknownError(getMessage('chainFeeUnknown'));
+    throw isSepoliaBurn(transaction) ? markErrorBeforeSubmit(error) : error;
+  }
   const check: { failed?: { error: unknown } } = {};
   const refuseAfterFailure = (): void => {
     if (check.failed) throw check.failed.error;
   };
-  const beforeSign = isSepoliaBurn(transaction)
-    ? (await import('./sepolia-approval')).sepoliaApproval(transaction)?.assertCurrent
-    : undefined;
+  let beforeSign: (() => void) | undefined;
+  if (isSepoliaBurn(transaction)) {
+    try {
+      beforeSign = (await import('./sepolia-approval')).sepoliaApproval(transaction)?.assertCurrent;
+    } catch (error) {
+      throw markErrorBeforeSubmit(error);
+    }
+  }
   const signer: RawSigner = async (publicKey, signingInputs) => {
     refuseAfterFailure();
     try {

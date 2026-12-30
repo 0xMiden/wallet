@@ -2866,7 +2866,16 @@ const generateTransactionWithProvider = async (
   });
 
   // Route Guardian accounts through Guardian service
-  if (await withProposalStep('service_select', () => isGuardianAccount(transaction.accountId, guardianProvider))) {
+  let isGuardian: boolean;
+  try {
+    isGuardian = await withProposalStep('service_select', () =>
+      isGuardianAccount(transaction.accountId, guardianProvider)
+    );
+  } catch (error) {
+    if (isSepoliaBurn(transaction) && !isKilledPipeline(error)) throw markErrorBeforeSubmit(error);
+    throw error;
+  }
+  if (isGuardian) {
     try {
       // Serialize guardian transactions per account: the guardian co-signs one
       // delta per account at a time, and concurrent same-account txs make its
@@ -3340,6 +3349,7 @@ const generateTransactionWithProvider = async (
   // was approved to move (#2147), the check the Guardian leaf makes before its hot key signs. Taken here, outside every
   // WASM hold, so the fee lookup it starts with never waits on the node inside one.
   let result: TransactionResult;
+  let leafEntered = false;
   try {
     // Validate before fee discovery; keep the pre-write read because the intent can change during that await.
     if (transaction.type === 'earn-deposit') await requireEarnDepositRequestBytes(transaction);
@@ -3518,6 +3528,7 @@ const generateTransactionWithProvider = async (
                   ? undefined
                   : () => markAttemptPreSubmitEndOrThrow(transaction.id, attempt.attemptId)
             });
+            leafEntered = true;
             return runGatedWriteLeaf({
               txId: transaction.id,
               attempt,
@@ -3619,6 +3630,15 @@ const generateTransactionWithProvider = async (
     annotateClaimElsewhereDiagnostics(error, undefined);
     if (!isInsideSubmitLeaf(error) && isConfirmedKill(error)) {
       markKilledBeforeSubmit(error);
+    } else if (
+      isSepoliaBurn(transaction) &&
+      !leafEntered &&
+      !isInsideSubmitLeaf(error) &&
+      !isKilledPipeline(error) &&
+      !isApplyAfterSubmitError(error) &&
+      !isIndefiniteSubmitOutcomeError(error)
+    ) {
+      throw markErrorBeforeSubmit(error);
     }
     // An unknown chain fee stops the check before it reads the summary, so the write fails before its submit. The
     // Guardian leaf requeues the same failure for the same types (`isGuardianOutage`), and so does this one, with the
@@ -4475,6 +4495,15 @@ const runInlineGuardianLeaf = async ({
       } else if (preSubmitCleanlyRetired && !isKilledPipeline(error)) {
         throw markErrorBeforeSubmit(error);
       }
+    } else if (
+      !inlineSubmitCallReached &&
+      !inlineSubmittingStageStarted &&
+      !inlineLockEvicted &&
+      !isKilledPipeline(error) &&
+      !isApplyAfterSubmitError(error) &&
+      !isIndefiniteSubmitOutcomeError(error)
+    ) {
+      throw markErrorBeforeSubmit(error);
     }
     throw error;
   }

@@ -759,3 +759,49 @@ it('checks each write of one account against its own row while both run', async 
   });
   expect(sign).toHaveBeenCalledTimes(1);
 });
+
+it('tags ProposalFeeUnknownError and sepoliaApproval failures as errorBeforeSubmit for Sepolia burns', async () => {
+  const { hasErrorBeforeSubmit } = jest.requireActual<typeof import('../sdk/sdk-error-code')>('../sdk/sdk-error-code');
+  const { store } = jest.requireMock('lib/miden/back/store') as {
+    store: { getState: () => { status: number; unlockId: string } };
+  };
+  const sepolia = {
+    ...execute,
+    id: 'sepolia-burn-1',
+    type: 'bridged-send' as const,
+    extraInputs: {
+      provider: 'usdcx',
+      destinationNetwork: 11155111,
+      bridgeOperation: {
+        owner: 'wallet',
+        version: 1,
+        operationId: 'op-1',
+        revision: 'rev-1',
+        review: { quote: { validity: { kind: 'time', expiresAt: Date.now() + 60_000 } } },
+        sepoliaBurn: {
+          unlockId: 'unlock-1',
+          noteId: '0x1',
+          requestHash: '0x2',
+          expiresAt: Date.now() + 60_000
+        }
+      }
+    }
+  };
+  jest.mocked(refreshVerificationBaseFee).mockResolvedValueOnce(null);
+  jest.mocked(isVerificationBaseFeeKnownAbsent).mockReturnValueOnce(false);
+  const feeErr = await withEffectCheckedSigner(sepolia, baseSigner(), jest.fn()).catch((error: unknown) => error);
+  expect(feeErr).toBeInstanceOf(ProposalFeeUnknownError);
+  expect(hasErrorBeforeSubmit(feeErr)).toBe(true);
+
+  const prevGetState = store.getState;
+  store.getState = () => ({ status: 0, unlockId: 'unlock-rotated' });
+  try {
+    jest.mocked(refreshVerificationBaseFee).mockResolvedValueOnce(2);
+    const approvalErr = await withEffectCheckedSigner(sepolia, baseSigner(), jest.fn()).catch(
+      (error: unknown) => error
+    );
+    expect(hasErrorBeforeSubmit(approvalErr)).toBe(true);
+  } finally {
+    store.getState = prevGetState;
+  }
+});
