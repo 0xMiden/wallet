@@ -449,7 +449,10 @@ export const NearDepositFlow: React.FC<NearDepositFlowProps> = ({
       : undefined;
   // The quote that the list of routes showed for this pair and amount, until the first one of this flow is in.
   const pickedCurrent =
-    picked !== undefined && amount === initialAmount && pair.option.id === nearPairOf(pairs, initialPairId)?.option.id;
+    !routePickedConsumed &&
+    picked !== undefined &&
+    amount === initialAmount &&
+    pair.option.id === nearPairOf(pairs, initialPairId)?.option.id;
   const pickedQuote =
     pickedCurrent && step === 'amount' && quoteState.error === undefined && picked.quote !== undefined
       ? picked.quote
@@ -511,6 +514,7 @@ export const NearDepositFlow: React.FC<NearDepositFlowProps> = ({
         layout={layout}
         amount={amount}
         onAmountChange={value => {
+          if (value !== initialAmount) setRoutePickedConsumed(true);
           setAmount(value);
           setSubmitFailed(false);
         }}

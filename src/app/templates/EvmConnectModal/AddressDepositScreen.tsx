@@ -372,7 +372,6 @@ export const AddressDepositScreen: React.FC<EvmBridgeDepositScreenProps> = props
   }, [relayRoutePicked]);
   const previewAmounts: RelayAmountsInput = {
     ...relayAmountsInput,
-    circleFee: relayRoute === 'usdcx' ? usdcxQuotedFeeUnits : undefined,
     epochReceive: previews.epochReceive,
     epochQuoteFailed: previews.epochFailed,
     epochQuoteRefused: previews.epochRefused,
