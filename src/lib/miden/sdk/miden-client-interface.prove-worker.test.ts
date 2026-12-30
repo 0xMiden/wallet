@@ -1891,6 +1891,41 @@ describe('local-prove window markers without a transport', () => {
     expect(hasErrorBeforeSubmit(caught)).toBe(false);
     expect(killedFn).toHaveBeenCalledTimes(1);
   });
+
+  it.each([
+    ['ProposalFeeUnknownError', () => new Error('The chain fee is not known yet, so this transaction was not signed.')],
+    [
+      'ProposalEffectRefusedError',
+      () =>
+        new Error('Refused to sign this bridged-send transaction: unexpected output', {
+          cause: new Error('network error')
+        })
+    ]
+  ])('skips local fallback and prover outage telemetry for sign-time %s', async (_label, makeErr) => {
+    const reportProveMock = jest.fn();
+    const markConnectivityMock = jest.fn();
+    jest.doMock('lib/telemetry/report-operation', () => ({
+      ...jest.requireActual<typeof import('lib/telemetry/report-operation')>('lib/telemetry/report-operation'),
+      reportProve: reportProveMock
+    }));
+    jest.doMock('../activity/connectivity-state', () => ({
+      ...jest.requireActual<typeof import('../activity/connectivity-state')>('../activity/connectivity-state'),
+      markConnectivityIssue: markConnectivityMock
+    }));
+    const harness = buildHarness();
+    const { proveWithFallback } = await load(harness, false);
+    const { hasErrorBeforeSubmit } = jest.requireActual<typeof import('./sdk-error-code')>('./sdk-error-code');
+    const err = makeErr();
+    const fn = jest.fn(async () => {
+      throw err;
+    });
+    const caught = await proveWithFallback(fn, true, { disposed: false }).catch((e: unknown) => e);
+    expect(caught).toBe(err);
+    expect(hasErrorBeforeSubmit(caught)).toBe(true);
+    expect(fn).toHaveBeenCalledTimes(1);
+    expect(reportProveMock).not.toHaveBeenCalledWith(expect.objectContaining({ step: 'prove_fallback' }));
+    expect(markConnectivityMock).not.toHaveBeenCalledWith('prover');
+  });
 });
 
 // Vault arithmetic has its own SDK-read regressions; these fixtures isolate staged proof routing.

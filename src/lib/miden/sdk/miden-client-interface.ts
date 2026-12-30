@@ -3612,6 +3612,15 @@ function isSepoliaReviewVetoError(err: unknown): boolean {
   return errorMessageParts(err).some(part => SEPOLIA_REVIEW_VETO_MESSAGES.some(message => part.includes(message)));
 }
 
+function isSignTimeRefusalError(err: unknown): boolean {
+  if (isPoisonedPipeline(err) || isKilledPipeline(err)) return false;
+  return errorMessageParts(err).some(
+    part =>
+      part.includes('The chain fee is not known yet, so this transaction was not signed.') ||
+      /Refused to sign this [\w-]+ transaction: /.test(part)
+  );
+}
+
 export async function proveWithFallback<T>(
   fn: (prover: TransactionProver | undefined, attempt: ProveAttempt) => Promise<T>,
   delegateTransaction: boolean | undefined,
@@ -3709,7 +3718,8 @@ export async function proveWithFallback<T>(
       !submitReached &&
       (reviewingSubmit?.() ||
         hasErrorBeforeSubmit(err) ||
-        (!attempt.evicted() && (isSepoliaReviewVetoError(err) || isPreSubmitLockedVeto(err))))
+        (!attempt.evicted() &&
+          (isSepoliaReviewVetoError(err) || isPreSubmitLockedVeto(err) || isSignTimeRefusalError(err))))
     )
       throw markErrorBeforeSubmit(err);
     if (isOneClickDeadlineError(err)) throw markErrorBeforeSubmit(err);
