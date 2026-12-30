@@ -108,7 +108,7 @@ import {
   NEW_GUARDIAN_PUBKEY_TIMEOUT_MS
 } from './serialize';
 import { inspectSignaturePolicy, isQualifiedFalconGuardian } from './signature-switch';
-import { WalletSigner, type SignWordFunction } from './signer';
+import { normalizeProposalHexWord, WalletSigner, type SignWordFunction } from './signer';
 import { readGuardianSyncAccount } from './sync-account-read';
 import { assertIgnoredInputNotesConsumed, requireRequestBoundBlockNum } from './tip-execution';
 import { midenClientProxy } from '../back/miden-client-proxy';
@@ -438,11 +438,7 @@ export function isPostPushProposalVerificationFailure(error: unknown): boolean {
   );
 }
 
-/** A hex word in the form the multisig client compares commitments in: `0x`, lower case, 64 digits. */
-export function normalizeProposalHexWord(hex: string): string {
-  const digits = hex.startsWith('0x') || hex.startsWith('0X') ? hex.slice(2) : hex;
-  return `0x${digits.toLowerCase().padStart(64, '0')}`;
-}
+export { normalizeProposalHexWord };
 
 // Override methods only for this request. Writes (including the monotonic auth timestamp)
 // still reach the SDK instance shared with other requests.

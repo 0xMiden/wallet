@@ -9,6 +9,12 @@ export type SignWordFunction = (
   beforeSign?: () => void
 ) => Promise<string>;
 
+/** A hex word in the form the multisig client compares commitments in: `0x`, lower case, 64 digits. */
+export function normalizeProposalHexWord(hex: string): string {
+  const digits = hex.startsWith('0x') || hex.startsWith('0X') ? hex.slice(2) : hex;
+  return `0x${digits.toLowerCase().padStart(64, '0')}`;
+}
+
 export function walletSignerScheme(publicKey: string): SignatureScheme {
   return /^(?:0x)?[0-9a-f]{1794}$/i.test(publicKey) ? 'falcon' : 'ecdsa';
 }
@@ -63,10 +69,13 @@ export class WalletSigner implements Signer {
   }
 
   async signCommitment(commitmentHex: string): Promise<string> {
-    const paddedHex = commitmentHex.startsWith('0x') ? commitmentHex : `0x${commitmentHex}`;
+    const paddedHex =
+      commitmentHex.startsWith('0x') || commitmentHex.startsWith('0X')
+        ? `0x${commitmentHex.slice(2)}`
+        : `0x${commitmentHex}`;
     const approval = this.approval;
     if (!approval) return this.signWordFn(paddedHex);
-    if (approval.id.toLowerCase().replace(/^0x/, '') !== paddedHex.toLowerCase().slice(2))
+    if (normalizeProposalHexWord(approval.id) !== normalizeProposalHexWord(paddedHex))
       throw new Error('Bridge proposal commitment changed');
     approval.beforeSign();
     const signature = await this.signWordFn(paddedHex, approval.beforeSign);

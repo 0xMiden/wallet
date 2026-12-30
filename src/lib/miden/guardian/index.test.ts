@@ -1988,6 +1988,28 @@ describe('MultisigService', () => {
       expect(signWord).toHaveBeenCalledWith('pub', '0x5678');
     });
 
+    it('normalizes unpadded approval ids and uppercase 0X commitments in WalletSigner.signCommitment', async () => {
+      const signWord = jest.fn(async () => '0xsig');
+      const { WalletSigner } = await import('./signer');
+      const signer = new WalletSigner('pub', '0xcommit', signWord);
+      const padded = `0X${'1234'.padStart(64, '0')}`;
+      await expect(
+        signer.withApprovalGuard(
+          '0x1234',
+          () => undefined,
+          () => signer.signCommitment(padded)
+        )
+      ).resolves.toBe('0xsig');
+      await expect(
+        signer.withApprovalGuard(
+          '0x1234',
+          () => undefined,
+          () => signer.signCommitment(`0x${'5678'.padStart(64, '0')}`)
+        )
+      ).rejects.toThrow('Bridge proposal commitment changed');
+      expect(signWord).toHaveBeenCalledTimes(1);
+    });
+
     it('keeps signing and normal request preparation under the same live hold', async () => {
       let signingHold: object | null = null;
       const multisig = makeMultisig({
