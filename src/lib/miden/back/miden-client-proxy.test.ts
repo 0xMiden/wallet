@@ -6094,7 +6094,7 @@ describe('MidenClientProxy — the Guardian leaf submit gate (#1644)', () => {
       expect.objectContaining({
         ok: false,
         error: expect.stringContaining('could not retract its submit: Error: IndexedDB failed'),
-        reason: 'record_failed'
+        reason: 'other'
       })
     ]);
   });
@@ -6149,7 +6149,7 @@ describe('MidenClientProxy — the Guardian leaf submit gate (#1644)', () => {
       expect.objectContaining({
         ok: false,
         error: expect.stringContaining('ended while retracting its submit'),
-        reason: 'op_ended_during_record'
+        reason: 'other'
       })
     );
   });

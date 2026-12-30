@@ -1309,12 +1309,16 @@ export async function handleOffscreenSubmitGate(msg: OffscreenSubmitGateRequest)
       return {
         ok: false,
         error: `op ${op_id} could not ${verb} its submit: ${String(err)}`,
-        reason: readSubmitGateRecordFailureReason(err)
+        reason: verb === 'record' ? readSubmitGateRecordFailureReason(err) : 'other'
       };
     }
     if (inFlight.has(op_id)) return { ok: true };
     if (verb === 'record') await gate.failClosed?.();
-    return { ok: false, error: `op ${op_id} ended while ${verb}ing its submit`, reason: 'op_ended_during_record' };
+    return {
+      ok: false,
+      error: `op ${op_id} ended while ${verb}ing its submit`,
+      reason: verb === 'record' ? 'op_ended_during_record' : 'other'
+    };
   })();
   gate.track?.(task);
   return task;
