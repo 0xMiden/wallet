@@ -53,10 +53,24 @@ export function springKeyframes(
 
 const running = new WeakMap<Element, Animation>();
 
+// WebKit 26 retains a finished or cancelled KeyframeEffect's backing memory in WebKit malloc
+// unless the animation detaches it (`effect = null`). Clearing it after `finish` or `cancel`
+// keeps the animation's end state (already written to inline style) and avoids leaking per switch.
+function releaseEffect(animation: Animation): void {
+  try {
+    animation.effect = null;
+  } catch {
+    // Ignore engines or test doubles where `effect` is read-only or unavailable.
+  }
+}
+
 /** Cancels the animation `playKeyframes` or `playSpring` last started on `el`. */
 export function cancelSpring(el: Element): void {
-  running.get(el)?.cancel();
+  const animation = running.get(el);
   running.delete(el);
+  if (!animation) return;
+  animation.cancel();
+  releaseEffect(animation);
 }
 
 const NOT_STYLE = new Set(['offset', 'easing', 'composite']);
@@ -90,6 +104,16 @@ export function playKeyframes(
   const now = document.timeline?.currentTime;
   if (typeof now === 'number') animation.startTime = now;
   running.set(el, animation);
+  if (typeof animation.addEventListener === 'function' && typeof animation.removeEventListener === 'function') {
+    const release = () => {
+      animation.removeEventListener('finish', release);
+      animation.removeEventListener('cancel', release);
+      if (running.get(el) === animation) running.delete(el);
+      releaseEffect(animation);
+    };
+    animation.addEventListener('finish', release, { once: true });
+    animation.addEventListener('cancel', release, { once: true });
+  }
   return animation;
 }
 
