@@ -220,15 +220,20 @@ const Unlock: FC<UnlockProps> = ({ openForgotPasswordInFullPage = false }) => {
   // The passcode path's share of the guard: the tick leaves a guess to its own catch or success, while a
   // hardware attempt in flight leaves the tick as it was.
   const guessInFlightRef = useRef(false);
+  const reduceMotionRef = useRef(reduceMotion);
+  reduceMotionRef.current = reduceMotion;
+  const leavingForRecoveryRef = useRef(false);
   // An unlock takes this screen away as the vault opens, often before the call returns. Its last picture stays
   // for Home to open out of. Any other way off this screen (Forgot passcode) leaves nothing.
   useLayoutEffect(
     () => () => {
       const screen = passcodeRef.current;
       const unlocking = unlockInFlightRef.current || nativeUnlockRoutedRef.current;
-      if (screen && unlocking && !reduceMotion) offerWalletOpening(startWalletOpening(screen));
+      if (screen && unlocking && !leavingForRecoveryRef.current && !reduceMotionRef.current) {
+        offerWalletOpening(startWalletOpening(screen));
+      }
     },
-    [reduceMotion]
+    []
   );
   // The ref is the synchronous check-and-set; this is what the screen reads. Every path sets it
   // with the guard and clears it on every exit that does not navigate away, so the keypad, the
@@ -504,6 +509,8 @@ const Unlock: FC<UnlockProps> = ({ openForgotPasswordInFullPage = false }) => {
   }, [isDisabled, isSubmitting, isError, biometricError]);
 
   const onForgotPasswordClick = useCallback(() => {
+    leavingForRecoveryRef.current = true;
+    dropWalletOpening();
     if (openForgotPasswordInFullPage) {
       navigate('/forgot-password-info');
       openInFullPage();
