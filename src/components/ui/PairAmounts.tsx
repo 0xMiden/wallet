@@ -33,14 +33,20 @@ export const PairAmounts: FC<PairAmountsProps> = ({ from, to, carryValue }) => {
       line.style.flexWrap = '';
       line.style.maxWidth = '';
       line.style.fontSize = '';
+      line.style.whiteSpace = '';
+      line.style.overflowWrap = '';
+      line.style.textAlign = '';
       // The arrow and its gaps keep their size, so it takes a few steps to fit the line inside them.
       for (let step = 0; step < 6 && box.clientWidth > 0 && line.offsetWidth > box.clientWidth; step++) {
         scale = Math.max(MIN_SCALE, (scale * (box.clientWidth - 1)) / line.offsetWidth);
         line.style.fontSize = `${scale}em`;
       }
-      if (line.offsetWidth > box.clientWidth) {
+      if (box.clientWidth > 0 && line.offsetWidth > box.clientWidth) {
         line.style.flexWrap = 'wrap';
         line.style.maxWidth = '100%';
+        line.style.whiteSpace = 'normal';
+        line.style.overflowWrap = 'anywhere';
+        line.style.textAlign = 'center';
       }
     };
     fit();
