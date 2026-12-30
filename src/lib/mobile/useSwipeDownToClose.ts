@@ -150,14 +150,29 @@ function useSwipeDown(active: boolean, find: (target: Element) => SwipeTarget | 
         return;
       }
       const currentClose = from.target.resolveClose();
+      if (!currentClose.enabled) {
+        settleBack(velocity);
+        return;
+      }
       if (!card) {
         currentClose.onClose();
         return;
       }
       closing = true;
       card.settle('away', velocity, () => {
+        const latestClose = from.target.resolveClose();
+        if (!latestClose.enabled) {
+          card.settle('rest', 0, () => {
+            if (lifted === card) {
+              lifted = null;
+              closing = false;
+            }
+            card.drop();
+          });
+          return;
+        }
         // Keep `lifted` and `closing` locked until the close succeeds or its refused bounce-back completes.
-        card.close(from.target.resolveClose().onClose, () => {
+        card.close(latestClose.onClose, () => {
           if (lifted === card) {
             lifted = null;
             closing = false;
@@ -172,8 +187,10 @@ function useSwipeDown(active: boolean, find: (target: Element) => SwipeTarget | 
     document.addEventListener('touchcancel', onTouchEnd, { passive: true });
     return () => {
       const card = lifted;
-      lifted = null;
-      card?.drop();
+      if (!closing) {
+        lifted = null;
+        card?.drop();
+      }
       document.removeEventListener('touchstart', onTouchStart);
       document.removeEventListener('touchmove', onTouchMove);
       document.removeEventListener('touchend', onTouchEnd);

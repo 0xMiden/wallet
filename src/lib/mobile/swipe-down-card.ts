@@ -106,8 +106,11 @@ function makeCard({ card, dim, home, restore, left, beforeClose, afterClose }: C
   const lowerFlags = raiseFlags(home);
   let at = 0;
   let animations: Animation[] = [];
+  let watchRaf: number | null = null;
+  let closed = false;
+  let dropped = false;
 
-  const dimAt = (y: number) => String(pageCardDim * Math.max(0, 1 - y / height));
+  const dimAt = (y: number) => String(pageCardDim * (height > 0 ? Math.max(0, 1 - y / height) : 0));
   // At rest the status bar is the page's own colour, so its shade comes and goes over the bar's height of travel.
   const stripHeight = strip.offsetHeight || 1;
   const stripAt = (y: number) => String(Number(dimAt(y)) * Math.min(1, y / stripHeight));
@@ -196,6 +199,12 @@ function makeCard({ card, dim, home, restore, left, beforeClose, afterClose }: C
     );
   };
   const drop = () => {
+    if (dropped || closed) return;
+    dropped = true;
+    if (watchRaf !== null) {
+      cancelAnimationFrame(watchRaf);
+      watchRaf = null;
+    }
     stop();
     undoCard();
     restore();
@@ -221,7 +230,10 @@ function makeCard({ card, dim, home, restore, left, beforeClose, afterClose }: C
       onClose();
       const deadline = performance.now() + CLOSE_WAIT_MS;
       const watch = () => {
+        watchRaf = null;
+        if (dropped) return;
         if (left()) {
+          closed = true;
           strip.remove();
           lowerFlags(true);
           setHomeBeneath(false);
@@ -230,7 +242,7 @@ function makeCard({ card, dim, home, restore, left, beforeClose, afterClose }: C
             afterClose();
           }
           onDone?.();
-        } else if (performance.now() < deadline) requestAnimationFrame(watch);
+        } else if (performance.now() < deadline) watchRaf = requestAnimationFrame(watch);
         else
           settle('rest', 0, () => {
             drop();
