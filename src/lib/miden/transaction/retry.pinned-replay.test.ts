@@ -6,7 +6,6 @@
 /* eslint-disable import/first */
 import { NoteScript } from '@miden-sdk/miden-sdk/lazy';
 
-import { getMessage } from 'lib/i18n/core';
 import * as Repo from 'lib/miden/repo';
 import { getEffectiveRpcUrl } from 'lib/miden-chain/effective-endpoints';
 import { snapshotPendingRetry } from 'lib/telemetry/ui-producer-diagnostics';
@@ -44,6 +43,7 @@ jest.mock('lib/miden-chain/block-timestamps', () => ({
 }));
 
 import {
+  SEPOLIA_NEVER_COMMITTED_ERROR,
   TRANSACTION_BEING_CHECKED_RETRY_ERROR,
   TRANSACTION_REPLAY_CHECK_FAILED_ERROR,
   TRANSACTION_REPLAY_UNREADABLE_ERROR,
@@ -299,8 +299,8 @@ describe('Circle withdrawal Retry', () => {
     const again = await requeueFailedTransaction(row.id).catch(error => error);
     expect(await read()).toEqual(final);
     expect(noteInclusions).not.toHaveBeenCalled();
-    expect(first).toHaveProperty('message', getMessage('withdrawalRecoveryUnavailable'));
-    expect(again).toHaveProperty('message', getMessage('withdrawalRecoveryUnavailable'));
+    expect(first).toHaveProperty('message', SEPOLIA_NEVER_COMMITTED_ERROR);
+    expect(again).toHaveProperty('message', SEPOLIA_NEVER_COMMITTED_ERROR);
 
     const other = burn(ITransactionStatus.Failed, 84532);
     await Repo.transactions.put(other);

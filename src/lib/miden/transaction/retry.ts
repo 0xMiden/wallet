@@ -17,6 +17,7 @@ import {
 } from './claim-fee';
 import {
   PRE_SUBMIT_STAGES,
+  SEPOLIA_NEVER_COMMITTED_ERROR,
   TRANSACTION_BEING_CHECKED_RETRY_ERROR,
   TRANSACTION_LANDING_PENDING_RETRY_ERROR,
   TRANSACTION_REPLAY_CHECK_FAILED_ERROR,
@@ -694,8 +695,16 @@ const writeRequeue = async (txId: string, plan: RequeuePlan, feeContext?: ClaimF
     refuseUncertainSepoliaRetry(live);
     // A Sepolia burn can be reconciled, but cannot start again without a new review. Requeue would
     // erase its definitive verdict or pre-submit stop, making the old request look uncertain again.
-    if (isSepoliaBurn(live))
-      throw retryRefusal(new Error(getMessage('withdrawalRecoveryUnavailable')), 'not_retryable');
+    if (isSepoliaBurn(live)) {
+      throw retryRefusal(
+        new Error(
+          live.neverCommittedAt !== undefined
+            ? SEPOLIA_NEVER_COMMITTED_ERROR
+            : getMessage('withdrawalRecoveryUnavailable')
+        ),
+        'not_retryable'
+      );
+    }
     let decision: ReturnType<typeof claimFeeDecisions>[number] | undefined;
     if (live.type === 'consume' && feeContext !== undefined) {
       const ahead = await getClaimFeeAhead(live.accountId, txId);

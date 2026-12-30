@@ -7,6 +7,7 @@ import { snapshotPendingRetry } from 'lib/telemetry/ui-producer-diagnostics';
 import { ClaimFeeContext, getClaimFeeAhead } from './claim-fee';
 import {
   guardianHoldRetryMessage,
+  SEPOLIA_NEVER_COMMITTED_ERROR,
   TRANSACTION_BEING_CHECKED_RETRY_ERROR,
   TRANSACTION_LANDING_PENDING_RETRY_ERROR,
   TRANSACTION_RETRY_UNSAFE_ERROR
@@ -429,9 +430,9 @@ describe('Sepolia burns with an unresolved submit', () => {
       neverCommittedAt: expect.any(Number),
       submitEvidence: [expect.objectContaining({ verdict: 'never-committed' })]
     });
-    expect(error).toHaveProperty('message', getMessage('withdrawalRecoveryUnavailable'));
+    expect(error).toHaveProperty('message', SEPOLIA_NEVER_COMMITTED_ERROR);
     mockNode.current = LANDED;
-    await expect(requeueFailedTransaction(row.id)).rejects.toThrow(getMessage('withdrawalRecoveryUnavailable'));
+    await expect(requeueFailedTransaction(row.id)).rejects.toThrow(SEPOLIA_NEVER_COMMITTED_ERROR);
     expect(mockVerifySendLanded).not.toHaveBeenCalled();
     expect(await read()).toEqual(failed);
   });
@@ -448,7 +449,7 @@ describe('Sepolia burns with an unresolved submit', () => {
       await Repo.transactions.update(row.id, { neverCommittedAt: NOW });
       return 'unknown';
     });
-    await expect(requeueFailedTransaction(row.id)).rejects.toThrow(getMessage('withdrawalRecoveryUnavailable'));
+    await expect(requeueFailedTransaction(row.id)).rejects.toThrow(SEPOLIA_NEVER_COMMITTED_ERROR);
     expect(await read()).toEqual({ ...row, neverCommittedAt: NOW });
   });
 
@@ -502,7 +503,7 @@ describe('Sepolia burns with an unresolved submit', () => {
       }
     });
     await Repo.transactions.put(row);
-    await expect(requeueFailedTransaction(row.id)).rejects.toThrow(getMessage('withdrawalRecoveryUnavailable'));
+    await expect(requeueFailedTransaction(row.id)).rejects.toThrow(SEPOLIA_NEVER_COMMITTED_ERROR);
     expect(await read()).toEqual(row);
   });
 
